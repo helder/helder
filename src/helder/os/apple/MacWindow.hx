@@ -495,8 +495,61 @@ class MacWindow {
 			}
 			// (NSWindowBelow -1: under every view of the content's)
 			Msg.vPtrIntPtr(content, ObjC.sel("addSubview:positioned:relativeTo:"), effect, -1, Ptr.nil());
+			placeBackdrop();
 			return true;
 		});
+
+	// (Window.backdropWidth and fill: the material along the left edge, so
+	// wide, an opaque view of fill beside it, both under the layer's. A
+	// resize shows the last frame at the top left until its own comes
+	// (contentsGravity), the rest of the window what is under the layer: the
+	// material across the whole window showed the desktop's blur, a purple
+	// wallpaper's, beside a picture as a window zoomed)
+	var fillView = Ptr.nil();
+	var backdropWide:Null<Float> = null;
+	var fillColor = 0;
+
+	function setBackdropArea(width:Null<Float>, argb:Int)
+		OsThread.run(() -> {
+			backdropWide = width;
+			fillColor = argb;
+			placeBackdrop();
+		});
+
+	function placeBackdrop() {
+		var content = Msg.id(window, ObjC.sel("contentView")), b = Msg.rect(content, ObjC.sel("bounds")), wide = backdropWide;
+		var w = wide == null ? b.size.width : Math.max(0, Math.min(wide, b.size.width));
+		if (!effect.isNull()) {
+			rect.value.origin.x = 0;
+			rect.value.origin.y = 0;
+			rect.value.size.width = w;
+			rect.value.size.height = b.size.height;
+			Msg.vRect(effect, ObjC.sel("setFrame:"), rect.value);
+			// (the whole window: width and height sizable 18; a left strip: height sizable 16, its right margin 4)
+			Msg.vInt(effect, ObjC.sel("setAutoresizingMask:"), wide == null ? 18 : 20);
+		}
+		if (wide == null) {
+			if (!fillView.isNull()) Msg.vBool(fillView, ObjC.sel("setHidden:"), true);
+			return;
+		}
+		if (fillView.isNull()) {
+			fillView = Msg.idRect(Msg.id(ObjC.cls("NSView"), ObjC.sel("alloc")), ObjC.sel("initWithFrame:"), b);
+			Msg.vBool(fillView, ObjC.sel("setWantsLayer:"), true);
+			Msg.vPtrIntPtr(content, ObjC.sel("addSubview:positioned:relativeTo:"), fillView, -1, Ptr.nil());
+		}
+		rect.value.origin.x = w;
+		rect.value.origin.y = 0;
+		rect.value.size.width = b.size.width - w;
+		rect.value.size.height = b.size.height;
+		Msg.vRect(fillView, ObjC.sel("setFrame:"), rect.value);
+		Msg.vInt(fillView, ObjC.sel("setAutoresizingMask:"), 18);
+		Msg.vBool(fillView, ObjC.sel("setHidden:"), false);
+		var c = fillColor, pool = Runtime.objc_autoreleasePoolPush();
+		var color = Msg.idFloatFloatFloatFloat(ObjC.cls("NSColor"), ObjC.sel("colorWithSRGBRed:green:blue:alpha:"), (c >> 16 & 255) / 255,
+			(c >> 8 & 255) / 255, (c & 255) / 255, (c >>> 24) / 255);
+		Msg.vPtr(Msg.id(fillView, ObjC.sel("layer")), ObjC.sel("setBackgroundColor:"), Msg.id(color, ObjC.sel("CGColor")));
+		Runtime.objc_autoreleasePoolPop(pool);
+	}
 
 	// (Window.onTop: NSFloatingWindowLevel 3, else NSNormalWindowLevel 0)
 	function setOnTop(on:Bool)
@@ -902,6 +955,8 @@ class MacWindow {
 	static function resizedLive(note:Ptr) {
 		var w = find(Msg.id(note, ObjC.sel("object")));
 		if (w != null) w.keepControls();
+		// (a strip wider than the window was: its width again)
+		if (w != null && w.backdropWide != null) w.placeBackdrop();
 		if (w == null || !w.measure()) return;
 		var live = w.surface.resizing || Msg.b(w.window, ObjC.sel("inLiveResize"));
 		w.resized(live);
