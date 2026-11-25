@@ -293,6 +293,15 @@ class Shell implements Markup {
 				attach(w.ui.root, x);
 				// (what the system made of it: none where it has no such material)
 				if (glass) renderEffect(() -> helder.os.Settings.reducedTransparency(), _ -> shows(w.window.backdrop == helder.os.WindowBackdrop.Sidebar));
+				// (the material under the sidebar alone, the canvas beside it and
+				// under a file shown full size: what a resize's new pixels show
+				// before their frame, the bands beside a picture as the window
+				// zooms; no material (an opaque window, reduce transparency): the
+				// canvas everywhere, not AppKit's grey)
+				renderEffect(() -> [shows() && !x.full() && SizeClass.current() == Expanded ? SidebarView.WIDTH : 0, ViewerView.canvas(UiWindow.dark())], v -> {
+					w.window.fill = 0xFF000000 | v[1];
+					w.window.backdropWidth = v[0];
+				});
 				effect(() -> viewer.fullscreen(), on -> w.window.fullscreen = on);
 				// (the window's size and place kept as they change, not only at its close: macOS's Quit, a crash, a logout)
 				Async.launch(_ -> while (!w.window.closed) {
