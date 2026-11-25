@@ -410,6 +410,33 @@ class Window {
 		return backdrop = None;
 	}
 
+	// the backdrop along the window's left edge only, so wide (a sidebar's;
+	// 0: none shown), and fill (0xAARRGGBB) beside it, under the window's
+	// pixels; null: the whole window. What a resize's new pixels show until
+	// their frame comes: macOS shows the last frame at the top left until
+	// then, the rest what is under it (a whole window's material, the
+	// desktop's blur, beside an app's opaque content). macOS's; elsewhere the
+	// backdrop fills the window
+	public var backdropWidth(default, set):Null<Float> = null;
+	public var fill(default, set) = 0;
+
+	function set_backdropWidth(w:Null<Float>):Null<Float> {
+		if (closed || HEADLESS || w == backdropWidth) return backdropWidth = w;
+		backdropWidth = w;
+		area();
+		return w;
+	}
+
+	function set_fill(c:Int):Int {
+		if (closed || HEADLESS || c == fill) return fill = c;
+		fill = c;
+		area();
+		return c;
+	}
+
+	function area()
+		#if (!helder.os || helder.os == "macos") if (Platform.apple() < 1 && Platform.os() == 1) mac().setBackdropArea(backdropWidth, fill); #else {} #end
+
 	function applied(b:WindowBackdrop):Bool
 		return
 			Platform.apple() >= 1 ? false :

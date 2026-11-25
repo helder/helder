@@ -62,6 +62,9 @@ class WindowCheck {
 				check('the pointer ${passive ? "passed through a background window" : "taken"}', ignores == passive, 'ignoresMouseEvents $ignores');
 				#end
 				integration(check);
+				#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64")
+				backdropArea(check);
+				#end
 				out = new DragOut(window, check);
 				outAt = t;
 			}
@@ -90,6 +93,87 @@ class WindowCheck {
 		Sys.exit(failed > 0 ? 1 : 0);
 	}
 }
+
+#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64")
+// the material along the left edge only (Window.backdropWidth) and the fill
+// beside it, under random steps: resizes (the window's frame, no frame of
+// helder's drawn after it: as a zoom's new size shows before its frame),
+// widths, the backdrop taken away and given back, fills. After each, the
+// views under the layer: the material (0, 0, the width, the window's
+// height), the fill the rest, in its colour; null: the material the whole
+// window, no fill. (A material across the window showed beside a picture
+// as the window zoomed: purple, a wallpaper's blur.)
+function backdropArea(check:(String, Bool, String) -> Void) {
+	var w = new Window("BackdropCheck", 400, 300, Standard, true);
+	w.backdrop = Sidebar;
+	if (w.backdrop != Sidebar) {
+		check("backdrop area: no sidebar material here, skipped", true, "");
+		w.close();
+		return;
+	}
+	var mac:helder.os.apple.MacWindow = cast @:privateAccess w.native, seed = Std.random(1 << 30), r = new Rand(seed), log = [], bad = "";
+	function frame(v:Ptr):String {
+		if (v.isNull() || Msg.b(v, ObjC.sel("isHidden"))) return "none";
+		var f = Msg.rect(v, ObjC.sel("frame"));
+		return '${f.origin.x},${f.origin.y} ${f.size.width}x${f.size.height}';
+	}
+	for (i in 0...60) {
+		switch r.int(4) {
+			case 0:
+				var width = 200 + r.int(900), height = 150 + r.int(700);
+				log.push('resize($width, $height)');
+				w.resize(width, height);
+			case 1:
+				var wide:Null<Float> = r.int(5) == 0 ? null : r.int(300);
+				log.push('backdropWidth($wide)');
+				w.backdropWidth = wide;
+			case 2:
+				var on = r.int(2) == 0;
+				log.push('backdrop(${on ? "Sidebar" : "None"})');
+				w.backdrop = on ? Sidebar : None;
+			case _:
+				var c = 0xFF000000 | r.int(0xFFFFFF);
+				log.push('fill(${StringTools.hex(c, 8)})');
+				w.fill = c;
+		}
+		var got = OsThread.get(() -> {
+			var b = Msg.rect(Msg.id(Msg.id(w.surface.handle, ObjC.sel("window")), ObjC.sel("contentView")), ObjC.sel("bounds"));
+			var effect:Ptr = @:privateAccess mac.effect, fill:Ptr = @:privateAccess mac.fillView;
+			var W = b.size.width, H = b.size.height, wide = w.backdropWidth, x = wide == null ? W : Math.min(wide, W);
+			var want = (w.backdrop == None ? "none" : '0,0 ${x}x$H') + " | " + (wide == null ? "none" : '$x,0 ${W - x}x$H');
+			var color = fill.isNull() ? "" : {
+				var c = Msg.id(Msg.id(fill, ObjC.sel("layer")), ObjC.sel("backgroundColor"));
+				var ns = Msg.idPtr(ObjC.cls("NSColor"), ObjC.sel("colorWithCGColor:"), c);
+				StringTools.hex(Math.round(Msg.f(ns, ObjC.sel("redComponent")) * 255), 2) + StringTools.hex(Math.round(Msg.f(ns, ObjC.sel("greenComponent")) * 255), 2)
+					+ StringTools.hex(Math.round(Msg.f(ns, ObjC.sel("blueComponent")) * 255), 2);
+			};
+			{want: want, got: frame(effect) + " | " + frame(fill), color: color};
+		});
+		var colorOk = w.backdropWidth == null || got.color == StringTools.hex(w.fill & 0xFFFFFF, 6);
+		if (got.got != got.want || !colorOk) {
+			bad = 'after ${log.join(", ")}: ${got.got}, not ${got.want}${colorOk ? "" : ", fill " + got.color}';
+			break;
+		}
+	}
+	check("backdrop area: the material the sidebar's strip, the fill the rest, through random resizes", bad == "", bad == "" ? 'seed $seed' : 'seed $seed, $bad');
+	w.close();
+}
+
+// (a small seeded generator: a failure's steps printed, its seed to run it again)
+private class Rand {
+	var s:Int;
+
+	public function new(seed:Int)
+		s = seed == 0 ? 1 : seed;
+
+	public function int(n:Int):Int {
+		s ^= s << 13;
+		s ^= s >>> 17;
+		s ^= s << 5;
+		return (s & 0x7FFFFFFF) % n;
+	}
+}
+#end
 
 // the desktop's: the file types registered (Windows: HKCU's ProgID read
 // back; Linux: the .desktop file in a data directory of the test's), the
