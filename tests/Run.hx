@@ -64,7 +64,7 @@ class Run {
 		{name: "android-device", about: "Android packaging and UI tests on the device or emulator selected by adb", run: androidDevice},
 		{name: "ios-device", about: "iOS tests on a shared simulator (use --shard 0/2 for packaging and web view or --shard 1/2 for graphics and text input)", run: iosDevice},
 		{name: "webview-macos", about: "WKWebView in a drawn window on macOS", run: () -> run("sh", ["tests/platform/webview-macos.sh", helderCli(), "bin/pack/macos-webview"])},
-		{name: "signing", about: "iOS distribution signing verified by Apple's tools on macOS", run: () -> run("sh", ["tests/pack/signing/verify.sh"], ["RUN_CLI_BUILT" => "1", "HELDER_CI_CLI" => FileSystem.fullPath(helderCli())])},
+		{name: "signing", about: "iOS distribution signing verified by Apple's tools on macOS", run: signing},
 		{name: "store", about: "macOS: helder.store in an app bundle (helder build --target macos of tests/store/StoreCheck.hx): HelderStore.dylib in Contents/Frameworks, the bundle through codesign --verify --deep --strict, then run, each slice (x86_64 under Rosetta where there is one): the library loaded, StoreKit's products of an id it does not sell an empty list, owned() answered; iOS's: tests/pack/ios.sh", run: store},
 		{name: "viewer-package", about: "the viewer's releases (helder build --package: helder.cli.Desktop, helder.pack): Linux's .tar.gz and Flatpak manifest (on Linux), Windows' zip signed by tests/pack/signing's throwaway identity, macOS's universal .app in a zip, ad hoc; checked on Eval (tests/pack/DesktopCheck.hx: the tarball's entries, the .desktop file, the icons, the metainfo; the .exe's GUI subsystem, resources, checksum and Authenticode digest; the bundle's seal and each slice's signature), then by osslsigncode verify, desktop-file-validate and appstreamcli where installed, codesign --verify on a Mac; the runtime objects of the other desktops fetched by tests/pack/runtime.mjs --desktop", run: viewerPackage},
 		{name: "system-text", about: "helder.text on the platform's own stack (tests/text/SystemTextTest.hx, natively: Linux's fontconfig, HarfBuzz and FreeType, Windows' DirectWrite, macOS's Core Text): each script's fallback face, a family found, Devanagari, Bengali and Tamil shaped (reordered and split vowels), TextLayout through it, glyphs rasterised; each script drawn with the platform's engine and helder's (bin/text/system-<os>.png; GFX_TARGET=windows-x86_64 from Linux: under Wine)", run: systemText},
@@ -479,9 +479,17 @@ class Run {
 		if (GFX_TARGET.startsWith("linux-")) shell('$XVFB -a ' + exe) else run(exe, []);
 	}
 
+	static function signing() {
+		var h = FileSystem.fullPath(helderCli());
+		if (Sys.getEnv("PACK_PREBUILT") == "1")
+			interp(cps(["src", "tests/pack"]), "PackCheck", IOS_BUNDLES);
+		run("sh", ["tests/pack/signing/verify.sh", h]);
+	}
+
 	static function apps() {
 		var h = helderCli();
 		run(h, ["build", "apps/foundry", "-o", exePath("bin/ci-apps/Foundry", HOST)]);
+		run("bun", ["install", "--frozen-lockfile", "--cwd", "apps/tables"]);
 		run(h, ["build", "apps/tables", "-o", exePath("bin/ci-apps/Tables", HOST)]);
 	}
 
@@ -498,6 +506,8 @@ class Run {
 
 	static function androidDevice() {
 		var h = helderCli();
+		mkdirs("bin/pack/rt");
+		mkdirs("bin/pack/cache");
 		var env = [
 			"HXMC_RT_DIR" => Sys.getEnv("HXMC_RT_DIR") ?? FileSystem.fullPath("bin/pack/rt"),
 			"HELDER_CACHE" => Sys.getEnv("HELDER_CACHE") ?? FileSystem.fullPath("bin/pack/cache")
@@ -1117,6 +1127,16 @@ class Run {
 	// machine, tests/pack/runtime.mjs fetches them (Android's from the
 	// release @hxmc/cli's package.json names); the builds' HXMC_RT_DIR.
 	// The debug key made in a cache of its own, on first use)
+	static final IOS_BUNDLES = [
+		"bin/pack/Packed-signed.ipa@org.helder.packcheck@signed@encryption@entitlements@landscape@fullscreen@icons",
+		"bin/pack/Hello-signed.ipa@org.helder.Hello@signed",
+		"bin/pack/Hello.ipa@org.helder.Hello", "bin/pack/Hello.app",
+		"bin/pack/project/bin/ios-sim/Packed.app@org.helder.packcheck@entitlements@landscape@fullscreen@icons",
+		"bin/pack/Screen.app@org.helder.Screen", 'bin/pack/Checksum.app@org.helder.Checksum@$ASSETS',
+		'bin/pack/Checksum.ipa@org.helder.Checksum@$ASSETS'
+	];
+
+
 	static function packLane() {
 		var h = helderCli();
 		run(NODE, ["tests/pack/runtime.mjs", "bin/pack/rt"]);
@@ -1224,10 +1244,7 @@ class Run {
 			partial.set("HELDER_IOS_KEY", '$signing/key.pem');
 			expect(h, ["build", "tests/pack/Hello.hx", "--target", "ios", "-o", "bin/pack/Unsigned.ipa"], partial,
 				"signing for the App Store takes a certificate and its key (HELDER_IOS_IDENTITY: both in one PEM): HELDER_IOS_CERTIFICATE", 1);
-			checks = checks.concat(["bin/pack/Packed-signed.ipa@org.helder.packcheck@signed@encryption@entitlements@landscape@fullscreen@icons",
-				"bin/pack/Hello-signed.ipa@org.helder.Hello@signed"]);
-			checks = checks.concat(["bin/pack/Hello.ipa@org.helder.Hello", "bin/pack/Hello.app", "bin/pack/project/bin/ios-sim/Packed.app@org.helder.packcheck@entitlements@landscape@fullscreen@icons", "bin/pack/Screen.app@org.helder.Screen",
-				'bin/pack/Checksum.app@org.helder.Checksum@$ASSETS', 'bin/pack/Checksum.ipa@org.helder.Checksum@$ASSETS']);
+			checks = checks.concat(IOS_BUNDLES);
 		}
 		if (checks.length > 0) interp(cps(["src", "tests/pack"]), "PackCheck", checks);
 		// (a phone's tools stood in for: helder run, the dev loop's protocol)

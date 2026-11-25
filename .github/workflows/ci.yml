@@ -12,7 +12,7 @@
 #   objects required); gfx-soft (helder.gfx on the CPU) a job of its own,
 #   with no Mesa;
 # - typescript: the TypeScript frontend's checks (tests/typescript/run.mjs,
-#   in shards over two jobs' cores, TS_PART);
+#   sharded across two jobs);
 # - examples: every example built (EXAMPLES_WEB=site: the web builds the
 #   site job makes too left to it);
 # - site: the examples' pages and the docs built (every web example's
@@ -28,40 +28,10 @@
 # - browser, studio-web: WebGPU, WebGL2, WebAudio and the DOM in headless
 #   Chromium (the viewer's web build among ui-web's); helder studio built for the web (studio-web) and helder's
 #   toolchain as wasm in a worker there (compiler-web), one build of it for both;
-# - android: on an emulator: tests/pack/Hello.hx (helder run, adb), the
-#   screen fixture (tests/pack/Screen.hx: its window, safe area and the
-#   display's frames, a rotation, the background), helder dev's loop there
-#   (tests/os/dev/dev-android.mjs), the cube's window and touches
-#   (tests/gfx/android.sh), a drawn ui's touch fling (tests/os/android-touch.sh),
-#   SurfaceControl's layers against the textured compositor (tests/ui/android-layers.sh),
-#   MediaCodec's decoding and <Video> both ways (tests/media/android/android.sh),
-#   native.jni from TypeScript (tests/typescript/native/android.sh), the
-#   web view (tests/platform/webview-android.sh: a page through its scheme
-#   handler, cross-origin isolated, wasm, the bridge's round trip, a
-#   snapshot, examples/todo's web build in it; over a drawn window and on
-#   the whole screen), the JVM fixtures translated to dex
-#   (tests/pack/jvm.sh: their output against a JVM's, every class
-#   verified) and Play Billing through helder's Maven libraries
-#   (tests/pack/billing.sh: helder.store's Purchases, verified ahead of
-#   time, a short error without the Play Store, the library's objects read
-#   from fixture JSON; the libraries' downloads cached, bin/pack/cache/maven); the
-#   APKs' own checks are the headless job's pack lane;
-# - ios-simulator: two shards, an iPhone simulator each (tests/pack/simulator.sh:
-#   made and booting once the CLI and helder's compiler are built, while
-#   the apps build; shared by a shard's scripts through HELDER_IOS_SIMULATOR;
-#   deleted at the end): pack-webview, tests/pack/Hello.hx (helder run,
-#   simctl), the audio stream and the web view (tests/platform/webview-ios.sh,
-#   as Android's); gfx, the cube's window and a tap (tests/gfx/ios.sh:
-#   SimTap's clicks) and text input (tests/platform/textinput-ios.sh).
-#   That is a pull request's
-#   (IOS_SUITE=smoke); pushes to main and the nightly run the full suite:
-#   the assets, the screen fixture, the planets example, UIAccessibility,
-#   the cube's drags, fling and background, the whole-screen web view;
-# - ios-signing: the pack lane's iOS half on a Mac (PACK_ONLY=ios: the
-#   bundles also checked by codesign --verify, plutil -lint and assetutil,
-#   the static checks the simulator scripts made before), then an iPhone's
-#   app signed for distribution by helder with a throwaway identity,
-#   checked by codesign and assetutil;
+# - android: android-device on an API 34 emulator.
+# - ios-simulator: ios-device on an iPhone simulator, with two shards.
+#   Smoke on pull requests and full on main and nightly. The graphics shard
+#   also verifies Linux pack's iOS bundles with Apple's tools and tests distribution signing.
 # - desktop-macos, desktop-windows: the window lane (and helder's viewer,
 #   apps/viewer), helder/native from TypeScript (typescript-native:
 #   Objective-C, COM) and helder.gfx's shared textures between two
@@ -73,7 +43,7 @@
 #   to the docs alone skips the others;
 # - the viewer's releases are release.yml's (a tag viewer-v<version>);
 # - the npm packages' nightlies are npm.yml's.
-# gfx, gfx-3d, gfx-apps, browser, studio-web, android, ios-simulator, ios-signing,
+# gfx, gfx-3d, gfx-apps, browser, studio-web, android, ios-simulator,
 # fuzz and the desktops are not required (continue-on-error) while the
 # stack is unstable (android and ios-simulator were written without an
 # emulator, a simulator or a Mac: CI is where they run).
@@ -117,6 +87,22 @@ jobs:
               - '!**/*.md'
       - id: code
         run: echo "code=${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.code == 'true' }}" >> "$GITHUB_OUTPUT"
+      - if: steps.code.outputs.code == 'true'
+        uses: oven-sh/setup-bun@v2
+        with: {bun-version: '1.4.5'}
+      - name: Build the Linux CLI once
+        if: steps.code.outputs.code == 'true'
+        run: |
+          bun install --frozen-lockfile
+          node src/helder/cli/run.mjs help > /dev/null
+          tar -cf "$RUNNER_TEMP/helder-cli.tar" bin/cli/helder
+      - if: steps.code.outputs.code == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: cli-linux
+          path: ${{ runner.temp }}/helder-cli.tar
+          retention-days: 1
+          if-no-files-found: error
 
   # (two jobs: the pack lane, then the others 3 at once; beside them pack
   # took 254 s, 112 s alone, and was the job's minutes)
@@ -138,30 +124,43 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
         with: {cache: '${{ matrix.cache }}', node-version: 24}
+      - uses: ./.github/actions/use-ci-cli
+        if: matrix.part != 'soft'
       - name: Fonts (DejaVu Sans, for text and ui), libEGL and Mesa's llvmpipe
         # (helder test's host build links helder.gfx's libEGL.so.1 when a test
         # reaches the scene; nothing opens a display. llvmpipe: the pack
         # lane's store screenshots, rendered offscreen: STORE_SHOTS_REQUIRE)
         if: matrix.part != 'soft'
         run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends fonts-dejavu-core fonts-liberation libegl1 libegl-mesa0 libgl1-mesa-dri
+      - name: Android SDK tools for packaging checks
+        if: matrix.part == 'pack'
+        run: |
+          ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1 >> "$GITHUB_PATH"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
+          echo "BUNDLETOOL=$RUNNER_TEMP/bundletool.jar" >> "$GITHUB_ENV"
       - name: Headless checks
-        # (pack: the Android and iOS runtime objects fetched and required;
-        # the SDK's build tools on the PATH: zipalign, aapt, apksigner;
-        # bundletool: the App Bundle validated and its APKs built)
         env:
           STORE_SHOTS_REQUIRE: 1
           PACK_REQUIRE: 1
+        run: bun run test -k ${{ matrix.run }}
+      - name: Archive iOS bundles for Apple's tools
+        if: matrix.part == 'pack'
         run: |
-          export PATH="$PATH:$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-          curl -sSL --retry 3 -o "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
-          export BUNDLETOOL="$RUNNER_TEMP/bundletool.jar"
-          bun run test -k ${{ matrix.run }}
+          tar -C bin/pack -cf "$RUNNER_TEMP/ios-pack.tar" \
+            Packed-signed.ipa Hello-signed.ipa Hello.ipa Hello.app \
+            project/bin/ios-sim/Packed.app Screen.app Checksum.app Checksum.ipa
+      - if: matrix.part == 'pack'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-pack
+          path: ${{ runner.temp }}/ios-pack.tar
+          retention-days: 1
+          if-no-files-found: error
       - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
         uses: ./.github/actions/save
         with: {key: '${{ steps.setup.outputs.key }}', prefix: '${{ steps.setup.outputs.prefix }}'}
 
-  # (two jobs, 4 shards each: TS_PART, tests/typescript/run.mjs; one job's
-  # 4 cores took 5.5 min)
+  # Two TypeScript shards with four local workers each.
   typescript:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -179,10 +178,7 @@ jobs:
       - name: Fonts and libEGL (the programs rendering headless)
         run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends fonts-dejavu-core fonts-liberation libegl1 libegl-mesa0 libgl1-mesa-dri
       - name: The TypeScript frontend (tests/typescript/run.mjs, sharded)
-        env:
-          TS_JOBS: 4
-          TS_PART: ${{ matrix.part }}/2
-        run: bun run test typescript
+        run: bun run test typescript --shard ${{ matrix.part }}/2 --jobs 4
       - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
         uses: ./.github/actions/save
         with: {key: '${{ steps.setup.outputs.key }}', prefix: '${{ steps.setup.outputs.prefix }}'}
@@ -196,6 +192,7 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
         with: {cache: examples, node-version: 24}
+      - uses: ./.github/actions/use-ci-cli
       - name: Fonts (DejaVu Sans) and libEGL
         run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends fonts-dejavu-core fonts-liberation libegl1 libegl-mesa0 libgl1-mesa-dri
       - name: Every example built (the web builds the site job makes too, there)
@@ -226,6 +223,8 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
         with: {cache: site, node-version: 24}
+      - uses: ./.github/actions/use-ci-cli
+        if: needs.changes.outputs.code == 'true'
       - name: Fonts (DejaVu Sans, for the ui and text examples)
         run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends fonts-dejavu-core
       - name: Build
@@ -240,7 +239,7 @@ jobs:
         with: {key: '${{ steps.setup.outputs.key }}', prefix: '${{ steps.setup.outputs.prefix }}'}
 
   # The site's check (bun run site:check), its demos and docs pages in two
-  # shards (SITE_SHARD), a machine each: on one machine, two Chromiums'
+  # shards, a machine each: on one machine, two Chromiums'
   # SwiftShader starved each other's frames (a heavy demo's canvas beside
   # the other's); each is alone on its cores as main's single check was.
   site-check:
@@ -261,9 +260,7 @@ jobs:
       - uses: actions/download-artifact@v7
         with: {name: site-built, path: bin}
       - name: Check (the pages in Chromium)
-        env:
-          SITE_SHARD: ${{ matrix.shard }}/2
-        run: bun run site:check bin/site-check
+        run: bun run site:check --shard ${{ matrix.shard }}/2 bin/site-check
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: 'site-${{ matrix.shard }}', path: bin/site-check/*.png, retention-days: 7, if-no-files-found: ignore}
@@ -296,6 +293,7 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
         with: {cache: gfx}
+      - uses: ./.github/actions/use-ci-cli
       - name: System packages
         run: |
           sudo apt-get update -qq
@@ -307,7 +305,7 @@ jobs:
         run: sudo apt-get install -qqy --no-install-recommends weston wayland-protocols libwayland-dev libwayland-egl1 libxkbcommon0 xcompmgr libxtst6 plasma-wayland-protocols
       - name: gfx, audio, ui, helder run --headless, the shared textures and the story host across processes, Wayland (a headless weston), the platform's text, images and media decoders (Mesa llvmpipe, Xvfb; libavcodec, no VAAPI driver)
         # (two at once: headless-run alone was 171 s of the step's 235)
-        run: bun run test -k -j 2 headless-run gfx gfx-compute gfx-shared story-shared audio ui-draw wayland dbus system-text system-images canvas-gpu
+        run: bun run test -k -j 2 headless-run gfx gfx-compute gfx-shared story-shared audio ui-draw wayland dbus system-text system-images canvas-gpu sprite
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: images, path: "bin/gfx/**/*.png\nbin/headless-run/**/*.png\nbin/canvas/*.png\nbin/ui/**/*.png\nbin/text/*.png\nbin/os/**/*.png", retention-days: 7, if-no-files-found: ignore}
@@ -332,9 +330,7 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri libgles2 xvfb xauth fonts-dejavu-core fonts-inter libharfbuzz0b libfreetype6 fontconfig
       - name: helder.scene and helder.physics (Mesa llvmpipe, Xvfb)
         # (3 builds at once: the runner's 4 cores)
-        env:
-          JOBS: 3
-        run: bun run test 3d
+        run: bun run test 3d --jobs 3
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: images-3d, path: "bin/3d/**/*.png", retention-days: 7, if-no-files-found: ignore}
@@ -355,12 +351,13 @@ jobs:
       matrix:
         include:
           - {part: apps, lanes: demos viewer-package window}
-          - {part: studio, lanes: studio syntax-run story-host viewer-window}
+          - {part: studio, lanes: studio syntax-run story-host viewer-window app apps}
     steps:
       - uses: actions/checkout@v7
       - id: setup
         uses: ./.github/actions/setup
         with: {cache: 'gfx-${{ matrix.part }}'}
+      - uses: ./.github/actions/use-ci-cli
       - name: System packages
         run: |
           sudo apt-get update -qq
@@ -374,10 +371,7 @@ jobs:
         uses: ./.github/actions/save
         with: {key: '${{ steps.setup.outputs.key }}', prefix: '${{ steps.setup.outputs.prefix }}'}
 
-  # (four jobs, 3d-web's runs in three shards, SCENES_SHARD, a machine each:
-  # one run at a time on a machine's cores, as SwiftShader's frames need;
-  # the other lanes a job of their own. Two shards, the other lanes on the
-  # first: 371 and 328 s)
+  # Keep only one SwiftShader scene run active per machine.
   browser:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -388,10 +382,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {shard: 0, lanes: 3d-web}
-          - {shard: 1, lanes: 3d-web}
-          - {shard: 2, lanes: 3d-web}
-          - {shard: lanes, lanes: gfx-web ui-web canvas-web web canvas-doc audio-web gfx-compute-web}
+          - {shard: scenes, lanes: 3d-web}
+          - {shard: lanes, lanes: gfx-web ui-web canvas-web web canvas-doc audio-web gfx-compute-web touch-web jobs-web async-web}
     steps:
       - uses: actions/checkout@v7
       - id: setup
@@ -407,7 +399,6 @@ jobs:
           # and the post passes, transmission, levels of detail; main and the
           # nightly: every one in both)
           SCENES_WINDOW: ${{ github.event_name == 'pull_request' && 'gltf,textured,skin,gpuparticles,taa,motionblur,bloom,transmission,lod' || '' }}
-          SCENES_SHARD: ${{ matrix.shard }}/3
         run: bun run test -k ${{ matrix.lanes }}
       # (the frames each API drew: a golden's difference seen)
       - uses: actions/upload-artifact@v7
@@ -429,6 +420,7 @@ jobs:
         uses: ./.github/actions/setup
         # (bin/compiler-web kept: its brotli files, minutes at quality 11, reused for the same bytes)
         with: {cache: studio-web, playwright: 1.56.1, extra: bin/compiler-web}
+      - uses: ./.github/actions/use-ci-cli
       - name: Fonts, Mesa
         run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends fonts-dejavu-core libegl1 libegl-mesa0
       # (one job: compiler-web's toolchain is studio-web's too, built once in bin/compiler-web)
@@ -462,6 +454,7 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
         with: {cache: android}
+      - uses: ./.github/actions/use-ci-cli
       # (the Maven libraries billing.sh and jvm.sh fetch: billing's tree,
       # kotlin-stdlib; keyed by what names their versions)
       - name: Maven's libraries
@@ -470,20 +463,10 @@ jobs:
           path: bin/pack/cache/maven
           key: maven-${{ hashFiles('src/helder/pack/android/Maven.hx', 'tests/pack/jvm/JvmFixture.hx', 'src/helder/store/PurchasesAndroid.hx') }}
           restore-keys: maven-
-      - name: The CLI, Android's runtime objects, the device tests' apps (tests/gfx/android, the cube and its touches; tests/os/AndroidTouchTest.hx, a drawn ui's fling)
+      - name: Build the Android device fixtures
         env:
           PACK_REQUIRE: 1
-          HXMC_RT_DIR: ${{ github.workspace }}/bin/pack/rt
-          HELDER_CACHE: ${{ github.workspace }}/bin/pack/cache
-        run: |
-          node src/helder/cli/run.mjs help > /dev/null
-          node tests/pack/runtime.mjs bin/pack/rt
-          mkdir -p bin/pack/cache
-          bin/cli/helder build tests/gfx/android --target android-x86_64 -o bin/pack/AndroidTest.apk
-          bin/cli/helder build tests/os/AndroidTouchTest.hx --target android-x86_64 -o bin/pack/AndroidTouchTest.apk
-          bin/cli/helder build tests/ui/AndroidLayersTest.hx --target android-x86_64 -o bin/pack/AndroidLayersTest.apk
-          bin/cli/helder build tests/media/android/MediaAndroidTest.hx --target android-x86_64 -o bin/pack/MediaAndroidTest.apk
-          bin/cli/helder build tests/media/android/VideoStill.hx --target android-x86_64 -o bin/pack/VideoStill.apk
+        run: bun run test android-device --build-only
       - name: KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -503,17 +486,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -camera-back none
-          script: |
-            sh tests/pack/android.sh bin/cli/helder bin/pack/android
-            node tests/os/dev/dev-android.mjs bin/cli/helder bin/pack/dev-emulator
-            sh tests/gfx/android.sh bin/pack/AndroidTest.apk bin/pack/android-gfx
-            sh tests/os/android-touch.sh bin/pack/AndroidTouchTest.apk bin/pack/android-gfx
-            sh tests/ui/android-layers.sh bin/pack/AndroidLayersTest.apk bin/pack/android-layers
-            sh tests/media/android/android.sh bin/pack/MediaAndroidTest.apk bin/pack/VideoStill.apk bin/pack/android-media
-            sh tests/typescript/native/android.sh bin/cli/helder bin/pack/android-ts
-            sh tests/platform/webview-android.sh bin/cli/helder bin/pack/android-webview
-            sh tests/pack/jvm.sh bin/pack/android-jvm
-            sh tests/pack/billing.sh bin/cli/helder bin/pack/android-billing
+          script: bun run test android-device --prebuilt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -539,103 +512,48 @@ jobs:
         uses: ./.github/actions/save
         with: {key: '${{ steps.setup.outputs.key }}', prefix: '${{ steps.setup.outputs.prefix }}'}
 
-  # iOS on an iPhone simulator of a macOS runner (Apple silicon: hxmc's
-  # ios-sim-arm64), as hxmc's CI. One simulator for the job: made and
-  # booting first (its first boot on a fresh runner is minutes), while the
-  # CLI and every app the scripts install are built (IOS_BUILD_ONLY, the
-  # three scripts at once); then the scripts on it (HELDER_IOS_SIMULATOR,
-  # IOS_PREBUILT: the builds kept): tests/pack/ios.sh (helder run --target
-  # ios -d <it>: installed, launched, the hello line from the app's output;
-  # the audio stream; full: the assets, tests/pack/Screen.hx checked by
-  # tests/pack/screen.mjs, the planets example, UIAccessibility),
-  # tests/gfx/ios.sh, tests/platform/webview-ios.sh, textinput-ios.sh (gfx's
-  # shard: fields typed into, under the Main Thread Checker, 20 s). IOS_SUITE: smoke on a
-  # pull request, full on main and nightly.
-  # (two shards, a simulator each: its boot and first app, three and a half
-  # minutes, the floor of both; pack-webview's builds take about that
-  # beside it, gfx's a minute. The CLI and helder's compiler built before
-  # the simulator is made: beside its first boot they took 245 and 190 s,
-  # 4 and 17 s without it; the apps while it boots. One job: 910 s)
   ios-simulator:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: [changes, headless]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' }}
     runs-on: macos-15
     continue-on-error: true
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: [pack-webview, gfx]
+        include:
+          - {index: 0, name: pack-webview}
+          - {index: 1, name: gfx}
     env:
       IOS_SUITE: ${{ github.event_name == 'pull_request' && 'smoke' || 'full' }}
     steps:
       - uses: actions/checkout@v7
-      # (setup first: beside a booting simulator, setup-node and setup-bun
-      # took 1 and 3 minutes, 20 s otherwise)
       - id: setup
         uses: ./.github/actions/setup
-        with: {cache: 'ios-simulator-${{ matrix.shard }}'}
-      - name: The CLI and helder's compiler, before the simulator
+        with: {cache: 'ios-simulator-${{ matrix.name }}'}
+      - name: Warm helder's compiler before simulator boot
+        run: node src/helder/compiler/build.mjs > /dev/null
+      - name: Run the iOS simulator suite
+        run: bun run test ios-device --shard ${{ matrix.index }}/2
+      - name: Fetch Linux pack's iOS bundles
+        if: ${{ !cancelled() && matrix.index == 1 && needs.headless.result == 'success' && steps.setup.outcome == 'success' }}
+        id: ios-pack
+        uses: actions/download-artifact@v7
+        with:
+          name: ios-pack
+          path: ${{ runner.temp }}
+      - name: Check the bundles and distribution signing with Apple's tools
+        if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
+        env:
+          PACK_PREBUILT: 1
         run: |
-          set -u
-          node src/helder/cli/run.mjs help > /dev/null &
-          a=$!
-          node src/helder/compiler/build.mjs > /dev/null &
-          b=$!
-          status=0
-          for p in $a $b; do wait $p || status=1; done
-          exit $status
-      - name: A simulator booting (tests/pack/simulator.sh) while the apps build (IOS_BUILD_ONLY)
-        run: |
-          set -u
-          sh tests/pack/simulator.sh create helder-ci > "$RUNNER_TEMP/udid" &
-          s=$!
-          status=0
-          if [ "${{ matrix.shard }}" = pack-webview ]; then
-            IOS_BUILD_ONLY=1 sh tests/platform/webview-ios.sh bin/cli/helder bin/pack/ios-webview > "$RUNNER_TEMP/build-webview.txt" 2>&1 &
-            a=$!
-            IOS_BUILD_ONLY=1 sh tests/pack/ios.sh bin/cli/helder bin/pack/ios || status=1
-            wait $a || status=1
-            cat "$RUNNER_TEMP/build-webview.txt"
-          else
-            bin/cli/helder build tests/gfx/SimTap.hx -o bin/pack/SimTap &
-            a=$!
-            IOS_BUILD_ONLY=1 sh tests/platform/textinput-ios.sh bin/cli/helder bin/pack/ios-textinput > "$RUNNER_TEMP/build-textinput.txt" 2>&1 &
-            b=$!
-            bin/cli/helder build tests/gfx/ios --target ios-sim -o bin/pack/IosTest.app || status=1
-            wait $a || status=1
-            wait $b || status=1
-            cat "$RUNNER_TEMP/build-textinput.txt"
-          fi
-          echo "IOS_PREBUILT=1" >> "$GITHUB_ENV"
-          wait $s || status=1
-          udid=$(cat "$RUNNER_TEMP/udid")
-          [ -n "$udid" ] && echo "HELDER_IOS_SIMULATOR=$udid" >> "$GITHUB_ENV" || status=1
-          exit $status
-      # (each device step its own checks, also after another's failure; none
-      # without the setup: no CLI, nothing to run but timeouts)
-      - name: Hello and the audio stream on the simulator (tests/pack/ios.sh)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.shard == 'pack-webview' }}
-        run: sh tests/pack/ios.sh bin/cli/helder bin/pack/ios
-      - name: The cube and its touches on the simulator (tests/gfx/ios.sh, SimTap's clicks)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.shard == 'gfx' }}
-        run: sh tests/gfx/ios.sh bin/pack/IosTest.app bin/pack/ios-gfx "$PWD/bin/pack/SimTap"
-      - name: Text input on the simulator, UIKit on its main thread (tests/platform/textinput-ios.sh)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.shard == 'gfx' }}
-        run: sh tests/platform/textinput-ios.sh bin/cli/helder bin/pack/ios-textinput
-      - name: The web view on the simulator (tests/platform/webview-ios.sh)
-        # (also when Hello's step failed: their checks are their own)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.shard == 'pack-webview' }}
-        run: sh tests/platform/webview-ios.sh bin/cli/helder bin/pack/ios-webview
-      - name: The simulator deleted
-        if: always()
-        run: |
-          cat "${TMPDIR:-/tmp}"/helder-simulator-*.log 2> /dev/null || true
-          [ -z "${HELDER_IOS_SIMULATOR:-}" ] || sh tests/pack/simulator.sh delete "$HELDER_IOS_SIMULATOR"
+          mkdir -p bin/pack
+          tar -C bin/pack -xf "$RUNNER_TEMP/ios-pack.tar"
+          bun run test signing
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ios-${{ matrix.shard }}
+          name: ios-${{ matrix.name }}
           path: |
             bin/pack/ios/*.txt
             bin/pack/ios/*.png
@@ -647,41 +565,6 @@ jobs:
             bin/pack/ios-textinput/*.png
           retention-days: 7
           if-no-files-found: ignore
-      - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
-        uses: ./.github/actions/save
-        with: {key: '${{ steps.setup.outputs.key }}', prefix: '${{ steps.setup.outputs.prefix }}'}
-
-  # The iOS bundles' checks that need a Mac but no simulator: the pack
-  # lane's iOS half (PACK_ONLY=ios: tests/pack/PackCheck.hx on every .app
-  # and .ipa, there with codesign --verify --strict, plutil -lint and
-  # assetutil), then an iPhone's app signed for distribution without Apple's
-  # tools (helder.pack.apple.CodeSign, tests/pack/signing's throwaway CA and
-  # profile), checked by them: codesign --verify --deep --strict, its
-  # entitlements and requirement, assetutil --info on the icon's Assets.car
-  # (tests/pack/signing/verify.sh). App Store Connect's acceptance is a
-  # TestFlight upload with the owner's account (src/helder/pack/README.md).
-  ios-signing:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: macos-15
-    continue-on-error: true
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - id: setup
-        uses: ./.github/actions/setup
-        with: {cache: ios-signing}
-      - name: The iOS bundles checked by Apple's tools too (pack, PACK_ONLY=ios)
-        env:
-          PACK_ONLY: ios
-          PACK_REQUIRE: 1
-        run: bun run test pack
-      - name: Signed by helder, checked by codesign and assetutil
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: sh tests/pack/signing/verify.sh
-      - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
-        uses: ./.github/actions/save
-        with: {key: '${{ steps.setup.outputs.key }}', prefix: '${{ steps.setup.outputs.prefix }}'}
 
   # The desktops beside Linux's: macOS (Apple silicon) and Windows, their
   # windows (the window lane: a drop through each system's own mechanism,
@@ -708,9 +591,7 @@ jobs:
         run: bun run test -k os window viewer viewer-window viewer-app viewer-package store system-images system-text typescript-native gfx-shared story-shared gfx-compute
       - name: The web view (tests/platform/webview-macos.sh, WKWebView in a drawn window)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: |
-          node src/helder/cli/run.mjs help > /dev/null
-          sh tests/platform/webview-macos.sh bin/cli/helder bin/pack/macos-webview
+        run: bun run test webview-macos
       - uses: actions/upload-artifact@v7
         if: always()
         # (and CoreText's sheets for the text-quality lane: tests/text/coretext/sheets is a copy of bin/text/coretext)
