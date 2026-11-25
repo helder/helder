@@ -140,11 +140,16 @@ class MacWindow {
 		ObjC.release(gravity);
 		Msg.vPtr(view, ObjC.sel("setLayer:"), layer);
 		Msg.vBool(view, ObjC.sel("setWantsLayer:"), true);
+		// DIAG: the window's CAMetalLayer's background YELLOW; the content view's ORANGE
+		Msg.vPtr(layer, ObjC.sel("setBackgroundColor:"), diagCg(0xFFFFFF00));
+		Msg.vBool(content, ObjC.sel("setWantsLayer:"), true);
+		Msg.vPtr(Msg.id(content, ObjC.sel("layer")), ObjC.sel("setBackgroundColor:"), diagCg(0xFFFF8000));
 		surface = new Surface(Cocoa, layer, view, width, height);
 		// (transparent: the window and its layer not opaque, nothing drawn behind the layer's pixels)
 		if (owner.clear) {
 			Msg.vBool(window, ObjC.sel("setOpaque:"), false);
-			Msg.vPtr(window, ObjC.sel("setBackgroundColor:"), Msg.id(ObjC.cls("NSColor"), ObjC.sel("clearColor")));
+			// DIAG: the window's background BLUE (was clear)
+			Msg.vPtr(window, ObjC.sel("setBackgroundColor:"), diagNs(0xFF0000FF));
 			Msg.vBool(layer, ObjC.sel("setOpaque:"), false);
 			surface.see(true);
 		}
@@ -468,6 +473,50 @@ class MacWindow {
 		if (on == Msg.b(window, ObjC.sel("ignoresMouseEvents"))) Msg.vBool(window, ObjC.sel("setIgnoresMouseEvents:"), !on);
 	}
 
+	// DIAG: colours and a log of the layers' frames (/tmp/helder-zoom.log)
+	static function diagNs(argb:Int):Ptr
+		return Msg.idFloatFloatFloatFloat(ObjC.cls("NSColor"), ObjC.sel("colorWithSRGBRed:green:blue:alpha:"), (argb >> 16 & 255) / 255,
+			(argb >> 8 & 255) / 255, (argb & 255) / 255, (argb >>> 24) / 255);
+
+	static function diagCg(argb:Int):Ptr
+		return Msg.id(Runtime.objc_retain(diagNs(argb)), ObjC.sel("CGColor"));
+
+	static final diagStart = haxe.Timer.stamp();
+
+	function diagDump(why:String) {
+		var out = new StringBuf();
+		function r(f:CGRect):String
+			return '${Math.round(f.origin.x)},${Math.round(f.origin.y)} ${Math.round(f.size.width)}x${Math.round(f.size.height)}';
+		function cls(o:Ptr):String
+			return ObjC.string(Msg.id(Msg.id(o, ObjC.sel("class")), ObjC.sel("description")));
+		out.add('${Math.round((haxe.Timer.stamp() - diagStart) * 1000)} ms $why live=${Msg.b(window, ObjC.sel("inLiveResize"))} window ${r(Msg.rect(window, ObjC.sel("frame")))}');
+		out.add(' content ${r(Msg.rect(Msg.id(window, ObjC.sel("contentView")), ObjC.sel("bounds")))} view ${r(Msg.rect(view, ObjC.sel("frame")))}');
+		if (!effect.isNull()) out.add(' material ${r(Msg.rect(effect, ObjC.sel("frame")))}');
+		if (!fillView.isNull()) out.add(' fill ${r(Msg.rect(fillView, ObjC.sel("frame")))}${Msg.b(fillView, ObjC.sel("isHidden")) ? " hidden" : ""}');
+		out.add("\n");
+		function walk(l:Ptr, depth:Int) {
+			var line = '  ${StringTools.lpad("", " ", depth * 2)}${cls(l)} frame ${r(Msg.rect(l, ObjC.sel("frame")))}';
+			if (Msg.bPtr(l, ObjC.sel("respondsToSelector:"), ObjC.sel("drawableSize"))) {
+				var d = Msg.rect(l, ObjC.sel("bounds"));
+				line += ' bounds ${r(d)}';
+			}
+			var g = Msg.id(l, ObjC.sel("contentsGravity"));
+			if (!g.isNull()) line += ' gravity ${ObjC.string(g)}';
+			if (Msg.b(l, ObjC.sel("isHidden"))) line += " hidden";
+			out.add(line + "\n");
+			var subs = Msg.id(l, ObjC.sel("sublayers"));
+			if (subs.isNull()) return;
+			for (i in 0...Msg.i(subs, ObjC.sel("count")).toInt())
+				walk(Msg.idInt(subs, ObjC.sel("objectAtIndex:"), i), depth + 1);
+		}
+		walk(Msg.id(Msg.id(window, ObjC.sel("contentView")), ObjC.sel("layer")), 0);
+		try {
+			var f = sys.io.File.append("/tmp/helder-zoom.log");
+			f.writeString(out.toString());
+			f.close();
+		} catch (_:Dynamic) {}
+	}
+
 	// (Window.backdrop: an NSVisualEffectView behind the window, its
 	// material hudWindow 13, underWindowBackground 21 or sidebar 7 (its
 	// state following the window's, as Finder's), or an NSGlassEffectView
@@ -482,12 +531,15 @@ class MacWindow {
 				effect = Ptr.nil();
 			}
 			if (b == None) return true;
-			var cls = b == Glass ? ObjC.cls("NSGlassEffectView") : ObjC.cls("NSVisualEffectView");
+			// DIAG: the material a plain GREEN view
+			var cls = ObjC.cls("NSView");
 			if (cls.isNull()) return false;
 			var content = Msg.id(window, ObjC.sel("contentView"));
 			effect = Msg.idRect(Msg.id(cls, ObjC.sel("alloc")), ObjC.sel("initWithFrame:"), Msg.rect(content, ObjC.sel("bounds")));
 			Msg.vInt(effect, ObjC.sel("setAutoresizingMask:"), 18);
-			if (b != Glass) {
+			Msg.vBool(effect, ObjC.sel("setWantsLayer:"), true);
+			Msg.vPtr(Msg.id(effect, ObjC.sel("layer")), ObjC.sel("setBackgroundColor:"), diagCg(0xFF00FF00));
+			if (false) {
 				// (behind the window, always active; a sidebar's as the window is)
 				Msg.vInt(effect, ObjC.sel("setBlendingMode:"), 0);
 				Msg.vInt(effect, ObjC.sel("setMaterial:"), b == Blur ? 13 : b == Sidebar ? 7 : 21);
@@ -544,7 +596,8 @@ class MacWindow {
 		Msg.vRect(fillView, ObjC.sel("setFrame:"), rect.value);
 		Msg.vInt(fillView, ObjC.sel("setAutoresizingMask:"), 18);
 		Msg.vBool(fillView, ObjC.sel("setHidden:"), false);
-		var c = fillColor, pool = Runtime.objc_autoreleasePoolPush();
+		// DIAG: the fill RED
+		var c = 0xFFFF0000, pool = Runtime.objc_autoreleasePoolPush();
 		var color = Msg.idFloatFloatFloatFloat(ObjC.cls("NSColor"), ObjC.sel("colorWithSRGBRed:green:blue:alpha:"), (c >> 16 & 255) / 255,
 			(c >> 8 & 255) / 255, (c & 255) / 255, (c >>> 24) / 255);
 		Msg.vPtr(Msg.id(fillView, ObjC.sel("layer")), ObjC.sel("setBackgroundColor:"), Msg.id(color, ObjC.sel("CGColor")));
@@ -954,6 +1007,7 @@ class MacWindow {
 
 	static function resizedLive(note:Ptr) {
 		var w = find(Msg.id(note, ObjC.sel("object")));
+		if (w != null) w.diagDump("windowDidResize");
 		if (w != null) w.keepControls();
 		// (a strip wider than the window was: its width again)
 		if (w != null && w.backdropWide != null) w.placeBackdrop();
@@ -999,6 +1053,8 @@ class MacWindow {
 	@:hxmc.callback static function liveFrame(self:Ptr, cmd:Ptr, t:Ptr):Void {
 		var s = haxe.Timer.stamp();
 		frameLive();
+		for (w in open)
+			w.diagDump("liveFrame");
 		held += haxe.Timer.stamp() - s;
 	}
 

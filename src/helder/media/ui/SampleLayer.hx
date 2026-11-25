@@ -83,6 +83,9 @@ class SampleLayer {
 		var l = layer = helder.os.OsThread.get(() -> {
 			var l = Msg.id(Msg.id(ObjC.cls("AVSampleBufferDisplayLayer"), ObjC.sel("alloc")), ObjC.sel("init"));
 			Msg.vBool(l, ObjC.sel("setMasksToBounds:"), true);
+			// DIAG: the video layer's background CYAN
+			Msg.vPtr(l, ObjC.sel("setBackgroundColor:"), Msg.id(Runtime.objc_retain(Msg.idFloatFloatFloatFloat(ObjC.cls("NSColor"),
+				ObjC.sel("colorWithSRGBRed:green:blue:alpha:"), 0, 1, 1, 1)), ObjC.sel("CGColor")));
 			l;
 		});
 		timebase = Arena.scopedValue(a -> {
