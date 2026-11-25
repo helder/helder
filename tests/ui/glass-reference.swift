@@ -1,7 +1,7 @@
 // The system's Liquid Glass over a background, rendered offscreen
 // (macOS 26: NSGlassEffectView in a window, then its layers drawn by
 // CARenderer, as the window server draws them, with no screen capture):
-// the references the drawn glass is tuned to (tests/ui/GlassTest.hx).
+// the references the drawn glass is tuned to (tests/ui/GlassCheck.hx).
 //   swiftc -O tests/ui/glass-reference.swift -o bin/glass-reference
 //   glass-reference <background.png> <out.png> <scale> [dark] <glass>...
 // each glass "x,y,w,h,radius,style,tint" in points (style 0 regular, 1

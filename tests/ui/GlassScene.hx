@@ -1,7 +1,7 @@
 import helder.ui.*;
 
-// Glass over the backgrounds Liquid Glass is compared on (GlassWindow: the
-// system's, GlassTest: drawn): stripes, a gradient, text, a photo; on each
+// Glass over the backgrounds Liquid Glass is compared on (GlassWindowCheck: the
+// system's, GlassCheck: drawn): stripes, a gradient, text, a photo; on each
 // a regular capsule with a label, clear glass with rounded corners, and a
 // tinted regular circle; with group, two glass merging in a <glass-group>.
 // Its text in helder's own Inter (embedded): the same glyphs on every

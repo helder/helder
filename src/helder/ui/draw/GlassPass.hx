@@ -12,7 +12,7 @@ import helder.ui.draw.GlassShader;
 // recorded after it (GpuHost.beforePass: blurred along x, then y, then the
 // glass), the glass's texture drawn in its place (TextureCanvas.gpuTexture),
 // over its box and its shadow's margin. Its look in points, tuned against
-// the system's (tests/ui/GlassTest.hx: macOS 26's NSGlassEffectView).
+// the system's (tests/ui/GlassCheck.hx: macOS 26's NSGlassEffectView).
 class GlassPass {
 	// the look, regular and clear: the blur's sigma, the rim's displacement,
 	// the bevel's width, the rim light's width and strength, the frost, the
