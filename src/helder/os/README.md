@@ -382,6 +382,17 @@ window transparent, its background clear unless given. #115's
 `apple.Glass` is glass in the layer tree; a window's backdrop is a view of
 its own under it all, so it doesn't use it.
 
+`backdropWidth` keeps the material to a strip along the left edge (a
+sidebar's; 0 none) and `fill` (0xAARRGGBB) colours the rest, under the
+window's pixels: what a resize's new pixels show until their frame comes.
+macOS keeps the last frame at the top left until then (the layer's
+`contentsGravity`), the rest showing what is under it; a material across
+the whole window showed the desktop's blur there (beside a picture as the
+window zoomed: a purple wallpaper's). macOS's: an opaque view beside the
+material, both re-placed as the window resizes; elsewhere the backdrop
+fills the window. `tests/os/WindowCheck.hx` checks the two views' frames
+and the fill's colour through random resizes, widths, backdrops and fills.
+
 Tests: `tests/ui/ShapeWindowCheck.hx` (the frame
 read back; macOS's capture of the window, Windows' screen over an opaque
 window behind, X11's 32-bit pixels and the composed screen, weston's

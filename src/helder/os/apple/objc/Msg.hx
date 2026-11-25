@@ -22,6 +22,7 @@ class Msg {
 	static function idInt(self:Ptr, sel:Ptr, a:Int64):Ptr;
 	static function idFloat(self:Ptr, sel:Ptr, a:Float):Ptr;
 	static function idFloatBool(self:Ptr, sel:Ptr, a:Float, b:Bool):Ptr;
+	static function idFloatFloatFloatFloat(self:Ptr, sel:Ptr, a:Float, b:Float, c:Float, d:Float):Ptr;
 	static function idIntPtr(self:Ptr, sel:Ptr, a:Int64, b:Ptr):Ptr;
 	static function idFloatPtrPtrPtrBool(self:Ptr, sel:Ptr, a:Float, b:Ptr, c:Ptr, d:Ptr, e:Bool):Ptr;
 	static function idIntInt(self:Ptr, sel:Ptr, a:Int64, b:Int64):Ptr;

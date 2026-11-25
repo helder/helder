@@ -166,6 +166,13 @@ class Marks {
 		wake();
 	}
 
+	// frames shown now that were there before (the blank sheet's, unveiled by the first prompt): risen into place
+	public function rise(names:Array<String>) {
+		var t = Clock.now, k = 0;
+		arrivals(arrivalList = arrivalList.concat([for (n in names) {screen: n, at: t + STAGGER * k++}]));
+		wake();
+	}
+
 	// (a program's screen's tree asked: the nodes whose markup the edit made)
 	function find(w:Wait, name:String) {
 		var pr = studio.previews, p = studio.project, s = pr?.screen(name);
@@ -259,7 +266,16 @@ class Marks {
 
 	// (what loops while it is on: an agent at work (its halo), a done note
 	// shown, a frame not drawn yet (its shimmer))
+	// the canvas' places held (Watch's queued blocks: their shimmer on this clock, while the canvas waits)
+	public function hold() {
+		holding = true;
+		wake();
+	}
+
+	var holding = false;
+
 	function busy():Bool {
+		if (holding && studio.waiting()) return true;
 		var pr = studio.presence, at = pr.now();
 		if (Lambda.exists(pr.list(), p -> p.working || (p.doneAt > 0 && at - p.doneAt < DONE))) return true;
 		var pv = studio.previews;
