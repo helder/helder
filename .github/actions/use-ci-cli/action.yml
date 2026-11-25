@@ -1,14 +1,16 @@
 name: use-ci-cli
-description: Install the Linux CLI built by this workflow run
+description: Install the platform CLI built by this workflow run
 runs:
   using: composite
   steps:
     - uses: actions/download-artifact@v7
       with:
-        name: cli-linux
+        name: cli-${{ runner.os == 'macOS' && 'macos' || 'linux' }}
         path: ${{ runner.temp }}
     - shell: bash
       run: |
-        tar -xf "$RUNNER_TEMP/helder-cli.tar"
+        archive="helder-cli.tar"
+        if [ "$RUNNER_OS" = macOS ]; then archive="helder-macos-cli.tar"; fi
+        tar -xf "$RUNNER_TEMP/$archive"
         touch bin/cli/helder
         echo "RUN_CLI_BUILT=1" >> "$GITHUB_ENV"

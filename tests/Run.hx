@@ -545,7 +545,7 @@ class Run {
 		if (own) udid = output("sh", ["tests/pack/simulator.sh", "create", "helder-test"]).trim();
 		var pack = shardTotal == 1 || shardIndex == 0;
 		var gfx = shardTotal == 1 || shardIndex == 1;
-		var app = "bin/pack/IosTest.app", tap = FileSystem.fullPath("bin/pack/SimTap");
+		var app = "bin/pack/IosTest.app", tap = Path.join([Sys.getCwd(), "bin/pack/SimTap"]);
 		var hello = ["sh", "tests/pack/ios.sh", h, "bin/pack/ios"];
 		var webview = ["sh", "tests/platform/webview-ios.sh", h, "bin/pack/ios-webview"];
 		var text = ["sh", "tests/platform/textinput-ios.sh", h, "bin/pack/ios-textinput"];

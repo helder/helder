@@ -73,6 +73,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.code.outputs.code }}
+      mac-cli: ${{ steps.mac-cli-upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
       - id: filter
@@ -101,6 +102,30 @@ jobs:
         with:
           name: cli-linux
           path: ${{ runner.temp }}/helder-cli.tar
+          retention-days: 1
+          if-no-files-found: error
+      - name: Build the macOS CLI once
+        id: mac-cli
+        if: steps.code.outputs.code == 'true'
+        continue-on-error: true
+        run: |
+          v=$(node -p "require('./node_modules/@hxmc/cli/package.json').version")
+          pkg=$(npm pack --silent --pack-destination "$RUNNER_TEMP" "@hxmc/darwin-arm64@$v")
+          rt="$RUNNER_TEMP/macos-runtime"
+          out="$RUNNER_TEMP/macos-cli"
+          mkdir -p "$rt" "$out/bin/cli"
+          tar -xf "$RUNNER_TEMP/$pkg" -C "$rt" package/macos-arm64
+          HXMC_RT_DIR="$rt/package" node node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs \
+            -D hxmc.markup-braces -D hxmc.target=macos-arm64 -D helder.os=macos \
+            -cp src -main helder.cli.Cli --custom-target "hxmc=$out/bin/cli/helder"
+          tar -C "$out" -cf "$RUNNER_TEMP/helder-macos-cli.tar" bin/cli/helder
+      - id: mac-cli-upload
+        if: steps.mac-cli.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: cli-macos
+          # Archive names in runner.temp are unique across jobs.
+          path: ${{ runner.temp }}/helder-macos-cli.tar
           retention-days: 1
           if-no-files-found: error
 
@@ -531,6 +556,8 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
         with: {cache: 'ios-simulator-${{ matrix.name }}'}
+      - uses: ./.github/actions/use-ci-cli
+        if: needs.changes.outputs.mac-cli != ''
       - name: Warm helder's compiler before simulator boot
         run: node src/helder/compiler/build.mjs > /dev/null
       - name: Run the iOS simulator suite
@@ -546,6 +573,7 @@ jobs:
         if: ${{ !cancelled() && steps.ios-pack.outcome == 'success' }}
         env:
           PACK_PREBUILT: 1
+          RUN_CLI_BUILT: 1
         run: |
           mkdir -p bin/pack
           tar -C bin/pack -xf "$RUNNER_TEMP/ios-pack.tar"
@@ -580,6 +608,8 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
         with: {cache: desktop-macos}
+      - uses: ./.github/actions/use-ci-cli
+        if: needs.changes.outputs.mac-cli != ''
       - name: macOS x86-64's runtime objects (the universal bundle's second slice)
         run: |
           v=$(node -p "require('./node_modules/@hxmc/cli/package.json').version")
@@ -591,6 +621,8 @@ jobs:
         run: bun run test -k os window viewer viewer-window viewer-app viewer-package store system-images system-text typescript-native gfx-shared story-shared gfx-compute
       - name: The web view (tests/platform/webview-macos.sh, WKWebView in a drawn window)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          RUN_CLI_BUILT: 1
         run: bun run test webview-macos
       - uses: actions/upload-artifact@v7
         if: always()
