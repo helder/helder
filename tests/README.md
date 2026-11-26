@@ -35,7 +35,7 @@ in [CONTRIBUTING.md](../CONTRIBUTING.md#tests).
 
 | Lane | Checks |
 | --- | --- |
-| `css` | helder.css's property table (src/helder/css/CssData.hx, from @webref/css) against WPT's cases read statically (tests/css/CssCheck.hx, natively): values.json's properties all in the table, its rows, selectors.json's and reftests.json's fields, every property's and type's grammar parsed; the grammars' own tests are the test lane's (CssGrammars.test.hx). tests/css/README.md has the counts: values per module, reftests per chapter, what is out and why |
+| `css` | helder.css's property table (src/helder/css/CssData.hx, from @webref/css) and values against WPT's cases read statically and css-parsing-tests' colours (tests/css, natively): CssCheck: values.json's properties all in the table, its rows, selectors.json's and reftests.json's fields, every property's and type's grammar parsed; CssValuesCheck: each value case parsed, serialized and computed, values-manifest.json's required ones passing, its pending ones failing (BLESS=1 writes it); the grammars' and values' own tests are the test lane's (CssGrammars.test.hx, CssValues.test.hx). tests/css/README.md has the counts |
 
 ## Images and PDF (lanes/Image.hx)
 

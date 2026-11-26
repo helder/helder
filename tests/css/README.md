@@ -53,7 +53,7 @@ helder.css's checks, against cases of
 statically, natively:
 
 ```sh
-bun run test css
+bun run test css            # BLESS=1: values-manifest.json's pending cases and the counts below; SHOW=1: each failure
 ```
 
 - `fixtures/values.json`: WPT's calls of its parsing, computed and
@@ -80,9 +80,81 @@ bun run test css
   `history`, `userstyle`, `http`, `scroll`), and those of deferred features
   (multicol, writing modes, footnotes, `@layer`, `@container`, shapes,
   regions, forms, 3D transforms), by their help links or their CSS.
-- `CssCheck.hx`: the lane. values.json's properties are the table's, every
-  row has its shape and file, the other fixtures their fields, and every
-  grammar of the table parses.
+- `fixtures/colors`: css-parsing-tests' 13 colour files (CC0, `LICENSE`),
+  each a list of inputs and their computed colours (null: invalid), copied
+  by `import-colors.mjs` at the revision manifest.json pins: `<color>` is
+  this lane's, CSS Color 4, not the syntax lane's.
+- `CssCheck.hx`: values.json's properties are the table's, every row has
+  its shape and file, the other fixtures their fields, and every grammar
+  of the table parses.
+- `CssValuesCheck.hx`: the values' coverage gate, as the layout
+  conformance's: every case of values.json and the colour files is run
+  and required to pass unless `values-manifest.json`'s `pending` gives
+  why; a pending case that passes fails the run too, until BLESS=1
+  requires it. valid: the value parses and serializes to the expected
+  text (any of a list; numbers within the row's epsilon); invalid: it
+  doesn't parse; computed: it computes to the expected text in the
+  default context (16px fonts, an 800x600 viewport, black text; the tests'
+  own sizes and colours are pending); inherits: the table's flag, the
+  initial value computed; shorthand: pending until shorthands expand to
+  their longhands. A colour where css-parsing-tests and WPT disagree
+  (lab()'s L unclamped, rgb()'s fractions kept) follows WPT and is
+  pending in css-parsing-tests with that reason.
+
+### Values
+
+<!-- values -->
+18010 of 27459 cases pass (65.6%), 9449 pending:
+
+| Module | Pass | Pending |
+| --- | --- | --- |
+| colors | 4600 | 3461 |
+| css-align-3 | 661 | 100 |
+| css-backgrounds-3 | 1386 | 392 |
+| css-box-3 | 187 | 27 |
+| css-break-3 | 94 | 2 |
+| css-cascade-4 | 10 | 0 |
+| css-color-4 | 6499 | 4351 |
+| css-content-3 | 229 | 18 |
+| css-display-3 | 284 | 9 |
+| css-flexbox-1 | 193 | 109 |
+| css-fonts-4 | 755 | 140 |
+| css-grid-1 | 854 | 353 |
+| css-images-3 | 125 | 12 |
+| css-inline-3 | 129 | 26 |
+| css-lists-3 | 203 | 30 |
+| css-masking-1 | 11 | 1 |
+| css-overflow-3 | 49 | 6 |
+| css-page-3 | 20 | 1 |
+| css-page-floats-3 | 31 | 0 |
+| css-position-3 | 182 | 74 |
+| css-sizing-3 | 444 | 156 |
+| css-tables-3 | 39 | 6 |
+| css-text-3 | 408 | 74 |
+| css-text-decor-3 | 254 | 39 |
+| css-transforms-1 | 236 | 53 |
+| css-ui-3 | 106 | 8 |
+| css-writing-modes-3 | 21 | 1 |
+
+| Pending because | Cases |
+| --- | --- |
+| Color 5 (color-mix(), relative colours, light-dark(), contrast-color(), past checkpoint 1's Color 4) | 4027 |
+| css-parsing-tests leaves lab() and lch() unclamped (WPT: L in its range, C at least 0) | 2760 |
+| differs | 1203 |
+| drafts past checkpoint 1 (Values 5, Color 6, functions, -webkit-image-set()) | 448 |
+| shorthand: serialized from its longhands | 303 |
+| computed: grid tracks need layout | 210 |
+| shorthand: longhands not expanded yet | 168 |
+| computed: the test's own sizes (font size, containing block) | 121 |
+| css-parsing-tests keeps rgb()'s fractions (WPT: rounded) | 88 |
+| inherits: the initial value is prose or not computed | 52 |
+| computed: not without the cascade or layout | 30 |
+| computed: url() made absolute against the test's document | 12 |
+| inherits: the initial value computes otherwise | 10 |
+| computed: currentcolor, the test's color | 9 |
+| inherits: the table differs | 5 |
+| computed: transform as a matrix() | 3 |
+<!-- /values -->
 
 `import-wpt.mjs` makes the fixtures from a WPT checkout at its pinned
 REVISION (bin/wpt, a sparse clone of css/ and dom/nodes/, made when
@@ -106,13 +178,14 @@ At WPT bc5ea7a9006b, made by import-wpt.mjs.
 
 #### Values
 
-44341 calls of the helpers read in 97 directories of css/ (a loop's items and a helper's calls each one); 19417 rows for 216 in-scope properties from 738 files (368 duplicates dropped), 17358 calls on 421 properties out of scope (most: position-area 2925, filter 365, clip-path 341, shape-outside 271, backdrop-filter 260, offset-path 208, font-palette 180, will-change 171), and 295 not read statically:
+44341 calls of the helpers read in 97 directories of css/ (a loop's items and a helper's calls each one); 19398 rows for 216 in-scope properties from 738 files (368 duplicates dropped), 17358 calls on 421 properties out of scope (most: position-area 2925, filter 365, clip-path 341, shape-outside 271, backdrop-filter 260, offset-path 208, font-palette 180, will-change 171), and 296 not read statically:
 
 | Why not read | Calls |
 | --- | --- |
 | a name not bound to a literal | 262 |
 | in a helper | 19 |
 | a loop over what it can't read | 14 |
+| undefined in a template | 1 |
 
 | Module | Properties | Valid | Invalid | Computed | Shorthand | Inherits |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -122,7 +195,7 @@ At WPT bc5ea7a9006b, made by import-wpt.mjs.
 | css-break-3 | 6 | 35 | 18 | 37 | 0 | 6 |
 | css-cascade-4 | 1 | 3 | 7 | 0 | 0 | 0 |
 | css-color-4 | 2 | 2028 | 1113 | 7707 | 0 | 2 |
-| css-content-3 | 4 | 88 | 113 | 62 | 0 | 3 |
+| css-content-3 | 4 | 88 | 113 | 43 | 0 | 3 |
 | css-display-3 | 2 | 117 | 57 | 117 | 0 | 2 |
 | css-flexbox-1 | 8 | 103 | 77 | 88 | 28 | 6 |
 | css-fonts-4 | 26 | 322 | 321 | 233 | 0 | 19 |

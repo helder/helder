@@ -4,11 +4,14 @@ import lanes.Tools.*;
 
 class Css {
 	public static final LANES:Array<Lane> = [
-		{name: "css", about: "helder.css's property table and grammars against the WPT fixtures", run: css}
+		{name: "css", about: "helder.css's property table, grammars and values against WPT's and css-parsing-tests' cases", run: css}
 	];
 
 	static function css() {
-		exe("bin/css/CssCheck", cps(["src", "tests/css"]).concat(["-main", "CssCheck"]));
-		run(exePath("bin/css/CssCheck", HOST), []);
+		var cp = cps(["src", "tests/css"]);
+		for (check in ["CssCheck", "CssValuesCheck"]) {
+			exe('bin/css/$check', cp.concat(["-main", check]));
+			run(exePath('bin/css/$check', HOST), []);
+		}
 	}
 }
