@@ -10,7 +10,8 @@ class Text {
 		{name: "system-text", about: "helder.text on the platform's own text stack", run: systemText},
 		{name: "text-quality", about: "helder.text's engine against Core Text's sheets", run: textQuality},
 		{name: "syntax", about: "helder.syntax reading every source file back byte for byte", run: syntaxLane},
-		{name: "syntax-run", about: "helder.syntax's edits on the examples, built and run", run: syntaxRun}
+		{name: "syntax-run", about: "helder.syntax's edits on the examples, built and run", run: syntaxRun},
+		{name: "css", about: "helder.css's syntax against css-parsing-tests, natively", run: css}
 	];
 
 	static function text() {
@@ -44,6 +45,12 @@ class Text {
 		interp(cp, "Check");
 		exe("bin/syntax/Check", cp.concat(["-main", "Check"]));
 		run(exePath("bin/syntax/Check", HOST), []);
+	}
+
+	// (BLESS=1: the manifest's pending cases from the results)
+	static function css() {
+		exe("bin/css/CssConformanceCheck", cps(["src", "tests/css"]).concat(["-main", "CssConformanceCheck"]));
+		run(exePath("bin/css/CssConformanceCheck", HOST), []);
 	}
 
 	// (the examples edited, built and run headless, their trees checked)
