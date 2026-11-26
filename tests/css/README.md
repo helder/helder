@@ -5,7 +5,7 @@ helder.css's syntax against
 natively:
 
 ```sh
-bun run test css            # BLESS=1: manifest.json's pending cases from the results
+bun run test css-syntax     # BLESS=1: manifest.json's pending cases from the results
 ```
 
 - `fixtures/css-parsing-tests/*.json`: its files as they are, a JSON
@@ -34,7 +34,7 @@ manifest's cases; new ones come in pending:
 
 ```sh
 node tests/css/import-css-parsing-tests.mjs [checkout]
-BLESS=1 bun run test css
+BLESS=1 bun run test css-syntax
 ```
 
 `make-encodings.mjs` makes src/helder/css/EncodingData.hx from WHATWG

@@ -113,7 +113,7 @@ values' layer.
 
 ## Tests
 
-- `tests/css` (the `css` lane, natively): css-parsing-tests' 305 Syntax
+- `tests/css` (the `css-syntax` lane, natively): css-parsing-tests' 305 Syntax
   cases (CC0, pinned by tests/css/import-css-parsing-tests.mjs), all
   required, none pending. The fixtures follow the 2021 draft; 36 cases
   carry the current draft's expected result and why (blocks parsed as

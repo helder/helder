@@ -11,7 +11,7 @@ class Text {
 		{name: "text-quality", about: "helder.text's engine against Core Text's sheets", run: textQuality},
 		{name: "syntax", about: "helder.syntax reading every source file back byte for byte", run: syntaxLane},
 		{name: "syntax-run", about: "helder.syntax's edits on the examples, built and run", run: syntaxRun},
-		{name: "css", about: "helder.css's syntax against css-parsing-tests, natively", run: css}
+		{name: "css-syntax", about: "helder.css's syntax against css-parsing-tests, natively", run: cssSyntax}
 	];
 
 	static function text() {
@@ -48,7 +48,7 @@ class Text {
 	}
 
 	// (BLESS=1: the manifest's pending cases from the results)
-	static function css() {
+	static function cssSyntax() {
 		exe("bin/css/CssConformanceCheck", cps(["src", "tests/css"]).concat(["-main", "CssConformanceCheck"]));
 		run(exePath("bin/css/CssConformanceCheck", HOST), []);
 	}
