@@ -149,6 +149,19 @@ class Monkey {
 	// --- a case
 
 	function once(c:Choices) {
+		// (a preview host's, as the studio's is for its whole run: what the
+		// program renders reads it (the viewer's files are its Sandbox's
+		// then, never the machine's disk, whose files a step could trash))
+		var hosting = Hosting.on;
+		Hosting.on = true;
+		try run(c) catch (e:haxe.Exception) {
+			Hosting.on = hosting;
+			throw helder.async.Errors.kept(e);
+		}
+		Hosting.on = hosting;
+	}
+
+	function run(c:Choices) {
 		messages.resize(0);
 		var base = c.draw(pick(def.from));
 		var env = c.draw(environment(minW, minH));
@@ -658,7 +671,8 @@ private class Screen {
 		this.root = root;
 		context = new ScreenContext("helder.scenario.monkey", true, null, new Atoms("helder.scenario.monkey"));
 		if (sc.dark != null) context.dark(sc.dark);
-		ui = new Ui(text, width, height);
+		// (made in its context: the Ui claims the screen it is made in, its size class, its clock)
+		ui = context.run(() -> new Ui(text, width, height));
 		ui.dark = context.dark.peek();
 	}
 
@@ -690,7 +704,19 @@ private class Screen {
 	public function pending():String {
 		var what = [];
 		if (ui.needsFrame) what.push("a frame asked for");
-		if (context.animating) what.push("something animating");
+		if (context.animating) {
+			// (what moves: its transitions, its motion; else a clock step of its own)
+			var moving = [];
+			function walk(n:Node) {
+				var t = @:privateAccess n.style.themed, p = n.present;
+				if (t != null && t.moving != null || p != null && p.active) moving.push(Monkey.describe(n));
+				for (c in n.children)
+					if (moving.length < 3) walk(c);
+			}
+			walk(ui.root);
+			walk(ui.overlay);
+			what.push(moving.length > 0 ? 'moving: ${moving.join(", ")}' : "a clock step running");
+		}
 		if (context.nextTimer() <= context.now + 1) what.push("a timer due");
 		return what.length == 0 ? "something" : what.join(", ");
 	}
