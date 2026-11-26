@@ -88,72 +88,103 @@ bun run test css            # BLESS=1: values-manifest.json's pending cases and 
   its shape and file, the other fixtures their fields, and every grammar
   of the table parses.
 - `CssValuesCheck.hx`: the values' coverage gate, as the layout
-  conformance's: every case of values.json and the colour files is run
-  and required to pass unless `values-manifest.json`'s `pending` gives
-  why; a pending case that passes fails the run too, until BLESS=1
-  requires it. valid: the value parses and serializes to the expected
-  text (any of a list; numbers within the row's epsilon); invalid: it
-  doesn't parse; computed: it computes to the expected text in the
-  default context (16px fonts, an 800x600 viewport, black text; the tests'
-  own sizes and colours are pending); inherits: the table's flag, the
-  initial value computed; shorthand: pending until shorthands expand to
-  their longhands. A colour where css-parsing-tests and WPT disagree
-  (lab()'s L unclamped, rgb()'s fractions kept) follows WPT and is
-  pending in css-parsing-tests with that reason.
+  conformance's. Every case of values.json and the colour files is run.
+  valid: the value parses and serializes to the expected text (any of a
+  list; numbers within the row's epsilon); invalid: it doesn't parse;
+  computed: it computes to the expected text in the default context
+  (16px fonts, an 800x600 viewport, black text); inherits: the table's
+  flag, the initial value computed; shorthand: each longhand's value.
+  `values-manifest.json` sorts those that don't pass, each group with why:
+  - `skip`: not checkpoint 1's: out of scope (Color 5 and 6, Values 5's
+    functions, url()'s request modifiers, Transforms 2, Grid 3, Flexbox 2,
+    drafts' values), whether they pass or not; and an outdated fixture,
+    css-parsing-tests where it and WPT (and the current Color 4) disagree:
+    lab()'s L unclamped, rgb()'s fractions kept, none resolved in hsl().
+  - `pending`: our gaps, each tagged with the stage that clears it:
+    `values` (this layer: each group's reason written), `cascade`
+    (shorthands to and from their longhands, the test's own sizes and
+    colour, var(), inherit) or `layout` (grid tracks, getComputedStyle's
+    resolved values, percentages of the containing block). A pending case
+    that passes fails the run too, until BLESS=1 requires it.
+  - Every other case is required. The headline below is required over
+    required and pending: checkpoint 1's progress.
 
 ### Values
 
 <!-- values -->
-18010 of 27459 cases pass (65.6%), 9449 pending:
+17035 of 17960 required (94.8%): checkpoint 1's progress; 925 pending, our gaps; 9499 skipped, not checkpoint 1's.
 
-| Module | Pass | Pending |
-| --- | --- | --- |
-| colors | 4600 | 3461 |
-| css-align-3 | 661 | 100 |
-| css-backgrounds-3 | 1386 | 392 |
-| css-box-3 | 187 | 27 |
-| css-break-3 | 94 | 2 |
-| css-cascade-4 | 10 | 0 |
-| css-color-4 | 6499 | 4351 |
-| css-content-3 | 229 | 18 |
-| css-display-3 | 284 | 9 |
-| css-flexbox-1 | 193 | 109 |
-| css-fonts-4 | 755 | 140 |
-| css-grid-1 | 854 | 353 |
-| css-images-3 | 125 | 12 |
-| css-inline-3 | 129 | 26 |
-| css-lists-3 | 203 | 30 |
-| css-masking-1 | 11 | 1 |
-| css-overflow-3 | 49 | 6 |
-| css-page-3 | 20 | 1 |
-| css-page-floats-3 | 31 | 0 |
-| css-position-3 | 182 | 74 |
-| css-sizing-3 | 444 | 156 |
-| css-tables-3 | 39 | 6 |
-| css-text-3 | 408 | 74 |
-| css-text-decor-3 | 254 | 39 |
-| css-transforms-1 | 236 | 53 |
-| css-ui-3 | 106 | 8 |
-| css-writing-modes-3 | 21 | 1 |
+| Pending, by the stage that clears them | Cases |
+| --- | --- |
+| cascade | 638 |
+| layout | 263 |
+| values | 24 |
 
 | Pending because | Cases |
 | --- | --- |
-| Color 5 (color-mix(), relative colours, light-dark(), contrast-color(), past checkpoint 1's Color 4) | 4027 |
-| css-parsing-tests leaves lab() and lch() unclamped (WPT: L in its range, C at least 0) | 2760 |
-| differs | 1203 |
-| drafts past checkpoint 1 (Values 5, Color 6, functions, -webkit-image-set()) | 448 |
-| shorthand: serialized from its longhands | 303 |
-| computed: grid tracks need layout | 210 |
-| shorthand: longhands not expanded yet | 168 |
-| computed: the test's own sizes (font size, containing block) | 121 |
-| css-parsing-tests keeps rgb()'s fractions (WPT: rounded) | 88 |
-| inherits: the initial value is prose or not computed | 52 |
-| computed: not without the cascade or layout | 30 |
-| computed: url() made absolute against the test's document | 12 |
-| inherits: the initial value computes otherwise | 10 |
-| computed: currentcolor, the test's color | 9 |
-| inherits: the table differs | 5 |
-| computed: transform as a matrix() | 3 |
+| cascade: shorthands serialize from their longhands | 295 |
+| layout: grid tracks' sizes | 207 |
+| cascade: shorthands expand to their longhands | 167 |
+| cascade: the test's own sizes (font size, container) | 131 |
+| layout: getComputedStyle's resolved value (the used one) | 36 |
+| cascade: currentcolor, the element's color | 19 |
+| cascade: var() and env() substituted | 16 |
+| layout: percentages of the containing block | 14 |
+| values: box-shadow's longhands (Borders 4): WPT has a draft's expectations, no browser the longhands | 9 |
+| layout: the font's own metrics | 6 |
+| cascade: the writing mode's default shape | 5 |
+| values: Align 3's `[ first | last ]? && baseline` takes `baseline last` | 5 |
+| values: Images 3's grammar still has `<angle> || flip`, which browsers dropped and WPT rejects | 5 |
+| values: rgb() with none as color(srgb): WPT wants 8 digits here, 6 everywhere else (followed) | 3 |
+| cascade: inherit, the parent's value | 2 |
+| cascade: justify-items' legacy, the parent's | 2 |
+| cascade: url() made absolute against the document | 1 |
+| values: WPT disagrees with itself: translateX() as written in one file, scalex() lowercase in the others (followed) | 1 |
+| values: its initial value: WPT has Text Decoration 4's auto, checkpoint 1's table 3's over right | 1 |
+
+| Skipped because | Cases |
+| --- | --- |
+| out of scope: Color 5 and 6 (color-mix(), relative colours, light-dark(), contrast-color()); checkpoint 1 is Color 4 | 5028 |
+| outdated fixture: css-parsing-tests leaves lab() and lch() unclamped (WPT and Color 4: L in its range, C at least 0) | 2760 |
+| out of scope: drafts past checkpoint 1 (Values 5's functions, custom functions, -webkit-image-set()) | 590 |
+| outdated fixture: css-parsing-tests resolves none in hsl() and hwb() (WPT: kept) | 488 |
+| outdated fixture: css-parsing-tests keeps rgb()'s fractions (WPT: rounded) | 468 |
+| out of scope: url()'s request modifiers and param() (Values 5) | 78 |
+| out of scope: Transforms 2 (3D functions, percentages in scale()) | 28 |
+| out of scope: Flexbox 2's balance | 20 |
+| out of scope: a draft's value past checkpoint 1's modules | 18 |
+| out of scope: Grid 3's grid-lanes (masonry) | 12 |
+| out of scope: Images 5's object-fit pairs | 9 |
+
+| Module | Required | Pending | Skipped |
+| --- | --- | --- | --- |
+| colors | 4326 | 0 | 3735 |
+| css-align-3 | 675 | 78 | 8 |
+| css-backgrounds-3 | 1420 | 106 | 252 |
+| css-box-3 | 186 | 22 | 6 |
+| css-break-3 | 96 | 0 | 0 |
+| css-cascade-4 | 10 | 0 | 0 |
+| css-color-4 | 5820 | 31 | 4999 |
+| css-content-3 | 235 | 0 | 12 |
+| css-display-3 | 281 | 0 | 12 |
+| css-flexbox-1 | 177 | 96 | 29 |
+| css-fonts-4 | 797 | 44 | 54 |
+| css-grid-1 | 876 | 329 | 2 |
+| css-images-3 | 123 | 5 | 9 |
+| css-inline-3 | 130 | 25 | 0 |
+| css-lists-3 | 210 | 23 | 0 |
+| css-masking-1 | 11 | 1 | 0 |
+| css-overflow-3 | 49 | 6 | 0 |
+| css-page-3 | 21 | 0 | 0 |
+| css-page-floats-3 | 31 | 0 | 0 |
+| css-position-3 | 111 | 14 | 131 |
+| css-sizing-3 | 353 | 29 | 218 |
+| css-tables-3 | 43 | 2 | 0 |
+| css-text-3 | 426 | 54 | 2 |
+| css-text-decor-3 | 263 | 28 | 2 |
+| css-transforms-1 | 237 | 24 | 28 |
+| css-ui-3 | 106 | 8 | 0 |
+| css-writing-modes-3 | 22 | 0 | 0 |
 <!-- /values -->
 
 `import-wpt.mjs` makes the fixtures from a WPT checkout at its pinned

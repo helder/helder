@@ -29,9 +29,9 @@ class CssValues {
 				}
 			case _:
 		}
-		if (substitutes(values)) return Unresolved(Css.serialize(values));
+		if (substitutes(values)) return arbitrary(values) ? Unresolved(Css.serialize(values)) : null;
 		var terms = CssMatch.property(name, values);
-		return terms == null ? null : Terms(terms);
+		return terms == null || !CssCanonical.valid(name, terms) ? null : Terms(terms);
 	}
 
 	// The specified value as CSSOM serializes it (CssCanonical's forms).
@@ -50,7 +50,8 @@ class CssValues {
 		var name = Css.lower(property);
 		var p = CssGrammars.property(name);
 		return switch v {
-			case Wide("initial") | Wide("unset") if (p != null && p.inherited != true && p.initial != null):
+			// (initial is the initial value; unset that where the property doesn't inherit)
+			case Wide("initial") | Wide("unset") if (p != null && p.initial != null && (v.match(Wide("initial")) || p.inherited == false)):
 				var initial = parse(name, p.initial);
 				initial == null || initial.match(Wide(_)) ? null : compute(name, initial, c);
 			case Wide(_) | Unresolved(_): null;
@@ -62,7 +63,7 @@ class CssValues {
 
 	static function text(t:CssTerm, ctx:CssComputeContext):String
 		return switch t {
-			case Color(c): CssColors.computed(c, ctx.color);
+			case Color(c): CssColors.computed(c, ctx.color, {fontSize: ctx.fontSize, rootFontSize: ctx.rootFontSize, viewport: ctx.viewport}) ?? CssColors.specified(c);
 			case Func(name, args): '$name(${CssText.join(args, a -> text(a, ctx))})';
 			case Brackets("[", args): '[${CssText.join(args, a -> text(a, ctx))}]';
 			case _: CssText.term(t);
@@ -78,6 +79,47 @@ class CssValues {
 	static function isSpace(v:CssValue):Bool
 		return switch v {
 			case Token(t): t.kind.match(Whitespace);
+			case _: false;
+		}
+
+	// (var() names something, env() an ident; a fallback, all after the
+	// first comma, with a {} block is that block alone: Values 5 §3)
+	static function arbitrary(values:Array<CssValue>):Bool {
+		for (v in values) switch v {
+			case Function(name, inner, _, _):
+				var n = Css.lower(name);
+				if (n == "var" || n == "env") {
+					var items = [for (x in inner) if (!isSpace(x)) x];
+					var comma = -1;
+					for (k in 0...items.length) if (comma < 0 && isComma(items[k])) comma = k;
+					var first = comma < 0 ? items : items.slice(0, comma);
+					if (first.length == 0) return false;
+					if (n == "env" && !first[0].match(Token(_.kind => Ident(_)) | Function(_, _, _, _))) return false;
+					if (comma >= 0) {
+						var fallback = items.slice(comma + 1);
+						if (fallback.length > 1 && Lambda.exists(fallback, isCurly)) return false;
+					}
+					if (first.length > 1 && Lambda.exists(first, isCurly)) return false;
+					// (a var() of an empty {} block names nothing)
+					if (first.length == 1 && first[0].match(Block(_, [], _))) return false;
+				}
+				if (!arbitrary(inner)) return false;
+			case Block(_, inner, _):
+				if (!arbitrary(inner)) return false;
+			case _:
+		}
+		return true;
+	}
+
+	static function isComma(v:CssValue):Bool
+		return switch v {
+			case Token(t): t.kind.match(Comma);
+			case _: false;
+		}
+
+	static function isCurly(v:CssValue):Bool
+		return switch v {
+			case Block(o, _, _): o.kind.match(OpenCurly);
 			case _: false;
 		}
 

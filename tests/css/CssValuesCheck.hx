@@ -8,32 +8,40 @@ import sys.io.File;
 using StringTools;
 
 // helder.css's values against WPT's cases (fixtures/values.json) and
-// css-parsing-tests' colours (fixtures/colors), natively (bun run test css):
-// each case is required to pass unless values-manifest.json's `pending`
-// gives why; a pending case that passes fails the run too, until BLESS=1
-// requires it. BLESS=1 writes the pending cases (a reason kept while the
-// case still fails) and the counts in tests/css/README.md; SHOW=1 prints
-// each failure.
+// css-parsing-tests' colours (fixtures/colors), natively (bun run test css).
+// values-manifest.json sorts the cases that don't pass:
+//
+// - skip: not checkpoint 1's to pass (out of scope: Color 5, drafts; an
+//   outdated fixture: css-parsing-tests where it and WPT disagree), each
+//   group with why; run, not gated;
+// - pending: our gaps, each group tagged with the stage that clears it
+//   (values: this layer; cascade; layout); a pending case that passes
+//   fails the run too, until BLESS=1 requires it;
+// - every other case is required to pass.
+//
+// BLESS=1 writes the manifest from the results and the counts in
+// tests/css/README.md; SHOW=1 prints each case that doesn't pass.
 //
 // valid: the value parses and serializes to the expected text (any of a
 // list; numbers within the row's epsilon); invalid: it doesn't parse;
 // computed: it parses and computes to the expected text (no layout, the
-// default context: 16px fonts, an 800x600 viewport, black); inherits: the
-// table's inherited flag, the initial value computed; colors: the colour
-// computed, or rejected where the expected is null.
+// default context: 16px fonts, an 800x600 viewport, black text); inherits:
+// the table's inherited flag, the initial value computed; colors: the
+// colour computed, or rejected where the expected is null.
 class CssValuesCheck {
 	static final here = "tests/css";
-	static final rows = new Array<{key:String, module:String, ok:Bool, got:String, why:String, want:String}>();
+	static final rows = new Array<{key:String, module:String, ok:Bool, why:String, want:String, skip:Null<String>}>();
 	static var want = "";
 
 	static function main() {
 		var bless = Sys.getEnv("BLESS") == "1", show = Sys.getEnv("SHOW") == "1";
 		var manifestFile = '$here/values-manifest.json';
-		var manifest:Dynamic = FileSystem.exists(manifestFile) ? haxe.Json.parse(File.getContent(manifestFile)) : {schema: 1, pending: {}};
+		var manifest:Dynamic = FileSystem.exists(manifestFile) ? haxe.Json.parse(File.getContent(manifestFile)) : {schema: 2, skip: {}, pending: {}};
 		// (the manifest groups its cases by why; a case's own detail is the check's, SHOW=1)
-		var groups:DynamicAccess<Array<String>> = manifest.pending;
 		var pending = new Map<String, String>();
+		var groups:DynamicAccess<Array<String>> = manifest.pending ?? {};
 		for (why => keys in groups) for (k in keys) pending.set(k, why);
+
 		var values:Dynamic = haxe.Json.parse(File.getContent('$here/fixtures/values.json'));
 		var props:DynamicAccess<DynamicAccess<Array<Array<Dynamic>>>> = values.properties;
 		var names = props.keys();
@@ -45,7 +53,8 @@ class CssValuesCheck {
 			for (r in kinds.get("valid") ?? []) valid(name, module, r);
 			for (r in kinds.get("invalid") ?? []) invalid(name, module, r);
 			for (r in kinds.get("computed") ?? []) computed(name, module, r);
-			for (r in kinds.get("shorthand") ?? []) add('shorthand $name: ${r[0]}', module, false, "", "shorthand: longhands not expanded yet; its longhands' values");
+			for (r in kinds.get("shorthand") ?? [])
+				add('shorthand $name: ${r[0]}', module, false, "cascade: shorthands expand to their longhands; not expanded", scope(name, r[0]));
 			for (r in kinds.get("inherits") ?? []) inherits(name, module, r);
 		}
 		var colorFiles = [for (f in FileSystem.readDirectory('$here/fixtures/colors')) if (f.endsWith(".json")) f];
@@ -59,50 +68,30 @@ class CssValuesCheck {
 			}
 		}
 
-		var failures = [], fixed = [], next = new Map<String, String>();
-		var counts = new Map<String, {pass:Int, pending:Int}>();
+		var failures = [], fixed = [], nextPending = new Map<String, String>(), nextSkip = new Map<String, String>();
+		var counts = new Map<String, {pass:Int, pending:Int, skip:Int}>();
 		for (r in rows) {
-			var c = counts.get(r.module) ?? {pass: 0, pending: 0};
+			var c = counts.get(r.module) ?? {pass: 0, pending: 0, skip: 0};
 			counts.set(r.module, c);
-			var reason = pending.get(r.key);
-			if (r.ok) {
+			var skip = r.skip ?? (r.ok ? null : outdated(r.why));
+			if (skip != null) {
+				c.skip++;
+				nextSkip.set(r.key, skip);
+			} else if (r.ok) {
 				c.pass++;
-				if (reason != null) fixed.push(r.key);
+				if (pending.exists(r.key)) fixed.push(r.key);
 			} else {
 				c.pending++;
-				next.set(r.key, reason ?? r.why.split("; ")[0]);
-				if (reason == null) failures.push('${r.key}: ${r.why}');
+				nextPending.set(r.key, r.why.split("; ")[0]);
+				if (!pending.exists(r.key)) failures.push('${r.key}: ${r.why}');
 			}
-			if (show && !r.ok) Sys.println('  ${r.key}: ${r.why}${r.want != "" ? " (want " + r.want + ")" : ""}');
+			if (show && !r.ok) Sys.println('  ${r.key}: ${skip ?? r.why}${r.want != "" ? " (want " + r.want + ")" : ""}');
 		}
-		var modules = [for (m in counts.keys()) m];
-		modules.sort(Reflect.compare);
-		var pass = 0, total = 0;
-		for (m in modules) {
-			pass += counts[m].pass;
-			total += counts[m].pass + counts[m].pending;
-		}
-		Sys.println('css values: $pass of $total cases pass, ${total - pass} pending; ${failures.length} required failing, ${fixed.length} pending passing');
+		var t = totals(counts);
+		Sys.println('css values: ${t.pass} required pass of ${t.pass + t.pending} (${t.pending} pending, ${t.skip} skipped); ${failures.length} required failing, ${fixed.length} pending passing');
 		if (bless) {
-			var byWhy = new Map<String, Array<String>>();
-			for (k => why in next) {
-				if (!byWhy.exists(why)) byWhy.set(why, []);
-				byWhy[why].push(k);
-			}
-			var whys = [for (w in byWhy.keys()) w];
-			whys.sort(Reflect.compare);
-			var b = new StringBuf();
-			b.add('{\n\t"schema": 1,\n\t"pending": {\n');
-			for (n in 0...whys.length) {
-				var keys = byWhy[whys[n]];
-				keys.sort(Reflect.compare);
-				b.add('\t\t${haxe.Json.stringify(whys[n])}: [\n');
-				for (j in 0...keys.length) b.add('\t\t\t${haxe.Json.stringify(keys[j])}${j + 1 < keys.length ? "," : ""}\n');
-				b.add('\t\t]${n + 1 < whys.length ? "," : ""}\n');
-			}
-			b.add('\t}\n}\n');
-			File.saveContent(manifestFile, b.toString());
-			report(modules, counts, next);
+			File.saveContent(manifestFile, '{\n\t"schema": 2,\n\t"skip": ${groupsText(nextSkip)},\n\t"pending": ${groupsText(nextPending)}\n}\n');
+			report(counts, nextPending, nextSkip);
 			return;
 		}
 		for (f in failures.slice(0, 40)) Sys.println('  required: $f');
@@ -110,11 +99,11 @@ class CssValuesCheck {
 		if (failures.length > 0 || fixed.length > 0) Sys.exit(1);
 	}
 
-	static function add(key:String, module:String, ok:Bool, got:String, why:String) {
+	static function add(key:String, module:String, ok:Bool, why:String, skip:Null<String>) {
 		var k = key, n = 2;
 		while (seen.exists(k)) k = '$key #${n++}';
 		seen.set(k, true);
-		rows.push({key: k, module: module, ok: ok, got: got, why: why, want: want});
+		rows.push({key: k, module: module, ok: ok, why: why, want: want, skip: skip});
 		want = "";
 	}
 
@@ -125,18 +114,19 @@ class CssValuesCheck {
 		var prop:String = custom ? r[0] : name, value:String = r[custom ? 1 : 0], expected:Dynamic = r[custom ? 2 : 1], eps:Null<Float> = r[custom ? 4 : 3];
 		var key = 'valid $prop: $value';
 		var v = CssValues.parse(prop, value);
-		if (v == null) return add(key, module, false, "", reason(prop, value, "rejected"));
-		var got = CssValues.serialize(prop, v);
 		want = haxe.Json.stringify(expected ?? value);
+		if (v == null) return add(key, module, false, reason(prop, value, "rejected"), scope(prop, value));
+		var got = CssValues.serialize(prop, v);
 		var ok = matches(got, expected ?? value, eps);
-		add(key, module, ok, got, ok ? "" : reason(prop, value, 'serializes as ${haxe.Json.stringify(got)}'));
+		add(key, module, ok, ok ? "" : reason(prop, value, 'serializes as ${haxe.Json.stringify(got)}'), scope(prop, value));
 	}
 
 	static function invalid(name:String, module:String, r:Array<Dynamic>) {
 		var custom = name == "--*";
 		var prop:String = custom ? r[0] : name, value:String = r[custom ? 1 : 0];
 		var v = CssValues.parse(prop, value);
-		add('invalid $prop: $value', module, v == null, "", v == null ? "" : reason(prop, value, 'accepted as ${haxe.Json.stringify(CssValues.serialize(prop, v))}'));
+		add('invalid $prop: $value', module, v == null, v == null ? "" : reason(prop, value, 'accepted as ${haxe.Json.stringify(CssValues.serialize(prop, v))}'),
+			scope(prop, value));
 	}
 
 	static function computed(name:String, module:String, r:Array<Dynamic>) {
@@ -144,59 +134,119 @@ class CssValuesCheck {
 		var prop:String = custom ? r[0] : name, value:String = r[custom ? 1 : 0], expected:Dynamic = r[custom ? 2 : 1], eps:Null<Float> = r[custom ? 4 : 3];
 		var key = 'computed $prop: $value';
 		var v = CssValues.parse(prop, value);
-		if (v == null) return add(key, module, false, "", reason(prop, value, "rejected"));
-		var got = CssValues.compute(prop, v);
-		if (got == null) return add(key, module, false, "", "computed: not without the cascade or layout; no computed value");
 		want = haxe.Json.stringify(expected ?? value);
+		if (v == null) return add(key, module, false, reason(prop, value, "rejected"), scope(prop, value));
+		var got = CssValues.compute(prop, v);
+		if (got == null) return add(key, module, false, reason(prop, value, "no computed value", true), scope(prop, value));
 		var ok = matches(got, expected ?? value, eps);
-		add(key, module, ok, got, ok ? "" : reason(prop, value, 'computes to ${haxe.Json.stringify(got)}', true));
+		add(key, module, ok, ok ? "" : reason(prop, value, 'computes to ${haxe.Json.stringify(got)}', true), scope(prop, value));
 	}
 
 	static function inherits(name:String, module:String, r:Array<Dynamic>) {
 		var p = CssGrammars.property(name);
 		var key = 'inherits $name';
-		if (p == null) return add(key, module, false, "", "inherits: not in the table; none");
-		if (p.inherited != r[0]) return add(key, module, false, "", 'inherits: the table differs; inherited ${p.inherited}');
+		if (p == null) return add(key, module, false, "values: not in the table; none", null);
+		if (p.inherited != r[0]) return add(key, module, false, 'values: the table\'s inherited differs; ${p.inherited}', null);
 		var initial:Dynamic = r[1];
-		if (initial == null) return add(key, module, true, "", "");
+		if (initial == null) return add(key, module, true, "", null);
+		want = haxe.Json.stringify(initial);
 		var got = CssValues.compute(name, Wide("initial"));
 		var ok = got != null && matches(got, initial, null);
-		add(key, module, ok, got ?? "", ok ? "" : got == null ? 'inherits: the initial value is prose or not computed; ${haxe.Json.stringify(p.initial)}' : 'inherits: the initial value computes otherwise; ${haxe.Json.stringify(got)}');
+		add(key, module, ok, ok ? "" : got == null ? 'cascade: an initial value in prose (the used value, the user agent\'s); ${haxe.Json.stringify(p.initial)}' : reason(name,
+			p.initial, 'initial computes to ${haxe.Json.stringify(got)}', true), null);
 	}
 
 	static function color(file:String, input:String, expected:Null<String>) {
 		var key = 'colors $file: $input';
 		var v = CssValues.parse("color", input);
 		if (expected == null)
-			return add(key, "colors", v == null, "", v == null ? "" : reason("color", input, 'accepted as ${haxe.Json.stringify(CssValues.serialize("color", v))}'));
-		if (v == null) return add(key, "colors", false, "", reason("color", input, "rejected"));
-		var got = CssValues.compute("color", v) ?? "";
+			return add(key, "colors", v == null, v == null ? "" : reason("color", input, 'accepted as ${haxe.Json.stringify(CssValues.serialize("color", v))}'),
+				scope("color", input));
 		want = expected;
+		if (v == null) return add(key, "colors", false, reason("color", input, "rejected"), scope("color", input));
+		var got = CssValues.compute("color", v) ?? "";
 		var ok = matches(got, expected, 1e-3);
-		// (where css-parsing-tests and WPT disagree, WPT is the gate: it clamps lab()'s L, lch()'s C and rounds rgb())
+		// (where css-parsing-tests and WPT disagree, WPT is the gate: it clamps lab()'s L, lch()'s C, rounds rgb(), keeps none)
 		var why = if (ok) "" else if (~/^(ok)?l(ab|ch)\(/.match(expected) && ~/^(ok)?l(ab|ch)\(/.match(got))
-			'css-parsing-tests leaves lab() and lch() unclamped (WPT: L in its range, C at least 0); computes to ${haxe.Json.stringify(got)}'
+			'outdated fixture: css-parsing-tests leaves lab() and lch() unclamped (WPT and Color 4: L in its range, C at least 0); computes to ${haxe.Json.stringify(got)}'
+		else if (StringTools.startsWith(expected, "rgb") && ~/^(hsl|hwb|color\(srgb)/.match(got) && got.indexOf("none") >= 0)
+			'outdated fixture: css-parsing-tests resolves none in hsl() and hwb() (WPT: kept); computes to ${haxe.Json.stringify(got)}'
 		else if (StringTools.startsWith(expected, "rgb") && near(got, expected, 0.5))
-			'css-parsing-tests keeps rgb()\'s fractions (WPT: rounded); computes to ${haxe.Json.stringify(got)}'
+			'outdated fixture: css-parsing-tests keeps rgb()\'s fractions (WPT: rounded); computes to ${haxe.Json.stringify(got)}'
 		else reason("color", input, 'computes to ${haxe.Json.stringify(got)}', true);
-		add(key, "colors", ok, got, why);
+		add(key, "colors", ok, why, scope("color", input));
 	}
 
-	// (why a case fails, by what it needs: the first that applies, then what it got)
+	// (a case out of checkpoint 1's scope, by its value, whether it passes or not)
+	static function scope(prop:String, value:String):Null<String> {
+		var v = value.toLowerCase();
+		if (~/color-mix\(|\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*from\b|light-dark\(|contrast-color\(|device-cmyk\(|\balpha\(|color-layers\(|color\(--/.match(v))
+			return "out of scope: Color 5 and 6 (color-mix(), relative colours, light-dark(), contrast-color()); checkpoint 1 is Color 4";
+		if (~/\b(sibling-index|sibling-count|random|random-item|progress|if|calc-size|anchor|anchor-size|inherit|paint|ident)\(|--[a-z][\w-]*\(|-webkit-image-set\(/.match(v)
+			|| prop != "content" && ~/\battr\(/.match(v))
+			return "out of scope: drafts past checkpoint 1 (Values 5's functions, custom functions, -webkit-image-set())";
+		if (~/url\([^)]*\b(param|cross-origin|crossorigin|integrity|referrer-policy|referrerpolicy)\(/.match(v))
+			return "out of scope: url()'s request modifiers and param() (Values 5)";
+		if (prop == "transform" && ~/3d\(|[xyz]\(|z\(|perspective\(|scale[xyz]?\([^)]*%/i.match(v) && ~/3d\(|scalez\(|translatez\(|rotate[xyz]\(|perspective\(|%/.match(v))
+			return "out of scope: Transforms 2 (3D functions, percentages in scale())";
+		if (prop == "display" && v.indexOf("grid-lanes") >= 0) return "out of scope: Grid 3's grid-lanes (masonry)";
+		if (prop == "flex-wrap" && v.indexOf("balance") >= 0) return "out of scope: Flexbox 2's balance";
+		if (prop == "object-fit" && v.trim().indexOf(" ") > 0) return "out of scope: Images 5's object-fit pairs";
+		if (DRAFT.exists(prop) && DRAFT[prop].match(v)) return 'out of scope: a draft\'s value past checkpoint 1\'s modules';
+		return null;
+	}
+
+	// (values of drafts past checkpoint 1's levels, by property)
+	static final DRAFT:Map<String, EReg> = [
+		"opacity" => ~/^auto$/, "quotes" => ~/match-parent/, "text-emphasis-position" => ~/^auto$/, "align-items" => ~/(un)?safe normal/,
+		"justify-items" => ~/(un)?safe normal/
+	];
+
+	// (a failing colour of an outdated fixture: skipped)
+	static function outdated(why:String):Null<String>
+		return why.startsWith("outdated fixture:") ? why.split("; ")[0] : null;
+
+	// Why a case fails, tagged with the stage that clears it: cascade (the
+	// test's own context, shorthands' longhands, inheritance), layout, or
+	// values (this layer: a written reason for each group left).
 	static function reason(prop:String, value:String, got:String, computed = false):String {
 		var p = CssGrammars.property(prop);
 		var v = value.toLowerCase();
-		var need = if (~/color-mix\(|\bfrom\b|light-dark\(|contrast-color\(|device-cmyk\(|alpha\(/.match(v)) "Color 5 (color-mix(), relative colours, light-dark(), contrast-color(), past checkpoint 1's Color 4)"
-		else if (~/\b(sibling-index|sibling-count|random|random-item|progress|if|calc-size|anchor|anchor-size|attr|inherit|paint|color-layers)\(|--[a-z][\w-]*\(|-webkit-image-set\(/.match(v)) "drafts past checkpoint 1 (Values 5, Color 6, functions, -webkit-image-set())"
-		else if (p != null && p.longhands.length > 0) "shorthand: serialized from its longhands"
-		else if (computed && ~/^grid-template|^grid-auto/.match(prop)) "computed: grid tracks need layout"
-		else if (computed && v.indexOf("url(") >= 0) "computed: url() made absolute against the test's document"
-		else if (computed && (prop == "transform" || StringTools.startsWith(want, "\"matrix"))) "computed: transform as a matrix()"
-		else if (computed && ~/currentcolor/.match(v)) "computed: currentcolor, the test's color"
-		else if (computed && ~/\d(em|ex|ch|ic|cap|lh|rlh|vw|vh|vmin|vmax|cq\w*|%)\b/.match(v)) "computed: the test's own sizes (font size, containing block)"
-		else "differs";
+		var need = if (p != null && p.longhands.length > 0) "cascade: shorthands serialize from their longhands"
+		else if (computed && ~/^(inherit|unset|revert|revert-layer)$/.match(v.trim())) "cascade: inherit, the parent's value"
+		else if (computed && (prop == "text-shadow" || prop == "box-shadow") && got.indexOf("rgb(0, 0, 0)") >= 0 && !~/rgb|#|[a-z]{3,} \d|\d [a-z]{3,}/.match(v)) "cascade: currentcolor, the element's color"
+		else if (computed && prop == "text-emphasis-style") "cascade: the writing mode's default shape"
+		else if (computed && v.indexOf("from-font") >= 0) "layout: the font's own metrics"
+		else if (computed && prop == "justify-items" || prop == "justify-items" && got.indexOf("legacy") >= 0) "cascade: justify-items' legacy, the parent's"
+		else if (computed && ~/^(width|height)$/.match(prop) && got.indexOf("auto") >= 0) "layout: getComputedStyle's resolved value (the used one)"
+		else if (computed && ~/^grid-template|^grid-auto/.match(prop)) "layout: grid tracks' sizes"
+		else if (computed && ~/^(line-height|transform-origin|perspective-origin)$/.match(prop)) "layout: getComputedStyle's resolved value (the used one)"
+		else if (computed && ~/^(width|height|min-|max-|padding|margin|top|right|bottom|left|inset|text-indent)/.match(prop) && v.indexOf("%") >= 0) "layout: percentages of the containing block"
+		else if (computed && v.indexOf("url(") >= 0) "cascade: url() made absolute against the document"
+		else if (computed && ~/var\(|env\(/.match(v)) "cascade: var() and env() substituted"
+		else if (computed && ~/currentcolor/.match(v)) "cascade: currentcolor, the element's color"
+		else if (computed && ~/\d(em|ex|ch|ic|cap|lh|rlh|vw|vh|vmin|vmax|cq[a-z]*|%)(?![a-z])/.match(v)) "cascade: the test's own sizes (font size, container)"
+		else if (WRITTEN.exists(prop)) 'values: ${WRITTEN[prop]}'
+		else "values: differs";
 		return '$need; $got';
 	}
+
+	// (what is left in this layer, by property)
+	static final WRITTEN:Map<String, String> = [
+		"align-content" => "Align 3's `[ first | last ]? && baseline` takes `baseline last`; WPT and browsers don't",
+		"align-items" => "Align 3's `[ first | last ]? && baseline` takes `baseline last`; WPT and browsers don't",
+		"align-self" => "Align 3's `[ first | last ]? && baseline` takes `baseline last`; WPT and browsers don't",
+		"justify-items" => "Align 3's `[ first | last ]? && baseline` takes `baseline last`; WPT and browsers don't",
+		"justify-self" => "Align 3's `[ first | last ]? && baseline` takes `baseline last`; WPT and browsers don't",
+		"image-orientation" => "Images 3's grammar still has `<angle> || flip`, which browsers dropped and WPT rejects",
+		"box-shadow-offset" => "box-shadow's longhands (Borders 4): WPT has a draft's expectations, no browser the longhands",
+		"box-shadow-blur" => "box-shadow's longhands (Borders 4): WPT has a draft's expectations, no browser the longhands",
+		"box-shadow-spread" => "box-shadow's longhands (Borders 4): WPT has a draft's expectations, no browser the longhands",
+		"box-shadow-color" => "box-shadow's longhands (Borders 4): WPT has a draft's expectations, no browser the longhands",
+		"transform" => "WPT disagrees with itself: translateX() as written in one file, scalex() lowercase in the others (followed)",
+		"color" => "rgb() with none as color(srgb): WPT wants 8 digits here, 6 everywhere else (followed)",
+		"text-emphasis-position" => "its initial value: WPT has Text Decoration 4's auto, checkpoint 1's table 3's over right"
+	];
 
 	// The text against the expected one (or any of a list): numbers within eps when there is one.
 	static function matches(got:String, expected:Dynamic, eps:Null<Float>):Bool {
@@ -206,7 +256,7 @@ class CssValuesCheck {
 	}
 
 	static function near(a:String, b:String, eps:Float):Bool {
-		var num = ~/-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/i;
+		var num = ~/-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/gi;
 		var xs = [], ys = [];
 		var sa = num.map(a, m -> {
 			xs.push(Std.parseFloat(m.matched(0)));
@@ -220,25 +270,60 @@ class CssValuesCheck {
 		return true;
 	}
 
-	static function report(modules:Array<String>, counts:Map<String, {pass:Int, pending:Int}>, next:Map<String, String>) {
-		var why = new Map<String, Int>();
-		for (r in next) {
-			var head = r.split("; ")[0];
-			why.set(head, (why.get(head) ?? 0) + 1);
+	static function totals(counts:Map<String, {pass:Int, pending:Int, skip:Int}>):{pass:Int, pending:Int, skip:Int} {
+		var t = {pass: 0, pending: 0, skip: 0};
+		for (c in counts) {
+			t.pass += c.pass;
+			t.pending += c.pending;
+			t.skip += c.skip;
 		}
-		var heads = [for (h in why.keys()) h];
-		heads.sort((a, b) -> why[b] - why[a]);
+		return t;
+	}
+
+	static function groupsText(cases:Map<String, String>):String {
+		var by = new Map<String, Array<String>>();
+		for (k => why in cases) {
+			if (!by.exists(why)) by.set(why, []);
+			by[why].push(k);
+		}
+		var whys = [for (w in by.keys()) w];
+		whys.sort(Reflect.compare);
 		var b = new StringBuf();
-		var pass = 0, total = 0;
-		for (m in modules) {
-			pass += counts[m].pass;
-			total += counts[m].pass + counts[m].pending;
+		b.add("{\n");
+		for (n in 0...whys.length) {
+			var keys = by[whys[n]];
+			keys.sort(Reflect.compare);
+			b.add('\t\t${haxe.Json.stringify(whys[n])}: [\n');
+			for (j in 0...keys.length) b.add('\t\t\t${haxe.Json.stringify(keys[j])}${j + 1 < keys.length ? "," : ""}\n');
+			b.add('\t\t]${n + 1 < whys.length ? "," : ""}\n');
 		}
-		b.add('$pass of $total cases pass (${Math.round(pass * 1000 / total) / 10}%), ${total - pass} pending:\n\n');
-		b.add("| Module | Pass | Pending |\n| --- | --- | --- |\n");
-		for (m in modules) b.add('| $m | ${counts[m].pass} | ${counts[m].pending} |\n');
+		b.add("\t}");
+		return b.toString();
+	}
+
+	static function tally(cases:Map<String, String>, key:String->String):Array<{name:String, n:Int}> {
+		var m = new Map<String, Int>();
+		for (why in cases) m.set(key(why), (m.get(key(why)) ?? 0) + 1);
+		var out = [for (k => n in m) {name: k, n: n}];
+		out.sort((a, b) -> b.n - a.n != 0 ? b.n - a.n : Reflect.compare(a.name, b.name));
+		return out;
+	}
+
+	static function report(counts:Map<String, {pass:Int, pending:Int, skip:Int}>, pending:Map<String, String>, skip:Map<String, String>) {
+		var t = totals(counts);
+		var b = new StringBuf();
+		b.add('${t.pass} of ${t.pass + t.pending} required (${Math.round(t.pass * 1000 / (t.pass + t.pending)) / 10}%): checkpoint 1\'s progress; ${t.pending} pending, '
+			+ 'our gaps; ${t.skip} skipped, not checkpoint 1\'s.\n\n');
+		b.add("| Pending, by the stage that clears them | Cases |\n| --- | --- |\n");
+		for (s in tally(pending, w -> w.split(":")[0])) b.add('| ${s.name} | ${s.n} |\n');
 		b.add("\n| Pending because | Cases |\n| --- | --- |\n");
-		for (h in heads) b.add('| $h | ${why[h]} |\n');
+		for (s in tally(pending, w -> w)) b.add('| ${s.name} | ${s.n} |\n');
+		b.add("\n| Skipped because | Cases |\n| --- | --- |\n");
+		for (s in tally(skip, w -> w)) b.add('| ${s.name} | ${s.n} |\n');
+		var modules = [for (m in counts.keys()) m];
+		modules.sort(Reflect.compare);
+		b.add("\n| Module | Required | Pending | Skipped |\n| --- | --- | --- | --- |\n");
+		for (m in modules) b.add('| $m | ${counts[m].pass} | ${counts[m].pending} | ${counts[m].skip} |\n');
 		var readme = File.getContent('$here/README.md');
 		var start = readme.indexOf("<!-- values -->"), end = readme.indexOf("<!-- /values -->");
 		if (start < 0 || end < 0) return;

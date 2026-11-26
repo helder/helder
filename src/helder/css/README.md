@@ -268,24 +268,36 @@ CssValues.compute("width", CssValues.parse("width", "2em"), {fontSize: 20}); // 
   with commas and modern), hwb(), lab(), lch(), oklab(), oklch(), color()
   in its spaces; `none`; math functions in components. Serialized as
   Color 4 §15 and the browsers do: keywords as written (lowercase), the
-  legacy forms as rgb() or rgba() rounded to integers, the others in
-  their own function with lab()'s L clamped to its range, lch()'s C to at
-  least 0 and a hue in [0, 360). color-mix(), relative colours,
-  light-dark() and the rest of Color 5 match their grammar only.
+  legacy forms as rgb() or rgba() rounded to integers (none kept in their
+  own function; rgb()'s as color(srgb)), the others in their own function
+  with lab()'s L clamped to its range, lch()'s C to at least 0 and a hue
+  in [0, 360); a math function as calc() of its value there, and one to
+  resolve when computed (sign(1em - 10px)) kept, the colour then in the
+  modern syntax. color-mix(), relative colours, light-dark() and the rest
+  of Color 5 match their grammar only.
 - `CssCanonical`: the shortest of equivalent forms where the property's
   spec says: sides as few as say the same (`{1,4}`, `a b?`), Display 3's
   short displays, `first baseline` as `baseline`, a counter's default
   number, background-size's second `auto`, background-repeat's
   `repeat-x`, a one-value position as two, opacity's percentages as
-  numbers, a feature's default 1, counter()'s default style.
+  numbers, a feature's default 1 (`off` as 0), counter()'s default style,
+  gradients' defaults (ellipse, farthest-corner, a centre, `from 0deg`),
+  image-set()'s strings as url() and its default 1x, rotate(0) as 0deg,
+  quoted family names of identifiers unquoted, grid areas' cells one
+  space apart. And what a property's prose adds to its grammar (`valid`):
+  feature tags of four ASCII letters, a language of one to four, rows of
+  grid areas of one width, one auto repetition of tracks, a text shadow's
+  three lengths, symbols()' two symbols, a circle's one length.
 - `CssComputed`: lengths in px (the context's font size, root font size
   and viewport for em, rem and vw; 16px and 800x600 by default), math
-  functions simplified, clamped to their range and rounded when integers,
-  positions as percentages (`right 10px` as `calc(100% - 10px)`),
-  font-width's and font-size's keywords as theirs, line widths snapped to
-  whole pixels, colours resolved (currentcolor to the context's). What
-  needs the cascade (inherit, bolder) or layout (grid tracks, url()
-  against the document) gives null or stays as specified.
+  functions simplified, clamped to their range and rounded when integers
+  (a NaN as 0), positions as percentages (`right 10px` as `calc(100% -
+  10px)`, in gradients too), font-width's and font-size's keywords as
+  theirs, line widths snapped to whole pixels, colours resolved
+  (currentcolor to the context's), shadows' colour and blur filled in,
+  feature settings deduplicated and sorted, `flex-start` as `flow-start`
+  outside flex. What needs the cascade (inherit, bolder) or layout (grid
+  tracks, url() against the document) gives null or stays as specified.
 - `CssNumber.format`: numbers as browsers write them, six significant
   digits (`0.333333`, `1e+06`), an integer's every digit.
 

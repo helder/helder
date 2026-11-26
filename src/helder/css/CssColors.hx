@@ -1,5 +1,6 @@
 package helder.css;
 
+import helder.css.CssCalc;
 import helder.css.CssToken;
 
 using StringTools;
@@ -10,7 +11,12 @@ using StringTools;
 // 100) until serialized; "lab", "lch", "oklab", "oklch" and color()'s
 // spaces their numbers. keyword: a named, system colour, transparent or
 // currentcolor as written (its components resolved for a named one).
-typedef CssColorValue = {space:String, c:Array<Float>, alpha:Float, ?keyword:String}
+// parts: the three components and the alpha as written, when one is a
+// math function (kept as specified, resolved when computed).
+typedef CssColorValue = {space:String, c:Array<Float>, alpha:Float, ?keyword:String, ?parts:Array<CssColorPart>}
+
+// kind: 0 a number, 1 a percentage, 2 an angle (in deg), 3 none; expr: the math function's tree
+typedef CssColorPart = {v:Float, kind:Int, ?expr:CssCalcNode}
 
 class CssColors {
 	public static final SPACES = ["srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50", "xyz-d65"];
@@ -63,7 +69,7 @@ class CssColors {
 	public static function keyword(w:String):Null<CssColorValue> {
 		var l = Css.lower(w);
 		if (l == "transparent") return {space: "rgb", c: [0, 0, 0], alpha: 0, keyword: l};
-		if (l == "currentcolor" || SYSTEM.contains(l)) return {space: "rgb", c: [], alpha: 1, keyword: l};
+		if (l == "currentcolor" || 	SYSTEM.contains(l)) return {space: "rgb", c: [], alpha: 1, keyword: l};
 		var n = names().get(l);
 		return n == null ? null : {space: "rgb", c: [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(x -> (x:Float)), alpha: 1, keyword: l};
 	}
@@ -93,44 +99,36 @@ class CssColors {
 
 	static function function_(name:String, values:Array<CssValue>):CssColorValue {
 		var items = [for (v in values) if (!isSpace(v)) v];
-		var commas = Lambda.exists(items, isComma);
-		if (commas) return legacy(name, items);
-		var space = name;
-		if (name == "color") {
-			if (items.length == 0) throw new Bad();
-			space = switch items.shift() {
-				case Token(t): switch t.kind {
-						case Ident(w) if (SPACES.contains(Css.lower(w))): Css.lower(w);
-						case _: throw new Bad();
-					}
-				case _: throw new Bad();
-			}
+		if (Lambda.exists(items, isComma)) return legacy(name, items);
+		var space = switch name {
+			case "rgba": "rgb";
+			case "hsla": "hsl";
+			case "color":
+				if (items.length == 0) throw new Bad();
+				switch items.shift() {
+					case Token(t): switch t.kind {
+							case Ident(w) if (SPACES.contains(Css.lower(w))): Css.lower(w) == "xyz" ? "xyz-d65" : Css.lower(w);
+							case _: throw new Bad();
+						}
+					case _: throw new Bad();
+				}
+			case n: n;
 		}
-		var alpha = 1.0;
+		var alpha:Null<CssColorPart> = null;
 		var slash = -1;
 		for (k in 0...items.length) if (isDelim(items[k], "/")) slash = k;
 		if (slash >= 0) {
 			if (slash != items.length - 2) throw new Bad();
-			alpha = alphaOf(component(items[slash + 1]));
+			alpha = component(items[slash + 1]);
 			items = items.slice(0, slash);
 		}
 		if (items.length != 3) throw new Bad();
-		var cs = [for (v in items) component(v)];
-		var c = switch space {
-			case "rgb" | "rgba":
-				space = "rgb";
-				[for (x in cs) channel(x, 255 / 100, false)];
-			case "hsl" | "hsla":
-				space = "hsl";
-				[hue(cs[0]), channel(cs[1], 1, false), channel(cs[2], 1, false)];
-			case "hwb": [hue(cs[0]), channel(cs[1], 1, false), channel(cs[2], 1, false)];
-			case "lab": [clampNaN(channel(cs[0], 1, false), 0, 100), channel(cs[1], 1.25, false), channel(cs[2], 1.25, false)];
-			case "lch": [clampNaN(channel(cs[0], 1, false), 0, 100), clampNaN(channel(cs[1], 1.5, false), 0, Math.POSITIVE_INFINITY), turn(hue(cs[2]))];
-			case "oklab": [clampNaN(channel(cs[0], 0.01, false), 0, 1), channel(cs[1], 0.004, false), channel(cs[2], 0.004, false)];
-			case "oklch": [clampNaN(channel(cs[0], 0.01, false), 0, 1), clampNaN(channel(cs[1], 0.004, false), 0, Math.POSITIVE_INFINITY), turn(hue(cs[2]))];
-			case _: [for (x in cs) channel(x, 0.01, false)];
-		}
-		return {space: space == "xyz" ? "xyz-d65" : space, c: c, alpha: alpha};
+		var parts = [for (v in items) component(v)];
+		// (an angle only as a hue, which is no percentage)
+		var hue = space == "hsl" || space == "hwb" ? 0 : space == "lch" || space == "oklch" ? 2 : -1;
+		for (k in 0...3) if (parts[k].kind == ANGLE && k != hue || k == hue && parts[k].kind == PERCENT) throw new Bad();
+		if (alpha != null && alpha.kind == ANGLE) throw new Bad();
+		return make(space, parts.concat([alpha ?? {v: 1, kind: NUMBER}]));
 	}
 
 	// rgb(1, 2, 3), rgba(), hsl(), hsla() with commas: no none, rgb()'s all numbers or all percentages
@@ -144,21 +142,62 @@ class CssColors {
 		}
 		if (items.length % 2 == 0 || parts.length < 3 || parts.length > 4) throw new Bad();
 		for (p in parts) if (p.kind == NONE) throw new Bad();
-		var alpha = parts.length == 4 ? alphaOf(parts[3]) : 1;
+		if (parts.length == 3) parts.push({v: 1, kind: NUMBER});
 		return switch name {
 			case "rgb" | "rgba":
 				var kind = parts[0].kind;
-				if (kind == ANGLE) throw new Bad();
+				if (kind == ANGLE || parts[3].kind == ANGLE) throw new Bad();
 				for (k in 1...3) if (parts[k].kind != kind) throw new Bad();
-				{space: "rgb", c: [for (k in 0...3) channel(parts[k], 255 / 100, false)], alpha: alpha};
+				make("rgb", parts);
 			case "hsl" | "hsla":
-				if (parts[1].kind != PERCENT || parts[2].kind != PERCENT) throw new Bad();
-				{space: "hsl", c: [hue(parts[0]), parts[1].v, parts[2].v], alpha: alpha};
+				if (parts[0].kind == PERCENT || parts[1].kind != PERCENT || parts[2].kind != PERCENT || parts[3].kind == ANGLE) throw new Bad();
+				make("hsl", parts);
 			case _: throw new Bad();
 		}
 	}
 
-	static function component(v:CssValue):{v:Float, kind:Int} {
+	// (a colour of its parts; parts kept when one is a math function)
+	static function make(space:String, parts:Array<CssColorPart>):CssColorValue {
+		var r = channels(space, parts);
+		var c:CssColorValue = {space: space, c: r.c, alpha: r.alpha};
+		if (Lambda.exists(parts, p -> p.expr != null)) c.parts = parts;
+		return c;
+	}
+
+	// The components in the space's own numbers: percentages scaled,
+	// lightness clamped, chroma at least 0, a polar hue in [0, 360), the
+	// alpha in [0, 1]. A math function not resolved yet is NaN here.
+	static function channels(space:String, parts:Array<CssColorPart>):{c:Array<Float>, alpha:Float} {
+		// (none is NaN; a math function's NaN is 0)
+		inline function at(k:Int, scale:Float):Float {
+			var p = parts[k];
+			var v = p.kind == NONE || unresolved(p) ? Math.NaN : Math.isNaN(p.v) ? 0 : p.v;
+			return p.kind == PERCENT ? v * scale : v;
+		}
+		var c = switch space {
+			case "rgb": [for (k in 0...3) at(k, 2.55)];
+			case "hsl": [finiteHue(at(0, 1)), clampNaN(at(1, 1), 0, Math.POSITIVE_INFINITY), at(2, 1)];
+			case "hwb": [finiteHue(at(0, 1)), at(1, 1), at(2, 1)];
+			case "lab": [clampNaN(at(0, 1), 0, 100), at(1, 1.25), at(2, 1.25)];
+			case "lch": [clampNaN(at(0, 1), 0, 100), clampNaN(at(1, 1.5), 0, Math.POSITIVE_INFINITY), turn(at(2, 1))];
+			case "oklab": [clampNaN(at(0, 0.01), 0, 1), at(1, 0.004), at(2, 0.004)];
+			case "oklch": [clampNaN(at(0, 0.01), 0, 1), clampNaN(at(1, 0.004), 0, Math.POSITIVE_INFINITY), turn(at(2, 1))];
+			case _: [for (k in 0...3) at(k, 0.01)];
+		}
+		var a = parts[3];
+		var alpha = unresolved(a) || a.kind == NONE ? Math.NaN : Math.isNaN(a.v) ? 0 : clamp(a.kind == PERCENT ? a.v / 100 : a.v, 0, 1);
+		return {c: c, alpha: alpha};
+	}
+
+	static function percentType(s:CssCalcNode):Bool {
+		var t = CssCalc.type(s, -1);
+		return t != null && CssCalc.isBase(t, 6);
+	}
+
+	static function unresolved(p:CssColorPart):Bool
+		return p.expr != null && !p.expr.match(Value(_, _));
+
+	static function component(v:CssValue):CssColorPart {
 		switch v {
 			case Token(t):
 				switch t.kind {
@@ -172,47 +211,40 @@ class CssColors {
 					case _:
 				}
 			case Function(_, _, _, _):
-				// (a math function's NaN is 0, its infinities clamped later)
 				var n = CssCalc.parse(v);
-				if (n != null) switch CssCalc.simplify(n) {
-					case Value(x, ""): return {v: Math.isNaN(x) ? 0 : x, kind: NUMBER};
-					case Value(x, "%"): return {v: Math.isNaN(x) ? 0 : x, kind: PERCENT};
-					case Value(x, "deg"): return {v: Math.isNaN(x) ? 0 : x, kind: ANGLE};
+				if (n == null) throw new Bad();
+				var s = CssCalc.simplify(n);
+				// (a percentage inside only where the component is one: not sign(50%) in a hue)
+				var hasPercent = CssCalc.hasPercent(n);
+				return switch s {
+					case _ if (hasPercent && !percentType(s)): throw new Bad();
+					case Value(x, ""): {v: x, kind: NUMBER, expr: s};
+					case Value(x, "%"): {v: x, kind: PERCENT, expr: s};
+					case Value(x, "deg"): {v: x, kind: ANGLE, expr: s};
+					case Value(_, _): throw new Bad();
 					case _:
+						// (one to resolve when computed: sign(1em - 10px))
+						var type = CssCalc.type(s, -1);
+						if (type == null) throw new Bad();
+						var kind = CssCalc.isNumber(type) ? NUMBER : CssCalc.isBase(type, 6) ? PERCENT : CssCalc.isBase(type, 1) ? ANGLE : throw new Bad();
+						{v: 0, kind: kind, expr: s};
 				}
 			case _:
 		}
 		throw new Bad();
 	}
 
-	// (a number as it is, a percentage times scale; an angle is a hue's alone)
-	static function channel(x:{v:Float, kind:Int}, scale:Float, _):Float
-		return switch x.kind {
-			case NUMBER | NONE: x.v;
-			case PERCENT: x.v * scale;
-			case _: throw new Bad();
-		}
+	// (a hue of a legacy form: NaN of a math function and the infinities as 0)
+	static function finiteHue(h:Float):Float
+		return Math.isNaN(h) || Math.isFinite(h) ? h : 0;
 
-	static function hue(x:{v:Float, kind:Int}):Float
-		return switch x.kind {
-			case NUMBER | ANGLE | NONE: x.v;
-			case _: throw new Bad();
-		}
-
-	// (a hue in [0, 360))
+	// (a hue in [0, 360), the infinities as 0)
 	static function turn(h:Float):Float {
-		if (Math.isNaN(h) || !Math.isFinite(h)) return h;
+		if (Math.isNaN(h)) return h;
+		if (!Math.isFinite(h)) return 0;
 		var r = h % 360;
 		return r < 0 ? r + 360 : r;
 	}
-
-	static function alphaOf(x:{v:Float, kind:Int}):Float
-		return switch x.kind {
-			case NUMBER: clamp(x.v, 0, 1);
-			case PERCENT: clamp(x.v / 100, 0, 1);
-			case NONE: Math.NaN;
-			case _: throw new Bad();
-		}
 
 	static inline function clamp(x:Float, lo:Float, hi:Float):Float
 		return x < lo ? lo : x > hi ? hi : x;
@@ -243,38 +275,72 @@ class CssColors {
 
 	// ---- serialization (Color 4 §15)
 
-	// As a specified value: a keyword as one, the legacy forms (hsl() and
-	// hwb() too, unless a component is none) as rgb() or rgba().
+	// As a specified value: a keyword as one; the legacy forms (hsl() and
+	// hwb() too) as rgb() or rgba(), unless a component is none (then in
+	// their own function; rgb()'s as color(srgb)) or a math function to
+	// resolve later (in the modern syntax, it kept); the others in their
+	// function, a math function as calc() of its value.
 	public static function specified(c:CssColorValue):String {
 		if (c.keyword != null) return c.keyword;
-		return written(c);
+		if (c.parts != null && Lambda.exists(c.parts, unresolved)) return modern(c);
+		return written(c, true);
 	}
 
 	// As a computed value: keywords resolved (currentcolor to `current`,
-	// when known), none in a legacy form as 0.
-	public static function computed(c:CssColorValue, ?current:String):String {
+	// when known), math functions too (in the default context; null when
+	// they can't be).
+	public static function computed(c:CssColorValue, ?current:String, ?ctx:CssCalcContext):Null<String> {
 		if (c.keyword == "currentcolor") return current ?? "currentcolor";
+		// (the light scheme's Canvas and CanvasText, as browsers have them; the other system colours as written)
+		if (c.keyword == "canvastext") return "rgb(0, 0, 0)";
+		if (c.keyword == "canvas") return "rgb(255, 255, 255)";
 		if (c.keyword != null && c.c.length == 0) return c.keyword;
-		if (c.space == "hsl" || c.space == "hwb" || c.space == "rgb")
-			return rgbText(srgb({space: c.space, c: [for (x in c.c) Math.isNaN(x) ? 0 : x], alpha: c.alpha}), Math.isNaN(c.alpha) ? 0 : c.alpha);
-		return written(c);
+		if (c.parts != null && Lambda.exists(c.parts, unresolved)) {
+			var parts = [for (p in c.parts) if (!unresolved(p)) p else switch CssCalc.simplify(p.expr, ctx) {
+				case Value(x, _): ({v: x, kind: p.kind, expr: Value(x, "")} : CssColorPart);
+				case _: return null;
+			}];
+			var r = channels(c.space, parts);
+			return written({space: c.space, c: r.c, alpha: r.alpha}, false);
+		}
+		return written({space: c.space, c: c.c, alpha: c.alpha}, false);
 	}
 
-	static function written(c:CssColorValue):String {
+	// (specified: math functions as calc() of their values in the modern spaces)
+	static function written(c:CssColorValue, specified:Bool):String {
 		var none = Lambda.exists(c.c, Math.isNaN) || Math.isNaN(c.alpha);
+		var exprs = specified && c.parts != null && !["rgb", "hsl", "hwb"].contains(c.space);
+		inline function comp(k:Int):String
+			return exprs && c.parts[k].expr != null ? CssCalc.serialize(c.parts[k].expr) : num(c.c[k]);
+		inline function alpha():String
+			return exprs && c.parts[3].expr != null ? ' / ${CssCalc.serialize(c.parts[3].expr)}' : alphaText(c.alpha);
 		return switch c.space {
-			case "rgb" if (!none): rgbText(c.c, c.alpha);
-			case "hsl" | "hwb" if (!none): rgbText(srgb(c), c.alpha);
+			case "rgb" | "hsl" | "hwb" if (!none): rgbText(srgb(c), c.alpha);
 			case "rgb": 'color(srgb ${[for (x in c.c) num(x / 255)].join(" ")}${alphaText(c.alpha)})';
 			case "hsl": 'hsl(${num(c.c[0])} ${pct(c.c[1])} ${pct(c.c[2])}${alphaText(c.alpha)})';
 			case "hwb": 'hwb(${num(c.c[0])} ${pct(c.c[1])} ${pct(c.c[2])}${alphaText(c.alpha)})';
-			case "lab" | "lch" | "oklab" | "oklch": '${c.space}(${[for (x in c.c) num(x)].join(" ")}${alphaText(c.alpha)})';
-			case _: 'color(${c.space} ${[for (x in c.c) num(x)].join(" ")}${alphaText(c.alpha)})';
+			case "lab" | "lch" | "oklab" | "oklch": '${c.space}(${comp(0)} ${comp(1)} ${comp(2)}${alpha()})';
+			case _: 'color(${c.space} ${comp(0)} ${comp(1)} ${comp(2)}${alpha()})';
 		}
 	}
 
+	// (a colour with a math function to resolve: modern syntax, the other components as numbers)
+	static function modern(c:CssColorValue):String {
+		var legacyRgb = c.space == "rgb";
+		var parts = [for (k in 0...4) {
+			var p = c.parts[k];
+			if (unresolved(p)) CssCalc.serialize(p.expr) else if (k == 3) CssNumber.format(c.alpha) else if (legacyRgb) CssNumber.format(clamp(c.c[k], 0, 255)) else num(c.c[k]);
+		}];
+		var name = switch c.space {
+			case "rgb" | "hsl" | "hwb" | "lab" | "lch" | "oklab" | "oklch": c.space;
+			case s: 'color($s';
+		}
+		var alpha = unresolved(c.parts[3]) || c.alpha < 1 ? ' / ${parts[3]}' : "";
+		return name.startsWith("color(") ? '$name ${parts.slice(0, 3).join(" ")}$alpha)' : '$name(${parts.slice(0, 3).join(" ")}$alpha)';
+	}
+
 	static function num(x:Float):String
-		return Math.isNaN(x) ? "none" : CssNumber.format(x);
+		return Math.isNaN(x) ? "none" : !Math.isFinite(x) ? 'calc(${CssNumber.format(x)})' : CssNumber.format(x);
 
 	static function pct(x:Float):String
 		return Math.isNaN(x) ? "none" : CssNumber.format(x) + "%";
@@ -284,7 +350,7 @@ class CssColors {
 
 	static function rgbText(c:Array<Float>, alpha:Float):String {
 		// (a hair over, for 127.5 computed as 127.49999)
-		var rgb = [for (x in c) Std.string(Math.round(clamp(x, 0, 255) + 1e-9))].join(", ");
+		var rgb = [for (x in c) Std.string(Math.round(clamp(Math.isNaN(x) ? 0 : x, 0, 255) + 1e-9))].join(", ");
 		return alpha >= 1 ? 'rgb($rgb)' : 'rgba($rgb, ${CssNumber.format(clamp(alpha, 0, 1))})';
 	}
 

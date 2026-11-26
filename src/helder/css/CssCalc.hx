@@ -193,6 +193,8 @@ class CssCalc {
 				var ts = [for (a in args) if (!a.match(Word(_))) type(a, pct)];
 				if (ts.contains(null)) return null;
 				switch name {
+					// (round() without a step: of a number only)
+					case "round" if (ts.length == 1): ts[0] != null && isNumber(ts[0]) ? ts[0] : null;
 					case "min" | "max" | "clamp" | "hypot" | "abs" | "round" | "mod" | "rem": same(ts);
 					case "sign": same(ts) == null ? null : none();
 					case "sin" | "cos" | "tan":
@@ -340,7 +342,8 @@ class CssCalc {
 					case r: number == 1 ? r : Product([Value(number, ""), r]);
 				} else {
 					var units = multiply(rest);
-					if (units != null) units else if (number == 1) Product(rest) else Product([Value(number, "")].concat(rest));
+					// (values before the rest, as a sum's)
+					if (units != null) units else if (number == 1) Product(sort(rest)) else Product([Value(number, "")].concat(sort(rest)));
 				}
 			case Fn(name, args):
 				var as = [for (a in args) simplify(a, ctx, percent)];

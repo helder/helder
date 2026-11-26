@@ -1,5 +1,7 @@
 package helder.css;
 
+using Lambda;
+
 import helder.css.CssCalc;
 import helder.css.CssGrammar;
 import helder.css.CssTerm;
@@ -13,7 +15,7 @@ import helder.css.CssToken;
 // math functions wherever a number or dimension may be) are matched here,
 // the rest by their definitions in CssData.
 class CssMatch {
-	static final WIDE = ["initial", "inherit", "unset", "revert", "revert-layer", "default"];
+	static final WIDE = ["initial", "inherit", "unset", "revert", "revert-layer", "revert-rule", "default"];
 	static final excludedCache = new Map<String, Map<String, Bool>>();
 
 	final items:Array<CssValue>;
@@ -108,13 +110,39 @@ class CssMatch {
 				}
 			case Sequence(xs): sequence(xs, 0, i, [], ctx, k);
 			case One(xs):
-				for (x in xs) if (node(x, i, ctx, k)) return true;
+				// (a unitless 0 is a number where a number may be, before a length;
+				// a math function known now tries the range that holds it first, as a grid line's)
+				for (x in inRangeFirst(numbersFirst(xs), i)) if (node(x, i, ctx, k)) return true;
 				false;
 			case Any(xs): some(xs, [for (_ in xs) false], i, [], ctx, false, k);
 			case All(xs): some(xs, [for (_ in xs) false], i, [], ctx, true, k);
 			case Repeat(x, min, max, comma): repeat(x, min, max, comma, 0, i, [], ctx, k);
 			case Required(x): node(x, i, ctx, (j, terms) -> j > i && k(j, terms));
 		}
+	}
+
+	function inRangeFirst(xs:Array<CssGrammar>, i:Int):Array<CssGrammar> {
+		if (i >= items.length || !xs.exists(x -> x.match(Named(_, {min: _})))) return xs;
+		var value = switch items[i] {
+			case Function(f, _, _, _) if (CssCalc.isMath(f)):
+				var c = CssCalc.parse(items[i]);
+				c == null ? null : switch CssCalc.simplify(c) {
+					case Value(v, _): v;
+					case _: null;
+				}
+			case _: null;
+		}
+		if (value == null) return xs;
+		var holds = xs.filter(x -> switch x {
+			case Named(_, r) if (r != null): Math.fround(value) >= r.min && Math.fround(value) <= r.max;
+			case _: false;
+		});
+		return holds.concat(xs.filter(x -> !holds.contains(x)));
+	}
+
+	static function numbersFirst(xs:Array<CssGrammar>):Array<CssGrammar> {
+		var n = xs.filter(x -> x.match(Named("number" | "integer", _)));
+		return n.length == 0 || n.length == xs.length ? xs : n.concat(xs.filter(x -> !x.match(Named("number" | "integer", _))));
 	}
 
 	// (a function's or block's values matched whole against its grammar)
@@ -135,9 +163,8 @@ class CssMatch {
 	function sequence(xs:Array<CssGrammar>, n:Int, i:Int, acc:Array<CssTerm>, ctx:Array<String>, k:(Int, Array<CssTerm>) -> Bool, empty = true,
 			skipped = false):Bool {
 		if (n == xs.length) return !skipped && k(i, acc);
-		if (xs[n].match(Delim(",")) && (empty || n + 1 < xs.length)
-			&& (empty ? sequence(xs, n + 1, i, acc, ctx, k, true, false) : sequence(xs, n + 1, i, acc, ctx, k, false, true)))
-			return true;
+		if (xs[n].match(Delim(",")) && empty && n > 0) return sequence(xs, n + 1, i, acc, ctx, k, true, false);
+		if (xs[n].match(Delim(",")) && n + 1 < xs.length && sequence(xs, n + 1, i, acc, ctx, k, false, true)) return true;
 		return node(xs[n], i, ctx, (j, terms) -> {
 			if (skipped && j != i) return false;
 			return sequence(xs, n + 1, j, acc.concat(terms), ctx, k, j == i);

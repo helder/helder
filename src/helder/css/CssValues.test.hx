@@ -105,7 +105,10 @@ private function draw(c:Choices, g:CssGrammar, ctx:Array<String>, depth:Int):Str
 		case Func(name, args): '$name(${args.match(Sequence([])) ? "" : draw(c, args, ctx, depth + 1)})';
 		case Block("[", inner): '[${inner.match(Sequence([])) ? "" : draw(c, inner, ctx, depth + 1)}]';
 		case Block(_, inner): '(${inner.match(Sequence([])) ? "" : draw(c, inner, ctx, depth + 1)})';
-		case Sequence(xs): spaced([for (x in xs) draw(c, x, ctx, depth + 1)]);
+		case Sequence(xs):
+			// (a comma beside a term drawn empty is left out, as Values 4 §2.6 says)
+			var parts = [for (x in xs) draw(c, x, ctx, depth + 1)];
+			spaced([for (k in 0...parts.length) if (!(xs[k].match(Delim(",")) && (k == 0 || parts[k - 1] == "" || k + 1 >= parts.length || parts[k + 1] == ""))) parts[k]]);
 		case All(xs):
 			var order = [for (k in 0...xs.length) k];
 			shuffle(c, order);
@@ -163,7 +166,8 @@ private function primitive(c:Choices, name:String, range:Null<CssRange>):Null<St
 	}
 	var pick = (xs:Array<String>) -> xs[c.choice(xs.length - 1)];
 	return switch name {
-		case "string": pick(["\"a\"", "'b c'"]);
+		// (four letters, one word: a feature tag, a language, a grid area alike)
+		case "string": pick(["\"abcd\"", "'wght'"]);
 		case "custom-ident" | "ident": pick(["foo", "bar-1"]);
 		case "dashed-ident": "--x";
 		case "url": pick(["url(a.png)", "url(\"b c.png\")"]);
