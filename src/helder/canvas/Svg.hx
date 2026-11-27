@@ -19,7 +19,9 @@ import helder.image.Image;
 // (of an element or a symbol, its viewBox fitted, clipped to its
 // viewport, as a nested svg is); clip-path (a clipPath's shapes, in user
 // units); presentation attributes, style="" and the inherited ones passed
-// down; lengths in percentages of the viewport. Not drawn: text, images,
+// down; lengths in percentages of the viewport; text and tspan (x, y, dx,
+// dy, text-anchor, dominant-baseline, font-*: drawn by helder.text with the
+// faces paint's fonts give, as text in a PDF). Not drawn: textPath, images,
 // patterns (a pattern paint draws nothing), masks, filters, markers, a
 // <style> element's rules; defs, title and the like are skipped. paint
 // draws it into any Painter as paths (a PDF's vectors), sized as CSS
@@ -149,7 +151,7 @@ class Svg {
 	// transform's units, clipped to it (an outermost svg's overflow is
 	// hidden): as paths and paints, a PDF's vectors. currentColor painted
 	// color (0xAARRGGBB).
-	public function paint(p:Painter, x:Float, y:Float, w:Float, h:Float, color:Int) {
+	public function paint(p:Painter, x:Float, y:Float, w:Float, h:Float, color:Int, ?fonts:SvgFonts) {
 		if (w <= 0 || h <= 0) return;
 		p.save();
 		var box = new Path();
@@ -162,9 +164,9 @@ class Svg {
 				if (sized == null || sized.w != w || sized.h != h) sized = {w: w, h: h, root: new SvgParse(source, w, h).root(source)};
 				r = sized.root;
 			}
-			new SvgCanvas(p, color).group(r, new Matrix(1, 0, 0, 1, x, y));
+			new SvgCanvas(p, color, fonts).group(r, new Matrix(1, 0, 0, 1, x, y));
 		} else
-			new SvgCanvas(p, color).group(root, viewport(x, y, w, h));
+			new SvgCanvas(p, color, fonts).group(root, viewport(x, y, w, h));
 		p.restore();
 	}
 
@@ -251,6 +253,14 @@ class SvgStyle {
 	public var dashOffset = 0.0;
 	// what currentColor is when the color property sets it (else render's)
 	public var color:Null<Color> = null;
+	// text's: its font (a CSS family list as written), text-anchor (0 start,
+	// 1 middle, 2 end), dominant-baseline (as written)
+	public var fontFamily = "serif";
+	public var fontSize = 16.0;
+	public var fontWeight = 400;
+	public var italic = false;
+	public var anchor = 0;
+	public var baseline = "auto";
 
 	public function new() {}
 
@@ -290,7 +300,28 @@ class SvgStyle {
 		s.dashes = dashes;
 		s.dashOffset = dashOffset;
 		s.color = color;
+		s.fontFamily = fontFamily;
+		s.fontSize = fontSize;
+		s.fontWeight = fontWeight;
+		s.italic = italic;
+		s.anchor = anchor;
+		s.baseline = baseline;
 		return s;
+	}
+}
+
+// A text element: its characters in order, each with its tspan's style and
+// the positions its x, y, dx and dy give it (NaN: none), the innermost
+// element's own (SVG 2 §11.8, its white space collapsed as CSS's normal)
+class SvgText {
+	public final matrix:Matrix;
+	public final opacity:Float;
+	public final chars:Array<{c:String, style:SvgStyle, x:Float, y:Float, dx:Float, dy:Float}>;
+
+	public function new(matrix, opacity, chars) {
+		this.matrix = matrix;
+		this.opacity = opacity;
+		this.chars = chars;
 	}
 }
 
@@ -403,6 +434,8 @@ class SvgParse {
 			m = new Matrix();
 		}
 		switch name {
+			case "text":
+				into.children.push(text(c, style, m, opacity));
 			case "g" | "svg" | "a" | "symbol":
 				var g = new SvgGroup(m, opacity);
 				if (name == "svg") {
@@ -448,6 +481,60 @@ class SvgParse {
 				var path = shape(name, c);
 				if (path != null && path.length > 0) into.children.push(new SvgShape(path, m, style, opacity));
 		}
+	}
+
+	// a text element's characters (its tspans' too), white space collapsed, each one's position from the
+	// innermost x, y, dx and dy that list one
+	function text(el:Xml, style:SvgStyle, m:Matrix, opacity:Float):SvgText {
+		var chars:Array<{c:String, style:SvgStyle, x:Float, y:Float, dx:Float, dy:Float}> = [];
+		var space = true;
+		function positions(e:Xml, start:Int) {
+			for (a in [{name: "x", axis: 0}, {name: "y", axis: 1}, {name: "dx", axis: 0}, {name: "dy", axis: 1}]) {
+				var v = e.get(a.name);
+				if (v == null) continue;
+				var list = StringTools.trim(v).split(" ").join(",").split(",").filter(t -> StringTools.trim(t) != "");
+				for (k in 0...list.length) {
+					if (start + k >= chars.length) break;
+					var ch = chars[start + k], n = len(list[k], a.axis);
+					switch a.name {
+						case "x": if (Math.isNaN(ch.x)) ch.x = n;
+						case "y": if (Math.isNaN(ch.y)) ch.y = n;
+						case "dx": if (Math.isNaN(ch.dx)) ch.dx = n;
+						case _: if (Math.isNaN(ch.dy)) ch.dy = n;
+					}
+				}
+			}
+		}
+		function walk(e:Xml, st:SvgStyle) {
+			var start = chars.length;
+			for (n in e) {
+				if (n.nodeType == Xml.PCData || n.nodeType == Xml.CData) {
+					var t = n.nodeValue, i = 0;
+					while (i < t.length) {
+						var c = StringTools.fastCodeAt(t, i), k = c >= 0xD800 && c < 0xDC00 && i + 1 < t.length ? 2 : 1;
+						if (c == " ".code || c == "\t".code || c == "\n".code || c == "\r".code) {
+							if (!space) chars.push({c: " ", style: st, x: Math.NaN, y: Math.NaN, dx: Math.NaN, dy: Math.NaN});
+							space = true;
+						} else {
+							chars.push({c: t.substr(i, k), style: st, x: Math.NaN, y: Math.NaN, dx: Math.NaN, dy: Math.NaN});
+							space = false;
+						}
+						i += k;
+					}
+				} else if (n.nodeType == Xml.Element) {
+					var name = n.nodeName.substr(n.nodeName.indexOf(":") + 1);
+					var props = properties(n);
+					if ((name != "tspan" && name != "a") || props.get("display") == "none") continue;
+					var s2 = st.copy();
+					apply(s2, props);
+					walk(n, s2);
+				}
+			}
+			positions(e, start);
+		}
+		walk(el, style);
+		if (chars.length > 0 && chars[chars.length - 1].c == " ") chars.pop();
+		return new SvgText(m, opacity, chars);
 	}
 
 	// a viewBox fitted to w by h (xMidYMid meet)
@@ -541,6 +628,24 @@ class SvgParse {
 			var o = Std.parseFloat(p.get("stroke-dashoffset"));
 			if (!Math.isNaN(o)) s.dashOffset = o;
 		}
+		if (p.exists("font-family")) s.fontFamily = StringTools.trim(p.get("font-family"));
+		if (p.exists("font-size")) {
+			var v = StringTools.trim(p.get("font-size"));
+			var n = StringTools.endsWith(v, "%") ? Std.parseFloat(v) * s.fontSize / 100 : StringTools.endsWith(v, "em") ? Std.parseFloat(v) * s.fontSize : Std.parseFloat(v);
+			if (!Math.isNaN(n) && n > 0) s.fontSize = n;
+		}
+		if (p.exists("font-weight")) s.fontWeight = switch StringTools.trim(p.get("font-weight")) {
+			case "bold" | "bolder": 700;
+			case "normal" | "lighter": 400;
+			case v: Std.parseInt(v) ?? s.fontWeight;
+		}
+		if (p.exists("font-style")) s.italic = p.get("font-style") != "normal";
+		if (p.exists("text-anchor")) s.anchor = switch StringTools.trim(p.get("text-anchor")) {
+			case "middle": 1;
+			case "end": 2;
+			case _: 0;
+		}
+		if (p.exists("dominant-baseline")) s.baseline = StringTools.trim(p.get("dominant-baseline"));
 	}
 
 	function paint(v:String, s:SvgStyle):SvgPaint {
@@ -883,6 +988,9 @@ class SvgParse {
 }
 
 #if !macro
+// a face for SVG text: a CSS font-family list as written, a weight, italic (null: none)
+typedef SvgFonts = (family:String, weight:Int, italic:Bool) -> Null<helder.text.FontFile>;
+
 // A drawing's groups and shapes on any of helder.canvas's painters (the
 // CPU's, a PDF's paths, the GPU's), under the painter's transform when
 // drawn: strokes as outlines, gradients, clips, a group's or a shape's
@@ -895,10 +1003,13 @@ class SvgCanvas {
 	final paint = new helder.canvas.Paint();
 	final line = new helder.canvas.Stroke();
 
-	public function new(canvas:Painter, current:Int) {
+	final fonts:Null<SvgFonts>;
+
+	public function new(canvas:Painter, current:Int, ?fonts:SvgFonts) {
 		this.canvas = canvas;
 		base = canvas.matrix.clone();
 		this.current = current;
+		this.fonts = fonts;
 	}
 
 	// (m in the painter's units, under its transform)
@@ -952,10 +1063,80 @@ class SvgCanvas {
 		}
 		if (g.opacity < 1) canvas.saveLayer(g.opacity);
 		for (c in g.children) {
-			if (Std.isOfType(c, SvgGroup)) group(cast c, mm) else shape(cast c, mm);
+			if (Std.isOfType(c, SvgGroup)) group(cast c, mm) else if (Std.isOfType(c, SvgText)) text(cast c, mm) else shape(cast c, mm);
 		}
 		if (g.opacity < 1) canvas.restore();
 		canvas.restore();
+	}
+
+	// A text's characters in runs of one style between positions given, each shaped by helder.text and drawn
+	// as text (a PDF's), each chunk (from an x or y given) moved by its text-anchor, its baseline the
+	// dominant-baseline's. Without fonts, nothing.
+	function text(t:SvgText, m:Matrix) {
+		if (fonts == null || t.opacity <= 0 || t.chars.length == 0) return;
+		var mm = m.clone().multiply(t.matrix);
+		var runs:Array<{text:String, style:SvgStyle, x:Float, y:Float, layout:helder.text.TextLayout, face:helder.text.FontFile}> = [];
+		var chunk = 0, chunkX = 0.0, px = 0.0, py = 0.0;
+		var cur:Null<{text:String, style:SvgStyle, x:Float, y:Float}> = null;
+		function close() {
+			if (cur == null || cur.text == "") return;
+			var st = cur.style, face = fonts(st.fontFamily, st.fontWeight, st.italic);
+			if (face != null) {
+				var l = new helder.text.TextLayout(cur.text, new helder.text.FontSet(face, [], st.fontSize), 1, Math.NaN);
+				var w = 0.0;
+				for (i in 0...l.glyphCount) w = Math.max(w, l.glyphX(i) + l.glyphAdvance(i));
+				runs.push({text: cur.text, style: st, x: cur.x, y: cur.y, layout: l, face: face});
+				px += w;
+			}
+			cur = null;
+		}
+		function anchor() {
+			if (chunk >= runs.length) return;
+			var k = runs[chunk].style.anchor, shift = k == 1 ? -(px - chunkX) / 2 : k == 2 ? -(px - chunkX) : 0;
+			for (r in chunk...runs.length) runs[r].x += shift;
+			chunk = runs.length;
+		}
+		for (c in t.chars) {
+			if (!Math.isNaN(c.x) || !Math.isNaN(c.y)) {
+				close();
+				anchor();
+				if (!Math.isNaN(c.x)) px = c.x;
+				if (!Math.isNaN(c.y)) py = c.y;
+				chunkX = px;
+			}
+			if (!Math.isNaN(c.dx) && c.dx != 0 || !Math.isNaN(c.dy) && c.dy != 0) {
+				close();
+				if (!Math.isNaN(c.dx)) px += c.dx;
+				if (!Math.isNaN(c.dy)) py += c.dy;
+			}
+			if (cur != null && cur.style != c.style) close();
+			if (cur == null) cur = {text: "", style: c.style, x: px, y: py};
+			cur.text += c.c;
+		}
+		close();
+		anchor();
+		set(mm);
+		for (r in runs) {
+			var st = r.style;
+			if (st.fill == None || !paintWith(st.fill, st.fillOpacity * t.opacity, [])) continue;
+			helder.canvas.Glyphs.fill(canvas, r.layout, r.x, r.y + shift(r.face, st), paint);
+		}
+	}
+
+	// (the alphabetic baseline below the y given, by dominant-baseline)
+	static function shift(f:helder.text.FontFile, st:SvgStyle):Float {
+		var k = st.fontSize / f.unitsPerEm, ascent = f.ascender * k, descent = -f.descender * k;
+		return switch st.baseline {
+			case "middle":
+				var os2 = f.table("OS/2");
+				var x = os2 == null || os2.length < 90 || (os2.get(0) << 8 | os2.get(1)) < 2 ? 0 : os2.get(86) << 8 | os2.get(87);
+				(x == 0 ? st.fontSize / 2 : x * k) / 2;
+			case "central": (ascent - descent) / 2;
+			case "hanging": ascent * 0.8;
+			case "text-before-edge" | "text-top": ascent;
+			case "text-after-edge" | "text-bottom" | "ideographic": -descent;
+			case _: 0;
+		}
 	}
 
 	function shape(s:SvgShape, m:Matrix) {

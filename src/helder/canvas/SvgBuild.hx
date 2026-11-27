@@ -68,7 +68,8 @@ class SvgBuild {
 		return macro new helder.canvas.Matrix(${float(m.a)}, ${float(m.b)}, ${float(m.c)}, ${float(m.d)}, ${float(m.e)}, ${float(m.f)});
 
 	static function group(g:SvgGroup):Expr {
-		var kids = [for (c in g.children) c is SvgGroup ? group(c) : shape(c)];
+		// (text drawn by fonts a compiled drawing has none of: left out)
+		var kids = [for (c in g.children) if (!(c is helder.canvas.Svg.SvgText)) c is SvgGroup ? group(c) : shape(c)];
 		var clip = g.clip == null ? macro null : {
 			expr: EArrayDecl([for (c in g.clip) macro {path: ${floats(c.path)}, matrix: ${matrix(c.matrix)}, evenOdd: $v{c.evenOdd}}]),
 			pos: Context.currentPos()

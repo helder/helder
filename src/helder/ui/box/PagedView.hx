@@ -515,7 +515,7 @@ class PagedView {
 		var b = page.bleed;
 		p.save();
 		p.translate(b + page.area[0], b + page.area[1]);
-		var painter = new BoxPainter(fragments, new PaintOrder(fragments, page.root, [0.0, 0.0, page.area[2], page.area[3]]), image, svg);
+		var painter = new BoxPainter(fragments, new PaintOrder(fragments, page.root, [0.0, 0.0, page.area[2], page.area[3]]), image, svg, fonts);
 		painter.snap = snap;
 		painter.shapes = false;
 		painter.canvasArea = [0.0, 0.0, page.area[2], page.area[3]];
@@ -537,7 +537,7 @@ class PagedView {
 		p.save();
 		p.translate(bleed, bleed);
 		for (f in page.boxes) {
-			var painter = new BoxPainter(fragments, new PaintOrder(fragments, f), image, svg);
+			var painter = new BoxPainter(fragments, new PaintOrder(fragments, f), image, svg, fonts);
 			painter.snap = snap;
 			painter.shapes = false;
 			painter.propagate = false;

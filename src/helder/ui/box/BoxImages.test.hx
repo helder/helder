@@ -38,7 +38,44 @@ function tests() {
 				return px.getInt32((y * b.width + x) * 4);
 			equals([rgba(20, 20) & 0xFFFFFF, rgba(1, 1) & 0xFFFFFF], [0x0000FF, 0xFFFFFF]);
 		});
+		// (Ahem's glyphs: squares of the size, 0.8 of it above the baseline)
+		test("text: at its x and y, a list of x per character, text-anchor, dominant-baseline", () -> {
+			var c = text('<text x="10" y="16" font-family="Ahem" font-size="10">AB</text>');
+			equals([at(c, 15, 12), at(c, 25, 12), at(c, 35, 12), at(c, 15, 6)], [BLACK, BLACK, WHITE, WHITE]);
+			var c = text('<text x="10 40" y="16" font-family="Ahem" font-size="10">AB</text>');
+			equals([at(c, 15, 12), at(c, 25, 12), at(c, 45, 12)], [BLACK, WHITE, BLACK]);
+			var c = text('<text x="50" y="16" text-anchor="middle" font-family="Ahem" font-size="10">AB</text>');
+			equals([at(c, 38, 12), at(c, 42, 12), at(c, 58, 12), at(c, 62, 12)], [WHITE, BLACK, BLACK, WHITE]);
+			// (central: the em box's middle on y, 3 below the baseline's y)
+			var c = text('<text x="10" y="10" dominant-baseline="central" font-family="Ahem" font-size="10">A</text>');
+			equals([at(c, 15, 6), at(c, 15, 14), at(c, 15, 4), at(c, 15, 16)], [BLACK, BLACK, WHITE, WHITE]);
+		});
+		test("text: a tspan's dx and dy, a sheet's fill", () -> {
+			var c = text('<text x="10" y="16" font-family="Ahem" font-size="10">A<tspan class=b dx="10" dy="-6">B</tspan></text>', '.b { fill: rgb(0, 0, 255) }');
+			equals([at(c, 15, 12), at(c, 25, 12), at(c, 35, 6), at(c, 35, 12)], [BLACK, WHITE, 0x0000FFFF, WHITE]);
+		});
+		test("text in a PDF: as text", () -> {
+			var pdf = PagedView.toPdf('<!doctype html><svg width="200" height="40"><text x="10" y="20" font-family="Ahem" font-size="10">Hello</text></svg>', {fonts: ahem()});
+			equals(StringTools.trim(helder.pdf.Pdf.text(helder.pdf.Pdf.open(pdf).pages[0])), "Hello");
+		});
 	});
+}
+
+private final BLACK = 0x000000FF;
+private final WHITE = 0xFFFFFFFF;
+
+// (an inline svg of 100 by 30 with the text, in Ahem)
+private function text(markup:String, ?css:String):Canvas {
+	var c = new Canvas(100, 30);
+	var doc = Dom.parse('<!doctype html><style>body { margin: 0 } ${css ?? ""}</style><svg width="100" height="30" style="display: block">$markup</svg>');
+	DocumentView.render(doc, 100, c, {fonts: ahem()});
+	return c;
+}
+
+private function ahem():FontMatch {
+	var f = new FontMatch();
+	f.register(sys.io.File.getBytes("tests/flow/fixtures/Ahem.ttf"), "Ahem");
+	return f;
 }
 
 private function view(body:String):DocumentView {

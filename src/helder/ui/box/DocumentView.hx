@@ -112,7 +112,7 @@ class DocumentView {
 	public function paint(p:Painter) {
 		p.clear(options.background ?? 0xFFFFFFFF);
 		if (order == null) return;
-		new BoxPainter(fragments, order, image, svg).paint(p);
+		new BoxPainter(fragments, order, image, svg, fonts).paint(p);
 	}
 
 	// What is at (x, y): a text node and the offset there, or an element (offset -1).

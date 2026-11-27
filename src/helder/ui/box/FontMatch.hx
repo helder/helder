@@ -124,6 +124,22 @@ class FontMatch {
 		found.set(key, f);
 		return f;
 	}
+	// The face for a CSS font-family list as written (SVG text's), a weight
+	// and italic: its first family there is, else the system's serif.
+	public function family(list:String, weight:Int, italic:Bool):FontFile {
+		var key = list + "/" + weight + "/" + italic, f = found.get(key);
+		if (f != null) return f;
+		for (part in list.split(",")) {
+			var n = StringTools.trim(part);
+			if (n == "") continue;
+			f = n.startsWith('"') || n.startsWith("'") ? named(unquote(n), weight, 100, italic ? Italic : Normal) : generic(n, weight, italic);
+			if (f != null) break;
+		}
+		if (f == null) f = system.match("serif", weight, italic);
+		found.set(key, f);
+		return f;
+	}
+
 	// (each family: a name, or a generic family's keyword, which a font named
 	// like it, "serif" quoted, isn't)
 	static function familyNames(terms:Array<CssTerm>):Array<{name:String, generic:Bool}> {

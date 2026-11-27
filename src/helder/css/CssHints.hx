@@ -68,8 +68,9 @@ class CssHints {
 			var v = el.getAttribute(name);
 			if (v != null && v.indexOf(";") < 0) css.add('$name: $v;');
 		}
-		// (an svg element's width and height: its box's, SVG 2 §8.2's geometry properties, a number as px)
-		if (el.localName == "svg") for (name in ["width", "height"]) {
+		// (an svg element's width and height: its box's, SVG 2 §8.2's geometry properties, a number as px; font-size's anywhere)
+		var sized = el.localName == "svg" ? ["width", "height", "font-size"] : ["font-size"];
+		for (name in sized) {
 			var v = el.getAttribute(name);
 			if (v == null || v.indexOf(";") >= 0) continue;
 			v = v.trim();
@@ -82,7 +83,8 @@ class CssHints {
 	static inline var SVG = "http://www.w3.org/2000/svg";
 	static final PRESENTATION = [
 		"fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
-		"stroke-dasharray", "stroke-dashoffset", "stop-color", "stop-opacity", "color", "opacity", "visibility", "display"
+		"stroke-dasharray", "stroke-dashoffset", "stop-color", "stop-opacity", "color", "opacity", "visibility", "display", "font-family",
+		"font-weight", "font-style"
 	];
 
 	public static function declarations(el:Element):Array<CssDeclared> {

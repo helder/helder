@@ -77,14 +77,19 @@ class BoxImages {
 			if (v != null && v != (name == "stop-color" ? "rgba(0, 0, 0, 1)" : "1")) into.set(name, v);
 		}
 		if (s.keyword(Display) == "none") into.set("display", "none");
-		var c = el.firstElementChild;
-		while (c != null) {
-			if (c.namespaceURI == SVG) {
-				var x = Xml.createElement(c.localName);
-				into.addChild(x);
-				copy(c, x, styles, s);
-			}
-			c = c.nextElementSibling;
+		// (its elements, and its text: a text element's characters)
+		var n = el.firstChild;
+		while (n != null) {
+			if (n.nodeType == helder.dom.Node.ELEMENT_NODE) {
+				var c:Element = cast n;
+				if (c.namespaceURI == SVG) {
+					var x = Xml.createElement(c.localName);
+					into.addChild(x);
+					copy(c, x, styles, s);
+				}
+			} else if (n.nodeType == helder.dom.Node.TEXT_NODE || n.nodeType == helder.dom.Node.CDATA_SECTION_NODE)
+				into.addChild(Xml.createPCData(n.nodeValue ?? ""));
+			n = n.nextSibling;
 		}
 	}
 
@@ -112,7 +117,7 @@ class BoxImages {
 
 	static final INHERITED = [
 		"fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
-		"stroke-dasharray", "stroke-dashoffset"
+		"stroke-dasharray", "stroke-dashoffset", "font-family", "font-size", "font-weight", "font-style"
 	];
 	static final OWN = ["opacity", "stop-color", "stop-opacity"];
 }

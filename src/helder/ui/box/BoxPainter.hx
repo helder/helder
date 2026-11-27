@@ -21,6 +21,8 @@ class BoxPainter {
 	final order:PaintOrder;
 	final image:String->Null<Bitmap>;
 	final svg:Null<String->Null<helder.canvas.Svg>>;
+	// (SVG text's faces)
+	final fonts:Null<helder.canvas.Svg.SvgFonts>;
 	final glyphs = new Glyphs();
 	// (the states pushed now, innermost last)
 	final stack:Array<Int> = [];
@@ -41,11 +43,12 @@ class BoxPainter {
 	public var propagate = true;
 	public var canvasBox:Null<Array<Float>> = null;
 
-	public function new(fragments:Fragments, order:PaintOrder, image:String->Null<Bitmap>, ?svg:String->Null<helder.canvas.Svg>) {
+	public function new(fragments:Fragments, order:PaintOrder, image:String->Null<Bitmap>, ?svg:String->Null<helder.canvas.Svg>, ?fonts:FontMatch) {
 		f = fragments;
 		this.order = order;
 		this.image = image;
 		this.svg = svg;
+		this.fonts = fonts == null ? null : fonts.family;
 	}
 
 	public function paint(p:Painter) {
@@ -252,7 +255,7 @@ class BoxPainter {
 		// (an SVG as its paths, on whole pixels as an image is: an image's in black, its own document's colour; an inline one's paint is the cascade's)
 		if (b.svg != null) {
 			var own = b.node != null && (cast b.node : helder.dom.Element).namespaceURI == "http://www.w3.org/2000/svg";
-			b.svg.paint(p, x0, y0, Math.round(dx + dw) - x0, Math.round(dy + dh) - y0, own ? b.style.color("color") : 0xFF000000);
+			b.svg.paint(p, x0, y0, Math.round(dx + dw) - x0, Math.round(dy + dh) - y0, own ? b.style.color("color") : 0xFF000000, fonts);
 			return;
 		}
 		p.drawImage(img, 0, 0, img.width, img.height, x0, y0, Math.round(dx + dw) - x0, Math.round(dy + dh) - y0, PLAIN, true);
