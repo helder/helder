@@ -167,7 +167,7 @@ class DocumentWindowCheck {
 				Sys.println('DocumentWindowCheck: resized ${resizes.length} times, a frame each: median ${Math.round(resizes[resizes.length >> 1])} ms, worst ${Math.round(resizes[resizes.length - 1])} ms');
 				// (and the whole document laid out at another width, as a test or print lays it out: what a resize cost before)
 				var v = node.view;
-				v.within(Math.NEGATIVE_INFINITY, Math.POSITIVE_INFINITY);
+				v.upTo(Math.POSITIVE_INFINITY);
 				var t1 = Timer.stamp();
 				v.layout(900, 768);
 				Sys.println('DocumentWindowCheck: the whole document laid out at 900 wide: ${Math.round((Timer.stamp() - t1) * 1000)} ms');
@@ -196,6 +196,22 @@ class DocumentWindowCheck {
 		e.time = Timer.stamp() * 1000;
 		helder.os.Window.routed(e);
 		w.handle(e);
+	}
+
+	// (a frame read back without text: no dark pixel in what the document shows, the scrollbar's edge left out)
+	static function blank(px:haxe.io.Bytes, width:Int, height:Int):Bool {
+		var dark = 0, edge = Std.int(width * 0.97);
+		var y = 0;
+		while (y < height) {
+			var x = 0;
+			while (x < edge) {
+				var i = (y * width + x) * 4;
+				if (px.get(i) + px.get(i + 1) + px.get(i + 2) < 300) dark++;
+				x += 2;
+			}
+			y += 2;
+		}
+		return dark < 20;
 	}
 
 	static var thumbX = 0.0;
@@ -243,7 +259,9 @@ class DocumentWindowCheck {
 			});
 		var heaps = [];
 		sys.thread.Thread.create(() -> {
-			while (!ready) Sys.sleep(0.05);
+			// (the document whole first: laid out to its end a slice at a time after its first frame)
+			var t0 = Timer.stamp();
+			while (!ready || node.view.partial && Timer.stamp() - t0 < 10) Sys.sleep(0.05);
 			// (the thumb: pressed, dragged down the track and back three times, a move every 8 ms)
 			var t = helder.os.OsThread.get(() -> @:privateAccess Scrolling.thumb(scroller, false));
 			var tx = t == null ? 1018 : t[0] + t[2] / 2, ty = t == null ? 10 : t[1] + t[3] / 2;
@@ -316,6 +334,7 @@ class DocumentWindowCheck {
 			done = true;
 		});
 		var blankRun = 0, blankMost = 0, blankFrames = 0, widths = new Map<Int, Bool>();
+		var shots = 0, blankShots = 0, shotRun = 0, shotMost = 0;
 		var lastFrame = Timer.stamp(), gaps = new Map<String, Array<Float>>(), allocs = new Map<String, Array<Float>>(), was = phase, bytes = hxmc.GcStats.bytesAllocated();
 		App.run(() -> {
 			var now = Timer.stamp();
@@ -356,8 +375,21 @@ class DocumentWindowCheck {
 			}
 			lastFrame = now;
 			var drew = w.needsFrame();
+			// (every few frames drawn while dragging or resizing: read back, whether it shows text)
+			var watching = StringTools.startsWith(phase, "thumb") || phase == "live resize";
+			var shot = drew && watching && count % 4 == 0 ? haxe.io.Bytes.alloc(w.device.width * w.device.height * 4) : null;
+			if (shot != null) w.capture = shot;
 			if (drew) w.frame();
 			w.device.settle();
+			if (shot != null && w.capture == null) {
+				shots++;
+				if (blank(shot, w.device.width, w.device.height)) {
+					blankShots++;
+					shotRun++;
+					if (shotRun > shotMost) shotMost = shotRun;
+				} else
+					shotRun = 0;
+			}
 			// (a frame drawn while the thumb is dragged: what it shows laid out, within BLANK frames)
 			if (drew && phase == "live resize") widths.set(w.window.width, true);
 			if (drew && (StringTools.startsWith(phase, "thumb") || phase == "live resize")) {
@@ -392,7 +424,8 @@ class DocumentWindowCheck {
 				sizes.sort(Reflect.compare);
 				Sys.println('DocumentWindowCheck --real: the live resize drew ${sizes.length} widths, ${sizes.length > 0 ? sizes[0] + " to " + sizes[sizes.length - 1] : "none"}');
 				Sys.println('DocumentWindowCheck --real: frames drawn with what is seen not laid out while the thumb is dragged or the window resized: $blankFrames, $blankMost in a row at most');
-				var ok = worst < 1500 && bounded && blankMost <= BLANK;
+				Sys.println('DocumentWindowCheck --real: frames read back while dragging or resizing: $shots, $blankShots of them without text, $shotMost in a row at most');
+				var ok = worst < 1500 && bounded && blankMost <= BLANK && shotMost <= 1;
 				Sys.println('DocumentWindowCheck --real: ${ok ? "ok" : "FAIL"} (worst turn ${Math.round(worst)} ms; RSS ${Math.round(rssLoaded)} MB loaded, ${Math.round(rssMost)} MB the most in the drag${bounded ? "" : ", over 1.5 times"})');
 				w.close();
 				Sys.exit(ok ? 0 : 1);
