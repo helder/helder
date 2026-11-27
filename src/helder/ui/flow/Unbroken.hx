@@ -10,10 +10,14 @@ import helder.ui.flow.Fragmentation.Resume;
 // content past its height clipped, not broken into fragmentainers after it).
 class Unbroken implements Fragmentation {
 	public var size(default, null):Float;
+	// (an absolutely positioned box's, laid out in a fragmentainer it fits in: where its own absolutely positioned
+	// boxes past it are deferred, broken as it isn't; infinity: none, a monolithic box's)
+	public final end:Float;
 	final outer:Fragmentation;
 
-	public function new(outer:Fragmentation) {
+	public function new(outer:Fragmentation, end = Math.POSITIVE_INFINITY) {
 		this.outer = outer;
+		this.end = end;
 		size = Math.POSITIVE_INFINITY;
 	}
 

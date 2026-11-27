@@ -77,7 +77,7 @@ class BlockFlow implements FormattingContext {
 		}
 		var reserve = fr == null ? 0.0 : space.reserve + (clone ? bb + pb : 0);
 		var bpx = pl + pr + bl + br, bpy = pt + pb + bt + bb;
-		var heightSpec = !Math.isNaN(space.fixedHeight) ? Math.max(0, space.fixedHeight - bpy) : space.ignoreHeight ? Math.NaN : size(s.height,
+		var heightSpec = !Math.isNaN(space.fixedHeight) ? Math.max(0, space.fixedHeight - bpy - gone) : space.ignoreHeight ? Math.NaN : size(s.height,
 			space.height, s.borderBox, bpy + gone);
 		var w = width(box, s, space, bpx, bpy, heightSpec);
 		var root = formattingRoot(box);
@@ -608,8 +608,16 @@ class BlockFlow implements FormattingContext {
 				continue;
 			}
 			var f = positionedBox(b, space, sx, sy, cbw, cbh, list.aligns[k]);
-			if (d != null && space.pageTop + cby + f.y + frags.height(f.fragment) > fr.size + 0.01) fr.defer(d) else frags.adopt(owner, f.fragment, cbx + f.x,
-				cby + f.y);
+			var end = fr == null ? Math.POSITIVE_INFINITY : Std.isOfType(fr, Unbroken) ? (cast fr : Unbroken).end : fr.size;
+			if (d != null && space.pageTop + cby + f.y + frags.height(f.fragment) > end + 0.01) fr.defer(d) else {
+				// (fitting in a fragmentainer: laid out again there, unbroken, its own absolutely positioned boxes past it
+				// deferred, broken across the pages after as it would be; not one that clips them, or monolithic)
+				if (d != null && end < Math.POSITIVE_INFINITY && !b.style.clips && !monolithic(b)) {
+					frags.remove(f.fragment);
+					f = positionedBox(b, space, sx, sy, cbw, cbh, list.aligns[k], new Unbroken(fr, end), space.pageTop + cby + f.y);
+				}
+				frags.adopt(owner, f.fragment, cbx + f.x, cby + f.y);
+			}
 			k++;
 		}
 	}
@@ -626,7 +634,8 @@ class BlockFlow implements FormattingContext {
 	}
 
 	// (its border box's place in its containing block, given its static place there: CSS 2.1's equations)
-	public function positionedBox(b:Box, space:Space, sx:Float, sy:Float, cbw:Float, cbh:Float, ?align:Array<Float>):{fragment:Int, x:Float, y:Float} {
+	public function positionedBox(b:Box, space:Space, sx:Float, sy:Float, cbw:Float, cbh:Float, ?align:Array<Float>, ?fr:Fragmentation,
+			pageTop = 0.0):{fragment:Int, x:Float, y:Float} {
 		var s = b.style.model();
 		var pl = res(s.padding[3], cbw), pr = res(s.padding[1], cbw), pt = res(s.padding[0], cbw), pb = res(s.padding[2], cbw);
 		var bpx = pl + pr + s.border[1] + s.border[3], bpy = pt + pb + s.border[0] + s.border[2];
@@ -716,6 +725,11 @@ class BlockFlow implements FormattingContext {
 		cs.exclusions = null;
 		cs.left = 0;
 		cs.top = 0;
+		// (in a fragmentainer, unbroken: its own absolutely positioned boxes past it deferred)
+		if (fr != null) {
+			cs.fragmentation = fr;
+			cs.pageTop = pageTop;
+		}
 		b.cacheFragment = -1;
 		var f = child(b, cs);
 		var frags = space.fragments;

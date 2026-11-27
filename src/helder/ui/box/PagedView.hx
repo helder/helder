@@ -27,6 +27,7 @@ import helder.ui.flow.Contexts;
 import helder.ui.flow.Fragmentation.Deferred;
 import helder.ui.flow.Positioned;
 import helder.ui.flow.Space;
+import helder.ui.flow.Unbroken;
 
 using StringTools;
 
@@ -188,7 +189,16 @@ class PagedView {
 			var p = pageAt(cb.top + at.y);
 			var o = cb.top + at.y - top(p);
 			if (o + height <= pages[p].area[3] + 0.01) {
+				if (d.box.style.clips || BlockFlow.monolithic(d.box)) {
+					adopt(p, at.fragment, x, o);
+					continue;
+				}
+				// (laid out again on its page, unbroken: its own absolutely positioned boxes past it deferred too)
+				var whole = new Breaks(pages[p].area[3], null);
+				fragments.remove(at.fragment);
+				at = flow.positionedBox(d.box, space, cb.sx, cb.sy, cb.w, cb.h, d.align, new Unbroken(whole, pages[p].area[3]), o);
 				adopt(p, at.fragment, x, o);
+				for (n in whole.deferred) queue.push({d: n, page: p});
 				continue;
 			}
 			// (broken: its height as set or stretched kept, its content's otherwise)
