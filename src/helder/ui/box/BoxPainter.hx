@@ -137,7 +137,7 @@ class BoxPainter {
 	}
 
 	// (how far past its border box a box paints: its shadows' and its outline's reach)
-	@:allow(helder.ui.box.PaintOrder) static function reach(s:BoxStyle):Float {
+	@:allow(helder.ui.box) static function reach(s:BoxStyle):Float {
 		var r = 0.0;
 		if (s.keyword("outline-style") != "none") r = s.px("outline-width") + Math.abs(s.px("outline-offset"));
 		var t = s.terms("box-shadow");

@@ -65,8 +65,12 @@ class UiPainter implements Painter implements GlyphText implements ShadowPainter
 		this.height = height;
 	}
 
-	// A paint begins: on canvas, in the window's pixels a unit, what is seen
-	public function begin(canvas:helder.ui.Canvas, width:Int, height:Int, scale:Float, x0:Float, y0:Float, x1:Float, y1:Float) {
+	// A paint begins: on canvas, in the window's pixels a unit, what is seen;
+	// frame: the window's paint it is part of (its caches keep what any
+	// paint of the last frame drew: a document's bands paint one each)
+	public function begin(canvas:helder.ui.Canvas, width:Int, height:Int, scale:Float, x0:Float, y0:Float, x1:Float, y1:Float, frame = -1) {
+		if (frame < 0 || frame != lastFrame) nextFrame();
+		lastFrame = frame;
 		this.canvas = canvas;
 		this.width = width;
 		this.height = height;
@@ -79,9 +83,14 @@ class UiPainter implements Painter implements GlyphText implements ShadowPainter
 		rasters = rasterPixels = 0;
 	}
 
-	// ... and ends: what was pushed popped, the images not drawn let go
-	public function end() {
+	var lastFrame = -1;
+
+	// ... and ends: what was pushed popped
+	public function end()
 		restoreToCount(0);
+
+	// (the images and drawings not drawn since the last rotation let go)
+	function nextFrame() {
 		var was = images;
 		images = drawn;
 		drawn = was;

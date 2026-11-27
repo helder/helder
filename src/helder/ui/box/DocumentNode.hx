@@ -40,6 +40,12 @@ class DocumentNode extends helder.ui.Node {
 	public final stats = new DocumentStats();
 
 	final painter = new UiPainter(null, 0, 0);
+	// (its size: the document's, a child's of no look (Sizer); its bands, each
+	// a child painting its part, so a change records again and damages the
+	// bands it touches alone)
+	final sizer:Sizer;
+	final bands:Array<Band> = [];
+	var bandHeight = 128.0;
 	final options:DocumentViewOptions;
 	var laidWidth = Math.NaN;
 	var laidHeight = Math.NaN;
@@ -56,6 +62,8 @@ class DocumentNode extends helder.ui.Node {
 		super("document");
 		this.options = options ?? {};
 		view = new DocumentView(document, this.options);
+		sizer = new Sizer(this);
+		append(sizer);
 		focusable = true;
 		onPointerMove = moved;
 		onPointerLeave = _ -> hover(null);
@@ -93,26 +101,42 @@ class DocumentNode extends helder.ui.Node {
 		var redo = view.update();
 		if (redo == DocumentView.NOTHING) return;
 		stats.restyled(Timer.stamp() - t0, redo);
+		if (selection != null) repaintSelection();
 		selected = null;
 		if (redo >= DocumentView.LAYOUT) {
 			docHeight = heightOf();
-			markDirty();
+			sizer.markDirty();
+			repaint();
 		} else {
-			layerChanged();
+			if (redo == DocumentView.PAINT) for (b in view.restyled) for (id in view.fragmentsOf(b)) {
+				var p = view.fragments.absolute(id), r = BoxPainter.reach(b.style);
+				repaint(p.y - r, p.y + view.fragments.height(id) + r);
+			} else repaint();
 			ui.requestFrame();
 		}
 	}
 
+	// (the bands over y0...y1 of the document painted again; all of them by default)
+	function repaint(y0 = Math.NEGATIVE_INFINITY, y1 = Math.POSITIVE_INFINITY) {
+		if (bands.length == 0) return layerChanged();
+		var k0 = Std.int(Math.max(0, Math.floor((y0 - MARGIN) / bandHeight))), k1 = Std.int(Math.min(bands.length - 1, Math.floor((y1 + MARGIN) / bandHeight)));
+		for (k in k0...k1 + 1) bands[k].layerChanged();
+	}
+
+	// (what paints past its fragment besides a shadow's or an outline's reach: a glyph's overhang)
+	static inline var MARGIN = 16;
+
+	// (the selection's bands painted again)
+	function repaintSelection() {
+		if (selection == null) return;
+		selected ??= view.selection(selection.from, selection.to);
+		for (r in selected) repaint(r.y, r.y + r.height);
+	}
+
 	// ---- layout
 
-	@:noCompletion override public function hasContent():Bool
-		return true;
-
-	// (drawn from the document, which tells it changed: not each frame)
-	@:allow(helder.ui) override function paintsLive():Bool
-		return false;
-
-	@:noCompletion override public function measureContent(text:TextEngine, knownWidth:Float, knownHeight:Float, availWidth:Float, availHeight:Float):Size {
+	// (the sizer's: the document laid out at its width, as tall as the document)
+	@:allow(helder.ui.box.Sizer) function measure(knownWidth:Float, knownHeight:Float, availWidth:Float, availHeight:Float):Size {
 		hook();
 		var w = !Math.isNaN(knownWidth) ? knownWidth : Math.isFinite(availWidth) ? availWidth : 800;
 		// (the viewport's height: the window's, what vh and the initial containing block's height are)
@@ -126,8 +150,30 @@ class DocumentNode extends helder.ui.Node {
 			laidHeight = h;
 			docHeight = heightOf();
 			selected = null;
+			repaint();
 		}
 		return new Size(w, Math.isNaN(knownHeight) ? Math.max(docHeight, h) : knownHeight);
+	}
+
+	// (after each layout: a band each bandHeight of the document, placed; a
+	// document's height in at most 4,096 bands)
+	@:allow(helder.ui.Ui) override function settle():Bool {
+		var h = height, bh = Math.max(128, Math.ceil(h / 4096));
+		var n = Std.int(Math.ceil(h / bh));
+		Sys.println('settle h=$h bh=$bh n=$n bands=${bands.length}');
+		if (n > 10000) n = 0;
+		if (n == bands.length && bh == bandHeight) return false;
+		bandHeight = bh;
+		while (bands.length > n) remove(bands.pop());
+		while (bands.length < n) append(new Band(this, bands.length));
+		for (b in bands) b.place(b.index * bh, bh);
+		return true;
+	}
+
+	override function attach(u:Null<helder.ui.Ui>) {
+		if (ui != null && ui != u) ui.settlers.remove(this);
+		super.attach(u);
+		if (u != null && u.settlers.indexOf(this) < 0) u.settlers.push(this);
 	}
 
 	// (the root's margin box's bottom, or what overflows it, as far as anything untransformed paints: html { height: 100% })
@@ -146,23 +192,29 @@ class DocumentNode extends helder.ui.Node {
 
 	// ---- paint
 
-	@:noCompletion override public function paintContent(canvas:Canvas, x:Float, y:Float, width:Float, height:Float) {
+	// (a band's part of the document, top to top + h in it, at x, y in the canvas: the document drawn there,
+	// clipped to the band, culled to what is seen)
+	@:allow(helder.ui.box.Band) function paintBand(canvas:Canvas, x:Float, y:Float, top:Float, width:Float, h:Float) {
 		if (view.order == null || ui == null) return;
 		// (what is seen: the walk's, a scroller's layer recorded over more than the window)
 		var w = ui.walk;
-		var x0 = Math.max(w.x0, x), y0 = Math.max(w.y0, y), x1 = Math.min(w.x1, x + width), y1 = Math.min(w.y1, y + height);
+		var x0 = Math.max(w.x0, x), y0 = Math.max(w.y0, y), x1 = Math.min(w.x1, x + width), y1 = Math.min(w.y1, y + h);
 		if (x1 <= x0 || y1 <= y0) return;
 		var t0 = Timer.stamp();
-		canvas.translate(x, y);
-		painter.begin(canvas, Math.ceil(width), Math.ceil(height), ui.scale, x0 - x, y0 - y, x1 - x, y1 - y);
-		view.paint(painter, [x0 - x, y0 - y, x1 - x, y1 - y]);
+		// (the document's origin: the band's top at y)
+		var ox = x, oy = y - top;
+		canvas.pushClip(x, y, width, h, 0);
+		canvas.translate(ox, oy);
+		painter.begin(canvas, Math.ceil(width), Math.ceil(height), ui.scale, x0 - ox, y0 - oy, x1 - ox, y1 - oy, ui.paintFrame);
+		view.paint(painter, [x0 - ox, y0 - oy, x1 - ox, y1 - oy]);
 		painter.end();
 		if (selection != null) {
 			selected ??= view.selection(selection.from, selection.to);
 			var c = ui.selectionColor;
-			for (r in selected) if (r.y + r.height >= y0 - y && r.y <= y1 - y) canvas.rect(r.x, r.y, r.width, r.height, 0, c, 0, 0);
+			for (r in selected) if (r.y + r.height >= y0 - oy && r.y <= y1 - oy) canvas.rect(r.x, r.y, r.width, r.height, 0, c, 0, 0);
 		}
-		canvas.translate(-x, -y);
+		canvas.translate(-ox, -oy);
+		canvas.popClip();
 		stats.painted(Timer.stamp() - t0, painter.rasters);
 	}
 
@@ -225,9 +277,14 @@ class DocumentNode extends helder.ui.Node {
 
 	// (a scroll container in the document scrolled: the event kept from the scrollers around the node)
 	function wheeled(e:Event) {
-		if (view.scrollBy(e.localX, e.localY, e.deltaX, e.deltaY) == null) return;
+		var el = view.scrollBy(e.localX, e.localY, e.deltaX, e.deltaY);
+		if (el == null) return;
 		selected = null;
-		layerChanged();
+		// (the bands the scroller is in)
+		for (b in view.boxesOf(el)) for (id in view.fragmentsOf(b)) {
+			var p = view.fragments.absolute(id);
+			repaint(p.y, p.y + view.fragments.height(id));
+		}
 		ui.requestFrame();
 		e.preventDefault();
 		e.stop();
@@ -270,9 +327,10 @@ class DocumentNode extends helder.ui.Node {
 
 	// (the selection from one position to another, painted again; null: none)
 	function setSelection(from:Null<DomPosition>, to:Null<DomPosition>) {
+		repaintSelection();
 		selection = from == null || to == null ? null : {from: from, to: to};
 		selected = null;
-		layerChanged();
+		repaintSelection();
 		if (ui != null) ui.requestFrame();
 	}
 
@@ -403,6 +461,66 @@ class DocumentNode extends helder.ui.Node {
 
 // a place in the document: a text node and an offset in it
 typedef DomPosition = {node:DomNode, offset:Int};
+
+// (a DocumentNode's size: a child of no look measured as the document)
+@:allow(helder.ui.box.DocumentNode)
+private class Sizer extends helder.ui.Node {
+	final doc:DocumentNode;
+
+	function new(doc:DocumentNode) {
+		super("document-size");
+		this.doc = doc;
+	}
+
+	@:noCompletion override public function hasContent():Bool
+		return true;
+
+	@:allow(helder.ui) override function paintsLive():Bool
+		return false;
+
+	@:noCompletion override public function measureContent(text:TextEngine, knownWidth:Float, knownHeight:Float, availWidth:Float, availHeight:Float):Size
+		return doc.measure(knownWidth, knownHeight, availWidth, availHeight);
+
+	@:noCompletion override public function paintContent(canvas:Canvas, x:Float, y:Float, width:Float, height:Float) {}
+}
+
+// (a band of a DocumentNode: its part of the document, top to top + height, painted when it is seen)
+@:allow(helder.ui.box.DocumentNode)
+private class Band extends helder.ui.Node {
+	final doc:DocumentNode;
+	final index:Int;
+	var top = 0.0;
+	var tall = 0.0;
+
+	function new(doc:DocumentNode, index:Int) {
+		super("document-band");
+		this.doc = doc;
+		this.index = index;
+		style.position = Absolute;
+		style.left = 0;
+		style.right = 0;
+	}
+
+	function place(top:Float, tall:Float) {
+		this.top = top;
+		this.tall = tall;
+		style.top = top;
+		style.height = tall;
+	}
+
+	@:noCompletion override public function hasContent():Bool
+		return true;
+
+	// (drawn from the document, which tells it changed: not each frame)
+	@:allow(helder.ui) override function paintsLive():Bool
+		return false;
+
+	@:noCompletion override public function measureContent(text:TextEngine, knownWidth:Float, knownHeight:Float, availWidth:Float, availHeight:Float):Size
+		return new Size(Math.isNaN(knownWidth) ? 0 : knownWidth, tall);
+
+	@:noCompletion override public function paintContent(canvas:Canvas, x:Float, y:Float, width:Float, height:Float)
+		doc.paintBand(canvas, x, y, top, width, height);
+}
 
 // The engine's work for a DocumentNode, in ms: all told, the last, how many
 class DocumentStats {

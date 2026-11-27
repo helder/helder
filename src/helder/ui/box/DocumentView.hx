@@ -166,6 +166,7 @@ class DocumentView {
 	function lay():Int {
 		lined = null;
 		placed = null;
+		allPlaced = null;
 		var r = tree.root;
 		if (r == null) return root = -1;
 		if (fragments.count > 3 * whole + 4096) {
@@ -214,6 +215,7 @@ class DocumentView {
 	public function update():Int {
 		var c = changes;
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
+		restyled.resize(0);
 		var redo = c.structure ? TREE : NOTHING;
 		var marked = c.restyle.changed();
 		var olds = new ObjectMap<Element, CssStyle>(), queued = new ObjectMap<Element, Bool>();
@@ -314,6 +316,8 @@ class DocumentView {
 		if (b.style.css == old) {
 			var s = swaps.get(b.style);
 			if (s == null) swaps.set(b.style, s = b.style.restyled(now));
+			// (painted again where it is, and its reach as it was and is)
+			restyled.push(b);
 			b.restyle(s);
 			// (the lines it is in keep its old inline style: built again)
 			var p:Null<Box> = b;
@@ -339,6 +343,34 @@ class DocumentView {
 			b = b.parent;
 		}
 	}
+
+	// The boxes the last update gave new styles (where a repaint shows them: fragmentsOf).
+	public final restyled:Array<Box> = [];
+
+	// A box's fragments in this layout, in the fragments' tree order (an inline box broken across lines has several).
+	public function fragmentsOf(b:Box):Array<Int> {
+		if (allPlaced == null) {
+			var m = new ObjectMap<Box, Array<Int>>();
+			if (root >= 0) {
+				var stack = [root];
+				while (stack.length > 0) {
+					var id = stack.pop();
+					var box = fragments.box(id);
+					if (box != null) {
+						var list = m.get(box);
+						if (list == null) m.set(box, list = []);
+						list.push(id);
+					}
+					if (id != root && fragments.next(id) >= 0) stack.push(fragments.next(id));
+					if (fragments.first(id) >= 0) stack.push(fragments.first(id));
+				}
+			}
+			allPlaced = m;
+		}
+		return allPlaced.get(b) ?? [];
+	}
+
+	var allPlaced:Null<ObjectMap<Box, Array<Int>>> = null;
 
 	// A box's fragment in this layout (its first, in the fragments' tree
 	// order: a box broken across lines has several); -1: none. (Fragments of
