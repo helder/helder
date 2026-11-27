@@ -41,7 +41,9 @@ class Sandbox {
 		// (no video or audio: only some machines decode them, and a still is the same everywhere)
 		for (f in Samples.FILES)
 			if (!~/\.(mp4|mov|m4v|webm|mkv|m4a|mp3|flac|mka)$/i.match(f.file)) put(f.path, f.file, Samples.MODIFIED);
-		m.add(EMPTY + "/").add(LOCKED + "/").add(MADE + "/");
+		m.add(EMPTY + "/").add(LOCKED + "/");
+		// (only when made has files: the studio's stills of the fixtures' folders as they were)
+		if (made.peek().length > 0) m.add(MADE + "/");
 		var taken = new Map<String, Bool>();
 		for (f in made.peek()) {
 			var name = fileName(f.name, f.kind, taken), path = '$MADE/$name';
@@ -98,8 +100,8 @@ class Sandbox {
 			case Text: "tests/fixtures/folder/notes.txt";
 			case Markdown: "tests/fixtures/markdown/doc.md";
 			case Pdf: "tests/fixtures/pdf/pages.pdf";
-			case Video: "tests/fixtures/media/a.webm";
-			case Audio: "tests/fixtures/media/c.mka";
+			case Video: "tests/fixtures/monkey/clip.mp4";
+			case Audio: "tests/fixtures/monkey/song.m4a";
 			case Broken | Folder: "tests/fixtures/folder/broken.jpg";
 		}
 

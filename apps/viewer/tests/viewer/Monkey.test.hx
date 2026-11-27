@@ -27,15 +27,56 @@ function tests() {
 		Shell.main([]);
 		Hosting.on = false;
 	}
+	test("media's check: a video shown plays alone, the viewer's; closed, none", () -> {
+		Hosting.on = true;
+		var h = new helder.story.Host([], new helder.story.Host.HeadlessHost(), 1.0, [scenario({name: "Video", size: [1100, 700], boot: () -> {
+			Sandbox.made([{name: "clip", kind: Video}, {name: "song", kind: Audio}]);
+			act(OpenRecent(Sandbox.MADE + "/clip.mp4"));
+		}})]);
+		h.still(true);
+		h.show(["Video"]);
+		h.frame(0);
+		var s = h.screens[0];
+		function played(f:Void->Void):String
+			return s.run(() -> {
+				f();
+				for (_ in 0...60) @:privateAccess helder.scenario.Steps.frame(s.ui, s.context);
+				'${media()} ${[for (p in @:privateAccess helder.media.Player.live) if (p.playing()) p].length}';
+			});
+		// (where the system decodes no H.264 (no libavcodec), nothing plays: nothing to check)
+		var shown = played(() -> {});
+		if (s.run(() -> Lambda.exists(@:privateAccess helder.media.Player.live, p -> p.error() != null))) {
+			s.reset();
+			Hosting.on = false;
+			return;
+		}
+		equals(shown, "null 1");
+		equals(played(() -> @:privateAccess helder.scenario.Steps.act(helder.scenario.Steps.press("Escape"), s.ui, s.context, w -> throw w)), "null 0");
+		s.reset();
+		Hosting.on = false;
+	});
+	// (first, with no steps: each scenario's files the Sandbox's, in memory, nothing refused)
+	test("each case's files the Sandbox's", () -> {
+		var f = Monkey.find({from: Monkey.from("viewer.Viewer_scenario", made, madePhone), atoms: [Monkey.atom(Sandbox.made)], steps: 0,
+			checks: [{name: "sandbox", check: sandbox}], except: ["window", "settles", "steady"]}, {cases: 60});
+		equals(f?.failure, null);
+	});
 	test("the viewer under a monkey", () -> Monkey.check({
 		from: Monkey.from("viewer.Viewer_scenario", made, madePhone),
 		atoms: [Monkey.atom(Sandbox.made)],
-		checks: [{name: "media", check: media}]
+		checks: [{name: "sandbox", check: sandbox}, {name: "media", check: media}]
 	}, {cases: 20, limit: 60}));
 	#end
 }
 
 #if (hxmc.target != "wasm32-wasi")
+// (the explorer's files: the Sandbox's, in memory, never the machine's)
+function sandbox():Null<String> {
+	var x = Shell.explorer.peek();
+	if (x == null) return null;
+	return Std.isOfType(x.files, MemoryFiles) ? null : 'the explorer\'s files are ${Type.getClassName(Type.getClass(x.files))}, not the Sandbox\'s';
+}
+
 // (what plays: one player at most, the viewer's, its file shown)
 function media():Null<String> {
 	var playing = [for (p in @:privateAccess helder.media.Player.live) if (p.playing()) p];
