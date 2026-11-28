@@ -624,7 +624,7 @@ class TableFlow implements FormattingContext {
 			if (!Math.isNaN(cell.baseline)) need = Math.max(need, cell.contentHeight + baselines[cell.row] - cell.baseline);
 			if (need > have) rowH[cell.row + cell.rows - 1] += need - have;
 		}
-		for (r in 0...rows) if (g.rows[r].style.rare.visibility == "collapse") rowH[r] = 0;
+		sizeRowGroups(g, rowH);
 		// (a grid without rows has no block-axis row spacing)
 		var beforeRows = rows == 0 ? 0.0 : g.spacingV;
 		var edgesV = edges[0] + edges[2] + beforeRows + g.spacingV * rows;
@@ -636,6 +636,12 @@ class TableFlow implements FormattingContext {
 			var extra = specH - gridH, total = gridH - edgesV;
 			for (r in 0...rows) rowH[r] += total > 0 ? extra * rowH[r] / total : extra / rows;
 			gridH = specH;
+		}
+		var rowCollapsed = [for (r in 0...rows) g.rows[r].style.rare.visibility == "collapse"
+			|| g.rowGroups[r]?.style.rare.visibility == "collapse"];
+		for (r in 0...rows) if (rowCollapsed[r]) {
+			gridH -= rowH[r] + g.spacingV;
+			rowH[r] = 0;
 		}
 		// (in a fragmentainer: its header rows, the body rows from where it resumes to where it breaks, its
 		// footer rows; captions above only where it starts, below only where it ends)
@@ -655,7 +661,7 @@ class TableFlow implements FormattingContext {
 			// LayoutNG's; else its rows are the body's, broken as they are)
 			inline function rowsH(a:Int, b:Int):Float {
 				var h = 0.0;
-				for (r in a...b) h += rowH[r] + g.spacingV;
+				for (r in a...b) if (!rowCollapsed[r]) h += rowH[r] + g.spacingV;
 				return h;
 			}
 			// (one not repeated still the table's head or foot: no break between it and the body's first or last row)
@@ -681,11 +687,11 @@ class TableFlow implements FormattingContext {
 			tableTop = y;
 			// (cloned: its border and padding again, its spacing not)
 			if (!resumed) y += edges[0] + beforeRows else if (clone) y += edges[0];
-			for (r in 0...hEnd) y += rowH[r] + g.spacingV;
-			var footerH = edges[2] + space.reserve;
-			for (r in fStart...rows) footerH += rowH[r] + g.spacingV;
+			y += rowsH(0, hEnd);
+			var footerH = edges[2] + space.reserve + rowsH(fStart, rows);
 			var end = fStart, prev = y;
 			for (r in r0...fStart) {
+				if (rowCollapsed[r]) continue;
 				// (between rows: not where a cell spans them)
 				if (r > r0 && !(hEnd == 0 && r == head) && !(fStart == rows && r == foot) && !Lambda.exists(g.cells, c -> c.row < r && c.row + c.rows > r)
 					&& (fr.between(g.rowGroups[r] ?? t, g.rows[r - 1], g.rows[r], prev + footerH) || fr.stopped)) {
@@ -729,14 +735,18 @@ class TableFlow implements FormattingContext {
 			for (r in hEnd...fStart) shown[r] = r >= r0 && r < end;
 		}
 		var rowY = [], y = !resumed ? edges[0] + beforeRows : clone ? edges[0] : 0;
+		var trailingSpacing = 0.0;
 		for (r in 0...rows) {
 			rowY.push(y);
-			if (shown[r]) y += rowH[r] + g.spacingV;
+			if (shown[r] && !rowCollapsed[r]) {
+				trailingSpacing = g.spacingV;
+				y += rowH[r] + trailingSpacing;
+			}
 		}
 		rowY.push(y);
 		// (broken: its bottom spacing, padding and border in a later fragmentainer, sliced; to the fragmentainer's end, as
 		// a block's)
-		if (fr != null) gridH = !broken ? y + edges[2] : clone ? y - g.spacingV + edges[2] : Math.max(y - g.spacingV, fr.size - tableTop);
+		if (fr != null) gridH = !broken ? y + edges[2] : clone ? y - trailingSpacing + edges[2] : Math.max(y - trailingSpacing, fr.size - tableTop);
 		// (fragments: the table box; its column groups and columns, row groups, rows and cells, in
 		// the order their backgrounds paint, §17.5.1)
 		var tf = frags.add(Fragments.BOX, t, w, gridH);
@@ -759,7 +769,7 @@ class TableFlow implements FormattingContext {
 		tg.spacing = g.spacingH + g.spacingV;
 		var mark = collapse ? Box.COLLAPSED : 0;
 		t.flags = (t.flags & ~Box.COLLAPSED) | mark;
-		var top = rows > 0 ? rowY[0] : edges[0], bottom = rows > 0 ? rowY[rows] - g.spacingV : edges[0];
+		var top = rows > 0 ? rowY[0] : edges[0], bottom = rows > 0 ? rowY[rows] - trailingSpacing : edges[0];
 		var c = 0;
 		while (c < cols) {
 			var group = g.colGroups[c];
@@ -798,7 +808,7 @@ class TableFlow implements FormattingContext {
 					}
 					groupTop = rowY[r];
 					if (any) {
-						groupFrag = frags.add(Fragments.BOX, group, gridWidth, rowY[end] - g.spacingV - rowY[r]);
+						groupFrag = frags.add(Fragments.BOX, group, gridWidth, Math.max(0, rowY[end] - g.spacingV - rowY[r]));
 						frags.adopt(tf, groupFrag, gridLeft, rowY[r]);
 					}
 					group.flags |= mark;
@@ -817,7 +827,8 @@ class TableFlow implements FormattingContext {
 		for (cell in g.cells) {
 			if (!shown[cell.row]) continue;
 			var f = cell.fragment;
-			var h = rowY[cell.row + cell.rows] - g.spacingV - rowY[cell.row];
+			var hiddenRow = rowCollapsed[cell.row];
+			var h = hiddenRow ? 0.0 : rowY[cell.row + cell.rows] - g.spacingV - rowY[cell.row];
 			var end = cell.col + cell.cols - 1;
 			var layoutWidth = layoutX[end + 1] - g.spacingH - layoutX[cell.col];
 			var clip = hiddenBefore.length > 1 && hiddenBefore[end + 1] > hiddenBefore[cell.col];
@@ -838,7 +849,7 @@ class TableFlow implements FormattingContext {
 			}
 			// (its column's width even where its padding and borders are wider: they overflow, as browsers lay it out)
 			frags.resize(f, width, h);
-			if (clip) frags.clipToBox(f);
+			if (clip || hiddenRow) frags.clipToBox(f);
 			cell.box.flags = (cell.box.flags & ~(Box.COLLAPSED | Box.EMPTY)) | mark | (empty(cell.box) ? Box.EMPTY : 0);
 			frags.adopt(rowFrags[cell.row], f, colX[cell.col] - gridLeft, 0);
 		}
@@ -849,7 +860,7 @@ class TableFlow implements FormattingContext {
 		while (k != null) {
 			if (k == t) {
 				frags.adopt(wf, tf, 0, wy);
-				for (r in 0...rows) if (shown[r]) {
+				for (r in 0...rows) if (shown[r] && !rowCollapsed[r]) {
 					// (a row without a baseline-aligned cell's content uses its lowest content edge after sizing)
 					var b = baselines[r] == Math.NEGATIVE_INFINITY ? Math.max(0, rowH[r] - fallback[r]) : baselines[r];
 					baseline = wy + rowY[r] + b;
@@ -871,6 +882,27 @@ class TableFlow implements FormattingContext {
 		if (!Math.isNaN(baseline)) frags.setBaseline(wf, baseline);
 		if (pending.boxes.length > 0) placePositioned(wrapper, wf, space, pending, resumed, broken);
 		return wf;
+	}
+
+	// A definite section height is a minimum on its rows and their intervening spacing.
+	static function sizeRowGroups(g:Grid, rowH:Array<Float>) {
+		var start = 0;
+		while (start < rowH.length) {
+			var group = g.rowGroups[start];
+			var end = start + 1;
+			while (end < rowH.length && g.rowGroups[end] == group) end++;
+			if (group != null) {
+				var height = Lens.resolve(group.style.model().height, Math.NaN, 0);
+				if (height > 0) {
+					var total = 0.0;
+					for (r in start...end) total += rowH[r];
+					var extra = height - g.spacingV * (end - start - 1) - total;
+					if (extra > 0)
+						for (r in start...end) rowH[r] += total > 0 ? extra * rowH[r] / total : extra / (end - start);
+				}
+			}
+			start = end;
+		}
 	}
 
 	function placePositioned(wrapper:Box, wf:Int, space:Space, pending:Positioned, resumed:Bool, broken:Bool) {
