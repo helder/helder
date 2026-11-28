@@ -438,6 +438,12 @@ class PaintOrder {
 	function collectContext(id:Int, x:Float, y:Float, atomic:Bool, ?ancestor:Collected):Collected {
 		var saved = state;
 		var b = f.box(id), s = b.style;
+		var clips = f.clipsOfPositioned(id);
+		if (clips != null) for (ancestor in clips) {
+			var at = f.absolute(ancestor);
+			var rect = f.box(ancestor).style.positionedClip(at.x, at.y, f.width(ancestor), f.height(ancestor));
+			if (rect != null) push(CLIP, 1, null, rect, -1);
+		}
 		if (!atomic) {
 			var m = s.transformed ? Transforms.matrix(s, x, y, f.width(id), f.height(id)) : null;
 			if (m != null || s.opacity < 1) push(LAYER, s.opacity, m, null, id);

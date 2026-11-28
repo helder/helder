@@ -25,4 +25,12 @@ class Positioned {
 		ys.push(y);
 		aligns.push(align);
 	}
+
+	public function truncate(length:Int) {
+		boxes.resize(length);
+		fragments.resize(length);
+		xs.resize(length);
+		ys.resize(length);
+		aligns.resize(length);
+	}
 }

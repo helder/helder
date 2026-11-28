@@ -655,17 +655,18 @@ class BlockFlow implements FormattingContext {
 		if (box.parent == null) {
 			var off = fr == null ? offset(box, space.width, space.height) : {x: 0.0, y: 0.0};
 			var ix = -box.marginLeft - off.x, iy = -(topPos + topNeg) - off.y;
+			if (s.positioned || cbox)
+				place(positioned, frag, space, bl, bt, w + pl + pr, h + pt + pb, resume != null || broken, fixed);
+			else
+				place(positioned, frag, space, ix, iy, space.width, space.height, resume != null, fixed);
+			// Positioned descendants can leave fixed boxes for the viewport as they are laid out.
 			if (fixed != positioned && rootFixed == null) {
 				repeat(fixed, frag, space, bl + pl, bt + pt, ix, iy);
 				var r = space.repeated;
-				place(fixed, frag, space, ix, iy, r != null ? r.width : space.width, r != null ? r.height : space.height);
+				place(fixed, frag, space, ix, iy, r != null ? r.width : space.width, r != null ? r.height : space.height, false, fixed);
 			}
-			if (s.positioned || cbox)
-				place(positioned, frag, space, bl, bt, w + pl + pr, h + pt + pb, resume != null || broken);
-			else
-				place(positioned, frag, space, ix, iy, space.width, space.height, resume != null);
 		} else if (owner)
-			place(positioned, frag, space, bl, bt, w + pl + pr, h + pt + pb, resume != null || broken);
+			place(positioned, frag, space, bl, bt, w + pl + pr, h + pt + pb, resume != null || broken, fixed);
 		// (a box whose layout left absolutely positioned boxes outside it is not reused from the cache)
 		var leaked = (space.positioned != null && space.positioned.boxes.length > escaped) || (space.fixed != null && space.fixed.boxes.length > escapedFixed);
 		box.flags = leaked ? box.flags | Box.ESCAPES : box.flags & ~Box.ESCAPES;
@@ -741,8 +742,9 @@ class BlockFlow implements FormattingContext {
 
 	// (each laid out in a containing block at cbx, cby of cbw by cbh in owner's border box; in a fragmentainer,
 	// deferred to its host when split, owner broken across fragmentainers, or when it doesn't fit)
-	public function place(list:Positioned, owner:Int, space:Space, cbx:Float, cby:Float, cbw:Float, cbh:Float, split = false) {
+	public function place(list:Positioned, owner:Int, space:Space, cbx:Float, cby:Float, cbw:Float, cbh:Float, split = false, ?fixed:Positioned) {
 		var frags = space.fragments, fr = space.fragmentation;
+		var fixed = fixed ?? space.fixed;
 		var spans:Null<ObjectMap<Box, {first:Int, last:Int}>> = null;
 		var k = 0;
 		while (k < list.boxes.length) {
@@ -788,10 +790,15 @@ class BlockFlow implements FormattingContext {
 				k++;
 				continue;
 			}
-			var f = positionedBox(b, space, sx, sy, w, h, containing.style.rtl, list.aligns[k]);
-			if (d != null && space.pageTop + y + f.y + extent(frags, f.fragment, true) > fr.size + 0.01) fr.defer(d) else {
+			var fixedCount = fixed?.boxes.length ?? 0;
+			var f = positionedBox(b, space, sx, sy, w, h, containing.style.rtl, list.aligns[k], fixed);
+			if (d != null && space.pageTop + y + f.y + extent(frags, f.fragment, true) > fr.size + 0.01) {
+				if (fixed != null) fixed.truncate(fixedCount);
+				fr.defer(d);
+			} else {
 				var at = target == owner ? to : frags.absolute(target);
 				frags.adopt(target, f.fragment, to.x - at.x + x + f.x, to.y - at.y + y + f.y);
+				frags.inheritPositionedClips(f.fragment, source, owner);
 			}
 			k++;
 		}
@@ -840,7 +847,8 @@ class BlockFlow implements FormattingContext {
 	}
 
 	// (its border box's place in its containing block, given its static place there: CSS 2.1's equations)
-	public function positionedBox(b:Box, space:Space, sx:Float, sy:Float, cbw:Float, cbh:Float, rtl:Bool, ?align:Array<Float>):{fragment:Int, x:Float, y:Float} {
+	public function positionedBox(b:Box, space:Space, sx:Float, sy:Float, cbw:Float, cbh:Float, rtl:Bool, ?align:Array<Float>,
+			?fixed:Positioned):{fragment:Int, x:Float, y:Float} {
 		var s = b.style.model();
 		var pl = res(s.padding[3], cbw), pr = res(s.padding[1], cbw), pt = res(s.padding[0], cbw), pb = res(s.padding[2], cbw);
 		var bpx = pl + pr + s.border[1] + s.border[3], bpy = pt + pb + s.border[0] + s.border[2];
@@ -936,6 +944,7 @@ class BlockFlow implements FormattingContext {
 		if (!Math.isNaN(maxW) && used.w > maxW) used = horizontal(maxW);
 		if (!Math.isNaN(minW) && used.w < minW) used = horizontal(minW);
 		var cs = space.child(cbw, cbh);
+		if (fixed != null) cs.fixed = fixed;
 		cs.fixedWidth = used.w + bpx;
 		cs.exclusions = null;
 		cs.left = 0;

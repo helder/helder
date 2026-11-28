@@ -46,6 +46,7 @@ class Fragments {
 	final lazyFonts:Array<Null<helder.text.FontSet>> = [];
 	var palettes:Null<FontMatch> = null;
 	var boxClips:Null<haxe.ds.IntMap<Bool>> = null;
+	var positionedClips:Null<haxe.ds.IntMap<Array<Int>>> = null;
 
 	public function new() {}
 
@@ -56,6 +57,7 @@ class Fragments {
 		lazyContent.resize(0);
 		lazyFonts.resize(0);
 		boxClips = null;
+		positionedClips = null;
 	}
 
 	public function clipToBox(id:Int) {
@@ -65,6 +67,23 @@ class Fragments {
 
 	public inline function clipsToBox(id:Int):Bool
 		return boxClips != null && boxClips.exists(id);
+
+	// A positioned fragment bypasses overflow clips on the way to its containing
+	// block, but its ancestors' explicit clip rectangles still apply.
+	public function inheritPositionedClips(id:Int, source:Int, containing:Int) {
+		var clips:Null<Array<Int>> = null;
+		while (source >= 0 && source != containing) {
+			var ancestor = box(source);
+			if (kind(source) == BOX && ancestor.absolute && ancestor.style.rare.clip != null) (clips ??= []).push(source);
+			var inherited = clipsOfPositioned(source);
+			if (inherited != null) for (clip in inherited) (clips ??= []).push(clip);
+			source = parent(source);
+		}
+		if (clips != null) (positionedClips ??= new haxe.ds.IntMap()).set(id, clips);
+	}
+
+	public inline function clipsOfPositioned(id:Int):Null<Array<Int>>
+		return positionedClips?.get(id);
 
 	var capacity = 0;
 
