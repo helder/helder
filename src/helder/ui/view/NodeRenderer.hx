@@ -101,6 +101,9 @@ class NodeRenderer #if !macro implements helder.view.Renders<Node> #end {
 	#if !macro
 	// the elements registered besides the intrinsic ones, and the nodes they make
 	public static final elements:Map<String, Void->Node> = [];
+	// (headings, strong, em and code: the style a look gives them, set where a look is linked (helder.ui.controls.Look);
+	// else as plain text)
+	@:noCompletion public static var parts:Null<String->Style> = null;
 
 	// (helder.typescript's markup: a literal value naming env(), bound to the
 	// safe area with the name's setter, as setProperty's)
@@ -162,8 +165,8 @@ class NodeRenderer #if !macro implements helder.view.Renders<Node> #end {
 			case "button": n.focusable = true;
 			case "h1" | "h2" | "h3" | "h4" | "h5" | "h6":
 				semantics(n).level = Std.parseInt(n.tag.substr(1));
-				n.style = helder.ui.controls.Look.current().part(n.tag);
-			case "strong" | "em" | "code": n.style = helder.ui.controls.Look.current().part(n.tag);
+				if (parts != null) n.style = parts(n.tag);
+			case "strong" | "em" | "code": if (parts != null) n.style = parts(n.tag);
 			case _:
 		}
 		return n;

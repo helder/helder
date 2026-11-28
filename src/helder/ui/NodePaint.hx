@@ -27,7 +27,8 @@ class NodePaint {
 			&& s.borderPx(0) + s.borderPx(1) + s.borderPx(2) + s.borderPx(3) == 0) return;
 		var p = on(canvas, scale);
 		Borders.shadows(p, s, x, y, w, h, false);
-		Backgrounds.paint(p, s, x, y, w, h, _ -> null, null, false, false, false, false);
+		// (its colour: a node's background images are its gradient, below)
+		Backgrounds.color(p, s, x, y, w, h);
 		if (g != null) {
 			var c = corners(s, w, h, 0);
 			canvas.image(g, x, y, w, h, 0, 0, 1, 1, c == null ? 0 : c.topLeft, c);
