@@ -73,16 +73,23 @@ class BlockFlow implements FormattingContext {
 	@:allow(helder.ui.flow) static function hit(box:Box, key:Float, space:Space):Int {
 		if (box.cacheFragment < 0) return -1;
 		if (box.cacheWidth == key && same(box.cacheHeight, space.height) && same(box.cacheFixedHeight, space.fixedHeight)
-			&& box.cacheIgnore == space.ignoreHeight) return box.cacheFragment;
+			&& box.cacheIgnore == space.ignoreHeight) return space.fragments.stale(box.cacheFragment) ? -1 : box.cacheFragment;
 		var m = box.cacheMore;
 		if (m == null) return -1;
 		var k = 0, ignore = space.ignoreHeight ? 1 : 0;
 		while (k < m.length) {
-			if (m[k] == key && same(m[k + 1], space.height) && same(m[k + 2], space.fixedHeight) && m[k + 3] == ignore) return Std.int(m[k + 4]);
+			if (m[k] == key && same(m[k + 1], space.height) && same(m[k + 2], space.fixedHeight) && m[k + 3] == ignore) {
+				var f = Std.int(m[k + 4]);
+				if (!space.fragments.stale(f)) return f;
+				// (a later layout took a child of it, placed there now: let go)
+				m.splice(k, MORE);
+				return -1;
+			}
 			k += MORE;
 		}
 		return -1;
 	}
+
 
 	// (the absolutely positioned boxes a list got from from on)
 	static function part(list:Null<Positioned>, from:Int):Positioned {

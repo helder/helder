@@ -283,6 +283,24 @@ function tests() {
 			ui.update();
 			equals(b.y, 10.25);
 		});
+		test("a wrapping row laid out again as the window narrows, twice", () -> {
+			var ui = new Ui(new EngineText(), 240, 180);
+			var page = node(Style.of({flexGrow: 1, padding: 8}));
+			var row = node(Style.of({flexDirection: Row, flexWrap: true, columnGap: 4, rowGap: 4}));
+			// (a field whose text is wider than the row: its basis its content's)
+			var field = new helder.ui.controls.TextField([for (_ in 0...40) "a"].join(""));
+			field.style = field.style.with({flexGrow: 1, flexShrink: 1, minWidth: 0});
+			var add = node(Style.of({width: 30, height: 20})), menu = node(Style.of({width: 40, height: 20}));
+			for (n in [field, add, menu]) row.append(n);
+			page.append(row);
+			ui.root.append(page);
+			for (size in [[240, 180], [391, 180], [240, 180]]) {
+				ui.resize(size[0], size[1]);
+				ui.update();
+				equals(add.absX + add.width <= size[0], true);
+				equals(menu.absX + menu.width <= size[0], true);
+			}
+		});
 		test("a content size: its keyword the box style's", () -> {
 			var s = Style.of({width: "min-content", maxWidth: "fit-content", flexBasis: "max-content"});
 			var ui = new Ui(null, 200, 200), n = node(s);

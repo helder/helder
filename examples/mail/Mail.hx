@@ -184,7 +184,7 @@ class Mail implements Markup {
 				<Button tag="unread" label="Mark unread" onPress={markUnread}/>
 				<view flexGrow={1}/>
 				<Button tag="dark" label="Dark mode" variant="ghost" onPress={() -> dark(!dark.peek())}/>
-				<field tag="search" style={s.input} value={query} placeholder="Search" aria-label="Search messages" onInput={e -> query(e.text)}/>
+				<field tag="search" style={s.input} width={200} value={query} placeholder="Search" aria-label="Search messages" onInput={e -> query(e.text)}/>
 			</view>
 			<view flexDirection="row" flexGrow={1} minHeight={0} columnGap={12} padding={12}>
 				<view tag="folders" width={170} flexShrink={0} rowGap={2} role="list" aria-label="Folders">

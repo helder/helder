@@ -53,6 +53,7 @@ class Fragments {
 	public function clear() {
 		count = 0;
 		epoch++;
+		spoiled = null;
 		runs.resize(0);
 		lazyContent.resize(0);
 		lazyFonts.resize(0);
@@ -198,6 +199,8 @@ class Fragments {
 	}
 
 	public function adopt(parent:Int, child:Int, x:Float, y:Float) {
+		var was = parents[child];
+		if (was >= 0 && was != parent) spoil(was);
 		parents[child] = parent;
 		nexts[child] = -1;
 		xs[child] = x;
@@ -205,6 +208,22 @@ class Fragments {
 		if (lasts[parent] < 0) firsts[parent] = child else nexts[lasts[parent]] = child;
 		lasts[parent] = child;
 	}
+
+	// (the fragments a later layout took a child of, and theirs above them: an earlier layout's, kept in a box's
+	// cache at another width, not to be reused, the child's place and siblings now the later one's; few)
+	var spoiled:Null<haxe.ds.IntMap<Bool>> = null;
+
+	function spoil(id:Int) {
+		var s = spoiled ??= new haxe.ds.IntMap();
+		while (id >= 0 && !s.exists(id)) {
+			s.set(id, true);
+			id = parents[id];
+		}
+	}
+
+	// whether a later layout took a child of it or of a fragment under it
+	public inline function stale(id:Int):Bool
+		return spoiled != null && spoiled.exists(id);
 
 	// a child taken out of its parent's children again
 	public function remove(child:Int) {

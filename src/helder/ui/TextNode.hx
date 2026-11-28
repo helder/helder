@@ -342,11 +342,12 @@ class TextNode extends Node {
 		var rich = children.length > 0 ? spanned() : null, align = textAlign(), length = text.length;
 		text = paragraphKey(text, rich, align == Justify, dir());
 		// (the layout's paragraph: its width was the unrounded one, which
-		// rounding the box's edges may have made up to a pixel narrower)
+		// snapping the box's edges may have made up to a device pixel narrower)
 		// (unbounded: wider only when not wrapped and not cut; cut: at this width)
-		var fits = Math.isNaN(laidWidth) ? paragraph != null && (paragraph.width <= width + 1.5 || !wraps() && used.text.textOverflowEnd != Ellipsis) : Math.abs(laidWidth - width) < 1.5;
-		if (!Math.isNaN(laidCut)) fits = Math.abs(laidCut - width) < 1.5;
-		var p = paragraph != null && laidText == text && font().equals(laidFont) && fits ? paragraph : layoutText(ui.text, width + 0.5);
+		var pixel = Math.max(1, 1 / ui.scale), near = pixel + 0.5;
+		var fits = Math.isNaN(laidWidth) ? paragraph != null && (paragraph.width <= width + near || !wraps() && used.text.textOverflowEnd != Ellipsis) : Math.abs(laidWidth - width) < near;
+		if (!Math.isNaN(laidCut)) fits = Math.abs(laidCut - width) < near;
+		var p = paragraph != null && laidText == text && font().equals(laidFont) && fits ? paragraph : layoutText(ui.text, width + pixel - 0.5);
 		y += topOffset(p, height);
 		// decorations: its ancestors' and its own over all of it, its spans' over theirs;
 		// underlines and overlines under the glyphs, line-throughs over them

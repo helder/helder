@@ -26,7 +26,6 @@
 }
 .ghost { composes: button; border-color: transparent; background: transparent }
 .input {
-  width: 200px;
   padding: 5px 10px;
   border-radius: 6px;
   border: 1px solid var(--border);

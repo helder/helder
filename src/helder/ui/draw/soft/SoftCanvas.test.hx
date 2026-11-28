@@ -129,6 +129,39 @@ function tests() {
 			assert(d.y0(0) >= 20 && d.y1(0) <= 70, 'damaged ${d.y0(0)} to ${d.y1(0)}');
 		});
 
+		test("a node's border on one side: drawn there alone", () -> {
+			var ui = new helder.ui.Ui(null, 100, 40), c = new SoftCanvas();
+			var n = new helder.ui.Node();
+			n.style = helder.ui.Style.of({height: 20, borderWidth: [0, 0, 1, 0], borderColor: 0xFFFF0000});
+			ui.root.append(n);
+			ui.update();
+			c.begin(100, 40, Color.WHITE);
+			ui.paint(c);
+			equals(StringTools.hex(pixel(c, 50, 19), 8), "FF0000FF");
+			equals(StringTools.hex(pixel(c, 50, 0), 8), "FFFFFFFF");
+			// (markup's: its widths and colour as written)
+			n.style = helder.ui.Style.of({height: 20});
+			n.styleAttr("borderWidth", "0 0 1 0");
+			n.styleAttr("borderColor", "#ff0000");
+			ui.update();
+			c.begin(100, 40, Color.WHITE);
+			ui.paint(c);
+			equals(StringTools.hex(pixel(c, 50, 19), 8), "FF0000FF");
+		});
+
+		test("a border under a device pixel: one wide, not lost (half scale)", () -> {
+			var ui = new helder.ui.Ui(null, 100, 60), c = new SoftCanvas();
+			ui.scale = c.scale = 0.5;
+			var n = new helder.ui.Node();
+			// (its bottom at 44, a device pixel's edge: its 1 px border half a device pixel above it)
+			n.style = helder.ui.Style.of({height: 43, borderWidth: [0, 0, 1, 0], borderColor: 0xFFFF0000});
+			ui.root.append(n);
+			ui.update();
+			c.begin(50, 30, Color.WHITE);
+			ui.paint(c);
+			equals(StringTools.hex(pixel(c, 25, 21), 8), "FF0000FF");
+		});
+
 		test("a group past a megabyte, frame after frame", () -> {
 			var c = new SoftCanvas();
 			c.groups = true;
