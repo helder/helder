@@ -25,6 +25,8 @@ class Resolve {
 	@:allow(helder.ui) static var grids:Null<(Props, () -> helder.ui.box.BoxRare) -> Void> = Grids.fill;
 
 	public static inline var NOTHING = 0;
+	// (its opacity or transform alone: the compositor's)
+	public static inline var COMPOSITE = 5;
 	public static inline var PAINT = 1;
 	public static inline var ORDER = 2;
 	public static inline var LAYOUT = 3;
@@ -83,8 +85,22 @@ class Resolve {
 		if (a == b) return NOTHING;
 		var x:Resolved = cast a, y:Resolved = cast b;
 		if (x.layoutKey() != y.layoutKey()) return LAYOUT;
-		if (x.stacking() != y.stacking() || x.props.zIndex != y.props.zIndex) return ORDER;
-		return PAINT;
+		if (x.props.zIndex != y.props.zIndex) return ORDER;
+		return samePaint(x, y) ? COMPOSITE : PAINT;
+	}
+
+	// (what it paints the same, its opacity and transform aside: what the compositor moves)
+	static function samePaint(x:Resolved, y:Resolved):Bool {
+		if (x.backgroundColor != y.backgroundColor || x.background != y.background || x.visible != y.visible || x.text != y.text) return false;
+		for (k in 0...4) if (x.borderColor(k) != y.borderColor(k) || x.borderStyle(k) != y.borderStyle(k)) return false;
+		if (x.outlineWidth != y.outlineWidth || x.outlineColor != y.outlineColor || x.outlineOffset != y.outlineOffset || x.outlineStyle != y.outlineStyle) return false;
+		var p = x.props, q = y.props;
+		if (p.borderRadius != q.borderRadius || p.backgroundImage != q.backgroundImage || p.textShadow != q.textShadow) return false;
+		var a = x.shadows, b = y.shadows;
+		if (a == b) return true;
+		if (a == null || b == null || a.length != b.length) return false;
+		for (k in 0...a.length) if (a[k].color != b[k].color || a[k].inset != b[k].inset || a[k].lengths.join(",") != b[k].lengths.join(",")) return false;
+		return true;
 	}
 
 	static function make(p:Props, parent:InlineBasicStyle, theme:Theme, kind:Int, passed:Int):BoxStyle {

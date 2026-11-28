@@ -375,6 +375,10 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		if (level == Resolve.LAYOUT) {
 			markDirty();
 			// (its parent's layout reads its style: margins, flex, position...)
+		} else if (level == Resolve.COMPOSITE) {
+			// (a transform: where it draws and is hit moved too)
+			var a = Resolve.propsOf(was), b = Resolve.propsOf(now);
+			if (a?.transform != b?.transform || a?.transformOrigin != b?.transformOrigin) inkChanged(true) else compositeChanged();
 		} else if (level != Resolve.NOTHING) paintChanged();
 		if (was.none != now.none && parent != null) parent.markDirty();
 	}
