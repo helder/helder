@@ -103,9 +103,10 @@ class LayoutConformanceCheck {
 			Sys.println("FAIL " + f);
 		for (f in fixed)
 			Sys.println("FIXED " + f + " (BLESS=1 to require it)");
-		// (on the CSS engine's layout, NodeBoxes: the required cases it fails so far, fewer as the port goes on)
-		Sys.println('LayoutConformanceCheck: ${failures.length} required failing on the engine, at most 30');
-		if (failures.length > 30) Sys.exit(1);
+		if (failures.length + fixed.length > 0) {
+			Sys.println('LayoutConformanceCheck: ${failures.length} required failing, ${fixed.length} pending passing');
+			Sys.exit(1);
+		}
 	}
 
 	static function need(ok:Bool, what:String)
@@ -201,9 +202,9 @@ class LayoutConformanceCheck {
 			}
 			return Std.parseFloat(v);
 		}
-		// (a length: px, a percentage or auto; the content's sizes a style has not)
+		// (a length: px, a percentage, auto or a content size; stretch and fit-content() a style has not)
 		function dim(k:String, v:String):Style.Measure {
-			if (!~/^(auto|-?[0-9.]+(px|%)?)$/.match(v)) {
+			if (!~/^(auto|min-content|max-content|fit-content|-?[0-9.]+(px|%)?)$/.match(v)) {
 				note('$k: $v');
 				return "auto";
 			}

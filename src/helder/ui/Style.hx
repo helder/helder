@@ -220,6 +220,8 @@ abstract Measure(Len) from Len to Len {
 	@:from static function ofString(s:String):Measure {
 		var t = StringTools.trim(s);
 		if (t == "auto") return Auto;
+		// (a content size: a word Resolve gives the box style its keyword for)
+		if (t == "min-content" || t == "max-content" || t == "fit-content" || t == "content") return Calc(Word(t));
 		if (StringTools.startsWith(t, "calc(")) return switch (Dim.parse(t) : DimValue) {
 			case Px(v): Len.Px(v);
 			case Calc(p, 0): Len.Percent(p);

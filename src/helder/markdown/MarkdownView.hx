@@ -260,7 +260,8 @@ class MarkdownView extends Node {
 	function list(ordered:Bool, start:Int, tight:Bool, items:Array<ListItem>):Node {
 		var l = node("markdown-list");
 		l.semantics = ({role: List} : Semantics);
-		if (tight) l.style = l.style.with(part("markdown-list-tight"));
+		// (tight: the base's gap, then what the look says of lists)
+		if (tight) l.style = BASE["markdown-list"].with(BASE["markdown-list-tight"]).with(look.part("markdown-list")).with(look.part("markdown-list-tight"));
 		listDepth++;
 		for (k in 0...items.length) {
 			var it = items[k];

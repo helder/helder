@@ -1,5 +1,6 @@
 package helder.ui;
 
+import helder.css.CssCalc.CssCalcNode;
 import helder.css.CssTerm;
 import helder.ui.box.BoxStyle;
 import helder.ui.box.Len;
@@ -116,6 +117,7 @@ class Resolve {
 			return switch (v : Null<Len>) {
 				case null: Auto;
 				case Px(n): Px(px(n));
+				case Calc(Word(_)): Auto;
 				case l: l;
 			}
 		s.textPart = t;
@@ -153,7 +155,7 @@ class Resolve {
 		s.growValue = p.flexGrow ?? 0;
 		s.shrinkValue = p.flexShrink ?? 1;
 		s.basisValue = size(p.flexBasis);
-		s.basisWord = p.flexBasis == null ? "auto" : "";
+		s.basisWord = p.flexBasis == null ? "auto" : sizing(p.flexBasis);
 		s.directionValue = switch p.flexDirection {
 			case Row: "row";
 			case RowReverse: "row-reverse";
@@ -193,6 +195,10 @@ class Resolve {
 		function rare1():helder.ui.box.BoxRare
 			return rare ??= new helder.ui.box.BoxRare();
 		if (p.zIndex != null) rare1().zIndex = p.zIndex;
+		var kw = sizing(p.width), kmin = sizing(p.minWidth), kmax = sizing(p.maxWidth);
+		if (kw != "") rare1().widthKeyword = kw;
+		if (kmin != "") rare1().minWidthKeyword = kmin;
+		if (kmax != "") rare1().maxWidthKeyword = kmax;
 		if (p.pointerEvents == None || p.pointerEvents == null && passed & Style.PASS != 0) rare1().pointerEvents = "none";
 		if (p.scrollbarWidth != null && p.scrollbarWidth != Auto) rare1().scrollbarWidth = p.scrollbarWidth == Thin ? "thin" : "none";
 		if (p.scrollbarColor != null) rare1().scrollbarColor = tint(p.scrollbarColor, theme, t.colour);
@@ -318,6 +324,13 @@ class Resolve {
 		t.decorationColour = p.textDecorationColor == null ? t.colour : tint(p.textDecorationColor, theme, t.colour);
 		return t;
 	}
+
+	// (a size's content keyword, min-content...: Style.Measure's; else "")
+	static function sizing(v:Null<Style.Measure>):String
+		return switch (v : Null<Len>) {
+			case Calc(Word(k)): k;
+			case _: "";
+		}
 
 	static function tint(v:Tint, theme:Theme, current:Int):Int
 		return switch (v : Style.TintValue) {
