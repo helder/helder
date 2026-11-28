@@ -252,9 +252,9 @@ class NodeRenderer #if !macro implements helder.view.Renders<Node> #end {
 	public static inline function isNode(v:Dynamic):Bool
 		return Std.isOfType(v, Node);
 
-	// (a Style, or its props as an object)
+	// (a Style, or an object of its fields as markup's attributes write them: a TypeScript program's)
 	public static function setStyle(n:Node, v:Dynamic)
-		if (v != null) n.style = Std.isOfType(v, Style) ? v : Style.ofProps(v);
+		if (v != null) n.style = Std.isOfType(v, Style) ? v : Style.intern(Attrs.props(v));
 
 	// Its own attributes (AttrMacro: an @:attribute function, named as the
 	// attribute, or as @:attribute("aria-label") gives it: helder.view.Vocabulary's

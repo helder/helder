@@ -5,7 +5,6 @@
 //
 // Generated from helder's Haxe types (helder.typescript.api.Declarations: node
 // src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
-import type {Image} from "helder/asset";
 import type {Edges, PointerType, Rect} from "helder/os";
 import type {Read, RootView, Signal, View} from "helder/view";
 
@@ -26,6 +25,42 @@ declare const __haxe: {UiWindow: "helder.ui.UiWindow", Event: "helder.ui.Event",
 // (a sheet's colours of those names, else the browser's, light or dark).
 // A shader's colour is a Vec4 (toVec4).
 export type Color = number | string;
+
+// A node's style: an immutable value, interned (equal styles are one
+// object, a style on a thousand rows resolved once for each state, parent
+// text and theme it meets), with its state variants. with() makes another
+// over it. A literal given to Style.of or with() is checked when the
+// program is built (a misspelt name, a value of another type: an error
+// there) and made as typed fields, no object read field by name at run
+// time.
+//
+//   final row = Style.of({flexDirection: Row, padding: [4, 6], hover: {background: 0xFFF4F4F5}});
+//   final picked = row.with({background: app.accent});  // app: a Theme.load
+export declare class Style {
+	private readonly style: never;
+}
+
+// A theme: its tokens' values, light and dark, and which of the two it is.
+// Loaded from a CSS file when the program is built (load): its :root's
+// custom properties are its tokens, typed by their values, their dark ones
+// under @media (prefers-color-scheme: dark) or light-dark(). A node's theme
+// is its subtree's (Node.theme); a style's tokens resolve in the one in
+// scope, and only styles that read tokens resolve again when it changes.
+//
+//   static final app = Theme.load("app.theme.css");  // :root { --surface: #fff; --pad: 8px }
+//   final card = Style.of({background: app.surface, padding: app.pad});
+//   tree.palette = app.tone(dark);
+export declare class Theme {
+	private readonly theme: never;
+}
+
+// A theme's token: a custom property (--surface) of a type, a colour
+// (Token<Color>), a length in px (Token<Length>) or a number
+// (Token<Number>), its value the one the theme in scope gives (Theme.load's
+// file). A loaded theme's fields are its tokens, typed: theme.surface goes
+// where a colour does, a misspelt one an error when the program is built.
+// It is CSS's var(--name) as a string: markup's attributes take it so too.
+export type Token<T> = string;
 
 export type EventType = "pointer-down" | "pointer-up" | "pointer-move" | "pointer-enter" | "pointer-leave" | "click" | "wheel" | "key-down" | "key-up" | "text-input" | "composition" | "focus" | "blur" | "drag-start" | "drag-over" | "drag-leave" | "drop" | "drag-end" | "focus-in" | "focus-out" | "input" | "pointer-cancel" | "lost-pointer-capture" | "resize" | "submit";
 
@@ -145,35 +180,10 @@ export type PathSegment = { label: string; icon?: Svg };
 // in its own place or gives its own behaviour (macOS).
 export type PlatformMenuItem = { id: number; label: string; shortcut?: string; keys?: unknown; disabled?: boolean; checked?: boolean; separator?: boolean; items?: PlatformMenuItem[]; role?: string };
 
-export type Refs = { canvas?: Color; surface?: Color; raised?: Color; well?: Color; hover?: Color; press?: Color; fill?: Color; fillHover?: Color; fillPress?: Color; rail?: Color; railHover?: Color; line?: Color; edge?: Color; edgeStrong?: Color; fg?: Color; fg2?: Color; fg3?: Color; accent?: Color; accentStrong?: Color; accentSoft?: Color; accentFg?: Color; accentInk?: Color; focus?: Color; focusSoft?: Color; danger?: Color; dangerStrong?: Color; dangerSoft?: Color; dangerFg?: Color; success?: Color; warning?: Color; info?: Color; knob?: Color; scrim?: Color; shadow?: Color; density?: "comfortable" | "compact"; font?: string; display?: string; mono?: string; size?: number; small?: number; large?: number; title?: number; medium?: number; radius?: number; radiusPanel?: number; radiusSurface?: number; controlSm?: number; control?: number; controlLg?: number; padSm?: number; pad?: number; padLg?: number; gap?: number; icon?: number; box?: number; track?: number; trackHeight?: number; thumb?: number; hoverTime?: number; toggleTime?: number; openTime?: number; floatTime?: number; dialogTime?: number; exitTime?: number; pressScale?: number; disabledOpacity?: number };
-
-// A theme's rule (StyleSheet): the style a node with this slot (Node.slot,
-// the name of the part it is: "button", "switch-thumb"), variant and size
-// (when given) takes while every state in when holds ("hover", "active",
-// "focus", "focus-visible", "disabled", "placeholder", "dark", an
-// attribute "data-state=checked" or a bare "data-disabled", another node's:
-// "group:hover", "peer:checked", "has:data-state=open", "first", "last",
-// "not:x", as Rules reads them). Later rules
-// win, property by property, as CSS's source order; the node's own style
-// wins over all of them. Colours may be token references (Color.token,
-// "var(--primary)", "var(--ring)/50"), resolved with the sheet's colours.
-export type Rule = { slot: string; variant?: string; size?: string; when?: string[]; style: import('./style').StyleProps };
-
-// A theme: its rules (Rule) and the colours their token references name,
-// light and dark (names without the dashes: "primary", "ring"). Installed
-// per window (Ui.theme) or for a subtree (Node.theme, the nearest
-// winning); Ui.dark picks the dark colours and makes "dark" hold. Its
-// lengths are what Length.token references name ("radius"), light or dark.
-// Its markers are the group and peer markers its slots carry, "group/item
-// peer" ("group" unnamed), as an element's class: a rule's group: and peer:
-// states find them as they find a node's group and peer attributes. Its
-// motion is its palette of motion tokens (helder.ui.motion.Curve: "snappy",
-// "default", "calm", "lead", "fade", or names of its own), over the
-// built-in ones, for the nodes it themes (motion="calm").
-export type StyleSheet = { rules: Rule[]; light?: unknown; dark?: unknown; lengths?: unknown; markers?: unknown; motion?: unknown };
+export type Refs = { canvas?: Token<Color>; surface?: Token<Color>; raised?: Token<Color>; well?: Token<Color>; hover?: Token<Color>; press?: Token<Color>; fill?: Token<Color>; fillHover?: Token<Color>; fillPress?: Token<Color>; rail?: Token<Color>; railHover?: Token<Color>; line?: Token<Color>; edge?: Token<Color>; edgeStrong?: Token<Color>; fg?: Token<Color>; fg2?: Token<Color>; fg3?: Token<Color>; accent?: Token<Color>; accentStrong?: Token<Color>; accentSoft?: Token<Color>; accentFg?: Token<Color>; accentInk?: Token<Color>; focus?: Token<Color>; focusSoft?: Token<Color>; danger?: Token<Color>; dangerStrong?: Token<Color>; dangerSoft?: Token<Color>; dangerFg?: Token<Color>; success?: Token<Color>; warning?: Token<Color>; info?: Token<Color>; knob?: Token<Color>; scrim?: Token<Color>; shadow?: Token<Color>; density?: "comfortable" | "compact"; font?: string; display?: string; mono?: string; size?: number; small?: number; large?: number; title?: number; medium?: number; radius?: number; radiusPanel?: number; radiusSurface?: number; controlSm?: number; control?: number; controlLg?: number; padSm?: number; pad?: number; padLg?: number; gap?: number; icon?: number; box?: number; track?: number; trackHeight?: number; thumb?: number; hoverTime?: number; toggleTime?: number; openTime?: number; floatTime?: number; dialogTime?: number; exitTime?: number; pressScale?: number; disabledOpacity?: number };
 
 // <Surface>'s props (UiWindow.Surface)
-export type SurfaceProps = { title?: Read<string>; width?: Read<number>; height?: Read<number>; theme?: Read<StyleSheet>; background?: Read<Color>; backdrop?: Read<"none" | "blur" | "mica" | "sidebar" | "glass">; clickThrough?: Read<boolean>; shadow?: Read<boolean>; dark?: Read<boolean>; onClose?: () => void; onDrop?: (files: string[], x: number, y: number) => void; ref?: (arg0: UiWindow) => void; antialias?: boolean; titlebar?: "standard" | "inset" | "none"; scrollbars?: string; onTop?: Read<boolean>; taskbar?: Read<boolean>; children?: UiView };
+export type SurfaceProps = { title?: Read<string>; width?: Read<number>; height?: Read<number>; theme?: Read<Theme>; background?: Read<Color>; backdrop?: Read<"none" | "blur" | "mica" | "sidebar" | "glass">; clickThrough?: Read<boolean>; shadow?: Read<boolean>; dark?: Read<boolean>; onClose?: () => void; onDrop?: (files: string[], x: number, y: number) => void; ref?: (arg0: UiWindow) => void; antialias?: boolean; titlebar?: "standard" | "inset" | "none"; scrollbars?: string; onTop?: Read<boolean>; taskbar?: Read<boolean>; children?: UiView };
 
 export type SwitchProps<V> = { label: string; checked?: Read<boolean>; onChange?: (arg0: boolean) => void; disabled?: Read<boolean>; variant?: import('./style').Axis<V, 'switch_variant'>; size?: import('./style').Axis<V, 'switch_size'>; tag?: string };
 
@@ -516,6 +526,11 @@ export declare class WebResponse {
 // (helder.view's markup: its renderer, NodeRenderer)
 export declare class Node {
 	constructor(tag?: string);
+	// its style (markup's style={...}; its style attributes over it: styleAttr): one Style, immutable, shared
+	style: Style;
+	// its style resolved in its states, its theme and what it inherits from its parent: what layout, paint and
+	// the rest of helder.ui read (the engine's typed style)
+	readonly used: unknown;
 	readonly parent: Node | null;
 	// (a leaf's: one empty array shared by all, replaced by its own when a child comes)
 	readonly children: Node[];
@@ -600,15 +615,12 @@ export declare class Node {
 	// a legend (a page's legend element): its parent's first, as a fieldset's
 	// rendered legend, no flex item (Layout: no gap after it in a column)
 	legend: boolean;
-	// what a theme styles it as (Rule, StyleSheet): the part it is
-	// ("button", "switch-thumb"), its variant and
-	// size ("destructive", "sm"); its attributes, the states rules match
-	// ("data-state" "checked", "data-disabled" present: attr, setAttr); and
-	// a theme for this subtree (null: the parent's, else the window's)
-	slot: string | null;
-	variant: string | null;
-	size: string | null;
-	theme: StyleSheet | null;
+	// the page's body: the node whose text the window's layers inherit, as a page's popups its body's (Ui.body)
+	body: boolean;
+	// its subtree's theme: its tokens' values (null: its parent's, else the window's, Ui.theme)
+	theme: Theme | null;
+	// its states are its descendants' group states (a style's group: {...})
+	group: boolean;
 	// what it is to the keymap (helder.ui.actions: "Editor mode=full"; markup's key-context)
 	keyContext: unknown | null;
 	// Tab's order among the focusable (as the DOM's tabindex): those above 0
@@ -625,6 +637,15 @@ export declare class Node {
 	// size moves (ride: 1 across, 2 down, 3 both; markup's ride="trailing")
 	motion: unknown | null;
 	instant: boolean;
+	// A style attribute (markup's: padding={8}, color="#3b82f6"), over its style; false: no such attribute.
+	styleAttr(name: string, value: any): boolean;
+	// what its style says now, its states' variants over it (what helder.ui reads that the engine's style has not)
+	props(): unknown;
+	// A state on or off: Style.HOVER, PRESSED, FOCUS, DISABLED, SELECTED, CHECKED, PLACEHOLDER.
+	state(bit: number, on: boolean): void;
+	has(bit: number): boolean;
+	// its subtree's theme: its own (in the window's tone, dark or light: the one passed down's), else the one passed down
+	scope(): Theme;
 	append(child: Node): Node;
 	// child at index (moved if it is already a child of this node)
 	insert(child: Node, index: number): Node;
@@ -657,23 +678,21 @@ export declare class Node {
 	// merged (null: not a group; markup's glassSpacing, any view's; GlassGroup.of sets it)
 	readonly glassSpacing: number | null;
 	textColor(): Color;
-	// whether it is seen: its visibility, else its nearest ancestor's (Style.visibility)
+	// whether it is seen: its visibility (inherited)
 	visible(): boolean;
-	// whether the pointer finds it: seen, and its pointerEvents (else its
-	// nearest ancestor's) not None
+	// whether the pointer finds it: seen, and its pointerEvents (inherited) not None
 	hittable(): boolean;
-	// whether its text wraps: its textWrap, else its nearest ancestor's (Style.textWrap)
+	// whether its text wraps (inherited)
 	wraps(): boolean;
-	// how its text wraps: its textWrap, else its nearest ancestor's
+	// how its text wraps (inherited): Balance as its style says
 	textWrap(): number;
-	// how its text's letters are shown: its textTransform, else its nearest ancestor's
+	// how its text's letters are shown (inherited)
 	textTransform(): number;
 	textAlign(): TextAlign;
-	// whether its inline direction is right to left (Style.dir, inherited)
 	// its text's user-select as set on it or an ancestor (Auto: none set)
 	userSelect(): number;
 	rtl(): boolean;
-	// its direction as set on it or an ancestor (null: none set)
+	// its direction as set on it or an ancestor (null: none set, a paragraph's its text's)
 	dir(): number | null;
 	// a window position in this node's coordinates (from its border box's
 	// top left), its ancestors' scrolling and transforms (its own too) taken
@@ -725,7 +744,6 @@ export declare class Node {
 	// an input method's edit of that text: start...end replaced by s, the
 	// caret after it (a node with no text context: s typed)
 	replaceText(start: number, end: number, s: string): void;
-	backgroundImage(scale: number): Image;
 	// whether it takes typed text while focused (a text field): keys that type are its, not shortcuts
 	takesText(): boolean;
 	// draws the content in its content box at (x, y), in window pixels
@@ -747,10 +765,8 @@ export declare class Node {
 	onStates: (() => void) | null;
 	// an attribute (null: not set; "" when it is present without a value)
 	attr(name: string): string | null;
-	// sets an attribute (null: removes it); the rules matching it follow
+	// sets an attribute (null: removes it); data-state's checked and selected, data-disabled, its states
 	setAttr(name: string, value: string | null): void;
-	// the theme it is styled by: its own or the nearest ancestor's, else the window's
-	sheet(): StyleSheet | null;
 }
 
 // A run of text: measured and wrapped by the Ui's TextEngine to the width
@@ -818,9 +834,9 @@ export declare function VirtualGrid<T>(props: VirtualGridProps<T>): unknown;
 // it in), placed by placement ("below", "above", "right", "left",
 // "center"; gap pixels away), modal or not; onDismiss when a click
 // outside (unless dismissOnOutside is false) or Escape asks it to close; onOpen once it is open (to move
-// the focus into it); a modal one's scrim its colour; the popup's
-// slot for a theme (Node.slot). Its content is rendered once, kept while closed.
-export declare function Popover(props: { open: Read<boolean>; anchor?: Node; placement?: Placement; gap?: number; modal?: boolean; scrim?: Color; slot?: string; onDismiss?: () => void; dismissOnOutside?: boolean; onOpen?: (arg0: unknown) => void; at?: () => { x: number; y: number }; tag?: string; children?: unknown }): unknown;
+// the focus into it); a modal one's scrim its colour; its theme the one where it is written. Its content
+// is rendered once, kept while closed.
+export declare function Popover(props: { open: Read<boolean>; anchor?: Node; placement?: Placement; gap?: number; modal?: boolean; scrim?: Color; onDismiss?: () => void; dismissOnOutside?: boolean; onOpen?: (arg0: unknown) => void; at?: () => { x: number; y: number }; tag?: string; children?: unknown }): unknown;
 // the window's menu bar (helder.ui.menu.MenuBar): the platform's, or
 // drawn here (put it first in the window's content); ref: the bar
 export declare function MenuBarView(props: { menus: Menu[]; ref?: (arg0: unknown) => void }): unknown;
@@ -902,11 +918,11 @@ export declare class Router {
 // edits the cursor's cell (onEdit, or the grid's own editor: edit), a
 // character typed starts it with that character, Delete or Backspace clears
 // the selection (onClear), Escape collapses it. The editor is a TextField
-// inside the cell's ring (slot "grid-editor"; a press in it its own): Enter or Down keeps the text
+// inside the cell's ring (its look's part "grid-editor"; a press in it its own): Enter or Down keeps the text
 // (onCommit) and moves down, Up up, Tab right, Escape drops it.
 //
 // It has no look of its own beyond its tokens (GridTheme: "grid-*" colours
-// of the sheet) and its font (the style's, its figures tabular; the titles'
+// of the theme) and its font (the style's, its figures tabular; the titles'
 // family may be another). To
 // assistive technology a table, its name the label given, the cursor's
 // cell its value.
@@ -1089,16 +1105,16 @@ export declare class GridColumn {
 	readonly align: TextAlign;
 }
 
-// A data grid's colours, by theme token: a StyleSheet's light and dark
-// colours named "grid-" and one of NAMES win, else a look's token for it
-// (TOKENS: Look's sheet names its colours by the palette's names), else
-// the neutral defaults here. Resolved once per sheet and appearance.
+// A data grid's colours, by theme token: a Theme's colours named "grid-"
+// and one of NAMES win, else a look's token for it (TOKENS: Look's theme
+// names its colours by the palette's names), else the neutral defaults
+// here. Resolved once per theme (light and dark are two).
 declare class GridTheme {
 	constructor();
 	// the colours now, by the indices above
 	readonly colors: Color[];
-	// the colours for a sheet and an appearance; whether they changed
-	resolve(sheet: StyleSheet | null, dark: boolean): boolean;
+	// the colours in a theme; whether they changed (a token's colour 0: none)
+	resolve(theme: Theme): boolean;
 }
 
 // lucide's icons (ISC) by name: what the neutral element icon's name
@@ -1203,10 +1219,9 @@ export declare function WindowControls(props: { tag?: string; side?: string; hei
 // A control's states as amounts that ease between 0 and 1 (hover, pressed,
 // checked, focus: the keyboard's ring, open), each over its look's time
 // for it, on its window's clock; under reduced motion they jump. What a
-// recipe's states blend (colours, opacity, transforms, shadows, rings)
-// eases the same way, through the parts' transitions (Look); these are
-// for what draws itself: a part's shader (helder.ui.draw.PartShader), a
-// replaced rendering.
+// recipe's states blend (colours, opacity, transforms) eases the same way,
+// through the parts' transitions (Look); these are for what draws itself:
+// a replaced rendering.
 declare class Eased {
 	// times: each state's seconds (HOVER... OPEN)
 	constructor(times: number[]);
@@ -1228,25 +1243,25 @@ declare class Eased {
 
 // What the controls look like: tokens, a recipe per control (a function
 // of the tokens giving each part's style, by state and by variant), the
-// renderings an app replaced, its own parts. Compiled once into a
-// StyleSheet (sheet: a rule per part and state, its colours the tokens'
-// light and dark values), which Rules runs: a control's states change
-// what holds, nothing is made a frame. Look.base is helder's (Base); an
-// app's is Look.base.with({...}) (LookOf.with: a patch's keys over the
-// look's, by part and state, property by property; its variants added to
-// the look's, which the controls' variant and size are checked against).
-// <Themed look={look}> installs one for a subtree; a control outside any
-// installs base for itself.
+// renderings an app replaced, its own parts. Its palette is a Theme (theme:
+// each colour a token, light and dark), its recipes compiled into Styles
+// (style: a control's part in a variant and size; part: the framework's
+// own pieces, an app's), made once each: a control's states change which
+// of a style's variants hold, nothing is made a frame. Look.base is
+// helder's (Base); an app's is Look.base.with({...}) (LookOf.with: a
+// patch's keys over the look's, by part and state, property by property;
+// its variants added to the look's, which the controls' variant and size
+// are checked against). <Themed look={look}> installs one for a subtree; a
+// control outside any takes base's theme for itself.
 //
-// Each state of a recipe is an amount that eases from 0 to 1 over the
-// look's time for it (hoverTime, toggleTime, openTime): what blends
-// (colours, opacity, transforms, shadows, rings) blends through the parts'
-// transitions, which compile gives them (unless a part gives its own), on
-// the quad every part already draws as; Eased has the amounts for what
-// draws itself. Under reduced motion, travel jumps and colours fade.
+// Each state of a recipe eases over the look's time for it (hoverTime,
+// toggleTime): what blends (colours, opacity, transforms) blends through
+// the parts' transitions, which Compile gives them (unless a part gives its
+// own); Eased has the amounts for what draws itself. Under reduced motion,
+// travel jumps and colours fade.
 export declare class Look<V> {
 	static readonly base: Look<BaseVariants>;
-	// the token references, as inline markup takes them (color={Look.ref.fg3}): resolved with the nearest sheet's colours
+	// the tokens, as inline markup takes them (color={Look.ref.fg3}): the nearest look's theme's colours
 	// (every one there: TypeScript's Refs, a patch's, has them optional)
 	static readonly ref: Required<Refs>;
 	// the look of the subtree (Themed's)
@@ -1255,12 +1270,16 @@ export declare class Look<V> {
 	static tone(light: string, dark?: string): Tone;
 	// (every one there, as a patch's are not)
 	readonly tokens: Required<Tokens>;
+	// its palette as tokens (a subtree's: Node.theme)
+	readonly theme: Theme;
+	// what its recipes read: the colours as the theme's tokens, the rest as they are
+	readonly refs: Refs;
 	// this look with a patch over it (TypeScript's; Haxe's: LookOf.with, which checks the patch)
 	with: <P extends import('./style').LookPatch>(patch: P) => Look<V & import('./style').PatchVariants<P>>;
-	// the look's StyleSheet: its rules and colours, made once
-	sheet(): StyleSheet;
-	// what its recipes read: the colours as references, the rest as they are
-	refs(): Refs;
+	// a control's part ("root", "icon"...) in a variant and size
+	style(control: string, variant?: string, size?: string, part?: string): Style;
+	// a piece of the framework's own (nav-bar, sheet, touch-menu, h1, grid-marquee...) or an app's (Look.with's parts)
+	part(name: string): Style;
 	// the Button, Checkbox and Switch whose variant and size are this look's
 	// (the nearest look still draws them: Themed's); values, so that markup
 	// of either language takes them as components (<look.Button>)
@@ -1277,22 +1296,24 @@ export declare function tone(light: string, dark?: string): Tone;
 // not focusable either). Its states are signals (hovered: never by touch;
 // pressed: the pointer down on it and still over it, cancelled when it
 // leaves; focusVisible: focused from the keyboard) and eased amounts
-// (Eased). No look: root and part bind it to nodes, by ref, setting their
-// slots (the control's, "button"; its part's, "button-icon"), the root's
-// role, label, variant and size and its data-disabled (and a toggle's
-// data-selected), which a look's recipes read.
+// (Eased). Its look's: root and part bind it to nodes, by ref, giving
+// them the look's styles of the control's parts (Look.style, in its
+// variant and size), the root a group whose states its parts follow, its
+// role, label and data-disabled (and a selected one's data-state), which
+// set its states.
 //
 //   final p = Press.of(props, "button");
 //   <button ref={p.root}><image ref={p.part("icon")} .../></button>
 declare class Press {
-	constructor(slot: string, disabled?: Read<boolean>, onPress?: () => void);
+	constructor(control: string, disabled?: Read<boolean>, onPress?: () => void);
 	readonly hovered: Signal<boolean>;
 	readonly pressed: Signal<boolean>;
 	readonly focusVisible: Signal<boolean>;
 	readonly disabled: Read<boolean>;
 	readonly eased: Eased;
-	readonly slot: string;
-	// the look it was made under (Themed's, else Look.base): its states' times, its parts' draws
+	// the control's name in its look ("button")
+	readonly control: string;
+	// the look it was made under (Themed's, else Look.base): its parts' styles, its states' times
 	readonly look: Look<any>;
 	readonly node: Node | null;
 	// set before root binds: the root's name for assistive technology, variant, size
@@ -1301,10 +1322,9 @@ declare class Press {
 	size: string | null;
 	// activates it, as a press does (nothing while it is disabled)
 	press(): void;
-	// binds the control's root node
-	root(n: Node): void;
-	// binds a part: its slot, the control's followed by the part's name (a
-	// look's draw for it: its shader's node under its children)
+	// binds the control's root node (a composite's piece, pressed alone: its part's style)
+	root(n: Node, part?: string): void;
+	// binds a part ("icon"): its style, the control's part in its variant and size
 	part(name: string): ((arg0: Node) => void);
 }
 
@@ -1314,7 +1334,7 @@ declare class Press {
 // Tooltip. A look that replaces one's rendering
 // (render: {switch: Lamp}) is drawn instead, there and inside other
 // widgets. A look's own variants: look.Button's (Look). A control under
-// no look takes Look.base's sheet as its own.
+// no look takes Look.base's theme as its own.
 //
 //   <Button variant="primary" onPress={save}>Save</Button>
 //   <Checkbox label="Remember me" checked={remember} onChange={v -> remember(v)}/>
@@ -1333,20 +1353,21 @@ export declare function Switch(props: SwitchProps<BaseVariants>): View;
 // A number between min and max, shown as a field (its label inside on
 // the left, its value on the right, the part up to it filled): a press
 // or a drag anywhere sets it, the arrow keys step it (Shift: ten steps),
-// Home and End go to the ends. step 0: any value. Parts: "slider",
-// "slider-fill", "slider-label", "slider-value".
+// Home and End go to the ends. step 0: any value. Its look's parts:
+// "slider", "slider-fill", "slider-label", "slider-value".
 export declare function Slider(props: { label: string; value: Read<number>; min: number; max: number; step?: number; digits?: number; unit?: string; onChange: (arg0: number) => void; tag?: string }): View;
 // One of a few options side by side, the chosen one selected: a press
 // chooses, the arrow keys move between them (a radio group). compact:
-// an option with an icon shows the icon alone. Parts: "segmented",
-// "segmented-item" (selected: the chosen; an icon follows its colour).
+// an option with an icon shows the icon alone. Its look's parts:
+// "segmented", "segmented-item" (selected: the chosen; an icon follows its
+// colour).
 export declare function Segmented(props: { label: string; value: Read<string>; options: Array<{ value: string; label: string; icon?: Svg; hint?: string }>; onChange: (arg0: string) => void; tag?: string; compact?: boolean }): View;
 // What a control does, said under it once the pointer rests on it (half
 // a second), with its shortcut beside it: for a button that shows only an
-// icon. A press or the pointer leaving hides it. Parts: "tooltip",
+// icon. A press or the pointer leaving hides it. Its look's parts: "tooltip",
 // "tooltip-keys".
 export declare function Tooltip(props: { label: string; keys?: string; placement?: Placement; children?: unknown }): View;
-// a look for what it holds: its sheet, and the look its controls draw with
+// a look for what it holds: its theme, and the look its controls draw with
 export declare function Themed(props: { look: Look<any>; children?: unknown }): View;
 
 // The behaviour of what is on or off (WAI-ARIA's checkbox and switch): a
@@ -1360,10 +1381,10 @@ export declare function Themed(props: { look: Look<any>; children?: unknown }): 
 //   final sw = Toggle.of(props, "switch");
 //   <view ref={sw.root}><view ref={sw.part("knob")}/></view>
 export declare class Toggle extends Press {
-	constructor(slot: string, role: number, checked?: Read<boolean>, mixed?: Read<boolean>, onChange?: (arg0: boolean) => void, disabled?: Read<boolean>);
-	// a toggle of props' (a replaced rendering's: Look's render) for a control
-	// named slot: a switch ("switch") or a checkbox (any other)
-	static of(props: { label: string; checked?: Read<boolean>; indeterminate?: Read<boolean>; onChange?: (arg0: boolean) => void; disabled?: Read<boolean> }, slot: string): Toggle;
+	constructor(control: string, role: number, checked?: Read<boolean>, mixed?: Read<boolean>, onChange?: (arg0: boolean) => void, disabled?: Read<boolean>);
+	// a toggle of props' (a replaced rendering's: Look's render) for a
+	// control: a switch ("switch") or a checkbox (any other)
+	static of(props: { label: string; checked?: Read<boolean>; indeterminate?: Read<boolean>; onChange?: (arg0: boolean) => void; disabled?: Read<boolean> }, control: string): Toggle;
 	readonly checked: Read<boolean>;
 	readonly mixed: Read<boolean>;
 	// turns it over (mixed: on), as a press does
@@ -1715,8 +1736,8 @@ declare class CodeModel {
 	diagnosticsAt(pos: number): CodeDiagnostic[];
 }
 
-// A code editor's colours, by theme token: a StyleSheet's light and dark
-// colours of these names (without the dashes) win, else a look's token for
+// A code editor's colours, by theme token: a Theme's colours of these
+// names (without the dashes) win, else a look's token for
 // it (TOKENS: the page's and the gutter's, the selection, the cursor, the
 // diagnostics', the panels'; the syntax's have none), else the defaults here
 // (GitHub's light and dark): "code-background", "code-foreground", the
@@ -1727,7 +1748,7 @@ declare class CodeModel {
 // "code-selection", "code-cursor", "code-indent-guide", "code-whitespace",
 // the diagnostics' ("code-error", "code-warning", "code-info"), find's
 // ("code-find-match", "code-find-current") and "code-panel" (find's and go
-// to line's panel). Resolved once per sheet and appearance.
+// to line's panel). Resolved once per theme (light and dark are two).
 export declare class CodeTheme {
 	constructor();
 	static readonly NAMES: string[];
@@ -1752,8 +1773,8 @@ export declare class CodeTheme {
 	static readonly TOOLTIP: number;
 	// the colours now, by the indices above
 	readonly colors: Color[];
-	// the colours for a sheet and an appearance (again only when either changed)
-	resolve(sheet: StyleSheet | null, dark: boolean): void;
+	// the colours in a theme (again only when it changed; a token's colour 0: none)
+	resolve(theme: Theme): void;
 	// a token class's colour
 	token(cls: number): Color;
 }
@@ -1883,7 +1904,7 @@ export declare function Stack(props: { router: Router; transition?: StackTransit
 
 export declare function NavScreen(props: NavScreenProps): View;
 // a bar's item: an icon or a label, 44 points square at least (a touch's)
-export declare function NavButton(props: { label: string; icon?: Svg; tag?: string; disabled?: Read<boolean>; variant?: string; onPress: () => void }): View;
+export declare function NavButton(props: { label: string; icon?: Svg; tag?: string; disabled?: Read<boolean>; onPress: () => void }): View;
 
 export declare function Sheet(props: SheetProps): unknown;
 
@@ -1915,7 +1936,7 @@ export type StyleAttributes = {[K in keyof import("./style").StyleProps]?: Value
 
 export interface Attributes extends StyleAttributes {
 	key?: unknown;
-	style?: import("./style").StyleProps | null;
+	style?: Style | import("./style").PartStyle | null;
 	id?: Value<string>;
 	class?: Value<string>;
 	role?: Value<string>;
@@ -1926,12 +1947,11 @@ export interface Attributes extends StyleAttributes {
 	autoFocus?: Value<boolean>;
 	focusable?: Value<boolean>;
 	selectable?: Value<boolean>;
-	slot?: Value<string>;
-	variant?: Value<string>;
-	size?: Value<string>;
+	body?: Value<boolean>;
 	host?: Value<string>;
-	group?: Value<string>;
+	group?: Value<boolean>;
 	peer?: Value<string>;
+	theme?: Value<Theme | null>;
 	tag?: Value<string>;
 	states?: Value<unknown>;
 	keyContext?: Value<string>;

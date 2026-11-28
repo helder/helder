@@ -29,6 +29,16 @@ function tests() {
 			equals(w.props.selected.padding, Style.of({padding: 2}).props.padding);
 			equals(w.props.selected.hover.color, s.props.selected.hover.color);
 		});
+		test("an object as markup writes it (TypeScript's style): parsed, its states too", () -> {
+			var p = Attrs.props({flexDirection: "row", padding: "0 4", outline: {width: 1, color: "var(--focus)"}, hover: {background: "#ff0000"},
+				group: {checked: {opacity: 0.5}}});
+			equals(Style.intern(p) == Style.of({flexDirection: Row, padding: [0, 4], outline: {width: 1, color: new Token<Color>("focus")},
+				hover: {background: 0xFFFF0000}, group: {checked: {opacity: 0.5}}}), true);
+			equals(try {
+				Attrs.props({focusWithin: {}});
+				"";
+			} catch (e:String) e, "helder.ui: a style has no field focusWithin");
+		});
 		test("paint fields resolved: corners, a dashed border, shadows first on top, an outline", () -> {
 			var line = new Token<Color>("line"), theme = new Theme(["line" => 0xFF101010], ["line" => 0xFF202020]);
 			var n = node(Style.of({

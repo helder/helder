@@ -12,13 +12,13 @@ import * as icons from "./icons";
 import { Table } from "./table";
 import { Entry, Link, Place, Tables, primary } from "./tables";
 import * as filters from "./filters";
-import { HEADER, PAD, look } from "./look";
+import { HEADER, PAD, focusWithin, look } from "./look";
 
 export const SIDEBAR = 240;
 export const PANEL = 320;
 
 export function view(app: Tables) {
-	return <view slot="body" flexGrow={1} flexDirection="row" minHeight={0}>
+	return <view body style={look.part("body")} flexGrow={1} flexDirection="row" minHeight={0}>
 		<Sidebar app={app}/>
 		<view tag="main" flexGrow={1} minWidth={0} flexDirection="column">
 			<Header app={app}/>
@@ -56,7 +56,7 @@ function Sidebar(props: { app: Tables }) {
 		const q = app.search().toLowerCase();
 		return app.tables().filter(t => q === "" || t.id.toLowerCase().includes(q));
 	};
-	return <view tag="sidebar" slot="panel" width={SIDEBAR} flexShrink={0} borderWidth="0 1 0 0">
+	return <view tag="sidebar" style={look.part("panel")} width={SIDEBAR} flexShrink={0} borderWidth="0 1 0 0">
 		<view tag="database" flexDirection="row" alignItems="center" columnGap={8} dragRegion height={HEADER} padding={`0 ${PAD}`} flexShrink={0}
 			borderWidth="0 0 1 0" borderColor={Look.ref.line}>
 			<Show when={SafeArea.titlebar() !== null}><view flexDirection="row" alignItems="center" padding="0 6 0 0"><WindowControls/></view></Show>
@@ -66,9 +66,9 @@ function Sidebar(props: { app: Tables }) {
 			<text fontSize={look.tokens.small} color={Look.ref.fg3} flexShrink={0} lineClamp={1}>{driver(app)}</text>
 		</view>
 		<view padding="8 8 4" flexShrink={0}>
-			<view slot="field" onPress={() => focusSearch()}>
+			<view style={look.part("field")} ref={focusWithin("field")} onPress={() => focusSearch()}>
 				<Icon src={icons.search} color={Look.ref.fg3} size={12}/>
-				<field tag="search" slot="field-input" fontFamily={look.tokens.font} aria-label="Search tables" placeholder="Search tables" value={app.search}
+				<field tag="search" style={look.part("field-input")} fontFamily={look.tokens.font} aria-label="Search tables" placeholder="Search tables" value={app.search}
 					ref={(n: Node) => (searchField = n)} onInput={(e) => app.search(e.text)} onKeyDown={(e) => {
 						if (e.key === Key.ENTER) {
 							const first = shown()[0];
@@ -79,13 +79,13 @@ function Sidebar(props: { app: Tables }) {
 							app.grid.focus(true);
 						}
 					}}/>
-				<text slot="kbd" padding="0 8 0 0">{primary("K")}</text>
+				<text style={look.part("kbd")} padding="0 8 0 0">{primary("K")}</text>
 			</view>
 		</view>
 		<scroll tag="tables" flexGrow={1} minHeight={0} padding="4 8 8" rowGap={1} role="list" aria-label="Tables">
 			<For each={() => groups(shown())}>{(group: Read<{ schema: string; tables: Table[] }>) =>
 				<view rowGap={1}>
-					<view slot="section-head" padding="0 8"><text fontSize={look.tokens.small}>{group().schema === "" ? "Tables" : group().schema}</text></view>
+					<view style={look.part("section-head")} padding="0 8"><text fontSize={look.tokens.small}>{group().schema === "" ? "Tables" : group().schema}</text></view>
 					<For each={group().tables}>{(table: Read<Table>) => <TableItem app={app} t={table()}/>}</For>
 				</view>
 			}</For>
@@ -112,7 +112,7 @@ function groups(list: Table[]): { schema: string; tables: Table[] }[] {
 function TableItem(props: { app: Tables; t: Table }) {
 	const app = props.app, t = props.t;
 	const on = () => (app.opening() ?? app.current()) === t;
-	return <button tag={"table-" + t.id} slot="list-item" role="listitem" aria-label={t.name} data-selected={on() ? "" : null}
+	return <button tag={"table-" + t.id} style={look.part("list-item")} role="listitem" aria-label={t.name} data-state={on() ? "selected" : null}
 		onPress={() => {
 			if (app.mode() === "sql") app.mode("data");
 			app.visit(t);
@@ -148,7 +148,7 @@ function driver(app: Tables): string {
 
 function Header(props: { app: Tables }) {
 	const app = props.app;
-	return <view tag="header" slot="panel" flexDirection="row" alignItems="center" columnGap={6} dragRegion height={HEADER} flexShrink={0}
+	return <view tag="header" style={look.part("panel")} flexDirection="row" alignItems="center" columnGap={6} dragRegion height={HEADER} flexShrink={0}
 		padding={`0 ${PAD} 0 8`} borderWidth="0 0 1 0">
 		<Show when={app.canBack()}>
 			<Button tag="back" variant="ghost" label="Back" icon={icons.back} onPress={() => app.back()}/>
@@ -202,9 +202,9 @@ function Data(props: { app: Tables }) {
 	return <view flexGrow={1} minHeight={0}>
 		<view tag="toolbar" flexDirection="row" alignItems="center" columnGap={6} height={40} padding={`0 ${PAD}`} flexShrink={0} borderWidth="0 0 1 0"
 			borderColor={Look.ref.line}>
-			<view slot="field" width={200} flexShrink={0} onPress={() => quickField?.focus(true)}>
+			<view style={look.part("field")} ref={focusWithin("field")} width={200} flexShrink={0} onPress={() => quickField?.focus(true)}>
 				<Icon src={icons.search} color={Look.ref.fg3} size={14}/>
-				<field tag="search-rows" slot="field-input" aria-label="Search rows" placeholder="Search rows" value={app.quick} ref={(n: Node) => (quickField = n)}
+				<field tag="search-rows" style={look.part("field-input")} aria-label="Search rows" placeholder="Search rows" value={app.quick} ref={(n: Node) => (quickField = n)}
 					onInput={(e) => app.searchRows(e.text)} onKeyDown={(e) => {
 						if (e.key === Key.ESCAPE) {
 							if (app.quick.peek() !== "") app.searchRows("");
@@ -213,9 +213,10 @@ function Data(props: { app: Tables }) {
 						if (e.key === Key.ENTER || e.key === Key.DOWN) app.grid.focus(true);
 					}}/>
 			</view>
-			<view slot="field" flexGrow={1} maxWidth={640} data-invalid={app.filterFailed() ? "" : null} onPress={() => filterField?.focus(true)}>
-				<text slot="field-label" fontFamily={look.tokens.mono}>WHERE</text>
-				<field tag="filter" slot="field-input" aria-label="Filter" placeholder={example(app)} value={app.filter} ref={(n: TextField) => (filterField = n)}
+			<view style={look.part("field")} ref={focusWithin("field")} flexGrow={1} maxWidth={640}
+				borderColor={app.filterFailed() ? Look.ref.danger : undefined} onPress={() => filterField?.focus(true)}>
+				<text style={look.part("field-label")} fontFamily={look.tokens.mono}>WHERE</text>
+				<field tag="filter" style={look.part("field-input")} aria-label="Filter" placeholder={example(app)} value={app.filter} ref={(n: TextField) => (filterField = n)}
 					onInput={(e) => app.filter(e.text)} onKeyDown={(e) => {
 						if (e.key === Key.ENTER) app.applyFilter();
 						if (e.key === Key.ESCAPE) {
@@ -225,12 +226,12 @@ function Data(props: { app: Tables }) {
 						}
 					}}/>
 				<Show when={app.applied() !== "" || app.filter() !== ""}>
-					<button tag="clear-filter" slot="tool" aria-label="Clear filter" height={20} minWidth={20} padding={0}
+					<button tag="clear-filter" style={look.part("tool")} aria-label="Clear filter" height={20} minWidth={20} padding={0}
 						onPress={() => app.clearFilter()}><Icon src={icons.close} color={Look.ref.fg3} size={12}/></button>
 				</Show>
 			</view>
 			<Show when={app.filter() !== app.applied()}><text color={Look.ref.fg3} fontSize={look.tokens.small}>Enter to apply</text></Show>
-			<button tag="add-condition" slot="tool" aria-label="Add a filter on a column" onPress={(e) => app.pickColumn(-1, below(e.target))}>
+			<button tag="add-condition" style={look.part("tool")} aria-label="Add a filter on a column" onPress={(e) => app.pickColumn(-1, below(e.target))}>
 				<Icon src={icons.filter} color={Look.ref.fg2}/><text>Filter</text>
 			</button>
 			<view flexGrow={1}/>
@@ -254,7 +255,7 @@ function Data(props: { app: Tables }) {
 			<Show when={app.panel()}><RowPanel app={app}/></Show>
 		</view>
 		<Show when={app.changes() > 0}>
-			<view tag="changes" slot="panel" flexDirection="row" alignItems="center" columnGap={8} height={44} padding={`0 ${PAD}`} flexShrink={0}
+			<view tag="changes" style={look.part("panel")} flexDirection="row" alignItems="center" columnGap={8} height={44} padding={`0 ${PAD}`} flexShrink={0}
 				borderWidth="1 0 0 0" aria-live="polite">
 				<view width={6} height={6} borderRadius={3} background={Look.ref.warning}/>
 				<text>{app.changes() === 1 ? "1 unsaved change" : `${app.changes()} unsaved changes`}</text>
@@ -277,7 +278,7 @@ function Review(props: { app: Tables }) {
 	const n = app.reviewCount.peek();
 	return <view tag="review-layer" position="absolute" inset={0} alignItems="center" justifyContent="center" padding={24}
 		background={app.dark() ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.16)"} onPointerDown={() => app.cancelReview()}>
-		<view tag="review" slot="floating" width={680} maxWidth="100%" maxHeight="80%" padding={0} role="dialog" aria-label="Review changes"
+		<view tag="review" style={look.part("floating")} width={680} maxWidth="100%" maxHeight="80%" padding={0} role="dialog" aria-label="Review changes"
 			onPointerDown={(e) => e.stop()} onKeyDown={(e) => {
 				if (e.key === Key.ESCAPE) {
 					app.cancelReview();
@@ -292,7 +293,7 @@ function Review(props: { app: Tables }) {
 				borderColor={Look.ref.line} overflow="hidden">{app.review}</view>
 			<view flexDirection="row" alignItems="center" justifyContent="end" columnGap={8} padding={PAD} flexShrink={0}>
 				<Button tag="review-cancel" variant="ghost" label="Back to editing" onPress={() => app.cancelReview()}>Cancel</Button>
-				<button tag="review-save" slot="primary" aria-label="Save changes" autoFocus onPress={() => app.confirm()}>
+				<button tag="review-save" style={look.part("primary")} aria-label="Save changes" autoFocus onPress={() => app.confirm()}>
 					<text>Save changes</text>
 					<text color="rgba(255,255,255,0.65)" fontWeight={400}>{primary("S")}</text>
 				</button>
@@ -324,10 +325,10 @@ function Chip(props: { app: Tables; index: number }) {
 	};
 	return <view tag={"condition-" + i} flexDirection="row" alignItems="center" height={26} borderRadius={look.tokens.radius} borderWidth={1} borderColor={Look.ref.line}
 		background={Look.ref.surface} overflow="hidden">
-		<button slot="tool" aria-label="Column" height={24} borderRadius={0} onPress={(e) => app.pickColumn(i, below(e.target))}>
+		<button style={look.part("tool")} aria-label="Column" height={24} borderRadius={0} onPress={(e) => app.pickColumn(i, below(e.target))}>
 			<text fontWeight={look.tokens.medium}>{column()?.name ?? ""}</text>
 		</button>
-		<button slot="tool" aria-label="Operator" height={24} borderRadius={0} onPress={(e) => app.pickOp(i, below(e.target))}>
+		<button style={look.part("tool")} aria-label="Operator" height={24} borderRadius={0} onPress={(e) => app.pickOp(i, below(e.target))}>
 			<text color={Look.ref.fg2}>{filters.label(cond()?.op ?? "=")}</text>
 		</button>
 		<Show when={filters.valued(cond()?.op ?? "=")}>
@@ -339,13 +340,13 @@ function Chip(props: { app: Tables; index: number }) {
 						if (e.key === Key.ESCAPE) app.grid.focus(true);
 					}}/>
 			}>
-				<button tag={"condition-value-" + i} slot="tool" aria-label="Value" autoFocus={(cond()?.value ?? "") === ""} height={24} borderRadius={0}
+				<button tag={"condition-value-" + i} style={look.part("tool")} aria-label="Value" autoFocus={(cond()?.value ?? "") === ""} height={24} borderRadius={0}
 					minWidth={60} onPress={(e) => app.pickValue(i, below(e.target))}>
 					<text fontFamily={look.tokens.mono} color={(cond()?.value ?? "") === "" ? Look.ref.fg3 : Look.ref.fg}>{(cond()?.value ?? "") === "" ? "choose" : cond()!.value}</text>
 				</button>
 			</Show>
 		</Show>
-		<button slot="tool" aria-label="Remove this filter" width={24} height={24} padding={0} borderRadius={0} onPress={() => app.removeCondition(i)}>
+		<button style={look.part("tool")} aria-label="Remove this filter" width={24} height={24} padding={0} borderRadius={0} onPress={() => app.removeCondition(i)}>
 			<Icon src={icons.close} color={Look.ref.fg3} size={12}/>
 		</button>
 	</view>;
@@ -357,7 +358,7 @@ function Asking(props: { app: Tables }) {
 	const app = props.app, ask = app.asking.peek()!;
 	return <view tag="ask-layer" position="absolute" inset={0} alignItems="center" justifyContent="center" padding={24}
 		background={app.dark() ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.16)"} onPointerDown={() => app.answer("cancel")}>
-		<view tag="ask" slot="floating" width={400} maxWidth="100%" padding={0} role="alertdialog" aria-label={ask.title}
+		<view tag="ask" style={look.part("floating")} width={400} maxWidth="100%" padding={0} role="alertdialog" aria-label={ask.title}
 			onPointerDown={(e) => e.stop()} onKeyDown={(e) => {
 				if (e.key === Key.ESCAPE) {
 					app.answer("cancel");
@@ -373,11 +374,11 @@ function Asking(props: { app: Tables }) {
 					<text color={Look.ref.danger}>{ask.discard}</text>
 				</Button>
 				<view flexGrow={1}/>
-				<button tag="ask-cancel" slot="tool" aria-label="Cancel" autoFocus={ask.save === undefined} onPress={() => app.answer("cancel")}>
+				<button tag="ask-cancel" style={look.part("tool")} aria-label="Cancel" autoFocus={ask.save === undefined} onPress={() => app.answer("cancel")}>
 					<text>Cancel</text>
 				</button>
 				<Show when={ask.save !== undefined}>
-					<button tag="ask-save" slot="primary" aria-label="Save first" autoFocus onPress={() => app.answer("save")}>
+					<button tag="ask-save" style={look.part("primary")} aria-label="Save first" autoFocus onPress={() => app.answer("save")}>
 						<text>Save…</text>
 					</button>
 				</Show>
@@ -403,22 +404,22 @@ function readOnlyText(app: Tables): string {
 function RowPanel(props: { app: Tables }) {
 	const app = props.app, t = app.current();
 	if (t === null) return null;
-	return <view tag="row-panel" slot="panel" width={PANEL} flexShrink={0} borderWidth="0 0 0 1">
+	return <view tag="row-panel" style={look.part("panel")} width={PANEL} flexShrink={0} borderWidth="0 0 0 1">
 		<view flexDirection="row" alignItems="center" columnGap={6} height={36} padding={`0 6 0 ${PAD}`} flexShrink={0}>
 			<text fontWeight={look.tokens.medium} flexGrow={1}>{app.panelRow() < 0 ? "No row" : `Row ${format.count(app.panelRow() + 1)}`}</text>
 			<text color={Look.ref.fg3} fontSize={look.tokens.small}>{t.readOnly ? "read only" : ""}</text>
 			<Button tag="close-panel" variant="ghost" label="Close the row panel" icon={icons.close} onPress={() => app.panel(false)}/>
 		</view>
 		<scroll flexGrow={1} minHeight={0} scrollbarWidth="thin" scrollbarColor={Look.ref.edge}>
-			<view slot="section" rowGap={4}>
-				<view slot="section-head"><text>Fields</text></view>
+			<view style={look.part("section")} rowGap={4}>
+				<view style={look.part("section-head")}><text>Fields</text></view>
 				<For each={t.columns.map((_, k) => k)}>{(k: Read<number>) => <FieldRow app={app} t={t} k={k()}/>}</For>
 			</view>
 			<Show when={app.links().length > 0}>
-				<view slot="section" rowGap={1}>
-					<view slot="section-head"><text>Relations</text></view>
+				<view style={look.part("section")} rowGap={1}>
+					<view style={look.part("section-head")}><text>Relations</text></view>
 					<For each={() => app.links()}>{(l: Read<Link>) =>
-						<button slot="list-item" role="link" aria-label={l().label} onPress={() => l().run()}>
+						<button style={look.part("list-item")} role="link" aria-label={l().label} onPress={() => l().run()}>
 							<Icon src={icons.link} color={Look.ref.fg3} size={12}/>
 							<text color={Look.ref.fg} flexShrink={0}>{l().label}</text>
 							<text color={Look.ref.fg3} fontSize={look.tokens.small} minWidth={0} lineClamp={1} textOverflow="ellipsis">{l().detail}</text>
@@ -454,21 +455,21 @@ function FieldRow(props: { app: Tables; t: Table; k: number }) {
 	};
 	const label = () =>
 		<view flexDirection="row" alignItems="center" columnGap={4} width={LABEL} flexShrink={0}>
-			<text slot="field-label" minWidth={0} flexShrink={1} lineClamp={1} textOverflow="ellipsis">{col.name}</text>
+			<text style={look.part("field-label")} minWidth={0} flexShrink={1} lineClamp={1} textOverflow="ellipsis">{col.name}</text>
 			<Show when={(app.fieldFlags(k) & DataGrid.EDITED) !== 0}><view width={5} height={5} borderRadius={3} background={Look.ref.warning} flexShrink={0}/></Show>
 		</view>;
 	return <Show when={long()} fallback={
-		<view slot="field">
+		<view style={look.part("field")} ref={focusWithin("field")}>
 			{label()}
-			<field slot="field-input" aria-label={col.name} value={app.fieldText(k) ?? ""} placeholder={placeholder()} readOnly={t.readOnly}
+			<field style={look.part("field-input")} aria-label={col.name} value={app.fieldText(k) ?? ""} placeholder={placeholder()} readOnly={t.readOnly}
 				onInput={(e) => (typed = e.text)} onBlur={() => keep()} onKeyDown={(e) => {
 					if (e.key === Key.ENTER) keep();
 				}}/>
 		</view>
 	}>
-		<view slot="field-tall">
+		<view style={look.part("field-tall")} ref={focusWithin("field-tall")}>
 			<view padding="2 0 0" flexShrink={0}>{label()}</view>
-			<textarea slot="field-input-tall" spellCheck={false} maxHeight={240} aria-label={col.name} value={app.fieldText(k) ?? ""}
+			<textarea style={look.part("field-input-tall")} spellCheck={false} maxHeight={240} aria-label={col.name} value={app.fieldText(k) ?? ""}
 				placeholder={placeholder()} readOnly={t.readOnly} onInput={(e) => (typed = e.text)} onBlur={() => keep()} onKeyDown={(e) => {
 					if (e.key === Key.ENTER && (e.mods.includes("meta") || e.mods.includes("control"))) keep();
 				}}/>
@@ -501,7 +502,7 @@ function Waiting(props: { app: Tables }) {
 		<view width={420} maxWidth="100%" rowGap={12}>
 			<text fontSize={15} fontWeight={look.tokens.medium}>Waiting for drizzle-kit studio</text>
 			<text color={Look.ref.fg2} lineHeight={1.5}>Run Drizzle's studio server in your project. This window connects to it as soon as it starts.</text>
-			<view slot="field" height={32} padding="0 12" cursor="default">
+			<view style={look.part("field")} height={32} padding="0 12" cursor="default">
 				<text fontFamily={look.tokens.mono} color={Look.ref.fg} selectable>npx drizzle-kit studio</text>
 			</view>
 			<text color={Look.ref.fg3} fontSize={look.tokens.small}>{`Looking at ${props.app.url}`}</text>
@@ -513,7 +514,7 @@ function Waiting(props: { app: Tables }) {
 
 function Status(props: { app: Tables }) {
 	const app = props.app;
-	return <view tag="status" slot="panel" flexDirection="row" alignItems="center" columnGap={12} height={26} padding={`0 ${PAD}`} flexShrink={0}
+	return <view tag="status" style={look.part("panel")} flexDirection="row" alignItems="center" columnGap={12} height={26} padding={`0 ${PAD}`} flexShrink={0}
 		borderWidth="1 0 0 0" fontSize={look.tokens.small} color={Look.ref.fg3}>
 		<Show when={app.note() === ""} fallback={
 			<text tag="note" color={app.failed() ? Look.ref.danger : Look.ref.fg2} lineClamp={1} textOverflow="ellipsis" minWidth={0} flexShrink={1} selectable aria-live="polite">
@@ -552,7 +553,7 @@ function MenuLayer(props: { app: Tables }) {
 		if (i >= 0 && i < nodes.length) nodes[i].focus(true);
 	};
 	return <view tag="menu-layer" position="absolute" inset={0} onPointerDown={() => close()}>
-		<view tag="menu" slot="floating" position="absolute" left={at().x} top={at().y} minWidth={Math.max(200, m.width ?? 0)} maxHeight={420}
+		<view tag="menu" style={look.part("floating")} position="absolute" left={at().x} top={at().y} minWidth={Math.max(200, m.width ?? 0)} maxHeight={420}
 			role="menu" onPointerDown={(e) => e.stop()} onResize={(e) => at(inside(e.target, at.peek()))} onKeyDown={(e) => {
 				if (e.key === Key.ESCAPE) close();
 				if (e.key === Key.DOWN) {
@@ -568,7 +569,7 @@ function MenuLayer(props: { app: Tables }) {
 				<For each={m.items}>{(item: Read<Entry>) => {
 					const i = item();
 					return i.line ? <view height={1} margin="4 4" background={Look.ref.line}/> :
-						<button slot="menu-item" role="menuitem" aria-label={i.label} data-disabled={i.disabled ? "" : null} aria-selected={i.on === true}
+						<button style={look.part("menu-item")} role="menuitem" aria-label={i.label} data-disabled={i.disabled ? "" : null} aria-selected={i.on === true}
 							autoFocus={i === first} ref={(n: Node) => {
 								nodes.push(n);
 								entries.push(i);

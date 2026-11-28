@@ -47,7 +47,7 @@ class AttrMacro {
 		return field;
 	}
 
-	static final VARIANTS = ["hover", "pressed", "focus", "disabled", "selected", "checked", "placeholder", "dark", "group"];
+	static final VARIANTS = ["hover", "pressed", "focus", "disabled", "selected", "checked", "mixed", "placeholder", "dark", "group"];
 
 	public static function renderer():Array<Field> {
 		var fields = Context.getBuildFields();

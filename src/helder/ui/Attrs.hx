@@ -46,6 +46,41 @@ class Attrs {
 		return s;
 	}
 
+	// An untyped object's props (a TypeScript program's style, a recipe's
+	// part): each field as markup's attribute, a state's its own props.
+	public static function props(o:Dynamic):Null<Props> {
+		if (o == null) return null;
+		if (Std.isOfType(o, Props)) return o;
+		var p = new Props();
+		for (k in Reflect.fields(o)) {
+			var v:Dynamic = Reflect.field(o, k);
+			switch k {
+				case "hover": p.hover = props(v);
+				case "pressed": p.pressed = props(v);
+				case "focus": p.focus = props(v);
+				case "disabled": p.disabled = props(v);
+				case "selected": p.selected = props(v);
+				case "checked": p.checked = props(v);
+				case "mixed": p.mixed = props(v);
+				case "placeholder": p.placeholder = props(v);
+				case "dark": p.dark = props(v);
+				case "group":
+					if (v == null) continue;
+					var g = new Style.GroupProps();
+					g.hover = props(v.hover);
+					g.pressed = props(v.pressed);
+					g.focus = props(v.focus);
+					g.disabled = props(v.disabled);
+					g.selected = props(v.selected);
+					g.checked = props(v.checked);
+					g.mixed = props(v.mixed);
+					p.group = g;
+				case _: if (!set(p, k, v)) throw 'helder.ui: a style has no field $k';
+			}
+		}
+		return p;
+	}
+
 	// whether a name is a style attribute's
 	public static function styles(name:String):Bool
 		return NAMES.exists(name);
@@ -130,7 +165,7 @@ class Attrs {
 			case "scrollbarTrackColor":
 				p.scrollbarTrackColor = tint(v);
 			case "textShadow":
-				p.textShadow = v;
+				p.textShadow = shadows(v);
 			case "transform":
 				p.transform = v == null ? null : Std.isOfType(v, String) ? helder.ui.Transform.parse(v) : v;
 			case "transformOrigin":
@@ -240,19 +275,11 @@ class Attrs {
 				var e = edges(v);
 				p.borderRadius = e == null ? null : (e : Array<Float>);
 			case "borderStyle":
-				p.borderStyle = v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.BorderStyle) : switch Std.string(v) {
-					case "dashed": Dashed;
-					case "dotted": Dotted;
-					case _: Solid;
-				}
+				p.borderStyle = border(v);
 			case "shadows":
-				// (each layer's colour as a tint: markup's values are untyped, a literal colour a plain Int)
-				p.shadows = v == null ? null : [
-					for (l in (v : Array<Dynamic>))
-						({x: l.x, y: l.y, blur: l.blur, spread: l.spread, color: tint(l.color), inset: l.inset} : Style.ShadowLayer)
-				];
+				p.shadows = shadows(v);
 			case "outline":
-				p.outline = v;
+				p.outline = v == null ? null : {width: num(v.width) ?? 0, color: tint(v.color), style: border(v.style), offset: num(v.offset)};
 			case "background" | "backgroundColor":
 				p.background = tint(v);
 			case "opacity":
@@ -347,6 +374,20 @@ class Attrs {
 		}
 		return true;
 	}
+
+	// (each layer's colour as a tint: markup's values are untyped, a literal colour a plain Int)
+	static function shadows(v:Dynamic):Null<Array<Style.ShadowLayer>>
+		return v == null ? null : [
+			for (l in (v : Array<Dynamic>))
+				({x: num(l.x) ?? 0, y: num(l.y) ?? 0, blur: num(l.blur), spread: num(l.spread), color: tint(l.color), inset: l.inset} : Style.ShadowLayer)
+		];
+
+	static function border(v:Dynamic):Null<helder.ui.BorderStyle>
+		return v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.BorderStyle) : switch Std.string(v) {
+			case "dashed": Dashed;
+			case "dotted": Dotted;
+			case _: Solid;
+		}
 
 	static function align(v:Dynamic):Null<Align>
 		return v == null ? null : switch Std.string(v) {

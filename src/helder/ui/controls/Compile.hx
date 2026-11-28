@@ -1,5 +1,6 @@
 package helder.ui.controls;
 
+import helder.ui.Attrs;
 import helder.ui.Style;
 import helder.ui.Style.GroupProps;
 import helder.ui.Style.Props;
@@ -25,7 +26,7 @@ import helder.ui.Transition;
 	public static function style(results:Array<Dynamic>, control:String, variant:Null<String>, size:Null<String>, part:String, tokens:Tokens):Style {
 		var p = new Props();
 		inline function add(o:Dynamic)
-			if (o != null) p = Style.merge(p, Props.from(o));
+			if (o != null) p = Style.merge(p, typed(o));
 		for (r in results) add(Reflect.field(r, part));
 		for (r in results) add(of(r, "variant", variant, part));
 		for (r in results) add(of(r, "size", size, part));
@@ -37,9 +38,39 @@ import helder.ui.Transition;
 	// (an app's own part: each recipe's merged)
 	public static function part(results:Array<Dynamic>):Style {
 		var p = new Props();
-		for (r in results) if (r != null) p = Style.merge(p, Props.from(r));
+		for (r in results) if (r != null) p = Style.merge(p, typed(r));
 		return Style.intern(p);
 	}
+
+	// (a recipe's result as TypeScript writes it: its parts parsed, Attrs.props)
+	public static function read(r:Dynamic):Dynamic {
+		if (r == null) return null;
+		var out:Dynamic = {};
+		for (k in Reflect.fields(r)) {
+			var v:Dynamic = Reflect.field(r, k);
+			Reflect.setField(out, k, k == "defaults" ? v : k == "variants" ? variants(v) : Attrs.props(v));
+		}
+		return out;
+	}
+
+	// (variants.variant.primary: its parts parsed)
+	static function variants(v:Dynamic):Dynamic {
+		var out:Dynamic = {};
+		for (axis in Reflect.fields(v)) {
+			var values:Dynamic = Reflect.field(v, axis), parsed:Dynamic = {};
+			for (name in Reflect.fields(values)) {
+				var parts:Dynamic = Reflect.field(values, name), o:Dynamic = {};
+				for (part in Reflect.fields(parts)) Reflect.setField(o, part, Attrs.props(Reflect.field(parts, part)));
+				Reflect.setField(parsed, name, o);
+			}
+			Reflect.setField(out, axis, parsed);
+		}
+		return out;
+	}
+
+	// (a part's props: a TypeScript recipe's parsed already (read), a Haxe one's typed)
+	static function typed(o:Dynamic):Props
+		return Std.isOfType(o, Props) ? o : Props.from(o);
 
 	// (a variant's part: variants.variant.primary.root)
 	static function of(r:Dynamic, axis:String, value:Null<String>, part:String):Dynamic {

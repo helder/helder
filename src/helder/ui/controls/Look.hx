@@ -1,6 +1,7 @@
 package helder.ui.controls;
 
 import helder.gfx.Color;
+import helder.ui.Attrs;
 import helder.ui.Style;
 import helder.ui.Theme;
 import helder.ui.controls.Tokens;
@@ -98,9 +99,10 @@ class Look<V> {
 	// this look with a patch over it (TypeScript's; Haxe's: LookOf.with, which checks the patch)
 	@:typescript.type("<P extends import('./style').LookPatch>(patch: P) => Look<V & import('./style').PatchVariants<P>>")
 	public function with(patch:Recipe.TsPatch):Look<Dynamic>
-		return extend(patch);
+		return extend(patch, true);
 
-	@:noCompletion public function extend(patch:Dynamic):Look<Dynamic> {
+	// (written: its styles as markup's attributes write them, TypeScript's: parsed, Attrs.props)
+	@:noCompletion public function extend(patch:Dynamic, written = false):Look<Dynamic> {
 		var p:Dynamic = patch ?? {};
 		var d:Density = Reflect.field(p, "density") ?? density, a:Accent = Reflect.field(p, "accent") ?? accent;
 		var t = TokenSet.merged(tokenPatch, Reflect.field(p, "tokens") ?? {});
@@ -110,7 +112,7 @@ class Look<V> {
 		function recipe(c:String, f:Null<Refs->Dynamic>)
 			if (f != null) {
 				if (!rs.exists(c)) rs.set(c, []);
-				rs.get(c).push(f);
+				rs.get(c).push(written ? t -> Compile.read(f(t)) : f);
 			}
 		recipe("button", Reflect.field(p, "button"));
 		recipe("checkbox", Reflect.field(p, "checkbox"));
@@ -131,7 +133,7 @@ class Look<V> {
 			for (k in Reflect.fields(own)) {
 				if (!ps.exists(k)) ps.set(k, []);
 				var f:Refs->Dynamic = Reflect.field(own, k);
-				ps.get(k).push(f);
+				ps.get(k).push(written ? t -> Attrs.props(f(t)) : f);
 			}
 		return new Look(d, a, t, rs, rn, ps);
 	}

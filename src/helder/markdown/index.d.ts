@@ -13,7 +13,7 @@ declare const __haxe: {Markdown: "helder.markdown.Markdown", MarkdownView: "held
 // "---" or "...", unparsed; null: none)
 export type Doc = { blocks: unknown[]; frontMatter: string | null };
 
-export type MarkdownProps = { doc: Doc; onLink?: (href: string) => void; image?: (src: string, alt: string) => Node | null; scroll?: boolean; blocks?: number; codeFont?: string; linkSlot?: (href: string) => string | null; codeSize?: number };
+export type MarkdownProps = { doc: Doc; onLink?: (href: string) => void; image?: (src: string, alt: string) => Node | null; scroll?: boolean; blocks?: number; codeFont?: string; linkPart?: (href: string) => string | null; codeSize?: number };
 
 // Markdown as CommonMark reads it (0.31: its block structure, inline
 // rules, entities, reference definitions) with GFM's tables, task list
@@ -36,18 +36,20 @@ export declare class Markdown {
 	static slug(text: string): string;
 }
 
-// A Markdown document (Markdown.parse's Doc) as nodes, unstyled: each part
-// has a slot that the app's look styles (a Look's parts, a StyleSheet's
-// rules; without a sheet the base rules here give a plain default). The
-// top-level blocks are each in a row ("markdown-row": the column's width
-// and the space between blocks), in a scroller ("markdown-scroll"), a
-// VirtualScroll past VIRTUAL blocks (only the rows in view made). Slots:
-// markdown-h1 to -h6, -p, -quote, -list (data-tight when tight),
-// -item, -marker, -task (data-state checked or unchecked), -item-body,
+// A Markdown document (Markdown.parse's Doc) as nodes: each node's tag is
+// its part, its style the plain look's here (GitHub's proportions) with the
+// look's part of that name over it (Look.with's parts: the look in scope
+// when it is made). The top-level blocks are each in a row ("markdown-row":
+// the column's width and the space between blocks), in a scroller
+// ("markdown-scroll"), a VirtualScroll past VIRTUAL blocks (only the rows
+// in view made). Parts: markdown-h1 to -h6, -p, -quote, -list,
+// -list-tight (over a tight list's -list), -item, -marker, -task (checked
+// by data-state), -task-mark, -item-body,
 // -code (a box around a read-only CodeView: the fence's language by its
 // info string, CodeLanguages; plain text otherwise), -table, -th, -td,
-// -rule, -html (raw HTML, as text), -image-alt; in text -em, -strong,
-// -del, -code-span, -link. Links call onLink; images ask image for a node.
+// -rule, -html (raw HTML, as text), -image (over an image's own style),
+// -image-alt; in text -p-text, -em, -strong, -del, -code-span, -link.
+// Links call onLink; images ask image for a node.
 // It is one selectable scope (Node.selectable): a selection runs across
 // its blocks, a long document's rows out of view too, copied with a blank
 // line between blocks and a line between list items (markers not in it).
