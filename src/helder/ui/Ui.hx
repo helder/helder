@@ -1210,8 +1210,7 @@ class Ui extends ScrollHost {
 		// (its box: the engine's painter's, from its style)
 		if (!hidden) NodePaint.box(canvas, n, s, n.absX, n.absY, nw, nh, scale);
 		var outer = NodePaint.corners(s, nw, nh, 0);
-		// (the padding box's corners: each less the widest side)
-		var padC = NodePaint.corners(s, nw, nh, Math.max(Math.max(bt, br), Math.max(bb, bl)));
+		var padC = NodePaint.inner(s, nw, nh);
 		var radius = outer == null ? 0.0 : outer.topLeft;
 		// (a matched element flying: its content as laid out, scaled to cover its frame, clipped to it)
 		var cover = p != null && p.flying && n.width > 0 && n.height > 0;

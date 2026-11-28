@@ -372,14 +372,15 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 			fontCache = null;
 			textBits = -1;
 		}
-		if (level == Resolve.LAYOUT) {
-			markDirty();
-			// (its parent's layout reads its style: margins, flex, position...)
-		} else if (level == Resolve.COMPOSITE) {
-			// (a transform: where it draws and is hit moved too)
-			var a = Resolve.propsOf(was), b = Resolve.propsOf(now);
-			if (a?.transform != b?.transform || a?.transformOrigin != b?.transformOrigin) inkChanged(true) else compositeChanged();
-		} else if (level != Resolve.NOTHING) paintChanged();
+		// (a transform: where it draws and is hit moved too, whatever else changed)
+		var a = Resolve.propsOf(was), b = Resolve.propsOf(now);
+		var moved = a?.transform != b?.transform || a?.transformOrigin != b?.transformOrigin;
+		// (what assistive technology is told: where it is, whether it is seen)
+		if (moved || was.visible != now.visible || (was.opacity <= 0) != (now.opacity <= 0)) Ui.accessEpoch++;
+		if (level == Resolve.LAYOUT) markDirty();
+		if (moved) inkChanged(level == Resolve.COMPOSITE);
+		else if (level == Resolve.COMPOSITE) compositeChanged();
+		else if (level == Resolve.PAINT || level == Resolve.ORDER) paintChanged();
 		if (was.none != now.none && parent != null) parent.markDirty();
 	}
 

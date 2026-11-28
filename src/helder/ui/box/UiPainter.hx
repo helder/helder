@@ -258,7 +258,7 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 			}
 		}
 		var b = bounds(path), e = style.width * 2 + 1;
-		var d = style.dash == null ? "" : Std.string(style.dash);
+		var d = style.dash == null ? "" : style.dash.intervals.join(",") + "@" + style.dash.offset;
 		raster(b[0] - e, b[1] - e, b[2] + e, b[3] + e, c -> c.stroke(path, style, paint),
 			keyOf(path) + 's${style.width} ${style.join} ${style.cap} ${style.miterLimit} $d' + keyOfPaint(paint));
 	}

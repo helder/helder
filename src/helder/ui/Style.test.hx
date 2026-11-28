@@ -20,6 +20,10 @@ function tests() {
 			equals(t.textDecoration, 2);
 			equals(t.textOverflow, Ellipsis);
 			equals(t.lineClamp, 2);
+			// (none, an empty list, a value of its own: it stops a state's and a parent's)
+			equals(Style.of({shadows: []}) == Style.none, false);
+			equals(Style.of({textShadow: []}).props.textShadow.length, 0);
+			equals(Style.of({width: "calc(50% - 2px)"}) == Style.of({width: "calc(50% + 2px)"}), false);
 		});
 		test("with(): a variant merged, nested ones too", () -> {
 			var s = Style.of({hover: {background: 0xFF000001}, selected: {hover: {color: 0xFF000002}}});

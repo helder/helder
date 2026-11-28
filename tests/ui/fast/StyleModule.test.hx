@@ -38,7 +38,7 @@ function tests() {
 			equals(s.cardTitle.at(0, true).color, (Plain(0xFFFAFAFA) : TintValue));
 			equals(s.cardTitle.at(0, false).color, null);
 		});
-		test("paint: border style, corners, shadows in CSS's order, an outline; pointer events, direction, figures, a ratio, a bar", () -> {
+		test("paint: border style, corners, shadows in CSS's order, an outline; pointer events, direction, figures, a ratio, a bar, a calc()", () -> {
 			final s = StyleModule.load("ui/fast/paint.module.css", "ui/fast/test.theme.css");
 			var chip = Style.of({
 				borderWidth: 1,
@@ -52,7 +52,9 @@ function tests() {
 				outline: {width: 2, color: t.focus, style: Solid, offset: 2}
 			});
 			equals(s.chip == chip, true);
-			equals(s.label == Style.of({pointerEvents: None, direction: Rtl, fontVariantNumeric: "tabular-nums", aspectRatio: 16 / 9, scrollbarWidth: Thin}), true);
+			equals(s.label == Style.of({pointerEvents: None, direction: Rtl, fontVariantNumeric: "tabular-nums", aspectRatio: 16 / 9, scrollbarWidth: Thin,
+				width: "calc(100% - 8px)"}), true);
+			equals(Style.of({width: "calc(100% - 8px)"}) == Style.of({width: "calc(100% - 4px)"}), false);
 		});
 		test("a theme's file: typed tokens, light and dark, light-dark()", () -> {
 			equals(t.surface.name, "surface");

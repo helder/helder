@@ -458,6 +458,13 @@ private class Compile {
 			case Token({kind: Number(0, _, _)}): macro 0.0;
 			case Token({kind: Percentage(n, _, _)}): macro $v{n + "%"};
 			case Token({kind: Ident("auto")}): macro "auto";
+			case Function("calc", _, _, _):
+				var s = helder.css.Css.serialize([v]);
+				var ok = try {
+					helder.ui.Dim.parse(s);
+					true;
+				} catch (_) false;
+				ok ? macro $v{s} : fail(Parser.startOf(v), '${d.name}: calc() of a percentage and px');
 			case _: fail(Parser.startOf(v), '${d.name}: a length in px, a percentage or auto');
 		}
 

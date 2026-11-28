@@ -10,6 +10,7 @@ import helder.ui.Justify;
 import helder.ui.Overflow;
 import helder.ui.Position;
 import helder.ui.TextAlign;
+import helder.css.CssCalc.CssCalcNode;
 import helder.ui.box.Len;
 import helder.ui.Token.Length;
 #if macro
@@ -205,7 +206,7 @@ abstract Tint(TintValue) from TintValue to TintValue {
 		return Current;
 }
 
-// A length: px, or a percentage ("50%"); null: auto.
+// A length: px, a percentage ("50%") or both ("calc(100% - 2px)"); null: auto.
 abstract Measure(Len) from Len to Len {
 	@:from static inline function ofFloat(v:Float):Measure
 		return Px(v);
@@ -219,6 +220,12 @@ abstract Measure(Len) from Len to Len {
 	@:from static function ofString(s:String):Measure {
 		var t = StringTools.trim(s);
 		if (t == "auto") return Auto;
+		if (StringTools.startsWith(t, "calc(")) return switch (Dim.parse(t) : DimValue) {
+			case Px(v): Len.Px(v);
+			case Calc(p, 0): Len.Percent(p);
+			case Calc(p, px): Len.Calc(Sum([Value(p, "%"), Value(px, "px")]));
+			case _: Len.Auto;
+		}
 		if (StringTools.endsWith(t, "%")) return Percent(Std.parseFloat(t.substr(0, t.length - 1)));
 		var v = Std.parseFloat(StringTools.endsWith(t, "px") ? t.substr(0, t.length - 2) : t);
 		return Math.isNaN(v) ? Auto : Px(v);
@@ -923,6 +930,8 @@ final class Style {
 		if (p.borderStyle != null) word(out, "bs", p.borderStyle);
 		if (p.borderRadius != null) edges(out, "br", p.borderRadius);
 		if (p.background != null) tint(out, "bg", p.background);
+		// (none, [], is a value of its own: it stops a state's or a parent's)
+		if (p.shadows != null) word(out, "sh", p.shadows.length);
 		if (p.shadows != null) for (sh in p.shadows) {
 			out.add("sh");
 			edges(out, sh.inset == true ? "i" : "", [sh.x, sh.y, sh.blur ?? 0, sh.spread ?? 0]);
@@ -986,6 +995,7 @@ final class Style {
 		if (p.outlineStyle != null) word(out, "os", p.outlineStyle);
 		if (p.scrollbarColor != null) tint(out, "sbc", p.scrollbarColor);
 		if (p.scrollbarTrackColor != null) tint(out, "sbt", p.scrollbarTrackColor);
+		if (p.textShadow != null) word(out, "tsh", p.textShadow.length);
 		if (p.textShadow != null) for (sh in p.textShadow) {
 			out.add("tsh");
 			edges(out, "", [sh.x, sh.y, sh.blur ?? 0, sh.spread ?? 0]);
@@ -1077,7 +1087,10 @@ final class Style {
 			case Percent(n):
 				out.add("%");
 				float(out, n);
-			case _:
+			case Calc(n):
+				out.add("=");
+				out.add(helder.css.CssCalc.serialize(n));
+			case Auto:
 				out.add("=a");
 		}
 		out.add(";");

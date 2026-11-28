@@ -163,9 +163,10 @@ class Resolve {
 		s.wrapValue = p.flexWrap == true ? "wrap" : "nowrap";
 		s.aligns.push(justify(p.justifyContent));
 		s.aligns.push(content(p.alignContent));
-		s.aligns.push(align(p.alignItems, "stretch"));
+		// (a container's stretch, helder.ui's default: CSS's normal, which a grid's aspect-ratio items start at)
+		s.aligns.push(p.alignItems == null || p.alignItems == Stretch ? "normal" : align(p.alignItems, "normal"));
 		s.aligns.push(align(p.alignSelf, "auto"));
-		s.aligns.push(p.justifyItems == null ? "legacy" : align(p.justifyItems, "legacy"));
+		s.aligns.push(p.justifyItems == null || p.justifyItems == Stretch ? "normal" : align(p.justifyItems, "legacy"));
 		s.aligns.push(align(p.justifySelf, "auto"));
 		var rg:Null<Float> = p.rowGap ?? p.gap, cg:Null<Float> = p.columnGap ?? p.gap;
 		s.rowGapValue = rg == null ? Auto : Px(px(rg));
@@ -231,6 +232,16 @@ class Resolve {
 			s.outlineOffsetValue = px(o.offset ?? 0);
 			s.outlineColorValue = tint(o.color, theme, t.colour);
 		}
+		// (how far past a box its shadows and outline draw, the most of any: what the window culls by, beyond its ink)
+		var reach = Ui.shadowReach;
+		if (s.shadowList != null) for (b in s.shadowList) {
+			var l = b.lengths;
+			if (!b.inset) reach = Math.max(reach, Math.max(Math.abs(l[0]), Math.abs(l[1])) + l[3] + 1.5 * l[2] + 1);
+		}
+		if (ow > 0) reach = Math.max(reach, ow + Math.max(0, s.outlineOffsetValue) + 1);
+		if (p.textShadow != null) for (sh in p.textShadow)
+			reach = Math.max(reach, Math.max(Math.abs(px(sh.x)), Math.abs(px(sh.y))) + 1.5 * px(sh.blur ?? 0) + 1);
+		Ui.shadowReach = reach;
 		s.paintRead = true;
 		if (tokened) s.theme = theme.id;
 		return s;
@@ -414,7 +425,11 @@ private class Resolved extends BoxStyle {
 		p.gridColumn = props.gridColumn;
 		p.gridRow = props.gridRow;
 		p.gridArea = props.gridArea;
+		p.order = props.order;
+		p.textWrap = props.textWrap;
+		p.fieldSizing = props.fieldSizing;
 		return key = Style.write(p) + "|" + theme + "|" + text.size + " " + text.height + " " + text.weight + " " + text.families.join(",") + " " + text.style + " " + text.letters
+			+ " " + text.words + " " + text.transform + " " + text.collapse + " " + text.breakWord + " " + text.overflow + " " + text.hyphen
 			+ " " + text.align + " " + text.wrap + " " + text.textOverflowEnd + " " + text.clamp + " " + text.dir + " "
 			+ (text.features == null ? "" : [for (f in text.features) f.tag].join(","));
 	}

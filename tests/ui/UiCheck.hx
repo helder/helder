@@ -405,7 +405,7 @@ class UiCheck {
 		var all = rec.calls.join("|");
 		// (the clip: the padding box, each corner less the wider side meeting there)
 		check("corners and sides: drawn with them, clipped inside them", all.indexOf("corners 12,12,0,0 sides 1,2,4,2") > 0
-			&& all.indexOf("clip " + (card.absX + 2) + " " + (card.absY + 1) + " 56 35 0 corners 10,10,0,0") >= 0, all);
+			&& all.indexOf("clip " + (card.absX + 2) + " " + (card.absY + 1) + " 56 35 10 corners 10,10,0,0") >= 0, all);
 	}
 
 
@@ -2331,7 +2331,8 @@ class UiCheck {
 		check("images: object-position rejects what CSS does not write", badPosition && box.positionX == 0.5 && box.positionY == 0.5);
 		var c = new Recording();
 		ui.paint(c);
-		check("images: painted", c.calls.join("|") == "image 40x20 0 0 40 20 0 0 1 1 0|image 40x20 0 20 100 50 0 0 1 1 0|image 40x20 30 110 40 20 0 0 1 1 12", c.calls.join("|"));
+		check("images: painted", c.calls.join("|") == "image 40x20 0 0 40 20 0 0 1 1 0|image 40x20 0 20 100 50 0 0 1 1 0|image 40x20 30 110 40 20 0 0 1 1 0 corners 12,12,12,12",
+			c.calls.join("|"));
 	}
 
 	// --- themes: tokens, variants and states; transitions ---
@@ -2500,15 +2501,32 @@ static function transitions() {
 		var calls = c.calls.join("|");
 		check("groups: a node with children a group", calls.indexOf("group 0.5 ") >= 0, calls);
 		check("groups: a lone box its quads' opacity", calls.indexOf("opacity 0.25") >= 0 && calls.indexOf("group 0.25") < 0, calls);
-		check("groups: a dashed border", calls.indexOf("ff000000 dashed") >= 0, calls);
+		// (the engine draws a dashed or dotted side on the CPU, an image each: its dashes' lengths along its middle)
+		var top = dashes(c.images[0], 5);
+		check("groups: a dashed border", top.length >= 2 && top.filter(r -> r >= 4).length > 0, calls);
 		lone.styleAttr("borderStyle", "dotted");
 		lone.styleAttr("outline", ({width: 1, color: Color.BLACK, style: Dashed} : Style.Outline));
 		ui.update();
 		var d = new Recording();
 		ui.paint(d);
 		calls = d.calls.join("|");
-		check("groups: markup's border-style and outline", lone.used.borderStyle(0) == "dotted" && calls.indexOf("dotted") >= 0
-			&& calls.indexOf("1 ff000000 dashed") >= 0, calls);
+		var dots = dashes(d.images[0], 5), outline = dashes(d.images[4], 3);
+		check("groups: markup's border-style and outline", lone.used.borderStyle(0) == "dotted" && dots.length > top.length
+			&& dots.filter(r -> r > 3).length == 0 && outline.length >= 2 && d.images.length == 8, calls);
+	}
+
+	// (the lengths of the runs of ink along an image's row)
+	static function dashes(img:Image, row:Int):Array<Int> {
+		var px = img.pixels, runs = [], n = 0;
+		for (x in 0...img.width) {
+			if (px.get((row * img.width + x) * 4 + 3) > 127) n++;
+			else if (n > 0) {
+				runs.push(n);
+				n = 0;
+			}
+		}
+		if (n > 0) runs.push(n);
+		return runs;
 	}
 
 	static function paint() {
@@ -2523,10 +2541,12 @@ static function transitions() {
 		ui.update();
 		var c = new Recording();
 		ui.paint(c);
+		// (the engine's painter: the background and the border's ring apart, each corner given)
 		var want = [
-			"shadow 8 9 106 56 11 80000000 6",
-			"rect 10 10 100 50 8 ffffffff 2 ff000000",
-			"clip 12 12 96 46 6",
+			"shadow 8 9 106 56 11 80000000 6 corners 11,11,11,11",
+			"rect 10 10 100 50 8 ffffffff 0 0",
+			"rect 10 10 100 50 8 0 2 ff000000 sides 2,2,2,2",
+			"clip 12 12 96 46 6 corners 6,6,6,6",
 			"rect 12 12 96 10 0 ffff0000 0 0",
 			"pop"
 		];
@@ -2541,7 +2561,7 @@ static function transitions() {
 		var rec2 = new Recording();
 		ui2.paint(rec2);
 		var kinds = [for (c in rec2.calls) c.split(" ")[0]];
-		check("paint: outer shadows under the background, inset ones over it in the padding box", kinds.join(",") == "shadow,rect,inset"
+		check("paint: outer shadows under the background, inset ones over it in the padding box", kinds.join(",") == "shadow,rect,inset,rect"
 			&& rec2.calls[2].indexOf("inset 2 2 36 16 0 ") == 0, rec2.calls.join("|"));
 		// none: no shadow; as a text shadow, stopping the parent's
 		sb.style = sb.style.with({shadows: []});
@@ -2604,7 +2624,7 @@ static function transitions() {
 		var rec6 = new Recording();
 		ui3.paint(rec6);
 		var at = rec6.calls.indexOf("rect " + framed.absX + " " + framed.absY + " 20 10 0 ffff0000 0 0");
-		var o = "rect " + (framed.absX - 3) + " " + (framed.absY - 3) + " 26 16 7 0 2 ff112233";
+		var o = "rect " + (framed.absX - 3) + " " + (framed.absY - 3) + " 26 16 7 0 2 ff112233 sides 2,2,2,2";
 		check("paint: an outline over the children, in the text colour, the ring over it", at >= 0 && rec6.calls[at + 1] == o
 			&& rec6.calls[at + 2].indexOf("rect " + (framed.absX - 4)) == 0, rec6.calls.slice(at).join("|"));
 		framed.parent.remove(framed);
@@ -2630,7 +2650,8 @@ static function transitions() {
 		ui.keyDown(Key.TAB, 0);
 		var c = new Recording();
 		ui.paint(c);
-		check("paint: the focus ring", ui.focus == a && c.calls[c.calls.length - 1] == "rect 6 6 108 58 12 0 2 ff3b82f6", c.calls[c.calls.length - 1]);
+		check("paint: the focus ring", ui.focus == a && c.calls[c.calls.length - 1] == "rect 6 6 108 58 12 0 2 ff3b82f6 corners 12,12,12,12",
+			c.calls[c.calls.length - 1]);
 		// (outline-style none: no ring, a theme drawing its own)
 		a.style = a.style.with({outlineStyle: None});
 		var c2 = new Recording();
@@ -2641,7 +2662,7 @@ static function transitions() {
 		ui.pointerUp(50, 30, 1);
 		var c = new Recording();
 		ui.paint(c);
-		check("paint: no ring after a press", ui.focus == a && !ui.focusVisible && c.calls.length == want.length);
+		check("paint: no ring after a press", ui.focus == a && !ui.focusVisible && c.calls.join("|") == want.join("|"), c.calls.join("|"));
 		// the cursor: the hovered node's, Auto taking the parent's
 		check("cursor: Default by default", ui.cursor() == Default);
 		a.style = a.style.with({cursor: Pointer});
@@ -3342,6 +3363,7 @@ class Tee implements Canvas {
 
 class Recording implements Canvas {
 	public final calls:Array<String> = [];
+	public final images:Array<Image> = [];
 
 	public function new() {}
 
@@ -3394,8 +3416,10 @@ class Recording implements Canvas {
 	public function textShadow(p:Paragraph, x:Float, y:Float, width:Float, align:TextAlign, color:Color, blur:Float, ?colors:Array<Color>)
 		calls.push('textShadow $x $y $width ${hex(color)} $blur' + (colors == null ? "" : " colors " + [for (c in colors) hex(c)].join(",")));
 
-	public function image(img:Image, x:Float, y:Float, w:Float, h:Float, u0:Float, v0:Float, u1:Float, v1:Float, radius:Float, ?corners:Corners)
+	public function image(img:Image, x:Float, y:Float, w:Float, h:Float, u0:Float, v0:Float, u1:Float, v1:Float, radius:Float, ?corners:Corners) {
+		images.push(img);
 		calls.push('image ${img.width}x${img.height} $x $y $w $h $u0 $v0 $u1 $v1 $radius' + cs(corners));
+	}
 
 	public function path(p:Path, fill:Null<Paint>, ?stroke:Stroke)
 		calls.push('path ${p.commands.length}' + (fill == null ? "" : " fill") + (stroke == null ? "" : ' stroke ${stroke.width}'));

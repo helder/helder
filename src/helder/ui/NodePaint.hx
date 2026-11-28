@@ -62,4 +62,13 @@ class NodePaint {
 			return r[2 * k] > 0 ? Math.max(0, r[2 * k] - d) : 0;
 		return new Corners(at(0), at(1), at(2), at(3));
 	}
+
+	// its padding box's corners: each less the wider side meeting there
+	public static function inner(s:BoxStyle, w:Float, h:Float):Null<Corners> {
+		var c = corners(s, w, h, 0);
+		if (c == null) return null;
+		var t = s.borderPx(0), r = s.borderPx(1), b = s.borderPx(2), l = s.borderPx(3);
+		return new Corners(Math.max(0, c.topLeft - Math.max(l, t)), Math.max(0, c.topRight - Math.max(t, r)),
+			Math.max(0, c.bottomRight - Math.max(r, b)), Math.max(0, c.bottomLeft - Math.max(b, l)));
+	}
 }

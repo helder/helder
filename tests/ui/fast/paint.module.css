@@ -11,4 +11,5 @@
   font-variant-numeric: tabular-nums;
   aspect-ratio: 16 / 9;
   scrollbar-width: thin;
+  width: calc(100% - 8px);
 }
