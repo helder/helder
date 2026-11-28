@@ -23,7 +23,7 @@ import helder.image.PngDecoder;
 // - events: hit testing, hover, press and click, bubbling, focus and Tab,
 //   the wheel scrolling an Overflow Scroll node, relayout after changes
 // - paint: what Ui draws on a Canvas, in order (shadows under backgrounds,
-//   rounded clips inside borders), and Shadow.parse
+//   rounded clips inside borders)
 // - fields: TextField's editing (words, undo and redo, double and triple
 //   clicks, Shift+click) and the clipboard (copy, cut, paste), an
 //   input method's composition (shown, then committed);
@@ -159,7 +159,7 @@ class UiCheck {
 	// no font at all (a page whose build found none to ship): the error says
 	// so and what to do, and reaches App.onError's handler (helder.async.Errors)
 	static function noFont() {
-		var text = new helder.ui.draw.DrawText(new NoFonts());
+		var text = new helder.ui.EngineText(new NoFonts());
 		var got:Null<String> = null, from = "";
 		var was = helder.async.Errors.handler;
 		helder.async.Errors.handler = (e, source) -> {
@@ -167,7 +167,7 @@ class UiCheck {
 			from = source;
 			true;
 		};
-		helder.async.Errors.guard(() -> text.face(new helder.ui.Font("sans-serif", 14, 400, false, 1.2)), "frame");
+		helder.async.Errors.guard(() -> text.layout("a", new helder.ui.Font("sans-serif", 14, 400, false, 1.2), Math.NaN), "frame");
 		helder.async.Errors.handler = was;
 		check("no font: an error through App.onError, its cause and its fix", from == "frame" && got != null && got.indexOf("no font to draw text with") >= 0
 			&& got.indexOf("Asset.font") >= 0, '$from: $got');
@@ -1207,10 +1207,10 @@ class UiCheck {
 				case 6: s.with({borderRadius: rnd(2) == 0 ? [4, 0, 8, 2] : 10});
 				case 7: s.with({borderStyle: [BorderStyle.Solid, BorderStyle.Dashed, BorderStyle.Dotted][rnd(3)]});
 				case 8: s.with({opacity: [1, 0.5, 0][rnd(3)]});
-				case 9: rnd(3) == 0 ? unset(s, p -> p.shadows = null) : s.with({shadows: shadows(["0 4px 12px rgba(0,0,0,0.5)", "inset 2px 2px 4px #00000080", "0 0 0 2px #ff0000"][rnd(3)])});
+				case 9: rnd(3) == 0 ? unset(s, p -> p.shadows = null) : s.with({shadows: Shadows.parse(["0 4px 12px rgba(0,0,0,0.5)", "inset 2px 2px 4px #00000080", "0 0 0 2px #ff0000"][rnd(3)])});
 				case 10: rnd(2) == 0 ? unset(s, p -> p.transform = null) : s.with({transform: Transform.parse(["translate(30px, 10px)", "scale(1.5)", "rotate(10deg)"][rnd(3)])});
 				case 11: s.with({overflow: [Overflow.Visible, Overflow.Hidden, Overflow.Scroll][rnd(3)]});
-				case 12: rnd(2) == 0 ? unset(s, p -> p.textShadow = null) : s.with({textShadow: shadows("1px 1px 2px #000000")});
+				case 12: rnd(2) == 0 ? unset(s, p -> p.textShadow = null) : s.with({textShadow: Shadows.parse("1px 1px 2px #000000")});
 				case 13:
 					var v = [null, Visibility.Hidden, Visibility.Visible][rnd(3)];
 					v == null ? unset(s, p -> p.visibility = null) : s.with({visibility: v});
@@ -1292,7 +1292,7 @@ class UiCheck {
 				case 3: s.with({borderWidth: r(3), borderColor: Color.rgba(0x204060, [0.5, 1][r(2)])});
 				case 4: s.with({borderRadius: r(3) * 4});
 				case 5: s.with({opacity: [1, 0.5, 0][r(3)]});
-				case 6: r(3) == 0 ? unset(s, p -> p.shadows = null) : s.with({shadows: shadows(["0 4px 12px rgba(0,0,0,0.5)", "inset 2px 2px 4px #00000080"][r(2)])});
+				case 6: r(3) == 0 ? unset(s, p -> p.shadows = null) : s.with({shadows: Shadows.parse(["0 4px 12px rgba(0,0,0,0.5)", "inset 2px 2px 4px #00000080"][r(2)])});
 				case 7: r(2) == 0 ? unset(s, p -> p.transform = null) : s.with({transform: Transform.parse(["translate(30px, 10px)", "scale(1.5)", "rotate(10deg)"][r(3)])});
 				case 8: s.with({overflow: [Overflow.Visible, Overflow.Hidden, Overflow.Scroll][r(3)]});
 				case 9:
@@ -1508,7 +1508,7 @@ class UiCheck {
 				case 16: s.with({fontSize: [8, 12, 20][rnd(3)]});
 				case 17: s.with({display: Grid, gridTemplateColumns: ["1fr auto", "40px 1fr", "repeat(3, 1fr)", "auto auto"][rnd(4)]});
 				case 18: s.with({aspectRatio: [0, 1, 2][rnd(3)]});
-				case 19: rnd(2) == 0 ? unset(s, p -> p.shadows = null) : s.with({shadows: shadows("0 4px 12px rgba(0,0,0,0.5)")});
+				case 19: rnd(2) == 0 ? unset(s, p -> p.shadows = null) : s.with({shadows: Shadows.parse("0 4px 12px rgba(0,0,0,0.5)")});
 				case 20: rnd(2) == 0 ? unset(s, p -> p.transform = null) : s.with({transform: Transform.parse(["translate(30px, 10px)", "scale(1.5)", "translateX(-40px)"][rnd(3)])});
 				// (inherited: what the texts below keep of them, again)
 				case 21:
@@ -2158,10 +2158,10 @@ class UiCheck {
 		h.select(1, 1);
 		ui.keyDown(Key.DELETE, 0);
 		check("graphemes: Delete takes a flag", h.text == "e", h.text);
-		// Left and Right in right-to-left text move the caret as it looks (real fonts: DrawText, with DejaVu Sans)
+		// Left and Right in right-to-left text move the caret as it looks (real fonts: DejaVu Sans)
 		var dejavu = helder.text.SystemFonts.get().match("DejaVu Sans");
 		if (dejavu != null && dejavu.family == "DejaVu Sans") {
-			var rui = new Ui(helder.ui.TextEngines.standard(), 300, 100);
+			var rui = new Ui(new helder.ui.EngineText(), 300, 100);
 			rui.root.style = rui.root.style.with({fontFamily: "DejaVu Sans", alignItems: Start});
 			var r = new TextField("ab \u05D0\u05D1\u05D2");
 			r.style = r.style.with({width: 200});
@@ -2348,10 +2348,6 @@ static function transitions() {
 			"" + Transition.ease(Transition.EASE, 0.5));
 		check("transitions: colours with their alphas premultiplied", Color.between(Color.TRANSPARENT, Color.rgb(0xFF0000), 0.5) == Color.rgba(0xFF0000, 0.5)
 			&& Color.between(Color.rgb(0x000000), Color.rgb(0xFFFFFF), 0.5) == Color.rgb(0x808080));
-		var tr = Transform.between(null, Transform.parse("translateX(14px)"), 0.5).toString();
-		var sh = Shadow.between(null, Shadow.parse("0 4px 8px #00000080"), 0.5);
-		check("transitions: a transform from none, a shadow from none", tr == "translatex(7)" && sh.y == 2 && sh.blur == 4 && sh.color.a == 64,
-			tr + " " + sh.y + " " + sh.blur + " " + sh.color.a);
 		// a node's change, once drawn, eases on the Clock; the target known
 		var ui = new Ui(new MonoText(), 100, 100);
 		var n = new Node("n");
@@ -2473,10 +2469,8 @@ static function transitions() {
 		box.theme = null;
 		ui.update();
 		check("themes: the window's again", inner.used.backgroundColor == Color.rgb(0x171717));
-		// (tokens and oklch() in colours)
-		var t = Color.parse("var(--ring)/50");
-		check("themes: token references", t.isToken && t.tokenName() == "ring" && t.tokenAlpha() == 0.5 && !Color.parse("rgba(255, 0, 0, 0)").isToken
-			&& Color.parse("oklch(0.205 0 0)") == Color.rgb(0x171717) && Color.parse("oklch(0.577 0.245 27.325)") == Color.rgb(0xE7000B)
+		// (oklch() in colours)
+		check("themes: oklch()", Color.parse("oklch(0.205 0 0)") == Color.rgb(0x171717) && Color.parse("oklch(0.577 0.245 27.325)") == Color.rgb(0xE7000B)
 			&& Color.parse("oklch(1 0 0 / 10%)") == Color.rgba(0xFFFFFF, 0.1));
 	}
 
@@ -2521,7 +2515,7 @@ static function transitions() {
 		var ui = new Ui(new MonoText(), 200, 100);
 		var a = new Node();
 		a.style = Style.of({width: 100, height: 50, borderRadius: 8, borderWidth: 2, background: Color.WHITE, borderColor: Color.BLACK,
-			overflow: Hidden, shadows: shadows("1px 2px 6px 3 #00000080"), margin: 10});
+			overflow: Hidden, shadows: Shadows.parse("1px 2px 6px 3 #00000080"), margin: 10});
 		ui.root.append(a);
 		var b = new Node();
 		b.style = b.style.with({height: 10, background: Color.rgb(0xFF0000)});
@@ -2537,21 +2531,11 @@ static function transitions() {
 			"pop"
 		];
 		check("paint: calls", c.calls.join("|") == want.join("|"), c.calls.join("|"));
-		var sh = Shadow.parse("0 4");
-		check("paint: Shadow.parse defaults", sh.x == 0 && sh.y == 4 && sh.blur == 0 && sh.spread == 0 && sh.color == 0x40000000);
-		var threw = try {
-			Shadow.parse("4");
-			false;
-		} catch (e:Dynamic) true;
-		check("paint: Shadow.parse rejects one length", threw);
-		var list = Shadow.parse("0 0 0 3px #3b82f6, inset 0 1px 3px rgba(0, 0, 0, 0.5)");
-		check("paint: Shadow.parse, a list with inset and rgba()", list.spread == 3 && !list.inset && list.next != null && list.next.inset && list.next.y == 1
-			&& list.next.blur == 3 && list.next.color == Color.rgba(0, 0.5) && list.next.next == null && list.painted()[0] == list.next);
 		var ui2 = new Ui(new MonoText(), 200, 100);
 		ui2.root.style = ui2.root.style.with({alignItems: Start});
 		var sb = new Node("sb");
 		sb.style = Style.of({width: 40, height: 20, background: Color.rgb(0xFFFFFF), borderWidth: 2, borderColor: Color.rgb(0),
-			shadows: shadows("0 0 0 3px #3b82f6, inset 0 1px 3px rgba(0, 0, 0, 0.5)")});
+			shadows: Shadows.parse("0 0 0 3px #3b82f6, inset 0 1px 3px rgba(0, 0, 0, 0.5)")});
 		ui2.root.append(sb);
 		ui2.update();
 		var rec2 = new Recording();
@@ -2559,18 +2543,18 @@ static function transitions() {
 		var kinds = [for (c in rec2.calls) c.split(" ")[0]];
 		check("paint: outer shadows under the background, inset ones over it in the padding box", kinds.join(",") == "shadow,rect,inset"
 			&& rec2.calls[2].indexOf("inset 2 2 36 16 0 ") == 0, rec2.calls.join("|"));
-		// "none": no shadow; as a text shadow, stopping the parent's
-		sb.style = sb.style.with({shadows: shadows(" none ")});
+		// none: no shadow; as a text shadow, stopping the parent's
+		sb.style = sb.style.with({shadows: []});
 		ui2.update();
 		var rec3 = new Recording();
 		ui2.paint(rec3);
-		check("paint: Shadow.parse(\"none\") draws none", Shadow.parse(" none ") == Shadow.NONE && rec3.calls.join("|").indexOf("shadow") < 0, rec3.calls.join("|"));
+		check("paint: no shadows draw none", rec3.calls.join("|").indexOf("shadow") < 0, rec3.calls.join("|"));
 		// text shadows: inherited, under the text and its underline (the
 		// last first), without a colour the text's; "none" stopping them
 		var ui3 = new Ui(new MonoText(), 200, 100);
 		ui3.root.style = ui3.root.style.with({alignItems: Start});
 		var box = new Node("box");
-		box.style = box.style.with({textShadow: shadows("1 2 4 #ff0000, -1 0"), color: Color.rgb(0x0000FF)});
+		box.style = box.style.with({textShadow: Shadows.parse("1 2 4 #ff0000, -1 0"), color: Color.rgb(0x0000FF)});
 		var t = new TextNode("ab");
 		t.style = t.style.with({textDecoration: (TextDecoration.Underline : Int)});
 		box.append(t);
@@ -2628,7 +2612,7 @@ static function transitions() {
 		// a text field's text and placeholder: shadowed too
 		var field = new TextField("");
 		field.placeholder = "Name";
-		field.style = field.style.with({width: 80, textShadow: shadows("0 1 2 #000000")});
+		field.style = field.style.with({width: 80, textShadow: Shadows.parse("0 1 2 #000000")});
 		ui3.root.append(field);
 		ui3.update();
 		function fieldCalls() {
@@ -3081,17 +3065,6 @@ static function transitions() {
 		ui.root.insert(c, 3);
 		ui.update();
 		check("dirty: move to the end", a.y == 0 && c.y == 130);
-	}
-
-	// (CSS's shadows as a style's, the first on top; none: none)
-	static function shadows(css:String):Array<Style.ShadowLayer> {
-		var out:Array<Style.ShadowLayer> = [], s = Shadow.parse(css);
-		if (s == Shadow.NONE) return out;
-		while (s != null) {
-			out.push({x: s.x, y: s.y, blur: s.blur, spread: s.spread, color: s.currentColor ? Style.Tint.current : (s.color : Style.Tint), inset: s.inset});
-			s = s.next;
-		}
-		return out;
 	}
 
 	// (its style with a field cleared, back to its initial or inherited value: what with() cannot say)

@@ -11,7 +11,6 @@ import helder.scene.Node as SceneNode;
 import helder.scene.math.*;
 import helder.text.*;
 import helder.ui.*;
-import helder.ui.draw.DrawText;
 
 // The engine's workloads timed, with the collector's counters (GcStats):
 // text (shaping and layout, a long paragraph hyphenated or not, a
@@ -223,7 +222,7 @@ class Bench {
 	static function uiSetup() {
 		var fonts = new SystemFonts();
 		fonts.add(fontBytes);
-		ui = new Ui(new DrawText(fonts), 1200, 800);
+		ui = new Ui(new EngineText(fonts), 1200, 800);
 		ui.root.style = ui.root.style.with({fontFamily: "DejaVu Sans", fontSize: 13});
 		var page = new Node("page");
 		page.style = Style.of({overflow: Scroll, flexGrow: 1, minHeight: 0, padding: 12, rowGap: 12});

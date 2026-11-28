@@ -160,7 +160,7 @@ class MarkupCheck implements Markup {
 		check("breaks: changed, the font follows", ui.root.find("u").font().wordBreak == KeepAll);
 	}
 
-	// hyphens and lang: inherited into the text's font (what DrawText hyphenates by), as CSS's and HTML's are
+	// hyphens and lang: inherited into the text's font (what EngineText hyphenates by), as CSS's and HTML's are
 	static function hyphens() {
 		var ui = new Ui(new MonoText(), 300, 200);
 		var lang = signal("nl");

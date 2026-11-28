@@ -157,7 +157,7 @@ Shaping the format, so first:
 
 - **Tokens and themes**: colours, spacing and type as named variables with
   modes (light and dark, brands), in markup (`<Tokens>`, helder.ui's
-  StyleSheet) and referenced by name (`color="accent"`); code uses the
+  Theme) and referenced by name (`color="accent"`); code uses the
   same ones.
 - **Components, variants, slots, overrides**: a part's sizes and states
   as one part with variants (stories' match), children in a slot, a nested

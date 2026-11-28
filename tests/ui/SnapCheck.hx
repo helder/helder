@@ -27,7 +27,7 @@ class SnapCheck {
 
 	static function main() {
 		device = new DrawFrame(PW, PH);
-		ui = new Ui(helder.ui.TextEngines.standard(), W, H);
+		ui = new Ui(new helder.ui.EngineText(), W, H);
 		ui.scale = SCALE;
 		ui.root.style = ui.root.style.with({background: Color.WHITE, fontFamily: "DejaVu Sans", fontSize: 13, color: Color.BLACK});
 		group = new Node();

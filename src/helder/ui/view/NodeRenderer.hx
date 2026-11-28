@@ -343,8 +343,8 @@ class NodeRenderer #if !macro implements helder.view.Renders<Node> #end {
 	}
 
 	// motion (helder.ui.motion): for it and its subtree, motion="snappy|default|calm" (the
-	// palette's tokens, a theme's StyleSheet.motion over them), "0.3 0.15" (a spring's
-	// duration and bounce), "ease-out 0.2s" (a tween), {duration, bounce} or a MotionSpec;
+	// palette's tokens), "0.3 0.15" (a spring's duration and bounce), "ease-out 0.2s" (a
+	// tween), {duration, bounce} or a MotionSpec;
 	// per property class over it, motionLayout, motionOpacity, motionColor,
 	// motionTransform, motionRadius, motionPresence; lead and trail (the edge in the
 	// direction of travel, the other); instant (its subtree's changes without motion);

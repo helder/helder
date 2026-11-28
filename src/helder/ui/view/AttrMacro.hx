@@ -7,26 +7,13 @@ import haxe.macro.Type;
 
 using haxe.macro.TypeTools;
 
-// StyleAttrs's apply, generated from Style: every public property with a
-// setter is an attribute, named as the property (CSS's name in camel:
-// helder.view.Vocabulary.STYLES, which it checks against Style), its value
-// converted by the property's type (Null<T> as T):
-// - a function of StyleAttrs named as the property, (style, v), when it has
-//   one (the properties whose values CSS writes its own way: background,
-//   radius, transform...);
-// - Float, Int, Bool, String; Dim ("50%", 12), EdgesValue ("8 12"), Color
-//   (CSS's colours, 0xRRGGBB opaque);
-// - an enum abstract: its values' names in any case, kebab-case or not
-//   ("space-between": SpaceBetween), or the names their @:css gives
-//   ("flex-start", "ew-resize");
-// - a type with a static parse(String) (Shadow, Gradient...): a string
-//   parsed, else the value as it is;
-// - else the value as it is.
-// So a property added to Style is an attribute with no more code. Each
-// property's conversion is a function of its own (the one above, or one made
-// here), and so is setting it on a node, set<Property>(node, name, v): a
-// literal attribute name in markup calls that alone (setter, NodeRenderer's
-// setProperty macro), so a program links the parsers its attributes use.
+// Markup's attributes on ui's nodes, at compile time: NodeRenderer's own
+// (an @:attribute function, named as it or as its meta says), data-* and
+// aria-*, then Style's (StyleProps' fields but its states', CSS's names in
+// camel, Node.styleAttr converting the value: StyleAttrs), a literal value
+// of an enum attribute checked against its values. A literal attribute
+// name in markup calls its function alone (setter, NodeRenderer's
+// setProperty macro); any other through setAttribute.
 class AttrMacro {
 	// (Style's fields markup sets, StyleProps' but its states' variants: their names and types)
 	static function styleProperties():Array<{name:String, type:Type}> {
@@ -206,10 +193,6 @@ class AttrMacro {
 				case _: return t;
 			}
 	}
-
-
-	static inline function key(s:String):String
-		return AttrNames.key(s);
 
 	// [every value of an enum abstract]
 	public static function values(e:Expr):Expr {

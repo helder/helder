@@ -14,7 +14,7 @@ import haxe.macro.Expr;
 //
 //   static final app = Theme.load("app.theme.css");  // :root { --surface: #fff; --pad: 8px }
 //   final card = Style.of({background: app.surface, padding: app.pad});
-//   tree.palette = app.tone(dark);
+//   ui.theme = app.tone(dark);
 class Theme {
 	public final dark:Bool;
 	// (each token's value: a colour's ARGB, a length's px, a number; its dark one where it differs)

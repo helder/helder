@@ -1,7 +1,6 @@
 import haxe.io.Bytes;
 import helder.text.*;
 import helder.ui.*;
-import helder.ui.draw.DrawText;
 
 // The main thread's frame in tests/bench/Jobs.hx and JobsWasm.hx: a ui laid
 // out in full (its width changed), and user code's garbage: small objects
@@ -42,7 +41,7 @@ class JobsFrame {
 		#if !jobs_bare
 		var fonts = new SystemFonts();
 		fonts.add(font);
-		ui = new Ui(new DrawText(fonts), 1200, 800);
+		ui = new Ui(new EngineText(fonts), 1200, 800);
 		ui.root.style = ui.root.style.with({fontFamily: "DejaVu Sans", fontSize: 13});
 		var page = new Node("page");
 		page.style = Style.of({overflow: Scroll, flexGrow: 1, minHeight: 0, padding: 12, rowGap: 12});

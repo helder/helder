@@ -3,7 +3,7 @@ package helder.ui;
 import helder.os.Mods;
 import helder.test.Test;
 
-// Text selection headless, on helder.text's own layout (DrawText): in a
+// Text selection headless, on EngineText: in a
 // paragraph (a span's hit on a centred line, a double click on a space, a
 // drag past the text, a drag from a link), and across a selectable view's
 // texts (a drag, Shift, a double and a triple click, Mod+A and whose
@@ -17,7 +17,7 @@ function tests() {
 	});
 	afterEach(() -> Ui.now = haxe.Timer.stamp);
 	function window(w = 400.0, h = 300.0):Ui {
-		var ui = new Ui(new helder.ui.draw.DrawText(), w, h);
+		var ui = new Ui(new EngineText(), w, h);
 		ui.root.style = ui.root.style.with({alignItems: Start});
 		return ui;
 	}

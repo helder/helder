@@ -4,8 +4,8 @@ package helder.gfx;
 // "#rgb", "#rgba", "#rrggbb", "#rrggbbaa" (the # may be left out), rgb()
 // and rgba() (numbers or percentages, commas or spaces, an alpha after a
 // slash), hsl() and hsla(), oklch() and oklab() (to sRGB, clipped), the
-// 148 names (as Chromium has them), transparent. Color (its
-// tokens besides), Svg's paints and the DOM facade's styles read them so.
+// 148 names (as Chromium has them), transparent. Color, Svg's paints
+// and the DOM facade's styles read them so.
 class CssColor {
 	public static function parse(s:String):Null<Int> {
 		// (#rgb, #rgba, #rrggbb and #rrggbbaa as written, digit by digit: no strings made)

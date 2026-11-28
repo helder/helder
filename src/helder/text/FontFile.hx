@@ -18,7 +18,7 @@ class FontFile {
 	// unique per parsed face (atlas keys)
 	public var id(default, null):Int = nextId++;
 	static var nextId = 1;
-	// bumped by replace (ui's DrawText: its texts laid out again)
+	// bumped by replace (ui's EngineText: its texts laid out again)
 	public static var generation(default, null) = 0;
 	// where the face's table directory starts (a collection's face)
 	var base:Int;

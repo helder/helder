@@ -22,7 +22,7 @@ class EmojiCheck {
 
 	static function main() {
 		var args = Sys.args();
-		var text = helder.ui.TextEngines.standard();
+		var text = new helder.ui.EngineText();
 		var family = "";
 		for (f in ["Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji"]) {
 			var face = helder.text.SystemFonts.get().match(f);

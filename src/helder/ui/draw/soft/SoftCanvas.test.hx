@@ -23,7 +23,7 @@ function tests() {
 				descender: -200,
 				glyphs: [{codes: [], advance: 1000, contours: []}, {codes: [97], advance: 1000, contours: box}]
 			}));
-			var p = new helder.ui.draw.DrawText(fonts).layout("a", new helder.ui.Font("Huge", 25000, 400, false, 1.2), Math.NaN);
+			var p = new helder.ui.EngineText(fonts).layout("a", new helder.ui.Font("Huge", 25000, 400, false, 1.2), Math.NaN);
 			var c = new SoftCanvas();
 			c.begin(64, 64, Color.WHITE);
 			c.text(p, 0, 0, 25000, Left, Color.BLACK);

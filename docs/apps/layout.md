@@ -18,20 +18,14 @@ Views are columns by default. `flexDirection="row"` puts children side by side, 
 </view>
 ```
 
-For a whole app, a `StyleSheet` styles parts by slot and state (hover, focus, checked, a variant), so markup stays short:
+For a whole app, a `Style` names a look once, with its states in it (hover, pressed, focus, checked), so markup stays short:
 
 ```haxe
-static final sheet:StyleSheet = {
-  rules: [
-    {slot: 'button', style: {padding: [6, 12], borderRadius: 6,
-      background: Color.rgb(0x18181B), color: Color.rgb(0xFAFAFA)}},
-    {slot: 'button', when: ['hover'], style: {background: Color.rgb(0x3F3F46)}},
-    {slot: 'button', variant: 'outline',
-      style: {background: Color.rgb(0xFFFFFF), borderWidth: 1}}
-  ]
-};
+static final button = Style.of({padding: [6, 12], borderRadius: 6,
+  background: Color.rgb(0x18181B), color: Color.rgb(0xFAFAFA),
+  hover: {background: Color.rgb(0x3F3F46)}});
 
-<button slot='button' variant='outline' onPress={save}>Save</button>
+<button style={button} onPress={save}>Save</button>
 ```
 
 ## Liquid Glass
@@ -57,7 +51,7 @@ It is a capsule unless given a `borderRadius`; `variant="clear"` is the clearer 
 - **Positioning:** absolute boxes, `z-index`, `order`, auto margins, `aspect-ratio`, and right-to-left layout with `dir="rtl"`.
 - **Paint:** gradients, shadows, borders per side, rounded corners, opacity and transforms.
 - **Motion:** transitions of any style, springs, and property tracks for lists and shared elements ([Motion](https://helder.build/examples/#motion)).
-- **Themes:** the window follows the system's appearance. Set a sheet on `ui.theme` or on a subtree's `node.theme`. Inline styles win over the sheet.
+- **Themes:** a CSS file's custom properties as typed tokens (`Theme.load`), light and dark; the window follows the system's appearance. Set one on `ui.theme` or on a subtree's `node.theme`.
 - **Custom nodes:** extend `Node`, implement `hasContent` and `paintContent`, and return the node from a Haxe component. Call `ui.requestFrame()` when its drawing data changes.
 - **Images and icons:** use `<icon>` for Lucide icons by name, or `<image>` for an asset or SVG. A constant passed to `Svg.parse` is read at build time ([Assets](../ship/assets.md)).
 - Layout is checked against Chromium's, case by case, in helder's tests.

@@ -1,7 +1,5 @@
 package helder.ui;
 
-import helder.gfx.Color;
-
 // A CSS transition (Style.transition): the properties that ease to a new
 // value rather than jump to it, over a duration (seconds) after a delay,
 // along a timing function (a cubic Bézier, CSS's: ease by default; linear,
@@ -26,7 +24,7 @@ class Transition {
 		return id < 0 ? id = ids++ : id;
 
 	// the Style properties that ease (as Style names them)
-	public static final EASED = ["background", "color", "borderColor", "outlineColor", "textDecorationColor", "opacity", "transform", "boxShadow", "ringColor", "ringWidth"];
+	public static final EASED = ["background", "color", "borderColor", "outlineColor", "textDecorationColor", "opacity", "transform", "boxShadow"];
 
 	// the properties (Style's names; "all": every one that eases), each with its own timing (several: CSS's lists)
 	public final properties:Array<String>;
@@ -53,13 +51,11 @@ class Transition {
 	// whether property (a Style name) is a colour or the opacity: what still
 	// eases under reduced motion (Clock.reducedMotion), where travel jumps
 	public static function fades(property:String):Bool
-		return property != "transform" && property != "boxShadow" && property != "ringWidth";
+		return property != "transform" && property != "boxShadow";
 
 	// the timing of property (a Style name), null when it does not ease: its duration, delay, easing
 	public function timing(property:String):Null<{duration:Float, delay:Float, easing:Array<Float>}> {
 		var k = properties.lastIndexOf(property);
-		// (a ring is a box-shadow to CSS)
-		if (k < 0 && (property == "ringColor" || property == "ringWidth")) k = properties.lastIndexOf("boxShadow");
 		if (k < 0) k = properties.lastIndexOf("all");
 		if (k < 0 || EASED.indexOf(property) < 0) return null;
 		var d = durations[k % durations.length];
@@ -197,13 +193,4 @@ class Transition {
 		}
 		return bez(t, y1, y2);
 	}
-
-	// a value of property between from and to (k: 0 to 1, eased)
-	public static function between(property:String, from:Dynamic, to:Dynamic, k:Float):Dynamic
-		return switch property {
-			case "opacity" | "ringWidth": (from : Float) + ((to : Float) - (from : Float)) * k;
-			case "transform": Transform.between(from, to, k);
-			case "boxShadow": Shadow.between(from, to, k);
-			case _: Color.between(from, to, k);
-		}
 }

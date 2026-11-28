@@ -15,15 +15,8 @@ declare const __haxe: {UiWindow: "helder.ui.UiWindow", Event: "helder.ui.Event",
 // From an Int literal written 0xRRGGBB it is opaque only through rgb():
 // `Color.rgb(0x3366ff)`; `Color.rgba(0x3366ff, 0.5)`; TRANSPARENT is 0. A
 // CSS string converts too, a literal's parsed when compiled (`var c:Color
-// = '#3366ff'`), another's when run (parse). A token reference
-// (Color.token, "var(--primary)", "var(--ring)/50") stands for a style
-// sheet's colour of that name (StyleSheet), resolved when a rule using it
-// is applied: drawn as it is, it is transparent (its alpha is 0; its other
-// bytes name the token and its alpha, so a transparent colour with any
-// other byte set is one); "currentColor" is one, the text's colour where
-// it is applied, and so are the system colours "Canvas" and "CanvasText"
-// (a sheet's colours of those names, else the browser's, light or dark).
-// A shader's colour is a Vec4 (toVec4).
+// = '#3366ff'`), another's when run (parse). A shader's colour is a Vec4
+// (toVec4).
 export type Color = number | string;
 
 // A node's style: an immutable value, interned (equal styles are one
@@ -49,7 +42,7 @@ export declare class Style {
 //
 //   static final app = Theme.load("app.theme.css");  // :root { --surface: #fff; --pad: 8px }
 //   final card = Style.of({background: app.surface, padding: app.pad});
-//   tree.palette = app.tone(dark);
+//   ui.theme = app.tone(dark);
 export declare class Theme {
 	private readonly theme: never;
 }

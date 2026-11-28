@@ -27,7 +27,7 @@ import helder.view.RootView;
 
 // what a UiWindow is made with: helder.os's WindowOptions (its title, size,
 // title bar, transparent: the background's alpha showing what is behind the
-// window), the text engine (default: helder.text's, DrawText) and antialias
+// window), the text engine (default: EngineText) and antialias
 // (default true: the device's frames multisampled, 4 samples a pixel, where
 // the GPU has them)
 typedef UiWindowOptions = {
@@ -233,7 +233,7 @@ class UiWindow {
 		var k = window.surface.kind;
 		tiled = k != helder.os.Surface.SurfaceKind.Headless && k != helder.os.Surface.SurfaceKind.X11 && k != helder.os.Surface.SurfaceKind.Canvas;
 		#end
-		ui = new Ui(text == null ? TextEngines.standard() : text, width, height);
+		ui = new Ui(text == null ? new EngineText() : text, width, height);
 		ui.clipboard = new SystemClipboard(window);
 		ui.window = new OsWindow(this);
 		// (an inset title bar: a press's answer the ui's, its drag regions and window buttons)

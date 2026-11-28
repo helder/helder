@@ -4,7 +4,6 @@ import helder.gfx.Color;
 import haxe.Timer;
 import helder.ui.*;
 import helder.ui.code.CodeEditor;
-import helder.ui.draw.DrawText;
 
 // helder.ui.code's own work a frame, without the GPU renderer: a
 // CodeEditor on a file (10,000 lines in the bench code lane) in a Ui of
@@ -24,7 +23,7 @@ class CodeBench {
 	static function main() {
 		var path = Sys.args()[0];
 		var text = sys.io.File.getContent(path);
-		ui = new Ui(helder.ui.TextEngines.standard(), 900, 640);
+		ui = new Ui(new helder.ui.EngineText(), 900, 640);
 		var t0 = Timer.stamp();
 		editor = new CodeEditor(text, path);
 		ui.root.append(editor);

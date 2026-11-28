@@ -32,7 +32,7 @@ class BoxCheck {
 		var n = new Node("box");
 		var outline:Null<Array<String>> = b.outline == null ? null : (b.outline : String).split(" ");
 		n.style = Style.ofProps({position: Absolute, left: (b.left : Float), top: (b.top : Float), width: (b.width : Float), height: (b.height : Float),
-			background: Color.parse(b.background), overflow: b.overflow == "hidden" ? Hidden : null, shadows: layers(b.shadow),
+			background: Color.parse(b.background), overflow: b.overflow == "hidden" ? Hidden : null, shadows: b.shadow == null ? null : Shadows.parse(b.shadow),
 			outline: outline == null ? null : {width: Std.parseFloat(outline[0]), color: Color.parse(outline[2]), offset: b.outlineOffset ?? 0},
 			transform: b.transform == null ? null : Transform.parse(b.transform), transformOrigin: b.origin == null ? null : Transform.origin(b.origin)});
 		// (one value, or each corner's and each side's, as markup writes them)
@@ -43,23 +43,12 @@ class BoxCheck {
 		}
 		if (b.text != null) {
 			n.style = n.style.with({fontFamily: "DejaVu Sans", fontSize: (b.fontSize : Float), lineHeight: 1.25, color: Color.parse(b.color),
-				textShadow: layers(b.textShadow)});
+				textShadow: b.textShadow == null ? null : Shadows.parse(b.textShadow)});
 			n.append(new TextNode(b.text));
 		}
 		if (b.children != null) for (c in (b.children : Array<Dynamic>))
 			n.append(box(c));
 		return n;
-	}
-
-	// (CSS's shadows as a style's, the first on top)
-	static function layers(css:Null<String>):Null<Array<Style.ShadowLayer>> {
-		if (css == null) return null;
-		var out:Array<Style.ShadowLayer> = [], s = Shadow.parse(css);
-		while (s != null) {
-			out.push({x: s.x, y: s.y, blur: s.blur, spread: s.spread, color: s.color, inset: s.inset});
-			s = s.next;
-		}
-		return out;
 	}
 
 	static function draw(f:DrawFrame, ui:Ui):Bytes {
@@ -69,7 +58,7 @@ class BoxCheck {
 
 	// a text at (10.25, 10.5): at a size, under a transform about its top left
 	static function text(size:Float, ?transform:String):Ui {
-		var ui = new Ui(helder.ui.TextEngines.standard(), W, H);
+		var ui = new Ui(new helder.ui.EngineText(), W, H);
 		var t = new TextNode("Transformed");
 		t.style = Style.of({position: Absolute, left: 10.25, top: 10.5, fontSize: size, color: Color.rgb(0x111111),
 			transform: transform == null ? null : Transform.parse(transform), transformOrigin: transform == null ? null : Transform.origin("left top")});
@@ -81,7 +70,7 @@ class BoxCheck {
 		var args = Sys.args();
 		var dir = haxe.io.Path.directory(args[0]);
 		var boxes:Array<Dynamic> = haxe.Json.parse(sys.io.File.getContent(dir + "/boxes.json"));
-		var ui = new Ui(helder.ui.TextEngines.standard(), W, H);
+		var ui = new Ui(new helder.ui.EngineText(), W, H);
 		for (b in boxes)
 			ui.root.append(box(b));
 		var f = new DrawFrame(W, H);
