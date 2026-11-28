@@ -60,11 +60,16 @@ class Borders {
 
 	static final SIDES = ["top", "right", "bottom", "left"];
 
-	// The device pixels a unit p draws in (a window's painter's; else 1; at least 1: a thumbnail's whole points,
-	// as its layout's), what box edges snap to (at).
-	public static function grid(p:Painter):Float {
+	// The device pixels a unit p draws in (a window's painter's, else 1)
+	public static function pixels(p:Painter):Float {
 		var u = Std.downcast(p, UiPainter);
-		return u == null || u.pixels < 1 ? 1 : u.pixels;
+		return u == null ? 1 : u.pixels;
+	}
+
+	// what box edges snap to (at): its device pixels, at least whole points (a thumbnail's, as its layout's)
+	public static inline function grid(p:Painter):Float {
+		var k = pixels(p);
+		return k < 1 ? 1 : k;
 	}
 
 	public static inline function at(v:Float, k:Float):Float
@@ -73,10 +78,10 @@ class Borders {
 	// The box's borders around (x, y, w, h); left and right left out where an inline box is split.
 	public static function paint(p:Painter, s:BoxStyle, x:Float, y:Float, w:Float, h:Float, noLeft = false, noRight = false, noTop = false,
 			noBottom = false) {
-		var m = s.model(), k = grid(p);
+		var m = s.model(), d = pixels(p), k = d < 1 ? 1 : d;
 		// (a width under a device pixel drawn one wide, as CSS snaps a border's width: none lost between pixels)
 		inline function wide(v:Float):Float
-			return v > 0 && v * k < 1 ? 1 / k : v;
+			return v > 0 && v * d < 1 ? 1 / d : v;
 		var t = noTop ? 0 : wide(m.border[0]), r = noRight ? 0 : wide(m.border[1]), b = noBottom ? 0 : wide(m.border[2]),
 			l = noLeft ? 0 : wide(m.border[3]);
 		if (t + r + b + l == 0) return;
