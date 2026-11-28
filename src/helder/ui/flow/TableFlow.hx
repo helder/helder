@@ -315,7 +315,6 @@ class TableFlow implements FormattingContext {
 	function collapseBorders(t:Box, g:Grid) {
 		var tg = new TableGrid(g.columns, g.rows.length);
 		tg.collapsing();
-		tg.exact = g.exact;
 		g.borders = tg;
 		var rows = g.rows.length, cols = g.columns;
 		inline function side(b:Box, k:Int):{w:Float, s:String, c:Int} {
@@ -410,12 +409,12 @@ class TableFlow implements FormattingContext {
 		if (tg == null) return out;
 		var rows = g.rows.length, cols = g.columns;
 		for (c in 0...cols) {
-			out[0] = Math.max(out[0], tg.half(tg.hPainted(tg.h(0, c)), false));
-			out[2] = Math.max(out[2], tg.half(tg.hPainted(tg.h(rows, c)), true));
+			out[0] = Math.max(out[0], tg.half(tg.hPainted(tg.h(0, c))));
+			out[2] = Math.max(out[2], tg.half(tg.hPainted(tg.h(rows, c))));
 		}
 		for (r in 0...rows) {
-			out[3] = Math.max(out[3], tg.half(tg.vPainted(tg.v(r, 0)), false));
-			out[1] = Math.max(out[1], tg.half(tg.vPainted(tg.v(r, cols)), true));
+			out[3] = Math.max(out[3], tg.half(tg.vPainted(tg.v(r, 0))));
+			out[1] = Math.max(out[1], tg.half(tg.vPainted(tg.v(r, cols))));
 		}
 		return out;
 	}
@@ -957,12 +956,12 @@ class TableFlow implements FormattingContext {
 	static function cellBorders(g:Grid, cell:Cell):Array<Float> {
 		var tg = g.borders, out = [0.0, 0.0, 0.0, 0.0];
 		for (c in cell.col...cell.col + cell.cols) {
-			out[0] = Math.max(out[0], tg.half(tg.hPainted(tg.h(cell.row, c)), true));
-			out[2] = Math.max(out[2], tg.half(tg.hPainted(tg.h(cell.row + cell.rows, c)), false));
+			out[0] = Math.max(out[0], tg.half(tg.hPainted(tg.h(cell.row, c))));
+			out[2] = Math.max(out[2], tg.half(tg.hPainted(tg.h(cell.row + cell.rows, c))));
 		}
 		for (r in cell.row...cell.row + cell.rows) {
-			out[3] = Math.max(out[3], tg.half(tg.vPainted(tg.v(r, cell.col)), true));
-			out[1] = Math.max(out[1], tg.half(tg.vPainted(tg.v(r, cell.col + cell.cols)), false));
+			out[3] = Math.max(out[3], tg.half(tg.vPainted(tg.v(r, cell.col))));
+			out[1] = Math.max(out[1], tg.half(tg.vPainted(tg.v(r, cell.col + cell.cols))));
 		}
 		return out;
 	}

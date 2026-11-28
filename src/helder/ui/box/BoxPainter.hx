@@ -332,7 +332,7 @@ class BoxPainter {
 			if (g.hides(r)) continue;
 			var k = g.v(r, c), w = g.vPainted(k);
 			if (w <= 0) continue;
-			var lx = px(x + colLeft(c) - g.half(w, false)), ty = px(y + rowTop(r)), by = px(y + rowTop(r + 1));
+			var lx = px(x + colLeft(c) - g.half(w)), ty = px(y + rowTop(r)), by = px(y + rowTop(r + 1));
 			fillRect(p, path, lx, ty, w, by - ty, g.vColor[k]);
 		}
 		for (r in 0...rows + 1) for (c in 0...cols) {
@@ -341,11 +341,11 @@ class BoxPainter {
 			if (w <= 0) continue;
 			var left = 0.0, right = 0.0;
 			for (rr in [r - 1, r]) if (rr >= 0 && rr < rows) {
-				left = Math.max(left, g.half(g.vPainted(g.v(rr, c)), false));
-				right = Math.max(right, g.half(g.vPainted(g.v(rr, c + 1)), true));
+				left = Math.max(left, g.half(g.vPainted(g.v(rr, c))));
+				right = Math.max(right, g.half(g.vPainted(g.v(rr, c + 1))));
 			}
 			var lx = px(x + colLeft(c) - left), rx = px(x + colLeft(c + 1) + right);
-			var ty = px(y + rowTop(r) - g.half(w, false));
+			var ty = px(y + rowTop(r) - g.half(w));
 			fillRect(p, path, lx, ty, rx - lx, w, g.hColor[k]);
 		}
 	}
