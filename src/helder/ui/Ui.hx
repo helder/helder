@@ -377,6 +377,10 @@ class Ui extends ScrollHost {
 	// bumped by each key, press, release, focus change and action (what a menu's states may follow)
 	public var inputEpoch(default, null) = 0;
 
+	#if helder.boxpaint
+	final boxPainter = new NodePaint();
+	#end
+
 	// run first in each update (a menu bar's states checked: helder.ui.menu.MenuBar)
 	public final beforeUpdate:Array<Void->Void> = [];
 
@@ -1236,37 +1240,45 @@ class Ui extends ScrollHost {
 			padC = new Corners(Math.max(0, c.topLeft - Math.max(be.left, be.top)), Math.max(0, c.topRight - Math.max(be.top, be.right)),
 				Math.max(0, c.bottomRight - Math.max(be.right, be.bottom)), Math.max(0, c.bottomLeft - Math.max(be.bottom, be.left)));
 		}
-		// (the shadows outside: the last one first, under the others; not
-		// under the box, as CSS clips them, unless its background hides them)
-		var shadows = hidden ? null : s.paintedShadows();
-		var opaque = s.background.a == 255 && s.backgroundImage == null;
-		if (shadows != null)
-			for (sh in shadows) {
-				if (sh.inset) continue;
-				var o = sh.spread;
-				canvas.shadow(n.absX + sh.x - o, n.absY + sh.y - o, nw + 2 * o, nh + 2 * o, s.borderRadius > 0 ? Math.max(0, s.borderRadius + o) : 0, sh.color,
-					sh.blur, cs == null ? null : new Corners(cs.topLeft > 0 ? Math.max(0, cs.topLeft + o) : 0, cs.topRight > 0 ? Math.max(0, cs.topRight + o) : 0,
-						cs.bottomRight > 0 ? Math.max(0, cs.bottomRight + o) : 0, cs.bottomLeft > 0 ? Math.max(0, cs.bottomLeft + o) : 0), opaque ? null : [sh.x, sh.y, o]);
-			}
-		if (hidden) {
-			// (nothing of its own)
-		} else if (s.backgroundImage != null && nw > 0 && nh > 0) {
-			// (the colour, the gradient over it, then the border over both)
-			if (s.background.a > 0) canvas.rect(n.absX, n.absY, nw, nh, s.borderRadius, s.background, 0, 0, cs);
-			canvas.image(n.backgroundImage(scale), n.absX, n.absY, nw, nh, 0, 0, 1, 1, s.borderRadius, cs);
-			if (bordered) canvas.rect(n.absX, n.absY, nw, nh, s.borderRadius, Color.TRANSPARENT, s.borderWidth, s.borderColor, cs, sides, borderStyle);
-		} else if (s.background.a > 0 && s.borderColor.a < 255 && be.top + be.right + be.bottom + be.left > 0) {
-			// (the background under the border too, as CSS's background-clip: border-box, seen through a translucent one)
-			canvas.rect(n.absX, n.absY, nw, nh, s.borderRadius, s.background, 0, 0, cs);
-			if (bordered) canvas.rect(n.absX, n.absY, nw, nh, s.borderRadius, Color.TRANSPARENT, s.borderWidth, s.borderColor, cs, sides, borderStyle);
-		} else if (s.background.a > 0 || bordered)
-			canvas.rect(n.absX, n.absY, nw, nh, s.borderRadius, s.background, s.borderWidth, s.borderColor, cs, sides, borderStyle);
-		// (the shadows inside: in the padding box, over the background)
-		if (shadows != null)
-			for (sh in shadows)
-				if (sh.inset)
-					canvas.insetShadow(n.absX + be.left, n.absY + be.top, nw - be.horizontal, nh - be.vertical, padR, sh.color, sh.blur, sh.x, sh.y,
-						sh.spread, padC);
+		// (its box: the engine's painter's under -D helder.boxpaint (NodePaint, the switch's step 4, measured), else its own)
+		#if helder.boxpaint
+		var boxed = !hidden && boxPainter.paint(canvas, s, n.absX, n.absY, nw, nh, scale);
+		#else
+		var boxed = false;
+		#end
+		if (!boxed) {
+			// (the shadows outside: the last one first, under the others; not
+			// under the box, as CSS clips them, unless its background hides them)
+			var shadows = hidden ? null : s.paintedShadows();
+			var opaque = s.background.a == 255 && s.backgroundImage == null;
+			if (shadows != null)
+				for (sh in shadows) {
+					if (sh.inset) continue;
+					var o = sh.spread;
+					canvas.shadow(n.absX + sh.x - o, n.absY + sh.y - o, nw + 2 * o, nh + 2 * o, s.borderRadius > 0 ? Math.max(0, s.borderRadius + o) : 0, sh.color,
+						sh.blur, cs == null ? null : new Corners(cs.topLeft > 0 ? Math.max(0, cs.topLeft + o) : 0, cs.topRight > 0 ? Math.max(0, cs.topRight + o) : 0,
+							cs.bottomRight > 0 ? Math.max(0, cs.bottomRight + o) : 0, cs.bottomLeft > 0 ? Math.max(0, cs.bottomLeft + o) : 0), opaque ? null : [sh.x, sh.y, o]);
+				}
+			if (hidden) {
+				// (nothing of its own)
+			} else if (s.backgroundImage != null && nw > 0 && nh > 0) {
+				// (the colour, the gradient over it, then the border over both)
+				if (s.background.a > 0) canvas.rect(n.absX, n.absY, nw, nh, s.borderRadius, s.background, 0, 0, cs);
+				canvas.image(n.backgroundImage(scale), n.absX, n.absY, nw, nh, 0, 0, 1, 1, s.borderRadius, cs);
+				if (bordered) canvas.rect(n.absX, n.absY, nw, nh, s.borderRadius, Color.TRANSPARENT, s.borderWidth, s.borderColor, cs, sides, borderStyle);
+			} else if (s.background.a > 0 && s.borderColor.a < 255 && be.top + be.right + be.bottom + be.left > 0) {
+				// (the background under the border too, as CSS's background-clip: border-box, seen through a translucent one)
+				canvas.rect(n.absX, n.absY, nw, nh, s.borderRadius, s.background, 0, 0, cs);
+				if (bordered) canvas.rect(n.absX, n.absY, nw, nh, s.borderRadius, Color.TRANSPARENT, s.borderWidth, s.borderColor, cs, sides, borderStyle);
+			} else if (s.background.a > 0 || bordered)
+				canvas.rect(n.absX, n.absY, nw, nh, s.borderRadius, s.background, s.borderWidth, s.borderColor, cs, sides, borderStyle);
+			// (the shadows inside: in the padding box, over the background)
+			if (shadows != null)
+				for (sh in shadows)
+					if (sh.inset)
+						canvas.insetShadow(n.absX + be.left, n.absY + be.top, nw - be.horizontal, nh - be.vertical, padR, sh.color, sh.blur, sh.x, sh.y,
+							sh.spread, padC);
+		}
 		// (a matched element flying: its content as laid out, scaled to cover its frame, clipped to it)
 		var cover = p != null && p.flying && n.width > 0 && n.height > 0;
 		if (cover) {

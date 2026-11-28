@@ -79,6 +79,9 @@ class Borders {
 		var visible = [for (k in 0...4) widths[k] > 0 && styles[k] != "none" && styles[k] != "hidden" && colors[k] >>> 24 != 0];
 		var same = true;
 		for (k in 1...4) if (styles[k] != styles[0] || colors[k] != colors[0] || !visible[k]) same = false;
+		// (one colour, solid, round corners: the painter's own ring where it has one, no path made)
+		if (same && visible[0] && styles[0] == "solid" && Std.isOfType(p, BoxRects) && (r == null || r[0] == r[1] && r[2] == r[3] && r[4] == r[5] && r[6] == r[7])
+			&& (cast p : BoxRects).ring(x, y, w, h, widths, colors[0], r)) return;
 		var ring = new Path();
 		rect(ring, x, y, w, h, r);
 		rect(ring, x + l, y + t, w - l - rt, h - t - b, inset(r, t, rt, b, l));

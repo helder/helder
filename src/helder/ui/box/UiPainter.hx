@@ -29,7 +29,7 @@ import helder.ui.draw.RunParagraph;
 // within what is seen, and drawn as an image. Clips are rectangles, rounded
 // ones with their radii (another path's its bounds); layers groups;
 // transforms pushed, each save's undone at its restore.
-class UiPainter implements Painter implements GlyphText implements RunText implements ShadowPainter {
+class UiPainter implements Painter implements GlyphText implements RunText implements ShadowPainter implements BoxRects {
 	public var width(default, null):Int;
 	public var height(default, null):Int;
 	public var matrix(get, never):Matrix;
@@ -189,6 +189,17 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 			canvas.pushClip(b[0], b[1], b[2] - b[0], b[3] - b[1], 0);
 		}
 		pushed.push(CLIP);
+	}
+
+	// (a ring: the canvas's rounded rectangle, its border alone)
+	public function ring(x:Float, y:Float, w:Float, h:Float, widths:Array<Float>, color:Int, radii:Null<Array<Float>>):Bool {
+		var most = Math.max(Math.max(widths[0], widths[1]), Math.max(widths[2], widths[3]));
+		var uniform = widths[0] == widths[1] && widths[1] == widths[2] && widths[2] == widths[3];
+		var corners = radii == null ? null : new Corners(radii[0], radii[2], radii[4], radii[6]);
+		var radius = corners != null && corners.uniform() ? radii[0] : 0.0;
+		canvas.rect(x, y, w, h, radius, Color.TRANSPARENT, most, (color : Color), corners != null && !corners.uniform() ? corners : null,
+			uniform ? null : new Edges(widths[0], widths[1], widths[2], widths[3]));
+		return true;
 	}
 
 	public function fill(path:Path, paint:Paint, evenOdd:Bool = false) {
