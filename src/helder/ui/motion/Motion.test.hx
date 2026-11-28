@@ -208,9 +208,12 @@ function tests() {
 				frame(s, 0.016);
 				equals(bounds(s.b).y, 80.0, "b at its place at once");
 				frame(s, 0.016 + 0.075);
-				assert(Math.abs(s.b.used.opacity - 0.5) < 0.01, 'half faded half way: ${s.b.used.opacity}');
+				// (drawn from its track: its style's is the opacity it eases to)
+				var o = s.b.present.opacity.value;
+				assert(Math.abs(o - 0.5) < 0.01, 'half faded half way: $o');
 				frame(s, 0.016 + 0.16);
-				equals(s.b.used.opacity, 0.0, "faded");
+				equals(s.b.present.opacity.value, 0.0, "faded");
+				equals(s.b.used.opacity, 0.0);
 			} catch (e:Dynamic) {
 				Clock.reducedMotion = false;
 				throw e;
@@ -441,9 +444,10 @@ private class Rec implements Canvas {
 	public function reset()
 		seen.clear();
 
-	// the opacity a node's box was last drawn at (-1: not drawn); a node is known by its size and fill
+	// the opacity a node's box was last drawn at (-1: not drawn); a node is known by its fill as drawn (a moving
+	// one's its track's, NodePaint.styleOf)
 	public function drawn(n:Node):Float {
-		var k = key(n.used.backgroundColor);
+		var k = key(NodePaint.styleOf(n).backgroundColor);
 		return seen.exists(k) ? seen.get(k) : -1;
 	}
 

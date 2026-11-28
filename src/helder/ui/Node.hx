@@ -203,11 +203,17 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		if (g == null) return null;
 		var area = width * height * scale * scale, k = area > GRADIENT_PIXELS ? scale * Math.sqrt(GRADIENT_PIXELS / area) : scale;
 		var w = Std.int(Math.max(1, Math.round(width * k))), h = Std.int(Math.max(1, Math.round(height * k)));
-		if (gradientImage == null || gradientOf != g || gradientW != w || gradientH != h) {
+		// (a live resize: the last size's kept, stretched, made again after it (Ui.stretched))
+		if (gradientImage != null && gradientOf == g && gradientScale == scale && (gradientW != w || gradientH != h) && ui != null && ui.live) {
+			if (ui.stretched.indexOf(this) < 0) ui.stretched.push(this);
+			return gradientImage;
+		}
+		if (gradientImage == null || gradientOf != g || gradientW != w || gradientH != h || gradientScale != scale) {
 			gradientImage = g.render(w, h, k);
 			gradientOf = g;
 			gradientW = w;
 			gradientH = h;
+			gradientScale = scale;
 		}
 		return gradientImage;
 	}
@@ -218,6 +224,7 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	var gradientOf:Null<Gradient> = null;
 	var gradientW = 0;
 	var gradientH = 0;
+	var gradientScale = 0.0;
 
 	// (its style as painted while a motion moves its background, border colour or radius: NodePaint's)
 	var scratch:Null<helder.ui.box.BoxStyle> = null;

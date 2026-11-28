@@ -78,6 +78,8 @@ class EngineText implements TextEngine {
 	function tree(text:String, font:Font, spans:Null<Array<TextSpan>>, wrap:Bool, maxLines:Int, justify:Bool, base:Int,
 			cut:Float):{root:Box, boxes:Array<Box>, starts:Array<Int>, spans:Array<Int>} {
 		var root = new Box(Block, styleOf(font, wrap, maxLines, justify, base, cut, true), null);
+		// (a box's language is its own, not its style's: hyphens' patterns, BoxInline.lang)
+		root.lang = font.lang;
 		var boxes:Array<Box> = [], starts:Array<Int> = [], spanOf:Array<Int> = [];
 		function add(start:Int, end:Int, span:Int, ?shown:String) {
 			if (end <= start && shown == null) return;
@@ -85,6 +87,7 @@ class EngineText implements TextEngine {
 			t.text = shown ?? (start == 0 && end == text.length ? text : text.substring(start, end));
 			if (span < 0) root.append(t) else {
 				var holder = new Box(Inline, t.style, null);
+				holder.lang = spans[span].font.lang;
 				holder.append(t);
 				root.append(holder);
 			}

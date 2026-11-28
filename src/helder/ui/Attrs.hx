@@ -299,6 +299,9 @@ class Attrs {
 				p.shadows = shadows(v);
 			case "outline":
 				p.outline = v == null ? null : {width: num(v.width) ?? 0, color: tint(v.color), style: border(v.style), offset: num(v.offset)};
+			// (CSS's background shorthand: a gradient its image)
+			case "background" if (Std.isOfType(v, String) && (v : String).indexOf("gradient(") >= 0):
+				p.backgroundImage = helder.ui.Gradient.parse(v);
 			case "background" | "backgroundColor":
 				p.background = tint(v);
 			case "opacity":
@@ -346,7 +349,13 @@ class Attrs {
 			case "letterSpacing":
 				p.letterSpacing = num(v);
 			case "textAlign":
-				p.textAlign = v;
+				p.textAlign = v == null ? null : switch word() {
+					case "left": Left;
+					case "center": Center;
+					case "right": Right;
+					case "justify": Justify;
+					case _: bad(v, "TextAlign");
+				}
 			case "textWrap":
 				p.textWrap = v == null ? null : !Std.isOfType(v, String) ? (v : helder.ui.TextWrap) : switch word() {
 					case "nowrap": NoWrap;

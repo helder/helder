@@ -174,11 +174,15 @@ function tests() {
 		});
 		test("a token in its theme, light and dark", () -> {
 			var surface = new Token<Color>("surface"), app = new Theme(["surface" => 0xFFFFFFFF], ["surface" => 0xFF18181B]);
-			var root = new Node(), card = node(Style.of({background: surface, borderColor: Style.Tint.current, borderWidth: 1}));
+			var ui = new Ui(null, 100, 100), root = new Node(), card = node(Style.of({background: surface, borderColor: Style.Tint.current, borderWidth: 1}));
 			root.theme = app;
 			root.append(card);
+			ui.root.append(root);
 			equals(card.used.backgroundColor, 0xFFFFFFFF);
+			// (a subtree's theme in the window's tone: its dark one under a light window still light)
 			root.theme = app.tone(true);
+			equals(card.used.backgroundColor, 0xFFFFFFFF);
+			ui.dark = true;
 			equals(card.used.backgroundColor, 0xFF18181B);
 			equals(card.used.borderColor(0), 0xFF000000);
 		});
