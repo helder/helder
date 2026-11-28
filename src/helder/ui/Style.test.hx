@@ -268,6 +268,31 @@ function tests() {
 			ui.pointerMove(200, 150);
 			equals(button.used.backgroundColor, 0xFF000001);
 		});
+		test("places snapped to the window's device pixels, again as its scale changes", () -> {
+			var ui = new Ui(null, 200, 200);
+			var a = node(Style.of({height: 10.25})), b = node(Style.of({height: 10}));
+			ui.root.append(a);
+			ui.root.append(b);
+			ui.update();
+			equals(b.y, 10.0);
+			ui.scale = 2;
+			ui.update();
+			equals(b.y, 10.5);
+			equals(a.height, 10.5);
+			ui.scale = 4;
+			ui.update();
+			equals(b.y, 10.25);
+		});
+		test("a content size: its keyword the box style's", () -> {
+			var s = Style.of({width: "min-content", maxWidth: "fit-content", flexBasis: "max-content"});
+			var ui = new Ui(null, 200, 200), n = node(s);
+			ui.root.append(n);
+			ui.update();
+			equals(n.used.rare.widthKeyword, "min-content");
+			equals(n.used.rare.maxWidthKeyword, "fit-content");
+			equals(n.used.flexBasisKeyword, "max-content");
+			equals(s == Style.of({width: "max-content", maxWidth: "fit-content", flexBasis: "max-content"}), false);
+		});
 	});
 }
 

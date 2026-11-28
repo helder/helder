@@ -368,8 +368,8 @@ class Ui extends ScrollHost {
 	public final beforeUpdate:Array<Void->Void> = [];
 
 	// (the layout: the CSS engine's, NodeBoxes)
-	static inline function layoutRun(root:Node, width:Float, height:Float, text:TextEngine, ?scrollers:Array<Node>):Bool
-		return NodeBoxes.run(root, width, height, text, scrollers);
+	inline function layoutRun(root:Node, width:Float, height:Float, text:TextEngine, ?scrollers:Array<Node>):Bool
+		return NodeBoxes.run(root, width, height, text, scrollers, scale);
 
 	public function update() {
 		helder.ui.motion.Motions.updating = true;

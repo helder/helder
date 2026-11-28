@@ -15,7 +15,7 @@ import helder.ui.flow.Space;
 // node with content of its own (a TextNode, an image, a custom drawn node)
 // a box the measured context lays out by the node's own measureContent, so
 // that what it paints is what it was measured as. Its results rounded to
-// whole pixels and told to the nodes (round), so the rest of helder.ui (its
+// the window's device pixels and told to the nodes (round), so the rest of helder.ui (its
 // paint walk, layers and compositor, events, focus, assistive technology)
 // reads them as laid out.
 @:allow(helder.ui)
@@ -31,6 +31,8 @@ class NodeBoxes {
 	var whole = 0;
 	var width = Math.NaN;
 	var height = Math.NaN;
+	// (device pixels a unit: what round snaps to)
+	var scale = 1.0;
 
 	function new() {
 		var flow = new helder.ui.flow.BlockFlow();
@@ -50,9 +52,18 @@ class NodeBoxes {
 		icb = new Box(Block, s, null);
 	}
 
-	public static function run(root:Node, width:Float, height:Float, text:TextEngine, ?scrollers:Array<Node>):Bool {
+	public static function run(root:Node, width:Float, height:Float, text:TextEngine, ?scrollers:Array<Node>, scale = 1.0):Bool {
+		var e = root.laidBy;
+		// (another scale: every node's place snapped again)
+		if (e != null && e.scale != scale) {
+			e.scale = scale;
+			relay(root);
+		}
 		if (!root.dirty && root.lw == width && root.lh == height && !root.relaid) return false;
-		var e = root.laidBy ?? (root.laidBy = new NodeBoxes());
+		if (e == null) {
+			e = root.laidBy = new NodeBoxes();
+			e.scale = scale;
+		}
 		e.measured.text = text;
 		if (e.width != width || e.height != height) {
 			e.width = width;
@@ -81,9 +92,18 @@ class NodeBoxes {
 		e.told(root, id);
 		root.lx = 0;
 		root.ly = 0;
-		round(root, 0, 0, 0, 0, scrollers);
+		e.round(root, 0, 0, 0, 0, scrollers);
 		return true;
 	}
+
+	static function relay(n:Node) {
+		n.relaid = true;
+		for (c in n.children)
+			relay(c);
+	}
+
+	inline function snap(v:Float):Float
+		return Math.fround(v * scale) / scale;
 
 	// (a node's box: made, or styled again with its children's where it is dirty; its ancestors' caches let go)
 	function sync(n:Node):Box {
@@ -176,19 +196,19 @@ class NodeBoxes {
 		}
 	}
 
-	// (a node's place and size, unrounded (lx...), rounded to whole pixels and told it, its children's from it;
+	// (a node's place and size, unrounded (lx...), rounded to device pixels and told it, its children's from it;
 	// the scrollers met listed)
-	static function round(n:Node, parentAbsX:Float, parentAbsY:Float, parentRoundX:Float, parentRoundY:Float, scrollers:Null<Array<Node>>) {
+	function round(n:Node, parentAbsX:Float, parentAbsY:Float, parentRoundX:Float, parentRoundY:Float, scrollers:Null<Array<Node>>) {
 		var ax = parentAbsX + n.lx, ay = parentAbsY + n.ly;
 		// (where it is in its parent too: the parent moved and it not, it moved in its parent)
-		if (!n.relaid && ax == n.rawX && ay == n.rawY && n.lw == n.rawW && n.lh == n.rawH && n.x == Math.fround(ax) - parentRoundX
-			&& n.y == Math.fround(ay) - parentRoundY) return;
+		if (!n.relaid && ax == n.rawX && ay == n.rawY && n.lw == n.rawW && n.lh == n.rawH && n.x == snap(ax) - parentRoundX
+			&& n.y == snap(ay) - parentRoundY) return;
 		n.relaid = false;
 		n.rawX = ax;
 		n.rawY = ay;
 		n.rawW = n.lw;
 		n.rawH = n.lh;
-		var x0 = Math.fround(ax), y0 = Math.fround(ay), x1 = Math.fround(ax + n.lw), y1 = Math.fround(ay + n.lh);
+		var x0 = snap(ax), y0 = snap(ay), x1 = snap(ax + n.lw), y1 = snap(ay + n.lh);
 		n.setLayout(x0 - parentRoundX, y0 - parentRoundY, x1 - x0, y1 - y0, x0, y0, n.contentWidth, n.contentHeight);
 		if (scrollers != null && n.used.scrolls) scrollers.push(n);
 		// (scrolled children: the scroll offset moves them when drawn and hit, not here)
