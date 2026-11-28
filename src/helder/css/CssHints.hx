@@ -135,8 +135,12 @@ class CssHints {
 			case "col" | "colgroup":
 				add("width", length(el.getAttribute("width")));
 			case "img" | "object" | "embed" | "iframe" | "video" | "canvas":
-				add("width", length(el.getAttribute("width")));
-				add("height", length(el.getAttribute("height")));
+				var w = length(el.getAttribute("width")), height = length(el.getAttribute("height"));
+				add("width", w);
+				add("height", height);
+				// The attribute ratio is a fallback when the image supplies no natural ratio.
+				if (name == "img" && w != null && height != null && w.endsWith("px") && height.endsWith("px"))
+					css.add('aspect-ratio: auto ${w.substr(0, w.length - 2)} / ${height.substr(0, height.length - 2)};');
 				var h = length(el.getAttribute("hspace")), v = length(el.getAttribute("vspace"));
 				if (h != null) css.add('margin-left: $h; margin-right: $h;');
 				if (v != null) css.add('margin-top: $v; margin-bottom: $v;');

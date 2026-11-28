@@ -143,8 +143,8 @@ class CssStyle extends CssStyleGroups {
 		return box.display;
 
 	// The containment that applies to the element (contain, content-visibility, its box: CssContain).
-	public function containment():CssContain
-		return CssContain.of(terms(Contain), keyword(ContentVisibility), box.display);
+	public function containment(replaced = false):CssContain
+		return CssContain.of(terms(Contain), keyword(ContentVisibility), box.display, replaced);
 
 	// position: running(name)'s name (GCPM 3 §2.1: the element leaves the
 	// flow for the margin boxes that name it in element()); else null.
