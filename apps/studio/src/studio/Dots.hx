@@ -14,7 +14,7 @@ class Dots extends Node {
 		super("dots");
 		this.camera = camera;
 		this.colour = colour;
-		style.pointerEvents = None;
+		style = helder.ui.Style.of({pointerEvents: None});
 	}
 
 	// (the camera moved: drawn again)

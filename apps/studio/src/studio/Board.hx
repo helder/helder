@@ -2,6 +2,7 @@ package studio;
 
 import helder.os.Mods;
 import helder.ui.*;
+import studio.Theme;
 import helder.view.*;
 import helder.view.Flow.*;
 import helder.view.graph.Graph.*;
@@ -98,8 +99,7 @@ class Board implements Markup {
 		// (the hand's changes told to checks)
 		effect(() -> studio.camera.hand(), h -> studio.log("hand", {cursor: (cast h : String)}));
 		var d = new Dots(studio.camera, c("dots"));
-		d.style.position = Absolute;
-		d.style.inset = 0;
+		d.style = d.style.with({position: Absolute, top: 0, right: 0, bottom: 0, left: 0});
 		effect(() -> studio.camera.changed(), _ -> d.moved());
 		return d;
 	}
@@ -107,8 +107,8 @@ class Board implements Markup {
 	// a story's or the app's screen: the program's last frame
 	static function live(studio:Studio, r:Read<Rect>):View {
 		var s = studio.previews.screen(r().name);
-		return <view tag={"screen-" + Shell.slug(s.info.name)} slot="screen" position="absolute" left={r().x} top={r().y} width={r().w}
-			height={r().h} data-on={studio.focused() == s.info.name ? "true" : "false"} data-frame={s.frames()}
+		return <view tag={"screen-" + Shell.slug(s.info.name)} style={Theme.screen} position="absolute" left={r().x} top={r().y} width={r().w}
+			height={r().h} data-state={studio.focused() == s.info.name ? "selected" : null} data-frame={s.frames()}
 			onPointerEnter={_ -> studio.hover(s.info.name)} onPointerLeave={_ -> if (studio.hovered.peek() == s.info.name) studio.hovered(null)}
 			opacity={Feedback.arrive(studio, s.info.name).opacity} transform={Feedback.arrive(studio, s.info.name).transform}>
 			<image src={s.image()} width={r().w} height={r().h} opacity={studio.shownFailure() == null && !s.crashedSignal() ? 1 : 0.45}/>
@@ -126,7 +126,7 @@ class Board implements Markup {
 		onCleanup(n.dispose);
 		effect(() -> studio.sharpness(), k -> n.sharp = k);
 		effect(() -> {w: r().w, h: r().h, dim: s.stale() || studio.shownFailure() != null || s.crashedSignal()}, v -> {
-			n.style.set({position: Absolute, left: 0, top: 0, width: v.w, height: v.h, opacity: v.dim ? 0.45 : 1});
+			n.style = n.style.with({position: Absolute, left: 0, top: 0, width: v.w, height: v.h, opacity: v.dim ? 0.45 : 1});
 		});
 		// (hovered: its loop from the file, played; let go, the still)
 		var name = s.info.name;
@@ -144,7 +144,7 @@ class Board implements Markup {
 		var n = new StillFrame(l.lists[0], l.passes[0] ?? [], l.width, l.height);
 		n.tag = "recorded";
 		onCleanup(n.dispose);
-		effect(() -> {w: r().w, h: r().h}, v -> n.style.set({position: Absolute, left: 0, top: 0, width: v.w, height: v.h}));
+		effect(() -> {w: r().w, h: r().h}, v -> n.style = n.style.with({position: Absolute, left: 0, top: 0, width: v.w, height: v.h}));
 		effect(() -> studio.scrub()?.t ?? 0.0, t -> {
 			var i = Std.int(t * l.fps) % l.lists.length;
 			n.at(l.lists[i], l.passes[i] ?? []);
@@ -153,15 +153,14 @@ class Board implements Markup {
 	}
 
 	// a design's frame: its nodes, interpreted, under a theme of none and
-	// ui's own defaults (not the studio's), as the app would draw them; a
+	// ui's own defaults (Resolve.root's, not the studio's), as the app would draw them; a
 	// click goes through them to the stage
 	static function design(studio:Studio, r:Read<Rect>, info:Project.ScreenInfo):View
-		return <view tag={"screen-" + Shell.slug(info.name)} slot="screen" position="absolute" left={r().x} top={r().y} width={r().w}
-			height={r().h} data-on={studio.focused() == info.name ? "true" : "false"} opacity={Feedback.arrive(studio, info.name).opacity}
+		return <view tag={"screen-" + Shell.slug(info.name)} style={Theme.screen} position="absolute" left={r().x} top={r().y} width={r().w}
+			height={r().h} data-state={studio.focused() == info.name ? "selected" : null} opacity={Feedback.arrive(studio, info.name).opacity}
 			transform={Feedback.arrive(studio, info.name).transform}>
 			<view tag="design" width={r().w} height={r().h} overflow="hidden" pointerEvents="none" background="#ffffff" color="#000000"
-				fontFamily={helder.ui.Style.DEFAULT_FAMILY} fontSize={helder.ui.Style.DEFAULT_SIZE} fontWeight={helder.ui.Style.DEFAULT_WEIGHT}
-				ref={(n:Node) -> n.theme = {rules: []}}>
+				fontFamily="sans-serif" fontSize={14} fontWeight={400} lineHeight={1.25} theme={helder.ui.Theme.base}>
 				{studio.designs.content(info.name)}
 			</view>
 		</view>;
@@ -326,7 +325,7 @@ class Board implements Markup {
 		return <scroll tag="stories" position="absolute" inset={0} padding="20 24" rowGap={6}>
 			<For each={p == null ? [] : [for (f in p.flows()) for (s in f.screens) s]}>{(s:Read<Project.ScreenInfo>) -> {
 				var i = s();
-				<button tag={"story-" + Shell.slug(i.name)} slot="nav-item" columnGap={12} aria-label={i.name} onPress={() -> {
+				<button tag={"story-" + Shell.slug(i.name)} style={Theme.navItem} columnGap={12} aria-label={i.name} onPress={() -> {
 					studio.setMode("design");
 					studio.focus(i.name);
 				}}>

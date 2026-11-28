@@ -109,7 +109,7 @@ class Drag {
 				box: ({x: b.x, y: b.y, width: b.width, height: b.height} : Box),
 				left: pb == null ? b.x : b.x - pb.x,
 				top: pb == null ? b.y : b.y - pb.y,
-				absolute: n.style.position == Absolute
+				absolute: n.used.position == "absolute"
 			});
 			// (the frame's: the other frames; a node's: its parent's box and its siblings')
 			if (s.start == info.start) {
@@ -230,7 +230,7 @@ class Drag {
 	// (a node of a design screen placed absolutely)
 	function absolute(info:ScreenInfo, start:Int):Bool {
 		var n = studio.designs.nodeAt(info.name, start);
-		return n != null && n.style.position == Absolute;
+		return n != null && n.used.position == "absolute";
 	}
 
 	// (the handle of a box (world) at the stage's (px, py): the edges it drags; null: none)

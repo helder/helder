@@ -1,6 +1,7 @@
 package studio;
 
 import helder.ui.*;
+import studio.Theme;
 import helder.view.*;
 import helder.view.Flow.*;
 import helder.view.graph.Graph.*;
@@ -46,21 +47,21 @@ class Play implements Markup {
 	public static function button(studio:Studio):View {
 		var picking = signal(false);
 		return <view flexDirection="row" alignItems="center" columnGap={2}>
-			<button tag="play" slot="primary" aria-label={studio.playing() == null ? "Play" : "Stop"}
+			<button tag="play" style={Theme.primary} aria-label={studio.playing() == null ? "Play" : "Stop"}
 				onPress={() -> if (studio.playing.peek() != null) studio.stopPlay() else studio.play()}>
 				<image src={studio.playing() == null ? Icons.play : Icons.element} width={Theme.ICON_S} height={Theme.ICON_S}/>
 				<text>{studio.playing() == null ? "Play" : "Stop"}</text>
 			</button>
 			<Show when={targetsHere().length > 1}>
-				<button tag="play-target" slot="button" aria-label={"Play in: " + label(studio.target())} data-on={picking() ? "true" : "false"}
+				<button tag="play-target" style={Theme.button} aria-label={"Play in: " + label(studio.target())} data-state={picking() ? "selected" : null}
 					onPress={() -> picking(!picking.peek())}>
 					<image src={icon(studio.target())} width={Theme.ICON_S} height={Theme.ICON_S}/>
 					<image src={Icons.chevronDown} width={Theme.ICON_XS} height={Theme.ICON_XS}/>
 				</button>
 			</Show>
 			<Show when={picking()}>
-				<view tag="play-targets" slot="floating" position="absolute" top={Theme.HEADER - 6} right={0} width={210} padding={4} boxShadow={Theme.POPOVER}>
-					{[for (t in targetsHere()) <button tag={"target-" + t} slot="menu-item" aria-label={label(t)} data-on={studio.target() == t ? "true" : "false"}
+				<view tag="play-targets" style={Theme.floating} position="absolute" top={Theme.HEADER - 6} right={0} width={210} padding={4} shadows={Theme.POPOVER}>
+					{[for (t in targetsHere()) <button tag={"target-" + t} style={Theme.menuItem} aria-label={label(t)} data-state={studio.target() == t ? "selected" : null}
 						onPress={() -> {
 							studio.target(t);
 							picking(false);
@@ -97,10 +98,10 @@ class Play implements Markup {
 				<text tag="player-note" fontSize={Theme.SMALL} color={c("fg3")} lineClamp={1} flexShrink={1}>{p.kind == "target" ? studio.playLog() : p.note}</text>
 				<view flexGrow={1}/>
 				<Show when={p.kind == "design"}>
-					<button tag="player-prev" slot="button" aria-label="The frame before" onPress={() -> studio.playStep(-1)}>
+					<button tag="player-prev" style={Theme.button} aria-label="The frame before" onPress={() -> studio.playStep(-1)}>
 						<image src={Icons.chevronRight} width={Theme.ICON_S} height={Theme.ICON_S} transform="rotate(180deg)"/>
 					</button>
-					<button tag="player-next" slot="button" aria-label="The next frame" onPress={() -> studio.playStep(1)}>
+					<button tag="player-next" style={Theme.button} aria-label="The next frame" onPress={() -> studio.playStep(1)}>
 						<image src={Icons.chevronRight} width={Theme.ICON_S} height={Theme.ICON_S}/>
 					</button>
 				</Show>
@@ -128,16 +129,16 @@ class Play implements Markup {
 	public static function tools(studio:Studio):View
 		return <view flexDirection="row" alignItems="center">
 			<Show when={studio.playing()?.kind == "story"}>
-				<button tag="player-controls-open" slot="button" aria-label="Controls"
-					data-on={studio.sheet() == "controls" ? "true" : "false"} onPress={() -> studio.openSheet("controls")}>
+				<button tag="player-controls-open" style={Theme.button} aria-label="Controls"
+					data-state={studio.sheet() == "controls" ? "selected" : null} onPress={() -> studio.openSheet("controls")}>
 					<image src={Icons.ruler} width={Theme.ICON} height={Theme.ICON}/>
 				</button>
 			</Show>
 			<Show when={studio.playing()?.kind == "design"}>
-				<button tag="player-prev" slot="button" aria-label="The frame before" onPress={() -> studio.playStep(-1)}>
+				<button tag="player-prev" style={Theme.button} aria-label="The frame before" onPress={() -> studio.playStep(-1)}>
 					<image src={Icons.chevronRight} width={Theme.ICON} height={Theme.ICON} transform="rotate(180deg)"/>
 				</button>
-				<button tag="player-next" slot="button" aria-label="The next frame" onPress={() -> studio.playStep(1)}>
+				<button tag="player-next" style={Theme.button} aria-label="The next frame" onPress={() -> studio.playStep(1)}>
 					<image src={Icons.chevronRight} width={Theme.ICON} height={Theme.ICON}/>
 				</button>
 			</Show>
@@ -196,27 +197,27 @@ class Play implements Markup {
 		var w = info.width > 0 ? info.width : 390, h = info.height > 0 ? info.height : 844, k = fit(studio, w, h, false);
 		return <view tag="player-design" width={w * k} height={h * k} borderWidth={1} borderColor={c("line")} overflow="hidden">
 			<view width={w} height={h} transformOrigin="left top" transform={'scale($k)'} pointerEvents="none" background="#ffffff" color="#000000"
-				fontFamily={helder.ui.Style.DEFAULT_FAMILY} fontSize={helder.ui.Style.DEFAULT_SIZE} fontWeight={helder.ui.Style.DEFAULT_WEIGHT}
-				ref={(n:Node) -> n.theme = {rules: []}}>{studio.designs.content(info.name)}</view>
+				fontFamily="sans-serif" fontSize={14} fontWeight={400} lineHeight={1.25}
+				theme={helder.ui.Theme.base}>{studio.designs.content(info.name)}</view>
 		</view>;
 	}
 
 	// a story's controls: each kind its field, set in the program at once
 	public static function controls(studio:Studio):View {
 		return <view>
-			<view slot="section" borderWidth={0}>
-				<view slot="section-head"><text>Controls</text></view>
+			<view style={Theme.section} borderWidth={0}>
+				<view style={Theme.sectionHead}><text>Controls</text></view>
 				<Show when={studio.playControls().length > 0} fallback={<text fontSize={Theme.SMALL} color={c("fg3")}>{"This story has no controls."}</text>}>
 					<For each={studio.playControls()} by={(x:Dynamic) -> x.name}>{(x:Read<Dynamic>) -> {
 						var ctl:Dynamic = x();
-						<view tag={"control-" + Shell.slug(ctl.name)} slot="field">
-							<text slot="field-label" cursor="default" lineClamp={1}>{ctl.name}</text>
+						<view tag={"control-" + Shell.slug(ctl.name)} style={Theme.field} ref={Theme.focusWithin}>
+							<text style={Theme.fieldLabel} cursor="default" lineClamp={1}>{ctl.name}</text>
 							{switch (ctl.kind : String) {
-								case "bool": <button slot="seg-item" aria-label={ctl.name} data-on={ctl.value == true ? "true" : "false"}
+								case "bool": <button style={Theme.segItem} aria-label={ctl.name} data-state={ctl.value == true ? "selected" : null}
 										onPress={() -> studio.setControl(ctl.name, ctl.value != true)}><text>{ctl.value == true ? "On" : "Off"}</text></button>;
-								case "choice": <view slot="seg">{[for (o in (ctl.options : Array<String>)) <button slot="seg-item" aria-label={o}
-										data-on={ctl.value == o ? "true" : "false"} onPress={() -> studio.setControl(ctl.name, o)}><text>{o}</text></button>]}</view>;
-								case kind: <field slot="field-input" aria-label={ctl.name} value={kind == "color" ? "#" + StringTools.hex(ctl.value, 8) : Std.string(ctl.value)}
+								case "choice": <view style={Theme.seg}>{[for (o in (ctl.options : Array<String>)) <button style={Theme.segItem} aria-label={o}
+										data-state={ctl.value == o ? "selected" : null} onPress={() -> studio.setControl(ctl.name, o)}><text>{o}</text></button>]}</view>;
+								case kind: <field style={Theme.fieldInput} aria-label={ctl.name} value={kind == "color" ? "#" + StringTools.hex(ctl.value, 8) : Std.string(ctl.value)}
 										onInput={e -> studio.setControl(ctl.name, kind == "number" ? Std.parseFloat(e.text) : kind == "color" ? Std.parseInt("0x" + e.text.replace("#", "")) : e.text)}/>;
 							}}
 						</view>;

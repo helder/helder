@@ -18,7 +18,7 @@ class Replies {
 	// the lines shown before the rest fold
 	public static inline var SHOWN = 3;
 
-	// a link's chip slot (null: a plain link)
+	// a link's chip part (Theme.look's; null: a plain link)
 	public static function chip(href:String, dir:Null<String>):Null<String> {
 		if (href.startsWith(SCREEN) || href.startsWith(FRAME)) return "chip-screen";
 		if (href.startsWith(GROUP)) return "chip-group";

@@ -2,6 +2,7 @@ package studio;
 
 import helder.gfx.Color;
 import helder.ui.*;
+import studio.Theme;
 import helder.view.*;
 import helder.view.Flow.*;
 import helder.view.graph.Graph.*;
@@ -9,6 +10,7 @@ import helder.view.graph.Read;
 import studio.Marks;
 import studio.Presence.Peer;
 import studio.Theme.c;
+import helder.ui.Style.ShadowLayer;
 
 // The agents at work, drawn on the canvas in their colours (Marks and
 // Presence: the boards' motion, Motion.dc.html): the frame an agent is on
@@ -31,15 +33,15 @@ class Feedback implements Markup {
 			<For each={halos(studio)} by={(p:Peer) -> p.id}>{(p:Read<Peer>) ->
 				<view tag={"halo-" + Shell.slug(p().name)} position="absolute" left={frame(studio, p().screen).x} top={frame(studio, p().screen).y}
 					width={frame(studio, p().screen).w} height={frame(studio, p().screen).h} borderRadius={3} opacity={p().working ? 1 : 0} transition="opacity 0.3s"
-					boxShadow={breath(studio, p().colour)}/>
+					shadows={breath(studio, p().colour)}/>
 			}</For>
 			<For each={picked(studio)} by={(p:{screen:String, colour:String}) -> p.screen}>{(p:Read<{screen:String, colour:String}>) ->
 				<view tag={"picked-" + Shell.slug(p().screen)} position="absolute" left={frame(studio, p().screen).x} top={frame(studio, p().screen).y}
-					width={frame(studio, p().screen).w} height={frame(studio, p().screen).h} borderRadius={3} boxShadow={Shadow.parse('0 0 0 2px ${p().colour}')}/>
+					width={frame(studio, p().screen).w} height={frame(studio, p().screen).h} borderRadius={3} shadows={[{x: 0, y: 0, spread: 2, color: Color.parse(p().colour)}]}/>
 			}</For>
 			<For each={studio.marks.touches()} by={(t:Touch) -> t.id}>{(t:Read<Touch>) ->
 				<view tag="touch" position="absolute" left={touchBox(studio, t()).x} top={touchBox(studio, t()).y} width={touchBox(studio, t()).w}
-					height={touchBox(studio, t()).h} borderRadius={2} boxShadow={flash(studio, t())}/>
+					height={touchBox(studio, t()).h} borderRadius={2} shadows={flash(studio, t())}/>
 			}</For>
 			<For each={studio.marks.cursors()} by={(h:Hand) -> h.peer}>{(h:Read<Hand>) ->
 				<view tag={"hand-" + Shell.slug(h().name)} position="absolute" left={sx(studio, h().x)} top={sy(studio, h().y)} alignItems="flex-start"
@@ -89,7 +91,7 @@ class Feedback implements Markup {
 		return <view tag="skeleton" position="absolute" inset={0} overflow="hidden" background={c("skeleton")}>
 			<Show when={studio.shownFailure() == null}>
 				<view position="absolute" top={0} bottom={0} width={260} left={((studio.marks.time() / 1.6) % 1) * (w + 260) - 260}
-					background={SHIMMER}/>
+					backgroundImage={SHIMMER}/>
 			</Show>
 		</view>;
 
@@ -110,7 +112,7 @@ class Feedback implements Markup {
 			width={frame(studio, r().screen).w} height={frame(studio, r().screen).h} overflow="hidden">
 			<view position="absolute" left={0} right={0} bottom={0} height={frame(studio, r().screen).h * (1 - scan(studio, r()))} background={c("card")}/>
 			<view position="absolute" left={0} right={0} height={2} top={frame(studio, r().screen).h * scan(studio, r()) - 1} background={Color.parse(r().colour)}
-				boxShadow={Shadow.parse('0 0 12px 2px ${rgba(r().colour, 0.6)}')}/>
+				shadows={[{x: 0, y: 0, blur: 12, spread: 2, color: tint(r().colour, 0.6)}]}/>
 		</view>;
 
 	// (where the scan line is, 0 to 1: ease in-out)
@@ -120,9 +122,9 @@ class Feedback implements Markup {
 	}
 
 	// (the halo: a ring and a soft spread breathing 6 to 12 points, 2 s)
-	static function breath(studio:Studio, colour:String):Shadow {
+	static function breath(studio:Studio, colour:String):Array<ShadowLayer> {
 		var s = (1 - Math.cos(Math.PI * studio.marks.time())) / 2;
-		return Shadow.parse('0 0 0 1.5px ${rgba(colour, 0.9)}, 0 0 0 ${6 + 6 * s}px ${rgba(colour, 0.12 - 0.09 * s)}');
+		return [{x: 0, y: 0, spread: 1.5, color: tint(colour, 0.9)}, {x: 0, y: 0, spread: 6 + 6 * s, color: tint(colour, 0.12 - 0.09 * s)}];
 	}
 
 	// (a working dot's pulse: 0.35 to 1, 1.4 s)
@@ -130,7 +132,7 @@ class Feedback implements Markup {
 		return 0.35 + 0.65 * (1 - Math.cos(2 * Math.PI * studio.marks.time() / 1.4)) / 2;
 
 	// (an edit's flash: a 2-point ring and a 10-point spread, then a 1.5-point outline until 1.5 s, faded out)
-	static function flash(studio:Studio, t:Touch):Shadow {
+	static function flash(studio:Studio, t:Touch):Array<ShadowLayer> {
 		var a = studio.marks.time() - t.at;
 		var ring = 1.5, spread = 0.0, glow = 0.0;
 		if (a < 0.15) {
@@ -144,7 +146,8 @@ class Feedback implements Markup {
 			glow = 0.35 * (1 - k);
 		}
 		var alpha = a < 1.5 ? 1 : Math.max(0, 1 - (a - 1.5) / 0.3);
-		return Shadow.parse('0 0 0 ${ring}px ${rgba(t.colour, alpha)}' + (spread > 0 ? ', 0 0 0 ${spread}px ${rgba(t.colour, glow)}' : ''));
+		var ringed:ShadowLayer = {x: 0, y: 0, spread: ring, color: tint(t.colour, alpha)};
+		return spread > 0 ? [ringed, {x: 0, y: 0, spread: spread, color: tint(t.colour, glow)}] : [ringed];
 	}
 
 	// (the agents on a frame: at work, or done a few seconds ago)

@@ -1,6 +1,7 @@
 package studio;
 
 import helder.ui.*;
+import studio.Theme;
 import helder.ui.gesture.Gesture;
 import helder.view.*;
 import helder.view.Flow.*;
@@ -53,8 +54,8 @@ class Sheets implements Markup {
 	// the sheet open, at its detent (or where the handle is while dragged)
 	public static function view(studio:Studio):View {
 		var dragged = signal(0.0);
-		return <view tag={"sheet-" + studio.sheet()} slot="sheet" position="absolute" left={0} right={0} bottom={studio.playing() != null ? 0 : Theme.BAR}
-			height={Math.max(24, studio.sheetHeight(studio.detent()) - dragged())} borderWidth="1 0 0 0" overflow="hidden" boxShadow={Theme.SHEET_SHADOW}
+		return <view tag={"sheet-" + studio.sheet()} style={Theme.sheet} position="absolute" left={0} right={0} bottom={studio.playing() != null ? 0 : Theme.BAR}
+			height={Math.max(24, studio.sheetHeight(studio.detent()) - dragged())} borderWidth="1 0 0 0" overflow="hidden" shadows={Theme.SHEET_SHADOW}
 			transition="slide-up(80)" motion="snappy" instant={dragged() != 0} onPress={e -> e.stop()} onPointerDown={e -> e.stop()}>
 			<view tag="sheet-handle" height={24} flexShrink={0} instant alignItems="center" justifyContent="center" cursor="grab"
 				onPress={_ -> studio.raiseSheet()} onPan={(g:Gesture) -> switch g.state {
@@ -65,7 +66,7 @@ class Sheets implements Markup {
 						studio.settleSheet(h, g.vy);
 					case _: dragged(0);
 				}}>
-				<view slot="sheet-handle"/>
+				<view style={Theme.sheetHandle}/>
 			</view>
 			<view flexGrow={1} minHeight={0} instant>{content(studio, studio.sheet())}</view>
 		</view>;
@@ -97,7 +98,7 @@ class Sheets implements Markup {
 		return <view padding={'0 ${Theme.PAD} 10'} rowGap={8}>
 			<view flexDirection="row" alignItems="center" columnGap={8} height={36} padding="0 10" borderRadius={Theme.RADIUS_M} background={c("well")}>
 				<image src={Icons.sparkles} width={Theme.ICON} height={Theme.ICON} color={c("accent")}/>
-				<field tag="prompt" slot="ask-input" aria-label="Prompt" value={text} placeholder={studio.context().label} onInput={e -> text(e.text)}
+				<field tag="prompt" style={Theme.askInput} aria-label="Prompt" value={text} placeholder={studio.context().label} onInput={e -> text(e.text)}
 					onKeyDown={e -> if (e.key == Key.ENTER) send()}/>
 			</view>
 			<Show when={studio.turn() != null}>{Prompt.transcript(studio)}</Show>

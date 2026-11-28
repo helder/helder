@@ -80,7 +80,7 @@ class Main implements Markup {
 		})));
 		#end
 		UiWindow.run(<Surface title={s.project == null ? "helder studio" : s.project.name + " · helder studio"} width={width} height={height} titlebar="inset"
-			theme={studio.Theme.sheet} background={studio.Theme.c("bg")} dark={true} ref={w -> {
+			theme={studio.Theme.tokens} background={studio.Theme.c("bg")} dark={true} ref={w -> {
 				window = w;
 				w.onFrame = () -> s.drawn();
 				s.open();

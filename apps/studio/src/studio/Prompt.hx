@@ -3,6 +3,7 @@ package studio;
 import helder.markdown.Markdown;
 import helder.markdown.MarkdownView;
 import helder.ui.*;
+import studio.Theme;
 import helder.view.*;
 import helder.view.Flow.*;
 import helder.view.graph.Graph.*;
@@ -27,19 +28,19 @@ class Prompt implements Markup {
 		return <view tag="ask-area" position="absolute" bottom={Theme.PAD} left={left(studio)} width={width(studio)} rowGap={6}
 			onPress={e -> e.stop()} onPointerDown={e -> e.stop()}>
 			<Show when={studio.turn() != null}>
-				<view tag="turn" slot="floating" padding="8 10">{transcript(studio)}</view>
+				<view tag="turn" style={Theme.floating} padding="8 10">{transcript(studio)}</view>
 			</Show>
-			<view tag="ask" slot="floating" flexDirection="row" alignItems="center" columnGap={8} height={34} padding="0 10">
+			<view tag="ask" style={Theme.floating} flexDirection="row" alignItems="center" columnGap={8} height={34} padding="0 10">
 				<image src={Icons.sparkles} width={Theme.ICON_S} height={Theme.ICON_S} color={c("accent-ink")}/>
-				<field tag="prompt" slot="ask-input" aria-label="Prompt" value={text} placeholder={studio.context().label} onInput={e -> text(e.text)}
+				<field tag="prompt" style={Theme.askInput} aria-label="Prompt" value={text} placeholder={studio.context().label} onInput={e -> text(e.text)}
 					onKeyDown={e -> if (e.key == Key.ENTER) send()}/>
 				<Show when={Turns.running(studio.turn())}>
-					<button tag="ask-stop" slot="button" aria-label="Stop" onPress={() -> studio.stopTurn()}>
+					<button tag="ask-stop" style={Theme.button} aria-label="Stop" onPress={() -> studio.stopTurn()}>
 						<text fontSize={Theme.SMALL}>Stop</text>
 					</button>
 				</Show>
 				<Show when={studio.turn() != null && !Turns.running(studio.turn())}>
-					<button tag="ask-clear" slot="button" aria-label="Clear" onPress={() -> studio.clearTurn()}>
+					<button tag="ask-clear" style={Theme.button} aria-label="Clear" onPress={() -> studio.clearTurn()}>
 						<text fontSize={Theme.SMALL}>Clear</text>
 					</button>
 				</Show>
@@ -64,7 +65,7 @@ class Prompt implements Markup {
 					<text color={c("fg")} fontSize={Theme.SMALL}>{turn().ask?.question ?? ""}</text>
 					<view flexDirection="row" columnGap={4}>
 						<For each={[for (i => o in turn().ask?.options ?? []) {i: i, name: o}]}>{(o:Read<{i:Int, name:String}>) ->
-							<button tag={"turn-option-" + o().i} slot="button" aria-label={o().name} onPress={() -> studio.answer(o().i)}>
+							<button tag={"turn-option-" + o().i} style={Theme.button} aria-label={o().name} onPress={() -> studio.answer(o().i)}>
 								<text fontSize={Theme.SMALL}>{o().name}</text>
 							</button>
 						}</For>

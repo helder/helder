@@ -2,6 +2,7 @@ package studio;
 
 import helder.gfx.Color;
 import helder.ui.*;
+import studio.Theme;
 import helder.view.*;
 import helder.view.Flow.*;
 import helder.view.graph.Graph.*;
@@ -31,7 +32,7 @@ class Watch implements Markup {
 					{CodePanel.view(studio)}
 					<Show when={blank(studio)}>
 						<view tag="blank" position="absolute" inset={0} alignItems="center" justifyContent="center" pointerEvents="none">
-							<view width={Theme.BLANK} maxWidth="90%" marginTop={-40} pointerEvents="auto">{Chat.input(studio, true)}</view>
+							<view width={Theme.BLANK} maxWidth="90%" margin="-40 0 0 0" pointerEvents="auto">{Chat.input(studio, true)}</view>
 						</view>
 					</Show>
 					<Show when={studio.playing() != null}>
@@ -82,7 +83,7 @@ class Watch implements Markup {
 			<Show when={WindowButtons.side() == "start"}><WindowControls/></Show>
 			<view tag="tab" flexDirection="row" alignItems="center" columnGap={8} height={28} padding="0 12" borderRadius={7} background={c("tab")}>
 				<view tag="tab-dot" width={6} height={6} borderRadius={3} background={Color.parse(dot(studio))} ref={(n:Node) -> pulse(n, () -> busy(studio))}
-					outlineWidth={studio.talk.questions() > 0 ? 1.5 : 0} outlineOffset={1.5} outlineColor={Color.parse(dot(studio))}/>
+					outline={studio.talk.questions() > 0 ? {width: 1.5, offset: 1.5, color: Color.parse(dot(studio))} : null}/>
 				<text fontSize={Theme.CHAT_SIZE} lineClamp={1}>{studio.project?.name ?? "helder studio"}</text>
 			</view>
 			<view flexGrow={1}/>
@@ -198,7 +199,7 @@ class Watch implements Markup {
 			running = true;
 			Clock.addFor(n, now -> {
 				var still = !on();
-				n.style.opacity = still ? 1 : 0.35 + 0.65 * (0.5 - 0.5 * Math.cos(now / 1.4 * Math.PI * 2));
+				n.style = n.style.with({opacity: still ? 1 : 0.35 + 0.65 * (0.5 - 0.5 * Math.cos(now / 1.4 * Math.PI * 2))});
 				if (still) running = false;
 				return !still;
 			});

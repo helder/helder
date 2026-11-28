@@ -42,10 +42,10 @@ class Crash implements Markup {
 	}
 
 	public static function view(studio:Studio, crash:Crash, reload:Void->Void):View
-		return <view tag="crash-layer" slot="floating" position="absolute" inset={0} alignItems="center" justifyContent="center" padding={16}
+		return <view tag="crash-layer" style={Theme.floating} position="absolute" inset={0} alignItems="center" justifyContent="center" padding={16}
 			background="rgba(11,11,13,0.72)">
 			<view tag="crash" role="alertdialog" aria-label="The studio stopped" width={560} maxWidth="100%" maxHeight="100%" padding={16} rowGap={10}
-				background={c("bg")} borderRadius={Theme.RADIUS_M} boxShadow={Theme.POPOVER} borderWidth={1} borderColor={c("line")}>
+				background={c("bg")} borderRadius={Theme.RADIUS_M} shadows={Theme.POPOVER} borderWidth={1} borderColor={c("line")}>
 				<text fontSize={13} fontWeight={Theme.MEDIUM}>The studio stopped what it was doing</text>
 				<text color={c("red")}>{crash.message}</text>
 				<Show when={crash.where != ""}>
@@ -57,7 +57,7 @@ class Crash implements Markup {
 					</scroll>
 				</Show>
 				<view flexDirection="row" justifyContent="end" columnGap={8}>
-					<button tag="crash-reload" slot="primary" aria-label="Reload" onPress={reload}>
+					<button tag="crash-reload" style={Theme.primary} aria-label="Reload" onPress={reload}>
 						<text>Reload</text>
 					</button>
 				</view>
