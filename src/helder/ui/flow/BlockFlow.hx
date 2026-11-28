@@ -1221,7 +1221,7 @@ class BlockFlow implements FormattingContext {
 			ih = 150;
 		}
 		// (size containment: no natural size but contain-intrinsic-size's, no natural ratio, Contain 2 §3.1)
-		if (box.style.containment.has(Size)) {
+		if (Ratio.sizeContained(box)) {
 			iw = box.style.intrinsicSize(true);
 			ih = box.style.intrinsicSize(false);
 		}

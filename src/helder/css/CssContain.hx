@@ -38,7 +38,7 @@ enum abstract CssContain(Int) from Int to Int {
 		return has(Layout) || has(Paint);
 
 	@:allow(helder.css)
-	static function of(contain:Array<CssTerm>, visibility:Null<String>, display:CssDisplay):CssContain {
+	static function of(contain:Array<CssTerm>, visibility:Null<String>, display:CssDisplay, replaced:Bool):CssContain {
 		var c = 0;
 		for (t in contain) switch t {
 			case Keyword("strict"): c |= Size | Layout | Style | Paint;
@@ -56,7 +56,7 @@ enum abstract CssContain(Int) from Int to Int {
 		// (captions are block containers in the wrapper, outside the table grid)
 		var internal = outer == CssOuterDisplay.Internal && inner != CssInnerDisplay.TableCaption;
 		var none = outer == CssOuterDisplay.None || outer == CssOuterDisplay.Contents
-			|| internal && inner != CssInnerDisplay.TableCell || outer == CssOuterDisplay.Inline && inner == CssInnerDisplay.Flow;
+			|| internal && inner != CssInnerDisplay.TableCell || !replaced && outer == CssOuterDisplay.Inline && inner == CssInnerDisplay.Flow;
 		if (none) return c & Style;
 		if (inner == CssInnerDisplay.Table || internal) c &= ~(Size | InlineSize);
 		return c;

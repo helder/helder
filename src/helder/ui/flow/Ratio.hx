@@ -1,6 +1,7 @@
 package helder.ui.flow;
 
 import helder.ui.box.Box;
+import helder.ui.box.BoxStyle;
 
 // A box's preferred aspect ratio (CSS Sizing 4 §5): aspect-ratio's, or a
 // replaced element's natural one where it says auto. Sizes go through it
@@ -30,10 +31,17 @@ class Ratio {
 
 	static function natural(box:Box):Float {
 		// (size containment: none, Contain 2 §3.1)
-		if (box.kind != BlockReplaced && box.kind != InlineReplaced || box.image == null && box.svg == null || box.style.containment.has(Size)) return Math.NaN;
+		if (box.kind != BlockReplaced && box.kind != InlineReplaced || box.image == null && box.svg == null || sizeContained(box)) return Math.NaN;
 		if (box.image == null) return box.svg.ratio;
 		var w = box.image.width, h = box.image.height;
 		return w > 0 && h > 0 ? w / h : Math.NaN;
+	}
+
+	// Replaced inlines are atomic even when their computed display is inline flow.
+	public static function sizeContained(box:Box):Bool {
+		var s = box.style;
+		return s.containment.has(Size) || box.kind == InlineReplaced && !s.anonymous && s.inner == BoxStyle.FLOW
+			&& s.css?.containment(true).has(Size) == true;
 	}
 
 	static function border(box:Box):Bool {
