@@ -160,7 +160,6 @@ class NodeRenderer #if !macro implements helder.view.Renders<Node> #end {
 		if (role != null) semantics(n).role = role;
 		switch n.tag {
 			case "button": n.focusable = true;
-			case "legend": n.legend = true;
 			case "h1" | "h2" | "h3" | "h4" | "h5" | "h6":
 				semantics(n).level = Std.parseInt(n.tag.substr(1));
 				n.style = helder.ui.controls.Look.current().part(n.tag);

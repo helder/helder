@@ -100,25 +100,32 @@ class Attrs {
 
 	// (v as p's field name; false: no such style attribute)
 	public static function set(p:Props, name:String, v:Dynamic):Bool {
-		// (an enum's value: typed, else its name as CSS writes it)
+		// (an enum's value: typed, else its name as CSS writes it or as the enum has it, lower case without - or _
+		// as a literal is checked when built (AttrNames.key); another word a mistake)
 		inline function word():String
-			return Std.string(v).toLowerCase();
+			return key(Std.string(v));
 		switch name {
 			case "visibility":
-				p.visibility = v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.Visibility) : word() == "hidden" ? Hidden : Visible;
+				p.visibility = v == null ? null : !Std.isOfType(v, String) ? (v : helder.ui.Visibility) : switch word() {
+					case "visible": Visible;
+					case "hidden": Hidden;
+					case _: bad(v, "Visibility");
+				}
 			case "userSelect":
 				p.userSelect = v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.UserSelect) : switch word() {
 					case "none": None;
 					case "text": Text;
 					case "all": All;
-					case _: Auto;
+					case "auto": Auto;
+					case _: bad(v, "UserSelect");
 				}
 			case "textTransform":
 				p.textTransform = v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.TextTransform) : switch word() {
 					case "uppercase": Uppercase;
 					case "lowercase": Lowercase;
 					case "capitalize": Capitalize;
-					case _: None;
+					case "none": None;
+					case _: bad(v, "TextTransform");
 				}
 			case "wordSpacing":
 				p.wordSpacing = num(v);
@@ -126,19 +133,22 @@ class Attrs {
 				p.overflowWrap = v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.OverflowWrap) : switch word() {
 					case "normal": Normal;
 					case "anywhere": Anywhere;
-					case _: BreakWord;
+					case "breakword": BreakWord;
+					case _: bad(v, "OverflowWrap");
 				}
 			case "wordBreak":
 				p.wordBreak = v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.WordBreak) : switch word() {
-					case "break-all" | "breakall": BreakAll;
-					case "keep-all" | "keepall": KeepAll;
-					case _: Normal;
+					case "breakall": BreakAll;
+					case "keepall": KeepAll;
+					case "normal": Normal;
+					case _: bad(v, "WordBreak");
 				}
 			case "hyphens":
 				p.hyphens = v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.Hyphens) : switch word() {
 					case "none": None;
 					case "auto": Auto;
-					case _: Manual;
+					case "manual": Manual;
+					case _: bad(v, "Hyphens");
 				}
 			case "fontFeatureSettings":
 				p.fontFeatureSettings = v == null ? null : Std.string(v);
@@ -151,14 +161,19 @@ class Attrs {
 			case "textUnderlineOffset":
 				p.textUnderlineOffset = num(v);
 			case "fieldSizing":
-				p.fieldSizing = v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.FieldSizing) : word() == "content" ? Content : Fixed;
+				p.fieldSizing = v == null ? null : !Std.isOfType(v, String) ? (v : helder.ui.FieldSizing) : switch word() {
+					case "content": Content;
+					case "fixed": Fixed;
+					case _: bad(v, "FieldSizing");
+				}
 			case "outlineStyle":
 				p.outlineStyle = v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.OutlineStyle) : switch word() {
 					case "none": None;
 					case "solid": Solid;
 					case "dashed": Dashed;
 					case "dotted": Dotted;
-					case _: Auto;
+					case "auto": Auto;
+					case _: bad(v, "OutlineStyle");
 				}
 			case "scrollbarColor":
 				p.scrollbarColor = tint(v);
@@ -194,18 +209,20 @@ class Attrs {
 			case "transition":
 				p.transition = v == null ? null : Std.isOfType(v, String) ? helder.ui.Transition.parse(v) : v;
 			case "display":
-				p.display = v == null ? null : switch Std.string(v) {
+				p.display = v == null ? null : !Std.isOfType(v, String) ? v : switch word() {
 					case "none": None;
 					case "block": Block;
 					case "grid": Grid;
-					case _: Flex;
+					case "flex": Flex;
+					case _: bad(v, "Display");
 				}
 			case "flexDirection":
-				p.flexDirection = v == null ? null : switch Std.string(v) {
+				p.flexDirection = v == null ? null : !Std.isOfType(v, String) ? v : switch word() {
 					case "row": Row;
-					case "row-reverse": RowReverse;
-					case "column-reverse": ColumnReverse;
-					case _: Column;
+					case "rowreverse": RowReverse;
+					case "columnreverse": ColumnReverse;
+					case "column": Column;
+					case _: bad(v, "Direction");
 				}
 			case "flexWrap":
 				p.flexWrap = v == null ? null : v == true || v == "wrap" || v == "wrap-reverse";
@@ -214,25 +231,27 @@ class Attrs {
 			case "alignSelf":
 				p.alignSelf = align(v);
 			case "justifyContent":
-				p.justifyContent = v == null ? null : switch Std.string(v) {
-					case "flex-end" | "end": End;
+				p.justifyContent = v == null ? null : !Std.isOfType(v, String) ? v : switch word() {
+					case "flexstart" | "start": Start;
+					case "flexend" | "end": End;
 					case "center": Center;
-					case "space-between": SpaceBetween;
-					case "space-around": SpaceAround;
-					case "space-evenly": SpaceEvenly;
+					case "spacebetween": SpaceBetween;
+					case "spacearound": SpaceAround;
+					case "spaceevenly": SpaceEvenly;
 					case "normal": Normal;
-					case _: Start;
+					case _: bad(v, "Justify");
 				}
 			case "alignContent":
-				p.alignContent = v == null ? null : switch Std.string(v) {
-					case "flex-start" | "start": Start;
-					case "flex-end" | "end": End;
+				p.alignContent = v == null ? null : !Std.isOfType(v, String) ? v : switch word() {
+					case "flexstart" | "start": Start;
+					case "flexend" | "end": End;
 					case "center": Center;
 					case "stretch": Stretch;
-					case "space-between": SpaceBetween;
-					case "space-around": SpaceAround;
-					case "space-evenly": SpaceEvenly;
-					case _: Normal;
+					case "spacebetween": SpaceBetween;
+					case "spacearound": SpaceAround;
+					case "spaceevenly": SpaceEvenly;
+					case "normal": Normal;
+					case _: bad(v, "AlignContent");
 				}
 			case "flexGrow":
 				p.flexGrow = num(v);
@@ -285,16 +304,18 @@ class Attrs {
 			case "opacity":
 				p.opacity = num(v);
 			case "overflow":
-				p.overflow = v == null ? null : switch Std.string(v) {
+				p.overflow = v == null ? null : !Std.isOfType(v, String) ? v : switch word() {
 					case "hidden" | "clip": Hidden;
 					case "scroll" | "auto": Scroll;
-					case _: Visible;
+					case "visible": Visible;
+					case _: bad(v, "Overflow");
 				}
 			case "position":
-				p.position = v == null ? null : switch Std.string(v) {
+				p.position = v == null ? null : !Std.isOfType(v, String) ? v : switch word() {
 					case "absolute": Absolute;
 					case "sticky": Sticky;
-					case _: Relative;
+					case "relative": Relative;
+					case _: bad(v, "Position");
 				}
 			case "top":
 				p.top = size(v);
@@ -315,7 +336,11 @@ class Attrs {
 			case "fontFamily":
 				p.fontFamily = v;
 			case "fontStyle":
-				p.fontStyle = v == null ? null : v == "italic" || v == helder.ui.FontStyle.Italic ? helder.ui.FontStyle.Italic : helder.ui.FontStyle.Normal;
+				p.fontStyle = v == null ? null : !Std.isOfType(v, String) ? (v : helder.ui.FontStyle) : switch word() {
+					case "italic": helder.ui.FontStyle.Italic;
+					case "normal": helder.ui.FontStyle.Normal;
+					case _: bad(v, "FontStyle");
+				}
 			case "lineHeight":
 				p.lineHeight = num(v);
 			case "letterSpacing":
@@ -323,14 +348,19 @@ class Attrs {
 			case "textAlign":
 				p.textAlign = v;
 			case "textWrap":
-				p.textWrap = v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.TextWrap) : switch Std.string(v) {
+				p.textWrap = v == null ? null : !Std.isOfType(v, String) ? (v : helder.ui.TextWrap) : switch word() {
 					case "nowrap": NoWrap;
 					case "balance": Balance;
-					case _: Wrap;
+					case "wrap": Wrap;
+					case _: bad(v, "TextWrap");
 				}
 			case "textOverflow":
-				p.textOverflow = v == null ? null : v == "ellipsis" || v == helder.ui.TextOverflow.Ellipsis ? helder.ui.TextOverflow.Ellipsis : v == "middle"
-					|| v == helder.ui.TextOverflow.Middle ? helder.ui.TextOverflow.Middle : helder.ui.TextOverflow.Clip;
+				p.textOverflow = v == null ? null : !Std.isOfType(v, String) ? (v : helder.ui.TextOverflow) : switch word() {
+					case "ellipsis": helder.ui.TextOverflow.Ellipsis;
+					case "middle": helder.ui.TextOverflow.Middle;
+					case "clip": helder.ui.TextOverflow.Clip;
+					case _: bad(v, "TextOverflow");
+				}
 			case "lineClamp":
 				p.lineClamp = v == null ? null : Std.int(num(v));
 			case "textDecoration":
@@ -338,18 +368,27 @@ class Attrs {
 			case "cursor":
 				p.cursor = v;
 			case "pointerEvents":
-				p.pointerEvents = v == null ? null : Std.string(v) == "none" ? None : Auto;
+				p.pointerEvents = v == null ? null : switch word() {
+					case "none": None;
+					case "auto": Auto;
+					case _: bad(v, "PointerEvents");
+				}
 			case "direction":
-				p.direction = v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.Dir) : Std.string(v) == "rtl" ? Rtl : Ltr;
+				p.direction = v == null ? null : !Std.isOfType(v, String) ? (v : helder.ui.Dir) : switch word() {
+					case "rtl": Rtl;
+					case "ltr": Ltr;
+					case _: bad(v, "Dir");
+				}
 			case "fontVariantNumeric":
 				p.fontVariantNumeric = v == null ? null : Std.string(v);
 			case "aspectRatio":
 				p.aspectRatio = ratio(v);
 			case "scrollbarWidth":
-				p.scrollbarWidth = v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.ScrollbarWidth) : switch Std.string(v) {
+				p.scrollbarWidth = v == null ? null : !Std.isOfType(v, String) ? (v : helder.ui.ScrollbarWidth) : switch word() {
 					case "thin": Thin;
 					case "none": None;
-					case _: Auto;
+					case "auto": Auto;
+					case _: bad(v, "ScrollbarWidth");
 				}
 			case "justifyItems":
 				p.justifyItems = align(v);
@@ -383,21 +422,29 @@ class Attrs {
 		];
 
 	static function border(v:Dynamic):Null<helder.ui.BorderStyle>
-		return v == null ? null : Std.isOfType(v, Int) ? (v : helder.ui.BorderStyle) : switch Std.string(v) {
+		return v == null ? null : !Std.isOfType(v, String) ? (v : helder.ui.BorderStyle) : switch key(v) {
 			case "dashed": Dashed;
 			case "dotted": Dotted;
-			case _: Solid;
+			case "solid": Solid;
+			case _: bad(v, "BorderStyle");
 		}
 
 	static function align(v:Dynamic):Null<Align>
-		return v == null ? null : switch Std.string(v) {
-			case "flex-start" | "start": Start;
-			case "flex-end" | "end": End;
+		return v == null ? null : !Std.isOfType(v, String) ? (v : Align) : switch key(v) {
+			case "flexstart" | "start": Start;
+			case "flexend" | "end": End;
 			case "center": Center;
 			case "baseline": Baseline;
 			case "auto": Auto;
-			case _: Stretch;
+			case "stretch": Stretch;
+			case _: bad(v, "Align");
 		}
+
+	static function key(v:String):String
+		return v.replace("-", "").replace("_", "").toLowerCase();
+
+	static function bad(v:Dynamic, type:String):Dynamic
+		throw 'helder.ui: $v is not a $type';
 
 	// (CSS's text-decoration-line words: underline, line-through, overline, none)
 	static function decoration(s:String):Int {

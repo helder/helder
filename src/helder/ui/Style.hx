@@ -606,6 +606,8 @@ final class Style {
 		var k = write(p);
 		var s = interned.get(k);
 		if (s != null) return s;
+		// (parsed now: a mistake throws where it is written, not where it is resolved)
+		if (p.fontFeatureSettings != null) helder.text.FontFeature.parse(p.fontFeatureSettings);
 		// (styles made of values that change every frame, a dragged width's: forgotten past a bound, their nodes
 		// keeping theirs, only sharing lost)
 		if (internedCount >= BOUND) {
@@ -642,13 +644,14 @@ final class Style {
 			case EObjectDecl(f): f;
 			case _: return macro helder.ui.Style.Props.from($e);
 		}
-		var sets = [macro var p = new helder.ui.Style.Props()];
+		// (a name no caller's value reads: `height: p.height` read this p)
+		var sets = [macro var __props = new helder.ui.Style.Props()];
 		for (f in fields) {
 			var n = f.field, v = f.expr;
-			if (VARIANTS.indexOf(n) >= 0) sets.push(macro @:pos(v.pos) p.$n = ${typed(v)}) else if (n == "group") sets.push(macro @:pos(v.pos) p.group = ${group(v)}) else if (FIELDS.indexOf(n) >= 0)
-				sets.push(macro @:pos(v.pos) p.$n = $v) else Context.error('helder.ui: a style has no field $n' + near(n), v.pos);
+			if (VARIANTS.indexOf(n) >= 0) sets.push(macro @:pos(v.pos) __props.$n = ${typed(v)}) else if (n == "group") sets.push(macro @:pos(v.pos) __props.group = ${group(v)}) else if (FIELDS.indexOf(n) >= 0)
+				sets.push(macro @:pos(v.pos) __props.$n = $v) else Context.error('helder.ui: a style has no field $n' + near(n), v.pos);
 		}
-		sets.push(macro p);
+		sets.push(macro __props);
 		return macro @:pos(e.pos) $b{sets};
 	}
 
@@ -673,13 +676,13 @@ final class Style {
 			case EObjectDecl(f): f;
 			case _: Context.error("helder.ui: a style's group is a literal of its states' styles", e.pos);
 		}
-		var sets = [macro var g = new helder.ui.Style.GroupProps()];
+		var sets = [macro var __group = new helder.ui.Style.GroupProps()];
 		for (f in fields) {
 			var n = f.field;
 			if (GROUP_STATES.indexOf(n) < 0) Context.error('helder.ui: a group has no state $n (${GROUP_STATES.join(", ")})', f.expr.pos);
-			sets.push(macro g.$n = ${typed(f.expr)});
+			sets.push(macro __group.$n = ${typed(f.expr)});
 		}
-		sets.push(macro g);
+		sets.push(macro __group);
 		return macro $b{sets};
 	}
 

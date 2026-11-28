@@ -111,9 +111,6 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	public var hovered(default, null) = false;
 	public var pressed(default, null) = false;
 	public var focused(default, null) = false;
-	// a legend (a page's legend element): its parent's first, as a fieldset's
-	// rendered legend, no flex item (Layout: no gap after it in a column)
-	public var legend = false;
 	// the page's body: the node whose text the window's layers inherit, as a page's popups its body's (Ui.body)
 	public var body(default, set) = false;
 

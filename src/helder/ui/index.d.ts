@@ -605,9 +605,6 @@ export declare class Node {
 	readonly hovered: boolean;
 	readonly pressed: boolean;
 	readonly focused: boolean;
-	// a legend (a page's legend element): its parent's first, as a fieldset's
-	// rendered legend, no flex item (Layout: no gap after it in a column)
-	legend: boolean;
 	// the page's body: the node whose text the window's layers inherit, as a page's popups its body's (Ui.body)
 	body: boolean;
 	// its subtree's theme: its tokens' values (null: its parent's, else the window's, Ui.theme)

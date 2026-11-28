@@ -25,6 +25,11 @@ function tests() {
 			equals(Style.of({textShadow: []}).props.textShadow.length, 0);
 			equals(Style.of({width: "calc(50% - 2px)"}) == Style.of({width: "calc(50% + 2px)"}), false);
 		});
+		test("a literal's values read the caller's names, p and g too", () -> {
+			var p = {height: 200.0}, g = {opacity: 0.5};
+			equals(Style.of({overflow: Scroll}).with({height: p.height}) == Style.of({overflow: Scroll, height: 200}), true);
+			equals(Style.of({group: {hover: {opacity: g.opacity}}}).props.group.hover.opacity, 0.5);
+		});
 		test("with(): a variant merged, nested ones too", () -> {
 			var s = Style.of({hover: {background: 0xFF000001}, selected: {hover: {color: 0xFF000002}}});
 			var w = s.with({hover: {opacity: 0.5}, selected: {padding: 2}});
@@ -81,6 +86,15 @@ function tests() {
 			equals([p.flexGrow, p.flexShrink], [2.0, 0.0]);
 			equals([(p.top : Len), p.right, p.bottom, p.left], [Px(1), Px(2), Px(1), Px(2)]);
 			equals(Math.isNaN((p.margin : Array<Float>)[1]), true);
+			// (an enum's value typed, as CSS or the enum names it; another word thrown)
+			Attrs.set(p, "justifyContent", Justify.Center);
+			Attrs.set(p, "display", "Grid");
+			Attrs.set(p, "alignItems", "flex-end");
+			equals([p.justifyContent == Center, p.display == Grid, p.alignItems == End], [true, true, true]);
+			equals(try {
+				Attrs.set(p, "position", "sideways");
+				"";
+			} catch (e:Dynamic) Std.string(e), "helder.ui: sideways is not a Position");
 			// (over a node's style, the style itself kept)
 			var n = node(Style.of({padding: 3}));
 			equals(n.styleAttr("opacity", 0.5), true);

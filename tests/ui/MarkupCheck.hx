@@ -49,7 +49,6 @@ class MarkupCheck implements Markup {
 		password();
 		fieldKeyboard();
 		statesStyle();
-		fieldsetLegend();
 		balancedText();
 		liveRegions();
 		focusEvents();
@@ -345,28 +344,6 @@ class MarkupCheck implements Markup {
 			&& q.width == w, p.lineCount + " " + p.width + " " + q.width);
 	}
 
-	// a fieldset's legend (CSS's rendered legend): no gap after it, its
-	// margin kept; the next description a gap under, again as the one
-	// before it goes
-	static function fieldsetLegend() {
-		var ui = new Ui(new MonoText(), 400, 300), first = signal(true);
-		Render.render(<view padding={10}>
-			<fieldset tag="set" rowGap={24}>
-				<legend tag="legend" margin={[0, 0, 12, 0]}>Profile</legend>
-				<Show when={first}><p tag="d0">Before</p></Show>
-				<p tag="d1">About</p>
-			</fieldset>
-		</view>, ui.root);
-		ui.update();
-		var legend = ui.root.find("legend"), d0 = ui.root.find("d0"), d1 = ui.root.find("d1");
-		check("fieldset: the legend's margin, no gap; the next description a gap under",
-			d0.y == legend.y + legend.height + 12 && d1.y == d0.y + d0.height + 24, '${legend.y} ${legend.height} ${d0.y} ${d0.height} ${d1.y}');
-		first(false);
-		flush();
-		ui.update();
-		check("fieldset: the description before gone, the next right after the legend", d1.y == legend.y + legend.height + 12, '${legend.y} ${legend.height} ${d1.y} ' + [for (c in d1.parent.children) c.tag].join(","));
-	}
-
 	// a part's states as signals (React Aria's render props): a node's
 	// style a function of them (states), over its own style, taken back
 	// when it no longer gives a property
@@ -508,8 +485,10 @@ class MarkupCheck implements Markup {
 		ui.pointerDown(6, 6, 1);
 		ui.pointerMove(30, 9);
 		ui.update();
-		check("grid: a marquee is a node with its look's part",
-			grid.find("marquee").style == helder.ui.controls.Look.base.part("grid-marquee").with({position: Absolute, pointerEvents: None}));
+		// (the part with its place, and the rectangle dragged)
+		var marquee = grid.find("marquee"), r = marquee.props();
+		check("grid: a marquee is a node with its look's part", marquee.style == helder.ui.controls.Look.base.part("grid-marquee")
+			.with({position: Absolute, pointerEvents: None, left: r.left, top: r.top, width: r.width, height: r.height}));
 		ui.pointerMove(130, 148);
 		ui.update();
 		check("grid: the marquee intersects cells, not their gaps", s.has("File 0") && s.has("File 1") && !s.has("File 2"));
