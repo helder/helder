@@ -105,6 +105,30 @@ function tests() {
 			equals(c.regions.join(","), "0,0,4,4");
 		});
 
+		test("a kept frame: a node restyled damages its box, not its rounded and shadowed neighbours'", () -> {
+			var ui = new helder.ui.Ui(null, 100, 100), c = new SoftCanvas();
+			c.keep = true;
+			var look = helder.ui.Style.of({height: 20, margin: [0, 0, 10, 0], borderRadius: 4, background: 0xFF000001, shadows: [{x: 0, y: 1, blur: 2, color: 0x40000000}]});
+			var rows = [for (_ in 0...3) new helder.ui.Node()];
+			for (r in rows) {
+				r.style = look;
+				ui.root.append(r);
+			}
+			function frame() {
+				ui.update();
+				c.begin(100, 100, Color.WHITE);
+				ui.paint(c);
+			}
+			frame();
+			frame();
+			rows[1].style = look.with({background: 0xFF000002});
+			frame();
+			var d = ui.damage;
+			equals(d.all, false);
+			equals(d.count, 1);
+			assert(d.y0(0) >= 20 && d.y1(0) <= 70, 'damaged ${d.y0(0)} to ${d.y1(0)}');
+		});
+
 		test("a group past a megabyte, frame after frame", () -> {
 			var c = new SoftCanvas();
 			c.groups = true;
