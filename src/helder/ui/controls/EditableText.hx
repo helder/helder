@@ -363,6 +363,13 @@ class EditableText extends TextNode implements PlatformEditorListener {
 	var placeholderLaid:Null<Paragraph> = null;
 	var placeholderFont:Null<Font> = null;
 
+	// the placeholder's colour: its style's placeholder variant's where it has one (a CSS module's ::placeholder),
+	// else placeholderColor
+	function placeholderShown():Color {
+		var c = (styled ?? style).at(states | Style.PLACEHOLDER, scope().dark).color;
+		return c == null || (styled ?? style).props.placeholder == null ? placeholderColor : @:privateAccess helder.ui.Resolve.tint(c, scope(), textColor());
+	}
+
 	// the placeholder laid out (in the text's direction), kept while it,
 	// the font and the width are the same
 	function placeholderParagraph(engine:TextEngine, width:Float):Paragraph {
@@ -721,9 +728,10 @@ class EditableText extends TextNode implements PlatformEditorListener {
 		editorStart = selectionStart;
 		editorEnd = selectionEnd;
 		var f = font(), c = textColor(), a = props().textAlign ?? (rtl() ? Right : Left), bg = behind();
-		var key = f.family + "|" + f.size + "|" + f.weight + "|" + f.italic + "|" + (c : Int) + "|" + (bg : Int) + "|" + placeholder + "|" + (placeholderColor : Int) + "|" + a + "|" + secret;
+		var pc = placeholderShown();
+		var key = f.family + "|" + f.size + "|" + f.weight + "|" + f.italic + "|" + (c : Int) + "|" + (bg : Int) + "|" + placeholder + "|" + (pc : Int) + "|" + a + "|" + secret;
 		if (key != editorStyle) {
-			editor.setStyle(f, c, bg, placeholder, placeholderColor, a, secret);
+			editor.setStyle(f, c, bg, placeholder, pc, a, secret);
 			editorStyle = key;
 		}
 		var be = used.borderEdges, pad = used.paddingEdges;

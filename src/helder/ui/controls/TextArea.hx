@@ -143,8 +143,9 @@ class TextArea extends EditableText {
 		}
 		if (text.length == 0 && composition == "" && placeholder != "") {
 			var pp = placeholderParagraph(ui.text, width);
-			paintTextShadows(canvas, pp, x, y, aw, align, placeholderColor);
-			canvas.text(pp, x, y, aw, align, placeholderColor);
+			var pc = placeholderShown();
+			paintTextShadows(canvas, pp, x, y, aw, align, pc);
+			canvas.text(pp, x, y, aw, align, pc);
 		} else {
 			paintTextShadows(canvas, p, x, top, aw, align, textColor());
 			canvas.text(p, x, top, aw, align, textColor());

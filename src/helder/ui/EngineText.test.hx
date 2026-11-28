@@ -15,6 +15,10 @@ function tests() {
 	function near(a:Float, b:Float)
 		equals(Math.abs(a - b) < 1e-6, true, '$a, $b');
 	describe("engine text", () -> {
+		test("a line-through of a paragraph not drawn yet", () -> {
+			var p = engine.layout("Buy milk", font, Math.NaN);
+			equals(p.decoration(0, 8, LineThrough, 1).length, 1);
+		});
 		test("lines of the line height, min-content no wider than the text", () -> {
 			for (t in [{text: "Hello world", lines: 1}, {text: "a\nbb\nccc", lines: 3}, {text: "", lines: 1}]) {
 				var p = engine.layout(t.text, font, Math.NaN);

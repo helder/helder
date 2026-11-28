@@ -1131,8 +1131,11 @@ class Ui extends ScrollHost {
 			w.shift(dx, dy);
 			if (dl != null) dl.cullShift(dx, dy);
 		}
-		var grouped = n.children.length > 0 || n.exits != null || n.hasContent()
-			&& ((s.backgroundColor >>> 24) > 0 || s.borderPx(0) + s.borderPx(1) + s.borderPx(2) + s.borderPx(3) > 0);
+		// (more than one thing drawn where they overlap: its children, its content over its box, its box's
+		// background under its border or shadows, which the engine's painter draws one by one)
+		var bordered = s.borderPx(0) + s.borderPx(1) + s.borderPx(2) + s.borderPx(3) > 0, filled = (s.backgroundColor >>> 24) > 0;
+		var grouped = n.children.length > 0 || n.exits != null || n.hasContent() && (filled || bordered) || (filled || bordered) && s.shadows != null
+			|| filled && bordered;
 		if (mv != null) mv.grouped = grouped && mv.fades();
 		var tagged = mv != null && composing.mover(mv);
 		if (tagged) w.all();

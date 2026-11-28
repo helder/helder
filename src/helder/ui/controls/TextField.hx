@@ -77,8 +77,9 @@ class TextField extends EditableText {
 		// (its text shadows under it, the placeholder's too)
 		if (text.length == 0 && composition == "" && placeholder != "") {
 			var pp = placeholderParagraph(ui.text, Math.NaN);
-			paintTextShadows(canvas, pp, x, y, width, fieldAlign(), placeholderColor);
-			canvas.text(pp, x, y, width, fieldAlign(), placeholderColor);
+			var pc = placeholderShown();
+			paintTextShadows(canvas, pp, x, y, width, fieldAlign(), pc);
+			canvas.text(pp, x, y, width, fieldAlign(), pc);
 		} else {
 			paintTextShadows(canvas, p, ox, y, p.width, Left, textColor());
 			canvas.text(p, ox, y, p.width, Left, textColor());

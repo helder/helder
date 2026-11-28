@@ -465,6 +465,8 @@ class EngineParagraph extends RunParagraph {
 		lineWidth:Float
 	}> {
 		var out = [];
+		// (its glyphs placed first: a paragraph not drawn yet has no faces)
+		ready();
 		if (end <= start || faces.length == 0) return out;
 		var face = faces[0], sz = size * scale;
 		var t = Math.max(1, Math.round(thickness == null || Math.isNaN(thickness) ? sz / 10 : thickness * scale)), ascent = face.ascender * sz / face.unitsPerEm;
