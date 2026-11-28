@@ -149,11 +149,11 @@ function tests() {
 			equals(StringTools.hex(pixel(c, 50, 19), 8), "FF0000FF");
 		});
 
-		test("a border under a device pixel: one wide, not lost (half scale)", () -> {
+		test("a border at half scale: half a device pixel, drawn, not lost", () -> {
 			var ui = new helder.ui.Ui(null, 100, 60), c = new SoftCanvas();
 			ui.scale = c.scale = 0.5;
 			var n = new helder.ui.Node();
-			// (its bottom at 44, a device pixel's edge: its 1 px border half a device pixel above it)
+			// (its bottom at 43, inside a device pixel: its 1 px border half of it)
 			n.style = helder.ui.Style.of({height: 43, borderWidth: [0, 0, 1, 0], borderColor: 0xFFFF0000});
 			ui.root.append(n);
 			ui.update();

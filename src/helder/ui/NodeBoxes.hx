@@ -102,8 +102,12 @@ class NodeBoxes {
 			relay(c);
 	}
 
-	inline function snap(v:Float):Float
-		return Math.fround(v * scale) / scale;
+	// (to device pixels where they are finer than points; a drawing smaller than its points, a thumbnail's, to
+	// whole points, as at 1: snapped coarser, its layout would move)
+	inline function snap(v:Float):Float {
+		var k = scale < 1 ? 1 : scale;
+		return Math.fround(v * k) / k;
+	}
 
 	// (a node's box: made, or styled again with its children's where it is dirty; its ancestors' caches let go)
 	function sync(n:Node):Box {

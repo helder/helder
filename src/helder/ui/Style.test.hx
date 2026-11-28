@@ -301,6 +301,14 @@ function tests() {
 				equals(menu.absX + menu.width <= size[0], true);
 			}
 		});
+		test("a field on one line, whatever separators its value holds", () -> {
+			var ui = new Ui(new EngineText(), 240, 180), field = new helder.ui.controls.TextField();
+			field.setText("one\u2028two\u2029three\u0085four\nfive");
+			ui.root.append(field);
+			ui.update();
+			equals(field.layoutText(ui.text, Math.NaN).lineCount, 1);
+			equals(field.text.length, 23);
+		});
 		test("a content size: its keyword the box style's", () -> {
 			var s = Style.of({width: "min-content", maxWidth: "fit-content", flexBasis: "max-content"});
 			var ui = new Ui(null, 200, 200), n = node(s);

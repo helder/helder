@@ -60,10 +60,11 @@ class Borders {
 
 	static final SIDES = ["top", "right", "bottom", "left"];
 
-	// The device pixels a unit p draws in (a window's painter's; else 1), what box edges snap to (at).
+	// The device pixels a unit p draws in (a window's painter's; else 1; at least 1: a thumbnail's whole points,
+	// as its layout's), what box edges snap to (at).
 	public static function grid(p:Painter):Float {
 		var u = Std.downcast(p, UiPainter);
-		return u == null ? 1 : u.pixels;
+		return u == null || u.pixels < 1 ? 1 : u.pixels;
 	}
 
 	public static inline function at(v:Float, k:Float):Float

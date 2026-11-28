@@ -33,6 +33,16 @@ class TextField extends EditableText {
 	override function pasted(t:String):String
 		return StringTools.replace(StringTools.replace(StringTools.replace(t, "\r\n", " "), "\n", " "), "\r", " ");
 
+	// (on one line, whatever its value holds: a line or paragraph separator, a next line, a vertical tab or form
+	// feed drawn as a space, as an input draws them; one for one, its indices kept)
+	override function shownText():String {
+		var s = super.shownText();
+		for (c in BREAKS) if (s.indexOf(c) >= 0) s = StringTools.replace(s, c, " ");
+		return s;
+	}
+
+	static final BREAKS = ["\u2028", "\u2029", "\u0085", "\x0B", "\x0C"];
+
 	override function laid():Null<Paragraph>
 		return ui == null ? null : layoutText(ui.text, Math.NaN);
 
