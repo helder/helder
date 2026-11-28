@@ -61,8 +61,7 @@ class Space {
 	public var pageTop = 0.0;
 	// what must still fit below an in-flow box's content there: its cloned ancestors' bottom borders and padding
 	public var reserve = 0.0;
-	// no pixel grid (print, PagedView's): a collapsed border split in halves exactly, and the fonts' metrics and
-	// leading unrounded (InlineConstraints.exactMetrics), not in whole pixels as Chromium's
+	// No pixel grid on pages. Keep font metrics and leading unrounded (InlineConstraints.exactMetrics).
 	public var exact = false;
 	// (a long document laid out to a cut: the root's formatting context's blocks past it not yet, Lazy)
 	public var lazy:Null<Lazy> = null;
