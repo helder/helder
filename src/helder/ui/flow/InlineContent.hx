@@ -4,6 +4,7 @@ import haxe.ds.Vector;
 import haxe.io.Bytes;
 import helder.ui.box.Box;
 import helder.text.Bidi;
+import helder.text.unicode.CaseData;
 import helder.ui.flow.InlineValues;
 
 // One inline formatting context's content, what does not depend on the
@@ -752,11 +753,11 @@ class InlineContent {
 		var s = String.fromCharCode(c);
 		switch t & InlineTransform.CASE {
 			case 1:
-				if (!letterBefore) s = s.toUpperCase();
+				if (!letterBefore) s = CaseData.title(c) ?? CaseData.upper(c) ?? s.toUpperCase();
 			case 2:
-				s = s.toUpperCase();
+				s = CaseData.upper(c) ?? s.toUpperCase();
 			case 3:
-				s = s.toLowerCase();
+				s = CaseData.lower(c) ?? s.toLowerCase();
 			case _:
 		}
 		if (t & (InlineTransform.FullWidth : Int) != 0) {
