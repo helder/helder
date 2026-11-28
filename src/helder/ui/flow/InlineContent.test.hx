@@ -56,6 +56,13 @@ function tests() {
 			equals(c.text, "a b");
 			equals([for (u in 0...3) c.sourceOffset(u)], [12, 13, 15]);
 		});
+		test("case expansions keep their source offsets", () -> {
+			var c = content(s -> s.addText("ßﬃ", ahem(s -> s.transform = Uppercase)));
+			equals(c.text, "SSFFI");
+			equals([for (u in 0...5) c.sourceOffset(u)], [0, 0, 1, 1, 1]);
+			equals(processed(["ǳ ﬃ"], s -> s.transform = Capitalize), "ǲ Ffi");
+			equals(processed(["İ"], s -> s.transform = Lowercase), "i\u0307");
+		});
 		test("break opportunities: after spaces, none in nowrap", () -> {
 			var c = content(s -> s.addText("aa bb", ahem()));
 			equals([for (p in 0...c.pieces) c.pieceBreak(p) & LineBreaks.STATUS], [0, 0, 1]);
