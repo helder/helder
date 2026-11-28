@@ -1,5 +1,5 @@
 import helder.gfx.Color;
-import helder.ui.Shadow;
+import helder.ui.Node;
 import helder.ui.controls.Look;
 import helder.ui.controls.Tokens;
 import helder.ui.controls.Tone;
@@ -8,8 +8,8 @@ import helder.ui.controls.Tone;
 // with Geist Mono for values, near neutral darks with a hint of cool, one
 // blue accent for what is current or acts; the window's parts (panels,
 // sections, fields, a glyph's cell, a first letter's chip, a starting
-// font's card) in its tokens. A state by its attribute: data-selected
-// (current), data-state="checked" (a first letter drawn).
+// font's card) in its tokens. A state by its attribute: data-state
+// "selected" (current) or "checked" (a first letter drawn).
 class AppLook {
 	// the window's metrics the tokens have none for
 	public static inline var PAD = 12;
@@ -67,37 +67,35 @@ class AppLook {
 		parts: {
 			body: t -> {background: t.canvas, color: t.fg, fontFamily: t.font, fontSize: t.size},
 			panel: t -> {background: t.surface, borderColor: t.line, overflow: Hidden},
-			section: t -> {padding: [8, PAD, PAD], rowGap: 6, borders: [1, 0, 0, 0], borderColor: t.line},
+			section: t -> {padding: [8, PAD, PAD], rowGap: 6, borderWidth: [1, 0, 0, 0], borderColor: t.line},
 			"section-head": t -> {flexDirection: Row, alignItems: Center, columnGap: 6, height: ROW, color: t.fg3, fontWeight: t.medium, cursor: Default},
 			field: t -> {flexDirection: Row, alignItems: Center, columnGap: 6, minWidth: 0, height: FIELD, padding: [0, 0, 0, 8], borderRadius: t.radius,
-				background: t.well, borderWidth: 1, borderColor: Color.TRANSPARENT, cursor: Text, hover: {background: t.hover},
-				focusWithin: {background: t.well, borderColor: t.accent}},
+				background: t.well, borderWidth: 1, borderColor: Color.TRANSPARENT, cursor: Text, hover: {background: t.hover}},
 			"field-label": t -> {flexShrink: 0, color: t.fg3, fontFamily: t.font, fontSize: t.small},
 			"field-input": t -> {flexGrow: 1, minWidth: 0, height: FIELD - 2, padding: [0, 8, 0, 0], color: t.fg, fontFamily: t.mono, fontSize: t.small,
-				outlineStyle: None, placeholder: {color: t.fg3}, selection: {background: t.focusSoft}},
-			input: t -> {flexGrow: 1, minWidth: 0, color: t.fg, outlineStyle: None, placeholder: {color: t.fg3}, selection: {background: t.focusSoft}},
+				outlineStyle: None, placeholder: {color: t.fg3}},
+			input: t -> {flexGrow: 1, minWidth: 0, color: t.fg, outlineStyle: None, placeholder: {color: t.fg3}},
 			// (a small button of the window's own size: a missing letter's, the zoom's)
 			tool: t -> {flexDirection: Row, alignItems: Center, justifyContent: Center, columnGap: 5, height: t.control, minWidth: t.control, padding: [0, 7],
 				borderRadius: t.radius, color: t.fg2, cursor: Pointer, hover: {color: t.fg, background: t.hover},
 				selected: {color: t.accentInk, background: t.accentSoft}, focus: outline(t, 0)},
-			// (a glyph's cell; a first letter's chip, checked once drawn; a starting font's card)
+			// (a glyph's cell; a first letter's chip, checked once drawn (the current one's edge the accent: Shell's); a starting font's card)
 			cell: t -> {height: 56, borderRadius: t.radiusPanel, background: t.well, borderWidth: 1, borderColor: Color.TRANSPARENT, cursor: Pointer,
 				alignItems: Center, padding: [4, 2, 3, 2], hover: {background: t.hover}, selected: {background: t.accentSoft, borderColor: t.accent},
 				focus: outline(t, 1)},
 			chip: t -> {width: 28, height: 34, borderRadius: t.radius, background: t.surface, borderWidth: 1, borderColor: Color.TRANSPARENT, cursor: Pointer,
-				alignItems: Center, justifyContent: Center, hover: {background: t.hover}, checked: {background: t.accentSoft},
-				selected: {borderColor: t.accent}},
+				alignItems: Center, justifyContent: Center, hover: {background: t.hover}, checked: {background: t.accentSoft}},
 			starter: t -> {padding: 8, borderRadius: t.radiusPanel + 2, background: t.surface, borderWidth: 1, borderColor: t.line, cursor: Pointer,
 				hover: {background: t.hover, borderColor: t.edge}, focus: outline(t, 1)},
 			// (the starting dialog: what floats, its shadow deeper in dark)
 			dialog: t -> {background: t.surface, borderRadius: t.radiusPanel + 4, borderWidth: 1, borderColor: t.edge,
-				boxShadow: ({y: 10, blur: 28, color: Color.rgba(0, 0.14)} : Shadow), dark: {boxShadow: ({y: 12, blur: 32, color: Color.rgba(0, 0.45)} : Shadow)}},
+				shadows: [{x: 0, y: 10, blur: 28, color: Color.rgba(0, 0.14)}], dark: {shadows: [{x: 0, y: 12, blur: 32, color: Color.rgba(0, 0.45)}]}},
 			// (Standard's Slider, Segmented and Tooltip at the window's size: a field's height, its label small and grey)
 			slider: t -> {columnGap: 6, height: FIELD, padding: [0, 8], background: t.well, hover: {background: t.hover}},
 			"slider-label": t -> {color: t.fg3, fontFamily: t.font, fontSize: t.small},
 			segmented: t -> {borderRadius: t.radiusPanel, background: t.well},
 			"segmented-item": t -> {columnGap: 5, height: FIELD - 2, padding: [0, 9], color: t.fg3, hover: {color: t.fg2},
-				selected: {background: t.accentSoft, color: t.accentInk, boxShadow: Shadow.NONE}},
+				selected: {background: t.accentSoft, color: t.accentInk, shadows: []}},
 			tooltip: t -> {height: 22, padding: [0, 8], background: t.press},
 			"tooltip-keys": t -> {fontFamily: t.font}
 		}
@@ -126,5 +124,14 @@ class AppLook {
 
 	// (the keyboard's focus: a hairline of the focus colour, offset out by `offset`)
 	static function outline(t:Refs, offset:Float):helder.ui.controls.Recipe.PartStyle
-		return {outlineWidth: 1, outlineOffset: offset, outlineColor: t.focus};
+		return {outline: {width: 1, offset: offset, color: t.focus}};
+
+	// a field's look while its input has the focus (focus-within, which a
+	// style's states don't say): its edge the accent, no hover
+	static final fieldFocus = look.part("field").with({borderColor: look.refs.accent, hover: {background: look.refs.well}});
+
+	public static function focusWithin(n:Node) {
+		n.onFocusIn = _ -> n.style = fieldFocus;
+		n.onFocusOut = _ -> n.style = look.part("field");
+	}
 }

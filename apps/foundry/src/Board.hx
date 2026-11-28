@@ -132,7 +132,7 @@ class Board extends Node {
 	public function hand(on:Bool) {
 		if (spaceDown == on) return;
 		spaceDown = on;
-		style.cursor = on ? Grab : Auto;
+		style = style.with({cursor: on ? Grab : Auto});
 	}
 
 	public function pan(dx:Float, dy:Float) {
@@ -605,7 +605,7 @@ class Board extends Node {
 		// (Space held, or the middle button: the view moved)
 		if (spaceDown || e.button == 2) {
 			panFrom = p;
-			style.cursor = Grabbing;
+			style = style.with({cursor: Grabbing});
 			return;
 		}
 		frame(width, height);
@@ -789,7 +789,7 @@ class Board extends Node {
 		}
 		drag = null;
 		dragFrom = null;
-		if (panFrom != null) style.cursor = spaceDown ? Grab : Auto;
+		if (panFrom != null) style = style.with({cursor: spaceDown ? Grab : Auto});
 		panFrom = null;
 		snapX = snapY = null;
 		releaseCapture();

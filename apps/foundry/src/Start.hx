@@ -89,7 +89,7 @@ class Start implements Markup {
 			}
 		}
 		return <Popover open={ws.starting} modal placement="center" scrim={Color.rgba(0, 0.5)} onDismiss={() -> ws.starting(false)}>
-			<view tag="start" slot="dialog" role="dialog" aria-label="Start a font" width={860} padding={28} rowGap={20}>
+			<view tag="start" style={AppLook.look.part("dialog")} role="dialog" aria-label="Start a font" width={860} padding={28} rowGap={20}>
 				<view rowGap={6}>
 					<text fontSize={22} fontWeight={AppLook.tokens.medium}>Start a font</text>
 					<text color={Look.ref.fg2}>Pick where to begin. Every letter stays yours to redraw: the pen, the proportions and the spacing too.</text>
@@ -110,15 +110,15 @@ class Start implements Markup {
 	}
 
 	static function card(s:Starter, busy:Read<String>, pick:Starter->Void):View
-		return <button tag={"start-" + s.id} slot="starter" aria-label={"Start from " + s.name} onPress={() -> pick(s)}>
+		return <button tag={"start-" + s.id} style={AppLook.look.part("starter")} aria-label={"Start from " + s.name} onPress={() -> pick(s)}>
 			<view height={120} alignItems="center" justifyContent="center" borderRadius={AppLook.tokens.radiusPanel} background={Look.ref.well}>
-				<Show when={busy() == s.id} fallback={<text fontFamily={s.family} fontSize={58} lineHeight="64px" color={Look.ref.fg}>Ag</text>}>
+				<Show when={busy() == s.id} fallback={<text fontFamily={s.family} fontSize={58} lineHeight={64 / 58} color={Look.ref.fg}>Ag</text>}>
 					<text color={Look.ref.fg2}>Reading…</text>
 				</Show>
 			</view>
 			<view rowGap={4} padding="10 2 0">
 				<text fontWeight={AppLook.tokens.medium}>{s.name}</text>
-				<text fontSize={AppLook.tokens.small} color={Look.ref.fg2} lineHeight="16px">{s.about}</text>
+				<text fontSize={AppLook.tokens.small} color={Look.ref.fg2} lineHeight={16 / AppLook.tokens.small}>{s.about}</text>
 				<text fontSize={10} color={Look.ref.fg3} padding="4 0 0">{s.license}</text>
 			</view>
 		</button>;

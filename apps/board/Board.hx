@@ -169,7 +169,7 @@ class Board implements Markup {
 		var frame = new BoardFrame(s.still, s.passes, s.width, s.height);
 		// (its scenes' worlds let go with its card: a flow's cards made again when its scenes come again)
 		onCleanup(() -> frame.dispose());
-		frame.style.set({width: w, height: h});
+		frame.style = frame.style.with({width: w, height: h});
 		return <view tag={"scene-" + slug(s.name)} width={w} rowGap={8}>
 			<view width={w} height={h} borderRadius={6} overflow="hidden" background="#18181b" onPointerEnter={_ -> if (s.looped) {
 				var l = archive?.loop(s.name, true);
