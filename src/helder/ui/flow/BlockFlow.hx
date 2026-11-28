@@ -448,8 +448,8 @@ class BlockFlow implements FormattingContext {
 				// (a formatting context's root beside floats: in the room they leave, §9.5)
 				var shift = 0.0;
 				if (formattingRoot(c) && !ex.empty) {
-					// (down past the floats while its margins and set width don't fit beside them)
 					var cm = c.style.model();
+					var ml = auto(cm.margin[3], w), mr = auto(cm.margin[1], w);
 					var need = res(cm.margin[1], w) + res(cm.margin[3], w);
 					var sw = size(cm.width, w, cm.borderBox, 0);
 					if (!Math.isNaN(sw)) need += cm.borderBox ? sw : sw + bpxOf(c, w) else if (c.kind == TableWrapper || c.kind == BlockReplaced) {
@@ -457,12 +457,31 @@ class BlockFlow implements FormattingContext {
 						if (c.context != null) c.context.intrinsic(c, space) else intrinsic(c, space);
 						need += c.minContent;
 					}
+					var definite = !Math.isNaN(sw) && !Math.isNaN(ml) && !Math.isNaN(mr) && c.kind != TableWrapper;
+					var borderWidth = 0.0, startEdge = 0.0, rtl = box.style.rtl;
+					if (definite) {
+						var bpx = bpxOf(c, w), min = size(cm.minWidth, w, cm.borderBox, bpx), max = size(cm.maxWidth, w, cm.borderBox, bpx);
+						var content = size(cm.width, w, cm.borderBox, bpx);
+						if (!Math.isNaN(max)) content = Math.min(content, max);
+						if (!Math.isNaN(min)) content = Math.max(content, min);
+						borderWidth = content + bpx;
+						startEdge = rtl ? cx + w - mr : cx + ml;
+					}
 					// (floats beginning lower down can still intersect this border box)
 					var bpy = cm.border[0] + cm.border[2] + res(cm.padding[0], w) + res(cm.padding[2], w);
 					var contentHeight = size(cm.height, pctBase, cm.borderBox, bpy);
 					var bandHeight = clampHeight(cm, pctBase, bpy, Math.isNaN(contentHeight) ? 0 : contentHeight) + bpy;
 					var band = ex.band(cy + py, bandHeight, cx, cx + w);
-					while (band.right - band.left < need && (band.left > cx || band.right < cx + w)) {
+					while (band.left > cx || band.right < cx + w) {
+						// The start-side float can occupy the margin. Only the border box has to fit.
+						if (definite) {
+							var start = rtl ? (band.right < cx + w ? Math.min(startEdge, band.right) : startEdge)
+								: (band.left > cx ? Math.max(startEdge, band.left) : startEdge);
+							shift = start - startEdge;
+							var end = rtl ? (band.left > cx ? band.left : cx + Math.min(0, ml))
+								: (band.right < cx + w ? band.right : cx + w - Math.min(0, mr));
+							if (rtl ? start - borderWidth >= end : start + borderWidth <= end) break;
+						} else if (band.right - band.left >= need) break;
 						var next = ex.nextBelow(cy + py, bandHeight);
 						if (next == Math.POSITIVE_INFINITY) break;
 						py = next - cy;
@@ -471,10 +490,12 @@ class BlockFlow implements FormattingContext {
 					}
 					space2.top = cy + py;
 					if (band.left > cx || band.right < cx + w) {
-						space2.width = Math.max(0, band.right - band.left);
-						space2.left = band.left;
-						shift = band.left - cx;
-					}
+						if (!definite) {
+							space2.width = Math.max(0, band.right - band.left);
+							shift = band.left - cx;
+						}
+						space2.left = cx + shift;
+					} else shift = 0;
 				}
 				if (fr != null) {
 					space2.fragmentation = fr;
