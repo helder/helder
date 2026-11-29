@@ -45,25 +45,25 @@ class InlineContent {
 	public final styles:Array<InlineStyle> = [];
 
 	// --- items ---
-	var iKind = new Vector<Int>(16);
-	var iStart = new Vector<Int>(16);
-	var iEnd = new Vector<Int>(16);
-	var iStyle = new Vector<Int>(16);
-	var iBox = new Vector<Int>(16);
-	var iMatch = new Vector<Int>(16);
-	var iLevel = new Vector<Int>(16);
-	var iFont = new Vector<Int>(16);
+	var iKind = NO_INTS;
+	var iStart = NO_INTS;
+	var iEnd = NO_INTS;
+	var iStyle = NO_INTS;
+	var iBox = NO_INTS;
+	var iMatch = NO_INTS;
+	var iLevel = NO_INTS;
+	var iFont = NO_INTS;
 	// (an atomic's sizes, the items' spacing: let go where every item's is 0, compact())
-	var iWidth:Null<Vector<Float>> = new Vector<Float>(16);
-	var iHeight:Null<Vector<Float>> = new Vector<Float>(16);
-	var iBaseline:Null<Vector<Float>> = new Vector<Float>(16);
-	var iSource = new Vector<Box>(16);
+	var iWidth:Null<Vector<Float>> = NO_FLOATS;
+	var iHeight:Null<Vector<Float>> = NO_FLOATS;
+	var iBaseline:Null<Vector<Float>> = NO_FLOATS;
+	var iSource = NO_BOXES;
 	// (an Open's: the box around it and its depth; every item's: its style's flags, spacing)
-	var iParent = new Vector<Int>(16);
-	var iDepth = new Vector<Int>(16);
-	var iFlags = new Vector<Int>(16);
-	var iLetter:Null<Vector<Float>> = new Vector<Float>(16);
-	var iWord:Null<Vector<Float>> = new Vector<Float>(16);
+	var iParent = NO_INTS;
+	var iDepth = NO_INTS;
+	var iFlags = NO_INTS;
+	var iLetter:Null<Vector<Float>> = NO_FLOATS;
+	var iWord:Null<Vector<Float>> = NO_FLOATS;
 	// (the bidi paragraphs: each one's first unit and base level)
 	final paragraphs:Array<Int> = [];
 	// (each item's isolate initiator's or PDI's level: an Open's or Close's of an isolating box; -1 else)
@@ -72,10 +72,10 @@ class InlineContent {
 	// --- units: each UTF-16 unit of the text ---
 	// (each unit's offset in its item's source, as it is built; then, compact(), only where they don't go one
 	// unit to the next (a space collapsed, an item's start, a transform's two units of one): unit, offset pairs)
-	var offsets:Null<Vector<Int>> = new Vector<Int>(64);
+	var offsets:Null<Vector<Int>> = NO_INTS;
 	var jumps:Null<Vector<Int>> = null;
-	var levels = Bytes.alloc(64);
-	var breaks = Bytes.alloc(65);
+	var levels = NO_LEVELS;
+	var breaks = NO_LEVELS;
 
 	// --- pieces ---
 	// (a byte each: a kind, an opportunity)
@@ -618,6 +618,10 @@ class InlineContent {
 	}
 
 	static final NO_LEVELS = Bytes.alloc(0);
+	// (columns before their first use: sized to what finish counts, not a guess each content makes and drops)
+	static final NO_INTS = new Vector<Int>(0);
+	static final NO_FLOATS = new Vector<Float>(0);
+	static final NO_BOXES = new Vector<Box>(0);
 
 	static function bytes(b:Bytes, n:Int):Bytes {
 		var c = Bytes.alloc(n);
