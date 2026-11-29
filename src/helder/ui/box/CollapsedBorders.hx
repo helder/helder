@@ -89,27 +89,7 @@ class CollapsedBorders {
 			if (across) rect(p, path, x, y + from, w, to - from, c) else rect(p, path, x + from, y, to - from, h, c);
 		switch style {
 			case "dashed" | "dotted":
-				// (Chromium's StrokeData: a dash twice as long as the line is thick and a gap as long, three and
-				// two times under 3; dots as wide as it, gaps as wide; spaced so it ends as it starts, on one;
-				// too short for two dashes: solid)
-				var dotted = style == "dotted", dash = dotted ? thick : thick * (thick >= 3 ? 2 : 3);
-				var gap = dotted ? thick : thick * (thick >= 3 ? 1 : 2);
-				if (!dotted && long <= 2 * dash) {
-					rect(p, path, x, y, w, h, color);
-					return;
-				}
-				gap = fit(long, dash, gap);
-				var at = 0.0;
-				while (at < long - 0.01) {
-					var end = Math.min(long, at + dash);
-					if (dotted && thick >= 3) {
-						path.clear();
-						var r = thick / 2, cx = across ? x + at + r : x + r, cy = across ? y + r : y + at + r;
-						path.arc(cx, cy, r, 0, 2 * Math.PI);
-						p.fill(path, Paint.solid(color));
-					} else if (across) rect(p, path, x + at, y, end - at, h, color) else rect(p, path, x, y + at, w, end - at, color);
-					at += dash + gap;
-				}
+				Borders.dashes(p, x, y, w, h, across, style == "dotted", color);
 			case "double" if (thick >= 3):
 				var third = Math.ffloor((thick + 1) / 3);
 				band(0, third, color);
@@ -123,15 +103,6 @@ class CollapsedBorders {
 			case _:
 				rect(p, path, x, y, w, h, color);
 		}
-	}
-
-	// (the gap between dashes dash long that a line long ends on a dash with, the nearest to gap: Chromium's
-	// StrokeData::SelectBestDashGap)
-	static function fit(long:Float, dash:Float, gap:Float):Float {
-		var fewer = Math.ffloor((long + gap) / (dash + gap)), more = fewer + 1;
-		var wide = fewer > 1 ? (long - fewer * dash) / (fewer - 1) : Math.POSITIVE_INFINITY, narrow = (long - more * dash) / (more - 1);
-		if (narrow <= 0) return fewer > 1 ? wide : long;
-		return Math.abs(wide - gap) < Math.abs(narrow - gap) ? wide : narrow;
 	}
 
 	static function rect(p:Painter, path:Path, x:Float, y:Float, w:Float, h:Float, color:Int) {

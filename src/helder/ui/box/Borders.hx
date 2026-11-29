@@ -4,7 +4,6 @@ import helder.canvas.Filter.Blur;
 import helder.canvas.Paint;
 import helder.canvas.Painter;
 import helder.canvas.Path;
-import helder.canvas.Stroke;
 import helder.css.CssTerm;
 
 // Borders (Backgrounds 3 §4: each side's width, style and colour, the
@@ -82,6 +81,46 @@ class Borders {
 			return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
 		}
 		return 0.2126 * ch((c >> 16) & 255) + 0.7152 * ch((c >> 8) & 255) + 0.0722 * ch(c & 255);
+	}
+
+	// A dashed or dotted line filling x, y, w, h, along it across, else down, from its end back (Chromium's
+	// StrokeData): a dash twice as long as the line is thick and a gap as long, three and two times under 3;
+	// dots as wide as it, round from 3, with gaps as wide; spaced so it ends as it starts, on one (a thin dotted
+	// line's dots and gaps alike, whole pixels where they fit); too short for two dashes: solid
+	public static function dashes(p:Painter, x:Float, y:Float, w:Float, h:Float, across:Bool, dotted:Bool, color:Int, back = false) {
+		if (w <= 0 || h <= 0 || color >>> 24 == 0) return;
+		var thick = across ? h : w, long = across ? w : h, path = new Path();
+		var dash = dotted ? thick : thick * (thick >= 3 ? 2 : 3), gap = dotted ? thick : thick * (thick >= 3 ? 1 : 2);
+		if (!dotted && long <= 2 * dash) {
+			path.rect(x, y, w, h);
+			p.fill(path, Paint.solid(color));
+			return;
+		}
+		if (dotted && thick < 3) {
+			var period = long / Math.max(1, Math.round(long / (2 * thick)));
+			dash = gap = period / 2;
+		} else
+			gap = fit(long, dash, gap);
+		var at = 0.0;
+		while (at < long - 0.01) {
+			var end = Math.min(long, at + dash), from = back ? long - end : at, to = back ? long - at : end;
+			if (dotted && thick >= 3) {
+				var r = thick / 2;
+				path.arc(across ? x + from + r : x + r, across ? y + r : y + from + r, r, 0, 2 * Math.PI);
+				path.close();
+			} else if (across) path.rect(x + from, y, to - from, h) else path.rect(x, y + from, w, to - from);
+			at += dash + gap;
+		}
+		p.fill(path, Paint.solid(color));
+	}
+
+	// (the gap between dashes dash long that a line long ends on a dash with, the nearest to gap: Chromium's
+	// StrokeData::SelectBestDashGap)
+	static function fit(long:Float, dash:Float, gap:Float):Float {
+		var fewer = Math.ffloor((long + gap) / (dash + gap)), more = fewer + 1;
+		var wide = fewer > 1 ? (long - fewer * dash) / (fewer - 1) : Math.POSITIVE_INFINITY, narrow = (long - more * dash) / (more - 1);
+		if (narrow <= 0) return fewer > 1 ? wide : long;
+		return Math.abs(wide - gap) < Math.abs(narrow - gap) ? wide : narrow;
 	}
 
 	static final SIDES = ["top", "right", "bottom", "left"];
@@ -191,31 +230,12 @@ class Borders {
 				case "dotted" | "dashed":
 					p.save();
 					p.clip(wedge);
-					var bw = widths[k];
-					var line = new Path();
 					switch k {
-						case 0: line.moveTo(x, y + t / 2); line.lineTo(x + w, y + t / 2);
-						case 1: line.moveTo(x + w - rt / 2, y); line.lineTo(x + w - rt / 2, y + h);
-						case 2: line.moveTo(x + w, y + h - b / 2); line.lineTo(x, y + h - b / 2);
-						case _: line.moveTo(x + l / 2, y + h); line.lineTo(x + l / 2, y);
+						case 0: dashes(p, x, y, w, t, true, st == "dotted", c);
+						case 1: dashes(p, x + w - rt, y, rt, h, false, st == "dotted", c);
+						case 2: dashes(p, x, y + h - b, w, b, true, st == "dotted", c, true);
+						case _: dashes(p, x, y, l, h, false, st == "dotted", c, true);
 					}
-					var stroke = new Stroke(bw);
-					var length = k == 0 || k == 2 ? w : h;
-					if (st == "dotted") {
-						var n = Math.max(1, Math.round(length / (2 * bw)));
-						var gap = length / n;
-						if (bw >= 3) {
-							stroke.cap = helder.canvas.Stroke.Cap.round;
-							stroke.dash = new helder.canvas.Stroke.Dash([0, gap], -gap / 4 + bw / 2 - gap / 4);
-						} else
-							stroke.dash = new helder.canvas.Stroke.Dash([gap / 2, gap / 2]);
-					} else {
-						var dash = 3 * bw;
-						var n = Math.max(1, Math.round((length + dash) / (2 * dash)));
-						var period = (length + dash) / n;
-						stroke.dash = new helder.canvas.Stroke.Dash([dash, period - dash]);
-					}
-					p.stroke(line, stroke, Paint.solid(c));
 					p.restore();
 				case _:
 					p.fill(wedge, Paint.solid(c));
