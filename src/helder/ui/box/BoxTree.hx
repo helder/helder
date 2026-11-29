@@ -546,13 +546,14 @@ class BoxTree {
 	function table(s:BoxStyle, el:Null<Element>, kids:Array<Box>, ?pseudo:String):Box {
 		var wrapper = make(TableWrapper, s, el, pseudo);
 		var t = make(Container, s, el, pseudo);
-		var above = [], below = [], rest = [];
-		for (k in kids)
-			if (partOf(k) == BoxStyle.CAPTION) (k.style.rare.captionSide == "bottom" ? below : above).push(k) else rest.push(k);
-		runs(t, rest, k -> switch partOf(k) {
-			case BoxStyle.ROW_GROUP | BoxStyle.HEADER_GROUP | BoxStyle.FOOTER_GROUP | BoxStyle.ROW | BoxStyle.COLUMN_GROUP | BoxStyle.COLUMN: true;
+		var above = [], below = [];
+		// A caption separates runs that need anonymous rows before it moves to the wrapper.
+		runs(kids, k -> switch partOf(k) {
+			case BoxStyle.ROW_GROUP | BoxStyle.HEADER_GROUP | BoxStyle.FOOTER_GROUP | BoxStyle.ROW | BoxStyle.COLUMN_GROUP | BoxStyle.COLUMN | BoxStyle.CAPTION: true;
 			case _: false;
-		}, run -> row(t.style, run));
+		}, run -> row(t.style, run), k -> {
+			if (partOf(k) == BoxStyle.CAPTION) (k.style.rare.captionSide == "bottom" ? below : above).push(k) else t.append(k);
+		});
 		for (c in above) wrapper.append(c);
 		wrapper.append(t);
 		for (c in below) wrapper.append(c);
@@ -564,9 +565,9 @@ class BoxTree {
 	function part(b:Box, kids:Array<Box>)
 		switch b.style.part {
 			case BoxStyle.ROW_GROUP | BoxStyle.HEADER_GROUP | BoxStyle.FOOTER_GROUP:
-				runs(b, kids, k -> partOf(k) == BoxStyle.ROW, run -> row(b.style, run));
+				runs(kids, k -> partOf(k) == BoxStyle.ROW, run -> row(b.style, run), b.append);
 			case BoxStyle.ROW:
-				runs(b, kids, k -> partOf(k) == BoxStyle.CELL, run -> cell(b.style, run));
+				runs(kids, k -> partOf(k) == BoxStyle.CELL, run -> cell(b.style, run), b.append);
 			case BoxStyle.COLUMN_GROUP:
 				for (k in kids) if (partOf(k) == BoxStyle.COLUMN) b.append(k);
 			case BoxStyle.COLUMN:
@@ -588,16 +589,16 @@ class BoxTree {
 	}
 
 	// (table fixup ignores whitespace-only runs between table parts, even under white-space: pre)
-	static function runs(b:Box, kids:Array<Box>, proper:Box->Bool, wrap:Array<Box>->Box) {
+	static function runs(kids:Array<Box>, proper:Box->Bool, wrap:Array<Box>->Box, append:Box->Void) {
 		var run = [];
 		function flush() {
-			if (run.length > 0 && !Lambda.foreach(run, whitespaceText)) b.append(wrap(run));
+			if (run.length > 0 && !Lambda.foreach(run, whitespaceText)) append(wrap(run));
 			run = [];
 		}
 		for (k in kids) {
 			if (proper(k)) {
 				flush();
-				b.append(k);
+				append(k);
 			} else
 				run.push(k);
 		}

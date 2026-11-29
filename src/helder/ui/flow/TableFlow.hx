@@ -74,11 +74,11 @@ class TableFlow implements FormattingContext {
 		wrapper.maxContent = Math.max(min, max);
 	}
 
-	// (auto-width captions need room for their contents in the table's used width)
-	function captionMin(wrapper:Box, table:Box, space:Space, autoOnly = false):Float {
+	// The largest caption margin-box min-content contribution is a minimum on the table.
+	function captionMin(wrapper:Box, table:Box, space:Space):Float {
 		var min = 0.0, c = wrapper.first;
 		while (c != null) {
-			if (c != table && (!autoOnly || Lens.isAuto(c.style.model().width))) {
+			if (c != table) {
 				flow.intrinsic(c, space);
 				var m = c.style.model().margin;
 				min = Math.max(min, c.minContent + BlockFlow.fixed(m[1]) + BlockFlow.fixed(m[3]));
@@ -531,7 +531,7 @@ class TableFlow implements FormattingContext {
 		// (table-layout: fixed with a width: the columns' widths, not their content, §17.5.2.1)
 		var fixed = t.style.rare.tableLayout == "fixed" && !Math.isNaN(spec);
 		if (fixed) minW = outerH;
-		var minCaption = captionMin(wrapper, t, space, true);
+		var minCaption = captionMin(wrapper, t, space);
 		minW = Math.max(minW, minCaption);
 		var w:Float;
 		if (!Math.isNaN(space.fixedWidth)) w = Math.max(space.fixedWidth, minCaption) else if (!Math.isNaN(spec)) w = Math.max(spec, minW) else {
