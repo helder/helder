@@ -24,6 +24,7 @@ using StringTools;
 // compared page by page: as many pages, each alike.
 //
 //   CssReftestCheck [filter...]   (a directory or test name's part: those alone)
+//   (GOLDEN_OUT=dir, REF_OUT=dir: a failing test's drawing written there, beside Chromium's golden or its reference's)
 class CssReftestCheck {
 	static final here = "tests/css";
 	static inline var W = 800;
@@ -218,7 +219,17 @@ class CssReftestCheck {
 				var d = diff(test, ref);
 				var allowed = tolerance(fuzzy, r[0]);
 				var same = d.pixels == 0 || d.max >= allowed[0] && d.max <= allowed[1] && d.pixels >= allowed[2] && d.pixels <= allowed[3];
-				if (r[1] == "match" && !same) return {pass: false, why: '${d.pixels} pixels differ (by up to ${d.max})'};
+				if (r[1] == "match" && !same) {
+					// (REF_OUT: a failing test's drawing and its reference's side by side, to see why)
+					var out = Sys.getEnv("REF_OUT");
+					if (out != null) {
+						var at = '$out/$dir/${t.name}';
+						FileSystem.createDirectory(haxe.io.Path.directory(at));
+						File.saveBytes('$at.png', helder.image.PngEncoder.encode(test, W, H, true));
+						File.saveBytes('$at.ref.png', helder.image.PngEncoder.encode(ref, W, H, true));
+					}
+					return {pass: false, why: '${d.pixels} pixels differ (by up to ${d.max})'};
+				}
 				if (r[1] == "mismatch" && same) return {pass: false, why: 'the same as ${r[0]}'};
 			}
 			return {pass: true, why: ""};
