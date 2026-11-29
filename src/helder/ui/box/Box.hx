@@ -156,6 +156,14 @@ class Box {
 	inline function laid():BoxState
 		return state ??= new BoxState();
 
+	@:allow(helder.ui.box.BoxTree)
+	function splitFrom(inlineBox:Box)
+		(own().splitInlines ??= []).push(inlineBox);
+
+	@:allow(helder.ui.flow.BlockFlow, helder.ui.box.BoxTree)
+	inline function splitInlines():Null<Array<Box>>
+		return extra?.splitInlines;
+
 	inline function get_pseudo():Null<String>
 		return extra == null ? null : extra.pseudo;
 
@@ -453,6 +461,7 @@ private class BoxExtra {
 	public var image:Null<Bitmap> = null;
 	public var svg:Null<helder.canvas.Svg> = null;
 	public var table:Null<TableGrid> = null;
+	public var splitInlines:Null<Array<Box>> = null;
 
 	public function new() {}
 }

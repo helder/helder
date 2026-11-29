@@ -87,7 +87,8 @@ class BoxTree {
 
 	public function rebuild(el:Element, old:Box):Null<Array<Box>> {
 		var p = old.parent;
-		if (paged || p == null || counted(el)) return null;
+		// (a split block's replacement also changes the inline pieces around it)
+		if (paged || p == null || old.splitInlines() != null || counted(el)) return null;
 		var out = [], s = style(el);
 		if (!s.none) boxes(el, s, out);
 		var same = out.length == 1 && out[0].kind == old.kind;
@@ -351,18 +352,17 @@ class BoxTree {
 	// only where the box starts and ends.
 	function split(el:Element, s:BoxStyle, kids:Array<Box>, out:Array<Box>) {
 		var part = make(Inline, s, el);
-		var parts = [part];
 		for (k in kids) {
 			if (!inFlowBlock(k)) {
 				part.append(k);
 				continue;
 			}
+			k.splitFrom(part);
 			part.flags |= Box.NO_END;
 			out.push(part);
 			out.push(k);
 			part = make(Inline, s, el);
 			part.flags |= Box.NO_START;
-			parts.push(part);
 		}
 		out.push(part);
 	}
