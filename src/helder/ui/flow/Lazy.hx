@@ -3,7 +3,7 @@ package helder.ui.flow;
 import helder.ui.box.Box;
 
 // A long document laid out from its top to a bottom it is cut at (what
-// is seen, then further a slice at a time): the root's formatting
+// is seen first, then the rest in one go): the root's formatting
 // context's children (and those of the contexts it goes into: an in-flow
 // block's of its own, a flex row's items, BlockFlow.cutInto) from the
 // first whose top is past bottom, or not styled yet (Box.UNSTYLED: a

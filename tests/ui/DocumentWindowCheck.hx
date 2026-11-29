@@ -115,6 +115,10 @@ class DocumentWindowCheck {
 		var layoutAt = 0.0, paintAt = 0.0, gcAt = 0.0, resizes:Array<Float> = [], seen = 0, unlaid:Array<String> = [];
 		// (the heap's live bytes as the steps go: it should stay flat over repeated drags)
 		var heaps = [];
+		// (the scroll extent each frame drawn, as the scrollbar's thumb is sized: while loading, and from the
+		// resize's first step till the document is whole again; the block at the top before each resize)
+		var loads:Array<Int> = [], sizes:Array<Int> = [], loadMs:Array<Int> = [], widths:Array<Int> = [];
+		var anchor:Null<helder.ui.box.Box> = null, anchorAt = 0.0, drift = 0.0, sizing = false;
 		Sys.println('DocumentWindowCheck: loaded in ${Math.round((Timer.stamp() - t0) * 1000)} ms, ${anchors.length} anchors, ${steps.length} steps');
 		// (after the load's frames, none drawn: laid out to its end all the same, between the loop's turns, as a
 		// hidden window is)
@@ -159,6 +163,27 @@ class DocumentWindowCheck {
 			var drew = w.needsFrame() || k < steps.length;
 			if (drew) w.frame();
 			w.device.settle();
+			if (drew && k < 0) {
+				loads.push(Math.round(node.height));
+				loadMs.push(Math.round((Timer.stamp() - now) * 1000));
+			}
+			var step = k >= 0 && k < steps.length ? steps[k].name : "";
+			if (drew && StringTools.startsWith(step, "resize ")) sizing = true;
+			if (sizing && drew) {
+				sizes.push(Math.round(node.height));
+				widths.push(Math.round(w.ui.width));
+				var top = scroller.scrollY - (node.absY - scroller.absY), v = node.view;
+				// (the block at the top before each resize where it was against the top after it: moved's walk down to it,
+				// not fragmentOf's map of every fragment)
+				if (anchor != null && StringTools.startsWith(step, "resize ") && step != "resize end") {
+					var y = v.moved({box: anchor, y: 0});
+					if (y != 0) drift = Math.max(drift, Math.abs(y - top - anchorAt));
+				}
+				var a = StringTools.startsWith(step, "resize ") ? v.anchor(top) : null;
+				anchor = a?.box;
+				if (a != null) anchorAt = a.y - top;
+				if (!StringTools.startsWith(step, "resize ") && !v.partial) sizing = false;
+			}
 			// (a frame drawn as the window is resized or the thumb dragged: what it shows laid out)
 			if (drew && k >= 0 && k < steps.length && (StringTools.startsWith(steps[k].name, "resize ") || StringTools.startsWith(steps[k].name, "thumb"))) {
 				var top = scroller.scrollY - (node.absY - scroller.absY);
@@ -182,12 +207,35 @@ class DocumentWindowCheck {
 				v.layout(900, 768);
 				Sys.println('DocumentWindowCheck: the whole document laid out at 900 wide: ${Math.round((Timer.stamp() - t1) * 1000)} ms');
 				Sys.println('DocumentWindowCheck: frames drawn resizing or dragging the thumb with what is seen not laid out: ${unlaid.length == 0 ? "none" : unlaid.length + " (" + unlaid.slice(0, 5).join(", ") + ")"}');
-				var ok = slow.length == 0 && flat && unlaid.length == 0 && wholeIn >= 0;
+				// (the extent: while loading it grows at most once (the top shown, then the rest laid out in one go), and at
+				// a width it doesn't change from frame to frame; what was at the top stays there through the resizes)
+				var grew = 0, shrank = 0;
+				for (i in 1...loads.length) if (loads[i] > loads[i - 1]) grew++ else if (loads[i] < loads[i - 1]) shrank++;
+				var steady = true;
+				for (i in 1...sizes.length) if (widths[i] == widths[i - 1] && sizes[i] != sizes[i - 1]) steady = false;
+				Sys.println('DocumentWindowCheck: extent loading: ${runs([for (x in loads) '$x'])} (frames ${runs([for (x in loadMs) '$x'])} ms)');
+				Sys.println('DocumentWindowCheck: extent resizing: ${runs([for (i in 0...sizes.length) '${widths[i]}:${sizes[i]}'])}');
+				Sys.println('DocumentWindowCheck: the block at the top moved ${Math.round(drift * 10) / 10} px through the resizes');
+				var still = grew <= 1 && shrank == 0 && steady && drift <= 1;
+				if (!still) Sys.println('DocumentWindowCheck: the extent moved (grew $grew times loading, shrank $shrank; ${steady ? "steady" : "not steady"} at a width)');
+				var ok = slow.length == 0 && flat && unlaid.length == 0 && wholeIn >= 0 && still;
 				Sys.println('DocumentWindowCheck: ${ok ? "ok" : "FAIL"}');
 				w.close();
 				Sys.exit(ok ? 0 : 1);
 			}
 		}, e -> w.handle(e));
+	}
+
+	// (a sequence as its runs, "value×times")
+	static function runs(xs:Array<String>):String {
+		var out = [], i = 0;
+		while (i < xs.length) {
+			var j = i;
+			while (j < xs.length && xs[j] == xs[i]) j++;
+			out.push(j - i > 1 ? '${xs[i]}×${j - i}' : xs[i]);
+			i = j;
+		}
+		return out.join(" ");
 	}
 
 	static function up(n:helder.dom.Node):Null<helder.dom.Node> {

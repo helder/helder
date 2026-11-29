@@ -103,7 +103,7 @@ class DocumentNode extends helder.ui.Node {
 		var redo = view.update();
 		if (redo != DocumentView.NOTHING) stats.restyled(Timer.stamp() - t0, redo);
 		redone(redo);
-		slice();
+		finish();
 	}
 
 	// (what the view redid, by its level: laid out again, else drawn again)
@@ -125,36 +125,28 @@ class DocumentNode extends helder.ui.Node {
 		redone(view.retheme(th.properties(), th.dark ? "dark" : "light"));
 	}
 
-	// (a long document laid out to a cut: a slice more of it between frames, about SLICE ms, until it is whole,
-	// before a scroll gets there; between the loop's turns too (helder.os.App.tasks), so that it is laid out
-	// to its end whether frames are drawn or not: a hidden window draws none)
-	function slice() {
+	// (a long document laid out to a cut, its top shown: the rest laid out in one go after that frame, not a
+	// slice at a time, so that its height changes once, as a browser's does when the page has loaded; between the
+	// loop's turns too (helder.os.App.tasks): a hidden window draws no frames)
+	function finish() {
 		if (!view.partial || ui == null) return;
-		queue();
-		var t0 = slicedAt = Timer.stamp(), b0 = DocumentStats.bytes();
-		view.extend(view.laidTo() + step);
-		var ms = (Timer.stamp() - t0) * 1000;
-		stats.laid(ms / 1000, DocumentStats.bytes() - b0);
-		// (the slice's length from the last's time: about SLICE ms)
-		step = Math.max(ui.height, Math.min(step * 4, step * SLICE / Math.max(ms, 0.5)));
+		var t0 = Timer.stamp(), b0 = DocumentStats.bytes();
+		view.finish();
+		stats.laid(Timer.stamp() - t0, DocumentStats.bytes() - b0);
 		docHeight = heightOf();
 		markDirty();
 		ui.requestFrame();
 	}
 
-	var step = 4000.0;
-	var slicedAt = 0.0;
 	var queued = false;
-	static inline var SLICE = 10.0;
 
 	function queue() {
 		if (queued) return;
 		queued = true;
 		helder.os.App.tasks.push(() -> {
-			if (ui == null || !view.partial) return queued = false;
-			// (a frame's slice just now: none more in its turn)
-			if ((Timer.stamp() - slicedAt) * 1000 > SLICE) slice();
-			return queued = view.partial;
+			queued = false;
+			finish();
+			return false;
 		});
 	}
 
@@ -213,9 +205,10 @@ class DocumentNode extends helder.ui.Node {
 		var h = ui != null ? ui.height : Math.isFinite(availHeight) ? availHeight : 600;
 		if (w != laidWidth || h != laidHeight || view.styles == null) {
 			var t0 = Timer.stamp();
-			// (a long document laid out where it is seen, what was at the scroll's top kept there)
+			// (a long document's first layout where it is seen, the rest after its frame; a resize's whole before
+			// its frame, as browsers lay out: the height exact, what was at the scroll's top kept there)
 			var at = scrolled(), anchor = at != null && view.styles != null ? view.anchor(at.top) : null;
-			view.upTo(at != null ? at.top + at.height + h : Math.POSITIVE_INFINITY);
+			view.upTo(at != null && view.styles == null ? at.top + at.height + h : Math.POSITIVE_INFINITY);
 			view.layout(w, h);
 			if (view.partial && ui != null) queue();
 			if (anchor != null) keep(at.scroller, view.moved(anchor));

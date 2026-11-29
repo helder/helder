@@ -196,6 +196,47 @@ A scroll's paint (the page laid out whole, drawn offscreen a frame at a
 time): a wheel's frame (60 px) allocates nothing at the median; a
 thumb's jump (20,000 px) 1.0 MB, where it was 4.1 MB.
 
+## A steady scrollbar: the extent exact, never estimated (2026-11-29)
+
+The scrollbar jumped while the HTML Standard loaded and after each
+resize: the rest of the page was laid out a slice at a time, and the
+extent grew with each slice (a resize started it again from where it
+was seen). Browsers lay out the whole document before they present a
+resize's frame, and their extent only grows as the parser streams in.
+Now the top is shown first and the rest laid out in one go after that
+frame (the extent changes once), and a resize lays out the whole
+document before its frame, what was at the top kept there. Nothing is
+estimated.
+
+`document-window` (synthetic input, HELDER_BACKGROUND=1, the Mac at
+load 2–3): the extent each frame drawn, px.
+
+| the HTML Standard | before (main e06bfed5) | now |
+| --- | --- | --- |
+| extent, the 30 load frames | 833, 4,859, 20,871, … 860,434: grows every frame (whole 2,492,718 after 5.5–6.4 s of slices) | 833, then 2,492,718 ×29 |
+| load frames | 650 ms, then 15–20 ms slices | 679 ms (the top), 1,154 ms (the rest), whole at about 1.97 s with the parse |
+| extent through 24 resizes, 1024 → 688 → 996 | about 400,000 at every width (what is seen), then growing each frame to 2.5 M at 996 | each width's own from its first frame (2,525,147 at 996 … 2,931,433 at 772), the same at 996 frame after frame |
+| a resize's frame | median 60 ms, worst 298 ms | median 287 ms, worst 1,843 ms |
+| the block at the top through the resizes | kept | kept (0 px) |
+| live heap every 100 steps | 834 … 1,015 MB | 667 … 1,081 MB |
+
+Laid out whole before the first frame instead: one frame of 1,967 ms,
+against 679 ms to the top and the page whole at about the same time.
+Chromium's load is 1.8 s.
+
+What is slow now: the two resizes that cross the sheets' 767 px query
+(1.8 s each: 280,000 elements styled again, about 500 ms, as `a
+{ word-wrap }` and `html { tab-size }` reach every element; every
+box's inline content made again, 760 ms against 230 ms at another
+width; GC 350 ms), ECMAScript's first resize (881 ms: its 1000 px
+query), and the thumb press after the resizes (677 ms, 377–401 ms
+before: a hover's relayout of the whole page and the GPU's wait).
+These fail document-window's 400 ms budget. The lever is the whole
+relayout: inline content kept where only line-breaking properties
+change, a faster restyle of inherited changes, then parallel layout.
+Telemann, War and Peace, chapter-reflow and Japanese pitch accent pass
+(resize medians 51, 135, 8 and 44 ms).
+
 ## More documents (2026-11-27)
 
 Four more long pages (tests/bench/pages.mjs fetches them), each measured
