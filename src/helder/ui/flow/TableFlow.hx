@@ -34,8 +34,10 @@ class TableFlow implements FormattingContext {
 		// (in a fragmentainer: laid out afresh, its rows sliced where it breaks)
 		var paged = space.fragmentation != null;
 		if (!paged && wrapper.cacheFragment >= 0 && wrapper.cacheWidth == key && (wrapper.cacheHeight == space.height || Math.isNaN(wrapper.cacheHeight)
-			&& Math.isNaN(space.height)))
+			&& Math.isNaN(space.height))) {
+			space.fragments.restore(wrapper.cacheFragment);
 			return wrapper.cacheFragment;
+		}
 		var abs = space.positioned?.boxes.length ?? 0, fixed = space.fixed?.boxes.length ?? 0;
 		var f = place(wrapper, space);
 		var escaped = (space.positioned?.boxes.length ?? 0) > abs || (space.fixed?.boxes.length ?? 0) > fixed;
