@@ -55,7 +55,24 @@ class FlexFlow implements FormattingContext {
 
 	// ---- the container
 
+	// (items taken from it while a container is laid out, given back when it is done: layout makes thousands a
+	// frame, nested containers' above their parent's)
+	final pool:Array<Item> = [];
+	var pooled = 0;
+
 	function container(box:Box, space:Space):Int {
+		var mark = pooled;
+		try {
+			var f = containerOf(box, space);
+			pooled = mark;
+			return f;
+		} catch (e:haxe.Exception) {
+			pooled = mark;
+			throw e;
+		}
+	}
+
+	function containerOf(box:Box, space:Space):Int {
 		var s = box.style.model();
 		var cb = space.width;
 		var pl = BlockFlow.res(s.padding[3], cb), pr = BlockFlow.res(s.padding[1], cb), pt = BlockFlow.res(s.padding[0], cb), pb = BlockFlow.res(s.padding[2], cb);
@@ -372,7 +389,9 @@ class FlexFlow implements FormattingContext {
 	// ---- items
 
 	function item(b:Box, row:Bool, w:Float, h:Float, crossSize:Float, single:Bool, space:Space, index:Int):Item {
-		var it = new Item(b, index);
+		var it = pooled < pool.length ? pool[pooled].reset(b, index) : new Item(b, index);
+		if (pooled == pool.length) pool.push(it);
+		pooled++;
 		var s = b.style.model(), st = b.style;
 		var cb = w;
 		it.order = st.order;
@@ -920,8 +939,8 @@ class FlexFlow implements FormattingContext {
 }
 
 private class Item {
-	public final box:Box;
-	public final index:Int;
+	public var box:Box;
+	public var index:Int;
 	public var order = 0;
 	public var grow = 0.0;
 	public var shrink = 1.0;
@@ -965,5 +984,37 @@ private class Item {
 	public function new(box:Box, index:Int) {
 		this.box = box;
 		this.index = index;
+	}
+
+	// (taken again from FlexFlow's pool: as new)
+	public function reset(box:Box, index:Int):Item {
+		this.box = box;
+		this.index = index;
+		order = 0;
+		grow = 0;
+		shrink = 1;
+		mainStart = mainEnd = 0;
+		looseMain = false;
+		crossStart = crossEnd = 0;
+		autoMain = autoCross = 0;
+		edgesMain = edgesCross = 0;
+		basis = hypo = main = minMain = 0;
+		maxMain = Math.POSITIVE_INFINITY;
+		cross = crossSet = Math.NaN;
+		measured = -1;
+		measuredWidth = Math.NaN;
+		crossAuto = true;
+		minCross = 0;
+		maxCross = Math.POSITIVE_INFINITY;
+		align = "stretch";
+		baseline = 0;
+		frozen = false;
+		violation = 0;
+		frag = -1;
+		top = Math.NaN;
+		cuts = null;
+		x = y = 0;
+		line = 0;
+		return this;
 	}
 }
