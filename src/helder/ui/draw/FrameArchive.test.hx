@@ -258,7 +258,7 @@ private class Golden {
 	public function new(w:Int, h:Int) {
 		this.w = w;
 		this.h = h;
-		ui = new Ui(helder.ui.TextEngines.standard(), w, h);
+		ui = new Ui(new helder.ui.EngineText(), w, h);
 		device = Device.create(Surface.headless(w * 2, h * 2));
 		r = new Renderer(device);
 		r.scale = ui.scale = 2;
@@ -294,7 +294,7 @@ private class Golden {
 private class Shapes extends Node {
 	public function new() {
 		super();
-		style.set({width: 280, height: 180});
+		style = Style.of({width: 280, height: 180});
 	}
 
 	override public function hasContent():Bool
@@ -344,7 +344,7 @@ private class Fixture implements helder.view.Markup {
 		</view>;
 
 	static function row(t:String, done:Bool)
-		return <view flexDirection="row" gap={10} alignItems="center" padding="10 12" borderRadius={12} background="#ffffff" boxShadow="0 1 3 #0000001a">
+		return <view flexDirection="row" gap={10} alignItems="center" padding="10 12" borderRadius={12} background="#ffffff" shadows={[{x: 0, y: 1, blur: 3, color: 0x1A000000}]}>
 			<view width={20} height={20} borderRadius={6} borderWidth={2} borderColor={done ? "#16a34a" : "#cbd5e1"} background={done ? "#16a34a" : "#ffffff"}/>
 			<text flexGrow={1} flexShrink={1} color={done ? "#94a3b8" : "#0f172a"} textDecoration={done ? "line-through" : "none"}>{t}</text>
 		</view>;
@@ -358,7 +358,7 @@ private class Fixture implements helder.view.Markup {
 			<text fontSize={11} color="#475569">{"Small print: 0123456789 ÀÉÎÕÜ ñ ß æ ø — “quotes” …"}</text>
 			<text fontSize={40} fontWeight={800} color="#0f172a">Big 48px</text>
 			<text fontFamily="monospace" fontSize={13}>let x = frames.map(f => f.key)</text>
-			<text textShadow="0 2 4 #00000066" fontSize={20} color="#ffffff" background="#1e293b" padding={8}>A text shadow</text>
+			<text textShadow={[{x: 0, y: 2, blur: 4, color: 0x66000000}]} fontSize={20} color="#ffffff" background="#1e293b" padding={8}>A text shadow</text>
 			<text textDecoration="underline" color="#2563eb">An underlined link</text>
 		</view>;
 
@@ -421,10 +421,10 @@ private class Fixture implements helder.view.Markup {
 
 	public static function shadows()
 		return <view width={360} height={260} padding={24} gap={24} flexDirection="row" flexWrap="wrap" background="#f1f5f9">
-			<view width={90} height={90} borderRadius={12} background="#ffffff" boxShadow="0 10 25 #0000002e"/>
-			<view width={90} height={90} borderRadius={45} background="#ffffff" boxShadow="0 0 0 4 #3b82f6, 0 8 16 #1e3a8a66"/>
-			<view width={90} height={90} borderRadius={12} background="#e2e8f0" boxShadow="inset 0 2 6 #00000055"/>
-			<view width={140} height={60} borderRadius="4 20 4 20" background="#fef3c7" boxShadow="6 6 0 #92400e"/>
+			<view width={90} height={90} borderRadius={12} background="#ffffff" shadows={[{x: 0, y: 10, blur: 25, color: 0x2E000000}]}/>
+			<view width={90} height={90} borderRadius={45} background="#ffffff" shadows={[{x: 0, y: 0, spread: 4, color: 0xFF3B82F6}, {x: 0, y: 8, blur: 16, color: 0x661E3A8A}]}/>
+			<view width={90} height={90} borderRadius={12} background="#e2e8f0" shadows={[{x: 0, y: 2, blur: 6, color: 0x55000000, inset: true}]}/>
+			<view width={140} height={60} borderRadius="4 20 4 20" background="#fef3c7" shadows={[{x: 6, y: 6, blur: 0, color: 0xFF92400E}]}/>
 		</view>;
 }
 

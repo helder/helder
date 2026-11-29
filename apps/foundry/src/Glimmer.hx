@@ -16,9 +16,7 @@ class Glimmer extends Node {
 		super("glimmer");
 		this.ws = ws;
 		this.char = char;
-		style.position = Absolute;
-		style.inset = 0;
-		style.pointerEvents = None;
+		style = Style.of({position: Absolute, top: 0, right: 0, bottom: 0, left: 0, pointerEvents: None});
 	}
 
 	public function wake()

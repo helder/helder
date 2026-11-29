@@ -261,7 +261,8 @@ class BoxPainter {
 					p.save();
 					var r = order.rects[s];
 					var clip = new Path();
-					clip.rect(Math.round(r[0]), Math.round(r[1]), Math.round(r[0] + r[2]) - Math.round(r[0]), Math.round(r[1] + r[3]) - Math.round(r[1]));
+					var k = Borders.grid(p), cx = Borders.at(r[0], k), cy = Borders.at(r[1], k);
+					clip.rect(cx, cy, Borders.at(r[0] + r[2], k) - cx, Borders.at(r[1] + r[3], k) - cy);
 					p.clip(clip);
 					if (order.scroller[s] && scrolls != null) {
 						var o = scrolls.get(Box.scrollKey(f.box(order.layerFragment[s])));
@@ -278,7 +279,7 @@ class BoxPainter {
 		if (b.flags & (Box.EMPTY | Box.COLLAPSED) == Box.EMPTY && s.rare.emptyCells == "hide") return;
 		var part = s.part;
 		Borders.shadows(p, s, x, y, w, h, false);
-		var cells = part == BoxStyle.ROW || part == BoxStyle.ROW_GROUP || part == BoxStyle.COLUMN || part == BoxStyle.COLUMN_GROUP ? gridCells(id, b, x, y, w, h) : null;
+		var cells = part == BoxStyle.ROW || part == BoxStyle.ROW_GROUP || part == BoxStyle.COLUMN || part == BoxStyle.COLUMN_GROUP ? gridCells(id, b, x, y, w, h, Borders.grid(p)) : null;
 		if (cells != null) {
 			p.save();
 			p.clip(cells);
@@ -295,7 +296,7 @@ class BoxPainter {
 
 	// (a row's, column's or group's background shows in its cells, not in the spacing between them, §17.5.1:
 	// the grid's cells under its rectangle; null where there is no spacing)
-	function gridCells(id:Int, b:Box, x:Float, y:Float, w:Float, h:Float):Null<Path> {
+	function gridCells(id:Int, b:Box, x:Float, y:Float, w:Float, h:Float, unit:Float):Null<Path> {
 		var t = b.parent;
 		while (t != null && !(t.kind == Container && t.style.inner == BoxStyle.TABLE)) t = t.parent;
 		// (the table's fragment around this one: its grid)
@@ -309,7 +310,8 @@ class BoxPainter {
 			if (g.hides(r)) continue;
 			var cx = o.x + g.x[c], cy = o.y + g.y[r];
 			if (cx + g.widths[c] <= x || cx >= x + w || cy + g.heights[r] <= y || cy >= y + h) continue;
-			path.rect(Math.round(cx), Math.round(cy), Math.round(cx + g.widths[c]) - Math.round(cx), Math.round(cy + g.heights[r]) - Math.round(cy));
+			var x0 = Borders.at(cx, unit), y0 = Borders.at(cy, unit);
+			path.rect(x0, y0, Borders.at(cx + g.widths[c], unit) - x0, Borders.at(cy + g.heights[r], unit) - y0);
 		}
 		return path;
 	}
@@ -317,7 +319,7 @@ class BoxPainter {
 	// (a table's collapsed borders, §17.6.2: each line's segments, a horizontal one over the vertical
 	// lines' half widths at its ends; double, dotted and the rest drawn solid)
 	function collapsed(p:Painter, id:Int, b:Box, x:Float, y:Float) {
-		var g = TableGrid.of(b.table, id);
+		var g = TableGrid.of(b.table, id), k = Borders.grid(p);
 		if (g == null || !g.collapse) return;
 		var rows = g.rows, cols = g.columns;
 		inline function colLeft(c:Int):Float
@@ -325,7 +327,7 @@ class BoxPainter {
 		inline function rowTop(r:Int):Float
 			return r < rows ? g.y[r] : g.y[rows - 1] + g.heights[rows - 1];
 		inline function px(v:Float):Float
-			return snap ? Math.round(v) : v;
+			return snap ? Borders.at(v, k) : v;
 		var path = new Path();
 		// (in a fragmentainer: the lines of the rows here, a horizontal one beside one of them)
 		for (r in 0...rows) for (c in 0...cols + 1) {
@@ -384,14 +386,14 @@ class BoxPainter {
 		var dx = x + s.border[3] + pl, dy = y + s.border[0] + pt;
 		var dw = f.width(id) - s.border[1] - s.border[3] - pl - pr, dh = f.height(id) - s.border[0] - s.border[2] - pt - pb;
 		if (dw <= 0 || dh <= 0) return;
-		var x0 = Math.round(dx), y0 = Math.round(dy);
+		var k = Borders.grid(p), x0 = Borders.at(dx, k), y0 = Borders.at(dy, k), x1 = Borders.at(dx + dw, k), y1 = Borders.at(dy + dh, k);
 		// (an SVG as its paths, on whole pixels as an image is: an image's in black, its own document's colour; an inline one's paint is the cascade's)
 		if (b.svg != null) {
 			var own = b.flags & Box.INLINE_SVG != 0;
-			b.svg.paint(p, x0, y0, Math.round(dx + dw) - x0, Math.round(dy + dh) - y0, own ? b.style.text.colour : 0xFF000000);
+			b.svg.paint(p, x0, y0, x1 - x0, y1 - y0, own ? b.style.text.colour : 0xFF000000);
 			return;
 		}
-		p.drawImage(img, 0, 0, img.width, img.height, x0, y0, Math.round(dx + dw) - x0, Math.round(dy + dh) - y0, PLAIN, true);
+		p.drawImage(img, 0, 0, img.width, img.height, x0, y0, x1 - x0, y1 - y0, PLAIN, true);
 	}
 
 	static final PLAIN = new Paint();
@@ -492,6 +494,7 @@ class BoxPainter {
 	function decorate(p:Painter, d:BoxStyle, run:ShapedRun, x:Float, baseline:Float, width:Float, over:Bool) {
 		var t = d.text, color = t.decorationColour;
 		if (color >>> 24 == 0 || width <= 0) return;
+		var k = Borders.grid(p);
 		var u = FontMatch.underline(run.face, run.size), strike = FontMatch.strikeout(run.face, run.size);
 		// (auto: a tenth of the font size, as Chromium's; from-font: the font's own)
 		var auto = run.size / 10;
@@ -515,7 +518,7 @@ class BoxPainter {
 				case _: continue;
 			}
 			var path = new Path();
-			var x0 = Math.round(x), x1 = Math.round(x + width), y0 = Math.round(top);
+			var x0 = Borders.at(x, k), x1 = Borders.at(x + width, k), y0 = Borders.at(top, k);
 			switch style {
 				case "double":
 					path.rect(x0, y0, x1 - x0, thickness);

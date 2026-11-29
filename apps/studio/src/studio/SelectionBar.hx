@@ -1,6 +1,8 @@
 package studio;
 
+import helder.gfx.Color;
 import helder.ui.*;
+import studio.Theme;
 import helder.view.*;
 import helder.view.Flow.*;
 import helder.view.graph.Graph.*;
@@ -43,7 +45,7 @@ class SelectionBar implements Markup {
 		if (p == null) return <view/>;
 		return <view tag="selection-bar" position="absolute" left={box(studio, name).x} top={box(studio, name).y} width={box(studio, name).w}
 			pointerEvents="auto" onPointerDown={e -> e.stop()} onPress={e -> e.stop()} onPan={_ -> {}} padding="6 6 6 12" rowGap={6} borderRadius={10} background={c("card")} borderWidth={1} borderColor={c("hair2")}
-			boxShadow="0 8 24 rgba(0,0,0,0.35)">
+			shadows={[{x: 0, y: 8, blur: 24, color: Color.rgba(0, 0.35)}]}>
 			<view flexDirection="row" alignItems="center" columnGap={4}>
 				<text tag="selection-label" fontSize={Theme.SMALL} fontWeight={Theme.MEDIUM} color={c("ink")} lineClamp={1} textWrap="nowrap"
 					textOverflow="ellipsis" flexGrow={1} flexShrink={1} minWidth={0}>{p.label}</text>

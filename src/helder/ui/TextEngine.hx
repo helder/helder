@@ -1,8 +1,8 @@
 package helder.ui;
 
-// Lays out text for TextNode: the renderer's (helder.ui.draw.DrawText, on
-// helder.text) or a test's. A Paragraph is the engine's own object; the
-// Canvas of the same renderer draws it.
+// Lays out text for TextNode: the renderer's (EngineText) or a test's. A
+// Paragraph is the engine's own object; the Canvas of the same renderer
+// draws it.
 interface TextEngine {
 	// the text in lines no wider than maxWidth (NaN: one line per hard break);
 	// spans: parts of it in other fonts (in order, not overlapping); maxLines:

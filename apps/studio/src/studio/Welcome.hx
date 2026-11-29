@@ -1,6 +1,7 @@
 package studio;
 
 import helder.ui.*;
+import studio.Theme;
 import helder.view.*;
 import helder.view.Flow.*;
 import studio.Theme.c;
@@ -23,13 +24,13 @@ class Welcome implements Markup {
 		projects = haxe.Json.parse(WebText.take(StudioWeb.projects()));
 		#end
 		return <scroll tag="welcome" flexGrow={1} background={c("bg")} color={c("fg")} fontFamily={Theme.UI} fontSize={Theme.BODY}
-			ref={(n:Node) -> n.theme = Theme.sheet} alignItems="center" padding="56 20">
+			theme={Theme.at(ScreenContext.current.width())} alignItems="center" padding="56 20">
 			<view width="100%" maxWidth={420} rowGap={6}>
 				<text fontWeight={Theme.MEDIUM} padding="0 8 14">helder studio</text>
-				<button tag="new-project" slot="nav-item" aria-label="New project" onPress={() -> newProject()}>
+				<button tag="new-project" style={Theme.navItem} aria-label="New project" onPress={() -> newProject()}>
 					<text>New project</text>
 				</button>
-				<button tag="open-folder" slot="nav-item" aria-label="Open a folder…" onPress={() -> openFolder()}>
+				<button tag="open-folder" style={Theme.navItem} aria-label="Open a folder…" onPress={() -> openFolder()}>
 					<text>Open a folder…</text>
 				</button>
 				{list("Examples", "example-", examples, name -> openExample(name))}
@@ -43,7 +44,7 @@ class Welcome implements Markup {
 			<text padding="18 8 4" color={c("fg3")} fontSize={Theme.SMALL}>{title}</text>
 			<For each={items}>{(r:helder.view.graph.Read<Dynamic>) -> {
 				var it:Dynamic = r();
-				<button tag={prefix + it.name} slot="nav-item" columnGap={12} aria-label={it.label ?? it.name} onPress={() -> open(it.name)}>
+				<button tag={prefix + it.name} style={Theme.navItem} columnGap={12} aria-label={it.label ?? it.name} onPress={() -> open(it.name)}>
 					<text flexGrow={1}>{it.label ?? it.name}</text>
 					<text fontFamily={Theme.CODE} fontSize={Theme.SMALL} color={c("fg3")}>{it.screens == null ? "" : it.screens + " screens"}</text>
 				</button>;

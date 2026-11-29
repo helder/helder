@@ -53,6 +53,9 @@ class ExamplesCheck {
 		copyDir("examples/ts-todo", '$out/ts-todo');
 		copyDir("examples/ts-todo", '$out/ts-todo-story');
 		copy("examples/mail/Mail.hx", '$out/mail/Mail.hx');
+		// (its styles, a CSS module and its theme beside it)
+		for (f in ["mail.module.css", "mail.theme.css"])
+			copy('examples/mail/$f', '$out/mail/$f');
 		for (f in FileSystem.readDirectory("tests/ui"))
 			if (f.endsWith(".hx")) copy('tests/ui/$f', '$out/guide/$f');
 		File.saveContent('$out/guide/GuideScreen.hx', GUIDE_SCREEN);

@@ -60,16 +60,35 @@ class Borders {
 
 	static final SIDES = ["top", "right", "bottom", "left"];
 
+	// The device pixels a unit p draws in (a window's painter's, else 1)
+	public static function pixels(p:Painter):Float {
+		var u = Std.downcast(p, UiPainter);
+		return u == null ? 1 : u.pixels;
+	}
+
+	// what box edges snap to (at): its device pixels, at least whole points (a thumbnail's, as its layout's)
+	public static inline function grid(p:Painter):Float {
+		var k = pixels(p);
+		return k < 1 ? 1 : k;
+	}
+
+	public static inline function at(v:Float, k:Float):Float
+		return Math.fround(v * k) / k;
+
 	// The box's borders around (x, y, w, h); left and right left out where an inline box is split.
 	public static function paint(p:Painter, s:BoxStyle, x:Float, y:Float, w:Float, h:Float, noLeft = false, noRight = false, noTop = false,
 			noBottom = false) {
-		var m = s.model();
-		var t = noTop ? 0 : m.border[0], r = noRight ? 0 : m.border[1], b = noBottom ? 0 : m.border[2], l = noLeft ? 0 : m.border[3];
+		var m = s.model(), d = pixels(p), k = d < 1 ? 1 : d;
+		// (a width under a device pixel drawn one wide, as CSS snaps a border's width: none lost between pixels)
+		inline function wide(v:Float):Float
+			return v > 0 && v * d < 1 ? 1 / d : v;
+		var t = noTop ? 0 : wide(m.border[0]), r = noRight ? 0 : wide(m.border[1]), b = noBottom ? 0 : wide(m.border[2]),
+			l = noLeft ? 0 : wide(m.border[3]);
 		if (t + r + b + l == 0) return;
 		var widths = [t, r, b, l];
 		var styles = [for (k in 0...4) s.borderStyle(k)];
 		var colors = [for (k in 0...4) s.borderColor(k)];
-		var x0 = Math.round(x), y0 = Math.round(y), x1 = Math.round(x + w), y1 = Math.round(y + h);
+		var x0 = at(x, k), y0 = at(y, k), x1 = at(x + w, k), y1 = at(y + h, k);
 		draw(p, x0, y0, x1 - x0, y1 - y0, widths, styles, colors, radii(s, x1 - x0, y1 - y0));
 	}
 
@@ -188,9 +207,9 @@ class Borders {
 		var off = s.outlineOffset;
 		var c = s.outlineColor;
 		if (st == "auto") st = "solid";
-		var x0 = Math.round(x) - off - ow, y0 = Math.round(y) - off - ow;
-		var x1 = Math.round(x + w) + off + ow, y1 = Math.round(y + h) + off + ow;
-		var r = radii(s, Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y));
+		var k = grid(p), bx0 = at(x, k), by0 = at(y, k), bx1 = at(x + w, k), by1 = at(y + h, k);
+		var x0 = bx0 - off - ow, y0 = by0 - off - ow, x1 = bx1 + off + ow, y1 = by1 + off + ow;
+		var r = radii(s, bx1 - bx0, by1 - by0);
 		if (r != null) r = [for (v in r) v > 0 ? v + off + ow : 0];
 		draw(p, x0, y0, x1 - x0, y1 - y0, [ow, ow, ow, ow], [st, st, st, st], [c, c, c, c], r);
 	}
@@ -217,7 +236,7 @@ class Borders {
 	public static function shadows(p:Painter, s:BoxStyle, x:Float, y:Float, w:Float, h:Float, insets:Bool) {
 		var list = s.shadows;
 		if (list == null) return;
-		var x0 = Math.round(x), y0 = Math.round(y), bw = Math.round(x + w) - x0, bh = Math.round(y + h) - y0;
+		var k = grid(p), x0 = at(x, k), y0 = at(y, k), bw = at(x + w, k) - x0, bh = at(y + h, k) - y0;
 		var r = radii(s, bw, bh);
 		var m = s.model();
 		var k = list.length;

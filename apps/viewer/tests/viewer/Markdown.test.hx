@@ -25,10 +25,18 @@ function tests() {
 	describe("Markdown", () -> {
 		beforeEach(() -> helder.ui.actions.Keymap.mac = false);
 		var dir = "tests/fixtures/markdown";
-		function all(n:Node, slot:String, out:Array<Node>):Array<Node> {
-			if (n.slot == slot) out.push(n);
+		function all(n:Node, part:String, out:Array<Node>):Array<Node> {
+			if (n.tag == part) out.push(n);
 			for (c in n.children)
-				all(c, slot, out);
+				all(c, part, out);
+			return out;
+		}
+		// (its pictures: the image function's nodes)
+		function pictures(n:Node, ?out:Array<Node>):Array<Node> {
+			out ??= [];
+			if (Std.isOfType(n, ImageNode)) out.push(n);
+			for (c in n.children)
+				pictures(c, out);
 			return out;
 		}
 		function open():{x:Explorer, ui:Ui, frame:Void->Void, urls:Array<String>} {
@@ -65,7 +73,7 @@ function tests() {
 			var root = t.ui.root.find("markdown-page");
 			assert(root != null, "the page");
 			equals(all(root, "markdown-h2", []).length, 1);
-			var img:ImageNode = cast all(root, "markdown-image", [])[0];
+			var img:ImageNode = cast pictures(root)[0];
 			assert(img.image != null, "the picture decoded");
 			equals([for (n in all(root, "markdown-image-alt", [])) (cast n : TextNode).text], ["A remote one"]);
 			var links = all(root, "markdown-link", []), scroller = md.view.scroller;
@@ -102,7 +110,7 @@ function tests() {
 			x.start('$dir/other.md');
 			t.frame();
 			var md = viewer.markdownDoc(), page = md.view.scroller;
-			equals(t.ui.root.find("markdown-source").style.display, None);
+			equals(t.ui.root.find("markdown-source").used.none, true);
 			// (the keys: a line, a screen, the end, the top)
 			t.ui.keyDown(Key.DOWN, 0);
 			t.frame();
@@ -120,7 +128,7 @@ function tests() {
 			t.ui.keyDown("u".code, Mods.CONTROL);
 			t.frame();
 			equals(md.source.peek(), true);
-			equals(t.ui.root.find("markdown-doc").style.display, None);
+			equals(t.ui.root.find("markdown-doc").used.none, true);
 			// (line ends aside: a checkout on Windows gives this file's strings CRLF)
 			equals(md.code.model.text().split("\r\n").join("\n"), md.text.split("\r\n").join("\n"));
 			assert(md.code.model.readOnly);
@@ -153,22 +161,22 @@ function tests() {
 			function blocks():Array<String> {
 				var out = [];
 				function walk(n:Node) {
-					if (n.slot != null && StringTools.startsWith(n.slot, "markdown-")) out.push(n.slot + " " + n.rect().y + " " + n.rect().height);
+					if (StringTools.startsWith(n.tag, "markdown-")) out.push(n.tag + " " + n.rect().y + " " + n.rect().height);
 					for (c in n.children)
 						walk(c);
 				}
 				walk(page);
 				return out;
 			}
-			var first = blocks(), pictures = all(page, "markdown-image", []);
-			equals(pictures.length, 2);
-			equals([for (p in pictures) (cast p : ImageNode).image == null], [true, true]);
-			equals([for (p in pictures) p.width], [13.0, 680.0]);
-			equals(pictures[1].height, Math.round(680 * 1048 / 1242) + 0.0);
+			var first = blocks(), shown = pictures(page);
+			equals(shown.length, 2);
+			equals([for (p in shown) (cast p : ImageNode).image == null], [true, true]);
+			equals([for (p in shown) p.width], [13.0, 680.0]);
+			equals(shown[1].height, Math.round(680 * 1048 / 1242) + 0.0);
 			for (d in decodes)
 				d();
 			frame();
-			equals([for (p in pictures) (cast p : ImageNode).image != null], [true, true]);
+			equals([for (p in shown) (cast p : ImageNode).image != null], [true, true]);
 			equals(blocks(), first);
 		}));
 		test("its text one selection: across its blocks, copied; Mod+A with the focus in it", () -> {

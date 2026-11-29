@@ -31,10 +31,10 @@ function tests() {
 			var dispose = Render.render(Fixture.bar(), ui.root);
 			ui.update();
 			var bar = ui.root.find("bar");
-			equals([bar.style.paddingLeft, bar.rect().height], [12.0, 40.0]);
+			equals([bar.used.paddingPx(3), bar.rect().height], [12.0, 40.0]);
 			SafeArea.setTitlebar({x: 78, y: 0, width: 722, height: 28});
 			ui.update();
-			equals([bar.style.paddingLeft, bar.rect().height], [78.0, 28.0]);
+			equals([bar.used.paddingPx(3), bar.rect().height], [78.0, 28.0]);
 			dispose();
 		});
 		test("a drag region's press, a button in it the content's, the window's buttons theirs", () -> {
@@ -149,7 +149,7 @@ private class Fixture implements helder.view.Markup {
 
 	public static function bar()
 		return <view tag="page">
-			<view tag="bar" flexDirection="row" alignItems="center" dragRegion paddingLeft="env(titlebar-area-x, 12px)" height="env(titlebar-area-height, 40px)">
+			<view tag="bar" flexDirection="row" alignItems="center" dragRegion padding="0 0 0 env(titlebar-area-x, 12px)" height="env(titlebar-area-height, 40px)">
 				<view tag="button" width={60} height={20} onPress={_ -> {}}/>
 				<view flexGrow={1}/>
 				<WindowControls/>

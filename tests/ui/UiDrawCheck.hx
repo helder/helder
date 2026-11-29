@@ -41,7 +41,7 @@ class UiDrawCheck {
 			return;
 		}
 		#end
-		var ui = new Ui(helder.ui.TextEngines.standard(), W, H);
+		var ui = new Ui(new helder.ui.EngineText(), W, H);
 		Sample.build(ui.root);
 		var pixels = Bytes.alloc(W * H * 4);
 		var t0 = haxe.Timer.stamp();
@@ -59,7 +59,7 @@ class UiDrawCheck {
 			Sys.exit(0);
 		}
 		if (smoke) {
-			var face = new DrawText().face(ui.root.font());
+			var font = ui.root.font(), face = helder.text.SystemFonts.get().match(font.family, font.weight, font.italic);
 			// the card's paragraph: dark text on white
 			var dark = 0;
 			for (y in 110...190)
@@ -68,7 +68,7 @@ class UiDrawCheck {
 					if (pixels.get(o) + pixels.get(o + 1) + pixels.get(o + 2) < 3 * 128) dark++;
 				}
 			var ok = dark > 400;
-			Sys.println('UiDrawCheck: smoke: the font ${face.family} ${face.subfamily}, $dark dark pixels in the paragraph: ' + (ok ? "ok" : "FAIL"));
+			Sys.println('UiDrawCheck: smoke: the font ${face?.family} ${face?.subfamily}, $dark dark pixels in the paragraph: ' + (ok ? "ok" : "FAIL"));
 			Sys.println('UiDrawCheck: smoke: the system\'s appearance ' + (Settings.dark.peek() ? "dark" : "light"));
 			Sys.exit(ok ? 0 : 1);
 		}
@@ -137,7 +137,7 @@ class UiDrawCheck {
 
 	// (a window's frame at scale s against the sample drawn headless at s, with the window's kind of scrollbars)
 	static function scaled(pixels:Bytes, pw:Int, ph:Int, s:Float, overlay:Bool):Bool {
-		var ui = new Ui(helder.ui.TextEngines.standard(), W, H);
+		var ui = new Ui(new helder.ui.EngineText(), W, H);
 		ui.scale = s;
 		ui.overlayBars = overlay;
 		Sample.build(ui.root);

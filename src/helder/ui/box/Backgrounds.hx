@@ -17,6 +17,30 @@ import helder.css.CssTerm;
 // and tiled in its origin box, clipped to its clip box, rounded corners
 // included.
 class Backgrounds {
+	// Its colour alone, in its clip box (what a box without background images paints: no image linked for it).
+	public static function color(p:Painter, s:BoxStyle, x:Float, y:Float, w:Float, h:Float, noLeft = false, noRight = false, noTop = false,
+			noBottom = false) {
+		var color = s.backgroundColor;
+		if (color >>> 24 == 0) return;
+		var k = Borders.grid(p), x0 = Borders.at(x, k), y0 = Borders.at(y, k), bw = Borders.at(x + w, k) - x0, bh = Borders.at(y + h, k) - y0;
+		var r = Borders.radii(s, bw, bh), path = new Path();
+		switch s.backgroundClip {
+			case "padding-box" | "content-box":
+				var m = s.model(), content = s.backgroundClip == "content-box";
+				var bl = noLeft ? 0 : m.border[3], br = noRight ? 0 : m.border[1], bt = noTop ? 0 : m.border[0], bb = noBottom ? 0 : m.border[2];
+				if (content) {
+					bl += noLeft ? 0 : Lens.resolve(m.padding[3], w, 0);
+					br += noRight ? 0 : Lens.resolve(m.padding[1], w, 0);
+					bt += noTop ? 0 : Lens.resolve(m.padding[0], w, 0);
+					bb += noBottom ? 0 : Lens.resolve(m.padding[2], w, 0);
+				}
+				Borders.rect(path, x0 + bl, y0 + bt, bw - bl - br, bh - bt - bb, Borders.inset(r, bt, br, bb, bl));
+			case _:
+				Borders.rect(path, x0, y0, bw, bh, r);
+		}
+		p.fill(path, Paint.solid(color));
+	}
+
 	// The background of a box at (x, y, w, h) (its border box); area: where it is painted
 	// instead of its clip box (the canvas's), positioned from the box all the same.
 	public static function paint(p:Painter, s:BoxStyle, x:Float, y:Float, w:Float, h:Float, image:String->Null<Bitmap>, ?area:Array<Float>,
@@ -25,28 +49,12 @@ class Backgrounds {
 		if (color >>> 24 == 0 && parts == null) return;
 		// (a colour alone, the common case: its clip box filled, nothing else made)
 		if (parts == null && area == null) {
-			var x0 = Math.round(x), y0 = Math.round(y), bw = Math.round(x + w) - x0, bh = Math.round(y + h) - y0;
-			var r = Borders.radii(s, bw, bh), path = new Path();
-			switch s.backgroundClip {
-				case "padding-box" | "content-box":
-					var m = s.model(), content = s.backgroundClip == "content-box";
-					var bl = noLeft ? 0 : m.border[3], br = noRight ? 0 : m.border[1], bt = noTop ? 0 : m.border[0], bb = noBottom ? 0 : m.border[2];
-					if (content) {
-						bl += noLeft ? 0 : Lens.resolve(m.padding[3], w, 0);
-						br += noRight ? 0 : Lens.resolve(m.padding[1], w, 0);
-						bt += noTop ? 0 : Lens.resolve(m.padding[0], w, 0);
-						bb += noBottom ? 0 : Lens.resolve(m.padding[2], w, 0);
-					}
-					Borders.rect(path, x0 + bl, y0 + bt, bw - bl - br, bh - bt - bb, Borders.inset(r, bt, br, bb, bl));
-				case _:
-					Borders.rect(path, x0, y0, bw, bh, r);
-			}
-			p.fill(path, Paint.solid(color));
+			Backgrounds.color(p, s, x, y, w, h, noLeft, noRight, noTop, noBottom);
 			return;
 		}
 		var images = parts == null ? NONE : parts.images;
 		var none = parts == null;
-		var x0 = Math.round(x), y0 = Math.round(y), bw = Math.round(x + w) - x0, bh = Math.round(y + h) - y0;
+		var k = Borders.grid(p), x0 = Borders.at(x, k), y0 = Borders.at(y, k), bw = Borders.at(x + w, k) - x0, bh = Borders.at(y + h, k) - y0;
 		var m = s.model();
 		var r = Borders.radii(s, bw, bh);
 		var bl = noLeft ? 0 : m.border[3], br = noRight ? 0 : m.border[1];

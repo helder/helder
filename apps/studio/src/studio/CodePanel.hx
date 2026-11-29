@@ -1,6 +1,7 @@
 package studio;
 
 import helder.ui.*;
+import studio.Theme;
 import helder.ui.code.CodeLanguage.CodeLanguages;
 import helder.ui.code.CodeModel;
 import helder.ui.code.CodeView;
@@ -21,7 +22,7 @@ class CodePanel implements Markup {
 				<view flexDirection="row" alignItems="center" columnGap={8} height={36} padding="0 8 0 14" flexShrink={0} borderWidth="0 0 1 0" borderColor={c("hair")}>
 					<text tag="code-panel-file" flexGrow={1} minWidth={0} lineClamp={1} textOverflow="ellipsis" fontFamily={Theme.CODE} fontSize={Theme.SMALL}
 						color={c("ink2")}>{label(studio, r())}</text>
-					<button tag="code-panel-close" slot="button" aria-label="Close" onPress={() -> studio.talk.reading(null)}>
+					<button tag="code-panel-close" style={Theme.button} aria-label="Close" onPress={() -> studio.talk.reading(null)}>
 						<image src={Icons.close} width={Theme.ICON_S} height={Theme.ICON_S}/>
 					</button>
 				</view>
@@ -52,8 +53,7 @@ class CodePanel implements Markup {
 		v.fontFamily = Theme.CODE;
 		v.fontSize = Theme.CODE_SIZE;
 		v.lineHeight = Theme.CODE_LINE;
-		v.style.flexGrow = 1;
-		v.style.minHeight = 0;
+		v.style = v.style.with({flexGrow: 1, minHeight: 0});
 		if (r.line != null) {
 			var at = 0;
 			for (_ in 1...r.line) {

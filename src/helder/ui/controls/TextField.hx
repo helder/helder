@@ -33,13 +33,23 @@ class TextField extends EditableText {
 	override function pasted(t:String):String
 		return StringTools.replace(StringTools.replace(StringTools.replace(t, "\r\n", " "), "\n", " "), "\r", " ");
 
+	// (on one line, whatever its value holds: a line or paragraph separator, a next line, a vertical tab or form
+	// feed drawn as a space, as an input draws them; one for one, its indices kept)
+	override function shownText():String {
+		var s = super.shownText();
+		for (c in BREAKS) if (s.indexOf(c) >= 0) s = StringTools.replace(s, c, " ");
+		return s;
+	}
+
+	static final BREAKS = ["\u2028", "\u2029", "\u0085", "\x0B", "\x0C"];
+
 	override function laid():Null<Paragraph>
 		return ui == null ? null : layoutText(ui.text, Math.NaN);
 
 	override function indexAt(px:Float, py:Float):Int {
 		if (ui == null) return caret;
 		var p = layoutText(ui.text, Math.NaN);
-		var left = localX(px, py) - style.borderEdges.left - style.padding.left + scroll - aligned(p, innerWidth());
+		var left = localX(px, py) - used.borderEdges.left - used.paddingEdges.left + scroll - aligned(p, innerWidth());
 		return p.hit(left, 0);
 	}
 
@@ -77,8 +87,9 @@ class TextField extends EditableText {
 		// (its text shadows under it, the placeholder's too)
 		if (text.length == 0 && composition == "" && placeholder != "") {
 			var pp = placeholderParagraph(ui.text, Math.NaN);
-			paintTextShadows(canvas, pp, x, y, width, fieldAlign(), placeholderColor);
-			canvas.text(pp, x, y, width, fieldAlign(), placeholderColor);
+			var pc = placeholderShown();
+			paintTextShadows(canvas, pp, x, y, width, fieldAlign(), pc);
+			canvas.text(pp, x, y, width, fieldAlign(), pc);
 		} else {
 			paintTextShadows(canvas, p, ox, y, p.width, Left, textColor());
 			canvas.text(p, ox, y, p.width, Left, textColor());

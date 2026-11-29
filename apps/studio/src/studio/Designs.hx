@@ -209,7 +209,7 @@ class Designs {
 	}
 
 	function hit(d:Interpreted, n:Node, x:Float, y:Float):Null<{node:Node, at:Int}> {
-		if (x < n.absX || y < n.absY || x >= n.absX + n.width || y >= n.absY + n.height || n.style.display == None) return null;
+		if (x < n.absX || y < n.absY || x >= n.absX + n.width || y >= n.absY + n.height || n.used.none) return null;
 		var i = n.children.length;
 		while (--i >= 0) {
 			var h = hit(d, n.children[i], x, y);
@@ -260,9 +260,9 @@ class Designs {
 		var n = nodeAt(sel.screen, sel.start);
 		if (n == null) return;
 		var b = box(sel.screen, n);
-		var color = n.style.color == null ? null : "#" + StringTools.hex((n.style.color : Int), 8).toLowerCase();
-		var background = "#" + StringTools.hex((n.style.background : Int), 8).toLowerCase();
-		var key = '${sel.screen} ${sel.start} ${b.x} ${b.y} ${b.width} ${b.height} ${n.style.opacity} $color $background';
+		var color = n.props().color == null ? null : "#" + StringTools.hex((n.textColor() : Int), 8).toLowerCase();
+		var background = "#" + StringTools.hex(n.used.backgroundColor, 8).toLowerCase();
+		var key = '${sel.screen} ${sel.start} ${b.x} ${b.y} ${b.width} ${b.height} ${n.used.opacity} $color $background';
 		if (key == followed) return;
 		followed = key;
 		var next:Studio.Selection = Reflect.copy(sel);
@@ -270,7 +270,7 @@ class Designs {
 		next.y = b.y;
 		next.width = b.width;
 		next.height = b.height;
-		next.opacity = n.style.opacity;
+		next.opacity = n.used.opacity;
 		studio.selection(next);
 		studio.log("selection", {screen: next.screen, tag: n.tag, rect: [next.x, next.y, next.width, next.height], opacity: next.opacity,
 			text: Std.isOfType(n, TextNode) ? (cast n : TextNode).text : null, color: color, background: background});

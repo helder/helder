@@ -36,21 +36,21 @@ pages for layout, lists, controls, interaction and windows.
 `examples/todo/Todo.hx` is a complete app (a text field, a keyed
 list, checkboxes, filters), `examples/mail/Mail.hx` a larger one (a
 toolbar, folders, messages sorted by column, search, shortcuts, undo, dark
-mode), both styled by a small `StyleSheet` of their own. They run natively on Linux, macOS and Windows, and in a browser
+mode), both styled by Styles and a Theme of their own. They run natively on Linux, macOS and Windows, and in a browser
 (wasm32-wasi on WebGPU or WebGL2).
 
 ## The parts
 
 - **`helder.ui`**, the core, plain Haxe (it runs on any target; its tests
-  run on Eval): `Node` and `TextNode`, `Style`, `Layout`, `Ui`.
-  - Layout is CSS flexbox, column by default: `flexDirection`, `flexWrap`,
+  run on Eval): `Node` and `TextNode`, `Style`, `Theme`, `Ui`
+  ([Styles and themes](#styles-and-themes)).
+  - Layout is the CSS engine's (`NodeBoxes`, helder.ui.box): flexbox,
+    column by default: `flexDirection`, `flexWrap`,
     `justifyContent`, `alignItems`, `alignSelf` (`Baseline`: a row's items on their
     first baselines, a text's first line's, a box without one on its bottom
     edge; a column's on their start edges), `alignContent`, `flexGrow`,
-    `flexShrink`, `flexBasis`, `width`, `height`, min and max (widths also
-    `min-content`, `max-content`, `fit-content`: CSS's intrinsic sizes;
-    `"calc(100% - 2px)"`, `Calc(100, -2)`: a percentage plus pixels),
-    `aspectRatio`,
+    `flexShrink`, `flexBasis`, `width`, `height`, min and max (pixels, a
+    percentage, `auto`), `aspectRatio`,
     `padding`, `margin` (`auto`, `Edges.AUTO`: CSS's auto margins, along and
     across flex lines, in grid areas, on absolute boxes), `borderWidth`,
     `rowGap`, `columnGap` (`gap` both; `flex`, `inset`: CSS's shorthands,
@@ -89,10 +89,8 @@ mode), both styled by a small `StyleSheet` of their own. They run natively on Li
     to right and right to left: [tests/layout-conformance](../../../tests/layout-conformance/README.md),
     its manifest the cases that pass and why the others do not yet).
   - Text properties inherit: `color`, `fontFamily`, `fontSize`,
-    `fontWeight`, `italic`, `lineHeight` (a multiple of the font size;
-    `lineHeightPx`: pixels, inherited as pixels), `letterSpacing`
-    (`letterSpacingEm`: a multiple of the node's font size, inherited as
-    the pixels it comes to), `wordSpacing`,
+    `fontWeight`, `fontStyle`, `lineHeight` (a multiple of the font
+    size), `letterSpacing`, `wordSpacing`,
     `textAlign` (left, center, right, justify: the room shared among the
     spaces as Chromium shares it; spacing added as Chromium adds it),
     `textWrap` (`NoWrap`, CSS's text-wrap-mode: each line kept whole, past
@@ -115,43 +113,37 @@ mode), both styled by a small `StyleSheet` of their own. They run natively on Li
     `textDecorationThickness` says (a tenth of the font size by default), an
     underline `textUnderlineOffset` below the baseline, where Chromium
     draws them. `textShadow`
-    (`"1px 2px 4px #0006"`, several, inherited, `none`) draws the text's
+    (layers `{x, y, blur, color}`, the first on top, inherited; `[]`
+    none) draws the text's
     and its lines' shadows under them (a text field's and its placeholder's
     too), blurred as Chromium blurs them
     (BoxCheck compares them). `fontFeatureSettings` (`"'tnum'"`,
     `"'liga' 0, 'ss01'"`, inherited) asks for OpenType features as CSS's
     font-feature-settings does; `fontVariantNumeric` (`"tabular-nums"`,
     `"oldstyle-nums slashed-zero"`) as font-variant-numeric does, under it.
-    `maxLines` cuts a
+    `lineClamp` cuts a
     text to so many lines, the last ending in an ellipsis where Chromium's
     line-clamp puts it.
-  - Paint: `background`, `borderColor`, `borderRadius` (`corners`, or markup
-    `borderRadius="12 12 0 0"`: each corner's, as CSS's border-radius; `borders`,
-    or `borderWidth="0 0 2 0"`: each side's width, laid out and drawn, the
+  - Paint: `background`, `borderColor`, `borderRadius` (`[tl, tr, br, bl]`, or
+    markup `borderRadius="12 12 0 0"`: each corner's, as CSS's
+    border-radius), `borderWidth` (`[t, r, b, l]`, or `borderWidth="0 0 2
+    0"`: each side's width, laid out and drawn, the
     inner corners quarter ellipses as Chromium draws them), `borderStyle`
     (`border-style="dashed"`: `Solid`, `Dashed` or `Dotted`, each side's
     dashes or dots fitted to it from a corner to the next, around rounded
     corners too, the background in their gaps), `opacity` (of the node and
     its subtree as one, as CSS's: a node with children, or content over its
     box, drawn into a texture of its bounds and that faded, so that what
-    overlaps in it is not seen through; a lone box or text each quad's), `shadow`
-    (CSS's box-shadow: `"0 2px 8px rgba(0, 0, 0, 0.25)"`, x, y, blur, spread,
-    colour; `inset`; several, comma-separated; blurred by a Gaussian as
-    Chromium blurs them, within a few levels of its pixels), `outlineWidth`,
-    `outlineOffset`, `outlineColor` (or markup `outline="2px solid red"`: a
-    solid line around the border box over the content, its corners the
-    box's grown, as Chromium draws it; BoxCheck compares them), `outlineStyle`
-    (`Auto`, the default: the window's focus ring while focused by the
-    keyboard; `Solid`: only the outline; `Dashed`, `Dotted`: it drawn so;
-    `None`: neither, as CSS's `outline-style: none`), `ringWidth`, `ringColor`, `ringOffsetWidth`,
-    `ringOffsetColor`, `ringInset` (Tailwind's ring: spread shadows of no
-    blur over the node's own `shadow`, the offset over the ring, each from
-    its own property or rule), `paddingTop`...`paddingLeft`, `marginTop`...
-    `marginLeft` (one side each, a margin's may be `Edges.AUTO`: rules for
-    `pt-2` and `px-4` combine), `userSelect` (inherited: `None`, `Text`, `All`:
-    whether a drag selects its text, as CSS's user-select), `overflowX` and
-    `overflowY` (both clip when either does, as CSS's; an axis scrolls by the
-    wheel, keys and scrollbar only where it is `Scroll`), `fieldSizing`
+    overlaps in it is not seen through; a lone box or text each quad's), `shadows`
+    (CSS's box-shadow: `[{x, y, blur, spread, color, inset}]`, the first on
+    top; blurred by a Gaussian as Chromium blurs them, within a few levels
+    of its pixels), `outline` (`{width,
+    color, style, offset}`: a line around the border box over the content,
+    its corners the box's grown, as Chromium draws it; BoxCheck compares
+    them), `outlineStyle` (`Auto`, the default: the window's focus ring
+    while focused by the keyboard; `None`: none, a look drawing its own),
+    `userSelect` (inherited: `None`, `Text`, `All`: whether a drag selects
+    its text, as CSS's user-select), `fieldSizing`
     (`Content`: a text area as tall as its lines, as CSS's field-sizing), `scrollbarWidth` (`Thin`, `None`:
     CSS's scrollbar-width), `scrollbarColor` and `scrollbarTrackColor` (inherited,
     CSS's scrollbar-color), corner radii scaled down together where a side's
@@ -183,11 +175,9 @@ mode), both styled by a small `StyleSheet` of their own. They run natively on Li
   - Transitions: `transition` (CSS's shorthand, `"background-color
     150ms ease-in-out, opacity 0.2s"`; `Transition.parse`): once a node
     has been drawn, a change of a property it names (colours, opacity,
-    transform, box-shadow; `all`) eases on the `Clock` from where it is,
-    along CSS's timing functions (cubic Béziers), colours with their
-    alphas premultiplied, transforms function by function, shadows shadow
-    by shadow, as Chromium interpolates them; `style.target(name)` is
-    where it goes. A theme's rules set it as any property.
+    transform; `all`) eases on the `Clock` from where it is, along CSS's
+    timing functions (cubic Béziers), colours with their alphas
+    premultiplied (motion's tracks, below).
   - Images: `helder.image`'s (`Image`, RGBA8 pixels; `Image.decode`: PNG,
     JPEG, GIF and WebP, [its README](../image/README.md); an
     `AnimatedImage` played on the `Clock`), shown by an `ImageNode` at its own
@@ -329,7 +319,7 @@ mode), both styled by a small `StyleSheet` of their own. They run natively on Li
   a button, a link, a menu item, a tab, a toggle; the arrow while it is
   disabled; natively the arrow, `Ui.pressCursor`) and runs the loop. In markup the window is `<Surface>` (`UiWindow.Surface`, a
   root): `UiWindow.run(<Surface title="Todo" width={480} height={560}
-  theme={sheet}>...</Surface>)` opens it and runs the loop; its props
+  theme={app}>...</Surface>)` opens it and runs the loop; its props
   (title, size, theme, background, dark) are values or reactive, several
   make several windows; on the web it fills the page, or takes the canvas
   the page gives (a helder.web `<Surface>`'s) at its styles' size. The GPU
@@ -377,8 +367,7 @@ mode), both styled by a small `StyleSheet` of their own. They run natively on Li
     (`motion-layout`, `motion-opacity`, `motion-color`,
     `motion-transform`, `motion-radius`, `motion-presence`); the palette's
     tokens (snappy .25/0, default .3/0, calm .4/0, lead .2/0, fade .15,
-    bouncy, morph, glide, drift: `Curve.TOKENS`), a theme's own over them
-    (`StyleSheet.motion`).
+    bouncy, morph, glide, drift: `Curve.TOKENS`).
   - Layout: a node laid out elsewhere after it was drawn moves there edge
     by edge in its parent's space, from where its edges are drawn: an edge
     that stays put never moves, children ride their parent's leading
@@ -391,7 +380,6 @@ mode), both styled by a small `StyleSheet` of their own. They run natively on Li
   - Properties: `opacity`, `borderRadius`, `background`, `borderColor` and
     `color` (premultiplied OKLab; a text colour in half the time, so a
     theme switch keeps its contrast: `textLeads`) spring as they are set;
-    the style reads where they are, `style.target(name)` where they go;
     `transform` moves as translation, scale and rotation lanes.
   - Presence: a transition's presence words (`transition="fade"`,
     `"scale"`, `"slide-up"`, `"slide-left(24)"`, `"pop"`, combined: `"fade
@@ -554,7 +542,7 @@ select, with Shift extend, with Cmd/Ctrl move only the focus (Cmd/Ctrl
 Space toggles it); Cmd/Ctrl A selects all, Escape clears. Typing finds the
 first item from the focus on whose `textOf` starts with what was typed in
 the last second (wrapping). A drag from empty space draws a marquee
-(slot `grid-marquee`: drawn by the look, `Look.base`'s an accent-tinted
+(the look's part `grid-marquee`: `Look.base`'s an accent-tinted
 band with an accent border; `VirtualList` has none) and selects the cells it crosses, counted rather
 than looked for (rows not made too), scrolling near the top and bottom
 edges; Shift or Cmd/Ctrl at its start adds to the selection, a click on
@@ -570,8 +558,8 @@ off if the first was on), a vertical one still scrolls.
 (given the selected indices), `onContextMenu` and `textOf`, in one
 dimension; without a `selection` its `selected` key (a `Signal<Null<K>>`,
 `by`'s key: another type is an error) and `onActivate` given the row's
-index (`[i]`). Cells (slot `grid-cell`) and a selection's rows carry
-`data-selected` and `data-focused`; nothing else is styled.
+index (`[i]`). Cells and a selection's rows carry `data-selected` and
+`data-focused`; nothing else is styled.
 
 ## Navigation
 
@@ -678,8 +666,8 @@ sheet):
 </Sheet>
 ```
 
-Their parts are slots the look styles (`Look.base`'s parts, a look's
-`parts` over them): `nav-screen`, `nav-bar`, `nav-bar-fill`, `nav-title`,
+Their parts are the look's (`look.part(name)`: `Look.base`'s parts, a
+look's `parts` over them): `nav-screen`, `nav-bar`, `nav-bar-fill`, `nav-title`,
 `nav-large`, `nav-large-title`, `nav-subtitle`, `nav-back`,
 `nav-back-title`, `nav-item`, `nav-bottom`; `sheet-scrim`, `sheet`,
 `sheet-grabber`, `sheet-popover`. In TypeScript: `NavScreen`,
@@ -880,9 +868,9 @@ Attributes are camel, as React Native writes them:
 - any Style property by CSS's name in camel, with values as CSS writes
   them: `flexDirection="row"`, `justifyContent="space-between"`,
   `padding="8 12"`, `width="50%"`, `background="#3b82f6"`,
-  `borderRadius={6}`; `style={...}` takes a typed `StyleProps` object, its
-  names the same; helder's own where CSS has none (`ringWidth`,
-  `corners`, `lineHeightPx`). A kebab name (`align-items`) or helder's old
+  `borderRadius={6}`; `style={...}` takes a `Style` (or a `StyleProps`
+  object, its names the same); helder's own where CSS has none
+  (`shadows`, `textShadow`: layers). A kebab name (`align-items`) or helder's old
   one (`grow`, `radius`, `direction` for the flex direction) is an error
   naming the one meant;
 - events: `onPointerDown`, `onPointerUp`, `onPointerMove`,
@@ -1020,7 +1008,7 @@ look on every platform: `Button`, `Checkbox` (`indeterminate` too),
 `Switch`, `PathBar`, `Slider`, `Segmented` and `Tooltip`. Each control has its behaviour (`Press`,
 `Toggle`), its named parts (nodes bound by `ref`), and a look's recipe
 for those parts. Behaviour owns the keys, focus and accessibility
-state. Recipes compile once per look into rules, and a custom renderer
+state. Recipes compile once per look into Styles, and a custom renderer
 can bind the same parts to its own nodes. Typed refs also keep markup's
 attribute lookup on the compile-time path.
 
@@ -1058,7 +1046,7 @@ import {Button, Checkbox, Switch, Themed, Look} from 'helder/ui'
 
   | Control | Keys | To assistive technology | Attributes a recipe reads |
   | --- | --- | --- | --- |
-  | Button | a click, Enter, Space | button, disabled, pressed if a toggle | `data-disabled`, `data-selected` |
+  | Button | a click, Enter, Space | button, disabled, pressed if a toggle | `data-disabled`, `data-state=selected` |
   | Checkbox | a click, Space (not Enter) | checkbox, checked or mixed | `data-state=checked\|unchecked\|mixed` |
   | Switch | a click, Space, Enter | switch, checked | `data-state` |
 
@@ -1068,11 +1056,12 @@ import {Button, Checkbox, Switch, Themed, Look} from 'helder/ui'
 - **Behaviour without the look**: `Press.of(props, "button")` and
   `Toggle.of(props, "switch")` (a checkbox for any other name) bind a
   control's root and parts by `ref` (`p.root`, `p.part("knob")`: in
-  TypeScript `ref={n => p.root(n)}`): the root's slot (the name), role,
-  label, focus, keys, `data-*`, variant and size; a part's slot
-  (`switch-knob`). Their states are signals (`hovered`, `pressed`,
+  TypeScript `ref={n => p.root(n)}`): the root's style (the look's for the
+  control in its variant and size; the root a `group` whose states its
+  parts follow), role, label, focus, keys and `data-*`; a part's style
+  (the look's `knob`). Their states are signals (`hovered`, `pressed`,
   `focusVisible`, `checked`, `mixed`) and eased amounts (`eased`).
-  Neither sets a style. `invalid`, `required` and `modal` are in the
+  `invalid`, `required` and `modal` are in the
   access tree too (markup's attributes; UI Automation's
   IsDataValidForForm and IsRequiredForForm, AT-SPI's INVALID_ENTRY,
   REQUIRED and MODAL, macOS's required and modal, Android's
@@ -1103,23 +1092,24 @@ parts are the look's (`slider`, `slider-fill`, `slider-label`,
 ### Looks
 
 A look is tokens, a recipe per control, the renderings an app replaced
-and its own parts, compiled once into a `StyleSheet` that `Rules` runs:
-a control's states only change which rules hold. `Look.base` is helder's;
-`<Themed look={look}>` installs one for a subtree (its sheet, and the
-look its controls take; its node grows to fill its place and takes no
+and its own parts. Its colours are a `Theme` (`look.theme`), its recipes
+compiled into Styles once each (`look.style(control, variant, size,
+part)`; `look.part(name)` for the framework's pieces and an app's): a
+control's states only change which of a style's variants hold.
+`Look.base` is helder's; `<Themed look={look}>` installs one for a
+subtree (its theme, and the look its controls take; its node grows to fill its place and takes no
 minimum from its content, so a scroller inside it scrolls rather than
 pushing it past a window's bottom); a control under none takes
 `Look.base` for itself. Base's parts include the grid's marquee
 (`grid-marquee`: the accent's soft tint, a one-point accent border) and a
 composite field (an icon and a text field in a box, a search field):
-`field-box` on the box, ringed as one at its radius in `focusSoft` while
-its field has the focus (`focusWithin`, as macOS rings a field), and
-`field-box-input` on the text field, which then draws no ring of its own.
+`field-box` on the box and `field-box-input` on the text field, which
+draws no ring of its own.
 
 **Tokens.** Colours are tones (`Look.tone(light, dark)`, as CSS writes a
 colour: `oklch()`, `#hex`), the rest plain values; a recipe reads them
-as `Refs` (colours as token references, light or dark by the window,
-`Ui.dark`). `Look.ref` gives the references for inline markup
+as `Refs` (colours as the theme's tokens, light or dark by the window,
+`Ui.dark`). `Look.ref` gives them for inline markup
 (`color={Look.ref.fg3}`).
 
 | Group | Tokens |
@@ -1155,18 +1145,16 @@ part's style; a style's keys may be states, nested (`checked: {hover:
 | Recipe key | While | | Recipe key | While |
 | --- | --- | --- | --- | --- |
 | `hover` | hovered | | `checked`, `mixed` | `data-state=checked`, `=mixed` |
-| `pressed` | pressed | | `selected`, `open` | `data-selected`, `data-state=open` |
-| `focus` | the keyboard's focus | | `invalid`, `readonly` | `data-invalid`, `data-readonly` |
+| `pressed` | pressed | | `selected` | `data-state=selected` |
+| `focus` | the keyboard's focus | | `placeholder` | a field's placeholder shown |
 | `disabled` | `data-disabled` | | `dark` | the dark appearance |
-| `focusWithin` | the focus in it (`has:focus`), by the pointer too | | | |
 
 `variants: {variant: {...}, size: {...}}` gives each value's parts,
 `defaults: {variant, size}` what a control takes when its props give
 none. Parts: a button's `root`, `icon`, `label`; a checkbox's `root`,
-`box`, `mark`, `label`; a switch's `root`, `track`, `knob`, `label`.
-Slots are `button`, `button-icon`, ...: the rules a sheet gets are
-ordinary ones, a part's states its root's (`group/switch:hover`).
-TypeScript's styles are written as markup's attributes are (`'row'`,
+`box`, `mark`, `label`; a switch's `root`, `track`, `knob`, `label`. A
+part's states are its control's: its variants compile into `group:`
+ones, the root being the group. TypeScript's styles are written as markup's attributes are (`'row'`,
 `'0 12'`, `'#e11d48'`, `'scale(0.97)'`: `StyleProps`, typed in
 `style.d.ts`), parsed once when the look compiles.
 
@@ -1216,13 +1204,14 @@ const look = Look.base.with({
     </view>;
   }
   ```
-- **App parts** (`parts`, Haxe's for now): a slot each, styled as a
-  control's root (its states its own), so an app's panels and cards share
-  the look's tokens (`examples/signup`).
+- **App parts** (`parts`, Haxe's for now): a Style each
+  (`look.part("card")`), styled as a control's root (its states its own),
+  so an app's panels and cards share the look's tokens
+  (`examples/signup`).
 
 **Animated states.** A recipe's states are amounts that ease from 0 to
 1 over the look's time for them (a hover's, a toggle's), and what they
-change blends: colours, opacity, transforms, shadows and rings, through
+change blends: colours, opacity and transforms, through
 the transition compile gives each part (unless the part gives its own),
 on the quad every part already draws as. A press gives 2%; a switch's
 knob travels with `checked` over the toggle's time, springing (a
@@ -1231,67 +1220,82 @@ travel jumps to its end and colours still fade. `Press.eased`
 (`Eased`: `hover`, `pressed`, `checked`, `focus`, `open`) has the amounts
 for what draws itself.
 
-**A part's shader** (the escape hatch): `draw:
-PartShader.of(shader)` (`helder.ui.draw.PartShader`, a helder.gfx
-shader taking `DrawParams`: the part's size, the look's accent, text and
-surface colours, the eased states) draws the part's content into a
-texture of its own, in a pass before the window's, shown under the
-part's children. Each such part costs a pass and splits the window's one
-draw (a texture bound between quads), so the default look has none: 500
-buttons draw in one pass, one pipeline and one draw, as 500 plain views
-do (`tests/ui/ControlsCostCheck.hx`, the ui-draw lane, which checks both).
-
 The controls' gallery, every state in light and dark at both densities,
 is `tests/ui/ControlsGallery.hx` against `tests/ui/controls/`.
 
-## Themes
+## Styles and themes
 
-A node's look is its style, or a theme's: a `StyleSheet` of `rules`, each
-a `Rule` `{slot, ?variant, ?size, ?when, style}`, and the colours its
-token references name, `light` and `dark`. A node takes the rules of its
-`slot` (the name of the part it is: `"button"`, `"switch-thumb"`),
-`variant` and `size` whose states all hold: `hover`, `active`,
-`focus`, `focus-visible`, `disabled`, `dark`, `rtl` and `ltr` (its direction), `starting` (until it is first drawn, as CSS's `@starting-style`: its transition then eases from there), `sm`, `md`, `lg`, `xl`, `2xl` (the window at least Tailwind's breakpoint wide), `placeholder` (an
-input's placeholder colour), `selection` (its selection's background), attributes (`data-state=checked`, a bare
-`data-disabled`; `node.setAttr`, markup `data-state="checked"`;
-`data-slot=x` is the slot), and other nodes' states, as Tailwind's
-variants: `group:hover` (an ancestor with a `group` attribute hovered;
-`group/item:` one whose attribute names `item`), `peer:data-state=checked`
-(an earlier sibling with a `peer` attribute), `has:focus` (a descendant;
-`has:>x` a child), `first`, `last`, `not:x`, nested as
-`group:has:focus`. Later
-rules win, property by property; the node's own style wins over them
-(a value still its default counts as none: `Rules.keep(node, ["padding"])`
-holds its own at any value, as an instance's `p-0` over its slot's `p-4`).
-Lengths may be token references too: `Length.token("radius", -4)` is
-`calc(var(--radius) - 4px)`, resolved with the sheet's `lengths` (radii).
-Colours may be token references, `Color.parse("var(--primary)")`,
-`"var(--ring)/50"`, resolved with the sheet's colours when applied;
-`oklch()` and `oklab()` parse as CSS converts them (Chromium's pixels).
-A TypeScript program's styles are written as markup's attributes are
-(`StyleProps` in `style.d.ts`) and parsed once: a look's when it is made,
-a sheet's own rules once a look has been made with `with` (a TypeScript
-program styles through looks; a sheet alone keeps its values as given).
-A node's own colour may be one too (`color={Look.ref.fg3}`,
-`background="var(--canvas)"`): resolved with its nearest sheet's colours,
-light or dark, whenever they change; one it is given since is its own.
-`ui.theme = sheet` installs one for a window, `node.theme` for a subtree,
-`ui.dark` picks the dark colours and the `dark` rules; every change of a
-state, attribute, variant, sheet or of dark applies them again, at the
-window's next update (several changes, one restyle). Without a sheet a
-node has no look but its own style, unless a program adds base rules
-(`Rules.addBase`: where no sheet applies). The examples' sheets are their
-own (`Todo.sheet`, `Mail.sheet`). A part's states are signals (`helder.ui.view.States.of(node)`:
+A node's `style` is a `Style`: an immutable value, interned (equal
+styles are one object), with its state variants in it. `Style.of` makes
+one, `with` one over another:
+
+```haxe
+final row = Style.of({flexDirection: Row, columnGap: 8, padding: [4, 8], hover: {background: "#f4f4f5"}});
+n.style = row;
+n.style = n.style.with({opacity: 0.5});
+```
+
+A literal given to `Style.of` or `with` is checked when the program is
+built (a misspelt name or a value of another type is an error there) and
+made as typed fields; another object goes through `Style.ofProps` when
+it runs. In markup a style's fields are attributes, their values as CSS
+writes them (`padding="4 8"`, `alignItems="center"`, `color="#a1a1aa"`:
+`Node.styleAttr`), and `style={row}` gives a whole one. TypeScript's are
+`StyleProps` (`style.d.ts`).
+
+The variants are `hover`, `pressed`, `focus`, `disabled`, `selected`,
+`checked`, `mixed`, `placeholder`, `dark`, and `group` for the nearest
+ancestor marked `group` (`n.group = true`; a control's parts follow its
+root so). `Ui` sets a node's hover, press and focus; `n.state(Style.SELECTED,
+on)` the others, as do its `data-state` (`checked`, `selected`, `mixed`)
+and `data-disabled` attributes. A node's style is resolved into `n.used`
+(helder.ui.box's `BoxStyle`, what layout and paint read) once for each
+state, theme and parent text it meets, so a thousand rows of one style
+in one state are one resolve; the text's values, `cursor`,
+`pointerEvents` and `visibility` inherit (`font()`, `textColor()`... read
+them). `n.props()` is the style's own fields merged for its states
+(`transform`, `transition`, `cursor`...).
+
+A node's states are signals too (`helder.ui.view.States.of(node)`:
 `hovered`, `pressed`, `focused`, `focusVisible`, `disabled`,
-`attr("data-state")`...), and a node's `states` attribute is a function of
-them, as React Aria's render props: `<button states={(s:States) ->
-(s.pressed() ? {opacity: 0.8} : {} : StyleProps)}>` (typed: a function
-literal markup cannot type is a reactive value; over the theme's rules;
-what it stops giving, the theme's again). The system colours `Canvas` and `CanvasText` are a sheet's colours of those
-names, else Chromium's, light or dark; a page's slot `"body"` takes them
-(a page's background and text colour), and the layers
-(popups, dialogs: `ui.overlay`) inherit its text, as a page's popups in
-its body do (`ui.body`).
+`attr("data-state")`), and its `states` attribute is a function of them,
+as React Aria's render props: `<button states={(s:States) ->
+(s.pressed() ? {opacity: 0.8} : {} : StyleProps)}>`, over its style (what
+it stops giving, the style's again).
+
+**Themes.** A theme is a CSS file's tokens: `Theme.load("app.theme.css")`
+reads its `:root` custom properties when the program is built, each a
+typed field (`--surface: #fff` a `Token<Color>`, `--pad: 8px` a
+`Token<Length>`, a number a `Token<Number>`; `--accent-soft` is
+`accentSoft`), its dark values from `@media (prefers-color-scheme: dark)`
+or `light-dark(a, b)`. A colour field takes a colour token and a length
+field a length token, so a misspelt token is an error of the build.
+`ui.theme` is the window's, a node's `theme` its subtree's, `ui.dark`
+picks the dark values; `theme.tone(dark)` is a theme's dark or light side
+and `theme.with(token, value)` overrides a token there. Only styles that
+read a token (or have a dark variant) resolve again when the theme
+changes, and a box is laid out again only where a length token's value
+did. A token is the string `var(--name)` when the program runs, so
+markup takes one where it takes a colour (`color={Look.ref.fg3}`).
+
+```haxe
+static final app = Theme.load("app.theme.css");  // :root { --hover: light-dark(#f4f4f5, #27272a); --pad: 6px }
+final row = Style.of({flexDirection: Row, columnGap: 8, padding: [4, app.pad], hover: {background: app.hover}});
+ui.theme = app;
+```
+
+**CSS modules.** `StyleModule.load("card.module.css", "app.theme.css")`
+is a CSS file's classes as Styles, typed (a misspelt one a type error),
+each a class alone or with one of its own states (`:hover`, `:active`,
+`:focus-visible`, `:disabled`, `:checked`, `[data-state=selected]`,
+`::placeholder`, or nested, `&:hover`), `@media (prefers-color-scheme:
+dark)` its dark variant, `composes:` classes of the same file,
+`var(--name)` a token of the theme file given, checked for its type
+(`var(--name, fallback)` takes the fallback where the theme has none); a
+descendant or sibling selector, or a property a style has no field for,
+is an error of the build at its line in the file. examples/todo's styles
+are its own Styles; examples/mail's are mail.module.css over
+mail.theme.css's tokens, light and dark.
 
 ## Fonts
 
@@ -1652,96 +1656,6 @@ viewer's main screen: `tests/ui/AtspiCheck.hx`). On macOS, Windows
 and Linux the tree is built only once a client first asks for it, so a
 program nobody reads pays nothing for it.
 
-## Fast nodes
-
-`helder.ui.fast` is the port's next layer: nodes that are the CSS
-engine's boxes made from code, with no element, selector or cascade
-behind them. A `Style` is an immutable value, interned (`Style.of`; equal
-styles are one object), with its state variants in it (`hover`,
-`pressed`, `focus`, `disabled`, `selected`, `checked`, and `group:` for
-the nearest ancestor marked `group`). A node's style is resolved into
-the box tree's typed `BoxStyle` once for each state and parent text it
-meets, so a thousand rows of one style in one state are one resolve.
-The text's values and `pointerEvents` inherit.
-
-**Themes.** A theme is a CSS file's tokens: `Theme.load("app.theme.css")`
-reads its `:root` custom properties when the program is built, each a
-typed field (`--surface: #fff` a `Token<Color>`, `--pad: 8px` a
-`Token<Length>`, a number a `Token<Number>`; `--accent-soft` is
-`accentSoft`), its dark values from `@media (prefers-color-scheme: dark)`
-or `light-dark(a, b)`. A colour field takes a colour token and a length
-field a length token, so a misspelt token is an error of the build. A
-node's `theme` is its subtree's; `theme.tone(dark)` is its dark or
-light side and `theme.with(token, value)` overrides a token there. Only
-styles that read a token (or have a dark variant) resolve again when the
-theme changes, and a box is laid out again only where a length token's
-value did.
-
-A literal given to `Style.of` or `with` is checked when the program is
-built (a misspelt name or a value of another type is an error there) and
-made as typed fields; no object is read by name when it runs. A CSS
-module compiles to Styles the same way: `StyleModule.load("card.module.css",
-"app.theme.css")` is its classes, typed (a misspelt one a type error), each a class alone
-or with one of its own states (`:hover`, `:active`, `:focus-visible`,
-`:disabled`, `:checked`, `[data-state=selected]`, `::placeholder`, or
-nested, `&:hover`), `@media (prefers-color-scheme: dark)` its dark
-variant, `composes:` classes of the same file, `var(--name)` a token of
-the theme file given, checked for its type (`var(--name, fallback)`
-takes the fallback where the theme has none); a descendant or sibling selector, or a property a style has no
-field for, is an error of the build at its line in the file
-(examples/mail-fast's mail.module.css).
-
-```haxe
-static final app = Theme.load("app.theme.css");  // :root { --hover: light-dark(#f4f4f5, #27272a); --pad: 6px }
-final row = Style.of({flexDirection: Row, columnGap: 8, padding: [4, app.pad], hover: {background: app.hover}});
-final list = new Node(Style.of({rowGap: 2}));
-list.append(new TextNode("Buy milk"));
-final tree = new Tree(list, app);
-```
-
-In markup, fast nodes take helder.ui's elements and attributes inside a
-`<Fast>` (`helder.ui.fast.FastTags`): `view`, `text`, `field`, `icon`,
-`button`, `scroll`, the style's fields as attributes (`padding="4 6"`,
-`color="#a1a1aa"`), `style={Style}`, `role`, `aria-*`, `data-state`,
-and the events. A sheet's slots and variants become Styles with their
-state variants (examples/todo-fast and mail-fast are examples/todo and mail so ported; mail's light and dark colours a Theme's tokens, its keymap's actions on the <Fast>).
-
-```haxe
-<Surface title="Todo"><Fast><view padding={24} rowGap={14}>
-	<field style={input} value={draft()} placeholder="What needs to be done?" onInput={e -> draft(e.text)}/>
-	<button style={button} onPress={add}>Add</button>
-</view></Fast></Surface>
-```
-
-A grid is CSS's: `display: Grid` with `gridTemplateColumns`,
-`gridTemplateRows`, `gridTemplateAreas`, `gridAutoFlow` and an item's
-`gridColumn`, `gridRow` or `gridArea`, their values as CSS writes them
-(`"repeat(3, 1fr)"`, `"1 / 3"`, `"'head head' 'side main'"`), read by a
-parser of its own into the terms the engine's GridFlow lays out; grid
-layout is linked only where a program says grid (`Grids`). A text's
-spans are inline boxes of its paragraph (`<text>Saved <strong>3</strong>
-files</text>`). An `Island` holds a DOM document in a fast tree, its
-boxes in the tree's own: styled by HTML's cascade, its root inheriting
-the island's text, its text selected across it and the nodes around it.
-
-Markup on fast nodes sets an element's fixed attributes (strings, flags,
-literal numbers) once, on a template each mount clones
-(`FastRenderer.cloneNode`, `Node.clone`): a list's rows share the
-template's resolved style, each with its own states and semantics.
-
-A `Tree` is the helder.ui node that hosts one: the engine's block, flex
-and inline layout, its paint order and reused display-list spans (a
-scroller's rows ordered a few pages around what it shows), hit testing,
-hover, press and wheel scrolling; the focus among its nodes (Tab, a
-press, Enter and Space pressing a button, its ring drawn), a field's
-typing, caret, selection and the window's input method; text selected
-and copied through the Ui's selection; its nodes to assistive technology
-as helder.ui's would be (Node.accessParts). A view is a column flex
-container, as `ua/app.css` has it; a text is a block of one paragraph.
-Grid and tables are not linked (a grid lays out as flex for now), and an
-app of fast nodes alone links no helder.dom and no cascade, matcher or CSS
-parser (the `fast-probe` lane checks its symbols).
-
 ## Hosts, canvases and documents
 
 A `Ui` is a tree's host: its size and scale (the display's pixels per UI
@@ -1908,8 +1822,9 @@ out nothing on a clean tree; after a change it lays out again the dirty
 path (a node's measures are cached per constraints) and rounds only the
 subtrees that moved. A changed node whose parent's measures of it come out
 as they were (a checkbox toggled, a field typed into: its size its own) is
-laid out again in place, its ancestors not (`Layout.inPlace`; UiCheck checks
-it against layouts from scratch of random trees changed at random). Paint and hit tests skip subtrees whose bounds
+laid out again in place, its ancestors not (NodeBoxes keeps each node's
+box from one layout to the next; UiCheck checks it against layouts from
+scratch of random trees changed at random). Paint and hit tests skip subtrees whose bounds
 (their ink: the box, overflowing text, children unless clipped, widened
 by shadows and the focus ring) miss the window or their scrollers. The
 accessibility tree is built again only when something it reads changed.
@@ -2027,12 +1942,12 @@ samples: the transition's run, each Track's segment, copied; a part whose
 start is its next tick waits for it, as the program's does; one
 retargeted hands over its new segment with the next frame). A transition
 or a motion of transform or opacity gives its node a layer as it is
-declared, and one declared in a frame's update (a rule's restyle: a
+declared, and one declared in a frame's update (a state's restyle: a
 hover, a press) starts at that frame's time, as motion's tracks do, so
 the frame declaring it hands it over running and the program may block
 at once (tap, animate, heavy work: animated from the first vsync it
 misses; `AsyncScrollCheck`); sticky nodes,
-placed by the compositor's offsets as Layout places them; overlay
+placed by the compositor's offsets as layout places them; overlay
 scrollbars, drawn shown and faded as `Ui`'s are. Its quads are turned
 and faded in the target's pixels (a clip inside it bounded as a turned
 one is); a fading layer of more than one thing is drawn into a group of

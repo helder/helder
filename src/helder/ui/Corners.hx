@@ -1,7 +1,7 @@
 package helder.ui;
 
-// Four corner radii in pixels (Style.corners): top left, top right, bottom
-// right, bottom left (CornersValue converts to them)
+// Four corner radii in pixels: top left, top right, bottom right, bottom
+// left
 @:structInit class Corners {
 	public var topLeft:Float;
 	public var topRight:Float;

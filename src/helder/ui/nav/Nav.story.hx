@@ -104,7 +104,7 @@ private function Pressed(props:{}):UiView {
 			{label: "Get Info", run: () -> {}},
 			{label: "Select", run: () -> {}},
 			{label: "Move to Trash", destructive: true, separated: true, run: () -> {}}
-		], t.windowBounds(), <view flexGrow={1} background="#e3a64b"/>, true, t.sheet());
+		], t.windowBounds(), <view flexGrow={1} background="#e3a64b"/>, true, t.scope());
 	}));
 	return <NavScreen title="Fruit" large>
 		<view flexDirection="row" padding="4 16" columnGap={10}>

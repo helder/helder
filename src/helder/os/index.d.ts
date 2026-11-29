@@ -86,8 +86,8 @@ export type WindowOptions = { title: string; width: number; height: number; titl
 
 // Four lengths from a box's edges, in the units of what gives them (a
 // window's safe area in pixels, Window.safe; helder.ui's padding and
-// margin in points, EdgesValue converting to them). A margin may be AUTO
-// (NaN; "auto" in markup): CSS's auto margin.
+// margin in points). A margin may be AUTO (NaN; "auto" in markup): CSS's
+// auto margin.
 export declare class Edges {
 	constructor(top: number, right: number, bottom: number, left: number);
 	static readonly ZERO: Edges;
@@ -96,8 +96,8 @@ export declare class Edges {
 	static readonly AUTO: number;
 	// Four lengths from a box's edges, in the units of what gives them (a
 	// window's safe area in pixels, Window.safe; helder.ui's padding and
-	// margin in points, EdgesValue converting to them). A margin may be AUTO
-	// (NaN; "auto" in markup): CSS's auto margin.
+	// margin in points). A margin may be AUTO (NaN; "auto" in markup): CSS's
+	// auto margin.
 	top: number;
 	right: number;
 	bottom: number;

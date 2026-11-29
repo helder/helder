@@ -345,7 +345,7 @@ class Box {
 	inline function set_through(v:Bool):Bool
 		return state == null && !v ? v : laid().through = v;
 
-	@:allow(helder.ui.box, helder.ui.fast) function restyle(s:BoxStyle)
+	@:allow(helder.ui.box) function restyle(s:BoxStyle)
 		style = s;
 
 	public function append(child:Box) {

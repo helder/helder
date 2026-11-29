@@ -1,12 +1,12 @@
 package ui.fast;
 
 import helder.test.Test;
-import helder.ui.fast.Style;
-import helder.ui.fast.Style.TintValue;
-import helder.ui.fast.StyleModule;
-import helder.ui.fast.Theme;
+import helder.ui.Style;
+import helder.ui.Style.TintValue;
+import helder.ui.StyleModule;
+import helder.ui.Theme;
 
-// A CSS module compiled to fast styles when the test is built: what it
+// A CSS module compiled to Styles when the test is built: what it
 // says the same Style as the same written in Haxe.
 function tests() {
 	final t = Theme.load("ui/fast/test.theme.css");
@@ -31,14 +31,14 @@ function tests() {
 			});
 			equals(s.card == card, true);
 			equals(s.cardTitle.props.fontSize, 20);
-			equals(s.cardTitle.props.wrap, false);
+			equals(s.cardTitle.props.textWrap, NoWrap);
 			equals((s.cardTitle.props.padding : Array<Float>).join(","), "0,0,0,12");
 			equals(s.cardTitle.props.dark.color, (Plain(0xFFFAFAFA) : TintValue));
 			// (in a dark theme: its dark variant over it)
 			equals(s.cardTitle.at(0, true).color, (Plain(0xFFFAFAFA) : TintValue));
 			equals(s.cardTitle.at(0, false).color, null);
 		});
-		test("paint: border style, corners, shadows in CSS's order, an outline; pointer events, direction, figures, a ratio, a bar", () -> {
+		test("paint: border style, corners, shadows in CSS's order, an outline; pointer events, direction, figures, a ratio, a bar, a calc()", () -> {
 			final s = StyleModule.load("ui/fast/paint.module.css", "ui/fast/test.theme.css");
 			var chip = Style.of({
 				borderWidth: 1,
@@ -52,7 +52,9 @@ function tests() {
 				outline: {width: 2, color: t.focus, style: Solid, offset: 2}
 			});
 			equals(s.chip == chip, true);
-			equals(s.label == Style.of({pointerEvents: None, direction: Rtl, fontVariantNumeric: "tabular-nums", aspectRatio: 16 / 9, scrollbarWidth: Thin}), true);
+			equals(s.label == Style.of({pointerEvents: None, direction: Rtl, fontVariantNumeric: "tabular-nums", aspectRatio: 16 / 9, scrollbarWidth: Thin,
+				width: "calc(100% - 8px)"}), true);
+			equals(Style.of({width: "calc(100% - 8px)"}) == Style.of({width: "calc(100% - 4px)"}), false);
 		});
 		test("a theme's file: typed tokens, light and dark, light-dark()", () -> {
 			equals(t.surface.name, "surface");

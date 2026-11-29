@@ -14,7 +14,7 @@ import helder.ui.flow.Space;
 // step 3): a TextNode's text, its spans inline boxes in it, a block of
 // lines BlockFlow breaks; the glyphs placed as a RunParagraph's, which the
 // Renderer draws; carets, hits and selections from its lines (BoxTexts).
-// A TextEngine as DrawText is: what a Ui is made with.
+// The TextEngine a Ui is made with.
 class EngineText implements TextEngine {
 	final fonts:FontMatch;
 	final flow = new BlockFlow();
@@ -36,7 +36,7 @@ class EngineText implements TextEngine {
 		// (a text with no right-to-left in it: left to right, no bidi to resolve, its base direction aside)
 		if (base < 0 && !rtl(text)) base = 0;
 		// (no spans, no limit, no ellipsis: its boxes shared by its layouts at every width, shaped once (the engine's
-		// lines kept on its root, BlockLines); one line per hard break shared whole, as DrawText shares them)
+		// lines kept on its root, BlockLines); one line per hard break shared whole)
 		var plain = spans == null && maxLines == 0 && !justify && cut < 0;
 		var key = plain ? text + "\u0000" + base + "\u0000" + keyOf(font) : null;
 		if (plain && (shapedIn != helder.text.FontFile.generation || plainCount >= 4096)) {
@@ -78,6 +78,8 @@ class EngineText implements TextEngine {
 	function tree(text:String, font:Font, spans:Null<Array<TextSpan>>, wrap:Bool, maxLines:Int, justify:Bool, base:Int,
 			cut:Float):{root:Box, boxes:Array<Box>, starts:Array<Int>, spans:Array<Int>} {
 		var root = new Box(Block, styleOf(font, wrap, maxLines, justify, base, cut, true), null);
+		// (a box's language is its own, not its style's: hyphens' patterns, BoxInline.lang)
+		root.lang = font.lang;
 		var boxes:Array<Box> = [], starts:Array<Int> = [], spanOf:Array<Int> = [];
 		function add(start:Int, end:Int, span:Int, ?shown:String) {
 			if (end <= start && shown == null) return;
@@ -85,6 +87,7 @@ class EngineText implements TextEngine {
 			t.text = shown ?? (start == 0 && end == text.length ? text : text.substring(start, end));
 			if (span < 0) root.append(t) else {
 				var holder = new Box(Inline, t.style, null);
+				holder.lang = spans[span].font.lang;
 				holder.append(t);
 				root.append(holder);
 			}
@@ -177,9 +180,9 @@ class EngineText implements TextEngine {
 		}
 		var t = new InlineBasicStyle();
 		t.families = [familyOf(font)];
-		// (a variable face's optical size axis left at its default, as helder.text draws it: DrawText's widths)
+		// (a variable face's optical size axis left at its default, as helder.text draws it)
 		t.opticalSizing = false;
-		// (its OpenType features, as DrawText's: tabular figures, a stylistic set)
+		// (its OpenType features: tabular figures, a stylistic set)
 		if (font.features != "") t.features = helder.text.FontFeature.parse(font.features);
 		t.size = font.size;
 		t.weight = font.weight;
@@ -231,7 +234,7 @@ class EngineText implements TextEngine {
 	var lastFlags = -1;
 	var lastStyle:Null<BoxStyle> = null;
 
-	// (the face DrawText would draw it in, SystemFonts.match's, by its own family name: a generic one
+	// (the face SystemFonts.match gives, by its own family name: a generic one
 	// (system-ui, sans-serif) the same face as before on every system, the engine's matching not another's)
 	function familyOf(font:Font):String {
 		var face = fonts.system.match(font.family, font.weight, font.italic);
@@ -284,7 +287,7 @@ class EngineParagraph extends RunParagraph {
 			}
 			k = f.next(k);
 		}
-		// (one font: drawn at its exact baseline, its face's ascent and descent unrounded, as DrawText draws it, so
+		// (one font: drawn at its exact baseline, its face's ascent and descent unrounded, as helder.text draws it, so
 		// that a text scaled is the larger one's; the lines' boxes the engine's, Blink's rounded metrics)
 		if (oneFont && lines.length > 0) {
 			var t = root.style.text, fonts = engine.inlines(), font = fonts.idOf(t);
@@ -351,7 +354,7 @@ class EngineParagraph extends RunParagraph {
 		return c == " ".code || c == "\t".code || c == "\n".code || c == 0x200B;
 
 	// (a line's content width: its last text's end, where that is no space; else where its last glyph but a space
-	// ends, its trailing spaces hanging, as DrawText's)
+	// ends, its trailing spaces hanging)
 	static function lineWidth0(f:Fragments, line:Int):Float {
 		var right = 0.0, lastText = -1;
 		function walk(id:Int, x:Float) {
@@ -452,7 +455,7 @@ class EngineParagraph extends RunParagraph {
 	override public function hit(x:Float, y:Float):Int
 		return indexOf(texts().position(x, y));
 
-	// (as DrawText's, TextLayout.decoration: its thickness a tenth of the size, an underline under the baseline, a
+	// (as TextLayout.decoration: its thickness a tenth of the size, an underline under the baseline, a
 	// line-through a third of the ascent over it, an overline over the ascent; trailing spaces not decorated)
 	override public function decoration(start:Int, end:Int, kind:TextDecoration, scale:Float, ?thickness:Float, ?offset:Float):Array<{
 		x:Float,
@@ -462,6 +465,8 @@ class EngineParagraph extends RunParagraph {
 		lineWidth:Float
 	}> {
 		var out = [];
+		// (its glyphs placed first: a paragraph not drawn yet has no faces)
+		ready();
 		if (end <= start || faces.length == 0) return out;
 		var face = faces[0], sz = size * scale;
 		var t = Math.max(1, Math.round(thickness == null || Math.isNaN(thickness) ? sz / 10 : thickness * scale)), ascent = face.ascender * sz / face.unitsPerEm;

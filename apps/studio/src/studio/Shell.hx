@@ -1,6 +1,7 @@
 package studio;
 
 import helder.ui.*;
+import studio.Theme;
 import helder.view.*;
 import helder.view.Flow.*;
 import helder.view.graph.Graph.*;
@@ -42,8 +43,9 @@ class Shell implements Markup {
 			}
 			true;
 		}));
-		return <view tag="studio" flexGrow={1} ref={(n:Node) -> n.theme = Theme.sheet} background={c("canvas")} color={c("fg")} fontFamily={Theme.UI}
-			fontSize={Theme.BODY}>
+		// (the look of helder's views in it: the reply's MarkdownView)
+		return provide(helder.ui.controls.Look.context, Theme.look, () -> <view tag="studio" flexGrow={1} theme={Theme.at(ScreenContext.current.width())}
+			background={c("canvas")} color={c("fg")} fontFamily={Theme.UI} fontSize={Theme.BODY}>
 			<For each={[studio.made()]}>{_ ->
 				<Errored fallback={(e, _) -> {
 					// (said after the making that threw: no signal written inside it)
@@ -57,7 +59,7 @@ class Shell implements Markup {
 				</Errored>
 			}</For>
 			<For each={studio.crash() == null ? [] : [studio.crash()]}>{(k:Read<Crash>) -> Crash.view(studio, k(), () -> studio.reload())}</For>
-		</view>;
+		</view>);
 	}
 
 	// the canvas between the panels, flush with the window: the sidebar
@@ -66,26 +68,26 @@ class Shell implements Markup {
 		return <view tag="desktop" flexGrow={1}>
 			<view position="absolute" inset={0}>{Board.view(studio)}</view>
 			{toolbar(studio)}
-			<view tag="sidebar-card" slot="panel" position="absolute" left={0} top={0} bottom={0} width={Theme.SIDEBAR} borderWidth="0 1 0 0">
+			<view tag="sidebar-card" style={Theme.panel} position="absolute" left={0} top={0} bottom={0} width={Theme.SIDEBAR} borderWidth="0 1 0 0">
 				{sidebar(studio)}
 			</view>
 			<Show when={studio.mode() == "code"}>{codeCard(studio)}</Show>
 			<Show when={studio.mode() == "file"}>
-				<view tag="file-card" slot="panel" position="absolute" left={Theme.SIDEBAR} right={0} top={Theme.HEADER} bottom={0}>{FileView.view(studio)}</view>
+				<view tag="file-card" style={Theme.panel} position="absolute" left={Theme.SIDEBAR} right={0} top={Theme.HEADER} bottom={0}>{FileView.view(studio)}</view>
 			</Show>
 			<Show when={studio.playing() != null}>
-				<view tag="player-card" slot="panel" position="absolute" left={Theme.SIDEBAR} right={0} top={Theme.HEADER} bottom={0} transition="fade scale(0.98)"
+				<view tag="player-card" style={Theme.panel} position="absolute" left={Theme.SIDEBAR} right={0} top={Theme.HEADER} bottom={0} transition="fade scale(0.98)"
 					motion="snappy"><view flexGrow={1} minHeight={0} instant>{Play.view(studio)}</view></view>
 			</Show>
 			<Show when={studio.mode() != "code" && studio.mode() != "file" && studio.playing() == null}>
-				<view tag="inspector-card" slot="panel" position="absolute" right={0} top={0} bottom={0} width={Theme.INSPECTOR} borderWidth="0 0 0 1"
+				<view tag="inspector-card" style={Theme.panel} position="absolute" right={0} top={0} bottom={0} width={Theme.INSPECTOR} borderWidth="0 0 0 1"
 					onPress={e -> e.stop()} onPointerDown={e -> e.stop()}>{Inspector.card(studio, true)}</view>
 			</Show>
 		</view>;
 
 	// the code beside the canvas, between the sidebar and the frame shown
 	static function codeCard(studio:Studio):View
-		return <view tag="code" slot="panel" position="absolute" left={Theme.SIDEBAR} top={Theme.HEADER} bottom={0} width={codeWidth(studio)} borderWidth="0 1 0 0">
+		return <view tag="code" style={Theme.panel} position="absolute" left={Theme.SIDEBAR} top={Theme.HEADER} bottom={0} width={codeWidth(studio)} borderWidth="0 1 0 0">
 			<view tag="code-head" flexDirection="row" alignItems="center" columnGap={6} height={Theme.ROW + 6} padding={'0 ${Theme.PAD}'} borderWidth="0 0 1 0"
 				borderColor={c("line")} fontSize={Theme.SMALL} color={c("fg2")} flexShrink={0}>
 				<image src={Icons.fileCode} width={Theme.ICON_XS} height={Theme.ICON_XS} color={c("kind-code")}/>
@@ -104,7 +106,7 @@ class Shell implements Markup {
 	// the toolbar between the panels: where you are, the command field, the buttons
 	static function toolbar(studio:Studio):View {
 		var wide = () -> studio.mode() == "code" || studio.mode() == "file" || studio.playing() != null;
-		return <view tag="header" slot="panel" dragRegion position="absolute" left={Theme.SIDEBAR} right={wide() ? 0 : Theme.INSPECTOR} top={0}
+		return <view tag="header" style={Theme.panel} dragRegion position="absolute" left={Theme.SIDEBAR} right={wide() ? 0 : Theme.INSPECTOR} top={0}
 			height={Theme.HEADER} padding={'0 ${wide() && controlsRight() ? 0 : Theme.PAD - 4} 0 ${Theme.PAD}'} borderWidth="0 0 1 0" flexDirection="row"
 			alignItems="center" columnGap={8} overflow="visible">
 			{crumbs(studio)}
@@ -140,11 +142,11 @@ class Shell implements Markup {
 
 	// the command field: a frame, a file or a tool by name (secondary-K: ⌘K on macOS, in the browser too)
 	static function commandField(studio:Studio):View
-		return <button tag="command" slot="command" aria-label="Jump to a frame, a file or a tool" width={220} flexShrink={8}
+		return <button tag="command" style={Theme.command} aria-label="Jump to a frame, a file or a tool" width={220} flexShrink={8}
 			minWidth={150} onPress={() -> studio.commandOpen(true)}>
 			<image src={Icons.search} width={Theme.ICON_XS} height={Theme.ICON_XS} flexShrink={0}/>
 			<text flexGrow={1} flexShrink={0} lineClamp={1}>Jump to…</text>
-			<text slot="kbd" flexShrink={0}>{shortcut("K")}</text>
+			<text style={Theme.kbd} flexShrink={0}>{shortcut("K")}</text>
 		</button>;
 
 	// (an agent's edit named: "Undo Claude: app.tsx")
@@ -157,15 +159,15 @@ class Shell implements Markup {
 
 	static function buttons(studio:Studio):View
 		return <view flexDirection="row" alignItems="center" columnGap={2} flexShrink={0}>
-			<button tag="undo" slot="button" aria-label={undoLabel("Undo", studio.docs.nextUndo())} data-disabled={studio.docs.canUndo() ? "false" : "true"}
+			<button tag="undo" style={Theme.button} aria-label={undoLabel("Undo", studio.docs.nextUndo())} data-disabled={!studio.docs.canUndo()}
 				onPress={() -> studio.undo()}><image src={Icons.undo} width={Theme.ICON_S} height={Theme.ICON_S}/></button>
-			<button tag="redo" slot="button" aria-label={undoLabel("Redo", studio.docs.nextRedo())} data-disabled={studio.docs.canRedo() ? "false" : "true"}
+			<button tag="redo" style={Theme.button} aria-label={undoLabel("Redo", studio.docs.nextRedo())} data-disabled={!studio.docs.canRedo()}
 				onPress={() -> studio.redo()}><image src={Icons.redo} width={Theme.ICON_S} height={Theme.ICON_S}/></button>
 			<view width={6}/>
-			<view slot="seg">
-				<button tag="seg-design" slot="seg-item" aria-label="Design" data-on={studio.mode() != "code" ? "true" : "false"}
+			<view style={Theme.seg}>
+				<button tag="seg-design" style={Theme.segItem} aria-label="Design" data-state={studio.mode() != "code" ? "selected" : null}
 					onPress={() -> studio.setMode("design")}><image src={Icons.penTool} width={Theme.ICON_XS} height={Theme.ICON_XS}/><text>Design</text></button>
-				<button tag="seg-code" slot="seg-item" aria-label="Code" data-on={studio.mode() == "code" ? "true" : "false"}
+				<button tag="seg-code" style={Theme.segItem} aria-label="Code" data-state={studio.mode() == "code" ? "selected" : null}
 					onPress={() -> studio.setMode("code")}><image src={Icons.code} width={Theme.ICON_XS} height={Theme.ICON_XS}/><text>Code</text></button>
 			</view>
 			<view width={6}/>
@@ -183,9 +185,9 @@ class Shell implements Markup {
 					<text tag="crumb-screen" lineClamp={1} textOverflow="ellipsis" fontWeight={Theme.MEDIUM}>{crumbFrame(studio) ?? crumbPage(studio) ?? (studio.project?.name ?? "helder studio")}</text>
 				</view>
 				<Show when={studio.playing() == null}>
-					<button tag="undo" slot="button" aria-label="Undo" data-disabled={studio.docs.canUndo() ? "false" : "true"}
+					<button tag="undo" style={Theme.button} aria-label="Undo" data-disabled={!studio.docs.canUndo()}
 						onPress={() -> studio.undo()}><image src={Icons.undo} width={Theme.ICON} height={Theme.ICON}/></button>
-					<button tag="redo" slot="button" aria-label="Redo" data-disabled={studio.docs.canRedo() ? "false" : "true"}
+					<button tag="redo" style={Theme.button} aria-label="Redo" data-disabled={!studio.docs.canRedo()}
 						onPress={() -> studio.redo()}><image src={Icons.redo} width={Theme.ICON} height={Theme.ICON}/></button>
 				</Show>
 				{Play.tools(studio)}
@@ -224,8 +226,8 @@ class Shell implements Markup {
 					studio.setMode("stories");
 				})}
 			</view>
-			<view tag="files" slot="section" flexGrow={1} minHeight={0} padding="4 6 6" rowGap={0}>
-				<view slot="section-head" padding="0 8"><text>Files</text></view>
+			<view tag="files" style={Theme.section} flexGrow={1} minHeight={0} padding="4 6 6" rowGap={0}>
+				<view style={Theme.sectionHead} padding="0 8"><text>Files</text></view>
 				<view flexGrow={1} minHeight={0}><VirtualList tag="screens" each={studio.tree == null ? [] : studio.tree.rows()} by={(r:FileTree.TreeRow) -> r.key}
 					estimate={Theme.ROW} label="Files">{(r:Read<FileTree.TreeRow>, i:Int) -> treeRow(studio, r())}</VirtualList></view>
 			</view>
@@ -246,8 +248,8 @@ class Shell implements Markup {
 		var e = r.entry, info = r.screen, tree = studio.tree;
 		var pad = '0 8 0 ${4 + r.depth * 12}';
 		if (info != null)
-			return <button tag={"nav-screen-" + slug(info.name)} slot="nav-item" padding={pad} aria-label={info.name}
-				data-on={studio.focused() == info.name ? "true" : "false"} onPress={() -> {
+			return <button tag={"nav-screen-" + slug(info.name)} style={Theme.navItem} padding={pad} aria-label={info.name}
+				data-state={studio.focused() == info.name ? "selected" : null} onPress={() -> {
 					studio.lower();
 					if (studio.mode() != "design") studio.setMode("design");
 					studio.focus(info.name);
@@ -257,8 +259,8 @@ class Shell implements Markup {
 				<text lineClamp={1} textOverflow="ellipsis">{info.label}</text>
 			</button>;
 		var on = studio.focused() == null && studio.shown() == e.path;
-		return <button tag={tree.tag(e.path)} slot="nav-item" padding={pad} aria-label={tree.relative(e.path)}
-			data-on={on ? "true" : "false"} dragData={e.kind == Image ? e.path : null} onPress={() -> studio.openFile(e)}>
+		return <button tag={tree.tag(e.path)} style={Theme.navItem} padding={pad} aria-label={tree.relative(e.path)}
+			data-state={on ? "selected" : null} dragData={e.kind == Image ? e.path : null} onPress={() -> studio.openFile(e)}>
 			<view tag={"toggle-" + slug(tree.relative(e.path))} width={Theme.ICON_XS} alignSelf="stretch" alignItems="center" justifyContent="center"
 				onPress={ev -> if (r.hasChildren) {
 					ev.stop();
@@ -273,7 +275,7 @@ class Shell implements Markup {
 	}
 
 	static function nav(studio:Studio, tag:String, label:String, icon:helder.ui.Svg, on:Void->Bool, press:Void->Void):View
-		return <button tag={tag} slot="nav-item" aria-label={label} data-on={on() ? "true" : "false"} onPress={() -> press()}>
+		return <button tag={tag} style={Theme.navItem} aria-label={label} data-state={on() ? "selected" : null} onPress={() -> press()}>
 			<image src={icon} width={Theme.ICON_S} height={Theme.ICON_S} color={on() ? c("accent-ink") : null}/>
 			<text>{label}</text>
 		</button>;

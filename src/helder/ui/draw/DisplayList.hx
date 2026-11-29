@@ -649,7 +649,7 @@ class DisplayList implements TextureCanvas {
 		var o = oldInts, w = oldFloats, k = o[at + 2], f = o[at + 5];
 		if (k & NOCOPY != 0 || (k & HIDDEN != 0) != hidden || w[f + 4] != x0 || w[f + 5] != y0 || w[f + 6] != x1 || w[f + 7] != y1) return false;
 		// (a first paint's entry, the node drawn since: recorded again, culled, it records nothing)
-		if (k & FIRST != 0 && @:privateAccess (cast oldResources[o[at + 1]] : Node).style.drawn) return false;
+		if (k & FIRST != 0 && @:privateAccess (cast oldResources[o[at + 1]] : Node).drawn) return false;
 		var i1 = o[at + 3], f1 = o[at + 4], r0 = o[at + 1], r1 = o[at + 6];
 		var di = ni - at, df = nf - f, dr = nr - r0;
 		for (j in f...f1)
@@ -745,7 +745,7 @@ class DisplayList implements TextureCanvas {
 				var x = n[a + k], y = o[b + k];
 				if (r >> k & 1 == 0) {
 					if (x != y) differs = true;
-				} else if ((x < 0) != (y < 0) || x >= 0 && (resources[x] != oldResources[y] || versions[x] != oldVersions[y])) differs = true;
+				} else if ((x < 0) != (y < 0) || x >= 0 && (!alike(resources[x], oldResources[y]) || versions[x] != oldVersions[y])) differs = true;
 			}
 			for (k in 0...kf)
 				if (v[fa + k] != w[fb + k]) differs = true;
@@ -900,6 +900,26 @@ class DisplayList implements TextureCanvas {
 			case PUSH_OPACITY: 1;
 			case _: 0;
 		}
+
+	// (one resource as another: the same, or corners, edges or a shadow's offset of the same values, made anew each paint)
+	static function alike(a:Null<Any>, b:Null<Any>):Bool {
+		if (a == b) return true;
+		if (a is Array && b is Array) {
+			var x:Array<Dynamic> = cast a, y:Array<Dynamic> = cast b;
+			if (x.length != y.length) return false;
+			for (i in 0...x.length) if (!(x[i] is Float) || x[i] != y[i]) return false;
+			return true;
+		}
+		if (a is Corners && b is Corners) {
+			var x:Corners = cast a, y:Corners = cast b;
+			return x.topLeft == y.topLeft && x.topRight == y.topRight && x.bottomRight == y.bottomRight && x.bottomLeft == y.bottomLeft;
+		}
+		if (a is Edges && b is Edges) {
+			var x:Edges = cast a, y:Edges = cast b;
+			return x.top == y.top && x.right == y.right && x.bottom == y.bottom && x.left == y.left;
+		}
+		return false;
+	}
 
 	static function refs(op:Op):Int
 		return switch op {

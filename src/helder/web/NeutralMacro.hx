@@ -9,8 +9,7 @@ import haxe.macro.Expr;
 // scroll, image, icon, field, and HTML's names, button, p, h2...:
 // single-source components) as the DOM's, for DomRenderer, all at compile
 // time: each element its DOM element (HTML's names their own), each
-// attribute what it is in a page (slot, variant and size as data-slot,
-// data-variant and data-size; tabIndex, readOnly... HTML's attributes;
+// attribute what it is in a page (tabIndex, readOnly... HTML's attributes;
 // ARIA's and data-* as they are; focusable as tabindex; tag (ui's
 // Node.find) none; the style properties as inline style, CSS's names),
 // each event the DOM's converted to ui's Event (only for the events a
@@ -19,7 +18,6 @@ import haxe.macro.Expr;
 class NeutralMacro {
 	#if macro
 	// (attributes: their DOM names)
-	public static final DATA = ["slot" => "data-slot", "variant" => "data-variant", "size" => "data-size"];
 	static final PLAIN = ["role" => "role", "id" => "id", "href" => "href", "for" => "for", "class" => "class", "tabIndex" => "tabindex", "hidden" => "hidden"];
 	// (a field's (<field>: an <input>, <textarea>) own attributes; its value
 	// Neutral.value, the property; host and focusable ui's only: a page's field is the DOM's own)
@@ -130,7 +128,6 @@ class NeutralMacro {
 		if (t == "icon" && n == "name" || n == "tag") return null;
 		if (isField(t) && FIELD.exists(n)) return FIELD[n];
 		if (t == "image" && n == "src") return "src";
-		if (DATA.exists(n)) return DATA[n];
 		if (PLAIN.exists(n)) return PLAIN[n];
 		return StringTools.startsWith(n, "data-") || StringTools.startsWith(n, "aria-") ? n : null;
 	}

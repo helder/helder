@@ -28,6 +28,12 @@ import helder.ui.flow.InlineValues;
 class InlineFonts {
 	public static final shared = new InlineFonts(null, null, InlineShaper.shared);
 
+	// (what a program with no font at all meets: out of a frame, through
+	// App.onError (helder.async.Errors) and, in a browser, the page's error)
+	public static final NO_FONT = "helder.ui: no font to draw text with: none was found on this system and the program added none. "
+		+ "Add one with Asset.font (a font file in the project), or SystemFonts.add its bytes. "
+		+ "In a browser there are no system fonts: the page has helder's Inter (a page helder built) and the program's Asset.font fonts";
+
 	final fonts:SystemFonts;
 	final faces:Null<FontFaces>;
 	// the shaper of these sets (its cache keyed by their numbers: another InlineFonts' would collide)
@@ -187,7 +193,7 @@ class InlineFonts {
 		}
 		if (faces.length == 0) {
 			var f = fonts.match("sans-serif", r.weight, italic);
-			if (f == null) throw new haxe.Exception("InlineFonts: no font at all");
+			if (f == null) throw new haxe.Exception(NO_FONT);
 			faces.push(f);
 			lacks = {weight: f.weight, slanted: f.italic};
 		}

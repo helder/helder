@@ -1,7 +1,6 @@
 package helder.ui;
 
 import helder.test.Test;
-import helder.ui.draw.DrawText;
 import helder.view.Render;
 
 // A glow on text is text-shadow's (Style.textShadow): the glyphs' shapes,
@@ -13,7 +12,7 @@ function tests() {
 		#if (target.name == "hxmc")
 		// (its cyan channel, 240 by 60 on black: the text's own white is cyan too)
 		function cyan(kind:Int):Array<Int> {
-			var ui = new Ui(helder.ui.TextEngines.standard(), 240, 60);
+			var ui = new Ui(new helder.ui.EngineText(), 240, 60);
 			var dispose = Render.render(kind == 0 ? Fixture.plain() : kind == 1 ? Fixture.textShadow() : Fixture.boxShadow(), ui.root);
 			ui.update();
 			var c = new helder.ui.draw.soft.SoftCanvas();
@@ -45,11 +44,11 @@ private class Fixture implements helder.view.Markup {
 
 	public static function textShadow()
 		return <view width={240} height={60} padding="20 12" background="#000000">
-			<text color="#ffffff" fontSize={16} textShadow="0 0 8 #22d3ee">Hi</text>
+			<text color="#ffffff" fontSize={16} textShadow={[{x: 0, y: 0, blur: 8, color: 0xFF22D3EE}]}>Hi</text>
 		</view>;
 
 	public static function boxShadow()
 		return <view width={240} height={60} padding="20 12" background="#000000">
-			<text color="#ffffff" fontSize={16} boxShadow="0 0 8 #22d3ee">Hi</text>
+			<text color="#ffffff" fontSize={16} shadows={[{x: 0, y: 0, blur: 8, color: 0xFF22D3EE}]}>Hi</text>
 		</view>;
 }

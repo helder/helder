@@ -9,15 +9,8 @@ import helder.math.Vec4;
 // From an Int literal written 0xRRGGBB it is opaque only through rgb():
 // `Color.rgb(0x3366ff)`; `Color.rgba(0x3366ff, 0.5)`; TRANSPARENT is 0. A
 // CSS string converts too, a literal's parsed when compiled (`var c:Color
-// = '#3366ff'`), another's when run (parse). A token reference
-// (Color.token, "var(--primary)", "var(--ring)/50") stands for a style
-// sheet's colour of that name (StyleSheet), resolved when a rule using it
-// is applied: drawn as it is, it is transparent (its alpha is 0; its other
-// bytes name the token and its alpha, so a transparent colour with any
-// other byte set is one); "currentColor" is one, the text's colour where
-// it is applied, and so are the system colours "Canvas" and "CanvasText"
-// (a sheet's colours of those names, else the browser's, light or dark).
-// A shader's colour is a Vec4 (toVec4).
+// = '#3366ff'`), another's when run (parse). A shader's colour is a Vec4
+// (toVec4).
 abstract Color(Int) from Int to Int {
 	public static inline var TRANSPARENT:Color = 0;
 	public static inline var BLACK:Color = 0xFF000000;
@@ -33,8 +26,8 @@ abstract Color(Int) from Int to Int {
 		switch e.expr {
 			case EConst(CString(s, _)):
 				var c = CssColor.parse(s);
-				if (c != null) return macro($v{c} : helder.gfx.Color);
-				if (tryParse(s) == null) haxe.macro.Context.error('Not a colour: $s', e.pos);
+				if (c == null) haxe.macro.Context.error('Not a colour: $s', e.pos);
+				return macro($v{c} : helder.gfx.Color);
 			default:
 		}
 		return macro helder.gfx.Color.parse($e);
@@ -56,34 +49,6 @@ abstract Color(Int) from Int to Int {
 
 	inline function get_b()
 		return this & 0xFF;
-
-	// a reference to a style sheet's colour (its name without the dashes:
-	// "primary"), its alpha a share of it (Tailwind's /50: 0.5)
-	public static function token(name:String, alpha = 1.0):Color {
-		var k = tokenIndex.get(name);
-		if (k == null) {
-			k = tokenNames.length;
-			tokenNames.push(name);
-			tokenIndex.set(name, k);
-		}
-		return ((Std.int(clamp(alpha) * 100 + 0.5) + 1) << 16) | (k + 1);
-	}
-
-	static final tokenNames:Array<String> = [];
-	static final tokenIndex = new Map<String, Int>();
-
-	// whether this is a token reference (Color.token)
-	public var isToken(get, never):Bool;
-
-	inline function get_isToken():Bool
-		return a == 0 && r >= 1 && r <= 101 && (this & 0xFFFF) != 0;
-
-	// a token reference's name and alpha
-	public function tokenName():String
-		return tokenNames[(this & 0xFFFF) - 1];
-
-	public inline function tokenAlpha():Float
-		return (r - 1) / 100;
 
 	// this colour with its alpha multiplied by f
 	public inline function fade(f:Float):Color
@@ -135,9 +100,8 @@ abstract Color(Int) from Int to Int {
 	// a CSS colour: "#rgb", "#rgba", "#rrggbb", "#rrggbbaa" (the # may be
 	// left out), rgb() and rgba() (numbers or percentages, commas or
 	// spaces, an alpha after a slash), hsl() and hsla(), oklch() and
-	// oklab() (to sRGB, clipped), the 148 names, transparent; a token
-	// reference, "var(--primary)" or "var(--ring)/50", "currentColor",
-	// "Canvas" or "CanvasText" (each with an alpha after a slash); anything else throws
+	// oklab() (to sRGB, clipped), the 148 names, transparent; anything else
+	// throws
 	public static function parse(s:String):Color {
 		var c = tryParse(s);
 		if (c == null) throw "Color.parse: " + s;
@@ -145,27 +109,8 @@ abstract Color(Int) from Int to Int {
 	}
 
 	// as parse, null when it is not one
-	public static function tryParse(s:String):Null<Color> {
-		var c:Null<Color> = CssColor.parse(s);
-		if (c != null) return c;
-		var v = StringTools.trim(s).toLowerCase();
-		// (a token: var(--name), or the text's colour where a rule is applied, currentColor, or a system colour; an alpha percentage after a slash)
-		var named = StringTools.startsWith(v, "currentcolor") ? "currentcolor" : StringTools.startsWith(v, "canvastext") ? "canvastext" : StringTools.startsWith(v,
-			"canvas") ? "canvas" : null;
-		if (named != null || StringTools.startsWith(v, "var(--")) {
-			var close = named != null ? named.length - 1 : v.indexOf(")");
-			if (close < 0) return null;
-			var name = named ?? v.substring(6, close), rest = StringTools.trim(v.substr(close + 1)), alpha = 1.0;
-			if (rest != "") {
-				if (rest.charAt(0) != "/") return null;
-				var p = StringTools.trim(StringTools.replace(rest.substr(1), "%", ""));
-				alpha = Std.parseFloat(p) / 100;
-				if (Math.isNaN(alpha)) return null;
-			}
-			return token(name, alpha);
-		}
-		return null;
-	}
+	public static inline function tryParse(s:String):Null<Color>
+		return CssColor.parse(s);
 
 	static inline function clamp(f:Float):Float
 		return f < 0 ? 0 : f > 1 ? 1 : f;

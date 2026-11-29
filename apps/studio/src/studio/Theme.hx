@@ -1,7 +1,10 @@
 package studio;
 
 import helder.gfx.Color;
-import helder.ui.*;
+import helder.ui.Node;
+import helder.ui.Style;
+import helder.ui.Token;
+import helder.ui.controls.Look;
 
 // The studio's look, every value of it here (README.md's "Look"): near
 // neutral darks, a hint of cool (the canvas darkest, the panels a step up,
@@ -14,7 +17,7 @@ import helder.ui.*;
 // hierarchy by weight and grey, not boxes; radii 4 and 6; no shadow but a
 // popover's. State changes at once: motion only where something moves
 // (the camera, a phone's sheet, Play opening). Hanken Grotesk for the
-// interface, Geist Mono for values. Dark first: the sheet's light colours
+// interface, Geist Mono for values. Dark first: the theme's light colours
 // are its dark ones until a light theme is made from the same tokens.
 class Theme {
 	// the fonts (apps/studio/fonts, added at start: Main.fonts)
@@ -76,8 +79,8 @@ class Theme {
 	// the selection's handles (white squares edged in the accent)
 	public static inline var HANDLE = 7;
 	// the one shadow: what pops over (a menu, the command list, a phone's sheet)
-	public static inline var POPOVER = "0 12 32 rgba(0,0,0,0.45)";
-	public static inline var SHEET_SHADOW = "0 -8 24 rgba(0,0,0,0.35)";
+	public static final POPOVER:Array<ShadowLayer> = [{x: 0, y: 12, blur: 32, color: Color.rgba(0, 0.45)}];
+	public static final SHEET_SHADOW:Array<ShadowLayer> = [{x: 0, y: -8, blur: 24, color: Color.rgba(0, 0.35)}];
 	// the agents' colours (Presence: one each, in order of arrival), apart
 	// from the selection's blue, mid tones that read on a light screen and
 	// on the canvas
@@ -190,112 +193,125 @@ class Theme {
 	public static inline function c(name:String):Color
 		return colors.get(name);
 
-	static inline function t(name:String):Color
-		return Color.parse('var(--$name)');
+	// the colours as a theme's tokens (the code view's, CodeTheme's, among
+	// them) and the rows' and fields' heights; touch: a finger's, a window
+	// narrower than helder.ui's md (768); light and dark alike
+	public static final tokens = theme(false);
+	public static final touch = theme(true);
 
-	// the studio's parts by slot (markup names a slot; the look is here)
-	public static final sheet:StyleSheet = {
-		rules: [
-			// a panel flush with the window: the sidebar, the inspector, the code, the toolbar (its edge: a hairline toward the canvas)
-			{slot: "panel", style: {background: t("bg"), borderColor: t("line"), overflow: Hidden}},
-			// a section: its header (a word, medium), its rows; a hairline above it
-			{slot: "section", style: {padding: [8, PAD, PAD], rowGap: 6, borders: [1, 0, 0, 0], borderColor: t("line")}},
-			{slot: "section-head", style: {flexDirection: Row, alignItems: Center, columnGap: 6, height: ROW, color: t("fg"), fontWeight: MEDIUM, cursor: Default}},
-			// a row of the sidebar (a file, a frame, a layer): data-on, the current one
-			{slot: "nav-item", style: {flexDirection: Row, alignItems: Center, columnGap: 6, height: ROW, padding: [0, 8], borderRadius: RADIUS, color: t("fg2"), cursor: Pointer}},
-			{slot: "nav-item", when: ["hover"], style: {background: t("hover"), color: t("fg")}},
-			{slot: "nav-item", when: ["data-on=true"], style: {background: t("on"), color: t("fg")}},
-			{slot: "nav-item", when: ["data-on=true", "hover"], style: {background: t("on-hover")}},
-			{slot: "nav-item", when: ["focus-visible"], style: {outlineWidth: 1, outlineOffset: -1, outlineColor: t("focus")}},
-			// buttons: an icon or a word, quiet until hovered
-			{slot: "button", style: {flexDirection: Row, alignItems: Center, justifyContent: Center, columnGap: 4, height: BUTTON, minWidth: BUTTON, padding: [0, 5],
-				borderRadius: RADIUS, color: t("fg2"), cursor: Pointer}},
-			{slot: "button", when: ["hover"], style: {color: t("fg"), background: t("hover")}},
-			{slot: "button", when: ["data-on=true"], style: {color: t("accent-ink"), background: t("on")}},
-			{slot: "button", when: ["focus-visible"], style: {outlineWidth: 1, outlineOffset: 0, outlineColor: t("focus")}},
-			{slot: "button", when: ["data-disabled=true"], style: {color: t("fg3"), background: Color.TRANSPARENT, cursor: Default}},
-			// the accent's button (Play)
-			{slot: "primary", style: {flexDirection: Row, alignItems: Center, columnGap: 5, height: BUTTON, padding: [0, 10, 0, 8], borderRadius: RADIUS, background: t("accent"),
-				color: t("accent-fg"), fontWeight: MEDIUM, cursor: Pointer}},
-			{slot: "primary", when: ["hover"], style: {background: t("accent-hover")}},
-			{slot: "primary", when: ["focus-visible"], style: {outlineWidth: 1, outlineOffset: 1, outlineColor: t("focus")}},
-			// a segmented control (Design and Code; a story's choices): a well, the current side the accent's tint
-			{slot: "seg", style: {flexDirection: Row, padding: 2, columnGap: 2, borderRadius: RADIUS_M, background: t("well")}},
-			{slot: "seg-item", style: {flexDirection: Row, alignItems: Center, justifyContent: Center, columnGap: 5, height: FIELD - 2, padding: [0, 8], borderRadius: RADIUS,
-				color: t("fg3"), cursor: Pointer}},
-			{slot: "seg-item", when: ["hover"], style: {color: t("fg2")}},
-			{slot: "seg-item", when: ["data-on=true"], style: {background: t("on"), color: t("accent-ink")}},
-			{slot: "seg-item", when: ["focus-visible"], style: {outlineWidth: 1, outlineOffset: 0, outlineColor: t("focus")}},
-			// the toolbar's command field (secondary-K)
-			{slot: "command", style: {flexDirection: Row, alignItems: Center, columnGap: 6, height: BUTTON, padding: [0, 8], borderRadius: RADIUS_M, background: t("well"),
-				color: t("fg3"), cursor: Text}},
-			{slot: "command", when: ["hover"], style: {background: t("hover")}},
-			{slot: "command", when: ["focus-visible"], style: {outlineWidth: 1, outlineOffset: 0, outlineColor: t("focus")}},
-			{slot: "kbd", style: {color: t("fg3"), fontSize: SMALL}},
-			// the inspector's field: its label inside, quiet, left (a number's scrubs it), its value after it (the code's font)
-			{slot: "field", style: {flexDirection: Row, alignItems: Center, columnGap: 6, flexGrow: 1, flexBasis: 0, minWidth: 0, height: FIELD, padding: [0, 0, 0, 8], borderRadius: RADIUS,
-				background: t("well"), borderWidth: 1, borderColor: Color.TRANSPARENT}},
-			{slot: "field", when: ["hover"], style: {background: t("hover")}},
-			{slot: "field", when: ["has:focus"], style: {background: t("well"), borderColor: t("accent")}},
-			{slot: "field-label", style: {flexShrink: 0, color: t("fg3"), fontFamily: UI, fontSize: SMALL, cursor: ResizeEW}},
-			{slot: "field-input", style: {flexGrow: 1, minWidth: 0, height: FIELD - 2, padding: [0, 8, 0, 0], color: t("fg"), fontFamily: CODE, fontSize: SMALL,
-				outlineStyle: None}},
-			{slot: "field-input", when: ["placeholder"], style: {color: t("fg3")}},
-			{slot: "field-input", when: ["selection"], style: {background: t("sel-soft")}},
-			// a row of fields (the inspector's grid: two to a row, or one)
-			{slot: "fields", style: {flexDirection: Row, columnGap: 6}},
-			// a colour's swatch, inside its field
-			{slot: "swatch", style: {width: 12, height: 12, borderRadius: 2, flexShrink: 0, borderWidth: 1, borderColor: t("edge")}},
-			// the prompt bar's line
-			{slot: "ask-input", style: {flexGrow: 1, minWidth: 0, color: t("fg"), fontFamily: UI, fontSize: BODY, outlineStyle: None}},
-			{slot: "ask-input", when: ["placeholder"], style: {color: t("fg3")}},
-			{slot: "ask-input", when: ["selection"], style: {background: t("sel-soft")}},
-			// the agent's reply (helder.markdown's MarkdownView): compact, 13 points, code on a quiet fill
-			{slot: "markdown-row", style: {width: "100%", maxWidth: 100000, padding: [0, 0, 6, 0]}},
-			{slot: "markdown-p", style: {fontSize: CHAT_SIZE, lineHeight: 1.55, color: t("ink2")}},
-			{slot: "markdown-h1", style: {fontSize: 14, fontWeight: MEDIUM, color: t("fg"), marginTop: 0}},
-			{slot: "markdown-h2", style: {fontSize: 13, fontWeight: MEDIUM, color: t("fg"), marginTop: 0}},
-			{slot: "markdown-h3", style: {fontSize: 13, fontWeight: MEDIUM, color: t("fg"), marginTop: 0}},
-			{slot: "markdown-h4", style: {fontSize: 13, fontWeight: MEDIUM, color: t("fg2")}},
-			{slot: "markdown-list", style: {rowGap: 3}},
-			{slot: "markdown-item-body", style: {rowGap: 3}},
-			{slot: "markdown-marker", style: {minWidth: 16, paddingRight: 4, fontSize: CHAT_SIZE, lineHeight: 1.55, color: t("dim")}},
-			{slot: "markdown-quote", style: {rowGap: 4, padding: [0, 0, 0, 8], borders: [0, 0, 0, 2], borderColor: t("line"), color: t("fg2")}},
-			{slot: "markdown-code", style: {padding: [6, 8, 6, 0], borderRadius: CHIP, background: t("card")}},
-			{slot: "markdown-code-span", style: {fontFamily: CODE, fontSize: 12, color: t("ink"), background: t("bubble")}},
-			{slot: "markdown-link", style: {color: t("ink"), textDecoration: 1}},
-			// links the studio knows (Replies.chip): a screen's (the camera flies there), a file's (the code panel at its line)
-			{slot: "chip-screen", style: {color: t("ink"), background: t("bubble"), fontSize: 12, fontWeight: MEDIUM}},
-			{slot: "chip-group", style: {color: t("ink"), background: t("bubble"), fontSize: 12, fontWeight: MEDIUM}},
-			{slot: "chip-file", style: {color: t("ink"), background: t("bubble"), fontFamily: CODE, fontSize: 11}},
-			{slot: "markdown-table", style: {borders: [1, 0, 0, 1], borderColor: t("line")}},
-			{slot: "markdown-th", style: {fontSize: 12, fontWeight: MEDIUM, padding: [3, 6], borders: [0, 1, 1, 0], borderColor: t("line")}},
-			{slot: "markdown-td", style: {fontSize: 12, padding: [3, 6], borders: [0, 1, 1, 0], borderColor: t("line")}},
-			{slot: "markdown-rule", style: {height: 1, background: t("line")}},
-			{slot: "markdown-html", style: {fontFamily: CODE, fontSize: 12, color: t("fg2")}},
-			// what floats over the canvas: the prompt bar, menus
-			{slot: "floating", style: {background: t("bg"), borderRadius: RADIUS_M, borderWidth: 1, borderColor: t("edge")}},
-			{slot: "menu-item", style: {flexDirection: Row, alignItems: Center, columnGap: 8, height: ROW + 2, padding: [0, 8], borderRadius: RADIUS, color: t("fg2"), cursor: Pointer}},
-			{slot: "menu-item", when: ["hover"], style: {background: t("hover"), color: t("fg")}},
-			{slot: "menu-item", when: ["data-on=true"], style: {background: t("on"), color: t("fg")}},
-			{slot: "menu-item", when: ["data-on=true", "hover"], style: {background: t("on-hover")}},
-			// a layer's row, a little tighter than the tree's
-			{slot: "nav-item", when: ["data-layer=true"], style: {height: LAYER}},
-			// on a phone: rows and fields a finger's
-			{slot: "nav-item", when: ["not:md"], style: {height: TOUCH_ROW}},
-			{slot: "menu-item", when: ["not:md"], style: {height: TOUCH_ROW}},
-			{slot: "field", when: ["not:md"], style: {height: TOUCH_FIELD}},
-			{slot: "field-input", when: ["not:md"], style: {height: TOUCH_FIELD - 2}},
-			{slot: "seg-item", when: ["not:md"], style: {height: TOUCH_FIELD - 2}},
-			// compact: a sheet over the canvas, its handle
-			{slot: "sheet", style: {background: t("bg"), borderColor: t("edge"), corners: [RADIUS_L, RADIUS_L, 0, 0]}},
-			{slot: "sheet-handle", style: {width: 36, height: 4, borderRadius: 2, background: t("edge")}},
-			// a frame on the canvas: a faint outline; hovered, the accent's, faint; current, the accent's
-			{slot: "screen", style: {borderRadius: 0, background: t("bg"), borderWidth: 1, borderColor: t("line"), overflow: Hidden, cursor: Default}},
-			{slot: "screen", when: ["hover"], style: {outlineWidth: 1, outlineOffset: 0, outlineColor: t("sel-soft")}},
-			{slot: "screen", when: ["data-on=true"], style: {outlineWidth: 1, outlineOffset: 0, outlineColor: t("sel")}},
-		],
-		light: colors,
-		dark: colors,
-	};
+	// the theme of a window this wide
+	public static function at(width:Float):helder.ui.Theme
+		return width < 768 ? touch : tokens;
+
+	static function theme(touch:Bool):helder.ui.Theme {
+		var values:Map<String, Float> = [for (k => v in colors) k => ((v : Int) : Float)], kinds = [for (k in colors.keys()) k => "colour"];
+		var heights = [
+			"row" => touch ? TOUCH_ROW : ROW, "layer" => touch ? TOUCH_ROW : LAYER, "menu" => touch ? TOUCH_ROW : ROW + 2,
+			"field" => touch ? TOUCH_FIELD : FIELD, "input" => (touch ? TOUCH_FIELD : FIELD) - 2
+		];
+		for (k => v in heights) {
+			values.set(k, v);
+			kinds.set(k, "length");
+		}
+		return new helder.ui.Theme(values, new Map(), false, kinds);
+	}
+
+	static final rowHeight = new Token<Length>("row");
+	static final layerHeight = new Token<Length>("layer");
+	static final menuHeight = new Token<Length>("menu");
+	static final fieldHeight = new Token<Length>("field");
+	static final inputHeight = new Token<Length>("input");
+
+	static final ring:Outline = {width: 1, offset: 0, color: c("focus")};
+
+	// the studio's parts (markup's style={Theme.panel})
+	// a panel flush with the window: the sidebar, the inspector, the code, the toolbar (its edge: a hairline toward the canvas)
+	public static final panel = Style.of({background: c("bg"), borderColor: c("line"), overflow: Hidden});
+	// a section: its header (a word, medium), its rows; a hairline above it
+	public static final section = Style.of({padding: [8, PAD, PAD], rowGap: 6, borderWidth: [1, 0, 0, 0], borderColor: c("line")});
+	public static final sectionHead = Style.of({flexDirection: Row, alignItems: Center, columnGap: 6, height: ROW, color: c("fg"), fontWeight: MEDIUM, cursor: Default});
+	// a row of the sidebar (a file, a frame, a layer): selected (data-state), the current one
+	public static final navItem = Style.of({flexDirection: Row, alignItems: Center, columnGap: 6, height: rowHeight, padding: [0, 8], borderRadius: RADIUS,
+		color: c("fg2"), cursor: Pointer, hover: {background: c("hover"), color: c("fg")},
+		selected: {background: c("on"), color: c("fg"), hover: {background: c("on-hover")}}, focus: {outline: {width: 1, offset: -1, color: c("focus")}}});
+	// a layer's row, a little tighter than the tree's
+	public static final layer = navItem.with({height: layerHeight});
+	// buttons: an icon or a word, quiet until hovered
+	public static final button = Style.of({flexDirection: Row, alignItems: Center, justifyContent: Center, columnGap: 4, height: BUTTON, minWidth: BUTTON,
+		padding: [0, 5], borderRadius: RADIUS, color: c("fg2"), cursor: Pointer, hover: {color: c("fg"), background: c("hover")},
+		selected: {color: c("accent-ink"), background: c("on")}, focus: {outline: ring}, disabled: {color: c("fg3"), background: Color.TRANSPARENT, cursor: Default}});
+	// the accent's button (Play)
+	public static final primary = Style.of({flexDirection: Row, alignItems: Center, columnGap: 5, height: BUTTON, padding: [0, 10, 0, 8], borderRadius: RADIUS,
+		background: c("accent"), color: c("accent-fg"), fontWeight: MEDIUM, cursor: Pointer, hover: {background: c("accent-hover")},
+		focus: {outline: {width: 1, offset: 1, color: c("focus")}}});
+	// a segmented control (Design and Code; a story's choices): a well, the current side the accent's tint
+	public static final seg = Style.of({flexDirection: Row, padding: 2, columnGap: 2, borderRadius: RADIUS_M, background: c("well")});
+	public static final segItem = Style.of({flexDirection: Row, alignItems: Center, justifyContent: Center, columnGap: 5, height: inputHeight, padding: [0, 8],
+		borderRadius: RADIUS, color: c("fg3"), cursor: Pointer, hover: {color: c("fg2")}, selected: {background: c("on"), color: c("accent-ink")},
+		focus: {outline: ring}});
+	// the toolbar's command field (secondary-K)
+	public static final command = Style.of({flexDirection: Row, alignItems: Center, columnGap: 6, height: BUTTON, padding: [0, 8], borderRadius: RADIUS_M,
+		background: c("well"), color: c("fg3"), cursor: Text, hover: {background: c("hover")}, focus: {outline: ring}});
+	public static final kbd = Style.of({color: c("fg3"), fontSize: SMALL});
+	// the inspector's field: its label inside, quiet, left (a number's scrubs it), its value after it (the code's font);
+	// its input focused, edged in the accent (fieldFocus, focusWithin's)
+	public static final field = Style.of({flexDirection: Row, alignItems: Center, columnGap: 6, flexGrow: 1, flexBasis: 0, minWidth: 0, height: fieldHeight,
+		padding: [0, 0, 0, 8], borderRadius: RADIUS, background: c("well"), borderWidth: 1, borderColor: Color.TRANSPARENT, hover: {background: c("hover")}});
+	public static final fieldFocus = field.with({borderColor: c("accent"), hover: {background: c("well")}});
+	public static final fieldLabel = Style.of({flexShrink: 0, color: c("fg3"), fontFamily: UI, fontSize: SMALL, cursor: ResizeEW});
+	public static final fieldInput = Style.of({flexGrow: 1, minWidth: 0, height: inputHeight, padding: [0, 8, 0, 0], color: c("fg"), fontFamily: CODE,
+		fontSize: SMALL, outlineStyle: None, placeholder: {color: c("fg3")}});
+	// a row of fields (the inspector's grid: two to a row, or one)
+	public static final fields = Style.of({flexDirection: Row, columnGap: 6});
+	// a colour's swatch, inside its field
+	public static final swatch = Style.of({width: 12, height: 12, borderRadius: 2, flexShrink: 0, borderWidth: 1, borderColor: c("edge")});
+	// the prompt bar's line
+	public static final askInput = Style.of({flexGrow: 1, minWidth: 0, color: c("fg"), fontFamily: UI, fontSize: BODY, outlineStyle: None,
+		placeholder: {color: c("fg3")}});
+	// what floats over the canvas: the prompt bar, menus
+	public static final floating = Style.of({background: c("bg"), borderRadius: RADIUS_M, borderWidth: 1, borderColor: c("edge")});
+	public static final menuItem = Style.of({flexDirection: Row, alignItems: Center, columnGap: 8, height: menuHeight, padding: [0, 8], borderRadius: RADIUS,
+		color: c("fg2"), cursor: Pointer, hover: {background: c("hover"), color: c("fg")},
+		selected: {background: c("on"), color: c("fg"), hover: {background: c("on-hover")}}});
+	// compact: a sheet over the canvas, its handle
+	public static final sheet = Style.of({background: c("bg"), borderColor: c("edge"), borderRadius: [RADIUS_L, RADIUS_L, 0, 0]});
+	public static final sheetHandle = Style.of({width: 36, height: 4, borderRadius: 2, background: c("edge")});
+	// a frame on the canvas: a faint outline; hovered, the accent's, faint; current (selected), the accent's
+	public static final screen = Style.of({borderRadius: 0, background: c("bg"), borderWidth: 1, borderColor: c("line"), overflow: Hidden, cursor: Default,
+		hover: {outline: {width: 1, offset: 0, color: c("sel-soft")}}, selected: {outline: {width: 1, offset: 0, color: c("sel")}}});
+
+	// (a field's look while its input has the focus: has:focus, which a style's states don't say)
+	public static function focusWithin(n:Node) {
+		n.onFocusIn = _ -> n.style = fieldFocus;
+		n.onFocusOut = _ -> n.style = field;
+	}
+
+	// the parts helder's views take from the look in scope (Shell's): the agent's reply (helder.markdown's
+	// MarkdownView), compact, 13 points, code on a quiet fill; links the studio knows (Replies.chip): a screen's
+	// (the camera flies there), a group's, a file's (the code panel at its line)
+	public static final look = Look.base.with({
+		parts: {
+			"markdown-row": _ -> {width: "100%", maxWidth: 100000, padding: [0, 0, 6, 0]},
+			"markdown-p": _ -> {fontSize: CHAT_SIZE, lineHeight: 1.55, color: c("ink2")},
+			"markdown-h1": _ -> {fontSize: 14, fontWeight: MEDIUM, color: c("fg"), margin: 0},
+			"markdown-h2": _ -> {fontSize: 13, fontWeight: MEDIUM, color: c("fg"), margin: 0},
+			"markdown-h3": _ -> {fontSize: 13, fontWeight: MEDIUM, color: c("fg"), margin: 0},
+			"markdown-h4": _ -> {fontSize: 13, fontWeight: MEDIUM, color: c("fg2")},
+			"markdown-list": _ -> {rowGap: 3},
+			"markdown-item-body": _ -> {rowGap: 3},
+			"markdown-marker": _ -> {minWidth: 16, padding: [0, 4, 0, 0], fontSize: CHAT_SIZE, lineHeight: 1.55, color: c("dim")},
+			"markdown-quote": _ -> {rowGap: 4, padding: [0, 0, 0, 8], borderWidth: [0, 0, 0, 2], borderColor: c("line"), color: c("fg2")},
+			"markdown-code": _ -> {padding: [6, 8, 6, 0], borderRadius: CHIP, background: c("card")},
+			"markdown-code-span": _ -> {fontFamily: CODE, fontSize: 12, color: c("ink"), background: c("bubble")},
+			"markdown-link": _ -> {color: c("ink"), textDecoration: 1},
+			"chip-screen": _ -> {color: c("ink"), background: c("bubble"), fontSize: 12, fontWeight: MEDIUM},
+			"chip-group": _ -> {color: c("ink"), background: c("bubble"), fontSize: 12, fontWeight: MEDIUM},
+			"chip-file": _ -> {color: c("ink"), background: c("bubble"), fontFamily: CODE, fontSize: 11},
+			"markdown-table": _ -> {borderWidth: [1, 0, 0, 1], borderColor: c("line")},
+			"markdown-th": _ -> {fontSize: 12, fontWeight: MEDIUM, padding: [3, 6], borderWidth: [0, 1, 1, 0], borderColor: c("line")},
+			"markdown-td": _ -> {fontSize: 12, padding: [3, 6], borderWidth: [0, 1, 1, 0], borderColor: c("line")},
+			"markdown-rule": _ -> {height: 1, background: c("line")},
+			"markdown-html": _ -> {fontFamily: CODE, fontSize: 12, color: c("fg2")}
+		}
+	});
 }

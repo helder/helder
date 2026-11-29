@@ -1,7 +1,6 @@
 import CodeBench.NullCanvas;
 import haxe.Timer;
 import helder.ui.*;
-import helder.ui.draw.DrawText;
 import helder.view.Render;
 
 // helder.ui's VirtualList's own work a frame, without the GPU renderer:
@@ -19,7 +18,7 @@ class MillionBench {
 	static final canvas = new NullCanvas();
 
 	static function main() {
-		var text = helder.ui.TextEngines.standard();
+		var text = new helder.ui.EngineText();
 		// (the fonts and the program warmed: a Ui of ten rows drawn first, let go)
 		ui = new Ui(text, 480, 640);
 		var warm = new Million(10);

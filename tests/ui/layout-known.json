@@ -1,0 +1,5 @@
+{
+	"percentage basis of an indefinite column: content": "Chromium resolves the item's flex-basis: 30% against the wrapping column's indefinite height (3 px here); the engine takes an indefinite percentage basis as content (flexbox §9.2.3 B), its height 30.",
+	"grid basis within its min-height": "the flex base size of a grid container under min-height: Chromium's columns grow from 76, the engine's from 73 (its grid's max-content height under min-height); not traced further yet.",
+	"row item with an aspect ratio, a min height, a stretched height": "a stretched item's width through its aspect-ratio where a child has a percentage max-height: Chromium transfers the stretched height (4 px, 59 px wide), the engine leaves it 0 wide; not traced further yet."
+}

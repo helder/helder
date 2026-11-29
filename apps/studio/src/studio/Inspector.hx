@@ -2,6 +2,7 @@ package studio;
 
 import helder.gfx.Color;
 import helder.ui.*;
+import studio.Theme;
 import helder.ui.gesture.Gesture;
 import helder.view.*;
 import helder.view.Flow.*;
@@ -75,30 +76,30 @@ class Inspector implements Markup {
 
 	// a section: its header (a word), its rows
 	static function section(tag:String, title:String, rows:View):View
-		return <view tag={tag} slot="section">
-			<view slot="section-head"><text>{title}</text></view>
+		return <view tag={tag} style={Theme.section}>
+			<view style={Theme.sectionHead}><text>{title}</text></view>
 			{rows}
 		</view>;
 
 	// the fields: two numbers to a row (a label inside each), a colour's a row with its swatch
 	static function fields(studio:Studio):View {
 		return <view>
-			<Show when={studio.selection() != null} fallback={<view slot="section" padding={Theme.PAD}>
+			<Show when={studio.selection() != null} fallback={<view style={Theme.section} padding={Theme.PAD}>
 				<text color={c("fg3")} fontSize={Theme.SMALL}>{empty(studio)}</text>
 			</view>}>
 				{section("section-layout", "Layout", <view rowGap={6}>
 					<Show when={!hasText(studio)}>{direction(studio)}</Show>
-					<view slot="fields">{field(studio, "width", "W", true)}{field(studio, "height", "H", true)}</view>
-					<view slot="fields">{field(studio, "padding", "Padding", true)}{field(studio, gapName(studio), "Gap", true)}</view>
+					<view style={Theme.fields}>{field(studio, "width", "W", true)}{field(studio, "height", "H", true)}</view>
+					<view style={Theme.fields}>{field(studio, "padding", "Padding", true)}{field(studio, gapName(studio), "Gap", true)}</view>
 				</view>)}
 				{section("section-style", "Style", <view rowGap={6}>
-					<view slot="fields">{field(studio, "background", "Fill", false)}</view>
-					<view slot="fields">{field(studio, "color", "Color", false)}</view>
-					<view slot="fields">{field(studio, "borderRadius", "Radius", true)}<view flexGrow={1} flexBasis={0}/></view>
+					<view style={Theme.fields}>{field(studio, "background", "Fill", false)}</view>
+					<view style={Theme.fields}>{field(studio, "color", "Color", false)}</view>
+					<view style={Theme.fields}>{field(studio, "borderRadius", "Radius", true)}<view flexGrow={1} flexBasis={0}/></view>
 				</view>)}
 				<Show when={hasText(studio)}>
-					{section("section-text", "Text", <view slot="field">
-						<field tag="field-text" slot="field-input" aria-label="Text" value={textValue(studio)} onInput={e -> studio.setText(e.text)}
+					{section("section-text", "Text", <view style={Theme.field} ref={Theme.focusWithin}>
+						<field tag="field-text" style={Theme.fieldInput} aria-label="Text" value={textValue(studio)} onInput={e -> studio.setText(e.text)}
 							onBlur={() -> studio.endGesture()}/>
 					</view>)}
 				</Show>
@@ -109,13 +110,13 @@ class Inspector implements Markup {
 	// the layout's direction: a column (helder.ui's default) or a row
 	static function direction(studio:Studio):View {
 		function item(v:String, label:String):View
-			return <button tag={"direction-" + v} slot="seg-item" flexGrow={1} aria-label={label}
-				data-on={(value(studio, "flexDirection") == "row" ? "row" : "column") == v ? "true" : "false"} onPress={() -> {
+			return <button tag={"direction-" + v} style={Theme.segItem} flexGrow={1} aria-label={label}
+				data-state={(value(studio, "flexDirection") == "row" ? "row" : "column") == v ? "selected" : null} onPress={() -> {
 					if (value(studio, "flexDirection") == "" && v == "column") return;
 					studio.setAttribute("flexDirection", v);
 					studio.endGesture();
 				}}><text>{label}</text></button>;
-		return <view tag="field-direction" slot="seg">{item("column", "Column")}{item("row", "Row")}</view>;
+		return <view tag="field-direction" style={Theme.seg}>{item("column", "Column")}{item("row", "Row")}</view>;
 	}
 
 	static function empty(studio:Studio):String {
@@ -126,8 +127,8 @@ class Inspector implements Markup {
 	// one attribute's field: its label inside (a number's scrubs it), a colour's swatch, its value as written
 	static function field(studio:Studio, name:String, label:String, number:Bool):View {
 		var start = 0.0;
-		return <view tag={"field-" + name} slot="field">
-			<text tag={"scrub-" + name} slot="field-label" cursor={number ? "ew-resize" : "default"} onPan={g -> {
+		return <view tag={"field-" + name} style={Theme.field} ref={Theme.focusWithin}>
+			<text tag={"scrub-" + name} style={Theme.fieldLabel} cursor={number ? "ew-resize" : "default"} onPan={g -> {
 				if (!number) return;
 				switch g.state {
 					case Began:
@@ -139,8 +140,8 @@ class Inspector implements Markup {
 						studio.endGesture();
 				}
 			}}>{label}</text>
-			<Show when={!number && value(studio, name) != ""}><view slot="swatch" background={swatch(value(studio, name))}/></Show>
-			<field tag={"input-" + name} slot="field-input" aria-label={label} value={value(studio, name)} placeholder={placeholder(studio, name)}
+			<Show when={!number && value(studio, name) != ""}><view style={Theme.swatch} background={swatch(value(studio, name))}/></Show>
+			<field tag={"input-" + name} style={Theme.fieldInput} aria-label={label} value={value(studio, name)} placeholder={placeholder(studio, name)}
 				onInput={e -> if (valid(name, e.text, number)) studio.setAttribute(name, e.text)}
 				onKeyDown={e -> if (e.key == Key.ENTER) studio.endGesture()} onBlur={() -> studio.endGesture()}/>
 		</view>;

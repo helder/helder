@@ -27,7 +27,7 @@ import helder.view.RootView;
 
 // what a UiWindow is made with: helder.os's WindowOptions (its title, size,
 // title bar, transparent: the background's alpha showing what is behind the
-// window), the text engine (default: helder.text's, DrawText) and antialias
+// window), the text engine (default: EngineText) and antialias
 // (default true: the device's frames multisampled, 4 samples a pixel, where
 // the GPU has them)
 typedef UiWindowOptions = {
@@ -45,7 +45,7 @@ typedef SurfaceProps = {
 	?title:helder.view.graph.Read<String>,
 	?width:helder.view.graph.Read<Int>,
 	?height:helder.view.graph.Read<Int>,
-	?theme:helder.view.graph.Read<StyleSheet>,
+	?theme:helder.view.graph.Read<Theme>,
 	// (a first value not opaque, "transparent" or a colour's alpha: a
 	// transparent window, what is behind it seen through: Window's)
 	?background:helder.view.graph.Read<Color>,
@@ -233,7 +233,7 @@ class UiWindow {
 		var k = window.surface.kind;
 		tiled = k != helder.os.Surface.SurfaceKind.Headless && k != helder.os.Surface.SurfaceKind.X11 && k != helder.os.Surface.SurfaceKind.Canvas;
 		#end
-		ui = new Ui(text == null ? TextEngines.standard() : text, width, height);
+		ui = new Ui(text == null ? new EngineText() : text, width, height);
 		ui.clipboard = new SystemClipboard(window);
 		ui.window = new OsWindow(this);
 		// (an inset title bar: a press's answer the ui's, its drag regions and window buttons)
@@ -651,10 +651,10 @@ class UiWindow {
 	// (n's box where it draws and the pointer finds it, else its children's;
 	// dx, dy: the scrolls it is under, in points)
 	function boxes(n:Node, dx:Float, dy:Float, out:Array<Int>) {
-		if (n.style.display == None || !n.visible()) return;
-		var st = n.style;
-		var draws = Type.getClass(n) != Node || st.background.a > 0 || st.background.isToken || st.borderWidth > 0 || st.backgroundImage != null
-			|| st.boxShadow != null;
+		if (n.used.none || !n.visible()) return;
+		var st = n.used;
+		var draws = Type.getClass(n) != Node || (st.backgroundColor >>> 24) > 0 || st.borderPx(0) > 0 || st.borderPx(1) > 0
+			|| st.borderPx(2) > 0 || st.borderPx(3) > 0 || st.background != null || st.shadows != null;
 		if (draws && n.hittable()) {
 			var k = scale, x0 = Math.floor((n.absX - dx) * k), y0 = Math.floor((n.absY - dy) * k);
 			out.push(x0);
@@ -663,7 +663,7 @@ class UiWindow {
 			out.push(Math.ceil((n.absY - dy + n.height) * k) - y0);
 			return;
 		}
-		if (st.overflow == Scroll) {
+		if (st.scrolls) {
 			dx += n.scrollX;
 			dy += n.scrollY;
 		}

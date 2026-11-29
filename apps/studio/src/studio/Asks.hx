@@ -3,6 +3,7 @@ package studio;
 import helder.gfx.Color;
 import helder.image.Image;
 import helder.ui.*;
+import studio.Theme;
 import helder.view.*;
 import helder.view.Flow.*;
 import helder.view.graph.Graph.*;
@@ -24,13 +25,13 @@ class Asks implements Markup {
 
 	public static function card(studio:Studio, q:Read<Question>):View
 		return <view tag={"ask-" + q().id} rowGap={12} padding={12} borderRadius={Theme.CARD} background={c("card")} borderWidth={1}
-			borderColor={q().answered ? c("hair") : c("hair2")} boxShadow={q().answered ? "none" : "0 16 30 rgba(0,0,0,0.6)"} transition="box-shadow 0.3s, transform 0.3s"
+			borderColor={q().answered ? c("hair") : c("hair2")} shadows={q().answered ? null : [{x: 0, y: 16, blur: 30, color: Color.rgba(0, 0.6)}]} transition="box-shadow 0.3s, transform 0.3s"
 			transform={q().answered ? "none" : "translate(0px, -4px)"}>
 			<view flexDirection="row" columnGap={8} alignItems="flex-start">
 				<text flexGrow={1} minWidth={0} color={c("ink")} fontSize={Theme.CHAT_SIZE} fontWeight={Theme.MEDIUM}>{q().question}</text>
 				<text flexShrink={0} fontSize={11} color={c("ink3")}>{q().answered ? "answered" : q().multiple ? "pick any" : "pick one"}</text>
 				<Show when={!q().answered}>
-					<view tag="ask-dot" width={6} height={6} borderRadius={3} marginTop={6} background={Color.parse(q().colour)}/>
+					<view tag="ask-dot" width={6} height={6} borderRadius={3} margin="6 0 0 0" background={Color.parse(q().colour)}/>
 				</Show>
 			</view>
 			<Show when={Lambda.exists(q().options, o -> o.screen != null || o.image != null)}>
@@ -39,7 +40,7 @@ class Asks implements Markup {
 						<button tag={"ask-option-" + o().id} aria-label={o().label} width={THUMB_W} rowGap={6} cursor="pointer"
 							onPress={() -> studio.questions.pick(q().id, o().id)}>
 							<view width={THUMB_W} height={THUMB_H} borderRadius={6} overflow="hidden" background={c("bubble")} alignItems="center" justifyContent="center"
-								outlineWidth={q().picked.contains(o().id) ? 2 : 0} outlineOffset={2} outlineColor={Color.parse(q().colour)}>
+								outline={q().picked.contains(o().id) ? {width: 2, offset: 2, color: Color.parse(q().colour)} : null}>
 								{thumb(studio, o())}
 							</view>
 							<text fontSize={11} color={q().picked.contains(o().id) ? c("ink") : c("ink2")} lineClamp={2}>{
@@ -53,8 +54,8 @@ class Asks implements Markup {
 				<view flexDirection="row" flexWrap={true} gap={6}>
 					<For each={q().options.filter(o -> o.screen == null && o.image == null)} by={(o:Offer) -> o.id}>{(o:Read<Offer>) ->
 						<button tag={"ask-option-" + o().id} aria-label={o().label} height={28} padding="0 10" borderRadius={8}
-							background={c("bubble")} color={c("ink")} justifyContent="center" cursor="pointer" outlineWidth={q().picked.contains(o().id) ? 2 : 0}
-							outlineOffset={1} outlineColor={Color.parse(q().colour)} onPress={() -> studio.questions.pick(q().id, o().id)}>
+							background={c("bubble")} color={c("ink")} justifyContent="center" cursor="pointer" outline={q().picked.contains(o().id) ? {width: 2, offset: 1, color: Color.parse(q().colour)} : null}
+							 onPress={() -> studio.questions.pick(q().id, o().id)}>
 							<text fontSize={12}>{o().label}</text>
 						</button>
 					}</For>
@@ -74,7 +75,7 @@ class Asks implements Markup {
 					<view flexGrow={1}/>
 					<Show when={q().multiple}>
 						<button tag="ask-send" aria-label="Send" height={26} padding="0 10" borderRadius={7} justifyContent="center"
-							cursor={q().picked.length > 0 ? "pointer" : "default"} data-disabled={q().picked.length > 0 ? "false" : "true"}
+							cursor={q().picked.length > 0 ? "pointer" : "default"} data-disabled={q().picked.length == 0}
 							background={q().picked.length > 0 ? c("ink") : c("hair2")} color={q().picked.length > 0 ? c("ground") : c("ink3")}
 							onPress={() -> studio.questions.send(q().id)}>
 							<text fontSize={12} fontWeight={Theme.MEDIUM}>Send</text>
@@ -111,8 +112,8 @@ class Asks implements Markup {
 		var k = Math.min(THUMB_W / w, THUMB_H / h);
 		return <view width={w * k} height={h * k} overflow="hidden">
 			<view width={w} height={h} transformOrigin="left top" transform={'scale($k)'} pointerEvents="none" background="#ffffff" color="#000000"
-				fontFamily={helder.ui.Style.DEFAULT_FAMILY} fontSize={helder.ui.Style.DEFAULT_SIZE} fontWeight={helder.ui.Style.DEFAULT_WEIGHT}
-				ref={(n:Node) -> n.theme = {rules: []}}>{markup()}</view>
+				fontFamily="sans-serif" fontSize={14} fontWeight={400} lineHeight={1.25}
+				theme={helder.ui.Theme.base}>{markup()}</view>
 		</view>;
 	}
 

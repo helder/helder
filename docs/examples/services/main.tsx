@@ -12,7 +12,7 @@ const locale = memo(() => tags[picked()]);
 const when = new Date(2026, 10, 20, 18, 30);
 
 function Row(props: { label: string; value: () => string }) {
-  return <view flexDirection="row" justifyContent="space-between" padding="9 0" borderColor="#e7e5ea" borders="0 0 1 0">
+  return <view flexDirection="row" justifyContent="space-between" padding="9 0" borderColor="#e7e5ea" borderWidth="0 0 1 0">
     <text color="#6b6670">{props.label}</text>
     <text fontWeight={600}>{props.value()}</text>
   </view>;

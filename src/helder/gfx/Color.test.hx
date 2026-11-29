@@ -15,11 +15,6 @@ function tests() {
 			var c:Color = s;
 			equals([c.r, c.g, c.b, c.a], [255, 0, 0, 128]);
 		});
-		test("a token stays a token", () -> {
-			var c:Color = 'var(--primary)/50';
-			equals(c.isToken, true);
-			equals(c.tokenName(), 'primary');
-		});
 		test("as floats", () -> {
 			var v = Color.rgb(0xFF0000).toVec4();
 			equals([v.x, v.y, v.z, v.w], [1.0, 0.0, 0.0, 1.0]);

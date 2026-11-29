@@ -12,7 +12,7 @@ class Thumb extends Node {
 		super("thumb");
 		this.ws = ws;
 		this.char = char;
-		style.pointerEvents = None;
+		style = Style.of({pointerEvents: None});
 	}
 
 	function set_char(c:String):String {
@@ -26,17 +26,17 @@ class Thumb extends Node {
 
 	// (its path kept while its shape and box are the same: the renderer
 	// keeps a path's pixels while it is given the same one)
-	var drawn:Null<{shape:Ink.Shape, x:Float, y:Float, w:Float, h:Float, path:Path}> = null;
+	var made:Null<{shape:Ink.Shape, x:Float, y:Float, w:Float, h:Float, path:Path}> = null;
 
 	override public function paintContent(c:Canvas, x:Float, y:Float, w:Float, h:Float) {
 		var f = ws.value(), s = Ink.shape(f, char);
 		if (s.contours.length == 0) return;
-		var d = drawn;
+		var d = made;
 		if (d == null || d.shape != s || d.x != x || d.y != y || d.w != w || d.h != h) {
 			var m = f.metrics, top = Math.max(m.ascender, m.capHeight) + 60, bottom = m.descender - 40;
 			var scale = Math.min(h / (top - bottom), w * 0.9 / Math.max(s.advance, 1));
 			var ox = x + (w - s.advance * scale) / 2, base = y + (h - (top - bottom) * scale) / 2 + top * scale;
-			drawn = d = {shape: s, x: x, y: y, w: w, h: h, path: Glyphs.path(s.contours, scale, ox, base)};
+			made = d = {shape: s, x: x, y: y, w: w, h: h, path: Glyphs.path(s.contours, scale, ox, base)};
 		}
 		c.path(d.path, Model.drawn(f, char) ? AppLook.paint(AppLook.tokens.fg) : AppLook.paint(AppLook.tokens.fg3));
 	}

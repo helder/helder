@@ -43,8 +43,9 @@
 
 Not in app.css, on purpose: the controls' looks (Button, Checkbox,
 Switch, PathBar..., `controls/Base.hx`) and the design tokens
-(`Tokens.hx`). They are a theme (a `Look` compiled to a StyleSheet, set by
-`<Themed>` or by a control on itself), not the user agent's: they port as
+(`Tokens.hx`). They are a theme (a `Look`: its colours a Theme, its
+recipes compiled to Styles, set by `<Themed>` or by a control on itself),
+not the user agent's: they port as
 a theme sheet of their own, the tokens as custom properties, dark as
 `prefers-color-scheme` (or `color-scheme`), the states as Compile.hx
 maps them (hover, `:active`, `:focus-visible`, `[data-state=checked]`,

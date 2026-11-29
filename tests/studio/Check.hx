@@ -96,6 +96,10 @@ class Check {
 		Sys.exit(failed == 0 ? 0 : 1);
 	}
 
+	// (a box's points rounded: a place snapped to the window's device pixels is a fraction of a point)
+	static function rounded(rect:Array<Float>):String
+		return Json.stringify([for (v in rect) Math.round(v)]);
+
 	static function events(path:String):Array<Dynamic>
 		return [for (l in File.getContent(path).split("\n")) if (l.trim() != "") Json.parse(l)];
 
@@ -108,7 +112,7 @@ class Check {
 		check('$app: the first frame', ff != null);
 		check('$app: all 4 screens shown', shown != null && shown.screens == 4, Json.stringify(shown));
 		var sel:Dynamic = first("selected");
-		check('$app: the title selected (its box, its element)', sel != null && sel.tag == "text" && Json.stringify(sel.rect) == "[24,24,432,35]", Json.stringify(sel));
+		check('$app: the title selected (its box, its element)', sel != null && sel.tag == "text" && rounded(sel.rect) == "[24,24,432,35]", Json.stringify(sel));
 		var edits = all("edited");
 		// (the colour: the inspector's first edit, the value's span alone)
 		var color:Dynamic = edits[0];
@@ -277,7 +281,7 @@ class Check {
 		var x = at.matched(1);
 		// (the frame selected first by the double click's first click, then its title)
 		var sel:Dynamic = Lambda.find(all("selected"), e -> e.tag != "Frame");
-		check('design: the title selected (its box, its element)', sel != null && sel.tag == "text" && Json.stringify(sel.rect) == "[24,56,342,35]", Json.stringify(sel));
+		check('design: the title selected (its box, its element)', sel != null && sel.tag == "text" && rounded(sel.rect) == "[24,56,342,35]", Json.stringify(sel));
 		var k = Lambda.findIndex(edits, (e:Dynamic) -> e.origin == "inspector");
 		var color:Dynamic = edits[k];
 		var cat = k < 0 ? -1 : texts[k].indexOf('color="#3b82f6">todos') + 'color="'.length;

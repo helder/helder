@@ -8,6 +8,7 @@ import helder.syntax.Cst.Kind;
 import helder.syntax.Transaction;
 import helder.syntax.Transaction.Change;
 import helder.ui.*;
+import studio.Theme;
 import helder.ui.code.CodeEditor;
 import helder.view.graph.Graph.*;
 import helder.view.graph.Signal;
@@ -1624,7 +1625,7 @@ class Studio {
 			y: b.y,
 			width: b.width,
 			height: b.height,
-			opacity: n == null ? 1 : n.style.opacity,
+			opacity: n == null ? 1 : n.used.opacity,
 		};
 		selection(sel);
 		gesture++;

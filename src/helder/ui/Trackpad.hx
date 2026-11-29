@@ -134,9 +134,9 @@ class Trackpad {
 	function latch(x:Float, y:Float, dx:Float, dy:Float):Null<Node> {
 		var n = ui.hit(x, y), first:Null<Node> = null, alongX = Math.abs(dx) > Math.abs(dy);
 		while (n != null) {
-			if (n.style.overflow == Scroll) {
+			if (n.used.scrolls) {
 				if (Scrolling.canScroll(n, dx, true) || Scrolling.canScroll(n, dy, false)) return n;
-				if (first == null && (alongX ? n.style.overflowX == Scroll && Scrolling.maxScroll(n, true) > 0 : n.style.overflowY == Scroll
+				if (first == null && (alongX ? n.used.scrollsOn(true) && Scrolling.maxScroll(n, true) > 0 : n.used.scrollsOn(false)
 					&& Scrolling.maxScroll(n, false) > 0)) first = n;
 			}
 			n = n.parent;
@@ -173,7 +173,7 @@ class Trackpad {
 	function axis(n:Node, x:Bool, d:Float, stretches:Bool):Float {
 		var lo = Scrolling.scrollStart(n, x), max = Scrolling.maxScroll(n, x), view = viewSize(n, x);
 		var v = x ? n.scrollX : n.scrollY;
-		if (d == 0 || (x ? n.style.overflowX : n.style.overflowY) != Scroll) return v;
+		if (d == 0 || !n.used.scrollsOn(x)) return v;
 		var f = x ? forceX : forceY;
 		// (stretched: the push on the stretch first, the rest back into the extent)
 		if (f != 0) {

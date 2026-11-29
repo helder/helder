@@ -331,15 +331,13 @@ class Declarations {
 				if (video) t = ~/\b(ImageFit|Color)\b/g.replace(t, 'import("helder/ui").$1');
 				e.line('\t' + n + '?: Value<' + t + '>;');
 			}
-		function node(tag:String):String {
-			var path = helder.view.Vocabulary.node(tag);
-			var t = try Context.getType(path) catch (_:Dynamic) null;
-			var name = t == null ? null : switch t {
+		function named(path:String):Null<String>
+			return switch (try Context.getType(path) catch (_:Dynamic) null) {
 				case TInst(c, _): declared(c.get());
 				case _: null;
 			}
-			return name ?? "Node";
-		}
+		function node(tag:String):String
+			return named(helder.view.Vocabulary.node(tag)) ?? "Node";
 		if (video) {
 			var own = events(helder.view.Vocabulary.EVENT_TYPES.get("video"));
 			e.line('type Value<T> = T | (() => T);');
@@ -377,7 +375,9 @@ class Declarations {
 		e.line();
 		e.line('export interface Attributes extends StyleAttributes {');
 		e.line('\tkey?: unknown;');
-		e.line('\tstyle?: import("./style").StyleProps | null;');
+		// (a Style, helder/ui's, or its fields and states as an object, parsed where it is set)
+		var style = named("helder.ui.Style");
+		e.line('\tstyle?: ' + (style == null ? '' : style + ' | ') + 'import("./style").PartStyle | null;');
 		attrs(helder.view.Vocabulary.COMMON);
 		e.line('\t[aria: `aria-$${string}`]: unknown;');
 		e.line('\t[data: `data-$${string}`]: unknown;');
@@ -441,8 +441,8 @@ class Declarations {
 	// (the attributes' values, as TypeScript has them, the booleans
 	// Vocabulary.BOOLEANS': unknown else)
 	static final TYPES:Map<String, String> = [
-		"id" => "string", "class" => "string", "role" => "string", "tabIndex" => "number | string", "slot" => "string", "variant" => "string",
-		"size" => "string", "host" => "string", "group" => "string", "peer" => "string", "tag" => "string", "keyContext" => "string",
+		"id" => "string", "class" => "string", "role" => "string", "tabIndex" => "number | string", "host" => "string", "group" => "boolean",
+		"theme" => "Theme | null", "peer" => "string", "tag" => "string", "keyContext" => "string",
 		"panAxis" => "\"x\" | \"y\" | \"both\"", "panMinPointers" => "number", "matched" => "string", "lang" => "string", "glassSpacing" => "number", "text" => "string",
 		"objectFit" => "ImageFit", "objectPosition" => "string", "name" => "string", "value" => "string", "placeholder" => "string", "type" => "string",
 		"maxLength" => "number", "inputMode" => "string", "autoComplete" => "string", "keyboard" => "string", "enterKeyHint" => "string",

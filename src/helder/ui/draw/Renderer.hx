@@ -10,7 +10,6 @@ import helder.text.GlyphAtlas;
 import helder.ui.*;
 import helder.ui.Paint;
 import helder.ui.Stroke;
-import helder.ui.draw.DrawText;
 import helder.image.Image;
 import helder.image.PngDecoder;
 import helder.image.Resize;
@@ -1855,52 +1854,7 @@ class Renderer implements TextureCanvas {
 
 	// (blur < 0: the text itself)
 	function glyphs(p:Paragraph, x:Float, y:Float, width:Float, align:TextAlign, color:Color, colors:Null<Array<Color>>, blur:Float) {
-		// (a frame read back: its glyphs as they were placed, drawn the same way)
-		if (Std.isOfType(p, RunParagraph)) {
-			placed(cast p, x, y, width, align, color, colors, blur);
-			return;
-		}
-		var dp = cast(p, DrawParagraph);
-		var t = dp.layout, s = scale;
-		var size = t.fonts.size * s;
-		var ox = x + tx, oy = y + ty;
-		if (!flat) {
-			if (mk < 1e-6) return;
-			// (in the scaled pixels: on the target's grid where aligned)
-			s *= mk;
-			size *= mk;
-		}
-		// (a shadow's blur in device pixels, to a quarter: the atlas keeps each; how far it reaches)
-		var sigma = blur > 0 ? Math.round(blur * s / 2 * 4) / 4 : 0.0, reach = 3 * sigma;
-		for (l in t.lines) {
-			var lx = switch align {
-				case Center: (width - l.width) / 2;
-				case Right: width - l.width;
-				case _: 0.0;
-			}
-			var by = Math.round((oy + l.top + l.baseline) * s + (flat ? 0 : mf - Std.int(mf)));
-			// (the line's origin on the grid: its glyphs placed from a whole pixel)
-			var lineX = (ox + lx) * s;
-			if (grid) lineX = Math.fround(lineX);
-			if (flat && !uncull && (by - size * 1.5 - reach > clipY1 || by + size + reach < clipY0)) continue;
-			if (!flat && !uncull && away(lineX - size, by - size * 1.5 - reach, lineX + l.width * s + size, by + size + reach)) continue;
-			for (i in l.glyphStart...l.glyphEnd) {
-				var c = t.glyphChar(i);
-				if (c == 32 || c == 10 || c == 9 || t.glyphHidden(i)) continue;
-				var id = t.glyphId(i), run = t.glyphRun(i);
-				var gx = lineX + (t.glyphX(i) + t.glyphOffsetX(i)) * s, gy = by + Math.round(t.glyphOffsetY(i) * s);
-				var f = t.glyphFont(i);
-				// (a run's glyphs: its size and colour)
-				var set = t.glyphFontSet(i);
-				var size = run < 0 ? size : set.size * s, oblique = set.oblique;
-				var color = run >= 0 && colors != null && run < colors.length ? colors[run] : color;
-				one(f, id, size, gx, gy, color, oblique, sigma, blur);
-			}
-		}
-	}
-
-	// (a RunParagraph's glyphs: glyphs()'s placing, from what it kept)
-	function placed(p:RunParagraph, x:Float, y:Float, width:Float, align:TextAlign, color:Color, colors:Null<Array<Color>>, blur:Float) {
+		var p = cast(p, RunParagraph);
 		p.ready();
 		var s = scale;
 		var size = p.size * s;

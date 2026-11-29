@@ -49,7 +49,7 @@ class DomCheck implements Markup {
 		return <view flexDirection="row" padding={8} aria-label="Card" tabIndex={-1}>
 			<h2>Title</h2>
 			<text fontStyle="italic">Hello</text>
-			<button slot="go" onPress={pressed}>Go</button>
+			<button data-slot="go" onPress={pressed}>Go</button>
 			<image src="a.png"/>
 			<field placeholder="Name" readOnly maxLength={4}/>
 		</view>;
@@ -64,7 +64,7 @@ class DomCheck implements Markup {
 		check("neutral: HTML's names their own, a text a span", h2 != null && h2.textContent == "Title" && text != null && text.style.fontStyle == "italic",
 			m.el.innerHTML);
 		var b:Element = cast m.el.querySelector("button");
-		check("neutral: a button not a form's, its slot data-slot", b != null && b.getAttribute("type") == "button" && b.getAttribute("data-slot") == "go",
+		check("neutral: a button not a form's, its data-slot as it is", b != null && b.getAttribute("type") == "button" && b.getAttribute("data-slot") == "go",
 			m.el.innerHTML);
 		b.click();
 		check("neutral: onPress a click", pressed == 1, Std.string(pressed));

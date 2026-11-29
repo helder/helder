@@ -3,11 +3,10 @@ package helder.ui.draw;
 import helder.text.FontFile;
 import helder.ui.Paragraph;
 
-// A paragraph as it was laid out, its glyphs placed, no text engine behind
-// it: a frame read back (FrameReader), drawn by the Renderer's glyph path
-// as the DrawParagraph it was made from (the same lines, the same glyph
-// positions and faces, rasterized at the target's scale: crisp at any
-// zoom). Each line: its top, baseline and width; each glyph drawn (spaces,
+// A paragraph as it was laid out, its glyphs placed: EngineText's
+// (EngineParagraph) and a frame read back (FrameReader), drawn by the
+// Renderer's glyph path (the same lines, the same glyph positions and faces,
+// rasterized at the target's scale: crisp at any zoom). Each line: its top, baseline and width; each glyph drawn (spaces,
 // line breaks and hidden ones left out): its face, id, x from the line's
 // origin (its advance and offset), y offset, size (its run's), oblique, run.
 class RunParagraph implements Paragraph {

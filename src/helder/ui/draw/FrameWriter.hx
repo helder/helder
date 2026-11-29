@@ -8,7 +8,6 @@ import helder.image.Image;
 import helder.text.FontFile;
 import helder.ui.*;
 import helder.ui.Paint.PaintValue;
-import helder.ui.draw.DrawText.DrawParagraph;
 
 // A frame written as data (the studio's stills: FrameArchive): a canvas a
 // Ui paints into (Ui.paint walks every layer onto it, so it sees the frame
@@ -376,44 +375,25 @@ class FrameWriter implements TextureCanvas {
 	}
 
 	// a paragraph's lines and glyphs as they are placed (the Renderer's own
-	// reading of them: glyphs, placed); a text engine's but helder's: nothing
+	// reading of them: glyphs); a text engine's but helder's: nothing
 	function paragraph(p:Paragraph) {
-		var dp = Std.downcast(p, DrawParagraph), rp = Std.downcast(p, RunParagraph);
+		var rp = Std.downcast(p, RunParagraph);
 		if (rp != null) rp.ready();
 		out.float(80, p.width);
 		out.float(81, p.height);
 		out.float(82, p.minWidth);
 		out.float(83, p.baseline);
-		if (rp != null) {
-			out.float(84, rp.size);
-			out.uint(rp.lines.length);
-			for (l in rp.lines) {
-				line(l.top, l.baseline, l.width, l.height, l.end - l.start);
-				for (i in l.start...l.end)
-					glyph(rp.faces[i], rp.ids[i], rp.xs[i], rp.dys[i], rp.sizes[i], rp.obliques[i], rp.spans[i]);
-			}
-			return;
-		}
-		if (dp == null) {
+		if (rp == null) {
 			out.float(84, 0);
 			out.uint(0);
 			return;
 		}
-		var t = dp.layout;
-		out.float(84, t.fonts.size);
-		out.uint(t.lines.length);
-		for (l in t.lines) {
-			var shown = [
-				for (i in l.glyphStart...l.glyphEnd) {
-					var c = t.glyphChar(i);
-					if (!(c == 32 || c == 10 || c == 9 || t.glyphHidden(i))) i;
-				}
-			];
-			line(l.top, l.baseline, l.width, l.height, shown.length);
-			for (i in shown) {
-				var set = t.glyphFontSet(i);
-				glyph(t.glyphFont(i), t.glyphId(i), t.glyphX(i) + t.glyphOffsetX(i), t.glyphOffsetY(i), set.size, set.oblique, t.glyphRun(i));
-			}
+		out.float(84, rp.size);
+		out.uint(rp.lines.length);
+		for (l in rp.lines) {
+			line(l.top, l.baseline, l.width, l.height, l.end - l.start);
+			for (i in l.start...l.end)
+				glyph(rp.faces[i], rp.ids[i], rp.xs[i], rp.dys[i], rp.sizes[i], rp.obliques[i], rp.spans[i]);
 		}
 	}
 

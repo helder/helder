@@ -19,7 +19,7 @@ class SoftBench {
 			helder.text.SystemFonts.get().add(sys.io.File.getBytes(f));
 		var out = [];
 		function scene(name:String, w:Int, h:Int, scale:Float, build:Ui->Void) {
-			var ui = new Ui(helder.ui.TextEngines.standard(), w, h);
+			var ui = new Ui(new helder.ui.EngineText(), w, h);
 			ui.scale = scale;
 			build(ui);
 			ui.update();
@@ -42,7 +42,6 @@ class SoftBench {
 		}
 		scene("sample", 480, 320, 1, ui -> Sample.build(ui.root));
 		scene("todo", 480, 560, 1, ui -> {
-			ui.theme = Todo.sheet;
 			var app = new Todo();
 			Render.render(app.view(), ui.root);
 		});

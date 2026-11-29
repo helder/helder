@@ -424,9 +424,9 @@ class Tools implements Mcp.Target {
 		function node(n:helder.ui.Node, root:helder.ui.Node):Dynamic {
 			var o2:Dynamic = {tag: n.tag, rect: [r(n.absX - root.absX), r(n.absY - root.absY), r(n.width), r(n.height)]};
 			if (Std.isOfType(n, helder.ui.TextNode)) o2.text = (cast n : helder.ui.TextNode).text;
-			if ((n.style.background : Int) != 0) o2.background = hex(n.style.background);
-			if (n.style.color != null) o2.color = hex(n.style.color);
-			if (n.style.opacity != 1) o2.opacity = n.style.opacity;
+			if (n.used.backgroundColor != 0) o2.background = hex(n.used.backgroundColor);
+			if (n.props().color != null) o2.color = hex(n.textColor());
+			if (n.used.opacity != 1) o2.opacity = n.used.opacity;
 			var at = o.made.sources.get(n);
 			if (at != null) o2.source = rel(d.file) + ":" + doc.lineCol(at).line;
 			if (n.children.length > 0) o2.children = [for (c in n.children) node(c, root)];

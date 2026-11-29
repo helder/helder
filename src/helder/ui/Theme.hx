@@ -1,4 +1,4 @@
-package helder.ui.fast;
+package helder.ui;
 
 #if macro
 import haxe.macro.Context;
@@ -14,7 +14,7 @@ import haxe.macro.Expr;
 //
 //   static final app = Theme.load("app.theme.css");  // :root { --surface: #fff; --pad: 8px }
 //   final card = Style.of({background: app.surface, padding: app.pad});
-//   tree.palette = app.tone(dark);
+//   ui.theme = app.tone(dark);
 class Theme {
 	public final dark:Bool;
 	// (each token's value: a colour's ARGB, a length's px, a number; its dark one where it differs)
@@ -23,7 +23,7 @@ class Theme {
 	// (each token's kind, as its file has it: "colour", "length", "number")
 	final kinds:Map<String, String>;
 	// (one for each theme: what a style that reads tokens is resolved in)
-	@:allow(helder.ui.fast) final id:Int;
+	@:allow(helder.ui) final id:Int;
 	static var made = 0;
 
 	// the theme of no tokens, light
@@ -102,17 +102,17 @@ class Theme {
 		var file = locate(p, path.pos);
 		var f = ThemeFile.of(file);
 		var name = "Theme" + haxe.crypto.Md5.encode(file).substr(0, 12);
-		var exists = try Context.getType("helder.ui.fast.themes." + name) != null catch (_:Dynamic) false;
+		var exists = try Context.getType("helder.ui.themes." + name) != null catch (_:Dynamic) false;
 		if (!exists) {
 			var pos = Context.currentPos(), fields:Array<Field> = [], light:Array<Expr> = [], shade:Array<Expr> = [], kinds:Array<Expr> = [];
 			for (k in f.order) {
 				var t = f.tokens.get(k), field = camel(k, path.pos);
 				var type = switch t.kind {
 					case Color: macro :helder.gfx.Color;
-					case Length: macro :helder.ui.fast.Token.Length;
-					case Number: macro :helder.ui.fast.Token.Number;
+					case Length: macro :helder.ui.Token.Length;
+					case Number: macro :helder.ui.Token.Number;
 				}
-				fields.push({name: field, access: [APublic, AFinal], kind: FVar(macro :helder.ui.fast.Token<$type>, macro new helder.ui.fast.Token($v{k})), pos: pos});
+				fields.push({name: field, access: [APublic, AFinal], kind: FVar(macro :helder.ui.Token<$type>, macro new helder.ui.Token($v{k})), pos: pos});
 				light.push(macro $v{k} => $v{t.light});
 				kinds.push(macro $v{k} => $v{(t.kind : String)});
 				if (t.dark != null) shade.push(macro $v{k} => $v{t.dark});
@@ -128,18 +128,18 @@ class Theme {
 				pos: pos
 			});
 			Context.defineType({
-				pack: ["helder", "ui", "fast", "themes"],
+				pack: ["helder", "ui", "themes"],
 				name: name,
 				pos: pos,
-				kind: TDClass({pack: ["helder", "ui", "fast"], name: "Theme"}),
+				kind: TDClass({pack: ["helder", "ui"], name: "Theme"}),
 				fields: fields
 			});
 		}
-		return macro new helder.ui.fast.themes.$name();
+		return macro new helder.ui.themes.$name();
 	}
 
 	#if macro
-	@:allow(helder.ui.fast) static function locate(p:String, pos:Position):String {
+	@:allow(helder.ui) static function locate(p:String, pos:Position):String {
 		var file = @:privateAccess helder.css.CssModule.locate(p, haxe.io.Path.directory(Context.getPosInfos(pos).file));
 		if (file == null) Context.error('"$p": no such file beside the module or under a class path', pos);
 		file = sys.FileSystem.fullPath(file);

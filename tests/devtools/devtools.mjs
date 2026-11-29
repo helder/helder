@@ -238,7 +238,7 @@ async function ui() {
 	await new Promise((r) => atInspect.on('exit', r));
 	check('helder inspect --at', atPrinted.some((l) => /^cell #\d+ at .*Boxes\.hx:\d+:\d+$/.test(l)), atPrinted.join('\n'));
 	const from = t.notes.length;
-	edit((s) => s.replace('b.style.width = 60;', 'b.style.width = 70;').replace('"v1 boxes"', '"v2 boxes"'));
+	edit((s) => s.replace('{width: 60, height: 40}', '{width: 70, height: 40}').replace('"v1 boxes"', '"v2 boxes"'));
 	await t.note((m) => m.method === 'Runtime.connected', from, 60000);
 	const after = (await tree()).result.uis[0].root.children[0];
 	check('Ui.getTree after a reload: the new build\'s', after.children.every((b) => b.width === 70) && after.children[1].x === 78, JSON.stringify(after).slice(0, 300));

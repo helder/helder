@@ -4,6 +4,7 @@ import helder.os.Mods;
 import helder.syntax.Document;
 import helder.syntax.Edits;
 import helder.ui.*;
+import studio.Theme;
 import helder.view.*;
 import helder.view.Flow.*;
 import helder.view.graph.Graph.*;
@@ -21,17 +22,17 @@ class Layers implements Markup {
 	public static function view(studio:Studio):View {
 		// (the row dragged and by how far, stage points)
 		var moving:Signal<Null<{key:String, dy:Float}>> = signal(null);
-		return <view tag="layers" slot="section" maxHeight="45%" flexShrink={0} padding="4 6 6" rowGap={0}
+		return <view tag="layers" style={Theme.section} maxHeight="45%" flexShrink={0} padding="4 6 6" rowGap={0}
 			onPress={e -> e.stop()} onPointerDown={e -> e.stop()}>
-			<button tag="layers-toggle" slot="section-head" padding="0 8" aria-label={studio.layersOpen() ? "Hide the layers" : "Show the layers"}
+			<button tag="layers-toggle" style={Theme.sectionHead} padding="0 8" aria-label={studio.layersOpen() ? "Hide the layers" : "Show the layers"}
 				cursor="pointer" onPress={() -> studio.layersOpen(!studio.layersOpen.peek())}>
 				<text flexGrow={1}>Layers</text>
 				<image src={studio.layersOpen() ? Icons.chevronDown : Icons.chevronRight} width={Theme.ICON_XS} height={Theme.ICON_XS} color={c("fg3")}/>
 			</button>
 			<Show when={studio.layersOpen()}><scroll minHeight={0}>
 				<For each={rows(studio)} by={(r:Row) -> r.key}>{(r:Read<Row>) ->
-					<view tag={"layer-" + r().key} slot="nav-item" data-layer="true" role="button" aria-label={r().label} padding={'0 8 0 ${8 + r().depth * 12}'}
-						data-on={r().on ? "true" : "false"} transform={offset(moving, r().key)} instant
+					<view tag={"layer-" + r().key} style={Theme.layer} role="button" aria-label={r().label} padding={'0 8 0 ${8 + r().depth * 12}'}
+						data-state={r().on ? "selected" : null} transform={offset(moving, r().key)} instant
 						onPress={e -> select(studio, r(), e.mods & Mods.SHIFT != 0)}
 						onPan={g -> {
 							var row = r();

@@ -4,6 +4,7 @@ import helder.gfx.Color;
 import helder.markdown.Markdown;
 import helder.markdown.MarkdownView;
 import helder.ui.*;
+import studio.Theme;
 import helder.ui.view.UiFlow.Popover;
 import helder.view.*;
 import helder.view.Flow.*;
@@ -71,7 +72,7 @@ class Chat implements Markup {
 	static function toEnd() {
 		function end() {
 			var l = log;
-			if (l != null) l.scrollY = Math.max(0, l.contentHeight + l.style.padding.bottom - l.height);
+			if (l != null) l.scrollY = Math.max(0, l.contentHeight + l.used.paddingPx(2) - l.height);
 		}
 		// (again once a card's lift and the panel below have settled)
 		Clock.after(0.02, end);
@@ -197,7 +198,7 @@ class Chat implements Markup {
 			codeFont: Theme.CODE,
 			codeSize: Theme.CODE_SIZE,
 			onLink: studio.follow,
-			linkSlot: href -> Replies.chip(href, dir)
+			linkPart: href -> Replies.chip(href, dir)
 		});
 		v.tag = "chat-reply";
 		effect(() -> text(), s -> v.update(Replies.parse(s, dir, f -> Files.exists(f) && !Files.isDirectory(f))));
@@ -215,7 +216,7 @@ class Chat implements Markup {
 		return <view tag="chat-failed" flexDirection="row" columnGap={6} alignItems="flex-start" padding="8 10" borderRadius={Theme.CHIP}
 			background={c("error-soft")}>
 			<Show when={where() != null}>
-				<text tag="chat-failed-file" slot="chip-file" flexShrink={0} cursor="pointer" onPress={_ -> studio.follow(where())}>{where() ?? ""}</text>
+				<text tag="chat-failed-file" style={Theme.look.part("chip-file")} flexShrink={0} cursor="pointer" onPress={_ -> studio.follow(where())}>{where() ?? ""}</text>
 			</Show>
 			<text flexGrow={1} minWidth={0} color={c("error")} fontSize={12} lineClamp={4} textOverflow="ellipsis">{
 				t().build != null ? "Build failed · " + rest(t().build, where()) : t().crash != null ? "Crashed · " + rest(t().crash, where()) : (t().error ?? "")
@@ -243,9 +244,9 @@ class Chat implements Markup {
 		return <view tag="chat-input" matched="prompt" padding={blank ? "16 16 12" : "10 12"} rowGap={blank ? 14 : 8} borderRadius={blank ? 14 : Theme.CARD}
 			background={c("card")} borderWidth={1}
 			borderColor={studio.talk.waits() ? Color.parse(waiter(studio).colour) : c(blank ? "hair" : "hair2")}
-			boxShadow={blank ? "0 24 80 rgba(0,0,0,0.35)" : "none"}>
+			shadows={blank ? [{x: 0, y: 24, blur: 80, color: Color.rgba(0, 0.35)}] : null}>
 			<For each={blank || studio.about() == null ? [] : [studio.about()]} by={(n:String) -> n}>{(n:Read<String>) -> about(studio, n())}</For>
-			<field tag="prompt" slot="ask-input" aria-label="Prompt" value={text} minHeight={blank ? 48 : 22} fontSize={blank ? 16 : Theme.CHAT_SIZE}
+			<field tag="prompt" style={Theme.askInput} aria-label="Prompt" value={text} minHeight={blank ? 48 : 22} fontSize={blank ? 16 : Theme.CHAT_SIZE}
 				placeholder={blank ? "What do you want to make?" : "Reply…"} ref={(n:Node) -> studio.talk.field = n}
 				onInput={e -> text(e.text)} onKeyDown={e -> if (e.key == Key.ENTER) send()}/>
 			<view flexDirection="row" alignItems="center" columnGap={8}>
@@ -295,10 +296,10 @@ class Chat implements Markup {
 
 	// the agents found (Agents), the one in use marked; another taken for the next prompt
 	static function agents(studio:Studio, menu:helder.view.graph.Signal<Bool>):View
-		return <view tag="agent-menu" slot="floating" padding={4} rowGap={2} minWidth={180} boxShadow={Theme.POPOVER}>
+		return <view tag="agent-menu" style={Theme.floating} padding={4} rowGap={2} minWidth={180} shadows={Theme.POPOVER}>
 			<For each={Agents.found()}>{(id:Read<String>) ->
-				<button tag={"agent-" + id()} slot="menu-item" aria-label={Agents.label(id())}
-					data-on={Agents.label(id()) == studio.agentName() ? "true" : "false"} onPress={() -> {
+				<button tag={"agent-" + id()} style={Theme.menuItem} aria-label={Agents.label(id())}
+					data-state={Agents.label(id()) == studio.agentName() ? "selected" : null} onPress={() -> {
 						menu(false);
 						studio.useAgent(id());
 					}}>

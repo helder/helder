@@ -31,7 +31,7 @@ class Shell implements Markup {
 	];
 
 	public static function view(ws:Workshop):View
-		return <view slot="body" flexGrow={1} flexDirection="row" minHeight={0}>
+		return <view body style={AppLook.look.part("body")} flexGrow={1} flexDirection="row" minHeight={0}>
 			{sidebar(ws)}
 			<view tag="main" flexGrow={1} minWidth={0} flexDirection="column" background={Look.ref.surface}>
 				{header(ws)}
@@ -50,12 +50,12 @@ class Shell implements Markup {
 	// ---- the glyphs
 
 	static function sidebar(ws:Workshop):View
-		return <view tag="sidebar" slot="panel" width={SIDEBAR} flexShrink={0} borderWidth="0 1 0 0">
+		return <view tag="sidebar" style={AppLook.look.part("panel")} width={SIDEBAR} flexShrink={0} borderWidth="0 1 0 0">
 			<view flexDirection="row" alignItems="center" columnGap={8} dragRegion height={AppLook.HEADER} padding={'0 ${AppLook.PAD}'} flexShrink={0}
 				borderWidth="0 0 1 0" borderColor={Look.ref.line}>
 				<Show when={WindowButtons.side() == "start"}><view flexDirection="row" alignItems="center" padding="0 6 0 0"><WindowControls/></view></Show>
 				<view width={20} height={20} borderRadius={5} background={Look.ref.accent} alignItems="center" justifyContent="center">
-					<text color={Look.ref.accentFg} fontFamily={Draft.FAMILY} fontSize={14} lineHeight="14px">a</text>
+					<text color={Look.ref.accentFg} fontFamily={Draft.FAMILY} fontSize={14} lineHeight={1}>a</text>
 				</view>
 				<text fontWeight={AppLook.tokens.medium}>Foundry</text>
 				<view flexGrow={1}/>
@@ -65,9 +65,9 @@ class Shell implements Markup {
 				}}</text>
 			</view>
 			<view padding="8 10 0" flexShrink={0}>
-				<view slot="field">
-					<text slot="field-label">Find</text>
-					<field tag="search" slot="field-input" fontFamily={AppLook.tokens.font} aria-label="Find a glyph" placeholder="a letter, U+0142, a name" value={ws.search}
+				<view style={AppLook.look.part("field")} ref={AppLook.focusWithin}>
+					<text style={AppLook.look.part("field-label")}>Find</text>
+					<field tag="search" style={AppLook.look.part("field-input")} fontFamily={AppLook.tokens.font} aria-label="Find a glyph" placeholder="a letter, U+0142, a name" value={ws.search}
 						onInput={e -> ws.search(e.text)}/>
 				</view>
 			</view>
@@ -80,7 +80,7 @@ class Shell implements Markup {
 						return g == null ? [] : shown(ws, g.chars);
 					});
 					<view rowGap={6}>
-						<view slot="section-head" padding="0 2">
+						<view style={AppLook.look.part("section-head")} padding="0 2">
 							<text fontSize={AppLook.tokens.small} flexGrow={1}>{name}</text>
 							<text fontSize={AppLook.tokens.small} color={Look.ref.fg3} fontFamily={AppLook.tokens.mono}>{() -> {
 								var f = ws.face(), n = 0, all = chars();
@@ -112,9 +112,9 @@ class Shell implements Markup {
 
 	static function cell(ws:Workshop, char:String):View {
 		var state = memo(() -> Workshop.state(ws.face(), char));
-		return <button tag={"glyph-" + (Charset.unencoded(char) ? char.substr(1) : Std.string(Charset.code(char)))} slot="cell" role="listitem"
+		return <button tag={"glyph-" + (Charset.unencoded(char) ? char.substr(1) : Std.string(Charset.code(char)))} style={AppLook.look.part("cell")} role="listitem"
 			aria-label={'${label(char)}, ${state()}'}
-			data-selected={ws.current() == char ? "" : null} onPress={() -> ws.open(char)}>
+			data-state={ws.current() == char ? "selected" : null} onPress={() -> ws.open(char)}>
 			<view flexGrow={1} alignSelf="stretch" alignItems="center" justifyContent="center">
 				<Show when={state() != "empty"} fallback={<text fontSize={20} color={Look.ref.fg3} opacity={0.45}>{Charset.unencoded(char) ? "" : char}</text>}>
 					{thumb(ws, char)}
@@ -122,7 +122,7 @@ class Shell implements Markup {
 			</view>
 			{glimmer(ws, char)}
 			<view flexDirection="row" alignItems="center" columnGap={3} height={12}>
-				<text fontSize={10} lineHeight="12px" color={Look.ref.fg3} lineClamp={1} textOverflow="ellipsis" maxWidth={44}>{label(char)}</text>
+				<text fontSize={10} lineHeight={1.2} color={Look.ref.fg3} lineClamp={1} textOverflow="ellipsis" maxWidth={44}>{label(char)}</text>
 				<Show when={state() == "borrowed"}><view width={4} height={4} borderRadius={2} background={Look.ref.accentInk} aria-label="Borrowed"/></Show>
 			</view>
 		</button>;
@@ -136,8 +136,7 @@ class Shell implements Markup {
 
 	static function thumb(ws:Workshop, char:String):Node {
 		var t = new Thumb(ws, char);
-		t.style.alignSelf = Stretch;
-		t.style.flexGrow = 1;
+		t.style = t.style.with({alignSelf: Stretch, flexGrow: 1});
 		renderEffect(() -> {
 			ws.face();
 			ws.dark();
@@ -164,14 +163,14 @@ class Shell implements Markup {
 				<view flexDirection="row" columnGap={3}>
 					<For each={Charset.start}>{(ch:Read<String>) -> {
 						var char = ch();
-						<button tag={"start-" + char} slot="chip" aria-label={"Draw " + char}
-							data-selected={ws.current() == char ? "" : null} data-state={Model.drawn(ws.face(), char) ? "checked" : null}
+						<button tag={"start-" + char} style={AppLook.look.part("chip")} aria-label={"Draw " + char}
+							data-state={Model.drawn(ws.face(), char) ? "checked" : null} borderColor={ws.current() == char ? Look.ref.accent : null}
 							onPress={() -> ws.open(char)}>
 							<text fontSize={16} color={Model.drawn(ws.face(), char) ? Look.ref.accentInk : Look.ref.fg2}>{char}</text>
 						</button>;
 					}}</For>
 				</view>
-				<text fontSize={AppLook.tokens.small} color={Look.ref.fg2} lineHeight="16px">{() -> {
+				<text fontSize={AppLook.tokens.small} color={Look.ref.fg2} lineHeight={16 / AppLook.tokens.small}>{() -> {
 					var n = next() ?? "";
 					'$n · ${Charset.why.get(n) ?? ""}';
 				}}</text>
@@ -189,9 +188,9 @@ class Shell implements Markup {
 				<text color={Look.ref.fg3} fontFamily={AppLook.tokens.mono} fontSize={AppLook.tokens.small}>{() -> unicode(ws.current())}</text>
 			</view>
 			<Tooltip label="Letters to see together on the board: press one to open it, the arrows step, Alt and the arrows kern">
-				<view slot="field" width={190}>
-					<text slot="field-label">Text</text>
-					<field tag="line" slot="field-input" fontFamily={AppLook.tokens.font} aria-label="Text on the board" placeholder="nanbnc HOHAH" value={ws.line}
+				<view style={AppLook.look.part("field")} ref={AppLook.focusWithin} width={190}>
+					<text style={AppLook.look.part("field-label")}>Text</text>
+					<field tag="line" style={AppLook.look.part("field-input")} fontFamily={AppLook.tokens.font} aria-label="Text on the board" placeholder="nanbnc HOHAH" value={ws.line}
 						onInput={e -> {
 							ws.line(e.text);
 							ws.lineAt(-1);
@@ -249,7 +248,7 @@ class Shell implements Markup {
 				</view>
 			</Show>
 			<Tooltip label={ws.view().fitted ? "Zoom: Cmd/Ctrl and the wheel, or a pinch" : "Fit the letter"} keys={Keys.primary("0")} placement="below">
-				<button tag="zoom" slot="tool" aria-label="Zoom" data-selected={ws.view().fitted ? null : ""} height={22}
+				<button tag="zoom" style={AppLook.look.part("tool")} aria-label="Zoom" data-state={ws.view().fitted ? null : "selected"} height={22}
 					onPress={() -> ws.board?.fit()}>
 					<text fontFamily={AppLook.tokens.mono} fontSize={AppLook.tokens.small} fontVariantNumeric="tabular-nums">{() -> Math.round(ws.view().scale * 100) + "%"}</text>
 				</button>
@@ -287,8 +286,7 @@ class Shell implements Markup {
 
 	static function boardNode(ws:Workshop):Node {
 		var b = new Board(ws);
-		b.style.position = Absolute;
-		b.style.inset = 0;
+		b.style = b.style.with({position: Absolute, top: 0, right: 0, bottom: 0, left: 0});
 		renderEffect(() -> {
 			ws.face();
 			ws.current();
@@ -330,7 +328,7 @@ class Shell implements Markup {
 	static function preview(ws:Workshop):View
 		return <view tag="preview" flexShrink={0} borderWidth="1 0 0 0" borderColor={Look.ref.line} padding={'10 ${AppLook.PAD} 12'} rowGap={8}>
 			<view flexDirection="row" alignItems="center" columnGap={8}>
-				<text slot="section-head" fontSize={AppLook.tokens.small} flexGrow={1}>Preview</text>
+				<text style={AppLook.look.part("section-head")} fontSize={AppLook.tokens.small} flexGrow={1}>Preview</text>
 				<view flexDirection="row" columnGap={2}>
 					<For each={SAMPLES}>{(s:Read<String>) -> {
 						var text = s();
@@ -352,10 +350,10 @@ class Shell implements Markup {
 					{value: "96", label: "L"}
 				]}/>
 			</view>
-			<field tag="sample" slot="input" fontFamily={Draft.FAMILY} fontSize={ws.size} aria-label="Preview text" value={ws.sample} placeholder="Type here"
+			<field tag="sample" style={AppLook.look.part("input")} fontFamily={Draft.FAMILY} fontSize={ws.size} aria-label="Preview text" value={ws.sample} placeholder="Type here"
 				ref={(n:Node) -> sampleField = n}
 				onInput={e -> ws.sample(e.text)}/>
-			<text fontFamily={Draft.FAMILY} fontSize={15} lineHeight="22px" color={Look.ref.fg2} lineClamp={1} textOverflow="ellipsis">
+			<text fontFamily={Draft.FAMILY} fontSize={15} lineHeight={22 / 15} color={Look.ref.fg2} lineClamp={1} textOverflow="ellipsis">
 				Brave little letters, jumping quickly over 1,234 dozen boxes. ÀÉÎÕÜ àéîõü ç ñ ¿? ¡!
 			</text>
 		</view>;
@@ -387,7 +385,7 @@ class Shell implements Markup {
 	// ---- the font's settings
 
 	static function inspector(ws:Workshop):View
-		return <view tag="inspector" slot="panel" width={INSPECTOR} flexShrink={0} borderWidth="0 0 0 1">
+		return <view tag="inspector" style={AppLook.look.part("panel")} width={INSPECTOR} flexShrink={0} borderWidth="0 0 0 1">
 			<view flexDirection="row" alignItems="center" columnGap={6} dragRegion height={AppLook.HEADER}
 				padding={'0 ${WindowButtons.side() == "end" ? 0 : AppLook.PAD} 0 ${AppLook.PAD}'} flexShrink={0} borderWidth="0 0 1 0" borderColor={Look.ref.line}>
 				<view flexGrow={1}/>
@@ -398,11 +396,11 @@ class Shell implements Markup {
 				<WindowControls side="end"/>
 			</view>
 			<scroll flexGrow={1} minHeight={0}>
-				<view slot="section" borderWidth="0 0 0 0">
-					<view slot="section-head"><text>Font</text></view>
-					<view slot="field">
-						<text slot="field-label">Name</text>
-						<field tag="name" slot="field-input" fontFamily={AppLook.tokens.font} aria-label="Font name" value={() -> ws.face().name} onInput={e -> ws.rename(e.text)}/>
+				<view style={AppLook.look.part("section")} borderWidth="0 0 0 0">
+					<view style={AppLook.look.part("section-head")}><text>Font</text></view>
+					<view style={AppLook.look.part("field")} ref={AppLook.focusWithin}>
+						<text style={AppLook.look.part("field-label")}>Name</text>
+						<field tag="name" style={AppLook.look.part("field-input")} fontFamily={AppLook.tokens.font} aria-label="Font name" value={() -> ws.face().name} onInput={e -> ws.rename(e.text)}/>
 					</view>
 				</view>
 				{languages(ws)}
@@ -417,8 +415,8 @@ class Shell implements Markup {
 	static function languages(ws:Workshop):View {
 		var all = memo(() -> Languages.of(ws.face()));
 		var open = signal(false);
-		return <view tag="languages" slot="section">
-			<button slot="section-head" aria-label="Languages" onPress={() -> open(!open.peek())}>
+		return <view tag="languages" style={AppLook.look.part("section")}>
+			<button style={AppLook.look.part("section-head")} aria-label="Languages" onPress={() -> open(!open.peek())}>
 				<text flexGrow={1}>Languages</text>
 				<text color={Look.ref.fg3} fontWeight={400}>{() -> {
 					var ok = all().filter(l -> l.missing.length == 0).length;
@@ -432,7 +430,7 @@ class Shell implements Markup {
 					<view width={6} height={6} borderRadius={3} background={l().missing.length == 0 ? Look.ref.success : Look.ref.warning}/>
 					<text color={Look.ref.fg2} flexGrow={1} minWidth={0}>{l().name}</text>
 					<view flexDirection="row" columnGap={2} flexWrap="wrap" justifyContent="end" maxWidth={130}>
-						<For each={() -> l().missing.slice(0, 8)} keyed={false}>{(m:Read<String>) -> <button slot="tool"
+						<For each={() -> l().missing.slice(0, 8)} keyed={false}>{(m:Read<String>) -> <button style={AppLook.look.part("tool")}
 							aria-label={"Open " + m()} height={18} minWidth={18} padding="0 3" onPress={() -> ws.open(m())}>
 							<text fontSize={AppLook.tokens.small}>{m()}</text>
 						</button>}</For>
@@ -447,8 +445,8 @@ class Shell implements Markup {
 		var p = () -> ws.face().pen;
 		function set(next:Pen)
 			ws.setPen(next, "pen");
-		return <view tag="pen" slot="section">
-			<view slot="section-head"><text flexGrow={1}>Pen</text><text color={Look.ref.fg3} fontWeight={400}>{() -> Draft.weightName(p())}</text></view>
+		return <view tag="pen" style={AppLook.look.part("section")}>
+			<view style={AppLook.look.part("section-head")}><text flexGrow={1}>Pen</text><text color={Look.ref.fg3} fontWeight={400}>{() -> Draft.weightName(p())}</text></view>
 			<Segmented tag="preset" label="Pen" value={() -> preset(p())} onChange={name -> {
 				var found = Lambda.find(PRESETS, x -> x.name == name);
 				if (found != null) ws.setPen(found.pen);
@@ -474,8 +472,8 @@ class Shell implements Markup {
 		var m = () -> ws.face().metrics;
 		function set(f:Metrics->Metrics)
 			ws.setMetrics(f(m()), "metrics");
-		return <view tag="proportions" slot="section">
-			<view slot="section-head"><text>Proportions</text></view>
+		return <view tag="proportions" style={AppLook.look.part("section")}>
+			<view style={AppLook.look.part("section-head")}><text>Proportions</text></view>
 			<Slider tag="x-height" label="x-height" value={() -> m().xHeight} min={320} max={640} step={2} onChange={v -> set(x -> {xHeight: v,
 				capHeight: x.capHeight, ascender: x.ascender, descender: x.descender, spacing: x.spacing})}/>
 			<Slider tag="cap-height" label="Capitals" value={() -> m().capHeight} min={480} max={840} step={2} onChange={v -> set(x -> {xHeight: x.xHeight,
@@ -494,8 +492,8 @@ class Shell implements Markup {
 			ws.face();
 			return ws.glyph(ws.current());
 		};
-		return <view tag="glyph" slot="section">
-			<view slot="section-head"><text flexGrow={1}>{() -> 'Glyph ${ws.current()}'}</text></view>
+		return <view tag="glyph" style={AppLook.look.part("section")}>
+			<view style={AppLook.look.part("section-head")}><text flexGrow={1}>{() -> 'Glyph ${ws.current()}'}</text></view>
 			<view flexDirection="row" columnGap={6}>
 				<Slider tag="left" label="Left" value={() -> g().left ?? 0} min={-150} max={150} step={1} onChange={v -> ws.setSpacing(ws.current(), v,
 					g().right ?? 0, "space")}/>
@@ -511,10 +509,10 @@ class Shell implements Markup {
 	}
 
 	static function agents(ws:Workshop):View
-		return <view tag="agents" slot="section">
-			<view slot="section-head">{icon(Icons.sparkles, 12)}<text>Draw with an agent</text></view>
-			<Show when={ws.mcp() != ""} fallback={<text color={Look.ref.fg3} lineHeight="17px">Agents connect to the desktop app over MCP.</text>}>
-				<text color={Look.ref.fg2} lineHeight="17px">Add Foundry to any agent that speaks MCP, as an HTTP server, then ask it for letters. Its strokes are written out here, in violet, and undo like yours.</text>
+		return <view tag="agents" style={AppLook.look.part("section")}>
+			<view style={AppLook.look.part("section-head")}>{icon(Icons.sparkles, 12)}<text>Draw with an agent</text></view>
+			<Show when={ws.mcp() != ""} fallback={<text color={Look.ref.fg3} lineHeight={17 / AppLook.tokens.size}>Agents connect to the desktop app over MCP.</text>}>
+				<text color={Look.ref.fg2} lineHeight={17 / AppLook.tokens.size}>Add Foundry to any agent that speaks MCP, as an HTTP server, then ask it for letters. Its strokes are written out here, in violet, and undo like yours.</text>
 				<view padding="6 8" borderRadius={AppLook.tokens.radius} background={Look.ref.well}>
 					<text fontFamily={AppLook.tokens.mono} fontSize={AppLook.tokens.small} color={Look.ref.fg2} userSelect="text" selectable>{ws.mcp}</text>
 				</view>

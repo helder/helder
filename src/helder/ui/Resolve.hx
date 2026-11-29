@@ -1,11 +1,12 @@
-package helder.ui.fast;
+package helder.ui;
 
+import helder.css.CssCalc.CssCalcNode;
 import helder.css.CssTerm;
 import helder.ui.box.BoxStyle;
 import helder.ui.box.Len;
-import helder.ui.fast.Style.Pixels;
-import helder.ui.fast.Style.Props;
-import helder.ui.fast.Style.Tint;
+import helder.ui.Style.Pixels;
+import helder.ui.Style.Props;
+import helder.ui.Style.Tint;
 import helder.ui.flow.InlineBasicStyle;
 
 // A style resolved for a node: in its states, under its parent's text
@@ -22,9 +23,11 @@ class Resolve {
 
 	// what a change of one resolved style to another takes (Tree's): nothing, a paint, a paint order, a layout
 	// (a grid's terms into a box's rare part: Grids.fill, set by Grids.use)
-	@:allow(helder.ui.fast) static var grids:Null<(Props, () -> helder.ui.box.BoxRare) -> Void> = null;
+	@:allow(helder.ui) static var grids:Null<(Props, () -> helder.ui.box.BoxRare) -> Void> = Grids.fill;
 
 	public static inline var NOTHING = 0;
+	// (its opacity or transform alone: the compositor's)
+	public static inline var COMPOSITE = 5;
 	public static inline var PAINT = 1;
 	public static inline var ORDER = 2;
 	public static inline var LAYOUT = 3;
@@ -47,7 +50,7 @@ class Resolve {
 	public static function of(style:Style, mask:Int, parent:InlineBasicStyle, theme:Theme, kind:Int):BoxStyle {
 		// (states it has no variant for change nothing: one resolution for them all; an ancestor's pointerEvents
 		// None kept, what it inherits)
-		var pass = mask & Style.PASS << Style.GROUP;
+		var pass = mask & (Style.PASS | Style.HIDE) << Style.GROUP;
 		mask = mask & style.states | pass;
 		// (one that reads no token and has no dark variant: the same in every theme)
 		if (!style.themed) theme = Theme.base;
@@ -66,7 +69,7 @@ class Resolve {
 			if (list[k] == mask && list[k + 1] == parent && list[k + 2] == theme && list[k + 3] == kind) return list[k + 4];
 			k += 5;
 		}
-		var s = make(style.at(mask, theme.dark), parent, theme, kind, pass != 0);
+		var s = make(style.at(mask, theme.dark), parent, theme, kind, pass >> Style.GROUP);
 		list.push(mask);
 		list.push(parent);
 		list.push(theme);
@@ -83,11 +86,25 @@ class Resolve {
 		if (a == b) return NOTHING;
 		var x:Resolved = cast a, y:Resolved = cast b;
 		if (x.layoutKey() != y.layoutKey()) return LAYOUT;
-		if (x.stacking() != y.stacking() || x.props.zIndex != y.props.zIndex) return ORDER;
-		return PAINT;
+		if (x.props.zIndex != y.props.zIndex) return ORDER;
+		return samePaint(x, y) ? COMPOSITE : PAINT;
 	}
 
-	static function make(p:Props, parent:InlineBasicStyle, theme:Theme, kind:Int, passed:Bool):BoxStyle {
+	// (what it paints the same, its opacity and transform aside: what the compositor moves)
+	static function samePaint(x:Resolved, y:Resolved):Bool {
+		if (x.backgroundColor != y.backgroundColor || x.background != y.background || x.visible != y.visible || x.text != y.text) return false;
+		for (k in 0...4) if (x.borderColor(k) != y.borderColor(k) || x.borderStyle(k) != y.borderStyle(k)) return false;
+		if (x.outlineWidth != y.outlineWidth || x.outlineColor != y.outlineColor || x.outlineOffset != y.outlineOffset || x.outlineStyle != y.outlineStyle) return false;
+		var p = x.props, q = y.props;
+		if (p.borderRadius != q.borderRadius || p.backgroundImage != q.backgroundImage || p.textShadow != q.textShadow) return false;
+		var a = x.shadows, b = y.shadows;
+		if (a == b) return true;
+		if (a == null || b == null || a.length != b.length) return false;
+		for (k in 0...a.length) if (a[k].color != b[k].color || a[k].inset != b[k].inset || a[k].lengths.join(",") != b[k].lengths.join(",")) return false;
+		return true;
+	}
+
+	static function make(p:Props, parent:InlineBasicStyle, theme:Theme, kind:Int, passed:Int):BoxStyle {
 		var s = new Resolved(p);
 		var t = text(p, parent, theme);
 		// (its lengths in the theme: one a token's, its layout the theme's too)
@@ -96,10 +113,11 @@ class Resolve {
 			if (Pixels.isToken(v)) tokened = true;
 			return Pixels.resolve(v, theme);
 		}
-		function size(v:Null<Style.Size>):Len
+		function size(v:Null<Style.Measure>):Len
 			return switch (v : Null<Len>) {
 				case null: Auto;
 				case Px(n): Px(px(n));
+				case Calc(Word(_)): Auto;
 				case l: l;
 			}
 		s.textPart = t;
@@ -110,11 +128,13 @@ class Resolve {
 		if (d == None) s.displayNone = true;
 		s.displayOuter = kind == SPAN ? BoxStyle.INLINE : BoxStyle.BLOCK;
 		// (grid where grid layout is linked, Grids.use: else, as before, flex)
-		s.displayInner = kind != VIEW || d == Block ? BoxStyle.FLOW : d == Grid && Node.contexts().grid != null ? BoxStyle.GRID : BoxStyle.FLEX;
+		s.displayInner = kind != VIEW || d == Block ? BoxStyle.FLOW : d == Grid ? BoxStyle.GRID : BoxStyle.FLEX;
 		// (the box model: border-box)
 		var pad = p.padding, mar = p.margin, bw = p.borderWidth;
 		for (k in 0...4) {
-			s.margin.push(Px(mar == null ? 0 : px((mar : Array<Float>)[k])));
+			// (NaN: auto)
+			var m = mar == null ? 0.0 : (mar : Array<Float>)[k];
+			s.margin.push(m != m ? Auto : Px(px(m)));
 			s.padding.push(Px(pad == null ? 0 : px((pad : Array<Float>)[k])));
 			s.border.push(bw == null ? 0 : px((bw : Array<Float>)[k]));
 		}
@@ -131,11 +151,11 @@ class Resolve {
 		}
 		s.modelRead = true;
 		// (flex and alignment)
-		s.orderValue = 0;
+		s.orderValue = p.order ?? 0;
 		s.growValue = p.flexGrow ?? 0;
 		s.shrinkValue = p.flexShrink ?? 1;
 		s.basisValue = size(p.flexBasis);
-		s.basisWord = p.flexBasis == null ? "auto" : "";
+		s.basisWord = p.flexBasis == null ? "auto" : sizing(p.flexBasis);
 		s.directionValue = switch p.flexDirection {
 			case Row: "row";
 			case RowReverse: "row-reverse";
@@ -145,9 +165,10 @@ class Resolve {
 		s.wrapValue = p.flexWrap == true ? "wrap" : "nowrap";
 		s.aligns.push(justify(p.justifyContent));
 		s.aligns.push(content(p.alignContent));
-		s.aligns.push(align(p.alignItems, "stretch"));
+		// (a container's stretch, helder.ui's default: CSS's normal, which a grid's aspect-ratio items start at)
+		s.aligns.push(p.alignItems == null || p.alignItems == Stretch ? "normal" : align(p.alignItems, "normal"));
 		s.aligns.push(align(p.alignSelf, "auto"));
-		s.aligns.push(p.justifyItems == null ? "legacy" : align(p.justifyItems, "legacy"));
+		s.aligns.push(p.justifyItems == null || p.justifyItems == Stretch ? "normal" : align(p.justifyItems, "legacy"));
 		s.aligns.push(align(p.justifySelf, "auto"));
 		var rg:Null<Float> = p.rowGap ?? p.gap, cg:Null<Float> = p.columnGap ?? p.gap;
 		s.rowGapValue = rg == null ? Auto : Px(px(rg));
@@ -167,13 +188,26 @@ class Resolve {
 		var opacity = p.opacity ?? 1.0;
 		if (opacity < 1 || p.zIndex != null) bits |= BoxStyle.STACKS;
 		s.traits = bits;
+		s.overflowXWord = s.overflowYWord = ov == Scroll ? "scroll" : ov == Hidden ? "hidden" : "visible";
 		s.opacityValue = opacity;
 		// (what few boxes have: a z-index, a grid's terms)
 		var rare:Null<helder.ui.box.BoxRare> = null;
 		function rare1():helder.ui.box.BoxRare
 			return rare ??= new helder.ui.box.BoxRare();
 		if (p.zIndex != null) rare1().zIndex = p.zIndex;
-		if (p.pointerEvents == None || p.pointerEvents == null && passed) rare1().pointerEvents = "none";
+		var kw = sizing(p.width), kmin = sizing(p.minWidth), kmax = sizing(p.maxWidth);
+		if (kw != "") rare1().widthKeyword = kw;
+		if (kmin != "") rare1().minWidthKeyword = kmin;
+		if (kmax != "") rare1().maxWidthKeyword = kmax;
+		if (p.pointerEvents == None || p.pointerEvents == null && passed & Style.PASS != 0) rare1().pointerEvents = "none";
+		if (p.scrollbarWidth != null && p.scrollbarWidth != Auto) rare1().scrollbarWidth = p.scrollbarWidth == Thin ? "thin" : "none";
+		if (p.scrollbarColor != null) rare1().scrollbarColor = tint(p.scrollbarColor, theme, t.colour);
+		if (p.scrollbarTrackColor != null) rare1().scrollbarTrackColor = tint(p.scrollbarTrackColor, theme, t.colour);
+		var hidden = p.visibility == Hidden || p.visibility == null && passed & Style.HIDE != 0;
+		if (hidden) {
+			rare1().visibility = "hidden";
+			s.traits &= ~BoxStyle.VISIBLE;
+		}
 		// (a grid's terms: Grids', linked where a program says grid)
 		if (grids != null) grids(p, rare1);
 		if (rare != null) s.rareRead = rare;
@@ -204,6 +238,16 @@ class Resolve {
 			s.outlineOffsetValue = px(o.offset ?? 0);
 			s.outlineColorValue = tint(o.color, theme, t.colour);
 		}
+		// (how far past a box its shadows and outline draw, the most of any: what the window culls by, beyond its ink)
+		var reach = Ui.shadowReach;
+		if (s.shadowList != null) for (b in s.shadowList) {
+			var l = b.lengths;
+			if (!b.inset) reach = Math.max(reach, Math.max(Math.abs(l[0]), Math.abs(l[1])) + l[3] + 1.5 * l[2] + 1);
+		}
+		if (ow > 0) reach = Math.max(reach, ow + Math.max(0, s.outlineOffsetValue) + 1);
+		if (p.textShadow != null) for (sh in p.textShadow)
+			reach = Math.max(reach, Math.max(Math.abs(px(sh.x)), Math.abs(px(sh.y))) + 1.5 * px(sh.blur ?? 0) + 1);
+		Ui.shadowReach = reach;
 		s.paintRead = true;
 		if (tokened) s.theme = theme.id;
 		return s;
@@ -213,8 +257,9 @@ class Resolve {
 	// all that resolve it under that parent)
 	static function text(p:Props, parent:InlineBasicStyle, theme:Theme):InlineBasicStyle {
 		if (p.color == null && p.fontSize == null && p.fontWeight == null && p.fontFamily == null && p.fontStyle == null && p.lineHeight == null
-			&& p.letterSpacing == null && p.textAlign == null && p.wrap == null && p.textOverflow == null && p.lineClamp == null && p.textDecoration == null
-			&& p.direction == null && p.fontVariantNumeric == null) return parent;
+			&& p.letterSpacing == null && p.textAlign == null && p.textWrap == null && p.textOverflow == null && p.lineClamp == null && p.textDecoration == null
+			&& p.direction == null && p.fontVariantNumeric == null && p.wordSpacing == null && p.overflowWrap == null && p.wordBreak == null && p.hyphens == null
+			&& p.fontFeatureSettings == null && p.textTransform == null && p.textDecorationColor == null && p.textDecorationThickness == null) return parent;
 		var t = parent.copy();
 		if (p.fontSize != null) {
 			// (a line height a multiple of the size: the parent's multiple at the new size)
@@ -233,12 +278,41 @@ class Resolve {
 			case Justify: Justify;
 			case _: Left;
 		}
-		if (p.wrap != null) t.wrap = p.wrap ? Wrap : NoWrap;
+		if (p.textWrap != null) t.wrap = p.textWrap == NoWrap ? NoWrap : Wrap;
 		if (p.direction != null) t.dir = p.direction == Rtl ? Rtl : Ltr;
-		if (p.fontVariantNumeric != null) {
-			var tags = [for (w in p.fontVariantNumeric.split(" ")) for (tag in helder.ui.box.TextTerms.variant(w)) tag];
-			t.features = tags.length == 0 ? null : [for (tag in tags) ({tag: tag, value: 1} : helder.text.FontFeature)];
+		if (p.fontVariantNumeric != null || p.fontFeatureSettings != null) {
+			// (font-variant-numeric's, then font-feature-settings', which win)
+			var tags = p.fontVariantNumeric == null ? [] : [for (w in p.fontVariantNumeric.split(" ")) for (tag in helder.ui.box.TextTerms.variant(w)) tag];
+			var out:Array<helder.text.FontFeature> = [for (tag in tags) {tag: tag, value: 1}];
+			if (p.fontFeatureSettings != null) for (f in helder.text.FontFeature.parse(p.fontFeatureSettings)) {
+				for (o in out.copy()) if (o.tag == f.tag) out.remove(o);
+				out.push(f);
+			}
+			t.features = out.length == 0 ? null : out;
 		}
+		if (p.wordSpacing != null) t.words = Pixels.resolve(p.wordSpacing, theme);
+		if (p.overflowWrap != null) t.overflow = switch p.overflowWrap {
+			case Normal: Normal;
+			case Anywhere: Anywhere;
+			case _: BreakWord;
+		}
+		if (p.wordBreak != null) t.breakWord = switch p.wordBreak {
+			case BreakAll: BreakAll;
+			case KeepAll: KeepAll;
+			case _: Normal;
+		}
+		if (p.hyphens != null) t.hyphen = switch p.hyphens {
+			case None: None;
+			case Auto: Auto;
+			case _: Manual;
+		}
+		if (p.textTransform != null) t.transform = switch p.textTransform {
+			case Uppercase: Uppercase;
+			case Lowercase: Lowercase;
+			case Capitalize: Capitalize;
+			case _: None;
+		}
+		if (p.textDecorationThickness != null) t.decorationThickness = Pixels.resolve(p.textDecorationThickness, theme);
 		// (not inherited in CSS: a text's alone, its runs' in it)
 		if (p.textOverflow != null) t.textOverflowEnd = p.textOverflow == Clip ? Clip : Ellipsis;
 		if (p.lineClamp != null) t.clamp = p.lineClamp;
@@ -247,9 +321,16 @@ class Resolve {
 			t.decoration = (d & (helder.ui.TextDecoration.Underline : Int) != 0 ? 1 : 0) | (d & (helder.ui.TextDecoration.Overline : Int) != 0 ? 2 : 0) | (d & (helder.ui.TextDecoration.LineThrough : Int) != 0 ? 4 : 0);
 		}
 		if (p.color != null) t.colour = tint(p.color, theme, parent.colour);
-		t.decorationColour = t.colour;
+		t.decorationColour = p.textDecorationColor == null ? t.colour : tint(p.textDecorationColor, theme, t.colour);
 		return t;
 	}
+
+	// (a size's content keyword, min-content...: Style.Measure's; else "")
+	static function sizing(v:Null<Style.Measure>):String
+		return switch (v : Null<Len>) {
+			case Calc(Word(k)): k;
+			case _: "";
+		}
 
 	static function tint(v:Tint, theme:Theme, current:Int):Int
 		return switch (v : Style.TintValue) {
@@ -357,7 +438,11 @@ private class Resolved extends BoxStyle {
 		p.gridColumn = props.gridColumn;
 		p.gridRow = props.gridRow;
 		p.gridArea = props.gridArea;
+		p.order = props.order;
+		p.textWrap = props.textWrap;
+		p.fieldSizing = props.fieldSizing;
 		return key = Style.write(p) + "|" + theme + "|" + text.size + " " + text.height + " " + text.weight + " " + text.families.join(",") + " " + text.style + " " + text.letters
+			+ " " + text.words + " " + text.transform + " " + text.collapse + " " + text.breakWord + " " + text.overflow + " " + text.hyphen
 			+ " " + text.align + " " + text.wrap + " " + text.textOverflowEnd + " " + text.clamp + " " + text.dir + " "
 			+ (text.features == null ? "" : [for (f in text.features) f.tag].join(","));
 	}

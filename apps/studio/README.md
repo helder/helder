@@ -702,8 +702,9 @@ without it nothing changes. Two links open files an agent made:
 
 Every value of the look is in `src/studio/Theme.hx`: the colours as
 tokens (the code view's too), the type, the radii, the layout's sizes, the
-canvas' spring and the one shadow, and a helder.ui StyleSheet of the
-studio's parts by slot. Its direction is paper.design's interface (calm,
+canvas' spring and the one shadow, the studio's parts as helder.ui Styles
+(`style={Theme.navItem}`, the current one by `data-state="selected"`), and a
+Look with the reply's Markdown parts. Its direction is paper.design's interface (calm,
 dense, precise), made the studio's own:
 
 - **Near neutral darks**, a hint of cool at most: the canvas darkest

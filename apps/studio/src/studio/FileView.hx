@@ -1,6 +1,7 @@
 package studio;
 
 import helder.ui.*;
+import studio.Theme;
 import helder.view.*;
 import helder.view.Flow.*;
 import helder.view.graph.Graph.*;
@@ -30,9 +31,9 @@ class FileView implements Markup {
 				<text fontSize={Theme.SMALL} color={c("fg3")} lineClamp={1} flexShrink={1}>{info(studio, path, kind)}</text>
 				<view flexGrow={1}/>
 				<Show when={kind == Image}>
-					<view slot="seg">
-						<button tag="view-fit" slot="seg-item" aria-label="Fit" data-on={actual() ? "false" : "true"} onPress={() -> actual(false)}><text>Fit</text></button>
-						<button tag="view-actual" slot="seg-item" aria-label="1:1" data-on={actual() ? "true" : "false"} onPress={() -> actual(true)}><text>1:1</text></button>
+					<view style={Theme.seg}>
+						<button tag="view-fit" style={Theme.segItem} aria-label="Fit" data-state={actual() ? null : "selected"} onPress={() -> actual(false)}><text>Fit</text></button>
+						<button tag="view-actual" style={Theme.segItem} aria-label="1:1" data-state={actual() ? "selected" : null} onPress={() -> actual(true)}><text>1:1</text></button>
 					</view>
 				</Show>
 			</view>
@@ -96,10 +97,10 @@ class FileView implements Markup {
 						: <image tag="image-shown" src={img} width={actual() ? s.w : s.w * fit(s)} height={actual() ? s.h : s.h * fit(s)}/>}
 				</view>
 			</scroll>
-			<view tag="image-uses" slot="section" flexShrink={0} maxHeight="40%">
-				<view slot="section-head"><image src={Icons.fileCode} width={12} height={12}/><text>{uses.length == 0 ? "Not used yet" : "Used in " + uses.length + " place" + (uses.length == 1 ? "" : "s")}</text></view>
+			<view tag="image-uses" style={Theme.section} flexShrink={0} maxHeight="40%">
+				<view style={Theme.sectionHead}><image src={Icons.fileCode} width={12} height={12}/><text>{uses.length == 0 ? "Not used yet" : "Used in " + uses.length + " place" + (uses.length == 1 ? "" : "s")}</text></view>
 				<scroll minHeight={0}>
-					{[for (u in uses) <button slot="nav-item" aria-label={u.file} onPress={() -> studio.openCode(u.path)}>
+					{[for (u in uses) <button style={Theme.navItem} aria-label={u.file} onPress={() -> studio.openCode(u.path)}>
 						<text fontFamily={Theme.CODE} fontSize={Theme.SMALL} color={c("fg2")} flexShrink={0}>{u.file + ":" + u.line}</text>
 						<text fontFamily={Theme.CODE} fontSize={Theme.SMALL} color={c("fg3")} lineClamp={1} textOverflow="ellipsis" flexShrink={1}>{u.text}</text>
 					</button>]}

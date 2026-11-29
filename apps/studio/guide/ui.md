@@ -32,11 +32,12 @@ Flex: `flexDirection` (`column`, `row`), `flexGrow`, `flexShrink`,
 `position="absolute"` with `left`, `top`, `right`, `bottom`. Text:
 `fontSize`, `fontWeight`, `fontStyle`, `color`, `textAlign`, `lineClamp`.
 
-A box's shadow or glow: `shadow="0 8 24 rgba(0,0,0,0.15)"` (x, y, blur,
-colour; several comma-separated; `0 0 16 #22d3ee` glows). It is the box's,
-as CSS's box-shadow: on a `<text>` it lights the text's whole box. Glowing
-text: `text-shadow="0 0 12 #22d3ee"` on the `<text>` (the letters' shapes,
-blurred; `"0 0 4 #22d3ee, 0 0 16 #22d3ee"` for a stronger glow).
+A box's shadow or glow: `shadows={[{x: 0, y: 8, blur: 24, color: "rgba(0,0,0,0.15)"}]}`
+(its layers, the first on top; `spread`, `inset` too; `{x: 0, y: 0, blur: 16,
+color: "#22d3ee"}` glows). It is the box's, as CSS's box-shadow: on a
+`<text>` it lights the text's whole box. Glowing text: `textShadow={[{x: 0,
+y: 0, blur: 12, color: "#22d3ee"}]}` on the `<text>` (the letters' shapes,
+blurred; two layers, blurs 4 and 16, for a stronger glow).
 
 ## State, lists, conditions, events
 
@@ -104,7 +105,7 @@ export async function temperature(): Promise<number> {
 
 export function Today(props: { temp: number; date: Date }) {
 	const d = props.date;
-	return <view padding="16 20" borderRadius={12} background="#ffffff" boxShadow="0 8 24 rgba(0,0,0,0.12)" rowGap={4}>
+	return <view padding="16 20" borderRadius={12} background="#ffffff" shadows={[{x: 0, y: 8, blur: 24, color: "rgba(0,0,0,0.12)"}]} rowGap={4}>
 		<text fontSize={13} color="#71717a">{`${days[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}`}</text>
 		<text fontSize={32} fontWeight={600} color="#18181b">{`${Math.round(props.temp)}°`}</text>
 	</view>;

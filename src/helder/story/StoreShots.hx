@@ -14,7 +14,7 @@ import helder.async.Errors;
 // screenshots come from: the stores' and helder.run's. Each rendered
 // offscreen on the GPU (helder.gfx's headless surface: Mesa's llvmpipe on
 // Linux) at a size as a real layout (the size in points, the screen's
-// scale), text in the system's fonts (DrawText), in a ScreenContext of its
+// scale), text in the system's fonts (EngineText), in a ScreenContext of its
 // own whose clock is the shot's alone (Ui.now reads it): brought to its
 // moment frame by frame (Stories.settle: a story that plays, Controls.play,
 // laid out and painted each frame, its last one drawn), so a 3D scene
@@ -137,7 +137,7 @@ class StoreShots implements Markup {
 		var g = gpu;
 		if (g == null) {
 			var d = Device.create(helder.os.Surface.headless(1, 1));
-			g = gpu = {device: d, renderer: new Renderer(d), text: helder.ui.TextEngines.standard()};
+			g = gpu = {device: d, renderer: new Renderer(d), text: new helder.ui.EngineText()};
 		}
 		final device = g.device, r = g.renderer, text = g.text;
 		r.groups = true;
