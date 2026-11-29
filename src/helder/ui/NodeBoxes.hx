@@ -38,7 +38,6 @@ class NodeBoxes {
 		var flow = new helder.ui.flow.BlockFlow();
 		contexts = new Contexts(flow);
 		contexts.flex = new helder.ui.flow.FlexFlow(flow);
-		contexts.grid = new helder.ui.flow.GridFlow(flow);
 		var s = new BoxStyle();
 		@:privateAccess {
 			s.textPart = Resolve.root;

@@ -32,7 +32,7 @@ class SpriteTags {
 		if (props.flexGrow != null) NodeRenderer.setProperty(box, "flexGrow", props.flexGrow);
 		if (props.width != null) bind(box, "width", props.width);
 		if (props.height != null) bind(box, "height", props.height);
-		if (props.style != null) NodeRenderer.setStyle(box, props.style);
+		if (props.style != null) NodeRenderer.setStyle(box, NodeRenderer.styleValue(props.style));
 		Graph.onCleanup(box.dispose);
 		if (props.ref != null) props.ref(box);
 		return box;

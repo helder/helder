@@ -52,6 +52,15 @@ package helder.view;
 //
 //   static macro function setterTable():Expr;  // [{name: "padding", fn: "pack.Class.setPadding"}, ...]
 //
+// Optional: a macro giving a style attribute's value as the renderer
+// takes it, where markup writes it (setStyle is then given only what it
+// makes), and the function it calls for a value read when the program runs,
+// which a TypeScript program's markup calls; so that a renderer whose
+// styles may be objects (ui's) reads objects only where markup gives one:
+//
+//   static macro function styleOf(value:Expr):Expr;
+//   static function styleValue(value:Dynamic):Dynamic;
+//
 // Optional: an element's own function, element_<its tag>, for any of its
 // elements: markup makes an element of that literal name with it instead of
 // createElement(tag), Haxe's and TypeScript's, so that what the element

@@ -322,6 +322,10 @@ class MarkupMacro {
 							macro @:pos(e.pos) $p{host}.$f();
 						case ["element", false]: macro @:pos(e.pos) $p{host}.createElement(${a[0]});
 						case ["property", true]: macro @:pos(e.pos) $p{host}.neutralProperty(${a[0]}, ${a[1]}, ${a[2]}, ${a[3]});
+						// (its style, made the renderer's where it is written: set as a style is, Renders' styleOf; one that
+						// may be an object, marked, as an attribute)
+						case ["property" | "prop", false] if (i.styleOf && a.length == 4 && a[2].expr.match(EConst(CString("style", _)))):
+							f == "prop" ? macro @:pos(e.pos) $p{rt}.style(${a[0]}, ${a[3]}) : macro @:pos(e.pos) $p{host}.setStyle(${a[0]}, ${a[3]});
 						case ["property", false]: macro @:pos(e.pos) $p{host}.setProperty(${a[0]}, ${a[2]}, ${a[3]});
 						// (bound: the setter given the name the realiser chooses, its DOM name for one setter of all)
 						case ["prop", true]: macro @:pos(e.pos) $p{rt}.propWith(${a[0]}, $p{host}.neutralName(${a[1]}, ${a[2]}), ${a[3]}, $p{host}.neutralSetter(${a[1]}, ${a[2]}));
@@ -348,6 +352,12 @@ class MarkupMacro {
 					macro @:pos(e.pos) $p{host}.$f();
 				// (an agnostic literal's choice: this renderer's or not, Plan.choose)
 				case ECall({expr: EConst(CIdent("__RENDERER__"))}, [{expr: EConst(CString(r, _))}]): macro @:pos(e.pos) $v{r == path};
+				// (a style that may be an object, marked so (Plan.style): read as the renderer reads objects, Renders' styleOf;
+				// else as any)
+				case ECall({expr: EField({expr: EConst(CIdent("__HOST__"))}, "setStyle")}, [el, v, _]):
+					i.styleOf ? macro @:pos(e.pos) $p{host}.setStyle(${sub(el)}, $p{host}.styleValue(${sub(v)})) : macro @:pos(e.pos) $p{host}.setStyle(${sub(el)}, ${sub(v)});
+				case ECall({expr: EField({expr: EConst(CIdent("__RT__"))}, "style")}, [el, v, _]):
+					i.styleOf && setter ? macro @:pos(e.pos) $p{rt}.propWith(${sub(el)}, "style", ${sub(v)}, $p{host}.setter("style")) : macro @:pos(e.pos) $p{rt}.style(${sub(el)}, ${sub(v)});
 				case EConst(CIdent("__HOST__")): macro @:pos(e.pos) $p{host};
 				case EConst(CIdent("__RT__")): macro @:pos(e.pos) $p{rt};
 				case ECall({expr: EField({expr: EConst(CIdent("__RT__"))}, "prop")}, [el, name = {expr: EConst(CString(s, _))}, v]) if (setter):
@@ -472,6 +482,23 @@ class HaxeTarget implements Target<Expr> {
 
 	public function code(code:String, at:Int, renderer:Null<String>, required:Bool):Null<Expr>
 		return MarkupMacro.expr(code, file, base + at, renderer, required);
+
+	public function objectStyle(value:Expr):Bool {
+		var t = try Context.typeof(value) catch (_:Dynamic) return true;
+		function object(t:Type):Bool
+			return switch Context.follow(t) {
+				case TInst(_.get() => c, ps): c.name == "String" && c.pack.length == 0 || ps.length == 1 && object(ps[0]);
+				case TFun(_, r): object(r);
+				case TAbstract(_.get() => {name: "Null", pack: []}, [p]): object(p);
+				case _: true;
+			}
+		return object(t);
+	}
+
+	public function styleOf(renderer:String, value:Expr):Expr {
+		var i = HostMacro.info(renderer);
+		return i.styleOf ? macro @:pos(value.pos) $p{i.path.split(".")}.styleOf($value) : value;
+	}
 
 	public function isLiteral(e:Expr):Bool
 		return e.expr.match(EConst(CInt(_) | CFloat(_) | CString(_, DoubleQuotes)));

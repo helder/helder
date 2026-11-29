@@ -289,6 +289,12 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 
 	// A style attribute (markup's: padding={8}, color="#3b82f6"), over its style; false: no such attribute.
 	public function styleAttr(name:String, value:Dynamic):Bool {
+		Attrs.grids(name, value);
+		return setStyleAttr(name, value);
+	}
+
+	// (a style attribute that makes no grid, or one already linked: markup's, StyleAttrs)
+	@:allow(helder.ui) function setStyleAttr(name:String, value:Dynamic):Bool {
 		if (!Attrs.styles(name)) return false;
 		var a = styleAttrs ??= [], i = 0;
 		while (i < a.length && a[i] != name) i += 2;

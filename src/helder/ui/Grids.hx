@@ -1,11 +1,14 @@
 package helder.ui;
 
-// A style's grid terms, linked where a program says grid (a style's display
-// Grid or a grid field, written in a literal or markup's attributes:
-// Style.of and the renderer call use).
+// Grid in helder.ui: a style's grid terms and grid layout, linked where
+// a program makes a grid (a style's display Grid or a grid field: Style.of
+// and with's literals, a style built when the program runs, markup's
+// attributes, a CSS module or theme), each calling use.
 class Grids {
-	public static inline function use()
+	public static function use() {
 		Resolve.grids = fill;
+		helder.ui.flow.GridFlow.use();
+	}
 
 	// (a style's grid as the terms GridFlow reads, GridTerms', into its box's rare part)
 	@:allow(helder.ui) static function fill(p:Style.Props, rare:() -> helder.ui.box.BoxRare) {

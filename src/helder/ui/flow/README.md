@@ -330,8 +330,11 @@ gives the box's fragment (helder.ui.box's `Fragments`) and leaves its
 used margins and collapsing margins on the box; `intrinsic(box, space)`
 its min-content and max-content widths. They are objects a program makes
 (`Contexts`: one per inner display), so one it never makes is not in its
-binary; the box tree gives each block container its context. Flex and
-grid have none in this slice: they lay out as flow, noted.
+binary; the box tree gives each block container its context. Grid is
+installed by the code that makes a grid (`GridFlow.use`: a style, an
+attribute or a sheet that says `display: grid`), so a program that never
+can has no GridFlow; a grid box reaching layout with none installed is an
+error, never a block.
 
 `Space` is LayoutNG's constraint space: the containing block's width,
 the height percentages resolve against (NaN: indefinite), a width the

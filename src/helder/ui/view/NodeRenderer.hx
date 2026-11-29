@@ -73,6 +73,13 @@ class NodeRenderer #if !macro implements helder.view.Renders<Node> #end {
 			// (a literal naming env(): bound to the safe area, SafeArea)
 			case EConst(CString(s, _)) if (v.expr.match(EConst(CString(_.indexOf("env(") >= 0 => true, _)))):
 				macro helder.ui.SafeArea.bind($n, ${helder.ui.view.AttrMacro.setter(s, name.pos, lenient)}, $name, $v);
+			// (a display that is no grid: set as any other attribute, grid not linked)
+			case EConst(CString("display", _)) if (!helder.ui.view.AttrMacro.gridValue(v)):
+				switch v.expr {
+					case EConst(CString(value, _)) if (!lenient): helder.ui.view.AttrMacro.checkValue("display", value, v.pos);
+					case _:
+				}
+				macro helder.ui.view.StyleAttrs.set($n, $name, $v);
 			case EConst(CString(s, _)):
 				// (a literal value an enum attribute does not take: an error here, not when it is set)
 				switch v.expr {
@@ -92,6 +99,15 @@ class NodeRenderer #if !macro implements helder.view.Renders<Node> #end {
 			case EConst(CString(s, _)): helder.ui.view.AttrMacro.setter(s, haxe.macro.Context.currentPos());
 			case _: haxe.macro.Context.error("NodeRenderer.setter: a literal name", name.pos);
 		}
+
+	// A style attribute's value where markup writes it: a Style as it is,
+	// anything else read when the program runs (styleValue), so that only a
+	// program that gives one an object links what objects can say (grid).
+	public static macro function styleOf(v:haxe.macro.Expr):haxe.macro.Expr {
+		var t = try haxe.macro.Context.typeof(v) catch (_:Dynamic) null;
+		var style = haxe.macro.Context.getType("helder.ui.Style");
+		return t != null && haxe.macro.Context.unify(t, style) ? v : macro helder.ui.view.NodeRenderer.styleValue($v);
+	}
 
 	// what setter resolves, each name's function (data-* and aria-* prefixes,
 	// * the others'): what helder.typescript's manifest lists (Renders)
@@ -254,9 +270,13 @@ class NodeRenderer #if !macro implements helder.view.Renders<Node> #end {
 	public static inline function isNode(v:Dynamic):Bool
 		return Std.isOfType(v, Node);
 
-	// (a Style, or an object of its fields as markup's attributes write them: a TypeScript program's)
+	// (a Style: markup's value made one where it is written, styleOf)
 	public static function setStyle(n:Node, v:Dynamic)
-		if (v != null) n.style = Std.isOfType(v, Style) ? v : Style.intern(Attrs.props(v));
+		if (v != null) n.style = Std.isOfType(v, Style) ? v : throw "helder.ui: style is a Style (Style.of), not " + Std.string(v);
+
+	// (a Style, or an object of its fields as markup's attributes write them: a TypeScript program's)
+	public static function styleValue(v:Dynamic):Null<Style>
+		return v == null || Std.isOfType(v, Style) ? v : Style.intern(Attrs.props(v));
 
 	// Its own attributes (AttrMacro: an @:attribute function, named as the
 	// attribute, or as @:attribute("aria-label") gives it: helder.view.Vocabulary's
@@ -311,7 +331,7 @@ class NodeRenderer #if !macro implements helder.view.Renders<Node> #end {
 		n.dragData = v;
 
 	@:attribute static function style(n:Node, name:String, v:Dynamic)
-		setStyle(n, v);
+		setStyle(n, styleValue(v));
 
 	@:attribute static function text(n:Node, name:String, v:Dynamic)
 		if (Std.isOfType(n, TextNode)) (cast n : TextNode).text = v == null ? "" : Std.string(v) else noAttribute(n, name);

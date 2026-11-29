@@ -186,6 +186,12 @@ class Interpreter implements Target<Step> {
 	public function isPlain(e:Step):Bool
 		return true;
 
+	public function styleOf(renderer:String, value:Step):Step
+		return value;
+
+	public function objectStyle(value:Step):Bool
+		return true;
+
 	public function mayRead(e:Step):Bool
 		return false;
 

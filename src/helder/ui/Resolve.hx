@@ -23,7 +23,7 @@ class Resolve {
 
 	// what a change of one resolved style to another takes (Tree's): nothing, a paint, a paint order, a layout
 	// (a grid's terms into a box's rare part: Grids.fill, set by Grids.use)
-	@:allow(helder.ui) static var grids:Null<(Props, () -> helder.ui.box.BoxRare) -> Void> = Grids.fill;
+	@:allow(helder.ui) static var grids:Null<(Props, () -> helder.ui.box.BoxRare) -> Void> = null;
 
 	public static inline var NOTHING = 0;
 	// (its opacity or transform alone: the compositor's)

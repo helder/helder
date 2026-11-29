@@ -715,6 +715,10 @@ class Tsx {
 		switch of {
 			case Host:
 				if (name == "setProperty" && r.functions.get("setProperty") == "macro") return setProperty(r, args, raw, ctx, where);
+				// (a style: an object's, read by the renderer's own where it has one, Renders' styleValue)
+				if (name == "setStyle" && r.functions.get("styleValue") == "function")
+					return hostCall(r, "setStyle", [args[0], hostCall(r, "styleValue", [args[1]], ctx)], ctx);
+				if (name == "setStyle") args = args.slice(0, 2);
 				// (an element of a literal name the renderer makes with a function of its own: Renders' element_<tag>)
 				if (name == "createElement") switch raw[0] {
 					case MString(tag) if (r.functions.get("element_" + tag) == "function"): return hostCall(r, "element_" + tag, [], ctx);
@@ -722,6 +726,10 @@ class Tsx {
 				}
 				return hostCall(r, name, args, ctx);
 			case Runtime:
+				// (a style: an object's, bound through the renderer's style attribute where it reads objects, Renders' styleValue)
+				if (name == "style" && r.functions.get("styleValue") == "function" && r.setters != null)
+					return bridge.call(runtime(r, "propWith"), [args[0], EStr("style"), args[1], setter(r, "style")]);
+				if (name == "style") args = args.slice(0, 2);
 				if (name == "prop" && r.setters != null) switch raw[1] {
 					case MString(s):
 						check(r, s, raw[2], ctx, where);
@@ -1005,6 +1013,10 @@ class TsTarget implements Target<TsMarkup> {
 	}
 
 	public function thunk(e:TsMarkup):TsMarkup return MThunk(e);
+
+	public function styleOf(renderer:String, value:TsMarkup):TsMarkup return value;
+
+	public function objectStyle(value:TsMarkup):Bool return true;
 
 	public function isFunction(e:TsMarkup):Bool return switch e {
 		case MCode(n, _):

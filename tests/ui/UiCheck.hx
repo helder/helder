@@ -2702,8 +2702,6 @@ static function transitions() {
 		var expected:Dynamic = haxe.Json.parse(sys.io.File.getContent(here + "/layout-expected.json"));
 		// (the cases the engine is known to lay out apart from Chromium, each with why: layout-known.json)
 		var known:haxe.DynamicAccess<String> = haxe.Json.parse(sys.io.File.getContent(here + "/layout-known.json"));
-		// (the cases' grids are styles read when the program runs: no literal links grid layout)
-		Grids.use();
 		var skipped = [];
 		for (c in cases) {
 			var ui = new Ui(new MonoText(), c.width, c.height);

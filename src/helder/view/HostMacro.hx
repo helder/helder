@@ -12,6 +12,8 @@ typedef RendererInfo = {
 	node:ComplexType,
 	type:Type,
 	setter:Bool,
+	// whether it makes a style attribute's value its own where it is written (Renders' styleOf)
+	styleOf:Bool,
 	// the elements it makes with a function of their own (a static function element_<tag>():N, Renders)
 	creators:Array<String>,
 	neutral:Bool,
@@ -93,6 +95,7 @@ class HostMacro {
 					node: Context.toComplexType(it.params[0]),
 					type: it.params[0],
 					setter: have.exists("setter"),
+					styleOf: have.exists("styleOf"),
 					creators: [for (f in c.statics.get()) if (StringTools.startsWith(f.name, "element_")) f.name.substr(8)],
 					neutral: have.exists("neutralElement"),
 					native: have.exists("neutralNative"),
