@@ -588,6 +588,12 @@ class CssBoxStyle extends BoxStyle {
 	override function readTraits():Int {
 		positionWord = keyword("position");
 		var f = keyword("float"), x = keyword("overflow-x"), y = keyword("overflow-y"), v = keyword("visibility"), c = keyword("white-space-collapse");
+		// (overflow does not apply to a table's rows, row groups, columns and column groups, CSS 2.1 §11.1.1)
+		switch keyword("display") {
+			case "table-row" | "table-row-group" | "table-header-group" | "table-footer-group" | "table-column" | "table-column-group":
+				x = y = "visible";
+			case _:
+		}
 		overflowXWord = x;
 		overflowYWord = y;
 		var positioned = positionWord != "static" && positionWord != "";
