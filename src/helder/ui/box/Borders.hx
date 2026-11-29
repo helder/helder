@@ -58,6 +58,32 @@ class Borders {
 		return (a << 24) | (ch(r) << 16) | (ch(g) << 8) | ch(b);
 	}
 
+	// Chromium's Color::Light()
+	public static function light(c:Int):Int {
+		var a = c >>> 24, r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+		var v = Math.max(r, Math.max(g, b)) / 255;
+		if (v == 0) return (a << 24) | 0x545454;
+		var m = Math.max(0, (v + 0.33) / v);
+		inline function ch(x:Int):Int
+			return Std.int(Math.min(255, x / 255 * m * 255.99));
+		return (a << 24) | (ch(r) << 16) | (ch(g) << 8) | ch(b);
+	}
+
+	// the shaded half of a groove, ridge, inset or outset in c (Chromium's CalculateBorderStyleColor): darker,
+	// unless already as dark as #202020, else lighter, unless already as light as #ebebeb
+	public static function shade(c:Int, darker:Bool):Int {
+		var l = luminance(c);
+		return darker ? (l > 0.014443844 ? dark(c) : c) : (l < 0.83077 ? light(c) : c);
+	}
+
+	static function luminance(c:Int):Float {
+		inline function ch(x:Int):Float {
+			var v = x / 255;
+			return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+		}
+		return 0.2126 * ch((c >> 16) & 255) + 0.7152 * ch((c >> 8) & 255) + 0.0722 * ch(c & 255);
+	}
+
 	static final SIDES = ["top", "right", "bottom", "left"];
 
 	// The device pixels a unit p draws in (a window's painter's, else 1)

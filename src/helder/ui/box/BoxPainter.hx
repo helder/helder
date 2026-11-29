@@ -316,47 +316,9 @@ class BoxPainter {
 		return path;
 	}
 
-	// (a table's collapsed borders, §17.6.2: each line's segments, a horizontal one over the vertical
-	// lines' half widths at its ends; double, dotted and the rest drawn solid)
 	function collapsed(p:Painter, id:Int, b:Box, x:Float, y:Float) {
-		var g = TableGrid.of(b.table, id), k = Borders.grid(p);
-		if (g == null || !g.collapse) return;
-		var rows = g.rows, cols = g.columns;
-		inline function colLeft(c:Int):Float
-			return c < cols ? g.x[c] : g.x[cols - 1] + g.widths[cols - 1];
-		inline function rowTop(r:Int):Float
-			return r < rows ? g.y[r] : g.y[rows - 1] + g.heights[rows - 1];
-		inline function px(v:Float):Float
-			return snap ? Borders.at(v, k) : v;
-		var path = new Path();
-		// (in a fragmentainer: the lines of the rows here, a horizontal one beside one of them)
-		for (r in 0...rows) for (c in 0...cols + 1) {
-			if (g.hides(r)) continue;
-			var k = g.v(r, c), w = g.vPainted(k);
-			if (w <= 0) continue;
-			var lx = px(x + colLeft(c) - g.half(w)), ty = px(y + rowTop(r)), by = px(y + rowTop(r + 1));
-			fillRect(p, path, lx, ty, w, by - ty, g.vColor[k]);
-		}
-		for (r in 0...rows + 1) for (c in 0...cols) {
-			if (g.shown != null && (r == 0 || g.hides(r - 1)) && (r == rows || g.hides(r))) continue;
-			var k = g.h(r, c), w = g.hPainted(k);
-			if (w <= 0) continue;
-			var left = 0.0, right = 0.0;
-			for (rr in [r - 1, r]) if (rr >= 0 && rr < rows) {
-				left = Math.max(left, g.half(g.vPainted(g.v(rr, c))));
-				right = Math.max(right, g.half(g.vPainted(g.v(rr, c + 1))));
-			}
-			var lx = px(x + colLeft(c) - left), rx = px(x + colLeft(c + 1) + right);
-			var ty = px(y + rowTop(r) - g.half(w));
-			fillRect(p, path, lx, ty, rx - lx, w, g.hColor[k]);
-		}
-	}
-
-	static function fillRect(p:Painter, path:Path, x:Float, y:Float, w:Float, h:Float, color:Int) {
-		if (w <= 0 || h <= 0 || color >>> 24 == 0) return;
-		path.clear();
-		path.rect(x, y, w, h);
-		p.fill(path, Paint.solid(color));
+		var g = TableGrid.of(b.table, id);
+		if (g != null && g.collapse) CollapsedBorders.paint(p, g, x, y, snap);
 	}
 
 	// (the canvas's background, the root's or body's, CSS 2.1 §14.2: under everything, over the whole canvas)

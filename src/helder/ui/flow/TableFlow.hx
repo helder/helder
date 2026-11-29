@@ -324,20 +324,32 @@ class TableFlow implements FormattingContext {
 			var name = SIDES[k];
 			return {w: st.border[k], s: b.style.borderStyle(k), c: b.style.borderColor(k)};
 		}
-		function h(line:Int, from:Int, to:Int, b:Box, k:Int) {
-			var e = side(b, k);
-			for (c in from...to) tg.offerH(line, c, e.w, e.s, e.c);
+		// (where a border came from, TableGrid.hFrom: its cell, else the cell at the edge, and the side)
+		var at = [for (_ in 0...rows * cols) -1];
+		for (i in 0...g.cells.length) {
+			var cell = g.cells[i];
+			for (r in cell.row...cell.row + cell.rows) for (c in cell.col...cell.col + cell.cols) at[r * cols + c] = i;
 		}
-		function v(line:Int, from:Int, to:Int, b:Box, k:Int) {
+		inline function from(cell:Int, r:Int, c:Int, k:Int):Int {
+			var other = cell < 0 ? TableGrid.OTHER : 0;
+			if (cell < 0 && r >= 0 && r < rows && c >= 0 && c < cols) cell = at[r * cols + c];
+			return cell < 0 ? -1 : other + cell * 4 + (k + 1) % 4;
+		}
+		function h(line:Int, start:Int, end:Int, b:Box, k:Int, cell = -1) {
 			var e = side(b, k);
-			for (r in from...to) tg.offerV(r, line, e.w, e.s, e.c);
+			for (c in start...end) tg.offerH(line, c, e.w, e.s, e.c, from(cell, k == 0 ? line : line - 1, c, k));
+		}
+		function v(line:Int, start:Int, end:Int, b:Box, k:Int, cell = -1) {
+			var e = side(b, k);
+			for (r in start...end) tg.offerV(r, line, e.w, e.s, e.c, from(cell, r, k == 3 ? line : line - 1, k));
 		}
 		// (cells first: the strongest origin; then rows, row groups, columns, column groups, the table)
-		for (cell in g.cells) {
-			h(cell.row, cell.col, cell.col + cell.cols, cell.box, 0);
-			h(cell.row + cell.rows, cell.col, cell.col + cell.cols, cell.box, 2);
-			v(cell.col, cell.row, cell.row + cell.rows, cell.box, 3);
-			v(cell.col + cell.cols, cell.row, cell.row + cell.rows, cell.box, 1);
+		for (i in 0...g.cells.length) {
+			var cell = g.cells[i];
+			h(cell.row, cell.col, cell.col + cell.cols, cell.box, 0, i);
+			h(cell.row + cell.rows, cell.col, cell.col + cell.cols, cell.box, 2, i);
+			v(cell.col, cell.row, cell.row + cell.rows, cell.box, 3, i);
+			v(cell.col + cell.cols, cell.row, cell.row + cell.rows, cell.box, 1, i);
 		}
 		for (r in 0...rows) {
 			var row = g.rows[r];
