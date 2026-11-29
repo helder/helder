@@ -370,7 +370,9 @@ class BoxPainter {
 		if (b == null || !b.style.visible) return;
 		for (k in 0...order.count) if (f.box(order.fragments[k]) == b && order.steps[k] == PaintOrder.BACKGROUND) {
 			var id = order.fragments[k];
-			var at = canvasBox ?? [order.xs[k], order.ys[k], f.width(id), f.height(id)];
+			// (the body's placed as if it were the root's, Backgrounds 3 §2.11.2)
+			var r = order.root, body = r >= 0 && f.box(r) != b;
+			var at = canvasBox ?? (body ? [order.rootX, order.rootY, f.width(r), f.height(r)] : [order.xs[k], order.ys[k], f.width(id), f.height(id)]);
 			Backgrounds.paint(p, b.style, at[0], at[1], at[2], at[3], image, canvasArea ?? [0.0, 0.0, p.width * 1.0, p.height * 1.0], false, false, false, false, svg);
 			return;
 		}

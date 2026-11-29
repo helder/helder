@@ -49,6 +49,10 @@ class PaintOrder {
 
 	// the box whose background is the canvas's (the root's, else body's, CSS 2.1 §14.2)
 	public var canvas(default, null):Null<Box> = null;
+	// (the root's fragment and where it is: what the body's background, the canvas's, is placed in)
+	public var root(default, null) = -1;
+	public var rootX(default, null) = 0.0;
+	public var rootY(default, null) = 0.0;
 
 	final f:Fragments;
 	var state = 0;
@@ -165,6 +169,7 @@ class PaintOrder {
 		current = -1;
 		state = 0;
 		canvas = null;
+		this.root = -1;
 		make(root, null, window, last);
 		return this;
 	}
@@ -180,6 +185,9 @@ class PaintOrder {
 		if (this.last != null) basis = this.last.stamp;
 		if (root >= 0) {
 			canvas = canvasBox(f.box(root));
+			this.root = root;
+			rootX = f.x(root);
+			rootY = f.y(root);
 			context(root, f.x(root), f.y(root));
 		}
 		this.last = null;
