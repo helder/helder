@@ -420,7 +420,7 @@ class BoxPainter {
 		var x0 = Math.round(px), y0 = Math.round(baseline) - a + Std.int(3 * (a - offset) / 2);
 		var path = new Path();
 		switch symbol {
-			case "\u25AA":
+			case "\u25A0":
 				path.rect(x0, y0, size, size);
 				p.fill(path, Paint.solid(color));
 			case "\u25E6":

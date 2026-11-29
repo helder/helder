@@ -95,7 +95,7 @@ class Box {
 		var symbol = switch style.rare.listStyleType {
 			case "disc": "\u2022";
 			case "circle": "\u25E6";
-			case "square": "\u25AA";
+			case "square": "\u25A0";
 			case _: return null;
 		}
 		return StringTools.trim(first.text) == symbol ? symbol : null;
