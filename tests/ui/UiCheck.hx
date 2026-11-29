@@ -82,10 +82,8 @@ class UiCheck {
 		// (last: it turns motion on, for good)
 		layered();
 		layerRecords();
-		// (on the CSS engine's layout, NodeBoxes: what it does not do yet, fewer as the port goes on)
-		Sys.println('UiCheck: $checks checks, $failed failed on the engine, at most 3');
-		if (failed < 3) Sys.println('UiCheck: lower the engine\'s failures to $failed');
-		Sys.exit(failed <= 3 ? 0 : 1);
+		Sys.println('UiCheck: $checks checks' + (failed == 0 ? ", ok" : ', $failed FAILED'));
+		Sys.exit(failed == 0 ? 0 : 1);
 	}
 
 	// a field's keyboard (TextKind): its defaults by kind, Enter's next and
@@ -2702,6 +2700,8 @@ static function transitions() {
 	static function layouts(here:String) {
 		var cases:Array<Dynamic> = haxe.Json.parse(sys.io.File.getContent(here + "/layout-cases.json"));
 		var expected:Dynamic = haxe.Json.parse(sys.io.File.getContent(here + "/layout-expected.json"));
+		// (the cases the engine is known to lay out apart from Chromium, each with why: layout-known.json)
+		var known:haxe.DynamicAccess<String> = haxe.Json.parse(sys.io.File.getContent(here + "/layout-known.json"));
 		// (the cases' grids are styles read when the program runs: no literal links grid layout)
 		Grids.use();
 		var skipped = [];
@@ -2729,7 +2729,10 @@ static function transitions() {
 					same = false;
 					detail.push('box $i: [${got[i].join(", ")}], Chromium [${want[i].join(", ")}]');
 				}
-			check('layout: ${c.name}', same, detail.join("; "));
+			var why = known.get(c.name);
+			if (why == null) check('layout: ${c.name}', same, detail.join("; "));
+			else if (same) check('layout: ${c.name}: passes now, out of layout-known.json with it', false);
+			else Sys.println('UiCheck: known: layout: ${c.name}: $why');
 		}
 		// (auto margins and intrinsic sizes: Style says neither)
 		if (skipped.length > 0) Sys.println('layout: ${skipped.length} cases Style cannot say: ${skipped.join(", ")}');

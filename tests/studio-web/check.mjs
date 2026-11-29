@@ -226,7 +226,8 @@ async function recolour(pg, x, y, tap) {
 	// (a double click: the frame entered, its title selected)
 	await pg.mouse.dblclick(420, 122);
 	const sel = await event(pg, 'selected');
-	check(sel && sel.tag === 'text' && sel.screen === 'Todo/Three items' && sel.rect.join() === '24,24,432,35', 'the title selected: ' + JSON.stringify(sel && [sel.screen, sel.tag, sel.rect]));
+	// (its box in points, rounded: snapped to the frame's device pixels at a scale like 1.5, 35 pt tall is 35.33)
+	check(sel && sel.tag === 'text' && sel.screen === 'Todo/Three items' && sel.rect.map(Math.round).join() === '24,24,432,35', 'the title selected: ' + JSON.stringify(sel && [sel.screen, sel.tag, sel.rect]));
 	await pg.waitForTimeout(400);
 	await pg.screenshot({ path: path.join(out, 'desktop-selected.png') });
 	const p = await recolour(pg, 1076, 226, false);

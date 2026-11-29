@@ -67,11 +67,11 @@ function tests() {
 			equals(b[0] - a[0], a[2]);
 			equals(rect(v, "t")[0] + 2, a[0]);
 		});
-		test("the collapsing model's lines split in whole pixels, or exactly without a pixel grid", () -> {
+		test("the collapsing model's lines centred on their grid lines, on a screen and a page alike (paint snaps them)", () -> {
 			var html = '<table style="border-collapse:collapse"><tr><td id=a style="padding:3px;border-bottom:1px solid">a</td></tr>'
 				+ '<tr><td id=b style="padding:3px;border-bottom:1px solid">b</td></tr><tr><td id=f style="padding:4px;border-top:2px solid">f</td></tr></table>';
 			var v = view(html);
-			equals([rect(v, "a")[3], rect(v, "b")[1], rect(v, "b")[3], rect(v, "f")[1]], [16.0, 16, 18, 34]);
+			equals([rect(v, "a")[3], rect(v, "b")[1], rect(v, "b")[3], rect(v, "f")[1]], [16.5, 16.5, 17.5, 34]);
 			var x = view(html, true);
 			equals([rect(x, "a")[3], rect(x, "b")[1], rect(x, "b")[3], rect(x, "f")[1]], [16.5, 16.5, 17.5, 34]);
 			equals([firstText(v, "b")[1], firstText(x, "b")[1], firstText(v, "f")[1], firstText(x, "f")[1]], [20.0, 20, 39, 39]);

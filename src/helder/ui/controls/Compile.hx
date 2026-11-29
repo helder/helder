@@ -27,7 +27,7 @@ import helder.ui.Transition;
 		var p = new Props();
 		inline function add(o:Dynamic)
 			if (o != null) p = Style.merge(p, typed(o));
-		for (r in results) add(Reflect.field(r, part));
+		for (r in results) add(field(r, part));
 		for (r in results) add(of(r, "variant", variant, part));
 		for (r in results) add(of(r, "size", size, part));
 		if (p.transition == null) p.transition = eases(control, tokens);
@@ -75,10 +75,18 @@ import helder.ui.Transition;
 	// (a variant's part: variants.variant.primary.root)
 	static function of(r:Dynamic, axis:String, value:Null<String>, part:String):Dynamic {
 		if (value == null) return null;
-		var v:Dynamic = Reflect.field(r, "variants");
-		if (v != null) v = Reflect.field(v, axis);
-		if (v != null) v = Reflect.field(v, value);
-		return v == null ? null : Reflect.field(v, part);
+		var v:Dynamic = field(r, "variants");
+		if (v != null) v = field(v, axis);
+		if (v != null) v = field(v, value);
+		return v == null ? null : field(v, part);
+	}
+
+	// (o's field of that name, found among its own: a name not read off the object (Reflect.fields) would keep, by
+	// hxmc's by-name reach, every field of every class made, a static Linux build's GPU code with them)
+	static function field(o:Dynamic, name:String):Dynamic {
+		if (o == null) return null;
+		for (k in Reflect.fields(o)) if (k == name) return Reflect.field(o, k);
+		return null;
 	}
 
 	// (each look's transitions: made once, so that its styles intern alike)

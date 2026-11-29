@@ -84,9 +84,10 @@ class Look<V> {
 		return {light: l, dark: dark == null ? l : Color.parse(dark)};
 	}
 
-	// (markup's headings, strong, em and code in the look's parts: a program without controls links none of them)
+	// (markup's headings, strong, em and code in the look's parts, wherever a look is linked: a program without
+	// controls links none of them)
 	static function __init__()
-		helder.ui.view.NodeRenderer.parts = tag -> current().part(tag);
+		helder.ui.view.ElementStyles.of = tag -> current().part(tag);
 
 	// (the look a control mounted here takes: the subtree's, else base)
 	@:noCompletion public static function current():Look<Dynamic>
