@@ -2499,8 +2499,8 @@ static function transitions() {
 		var calls = c.calls.join("|");
 		check("groups: a node with children a group", calls.indexOf("group 0.5 ") >= 0, calls);
 		check("groups: a lone box its quads' opacity", calls.indexOf("opacity 0.25") >= 0 && calls.indexOf("group 0.25") < 0, calls);
-		// (the engine draws a dashed or dotted side on the CPU, an image each: its dashes' lengths along its middle)
-		var top = dashes(c.images[0], 5);
+		// (a dashed or dotted side its dashes, a rectangle each in the side's clip: their lengths along the top)
+		var top = dashes(c.calls, 2);
 		check("groups: a dashed border", top.length >= 2 && top.filter(r -> r >= 4).length > 0, calls);
 		lone.styleAttr("borderStyle", "dotted");
 		lone.styleAttr("outline", ({width: 1, color: Color.BLACK, style: Dashed} : Style.Outline));
@@ -2508,23 +2508,21 @@ static function transitions() {
 		var d = new Recording();
 		ui.paint(d);
 		calls = d.calls.join("|");
-		var dots = dashes(d.images[0], 5), outline = dashes(d.images[4], 3);
+		var dots = dashes(d.calls, 2), outline = dashes(d.calls, 1);
 		check("groups: markup's border-style and outline", lone.used.borderStyle(0) == "dotted" && dots.length > top.length
-			&& dots.filter(r -> r > 3).length == 0 && outline.length >= 2 && d.images.length == 8, calls);
+			&& dots.filter(r -> r > 3).length == 0 && outline.length >= 2, calls);
 	}
 
-	// (the lengths of the runs of ink along an image's row)
-	static function dashes(img:Image, row:Int):Array<Int> {
-		var px = img.pixels, runs = [], n = 0;
-		for (x in 0...img.width) {
-			if (px.get((row * img.width + x) * 4 + 3) > 127) n++;
-			else if (n > 0) {
-				runs.push(n);
-				n = 0;
-			}
+	// (the lengths of the dashes of the first side across, thick high, that a recording clipped to and drew in)
+	static function dashes(calls:Array<String>, thick:Float):Array<Float> {
+		var i = 0;
+		while (i < calls.length) {
+			var a = calls[i++].split(" ");
+			if (a[0] == "clip" && Std.parseFloat(a[4]) == thick && Std.parseFloat(a[3]) > thick) break;
 		}
-		if (n > 0) runs.push(n);
-		return runs;
+		var out = [];
+		while (i < calls.length && calls[i].indexOf("rect ") == 0) out.push(Std.parseFloat(calls[i++].split(" ")[3]));
+		return out;
 	}
 
 	static function paint() {
