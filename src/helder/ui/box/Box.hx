@@ -48,6 +48,9 @@ class Box {
 	public var svg(get, set):Null<helder.canvas.Svg>;
 	// a table box's grid as laid out (its columns, rows, collapsed borders)
 	public var table(get, set):Null<TableGrid>;
+	// (a cell's borders in the collapsing model as laid out, its share of each line: what its padding box is
+	// inside; null: its style's)
+	public var cellBorders(get, set):Null<Array<Float>>;
 	public var flags = 0;
 	// (its place in its tree, depth first: PaintOrder's tree order; -1 until asked)
 	public var rank = -1;
@@ -220,6 +223,12 @@ class Box {
 
 	inline function set_table(v:Null<TableGrid>):Null<TableGrid>
 		return extra == null && v == null ? v : own().table = v;
+
+	inline function get_cellBorders():Null<Array<Float>>
+		return extra == null ? null : extra.cellBorders;
+
+	inline function set_cellBorders(v:Null<Array<Float>>):Null<Array<Float>>
+		return extra == null && v == null ? v : own().cellBorders = v;
 
 	inline function get_cacheWidth():Float
 		return state == null ? Math.NaN : state.cacheWidth;
@@ -461,6 +470,7 @@ private class BoxExtra {
 	public var image:Null<Bitmap> = null;
 	public var svg:Null<helder.canvas.Svg> = null;
 	public var table:Null<TableGrid> = null;
+	public var cellBorders:Null<Array<Float>> = null;
 	public var splitInlines:Null<Array<Box>> = null;
 
 	public function new() {}

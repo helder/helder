@@ -619,8 +619,8 @@ class PaintOrder {
 	// (an overflow clip around a box's contents: its padding box)
 	function clip(id:Int, b:Box, x:Float, y:Float):Int {
 		if (!b.style.clips || b.kind == Inline) return state;
-		var s = b.style.model();
-		var r = [x + s.border[3], y + s.border[0], f.width(id) - s.border[1] - s.border[3], f.height(id) - s.border[0] - s.border[2]];
+		var e = b.cellBorders ?? b.style.model().border;
+		var r = [x + e[3], y + e[0], f.width(id) - e[1] - e[3], f.height(id) - e[0] - e[2]];
 		var saved = state;
 		var st = push(CLIP, 1, null, r, id);
 		state = saved;

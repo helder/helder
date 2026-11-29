@@ -6221,7 +6221,7 @@
 		"css/CSS2/tables/border-collapse-001.xht": {},
 		"css/CSS2/tables/border-collapse-002.xht": {},
 		"css/CSS2/tables/border-collapse-003.xht": {},
-		"css/CSS2/tables/border-collapse-004.xht": {"pending":"tables: 784 pixels differ from Chromium's"},
+		"css/CSS2/tables/border-collapse-004.xht": {},
 		"css/CSS2/tables/border-collapse-005.html": {"pending":"tables: no reference border-collapse-005-ref.html "},
 		"css/CSS2/tables/border-collapse-006.html": {},
 		"css/CSS2/tables/border-collapse-applies-to-001.xht": {},

@@ -613,6 +613,7 @@ class TableFlow implements FormattingContext {
 			var cs = parts.child(cw, Math.NaN);
 			cs.fixedWidth = cw;
 			if (collapse) cs.borders = cellBorders(g, cell);
+			cell.box.cellBorders = cs.borders;
 			cell.box.uncache();
 			var f = flow.child(cell.box, cs);
 			cell.fragment = f;
@@ -968,6 +969,7 @@ class TableFlow implements FormattingContext {
 					var cs = space.child(cw, Math.NaN);
 					cs.fixedWidth = cw;
 					if (g.collapse) cs.borders = cellBorders(g, cell);
+					cell.box.cellBorders = cs.borders;
 					cs.fragmentation = sub;
 					cs.pageTop = top;
 					cs.reserve = reserve;
