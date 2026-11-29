@@ -262,8 +262,9 @@ async function recolour(pg, x, y, tap) {
 		check(await press(pg, 'Undo'), 'the padding undone (the header\'s Undo)');
 		const again = await event(pg, 'built', (e) => e.frame > at, 120000);
 		check(again && again.ok, `the undo built warm in ${again?.ms} ms`);
-		// (75 high before it: 35 is the undo's build)
-		const back = await event(pg, 'selection', (e) => e.frame >= again.frame && e.rect && e.rect[3] === 35, 30000);
+		// (75 high before it: 35 is the undo's build; in points rounded, snapped to the frame's device pixels at a
+		// scale like 1.5 it is 35.33)
+		const back = await event(pg, 'selection', (e) => e.frame >= again.frame && e.rect && Math.round(e.rect[3]) === 35, 30000);
 		await pg.screenshot({ path: path.join(out, 'desktop-undone.png') });
 		check(back, `the title's box back to 35 high ${JSON.stringify(back?.rect)}` + (back ? '' : ' ' + JSON.stringify((await events(pg)).filter((e) => e.frame >= at).map((e) => [e.event, e.frame, e.rect, e.ok])) + JSON.stringify(await pg.evaluate(() => [window.studioWeb.frames, window.studioWeb.logs.slice(-12)]))));
 		numbers.push(['structural', built, grown, await pg.evaluate(() => window.studioWeb.compilerInit), again]);
