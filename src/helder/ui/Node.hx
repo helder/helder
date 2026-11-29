@@ -1155,10 +1155,15 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	// features) in its language
 	@:noCompletion public function font():Font {
 		if (fontCache != null) return fontCache;
-		var t = used.text;
+		var t = used.text, lg = langHere();
+		// (one for every node of this text style and no language of its own: its key made once (EngineText))
+		var plain = lg == null || lg == "";
+		if (plain) {
+			var f = fonts.get(t);
+			if (f != null) return fontCache = f;
+		}
 		var features = t.features == null ? "" : [for (f in t.features) "'" + f.tag + "' " + f.value].join(", ");
-		var lg = langHere();
-		return fontCache = new Font(t.families.length > 0 ? t.families[0] : "sans-serif", t.size, t.weight, t.style == Italic, t.size > 0
+		fontCache = new Font(t.families.length > 0 ? t.families[0] : "sans-serif", t.size, t.weight, t.style == Italic, t.size > 0
 			&& t.height == t.height ? t.height / t.size : 1.25, t.letters, t.words, switch t.overflow {
 				case Normal: OverflowWrap.Normal;
 				case Anywhere: OverflowWrap.Anywhere;
@@ -1172,7 +1177,20 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 				case Auto: Hyphens.Auto;
 				case _: Hyphens.Manual;
 			}, lg == null || lg == "" ? null : lg);
+		if (plain) {
+			// (bounded as resolved styles are)
+			if (fontCount >= Style.BOUND) {
+				fonts.clear();
+				fontCount = 0;
+			}
+			fonts.set(t, fontCache);
+			fontCount++;
+		}
+		return fontCache;
 	}
+
+	static final fonts = new haxe.ds.ObjectMap<helder.ui.flow.InlineBasicStyle, Font>();
+	static var fontCount = 0;
 
 	// (its language: its own or the nearest ancestor's)
 	function langHere():Null<String> {

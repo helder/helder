@@ -250,7 +250,7 @@ class EngineText implements TextEngine {
 	}
 
 	static function keyOf(font:Font):String
-		return font.family + "|" + font.size + "|" + font.weight + "|" + font.italic + "|" + font.lineHeight + "|" + font.letterSpacing + "|"
+		return font.key ??= font.family + "|" + font.size + "|" + font.weight + "|" + font.italic + "|" + font.lineHeight + "|" + font.letterSpacing + "|"
 			+ font.wordSpacing + "|" + font.overflowWrap + "|" + font.wordBreak + "|" + font.hyphens + "|" + font.lang + "|" + font.features;
 }
 
