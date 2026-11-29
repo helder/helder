@@ -54,6 +54,7 @@ class Fragments {
 		count = 0;
 		epoch++;
 		spoiled = null;
+		saved = null;
 		runs.resize(0);
 		lazyContent.resize(0);
 		lazyFonts.resize(0);
@@ -200,7 +201,10 @@ class Fragments {
 
 	public function adopt(parent:Int, child:Int, x:Float, y:Float) {
 		var was = parents[child];
-		if (was >= 0 && was != parent) spoil(was);
+		if (was >= 0 && was != parent) {
+			save(was);
+			spoil(was);
+		}
 		parents[child] = parent;
 		nexts[child] = -1;
 		xs[child] = x;
@@ -210,8 +214,45 @@ class Fragments {
 	}
 
 	// (the fragments a later layout took a child of, and theirs above them: an earlier layout's, kept in a box's
-	// cache at another width, not to be reused, the child's place and siblings now the later one's; few)
+	// cache at another width, the child's place and siblings now the later one's until restored; few)
 	var spoiled:Null<haxe.ds.IntMap<Bool>> = null;
+	// (a fragment's children as it had them before the first was taken: each one's id and place, in order)
+	var saved:Null<haxe.ds.IntMap<Array<Float>>> = null;
+
+	function save(id:Int) {
+		var s = saved ??= new haxe.ds.IntMap();
+		if (s.exists(id)) return;
+		var list:Array<Float> = [], k = firsts[id];
+		while (k >= 0) {
+			list.push(k);
+			list.push(xs[k]);
+			list.push(ys[k]);
+			k = nexts[k];
+		}
+		s.set(id, list);
+	}
+
+	// A cached layout made whole again where a later one took its children (stale): its children back as it
+	// had them, those under it in turn; the layout that took them stale now. Nothing laid out again.
+	public function restore(id:Int) {
+		if (!stale(id)) return;
+		spoiled.remove(id);
+		var list = saved == null ? null : saved.get(id);
+		if (list != null) {
+			saved.remove(id);
+			firsts[id] = lasts[id] = -1;
+			var i = 0;
+			while (i < list.length) {
+				adopt(id, Std.int(list[i]), list[i + 1], list[i + 2]);
+				i += 3;
+			}
+		}
+		var k = firsts[id];
+		while (k >= 0) {
+			restore(k);
+			k = nexts[k];
+		}
+	}
 
 	function spoil(id:Int) {
 		var s = spoiled ??= new haxe.ds.IntMap();

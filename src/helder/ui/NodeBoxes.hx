@@ -87,7 +87,10 @@ class NodeBoxes {
 		var space = new Space(f, e.fonts, width, height);
 		space.fixedWidth = width;
 		space.fixedHeight = height;
-		var id = f.first(e.contexts.flow.layout(e.icb, space));
+		var laid = e.contexts.flow.layout(e.icb, space);
+		// (what a cached layout's children were taken for given back: the tree drawn is whole)
+		f.restore(laid);
+		var id = f.first(laid);
 		if (fresh) e.whole = f.count;
 		e.told(root, id);
 		root.lx = 0;

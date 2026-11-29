@@ -470,6 +470,7 @@ class PagedView {
 		var mt = first ? BlockFlow.auto(root.style.model().margin[0], w) : 0.0;
 		space.pageTop = Math.isNaN(mt) ? 0 : mt;
 		var f = (root.context ?? Contexts.all().flow).layout(root, space);
+		space.fragments.restore(f);
 		var off = BlockFlow.offset(root, w, h);
 		fragments.moveTo(f, root.marginLeft + off.x, root.topPositive + root.topNegative + off.y);
 		return f;

@@ -585,6 +585,8 @@ class DocumentView {
 		tailOf = null;
 		var flow = r.absolute ? Std.downcast(options.contexts.flow, helder.ui.flow.BlockFlow) : null;
 		var f = flow != null ? flow.positionedDocument(r, space) : (r.context ?? options.contexts.flow).layout(r, space);
+		// (what a cached layout's children were taken for given back: the tree drawn is whole)
+		space.fragments.restore(f);
 		// (past a box it was to reach: the cut where that left it)
 		if (lazy != null) bottom = Math.max(bottom, lazy.bottom);
 		if (flow == null) {
