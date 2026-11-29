@@ -21,7 +21,7 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	public var style(default, set):Style = Style.none;
 	// its style resolved in its states, its theme and what it inherits from its parent: what layout, paint and
 	// the rest of helder.ui read (the engine's typed style)
-	public var used(default, null):helder.ui.box.BoxStyle;
+	@:isVar public var used(get, null):helder.ui.box.BoxStyle;
 	public var parent(default, null):Null<Node>;
 	// (a leaf's: one empty array shared by all, replaced by its own when a child comes)
 	public var children(default, null):Array<Node> = NO_CHILDREN;
@@ -290,6 +290,8 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	// A style attribute (markup's: padding={8}, color="#3b82f6"), over its style; false: no such attribute.
 	public function styleAttr(name:String, value:Dynamic):Bool {
 		if (!Attrs.styles(name)) return false;
+		// (a value it cannot take thrown here, where markup wrote it, though it is resolved later)
+		Attrs.set(CHECKED, name, value);
 		var a = styleAttrs ??= [], i = 0;
 		while (i < a.length && a[i] != name) i += 2;
 		if (i < a.length) {
@@ -303,12 +305,59 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		return true;
 	}
 
+	// (a node just added: resolved when first read or at its window's next update, markup's attributes, set one
+	// by one, resolved once)
+	var unresolved = false;
+
+	inline function get_used():helder.ui.box.BoxStyle {
+		if (unresolved) resolveNow();
+		return used;
+	}
+
+	// (resolved now: with what it inherits from its parent, read now where it was added since)
+	@:allow(helder.ui) function resolveNow() {
+		if (adopted && parent != null) {
+			under = parent.used.text;
+			passed = parent.scope();
+			groupStates = parent.groupBelow();
+		}
+		resolve(under ?? Resolve.root, passed ?? Theme.base, groupStates);
+	}
+
+	// (added to a parent and not resolved since: what it inherits is read when it is)
+	var adopted = false;
+
+	static final CHECKED = new Style.Props();
+
+	// (resolved later: its window's next update, or when read)
+	function defer() {
+		unresolved = true;
+		listToResolve();
+	}
+
+	// (on its window's list to resolve at the next update, before layout: also where it comes to one unresolved, a
+	// subtree built apart and added)
+	var listedToResolve = false;
+
+	function listToResolve() {
+		if (ui == null || listedToResolve) return;
+		listedToResolve = true;
+		@:privateAccess ui.unsettled.push(this);
+		ui.requestFrame();
+	}
+
 	// (its style and attributes, interned: resolved again where they changed)
 	function styleChanged() {
+		// (added and not resolved since: resolved once, with all markup's attributes, later)
+		if (unresolved) {
+			styled = null;
+			defer();
+			return;
+		}
 		var next = styleAttrs == null ? style : Attrs.styled(style, styleAttrs);
 		if (next == styled) return;
 		styled = next;
-		resolve(under ?? Resolve.root, passed ?? Theme.base, groupStates);
+		resolveNow();
 	}
 
 	// what its style says now, its states' variants over it (what helder.ui reads that the engine's style has not)
@@ -320,7 +369,7 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		var next = on ? states | bit : states & ~bit;
 		if (next == states) return;
 		states = next;
-		resolve(under ?? Resolve.root, passed ?? Theme.base, groupStates);
+		resolveNow();
 	}
 
 	public inline function has(bit:Int):Bool
@@ -329,14 +378,14 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	function set_theme(t:Null<Theme>):Null<Theme> {
 		if (t == theme) return t;
 		theme = t;
-		resolve(under ?? Resolve.root, passed ?? Theme.base, groupStates);
+		resolveNow();
 		return t;
 	}
 
 	function set_group(g:Bool):Bool {
 		if (g == group) return g;
 		group = g;
-		resolve(under ?? Resolve.root, passed ?? Theme.base, groupStates);
+		resolveNow();
 		return g;
 	}
 
@@ -354,6 +403,7 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		under = text;
 		passed = theme;
 		groupStates = group;
+		unresolved = adopted = listedToResolve = false;
 		styled ??= styleAttrs == null ? style : Attrs.styled(style, styleAttrs);
 		var s = Resolve.of(styled, states | group << Style.GROUP, text, scope(), kind()), was = used;
 		if (s != was) restyled(was, s);
@@ -419,8 +469,11 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		var moved = child.parent != this;
 		child.parent = this;
 		child.attach(ui);
-		// (under another parent: what it inherits may differ)
-		if (moved) child.resolve(used.text, scope(), groupBelow());
+		// (under another parent: what it inherits may differ; resolved once, with the attributes markup sets next)
+		if (moved) {
+			child.adopted = true;
+			child.defer();
+		}
 		// (entering, or revived while it was leaving)
 		if (motions && moved) helder.ui.motion.Motions.inserted(this, child);
 		markDirty();
@@ -487,6 +540,8 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		if (glassGroup != null) glassGroup.attach(u);
 		if (ui != null) ui.detached(this);
 		ui = u;
+		listedToResolve = false;
+		if (unresolved) listToResolve();
 		// (what it recorded before not copied: it may have changed while out)
 		paintedAt = -1;
 		if (u != null && autofocus) u.setFocus(this, false);
@@ -1780,7 +1835,7 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		var next = states & ~(Style.HOVER | Style.PRESSED | Style.FOCUS) | bits;
 		if (next == states) return;
 		states = next;
-		resolve(under ?? Resolve.root, passed ?? Theme.base, groupStates);
+		resolveNow();
 	}
 
 	// called when its states (hover, press, focus, the focus ring's
@@ -1811,7 +1866,7 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		var next = states & ~(Style.CHECKED | Style.SELECTED | Style.MIXED | Style.DISABLED) | bits;
 		if (next != states) {
 			states = next;
-			resolve(under ?? Resolve.root, passed ?? Theme.base, groupStates);
+			resolveNow();
 		}
 		statesChanged();
 	}

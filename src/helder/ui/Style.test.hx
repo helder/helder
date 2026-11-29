@@ -309,6 +309,42 @@ function tests() {
 			equals(field.layoutText(ui.text, Math.NaN).lineCount, 1);
 			equals(field.text.length, 23);
 		});
+		test("a node added, then its attributes: what it inherits and its attributes, read at once or at the update", () -> {
+			var ui = new Ui(null, 200, 200), parent = node(Style.of({color: 0xFF00FF00, fontSize: 20}));
+			ui.root.append(parent);
+			ui.update();
+			var a = new Node(), b = new Node();
+			parent.append(a);
+			parent.append(b);
+			a.styleAttr("background", "#ff0000");
+			a.styleAttr("padding", 4);
+			b.styleAttr("background", "#0000ff");
+			// (read before the update: resolved then)
+			equals(a.used.backgroundColor, 0xFFFF0000);
+			equals(a.used.text.colour, 0xFF00FF00);
+			equals(a.used.paddingPx(0), 4.0);
+			ui.update();
+			equals(b.used.backgroundColor, 0xFF0000FF);
+			equals(b.used.text.size, 20.0);
+			// (a value it cannot take: thrown where it is set)
+			var thrown = false;
+			try b.styleAttr("textAlign", "sideways") catch (_:Dynamic) thrown = true;
+			equals(thrown, true);
+		});
+		test("a subtree built apart, then added: laid out with its attributes at the first update", () -> {
+			var ui = new Ui(null, 200, 200), box = new Node(), inner = new Node();
+			ui.update();
+			box.append(inner);
+			inner.styleAttr("padding", 20);
+			ui.root.append(box);
+			ui.update();
+			equals(inner.height, 40.0);
+			equals(box.height, 40.0);
+			// (an attribute taken off again: its box at once)
+			inner.styleAttr("padding", 0);
+			ui.update();
+			equals(inner.height, 0.0);
+		});
 		test("a content size: its keyword the box style's", () -> {
 			var s = Style.of({width: "min-content", maxWidth: "fit-content", flexBasis: "max-content"});
 			var ui = new Ui(null, 200, 200), n = node(s);
