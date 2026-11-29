@@ -110,6 +110,14 @@ class LineBuilder {
 				if (r.width < avail - EPSILON || r.offset != off) {
 					undo();
 					breakLine(p, u, x0, r.width);
+					// (its first piece not fitting beside them either: down to where the floats change, and again)
+					if (endUsed > EPSILON && (endUsed > r.width + EPSILON || endFlags & CUT != 0)) {
+						var next = cons.floatEdge != null ? cons.floatEdge(y) : y + 1;
+						if (next > y && next != Math.POSITIVE_INFINITY) {
+							y = next;
+							continue;
+						}
+					}
 					clamped = clamp > 0 && before + out.lines == clamp - 1 && endP < c.pieces;
 					h = build(p, u, y, x0, r.width, r.offset);
 				}
