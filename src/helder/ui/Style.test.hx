@@ -345,6 +345,20 @@ function tests() {
 			ui.update();
 			equals(inner.height, 0.0);
 		});
+		test("text nodes of one text style share a font, one with its own language its own", () -> {
+			var ui = new Ui(new EngineText(), 200, 200), look = Style.of({fontSize: 15, fontWeight: 600});
+			var a = new TextNode("a"), b = new TextNode("b"), c = new TextNode("c");
+			for (t in [a, b, c]) {
+				t.style = look;
+				ui.root.append(t);
+			}
+			c.lang = "nl";
+			ui.update();
+			equals(a.font() == b.font(), true);
+			equals(c.font() == a.font(), false);
+			equals(c.font().lang, "nl");
+			equals(a.font().size, 15.0);
+		});
 		test("a content size: its keyword the box style's", () -> {
 			var s = Style.of({width: "min-content", maxWidth: "fit-content", flexBasis: "max-content"});
 			var ui = new Ui(null, 200, 200), n = node(s);
