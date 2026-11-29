@@ -42,6 +42,12 @@ class TableGrid {
 	public final vWidth:Array<Float> = [];
 	public final vStyle:Array<String> = [];
 	public final vColor:Array<Int> = [];
+	// (the cell a segment's border came from, and its side: cell * 4 + 0 left, 1 top, 2 right, 3 bottom; a row's,
+	// a column's or the table's that and OTHER, the cell at the edge; -1 none)
+	public final hFrom:Array<Int> = [];
+	public final vFrom:Array<Int> = [];
+
+	public static inline var OTHER = 1 << 28;
 
 	public function new(columns:Int, rows:Int) {
 		this.columns = columns;
@@ -54,11 +60,13 @@ class TableGrid {
 			hWidth.push(0);
 			hStyle.push("none");
 			hColor.push(0);
+			hFrom.push(-1);
 		}
 		for (_ in 0...rows * (columns + 1)) {
 			vWidth.push(0);
 			vStyle.push("none");
 			vColor.push(0);
+			vFrom.push(-1);
 		}
 	}
 
@@ -82,20 +90,26 @@ class TableGrid {
 
 	static final STRENGTH = ["double", "solid", "dashed", "dotted", "ridge", "outset", "groove", "inset"];
 
-	public function offerH(line:Int, column:Int, width:Float, style:String, color:Int) {
+	// (how strong a style is in a conflict: the stronger the higher)
+	public static inline function strength(style:String):Int
+		return STRENGTH.length - STRENGTH.indexOf(style);
+
+	public function offerH(line:Int, column:Int, width:Float, style:String, color:Int, from = -1) {
 		var k = h(line, column);
 		if (wins(width, style, hWidth[k], hStyle[k])) {
 			hWidth[k] = width;
 			hStyle[k] = style;
 			hColor[k] = color;
+			hFrom[k] = from;
 		}
 	}
 
-	public function offerV(row:Int, line:Int, width:Float, style:String, color:Int) {
+	public function offerV(row:Int, line:Int, width:Float, style:String, color:Int, from = -1) {
 		var k = v(row, line);
 		if (wins(width, style, vWidth[k], vStyle[k])) {
 			vWidth[k] = width;
 			vStyle[k] = style;
+			vFrom[k] = from;
 			vColor[k] = color;
 		}
 	}
