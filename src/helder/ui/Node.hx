@@ -122,26 +122,26 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	}
 
 	// its subtree's theme: its tokens' values (null: its parent's, else the window's, Ui.theme)
-	public var theme(default, set):Null<Theme> = null;
+	public var theme(get, set):Null<Theme>;
 	// its states are its descendants' group states (a style's group: {...})
 	public var group(default, set) = false;
 	// what draws the controls of this subtree (Host: Auto, the parent's; Ui.hostOf)
 	@:noCompletion public var host:Host = Auto;
 	// what it is to the keymap (helder.ui.actions: "Editor mode=full"; markup's key-context)
-	public var keyContext:Null<helder.ui.actions.KeyContext> = null;
+	public var keyContext(get, set):Null<helder.ui.actions.KeyContext>;
 	// its handlers of actions dispatched through it (on; markup's actions)
-	@:noCompletion public var actionHandlers:Null<Array<helder.ui.actions.Actions.ActionHandler>> = null;
+	@:noCompletion public var actionHandlers(get, set):Null<Array<helder.ui.actions.Actions.ActionHandler>>;
 	// Tab's order among the focusable (as the DOM's tabindex): those above 0
 	// first, in its order, then 0's in tree order; below 0: focusable by a
 	// click or focus(), passed over by Tab
 	public var tabIndex = 0;
 	// the language of its text, inherited (null: the parent's; as HTML's lang,
 	// a BCP 47 tag: "nl", "en-GB"): its words' hyphenation (Style.hyphens)
-	public var lang(default, set):Null<String> = null;
+	public var lang(get, set):Null<String>;
 
 	function set_lang(v:Null<String>):Null<String> {
 		if (v == lang) return v;
-		lang = v;
+		own().lang = v;
 		inheritedChanged();
 		return v;
 	}
@@ -150,30 +150,30 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	// from or to (matched="tile-3"); its subtree's changes without motion
 	// (instant); kept against its parent's trailing edges while the parent's
 	// size moves (ride: 1 across, 2 down, 3 both; markup's ride="trailing")
-	public var motion(default, set):Null<helder.ui.motion.MotionSpec> = null;
-	@:noCompletion public var matched(default, set):Null<String> = null;
+	public var motion(get, set):Null<helder.ui.motion.MotionSpec>;
+	@:noCompletion public var matched(get, set):Null<String>;
 	public var instant = false;
 	// what a press on it is to an inset title bar (markup's drag-region: Drag;
 	// WindowControls' buttons theirs), its ancestors' when Content (Ui.titleHit)
-	@:noCompletion public var titleHit:helder.os.TitleBar.TitleHit = helder.os.TitleBar.TitleHit.Content;
+	@:noCompletion public var titleHit(get, set):helder.os.TitleBar.TitleHit;
 	@:noCompletion public var ride(default, set) = 0;
 	// its presented state: the tracks of what moves of it (made when first needed)
-	@:noCompletion public var present(default, null):Null<helder.ui.motion.Present> = null;
+	@:noCompletion public var present(get, set):Null<helder.ui.motion.Present>;
 	// its children that left and are still drawn until their exits settle (Motions), and a leaving node's old parent
-	@:noCompletion public var exits(default, null):Null<Array<Node>> = null;
-	@:noCompletion public var leftFrom(default, null):Null<Node> = null;
+	@:noCompletion public var exits(get, set):Null<Array<Node>>;
+	@:noCompletion public var leftFrom(get, set):Null<Node>;
 	// (inserted into a drawn parent: it enters as it is first drawn, Motions.enter)
 	var entering = false;
 
 	function set_motion(v:Null<helder.ui.motion.MotionSpec>):Null<helder.ui.motion.MotionSpec> {
 		if (v != null) helder.ui.motion.Motions.enable();
-		return motion = v;
+		return v == null && extra == null ? v : own().motion = v;
 	}
 
 	function set_matched(v:Null<String>):Null<String> {
 		if (v != null) helder.ui.motion.Motions.enable();
 		if ((v == null) != (matched == null)) helder.ui.motion.Motions.matchedCount += v == null ? -1 : 1;
-		return matched = v;
+		return v == null && extra == null ? v : own().matched = v;
 	}
 
 	function set_ride(v:Int):Int {
@@ -181,7 +181,7 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		return ride = v;
 	}
 	// (its FocusHandle, kept by the Ui)
-	@:allow(helder.ui) var focusHandle:Null<FocusHandle> = null;
+	@:allow(helder.ui) var focusHandle(get, set):Null<FocusHandle>;
 	var attrs:Null<Map<String, String>> = null;
 	// (markup's style attributes, name and value in turn (parsed once for all the nodes given the same,
 	// Attrs.styled); its style with them over it, what is resolved)
@@ -202,40 +202,33 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		var g = props().backgroundImage;
 		if (g == null) return null;
 		var area = width * height * scale * scale, k = area > GRADIENT_PIXELS ? scale * Math.sqrt(GRADIENT_PIXELS / area) : scale;
-		var w = Std.int(Math.max(1, Math.round(width * k))), h = Std.int(Math.max(1, Math.round(height * k)));
+		var w = Std.int(Math.max(1, Math.round(width * k))), h = Std.int(Math.max(1, Math.round(height * k))), e = own();
 		// (a live resize: the last size's kept, stretched, made again after it (Ui.stretched))
-		if (gradientImage != null && gradientOf == g && gradientScale == scale && (gradientW != w || gradientH != h) && ui != null && ui.live) {
+		if (e.gradientImage != null && e.gradientOf == g && e.gradientScale == scale && (e.gradientW != w || e.gradientH != h) && ui != null
+			&& ui.live) {
 			if (ui.stretched.indexOf(this) < 0) ui.stretched.push(this);
-			return gradientImage;
+			return e.gradientImage;
 		}
-		if (gradientImage == null || gradientOf != g || gradientW != w || gradientH != h || gradientScale != scale) {
-			gradientImage = g.render(w, h, k);
-			gradientOf = g;
-			gradientW = w;
-			gradientH = h;
-			gradientScale = scale;
+		if (e.gradientImage == null || e.gradientOf != g || e.gradientW != w || e.gradientH != h || e.gradientScale != scale) {
+			e.gradientImage = g.render(w, h, k);
+			e.gradientOf = g;
+			e.gradientW = w;
+			e.gradientH = h;
+			e.gradientScale = scale;
 		}
-		return gradientImage;
+		return e.gradientImage;
 	}
 
 	static inline var GRADIENT_PIXELS = 262144.0;
 
-	var gradientImage:Null<helder.image.Image> = null;
-	var gradientOf:Null<Gradient> = null;
-	var gradientW = 0;
-	var gradientH = 0;
-	var gradientScale = 0.0;
-
 	// (its style as painted while a motion moves its background, border colour or radius: NodePaint's)
-	var scratch:Null<helder.ui.box.BoxStyle> = null;
+	var scratch(get, set):Null<helder.ui.box.BoxStyle>;
 
-	// layout state (Layout): unrounded results, the measure cache, dirty
+	// layout state (NodeBoxes): unrounded results, dirty
 	@:allow(helder.ui.Layout) var lx = 0.0;
 	@:allow(helder.ui.Layout) var ly = 0.0;
 	@:allow(helder.ui.Layout) var lw = 0.0;
 	@:allow(helder.ui.Layout) var lh = 0.0;
-	// (made when first stored to)
-	@:allow(helder.ui.Layout) var cache:Null<haxe.ds.Vector<Float>> = null;
 	@:allow(helder.ui.Layout) var dirty = true;
 	// (laid out since its edges were last rounded; the unrounded box they were rounded from)
 	@:allow(helder.ui.Layout) var relaid = true;
@@ -250,24 +243,6 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	@:allow(helder.ui) var inkY1 = 0.0;
 	@:allow(helder.ui) var inkAll = false;
 	@:allow(helder.ui) var inkStale = false;
-	@:allow(helder.ui.Layout) var minContent = Math.NaN;
-	// (what its last layout was given, to be laid out again in place: Layout.inPlace)
-	@:allow(helder.ui.Layout) var performed = false;
-	@:allow(helder.ui.Layout) var pKW = 0.0;
-	@:allow(helder.ui.Layout) var pKH = 0.0;
-	@:allow(helder.ui.Layout) var pPW = 0.0;
-	@:allow(helder.ui.Layout) var pPH = 0.0;
-	@:allow(helder.ui.Layout) var pAW = 0.0;
-	@:allow(helder.ui.Layout) var pAH = 0.0;
-	@:allow(helder.ui.Layout) var pLoose = false;
-	// (its measures as they were when it changed: the cache's length then, -1
-	// not all of them (some dropped or never kept, or measured again since);
-	// its min-content; lossy: some measure since not in the cache)
-	@:allow(helder.ui.Layout) var cacheWas = -1;
-	@:allow(helder.ui.Layout) var minContentWas = Math.NaN;
-	@:allow(helder.ui.Layout) var lossy = false;
-	// (a row's items' baseline, those aligned on it, below its top; NaN: none)
-	@:allow(helder.ui.Layout) var lb = Math.NaN;
 
 	public function new(?tag:String) {
 		this.tag = tag == null ? "view" : tag;
@@ -383,7 +358,7 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 
 	function set_theme(t:Null<Theme>):Null<Theme> {
 		if (t == theme) return t;
-		theme = t;
+		own().theme = t;
 		resolveNow();
 		return t;
 	}
@@ -430,7 +405,6 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		var level = Resolve.level(was, now);
 		if (was.text != now.text) {
 			fontCache = null;
-			textBits = -1;
 		}
 		// (a transform: where it draws and is hit moved too, whatever else changed)
 		var a = Resolve.propsOf(was), b = Resolve.propsOf(now);
@@ -962,7 +936,7 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		if (glassGroup != null) glassGroup.sync();
 
 	// (its glass merged: GlassGroup.of's, markup's glassSpacing)
-	@:allow(helder.ui) var glassGroup:Null<GlassGrouping> = null;
+	@:allow(helder.ui) var glassGroup(get, set):Null<GlassGrouping>;
 
 	// the glass inside it drawn together, nearer than this many points
 	// merged (null: not a group; markup's glassSpacing, any view's; GlassGroup.of sets it)
@@ -982,10 +956,10 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 
 	// (where syncNative last placed its view: x, y, width, height, shown (1,
 	// else 0), in the window's points; null: none placed)
-	@:allow(helder.ui) var placed:Null<Array<Float>> = null;
+	@:allow(helder.ui) var placed(get, set):Null<Array<Float>>;
 
 	// (a system layer of its own between what is drawn: LayerSlot)
-	@:allow(helder) var systemLayer:Null<LayerSlot> = null;
+	@:allow(helder) var systemLayer(get, set):Null<LayerSlot>;
 
 	// (its view placed again, at once, on the main thread: the compositor
 	// moving it with a scroll the program has not drawn yet)
@@ -1004,17 +978,9 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	@:noCompletion public function markDirty() {
 		Ui.accessEpoch++;
 		fontCache = null;
-		textBits = -1;
 		var n = this;
-		while (n != null && !(n.dirty && (n.cache == null || n.cache[0] == 0) && Math.isNaN(n.minContent))) {
-			if (!n.dirty) {
-				n.cacheWas = n.lossy ? -1 : n.cache == null ? 0 : Std.int(n.cache[0]);
-				n.minContentWas = n.minContent;
-				n.lossy = false;
-			}
+		while (n != null && !n.dirty) {
 			n.dirty = true;
-			if (n.cache != null) n.cache[0] = 0;
-			n.minContent = Math.NaN;
 			n = n.parent;
 		}
 		if (ui != null) {
@@ -1027,7 +993,7 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	var drawnAt = -1;
 	// (its own layer, while its transform or opacity moves; its content's, a scroller's: Ui.paint)
 	@:allow(helder.ui) var paintLayer:Null<helder.ui.draw.Layer> = null;
-	@:allow(helder.ui) var contentLayer:Null<helder.ui.draw.Layer> = null;
+	@:allow(helder.ui) var contentLayer(get, set):Null<helder.ui.draw.Layer>;
 	// (the record (Ui.ticks) it was last painted into and its entry there
 	// (-1: none), copied from while nothing changed since: the ticks it,
 	// something inside it, and what it passes down last changed in)
@@ -1143,7 +1109,6 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 
 	function inheritedChanged() {
 		fontCache = null;
-		textBits = -1;
 		if (hasContent()) markDirty();
 		for (c in children)
 			c.inheritedChanged();
@@ -1278,9 +1243,6 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 			case Capitalize: TextTransform.Capitalize;
 			case _: TextTransform.None;
 		}
-
-	// (cleared with fontCache)
-	var textBits = -1;
 
 	public function textAlign():TextAlign
 		return switch used.text.align {
@@ -1782,7 +1744,6 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	// (one without any: its bottom edge, as CSS's flexbox synthesizes it);
 	// NaN: none (no text, no items)
 	public function firstBaseline():Float {
-		if (!Math.isNaN(lb)) return lb;
 		// (a reversed column's: its last item's, the first from the top, as Chromium)
 		var items = inOrder();
 		if (used.inner != helder.ui.box.BoxStyle.GRID && used.flexDirection == "column-reverse") {
@@ -1822,7 +1783,7 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	// (the fragment it was last told its place from: the same one, nothing in it moved)
 	@:allow(helder.ui) var laidFragment = -1;
 	// (a root's: the engine's state its tree is laid out with)
-	@:allow(helder.ui) var laidBy:Null<NodeBoxes> = null;
+	@:allow(helder.ui) var laidBy(get, set):Null<NodeBoxes>;
 
 	@:allow(helder.ui.Layout) function setLayout(x:Float, y:Float, w:Float, h:Float, ax:Float, ay:Float, cw:Float, ch:Float) {
 		// (onResize: told after the layout, Ui.update)
@@ -1864,9 +1825,9 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 
 	// called when its states (hover, press, focus, the focus ring's
 	// visibility) or attributes change: helder.ui.view.States' signals
-	public var onStates:Null<Void->Void> = null;
+	public var onStates(get, set):Null<Void->Void>;
 	// (its States, once made: helder.ui.view's)
-	@:allow(helder.ui.view) var statesOf:Any = null;
+	@:allow(helder.ui.view) var statesOf(get, set):Any;
 
 	@:allow(helder.ui.Ui) function statesChanged() {
 		if (onStates != null) onStates();
@@ -1881,10 +1842,7 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 	// sets an attribute (null: removes it); data-state's checked and selected, data-disabled, its states
 	public function setAttr(name:String, value:Null<String>) {
 		if (attr(name) == value) return;
-		if (value == null) attrs.remove(name) else {
-			if (attrs == null) attrs = new Map();
-			attrs.set(name, value);
-		}
+		if (value == null) attrs.remove(name) else (attrs ??= new Map()).set(name, value);
 		var d = attr("data-state"), bits = (d == "checked" ? Style.CHECKED : 0) | (d == "selected" ? Style.SELECTED : 0)
 			| (d == "mixed" || d == "indeterminate" ? Style.MIXED : 0) | (attr("data-disabled") != null ? Style.DISABLED : 0);
 		var next = states & ~(Style.CHECKED | Style.SELECTED | Style.MIXED | Style.DISABLED) | bits;
@@ -1894,6 +1852,145 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		}
 		statesChanged();
 	}
+
+	// --- what few nodes have ---
+
+	var extra:Null<Extra> = null;
+
+	inline function own():Extra
+		return extra ??= new Extra();
+
+	inline function get_theme():Null<Theme>
+		return extra == null ? null : extra.theme;
+
+	inline function get_keyContext():Null<helder.ui.actions.KeyContext>
+		return extra == null ? null : extra.keyContext;
+
+	function set_keyContext(v:Null<helder.ui.actions.KeyContext>):Null<helder.ui.actions.KeyContext>
+		return v == null && extra == null ? v : own().keyContext = v;
+
+	inline function get_actionHandlers():Null<Array<helder.ui.actions.Actions.ActionHandler>>
+		return extra == null ? null : extra.actionHandlers;
+
+	function set_actionHandlers(v:Null<Array<helder.ui.actions.Actions.ActionHandler>>):Null<Array<helder.ui.actions.Actions.ActionHandler>>
+		return v == null && extra == null ? v : own().actionHandlers = v;
+
+	inline function get_lang():Null<String>
+		return extra == null ? null : extra.lang;
+
+	inline function get_motion():Null<helder.ui.motion.MotionSpec>
+		return extra == null ? null : extra.motion;
+
+	inline function get_matched():Null<String>
+		return extra == null ? null : extra.matched;
+
+	inline function get_titleHit():helder.os.TitleBar.TitleHit
+		return extra == null ? helder.os.TitleBar.TitleHit.Content : extra.titleHit;
+
+	function set_titleHit(v:helder.os.TitleBar.TitleHit):helder.os.TitleBar.TitleHit
+		return v == helder.os.TitleBar.TitleHit.Content && extra == null ? v : own().titleHit = v;
+
+	inline function get_present():Null<helder.ui.motion.Present>
+		return extra == null ? null : extra.present;
+
+	function set_present(v:Null<helder.ui.motion.Present>):Null<helder.ui.motion.Present>
+		return v == null && extra == null ? v : own().present = v;
+
+	inline function get_exits():Null<Array<Node>>
+		return extra == null ? null : extra.exits;
+
+	function set_exits(v:Null<Array<Node>>):Null<Array<Node>>
+		return v == null && extra == null ? v : own().exits = v;
+
+	inline function get_leftFrom():Null<Node>
+		return extra == null ? null : extra.leftFrom;
+
+	function set_leftFrom(v:Null<Node>):Null<Node>
+		return v == null && extra == null ? v : own().leftFrom = v;
+
+	inline function get_focusHandle():Null<FocusHandle>
+		return extra == null ? null : extra.focusHandle;
+
+	function set_focusHandle(v:Null<FocusHandle>):Null<FocusHandle>
+		return v == null && extra == null ? v : own().focusHandle = v;
+
+	inline function get_scratch():Null<helder.ui.box.BoxStyle>
+		return extra == null ? null : extra.scratch;
+
+	function set_scratch(v:Null<helder.ui.box.BoxStyle>):Null<helder.ui.box.BoxStyle>
+		return v == null && extra == null ? v : own().scratch = v;
+
+	inline function get_glassGroup():Null<GlassGrouping>
+		return extra == null ? null : extra.glassGroup;
+
+	function set_glassGroup(v:Null<GlassGrouping>):Null<GlassGrouping>
+		return v == null && extra == null ? v : own().glassGroup = v;
+
+	inline function get_placed():Null<Array<Float>>
+		return extra == null ? null : extra.placed;
+
+	function set_placed(v:Null<Array<Float>>):Null<Array<Float>>
+		return v == null && extra == null ? v : own().placed = v;
+
+	inline function get_systemLayer():Null<LayerSlot>
+		return extra == null ? null : extra.systemLayer;
+
+	function set_systemLayer(v:Null<LayerSlot>):Null<LayerSlot>
+		return v == null && extra == null ? v : own().systemLayer = v;
+
+	inline function get_contentLayer():Null<helder.ui.draw.Layer>
+		return extra == null ? null : extra.contentLayer;
+
+	function set_contentLayer(v:Null<helder.ui.draw.Layer>):Null<helder.ui.draw.Layer>
+		return v == null && extra == null ? v : own().contentLayer = v;
+
+	inline function get_laidBy():Null<NodeBoxes>
+		return extra == null ? null : extra.laidBy;
+
+	function set_laidBy(v:Null<NodeBoxes>):Null<NodeBoxes>
+		return v == null && extra == null ? v : own().laidBy = v;
+
+	inline function get_onStates():Null<Void->Void>
+		return extra == null ? null : extra.onStates;
+
+	function set_onStates(v:Null<Void->Void>):Null<Void->Void>
+		return v == null && extra == null ? v : own().onStates = v;
+
+	inline function get_statesOf():Any
+		return extra == null ? null : extra.statesOf;
+
+	function set_statesOf(v:Any):Any
+		return v == null && extra == null ? v : own().statesOf = v;
+}
+
+// what few nodes have (a node's Extra, made when one is first set), apart from what each has
+private class Extra {
+	public var theme:Null<Theme> = null;
+	public var keyContext:Null<helder.ui.actions.KeyContext> = null;
+	public var actionHandlers:Null<Array<helder.ui.actions.Actions.ActionHandler>> = null;
+	public var lang:Null<String> = null;
+	public var motion:Null<helder.ui.motion.MotionSpec> = null;
+	public var matched:Null<String> = null;
+	public var titleHit:helder.os.TitleBar.TitleHit = helder.os.TitleBar.TitleHit.Content;
+	public var present:Null<helder.ui.motion.Present> = null;
+	public var exits:Null<Array<Node>> = null;
+	public var leftFrom:Null<Node> = null;
+	public var focusHandle:Null<FocusHandle> = null;
+	public var scratch:Null<helder.ui.box.BoxStyle> = null;
+	public var glassGroup:Null<GlassGrouping> = null;
+	public var placed:Null<Array<Float>> = null;
+	public var systemLayer:Null<LayerSlot> = null;
+	public var contentLayer:Null<helder.ui.draw.Layer> = null;
+	public var laidBy:Null<NodeBoxes> = null;
+	public var onStates:Null<Void->Void> = null;
+	public var statesOf:Any = null;
+	public var gradientImage:Null<helder.image.Image> = null;
+	public var gradientOf:Null<Gradient> = null;
+	public var gradientW = 0;
+	public var gradientH = 0;
+	public var gradientScale = 0.0;
+
+	public function new() {}
 }
 
 // a node's event handlers (Node.onClick...)
