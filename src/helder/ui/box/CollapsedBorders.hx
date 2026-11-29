@@ -49,8 +49,8 @@ class CollapsedBorders {
 			if (mine == null) continue;
 			var e = g.v(r, c), w = g.vPainted(e);
 			var above = Math.max(hw(r, c - 1), hw(r, c)), below = Math.max(hw(r + 1, c - 1), hw(r + 1, c));
-			var top = rowTop(r) - g.half(above) + (compare(mine, vRank(r - 1, c)) > 0 ? 0 : above);
-			var bottom = rowTop(r + 1) - g.half(below) + (compare(mine, vRank(r + 1, c)) >= 0 ? below : 0);
+			var top = rowTop(r) - g.half(above) + (through(mine, vRank(r - 1, c), false, r == 0 ? EDGE : g.vStyle[g.v(r - 1, c)] == "hidden" ? HIDDEN : OPEN, hRank(r, c - 1), hRank(r, c)) ? 0 : above);
+			var bottom = rowTop(r + 1) - g.half(below) + (through(mine, vRank(r + 1, c), true, r + 1 == rows ? EDGE : g.vStyle[g.v(r + 1, c)] == "hidden" ? HIDDEN : OPEN, hRank(r + 1, c - 1), hRank(r + 1, c)) ? below : 0);
 			var lx = px(x + colLeft(c) - g.half(w)), ty = px(y + top), by = px(y + bottom);
 			segments.push({x: lx, y: ty, w: w, h: by - ty, across: false, style: g.vStyle[e], color: g.vColor[e], rank: mine});
 		}
@@ -60,14 +60,31 @@ class CollapsedBorders {
 			if (mine == null) continue;
 			var e = g.h(r, c), w = g.hPainted(e);
 			var left = Math.max(vw(r - 1, c), vw(r, c)), right = Math.max(vw(r - 1, c + 1), vw(r, c + 1));
-			var lx = px(x + colLeft(c) - g.half(left) + (compare(mine, hRank(r, c - 1)) > 0 ? 0 : left));
-			var rx = px(x + colLeft(c + 1) - g.half(right) + (compare(mine, hRank(r, c + 1)) >= 0 ? right : 0));
+			var lx = px(x + colLeft(c) - g.half(left) + (through(mine, hRank(r, c - 1), false, c == 0 ? EDGE : g.hStyle[g.h(r, c - 1)] == "hidden" ? HIDDEN : OPEN, vRank(r - 1, c), vRank(r, c)) ? 0 : left));
+			var rx = px(x + colLeft(c + 1) - g.half(right) + (through(mine, hRank(r, c + 1), true, c + 1 == cols ? EDGE : g.hStyle[g.h(r, c + 1)] == "hidden" ? HIDDEN : OPEN, vRank(r - 1, c + 1), vRank(r, c + 1)) ? right : 0));
 			var ty = px(y + rowTop(r) - g.half(w));
 			segments.push({x: lx, y: ty, w: rx - lx, h: w, across: true, style: g.hStyle[e], color: g.hColor[e], rank: mine});
 		}
 		segments.sort((a, b) -> compare(a.rank, b.rank));
 		for (s in segments) segment(p, path, s.x, s.y, s.w, s.h, s.across, s.style, s.color);
 	}
+
+	// (a segment runs through a junction, at its start or its end: over the one of its line on the other side
+	// (the earlier when they rank alike); none there: where there is no border; at the table's edge where it is
+	// as wide as those across; after a hidden one where it won over them, before one always)
+	static function through(mine:Array<Float>, other:Null<Array<Float>>, end:Bool, beyond:Int, across0:Null<Array<Float>>,
+			across1:Null<Array<Float>>):Bool {
+		if (other != null) return compare(mine, other) >= (end ? 0 : 1);
+		return switch beyond {
+			case EDGE: (across0 == null || mine[0] >= across0[0]) && (across1 == null || mine[0] >= across1[0]);
+			case HIDDEN: end || compare(mine, across0) > 0 && compare(mine, across1) > 0;
+			case _: true;
+		}
+	}
+
+	static inline var OPEN = 0;
+	static inline var EDGE = 1;
+	static inline var HIDDEN = 2;
 
 	// (above 0: a ranks over b, none under any)
 	static function compare(a:Null<Array<Float>>, b:Null<Array<Float>>):Int {

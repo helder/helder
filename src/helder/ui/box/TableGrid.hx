@@ -85,14 +85,15 @@ class TableGrid {
 		if (style == "none" || width <= 0) return false;
 		if (oldStyle == "none" || oldWidth <= 0) return true;
 		if (width != oldWidth) return width > oldWidth;
-		return STRENGTH.indexOf(style) < STRENGTH.indexOf(oldStyle);
+		return strength(style) > strength(oldStyle);
 	}
 
 	static final STRENGTH = ["double", "solid", "dashed", "dotted", "ridge", "outset", "groove", "inset"];
 
-	// (how strong a style is in a conflict: the stronger the higher)
-	public static inline function strength(style:String):Int
-		return STRENGTH.length - STRENGTH.indexOf(style);
+	// (how strong a style is in a conflict, the stronger the higher: inset as ridge and outset as groove, as
+	// the collapsing model draws them, Chromium's)
+	public static function strength(style:String):Int
+		return STRENGTH.length - STRENGTH.indexOf(style == "inset" ? "ridge" : style == "outset" ? "groove" : style);
 
 	public function offerH(line:Int, column:Int, width:Float, style:String, color:Int, from = -1) {
 		var k = h(line, column);
