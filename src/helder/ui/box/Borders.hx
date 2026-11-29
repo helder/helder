@@ -69,10 +69,10 @@ class Borders {
 	}
 
 	// the shaded half of a groove, ridge, inset or outset in c (Chromium's CalculateBorderStyleColor): darker,
-	// unless already as dark as #202020, else lighter, unless already as light as #ebebeb
+	// unless already as dark as #202020; lighter only where it is that dark (black: #545454), else itself
 	public static function shade(c:Int, darker:Bool):Int {
-		var l = luminance(c);
-		return darker ? (l > 0.014443844 ? dark(c) : c) : (l < 0.83077 ? light(c) : c);
+		var dim = luminance(c) <= 0.014443844;
+		return darker ? (dim ? c : dark(c)) : (dim ? light(c) : c);
 	}
 
 	static function luminance(c:Int):Float {
@@ -198,7 +198,7 @@ class Borders {
 				case "solid":
 					p.fill(wedge, Paint.solid(c));
 				case "inset" | "outset":
-					p.fill(wedge, Paint.solid((st == "inset") == topLeft ? dark(c) : c));
+					p.fill(wedge, Paint.solid(shade(c, (st == "inset") == topLeft)));
 				case "double" if (widths[k] >= 3):
 					p.save();
 					p.clip(wedge);
@@ -221,11 +221,11 @@ class Borders {
 					var outer = new Path();
 					rect(outer, x, y, w, h, r);
 					rect(outer, x + half[3], y + half[0], w - half[3] - half[1], h - half[0] - half[2], inset(r, half[0], half[1], half[2], half[3]));
-					p.fill(outer, Paint.solid(outerDark ? dark(c) : c), true);
+					p.fill(outer, Paint.solid(shade(c, outerDark)), true);
 					var inner = new Path();
 					rect(inner, x + half[3], y + half[0], w - half[3] - half[1], h - half[0] - half[2], inset(r, half[0], half[1], half[2], half[3]));
 					rect(inner, x + l, y + t, w - l - rt, h - t - b, inset(r, t, rt, b, l));
-					p.fill(inner, Paint.solid(outerDark ? c : dark(c)), true);
+					p.fill(inner, Paint.solid(shade(c, !outerDark)), true);
 					p.restore();
 				case "dotted" | "dashed":
 					p.save();
