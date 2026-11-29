@@ -108,6 +108,8 @@ class AttrMacro {
 			case _:
 		}
 		enums_ = [];
+		// (display's own: a value read may be grid, StyleAttrs.display)
+		add("display", ["helder", "ui", "view", "StyleAttrs", "display"]);
 		for (f in styleProperties()) {
 			add(f.name, ["helder", "ui", "view", "StyleAttrs", "set"]);
 			var e = enumKeys(f.type);
@@ -116,6 +118,20 @@ class AttrMacro {
 		for (n in ["backgroundColor", "flex", "inset"]) add(n, ["helder", "ui", "view", "StyleAttrs", "set"]);
 		return table_ = t;
 	}
+
+	// (a display's value that may be Grid: Grid or "grid" written, or one read, which may be; Flex, Block,
+	// None, null or their strings, chosen between, are not)
+	public static function gridValue(e:Expr):Bool
+		return switch e.expr {
+			case EConst(CIdent("Flex" | "Block" | "None" | "null")) | EConst(CString("flex" | "block" | "none", _)): false;
+			case EField({expr: EConst(CIdent("Display"))} | {expr: EField(_, "Display")}, "Flex" | "Block" | "None"): false;
+			case EParenthesis(x) | ECheckType(x, _) | EMeta(_, x): gridValue(x);
+			case ETernary(_, a, b) | EIf(_, a, b) if (b != null): gridValue(a) || gridValue(b);
+			case ESwitch(_, cases, d):
+				Lambda.exists(cases, c -> c.expr == null || gridValue(c.expr)) || d != null && gridValue(d);
+			case EBlock(es) if (es.length > 0): gridValue(es[es.length - 1]);
+			case _: true;
+		}
 
 	// the message for an attribute none of ui's elements has: the name meant (Vocabulary)
 	public static function unknown(name:String):String

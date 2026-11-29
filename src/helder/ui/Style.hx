@@ -436,7 +436,11 @@ final class Props {
 		for (k in Reflect.fields(p)) {
 			var v:Dynamic = Reflect.field(p, k);
 			switch k {
-				case "display": o.display = v;
+				case "display":
+					#if !macro
+					if (v == Grid) Grids.use();
+					#end
+					o.display = v;
 				case "flexDirection": o.flexDirection = v;
 				case "flexWrap": o.flexWrap = v;
 				case "alignItems": o.alignItems = v;
@@ -676,13 +680,8 @@ final class Style {
 			case EObjectDecl(f): f;
 			case _: return false;
 		}
-		for (f in fields) {
-			if (StringTools.startsWith(f.field, "grid") || grid(f.expr)) return true;
-			if (f.field == "display") switch f.expr.expr {
-				case EConst(CIdent("Grid")) | EField(_, "Grid"): return true;
-				case _:
-			}
-		}
+		for (f in fields)
+			if (StringTools.startsWith(f.field, "grid") || grid(f.expr) || f.field == "display" && helder.ui.view.AttrMacro.gridValue(f.expr)) return true;
 		return false;
 	}
 

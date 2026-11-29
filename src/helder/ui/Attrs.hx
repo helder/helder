@@ -75,11 +75,17 @@ class Attrs {
 					g.checked = props(v.checked);
 					g.mixed = props(v.mixed);
 					p.group = g;
-				case _: if (!set(p, k, v)) throw 'helder.ui: a style has no field $k';
+				case _:
+					grids(k, v);
+					if (!set(p, k, v)) throw 'helder.ui: a style has no field $k';
 			}
 		}
 		return p;
 	}
+
+	// (grid linked where an attribute makes one: display grid, read when the program runs)
+	public static function grids(name:String, v:Dynamic)
+		if (name == "display" && v != null && (Std.isOfType(v, String) ? key(v) == "grid" : (v : Display) == Grid)) Grids.use();
 
 	// whether a name is a style attribute's
 	public static function styles(name:String):Bool

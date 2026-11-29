@@ -386,6 +386,15 @@ class Plan<E> {
 		return x == null ? null : hole(target.thunk(x));
 	}
 
+	// (a style attribute's value: the renderer's own where it is known, Renders' styleOf, bound as what it is
+	// made of; in an agnostic literal as it is, a call marked true where it may be an object, objectStyle, which
+	// a renderer typing its styles reads apart)
+	function style(x:E):E {
+		if (inner() == null) return reactive(x);
+		var of = target.styleOf(inner(), x);
+		return target.mayRead(x) ? target.thunk(of) : of;
+	}
+
 	// a component's literal prop as its slot's read (bound when the prop reads), else as given
 	function liveProp(name:String, value:E, at:LiveAt, reads:Bool):E {
 		if (!target.liveOn() || Live.fixed(name)) return value;
@@ -420,7 +429,7 @@ class Plan<E> {
 				if (event) target.call(Host, "listen", [e, target.string(name, ap), v], ap);
 				else switch name {
 					case "key": null;
-					case "style": target.call(Host, "setStyle", [e, v], ap);
+					case "style": target.call(Host, "setStyle", inner() == null ? [e, v, target.bool(true)] : [e, target.styleOf(inner(), v)], ap);
 					case "ref": target.call(Runtime, "attr", [e, target.string(name, ap), v], ap);
 					case _: target.call(Host, "setProperty", [e, target.string(name, ap), v], ap);
 				}
@@ -435,7 +444,8 @@ class Plan<E> {
 				if (!event && target.liveOn() && !Live.fixed(name)) x = target.liveIn(x);
 				// (states: a function of a part's states, its own style: set once, not bound, as a neutral element's)
 				if (name == "states") return target.call(Host, "setProperty", [e, target.string(name, ap), hole(x)], ap);
-				if (!event && name != "ref" && name != "key") x = reactive(x);
+				var object = name == "style" && inner() == null && target.objectStyle(x);
+				if (name == "style") x = style(x) else if (!event && name != "ref" && name != "key") x = reactive(x);
 				if (event) x = target.handler(x, name, renderer, null, ap);
 				var plain = !event && name != "ref" && name != "key" && name != "style" && target.isPlain(x);
 				var h = hole(x);
@@ -443,7 +453,7 @@ class Plan<E> {
 				else switch name {
 					case "key": null;
 					case "ref": target.call(Runtime, "ref", [e, h], ap);
-					case "style": target.call(Runtime, "style", [e, h], ap);
+					case "style": target.call(Runtime, "style", object ? [e, h, target.bool(true)] : [e, h], ap);
 					// (a value never reactive: its hole set as a literal is)
 					case _ if (plain): target.call(Host, "setProperty", [e, target.string(name, ap), h], ap);
 					case _: target.call(Runtime, "prop", [e, target.string(name, ap), h], ap);
@@ -551,8 +561,9 @@ class Plan<E> {
 				}
 				var live = event || envValue(a.value) ? null : liveAttr(name, v, LAttr(a.at, name));
 				if (live != null) return target.call(Neutral, "prop", [e, target.string(tag), target.string(name, ap), live], ap);
+				// (a style written as text: an object's, Renders' styleOf)
 				event ? target.call(Neutral, "listen", [e, target.string(tag), target.string(name, ap), v],
-					ap) : target.call(Neutral, "property", [e, target.string(tag), target.string(name, ap), v], ap);
+					ap) : target.call(Neutral, "property", [e, target.string(tag), target.string(name, ap), v].concat(name == "style" ? [target.bool(true)] : []), ap);
 			case AExpr(code, at):
 				var x = target.code(code, at, inner(), true);
 				// (a literal, or tag and id, one renderer's only (ui's Node.find, a page's id): in each pass,
@@ -560,7 +571,7 @@ class Plan<E> {
 				if (!event && name != "ref" && target.isLiteral(x)) {
 					var live = liveAttr(name, x, LExpr);
 					if (live != null) return target.call(Neutral, "prop", [e, target.string(tag), target.string(name, ap), live], ap);
-					return target.call(Neutral, "property", [e, target.string(tag), target.string(name, ap), x], ap);
+					return target.call(Neutral, "property", [e, target.string(tag), target.string(name, ap), x].concat(name == "style" ? [target.bool(true)] : []), ap);
 				}
 				if (!event && target.liveOn() && !Live.fixed(name)) x = target.liveIn(x);
 				// (an agnostic literal's code has no scope: a hole)
@@ -568,7 +579,8 @@ class Plan<E> {
 					return target.call(Neutral, "property", [e, target.string(tag), target.string(name, ap), renderer == null ? hole(x) : x], ap);
 				// (states: a function of a part's states, its own style: set once, not bound)
 				if (name == "states") return target.call(Neutral, "property", [e, target.string(tag), target.string(name, ap), hole(x)], ap);
-				if (!event && name != "ref") x = reactive(x);
+				var object = name == "style" && inner() == null && target.objectStyle(x);
+				if (name == "style") x = style(x) else if (!event && name != "ref") x = reactive(x);
 				if (event) x = target.handler(x, name, renderer, tag, ap);
 				// (a ref typed by the node it gets: ui's element's, else a Part, any renderer's)
 				if (name == "ref") x = target.ref(x, renderer == UI ? Vocabulary.node(tag) : Vocabulary.PART);
@@ -578,8 +590,8 @@ class Plan<E> {
 				// (a part made only for a ref given)
 				else if (name == "ref") target.partRef(e, h, ap);
 				// (a value never reactive: its hole set as a literal is)
-				else if (plain) target.call(Neutral, "property", [e, target.string(tag), target.string(name, ap), h], ap);
-				else target.call(Neutral, "prop", [e, target.string(tag), target.string(name, ap), h], ap);
+				else if (plain) target.call(Neutral, "property", [e, target.string(tag), target.string(name, ap), h].concat(object ? [target.bool(true)] : []), ap);
+				else target.call(Neutral, "prop", [e, target.string(tag), target.string(name, ap), h].concat(object ? [target.bool(true)] : []), ap);
 			case ASpread(_, at):
 				target.error("markup: a neutral element's attributes are named (no spread: each one realised when compiled)", {at: at, length: 3});
 		}
@@ -676,6 +688,10 @@ interface Target<E> {
 	// an embedded expression ({...}), at an offset of the root literal, its own
 	// literals for renderer; null: empty (an error if required)
 	function code(code:String, at:Int, renderer:Null<String>, required:Bool):Null<E>;
+	// a style attribute's value as renderer takes it, where it is written (Renders' styleOf)
+	function styleOf(renderer:String, value:E):E;
+	// whether a style attribute's value, of an agnostic literal, may be an object (not an instance of a class)
+	function objectStyle(value:E):Bool;
 	// a number or a double-quoted string, as written
 	function isLiteral(e:E):Bool;
 	// a value of a type never reactive (set once, not bound)

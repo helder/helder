@@ -35,6 +35,11 @@ class GridFlow implements FormattingContext {
 	public function new(flow:BlockFlow)
 		this.flow = flow;
 
+	// Grid layout linked: called by the code that makes a grid (a style or
+	// sheet that says display: grid), so a program that never does has none.
+	public static function use()
+		Contexts.grids = f -> new GridFlow(f);
+
 	public function layout(box:Box, space:Space):Int {
 		var key = Math.isNaN(space.fixedWidth) ? space.width : -1 - space.fixedWidth;
 		var reusable = box.flags & Box.ESCAPES == 0 && space.fragmentation == null;
