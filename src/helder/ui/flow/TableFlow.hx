@@ -176,9 +176,15 @@ class TableFlow implements FormattingContext {
 				}
 			}
 		}
-		g.columns = g.colBoxes.length;
+		// (columns past the last a cell reaches left out, as Chromium leaves them: no width, no spacing; with no
+		// cells, the columns' own)
+		g.columns = g.cells.length == 0 ? g.colBoxes.length : 0;
 		for (r in g.slots) if (r.length > g.columns) g.columns = r.length;
 		for (cell in g.cells) if (cell.col + cell.cols > g.columns) g.columns = cell.col + cell.cols;
+		if (g.colBoxes.length > g.columns) {
+			g.colBoxes.resize(g.columns);
+			g.colGroups.resize(g.columns);
+		}
 		while (g.colBoxes.length < g.columns) {
 			g.colBoxes.push(null);
 			g.colGroups.push(null);
