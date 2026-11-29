@@ -106,8 +106,16 @@ class BlockLines {
 					placedTops = [];
 					placed = 0;
 					for (k in 0...floats.length) {
-						bottoms.push(space.placeFloat(floats[k], oy + (k < tops.length ? tops[k] : 0)) - oy);
-						placedTops.push(space.floatTop - oy);
+						var b = space.placeFloat(floats[k], oy + (k < tops.length ? tops[k] : 0)) - oy, top = space.floatTop - oy;
+						// (one after content on its line pushed down beside the line: below the line at once)
+						if (k < at.length && !at[k].leading && top > at[k].y + 0.01 && top < at[k].bottom - 0.01 && space.unplace != null) {
+							space.unplace(1);
+							tops[k] = at[k].bottom;
+							b = space.placeFloat(floats[k], oy + tops[k]) - oy;
+							top = space.floatTop - oy;
+						}
+						bottoms.push(b);
+						placedTops.push(top);
 						placed++;
 					}
 				}
