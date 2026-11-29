@@ -6,17 +6,22 @@ package helder.test;
 // case is already on disk (Property keeps it before it runs): the next
 // run replays it first. Eval and wasm32-wasi have no watchdog.
 //
-// Memory is each case's: its footprint against its own start, the
-// collector's garbage of the cases before taken out by a full collection
-// when it has drifted half the budget (a soak's 940,000 cases tripped a
-// budget against the property's start, a collection giving back all but
-// 40 KB). The watchdog's reading during a case is its peak (a blow-up:
-// 1.7 GB in one glyph); after it, what it kept once collected (a leak).
+// Memory is each case's: the collector's heap against its own start, the
+// garbage of the cases before taken out by a full collection when it has
+// drifted half the budget (a soak's 940,000 cases tripped a budget against
+// the property's start, a collection giving back all but 40 KB). The heap,
+// not the process's resident memory: pages a collection freed stay resident
+// on Linux, so a case that kept nothing read 19 MB over AtomsModel's 10.
+// After a case, what it kept once collected is held to the budget (a
+// leak). During it the watchdog reads its peak, garbage no collection has
+// taken yet included (a 299-op AtomsModel case rose 12 MB, keeping under 10),
+// so that reading only ends it past four budgets (a blow-up: 1.7 GB in one
+// glyph).
 class Guard {
 	static var since = -1.0;
 	static var limit = 0.0;
 	static var budget = 0.0;
-	// (the case's start, and the footprint when last collected)
+	// (the case's start, and the heap when last collected)
 	static var base = -1.0;
 	static var floor = 0.0;
 	static var over:Null<String->Void>;
@@ -45,7 +50,7 @@ class Guard {
 
 	public static function enter() {
 		if (budget > 0) {
-			var m = resident();
+			var m = heap();
 			if (m >= 0 && m - floor > budget / 2) m = floor = collected();
 			base = m;
 		}
@@ -57,10 +62,10 @@ class Guard {
 		since = -1;
 		var b = base, f = over;
 		base = -1;
-		if (b < 0 || f == null || resident() - b <= budget) return;
+		if (b < 0 || f == null || heap() - b <= budget) return;
 		var m = collected();
 		floor = m;
-		if (m - b > budget) f('a case kept ${Math.round(m - b)} MB after a full collection (the footprint against its start), over $budget MB');
+		if (m - b > budget) f('a case kept ${Math.round(m - b)} MB after a full collection (the heap against its start), over $budget MB');
 	}
 
 	static function loop()
@@ -69,16 +74,26 @@ class Guard {
 			var f = over, s = since, b = base;
 			if (f == null || s < 0) continue;
 			if (haxe.Timer.stamp() - s > limit) f('a case ran over $limit s: hung');
-			var m = b >= 0 ? resident() : -1;
-			if (m >= 0 && m - b > budget) f('the footprint rose ${Math.round(m - b)} MB during a case (against its start, its garbage included), over $budget MB');
+			var m = b >= 0 ? heap() : -1;
+			if (m >= 0 && m - b > budget * 4) f('the heap rose ${Math.round(m - b)} MB during a case (against its start, its garbage included), over ${budget * 4} MB');
 		}
 
-	// (resident memory after a full collection)
+	// (the heap after a full collection)
 	static function collected():Float {
 		#if (target.name == "hxmc")
 		hxmc.NativeGc.collect(true);
 		#end
+		return heap();
+	}
+
+	// the collector's heap in MB (its objects, live and not yet collected),
+	// the resident memory where there is no such count
+	static function heap():Float {
+		#if (target.name == "hxmc" && !eval)
+		return hxmc.GcStats.liveBytes() / 1048576;
+		#else
 		return resident();
+		#end
 	}
 
 	// the process's resident memory in MB, -1 where unknown
