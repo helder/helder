@@ -371,6 +371,18 @@ class Ui extends ScrollHost {
 	inline function layoutRun(root:Node, width:Float, height:Float, text:TextEngine, ?scrollers:Array<Node>):Bool
 		return NodeBoxes.run(root, width, height, text, scrollers, scale);
 
+	// (nodes whose style or attributes changed since: resolved once each, before layout)
+	final unsettled:Array<Node> = [];
+
+	@:access(helder.ui.Node) function resolveUnsettled() {
+		var i = 0;
+		while (i < unsettled.length) {
+			var n = unsettled[i++];
+			if (n.unresolved && n.ui == this) n.resolveNow();
+		}
+		unsettled.resize(0);
+	}
+
 	public function update() {
 		helder.ui.motion.Motions.updating = true;
 		for (f in beforeUpdate.copy())
@@ -378,6 +390,7 @@ class Ui extends ScrollHost {
 		if (platform != null) platform.poll();
 		// (the frame: what was written since lands first, helder.view.graph)
 		helder.view.graph.Graph.flush();
+		resolveUnsettled();
 		// (a touch's scroll let go moving: its glide's since the last)
 		if (touchScroll.gliding) @:privateAccess touchScroll.glide(now() * 1000);
 		// (a font replaced: every text laid out again)

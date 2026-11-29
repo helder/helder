@@ -524,6 +524,8 @@ export declare class Node {
 	// its style resolved in its states, its theme and what it inherits from its parent: what layout, paint and
 	// the rest of helder.ui read (the engine's typed style)
 	readonly used: unknown;
+	// its style resolved in its states, its theme and what it inherits from its parent: what layout, paint and
+	// the rest of helder.ui read (the engine's typed style)
 	readonly parent: Node | null;
 	// (a leaf's: one empty array shared by all, replaced by its own when a child comes)
 	readonly children: Node[];
