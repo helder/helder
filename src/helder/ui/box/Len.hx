@@ -19,12 +19,22 @@ class Lens {
 			case Auto: auto;
 			case Px(v): v;
 			case Percent(p): Math.isNaN(base) ? auto : p * base / 100;
-			case Calc(n):
-				if (Math.isNaN(base) && CssCalc.hasPercent(n)) auto else switch CssCalc.simplify(n, null, Math.isNaN(base) ? 0 : base) {
-					case Value(v, _): v;
-					case _: auto;
-				}
+			case Calc(n): calc(n, base, auto);
 		}
+
+	// (helder.ui's own p% + px summed here; any other tree CssCalc's, linked where one is made)
+	static function calc(n:CssCalcNode, base:Float, auto:Float):Float {
+		if (Math.isNaN(base) && CssCalc.hasPercent(n)) return auto;
+		var b = Math.isNaN(base) ? 0 : base;
+		switch n {
+			case Sum([Value(p, "%"), Value(px, "px")]): return p * b / 100 + px;
+			case Word(_): return auto;
+			case _:
+		}
+		var f = CssCalc.length ?? throw "calc(): not linked (CssCalc.use)";
+		var v = f(n, b);
+		return Math.isNaN(v) ? auto : v;
+	}
 
 	public static inline function isAuto(l:Len):Bool
 		return l.match(Auto);

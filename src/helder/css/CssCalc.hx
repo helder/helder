@@ -40,6 +40,18 @@ class CssCalc {
 	static inline var BASES = 7;
 	static inline var PERCENT = 6;
 
+	// A length's calc() against its percentage base: simplify's, linked by
+	// what makes a calc() tree (use: the parser, a compiled sheet,
+	// interpolation, a computed position), so a program whose lengths are
+	// never one has no simplify. NaN: not a length.
+	public static var length:Null<(CssCalcNode, Float) -> Float> = null;
+
+	public static function use()
+		length = (n, base) -> switch simplify(n, null, base) {
+			case Value(v, _): v;
+			case _: Math.NaN;
+		}
+
 	public static function isMath(name:String):Bool
 		return FUNCTIONS.contains(Css.lower(name));
 
@@ -47,6 +59,7 @@ class CssCalc {
 	// channels: the identifiers that are numbers to come (a relative colour's
 	// r, g, b, alpha...), each a Word in the tree until bound.
 	public static function parse(v:CssValue, ?channels:Array<String>):Null<CssCalcNode> {
+		use();
 		var outer = words;
 		words = channels;
 		try {

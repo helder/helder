@@ -125,6 +125,7 @@ class CssInterpolate {
 	static function mix(x:CssTerm, y:CssTerm, t:Float):Null<CssTerm> {
 		var a = node(x), b = node(y);
 		if (a == null || b == null) return null;
+		CssCalc.use();
 		var sum = CssCalc.simplify(Sum([Product([a, Value(1 - t, "")]), Product([b, Value(t, "")])]));
 		return switch sum {
 			case Value(v, "%"): Percentage(v);

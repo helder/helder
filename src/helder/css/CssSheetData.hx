@@ -461,6 +461,7 @@ private class Reader extends CssPacked {
 				CssTerm.Url(v, list(str));
 			case 7: CssTerm.Color(color());
 			case 8:
+				CssCalc.use();
 				var c = calc(), type = str();
 				var range:Null<CssRange> = null;
 				if (bool()) {
