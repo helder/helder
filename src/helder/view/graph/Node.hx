@@ -56,12 +56,12 @@ class Node<T> extends Owner implements Read.Reader<T> {
 	var staged:Null<T> = null;
 	var stagedIn:Null<Tx> = null;
 	// (a write waiting for the flush)
-	var pendingValue:Null<T> = null;
+	var pendingValue(get, set):Null<T>;
 	var hasPending = false;
 	// (a computed: no committed value yet; its async in flight, for that transaction)
 	var uninit = false;
 	var pendingIn:Null<Tx> = null;
-	var awaiting:Null<Awaitable<Dynamic>> = null;
+	var awaiting(get, set):Null<Awaitable<Dynamic>>;
 	var asked = 0;
 	var answer:Dynamic = null;
 	var answerFailed = false;
@@ -74,7 +74,7 @@ class Node<T> extends Owner implements Read.Reader<T> {
 	var state = CLEAN;
 	var error:Dynamic = null;
 	var hasError = false;
-	var stagedError:Dynamic = null;
+	var stagedError(get, set):Dynamic;
 	// (the exception the last error came as: where it was thrown)
 	var thrown:Null<haxe.Exception> = null;
 	var stagedFailed = false;
@@ -87,7 +87,7 @@ class Node<T> extends Owner implements Read.Reader<T> {
 	var run = 0;
 	var kept = 0;
 	// (the node its last run stopped at, not ready: an equal answer of it still runs it again)
-	var stalledOn:Null<Node<Dynamic>> = null;
+	var stalledOn(get, set):Null<Node<Dynamic>>;
 	// (its function running, its sources reconciled after: the run's to settle, not let go under it)
 	var computing = false;
 	var added:Null<Array<Node<Dynamic>>> = null;
@@ -109,8 +109,8 @@ class Node<T> extends Owner implements Read.Reader<T> {
 	var queued = false;
 	var toApply = false;
 	// (a render effect waiting on a value not ready: the transaction it blocks, or the boundary that caught it)
-	var blockedIn:Null<Tx> = null;
-	var caughtBy:Null<Boundary> = null;
+	var blockedIn(get, set):Null<Tx>;
+	var caughtBy(get, set):Null<Boundary>;
 	// (an unowned memo nothing observes: the commit it was last computed after)
 	var tick = -1;
 	// (a derived signal: its written value kept until a source changes)
@@ -120,7 +120,7 @@ class Node<T> extends Owner implements Read.Reader<T> {
 	// (a computed's frame on screen: its last committed run's children and
 	// cleanups, kept while a replacement is in flight, disposed when one
 	// lands (a value or an error); and whether its current run is that frame)
-	var retired:Null<Owner> = null;
+	var retired(get, set):Null<Owner>;
 	var shown = false;
 	// its home: the store it was made in (Atoms; null: the default), what a
 	// computation runs in; its initial value, another store's node of it made
@@ -987,4 +987,61 @@ class Node<T> extends Owner implements Read.Reader<T> {
 		}
 		Atoms.current = saved;
 	}
+	// (what few nodes have: a write waiting, an async in flight, a staged error, a wait, a retired frame)
+	var extra:Null<Extra> = null;
+
+	inline function get_pendingValue():Null<T>
+		return extra == null ? null : extra.pendingValue;
+
+	function set_pendingValue(v:Null<T>):Null<T>
+		return v == null && extra == null ? v : (extra ??= new Extra()).pendingValue = v;
+
+	inline function get_awaiting():Null<Awaitable<Dynamic>>
+		return extra == null ? null : extra.awaiting;
+
+	function set_awaiting(v:Null<Awaitable<Dynamic>>):Null<Awaitable<Dynamic>>
+		return v == null && extra == null ? v : (extra ??= new Extra()).awaiting = v;
+
+	inline function get_stagedError():Dynamic
+		return extra == null ? null : extra.stagedError;
+
+	function set_stagedError(v:Dynamic):Dynamic
+		return v == null && extra == null ? v : (extra ??= new Extra()).stagedError = v;
+
+	inline function get_stalledOn():Null<Node<Dynamic>>
+		return extra == null ? null : extra.stalledOn;
+
+	function set_stalledOn(v:Null<Node<Dynamic>>):Null<Node<Dynamic>>
+		return v == null && extra == null ? v : (extra ??= new Extra()).stalledOn = v;
+
+	inline function get_blockedIn():Null<Tx>
+		return extra == null ? null : extra.blockedIn;
+
+	function set_blockedIn(v:Null<Tx>):Null<Tx>
+		return v == null && extra == null ? v : (extra ??= new Extra()).blockedIn = v;
+
+	inline function get_caughtBy():Null<Boundary>
+		return extra == null ? null : extra.caughtBy;
+
+	function set_caughtBy(v:Null<Boundary>):Null<Boundary>
+		return v == null && extra == null ? v : (extra ??= new Extra()).caughtBy = v;
+
+	inline function get_retired():Null<Owner>
+		return extra == null ? null : extra.retired;
+
+	function set_retired(v:Null<Owner>):Null<Owner>
+		return v == null && extra == null ? v : (extra ??= new Extra()).retired = v;
+}
+
+// what few graph nodes have (Node.extra), apart from what each has
+private class Extra {
+	public var pendingValue:Dynamic = null;
+	public var awaiting:Null<Awaitable<Dynamic>> = null;
+	public var stagedError:Dynamic = null;
+	public var stalledOn:Null<Node<Dynamic>> = null;
+	public var blockedIn:Null<Tx> = null;
+	public var caughtBy:Null<Boundary> = null;
+	public var retired:Null<Owner> = null;
+
+	public function new() {}
 }
