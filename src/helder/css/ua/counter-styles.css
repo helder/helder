@@ -42,7 +42,7 @@
 @counter-style katakana-iroha { system: alphabetic; symbols: '\30A4' '\30ED' '\30CF' '\30CB' '\30DB' '\30D8' '\30C8' '\30C1' '\30EA' '\30CC' '\30EB' '\30F2' '\30EF' '\30AB' '\30E8' '\30BF' '\30EC' '\30BD' '\30C4' '\30CD' '\30CA' '\30E9' '\30E0' '\30A6' '\30F0' '\30CE' '\30AA' '\30AF' '\30E4' '\30DE' '\30B1' '\30D5' '\30B3' '\30A8' '\30C6' '\30A2' '\30B5' '\30AD' '\30E6' '\30E1' '\30DF' '\30B7' '\30F1' '\30D2' '\30E2' '\30BB' '\30B9'; suffix: '\3001'; }
 @counter-style disc { system: cyclic; symbols: '\2022'; suffix: ' '; }
 @counter-style circle { system: cyclic; symbols: '\25E6'; suffix: ' '; }
-@counter-style square { system: cyclic; symbols: '\25AA'; suffix: ' '; }
+@counter-style square { system: cyclic; symbols: '\25A0'; suffix: ' '; }
 @counter-style disclosure-open { system: cyclic; symbols: '\25BE'; suffix: ' '; }
 @counter-style disclosure-closed { system: cyclic; symbols: '\25B8'; suffix: ' '; }
 @counter-style cjk-earthly-branch { system: fixed; symbols: '\5B50' '\4E11' '\5BC5' '\536F' '\8FB0' '\5DF3' '\5348' '\672A' '\7533' '\9149' '\620C' '\4EA5'; suffix: '\3001'; fallback: cjk-decimal; }
