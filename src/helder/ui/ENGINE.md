@@ -33,9 +33,9 @@ and fast.
 | 7 | Paged media: fragmentation, PagedView, margin boxes, GCPM | done for checkpoint 1 (#375–#442): pages, margin boxes, running heads, cross-references, tables, floats, flex and grid across pages, monolithic overflow |
 | 8 | HTML→PDF end to end | done: `helder pdf` and `PagedView.toPdf()`; real text, outline, links, colour fonts, SVG as vectors, deduplicated images |
 
-## Where it stands (2026-11-27, evening)
+## Where it stands (2026-11-29)
 
-- **WPT gate (`css-reftests`):** 7,875 of 9,046 pass, 1,171 pending with reasons, 150 skipped; box conformance (Taffy) 4,792 of 5,232.
+- **WPT gate (`css-reftests`):** 8,124 of 9,046 pass (main after #581; #582 brings 8,229); box conformance (Taffy) 4,792 of 5,232. WPT's css/ has ~39,450 tests (~25,800 reftests); the gate's 9,046 are the reftests in scope.
 - **Values:** 19,924 of 20,206 WPT value rows; interpolation 3,500 of 4,456.
 - **Against WeasyPrint** (tests/pdf-docs): 98.5–100% per document with exact metrics (#453), identical page breaks.
 - **Documents in a window, against browsers** (tests/bench/results/document.md, measured on one Mac, pages served locally): the HTML Standard loads in 1.9 s (Chromium 1.8, Ladybird 4.2), relayouts at a new width in ~207 ms (Chromium 139, Ladybird 294), and holds 843 MB RSS (Chromium 1,176, Ladybird 2,298). On the ECMAScript spec, War and Peace and Japanese pitch accent helder uses less memory than both browsers; load is faster than both on the first two.
@@ -44,12 +44,53 @@ and fast.
 
 ## Next
 
-1. **After the switch**: static subtrees as templates; CSS transitions on helder.ui's motion clock (deterministic for scenarios); the controls' looks finished as Styles.
-2. **Owed with an unlocked screen**: the real-input `document-window` run (six pages) and SystemLayersWindowCheck.
-3. **Engine gaps by stage** (the gate's pending reasons): tables (~580), generated content and positioning tails, inline and bidi, floats, the rest of paged, SVG (`<text>`, patterns, masks, filters).
-4. **WeasyPrint features still missing**: footnotes, multi-column layout (also ~1,100 css-break tests), http(s) resources in `helder pdf`, PDF/UA and PDF/A.
-5. **CSS animations**: `@keyframes` and `animation-*` (transitions first, on motion's clock).
-6. **Async scrolling ahead**: the compositor scrolls at most a viewport past what was recorded while the program is busy; Chromium records a larger interest area.
+1. **HTML everywhere (direction, 2026-11-29)**: markup's lowercase tags are
+   HTML (`helder.dom` elements in one document per window, styled by the
+   cascade), capitalised names are components, and no wrapper is needed: an
+   HTML tag in JSX links the DOM and the cascade by use, as grid and calc()
+   are (#578, #579). helder.ui's other lowercase elements (text, span,
+   scroll, image, field, textarea, button, p, h1…) go: HTML or components
+   (`Icon`, `Glass`, `WebView`) take their place; `view` stays only if the
+   experiment below says so. helder.ui stays the app runtime: windows,
+   input and focus, text editing, accessibility, compositing and scrolling,
+   motion, actions and menus, platform pieces, components.
+   - **First, the experiment**: todo and mail in plain HTML against today's
+     helder.ui (interleaved ops, allocation, size), with the cascade made
+     cheap where the cascade's power isn't used:
+     1. a literal inline `style` compiled at build time, as `Style.of` is;
+     2. no matching where no compiled sheet can match an element (rules by
+        tag, class and id known at build time), no matcher linked without
+        sheets;
+     3. style sharing for repeated elements (Blink's matched-properties
+        cache, what templates did for fast nodes);
+     4. shadow roots as a cascade boundary for components;
+     5. `helder.dom`'s Element slimmed as Node was (#580).
+     Within about 1.1–1.2× of helder.ui and a small size cost: `view` goes and
+     the port is all HTML. Else the profile says which of 1–5 is next, or
+     `view` stays as the fast path below the DOM.
+   - **Then**: a JSX renderer onto `helder.dom` (both kinds in one tree, one
+     box tree: selection, focus, hit testing, a11y across), CSS modules
+     registered with the window's cascade, typed HTML intrinsics in
+     TypeScript, `examples/ts-document` as the getting-started, the in-repo
+     programs ported by hand. Open: which controls are HTML and CSS (button,
+     input, checkbox, select) and which stay components (data grid, code
+     editor, virtual lists).
+2. **Resizing long documents, no estimates** (#588: the whole page laid out
+   before a frame at a new width, so the scroll extent is exact; the HTML
+   Standard's resize frames 287 ms median, 1.8 s across its 767 px media
+   query):
+   - **A. the last frame kept while relayout runs** (as Safari does in a live
+     resize): the finished frame and its exact extent stay on screen, the
+     layout at the new width is made off the frame loop and swapped in whole;
+   - **B. full relayout faster**: paragraphs' text kept across widths
+     (~760 ms of the 1.8 s), restyle at a media query (~500 ms), GC (~350 ms);
+     toward Chromium's 139 ms forced relayout and 271 ms real resize.
+3. **After the switch**: static subtrees as templates; CSS transitions on helder.ui's motion clock (deterministic for scenarios); the controls' looks finished as Styles.
+4. **Owed with an unlocked screen**: the real-input `document-window` run (six pages) and SystemLayersWindowCheck.
+5. **Engine gaps by stage** (the gate's pending reasons): tables (~580), generated content and positioning tails, inline and bidi, floats, the rest of paged, SVG (`<text>`, patterns, masks, filters).
+6. **WeasyPrint features still missing**: footnotes, multi-column layout (also ~1,100 css-break tests), http(s) resources in `helder pdf`, PDF/UA and PDF/A.
+7. **CSS animations**: `@keyframes` and `animation-*` (transitions first, on motion's clock).
+8. **Async scrolling ahead**: the compositor scrolls at most a viewport past what was recorded while the program is busy; Chromium records a larger interest area.
 
 ## Decisions
 
