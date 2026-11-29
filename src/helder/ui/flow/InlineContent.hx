@@ -385,6 +385,8 @@ class InlineContent {
 	public static inline var ANYWHERE = 64;
 	// (a box's: its unicode-bidi opens and closes controls, in the text as Blink has them)
 	public static inline var CONTROLS = 128;
+	// (a text item in an override: unicode-bidi: bidi-override's or isolate-override's, the innermost embedding)
+	public static inline var OVERRIDE = 256;
 
 	public inline function flags(i:Int):Int
 		return iFlags[i];
@@ -861,10 +863,14 @@ class InlineContent {
 			at.push(-1);
 		}
 		if (forced >= 0) control(forced);
+		// (whether the innermost embedding is an override, the root's at the bottom)
+		var overrides = [forced >= 0];
 		for (i in 0...items) {
 			switch kind(i) {
 				case Open:
 					open.push(i);
+					var ub = styles[iStyle[i]].unicodeBidi();
+					if (ub != Normal) overrides.push(ub == BidiOverride || ub == IsolateOverride);
 					var cs = opening(styles[iStyle[i]]);
 					if (cs.length > 0 && cs[0] >= 0x2066 && cs[0] <= 0x2068) {
 						pending.push(marks.length);
@@ -876,6 +882,7 @@ class InlineContent {
 				case Close:
 					if (open.length > 0) {
 						var o = open.pop();
+						if (styles[iStyle[o]].unicodeBidi() != Normal && overrides.length > 1) overrides.pop();
 						var cs = closing(styles[iStyle[o]]);
 						if (cs.length > 0 && cs[cs.length - 1] == 0x2069) {
 							pending.push(marks.length);
@@ -896,6 +903,7 @@ class InlineContent {
 						for (c in opening(styles[iStyle[o]]))
 							control(c);
 				case _:
+					iFlags[i] = overrides[overrides.length - 1] ? iFlags[i] | OVERRIDE : iFlags[i] & ~OVERRIDE;
 					var u = iStart[i];
 					while (u < iEnd[i]) {
 						var c = StringTools.fastCodeAt(text, u), len = 1;
@@ -1208,7 +1216,7 @@ class InlineContent {
 			switch pKind.get(p) {
 				case WORD | SPACE:
 					var f = iFont[i];
-					var rtl = iLevel[i] & 1 == 1 && pKind.get(p) == WORD ? InlineShaper.RTL : 0;
+					var rtl = pKind.get(p) != WORD ? 0 : (iLevel[i] & 1 == 1 ? InlineShaper.RTL : 0) | (iFlags[i] & OVERRIDE != 0 ? InlineShaper.OVERRIDE : 0);
 					var e = shaper.shape(fonts.set(f), f, text, pStart[p], pEnd[p], rtl, letterSpacing(i), wordSpacing(i));
 					pEntry[p] = e;
 					pWidth[p] = shaper.width(e);
