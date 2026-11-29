@@ -279,19 +279,62 @@ class BoxPainter {
 		if (b.flags & (Box.EMPTY | Box.COLLAPSED) == Box.EMPTY && s.rare.emptyCells == "hide") return;
 		var part = s.part;
 		Borders.shadows(p, s, x, y, w, h, false);
-		var cells = part == BoxStyle.ROW || part == BoxStyle.ROW_GROUP || part == BoxStyle.COLUMN || part == BoxStyle.COLUMN_GROUP ? gridCells(id, b, x, y, w, h, Borders.grid(p)) : null;
+		var track = part == BoxStyle.ROW || part == BoxStyle.ROW_GROUP || part == BoxStyle.COLUMN || part == BoxStyle.COLUMN_GROUP;
+		var cells = track ? gridCells(id, b, x, y, w, h, Borders.grid(p)) : null;
+		// (the cells that start in it and span out of it: its background over all of each, placed as in it)
+		var spans = track ? spanning(id, b, x, y, w, h, part == BoxStyle.ROW || part == BoxStyle.ROW_GROUP) : null;
+		var area:Null<Array<Float>> = null;
+		if (spans != null) {
+			if (cells == null) (cells = new Path()).rect(x, y, w, h);
+			area = [x, y, w, h];
+			for (c in spans) {
+				cells.rect(c[0], c[1], c[2], c[3]);
+				var x1 = Math.max(area[0] + area[2], c[0] + c[2]), y1 = Math.max(area[1] + area[3], c[1] + c[3]);
+				area[0] = Math.min(area[0], c[0]);
+				area[1] = Math.min(area[1], c[1]);
+				area[2] = x1 - area[0];
+				area[3] = y1 - area[1];
+			}
+		}
 		if (cells != null) {
 			p.save();
 			p.clip(cells);
 		}
 		// (a block's fragment in a fragmentainer: its start or end in another, box-decoration-break: slice)
 		var noTop = f.start(id) == Box.NO_START, noBottom = f.end(id) == Box.NO_END;
-		if (b != order.canvas || !propagate) Backgrounds.paint(p, s, x, y, w, h, image, null, false, false, noTop, noBottom, svg);
+		if (b != order.canvas || !propagate) Backgrounds.paint(p, s, x, y, w, h, image, area, false, false, noTop, noBottom, svg);
 		if (cells != null) p.restore();
 		Borders.shadows(p, s, x, y, w, h, true);
 		// (rows, columns and their groups have no borders of their own but collapsed; collapsed ones are the table's)
 		if (b.flags & Box.COLLAPSED == 0 && (part == 0 || part == BoxStyle.CELL || part == BoxStyle.CAPTION))
 			Borders.paint(p, s, x, y, w, h, false, false, noTop, noBottom);
+	}
+
+	// (the table's cells that start in a row's, column's or group's rectangle (a row's: down; a column's: across,
+	// from the right in a right-to-left table) and reach out of it: their rectangles; null: none)
+	function spanning(id:Int, b:Box, x:Float, y:Float, w:Float, h:Float, row:Bool):Null<Array<Array<Float>>> {
+		var t = b.parent;
+		while (t != null && !(t.kind == Container && t.style.inner == BoxStyle.TABLE)) t = t.parent;
+		var k = id;
+		while (k >= 0 && f.box(k) != t) k = f.parent(k);
+		if (t == null || k < 0) return null;
+		var out:Null<Array<Array<Float>>> = null, rtl = t.style.rtl, e = 0.01;
+		function walk(n:Int) {
+			var c = f.first(n);
+			while (c >= 0) {
+				if (f.box(c).style.part == BoxStyle.CELL) {
+					var a = f.absolute(c), cw = f.width(c), ch = f.height(c);
+					var starts = row ? a.y >= y - e && a.y < y + h - e && a.x < x + w && a.x + cw > x
+						: (rtl ? a.x + cw > x + e && a.x + cw <= x + w + e : a.x >= x - e && a.x < x + w - e) && a.y < y + h && a.y + ch > y;
+					var out_ = row ? a.y + ch > y + h + e : a.x < x - e || a.x + cw > x + w + e;
+					if (starts && out_) (out ??= []).push([a.x, a.y, cw, ch]);
+				} else
+					walk(c);
+				c = f.next(c);
+			}
+		}
+		walk(k);
+		return out;
 	}
 
 	// (a row's, column's or group's background shows in its cells, not in the spacing between them, §17.5.1:
