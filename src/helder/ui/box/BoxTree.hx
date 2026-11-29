@@ -213,6 +213,12 @@ class BoxTree {
 		if (el.localName == "body") b.flags |= Box.BODY;
 		if (el.namespaceURI == SVG) b.flags |= Box.INLINE_SVG;
 		if (el.namespaceURI == XHTML && el.localName == "iframe") b.flags |= Box.EMBEDDED_DOCUMENT;
+		// (a canvas: its bitmap, transparent with nothing drawn on it, its width and height attributes' size, 300 by 150
+		// by default, HTML's)
+		if (el.namespaceURI == XHTML && el.localName == "canvas") {
+			var w = number(el.getAttribute("width")), h = number(el.getAttribute("height"));
+			b.image = new Bitmap(w < 0 ? 300 : w, h < 0 ? 150 : h);
+		}
 	}
 
 	// (an HTML integer attribute, -1 where it is none or isn't one)
@@ -310,7 +316,7 @@ class BoxTree {
 		var inlineLevel = s.outer == BoxStyle.INLINE;
 		if (html) switch el.localName {
 			case "br": return Break;
-			case "img" | "iframe": return inlineLevel ? InlineReplaced : BlockReplaced;
+			case "img" | "iframe" | "canvas": return inlineLevel ? InlineReplaced : BlockReplaced;
 			case "object" if (el.hasAttribute("data") && (load(el.getAttribute("data")) != null || vector(el.getAttribute("data")) != null)):
 				return inlineLevel ? InlineReplaced : BlockReplaced;
 			case _:
