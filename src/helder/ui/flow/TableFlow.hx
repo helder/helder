@@ -1040,10 +1040,12 @@ class TableFlow implements FormattingContext {
 		}
 
 	// (no in-flow content: empty-cells hides its background and borders, §17.6.1.1)
+	// (white space kept, as white-space: pre keeps it, is content)
 	static function empty(b:Box):Bool {
 		var c = b.first;
 		while (c != null) {
 			if (c.kind != Text || !~/^[ \t\n\r\x0C]*$/.match(c.text)) return false;
+			if (c.text.length > 0 && c.style.text.collapse != Collapse && c.style.text.collapse != Discard) return false;
 			c = c.next;
 		}
 		return true;
