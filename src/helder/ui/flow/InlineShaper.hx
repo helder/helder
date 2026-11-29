@@ -20,6 +20,9 @@ class InlineShaper {
 	public static final shared = new InlineShaper();
 	public static inline var MAX_GLYPHS = 1 << 20;
 	public static inline var RTL = 1;
+	// (a word in a left-to-right override, unicode-bidi: bidi-override: its letters in their order, right to left
+	// ones too)
+	public static inline var OVERRIDE = 2;
 
 	public var generation(default, null) = 0;
 	public var entries(default, null) = 0;
@@ -186,8 +189,25 @@ class InlineShaper {
 
 	function add(fonts:FontSet, id:Int, word:String, flags:Int, letter:Float, space:Float, h:Int):Int {
 		var base = flags & RTL != 0 ? 1 : 0;
-		if (layout == null) layout = new TextLayout(word, fonts, 1, Math.NaN, null, 0, letter, space, base) else layout.reset(word, fonts, 1, Math.NaN, null, 0,
-			letter, space, base);
+		// (a left-to-right override's right-to-left letters: its code points reversed, shaped right to left, as
+		// Chromium draws them; from: each reversed unit's in the word)
+		var shaped = word, from:Null<Array<Int>> = null;
+		if (flags & (RTL | OVERRIDE) == OVERRIDE && helder.text.Bidi.hasRtl([for (k in 0...word.length) StringTools.fastCodeAt(word, k)])) {
+			var units = [], map = [], k = word.length;
+			while (k > 0) {
+				var len = k >= 2 && StringTools.fastCodeAt(word, k - 1) >= 0xDC00 && StringTools.fastCodeAt(word, k - 1) < 0xE000 ? 2 : 1;
+				for (j in k - len...k) {
+					units.push(String.fromCharCode(StringTools.fastCodeAt(word, j)));
+					map.push(k - len);
+				}
+				k -= len;
+			}
+			shaped = units.join("");
+			from = map;
+			base = 1;
+		}
+		if (layout == null) layout = new TextLayout(shaped, fonts, 1, Math.NaN, null, 0, letter, space, base) else layout.reset(shaped, fonts, 1, Math.NaN, null,
+			0, letter, space, base);
 		var l = layout;
 		var e = entries++;
 		if (e == eFont.length) growEntries();
@@ -206,7 +226,7 @@ class InlineShaper {
 			gAdvance[g] = l.glyphAdvance(i);
 			gDx[g] = l.glyphOffsetX(i);
 			gDy[g] = l.glyphOffsetY(i);
-			gCluster[g] = l.glyphCluster(i);
+			gCluster[g] = from == null ? l.glyphCluster(i) : from[l.glyphCluster(i)];
 			w += gAdvance[g];
 		}
 		// (a right-to-left word's glyphs from its left: its clusters descending,
