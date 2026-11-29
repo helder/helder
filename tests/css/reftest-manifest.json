@@ -1023,7 +1023,7 @@
 		"css/CSS2/borders/border-style-shorthand-001.xht": {},
 		"css/CSS2/borders/border-style-shorthand-002.xht": {"pending":"generated: 6741 pixels differ from Chromium's"},
 		"css/CSS2/borders/border-style-shorthand-003.xht": {"pending":"generated: 7429 pixels differ from Chromium's"},
-		"css/CSS2/borders/border-style-shorthand-004.xht": {},
+		"css/CSS2/borders/border-style-shorthand-004.xht": {"skip":"chromium: its 10 px dashes antialiased apart on macOS and Linux: 11 unexplained edge pixels on macOS, within the 10 on Linux"},
 		"css/CSS2/borders/border-top-001.xht": {},
 		"css/CSS2/borders/border-top-002.xht": {},
 		"css/CSS2/borders/border-top-003.xht": {},
