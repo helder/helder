@@ -259,7 +259,9 @@ class CssComputed {
 		return switch offset {
 			case null: Percentage(100);
 			case Percentage(p): Percentage(100 - p);
-			case Dimension(v, u): Calc(Sum([Value(100, "%"), Value(-v, u)]), "length-percentage", null);
+			case Dimension(v, u):
+				CssCalc.use();
+				Calc(Sum([Value(100, "%"), Value(-v, u)]), "length-percentage", null);
 			case _: null;
 		}
 	}
