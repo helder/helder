@@ -331,6 +331,20 @@ function tests() {
 			try b.styleAttr("textAlign", "sideways") catch (_:Dynamic) thrown = true;
 			equals(thrown, true);
 		});
+		test("a subtree built apart, then added: laid out with its attributes at the first update", () -> {
+			var ui = new Ui(null, 200, 200), box = new Node(), inner = new Node();
+			ui.update();
+			box.append(inner);
+			inner.styleAttr("padding", 20);
+			ui.root.append(box);
+			ui.update();
+			equals(inner.height, 40.0);
+			equals(box.height, 40.0);
+			// (an attribute taken off again: its box at once)
+			inner.styleAttr("padding", 0);
+			ui.update();
+			equals(inner.height, 0.0);
+		});
 		test("a content size: its keyword the box style's", () -> {
 			var s = Style.of({width: "min-content", maxWidth: "fit-content", flexBasis: "max-content"});
 			var ui = new Ui(null, 200, 200), n = node(s);

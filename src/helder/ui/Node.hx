@@ -331,11 +331,19 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 
 	// (resolved later: its window's next update, or when read)
 	function defer() {
-		if (!unresolved && ui != null) {
-			@:privateAccess ui.unsettled.push(this);
-			ui.requestFrame();
-		}
 		unresolved = true;
+		listToResolve();
+	}
+
+	// (on its window's list to resolve at the next update, before layout: also where it comes to one unresolved, a
+	// subtree built apart and added)
+	var listedToResolve = false;
+
+	function listToResolve() {
+		if (ui == null || listedToResolve) return;
+		listedToResolve = true;
+		@:privateAccess ui.unsettled.push(this);
+		ui.requestFrame();
 	}
 
 	// (its style and attributes, interned: resolved again where they changed)
@@ -395,7 +403,7 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		under = text;
 		passed = theme;
 		groupStates = group;
-		unresolved = adopted = false;
+		unresolved = adopted = listedToResolve = false;
 		styled ??= styleAttrs == null ? style : Attrs.styled(style, styleAttrs);
 		var s = Resolve.of(styled, states | group << Style.GROUP, text, scope(), kind()), was = used;
 		if (s != was) restyled(was, s);
@@ -532,6 +540,8 @@ class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) impleme
 		if (glassGroup != null) glassGroup.attach(u);
 		if (ui != null) ui.detached(this);
 		ui = u;
+		listedToResolve = false;
+		if (unresolved) listToResolve();
 		// (what it recorded before not copied: it may have changed while out)
 		paintedAt = -1;
 		if (u != null && autofocus) u.setFocus(this, false);
