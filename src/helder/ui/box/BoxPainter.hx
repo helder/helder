@@ -487,7 +487,11 @@ class BoxPainter {
 				if (out == NONE) out = [];
 				out.push(a.style);
 			}
-			if (a.kind == InlineBlock || a.kind == Container || a.style.floating || a.style.absolute) break;
+			// (not past an atomic inline, a float or an absolutely positioned box; through a flex, grid or table
+			// container to its in-flow children, Text Decoration 3 §2.1)
+			if (a.kind == InlineBlock || (a.kind == Container || a.kind == TableWrapper) && a.style.outer == BoxStyle.INLINE
+				&& a.style.inner != BoxStyle.TABLE_PART || a.style.floating || a.style.absolute)
+				break;
 			a = a.parent;
 		}
 		return out;
