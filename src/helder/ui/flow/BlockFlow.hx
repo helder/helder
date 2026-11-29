@@ -1416,6 +1416,26 @@ class BlockFlow implements FormattingContext {
 	// A relatively positioned box's offset (§9.4.3): left over right (right in
 	// right-to-left), top over bottom; a percentage of an indefinite height is 0.
 	public static function offset(box:Box, cbw:Float, cbh:Float):{x:Float, y:Float} {
+		var own = relativeOffset(box, cbw, cbh);
+		var hosts = box.splitInlines(), parent = box.floating ? box.parent : null;
+		if (hosts == null && (parent == null || parent.kind != Inline)) return own;
+		var x = own.x, y = own.y;
+		// (an inline's shift still reaches the blocks split out of it and floats laid out beside its lines)
+		if (hosts != null) for (host in hosts) {
+			var shift = relativeOffset(host, cbw, cbh);
+			x += shift.x;
+			y += shift.y;
+		}
+		while (parent != null && parent.kind == Inline) {
+			var shift = relativeOffset(parent, cbw, cbh);
+			x += shift.x;
+			y += shift.y;
+			parent = parent.parent;
+		}
+		return {x: x, y: y};
+	}
+
+	static function relativeOffset(box:Box, cbw:Float, cbh:Float):{x:Float, y:Float} {
 		var s = box.style;
 		if (s.position != "relative") return ZERO;
 		var left = s.inset(3), right = s.inset(1), top = s.inset(0), bottom = s.inset(2);
