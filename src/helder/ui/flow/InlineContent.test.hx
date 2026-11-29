@@ -118,6 +118,14 @@ function tests() {
 			r.finish();
 			equals(r.level(0), 2);
 		});
+		test("a short text's columns sized as it is finished, none refitted", () -> @:privateAccess {
+			var c = content(c -> c.addText("water the plants", ahem()));
+			equals(c.iKind.length, c.items + 4);
+			equals(c.breaks.length, c.text.length + 1);
+			var kinds = c.iKind;
+			c.compact();
+			equals(c.iKind == kinds, true);
+		});
 		test("an isolate's controls: its content at its own level", () -> {
 			var rtl = ahem(s -> {
 				s.dir = Rtl;
