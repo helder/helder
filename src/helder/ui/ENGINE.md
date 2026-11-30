@@ -101,7 +101,9 @@ makes redundant is deleted, not kept beside it.
       scroll container, damage per layer, the compositor fed by them);
    5. DocumentNode folded into Ui; helder.ui.Node, TextNode,
       ImageNode, NodeBoxes, NodePaint, Popup and the node scrollers,
-      gestures, motions and key contexts deleted.
+      gestures, motions and key contexts deleted. Done (2026-12-01):
+      Page is the window's host, the node world deleted; <Scene>,
+      <Sprites> and <video> on ReplacedContent.
 3. **The speed bar: on par with GPUI.** A simple document of plain `div`s
    with AOT-compiled styles should perform like GPUI (Zed's UI framework):
    startup, a frame after a change, adding many rows, scrolling, resize,
@@ -189,6 +191,40 @@ makes redundant is deleted, not kept beside it.
    Outside the web (windows, menus, tray, dock, global shortcuts, native
    blur and vibrancy, multi-window): small helder APIs, designed once.
    Gestures (pinch, pan, swipe) are a helder API over Pointer Events.
+**Owed: what the node world's deletion dropped** (2026-12-01), to come
+back on the document; the "restore what was dropped" step starts here:
+
+- with the paint layers: the compositor (async scroll on the display's
+  rate, the system layers: Core Animation, DirectComposition, Wayland
+  subsurfaces, Android's SurfaceControl, the browser's), scrollbars
+  (overlay, macOS's look, dragged), momentum and elastic overscroll,
+  damage per layer; video's system layers (AVSampleBufferDisplayLayer,
+  SurfaceControl, DirectComposition) with them;
+- gestures: a small helder API over Pointer Events (tap, pan, pinch,
+  long press), `touch-action`; OrbitControls and TransformGizmo over
+  `<Scene>` on it;
+- motion: transitions and Web Animations (the platform agent's item 5);
+- actions and keymaps: a small helder API over keyboard events (no web
+  shape), the native menu bar's model with it;
+- popups, menus, context menus and tooltips as top-layer elements
+  (`popover`, `dialog`);
+- native text views (macOS, iOS, Windows, the browser's editors) with
+  item 4's text editing; text selection by the pointer across elements
+  beyond the drag Page has;
+- Liquid Glass and the system backdrops on elements;
+- long documents laid out in slices on Page (the document-window lane,
+  bench document against Chromium);
+- the scenario monkey (random exploration) on Page;
+- PDF text selection (PdfText) on a document;
+- the devtools' source positions (Ui.nodesAt);
+- checks deleted with the node world: window layers (macOS, Windows,
+  Wayland, Android, the browser), glass, snapping, shapes and
+  transparency, two windows, the dark frame, ui-draw goldens, async and
+  iOS scroll, web scroll and glass pages, key click, Android touch,
+  Taffy's layout fixtures on documents, the soft, thread and motion
+  benches, the ui workloads of the bench lane, the Android video still,
+  the menus' check.
+
 **Later, to discuss first** (items 6 and 7, and restoring the checks
 dropped on `dom`: scenario and story tests, the damage, render-thread and
 async-scroll window checks, the controls gallery): how the examples,
