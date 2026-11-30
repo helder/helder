@@ -48,149 +48,111 @@ The goal: a very fast UI kit on top of the DOM, with every platform API web
 shaped (ideally one to one with the web's), and clean helder APIs only for
 what the web has no shape for. Everything is built in Haxe, with the same
 typed DOM there; TypeScript stays an alternative frontend onto it, as now.
-A TypeScript user writes `<div>`, CSS,
-`addEventListener('pointerdown')`, `element.animate()`; where the web stops
-(windows, menus, tray, native look) there is a small helder API, and a
-helder API may sit on top of web ones (gestures over Pointer Events).
+A TypeScript user writes `<div>`, CSS, `addEventListener('pointerdown')`,
+`element.animate()`; where the web stops (windows, menus, tray, native
+look) there is a small helder API, and a helder API may sit on top of web
+ones (gestures over Pointer Events).
 
 **How we work:** everything happens on the `dom` branch: agents push to it
-directly, no PRs, no waiting on CI; local lanes are the gate, CI once when
-`dom` merges into main. Tests are WPT, unit tests and property tests;
-benches and tests that lean on the archived programs are archived with
-them, not ported. Cleanup is part of every step: what the new shape
-makes redundant is deleted, not kept beside it.
+directly, no PRs, no waiting on CI; local lanes are the gate. Tests are
+WPT, unit tests and property tests. Cleanup is part of every step: what
+the new shape makes redundant is deleted, not kept beside it. **macOS
+first:** Windows, Linux, the web (wasm) and mobile are finished on those
+platforms later. **Examples, the site and the docs are the user's**, built
+once the package is ready; agents don't rebuild them.
 
-1. **Archive the examples and apps first.** `examples/` and `apps/` are
-   tagged (`archive/examples`) and removed from `dom`, with the benches,
-   goldens and lanes that only exist for them. They are rebuilt only once
-   the APIs below have settled, by hand, in the new shape.
-2. **HTML everywhere.** Markup's lowercase tags are HTML (`helder.dom`
-   elements in one document per window, styled by the cascade;
-   `UiWindow.run(<App/>, {title, width, height})` takes them directly,
-   `<Surface>` opens further windows);
-   capitalised names are components; an HTML tag in JSX links the DOM and
-   the cascade by use, as grid and calc() are (#578, #579). There are only
-   DOM nodes and components: today's fast nodes become `div`s (and other
-   elements) with styles compiled ahead of time; helder.ui's own lowercase
-   elements, `view` included, go. One JSX renderer onto `helder.dom`.
-   **The document is the window's root:** a window shows its
-   `helder.dom` document directly, not as a DocumentNode inside a tree
-   of helder.ui Nodes. helder.ui.Node, its tree, its layout and paint
-   walks and Ui's node-based hosting go; scrolling, compositing, damage
-   and per-element paint layers work on the document's boxes (one paint
-   walk). Extra windows, popups and overlays are documents (or top-layer
-   elements: `dialog`, `popover`) too. Steps, each leaving the lanes
-   green:
-   1. what draws itself in a document: a replaced element whose content
-      a program paints and hits (scene, sprite, video, a web view),
-      DocumentView's replaced content in place of their Nodes;
-   2. the node-only programs gone: window checks and benches of ui
-      Nodes deleted (owed: restored on the document, later), story,
-      scenario and the inspector on the document's elements;
-   3. popups, menus and overlays as top-layer elements (`popover`,
-      `dialog`);
-   4. a window's host on the document, Page (beside Ui until it goes):
-      DocumentNode's input, focus, selection and accessibility, the
-      viewport's scrolling, frames and paint onto the window's canvas;
-      UiWindow and UiEvents on it, story, scenario and the inspector
-      after; then its subsystems one at a time: input (DOM
-      events, focus, capture, touch-action), scrolling (the viewport
-      and scroll containers, momentum, scrollbars, the compositor's
-      async scroll), accessibility (DocumentAccess to the bridges),
-      paint (one walk over PaintOrder: layers per stacking context and
-      scroll container, damage per layer, the compositor fed by them);
-   5. DocumentNode folded into Ui; helder.ui.Node, TextNode,
-      ImageNode, NodeBoxes, NodePaint, Popup and the node scrollers,
-      gestures, motions and key contexts deleted. Done (2026-12-01):
-      Page is the window's host, the node world deleted; <Scene>,
-      <Sprites> and <video> on ReplacedContent.
-3. **The speed bar: on par with GPUI.** A simple document of plain `div`s
-   with AOT-compiled styles should perform like GPUI (Zed's UI framework):
-   startup, a frame after a change, adding many rows, scrolling, resize,
-   memory, binary size. GPUI is a guide to check against as we go, not a
-   ported bench suite (`bun run test bench divs`: tests/bench/results/divs.md).
-   The DOM is made cheap where its power isn't used, in the profile's
-   order: layout and allocations first (fewer boxes for plain text,
-   per-box and per-run temporaries, inline layout cached across widths
-   past the text's), then closed-world styles (for size and certainty),
-   then paint layers per element (a change records its subtree alone):
-   1. a literal inline `style` compiled at build time (done: CssInline);
-   2. closed-world styles: when an app's styles are all CSS modules (and
-      the UA sheet), every rule and class is known at build time, so an
-      element's style per state (`:hover`, `:focus`, `:active`...) is
-      computed then; at run time only state changes, inheritance, `var()`
-      and media/container queries remain. Typed module classes (`s.card`)
-      keep the world closed. What opens it (combinators and structural
-      selectors, class names from strings, CSS or HTML loaded at run
-      time) is compiled to targeted checks or links the full matcher by
-      use, and the build reports what each such selector costs.
-      Design (2026-11-30), one tree: the window's document is laid out
-      and painted by the engine's boxes whether its styles are compiled
-      or cascaded. DocumentView and BoxTree take their styles from a
-      source (DocumentStyles; BoxTree's part BoxStyles): the cascade's
-      (CascadeStyles) or compiled ones (CompiledStyles: HtmlStyles' tag
-      defaults, module classes by StyleModule and literal style, per
-      state, resolved by `Resolve.of` with CSS's defaults, Resolve.HTML;
-      an element styled again when its class, style, hidden or state
-      changes, its children where what they inherit changed). The
-      run-time cascade is installed only by what opens the world (a
-      style string made at run time, `<style>`, `innerHTML`/the parser,
-      `createElement` of a name known at run time, a module class
-      StyleModule can't hold), which swaps the source on the same
-      DocumentView (HtmlOpen.use, DocumentNode.recascade).
-      Done (2026-11-30): images, SVG, colour glyphs on a CPU canvas,
-      collapsed table borders, WOFF and accname's full names are linked
-      by use. The counter is 5.70 MB (4.26 MB wasm); bench divs' load
-      lays out in about 8 ms and 1,000 rows add in about 13 ms of
-      restyle (the cascade's 20–30). Splicing inserted rows' boxes in
-      place of remaking the tree measured slower (33 ms: a flex
-      container's relayout over 2,000 cached rows costs more than a
-      fresh one), left for the layout pass.
-      Pseudo-elements, lists and counters, tables and form controls,
-      SVG, descendant selectors and `composes` across files open the
-      world for now. Later: the cascade run at build time per (tag,
-      classes, state), its winning declarations stored and only
-      inheritance and values resolved when the program runs, for full
-      CSS fidelity on selectors keyed by tag, class and state;
-   3. style sharing for repeated elements (Blink's matched-properties
-      cache), static subtrees as templates;
-   4. shadow roots as the cascade boundary for components;
-   5. `helder.dom`'s Element slimmed as Node was (#580).
-4. **Controls.** What browsers have is HTML and CSS: `button`, `input`,
-   `textarea`, `select`, checkbox and radio, `dialog`, `details`, with
-   `appearance` and real text editing (IME, selection). What browsers
-   don't have (data grid, code editor, virtual list, tabs, split panes) is
-   a component: a custom element with a shadow root, slots and `part`s,
-   styled from outside as the web does.
-5. **Web-shaped platform APIs.** One to one with the web where it has a
-   shape (typed in Haxe; lib.dom's types in TypeScript), tested against
-   WPT's `dom/`, `uievents/`, `pointerevents/` and friends as the CSS side
-   is against its reftests:
-   - events: EventTarget, Pointer Events (with `touch-action`, pointer
-     capture), keyboard, focus, `input`/`beforeinput`, wheel, drag and drop;
-   - observers: ResizeObserver, IntersectionObserver, MutationObserver;
-     `matchMedia`, `prefers-color-scheme`, `requestAnimationFrame`;
-   - motion: CSS transitions and `@keyframes`, the Web Animations API
-     (`element.animate`, the document timeline), View Transitions; helder's
-     motion clock drives the timeline (deterministic in tests);
-   - long lists: `content-visibility: auto` and `contain-intrinsic-size`;
-   - Clipboard API, File System Access pickers, Notification, Fullscreen,
-     Pointer Lock, Gamepad, Web Audio, `<canvas>` with 2D and WebGPU
-     contexts (helder.scene inside a page), `fetch`, storage;
-   - accessibility first, right after item 3's first measurements: the
-     tree built from HTML semantics and ARIA as the W3C specs define it
-     (HTML-AAM's implicit roles, WAI-ARIA 1.2's roles, states and
-     properties, accname 1.2's names and descriptions, core-aam's mapping
-     to platform APIs), gated by WPT's `accname/`, `wai-aria/` and, where
-     it fits, `html-aam/` as a lane. The platform bridges kept from
-     helder.ui (AT-SPI, UI Automation, NSAccessibility, Android, iOS:
-     `helder.ui.access`) read the new tree, their checks restored from
-     `archive/examples` or history; helder.ui's tree model is its internal
-     form if it fits, and the scenario and story tests find what they tap
-     through it again.
-   Outside the web (windows, menus, tray, dock, global shortcuts, native
-   blur and vibrancy, multi-window): small helder APIs, designed once.
-   Gestures (pinch, pan, swipe) are a helder API over Pointer Events.
+### Done (2026-11-30 – 12-01)
+
+- **Archive:** `examples/`, `apps/`, `site/`, `docs/` tagged
+  (`archive/examples`) and removed with their lanes and benches.
+- **HTML everywhere:** lowercase tags are HTML in one document per window,
+  capitalised names components, one JSX renderer onto helder.dom;
+  helder.ui's own elements (`view` included) gone. An HTML tag's UA rules
+  and what they need (tables, markers, controls) are linked by the code
+  that creates the tag.
+- **The document is the window's root:** `UiWindow.run(<App/>, …)` shows
+  its document through Page (input as DOM events, focus, the viewport's
+  scrolling, paint onto the window's canvas). helder.ui.Node and its
+  tree, layout, paint, scrollers, popups, glass, gestures, motions and
+  actions are deleted (owed list below). `<Scene>`, `<Sprites>` (a
+  `<canvas>` whose ReplacedContent a program draws) and HTML's `<video>`.
+- **Styles:** literal `style="…"` compiled at build time (CssInline).
+  Closed-world styles, one tree: DocumentView and BoxTree take their
+  styles from a source, the cascade's (CascadeStyles) or compiled ones
+  (CompiledStyles: tag defaults, module classes and literal style per
+  state, resolved by `Resolve.of`; an element restyled when its class,
+  style, hidden or state changes). What opens the world (a run-time style
+  string, `<style>`, `innerHTML`/the parser, `createElement` of a run-time
+  name, a module class StyleModule can't hold) swaps the source on the
+  same view. Images, SVG, WOFF, colour glyphs and accname's full names
+  linked by use.
+- **Events and accessibility:** EventTarget, Event, UI and Pointer Events;
+  the accessibility tree from HTML-AAM, ARIA 1.2 and accname 1.2 (the
+  `aria` lane, 1,028 of 1,121), NSAccessibility on it. MutationObserver,
+  NodeIterator, TreeWalker, Range; WebIDL bindings for TypeScript.
+- **Numbers:** the counter 4.11 MB (main's 5.74, GPUI's 5.61); bench divs
+  (1,000 rows): load 8.3 ms, a text change 0.28, hover ~0, resize 0.14,
+  1,000 rows added 11.4 (GPUI: 18.3, 15, 15, 15, 34.4). The layout cache
+  holds across inserts.
+
+### Now, in order (macOS)
+
+The dom agent:
+1. **Paint layers and the compositor:** a layer per stacking context and
+   scroll container, damage per layer, one paint walk; async scroll,
+   scrollbars (overlay, macOS's look, dragged), momentum and elastic
+   overscroll.
+2. **Closed world for what apps use:** lists and counters, simple
+   descendant selectors (compiled to targeted checks). Tables,
+   pseudo-elements beyond markers and exotic selectors may keep taking
+   the cascade's path.
+3. **Controls:** `button`, text `input`, `textarea`, checkbox, radio,
+   `select` (its popup on the top layer), `details`, with `appearance` and
+   real editing: selection, copy and paste, IME.
+
+The platform agent:
+4. **The web APIs an app needs first:** typed DOM events in TypeScript
+   (lib.dom's types on handlers and `addEventListener`),
+   `requestAnimationFrame`, `matchMedia` and `prefers-color-scheme`,
+   ResizeObserver, CSS transitions on helder's motion clock, the
+   Clipboard API.
+5. **The top layer:** `dialog` (`showModal`, `::backdrop`, inert) and
+   `popover` (`showPopover`, light dismiss), CSS anchor positioning if it
+   fits; ready before the controls' `select`.
+
+The conformance agent: engine gaps by the gate's pending reasons (tables,
+generated content and positioning tails, inline and bidi, floats, paged,
+SVG).
+
+### After that
+
+- **The rest of the closed world:** the cascade run at build time per
+  (tag, classes, state), its winning declarations stored and only
+  inheritance and values resolved when the program runs (tables,
+  pseudo-elements, more selectors without opening the world); style
+  sharing and static subtrees as templates; shadow roots as the cascade
+  boundary; helder.dom's Element slimmed as Node was (#580).
+- **Components browsers don't have** (data grid, code editor, virtual
+  list, tabs, split panes): custom elements with a shadow root, slots and
+  `part`s.
+- **The rest of the web APIs:** WPT's `dom/`, `uievents/`,
+  `pointerevents/` as lanes; `@keyframes`, the Web Animations API, View
+  Transitions; IntersectionObserver; `content-visibility: auto`; drag and
+  drop, File System Access pickers, Notification, Fullscreen, Pointer
+  Lock, Gamepad, Web Audio, `<canvas>` with 2D and WebGPU contexts,
+  `fetch`, storage. Small helder APIs where the web stops: windows,
+  menus, tray and dock, global shortcuts, native backdrops, gestures over
+  Pointer Events, actions and keymaps over keyboard events.
+- **Hot reload as an API** other libraries build on (signals stay as they
+  are; React, Preact or Solid on the DOM later).
+- **Packages restructured** into a few Haxe libraries inside the one npm
+  package, each its own classpath and manifest, linked by what a program
+  imports: core (math, async, codecs), engine (dom, css, text, layout,
+  paint), pdf, os, gfx, ui (ui, view, web), scene (with physics and
+  sprites; 3D opt in), dev, and the host-side tools.
+- **The other platforms**, finished on them: Windows, Linux, the web,
+  mobile, with their accessibility bridges and IME.
+
 **Owed: what the node world's deletion dropped** (2026-12-01), to come
 back on the document; the "restore what was dropped" step starts here:
 
@@ -225,22 +187,9 @@ back on the document; the "restore what was dropped" step starts here:
   benches, the ui workloads of the bench lane, the Android video still,
   the menus' check.
 
-**Later, to discuss first** (items 6 and 7, and restoring the checks
-dropped on `dom`: scenario and story tests, the damage, render-thread and
-async-scroll window checks, the controls gallery): how the examples,
-the website and the docs are rebuilt, then green CI and the merge into
-main.
-
-6. **State and reactivity:** helder's signals stay as they are. Once the
-   DOM is good enough, libraries like React or Solid can run on it; for
-   that, hot reloading is an API other libraries build on (or are patched
-   to use), not something tied to helder's signals.
-7. **The getting-started:** `examples/ts-document` (plain TSX, CSS modules
-   registered with the window's cascade), then the archived programs
-   rebuilt by hand.
-8. **Engine gaps by stage** (the gate's pending reasons), one agent
-   chipping away: tables (~580), generated content and positioning tails,
-   inline and bidi, floats, the rest of paged, SVG.
+**The user's, later:** examples, the site, the docs and the
+getting-started (`examples/ts-document`), built on the package; then green
+CI and the merge into main.
 
 **Not now:** resizing long documents without estimates (#588's options),
 the WeasyPrint features still missing (footnotes, multi-column, http(s)
