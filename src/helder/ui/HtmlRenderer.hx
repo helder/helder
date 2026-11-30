@@ -48,8 +48,32 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 	}
 
 	public static function setStyle(el:Node, value:Dynamic) {
-		var e:Element = cast el, s = Html.style(value);
+		var e:Element = cast el;
+		if (Std.isOfType(value, CompiledStyle)) {
+			var c:CompiledStyle = value;
+			helder.css.CssInline.remember(c.text, c.sheet);
+			e.setAttribute("style", c.text);
+			return;
+		}
+		var s = Html.style(value);
 		if (s == "") e.removeAttribute("style") else e.setAttribute("style", s);
+	}
+
+	// a style where markup writes it: a literal's declarations compiled at
+	// build time; another, made when the program runs, parsed (the parser
+	// linked by its use)
+	public static macro function styleOf(value:haxe.macro.Expr):haxe.macro.Expr
+		return switch value.expr {
+			case EConst(CString(s, _)):
+				macro new helder.ui.HtmlRenderer.CompiledStyle($v{s}, helder.css.CssTheme.sheet($v{"*{" + s + "}"}));
+			case _:
+				macro helder.ui.HtmlRenderer.styleValue($value);
+		}
+
+	// a style made when the program runs: read by the parser
+	public static function styleValue(value:Dynamic):Dynamic {
+		helder.css.CssInline.parsing();
+		return value;
 	}
 
 	public static function listen(el:Node, name:String, handler:Dynamic)
@@ -74,4 +98,15 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 
 	public static inline function isNode(v:Dynamic):Bool
 		return Std.isOfType(v, Node);
+}
+
+// a literal style's text and its declarations, compiled
+class CompiledStyle {
+	public final text:String;
+	public final sheet:helder.css.CssSheet;
+
+	public function new(text, sheet) {
+		this.text = text;
+		this.sheet = sheet;
+	}
 }

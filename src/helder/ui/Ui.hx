@@ -49,8 +49,10 @@ import helder.ui.gesture.TouchScroll;
 // clicks as before.
 class Ui extends ScrollHost {
 	// the HTML document it shows, made when first asked for: styled by
-	// HTML's cascade (its user agent sheet, <style>, style attributes),
-	// filling the root and scrolled as a page is
+	// sheets compiled at build time (HTML's user agent sheet, the CSS
+	// modules) and its style attributes (markup's literals compiled too,
+	// helder.css.CssInline), no CSS parser linked but by use; filling the
+	// root and scrolled as a page is
 	public var document(get, never):helder.dom.Document;
 
 	var page:Null<helder.ui.box.DocumentNode> = null;
@@ -58,7 +60,8 @@ class Ui extends ScrollHost {
 	function get_document():helder.dom.Document {
 		if (page != null) return page.document;
 		var doc = new helder.dom.Document().implementation.createHTMLDocument();
-		var node = page = helder.ui.box.DocumentNode.html(doc);
+		var cascade = (d, media, _) -> helder.css.CssCascade.themed(d, [helder.css.CssUserAgentTheme.sheet()], {media: media, attributes: true});
+		var node = page = new helder.ui.box.DocumentNode(doc, cascade, helder.ui.box.DocumentView.every(null));
 		var scroller = new Node("scroll");
 		scroller.style = Style.of({overflow: Scroll, flexGrow: 1, minHeight: 0});
 		scroller.append(node);

@@ -66,9 +66,10 @@ class CssCascade {
 	// but one passed, no <style> or <link>, no style attribute, nothing
 	// parsed, so a program styled only so links no CSS tokenizer or parser.
 	// var() is substituted as ever.
-	public static function themed(doc:Document, sheets:Array<CssSheet>, ?options:{?media:CssMediaContext, ?share:Bool}):CssStyles {
+	// attributes: style attributes read, as CssInline has them (markup's literals compiled, others where a parser is linked)
+	public static function themed(doc:Document, sheets:Array<CssSheet>, ?options:{?media:CssMediaContext, ?share:Bool, ?attributes:Bool}):CssStyles {
 		var all = [for (s in sheets.concat(CssModule.sheets())) {sheet: s, media: null}];
-		var styles = @:privateAccess new CssStyles(doc, all, options?.media ?? CssMedia.PRINT, null, null);
+		var styles = @:privateAccess new CssStyles(doc, all, options?.media ?? CssMedia.PRINT, options?.attributes == true ? CssInline.declarations : null, null);
 		@:privateAccess styles.sharing = options?.share != false;
 		return styles;
 	}
