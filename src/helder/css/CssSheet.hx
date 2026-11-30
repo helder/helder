@@ -131,6 +131,10 @@ class CssSheet {
 		var name = Css.lower(d.name);
 		var p = CssGrammars.property(name);
 		if (p == null) return [];
+		if (CssStyles.usesAttr(d.value)) CssValues.typed ??= (syntax, text) -> {
+			var v = Css.values(text);
+			v.length > 0 && CssMatch.match(CssGrammars.of(Css.serialize(syntax)), v, []) != null ? v : null;
+		}
 		var value = CssValues.read(name, d.value);
 		if (value == null) return [];
 		// (a legacy name is its property; page-break-* sets break-*, Break 3 §3.4)

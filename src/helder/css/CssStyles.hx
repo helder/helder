@@ -201,6 +201,8 @@ class CssStyles {
 	static final NO_SELECTORS:Array<CssSelector> = [];
 	static final NO_RESULTS:Array<Bool> = [];
 	var sharing = true;
+	// (a rule substitutes attr(): styles shared only by elements of the same attributes)
+	var attrUses = false;
 	// (how styles came: shared from a sibling or cousin before matching, a
 	// cascade seen before, or worked out; distinct styles)
 	public var shares(default, null) = 0;
@@ -430,6 +432,7 @@ class CssStyles {
 		ruleSelectors.resize(0);
 		queries.resize(0);
 		viewportUnits = false;
+		attrUses = false;
 		watched.clear();
 		ids.clear();
 		pages.resize(0);
@@ -447,6 +450,16 @@ class CssStyles {
 		return {groups: out, styles: distinct};
 	}
 
+	// (whether values hold an attr() to substitute: no style shared across attributes then)
+	@:allow(helder.css) static function usesAttr(values:Array<CssValue>):Bool {
+		for (v in values) switch v {
+			case Function(name, inner, _, _): if (Css.lower(name) == "attr" || usesAttr(inner)) return true;
+			case Block(_, inner, _): if (usesAttr(inner)) return true;
+			case _:
+		}
+		return false;
+	}
+
 	// ---- an element's style
 
 	function style(el:Element, pseudo:Null<String>, parent:Null<CssStyle>, isRoot:Bool):CssStyle {
@@ -455,6 +468,8 @@ class CssStyles {
 		var lists = pseudo == null ? CssHints.lists(el) : null;
 		if (lists != null) hinted = hinted == null ? lists : hinted.concat(lists);
 		var hintKey = hinted == null || hinted.length == 0 ? "" : Std.string([for (d in hinted) [d.property, Std.string(d.value)]]);
+		// (a document whose rules substitute attr(): no style shared by elements whose attributes differ)
+		if ((attrUses || attribute != null && attribute.indexOf("attr(") >= 0) && el.hasAttributes()) hintKey += "\x01" + [for (n in el.getAttributeNames()) n + "=" + el.getAttribute(n)].join("\x00");
 		// (a sibling's or cousin's style, before matching)
 		var sig = sharing && pseudo == null && !isRoot ? signature(el) : null;
 		if (sig != null) {
@@ -693,12 +708,12 @@ class CssStyles {
 			var k = 0;
 			for (d in declarations(attribute)) out.push(candidate(d, Author, true, UNLAYERED, 0, k++));
 		}
-		return cascaded(out, parent, pseudo, isRoot, item);
+		return cascaded(out, parent, pseudo, isRoot, item, el);
 	}
 
 	// (a style of these candidates: sorted, mapped, worked out, its groups interned)
 	@:allow(helder.css)
-	function cascaded(out:Array<CssCandidate>, parent:Null<CssStyle>, pseudo:Null<String>, isRoot:Bool, item:Bool):CssStyle {
+	function cascaded(out:Array<CssCandidate>, parent:Null<CssStyle>, pseudo:Null<String>, isRoot:Bool, item:Bool, ?el:Element):CssStyle {
 		// best first: rank, then attached, layer, specificity, order
 		out.sort((a, b) -> {
 			if (a.rank != b.rank) return b.rank - a.rank;
@@ -708,6 +723,7 @@ class CssStyles {
 			return b.order - a.order;
 		});
 		var r = new CssResolver(this, parent, pseudo, isRoot, item);
+		r.element = el;
 		// (direction first, with the custom properties it may use: the logical
 		// properties map by it, Logical 1 §4; what working it out computed
 		// before the rest was there, forgotten)
@@ -888,6 +904,7 @@ class CssStyles {
 			case Style(selectors, declarations):
 				var o = order++, viewport = false;
 				for (d in declarations) if (viewportRelative(d)) viewport = true;
+				for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
 				if (viewport) viewportUnits = true;
 				var l = layer == null ? UNLAYERED : layers.get(key(origin, layer));
 				for (s in selectors) {

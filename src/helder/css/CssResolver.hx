@@ -27,6 +27,11 @@ class CssResolver {
 	final styles:CssStyles;
 	final parent:Null<CssStyle>;
 	final pseudo:Null<String>;
+	// (the element whose style it is: attr()'s, CssStyles sets it)
+	@:allow(helder.css.CssStyles) var element:Null<helder.dom.Element> = null;
+	// (attr()'s substitution, Values 5 §7.7, from its arguments and the element, null where nothing substitutes:
+	// CssValues installs it where it reads an attr(), so that otherwise none of it is linked)
+	@:allow(helder.css) static var attrs:Null<(args:Array<CssValue>, el:Null<helder.dom.Element>, fallback:Array<CssValue>->Null<Array<CssValue>>) -> Null<Array<CssValue>>> = null;
 	final root:Bool;
 	// (a flex or grid container's child, its parent box past display: contents: CssStyles knows)
 	final item:Bool;
@@ -436,6 +441,10 @@ class CssResolver {
 						case _:
 					}
 					if (got == null && fallback != null) got = substitute(fallback);
+					if (got == null) return null;
+					for (x in got) out.push(x);
+				} else if (n == "attr" && attrs != null) {
+					var got = attrs(args, element, substitute);
 					if (got == null) return null;
 					for (x in got) out.push(x);
 				} else {

@@ -41,7 +41,12 @@ class CssValues {
 				}
 			case _:
 		}
-		if (substitutes(values)) return arbitrary(values) ? Unresolved(Css.serialize(values)) : null;
+		// (attr() is substituted where it stands, but in content and string-set, whose attr() items read the element's
+		// attribute)
+		if (substitutes(values, name != "content" && name != "string-set")) {
+			if (CssStyles.usesAttr(values)) CssResolver.attrs ??= attr;
+			return arbitrary(values) ? Unresolved(Css.serialize(values)) : null;
+		}
 		// (flex: three numbers are grow, shrink and a basis, which a number but 0 can't be)
 		if (name == "flex") {
 			var items = [for (v in values) if (!isSpace(v)) v];
@@ -161,16 +166,65 @@ class CssValues {
 			case _: false;
 		}
 
-	// (var() or env() anywhere: the value is checked once substituted)
-	static function substitutes(values:Array<CssValue>):Bool {
+	// (an attribute's text as attr()'s type() asks, its tokens, null where they don't match: installed where sheets
+	// are parsed, so that a program of compiled sheets links no tokenizer)
+	@:allow(helder.css) static var typed:Null<(syntax:Array<CssValue>, text:String) -> Null<Array<CssValue>>> = null;
+
+	// (attr(name type(<syntax>) | unit, fallback), Values 5 §7.7: the element's attribute as the type's tokens, a
+	// number in the unit, else a string; missing or not of its type, the fallback, else nothing to substitute)
+	static function attr(args:Array<CssValue>, el:Null<helder.dom.Element>, substitute:Array<CssValue>->Null<Array<CssValue>>):Null<Array<CssValue>> {
+		var comma = -1;
+		for (k in 0...args.length) if (comma < 0 && isComma(args[k])) comma = k;
+		var head = [for (x in (comma < 0 ? args : args.slice(0, comma))) if (!isSpace(x)) x];
+		var fallback = comma < 0 ? null : args.slice(comma + 1);
+		inline function fall():Null<Array<CssValue>>
+			return fallback == null ? null : substitute(fallback);
+		var name:Null<String> = null, k = 0;
+		switch head {
+			// (a namespace prefix: none is known here, ns| names no attribute; |name the null namespace's)
+			case [Token(_.kind => Ident(_)), Token(_.kind => Delim("|")), Token(_.kind => Ident(_))]
+				| [Token(_.kind => Ident(_)), Token(_.kind => Delim("|")), Token(_.kind => Ident(_)), _]:
+				return fall();
+			case [Token(_.kind => Delim("|")), Token(_.kind => Ident(a))] | [Token(_.kind => Delim("|")), Token(_.kind => Ident(a)), _]:
+				name = a;
+				k = 2;
+			case _ if (head.length > 0):
+				switch head[0] {
+					case Token(_.kind => Ident(a)):
+						name = a;
+						k = 1;
+					case _: return null;
+				}
+			case _: return null;
+		}
+		var value = el == null || name == null ? null : el.getAttributeNS(null, name);
+		if (value == null) return fall();
+		var kind = k < head.length ? head[k] : null;
+		return switch kind {
+			case null: [Token(new CssToken(Str(value), 0, 0))];
+			case Function(f, syntax, _, _) if (Css.lower(f) == "type"):
+				var v = typed == null ? null : typed(syntax, value);
+				v ?? fall();
+			case Token(_.kind => Ident(u)) if (Css.lower(u) == "raw-string"): [Token(new CssToken(Str(value), 0, 0))];
+			case Token(_.kind => Ident(u)) | Token(_.kind => Delim(u = "%")):
+				var t = StringTools.trim(value), n = Std.parseFloat(t);
+				if (Math.isNaN(n) || !~/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.match(t)) fall()
+				else [Token(new CssToken(u == "%" ? Percentage(n, false, Std.string(n)) : Dimension(n, false, Std.string(n), u), 0, 0))];
+			case _: null;
+		}
+	}
+
+	// (var() or env() anywhere, attr() too where asked: the value is checked once substituted)
+	static function substitutes(values:Array<CssValue>, attr = false):Bool {
 		for (v in values) switch v {
 			case Function(name, inner, _, _):
 				var n = Css.lower(name);
-				if (n == "var" || n == "env" || substitutes(inner)) return true;
+				if (n == "var" || n == "env" || attr && n == "attr" || substitutes(inner, attr)) return true;
 			case Block(_, inner, _):
-				if (substitutes(inner)) return true;
+				if (substitutes(inner, attr)) return true;
 			case _:
 		}
 		return false;
 	}
+
 }
