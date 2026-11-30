@@ -164,15 +164,10 @@ class CssComputed {
 		"xx-small" => 9.0, "x-small" => 10.0, "small" => 13.0, "medium" => 16.0, "large" => 18.0, "x-large" => 24.0, "xx-large" => 32.0, "xxx-large" => 48.0
 	];
 
-	// (larger and smaller: the parent's size a step along the absolute-size
-	// table when it is one of its sizes, Fonts 4 §2.5; else, or past either
-	// end, by browsers' ratio of 1.2)
-	static function step(parent:Float, by:Int):Float {
-		var i = TABLE.findIndex(s -> Math.abs(s - parent) < 1e-6), k = i + by;
-		return i >= 0 && k >= 0 && k < TABLE.length ? TABLE[k] : by > 0 ? parent * 1.2 : parent / 1.2;
-	}
-
-	static final TABLE = [9.0, 10.0, 13.0, 16.0, 18.0, 24.0, 32.0, 48.0];
+	// (larger and smaller: the parent's size by browsers' ratio of 1.2, Fonts 4 §2.5's, as Chromium's, not a step
+	// along the absolute-size table)
+	static function step(parent:Float, by:Int):Float
+		return by > 0 ? parent * 1.2 : parent / 1.2;
 
 	static function term(t:CssTerm, calc:CssCalcContext, ?percent:Float):CssTerm
 		return switch t {
