@@ -1,0 +1,74 @@
+package helder.ui;
+
+import helder.dom.CharacterData;
+import helder.dom.Document;
+import helder.dom.Element;
+import helder.dom.Node;
+import helder.web.Html;
+
+// helder.view's renderer for helder.dom (helder.dom.Node names it:
+// @:rendered): markup's lowercase tags are HTML elements, made in the
+// document of the window that shows them. Attributes follow Html's rules
+// (className is class, a false flag no attribute), a style object is its
+// CSS text, on* listens (onClick: click, on:my-event: my-event), a marker
+// is a comment.
+class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
+	// (where elements are made: inserted elsewhere, they are adopted)
+	public static var document = new Document();
+
+	public static inline function createElement(tag:String):Node
+		return document.createElement(tag);
+
+	public static inline function createText(text:String):Node
+		return document.createTextNode(text);
+
+	public static inline function createMarker(name:String):Node
+		return document.createComment(name);
+
+	public static inline function setText(node:Node, text:String)
+		(cast node : CharacterData).data = text;
+
+	public static inline function holdsText(el:Node):Bool
+		return false;
+
+	public static function setProperty(el:Node, name:String, value:Null<Dynamic>) {
+		var e:Element = cast el;
+		switch name {
+			case "textContent":
+				e.textContent = value == null ? "" : Std.string(value);
+			case "innerHTML":
+				e.innerHTML = value == null ? "" : Std.string(value);
+			case _:
+				var n = Html.attributeName(name), v = Html.attributeValue(n, value);
+				if (v == null) e.removeAttribute(n) else e.setAttribute(n, v);
+		}
+	}
+
+	public static function setStyle(el:Node, value:Dynamic) {
+		var e:Element = cast el, s = Html.style(value);
+		if (s == "") e.removeAttribute("style") else e.setAttribute("style", s);
+	}
+
+	public static function listen(el:Node, name:String, handler:Dynamic)
+		el.addEventListener(eventName(name), handler);
+
+	// (onClick: click; on:my-event: my-event)
+	public static function eventName(name:String):String
+		return StringTools.startsWith(name, "on:") ? name.substr(3) : name.substr(2).toLowerCase();
+
+	public static inline function insert(parent:Node, node:Node, before:Null<Node>)
+		parent.insertBefore(node, before);
+
+	public static inline function remove(parent:Node, node:Node)
+		parent.removeChild(node);
+
+	public static inline function parentOf(node:Node):Null<Node>
+		return node.parentNode;
+
+	public static function arrange(parent:Node, nodes:Array<Node>, before:Node)
+		for (n in nodes)
+			parent.insertBefore(n, before);
+
+	public static inline function isNode(v:Dynamic):Bool
+		return Std.isOfType(v, Node);
+}
