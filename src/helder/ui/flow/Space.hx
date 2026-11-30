@@ -33,6 +33,9 @@ class Space {
 	// where a line at y of height h may go (y from the box's border box top; offset from its left),
 	// and how far down it widens (next: infinity when it doesn't): floats narrow it (null: the whole width)
 	public var lineWidth:Null<(y:Float, h:Float) -> Null<{offset:Float, width:Float, next:Float}>> = null;
+	// where the floats on a side (left, right, both) placed above before end, from the box's border box top: a br's
+	// clear, the line after it below them (null: no floats)
+	public var clearance:Null<(side:String, before:Float) -> Float> = null;
 	// a float met in a line at y (from the box's border box top): laid out and placed by the block; where
 	// its margin box ends
 	public var placeFloat:Null<(box:Box, y:Float) -> Float> = null;
@@ -89,6 +92,7 @@ class Space {
 		borders = null;
 		cellContentHeight = Math.NaN;
 		lineWidth = null;
+		clearance = null;
 		placeFloat = null;
 		unplace = null;
 		placeAbsolute = null;

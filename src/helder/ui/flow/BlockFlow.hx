@@ -365,6 +365,7 @@ class BlockFlow implements FormattingContext {
 				var next = ex.nextBelow(by + ly, lh);
 				return {offset: b.left - bx, width: b.right - b.left, next: next - by};
 			};
+			ls.clearance = (side, before) -> ex.empty ? 0.0 : ex.clear(side, by + before) - by;
 			var placed = [];
 			ls.placeFloat = (b, ly) -> {
 				placed.push(float(b, by + ly));

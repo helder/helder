@@ -72,6 +72,8 @@ class BlockLines {
 			return lw == null ? {offset: 0.0, width: width} : {offset: lw.offset - ox, width: lw.width};
 		});
 		constraints.floatEdge = lineWidth == null ? null : _ -> nextFloatEdge;
+		var clearance = space.clearance;
+		constraints.clearance = clearance == null ? null : (side, before) -> clearance(side, oy + before) - oy;
 		constraints.exactMetrics = space.exact;
 		constraints.lazyText = true;
 		try {

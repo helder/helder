@@ -107,10 +107,11 @@ class Exclusions {
 	}
 
 	// The bottom of the floats on a side ("left", "right", "both"): where clearance puts a box's top.
-	public function clear(side:String):Float {
+	// (before: only the floats placed above it, a br's, not the lines' after it)
+	public function clear(side:String, before = Math.POSITIVE_INFINITY):Float {
 		var bottom = Math.NEGATIVE_INFINITY;
 		for (k in 0...lefts.length) {
-			var hit = side == "both" || (side == "left" || side == "inline-start") == lefts[k];
+			var hit = (side == "both" || (side == "left" || side == "inline-start") == lefts[k]) && y0s[k] < before;
 			if (hit && y1s[k] > bottom) bottom = y1s[k];
 		}
 		return bottom;

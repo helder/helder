@@ -123,6 +123,11 @@ class LineBuilder {
 				}
 			}
 			y += h;
+			// (after a br that clears floats: the next line below them, CSS 2.1 §9.5.2)
+			if (cons.clearance != null && endFlags & FORCED != 0) {
+				var side = cleared(endP);
+				if (side != null) y = Math.max(y, cons.clearance(side, y));
+			}
 			if (clamped) {
 				clamped = false;
 				p = c.pieces;
@@ -138,6 +143,20 @@ class LineBuilder {
 		out.nextUnit = u;
 		out.nextForced = afterForced;
 		release();
+	}
+
+	// (the clear of the br a line that ends before piece p ends with; null: none)
+	function cleared(p:Int):Null<String> {
+		var j = p - 1;
+		while (j >= 0 && c.pieceKind(j) == InlineContent.ITEM) {
+			var i = c.pieceItem(j);
+			if (c.kind(i) == Break) {
+				var s = c.source(i), side = s == null ? "none" : s.style.clearSide;
+				return side == "left" || side == "right" || side == "both" ? side : null;
+			}
+			j--;
+		}
+		return null;
 	}
 
 	// (the content and layout let go: one builder for every layout, which would keep the last document whole)
