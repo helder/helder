@@ -13,27 +13,40 @@ import helder.css.CssSheet.CssSheetRule;
 // (HtmlRenderer's element factories, install), with what its rules need
 // (a table's layout, counters). A program that never makes a <table>
 // links neither its rules nor table layout; one that makes elements by a
-// name known only when it runs installs them all (everything). sheet is
-// the parts installed, in html.css's order; its version tells a cascade
-// to index it again (CssStyles).
+// name known only when it runs installs them all (everything). A part is
+// kept encoded until a cascade reads sheet (settle), so a program whose
+// window shows its elements without one (helder.ui's HtmlNodes) links no
+// sheet. sheet is the parts installed, in html.css's order; its version
+// tells a cascade to index it again (CssStyles).
 class CssUserAgentParts {
 	public static final sheet = @:privateAccess new CssSheet(UserAgent, null, []);
 	public static var version(default, null) = 0;
-	static final installed:Array<CssSheet> = [];
+	static final names:Array<String> = [];
+	static final pending:Array<{order:Array<Int>, data:String}> = [];
 	static final orders:Array<Int> = [];
 
-	// a part's rules, each its place in html.css: merged into sheet in that order
-	public static function add(order:Array<Int>, part:CssSheet) {
-		if (installed.indexOf(part) >= 0) return;
-		installed.push(part);
-		var rules = sheet.rules;
-		for (k in 0...part.rules.length) {
-			var at = 0;
-			while (at < orders.length && orders[at] < order[k]) at++;
-			orders.insert(at, order[k]);
-			rules.insert(at, part.rules[k]);
-		}
+	// a part, its rules encoded (CssSheetData), each with its place in html.css
+	public static function add(name:String, order:Array<Int>, data:String) {
+		if (names.indexOf(name) >= 0) return;
+		names.push(name);
+		pending.push({order: order, data: data});
 		version++;
+	}
+
+	// the parts added merged into sheet in html.css's order
+	public static function settle() {
+		if (pending.length == 0) return;
+		var rules = sheet.rules;
+		for (p in pending) {
+			var part = CssSheetData.decode(p.data);
+			for (k in 0...part.rules.length) {
+				var at = 0;
+				while (at < orders.length && orders[at] < p.order[k]) at++;
+				orders.insert(at, p.order[k]);
+				rules.insert(at, part.rules[k]);
+			}
+		}
+		pending.resize(0);
 	}
 
 	// the base's rules, installed with the first document so styled
@@ -97,28 +110,8 @@ class CssUserAgentParts {
 	static function part(tag:String):Expr {
 		var p = split().get(tag);
 		if (p == null) return macro null;
-		var name = "UaPart_" + (tag == "" ? "base" : tag);
-		var exists = try Context.getType("helder.css.themes." + name) != null catch (_:Dynamic) false;
-		if (!exists) {
-			var sheet = @:privateAccess new CssSheet(UserAgent, null, p.rules);
-			var pos = Context.currentPos();
-			Context.defineType({
-				pack: ["helder", "css", "themes"],
-				name: name,
-				pos: pos,
-				kind: TDClass(),
-				fields: [
-					{name: "cache", access: [AStatic], kind: FVar(macro :Null<helder.css.CssSheet>, macro null), pos: pos},
-					{
-						name: "get",
-						access: [APublic, AStatic],
-						kind: FFun({args: [], ret: macro :helder.css.CssSheet, expr: macro return cache ??= helder.css.CssSheetData.decode($v{CssSheetData.encode(sheet, false)})}),
-						pos: pos
-					}
-				]
-			});
-		}
-		return macro helder.css.CssUserAgentParts.add($v{p.order}, $p{["helder", "css", "themes", name]}.get());
+		var data = CssSheetData.encode(@:privateAccess new CssSheet(UserAgent, null, p.rules), false);
+		return macro helder.css.CssUserAgentParts.add($v{tag}, $v{p.order}, $v{data});
 	}
 	#end
 }

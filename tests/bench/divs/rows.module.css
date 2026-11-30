@@ -1,4 +1,4 @@
-.list { display: flex; flex-direction: column; gap: 2px; padding: 8px; font: 14px sans-serif; color: #18181b }
+.list { display: flex; flex-direction: column; gap: 2px; padding: 8px; font-size: 14px; font-family: sans-serif; color: #18181b }
 .row { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; background: #ffffff }
 .row:hover { background: #f4f4f5 }
 .done { color: #a1a1aa }

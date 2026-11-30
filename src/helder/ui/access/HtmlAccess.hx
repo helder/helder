@@ -1,7 +1,6 @@
 package helder.ui.access;
 
 import helder.css.CssProperty;
-import helder.css.CssStyles;
 import helder.dom.Element;
 import helder.dom.Node;
 
@@ -12,40 +11,23 @@ using StringTools;
 // HTML-AAM's implicit role, as a browser's computed role names it:
 // "generic", "none"), the accessible name and description (accname 1.2).
 // Hidden (display: none, visibility: hidden, aria-hidden, the hidden
-// attribute) from the cascade's styles when given, else from the DOM alone.
+// attribute) from the cascade's styles when given (HtmlLook), else from the
+// DOM alone.
 class HtmlAccess {
-	final styles:Null<CssStyles>;
+	final styles:Null<HtmlLook>;
 
-	public function new(?styles:CssStyles)
+	public function new(?styles:HtmlLook)
 		this.styles = styles;
 
 	// ---- roles
 
 	// WAI-ARIA 1.2's roles an author may give (abstract roles left out)
-	static final ROLES = [
-		"alert", "alertdialog", "application", "article", "banner", "blockquote", "button", "caption", "cell", "checkbox", "code", "columnheader",
-		"combobox", "comment", "complementary", "contentinfo", "definition", "deletion", "dialog", "directory", "document", "emphasis", "feed",
-		"figure", "form", "generic", "grid", "gridcell", "group", "heading", "image", "img", "insertion", "link", "list", "listbox", "listitem",
-		"log", "main", "mark", "marquee", "math", "menu", "menubar", "menuitem", "menuitemcheckbox", "menuitemradio", "meter", "navigation",
-		"none", "note", "option", "paragraph", "presentation", "progressbar", "radio", "radiogroup", "region", "row", "rowgroup", "rowheader",
-		"scrollbar", "search", "searchbox", "separator", "slider", "spinbutton", "status", "strong", "subscript", "suggestion", "superscript",
-		"switch", "tab", "table", "tablist", "tabpanel", "term", "textbox", "time", "timer", "toolbar", "tooltip", "tree", "treegrid", "treeitem",
-		"doc-abstract", "doc-acknowledgments", "doc-afterword", "doc-appendix", "doc-backlink", "doc-biblioentry", "doc-bibliography",
-		"doc-biblioref", "doc-chapter", "doc-colophon", "doc-conclusion", "doc-cover", "doc-credit", "doc-credits", "doc-dedication",
-		"doc-endnote", "doc-endnotes", "doc-epigraph", "doc-epilogue", "doc-errata", "doc-example", "doc-footnote", "doc-foreword", "doc-glossary",
-		"doc-glossref", "doc-index", "doc-introduction", "doc-noteref", "doc-notice", "doc-pagebreak", "doc-pagefooter", "doc-pageheader",
-		"doc-pagelist", "doc-part", "doc-preface", "doc-prologue", "doc-pullquote", "doc-qna", "doc-subtitle", "doc-tip", "doc-toc",
-		"graphics-document", "graphics-object", "graphics-symbol"
-	];
+	static final ROLES = "alert alertdialog application article banner blockquote button caption cell checkbox code columnheader combobox comment complementary contentinfo definition deletion dialog directory document emphasis feed figure form generic grid gridcell group heading image img insertion link list listbox listitem log main mark marquee math menu menubar menuitem menuitemcheckbox menuitemradio meter navigation none note option paragraph presentation progressbar radio radiogroup region row rowgroup rowheader scrollbar search searchbox separator slider spinbutton status strong subscript suggestion superscript switch tab table tablist tabpanel term textbox time timer toolbar tooltip tree treegrid treeitem doc-abstract doc-acknowledgments doc-afterword doc-appendix doc-backlink doc-biblioentry doc-bibliography doc-biblioref doc-chapter doc-colophon doc-conclusion doc-cover doc-credit doc-credits doc-dedication doc-endnote doc-endnotes doc-epigraph doc-epilogue doc-errata doc-example doc-footnote doc-foreword doc-glossary doc-glossref doc-index doc-introduction doc-noteref doc-notice doc-pagebreak doc-pagefooter doc-pageheader doc-pagelist doc-part doc-preface doc-prologue doc-pullquote doc-qna doc-subtitle doc-tip doc-toc graphics-document graphics-object graphics-symbol".split(" ");
 
 	static final roleSet = [for (r in ROLES) r => true];
 
 	// ARIA's global states and properties: one on an element of role none makes it its own role again
-	static final GLOBALS = [
-		"aria-atomic", "aria-braillelabel", "aria-brailleroledescription", "aria-busy", "aria-controls", "aria-current", "aria-describedby",
-		"aria-description", "aria-details", "aria-dropeffect", "aria-flowto", "aria-grabbed", "aria-keyshortcuts", "aria-label",
-		"aria-labelledby", "aria-live", "aria-owns", "aria-relevant", "aria-roledescription"
-	];
+	static final GLOBALS = "aria-atomic aria-braillelabel aria-brailleroledescription aria-busy aria-controls aria-current aria-describedby aria-description aria-details aria-dropeffect aria-flowto aria-grabbed aria-keyshortcuts aria-label aria-labelledby aria-live aria-owns aria-relevant aria-roledescription".split(" ");
 
 	// the computed role: an author's (the first valid token), else the element's own
 	public function role(el:Element):String {
@@ -255,7 +237,7 @@ class HtmlAccess {
 			n = n.parentElement;
 		}
 		if (styles != null) {
-			var v = styles.computed(el).keyword(Visibility);
+			var v = styles.keyword(el, Visibility);
 			if (v == "hidden" || v == "collapse") return true;
 		}
 		return false;
@@ -264,24 +246,16 @@ class HtmlAccess {
 	function displayNone(el:Element):Bool {
 		if (styles == null) return el.hasAttribute("hidden") && el.getAttribute("hidden") != "until-found"
 			|| ["head", "script", "style", "template", "title", "meta", "link", "noscript"].contains(el.localName);
-		return styles.computed(el).keyword(Display) == "none";
+		return styles.keyword(el, Display) == "none";
 	}
 
 	// ---- names (accname 1.2)
 
 	// roles that take their name from their content
-	static final FROM_CONTENT = [
-		"button", "cell", "checkbox", "columnheader", "gridcell", "heading", "link", "menuitem", "menuitemcheckbox", "menuitemradio",
-		"option", "radio", "row", "rowheader", "switch", "tab", "tooltip", "treeitem", "caption", "code", "deletion", "emphasis", "insertion",
-		"mark", "strong", "subscript", "superscript", "term", "time", "definition", "doc-backlink", "doc-biblioref", "doc-glossref", "doc-noteref",
-		"sectionhead", "comment", "suggestion"
-	];
+	static final FROM_CONTENT = "button cell checkbox columnheader gridcell heading link menuitem menuitemcheckbox menuitemradio option radio row rowheader switch tab tooltip treeitem caption code deletion emphasis insertion mark strong subscript superscript term time definition doc-backlink doc-biblioref doc-glossref doc-noteref sectionhead comment suggestion".split(" ");
 
 	// roles whose name an author may not give (aria-label, aria-labelledby left out)
-	static final PROHIBITED = [
-		"caption", "code", "deletion", "emphasis", "generic", "insertion", "paragraph", "presentation", "none", "strong", "subscript",
-		"superscript", "mark", "term", "time"
-	];
+	static final PROHIBITED = "caption code deletion emphasis generic insertion paragraph presentation none strong subscript superscript mark term time".split(" ");
 
 	public function name(el:Element):String
 		return flat(compute(el, new Walk(el, false), false));
@@ -544,14 +518,14 @@ class HtmlAccess {
 			return ["div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "ul", "ol", "section", "article", "table", "tr", "td", "th", "br", "blockquote",
 				"pre", "form", "fieldset", "header", "footer", "nav", "aside", "main", "dl", "dt", "dd", "figure", "hr"].contains(el.localName);
 		if (el.localName == "br") return true;
-		var d = styles.computed(el).keyword(Display);
+		var d = styles.keyword(el, Display);
 		return d != null && d != "inline" && d != "contents" && d != "none";
 	}
 
 	// (a text as its element's text-transform shows it)
 	function transformed(el:Element, text:String):String {
 		if (styles == null) return text;
-		return switch styles.computed(el).keyword(TextTransform) {
+		return switch styles.keyword(el, TextTransform) {
 			case "uppercase": text.toUpperCase();
 			case "lowercase": text.toLowerCase();
 			case "capitalize":
@@ -566,19 +540,8 @@ class HtmlAccess {
 		}
 	}
 
-	function pseudo(el:Element, which:String):String {
-		if (styles == null || el.localName == "input" || !styles.hasPseudo(el, which)) return "";
-		var items = styles.computed(el, which).generated();
-		if (items == null) return "";
-		var s = new StringBuf();
-		for (i in items) switch i {
-			case Text(t): s.add(t);
-			case Attribute(n): s.add(el.getAttribute(n) ?? "");
-			case AttributeOr(n, f): s.add(el.getAttribute(n) ?? f);
-			case _:
-		}
-		return s.toString();
-	}
+	function pseudo(el:Element, which:String):String
+		return styles == null || el.localName == "input" ? "" : styles.generated(el, which);
 }
 
 private class Walk {

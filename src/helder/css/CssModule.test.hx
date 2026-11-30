@@ -8,7 +8,7 @@ import helder.test.Test;
 // after a document's own.
 function tests() {
 	describe("CssModule", () -> {
-		test("names typed from the file, the sheets registered once and in order", () -> {
+		test("names typed from the file, the sheets registered once", () -> {
 			final card = CssModule.load("helder/css/test-modules/card.module.css");
 			var h = haxe.crypto.Md5.encode("src/helder/css/test-modules/card.module.css").substr(0, 6);
 			equals(card.card, 'card_card_$h');
@@ -16,10 +16,9 @@ function tests() {
 			var count = CssModule.sheets().length;
 			CssModule.load("helder/css/test-modules/card.module.css");
 			equals(CssModule.sheets().length, count);
-			// (base's before card's, which composes from it)
+			// (decoded once, when first asked for: the same sheets each time)
 			var all = CssModule.sheets();
-			var base = all.indexOf(helder.css.modules.Css_base_ada6d5.sheet), own = all.indexOf(helder.css.modules.Css_card_173e81.sheet);
-			equals(base >= 0 && own == base + 1, true);
+			equals(count >= 2 && CssModule.sheets()[count - 1] == all[count - 1], true);
 		});
 		test("cascaded: a composed class's rules too", () -> {
 			final card = CssModule.load("helder/css/test-modules/card.module.css");

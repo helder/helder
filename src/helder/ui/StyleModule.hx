@@ -49,7 +49,22 @@ class StyleModule {
 		}
 		return new Compile(file, sys.io.File.getContent(file), t).module(path.pos);
 	}
+
+	#if macro
+	// CSS's classes as Styles' expressions (Style.of of each, by its class
+	// name as written), or what no style holds: the reason, at its line
+	public static function styles(file:String, text:String):{styles:Array<{name:String, style:Expr}>, missed:Null<String>} {
+		var c = new Compile(file, text, null);
+		@:privateAccess c.soft = true;
+		return try {styles: @:privateAccess c.all(), missed: null} catch (e:Missed) {styles: [], missed: e.message};
+	}
+	#end
 }
+
+#if macro
+// (what no style holds, a soft compile's: the build goes on with the world open)
+class Missed extends haxe.Exception {}
+#end
 
 #if macro
 // (a module compiled: its classes in order, each one's declarations by state)
@@ -86,6 +101,14 @@ private class Compile {
 			if (k + 2 == rest.length) return fallback(rest[k + 1]);
 		}
 		return fail(Parser.startOf(v), theme == null ? 'var(--$name): the theme is StyleModule.load\'s second argument' : 'var(--$name): no such token in ${theme.path}');
+	}
+
+	// (soft: what no style holds thrown as Missed, not an error of the build)
+	var soft = false;
+
+	function all():Array<{name:String, style:Expr}> {
+		for (r in new helder.css.Parser(text).sheet()) rule(r, false);
+		return [for (c in order) {name: c, style: macro helder.ui.Style.of(${style(c, [])})}];
 	}
 
 	public function module(pos:Position):Expr {
@@ -538,8 +561,16 @@ private class Compile {
 		return Context.makePosition({file: file, min: bytes(a), max: bytes(Std.int(Math.max(b, a + 1)))});
 	}
 
-	function fail<T>(start:Int, message:String):T
+	function fail<T>(start:Int, message:String):T {
+		if (soft) throw new StyleModule.Missed('${file}:${line(start)}: $message');
 		return Context.error('StyleModule: $message', at(start, start + 1));
+	}
+
+	function line(start:Int):Int {
+		var n = 1;
+		for (i in 0...Std.int(Math.min(start, text.length))) if (StringTools.fastCodeAt(text, i) == 10) n++;
+		return n;
+	}
 
 	function camel(name:String, pos:Position):String {
 		var f = camelName(name);

@@ -19,8 +19,13 @@ class HTMLSelectElement extends Element {
 	function displaySize():Int {
 		var size = getAttributeNS(null, "size");
 		if (size != null) {
-			var m = ~/^[\t\n\x0C\r ]*\+?([0-9]+)/;
-			if (m.match(size)) return Std.parseInt(m.matched(1));
+			// (leading ASCII whitespace, an optional +, then digits)
+			var i = 0;
+			while (i < size.length && " \t\n\x0C\r".indexOf(size.charAt(i)) >= 0) i++;
+			if (i < size.length && size.charAt(i) == "+") i++;
+			var j = i;
+			while (j < size.length && size.charCodeAt(j) >= "0".code && size.charCodeAt(j) <= "9".code) j++;
+			if (j > i) return Std.parseInt(size.substring(i, j));
 		}
 		return multiple() ? 4 : 1;
 	}

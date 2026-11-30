@@ -118,7 +118,17 @@ class Document extends Node {
 			if (c.nodeType == Node.TEXT_NODE) text.add((cast c : Text).data);
 			c = c.nextSibling;
 		}
-		return ~/[\t\n\x0C\r ]+/g.replace(text.toString(), " ").split(" ").filter(w -> w != "").join(" ");
+		// (ASCII whitespace stripped and collapsed)
+		var s = text.toString(), words = [], start = -1;
+		for (i in 0...s.length + 1) {
+			var c = i < s.length ? StringTools.fastCodeAt(s, i) : 32;
+			var space = c == 9 || c == 10 || c == 12 || c == 13 || c == 32;
+			if (space && start >= 0) {
+				words.push(s.substring(start, i));
+				start = -1;
+			} else if (!space && start < 0) start = i;
+		}
+		return words.join(" ");
 	}
 
 	function get_children():HTMLCollection

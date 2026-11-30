@@ -65,7 +65,7 @@ class AriaCheck {
 		var text = File.getContent(file);
 		if (text.indexOf("data-expected") < 0 && text.indexOf("assignAndVerifyRolesByRoleNames") < 0) return;
 		var doc = Dom.parse(text);
-		var access = new HtmlAccess(CssCascade.styles(doc, {hints: true}));
+		var access = new HtmlAccess(new helder.ui.access.CssLook(CssCascade.styles(doc, {hints: true})));
 		var name = file.substr(wpt.length + 1);
 		var k = 0;
 		for (e in doc.getElementsByTagName("*")) {

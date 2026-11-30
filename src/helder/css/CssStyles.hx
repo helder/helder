@@ -219,7 +219,10 @@ class CssStyles {
 		this.hints = hints;
 		this.sheets = sheets;
 		this.hintSheet = hintSheet;
-		for (x in sheets) if (x.sheet == CssUserAgentParts.sheet) parts = CssUserAgentParts.version;
+		for (x in sheets) if (x.sheet == CssUserAgentParts.sheet) {
+			CssUserAgentParts.settle();
+			parts = CssUserAgentParts.version;
+		}
 		indexRules();
 	}
 
@@ -230,6 +233,7 @@ class CssStyles {
 	inline function current()
 		if (parts >= 0 && parts != CssUserAgentParts.version) {
 			parts = CssUserAgentParts.version;
+			CssUserAgentParts.settle();
 			reindex();
 			shared.clear();
 			candidates.resize(0);

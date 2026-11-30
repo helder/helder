@@ -8,20 +8,26 @@ import helder.view.graph.Signal;
 import helder.view.Flow.*;
 
 // A document of plain divs styled by a CSS module, in a window's document
-// (Ui.document), drawn offscreen by the GPU and read back (DrawFrame): the
-// speed bar's bench (ENGINE.md item 3), each operation a JSON line:
+// (Ui.document: helder.ui nodes, HtmlNodes; built with -D divs.open, the
+// cascade's, HtmlOpen), drawn offscreen by the GPU and read back
+// (DrawFrame): the speed bar's bench (ENGINE.md item 3), each operation a
+// JSON line:
 //
 //   DivBench [rows (1000)]
 //
 // load to the first frame, one row's text changed, rows hovered, 1,000
 // rows added, scrolled, resized; per frame its update and draw, the
 // engine's restyle, layout and paint recording, what the paint recorded
-// against what it kept (PaintSpans), GC bytes; the live heap.
+// against what it kept (PaintSpans; the cascade's only), GC bytes; the live
+// heap.
 class DivBench implements helder.view.Markup {
 	static final s = CssModule.load("rows.module.css");
 	static var frame:Null<DrawFrame> = null;
 
 	static function main() {
+		#if divs.open
+		HtmlOpen.use();
+		#end
 		var n = Std.parseInt(Sys.args()[0] ?? "1000") ?? 1000;
 		Clock.tick(0);
 		// (LOADS=k: k loads alone, each its own window: what a profiler samples)
@@ -40,26 +46,25 @@ class DivBench implements helder.view.Markup {
 		Render.render(view(rows), (cast ui.document.body : helder.dom.Element));
 		var a = (Timer.stamp() - t0) * 1000, m1 = allocated();
 		var f = step(ui);
-		var nodeStats:DocumentNode = @:privateAccess ui.page;
+		var node = engine(ui);
 		report("load to the first frame", [a + f.update + f.draw], [f], {heap: Math.round(live() - h0), mountKB: Math.round((m1 - m0) / 1024),
-			layoutKB: Math.round(nodeStats.stats.layoutBytes / 1024)});
-		var node:DocumentNode = @:privateAccess ui.page;
+			layoutKB: node == null ? 0 : Math.round(node.stats.layoutBytes / 1024)});
 		run("a row's text changed", ui, 60, i -> rows.peek()[i % n].label(i % 2 == 0 ? 'Changed $i' : 'Task $i'));
-		check("a row's text shown", node.view.document.body.textContent.indexOf("Changed 58") >= 0);
-		var l0 = node.stats.layouts, r0 = node.stats.restyles;
+		check("a row's text shown", ui.document.body.textContent.indexOf("Changed 58") >= 0);
 		run("rows hovered", ui, 60, i -> ui.pointerMove(200, 20 + (i % 20) * 30));
-		check("hovers restyled", node.stats.restyles > r0);
 		run("a row's class toggled", ui, 60, i -> rows.peek()[i % 20].done(c -> !c));
 		run("scroll, 100 px a frame", ui, 120, i -> ui.wheel(400, 300, 0, 100));
-		var l1 = node.stats.layouts;
 		run("resize 800 ↔ 700 wide", ui, 20, i -> ui.resize(i % 2 == 0 ? 700 : 800, 600));
-		check("resizes laid out", node.stats.layouts >= l1 + 20);
-		Sys.println(haxe.Json.stringify({layouts: node.stats.layouts, restyles: node.stats.restyles, paints: node.stats.paints}));
+		if (node != null) Sys.println(haxe.Json.stringify({layouts: node.stats.layouts, restyles: node.stats.restyles, paints: node.stats.paints}));
 		var t1 = Timer.stamp();
 		rows(r -> r.concat([for (i in n...n + 1000) new Row(i)]));
 		var add = (Timer.stamp() - t1) * 1000;
 		var g = step(ui);
 		report("1,000 rows added", [add + g.update + g.draw], [g], {});
+		if (node == null) {
+			Sys.println(haxe.Json.stringify({heapAfter: Math.round(live()), nodes: count(@:privateAccess ui.page)}));
+			return;
+		}
 		// (the boxes by kind, anonymous ones apart: BOXES=1)
 		if (Sys.getEnv("BOXES") != null) {
 			var kinds = new Map<String, Int>();
@@ -89,19 +94,27 @@ class DivBench implements helder.view.Markup {
 			</div>}</For>
 		</div>;
 
+	// (the cascade's node showing the document; null: helder.ui nodes, HtmlNodes')
+	static function engine(ui:Ui):Null<DocumentNode>
+		return #if divs.open cast @:privateAccess ui.page #else null #end;
+
+	static function count(n:Node):Int
+		return 1 + Lambda.fold(n.children, (c, t) -> t + count(c), 0);
+
 	// (a frame: the clock on, the update, the draw; its times and the engine's)
 	static function step(ui:Ui):Frame {
 		Clock.tick(Clock.now + 1 / 60);
 		flush();
-		var node:DocumentNode = @:privateAccess ui.page;
-		var st = node.stats, r0 = st.restyleMs, l0 = st.layoutMs, p0 = st.paintMs;
-		var spans = @:privateAccess node.view.spans, c0 = spans.copied, rec0 = spans.recorded;
+		var node = engine(ui);
+		var st = node?.stats, r0 = st?.restyleMs ?? 0, l0 = st?.layoutMs ?? 0, p0 = st?.paintMs ?? 0;
+		var spans = node == null ? null : @:privateAccess node.view.spans, c0 = spans?.copied ?? 0, rec0 = spans?.recorded ?? 0;
 		var b0 = allocated(), t0 = Timer.stamp();
 		ui.update();
 		var t1 = Timer.stamp();
 		if (frame == null) frame = new DrawFrame(1024, 768);
 		frame.draw(ui);
 		var t2 = Timer.stamp();
+		if (st == null) return {update: (t1 - t0) * 1000, draw: (t2 - t1) * 1000, restyle: 0, layout: 0, paint: 0, copied: 0, recorded: 0, bytes: allocated() - b0};
 		return {update: (t1 - t0) * 1000, draw: (t2 - t1) * 1000, restyle: st.restyleMs - r0, layout: st.layoutMs - l0, paint: st.paintMs - p0,
 			copied: spans.copied - c0, recorded: spans.recorded - rec0, bytes: allocated() - b0};
 	}

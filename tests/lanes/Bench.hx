@@ -161,10 +161,11 @@ class Bench {
 		File.saveContent('$b/results.md', output(NODE, ["tests/bench/harbour.mjs"].concat(stats).concat(["--markdown"])) ?? "");
 	}
 
-	// (natively, offscreen on the GPU: JSON lines, RUNS processes in turn; ROWS rows)
+	// (natively, offscreen on the GPU: JSON lines, RUNS processes in turn; ROWS
+	// rows; OPEN=1: the window's document shown by the cascade, HtmlOpen's)
 	static function divsBench() {
-		var b = "bin/bench/DivBench";
-		exe(b, cps(["src", "tests/bench", "tests/bench/divs", "tests/ui"]).concat(["-main", "DivBench"]));
+		var open = Sys.getEnv("OPEN") == "1", b = "bin/bench/DivBench" + (open ? "-open" : "");
+		exe(b, cps(["src", "tests/bench", "tests/bench/divs", "tests/ui"]).concat(["-main", "DivBench", "-dce", "full"]).concat(open ? ["-D", "divs.open"] : []));
 		for (_ in 0...Std.parseInt(Sys.getEnv("RUNS") ?? "1"))
 			run(exePath(b, HOST), [Sys.getEnv("ROWS") ?? "1000"], ["HELDER_TEXT_ENGINE" => "helder"]);
 	}

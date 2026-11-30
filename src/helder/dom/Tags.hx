@@ -130,31 +130,11 @@ package helder.dom;
 	public static inline var FOREIGN_OBJECT = 121;
 	public static inline var DESC = 122;
 
-	static final NAMES = [
-		"", "a", "address", "applet", "area", "article", "aside", "b", "base", "basefont", "bgsound", "big", "blockquote", "body", "br", "button", "caption",
-		"center", "code", "col", "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt", "em", "embed", "fieldset", "figcaption", "figure", "font",
-		"footer", "form", "frame", "frameset", "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hgroup", "hr", "html", "i", "iframe", "image", "img",
-		"input", "keygen", "li", "link", "listing", "main", "marquee", "math", "menu", "meta", "nav", "nobr", "noembed", "noframes", "noscript", "object",
-		"ol", "optgroup", "option", "p", "param", "plaintext", "pre", "rb", "rp", "rt", "rtc", "ruby", "s", "script", "search", "section", "select",
-		"small", "source", "span", "strike", "strong", "style", "sub", "summary", "sup", "svg", "table", "tbody", "td", "template", "textarea", "tfoot",
-		"th", "thead", "title", "tr", "track", "tt", "u", "ul", "var", "wbr", "xmp", "mglyph", "malignmark", "annotation-xml", "mi", "mo", "mn", "ms",
-		"mtext", "foreignObject", "desc"
-	];
+	// (the first empty: OTHER)
+	static final NAMES = " a address applet area article aside b base basefont bgsound big blockquote body br button caption center code col colgroup dd details dialog dir div dl dt em embed fieldset figcaption figure font footer form frame frameset h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe image img input keygen li link listing main marquee math menu meta nav nobr noembed noframes noscript object ol optgroup option p param plaintext pre rb rp rt rtc ruby s script search section select small source span strike strong style sub summary sup svg table tbody td template textarea tfoot th thead title tr track tt u ul var wbr xmp mglyph malignmark annotation-xml mi mo mn ms mtext foreignObject desc".split(" ");
 
 	// (common attribute names: interned as the tag names are, read from the input without a copy)
-	static final ATTRS = [
-		"id", "class", "style", "href", "src", "alt", "title", "type", "name", "value", "rel", "content", "lang", "width", "height", "charset", "action",
-		"method", "for", "target", "role", "tabindex", "dir", "colspan", "rowspan", "align", "valign", "border", "cellpadding", "cellspacing", "hidden",
-		"disabled", "checked", "selected", "readonly", "placeholder", "aria-hidden", "aria-label", "aria-labelledby", "aria-describedby", "aria-expanded",
-		"onclick", "srcset", "sizes", "loading", "decoding", "crossorigin", "integrity", "async", "defer", "media", "property", "itemprop", "itemscope",
-		"itemtype", "http-equiv", "xmlns", "xml:lang", "xlink:href", "viewbox", "d", "fill", "stroke", "transform", "x", "y", "cx", "cy", "r", "points",
-		"stroke-width", "data-mw", "data-id", "data-x", "dfn", "data-lt", "data-dfn-type", "data-export", "data-noexport", "start", "label", "size",
-		"maxlength", "pattern", "required", "autocomplete", "autofocus", "accept", "enctype", "novalidate", "headers", "scope", "datetime", "cite",
-		"download", "ping", "referrerpolicy", "sandbox", "allow", "frameborder", "usemap", "ismap", "shape", "coords", "poster", "preload", "controls",
-		"autoplay", "loop", "muted", "kind", "srclang", "default", "nonce", "translate", "spellcheck", "contenteditable", "draggable", "accesskey", "slot",
-		"is", "part", "inert", "popover", "open", "wrap", "rows", "cols", "span", "summary", "abbr", "axis", "nowrap", "bgcolor", "color", "face",
-		"background", "link", "vlink", "alink", "text", "compact", "noshade", "clear", "encoding", "definitionurl"
-	];
+	static final ATTRS = "id class style href src alt title type name value rel content lang width height charset action method for target role tabindex dir colspan rowspan align valign border cellpadding cellspacing hidden disabled checked selected readonly placeholder aria-hidden aria-label aria-labelledby aria-describedby aria-expanded onclick srcset sizes loading decoding crossorigin integrity async defer media property itemprop itemscope itemtype http-equiv xmlns xml:lang xlink:href viewbox d fill stroke transform x y cx cy r points stroke-width data-mw data-id data-x dfn data-lt data-dfn-type data-export data-noexport start label size maxlength pattern required autocomplete autofocus accept enctype novalidate headers scope datetime cite download ping referrerpolicy sandbox allow frameborder usemap ismap shape coords poster preload controls autoplay loop muted kind srclang default nonce translate spellcheck contenteditable draggable accesskey slot is part inert popover open wrap rows cols span summary abbr axis nowrap bgcolor color face background link vlink alink text compact noshade clear encoding definitionurl".split(" ");
 
 	static inline var SLOTS = 1024;
 

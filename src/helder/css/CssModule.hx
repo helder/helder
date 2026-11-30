@@ -29,16 +29,22 @@ using StringTools;
 //   el.className = card.title;   // "card_title_1a2b3c"
 class CssModule {
 	#if !macro
-	static final list:Array<CssSheet> = [];
+	// (each module's sheet, encoded until a cascade asks for the sheets: a
+	// window showing its elements without one links none)
+	static final list:Array<Null<CssSheet>> = [];
+	static final encoded:Array<String> = [];
 	static final at = new Map<String, Int>();
 	static final watchers:Array<Void->Void> = [];
+	static var rereads = false;
 
 	// how many times the modules' sheets changed (one registered, or swapped)
 	public static var version(default, null) = 0;
 
 	// the modules' sheets registered, in order
-	public static function sheets():Array<CssSheet>
-		return list.copy();
+	public static function sheets():Array<CssSheet> {
+		if (rereads) CssResolver.rereads();
+		return [for (k in 0...list.length) list[k] ??= CssSheetData.decode(encoded[k])];
+	}
 
 	// f run after a module's sheet is registered or swapped; the function that stops it
 	public static function watch(f:Void->Void):Void->Void {
@@ -46,10 +52,13 @@ class CssModule {
 		return () -> watchers.remove(f);
 	}
 
-	@:noCompletion public static function install(key:String, sheet:CssSheet) {
+	// (its sheet as CssSheetData; substitutes: it holds var())
+	@:noCompletion public static function install(key:String, data:String, substitutes:Bool) {
 		if (at.exists(key)) return;
 		at.set(key, list.length);
-		list.push(sheet);
+		list.push(null);
+		encoded.push(data);
+		if (substitutes) rereads = true;
 		changed();
 	}
 
@@ -156,11 +165,10 @@ class CssModule {
 		}
 		var names:ComplexType = TAnonymous(fields);
 		var scoped = CssScope.sheet(m);
-		var sheet = @:privateAccess CssTheme.substitutes(scoped) ? macro {
-			helder.css.CssResolver.rereads();
-			helder.css.CssSheetData.decode($v{CssSheetData.encode(scoped, false)});
-		} : macro helder.css.CssSheetData.decode($v{CssSheetData.encode(scoped, false)});
+		var substitutes = @:privateAccess CssTheme.substitutes(scoped);
+		var data = CssSheetData.encode(scoped, false);
 		var installs = [for (d in deps) macro $p{d.split(".").concat(["install"])}()];
+		styled(m);
 		if (Context.defined("hxmc.dev")) {
 			var key = typescript ? CssScope.devKey(m.file) : assetKey(m.file, root);
 			var dev = FileSystem.fullPath(m.file).split("\\").join("/");
@@ -177,14 +185,13 @@ class CssModule {
 		}
 		var c = macro class $name {
 			public static final names:$names = ${{expr: EObjectDecl(values), pos: pos}};
-			public static final sheet:helder.css.CssSheet = @:privateAccess $sheet;
 			static var installed = false;
 
 			public static function install() {
 				if (installed) return;
 				installed = true;
 				$b{installs};
-				helder.css.CssModule.install($v{m.key}, sheet);
+				helder.css.CssModule.install($v{m.key}, $v{data}, $v{substitutes});
 			}
 
 			public static function load():$names {
@@ -213,6 +220,47 @@ class CssModule {
 		inline function bytes(k:Int)
 			return haxe.io.Bytes.ofString(text.substr(0, k)).length;
 		return Context.makePosition({file: d.file, min: bytes(d.start), max: bytes(Std.int(Math.max(d.end, d.start + 1)))});
+	}
+
+	// (each module's classes as Styles, StyleModule's, for a window showing
+	// its elements without a cascade (helder.ui's HtmlStyles): registered
+	// when a program that has windows starts (one typing helder.ui.Ui); a
+	// class no style holds opens that world, the cascade showing them, as the
+	// build notes)
+	static var styles:Array<Expr> = [];
+	static var styling = false;
+
+	static function styled(m:CssScoped) {
+		var c = helder.ui.StyleModule.styles(m.file, sys.io.File.getContent(m.file));
+		if (c.missed != null) {
+			Context.info('helder.ui: ${c.missed}: a window shows its elements by the cascade', Context.currentPos());
+			styles.push(macro helder.ui.HtmlOpen.use());
+		} else {
+			var scoped = [for (n in m.names) n.name => n.value.split(" ")[0]];
+			var names = [for (s in c.styles) scoped.get(s.name) ?? s.name];
+			var values = [for (s in c.styles) s.style];
+			styles.push(macro helder.ui.HtmlStyles.module($v{names}, $a{values}));
+		}
+		if (styling) return;
+		styling = true;
+		Context.onAfterTyping(types -> {
+			if (styles.length == 0) return;
+			var all = styles;
+			styles = [];
+			styling = false;
+			var ui = Lambda.exists(types, t -> switch t {
+				case TClassDecl(c): c.toString() == "helder.ui.Ui";
+				case _: false;
+			});
+			if (!ui) return;
+			var c = macro class CssModuleStyles {
+				static function __init__()
+					$b{all};
+			};
+			c.pack = ["helder", "css", "modules"];
+			c.meta = [{name: ":keep", pos: Context.currentPos()}];
+			Context.defineType(c);
+		});
 	}
 
 	static function checkFields(m:CssScoped, pos:Position) {

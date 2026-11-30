@@ -166,10 +166,15 @@ class Image {
 		var file = source != null ? source.bytes : browserFile();
 		if (file == null && shared != null) throw "Image: a texture of another process's (shared), its pixels not here";
 		if (file == null) throw "Image: its pixels were dropped and it has no file to decode them from";
-		var d = decode(file);
+		if (redecode == null) throw "Image: no decoder linked for its file";
+		var d = redecode(file);
 		if (d.width != width || d.height != height) throw "Image: its file is not of its size";
 		return data = d.data;
 	}
+
+	// (what decodes a file again for pixels: decode, set by what decodes
+	// files, so a program that makes images only of pixels links no decoder)
+	@:noCompletion public static var redecode:Null<Bytes->Image> = null;
 
 	// (a browser image's file, copied into the module)
 	function browserFile():Null<Bytes>
@@ -237,6 +242,7 @@ class Image {
 	// an indexed PNG's alpha twice) its size only, decoded where its pixels
 	// are used (SystemDecoder), any format ImageIO reads
 	public static function decode(bytes:Bytes):Image {
+		redecode = decode;
 		var type = typeOf(bytes);
 		#if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64" || hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
 		if (!isPng(bytes) && SystemDecoder.available()) {

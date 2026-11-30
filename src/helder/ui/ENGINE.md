@@ -105,7 +105,19 @@ makes redundant is deleted, not kept beside it.
       cascade (DocumentNode and CssStyles) is installed only by what
       opens the world (a style string made at run time, `<style>`,
       `innerHTML`/the parser, `createElement` of a name known at run
-      time). Target: a CSS-module counter at or under main's 5.74 MB;
+      time). Target: a CSS-module counter at or under main's 5.74 MB.
+      Done (2026-11-30): HtmlNodes mirrors the body as Nodes (an element
+      whose content is all text and phrasing elements one TextNode, its
+      phrasing elements spans), HtmlStyles gives each its tag's defaults,
+      module classes and literal style; CssModule registers modules'
+      Styles (StyleModule) for programs that type `Ui`. HtmlOpen.use, run
+      by the openers as they run, switches every shown document to the
+      cascade, so dev (std DCE) and release (full DCE) behave alike; UA
+      parts, module sheets and literal declarations stay encoded until a
+      cascade reads them. The counter is 5.56 MB (4.17 MB wasm). Open:
+      a closed world's layout of 1,000 rows is about 1.5x the cascade's,
+      selectors StyleModule can't hold (descendants, `composes` across
+      files) open the world, and form controls' look is a stub;
    3. style sharing for repeated elements (Blink's matched-properties
       cache), static subtrees as templates;
    4. shadow roots as the cascade boundary for components;

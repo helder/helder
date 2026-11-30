@@ -48,28 +48,41 @@ import helder.ui.gesture.TouchScroll;
 // went down (or twice that, on the node it went down on) clicks. The mouse's presses feed the arena too, its
 // clicks as before.
 class Ui extends ScrollHost {
-	// the HTML document it shows, made when first asked for: styled by
-	// sheets compiled at build time (HTML's user agent sheet, the CSS
-	// modules) and its style attributes (markup's literals compiled too,
-	// helder.css.CssInline), no CSS parser linked but by use; filling the
-	// root and scrolled as a page is
+	// the HTML document it shows, made when first asked for, filling the root
+	// and scrolled as a page is: its elements helder.ui nodes of Styles
+	// compiled at build time (HtmlNodes), else, where the program opens the
+	// world, the engine's cascade's (HtmlOpen)
 	public var document(get, never):helder.dom.Document;
 
-	var page:Null<helder.ui.box.DocumentNode> = null;
+	// (the node showing it: HtmlOpen's, else HtmlNodes')
+	var page:Null<Node> = null;
+	var doc:Null<helder.dom.Document> = null;
+	@:noCompletion public static var opener(default, null):Null<helder.dom.Document->Node> = null;
+	// (the windows' whose documents are shown)
+	static final pages:Array<Ui> = [];
 
 	function get_document():helder.dom.Document {
-		if (page != null) return page.document;
-		var doc = new helder.dom.Document().implementation.createHTMLDocument();
-		// (HTML's user agent sheet in parts, each installed with what makes its tag: CssUserAgentParts)
-		helder.css.CssUserAgentParts.base();
-		var cascade = (d, media, _) -> helder.css.CssCascade.themed(d, [helder.css.CssUserAgentParts.sheet], {media: media, attributes: true});
-		var counters = s -> helder.ui.box.DocumentView.counted != null ? helder.ui.box.DocumentView.counted(s) : new helder.css.CssNoCounters();
-		var node = page = new helder.ui.box.DocumentNode(doc, cascade, {contexts: helder.ui.flow.Contexts.used(), counters: counters});
+		if (doc != null) return doc;
+		var d = doc = new helder.dom.Document().implementation.createHTMLDocument();
 		var scroller = new Node("scroll");
 		scroller.style = Style.of({overflow: Scroll, flexGrow: 1, minHeight: 0});
-		scroller.append(node);
+		scroller.append(page = opener != null ? opener(d) : new HtmlNodes(d).node);
 		root.append(scroller);
-		return doc;
+		pages.push(this);
+		return d;
+	}
+
+	// (the world opened, HtmlOpen's: documents shown by f, those shown already too)
+	@:noCompletion public static function openWorld(f:helder.dom.Document->Node) {
+		opener = f;
+		for (u in pages) {
+			var was = u.page, scroller = was.parent;
+			var i = scroller.indexOf(was);
+			scroller.remove(was);
+			// (HtmlNodes' observer let go)
+			u.doc.observer = null;
+			scroller.insert(u.page = f(u.doc), i);
+		}
 	}
 
 	public final root:Node;

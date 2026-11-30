@@ -67,6 +67,7 @@ class ImageAsset {
 			throw new haxe.Exception('$key: not an image the browser decodes');
 		}
 		if (Image.browserImages == null) Image.browserImages = {file: file, close: h -> helder.image.WebImages.close(h)};
+		Image.redecode = Image.decode;
 		return Image.ofBrowser(h, helder.image.WebImages.width(h), helder.image.WebImages.height(h), true);
 	}
 

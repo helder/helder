@@ -500,7 +500,11 @@ class Manifest {
 				if (row.type != null && row.keys != null) Reflect.setField(values, row.name, {type: row.type, keys: row.keys});
 				var p = row.fn.split(".");
 				keep.push(macro keep.push(@:privateAccess $p{p}));
-				if (row.name == "*") fallback = row.fn;
+				// (any: every name an attribute, as HTML's are; else a name none is, an error)
+				if (row.name == "*") {
+					fallback = row.fn;
+					if (row.any == true) Reflect.setField(prefixes, "", row.fn);
+				}
 				else if (StringTools.endsWith(row.name, "*")) Reflect.setField(prefixes, row.name.substr(0, row.name.length - 1), row.fn);
 				else Reflect.setField(names, row.name, row.fn);
 			}
@@ -522,7 +526,7 @@ class Manifest {
 	}
 
 	// (a macro's table: an array of {name, fn} strings)
-	static function table(e:Expr):Array<{name:String, fn:String, ?type:String, ?keys:Array<String>}> {
+	static function table(e:Expr):Array<{name:String, fn:String, ?type:String, ?keys:Array<String>, ?any:Bool}> {
 		var typed = try Context.typeExpr(e) catch (_:Dynamic) return [];
 		function str(x:TypedExpr):Null<String>
 			return switch x.expr {
@@ -533,12 +537,13 @@ class Manifest {
 		return switch typed.expr {
 			case TArrayDecl(items): [for (i in items) switch i.expr {
 					case TObjectDecl(fields):
-						var name = null, fn = null, type = null, keys:Null<Array<String>> = null;
+						var name = null, fn = null, type = null, keys:Null<Array<String>> = null, any = false;
 						for (f in fields)
 							switch f.name {
 								case "name": name = str(f.expr);
 								case "fn": fn = str(f.expr);
 								case "type": type = str(f.expr);
+								case "any": any = f.expr.expr.match(TConst(TBool(true)));
 								case "keys":
 									switch f.expr.expr {
 										case TArrayDecl(ks): keys = [for (k in ks) str(k)].filter(k -> k != null);
@@ -547,7 +552,7 @@ class Manifest {
 								case _:
 							}
 						if (name == null || fn == null) continue;
-						{name: name, fn: fn, type: type, keys: keys};
+						{name: name, fn: fn, type: type, keys: keys, any: any};
 					case _: continue;
 				}];
 			case _: [];

@@ -25,6 +25,7 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 	// (an element by a name known only when the program runs: every tag's part and what it needs)
 	public static function createElement(tag:String):Node {
 		#if !macro
+		HtmlOpen.use();
 		helder.css.CssUserAgentParts.everything();
 		helder.ui.flow.TableFlow.use();
 		helder.ui.box.DocumentView.useCounters();
@@ -44,45 +45,115 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 	public static inline function holdsText(el:Node):Bool
 		return false;
 
-	public static function setProperty(el:Node, name:String, value:Null<Dynamic>) {
-		var e:Element = cast el;
-		switch name {
-			case "textContent":
-				e.textContent = value == null ? "" : Std.string(value);
-			case "innerHTML":
-				e.innerHTML = value == null ? "" : Std.string(value);
-			case _:
-				var n = Html.attributeName(name), v = Html.attributeValue(n, value);
-				if (v == null) e.removeAttribute(n) else e.setAttribute(n, v);
+	// (a literal name resolved where markup writes it: innerHTML, which
+	// opens the world, linked only where written; a name known when the
+	// program runs, every one)
+	public static macro function setProperty(el:haxe.macro.Expr, name:haxe.macro.Expr, value:haxe.macro.Expr):haxe.macro.Expr
+		return switch literal(name).expr {
+			case EConst(CString("innerHTML", _)): macro helder.ui.HtmlRenderer.setInner($el, $value);
+			case EConst(CString("textContent", _)): macro helder.ui.HtmlRenderer.setTextContent($el, $value);
+			case EConst(CString("style", _)): macro helder.ui.HtmlRenderer.setStyleNamed($el, "style", $value);
+			case EConst(CString(_, _)): macro helder.ui.HtmlRenderer.setAttribute($el, $name, $value);
+			case _: macro helder.ui.HtmlRenderer.setNamed($el, $name, $value);
 		}
+
+	// (the function setting a property named by a literal: Renders' setter)
+	public static macro function setter(name:haxe.macro.Expr):haxe.macro.Expr
+		return switch literal(name).expr {
+			case EConst(CString("innerHTML", _)): macro helder.ui.HtmlRenderer.setInner;
+			case EConst(CString("textContent", _)): macro helder.ui.HtmlRenderer.setTextContent;
+			case EConst(CString("style", _)): macro helder.ui.HtmlRenderer.setStyleNamed;
+			case EConst(CString(_, _)): macro helder.ui.HtmlRenderer.setAttribute;
+			case _: macro helder.ui.HtmlRenderer.setNamed;
+		}
+
+	// (what setter resolves, by name, for TypeScript's markup: Renders' setterTable)
+	public static macro function setterTable():haxe.macro.Expr
+		return macro [
+			{name: "innerHTML", fn: "helder.ui.HtmlRenderer.setInner"},
+			{name: "textContent", fn: "helder.ui.HtmlRenderer.setTextContent"},
+			{name: "style", fn: "helder.ui.HtmlRenderer.setStyleNamed"},
+			{name: "*", fn: "helder.ui.HtmlRenderer.setAttribute", any: true}
+		];
+
+	#if macro
+	// (a name, its metadata (markup's @:lenient) taken off)
+	static function literal(e:haxe.macro.Expr):haxe.macro.Expr
+		return switch e.expr {
+			case EMeta(_, x) | EParenthesis(x): literal(x);
+			case _: e;
+		}
+	#end
+
+	@:noCompletion public static function setNamed(el:Node, name:String, value:Null<Dynamic>)
+		switch name {
+			case "textContent": setTextContent(el, value);
+			case "innerHTML": setInner(el, value);
+			case "style": setStyleNamed(el, name, value);
+			case _: setAttribute(el, name, value);
+		}
+
+	// (a style bound by name: one made when the program runs)
+	@:noCompletion public static function setStyleNamed(el:Node, name:String, value:Null<Dynamic>)
+		setStyle(el, styleValue(value));
+
+	@:noCompletion public static function setTextContent(el:Node, value:Null<Dynamic>)
+		(cast el : Element).textContent = value == null ? "" : Std.string(value);
+
+	@:noCompletion public static function setInner(el:Node, value:Null<Dynamic>) {
+		#if !macro HtmlOpen.use(); #end
+		(cast el : Element).innerHTML = value == null ? "" : Std.string(value);
+	}
+
+	@:noCompletion public static function setAttribute(el:Node, name:String, value:Null<Dynamic>) {
+		var e:Element = cast el;
+		var n = Html.attributeName(name), v = Html.attributeValue(n, value);
+		if (v == null) e.removeAttribute(n) else e.setAttribute(n, v);
 	}
 
 	public static function setStyle(el:Node, value:Dynamic) {
 		var e:Element = cast el;
-		if (Std.isOfType(value, CompiledStyle)) {
-			var c:CompiledStyle = value;
-			helder.css.CssInline.remember(c.text, c.sheet);
-			e.setAttribute("style", c.text);
+		if (Std.isOfType(value, LiteralStyle)) {
+			e.setAttribute("style", (value : LiteralStyle).text);
 			return;
 		}
 		var s = Html.style(value);
 		if (s == "") e.removeAttribute("style") else e.setAttribute("style", s);
 	}
 
-	// a style where markup writes it: a literal's declarations compiled at
-	// build time; another, made when the program runs, parsed (the parser
-	// linked by its use)
+	// a style where markup writes it: a literal compiled at build time to a
+	// Style (HtmlStyles'), its text the attribute; one StyleModule can't hold,
+	// or one made when the program runs, read by the cascade (the world opened)
 	public static macro function styleOf(value:haxe.macro.Expr):haxe.macro.Expr
 		return switch value.expr {
 			case EConst(CString(s, _)):
-				macro new helder.ui.HtmlRenderer.CompiledStyle($v{s}, helder.css.CssTheme.sheet($v{"*{" + s + "}"}));
+				var file = haxe.macro.Context.getPosInfos(value.pos).file;
+				var c = helder.ui.StyleModule.styles(file, ".s{" + s + "}");
+				if (c.missed != null || c.styles.length != 1) {
+					haxe.macro.Context.info('helder.ui: style="$s": ${c.missed ?? "not one style"}: the window shows its elements by the cascade', value.pos);
+					macro helder.ui.HtmlRenderer.styleValue($value);
+				} else {
+					var data = helder.css.CssSheetData.encode(helder.css.CssSheet.parse("*{" + s + "}", Author), false);
+					macro helder.ui.HtmlRenderer.literal($v{s}, ${c.styles[0].style}, $v{data});
+				}
 			case _:
 				macro helder.ui.HtmlRenderer.styleValue($value);
 		}
 
-	// a style made when the program runs: read by the parser
+	#if !macro
+	@:noCompletion public static function literal(text:String, style:Style, data:String):LiteralStyle {
+		HtmlStyles.literal(text, style);
+		helder.css.CssInline.compiled(text, data);
+		return new LiteralStyle(text);
+	}
+	#end
+
+	// a style made when the program runs: read by the cascade
 	public static function styleValue(value:Dynamic):Dynamic {
+		#if !macro
+		HtmlOpen.use();
 		helder.css.CssInline.parsing();
+		#end
 		return value;
 	}
 
@@ -110,13 +181,10 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 		return Std.isOfType(v, Node);
 }
 
-// a literal style's text and its declarations, compiled
-class CompiledStyle {
+// a literal style's text, its Style compiled (HtmlStyles')
+class LiteralStyle {
 	public final text:String;
-	public final sheet:helder.css.CssSheet;
 
-	public function new(text, sheet) {
+	public function new(text)
 		this.text = text;
-		this.sheet = sheet;
-	}
 }

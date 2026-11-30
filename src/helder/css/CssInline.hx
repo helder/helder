@@ -9,6 +9,8 @@ import helder.css.CssSheet.CssDeclared;
 // program runs), else none. CssCascade.themed's style attributes.
 class CssInline {
 	static final known = new Map<String, Array<CssDeclared>>();
+	// (literals' sheets encoded (CssSheetData), decoded when a cascade first reads them)
+	static final encoded = new Map<String, String>();
 	static var parser:Null<String->Array<CssDeclared>> = null;
 
 	// a literal's declarations, compiled (its sheet: one rule)
@@ -23,10 +25,19 @@ class CssInline {
 		known.set(text, []);
 	}
 
+	// a literal's sheet encoded, read when a cascade asks for its declarations
+	public static function compiled(text:String, data:String)
+		if (!known.exists(text)) encoded.set(text, data);
+
 	// a style attribute's declarations: compiled, else parsed where a parser is linked
 	public static function declarations(text:String):Array<CssDeclared> {
 		var d = known.get(text);
 		if (d != null) return d;
+		var e = encoded.get(text);
+		if (e != null) {
+			remember(text, CssSheetData.decode(e));
+			return known.get(text);
+		}
 		return parser == null ? [] : parser(text);
 	}
 
