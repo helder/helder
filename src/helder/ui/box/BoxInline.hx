@@ -23,6 +23,12 @@ class BoxInline implements InlineStyle {
 	// (synthesized small caps: its size's share, uppercase, the features asking for them dropped)
 	var scale = 1.0;
 	var upper = false;
+
+	// (synthesized small caps: glyphs of its box's text, the line measured by its box's font, LineBuilder)
+	public var synthesized(get, never):Bool;
+
+	inline function get_synthesized():Bool
+		return upper;
 	var features:Null<Array<FontFeature>> = null;
 
 	function new(box:Box, cb:Float, ?style:BoxStyle) {

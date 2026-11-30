@@ -1086,7 +1086,8 @@ class LineBuilder {
 		for (f in o.lFirst[k]...o.fragments)
 			if (o.fKind[f] == TextRun) {
 				var item = o.fItem[f], s = fSlot[f], st = c.styles[c.styleOf(item)];
-				if (c.styleOf(item) != sStyle[s]) {
+				var caps = Std.downcast(st, helder.ui.box.BoxInline);
+				if (c.styleOf(item) != sStyle[s] && (caps == null || !caps.synthesized)) {
 					var fi = c.font(item);
 					var a = c.fonts.ascent(fi, exact), d = c.fonts.descent(fi, exact), lh = st.lineHeight();
 					if (Math.isNaN(lh)) lh = c.fonts.normalLineHeight(fi, exact);
