@@ -480,7 +480,7 @@ class BoxPainter {
 	}
 
 	// (a text on the first line of a block with a ::first-line colour, its own colour the block's (inherited, not an
-	// inline's): that colour; the first line of a block's first child block is the block's too)
+	// inline's): that colour; the first line of a block's first child block is the block's too, and of a float's in it)
 	function firstLine(id:Int, b:Box):Null<Int> {
 		var line = f.parent(id);
 		while (line >= 0 && f.kind(line) != Fragments.LINE) line = f.parent(line);
@@ -497,7 +497,8 @@ class BoxPainter {
 			if (c != k || f.start(block) == Box.NO_START) return null;
 			var owner = f.box(block);
 			if (owner.firstLineColor != 0) return b.style.text.colour == owner.style.text.colour ? owner.firstLineColor : null;
-			if (owner.kind != Block || owner.floating || owner.absolute) return null;
+			// (a float in its first line's inline content is on that line, its text the line's)
+			if (owner.kind != Block || owner.floating && (owner.parent == null || owner.parent.kind != Inline) || owner.absolute) return null;
 			k = block;
 			block = f.parent(block);
 		}

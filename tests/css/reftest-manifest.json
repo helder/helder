@@ -5879,7 +5879,7 @@
 		"css/CSS2/selectors/first-letter-selector-028.xht": {"pending":"inline: 4 pixels differ (by up to 15)"},
 		"css/CSS2/selectors/first-line-001.xht": {},
 		"css/CSS2/selectors/first-line-floats-001.xht": {},
-		"css/CSS2/selectors/first-line-floats-002.xht": {"pending":"floats: 765 pixels differ (by up to 255)"},
+		"css/CSS2/selectors/first-line-floats-002.xht": {},
 		"css/CSS2/selectors/first-line-floats-003.xht": {},
 		"css/CSS2/selectors/first-line-inherit-001.xht": {},
 		"css/CSS2/selectors/first-line-inherit-002.xht": {},
