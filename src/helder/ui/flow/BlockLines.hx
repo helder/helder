@@ -77,7 +77,7 @@ class BlockLines {
 		try {
 			// (floats placed where their lines put them, the lines then laid out around them: until they stay)
 			var floats:Array<Box> = [];
-			var tops:Array<Float> = [], bottoms:Array<Float> = [];
+			var tops:Array<Float> = [], bottoms:Array<Float> = [], placedTops:Array<Float> = [];
 			var placed = 0;
 			function lay() {
 				var skipped = 0;
@@ -92,8 +92,10 @@ class BlockLines {
 					var at = floatStatics(l);
 					var nextTops = [for (k in 0...at.length) {
 						var a = at[k];
-						// (when a leading float pushes its line down, it stays at its earlier placement)
-						a.leading && k < tops.length ? Math.min(tops[k], a.y) : a.y;
+						// (when a leading float pushes its line down, it stays at its earlier placement; one after content
+						// on its line that was pushed below the line's top goes below the line, as LayoutNG places it)
+						a.leading && k < tops.length ? Math.min(tops[k], a.y) : !a.leading && k < placedTops.length
+							&& placedTops[k] > a.y + 0.01 ? Math.max(a.y, a.bottom) : a.y;
 					}];
 					var same = round > 0 && nextTops.length == tops.length;
 					if (same) for (k in 0...nextTops.length) if (nextTops[k] != tops[k]) same = false;
@@ -101,9 +103,19 @@ class BlockLines {
 					if (round > 0 && space.unplace != null) space.unplace(placed);
 					tops = nextTops;
 					bottoms = [];
+					placedTops = [];
 					placed = 0;
 					for (k in 0...floats.length) {
-						bottoms.push(space.placeFloat(floats[k], oy + (k < tops.length ? tops[k] : 0)) - oy);
+						var b = space.placeFloat(floats[k], oy + (k < tops.length ? tops[k] : 0)) - oy, top = space.floatTop - oy;
+						// (one after content on its line pushed down beside the line: below the line at once)
+						if (k < at.length && !at[k].leading && top > at[k].y + 0.01 && top < at[k].bottom - 0.01 && space.unplace != null) {
+							space.unplace(1);
+							tops[k] = at[k].bottom;
+							b = space.placeFloat(floats[k], oy + tops[k]) - oy;
+							top = space.floatTop - oy;
+						}
+						bottoms.push(b);
+						placedTops.push(top);
 						placed++;
 					}
 				}
@@ -221,7 +233,7 @@ class BlockLines {
 		return changed;
 	}
 
-	static function floatStatics(l:InlineLayout):Array<{item:Int, y:Float, leading:Bool}> {
+	static function floatStatics(l:InlineLayout):Array<{item:Int, y:Float, leading:Bool, bottom:Float}> {
 		var out = [];
 		for (line in 0...l.lines) {
 			var start = l.lineFragmentStart(line), end = l.lineFragmentEnd(line);
@@ -236,7 +248,7 @@ class BlockLines {
 			}
 			for (f in start...end) if (l.kind(f) == Float) {
 				var item = l.item(f);
-				out.push({item: item, y: l.y(f), leading: item < first});
+				out.push({item: item, y: l.y(f), leading: item < first, bottom: l.lineTop(line) + l.lineHeight(line)});
 			}
 		}
 		out.sort((a, b) -> a.item - b.item);

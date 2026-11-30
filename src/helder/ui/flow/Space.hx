@@ -36,6 +36,9 @@ class Space {
 	// a float met in a line at y (from the box's border box top): laid out and placed by the block; where
 	// its margin box ends
 	public var placeFloat:Null<(box:Box, y:Float) -> Float> = null;
+	// (the top of the margin box placeFloat last placed, as its bottom: below where it was asked when clear or
+	// the room pushed it down)
+	public var floatTop = 0.0;
 	// the last n floats placeFloat placed taken out again (the lines laid out anew around them)
 	public var unplace:Null<(n:Int) -> Void> = null;
 	// an absolutely positioned box met in a line, its static position (from the box's border box)

@@ -235,7 +235,7 @@ class BlockFlow implements FormattingContext {
 			(b.style.position == "fixed" ? fixed : positioned).add(b, frag, x, y);
 		// (a float at y or below in its formatting context, beside the floats there; floatBottom: where its
 		// margin box ends there)
-		var floatBottom = 0.0;
+		var floatBottom = 0.0, floatTop = 0.0;
 		// (in a fragmentainer: one that doesn't fit broken at its end, its continuation carried to the next, unless it
 		// avoids a break and fits in one; from: a continuation, from its token, at the content's top)
 		function float(b:Box, top:Float, ?from:BreakToken):Int {
@@ -298,6 +298,7 @@ class BlockFlow implements FormattingContext {
 			var at = ex.place(b.style.floatSide == "left", b.marginLeft + frags.width(f) + b.marginRight, fmt + frags.height(f) + fmb, top, cx, cx + w);
 			var off = offset(b, w, pctBase);
 			frags.adopt(frag, f, at.x + b.marginLeft - bx + off.x, at.y + fmt - by + off.y);
+			floatTop = at.y;
 			floatBottom = at.y + fmt + frags.height(f) + fmb;
 			return f;
 		}
@@ -364,6 +365,7 @@ class BlockFlow implements FormattingContext {
 			var placed = [];
 			ls.placeFloat = (b, ly) -> {
 				placed.push(float(b, by + ly));
+				ls.floatTop = floatTop - by;
 				floatBottom - by;
 			}
 			ls.unplace = n -> {
