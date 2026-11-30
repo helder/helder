@@ -632,7 +632,8 @@ class CssBoxStyle extends BoxStyle {
 			case [Keyword(k)] if (k != "baseline"): return {kind: k == "center" ? "middle" : k, shift: 0};
 			case [Dimension(v, _)] if (v != 0): return {kind: "length", shift: v};
 			case [Percentage(p)] if (p != 0): return {kind: "percent", shift: p};
-			case [Calc(_, _, _)]: return {kind: "length", shift: Lens.resolve(len("baseline-shift"), 0, 0)};
+			// (a percentage in it of the line height)
+			case [Calc(_, _, _)]: return {kind: "length", shift: Lens.resolve(len("baseline-shift"), computed.lineHeight() ?? computed.fontSize() * 1.2, 0)};
 			case _:
 		}
 		return switch keyword("alignment-baseline") {
