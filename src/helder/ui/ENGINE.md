@@ -102,10 +102,40 @@ The dom agent:
    scroll container, damage per layer, one paint walk; async scroll,
    scrollbars (overlay, macOS's look, dragged), momentum and elastic
    overscroll.
-2. **Closed world for what apps use:** lists and counters, simple
-   descendant selectors (compiled to targeted checks). Tables,
-   pseudo-elements beyond markers and exotic selectors may keep taking
-   the cascade's path.
+2. **The closed world as a build-layer API** (World): one place the
+   compiler feeds what a program can do to its documents, every fact with
+   its source position, and that decides what is linked and how styles
+   are found. Today the decisions are scattered `use()` calls (the tag
+   factories, `HtmlRenderer.createElement`, `setInner`, `HtmlOpen`)
+   linked by DCE, with no record of which line caused them, and a single
+   `<ul>`, `<table>` or `<input>` opens the whole world (HtmlTags.OPENS).
+   - **In** (from producers, each fact with a position): stylesheets (CSS
+     modules, the UA parts), tags (JSX literals, literal `createElement`,
+     constant templates), classes and class sets, literal inline styles,
+     constant HTML strings, and openers (a run-time tag name, `innerHTML`
+     of a run-time string, a run-time style string, `<style>`, run-time
+     CSS), each with why.
+   - **Out:** the rule index (tag and class → rules with specificity and
+     order, states as variants; simple descendant selectors as targeted
+     checks), with precomputed per-(tag, classes, state) styles as a
+     cache; the engine features to link (table layout, markers and
+     counters, controls, images, SVG, parsers) and, only for openers, the
+     cascade and every tag.
+   - **Report:** after DCE, so dead code doesn't count: each feature with
+     the places that activated it ("table layout: src/App.tsx:12:5
+     `<table>`, …") and its size from the size lane's symbols; each
+     opener as a compiler warning at its position ("the whole DOM and
+     cascade are linked here: `innerHTML` of a run-time string"), so it
+     shows in editors and `helder build`. Haxe and TypeScript sources
+     alike (the TS frontend passes tsgo's positions).
+   - **Producers now:** the JSX renderer's macros (HtmlRenderer,
+     HtmlTags), CssModule, CssInline, the TS frontend's JSX. **Later:**
+     compiled JS scanned (React's `jsx()` calls, Solid's and Svelte's
+     templates), scoped CSS from other compilers, a Vite plugin: each one
+     more producer, the engine unchanged.
+   - **First use:** lists and counters, tables and controls become
+     features rather than openers; simple descendant selectors through
+     the rule index.
 3. **Controls:** `button`, text `input`, `textarea`, checkbox, radio,
    `select` (its popup on the top layer), `details`, with `appearance` and
    real editing: selection, copy and paste, IME.
@@ -126,10 +156,10 @@ SVG).
 
 ### After that
 
-- **The rest of the closed world:** the cascade run at build time per
-  (tag, classes, state), its winning declarations stored and only
-  inheritance and values resolved when the program runs (tables,
-  pseudo-elements, more selectors without opening the world); style
+- **The rest of the closed world** on the World API: the full cascade
+  run at build time into the rule index (pseudo-elements, structural
+  and sibling selectors as targeted checks, `composes` across files),
+  only inheritance and values resolved when the program runs; style
   sharing and static subtrees as templates; shadow roots as the cascade
   boundary; helder.dom's Element slimmed as Node was (#580).
 - **Components browsers don't have** (data grid, code editor, virtual
