@@ -1,0 +1,7 @@
+.list { display: flex; flex-direction: column; gap: 2px; padding: 8px; font: 14px sans-serif; color: #18181b }
+.row { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; background: #ffffff }
+.row:hover { background: #f4f4f5 }
+.done { color: #a1a1aa }
+.check { width: 14px; height: 14px; border: 1px solid #d4d4d8; border-radius: 4px }
+.label { flex-grow: 1 }
+.meta { color: #71717a; font-size: 12px }

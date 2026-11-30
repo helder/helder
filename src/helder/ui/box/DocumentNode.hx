@@ -165,8 +165,16 @@ class DocumentNode extends helder.ui.Node {
 
 	// (Ui.update's, after its layout, the input of the frame read and the scroll where it shows it: what it
 	// brings into view laid out before the frame is drawn, a drag's or a live resize's as any)
-	@:allow(helder.ui.Ui) override function settle():Bool
+	@:allow(helder.ui.Ui) override function settle():Bool {
+		// (laid out by helder.ui at a size its layout cache had seen, measureContent not asked: the
+		// document laid out at the size it has, a resize back to an earlier width included)
+		if (view.styles != null && ui != null && (width != laidWidth || ui.height != laidHeight)) {
+			laidWidth = Math.NaN;
+			markDirty();
+			return true;
+		}
 		return uncover();
+	}
 
 	override function attach(u:Null<helder.ui.Ui>) {
 		if (ui != null && ui != u) ui.settlers.remove(this);

@@ -20,6 +20,7 @@ class Bench {
 		{name: "bench layout", about: "helder.ui.box on the HTML Standard's page: box tree, layout, paint, memory per box and fragment", run: layoutBench},
 		{name: "bench inline", about: "helder.ui.flow's inline layout on the HTML Standard's paragraphs, against TextLayout", run: inlineBench},
 		{name: "bench motion", about: "helder.ui.motion's budget measured", run: motionBench},
+		{name: "bench divs", about: "plain divs styled by a CSS module in a window's document: load, a change, hover, a class, scroll, resize, rows added (ENGINE.md item 3)", run: divsBench},
 		{name: "bench document", about: "the CSS engine live in a window (DocumentNode) against Chromium on long pages", run: documentBench},
 		{name: "bench harbour", about: "a TypeScript 3D app of ~1,100 meshes, its frames", run: harbourBench},
 		{name: "bench scene-markup", about: "3D in markup against the same scene in code", run: sceneMarkupBench},
@@ -160,11 +161,19 @@ class Bench {
 		File.saveContent('$b/results.md', output(NODE, ["tests/bench/harbour.mjs"].concat(stats).concat(["--markdown"])) ?? "");
 	}
 
+	// (natively, offscreen on the GPU: JSON lines, RUNS processes in turn; ROWS rows)
+	static function divsBench() {
+		var b = "bin/bench/DivBench";
+		exe(b, cps(["src", "tests/bench", "tests/bench/divs", "tests/ui"]).concat(["-main", "DivBench"]));
+		for (_ in 0...Std.parseInt(Sys.getEnv("RUNS") ?? "1"))
+			run(exePath(b, HOST), [Sys.getEnv("ROWS") ?? "1000"], ["HELDER_TEXT_ENGINE" => "helder"]);
+	}
+
 	// (natively, offscreen on the GPU; the pages fetched into bin/bench/html;
 	// Chromium through Playwright: tests/bench/document.mjs, bin/document-bench/results.md)
 	static function documentBench() {
 		var b = "bin/bench/DocumentBench";
-		exe(b, cps(["src", "tests/bench"]).concat(["-main", "DocumentBench"]));
+		exe(b, cps(["src", "tests/bench", "tests/ui"]).concat(["-main", "DocumentBench"]));
 		run(NODE, ["tests/bench/document.mjs", exePath(b, HOST)]);
 	}
 

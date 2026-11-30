@@ -1,0 +1,143 @@
+import haxe.Timer;
+import helder.css.CssModule;
+import helder.ui.*;
+import helder.ui.box.DocumentNode;
+import helder.view.Render;
+import helder.view.graph.Graph.*;
+import helder.view.graph.Signal;
+import helder.view.Flow.*;
+
+// A document of plain divs styled by a CSS module, in a window's document
+// (Ui.document), drawn offscreen by the GPU and read back (DrawFrame): the
+// speed bar's bench (ENGINE.md item 3), each operation a JSON line:
+//
+//   DivBench [rows (1000)]
+//
+// load to the first frame, one row's text changed, rows hovered, 1,000
+// rows added, scrolled, resized; per frame its update and draw, the
+// engine's restyle, layout and paint recording, what the paint recorded
+// against what it kept (PaintSpans), GC bytes; the live heap.
+class DivBench implements helder.view.Markup {
+	static final s = CssModule.load("rows.module.css");
+	static var frame:Null<DrawFrame> = null;
+
+	static function main() {
+		var n = Std.parseInt(Sys.args()[0] ?? "1000") ?? 1000;
+		Clock.tick(0);
+		var rows:Signal<Array<Row>> = signal([for (i in 0...n) new Row(i)]);
+		var h0 = live(), t0 = Timer.stamp();
+		var ui = new Ui(new EngineText(), 800, 600);
+		Render.render(view(rows), (cast ui.document.body : helder.dom.Element));
+		var a = (Timer.stamp() - t0) * 1000;
+		var f = step(ui);
+		report("load to the first frame", [a + f.update + f.draw], [f], {heap: Math.round(live() - h0)});
+		var node:DocumentNode = @:privateAccess ui.page;
+		run("a row's text changed", ui, 60, i -> rows.peek()[i % n].label(i % 2 == 0 ? 'Changed $i' : 'Task $i'));
+		check("a row's text shown", node.view.document.body.textContent.indexOf("Changed 58") >= 0);
+		var l0 = node.stats.layouts, r0 = node.stats.restyles;
+		run("rows hovered", ui, 60, i -> ui.pointerMove(200, 20 + (i % 20) * 30));
+		check("hovers restyled", node.stats.restyles > r0);
+		run("a row's class toggled", ui, 60, i -> rows.peek()[i % 20].done(c -> !c));
+		run("scroll, 100 px a frame", ui, 120, i -> ui.wheel(400, 300, 0, 100));
+		var l1 = node.stats.layouts;
+		run("resize 800 ↔ 700 wide", ui, 20, i -> ui.resize(i % 2 == 0 ? 700 : 800, 600));
+		check("resizes laid out", node.stats.layouts >= l1 + 20);
+		Sys.println(haxe.Json.stringify({layouts: node.stats.layouts, restyles: node.stats.restyles, paints: node.stats.paints}));
+		var t1 = Timer.stamp();
+		rows(r -> r.concat([for (i in n...n + 1000) new Row(i)]));
+		var add = (Timer.stamp() - t1) * 1000;
+		var g = step(ui);
+		report("1,000 rows added", [add + g.update + g.draw], [g], {});
+		Sys.println(haxe.Json.stringify({heapAfter: Math.round(live()), boxes: node.view.tree.count, fragments: node.view.fragments.count}));
+	}
+
+	static function view(rows:Signal<Array<Row>>)
+		return <div class={s.list}>
+			<For each={rows}>{r -> <div class={() -> r().done() ? s.row + " " + s.done : s.row}>
+				<span class={s.check}></span>
+				<span class={s.label}>{r().label}</span>
+				<span class={s.meta}>{"#" + r().id}</span>
+			</div>}</For>
+		</div>;
+
+	// (a frame: the clock on, the update, the draw; its times and the engine's)
+	static function step(ui:Ui):Frame {
+		Clock.tick(Clock.now + 1 / 60);
+		flush();
+		var node:DocumentNode = @:privateAccess ui.page;
+		var st = node.stats, r0 = st.restyleMs, l0 = st.layoutMs, p0 = st.paintMs;
+		var spans = @:privateAccess node.view.spans, c0 = spans.copied, rec0 = spans.recorded;
+		var b0 = GcStats.bytes(), t0 = Timer.stamp();
+		ui.update();
+		var t1 = Timer.stamp();
+		if (frame == null) frame = new DrawFrame(1024, 768);
+		frame.draw(ui);
+		var t2 = Timer.stamp();
+		return {update: (t1 - t0) * 1000, draw: (t2 - t1) * 1000, restyle: st.restyleMs - r0, layout: st.layoutMs - l0, paint: st.paintMs - p0,
+			copied: spans.copied - c0, recorded: spans.recorded - rec0, bytes: GcStats.bytes() - b0};
+	}
+
+	static function run(op:String, ui:Ui, n:Int, act:Int->Void) {
+		var totals = [], frames = [];
+		for (i in 0...n) {
+			var t0 = Timer.stamp();
+			act(i);
+			var a = (Timer.stamp() - t0) * 1000;
+			var f = step(ui);
+			totals.push(a + f.update + f.draw);
+			frames.push(f);
+		}
+		report(op, totals, frames, {});
+	}
+
+	static function report(op:String, totals:Array<Float>, frames:Array<Frame>, extra:Dynamic) {
+		var o:Dynamic = {
+			op: op,
+			frames: totals.length,
+			median: med(totals),
+			min: med([Math.POSITIVE_INFINITY].concat(totals).slice(0, 0).concat([Lambda.fold(totals, Math.min, Math.POSITIVE_INFINITY)])),
+			update: med([for (f in frames) f.update]),
+			draw: med([for (f in frames) f.draw]),
+			restyle: med([for (f in frames) f.restyle]),
+			layout: med([for (f in frames) f.layout]),
+			paint: med([for (f in frames) f.paint]),
+			recorded: med([for (f in frames) f.recorded]),
+			copied: med([for (f in frames) f.copied]),
+			gcBytes: med([for (f in frames) f.bytes])
+		};
+		for (k in Reflect.fields(extra)) Reflect.setField(o, k, Reflect.field(extra, k));
+		Sys.println(haxe.Json.stringify(o));
+	}
+
+	static function check(what:String, ok:Bool)
+		if (!ok) Sys.println('DivBench: FAIL: $what');
+
+	static function med(a:Array<Float>):Float {
+		var b = a.copy();
+		b.sort(Reflect.compare);
+		return b.length == 0 ? 0 : Math.round(b[b.length >> 1] * 1000) / 1000;
+	}
+
+	static function live():Float {
+		#if (target.name == "hxmc")
+		hxmc.NativeGc.collect(true);
+		return hxmc.GcStats.liveBytes();
+		#else
+		return 0;
+		#end
+	}
+}
+
+typedef Frame = {update:Float, draw:Float, restyle:Float, layout:Float, paint:Float, copied:Float, recorded:Float, bytes:Float};
+
+class Row {
+	public final id:Int;
+	public final label:Signal<String>;
+	public final done:Signal<Bool>;
+
+	public function new(id:Int) {
+		this.id = id;
+		label = signal('Task $id');
+		done = signal(id % 3 == 0);
+	}
+}
