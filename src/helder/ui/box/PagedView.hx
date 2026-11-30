@@ -108,11 +108,24 @@ class PagedView {
 
 	// Styles, boxes, and the pages: how many.
 	public function layout():Int {
+		// (a named first page, its name its content's: its area the viewport's, laid out again when it isn't)
+		var viewport:Null<{width:Float, height:Float}> = null;
+		for (_ in 0...2) {
+			lay(viewport);
+			var first = pages[0];
+			if (first == null || first.name == null) break;
+			var area = first.style.area(), seen = styles.viewport();
+			if (area.width == seen.width && area.height == seen.height) break;
+			viewport = area;
+		}
+		return pages.length;
+	}
+
+	function lay(viewport:Null<{width:Float, height:Float}>) {
 		pages.resize(0);
 		fragments.clear();
 		// (viewport units: the first page's area, its @page size less its margins; the cascade again when
 		// that isn't what the cascade first took)
-		var viewport:Null<{width:Float, height:Float}> = null;
 		for (pass in 0...2) {
 			styles = CssCascade.styles(document, {
 				media: options.media ?? CssMedia.PRINT,
@@ -123,6 +136,7 @@ class PagedView {
 				user: options.user,
 				hints: true
 			});
+			if (viewport != null) break;
 			var area = styles.pageStyle(0, null, false, false).area(), seen = styles.viewport();
 			if (area.width == seen.width && area.height == seen.height) break;
 			viewport = area;
@@ -139,7 +153,6 @@ class PagedView {
 			paginate();
 		}
 		margins();
-		return pages.length;
 	}
 
 	// (the content flowed into pages, page after page from the break before)

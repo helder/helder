@@ -9006,7 +9006,7 @@
 		"css/css-page/page-size-007.xht": {"skip":"paged: fragmentation in columns and regions, not pages, not yet"},
 		"css/css-page/page-size-008-print.html": {"pending":"named pages: 3 pages, the reference 5"},
 		"css/css-page/page-size-008.xht": {"skip":"paged: fragmentation in columns and regions, not pages, not yet"},
-		"css/css-page/page-size-009-print.html": {"pending":"named pages: page 1: 300x400, the reference 200x200"},
+		"css/css-page/page-size-009-print.html": {},
 		"css/css-page/page-size-009.xht": {"skip":"paged: fragmentation in columns and regions, not pages, not yet"},
 		"css/css-page/page-size-010-print.html": {},
 		"css/css-page/page-size-010.xht": {"skip":"paged: fragmentation in columns and regions, not pages, not yet"},
