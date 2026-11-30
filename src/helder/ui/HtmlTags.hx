@@ -28,7 +28,9 @@ class HtmlTags {
 			if (LISTS.contains(tag)) body.push(macro helder.ui.box.DocumentView.useCounters());
 			if (IMAGES.contains(tag)) body.push(macro helder.ui.box.DocumentView.useImages());
 			if (OPENS.contains(tag)) body.push(macro helder.ui.HtmlOpen.use());
-			body.push(macro return doc().createElement($v{tag}));
+			// (HTML's <video>: its content a player's, helder.media's)
+			if (tag == "video") body.push(macro return helder.media.ui.Video.attach(cast doc().createElement("video")));
+			else body.push(macro return doc().createElement($v{tag}));
 			fields.push({
 				name: "element_" + tag,
 				access: [APublic, AStatic],

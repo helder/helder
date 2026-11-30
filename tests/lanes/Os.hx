@@ -132,6 +132,11 @@ class Os {
 		native('bin/os/$GFX_TARGET/LocaleCheck', cps(["src", "tests/os"]).concat(["-main", "LocaleCheck"]), GFX_TARGET);
 		var locale = exePath('bin/os/$GFX_TARGET/LocaleCheck', GFX_TARGET);
 		if (wine != "") shell('$wine$locale') else run(locale, []);
+		// (macOS: HTML's <video> played in a window's document, its frames drawn: tests/media/window/VideoWindow.hx)
+		if (GFX_TARGET.startsWith("macos-") && HOST.startsWith("macos-")) {
+			native('bin/media/$GFX_TARGET/VideoWindow', cps(["src", "tests/media/window"]).concat(["-main", "VideoWindow"]), GFX_TARGET);
+			run('bin/media/$GFX_TARGET/VideoWindow', [], ["HELDER_BACKGROUND" => "1"]);
+		}
 		// (an inset title bar: tests/os/TitleBarCheck.hx)
 		native('bin/os/$GFX_TARGET/TitleBarCheck', cps(["src", "tests/os"]).concat(["-main", "TitleBarCheck"]), GFX_TARGET);
 		var bar = exePath('bin/os/$GFX_TARGET/TitleBarCheck', GFX_TARGET);
