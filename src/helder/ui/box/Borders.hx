@@ -228,13 +228,37 @@ class Borders {
 					p.fill(inner, Paint.solid(shade(c, !outerDark)), true);
 					p.restore();
 				case "dotted" | "dashed":
+					// (a pixel past each corner's diagonal where the side beside it is as opaque and the same colour:
+					// the two clips' edges there not seen, as Chromium leaves none; its dashes inside its side)
+					var q = wedges[k].copy(), before = (k + 3) % 4, after = (k + 1) % 4;
+					inline function same(j:Int):Bool
+						return visible[j] && colors[j] == c && c >>> 24 == 255;
+					var dx = [1.0, 0, -1, 0][k], dy = [0.0, 1, 0, -1][k];
+					if (same(before)) {
+						q[0] -= dx;
+						q[1] -= dy;
+						q[6] -= dx;
+						q[7] -= dy;
+					}
+					if (same(after)) {
+						q[2] += dx;
+						q[3] += dy;
+						q[4] += dx;
+						q[5] += dy;
+					}
+					var clip = new Path();
+					clip.moveTo(q[0], q[1]);
+					clip.lineTo(q[2], q[3]);
+					clip.lineTo(q[4], q[5]);
+					clip.lineTo(q[6], q[7]);
+					clip.close();
 					p.save();
-					p.clip(wedge);
+					p.clip(clip);
 					switch k {
 						case 0: dashes(p, x, y, w, t, true, st == "dotted", c);
 						case 1: dashes(p, x + w - rt, y, rt, h, false, st == "dotted", c);
-						case 2: dashes(p, x, y + h - b, w, b, true, st == "dotted", c, true);
-						case _: dashes(p, x, y, l, h, false, st == "dotted", c, true);
+						case 2: dashes(p, x, y + h - b, w, b, true, st == "dotted", c, st == "dotted");
+						case _: dashes(p, x, y, l, h, false, st == "dotted", c, st == "dotted");
 					}
 					p.restore();
 				case _:
