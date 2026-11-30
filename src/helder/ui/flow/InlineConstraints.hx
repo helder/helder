@@ -18,6 +18,8 @@ class InlineConstraints {
 	public var floatEdge:Null<(y:Float) -> Float>;
 	// (where the floats on a side end: a br's clear puts the line after it there)
 	public var clearance:Null<(side:String, before:Float) -> Float> = null;
+	// (the piece the first line ends at, a ::first-line's content before it: -1 none)
+	public var firstLineEnd = -1;
 	public var direction:Int;
 	public var exactMetrics = false;
 	// (a block's own layout: the glyphs of its plain text not placed, made from the content when asked,

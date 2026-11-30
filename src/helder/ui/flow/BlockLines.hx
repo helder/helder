@@ -127,18 +127,18 @@ class BlockLines {
 			// (::first-line: the content up to the first line's end in its style, laid out again until that end stays)
 			var line = from == null && l.lines > 0 ? firstLineOf(block) : null;
 			if (line != null) {
-				var split:Null<{box:Null<Box>, offset:Int}> = null;
-				for (_ in 0...3) {
-					var at = l.lines > 1 ? c.position(l.breakAt(1).unit) : null;
-					if (at != null && split != null && at.box == split.box && at.offset == split.offset) break;
-					split = at;
+				// (all of it in that style: where the first line ends; then that line's content alone in it, the line ending
+				// there, as laid out alone, the rest after)
+				for (pass in 0...2) {
+					var split = pass == 0 ? null : l.lines > 1 ? c.position(l.breakAt(1).unit) : null;
+					if (pass == 1 && split == null) break;
 					if (placed > 0 && space.unplace != null) space.unplace(placed);
 					placed = 0;
 					tops = [];
 					built = build(block, space, width, pct, false, false, line, split);
 					c = built.content;
+					constraints.firstLineEnd = built.lineEnd;
 					lay();
-					if (split == null) break;
 				}
 			}
 			// (leaders: their fill repeated to their lines' room, the lines laid out again)
@@ -366,8 +366,9 @@ class BlockLines {
 	}
 
 	// (a box's style under a ::first-line's: its element's rules over that one's inherited values; an anonymous box's
-	// that one's own)
+	// that one's own; a pseudo-element's its own, ::first-letter's already the ::first-line's child)
 	static function under(s:BoxStyle, b:Box):BoxStyle {
+		if (b.pseudo != null) return b.style;
 		var el = Std.downcast(b.source, helder.dom.Element);
 		return el == null ? s : s.under(el);
 	}
@@ -424,8 +425,8 @@ class BlockLines {
 							if (split != null && split.box == k) {
 								var at = split.offset < 0 ? 0 : split.offset > k.text.length ? k.text.length : split.offset;
 								if (at > 0) text(k, k.text.substring(0, at), fs, 0, ls);
-								if (at < k.text.length) text(k, k.text.substring(at), st, at);
 								first = false;
+								if (at < k.text.length) text(k, k.text.substring(at), st, at);
 							} else text(k, k.text, fs, 0, ls);
 						} else text(k, k.text, st, 0);
 					case Inline if (k.flags & Box.OUTSIDE != 0):
@@ -474,6 +475,12 @@ class BlockLines {
 		}
 		walk(block);
 		c.finish();
+		// (the piece the ::first-line's content ends at, where the rest starts)
+		var u = split == null || split.box == null ? -1 : c.unitOf(split.box, split.offset);
+		if (u >= 0) for (p in 0...c.pieces) if (c.pieceStart(p) >= u) {
+			out.lineEnd = p;
+			break;
+		}
 		// (each text item's box: its source)
 		out.texts = new haxe.ds.Vector(c.items);
 		for (i in 0...c.items) if (c.kind(i) == Text) out.texts[i] = c.source(i);
@@ -915,6 +922,8 @@ private class Built {
 	public var leaders:Array<Box> = @:privateAccess BlockLines.NO_BOXES;
 	// (each item's text run: null for the items not text, and generated text's)
 	public var texts = NO_TEXTS;
+	// (the piece a ::first-line's content ends at: -1 none)
+	public var lineEnd = -1;
 
 	static final NO_TEXTS = new haxe.ds.Vector<Null<Box>>(0);
 	var slotted:Null<haxe.ds.Vector<Int>> = null;

@@ -285,6 +285,8 @@ class CssStyles {
 				var parent = switch pseudo {
 					case "before::marker": computed(el, "before");
 					case "after::marker": computed(el, "after");
+					// (on the first line: the ::first-line's child, Pseudo-Elements 4 §2.6)
+					case "first-letter" if (hasPseudo(el, "first-line")): computed(el, "first-line");
 					case _: computed(el);
 				}
 				m.set(el, s = style(el, pseudo, parent, false));

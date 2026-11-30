@@ -68,6 +68,7 @@ class LineBuilder {
 		dir = cons.direction < 0 ? c.direction : cons.direction;
 		exact = cons.exactMetrics;
 		lazy = cons.lazyText && root.textOverflow() != Ellipsis && root.lineClamp() <= 0;
+		stop = from == null ? cons.firstLineEnd : -1;
 		var indent = root.textIndent(), eachLine = root.textIndentEachLine(), hanging = root.textIndentHanging();
 		var strut = strutHeight();
 		var clamp = root.lineClamp();
@@ -134,6 +135,7 @@ class LineBuilder {
 				break;
 			}
 			first = false;
+			stop = -1;
 			afterForced = endFlags & FORCED != 0;
 			p = endP;
 			u = endU;
@@ -175,6 +177,7 @@ class LineBuilder {
 	function intrinsic(content:InlineContent, width:Float):Float {
 		c = content;
 		minimum = width == 0;
+		stop = -1;
 		var root = c.root, indent = root.textIndent(), eachLine = root.textIndentEachLine(), hanging = root.textIndentHanging();
 		var p = 0, u = startOf(0), widest = 0.0, first = c.startsBlock, afterForced = false;
 		while (p < c.pieces) {
@@ -219,6 +222,9 @@ class LineBuilder {
 	}
 
 	// the line from piece p (its unit u) at x0 in avail: endP, endU, endFlags, endUsed
+	// (the piece the line being broken must end at, the first line's under a ::first-line: -1 none)
+	var stop = -1;
+
 	function breakLine(p:Int, u:Int, x0:Float, avail:Float) {
 		var n = c.pieces;
 		var x = x0, trailing = 0.0;
@@ -232,6 +238,13 @@ class LineBuilder {
 			if (i > p) {
 				var br = c.pieceBreak(i), s = br & LineBreaks.STATUS;
 				if (s == LineBreaks.ALLOWED && !content) s = LineBreaks.NONE;
+				if (i == stop && s != LineBreaks.FORCED) {
+					// (the first line ends where its ::first-line content does, as if laid out alone)
+					if (x - trailing <= avail + EPSILON) end(i, startOf(i), 0, x - trailing);
+					else if (fitP >= 0) end(fitP, startOf(fitP), fitFlags, fitUsed);
+					else cut(p, u, x0, avail, i);
+					return;
+				}
 				if (s == LineBreaks.FORCED) {
 					// (what is before it fits, else the last fit, else a cut)
 					if (x - trailing <= avail + EPSILON) end(i, startOf(i), FORCED, x - trailing);
