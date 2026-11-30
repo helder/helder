@@ -1097,8 +1097,12 @@ class DocumentView {
 	// Paints on p: all of it, or (area: x0, y0, x1, y1) what is seen of it
 	// alone, as a window's view of a long document (the canvas's background
 	// over that area, under everything).
-	public function paint(p:Painter, ?area:Array<Float>) {
-		p.clear(options.background ?? 0xFFFFFFFF);
+	//
+	// Into layers (held: a window's): what scope's scroller holds alone (0:
+	// the document), unscrolled; each scroller met in it handed to held, its
+	// clip entered, in place of its content.
+	public function paint(p:Painter, ?area:Array<Float>, scope = 0, ?held:Int->Void) {
+		if (scope == 0) p.clear(options.background ?? 0xFFFFFFFF);
 		// (a root without a box, display: none: its background the canvas's still, as Chromium paints it)
 		if (tree != null && tree.root == null && styles != null && document.documentElement != null) {
 			var s = styles.style(document.documentElement);
@@ -1108,8 +1112,18 @@ class DocumentView {
 		if (order == null) return;
 		var bp = new BoxPainter(fragments, order, image, svg);
 		if (area != null) {
-			placedRuns.next();
+			if (scope == 0) placedRuns.next();
 			bp.placedRuns = placedRuns;
+		}
+		if (held != null) {
+			bp.held = held;
+			bp.scope = scope;
+			bp.area = area;
+			bp.propagate = scope == 0;
+			if (scope == 0 && area != null) bp.canvasArea = [area[0], area[1], area[2] - area[0], area[3] - area[1]];
+			spans.fresh = true;
+			bp.paint(p);
+			return;
 		}
 		bp.scrolls = scrolls;
 		if (area != null) {
@@ -1157,6 +1171,10 @@ class DocumentView {
 		}
 		return {box: last, offset: offset - last.offset};
 	}
+
+	// a scroller state's key in scrolls (BoxPainter.held's)
+	public function scrollKey(state:Int):{}
+		return Box.scrollKey(fragments.box(order.layerFragment[state]));
 
 	// Scroll containers' offsets (x, y) by their element: what paint and hit testing move their content by.
 	public final scrolls = new ObjectMap<{}, Array<Float>>();

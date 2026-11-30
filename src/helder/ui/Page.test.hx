@@ -30,5 +30,75 @@ function tests() {
 			var names = [for (id in t.order) if (t.nodes.get(id).role == helder.ui.access.Role.Button) t.nodes.get(id).name];
 			equals([Std.string(clicks), Std.string(page.focused == b), Std.string(page.scrollY), names.join(",")], ["1", "true", "120", "Go"]);
 		});
+
+		test("a scroll container's content its own layer: scrolled, moved, not recorded again", () -> {
+			HtmlRenderer.styleValue(null);
+			var page = new Page(200, 100);
+			var doc = page.document;
+			var box = doc.createElement("div");
+			box.setAttribute("style", "overflow:auto;height:60px;margin:0");
+			var red = doc.createElement("div");
+			red.setAttribute("style", "height:20px;margin-top:40px;background:red");
+			var tall = doc.createElement("div");
+			tall.setAttribute("style", "height:300px");
+			box.append(red, tall);
+			doc.body.setAttribute("style", "margin:0");
+			doc.body.append(box);
+			var c = new Reds();
+			page.update();
+			page.paint(c);
+			var before = c.ys.join(",");
+			page.wheel(50, 30, 0, 30);
+			page.update();
+			c.ys.resize(0);
+			page.paint(c);
+			equals([before, c.ys.join(","), Std.string(@:privateAccess page.stale)], ["40", "10", "false"]);
+		});
 	});
+}
+
+// (where red rectangles are drawn: their tops, translated)
+private class Reds implements helder.ui.Canvas {
+	public final ys:Array<Float> = [];
+	var dy = 0.0;
+
+	public function new() {}
+
+	public function translate(dx:Float, dy:Float)
+		this.dy += dy;
+
+	public function pushClip(x:Float, y:Float, w:Float, h:Float, radius:Float, ?corners:helder.ui.Corners) {}
+
+	public function popClip() {}
+
+	public function pushOpacity(alpha:Float) {}
+
+	public function pushGroup(alpha:Float, x:Float, y:Float, w:Float, h:Float) {}
+
+	public function popOpacity() {}
+
+	public function pushTransform(a:Float, b:Float, c:Float, d:Float, e:Float, f:Float) {}
+
+	public function popTransform() {}
+
+	public function rect(x:Float, y:Float, w:Float, h:Float, radius:Float, fill:helder.gfx.Color, borderWidth:Float, border:helder.gfx.Color,
+			?corners:helder.ui.Corners, ?sides:helder.os.Edges, style:helder.ui.BorderStyle = Solid)
+		if (fill == 0xFFFF0000) ys.push(y + dy);
+
+	public function shadow(x:Float, y:Float, w:Float, h:Float, radius:Float, color:helder.gfx.Color, blur:Float, ?corners:helder.ui.Corners,
+		?offset:Array<Float>) {}
+
+	public function insetShadow(x:Float, y:Float, w:Float, h:Float, radius:Float, color:helder.gfx.Color, blur:Float, dx:Float, dy:Float, spread:Float,
+		?corners:helder.ui.Corners) {}
+
+	public function path(p:helder.ui.Path, fill:Null<helder.ui.Paint>, ?stroke:helder.ui.Stroke) {}
+
+	public function image(img:helder.image.Image, x:Float, y:Float, w:Float, h:Float, u0:Float, v0:Float, u1:Float, v1:Float, radius:Float,
+		?corners:helder.ui.Corners) {}
+
+	public function text(p:helder.ui.Paragraph, x:Float, y:Float, width:Float, align:helder.ui.TextAlign, color:helder.gfx.Color,
+		?colors:Array<helder.gfx.Color>) {}
+
+	public function textShadow(p:helder.ui.Paragraph, x:Float, y:Float, width:Float, align:helder.ui.TextAlign, color:helder.gfx.Color, blur:Float,
+		?colors:Array<helder.gfx.Color>) {}
 }

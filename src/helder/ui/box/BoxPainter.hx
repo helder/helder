@@ -50,6 +50,14 @@ class BoxPainter {
 	// scroll containers' offsets (x, y) by their element: what they hold
 	// moved back by them (PaintOrder.scroller); null: none scrolled
 	public var scrolls:Null<haxe.ds.ObjectMap<{}, Array<Float>>> = null;
+	// what it paints into layers (a window's): the scroller state whose
+	// content alone it paints (0: the document), its scrollers' content met
+	// in it handed to held (once a run of their steps, their clip entered)
+	// in place of being painted; null: everything here
+	public var held:Null<Int->Void> = null;
+	public var scope = 0;
+	// (each state's scroller: itself or its nearest ancestor that is one, 0 none)
+	final owners:Array<Int> = [];
 	// (each state's offset from its scrollers, x and y: culling where things are drawn)
 	final shifts:Array<Float> = [];
 
@@ -83,9 +91,32 @@ class BoxPainter {
 		} else if (spans != null) spans.none();
 		// (runs of steps whose bounds miss what is seen passed over at once: chunks; with spans, a flat context
 		// moved by its scrolls (a list's rows out of view))
-		var runs = cull && list == null ? order.chunks() : null;
-		var k = 0;
+		var runs = cull && list == null && held == null ? order.chunks() : null;
+		var k = 0, run = -1;
+		if (held != null) {
+			owned();
+			// (its scroller's clip and those around it entered where it is held)
+			var s = scope;
+			while (s != 0) {
+				stack.push(s);
+				s = order.parents[s];
+			}
+			stack.reverse();
+		}
 		while (k < order.count) {
+			if (held != null) {
+				var c = inner(order.stateOf[k]);
+				if (c != scope) {
+					k++;
+					if (c > 0 && c != run) {
+						enter(p, c);
+						held(c);
+					}
+					run = c;
+					continue;
+				}
+				run = -1;
+			}
 			if (list != null) {
 				// (the spans ending here kept; one starting here copied, else begun)
 				while (open.length > 0 && open[open.length - 1] <= k) close();
@@ -161,7 +192,29 @@ class BoxPainter {
 		}
 		if (list != null) while (open.length > 0) close();
 		if (spans != null) spans.fresh = false;
-		enter(p, 0);
+		enter(p, scope);
+		if (scope != 0) stack.resize(0);
+	}
+
+	// (each state's scroller)
+	function owned() {
+		var n = order.parents.length;
+		owners.resize(n);
+		owners[0] = 0;
+		for (s in 1...n) owners[s] = order.scroller[s] ? s : owners[order.parents[s]];
+	}
+
+	// (the scroller held in scope that a state is in: scope, its content's
+	// own; -1: not in scope)
+	function inner(st:Int):Int {
+		var c = owners[st];
+		while (c != scope) {
+			if (c == 0) return -1;
+			var up = owners[order.parents[c]];
+			if (up == scope) return c;
+			c = up;
+		}
+		return scope;
 	}
 
 	// (an inline box split over lines: one outline around all its fragments in its block, as Chromium draws it, by

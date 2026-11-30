@@ -17,6 +17,7 @@ import helder.ui.box.DocumentView.DocumentViewOptions;
 import helder.ui.box.DomInput;
 import helder.ui.box.UiPainter;
 import helder.ui.draw.Damage;
+import helder.ui.draw.Layer;
 import helder.ui.draw.TextureCanvas;
 
 // A window's document, its root (no tree of helder.ui nodes around it):
@@ -32,7 +33,7 @@ import helder.ui.draw.TextureCanvas;
 // document's (DocumentAccess). Its styles are compiled ones (CompiledStyles)
 // until the program opens the world (HtmlOpen: the cascade's).
 @:access(helder.ui.box.DocumentView)
-class Page {
+class Page implements helder.ui.draw.Walk.WalkHost {
 	public final view:DocumentView;
 	public var document(get, never):Document;
 	public var width(default, null):Float;
@@ -106,6 +107,8 @@ class Page {
 			stale = true;
 			requestFrame();
 		};
+		walk.all();
+		walk.host = this;
 		pages.push(this);
 		// (its screen's size and size class: the page made last in it, SizeClass.current)
 		context = ScreenContext.current;
@@ -237,7 +240,7 @@ class Page {
 		canvas.translate(-scrollX, -scrollY);
 		// (the document's layer from its tiles where the renderer keeps them: a scroll draws nothing anew)
 		var r = helder.ui.draw.Renderer.of(canvas);
-		if (layer.list.length > 0 && (r == null || !r.layerTiles(layer))) layer.list.replay(canvas);
+		if (top.list.length > 0 && (r == null || !top.tiled() || !r.layerTiles(top))) top.list.replay(canvas, walk);
 		if (selection != null)
 			for (q in view.selection(selection.from, selection.to, scrollY, scrollY + height)) canvas.rect(q.x, q.y, q.width, q.height, 0, SELECTION, 0, 0);
 		canvas.translate(scrollX, scrollY);
@@ -247,16 +250,49 @@ class Page {
 		stats.painted(Timer.stamp() - t0, painter.rasters);
 	}
 
-	// the document recorded into its layer, whole (PaintSpans: what did not change copied from the last
-	// recording); its tiles drawn again
+	// the document recorded into its layer, whole, each scroll container's
+	// content into a layer of its own, unscrolled: drawn at its offset as it
+	// is then (a scroll in it records nothing); where none scrolls, what did
+	// not change copied from the last recording (PaintSpans)
 	function record(canvas:Canvas) {
 		stale = false;
-		var l = layer, w = Math.max(width, docWidth), h = Math.max(height, docHeight);
+		var w = Math.max(width, docWidth), h = Math.max(height, docHeight);
+		var order = view.order, any = false;
+		for (s in 1...order.parents.length) if (order.scroller[s]) any = true;
+		view.paints(0, h);
+		if (!any) {
+			held.clear();
+			into(top, canvas, w, h);
+			view.paint(painter, [0, 0, w, h]);
+			done(top, w, h);
+			return;
+		}
+		final was = held;
+		held = new Map();
+		function paint(l:Layer, scope:Int) {
+			into(l, canvas, w, h);
+			var inner:Array<Int> = [];
+			view.paint(painter, scope == 0 ? [0, 0, w, h] : [-1e6, -1e6, 1e6, 1e6], scope, c -> {
+				var key = view.scrollKey(c), k = was.get(key) ?? held.get(key) ?? new Layer(null, true);
+				held.set(key, k);
+				keys.set(k, key);
+				@:privateAccess k.parent = l;
+				l.list.layer(k, false);
+				if (inner.indexOf(c) < 0) inner.push(c);
+			});
+			done(l, w, h);
+			for (c in inner) paint(held.get(view.scrollKey(c)), c);
+		}
+		paint(top, 0);
+	}
+
+	function into(l:Layer, canvas:Canvas, w:Float, h:Float) {
 		l.list.target = canvas;
 		l.list.begin();
-		view.paints(0, h);
 		painter.begin(l.list, Math.ceil(w), Math.ceil(h), scale, 0, 0, w, h);
-		view.paint(painter, [0, 0, w, h]);
+	}
+
+	function done(l:Layer, w:Float, h:Float) {
 		painter.end();
 		l.list.done();
 		@:privateAccess {
@@ -265,15 +301,36 @@ class Page {
 			l.x1 = l.seenX1 = w;
 			l.y1 = l.seenY1 = h;
 			// (its tiles over the page's white: what HTML's canvas is under the document)
-			l.backdrop = 0xFFFFFFFF;
+			l.backdrop = l == top ? 0xFFFFFFFF : 0;
 			l.content++;
 			l.bump();
 		}
 	}
 
-	// (the document's paint layer, recorded again when what it paints changed: stale)
-	final layer = new helder.ui.draw.Layer(null, true);
+	// (the document's paint layer and its scrollers', by their key; recorded again when what they paint
+	// changed: stale)
+	final top = new Layer(null, true);
+	var held = new Map<{}, Layer>();
+	final keys = new Map<Layer, {}>();
+	final walk = new helder.ui.draw.Walk();
 	var stale = true;
+
+	// (a scroller's layer met in its parent's: drawn at its offset now)
+	@:noCompletion public function layer(l:Layer, c:Canvas, w:helder.ui.draw.Walk) {
+		var o = view.scrolls.get(keys.get(l));
+		var x = o == null ? 0.0 : o[0], y = o == null ? 0.0 : o[1];
+		c.translate(-x, -y);
+		l.list.replay(c, w);
+		c.translate(x, y);
+	}
+
+	@:noCompletion public function bars(n:helder.ui.draw.Drawn, nw:Float, nh:Float, c:Canvas, w:helder.ui.draw.Walk) {}
+
+	@:noCompletion public function first(n:helder.ui.draw.Drawn, entering:Bool) {}
+
+	@:noCompletion public function flight(n:helder.ui.draw.Drawn, x:Float, y:Float) {}
+
+	@:noCompletion public function flights(c:Canvas, w:helder.ui.draw.Walk) {}
 
 	static inline var SELECTION:helder.gfx.Color = 0x663B82F6;
 
@@ -441,8 +498,11 @@ class Page {
 		if (t != null && !DomInput.fire(t, DomInput.wheelAt(x, y, deltaX, deltaY, this.mods))) return;
 		if (view.order != null && view.scrollBy(x + scrollX, y + scrollY, deltaX, deltaY) != null) {
 			Page.accessEpoch++;
-			view.spans.fresh = true;
-			stale = true;
+			// (its layer drawn at its offset: nothing recorded again, but where no layer holds it)
+			if (!held.iterator().hasNext()) {
+				view.spans.fresh = true;
+				stale = true;
+			}
 			requestFrame();
 			return;
 		}
