@@ -2,7 +2,7 @@ package helder.ui;
 
 import helder.dom.Element;
 
-// An element's look where its window shows it without a cascade (HtmlNodes):
+// An element's look where its window's styles are compiled (CompiledStyles):
 // its tag's defaults, then its CSS modules' classes' Styles in the modules'
 // order, then its literal style attribute's, all compiled at build time
 // (CssModule.load, HtmlRenderer.styleOf). Anything else opens the world
@@ -54,6 +54,10 @@ class HtmlStyles {
 		}
 		return s;
 	}
+
+	// whether a tag is a phrasing element's: inline where nothing gives it a display
+	public static function phrasing(name:String):Bool
+		return tag(name) == Style.none || name == "b" || name == "strong" || name == "i" || name == "em" || name == "cite" || name == "var";
 
 	// (HTML's user agent defaults, as styles hold them)
 	static function tag(name:String):Style

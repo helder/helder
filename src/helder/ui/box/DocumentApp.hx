@@ -64,7 +64,8 @@ class DocumentApp {
 			$b{made};
 			o.contexts = c;
 			o.counters = $counters;
-			new $tp($doc, (d, media, _) -> helder.css.CssCascade.themed(d, sheets, {media: media}), o);
+			helder.ui.box.DocumentAccess.useNames();
+			new $tp($doc, (d, media, _) -> new helder.ui.box.CascadeStyles(helder.css.CssCascade.themed(d, sheets, {media: media})), o);
 		}
 	}
 

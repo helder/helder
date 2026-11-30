@@ -1,0 +1,176 @@
+package helder.ui;
+
+import haxe.ds.ObjectMap;
+import helder.css.CssCounting;
+import helder.css.CssMedia.CssMediaContext;
+import helder.css.CssProperty;
+import helder.css.CssStyles;
+import helder.dom.Document;
+import helder.dom.DomObserver;
+import helder.dom.Element;
+import helder.dom.ElementState;
+import helder.dom.Node;
+import helder.ui.box.BoxStyle;
+import helder.ui.box.DocumentStyles;
+import helder.ui.box.DocumentView;
+import helder.ui.box.FontMatch;
+import helder.ui.flow.InlineBasicStyle;
+
+// A closed world's styles (DocumentStyles): each element's box style its
+// HtmlStyles (tag defaults, CSS modules' classes, literal style, all
+// compiled at build time) in its states (hover, active, focus), resolved
+// by Resolve with CSS's defaults (Resolve.HTML) and its parent's text. No
+// selector is matched when the program runs: an element is styled again
+// when its class, style or hidden attribute or its state changes, its
+// children too where what they inherit changed. No pseudo-elements,
+// counters or media queries: what needs them opens the world (HtmlOpen).
+class CompiledStyles implements DocumentStyles {
+	final made = new ObjectMap<Element, BoxStyle>();
+
+	// (HTML's initial text: black, a serif at 16px, line-height normal)
+	static final root:InlineBasicStyle = {
+		var t = new InlineBasicStyle();
+		t.families = ["serif"];
+		t;
+	}
+
+	public function new() {}
+
+	public function style(el:Element):BoxStyle {
+		var s = made.get(el);
+		if (s != null) return s;
+		var p = el.parentElement, ps = p == null ? null : style(p);
+		// (a flex or grid container's children blockified, CSS Display 3 §2.7)
+		var item = ps != null && (ps.inner == BoxStyle.FLEX || ps.inner == BoxStyle.GRID);
+		var kind = HtmlStyles.phrasing(el.localName) && !item ? Resolve.HTML_INLINE : Resolve.HTML;
+		s = Resolve.of(HtmlStyles.of(el), mask(el.state), ps == null ? root : ps.text, Theme.base, kind);
+		made.set(el, s);
+		return s;
+	}
+
+	// (an element's states as a style's variants: :hover, :active, :focus)
+	static function mask(state:Int):Int
+		return (state & (ElementState.HOVER : Int) != 0 ? Style.HOVER : 0) | (state & (ElementState.ACTIVE : Int) != 0 ? Style.PRESSED : 0)
+			| (state & (ElementState.FOCUS : Int) != 0 ? Style.FOCUS : 0);
+
+	public function pseudo(el:Element, which:String):Null<BoxStyle>
+		return null;
+
+	public function word(s:BoxStyle, name:String):String
+		return "";
+
+	public function keyword(el:Element, property:CssProperty):Null<String> {
+		var s = style(el);
+		return switch property {
+			case Display: s.none ? "none" : s.outer == BoxStyle.INLINE ? "inline" : "block";
+			case Visibility: s.visible ? "visible" : "hidden";
+			case Cursor:
+				var c:Null<String> = cast HtmlStyles.of(el).props.cursor;
+				c ?? "auto";
+			case _: null;
+		}
+	}
+
+	public function generated(el:Element, which:String):String
+		return "";
+
+	public function counting(make:Null<CssStyles->CssCounting>):CssCounting
+		return new helder.css.CssNoCounters();
+
+	public function counted(el:Element, limit:Int):Bool
+		return false;
+
+	public function running(el:Element):Null<String>
+		return null;
+
+	public function svg(el:Element):Null<helder.canvas.Svg>
+		return null;
+
+	public function prepare(fonts:FontMatch, theme:Null<Map<String, Array<helder.css.CssValue>>>, font:Null<(url:String) -> Null<haxe.io.Bytes>>) {}
+
+	public function holds(media:CssMediaContext):Bool
+		return true;
+
+	public function resize(media:CssMediaContext, ?later:Element->Bool):Null<Array<Element>>
+		return [];
+
+	public function retheme(tokens:Null<Map<String, Array<helder.css.CssValue>>>):Array<Element>
+		return [];
+
+	public function rematch(el:Element):Array<Element>
+		return [el];
+
+	public function settle() {}
+
+	public function cached(el:Element):Null<BoxStyle>
+		return made.get(el);
+
+	public function forget(els:Array<Element>)
+		for (el in els) made.remove(el);
+
+	public function drop(el:Element)
+		made.remove(el);
+
+	public function passesDown(old:BoxStyle, now:BoxStyle):Bool
+		return old.text != now.text;
+
+	public function level(old:BoxStyle, now:BoxStyle):Int {
+		if (old.none != now.none || old.outer != now.outer || old.inner != now.inner || old.position != now.position) return DocumentView.TREE;
+		return switch Resolve.level(old, now) {
+			case Resolve.NOTHING: DocumentView.NOTHING;
+			case Resolve.PAINT: DocumentView.PAINT;
+			case Resolve.LAYOUT: DocumentView.LAYOUT;
+			case _: DocumentView.ORDER;
+		}
+	}
+
+	public function same(box:BoxStyle, old:BoxStyle):Bool
+		return box == old || box.anonymous && box.text == old.text;
+
+	public function restyled(box:BoxStyle, now:BoxStyle):BoxStyle
+		return box.anonymous ? now.anonymousChild() : now;
+
+	public function tracker(document:Document):DocumentRestyle
+		return new CompiledRestyle();
+}
+
+// (a closed world's elements to style again: those whose class, style or
+// hidden attribute or state changed)
+private class CompiledRestyle implements DocumentRestyle {
+	final marked:Array<Element> = [];
+	final seen = new ObjectMap<Element, Bool>();
+
+	public function new() {}
+
+	function mark(el:Element)
+		if (!seen.exists(el)) {
+			seen.set(el, true);
+			marked.push(el);
+		}
+
+	public function dirty():Bool
+		return marked.length > 0;
+
+	public function clear() {
+		marked.resize(0);
+		seen.clear();
+	}
+
+	public function changed():Array<Element>
+		return marked.copy();
+
+	public function inserted(parent:Node, node:Node) {}
+
+	public function removed(parent:Node, node:Node, previous:Null<Node>, next:Null<Node>) {}
+
+	public function attributeChanged(el:Element, namespace:Null<String>, localName:String, old:Null<String>, value:Null<String>)
+		if (namespace == null && (localName == "class" || localName == "style" || localName == "hidden")) mark(el);
+
+	public function dataChanged(node:helder.dom.CharacterData) {}
+
+	public function stateChanged(el:Element, old:Int, value:Int)
+		if ((old ^ value) & STYLED != 0) mark(el);
+
+	// (hover, active, focus: ElementState's)
+	static inline var STYLED = 1 | 2 | 4;
+}

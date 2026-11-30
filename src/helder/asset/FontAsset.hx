@@ -13,6 +13,7 @@ class FontAsset {
 
 	public static function load(key:String, ?file:String):Asset<FontFile>
 		return Assets.handle("font", key, _ -> {
+			helder.text.Woff.use();
 			var bytes = Files.read(key, file);
 			var face = if (added.exists(key)) FontFile.parse(bytes) else {
 				var faces = SystemFonts.get().add(bytes);

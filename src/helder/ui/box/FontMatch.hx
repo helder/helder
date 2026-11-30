@@ -40,6 +40,7 @@ class FontMatch {
 	// tests, @font-face's (its descriptors' text: weight, stretch, style,
 	// unicode-range; null: the font's own)
 	public function register(data:Bytes, ?family:String, ?weight:String, ?stretch:String, ?style:String, ?ranges:String) {
+		helder.text.Woff.use();
 		// (the system's too: the fallbacks find it by its own name)
 		system.add(data);
 		add(data, family, weight, stretch, style, ranges);
@@ -66,6 +67,7 @@ class FontMatch {
 	// taken out), their sources loaded by URL (resolved against the sheet's):
 	// found by their family's name alone, not the font's own
 	public function fontFaces(rules:Array<CssFontFace>, load:(url:String) -> Null<Bytes>) {
+		helder.text.Woff.use();
 		faces.truncate(installed);
 		found.clear();
 		measured.clear();

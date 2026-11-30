@@ -394,9 +394,13 @@ class BoxPainter {
 	}
 
 	function collapsed(p:Painter, id:Int, b:Box, x:Float, y:Float) {
+		if (collapsedBorders == null) return;
 		var g = TableGrid.of(b.table, id);
-		if (g != null && g.collapse) CollapsedBorders.paint(p, g, x, y, snap);
+		if (g != null && g.collapse) collapsedBorders(p, g, x, y, snap);
 	}
+
+	// (a table's collapsed borders: CollapsedBorders', set where tables are laid out, TableFlow's)
+	@:noCompletion public static var collapsedBorders:Null<(Painter, TableGrid, Float, Float, Bool) -> Void> = null;
 
 	// (the canvas's background, the root's or body's, CSS 2.1 §14.2: under everything, over the whole canvas)
 	function canvas(p:Painter) {
@@ -441,7 +445,7 @@ class BoxPainter {
 		// (an SVG as its paths, on whole pixels as an image is: an image's in black, its own document's colour; an inline one's paint is the cascade's)
 		if (b.svg != null) {
 			var own = b.flags & Box.INLINE_SVG != 0;
-			b.svg.paint(p, x0, y0, x1 - x0, y1 - y0, own ? b.style.text.colour : 0xFF000000);
+			BoxImages.draw(b.svg, p, x0, y0, x1 - x0, y1 - y0, own ? b.style.text.colour : 0xFF000000);
 			return;
 		}
 		p.drawImage(img, 0, 0, img.width, img.height, x0, y0, x1 - x0, y1 - y0, PLAIN, true);
@@ -551,10 +555,24 @@ class BoxPainter {
 					p.fill(glyphs.path, paint);
 					p.stroke(glyphs.path, new helder.canvas.Stroke(placed.bold), paint);
 				}
-			} else if (!Std.isOfType(p, GlyphText) || !(cast p : GlyphText).glyphText(placed, paint)) helder.canvas.ColorGlyphs.run(p, glyphs, placed, paint);
+			} else if (!Std.isOfType(p, GlyphText) || !(cast p : GlyphText).glyphText(placed, paint)) {
+				if (colours != null) colours(p, glyphs, placed, paint) else {
+					glyphs.path.clear();
+					glyphs.addRun(placed);
+					if (!glyphs.path.isEmpty()) p.fill(glyphs.path, paint);
+				}
+			}
 		}
 		for (d in decorations) decorate(p, d.style, run.face, size(d), x, at(d), f.width(id), true);
 	}
+
+	// (colour glyphs drawn on a painter that keeps no text, a CPU canvas's:
+	// ColorGlyphs.run, linked by what paints documents there, useColours;
+	// else their outlines)
+	static var colours:Null<(Painter, helder.canvas.Glyphs, ShapedRun, Paint) -> Void> = null;
+
+	public static function useColours()
+		colours = helder.canvas.ColorGlyphs.run;
 
 	// (the decorating boxes around a text: its ancestors up to the first that
 	// stops propagation, an atomic inline, a float or absolutely positioned box)

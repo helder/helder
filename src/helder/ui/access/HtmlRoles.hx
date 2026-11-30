@@ -3,7 +3,7 @@ package helder.ui.access;
 import helder.dom.Element;
 
 // An HTML element's role, focus and states as the accessibility tree has
-// them (DocumentAccess's parts, HtmlNodes' semantics)
+// them (DocumentAccess's parts)
 class HtmlRoles {
 	// ARIA's role as the tree's (null: it only groups)
 	public static function roleOf(aria:String, el:Element):Null<Role>

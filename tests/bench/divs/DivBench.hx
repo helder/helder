@@ -8,8 +8,8 @@ import helder.view.graph.Signal;
 import helder.view.Flow.*;
 
 // A document of plain divs styled by a CSS module, in a window's document
-// (Ui.document: helder.ui nodes, HtmlNodes; built with -D divs.open, the
-// cascade's, HtmlOpen), drawn offscreen by the GPU and read back
+// (Ui.document: its styles compiled, CompiledStyles; built with -D divs.open,
+// the cascade's, HtmlOpen), drawn offscreen by the GPU and read back
 // (DrawFrame): the speed bar's bench (ENGINE.md item 3), each operation a
 // JSON line:
 //
@@ -48,7 +48,7 @@ class DivBench implements helder.view.Markup {
 		var f = step(ui);
 		var node = engine(ui);
 		report("load to the first frame", [a + f.update + f.draw], [f], {heap: Math.round(live() - h0), mountKB: Math.round((m1 - m0) / 1024),
-			layoutKB: node == null ? 0 : Math.round(node.stats.layoutBytes / 1024)});
+			layoutKB: Math.round(node.stats.layoutBytes / 1024)});
 		run("a row's text changed", ui, 60, i -> rows.peek()[i % n].label(i % 2 == 0 ? 'Changed $i' : 'Task $i'));
 		check("a row's text shown", ui.document.body.textContent.indexOf("Changed 58") >= 0);
 		run("rows hovered", ui, 60, i -> ui.pointerMove(200, 20 + (i % 20) * 30));
@@ -61,10 +61,6 @@ class DivBench implements helder.view.Markup {
 		var add = (Timer.stamp() - t1) * 1000;
 		var g = step(ui);
 		report("1,000 rows added", [add + g.update + g.draw], [g], {});
-		if (node == null) {
-			Sys.println(haxe.Json.stringify({heapAfter: Math.round(live()), nodes: count(@:privateAccess ui.page)}));
-			return;
-		}
 		// (the boxes by kind, anonymous ones apart: BOXES=1)
 		if (Sys.getEnv("BOXES") != null) {
 			var kinds = new Map<String, Int>();
@@ -80,9 +76,7 @@ class DivBench implements helder.view.Markup {
 			walk(node.view.tree.root);
 			Sys.println(haxe.Json.stringify(kinds));
 		}
-		var st = node.view.styles;
-		Sys.println(haxe.Json.stringify({heapAfter: Math.round(live()), boxes: node.view.tree.count, fragments: node.view.fragments.count,
-			shared: st.shares, distinct: st.distinct}));
+		Sys.println(haxe.Json.stringify({heapAfter: Math.round(live()), boxes: node.view.tree.count, fragments: node.view.fragments.count}));
 	}
 
 	static function view(rows:Signal<Array<Row>>)
@@ -94,12 +88,8 @@ class DivBench implements helder.view.Markup {
 			</div>}</For>
 		</div>;
 
-	// (the cascade's node showing the document; null: helder.ui nodes, HtmlNodes')
-	static function engine(ui:Ui):Null<DocumentNode>
-		return #if divs.open cast @:privateAccess ui.page #else null #end;
-
-	static function count(n:Node):Int
-		return 1 + Lambda.fold(n.children, (c, t) -> t + count(c), 0);
+	static function engine(ui:Ui):DocumentNode
+		return @:privateAccess ui.page;
 
 	// (a frame: the clock on, the update, the draw; its times and the engine's)
 	static function step(ui:Ui):Frame {

@@ -30,8 +30,10 @@ class TableFlow implements FormattingContext {
 	public static function use()
 		Contexts.tables = f -> new TableFlow(f);
 
-	public function new(flow:BlockFlow)
+	public function new(flow:BlockFlow) {
 		this.flow = flow;
+		helder.ui.box.BoxPainter.collapsedBorders = helder.ui.box.CollapsedBorders.paint;
+	}
 
 	public function layout(wrapper:Box, space:Space):Int {
 		var key = Math.isNaN(space.fixedWidth) ? space.width : -1 - space.fixedWidth;

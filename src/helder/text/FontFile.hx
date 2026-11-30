@@ -193,12 +193,21 @@ class FontFile {
 	}
 
 	public static function parse(data:Bytes, index = 0, unicode = true):FontFile
-		return new FontFile(Woff.is(data) ? Woff.sfnt(data) : data, index, unicode);
+		return new FontFile(Woff.is(data) ? unwrap(data) : data, index, unicode);
+
+	// (a WOFF or WOFF2 file's sfnt: Woff.use, linked by what loads web fonts, a font asset, @font-face; a
+	// program that has only the system's links no WOFF decoder)
+	@:noCompletion public static var woff:Null<Bytes->Bytes> = null;
+
+	static function unwrap(data:Bytes):Bytes {
+		if (woff == null) throw "FontFile: a WOFF file, and no WOFF decoder linked (Woff.use)";
+		return woff(data);
+	}
 
 	// the number of faces in the file (1, or a collection's)
 	public static function faceCount(data:Bytes):Int {
 		// (a damaged one: one face, which parse refuses with its error)
-		if (Woff.is(data)) data = try Woff.sfnt(data) catch (_:Dynamic) return 1;
+		if (Woff.is(data)) data = try unwrap(data) catch (_:Dynamic) return 1;
 		return data.length >= 12 && data.getString(0, 4) == "ttcf" ? u32(data, 8) : 1;
 	}
 

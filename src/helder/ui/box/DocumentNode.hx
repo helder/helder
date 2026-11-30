@@ -27,7 +27,7 @@ import helder.ui.box.DocumentView.DocumentViewOptions;
 // controls (:focus-visible), Enter follows a focused link.
 //
 //   var page = DocumentNode.html(Dom.parse(html), {url: url});   // HTML's cascade
-//   var app = new DocumentNode(doc, (d, media, _) -> CssCascade.themed(d, sheets, {media: media}));   // compiled sheets: no parser linked
+//   var app = new DocumentNode(doc, (d, media, _) -> new CascadeStyles(CssCascade.themed(d, sheets, {media: media})));   // compiled sheets: no parser linked
 //   page.onLink = (url, a) -> trace(url);
 //   scroller.append(page);
 @:access(helder.ui.Ui)
@@ -78,8 +78,10 @@ class DocumentNode extends helder.ui.Node {
 	}
 
 	// A document styled as HTML is (DocumentView.html's cascade).
-	public static function html(document:Document, ?options:DocumentViewOptions):DocumentNode
+	public static function html(document:Document, ?options:DocumentViewOptions):DocumentNode {
+		DocumentAccess.useNames();
 		return new DocumentNode(document, DocumentView.htmlCascade, DocumentView.every(options));
+	}
 
 	public var document(get, never):Document;
 
@@ -92,6 +94,14 @@ class DocumentNode extends helder.ui.Node {
 	public function changed() {
 		hook();
 		if (ui != null) ui.requestFrame();
+	}
+
+	// Styled from now on by another cascade (DocumentView.recascade): laid out again.
+	public function recascade(c:DocumentView.DocumentCascade) {
+		view.recascade(c);
+		laidWidth = Math.NaN;
+		markDirty();
+		changed();
 	}
 
 	// (each frame's update first asks the view what changed: restyled, laid out, painted again)
@@ -349,7 +359,7 @@ class DocumentNode extends helder.ui.Node {
 
 	function cursorOf(el:Null<Element>):helder.ui.Cursor {
 		if (el == null || view.styles == null) return Auto;
-		var c = view.styles.computed(el).keyword(helder.css.CssProperty.Cursor);
+		var c = view.styles.keyword(el, helder.css.CssProperty.Cursor);
 		return switch c {
 			case "pointer": Pointer;
 			case "text": Text;

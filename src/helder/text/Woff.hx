@@ -15,6 +15,10 @@ import helder.image.Inflate;
 class Woff {
 	public static inline var MAX = 64 << 20;
 
+	// WOFF files read where fonts are (FontFile.parse's)
+	public static function use()
+		FontFile.woff = sfnt;
+
 	public static function is(data:Bytes):Bool
 		return data.length >= 4 && (data.getString(0, 4) == "wOFF" || data.getString(0, 4) == "wOF2");
 

@@ -21,9 +21,19 @@ class CssUrl {
 			+ (r.fragment != null ? "#" + r.fragment : "");
 	}
 
+	// (a letter, then letters, digits, +, . or -, then a colon)
 	static function scheme(s:String):Null<String> {
-		var r = ~/^([A-Za-z][A-Za-z0-9+.-]*):/;
-		return r.match(s) ? r.matched(1) : null;
+		inline function letter(c:Int)
+			return c >= "a".code && c <= "z".code || c >= "A".code && c <= "Z".code;
+		if (s.length == 0 || !letter(StringTools.fastCodeAt(s, 0))) return null;
+		var i = 1;
+		while (i < s.length) {
+			var c = StringTools.fastCodeAt(s, i);
+			if (c == ":".code) return s.substr(0, i);
+			if (!letter(c) && !(c >= "0".code && c <= "9".code) && c != "+".code && c != ".".code && c != "-".code) return null;
+			i++;
+		}
+		return null;
 	}
 
 	static function parts(s:String):{scheme:Null<String>, authority:Null<String>, path:String, query:Null<String>, fragment:Null<String>} {

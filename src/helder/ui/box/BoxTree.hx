@@ -41,12 +41,10 @@ class BoxTree {
 	public final pending:Array<String> = [];
 	public var count(default, null) = 0;
 
-	final styles:CssStyles;
+	final styles:DocumentStyles.BoxStyles;
 	final contexts:Contexts;
 	final image:Null<String->Null<Bitmap>>;
 	final svg:Null<String->Null<helder.canvas.Svg>>;
-	// (one BoxStyle a computed style: helder.css shares styles between like elements)
-	final cache = new haxe.ds.ObjectMap<helder.css.CssStyle, CssBoxStyle>();
 	public final counters:helder.css.CssCounting;
 	// paged: each running element (its name, its boxes, where it was: a RUNNING holder, null when inline-level)
 	public final running:Array<{name:String, box:Box, holder:Null<Box>}> = [];
@@ -58,16 +56,20 @@ class BoxTree {
 	public final targets:Array<{box:Box, target:helder.css.CssCounters.CssTarget}> = [];
 	final paged:Bool;
 
+	// (the cascade's styles: CascadeStyles)
 	public static function build(doc:Document, styles:CssStyles, ?options:BoxTreeOptions):BoxTree
+		return new BoxTree(doc, new CascadeStyles.CascadeBoxStyles(styles), options ?? {});
+
+	public static function of(doc:Document, styles:DocumentStyles.BoxStyles, ?options:BoxTreeOptions):BoxTree
 		return new BoxTree(doc, styles, options ?? {});
 
-	function new(doc:Document, styles:CssStyles, options:BoxTreeOptions) {
+	function new(doc:Document, styles:DocumentStyles.BoxStyles, options:BoxTreeOptions) {
 		this.styles = styles;
 		contexts = options.contexts ?? throw "BoxTree: no formatting contexts (Contexts.all(), or an app's: DocumentApp)";
 		image = options.image;
 		svg = options.svg;
 		paged = options.paged ?? false;
-		counters = options.counters != null ? options.counters(styles) : throw "BoxTree: no counters (CssCounters, or an app's: DocumentApp)";
+		counters = styles.counting(options.counters);
 		var out = [];
 		var el = doc.documentElement;
 		if (el != null) generate(el, out);
@@ -123,45 +125,8 @@ class BoxTree {
 
 	// (a counter el or what is in it reads that isn't reset in it, a list item's too: what generating it
 	// alone gets wrong, its value the document's before it)
-	function counted(el:Element):Bool {
-		var reset = new Map<String, Int>(), left = REBUILT;
-		function names(terms:Array<CssTerm>):Array<String>
-			return [for (t in terms) switch t {
-				case Ident(n): n;
-				case _: continue;
-			}];
-		function reads(n:String):Bool
-			return !reset.exists(n) || reset.get(n) == 0;
-		function walk(e:Element):Bool {
-			if (left-- <= 0) return true;
-			var s = style(e);
-			if (s.none) return false;
-			var own = names(s.css.terms(helder.css.CssProperty.CounterReset));
-			for (n in own) reset.set(n, (reset.get(n) ?? 0) + 1);
-			var outside = s.listItem && reads("list-item");
-			for (p in [helder.css.CssProperty.CounterIncrement, helder.css.CssProperty.CounterSet]) for (n in names(s.css.terms(p))) if (reads(n)) outside = true;
-			// (generated content that reads a counter)
-			for (which in ["before", "after"])
-				if (!outside && styles.hasPseudo(e, which)) {
-					var pseudo = styles.computed(e, which);
-					if (pseudo.box.display.listItem && reads("list-item")) outside = true;
-					for (t in pseudo.terms(helder.css.CssProperty.Content)) switch t {
-						case Func("counter" | "counters", args):
-							for (n in names(args)) if (reads(n)) outside = true;
-						case Func("target-counter" | "target-counters", _): outside = true;
-						case _:
-					}
-				}
-			var c = e.firstElementChild;
-			while (c != null && !outside) {
-				if (walk(c)) outside = true;
-				c = c.nextElementSibling;
-			}
-			for (n in own) reset.set(n, reset.get(n) - 1);
-			return outside;
-		}
-		return walk(el);
-	}
+	inline function counted(el:Element):Bool
+		return styles.counted(el, REBUILT);
 
 	// Cross-references' texts, the pages they are on by pageOf: whether one changed.
 	public function resolve(pageOf:Element->Int):Bool {
@@ -177,12 +142,8 @@ class BoxTree {
 		return changed;
 	}
 
-	function style(el:Element):CssBoxStyle {
-		var css = styles.computed(el);
-		var s = cache.get(css);
-		if (s == null) cache.set(css, s = new CssBoxStyle(css));
-		return s;
-	}
+	inline function style(el:Element):BoxStyle
+		return styles.style(el);
 
 	function note(what:String)
 		if (!pending.contains(what)) pending.push(what);
@@ -245,7 +206,7 @@ class BoxTree {
 			if (mark != null) bookmarks.push({element: el, bookmark: mark});
 		}
 		// (a running element: its boxes kept apart for the margin boxes, a holder where it was when block-level)
-		var name = paged ? s.css.running() : null;
+		var name = paged ? styles.running(el) : null;
 		if (name != null) {
 			var kids = [];
 			boxes(el, s, kids);
@@ -275,7 +236,7 @@ class BoxTree {
 				out.push(make(Break, s, el));
 			case InlineReplaced | BlockReplaced:
 				var b = make(kind, s, el);
-				if (el.namespaceURI == SVG) b.svg = BoxImages.of(el, styles)
+				if (el.namespaceURI == SVG) b.svg = styles.svg(el)
 				else if (b.flags & Box.EMBEDDED_DOCUMENT == 0) source(b, el.getAttribute(el.localName == "object" ? "data" : "src"));
 				if (b.image == null && b.svg == null && el.localName == "object") {
 					contents(el, s, out);
@@ -438,8 +399,10 @@ class BoxTree {
 	// after it, in a box of the element's ::first-letter style (an inline box, or a float when it floats).
 	function firstLetter(el:Element, b:Box) {
 		// (its ::first-line's colour: what its first line's text is drawn in, BoxPainter's)
-		b.firstLineColor = styles.hasPseudo(el, "first-line") ? new CssBoxStyle(styles.computed(el, "first-line")).text.colour : 0;
-		if (!styles.hasPseudo(el, "first-letter")) return;
+		var line = styles.pseudo(el, "first-line");
+		b.firstLineColor = line != null ? line.text.colour : 0;
+		var s = styles.pseudo(el, "first-letter");
+		if (s == null) return;
 		var t = firstText(b);
 		if (t == null) return;
 		var text = t.text, n = text.length, i = 0;
@@ -454,7 +417,6 @@ class BoxTree {
 			while (i < n && mark(code(text, i))) i += width(text, i);
 			while (i < n && Punctuation.is(code(text, i))) i += width(text, i);
 		}
-		var s = new CssBoxStyle(styles.computed(el, "first-letter"));
 		var box = make(s.floating ? Block : Inline, s, el, "first-letter");
 		var letter = make(Text, s, nodeOf(t));
 		letter.text = text.substring(start, i);
@@ -484,7 +446,7 @@ class BoxTree {
 		while (c != null) {
 			switch c.kind {
 				case Text:
-					if (!~/^[ \t\n\r\x0C]*$/.match(c.text)) return c;
+					if (!spaces(c.text)) return c;
 				// (a marker passed over, inside or out: not the first letter's)
 				case Inline if (c.flags & Box.OUTSIDE != 0 || c.pseudo == "first-letter" || c.markerPseudo()):
 					if (c.pseudo == "first-letter") return null;
@@ -506,7 +468,7 @@ class BoxTree {
 	static function allBlank(b:Box):Bool {
 		var c = b.first;
 		while (c != null) {
-			if (c.kind != Text || !~/^[ \t\n\r\x0C]*$/.match(c.text)) return false;
+			if (c.kind != Text || !spaces(c.text)) return false;
 			c = c.next;
 		}
 		return true;
@@ -646,15 +608,22 @@ class BoxTree {
 		return b.style.collapse && whitespaceText(b);
 
 	static function whitespaceText(b:Box):Bool
-		return b.kind == Text && ~/^[ \t\n\r\x0C]*$/.match(b.text);
+		return b.kind == Text && spaces(b.text);
+
+	// (all ASCII whitespace, or nothing)
+	static function spaces(t:String):Bool {
+		for (i in 0...t.length) switch StringTools.fastCodeAt(t, i) {
+			case 32 | 9 | 10 | 13 | 12:
+			case _: return false;
+		}
+		return true;
+	}
 
 	// ---- generated content
 
 	function pseudo(el:Element, which:String, out:Array<Box>) {
-		var css = styles.computed(el, which);
-		if (css.generated() == null) return;
-		var s = new CssBoxStyle(css);
-		if (s.none) return;
+		var s = styles.pseudo(el, which);
+		if (s == null || s.none) return;
 		counters.enter(el, which);
 		var mark = s.listItem ? marker(el, s, which + "::marker") : null;
 		var kids = parts(el, s, which, counters.content(el, which));
@@ -713,19 +682,20 @@ class BoxTree {
 	// A list item's ::marker (CssCounters': its content, else list-style-image, else
 	// list-style-type's text for its list-item counter).
 	function marker(el:Element, item:BoxStyle, which = "marker"):Null<Box> {
-		var s = new CssBoxStyle(styles.computed(el, which));
+		var s = styles.pseudo(el, which);
+		if (s == null) return null;
 		counters.enter(el, which);
 		var kids = parts(el, s, which, counters.marker(el, which));
 		// (a list-style-image that doesn't load: list-style-type's marker, Lists 3 §3.2)
 		if (kids.length == 1 && kids[0].kind == InlineReplaced && kids[0].image == null && kids[0].svg == null) {
-			var type = s.keyword("list-style-type");
+			var type = styles.word(s, "list-style-type");
 			kids = type == "none" || type == "" ? [] : parts(el, s, which, [Text(counters.listMarker(counters.value("list-item"), type))]);
 		}
 		counters.exit(el, which);
 		if (kids.length == 0) return null;
 		var b = make(Inline, s, el, which);
 		for (k in kids) b.append(k);
-		if ((item.outer != BoxStyle.INLINE || item.inner == BoxStyle.FLOW_ROOT) && CssBoxStyle.of(item).keyword("list-style-position") != "inside") b.flags |= Box.OUTSIDE;
+		if ((item.outer != BoxStyle.INLINE || item.inner == BoxStyle.FLOW_ROOT) && styles.word(item, "list-style-position") != "inside") b.flags |= Box.OUTSIDE;
 		return b;
 	}
 

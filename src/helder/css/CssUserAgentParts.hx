@@ -15,7 +15,7 @@ import helder.css.CssSheet.CssSheetRule;
 // links neither its rules nor table layout; one that makes elements by a
 // name known only when it runs installs them all (everything). A part is
 // kept encoded until a cascade reads sheet (settle), so a program whose
-// window shows its elements without one (helder.ui's HtmlNodes) links no
+// window's styles are compiled (helder.ui's CompiledStyles) links no
 // sheet. sheet is the parts installed, in html.css's order; its version
 // tells a cascade to index it again (CssStyles).
 class CssUserAgentParts {

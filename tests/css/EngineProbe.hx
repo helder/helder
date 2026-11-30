@@ -36,7 +36,7 @@ class EngineProbe {
 		var canvas = new Canvas(480, 560);
 		view.layout(480, 560);
 		view.paint(canvas);
-		var s = view.styles;
+		var s = (cast view.styles : helder.ui.box.CascadeStyles).css;
 		Sys.println([view.root >= 0 ? "laid out" : "empty", s.computed(title).text("font-size"), s.computed(title).text("color"), s.computed(row).text("display"),
 			s.computed(row).text("flex-direction"), s.computed(list).text("overflow-y")].join(" "));
 	}

@@ -20,6 +20,11 @@ class Resolve {
 	public static inline var TEXT = 1;
 	// (a text in a text: one of its runs, an inline box)
 	public static inline var SPAN = 2;
+	// an HTML element's, CSS's defaults (CompiledStyles): a block (inline: a
+	// phrasing element given no display), its content flow, content-box
+	// sizing, static, a flex container's a row
+	public static inline var HTML = 3;
+	public static inline var HTML_INLINE = 4;
 
 	// what a change of one resolved style to another takes (Tree's): nothing, a paint, a paint order, a layout
 	// (a grid's terms into a box's rare part: Grids.fill, set by Grids.use)
@@ -126,9 +131,11 @@ class Resolve {
 		s.displayRead = true;
 		var d = p.display;
 		if (d == None) s.displayNone = true;
-		s.displayOuter = kind == SPAN ? BoxStyle.INLINE : BoxStyle.BLOCK;
+		var html = kind >= HTML;
+		s.displayOuter = kind == SPAN || kind == HTML_INLINE && d == null ? BoxStyle.INLINE : BoxStyle.BLOCK;
 		// (grid where grid layout is linked, Grids.use: else, as before, flex)
-		s.displayInner = kind != VIEW || d == Block ? BoxStyle.FLOW : d == Grid ? BoxStyle.GRID : BoxStyle.FLEX;
+		s.displayInner = html ? (d == Flex ? BoxStyle.FLEX : d == Grid ? BoxStyle.GRID : BoxStyle.FLOW) : kind != VIEW
+			|| d == Block ? BoxStyle.FLOW : d == Grid ? BoxStyle.GRID : BoxStyle.FLEX;
 		// (the box model: border-box)
 		var pad = p.padding, mar = p.margin, bw = p.borderWidth;
 		for (k in 0...4) {
@@ -144,7 +151,7 @@ class Resolve {
 		s.minHeight = size(p.minHeight);
 		s.maxWidth = size(p.maxWidth);
 		s.maxHeight = size(p.maxHeight);
-		s.borderBox = true;
+		s.borderBox = !html;
 		if (p.aspectRatio != null && p.aspectRatio > 0) {
 			s.ratio = p.aspectRatio;
 			s.ratioAuto = false;
@@ -160,7 +167,8 @@ class Resolve {
 			case Row: "row";
 			case RowReverse: "row-reverse";
 			case ColumnReverse: "column-reverse";
-			case _: "column";
+			case Column: "column";
+			case _: html ? "row" : "column";
 		}
 		s.wrapValue = p.flexWrap == true ? "wrap" : "nowrap";
 		s.aligns.push(justify(p.justifyContent));
@@ -179,7 +187,8 @@ class Resolve {
 		s.positionWord = switch p.position {
 			case Absolute: "absolute";
 			case Sticky: "sticky";
-			case _: "relative";
+			case Relative: "relative";
+			case _: html ? "static" : "relative";
 		}
 		var ov = p.overflow, cut = p.textOverflow != null && p.textOverflow != Clip;
 		var bits = (ov != null && ov != Visible ? BoxStyle.CLIPS : 0) | (cut ? BoxStyle.CUTS : 0) | (ov == Scroll ? BoxStyle.SCROLLS : 0)

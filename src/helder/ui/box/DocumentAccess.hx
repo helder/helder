@@ -38,7 +38,7 @@ class DocumentAccess {
 	public function parts():Null<Array<AccessNode>> {
 		var view = node.view, body = view.document.body;
 		if (view.styles == null || body == null) return null;
-		access = new HtmlAccess(new helder.ui.access.CssLook(view.styles));
+		access = new HtmlAccess(view.styles);
 		var out:Array<AccessNode> = [];
 		var top:Array<Int> = [];
 		walk(body, top, out, false);
@@ -64,8 +64,8 @@ class DocumentAccess {
 		if (role == null && focusable) role = Group;
 		var here = siblings;
 		if (role != null) {
-			var a:AccessNode = {id: idOf(el), role: role, name: access.name(el), focusable: focusable};
-			var d = access.description(el);
+			var a:AccessNode = {id: idOf(el), role: role, name: names != null ? names.name(access, el) : light(el, aria), focusable: focusable};
+			var d = names != null ? names.description(access, el) : authored(el, "aria-describedby", "aria-description") ?? el.getAttribute("title") ?? "";
 			if (d != "") a.description = d;
 			HtmlRoles.states(el, aria, a);
 			place(a, el);
@@ -79,6 +79,35 @@ class DocumentAccess {
 			walk(c, here, out, named);
 			c = c.nextSibling;
 		}
+	}
+
+	// (accname 1.2's names and descriptions: linked by a window styled by the cascade, useNames; a closed
+	// world's light ones otherwise: an author's, an image's alt, the title, content for the roles named by it)
+	static var names:Null<{name:(HtmlAccess, Element) -> String, description:(HtmlAccess, Element) -> String}> = null;
+
+	public static function useNames()
+		names ??= {name: (a, el) -> a.name(el), description: (a, el) -> a.description(el)};
+
+	function light(el:Element, aria:String):String {
+		var own = authored(el, "aria-labelledby", "aria-label");
+		if (own != null) return own;
+		if (el.localName == "img" || el.localName == "area") return el.getAttribute("alt") ?? "";
+		if (named(aria)) return HtmlAccess.flat(el.textContent ?? "");
+		return el.getAttribute("title") ?? "";
+	}
+
+	// (the elements referenced's text, else the attribute's; null: neither)
+	function authored(el:Element, by:String, own:String):Null<String> {
+		var ids = el.getAttribute(by);
+		if (ids != null) {
+			var text = [for (id in ids.split(" ")) if (id != "") {
+				var r = el.ownerDocument.getElementById(id);
+				if (r != null) HtmlAccess.flat(r.textContent ?? "");
+			}].filter(t -> t != "").join(" ");
+			if (text != "") return text;
+		}
+		var v = el.getAttribute(own);
+		return v == null || StringTools.trim(v) == "" ? null : StringTools.trim(v);
 	}
 
 	// (the roles whose name is their content: their text no Label of its own)

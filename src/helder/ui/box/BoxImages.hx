@@ -20,6 +20,12 @@ using StringTools;
 class BoxImages {
 	static inline var SVG = "http://www.w3.org/2000/svg";
 
+	// an SVG picture drawn (DocumentView.useImages: a program that shows none links no SVG renderer)
+	public static var drawSvg:Null<(Svg, helder.canvas.Painter, Float, Float, Float, Float, Int) -> Void> = null;
+
+	public static inline function draw(v:Svg, p:helder.canvas.Painter, x:Float, y:Float, w:Float, h:Float, color:Int)
+		if (drawSvg != null) drawSvg(v, p, x, y, w, h, color);
+
 	// a data: URL's type and bytes (base64 or percent-encoded); null: not one
 	public static function data(url:String):Null<{type:String, bytes:Bytes}> {
 		if (!url.startsWith("data:")) return null;

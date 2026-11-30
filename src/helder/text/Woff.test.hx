@@ -15,6 +15,7 @@ using StringTools;
 // error "Woff: ..." or "Brotli: ...", never a crash, a hang or memory past
 // its bound (the fuzz lane soaks it)
 function tests() {
+	Woff.use();
 	var dir = "tests/text/woff";
 	describe("Woff", () -> {
 		test("WOFF 1.0: TrueType and CFF outlines", () -> {

@@ -171,7 +171,7 @@ class Backgrounds {
 				while (ty < cy1) {
 					var tx = sx;
 					while (tx < cx1) {
-						vector.paint(p, tx, ty, tile.w, tile.h, 0xFF000000);
+						BoxImages.draw(vector, p, tx, ty, tile.w, tile.h, 0xFF000000);
 						if (rx == "no-repeat") break;
 						tx += stepX;
 					}

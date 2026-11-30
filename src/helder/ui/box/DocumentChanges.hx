@@ -1,8 +1,5 @@
 package helder.ui.box;
 
-import helder.css.CssInvalidation;
-import helder.css.CssRestyle;
-import helder.css.CssStyles;
 import helder.dom.CharacterData;
 import helder.dom.Document;
 import helder.dom.DomObserver;
@@ -10,12 +7,12 @@ import helder.dom.Element;
 import helder.dom.Node;
 
 // A live document's changes since its view's last update (DocumentView.watch):
-// its observer, handing each change to helder.css's CssRestyle (the
-// elements to style again, by the styles' invalidation sets) and keeping
+// its observer, handing each change to its styles' tracker (the elements to
+// style again: the cascade's by its invalidation sets, CssRestyle) and keeping
 // what else it changes of the box tree: children inserted or removed, an
 // attribute boxes read (an image's src, a cell's span), a text changed.
 class DocumentChanges implements DomObserver {
-	public final restyle:CssRestyle;
+	public final restyle:DocumentStyles.DocumentRestyle;
 	// the box tree is to be made again
 	public var structure(default, null) = false;
 	// the texts changed, once each
@@ -25,9 +22,9 @@ class DocumentChanges implements DomObserver {
 
 	final document:Document;
 
-	public function new(document:Document, styles:CssStyles) {
+	public function new(document:Document, styles:DocumentStyles) {
 		this.document = document;
-		restyle = new CssRestyle(document, CssInvalidation.of(styles.selectors()));
+		restyle = styles.tracker(document);
 		document.observer = this;
 	}
 

@@ -106,18 +106,25 @@ makes redundant is deleted, not kept beside it.
       opens the world (a style string made at run time, `<style>`,
       `innerHTML`/the parser, `createElement` of a name known at run
       time). Target: a CSS-module counter at or under main's 5.74 MB.
-      Done (2026-11-30): HtmlNodes mirrors the body as Nodes (an element
-      whose content is all text and phrasing elements one TextNode, its
-      phrasing elements spans), HtmlStyles gives each its tag's defaults,
-      module classes and literal style; CssModule registers modules'
-      Styles (StyleModule) for programs that type `Ui`. HtmlOpen.use, run
-      by the openers as they run, switches every shown document to the
-      cascade, so dev (std DCE) and release (full DCE) behave alike; UA
-      parts, module sheets and literal declarations stay encoded until a
-      cascade reads them. The counter is 5.56 MB (4.17 MB wasm). Open:
-      a closed world's layout of 1,000 rows is about 1.5x the cascade's,
-      selectors StyleModule can't hold (descendants, `composes` across
-      files) open the world, and form controls' look is a stub;
+      Done (2026-11-30), one tree: DocumentView and BoxTree take their
+      styles from a source (DocumentStyles; BoxTree's part BoxStyles),
+      the cascade's (CascadeStyles) or compiled ones (CompiledStyles:
+      HtmlStyles' tag defaults, module classes by StyleModule and
+      literal style, per state, resolved by `Resolve.of` with CSS's
+      defaults, Resolve.HTML; an element styled again when its class,
+      style, hidden or state changes, its children where what they
+      inherit changed). Opening the world swaps the source on the same
+      DocumentView (HtmlOpen.use, DocumentNode.recascade). Images, SVG,
+      colour glyphs on a CPU canvas, collapsed table borders, WOFF and
+      accname's full names are linked by use. The counter is 5.70 MB
+      (4.26 MB wasm); bench divs' load lays out in about 8 ms and 1,000
+      rows add in about 13 ms of restyle (the cascade's 20–30).
+      Pseudo-elements, lists and counters, tables and form controls,
+      SVG, descendant selectors and `composes` across files open the
+      world for now. Later: the cascade run at build time per (tag,
+      classes, state), its winning declarations stored and only
+      inheritance and values resolved when the program runs, for full
+      CSS fidelity on selectors keyed by tag, class and state;
    3. style sharing for repeated elements (Blink's matched-properties
       cache), static subtrees as templates;
    4. shadow roots as the cascade boundary for components;

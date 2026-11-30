@@ -60,7 +60,7 @@ typedef DocumentViewOptions = {
 // a block and where its top was: what a layout keeps in place (DocumentView.anchor)
 typedef DocumentAnchor = {box:Box, y:Float};
 
-typedef DocumentCascade = (document:Document, media:CssMediaContext, options:DocumentViewOptions) -> CssStyles;
+typedef DocumentCascade = (document:Document, media:CssMediaContext, options:DocumentViewOptions) -> DocumentStyles;
 
 // A helder.dom document styled, laid out and painted: the cascade (the
 // caller's, so that a program links only the one it uses), the box tree,
@@ -68,7 +68,7 @@ typedef DocumentCascade = (document:Document, media:CssMediaContext, options:Doc
 // testing.
 //
 //   var view = DocumentView.render(doc, 800, canvas);   // HTML's cascade; canvas: a Painter, 800 wide
-//   var app = new DocumentView(doc, (d, media, _) -> CssCascade.themed(d, [CssUserAgentTheme.sheet(), CssTheme.file("app.css")], {media: media}));
+//   var app = new DocumentView(doc, (d, media, _) -> new CascadeStyles(CssCascade.themed(d, [CssUserAgentTheme.sheet(), CssTheme.file("app.css")], {media: media})));
 //   view.hit(10, 20);                                    // {node, offset}
 //   view.selection({node: a, offset: 0}, {node: b, offset: 3});   // its rectangles
 //   File.saveBytes("page.png", DocumentView.png(doc, 800, 600));
@@ -91,7 +91,7 @@ class DocumentView {
 	public final document:Document;
 	public final fragments = new Fragments();
 	public final fonts:FontMatch;
-	public var styles(default, null):Null<CssStyles> = null;
+	public var styles(default, null):Null<DocumentStyles> = null;
 	public var tree(default, null):Null<BoxTree> = null;
 	public var root(default, null) = -1;
 	// (made when first asked for after a layout, by paint or a hit test: a layout alone, a test's or a
@@ -121,8 +121,8 @@ class DocumentView {
 	}
 
 	final options:DocumentViewOptions;
-	final cascade:DocumentCascade;
-	final images = new Map<String, Null<Bitmap>>();
+	var cascade:DocumentCascade;
+	final loaded = new Map<String, Null<Bitmap>>();
 	final svgs = new Map<String, Null<helder.canvas.Svg>>();
 	var viewWidth = 0.0;
 	var viewHeight = 0.0;
@@ -166,14 +166,18 @@ class DocumentView {
 
 	// (the options with every formatting context, unless they name theirs)
 	public static function every(options:Null<DocumentViewOptions>):DocumentViewOptions {
+		useImages();
+		BoxPainter.useColours();
 		var o:DocumentViewOptions = options ?? {};
 		if (o.contexts == null) o.contexts = Contexts.all();
 		if (o.counters == null) o.counters = s -> new helder.css.CssCounters(s);
 		return o;
 	}
 
-	public static function htmlCascade(document:Document, media:CssMediaContext, options:DocumentViewOptions):CssStyles
-		return CssCascade.styles(document, {
+	public static function htmlCascade(document:Document, media:CssMediaContext, options:DocumentViewOptions):DocumentStyles {
+		useImages();
+		BoxPainter.useColours();
+		return new CascadeStyles(CssCascade.styles(document, {
 			media: media,
 			viewport: options.viewport,
 			load: options.load,
@@ -182,9 +186,11 @@ class DocumentView {
 			userAgent: options.userAgent,
 			author: options.author,
 			hints: true
-		});
+		}));
+	}
 
 	public static function render(doc:Document, width:Int, painter:Painter, ?options:DocumentViewOptions):DocumentView {
+		BoxPainter.useColours();
 		var v = html(doc, options);
 		v.layout(width, painter.height);
 		v.paint(painter);
@@ -216,11 +222,7 @@ class DocumentView {
 		}) : null;
 		if (styles == null || resized && restyled == null) {
 			styles = cascade(document, media, options);
-			if (options.theme != null) styles.retheme(options.theme);
-			// (ex, ch, cap, ic and line-height: normal from the first available font, as styles compute)
-			styles.metrics = fonts.metrics;
-			if (options.font != null) fonts.fontFaces(styles.fontFaces, options.font);
-			fonts.fontPalettes(styles.fontPaletteValues);
+			styles.prepare(fonts, options.theme, options.font);
 			build();
 			if (changes != null) {
 				changes.detach();
@@ -251,10 +253,22 @@ class DocumentView {
 		return lay();
 	}
 
+	// Styled from now on by another cascade (a closed world opened: the
+	// cascade's styles for compiled ones): everything styled and laid out
+	// again at the next layout.
+	public function recascade(c:DocumentCascade) {
+		cascade = c;
+		styles = null;
+		if (changes != null) {
+			changes.detach();
+			changes = null;
+		}
+	}
+
 	// (the box tree made from the styles, nothing of the last one's layout kept)
 	function build() {
 		if (unstyled.length > 0) resume();
-		tree = BoxTree.build(document, styles, {contexts: options.contexts, counters: options.counters, image: image, svg: svg});
+		tree = BoxTree.of(document, styles, {contexts: options.contexts, counters: options.counters, image: image, svg: svg});
 		fonts.inlines.forget();
 		fragments.clear();
 		placedRuns.clear();
@@ -488,7 +502,7 @@ class DocumentView {
 		unstyled.resize(0);
 		waiting.resize(0);
 		styles.settle();
-		var olds = new ObjectMap<Element, CssStyle>();
+		var olds = new ObjectMap<Element, BoxStyle>();
 		for (el in els) {
 			var o = styles.cached(el);
 			if (o != null) olds.set(el, o);
@@ -498,8 +512,8 @@ class DocumentView {
 		while (k < els.length) {
 			var el = els[k++], old = olds.get(el);
 			if (old == null) continue;
-			var now = styles.computed(el);
-			if (now == old || !old.passesDown(now)) continue;
+			var now = styles.style(el);
+			if (now == old || !styles.passesDown(old, now)) continue;
 			var ch = el.firstElementChild;
 			while (ch != null) {
 				var o = styles.cached(ch);
@@ -728,7 +742,7 @@ class DocumentView {
 	// (the elements marked styled again, those their changes reach too, their
 	// boxes' styles swapped: what it takes, the most of it and redo)
 	function restyle(marked:Array<Element>, redo:Int):Int {
-		var olds = new ObjectMap<Element, CssStyle>(), queued = new ObjectMap<Element, Bool>();
+		var olds = new ObjectMap<Element, BoxStyle>(), queued = new ObjectMap<Element, Bool>();
 		for (el in marked) {
 			var o = styles.cached(el);
 			if (o != null) olds.set(el, o);
@@ -736,16 +750,16 @@ class DocumentView {
 		}
 		styles.forget(marked);
 		var swaps = new ObjectMap<BoxStyle, BoxStyle>(), remade:Array<Element> = [];
-		var levels = new ObjectMap<CssStyle, ObjectMap<CssStyle, Int>>();
+		var levels = new ObjectMap<BoxStyle, ObjectMap<BoxStyle, Int>>();
 		var k = 0;
 		while (k < marked.length && redo < TREE) {
 			var el = marked[k++], old = olds.get(el);
 			// (an element never styled is under display: none, or new: an insertion's tree)
 			if (old == null) continue;
-			var now = styles.computed(el);
+			var now = styles.style(el);
 			if (now == old) continue;
 			// (what its children inherit, or their blockification, changed: they are styled again too)
-			if (old.passesDown(now)) {
+			if (styles.passesDown(old, now)) {
 				var ch = el.firstElementChild;
 				while (ch != null) {
 					var o = styles.cached(ch);
@@ -762,7 +776,7 @@ class DocumentView {
 			var pairs = levels.get(old);
 			if (pairs == null) levels.set(old, pairs = new ObjectMap());
 			var level = pairs.get(now);
-			if (level == null) pairs.set(now, level = levelOf(old, now));
+			if (level == null) pairs.set(now, level = styles.level(old, now));
 			if (level == NOTHING) continue;
 			if (level == TREE) {
 				remade.push(el);
@@ -776,13 +790,16 @@ class DocumentView {
 			for (b in boxes) if (b.pseudo == null) swap(b, el, old, now, swaps, level == LAYOUT);
 			// (its pseudo-elements' boxes: their styles made again, swapped the same way, or the tree made again)
 			for (b in boxes) if (b.pseudo != null && redo < TREE) {
-				var was = b.style.css, next = styles.computed(el, b.pseudo);
-				if (next == was) continue;
+				var was = b.style, next = styles.pseudo(el, b.pseudo);
+				if (next == null) {
+					remade.push(el);
+					continue;
+				}
+				if (styles.same(was, next)) continue;
 				orderFresh = true;
 				spans.fresh = true;
-				var i:Int = cast was.impact(next);
-				if (i <= (cast helder.css.CssProperties.CssImpact.Text : Int) && structural(was, next)) remade.push(el) else swap(b, el, was, next, swaps,
-					i <= (cast helder.css.CssProperties.CssImpact.Text : Int));
+				var l = styles.level(was, next);
+				if (l == TREE) remade.push(el) else swap(b, el, was, next, swaps, l == LAYOUT);
 			}
 			if (level > redo) redo = level;
 		}
@@ -810,16 +827,6 @@ class DocumentView {
 			redo = done ? (redo > LAYOUT ? redo : LAYOUT) : TREE;
 		}
 		return redo;
-	}
-
-	// (what a box's style changed from one to another takes: nothing, its paint, its paint order, its layout, its
-	// boxes made again)
-	static function levelOf(old:CssStyle, now:CssStyle):Int {
-		var impact:Int = cast old.impact(now);
-		if (impact == (cast helder.css.CssProperties.CssImpact.None : Int)) return NOTHING;
-		if (impact <= (cast helder.css.CssProperties.CssImpact.Text : Int)) return structural(old, now) ? TREE : LAYOUT;
-		if (impact == (cast helder.css.CssProperties.CssImpact.Composite : Int)) return ORDER;
-		return reaches(old, now) ? ORDER : PAINT;
 	}
 
 	// (the boxes of el and what is in it, made again: those of its nodes)
@@ -857,30 +864,13 @@ class DocumentView {
 		return b == tree.root;
 	}
 
-	// (a change of these remakes boxes: their kind, generated content, counters)
-	static final STRUCTURAL:Array<CssProperty> = [Display, CssProperty.Float, Position, Content, ListStyleType, ListStyleImage, ListStylePosition, CounterReset,
-		CounterIncrement, CounterSet, Quotes, StringSet];
-
-	static function structural(a:CssStyle, b:CssStyle):Bool {
-		for (p in STRUCTURAL) if (a.terms(p) != b.terms(p) && helder.css.CssIntern.key(a.terms(p)) != helder.css.CssIntern.key(b.terms(p))) return true;
-		return a.display != b.display;
-	}
-
-	// (how far it paints past its box changed: an outline, a shadow; the paint order's bounds made again)
-	static final REACH:Array<CssProperty> = [OutlineStyle, OutlineWidth, OutlineOffset, BoxShadow];
-
-	static function reaches(a:CssStyle, b:CssStyle):Bool {
-		for (p in REACH) if (a.terms(p) != b.terms(p) && helder.css.CssIntern.key(a.terms(p)) != helder.css.CssIntern.key(b.terms(p))) return true;
-		return false;
-	}
-
 	// (an element's boxes and what they hold of it, its text runs and anonymous
 	// boxes, given its new style; laid out again: their caches and their
 	// ancestors' let go)
-	function swap(b:Box, el:Element, old:CssStyle, now:CssStyle, swaps:ObjectMap<BoxStyle, BoxStyle>, relayout:Bool) {
-		if (b.style.css == old) {
+	function swap(b:Box, el:Element, old:BoxStyle, now:BoxStyle, swaps:ObjectMap<BoxStyle, BoxStyle>, relayout:Bool) {
+		if (styles.same(b.style, old)) {
 			var s = swaps.get(b.style);
-			if (s == null) swaps.set(b.style, s = CssBoxStyle.of(b.style).restyled(now));
+			if (s == null) swaps.set(b.style, s = styles.restyled(b.style, now));
 			b.restyle(s);
 			// (the lines it is in keep its old inline style: built again)
 			var p:Null<Box> = b;
@@ -961,7 +951,7 @@ class DocumentView {
 		p.clear(options.background ?? 0xFFFFFFFF);
 		// (a root without a box, display: none: its background the canvas's still, as Chromium paints it)
 		if (tree != null && tree.root == null && styles != null && document.documentElement != null) {
-			var s = new CssBoxStyle(styles.computed(document.documentElement));
+			var s = styles.style(document.documentElement);
 			var all = area == null ? [0.0, 0.0, p.width * 1.0, p.height * 1.0] : [area[0], area[1], area[2] - area[0], area[3] - area[1]];
 			Backgrounds.paint(p, s, 0, 0, all[2], all[3], image, all, false, false, false, false, svg);
 		}
@@ -1083,20 +1073,34 @@ class DocumentView {
 	}
 
 	function image(url:String):Null<Bitmap> {
+		if (rasters == null) return null;
 		var abs = CssUrl.resolve(options.url, url);
-		if (images.exists(abs)) return images.get(abs);
-		// (a data: URL decoded here; a host's loader for the rest)
-		var b = BoxImages.data(abs) != null ? BoxImages.raster(abs) : options.image == null ? null : try options.image(abs) catch (_:Dynamic) null;
-		images.set(abs, b);
+		if (loaded.exists(abs)) return loaded.get(abs);
+		var b = rasters(abs, options);
+		loaded.set(abs, b);
 		return b;
 	}
 
 	// (an SVG image: a data: URL's, or a .svg file read as text)
 	function svg(url:String):Null<helder.canvas.Svg> {
+		if (pictures == null) return null;
 		var abs = CssUrl.resolve(options.url, url);
 		if (svgs.exists(abs)) return svgs.get(abs);
-		var v = BoxImages.svg(abs, options.load);
+		var v = pictures(abs, options);
 		svgs.set(abs, v);
 		return v;
+	}
+
+	// (images read and decoded, SVG images read: linked by what may show one, useImages; else none is)
+	static var rasters:Null<(String, DocumentViewOptions) -> Null<Bitmap>> = null;
+	static var pictures:Null<(String, DocumentViewOptions) -> Null<helder.canvas.Svg>> = null;
+
+	// Images shown: an <img>'s, a background's (a program that makes no image element and has its styles
+	// compiled links no decoder): a data: URL's decoded here, the rest by the host's loader (options.image);
+	// SVG images by their text.
+	public static function useImages() {
+		rasters = (url, options) -> BoxImages.data(url) != null ? BoxImages.raster(url) : options.image == null ? null : try options.image(url) catch (_:Dynamic) null;
+		pictures = (url, options) -> BoxImages.svg(url, options.load);
+		BoxImages.drawSvg = (v, p, x, y, w, h, c) -> v.paint(p, x, y, w, h, c);
 	}
 }
