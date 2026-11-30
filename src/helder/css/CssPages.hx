@@ -23,12 +23,20 @@ class CssPage {
 	// width or height leaves, else none.
 	public final margins:Array<Float>;
 
-	// The page area's size: the page box less its margins.
-	public function area():{width:Float, height:Float}
+	// The page area's size: the page box less its margins, borders and
+	// padding.
+	public function area():{width:Float, height:Float} {
+		inline function inset(k:Int):Float {
+			var v = style.resolve([PaddingTop, PaddingRight, PaddingBottom, PaddingLeft][k], k % 2 == 0 ? height : width);
+			var b = style.keyword([BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle][k]);
+			var w = b == null || b == "none" || b == "hidden" ? 0 : style.px([BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth][k]);
+			return margins[k] + (Math.isNaN(v) ? 0 : v) + (Math.isNaN(w) ? 0 : w);
+		}
 		return {
-			width: Math.max(0, width - margins[1] - margins[3]),
-			height: Math.max(0, height - margins[0] - margins[2])
+			width: Math.max(0, width - inset(1) - inset(3)),
+			height: Math.max(0, height - inset(0) - inset(2))
 		};
+	}
 
 	@:allow(helder.css)
 	function new(style:CssStyle, width:Float, height:Float, margins:Array<Float>, bleed:Float, crop:Bool, cross:Bool, orientation:String) {

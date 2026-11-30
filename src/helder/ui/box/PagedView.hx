@@ -534,7 +534,7 @@ class PagedView {
 	}
 
 	// Page i painted from its bleed box's top left: its background over
-	// the page box and bleed, its border inside its margins, its content
+	// the page box and bleed, its border and outline inside its margins, its content
 	// in its page area (the root's background, the canvas's, over the page
 	// area, positioned in the root's box over all the pages). Snap: glyphs
 	// on pixels as a raster's (BoxPainter.snap); a PDF's text keeps layout's
@@ -551,6 +551,7 @@ class PagedView {
 		var style = new CssBoxStyle(page.style.style);
 		Backgrounds.paint(p, style, 0, 0, w + 2 * b, h + 2 * b, image, null, false, false, false, false, svg);
 		Borders.paint(p, style, b + m[3], b + m[0], w - m[1] - m[3], h - m[0] - m[2]);
+		Borders.outline(p, style, b + m[3], b + m[0], w - m[1] - m[3], h - m[0] - m[2]);
 		marginsOf(page, p, b, snap, true);
 		if (page.root >= 0) contentOf(i, p, snap);
 		marginsOf(page, p, b, snap, false);
@@ -576,7 +577,10 @@ class PagedView {
 		var painter = new BoxPainter(fragments, new PaintOrder(fragments, page.root, [0.0, 0.0, page.area[2], page.area[3]]), image, svg);
 		painter.snap = snap;
 		painter.shapes = false;
-		painter.canvasArea = [0.0, 0.0, page.area[2], page.area[3]];
+		// (the canvas: the page's padding box, as Chromium paints it)
+		var m = new CssBoxStyle(page.style.style).model(), pw = page.style.width, ph = page.style.height;
+		var pad = [for (k in 0...4) BlockFlow.res(m.padding[k], k % 2 == 0 ? ph : pw)];
+		painter.canvasArea = [-pad[3], -pad[0], page.area[2] + pad[1] + pad[3], page.area[3] + pad[0] + pad[2]];
 		// (the root's box: its fragments on the pages before above this one's, all of them its height)
 		var before = 0.0, all = 0.0;
 		for (q in pages) if (q.root >= 0) {
