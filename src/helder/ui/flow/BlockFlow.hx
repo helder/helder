@@ -440,7 +440,13 @@ class BlockFlow implements FormattingContext {
 				prev = last = c;
 				// (where its border box will be: its top margins as they will collapse, or clearance, §9.5.2)
 				// (none when truncated, or resumed: a continuation's start has no margin)
-				var strut = truncate || fr != null && fr.resume(c) != null ? {pos: 0.0, neg: 0.0} : predict(c, w);
+				var strut = truncate || fr != null && fr.resume(c) != null ? {pos: 0.0, neg: 0.0, side: null} : predict(c, w);
+				// (a descendant clearing floats whose collapsed margins don't take it past them: it has clearance, its
+				// margins not this box's)
+				if (!ex.empty && strut.side == null) {
+					var cut = predict(c, w, true);
+					if (cut.side != null && cy + (atTop ? 0 : y + gap(Math.max(pos, strut.pos), Math.min(neg, strut.neg))) < ex.clear(cut.side)) strut = cut;
+				}
 				var py = atTop ? 0 : y + gap(Math.max(pos, strut.pos), Math.min(neg, strut.neg));
 				var clr = cs.clearSide;
 				var cleared = false;
@@ -756,8 +762,9 @@ class BlockFlow implements FormattingContext {
 
 	// (the top margins that will collapse into a child's: its own and its first in-flow descendants' while
 	// nothing parts them, before it is laid out)
-	static function predict(c:Box, cb:Float):{pos:Float, neg:Float} {
-		var pos = 0.0, neg = 0.0;
+	// (beside floats: a descendant that clears them is taken to have clearance, its margins not the parent's)
+	static function predict(c:Box, cb:Float, floats = false):{pos:Float, neg:Float, side:Null<String>} {
+		var pos = 0.0, neg = 0.0, side:Null<String> = null;
 		var b = c;
 		while (b != null) {
 			var m = b.style.model();
@@ -767,10 +774,43 @@ class BlockFlow implements FormattingContext {
 			// (absolutely positioned ones aside: they don't part a box's margins from its first child's)
 			var f = b.first;
 			while (f != null && f.absolute) f = f.next;
-			if (f == null || !inFlowBlock(f)) break;
-			b = f;
+			if (f != null && inFlowBlock(f)) {
+				if (floats && clears(f)) {
+					side = f.style.clearSide;
+					break;
+				}
+				b = f;
+				continue;
+			}
+			// (an empty block inside: its bottom margin joins them too, and its next sibling's top one, unless that one
+			// has clearance, §8.3.1)
+			if (b == c || f != null || !empty(b, cb)) break;
+			var v = res(m.margin[2], cb);
+			if (v > 0) pos = Math.max(pos, v) else neg = Math.min(neg, v);
+			var n = b.next;
+			while (n != null && n.absolute) n = n.next;
+			if (n == null || !inFlowBlock(n)) break;
+			if (clears(n)) {
+				if (floats) side = n.style.clearSide;
+				if (floats) break;
+			}
+			b = n;
 		}
-		return {pos: pos, neg: neg};
+		return {pos: pos, neg: neg, side: side};
+	}
+
+	static inline function clears(b:Box):Bool {
+		var c = b.style.clearSide;
+		return c == "left" || c == "right" || c == "both";
+	}
+
+	// (a block its margins collapse through before it is laid out: no content, no border, padding or height)
+	static function empty(b:Box, cb:Float):Bool {
+		var m = b.style.model();
+		if (b.kind != Block || formattingRoot(b) || m.border[0] > 0 || m.border[2] > 0 || res(m.padding[0], cb) > 0 || res(m.padding[2], cb) > 0)
+			return false;
+		var h = Lens.resolve(m.height, Math.NaN, Math.NaN), min = Lens.resolve(m.minHeight, Math.NaN, 0);
+		return (Math.isNaN(h) || h == 0) && !(min > 0);
 	}
 
 	// ---- absolutely positioned boxes (§10.3.7, §10.6.4)
