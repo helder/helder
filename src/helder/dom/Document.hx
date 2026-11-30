@@ -29,6 +29,17 @@ class Document extends Node {
 	var iterators:Array<NodeIterator> = [];
 	// (its live Ranges: the tree's steps move them)
 	var ranges:Array<Range> = [];
+	// what shows this document (its window's Page): layout as a script reads it
+	public var layout:Null<DocumentLayout> = null;
+	// (a script's document, made before its window: the first window shows it, Page takes it)
+	@:noCompletion public static var pending:Null<Document> = null;
+
+	@:noCompletion public static function take():Null<Document> {
+		var d = pending;
+		pending = null;
+		return d;
+	}
+
 	// the window whose document this is (a script's global), null for most documents
 	public var defaultView(default, null):Null<Window> = null;
 	// an engine's hooks on this document's changes (null: none)

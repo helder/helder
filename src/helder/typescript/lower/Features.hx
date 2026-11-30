@@ -34,6 +34,10 @@ class Features {
 			"FocusEvent", "WheelEvent", "InputEvent", "ErrorEvent", "Node", "Element", "HTMLElement", "Document", "DocumentFragment", "Text", "Comment",
 			"DOMException", "DOMParser", "AbortController", "AbortSignal", "NodeList", "HTMLCollection", "addEventListener", "removeEventListener",
 			"dispatchEvent", "MutationObserver", "MutationRecord", "NodeFilter", "NodeIterator", "TreeWalker", "Range", "StaticRange"]);
+		add("DomFrames", ["requestAnimationFrame", "cancelAnimationFrame", "matchMedia", "ResizeObserver", "IntersectionObserver", "getBoundingClientRect",
+			"getClientRects", "DOMRect", "DOMRectReadOnly", "innerWidth", "innerHeight", "devicePixelRatio", "MediaQueryList"]);
+		add("DomOpen", ["setAttribute", "setAttributeNS", "toggleAttribute", "className", "classList", "innerHTML", "outerHTML", "createElement",
+			"createElementNS", "DOMParser", "insertAdjacentHTML", "cssText"]);
 		add("All", ["globalThis"]);
 		m;
 	};
@@ -71,7 +75,7 @@ class Features {
 			case _:
 		}
 		// (the DOM only where named: a program of globalThis alone links no document)
-		if (groups.exists("All")) return groups.exists("Dom") ? ["All", "Dom"] : ["All"];
+		if (groups.exists("All")) return ["All"].concat([for (g in ["Dom", "DomFrames", "DomOpen"]) if (groups.exists(g)) g]);
 		var out = [for (g in groups.keys()) g];
 		out.sort(Reflect.compare);
 		return out;

@@ -101,6 +101,8 @@ class Dom {
 		};
 		Interop.unhost = o -> Std.isOfType(o, JsDom) ? (o : JsDom).target : null;
 		document = new DOMImplementation().createHTMLDocument();
+		// (the first window shows it: Page takes it)
+		Document.pending = document;
 		window = new Window(document);
 		window.script = global;
 		global.reproto(w);

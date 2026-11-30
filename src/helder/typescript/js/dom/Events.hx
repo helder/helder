@@ -34,7 +34,7 @@ class Events {
 		return self(t, Event);
 
 	// (a listener: a function called with the current target as this, or an object's handleEvent)
-	static function callback(cb:Dynamic):Event->Void
+	public static function callback(cb:Dynamic):Event->Void
 		return e -> {
 			var v = wrap(e);
 			var was = Dom.current;

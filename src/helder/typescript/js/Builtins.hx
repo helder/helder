@@ -266,6 +266,20 @@ class Builtins {
 		helder.typescript.js.dom.Dom.setup();
 	}
 
+	// the rendering's update: animation frames, observers, matchMedia (on helder.ui's clock)
+	public static function installDomFrames() if (once("dom frames")) {
+		installDom();
+		helder.typescript.js.dom.Frames.setup();
+		publish();
+	}
+
+	// a script writing attributes, classes or markup from strings: the open world (the cascade styles the window's document)
+	public static function installDomOpen() if (once("dom open")) {
+		installDom();
+		helder.ui.HtmlOpen.use();
+		helder.css.CssInline.parsing();
+	}
+
 	public static function installStructuredClone() if (once("structuredClone")) {
 		globals.set("structuredClone", native("structuredClone", 1, (_, a, _) -> clone(arg(a, 0), new haxe.ds.ObjectMap())));
 		freeze();
@@ -304,6 +318,9 @@ class Builtins {
 
 	public static function global(name:String):Dynamic {
 		if (globals.exists(name)) return globals.get(name);
+		// (the global object's own properties are globals too: an accessor, a property written later)
+		var g:JsObject = globals.get("globalThis");
+		if (g != null && Lib.has(g, name)) return Lib.get(g, name);
 		return error("ReferenceError", name + " is not defined");
 	}
 
