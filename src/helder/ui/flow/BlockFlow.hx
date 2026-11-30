@@ -351,7 +351,8 @@ class BlockFlow implements FormattingContext {
 		var broken = false, sliced = false;
 		// (own: what breaks the box itself, its content laid out whole or not)
 		var own = contain.has(Size) && box.absolute ? space.fragmentation : fr;
-		if (own != null) own.enter(box, space.pageTop + bt + pt);
+		// (its top as the breaks' bottoms are, past the room kept at the end: what it takes is from there to them)
+		if (own != null) own.enter(box, (own == fr ? reserve : 0) + space.pageTop + bt + pt);
 		if (hasLines) {
 			var ls = childSpace(w);
 			ls.outsideMarkerOffset = space.outsideMarkerOffset;
@@ -624,7 +625,7 @@ class BlockFlow implements FormattingContext {
 				// (its overflow, its content past its border box, sliced too)
 				var reach = fr != null && monolithic(c) ? space.pageTop + bt + pt + at + extent(frags, cf) : 0.0;
 				if (fr != null && reach > fr.size + 0.01) fr.placed(reach);
-				if (fr != null && reach > fr.size + 0.01 && fr.monolithic(c, space.pageTop + bt + pt + at + before)
+				if (fr != null && reach > fr.size + 0.01 && fr.monolithic(c, reserve + space.pageTop + bt + pt + at + before)
 					|| fr != null && fr.stopped) {
 					broken = true;
 					if (monolithic(c)) {
@@ -654,9 +655,11 @@ class BlockFlow implements FormattingContext {
 		// whole yet: tests whose references are such boxes need table cells and monolithic overflow broken too)
 		// (size containment's content laid out whole, the box's own height still broken past it: in place of LayoutNG's
 		// monolithic overflow, its pages after)
-		if (own != null && !broken && !autoHeight && (done || space.pageTop + bt + pt < own.size - 0.01)
-			&& space.pageTop + bt + pt + heightSpec > own.size + 0.01) {
-			own.placed(space.pageTop + bt + pt + heightSpec);
+		// (the room kept at the end, a repeated table footer's, its height's too)
+		var kept = own == fr ? reserve : 0.0;
+		if (own != null && !broken && !autoHeight && (done || kept + space.pageTop + bt + pt < own.size - 0.01)
+			&& kept + space.pageTop + bt + pt + heightSpec > own.size + 0.01) {
+			own.placed(kept + space.pageTop + bt + pt + heightSpec);
 			if (own.after(box, reserve + space.pageTop + bt + pt + y) || own.stopped) broken = true;
 		}
 		// (a fixed height ending here, its content broken past it: the box whole here, its end edges at its height, its

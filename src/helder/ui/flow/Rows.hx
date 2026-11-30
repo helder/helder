@@ -36,7 +36,7 @@ class Rows implements Fragmentation.FragmentRows {
 		if (resume != null && (resume.child != null || resume.parallel != null))
 			for (k in 0...rows.length) for (it in rows[k].items) if (it.box == resume.child || resume.parallel != null && resume.parallel.exists(it.box)) first = k;
 		var base = space.reserve + space.pageTop + top;
-		fr.enter(box, space.pageTop + top);
+		fr.enter(box, base);
 		var end = 0.0;
 		for (k in first...rows.length) {
 			var r = rows[k];
@@ -84,7 +84,7 @@ class Rows implements Fragmentation.FragmentRows {
 				reach = Math.max(reach, bottom + it.after - (it.y + frags.height(it.frag)));
 				// (alone in its row, monolithic, past the fragmentainer's end: a break inside it, its overflow in the next)
 				if (r.items.length == 1 && BlockFlow.monolithic(it.box) && space.pageTop + top + bottom > fr.size + 0.01
-					&& fr.monolithic(it.box, space.pageTop + top + pos + dy)) {
+					&& fr.monolithic(it.box, space.reserve + space.pageTop + top + pos + dy)) {
 					it.box.flags |= Box.SLICED;
 					return {height: fr.size - space.pageTop - top, broken: true};
 				}
