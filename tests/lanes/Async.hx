@@ -20,8 +20,6 @@ class Async {
 		{name: "async-web", about: "helder.async's browser loop in headless Chromium", run: asyncWeb}
 	];
 
-	// (ASYNC_TARGETS: the example also built for those, comma-separated, e.g.
-	// macos-arm64,windows-x86_64: their runtime objects installed)
 	static function async() {
 		var cp = cps(["src", "tests/async"]);
 		interp(cp, "AsyncCheck");
@@ -32,12 +30,6 @@ class Async {
 		run(exePath("bin/async/TlsCheck", HOST), []);
 		wasm("bin/async/WebCheck.wasm", cp.concat(["-main", "WebCheck"]));
 		run(NODE, ["tests/async/web.mjs", "bin/async/WebCheck.wasm"]);
-		var dev = cps(["src", "examples/async-dev"]).concat(["-main", "AsyncDev"]);
-		exe("bin/async/AsyncDev", dev);
-		Sys.println('AsyncDev: ${Math.round(FileSystem.stat(exePath("bin/async/AsyncDev", HOST)).size / 1024)} KB');
-		run(NODE, ["tests/async/dev.mjs", exePath("bin/async/AsyncDev", HOST), "bin/async"]);
-		for (t in (Sys.getEnv("ASYNC_TARGETS") ?? "").split(","))
-			if (t != "") native('bin/async/$t/AsyncDev', dev, t);
 	}
 
 	static function headerCheck() {

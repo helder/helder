@@ -2,7 +2,7 @@
 # helder.ui.platform's web view on macOS (CI's desktop-macos job): the
 # WKWebView of tests/platform/WebViewCheck.hx in a drawn window (the same
 # apple.WebView as iOS's), its page, wasm, bridge and snapshot, then
-# examples/todo's web build in it; its last line "webview: embedded: N
+# tests/cli/counter's web build in it; its last line "webview: embedded: N
 # checks, ok".
 #   sh tests/platform/webview-macos.sh <helder> [out dir]
 set -u
@@ -17,8 +17,8 @@ check() {
 	fi
 }
 
-"$helder" build examples/todo/Todo.hx --target web -o "$out/todo/Todo.wasm"
-check "helder build examples/todo --target web" $?
+"$helder" build tests/cli/counter/Counter.hx --target web -o "$out/todo/Counter.wasm"
+check "helder build tests/cli/counter --target web" $?
 "$helder" build tests/platform/WebViewCheck.hx -o "$out/WebViewCheck"
 check "helder build tests/platform/WebViewCheck.hx" $?
 HELDER_WEB_DIR="$out/todo" "$out/WebViewCheck" > "$out/WebViewCheck.txt" 2>&1 &

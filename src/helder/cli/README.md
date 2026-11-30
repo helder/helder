@@ -14,18 +14,17 @@ when node cannot run that; a build of it that fails is the command's failure
 
 ```sh
 helder dev                                    # the project here, on this machine, live
-helder examples/counter/Counter.hx            # the same as helder dev examples/counter/Counter.hx
-helder dev examples/counter --target web      # a page at http://127.0.0.1:4321/, live
+helder tests/cli/counter/Counter.hx            # the same as helder dev tests/cli/counter/Counter.hx
+helder dev tests/cli/counter --target web      # a page at http://127.0.0.1:4321/, live
 helder build                                  # bin/linux-x86_64/<name>: time and size
 helder build --target windows-x86_64          # any hxmc target (its runtime objects installed)
-helder build examples/counter --target web    # bin/web/Counter.wasm, .html and its modules
+helder build tests/cli/counter --target web    # bin/web/Counter.wasm, .html and its modules
 helder run tests/cli/tally -- 3               # built, then run with arguments
 helder test                                   # the *.test.hx files (src/helder/test)
 helder inspect --tree                         # a running helder dev's ui tree (--log, --frames, --state)
 helder pdf report.html -o report.pdf          # an HTML document on pages, as a PDF: its text, outline and links
 helder run --headless --script s.json --snap a.png --tree t.json   # no display: scripted, a frame and the node tree
 helder devices                                # this machine, a browser, Android devices, iOS simulators
-helder studio examples/ts-todo                # helder studio (apps/studio) on a project: its screens, code, inspector, MCP
 helder build --target android                 # bin/android/<name>.apk (arm64), signed with the debug key (or the release key)
 helder build --target android --bundle        # bin/android/<name>.aab for Google Play, signed with the release key
 helder publish --play [--track beta] [--dry-run]   # the .aab to Google Play's track (internal by default)
@@ -75,7 +74,7 @@ package.json's version; `npm.mjs version <version>` stamps package.json
 with a version and its platform packages before a publish.
 `.github/workflows/npm.yml` builds them nightly when main changed (Linux
 and macOS runners), installs the tarballs into an empty project on Linux
-(x64, arm64), macOS and Windows, builds examples/counter and
+(x64, arm64), macOS and Windows, builds tests/cli/counter and
 examples/ts-counter natively and for the web there, then publishes
 from main (`0.1.0-nightly.<yyyymmdd>.<commit>`, npm's tag `next`)
 through npm's trusted publishing: each package trusts the workflow, no
@@ -87,7 +86,7 @@ token.
 helder <command> [entry] [options]      entry: a .hx file, a directory or a project (default: .)
 helder <entry>                          shorthand for: helder dev <entry>
 
-commands: dev, run, build, test, inspect, publish, setup, share, login, logout, migrate, new, studio, devices, help
+commands: dev, run, build, test, inspect, publish, setup, share, login, logout, migrate, new, devices, help
 
   --target <t>       host (default), web, android, ios, ios-sim, macos (a universal app bundle), or an exact hxmc target (windows-x86_64, android-x86_64, ...)
   -d, --device <d>   which phone, emulator or simulator (android, ios); `helder devices` lists them
@@ -185,7 +184,7 @@ button) and a .gitignore (bin/, node_modules/).
     the app's own `typescript` (7.1 or later) checking it; `helder dev`
     watches the program's files and keeps tsgo up in the compilation
     server, a change checked and rebuilt in a few hundred ms;
-  - a file: `examples/counter/Counter.hx`. Its module is the main class,
+  - a file: `tests/cli/counter/Counter.hx`. Its module is the main class,
     its class path the directory its `package` line makes it (one up per
     segment: `src/app/Hello.hx` in `package app` is `-cp src -main
     app.Hello`).

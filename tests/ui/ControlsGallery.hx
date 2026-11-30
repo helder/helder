@@ -34,7 +34,7 @@ class ControlsGallery implements Markup {
 
 	static function main() {
 		var args = Sys.args();
-		for (f in ["src/helder/text/fonts/Inter.ttf", "examples/showreel/fonts/InterDisplay.ttf", "apps/studio/fonts/GeistMono-Regular.ttf"])
+		for (f in ["src/helder/text/fonts/Inter.ttf", "tests/fonts/InterDisplay.ttf", "tests/fonts/GeistMono-Regular.ttf"])
 			helder.text.SystemFonts.get().add(sys.io.File.getBytes(f));
 		var device = new DrawFrame(W, H);
 		// (opacity on a group whole, as a window draws it: UiWindow)

@@ -6,8 +6,8 @@ import helder.dom.Element;
 import helder.ui.box.DocumentView;
 
 // The CSS engine as an app has it (the css lane): a tree built in code
-// (helder.dom), styled by sheets compiled at build time (app.css; the
-// todo's look, tests/bench/document/todo-app.css), laid out and painted by
+// (helder.dom), styled by sheets compiled at build time (app.css; a
+// todo list's look, engine-probe.css), laid out and painted by
 // DocumentView on the CPU: no CSS, HTML or XML parser in its symbols. With
 // -D css.parse, HTML's cascade (DocumentView.html) has them: the check's control.
 class EngineProbe {
@@ -29,9 +29,9 @@ class EngineProbe {
 		list.append(row);
 		root.append(list);
 		#if css.parse
-		var view = DocumentView.html(doc, {userAgent: CssUserAgentTheme.app(), author: [CssTheme.file("../bench/document/todo-app.css")]});
+		var view = DocumentView.html(doc, {userAgent: CssUserAgentTheme.app(), author: [CssTheme.file("engine-probe.css")]});
 		#else
-		var view = helder.ui.box.DocumentApp.view(doc, [CssUserAgentTheme.app(), CssTheme.file("../bench/document/todo-app.css")]);
+		var view = helder.ui.box.DocumentApp.view(doc, [CssUserAgentTheme.app(), CssTheme.file("engine-probe.css")]);
 		#end
 		var canvas = new Canvas(480, 560);
 		view.layout(480, 560);

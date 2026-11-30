@@ -1,6 +1,6 @@
 #!/bin/sh
 # helder.ui.platform's web view on an iPhone simulator (macOS with Xcode:
-# CI's ios-simulator job): examples/todo built for the web (the helder web
+# CI's ios-simulator job): tests/cli/counter built for the web (the helder web
 # build the web view loads), tests/platform/WebViewCheck.hx (a <webview>
 # in a drawn window) and WebShellCheck.hx (the web view on the whole
 # screen) built for the simulator, launched with their output here
@@ -26,9 +26,9 @@ check() {
 }
 
 prebuilt() { [ "${IOS_PREBUILT:-}" = 1 ] && [ -e "$1" ]; }
-if ! prebuilt "$out/todo/Todo.wasm"; then
-	"$helder" build examples/todo/Todo.hx --target web -o "$out/todo/Todo.wasm"
-	check "helder build examples/todo --target web" $?
+if ! prebuilt "$out/todo/Counter.wasm"; then
+	"$helder" build tests/cli/counter/Counter.hx --target web -o "$out/todo/Counter.wasm"
+	check "helder build tests/cli/counter --target web" $?
 	ls "$out/todo"
 fi
 for name in WebViewCheck WebShellCheck; do

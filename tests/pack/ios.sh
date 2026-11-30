@@ -8,7 +8,7 @@
 # hello line; then the audio stream, helder.store's StoreKit, helder.os's
 # Folders. IOS_SUITE=smoke stops there (CI's pull
 # requests); the full suite (the default; CI's pushes to main and its
-# nightly) goes on: the assets, the screen, the planets example,
+# nightly) goes on: the assets, the screen,
 # UIAccessibility, the images, Core Text. IOS_BUILD_ONLY=1: the builds
 # alone (CI's build step, while the simulator boots), IOS_PREBUILT=1: a
 # build there already kept.
@@ -44,7 +44,6 @@ build tests/os/FoldersCheck.hx "$out/FoldersCheck.app"
 if [ "$suite" = full ]; then
 	build tests/asset/Checksum.hx "$out/Checksum.app"
 	build tests/pack/Screen.hx "$out/Screen.app"
-	build examples/planets/Planets.hx "$out/Planets.app"
 	build tests/ui/IosAccessCheck.hx "$out/IosAccessCheck.app"
 	build tests/image/SystemImageCheck.hx "$out/SystemImageCheck.app"
 	build tests/text/SystemTextCheck.hx "$out/SystemTextCheck.app"
@@ -145,31 +144,6 @@ xcrun simctl terminate "$udid" $sid > /dev/null 2>&1
 kill $console > /dev/null 2>&1
 node tests/pack/screen.mjs "$out/screen.txt" ios
 check "the screen's lines (tests/pack/screen.mjs)" $?
-
-# The planets example (examples/planets: ui's markup with a <Scene> in it):
-# built for the simulator, launched, its first frames drawn (its line), a
-# screenshot kept in <out dir>/planets.png. (helder/little-skies, the game,
-# has its own CI.)
-gid=org.helder.Planets
-xcrun simctl install "$udid" "$out/Planets.app"
-check "simctl install Planets.app" $?
-: > "$out/planets.txt"
-xcrun simctl launch --console-pty --terminate-running-process "$udid" $gid > "$out/planets.txt" 2>&1 &
-console=$!
-i=0
-while [ $i -lt 60 ] && ! grep -q "planets: drawing" "$out/planets.txt"; do
-	sleep 1
-	i=$((i + 1))
-done
-tail -20 "$out/planets.txt"
-grep -q "planets: drawing" "$out/planets.txt"
-check "planets: its first frames" $?
-sleep 3
-! grep -q "Uncaught exception" "$out/planets.txt"
-check "planets: nothing uncaught" $?
-xcrun simctl io "$udid" screenshot "$out/planets.png" > /dev/null 2>&1
-xcrun simctl terminate "$udid" $gid > /dev/null 2>&1
-kill $console > /dev/null 2>&1
 
 # helder.ui's UIAccessibility (tests/ui/IosAccessCheck.hx): the fixture's
 # window read as VoiceOver reads it, a button activated, a slider

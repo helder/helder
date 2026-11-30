@@ -21,7 +21,7 @@ function tests() {
 			var dir = haxe.io.Path.normalize((Sys.getEnv("TMPDIR") ?? "/tmp") + "/helder-portable-" + Std.random(1000000));
 			sys.FileSystem.createDirectory(dir);
 			var font = '$dir/face.ttf';
-			sys.io.File.copy("apps/studio/fonts/HankenGrotesk-Regular.ttf", font);
+			sys.io.File.copy("tests/fonts/HankenGrotesk-Regular.ttf", font);
 			var face = helder.text.SystemFonts.get().file(font, 0), w = new FrameWriter();
 			w.rect(0, 0, 10, 10, 0, 0xFF000000, 0, 0);
 			var frame = w.frame();
@@ -56,7 +56,7 @@ function tests() {
 			assert(size.width <= 400 && size.height <= 400 && size.width * 2 == size.height * 3, '${size.width}x${size.height}');
 		});
 		test("portable: fonts the reader has left out (a live share's scene), its fonts the archive it is taken into has", () -> {
-			var face = helder.text.SystemFonts.get().file("apps/studio/fonts/HankenGrotesk-Regular.ttf", 0), w = new FrameWriter();
+			var face = helder.text.SystemFonts.get().file("tests/fonts/HankenGrotesk-Regular.ttf", 0), w = new FrameWriter();
 			w.rect(0, 0, 10, 10, 0, 0xFF000000, 0, 0);
 			var frame = w.frame();
 			frame.fonts.push(FrameArchive.fontRef(face));

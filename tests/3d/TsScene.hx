@@ -6,7 +6,7 @@ import helder.scene.*;
 import helder.scene.render.*;
 import Glow;
 
-// examples/ts-scene's Showcase (examples/ts-scene/scene.ts) in Haxe, node
+// examples/ts-scene's Showcase (tests/3d/scenes/scene.ts) in Haxe, node
 // for node: examples/gltf-viewer's sample model lit by the sun and a warm
 // point light, three orbs of examples/glow's material round it. Its frame
 // (Scenes' tsscene) is tsscene.png, the TypeScript one's

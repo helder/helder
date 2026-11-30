@@ -11,15 +11,15 @@ using StringTools;
 // positional, never a target: Options) for a target (--target).
 //
 //   (nothing)                the working directory, a project
-//   examples/counter         a project (package.json, src/Main.hx), else a
+//   app                      a project (package.json, src/Main.hx), else a
 //                            directory with one main file (or the one
 //                            named as the directory: cube/Cube.hx); a
 //                            helder.json's entry first (an app's own
 //                            repository: src/LittleSkies.hx)
-//   examples/counter/Counter.hx   a file: its module is the main class, its
+//   app/Counter.hx           a file: its module is the main class, its
 //                            class path the directory its package line
 //                            makes it (one up per package segment)
-//   examples/ts-counter/main.tsx  a TypeScript program (.ts, .tsx): built by
+//   app/main.tsx             a TypeScript program (.ts, .tsx): built by
 //                            helder's compiler (helder.typescript) from that file and
 //                            what it imports; a project's is src/main.ts(x),
 //                            a directory's its main.ts(x)

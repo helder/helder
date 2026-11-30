@@ -235,7 +235,7 @@ Static.write('bin/site/index.html', Static.document(<html lang="en">
 islands), `DemoBundle.hx` and `Counter.hx` (their bundles), `Lab.hx` and
 `LabExports.hx` (the wasm module JavaScript calls), gfx's `Cube.hx` as the
 WebAssembly island, shown with its source, and ui's counter
-(`examples/counter`) as a `<Surface>`.
+(`tests/cli/counter`) as a `<Surface>`.
 
 `bun run test web`: `tests/web/StaticCheck.hx` on Eval and natively (escaping,
 attributes, styles, markers, islands, a `<Surface>`), then `tests/web/web.mjs` in headless

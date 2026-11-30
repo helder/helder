@@ -11,7 +11,7 @@
 #   executables' modes, an artifact would not);
 # - smoke: the tarballs installed into an empty project on Linux (x64,
 #   arm64), macOS (arm64) and Windows (x64), then `npx helder build` on
-#   examples/counter (Haxe) and examples/ts-counter (TypeScript), natively
+#   tests/cli/counter (Haxe) and tests/cli/ts-counter (TypeScript), natively
 #   and --target web;
 # - publish (main only): the platform packages, then helder (with
 #   provenance); one already on npm at this version is left as it is.
@@ -126,7 +126,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
           echo '{"name": "app", "private": true}' > package.json
           npm install --no-audit --no-fund "$GITHUB_WORKSPACE/tgz/helder-$VERSION.tgz" "$GITHUB_WORKSPACE/tgz/helder.build-$p-$VERSION.tgz" "typescript@$ts"
-          cp "$GITHUB_WORKSPACE/examples/counter/Counter.hx" "$GITHUB_WORKSPACE/examples/ts-counter/main.tsx" .
+          cp "$GITHUB_WORKSPACE/tests/cli/counter/Counter.hx" "$GITHUB_WORKSPACE/tests/cli/ts-counter/main.tsx" .
       - name: npx helder build, natively and for the web
         working-directory: ${{ runner.temp }}/app
         run: |

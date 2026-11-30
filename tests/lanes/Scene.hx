@@ -99,7 +99,7 @@ class Scene {
 		}
 	}
 
-	// helder/scene from TypeScript (tests/3d/ts/frames.ts, examples/ts-scene's
+	// helder/scene from TypeScript (tests/3d/ts/frames.ts, tests/3d/scenes/scene.ts's
 	// scenes): its frames headless as RenderCheck's, glow against Haxe's glow.png,
 	// tsscene against tsscene.png (which check.sh's Haxe twin matches too)
 	static function sceneTs(t:String) {

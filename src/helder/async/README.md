@@ -198,7 +198,6 @@ WebSocket: `bun run test async`, on Eval and natively), `TlsCheck.hx`
 (TLS both ways in one process with `tls/`'s certificate for localhost,
 https and wss over it, the system's roots refusing it, natively), `WebCheck.hx` (the
 browser's loop: under node, and in Chromium with `bun run test
-async-web`), `examples/async-dev` end to end (`tests/async/dev.mjs`),
-`AsyncBench.hx`. Workers, jobs and channels between threads are
+async-web`), `AsyncBench.hx`. Workers, jobs and channels between threads are
 helder.jobs' (src/helder/jobs/README.md); App.run's loop is the `app`
 lane's (tests/os/AppLoopCheck.hx).

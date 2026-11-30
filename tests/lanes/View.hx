@@ -86,35 +86,21 @@ class View {
 	}
 
 	static function web() {
-		var cp = cps(["src", "tests/web", "examples/web-demo"]);
+		var cp = cps(["src", "tests/web"]);
 		interp(cp, "StaticCheck");
 		exe("bin/web/StaticCheck", cp.concat(["-main", "StaticCheck"]));
 		run(exePath("bin/web/StaticCheck", HOST), []);
-		rmrf("bin/web/demo");
-		interp(cp, "DemoPage", ["bin/web/demo"]);
 		js("bin/web/domtest.js", cp.concat(["-main", "DomCheck", "-debug"]));
-		js("bin/web/demo/islands.js", cp.concat(["-main", "DemoBundle", "-dce", "full", "-debug"]));
-		js("bin/web/demo/counter.js", cp.concat(["-main", "Counter", "-dce", "full", "-D", "js-es=6", "-D", "analyzer-optimize"]));
-		wasm("bin/web/demo/locale.wasm", cps(["src", "tests/os"]).concat(["-main", "LocaleCheck", "-D", "helder.asset.out=bin/web/demo/locale.wasm"]));
-		wasm("bin/web/demo/lab.wasm", cps(["src", "examples/web-demo"]).concat(["-main", "Lab"]));
-		wasm("bin/web/demo/cube.wasm", gfxCp().concat(["-main", "Cube"]));
-		// (ui's counter, its root a <Surface>: the page's <Surface>)
-		wasm("bin/web/demo/counter-ui.wasm", cps(["src", "examples/counter"]).concat(["-main", "Counter"]));
-		for (f in FileSystem.readDirectory("bin/web/demo"))
-			if (f.endsWith(".log")) FileSystem.deleteFile('bin/web/demo/$f');
-		// (a plain UI program links no helder.async but Errors: tests/web/links.mjs; the code
-		// editor's embeds its font, Embed.bytes)
-		wasm("bin/ui/WebTodo.wasm", uiCp().concat(["-main", "WebTodo"]));
-		wasm("bin/web/editor.wasm", cps(["src", "examples/code-editor"]).concat(["-main", "Editor"]));
-		run(NODE, ["tests/web/links.mjs", "bin/web/domtest.js", "bin/web/demo/counter-ui.wasm", "bin/ui/WebTodo.wasm", "bin/web/editor.wasm"]);
-		run(NODE, ["tests/web/web.mjs", "bin/web"]);
+		// (ui's counter: a plain UI program links no helder.async but Errors: tests/web/links.mjs)
+		wasm("bin/web/counter-ui.wasm", cps(["src", "tests/cli/counter"]).concat(["-main", "Counter"]));
+		run(NODE, ["tests/web/links.mjs", "bin/web/domtest.js", "bin/web/counter-ui.wasm"]);
 	}
 
 	static function uiPrograms() {
 		var t = GFX_TARGET;
-		var programs = ["UiDrawCheck", "TodoCheck", "StressCheck", "LayerCheck", "DamageCheck", "ClipboardCheck", "EmojiCheck", "BoxCheck", "SnapCheck", "WindowCheck", "ControlsGallery", "ControlsCostCheck", "RenderThreadCheck", "AsyncScrollCheck", "AsyncScrollWindowCheck", "GlassCheck"];
+		var programs = ["UiDrawCheck", "StressCheck", "LayerCheck", "DamageCheck", "ClipboardCheck", "EmojiCheck", "BoxCheck", "SnapCheck", "WindowCheck", "ControlsGallery", "ControlsCostCheck", "RenderThreadCheck", "AsyncScrollCheck", "AsyncScrollWindowCheck", "GlassCheck"];
 		if (t.startsWith("macos-")) programs = programs.concat(["SystemLayersWindowCheck", "GlassWindowCheck"]);
-		if (t.startsWith("linux-")) programs = programs.concat(["KeyInputCheck", "LinuxAccessCheck", "AtspiCheck", "AccessApp"]);
+		if (t.startsWith("linux-")) programs = programs.concat(["KeyInputCheck", "LinuxAccessCheck", "AtspiCheck"]);
 		if (t.startsWith("windows-")) programs.push("WinAccessCheck");
 		for (m in programs)
 			native('bin/ui/$t/$m', uiCp().concat(["-main", m]), t);
@@ -127,14 +113,13 @@ class View {
 		// Helvetica and its own Inter drew them otherwise)
 		run(NODE, ["tests/dejavu.mjs"]);
 		Sys.putEnv("HELDER_FONT_DIRS", sys.FileSystem.fullPath("bin/fonts/dejavu-2.37"));
-		var programs = ["UiDrawCheck", "TodoCheck", "BoxCheck", "EmojiCheck", "ControlsGallery", "SnapCheck", "GlassCheck"];
+		var programs = ["UiDrawCheck", "BoxCheck", "EmojiCheck", "ControlsGallery", "SnapCheck", "GlassCheck"];
 		// (-D helder.headless: no window code, static on Linux)
 		var soft = ["-D", "helder.soft", "-D", "helder.headless", "-D", 'hxmc.target=$HOST'];
 		prebuild([for (m in programs) {out: exePath('$b/$m', HOST), args: uiCp().concat(["-main", m]).concat(soft)}]);
 		for (m in programs)
 			hxmc(exePath('$b/$m', HOST), uiCp().concat(["-main", m]).concat(soft));
 		shell('$b/UiDrawCheck tests/ui/draw.png $b/draw.png$bless');
-		shell('$b/TodoCheck tests/ui/todo.png $b/todo.png$bless');
 		shell('$b/BoxCheck tests/ui/boxes.png $b/boxes.png');
 		shell('$b/EmojiCheck tests/ui/emoji.png $b/emoji.png');
 		shell('$b/SnapCheck');
@@ -162,7 +147,6 @@ class View {
 		}
 		shell('$gpu $b/UiDrawCheck tests/ui/draw.png $b/draw.png$bless');
 		shell('LIBGL_ALWAYS_SOFTWARE=1 $xvfb $b/UiDrawCheck tests/ui/draw.png $b/window.png --window');
-		shell('$gpu $b/TodoCheck tests/ui/todo.png $b/todo.png$bless');
 		shell('$gpu $b/StressCheck');
 		shell('$gpu $b/LayerCheck');
 		shell('$gpu $b/DamageCheck');
@@ -199,11 +183,8 @@ class View {
 		shell('$xvfb $b/ClipboardCheck');
 		shell('$xvfb $b/KeyInputCheck');
 		// (AT-SPI: the window's tree read by another process through libatspi,
-		// in a D-Bus session: the fixture's, acted on, then the examples' and
-		// the guide's, read whole)
+		// in a D-Bus session: the fixture's, acted on)
 		shell('LIBGL_ALWAYS_SOFTWARE=1 $xvfb dbus-run-session -- sh -c \'$b/LinuxAccessCheck & p=$$!; $b/AtspiCheck fixture; s=$$?; wait $$p && exit $$s\'');
-		for (screen in ACCESS_SCREENS)
-			shell('LIBGL_ALWAYS_SOFTWARE=1 $xvfb dbus-run-session -- sh -c \'$b/AccessApp ${screen[0]} & p=$$!; $b/AtspiCheck ${screen.join(" ")}; s=$$?; kill $$p; exit $$s\'');
 	}
 
 	// (a window in the background; HELDER_TEST_INPUT=1 adds --real: the drags posted to its own queue at a mouse's pace)
@@ -223,10 +204,6 @@ class View {
 
 	static function uiWeb() {
 		var b = "bin/ui";
-		wasm('$b/WebTodo.wasm', uiCp().concat(["-main", "WebTodo"]));
-		run(NODE, ["tests/ui/web.mjs", '$b/WebTodo.wasm', b]);
-		// (resized in steps with the page: each frame shown at the size it lays out)
-		run(NODE, ["tests/ui/web-resize.mjs", '$b/WebTodo.wasm']);
 		// (the pointer's shape: a hand over what is pressed, as web pages have it)
 		wasm('$b/WebCursorPage.wasm', uiCp().concat(["-main", "WebCursorPage"]));
 		run(NODE, ["tests/ui/web-cursor.mjs", '$b/WebCursorPage.wasm']);
@@ -241,9 +218,6 @@ class View {
 		// (the browser's scroll views driving the scrollers: wheels, clicks, keys and swipes)
 		wasm('$b/WebScrollPage.wasm', uiCp().concat(["-main", "WebScrollPage"]));
 		run(NODE, ["tests/ui/web-scroll.mjs", '$b/WebScrollPage.wasm']);
-		// (the viewer's web build, viewer.helder.run's: at its sample folder, the PDF, the Markdown sample, a drop, Open folder)
-		run(helderCli(), ["build", "--target", "web", "apps/viewer"]);
-		run(NODE, ["apps/viewer/tests/web.mjs", "apps/viewer/bin/web", '$b/viewer']);
 		// (Liquid Glass drawn on WebGPU and WebGL2 against the CPU's golden)
 		wasm('$b/WebGlass.wasm', uiCp().concat(["-main", "WebGlass"]));
 		run(NODE, ["tests/ui/web-glass.mjs", '$b/WebGlass.wasm']);

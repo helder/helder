@@ -11,7 +11,7 @@ import StageShaders;
 
 // helder.scene's test scenes (RenderCheck natively, SceneWebCheck in the
 // browser), each a frame against tests/3d/<name>.png:
-//   gltf   the sample glTF scene (examples/gltf-viewer/sample.glb) from its camera,
+//   gltf   the sample glTF scene (tests/3d/scenes/sample.glb) from its camera,
 //          lit by the renderer's sun and sky
 //   shadows the same with a shadow map (Shadows, 512x512)
 //   physics helder.physics' Falling example after STEPS steps

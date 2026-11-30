@@ -5,7 +5,7 @@ import helder.os.Surface;
 import helder.parallel.On;
 import helder.parallel.Parallel;
 
-// examples/cloth's simulation (gfx-compute; gfx-soft: the CPU back end):
+// the cloth simulation (Cloth.hx) (gfx-compute; gfx-soft: the CPU back end):
 // Simd and Jobs the same bits, Scalar near them, the pins kept, the cloth
 // stretched little; and the GPU against Simd one step at a time from the
 // same state (a step's difference bounded, never compounded: after many

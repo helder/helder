@@ -68,7 +68,7 @@ class WebViewCheck implements Markup {
 			if (!p.isNull()) webDir = (p : hxmc.unsafe.CString).toString() + "/todo";
 		}
 		#end
-		if (webDir != null && !sys.FileSystem.exists(webDir + "/Todo.html")) {
+		if (webDir != null && !sys.FileSystem.exists(webDir + "/Counter.html")) {
 			Sys.println('webview: no web build at $webDir');
 			webDir = null;
 		}
@@ -161,7 +161,7 @@ class WebViewCheck implements Markup {
 			case _:
 		}
 		// (the web build's page: polled for its canvas and its module)
-		if (step == 5 && e.kind == Load && StringTools.endsWith(e.url, "Todo.html")) probeWeb();
+		if (step == 5 && e.kind == Load && StringTools.endsWith(e.url, "Counter.html")) probeWeb();
 	}
 
 	static function message(e:WebViewEvent) {
@@ -217,7 +217,7 @@ class WebViewCheck implements Markup {
 					end();
 				} else {
 					step = 5;
-					load(content.url("todo/Todo.html"));
+					load(content.url("todo/Counter.html"));
 				}
 			case 5:
 				var r:Dynamic = e.json();

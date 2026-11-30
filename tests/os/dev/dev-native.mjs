@@ -35,7 +35,7 @@ const check = (what, ok, detail = '') => {
 fs.rmSync(work, { recursive: true, force: true });
 fs.mkdirSync(path.join(work, 'app'), { recursive: true });
 const counter = path.join(work, 'app', 'Counter.hx');
-const original = fs.readFileSync(path.join(repo, 'examples/counter/Counter.hx'), 'utf8');
+const original = fs.readFileSync(path.join(repo, 'tests/cli/counter/Counter.hx'), 'utf8');
 const v1 = original.replace('var count = signal(0);',
 	'var count = signal(0);\n\t\tif (!helder.dev.Hot.reloading) count(3);\n\t\teffect(() -> count(), v -> trace("v1 count=" + v + " pid=" + PID));')
 	.replace('static function main() {', 'static var PID = Std.int((Sys.time() * 1000) % 1000000000);\n\n\tstatic function main() {');

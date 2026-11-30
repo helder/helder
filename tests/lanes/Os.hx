@@ -116,12 +116,11 @@ class Os {
 		native('bin/ui/$GFX_TARGET/WaylandLayersWindowCheck', uiCp().concat(["-main", "WaylandLayersWindowCheck"]), GFX_TARGET);
 		native('bin/os/$GFX_TARGET/SoftWaylandCheck', cps(["src", "tests/os", "tests/gfx"]).concat(["-main", "SoftWaylandCheck", "-D", "helder.soft"]), GFX_TARGET);
 		native('bin/ui/$GFX_TARGET/ShapeWindowCheck', uiCp().concat(["-main", "ShapeWindowCheck"]), GFX_TARGET);
-		run(helderCli(), ["build", "apps/viewer"]);
 		if (Sys.systemName() != "Linux" || Sys.command("sh", ["-c", "command -v weston > /dev/null"]) != 0) {
 			Sys.println("wayland: no weston here: built, not run");
 			return;
 		}
-		shell('sh tests/os/wayland.sh bin/os/$GFX_TARGET/WaylandCheck apps/viewer/bin/$GFX_TARGET/viewer bin/os bin/ui/$GFX_TARGET/AsyncScrollWindowCheck bin/ui/$GFX_TARGET/WaylandLayersWindowCheck bin/os/$GFX_TARGET/SoftWaylandCheck');
+		shell('sh tests/os/wayland.sh bin/os/$GFX_TARGET/WaylandCheck bin/os bin/ui/$GFX_TARGET/AsyncScrollWindowCheck bin/ui/$GFX_TARGET/WaylandLayersWindowCheck bin/os/$GFX_TARGET/SoftWaylandCheck');
 		// (a transparent window: X11's, with a compositing manager and without, and Wayland's)
 		shell('sh tests/ui/shape.sh bin/ui/$GFX_TARGET/ShapeWindowCheck');
 	}
@@ -263,28 +262,15 @@ class Os {
 
 	// helder.ui's UI Automation (Windows; a Windows target from Linux under
 	// Wine): its providers in process (tests/ui/WinAccessCheck.hx: Plain's
-	// controls, a native field; WinPatternsCheck.hx: the fixture's patterns),
-	// then UI Automation's own client in another process (WinAccessRemoteCheck:
-	// IUIAutomation) reading AccessApp's fixture, acted on to its Save, and
-	// its todo, mail and guide screens whole. (Wine's IUIAutomation has no
-	// patterns and hangs on a focus handler: there the probe reads, the
-	// window is ended after.)
+	// controls, a native field; WinPatternsCheck.hx: the fixture's patterns)
 	static function winAccess() {
 		var t = GFX_TARGET, b = 'bin/ui/$t';
-		for (m in ["WinAccessCheck", "WinPatternsCheck", "AccessApp", "WinAccessRemoteCheck"])
+		for (m in ["WinAccessCheck", "WinPatternsCheck"])
 			native('$b/$m', uiCp().concat(["-main", m]), t);
 		var wine = !HOST.startsWith("windows-");
 		var w = wine ? "wine " : "", x = wine ? "LIBGL_ALWAYS_SOFTWARE=1 HELDER_UNDER_WINE=1 " + XVFB + " -a " : "";
-		var app = '$w$b/AccessApp.exe', probe = '$w$b/WinAccessRemoteCheck.exe';
 		shell('$x$w$b/WinAccessCheck.exe');
 		shell('$x$w$b/WinPatternsCheck.exe');
-		var end = wine ? 'kill $$p; wineserver -k; exit $$s' : 'wait $$p && exit $$s', stop = wine ? 'kill $$p; wineserver -k' : 'kill $$p';
-		shell('$x sh -c \'HELDER_ACCESS_LOG=1 $app fixture & p=$$!; $probe fixture; s=$$?; $end\'');
-		// (the screens' entries in ASCII: Wine's command line is not UTF-8)
-		for (screen in ACCESS_SCREENS) {
-			var args = [for (a in screen) if (~/^[\x20-\x7e]*$/.match(a)) a];
-			shell('$x sh -c \'$app ${screen[0]} & p=$$!; $probe ${args.join(" ")}; s=$$?; $stop; exit $$s\'');
-		}
 	}
 
 	static function placesTrash() {
@@ -309,7 +295,7 @@ class Os {
 	}
 
 	static function osCp()
-		return cps(["src", "examples/tone", "tests/os"]);
+		return cps(["src", "tests/os"]);
 
 	static function audio() {
 		for (m in ["AudioOutputCheck", "Tone"])

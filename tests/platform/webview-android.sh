@@ -1,6 +1,6 @@
 #!/bin/sh
 # helder.ui.platform's web view on the Android emulator adb reaches (CI's
-# android job): examples/todo built for the web (the helder web build the
+# android job): tests/cli/counter built for the web (the helder web build the
 # web view loads), tests/platform/WebViewCheck.hx (a <webview> over a drawn
 # window: a panel window) and WebShellCheck.hx (the web view as the
 # activity's content) built for the emulator, installed, the web build put
@@ -20,8 +20,8 @@ check() {
 	fi
 }
 
-"$helder" build examples/todo/Todo.hx --target web -o "$out/todo/Todo.wasm"
-check "helder build examples/todo --target web" $?
+"$helder" build tests/cli/counter/Counter.hx --target web -o "$out/todo/Counter.wasm"
+check "helder build tests/cli/counter --target web" $?
 "$helder" build tests/platform/WebViewCheck.hx --target android-x86_64 -o "$out/WebViewCheck.apk"
 check "helder build tests/platform/WebViewCheck.hx" $?
 "$helder" build tests/platform/WebShellCheck.hx --target android-x86_64 -o "$out/WebShellCheck.apk"

@@ -51,8 +51,8 @@ class Canvas {
 		Sys.putEnv("LIBGL_ALWAYS_SOFTWARE", "1");
 		run(exePath("bin/canvas/render-gpu", GFX_TARGET), []);
 		run(NODE, ["tests/canvas/compare.mjs", "bin/canvas/gpu", "bin/canvas/ours", "bin/canvas/gpu-report"]);
-		// (in a window: examples/canvas-window's 30th frame, the canvas read back: something drawn)
-		native("bin/canvas/canvas-window", cps(["src", "examples/canvas-window"]).concat(["-main", "CanvasWindow"]), GFX_TARGET);
+		// (in a window: CanvasWindow's 30th frame, the canvas read back: something drawn)
+		native("bin/canvas/canvas-window", cps(["src", "tests/canvas"]).concat(["-main", "CanvasWindow"]), GFX_TARGET);
 		var cmd = exePath("bin/canvas/canvas-window", GFX_TARGET) + " --shot bin/canvas/window.png";
 		if (Sys.systemName() == "Linux") shell('$XVFB -a $cmd') else shell(cmd);
 		run(NODE, ["tests/canvas/window.mjs", "bin/canvas/window.png"]);

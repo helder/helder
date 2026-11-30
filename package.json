@@ -6,12 +6,6 @@
   "homepage": "https://helder.build",
   "files": [
     "src/",
-    "apps/studio/src/",
-    "apps/studio/fonts/",
-    "apps/studio/icons/",
-    "apps/studio/guide/",
-    "apps/studio/web/",
-    "apps/studio/package.json",
     "!**/*.test.hx",
     "!**/*.test.ts",
     "!**/*.snap"
@@ -97,12 +91,7 @@
   },
   "scripts": {
     "test": "haxe -cp tests -cp src --run Run",
-    "helder": "node src/helder/cli/run.mjs",
-    "site": "node site/build.mjs",
-    "site:check": "node site/check.mjs",
-    "site:numbers": "node site/numbers.mjs",
-    "site:reel": "node site/reel.mjs",
-    "site:visuals": "node site/visuals.mjs"
+    "helder": "node src/helder/cli/run.mjs"
   },
   "dependencies": {
     "@hxmc/cli": "0.1.0-nightly.20261127.caf165c"

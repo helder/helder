@@ -8,7 +8,7 @@ import helder.view.*;
 // read back, the scene laid out once before, the least of RUNS frames
 // (the first one, glyphs rasterized and images taken, printed apart):
 //   SoftBench [rows (5000)]
-// the sample UI, the todo example, the controls' gallery at 1x and 2x,
+// the sample UI, the controls' gallery at 1x and 2x,
 // StressCheck's list of rows, scrolled half way.
 class SoftBench {
 	static inline var RUNS = 20;
@@ -41,10 +41,6 @@ class SoftBench {
 			f.dispose();
 		}
 		scene("sample", 480, 320, 1, ui -> Sample.build(ui.root));
-		scene("todo", 480, 560, 1, ui -> {
-			var app = new Todo();
-			Render.render(app.view(), ui.root);
-		});
 		for (k in [1.0, 2.0])
 			scene('gallery@${k}x', 760, 660, k, ui -> @:privateAccess Render.render(ControlsGallery.gallery(Look.base), ui.root));
 		scene('stress $rows', 800, 600, 1, ui -> {

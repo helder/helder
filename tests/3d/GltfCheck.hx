@@ -32,7 +32,7 @@ class GltfCheck {
 		return near(a.x, b.x, eps) && near(a.y, b.y, eps) && near(a.z, b.z, eps);
 
 	static function main() {
-		var file = Sys.args()[0] != null ? Sys.args()[0] : "examples/gltf-viewer/sample.glb";
+		var file = Sys.args()[0] != null ? Sys.args()[0] : "tests/3d/scenes/sample.glb";
 		var glb = sys.io.File.getBytes(file);
 		var made = SampleModel.glb();
 		#if eval
@@ -201,10 +201,10 @@ class GltfCheck {
 	}
 
 	static function normals() {
-		var file = sys.io.File.getBytes("examples/showroom/normals.glb");
+		var file = sys.io.File.getBytes("tests/3d/scenes/normals.glb");
 		#if eval
 		check("normals.glb is the generator's", SampleModel.normalsGlb().compare(file) == 0);
-		check("panorama.png is the generator's", SampleModel.environmentPng().compare(sys.io.File.getBytes("examples/showroom/panorama.png")) == 0);
+		check("panorama.png is the generator's", SampleModel.environmentPng().compare(sys.io.File.getBytes("tests/3d/scenes/panorama.png")) == 0);
 		#end
 		var doc = Gltf.parse(file);
 		var m = doc.materials[0];
@@ -232,7 +232,7 @@ class GltfCheck {
 	}
 
 	static function morphs() {
-		var file = sys.io.File.getBytes("examples/showroom/morph.glb");
+		var file = sys.io.File.getBytes("tests/3d/scenes/morph.glb");
 		#if eval
 		check("morph.glb is the generator's", SampleModel.morphGlb().compare(file) == 0);
 		#end

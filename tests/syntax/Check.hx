@@ -37,7 +37,7 @@ class Check {
 
 	static function main() {
 		var files = [];
-		for (d in ["src", "examples", "apps", "tests", "site"])
+		for (d in ["src", "tests", "site"])
 			if (FileSystem.exists(d)) walk(d, files);
 		files.sort(Reflect.compare);
 		var read = 0, tags = 0, markup = 0, elements = 0, literals = 0, flat = [], bytes = 0, fuzzed = 0;
@@ -71,16 +71,16 @@ class Check {
 			check('read structurally: $f', Lambda.exists(FLAT, x -> f.startsWith(x)));
 		Sys.println('syntax: $read files read and printed back ($markup with markup, $elements elements, ${Math.round(bytes / 1024)} KB), $literals Haxe literals as the macro\'s parser reads them, $fuzzed random edits, $tags tag names lexed line by line as tags'
 			+ (flat.length > 0 ? ', ${flat.length} flat' : ""));
-		// (the read of a file of 2000 lines and more: the largest, else one made of the todo example)
-		var big = largest.lines >= 2000 ? File.getContent(largest.path) : repeated("examples/todo/Todo.hx", 2000);
-		var lang = largest.lines >= 2000 ? Lang.of(largest.path) : Haxe;
+		// (the read of a file of 2000 lines and more: the largest, repeated if shorter)
+		var big = largest.lines >= 2000 ? File.getContent(largest.path) : repeated(largest.path, 2000);
+		var lang = Lang.of(largest.path);
 		var runs = 5, best = 1e9;
 		for (_ in 0...runs) {
 			var t0 = haxe.Timer.stamp();
 			Document.parse(big, lang);
 			best = Math.min(best, (haxe.Timer.stamp() - t0) * 1000);
 		}
-		Sys.println('syntax: a read of ${big.split("\n").length} lines (${largest.lines >= 2000 ? largest.path : "the todo example, repeated"}): ${Math.round(best * 10) / 10} ms');
+		Sys.println('syntax: a read of ${big.split("\n").length} lines (${largest.path}${largest.lines >= 2000 ? "" : ", repeated"}): ${Math.round(best * 10) / 10} ms');
 		// (the same file lexed line by line, as an editor highlights it)
 		var bigLines = big.split("\n"), lbest = 1e9, out = [];
 		for (_ in 0...runs) {

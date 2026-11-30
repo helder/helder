@@ -266,21 +266,6 @@ class Options {
 			own: [],
 		},
 		{
-			name: "studio",
-			usage: "[project] [options]",
-			about: "helder studio on a project: its screens (stories) on a canvas, its code, an inspector, an agent's tools over MCP",
-			entry: true,
-			common: ["args"],
-			own: [
-				{key: "mcp-port", names: ["--mcp-port"], value: "<n>", number: true, about: "the MCP server's port on 127.0.0.1 (else HELDER_STUDIO_MCP_PORT, else 7340; taken: the next up to 7359, then a free one)"},
-				{key: "agent", names: ["--agent"], value: "<name>", about: "the prompt's agent: claude, codex, gemini (over ACP) or local (else HELDER_STUDIO_AGENT, else the first found)"},
-			],
-			notes: [
-				"the project's screens are its stories (*.story.hx, *.story.tsx), \"Flow/Screen\" by name;",
-				"all of them run in one dev build, a process of its own (apps/studio/README.md)",
-			],
-		},
-		{
 			name: "devices",
 			usage: "",
 			about: "where to run: this machine, a browser, Android devices and emulators, iOS simulators",

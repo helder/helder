@@ -129,36 +129,6 @@ adb logcat -d -v raw -s hxmc:I > "$out/settings.txt"
 adb shell am force-stop "$settings_id"
 adb shell settings put system user_rotation 0
 
-# The planets example (examples/planets: ui's markup with a <Scene> in it):
-# built for the emulator, started, its first frames drawn (its line), a
-# screenshot kept in <out dir>/planets.png. (helder/little-skies, the game,
-# has its own CI.)
-gid=org.helder.planets
-"$helder" build examples/planets/Planets.hx --target android-x86_64 -o "$out/Planets.apk"
-check "helder build examples/planets" $?
-adb uninstall $gid > /dev/null 2>&1
-adb install -r "$out/Planets.apk"
-check "adb install Planets.apk" $?
-adb logcat -c
-adb shell am start -W -n $gid/android.app.NativeActivity
-i=0
-while [ $i -lt 60 ] && ! seen "planets: drawing"; do
-	sleep 1
-	i=$((i + 1))
-done
-seen "planets: drawing"
-check "planets: its first frames" $?
-sleep 3
-adb exec-out screencap -p > "$out/planets.png"
-adb logcat -d > "$out/planets-logcat.txt"
-adb logcat -d -v raw -s hxmc:I | tail -20
-# (still running three seconds on, nothing uncaught: a crash after the first frame shows here)
-[ -n "$(adb shell pidof $gid)" ]
-check "planets: still running after its first frames" $?
-! seen "Uncaught exception"
-check "planets: nothing uncaught" $?
-adb shell am force-stop $gid
-
 # helder.ui's accessibility (tests/ui/AndroidAccessCheck.hx: AccessFixture's
 # controls): the window's tree as uiautomator reads it (the content view's
 # virtual views, android.Access's AccessibilityNodeProvider), each control

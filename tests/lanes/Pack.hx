@@ -64,7 +64,6 @@ class Pack {
 			["sh", "tests/ui/android-layers.sh", "bin/pack/AndroidLayersCheck.apk", "bin/pack/android-layers"],
 			["sh", "tests/media/android/android.sh", "bin/pack/MediaAndroidCheck.apk", "bin/pack/VideoStillCheck.apk", "bin/pack/android-media"],
 			["sh", "tests/typescript/native/android.sh", h, "bin/pack/android-ts"],
-			["sh", "tests/pack/viewer-android.sh", h, "bin/pack/android-viewer"],
 			["sh", "tests/os/folders-android.sh", "bin/pack/FoldersCheck.apk", "bin/pack/android-folders"],
 			["sh", "tests/platform/webview-android.sh", h, "bin/pack/android-webview"],
 			["sh", "tests/pack/jvm.sh", "bin/pack/android-jvm"],
@@ -84,11 +83,9 @@ class Pack {
 		var hello = ["sh", "tests/pack/ios.sh", h, "bin/pack/ios"];
 		var webview = ["sh", "tests/platform/webview-ios.sh", h, "bin/pack/ios-webview"];
 		var text = ["sh", "tests/platform/textinput-ios.sh", h, "bin/pack/ios-textinput"];
-		// (the viewer's phone shell: its Documents browsed)
-		var viewer = ["sh", "tests/pack/viewer-ios.sh", h, "bin/pack/ios-viewer"];
 		var builds = [];
 		if (pack) builds = builds.concat([hello, webview]);
-		if (gfx) builds = builds.concat([text, viewer, [h, "build", "tests/gfx/ios", "--target", "ios-sim", "-o", app],
+		if (gfx) builds = builds.concat([text, [h, "build", "tests/gfx/ios", "--target", "ios-sim", "-o", app],
 			[h, "build", "tests/gfx/SimTap.hx", "-o", tap]]);
 		function execute() {
 			if (!usePrebuilt) {
@@ -114,7 +111,7 @@ class Pack {
 			}
 			if (buildOnly) return;
 			var checks = pack ? [hello, webview] : [];
-			if (gfx) checks = checks.concat([["sh", "tests/gfx/ios.sh", app, "bin/pack/ios-gfx", tap], text, viewer]);
+			if (gfx) checks = checks.concat([["sh", "tests/gfx/ios.sh", app, "bin/pack/ios-gfx", tap], text]);
 			deviceChecks(checks, ["HELDER_IOS_SIMULATOR" => udid, "IOS_PREBUILT" => "1"]);
 		}
 		try execute() catch (e:haxe.Exception) {
@@ -218,7 +215,7 @@ class Pack {
 			// (the asset fixture: its files in assets/, files/dropped.txt not; CI's emulator runs it)
 			run(h, ["build", "tests/asset/Checksum.hx", "--target", "android-x86_64", "-o", "bin/pack/Checksum.apk"], env);
 			// (Java's classes as the program needs them: a drawn ui's listeners, NativeActivity's surface)
-			run(h, ["build", "examples/counter", "--target", "android-x86_64", "-o", "bin/pack/Counter.apk"], env);
+			run(h, ["build", "tests/cli/counter", "--target", "android-x86_64", "-o", "bin/pack/Counter.apk"], env);
 			checks = checks.concat([
 				"bin/pack/Hello-arm64.apk@org.helder.hello@surface", "bin/pack/Hello-x86_64.apk", "bin/pack/project/bin/android/Packed.apk@org.helder.packcheck@landscape@fullscreen@icons",
 				"bin/pack/Counter.apk@@surface", "bin/pack/Screen.apk@org.helder.screen@surface",

@@ -1,6 +1,6 @@
 {
   "name": "IosCheck",
   "private": true,
-  "haxe": {"classPath": ["..", "../../ui", "../../../examples/triangle", "../../../examples/cube", "../../../examples/instances", "../../../examples/mips", "../../../examples/formats"]},
+  "haxe": {"classPath": ["..", "../../ui", "../scenes"]},
   "helder": {"main": "IosCheck"}
 }

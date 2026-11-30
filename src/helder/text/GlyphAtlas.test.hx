@@ -10,7 +10,7 @@ import helder.test.Test;
 // max, evicts the others; a glyph too large for it drawn alone.
 function tests() {
 	describe("GlyphAtlas", () -> {
-		var font = FontFile.parse(sys.io.File.getBytes("apps/studio/fonts/HankenGrotesk-Regular.ttf"));
+		var font = FontFile.parse(sys.io.File.getBytes("tests/fonts/HankenGrotesk-Regular.ttf"));
 		var letters = [for (c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")) font.glyph(c.charCodeAt(0))];
 		function pixels(a:GlyphAtlas, g:GlyphAtlas.AtlasGlyph):Bytes {
 			var b = Bytes.alloc(g.w * g.h);

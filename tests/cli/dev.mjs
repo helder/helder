@@ -3,7 +3,7 @@
 //   keeps) copied into the work directory; edits reload it with its count
 //   (on Linux in the dev host: the same process), a broken edit keeps the
 //   last good build running, the fix applies;
-// - web: examples/counter's Counter.hx copied there, served: the page, its
+// - web: tests/cli/counter's Counter.hx copied there, served: the page, its
 //   modules and the wasm fetched, the WebSocket (node's client) told of each
 //   build (reload, error, ok), a swap after a failed build refused (409).
 // - native-nohost: native with HELDER_DEV_HOST=0, a process per build (each
@@ -41,7 +41,7 @@ const check = (what, ok, detail = '') => {
 fs.rmSync(work, { recursive: true, force: true });
 fs.mkdirSync(path.join(work, 'app'), { recursive: true });
 const assets = mode.startsWith('asset'), web = mode === 'web' || mode === 'asset-web', exit = mode === 'exit', tsCards = mode === 'css-module-ts', cards = mode === 'css-module' || tsCards
-const fixture = tsCards ? 'tests/cli/cards/Cards.ts' : cards ? 'tests/cli/cards/Cards.hx' : assets ? 'tests/cli/swatch/Swatch.hx' : web ? 'examples/counter/Counter.hx' : exit ? 'tests/cli/closer/Closer.hx' : 'tests/cli/tally/Tally.hx'
+const fixture = tsCards ? 'tests/cli/cards/Cards.ts' : cards ? 'tests/cli/cards/Cards.hx' : assets ? 'tests/cli/swatch/Swatch.hx' : web ? 'tests/cli/counter/Counter.hx' : exit ? 'tests/cli/closer/Closer.hx' : 'tests/cli/tally/Tally.hx'
 const file = path.join(work, 'app', path.basename(fixture));
 fs.copyFileSync(path.join(repo, fixture), file);
 // (an RGBA8 PNG of w x h pixels, each rgba: what Swatch loads)

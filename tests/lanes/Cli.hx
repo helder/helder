@@ -17,9 +17,7 @@ class Cli {
 		{name: "typescript", about: "helder.typescript's programs against tsc and node", run: () -> run(NODE, ["tests/typescript/run.mjs"].concat(shardArgs()).concat(workerCount == null ? [] : ["--jobs", Std.string(workerCount)]))},
 		{name: "test262", about: "tc39's test262 through helder's frontend as JavaScript, natively (tests/test262: a pinned checkout, manifest.json the gate; args: parts of paths)", run: () -> run(NODE, ["tests/test262/run.mjs"].concat(Css.laneArgs))},
 		{name: "typescript-native", about: "helder/native's definitions where their systems are", run: () -> run(NODE, ["tests/typescript/native.mjs"])},
-		{name: "examples", about: "every example built, not run", run: examples},
 		{name: "dev", about: "helder.dev.Hot and signals across a reload", run: dev},
-		{name: "edit-loop", about: "the edit loop's times, from save to frame", run: editLoop},
 		{name: "dev-host", about: "helder dev's host swapping shared libraries", run: devHost}
 	];
 
@@ -35,15 +33,6 @@ class Cli {
 		// (its own bin/fuzz: beside the test lane under -j, the two wrote one bin/test/src)
 		run(helderCli(), ["test"].concat(FUZZ).concat(["--target", "host", "--out", "bin/fuzz"]),
 			["HELDER_PROPERTY_SOAK" => Sys.getEnv("FUZZ_SECONDS") ?? "20", "HELDER_PROPERTY_SEED" => Sys.getEnv("FUZZ_SEED") ?? "random"]);
-		// (the viewer under a UI monkey: from its folder, whose fixtures its Sandbox reads; its failures in its bin/fuzz)
-		var h = FileSystem.fullPath(helderCli()), here = Sys.getCwd();
-		Sys.setCwd("apps/viewer");
-		try run(h, ["test", "tests/viewer/Monkey.test.hx", "--target", "host", "--out", "bin/fuzz"],
-			["HELDER_PROPERTY_SOAK" => Sys.getEnv("FUZZ_SECONDS") ?? "20", "HELDER_PROPERTY_SEED" => Sys.getEnv("FUZZ_SEED") ?? "random"]) catch (e:Failed) {
-			Sys.setCwd(here);
-			throw e;
-		}
-		Sys.setCwd(here);
 		// (helder's TypeScript against node: FUZZ_TS_SECONDS (300) of random
 		// programs, its findings shrunk and kept with the properties')
 		run(NODE, ["tests/typescript/fuzz/fuzz.mjs", "--seconds", Sys.getEnv("FUZZ_TS_SECONDS") ?? "300", "--out", "bin/fuzz/typescript",
@@ -52,16 +41,6 @@ class Cli {
 
 	static function helderTest() {
 		run(helderCli(), ["test", "--target", "all"]);
-		// (TypeScript's tests beside an example's sources: helder/test, natively and as wasm32-wasi)
-		run(helderCli(), ["test", "examples/ts-todo", "--target", "all"]);
-		// (the studio's own: its canvas' snapping, its ACP client, apps/studio/src/studio)
-		var h = FileSystem.fullPath(helderCli()), here = Sys.getCwd();
-		Sys.setCwd("apps/studio");
-		try run(h, ["test", "src/studio", "--target", "all"]) catch (e:Failed) {
-			Sys.setCwd(here);
-			throw e;
-		}
-		Sys.setCwd(here);
 	}
 
 	// (the project: tests/cli/project copied, helder in its node_modules as a
@@ -76,18 +55,18 @@ class Cli {
 		expect(h, ["build", "--help"], none, "  -o, --out <path>   build's output");
 		expect(h, ["help", "dev"], none, "  --port <n>");
 		expect(h, ["web"], none, "helder: `web` is a target: use helder dev --target web", 2);
-		expect(h, ["build", "web", "examples/counter"], none, "helder build: one entry, not web and examples/counter", 2);
+		expect(h, ["build", "web", "tests/cli/counter"], none, "helder build: one entry, not web and tests/cli/counter", 2);
 		expect(h, ["build", "web"], none, "helder build: `web` is a target: use --target web", 2);
 		expect(h, ["run", "--bogus"], none, "helder run: unknown option --bogus (helder run --help)", 2);
 		expect(h, ["dev", "--target"], none, "helder dev: --target takes a value", 2);
 		expect(h, ["build", "-d", "emulator-5554"], none, "helder build: -d/--device picks a phone, emulator or simulator", 2);
-		expect(h, ["run", "examples/counter", "--target", "ios-arm64"], none, "helder run: --target ios-arm64: an iPhone needs a signing identity (not yet)", 2);
+		expect(h, ["run", "tests/cli/counter", "--target", "ios-arm64"], none, "helder run: --target ios-arm64: an iPhone needs a signing identity (not yet)", 2);
 		// (helder devices: no adb on the PATH, an empty directory; then a stand-in adb)
 		rmrf("bin/cli/path");
 		mkdirs("bin/cli/path/none");
 		final noAdb = ["PATH" => FileSystem.fullPath("bin/cli/path/none"), "ADB" => "", "ANDROID_HOME" => "", "ANDROID_SDK_ROOT" => ""];
 		expect(h, ["devices"], noAdb, "adb not found");
-		expect(h, ["run", "examples/counter", "--target", "android"], noAdb, "adb not found (Android's platform-tools on the PATH, or ADB)", 1);
+		expect(h, ["run", "tests/cli/counter", "--target", "android"], noAdb, "adb not found (Android's platform-tools on the PATH, or ADB)", 1);
 		expect(h, ["devices"], noAdb, 'host  this machine');
 		if (!HOST.startsWith("windows-")) {
 			mkdirs("bin/cli/path/adb");
@@ -104,7 +83,7 @@ class Cli {
 			run("chmod", ["+x", "bin/cli/path/node/node"]);
 			final broken = ["HELDER_NODE" => FileSystem.fullPath("bin/cli/path/node/node"), "HELDER_BUILD_SERVER" => "0"];
 			final linux = HOST.startsWith("linux-");
-			final counter = (linux ? ["120", h] : []).concat(["build", "examples/counter/Counter.hx", "-o", "bin/cli/broken-compiler"]);
+			final counter = (linux ? ["120", h] : []).concat(["build", "tests/cli/counter/Counter.hx", "-o", "bin/cli/broken-compiler"]);
 			// (~105 KB of errors, more than a pipe holds: the last of them, then the failure)
 			expect(linux ? "timeout" : h, counter, broken, "line 999 of a compiler that does not build\n    error helder's compiler does not build", 1);
 		}
@@ -114,7 +93,7 @@ class Cli {
 		expect(h, ["new", "bin/cli/new-app"], none, "created");
 		if (!FileSystem.exists("bin/cli/new-app/src/main.tsx")) throw new Failed("helder new: no src/main.tsx");
 		expect(h, ["new", "bin/cli/new-app"], none, "helder new: bin/cli/new-app is not empty", 2);
-		run(h, ["build", "examples/counter/Counter.hx"]);
+		run(h, ["build", "tests/cli/counter/Counter.hx"]);
 		// (outside the checkout, no node_modules above it, a fresh cache, no
 		// HXMC_RT_DIR from the launcher this runs under: helder's compiler,
 		// alone in the cache, finds the platform package's runtime objects;
@@ -123,7 +102,7 @@ class Cli {
 		var fresh = '$tmp/helder-fresh-${Std.random(1 << 30)}', compiler = Path.directory(StringTools.trim(output(NODE, ["src/helder/compiler/build.mjs", "--quiet"])));
 		copy(compiler, '$fresh/cache/compiler/${Path.withoutDirectory(compiler)}');
 		if (!HOST.startsWith("windows-")) run("chmod", ["-R", "+x", '$fresh/cache/compiler']);
-		File.copy("examples/counter/Counter.hx", '$fresh/Counter.hx');
+		File.copy("tests/cli/counter/Counter.hx", '$fresh/Counter.hx');
 		var here = Sys.getCwd(), cli = FileSystem.fullPath(h);
 		Sys.setCwd(fresh);
 		// (the directory made here, outside bin/: removed by removeTree, not rmrf)
@@ -134,7 +113,7 @@ class Cli {
 		}
 		Sys.setCwd(here);
 		removeTree(fresh);
-		run(h, ["build", "--target", "web", "examples/counter"]);
+		run(h, ["build", "--target", "web", "tests/cli/counter"]);
 		// (its imports the browser's and WASI's only: no other system's library reached, #83)
 		run(NODE, ["tests/cli/imports.mjs", "bin/web/Counter.wasm"]);
 		for (f in ["Counter.html", "Counter.wasm", "helder/os/browser.mjs", "helder/ui/imports.mjs"])
@@ -191,10 +170,6 @@ class Cli {
 		run(NODE, check.concat(sceneTsPaths()).concat(["frames.FramesTypeScript"]));
 	}
 
-	// (each run twice, into bin/headless-run/1 and 2: the same bytes)
-	static function editLoop()
-		run(NODE, ["tests/edit-loop/edit-loop.mjs", helderCli(), "bin/edit-loop"]);
-
 	// (each program run twice, the second from the first's snapshot)
 	static function dev() {
 		var os = cps(["src", "tests/os"]).concat(["-D", "hxmc.dev"]);
@@ -240,72 +215,5 @@ class Cli {
 			var args = 'tests/os/dev/dev-host.mjs node_modules/.bin/haxe bin/dev-host/$t $t';
 			if (HOST.startsWith("linux-")) shell('$XVFB -a -s "-screen 0 640x480x24" $NODE $args') else run(NODE, args.split(" "));
 		}
-	}
-
-	static final HEADER = ~/^\/\/ *(title|summary|tags|demo|data):*(.*)$/;
-
-	// each example directory's programs with a header naming them,
-	//
-	//   // title: Cube
-	//   // summary: A textured cube casting a soft shadow, its shaders in Haxe
-	//   // tags: gfx, shaders, 3d
-	//   // demo: canvas 512x384
-	//
-	// (demo: canvas WxH, a program drawing on a canvas; sound, a program
-	// started by a click; island, a JavaScript island of helder.web; module,
-	// a wasm module JavaScript calls; none, a program of the command line
-	// or of a native window, built by its own lane), each built for
-	// wasm32-wasi but the islands, and those on a canvas or playing a sound for this machine
-	// too, in parallel, into bin/examples (each one's log beside it), each by
-	// the CLI with no flags but the target and the output: `helder build
-	// <file> [--target web] -o <out>`. docs/examples' too (the docs' pages
-	// play them: site/docs/Docs.hx), their ids prefixed by docs-.
-	static function examples() {
-		var h = helderCli();
-		var builds:Array<{id:String, target:String, out:String, args:Array<String>}> = [];
-		var dirs = [for (root in ["examples", "docs/examples"]) if (FileSystem.exists(root)) for (d in FileSystem.readDirectory(root)) '$root/$d'];
-		dirs.sort(Reflect.compare);
-		for (path in dirs) {
-			if (!FileSystem.isDirectory(path)) continue;
-			var dir = (path.startsWith("docs/") ? "docs-" : "") + Path.withoutDirectory(path);
-			var files = [for (f in FileSystem.readDirectory(path)) if (f.endsWith(".hx") || (~/\.tsx?$/.match(f) && !f.endsWith(".d.ts"))) f];
-			files.sort(Reflect.compare);
-			for (f in files) {
-				var head = new Map<String, String>();
-				for (line in File.getContent('$path/$f').split("\n")) {
-					if (!line.startsWith("//")) break;
-					if (HEADER.match(line.trim())) head.set(HEADER.matched(1), HEADER.matched(2).trim());
-				}
-				if (!head.exists("title")) continue;
-				var main = Path.withoutExtension(f);
-				var demo = head.get("demo") ?? "";
-				var id = dir + (files.length > 1 && main.toLowerCase() != dir.replace("-", "") ? "-" + main.toLowerCase() : "");
-				// (EXAMPLES_WEB=site: not those the site's build makes too, CI's site
-				// job: a canvas or a sound without fetched data, site/build.mjs)
-				var bySite = Sys.getEnv("EXAMPLES_WEB") == "site" && (demo.startsWith("canvas") || demo == "sound") && !head.exists("data");
-				if (demo != "" && demo != "island" && !bySite) {
-					var out = 'bin/examples/wasm32-wasi/$id.wasm';
-					builds.push({id: id, target: "wasm32-wasi", out: out, args: ["build", '$path/$f', "--target", "web", "-o", out]});
-				}
-				if (demo.startsWith("canvas") || demo == "sound") {
-					var out = exePath('bin/examples/$HOST/$id', HOST);
-					builds.push({id: id, target: HOST, out: out, args: ["build", '$path/$f', "-o", out]});
-				}
-			}
-		}
-		var t0 = Sys.time();
-		var failed = [];
-		parallel(builds, b -> {
-			mkdirs(Path.directory(b.out));
-			var r = build(b.args, b.out + ".log", h);
-			var ok = r.code == 0 && FileSystem.exists(b.out);
-			Sys.println(b.id.rpad(" ", 22) + " " + b.target.rpad(" ", 15) + " " + (ok ? "ok  " : "FAIL") + " " + Std.string(Math.round(r.seconds * 10) / 10).lpad(" ", 6) + "s");
-			if (!ok) {
-				failed.push(b.id + " (" + b.target + ")");
-				Sys.println(r.log.length > 1500 ? r.log.substr(r.log.length - 1500) : r.log);
-			}
-		});
-		Sys.println('examples: ${builds.length - failed.length}/${builds.length} built, ${Math.round(Sys.time() - t0)}s');
-		if (failed.length > 0) throw new Failed(failed.join(", "));
 	}
 }

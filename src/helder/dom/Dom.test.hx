@@ -443,7 +443,7 @@ private final MARKUP:Gen<String> = c -> {
 // (the robustness property's seeds: the repository's pages, the tree construction tests)
 private function pages():Map<String, haxe.io.Bytes> {
 	var out = new Map<String, haxe.io.Bytes>();
-	for (p in ["src/helder/cli/page.html", "apps/studio/web/index.html"])
+	for (p in ["src/helder/cli/page.html"])
 		if (sys.FileSystem.exists(p)) out.set(p, sys.io.File.getBytes(p));
 	var dir = "tests/dom/fixtures/tree-construction";
 	if (sys.FileSystem.exists(dir))

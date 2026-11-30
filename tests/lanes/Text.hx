@@ -9,8 +9,7 @@ class Text {
 		{name: "text", about: "helder.text's rasterizer and layout on Eval", run: text},
 		{name: "system-text", about: "helder.text on the platform's own text stack", run: systemText},
 		{name: "text-quality", about: "helder.text's engine against Core Text's sheets", run: textQuality},
-		{name: "syntax", about: "helder.syntax reading every source file back byte for byte", run: syntaxLane},
-		{name: "syntax-run", about: "helder.syntax's edits on the examples, built and run", run: syntaxRun}
+		{name: "syntax", about: "helder.syntax reading every source file back byte for byte", run: syntaxLane}
 	];
 
 	static function text() {
@@ -48,19 +47,5 @@ class Text {
 		interp(cp, "Check");
 		exe("bin/syntax/Check", cp.concat(["-main", "Check"]));
 		run(exePath("bin/syntax/Check", HOST), []);
-	}
-
-	// (the examples edited, built and run headless, their trees checked)
-	static function syntaxRun() {
-		var h = helderCli(), o = "bin/syntax/run";
-		var cp = cps(["src", "tests/syntax"]);
-		interp(cp, "ExamplesCheck", ["prepare", o]);
-		for (app in ["todo", "ts-todo"])
-			run(h, ["run", "--headless", '$o/$app', "--script", "tests/headless/todo.json", "--tree", '$o/$app-end.json']);
-		run(h, ["run", "--headless", '$o/mail', "--tree", '$o/mail.json']);
-		run(h, ["run", "--headless", '$o/guide/GuideScreen.hx', "--tree", '$o/guide.json']);
-		run(h, ["run", "--headless", '$o/viewer', "--script", "tests/headless/viewer.json", "--size", "480x360", "--tree", '$o/viewer-end.json']);
-		run(h, ["test", '$o/ts-todo-story', "--target", "host"]);
-		interp(cp, "ExamplesCheck", ["check", o]);
 	}
 }

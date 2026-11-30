@@ -351,17 +351,17 @@ if(mine())ok(run(process.execPath,['src/helder/gfx/typescript.mjs','--check']),'
 // The CLI end to end: TypeScript entries built and run by `helder run` (a file, a directory)
 // (one unit with helder dev's below: the CLI built once)
 if(mine()) {
-for(const entry of ['examples/ts-hello/main.ts','examples/ts-hello']) {
+for(const entry of ['tests/typescript/hello/main.ts','tests/typescript/hello']) {
     const r=run(process.execPath,['src/helder/cli/run.mjs','run',entry]);ok(r,`helder run ${entry}`);
     assert.match(r.stdout,/1\. hello, helder\n2\. hello, TypeScript\ndone\n/,`helder run ${entry}`);
     console.log(`PASS helder run ${entry}`);
 }
-// `helder dev` of examples/ts-ticker (a copy): an edit to label.ts rebuilds
+// `helder dev` of tests/typescript/ticker (a copy): an edit to label.ts rebuilds
 // it and swaps it in, its signal's count going on (fast refresh's keys),
 // its builds counted by keep (a value kept by its key)
 {
     const work=`${dir}/ticker`;fs.mkdirSync(work,{recursive:true});
-    for(const f of ['main.ts','label.ts'])fs.copyFileSync(`examples/ts-ticker/${f}`,`${work}/${f}`);
+    for(const f of ['main.ts','label.ts'])fs.copyFileSync(`tests/typescript/ticker/${f}`,`${work}/${f}`);
     const {spawn}=await import('node:child_process');
     const p=spawn(process.execPath,['src/helder/cli/run.mjs','dev',`${work}/main.ts`],{stdio:['ignore','pipe','pipe'],detached:true});
     let out='';p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>out+=d);
@@ -372,24 +372,23 @@ for(const entry of ['examples/ts-hello/main.ts','examples/ts-hello']) {
     // (its group: the CLI, its compilation server, the program)
     const stop=sig=>{try{process.kill(-p.pid,sig);}catch{}};
     stop('SIGINT');await new Promise(r=>setTimeout(r,1000));stop('SIGKILL');
-    assert.ok(before&&after,`helder dev examples/ts-ticker: no reload seen\n${out}`);
-    assert.ok(Number(after[1])>=3,`helder dev examples/ts-ticker: the count started over (TOCK ${after[1]} after tick 3)\n${out}`);
-    assert.match(out,/build 1\n[^]*build 2\n/,`helder dev examples/ts-ticker: keep's count of builds not kept\n${out}`);
-    console.log(`PASS helder dev examples/ts-ticker (tick 3 ... TOCK ${after[1]}, build 1 ... build 2)`);
+    assert.ok(before&&after,`helder dev ticker: no reload seen\n${out}`);
+    assert.ok(Number(after[1])>=3,`helder dev ticker: the count started over (TOCK ${after[1]} after tick 3)\n${out}`);
+    assert.match(out,/build 1\n[^]*build 2\n/,`helder dev ticker: keep's count of builds not kept\n${out}`);
+    console.log(`PASS helder dev ticker (tick 3 ... TOCK ${after[1]}, build 1 ... build 2)`);
 }
 // One tsconfig for the editor and the build (helder/tsconfig.json): the
-// package's tsc finds no error in the examples, apps/tables and a program of
+// package's tsc finds no error in the fixtures and a program of
 // helder's globals and TSX, and refuses what the build does (document); helder
 // new's project checks and builds (its package.json set aside: this checkout's
 // helder resolved, as its own node_modules' would be)
 {
     const tsc=p=>run(process.execPath,['node_modules/typescript/bin/tsc','--noEmit','-p',p]);
-    if(!fs.existsSync('apps/tables/node_modules/helder'))ok(run('bun',['install','--frozen-lockfile','--cwd','apps/tables']),'apps/tables: bun install');
     const fresh=`${dir}/new-app`;fs.rmSync(fresh,{recursive:true,force:true});
     ok(run(process.execPath,['src/helder/cli/run.mjs','new',fresh]),'helder new');
     assert.notEqual(run(process.execPath,['src/helder/cli/run.mjs','new',fresh]).status,0,'helder new: a directory not empty is refused');
     fs.rmSync(`${fresh}/package.json`);
-    const projects=[...fs.readdirSync('examples').filter(d=>d.startsWith('ts-')).sort().map(d=>`examples/${d}`),'apps/tables',`${T}/editor/ok`,fresh];
+    const projects=['tests/typescript/hello','tests/typescript/ticker',`${T}/editor/ok`,fresh];
     for(const p of projects) {
         const r=tsc(p);assert.equal(r.status,0,`tsc -p ${p}: the editor finds errors\n${r.stdout}${r.stderr}`);
     }

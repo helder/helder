@@ -52,19 +52,19 @@ class Tools {
 			if (FileSystem.isDirectory('$from/$n')) copy('$from/$n', '$to/$n') else File.copy('$from/$n', '$to/$n');
 	}
 
-	// (the examples' directories of gfx's, which its tests use)
-	public static final GFX_EXAMPLES = [for (e in ["triangle", "cube", "instances", "mips", "formats"]) 'examples/$e'];
+	// (the scenes gfx's tests draw)
+	public static final GFX_SCENES = ["tests/gfx/scenes"];
 
 	public static function gfxCp()
-		return cps(["src", "tests/gfx"].concat(GFX_EXAMPLES));
+		return cps(["src", "tests/gfx"].concat(GFX_SCENES));
 
-	public static final SCENE_EXAMPLES = [for (e in ["gltf-viewer", "orbits", "showroom", "falling", "walker", "chains", "glow"]) 'examples/$e'];
+	public static final SCENE_DIRS = ["tests/3d/scenes"];
 
 	// the glTF samples packed for the packed scenes (the asset step)
-	public static final PACKED = ["examples/gltf-viewer/sample.glb", "tests/3d/skinned.glb", "examples/showroom/normals.glb", "examples/showroom/morph.glb"];
+	public static final PACKED = ["tests/3d/scenes/sample.glb", "tests/3d/skinned.glb", "tests/3d/scenes/normals.glb", "tests/3d/scenes/morph.glb"];
 
 	public static function sceneCp()
-		return gfxCp().concat(cps(SCENE_EXAMPLES.concat(["tests/3d", "tests/physics"])));
+		return gfxCp().concat(cps(SCENE_DIRS.concat(["tests/3d", "tests/physics"])));
 
 	public static function pack() {
 		mkdirs("bin/3d");
@@ -77,7 +77,7 @@ class Tools {
 	}
 
 	public static function sceneTsPaths():Array<String>
-		return [for (d in ["tests/3d/ts", "tests/gfx"].concat(GFX_EXAMPLES))
+		return [for (d in ["tests/3d/ts", "tests/gfx"].concat(GFX_SCENES))
 			for (a in ["--cp", d]) a];
 
 	// a file's lines repeated to n lines (and a last line break); unique:
@@ -94,16 +94,7 @@ class Tools {
 	}
 
 	public static function uiCp()
-		return cps(["src", "tests/gfx", "tests/ui", "examples/counter", "examples/todo", "examples/mail"]);
-
-	// AccessApp's screens, each with what its tree must have ("role:name", as
-	// AT-SPI names roles; the other platforms' probes map them)
-	public static final ACCESS_SCREENS = [
-		["todo", '"entry:What needs to be done?"', '"push button:Add"', '"check box:Write the docs"', '"check box:Ship it"', '"label:2 items left"'],
-		["mail", '"list:Folders"', '"list item:Inbox 3"', '"list:Messages"', '"entry:Search messages"', '"push button:Archive"'],
-		["guide", '"push button:+"', '"label:Total: € 60"', '"push button:Delete"', '"push button:Search"', '"entry:Subject"', '"entry:Body"', '"entry:Text"',
-			'"password text:Password"']
-	];
+		return cps(["src", "tests/gfx", "tests/ui", "tests/cli/counter"]);
 
 	// (DejaVu Sans: fonts-dejavu-core's, else fontconfig's)
 	public static function dejavu():String {
