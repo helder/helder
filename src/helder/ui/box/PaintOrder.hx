@@ -464,12 +464,12 @@ class PaintOrder {
 		}
 		var c = spare.length > 0 ? spare.pop().reset() : new Collected();
 		c.rootState = state;
-		c.outline(id, x, y, state);
 		var scope = ancestor ?? c;
 		if (f.kind(id) == Fragments.SPAN)
 			line(id, x, y, c, state, scope);
 		else
 			walk(id, x, y, c, clip(id, b, x, y), scope);
+		c.outline(id, x, y, c.rootState);
 		state = saved;
 		return c;
 	}
@@ -707,12 +707,13 @@ class PaintOrder {
 						// (sliced across pages: it and its contents clipped to the page's area)
 						var bs = area != null && b.flags & Box.SLICED != 0 ? push(CLIP, 1, null, area, k) : boxState;
 						c.block(BACKGROUND, k, kx, ky, bs);
-						c.outline(k, kx, ky, bs);
 						state = bs;
 						var inner = clip(k, b, kx, ky);
 						state = saved;
 						if (b.kind == BlockReplaced) c.atom(REPLACED, k, kx, ky, bs);
 						walk(k, kx, ky, c, inner, scope);
+						// (its outline after its descendants', as Chromium paints them: over theirs)
+						c.outline(k, kx, ky, bs);
 						if (b.table != null && b.table.collapse) c.block(BORDERS, k, kx, ky, bs);
 					}
 				case Fragments.LINE:
@@ -733,8 +734,8 @@ class PaintOrder {
 				case Fragments.SPAN:
 					if (apart(b)) queueContext(scope, k, kx, ky, st) else {
 						c.atom(BACKGROUND, k, kx, ky, st);
-						c.outline(k, kx, ky, st);
 						line(k, kx, ky, c, st, scope);
+						c.outline(k, kx, ky, st);
 					}
 				case Fragments.TEXT:
 					c.atom(TEXT, k, kx, ky, st);
