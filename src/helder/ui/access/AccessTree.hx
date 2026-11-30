@@ -1,17 +1,10 @@
 package helder.ui.access;
 
-import helder.ui.*;
-
-// The accessibility tree of a Ui (AccessKit's model): the nodes assistive
-// technology sees, built from the Node tree after layout. A Node is in it
-// when it has a role (its semantics, or by kind: a TextNode is a Label of
-// its text, an ImageNode with a label an Image, a focusable node or one
-// with an identifier a Group);
-// the others only group (their children go to the nearest node in it).
-// The roles named by their content (a button) take their text from the
-// TextNodes inside, which are then not nodes of their own. Ids are the
-// Nodes' (stable while a node lives). changes() gives what changed since
-// another tree: the incremental update an adapter applies.
+// The accessibility tree of a window (AccessKit's model): the nodes
+// assistive technology sees, its document's elements (DocumentAccess's
+// parts) under a group of the window's size; the items' places in their
+// sets and the tables' rows and cells counted. changes() gives what
+// changed since another tree: the incremental update an adapter applies.
 class AccessTree {
 	public final root:Int;
 	// the focused node's id (0: none)
@@ -19,40 +12,25 @@ class AccessTree {
 	public final nodes:Map<Int, AccessNode> = [];
 	// the ids in tree order
 	public final order:Array<Int> = [];
-	final byId:Map<Int, Node> = [];
 
 	static var nextId = 1;
 
 	static var pageRoot = 0;
 
-	function new(ui:Null<Ui>, ?page:{width:Float, height:Float, parts:Array<AccessNode>, focus:Int}) {
-		if (page != null) {
-			if (pageRoot == 0) pageRoot = nextId++;
-			var top:AccessNode = {id: pageRoot, role: Group, width: page.width, height: page.height};
-			root = top.id;
-			nodes.set(top.id, top);
-			order.push(top.id);
-			var inner = new Map<Int, Bool>();
-			for (p in page.parts) for (c in p.children) inner.set(c, true);
-			for (p in page.parts) {
-				if (!inner.exists(p.id)) top.children.push(p.id);
-				nodes.set(p.id, p);
-				order.push(p.id);
-			}
-			focus = nodes.exists(page.focus) ? page.focus : 0;
-			counted();
-			return;
-		}
-		var top:AccessNode = {id: idOf(ui.root), role: Group, width: ui.width, height: ui.height};
+	function new(page:{width:Float, height:Float, parts:Array<AccessNode>, focus:Int}) {
+		if (pageRoot == 0) pageRoot = nextId++;
+		var top:AccessNode = {id: pageRoot, role: Group, width: page.width, height: page.height};
 		root = top.id;
-		add(ui.root, top);
-		for (c in ui.root.children)
-			visit(c, top, 0, 0, false, ui);
-		// (the popups: after the tree)
-		for (c in ui.overlay.children)
-			visit(c, top, 0, 0, false, ui);
-		var f = ui.focus, id = f == null ? 0 : f.accessFocus();
-		focus = byId.exists(id) ? id : 0;
+		nodes.set(top.id, top);
+		order.push(top.id);
+		var inner = new Map<Int, Bool>();
+		for (p in page.parts) for (c in p.children) inner.set(c, true);
+		for (p in page.parts) {
+			if (!inner.exists(p.id)) top.children.push(p.id);
+			nodes.set(p.id, p);
+			order.push(p.id);
+		}
+		focus = nodes.exists(page.focus) ? page.focus : 0;
 		counted();
 	}
 
@@ -94,9 +72,8 @@ class AccessTree {
 					}
 				} else
 					for (x in 0...run.length) {
-						// (given by its node: a set not all in the tree)
-						var sem = byId.get(run[x].id).semantics;
-						if (sem != null && sem.setSize > 0) continue;
+						// (given by its element: aria-posinset and aria-setsize)
+						if (run[x].setSize > 0) continue;
 						run[x].posInSet = x + 1;
 						run[x].setSize = run.length;
 					}
@@ -187,155 +164,14 @@ class AccessTree {
 		return 0;
 	}
 
-	public static function build(ui:Ui):AccessTree
-		return new AccessTree(ui);
-
 	// A tree of parts alone (a window's document's, Page's): its root a group the window's size, the parts
 	// that are no part's child under it; focus: the focused part's id (0: none)
 	public static function ofParts(width:Float, height:Float, parts:Array<AccessNode>, focus:Int):AccessTree
-		return new AccessTree(null, {width: width, height: height, parts: parts, focus: focus});
-
-	// the Node of an id in this tree (null: none)
-	public function node(id:Int):Null<Node>
-		return byId.get(id);
+		return new AccessTree({width: width, height: height, parts: parts, focus: focus});
 
 	// An id for what is no Node (Node.accessParts'), unique in a program.
 	public static function newId():Int
 		return nextId++;
-
-	static function idOf(n:Node):Int {
-		if (n.accessId == 0) n.accessId = nextId++;
-		return n.accessId;
-	}
-
-	function add(n:Node, a:AccessNode) {
-		nodes.set(a.id, a);
-		order.push(a.id);
-		byId.set(a.id, n);
-	}
-
-	// n under parent (the nearest node in the tree); sx, sy: the ancestors'
-	// scrolling; inName: inside a node named by its content (its text taken)
-	// (a hidden node's own semantics left out, its visible descendants not)
-	function visit(n:Node, parent:AccessNode, sx:Float, sy:Float, inName:Bool, ui:Ui) {
-		var s = n.used;
-		if (s.none || s.opacity <= 0) return;
-		var sem = n.semantics;
-		if (sem != null && sem.hidden) return;
-		var seen = s.visible;
-		var role:Null<Role> = !seen ? null : sem != null ? sem.role : null;
-		// (what holds parts that are no Node: their container, no node of its own)
-		var parts = n.accessParts();
-		if (role == null && seen && parts == null) {
-			if (Std.isOfType(n, ImageNode)) role = sem != null && sem.label != null ? Image : null else if (Std.isOfType(n, TextNode))
-				role = inName || (cast n : TextNode).allText() == "" ? null : Label else if (n.focusable || sem != null && (sem.live != Off || sem.identifier != null)) role = Group;
-		}
-		var here = parent;
-		if (role != null) {
-			// (where it is drawn: scrolled, transformed)
-			var b = sx == 0 && sy == 0 && !transformed(n) ? null : n.windowBounds();
-			var a:AccessNode = {
-				id: idOf(n),
-				role: role,
-				x: b == null ? n.absX : b.x,
-				y: b == null ? n.absY : b.y,
-				width: b == null ? n.width : b.width,
-				height: b == null ? n.height : b.height,
-				focusable: n.focusable
-			};
-			if (sem != null) {
-				a.description = sem.description;
-				a.href = sem.href;
-				a.identifier = sem.identifier;
-				a.checked = sem.checked;
-				a.mixed = sem.mixed;
-				a.selected = sem.selected;
-				a.multiselectable = sem.multiselectable;
-				a.current = sem.current;
-				if (sem.live != Off) {
-					a.live = sem.live;
-					a.liveText = textOf(n);
-				}
-				a.expanded = sem.expanded;
-				a.level = sem.level;
-				a.disabled = sem.disabled;
-				a.invalid = sem.invalid;
-				a.required = sem.required;
-				a.modal = sem.modal;
-				a.valueNow = sem.valueNow;
-				a.valueMin = sem.valueMin;
-				a.valueMax = sem.valueMax;
-				a.valueText = sem.valueText;
-				if (sem.setSize > 0) {
-					a.posInSet = sem.posInSet;
-					a.setSize = sem.setSize;
-				}
-			}
-			a.name = sem != null && sem.label != null ? sem.label : role == Label ? (cast n : TextNode).allText() : role.namedByContent() ? textOf(n) : "";
-			var own = Std.isOfType(n, TextNode) ? null : n.accessValue();
-			if ((role == TextInput || role == MultilineTextInput || role == ComboBox || role == SpinButton) && (own != null || Std.isOfType(n, TextNode))) {
-				var text = own != null ? own : (cast n : TextNode).text;
-				a.value = sem != null && sem.secret ? StringTools.lpad("", "\u2022", text.length) : text;
-				a.secret = sem != null && sem.secret;
-				var t = n.accessText();
-				if (t != null) {
-					a.textStart = t.start;
-					a.textEnd = t.end;
-					a.caret = t.caret;
-					a.readOnly = t.readOnly;
-				}
-			}
-			parent.children.push(a.id);
-			add(n, a);
-			here = a;
-		}
-		var named = inName || (role != null && role.namedByContent());
-		if (s.scrolls) {
-			sx += n.scrollX;
-			sy += n.scrollY;
-		}
-		// (what it holds that is no Node: its parts, theirs under the node they are of)
-		if (parts != null) {
-			var inner = new Map<Int, Bool>();
-			for (p in parts) for (c in p.children) inner.set(c, true);
-			for (p in parts) {
-				if (!inner.exists(p.id)) here.children.push(p.id);
-				add(n, p);
-			}
-		}
-		// (a TextNode's text is its own, its spans' included: no children to visit)
-		if (!Std.isOfType(n, TextNode))
-			for (c in n.children)
-				visit(c, here, sx, sy, named, ui);
-	}
-
-	// whether it or an ancestor has a transform
-	static function transformed(n:Null<Node>):Bool {
-		while (n != null) {
-			if (n.props().transform != null) return true;
-			n = n.parent;
-		}
-		return false;
-	}
-
-	// the text of the TextNodes in n (space separated): a name from content
-	public static function textOf(n:Node):String {
-		var parts = [];
-		function walk(m:Node) {
-			// (hidden text, a decoration such as a menu's triangle, is not part of the name)
-			if (m.used.none || m.semantics != null && m.semantics.hidden) return;
-			if (Std.isOfType(m, TextNode)) {
-				if (!m.visible()) return;
-				var t = StringTools.trim((cast m : TextNode).allText());
-				if (t != "") parts.push(t);
-				return;
-			}
-			for (c in m.children)
-				walk(c);
-		}
-		walk(n);
-		return parts.join(" ");
-	}
 
 	// what changed since prev (null: everything): the nodes new or changed,
 	// the ids gone, the root and the focus

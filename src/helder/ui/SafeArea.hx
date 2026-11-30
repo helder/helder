@@ -56,11 +56,6 @@ class SafeArea {
 	@:noCompletion public static function same(a:Null<Rect>, b:Null<Rect>):Bool
 		return a == null || b == null ? a == b : a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
 
-	// (markup: NodeRenderer.setProperty, a literal value naming env()) the
-	// attribute set from the value resolved, again when the insets change
-	@:noCompletion public static function bind(n:Node, set:(n:Node, name:String, v:Dynamic) -> Void, name:String, value:String)
-		Graph.renderEffect(() -> resolve(value, insets(), value.indexOf("titlebar-area-") >= 0 ? titlebar() : null), (v:String) -> set(n, name, v));
-
 	// value with each env() replaced by its pixels (of e, t), then calc(), max()
 	// and min() of pixels folded
 	@:noCompletion public static function resolve(value:String, e:Edges, ?t:Rect):String {

@@ -13,13 +13,10 @@ function tests() {
 			equals(ScreenContext.current, main);
 			a.run(() -> {
 				equals(ScreenContext.current, a);
-				assert(helder.ui.actions.Keymap.global == a.keymap);
 				b.run(() -> equals(ScreenContext.current, b));
 				equals(ScreenContext.current, a);
 			});
 			equals(ScreenContext.current, main);
-			assert(helder.ui.actions.Keymap.global == main.keymap);
-			assert(a.keymap != b.keymap);
 		});
 		test("a screen's animations and timers tick on its clock alone", () -> {
 			var a = new ScreenContext("a"), b = new ScreenContext("b");

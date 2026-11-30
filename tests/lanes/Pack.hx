@@ -48,7 +48,6 @@ class Pack {
 			for (build in [
 				{entry: "tests/gfx/android", name: "AndroidCheck"},
 				{entry: "tests/media/android/MediaAndroidCheck.hx", name: "MediaAndroidCheck"},
-				{entry: "tests/media/android/VideoStillCheck.hx", name: "VideoStillCheck"},
 				{entry: "tests/os/FoldersCheck.hx", name: "FoldersCheck"}
 			]) run(h, ["build", build.entry, "--target", "android-x86_64", "-o", 'bin/pack/${build.name}.apk'], env);
 		}
@@ -57,7 +56,7 @@ class Pack {
 			["sh", "tests/pack/android.sh", h, "bin/pack/android"],
 			[NODE, "tests/os/dev/dev-android.mjs", h, "bin/pack/dev-emulator"],
 			["sh", "tests/gfx/android.sh", "bin/pack/AndroidCheck.apk", "bin/pack/android-gfx"],
-			["sh", "tests/media/android/android.sh", "bin/pack/MediaAndroidCheck.apk", "bin/pack/VideoStillCheck.apk", "bin/pack/android-media"],
+			["sh", "tests/media/android/android.sh", "bin/pack/MediaAndroidCheck.apk", "", "bin/pack/android-media"],
 			["sh", "tests/typescript/native/android.sh", h, "bin/pack/android-ts"],
 			["sh", "tests/os/folders-android.sh", "bin/pack/FoldersCheck.apk", "bin/pack/android-folders"],
 			["sh", "tests/pack/jvm.sh", "bin/pack/android-jvm"],

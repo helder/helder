@@ -10,7 +10,6 @@ package helder.ui;
 // no cascade.
 class HtmlOpen {
 	public static function use() {
-		if (Ui.opener == null) Ui.openWorld(cascade);
 		if (Page.opener == null) Page.openWorld(cascade);
 	}
 

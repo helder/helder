@@ -136,10 +136,6 @@ class Os {
 		native('bin/os/$GFX_TARGET/TitleBarCheck', cps(["src", "tests/os"]).concat(["-main", "TitleBarCheck"]), GFX_TARGET);
 		var bar = exePath('bin/os/$GFX_TARGET/TitleBarCheck', GFX_TARGET);
 		if (Sys.systemName() == "Linux") shell('$XVFB -a $wine$bar') else run(bar, []);
-		// (helder.ui.menu's model as each platform's menus: tests/os/MenuCheck.hx)
-		native('bin/os/$GFX_TARGET/MenuCheck', cps(["src", "tests/os"]).concat(["-main", "MenuCheck"]), GFX_TARGET);
-		var menus = exePath('bin/os/$GFX_TARGET/MenuCheck', GFX_TARGET);
-		if (Sys.systemName() == "Linux") shell('LIBGL_ALWAYS_SOFTWARE=1 $XVFB -a $wine$menus bin/os') else run(menus, ["bin/os"]);
 		// (the platform's spellchecker: tests/text/SpellCheck.hx)
 		native('bin/text/$GFX_TARGET/SpellCheck', cps(["src", "tests/text"]).concat(["-main", "SpellCheck"]), GFX_TARGET);
 		var spell = exePath('bin/text/$GFX_TARGET/SpellCheck', GFX_TARGET);

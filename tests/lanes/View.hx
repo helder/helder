@@ -12,8 +12,7 @@ class View {
 		{name: "view-stores", about: "helder.view's graph tests through stores (atoms)", run: viewStores},
 		{name: "ui", about: "helder.ui: a style's literal and a CSS module (StyleModule) checked when built", run: styleErrors},
 		{name: "ui-soft", about: "helder.ui drawn on the CPU, writing the goldens", run: uiSoft},
-		{name: "ui-draw", about: "helder.ui's GPU renderer against golden images", run: uiDraw},
-		{name: "document-window", about: "long documents in a real window (DocumentNode: the HTML Standard, the ECMAScript spec, Wikipedia's longest page and Japanese pitch accent, War and Peace, WebKit's chapter-reflow): the wheel, jumps, anchors, the thumb and text dragged, each step's frame in a budget, the live heap flat (fetched into bin/bench/html)", run: documentWindow}
+		{name: "ui-draw", about: "helder.ui's GPU renderer against golden images", run: uiDraw}
 	];
 
 	static function view() {
@@ -102,20 +101,5 @@ class View {
 		// and AT-SPI: Linux's; Windows' are the window lane's)
 		shell('$xvfb $b/ClipboardCheck');
 		shell('$xvfb $b/KeyInputCheck');
-	}
-
-	// (a window in the background; HELDER_TEST_INPUT=1 adds --real: the drags posted to its own queue at a mouse's pace)
-	static function documentWindow() {
-		run(NODE, ["tests/bench/pages.mjs"]);
-		var b = 'bin/ui/$GFX_TARGET/DocumentWindowCheck';
-		native(b, cps(["src", "tests/ui"]).concat(["-main", "DocumentWindowCheck"]), GFX_TARGET);
-		var linux = Sys.systemName() == "Linux";
-		var pre = linux ? 'LIBGL_ALWAYS_SOFTWARE=1 $XVFB -a -s "-screen 0 1280x1024x24" ' : "HELDER_BACKGROUND=1 ";
-		var pages = ["html-spec", "telemann", "ecma262", "war-and-peace", "chapter-reflow", "pitch-accent"];
-		for (p in pages)
-			shell('$pre${exePath(b, GFX_TARGET)} bin/bench/html/$p.html bin/bench/html/$p-sheets.json');
-		// (--front: shown over the other windows, not made key, as a window in use presents; HELDER_TEST_FRONT=1)
-		if (Sys.getEnv("HELDER_TEST_INPUT") == "1") for (p in pages)
-			shell('${pre}THUMB_HZ=250 THUMB_S=20 ${exePath(b, GFX_TARGET)} bin/bench/html/$p.html bin/bench/html/$p-sheets.json --real${Sys.getEnv("HELDER_TEST_FRONT") == "1" ? " --front" : ""}');
 	}
 }

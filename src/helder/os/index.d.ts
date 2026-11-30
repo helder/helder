@@ -68,11 +68,6 @@ export type FolderGrant = { id: string; name: string };
 // a folder's entry: its size in bytes, modified in seconds since the epoch (0: not known)
 export type FolderEntry = { name: string; folder: boolean; size: number; modified: number };
 
-// A rectangle: its corner (x, y) and its size, in the units of what gives
-// it (a window's pixels, a node's points). A structure: a frame's or a
-// gesture's code that asks every move fills one it keeps (Node.rectInto)
-export type Rect = { x: number; y: number; width: number; height: number };
-
 // a screen's settings over the system's (a scenario's settings), each given one
 export type SettingsOverride = { textScale?: number; reducedMotion?: boolean; reducedTransparency?: boolean; contrast?: Contrast; orientation?: Orientation };
 

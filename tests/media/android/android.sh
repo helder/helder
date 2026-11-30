@@ -37,26 +37,7 @@ grep "MediaAndroidCheck" "$out/decode.txt" | sed 's/^.*MediaAndroidCheck/MediaAn
 grep -q "MediaAndroidCheck: passed" "$out/decode.txt" || failed=1
 adb shell am force-stop org.helder.mediaandroidcheck
 
-adb install -r -t "$2" > /dev/null || exit 1
-for mode in drawn layer late; do
-	adb shell setprop debug.helder.video $mode
-	adb logcat -c
-	adb shell am start -W -n org.helder.videostillcheck/android.app.NativeActivity > /dev/null
-	log="$out/still-$mode.txt"
-	wait_for "VideoStillCheck: still" "$log" 120 || { failed=1; continue; }
-	adb exec-out screencap -p > "$out/still-$mode.png"
-	grep "VideoStillCheck" "$log" | sed 's/^.*VideoStillCheck/VideoStillCheck/'
-	box=$(grep -o "box at [0-9]* [0-9]* [0-9]* [0-9]*" "$log" | head -1 | awk '{print $3","$4","$5","$6}')
-	# (which way the still was shown, said at it: the layer's check where
-	# the system layer showed it, else helder's drawing, the fallback's)
-	if grep "box at" "$log" | grep -q "on the system layer true"; then
-		node tests/media/android/still.mjs "$out/still-$mode.png" "$box" "$mode, on the system layer" 16 || failed=1
-	else
-		[ $mode != drawn ] && echo "android.sh: note: no system layer showed it here (Android before 14, its layers off or not split): drawn, checked so"
-		node tests/media/android/still.mjs "$out/still-$mode.png" "$box" "$mode, drawn" 8 || failed=1
-	fi
-	adb shell am force-stop org.helder.videostillcheck
-done
+# (a video still in a window: with <video> on the document, later)
 # (quoted for the device's shell: an empty value)
 adb shell "setprop debug.helder.video ''"
 exit $failed

@@ -2,7 +2,6 @@ package helder.scene.view;
 
 import helder.math.Vec3;
 import helder.scene.Node as SceneGraphNode;
-import helder.ui.Event;
 
 // what a scene node's listener gets: the node hit (the nearest whose mesh
 // the pointer's ray met at its press: its bounds, or with <Scene
@@ -18,9 +17,7 @@ class SceneEvent {
 	public var distance(default, null) = 0.0;
 	public var normal(default, null):Vec3 = new Vec3(0, 0, 1);
 	public var uv(default, null):helder.math.Vec2 = new helder.math.Vec2(0, 0);
-	public var event(default, null):Null<Event> = null;
-	public var gesture(default, null):Null<helder.ui.gesture.Gesture> = null;
-	// the pointer's (event's or gesture's): 0 the mouse, else a finger's or a pen's slot
+	// the pointer's: 0 the mouse, else a finger's or a pen's slot
 	public var pointerId(default, null) = 0;
 	public var current(default, null):SceneGraphNode = SceneGraphNode.NONE;
 	public var stopped(default, null) = false;
@@ -30,8 +27,7 @@ class SceneEvent {
 	public function stop()
 		stopped = true;
 
-	@:allow(helder.scene.view) function set(node:SceneGraphNode, hit:Null<helder.scene.render.Hit>, event:Null<Event>, gesture:Null<helder.ui.gesture.Gesture>,
-			pointerId:Int):SceneEvent {
+	@:allow(helder.scene.view) function set(node:SceneGraphNode, hit:Null<helder.scene.render.Hit>, pointerId:Int):SceneEvent {
 		this.node = current = node;
 		if (hit != null) {
 			point = hit.point;
@@ -42,8 +38,6 @@ class SceneEvent {
 			point = new Vec3(0, 0, 0);
 			distance = 0;
 		}
-		this.event = event;
-		this.gesture = gesture;
 		this.pointerId = pointerId;
 		stopped = false;
 		return this;

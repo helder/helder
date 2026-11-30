@@ -7,8 +7,8 @@ import helder.view.graph.Signal;
 import helder.async.Errors;
 
 // What one screen of a program has of its own, instead of the program's
-// globals: the animation clock's steps and its timers (Clock), the keymap
-// (Keymap.global), the safe area markup reads (SafeArea.insets), dark or
+// globals: the animation clock's steps and its timers (Clock),
+// the safe area markup reads (SafeArea.insets), dark or
 // light, reduced motion, and its settings (helder.os.Store's stores, in
 // memory). A program has one, main, which is what those globals have
 // always been; a story host (helder.story.Host: the studio's previews)
@@ -36,8 +36,6 @@ class ScreenContext {
 	public static var current(get, never):ScreenContext;
 
 	public final name:String;
-	// the keymap of the Ui made in it (Keymap.global while it is current)
-	public final keymap:helder.ui.actions.Keymap;
 	// the safe area its markup reads (SafeArea.insets), in UI pixels
 	public final safeArea:Signal<Edges>;
 	// an inset title bar's area free of the window's buttons (env(titlebar-area-*); null: not inset)
@@ -53,7 +51,7 @@ class ScreenContext {
 	public final height:Signal<Float>;
 	public final sizeClass:Signal<SizeClass>;
 	// (the Ui whose width it is)
-	@:allow(helder.ui) var surface:Null<Ui> = null;
+	@:allow(helder.ui) var surface:Null<Page> = null;
 	// reduced motion (Clock.reducedMotion while current)
 	public var reducedMotion = false;
 	// its atoms' store (helder.view.graph.Atoms: a preview host's screen's; null: the default)
@@ -92,20 +90,16 @@ class ScreenContext {
 	@:allow(helder.ui.Clock) final timers:Array<Timer> = [];
 	// (ticked since a Ui's last update: now is the frame's time, not an idle clock's)
 	@:allow(helder.ui) var ticked = false;
-	// (helder.ui.motion's: what moves in it, whether its step is on its clock)
-	@:allow(helder.ui.motion.Motions) final motions:Array<helder.ui.motion.Present> = [];
-	@:allow(helder.ui.motion.Motions) var motionTicking = false;
 
 	// (isolated: settings of its own, in memory; the main context's are the platform's)
 	// (atoms: its store, its own signals made there)
-	public function new(name:String, isolated = true, ?keymap:helder.ui.actions.Keymap, ?atoms:helder.view.graph.Atoms) {
+	public function new(name:String, isolated = true, ?atoms:helder.view.graph.Atoms) {
 		this.name = name;
 		this.atoms = atoms;
 		// (a task started in its store runs in it: helder.async.Home, when linked)
 		if (atoms != null) atoms.enter = f -> run(f);
 		var was = helder.view.graph.Atoms.current;
 		helder.view.graph.Atoms.current = atoms;
-		this.keymap = keymap ?? new helder.ui.actions.Keymap();
 		safeArea = Graph.signalOf(Edges.ZERO, {ownedWrite: true});
 		titlebarArea = Graph.signalOf((null : Null<Rect>), {ownedWrite: true});
 		dark = Graph.signalOf(true, {ownedWrite: true});
@@ -134,7 +128,7 @@ class ScreenContext {
 
 	static function get_main():ScreenContext {
 		if (first == null) {
-			first = new ScreenContext("main", false, @:privateAccess helder.ui.actions.Keymap.app);
+			first = new ScreenContext("main", false);
 			// (light until a UiWindow writes the system's appearance, Settings.dark, or a <Surface dark>'s)
 			first.dark(false);
 		}
@@ -198,9 +192,9 @@ class ScreenContext {
 		helder.os.Seal.current = c?.seal;
 	}
 
-	// (Ui: its surface's width now)
-	@:allow(helder.ui) function resized(ui:Ui, w:Float, h:Float) {
-		if (surface != ui) return;
+	// (a page: its surface's width now)
+	@:allow(helder.ui) function resized(page:Page, w:Float, h:Float) {
+		if (surface != page) return;
 		if (width.peek() != w) width(w);
 		if (height.peek() != h) height(h);
 		var c = SizeClass.of(w);

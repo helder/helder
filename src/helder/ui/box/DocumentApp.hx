@@ -24,12 +24,8 @@ using haxe.macro.ExprTools;
 // sheets, which CssCascade.themed adds, are not read: a display they set
 // that the sheets don't lays out as flow, noted.
 //
-//   var page = DocumentApp.node(doc, [CssUserAgentTheme.sheet(), CssTheme.file("app.css")]);
 //   var view = DocumentApp.view(doc, [CssUserAgentTheme.sheet(), CssTheme.file("app.css")], {fonts: fonts});
 class DocumentApp {
-	public static macro function node(doc:ExprOf<helder.dom.Document>, sheets:ExprOf<Array<helder.css.CssSheet>>, ?options:ExprOf<DocumentView.DocumentViewOptions>):ExprOf<DocumentNode>
-		return make(macro helder.ui.box.DocumentNode, doc, sheets, options);
-
 	public static macro function view(doc:ExprOf<helder.dom.Document>, sheets:ExprOf<Array<helder.css.CssSheet>>, ?options:ExprOf<DocumentView.DocumentViewOptions>):ExprOf<DocumentView>
 		return make(macro helder.ui.box.DocumentView, doc, sheets, options);
 
@@ -64,7 +60,6 @@ class DocumentApp {
 			$b{made};
 			o.contexts = c;
 			o.counters = $counters;
-			helder.ui.box.DocumentAccess.useNames();
 			new $tp($doc, (d, media, _) -> new helder.ui.box.CascadeStyles(helder.css.CssCascade.themed(d, sheets, {media: media})), o);
 		}
 	}

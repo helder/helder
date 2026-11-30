@@ -15,7 +15,7 @@ import helder.async.Errors;
 // offscreen on the GPU (helder.gfx's headless surface: Mesa's llvmpipe on
 // Linux) at a size as a real layout (the size in points, the screen's
 // scale), text in the system's fonts (EngineText), in a ScreenContext of its
-// own whose clock is the shot's alone (Ui.now reads it): brought to its
+// own whose clock is the shot's alone (Page.now reads it): brought to its
 // moment frame by frame (Stories.settle: a story that plays, Controls.play,
 // laid out and painted each frame, its last one drawn), so a 3D scene
 // mid-play comes out as it would on a screen, whatever the machine's speed.
@@ -144,8 +144,8 @@ class StoreShots implements Markup {
 		var target = device.createTexture({width: width, height: height, renderTarget: true});
 		device.frameInto(target);
 		// (its own clock: the shot's frames, not the machine's)
-		var context = new ScreenContext(s.name), now = Ui.now;
-		Ui.now = () -> context.now;
+		var context = new ScreenContext(s.name), now = Page.now;
+		Page.now = () -> context.now;
 		var png = try context.run(() -> {
 			var ui = new Page(width / scale, height / scale);
 			ui.scale = scale;
@@ -185,11 +185,11 @@ class StoreShots implements Markup {
 			dispose();
 			helder.image.PngEncoder.encode(pixels, width, height, true);
 		}) catch (e:haxe.Exception) {
-			Ui.now = now;
+			Page.now = now;
 			device.frameInto(null);
 			throw Errors.kept(e);
 		}
-		Ui.now = now;
+		Page.now = now;
 		device.frameInto(null);
 		device.destroyTexture(target);
 		return png;

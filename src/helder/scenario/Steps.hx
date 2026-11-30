@@ -20,8 +20,7 @@ import helder.ui.*;
 // its events are timed on that clock, not the wall's: a scenario runs the
 // same on any host, at any speed.
 //
-// resize and wait are what helder.scenario.Monkey's cases do beside them:
-// a window resized, a user idle on the screen's clock.
+// resize and wait: a window resized, a user idle on the screen's clock.
 
 // a query's fields, each given matched (a string: a role's name, else a label, a text, an id)
 typedef Query = {
@@ -114,13 +113,13 @@ class Steps {
 	// (f with the events' clock its screen's: what times them (a double click's window, a wheel's
 	// latch, a glide) read the clock its steps run, not the wall's: the same on any host, at any speed)
 	static function timed<T>(context:ScreenContext, f:Void->T):T {
-		var ui = Ui.now;
-		Ui.now = () -> context.now;
+		var ui = Page.now;
+		Page.now = () -> context.now;
 		var r = try f() catch (e:haxe.Exception) {
-			Ui.now = ui;
+			Page.now = ui;
 			throw helder.async.Errors.kept(e);
 		}
-		Ui.now = ui;
+		Page.now = ui;
 		return r;
 	}
 

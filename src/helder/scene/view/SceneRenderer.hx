@@ -284,10 +284,7 @@ class SceneRenderer implements helder.view.Renders<SceneNode> {
 	static function drawn(tag:String, refresh:SceneNode->Void, need:Null<helder.scene.render.Renderer->Void>):SceneNode {
 		var n = createElement(tag);
 		n.refresh = refresh;
-		if (need != null) {
-			var box = helder.view.graph.Graph.getOwner() == null ? null : helder.view.graph.Graph.use(SceneTags.BOX);
-			if (box != null) box.withRenderer(need);
-		}
+		// (what its renderer must have: the <Scene> component's to give it, ReplacedContent's, to come)
 		refresh(n);
 		return n;
 	}

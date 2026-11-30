@@ -247,16 +247,6 @@ class Resolve {
 			s.outlineOffsetValue = px(o.offset ?? 0);
 			s.outlineColorValue = tint(o.color, theme, t.colour);
 		}
-		// (how far past a box its shadows and outline draw, the most of any: what the window culls by, beyond its ink)
-		var reach = Ui.shadowReach;
-		if (s.shadowList != null) for (b in s.shadowList) {
-			var l = b.lengths;
-			if (!b.inset) reach = Math.max(reach, Math.max(Math.abs(l[0]), Math.abs(l[1])) + l[3] + 1.5 * l[2] + 1);
-		}
-		if (ow > 0) reach = Math.max(reach, ow + Math.max(0, s.outlineOffsetValue) + 1);
-		if (p.textShadow != null) for (sh in p.textShadow)
-			reach = Math.max(reach, Math.max(Math.abs(px(sh.x)), Math.abs(px(sh.y))) + 1.5 * px(sh.blur ?? 0) + 1);
-		Ui.shadowReach = reach;
 		s.paintRead = true;
 		if (tokened) s.theme = theme.id;
 		return s;

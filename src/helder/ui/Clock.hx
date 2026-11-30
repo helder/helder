@@ -28,13 +28,9 @@ class Clock {
 	public static function add(step:Float->Bool)
 		ScreenContext.current.steps.push(step);
 
-	// a step on a screen's clock (a Ui's: Ui.context), whichever is current
+	// a step on a screen's clock, whichever is current
 	@:noCompletion public static function addTo(context:ScreenContext, step:Float->Bool)
 		context.steps.push(step);
-
-	// a step on the clock of the screen n is drawn in (the current one's while it is in none)
-	@:noCompletion public static function addFor(n:Node, step:Float->Bool)
-		(n.ui == null ? ScreenContext.current : n.ui.context).steps.push(step);
 
 	public static var active(get, never):Bool;
 

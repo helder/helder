@@ -1,6 +1,5 @@
 package helder.ui.draw;
 
-import helder.ui.Node;
 
 // A subtree painted into a display list of its own (Ui.paint), kept from
 // frame to frame while nothing it paints changes: a scroller's content,
@@ -13,7 +12,7 @@ import helder.ui.Node;
 // its own (Renderer.layerTiles), kept while it is unchanged.
 class Layer {
 	// its node (null: the root's), and whether it is that scroller's content
-	public final node:Null<Node>;
+	public final node:Null<Drawn>;
 	public final scroll:Bool;
 	public final list = new DisplayList();
 	// (the layer whose list holds it)
@@ -42,7 +41,7 @@ class Layer {
 	// (bumped only as what it paints changes, not as it is recorded over more: tiles drawn before stand)
 	@:allow(helder.ui) var content = 0;
 	// (its sticky nodes' scrollers and their offsets as recorded: recorded again when they scroll)
-	@:allow(helder.ui) final sticky:Array<Node> = [];
+	@:allow(helder.ui) final sticky:Array<Drawn> = [];
 	@:allow(helder.ui) final stuck:Array<Float> = [];
 	// (the paint it last moved in: a scroll, a transform, an opacity; its offsets then)
 	@:allow(helder.ui) var movedAt = -1000;
@@ -68,7 +67,7 @@ class Layer {
 	@:allow(helder.ui) final drawn:Array<Float> = [];
 	@:allow(helder.ui) var bars:Null<DisplayList> = null;
 
-	public function new(node:Null<Node>, scroll:Bool) {
+	public function new(node:Null<Drawn>, scroll:Bool) {
 		this.node = node;
 		this.scroll = scroll;
 	}

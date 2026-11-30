@@ -385,18 +385,10 @@ class SoftCanvas implements TextureCanvas implements GpuPlaceholder.Gpuless {
 		q.fill(x0, y0, x1, y1, backgroundWord);
 	}
 
-	public function composites():Bool
-		return false;
 
-	public function enter(n:Node, kind:Int):Bool
-		return false;
 
-	public function mover(m:Mover):Bool
-		return false;
 
-	public function leave() {}
 
-	public function slot(s:LayerSlot, x:Float, y:Float, w:Float, h:Float) {}
 
 	// --- the state
 

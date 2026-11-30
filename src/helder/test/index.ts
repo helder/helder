@@ -23,32 +23,29 @@
 // rewrites it). TSX mounts headless with helder/story's `tree`, its
 // tree as text, which a snapshot keeps.
 import {Script, Entry, UiScript, PropertyScript, Choices as Draws} from './runner'
-import type {Ui} from 'helder/ui/actions'
+import type {Page} from 'helder/ui'
 
 export type { Entry };
 
 // whether secondary is Command (macOS: a window sets it) rather than Control
-export function setMac(mac: boolean): void {
-  UiScript.setMac(mac)
-}
 
-// a Ui of no window (tests), its root to render into, its keymap
-export function headless(width: number, height: number): Ui {
+// a window's document of no window (tests), to render into
+export function headless(width: number, height: number): Page {
   return UiScript.headless(width, height) as any
 }
 
 // content (TSX) rendered into its root and laid out, removed by the function returned
-export function mount(ui: Ui, content: unknown): () => void {
+export function mount(ui: Page, content: unknown): () => void {
   return UiScript.mount(ui as any, content as any)
 }
 
 // its layout updated (a headless one's)
-export function update(ui: Ui): void {
+export function update(ui: Page): void {
   UiScript.layout(ui as any)
 }
 
-// each keystroke of keys typed into the Ui ("ctrl-k ctrl-s"), through its keymap
-export function press(ui: Ui, keys: string): void {
+// each keystroke of keys pressed in the page ("ctrl-k enter")
+export function press(ui: Page, keys: string): void {
   UiScript.type(ui as any, keys)
 }
 

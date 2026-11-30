@@ -3,9 +3,7 @@ package helder.scene.view;
 import helder.math.Vec4;
 import helder.scene.render.MeshRenderer;
 import helder.scene.view.SceneRenderer.SceneNode;
-import helder.scene.view.SceneTags.*;
 import helder.test.Test;
-import helder.ui.Ui;
 import helder.view.Render;
 
 // Markup's geometry and material tags share a value by their props
@@ -100,12 +98,5 @@ private class Parts implements helder.view.Markup {
 			<mesh name="a"><cylinderGeometry radiusTop={0.3} height={2}/><lambertMaterial color={new Vec4(0, 1, 0, 1)}/></mesh>
 			<mesh name="b"><cylinderGeometry radiusTop={0.3} height={2}/><lambertMaterial color={new Vec4(0, 1, 0, 1)}/></mesh>
 		</node>;
-
-	public static function scene()
-		return <view width={100} height={100}>
-			<Scene flexGrow={1}>
-				<mesh><torusGeometry radius={0.7} tube={0.1}/><standardMaterial color={new Vec4(0, 0, 1, 1)}/></mesh>
-			</Scene>
-		</view>;
 }
 #end

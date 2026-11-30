@@ -5,18 +5,15 @@ import helder.dom.Element;
 import helder.dom.Event as DomEvent;
 import helder.test.Test;
 import helder.ui.Key;
-import helder.ui.Ui;
+import helder.ui.Page;
 
 // A document in a window gets the window's input as the DOM's events
 function tests() {
-	function mount(html:String):{ui:Ui, doc:helder.dom.Document} {
+	function mount(html:String):{ui:Page, doc:helder.dom.Document} {
 		var doc = Dom.parse('<!doctype html><style>body { margin: 0; font: 10px/1 Ahem } div { height: 20px }</style>' + html);
 		var f = new FontMatch();
 		f.register(sys.io.File.getBytes("tests/flow/fixtures/Ahem.ttf"), "Ahem");
-		var ui = new Ui(new helder.ui.EngineText(), 200, 100);
-		var node = DocumentNode.html(doc, {fonts: f});
-		node.style = helder.ui.Style.of({flexGrow: 1});
-		ui.root.append(node);
+		var ui = Page.html(200, 100, doc, {fonts: f});
 		ui.update();
 		return {ui: ui, doc: doc};
 	}

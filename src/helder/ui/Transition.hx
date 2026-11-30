@@ -31,8 +31,6 @@ class Transition {
 	public final durations:Array<Float>;
 	public final delays:Array<Float>;
 	public final easings:Array<Array<Float>>;
-	// how it enters and leaves (null: it does not)
-	public var presence:Null<helder.ui.motion.Presence> = null;
 
 	public function new(properties:Array<String>, durations:Array<Float>, ?delays:Array<Float>, ?easings:Array<Array<Float>>) {
 		this.properties = properties;
@@ -68,15 +66,9 @@ class Transition {
 		var s = StringTools.trim(css);
 		if (s == "" || s == "none") return null;
 		var properties = [], durations = [], delays = [], easings = [];
-		var presence:Array<String> = [];
 		for (part in splitTop(s)) {
 			var property = "all", times = [], easing = EASE;
 			var ws = words(part);
-			if (ws.length > 0 && !Lambda.exists(ws, w -> !helder.ui.motion.Presence.word(w))) {
-				for (w in ws)
-					presence.push(w);
-				continue;
-			}
 			for (w in ws) {
 				var t = time(w);
 				if (t != null) times.push(t) else {
@@ -89,12 +81,7 @@ class Transition {
 			delays.push(times.length > 1 ? times[1] : 0);
 			easings.push(easing);
 		}
-		var t = new Transition(properties, durations, delays, easings);
-		if (presence.length > 0) {
-			t.presence = helder.ui.motion.Presence.of(presence);
-			helder.ui.motion.Motions.enable();
-		}
-		return t;
+		return new Transition(properties, durations, delays, easings);
 	}
 
 	// a CSS property's Style name (a Style name as it is)

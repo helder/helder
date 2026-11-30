@@ -105,62 +105,8 @@ function tests() {
 			equals(c.regions.join(","), "0,0,4,4");
 		});
 
-		test("a kept frame: a node restyled damages its box, not its rounded and shadowed neighbours'", () -> {
-			var ui = new helder.ui.Ui(null, 100, 100), c = new SoftCanvas();
-			c.keep = true;
-			var look = helder.ui.Style.of({height: 20, margin: [0, 0, 10, 0], borderRadius: 4, background: 0xFF000001, shadows: [{x: 0, y: 1, blur: 2, color: 0x40000000}]});
-			var rows = [for (_ in 0...3) new helder.ui.Node()];
-			for (r in rows) {
-				r.style = look;
-				ui.root.append(r);
-			}
-			function frame() {
-				ui.update();
-				c.begin(100, 100, Color.WHITE);
-				ui.paint(c);
-			}
-			frame();
-			frame();
-			rows[1].style = look.with({background: 0xFF000002});
-			frame();
-			var d = ui.damage;
-			equals(d.all, false);
-			equals(d.count, 1);
-			assert(d.y0(0) >= 20 && d.y1(0) <= 70, 'damaged ${d.y0(0)} to ${d.y1(0)}');
-		});
 
-		test("a node's border on one side: drawn there alone", () -> {
-			var ui = new helder.ui.Ui(null, 100, 40), c = new SoftCanvas();
-			var n = new helder.ui.Node();
-			n.style = helder.ui.Style.of({height: 20, borderWidth: [0, 0, 1, 0], borderColor: 0xFFFF0000});
-			ui.root.append(n);
-			ui.update();
-			c.begin(100, 40, Color.WHITE);
-			ui.paint(c);
-			equals(StringTools.hex(pixel(c, 50, 19), 8), "FF0000FF");
-			equals(StringTools.hex(pixel(c, 50, 0), 8), "FFFFFFFF");
-			// (markup's: its widths and colour as written)
-			n.style = helder.ui.Style.of({height: 20});
-			n.styleAttr("borderWidth", "0 0 1 0");
-			n.styleAttr("borderColor", "#ff0000");
-			ui.update();
-			c.begin(100, 40, Color.WHITE);
-			ui.paint(c);
-			equals(StringTools.hex(pixel(c, 50, 19), 8), "FF0000FF");
-		});
 
-		test("a border at half scale: half a device pixel, drawn, not lost", () -> {
-			var ui = new helder.ui.Ui(null, 100, 60), c = new SoftCanvas();
-			ui.scale = c.scale = 0.5;
-			var n = new helder.ui.Node();
-			// (its bottom at 43, inside a device pixel: its 1 px border half of it)
-			n.style = helder.ui.Style.of({height: 43, borderWidth: [0, 0, 1, 0], borderColor: 0xFFFF0000});
-			ui.root.append(n);
-			ui.update();
-			c.begin(50, 30, Color.WHITE);
-			ui.paint(c);
-			equals(StringTools.hex(pixel(c, 25, 21), 8), "FF0000FF");
-		});
 
 		test("a group past a megabyte, frame after frame", () -> {
 			var c = new SoftCanvas();

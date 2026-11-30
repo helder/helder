@@ -283,10 +283,7 @@ class Renderer implements TextureCanvas {
 		alpha = 1;
 		alphas.resize(0);
 		clips.resize(0);
-		clipFrames.resize(0);
-		clipFrame = contentFrame = thumbTag = -1;
-		frameStack.resize(0);
-		uncull = templating = false;
+		uncull = false;
 		transforms.resize(0);
 		ma = md = mk = 1;
 		mb = mc = me = mf = 0;
@@ -421,17 +418,16 @@ class Renderer implements TextureCanvas {
 	// f records a pass of its own before the frame's (prepare): what a
 	// texture drawn this frame shows, rendered first (a <Scene>'s)
 	public function beforePass(f:Encoder->Void) {
-		if (templating) return;
 		if (recording != null) recording.pass(f) else before.push(f);
 	}
 
 	// a pass replayed from a display list (beforePass's), or a backdrop to capture
 	public function pass(f:Any) {
 		if (Std.isOfType(f, Backdrop)) {
-			if (templating) composite.backdrops++ else capture(cast f);
+			capture(cast f);
 			return;
 		}
-		if (!templating) before.push(cast f);
+		before.push(cast f);
 	}
 
 	// --- backdrops (helder.ui.Glass's: Backdrop) ---
@@ -561,7 +557,6 @@ class Renderer implements TextureCanvas {
 
 	public function layerTiles(l:Layer):Bool {
 		if (!tiles || rastering) return false;
-		if (templating) return tileGroup(l);
 		if (!flat && (l.scroll || !l.moving)) return false;
 		// (a scroller's tiles drawn over its background, as in place: what its
 		// content blends over the same, rounded the same at each step, the
@@ -863,7 +858,6 @@ class Renderer implements TextureCanvas {
 		}
 		for (g in closedGroups) {
 			render(enc, g, g.pass);
-			if (composite != null) composite.fresh.push(cast g.texture);
 		}
 		closedGroups.resize(0);
 		if (regions.length > 0) paste(enc);
@@ -882,211 +876,9 @@ class Renderer implements TextureCanvas {
 		enc.endPass();
 	}
 
-	// --- the compositor's frame (Layers' step 4b) ---
-
-	// what the compositor draws its frames from (UiWindow's, when it has
-	// one): each frame Ui.paint walks the tree whole once more into it
-	// (composites), the quads tagged with the scrollers they move with
-	// (enter, leave), what is under a scroller not culled to what is seen
-	// but walked over what its layer was recorded over, its tiles kept as
-	// tiles (tileGroup), what moves on its own tagged too (mover: drawn at
-	// its opacity's 1, the compositor turns and fades it); nothing of it
-	// drawn by the frame
-	public var composite:Null<helder.ui.layers.CompositeFrame> = null;
-	var templating = false;
-	// (the scroller frame the quads are in (-1: none), their clip's, a thumb's; under a frame nothing culled)
-	var contentFrame = -1;
-	var clipFrame = -1;
-	var thumbTag = -1;
+	// (the compositor's frame: gone with the node tree, back on the document's boxes with their layers)
 	var uncull = false;
-	final frameStack:Array<Int> = [];
-	final clipFrames:Array<Int> = [];
-	// (the mover the quads are in (-1: none), their clip's; a thumb's fade; what enter and mover entered)
-	var moverTag = -1;
-	var clipMover = -1;
-	var fadeTag = 0;
-	final moverStack:Array<Int> = [];
-	final clipMovers:Array<Int> = [];
-	final entered:Array<Int> = [];
-	// (the next pushGroup a mover's; the compositor's frames' groups, those
-	// of the one being filled taken so far)
-	var groupNext = false;
-	final composedGroups = new haxe.ds.ObjectMap<helder.ui.layers.CompositeFrame, Array<Group>>();
-	var composed = 0;
-	// (the frame's state, put back after the walk)
-	var savedGroups = false;
-	var savedClip:Array<Float> = [];
 
-	public function composites():Bool
-		return composite != null && !rastering && !templating;
-
-	public function enter(n:Node, kind:Int):Bool {
-		if (!templating) return false;
-		var f = composite.frameOf(n, contentFrame);
-		if (kind & 3 != 0) {
-			thumbTag = f << 1 | (kind & 3 == 2 ? 1 : 0);
-			fadeTag = kind >> 2;
-			entered.push(1);
-			return true;
-		}
-		// (a scroller inside what moves: those the compositor leaves as drawn)
-		var m = moverTag;
-		while (m >= 0) {
-			composite.freeze(m);
-			m = composite.moverParent(m);
-		}
-		frameStack.push(contentFrame);
-		contentFrame = f;
-		uncull = true;
-		entered.push(0);
-		return true;
-	}
-
-	// what is drawn until leave is m's: moved by its transform and opacity
-	// as the compositor samples them (drawn here at its opacity's 1, under
-	// its transform as drawn)
-	public function mover(m:helder.ui.Mover):Bool {
-		if (!templating) return false;
-		groupNext = m.grouped;
-		var c = composite, sc = m.scroller, f = sc == null ? -1 : c.nodes.indexOf(sc);
-		moverStack.push(moverTag);
-		moverTag = c.addMover(m, moverTag, f, flat, ma, mb, mc, md, me, mf, scale, tx, ty);
-		entered.push(2);
-		return true;
-	}
-
-	public function leave() {
-		if (!templating || entered.length == 0) return;
-		switch entered.pop() {
-			case 1:
-				thumbTag = -1;
-				fadeTag = 0;
-			case 2:
-				moverTag = moverStack.pop();
-			case _:
-				contentFrame = frameStack.length > 0 ? frameStack.pop() : -1;
-				uncull = contentFrame >= 0;
-		}
-	}
-
-	public function slot(sl:helder.ui.LayerSlot, x:Float, y:Float, w:Float, h:Float) {
-		if (!templating || w <= 0 || h <= 0) return;
-		var c = composite, s = scale, x0 = (x + tx) * s, y0 = (y + ty) * s, x1 = (x + w + tx) * s, y1 = (y + h + ty) * s;
-		var ra = flat ? 1 : ma, rb = flat ? 0 : mb, rc = flat ? 0 : mc, rd = flat ? 1 : md, te = flat ? 0 : me, tf = flat ? 0 : mf;
-		c.slots.push(sl);
-		for (v in [batch.count, c.groups.length, contentFrame, clipFrame, moverTag, clipMover, ra * x0 + rc * y0 + te, rb * x0 + rd * y0 + tf,
-			ra * x1 + rc * y0 + te, rb * x1 + rd * y0 + tf, ra * x0 + rc * y1 + te, rb * x0 + rd * y1 + tf, clipX0, clipY0, clipX1, clipY1, clipR0, clipR1,
-			clipR2, clipR3])
-			c.slotData.push(v);
-	}
-
-	function beginComposite() {
-		var c = composite;
-		if (c == null) return;
-		c.clear();
-		c.width = Std.int(frameW);
-		c.height = Std.int(frameH);
-		c.scale = scale;
-		c.background = (background : Int);
-		c.snap = snap;
-		c.pipeline = pipeline;
-		if (clearPipeline == null) {
-			var d = UiShader.pipeline({blend: Opaque});
-			d.layout = layout();
-			clearPipeline = device.createPipeline(d);
-		}
-		c.clearPipeline = clearPipeline;
-		c.atlasSlot = atlasSlot;
-		c.imageSlot = imageSlot;
-		c.blank = blank;
-		c.sampler = linear;
-		batch = c.batch;
-		runTextures = c.textures;
-		run = 0;
-		cutting = false;
-		savedGroups = groups;
-		groups = false;
-		templating = true;
-		contentFrame = clipFrame = thumbTag = moverTag = clipMover = -1;
-		fadeTag = 0;
-		groupNext = false;
-		composed = 0;
-		uncull = false;
-		frameStack.resize(0);
-		clipFrames.resize(0);
-		moverStack.resize(0);
-		clipMovers.resize(0);
-		entered.resize(0);
-		savedClip = [clipX0, clipY0, clipX1, clipY1, clipR0, clipR1, clipR2, clipR3];
-		clipX0 = clipY0 = clipR0 = clipR1 = clipR2 = clipR3 = 0;
-		clipX1 = frameW;
-		clipY1 = frameH;
-	}
-
-	function endComposite() {
-		var c = composite;
-		if (c == null || !templating) return;
-		templating = uncull = false;
-		contentFrame = clipFrame = thumbTag = moverTag = clipMover = -1;
-		fadeTag = 0;
-		groups = savedGroups;
-		batch = quads;
-		runTextures = frameTextures;
-		run = 0;
-		var k = savedClip;
-		clipX0 = k[0];
-		clipY0 = k[1];
-		clipX1 = k[2];
-		clipY1 = k[3];
-		clipR0 = k[4];
-		clipR1 = k[5];
-		clipR2 = k[6];
-		clipR3 = k[7];
-		c.ready = true;
-	}
-
-	// (the composite's state once the frame ended: the atlas as end uploaded
-	// it, grown maybe; the quads' corners and indices, made at their first
-	// upload; false: none yet)
-	@:allow(helder.ui.layers.Compositor) function ended(c:helder.ui.layers.CompositeFrame):Bool {
-		var sh = quads.shared();
-		if (sh.corners == null || sh.indices == null) return false;
-		c.atlas = atlasTexture;
-		c.corners = sh.corners;
-		c.indices = sh.indices;
-		return true;
-	}
-
-	// (a scroller's layer in the compositor's frame: its tiles over what it
-	// was recorded over, those drawn and still valid, where they are now;
-	// else replayed)
-	function tileGroup(l:Layer):Bool {
-		var c = composite;
-		if (!l.scroll || contentFrame < 0 || !flat || l.backdrop == 0) return false;
-		var t = tiled.get(l), s = scale;
-		if (t == null || t.content != l.content || t.scale != s || t.tiles.length == 0) return false;
-		// (what the compositor draws from is drawn: the program's own frame
-		// may not draw the scroller (kept, or the system's layers'), and what
-		// it shows must not age out under the compositor, blank until the
-		// program draws it again)
-		t.frame = frames;
-		c.groups.push(batch.count);
-		c.tileAt.push(Std.int(c.tiles.length / 2));
-		for (v in [contentFrame, clipFrame, clipX0, clipY0, clipX1, clipY1, clipR0, clipR1, clipR2, clipR3, t.rx, t.ry, tx, ty, alpha, 0])
-			c.groupData.push(v);
-		var ri0 = Math.floor((l.x0 + t.rx) * s / TILE), rj0 = Math.floor((l.y0 + t.ry) * s / TILE);
-		var ri1 = Math.ceil((l.x1 + t.rx) * s / TILE), rj1 = Math.ceil((l.y1 + t.ry) * s / TILE);
-		for (j in rj0...rj1)
-			for (i in ri0...ri1) {
-				var k = t.get(i, j);
-				if (k == null || !k.valid(l) || k.group.texture == null) continue;
-				used(k);
-				c.tiles.push(i);
-				c.tiles.push(j);
-				c.tileTextures.push(cast k.group.texture);
-			}
-		return true;
-	}
 
 	// --- a kept frame ---
 
@@ -1164,14 +956,6 @@ class Renderer implements TextureCanvas {
 	}
 
 	public function redraw(i:Int) {
-		if (i == -2) {
-			beginComposite();
-			return;
-		}
-		if (i == -3) {
-			endComposite();
-			return;
-		}
 		if (keptAt != frames) return;
 		if (i < 0) {
 			cutting = false;
@@ -1256,9 +1040,6 @@ class Renderer implements TextureCanvas {
 		// (a group's texture not drawn into for `age` frames: freed, made again if it is)
 		for (g in groupPool)
 			if (g.texture != null && frames - g.frame > age) g.free(device);
-		for (pool in composedGroups)
-			for (g in pool)
-				if (g.texture != null && frames - g.frame > age) g.free(device);
 		stalePaths.resize(0);
 		for (p => e in paths)
 			if (frames - e.frame > age) stalePaths.push(p);
@@ -1303,7 +1084,6 @@ class Renderer implements TextureCanvas {
 			if (!browser && img.width <= PAGED && img.height <= PAGED && allocate(e)) {
 				var p = pages[e.page];
 				e.texture = p.texture;
-				if (composite != null) composite.fresh.push(p.texture);
 				img.premultiplied(pre -> device.writeTexture(p.texture, pre, e.x, e.y, e.width, e.height));
 				img.uploaded();
 			} else
@@ -1312,7 +1092,6 @@ class Renderer implements TextureCanvas {
 			textures.set(img.id, e);
 		} else {
 			var t = e.texture;
-			if (composite != null) composite.fresh.push(t);
 			// (a browser's image replaced by another, a frame of a worker's: uploaded from its bitmap)
 			if (e.page < 0 && img.browser != 0 && !img.hasPixels && device.decodesImages) device.writeTextureImage(t, img.browser);
 			else if (e.page >= 0) img.premultiplied(pre -> device.writeTexture(t, pre, e.x, e.y, e.width, e.height));
@@ -1389,10 +1168,6 @@ class Renderer implements TextureCanvas {
 	// that cuts into its corners keeps only the inner one's corners), else
 	// the smaller of each
 	public function pushClip(x:Float, y:Float, w:Float, h:Float, radius:Float, ?corners:Corners) {
-		clipFrames.push(clipFrame);
-		clipFrame = contentFrame;
-		clipMovers.push(clipMover);
-		clipMover = moverTag;
 		clips.push(clipX0);
 		clips.push(clipY0);
 		clips.push(clipX1);
@@ -1456,8 +1231,6 @@ class Renderer implements TextureCanvas {
 	}
 
 	public function popClip() {
-		clipFrame = clipFrames.length > 0 ? clipFrames.pop() : -1;
-		clipMover = clipMovers.length > 0 ? clipMovers.pop() : -1;
 		var n = clips.length - 8, c = clips;
 		clipX0 = c[n];
 		clipY0 = c[n + 1];
@@ -1530,10 +1303,7 @@ class Renderer implements TextureCanvas {
 	// bounds, the clip's part of them drawn): into a render target of its own
 	// where groups, else as pushOpacity
 	public function pushGroup(a:Float, x:Float, y:Float, w:Float, h:Float) {
-		// (a mover's in the compositor's frame: a group of its own at 1, the compositor fading it whole)
-		var mine = templating && groupNext;
-		groupNext = false;
-		if (!mine && (!groups || a >= 1)) {
+		if (!groups || a >= 1) {
 			pushOpacity(a);
 			return;
 		}
@@ -1564,11 +1334,6 @@ class Renderer implements TextureCanvas {
 		// (the tiles drawn this frame are closed groups too, not the pool's; the
 		// compositor's frame's its own, kept while it draws from them)
 		var pool = groupPool, k = openGroups.length + closedGroups.length;
-		if (mine) {
-			pool = composedGroups.get(composite);
-			if (pool == null) composedGroups.set(composite, pool = []);
-			k = composed++;
-		}
 		while (k >= pool.length)
 			pool.push(new Group());
 		var g = pool[k];
@@ -1702,8 +1467,6 @@ class Renderer implements TextureCanvas {
 		edges((x + tx) * s, (y + ty) * s, (x + w + tx) * s, (y + h + ty) * s);
 		var x0 = ex0, y0 = ey0, x1 = ex1, y1 = ey1;
 		// (a thumb's edges before the grid: the compositor rounds them where they fall)
-		if (templating && thumbTag >= 0 && grid && batch == composite.batch) for (v in [batch.count, (x + tx) * s, (y + ty) * s, (x + w + tx) * s, (y + h + ty) * s])
-			composite.thumbEdges.push(v);
 		this.corners(corners, radius);
 		fit(x1 - x0, y1 - y0);
 		this.sides(sides, borderWidth);
@@ -1828,7 +1591,6 @@ class Renderer implements TextureCanvas {
 	public function gpuTexture(t:Texture, id:Int, x:Float, y:Float, w:Float, h:Float, radius:Float = 0.0, ?corners:Corners) {
 		if (w <= 0 || h <= 0 || id >= 0) return;
 		gpu.set(id, t);
-		if (composite != null && composite.fresh.indexOf(t) < 0) composite.fresh.push(t);
 		var s = scale;
 		edges((x + tx) * s, (y + ty) * s, (x + w + tx) * s, (y + h + ty) * s);
 		var x0 = ex0, y0 = ey0, x1 = ex1, y1 = ey1;
@@ -2102,16 +1864,6 @@ class Renderer implements TextureCanvas {
 			dash = Solid;
 		}
 		var o = batch.add(run), b = batch.bytes;
-		// (the compositor's frame's own quads: not those drawn into a mover's group)
-		if (templating && batch == composite.batch) {
-			var c = composite;
-			c.content.push(contentFrame);
-			c.clip.push(clipFrame);
-			c.thumb.push(thumbTag);
-			c.mover.push(moverTag);
-			c.clipMover.push(clipMover);
-			c.fade.push(thumbTag >= 0 ? fadeTag : 0);
-		}
 		var fa = fill.a / 255 * alpha, ba = border.a / 255 * alpha;
 		var hx = (x1 - x0) / 2, hy = (y1 - y0) / 2;
 		var mu = (u1 - u0) * m / (x1 - x0), mv = (v1 - v0) * m / (y1 - y0);

@@ -252,16 +252,6 @@ class MediaWindowsCheck {
 			var r = compare(e, px, w), how = decoders[0].hardware ? "DXVA" : "software";
 			check('$f ($how): frame ${e.frame} in RGB on ${device.backend}, ${w}x$h upright, as ffmpeg turns it where flat', ok && w == e.width && h == e.height
 				&& r.mean < 1 && r.worst <= 8, r.detail);
-			// (the system layer's conversion, on the CPU: the picture as decoded, not turned)
-			if (t.rotation == 0) {
-				var cw = frame.width, out:hxmc.unsafe.Ptr<hxmc.unsafe.UInt8> = hxmc.unsafe.LibC.malloc(cw * frame.height * 4);
-				@:privateAccess helder.media.ui.WinLayer.convert(frame, frame.pixels(), out);
-				var rgba = haxe.io.Bytes.alloc(cw * frame.height * 4);
-				hxmc.unsafe.BytesPtr.copyIn(rgba, 0, out, rgba.length);
-				hxmc.unsafe.LibC.free(out);
-				var l = compare(e, rgba, cw);
-				check('$f: frame ${e.frame} in RGB as the system layer is given it, as ffmpeg turns it where flat', l.mean < 1 && l.worst <= 8, l.detail);
-			}
 			for (fr in frames) fr.dispose();
 			close();
 		}

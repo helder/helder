@@ -10,7 +10,7 @@ final landed = signal(0);
 
 // (a screen of its own store, f run in it)
 function screen(name:String, f:Void->Void):{store:Atoms, context:ScreenContext} {
-	var store = new Atoms(name), context = new ScreenContext(name, true, null, store);
+	var store = new Atoms(name), context = new ScreenContext(name, true, store);
 	context.run(f);
 	return {store: store, context: context};
 }

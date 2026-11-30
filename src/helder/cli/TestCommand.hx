@@ -29,8 +29,7 @@ using StringTools;
 // written with the real paths again (the content, so the positions, are
 // the same). A project's scenario files (`Foo.scenario.hx`) are linked
 // too, as `Foo_scenario.hx` (the module the studio makes of them), for its
-// tests to name: never run, built only where a test uses them (a UI
-// monkey's: helder.scenario.Monkey.from("app.App_scenario")). Several
+// tests to name: never run, built only where a test uses them. Several
 // targets' builds at once, then each run in turn (once).
 class TestCommand {
 	// (--out's: the links, the mains, the builds, the properties' store)

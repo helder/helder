@@ -80,7 +80,7 @@ function tests() {
 			ran++;
 			score([2, 2]);
 		}});
-		var context = new helder.ui.ScreenContext("resumed", true, null, new helder.view.graph.Atoms("resumed"));
+		var context = new helder.ui.ScreenContext("resumed", true, new helder.view.graph.Atoms("resumed"));
 		var ui = new Page(120, 80);
 		var d = context.run(() -> Act.mount(sc, Hosting.root, context, ui, null, true));
 		equals([ran, context.run(() -> total())], [0, 0]);

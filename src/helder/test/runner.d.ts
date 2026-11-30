@@ -6,6 +6,7 @@
 //
 // Generated from helder's Haxe types (helder.typescript.api.Declarations: node
 // src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+import type {Page} from "helder/ui";
 import type {View} from "helder/view";
 
 declare const __haxe: {Script: "helder.test.Script", Entry: "helder.test.Runner.Entry", UiScript: "helder.test.UiScript", PropertyScript: "helder.test.PropertyScript", Choices: "helder.test.Choices", __module: "helder.test.TypeScript"};
@@ -50,15 +51,13 @@ export declare class Entry {
 }
 
 export declare class UiScript {
-	// on macOS secondary is Command (Keymap.mac, known at start)
-	static setMac(mac: boolean): void;
-	// a Ui of no window (tests), its text helder's own (helder.story's, the same on every system)
-	static headless(width: number, height: number): unknown;
+	// a window's document of no window (tests), its text helder's own (the same on every system)
+	static headless(width: number, height: number): Page;
 	// content rendered into its document's body and laid out (dispose removes it)
-	static mount(ui: unknown, content: View): (() => void);
-	static layout(ui: unknown): void;
-	// each keystroke of keys typed ("ctrl-k ctrl-s"), through the keymap
-	static type(ui: unknown, keys: string): void;
+	static mount(page: Page, content: View): (() => void);
+	static layout(page: Page): void;
+	// each keystroke of keys pressed ("ctrl-k enter"): its modifiers, then a key's name or character
+	static type(page: Page, keys: string): void;
 }
 
 // helder/test's properties for TypeScript (its index.ts: Gen, property,

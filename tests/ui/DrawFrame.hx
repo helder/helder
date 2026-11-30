@@ -80,8 +80,8 @@ class DrawFrame {
 	// the ui painted on background (opaque), its pixels read into out (a new buffer when not given)
 	public static final PHASES = [0.0, 0.0, 0.0];
 
-	public function draw(ui:Ui, ?out:Bytes, background:helder.gfx.Color = helder.gfx.Color.WHITE):Bytes
-		return paint(c -> ui.paint(c), out, background);
+	public function draw(page:Page, ?out:Bytes, background:helder.gfx.Color = helder.gfx.Color.WHITE):Bytes
+		return paint(c -> page.paint(c), out, background);
 
 	// what f draws on a canvas, the same way
 	public function paint(f:Canvas->Void, ?out:Bytes, background:helder.gfx.Color = helder.gfx.Color.WHITE):Bytes {

@@ -1,7 +1,6 @@
 package helder.ui.draw;
 
 import helder.ui.Canvas;
-import helder.ui.Node;
 
 // Where a display list is replayed (DisplayList.replay): what can be seen,
 // a rectangle in the coordinates of what is drawn there, and the
@@ -10,7 +9,7 @@ import helder.ui.Node;
 // that paint did, in the same order and by the same sums, so that a list
 // recorded over more than is seen (a scroller's content, a viewport each
 // way) gives a canvas exactly the calls a direct paint gives it, and marks
-// drawn (Node.drawnAt) the nodes that paint would have. A list's layers and
+// drawn (Drawn.drawnAt) the nodes that paint would have. A list's layers and
 // what is painted live (scrollbars, matched elements flying) are its host's.
 class Walk {
 	public var x0 = 0.0;
@@ -19,7 +18,7 @@ class Walk {
 	public var y1 = 0.0;
 	public var ptx = 0.0;
 	public var pty = 0.0;
-	// the paint this is (Node.drawnAt), whether nodes are marked in it (one
+	// the paint this is (Drawn.drawnAt), whether nodes are marked in it (one
 	// walk a frame marks, a tile's does not), and whether it draws (one
 	// walk a frame does: the first walk under motion does not)
 	public var frame = 0;
@@ -89,10 +88,10 @@ interface WalkHost {
 	// a layer the list holds, drawn where it is now (its offsets, its transform)
 	function layer(l:Layer, c:Canvas, w:Walk):Void;
 	// a scroller's scrollbars (nw, nh: its size as drawn)
-	function bars(n:Node, nw:Float, nh:Float, c:Canvas, w:Walk):Void;
+	function bars(n:Drawn, nw:Float, nh:Float, c:Canvas, w:Walk):Void;
 	// a node first reached: what its first paint sets off (Style.drawn's)
-	function first(n:Node, entering:Bool):Void;
+	function first(n:Drawn, entering:Bool):Void;
 	// a matched element flying, met at x, y; the flights met, drawn over everything
-	function flight(n:Node, x:Float, y:Float):Void;
+	function flight(n:Drawn, x:Float, y:Float):Void;
 	function flights(c:Canvas, w:Walk):Void;
 }

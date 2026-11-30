@@ -5,10 +5,9 @@
 //
 // Generated from helder's Haxe types (helder.typescript.api.Declarations: node
 // src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
-import type {ImageFit, Node} from "helder/ui";
-import type {Read, Signal} from "helder/view";
+import type {Read} from "helder/view";
 
-declare const __haxe: {Player: "helder.media.Player", ByteSource: "helder.media.ByteSource", VideoNode: "helder.media.ui.VideoNode", FileSource: "helder.media.FileSource", MemorySource: "helder.media.MemorySource", __module: "helder.media.TypeScript"};
+declare const __haxe: {Player: "helder.media.Player", ByteSource: "helder.media.ByteSource", FileSource: "helder.media.FileSource", MemorySource: "helder.media.MemorySource", __module: "helder.media.TypeScript"};
 
 export type PlayerOptions = { device?: string; silent?: boolean };
 
@@ -72,69 +71,6 @@ export declare interface ByteSource {
 	readonly size: number;
 	read(offset: number, b: Uint8Array, pos: number, len: number): Promise<number>;
 	close(): void;
-}
-
-// A video in helder.ui, <video> in markup (NodeRenderer's element_video):
-//
-//   <video src="clip.mp4" objectFit="cover" autoPlay loop muted flexGrow={1} ref={v -> video = v}/>
-//
-// src a path or a helder.media.ByteSource (a file's bytes: a MemorySource;
-// a signal: another file when it changes); objectFit, autoPlay, loop,
-// muted, volume, playbackRate; layer={true}: the system's
-// AVSampleBufferDisplayLayer where the window has system layers, not
-// helder's drawing; onLoaded, onEnded, onError, onTime (VideoEvents). Its
-// player's controls are the node's (ref): play, pause, seek, step, and its
-// time, duration and playing signals. An audio file plays the same way
-// without a box (helder.media.Player).
-//
-// Its Player's frame shown in
-// the content box as fit says (contain by default), its size the
-// picture's (upright) where the style gives none. Drawn by helder
-// (VideoTexture: the frame turned to RGB in a pass of its own, then drawn
-// as a <Scene>'s box is), so that it is in captures, headless frames and
-// every compositor. layer: the system's own layer instead, in a window of
-// system layers (helder.ui.layers.apple.Layers) where the node is a plain
-// rectangle (no radius) and the picture upright (SampleLayer:
-// AVSampleBufferDisplayLayer, the frames queued with their times on a
-// timebase kept to the player's clock; Android's android.Layers: SurfaceLayer,
-// MediaCodec rendering onto a SurfaceControl; Windows' windows.Layers: WinLayer,
-// a DirectComposition surface in the slot's visual), clipped and moved with its
-// scrollers; asked for, not the default, until its colours are measured
-// on hardware (a virtual Mac's window server showed them some 30 levels
-// off). While it plays the animation clock ticks it (Clock.add): the
-// frame due picked, time set. The controls are the app's.
-export declare class VideoNode extends Node {
-	constructor();
-	readonly player: Player | null;
-	fit: ImageFit;
-	// the system's layer where the window has them (else drawn by helder)
-	layer: boolean;
-	autoplay: boolean;
-	loop: boolean;
-	muted: boolean;
-	volume: number;
-	rate: number;
-	// seconds: where it is, how long it is; whether it plays
-	readonly time: Signal<number>;
-	readonly duration: Signal<number>;
-	readonly playing: Signal<boolean>;
-	onLoaded: (() => void) | null;
-	onEnded: (() => void) | null;
-	onError: ((arg0: string) => void) | null;
-	// each frame it plays, and after a seek or a step: the time
-	onTime: ((arg0: number) => void) | null;
-	// what it plays: a path (in a browser: a URL) or a ByteSource (a file's bytes: a MemorySource; null: nothing)
-	open(src: string | ByteSource | null): void;
-	play(): void;
-	pause(): void;
-	// to t seconds (exact: the frame due then; else its keyframe, sooner)
-	seek(t: number, exact?: boolean): void;
-	// a frame on (1) or back (-1), paused
-	step(n: number): void;
-	// the picture's size upright (0 x 0 before it is loaded)
-	picture(): { width: number; height: number };
-	// lets go of the player and what shows it
-	dispose(): void;
 }
 
 // A local file as a ByteSource: natively, and on wasm32-wasi where the

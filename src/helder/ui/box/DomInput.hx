@@ -5,7 +5,6 @@ import helder.dom.EventTarget;
 import helder.dom.KeyboardEvent;
 import helder.dom.PointerEvent;
 import helder.dom.WheelEvent;
-import helder.ui.Event;
 import helder.ui.Key;
 
 // helder.ui's input as the DOM's events (UI Events, Pointer Events),
@@ -17,33 +16,6 @@ class DomInput {
 	public static function fire(target:EventTarget, event:DomEvent):Bool {
 		event.isTrusted = true;
 		return target.dispatch(event);
-	}
-
-	// pointerdown, pointermove, pointerup..., and their mouse events (a mouse's, a pen's or a finger's)
-	public static function pointer(type:String, e:Event, ?related:EventTarget):PointerEvent {
-		var edge = StringTools.endsWith(type, "enter") || StringTools.endsWith(type, "leave");
-		var pressing = StringTools.endsWith(type, "down") || StringTools.endsWith(type, "up") || type == "click";
-		return new PointerEvent(type, {
-			bubbles: !edge,
-			cancelable: !edge,
-			composed: true,
-			clientX: e.localX,
-			clientY: e.localY,
-			screenX: e.x,
-			screenY: e.y,
-			button: pressing ? button(e.button) : -1,
-			buttons: e.button > 0 && type != "pointerup" && type != "mouseup" && type != "click" ? 1 << button(e.button) : 0,
-			ctrlKey: e.mods.has(Control),
-			shiftKey: e.mods.has(Shift),
-			altKey: e.mods.has(Alt),
-			metaKey: e.mods.has(Meta),
-			relatedTarget: related,
-			pointerId: e.pointerId + 1,
-			pressure: e.pressure,
-			pointerType: cast e.pointerType,
-			isPrimary: e.isPrimary,
-			detail: type == "click" ? 1 : 0
-		});
 	}
 
 	// a pointer event at (x, y) in the window, of a button (ui's: 1 left, 2 middle, 3 right; 0 none), the
@@ -105,33 +77,6 @@ class DomInput {
 	// (ui's 1 left, 2 middle, 3 right as the DOM's 0, 1, 2)
 	static inline function button(b:Int):Int
 		return b <= 1 ? 0 : b - 1;
-
-	public static function wheel(e:Event):WheelEvent
-		return new WheelEvent("wheel", {
-			bubbles: true,
-			cancelable: true,
-			composed: true,
-			clientX: e.localX,
-			clientY: e.localY,
-			deltaX: e.deltaX,
-			deltaY: e.deltaY,
-			ctrlKey: e.mods.has(Control),
-			shiftKey: e.mods.has(Shift),
-			altKey: e.mods.has(Alt),
-			metaKey: e.mods.has(Meta)
-		});
-
-	public static function keyboard(type:String, e:Event):KeyboardEvent
-		return new KeyboardEvent(type, {
-			bubbles: true,
-			cancelable: true,
-			composed: true,
-			key: keyName(e.key, e.mods.has(Shift)),
-			ctrlKey: e.mods.has(Control),
-			shiftKey: e.mods.has(Shift),
-			altKey: e.mods.has(Alt),
-			metaKey: e.mods.has(Meta)
-		});
 
 	// a key code (X11's KeySym) as KeyboardEvent.key names it
 	public static function keyName(k:Int, shift:Bool):String

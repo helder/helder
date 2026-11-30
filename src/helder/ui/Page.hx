@@ -56,7 +56,7 @@ class Page {
 	public var onLink:Null<(url:String, a:Element) -> Void> = null;
 	// the text selected, from one DOM position to another (null: none)
 	public var selection(default, null):Null<{from:DomPosition, to:DomPosition}> = null;
-	public final stats = new helder.ui.box.DocumentNode.DocumentStats();
+	public final stats = new helder.ui.box.DocumentStats();
 	public var focused(default, null):Null<Element> = null;
 	// dark or light: what prefers-color-scheme matches
 	public var dark(default, set) = false;
@@ -71,6 +71,8 @@ class Page {
 	}
 
 	final painter = new UiPainter(null, 0, 0);
+	// the screen it is in (its clock, timers, size)
+	public final context:ScreenContext;
 	final options:DocumentViewOptions;
 	final damage = new Damage();
 	var laidWidth = Math.NaN;
@@ -83,10 +85,15 @@ class Page {
 	var dragged = false;
 	var seen = -1;
 	// (the cascade documents are styled by once the world is opened: HtmlOpen's, every page's from then on)
+	// the clock events and frames read (a headless run's, a scenario's: their own)
+	public static var now:Void->Float = haxe.Timer.stamp;
+	// bumped by each change of what assistive technology reads (the platforms' adapters send it again)
+	public static var accessEpoch = 0;
 	@:noCompletion public static var opener(default, null):Null<DocumentCascade> = null;
 	static final pages:Array<Page> = [];
 
-	public function new(width:Float, height:Float, ?document:Document, ?options:DocumentViewOptions) {
+	// cascade: how the document is styled (the world's, compiled or the cascade's, unless given)
+	public function new(width:Float, height:Float, ?document:Document, ?options:DocumentViewOptions, ?cascade:DocumentCascade) {
 		this.width = width;
 		this.height = height;
 		this.options = options ?? {};
@@ -94,9 +101,22 @@ class Page {
 		if (this.options.counters == null)
 			this.options.counters = s -> DocumentView.counted != null ? DocumentView.counted(s) : new helder.css.CssNoCounters();
 		var d = document ?? new Document().implementation.createHTMLDocument();
-		view = new DocumentView(d, opener ?? compiled, this.options);
+		view = new DocumentView(d, cascade ?? opener ?? compiled, this.options);
 		view.onChange = requestFrame;
 		pages.push(this);
+		// (its screen's size and size class: the page made last in it, SizeClass.current)
+		context = ScreenContext.current;
+		context.surface = this;
+		@:privateAccess context.resized(this, width, height);
+		#if hxmc.dev
+		DevTree.add(this);
+		#end
+	}
+
+	// A page of a document styled as HTML is (its user agent sheet, its <style> and <link>s: DocumentView.html's)
+	public static function html(width:Float, height:Float, document:Document, ?options:DocumentViewOptions):Page {
+		DocumentAccess.useNames();
+		return new Page(width, height, document, DocumentView.every(options), DocumentView.htmlCascade);
 	}
 
 	static function compiled(_, _, _):helder.ui.box.DocumentStyles
@@ -126,6 +146,7 @@ class Page {
 		if (w == width && h == height) return;
 		width = w;
 		height = h;
+		@:privateAccess context.resized(this, w, h);
 		requestFrame();
 	}
 
@@ -140,7 +161,7 @@ class Page {
 			var m = view.mutations();
 			if (m != seen) {
 				seen = m;
-				Ui.accessEpoch++;
+				Page.accessEpoch++;
 			}
 			var t0 = Timer.stamp();
 			var redo = view.update();
@@ -182,7 +203,7 @@ class Page {
 		if (nx == scrollX && ny == scrollY) return;
 		scrollX = nx;
 		scrollY = ny;
-		Ui.accessEpoch++;
+		Page.accessEpoch++;
 		requestFrame();
 	}
 
@@ -381,7 +402,7 @@ class Page {
 		var t = target(elementOf(at(x, y)?.node));
 		if (t != null && !DomInput.fire(t, DomInput.wheelAt(x, y, deltaX, deltaY, this.mods))) return;
 		if (view.order != null && view.scrollBy(x + scrollX, y + scrollY, deltaX, deltaY) != null) {
-			Ui.accessEpoch++;
+			Page.accessEpoch++;
 			view.spans.fresh = true;
 			requestFrame();
 			return;
@@ -472,7 +493,7 @@ class Page {
 		}
 		focused = el;
 		focusVisible = visible;
-		Ui.accessEpoch++;
+		Page.accessEpoch++;
 		if (was != null) {
 			DomInput.fire(was, new FocusEvent("blur", {relatedTarget: el}));
 			DomInput.fire(was, new FocusEvent("focusout", {bubbles: true, relatedTarget: el}));
@@ -591,4 +612,4 @@ class Page {
 }
 
 // a place in the document: a text node and an offset in it
-typedef DomPosition = helder.ui.box.DocumentNode.DomPosition;
+typedef DomPosition = {node:DomNode, offset:Int};

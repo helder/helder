@@ -498,7 +498,7 @@ class HostScreen {
 		width = story.width ?? Stories.WIDTH;
 		height = story.height ?? Stories.HEIGHT;
 		// (its values a store of its own: a scenario's apart from the others')
-		context = new ScreenContext(name, true, null, new helder.view.graph.Atoms(name));
+		context = new ScreenContext(name, true, new helder.view.graph.Atoms(name));
 		var dark = scenario?.dark;
 		if (dark != null) context.dark(dark);
 		// (a scenario's: the real program, sealed off the machine's files, trash and places)

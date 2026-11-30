@@ -110,7 +110,7 @@ class UiWindow {
 		windows.push(this);
 		#if helder.headless
 		// (a headless run: the events and clock the run's virtual time)
-		Ui.now = () -> helder.async.Time.now;
+		Page.now = () -> helder.async.Time.now;
 		var run = helder.os.headless.Headless.run;
 		Clock.reducedMotion = run.reducedMotion;
 		if (run.inspector == null) run.inspector = new helder.ui.draw.PageInspector(page);
@@ -134,7 +134,7 @@ class UiWindow {
 	public function needsFrame():Bool {
 		var now = #if helder.headless helder.async.Time.now #else haxe.Timer.stamp() #end, sc = screen;
 		return sc != null && (sc.animating || sc.nextTimer() <= now) || redraw || page.needsFrame || Clock.active || ScreenContext.main.nextTimer() <= now || capture != null || window.width != drawnW
-			|| window.height != drawnH || window.scale != drawnScale || (Ui.accessEpoch != accessSent && accessListening());
+			|| window.height != drawnH || window.scale != drawnScale || (Page.accessEpoch != accessSent && accessListening());
 	}
 
 	// draws a frame (the loop calls it when needsFrame), the clock ticked first
@@ -155,7 +155,7 @@ class UiWindow {
 		page.scale = scale;
 		page.update();
 		if (!redraw && !page.needsFrame && capture == null && w == drawnW && h == drawnH && s == drawnScale) {
-			if (Ui.accessEpoch != accessSent && accessListening()) sendAccess();
+			if (Page.accessEpoch != accessSent && accessListening()) sendAccess();
 			return;
 		}
 		#if (helder.headless || helder.soft)
@@ -242,7 +242,7 @@ class UiWindow {
 
 	// (the tree's changes to the platform's adapter; the guards inside: each target's imports its own)
 	function sendAccess() {
-		accessSent = Ui.accessEpoch;
+		accessSent = Page.accessEpoch;
 		#if (!helder.os || helder.os == "web")
 		if (Platform.os() == 3) {
 			var t = page.accessTree();

@@ -94,7 +94,7 @@ class PassCanvas implements TextureCanvas {
 	public function composites():Bool
 		return false;
 
-	public function enter(n:Node, kind:Int):Bool
+	public function enter(n:Drawn, kind:Int):Bool
 		return false;
 
 	public function mover(m:Mover):Bool

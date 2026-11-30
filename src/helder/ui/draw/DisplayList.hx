@@ -62,8 +62,8 @@ class DisplayList implements TextureCanvas {
 	var mf = 0.0;
 	final matrices:Array<Float> = [];
 	// (diff's: the children met, the old ones' entries, the boxes that differ)
-	final kids:Array<Node> = [];
-	final oldKids:Array<Node> = [];
+	final kids:Array<Drawn> = [];
+	final oldKids:Array<Drawn> = [];
 	final oldAt:Array<Int> = [];
 	final boxes:Array<Float> = [];
 
@@ -203,7 +203,7 @@ class DisplayList implements TextureCanvas {
 	// a node's drawing begins (its first entry: flags FIRST, ENTERING;
 	// HIDDEN: under visibility hidden), under what is seen (x0, y0, x1, y1:
 	// the walk's); what is recorded until end(at) is its (at: the index it returns)
-	public function node(n:Node, flags:Int, x0:Float, y0:Float, x1:Float, y1:Float):Int {
+	public function node(n:Drawn, flags:Int, x0:Float, y0:Float, x1:Float, y1:Float):Int {
 		var at = ni;
 		int(NODE);
 		int(res(n));
@@ -221,7 +221,7 @@ class DisplayList implements TextureCanvas {
 	public inline function mark():Int
 		return ni;
 
-	public inline function entry(at:Int, n:Node):Int
+	public inline function entry(at:Int, n:Drawn):Int
 		return at < ni && ints[at] == NODE && resources[ints[at + 1]] == n ? at : -1;
 
 	// the node's test: drawn only if its ink, widened, meets what is seen (Walk.culls)
@@ -287,14 +287,14 @@ class DisplayList implements TextureCanvas {
 		layers++;
 	}
 
-	public function bars(n:Node, nw:Float, nh:Float) {
+	public function bars(n:Drawn, nw:Float, nh:Float) {
 		int(BARS);
 		int(res(n));
 		float(nw);
 		float(nh);
 	}
 
-	public function flight(n:Node) {
+	public function flight(n:Drawn) {
 		int(FLIGHT);
 		int(res(n));
 	}
@@ -479,23 +479,9 @@ class DisplayList implements TextureCanvas {
 
 	public function redraw(i:Int) {}
 
-	public function composites():Bool
-		return false;
 
-	public function enter(n:Node, kind:Int):Bool
-		return false;
 
-	public function mover(m:helder.ui.Mover):Bool
-		return false;
 
-	public function leave() {}
-
-	public function slot(s:helder.ui.LayerSlot, x:Float, y:Float, w:Float, h:Float) {
-		op(SLOT);
-		int(res(s));
-		box(x, y, w, h);
-		slots++;
-	}
 
 	// gives c the calls recorded, in order (a GPU texture's only if it draws
 	// them: a TextureCanvas); w: the walk it is in (what is seen, its host)
@@ -506,7 +492,7 @@ class DisplayList implements TextureCanvas {
 			switch (n[i] : Op) {
 				case NODE:
 					if (w != null) {
-						var k = n[i + 2], node:Node = get(n[i + 1]);
+						var k = n[i + 2], node:Drawn = get(n[i + 1]);
 						if (k & FIRST != 0 && w.mark) w.host.first(node, k & ENTERING != 0);
 						if (k & NONE != 0 || k & TEST != 0 && w.culls(v[f], v[f + 1], v[f + 2], v[f + 3])) {
 							f = n[i + 4];
@@ -570,7 +556,6 @@ class DisplayList implements TextureCanvas {
 					if (g != null) g.pass(get(n[i + 1]));
 					i += 2;
 				case SLOT:
-					if (g != null) g.slot(get(n[i + 1]), v[f], v[f + 1], v[f + 2], v[f + 3]);
 					i += 2;
 					f += 4;
 				case TRANSLATE:
@@ -640,7 +625,7 @@ class DisplayList implements TextureCanvas {
 	}
 
 	// the old recording's range of its entry at copied in as it is: its
-	// calls, its resources, its nodes' entries placed anew (Node.entry, in
+	// calls, its resources, its nodes' entries placed anew (Drawn.entry, in
 	// the recording tick), the layers it holds this one's (in layer); not
 	// (false) where it was recorded under another rect seen (x0, y0, x1, y1:
 	// what it culled would differ), hidden otherwise, before its first
@@ -649,7 +634,7 @@ class DisplayList implements TextureCanvas {
 		var o = oldInts, w = oldFloats, k = o[at + 2], f = o[at + 5];
 		if (k & NOCOPY != 0 || (k & HIDDEN != 0) != hidden || w[f + 4] != x0 || w[f + 5] != y0 || w[f + 6] != x1 || w[f + 7] != y1) return false;
 		// (a first paint's entry, the node drawn since: recorded again, culled, it records nothing)
-		if (k & FIRST != 0 && @:privateAccess (cast oldResources[o[at + 1]] : Node).drawn) return false;
+		if (k & FIRST != 0 && @:privateAccess (cast oldResources[o[at + 1]] : Drawn).drawn) return false;
 		var i1 = o[at + 3], f1 = o[at + 4], r0 = o[at + 1], r1 = o[at + 6];
 		var di = ni - at, df = nf - f, dr = nr - r0;
 		for (j in f...f1)
@@ -678,7 +663,7 @@ class DisplayList implements TextureCanvas {
 					ints[base + 4] += df;
 					ints[base + 5] += df;
 					ints[base + 6] += dr;
-					var n:Node = cast resources[ints[base + 1]];
+					var n:Drawn = cast resources[ints[base + 1]];
 					@:privateAccess {
 						n.paintedAt = tick;
 						n.entry = base;

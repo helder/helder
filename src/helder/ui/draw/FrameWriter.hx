@@ -286,7 +286,6 @@ class FrameWriter implements TextureCanvas {
 
 	public function pass(f:Any) {}
 
-	public function slot(s:LayerSlot, x:Float, y:Float, w:Float, h:Float) {}
 
 	// (every layer replayed onto it, none kept: a frame of calls)
 	public function layerTiles(l:Layer):Bool
@@ -299,16 +298,9 @@ class FrameWriter implements TextureCanvas {
 
 	public function redraw(i:Int) {}
 
-	public function composites():Bool
-		return false;
 
-	public function enter(n:Node, kind:Int):Bool
-		return false;
 
-	public function mover(m:Mover):Bool
-		return false;
 
-	public function leave() {}
 
 	inline function box(x:Float, y:Float, w:Float, h:Float) {
 		out.float(0, x);

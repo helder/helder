@@ -89,7 +89,7 @@ class Player {
 	function new(list:Array<Scenario>, root:Hosting.Hosted) {
 		this.list = list;
 		this.root = root;
-		context = new ScreenContext("helder.scenario.play", false, null, new Atoms("helder.scenario.play"));
+		context = new ScreenContext("helder.scenario.play", false, new Atoms("helder.scenario.play"));
 		var size = Act.size(root), web = hxmc.Platform.os() == 3;
 		window = context.run(() -> new UiWindow({title: size.title ?? "helder", width: size.width ?? (web ? 0 : 800), height: size.height ?? (web ? 0 : 600)}));
 		window.screen = context;

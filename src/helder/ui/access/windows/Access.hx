@@ -188,7 +188,6 @@ class Access {
 		if (c.nodes.length > 0 || c.removed.length > 0) parents = t.parents();
 		var said = t.announcements(old);
 		tree = t;
-		annotate();
 		if (log != null) log('update: ${c.nodes.length} changed, listening ${Uia.UiaClientsAreListening()}, ${old == null ? "first" : "again"}');
 		if (old == null || Uia.UiaClientsAreListening() == 0) return;
 		for (n in c.nodes) {
@@ -200,32 +199,6 @@ class Access {
 			raise(block(s.id), 20024); // UIA_LiveRegionChangedEventId
 	}
 
-	// the platform's editors' EDITs named as their fields are (MSAA's dynamic
-	// annotation, IAccPropServices: UI Automation's proxy of an EDIT reads
-	// its name there), when that changed
-	final named = new Map<String, String>();
-	static var props = Ptr.nil();
-
-	function annotate() {
-		for (e in @:privateAccess helder.ui.platform.windows.Views.editors) {
-			var node:Null<Node> = cast e.listener;
-			if (node == null || !@:privateAccess e.shown) continue;
-			var n = tree.nodes.get(@:privateAccess node.accessId);
-			if (n == null) continue;
-			var h:Ptr = @:privateAccess e.hwnd, k = key(h);
-			if (named.get(k) == n.name) continue;
-			named.set(k, n.name);
-			if (props.isNull()) Arena.scoped(a -> {
-				var out:Ptr<Ptr> = a.alloc(8);
-				out.value = Ptr.nil();
-				Ole32.CoCreateInstance(guidOf("b5f8350b-0548-48b1-a6ee-88bd00b4a5e7"), Ptr.nil(), 1, guidOf("6e26e776-04f0-495d-80e4-3330352e3169"), out);
-				props = out.value;
-			});
-			if (props.isNull()) return;
-			// (OBJID_CLIENT, CHILDID_SELF, PROPID_ACC_NAME)
-			Arena.scoped(a -> AccProps.SetHwndPropStr(props, h, -4, 0, guidOf("608d3df8-8128-4aa7-a428-f55e49267291"), a.wstring(n.name)));
-		}
-	}
 
 	static final guids = new Map<String, Ptr>();
 
@@ -541,10 +514,6 @@ class Access {
 		var a = adapter(self), n = node(self);
 		if (a == null || n == null) return NOT_AVAILABLE;
 		if (n.id == a.tree.root) return Uia.UiaHostProviderFromHwnd(a.hwnd, out);
-		// (a field the platform's editor shows: its EDIT's element merged with ours, not a second, unnamed one)
-		var node = a.tree.node(n.id);
-		for (e in @:privateAccess helder.ui.platform.windows.Views.editors)
-			if (@:privateAccess e.shown && e.listener == cast node) return Uia.UiaHostProviderFromHwnd(@:privateAccess e.hwnd, out);
 		return S_OK;
 	}
 
