@@ -9119,7 +9119,7 @@
 		"css/css-values/calc-width-block-1.html": {},
 		"css/css-values/calc-width-block-intrinsic-1.html": {},
 		"css/css-values/calc-width-table-auto-1.html": {},
-		"css/css-values/calc-width-table-fixed-1.html": {"pending":"tables: 880 pixels differ (by up to 255)"},
+		"css/css-values/calc-width-table-fixed-1.html": {},
 		"css/css-values/cap-unit-001.html": {},
 		"css/css-values/ch-unit-001.html": {},
 		"css/css-values/ch-unit-008.html": {},

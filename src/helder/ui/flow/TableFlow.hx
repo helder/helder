@@ -491,19 +491,23 @@ class TableFlow implements FormattingContext {
 	}
 
 	// (table-layout: fixed, §17.5.2.1: the columns' widths, else the first row's cells', the rest shared)
+	// (a width the fixed layout takes: a calc() of a length and a percentage auto, as Chromium has it)
+	static function fixedWidth(l:Len, w:Float):Float
+		return l.match(Calc(_)) ? Math.NaN : Lens.resolve(l, w, Math.NaN);
+
 	static function fixedLayout(g:Grid, w:Float):Array<Float> {
 		var out = [for (_ in 0...g.columns) Math.NaN];
 		for (c in 0...g.columns) {
 			var col = g.colBoxes[c] ?? g.colGroups[c];
 			if (col != null) {
-				var v = Lens.resolve(col.style.model().width, w, Math.NaN);
+				var v = fixedWidth(col.style.model().width, w);
 				if (!Math.isNaN(v)) out[c] = v;
 			}
 		}
 		for (cell in g.cells) {
 			if (cell.row != 0) continue;
 			var s = cell.box.style.model();
-			var v = Lens.resolve(s.width, w, Math.NaN);
+			var v = fixedWidth(s.width, w);
 			if (Math.isNaN(v)) continue;
 			if (!s.borderBox) v += bpx(cell.box) + delta(g, cell);
 			var per = (v - g.spacingH * (cell.cols - 1)) / cell.cols;
