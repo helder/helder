@@ -85,8 +85,8 @@ class Borders {
 
 	// A dashed or dotted line filling x, y, w, h, along it across, else down, from its end back (Chromium's
 	// StrokeData): a dash twice as long as the line is thick and a gap as long, three and two times under 3;
-	// dots as wide as it, round from 3, with gaps as wide; spaced so it ends as it starts, on one (a thin dotted
-	// line's dots and gaps alike, whole pixels where they fit); too short for two dashes: solid
+	// dots as wide as it, round past 3, with gaps as wide; spaced so it ends as it starts, on one (a thin dotted
+	// line's otherwise); too short for two dashes: solid
 	public static function dashes(p:Painter, x:Float, y:Float, w:Float, h:Float, across:Bool, dotted:Bool, color:Int, back = false) {
 		if (w <= 0 || h <= 0 || color >>> 24 == 0) return;
 		var thick = across ? h : w, long = across ? w : h, path = new Path();
@@ -96,15 +96,19 @@ class Borders {
 			p.fill(path, Paint.solid(color));
 			return;
 		}
-		if (dotted && thick < 3) {
+		// (thin dotted: square dots; one pixel wide, its dots and gaps alike over its length; two or three, whole
+		// dots a dot apart from half a dot in, as Chromium draws them)
+		var at = 0.0;
+		if (dotted && thick < 2) {
 			var period = long / Math.max(1, Math.round(long / (2 * thick)));
 			dash = gap = period / 2;
-		} else
+		} else if (dotted && thick <= 3)
+			at = Math.ffloor(thick / 2);
+		else
 			gap = fit(long, dash, gap);
-		var at = 0.0;
 		while (at < long - 0.01) {
 			var end = Math.min(long, at + dash), from = back ? long - end : at, to = back ? long - at : end;
-			if (dotted && thick >= 3) {
+			if (dotted && thick > 3) {
 				var r = thick / 2;
 				path.arc(across ? x + from + r : x + r, across ? y + r : y + from + r, r, 0, 2 * Math.PI);
 				path.close();
