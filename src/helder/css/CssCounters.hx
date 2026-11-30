@@ -358,8 +358,23 @@ class CssCounters implements CssCounting {
 		return t;
 	}
 
-	// (Content 3 §3.4: the depth's pair, the last one past the list's end; auto: English's)
 	function quote(kind:String, s:CssStyle):String {
+		return switch kind {
+			case "open-quote": pair(s, quotes++)[0];
+			case "no-open-quote":
+				quotes++;
+				"";
+			case "close-quote" if (quotes > 0): pair(s, --quotes)[1];
+			case "no-close-quote" if (quotes > 0):
+				quotes--;
+				"";
+			case _: "";
+		}
+	}
+
+	// The open and close quotes at a depth, Content 3 §3.4: the depth's pair, the last one past the list's end;
+	// auto: English's.
+	public static function pair(s:CssStyle, depth:Int):Array<String> {
 		var pairs = switch s.terms(Quotes) {
 			case [Keyword("none")]: [];
 			case [Keyword("auto")] | [Keyword("match-parent")]: AUTO;
@@ -370,19 +385,7 @@ class CssCounters implements CssCounting {
 				}].filter(x -> x != null);
 				[for (k in 0...Std.int(strings.length / 2)) [strings[2 * k], strings[2 * k + 1]]];
 		}
-		inline function pair(depth:Int):Array<String>
-			return pairs.length == 0 ? ["", ""] : pairs[depth < pairs.length ? depth : pairs.length - 1];
-		return switch kind {
-			case "open-quote": pair(quotes++)[0];
-			case "no-open-quote":
-				quotes++;
-				"";
-			case "close-quote" if (quotes > 0): pair(--quotes)[1];
-			case "no-close-quote" if (quotes > 0):
-				quotes--;
-				"";
-			case _: "";
-		}
+		return pairs.length == 0 ? ["", ""] : pairs[depth < pairs.length ? depth : pairs.length - 1];
 	}
 
 	// (a quote's text at the depth, the depth left as it is: string-set's)

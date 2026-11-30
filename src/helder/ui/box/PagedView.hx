@@ -449,7 +449,7 @@ class PagedView {
 		inline function value(n:String):Int
 			return n == "page" ? number : n == "pages" ? pages.length : values.get(n) ?? 0;
 		var s = new CssBoxStyle(css);
-		var kids:Array<Box> = [], text = new StringBuf();
+		var kids:Array<Box> = [], text = new StringBuf(), depth = 0;
 		function flush() {
 			if (text.length == 0) return;
 			var t = new Box(Text, s);
@@ -460,6 +460,14 @@ class PagedView {
 		for (item in items) switch item {
 			case Text(t): text.add(t);
 			case Counter(n, style) | Counters(n, _, style): text.add(tree.counters.format(value(n), style));
+			case Quote(kind):
+				switch kind {
+					case "open-quote": text.add(helder.css.CssCounters.pair(css, depth++)[0]);
+					case "no-open-quote": depth++;
+					case "close-quote" if (depth > 0): text.add(helder.css.CssCounters.pair(css, --depth)[1]);
+					case "no-close-quote" if (depth > 0): depth--;
+					case _:
+				}
 			case StringValue(n, which): text.add(strings.value(n, which) ?? "");
 			case RunningElement(n, which):
 				var b = running.value(n, which);
@@ -544,8 +552,9 @@ class PagedView {
 		var style = new CssBoxStyle(page.style.style);
 		Backgrounds.paint(p, style, 0, 0, w + 2 * b, h + 2 * b, image, null, false, false, false, false, svg);
 		Borders.paint(p, style, b + m[3], b + m[0], w - m[1] - m[3], h - m[0] - m[2]);
+		marginsOf(page, p, b, snap, true);
 		if (page.root >= 0) contentOf(i, p, snap);
-		marginsOf(page, p, b, snap);
+		marginsOf(page, p, b, snap, false);
 		if (turn != null) p.restore();
 	}
 
@@ -579,12 +588,17 @@ class PagedView {
 		p.restore();
 	}
 
-	// (its margin boxes, over its content, from the bleed box's top left)
-	function marginsOf(page:Page, p:Painter, bleed:Float, snap:Bool) {
-		if (page.boxes.length == 0) return;
+	// (its margin boxes from the bleed box's top left: those at a negative z-index under its content, the others
+	// over it; each by its z-index, Paged Media 3 §5.4)
+	function marginsOf(page:Page, p:Painter, bleed:Float, snap:Bool, below:Bool) {
+		inline function z(f:Int):Int
+			return fragments.box(f).style.zIndex() ?? 0;
+		var boxes = [for (f in page.boxes) if ((z(f) < 0) == below) f];
+		if (boxes.length == 0) return;
+		haxe.ds.ArraySort.sort(boxes, (a, b) -> z(a) - z(b));
 		p.save();
 		p.translate(bleed, bleed);
-		for (f in page.boxes) {
+		for (f in boxes) {
 			var painter = new BoxPainter(fragments, new PaintOrder(fragments, f), image, svg);
 			painter.snap = snap;
 			painter.shapes = false;
