@@ -949,6 +949,12 @@ class DocumentView {
 	// over that area, under everything).
 	public function paint(p:Painter, ?area:Array<Float>) {
 		p.clear(options.background ?? 0xFFFFFFFF);
+		// (a root without a box, display: none: its background the canvas's still, as Chromium paints it)
+		if (tree != null && tree.root == null && styles != null && document.documentElement != null) {
+			var s = new CssBoxStyle(styles.computed(document.documentElement));
+			var all = area == null ? [0.0, 0.0, p.width * 1.0, p.height * 1.0] : [area[0], area[1], area[2] - area[0], area[3] - area[1]];
+			Backgrounds.paint(p, s, 0, 0, all[2], all[3], image, all, false, false, false, false, svg);
+		}
 		if (order == null) return;
 		var bp = new BoxPainter(fragments, order, image, svg);
 		if (area != null) {
