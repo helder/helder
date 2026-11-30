@@ -362,6 +362,10 @@ class PagedView {
 		var assigned = new haxe.ds.ObjectMap<helder.dom.Element, Bool>();
 		var flow = Contexts.all().flow;
 		var number = 0;
+		// (the page context's other counters, Paged Media 3 §4.6: the root element's, incremented on each page
+		// unless the page resets them for itself)
+		var root = document.documentElement, kept = new Map<String, Int>();
+		if (root != null && styles != null) count(styles.computed(root), kept, kept);
 		for (page in pages) {
 			strings.page();
 			running.page();
@@ -370,9 +374,11 @@ class PagedView {
 			if (page.root >= 0) assign(page.root, strings, running, assigned, {shown: false});
 			number = counter(page, number);
 			page.number = number;
+			var own = new Map<String, Int>();
+			count(page.style.style, kept, own);
 			var boxes = new Map<String, Box>();
 			for (name in PageMargins.NAMES) {
-				var b = marginBox(page, name, strings, running, number);
+				var b = marginBox(page, name, strings, running, number, kept, own);
 				if (b != null) boxes.set(name, b);
 			}
 			var w = page.style.width, h = page.style.height;
@@ -392,6 +398,19 @@ class PagedView {
 		if (!incremented) value++;
 		for (c in CssItems.counters(css.terms(CounterSet))) if (c.name == "page") value = c.value ?? 0;
 		return value;
+	}
+
+	// (counter-reset, -increment and -set but page's and pages': a reset's counters into own, the others' changed
+	// where they are, own's first, else kept's)
+	static function count(css:helder.css.CssStyle, kept:Map<String, Int>, own:Map<String, Int>) {
+		inline function skip(n:String):Bool
+			return n == "page" || n == "pages" || n == "none";
+		for (c in CssItems.counters(css.terms(CounterReset))) if (!skip(c.name)) own.set(c.name, c.value ?? 0);
+		for (c in CssItems.counters(css.terms(CounterIncrement))) if (!skip(c.name)) {
+			var to = own.exists(c.name) ? own : kept;
+			to.set(c.name, (to.get(c.name) ?? 0) + (c.value ?? 1));
+		}
+		for (c in CssItems.counters(css.terms(CounterSet))) if (!skip(c.name)) (own.exists(c.name) ? own : kept).set(c.name, c.value ?? 0);
 	}
 
 	// (string-set's and running elements' assignments on a page, in its fragments' order; at its start
@@ -418,10 +437,17 @@ class PagedView {
 
 	// (a margin box with content, null without: its text, counter(page) and counter(pages), string() and
 	// element() as the page has them, images; text beside a running element's blocks in blocks of its own)
-	function marginBox(page:Page, name:String, strings:CssRunning<String>, running:CssRunning<Box>, number:Int):Null<Box> {
+	function marginBox(page:Page, name:String, strings:CssRunning<String>, running:CssRunning<Box>, number:Int, kept:Map<String, Int>,
+			own:Map<String, Int>):Null<Box> {
 		var css = styles.marginBoxStyle(page.index, page.name, page.left, page.blank, name);
 		var items = css == null ? null : CssItems.content(css.terms(Content));
 		if (items == null) return null;
+		// (its counters: the page's, its own resets and changes for itself alone; counters() its innermost too)
+		var values = kept.copy();
+		for (k => v in own) values.set(k, v);
+		count(css, new Map(), values);
+		inline function value(n:String):Int
+			return n == "page" ? number : n == "pages" ? pages.length : values.get(n) ?? 0;
 		var s = new CssBoxStyle(css);
 		var kids:Array<Box> = [], text = new StringBuf();
 		function flush() {
@@ -433,8 +459,7 @@ class PagedView {
 		}
 		for (item in items) switch item {
 			case Text(t): text.add(t);
-			case Counter("page", style): text.add(tree.counters.format(number, style));
-			case Counter("pages", style): text.add(tree.counters.format(pages.length, style));
+			case Counter(n, style) | Counters(n, _, style): text.add(tree.counters.format(value(n), style));
 			case StringValue(n, which): text.add(strings.value(n, which) ?? "");
 			case RunningElement(n, which):
 				var b = running.value(n, which);
