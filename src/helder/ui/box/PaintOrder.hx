@@ -1,6 +1,7 @@
 package helder.ui.box;
 
 import helder.canvas.Matrix;
+import helder.css.CssContain;
 
 // The order fragments paint in, CSS 2.1 Appendix E: per stacking context
 // its own background, its negative z-index children, its in-flow blocks'
@@ -624,15 +625,27 @@ class PaintOrder {
 		return false;
 	}
 
-	// (an overflow clip around a box's contents: its padding box)
+	// (an overflow clip around a box's contents: its padding box; the root's overflow is the viewport's, Overflow 3
+	// §3.3, nothing of its own, and the body's where the root's is visible; neither where either is contained,
+	// Contain 2 §3.2)
 	function clip(id:Int, b:Box, x:Float, y:Float):Int {
 		if (!b.style.clips || b.kind == Inline) return state;
+		if (b.parent == null && !contained(b)) return state;
+		if (b.parent != null && b.parent.parent == null && !b.parent.style.clips && body(b) && !contained(b) && !contained(b.parent)) return state;
 		var e = b.cellBorders ?? b.style.model().border;
 		var r = [x + e[3], y + e[0], f.width(id) - e[1] - e[3], f.height(id) - e[0] - e[2]];
 		var saved = state;
 		var st = push(CLIP, 1, null, r, id);
 		state = saved;
 		return st;
+	}
+
+	static inline function contained(b:Box):Bool
+		return b.style.containment != None;
+
+	static function body(b:Box):Bool {
+		var n = BoxTree.nodeOf(b);
+		return n != null && n.nodeType == helder.dom.Node.ELEMENT_NODE && (cast n : helder.dom.Element).localName == "body";
 	}
 
 	// (a context's descendants in flow: blocks, lines, and what paints apart)
