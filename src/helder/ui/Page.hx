@@ -1,0 +1,583 @@
+package helder.ui;
+
+import haxe.Timer;
+import helder.dom.Document;
+import helder.dom.Element;
+import helder.dom.ElementState;
+import helder.dom.FocusEvent;
+import helder.dom.Node as DomNode;
+import helder.os.Mods;
+import helder.os.PointerType;
+import helder.ui.access.AccessNode;
+import helder.ui.access.AccessTree;
+import helder.ui.box.DocumentAccess;
+import helder.ui.box.DocumentView;
+import helder.ui.box.DocumentView.DocumentCascade;
+import helder.ui.box.DocumentView.DocumentViewOptions;
+import helder.ui.box.DomInput;
+import helder.ui.box.UiPainter;
+import helder.ui.draw.Damage;
+import helder.ui.draw.TextureCanvas;
+
+// A window's document, its root (no tree of helder.ui nodes around it):
+// styled, laid out at the window's size and painted by the engine
+// (DocumentView), scrolled as a page is (the viewport; its scroll
+// containers by DocumentView), drawn onto the window's canvas each frame.
+// The platform's input comes in as calls (pointerDown, wheel, keyDown...)
+// and goes to the document's elements as DOM events (DomInput): hover and
+// active on the element under the pointer and its ancestors, focus on what
+// takes it (Tab between them, :focus-visible), a click on the nearest
+// element both the press and the release were in, a link followed
+// (onLink), text selected by a drag. Its accessibility tree is the
+// document's (DocumentAccess). Its styles are compiled ones (CompiledStyles)
+// until the program opens the world (HtmlOpen: the cascade's).
+@:access(helder.ui.box.DocumentView)
+class Page {
+	public final view:DocumentView;
+	public var document(get, never):Document;
+	public var width(default, null):Float;
+	public var height(default, null):Float;
+	// the window's pixels a unit
+	public var scale = 1.0;
+	// the viewport's scroll
+	public var scrollX(default, null) = 0.0;
+	public var scrollY(default, null) = 0.0;
+	public var needsFrame(default, null) = true;
+	public var cursor(default, null):Cursor = Auto;
+	// the modifier keys held, the pointer's last place
+	public var mods(default, null):Mods = Mods.NONE;
+	public var pointerX(default, null) = 0.0;
+	public var pointerY(default, null) = 0.0;
+	// the focus moved by the keyboard: its ring shows
+	public var focusVisible(default, null) = false;
+	// what copies text out (the window's: UiWindow sets it)
+	public var clipboard:Null<ClipboardHost> = null;
+	// an <a href> followed: its URL resolved against the document's, the element
+	public var onLink:Null<(url:String, a:Element) -> Void> = null;
+	// the text selected, from one DOM position to another (null: none)
+	public var selection(default, null):Null<{from:DomPosition, to:DomPosition}> = null;
+	public final stats = new helder.ui.box.DocumentNode.DocumentStats();
+	public var focused(default, null):Null<Element> = null;
+
+	final painter = new UiPainter(null, 0, 0);
+	final options:DocumentViewOptions;
+	final damage = new Damage();
+	var laidWidth = Math.NaN;
+	var laidHeight = Math.NaN;
+	var docHeight = 0.0;
+	var docWidth = 0.0;
+	var hoverChain:Array<Element> = [];
+	var pressed:Null<Element> = null;
+	var anchor:Null<DomPosition> = null;
+	var dragged = false;
+	var seen = -1;
+	// (the cascade documents are styled by once the world is opened: HtmlOpen's, every page's from then on)
+	@:noCompletion public static var opener(default, null):Null<DocumentCascade> = null;
+	static final pages:Array<Page> = [];
+
+	public function new(width:Float, height:Float, ?document:Document, ?options:DocumentViewOptions) {
+		this.width = width;
+		this.height = height;
+		this.options = options ?? {};
+		if (this.options.contexts == null) this.options.contexts = helder.ui.flow.Contexts.used();
+		if (this.options.counters == null)
+			this.options.counters = s -> DocumentView.counted != null ? DocumentView.counted(s) : new helder.css.CssNoCounters();
+		var d = document ?? new Document().implementation.createHTMLDocument();
+		view = new DocumentView(d, opener ?? compiled, this.options);
+		view.onChange = requestFrame;
+		pages.push(this);
+	}
+
+	static function compiled(_, _, _):helder.ui.box.DocumentStyles
+		return new CompiledStyles();
+
+	// (the world opened: documents styled by c, those shown already too)
+	@:noCompletion public static function openWorld(c:DocumentCascade) {
+		opener = c;
+		for (p in pages) {
+			p.view.recascade(c);
+			p.laidWidth = Math.NaN;
+			p.requestFrame();
+		}
+	}
+
+	inline function get_document():Document
+		return view.document;
+
+	// let go: no longer opened by the world's cascade
+	public function dispose()
+		pages.remove(this);
+
+	public function requestFrame()
+		needsFrame = true;
+
+	public function resize(w:Float, h:Float) {
+		if (w == width && h == height) return;
+		width = w;
+		height = h;
+		requestFrame();
+	}
+
+	// ---- the frame
+
+	// what changed since the last frame made good: the program's writes (helder.view's graph), the
+	// document's changes restyled and laid out, the viewport's scroll kept in it
+	public function update() {
+		helder.view.graph.Graph.flush();
+		if (view.styles != null) {
+			view.watch();
+			var m = view.mutations();
+			if (m != seen) {
+				seen = m;
+				Ui.accessEpoch++;
+			}
+			var t0 = Timer.stamp();
+			var redo = view.update();
+			if (redo != DocumentView.NOTHING) {
+				stats.restyled(Timer.stamp() - t0, redo);
+				requestFrame();
+			}
+		}
+		if (width != laidWidth || height != laidHeight || view.styles == null) {
+			var t0 = Timer.stamp();
+			view.layout(width, height);
+			view.watch();
+			stats.laid(Timer.stamp() - t0);
+			laidWidth = width;
+			laidHeight = height;
+			requestFrame();
+		}
+		measure();
+		scrollTo(scrollX, scrollY);
+	}
+
+	// (the document's extent: its root's margin box, or what overflows it, as far as anything paints)
+	function measure() {
+		var f = view.fragments, r = view.root;
+		if (r < 0) {
+			docHeight = docWidth = 0;
+			return;
+		}
+		var b = view.tree.root;
+		var h = f.y(r) + f.height(r) + Math.max(0, b.bottomPositive + b.bottomNegative);
+		var ink = f.y(r) + f.inkBottom(r);
+		docHeight = ink > h && ink < Math.POSITIVE_INFINITY ? ink : h;
+		docWidth = f.x(r) + f.width(r);
+	}
+
+	// The viewport scrolled to (x, y), within the document.
+	public function scrollTo(x:Float, y:Float) {
+		var nx = Math.max(0, Math.min(x, docWidth - width)), ny = Math.max(0, Math.min(y, docHeight - height));
+		if (nx == scrollX && ny == scrollY) return;
+		scrollX = nx;
+		scrollY = ny;
+		Ui.accessEpoch++;
+		requestFrame();
+	}
+
+	// The frame drawn on canvas: the document's part in the viewport, its scrollbar, the selection.
+	public function paint(canvas:Canvas) {
+		needsFrame = false;
+		var g = Std.downcast(canvas, TextureCanvas);
+		if (g != null && g.keeps()) {
+			// (no layers yet: every frame drawn whole)
+			damage.clear();
+			damage.everything();
+			g.damage(damage);
+			g.redraw(0);
+		}
+		var t0 = Timer.stamp();
+		canvas.pushClip(0, 0, width, height, 0);
+		canvas.translate(-scrollX, -scrollY);
+		var x0 = scrollX, y0 = scrollY, x1 = scrollX + width, y1 = scrollY + height;
+		if (view.order != null) {
+			view.paints(y0, y1);
+			painter.begin(canvas, Math.ceil(Math.max(width, docWidth)), Math.ceil(Math.max(height, docHeight)), scale, x0, y0, x1, y1);
+			view.paint(painter, [x0, y0, x1, y1]);
+			painter.end();
+		}
+		if (selection != null)
+			for (r in view.selection(selection.from, selection.to, y0, y1)) canvas.rect(r.x, r.y, r.width, r.height, 0, SELECTION, 0, 0);
+		canvas.translate(scrollX, scrollY);
+		bar(canvas);
+		canvas.popClip();
+		if (g != null && g.keeps()) g.redraw(-1);
+		stats.painted(Timer.stamp() - t0, painter.rasters);
+	}
+
+	static inline var SELECTION:helder.gfx.Color = 0x663B82F6;
+
+	// (the viewport's scrollbar where the document is taller than it: overlay, at its right)
+	function bar(canvas:Canvas) {
+		if (docHeight <= height + 0.5) return;
+		var h = Math.max(24, height * height / docHeight), y = (height - h) * scrollY / (docHeight - height);
+		canvas.rect(width - 8, y + 2, 6, h - 4, 3, 0x66000000, 0, 0);
+	}
+
+	// ---- input
+
+	static function elementOf(n:Null<DomNode>):Null<Element> {
+		while (n != null && n.nodeType != DomNode.ELEMENT_NODE) n = n.parentNode;
+		return cast n;
+	}
+
+	// (where an event goes: the element, else the document's body or root)
+	function target(el:Null<Element>):Null<Element>
+		return el ?? document.body ?? document.documentElement;
+
+	// (what is under a point of the window: a text position, or an element)
+	function at(x:Float, y:Float):Null<{node:DomNode, offset:Int}>
+		return view.order == null ? null : view.hit(x + scrollX, y + scrollY);
+
+	// (a pointer event and its mouse one: false when either's default was prevented)
+	function fire(el:Null<Element>, kind:String, x:Float, y:Float, button:Int, id:Int, type:PointerType, pressure:Float):Bool {
+		var t = target(el);
+		if (t == null) return true;
+		var ok = DomInput.fire(t, DomInput.pointerAt("pointer" + kind, x, y, button, mods, id, type, pressure));
+		return ok && DomInput.fire(t, DomInput.pointerAt("mouse" + kind, x, y, button, mods, id, type, pressure)) && ok;
+	}
+
+	public function pointerMove(x:Float, y:Float, id = 0, pressure = 1.0, at = -1.0) {
+		pointerX = x;
+		pointerY = y;
+		var h = this.at(x, y);
+		var el = elementOf(h?.node);
+		hover(el, x, y);
+		fire(pressed ?? el, "move", x, y, 0, id, Mouse, pressure);
+		if (anchor != null) {
+			var to = view.position(x + scrollX, y + scrollY);
+			if (to != null && (to.node != anchor.node || to.offset != anchor.offset)) {
+				dragged = true;
+				setSelection(anchor, to);
+			}
+		}
+		requestFrame();
+	}
+
+	// the pointer out of the window
+	public function pointerLeave()
+		hover(null, pointerX, pointerY);
+
+	// (the element under the pointer and its ancestors hovered, the others not; the cursor its)
+	function hover(el:Null<Element>, x:Float, y:Float) {
+		var chain = [];
+		var n = el;
+		while (n != null) {
+			chain.push(n);
+			n = n.parentElement;
+		}
+		if (chain.length == hoverChain.length && (chain.length == 0 || chain[0] == hoverChain[0])) return;
+		var was = hoverChain.length > 0 ? hoverChain[0] : null;
+		if (was != null) {
+			for (k in ["pointerout", "mouseout"]) DomInput.fire(was, DomInput.pointerAt(k, x, y, 0, mods, 0, Mouse, 0, el));
+			for (h in hoverChain) if (chain.indexOf(h) < 0) for (k in ["pointerleave", "mouseleave"]) DomInput.fire(h, DomInput.pointerAt(k, x, y, 0, mods, 0, Mouse, 0, el));
+		}
+		if (el != null) {
+			for (k in ["pointerover", "mouseover"]) DomInput.fire(el, DomInput.pointerAt(k, x, y, 0, mods, 0, Mouse, 0, was));
+			var i = chain.length;
+			while (--i >= 0) if (hoverChain.indexOf(chain[i]) < 0) for (k in ["pointerenter", "mouseenter"]) DomInput.fire(chain[i], DomInput.pointerAt(k, x, y, 0, mods, 0, Mouse, 0, was));
+		}
+		for (h in hoverChain) if (chain.indexOf(h) < 0) h.setState(ElementState.HOVER, false);
+		for (h in chain) h.setState(ElementState.HOVER, true);
+		hoverChain = chain;
+		cursor = cursorOf(el);
+		requestFrame();
+	}
+
+	function cursorOf(el:Null<Element>):Cursor {
+		if (el == null || view.styles == null) return Auto;
+		return switch view.styles.keyword(el, helder.css.CssProperty.Cursor) {
+			case "pointer": Pointer;
+			case "text": Text;
+			case "auto": link(el) != null ? Pointer : Auto;
+			case "default": Default;
+			case "move": Move;
+			case "crosshair": Crosshair;
+			case "not-allowed": NotAllowed;
+			case "grab": Grab;
+			case "grabbing": Grabbing;
+			case _: Auto;
+		}
+	}
+
+	// true: something under it took the press
+	public function pointerDown(x:Float, y:Float, button:Int, id = 0, type:PointerType = Mouse, pressure = 1.0, at = -1.0):Bool {
+		pointerX = x;
+		pointerY = y;
+		// (the primary button: 1, a script's 0; not the middle's or the secondary's)
+		if (button > 1) return false;
+		var h = this.at(x, y);
+		var el = elementOf(h?.node);
+		pressed = el;
+		var defaults = fire(el, "down", x, y, button, id, type, pressure);
+		var n = el;
+		while (n != null) {
+			n.setState(ElementState.ACTIVE, true);
+			n = n.parentElement;
+		}
+		if (defaults) {
+			anchor = h != null && h.offset >= 0 ? {node: h.node, offset: h.offset} : view.position(x + scrollX, y + scrollY);
+			dragged = false;
+			if (selection != null) setSelection(null, null);
+			focusOn(focusTarget(el), false);
+		}
+		requestFrame();
+		return el != null;
+	}
+
+	public function pointerUp(x:Float, y:Float, button:Int, id = 0, at = -1.0) {
+		var el = pressed;
+		pressed = null;
+		var n = el;
+		while (n != null) {
+			n.setState(ElementState.ACTIVE, false);
+			n = n.parentElement;
+		}
+		anchor = null;
+		var over = elementOf(this.at(x, y)?.node);
+		fire(el ?? over, "up", x, y, button, id, Mouse, 0);
+		// (a click at the nearest element both the press and the release were in)
+		var both = common(el, over);
+		if (button <= 1 && both != null && DomInput.fire(both, DomInput.pointerAt("click", x, y, button, mods, id, Mouse, 0)) && !dragged) {
+			var a = link(el);
+			if (a != null && over != null && link(over) == a) follow(a);
+		}
+		requestFrame();
+	}
+
+	public function pointerCancel(id:Int) {
+		var el = pressed;
+		pressed = null;
+		anchor = null;
+		var n = el;
+		while (n != null) {
+			n.setState(ElementState.ACTIVE, false);
+			n = n.parentElement;
+		}
+		if (el != null) DomInput.fire(el, DomInput.pointerAt("pointercancel", pointerX, pointerY, 0, mods, id, Mouse, 0));
+		requestFrame();
+	}
+
+	static function common(a:Null<Element>, b:Null<Element>):Null<Element> {
+		var n = a;
+		while (n != null && b != null && !n.contains(b)) n = n.parentElement;
+		return b == null ? null : n;
+	}
+
+	// A wheel or a trackpad's scroll at (x, y): a scroll container in the document under it, else the viewport.
+	public function wheel(x:Float, y:Float, deltaX:Float, deltaY:Float, eased = false, mods = -1, phase = 0, momentum = 0, time = -1.0) {
+		if (mods >= 0) this.mods = mods;
+		var t = target(elementOf(at(x, y)?.node));
+		if (t != null && !DomInput.fire(t, DomInput.wheelAt(x, y, deltaX, deltaY, this.mods))) return;
+		if (view.order != null && view.scrollBy(x + scrollX, y + scrollY, deltaX, deltaY) != null) {
+			Ui.accessEpoch++;
+			view.spans.fresh = true;
+			requestFrame();
+			return;
+		}
+		scrollTo(scrollX + deltaX, scrollY + deltaY);
+	}
+
+	// ---- the selection
+
+	// (the selection from one position to another, painted again; null: none)
+	function setSelection(from:Null<DomPosition>, to:Null<DomPosition>) {
+		selection = from == null || to == null ? null : {from: from, to: to};
+		requestFrame();
+	}
+
+	// the text selected, as it reads in the DOM (each text node's part in tree order)
+	public function selectedText():String {
+		var s = selection;
+		if (s == null) return "";
+		var from = s.from, to = s.to;
+		if (from.node.compareDocumentPosition(to.node) & DomNode.DOCUMENT_POSITION_PRECEDING != 0
+			|| from.node == to.node && to.offset < from.offset) {
+			var t = from;
+			from = to;
+			to = t;
+		}
+		var out = new StringBuf(), n:Null<DomNode> = from.node;
+		while (n != null) {
+			if (n.nodeType == DomNode.TEXT_NODE) {
+				var d:String = (cast n : helder.dom.Text).data;
+				var a = n == from.node ? from.offset : 0, b = n == to.node ? to.offset : d.length;
+				if (b > a) out.add(d.substring(a, b));
+			}
+			if (n == to.node) break;
+			n = next(n);
+		}
+		return out.toString();
+	}
+
+	static function next(n:DomNode):Null<DomNode> {
+		if (n.firstChild != null) return n.firstChild;
+		while (n != null) {
+			if (n.nextSibling != null) return n.nextSibling;
+			n = n.parentNode;
+		}
+		return null;
+	}
+
+	// (the <a href> it is in)
+	static function link(el:Null<Element>):Null<Element> {
+		while (el != null) {
+			if (el.localName == "a" && el.hasAttribute("href")) return el;
+			el = el.parentElement;
+		}
+		return null;
+	}
+
+	function follow(a:Element) {
+		var href = a.getAttribute("href");
+		if (StringTools.startsWith(href, "#")) {
+			var target = document.getElementById(href.substr(1));
+			if (target != null) reveal(target, true);
+		}
+		if (onLink != null) onLink(helder.css.CssUrl.resolve(options.url, href), a);
+	}
+
+	// ---- the keyboard
+
+	static function takesFocus(el:Element):Bool
+		return helder.ui.access.HtmlRoles.takesFocus(el);
+
+	static function focusTarget(el:Null<Element>):Null<Element> {
+		while (el != null && !takesFocus(el)) el = el.parentElement;
+		return el;
+	}
+
+	// (the focus on el, :focus-visible as a key moved it, :focus-within up from it)
+	function focusOn(el:Null<Element>, visible:Bool) {
+		var was = focused;
+		if (was == el) return;
+		if (was != null) {
+			was.setState(ElementState.FOCUS | ElementState.FOCUS_VISIBLE, false);
+			var n = was;
+			while (n != null) {
+				n.setState(ElementState.FOCUS_WITHIN, false);
+				n = n.parentElement;
+			}
+		}
+		focused = el;
+		focusVisible = visible;
+		Ui.accessEpoch++;
+		if (was != null) {
+			DomInput.fire(was, new FocusEvent("blur", {relatedTarget: el}));
+			DomInput.fire(was, new FocusEvent("focusout", {bubbles: true, relatedTarget: el}));
+		}
+		if (el != null) {
+			DomInput.fire(el, new FocusEvent("focus", {relatedTarget: was}));
+			DomInput.fire(el, new FocusEvent("focusin", {bubbles: true, relatedTarget: was}));
+			el.setState(ElementState.FOCUS | (visible ? ElementState.FOCUS_VISIBLE : 0), true);
+			var n = el;
+			while (n != null) {
+				n.setState(ElementState.FOCUS_WITHIN, true);
+				n = n.parentElement;
+			}
+		}
+		requestFrame();
+	}
+
+	public function keyDown(key:Int, mods:Int) {
+		this.mods = mods;
+		var t = target(focused);
+		if (t != null && !DomInput.fire(t, DomInput.key("keydown", key, this.mods))) return;
+		if (key == Key.TAB) {
+			var back = this.mods.has(Shift);
+			var all = [], n:Null<DomNode> = document.documentElement;
+			while (n != null) {
+				if (n.nodeType == DomNode.ELEMENT_NODE && takesFocus(cast n) && view.boxesOf(n).length > 0) all.push((cast n : Element));
+				n = next(n);
+			}
+			if (all.length == 0) return;
+			var i = focused == null ? -1 : all.indexOf(focused);
+			var j = back ? (i <= 0 ? all.length - 1 : i - 1) : (i + 1) % all.length;
+			focusOn(all[j], true);
+			reveal(all[j]);
+		} else if ((key == Key.ENTER || key == Key.SPACE) && focused != null) {
+			var a = link(focused);
+			if (a != null && key == Key.ENTER) follow(a) else if (key == Key.SPACE && focused.localName == "button" || key == Key.ENTER && a == null)
+				DomInput.fire(focused, new helder.dom.MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1}));
+		} else if (key == "c".code && (this.mods.has(Meta) || this.mods.has(Control)) && selection != null && clipboard != null) {
+			clipboard.write(selectedText());
+		}
+		requestFrame();
+	}
+
+	public function keyUp(key:Int, mods:Int) {
+		this.mods = mods;
+		var t = target(focused);
+		if (t != null) DomInput.fire(t, DomInput.key("keyup", key, this.mods));
+		requestFrame();
+	}
+
+	// text typed (a key's, an input method's committed): to the focused element (item 4's controls edit it)
+	public function textInput(text:String) {
+		var t = target(focused);
+		if (t != null) DomInput.fire(t, new helder.dom.InputEvent("beforeinput", {bubbles: true, cancelable: true, data: text, inputType: "insertText"}));
+		requestFrame();
+	}
+
+	public function composition(text:String, caret:Int) {
+		var t = target(focused);
+		if (t != null) DomInput.fire(t, new helder.dom.InputEvent("beforeinput", {bubbles: true, cancelable: true, data: text, inputType: "insertCompositionText"}));
+		requestFrame();
+	}
+
+	public function replaceText(start:Int, end:Int, text:String)
+		textInput(text);
+
+	// An element scrolled into view: to the top of the viewport, or a third down when out of it.
+	public function reveal(el:Element, top = false) {
+		var f = view.fragments, boxes = view.boxesOf(el);
+		if (boxes.length == 0) return;
+		var id = view.fragmentOf(boxes[0]);
+		if (id < 0) return;
+		var p = f.absolute(id), h = f.height(id);
+		if (top) scrollTo(scrollX, p.y) else if (p.y < scrollY || p.y + h > scrollY + height) scrollTo(scrollX, p.y - height / 3);
+	}
+
+	// ---- assistive technology
+
+	var accessible:Null<DocumentAccess> = null;
+
+	// The window's accessibility tree: the document's (DocumentAccess), under a group the window's size.
+	public function accessTree():AccessTree {
+		var parts = (accessible ??= new DocumentAccess(view, () -> {x: -scrollX, y: -scrollY})).parts() ?? [];
+		var f = focused == null ? 0 : accessible.idOf(focused);
+		return AccessTree.ofParts(width, height, parts, f);
+	}
+
+	public function accessAction(id:Int, action:helder.ui.access.AccessAction, ?value:String):Bool {
+		var el = accessible?.element(id);
+		if (el == null) return false;
+		switch action {
+			case Click | Expand | Collapse | Select:
+				if (!DomInput.fire(el, new helder.dom.MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1}))) return true;
+				var a = link(el);
+				if (a != null) follow(a);
+			case Focus:
+				if (!takesFocus(el)) return false;
+				focusOn(el, true);
+			case SetValue:
+				if (value == null || (el.localName != "input" && el.localName != "textarea")) return false;
+				if (el.localName == "textarea") el.textContent = value else el.setAttribute("value", value);
+				DomInput.fire(el, new helder.dom.InputEvent("input", {bubbles: true, data: value, inputType: "insertReplacementText"}));
+			case ScrollIntoView:
+				reveal(el);
+			case Increment | Decrement:
+				if (takesFocus(el)) focusOn(el, true);
+				var k = action == Increment ? "ArrowRight" : "ArrowLeft";
+				DomInput.fire(el, new helder.dom.KeyboardEvent("keydown", {bubbles: true, cancelable: true, composed: true, key: k, code: k}));
+				DomInput.fire(el, new helder.dom.KeyboardEvent("keyup", {bubbles: true, cancelable: true, composed: true, key: k, code: k}));
+			case _:
+				return false;
+		}
+		requestFrame();
+		return true;
+	}
+}
+
+// a place in the document: a text node and an offset in it
+typedef DomPosition = helder.ui.box.DocumentNode.DomPosition;

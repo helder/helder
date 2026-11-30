@@ -14,13 +14,17 @@ import helder.ui.access.Role;
 // states from ARIA and HTML, its box in the window; the text not part of a
 // name a Label. Ids stay an element's while it lives.
 class DocumentAccess {
-	final node:DocumentNode;
+	final view:DocumentView;
+	// (where the document's origin is in the window: a DocumentNode's place, a Page's scroll)
+	final origin:Void->{x:Float, y:Float};
 	final ids = new haxe.ds.ObjectMap<DomNode, Int>();
 	final elements = new Map<Int, Element>();
 	var access:Null<HtmlAccess> = null;
 
-	public function new(node:DocumentNode)
-		this.node = node;
+	public function new(view:DocumentView, origin:Void->{x:Float, y:Float}) {
+		this.view = view;
+		this.origin = origin;
+	}
 
 	// the element of a part's id (null: none)
 	public function element(id:Int):Null<Element>
@@ -36,7 +40,7 @@ class DocumentAccess {
 	}
 
 	public function parts():Null<Array<AccessNode>> {
-		var view = node.view, body = view.document.body;
+		var body = view.document.body;
 		if (view.styles == null || body == null) return null;
 		access = new HtmlAccess(view.styles);
 		var out:Array<AccessNode> = [];
@@ -50,7 +54,7 @@ class DocumentAccess {
 		if (n.nodeType == DomNode.TEXT_NODE) {
 			if (inName) return;
 			var t = HtmlAccess.flat((cast n : helder.dom.Text).data);
-			if (t == "" || node.view.boxesOf(n).length == 0) return;
+			if (t == "" || view.boxesOf(n).length == 0) return;
 			var a = place({id: idOf(n), role: Label, name: t}, n);
 			siblings.push(a.id);
 			out.push(a);
@@ -121,11 +125,11 @@ class DocumentAccess {
 
 	// (its first box's place in the window)
 	function place(a:AccessNode, n:DomNode):AccessNode {
-		var view = node.view, boxes = view.boxesOf(n);
+		var boxes = view.boxesOf(n);
 		if (boxes.length == 0) return a;
 		var f = view.fragmentOf(boxes[0]);
 		if (f < 0) return a;
-		var p = view.fragments.absolute(f), at = node.windowBounds();
+		var p = view.fragments.absolute(f), at = origin();
 		// (moved by the scroll containers around it)
 		var sx = 0.0, sy = 0.0, up = boxes[0].parent;
 		while (up != null) {

@@ -46,6 +46,62 @@ class DomInput {
 		});
 	}
 
+	// a pointer event at (x, y) in the window, of a button (ui's: 1 left, 2 middle, 3 right; 0 none), the
+	// mods held, its pointer's id, type and pressure
+	public static function pointerAt(type:String, x:Float, y:Float, b:Int, mods:helder.os.Mods, id:Int, pointerType:helder.os.PointerType, pressure:Float,
+			?related:EventTarget):PointerEvent {
+		var edge = StringTools.endsWith(type, "enter") || StringTools.endsWith(type, "leave");
+		var pressing = StringTools.endsWith(type, "down") || StringTools.endsWith(type, "up") || type == "click";
+		return new PointerEvent(type, {
+			bubbles: !edge,
+			cancelable: !edge,
+			composed: true,
+			clientX: x,
+			clientY: y,
+			screenX: x,
+			screenY: y,
+			button: pressing ? button(b) : -1,
+			buttons: b > 0 && type != "pointerup" && type != "mouseup" && type != "click" ? 1 << button(b) : 0,
+			ctrlKey: mods.has(Control),
+			shiftKey: mods.has(Shift),
+			altKey: mods.has(Alt),
+			metaKey: mods.has(Meta),
+			relatedTarget: related,
+			pointerId: id + 1,
+			pressure: pressure,
+			pointerType: cast pointerType,
+			isPrimary: id == 0,
+			detail: type == "click" ? 1 : 0
+		});
+	}
+
+	public static function wheelAt(x:Float, y:Float, dx:Float, dy:Float, mods:helder.os.Mods):WheelEvent
+		return new WheelEvent("wheel", {
+			bubbles: true,
+			cancelable: true,
+			composed: true,
+			clientX: x,
+			clientY: y,
+			deltaX: dx,
+			deltaY: dy,
+			ctrlKey: mods.has(Control),
+			shiftKey: mods.has(Shift),
+			altKey: mods.has(Alt),
+			metaKey: mods.has(Meta)
+		});
+
+	public static function key(type:String, k:Int, mods:helder.os.Mods):KeyboardEvent
+		return new KeyboardEvent(type, {
+			bubbles: true,
+			cancelable: true,
+			composed: true,
+			key: keyName(k, mods.has(Shift)),
+			ctrlKey: mods.has(Control),
+			shiftKey: mods.has(Shift),
+			altKey: mods.has(Alt),
+			metaKey: mods.has(Meta)
+		});
+
 	// (ui's 1 left, 2 middle, 3 right as the DOM's 0, 1, 2)
 	static inline function button(b:Int):Int
 		return b <= 1 ? 0 : b - 1;

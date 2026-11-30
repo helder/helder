@@ -577,7 +577,7 @@ class DocumentNode extends helder.ui.Node {
 	var accessible:Null<DocumentAccess> = null;
 
 	@:noCompletion override public function accessParts():Null<Array<helder.ui.access.AccessNode>>
-		return (accessible ??= new DocumentAccess(this)).parts();
+		return (accessible ??= new DocumentAccess(view, () -> windowBounds())).parts();
 
 	@:noCompletion override public function accessFocus():Int
 		return focusedElement == null || accessible == null ? accessId : accessible.idOf(focusedElement);
@@ -665,19 +665,19 @@ class DocumentStats {
 		restyleMs = layoutMs = paintMs = lastRestyle = lastLayout = lastPaint = layoutBytes = paintBytes = 0;
 	}
 
-	@:allow(helder.ui.box.DocumentNode) function restyled(s:Float, redo:Int) {
+	@:allow(helder.ui) function restyled(s:Float, redo:Int) {
 		restyles++;
 		restyleMs += lastRestyle = s * 1000;
 		lastRedo = redo;
 	}
 
-	@:allow(helder.ui.box.DocumentNode) function laid(s:Float, bytes = 0.0) {
+	@:allow(helder.ui) function laid(s:Float, bytes = 0.0) {
 		layouts++;
 		layoutMs += lastLayout = s * 1000;
 		layoutBytes += bytes;
 	}
 
-	@:allow(helder.ui.box.DocumentNode) function painted(s:Float, r:Int, bytes = 0.0) {
+	@:allow(helder.ui) function painted(s:Float, r:Int, bytes = 0.0) {
 		paints++;
 		paintMs += lastPaint = s * 1000;
 		rasters += r;

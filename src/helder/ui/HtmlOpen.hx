@@ -9,12 +9,19 @@ package helder.ui;
 // without any of them has its styles compiled (CompiledStyles) and links
 // no cascade.
 class HtmlOpen {
-	public static function use()
+	public static function use() {
 		if (Ui.opener == null) Ui.openWorld(cascade);
+		if (Page.opener == null) Page.openWorld(cascade);
+	}
 
 	static function cascade(d:helder.dom.Document, media:helder.css.CssMedia.CssMediaContext, _):helder.ui.box.DocumentStyles {
 		// (HTML's user agent sheet in parts, each installed with what makes its tag: CssUserAgentParts)
 		helder.css.CssUserAgentParts.base();
+		// (every tag's part and what they need: elements made by the DOM's own calls, the document's html and
+		// body, styled as HTML styles them)
+		helder.css.CssUserAgentParts.everything();
+		helder.ui.flow.TableFlow.use();
+		helder.ui.box.DocumentView.useCounters();
 		// (a background's image, colour glyphs on a CPU canvas: what a sheet may show)
 		helder.ui.box.DocumentView.useImages();
 		helder.ui.box.BoxPainter.useColours();

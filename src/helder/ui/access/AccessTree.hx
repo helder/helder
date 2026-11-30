@@ -23,7 +23,26 @@ class AccessTree {
 
 	static var nextId = 1;
 
-	function new(ui:Ui) {
+	static var pageRoot = 0;
+
+	function new(ui:Null<Ui>, ?page:{width:Float, height:Float, parts:Array<AccessNode>, focus:Int}) {
+		if (page != null) {
+			if (pageRoot == 0) pageRoot = nextId++;
+			var top:AccessNode = {id: pageRoot, role: Group, width: page.width, height: page.height};
+			root = top.id;
+			nodes.set(top.id, top);
+			order.push(top.id);
+			var inner = new Map<Int, Bool>();
+			for (p in page.parts) for (c in p.children) inner.set(c, true);
+			for (p in page.parts) {
+				if (!inner.exists(p.id)) top.children.push(p.id);
+				nodes.set(p.id, p);
+				order.push(p.id);
+			}
+			focus = nodes.exists(page.focus) ? page.focus : 0;
+			counted();
+			return;
+		}
 		var top:AccessNode = {id: idOf(ui.root), role: Group, width: ui.width, height: ui.height};
 		root = top.id;
 		add(ui.root, top);
@@ -170,6 +189,11 @@ class AccessTree {
 
 	public static function build(ui:Ui):AccessTree
 		return new AccessTree(ui);
+
+	// A tree of parts alone (a window's document's, Page's): its root a group the window's size, the parts
+	// that are no part's child under it; focus: the focused part's id (0: none)
+	public static function ofParts(width:Float, height:Float, parts:Array<AccessNode>, focus:Int):AccessTree
+		return new AccessTree(null, {width: width, height: height, parts: parts, focus: focus});
 
 	// the Node of an id in this tree (null: none)
 	public function node(id:Int):Null<Node>
