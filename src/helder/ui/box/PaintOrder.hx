@@ -595,6 +595,23 @@ class PaintOrder {
 		return v;
 	}
 
+	// (a descendant positioned or a stacking context at all: a float's, at z-index auto or 0 too, paint after the
+	// inline content beside it, not in tree order)
+	function containsApart(id:Int):Bool {
+		var k = f.first(id);
+		while (k >= 0) {
+			switch f.kind(k) {
+				case Fragments.BOX | Fragments.SPAN:
+					if (apart(f.box(k)) || containsApart(k)) return true;
+				case Fragments.LINE:
+					if (containsApart(k)) return true;
+				case _:
+			}
+			k = f.next(k);
+		}
+		return false;
+	}
+
 	// (a descendant painted elsewhere than in tree order after it: positioned or a stacking context at a z-index
 	// other than 0, not inside a stacking context of its own between; at z-index auto or 0 they come right after
 	// it in tree order either way, an app's all-relative tree its contexts as they were)
@@ -694,7 +711,7 @@ class PaintOrder {
 						c.floatState.push(boxState);
 						// (its positioned descendants the enclosing context's, CSS 2.1 Appendix E: collected now, into it)
 						var prepared:Null<Collected> = null;
-						if (containsDeferred(k)) {
+						if (containsApart(k)) {
 							var saved = state;
 							state = boxState;
 							prepared = collectContext(k, kx, ky, true, scope);
