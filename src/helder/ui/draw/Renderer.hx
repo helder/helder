@@ -571,7 +571,19 @@ class Renderer implements TextureCanvas {
 		if (t == null) tiled.set(l, t = new LayerTiles());
 		t.frame = frames;
 		if (t.content != l.content || t.scale != s) {
-			t.drop();
+			// (what changed alone drawn again, where it is known)
+			var d = l.damage;
+			if (d != null && t.scale == s && t.content == l.damagedFrom) {
+				var u = TILE / s;
+				for (k in t.tiles) if (k.content == t.content) {
+					var x0 = k.i * u - t.rx, y0 = k.j * u - t.ry, hit = false, q = 0;
+					while (q < d.length && !hit) {
+						hit = d[q] < x0 + u && d[q + 2] > x0 && d[q + 1] < y0 + u && d[q + 3] > y0;
+						q += 4;
+					}
+					k.content = hit ? -1 : l.content;
+				}
+			} else t.drop();
 			t.content = l.content;
 			t.scale = s;
 		}

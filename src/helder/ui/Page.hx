@@ -106,6 +106,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		d.layout = new PageLayout(this);
 		view.onChange = () -> {
 			stale = true;
+			pending = null;
 			requestFrame();
 		};
 		walk.all();
@@ -136,6 +137,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			p.view.recascade(c);
 			p.laidWidth = Math.NaN;
 			p.stale = true;
+			p.pending = null;
 			p.requestFrame();
 		}
 	}
@@ -180,9 +182,15 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 				Page.accessEpoch++;
 			}
 			var t0 = Timer.stamp();
-			var redo = view.update();
+			var redo = view.update(), d = view.takeDamage();
 			if (redo != DocumentView.NOTHING) {
 				stats.restyled(Timer.stamp() - t0, redo);
+				// (a restyle of paint alone: what it changed, the layer's tiles elsewhere kept)
+				if (redo == DocumentView.PAINT && d != null && pending != null) {
+					if (!stale) pending = [];
+					for (v in d)
+						pending.push(v);
+				} else pending = null;
 				stale = true;
 				requestFrame();
 			}
@@ -195,6 +203,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			laidWidth = width;
 			laidHeight = height;
 			stale = true;
+			pending = null;
 			requestFrame();
 		}
 		measure();
@@ -242,8 +251,10 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		var t0 = Timer.stamp();
 		// (scrolled past what the document's layer was recorded over: recorded again there)
 		var l = top, w = Math.max(width, docWidth), h = Math.max(height, docHeight);
-		if (!stale && (scrollX < l.x0 && l.x0 > 0 || scrollY < l.y0 && l.y0 > 0 || scrollX + width > l.x1 && l.x1 < w || scrollY + height > l.y1 && l.y1 < h))
+		if (!stale && (scrollX < l.x0 && l.x0 > 0 || scrollY < l.y0 && l.y0 > 0 || scrollX + width > l.x1 && l.x1 < w || scrollY + height > l.y1 && l.y1 < h)) {
 			stale = true;
+			pending = null;
+		}
 		if (stale && view.order != null) record(canvas);
 		var r = helder.ui.draw.Renderer.of(canvas);
 		fading = false;
@@ -344,11 +355,17 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		sizes.clear();
 		if (!any) {
 			held.clear();
+			// (over the same area: its tiles outside what changed kept)
+			var same = top.x0 == area[0] && top.y0 == area[1] && top.x1 == area[2] && top.y1 == area[3];
+			@:privateAccess top.damage = same ? pending : null;
+			pending = [];
 			into(top, canvas, w, h);
 			view.paint(painter, area);
 			done(top, area[0], area[1], area[2], area[3], 0xFFFFFFFF);
 			return;
 		}
+		pending = [];
+		@:privateAccess top.damage = null;
 		final was = held;
 		held = new Map();
 		function paint(l:Layer, scope:Int) {
@@ -394,6 +411,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			l.x1 = l.seenX1 = x1;
 			l.y1 = l.seenY1 = y1;
 			l.backdrop = backdrop;
+			l.damagedFrom = l.content;
 			l.content++;
 			l.bump();
 		}
@@ -408,6 +426,8 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 	final sizes = new Map<Layer, Array<Float>>();
 	final walk = new helder.ui.draw.Walk();
 	var stale = true;
+	// (what changed since the document's layer was recorded, where only paint did: DocumentView.damage; null: all)
+	var pending:Null<Array<Float>> = null;
 
 	// (a scroller's layer met in its parent's: drawn at its offset now)
 	@:noCompletion public function layer(l:Layer, c:Canvas, w:helder.ui.draw.Walk) {
@@ -675,6 +695,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		if (!held.exists(key)) {
 			view.spans.fresh = true;
 			stale = true;
+			pending = null;
 		}
 		requestFrame();
 	}

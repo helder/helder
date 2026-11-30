@@ -937,6 +937,7 @@ class DocumentView {
 			if (level == ORDER) orderFresh = true;
 			if (level == ORDER || level == PAINT) spans.fresh = true;
 			var boxes = boxesOf(el);
+			if (level == PAINT) for (b in boxes) damaged(b) else damage = null;
 			for (b in boxes) if (b.pseudo == null) swap(b, el, old, now, swaps, level == LAYOUT);
 			// (its pseudo-elements' boxes: their styles made again, swapped the same way, or the tree made again)
 			for (b in boxes) if (b.pseudo != null && redo < TREE) {
@@ -1187,6 +1188,44 @@ class DocumentView {
 		eh += helder.ui.box.Len.Lens.resolve(m.padding[2], cw, 0) - m.border[0];
 		ew -= m.border[3];
 		return [cw, ch, ew, eh];
+	}
+
+	// what paint-level restyles changed since taken (takeDamage): rectangles
+	// x0, y0, x1, y1 in the document's coordinates, each a box's fragment and
+	// what it holds, widened by what it paints past them; null: unknown, all
+	public var damage(default, null):Null<Array<Float>> = [];
+
+	public function takeDamage():Null<Array<Float>> {
+		var d = damage;
+		damage = [];
+		return d;
+	}
+
+	function damaged(b:Box) {
+		var d = damage;
+		if (d == null) return;
+		var id = b.kind == Block || b.kind == Container ? fragmentOf(b) : -1;
+		if (id < 0 || b.pseudo != null) {
+			damage = null;
+			return;
+		}
+		var a = fragments.absolute(id), r = [a.x, a.y, a.x + fragments.width(id), a.y + fragments.height(id)];
+		function inside(f:Int, x:Float, y:Float) {
+			var c = fragments.first(f);
+			while (c >= 0) {
+				var cx = x + fragments.x(c), cy = y + fragments.y(c);
+				r[0] = Math.min(r[0], cx);
+				r[1] = Math.min(r[1], cy);
+				r[2] = Math.max(r[2], cx + fragments.width(c));
+				r[3] = Math.max(r[3], cy + fragments.height(c));
+				inside(c, cx, cy);
+				c = fragments.next(c);
+			}
+		}
+		inside(id, a.x, a.y);
+		var reach = @:privateAccess BoxPainter.reach(b.style) + 2;
+		for (v in [r[0] - reach, r[1] - reach, r[2] + reach, r[3] + reach])
+			d.push(v);
 	}
 
 	// a scroller state's key in scrolls (BoxPainter.held's)

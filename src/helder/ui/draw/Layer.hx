@@ -40,6 +40,10 @@ class Layer {
 	@:allow(helder.ui) var stamp = 0;
 	// (bumped only as what it paints changes, not as it is recorded over more: tiles drawn before stand)
 	@:allow(helder.ui) var content = 0;
+	// (what changed when content was last bumped from damagedFrom: rectangles
+	// x0, y0, x1, y1 in its coordinates, its tiles outside them kept; null: all of it)
+	@:allow(helder.ui) var damage:Null<Array<Float>> = null;
+	@:allow(helder.ui) var damagedFrom = -1;
 	// (its sticky nodes' scrollers and their offsets as recorded: recorded again when they scroll)
 	@:allow(helder.ui) final sticky:Array<Drawn> = [];
 	@:allow(helder.ui) final stuck:Array<Float> = [];
