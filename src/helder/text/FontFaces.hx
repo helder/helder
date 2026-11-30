@@ -47,10 +47,15 @@ class FontFaces {
 	}
 
 	// a family's faces for a style (null: none of that name)
-	public function match(family:String, weight:Float, stretch:Float, style:FontStyle):Null<Array<FontFace>> {
+	// (obliques false: italic matched without oblique faces, font-synthesis-style: oblique-only's, Fonts 4 §3.6)
+	public function match(family:String, weight:Float, stretch:Float, style:FontStyle, obliques = true):Null<Array<FontFace>> {
 		var list = families.get(family.toLowerCase());
 		if (list == null) return null;
 		var c = nearest(list, f -> f.stretch, stretch, stretch <= 100 ? Below : Above);
+		if (!obliques && style.match(FontStyle.Italic)) {
+			var plain = c.filter(f -> f.style != FontFaceStyle.Oblique);
+			if (plain.length > 0) c = plain;
+		}
 		c = styled(c, style);
 		c = nearest(c, f -> f.weight, weight, weight >= 400 && weight <= 500 ? Up500 : weight < 400 ? Below : Above);
 		// (the chosen descriptors' faces, the last defined first)

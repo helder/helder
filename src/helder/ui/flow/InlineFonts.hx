@@ -178,7 +178,8 @@ class InlineFonts {
 			var name = quoted ? family.substr(1, family.length - 2) : family;
 			var g = !quoted && generic(name);
 			if (!g && this.faces != null && this.faces.has(name)) {
-				var matched = this.faces.match(name, r.weight, r.stretch, r.style);
+				var s:Int = r.synthesis;
+				var matched = this.faces.match(name, r.weight, r.stretch, r.style, s & InlineSynthesis.Style != 0 || s & InlineSynthesis.Oblique == 0);
 				for (k in 0...matched.length) {
 					var m = matched[k], v = vary(m.file, m.weight, m.stretch, m.angle, m.style, r);
 					if (!faces.contains(v.face)) faces.push(v.face);
