@@ -368,8 +368,8 @@ class BlockLines {
 	// (a box's style under a ::first-line's: its element's rules over that one's inherited values; an anonymous box's
 	// that one's own)
 	static function under(s:BoxStyle, b:Box):BoxStyle {
-		var css = s.css, el = Std.downcast(b.source, helder.dom.Element);
-		return css == null || el == null ? s : new helder.ui.box.CssBoxStyle(css.under(el));
+		var el = Std.downcast(b.source, helder.dom.Element);
+		return el == null ? s : s.under(el);
 	}
 
 	// (the box tree's inline content: atomics laid out first (measure: their min- or max-content as their

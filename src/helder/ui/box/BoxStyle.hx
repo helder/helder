@@ -35,6 +35,12 @@ class BoxStyle {
 	function get_css():Null<helder.css.CssStyle>
 		return null;
 
+	// an element's style with this as its parent's (a ::first-line's
+	// descendants on that line); the cascade's alone has one (CssBoxStyle),
+	// so that a closed world links none of it
+	public function under(el:helder.dom.Element):BoxStyle
+		return this;
+
 	// (how far it paints past its box, BoxPainter.reach's: kept once known; NaN until then)
 	@:allow(helder.ui.box) var reach = Math.NaN;
 

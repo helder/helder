@@ -34,6 +34,9 @@ class CssBoxStyle extends BoxStyle {
 	override function get_css():Null<CssStyle>
 		return computed;
 
+	override public function under(el:helder.dom.Element):BoxStyle
+		return computed == null ? this : new CssBoxStyle(computed.under(el));
+
 	// (a style's: the cascade's, as it was made of one)
 	public static inline function of(s:BoxStyle):CssBoxStyle
 		return cast s;
