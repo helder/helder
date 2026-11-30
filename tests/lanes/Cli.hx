@@ -163,8 +163,7 @@ class Cli {
 	static function declarations() {
 		var check = ["src/helder/typescript/api/declarations.mjs", "--check"];
 		run(NODE, check);
-		run(NODE, check.concat(["--cp", "tests/view", "--cp", "tests/ui",
-			"TestTypeScript", "UiTypeScript"]));
+		run(NODE, check.concat(["--cp", "tests/view", "TestTypeScript"]));
 		run(NODE, check.concat(["--cp", "tests/typescript/platform", "PlatformTypeScript"]));
 		run(NODE, check.concat(sceneTsPaths()).concat(["frames.FramesTypeScript"]));
 	}

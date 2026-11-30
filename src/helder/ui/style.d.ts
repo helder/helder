@@ -2,7 +2,7 @@
 // writes it (`'row'`, `'0 12'`, `'#3b82f6'`, `'scale(0.97)'`) or as a
 // number, parsed once where helder takes the style (helder.ui.Attrs.props:
 // style={...}, a look's recipes). Its names are markup's style attributes,
-// helder.view.Vocabulary.STYLES (the typescript lane checks they match).
+// helder.ui.Style's fields.
 // Then a part's style with its states (PartStyle), the looks' recipes
 // (helder.ui.controls.Recipe), their patches, and the variants a patch adds
 // to its look (Look.with's types).

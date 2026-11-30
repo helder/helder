@@ -4,6 +4,6 @@ import helder.story.Story;
 
 class RejectStoryCaption {
 	static function main() {
-		trace(story({name: "Card", caption: "Command a fleet", render: c -> helder.view.View.view(<view/>)}));
+		trace(story({name: "Card", caption: "Command a fleet", render: c -> helder.view.View.view(<div/>)}));
 	}
 }

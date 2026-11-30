@@ -12,17 +12,21 @@ import helder.dom.Node;
 // CSS text, on* listens (onClick: click, on:my-event: my-event), a marker
 // is a comment.
 class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
-	// (where elements are made: inserted elsewhere, they are adopted)
-	public static var document = new Document().implementation.createHTMLDocument();
+	// (where elements are made, when first asked for, not when statics are
+	// set: helder.dom's tables may come after; inserted elsewhere, they are adopted)
+	static var made:Null<Document> = null;
+
+	static inline function doc():Document
+		return made ?? (made = new Document().implementation.createHTMLDocument());
 
 	public static inline function createElement(tag:String):Node
-		return document.createElement(tag);
+		return doc().createElement(tag);
 
 	public static inline function createText(text:String):Node
-		return document.createTextNode(text);
+		return doc().createTextNode(text);
 
 	public static inline function createMarker(name:String):Node
-		return document.createComment(name);
+		return doc().createComment(name);
 
 	public static inline function setText(node:Node, text:String)
 		(cast node : CharacterData).data = text;

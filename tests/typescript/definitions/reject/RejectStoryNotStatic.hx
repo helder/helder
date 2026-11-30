@@ -5,6 +5,6 @@ import helder.story.Story;
 class RejectStoryNotStatic {
 	static function main() {
 		var title = "Card";
-		trace(story({name: title, render: c -> helder.view.View.view(<view/>)}));
+		trace(story({name: title, render: c -> helder.view.View.view(<div/>)}));
 	}
 }

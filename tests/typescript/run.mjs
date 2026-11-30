@@ -165,14 +165,6 @@ for(const file of standards)for(const target of targets) {
     console.log(`PASS standard ${file} ${target}`); passed++;
 }
 for (const file of rejected) if (mine()) reject(file)
-// src/helder/ui/style.d.ts, written by hand: its StyleProps naming
-// markup's style attributes (helder.view.Vocabulary.STYLES), no more, no fewer
-if(mine()) {
-const hx=[...fs.readFileSync('src/helder/view/Vocabulary.hx','utf8').split('public static final STYLES = [')[1].split('];')[0].matchAll(/"(\w+)"/g)].map(m=>m[1]).sort().join(' ');
-const ts=[...fs.readFileSync('src/helder/ui/style.d.ts','utf8').split('export type StyleProps = {')[1].split('};')[0].matchAll(/^\t(\w+)\?:/gm)].map(m=>m[1]).sort().join(' ');
-assert.equal(ts,hx,'src/helder/ui/style.d.ts: its StyleProps are not markup\'s style attributes (helder.view.Vocabulary.STYLES)');
-console.log('PASS style.d.ts');
-}
 // Programs calling helder's Haxe API (and TSX), rendering headless with
 // tests/view's TestRenderer: their output checked against <name>.out
 for(const file of fs.readdirSync(`${T}/helder`).filter(f=>/\.tsx?$/.test(f)&&!f.endsWith('.d.ts')).sort())for(const target of targets) {

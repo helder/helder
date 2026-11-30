@@ -4,5 +4,5 @@ import {story} from "helder/story";
 
 export function f() {
 	const title = "Card";
-	return story({name: title, render: (c) => <view/>});
+	return story({name: title, render: (c) => <div/>});
 }

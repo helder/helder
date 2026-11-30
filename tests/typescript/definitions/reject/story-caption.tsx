@@ -2,4 +2,4 @@
 // expect: story: caption is a store screenshot's (store: true)
 import {story} from "helder/story";
 
-export const s = story({name: "Card", caption: "Command a fleet", render: (c) => <view/>});
+export const s = story({name: "Card", caption: "Command a fleet", render: (c) => <div/>});
