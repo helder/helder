@@ -388,7 +388,9 @@ class BoxPainter {
 
 	function span(p:Painter, id:Int, x:Float, y:Float) {
 		var b = f.box(id), s = b.style, w = f.width(id), h = f.height(id);
-		var noLeft = f.start(id) == Box.NO_START, noRight = f.end(id) == Box.NO_END;
+		// (a split span's missing start and end edges: its right and left in right-to-left text)
+		var noStart = f.start(id) == Box.NO_START, noEnd = f.end(id) == Box.NO_END;
+		var noLeft = s.rtl ? noEnd : noStart, noRight = s.rtl ? noStart : noEnd;
 		Backgrounds.paint(p, s, x, y, w, h, image, null, noLeft, noRight, false, false, svg);
 		Borders.paint(p, s, x, y, w, h, noLeft, noRight);
 	}
