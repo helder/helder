@@ -485,29 +485,35 @@ class BlockFlow implements FormattingContext {
 						borderWidth = content + bpx;
 						startEdge = rtl ? cx + w - mr : cx + ml;
 					}
-					// (floats beginning lower down can still intersect this border box)
+					// (floats beginning lower down can still intersect this border box; one of a definite width the room
+					// past its containing block too, where it overflows into a float in its parent's margin)
 					var bpy = cm.border[0] + cm.border[2] + res(cm.padding[0], w) + res(cm.padding[2], w);
 					var contentHeight = size(cm.height, pctBase, cm.borderBox, bpy);
 					var bandHeight = clampHeight(cm, pctBase, bpy, Math.isNaN(contentHeight) ? 0 : contentHeight) + bpy;
-					var band = ex.band(cy + py, bandHeight, cx, cx + w);
-					while (band.left > cx || band.right < cx + w) {
+					var aL = cx, aR = cx + w;
+					if (definite) {
+						if (rtl) aL = Math.min(aL, startEdge - borderWidth) else aR = Math.max(aR, startEdge + borderWidth);
+						if (rtl) aR = Math.max(aR, startEdge) else aL = Math.min(aL, startEdge);
+					}
+					var band = ex.band(cy + py, bandHeight, aL, aR);
+					while (band.left > aL || band.right < aR) {
 						// The start-side float can occupy the margin. Only the border box has to fit.
 						if (definite) {
-							var start = rtl ? (band.right < cx + w ? Math.min(startEdge, band.right) : startEdge)
-								: (band.left > cx ? Math.max(startEdge, band.left) : startEdge);
+							var start = rtl ? (band.right < aR ? Math.min(startEdge, band.right) : startEdge)
+								: (band.left > aL ? Math.max(startEdge, band.left) : startEdge);
 							shift = start - startEdge;
-							var end = rtl ? (band.left > cx ? band.left : cx + Math.min(0, ml))
-								: (band.right < cx + w ? band.right : cx + w - Math.min(0, mr));
+							var end = rtl ? (band.left > aL ? band.left : cx + Math.min(0, ml))
+								: (band.right < aR ? band.right : cx + w - Math.min(0, mr));
 							if (rtl ? start - borderWidth >= end : start + borderWidth <= end) break;
 						} else if (band.right - band.left >= need) break;
 						var next = ex.nextBelow(cy + py, bandHeight);
 						if (next == Math.POSITIVE_INFINITY) break;
 						py = next - cy;
 						cleared = true;
-						band = ex.band(cy + py, bandHeight, cx, cx + w);
+						band = ex.band(cy + py, bandHeight, aL, aR);
 					}
 					space2.top = cy + py;
-					if (band.left > cx || band.right < cx + w) {
+					if (band.left > aL || band.right < aR) {
 						if (!definite) {
 							space2.width = Math.max(0, band.right - band.left);
 							shift = band.left - cx;
