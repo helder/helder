@@ -445,6 +445,31 @@ class BoxPainter {
 		return true;
 	}
 
+	// (a text on the first line of a block with a ::first-line colour, its own colour the block's (inherited, not an
+	// inline's): that colour; the first line of a block's first child block is the block's too)
+	function firstLine(id:Int, b:Box):Null<Int> {
+		var line = f.parent(id);
+		while (line >= 0 && f.kind(line) != Fragments.LINE) line = f.parent(line);
+		if (line < 0) return null;
+		var k = line, block = f.parent(line);
+		while (block >= 0) {
+			// (the first line of this block: no line or block before it)
+			var c = f.first(block);
+			while (c >= 0 && c != k && f.kind(c) != Fragments.LINE && f.kind(c) != Fragments.BOX) c = f.next(c);
+			while (c >= 0 && c != k && f.kind(c) == Fragments.BOX && (f.box(c).floating || f.box(c).absolute)) {
+				c = f.next(c);
+				while (c >= 0 && c != k && f.kind(c) != Fragments.LINE && f.kind(c) != Fragments.BOX) c = f.next(c);
+			}
+			if (c != k || f.start(block) == Box.NO_START) return null;
+			var owner = f.box(block);
+			if (owner.firstLineColor != 0) return b.style.text.colour == owner.style.text.colour ? owner.firstLineColor : null;
+			if (owner.kind != Block || owner.floating || owner.absolute) return null;
+			k = block;
+			block = f.parent(block);
+		}
+		return null;
+	}
+
 	function text(p:Painter, id:Int, b:Box, x:Float, y:Float) {
 		var r = f.run(id);
 		if (r < 0) return;
@@ -452,7 +477,7 @@ class BoxPainter {
 		if (run == null) return;
 		var s = b.style;
 		var baseline = y + f.baseline(id);
-		var color = s.text.colour;
+		var color = firstLine(id, b) ?? s.text.colour;
 		if (symbol(p, id, b, run, x, baseline, color)) return;
 		var decorations = decorating(b);
 		// (underlines and overlines under the text, line-throughs over it)

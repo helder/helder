@@ -435,6 +435,8 @@ class BoxTree {
 	// The first letter of a block container's first formatted line, with the punctuation before and
 	// after it, in a box of the element's ::first-letter style (an inline box, or a float when it floats).
 	function firstLetter(el:Element, b:Box) {
+		// (its ::first-line's colour: what its first line's text is drawn in, BoxPainter's)
+		b.firstLineColor = styles.hasPseudo(el, "first-line") ? new CssBoxStyle(styles.computed(el, "first-line")).text.colour : 0;
 		if (!styles.hasPseudo(el, "first-letter")) return;
 		var t = firstText(b);
 		if (t == null) return;
