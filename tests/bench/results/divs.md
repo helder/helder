@@ -20,21 +20,20 @@ Gaps:
 - The document is one helder.ui node and one layer: a change to one row records the visible part of the document again (paint ~0.2 ms here), where helder.ui's nodes recorded and damaged the changed node alone.
 - Rows added: 31 ms of restyle for 4,000 elements (the matcher on every element), the closed-world styles' target (item 3.2).
 
-## Closed world (helder.ui nodes)
+## Closed world (compiled styles, one tree)
 
-2026-11-30, after closed-world styles: the bench's module is all StyleModule holds, so the document is shown as helder.ui nodes (HtmlNodes) with no cascade; `OPEN=1` builds the cascade's (HtmlOpen). One run each, update and frame ms:
+2026-11-30, after closed-world styles on the engine's boxes: the bench's module is all StyleModule holds, so DocumentView's styles are compiled (CompiledStyles) and no cascade runs; `OPEN=1` builds the cascade's (HtmlOpen). The mirror of helder.ui nodes this replaced is in the last column. One run each, update ms:
 
-| operation | closed: update | closed: frame | open: update | open: frame |
-| --- | ---: | ---: | ---: | ---: |
-| load to the first frame | 22.57 | 88.52 | 15.35 | 72.09 |
-| a row's text changed | 0 | 2.52 | 0.55 | 3.49 |
-| rows hovered | 0 | 2.50 | 0.02 | 3.11 |
-| a row's class toggled | 0 | 2.58 | 0.02 | 3.00 |
-| scroll, 100 px a frame | 0 | 2.58 | 0 | 2.55 |
-| resize 800 ↔ 700 wide | 0.81 | 3.71 | 0.20 | 3.54 |
-| 1,000 rows added | 37.18 | 40.29 | 32.24 | 36.24 |
+| operation | compiled | cascade | mirror (replaced) |
+| --- | ---: | ---: | ---: |
+| load to the first frame | 8.31 | 27.51 | 22.57 |
+| a row's text changed | 0.28 | 0.37 | 0 (at draw) |
+| rows hovered | 0 | 0.01 | 0 (at draw) |
+| a row's class toggled | 0 | 0.01 | 0 (at draw) |
+| resize 800 ↔ 700 wide | 0.14 | 0.13 | 0.81 |
+| 1,000 rows added | 13.96 | 20.42 | 37.18 |
 
-The closed world's update for a change is ui's (layout and paint per node, at draw); its load and resize lay out 12,003 nodes through NodeBoxes, slower than the engine's own boxes, and its mount allocates more (17.5 MB against 5.5 MB): the next layout and allocations pass. Live heap with 2,000 rows: 51 MB closed, 32 MB open.
+Boxes 12,004 against the cascade's 12,007; mount allocations 5.5 MB in both (the mirror's 17.5 MB); live heap with 2,000 rows 31 MB against 32 MB.
 
 ## Against GPUI
 
