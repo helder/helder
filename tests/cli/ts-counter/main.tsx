@@ -6,10 +6,9 @@ const count = signal(0);
 
 UiWindow.run(
 	<Surface title="Counter" width={320} height={200}>
-		<view flexGrow={1} padding={24} rowGap={12} alignItems="center" justifyContent="center">
-			<text fontSize={32}>{count}</text>
-			<button padding="8 16" borderRadius={6} background="#18181b" color="#fafafa" cursor="pointer"
-				onPress={() => count(c => c + 1)}>+1</button>
-		</view>
+		<div style="display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px">
+			<span style="font-size: 32px">{count}</span>
+			<button onClick={() => count(c => c + 1)}>+1</button>
+		</div>
 	</Surface>
 );

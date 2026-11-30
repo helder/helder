@@ -11,6 +11,12 @@ using StringTools;
 // parsed again is the same tree; mutated pages parse without throwing,
 // each in bounded time.
 function tests() {
+	test("createHTMLDocument", () -> {
+		var d = new Document().implementation.createHTMLDocument("T");
+		equals(Dom.serialize(d), "<!DOCTYPE html><html><head><title>T</title></head><body></body></html>");
+		equals(d.body.namespaceURI, "http://www.w3.org/1999/xhtml");
+		equals(d.title, "T");
+	});
 	describe("parse", () -> {
 		test("a document", () -> {
 			var doc = Dom.parse("<!doctype html><title> A  &amp;\nB </title><p class=x>Hi");

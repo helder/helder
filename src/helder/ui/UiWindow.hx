@@ -20,7 +20,6 @@ import helder.os.Event as OsEvent;
 import helder.os.TitleBar;
 import hxmc.Platform;
 import hxmc.unsafe.*;
-import helder.ui.view.UiView;
 import helder.view.graph.Graph;
 import helder.view.Render;
 import helder.view.RootView;
@@ -83,7 +82,7 @@ typedef SurfaceProps = {
 	?onTop:helder.view.graph.Read<Bool>,
 	// false: out of the task bar and the window switcher (Window.taskbar)
 	?taskbar:helder.view.graph.Read<Bool>,
-	?children:UiView
+	?children:HtmlView
 };
 
 // A window showing a UI tree drawn with the GPU: an helder.os Window, its
@@ -449,6 +448,24 @@ class UiWindow {
 
 	inline function get_root()
 		return ui.root;
+
+	// the window's HTML document, made when first asked for: styled by HTML's
+	// cascade (its user agent sheet, <style>, style attributes), filling the
+	// window and scrolled as a page is
+	public var document(get, never):helder.dom.Document;
+
+	var page:Null<helder.ui.box.DocumentNode> = null;
+
+	function get_document():helder.dom.Document {
+		if (page != null) return page.document;
+		var doc = new helder.dom.Document().implementation.createHTMLDocument();
+		var node = page = helder.ui.box.DocumentNode.html(doc);
+		var scroller = new Node("scroll");
+		scroller.style = Style.of({overflow: Scroll, flexGrow: 1, minHeight: 0});
+		scroller.append(node);
+		ui.root.append(scroller);
+		return doc;
+	}
 
 	// the screen its frames and events run in (its clock, timers and store:
 	// a play window's scenario, helder.scenario.Player); null: the program's
@@ -1032,7 +1049,7 @@ class UiWindow {
 	// (a background as Surface takes it: a Color, or a string Color.parse
 	// reads, markup's background="#333333", which taken as the Int it is not
 	// was 0: transparent black)
-	// <Surface>: a window (a canvas on the web), its children rendered into its ui's root; closed with its owner
+	// <Surface>: a window (a canvas on the web), its children rendered into its document's body; closed with its owner
 	@:typescript public static function Surface(props:SurfaceProps):RootView {
 		// (a preview host's screen being mounted: its children there)
 		var hosted = Hosting.surface;
@@ -1077,7 +1094,7 @@ class UiWindow {
 		if (props.onClose != null) w.onClose = props.onClose;
 		if (props.onDrop != null) w.onDrop = props.onDrop;
 		// (in this owner: what is above the root, contexts, seen inside)
-		Render.insert(props.children, w.root, null);
+		Render.insert(props.children, w.document.body, null);
 		Graph.onCleanup(w.close);
 		if (props.ref != null) props.ref(w);
 		return null;

@@ -11,6 +11,7 @@ class Document extends Node {
 	public var contentType(default, null):String;
 	public var characterSet(get, never):String;
 	public var doctype(get, never):Null<DocumentType>;
+	public var implementation(get, never):DOMImplementation;
 	public var documentElement(get, never):Null<Element>;
 	public var head(get, never):Null<Element>;
 	public var body(get, never):Null<Element>;
@@ -52,6 +53,9 @@ class Document extends Node {
 
 	override function get_nodeName():String
 		return "#document";
+
+	function get_implementation():DOMImplementation
+		return new DOMImplementation();
 
 	override function get_ownerDocument():Null<Document>
 		return null;

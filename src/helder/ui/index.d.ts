@@ -156,6 +156,10 @@ export type Completion = { label: string; detail?: string; insert?: string };
 // suggestions for the word that starts at from and ends at the caret
 export type Completions = { from: number; items: Completion[] };
 
+// HTML's markup (helder.view.ViewOf): content made of helder.dom's
+// elements, a children prop typed so makes its content HTML (<Surface>'s)
+export type HtmlView = unknown;
+
 // a menu of the menu bar; role Window: the window menu (macOS's: its own
 // items after Minimize, Zoom and Close)
 export type Menu = { label: string; items: MenuItem[]; role?: "about" | "quit" | "hide" | "undo" | "redo" | "cut" | "copy" | "paste" | "select-all" | "minimize" | "zoom" | "fullscreen" | "close" | "window" };
@@ -176,7 +180,7 @@ export type PlatformMenuItem = { id: number; label: string; shortcut?: string; k
 export type Refs = { canvas?: Token<Color>; surface?: Token<Color>; raised?: Token<Color>; well?: Token<Color>; hover?: Token<Color>; press?: Token<Color>; fill?: Token<Color>; fillHover?: Token<Color>; fillPress?: Token<Color>; rail?: Token<Color>; railHover?: Token<Color>; line?: Token<Color>; edge?: Token<Color>; edgeStrong?: Token<Color>; fg?: Token<Color>; fg2?: Token<Color>; fg3?: Token<Color>; accent?: Token<Color>; accentStrong?: Token<Color>; accentSoft?: Token<Color>; accentFg?: Token<Color>; accentInk?: Token<Color>; focus?: Token<Color>; focusSoft?: Token<Color>; danger?: Token<Color>; dangerStrong?: Token<Color>; dangerSoft?: Token<Color>; dangerFg?: Token<Color>; success?: Token<Color>; warning?: Token<Color>; info?: Token<Color>; knob?: Token<Color>; scrim?: Token<Color>; shadow?: Token<Color>; density?: "comfortable" | "compact"; font?: string; display?: string; mono?: string; size?: number; small?: number; large?: number; title?: number; medium?: number; radius?: number; radiusPanel?: number; radiusSurface?: number; controlSm?: number; control?: number; controlLg?: number; padSm?: number; pad?: number; padLg?: number; gap?: number; icon?: number; box?: number; track?: number; trackHeight?: number; thumb?: number; hoverTime?: number; toggleTime?: number; openTime?: number; floatTime?: number; dialogTime?: number; exitTime?: number; pressScale?: number; disabledOpacity?: number };
 
 // <Surface>'s props (UiWindow.Surface)
-export type SurfaceProps = { title?: Read<string>; width?: Read<number>; height?: Read<number>; theme?: Read<Theme>; background?: Read<Color>; backdrop?: Read<"none" | "blur" | "mica" | "sidebar" | "glass">; clickThrough?: Read<boolean>; shadow?: Read<boolean>; dark?: Read<boolean>; onClose?: () => void; onDrop?: (files: string[], x: number, y: number) => void; ref?: (arg0: UiWindow) => void; antialias?: boolean; titlebar?: "standard" | "inset" | "none"; scrollbars?: string; onTop?: Read<boolean>; taskbar?: Read<boolean>; children?: UiView };
+export type SurfaceProps = { title?: Read<string>; width?: Read<number>; height?: Read<number>; theme?: Read<Theme>; background?: Read<Color>; backdrop?: Read<"none" | "blur" | "mica" | "sidebar" | "glass">; clickThrough?: Read<boolean>; shadow?: Read<boolean>; dark?: Read<boolean>; onClose?: () => void; onDrop?: (files: string[], x: number, y: number) => void; ref?: (arg0: UiWindow) => void; antialias?: boolean; titlebar?: "standard" | "inset" | "none"; scrollbars?: string; onTop?: Read<boolean>; taskbar?: Read<boolean>; children?: HtmlView };
 
 export type SwitchProps<V> = { label: string; checked?: Read<boolean>; onChange?: (arg0: boolean) => void; disabled?: Read<boolean>; variant?: import('./style').Axis<V, 'switch_variant'>; size?: import('./style').Axis<V, 'switch_size'>; tag?: string };
 
@@ -222,7 +226,7 @@ export declare class UiWindow {
 	// (a background as Surface takes it: a Color, or a string Color.parse
 	// reads, markup's background="#333333", which taken as the Int it is not
 	// was 0: transparent black)
-	// <Surface>: a window (a canvas on the web), its children rendered into its ui's root; closed with its owner
+	// <Surface>: a window (a canvas on the web), its children rendered into its document's body; closed with its owner
 	static Surface(props: SurfaceProps): View;
 	// (once: a <Surface>'s owner closes it too)
 	close(): void;
@@ -231,7 +235,7 @@ export declare class UiWindow {
 // (a background as Surface takes it: a Color, or a string Color.parse
 // reads, markup's background="#333333", which taken as the Int it is not
 // was 0: transparent black)
-// <Surface>: a window (a canvas on the web), its children rendered into its ui's root; closed with its owner
+// <Surface>: a window (a canvas on the web), its children rendered into its document's body; closed with its owner
 export declare function Surface(props: SurfaceProps): View;
 
 // An event as Ui dispatches it: to the target, then (unless stopped) to

@@ -14,7 +14,7 @@ import helder.web.Html;
 // is a comment.
 class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 	// (where elements are made: inserted elsewhere, they are adopted)
-	public static var document = new Document();
+	public static var document = new Document().implementation.createHTMLDocument();
 
 	public static inline function createElement(tag:String):Node
 		return document.createElement(tag);
