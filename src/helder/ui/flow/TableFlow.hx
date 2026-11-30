@@ -860,8 +860,15 @@ class TableFlow implements FormattingContext {
 			var end = cell.col + cell.cols - 1;
 			var layoutWidth = layoutX[end + 1] - g.spacingH - layoutX[cell.col];
 			var clip = hiddenBefore.length > 1 && hiddenBefore[end + 1] > hiddenBefore[cell.col];
-			var width = clip ? colX[end] + widths[end] - colX[cell.col] : layoutWidth;
-			var dx = clip && t.style.rtl ? width - layoutWidth : 0.0;
+			// (left to right: what lay over the collapsed columns it starts in cut off, by their widths, it at the first
+			// shown; right to left: its content from its right)
+			var lead = cell.col, cut = 0.0;
+			while (clip && !t.style.rtl && lead < end && collapsed[lead]) {
+				cut += layoutX[lead + 1] - layoutX[lead] - g.spacingH;
+				lead++;
+			}
+			var width = clip ? colX[end] + widths[end] - colX[lead] : layoutWidth;
+			var dx = !clip ? 0.0 : t.style.rtl ? width - layoutWidth : -cut;
 			var shift = split[cell.row] ? 0.0 : switch valign(cell.box) {
 				case "top": 0.0;
 				case "bottom": h - cell.contentHeight;
@@ -879,7 +886,7 @@ class TableFlow implements FormattingContext {
 			frags.resize(f, width, h);
 			if (clip || hiddenRow) frags.clipToBox(f);
 			cell.box.flags = (cell.box.flags & ~(Box.COLLAPSED | Box.EMPTY)) | mark | (empty(cell.box) ? Box.EMPTY : 0);
-			frags.adopt(rowFrags[cell.row], f, colX[cell.col] - gridLeft, 0);
+			frags.adopt(rowFrags[cell.row], f, colX[lead] - gridLeft, 0);
 		}
 		// (the wrapper: captions above and below the table, at its width)
 		var wf = frags.add(Fragments.BOX, wrapper, w, 0);
