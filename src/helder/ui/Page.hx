@@ -276,6 +276,8 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 				var key = view.scrollKey(c), k = was.get(key) ?? held.get(key) ?? new Layer(null, true);
 				held.set(key, k);
 				keys.set(k, key);
+				var q = order.rects[c], e = view.range(order.layerFragment[c]);
+				sizes.set(k, [q[0], q[1], q[2], q[3], e[2], e[3]]);
 				@:privateAccess k.parent = l;
 				l.list.layer(k, false);
 				if (inner.indexOf(c) < 0) inner.push(c);
@@ -312,6 +314,8 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 	final top = new Layer(null, true);
 	var held = new Map<{}, Layer>();
 	final keys = new Map<Layer, {}>();
+	// (a scroller's clip, x, y, width, height, and its content's extent: its bars')
+	final sizes = new Map<Layer, Array<Float>>();
 	final walk = new helder.ui.draw.Walk();
 	var stale = true;
 
@@ -322,7 +326,24 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		c.translate(-x, -y);
 		l.list.replay(c, w);
 		c.translate(x, y);
+		var q = sizes.get(l);
+		if (q != null) thumbs(c, q[0], q[1], q[2], q[3], q[4], q[5], x, y);
 	}
+
+	// (a scroller's overlay scrollbars where its content overflows it: at its
+	// right and its bottom, their thumbs where its offset puts them)
+	static function thumbs(c:Canvas, x:Float, y:Float, w:Float, h:Float, ew:Float, eh:Float, sx:Float, sy:Float) {
+		if (eh > h + 0.5) {
+			var t = Math.max(24, h * h / eh), at = (h - t) * sy / (eh - h);
+			c.rect(x + w - 8, y + at + 2, 6, t - 4, 3, THUMB, 0, 0);
+		}
+		if (ew > w + 0.5) {
+			var t = Math.max(24, w * w / ew), at = (w - t) * sx / (ew - w);
+			c.rect(x + at + 2, y + h - 8, t - 4, 6, 3, THUMB, 0, 0);
+		}
+	}
+
+	static inline var THUMB:helder.gfx.Color = 0x66000000;
 
 	@:noCompletion public function bars(n:helder.ui.draw.Drawn, nw:Float, nh:Float, c:Canvas, w:helder.ui.draw.Walk) {}
 
@@ -334,12 +355,9 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 
 	static inline var SELECTION:helder.gfx.Color = 0x663B82F6;
 
-	// (the viewport's scrollbar where the document is taller than it: overlay, at its right)
-	function bar(canvas:Canvas) {
-		if (docHeight <= height + 0.5) return;
-		var h = Math.max(24, height * height / docHeight), y = (height - h) * scrollY / (docHeight - height);
-		canvas.rect(width - 8, y + 2, 6, h - 4, 3, 0x66000000, 0, 0);
-	}
+	// (the viewport's scrollbars where the document overflows it: overlay)
+	function bar(canvas:Canvas)
+		thumbs(canvas, 0, 0, width, height, docWidth, docHeight, scrollX, scrollY);
 
 	// ---- input
 

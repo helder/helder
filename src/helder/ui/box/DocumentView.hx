@@ -1172,6 +1172,23 @@ class DocumentView {
 		return {box: last, offset: offset - last.offset};
 	}
 
+	// a scroller fragment's size inside its borders and its content's extent
+	// (its children's margin boxes' far edges, and its padding's at the end):
+	// width, height, extent's width, height
+	public function range(id:Int):Array<Float> {
+		var m = fragments.box(id).style.model();
+		var cw = fragments.width(id) - m.border[1] - m.border[3], ch = fragments.height(id) - m.border[0] - m.border[2];
+		var ew = 0.0, eh = 0.0, c = fragments.first(id);
+		while (c >= 0) {
+			ew = Math.max(ew, fragments.x(c) + fragments.width(c));
+			eh = Math.max(eh, fragments.y(c) + fragments.height(c));
+			c = fragments.next(c);
+		}
+		eh += helder.ui.box.Len.Lens.resolve(m.padding[2], cw, 0) - m.border[0];
+		ew -= m.border[3];
+		return [cw, ch, ew, eh];
+	}
+
 	// a scroller state's key in scrolls (BoxPainter.held's)
 	public function scrollKey(state:Int):{}
 		return Box.scrollKey(fragments.box(order.layerFragment[state]));
@@ -1188,17 +1205,7 @@ class DocumentView {
 			if (b.pseudo == null && b.style.scrolls && b.parent != null && b.parent.parent != null) {
 				var id = fragmentOf(b);
 				if (id >= 0) {
-					var m = b.style.model();
-					var cw = fragments.width(id) - m.border[1] - m.border[3], ch = fragments.height(id) - m.border[0] - m.border[2];
-					// (its content's extent: its children's margin boxes' far edges, and its padding's at the end)
-					var ew = 0.0, eh = 0.0, c = fragments.first(id);
-					while (c >= 0) {
-						ew = Math.max(ew, fragments.x(c) + fragments.width(c));
-						eh = Math.max(eh, fragments.y(c) + fragments.height(c));
-						c = fragments.next(c);
-					}
-					eh += helder.ui.box.Len.Lens.resolve(m.padding[2], cw, 0) - m.border[0];
-					ew -= m.border[3];
+					var r = range(id), cw = r[0], ch = r[1], ew = r[2], eh = r[3];
 					var key = Box.scrollKey(b), o = scrolls.get(key) ?? [0.0, 0.0];
 					var sx = Math.max(0, Math.min(o[0] + dx, ew - cw)), sy = Math.max(0, Math.min(o[1] + dy, eh - ch));
 					if (sx != o[0] || sy != o[1]) {

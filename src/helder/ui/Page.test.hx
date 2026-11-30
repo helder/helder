@@ -47,12 +47,15 @@ function tests() {
 			var c = new Reds();
 			page.update();
 			page.paint(c);
-			var before = c.ys.join(",");
+			var before = c.ys.join(","), thumb = c.thumbs.join(",");
 			page.wheel(50, 30, 0, 30);
 			page.update();
 			c.ys.resize(0);
+			c.thumbs.resize(0);
 			page.paint(c);
 			equals([before, c.ys.join(","), Std.string(@:privateAccess page.stale)], ["40", "10", "false"]);
+			// (its thumb: 60 of 360 seen, 24 at least, 30 of 300 down)
+			equals([thumb, c.thumbs.join(",")], ["2", "5.6"]);
 		});
 	});
 }
@@ -60,6 +63,7 @@ function tests() {
 // (where red rectangles are drawn: their tops, translated)
 private class Reds implements helder.ui.Canvas {
 	public final ys:Array<Float> = [];
+	public final thumbs:Array<Float> = [];
 	var dy = 0.0;
 
 	public function new() {}
@@ -83,7 +87,7 @@ private class Reds implements helder.ui.Canvas {
 
 	public function rect(x:Float, y:Float, w:Float, h:Float, radius:Float, fill:helder.gfx.Color, borderWidth:Float, border:helder.gfx.Color,
 			?corners:helder.ui.Corners, ?sides:helder.os.Edges, style:helder.ui.BorderStyle = Solid)
-		if (fill == 0xFFFF0000) ys.push(y + dy);
+		if (fill == 0xFFFF0000) ys.push(y + dy) else if (fill == 0x66000000) thumbs.push(y + dy);
 
 	public function shadow(x:Float, y:Float, w:Float, h:Float, radius:Float, color:helder.gfx.Color, blur:Float, ?corners:helder.ui.Corners,
 		?offset:Array<Float>) {}
