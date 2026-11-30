@@ -313,6 +313,12 @@ class BlockLines {
 		}
 		var c = new InlineContent(style, space.fonts.inlines, startsBlock);
 		var out = new Built(c);
+		// (the lists shared empty until one is given a box: most blocks hold text alone)
+		inline function put(a:Array<Box>, k:Box):Array<Box> {
+			if (a == NO_BOXES) return [k];
+			a.push(k);
+			return a;
+		}
 		function walk(b:Box) {
 			var k = b.first;
 			while (k != null) {
@@ -321,14 +327,14 @@ class BlockLines {
 						// (a leader: one fill, unless the lines just filled it)
 						if (k.flags & Box.LEADER != 0) {
 							if (!filling) k.text = k.fill;
-							out.leaders.push(k);
+							out.leaders = put(out.leaders, k);
 						}
 						c.addText(k.text, BoxInline.of(k, width), k);
 					case Inline if (k.flags & Box.OUTSIDE != 0):
-						out.markers.push(k);
+						out.markers = put(out.markers, k);
 					case Inline:
 						if (widthRelative(k, false)) relative = true;
-						out.opened.push(k);
+						out.opened = put(out.opened, k);
 						var style = !space.exact && k.markerPseudo() ? BoxInline.insideMarker(k, width, space.fonts.inlines) : BoxInline.of(k, width);
 						c.openBox(style, k);
 						walk(k);
@@ -339,10 +345,10 @@ class BlockLines {
 						if (measure) {
 							if (k.context != null) k.context.intrinsic(k, space) else flow.intrinsic(k, space);
 						}
-						out.floats.push(k);
+						out.floats = put(out.floats, k);
 						c.addFloat(k);
 					case _ if (k.absolute):
-						out.absolutes.push(k);
+						out.absolutes = put(out.absolutes, k);
 						c.addAbspos(k);
 					case _:
 						var w = 0.0, h = 0.0, base = Math.NaN, f = -1;
@@ -356,8 +362,8 @@ class BlockLines {
 							if (k.kind != InlineReplaced && !(k.kind == InlineBlock && k.style.scrollContainer))
 								base = frags.baseline(f);
 						}
-						out.atomics.push(k);
-						out.laid.push(f);
+						out.atomics = put(out.atomics, k);
+						if (out.laid == NO_FRAGMENTS) out.laid = [f] else out.laid.push(f);
 						// (its border box, its baseline from its top: NaN its bottom margin edge; its margins its style's)
 						c.addAtomic(w, h, base, BoxInline.of(k, width), k);
 				}
@@ -778,15 +784,17 @@ class BlockLines {
 
 private class Built {
 	public final content:InlineContent;
-	public var opened:Array<Box> = [];
-	public var atomics:Array<Box> = [];
-	public var laid:Array<Int> = [];
-	public var floats:Array<Box> = [];
-	public var absolutes:Array<Box> = [];
-	public var markers:Array<Box> = [];
-	public var leaders:Array<Box> = [];
+	public var opened:Array<Box> = @:privateAccess BlockLines.NO_BOXES;
+	public var atomics:Array<Box> = @:privateAccess BlockLines.NO_BOXES;
+	public var laid:Array<Int> = @:privateAccess BlockLines.NO_FRAGMENTS;
+	public var floats:Array<Box> = @:privateAccess BlockLines.NO_BOXES;
+	public var absolutes:Array<Box> = @:privateAccess BlockLines.NO_BOXES;
+	public var markers:Array<Box> = @:privateAccess BlockLines.NO_BOXES;
+	public var leaders:Array<Box> = @:privateAccess BlockLines.NO_BOXES;
 	// (each item's text run: null for the items not text, and generated text's)
-	public var texts = new haxe.ds.Vector<Null<Box>>(0);
+	public var texts = NO_TEXTS;
+
+	static final NO_TEXTS = new haxe.ds.Vector<Null<Box>>(0);
 	var slotted:Null<haxe.ds.Vector<Int>> = null;
 
 	public function new(content:InlineContent)
