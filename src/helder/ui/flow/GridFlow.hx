@@ -1033,6 +1033,8 @@ class GridFlow implements FormattingContext {
 			case "flow-start" | "self-start" | "left" | "start" | "flex-start": "start";
 			case "flow-end" | "self-end" | "right" | "end" | "flex-end": "end";
 			case "first baseline": "baseline";
+			// (last baselines not shared: each its fallback, end, Box Alignment 3 §9.1)
+			case "last baseline": "end";
 			case k: k;
 		}
 	}
