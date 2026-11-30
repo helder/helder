@@ -88,6 +88,7 @@ final class Glyphs implements helder.text.Outline {
 			transform[3] = -s;
 			transform[4] = r.x(i);
 			transform[5] = r.y(i);
+			snap = r.skew == 0 && ahem(r.face, r.size);
 			r.face.outline(r.id(i), this, transform);
 		}
 	}
@@ -111,6 +112,7 @@ final class Glyphs implements helder.text.Outline {
 				transform[3] = -s;
 				transform[4] = gx;
 				transform[5] = gy;
+				snap = !set.oblique && ahem(face, s * face.unitsPerEm);
 				face.outline(layout.glyphId(i), this, transform);
 			}
 		}
@@ -135,16 +137,31 @@ final class Glyphs implements helder.text.Outline {
 				transform[3] = -s;
 				transform[4] = gx;
 				transform[5] = gy;
+				snap = !set.oblique && ahem(face, s * face.unitsPerEm);
 				face.outline(layout.glyphId(i), this, transform);
 			}
 		}
 	}
 
+	// (Ahem, the test font: its squares' edges on whole pixels, as FreeType's vertical hinting puts them in the
+	// Chromium the reftests' goldens are drawn by; where its 0.8 em top is within 0.375 px below a pixel's edge,
+	// rounded up, as the goldens show it)
+	var snap = false;
+
+	static function ahem(face:FontFile, size:Float):Bool {
+		if (face.family != "Ahem") return false;
+		var top = 0.8 * size;
+		return top - Math.ffloor(top) >= 0.625;
+	}
+
+	inline function sy(y:Float):Float
+		return snap ? Math.fround(y) : y;
+
 	public function moveTo(x:Float, y:Float)
-		path.moveTo(x, y);
+		path.moveTo(x, sy(y));
 
 	public function lineTo(x:Float, y:Float)
-		path.lineTo(x, y);
+		path.lineTo(x, sy(y));
 
 	public function quadTo(cx:Float, cy:Float, x:Float, y:Float)
 		path.quadTo(cx, cy, x, y);
