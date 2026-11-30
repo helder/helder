@@ -24,6 +24,8 @@ enum CssContentItem {
 	Counter(name:String, style:String);
 	Counters(name:String, separator:String, style:String);
 	Attribute(name:String);
+	// attr(name, fallback): the fallback's string where the attribute is missing (one not a string: none)
+	AttributeOr(name:String, fallback:String);
 	// open-quote, close-quote, no-open-quote, no-close-quote
 	Quote(kind:String);
 	// GCPM 3: string(name, which), a named string's value on the page
@@ -93,7 +95,14 @@ class CssItems {
 			case Url(_, _): out.push(Image(x));
 			case Func("counter", args): out.push(Counter(name(args, 0), name(args, 1) ?? "decimal"));
 			case Func("counters", args): out.push(Counters(name(args, 0), string(args, 1) ?? "", name(args, 2) ?? "decimal"));
-			case Func("attr", args): out.push(Attribute(name(args, 0)));
+			case Func("attr", args):
+				var n:Null<String> = null, rest:Null<String> = null;
+				for (a in args) switch a {
+					case Ident(x) | Keyword(x) if (n == null): n = x;
+					case Raw(t) if (rest == null): rest = t;
+					case _:
+				}
+				if (n != null) out.push(rest == null ? Attribute(n) : AttributeOr(n, fallback(rest)));
 			case Keyword(q = "open-quote" | "close-quote" | "no-open-quote" | "no-close-quote"): out.push(Quote(q));
 			case Func("string", args): out.push(StringValue(name(args, 0), name(args, 1) ?? "first"));
 			case Func("element", args) if (name(args, 0) != null): out.push(RunningElement(name(args, 0), name(args, 1) ?? "first"));
@@ -157,6 +166,14 @@ class CssItems {
 	// (a function's k-th argument past its commas: a name; symbols() as
 	// "symbols(" its system and strings, each after a \x1f, ")": for
 	// CssCounters to read without a tokenizer)
+	// (attr()'s fallback as written after its comma: a string's text, anything else none)
+	static function fallback(raw:String):String {
+		var t = StringTools.trim(raw);
+		if (StringTools.startsWith(t, ",")) t = StringTools.trim(t.substr(1));
+		var q = ~/^(["'])((?:\\.|[^\\])*?)\1$/;
+		return q.match(t) ? ~/\\(.)/g.replace(q.matched(2), "$1") : "";
+	}
+
 	static function name(args:Array<CssTerm>, k:Int):Null<String> {
 		var parts = CssText.layers(args);
 		return k < parts.length && parts[k].length == 1 ? switch parts[k][0] {
