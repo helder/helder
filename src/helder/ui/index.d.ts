@@ -134,6 +134,9 @@ export type PlatformMenuItem = { id: number; label: string; shortcut?: string; k
 // <Surface>'s props (UiWindow.Surface)
 export type SurfaceProps = { title?: Read<string>; width?: Read<number>; height?: Read<number>; theme?: Read<Theme>; background?: Read<Color>; backdrop?: Read<"none" | "blur" | "mica" | "sidebar" | "glass">; clickThrough?: Read<boolean>; shadow?: Read<boolean>; dark?: Read<boolean>; onClose?: () => void; onDrop?: (files: string[], x: number, y: number) => void; ref?: (arg0: UiWindow) => void; antialias?: boolean; titlebar?: "standard" | "inset" | "none"; scrollbars?: string; onTop?: Read<boolean>; taskbar?: Read<boolean>; children?: HtmlView };
 
+// run's options: a window's, as <Surface>'s props, plain values
+export type WindowProps = { title?: string; width?: number; height?: number; theme?: Theme; background?: Color; backdrop?: "none" | "blur" | "mica" | "sidebar" | "glass"; dark?: boolean; onClose?: () => void; onDrop?: (files: string[], x: number, y: number) => void; ref?: (arg0: UiWindow) => void; antialias?: boolean; titlebar?: "standard" | "inset" | "none"; scrollbars?: string; onTop?: boolean; taskbar?: boolean };
+
 // A window showing a UI tree drawn with the GPU: an helder.os Window, its
 // gfx Device, a helder.ui.draw.Renderer and the Ui (root: the tree's root node, in the
 // window's points). The window's events become the Ui's (pointer, wheel,
@@ -147,20 +150,20 @@ export type SurfaceProps = { title?: Read<string>; width?: Read<number>; height?
 // on Windows to UI Automation (helder.ui.access.windows.Access), on Linux to AT-SPI (helder.ui.access.linux.Access),
 // and the actions asked for come back.
 //
-// In markup (helder.view) <Surface> is the root ui draws into: a UiWindow,
-// its children ui's markup rendered into its root; several make several
-// windows; run(content) opens them (Render.open) and runs the loop:
+// A program's window shows its HTML: run(content, options) opens one, the
+// content rendered into its document's body, and runs the loop:
 //
-//   UiWindow.run(<Surface title="Todo" width={480} height={560} theme={sheet}>
-//     <Todo/>
-//   </Surface>);
+//   UiWindow.run(<Todo/>, {title: "Todo", width: 480, height: 560});
 //
-// In a page's markup (helder.web's DOM or static renderer) a <Surface> is
-// helder.web's: a canvas running a wasm program whose root is this one.
+// <Surface> opens a window from markup (its children its HTML), several
+// windows several; runAll(content) opens them (Render.open) and runs the loop.
 export declare class UiWindow {
+	// a window of content (HTML) opened (options: its title, size... as
+	// <Surface>'s props), then the app loop
+	static run(content?: HtmlView, options?: WindowProps): void;
 	// the app loop: every UiWindow's frames and events until the last closes
 	// (on the web it returns, the frames going on); content, when given, opened first
-	static run(content?: RootView): void;
+	static runAll(content?: RootView): void;
 	// (a background as Surface takes it: a Color, or a string Color.parse
 	// reads, markup's background="#333333", which taken as the Int it is not
 	// was 0: transparent black)

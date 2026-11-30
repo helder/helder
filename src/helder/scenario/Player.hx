@@ -43,7 +43,7 @@ class Player {
 		name = name ?? asked();
 		if (name == null) {
 			Hosting.on = false;
-			UiWindow.run(root);
+			UiWindow.runAll(root);
 			return;
 		}
 		var p = new Player(list, root);

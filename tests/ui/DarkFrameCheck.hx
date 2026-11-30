@@ -39,7 +39,7 @@ class DarkFrameCheck implements Markup {
 	static function main() {
 		var start = helder.os.Settings.dark.peek(), own = signal(!start);
 		var follows:Null<UiWindow> = null;
-		UiWindow.run(<>
+		UiWindow.runAll(<>
 			<Surface title="follows" width={160} height={100} ref={w -> follows = w}/>
 			<Surface title="its own" width={160} height={100} dark={own} ref={fixed -> helder.async.Async.launch(_ -> {
 				// (both open, their first frames shown)

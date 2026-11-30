@@ -35,11 +35,6 @@ class Screens {
 	public static function play(story:Story) {
 		if (story == null) throw "helder.story.Screens.play: no story (a release build has none)";
 		var c = new Controls(story.seed);
-		helder.ui.UiWindow.run(helder.ui.UiWindow.Surface({
-			title: story.name,
-			width: story.width ?? Stories.WIDTH,
-			height: story.height ?? Stories.HEIGHT,
-			children: story.build(c)
-		}));
+		helder.ui.UiWindow.run(story.build(c), {title: story.name, width: story.width ?? Stories.WIDTH, height: story.height ?? Stories.HEIGHT});
 	}
 }

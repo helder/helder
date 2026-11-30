@@ -85,6 +85,25 @@ typedef SurfaceProps = {
 	?children:HtmlView
 };
 
+// run's options: a window's, as <Surface>'s props, plain values
+typedef WindowProps = {
+	?title:String,
+	?width:Int,
+	?height:Int,
+	?theme:Theme,
+	?background:Color,
+	?backdrop:helder.os.WindowBackdrop,
+	?dark:Bool,
+	?onClose:Void->Void,
+	?onDrop:(files:Array<String>, x:Float, y:Float) -> Void,
+	?ref:UiWindow->Void,
+	?antialias:Bool,
+	?titlebar:helder.os.TitleBar,
+	?scrollbars:String,
+	?onTop:Bool,
+	?taskbar:Bool
+};
+
 // A window showing a UI tree drawn with the GPU: an helder.os Window, its
 // gfx Device, a helder.ui.draw.Renderer and the Ui (root: the tree's root node, in the
 // window's points). The window's events become the Ui's (pointer, wheel,
@@ -98,16 +117,13 @@ typedef SurfaceProps = {
 // on Windows to UI Automation (helder.ui.access.windows.Access), on Linux to AT-SPI (helder.ui.access.linux.Access),
 // and the actions asked for come back.
 //
-// In markup (helder.view) <Surface> is the root ui draws into: a UiWindow,
-// its children ui's markup rendered into its root; several make several
-// windows; run(content) opens them (Render.open) and runs the loop:
+// A program's window shows its HTML: run(content, options) opens one, the
+// content rendered into its document's body, and runs the loop:
 //
-//   UiWindow.run(<Surface title="Todo" width={480} height={560} theme={sheet}>
-//     <Todo/>
-//   </Surface>);
+//   UiWindow.run(<Todo/>, {title: "Todo", width: 480, height: 560});
 //
-// In a page's markup (helder.web's DOM or static renderer) a <Surface> is
-// helder.web's: a canvas running a wasm program whose root is this one.
+// <Surface> opens a window from markup (its children its HTML), several
+// windows several; runAll(content) opens them (Render.open) and runs the loop.
 @:hxmc.unsafe(gc)
 class UiWindow {
 	public final window:helder.os.Window;
@@ -976,9 +992,32 @@ class UiWindow {
 		open.remove(this);
 	}
 
+	// a window of content (HTML) opened (options: its title, size... as
+	// <Surface>'s props), then the app loop
+	@:typescript public static function run(?content:HtmlView, ?options:WindowProps) {
+		if (content == null && options == null) return runAll();
+		var o:WindowProps = options ?? {};
+		// (a root's content: a function it calls, untracked, whose window opens)
+		var open:Void->Dynamic = () -> Graph.untrack(() -> {
+			// (only what is given: an absent prop is no Read of null)
+			var p:SurfaceProps = {children: content, onClose: o.onClose, onDrop: o.onDrop, ref: o.ref, antialias: o.antialias, titlebar: o.titlebar, scrollbars: o.scrollbars};
+			if (o.title != null) p.title = o.title;
+			if (o.width != null) p.width = o.width;
+			if (o.height != null) p.height = o.height;
+			if (o.theme != null) p.theme = o.theme;
+			if (o.background != null) p.background = o.background;
+			if (o.backdrop != null) p.backdrop = o.backdrop;
+			if (o.dark != null) p.dark = o.dark;
+			if (o.onTop != null) p.onTop = o.onTop;
+			if (o.taskbar != null) p.taskbar = o.taskbar;
+			return Surface(p);
+		});
+		runAll(cast open);
+	}
+
 	// the app loop: every UiWindow's frames and events until the last closes
 	// (on the web it returns, the frames going on); content, when given, opened first
-	@:typescript public static function run(?content:RootView) {
+	@:typescript public static function runAll(?content:RootView) {
 		// (a preview host: the root kept for its scenarios, no window, no loop)
 		if (Hosting.on) {
 			if (content != null) Hosting.root = content;

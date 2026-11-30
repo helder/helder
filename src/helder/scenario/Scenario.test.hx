@@ -277,7 +277,7 @@ function tests() {
 
 class Game implements helder.view.Markup {
 	public static function main()
-		UiWindow.run(<Surface title="Pong" width={120} height={80}><Court/></Surface>);
+		UiWindow.runAll(<Surface title="Pong" width={120} height={80}><Court/></Surface>);
 
 	static function Court(_:{}):View {
 		Graph.renderEffect(() -> score(), v -> seen.set(ScreenContext.current.name, v));
