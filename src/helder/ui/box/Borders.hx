@@ -200,7 +200,37 @@ class Borders {
 			var topLeft = k == 0 || k == 3;
 			switch st {
 				case "solid":
-					p.fill(wedge, Paint.solid(c));
+					// (a pixel past each corner's diagonal where the side beside it is solid, as opaque and the same colour,
+					// inside the border box: no seam on the diagonal)
+					inline function solidLike(j:Int):Bool
+						return visible[j] && colors[j] == c && c >>> 24 == 255 && styles[j] == "solid";
+					var before = (k + 3) % 4, after = (k + 1) % 4;
+					if (!solidLike(before) && !solidLike(after)) p.fill(wedge, Paint.solid(c)) else {
+						var e = wedges[k].copy(), dx = [1.0, 0, -1, 0][k], dy = [0.0, 1, 0, -1][k];
+						if (solidLike(before)) {
+							e[0] -= dx;
+							e[1] -= dy;
+							e[6] -= dx;
+							e[7] -= dy;
+						}
+						if (solidLike(after)) {
+							e[2] += dx;
+							e[3] += dy;
+							e[4] += dx;
+							e[5] += dy;
+						}
+						var wide = new Path(), box = new Path();
+						wide.moveTo(e[0], e[1]);
+						wide.lineTo(e[2], e[3]);
+						wide.lineTo(e[4], e[5]);
+						wide.lineTo(e[6], e[7]);
+						wide.close();
+						box.rect(x, y, w, h);
+						p.save();
+						p.clip(box);
+						p.fill(wide, Paint.solid(c));
+						p.restore();
+					}
 				case "inset" | "outset":
 					p.fill(wedge, Paint.solid(shade(c, (st == "inset") == topLeft)));
 				case "double" if (widths[k] >= 3):
