@@ -65,7 +65,9 @@ makes redundant is deleted, not kept beside it.
    goldens and lanes that only exist for them. They are rebuilt only once
    the APIs below have settled, by hand, in the new shape.
 2. **HTML everywhere.** Markup's lowercase tags are HTML (`helder.dom`
-   elements in one document per window, styled by the cascade);
+   elements in one document per window, styled by the cascade;
+   `UiWindow.run(<App/>, {title, width, height})` takes them directly,
+   `<Surface>` opens further windows);
    capitalised names are components; an HTML tag in JSX links the DOM and
    the cascade by use, as grid and calc() are (#578, #579). There are only
    DOM nodes and components: today's fast nodes become `div`s (and other
@@ -111,7 +113,17 @@ makes redundant is deleted, not kept beside it.
    - Clipboard API, File System Access pickers, Notification, Fullscreen,
      Pointer Lock, Gamepad, Web Audio, `<canvas>` with 2D and WebGPU
      contexts (helder.scene inside a page), `fetch`, storage;
-   - accessibility from HTML semantics and ARIA.
+   - accessibility first, right after item 3's first measurements: the
+     tree built from HTML semantics and ARIA as the W3C specs define it
+     (HTML-AAM's implicit roles, WAI-ARIA 1.2's roles, states and
+     properties, accname 1.2's names and descriptions, core-aam's mapping
+     to platform APIs), gated by WPT's `accname/`, `wai-aria/` and, where
+     it fits, `html-aam/` as a lane. The platform bridges kept from
+     helder.ui (AT-SPI, UI Automation, NSAccessibility, Android, iOS:
+     `helder.ui.access`) read the new tree, their checks restored from
+     `archive/examples` or history; helder.ui's tree model is its internal
+     form if it fits, and the scenario and story tests find what they tap
+     through it again.
    Outside the web (windows, menus, tray, dock, global shortcuts, native
    blur and vibrancy, multi-window): small helder APIs, designed once.
    Gestures (pinch, pan, swipe) are a helder API over Pointer Events.
