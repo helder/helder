@@ -100,32 +100,28 @@ makes redundant is deleted, not kept beside it.
       selectors, class names from strings, CSS or HTML loaded at run
       time) is compiled to targeted checks or links the full matcher by
       use, and the build reports what each such selector costs.
-      Design (2026-11-30): in a closed world each element of the window's
-      document is shown by a helder.ui Node whose typed `Style` is
-      compiled at build time (a tag's defaults, its module classes'
-      Styles by state as StyleModule compiles them, its literal inline
-      style), laid out by NodeBoxes and painted, damaged and layered per
-      node as helder.ui's nodes are; the DOM stays the source of truth
-      (a DomObserver keeps the nodes in step: inserted, removed,
-      class/style/text changed), events come back as the DOM's,
-      accessibility from HtmlAccess without a cascade. The run-time
-      cascade (DocumentNode and CssStyles) is installed only by what
-      opens the world (a style string made at run time, `<style>`,
-      `innerHTML`/the parser, `createElement` of a name known at run
-      time). Target: a CSS-module counter at or under main's 5.74 MB.
-      Done (2026-11-30), one tree: DocumentView and BoxTree take their
-      styles from a source (DocumentStyles; BoxTree's part BoxStyles),
-      the cascade's (CascadeStyles) or compiled ones (CompiledStyles:
-      HtmlStyles' tag defaults, module classes by StyleModule and
-      literal style, per state, resolved by `Resolve.of` with CSS's
-      defaults, Resolve.HTML; an element styled again when its class,
-      style, hidden or state changes, its children where what they
-      inherit changed). Opening the world swaps the source on the same
-      DocumentView (HtmlOpen.use, DocumentNode.recascade). Images, SVG,
-      colour glyphs on a CPU canvas, collapsed table borders, WOFF and
-      accname's full names are linked by use. The counter is 5.70 MB
-      (4.26 MB wasm); bench divs' load lays out in about 8 ms and 1,000
-      rows add in about 13 ms of restyle (the cascade's 20–30).
+      Design (2026-11-30), one tree: the window's document is laid out
+      and painted by the engine's boxes whether its styles are compiled
+      or cascaded. DocumentView and BoxTree take their styles from a
+      source (DocumentStyles; BoxTree's part BoxStyles): the cascade's
+      (CascadeStyles) or compiled ones (CompiledStyles: HtmlStyles' tag
+      defaults, module classes by StyleModule and literal style, per
+      state, resolved by `Resolve.of` with CSS's defaults, Resolve.HTML;
+      an element styled again when its class, style, hidden or state
+      changes, its children where what they inherit changed). The
+      run-time cascade is installed only by what opens the world (a
+      style string made at run time, `<style>`, `innerHTML`/the parser,
+      `createElement` of a name known at run time, a module class
+      StyleModule can't hold), which swaps the source on the same
+      DocumentView (HtmlOpen.use, DocumentNode.recascade).
+      Done (2026-11-30): images, SVG, colour glyphs on a CPU canvas,
+      collapsed table borders, WOFF and accname's full names are linked
+      by use. The counter is 5.70 MB (4.26 MB wasm); bench divs' load
+      lays out in about 8 ms and 1,000 rows add in about 13 ms of
+      restyle (the cascade's 20–30). Splicing inserted rows' boxes in
+      place of remaking the tree measured slower (33 ms: a flex
+      container's relayout over 2,000 cached rows costs more than a
+      fresh one), left for the layout pass.
       Pseudo-elements, lists and counters, tables and form controls,
       SVG, descendant selectors and `composes` across files open the
       world for now. Later: the cascade run at build time per (tag,
