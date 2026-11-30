@@ -46,19 +46,23 @@ and fast.
 
 The goal: a very fast UI kit on top of the DOM, with every platform API web
 shaped (ideally one to one with the web's), and clean helder APIs only for
-what the web has no shape for. A TypeScript user writes `<div>`, CSS,
+what the web has no shape for. Everything is built in Haxe, with the same
+typed DOM there; TypeScript stays an alternative frontend onto it, as now.
+A TypeScript user writes `<div>`, CSS,
 `addEventListener('pointerdown')`, `element.animate()`; where the web stops
 (windows, menus, tray, native look) there is a small helder API, and a
 helder API may sit on top of web ones (gestures over Pointer Events).
 
 **How we work:** everything happens on the `dom` branch: agents push to it
 directly, no PRs, no waiting on CI; local lanes are the gate, CI once when
-`dom` merges into main. Cleanup is part of every step: what the new shape
+`dom` merges into main. Tests are WPT, unit tests and property tests;
+benches and tests that lean on the archived programs are archived with
+them, not ported. Cleanup is part of every step: what the new shape
 makes redundant is deleted, not kept beside it.
 
 1. **Archive the examples and apps first.** `examples/` and `apps/` are
-   tagged (`archive/examples`) and removed from `dom`; benches and the size
-   lane get their own fixtures under `tests/`. They are rebuilt only once
+   tagged (`archive/examples`) and removed from `dom`, with the benches,
+   goldens and lanes that only exist for them. They are rebuilt only once
    the APIs below have settled, by hand, in the new shape.
 2. **HTML everywhere.** Markup's lowercase tags are HTML (`helder.dom`
    elements in one document per window, styled by the cascade);
@@ -68,11 +72,10 @@ makes redundant is deleted, not kept beside it.
    elements) with styles compiled ahead of time; helder.ui's own lowercase
    elements, `view` included, go. One JSX renderer onto `helder.dom`.
 3. **The speed bar: on par with GPUI.** A simple document of plain `div`s
-   with AOT-compiled styles performs like the same screen in GPUI (Zed's
-   UI framework), measured on the same Mac: startup, a frame after a
-   change, adding 1,000 rows, scrolling, resize, memory, binary size. A
-   GPUI twin of each bench is built for the comparison. The DOM is made
-   cheap where its power isn't used:
+   with AOT-compiled styles should perform like GPUI (Zed's UI framework):
+   startup, a frame after a change, adding many rows, scrolling, resize,
+   memory, binary size. GPUI is a guide to check against as we go, not a
+   ported bench suite. The DOM is made cheap where its power isn't used:
    1. a literal inline `style` compiled at build time;
    2. no selector matching where no compiled sheet can match an element,
       no matcher linked without sheets;
@@ -87,7 +90,9 @@ makes redundant is deleted, not kept beside it.
    a component: a custom element with a shadow root, slots and `part`s,
    styled from outside as the web does.
 5. **Web-shaped platform APIs.** One to one with the web where it has a
-   shape, typed by lib.dom in TypeScript:
+   shape (typed in Haxe; lib.dom's types in TypeScript), tested against
+   WPT's `dom/`, `uievents/`, `pointerevents/` and friends as the CSS side
+   is against its reftests:
    - events: EventTarget, Pointer Events (with `touch-action`, pointer
      capture), keyboard, focus, `input`/`beforeinput`, wheel, drag and drop;
    - observers: ResizeObserver, IntersectionObserver, MutationObserver;
@@ -103,10 +108,14 @@ makes redundant is deleted, not kept beside it.
    Outside the web (windows, menus, tray, dock, global shortcuts, native
    blur and vibrancy, multi-window): small helder APIs, designed once.
    Gestures (pinch, pan, swipe) are a helder API over Pointer Events.
-6. **The getting-started:** `examples/ts-document` (plain TSX, CSS modules
+6. **State and reactivity:** helder's signals stay as they are. Once the
+   DOM is good enough, libraries like React or Solid can run on it; for
+   that, hot reloading is an API other libraries build on (or are patched
+   to use), not something tied to helder's signals.
+7. **The getting-started:** `examples/ts-document` (plain TSX, CSS modules
    registered with the window's cascade), then the archived programs
    rebuilt by hand.
-7. **Engine gaps by stage** (the gate's pending reasons), one agent
+8. **Engine gaps by stage** (the gate's pending reasons), one agent
    chipping away: tables (~580), generated content and positioning tails,
    inline and bidi, floats, the rest of paged, SVG.
 
