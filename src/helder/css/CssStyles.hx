@@ -228,7 +228,8 @@ class CssStyles {
 		// (HTML's hints written as CSS: author rules of specificity zero before the author's own)
 		if (hintSheet != null) {
 			var start = order;
-			order = -1000000;
+			// (low enough to go first, high enough that times 4096, a candidate's order, stays an Int)
+			order = -100000;
 			add(hintSheet.rules, Author, null, true);
 			order = start;
 		}

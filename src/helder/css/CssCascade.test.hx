@@ -410,6 +410,9 @@ function tests() {
 			equals(body.computed(body.document.body).text("margin"), "3px 8px");
 			var zero = styles('<p>a</p>', "body { margin-top: 0 }", {hints: true});
 			equals(zero.computed(zero.document.body).text("margin"), "0px 8px 8px");
+			// (a hint written as CSS, an attribute selector's, under an author's rule of specificity zero)
+			var star = styles('<table><tr><td id=t valign=bottom>x</td></tr></table>', "* { vertical-align: top }", {hints: true});
+			equals(text(star, "t", "vertical-align"), "top");
 		});
 		test("at-rules' data", () -> {
 			var s = styles('<p>a</p>', "@page :first { margin: 1in; size: A5; @top-center { content: 'x' } } @font-face { font-family: X; src: url(x.woff) } @counter-style thumbs { system: cyclic; symbols: '👍' }");
