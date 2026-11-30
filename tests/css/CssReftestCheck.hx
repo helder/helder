@@ -475,6 +475,11 @@ class CssReftestCheck {
 	// ---- why a test is pending: the stage that brings it, by its directory, else by what its source uses
 
 	static function reason(dir:String, t:Dynamic, why:String, was:Null<String>):String {
+		// (Ahem's squares beside a reference's boxes, a fifth of a pixel apart: its ascent is 12.8 px under a whole
+		// pixel baseline, as Chromium's; Chromium's crisp edges are Ahem's TrueType hinting under FreeType, which
+		// helder's rasterizers don't apply: not the baseline, so nobody chases it there)
+		if ((t.name : String).startsWith("white-space") && ~/ pixels differ \(by up to 51\)$/.match(why))
+			return '${stage(dir, t)}: Ahem\'s squares 0.2 px off the pixel grid (12.8 px ascent, whole-pixel baseline); Chromium\'s crisp edges are its TrueType hinting under FreeType, not applied here';
 		if (was != null && was != "new" && was.startsWith(stage(dir, t) + ":")) return was;
 		return '${stage(dir, t)}: $why';
 	}
