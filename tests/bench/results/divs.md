@@ -19,3 +19,26 @@ Gaps:
 - A window resize back to a width seen before did not lay the document out again (helder.ui's layout cache answered the node's size): fixed, DocumentNode.settle.
 - The document is one helder.ui node and one layer: a change to one row records the visible part of the document again (paint ~0.2 ms here), where helder.ui's nodes recorded and damaged the changed node alone.
 - Rows added: 31 ms of restyle for 4,000 elements (the matcher on every element), the closed-world styles' target (item 3.2).
+
+## Against GPUI
+
+tests/bench/gpui (`cargo test --release -- --nocapture`, gpui 0.2.2 from crates.io, runtime shaders), the same 1,000 rows and operations, 2026-11-30 on the same Mac, both release builds. GPUI's test platform lays out and paints into a scene without a GPU: its numbers compare with helder's engine column (DocumentNode's restyle, layout and paint recording), not with the frame column, which adds the GPU's draw and its read back. GPUI renders and lays out the whole view each frame (immediate mode), so a one-row change costs a full frame there.
+
+| operation | helder: engine (update) | helder: frame with GPU draw and read back | GPUI: layout and paint into a scene |
+| --- | ---: | ---: | ---: |
+| load to the first frame | 15.25 | 73.39 | 18.3 |
+| a row's text changed | 0.55 | 3.46 | 15.0 |
+| rows hovered | 0.01 | 2.73 | 14.9 |
+| a row's class toggled | 0.01 | 2.74 | 15.0 |
+| resize 800 ↔ 700 wide | 0.18 | 3.43 | 14.9 |
+| 1,000 rows added | 35.77 | 40.39 | 34.4 |
+
+helder's load leaves out the markup's mount (~2 ms); GPUI's includes opening the test window.
+
+## Counter binary (macOS arm64, release)
+
+| | with symbols | stripped |
+| --- | ---: | ---: |
+| helder, dom (d9ae1f319) | 7,994,720 | 7,603,760 |
+| helder, main's baseline (helder.ui's own nodes) | 5,740,992 | |
+| GPUI 0.2.2 (tests/bench/gpui/src/counter.rs) | 5,610,960 | 4,338,224 |
