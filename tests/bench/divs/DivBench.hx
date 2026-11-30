@@ -35,12 +35,14 @@ class DivBench implements helder.view.Markup {
 			return;
 		}
 		var rows:Signal<Array<Row>> = signal([for (i in 0...n) new Row(i)]);
-		var h0 = live(), t0 = Timer.stamp();
+		var h0 = live(), t0 = Timer.stamp(), m0 = allocated();
 		var ui = new Ui(new EngineText(), 800, 600);
 		Render.render(view(rows), (cast ui.document.body : helder.dom.Element));
-		var a = (Timer.stamp() - t0) * 1000;
+		var a = (Timer.stamp() - t0) * 1000, m1 = allocated();
 		var f = step(ui);
-		report("load to the first frame", [a + f.update + f.draw], [f], {heap: Math.round(live() - h0)});
+		var nodeStats:DocumentNode = @:privateAccess ui.page;
+		report("load to the first frame", [a + f.update + f.draw], [f], {heap: Math.round(live() - h0), mountKB: Math.round((m1 - m0) / 1024),
+			layoutKB: Math.round(nodeStats.stats.layoutBytes / 1024)});
 		var node:DocumentNode = @:privateAccess ui.page;
 		run("a row's text changed", ui, 60, i -> rows.peek()[i % n].label(i % 2 == 0 ? 'Changed $i' : 'Task $i'));
 		check("a row's text shown", node.view.document.body.textContent.indexOf("Changed 58") >= 0);
@@ -58,6 +60,21 @@ class DivBench implements helder.view.Markup {
 		var add = (Timer.stamp() - t1) * 1000;
 		var g = step(ui);
 		report("1,000 rows added", [add + g.update + g.draw], [g], {});
+		// (the boxes by kind, anonymous ones apart: BOXES=1)
+		if (Sys.getEnv("BOXES") != null) {
+			var kinds = new Map<String, Int>();
+			function walk(b:helder.ui.box.Box) {
+				var k = b.kind.toString() + (b.anonymous ? " anonymous" : "");
+				kinds.set(k, (kinds.get(k) ?? 0) + 1);
+				var c = b.first;
+				while (c != null) {
+					walk(c);
+					c = c.next;
+				}
+			}
+			walk(node.view.tree.root);
+			Sys.println(haxe.Json.stringify(kinds));
+		}
 		var st = node.view.styles;
 		Sys.println(haxe.Json.stringify({heapAfter: Math.round(live()), boxes: node.view.tree.count, fragments: node.view.fragments.count,
 			shared: st.shares, distinct: st.distinct}));
@@ -79,14 +96,14 @@ class DivBench implements helder.view.Markup {
 		var node:DocumentNode = @:privateAccess ui.page;
 		var st = node.stats, r0 = st.restyleMs, l0 = st.layoutMs, p0 = st.paintMs;
 		var spans = @:privateAccess node.view.spans, c0 = spans.copied, rec0 = spans.recorded;
-		var b0 = GcStats.bytes(), t0 = Timer.stamp();
+		var b0 = allocated(), t0 = Timer.stamp();
 		ui.update();
 		var t1 = Timer.stamp();
 		if (frame == null) frame = new DrawFrame(1024, 768);
 		frame.draw(ui);
 		var t2 = Timer.stamp();
 		return {update: (t1 - t0) * 1000, draw: (t2 - t1) * 1000, restyle: st.restyleMs - r0, layout: st.layoutMs - l0, paint: st.paintMs - p0,
-			copied: spans.copied - c0, recorded: spans.recorded - rec0, bytes: GcStats.bytes() - b0};
+			copied: spans.copied - c0, recorded: spans.recorded - rec0, bytes: allocated() - b0};
 	}
 
 	static function run(op:String, ui:Ui, n:Int, act:Int->Void) {
@@ -129,6 +146,9 @@ class DivBench implements helder.view.Markup {
 		b.sort(Reflect.compare);
 		return b.length == 0 ? 0 : Math.round(b[b.length >> 1] * 1000) / 1000;
 	}
+
+	static function allocated():Float
+		return #if (target.name == "hxmc") hxmc.GcStats.threadBytesAllocated() #else 0 #end;
 
 	static function live():Float {
 		#if (target.name == "hxmc")
