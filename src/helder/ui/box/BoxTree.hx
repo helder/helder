@@ -444,11 +444,14 @@ class BoxTree {
 		while (i < n && white(StringTools.fastCodeAt(text, i))) i++;
 		var start = i;
 		while (i < n && Punctuation.is(code(text, i))) i += width(text, i);
-		if (i >= n || white(StringTools.fastCodeAt(text, i))) return;
-		i += width(text, i);
-		// (its combining marks: a letter is its grapheme cluster)
-		while (i < n && mark(code(text, i))) i += width(text, i);
-		while (i < n && Punctuation.is(code(text, i))) i += width(text, i);
+		// (punctuation that ends its run, generated content's quote before an element's text: it alone, as Chromium's)
+		if (i >= n && i == start || i < n && white(StringTools.fastCodeAt(text, i))) return;
+		if (i < n) {
+			i += width(text, i);
+			// (its combining marks: a letter is its grapheme cluster)
+			while (i < n && mark(code(text, i))) i += width(text, i);
+			while (i < n && Punctuation.is(code(text, i))) i += width(text, i);
+		}
 		var s = new CssBoxStyle(styles.computed(el, "first-letter"));
 		var box = make(s.floating ? Block : Inline, s, el, "first-letter");
 		var letter = make(Text, s, nodeOf(t));
@@ -480,7 +483,8 @@ class BoxTree {
 			switch c.kind {
 				case Text:
 					if (!~/^[ \t\n\r\x0C]*$/.match(c.text)) return c;
-				case Inline if (c.flags & Box.OUTSIDE != 0 || c.pseudo == "first-letter"):
+				// (a marker passed over, inside or out: not the first letter's)
+				case Inline if (c.flags & Box.OUTSIDE != 0 || c.pseudo == "first-letter" || c.markerPseudo()):
 					if (c.pseudo == "first-letter") return null;
 				case Inline:
 					var t = firstText(c);
