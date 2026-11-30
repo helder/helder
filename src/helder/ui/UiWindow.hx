@@ -1,5 +1,9 @@
 package helder.ui;
 
+#if (!helder.headless && !helder.soft && hxmc.target != "wasm32-wasi")
+import helder.ui.layers.Compositor;
+#end
+
 import helder.gfx.*;
 import helder.gfx.Color;
 import helder.gfx.ColorTarget.ClearValue;
@@ -101,6 +105,17 @@ class UiWindow {
 			renderer.groups = true;
 			renderer.steps = true;
 			if (device != null && helder.parallel.Parallel.device == null) helder.parallel.Parallel.device = device;
+			#if (!helder.headless && hxmc.target != "wasm32-wasi")
+			// (the compositor: scrolling at the display's rate while the program is busy)
+			if (Compositor.wanted(device)) {
+				var c = new Compositor(device);
+				if (c.start()) {
+					compositor = c;
+					window.route = c.route;
+					if (helder.os.App.beforeEvents.indexOf(drainAll) < 0) helder.os.App.beforeEvents.push(drainAll);
+				}
+			}
+			#end
 			#end
 		}
 		if (windows.length == 0 && helder.os.App.trims.indexOf(trimAll) < 0) helder.os.App.trims.push(trimAll);
@@ -116,6 +131,25 @@ class UiWindow {
 		if (run.inspector == null) run.inspector = new helder.ui.draw.PageInspector(page);
 		#end
 	}
+
+	#if (!helder.headless && !helder.soft && hxmc.target != "wasm32-wasi")
+	// the window's compositor (null: none, scrolling the program's alone)
+	@:noCompletion public var compositor(default, null):Null<Compositor> = null;
+
+	// (at each turn's start, a window's last frame presented: until its next
+	// is taken without queueing (Device.waitFrame), then what the compositors
+	// scrolled taken, the input after it the frame's)
+	static function drainAll()
+		for (w in windows) {
+			if (w.presents) {
+				w.presents = false;
+				w.device.waitFrame();
+			}
+			if (w.compositor != null) w.compositor.drain(w.page);
+		}
+
+	var presents = false;
+	#end
 
 	// the window's HTML document
 	public var document(get, never):helder.dom.Document;
@@ -134,7 +168,7 @@ class UiWindow {
 	public function needsFrame():Bool {
 		var now = #if helder.headless helder.async.Time.now #else haxe.Timer.stamp() #end, sc = screen;
 		return sc != null && (sc.animating || sc.nextTimer() <= now) || redraw || page.needsFrame || Clock.active || ScreenContext.main.nextTimer() <= now || capture != null || window.width != drawnW
-			|| window.height != drawnH || window.scale != drawnScale || (Page.accessEpoch != accessSent && accessListening());
+			|| window.height != drawnH || window.scale != drawnScale || (Page.accessEpoch != accessSent && accessListening()) #if (!helder.headless && !helder.soft && hxmc.target != "wasm32-wasi") || compositor != null && compositor.moving() #end;
 	}
 
 	// draws a frame (the loop calls it when needsFrame), the clock ticked first
@@ -175,17 +209,27 @@ class UiWindow {
 		renderer.keep = false;
 		renderer.background = bg;
 		renderer.begin(device.width, device.height);
+		#if (!helder.headless && hxmc.target != "wasm32-wasi")
+		var c = capture == null ? compositor : null;
+		if (c != null) c.begin(renderer);
+		#end
 		page.paint(renderer);
 		renderer.prepare(enc);
 		enc.beginPass(pass);
 		renderer.end(enc);
 		enc.endPass();
+		#if (!helder.headless && hxmc.target != "wasm32-wasi")
+		if (c != null) c.end(renderer);
+		#end
 		if (renderer.again) redraw = true;
 		if (capture != null) {
 			device.readPixels(capture);
 			capture = null;
 		}
 		device.endFrame();
+		#if (!helder.headless && hxmc.target != "wasm32-wasi")
+		presents = true;
+		#end
 		sendAccess();
 		if (onFrame != null) {
 			device.settle();
@@ -333,6 +377,10 @@ class UiWindow {
 		#if (!helder.os || helder.os == "windows") if (Platform.os() == 2 && adapter != null) (cast adapter : helder.ui.access.windows.Access).dispose(); #end
 		#if ((!helder.os || helder.os == "linux") && !helder.soft) if (Platform.os() == 0 && Platform.target() < 9 && adapter != null) (cast adapter : helder.ui.access.linux.Access).dispose(); #end
 		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9 && adapter != null) (cast adapter : helder.ui.access.android.Access).dispose(); #end
+		#if (!helder.headless && !helder.soft && hxmc.target != "wasm32-wasi")
+		if (compositor != null) compositor.dispose();
+		compositor = null;
+		#end
 		#if !helder.soft if (device != null) device.dispose(); #end
 		page.dispose();
 		window.close();

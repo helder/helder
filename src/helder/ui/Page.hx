@@ -236,18 +236,69 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		}
 		var t0 = Timer.stamp();
 		if (stale && view.order != null) record(canvas);
+		var r = helder.ui.draw.Renderer.of(canvas);
+		draw(canvas, r);
+		if (g != null && g.keeps()) g.redraw(-1);
+		// (the compositor's frame: the layers walked once more, what each quad moves with tagged)
+		if (r != null && r.composites()) {
+			r.redraw(-2);
+			composing = r;
+			draw(canvas, r);
+			composing = null;
+			r.redraw(-3);
+		}
+		stats.painted(Timer.stamp() - t0, painter.rasters);
+	}
+
+	// (the viewport over the document's layer, its selection and scrollbars)
+	function draw(canvas:Canvas, r:Null<helder.ui.draw.Renderer>) {
 		canvas.pushClip(0, 0, width, height, 0);
+		frame(top, 0, 0, width, height, docWidth, docHeight, scrollX, scrollY);
+		var c = composing, tagged = c != null && c.enter(top, 0);
 		canvas.translate(-scrollX, -scrollY);
 		// (the document's layer from its tiles where the renderer keeps them: a scroll draws nothing anew)
-		var r = helder.ui.draw.Renderer.of(canvas);
 		if (top.list.length > 0 && (r == null || !top.tiled() || !r.layerTiles(top))) top.list.replay(canvas, walk);
 		if (selection != null)
 			for (q in view.selection(selection.from, selection.to, scrollY, scrollY + height)) canvas.rect(q.x, q.y, q.width, q.height, 0, SELECTION, 0, 0);
 		canvas.translate(scrollX, scrollY);
-		bar(canvas);
+		if (tagged) c.leave();
+		thumbs(canvas, top, 0, 0, width, height, docWidth, docHeight, scrollX, scrollY);
 		canvas.popClip();
-		if (g != null && g.keeps()) g.redraw(-1);
-		stats.painted(Timer.stamp() - t0, painter.rasters);
+	}
+
+	// (the renderer filling the compositor's frame, in the walk for it)
+	var composing:Null<helder.ui.draw.Renderer> = null;
+
+	// (a scroller's frame for the compositor, as drawn: Layer.frame)
+	static function frame(l:Layer, x:Float, y:Float, w:Float, h:Float, ew:Float, eh:Float, sx:Float, sy:Float) {
+		var q = @:privateAccess l.frame;
+		q[0] = sx;
+		q[1] = sy;
+		q[2] = Math.max(0, ew - w);
+		q[3] = Math.max(0, eh - h);
+		q[4] = x;
+		q[5] = w;
+		q[6] = Math.max(24, w * w / Math.max(ew, w));
+		q[7] = y;
+		q[8] = h;
+		q[9] = Math.max(24, h * h / Math.max(eh, h));
+		q[10] = x;
+		q[11] = y;
+		q[12] = x + w;
+		q[13] = y + h;
+	}
+
+	// (the compositor's offsets, taken at the program's turn: the viewport's or a scroll container's)
+	function mirrored(l:Layer, x:Float, y:Float) {
+		if (l == top) {
+			glideOf(this).stop();
+			scrollTo(x, y);
+			return;
+		}
+		var key = keys.get(l);
+		if (key == null) return;
+		glideOf(key).stop();
+		scrolled(key, x, y);
 	}
 
 	// the document recorded into its layer, whole, each scroll container's
@@ -333,24 +384,30 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 	@:noCompletion public function layer(l:Layer, c:Canvas, w:helder.ui.draw.Walk) {
 		var o = view.scrolls.get(keys.get(l));
 		var x = o == null ? 0.0 : o[0], y = o == null ? 0.0 : o[1];
+		var q = sizes.get(l), g = composing;
+		if (q != null) frame(l, q[0], q[1], q[2], q[3], q[4], q[5], x, y);
+		var tagged = g != null && q != null && g.enter(l, 0);
 		c.translate(-x, -y);
 		var r = helder.ui.draw.Renderer.of(c);
 		if (r == null || !l.tiled() || !r.layerTiles(l)) l.list.replay(c, w);
 		c.translate(x, y);
-		var q = sizes.get(l);
-		if (q != null) thumbs(c, q[0], q[1], q[2], q[3], q[4], q[5], x, y);
+		if (tagged) g.leave();
+		if (q != null) thumbs(c, l, q[0], q[1], q[2], q[3], q[4], q[5], x, y);
 	}
 
 	// (a scroller's overlay scrollbars where its content overflows it: at its
 	// right and its bottom, their thumbs where its offset puts them)
-	static function thumbs(c:Canvas, x:Float, y:Float, w:Float, h:Float, ew:Float, eh:Float, sx:Float, sy:Float) {
+	function thumbs(c:Canvas, l:Layer, x:Float, y:Float, w:Float, h:Float, ew:Float, eh:Float, sx:Float, sy:Float) {
+		var g = composing;
 		if (eh > h + 0.5) {
-			var t = Math.max(24, h * h / eh), at = (h - t) * sy / (eh - h);
+			var t = Math.max(24, h * h / eh), at = (h - t) * sy / (eh - h), tagged = g != null && g.enter(l, 2);
 			c.rect(x + w - 8, y + at + 2, 6, t - 4, 3, THUMB, 0, 0);
+			if (tagged) g.leave();
 		}
 		if (ew > w + 0.5) {
-			var t = Math.max(24, w * w / ew), at = (w - t) * sx / (ew - w);
+			var t = Math.max(24, w * w / ew), at = (w - t) * sx / (ew - w), tagged = g != null && g.enter(l, 1);
 			c.rect(x + at + 2, y + h - 8, t - 4, 6, 3, THUMB, 0, 0);
+			if (tagged) g.leave();
 		}
 	}
 
@@ -366,9 +423,6 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 
 	static inline var SELECTION:helder.gfx.Color = 0x663B82F6;
 
-	// (the viewport's scrollbars where the document overflows it: overlay)
-	function bar(canvas:Canvas)
-		thumbs(canvas, 0, 0, width, height, docWidth, docHeight, scrollX, scrollY);
 
 	// ---- input
 

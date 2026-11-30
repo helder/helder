@@ -9,6 +9,8 @@ class PageEvents {
 		switch e.kind {
 			case MouseMove:
 				page.pointerMove(e.x / k, e.y / k);
+			// (a scroll the compositor took: its offsets the page's at the turn's start, Compositor.drain)
+			case Scroll if (e.routed == 1):
 			case Scroll:
 				// (Shift turns a vertical wheel sideways, as browsers do)
 				var dx = e.deltaX, dy = e.deltaY;

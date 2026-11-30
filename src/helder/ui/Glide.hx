@@ -14,6 +14,8 @@ class Glide {
 	public var toY(default, null) = 0.0;
 
 	final set:(x:Float, y:Float) -> Void;
+	// (what runs its steps: the screen's clock, else the compositor's mirror)
+	final animate:Null<(Float->Bool)->Void>;
 	var fromX = 0.0;
 	var fromY = 0.0;
 	// (its start, its length, its curve's slope at the start; the last tick's time)
@@ -22,8 +24,10 @@ class Glide {
 	var slope = 0.0;
 	var last = -1.0;
 
-	public function new(set:(x:Float, y:Float) -> Void)
+	public function new(set:(x:Float, y:Float) -> Void, ?animate:(Float->Bool)->Void) {
 		this.set = set;
+		this.animate = animate;
+	}
 
 	// a glide's length for a distance (points)
 	public static function duration(distance:Float):Float {
@@ -59,7 +63,7 @@ class Glide {
 		at = gliding ? last : -1;
 		if (!gliding) {
 			gliding = true;
-			Clock.add(step);
+			if (animate != null) animate(step) else Clock.add(step);
 		}
 		return true;
 	}

@@ -58,6 +58,10 @@ class EventTarget {
 	// what an exception a listener throws is reported to (the window's error event, where a script runs)
 	@:noCompletion public static var report:Dynamic->Void = e -> haxe.Log.trace('Uncaught exception in a listener: $e', null);
 
+	// (the wheel listeners that may cancel a scroll, not passive, everywhere:
+	// a window's compositor leaves the wheel to the program while there are any)
+	@:noCompletion public static var wheels = 0;
+
 	public function new() {}
 
 	public function addEventListener(type:String, callback:Null<Event->Void>, ?options:ListenerOptions)
@@ -77,6 +81,7 @@ class EventTarget {
 			if (l.type == type && l.capture == capture && same(l.key, key)) return;
 		var l = new Listener(type, callback, key, capture, o.once == true, o.passive == true);
 		list.push(l);
+		if (type == "wheel" && !l.passive) wheels++;
 		if (signal != null) signal.algorithms.push(() -> drop(l));
 	}
 
@@ -95,6 +100,7 @@ class EventTarget {
 		return a == b || Reflect.isFunction(a) && Reflect.compareMethods(a, b);
 
 	function drop(l:Listener) {
+		if (!l.removed && l.type == "wheel" && !l.passive) wheels--;
 		l.removed = true;
 		if (listeners != null) listeners.remove(l);
 	}
