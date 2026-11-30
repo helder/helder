@@ -539,6 +539,7 @@ class BlockFlow implements FormattingContext {
 					}
 				}
 				var cuts = lazy != null ? lazy.count : 0;
+				var floatsBefore = ex.count;
 				if (sub == null) cf = child(c, space2);
 				// (its width the room the floats leave beside its border box's whole height: laid out again in the room
 				// beside the height it took, until that room stays the same, LayoutNG's layout opportunities)
@@ -567,7 +568,10 @@ class BlockFlow implements FormattingContext {
 				neg = Math.min(neg, c.topNegative);
 				var off = offset(c, w, pctBase);
 				if (c.through && !cleared) {
-					frags.adopt(frag, cf, bl + pl + shift + c.marginLeft + off.x, bt + pt + y + (atTop ? 0 : gap(pos, neg)) + off.y);
+					// (its floats where its margins put it, not where it was laid out)
+					var placedAt = y + (atTop ? 0 : gap(pos, neg));
+					if (Math.abs(placedAt - py) > 0.001 && ex.count > floatsBefore) ex.shift(floatsBefore, placedAt - py);
+					frags.adopt(frag, cf, bl + pl + shift + c.marginLeft + off.x, bt + pt + placedAt + off.y);
 					pos = Math.max(pos, c.bottomPositive);
 					neg = Math.min(neg, c.bottomNegative);
 					c = c.next;
