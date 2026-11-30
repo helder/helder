@@ -89,7 +89,11 @@ makes redundant is deleted, not kept beside it.
       scenario and the inspector on the document's elements;
    3. popups, menus and overlays as top-layer elements (`popover`,
       `dialog`);
-   4. Ui's subsystems on the document, one at a time: input (DOM
+   4. a window's host on the document, Page (beside Ui until it goes):
+      DocumentNode's input, focus, selection and accessibility, the
+      viewport's scrolling, frames and paint onto the window's canvas;
+      UiWindow and UiEvents on it, story, scenario and the inspector
+      after; then its subsystems one at a time: input (DOM
       events, focus, capture, touch-action), scrolling (the viewport
       and scroll containers, momentum, scrollbars, the compositor's
       async scroll), accessibility (DocumentAccess to the bridges),
