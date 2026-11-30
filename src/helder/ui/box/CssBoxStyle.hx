@@ -142,6 +142,15 @@ class CssBoxStyle extends BoxStyle {
 		}
 	}
 
+	// (letter- or word-spacing: a percentage of the font's size, Text 4 §8.1)
+	function spacing(p:String, size:Float):Float {
+		var l = lengthOf(p, idOf(p));
+		return l.kind == Percent || l.kind == Mixed ? nanTo(l.resolve(size), 0) : px(p);
+	}
+
+	static inline function nanTo(v:Float, d:Float):Float
+		return Math.isNaN(v) ? d : v;
+
 	// (a border's or outline's used width under a none or hidden style: 0,
 	// Borders 4 §4.3; its computed one, helder.css's, is as written)
 	function unstyled(p:String):Bool {
@@ -399,8 +408,8 @@ class CssBoxStyle extends BoxStyle {
 			case [Percentage(p)]: p * t.size / 100;
 			case _: Math.NaN;
 		}
-		t.letters = px("letter-spacing");
-		t.words = px("word-spacing");
+		t.letters = spacing("letter-spacing", t.size);
+		t.words = spacing("word-spacing", t.size);
 		t.transform = TextTerms.transform(terms("text-transform"));
 		t.collapse = switch keyword("white-space-collapse") {
 			case "discard": Discard;
