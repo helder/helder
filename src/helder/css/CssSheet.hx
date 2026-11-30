@@ -39,6 +39,9 @@ typedef CssFontFace = {descriptors:Array<CssDeclaration>, url:Null<String>}
 typedef CssCounterStyle = {name:String, descriptors:Array<CssDeclaration>}
 // @font-palette-values --name { font-family; base-palette; override-colors }
 typedef CssFontPaletteValues = {name:String, descriptors:Array<CssDeclaration>}
+// @font-feature-values families { @stylistic { name: 1 } ... }: by feature type (stylistic, styleset...), a
+// name's values
+typedef CssFontFeatureValues = {families:Array<String>, values:Map<String, Map<String, Array<Int>>>}
 
 enum CssSheetRule {
 	Style(selectors:Array<CssSelector>, declarations:Array<CssDeclared>);
@@ -50,6 +53,7 @@ enum CssSheetRule {
 	FontFace(face:CssFontFace);
 	CounterStyle(style:CssCounterStyle);
 	FontPaletteValues(palette:CssFontPaletteValues);
+	FontFeatureValues(values:CssFontFeatureValues);
 }
 
 typedef CssSheetLoader = (url:String) -> Null<{bytes:haxe.io.Bytes, ?charset:String}>;
@@ -230,6 +234,16 @@ private class Builder {
 					case [Token(_.kind => Ident(n))] if (StringTools.startsWith(n, "--")): [FontPaletteValues({name: n, descriptors: declarations(body)})];
 					case _: [];
 				}
+			case "font-feature-values" if (body != null):
+				var values = featureValues(body);
+				var families = [for (part in Css.list(Css.serialize(prelude))) {
+					var words = [for (v in part) switch v {
+						case Token(_.kind => Ident(w)) | Token(_.kind => Str(w)): w;
+						case _: null;
+					}].filter(w -> w != null);
+					words.join(" ");
+				}].filter(f -> f != "");
+				families.length == 0 ? [] : [FontFeatureValues({families: families, values: values})];
 			case "counter-style" if (body != null):
 				var items = [for (v in prelude) if (!v.match(Token(_.kind => Whitespace))) v];
 				switch items {
@@ -242,6 +256,29 @@ private class Builder {
 			case _: [];
 		}
 	}
+
+	// (Fonts 4 §6.9.1: each feature type's block, its names' positive integers; a later one over an earlier)
+	static function featureValues(body:Array<CssRule>):Map<String, Map<String, Array<Int>>> {
+		var out = new Map<String, Map<String, Array<Int>>>();
+		for (r in body) switch r {
+			case At(n, _, b) if (b != null && FEATURE_TYPES.contains(Css.lower(n))):
+				var type = Css.lower(n), names = out.get(type) ?? new Map();
+				for (d in declarations(b)) {
+					var numbers = [];
+					for (v in d.value) switch v {
+						case Token(_.kind => Number(x, true, _)) if (x >= 0): numbers.push(Std.int(x));
+						case Token(_.kind => Whitespace):
+						case _: numbers = null;
+					}
+					if (numbers != null && numbers.length > 0) names.set(d.name, numbers);
+				}
+				out.set(type, names);
+			case _:
+		}
+		return out;
+	}
+
+	static final FEATURE_TYPES = ["stylistic", "historical-forms", "styleset", "character-variant", "swash", "ornaments", "annotation"];
 
 	static function declarations(body:Array<CssRule>):Array<CssDeclaration> {
 		var out = [];

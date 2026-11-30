@@ -119,6 +119,19 @@ private class Writer extends CssPackedWriter {
 			case FontPaletteValues(p):
 				str(p.name);
 				list(p.descriptors, declaration);
+			case FontFeatureValues(v):
+				list(v.families, str);
+				var types = [for (k in v.values.keys()) k];
+				types.sort(Reflect.compare);
+				list(types, t -> {
+					str(t);
+					var names = [for (k in v.values[t].keys()) k];
+					names.sort(Reflect.compare);
+					list(names, n -> {
+						str(n);
+						list(v.values[t][n], int);
+					});
+				});
 		}
 	}
 
@@ -422,9 +435,20 @@ private class Reader extends CssPacked {
 			case 6:
 				var name = str();
 				CssSheetRule.CounterStyle({name: name, descriptors: list(declaration)});
-			case _:
+			case 7:
 				var name = str();
 				CssSheetRule.FontPaletteValues({name: name, descriptors: list(declaration)});
+			case _:
+				var families = list(str), values = new Map<String, Map<String, Array<Int>>>();
+				for (_ in 0...uint()) {
+					var t = str(), names = new Map<String, Array<Int>>();
+					for (_ in 0...uint()) {
+						var n = str();
+						names.set(n, list(int));
+					}
+					values.set(t, names);
+				}
+				CssSheetRule.FontFeatureValues({families: families, values: values});
 		}
 
 	function declared():CssDeclared {

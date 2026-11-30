@@ -633,6 +633,10 @@ class CssBoxStyle extends BoxStyle {
 		}
 	}
 
+	// (an @font-feature-values name's values for its fonts: TextTerms)
+	public inline function featureValues(type:String, name:String):Null<Array<Int>>
+		return computed.featureValues(type, name);
+
 	override function readRare():BoxRare {
 		var r = new BoxRare();
 		r.widthKeyword = keyword("width");

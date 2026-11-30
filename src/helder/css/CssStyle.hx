@@ -137,6 +137,24 @@ class CssStyle extends CssStyleGroups {
 	public inline function families():Array<String>
 		return CssItems.families(font.fontFamily);
 
+	// An @font-feature-values name's values for a feature type (stylistic, styleset...): the first of the
+	// font families that has it, the last rule's (null: none).
+	public function featureValues(type:String, name:String):Null<Array<Int>> {
+		var rules = styles.fontFeatureValues;
+		if (rules.length == 0) return null;
+		for (family in families()) {
+			var f = Css.lower(family);
+			var k = rules.length;
+			while (k-- > 0) {
+				var r = rules[k];
+				if (!Lambda.exists(r.families, x -> Css.lower(x) == f)) continue;
+				var v = r.values.get(type)?.get(name);
+				if (v != null) return v;
+			}
+		}
+		return null;
+	}
+
 	public var display(get, never):CssDisplay;
 
 	inline function get_display():CssDisplay

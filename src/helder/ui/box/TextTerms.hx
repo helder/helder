@@ -27,6 +27,10 @@ class TextTerms {
 		for (p in ["font-variant-caps", "font-variant-numeric", "font-variant-east-asian", "font-variant-position", "font-variant-alternates"])
 			for (t in s.terms(p)) switch t {
 				case Keyword(v): for (tag in VARIANTS.get(v) ?? []) out.push({tag: tag, value: 1});
+				case Func(f, args): alternates(f, [for (a in args) switch a {
+						case Ident(n) | Keyword(n): n;
+						case _: null;
+					}], s, out);
 				case _:
 			}
 		var asked = settings(s.terms("font-feature-settings"));
@@ -37,6 +41,30 @@ class TextTerms {
 				out.push(f);
 			}
 		return out.length == 0 ? null : out;
+	}
+
+	// (font-variant-alternates' functions, their names' values as @font-feature-values gives them for the fonts, Fonts 4
+	// §6.8: stylistic salt, each styleset's ssNN, a character-variant cvNN at its second value, swash swsh and cswh,
+	// ornaments ornm, annotation nalt; a name without values none)
+	static function alternates(f:String, names:Array<Null<String>>, s:CssBoxStyle, out:Array<FontFeature>) {
+		inline function two(n:Int):String
+			return n < 10 ? '0$n' : '$n';
+		for (n in names) {
+			if (n == null) continue;
+			var v = s.featureValues(f, n);
+			if (v == null) continue;
+			switch f {
+				case "stylistic": out.push({tag: "salt", value: v[0]});
+				case "styleset": for (k in v) if (k >= 1 && k <= 99) out.push({tag: 'ss${two(k)}', value: 1});
+				case "character-variant" if (v[0] >= 1 && v[0] <= 99): out.push({tag: 'cv${two(v[0])}', value: v.length > 1 ? v[1] : 1});
+				case "swash":
+					out.push({tag: "swsh", value: v[0]});
+					out.push({tag: "cswh", value: v[0]});
+				case "ornaments": out.push({tag: "ornm", value: v[0]});
+				case "annotation": out.push({tag: "nalt", value: v[0]});
+				case _:
+			}
+		}
 	}
 
 	static final VARIANTS = [
