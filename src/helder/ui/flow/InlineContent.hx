@@ -79,13 +79,14 @@ class InlineContent {
 
 	// --- pieces ---
 	// (a byte each: a kind, an opportunity)
-	var pKind = Bytes.alloc(16);
-	var pStart = new Vector<Int>(16);
-	var pEnd = new Vector<Int>(16);
-	var pItem = new Vector<Int>(16);
-	var pBreak = Bytes.alloc(16);
-	var pEntry = new Vector<Int>(16);
-	var pWidth = new Vector<Float>(16);
+	// (empty until the first piece: a block of a word or two holds a few, its columns no larger)
+	var pKind = NO_LEVELS;
+	var pStart = NO_INTS;
+	var pEnd = NO_INTS;
+	var pItem = NO_INTS;
+	var pBreak = NO_LEVELS;
+	var pEntry = NO_INTS;
+	var pWidth = NO_FLOATS;
 	var shapedIn = -1;
 
 	// (what the builder was given, before finish processes it)
@@ -633,7 +634,7 @@ class InlineContent {
 
 	function pieceRoom(n:Int) {
 		if (n <= pKind.length) return;
-		var m = n * 2;
+		var m = pKind.length == 0 ? (n < 4 ? 4 : n) : n * 2;
 		pKind = bytes(pKind, m);
 		pStart = ints(pStart, m);
 		pEnd = ints(pEnd, m);

@@ -77,8 +77,13 @@ makes redundant is deleted, not kept beside it.
    with AOT-compiled styles should perform like GPUI (Zed's UI framework):
    startup, a frame after a change, adding many rows, scrolling, resize,
    memory, binary size. GPUI is a guide to check against as we go, not a
-   ported bench suite. The DOM is made cheap where its power isn't used:
-   1. a literal inline `style` compiled at build time;
+   ported bench suite (`bun run test bench divs`: tests/bench/results/divs.md).
+   The DOM is made cheap where its power isn't used, in the profile's
+   order: layout and allocations first (fewer boxes for plain text,
+   per-box and per-run temporaries, inline layout cached across widths
+   past the text's), then closed-world styles (for size and certainty),
+   then paint layers per element (a change records its subtree alone):
+   1. a literal inline `style` compiled at build time (done: CssInline);
    2. closed-world styles: when an app's styles are all CSS modules (and
       the UA sheet), every rule and class is known at build time, so an
       element's style per state (`:hover`, `:focus`, `:active`...) is
