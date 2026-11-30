@@ -448,6 +448,12 @@ class TableFlow implements FormattingContext {
 	public static function distribute(cols:Array<TableColumn>, w:Float):Array<Float> {
 		var n = cols.length;
 		if (n == 0) return [];
+		// (percentages past 100 in all: the later columns' cut to what is left, none past it, as Chromium's)
+		var left = 100.0;
+		for (c in cols) if (c.pct > 0) {
+			if (c.pct > left) c.pct = left;
+			left -= c.pct;
+		}
 		var guesses = [
 			[for (c in cols) c.min],
 			[for (c in cols) c.pct > 0 ? Math.max(c.min, c.pct * w / 100) : c.min],
