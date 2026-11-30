@@ -25,6 +25,8 @@ class Document extends Node {
 	var isHTML = false;
 	// bumped by every change to a child list or an attribute in the document: live collections' key
 	var version = 0;
+	// the window whose document this is (a script's global), null for most documents
+	public var defaultView(default, null):Null<Window> = null;
 	// an engine's hooks on this document's changes (null: none)
 	public var observer:Null<DomObserver> = null;
 	// the inert document its templates' contents live in (one made for that: itself)
@@ -54,8 +56,18 @@ class Document extends Node {
 	override function get_nodeName():String
 		return "#document";
 
-	function get_implementation():DOMImplementation
-		return new DOMImplementation();
+	override function parentTarget(event:Event):Null<EventTarget>
+		return event.type == "load" ? null : defaultView;
+
+	var impl:Null<DOMImplementation> = null;
+
+	function get_implementation():DOMImplementation {
+		if (impl == null) {
+			impl = new DOMImplementation();
+			impl.owner = this;
+		}
+		return impl;
+	}
 
 	override function get_ownerDocument():Null<Document>
 		return null;

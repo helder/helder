@@ -1,0 +1,161 @@
+package helder.typescript.js.dom;
+
+import helder.dom.DOMException;
+import helder.typescript.js.Lib.*;
+import helder.typescript.js.Values;
+
+// A platform object: a script's view of a helder.dom object (a node, an
+// event, a collection), its interface's prototype above it
+class JsDom extends JsObject {
+	public final target:Dynamic;
+	// (its event handler attributes: onabort...)
+	public var handlers:Null<Map<String, Dom.Handler>> = null;
+
+	public function new(proto:JsObject, target:Dynamic, indexed = false) {
+		super(proto);
+		this.target = target;
+		if (indexed) form = Form.INDEXED;
+	}
+}
+
+// WebIDL's bindings, the few pieces every interface uses: interface
+// objects, attributes and operations on prototypes, argument conversions,
+// and helder.dom's DOMExceptions thrown as a script's.
+@:access(helder.typescript.js.Builtins)
+class Bind {
+	public static final protos = new Map<String, JsObject>();
+
+	// an interface: its prototype under parent's, its constructor a global
+	// (none: Illegal constructor), the parent's constructor its constructor's prototype
+	public static function iface(name:String, parent:Null<String>, arity = 0, ?make:(Array<Dynamic>, Dynamic) -> Dynamic):JsObject {
+		var p = new JsObject(parent == null ? Builtins.ObjectProto : protos.get(parent));
+		var c = Builtins.constructor(name, arity, p, (_, a, nt) -> {
+			if (make == null) return error("TypeError", "Illegal constructor");
+			if (same(nt, undef())) return error("TypeError", "Failed to construct '" + name + "': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+			return guard(() -> make(a, nt));
+		});
+		if (parent != null) c.reproto(Builtins.globals.get(parent));
+		p.setOwn(Symbols.toStringTag, name, Attr.HIDDEN | Attr.READONLY);
+		protos.set(name, p);
+		return p;
+	}
+
+	public static inline function proto(name:String):JsObject
+		return protos.get(name);
+
+	// (a constructor's instance: its prototype from new.target)
+	public static inline function protoFor(nt:Dynamic, name:String):JsObject
+		return protoFrom(nt, protos.get(name));
+
+	public static function attr(p:JsObject, name:String, get:Dynamic->Dynamic, ?set:(Dynamic, Dynamic) -> Void) {
+		var g = Builtins.native("get " + name, 0, (t, _, _) -> guard(() -> get(t)));
+		var s = set == null ? null : Builtins.native("set " + name, 1, (t, a, _) -> {
+			guard(() -> {
+				set(t, arg(a, 0));
+				return null;
+			});
+			return undef();
+		});
+		p.setOwn(name, new Accessor(g, s), 0);
+	}
+
+	// an operation: required, the arguments it needs
+	public static function op(p:JsObject, name:String, required:Int, f:(Dynamic, Array<Dynamic>) -> Dynamic) {
+		var iface:String = p.getOwn(Symbols.toStringTag);
+		p.setOwn(name, Builtins.native(name, required, (t, a, _) -> {
+			if (a.length < required) return error("TypeError", "Failed to execute '" + name + "' on '" + iface + "': " + required + " argument" + (required > 1 ? "s" : "") + " required, but only " + a.length + " present.");
+			return guard(() -> f(t, a));
+		}), 0);
+	}
+
+	public static function constant(p:JsObject, name:String, v:Int) {
+		p.setOwn(name, (v : Float), Attr.READONLY | Attr.LOCKED);
+		var c:JsObject = p.getOwn("constructor");
+		c.setOwn(name, (v : Float), Attr.READONLY | Attr.LOCKED);
+	}
+
+	// helder.dom's exceptions as a script's DOMException
+	public static function guard(f:() -> Dynamic):Dynamic {
+		try {
+			return f();
+		} catch (e:DOMException) {
+			return throw wrap(e);
+		}
+	}
+
+	// the object a script sees for a helder.dom value (made once, then the same)
+	public static var wrap:Dynamic->Dynamic = x -> x;
+
+	// `this` as the class an attribute or operation is on
+	public static function self<T>(t:Dynamic, c:Class<T>):T {
+		if (Std.isOfType(t, JsDom)) {
+			var x = (t : JsDom).target;
+			if (Std.isOfType(x, c)) return x;
+		}
+		return error("TypeError", "Illegal invocation");
+	}
+
+	// an argument of an interface type
+	public static function of<T>(v:Dynamic, c:Class<T>, what:String, nullable = false):T {
+		if (nullable && (v == null || same(v, undef()))) return null;
+		if (Std.isOfType(v, JsDom)) {
+			var x = (v : JsDom).target;
+			if (Std.isOfType(x, c)) return x;
+		}
+		return error("TypeError", "parameter is not of type '" + what + "'.");
+	}
+
+	public static inline function str(v:Dynamic):String
+		return Seed.text(v);
+
+	public static function strOrNull(v:Dynamic):Null<String>
+		return v == null || same(v, undef()) ? null : Seed.text(v);
+
+	public static inline function bool(v:Dynamic):Bool
+		return Seed.truth(v);
+
+	public static inline function num(v:Dynamic):Float
+		return Seed.numeric(v);
+
+	public static inline function long(v:Dynamic):Int
+		return toInt32(v);
+
+	public static function ulong(v:Dynamic):Int
+		return Std.int(toUint32(v));
+
+	public static inline function int(v:Int):Float
+		return v;
+
+	public static function absent(v:Dynamic):Bool
+		return same(v, undef());
+
+	// a dictionary argument: null for none
+	public static function dict(v:Dynamic):Dynamic {
+		if (v == null || same(v, undef())) return null;
+		if (!isObject(v)) return error("TypeError", "The provided value is not of type 'Dictionary'.");
+		return v;
+	}
+
+	// a dictionary member, undefined where absent
+	public static function member(d:Dynamic, name:String):Dynamic
+		return d == null ? undef() : getNamed(d, name);
+
+	public static function memberBool(d:Dynamic, name:String):Bool
+		return d != null && Seed.truth(getNamed(d, name));
+
+	public static function list(items:Array<Dynamic>):Dynamic
+		return array([for (x in items) wrap(x)]);
+
+	// (sequences given as script arrays or iterables)
+	public static function sequence(v:Dynamic):Array<Dynamic> {
+		if (!isObject(v)) return error("TypeError", "The provided value cannot be converted to a sequence.");
+		var out = [];
+		var it = iterator(v);
+		while (true) {
+			var x = iterate(it);
+			if (same(x, finished)) break;
+			out.push(x);
+		}
+		return out;
+	}
+}

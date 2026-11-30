@@ -260,6 +260,12 @@ class Builtins {
 		publish();
 	}
 
+	// the DOM: the window as the global object, its document (helder.typescript.js.dom)
+	public static function installDom() if (once("dom")) {
+		installPromise();
+		helder.typescript.js.dom.Dom.setup();
+	}
+
 	public static function installStructuredClone() if (once("structuredClone")) {
 		globals.set("structuredClone", native("structuredClone", 1, (_, a, _) -> clone(arg(a, 0), new haxe.ds.ObjectMap())));
 		freeze();

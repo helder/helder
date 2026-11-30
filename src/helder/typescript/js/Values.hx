@@ -39,6 +39,8 @@ class Form {
 	public static inline var ARRAY = 1;
 	public static inline var TYPED = 2;
 	public static inline var FUNCTION = 3;
+	// (a platform object's indexed properties: a NodeList's, Indexed's hooks)
+	public static inline var INDEXED = 4;
 }
 
 class JsObject {
@@ -448,6 +450,14 @@ class JsFunction extends JsObject {
 	}
 
 	override public function tag():String return "Function";
+}
+
+// An object whose elements a host gives (WebIDL's indexed getter: a
+// NodeList, a DOMTokenList): read through Indexed's hooks, set by the
+// installer that makes them
+class Indexed {
+	public static var length:JsObject->Int = null;
+	public static var item:(JsObject, Int) -> Dynamic = null;
 }
 
 class JsError extends JsObject {

@@ -3,6 +3,9 @@ package helder.dom;
 // The DOM's NamedNodeMap: an element's attributes, live.
 @:allow(helder.dom)
 class NamedNodeMap {
+	// (a script's object for this one: helder.typescript's bindings)
+	@:noCompletion public var script:Null<Any> = null;
+
 	public var length(get, never):Int;
 
 	final element:Element;

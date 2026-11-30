@@ -113,6 +113,10 @@ class Lib {
 				}
 			}
 			else if (obj.form == Form.TYPED) return TypedArrays.elementGet(cast o, numericIndex(k));
+			else if (obj.form == Form.INDEXED) {
+				var i = numericIndex(k);
+				if (i >= 0 && i < Indexed.length(obj) && i == Std.int(i)) return Indexed.item(obj, Std.int(i));
+			}
 		}
 		return getKey(o, key(k), o);
 	}
@@ -176,6 +180,9 @@ class Lib {
 				}
 			case Form.FUNCTION:
 				return functionOwn(cast obj, name);
+			case Form.INDEXED:
+				var i = index(name);
+				if (i >= 0) return i < Indexed.length(obj) ? Indexed.item(obj, Std.int(i)) : absent;
 			case _:
 		}
 		return absent;
@@ -217,6 +224,10 @@ class Lib {
 		else if (obj.form == Form.TYPED) {
 			var i = index(name);
 			if (i >= 0) return i < (cast obj : TypedArrays.JsTypedArray).length();
+		}
+		else if (obj.form == Form.INDEXED) {
+			var i = index(name);
+			if (i >= 0 && i < Indexed.length(obj)) return true;
 		}
 		if (obj.hasOwn(name)) return true;
 		if (obj.form == Form.FUNCTION) return functionOwn(cast obj, name) != absent;
@@ -312,6 +323,10 @@ class Lib {
 				TypedArrays.elementSet(cast obj, i, v);
 				return true;
 			}
+		}
+		else if (obj.form == Form.INDEXED) {
+			var i = index(name);
+			if (i >= 0 && i < Indexed.length(obj)) return refuse(strict, "Index property setter is not supported");
 		}
 		if (obj.hasOwn(name)) {
 			var current = obj.getOwn(name);
@@ -518,6 +533,7 @@ class Lib {
 			else for (i in 0...a.items.length) if (!same(a.items[i], hole)) out.push(Std.string(i));
 		}
 		else if (obj.form == Form.TYPED) for (i in 0...(cast obj : TypedArrays.JsTypedArray).length()) out.push(Std.string(i));
+		else if (obj.form == Form.INDEXED) for (i in 0...Indexed.length(obj)) out.push(Std.string(i));
 		var own = obj.ownNames();
 		if (own == null) return out;
 		var numeric:Array<String> = [];

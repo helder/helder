@@ -14,7 +14,7 @@ const SUITES = ['css/CSS2', 'css/css-page', 'css/css-break', 'css/css-gcpm', 'cs
 const checkoutOnly = process.argv.includes('--checkout')
 const root = path.resolve(process.argv.slice(2).find(a => !a.startsWith('--')) ?? 'bin/wpt')
 // (the reftests' resources too: Ahem and the other test fonts, the shared images)
-const SPARSE = ['/css/', '/dom/nodes/', '/LICENSE.md', '/fonts/', '/images/', '/accname/', '/wai-aria/', '/html-aam/']
+const SPARSE = ['/css/', '/dom/', '/uievents/', '/pointerevents/', '/resources/', '/common/', '/LICENSE.md', '/fonts/', '/images/', '/accname/', '/wai-aria/', '/html-aam/']
 const out = 'tests/css/fixtures'
 
 if (!fs.existsSync(root)) {

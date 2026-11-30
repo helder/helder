@@ -65,7 +65,7 @@ class Node extends EventTarget {
 	function get_ownerDocument():Null<Document>
 		return doc;
 
-	override function parentTarget():Null<EventTarget>
+	override function parentTarget(event:Event):Null<EventTarget>
 		return parentNode;
 
 	function get_parentElement():Null<Element>

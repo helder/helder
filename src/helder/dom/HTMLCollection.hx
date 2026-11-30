@@ -5,6 +5,9 @@ package helder.dom;
 // after any change to the document's child lists or attributes.
 @:allow(helder.dom)
 class HTMLCollection {
+	// (a script's object for this one: helder.typescript's bindings)
+	@:noCompletion public var script:Null<Any> = null;
+
 	public var length(get, never):Int;
 
 	final root:Node;

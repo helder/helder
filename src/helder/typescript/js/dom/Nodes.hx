@@ -1,0 +1,416 @@
+package helder.typescript.js.dom;
+
+import helder.css.CssMatcher;
+import helder.css.CssSelector;
+import helder.dom.Attr as DomAttr;
+import helder.dom.CDATASection;
+import helder.dom.CharacterData;
+import helder.dom.Comment;
+import helder.dom.DOMException;
+import helder.dom.DOMImplementation;
+import helder.dom.DOMTokenList;
+import helder.dom.Document;
+import helder.dom.DocumentFragment;
+import helder.dom.DocumentType;
+import helder.dom.Element;
+import helder.dom.HTMLCollection;
+import helder.dom.NamedNodeMap;
+import helder.dom.Node;
+import helder.dom.NodeList;
+import helder.dom.NodeOrString;
+import helder.dom.ProcessingInstruction;
+import helder.dom.Text;
+import helder.typescript.js.Lib.*;
+import helder.typescript.js.Values;
+import helder.typescript.js.dom.Bind.*;
+import helder.typescript.js.dom.Bind.JsDom;
+
+// Node and its kinds, the collections and DOMImplementation as a script
+// sees them (DOM 4), with selectors (querySelector, matches, closest)
+@:access(helder.dom.Node)
+@:access(helder.dom.Document)
+@:access(helder.dom.Element)
+@:access(helder.typescript.js.Builtins)
+class Nodes {
+	static inline function node(t:Dynamic):Node
+		return self(t, Node);
+
+	static inline function element(t:Dynamic):Element
+		return self(t, Element);
+
+	static inline function nodeArg(v:Dynamic):Node
+		return of(v, Node, "Node");
+
+	static function nodes(a:Array<Dynamic>):Array<NodeOrString>
+		return [for (v in a) Std.isOfType(v, JsDom) && Std.isOfType((v : JsDom).target, Node) ? ((v : JsDom).target : Node) : (str(v) : NodeOrString)];
+
+	static function undefined(_:Dynamic):Dynamic
+		return undef();
+
+	public static function setup() {
+		var n = iface("Node", "EventTarget");
+		var names = ["ELEMENT_NODE", "ATTRIBUTE_NODE", "TEXT_NODE", "CDATA_SECTION_NODE", "ENTITY_REFERENCE_NODE", "ENTITY_NODE",
+			"PROCESSING_INSTRUCTION_NODE", "COMMENT_NODE", "DOCUMENT_NODE", "DOCUMENT_TYPE_NODE", "DOCUMENT_FRAGMENT_NODE", "NOTATION_NODE"];
+		for (i in 0...names.length) constant(n, names[i], i + 1);
+		var positions = ["DISCONNECTED", "PRECEDING", "FOLLOWING", "CONTAINS", "CONTAINED_BY", "IMPLEMENTATION_SPECIFIC"];
+		for (i in 0...positions.length) constant(n, "DOCUMENT_POSITION_" + positions[i], 1 << i);
+		attr(n, "nodeType", t -> int(node(t).nodeType));
+		attr(n, "nodeName", t -> node(t).nodeName);
+		attr(n, "baseURI", t -> "about:blank");
+		attr(n, "isConnected", t -> node(t).isConnected);
+		attr(n, "ownerDocument", t -> wrap(node(t).ownerDocument));
+		op(n, "getRootNode", 0, (t, _) -> wrap(node(t).getRootNode()));
+		attr(n, "parentNode", t -> wrap(node(t).parentNode));
+		attr(n, "parentElement", t -> wrap(node(t).parentElement));
+		op(n, "hasChildNodes", 0, (t, _) -> node(t).hasChildNodes());
+		attr(n, "childNodes", t -> wrap(node(t).childNodes));
+		attr(n, "firstChild", t -> wrap(node(t).firstChild));
+		attr(n, "lastChild", t -> wrap(node(t).lastChild));
+		attr(n, "previousSibling", t -> wrap(node(t).previousSibling));
+		attr(n, "nextSibling", t -> wrap(node(t).nextSibling));
+		attr(n, "nodeValue", t -> node(t).nodeValue, (t, v) -> node(t).nodeValue = v == null ? "" : str(v));
+		attr(n, "textContent", t -> node(t).textContent, (t, v) -> node(t).textContent = v == null ? "" : str(v));
+		op(n, "normalize", 0, (t, _) -> {
+			node(t).normalize();
+			return undef();
+		});
+		op(n, "cloneNode", 0, (t, a) -> wrap(node(t).cloneNode(bool(arg(a, 0)))));
+		op(n, "isEqualNode", 1, (t, a) -> node(t).isEqualNode(of(a[0], Node, "Node", true)));
+		op(n, "isSameNode", 1, (t, a) -> node(t).isSameNode(of(a[0], Node, "Node", true)));
+		op(n, "compareDocumentPosition", 1, (t, a) -> int(node(t).compareDocumentPosition(nodeArg(a[0]))));
+		op(n, "contains", 1, (t, a) -> node(t).contains(of(a[0], Node, "Node", true)));
+		op(n, "lookupPrefix", 1, (t, a) -> node(t).lookupPrefix(strOrNull(a[0])));
+		op(n, "lookupNamespaceURI", 1, (t, a) -> node(t).lookupNamespaceURI(prefix(a[0])));
+		op(n, "isDefaultNamespace", 1, (t, a) -> node(t).isDefaultNamespace(prefix(a[0])));
+		op(n, "insertBefore", 2, (t, a) -> wrap(node(t).insertBefore(nodeArg(a[0]), of(a[1], Node, "Node", true))));
+		op(n, "appendChild", 1, (t, a) -> wrap(node(t).appendChild(nodeArg(a[0]))));
+		op(n, "replaceChild", 2, (t, a) -> wrap(node(t).replaceChild(nodeArg(a[0]), nodeArg(a[1]))));
+		op(n, "removeChild", 1, (t, a) -> wrap(node(t).removeChild(nodeArg(a[0]))));
+
+		var d = iface("Document", "Node", 0, (_, nt) -> {
+			var doc = new Document();
+			var o = new JsDom(protoFor(nt, "Document"), doc);
+			doc.script = o;
+			return o;
+		});
+		iface("HTMLDocument", "Document");
+		iface("XMLDocument", "Document");
+		inline function doc(t:Dynamic):Document
+			return self(t, Document);
+		attr(d, "implementation", t -> wrap(doc(t).implementation));
+		attr(d, "URL", t -> "about:blank");
+		attr(d, "documentURI", t -> "about:blank");
+		attr(d, "compatMode", t -> doc(t).compatMode);
+		attr(d, "characterSet", t -> doc(t).characterSet);
+		attr(d, "charset", t -> doc(t).characterSet);
+		attr(d, "inputEncoding", t -> doc(t).characterSet);
+		attr(d, "contentType", t -> doc(t).contentType);
+		attr(d, "doctype", t -> wrap(doc(t).doctype));
+		attr(d, "documentElement", t -> wrap(doc(t).documentElement));
+		op(d, "getElementsByTagName", 1, (t, a) -> wrap(doc(t).getElementsByTagName(str(a[0]))));
+		op(d, "getElementsByTagNameNS", 2, (t, a) -> wrap(doc(t).getElementsByTagNameNS(ns(a[0]), str(a[1]))));
+		op(d, "getElementsByClassName", 1, (t, a) -> wrap(doc(t).getElementsByClassName(str(a[0]))));
+		op(d, "createElement", 1, (t, a) -> wrap(doc(t).createElement(str(a[0]))));
+		op(d, "createElementNS", 2, (t, a) -> wrap(doc(t).createElementNS(ns(a[0]), str(a[1]))));
+		op(d, "createDocumentFragment", 0, (t, _) -> wrap(doc(t).createDocumentFragment()));
+		op(d, "createTextNode", 1, (t, a) -> wrap(doc(t).createTextNode(str(a[0]))));
+		op(d, "createCDATASection", 1, (t, a) -> wrap(doc(t).createCDATASection(str(a[0]))));
+		op(d, "createComment", 1, (t, a) -> wrap(doc(t).createComment(str(a[0]))));
+		op(d, "createProcessingInstruction", 2, (t, a) -> wrap(doc(t).createProcessingInstruction(str(a[0]), str(a[1]))));
+		op(d, "importNode", 1, (t, a) -> wrap(doc(t).importNode(nodeArg(a[0]), bool(arg(a, 1)))));
+		op(d, "adoptNode", 1, (t, a) -> wrap(doc(t).adoptNode(nodeArg(a[0]))));
+		op(d, "createAttribute", 1, (t, a) -> wrap(doc(t).createAttribute(str(a[0]))));
+		op(d, "createAttributeNS", 2, (t, a) -> wrap(doc(t).createAttributeNS(ns(a[0]), str(a[1]))));
+		op(d, "createEvent", 1, (t, a) -> Dom.createEvent(str(a[0])));
+		op(d, "getElementById", 1, (t, a) -> wrap(doc(t).getElementById(str(a[0]))));
+		attr(d, "head", t -> wrap(doc(t).head));
+		attr(d, "body", t -> wrap(doc(t).body));
+		attr(d, "title", t -> doc(t).title);
+		attr(d, "defaultView", t -> doc(t).defaultView == null ? null : Dom.global);
+		attr(d, "readyState", t -> "complete");
+		op(d, "hasFocus", 0, (t, _) -> true);
+		parentNode(d);
+
+		var dt = iface("DocumentType", "Node");
+		attr(dt, "name", t -> self(t, DocumentType).name);
+		attr(dt, "publicId", t -> self(t, DocumentType).publicId);
+		attr(dt, "systemId", t -> self(t, DocumentType).systemId);
+		childNode(dt);
+
+		var f = iface("DocumentFragment", "Node", 0, (_, nt) -> {
+			var frag = Dom.document.createDocumentFragment();
+			var o = new JsDom(protoFor(nt, "DocumentFragment"), frag);
+			frag.script = o;
+			return o;
+		});
+		op(f, "getElementById", 1, (t, a) -> wrap(self(t, DocumentFragment).getElementById(str(a[0]))));
+		parentNode(f);
+
+		var e = iface("Element", "Node");
+		attr(e, "namespaceURI", t -> element(t).namespaceURI);
+		attr(e, "prefix", t -> element(t).prefix);
+		attr(e, "localName", t -> element(t).localName);
+		attr(e, "tagName", t -> element(t).tagName);
+		attr(e, "id", t -> element(t).id, (t, v) -> element(t).id = str(v));
+		attr(e, "className", t -> element(t).className, (t, v) -> element(t).className = str(v));
+		attr(e, "classList", t -> wrap(element(t).classList), (t, v) -> element(t).classList.value = str(v));
+		attr(e, "slot", t -> element(t).slot, (t, v) -> element(t).slot = str(v));
+		op(e, "hasAttributes", 0, (t, _) -> element(t).hasAttributes());
+		attr(e, "attributes", t -> wrap(element(t).attributes));
+		op(e, "getAttributeNames", 0, (t, _) -> array(cast element(t).getAttributeNames()));
+		op(e, "getAttribute", 1, (t, a) -> element(t).getAttribute(str(a[0])));
+		op(e, "getAttributeNS", 2, (t, a) -> element(t).getAttributeNS(ns(a[0]), str(a[1])));
+		op(e, "setAttribute", 2, (t, a) -> {
+			element(t).setAttribute(str(a[0]), str(a[1]));
+			return undef();
+		});
+		op(e, "setAttributeNS", 3, (t, a) -> {
+			element(t).setAttributeNS(ns(a[0]), str(a[1]), str(a[2]));
+			return undef();
+		});
+		op(e, "removeAttribute", 1, (t, a) -> {
+			element(t).removeAttribute(str(a[0]));
+			return undef();
+		});
+		op(e, "removeAttributeNS", 2, (t, a) -> {
+			element(t).removeAttributeNS(ns(a[0]), str(a[1]));
+			return undef();
+		});
+		op(e, "toggleAttribute", 1, (t, a) -> element(t).toggleAttribute(str(a[0]), absent(arg(a, 1)) ? null : bool(a[1])));
+		op(e, "hasAttribute", 1, (t, a) -> element(t).hasAttribute(str(a[0])));
+		op(e, "hasAttributeNS", 2, (t, a) -> element(t).hasAttributeNS(ns(a[0]), str(a[1])));
+		op(e, "getAttributeNode", 1, (t, a) -> wrap(element(t).getAttributeNode(str(a[0]))));
+		op(e, "getAttributeNodeNS", 2, (t, a) -> wrap(element(t).getAttributeNodeNS(ns(a[0]), str(a[1]))));
+		op(e, "setAttributeNode", 1, (t, a) -> wrap(element(t).setAttributeNode(of(a[0], DomAttr, "Attr"))));
+		op(e, "setAttributeNodeNS", 1, (t, a) -> wrap(element(t).setAttributeNodeNS(of(a[0], DomAttr, "Attr"))));
+		op(e, "removeAttributeNode", 1, (t, a) -> wrap(element(t).removeAttributeNode(of(a[0], DomAttr, "Attr"))));
+		op(e, "closest", 1, (t, a) -> {
+			var list = selectors(str(a[0]));
+			var el = element(t);
+			var at:Null<Node> = el;
+			while (at != null) {
+				if (at.nodeType == Node.ELEMENT_NODE && CssMatcher.matchesAny(list, cast at, el)) return wrap(at);
+				at = at.parentNode;
+			}
+			return null;
+		});
+		op(e, "matches", 1, (t, a) -> CssMatcher.matchesAny(selectors(str(a[0])), element(t), element(t)));
+		op(e, "webkitMatchesSelector", 1, (t, a) -> CssMatcher.matchesAny(selectors(str(a[0])), element(t), element(t)));
+		op(e, "getElementsByTagName", 1, (t, a) -> wrap(element(t).getElementsByTagName(str(a[0]))));
+		op(e, "getElementsByTagNameNS", 2, (t, a) -> wrap(element(t).getElementsByTagNameNS(ns(a[0]), str(a[1]))));
+		op(e, "getElementsByClassName", 1, (t, a) -> wrap(element(t).getElementsByClassName(str(a[0]))));
+		op(e, "insertAdjacentElement", 2, (t, a) -> wrap(element(t).insertAdjacentElement(str(a[0]), of(a[1], Element, "Element"))));
+		op(e, "insertAdjacentText", 2, (t, a) -> {
+			element(t).insertAdjacentText(str(a[0]), str(a[1]));
+			return undef();
+		});
+		attr(e, "innerHTML", t -> element(t).innerHTML, (t, v) -> element(t).innerHTML = v == null ? "" : str(v));
+		attr(e, "outerHTML", t -> element(t).outerHTML, (t, v) -> element(t).outerHTML = v == null ? "" : str(v));
+		parentNode(e);
+		childNode(e);
+		siblings(e);
+
+		var h = iface("HTMLElement", "Element");
+		reflect(h, "title");
+		reflect(h, "lang");
+		reflect(h, "dir");
+		attr(h, "hidden", t -> element(t).hasAttribute("hidden"), (t, v) -> {
+			if (bool(v)) element(t).setAttribute("hidden", "") else element(t).removeAttribute("hidden");
+		});
+		op(h, "click", 0, (t, _) -> {
+			Dom.click(element(t));
+			return undef();
+		});
+		op(h, "focus", 0, (t, _) -> undef());
+		op(h, "blur", 0, (t, _) -> undef());
+		for (name in Dom.HTML_INTERFACES) iface(name, "HTMLElement");
+		iface("HTMLAudioElement", "HTMLMediaElement");
+		iface("HTMLVideoElement", "HTMLMediaElement");
+		iface("SVGElement", "Element");
+		iface("SVGGraphicsElement", "SVGElement");
+		iface("SVGSVGElement", "SVGGraphicsElement");
+		iface("MathMLElement", "Element");
+
+		var cd = iface("CharacterData", "Node");
+		inline function chars(t:Dynamic):CharacterData
+			return self(t, CharacterData);
+		attr(cd, "data", t -> chars(t).data, (t, v) -> chars(t).data = v == null ? "" : str(v));
+		attr(cd, "length", t -> int(chars(t).length));
+		op(cd, "substringData", 2, (t, a) -> chars(t).substringData(ulong(a[0]), ulong(a[1])));
+		op(cd, "appendData", 1, (t, a) -> {
+			chars(t).appendData(str(a[0]));
+			return undef();
+		});
+		op(cd, "insertData", 2, (t, a) -> {
+			chars(t).insertData(ulong(a[0]), str(a[1]));
+			return undef();
+		});
+		op(cd, "deleteData", 2, (t, a) -> {
+			chars(t).deleteData(ulong(a[0]), ulong(a[1]));
+			return undef();
+		});
+		op(cd, "replaceData", 3, (t, a) -> {
+			chars(t).replaceData(ulong(a[0]), ulong(a[1]), str(a[2]));
+			return undef();
+		});
+		childNode(cd);
+		siblings(cd);
+
+		var text = iface("Text", "CharacterData", 0, (a, nt) -> {
+			var x = Dom.document.createTextNode(absent(arg(a, 0)) ? "" : str(a[0]));
+			var o = new JsDom(protoFor(nt, "Text"), x);
+			x.script = o;
+			return o;
+		});
+		op(text, "splitText", 1, (t, a) -> wrap(self(t, Text).splitText(ulong(a[0]))));
+		attr(text, "wholeText", t -> self(t, Text).wholeText);
+		iface("CDATASection", "Text");
+		var pi = iface("ProcessingInstruction", "CharacterData");
+		attr(pi, "target", t -> self(t, ProcessingInstruction).target);
+		iface("Comment", "CharacterData", 0, (a, nt) -> {
+			var x = Dom.document.createComment(absent(arg(a, 0)) ? "" : str(a[0]));
+			var o = new JsDom(protoFor(nt, "Comment"), x);
+			x.script = o;
+			return o;
+		});
+
+		var at = iface("Attr", "Node");
+		inline function att(t:Dynamic):DomAttr
+			return self(t, DomAttr);
+		attr(at, "namespaceURI", t -> att(t).namespaceURI);
+		attr(at, "prefix", t -> att(t).prefix);
+		attr(at, "localName", t -> att(t).localName);
+		attr(at, "name", t -> att(t).name);
+		attr(at, "value", t -> att(t).value, (t, v) -> att(t).value = str(v));
+		attr(at, "ownerElement", t -> wrap(att(t).ownerElement));
+		attr(at, "specified", t -> true);
+
+		var nl = iface("NodeList", null);
+		attr(nl, "length", t -> int(self(t, NodeList).length));
+		op(nl, "item", 1, (t, a) -> wrap(self(t, NodeList).item(ulong(a[0]))));
+		iterable(nl);
+
+		var hc = iface("HTMLCollection", null);
+		attr(hc, "length", t -> int(self(t, HTMLCollection).length));
+		op(hc, "item", 1, (t, a) -> wrap(self(t, HTMLCollection).item(ulong(a[0]))));
+		op(hc, "namedItem", 1, (t, a) -> wrap(self(t, HTMLCollection).namedItem(str(a[0]))));
+		hc.setOwn(Symbols.iterator, getNamed(Builtins.ArrayProto, "values"), Attr.HIDDEN);
+
+		var nm = iface("NamedNodeMap", null);
+		inline function map(t:Dynamic):NamedNodeMap
+			return self(t, NamedNodeMap);
+		attr(nm, "length", t -> int(map(t).length));
+		op(nm, "item", 1, (t, a) -> wrap(map(t).item(ulong(a[0]))));
+		op(nm, "getNamedItem", 1, (t, a) -> wrap(map(t).getNamedItem(str(a[0]))));
+		op(nm, "getNamedItemNS", 2, (t, a) -> wrap(map(t).getNamedItemNS(ns(a[0]), str(a[1]))));
+		op(nm, "setNamedItem", 1, (t, a) -> wrap(map(t).setNamedItem(of(a[0], DomAttr, "Attr"))));
+		op(nm, "setNamedItemNS", 1, (t, a) -> wrap(map(t).setNamedItemNS(of(a[0], DomAttr, "Attr"))));
+		op(nm, "removeNamedItem", 1, (t, a) -> wrap(map(t).removeNamedItem(str(a[0]))));
+		op(nm, "removeNamedItemNS", 2, (t, a) -> wrap(map(t).removeNamedItemNS(ns(a[0]), str(a[1]))));
+		nm.setOwn(Symbols.iterator, getNamed(Builtins.ArrayProto, "values"), Attr.HIDDEN);
+
+		var tl = iface("DOMTokenList", null);
+		inline function tokens(t:Dynamic):DOMTokenList
+			return self(t, DOMTokenList);
+		attr(tl, "length", t -> int(tokens(t).length));
+		op(tl, "item", 1, (t, a) -> tokens(t).item(ulong(a[0])));
+		op(tl, "contains", 1, (t, a) -> tokens(t).contains(str(a[0])));
+		op(tl, "add", 0, (t, a) -> {
+			tokens(t).add(...[for (x in a) str(x)]);
+			return undef();
+		});
+		op(tl, "remove", 0, (t, a) -> {
+			tokens(t).remove(...[for (x in a) str(x)]);
+			return undef();
+		});
+		op(tl, "toggle", 1, (t, a) -> tokens(t).toggle(str(a[0]), absent(arg(a, 1)) ? null : bool(a[1])));
+		op(tl, "replace", 2, (t, a) -> tokens(t).replace(str(a[0]), str(a[1])));
+		op(tl, "supports", 1, (t, a) -> tokens(t).supports(str(a[0])));
+		attr(tl, "value", t -> tokens(t).value, (t, v) -> tokens(t).value = str(v));
+		op(tl, "toString", 0, (t, _) -> tokens(t).value);
+		iterable(tl);
+
+		var impl = iface("DOMImplementation", null);
+		inline function imp(t:Dynamic):DOMImplementation
+			return self(t, DOMImplementation);
+		op(impl, "createDocumentType", 3, (t, a) -> wrap(imp(t).createDocumentType(str(a[0]), str(a[1]), str(a[2]))));
+		op(impl, "createDocument", 2, (t, a) -> wrap(imp(t).createDocument(ns(a[0]), a[1] == null ? "" : str(a[1]), of(arg(a, 2), DocumentType, "DocumentType", true))));
+		op(impl, "createHTMLDocument", 0, (t, a) -> wrap(imp(t).createHTMLDocument(absent(arg(a, 0)) ? null : str(a[0]))));
+		op(impl, "hasFeature", 0, (t, _) -> true);
+	}
+
+	// (a namespace argument: the empty string is null)
+	static function ns(v:Dynamic):Null<String> {
+		var s = strOrNull(v);
+		return s == "" ? null : s;
+	}
+
+	static function prefix(v:Dynamic):Null<String>
+		return ns(v);
+
+	public static function selectors(text:String):Array<CssSelector> {
+		var list = CssSelector.parse(text);
+		if (list == null) throw new DOMException("'" + text + "' is not a valid selector", "SyntaxError");
+		return list;
+	}
+
+	static function reflect(p:JsObject, name:String)
+		attr(p, name, t -> element(t).getAttribute(name) ?? "", (t, v) -> element(t).setAttribute(name, str(v)));
+
+	// (forEach, entries, keys, values and iteration: Array.prototype's, as WebIDL's value iterators are)
+	static function iterable(p:JsObject) {
+		for (name in ["entries", "keys", "values", "forEach"]) p.setOwn(name, getNamed(Builtins.ArrayProto, name), 0);
+		p.setOwn(Symbols.iterator, getNamed(Builtins.ArrayProto, "values"), Attr.HIDDEN);
+	}
+
+	static function parentNode(p:JsObject) {
+		attr(p, "children", t -> wrap(node(t).childElements()));
+		attr(p, "firstElementChild", t -> wrap(Node.firstElement(node(t).firstChild, true)));
+		attr(p, "lastElementChild", t -> wrap(Node.firstElement(node(t).lastChild, false)));
+		attr(p, "childElementCount", t -> int(Node.elementCount(node(t))));
+		op(p, "prepend", 0, (t, a) -> {
+			Node.prependTo(node(t), nodes(a));
+			return undef();
+		});
+		op(p, "append", 0, (t, a) -> {
+			Node.appendTo(node(t), nodes(a));
+			return undef();
+		});
+		op(p, "replaceChildren", 0, (t, a) -> {
+			Node.replaceChildrenOf(node(t), nodes(a));
+			return undef();
+		});
+		op(p, "querySelector", 1, (t, a) -> {
+			var found = CssMatcher.query(selectors(str(a[0])), node(t), scope(node(t)));
+			return found.length > 0 ? wrap(found[0]) : null;
+		});
+		op(p, "querySelectorAll", 1, (t, a) -> Dom.staticList(cast CssMatcher.query(selectors(str(a[0])), node(t), scope(node(t)))));
+	}
+
+	static function scope(n:Node):Null<Element>
+		return n.nodeType == Node.ELEMENT_NODE ? cast n : null;
+
+	static function childNode(p:JsObject) {
+		op(p, "before", 0, (t, a) -> {
+			Node.before(node(t), nodes(a));
+			return undef();
+		});
+		op(p, "after", 0, (t, a) -> {
+			Node.after(node(t), nodes(a));
+			return undef();
+		});
+		op(p, "replaceWith", 0, (t, a) -> {
+			Node.replaceWith(node(t), nodes(a));
+			return undef();
+		});
+		op(p, "remove", 0, (t, _) -> {
+			Node.removeSelf(node(t));
+			return undef();
+		});
+	}
+
+	static function siblings(p:JsObject) {
+		attr(p, "previousElementSibling", t -> wrap(Node.firstElement(node(t).previousSibling, false)));
+		attr(p, "nextElementSibling", t -> wrap(Node.firstElement(node(t).nextSibling, true)));
+	}
+}

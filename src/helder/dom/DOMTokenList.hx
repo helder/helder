@@ -6,6 +6,9 @@ using StringTools;
 // (an element's classList), read from the attribute as it is now.
 @:allow(helder.dom)
 class DOMTokenList {
+	// (a script's object for this one: helder.typescript's bindings)
+	@:noCompletion public var script:Null<Any> = null;
+
 	public var length(get, never):Int;
 	public var value(get, set):String;
 

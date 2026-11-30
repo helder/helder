@@ -372,12 +372,19 @@ class Promises {
 	}
 
 	// (a timer's callback in the store that set it)
+	// (a host that reports what a task throws, as a browser does, rather than ending: the DOM's window)
+	public static var report:Null<Dynamic->Void> = null;
+
 	static function inStore(t:Timer):Void {
 		if (!t.live()) return;
 		var was = helder.view.graph.Atoms.current;
 		helder.view.graph.Atoms.current = t.store;
 		try call(t.callback, undef(), t.args) catch (e:haxe.Exception) {
 			helder.view.graph.Atoms.current = was;
+			if (report != null) {
+				report(Std.isOfType(e, haxe.ValueException) ? (cast e : haxe.ValueException).value : e);
+				return;
+			}
 			throw helder.async.Errors.kept(e);
 		}
 		helder.view.graph.Atoms.current = was;
@@ -611,6 +618,11 @@ class Promises {
 		}
 		jobs = [];
 		draining = false;
+		if (unhandled.length > 0 && report != null) {
+			var all = unhandled;
+			unhandled = [];
+			for (p in all) report(p.value);
+		}
 		if (unhandled.length > 0) {
 			var e = unhandled[0].value;
 			var text = Std.isOfType(e, JsError) ? Builtins.uncaughtText(e) : "[UnhandledPromiseRejection: This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason \"" + Inspect.inspect(e) + "\".] {\n  code: 'ERR_UNHANDLED_REJECTION'\n}";

@@ -30,6 +30,10 @@ class Features {
 		add("Proxy", ["Proxy"]);
 		add("Reflect", ["Reflect"]);
 		add("WebGlobals", ["TextEncoder", "TextDecoder", "crypto", "performance", "atob", "btoa"]);
+		add("Dom", ["document", "window", "self", "EventTarget", "Event", "CustomEvent", "UIEvent", "MouseEvent", "PointerEvent", "KeyboardEvent",
+			"FocusEvent", "WheelEvent", "InputEvent", "ErrorEvent", "Node", "Element", "HTMLElement", "Document", "DocumentFragment", "Text", "Comment",
+			"DOMException", "DOMParser", "AbortController", "AbortSignal", "NodeList", "HTMLCollection", "addEventListener", "removeEventListener",
+			"dispatchEvent"]);
 		add("All", ["globalThis"]);
 		m;
 	};
@@ -62,7 +66,8 @@ class Features {
 				}
 			case _:
 		}
-		if (groups.exists("All")) return ["All"];
+		// (the DOM only where named: a program of globalThis alone links no document)
+		if (groups.exists("All")) return groups.exists("Dom") ? ["All", "Dom"] : ["All"];
 		var out = [for (g in groups.keys()) g];
 		out.sort(Reflect.compare);
 		return out;

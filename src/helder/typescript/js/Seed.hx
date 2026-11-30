@@ -268,6 +268,8 @@ class Seed {
 
 	public static function libInstallAll():Void Builtins.installAll();
 
+	public static function libInstallDom():Void Builtins.installDom();
+
 	public static function libTypeofGlobal(name:String):String return Builtins.globals.exists(name) ? typeOf(Builtins.globals.get(name)) : "undefined";
 
 	public static function libTypeofNamespace(ns:Dynamic, name:String):String return Lib.hasOwnKey(ns, name) ? typeOf(Lib.get(ns, name)) : libTypeofGlobal(name);
@@ -655,6 +657,7 @@ class Seed {
 		libInstallReflect();
 		libInstallWebGlobals();
 		libInstallAll();
+		libInstallDom();
 		libTypeofGlobal("Object");
 		libTypeofNamespace(libObject([], []), "x");
 		var o = libObject([], []);

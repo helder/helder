@@ -4,6 +4,9 @@ package helder.dom;
 // a list of its own (static).
 @:allow(helder.dom)
 class NodeList {
+	// (a script's object for this one: helder.typescript's bindings)
+	@:noCompletion public var script:Null<Any> = null;
+
 	public var length(get, never):Int;
 
 	final root:Null<Node>;

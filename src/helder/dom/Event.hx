@@ -24,13 +24,19 @@ class Event {
 	public var defaultPrevented(get, never):Bool;
 	public var isTrusted(default, null) = false;
 	public var timeStamp(default, null):Float;
+	public var cancelBubble(get, set):Bool;
+	public var returnValue(get, set):Bool;
+
+	// (a script's object for this event: helder.typescript's bindings)
+	@:noCompletion public var script:Null<Any> = null;
 
 	var stopped = false;
 	var stoppedNow = false;
 	var canceled = false;
 	var passive = false;
 	var dispatching = false;
-	var path:Array<EventTarget> = [];
+	var initialized = true;
+	var path:Array<EventTarget.PathItem> = [];
 
 	public function new(type:String, ?init:EventInit) {
 		this.type = type;
@@ -40,11 +46,34 @@ class Event {
 		timeStamp = haxe.Timer.stamp() * 1000;
 	}
 
+	// (document.createEvent's: not initialized until initEvent)
+	@:noCompletion public static function uninitialized(e:Event):Event {
+		e.initialized = false;
+		e.type = "";
+		return e;
+	}
+
 	function get_defaultPrevented():Bool
 		return canceled;
 
+	function get_cancelBubble():Bool
+		return stopped;
+
+	function set_cancelBubble(v:Bool):Bool {
+		if (v) stopped = true;
+		return v;
+	}
+
+	function get_returnValue():Bool
+		return !canceled;
+
+	function set_returnValue(v:Bool):Bool {
+		if (!v) preventDefault();
+		return v;
+	}
+
 	public function composedPath():Array<EventTarget>
-		return dispatching ? path.copy() : [];
+		return [for (p in path) p.at];
 
 	public function stopPropagation()
 		stopped = true;
@@ -56,4 +85,17 @@ class Event {
 
 	public function preventDefault()
 		if (cancelable && !passive) canceled = true;
+
+	public function initEvent(type:String, bubbles = false, cancelable = false) {
+		if (dispatching) return;
+		initialized = true;
+		stopped = false;
+		stoppedNow = false;
+		canceled = false;
+		isTrusted = false;
+		target = null;
+		this.type = type;
+		this.bubbles = bubbles;
+		this.cancelable = cancelable;
+	}
 }

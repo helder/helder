@@ -216,8 +216,9 @@ class Objects {
 			d.setOwn("value", v);
 			d.setOwn("writable", virtual ? (Std.isOfType(o, JsArray) && (k != "length" || (cast o : JsArray).lengthWritable) || k == "prototype") : attribute & (Attr.READONLY | Attr.FROZEN) == 0);
 		}
-		d.setOwn("enumerable", virtual ? (Std.isOfType(o, JsArray) && k != "length") : attribute & Attr.HIDDEN == 0);
-		d.setOwn("configurable", virtual ? (Std.isOfType(o, JsFunction) && k != "prototype" || Std.isOfType(o, JsArray) && k != "length") : attribute & Attr.LOCKED == 0);
+		var indexed = virtual && o.form == Form.INDEXED;
+		d.setOwn("enumerable", virtual ? (Std.isOfType(o, JsArray) && k != "length" || indexed) : attribute & Attr.HIDDEN == 0);
+		d.setOwn("configurable", virtual ? (Std.isOfType(o, JsFunction) && k != "prototype" || Std.isOfType(o, JsArray) && k != "length" || indexed) : attribute & Attr.LOCKED == 0);
 		return d;
 	}
 
