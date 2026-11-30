@@ -236,8 +236,14 @@ class CssResolver {
 	function defaulted(p:CssProperty):Array<CssTerm>
 		return CssProperties.inherits(p) ? inherit(p) : initial(p);
 
-	function inherit(p:CssProperty):Array<CssTerm>
-		return parent != null ? parent.terms(p) : initial(p);
+	function inherit(p:CssProperty):Array<CssTerm> {
+		if (parent == null) return initial(p);
+		var t = parent.terms(p);
+		// (an element's content other than an image replaces nothing, Chromium's: a ::before or ::after inherits normal)
+		if (p == Content && (pseudo == "before" || pseudo == "after") && !Lambda.exists(t, x -> x.match(Url(_, _) | Func("image-set" | "linear-gradient"
+			| "radial-gradient" | "conic-gradient", _)))) return [Keyword("normal")];
+		return t;
+	}
 
 	function initial(p:CssProperty):Array<CssTerm> {
 		var t = styles.initialTerms(p);
