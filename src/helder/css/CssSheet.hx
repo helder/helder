@@ -185,14 +185,24 @@ private class Builder {
 		var out = [];
 		for (r in rules) {
 			switch r {
-				case Qualified(prelude, declarations, _):
-					// (nested style rules are CSS Nesting's, past checkpoint 1: the rule's own declarations only)
-					imports = false;
+				case Qualified(prelude, declarations, items):
+					// (nested style rules are CSS Nesting's, past checkpoint 1: the rule's own declarations only, those
+					// after a nested rule too, its nested declarations rules; one whose selector is invalid is dropped, as if
+					// it weren't there)
 					var selectors = CssSelector.list(prelude, namespaces);
-					if (selectors != null) out.push(Style(selectors, CssSheet.compile(declarations)));
+					if (selectors != null) {
+						imports = false;
+						var all = declarations;
+						for (item in items) switch item {
+							case Declarations(ds): all = all.concat(ds);
+							case _:
+						}
+						out.push(Style(selectors, CssSheet.compile(all)));
+					}
 				case At(name, prelude, body):
 					var n = Css.lower(name);
-					if (n != "import" && n != "layer" && n != "charset" && n != "namespace") imports = false;
+					// (an at-rule not known is dropped, as if it weren't there: the imports after it still first)
+					if (n != "import" && n != "layer" && n != "charset" && n != "namespace" && KNOWN.contains(n)) imports = false;
 					var rule = at(n, prelude, body, layer, top);
 					if (rule != null) for (x in rule) out.push(x);
 				case Declarations(_):
@@ -402,6 +412,11 @@ private class Builder {
 		}
 		return {selectors: selectors, declarations: declared, descriptors: descriptors, margins: margins, origin: origin, order: 0};
 	}
+
+	static final KNOWN = [
+		"media", "supports", "page", "font-face", "font-palette-values", "font-feature-values", "counter-style", "keyframes", "property", "container",
+		"scope", "starting-style", "view-transition", "position-try", "font-display", "-webkit-keyframes"
+	];
 
 	static final RESERVED = ["decimal", "disc", "square", "circle", "disclosure-open", "disclosure-closed"];
 
