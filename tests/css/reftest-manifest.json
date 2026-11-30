@@ -9153,7 +9153,7 @@
 		"css/css-values/min-length-percent-001.html": {},
 		"css/css-values/min-max-percentage-length-interpolation.html": {"pending":"positioning: 10000 pixels differ (by up to 255)"},
 		"css/css-values/mod-length-degrees-crash.html": {},
-		"css/css-values/negative-calc-to-non-negative-integer.html": {"pending":"generated: 250 pixels differ (by up to 255)"},
+		"css/css-values/negative-calc-to-non-negative-integer.html": {},
 		"css/css-values/percentage-rem-low.html": {},
 		"css/css-values/premature-comment-crash.html": {},
 		"css/css-values/q-unit-case-insensitivity-001.html": {},

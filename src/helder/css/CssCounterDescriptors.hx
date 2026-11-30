@@ -99,7 +99,8 @@ class CssCounterDescriptors {
 		if (part.length != 2) return null;
 		for (k in 0...2) {
 			var n = integer(part[k]), s = symbol(part[1 - k]);
-			if (n != null && s != null && !isInteger(part[1 - k])) return n < 0 ? null : {weight: n, symbol: s};
+			// (a negative weight is invalid, a math function's clamped to 0, Values 4 §10.9)
+			if (n != null && s != null && !isInteger(part[1 - k])) return n < 0 && !part[k].match(Function(_, _, _, _)) ? null : {weight: n < 0 ? 0 : n, symbol: s};
 		}
 		return null;
 	}
