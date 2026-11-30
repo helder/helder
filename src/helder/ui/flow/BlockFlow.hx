@@ -1185,6 +1185,8 @@ class BlockFlow implements FormattingContext {
 
 	// (a height clamped by min-height and max-height, §10.7)
 	static function clampHeight(s:BoxStyle, cbh:Float, bpy:Float, h:Float):Float {
+		// (a table cell's min-height and max-height left out, as Chromium leaves them: CSS 2.1 §10.7 leaves them undefined)
+		if (s.part == BoxStyle.CELL) return h < 0 ? 0 : h;
 		var maxH = size(s.maxHeight, cbh, s.borderBox, bpy);
 		if (!Math.isNaN(maxH) && h > maxH) h = maxH;
 		var minH = size(s.minHeight, cbh, s.borderBox, bpy);
