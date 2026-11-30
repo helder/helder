@@ -75,7 +75,7 @@ class Watcher {
 // it before each frame, a test by hand; with neither, a frame each 1/60 s of
 // the clock's own time, so a run is the same each time), then
 // ResizeObserver's and IntersectionObserver's observations from the
-// document's layout (Document.layout, the window's Page), then media
+// document's layout (Document.host, the window's Page), then media
 // queries' change events; getBoundingClientRect and DOMRect; matchMedia
 @:access(helder.typescript.js.Builtins)
 @:access(helder.dom.EventTarget)
@@ -241,7 +241,7 @@ class Frames {
 	}
 
 	static function computed(c:Computed, name:String):String {
-		var l = c.el.ownerDocument == null ? null : c.el.ownerDocument.layout;
+		var l = c.el.ownerDocument == null ? null : c.el.ownerDocument.host;
 		return l == null ? "" : l.computed(c.el, name) ?? "";
 	}
 
@@ -252,14 +252,14 @@ class Frames {
 
 	// the media queries' context: the window's viewport, else 800 by 600, light
 	public static function context():CssMediaContext {
-		var l = Dom.document.layout;
+		var l = Dom.document.host;
 		if (l == null) return {type: "screen", width: 800, height: 600, resolution: 1, color: 8, scheme: "light"};
 		var v = l.viewport();
 		return {type: "screen", width: v.width, height: v.height, resolution: v.scale, color: 8, scheme: v.dark ? "dark" : "light"};
 	}
 
 	static function rects(n:Node):Array<Array<Float>> {
-		var l = Dom.document.layout;
+		var l = Dom.document.host;
 		return l == null || n.ownerDocument != Dom.document ? [] : l.rects(n);
 	}
 

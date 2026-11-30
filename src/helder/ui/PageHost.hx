@@ -1,15 +1,18 @@
 package helder.ui;
 
 import haxe.ds.ObjectMap;
-import helder.dom.DocumentLayout;
+import helder.dom.DocumentHost;
 import helder.dom.Node;
 import helder.ui.box.BoxTree;
 import helder.ui.box.Fragments;
 
-// A Page's layout as its document's script reads it (DocumentLayout): each
+// A Page as its document's script reads it (DocumentHost): each
 // node's border boxes from the last layout's fragments, less the page's
 // scroll; the window's size, scale and scheme
-class PageLayout implements DocumentLayout {
+class PageHost implements DocumentHost {
+	// (no window's clipboard: the page's own)
+	final own = new helder.ui.ClipboardHost.MemoryClipboard();
+
 	final page:Page;
 	var made:Null<ObjectMap<Node, Array<Array<Float>>>> = null;
 	var madeFor = -1.0;
@@ -61,6 +64,12 @@ class PageLayout implements DocumentLayout {
 		var css = s == null ? null : s.css;
 		return css == null ? null : css.text(property);
 	}
+
+	public function writeText(text:String)
+		(page.clipboard ?? own).write(text);
+
+	public function readText(answer:Null<String>->Void)
+		(page.clipboard ?? own).read(answer);
 
 	public function viewport()
 		return {width: page.width, height: page.height, scale: page.scale, dark: page.dark};

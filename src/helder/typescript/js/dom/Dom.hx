@@ -196,6 +196,7 @@ class Dom {
 	static function eventProto(e:Event):JsObject
 		return proto(if (Std.isOfType(e, ScriptError)) "ErrorEvent"
 			else if (Std.isOfType(e, helder.dom.TransitionEvent)) "TransitionEvent"
+			else if (Std.isOfType(e, helder.dom.ClipboardEvent)) "ClipboardEvent"
 			else if (Std.isOfType(e, PointerEvent)) "PointerEvent"
 			else if (Std.isOfType(e, WheelEvent)) "WheelEvent"
 			else if (Std.isOfType(e, MouseEvent)) "MouseEvent"

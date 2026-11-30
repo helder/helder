@@ -110,7 +110,7 @@ class Frontend extends ApiCalls {
 		b.runtime("libInit", []);
 		var features = Features.of(src);
 		for (f in features) b.runtime("libInstall" + f, []);
-		var eventLoop = features.contains("Promise") || features.contains("All") || features.contains("FromAsync") || features.contains("Dom") || features.contains("DomFrames") || features.contains("DomOpen");
+		var eventLoop = features.contains("Promise") || features.contains("All") || features.contains("FromAsync") || features.contains("Dom") || features.contains("DomFrames") || features.contains("DomOpen") || features.contains("DomClipboard");
 		modules = moduleOrder();
 		types = src.types;
 		classes = new Classes(src);

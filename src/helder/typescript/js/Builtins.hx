@@ -280,6 +280,13 @@ class Builtins {
 		helder.css.CssInline.parsing();
 	}
 
+	// the Clipboard API: navigator.clipboard, ClipboardItem, ClipboardEvent, DataTransfer
+	public static function installDomClipboard() if (once("dom clipboard")) {
+		installDom();
+		helder.typescript.js.dom.Clipboards.setup();
+		publish();
+	}
+
 	public static function installStructuredClone() if (once("structuredClone")) {
 		globals.set("structuredClone", native("structuredClone", 1, (_, a, _) -> clone(arg(a, 0), new haxe.ds.ObjectMap())));
 		freeze();

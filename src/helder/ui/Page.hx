@@ -103,7 +103,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			this.options.counters = s -> DocumentView.counted != null ? DocumentView.counted(s) : new ListCounters();
 		var d = document ?? Document.take() ?? new Document().implementation.createHTMLDocument();
 		view = new DocumentView(d, cascade ?? opener ?? compiled, this.options);
-		d.layout = new PageLayout(this);
+		d.host = new PageHost(this);
 		view.onChange = () -> {
 			stale = true;
 			pending = null;

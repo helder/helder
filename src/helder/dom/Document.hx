@@ -29,8 +29,8 @@ class Document extends Node {
 	var iterators:Array<NodeIterator> = [];
 	// (its live Ranges: the tree's steps move them)
 	var ranges:Array<Range> = [];
-	// what shows this document (its window's Page): layout as a script reads it
-	public var layout:Null<DocumentLayout> = null;
+	// what shows this document (its window's Page): its layout, viewport and clipboard as a script reads them
+	public var host:Null<DocumentHost> = null;
 	// (a script's document, made before its window: the first window shows it, Page takes it)
 	@:noCompletion public static var pending:Null<Document> = null;
 
