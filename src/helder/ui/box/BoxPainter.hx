@@ -155,13 +155,46 @@ class BoxPainter {
 				case PaintOrder.OUTLINE:
 					if (s.visible && !(b.kind == Container && (s.part == BoxStyle.COLUMN || s.part == BoxStyle.COLUMN_GROUP))) {
 						var w = f.width(id), h = f.height(id);
-						Borders.outline(p, s, x, y, w, h);
+						if (f.kind(id) == Fragments.SPAN) spanOutline(p, id, b, s, x, y) else Borders.outline(p, s, x, y, w, h);
 					}
 			}
 		}
 		if (list != null) while (open.length > 0) close();
 		if (spans != null) spans.fresh = false;
 		enter(p, 0);
+	}
+
+	// (an inline box split over lines: one outline around all its fragments in its block, as Chromium draws it, by
+	// the first; a solid one's the union of their rectangles' rings)
+	function spanOutline(p:Painter, id:Int, b:Box, s:BoxStyle, x:Float, y:Float) {
+		var st = s.outlineStyle;
+		if (st == "none" || st == "" || s.outlineWidth <= 0) return;
+		var block = f.parent(id);
+		while (block >= 0 && f.kind(block) != Fragments.BOX) block = f.parent(block);
+		var parts:Array<Int> = [];
+		function find(n:Int) {
+			var k = f.first(n);
+			while (k >= 0) {
+				if (f.box(k) == b && f.kind(k) == Fragments.SPAN) parts.push(k) else if (f.kind(k) != Fragments.BOX) find(k);
+				k = f.next(k);
+			}
+		}
+		if (block >= 0) find(block);
+		if (parts.length < 2 || st != "solid" && st != "auto") {
+			Borders.outline(p, s, x, y, f.width(id), f.height(id));
+			return;
+		}
+		if (parts[0] != id) return;
+		var at = f.absolute(id), dx = x - at.x, dy = y - at.y, ow = s.outlineWidth, off = s.outlineOffset;
+		var k = Borders.grid(p), outer = new Path(), inner = new Path();
+		for (q in parts) {
+			var a = f.absolute(q);
+			var x0 = Borders.at(a.x + dx, k), y0 = Borders.at(a.y + dy, k), x1 = Borders.at(a.x + dx + f.width(q), k), y1 = Borders.at(a.y + dy + f.height(q), k);
+			outer.rect(x0 - off - ow, y0 - off - ow, x1 - x0 + 2 * (off + ow), y1 - y0 + 2 * (off + ow));
+			inner.rect(x0 - off, y0 - off, x1 - x0 + 2 * off, y1 - y0 + 2 * off);
+		}
+		var ring = helder.canvas.PathOps.difference(helder.canvas.PathOps.simplify(outer), helder.canvas.PathOps.simplify(inner));
+		p.fill(ring, Paint.solid(s.outlineColor));
 	}
 
 	static inline var MARGIN = 64;
