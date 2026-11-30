@@ -600,7 +600,8 @@ class BoxTree {
 		return c;
 	}
 
-	// (table fixup ignores whitespace-only runs between table parts, even under white-space: pre)
+	// (table fixup drops a table's, row group's or row's whitespace-only text, CSS 2.1 §17.2.1's first rule, as
+	// Chromium does: collapsible, even between inlines that an anonymous cell wraps; preserved, a run of it alone)
 	static function runs(kids:Array<Box>, proper:Box->Bool, wrap:Array<Box>->Box, append:Box->Void) {
 		var run = [];
 		function flush() {
@@ -611,7 +612,7 @@ class BoxTree {
 			if (proper(k)) {
 				flush();
 				append(k);
-			} else
+			} else if (!whitespaceText(k) || !k.style.collapse)
 				run.push(k);
 		}
 		flush();
