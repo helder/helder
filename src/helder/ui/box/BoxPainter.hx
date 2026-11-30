@@ -543,6 +543,12 @@ class BoxPainter {
 	// (a text on the first line of a block with a ::first-line colour, its own colour the block's (inherited, not an
 	// inline's): that colour; the first line of a block's first child block is the block's too, and of a float's in it)
 	function firstLine(id:Int, b:Box):Null<Int> {
+		var owner = lineOwner(id);
+		return owner == null ? null : b.style.text.colour == owner.style.text.colour ? owner.firstLineColor : null;
+	}
+
+	// (the block whose ::first-line a text fragment is on: its own first line's, or an ancestor's it is the first of)
+	function lineOwner(id:Int):Null<Box> {
 		var line = f.parent(id);
 		while (line >= 0 && f.kind(line) != Fragments.LINE) line = f.parent(line);
 		if (line < 0) return null;
@@ -557,7 +563,7 @@ class BoxPainter {
 			}
 			if (c != k || f.start(block) == Box.NO_START) return null;
 			var owner = f.box(block);
-			if (owner.firstLineColor != 0) return b.style.text.colour == owner.style.text.colour ? owner.firstLineColor : null;
+			if (owner.firstLine != null) return owner;
 			// (a float in its first line's inline content is on that line, its text the line's)
 			if (owner.kind != Block || owner.floating && (owner.parent == null || owner.parent.kind != Inline) || owner.absolute) return null;
 			k = block;
@@ -576,15 +582,19 @@ class BoxPainter {
 		var color = firstLine(id, b) ?? s.text.colour;
 		if (symbol(p, id, b, run, x, baseline, color)) return;
 		var decorations = decorating(b);
+		// (a ::first-line's own decorations on its line's text, as an inline box's around it, at the line's baseline)
+		var owner = lineOwner(id), lineStyle = owner == null ? null : owner.firstLine;
+		if (lineStyle != null && !lineStyle.decorates()) lineStyle = null;
 		// (a block's decorations at its line's baseline in its own font's size, whatever the text's vertical-align, Text
 		// Decoration 3 §2: the line's, an inline's at the text's)
-		var lineBaseline = decorations.length > 0 ? lineBaselineOf(id, y) : baseline;
+		var lineBaseline = decorations.length > 0 || lineStyle != null ? lineBaselineOf(id, y) : baseline;
 		inline function at(d:Box):Float
 			return d.kind == Inline ? baseline : lineBaseline;
 		inline function size(d:Box):Float
 			return d.kind == Inline ? run.size : d.style.text.size;
 		// (underlines and overlines under the text, line-throughs over it)
 		for (d in decorations) decorate(p, d.style, run.face, size(d), x, at(d), f.width(id), false);
+		if (lineStyle != null) decorate(p, lineStyle, run.face, lineStyle.text.size, x, lineBaseline, f.width(id), false);
 		// (a painter that draws the run where it is placed: nothing copied here)
 		if (color >>> 24 != 0 && Std.isOfType(p, RunText) && (cast p : RunText).runText(run, x, baseline, snap, Paint.solid(color))) {} else if (color >>> 24 != 0) {
 			// (placed before at the same place: the same, a window's repaint allocating none)
@@ -621,6 +631,7 @@ class BoxPainter {
 			}
 		}
 		for (d in decorations) decorate(p, d.style, run.face, size(d), x, at(d), f.width(id), true);
+		if (lineStyle != null) decorate(p, lineStyle, run.face, lineStyle.text.size, x, lineBaseline, f.width(id), true);
 	}
 
 	// (colour glyphs drawn on a painter that keeps no text, a CPU canvas's:
