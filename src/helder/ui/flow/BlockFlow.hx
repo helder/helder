@@ -517,8 +517,9 @@ class BlockFlow implements FormattingContext {
 					space2.top = cy + py;
 					if (band.left > aL || band.right < aR) {
 						if (!definite) {
-							space2.width = Math.max(0, band.right - band.left);
-							shift = band.left - cx;
+							var il = into(c, band.onLeft, 3, w), ir = into(c, band.onRight, 1, w);
+							space2.width = Math.max(0, band.right - band.left + il + ir);
+							shift = band.left - cx - il;
 						}
 						space2.left = cx + shift;
 					} else shift = 0;
@@ -559,7 +560,9 @@ class BlockFlow implements FormattingContext {
 				// beside the height it took, until that room stays the same, LayoutNG's layout opportunities)
 				if (sub == null && beside && fr == null) for (_ in 0...4) {
 					var band = ex.band(cy + py, frags.height(cf), cx, cx + w);
-					var left = Math.max(band.left, cx), right = Math.min(band.right, cx + w);
+					var narrowed = band.left > cx || band.right < cx + w;
+					var il = into(c, narrowed && band.onLeft, 3, w), ir = into(c, narrowed && band.onRight, 1, w);
+					var left = Math.max(band.left, cx) - il, right = Math.min(band.right, cx + w) + ir;
 					if (Math.abs(right - left - space2.width) < 0.01 && Math.abs(left - cx - shift) < 0.01) break;
 					frags.remove(cf);
 					c.cacheFragment = -1;
@@ -771,6 +774,11 @@ class BlockFlow implements FormattingContext {
 		}
 		return true;
 	}
+
+	// (a negative margin of a formatting context's root narrowed by floats, on a side with a float, a zero-width one
+	// too: undone, it doesn't take the root into the float, as LayoutNG)
+	static function into(c:Box, float:Bool, side:Int, cb:Float):Float
+		return float ? Math.min(0, res(c.style.model().margin[side], cb)) : 0;
 
 	// (the top margins that will collapse into a child's: its own and its first in-flow descendants' while
 	// nothing parts them, before it is laid out)

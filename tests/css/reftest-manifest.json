@@ -2014,7 +2014,7 @@
 		"css/CSS2/floats/overhanging-float-paint-order.html": {},
 		"css/CSS2/floats/table-sizing-with-adjacent-floats.html": {},
 		"css/CSS2/floats/zero-available-space-float-positioning.html": {},
-		"css/CSS2/floats/zero-width-floats-positioning.tentative.html": {"pending":"floats: 23300 pixels differ (by up to 255)"},
+		"css/CSS2/floats/zero-width-floats-positioning.tentative.html": {},
 		"css/CSS2/floats/zero-width-floats.html": {},
 		"css/CSS2/fonts/font-001.xht": {},
 		"css/CSS2/fonts/font-002.xht": {},

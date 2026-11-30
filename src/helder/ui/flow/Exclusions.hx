@@ -28,13 +28,20 @@ class Exclusions {
 		return lefts.length;
 
 	// The room between the floats across y...y + h, within left...right.
-	public function band(y:Float, h:Float, left:Float, right:Float):{left:Float, right:Float} {
-		var l = left, r = right;
+	// (on each side, whether a float is there, a zero-width one too)
+	public function band(y:Float, h:Float, left:Float, right:Float):{left:Float, right:Float, onLeft:Bool, onRight:Bool} {
+		var l = left, r = right, onLeft = false, onRight = false;
 		for (k in 0...lefts.length) {
 			if (y0s[k] >= y + Math.max(h, 1e-6) || y1s[k] <= y) continue;
-			if (lefts[k]) l = Math.max(l, x1s[k]) else r = Math.min(r, x0s[k]);
+			if (lefts[k]) {
+				l = Math.max(l, x1s[k]);
+				onLeft = true;
+			} else {
+				r = Math.min(r, x0s[k]);
+				onRight = true;
+			}
 		}
-		return {left: l, right: r};
+		return {left: l, right: r, onLeft: onLeft, onRight: onRight};
 	}
 
 	// (the next y below y where a float overlapping y...y + h ends; infinity: none)
