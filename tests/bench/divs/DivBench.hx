@@ -1,7 +1,6 @@
 import haxe.Timer;
 import helder.css.CssModule;
 import helder.ui.*;
-import helder.ui.box.DocumentNode;
 import helder.view.Render;
 import helder.view.graph.Graph.*;
 import helder.view.graph.Signal;
@@ -34,16 +33,16 @@ class DivBench implements helder.view.Markup {
 		var loads = Std.parseInt(Sys.getEnv("LOADS") ?? "") ?? 0;
 		if (loads > 0) {
 			for (_ in 0...loads) {
-				var ui = new Ui(new EngineText(), 800, 600);
-				Render.render(view(signal([for (i in 0...n) new Row(i)])), (cast ui.document.body : helder.dom.Element));
+				var ui = new Page(800, 600);
+				Render.render(view(signal([for (i in 0...n) new Row(i)])), ui.document.body);
 				ui.update();
 			}
 			return;
 		}
 		var rows:Signal<Array<Row>> = signal([for (i in 0...n) new Row(i)]);
 		var h0 = live(), t0 = Timer.stamp(), m0 = allocated();
-		var ui = new Ui(new EngineText(), 800, 600);
-		Render.render(view(rows), (cast ui.document.body : helder.dom.Element));
+		var ui = new Page(800, 600);
+		Render.render(view(rows), ui.document.body);
 		var a = (Timer.stamp() - t0) * 1000, m1 = allocated();
 		var f = step(ui);
 		var node = engine(ui);
@@ -88,11 +87,11 @@ class DivBench implements helder.view.Markup {
 			</div>}</For>
 		</div>;
 
-	static function engine(ui:Ui):DocumentNode
-		return @:privateAccess ui.page;
+	static function engine(ui:Page):Page
+		return ui;
 
 	// (a frame: the clock on, the update, the draw; its times and the engine's)
-	static function step(ui:Ui):Frame {
+	static function step(ui:Page):Frame {
 		Clock.tick(Clock.now + 1 / 60);
 		flush();
 		var node = engine(ui);
@@ -102,14 +101,14 @@ class DivBench implements helder.view.Markup {
 		ui.update();
 		var t1 = Timer.stamp();
 		if (frame == null) frame = new DrawFrame(1024, 768);
-		frame.draw(ui);
+		frame.paint(c -> ui.paint(c));
 		var t2 = Timer.stamp();
 		if (st == null) return {update: (t1 - t0) * 1000, draw: (t2 - t1) * 1000, restyle: 0, layout: 0, paint: 0, copied: 0, recorded: 0, bytes: allocated() - b0};
 		return {update: (t1 - t0) * 1000, draw: (t2 - t1) * 1000, restyle: st.restyleMs - r0, layout: st.layoutMs - l0, paint: st.paintMs - p0,
 			copied: spans.copied - c0, recorded: spans.recorded - rec0, bytes: allocated() - b0};
 	}
 
-	static function run(op:String, ui:Ui, n:Int, act:Int->Void) {
+	static function run(op:String, ui:Page, n:Int, act:Int->Void) {
 		var totals = [], frames = [];
 		for (i in 0...n) {
 			var t0 = Timer.stamp();
