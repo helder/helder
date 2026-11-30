@@ -373,6 +373,14 @@ class BoxPainter {
 			// (the body's placed as if it were the root's, Backgrounds 3 §2.11.2)
 			var r = order.root, body = r >= 0 && f.box(r) != b;
 			var at = canvasBox ?? (body ? [order.rootX, order.rootY, f.width(r), f.height(r)] : [order.xs[k], order.ys[k], f.width(id), f.height(id)]);
+			// (the root's padding box its positioning area: the body's borders, which painting takes off, the root's instead)
+			if (body && canvasBox == null) {
+				var rb = f.box(r).style.model().border, bb = b.style.model().border;
+				at[0] += rb[3] - bb[3];
+				at[1] += rb[0] - bb[0];
+				at[2] -= rb[1] + rb[3] - bb[1] - bb[3];
+				at[3] -= rb[0] + rb[2] - bb[0] - bb[2];
+			}
 			Backgrounds.paint(p, b.style, at[0], at[1], at[2], at[3], image, canvasArea ?? [0.0, 0.0, p.width * 1.0, p.height * 1.0], false, false, false, false, svg);
 			return;
 		}
