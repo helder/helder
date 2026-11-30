@@ -13,8 +13,14 @@ import helder.dom.Node;
 // attribute boxes read (an image's src, a cell's span), a text changed.
 class DocumentChanges implements DomObserver {
 	public final restyle:DocumentStyles.DocumentRestyle;
-	// the box tree is to be made again
+	// the box tree is to be made again (in part: the nodes added and taken,
+	// where they are no more than SPLICED)
 	public var structure(default, null) = false;
+	// the nodes inserted and removed (with their parent), in order; null: too many, the tree made again
+	public var added(default, null):Null<Array<Node>> = [];
+	public var taken(default, null):Null<Array<{parent:Node, node:Node}>> = [];
+
+	static inline var SPLICED = 65536;
 	// the texts changed, once each
 	public final texts:Array<CharacterData> = [];
 	// the changes seen, of any kind (what the accessibility tree reads: aria-* too)
@@ -37,19 +43,25 @@ class DocumentChanges implements DomObserver {
 	public function clear() {
 		restyle.clear();
 		structure = false;
+		added = [];
+		taken = [];
 		texts.resize(0);
 	}
 
 	public function inserted(parent:Node, node:Node) {
 		count++;
 		restyle.inserted(parent, node);
-		if (node.nodeType != Node.COMMENT_NODE) structure = true;
+		if (node.nodeType == Node.COMMENT_NODE) return;
+		structure = true;
+		if (added != null) if (added.length < SPLICED) added.push(node) else added = null;
 	}
 
 	public function removed(parent:Node, node:Node, previous:Null<Node>, next:Null<Node>) {
 		count++;
 		restyle.removed(parent, node, previous, next);
-		if (node.nodeType != Node.COMMENT_NODE) structure = true;
+		if (node.nodeType == Node.COMMENT_NODE) return;
+		structure = true;
+		if (taken != null) if (taken.length < SPLICED) taken.push({parent: parent, node: node}) else taken = null;
 	}
 
 	public function attributeChanged(el:Element, namespace:Null<String>, localName:String, old:Null<String>, value:Null<String>) {
@@ -57,7 +69,11 @@ class DocumentChanges implements DomObserver {
 		restyle.attributeChanged(el, namespace, localName, old, value);
 		// (what the cascade alone reads: styled again; the rest (src, colspan, start...) the boxes' too)
 		if (namespace != null || !STYLED.exists(localName) && !StringTools.startsWith(localName, "data-")
-			&& !StringTools.startsWith(localName, "aria-")) structure = true;
+			&& !StringTools.startsWith(localName, "aria-")) {
+			structure = true;
+			// (not a splice: the tree made again)
+			added = null;
+		}
 	}
 
 	static final STYLED = ["class" => true, "id" => true, "style" => true, "title" => true, "href" => true, "role" => true, "tabindex" => true,

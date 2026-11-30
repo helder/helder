@@ -106,6 +106,56 @@ class BoxTree {
 		return out;
 	}
 
+	// An element's boxes made and put among its parent's box's, after after
+	// (null: first, after a ::before): the boxes made; null where it can't
+	// be (the parent's box holds other than blocks, its boxes aren't blocks
+	// or out of flow, a counter in it, on pages). known: parents' boxes seen
+	// holding blocks alone (a splice's: each looked at once).
+	public function insertElement(el:Element, parent:Box, after:Null<Box>, ?known:haxe.ds.ObjectMap<Box, Bool>):Null<Array<Box>> {
+		if (paged || !(known != null && known.exists(parent)) && !among(parent) || counted(el)) return null;
+		if (known != null) known.set(parent, true);
+		var out = [], s = style(el);
+		if (!s.none) boxes(el, s, out);
+		if (!Lambda.foreach(out, b -> inFlowBlock(b) || outOfFlow(b))) return null;
+		if (after == null && parent.first != null && parent.first.pseudo == "before") after = parent.first;
+		for (b in out) {
+			if (after == null) parent.insert(b, parent.first) else parent.insertAfter(b, after);
+			after = b;
+		}
+		return out;
+	}
+
+	// Removed nodes' boxes taken out of their parents', each parent's
+	// children gone through once: false where they can't be (a parent that
+	// holds other than blocks, a box not a block or out of flow), nothing
+	// taken out then.
+	public function removeBoxes(boxes:Array<Box>):Bool {
+		var parents = new haxe.ds.ObjectMap<Box, Bool>(), gone = new haxe.ds.ObjectMap<Box, Bool>();
+		for (b in boxes) {
+			var p = b.parent;
+			if (p == null || !(inFlowBlock(b) || outOfFlow(b))) return false;
+			if (!parents.exists(p)) {
+				if (!among(p)) return false;
+				parents.set(p, true);
+			}
+			gone.set(b, true);
+		}
+		for (p in parents.keys()) @:privateAccess {
+			var prev:Null<Box> = null, k = p.first;
+			while (k != null) {
+				var next = k.next;
+				if (gone.exists(k)) {
+					if (prev == null) p.first = next else prev.next = next;
+					k.parent = null;
+					k.next = null;
+				} else prev = k;
+				k = next;
+			}
+			p.last = prev;
+		}
+		return true;
+	}
+
 	// (a block container's children all blocks or out of flow: none in an anonymous block, none in lines)
 	static function among(p:Box):Bool {
 		var k = p.first;

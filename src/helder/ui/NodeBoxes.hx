@@ -80,7 +80,17 @@ class NodeBoxes {
 		// (the layouts before kept for the cache, let go now and then)
 		if (f.count > 3 * e.whole + 4096) {
 			f.clear();
-			Box.forgetFragments();
+			// (its own boxes' caches alone: Box.forgetFragments would let a window's document's go too)
+			var stack = [e.icb];
+			while (stack.length > 0) {
+				var x = stack.pop();
+				x.uncache();
+				var c = x.first;
+				while (c != null) {
+					stack.push(c);
+					c = c.next;
+				}
+			}
 		}
 		var fresh = f.count == 0;
 		var space = new Space(f, e.fonts, width, height);

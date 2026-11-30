@@ -173,9 +173,16 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 	public static inline function parentOf(node:Node):Null<Node>
 		return node.parentNode;
 
-	public static function arrange(parent:Node, nodes:Array<Node>, before:Node)
-		for (n in nodes)
-			parent.insertBefore(n, before);
+	// (from the end, each before the one after it: those in place already left there, a list grown at its end
+	// moving none of its rows)
+	public static function arrange(parent:Node, nodes:Array<Node>, before:Node) {
+		var next = before, k = nodes.length;
+		while (--k >= 0) {
+			var n = nodes[k];
+			if (n.parentNode != parent || n.nextSibling != next) parent.insertBefore(n, next);
+			next = n;
+		}
+	}
 
 	public static inline function isNode(v:Dynamic):Bool
 		return Std.isOfType(v, Node);

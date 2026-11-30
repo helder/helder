@@ -698,8 +698,11 @@ class DocumentView {
 			}
 		}
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
+		// (children inserted and removed: their boxes put in and taken out where they can be, else the tree made
+		// again)
+		var structure = !c.structure ? NOTHING : splice(c) ? LAYOUT : TREE;
 		// (what is past the cut styled again when it is laid out)
-		var redo = restyle(later(c.restyle.changed()), c.structure ? TREE : NOTHING);
+		var redo = restyle(later(c.restyle.changed()), structure);
 		// (a text changed in place: its run's text, its blocks laid out again)
 		if (redo < TREE) for (t in c.texts) {
 			var boxes = boxesOf(t);
@@ -714,6 +717,125 @@ class DocumentView {
 		c.clear();
 		redone(redo);
 		return redo;
+	}
+
+	// (the nodes removed and inserted, their boxes taken out and put in among their parents' blocks, those laid
+	// out again: false where one can't be, the tree to be made again)
+	function splice(c:DocumentChanges):Bool {
+		if (c.added == null || c.taken == null || long() || unstyled.length > 0 || lazy != null) return false;
+		var out:Array<Box> = [], parents:Array<Box> = [];
+		for (r in c.taken) {
+			var boxes = [for (b in boxesOf(r.node)) if (b.parent != null && BoxTree.nodeOf(b.parent) != r.node) b];
+			if (boxes.length == 0) {
+				// (none: never styled, inserted since the last update or under display: none; display: contents,
+				// its children's boxes its parent's)
+				var s = r.node.nodeType == Node.ELEMENT_NODE ? styles.cached(cast r.node) : null;
+				if (s != null && !s.none) return false;
+				continue;
+			}
+			for (b in boxes) {
+				out.push(b);
+				if (parents.indexOf(b.parent) < 0) parents.push(b.parent);
+			}
+		}
+		if (out.length > 0) {
+			if (!tree.removeBoxes(out)) return false;
+			for (r in c.taken) disown(r.node);
+			for (p in parents) stale(p);
+		}
+		var added = new ObjectMap<Node, Bool>(), known = new ObjectMap<Box, Bool>();
+		for (n in c.added) added.set(n, true);
+		for (n in c.added) {
+			// (one in another inserted, made with it; one removed since, none)
+			if (!n.isConnected || inside(n, added)) continue;
+			var p = n.parentNode;
+			if (n.nodeType != Node.ELEMENT_NODE) {
+				// (whitespace among blocks: no box; other text, the lines it is in made again)
+				if (n.nodeType == Node.TEXT_NODE && blank((cast n : helder.dom.Text).data) && p != null && blocks(p, known)) continue;
+				return false;
+			}
+			if (p == null || p.nodeType != Node.ELEMENT_NODE) return false;
+			var own = [for (b in boxesOf(p)) if (b.pseudo == null) b];
+			if (own.length == 0 && displayNone(p)) continue;
+			if (own.length != 1 || !attached(own[0])) return false;
+			var made = tree.insertElement(cast n, own[0], after(n, own[0]), known);
+			if (made == null) return false;
+			owned(cast n, made);
+			for (b in made) if (b.style.position == "sticky") sticky = true;
+			stale(own[0]);
+		}
+		tailOf = null;
+		return true;
+	}
+
+	// (n inside another node of the set)
+	static function inside(n:Node, set:ObjectMap<Node, Bool>):Bool {
+		var p = n.parentNode;
+		while (p != null) {
+			if (set.exists(p)) return true;
+			p = p.parentNode;
+		}
+		return false;
+	}
+
+	// (the last box of the nearest sibling before n with one in parent: what n's boxes go after; the one
+	// inserted before it, in a splice in the document's order)
+	function after(n:Node, parent:Box):Null<Box> {
+		var s = n.previousSibling;
+		while (s != null) {
+			var found:Null<Box> = null;
+			for (b in boxesOf(s)) if (b.parent == parent) found = b;
+			if (found != null) return found;
+			s = s.previousSibling;
+		}
+		return null;
+	}
+
+	// (an element of no box: display none, or under one)
+	function displayNone(n:Node):Bool {
+		var e:Null<Node> = n;
+		while (e != null && e.nodeType == Node.ELEMENT_NODE) {
+			if (styles.style(cast e).none) return true;
+			e = e.parentNode;
+		}
+		return false;
+	}
+
+	// (an element whose box holds blocks alone; known: those seen to)
+	function blocks(p:Node, known:ObjectMap<Box, Bool>):Bool {
+		var own = [for (b in boxesOf(p)) if (b.pseudo == null) b];
+		if (own.length != 1) return false;
+		if (known.exists(own[0])) return true;
+		var k = own[0].first;
+		while (k != null) {
+			if (!k.blockLevel) return false;
+			k = k.next;
+		}
+		known.set(own[0], true);
+		return true;
+	}
+
+	static function blank(t:String):Bool {
+		for (i in 0...t.length) switch StringTools.fastCodeAt(t, i) {
+			case 32 | 9 | 10 | 13 | 12:
+			case _: return false;
+		}
+		return true;
+	}
+
+	// (a removed node's boxes and those of what is in it: no longer its)
+	function disown(n:Node) {
+		if (owners == null) return;
+		var stack = [n];
+		while (stack.length > 0) {
+			var x = stack.pop();
+			owners.remove(x);
+			var c = x.firstChild;
+			while (c != null) {
+				stack.push(c);
+				c = c.nextSibling;
+			}
+		}
 	}
 
 	// (what a restyle redid, carried on: the tree made again and laid out, laid out, a paint order made again)
