@@ -254,6 +254,8 @@ class InlineFonts {
 				case "opsz": r.optical ? r.size : a.def;
 				case _: a.def;
 			}
+			// (the face's own settings, @font-face's, then the text's)
+			if (f.variationSettings != null && f.variationSettings.exists(a.tag)) x = f.variationSettings.get(a.tag);
 			if (r.variations != null && r.variations.exists(a.tag)) x = r.variations.get(a.tag);
 			x = Math.max(a.min, Math.min(a.max, x));
 			if (x != a.def) plain = false;

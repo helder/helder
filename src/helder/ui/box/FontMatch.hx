@@ -73,6 +73,7 @@ class FontMatch {
 			var family:Null<String> = null, src:Null<String> = null;
 			var weight:Null<String> = null, stretch:Null<String> = null, style:Null<String> = null, ranges:Null<String> = null;
 			var adjust = 1.0, ascent = Math.NaN, descent = Math.NaN, gap = Math.NaN, features:Null<String> = null;
+			var variations:Null<Map<String, Float>> = null;
 			// (a percentage's fraction; normal or anything else: NaN)
 			function percent(v:Array<helder.css.CssValue>):Float {
 				var items = [for (x in v) if (!x.match(Token(_.kind => Whitespace))) x];
@@ -97,6 +98,13 @@ class FontMatch {
 					case "descent-override": descent = percent(d.value);
 					case "line-gap-override": gap = percent(d.value);
 					case "font-feature-settings": features = text;
+					case "font-variation-settings":
+						var axis = ~/["']([^"']{4})["']\s+(-?[0-9.]+)/;
+						var rest = text;
+						while (axis.match(rest)) {
+							(variations ??= new Map()).set(axis.matched(1), Std.parseFloat(axis.matched(2)));
+							rest = axis.matchedRight();
+						}
 					case _:
 				}
 			}
@@ -115,6 +123,7 @@ class FontMatch {
 					f.sizeAdjust = adjust;
 					f.overrideMetrics(ascent, descent, gap);
 					if (features != null && features != "normal") f.features = helder.text.FontFeature.parse(features);
+					f.variationSettings = variations;
 				}
 				break;
 			}
