@@ -1396,12 +1396,16 @@ class BlockFlow implements FormattingContext {
 				if (max > v) max = v;
 			case _:
 		}
-		switch s.minWidth {
-			case Px(v):
-				var v = s.borderBox ? v : v + bpx;
-				if (min < v) min = v;
-				if (max < v) max = v;
-			case _:
+		// (a calc() min-width's percentages 0 here, its lengths kept, as Chromium sizes it)
+		var minW = switch s.minWidth {
+			case Px(v): v;
+			case Calc(_): Lens.resolve(s.minWidth, 0, Math.NaN);
+			case _: Math.NaN;
+		}
+		if (!Math.isNaN(minW)) {
+			var v = s.borderBox ? minW : minW + bpx;
+			if (min < v) min = v;
+			if (max < v) max = v;
 		}
 		box.minContent = min;
 		box.maxContent = Math.max(min, max);
