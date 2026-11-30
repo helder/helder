@@ -205,6 +205,8 @@ class BlockFlow implements FormattingContext {
 			fr = new Unbroken(fr);
 		var pctBase = space.looseHeight ? Math.NaN : whole;
 		if (!Math.isNaN(pctBase)) pctBase = clampHeight(s, space.height, bpy, pctBase);
+		// (an anonymous block's children's percentages are of its nearest non-anonymous ancestor's, CSS 2.1 §10.1)
+		if (box.anonymous && box.kind == Block && box.parent != null && !space.looseHeight) pctBase = space.height;
 		var frags = space.fragments;
 		var frag = frags.add(Fragments.BOX, box, w + bpx, 0);
 		// (where it is in its formatting context: its border box's left and top, its content box's)
