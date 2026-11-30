@@ -3,6 +3,7 @@ package helder.ui.box;
 import haxe.Timer;
 import helder.dom.Document;
 import helder.dom.Element;
+import helder.dom.FocusEvent;
 import helder.dom.ElementState;
 import helder.dom.Node as DomNode;
 import helder.ui.Canvas;
@@ -64,10 +65,14 @@ class DocumentNode extends helder.ui.Node {
 		view = new DocumentView(document, cascade, this.options);
 		focusable = true;
 		onPointerMove = moved;
-		onPointerLeave = _ -> hover(null);
+		onPointerLeave = e -> hover(null, e);
 		onPointerDown = down;
 		onPointerUp = up;
 		onKeyDown = key;
+		onKeyUp = e -> {
+			var t = target(focusedElement);
+			if (t != null && !DomInput.fire(t, DomInput.keyboard("keyup", e))) e.preventDefault();
+		};
 		onWheel = wheeled;
 		onBlur = _ -> focusOn(null, false);
 	}
@@ -274,10 +279,23 @@ class DocumentNode extends helder.ui.Node {
 		return cast n;
 	}
 
+	// (where an event goes: the element, else the document's root)
+	function target(el:Null<Element>):Null<Element>
+		return el ?? document.body ?? document.documentElement;
+
+	// (a pointer event and its mouse one: false when either's default was prevented)
+	function fire(el:Null<Element>, kind:String, e:Event):Bool {
+		var t = target(el);
+		if (t == null) return true;
+		var ok = DomInput.fire(t, DomInput.pointer("pointer" + kind, e));
+		return ok && DomInput.fire(t, DomInput.pointer("mouse" + kind, e)) && ok;
+	}
+
 	function moved(e:Event) {
 		var h = at(e);
 		var el = elementOf(h?.node);
-		hover(el);
+		hover(el, e);
+		fire(pressedElement ?? el, "move", e);
 		if (anchor != null) {
 			var to = view.position(e.localX, e.localY);
 			if (to != null && (to.node != anchor.node || to.offset != anchor.offset)) {
@@ -288,7 +306,7 @@ class DocumentNode extends helder.ui.Node {
 	}
 
 	// (the element under the pointer and its ancestors hovered, the others not; the cursor its)
-	function hover(el:Null<Element>) {
+	function hover(el:Null<Element>, e:Event) {
 		var chain = [];
 		var n = el;
 		while (n != null) {
@@ -296,6 +314,16 @@ class DocumentNode extends helder.ui.Node {
 			n = n.parentElement;
 		}
 		if (chain.length == hoverChain.length && (chain.length == 0 || chain[0] == hoverChain[0])) return;
+		var was = hoverChain.length > 0 ? hoverChain[0] : null;
+		if (was != null) {
+			for (k in ["pointerout", "mouseout"]) DomInput.fire(was, DomInput.pointer(k, e, el));
+			for (h in hoverChain) if (chain.indexOf(h) < 0) for (k in ["pointerleave", "mouseleave"]) DomInput.fire(h, DomInput.pointer(k, e, el));
+		}
+		if (el != null) {
+			for (k in ["pointerover", "mouseover"]) DomInput.fire(el, DomInput.pointer(k, e, was));
+			var i = chain.length;
+			while (--i >= 0) if (hoverChain.indexOf(chain[i]) < 0) for (k in ["pointerenter", "mouseenter"]) DomInput.fire(chain[i], DomInput.pointer(k, e, was));
+		}
 		for (h in hoverChain) if (chain.indexOf(h) < 0) h.setState(ElementState.HOVER, false);
 		for (h in chain) h.setState(ElementState.HOVER, true);
 		hoverChain = chain;
@@ -322,6 +350,12 @@ class DocumentNode extends helder.ui.Node {
 
 	// (a scroll container in the document scrolled: the event kept from the scrollers around the node)
 	function wheeled(e:Event) {
+		var t = target(elementOf(at(e)?.node));
+		if (t != null && !DomInput.fire(t, DomInput.wheel(e))) {
+			e.preventDefault();
+			e.stop();
+			return;
+		}
 		if (view.scrollBy(e.localX, e.localY, e.deltaX, e.deltaY) == null) return;
 		layerChanged();
 		ui.requestFrame();
@@ -335,15 +369,18 @@ class DocumentNode extends helder.ui.Node {
 		var h = at(e);
 		var el = elementOf(h?.node);
 		pressedElement = el;
+		var defaults = fire(el, "down", e);
 		var n = el;
 		while (n != null) {
 			n.setState(ElementState.ACTIVE, true);
 			n = n.parentElement;
 		}
-		anchor = h != null && h.offset >= 0 ? {node: h.node, offset: h.offset} : view.position(e.localX, e.localY);
-		dragged = false;
-		if (selection != null) setSelection(null, null);
-		focusOn(focusTarget(el), false);
+		if (defaults) {
+			anchor = h != null && h.offset >= 0 ? {node: h.node, offset: h.offset} : view.position(e.localX, e.localY);
+			dragged = false;
+			if (selection != null) setSelection(null, null);
+			focusOn(focusTarget(el), false);
+		}
 		capture();
 		changed();
 	}
@@ -357,11 +394,21 @@ class DocumentNode extends helder.ui.Node {
 			n = n.parentElement;
 		}
 		anchor = null;
-		if (!dragged && el != null) {
+		var over = elementOf(at(e)?.node);
+		fire(el ?? over, "up", e);
+		// (a click at the nearest element both the press and the release were in)
+		var both = common(el, over);
+		if (e.button <= 1 && both != null && DomInput.fire(both, DomInput.pointer("click", e)) && !dragged) {
 			var a = link(el);
-			if (a != null && elementOf(at(e)?.node) != null && link(elementOf(at(e).node)) == a) follow(a);
+			if (a != null && over != null && link(over) == a) follow(a);
 		}
 		changed();
+	}
+
+	static function common(a:Null<Element>, b:Null<Element>):Null<Element> {
+		var n = a;
+		while (n != null && b != null && !n.contains(b)) n = n.parentElement;
+		return b == null ? null : n;
 	}
 
 	// (the selection from one position to another, painted again; null: none)
@@ -446,6 +493,14 @@ class DocumentNode extends helder.ui.Node {
 			}
 		}
 		focusedElement = el;
+		if (was != null) {
+			DomInput.fire(was, new FocusEvent("blur", {relatedTarget: el}));
+			DomInput.fire(was, new FocusEvent("focusout", {bubbles: true, relatedTarget: el}));
+		}
+		if (el != null) {
+			DomInput.fire(el, new FocusEvent("focus", {relatedTarget: was}));
+			DomInput.fire(el, new FocusEvent("focusin", {bubbles: true, relatedTarget: was}));
+		}
 		if (el != null) {
 			el.setState(ElementState.FOCUS | (visible ? ElementState.FOCUS_VISIBLE : 0), true);
 			var n = el;
@@ -458,6 +513,11 @@ class DocumentNode extends helder.ui.Node {
 	}
 
 	function key(e:Event) {
+		var t = target(focusedElement);
+		if (t != null && !DomInput.fire(t, DomInput.keyboard("keydown", e))) {
+			e.preventDefault();
+			return;
+		}
 		if (e.key == helder.ui.Key.TAB) {
 			var back = e.mods.has(Shift);
 			var all = [], n:Null<DomNode> = document.documentElement;
