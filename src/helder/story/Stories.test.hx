@@ -4,7 +4,7 @@ import helder.story.Story;
 import helder.test.Test;
 import helder.ui.Clock;
 import helder.ui.ScreenContext;
-import helder.ui.Ui;
+import helder.ui.Page;
 import helder.view.View;
 import helder.view.graph.Graph;
 
@@ -16,7 +16,7 @@ function tests() {
 	test("settle paints each frame but the moment's (the renderer's own)", () -> {
 		var context = new ScreenContext("paint");
 		context.run(() -> {
-			var ui = new Ui(new StoryText(), 390, 844);
+			var ui = new Page(390, 844);
 			var c = new Controls();
 			var steps = 0, painted = 0;
 			Clock.add(_ -> {

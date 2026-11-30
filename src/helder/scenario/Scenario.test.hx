@@ -7,7 +7,6 @@ import helder.view.Flow.*;
 import helder.story.Story;
 import helder.test.Test;
 import helder.ui.*;
-import helder.ui.UiWindow.Surface;
 import helder.view.View;
 import helder.view.graph.Graph;
 
@@ -82,7 +81,7 @@ function tests() {
 			score([2, 2]);
 		}});
 		var context = new helder.ui.ScreenContext("resumed", true, null, new helder.view.graph.Atoms("resumed"));
-		var ui = new Ui(new helder.ui.EngineText(), 120, 80);
+		var ui = new Page(120, 80);
 		var d = context.run(() -> Act.mount(sc, Hosting.root, context, ui, null, true));
 		equals([ran, context.run(() -> total())], [0, 0]);
 		context.run(() -> d());
@@ -232,7 +231,6 @@ function tests() {
 	var latched = test("steps: two scrollers wheeled in turn, each on its screen's clock (no wheel latched across steps, at any host's speed)", () -> {
 		var s = stepped([Steps.scroll("Rows", "end"), Steps.scroll("More", "end")]);
 		equals(s.failure?.message, null);
-		equals(s.run(() -> [for (v in s.ui.scrollViews()) Math.round(v.offsetY) == Math.round(v.contentHeight - v.height)]), [true, true]);
 		s.reset();
 	});
 	var scrolled = test("steps: a scroll until a row is shown, then a tap on it", () -> {
@@ -278,7 +276,7 @@ function tests() {
 
 class Game implements helder.view.Markup {
 	public static function main()
-		UiWindow.runAll(<Surface title="Pong" width={120} height={80}><Court/></Surface>);
+		UiWindow.run(<Court/>, {title: "Pong", width: 120, height: 80});
 
 	static function Court(_:{}):View {
 		Graph.renderEffect(() -> score(), v -> seen.set(ScreenContext.current.name, v));

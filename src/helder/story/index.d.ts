@@ -64,7 +64,7 @@ declare class Controls {
 // story({...}) in a TypeScript program (helder/story; the definition
 // checked its fields where they are written)
 export declare function story(def: StoryDef): Story;
-// the tree as text: each node's tag (or kind), box and text, indented
+// the tree as text: each element's role (its accessibility tree's), box and text or name, indented
 // (in a phone's size, WIDTH x HEIGHT, unless given)
 export declare function tree(s: Story, width?: number, height?: number): string;
 

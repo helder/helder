@@ -5,9 +5,9 @@
 // Generated from helder's Haxe types (helder.typescript.api.Declarations: node
 // src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
 import type {Edges, PointerType, Rect} from "helder/os";
-import type {Read, RootView, Signal, View} from "helder/view";
+import type {Read, Signal} from "helder/view";
 
-declare const __haxe: {UiWindow: "helder.ui.UiWindow", Event: "helder.ui.Event", Key: "helder.ui.Key", VirtualScroll: "helder.ui.VirtualScroll", Selection: "helder.ui.Selection", Clock: "helder.ui.Clock", WebViewEvent: "helder.ui.platform.WebViewEvent", WebContent: "helder.ui.platform.WebContent", WebResponse: "helder.ui.platform.WebResponse", Node: "helder.ui.Node", TextNode: "helder.ui.TextNode", SafeArea: "helder.ui.SafeArea", Surface: "helder.ui.UiWindow.Surface", item: "helder.ui.menu.Menus.menuItem", separator: "helder.ui.menu.Menus.menuSeparator", submenu: "helder.ui.menu.Menus.menuSubmenu", role: "helder.ui.menu.Menus.menuRole", popup: "helder.ui.menu.Menus.popup", resolve: "helder.ui.menu.Menus.menuResolve", __module: "helder.ui.TypeScript"};
+declare const __haxe: {UiWindow: "helder.ui.UiWindow", Event: "helder.ui.Event", Key: "helder.ui.Key", VirtualScroll: "helder.ui.VirtualScroll", Selection: "helder.ui.Selection", Clock: "helder.ui.Clock", WebViewEvent: "helder.ui.platform.WebViewEvent", WebContent: "helder.ui.platform.WebContent", WebResponse: "helder.ui.platform.WebResponse", Node: "helder.ui.Node", TextNode: "helder.ui.TextNode", SafeArea: "helder.ui.SafeArea", item: "helder.ui.menu.Menus.menuItem", separator: "helder.ui.menu.Menus.menuSeparator", submenu: "helder.ui.menu.Menus.menuSubmenu", role: "helder.ui.menu.Menus.menuRole", popup: "helder.ui.menu.Menus.popup", resolve: "helder.ui.menu.Menus.menuResolve", __module: "helder.ui.TypeScript"};
 
 // A colour as 0xAARRGGBB (straight alpha), helder's one colour: ui's,
 // canvas' and sprite's (TypeScript's Color: a number or a CSS string).
@@ -131,53 +131,29 @@ export type HtmlView = unknown;
 // in its own place or gives its own behaviour (macOS).
 export type PlatformMenuItem = { id: number; label: string; shortcut?: string; keys?: unknown; disabled?: boolean; checked?: boolean; separator?: boolean; items?: PlatformMenuItem[]; role?: string };
 
-// <Surface>'s props (UiWindow.Surface)
-export type SurfaceProps = { title?: Read<string>; width?: Read<number>; height?: Read<number>; theme?: Read<Theme>; background?: Read<Color>; backdrop?: Read<"none" | "blur" | "mica" | "sidebar" | "glass">; clickThrough?: Read<boolean>; shadow?: Read<boolean>; dark?: Read<boolean>; onClose?: () => void; onDrop?: (files: string[], x: number, y: number) => void; ref?: (arg0: UiWindow) => void; antialias?: boolean; titlebar?: "standard" | "inset" | "none"; scrollbars?: string; onTop?: Read<boolean>; taskbar?: Read<boolean>; children?: HtmlView };
+// what run takes besides the content: plain values
+export type WindowProps = { title?: string; width?: number; height?: number; background?: Color; dark?: boolean; onClose?: () => void; onDrop?: (files: string[], x: number, y: number) => void; ref?: (arg0: UiWindow) => void; antialias?: boolean; titlebar?: "standard" | "inset" | "none" };
 
-// run's options: a window's, as <Surface>'s props, plain values
-export type WindowProps = { title?: string; width?: number; height?: number; theme?: Theme; background?: Color; backdrop?: "none" | "blur" | "mica" | "sidebar" | "glass"; dark?: boolean; onClose?: () => void; onDrop?: (files: string[], x: number, y: number) => void; ref?: (arg0: UiWindow) => void; antialias?: boolean; titlebar?: "standard" | "inset" | "none"; scrollbars?: string; onTop?: boolean; taskbar?: boolean };
-
-// A window showing a UI tree drawn with the GPU: an helder.os Window, its
-// gfx Device, a helder.ui.draw.Renderer and the Ui (root: the tree's root node, in the
-// window's points). The window's events become the Ui's (pointer, wheel,
-// keys, text); a frame lays the tree out and draws it, when there is
-// something new to draw (needsFrame: the Ui asked for one, the window was
-// resized or lost its pixels). run() is the app loop for every UiWindow
-// open, which sleeps while none has a frame to draw. In the browser each
-// frame's accessibility tree goes to the mirror in the canvas (helder.ui.access.web.Access:
-// load src/helder/ui/imports.mjs), on macOS to NSAccessibility (helder.ui.access.apple.MacAccess), on
-// iOS to UIAccessibility (helder.ui.access.apple.IosAccess), on Android to its AccessibilityNodeProvider (helder.ui.access.android.Access),
-// on Windows to UI Automation (helder.ui.access.windows.Access), on Linux to AT-SPI (helder.ui.access.linux.Access),
-// and the actions asked for come back.
-//
-// A program's window shows its HTML: run(content, options) opens one, the
-// content rendered into its document's body, and runs the loop:
+// A window showing a document (Page: its root, laid out at the window's
+// size, scrolled as a page) drawn with the GPU: an helder.os Window, its
+// gfx Device, a helder.ui.draw.Renderer. The window's events become the
+// document's (PageEvents: the pointer, the wheel, keys, text as DOM
+// events); a frame updates the document and draws it, when there is
+// something new to draw (the page asked for one, the window was resized or
+// lost its pixels). run() opens one, its content rendered into the
+// document's body, and is the app loop for every UiWindow open, which
+// sleeps while none has a frame to draw. Each frame's accessibility tree
+// goes to the platform's adapter (the browser's mirror, NSAccessibility,
+// UIAccessibility, UI Automation, AT-SPI, Android's provider) and the
+// actions asked for come back.
 //
 //   UiWindow.run(<Todo/>, {title: "Todo", width: 480, height: 560});
-//
-// <Surface> opens a window from markup (its children its HTML), several
-// windows several; runAll(content) opens them (Render.open) and runs the loop.
 export declare class UiWindow {
-	// a window of content (HTML) opened (options: its title, size... as
-	// <Surface>'s props), then the app loop
+	// A window of content (HTML) opened (options: its title, size...), then the app loop: every window's
+	// frames and events until the last closes (on the web it returns, the frames going on).
 	static run(content?: HtmlView, options?: WindowProps): void;
-	// the app loop: every UiWindow's frames and events until the last closes
-	// (on the web it returns, the frames going on); content, when given, opened first
-	static runAll(content?: RootView): void;
-	// (a background as Surface takes it: a Color, or a string Color.parse
-	// reads, markup's background="#333333", which taken as the Int it is not
-	// was 0: transparent black)
-	// <Surface>: a window (a canvas on the web), its children rendered into its document's body; closed with its owner
-	static Surface(props: SurfaceProps): View;
-	// (once: a <Surface>'s owner closes it too)
 	close(): void;
 }
-
-// (a background as Surface takes it: a Color, or a string Color.parse
-// reads, markup's background="#333333", which taken as the Int it is not
-// was 0: transparent black)
-// <Surface>: a window (a canvas on the web), its children rendered into its document's body; closed with its owner
-export declare function Surface(props: SurfaceProps): View;
 
 // An event as Ui dispatches it: to the target, then (unless stopped) to
 // each ancestor (current), except PointerEnter, PointerLeave, Focus and

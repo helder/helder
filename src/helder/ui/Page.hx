@@ -58,6 +58,17 @@ class Page {
 	public var selection(default, null):Null<{from:DomPosition, to:DomPosition}> = null;
 	public final stats = new helder.ui.box.DocumentNode.DocumentStats();
 	public var focused(default, null):Null<Element> = null;
+	// dark or light: what prefers-color-scheme matches
+	public var dark(default, set) = false;
+
+	function set_dark(v:Bool):Bool {
+		if (v == dark) return v;
+		dark = v;
+		options.scheme = v ? "dark" : "light";
+		if (view.styles != null) view.retheme(options.theme, options.scheme);
+		requestFrame();
+		return v;
+	}
 
 	final painter = new UiPainter(null, 0, 0);
 	final options:DocumentViewOptions;

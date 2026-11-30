@@ -35,7 +35,7 @@ class MacAccess {
 	// a rect passed by value
 	static var rect:Ptr<CGRect> = Ptr.nil();
 
-	final ui:Ui;
+	final ui:helder.ui.Page;
 	final view:Ptr;
 	final nsWindow:Ptr;
 	final elements = new Map<Int, Ptr>();
@@ -48,7 +48,7 @@ class MacAccess {
 	var active = false;
 	var rootChildren = Ptr.nil();
 
-	public function new(window:helder.os.Window, ui:Ui) {
+	public function new(window:helder.os.Window, ui:helder.ui.Page) {
 		this.ui = ui;
 		view = window.surface.handle;
 		nsWindow = helder.os.OsThread.get(() -> Msg.id(view, ObjC.sel("window")));

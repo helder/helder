@@ -89,10 +89,6 @@ export type ForProps<T> = { each: Read<T[]>; keyed?: boolean; by?: (item: T) => 
 // options of a signal and a memo
 export type NodeOptions<T> = { equals?: (arg0: T, arg1: T) => boolean; unobserved?: () => void; ownedWrite?: boolean; shared?: boolean };
 
-// a root's content (Root): a literal expected as one holds components only,
-// a component returning one is a root (<Surface>), no renderer's markup
-export type RootView = unknown;
-
 // renders content into parent (its root: dispose removes it and stops its effects)
 export declare const render: (content: View, parent: object) => () => void;
 // inserts content into parent before a node (null: at the end); the nodes made

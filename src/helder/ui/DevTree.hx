@@ -37,6 +37,43 @@ class DevTree {
 		return {uis: roots};
 	}
 
+	// Ui.getTree's answer of windows' documents (Page: a story host's screen): each element a node of the
+	// same shape, its box its first fragment's in the window, its style what its box style says
+	public static function pageTreeOf(pages:Array<Page>):Dynamic
+		return {uis: [for (p in pages) {width: p.width, height: p.height, root: element(p, p.document.documentElement), overlay: null}]};
+
+	static var elementIds = new haxe.ds.ObjectMap<helder.dom.Node, Int>();
+	static var nextElement = 1;
+
+	static function element(p:Page, n:Null<helder.dom.Node>):Dynamic {
+		if (n == null) return null;
+		var id = elementIds.get(n);
+		if (id == null) elementIds.set(n, id = nextElement++);
+		var view = p.view, boxes = view.boxesOf(n), f = boxes.length == 0 ? -1 : view.fragmentOf(boxes[0]);
+		var at = f < 0 ? {x: 0.0, y: 0.0} : view.fragments.absolute(f);
+		var s = boxes.length == 0 ? null : boxes[0].style;
+		var text = n.nodeType == helder.dom.Node.TEXT_NODE ? (cast n : helder.dom.Text).data : null;
+		return {
+			id: id,
+			tag: n.nodeType == helder.dom.Node.ELEMENT_NODE ? (cast n : helder.dom.Element).localName : "#text",
+			x: at.x - p.scrollX,
+			y: at.y - p.scrollY,
+			width: f < 0 ? 0 : view.fragments.width(f),
+			height: f < 0 ? 0 : view.fragments.height(f),
+			style: s == null ? null : {
+				display: s.none ? "none" : s.inner == helder.ui.box.BoxStyle.FLEX ? "flex" : s.inner == helder.ui.box.BoxStyle.GRID ? "grid" : "block",
+				opacity: s.opacity,
+				background: color((s.backgroundColor : helder.gfx.Color)),
+				color: color((s.text.colour : helder.gfx.Color)),
+				fontSize: s.text.size
+			},
+			text: text,
+			source: null,
+			component: null,
+			children: [for (c in n.childNodes) if (c.nodeType == helder.dom.Node.ELEMENT_NODE || c.nodeType == helder.dom.Node.TEXT_NODE) element(p, c)]
+		};
+	}
+
 	// the source map's reverse lookup (NodeSources): {file, line, col} to the
 	// nodes made there, {nodes: [{id, tag, source, component}]}, ids as getTree's
 	static function nodesAt(p:Dynamic):Dynamic

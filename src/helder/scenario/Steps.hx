@@ -92,7 +92,7 @@ class Steps {
 		return new Step("wait", null, null, seconds);
 
 	// each step of list run in the screen, waited for; a failure thrown with its number
-	public static function run(list:Array<Step>, ui:Ui, context:ScreenContext, ?at:helder.view.Source) {
+	public static function run(list:Array<Step>, ui:Page, context:ScreenContext, ?at:helder.view.Source) {
 		settle(ui, context);
 		for (i => s in list)
 			next(s, ui, context, why -> throw new StepError('step ${i + 1}: $why\n${tree(ui)}', at));
@@ -104,7 +104,7 @@ class Steps {
 	static inline var PAUSE = 1.0;
 
 	// (one step as a scenario runs it: a pause, the step timed on its screen's clock, then rest; whether it settled)
-	static function next(s:Step, ui:Ui, context:ScreenContext, fail:String->Void):Bool
+	static function next(s:Step, ui:Page, context:ScreenContext, fail:String->Void):Bool
 		return timed(context, () -> {
 			idle(ui, context, PAUSE);
 			act(s, ui, context, fail);
@@ -125,13 +125,13 @@ class Steps {
 	}
 
 	// (the pointer gone after them: the still not showing a hover it did not ask for)
-	static function leave(ui:Ui, context:ScreenContext) {
+	static function leave(ui:Page, context:ScreenContext) {
 		ui.pointerMove(-1000, -1000);
 		settle(ui, context);
 	}
 
 	// (one step, not waited for: what it finds wrong given to fail, which throws)
-	static function act(s:Step, ui:Ui, context:ScreenContext, fail:String->Void) {
+	static function act(s:Step, ui:Page, context:ScreenContext, fail:String->Void) {
 		switch s.kind {
 			case "tap":
 				click(ui, point(ui, s.query, null, fail));
@@ -185,7 +185,7 @@ class Steps {
 
 	// (seconds of its clock run: a frame at a time while something moves,
 	// else straight to its next timer, as a screen left alone is drawn)
-	static function idle(ui:Ui, context:ScreenContext, seconds:Float) {
+	static function idle(ui:Page, context:ScreenContext, seconds:Float) {
 		var end = context.now + seconds;
 		while (context.now < end) {
 			if (ui.needsFrame || context.animating) {
@@ -203,7 +203,7 @@ class Steps {
 	// (its clock run a frame at a time until nothing is pending: no frame
 	// asked for, nothing animating, no timer due within a second, no task
 	// ready; a minute of it at most: whether it settled)
-	static function settle(ui:Ui, context:ScreenContext):Bool {
+	static function settle(ui:Page, context:ScreenContext):Bool {
 		var end = context.now + LONGEST;
 		while (context.now < end) {
 			helder.view.graph.Graph.flush();
@@ -223,17 +223,14 @@ class Steps {
 	// (a frame asked for painted onto nothing, as a host's loop paints it:
 	// only a paint answers needsFrame, which then holds what the Ui asks
 	// again; directly, its layers' recordings left to the host's own paint)
-	static function painted(ui:Ui) {
+	static function painted(ui:Page) {
 		if (!ui.needsFrame) return;
-		var was = ui.direct;
-		ui.direct = true;
 		ui.paint(BLANK);
-		ui.direct = was;
 	}
 
 	static final BLANK = new Blank();
 
-	static function frame(ui:Ui, context:ScreenContext) {
+	static function frame(ui:Page, context:ScreenContext) {
 		Clock.tick(context.now + 1 / FPS);
 		var l = helder.async.Driven.MainLoop.main;
 		if (l != null && !l.turning) l.turn(0);
@@ -241,7 +238,7 @@ class Steps {
 		painted(ui);
 	}
 
-	static function click(ui:Ui, p:{x:Float, y:Float}) {
+	static function click(ui:Page, p:{x:Float, y:Float}) {
 		ui.pointerMove(p.x, p.y);
 		ui.pointerDown(p.x, p.y, 1);
 		ui.pointerUp(p.x, p.y, 1);
@@ -251,7 +248,7 @@ class Steps {
 		return {x: n.x + n.width / 2, y: n.y + n.height / 2};
 
 	// (a drag's end: a query's node's centre, {x, y}, or {dx, dy} from from)
-	static function point(ui:Ui, q:Dynamic, from:Null<{x:Float, y:Float}>, fail:String->Void):{x:Float, y:Float} {
+	static function point(ui:Page, q:Dynamic, from:Null<{x:Float, y:Float}>, fail:String->Void):{x:Float, y:Float} {
 		if (isPoint(q)) return {x: q.x, y: q.y};
 		if (q != null && from != null && !Std.isOfType(q, String) && Reflect.hasField(q, "dx")) return {x: from.x + q.dx, y: from.y + (q.dy ?? 0)};
 		return centre(one(ui, q, fail));
@@ -261,7 +258,7 @@ class Steps {
 		return q != null && !Std.isOfType(q, String) && Reflect.hasField(q, "x");
 
 	// the node the query finds, one of what is shown: else fail
-	static function one(ui:Ui, q:Dynamic, fail:String->Void):InspectedNode {
+	static function one(ui:Page, q:Dynamic, fail:String->Void):InspectedNode {
 		var found = matches(ui, q);
 		if (found.length == 1) return found[0];
 		if (found.length > 1) fail('${describe(q)} is ${found.length} nodes: ${[for (n in found.slice(0, 5)) name(n)].join(", ")} (a role, a label or an id tells them apart)');
@@ -271,7 +268,7 @@ class Steps {
 	}
 
 	// (what the query finds, its first kind that matches: role and name, label, text, id)
-	public static function matches(ui:Ui, q:Dynamic):Array<InspectedNode> {
+	public static function matches(ui:Page, q:Dynamic):Array<InspectedNode> {
 		var nodes = shown(ui);
 		if (Std.isOfType(q, String)) {
 			var s:String = q;
@@ -287,8 +284,8 @@ class Steps {
 
 	// (what is shown: a size, some opacity, its centre (where a tap lands) in
 	// the screen and in every scroll view around it, not scrolled out of sight)
-	static function shown(ui:Ui):Array<InspectedNode> {
-		var all = new helder.ui.draw.UiInspector(ui).nodes(), byId = new Map<Int, InspectedNode>();
+	static function shown(ui:Page):Array<InspectedNode> {
+		var all = new helder.ui.draw.PageInspector(ui).nodes(), byId = new Map<Int, InspectedNode>();
 		for (n in all)
 			byId.set(n.id, n);
 		inline function inside(x:Float, y:Float, b:InspectedNode)
@@ -308,7 +305,7 @@ class Steps {
 
 	// (what is shown that has a name: a role, a label, a text or an id; a
 	// text that only repeats its parent's name (a button's) left out)
-	static function named(ui:Ui):Array<InspectedNode> {
+	static function named(ui:Page):Array<InspectedNode> {
 		var all = shown(ui), byId = new Map<Int, InspectedNode>(), out = [];
 		for (n in all)
 			byId.set(n.id, n);
@@ -322,7 +319,7 @@ class Steps {
 	}
 
 	// (nodes whose name or text is like the query's: a near miss's)
-	static function nearby(ui:Ui, q:Dynamic):Array<String> {
+	static function nearby(ui:Page, q:Dynamic):Array<String> {
 		var want:Null<String> = Std.isOfType(q, String) ? q : q.name ?? q.label ?? q.text ?? q.id;
 		if (want == null) return [];
 		// (the closest first: a typo's fix before a long text that holds it)
@@ -351,7 +348,7 @@ class Steps {
 	}
 
 	// (what is shown, compactly: each node with a role or a name, indented by its depth, 40 at most)
-	public static function tree(ui:Ui):String {
+	public static function tree(ui:Page):String {
 		var lines = [];
 		for (n in named(ui)) {
 			lines.push(StringTools.lpad("", " ", n.depth * 2) + name(n));

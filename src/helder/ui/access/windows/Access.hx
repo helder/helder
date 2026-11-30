@@ -77,14 +77,14 @@ class Access {
 	static final all:Array<Access> = [];
 	static var started = false;
 
-	final ui:Ui;
+	final ui:helder.ui.Page;
 	final window:helder.os.Window;
 	final hwnd:Ptr;
 	final blocks = new Map<Int, Ptr>();
 	var parents = new Map<Int, Int>();
 	var tree:Null<AccessTree>;
 
-	public function new(window:helder.os.Window, ui:Ui) {
+	public function new(window:helder.os.Window, ui:helder.ui.Page) {
 		this.window = window;
 		this.ui = ui;
 		hwnd = window.surface.handle;

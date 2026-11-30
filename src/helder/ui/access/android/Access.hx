@@ -50,7 +50,7 @@ class Access {
 	static final lock = new sys.thread.Mutex();
 	static var queue:Array<{id:Int, action:AccessAction, value:Null<String>}> = [];
 
-	final ui:Ui;
+	final ui:helder.ui.Page;
 	final window:helder.os.Window;
 	// the tree the main thread reads, its parents, pixels per UI pixel
 	var published:Null<AccessTree> = null;
@@ -58,7 +58,7 @@ class Access {
 	var scale = 1.0;
 	var tree:Null<AccessTree> = null;
 
-	public function new(window:helder.os.Window, ui:Ui) {
+	public function new(window:helder.os.Window, ui:helder.ui.Page) {
 		this.window = window;
 		this.ui = ui;
 		current = this;

@@ -79,7 +79,7 @@ class Host {
 	final pass:PassDesc = {colors: [{load: Clear, clear: new Vec4(1, 1, 1, 1)}]};
 
 	// what the program's main gave UiWindow.run, each scenario's to render (helder.scenario; null: none)
-	public final root:Null<helder.view.RootView>;
+	public final root:Null<Hosting.Hosted>;
 
 	public function new(stories:Array<Story>, runtime:HostRuntime, scale = 1.0, ?scenarios:Array<Scenario>) {
 		root = Hosting.root;
@@ -458,7 +458,7 @@ class HostScreen {
 	// its size in points (the story's, a phone's without)
 	public final width:Int;
 	public final height:Int;
-	public var ui(default, null):Null<Ui> = null;
+	public var ui(default, null):Null<Page> = null;
 	public var controls(default, null):Null<Controls> = null;
 	// what it shows when it is a scenario's (the program's main, its data), else its story's view
 	public final scenario:Null<Scenario>;
@@ -514,7 +514,7 @@ class HostScreen {
 		context.run(() -> helder.dev.Hot.scope(name, () -> {
 			// (its randomness from its seed: built again, the same still, the same loop)
 			helder.os.Seed.random(story.seed);
-			var u = new Ui(host.text, width, height);
+			var u = new Page(width, height);
 			u.dark = context.dark.peek();
 			ui = u;
 			var c = new Controls(story.seed);
@@ -538,7 +538,7 @@ class HostScreen {
 	// its clock, at most a minute; else its transitions run on for 2 s of its
 	// clock at most: Stories.settle's Clock.finish would run a game's endless
 	// step a hundred thousand times)
-	static function bring(ui:Ui, c:Controls) {
+	static function bring(ui:Page, c:Controls) {
 		helder.view.graph.Graph.flush();
 		var start = Clock.now, t = start;
 		if (c.settled()) {

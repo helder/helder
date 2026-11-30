@@ -147,7 +147,7 @@ class StoreShots implements Markup {
 		var context = new ScreenContext(s.name), now = Ui.now;
 		Ui.now = () -> context.now;
 		var png = try context.run(() -> {
-			var ui = new Ui(text, width / scale, height / scale);
+			var ui = new Page(width / scale, height / scale);
 			ui.scale = scale;
 			var c = new Controls(s.seed);
 			var o = s.screenshot ?? {}, line = caption ? o.caption : null;

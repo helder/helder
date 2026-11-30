@@ -62,7 +62,7 @@ class MacAccessCheck implements Markup {
 			// (assistive technology and the fields asking AppKit as the system does: on the main thread)
 			helder.os.OsThread.run(() -> switch step {
 					case 0:
-						var ma:Null<helder.ui.access.apple.MacAccess> = cast @:privateAccess w.macAccess;
+						var ma:Null<helder.ui.access.apple.MacAccess> = cast @:privateAccess w.adapter;
 						check("no tree before a question", ma != null && @:privateAccess ma.tree == null);
 						elements = children(view);
 						var shape = [for (e in elements) str(e, "accessibilityRole") + ":" + (str(e, "accessibilityRole") == "AXStaticText" ? str(e, "accessibilityValue") : str(e, "accessibilityLabel"))];
@@ -97,7 +97,7 @@ class MacAccessCheck implements Markup {
 					case _:
 			});
 			// (a frame again: the next step)
-			w.ui.requestFrame();
+			w.page.requestFrame();
 		};
 	}
 }

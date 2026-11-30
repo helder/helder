@@ -9,7 +9,7 @@ final square = story({name: "Smoke/Square", width: 120, height: 80, render: () -
 
 class SmokeHost implements Markup {
 	public static function view():View
-		return <view width={120} height={80} background="#0000ff"><view width={40} height={40} background="#ff0000"/></view>;
+		return <div style="position: absolute; left: 0; top: 0; width: 120px; height: 80px; background: #0000ff"><div style="width: 40px; height: 40px; background: #ff0000"/></div>;
 
 	static function main()
 		helder.story.Screens.run(helder.story.Stories.of("SmokeHost"));

@@ -52,12 +52,12 @@ class Access {
 	static var appId = 0;
 	static final all:Array<Access> = [];
 
-	final ui:Ui;
+	final ui:helder.ui.Page;
 	final window:helder.os.Window;
 	var tree:Null<AccessTree>;
 	var parents = new Map<Int, Int>();
 
-	public function new(window:helder.os.Window, ui:Ui) {
+	public function new(window:helder.os.Window, ui:helder.ui.Page) {
 		this.window = window;
 		this.ui = ui;
 		if (state == 0) connect();

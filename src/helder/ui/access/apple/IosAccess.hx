@@ -40,7 +40,7 @@ class IosAccess {
 	// (the traits this iOS has)
 	static var present:Map<String, Bool>;
 
-	final ui:Ui;
+	final ui:helder.ui.Page;
 	final view:Ptr;
 	final elements = new Map<Int, Ptr>();
 	final ids = new Map<String, Int>();
@@ -52,7 +52,7 @@ class IosAccess {
 	// the container's elements (retained)
 	var list = Ptr.nil();
 
-	public function new(window:helder.os.Window, ui:Ui) {
+	public function new(window:helder.os.Window, ui:helder.ui.Page) {
 		this.ui = ui;
 		view = window.surface.handle;
 		helder.os.OsThread.run(() -> {

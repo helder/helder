@@ -67,9 +67,9 @@ class HostAgent {
 			case "Host.snap":
 				answer(onSnap == null ? null : onSnap(s, p.path));
 			case "Ui.getTree":
-				answer(s.run(() -> helder.ui.DevTree.treeOf([ui])));
+				answer(s.run(() -> helder.ui.DevTree.pageTreeOf([ui])));
 			case "Ui.nodesAt":
-				answer(s.run(() -> helder.ui.DevTree.nodesAtOf([ui], p)));
+				answer({nodes: []});
 			case "Input.pointer":
 				var x:Float = p.x, y:Float = p.y, b = p.button == null ? 1 : Std.int(p.button);
 				s.run(() -> switch (p.type : String) {

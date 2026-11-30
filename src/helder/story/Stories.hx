@@ -63,11 +63,11 @@ class Stories {
 	// OS), in a ScreenContext of its own (its clock, timers and settings: what
 	// one story leaves running is not the next one's), brought to its moment
 	// (settle); the context, to run in it after (dispose: the view's owner)
-	public static function mount(s:Story, width:Float, height:Float, text:TextEngine, ?scale:Float):{ui:Ui, controls:Controls, context:ScreenContext, dispose:Void->Void} {
+	public static function mount(s:Story, width:Float, height:Float, text:TextEngine, ?scale:Float):{ui:Page, controls:Controls, context:ScreenContext, dispose:Void->Void} {
 		helder.text.Shaping.engine = helder.text.Shaping.HELDER;
 		var context = new ScreenContext(s.name);
 		return context.run(() -> {
-			var ui = new Ui(text, width, height);
+			var ui = new Page(width, height);
 			if (scale != null) ui.scale = scale;
 			var c = new Controls(s.seed);
 			var dispose = render(s, c, (cast ui.document.body : helder.dom.Element));
@@ -97,7 +97,7 @@ class Stories {
 	// frame called (a renderer's paint), until it is settled: the moment, its
 	// last frame not painted (the caller's). TIMEOUT s of its clock at most,
 	// then an error naming it
-	public static function settle(ui:Ui, c:Controls, ?name:String, ?frame:Void->Void) {
+	public static function settle(ui:Page, c:Controls, ?name:String, ?frame:Void->Void) {
 		var what = name == null ? "the story" : 'the story "$name"';
 		// (what the story wrote as it rendered committed: its settled read as it is)
 		helder.view.graph.Graph.flush();
@@ -122,20 +122,13 @@ class Stories {
 		}
 	}
 
-	// the tree as text: each node's tag (or kind), box and text, indented
+	// the tree as text: each element's role (its accessibility tree's), box and text or name, indented
 	// (in a phone's size, WIDTH x HEIGHT, unless given)
 	public static function tree(s:Story, ?width:Int, ?height:Int):String {
 		var m = mount(s, width ?? WIDTH, height ?? HEIGHT, new StoryText());
 		var out = [];
-		function walk(n:Node, depth:Int) {
-			var c = Type.getClass(n), kind = c == null ? "Node" : Type.getClassName(c).split(".").pop();
-			var line = StringTools.lpad("", " ", 2 * depth) + kind + (n.tag != null ? '#${n.tag}' : "") + ' ${r(n.absX)},${r(n.absY)} ${r(n.width)}x${r(n.height)}';
-			if (Std.isOfType(n, TextNode)) line += ' "${(cast n : TextNode).text}"';
-			out.push(line);
-			for (c in n.children)
-				if (!c.used.none) walk(c, depth + 1);
-		}
-		walk(m.ui.root, 0);
+		for (n in new helder.ui.draw.PageInspector(m.ui).nodes())
+			out.push(StringTools.lpad("", " ", 2 * n.depth) + n.tag + ' ${r(n.x)},${r(n.y)} ${r(n.width)}x${r(n.height)}' + (n.text != null ? ' "${n.text}"' : n.label != null ? ' "${n.label}"' : ""));
 		// (what it left running stopped: its owner disposed in its context)
 		m.context.run(m.dispose);
 		return out.join("\n");

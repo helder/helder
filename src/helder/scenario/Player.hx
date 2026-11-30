@@ -43,7 +43,7 @@ class Player {
 		name = name ?? asked();
 		if (name == null) {
 			Hosting.on = false;
-			UiWindow.runAll(root);
+			UiWindow.run(root.content, root.options);
 			return;
 		}
 		var p = new Player(list, root);
@@ -63,7 +63,7 @@ class Player {
 		#end
 		p.play(start, resumed);
 		Hosting.on = false;
-		UiWindow.run();
+		UiWindow.loop();
 	}
 
 	// (the page's ?scenario=, null: none, or not a page)
@@ -81,16 +81,15 @@ class Player {
 	public var playing(default, null) = "";
 
 	final list:Array<Scenario>;
-	final root:RootView;
+	final root:Hosting.Hosted;
 	final context:ScreenContext;
 	final window:UiWindow;
 	var unrender:Null<Void->Void> = null;
 
-	function new(list:Array<Scenario>, root:RootView) {
+	function new(list:Array<Scenario>, root:Hosting.Hosted) {
 		this.list = list;
 		this.root = root;
 		context = new ScreenContext("helder.scenario.play", false, null, new Atoms("helder.scenario.play"));
-		// (a page's window its canvas, the page's size, as a <Surface> has it)
 		var size = Act.size(root), web = hxmc.Platform.os() == 3;
 		window = context.run(() -> new UiWindow({title: size.title ?? "helder", width: size.width ?? (web ? 0 : 800), height: size.height ?? (web ? 0 : 600)}));
 		window.screen = context;
@@ -106,18 +105,18 @@ class Player {
 		var u = unrender;
 		unrender = null;
 		if (u != null) context.run(() -> u());
-		// (what it put in the window's root: a host's screen gets a new Ui, this window keeps its own)
-		window.ui.root.removeChildren();
+		// (what it put in the window's document: a host's screen gets a new one, this window keeps its own)
+		window.document.body.replaceChildren();
 		context.atoms?.clear();
 		@:privateAccess context.steps.resize(0);
 		@:privateAccess context.timers.resize(0);
 		playing = name;
 		unrender = context.run(() -> helder.dev.Hot.scope("helder.scenario.play", () -> {
 			helder.os.Seed.random(sc.seed);
-			var d = Act.mount(sc, root, context, window.ui, null, resumed);
+			var d = Act.mount(sc, root, context, window.page, null, resumed);
 			Graph.flush();
 			d;
 		}));
-		window.ui.requestFrame();
+		window.page.requestFrame();
 	}
 }
