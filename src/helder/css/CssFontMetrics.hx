@@ -25,5 +25,7 @@ typedef CssFontQuery = {
 	style:Array<CssTerm>,
 	stretch:Array<CssTerm>,
 	variations:Array<CssTerm>,
-	opticalSizing:Array<CssTerm>
+	opticalSizing:Array<CssTerm>,
+	// font-size-adjust's: the size its metric makes of the font's
+	?sizeAdjust:Array<CssTerm>
 }

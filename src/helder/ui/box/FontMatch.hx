@@ -395,8 +395,10 @@ class FontMatch {
 			case _:
 		}
 		s.opticalSizing = !(q.opticalSizing.length == 1 && q.opticalSizing[0].match(Keyword("none")));
+		if (q.sizeAdjust != null) s.sizeAdjust = TextTerms.sizeAdjust(q.sizeAdjust);
+		var a = s.sizeAdjust;
 		var key = s.families.join(",") + "|" + s.size + "|" + s.weight + "|" + s.style + "|" + s.angle + "|" + s.stretch + "|" + s.opticalSizing + "|"
-			+ (s.variations == null ? "" : [for (k => v in s.variations) k + "=" + v].join(","));
+			+ (s.variations == null ? "" : [for (k => v in s.variations) k + "=" + v].join(",")) + "|" + (a == null ? "" : a.metric + a.value);
 		var m = measured.get(key);
 		if (m != null) return m;
 		var id = inlines.idOf(s), set = inlines.set(id), em = s.size, first = set.first;

@@ -154,7 +154,8 @@ class CssStyles {
 			style: get(FontStyle),
 			stretch: get(FontWidth),
 			variations: get(FontVariationSettings),
-			opticalSizing: get(FontOpticalSizing)
+			opticalSizing: get(FontOpticalSizing),
+			sizeAdjust: get(FontSizeAdjust)
 		});
 	}
 	@:allow(helder.css) final intern = new CssIntern();
