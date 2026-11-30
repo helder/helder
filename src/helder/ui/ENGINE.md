@@ -79,7 +79,25 @@ makes redundant is deleted, not kept beside it.
    walks and Ui's node-based hosting go; scrolling, compositing, damage
    and per-element paint layers work on the document's boxes (one paint
    walk). Extra windows, popups and overlays are documents (or top-layer
-   elements: `dialog`, `popover`) too.
+   elements: `dialog`, `popover`) too. Steps, each leaving the lanes
+   green:
+   1. what draws itself in a document: a replaced element whose content
+      a program paints and hits (scene, sprite, video, a web view),
+      DocumentView's replaced content in place of their Nodes;
+   2. the node-only programs gone: window checks and benches of ui
+      Nodes deleted (owed: restored on the document, later), story,
+      scenario and the inspector on the document's elements;
+   3. popups, menus and overlays as top-layer elements (`popover`,
+      `dialog`);
+   4. Ui's subsystems on the document, one at a time: input (DOM
+      events, focus, capture, touch-action), scrolling (the viewport
+      and scroll containers, momentum, scrollbars, the compositor's
+      async scroll), accessibility (DocumentAccess to the bridges),
+      paint (one walk over PaintOrder: layers per stacking context and
+      scroll container, damage per layer, the compositor fed by them);
+   5. DocumentNode folded into Ui; helder.ui.Node, TextNode,
+      ImageNode, NodeBoxes, NodePaint, Popup and the node scrollers,
+      gestures, motions and key contexts deleted.
 3. **The speed bar: on par with GPUI.** A simple document of plain `div`s
    with AOT-compiled styles should perform like GPUI (Zed's UI framework):
    startup, a frame after a change, adding many rows, scrolling, resize,
