@@ -262,7 +262,7 @@ class BoxPainter {
 					var r = order.rects[s];
 					var clip = new Path();
 					var k = Borders.grid(p), cx = Borders.at(r[0], k), cy = Borders.at(r[1], k);
-					clip.rect(cx, cy, Borders.at(r[0] + r[2], k) - cx, Borders.at(r[1] + r[3], k) - cy);
+					Borders.rect(clip, cx, cy, Borders.at(r[0] + r[2], k) - cx, Borders.at(r[1] + r[3], k) - cy, r.length > 4 ? r.slice(4) : null);
 					p.clip(clip);
 					if (order.scroller[s] && scrolls != null) {
 						var o = scrolls.get(Box.scrollKey(f.box(order.layerFragment[s])));

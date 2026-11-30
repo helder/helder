@@ -327,7 +327,8 @@ class FlexFlow implements FormattingContext {
 			(a.style.position == "fixed" ? fixed : positioned).add(a, frag, bl + pl, bt + pt, [bl + pl, bt + pt, w, h, fx, fy]);
 		}
 		frags.resize(frag, w + bpx, h + bpy);
-		if (!Math.isNaN(baseline)) frags.setBaseline(frag, baseline);
+		// (layout containment: no baseline for its parent, Contain 2 §3.2)
+		if (!Math.isNaN(baseline) && !box.style.containment.has(Layout)) frags.setBaseline(frag, baseline);
 		if (space.lazy != null) for (it in items) if (it.cuts != null) space.lazy.put(it.cuts);
 		// (its margins for its parent: a flex container's don't collapse with its items')
 		var mt = resume != null ? 0 : BlockFlow.res(s.margin[0], cb), mb = broken ? 0 : BlockFlow.res(s.margin[2], cb);

@@ -625,7 +625,7 @@ class PaintOrder {
 		return false;
 	}
 
-	// (an overflow clip around a box's contents: its padding box; the root's overflow is the viewport's, Overflow 3
+	// (an overflow clip around a box's contents: its padding box, rounded as its corners are; the root's overflow is the viewport's, Overflow 3
 	// §3.3, nothing of its own, and the body's where the root's is visible; neither where either is contained,
 	// Contain 2 §3.2)
 	function clip(id:Int, b:Box, x:Float, y:Float):Int {
@@ -634,6 +634,9 @@ class PaintOrder {
 		if (b.parent != null && b.parent.parent == null && !b.parent.style.clips && body(b) && !contained(b) && !contained(b.parent)) return state;
 		var e = b.cellBorders ?? b.style.model().border;
 		var r = [x + e[3], y + e[0], f.width(id) - e[1] - e[3], f.height(id) - e[0] - e[2]];
+		// (border-radius's curves inside the border, after the rectangle: BoxPainter's rounded clip)
+		var radii = b.cellBorders == null ? Borders.inset(Borders.radii(b.style, f.width(id), f.height(id)), e[0], e[1], e[2], e[3]) : null;
+		if (radii != null) for (v in radii) r.push(v);
 		var saved = state;
 		var st = push(CLIP, 1, null, r, id);
 		state = saved;

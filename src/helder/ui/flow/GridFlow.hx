@@ -232,7 +232,8 @@ class GridFlow implements FormattingContext {
 			}
 		}
 		frags.resize(frag, w + bpx, h + bpy);
-		if (!Math.isNaN(baseline)) frags.setBaseline(frag, baseline);
+		// (layout containment: no baseline for its parent, Contain 2 §3.2)
+		if (!Math.isNaN(baseline) && !box.style.containment.has(Layout)) frags.setBaseline(frag, baseline);
 		var mt = resume != null ? 0 : BlockFlow.res(s.margin[0], cb), mb = broken ? 0 : BlockFlow.res(s.margin[2], cb);
 		box.topPositive = mt > 0 ? mt : 0;
 		box.topNegative = mt < 0 ? mt : 0;
