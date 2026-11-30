@@ -41,8 +41,8 @@ class ScrollMirror {
 			m.maxY = f.ranges[4 * i + 3];
 			for (k in 0...4)
 				m.clip[k] = f.clips[4 * i + k];
-			if (!m.dirty) {
-				m.glide.stop();
+			if (!m.dirty && !m.elastic.stretched) {
+				m.elastic.stop();
 				m.x = f.offsets[2 * i];
 				m.y = f.offsets[2 * i + 1];
 			}
@@ -63,18 +63,27 @@ class ScrollMirror {
 			dx = dy;
 			dy = 0;
 		}
-		var px = e.x / scale, py = e.y / scale, i = frames.length;
+		var px = e.x / scale, py = e.y / scale, i = frames.length, pad = e.phase != 0 || e.momentum != 0;
+		// (a trackpad's: the innermost under it that moves, else stretched, the one stretched first; the viewport at last)
+		var at:Null<MirrorFrame> = null;
 		while (i-- > 0) {
 			var m = frames[i];
-			if (!m.under(px, py) || !m.can(dx, dy)) continue;
-			if (e.eased) m.glide.by(m.x, m.y, dx, dy, m.maxX, m.maxY) else {
-				m.glide.stop();
-				m.set(clamp(m.x + dx, m.maxX), clamp(m.y + dy, m.maxY));
+			if (!m.under(px, py)) continue;
+			if (m.can(dx, dy) || pad && m.elastic.stretched) {
+				at = m;
+				break;
 			}
-			e.routed = 1;
-			return true;
 		}
-		return false;
+		if (at == null && pad) at = frames[0];
+		if (at == null) return false;
+		var m = at;
+		if (pad) m.elastic.scroll(m.x, m.y, dx, dy, m.maxX, m.maxY, m.clip[2] - m.clip[0], m.clip[3] - m.clip[1], e.phase, e.momentum) else if (e.eased)
+			m.elastic.by(m.x, m.y, dx, dy, m.maxX, m.maxY) else {
+			m.elastic.stop();
+			m.set(clamp(m.x + dx, m.maxX), clamp(m.y + dy, m.maxY));
+		}
+		e.routed = 1;
+		return true;
 	}
 
 	// a vsync at t (seconds): the glides' steps run
@@ -117,11 +126,11 @@ class MirrorFrame {
 	var parent:Null<MirrorFrame> = null;
 	// (moved since the last drain)
 	var dirty = false;
-	final glide:helder.ui.Glide;
+	final elastic:helder.ui.Elastic;
 
 	function new(l:Layer, m:ScrollMirror) {
 		layer = l;
-		glide = new helder.ui.Glide(set, @:privateAccess m.animate);
+		elastic = new helder.ui.Elastic(set, @:privateAccess m.animate);
 	}
 
 	function set(x:Float, y:Float) {
@@ -144,7 +153,7 @@ class MirrorFrame {
 
 	// (whether it moves by dx, dy, where a glide heads)
 	function can(dx:Float, dy:Float):Bool {
-		var fx = glide.gliding ? glide.toX : x, fy = glide.gliding ? glide.toY : y;
+		var fx = elastic.gliding ? elastic.toX : x, fy = elastic.gliding ? elastic.toY : y;
 		return dx < 0 && fx > 0 || dx > 0 && fx < maxX || dy < 0 && fy > 0 || dy > 0 && fy < maxY;
 	}
 }

@@ -196,7 +196,8 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			requestFrame();
 		}
 		measure();
-		scrollTo(scrollX, scrollY);
+		// (within the document, but while the viewport is stretched past an edge)
+		if (!mirroredOut && !elasticOf(this).stretched) scrollTo(scrollX, scrollY);
 	}
 
 	// (the document's extent: its root's margin box, or what overflows it, as far as anything paints)
@@ -219,6 +220,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		if (nx == scrollX && ny == scrollY) return;
 		scrollX = nx;
 		scrollY = ny;
+		moved.set(this, Page.now());
 		Page.accessEpoch++;
 		requestFrame();
 	}
@@ -237,6 +239,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		var t0 = Timer.stamp();
 		if (stale && view.order != null) record(canvas);
 		var r = helder.ui.draw.Renderer.of(canvas);
+		fading = false;
 		draw(canvas, r);
 		if (g != null && g.keeps()) g.redraw(-1);
 		// (the compositor's frame: the layers walked once more, what each quad moves with tagged)
@@ -247,6 +250,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			composing = null;
 			r.redraw(-3);
 		}
+		if (fading) needsFrame = true;
 		stats.painted(Timer.stamp() - t0, painter.rasters);
 	}
 
@@ -288,16 +292,20 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		q[13] = y + h;
 	}
 
+	// (the compositor's viewport past an edge: kept, not clamped)
+	var mirroredOut = false;
+
 	// (the compositor's offsets, taken at the program's turn: the viewport's or a scroll container's)
 	function mirrored(l:Layer, x:Float, y:Float) {
 		if (l == top) {
-			glideOf(this).stop();
-			scrollTo(x, y);
+			elasticOf(this).stop();
+			mirroredOut = x < 0 || y < 0 || x > docWidth - width || y > docHeight - height;
+			place(x, y);
 			return;
 		}
 		var key = keys.get(l);
 		if (key == null) return;
-		glideOf(key).stop();
+		elasticOf(key).stop();
 		scrolled(key, x, y);
 	}
 
@@ -398,20 +406,35 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 	// (a scroller's overlay scrollbars where its content overflows it: at its
 	// right and its bottom, their thumbs where its offset puts them)
 	function thumbs(c:Canvas, l:Layer, x:Float, y:Float, w:Float, h:Float, ew:Float, eh:Float, sx:Float, sy:Float) {
-		var g = composing;
+		// (overlay ones, as macOS's: shown while it moves, then faded)
+		var at = moved.get(l == top ? this : keys.get(l));
+		if (at == null) return;
+		var age = Page.now() - at, a = age < SHOWN ? 1.0 : 1 - (age - SHOWN) / FADE;
+		if (a <= 0) return;
+		if (a < 1 || age < SHOWN) fading = true;
+		var colour:helder.gfx.Color = Std.int(0x66 * a) << 24, g = composing;
+		sx = Math.max(0, Math.min(sx, ew - w));
+		sy = Math.max(0, Math.min(sy, eh - h));
 		if (eh > h + 0.5) {
 			var t = Math.max(24, h * h / eh), at = (h - t) * sy / (eh - h), tagged = g != null && g.enter(l, 2);
-			c.rect(x + w - 8, y + at + 2, 6, t - 4, 3, THUMB, 0, 0);
+			c.rect(x + w - 8, y + at + 2, 6, t - 4, 3, colour, 0, 0);
 			if (tagged) g.leave();
 		}
 		if (ew > w + 0.5) {
 			var t = Math.max(24, w * w / ew), at = (w - t) * sx / (ew - w), tagged = g != null && g.enter(l, 1);
-			c.rect(x + at + 2, y + h - 8, t - 4, 6, 3, THUMB, 0, 0);
+			c.rect(x + at + 2, y + h - 8, t - 4, 6, 3, colour, 0, 0);
 			if (tagged) g.leave();
 		}
 	}
 
-	static inline var THUMB:helder.gfx.Color = 0x66000000;
+	// (when each scroller last moved, by its key, the viewport's by the page: its thumbs shown then)
+	final moved = new Map<{}, Float>();
+	// (a thumb shown or fading in the last paint: frames until it is gone)
+	var fading = false;
+
+	static inline var SHOWN = 0.8;
+	static inline var FADE = 0.3;
+
 
 	@:noCompletion public function bars(n:helder.ui.draw.Drawn, nw:Float, nh:Float, c:Canvas, w:helder.ui.draw.Walk) {}
 
@@ -592,25 +615,38 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		if (mods >= 0) this.mods = mods;
 		var t = target(elementOf(at(x, y)?.node));
 		if (t != null && !DomInput.fire(t, DomInput.wheelAt(x, y, deltaX, deltaY, this.mods))) return;
-		var s = view.order == null ? null : view.scrollerAt(x + scrollX, y + scrollY, deltaX, deltaY);
+		var pad = phase != 0 || momentum != 0, mx = Math.max(0, docWidth - width), my = Math.max(0, docHeight - height);
+		// (a trackpad's past the viewport's edge: the viewport's stretch, until it springs back)
+		var s = view.order == null || pad && elasticOf(this).stretched ? null : view.scrollerAt(x + scrollX, y + scrollY, deltaX, deltaY);
 		if (s != null) {
-			var key = helder.ui.box.Box.scrollKey(s.box), g = glideOf(key);
+			var key = helder.ui.box.Box.scrollKey(s.box), g = elasticOf(key);
 			if (eased) g.by(s.x, s.y, deltaX, deltaY, s.maxX, s.maxY) else {
 				g.stop();
 				scrolled(key, Math.max(0, Math.min(s.x + deltaX, s.maxX)), Math.max(0, Math.min(s.y + deltaY, s.maxY)));
 			}
 			return;
 		}
-		var g = glideOf(this);
-		if (eased) g.by(scrollX, scrollY, deltaX, deltaY, Math.max(0, docWidth - width), Math.max(0, docHeight - height)) else {
+		var g = elasticOf(this);
+		if (pad) g.scroll(scrollX, scrollY, deltaX, deltaY, mx, my, width, height, phase, momentum) else if (eased) g.by(scrollX, scrollY, deltaX, deltaY, mx, my) else {
 			g.stop();
 			scrollTo(scrollX + deltaX, scrollY + deltaY);
 		}
 	}
 
+	// (the viewport at x, y as given, past its edges while stretched)
+	function place(x:Float, y:Float) {
+		if (x == scrollX && y == scrollY) return;
+		scrollX = x;
+		scrollY = y;
+		moved.set(this, Page.now());
+		Page.accessEpoch++;
+		requestFrame();
+	}
+
 	// (a scroll container's offset set)
 	function scrolled(key:{}, x:Float, y:Float) {
 		view.scrolls.set(key, [x, y]);
+		moved.set(key, Page.now());
 		Page.accessEpoch++;
 		// (its layer drawn at its offset: nothing recorded again, but where no layer holds it)
 		if (!held.exists(key)) {
@@ -620,14 +656,14 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		requestFrame();
 	}
 
-	// (the glide of a scroll container by its key, the viewport's by the page)
-	function glideOf(key:{}):Glide {
-		var g = glides.get(key);
-		if (g == null) glides.set(key, g = new Glide(key == this ? scrollTo : (x, y) -> scrolled(key, x, y)));
+	// (the glides and stretch of a scroll container by its key, the viewport's by the page)
+	function elasticOf(key:{}):Elastic {
+		var g = elastics.get(key);
+		if (g == null) elastics.set(key, g = new Elastic(key == this ? place : (x, y) -> scrolled(key, x, y)));
 		return g;
 	}
 
-	final glides = new Map<{}, Glide>();
+	final elastics = new Map<{}, Elastic>();
 
 	// (a scrollbar's thumb dragged: its axis, the pointer's and the offset's
 	// start, offset per point, how far it goes, and its setter)

@@ -110,6 +110,21 @@ function tests() {
 			equals(page.scrollY, 100);
 		});
 
+		test("a trackpad past the top: stretched with resistance, sprung back at the gesture's end", () -> {
+			HtmlRenderer.styleValue(null);
+			var page = new Page(200, 100);
+			var tall = page.document.createElement("div");
+			tall.setAttribute("style", "height:500px");
+			page.document.body.append(tall);
+			page.update();
+			page.wheel(50, 50, 0, -50, false, -1, helder.os.ScrollPhase.Began);
+			var pulled = page.scrollY;
+			page.wheel(50, 50, 0, 0, false, -1, helder.os.ScrollPhase.Ended);
+			Clock.tick(1);
+			Clock.tick(2);
+			equals([pulled < 0 && pulled > -50 ? 1 : 0, page.scrollY], [1, 0]);
+		});
+
 		test("a scroll container's content its own layer: scrolled, moved, not recorded again", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);
@@ -133,8 +148,8 @@ function tests() {
 			c.thumbs.resize(0);
 			page.paint(c);
 			equals([before, c.ys.join(","), Std.string(@:privateAccess page.stale)], ["40", "10", "false"]);
-			// (its thumb: 60 of 360 seen, 24 at least, 30 of 300 down)
-			equals([thumb, c.thumbs.join(",")], ["2", "5.6"]);
+			// (its thumb: none until it moves, then 60 of 360 seen, 24 at least, 30 of 300 down)
+			equals([thumb, c.thumbs.join(",")], ["", "5.6"]);
 		});
 	});
 }
