@@ -652,6 +652,10 @@ class TableFlow implements FormattingContext {
 		for (h in rowH) gridH += h;
 		var specH = Lens.resolve(ts.height, space.height, Math.NaN);
 		if (!ts.borderBox && !Math.isNaN(specH)) specH += edges[0] + edges[2];
+		// (its min-height a floor on its height, as Chromium's, the rows growing to it)
+		var minH = Lens.resolve(ts.minHeight, space.height, Math.NaN);
+		if (!ts.borderBox && !Math.isNaN(minH)) minH += edges[0] + edges[2];
+		if (!Math.isNaN(minH) && (Math.isNaN(specH) || minH > specH)) specH = minH;
 		if (!Math.isNaN(specH) && specH > gridH) {
 			var extra = specH - gridH, total = gridH - edgesV;
 			for (r in 0...rows) rowH[r] += total > 0 ? extra * rowH[r] / total : extra / rows;
