@@ -260,11 +260,13 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		var order = view.order, any = false;
 		for (s in 1...order.parents.length) if (order.scroller[s]) any = true;
 		view.paints(0, h);
+		keys.clear();
+		sizes.clear();
 		if (!any) {
 			held.clear();
 			into(top, canvas, w, h);
 			view.paint(painter, [0, 0, w, h]);
-			done(top, w, h);
+			done(top, 0, 0, w, h, 0xFFFFFFFF);
 			return;
 		}
 		final was = held;
@@ -272,17 +274,25 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		function paint(l:Layer, scope:Int) {
 			into(l, canvas, w, h);
 			var inner:Array<Int> = [];
+			// (a scroller's steps in runs apart, what paints between them in another stacking context: its
+			// layer drawn at the first, all of it; a known limit)
 			view.paint(painter, scope == 0 ? [0, 0, w, h] : [-1e6, -1e6, 1e6, 1e6], scope, c -> {
-				var key = view.scrollKey(c), k = was.get(key) ?? held.get(key) ?? new Layer(null, true);
+				if (inner.indexOf(c) >= 0) return;
+				inner.push(c);
+				var key = view.scrollKey(c), k = was.get(key) ?? new Layer(null, true);
 				held.set(key, k);
 				keys.set(k, key);
 				var q = order.rects[c], e = view.range(order.layerFragment[c]);
 				sizes.set(k, [q[0], q[1], q[2], q[3], e[2], e[3]]);
 				@:privateAccess k.parent = l;
 				l.list.layer(k, false);
-				if (inner.indexOf(c) < 0) inner.push(c);
 			});
-			done(l, w, h);
+			if (scope == 0) done(l, 0, 0, w, h, 0xFFFFFFFF) else {
+				var q = sizes.get(l), b = view.fragments.box(order.layerFragment[scope]).style;
+				// (its tiles over its own background where that is opaque and alone)
+				var under = b.backgroundColor >>> 24 == 255 && b.background == null ? b.backgroundColor : 0;
+				done(l, q[0], q[1], q[0] + Math.max(q[2], q[4]), q[1] + Math.max(q[3], q[5]), under);
+			}
 			for (c in inner) paint(held.get(view.scrollKey(c)), c);
 		}
 		paint(top, 0);
@@ -294,16 +304,16 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		painter.begin(l.list, Math.ceil(w), Math.ceil(h), scale, 0, 0, w, h);
 	}
 
-	function done(l:Layer, w:Float, h:Float) {
+	// (what it was recorded over; what its tiles are drawn over, the document's the page's white, 0: none)
+	function done(l:Layer, x0:Float, y0:Float, x1:Float, y1:Float, backdrop:Int) {
 		painter.end();
 		l.list.done();
 		@:privateAccess {
-			l.x0 = l.seenX0 = 0;
-			l.y0 = l.seenY0 = 0;
-			l.x1 = l.seenX1 = w;
-			l.y1 = l.seenY1 = h;
-			// (its tiles over the page's white: what HTML's canvas is under the document)
-			l.backdrop = l == top ? 0xFFFFFFFF : 0;
+			l.x0 = l.seenX0 = x0;
+			l.y0 = l.seenY0 = y0;
+			l.x1 = l.seenX1 = x1;
+			l.y1 = l.seenY1 = y1;
+			l.backdrop = backdrop;
 			l.content++;
 			l.bump();
 		}
@@ -324,7 +334,8 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		var o = view.scrolls.get(keys.get(l));
 		var x = o == null ? 0.0 : o[0], y = o == null ? 0.0 : o[1];
 		c.translate(-x, -y);
-		l.list.replay(c, w);
+		var r = helder.ui.draw.Renderer.of(c);
+		if (r == null || !l.tiled() || !r.layerTiles(l)) l.list.replay(c, w);
 		c.translate(x, y);
 		var q = sizes.get(l);
 		if (q != null) thumbs(c, q[0], q[1], q[2], q[3], q[4], q[5], x, y);
