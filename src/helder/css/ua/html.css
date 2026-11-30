@@ -294,6 +294,8 @@ table[rules=all i] > tfoot > tr > td, table[rules=all i] > tfoot > tr > th {
 
 hr {
   color: gray;
+  /* (Chromium's: a light inset line, #9a9a9a above #eee, whatever the colour) */
+  border-color: #eee;
   border-style: inset;
   border-width: 1px;
   margin-block: 0.5em;
