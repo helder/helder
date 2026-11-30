@@ -777,18 +777,28 @@ class BlockFlow implements FormattingContext {
 	// (beside floats: a descendant that clears them is taken to have clearance, its margins not the parent's)
 	static function predict(c:Box, cb:Float, floats = false):{pos:Float, neg:Float, side:Null<String>} {
 		var pos = 0.0, neg = 0.0, side:Null<String> = null;
+		// (the sides of floats passed on the way: one clearing them has clearance, its margins not joining, and a
+		// formatting context's root is kept from them alike)
+		var passed = "";
+		inline function cleared(f:Box):Bool {
+			var s = f.style.clearSide;
+			return clears(f) && (floats || s == "both" && passed != "" || passed.indexOf(s) >= 0) || passed != "" && formattingRoot(f);
+		}
 		var b = c;
 		while (b != null) {
 			var m = b.style.model();
 			var v = res(m.margin[0], cb);
 			if (v > 0) pos = Math.max(pos, v) else neg = Math.min(neg, v);
 			if (formattingRoot(b) || m.border[0] > 0 || res(m.padding[0], cb) > 0) break;
-			// (absolutely positioned ones aside: they don't part a box's margins from its first child's)
+			// (out-of-flow ones aside: they don't part a box's margins from its first child's)
 			var f = b.first;
-			while (f != null && f.absolute) f = f.next;
+			while (f != null && (f.absolute || f.floating)) {
+				if (f.floating) passed += f.style.floatSide;
+				f = f.next;
+			}
 			if (f != null && inFlowBlock(f)) {
-				if (floats && clears(f)) {
-					side = f.style.clearSide;
+				if (cleared(f)) {
+					if (floats && clears(f)) side = f.style.clearSide;
 					break;
 				}
 				b = f;
@@ -802,9 +812,9 @@ class BlockFlow implements FormattingContext {
 			var n = b.next;
 			while (n != null && n.absolute) n = n.next;
 			if (n == null || !inFlowBlock(n)) break;
-			if (clears(n)) {
-				if (floats) side = n.style.clearSide;
-				if (floats) break;
+			if (cleared(n)) {
+				if (floats && clears(n)) side = n.style.clearSide;
+				break;
 			}
 			b = n;
 		}

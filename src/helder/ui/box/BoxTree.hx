@@ -397,7 +397,9 @@ class BoxTree {
 			return;
 		}
 		if (!Lambda.exists(kids, inFlowBlock)) {
-			for (k in kids) b.append(k);
+			// (white space beside out-of-flow boxes alone makes no line: dropped, the block empty for its margins)
+			var none = Lambda.foreach(kids, k -> blank(k) || outOfFlow(k));
+			for (k in kids) if (!none || !blank(k)) b.append(k);
 			return;
 		}
 		var run = [];
