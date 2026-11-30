@@ -176,7 +176,8 @@ class CssReftestCheck {
 		"css/CSS2/ui/system-colors-001.xht" => "Highlight is the platform's (macOS's selection colour, Linux's own)",
 		"css/CSS2/fonts/font-weight-017.xht" => "its glyphs' bottom row differs between Linux's and macOS's rasterizers",
 		"css/CSS2/tables/border-conflict-width-035.xht" => "11 pixels at the edges of its \"hidden\" on macOS, none on Linux",
-		"css/CSS2/borders/border-style-shorthand-004.xht" => "its 10 px dashes antialiased apart on macOS and Linux: 11 unexplained edge pixels on macOS, within the 10 on Linux"
+		"css/CSS2/borders/border-style-shorthand-004.xht" => "its 10 px dashes antialiased apart on macOS and Linux: 11 unexplained edge pixels on macOS, within the 10 on Linux",
+		"css/CSS2/text/text-decoration-thickness-001.xht" => "an underline's end a pixel apart on macOS and Linux: one edge pixel on macOS, one unexplained on Linux"
 	];
 
 	// (drawn on pages: a print reftest, a paged directory's crash test)
