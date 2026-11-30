@@ -256,6 +256,16 @@ class DocumentView {
 	// what to do when it changed without a change of its document: a replaced content drawn again (its
 	// host's: a window's next frame)
 	public var onChange:Null<Void->Void> = null;
+	// what eases an element's style to a new one (CSS transitions: Transitions), made for a view by motions
+	public var motion:Null<DocumentMotion> = null;
+	public static var motions:Null<DocumentView->DocumentMotion> = null;
+
+	// el styled again at the next update (what moves on the clock asks)
+	public function restyleLater(el:Element) {
+		if (changes == null) return;
+		changes.restyle.mark(el);
+		if (onChange != null) onChange();
+	}
 
 	// (a replaced content drawn again: nothing of the last paint copied)
 	function shown(b:Box) {
@@ -907,6 +917,12 @@ class DocumentView {
 			// (an element never styled is under display: none, or new: an insertion's tree)
 			if (old == null) continue;
 			var now = styles.style(el);
+			if (motion == null && motions != null) motion = motions(this);
+			if (motion != null) {
+				// (the style shown: a transition's, else the cascade's)
+				old = motion.shown(el) ?? old;
+				now = motion.restyled(el, old, now);
+			}
 			if (now == old) continue;
 			// (what its children inherit, or their blockification, changed: they are styled again too)
 			if (styles.passesDown(old, now)) {
@@ -1324,4 +1340,11 @@ class DocumentView {
 		pictures = (url, options) -> BoxImages.svg(url, options.load);
 		BoxImages.drawSvg = (v, p, x, y, w, h, c) -> v.paint(p, x, y, w, h, c);
 	}
+}
+
+// What eases an element's style from the one it had to the one it is given
+// (CSS transitions): the style to show now
+interface DocumentMotion {
+	function shown(el:Element):Null<BoxStyle>;
+	function restyled(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle;
 }

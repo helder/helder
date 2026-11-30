@@ -87,6 +87,9 @@ interface DocumentStyles extends BoxStyles extends helder.ui.access.HtmlLook {
 interface DocumentRestyle extends helder.dom.DomObserver {
 	function dirty():Bool;
 
+	// el to style again, whatever changed (what moves on the clock)
+	function mark(el:Element):Void;
+
 	function clear():Void;
 
 	function changed():Array<Element>;

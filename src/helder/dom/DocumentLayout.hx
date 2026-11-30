@@ -7,5 +7,7 @@ package helder.dom;
 interface DocumentLayout {
 	// a node's boxes' border boxes as [x, y, width, height] each (none: not rendered)
 	function rects(node:Node):Array<Array<Float>>;
+	// an element's computed value of a property, as CSS writes it (null: not styled)
+	function computed(el:Element, property:String):Null<String>;
 	function viewport():{width:Float, height:Float, scale:Float, dark:Bool};
 }

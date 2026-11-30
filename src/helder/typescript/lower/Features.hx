@@ -35,7 +35,7 @@ class Features {
 			"DOMException", "DOMParser", "AbortController", "AbortSignal", "NodeList", "HTMLCollection", "addEventListener", "removeEventListener",
 			"dispatchEvent", "MutationObserver", "MutationRecord", "NodeFilter", "NodeIterator", "TreeWalker", "Range", "StaticRange"]);
 		add("DomFrames", ["requestAnimationFrame", "cancelAnimationFrame", "matchMedia", "ResizeObserver", "IntersectionObserver", "getBoundingClientRect",
-			"getClientRects", "DOMRect", "DOMRectReadOnly", "innerWidth", "innerHeight", "devicePixelRatio", "MediaQueryList"]);
+			"getClientRects", "DOMRect", "DOMRectReadOnly", "innerWidth", "innerHeight", "devicePixelRatio", "MediaQueryList", "getComputedStyle"]);
 		add("DomOpen", ["setAttribute", "setAttributeNS", "toggleAttribute", "className", "classList", "innerHTML", "outerHTML", "createElement",
 			"createElementNS", "DOMParser", "insertAdjacentHTML", "cssText"]);
 		add("All", ["globalThis"]);

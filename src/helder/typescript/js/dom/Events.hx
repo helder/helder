@@ -246,6 +246,20 @@ class Events {
 		attr(input, "inputType", t -> self(t, InputEvent).inputType);
 		attr(input, "isComposing", t -> self(t, InputEvent).isComposing);
 
+		var te = iface("TransitionEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			return made(new helder.dom.TransitionEvent(str(a[0]), {
+				bubbles: memberBool(d, "bubbles"),
+				cancelable: memberBool(d, "cancelable"),
+				propertyName: absent(member(d, "propertyName")) ? "" : str(member(d, "propertyName")),
+				elapsedTime: number(d, "elapsedTime"),
+				pseudoElement: absent(member(d, "pseudoElement")) ? "" : str(member(d, "pseudoElement"))
+			}), nt, "TransitionEvent");
+		});
+		attr(te, "propertyName", t -> self(t, helder.dom.TransitionEvent).propertyName);
+		attr(te, "elapsedTime", t -> self(t, helder.dom.TransitionEvent).elapsedTime);
+		attr(te, "pseudoElement", t -> self(t, helder.dom.TransitionEvent).pseudoElement);
+
 		var exception = iface("DOMException", null, 0, (a, nt) -> {
 			var e = new DOMException(absent(arg(a, 0)) ? "" : str(a[0]), absent(arg(a, 1)) ? "Error" : str(a[1]));
 			return new JsDom(protoFor(nt, "DOMException"), e);

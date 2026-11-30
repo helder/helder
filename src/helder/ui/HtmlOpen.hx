@@ -10,6 +10,8 @@ package helder.ui;
 // no cascade.
 class HtmlOpen {
 	public static function use() {
+		// (the cascade's styles ease as their transitions say)
+		helder.ui.box.DocumentView.motions = v -> new helder.ui.box.Transitions(v);
 		if (Page.opener == null) Page.openWorld(cascade);
 	}
 

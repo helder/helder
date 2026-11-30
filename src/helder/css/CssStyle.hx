@@ -39,6 +39,21 @@ class CssStyle extends CssStyleGroups {
 		for (k in 0...groups.length) setGroup(k, groups[k]);
 	}
 
+	// This style with some longhands' computed values replaced (a transition's
+	// or an animation's values at a time), its groups interned as the cascade's
+	public function with(values:Map<Int, Array<CssTerm>>):CssStyle {
+		var groups = [for (g in 0...CssGroups.COUNT) group(g)];
+		var copies = new Map<Int, CssGroup>();
+		for (p => t in values) {
+			var g = CssProperties.groupOf(cast p);
+			var c = copies.get(g);
+			if (c == null) copies.set(g, c = @:privateAccess groups[g].copy());
+			@:privateAccess c.set(cast p, t, styles.intern);
+		}
+		for (g => c in copies) groups[g] = @:privateAccess styles.intern.group(g, c);
+		return @:privateAccess styles.made(groups, customs);
+	}
+
 	// An element's style with this as its parent's: a ::first-line's descendants on that line (CssStyles.computedUnder).
 	public function under(el:helder.dom.Element):CssStyle
 		return styles.computedUnder(el, this);

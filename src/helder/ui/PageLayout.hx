@@ -50,6 +50,18 @@ class PageLayout implements DocumentLayout {
 		}
 	}
 
+	public function computed(el:helder.dom.Element, property:String):Null<String> {
+		// (its box's style: what shows, a transition's values in it; else the cascade's)
+		var s:Null<helder.ui.box.BoxStyle> = null;
+		for (b in page.view.boxesOf(el)) if (b.pseudo == null) {
+			s = b.style;
+			break;
+		}
+		if (s == null && page.view.styles != null) s = page.view.styles.cached(el);
+		var css = s == null ? null : s.css;
+		return css == null ? null : css.text(property);
+	}
+
 	public function viewport()
 		return {width: page.width, height: page.height, scale: page.scale, dark: page.dark};
 }

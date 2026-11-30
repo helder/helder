@@ -37,6 +37,10 @@ class CssRestyle implements DomObserver {
 	public function detach()
 		if (document.observer == this) document.observer = null;
 
+	// el to style again, whatever changed (what moves on the clock asks)
+	public function mark(el:Element)
+		self.set(el, true);
+
 	// whether el may need its style made again
 	public function isMarked(el:Element):Bool {
 		if (all || self.exists(el)) return true;

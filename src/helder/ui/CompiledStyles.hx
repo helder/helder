@@ -146,7 +146,7 @@ private class CompiledRestyle implements DocumentRestyle {
 
 	public function new() {}
 
-	function mark(el:Element)
+	public function mark(el:Element)
 		if (!seen.exists(el)) {
 			seen.set(el, true);
 			marked.push(el);

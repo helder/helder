@@ -172,7 +172,7 @@ for(const file of fs.readdirSync(`${T}/helder`).filter(f=>/\.tsx?$/.test(f)&&!f.
     const stem=file.replace(/\.tsx?$/,''),out=`${dir}/helder-${stem}${target!==HOST?`-${target}.wasm`:''}`;
     // (helder.os formats with the system's formatters natively on a Mac: locale.out is Linux's, ICU-less)
     // (frames.ts lays a page out: wasm32-wasi has no system fonts to measure with)
-    if(stem==='frames'&&target!==HOST) {console.log(`SKIP helder ${file} ${target}: a page's layout needs the system's fonts`);continue;}
+    if((stem==='frames'||stem==='transitions')&&target!==HOST) {console.log(`SKIP helder ${file} ${target}: a page's layout needs the system's fonts`);continue;}
     if(stem==='locale'&&target===HOST&&!HOST.startsWith('linux')) {console.log(`SKIP helder ${file} ${target}: its output is Linux's (helder.os's formats are the system's here)`);continue;}
     ok(run(compiler,[`${T}/helder/${file}`,'--cp','tests/view','--cp','tests/ui','--roundtrip-ir','--target',target,'-o',out]),`${file} compile ${target}`);
     const r=target===HOST?run(out,[]):run(process.execPath,[`${T}/run-wasi.cjs`,out]);ok(r,`${file} ${target}`);
