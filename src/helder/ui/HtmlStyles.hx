@@ -1,22 +1,41 @@
 package helder.ui;
 
 import helder.dom.Element;
+import helder.dom.ElementState;
 
 // An element's look where its window's styles are compiled (CompiledStyles):
 // its tag's defaults, then its CSS modules' classes' Styles in the modules'
 // order, then its literal style attribute's, all compiled at build time
-// (CssModule.load, HtmlRenderer.styleOf). Anything else opens the world
-// (HtmlOpen), so a class or a style text not known here adds nothing.
+// (CssModule.load, HtmlRenderer.styleOf). A class under another (.list
+// .item, .list > .item, .row:hover .icon) is a check of the element's
+// ancestors (or parent) for that class in that state, made when it is
+// styled; such a class's change, or its state's, styles again what is
+// under it (CompiledStyles). Anything else opens the world (HtmlOpen), so a
+// class or a style text not known here adds nothing.
 #if !macro
 class HtmlStyles {
 	static final classes = new Map<String, {style:Style, order:Int}>();
 	static final literals = new Map<String, Style>();
 	static var count = 0;
+	// (the rules under another class, by their own class; the classes they are under)
+	static final contexts = new Map<String, Array<Context>>();
+	@:allow(helder.ui) static final under = new Map<String, Bool>();
 
 	// a module's classes (their names as the class attribute has them) and their Styles
 	public static function module(names:Array<String>, styles:Array<Style>) {
 		for (k in 0...names.length)
 			if (!classes.exists(names[k])) classes.set(names[k], {style: styles[k], order: count++});
+		made.clear();
+	}
+
+	// a module's class under another (ancestor in state: hover, pressed,
+	// focus, "" any; child: its parent) and its Style
+	public static function context(ancestor:String, state:String, child:Bool, target:String, style:Style) {
+		var list = contexts.get(target);
+		if (list == null) contexts.set(target, list = []);
+		var mask:Int = state == "hover" ? ElementState.HOVER : state == "pressed" ? ElementState.ACTIVE : state == "focus" ? ElementState.FOCUS : 0;
+		list.push({ancestor: ancestor, state: mask, child: child, style: style, order: count++});
+		under.set(ancestor, true);
 		made.clear();
 	}
 
@@ -32,21 +51,52 @@ class HtmlStyles {
 
 	public static function of(el:Element):Style {
 		var c = el.getAttribute("class"), t = el.getAttribute("style"), hidden = el.hasAttribute("hidden");
-		var key = el.localName + "|" + c + "|" + t + (hidden ? "|h" : "");
+		var met = c == null || !contexts.iterator().hasNext() ? null : matched(el, c);
+		var key = el.localName + "|" + c + "|" + t + (hidden ? "|h" : "") + (met == null ? "" : "|" + [for (m in met) m.order].join(","));
 		var known = made.get(key);
 		if (known != null) return known;
-		var s = make(el.localName, c, t, hidden);
+		var s = make(el.localName, c, t, hidden, met);
 		made.set(key, s);
 		return s;
 	}
 
-	static function make(name:String, c:Null<String>, t:Null<String>, hidden:Bool):Style {
+	// (the rules under another class that el's ancestors meet; null: none)
+	static function matched(el:Element, c:String):Null<Array<Context>> {
+		var out:Null<Array<Context>> = null;
+		for (name in c.split(" ")) {
+			var list = contexts.get(name);
+			if (list != null) for (x in list) if (meets(el, x)) (out ??= []).push(x);
+		}
+		return out;
+	}
+
+	static function meets(el:Element, x:Context):Bool {
+		var p = el.parentElement;
+		while (p != null) {
+			if (has(p, x.ancestor) && (x.state == 0 || p.state & x.state != 0)) return true;
+			if (x.child) return false;
+			p = p.parentElement;
+		}
+		return false;
+	}
+
+	@:allow(helder.ui) static function has(el:Element, name:String):Bool {
+		var c = el.getAttribute("class");
+		return c != null && (" " + c + " ").indexOf(" " + name + " ") >= 0;
+	}
+
+	static function make(name:String, c:Null<String>, t:Null<String>, hidden:Bool, met:Null<Array<Context>>):Style {
 		var s = tag(name);
 		if (hidden) return s.over(HIDDEN.props);
 		if (c != null && c != "") {
 			var found = [for (name in c.split(" ")) if (classes.exists(name)) classes.get(name)];
 			found.sort((a, b) -> a.order - b.order);
 			for (m in found) s = s.over(m.style.props);
+		}
+		// (a class under another: more specific than a class alone, after them)
+		if (met != null) {
+			met.sort((a, b) -> a.order - b.order);
+			for (m in met) s = s.over(m.style.props);
 		}
 		if (t != null) {
 			var l = literals.get(t);
@@ -68,7 +118,8 @@ class HtmlStyles {
 			case "h2": H2;
 			case "h3": H3;
 			case "h4" | "h5" | "h6": H4;
-			case "p" | "ul" | "ol" | "blockquote" | "pre" | "figure" | "dl": SPACED;
+			case "ul" | "ol" | "menu": LIST;
+			case "p" | "blockquote" | "pre" | "figure" | "dl": SPACED;
 			case "b" | "strong": BOLD;
 			case "i" | "em" | "cite" | "var": ITALIC;
 			case "span" | "a" | "code" | "small" | "label" | "abbr" | "q" | "s" | "u" | "mark" | "sub" | "sup" | "kbd" | "time" | "br" | "bdi" | "bdo"
@@ -81,6 +132,7 @@ class HtmlStyles {
 	static final HIDDEN = Style.of({display: None});
 	static final BODY = Style.of({display: Block, margin: 8});
 	static final SPACED = Style.of({display: Block, margin: [16, 0]});
+	static final LIST = Style.of({display: Block, margin: [16, 0], padding: [0, 0, 0, 40]});
 	static final BOLD = Style.of({fontWeight: 700});
 	static final ITALIC = Style.of({fontStyle: Italic});
 	static final BUTTON = Style.of({
@@ -98,4 +150,6 @@ class HtmlStyles {
 	static final H3 = Style.of({display: Block, fontSize: 18.72, fontWeight: 700, margin: [18.72, 0]});
 	static final H4 = Style.of({display: Block, fontWeight: 700, margin: [21.28, 0]});
 }
+
+private typedef Context = {ancestor:String, state:Int, child:Bool, style:Style, order:Int}
 #end

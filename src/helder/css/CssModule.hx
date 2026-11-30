@@ -224,7 +224,7 @@ class CssModule {
 
 	// (each module's classes as Styles, StyleModule's, for a window showing
 	// its elements without a cascade (helder.ui's HtmlStyles): registered
-	// when a program that has windows starts (one typing helder.ui.Ui); a
+	// when a program that has windows starts (one typing helder.ui.Page); a
 	// class no style holds opens that world, the cascade showing them, as the
 	// build notes)
 	static var styles:Array<Expr> = [];
@@ -237,9 +237,14 @@ class CssModule {
 			styles.push(macro helder.ui.HtmlOpen.use());
 		} else {
 			var scoped = [for (n in m.names) n.name => n.value.split(" ")[0]];
-			var names = [for (s in c.styles) scoped.get(s.name) ?? s.name];
-			var values = [for (s in c.styles) s.style];
+			var keys = [for (x in c.contexts) x.style => true];
+			var names = [for (k in 0...c.styles.length) if (!keys.exists(k)) scoped.get(c.styles[k].name) ?? c.styles[k].name];
+			var values = [for (k in 0...c.styles.length) if (!keys.exists(k)) c.styles[k].style];
 			styles.push(macro helder.ui.HtmlStyles.module($v{names}, $a{values}));
+			for (x in c.contexts) {
+				var a = scoped.get(x.ancestor) ?? x.ancestor, t = scoped.get(x.target) ?? x.target, v = c.styles[x.style].style;
+				styles.push(macro helder.ui.HtmlStyles.context($v{a}, $v{x.state}, $v{x.child}, $v{t}, $v));
+			}
 		}
 		if (styling) return;
 		styling = true;
@@ -249,7 +254,7 @@ class CssModule {
 			styles = [];
 			styling = false;
 			var ui = Lambda.exists(types, t -> switch t {
-				case TClassDecl(c): c.toString() == "helder.ui.Ui";
+				case TClassDecl(c): c.toString() == "helder.ui.Page";
 				case _: false;
 			});
 			if (!ui) return;

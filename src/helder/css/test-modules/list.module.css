@@ -1,0 +1,16 @@
+.box {
+  padding: 4px;
+}
+
+.list .item {
+  height: 30px;
+}
+
+.row:hover > .icon {
+  width: 50px;
+}
+
+.icon {
+  width: 10px;
+  height: 10px;
+}

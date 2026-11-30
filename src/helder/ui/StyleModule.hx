@@ -53,10 +53,27 @@ class StyleModule {
 	#if macro
 	// CSS's classes as Styles' expressions (Style.of of each, by its class
 	// name as written), or what no style holds: the reason, at its line
-	public static function styles(file:String, text:String):{styles:Array<{name:String, style:Expr}>, missed:Null<String>} {
+	// a module's classes as Styles, for HTML (CssModule's), and its rules
+	// under another class (.list .item, .list > .item, .row:hover .icon):
+	// each its ancestor's class and state (hover, pressed, focus; "" none),
+	// whether it is the parent, its class, and its style's index in styles
+	public static function styles(file:String, text:String):{
+		styles:Array<{name:String, style:Expr}>,
+		contexts:Array<{ancestor:String, state:String, child:Bool, target:String, style:Int}>,
+		missed:Null<String>
+	} {
 		var c = new Compile(file, text, null);
 		@:privateAccess c.soft = true;
-		return try {styles: @:privateAccess c.all(), missed: null} catch (e:Missed) {styles: [], missed: e.message};
+		@:privateAccess c.nesting = true;
+		return try {
+			var all = @:privateAccess c.all();
+			var at = [for (k in 0...all.length) all[k].name => k];
+			{
+				styles: all,
+				contexts: [for (x in @:privateAccess c.contexts) {ancestor: x.ancestor, state: x.state, child: x.child, target: x.target, style: at.get(x.key)}],
+				missed: null
+			};
+		} catch (e:Missed) {styles: [], contexts: [], missed: e.message};
 	}
 	#end
 }
@@ -105,6 +122,10 @@ private class Compile {
 
 	// (soft: what no style holds thrown as Missed, not an error of the build)
 	var soft = false;
+	// (nesting: a class under another's taken, HTML's (contexts), each a style
+	// of its own by a key no class has)
+	var nesting = false;
+	final contexts:Array<{key:String, ancestor:String, state:String, child:Bool, target:String}> = [];
 
 	function all():Array<{name:String, style:Expr}> {
 		for (r in new helder.css.Parser(text).sheet()) rule(r, false);
@@ -165,17 +186,45 @@ private class Compile {
 		} else c.get(state).push(d);
 	}
 
-	// (.name, then at most one state of its own)
+	// (.name, then at most one state of its own; for HTML, a class under
+	// another (descendant or child), its own state too: a style by a key)
 	function selector(prelude:Array<CssValue>):{name:String, state:String} {
-		var t = tokens(prelude), k = 0;
-		if (t.length < 2 || !t[0].kind.match(Delim(".")))
-			fail(t.length > 0 ? t[0].start : 0, "a style's rule is a class alone (.name), with one of its states");
-		var name = switch t[1].kind {
+		var t = tokens(prelude, true);
+		while (t.length > 0 && t[t.length - 1].kind.match(Whitespace)) t.pop();
+		while (t.length > 0 && t[0].kind.match(Whitespace)) t.shift();
+		var a = compound(t, 0);
+		if (a.end >= t.length) return {name: a.name, state: a.state};
+		if (!nesting || !t[a.end].kind.match(Whitespace | Delim(">")))
+			fail(t[a.end].start, "a style's rule is a class alone with one state: no descendant, child or sibling selector");
+		var k = a.end;
+		while (k < t.length && t[k].kind.match(Whitespace)) k++;
+		var child = k < t.length && t[k].kind.match(Delim(">"));
+		if (child) k++;
+		while (k < t.length && t[k].kind.match(Whitespace)) k++;
+		if (k >= t.length || !t[k].kind.match(Delim("."))) fail(t[k < t.length ? k : a.end].start, "a class under another: .a .b or .a > .b");
+		if (a.state != "" && a.state != "hover" && a.state != "pressed" && a.state != "focus")
+			fail(t[0].start, "a class under another's state: :hover, :active or :focus");
+		var b = compound(t, k);
+		if (b.end < t.length) fail(t[b.end].start, "a class under one other, no further");
+		var key = '${a.name}${a.state == "" ? "" : ":" + a.state}${child ? ">" : " "}${b.name}';
+		if (!Lambda.exists(contexts, x -> x.key == key)) contexts.push({key: key, ancestor: a.name, state: a.state, child: child, target: b.name});
+		return {name: key, state: b.state};
+	}
+
+	// (.name and its state from k: where it ends)
+	function compound(t:Array<CssToken>, k:Int):{name:String, state:String, end:Int} {
+		if (k + 1 >= t.length || !t[k].kind.match(Delim(".")))
+			fail(k < t.length ? t[k].start : 0, "a style's rule is a class alone (.name), with one of its states");
+		var name = switch t[k + 1].kind {
 			case Ident(n): n;
-			case _: fail(t[1].start, "a class's name");
+			case _: fail(t[k + 1].start, "a class's name");
 		}
-		var state = stateOf(t, 2);
-		return {name: name, state: state};
+		var end = k + 2;
+		if (end >= t.length || t[end].kind.match(Whitespace | Delim(">"))) return {name: name, state: "", end: end};
+		var state = stateOf(t, end);
+		end = t[end].kind.match(OpenSquare) ? Lambda.findIndex(t, x -> x.kind.match(CloseSquare)) + 1 : t[end].kind.match(Colon) && end + 1 < t.length
+			&& t[end + 1].kind.match(Colon) ? end + 3 : end + 2;
+		return {name: name, state: state, end: end};
 	}
 
 	function nestedState(prelude:Array<CssValue>):String {
@@ -192,7 +241,6 @@ private class Compile {
 			case Colon if (k + 2 < t.length && t[k + 1].kind.match(Colon)):
 				switch t[k + 2].kind {
 					case Ident("placeholder"):
-						if (k + 3 < t.length) fail(t[k + 3].start, "a style's rule is a class alone with one state");
 						return "placeholder";
 					case _: fail(t[k + 2].start, "a style's pseudo-element is ::placeholder alone");
 				}
@@ -219,9 +267,6 @@ private class Compile {
 				}
 			case _: fail(t[k].start, "a style's rule is a class alone (.name): no descendant, child or sibling selector");
 		}
-		// (anything after the state: a compound or a combinator)
-		var end = t[k].kind.match(OpenSquare) ? Lambda.findIndex(t, x -> x.kind.match(CloseSquare)) + 1 : k + 2;
-		if (end < t.length) fail(t[end].start, "a style's rule is a class alone with one state: no descendant, child or sibling selector");
 		return state;
 	}
 
@@ -529,13 +574,13 @@ private class Compile {
 			case _: v;
 		}];
 
-	static function tokens(values:Array<CssValue>):Array<CssToken> {
+	static function tokens(values:Array<CssValue>, spaces = false):Array<CssToken> {
 		var out = [];
 		for (v in values) switch v {
-			case Token(t) if (!t.kind.match(Whitespace)): out.push(t);
+			case Token(t) if (spaces || !t.kind.match(Whitespace)): out.push(t);
 			case Block(open, vals, close):
 				out.push(open);
-				for (t in tokens(vals)) out.push(t);
+				for (t in tokens(vals, spaces)) out.push(t);
 				if (close != null) out.push(close);
 			case _:
 		}

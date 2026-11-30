@@ -25,6 +25,8 @@ class Resolve {
 	// sizing, static, a flex container's a row
 	public static inline var HTML = 3;
 	public static inline var HTML_INLINE = 4;
+	// (an li's: a block list item, its marker ListCounters')
+	public static inline var HTML_LIST = 5;
 
 	// what a change of one resolved style to another takes (Tree's): nothing, a paint, a paint order, a layout
 	// (a grid's terms into a box's rare part: Grids.fill, set by Grids.use)
@@ -132,6 +134,7 @@ class Resolve {
 		var d = p.display;
 		if (d == None) s.displayNone = true;
 		var html = kind >= HTML;
+		if (kind == HTML_LIST) s.displayList = true;
 		s.displayOuter = kind == SPAN || kind == HTML_INLINE && d == null ? BoxStyle.INLINE : BoxStyle.BLOCK;
 		// (grid where grid layout is linked, Grids.use: else, as before, flex)
 		s.displayInner = html ? (d == Flex ? BoxStyle.FLEX : d == Grid ? BoxStyle.GRID : BoxStyle.FLOW) : kind != VIEW

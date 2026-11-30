@@ -31,6 +31,54 @@ function tests() {
 			equals([Std.string(clicks), Std.string(page.focused == b), Std.string(page.scrollY), names.join(",")], ["1", "true", "120", "Go"]);
 		});
 
+		test("closed-world lists: discs by depth, an ol's numbers from its start", () -> {
+			var page = new Page(300, 300);
+			var doc = page.document;
+			function el(tag:String, ?kids:Array<helder.dom.Element>) {
+				var e = doc.createElement(tag);
+				if (kids != null) for (k in kids) e.append(k);
+				return e;
+			}
+			var ol = el("ol", [el("li"), el("li")]);
+			ol.setAttribute("start", "3");
+			ol.setAttribute("type", "i");
+			doc.body.append(el("ul", [el("li", [el("ul", [el("li")])])]), ol);
+			page.update();
+			var marks = [];
+			function walk(b:Null<helder.ui.box.Box>) {
+				while (b != null) {
+					if (b.markerPseudo() && b.first != null) marks.push(StringTools.trim(b.first.text));
+					walk(b.first);
+					b = b.next;
+				}
+			}
+			walk(page.view.tree.root);
+			equals(marks.join(" "), "\u2022 \u25E6 iii. iv.");
+		});
+
+		test("a module's classes, one under another, styled without the cascade", () -> {
+			final m = helder.css.CssModule.load("helder/css/test-modules/list.module.css");
+			var page = new Page(300, 300);
+			var doc = page.document;
+			function el(c:String, ?kids:Array<helder.dom.Element>) {
+				var e = doc.createElement("div");
+				e.className = c;
+				if (kids != null) for (k in kids) e.append(k);
+				return e;
+			}
+			var item = el(m.item), loose = el(m.item), icon = el(m.icon), row = el(m.row, [icon]);
+			doc.body.append(el(m.list, [el(m.box, [item])]), loose, row);
+			page.update();
+			function size(e:helder.dom.Element) {
+				var v = page.view, id = v.fragmentOf(v.boxesOf(e)[0]);
+				return v.fragments.height(id) + "x" + v.fragments.width(id);
+			}
+			var before = [size(item).split("x")[0], size(loose).split("x")[0], size(icon)];
+			row.setState(helder.dom.ElementState.HOVER, true);
+			page.update();
+			equals(before.concat([size(icon)]), ["30", "0", "10x10", "10x50"]);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);

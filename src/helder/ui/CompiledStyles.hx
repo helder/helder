@@ -22,8 +22,9 @@ import helder.ui.flow.InlineBasicStyle;
 // by Resolve with CSS's defaults (Resolve.HTML) and its parent's text. No
 // selector is matched when the program runs: an element is styled again
 // when its class, style or hidden attribute or its state changes, its
-// children too where what they inherit changed. No pseudo-elements,
-// counters or media queries: what needs them opens the world (HtmlOpen).
+// children too where what they inherit changed. No pseudo-elements but
+// list items' markers (ListCounters), no other counters, no media
+// queries: what needs them opens the world (HtmlOpen).
 class CompiledStyles implements DocumentStyles {
 	final made = new ObjectMap<Element, BoxStyle>();
 
@@ -42,8 +43,10 @@ class CompiledStyles implements DocumentStyles {
 		var p = el.parentElement, ps = p == null ? null : style(p);
 		// (a flex or grid container's children blockified, CSS Display 3 §2.7)
 		var item = ps != null && (ps.inner == BoxStyle.FLEX || ps.inner == BoxStyle.GRID);
-		var kind = HtmlStyles.phrasing(el.localName) && !item ? Resolve.HTML_INLINE : Resolve.HTML;
-		s = Resolve.of(HtmlStyles.of(el), mask(el.state), ps == null ? root : ps.text, Theme.base, kind);
+		var own = HtmlStyles.of(el), d = own.props.display;
+		var kind = HtmlStyles.phrasing(el.localName) && !item ? Resolve.HTML_INLINE : el.localName == "li" && !item
+			&& (d == null || d == Block) ? Resolve.HTML_LIST : Resolve.HTML;
+		s = Resolve.of(own, mask(el.state), ps == null ? root : ps.text, Theme.base, kind);
 		made.set(el, s);
 		return s;
 	}
@@ -53,8 +56,9 @@ class CompiledStyles implements DocumentStyles {
 		return (state & (ElementState.HOVER : Int) != 0 ? Style.HOVER : 0) | (state & (ElementState.ACTIVE : Int) != 0 ? Style.PRESSED : 0)
 			| (state & (ElementState.FOCUS : Int) != 0 ? Style.FOCUS : 0);
 
+	// (an li's marker: its text's, inline; no other pseudo-element)
 	public function pseudo(el:Element, which:String):Null<BoxStyle>
-		return null;
+		return which == "marker" && style(el).listItem ? Resolve.of(Style.none, 0, style(el).text, Theme.base, Resolve.HTML_INLINE) : null;
 
 	public function word(s:BoxStyle, name:String):String
 		return "";
@@ -163,13 +167,37 @@ private class CompiledRestyle implements DocumentRestyle {
 
 	public function removed(parent:Node, node:Node, previous:Null<Node>, next:Null<Node>) {}
 
-	public function attributeChanged(el:Element, namespace:Null<String>, localName:String, old:Null<String>, value:Null<String>)
-		if (namespace == null && (localName == "class" || localName == "style" || localName == "hidden")) mark(el);
+	public function attributeChanged(el:Element, namespace:Null<String>, localName:String, old:Null<String>, value:Null<String>) {
+		if (namespace != null || localName != "class" && localName != "style" && localName != "hidden") return;
+		mark(el);
+		if (localName == "class" && (over(old) || over(value))) below(el);
+	}
 
 	public function dataChanged(node:helder.dom.CharacterData) {}
 
 	public function stateChanged(el:Element, old:Int, value:Int)
-		if ((old ^ value) & STYLED != 0) mark(el);
+		if ((old ^ value) & STYLED != 0) {
+			mark(el);
+			if (over(el.getAttribute("class"))) below(el);
+		}
+
+	// (whether a class list holds a class some rule is under: HtmlStyles' contexts)
+	static function over(c:Null<String>):Bool {
+		if (c == null || !@:privateAccess HtmlStyles.under.iterator().hasNext()) return false;
+		for (n in c.split(" "))
+			if (@:privateAccess HtmlStyles.under.exists(n)) return true;
+		return false;
+	}
+
+	// (what is under el that a rule under a class may style: each element with a class)
+	function below(el:Element) {
+		var n = el.firstElementChild;
+		while (n != null) {
+			if (n.hasAttribute("class")) mark(n);
+			below(n);
+			n = n.nextElementSibling;
+		}
+	}
 
 	// (hover, active, focus: ElementState's)
 	static inline var STYLED = 1 | 2 | 4;
