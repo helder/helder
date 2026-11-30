@@ -8900,7 +8900,7 @@
 		"css/css-page/page-background-001-print.html": {},
 		"css/css-page/page-background-002-print.html": {"pending":"positioning: page 2: 961 pixels differ (by up to 255)"},
 		"css/css-page/page-background-003-print.html": {"pending":"positioning: page 2: 5340 pixels differ (by up to 255)"},
-		"css/css-page/page-background-004-print.html": {"pending":"named pages: 2 pages, the reference 3"},
+		"css/css-page/page-background-004-print.html": {},
 		"css/css-page/page-borders-000.xht": {"skip":"paged: fragmentation in columns and regions, not pages, not yet"},
 		"css/css-page/page-box-000-print.html": {},
 		"css/css-page/page-box-001-print.html": {},

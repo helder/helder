@@ -562,7 +562,8 @@ class PagedView {
 			p.transform(turn.a, turn.b, turn.c, turn.d, turn.e, turn.f);
 		}
 		var style = new CssBoxStyle(page.style.style);
-		Backgrounds.paint(p, style, 0, 0, w + 2 * b, h + 2 * b, image, null, false, false, false, false, svg);
+		// (over the whole page whatever its background-clip, its border inside its margins, as Chromium's)
+		Backgrounds.paint(p, style, 0, 0, w + 2 * b, h + 2 * b, image, [0, 0, w + 2 * b, h + 2 * b], false, false, false, false, svg);
 		Borders.paint(p, style, b + m[3], b + m[0], w - m[1] - m[3], h - m[0] - m[2]);
 		Borders.outline(p, style, b + m[3], b + m[0], w - m[1] - m[3], h - m[0] - m[2]);
 		marginsOf(page, p, b, snap, true);
