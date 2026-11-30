@@ -1249,7 +1249,8 @@ class BlockFlow implements FormattingContext {
 		if (s.part == BoxStyle.CELL) return h < 0 ? 0 : h;
 		var maxH = size(s.maxHeight, cbh, s.borderBox, bpy);
 		if (!Math.isNaN(maxH) && h > maxH) h = maxH;
-		var minH = size(s.minHeight, cbh, s.borderBox, bpy);
+		// (a calc() min-height's percentages of an indefinite height 0, its lengths kept, as Chromium resolves them)
+		var minH = size(s.minHeight, Math.isNaN(cbh) && s.minHeight.match(Calc(_)) ? 0 : cbh, s.borderBox, bpy);
 		if (!Math.isNaN(minH) && h < minH) h = minH;
 		return h < 0 ? 0 : h;
 	}

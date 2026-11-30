@@ -9075,7 +9075,7 @@
 		"css/css-values/calc-max-height-block-1.html": {},
 		"css/css-values/calc-max-width-block-1.html": {},
 		"css/css-values/calc-max-width-block-intrinsic-1.html": {},
-		"css/css-values/calc-min-height-block-1.html": {"pending":"floats: 75 pixels differ (by up to 255)"},
+		"css/css-values/calc-min-height-block-1.html": {},
 		"css/css-values/calc-min-height.html": {},
 		"css/css-values/calc-min-width-block-1.html": {},
 		"css/css-values/calc-min-width-block-intrinsic-1.html": {"pending":"floats: 245 pixels differ (by up to 255)"},
