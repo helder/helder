@@ -445,8 +445,15 @@ class BoxPainter {
 		var color = s.text.colour;
 		if (symbol(p, id, b, run, x, baseline, color)) return;
 		var decorations = decorating(b);
+		// (a block's decorations at its line's baseline in its own font's size, whatever the text's vertical-align, Text
+		// Decoration 3 §2: the line's, an inline's at the text's)
+		var lineBaseline = decorations.length > 0 ? lineBaselineOf(id, y) : baseline;
+		inline function at(d:Box):Float
+			return d.kind == Inline ? baseline : lineBaseline;
+		inline function size(d:Box):Float
+			return d.kind == Inline ? run.size : d.style.text.size;
 		// (underlines and overlines under the text, line-throughs over it)
-		for (d in decorations) decorate(p, d, run, x, baseline, f.width(id), false);
+		for (d in decorations) decorate(p, d.style, run.face, size(d), x, at(d), f.width(id), false);
 		// (a painter that draws the run where it is placed: nothing copied here)
 		if (color >>> 24 != 0 && Std.isOfType(p, RunText) && (cast p : RunText).runText(run, x, baseline, snap, Paint.solid(color))) {} else if (color >>> 24 != 0) {
 			// (placed before at the same place: the same, a window's repaint allocating none)
@@ -476,18 +483,28 @@ class BoxPainter {
 				}
 			} else if (!Std.isOfType(p, GlyphText) || !(cast p : GlyphText).glyphText(placed, paint)) helder.canvas.ColorGlyphs.run(p, glyphs, placed, paint);
 		}
-		for (d in decorations) decorate(p, d, run, x, baseline, f.width(id), true);
+		for (d in decorations) decorate(p, d.style, run.face, size(d), x, at(d), f.width(id), true);
 	}
 
 	// (the decorating boxes around a text: its ancestors up to the first that
 	// stops propagation, an atomic inline, a float or absolutely positioned box)
-	static function decorating(b:Box):Array<BoxStyle> {
+	// (the baseline of the line a text fragment at y is on)
+	function lineBaselineOf(id:Int, y:Float):Float {
+		var k = id;
+		while (k >= 0 && f.kind(k) != Fragments.LINE) {
+			y -= f.y(k);
+			k = f.parent(k);
+		}
+		return k < 0 ? y : y + f.baseline(k);
+	}
+
+	static function decorating(b:Box):Array<Box> {
 		var out = NONE;
 		var a = b.kind == Text ? b.parent : b;
 		while (a != null) {
 			if (a.style.decorates()) {
 				if (out == NONE) out = [];
-				out.push(a.style);
+				out.push(a);
 			}
 			// (not past an atomic inline, a float or an absolutely positioned box; through a flex, grid or table
 			// container to its in-flow children, Text Decoration 3 §2.1)
@@ -499,16 +516,16 @@ class BoxPainter {
 		return out;
 	}
 
-	static final NONE:Array<BoxStyle> = [];
+	static final NONE:Array<Box> = [];
 	static final LINES = ["underline", "overline", "line-through"];
 
-	function decorate(p:Painter, d:BoxStyle, run:ShapedRun, x:Float, baseline:Float, width:Float, over:Bool) {
+	function decorate(p:Painter, d:BoxStyle, face:helder.text.FontFile, size:Float, x:Float, baseline:Float, width:Float, over:Bool) {
 		var t = d.text, color = t.decorationColour;
 		if (color >>> 24 == 0 || width <= 0) return;
 		var k = Borders.grid(p);
-		var u = FontMatch.underline(run.face, run.size), strike = FontMatch.strikeout(run.face, run.size);
+		var u = FontMatch.underline(face, size), strike = FontMatch.strikeout(face, size);
 		// (auto: a tenth of the font size, as Chromium's; from-font: the font's own)
-		var auto = run.size / 10;
+		var auto = size / 10;
 		var given = d.rare.fromFont ? (over ? strike.thickness : u.thickness) : t.decorationThickness == t.decorationThickness ? t.decorationThickness : auto;
 		var thickness = Math.max(1, Math.floor(given));
 		var style = switch t.decorationStyle {
@@ -523,7 +540,7 @@ class BoxPainter {
 			if ((line == "line-through") != over) continue;
 			var top = switch line {
 				case "underline": baseline + Math.max(1, Math.round(u.offset - given / 2));
-				case "overline": baseline - FontMatch.ascent(run.face, run.size);
+				case "overline": baseline - FontMatch.ascent(face, size);
 				// (Chromium's: the font's strikeout position the stroke's bottom, auto's thickness above it)
 				case "line-through": baseline - Math.round(strike.offset + auto);
 				case _: continue;
