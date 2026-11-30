@@ -198,6 +198,37 @@ class Borders {
 			wedge.close();
 			var c = colors[k], st = styles[k];
 			var topLeft = k == 0 || k == 3;
+			// (a side drawn before the one beside it: a pixel past their diagonal, inside the border box, the later
+			// side's edge over it: the two colours blended there, no seam, as Chromium's)
+			inline function alike(j:Int):Bool
+				return visible[j] && colors[j] == c && c >>> 24 == 255 && styles[j] == "solid";
+			var shaded = st == "inset" || st == "outset" || st == "groove" || st == "ridge" || st == "double" && widths[k] >= 3
+				|| st == "solid" && !alike((k + 3) % 4) && !alike((k + 1) % 4);
+			if (shaded && (k < 3 && visible[k + 1] || k == 0 && visible[3])) {
+				var e = wedges[k].copy(), dx = [1.0, 0, -1, 0][k], dy = [0.0, 1, 0, -1][k];
+				if (k == 0 && visible[3]) {
+					e[0] -= dx;
+					e[1] -= dy;
+					e[6] -= dx;
+					e[7] -= dy;
+				}
+				if (k < 3 && visible[k + 1]) {
+					e[2] += dx;
+					e[3] += dy;
+					e[4] += dx;
+					e[5] += dy;
+				}
+				var box = new Path();
+				box.rect(x, y, w, h);
+				p.save();
+				p.clip(box);
+				wedge = new Path();
+				wedge.moveTo(e[0], e[1]);
+				wedge.lineTo(e[2], e[3]);
+				wedge.lineTo(e[4], e[5]);
+				wedge.lineTo(e[6], e[7]);
+				wedge.close();
+			} else shaded = false;
 			switch st {
 				case "solid":
 					// (a pixel past each corner's diagonal where the side beside it is solid, as opaque and the same colour,
@@ -298,6 +329,7 @@ class Borders {
 				case _:
 					p.fill(wedge, Paint.solid(c));
 			}
+			if (shaded) p.restore();
 		}
 		if (clipped) p.restore();
 	}
