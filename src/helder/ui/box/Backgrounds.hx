@@ -189,6 +189,9 @@ class Backgrounds {
 				if (gradient != null) bitmap = Gradients.tile(gradient, tile.w, tile.h);
 				if (bitmap != null) {
 					var pattern = new Pattern(bitmap, rx != "no-repeat", ry != "no-repeat", gradient == null);
+					// (scaled, its filter reads past its edges: their pixels there, as Chromium's; at its own size, at a
+					// fractional place, what's beside it transparent, as Chromium's too)
+					pattern.edges = tile.w != bitmap.width || tile.h != bitmap.height;
 					pattern.matrix.translate(px, py).scale(tile.w / bitmap.width, tile.h / bitmap.height);
 					var path = new Path();
 					var fx0 = rx == "no-repeat" ? Math.max(cx0, px) : cx0, fx1 = rx == "no-repeat" ? Math.min(cx1, px + tile.w) : cx1;

@@ -20,6 +20,9 @@ final class Pattern implements Shader {
 	public var sy0 = 0.0;
 	public var sx1 = 0.0;
 	public var sy1 = 0.0;
+	// (a CSS background's: an axis it doesn't repeat on its edge pixels past it, not transparent, its filter not
+	// fading them; what's drawn ends at the image as it is)
+	public var edges = false;
 
 	final inv = new Matrix();
 	final local = new Matrix();
@@ -93,11 +96,17 @@ final class Pattern implements Shader {
 			if (repeatX) {
 				sx %= w;
 				if (sx < 0) sx += w;
-			} else if (sx < 0 || sx >= w) return -1;
+			} else if (sx < 0 || sx >= w) {
+				if (!edges) return -1;
+				sx = sx < 0 ? 0 : w - 1;
+			}
 			if (repeatY) {
 				sy %= h;
 				if (sy < 0) sy += h;
-			} else if (sy < 0 || sy >= h) return -1;
+			} else if (sy < 0 || sy >= h) {
+				if (!edges) return -1;
+				sy = sy < 0 ? 0 : h - 1;
+			}
 		}
 		return (sy * w + sx) * 4;
 	}
