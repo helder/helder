@@ -44,53 +44,75 @@ and fast.
 
 ## Next
 
-1. **HTML everywhere (direction, 2026-11-29)**: markup's lowercase tags are
-   HTML (`helder.dom` elements in one document per window, styled by the
-   cascade), capitalised names are components, and no wrapper is needed: an
-   HTML tag in JSX links the DOM and the cascade by use, as grid and calc()
-   are (#578, #579). helder.ui's other lowercase elements (text, span,
-   scroll, image, field, textarea, button, p, h1…) go: HTML or components
-   (`Icon`, `Glass`, `WebView`) take their place; `view` stays only if the
-   experiment below says so. helder.ui stays the app runtime: windows,
-   input and focus, text editing, accessibility, compositing and scrolling,
-   motion, actions and menus, platform pieces, components.
-   - **First, the experiment**: todo and mail in plain HTML against today's
-     helder.ui (interleaved ops, allocation, size), with the cascade made
-     cheap where the cascade's power isn't used:
-     1. a literal inline `style` compiled at build time, as `Style.of` is;
-     2. no matching where no compiled sheet can match an element (rules by
-        tag, class and id known at build time), no matcher linked without
-        sheets;
-     3. style sharing for repeated elements (Blink's matched-properties
-        cache, what templates did for fast nodes);
-     4. shadow roots as a cascade boundary for components;
-     5. `helder.dom`'s Element slimmed as Node was (#580).
-     Within about 1.1–1.2× of helder.ui and a small size cost: `view` goes and
-     the port is all HTML. Else the profile says which of 1–5 is next, or
-     `view` stays as the fast path below the DOM.
-   - **Then**: a JSX renderer onto `helder.dom` (both kinds in one tree, one
-     box tree: selection, focus, hit testing, a11y across), CSS modules
-     registered with the window's cascade, typed HTML intrinsics in
-     TypeScript, `examples/ts-document` as the getting-started, the in-repo
-     programs ported by hand. Open: which controls are HTML and CSS (button,
-     input, checkbox, select) and which stay components (data grid, code
-     editor, virtual lists).
-2. **Resizing long documents, no estimates** (#588: the whole page laid out
-   before a frame at a new width, so the scroll extent is exact; the HTML
-   Standard's resize frames 287 ms median, 1.8 s across its 767 px media
-   query):
-   - **A. the last frame kept while relayout runs** (as Safari does in a live
-     resize): the finished frame and its exact extent stay on screen, the
-     layout at the new width is made off the frame loop and swapped in whole;
-   - **B. full relayout faster**: paragraphs' text kept across widths
-     (~760 ms of the 1.8 s), restyle at a media query (~500 ms), GC (~350 ms);
-     toward Chromium's 139 ms forced relayout and 271 ms real resize.
-3. **After the switch**: static subtrees as templates; CSS transitions on helder.ui's motion clock (deterministic for scenarios); the controls' looks finished as Styles.
-4. **Owed with an unlocked screen**: the real-input `document-window` run (six pages) and SystemLayersWindowCheck.
-5. **Engine gaps by stage** (the gate's pending reasons): tables (~580), generated content and positioning tails, inline and bidi, floats, the rest of paged, SVG (`<text>`, patterns, masks, filters).
-6. **WeasyPrint features still missing**: footnotes, multi-column layout (also ~1,100 css-break tests), http(s) resources in `helder pdf`, PDF/UA and PDF/A.
-7. **CSS animations**: `@keyframes` and `animation-*` (transitions first, on motion's clock).
-8. **Async scrolling ahead**: the compositor scrolls at most a viewport past what was recorded while the program is busy; Chromium records a larger interest area.
+The goal: a very fast UI kit on top of the DOM, with every platform API web
+shaped (ideally one to one with the web's), and clean helder APIs only for
+what the web has no shape for. A TypeScript user writes `<div>`, CSS,
+`addEventListener('pointerdown')`, `element.animate()`; where the web stops
+(windows, menus, tray, native look) there is a small helder API, and a
+helder API may sit on top of web ones (gestures over Pointer Events).
+
+**How we work:** everything happens on the `dom` branch: agents push to it
+directly, no PRs, no waiting on CI; local lanes are the gate, CI once when
+`dom` merges into main. Cleanup is part of every step: what the new shape
+makes redundant is deleted, not kept beside it.
+
+1. **Archive the examples and apps first.** `examples/` and `apps/` are
+   tagged (`archive/examples`) and removed from `dom`; benches and the size
+   lane get their own fixtures under `tests/`. They are rebuilt only once
+   the APIs below have settled, by hand, in the new shape.
+2. **HTML everywhere.** Markup's lowercase tags are HTML (`helder.dom`
+   elements in one document per window, styled by the cascade);
+   capitalised names are components; an HTML tag in JSX links the DOM and
+   the cascade by use, as grid and calc() are (#578, #579). There are only
+   DOM nodes and components: today's fast nodes become `div`s (and other
+   elements) with styles compiled ahead of time; helder.ui's own lowercase
+   elements, `view` included, go. One JSX renderer onto `helder.dom`.
+3. **The speed bar: on par with GPUI.** A simple document of plain `div`s
+   with AOT-compiled styles performs like the same screen in GPUI (Zed's
+   UI framework), measured on the same Mac: startup, a frame after a
+   change, adding 1,000 rows, scrolling, resize, memory, binary size. A
+   GPUI twin of each bench is built for the comparison. The DOM is made
+   cheap where its power isn't used:
+   1. a literal inline `style` compiled at build time;
+   2. no selector matching where no compiled sheet can match an element,
+      no matcher linked without sheets;
+   3. style sharing for repeated elements (Blink's matched-properties
+      cache), static subtrees as templates;
+   4. shadow roots as the cascade boundary for components;
+   5. `helder.dom`'s Element slimmed as Node was (#580).
+4. **Controls.** What browsers have is HTML and CSS: `button`, `input`,
+   `textarea`, `select`, checkbox and radio, `dialog`, `details`, with
+   `appearance` and real text editing (IME, selection). What browsers
+   don't have (data grid, code editor, virtual list, tabs, split panes) is
+   a component: a custom element with a shadow root, slots and `part`s,
+   styled from outside as the web does.
+5. **Web-shaped platform APIs.** One to one with the web where it has a
+   shape, typed by lib.dom in TypeScript:
+   - events: EventTarget, Pointer Events (with `touch-action`, pointer
+     capture), keyboard, focus, `input`/`beforeinput`, wheel, drag and drop;
+   - observers: ResizeObserver, IntersectionObserver, MutationObserver;
+     `matchMedia`, `prefers-color-scheme`, `requestAnimationFrame`;
+   - motion: CSS transitions and `@keyframes`, the Web Animations API
+     (`element.animate`, the document timeline), View Transitions; helder's
+     motion clock drives the timeline (deterministic in tests);
+   - long lists: `content-visibility: auto` and `contain-intrinsic-size`;
+   - Clipboard API, File System Access pickers, Notification, Fullscreen,
+     Pointer Lock, Gamepad, Web Audio, `<canvas>` with 2D and WebGPU
+     contexts (helder.scene inside a page), `fetch`, storage;
+   - accessibility from HTML semantics and ARIA.
+   Outside the web (windows, menus, tray, dock, global shortcuts, native
+   blur and vibrancy, multi-window): small helder APIs, designed once.
+   Gestures (pinch, pan, swipe) are a helder API over Pointer Events.
+6. **The getting-started:** `examples/ts-document` (plain TSX, CSS modules
+   registered with the window's cascade), then the archived programs
+   rebuilt by hand.
+7. **Engine gaps by stage** (the gate's pending reasons), one agent
+   chipping away: tables (~580), generated content and positioning tails,
+   inline and bidi, floats, the rest of paged, SVG.
+
+**Not now:** resizing long documents without estimates (#588's options),
+the WeasyPrint features still missing (footnotes, multi-column, http(s)
+resources, PDF/UA and PDF/A), async scrolling ahead of recording.
 
 ## Decisions
 
