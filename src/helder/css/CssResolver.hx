@@ -323,7 +323,8 @@ class CssResolver {
 			rootFontSize: !top ? styles.rootFontSize() : p == FontSize ? 16 : fontSize(),
 			lineHeight: !metric && p != Color ? lineHeight() : parent?.lineHeight(),
 			rootLineHeight: !top ? styles.rootLineHeight() : metric ? null : lineHeight(),
-			viewport: styles.viewport(),
+			// (in @page, the default page box's: the media's, not the page area it sizes, css-page issue 5437, Chromium's)
+			viewport: pseudo == "@page" ? {width: styles.media.width, height: styles.media.height} : styles.viewport(),
 			color: null,
 			// (the font properties' ex and ch the parent's font's, as their em)
 			metrics: own && !StringTools.startsWith(name, "font-") ? fontMetrics() : parent?.fontMetrics(),

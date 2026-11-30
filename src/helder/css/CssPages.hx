@@ -142,6 +142,8 @@ class CssPages {
 
 	// (size, bleed, marks and page-orientation: each the best declaration of a valid value)
 	function descriptors(style:CssStyle, matched:Array<{rule:CssPageRule, specificity:Int}>):CssPage {
+		// (viewport units: the default page box's, the media's)
+		var viewport = {width: styles.media.width, height: styles.media.height};
 		var found = new Map<String, {value:Array<CssValue>, rank:Int, specificity:Int, order:Int}>();
 		for (m in matched) {
 			var o = switch m.rule.origin {
@@ -154,8 +156,8 @@ class CssPages {
 				var n = Css.lower(d.name);
 				var v = [for (x in d.value) if (!x.match(Token(_.kind => Whitespace))) x];
 				var ok = switch n {
-					case "size": size(v, style, SIZES["a4"]) != null;
-					case "bleed": bleed(v, style) != null || keyword(v) == "auto";
+					case "size": size(v, style, SIZES["a4"], viewport) != null;
+					case "bleed": bleed(v, style, viewport) != null || keyword(v) == "auto";
 					case "marks": marks(v) != null;
 					case "page-orientation": ["upright", "rotate-left", "rotate-right"].contains(keyword(v));
 					case _: false;
@@ -171,7 +173,7 @@ class CssPages {
 		// (auto: the printer's page, the print medium's size; else A4)
 		var media = styles.media;
 		var auto = media.type == "print" ? [media.width, media.height] : SIZES["a4"];
-		var dims = found.exists("size") ? size(found["size"].value, style, auto) : null;
+		var dims = found.exists("size") ? size(found["size"].value, style, auto, viewport) : null;
 		if (dims == null) dims = auto;
 		// (the page area's width or height set: auto margins share what it leaves; none auto, the page box is
 		// that size with its margins around it, §3.2's over-constrained case)
@@ -197,15 +199,15 @@ class CssPages {
 		var m = found.exists("marks") ? marks(found["marks"].value) : null;
 		var crop = m != null && m.crop, cross = m != null && m.cross;
 		// (bleed: auto is 6pt with crop marks, else 0)
-		var b = found.exists("bleed") ? bleed(found["bleed"].value, style) : null;
+		var b = found.exists("bleed") ? bleed(found["bleed"].value, style, viewport) : null;
 		var orientation = found.exists("page-orientation") ? keyword(found["page-orientation"].value) : "upright";
 		return new CssPage(style, dims[0], dims[1], margins, b ?? (crop ? 8 : 0), crop, cross, orientation);
 	}
 
 	// (<length [0,∞]>{1,2} | auto | [ <page-size> || [ portrait | landscape ] ])
-	static function size(v:Array<CssValue>, style:CssStyle, auto:Array<Float>):Null<Array<Float>> {
+	static function size(v:Array<CssValue>, style:CssStyle, auto:Array<Float>, viewport:{width:Float, height:Float}):Null<Array<Float>> {
 		if (v.length == 1 && keyword(v) == "auto") return auto;
-		var lengths = [for (x in v) length(x, style)];
+		var lengths = [for (x in v) length(x, style, viewport)];
 		if (v.length >= 1 && v.length <= 2 && !lengths.contains(null)) {
 			for (l in lengths) if (l < 0) return null;
 			return [lengths[0], lengths[lengths.length - 1]];
@@ -223,8 +225,8 @@ class CssPages {
 		return orientation == "landscape" ? [h, w] : orientation == "portrait" ? [w, h] : d;
 	}
 
-	static function bleed(v:Array<CssValue>, style:CssStyle):Null<Float>
-		return v.length == 1 ? length(v[0], style) : null;
+	static function bleed(v:Array<CssValue>, style:CssStyle, viewport:{width:Float, height:Float}):Null<Float>
+		return v.length == 1 ? length(v[0], style, viewport) : null;
 
 	static function marks(v:Array<CssValue>):Null<{crop:Bool, cross:Bool}> {
 		if (v.length == 1 && keyword(v) == "none") return {crop: false, cross: false};
@@ -243,11 +245,11 @@ class CssPages {
 			case _: null;
 		} : null;
 
-	// (a length in px: absolute units, em and rem against the page's font size)
-	static function length(v:CssValue, style:CssStyle):Null<Float>
+	// (a length in px: absolute units, em and rem against the page's font size, viewport units the default page's)
+	static function length(v:CssValue, style:CssStyle, viewport:{width:Float, height:Float}):Null<Float>
 		return switch v {
 			case Token(_.kind => Dimension(n, _, _, unit)):
-				var c = CssCalc.canonical(n, Css.lower(unit), {fontSize: style.fontSize(), rootFontSize: style.fontSize()});
+				var c = CssCalc.canonical(n, Css.lower(unit), {fontSize: style.fontSize(), rootFontSize: style.fontSize(), viewport: viewport});
 				c != null && c.unit == "px" ? c.value : null;
 			case Token(_.kind => Number(0, _, _)): 0;
 			case _: null;
