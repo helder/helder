@@ -4,7 +4,7 @@
 		"module": "esnext",
 		"moduleResolution": "bundler",
 		"customConditions": ["browser"],
-		"lib": ["esnext"],
+		"lib": ["esnext", "dom", "dom.iterable"],
 		"types": [],
 		"strict": true,
 		"jsx": "preserve",

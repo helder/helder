@@ -22,6 +22,10 @@ class Interop {
 
 	// a Haxe value as JavaScript's: numbers Float, arrays, functions and
 	// structures made JavaScript's, the rest as it is
+	// (a host's objects as a script sees them, and back: the DOM's, helder.typescript.js.dom)
+	public static var host:Null<Dynamic->Dynamic> = null;
+	public static var unhost:Null<Dynamic->Dynamic> = null;
+
 	public static function toJs(v:Dynamic):Dynamic {
 		if (v == null) return null;
 		if (Std.isOfType(v, JsObject) || Std.isOfType(v, String) || Std.isOfType(v, Bool)) return v;
@@ -45,6 +49,11 @@ class Interop {
 		if (Std.isOfType(v, helder.view.graph.Awaitable)) return Promises.ofAwaitable(v);
 		// (helder's bytes: a Uint8Array sharing them)
 		if (Std.isOfType(v, haxe.io.Bytes)) return TypedArrays.ofBytes(v);
+		// (helder.dom's objects: their script objects, once the DOM is installed)
+		if (host != null) {
+			var w = host(v);
+			if (w != null) return w;
+		}
 		if (Reflect.isFunction(v))
 			return Builtins.nativeFunction("", 0, (_, args, _) -> toJs(Reflect.callMethod(null, v, [for (a in args) toHaxe(a)])));
 		if (Type.typeof(v) == TObject) {
@@ -77,6 +86,10 @@ class Interop {
 		if (Std.isOfType(v, JsFunction)) {
 			var f = v;
 			return Reflect.makeVarArgs(args -> toHaxe(call(f, [for (a in args) toJs(a)])));
+		}
+		if (unhost != null) {
+			var x = unhost(v);
+			if (x != null) return x;
 		}
 		if (Std.isOfType(v, JsObject) && (v : JsObject).proto == Builtins.ObjectProto && !Std.isOfType(v, JsFunction)) {
 			var o:Dynamic = {};

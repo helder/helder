@@ -57,7 +57,7 @@ class Config {
 				case "types" if ((v : Array<Dynamic>).length > 0): refuse(option, "a helder program has no ambient types (node's, a browser's): import what it uses");
 				case "lib":
 					var libs:Array<String> = v;
-					for (l in libs) if (~/^lib\.(dom|webworker|scripthost)/.match(l)) refuse(option, '$l: a helder program has no DOM; its globals are ECMAScript\'s and helder\'s');
+					for (l in libs) if (~/^lib\.(webworker|scripthost)/.match(l)) refuse(option, '$l: a helder program\'s globals are ECMAScript\'s, the window\'s (lib.dom) and helder\'s');
 				case "experimentalDecorators" | "emitDecoratorMetadata" if (v == true): refuse(option, "legacy decorators are not supported");
 				case "configFilePath" | "pathsBasePath":
 				case _:

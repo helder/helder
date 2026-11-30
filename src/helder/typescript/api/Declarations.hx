@@ -292,8 +292,14 @@ class Declarations {
 				t = 'NonNullable<P[K]> extends ' + f + '<infer T> ? ' + f + 'From<T> | Extract<P[K], undefined> : ' + t;
 			e.line('\t\ttype LibraryManagedAttributes<C, P> = {[K in keyof P]: ' + t + '};');
 		}
-		e.line('\t\t// a renderer\'s elements: their attributes are the renderer\'s to check');
-		e.line('\t\tinterface IntrinsicElements {');
+		e.line('\t\t// HTML\'s and SVG\'s elements: each handler given its event, as lib.dom types it (onClick, onPointerDown),');
+		e.line('\t\t// the element its currentTarget; other attributes (and other renderers\' elements) the renderer\'s to check');
+		e.line('\t\ttype Handlers<E> = {[K in keyof HTMLElementEventMap as `on$${Capitalize<K>}` | `on$${EventNames[K & keyof EventNames]}`]?: (event: HTMLElementEventMap[K] & {currentTarget: E}) => void};');
+		e.line('\t\ttype Attributes<E> = Handlers<E> & {[attribute: string]: unknown};');
+		e.line('\t\ttype Tags = {[K in keyof HTMLElementTagNameMap]: Attributes<HTMLElementTagNameMap[K]>} & {[K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: Attributes<SVGElementTagNameMap[K]>};');
+		e.line('\t\t// (the events whose names are two words: their camelCase handler)');
+		e.line('\t\ttype EventNames = {pointerdown: "PointerDown"; pointerup: "PointerUp"; pointermove: "PointerMove"; pointerenter: "PointerEnter"; pointerleave: "PointerLeave"; pointerover: "PointerOver"; pointerout: "PointerOut"; pointercancel: "PointerCancel"; gotpointercapture: "GotPointerCapture"; lostpointercapture: "LostPointerCapture"; mousedown: "MouseDown"; mouseup: "MouseUp"; mousemove: "MouseMove"; mouseenter: "MouseEnter"; mouseleave: "MouseLeave"; mouseover: "MouseOver"; mouseout: "MouseOut"; keydown: "KeyDown"; keyup: "KeyUp"; keypress: "KeyPress"; focusin: "FocusIn"; focusout: "FocusOut"; dblclick: "DoubleClick"; contextmenu: "ContextMenu"; beforeinput: "BeforeInput"; touchstart: "TouchStart"; touchend: "TouchEnd"; touchmove: "TouchMove"; touchcancel: "TouchCancel"; dragstart: "DragStart"; dragend: "DragEnd"; dragenter: "DragEnter"; dragleave: "DragLeave"; dragover: "DragOver"; animationstart: "AnimationStart"; animationend: "AnimationEnd"; animationiteration: "AnimationIteration"; transitionend: "TransitionEnd"; transitionstart: "TransitionStart"; compositionstart: "CompositionStart"; compositionend: "CompositionEnd"; scrollend: "ScrollEnd"};');
+		e.line('\t\tinterface IntrinsicElements extends Tags {');
 		e.line('\t\t\t[tag: string]: {[attribute: string]: unknown};');
 		e.line('\t\t}');
 		e.line('\t}');

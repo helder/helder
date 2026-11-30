@@ -76,11 +76,10 @@ extending project's (`${configDir}`). Options that only add checks or
 name emit settings pass through; those that change what the program
 means or what it can use must be helder's or absent, else the build stops
 at their line: strict, ES modules (esnext, es2022, preserve) resolved as a
-bundler does, a target of ES2022 or later, defined class fields, no DOM
-library, no ambient `types`, `jsx` preserve, no legacy decorators. The
-typescript lane runs the package's tsc on the examples, apps/tables and
-`helder new`'s project (no errors) and on a program using `document` (an
-error).
+bundler does, a target of ES2022 or later, defined class fields, lib.dom (the
+window's globals: helder.dom through its bindings, `js/dom`), no ambient `types`, `jsx` preserve, no legacy decorators. The
+typescript lane runs the package's tsc on the examples, apps/tables,
+`helder new`'s project and a program using `document` (no errors).
 
 Packages (`Project.walk`, `Packages.hx`): TypeScript resolves an import of
 a package to its types, a `.d.ts`, which runs nothing. Each import the

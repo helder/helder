@@ -613,6 +613,13 @@ class Haxe {
 		return checked(ci, v, where);
 	}
 
+	// (the program's value as an instance of the class at path, checked)
+	public function instanceOfPath(path:String, v:Ex, where:String):Ex {
+		var ci = classInfo(path);
+		if (ci == null) throw "TSHX004: helder's class " + path + " is not in the program";
+		return checked(ci, v, where);
+	}
+
 	// (the program's value, unwrapped, as an instance of ci: null, or checked)
 	function checked(ci:ClassInfo, e:Ex, where:String):Ex {
 		var v = b.temp(call(interop("unwrap"), [any(e)]));

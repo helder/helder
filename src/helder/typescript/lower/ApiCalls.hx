@@ -227,14 +227,20 @@ abstract class ApiCalls extends ClassValues {
 		var parent = api.classOf(actual[1].tsType);
 		var m = parent == null ? null : manifest(n).cls(parent.path);
 		var renderer = m == null ? null : m.rendered;
+		// (a node of lib.dom's types, document.body: helder.dom's, its script object made Haxe's)
+		var dom = false;
+		if (renderer == null && parent == null) for (r in manifest(n).renderers) if (r.node == "helder.dom.Node") {
+			renderer = r.path;
+			dom = true;
+		}
 		if (renderer == null) fail(actual[1], "helder.view: this is no renderer's node (its class names its renderer with @:rendered(...))");
 		var r = manifest(n).renderers.get(renderer);
 		var content = strip(actual[0]);
 		if (content.kind == KindJsxElement || content.kind == KindJsxSelfClosingElement || content.kind == KindJsxFragment) tsx.placed.set(content, renderer);
 		var c = expr(actual[0]);
 		var node = bridge.classInfo(r.node);
-		var p = b.temp(any(expr(actual[1])));
-		var args = [any(bridge.call(bridge.interop("toHaxe"), [any(c)])), bridge.instance(m, p, where())];
+		var p = b.temp(any(dom ? bridge.call(bridge.interop("toHaxe"), [any(expr(actual[1]))]) : expr(actual[1])));
+		var args = [any(bridge.call(bridge.interop("toHaxe"), [any(c)])), dom ? bridge.instanceOfPath("helder.dom.Node", p, where()) : bridge.instance(m, p, where())];
 		if (insert) args.push(b.coerce(bridge.call(bridge.interop("toHaxe"), [any(expr(actual[2]))]), TRef(RObj(node))));
 		var rt = bridge.fn(r.runtime.split(".").join("_") + "_" + (insert ? "insert" : "render"));
 		return bridge.toJs(bridge.call(rt, args), HDynamic);

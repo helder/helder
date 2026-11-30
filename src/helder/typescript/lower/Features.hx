@@ -53,6 +53,10 @@ class Features {
 			// (a pattern made from a string: new RegExp("\\p{L}", "u"))
 			case KindStringLiteral | KindNoSubstitutionTemplateLiteral | KindTemplateHead | KindTemplateMiddle | KindTemplateTail:
 				if (properties.match(sf.node(i).text)) groups.set("RegExpProperties", true);
+			// (a TSX handler: its event a script's Event)
+			case KindJsxAttribute:
+				var name = sf.node(i).name();
+				if (name != null && StringTools.startsWith(name.text, "on")) groups.set("Dom", true);
 			case KindAwaitExpression | KindAsyncKeyword | KindAwaitKeyword:
 				groups.set("Promise", true);
 			case KindCallExpression:

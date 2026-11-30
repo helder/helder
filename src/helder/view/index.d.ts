@@ -141,8 +141,14 @@ declare global {
 		}
 		// a component's props: Read as what makes one
 		type LibraryManagedAttributes<C, P> = {[K in keyof P]: NonNullable<P[K]> extends Read<infer T> ? ReadFrom<T> | Extract<P[K], undefined> : P[K]};
-		// a renderer's elements: their attributes are the renderer's to check
-		interface IntrinsicElements {
+		// HTML's and SVG's elements: each handler given its event, as lib.dom types it (onClick, onPointerDown),
+		// the element its currentTarget; other attributes (and other renderers' elements) the renderer's to check
+		type Handlers<E> = {[K in keyof HTMLElementEventMap as `on${Capitalize<K>}` | `on${EventNames[K & keyof EventNames]}`]?: (event: HTMLElementEventMap[K] & {currentTarget: E}) => void};
+		type Attributes<E> = Handlers<E> & {[attribute: string]: unknown};
+		type Tags = {[K in keyof HTMLElementTagNameMap]: Attributes<HTMLElementTagNameMap[K]>} & {[K in Exclude<keyof SVGElementTagNameMap, keyof HTMLElementTagNameMap>]: Attributes<SVGElementTagNameMap[K]>};
+		// (the events whose names are two words: their camelCase handler)
+		type EventNames = {pointerdown: "PointerDown"; pointerup: "PointerUp"; pointermove: "PointerMove"; pointerenter: "PointerEnter"; pointerleave: "PointerLeave"; pointerover: "PointerOver"; pointerout: "PointerOut"; pointercancel: "PointerCancel"; gotpointercapture: "GotPointerCapture"; lostpointercapture: "LostPointerCapture"; mousedown: "MouseDown"; mouseup: "MouseUp"; mousemove: "MouseMove"; mouseenter: "MouseEnter"; mouseleave: "MouseLeave"; mouseover: "MouseOver"; mouseout: "MouseOut"; keydown: "KeyDown"; keyup: "KeyUp"; keypress: "KeyPress"; focusin: "FocusIn"; focusout: "FocusOut"; dblclick: "DoubleClick"; contextmenu: "ContextMenu"; beforeinput: "BeforeInput"; touchstart: "TouchStart"; touchend: "TouchEnd"; touchmove: "TouchMove"; touchcancel: "TouchCancel"; dragstart: "DragStart"; dragend: "DragEnd"; dragenter: "DragEnter"; dragleave: "DragLeave"; dragover: "DragOver"; animationstart: "AnimationStart"; animationend: "AnimationEnd"; animationiteration: "AnimationIteration"; transitionend: "TransitionEnd"; transitionstart: "TransitionStart"; compositionstart: "CompositionStart"; compositionend: "CompositionEnd"; scrollend: "ScrollEnd"};
+		interface IntrinsicElements extends Tags {
 			[tag: string]: {[attribute: string]: unknown};
 		}
 	}

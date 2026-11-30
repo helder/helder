@@ -371,7 +371,7 @@ for(const entry of ['tests/typescript/hello/main.ts','tests/typescript/hello']) 
 }
 // One tsconfig for the editor and the build (helder/tsconfig.json): the
 // package's tsc finds no error in the fixtures and a program of
-// helder's globals and TSX, and refuses what the build does (document); helder
+// helder's globals, the window's (lib.dom: document) and TSX; helder
 // new's project checks and builds (its package.json set aside: this checkout's
 // helder resolved, as its own node_modules' would be)
 {
@@ -380,14 +380,13 @@ for(const entry of ['tests/typescript/hello/main.ts','tests/typescript/hello']) 
     ok(run(process.execPath,['src/helder/cli/run.mjs','new',fresh]),'helder new');
     assert.notEqual(run(process.execPath,['src/helder/cli/run.mjs','new',fresh]).status,0,'helder new: a directory not empty is refused');
     fs.rmSync(`${fresh}/package.json`);
-    const projects=['tests/typescript/hello','tests/typescript/ticker',`${T}/editor/ok`,fresh];
+    const projects=['tests/typescript/hello','tests/typescript/ticker',`${T}/editor/ok`,`${T}/editor/dom`,fresh];
     for(const p of projects) {
         const r=tsc(p);assert.equal(r.status,0,`tsc -p ${p}: the editor finds errors\n${r.stdout}${r.stderr}`);
     }
-    assert.match(tsc(`${T}/editor/dom`).stdout,/main\.ts\(2,1\): error TS2584: Cannot find name 'document'/,'tsc -p editor/dom: document is no helder global');
     // (a window's program: on Linux the dynamic glibc mode, as helder build's; the default static musl links no X11)
     ok(run(compiler,[`${fresh}/src/main.tsx`,...(process.platform==='linux'?['-D','hxmc.libc=glibc']:[]),'-o',`${fresh}/bin/app`]),'helder new\'s main.tsx compile');
-    console.log(`PASS editor: tsc -p of ${projects.length} projects, document refused, helder new's built`);
+    console.log(`PASS editor: tsc -p of ${projects.length} projects (document a global), helder new's built`);
 }
 }
 const total=(files.length+programs.length+standards.length)*targets.length;

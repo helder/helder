@@ -95,6 +95,11 @@ class Dom {
 		});
 
 		Promises.report = report;
+		Interop.host = x -> {
+			var w = object(x);
+			return w == x ? null : w;
+		};
+		Interop.unhost = o -> Std.isOfType(o, JsDom) ? (o : JsDom).target : null;
 		document = new DOMImplementation().createHTMLDocument();
 		window = new Window(document);
 		window.script = global;

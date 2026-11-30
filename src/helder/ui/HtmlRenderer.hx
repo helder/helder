@@ -160,9 +160,9 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 	public static function listen(el:Node, name:String, handler:Dynamic)
 		el.addEventListener(eventName(name), handler);
 
-	// (onClick: click; on:my-event: my-event)
+	// (onClick: click, onDoubleClick: dblclick; on:my-event: my-event)
 	public static function eventName(name:String):String
-		return StringTools.startsWith(name, "on:") ? name.substr(3) : name.substr(2).toLowerCase();
+		return StringTools.startsWith(name, "on:") ? name.substr(3) : name == "onDoubleClick" ? "dblclick" : name.substr(2).toLowerCase();
 
 	public static inline function insert(parent:Node, node:Node, before:Null<Node>)
 		parent.insertBefore(node, before);
