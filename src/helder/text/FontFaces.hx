@@ -85,9 +85,9 @@ class FontFaces {
 	}
 
 	// (§5.2 4b: italic: italic faces, then positive oblique ones, then the
-	// others; oblique at a positive angle: positive ones by angle, then
-	// italic, then the others (at zero or below: the mirror of it); normal:
-	// normal faces and oblique ones by angle, then italic)
+	// others; oblique at a positive angle: positive ones by angle, then the
+	// others, normal among them, then italic (at zero or below: the mirror
+	// of it); normal: normal faces and oblique ones by angle, then italic)
 	static function styled(list:Array<FontFace>, style:FontStyle):Array<FontFace> {
 		var italic = list.filter(f -> f.style == Italic), slanted = list.filter(f -> f.style != Italic);
 		var positive = slanted.filter(f -> f.angle.max > 0), down = slanted.filter(f -> f.angle.min <= 0);
@@ -95,9 +95,9 @@ class FontFaces {
 			case Italic:
 				italic.length > 0 ? italic : positive.length > 0 ? nearest(positive, f -> f.angle, 14, Above) : nearest(slanted, f -> f.angle, 0, Above);
 			case Oblique(a) if (a > 0):
-				positive.length > 0 ? nearest(positive, f -> f.angle, a, Above) : italic.length > 0 ? italic : nearest(slanted, f -> f.angle, a, Below);
+				positive.length > 0 ? nearest(positive, f -> f.angle, a, Above) : slanted.length > 0 ? nearest(slanted, f -> f.angle, a, Below) : italic;
 			case Oblique(a):
-				down.length > 0 ? nearest(down, f -> f.angle, a, Below) : italic.length > 0 ? italic : nearest(slanted, f -> f.angle, a, Above);
+				down.length > 0 ? nearest(down, f -> f.angle, a, Below) : slanted.length > 0 ? nearest(slanted, f -> f.angle, a, Above) : italic;
 			case Normal:
 				slanted.length > 0 ? nearest(slanted, f -> f.angle, 0, Above) : italic;
 		}

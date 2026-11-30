@@ -343,7 +343,7 @@ class InlineFonts {
 			case _: xHeightOf(f);
 		}
 		if (Math.isNaN(v)) v = metric == "ch-width" ? f.unitsPerEm / 2 : f.unitsPerEm;
-		return v / f.unitsPerEm;
+		return v * f.sizeAdjust / f.unitsPerEm;
 	}
 
 	static function capHeightOf(f:FontFile):Float {

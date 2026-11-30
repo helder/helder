@@ -49,14 +49,17 @@ class FontMatch {
 	// (the faces registered: what a document's @font-face rules come after)
 	var installed = 0;
 
-	function add(data:Bytes, family:Null<String>, weight:Null<String>, stretch:Null<String>, style:Null<String>, ranges:Null<String>) {
+	function add(data:Bytes, family:Null<String>, weight:Null<String>, stretch:Null<String>, style:Null<String>, ranges:Null<String>):Array<FontFile> {
+		var out = [];
 		for (i in 0...FontFile.faceCount(data)) {
 			var f = try FontFile.parse(data, i) catch (_:Dynamic) null;
 			if (f == null) continue;
 			faces.add(family ?? f.family, f, FontFaceDescriptors.parse(f, weight, stretch, style, ranges));
+			out.push(f);
 		}
 		found.clear();
 		measured.clear();
+		return out;
 	}
 
 	// a document's @font-face rules (CssStyles.fontFaces; the last document's
@@ -69,6 +72,15 @@ class FontMatch {
 		for (r in rules) {
 			var family:Null<String> = null, src:Null<String> = null;
 			var weight:Null<String> = null, stretch:Null<String> = null, style:Null<String> = null, ranges:Null<String> = null;
+			var adjust = 1.0, ascent = Math.NaN, descent = Math.NaN, gap = Math.NaN;
+			// (a percentage's fraction; normal or anything else: NaN)
+			function percent(v:Array<helder.css.CssValue>):Float {
+				var items = [for (x in v) if (!x.match(Token(_.kind => Whitespace))) x];
+				return switch items {
+					case [Token(_.kind => Percentage(p, _, _))] if (p >= 0): p / 100;
+					case _: Math.NaN;
+				}
+			}
 			for (d in r.descriptors) {
 				var text = helder.css.Css.serialize(d.value).trim();
 				switch d.name.toLowerCase() {
@@ -78,18 +90,31 @@ class FontMatch {
 					case "font-stretch" | "font-width": stretch = text;
 					case "font-style": style = text;
 					case "unicode-range": ranges = text;
+					case "size-adjust":
+						var p = percent(d.value);
+						if (!Math.isNaN(p)) adjust = p;
+					case "ascent-override": ascent = percent(d.value);
+					case "descent-override": descent = percent(d.value);
+					case "line-gap-override": gap = percent(d.value);
 					case _:
 				}
 			}
 			if (family == null || src == null) continue;
-			for (url in ~/url\(\s*["']?([^"')]+)["']?\s*\)/g.map(src, m -> m.matched(1) + "\n").split("\n")) {
-				url = url.trim();
-				if (url == "") continue;
-				var bytes = load(helder.css.CssUrl.resolve(r.url, url));
-				if (bytes != null) {
-					add(bytes, family, weight, stretch, style, ranges);
-					break;
+			// (its sources in order, the first that loads: url()s, local()s the system's face of that name)
+			var source = ~/(url|local)\(\s*["']?([^"')]+?)["']?\s*\)/, rest = src;
+			while (source.match(rest)) {
+				rest = source.matchedRight();
+				var ref = source.matched(2).trim();
+				var bytes = if (source.matched(1) == "url") load(helder.css.CssUrl.resolve(r.url, ref)) else {
+					var f = system.named(ref);
+					f != null && f.family.toLowerCase() == ref.toLowerCase() ? f.data : null;
 				}
+				if (bytes == null) continue;
+				for (f in add(bytes, family, weight, stretch, style, ranges)) {
+					f.sizeAdjust = adjust;
+					f.overrideMetrics(ascent, descent, gap);
+				}
+				break;
 			}
 		}
 	}

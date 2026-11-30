@@ -83,6 +83,7 @@ private function rules(list:Array<CssSheetRule>):String
 		case FontFace(face): 'font-face ${[for (d in face.descriptors) d.name + ":" + Css.serialize(d.value)]}';
 		case CounterStyle(style): 'counter-style ${style.name} ${[for (d in style.descriptors) d.name + ":" + Css.serialize(d.value)]}';
 		case FontPaletteValues(p): 'font-palette-values ${p.name} ${[for (d in p.descriptors) d.name + ":" + Css.serialize(d.value)]}';
+		case FontFeatureValues(v): 'font-feature-values ${v.families} ${[for (t => names in v.values) t + ":" + [for (n => k in names) n + "=" + k]]}';
 	}].join("\n");
 
 private function selector(s:CssSelector):String

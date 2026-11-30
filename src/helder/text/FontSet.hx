@@ -57,11 +57,11 @@ class FontSet {
 
 	// pixels per font unit of a face
 	public inline function scale(f:FontFile):Float
-		return (adjust == null ? size : size * adjust(f)) / f.unitsPerEm;
+		return sizeOf(f) / f.unitsPerEm;
 
-	// a face's size in pixels
+	// a face's size in pixels (@font-face's size-adjust its own)
 	public inline function sizeOf(f:FontFile):Float
-		return adjust == null ? size : size * adjust(f);
+		return (adjust == null ? size : size * adjust(f)) * f.sizeAdjust;
 
 	// the face that has the character (the primary's .notdef when none does)
 	public function faceFor(cp:Int):FontFile {

@@ -72,6 +72,8 @@ class FontFile {
 	public var width(default, null) = 5; // OS/2 usWidthClass, 1 to 9 (5: normal)
 	// the characters an @font-face rule gives the face (inclusive pairs; null: all of its own): has()
 	public var unicodeRange:Null<Array<Int>> = null;
+	// @font-face's size-adjust: its glyphs and metrics scaled (1: none)
+	public var sizeAdjust = 1.0;
 	// the @font-face family it was added under (FontFaces; null: none, its own name): what @font-palette-values names
 	public var alias:Null<String> = null;
 	public var italic(default, null) = false;
@@ -179,6 +181,13 @@ class FontFile {
 	// the face at index of a font file's bytes (a collection has several)
 	// (unicode false: a face with no Unicode cmap read all the same, its glyph() 0 for every character; a PDF's subset fonts)
 	// (a WOFF or WOFF2 file: the sfnt it wraps, Woff)
+	// @font-face's ascent-, descent- and line-gap-override, in ems (NaN: the font's own)
+	public function overrideMetrics(ascent:Float, descent:Float, gap:Float) {
+		if (!Math.isNaN(ascent)) ascender = Math.round(ascent * unitsPerEm);
+		if (!Math.isNaN(descent)) descender = -Math.round(descent * unitsPerEm);
+		if (!Math.isNaN(gap)) lineGap = Math.round(gap * unitsPerEm);
+	}
+
 	public static function parse(data:Bytes, index = 0, unicode = true):FontFile
 		return new FontFile(Woff.is(data) ? Woff.sfnt(data) : data, index, unicode);
 

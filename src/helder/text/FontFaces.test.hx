@@ -41,14 +41,15 @@ function tests() {
 			equals(picked(s, 900, 100), ["normal"]);
 			equals(picked(set([{name: "wide", stretch: "expanded"}, {name: "narrow", stretch: "condensed"}]), 400, 87.5), ["narrow"]);
 		});
-		test("font-style: italic, else oblique, else normal; oblique by angle, italic before the other side; normal before both", () -> {
+		test("font-style: italic, else oblique, else normal; oblique by angle, then normal, then italic; normal before both", () -> {
 			var s = set([{name: "normal"}, {name: "italic", style: "italic"}, {name: "oblique", style: "oblique 10deg 20deg"}]);
 			equals(picked(s, 400, 100, Italic), ["italic"]);
 			equals(picked(s, 400, 100, Oblique(15)), ["oblique"]);
 			equals(picked(s, 400, 100, Oblique(30)), ["oblique"]);
 			equals(picked(s, 400, 100, Normal), ["normal"]);
 			var t = set([{name: "normal"}, {name: "italic", style: "italic"}]);
-			equals(picked(t, 400, 100, Oblique(14)), ["italic"]);
+			equals(picked(t, 400, 100, Oblique(14)), ["normal"]);
+			equals(picked(set([{name: "italic", style: "italic"}]), 400, 100, Oblique(14)), ["italic"]);
 			equals(picked(t, 400, 100, Oblique(-14)), ["normal"]);
 			equals(picked(set([{name: "normal"}, {name: "oblique", style: "oblique"}]), 400, 100, Italic), ["oblique"]);
 			equals(picked(set([{name: "italic", style: "italic"}]), 400, 100, Normal), ["italic"]);
