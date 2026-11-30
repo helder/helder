@@ -5,8 +5,10 @@ using StringTools;
 // The DOM's Node (dom.spec.whatwg.org, 4.4): a tree of linked siblings.
 // Every change to a child list goes through insert and remove below (the
 // spec's algorithms), where mutation records and live ranges will hook in.
+// (markup's renderer for these nodes: helder.ui's, named, not imported)
+@:rendered(helder.ui.HtmlRenderer)
 @:allow(helder.dom)
-class Node {
+class Node extends EventTarget {
 	public static inline var ELEMENT_NODE = 1;
 	public static inline var ATTRIBUTE_NODE = 2;
 	public static inline var TEXT_NODE = 3;
@@ -52,6 +54,7 @@ class Node {
 	var made:Null<Views> = null;
 
 	function new(type:Int, doc:Document) {
+		super();
 		nodeType = type;
 		this.doc = doc;
 	}
@@ -61,6 +64,9 @@ class Node {
 
 	function get_ownerDocument():Null<Document>
 		return doc;
+
+	override function parentTarget():Null<EventTarget>
+		return parentNode;
 
 	function get_parentElement():Null<Element>
 		return parentNode != null && parentNode.nodeType == ELEMENT_NODE ? cast parentNode : null;
