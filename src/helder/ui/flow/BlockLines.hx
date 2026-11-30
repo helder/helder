@@ -441,7 +441,8 @@ class BlockLines {
 			var line = frags.add(Fragments.LINE, (cast c.root : BoxInline).box, l.lineAvailable(k), h);
 			frags.adopt(frag, line, ox, oy + top);
 			frags.setBaseline(line, l.lineBaseline(k));
-			if (h > 0) {
+			// (a line of zero height that holds content, text at font-size 0, is a line still: its block not empty)
+			if (h > 0 || !l.lineEmpty(k)) {
 				lines++;
 				baseline = top + l.lineBaseline(k);
 			}
