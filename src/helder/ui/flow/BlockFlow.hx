@@ -1145,8 +1145,16 @@ class BlockFlow implements FormattingContext {
 		if (box.parent == null || box.kind != Block) return true;
 		var inner = box.parent.style.inner;
 		// (layout and paint containment: an independent formatting context, Contain 2 §3.2, §3.4)
-		return scrollContainer(s) || s.inner == BoxStyle.FLOW_ROOT || box.floating || box.absolute || s.containment.has(Layout) || s.containment.has(Paint)
-			|| box.parent.kind == Container && (inner == BoxStyle.FLEX || inner == BoxStyle.GRID);
+		return scrollContainer(s) && !viewportOverflow(box) || s.inner == BoxStyle.FLOW_ROOT || box.floating || box.absolute || s.containment.has(Layout)
+			|| s.containment.has(Paint) || box.parent.kind == Container && (inner == BoxStyle.FLEX || inner == BoxStyle.GRID);
+	}
+
+	// (the body whose overflow is the viewport's, the root's visible, neither contained, Overflow 3 §3.3: its own
+	// visible)
+	static function viewportOverflow(box:Box):Bool {
+		var r = box.parent;
+		return box.flags & Box.BODY != 0 && r != null && r.parent == null && !r.style.clips && r.style.containment == None
+			&& box.style.containment == None;
 	}
 
 	// (a formatting context's root a long document's cut goes into: an in-flow block in a block's flow or a flex
