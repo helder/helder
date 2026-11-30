@@ -10,14 +10,40 @@ import hxmc.Span;
 // key), the five scanline filters, Adam7 interlacing (PngCore's, the one
 // decoder, which ImageJobs runs as a GC-free job); animated PNGs' frames
 // (frames: APNG's regions, blends and disposals, as Chromium composes
-// them). Ancillary chunks other than tRNS (gamma, colour profiles) are
-// not applied. Errors are thrown as strings ("PngDecoder: ...").
+// them). A still's gAMA is applied where no sRGB or iCCP says otherwise;
+// colour profiles are not. Errors are thrown as strings ("PngDecoder: ...").
 class PngDecoder {
 	// the pixels: width * height * 4 bytes, rows top to bottom, straight alpha
 	// (an animated PNG's: its default image)
 	// (mem: where its pixels are; ImageMemory)
-	public static function decode(png:Bytes, ?mem:ImageMemory):{width:Int, height:Int, rgba:Bytes}
-		return ImageLimits.guard("PngDecoder", () -> still(png, mem ?? ImageMemory.gc));
+	public static function decode(png:Bytes, ?mem:ImageMemory):{width:Int, height:Int, rgba:Bytes} {
+		var out = ImageLimits.guard("PngDecoder", () -> still(png, mem ?? ImageMemory.gc));
+		gamma(png, out.rgba);
+		return out;
+	}
+
+	// (a gAMA chunk without sRGB or iCCP: the samples' light, sample ^ (1 / gamma), on an sRGB display, as
+	// Chromium shows it; a gamma of sRGB's about 1 / 2.2 left alone)
+	static function gamma(png:Bytes, out:Bytes) {
+		var r = new ByteReader(png), g = 0.0, at = 8;
+		while (r.has(at, 8)) {
+			var len = r.be32(at), name = r.string(at + 4, 4);
+			if (name == "sRGB" || name == "iCCP" || name == "IDAT" || len < 0) break;
+			if (name == "gAMA" && len == 4 && r.has(at + 8, 4)) g = r.be32(at + 8) / 100000;
+			at += 12 + len;
+		}
+		if (g <= 0 || Math.abs(g - 0.45455) < 0.01) return;
+		var lut = [for (k in 0...256) {
+			var light = Math.pow(k / 255, 1 / g);
+			var e = light <= 0.0031308 ? 12.92 * light : 1.055 * Math.pow(light, 1 / 2.4) - 0.055;
+			Math.round(Math.max(0, Math.min(1, e)) * 255);
+		}];
+		var i = 0;
+		while (i < out.length) {
+			for (c in i...i + 3) out.set(c, lut[out.get(c)]);
+			i += 4;
+		}
+	}
 
 	static function still(png:Bytes, mem:ImageMemory):{width:Int, height:Int, rgba:Bytes} {
 		var info = header(png);
