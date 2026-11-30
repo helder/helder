@@ -121,13 +121,14 @@ The dom agent:
      cache; the engine features to link (table layout, markers and
      counters, controls, images, SVG, parsers) and, only for openers, the
      cascade and every tag.
-   - **Report:** after DCE, so dead code doesn't count: each feature with
-     the places that activated it ("table layout: src/App.tsx:12:5
-     `<table>`, …") and its size from the size lane's symbols; each
-     opener as a compiler warning at its position ("the whole DOM and
-     cascade are linked here: `innerHTML` of a run-time string"), so it
-     shows in editors and `helder build`. Haxe and TypeScript sources
-     alike (the TS frontend passes tsgo's positions).
+   - **Report:** after DCE, so dead code doesn't count, short: a small
+     list of the features linked ("linked: table layout, markers"). Only
+     openers carry positions, as compiler warnings where the whole DOM and
+     cascade get linked ("src/App.tsx:40:7: innerHTML of a run-time
+     string links the whole DOM and cascade"), shown in editors and
+     `helder build`. Positions are kept for every fact, so a verbose mode
+     (each feature with the places that activated it, sizes) can come
+     later.
    - **Producers now:** the JSX renderer's macros (HtmlRenderer,
      HtmlTags), CssModule, CssInline, the TS frontend's JSX. **Later:**
      compiled JS scanned (React's `jsx()` calls, Solid's and Svelte's
