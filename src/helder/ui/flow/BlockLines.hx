@@ -504,6 +504,23 @@ class BlockLines {
 	// ---- fragments
 
 	// (lines from...to: a fragmentainer's part of them)
+	// (the first line's ::first-line box where it paints a background: its font's content area at the line's
+	// baseline, across the line's content, a box of that style)
+	function firstLineBox(space:Space, l:InlineLayout, k:Int, line:Int, root:Box) {
+		var style = firstLineOf(root);
+		if (style == null || style.backgroundColor >>> 24 == 0 && style.background == null) return;
+		var x0 = Math.POSITIVE_INFINITY, x1 = Math.NEGATIVE_INFINITY;
+		for (f in l.lineFragmentStart(k)...l.lineFragmentEnd(k)) {
+			if (l.x(f) < x0) x0 = l.x(f);
+			if (l.x(f) + l.fragmentWidth(f) > x1) x1 = l.x(f) + l.fragmentWidth(f);
+		}
+		if (x1 <= x0) return;
+		var fonts = space.fonts.inlines, id = fonts.idOf(BoxInline.styled(root, 0, style));
+		var ascent = fonts.ascent(id), descent = fonts.descent(id);
+		var box = new Box(Inline, style), frags = space.fragments, span = frags.add(Fragments.SPAN, box, x1 - x0, ascent + descent);
+		frags.adopt(line, span, x0, l.lineBaseline(k) - ascent);
+	}
+
 	function fragments(l:InlineLayout, built:Built, space:Space, frag:Int, ox:Float, oy:Float, constraints:InlineConstraints, from:Int,
 			to:Int):{height:Float, lines:Int, baseline:Float} {
 		var frags = space.fragments, c = built.content, glyphs = l.glyphs;
@@ -554,6 +571,9 @@ class BlockLines {
 				lines++;
 				baseline = top + l.lineBaseline(k);
 			}
+			// (a ::first-line's background: an inline box of its font around the line's content, under it, Pseudo-Elements 4
+			// §2.5)
+			if (k == 0 && l.from == null && l.lineFragmentEnd(k) > l.lineFragmentStart(k)) firstLineBox(space, l, k, line, root);
 			// (its marker first, the item's first child)
 			if (needsMarker && !l.lineEmpty(k)) {
 				markers(space, built.markers, line, l.lineBaseline(k), 0, rtl, constraints.width);
