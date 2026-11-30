@@ -142,6 +142,7 @@ class FontFile {
 		ascender = other.ascender;
 		descender = other.descender;
 		lineGap = other.lineGap;
+		overridden = other.overridden;
 		numGlyphs = other.numGlyphs;
 		weight = other.weight;
 		italic = other.italic;
@@ -185,8 +186,12 @@ class FontFile {
 	// the face at index of a font file's bytes (a collection has several)
 	// (unicode false: a face with no Unicode cmap read all the same, its glyph() 0 for every character; a PDF's subset fonts)
 	// (a WOFF or WOFF2 file: the sfnt it wraps, Woff)
+	// (its metrics @font-face's own: line-height normal their sum rounded, Chromium's)
+	public var overridden(default, null) = false;
+
 	// @font-face's ascent-, descent- and line-gap-override, in ems (NaN: the font's own)
 	public function overrideMetrics(ascent:Float, descent:Float, gap:Float) {
+		overridden = !Math.isNaN(ascent) || !Math.isNaN(descent) || !Math.isNaN(gap);
 		if (!Math.isNaN(ascent)) ascender = Math.round(ascent * unitsPerEm);
 		if (!Math.isNaN(descent)) descender = -Math.round(descent * unitsPerEm);
 		if (!Math.isNaN(gap)) lineGap = Math.round(gap * unitsPerEm);

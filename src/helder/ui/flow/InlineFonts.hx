@@ -120,8 +120,10 @@ class InlineFonts {
 		return xHeights[id - base];
 
 	// line-height: normal's
+	// (a face whose metrics @font-face overrides: their sum rounded, not each, as Chromium's)
 	public inline function normalLineHeight(id:Int, exact = false):Float
-		return ascent(id, exact) + descent(id, exact) + lineGap(id, exact);
+		return !exact && sets[id - base].first.overridden ? Math.round(ascents[id - base] + descents[id - base] + gaps[id - base]) : ascent(id, exact)
+			+ descent(id, exact) + lineGap(id, exact);
 
 	// (a font replaced since: every set made again)
 	// The styles asked for let go (a box tree made again: its styles are

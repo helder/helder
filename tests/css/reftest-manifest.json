@@ -8724,7 +8724,7 @@
 		"css/css-fonts/math-script-level-and-math-style/math-script-level-auto-and-math-style-005.tentative.html": {"pending":"generated: 9760 pixels differ (by up to 255)"},
 		"css/css-fonts/math-script-level-and-math-style/math-script-level-font-size-clamping-001.tentative.html": {"pending":"generated: 140 pixels differ (by up to 255)"},
 		"css/css-fonts/metrics-override-normal-keyword.html": {},
-		"css/css-fonts/metrics-override-small-lineheight.html": {"pending":"positioning: 30000 pixels differ (by up to 255)"},
+		"css/css-fonts/metrics-override-small-lineheight.html": {},
 		"css/css-fonts/oblique-last-resort-weight-selection.html": {},
 		"css/css-fonts/oblique-request-italic-only-family-no-crash.html": {},
 		"css/css-fonts/quoted-generic-ignored.html": {"pending":"generated: 59940 pixels differ (by up to 255)"},
