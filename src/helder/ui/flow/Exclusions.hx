@@ -76,6 +76,16 @@ class Exclusions {
 		low = Math.NaN;
 	}
 
+	// The floats from the from-th on moved down by dy (a box laid out above where its margins put it).
+	public function shift(from:Int, dy:Float) {
+		for (k in from...lefts.length) {
+			y0s[k] += dy;
+			y1s[k] += dy;
+		}
+		low = Math.NaN;
+		if (lefts.length > 0) lastTop = y0s[lefts.length - 1];
+	}
+
 	// The last n floats taken out again (a line's floats placed anew).
 	public function drop(n:Int) {
 		var k = lefts.length - n;
