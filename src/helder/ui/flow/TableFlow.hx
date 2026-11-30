@@ -535,6 +535,8 @@ class TableFlow implements FormattingContext {
 			ts.border[2] + BlockFlow.res(ts.padding[2], cb),
 			ts.border[3] + BlockFlow.res(ts.padding[3], cb)
 		];
+		// (a collapsed table's own parts of its outer lines: its backgrounds' and clip's borders, BoxPainter)
+		t.cellBorders = collapse ? edges : null;
 		var cols = g.columns;
 		var outerH = edges[1] + edges[3] + g.spacingH * Math.max(2, cols + 1);
 		var minW = outerH, maxW = outerH;

@@ -302,7 +302,8 @@ class BoxPainter {
 		}
 		// (a block's fragment in a fragmentainer: its start or end in another, box-decoration-break: slice)
 		var noTop = f.start(id) == Box.NO_START, noBottom = f.end(id) == Box.NO_END;
-		if (b != order.canvas || !propagate) Backgrounds.paint(p, s, x, y, w, h, image, area, false, false, noTop, noBottom, svg);
+		if (b != order.canvas || !propagate)
+			Backgrounds.paint(p, s, x, y, w, h, image, area, false, false, noTop, noBottom, svg, b.cellBorders, b.cellBorders == null || part != 0);
 		if (cells != null) p.restore();
 		Borders.shadows(p, s, x, y, w, h, true);
 		// (rows, columns and their groups have no borders of their own but collapsed; collapsed ones are the table's)
