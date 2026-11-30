@@ -170,7 +170,8 @@ class UiWindow {
 		drawnScale = s;
 		var bg = shown(), a = bg.a / 255;
 		ClearValue.set(pass.colors[0], bg.r / 255 * a, bg.g / 255 * a, bg.b / 255 * a, a);
-		renderer.tiles = false;
+		// (the document's layer drawn from tiles kept between frames: a scroll draws nothing anew)
+		renderer.tiles = true;
 		renderer.keep = false;
 		renderer.background = bg;
 		renderer.begin(device.width, device.height);

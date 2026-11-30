@@ -102,7 +102,10 @@ class Page {
 			this.options.counters = s -> DocumentView.counted != null ? DocumentView.counted(s) : new helder.css.CssNoCounters();
 		var d = document ?? new Document().implementation.createHTMLDocument();
 		view = new DocumentView(d, cascade ?? opener ?? compiled, this.options);
-		view.onChange = requestFrame;
+		view.onChange = () -> {
+			stale = true;
+			requestFrame();
+		};
 		pages.push(this);
 		// (its screen's size and size class: the page made last in it, SizeClass.current)
 		context = ScreenContext.current;
@@ -128,6 +131,7 @@ class Page {
 		for (p in pages) {
 			p.view.recascade(c);
 			p.laidWidth = Math.NaN;
+			p.stale = true;
 			p.requestFrame();
 		}
 	}
@@ -174,6 +178,7 @@ class Page {
 			var redo = view.update();
 			if (redo != DocumentView.NOTHING) {
 				stats.restyled(Timer.stamp() - t0, redo);
+				stale = true;
 				requestFrame();
 			}
 		}
@@ -184,6 +189,7 @@ class Page {
 			stats.laid(Timer.stamp() - t0);
 			laidWidth = width;
 			laidHeight = height;
+			stale = true;
 			requestFrame();
 		}
 		measure();
@@ -219,30 +225,55 @@ class Page {
 		needsFrame = false;
 		var g = Std.downcast(canvas, TextureCanvas);
 		if (g != null && g.keeps()) {
-			// (no layers yet: every frame drawn whole)
+			// (one layer yet: every frame drawn whole)
 			damage.clear();
 			damage.everything();
 			g.damage(damage);
 			g.redraw(0);
 		}
 		var t0 = Timer.stamp();
+		if (stale && view.order != null) record(canvas);
 		canvas.pushClip(0, 0, width, height, 0);
 		canvas.translate(-scrollX, -scrollY);
-		var x0 = scrollX, y0 = scrollY, x1 = scrollX + width, y1 = scrollY + height;
-		if (view.order != null) {
-			view.paints(y0, y1);
-			painter.begin(canvas, Math.ceil(Math.max(width, docWidth)), Math.ceil(Math.max(height, docHeight)), scale, x0, y0, x1, y1);
-			view.paint(painter, [x0, y0, x1, y1]);
-			painter.end();
-		}
+		// (the document's layer from its tiles where the renderer keeps them: a scroll draws nothing anew)
+		var r = helder.ui.draw.Renderer.of(canvas);
+		if (layer.list.length > 0 && (r == null || !r.layerTiles(layer))) layer.list.replay(canvas);
 		if (selection != null)
-			for (r in view.selection(selection.from, selection.to, y0, y1)) canvas.rect(r.x, r.y, r.width, r.height, 0, SELECTION, 0, 0);
+			for (q in view.selection(selection.from, selection.to, scrollY, scrollY + height)) canvas.rect(q.x, q.y, q.width, q.height, 0, SELECTION, 0, 0);
 		canvas.translate(scrollX, scrollY);
 		bar(canvas);
 		canvas.popClip();
 		if (g != null && g.keeps()) g.redraw(-1);
 		stats.painted(Timer.stamp() - t0, painter.rasters);
 	}
+
+	// the document recorded into its layer, whole (PaintSpans: what did not change copied from the last
+	// recording); its tiles drawn again
+	function record(canvas:Canvas) {
+		stale = false;
+		var l = layer, w = Math.max(width, docWidth), h = Math.max(height, docHeight);
+		l.list.target = canvas;
+		l.list.begin();
+		view.paints(0, h);
+		painter.begin(l.list, Math.ceil(w), Math.ceil(h), scale, 0, 0, w, h);
+		view.paint(painter, [0, 0, w, h]);
+		painter.end();
+		l.list.done();
+		@:privateAccess {
+			l.x0 = l.seenX0 = 0;
+			l.y0 = l.seenY0 = 0;
+			l.x1 = l.seenX1 = w;
+			l.y1 = l.seenY1 = h;
+			// (its tiles over the page's white: what HTML's canvas is under the document)
+			l.backdrop = 0xFFFFFFFF;
+			l.content++;
+			l.bump();
+		}
+	}
+
+	// (the document's paint layer, recorded again when what it paints changed: stale)
+	final layer = new helder.ui.draw.Layer(null, true);
+	var stale = true;
 
 	static inline var SELECTION:helder.gfx.Color = 0x663B82F6;
 
@@ -411,6 +442,7 @@ class Page {
 		if (view.order != null && view.scrollBy(x + scrollX, y + scrollY, deltaX, deltaY) != null) {
 			Page.accessEpoch++;
 			view.spans.fresh = true;
+			stale = true;
 			requestFrame();
 			return;
 		}
