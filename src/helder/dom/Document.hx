@@ -25,6 +25,10 @@ class Document extends Node {
 	var isHTML = false;
 	// bumped by every change to a child list or an attribute in the document: live collections' key
 	var version = 0;
+	// (its live NodeIterators: the removing steps move them)
+	var iterators:Array<NodeIterator> = [];
+	// (its live Ranges: the tree's steps move them)
+	var ranges:Array<Range> = [];
 	// the window whose document this is (a script's global), null for most documents
 	public var defaultView(default, null):Null<Window> = null;
 	// an engine's hooks on this document's changes (null: none)
@@ -177,6 +181,15 @@ class Document extends Node {
 		var parts = Names.extract(namespace, qualifiedName, true);
 		return Element.create(this, parts[2], parts[0], parts[1]);
 	}
+
+	public function createRange():Range
+		return new Range(this);
+
+	public function createNodeIterator(root:Node, whatToShow = NodeFilter.SHOW_ALL, ?filter:Node->Int):NodeIterator
+		return new NodeIterator(root, whatToShow, filter);
+
+	public function createTreeWalker(root:Node, whatToShow = NodeFilter.SHOW_ALL, ?filter:Node->Int):TreeWalker
+		return new TreeWalker(root, whatToShow, filter);
 
 	public function createDocumentFragment():DocumentFragment
 		return new DocumentFragment(this);

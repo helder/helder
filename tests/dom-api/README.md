@@ -28,16 +28,16 @@ path filter: those files' alone). bin/dom-api/report.md has every failure.
 <!-- counts -->
 | suite | subtests pass | subtests | files run |
 | --- | --- | --- | --- |
-| dom | 109 | 142 | 9 |
+| dom | 112 | 142 | 9 |
 | dom/abort | 33 | 35 | 4 |
 | dom/collections | 24 | 53 | 11 |
 | dom/events | 303 | 526 | 88 |
 | dom/lists | 181 | 189 | 5 |
-| dom/nodes | 3654 | 5712 | 307 |
+| dom/nodes | 7405 | 8640 | 309 |
 | dom/observable | 0 | 235 | 25 |
-| dom/ranges | 1 | 268 | 32 |
-| dom/traversal | 1 | 48 | 11 |
+| dom/ranges | 11929 | 17129 | 50 |
+| dom/traversal | 68 | 74 | 15 |
 | pointerevents | 210 | 350 | 75 |
 | uievents | 78 | 148 | 41 |
-| all | 4594 | 7706 | 608 |
+| all | 20343 | 27521 | 632 |
 <!-- /counts -->

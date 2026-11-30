@@ -410,6 +410,7 @@ class Element extends Node {
 	function attributeChanged(attr:Attr, old:Null<String>, value:Null<String>) {
 		var d = doc;
 		d.version++;
+		if (Node.record != null) Node.record("attributes", this, attr.localName, attr.namespaceURI, old, [], [], null, null);
 		if (d.observer != null) d.observer.attributeChanged(this, attr.namespaceURI, attr.localName, old, value);
 		d.depth++;
 		attributeChangeSteps(attr.localName, old, value, attr.namespaceURI);

@@ -98,7 +98,7 @@ async function runHelder(list, name) {
 }
 
 function program(list) {
-  const bodies = list.map((f, i) => `function __body${i}() {\n${f.scripts.join('\n;\n')}\n}`)
+  const bodies = list.map((f, i) => `function __body${i}() {\n${scoped(f.scripts.join('\n;\n'))}\n}`)
   return `${HARNESS}
 ${bodies.join('\n')}
 const __pages = ${JSON.stringify(list.map(f => f.page))}
@@ -109,6 +109,24 @@ async function __main() {
 __main()
 export {}
 `
+}
+
+// (eval of a string: harness.js's __eval, given the file's declared names)
+function scoped(text) {
+  if (!/\beval\b/.test(text)) return text
+  const names = new Set()
+  for (const m of text.matchAll(/\b(?:var|let|const)\s+([^;=]+?)(?:=|;|\bin\b|\bof\b)/g))
+    for (const n of m[1].split(',')) if (/^\s*[A-Za-z_$][\w$]*\s*$/.test(n)) names.add(n.trim())
+  for (const m of text.matchAll(/\bvar\s+([\w$\s,]+);/g)) for (const n of m[1].split(',')) if (n.trim()) names.add(n.trim())
+  for (const m of text.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)/g)) names.add(m[1])
+  const cases = [...names].filter(n => !/^(eval|arguments)$/.test(n)).map(n => `case ${JSON.stringify(n)}: return ${n}`).join('\n    ')
+  return text.replace(/\beval\s*\(/g, '__eval(__scope, ').replace(/\.map\(eval\)/g, '.map(x => __eval(__scope, x))') + `
+function __scope(name) {
+  switch (name) {
+    ${cases}
+  }
+  return globalThis[name]
+}`
 }
 
 // ---- the tests
@@ -230,6 +248,7 @@ function report() {
   fs.writeFileSync('bin/dom-api/report.md', `# WPT DOM API\n\n${table}\n\n## Not built (${refused.size})\n\n${[...refused].map(([id, why]) => `- ${id}: ${why.slice(0, 300)}`).join('\n')}\n\n## Failing\n\n${failing.map(l => `- ${l}`).join('\n')}\n`)
   console.log(table + `\n\n${refused.size} files not built; bin/dom-api/report.md has the failures`)
   console.log(`dom-api: ${pass} of ${all} subtests pass`)
+  if (!filters.length) fs.writeFileSync('bin/dom-api/last.json', JSON.stringify(passing))
   const passed = new Set(passing)
   const lost = [...required].filter(k => !passed.has(k) && (!filters.length || filters.some(x => k.includes(x))))
   if (bless) {

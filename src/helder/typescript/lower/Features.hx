@@ -33,7 +33,7 @@ class Features {
 		add("Dom", ["document", "window", "self", "EventTarget", "Event", "CustomEvent", "UIEvent", "MouseEvent", "PointerEvent", "KeyboardEvent",
 			"FocusEvent", "WheelEvent", "InputEvent", "ErrorEvent", "Node", "Element", "HTMLElement", "Document", "DocumentFragment", "Text", "Comment",
 			"DOMException", "DOMParser", "AbortController", "AbortSignal", "NodeList", "HTMLCollection", "addEventListener", "removeEventListener",
-			"dispatchEvent"]);
+			"dispatchEvent", "MutationObserver", "MutationRecord", "NodeFilter", "NodeIterator", "TreeWalker", "Range", "StaticRange"]);
 		add("All", ["globalThis"]);
 		m;
 	};

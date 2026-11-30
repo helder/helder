@@ -17,6 +17,10 @@ import helder.dom.HTMLCollection;
 import helder.dom.NamedNodeMap;
 import helder.dom.Node;
 import helder.dom.NodeList;
+import helder.dom.NodeFilter;
+import helder.dom.NodeFilter.Traversal;
+import helder.dom.NodeIterator;
+import helder.dom.TreeWalker;
 import helder.dom.NodeOrString;
 import helder.dom.ProcessingInstruction;
 import helder.dom.Text;
@@ -121,6 +125,19 @@ class Nodes {
 		op(d, "adoptNode", 1, (t, a) -> wrap(doc(t).adoptNode(nodeArg(a[0]))));
 		op(d, "createAttribute", 1, (t, a) -> wrap(doc(t).createAttribute(str(a[0]))));
 		op(d, "createAttributeNS", 2, (t, a) -> wrap(doc(t).createAttributeNS(ns(a[0]), str(a[1]))));
+		op(d, "createRange", 0, (t, _) -> wrap(doc(t).createRange()));
+		op(d, "createNodeIterator", 1, (t, a) -> {
+			var f = arg(a, 2);
+			var it = doc(t).createNodeIterator(nodeArg(a[0]), absent(arg(a, 1)) ? NodeFilter.SHOW_ALL : ulong(a[1]), filter(f));
+			it.given = f == null || absent(f) ? null : f;
+			return traversal(it, "NodeIterator");
+		});
+		op(d, "createTreeWalker", 1, (t, a) -> {
+			var f = arg(a, 2);
+			var w = doc(t).createTreeWalker(nodeArg(a[0]), absent(arg(a, 1)) ? NodeFilter.SHOW_ALL : ulong(a[1]), filter(f));
+			w.given = f == null || absent(f) ? null : f;
+			return traversal(w, "TreeWalker");
+		});
 		op(d, "createEvent", 1, (t, a) -> Dom.createEvent(str(a[0])));
 		op(d, "getElementById", 1, (t, a) -> wrap(doc(t).getElementById(str(a[0]))));
 		attr(d, "head", t -> wrap(doc(t).head));
@@ -265,8 +282,8 @@ class Nodes {
 		op(text, "splitText", 1, (t, a) -> wrap(self(t, Text).splitText(ulong(a[0]))));
 		attr(text, "wholeText", t -> self(t, Text).wholeText);
 		iface("CDATASection", "Text");
-		var pi = iface("ProcessingInstruction", "CharacterData");
-		attr(pi, "target", t -> self(t, ProcessingInstruction).target);
+		var pip = iface("ProcessingInstruction", "CharacterData");
+		attr(pip, "target", t -> self(t, ProcessingInstruction).target);
 		iface("Comment", "CharacterData", 0, (a, nt) -> {
 			var x = Dom.document.createComment(absent(arg(a, 0)) ? "" : str(a[0]));
 			var o = new JsDom(protoFor(nt, "Comment"), x);
@@ -330,6 +347,63 @@ class Nodes {
 		op(tl, "toString", 0, (t, _) -> tokens(t).value);
 		iterable(tl);
 
+		var nf = iface("NodeFilter", null);
+		var filters = ["FILTER_ACCEPT", "FILTER_REJECT", "FILTER_SKIP"];
+		for (i in 0...filters.length) constant(nf, filters[i], i + 1);
+		var shows = ["SHOW_ELEMENT", "SHOW_ATTRIBUTE", "SHOW_TEXT", "SHOW_CDATA_SECTION", "SHOW_ENTITY_REFERENCE", "SHOW_ENTITY", "SHOW_PROCESSING_INSTRUCTION",
+			"SHOW_COMMENT", "SHOW_DOCUMENT", "SHOW_DOCUMENT_TYPE", "SHOW_DOCUMENT_FRAGMENT", "SHOW_NOTATION"];
+		for (i in 0...shows.length) constant(nf, shows[i], 1 << i);
+		nf.setOwn("SHOW_ALL", 4294967295.0, Attr.READONLY | Attr.LOCKED);
+		(nf.getOwn("constructor") : JsObject).setOwn("SHOW_ALL", 4294967295.0, Attr.READONLY | Attr.LOCKED);
+
+		var ni = iface("NodeIterator", null);
+		inline function iter(t:Dynamic):NodeIterator
+			return self(t, NodeIterator);
+		attr(ni, "root", t -> wrap(iter(t).root));
+		attr(ni, "referenceNode", t -> wrap(iter(t).referenceNode));
+		attr(ni, "pointerBeforeReferenceNode", t -> iter(t).pointerBeforeReferenceNode);
+		attr(ni, "whatToShow", t -> (iter(t).whatToShow >>> 0 : Float));
+		attr(ni, "filter", t -> iter(t).given);
+		op(ni, "nextNode", 0, (t, _) -> wrap(iter(t).nextNode()));
+		op(ni, "previousNode", 0, (t, _) -> wrap(iter(t).previousNode()));
+		op(ni, "detach", 0, (t, _) -> undef());
+
+		var tw = iface("TreeWalker", null);
+		inline function walker(t:Dynamic):TreeWalker
+			return self(t, TreeWalker);
+		attr(tw, "root", t -> wrap(walker(t).root));
+		attr(tw, "whatToShow", t -> (walker(t).whatToShow >>> 0 : Float));
+		attr(tw, "filter", t -> walker(t).given);
+		attr(tw, "currentNode", t -> wrap(walker(t).currentNode), (t, v) -> walker(t).currentNode = nodeArg(v));
+		for (name in ["parentNode", "firstChild", "lastChild", "previousSibling", "nextSibling", "previousNode", "nextNode"]) op(tw, name, 0, (t, _) -> {
+			var w = walker(t);
+			return wrap(switch name {
+				case "parentNode": w.parentNode();
+				case "firstChild": w.firstChild();
+				case "lastChild": w.lastChild();
+				case "previousSibling": w.previousSibling();
+				case "nextSibling": w.nextSibling();
+				case "previousNode": w.previousNode();
+				case _: w.nextNode();
+			});
+		});
+
+		inline function pi(t:Dynamic):ProcessingInstruction
+			return self(t, ProcessingInstruction);
+		op(pip, "hasAttributes", 0, (t, _) -> pi(t).hasAttributes());
+		op(pip, "getAttributeNames", 0, (t, _) -> array(cast pi(t).getAttributeNames()));
+		op(pip, "getAttribute", 1, (t, a) -> pi(t).getAttribute(str(a[0])));
+		op(pip, "hasAttribute", 1, (t, a) -> pi(t).hasAttribute(str(a[0])));
+		op(pip, "setAttribute", 2, (t, a) -> {
+			pi(t).setAttribute(str(a[0]), str(a[1]));
+			return undef();
+		});
+		op(pip, "removeAttribute", 1, (t, a) -> {
+			pi(t).removeAttribute(str(a[0]));
+			return undef();
+		});
+		op(pip, "toggleAttribute", 1, (t, a) -> pi(t).toggleAttribute(str(a[0]), absent(arg(a, 1)) ? null : bool(a[1])));
+
 		var impl = iface("DOMImplementation", null);
 		inline function imp(t:Dynamic):DOMImplementation
 			return self(t, DOMImplementation);
@@ -338,6 +412,23 @@ class Nodes {
 		op(impl, "createHTMLDocument", 0, (t, a) -> wrap(imp(t).createHTMLDocument(absent(arg(a, 0)) ? null : str(a[0]))));
 		op(impl, "hasFeature", 0, (t, _) -> true);
 	}
+
+	// (a traversal's filter: a function, or an object's acceptNode, its answer an unsigned short)
+	static function filter(f:Dynamic):Null<Node->Int> {
+		if (f == null || absent(f)) return null;
+		if (!isObject(f)) return error("TypeError", "parameter 3 is not of type 'NodeFilter'.");
+		return n -> {
+			var r = isCallable(f) ? call1(f, undef(), wrap(n)) : {
+				var m = getNamed(f, "acceptNode");
+				if (!isCallable(m)) error("TypeError", "acceptNode is not a function");
+				call1(m, f, wrap(n));
+			}
+			return Std.int(toUint32(r)) & 0xFFFF;
+		}
+	}
+
+	static function traversal(x:Traversal, name:String):Dynamic
+		return x.script ?? (x.script = new JsDom(proto(name), x));
 
 	// (a namespace argument: the empty string is null)
 	static function ns(v:Dynamic):Null<String> {

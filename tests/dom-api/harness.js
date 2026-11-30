@@ -441,3 +441,98 @@ const test_driver = {
     self.send = () => Promise.reject(new Error('test_driver: no input yet'))
   }
 }
+
+// eval's stand-in for the expressions WPT's range tests keep as strings
+// ("[paras[0].firstChild, 0, testDiv, 1]"): names, members, indexes, calls,
+// array literals, numbers, strings; names from the file's scope
+function __eval(scope, src) {
+  if (typeof src !== 'string') return src
+  let at = 0
+  const space = () => { while (at < src.length && /\s/.test(src[at])) at++ }
+  const fail = () => { throw new SyntaxError('__eval: ' + src) }
+  const eat = c => {
+    space()
+    if (src[at] !== c) return false
+    at++
+    return true
+  }
+  const list = end => {
+    const items = []
+    if (eat(end)) return items
+    do { items.push(expr()) } while (eat(","))
+    if (!eat(end)) fail()
+    return items
+  }
+  const primary = () => {
+    space()
+    const c = src[at]
+    if (c === '[') {
+      at++
+      return list(']')
+    }
+    if (c === '(') {
+      at++
+      const v = expr()
+      if (!eat(')')) fail()
+      return v
+    }
+    if (c === '"' || c === "'") {
+      let end = at + 1, out = ''
+      while (src[end] !== c) {
+        if (src[end] === '\\') end++
+        out += src[end++]
+      }
+      at = end + 1
+      return out
+    }
+    if (c === '-') {
+      at++
+      return -postfix()
+    }
+    const num = /^\d+(\.\d+)?/.exec(src.slice(at))
+    if (num) {
+      at += num[0].length
+      return Number(num[0])
+    }
+    const id = /^[A-Za-z_$][\w$]*/.exec(src.slice(at))
+    if (!id) fail()
+    at += id[0].length
+    if (id[0] === 'null') return null
+    if (id[0] === 'undefined') return undefined
+    if (id[0] === 'true') return true
+    if (id[0] === 'false') return false
+    return scope(id[0])
+  }
+  const postfix = () => {
+    let v = primary(), self = undefined
+    while (true) {
+      space()
+      if (src[at] === '.') {
+        at++
+        const id = /^[A-Za-z_$][\w$]*/.exec(src.slice(at))
+        at += id[0].length
+        self = v
+        v = v[id[0]]
+      } else if (src[at] === '[') {
+        at++
+        const k = expr()
+        if (!eat(']')) fail()
+        self = v
+        v = v[k]
+      } else if (src[at] === '(') {
+        at++
+        v = v.apply(self, list(')'))
+        self = undefined
+      } else return v
+    }
+  }
+  const expr = () => {
+    let v = postfix()
+    while (eat('+')) v = v + postfix()
+    return v
+  }
+  const v = expr()
+  space()
+  if (at < src.length) fail()
+  return v
+}

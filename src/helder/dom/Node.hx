@@ -116,7 +116,9 @@ class Node extends EventTarget {
 				sibling = sibling.nextSibling;
 			}
 			if (buf != null) {
-				text.replaceData(text.data.length, 0, buf.toString());
+				var length = text.data.length;
+				text.replaceData(length, 0, buf.toString());
+				if (doc.ranges.length > 0) Range.merging(node, length);
 				while (node.nextSibling != sibling)
 					remove(node.nextSibling);
 			}
@@ -471,15 +473,46 @@ class Node extends EventTarget {
 		return node;
 	}
 
+	// what queues a mutation record (MutationObserver's, once one is made: linked by use)
+	@:noCompletion public static var record:Null<(String, Node, Null<String>, Null<String>, Null<String>, Array<Node>, Array<Node>, Null<Node>, Null<Node>) -> Void> = null;
+	// (a node leaving a parent: its observers' transient registrations)
+	@:noCompletion public static var leaving:Null<(Node, Node) -> Void> = null;
+	// (MutationObserver's registrations on this node)
+	@:noCompletion public var registered:Null<Array<Dynamic>> = null;
+
+	static function children(n:Node):Array<Node> {
+		var out = [], c = n.firstChild;
+		while (c != null) {
+			out.push(c);
+			c = c.nextSibling;
+		}
+		return out;
+	}
+
 	// the spec's insert: node (a fragment: its children) into parent before child
 	static function insert(node:Node, parent:Node, child:Null<Node>, suppressObservers = false) {
 		var document = parent.doc;
 		var first = node, last = node;
+		var added:Null<Array<Node>> = null;
+		if (record != null && !suppressObservers) {
+			added = node.nodeType == DOCUMENT_FRAGMENT_NODE ? children(node) : [node];
+			if (added.length == 0) added = null;
+			else if (node.nodeType == DOCUMENT_FRAGMENT_NODE) record("childList", node, null, null, null, [], added, null, null);
+		}
 		if (node.nodeType == DOCUMENT_FRAGMENT_NODE) {
 			first = node.firstChild;
 			last = node.lastChild;
 			if (first == null) return;
 			node.firstChild = node.lastChild = null;
+			var prev = child == null ? parent.lastChild : child.previousSibling;
+			if (document.ranges.length > 0) {
+				var count = 0, c = first;
+				while (c != null) {
+					count++;
+					c = c.nextSibling;
+				}
+				Range.inserted(parent, child, count);
+			}
 			var n = first;
 			while (n != null) {
 				var next = n.nextSibling;
@@ -490,11 +523,15 @@ class Node extends EventTarget {
 				n = next;
 			}
 			node.doc.version++;
+			if (added != null) record("childList", parent, null, null, null, added, [], prev, child);
 		} else {
 			// (a node new to the tree, of its document: no removal, no adoption to run)
 			if (node.parentNode != null || node.doc != document) adopt(node, document);
+			var prev = child == null ? parent.lastChild : child.previousSibling;
+			if (document.ranges.length > 0) Range.inserted(parent, child, 1);
 			link(node, parent, child);
 			if (document.observer != null) document.observer.inserted(parent, node);
+			if (added != null) record("childList", parent, null, null, null, added, [], prev, child);
 		}
 		document.version++;
 		if (document.selects > 0) steps(first, last, document);
@@ -551,22 +588,40 @@ class Node extends EventTarget {
 		ensurePreInsertValidity(node, parent, child, child, false);
 		var ref = child.nextSibling;
 		if (ref == node) ref = node.nextSibling;
+		var prev = child.previousSibling;
+		if (prev == node) prev = node.previousSibling;
+		var added = record == null ? [] : node.nodeType == DOCUMENT_FRAGMENT_NODE ? children(node) : [node];
+		if (record != null && node.nodeType == DOCUMENT_FRAGMENT_NODE && added.length > 0) record("childList", node, null, null, null, [], added, null, null);
 		adopt(node, parent.doc);
-		if (child.parentNode != null) remove(child, true);
+		var removed = [];
+		if (child.parentNode != null) {
+			removed.push(child);
+			remove(child, true);
+		}
 		insert(node, parent, ref, true);
+		if (record != null) record("childList", parent, null, null, null, added, removed, prev, ref);
 		return child;
 	}
 
 	static function replaceAll(node:Null<Node>, parent:Node) {
+		var removed = record == null ? [] : children(parent);
+		var added = record == null || node == null ? [] : node.nodeType == DOCUMENT_FRAGMENT_NODE ? children(node) : [node];
+		if (record != null && node != null && node.nodeType == DOCUMENT_FRAGMENT_NODE && added.length > 0) record("childList", node, null, null, null, [], added, null, null);
 		while (parent.firstChild != null)
 			remove(parent.firstChild, true);
 		if (node != null) insert(node, parent, null, true);
+		if (record != null && (added.length > 0 || removed.length > 0)) record("childList", parent, null, null, null, added, removed, null, null);
 	}
 
 	// the spec's remove
 	static function remove(node:Node, suppressObservers = false) {
 		var parent = node.parentNode;
 		var prev = node.previousSibling, next = node.nextSibling;
+		var its = node.doc.iterators;
+		if (its.length > 0) for (it in its) it.removing(node);
+		if (node.doc.ranges.length > 0) Range.removing(node, parent);
+		if (leaving != null) leaving(parent, node);
+		if (record != null && !suppressObservers) record("childList", parent, null, null, null, [], [node], prev, next);
 		if (prev == null) parent.firstChild = next else prev.nextSibling = next;
 		if (next == null) parent.lastChild = prev else next.previousSibling = prev;
 		node.parentNode = node.previousSibling = node.nextSibling = null;

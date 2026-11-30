@@ -79,6 +79,7 @@ class Bind {
 		try {
 			return f();
 		} catch (e:DOMException) {
+			if (e.name == "TypeError") return error("TypeError", e.message);
 			return throw wrap(e);
 		}
 	}

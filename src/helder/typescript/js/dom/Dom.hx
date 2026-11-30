@@ -62,6 +62,8 @@ class Dom {
 		wrap = object;
 		Events.setup();
 		Nodes.setup();
+		Observers.setup();
+		Ranges.setup();
 		var w = iface("Window", "EventTarget");
 		var ee = iface("ErrorEvent", "Event", 1, (a, nt) -> {
 			var d = dict(arg(a, 1));
@@ -161,6 +163,7 @@ class Dom {
 			var i:DOMImplementation = x;
 			return i.script ?? (i.script = new JsDom(proto("DOMImplementation"), i));
 		}
+		if (Std.isOfType(x, helder.dom.Range.AbstractRange)) return Ranges.object(x);
 		if (Std.isOfType(x, DOMException)) return new JsDom(proto("DOMException"), x);
 		if (Std.isOfType(x, AbortController)) return new JsDom(proto("AbortController"), x);
 		return x;

@@ -39,7 +39,9 @@ class Text extends CharacterData {
 		if (offset < 0 || offset > length) throw new DOMException("offset out of range", "IndexSizeError");
 		var count = length - offset;
 		var copy = new Text(doc, value.substr(offset, count));
-		if (parentNode != null) Node.insert(copy, parentNode, nextSibling);
+		var parent = parentNode;
+		if (parent != null) Node.insert(copy, parent, nextSibling);
+		if (doc.ranges.length > 0) Range.split(this, offset, copy, parent);
 		replaceData(offset, count, "");
 		return copy;
 	}

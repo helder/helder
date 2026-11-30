@@ -89,7 +89,9 @@ class CharacterData extends Node {
 		var length = value.length;
 		if (offset < 0 || offset > length) throw new DOMException("offset out of range", "IndexSizeError");
 		if (count < 0 || offset + count > length) count = length - offset;
+		if (Node.record != null) Node.record("characterData", this, null, null, value, [], [], null, null);
 		value = value.substr(0, offset) + data + value.substr(offset + count);
+		if (doc.ranges.length > 0) Range.replacedData(this, offset, count, data.length);
 		if (doc.observer != null) doc.observer.dataChanged(this);
 		changed();
 	}
