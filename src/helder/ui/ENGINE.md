@@ -42,47 +42,6 @@ and fast.
 - **Apps:** before the switch, nodes on the box tree were within 1.43× of helder.ui's own layout on every todo/mail operation (most at or under 1.35×), a todo of them alone +15% in size (6.31 MB native); the same screens through the DOM +45% / +53% wasm.
 - **Size work** (#456 sheets as data, #458 tables as data, #462 no run-time parsers, #474–#478 layouts, counters and the matcher only when used) ended at the engine's core; the rest is hxmc's code generation.
 
-## MVP: December 8, 2026
-
-`helder new` → TSX with plain HTML and CSS modules → a fast, small,
-accessible app with working form controls, on macOS, Windows, Linux and
-the web (wasm); `dom` merged into main, released to npm, with a new
-minimal site.
-
-In:
-1. **Core:** paint layers and the compositor (async scroll, scrollbars,
-   momentum); closed-world styles for what apps use (classes, states,
-   lists, simple descendant selectors; tables and exotic selectors may
-   take the cascade path).
-2. **Controls:** button, text input, textarea, checkbox, radio, select,
-   with real editing (selection, copy/paste, IME on each platform);
-   `dialog` and `popover` in the top layer.
-3. **Web APIs for day one:** typed DOM events in TypeScript,
-   requestAnimationFrame, matchMedia/prefers-color-scheme,
-   ResizeObserver, CSS transitions, the Clipboard API.
-4. **Signals as they are; `helder dev` hot reload on the DOM.**
-5. **Getting started:** the `helder new` template, `examples/ts-document`,
-   todo and counter rebuilt, a README-level guide.
-6. **Shipped:** the lanes that matter back on, CI green on every desktop
-   and wasm, `dom` merged into main, an npm release (published by the
-   user), a minimal site (getting started, the guide, the examples
-   running on the web).
-
-Out (after): the package/lib restructure, shadow roots and custom
-elements, Web Animations and `@keyframes`, gestures, actions/keymaps,
-other platform APIs (file pickers, notifications, `<canvas>` contexts),
-React/Preact, the other archived examples, most owed checks,
-accessibility bridges beyond macOS, mobile.
-
-Schedule: Dec 1–2 compositor and closed-world lists (dom agent); typed
-events, rAF, observers, matchMedia (platform agent). Dec 3–5 controls and
-text editing (dom); transitions, clipboard, popover/dialog (platform).
-Dec 5–6 `helder dev`, the template, ts-document, todo, the guide. Dec 6–7
-Windows/Linux/wasm passes (CI, Docker for Linux), the site. Dec 7 lanes
-and CI green, merge. Dec 8 release. If late, cut first: select's
-popup (native `<select>` look), IME beyond macOS and web (to CI-checked
-basics), the site to one page.
-
 ## Next
 
 The goal: a very fast UI kit on top of the DOM, with every platform API web
