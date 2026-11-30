@@ -59,6 +59,8 @@ package helder.ui.access;
 	public var rowIndex:Int = -1;
 	public var colIndex:Int = -1;
 	public var children:Array<Int> = [];
+	// a scroll container's (its content clipped to it)
+	public var scrolls:Bool = false;
 
 	// the same as another (an incremental update leaves it out)
 	public function equals(o:AccessNode):Bool {

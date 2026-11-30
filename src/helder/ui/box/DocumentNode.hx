@@ -101,9 +101,17 @@ class DocumentNode extends helder.ui.Node {
 		u.beforeUpdate.push(() -> if (ui == u) flush());
 	}
 
+	// (the mutations its accessibility tree last saw: one since, the tree built again)
+	var seen = -1;
+
 	function flush() {
 		if (view.styles == null) return;
 		view.watch();
+		var m = view.mutations();
+		if (m != seen) {
+			seen = m;
+			helder.ui.Ui.accessEpoch++;
+		}
 		var t0 = Timer.stamp();
 		var redo = view.update();
 		if (redo != DocumentView.NOTHING) stats.restyled(Timer.stamp() - t0, redo);
@@ -365,6 +373,7 @@ class DocumentNode extends helder.ui.Node {
 			return;
 		}
 		if (view.scrollBy(e.localX, e.localY, e.deltaX, e.deltaY) == null) return;
+		helder.ui.Ui.accessEpoch++;
 		layerChanged();
 		ui.requestFrame();
 		e.preventDefault();
@@ -501,6 +510,9 @@ class DocumentNode extends helder.ui.Node {
 			}
 		}
 		focusedElement = el;
+		helder.ui.Ui.accessEpoch++;
+		// (the window's focus here too: what the platform asks the focused element of)
+		if (el != null && ui != null && ui.focus != this) ui.setFocus(this);
 		if (was != null) {
 			DomInput.fire(was, new FocusEvent("blur", {relatedTarget: el}));
 			DomInput.fire(was, new FocusEvent("focusout", {bubbles: true, relatedTarget: el}));
@@ -543,6 +555,46 @@ class DocumentNode extends helder.ui.Node {
 			var a = link(focusedElement);
 			if (a != null) follow(a);
 		}
+	}
+
+	// ---- assistive technology (DocumentAccess: the document's tree as the node's parts)
+
+	var accessible:Null<DocumentAccess> = null;
+
+	@:noCompletion override public function accessParts():Null<Array<helder.ui.access.AccessNode>>
+		return (accessible ??= new DocumentAccess(this)).parts();
+
+	@:noCompletion override public function accessFocus():Int
+		return focusedElement == null || accessible == null ? accessId : accessible.idOf(focusedElement);
+
+	@:noCompletion override public function accessPartAction(id:Int, action:helder.ui.access.AccessAction, value:Null<String>):Bool {
+		var el = accessible?.element(id);
+		if (el == null) return false;
+		switch action {
+			case Click | Expand | Collapse | Select:
+				if (!DomInput.fire(el, new helder.dom.MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1}))) return true;
+				var a = link(el);
+				if (a != null) follow(a);
+			case Focus:
+				if (!takesFocus(el)) return false;
+				focusOn(el, true);
+			case SetValue:
+				if (value == null || (el.localName != "input" && el.localName != "textarea")) return false;
+				if (el.localName == "textarea") el.textContent = value else el.setAttribute("value", value);
+				DomInput.fire(el, new helder.dom.InputEvent("input", {bubbles: true, data: value, inputType: "insertReplacementText"}));
+			case ScrollIntoView:
+				reveal(el);
+			case Increment | Decrement:
+				// (as the arrow keys step it, at the element focused)
+				if (takesFocus(el)) focusOn(el, true);
+				var k = action == Increment ? "ArrowRight" : "ArrowLeft";
+				DomInput.fire(el, new helder.dom.KeyboardEvent("keydown", {bubbles: true, cancelable: true, composed: true, key: k, code: k}));
+				DomInput.fire(el, new helder.dom.KeyboardEvent("keyup", {bubbles: true, cancelable: true, composed: true, key: k, code: k}));
+			case _:
+				return false;
+		}
+		changed();
+		return true;
 	}
 
 	// An element scrolled to the top of the scroller around the node (a link to "#id")

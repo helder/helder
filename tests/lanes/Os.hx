@@ -236,6 +236,11 @@ class Os {
 			run(s, ["--swap"], ["HELDER_BACKGROUND" => "1"]);
 			for (m in ["1", "0"]) run(s, ["--resize"], ["HELDER_BACKGROUND" => "1", "HELDER_SYSTEM_LAYERS" => m]);
 		}
+		// (a window's HTML in NSAccessibility, in process: tests/ui/MacAccessCheck.hx)
+		if (GFX_TARGET.startsWith("macos-") && Sys.systemName() == "Mac") {
+			native('bin/ui/$GFX_TARGET/MacAccessCheck', uiCp().concat(["-main", "MacAccessCheck"]), GFX_TARGET);
+			run('bin/ui/$GFX_TARGET/MacAccessCheck', [], ["HELDER_BACKGROUND" => "1"]);
+		}
 	}
 
 	static function placesTrash() {

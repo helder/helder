@@ -20,6 +20,8 @@ class DocumentChanges implements DomObserver {
 	public var structure(default, null) = false;
 	// the texts changed, once each
 	public final texts:Array<CharacterData> = [];
+	// the changes seen, of any kind (what the accessibility tree reads: aria-* too)
+	public var count(default, null) = 0;
 
 	final document:Document;
 
@@ -42,16 +44,19 @@ class DocumentChanges implements DomObserver {
 	}
 
 	public function inserted(parent:Node, node:Node) {
+		count++;
 		restyle.inserted(parent, node);
 		if (node.nodeType != Node.COMMENT_NODE) structure = true;
 	}
 
 	public function removed(parent:Node, node:Node, previous:Null<Node>, next:Null<Node>) {
+		count++;
 		restyle.removed(parent, node, previous, next);
 		if (node.nodeType != Node.COMMENT_NODE) structure = true;
 	}
 
 	public function attributeChanged(el:Element, namespace:Null<String>, localName:String, old:Null<String>, value:Null<String>) {
+		count++;
 		restyle.attributeChanged(el, namespace, localName, old, value);
 		// (what the cascade alone reads: styled again; the rest (src, colspan, start...) the boxes' too)
 		if (namespace != null || !STYLED.exists(localName) && !StringTools.startsWith(localName, "data-")
@@ -62,12 +67,15 @@ class DocumentChanges implements DomObserver {
 		"lang" => true, "dir" => true, "hidden" => true];
 
 	public function dataChanged(node:CharacterData) {
+		count++;
 		restyle.dataChanged(node);
 		if (node.nodeType == Node.TEXT_NODE || node.nodeType == Node.CDATA_SECTION_NODE) {
 			if (texts.indexOf(node) < 0) texts.push(node);
 		}
 	}
 
-	public function stateChanged(el:Element, old:Int, value:Int)
+	public function stateChanged(el:Element, old:Int, value:Int) {
+		count++;
 		restyle.stateChanged(el, old, value);
+	}
 }

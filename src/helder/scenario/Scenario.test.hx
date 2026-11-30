@@ -265,8 +265,9 @@ function tests() {
 		equals([for (s in h.screens) s.name], ["S", "A"]);
 		equals([for (s in h.screens) s.scenario != null], [false, true]);
 	});
-	// (the steps find what they act on in the accessibility tree, which a page's HTML has none of yet)
-	for (t in [steps, rests, latched, scrolled, missing])
+	// (typing waits on HTML's text inputs (ENGINE.md item 4); latched reads ui's scroll views, scrolled
+	// overshoots a document's scroller (a wheel's glide), missing names the near miss of an input)
+	for (t in [steps, latched, scrolled, missing])
 		t.skip();
 	// (as wasm32-wasi the host's device is the browser's, which node has not)
 	#if (hxmc.target == "wasm32-wasi")
@@ -286,17 +287,17 @@ class Game implements helder.view.Markup {
 			items(l -> l.concat([draft()]));
 			draft("");
 		}
-		return <view flexGrow={1} rowGap={4}>
-			<button onPress={() -> taps(t -> t + 1)}>Add</button>
-			<field value={draft} aria-label="Item" onInput={e -> draft(e.text)} onKeyDown={e -> if (e.key == helder.ui.Key.ENTER) add()}/>
+		return <div style="display: flex; flex-direction: column; gap: 4px">
+			<button onClick={() -> taps(t -> t + 1)}>Add</button>
+			<input aria-label="Item" onInput={(e:helder.dom.InputEvent) -> draft(e.data ?? "")} onKeyDown={(e:helder.dom.KeyboardEvent) -> if (e.key == "Enter") add()}/>
 			<button>Twin</button>
 			<button>Twin</button>
-			<scroll role="list" aria-label="Rows" height={120} flexShrink={0}>
-				<For each={[for (i in 0...40) i]}>{i -> <button height={20} flexShrink={0} onPress={() -> picked(i())}>{'Row ${i()}'}</button>}</For>
-			</scroll>
-			<scroll role="list" aria-label="More" height={60} flexShrink={0}>
-				<For each={[for (i in 0...20) i]}>{i -> <view height={20} flexShrink={0}><text>{'More ${i()}'}</text></view>}</For>
-			</scroll>
-		</view>;
+			<div role="list" aria-label="Rows" style="overflow: auto; height: 120px; flex-shrink: 0">
+				<For each={[for (i in 0...40) i]}>{i -> <button style="display: block; height: 20px" onClick={() -> picked(i())}>{'Row ${i()}'}</button>}</For>
+			</div>
+			<div role="list" aria-label="More" style="overflow: auto; height: 60px; flex-shrink: 0">
+				<For each={[for (i in 0...20) i]}>{i -> <div style="height: 20px">{'More ${i()}'}</div>}</For>
+			</div>
+		</div>;
 	}
 }

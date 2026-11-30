@@ -643,6 +643,10 @@ class DocumentView {
 	// laid out again where they changed (LAYOUT), or the box tree made again
 	// (TREE: children inserted or removed, a display, float, position or
 	// generated content changed). What it redid, the most of it.
+	// the document's changes seen so far, of any kind (a count: what changed since is told by another)
+	public function mutations():Int
+		return changes == null ? 0 : changes.count;
+
 	public function update():Int {
 		var c = changes;
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;

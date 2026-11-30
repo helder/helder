@@ -87,11 +87,53 @@ class UiInspector implements Inspector {
 		node.component = n.sourceComponent;
 		#end
 		out.push(node);
+		parts(n, node, access, out);
 		for (c in n.children)
 			visit(c, node.id, depth + 1, path, op, access, out);
 		if (n.exits != null)
 			for (c in n.exits)
 				visit(c, node.id, depth + 1, path, op, access, out);
+	}
+
+	// (what n shows that is no Node: its accessibility parts (a document's elements), as nodes under it)
+	function parts(n:Node, node:InspectedNode, access:helder.ui.access.AccessTree, out:Array<InspectedNode>) {
+		var own = @:privateAccess n.accessId, mine = [for (id in access.order) if (id != own && access.node(id) == n) id];
+		if (mine.length == 0) return;
+		var parents = access.parents(), made = new Map<Int, Int>();
+		for (id in mine) {
+			var a = access.nodes.get(id), up = parents.get(id);
+			var label = a.role == helder.ui.access.Role.Label ? null : a.name == "" ? null : a.name;
+			var p:InspectedNode = {
+				id: nextId++,
+				parent: up != null && made.exists(up) ? made.get(up) : node.id,
+				depth: node.depth + 1,
+				tag: a.scrolls ? "scroll" : a.role.aria(),
+				path: node.path + "/" + a.role.aria(),
+				role: a.role.aria(),
+				label: label,
+				identifier: a.identifier,
+				text: a.role == helder.ui.access.Role.Label ? a.name : null,
+				value: a.value,
+				checked: a.checked,
+				selected: a.selected,
+				posInSet: a.posInSet,
+				setSize: a.setSize,
+				disabled: a.disabled,
+				x: a.x,
+				y: a.y,
+				width: a.width,
+				height: a.height,
+				opacity: node.opacity,
+				fill: null,
+				color: null,
+				hover: false,
+				press: false,
+				focus: access.focus == id,
+				transitioning: false
+			};
+			made.set(id, p.id);
+			out.push(p);
+		}
 	}
 
 	// "#rrggbb", "#rrggbbaa" when not opaque
