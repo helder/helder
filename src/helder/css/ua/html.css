@@ -248,9 +248,12 @@ table {
   border-spacing: 2px;
   border-collapse: separate;
   text-indent: initial;
+  /* (Chromium's, not the HTML standard's) */
+  border-color: gray;
 }
 td, th { padding: 1px; }
-th { font-weight: bold; }
+/* (HTML §15.3.8 centres a th whose parent's text-align is its initial value: here always) */
+th { font-weight: bold; text-align: center; }
 
 caption { text-align: center; }
 thead, tbody, tfoot, table > tr { vertical-align: middle; }
