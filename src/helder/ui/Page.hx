@@ -385,6 +385,12 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 	public function pointerMove(x:Float, y:Float, id = 0, pressure = 1.0, at = -1.0) {
 		pointerX = x;
 		pointerY = y;
+		var g = grabbed;
+		if (g != null) {
+			var to = g.start + ((g.down ? y : x) - g.from) * g.rate;
+			g.set(Math.max(0, Math.min(to, g.max)));
+			return;
+		}
 		var h = this.at(x, y);
 		var el = elementOf(h?.node);
 		hover(el, x, y);
@@ -451,6 +457,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		pointerY = y;
 		// (the primary button: 1, a script's 0; not the middle's or the secondary's)
 		if (button > 1) return false;
+		if (grab(x, y)) return true;
 		var h = this.at(x, y);
 		var el = elementOf(h?.node);
 		pressed = el;
@@ -471,6 +478,10 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 	}
 
 	public function pointerUp(x:Float, y:Float, button:Int, id = 0, at = -1.0) {
+		if (grabbed != null) {
+			grabbed = null;
+			return;
+		}
 		var el = pressed;
 		pressed = null;
 		var n = el;
@@ -552,6 +563,45 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 	}
 
 	final glides = new Map<{}, Glide>();
+
+	// (a scrollbar's thumb dragged: its axis, the pointer's and the offset's
+	// start, offset per point, how far it goes, and its setter)
+	var grabbed:Null<{down:Bool, from:Float, start:Float, rate:Float, max:Float, set:Float->Void}> = null;
+
+	// (a press on a scrollbar, the viewport's or a scroll container's, the
+	// innermost first: its thumb grabbed)
+	function grab(x:Float, y:Float):Bool {
+		for (l => q in sizes) {
+			// (where it is in the window: its ancestors' scrolls and the viewport's taken off)
+			var dx = -scrollX, dy = -scrollY, p = @:privateAccess l.parent;
+			while (p != null && p != top) {
+				var o = view.scrolls.get(keys.get(p));
+				if (o != null) {
+					dx -= o[0];
+					dy -= o[1];
+				}
+				p = @:privateAccess p.parent;
+			}
+			var key = keys.get(l), o = view.scrolls.get(key) ?? [0.0, 0.0];
+			if (grabIn(x, y, q[0] + dx, q[1] + dy, q[2], q[3], q[4], q[5], o[0], o[1], (sx, sy) -> scrolled(key, sx, sy))) return true;
+		}
+		return grabIn(x, y, 0, 0, width, height, docWidth, docHeight, scrollX, scrollY, scrollTo);
+	}
+
+	function grabIn(px:Float, py:Float, x:Float, y:Float, w:Float, h:Float, ew:Float, eh:Float, sx:Float, sy:Float, set:(x:Float, y:Float) -> Void):Bool {
+		if (px < x || py < y || px > x + w || py > y + h) return false;
+		if (eh > h + 0.5 && px >= x + w - 10) {
+			var t = Math.max(24, h * h / eh);
+			grabbed = {down: true, from: py, start: sy, rate: (eh - h) / (h - t), max: eh - h, set: v -> set(sx, v)};
+			return true;
+		}
+		if (ew > w + 0.5 && py >= y + h - 10) {
+			var t = Math.max(24, w * w / ew);
+			grabbed = {down: false, from: px, start: sx, rate: (ew - w) / (w - t), max: ew - w, set: v -> set(v, sy)};
+			return true;
+		}
+		return false;
+	}
 
 	// ---- the selection
 

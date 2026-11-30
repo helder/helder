@@ -47,6 +47,21 @@ function tests() {
 			equals([still, mid > 0 && mid < 120 ? 1 : 0, page.scrollY], [0, 1, 120]);
 		});
 
+		test("a scrollbar's thumb dragged: the viewport scrolled as far as it moved", () -> {
+			HtmlRenderer.styleValue(null);
+			var page = new Page(200, 100);
+			var tall = page.document.createElement("div");
+			tall.setAttribute("style", "height:400px");
+			page.document.body.setAttribute("style", "margin:0");
+			page.document.body.append(tall);
+			page.update();
+			page.pointerDown(196, 5, 1);
+			page.pointerMove(196, 30);
+			page.pointerUp(196, 30, 1);
+			// (a thumb of 25 points: 75 of travel for 300 of scroll)
+			equals(page.scrollY, 100);
+		});
+
 		test("a scroll container's content its own layer: scrolled, moved, not recorded again", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);
