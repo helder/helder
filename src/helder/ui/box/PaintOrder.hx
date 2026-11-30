@@ -513,7 +513,8 @@ class PaintOrder {
 		}
 		for (k in 0...c.floats.length) {
 			state = c.floatState[k];
-			context(c.floats[k], c.floatX[k], c.floatY[k], true);
+			var prepared = c.floatGroups[k];
+			if (prepared == null) context(c.floats[k], c.floatX[k], c.floatY[k], true) else paintContext(c.floats[k], c.floatX[k], c.floatY[k], prepared);
 		}
 		for (k in 0...c.inlines.length) {
 			state = c.inlineState[k];
@@ -691,6 +692,15 @@ class PaintOrder {
 						c.floatX.push(kx);
 						c.floatY.push(ky);
 						c.floatState.push(boxState);
+						// (its positioned descendants the enclosing context's, CSS 2.1 Appendix E: collected now, into it)
+						var prepared:Null<Collected> = null;
+						if (containsDeferred(k)) {
+							var saved = state;
+							state = boxState;
+							prepared = collectContext(k, kx, ky, true, scope);
+							state = saved;
+						}
+						c.floatGroups.push(prepared);
 					} else {
 						var saved = state;
 						state = boxState;
@@ -761,6 +771,7 @@ private class Collected {
 	public final floatX:Array<Float> = [];
 	public final floatY:Array<Float> = [];
 	public final floatState:Array<Int> = [];
+	public final floatGroups:Array<Null<Collected>> = [];
 	public final inlines:Array<Int> = [];
 	public final inlineStep:Array<Int> = [];
 	public final inlineX:Array<Float> = [];
@@ -788,6 +799,7 @@ private class Collected {
 		floatX.resize(0);
 		floatY.resize(0);
 		floatState.resize(0);
+		floatGroups.resize(0);
 		inlines.resize(0);
 		inlineStep.resize(0);
 		inlineX.resize(0);
