@@ -20,6 +20,22 @@ Gaps:
 - The document is one helder.ui node and one layer: a change to one row records the visible part of the document again (paint ~0.2 ms here), where helder.ui's nodes recorded and damaged the changed node alone.
 - Rows added: 31 ms of restyle for 4,000 elements (the matcher on every element), the closed-world styles' target (item 3.2).
 
+## Closed world (helder.ui nodes)
+
+2026-11-30, after closed-world styles: the bench's module is all StyleModule holds, so the document is shown as helder.ui nodes (HtmlNodes) with no cascade; `OPEN=1` builds the cascade's (HtmlOpen). One run each, update and frame ms:
+
+| operation | closed: update | closed: frame | open: update | open: frame |
+| --- | ---: | ---: | ---: | ---: |
+| load to the first frame | 22.57 | 88.52 | 15.35 | 72.09 |
+| a row's text changed | 0 | 2.52 | 0.55 | 3.49 |
+| rows hovered | 0 | 2.50 | 0.02 | 3.11 |
+| a row's class toggled | 0 | 2.58 | 0.02 | 3.00 |
+| scroll, 100 px a frame | 0 | 2.58 | 0 | 2.55 |
+| resize 800 ↔ 700 wide | 0.81 | 3.71 | 0.20 | 3.54 |
+| 1,000 rows added | 37.18 | 40.29 | 32.24 | 36.24 |
+
+The closed world's update for a change is ui's (layout and paint per node, at draw); its load and resize lay out 12,003 nodes through NodeBoxes, slower than the engine's own boxes, and its mount allocates more (17.5 MB against 5.5 MB): the next layout and allocations pass. Live heap with 2,000 rows: 51 MB closed, 32 MB open.
+
 ## Against GPUI
 
 tests/bench/gpui (`cargo test --release -- --nocapture`, gpui 0.2.2 from crates.io, runtime shaders), the same 1,000 rows and operations, 2026-11-30 on the same Mac, both release builds. GPUI's test platform lays out and paints into a scene without a GPU: its numbers compare with helder's engine column (DocumentNode's restyle, layout and paint recording), not with the frame column, which adds the GPU's draw and its read back. GPUI renders and lays out the whole view each frame (immediate mode), so a one-row change costs a full frame there.
