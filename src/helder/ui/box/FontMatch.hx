@@ -114,7 +114,7 @@ class FontMatch {
 			while (source.match(rest)) {
 				rest = source.matchedRight();
 				var ref = source.matched(2).trim();
-				var bytes = if (source.matched(1) == "url") load(helder.css.CssUrl.resolve(r.url, ref)) else {
+				var bytes = if (source.matched(1) == "url") StringTools.startsWith(ref, "data:") ? dataUrl(ref) : load(helder.css.CssUrl.resolve(r.url, ref)) else {
 					var f = system.named(ref);
 					f != null && f.family.toLowerCase() == ref.toLowerCase() ? f.data : null;
 				}
@@ -128,6 +128,14 @@ class FontMatch {
 				break;
 			}
 		}
+	}
+
+	// (a data: URL's bytes, base64 or as written; null: not one)
+	static function dataUrl(url:String):Null<Bytes> {
+		var comma = url.indexOf(",");
+		if (comma < 0) return null;
+		var head = url.substring(5, comma), body = url.substr(comma + 1);
+		return try StringTools.endsWith(head, ";base64") ? haxe.crypto.Base64.decode(~/\s+/g.replace(body, "")) : Bytes.ofString(StringTools.urlDecode(body)) catch (_:Dynamic) null;
 	}
 
 	static function unquote(s:String):String
