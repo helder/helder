@@ -234,12 +234,12 @@ class TableFlow implements FormattingContext {
 			var s = b.style.model();
 			var d = delta(g, cell);
 			var min = b.minContent + d, max = b.maxContent + d;
-			col.min = Math.max(col.min, min);
 			switch s.width {
-				// (a cell's width: its column's max-content, at least its min-content)
+				// (a cell's width: its column's max-content, at least its min-content; its min-content its content's, not
+				// the width, which a narrow table may take from it, as Chromium's)
 				case Px(v):
 					// (a specified width cannot shrink an auto-layout column below its unbreakable content)
-					min = Math.max(min, flow.contentSizes(b, space).min + d);
+					min = flow.contentSizes(b, space).min + d;
 					col.min = Math.max(col.min, min);
 					col.fixed = true;
 					switch s.maxWidth {
@@ -248,9 +248,11 @@ class TableFlow implements FormattingContext {
 					}
 					col.max = Math.max(col.max, Math.max(min, s.borderBox ? v : v + bpx(b) + d));
 				case Percent(p):
+					col.min = Math.max(col.min, min);
 					col.pct = Math.max(col.pct, p);
 					col.max = Math.max(col.max, max);
 				case _:
+					col.min = Math.max(col.min, min);
 					col.max = Math.max(col.max, max);
 			}
 		}
