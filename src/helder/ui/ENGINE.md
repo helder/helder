@@ -92,7 +92,20 @@ makes redundant is deleted, not kept beside it.
       keep the world closed. What opens it (combinators and structural
       selectors, class names from strings, CSS or HTML loaded at run
       time) is compiled to targeted checks or links the full matcher by
-      use, and the build reports what each such selector costs;
+      use, and the build reports what each such selector costs.
+      Design (2026-11-30): in a closed world each element of the window's
+      document is shown by a helder.ui Node whose typed `Style` is
+      compiled at build time (a tag's defaults, its module classes'
+      Styles by state as StyleModule compiles them, its literal inline
+      style), laid out by NodeBoxes and painted, damaged and layered per
+      node as helder.ui's nodes are; the DOM stays the source of truth
+      (a DomObserver keeps the nodes in step: inserted, removed,
+      class/style/text changed), events come back as the DOM's,
+      accessibility from HtmlAccess without a cascade. The run-time
+      cascade (DocumentNode and CssStyles) is installed only by what
+      opens the world (a style string made at run time, `<style>`,
+      `innerHTML`/the parser, `createElement` of a name known at run
+      time). Target: a CSS-module counter at or under main's 5.74 MB;
    3. style sharing for repeated elements (Blink's matched-properties
       cache), static subtrees as templates;
    4. shadow roots as the cascade boundary for components;
