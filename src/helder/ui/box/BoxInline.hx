@@ -96,8 +96,9 @@ class BoxInline implements InlineStyle {
 	public function fontFamilies():Array<String>
 		return t.families;
 
+	// (small caps' size whole pixels, as Chromium's on Linux)
 	public function fontSize():Float
-		return t.size * scale;
+		return scale == 1 ? t.size : Math.round(t.size * scale);
 
 	public function fontWeight():Int
 		return t.weight;
