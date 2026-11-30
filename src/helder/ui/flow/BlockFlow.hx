@@ -627,7 +627,8 @@ class BlockFlow implements FormattingContext {
 				if (monolithic(c)) c.flags = before > 0 ? c.flags | Box.SLICED : c.flags & ~Box.SLICED;
 				frags.adopt(frag, cf, bl + pl + shift + c.marginLeft + off.x, bt + pt + at + off.y);
 				empty = false;
-				var b = frags.baseline(cf);
+				// (a table's no last line box of the block's: an inline-block of one on its bottom edge, as Chromium's)
+				var b = c.kind == TableWrapper ? Math.NaN : frags.baseline(cf);
 				if (!Math.isNaN(b)) baseline = at + b + off.y;
 				y = at + frags.height(cf);
 				if (fr != null) fr.placed(space.pageTop + bt + pt + y);

@@ -7107,7 +7107,7 @@
 		"css/CSS2/tables/table-layout-applies-to-001.xht": {},
 		"css/CSS2/tables/table-layout-applies-to-002.xht": {},
 		"css/CSS2/tables/table-layout-applies-to-003.xht": {"pending":"tables: 21 pixels differ from Chromium's"},
-		"css/CSS2/tables/table-layout-applies-to-005.xht": {"pending":"tables: 2234 pixels differ from Chromium's"},
+		"css/CSS2/tables/table-layout-applies-to-005.xht": {},
 		"css/CSS2/tables/table-layout-applies-to-006.xht": {},
 		"css/CSS2/tables/table-layout-applies-to-007.xht": {},
 		"css/CSS2/tables/table-layout-applies-to-008.xht": {},
