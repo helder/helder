@@ -1,15 +1,21 @@
 package markup;
 
 import helder.test.Test;
-import helder.web.Static;
+import helder.view.Render;
 import markup.Widgets;
 
 function Badge():helder.view.View
 	return <b>new</b>;
 
+function html(v:helder.view.View):String {
+	var d = new helder.dom.Document().implementation.createHTMLDocument();
+	Render.render(v, d.body);
+	return d.body.innerHTML;
+}
+
 function tests() {
 	test("markup in module-level functions, without implements Markup", () -> {
-		equals(Static.render(Widgets.Panel({title: "hello"})), '<div class="panel"><span class="label">hello</span><span>plain</span></div>');
-		equals(Static.render(Badge()), "<b>new</b>");
+		equals(html(Widgets.Panel({title: "hello"})), '<div class="panel"><span class="label">hello</span><span>plain</span></div>');
+		equals(html(Badge()), "<b>new</b>");
 	});
 }

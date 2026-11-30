@@ -130,15 +130,6 @@ class Plan<E> {
 	static function clean(cs:Array<PNode>):Array<PNode>
 		return [for (c in cs) if (exprNotEmpty(c)) c];
 
-	// the neutral elements: ui's own (helder.view.Vocabulary), a page's
-	// renderer realising them as its elements. In ui's literals and
-	// single-source ones (@:neutral) helder's elements and HTML's of the
-	// table (button, p, h2...); in another's helder's own alone, the rest
-	// the renderer's own (a page's button; natively ui's button still,
-	// NodeRenderer making HTML's names as it does)
-	function isNeutral(name:String):Bool
-		return renderer == UI || renderer == null && target.singleSource() ? Vocabulary.isElement(name) : Vocabulary.anywhere(name);
-
 	// a component's tag: dotted, or capitalized
 	public static function isComponent(name:String):Bool {
 		var last = name.split(".").pop();
@@ -158,22 +149,10 @@ class Plan<E> {
 	// attributes, its children; one its renderer does not list (@:elements) an error
 	function element(name:String, attrs:Array<PAttr>, children:Array<PNode>, at:Int, parent:E, top:Bool):Array<E> {
 		twice(name, attrs);
-		// (<svg>: ui's an image of the drawing, its shapes fixed when
-		// compiled; another renderer's (a page's DOM) SVG's elements; an
-		// agnostic literal's both, each renderer its own: target.choose)
-		if (name == "svg" && renderer == UI) return svg(attrs, children, at, parent, top);
-		if (name == "svg" && renderer == null && fixed(attrs.filter(a -> DRAWING.indexOf(a.name) >= 0), children))
-			return target.choose(UI, svg(attrs, children, at, parent, top), made(name, attrs, children, at, parent, top));
 		return made(name, attrs, children, at, parent, top);
 	}
 
 	function made(name:String, attrs:Array<PAttr>, children:Array<PNode>, at:Int, parent:E, top:Bool):Array<E> {
-		// (a tag none of ui's elements is: in ui's literals an error, the one
-		// meant named; a prefix (view:button) in any)
-		if (target.checked()) {
-			var bad = Vocabulary.tag(name, renderer != UI);
-			if (bad != null) target.error(bad, {at: at, length: name.length});
-		}
 		if (renderer != null) {
 			var els = target.elements(renderer);
 			if (els != null && els.indexOf(name) < 0)
@@ -188,11 +167,8 @@ class Plan<E> {
 				}
 		}
 		var v = fresh("e");
-		imageVar = v;
 		var e = target.ident(v);
-		var neutral = isNeutral(name);
-		if (neutral && target.checked()) words(name, attrs);
-		var create = neutral ? target.call(Neutral, "element", [target.string(name)], null) : target.call(Host, "createElement", [target.string(name)], null);
+		var create = target.call(Host, "createElement", [target.string(name)], null);
 		// (its fixed attributes set once, on a template its mounts clone: where the renderer clones, not live)
 		var made:Null<E> = null;
 		if (renderer != null && !target.liveOn() && target.clones(renderer)) {
@@ -200,7 +176,7 @@ class Plan<E> {
 			if (fixed.length > 0) {
 				var tv = v + "_t", make = [target.declare(tv, create, null)];
 				for (a in fixed) {
-					var s = attr(target.ident(tv), a, neutral ? name : null, name);
+					var s = attr(target.ident(tv), a, name);
 					if (s != null) make.push(s);
 				}
 				made = target.template(v, at, make, tv);
@@ -214,7 +190,7 @@ class Plan<E> {
 		var located = target.located(e, at);
 		if (located != null) out.push(located);
 		for (a in attrs) {
-			var s = attr(e, a, neutral ? name : null, name);
+			var s = attr(e, a, name);
 			if (s != null) out.push(s);
 		}
 		var kids = clean(children);
@@ -241,81 +217,6 @@ class Plan<E> {
 			case ASpread(_, _): false;
 		}
 	}
-
-	// ui's renderer
-	public static inline final UI = "helder.ui.view.NodeRenderer";
-
-	// an <svg>'s own attributes that are the drawing's (the rest the image's:
-	// its size, color for currentColor, layout, label, opacity, transform)
-	static final DRAWING = ["xmlns", "version", "viewBox", "preserveAspectRatio", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width",
-		"stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity", "clip-rule"];
-
-	// <svg> as an image (ui's <image src>): its shapes and their attributes
-	// fixed, read as SVG when compiled (target.drawing), its own
-	// attributes the image's but the drawing's (DRAWING; width and height
-	// both's, its size as drawn when it has no viewBox)
-	function svg(attrs:Array<PAttr>, children:Array<PNode>, at:Int, parent:E, top:Bool):Array<E> {
-		var node = [], drawing = [];
-		for (a in attrs) {
-			if (DRAWING.indexOf(a.name) >= 0) drawing.push(a) else node.push(a);
-			if ((a.name == "width" || a.name == "height") && a.value.match(AStatic(_))) drawing.push(a);
-		}
-		var text = "<svg" + (Lambda.exists(drawing, a -> a.name == "xmlns") ? "" : ' xmlns="http://www.w3.org/2000/svg"');
-		text += svgAttrs("svg", drawing) + ">";
-		for (c in children)
-			text += svgText(c);
-		var out = element("image", node, [], at, parent, top);
-		var e = target.ident(imageVar);
-		out.push(target.call(Neutral, "property", [e, target.string("image"), target.string("src"), hole(target.drawing(text + "</svg>", {at: at, length: 3}))],
-			{at: at, length: 3}));
-		return out;
-	}
-
-	// (an agnostic <svg> whose drawing is fixed: its own drawing attributes and every shape's
-	// strings, no {...}; another, drawn when it runs, stays SVG's elements, ui's none)
-	static function fixed(attrs:Array<PAttr>, children:Array<PNode>):Bool {
-		for (a in attrs)
-			if (!a.value.match(AStatic(_) | AFlag)) return false;
-		for (c in children)
-			switch c.kind {
-				case PElement(_, as, cs, _):
-					if (!fixed(as, cs)) return false;
-				case PFragment(cs):
-					if (!fixed([], cs)) return false;
-				case PExpr(_, _):
-					return false;
-				case PText(_):
-			}
-		return true;
-	}
-
-	// (the last element made's local)
-	var imageVar = "";
-
-	function svgAttrs(tag:String, attrs:Array<PAttr>):String {
-		var s = "";
-		for (a in attrs) {
-			var v = switch a.value {
-				case AStatic(v): StringTools.htmlEscape(v, true);
-				case AFlag: "";
-				case _: target.error("markup: <" + tag + ">'s " + a.name + " is fixed when compiled, a drawing's: a string (a drawing made when the program runs: Svg.read)",
-						{at: a.at, length: a.name.length});
-			}
-			s += " " + a.name + '="' + v + '"';
-		}
-		return s;
-	}
-
-	function svgText(n:PNode):String
-		return switch n.kind {
-			case PElement(name, attrs, children, at):
-				var s = "<" + name + svgAttrs(name, attrs);
-				var inner = [for (c in children) svgText(c)].join("");
-				s + (inner == "" ? "/>" : ">" + inner + "</" + name + ">");
-			case PFragment(children): [for (c in children) svgText(c)].join("");
-			case PText(t): StringTools.trim(t) == "" ? "" : StringTools.htmlEscape(t);
-			case PExpr(_, at): target.error("markup: an <svg>'s shapes are fixed when compiled: no {...} in them (a drawing made when the program runs: Svg.read)", {at: at, length: 1});
-		}
 
 	// children into parent before before (pushed to out), runs of text and
 	// holes joined (span: in an element that holds text, as spans; end: the
@@ -409,11 +310,10 @@ class Plan<E> {
 		}].join(""));
 
 	// an attribute's statement (null: none, as key)
-	function attr(e:E, a:PAttr, ?tag:String, ?element:String):Null<E> {
+	function attr(e:E, a:PAttr, ?element:String):Null<E> {
 		var name = a.name;
 		var event = StringTools.startsWith(name, "on") && name.length > 2;
 		var ap = {at: a.at, length: name.length};
-		if (tag != null) return neutralAttr(e, a, tag, event, ap);
 		// (a prop of its own typed setter: Renders' @:setters)
 		if (!event && renderer != null && element != null && name != "ref" && name != "key" && name != "style" && !a.value.match(ASpread(_, _))
 			&& target.typedProp(renderer, element, name))
@@ -512,30 +412,13 @@ class Plan<E> {
 	function liveAttr0(value:E, at:LiveAt, name:String):Null<E>
 		return !target.liveOn() || Live.fixed(name) ? null : target.live(value, at);
 
-	// a neutral element's attributes and events against markup's words
-	// (Vocabulary): a name it does not take an error, the one meant named;
-	// React's (htmlFor, className) a warning, set as HTML's
-	function words(tag:String, attrs:Array<PAttr>)
-		for (a in attrs) {
-			var n = a.name, where = {at: a.at, length: n.length};
-			if (a.value.match(ASpread(_, _)) || n == "key" || n == "ref" || n == "style") continue;
-			var bad = isEvent(n) ? Vocabulary.event(tag, n) : Vocabulary.attribute(tag, n);
-			if (bad == null) bad = switch a.value {
-				case AStatic(v): Vocabulary.value(n, v);
-				case _: null;
-			}
-			if (bad != null) target.error(bad, where);
-			var react = Vocabulary.react(n);
-			if (react != null) target.warning(react, where);
-		}
-
 	// an attribute given twice an error: the renderer would keep one of them
 	// silently (htmlFor and for, tab-index and tabIndex one name)
 	function twice(tag:String, attrs:Array<PAttr>) {
 		var seen = new Map<String, Bool>();
 		for (a in attrs) {
 			if (a.value.match(ASpread(_, _))) continue;
-			var n = Vocabulary.camel(Vocabulary.canonical(a.name));
+			var n = same(a.name);
 			if (!seen.exists(n)) {
 				seen[n] = true;
 				continue;
@@ -545,57 +428,17 @@ class Plan<E> {
 		}
 	}
 
+	// (one attribute's names as one: className and class, tab-index and tabIndex)
+	static function same(name:String):String {
+		var n = name == "className" ? "class" : name == "htmlFor" ? "for" : name;
+		if (n.indexOf("-") < 0) return n;
+		var parts = n.split("-");
+		return parts[0] + [for (p in parts.slice(1)) p.charAt(0).toUpperCase() + p.substr(1)].join("");
+	}
+
 	// (onPress, not one's own word that starts so: "once", "only")
 	static function isEvent(n:String):Bool
 		return StringTools.startsWith(n, "on") && n.length > 2 && n.charAt(2) != n.charAt(2).toLowerCase();
-
-	// a neutral element's attribute: through the renderer's neutral functions where it has them
-	function neutralAttr(e:E, a:PAttr, tag:String, event:Bool, ap:Where):Null<E> {
-		var name = Vocabulary.canonical(a.name);
-		if (name == "key") return null;
-		return switch a.value {
-			case AStatic(_) | AFlag:
-				var v = switch a.value {
-					case AStatic(s): target.string(s);
-					case _: target.bool(true);
-				}
-				var live = event || envValue(a.value) ? null : liveAttr(name, v, LAttr(a.at, name));
-				if (live != null) return target.call(Neutral, "prop", [e, target.string(tag), target.string(name, ap), live], ap);
-				// (a style written as text: an object's, Renders' styleOf)
-				event ? target.call(Neutral, "listen", [e, target.string(tag), target.string(name, ap), v],
-					ap) : target.call(Neutral, "property", [e, target.string(tag), target.string(name, ap), v].concat(name == "style" ? [target.bool(true)] : []), ap);
-			case AExpr(code, at):
-				var x = target.code(code, at, inner(), true);
-				// (a literal, or tag and id, one renderer's only (ui's Node.find, a page's id): in each pass,
-				// dropped where its renderer has no use for it)
-				if (!event && name != "ref" && target.isLiteral(x)) {
-					var live = liveAttr(name, x, LExpr);
-					if (live != null) return target.call(Neutral, "prop", [e, target.string(tag), target.string(name, ap), live], ap);
-					return target.call(Neutral, "property", [e, target.string(tag), target.string(name, ap), x].concat(name == "style" ? [target.bool(true)] : []), ap);
-				}
-				if (!event && target.liveOn() && !Live.fixed(name)) x = target.liveIn(x);
-				// (an agnostic literal's code has no scope: a hole)
-				if (!event && name != "ref" && (name == "tag" || name == "id"))
-					return target.call(Neutral, "property", [e, target.string(tag), target.string(name, ap), renderer == null ? hole(x) : x], ap);
-				// (states: a function of a part's states, its own style: set once, not bound)
-				if (name == "states") return target.call(Neutral, "property", [e, target.string(tag), target.string(name, ap), hole(x)], ap);
-				var object = name == "style" && inner() == null && target.objectStyle(x);
-				if (name == "style") x = style(x) else if (!event && name != "ref") x = reactive(x);
-				if (event) x = target.handler(x, name, renderer, tag, ap);
-				// (a ref typed by the node it gets: ui's element's, else a Part, any renderer's)
-				if (name == "ref") x = target.ref(x, renderer == UI ? Vocabulary.node(tag) : Vocabulary.PART);
-				var plain = !event && name != "ref" && target.isPlain(x);
-				var h = hole(x);
-				if (event) target.call(Neutral, "listen", [e, target.string(tag), target.string(name, ap), h], ap);
-				// (a part made only for a ref given)
-				else if (name == "ref") target.partRef(e, h, ap);
-				// (a value never reactive: its hole set as a literal is)
-				else if (plain) target.call(Neutral, "property", [e, target.string(tag), target.string(name, ap), h].concat(object ? [target.bool(true)] : []), ap);
-				else target.call(Neutral, "prop", [e, target.string(tag), target.string(name, ap), h].concat(object ? [target.bool(true)] : []), ap);
-			case ASpread(_, at):
-				target.error("markup: a neutral element's attributes are named (no spread: each one realised when compiled)", {at: at, length: 3});
-		}
-	}
 
 	// a component mounted: the runtime's component with its factory; with the
 	// target's dev keys (hxmc.dev), componentIn, in Hot.scope of its name

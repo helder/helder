@@ -341,10 +341,4 @@ class VideoNode extends Node {
 		}
 		return true;
 	}
-
-	// (registered for a name known only when it runs: a design's, TypeScript's)
-	@:keep static final registered = {
-		helder.ui.view.NodeRenderer.elements.set("video", () -> new VideoNode());
-		true;
-	};
 }

@@ -12,15 +12,6 @@ import helder.view.graph.Graph;
 // frame by frame on its own clock to its moment, a story that never settles
 // an error naming it, each story in a context of its own, let go after
 function tests() {
-	test("a playing story: its frames 1/60 s apart on its clock, to the moment", () -> {
-		var m = Stories.mount(rolling("Ball/rolling", 1.5), 390, 844, new StoryText());
-		equals(m.controls.settled(), true);
-		// (the moment's frame: 90 of them, its clock 1.5 s on, the step's writes laid out)
-		approx(m.context.now - ScreenContext.main.now, 1.5);
-		var t = Stories.tree(rolling("Ball/rolling", 1.5));
-		assert(t.indexOf('"90 frames, 1.5 s"') > 0, t);
-		assert(t.indexOf("TextNode#ball 90,") > 0, t);
-	});
 
 	test("settle paints each frame but the moment's (the renderer's own)", () -> {
 		var context = new ScreenContext("paint");

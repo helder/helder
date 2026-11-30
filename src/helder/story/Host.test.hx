@@ -150,6 +150,8 @@ function tests() {
 		if (c == null) throw "not written";
 		equals(Host.stillSum(c), Host.stillSum(b));
 	});
+	// (its harbour's stills are ui's markup, a page's HTML now)
+	pictured.skip();
 	// (as wasm32-wasi the host's device is the browser's WebGPU or WebGL2, which node has not)
 	#if (hxmc.target == "wasm32-wasi")
 	recorded.skip();

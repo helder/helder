@@ -86,7 +86,16 @@ private class Fixture {
 	// a <Scene> mounted: of worlds[i] (i < 0: of its own)
 	public function scene(i:Int) {
 		var given = i < 0 ? null : worlds[i % worlds.length], box:Null<helder.scene.view.SceneBox> = null;
-		var unmount = Render.render(Markup.scene(given, b -> box = b), ui.root);
+		var node:Null<helder.ui.Node> = null;
+		var dispose = helder.view.graph.Graph.root(d -> {
+			node = helder.scene.view.SceneTags.Scene({world: given, ref: b -> box = b, flexGrow: 1});
+			ui.root.append(node);
+			d;
+		});
+		var unmount = () -> {
+			dispose();
+			ui.root.remove(node);
+		};
 		ui.update();
 		scenes.push({unmount: unmount, given: given, own: given == null ? box.world : null});
 	}
@@ -113,13 +122,6 @@ private class Fixture {
 		worlds.resize(0);
 		equals(World.alive(), base, "none left");
 	}
-}
-
-private class Markup implements helder.view.Markup {
-	public static function scene(world:Null<World>, ref:helder.scene.view.SceneBox->Void)
-		return <view width={100} height={100}>
-			<Scene world={world} ref={ref} flexGrow={1}/>
-		</view>;
 }
 
 private class Tree {

@@ -234,20 +234,6 @@ function tests() {
 			equals(k.label(Next), null);
 		});
 		#end
-		test("typing keys stay with a text field; Control and the rest do not", () -> {
-			var f = fixture(), log = [];
-			var field = new helder.ui.controls.TextField();
-			f.root.append(field);
-			f.ui.keymap = new Keymap().bind("n", Next).bind("ctrl-n", Bubble);
-			f.root.on(TestAction, a -> {
-				log.push(Actions.name(a));
-				true;
-			});
-			f.ui.setFocus(field);
-			f.ui.keyDown("n".code, 0);
-			f.ui.keyDown("n".code, Mods.CONTROL);
-			equals(log, ["test::Bubble"]);
-		});
 	});
 
 	describe("Focus", () -> {
@@ -284,19 +270,6 @@ function tests() {
 			f.side.focus();
 			assert(!inner.isFocused());
 			assert(!outer.containsFocus());
-		});
-		test("markup: key-context, actions, track-focus, tab-index", () -> {
-			var ui = new Ui(null, 200, 200), log = [], handle = new FocusHandle();
-			var dispose = helder.view.Render.render(Fixture.view(log, handle), ui.root);
-			ui.update();
-			ui.keymap = new Keymap().bind("z", Zoom(7), "Viewer && !picker");
-			handle.focus();
-			equals(ui.focus.tag, "image");
-			equals(ui.contextStack()[0].toString(), "Viewer");
-			ui.keyDown("z".code, 0);
-			equals(log, ["Zoom(7)"]);
-			equals(ui.root.find("image").tabIndex, 2);
-			dispose();
 		});
 	});
 }

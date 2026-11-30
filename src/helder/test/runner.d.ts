@@ -54,7 +54,7 @@ export declare class UiScript {
 	static setMac(mac: boolean): void;
 	// a Ui of no window (tests), its text helder's own (helder.story's, the same on every system)
 	static headless(width: number, height: number): unknown;
-	// content rendered into its root and laid out (dispose removes it)
+	// content rendered into its document's body and laid out (dispose removes it)
 	static mount(ui: unknown, content: View): (() => void);
 	static layout(ui: unknown): void;
 	// each keystroke of keys typed ("ctrl-k ctrl-s"), through the keymap

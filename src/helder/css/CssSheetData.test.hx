@@ -8,7 +8,7 @@ import helder.test.Test;
 function tests() {
 	describe("CssSheetData", () -> {
 		test("the user agent's sheets, written and read back alike", () -> {
-			for (s in [CssUserAgent.sheet(), CssUserAgent.sheet(true), CssUserAgent.hints(), CssUserAgent.app()]) {
+			for (s in [CssUserAgent.sheet(), CssUserAgent.sheet(true), CssUserAgent.hints()]) {
 				var data = CssSheetData.encode(s);
 				same(CssSheetData.encode(CssSheetData.decode(data)), data);
 				equals([for (i in 0...data.length) StringTools.fastCodeAt(data, i)].filter(c -> c < 1 || c > 127), []);

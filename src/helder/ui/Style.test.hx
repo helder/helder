@@ -283,32 +283,6 @@ function tests() {
 			ui.update();
 			equals(b.y, 10.25);
 		});
-		test("a wrapping row laid out again as the window narrows, twice", () -> {
-			var ui = new Ui(new EngineText(), 240, 180);
-			var page = node(Style.of({flexGrow: 1, padding: 8}));
-			var row = node(Style.of({flexDirection: Row, flexWrap: true, columnGap: 4, rowGap: 4}));
-			// (a field whose text is wider than the row: its basis its content's)
-			var field = new helder.ui.controls.TextField([for (_ in 0...40) "a"].join(""));
-			field.style = field.style.with({flexGrow: 1, flexShrink: 1, minWidth: 0});
-			var add = node(Style.of({width: 30, height: 20})), menu = node(Style.of({width: 40, height: 20}));
-			for (n in [field, add, menu]) row.append(n);
-			page.append(row);
-			ui.root.append(page);
-			for (size in [[240, 180], [391, 180], [240, 180]]) {
-				ui.resize(size[0], size[1]);
-				ui.update();
-				equals(add.absX + add.width <= size[0], true);
-				equals(menu.absX + menu.width <= size[0], true);
-			}
-		});
-		test("a field on one line, whatever separators its value holds", () -> {
-			var ui = new Ui(new EngineText(), 240, 180), field = new helder.ui.controls.TextField();
-			field.setText("one\u2028two\u2029three\u0085four\nfive");
-			ui.root.append(field);
-			ui.update();
-			equals(field.layoutText(ui.text, Math.NaN).lineCount, 1);
-			equals(field.text.length, 23);
-		});
 		test("a node added, then its attributes: what it inherits and its attributes, read at once or at the update", () -> {
 			var ui = new Ui(null, 200, 200), parent = node(Style.of({color: 0xFF00FF00, fontSize: 20}));
 			ui.root.append(parent);

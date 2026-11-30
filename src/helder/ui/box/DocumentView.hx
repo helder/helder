@@ -42,7 +42,7 @@ typedef DocumentViewOptions = {
 	?viewport:{width:Float, height:Float},
 	// the canvas under the root's background (default white)
 	?background:Int,
-	// the user agent's sheet (default: HTML's; an app's, helder.css's ua/app.css)
+	// the user agent's sheet (default: HTML's)
 	?userAgent:helder.css.CssSheet,
 	// author sheets after the document's own
 	?author:Array<helder.css.CssSheet>,
@@ -68,7 +68,7 @@ typedef DocumentCascade = (document:Document, media:CssMediaContext, options:Doc
 // testing.
 //
 //   var view = DocumentView.render(doc, 800, canvas);   // HTML's cascade; canvas: a Painter, 800 wide
-//   var app = new DocumentView(doc, (d, media, _) -> CssCascade.themed(d, [CssUserAgentTheme.app(), CssTheme.file("app.css")], {media: media}));
+//   var app = new DocumentView(doc, (d, media, _) -> CssCascade.themed(d, [CssUserAgentTheme.sheet(), CssTheme.file("app.css")], {media: media}));
 //   view.hit(10, 20);                                    // {node, offset}
 //   view.selection({node: a, offset: 0}, {node: b, offset: 3});   // its rectangles
 //   File.saveBytes("page.png", DocumentView.png(doc, 800, 600));

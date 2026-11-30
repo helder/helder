@@ -173,13 +173,14 @@ class MRenderer {
 
 	// a literal attribute name and value's error when compiling (null: none): a name
 	// none of its setters is (its fallback's: an error when set), a value its enum does
-	// not take; the name meant, the values taken said (helder.ui.view.AttrNames)
+	// not take; the values taken said
 	public function attributeError(name:String, value:Null<String>):Null<String> {
 		if (setters == null || setters.fallback == null) return null;
 		var known = setters.names.exists(name) || Lambda.exists([for (p in setters.prefixes.keys()) p], p -> StringTools.startsWith(name, p));
-		if (!known) return helder.ui.view.AttrNames.unknown(name);
+		if (!known) return "markup: no attribute " + name;
 		var e = setters.values.get(name);
-		if (value != null && e != null && e.keys.indexOf(helder.ui.view.AttrNames.key(value)) < 0) return helder.ui.view.AttrNames.badValue(name, value, e.type, e.keys);
+		var key = value == null ? null : StringTools.replace(StringTools.replace(value, "-", ""), "_", "").toLowerCase();
+		if (key != null && e != null && e.keys.indexOf(key) < 0) return 'markup: $name="$value": not a ${e.type} (${e.keys.join(", ")})';
 		return null;
 	}
 

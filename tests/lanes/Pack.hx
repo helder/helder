@@ -12,7 +12,6 @@ class Pack {
 	public static final LANES:Array<Lane> = [
 		{name: "android-device", about: "Android packaging and UI tests on adb's device", run: androidDevice},
 		{name: "ios-device", about: "iOS tests on a shared simulator (--shard 0/2, 1/2)", run: iosDevice},
-		{name: "webview-macos", about: "WKWebView in a drawn window on macOS", run: () -> run("sh", ["tests/platform/webview-macos.sh", helderCli(), "bin/pack/macos-webview"])},
 		{name: "signing", about: "iOS distribution signing verified by Apple's tools", run: signing},
 		{name: "asset", about: "helder.asset's rejections and embedded files", run: assetLane},
 		{name: "pack", about: "Android and iOS packaging, checked without a device", run: packLane}
@@ -65,7 +64,6 @@ class Pack {
 			["sh", "tests/media/android/android.sh", "bin/pack/MediaAndroidCheck.apk", "bin/pack/VideoStillCheck.apk", "bin/pack/android-media"],
 			["sh", "tests/typescript/native/android.sh", h, "bin/pack/android-ts"],
 			["sh", "tests/os/folders-android.sh", "bin/pack/FoldersCheck.apk", "bin/pack/android-folders"],
-			["sh", "tests/platform/webview-android.sh", h, "bin/pack/android-webview"],
 			["sh", "tests/pack/jvm.sh", "bin/pack/android-jvm"],
 			["sh", "tests/pack/billing.sh", h, "bin/pack/android-billing"]
 		], env);
@@ -81,11 +79,9 @@ class Pack {
 		var gfx = shardTotal == 1 || shardIndex == 1;
 		var app = "bin/pack/IosCheck.app", tap = Path.join([Sys.getCwd(), "bin/pack/SimTap"]);
 		var hello = ["sh", "tests/pack/ios.sh", h, "bin/pack/ios"];
-		var webview = ["sh", "tests/platform/webview-ios.sh", h, "bin/pack/ios-webview"];
-		var text = ["sh", "tests/platform/textinput-ios.sh", h, "bin/pack/ios-textinput"];
 		var builds = [];
-		if (pack) builds = builds.concat([hello, webview]);
-		if (gfx) builds = builds.concat([text, [h, "build", "tests/gfx/ios", "--target", "ios-sim", "-o", app],
+		if (pack) builds = builds.concat([hello]);
+		if (gfx) builds = builds.concat([[h, "build", "tests/gfx/ios", "--target", "ios-sim", "-o", app],
 			[h, "build", "tests/gfx/SimTap.hx", "-o", tap]]);
 		function execute() {
 			if (!usePrebuilt) {
@@ -110,8 +106,8 @@ class Pack {
 				if (errors.length > 0) throw new Failed("iOS builds failed: " + errors.join(", "));
 			}
 			if (buildOnly) return;
-			var checks = pack ? [hello, webview] : [];
-			if (gfx) checks = checks.concat([["sh", "tests/gfx/ios.sh", app, "bin/pack/ios-gfx", tap], text]);
+			var checks = pack ? [hello] : [];
+			if (gfx) checks = checks.concat([["sh", "tests/gfx/ios.sh", app, "bin/pack/ios-gfx", tap]]);
 			deviceChecks(checks, ["HELDER_IOS_SIMULATOR" => udid, "IOS_PREBUILT" => "1"]);
 		}
 		try execute() catch (e:haxe.Exception) {

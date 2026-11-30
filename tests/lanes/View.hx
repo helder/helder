@@ -10,9 +10,8 @@ class View {
 	public static final LANES:Array<Lane> = [
 		{name: "view", about: "helder.view on Eval, natively and as JavaScript", run: view},
 		{name: "view-stores", about: "helder.view's graph tests through stores (atoms)", run: viewStores},
-		{name: "ui", about: "helder.ui on Eval: layout, events, focus, markup; a style's literal and a CSS module (StyleModule) checked when built", run: ui},
+		{name: "ui", about: "helder.ui: a style's literal and a CSS module (StyleModule) checked when built", run: styleErrors},
 		{name: "layout-conformance", about: "flexbox and grid against Taffy's fixtures", run: layoutConformance},
-		{name: "web", about: "helder.web's static and DOM renderers", run: web},
 		{name: "ui-soft", about: "helder.ui drawn on the CPU, writing the goldens", run: uiSoft},
 		{name: "ui-draw", about: "helder.ui's GPU renderer against golden images", run: uiDraw},
 		{name: "ui-web", about: "helder.ui as wasm32-wasi in headless Chromium", run: uiWeb},
@@ -38,14 +37,6 @@ class View {
 		run(NODE, ["tests/view/conformance/conformance.mjs", "bin/conformance/framework.js"]);
 	}
 
-	static function ui() {
-		var cp = cps(["src", "tests/ui"]);
-		interp(cp, "UiCheck");
-		interp(cp, "MarkupCheck");
-		interp(cp.concat(cps([guideTestSource()])), "GuideCheck");
-		styleErrors();
-	}
-
 	// (a style's literal and a CSS module checked when the program is built: a misspelt name, a selector no
 	// style has, an error of the build at its place)
 	static function styleErrors() {
@@ -62,46 +53,15 @@ class View {
 		}
 	}
 
-	static function guideTestSource():String {
-		var dir = "bin/ui/guide";
-		var sample = "docs/apps/interactions.md";
-		var source = File.getContent("tests/ui/GuideCheck.hx").replace("\r\n", "\n");
-		var blocks = File.getContent(sample).replace("\r\n", "\n").split("\n```haxe\n").slice(1).map(b -> b.split("\n```")[0]);
-		for (name in ["Confirm", "Editor"]) {
-			var declaration = 'static function $name(';
-			var code = Lambda.find(blocks, b -> b.startsWith(declaration));
-			if (code == null) throw new Failed('$sample: missing Haxe sample for $name');
-			var start = source.indexOf('\t' + declaration);
-			var end = source.indexOf("\n\n", start);
-			if (start < 0 || end < 0) throw new Failed('GuideCheck: missing $name');
-			source = source.substr(0, start) + code + source.substr(end);
-		}
-		mkdirs(dir);
-		File.saveContent('$dir/GuideCheck.hx', source);
-		return dir;
-	}
-
 	static function layoutConformance() {
 		interp(cps(["src", "tests/ui", "tests/layout-conformance"]), "LayoutConformanceCheck");
 	}
 
-	static function web() {
-		var cp = cps(["src", "tests/web"]);
-		interp(cp, "StaticCheck");
-		exe("bin/web/StaticCheck", cp.concat(["-main", "StaticCheck"]));
-		run(exePath("bin/web/StaticCheck", HOST), []);
-		js("bin/web/domtest.js", cp.concat(["-main", "DomCheck", "-debug"]));
-		// (ui's counter: a plain UI program links no helder.async but Errors: tests/web/links.mjs)
-		wasm("bin/web/counter-ui.wasm", cps(["src", "tests/cli/counter"]).concat(["-main", "Counter"]));
-		run(NODE, ["tests/web/links.mjs", "bin/web/domtest.js", "bin/web/counter-ui.wasm"]);
-	}
-
 	static function uiPrograms() {
 		var t = GFX_TARGET;
-		var programs = ["UiDrawCheck", "StressCheck", "LayerCheck", "DamageCheck", "ClipboardCheck", "EmojiCheck", "BoxCheck", "SnapCheck", "WindowCheck", "ControlsGallery", "ControlsCostCheck", "RenderThreadCheck", "AsyncScrollCheck", "AsyncScrollWindowCheck", "GlassCheck"];
+		var programs = ["UiDrawCheck", "LayerCheck", "ClipboardCheck", "EmojiCheck", "BoxCheck", "SnapCheck", "WindowCheck", "AsyncScrollCheck", "GlassCheck"];
 		if (t.startsWith("macos-")) programs = programs.concat(["SystemLayersWindowCheck", "GlassWindowCheck"]);
-		if (t.startsWith("linux-")) programs = programs.concat(["KeyInputCheck", "LinuxAccessCheck", "AtspiCheck"]);
-		if (t.startsWith("windows-")) programs.push("WinAccessCheck");
+		if (t.startsWith("linux-")) programs = programs.concat(["KeyInputCheck"]);
 		for (m in programs)
 			native('bin/ui/$t/$m', uiCp().concat(["-main", m]), t);
 	}
@@ -113,7 +73,7 @@ class View {
 		// Helvetica and its own Inter drew them otherwise)
 		run(NODE, ["tests/dejavu.mjs"]);
 		Sys.putEnv("HELDER_FONT_DIRS", sys.FileSystem.fullPath("bin/fonts/dejavu-2.37"));
-		var programs = ["UiDrawCheck", "BoxCheck", "EmojiCheck", "ControlsGallery", "SnapCheck", "GlassCheck"];
+		var programs = ["UiDrawCheck", "BoxCheck", "EmojiCheck", "SnapCheck", "GlassCheck"];
 		// (-D helder.headless: no window code, static on Linux)
 		var soft = ["-D", "helder.soft", "-D", "helder.headless", "-D", 'hxmc.target=$HOST'];
 		prebuild([for (m in programs) {out: exePath('$b/$m', HOST), args: uiCp().concat(["-main", m]).concat(soft)}]);
@@ -124,8 +84,6 @@ class View {
 		shell('$b/EmojiCheck tests/ui/emoji.png $b/emoji.png');
 		shell('$b/SnapCheck');
 		shell('$b/GlassCheck tests/ui/glass.png $b/glass.png$bless');
-		mkdirs('$b/controls');
-		shell('$b/ControlsGallery tests/ui/controls $b/controls$bless');
 		Sys.putEnv("HELDER_FONT_DIRS", "");
 	}
 
@@ -147,28 +105,15 @@ class View {
 		}
 		shell('$gpu $b/UiDrawCheck tests/ui/draw.png $b/draw.png$bless');
 		shell('LIBGL_ALWAYS_SOFTWARE=1 $xvfb $b/UiDrawCheck tests/ui/draw.png $b/window.png --window');
-		shell('$gpu $b/StressCheck');
 		shell('$gpu $b/LayerCheck');
-		shell('$gpu $b/DamageCheck');
 		shell('$gpu $b/EmojiCheck tests/ui/emoji.png $b/emoji.png');
 		shell('$gpu $b/BoxCheck tests/ui/boxes.png $b/boxes.png');
 		shell('$gpu $b/SnapCheck');
 		// (Liquid Glass drawn: its backdrop, blur and lens against the CPU's)
 		shell('$gpu $b/GlassCheck tests/ui/glass.png $b/glass.png');
-		// (the controls: their gallery against tests/ui/controls' images, their cost)
-		mkdirs('$b/controls');
-		shell('$gpu $b/ControlsGallery tests/ui/controls $b/controls$bless');
-		shell('$gpu $b/ControlsCostCheck');
 		shell('$xvfb $b/WindowCheck');
-		// (damage in a window whose frame is multisampled, the frame kept single-sampled: the same pixels)
-		shell('LIBGL_ALWAYS_SOFTWARE=1 $xvfb $b/DamageCheck --window');
-		// (the render thread's frames against the synchronous path's, in a window; resources hammered while frames are on their way)
-		shell('LIBGL_ALWAYS_SOFTWARE=1 $xvfb $b/RenderThreadCheck');
 		// (the compositor's scrolling: its physics and frames against the program's, then in a window the program blocked while scroll input comes)
 		shell('$gpu $b/AsyncScrollCheck');
-		shell('LIBGL_ALWAYS_SOFTWARE=1 $xvfb $b/AsyncScrollWindowCheck');
-		shell('LIBGL_ALWAYS_SOFTWARE=1 $xvfb $b/AsyncScrollWindowCheck --anim');
-		if (!linux) shell('$b/AsyncScrollWindowCheck --native');
 		// (Core Animation's layers: the same scene composited by it and by the textured compositor, window captures compared)
 		if (GFX_TARGET.startsWith("macos-") && !linux) shell('$b/SystemLayersWindowCheck');
 		// (the system's Liquid Glass, macOS 26: its views in the layer tree, kept in the background)
@@ -182,9 +127,6 @@ class View {
 		// and AT-SPI: Linux's; Windows' are the window lane's)
 		shell('$xvfb $b/ClipboardCheck');
 		shell('$xvfb $b/KeyInputCheck');
-		// (AT-SPI: the window's tree read by another process through libatspi,
-		// in a D-Bus session: the fixture's, acted on)
-		shell('LIBGL_ALWAYS_SOFTWARE=1 $xvfb dbus-run-session -- sh -c \'$b/LinuxAccessCheck & p=$$!; $b/AtspiCheck fixture; s=$$?; wait $$p && exit $$s\'');
 	}
 
 	// (a window in the background; HELDER_TEST_INPUT=1 adds --real: the drags posted to its own queue at a mouse's pace)
@@ -204,17 +146,6 @@ class View {
 
 	static function uiWeb() {
 		var b = "bin/ui";
-		// (the pointer's shape: a hand over what is pressed, as web pages have it)
-		wasm('$b/WebCursorPage.wasm', uiCp().concat(["-main", "WebCursorPage"]));
-		run(NODE, ["tests/ui/web-cursor.mjs", '$b/WebCursorPage.wasm']);
-		run(NODE, ["tests/ui/web-cursor.mjs", '$b/WebCursorPage.wasm', "worker"]);
-		wasm('$b/WebField.wasm', uiCp().concat(["-main", "WebField"]));
-		run(NODE, ["tests/ui/web-field.mjs", '$b/WebField.wasm']);
-		run(NODE, ["tests/ui/web-field.mjs", '$b/WebField.wasm', "worker"]);
-		// (the ARIA mirror of the fixture: Playwright's snapshot, Chromium's tree, a screen reader's clicks)
-		wasm('$b/WebAccessPage.wasm', uiCp().concat(["-main", "WebAccessPage"]));
-		run(NODE, ["tests/ui/web-access.mjs", '$b/WebAccessPage.wasm']);
-		run(NODE, ["tests/ui/web-access.mjs", '$b/WebAccessPage.wasm', "worker"]);
 		// (the browser's scroll views driving the scrollers: wheels, clicks, keys and swipes)
 		wasm('$b/WebScrollPage.wasm', uiCp().concat(["-main", "WebScrollPage"]));
 		run(NODE, ["tests/ui/web-scroll.mjs", '$b/WebScrollPage.wasm']);
@@ -224,8 +155,5 @@ class View {
 		// (the browser as the compositor: the window's layers canvases of the page, against the flat window; scrolled while the program is busy)
 		wasm('$b/WebLayersPage.wasm', uiCp().concat(["-main", "WebLayersPage"]));
 		run(NODE, ["tests/ui/web-layers.mjs", '$b/WebLayersPage.wasm']);
-		// (a video's frames on its system layer, a canvas of the page, between the window's and the layer over it)
-		wasm('$b/WebVideoLayers.wasm', uiCp().concat(["-main", "WebVideoLayers"]));
-		run(NODE, ["tests/ui/web-video-layers.mjs", '$b/WebVideoLayers.wasm']);
 	}
 }

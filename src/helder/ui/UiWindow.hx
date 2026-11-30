@@ -449,23 +449,11 @@ class UiWindow {
 	inline function get_root()
 		return ui.root;
 
-	// the window's HTML document, made when first asked for: styled by HTML's
-	// cascade (its user agent sheet, <style>, style attributes), filling the
-	// window and scrolled as a page is
+	// the window's HTML document (Ui.document)
 	public var document(get, never):helder.dom.Document;
 
-	var page:Null<helder.ui.box.DocumentNode> = null;
-
-	function get_document():helder.dom.Document {
-		if (page != null) return page.document;
-		var doc = new helder.dom.Document().implementation.createHTMLDocument();
-		var node = page = helder.ui.box.DocumentNode.html(doc);
-		var scroller = new Node("scroll");
-		scroller.style = Style.of({overflow: Scroll, flexGrow: 1, minHeight: 0});
-		scroller.append(node);
-		ui.root.append(scroller);
-		return doc;
-	}
+	inline function get_document():helder.dom.Document
+		return ui.document;
 
 	// the screen its frames and events run in (its clock, timers and store:
 	// a play window's scenario, helder.scenario.Player); null: the program's

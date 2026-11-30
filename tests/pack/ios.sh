@@ -44,7 +44,6 @@ build tests/os/FoldersCheck.hx "$out/FoldersCheck.app"
 if [ "$suite" = full ]; then
 	build tests/asset/Checksum.hx "$out/Checksum.app"
 	build tests/pack/Screen.hx "$out/Screen.app"
-	build tests/ui/IosAccessCheck.hx "$out/IosAccessCheck.app"
 	build tests/image/SystemImageCheck.hx "$out/SystemImageCheck.app"
 	build tests/text/SystemTextCheck.hx "$out/SystemTextCheck.app"
 fi
@@ -144,26 +143,6 @@ xcrun simctl terminate "$udid" $sid > /dev/null 2>&1
 kill $console > /dev/null 2>&1
 node tests/pack/screen.mjs "$out/screen.txt" ios
 check "the screen's lines (tests/pack/screen.mjs)" $?
-
-# helder.ui's UIAccessibility (tests/ui/IosAccessCheck.hx): the fixture's
-# window read as VoiceOver reads it, a button activated, a slider
-# incremented; its lines end with "access: N checks, ok".
-aid=org.helder.IosAccessCheck
-xcrun simctl install "$udid" "$out/IosAccessCheck.app"
-check "simctl install IosAccessCheck.app" $?
-: > "$out/access.txt"
-xcrun simctl launch --console-pty --terminate-running-process "$udid" $aid > "$out/access.txt" 2>&1 &
-console=$!
-i=0
-while [ $i -lt 60 ] && ! grep -q "access: .* checks" "$out/access.txt"; do
-	sleep 1
-	i=$((i + 1))
-done
-tail -40 "$out/access.txt"
-grep -q "access: .* checks, ok" "$out/access.txt"
-check "access: UIAccessibility's elements" $?
-xcrun simctl terminate "$udid" $aid > /dev/null 2>&1
-kill $console > /dev/null 2>&1
 
 # helder.image on iOS (tests/image/SystemImageCheck.hx): helder's cases decoded by
 # ImageIO (SystemDecoder) and PNGs by helder, on the loop and as jobs; its

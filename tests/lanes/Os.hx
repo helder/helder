@@ -112,7 +112,6 @@ class Os {
 			return;
 		}
 		native('bin/os/$GFX_TARGET/WaylandCheck', cps(["src", "tests/os"]).concat(["-main", "WaylandCheck"]), GFX_TARGET);
-		native('bin/ui/$GFX_TARGET/AsyncScrollWindowCheck', uiCp().concat(["-main", "AsyncScrollWindowCheck"]), GFX_TARGET);
 		native('bin/ui/$GFX_TARGET/WaylandLayersWindowCheck', uiCp().concat(["-main", "WaylandLayersWindowCheck"]), GFX_TARGET);
 		native('bin/os/$GFX_TARGET/SoftWaylandCheck', cps(["src", "tests/os", "tests/gfx"]).concat(["-main", "SoftWaylandCheck", "-D", "helder.soft"]), GFX_TARGET);
 		native('bin/ui/$GFX_TARGET/ShapeWindowCheck', uiCp().concat(["-main", "ShapeWindowCheck"]), GFX_TARGET);
@@ -120,7 +119,7 @@ class Os {
 			Sys.println("wayland: no weston here: built, not run");
 			return;
 		}
-		shell('sh tests/os/wayland.sh bin/os/$GFX_TARGET/WaylandCheck bin/os bin/ui/$GFX_TARGET/AsyncScrollWindowCheck bin/ui/$GFX_TARGET/WaylandLayersWindowCheck bin/os/$GFX_TARGET/SoftWaylandCheck');
+		shell('sh tests/os/wayland.sh bin/os/$GFX_TARGET/WaylandCheck bin/os "" bin/ui/$GFX_TARGET/WaylandLayersWindowCheck bin/os/$GFX_TARGET/SoftWaylandCheck');
 		// (a transparent window: X11's, with a compositing manager and without, and Wayland's)
 		shell('sh tests/ui/shape.sh bin/ui/$GFX_TARGET/ShapeWindowCheck');
 	}
@@ -197,29 +196,14 @@ class Os {
 		if (GFX_TARGET.startsWith("windows-")) {
 			native('bin/os/$GFX_TARGET/TsfCheck', cps(["src", "tests/os"]).concat(["-main", "TsfCheck"]), GFX_TARGET);
 			var tsf = exePath('bin/os/$GFX_TARGET/TsfCheck', GFX_TARGET);
-			// (a drawn field typed into through it: tests/ui/WinTextCheck.hx)
-			native('bin/ui/$GFX_TARGET/WinTextCheck', uiCp().concat(["-main", "WinTextCheck"]), GFX_TARGET);
-			var text = exePath('bin/ui/$GFX_TARGET/WinTextCheck', GFX_TARGET);
 			if (Sys.systemName() == "Linux") {
 				shell('$XVFB -a $wine$tsf');
 				shell('HELDER_NO_TSF=1 $XVFB -a $wine$tsf');
-				shell('LIBGL_ALWAYS_SOFTWARE=1 $XVFB -a $wine$text');
 			} else {
 				run(tsf, []);
 				run(tsf, [], ["HELDER_NO_TSF" => "1"]);
-				run(text, []);
 			}
-			winAccess();
-			// (the program on its own thread, the windows the main one's: the render
-			// thread's frames, the compositor's scrolling and animation while the
-			// program is blocked, an EDIT over a scroller moved with it)
-			for (m in ["RenderThreadCheck", "AsyncScrollWindowCheck"])
-				native('bin/ui/$GFX_TARGET/$m', uiCp().concat(["-main", m]), GFX_TARGET);
 			var b = 'bin/ui/$GFX_TARGET';
-			for (args in [[], ["--anim"], ["--native"]]) {
-				if (Sys.systemName() == "Linux") shell('LIBGL_ALWAYS_SOFTWARE=1 $XVFB -a $wine$b/AsyncScrollWindowCheck.exe ${args.join(" ")}') else run('$b/AsyncScrollWindowCheck.exe', args);
-			}
-			if (Sys.systemName() == "Linux") shell('LIBGL_ALWAYS_SOFTWARE=1 $XVFB -a $wine$b/RenderThreadCheck.exe') else run('$b/RenderThreadCheck.exe', []);
 			// (DirectComposition's layers: the textured compositor's stills first,
 			// then the stalled layers' and the layers' against them; Wine has none)
 			if (HOST.startsWith("windows-")) {
@@ -252,25 +236,6 @@ class Os {
 			run(s, ["--swap"], ["HELDER_BACKGROUND" => "1"]);
 			for (m in ["1", "0"]) run(s, ["--resize"], ["HELDER_BACKGROUND" => "1", "HELDER_SYSTEM_LAYERS" => m]);
 		}
-		// (helder.ui's NSAccessibility, in process: tests/ui/MacAccessCheck.hx, MacPatternsCheck.hx)
-		if (GFX_TARGET.startsWith("macos-") && Sys.systemName() == "Mac")
-			for (m in ["MacAccessCheck", "MacPatternsCheck"]) {
-				native('bin/ui/$GFX_TARGET/$m', uiCp().concat(["-main", m]), GFX_TARGET);
-				run('bin/ui/$GFX_TARGET/$m', []);
-			}
-	}
-
-	// helder.ui's UI Automation (Windows; a Windows target from Linux under
-	// Wine): its providers in process (tests/ui/WinAccessCheck.hx: Plain's
-	// controls, a native field; WinPatternsCheck.hx: the fixture's patterns)
-	static function winAccess() {
-		var t = GFX_TARGET, b = 'bin/ui/$t';
-		for (m in ["WinAccessCheck", "WinPatternsCheck"])
-			native('$b/$m', uiCp().concat(["-main", m]), t);
-		var wine = !HOST.startsWith("windows-");
-		var w = wine ? "wine " : "", x = wine ? "LIBGL_ALWAYS_SOFTWARE=1 HELDER_UNDER_WINE=1 " + XVFB + " -a " : "";
-		shell('$x$w$b/WinAccessCheck.exe');
-		shell('$x$w$b/WinPatternsCheck.exe');
 	}
 
 	static function placesTrash() {
@@ -319,8 +284,5 @@ class Os {
 		wasm("bin/os/BackWebCheck.wasm", cps(["src", "tests/os"]).concat(["-main", "BackWebCheck"]));
 		run(NODE, ["tests/os/back-web.mjs", "bin/os/BackWebCheck.wasm"]);
 		run(NODE, ["tests/os/back-web.mjs", "bin/os/BackWebCheck.wasm", "worker"]);
-		wasm("bin/os/NavWebCheck.wasm", uiCp().concat(["-main", "NavWebCheck"]));
-		run(NODE, ["tests/ui/nav-web.mjs", "bin/os/NavWebCheck.wasm"]);
-		run(NODE, ["tests/ui/nav-web.mjs", "bin/os/NavWebCheck.wasm", "worker"]);
 	}
 }

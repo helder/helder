@@ -16,9 +16,9 @@ class UiScript {
 		return new Ui(new helder.story.StoryText(), width, height);
 	}
 
-	// content rendered into its root and laid out (dispose removes it)
+	// content rendered into its document's body and laid out (dispose removes it)
 	public static function mount(ui:Ui, content:helder.view.View):Void->Void {
-		var dispose = helder.view.Render.render(content, ui.root);
+		var dispose = helder.view.Render.render(content, ui.document.body);
 		ui.update();
 		return dispose;
 	}

@@ -14,8 +14,6 @@ import helder.canvas.Matrix;
 // and its ancestors for layout; a paint property asks only for a frame.
 // Subclasses with content (TextNode) measure it (measureContent) and draw it
 // (paintContent).
-// (helder.view's markup: its renderer, NodeRenderer)
-@:rendered(helder.ui.view.NodeRenderer)
 class Node implements Part #if ((hxmc.dev || helder.headless) && !macro) implements helder.view.Source.Located #end { #if ((hxmc.dev || helder.headless) && !macro) public var source:Null<helder.view.Source> = null; public var sourceComponent:Null<helder.view.Source.SourceComponent> = null; #end
 	// its style (markup's style={...}; its style attributes over it: styleAttr): one Style, immutable, shared
 	public var style(default, set):Style = Style.none;

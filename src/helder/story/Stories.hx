@@ -70,7 +70,7 @@ class Stories {
 			var ui = new Ui(text, width, height);
 			if (scale != null) ui.scale = scale;
 			var c = new Controls(s.seed);
-			var dispose = render(s, c, ui.root);
+			var dispose = render(s, c, (cast ui.document.body : helder.dom.Element));
 			settle(ui, c, s.name);
 			{ui: ui, controls: c, context: context, dispose: dispose};
 		});
@@ -80,7 +80,7 @@ class Stories {
 	// something round it, a store screenshot's caption band); the disposer
 	// removes it and lets the story go (Controls.dispose: what it asked,
 	// Controls.onDispose, a game's scene world freed)
-	public static function render(s:Story, c:Controls, parent:Node, ?wrap:View->View):Void->Void {
+	public static function render(s:Story, c:Controls, parent:helder.dom.Element, ?wrap:View->View):Void->Void {
 		var v = s.build(c);
 		var d = Render.render(wrap != null ? wrap(v) : v, parent);
 		return () -> {

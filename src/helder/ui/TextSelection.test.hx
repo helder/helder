@@ -182,30 +182,6 @@ function tests() {
 			ui.keyDown("a".code, Mods.CONTROL);
 			equals(ui.textSelection, null);
 		});
-		test("a press on a control in it, a button's label or a field, selects nothing", () -> {
-			var ui = window();
-			var d = doc(ui, ["hello world"]);
-			var button = new Node("button"), pressed = 0;
-			button.focusable = true;
-			button.onClick = _ -> pressed++;
-			var label = new TextNode("Press");
-			button.append(label);
-			var field = new helder.ui.controls.TextField();
-			field.style = field.style.with({width: 100});
-			field.text = "typed";
-			d.view.append(button);
-			d.view.append(field);
-			ui.update();
-			drag(ui, at(label, 0, 0), at(label, 4, 0));
-			equals(ui.textSelection, null);
-			equals(pressed, 1);
-			var b = field.windowBounds();
-			drag(ui, {x: b.x + 2, y: b.y + b.height / 2}, {x: b.x + 30, y: b.y + b.height / 2});
-			equals(ui.textSelection, null);
-			ui.keyDown("a".code, Mods.CONTROL);
-			equals(ui.selectedText(), "");
-			assert(field.selectionEnd > field.selectionStart);
-		});
 		test("Shift and the arrows: a character, on into the next text, a line", () -> {
 			var ui = window();
 			var d = doc(ui, ["ab", "ab"]);

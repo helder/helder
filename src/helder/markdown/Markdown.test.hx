@@ -476,7 +476,7 @@ private class Html {
 }
 
 
-// (the docs' and the packages' READMEs, up to 16 KB each: the robustness property's seeds)
+// (the packages' READMEs, up to 16 KB each: the robustness property's seeds)
 private function documents():Map<String, haxe.io.Bytes> {
 	var out = new Map<String, haxe.io.Bytes>();
 	function walk(dir:String)
@@ -485,7 +485,6 @@ private function documents():Map<String, haxe.io.Bytes> {
 			if (sys.FileSystem.isDirectory(p)) walk(p);
 			else if (f.endsWith(".md") && sys.FileSystem.stat(p).size <= 16384) out.set(p, sys.io.File.getBytes(p));
 		}
-	walk("docs");
 	walk("src/helder");
 	return out;
 }

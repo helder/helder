@@ -1,6 +1,6 @@
-package helder.web;
+package helder.ui;
 
-// What the DOM renderer and the static one share: how an attribute of
+// How an attribute of
 // markup becomes an HTML attribute or a DOM property, the style's
 // serialization, escaping, void and raw text elements.
 //

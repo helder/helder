@@ -47,15 +47,6 @@ function tests() {
 			equals(f.held(), before);
 			f.dispose();
 		});
-		test("a <Scene> of its own world unmounted: its parts let go", () -> {
-			var f = new Fixture(), before = f.held(), ui = new Ui(null, 100, 100);
-			var unmount = Render.render(Parts.scene(), ui.root);
-			ui.update();
-			equals(f.held()[0] > before[0], true);
-			unmount();
-			equals(f.held(), before);
-			f.dispose();
-		});
 		test("another device: the last one's uploads let go", () -> {
 			var f = new Fixture(), before = f.held();
 			var unmount = Render.render(Parts.distinct(4), SceneRenderer.root(f.world));

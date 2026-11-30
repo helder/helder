@@ -331,31 +331,3 @@ class MenuBar {
 		ui.requestFrame();
 	}
 }
-
-// <MenuBarView menus={...}/> (UiFlow): the window's menu bar (MenuBar) while it is
-// mounted; where the platform's is used, an empty node in its place
-class MenuBarMount implements helder.view.Flow.Mountable<Node> {
-	final menus:Array<Menu>;
-	final ref:Null<MenuBar->Void>;
-
-	public function new(props:{menus:Array<Menu>, ?ref:MenuBar->Void}) {
-		this.menus = props.menus;
-		this.ref = props.ref;
-	}
-
-	public function mount(parent:Node, before:Null<Node>):Array<Node> {
-		var box = new Node("menubar-box");
-		box.style = box.style.with({flexShrink: 0});
-		var i = before == null ? parent.children.length : parent.indexOf(before);
-		parent.insert(box, i < 0 ? parent.children.length : i);
-		var bar:Null<MenuBar> = null;
-		helder.view.graph.Graph.onSettled(() -> {
-			if (box.ui == null) return;
-			bar = new MenuBar(box.ui, menus);
-			box.append(bar.node);
-			if (ref != null) ref(bar);
-		});
-		helder.view.graph.Graph.onCleanup(() -> if (bar != null) bar.dispose());
-		return [box];
-	}
-}

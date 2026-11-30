@@ -4,7 +4,6 @@ import helder.dom.CharacterData;
 import helder.dom.Document;
 import helder.dom.Element;
 import helder.dom.Node;
-import helder.web.Html;
 
 // helder.view's renderer for helder.dom (helder.dom.Node names it:
 // @:rendered): markup's lowercase tags are HTML elements, made in the

@@ -2,7 +2,6 @@ package helder.ui.gesture;
 
 import helder.test.Test;
 import helder.ui.Style;
-import helder.ui.view.NodeRenderer;
 
 // helder.ui's gesture arena (natively and as wasm32-wasi: `bun run
 // helder test src/helder/ui`): a tap and a click, a scroller's
@@ -170,19 +169,6 @@ function tests() {
 			drag(2, 40, 50, 40, 80, 2, false);
 			list.remove(card);
 			equals(log, ["Began", "Changed", "Cancelled"]);
-		});
-		test("markup's attributes make the recognisers", () -> {
-			var seen = [];
-			NodeRenderer.listen(card, "onTap", (g:Gesture) -> seen.push("tap"));
-			NodeRenderer.listen(card, "onPan", (g:Gesture) -> seen.push("pan"));
-			NodeRenderer.listen(card, "onPinch", (g:Gesture) -> {});
-			NodeRenderer.setAttribute(card, "panAxis", "x");
-			equals(card.gestures.length, 3);
-			assert(card.gesture(Pan).axis == X && card.gesture(Scale).minPointers == 2);
-			ui.pointerDown(40, 30, 1, 1, Touch);
-			ui.pointerUp(40, 30, 1, 1);
-			drag(1, 40, 50, 100, 50);
-			equals(seen, ["tap", "pan", "pan", "pan", "pan", "pan"]);
 		});
 	});
 }

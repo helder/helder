@@ -23,9 +23,6 @@
     "./ui/actions": {
       "types": "./src/helder/ui/actions/index.ts"
     },
-    "./web": {
-      "types": "./src/helder/web/index.d.ts"
-    },
     "./canvas": {
       "types": "./src/helder/canvas/index.d.ts"
     },

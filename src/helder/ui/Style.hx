@@ -681,9 +681,19 @@ final class Style {
 			case _: return false;
 		}
 		for (f in fields)
-			if (StringTools.startsWith(f.field, "grid") || grid(f.expr) || f.field == "display" && helder.ui.view.AttrMacro.gridValue(f.expr)) return true;
+			if (StringTools.startsWith(f.field, "grid") || grid(f.expr) || f.field == "display" && gridValue(f.expr)) return true;
 		return false;
 	}
+
+	// (a display that may be grid: any but a literal flex, block or none)
+	static function gridValue(e:Expr):Bool
+		return switch e.expr {
+			case EConst(CIdent("Flex" | "Block" | "None" | "null")) | EConst(CString("flex" | "block" | "none", _)): false;
+			case EField({expr: EConst(CIdent("Display"))} | {expr: EField(_, "Display")}, "Flex" | "Block" | "None"): false;
+			case EParenthesis(x) | ECheckType(x, _) | EMeta(_, x): gridValue(x);
+			case ETernary(_, a, b) | EIf(_, a, b) if (b != null): gridValue(a) || gridValue(b);
+			case _: true;
+		}
 
 	static function group(e:Expr):Expr {
 		var fields = switch e.expr {

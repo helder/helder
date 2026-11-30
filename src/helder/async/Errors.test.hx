@@ -29,7 +29,7 @@ function tests() {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		test("a render's null access names its line", () -> {
 			var ui = new helder.ui.Ui(null, 100, 100);
-			var e = caught(() -> helder.view.Render.render(Views.broken(), ui.root));
+			var e = caught(() -> helder.view.Render.render(Views.broken(), ui.document.body));
 			equals(e.message, "Null Access");
 			equals(where(e), Views.at);
 		});
@@ -93,7 +93,7 @@ private class Views implements helder.view.Markup {
 	public static var at = "";
 
 	public static function broken()
-		return <view opacity={() -> fault(null)}/>;
+		return <div title={() -> fault(null)}/>;
 
 	// (one line: hxmc names a fault's frame by the instruction before it)
 	public static function fault(b:Null<Box>):Float {

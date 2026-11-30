@@ -151,15 +151,15 @@ class StoreShots implements Markup {
 			ui.scale = scale;
 			var c = new Controls(s.seed);
 			var o = s.screenshot ?? {}, line = caption ? o.caption : null;
-			var dispose = Stories.render(s, c, ui.root, line == null ? null : content -> {
+			var dispose = Stories.render(s, c, (cast ui.document.body : helder.dom.Element), line == null ? null : content -> {
 				var bg = "#" + StringTools.hex(o.background ?? 0x111827, 6), fg = "#" + StringTools.hex(o.color ?? 0xffffff, 6);
 				var band = Math.round(height / scale * 0.14), size = Math.round(width / scale * 0.075);
-				<view flexGrow={1} background={bg}>
-					<view height={band} alignItems="center" justifyContent="center" padding="0 24">
-						<text fontSize={size} fontWeight={700} color={fg}>{line}</text>
-					</view>
-					<view flexGrow={1}>{content}</view>
-				</view>;
+				<div style={'display: flex; flex-direction: column; height: 100vh; background: $bg'}>
+					<div style={'display: flex; height: ${band}px; align-items: center; justify-content: center; padding: 0 24px'}>
+						<span style={'font-size: ${size}px; font-weight: 700; color: $fg'}>{line}</span>
+					</div>
+					<div style="flex-grow: 1">{content}</div>
+				</div>;
 			});
 			r.scale = scale;
 			// (a playing story's frames: laid out and painted, a <Scene>'s

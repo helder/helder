@@ -155,33 +155,4 @@ export declare class MemorySource {
 	close(): void;
 }
 
-type Value<T> = T | (() => T);
-type UiAttributes = import("helder/ui").Attributes;
-
-// <video> (helder.media.ui.VideoNode): a neutral element's attributes and its own
-export interface VideoAttributes extends UiAttributes {
-	ref?: ((node: VideoNode) => void) | null;
-	children?: never;
-	src?: Value<unknown>;
-	objectFit?: Value<import("helder/ui").ImageFit>;
-	autoPlay?: Value<boolean>;
-	loop?: Value<boolean>;
-	muted?: Value<boolean>;
-	volume?: Value<number>;
-	playbackRate?: Value<number>;
-	layer?: Value<boolean>;
-	onLoaded?: ((event: VideoNode) => void) | null;
-	onEnded?: ((event: VideoNode) => void) | null;
-	onError?: ((event: string) => void) | null;
-	onTime?: ((event: number) => void) | null;
-}
-
-declare global {
-	namespace JSX {
-		interface IntrinsicElements {
-			video: VideoAttributes;
-		}
-	}
-}
-
 export {};

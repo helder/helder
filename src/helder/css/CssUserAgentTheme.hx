@@ -19,8 +19,4 @@ class CssUserAgentTheme {
 		if (!quirks) return html;
 		return quirky ??= @:privateAccess new CssSheet(UserAgent, null, html.rules.concat(CssTheme.file("ua/html-quirks.css", UserAgent).rules));
 	}
-
-	// helder.ui's defaults as CSS for app trees (a draft for the port onto helder.dom: ua/README.md).
-	public static function app():CssSheet
-		return CssTheme.file("ua/app.css", UserAgent);
 }

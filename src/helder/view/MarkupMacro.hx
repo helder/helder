@@ -47,27 +47,15 @@ using haxe.macro.ExprTools;
 class MarkupMacro {
 	// the root (helder.view.Root: RootView), as a literal's renderer: components only, no code to mount
 	public static inline final ROOT = "helder.view.Root";
-	// the neutral elements' events (view, text, button...): ui's, in every renderer
-	public static inline final NEUTRAL_EVENTS = "helder.ui.view.NodeEvents";
-
 	// (the events of a type @:events names: its fields' types by name)
 	static final eventSets = new Map<String, Map<String, Type>>();
 
 	// the events a renderer declares (@:events(T): T's fields, each attribute's
-	// event type), a neutral element's when tag is given (ui's, and its own:
-	// Vocabulary.EVENT_TYPES); null: it declares none
+	// event type); null: it declares none
 	public static function events(renderer:Null<String>, tag:Null<String>):Null<{of:String, events:Map<String, Type>}> {
-		var path = tag != null ? NEUTRAL_EVENTS : renderer == null || renderer == ROOT ? null : HostMacro.info(renderer).events;
+		var path = renderer == null || renderer == ROOT ? null : HostMacro.info(renderer).events;
 		if (path == null) return null;
-		var set = eventSet(path);
-		var own = tag == null ? null : Vocabulary.EVENT_TYPES.get(Vocabulary.base(tag));
-		if (own != null) {
-			var all = set.copy();
-			for (k => t in eventSet(own))
-				all.set(k, t);
-			set = all;
-		}
-		return {of: tag != null ? "<" + tag + "> (its events ui's, " + path + (own == null ? "" : ", and " + own) + ")" : renderer, events: set};
+		return {of: renderer, events: eventSet(path)};
 	}
 
 	static function eventSet(path:String):Map<String, Type> {

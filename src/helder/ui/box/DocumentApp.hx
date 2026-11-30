@@ -11,7 +11,7 @@ using haxe.macro.ExprTools;
 #end
 
 // A document as an app has it: styled by sheets compiled at build time
-// alone (CssTheme's, CssUserAgentTheme.app()), laid out by the formatting
+// alone (CssTheme's, CssUserAgentTheme.sheet()), laid out by the formatting
 // contexts those sheets can make. The macro reads the sheets when the
 // program is compiled, finds the display values they set, and links only
 // those contexts (flex, grid, table; block flow always): a program whose
@@ -24,8 +24,8 @@ using haxe.macro.ExprTools;
 // sheets, which CssCascade.themed adds, are not read: a display they set
 // that the sheets don't lays out as flow, noted.
 //
-//   var page = DocumentApp.node(doc, [CssUserAgentTheme.app(), CssTheme.file("app.css")]);
-//   var view = DocumentApp.view(doc, [CssUserAgentTheme.app(), CssTheme.file("app.css")], {fonts: fonts});
+//   var page = DocumentApp.node(doc, [CssUserAgentTheme.sheet(), CssTheme.file("app.css")]);
+//   var view = DocumentApp.view(doc, [CssUserAgentTheme.sheet(), CssTheme.file("app.css")], {fonts: fonts});
 class DocumentApp {
 	public static macro function node(doc:ExprOf<helder.dom.Document>, sheets:ExprOf<Array<helder.css.CssSheet>>, ?options:ExprOf<DocumentView.DocumentViewOptions>):ExprOf<DocumentNode>
 		return make(macro helder.ui.box.DocumentNode, doc, sheets, options);
@@ -37,7 +37,7 @@ class DocumentApp {
 	static function make(type:Expr, doc:Expr, sheets:Expr, options:Null<Expr>):Expr {
 		var items = switch sheets.expr {
 			case EArrayDecl(xs): xs;
-			case _: Context.error("DocumentApp: the sheets as an array literal ([CssUserAgentTheme.app(), CssTheme.file(...)])", sheets.pos);
+			case _: Context.error("DocumentApp: the sheets as an array literal ([CssUserAgentTheme.sheet(), CssTheme.file(...)])", sheets.pos);
 		}
 		var kinds = new Map<String, Bool>(), every = false;
 		for (e in items) {
@@ -77,7 +77,7 @@ class DocumentApp {
 		}
 		var dir = Path.directory(Context.getPosInfos(e.pos).file);
 		var text:Null<String> = null;
-		if (StringTools.endsWith(call.name, "CssUserAgentTheme.app")) text = read(Context.resolvePath("helder/css/ua/app.css"));
+		if (StringTools.endsWith(call.name, "CssUserAgentTheme.sheet")) text = read(Context.resolvePath("helder/css/ua/html.css"));
 		else if (StringTools.endsWith(call.name, "CssTheme.file") && call.args.length > 0) {
 			var p = constant(call.args[0]);
 			var f = p == null ? null : @:privateAccess helder.css.CssTheme.locate(p, dir);

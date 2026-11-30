@@ -524,7 +524,7 @@ class HostScreen {
 				if (sc.play != null) c.play(sc.play);
 				unrender = Act.mount(sc, main, context, u, (method, url) -> missed ??= 'no http fixture for $method $url');
 			} else
-				unrender = Render.render(story.build(c), u.root);
+				unrender = Render.render(story.build(c), (cast u.document.body : helder.dom.Element));
 			// (a still, or a loop's start: brought to its moment; one that never settles is left where it got;
 			// a scenario's clock stands at its moment unless it plays to it)
 			if (host.stills && (sc == null || !c.settled())) bring(u, c);

@@ -460,7 +460,7 @@ jobs:
       matrix:
         include:
           - {shard: scenes, lanes: 3d-web}
-          - {shard: lanes, lanes: gfx-web ui-web canvas-web web canvas-doc audio-web gfx-compute-web touch-web jobs-web async-web compiler-web}
+          - {shard: lanes, lanes: gfx-web ui-web canvas-web canvas-doc audio-web gfx-compute-web touch-web jobs-web async-web compiler-web}
     steps:
       - uses: actions/checkout@v7
       - id: setup
@@ -506,9 +506,6 @@ jobs:
           echo "HXMC_RT_DIR=$RUNNER_TEMP/rt/package" >> "$GITHUB_ENV"
       - name: window, Liquid Glass's input (glass-window), helder/native from TypeScript (Core Foundation, Objective-C), helder.store's bundle (StoreKit 2), shared textures (IOSurface, helder.gfx's and the story host's)
         run: bun run test -k os window glass-window store system-images system-text typescript-native gfx-shared story-shared gfx-compute
-      - name: The web view (tests/platform/webview-macos.sh, WKWebView in a drawn window)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: bun run test webview-macos
       - uses: actions/upload-artifact@v7
         if: always()
         # (and CoreText's sheets for the text-quality lane: tests/text/coretext/sheets is a copy of bin/text/coretext)

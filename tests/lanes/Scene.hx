@@ -25,8 +25,7 @@ class Scene {
 			for (m in ["RenderCheck", "GltfViewer", "Orbits", "Showroom", "Falling", "Walker", "Chains", "InputCheck"])
 				{out: exePath('bin/3d/$g/$m', g), args: cp.concat(["-main", m]).concat(targetArgs(g))}
 		]).concat([
-			{out: exePath('bin/3d/$g/SceneUiCheck', g), args: ui.concat(["-main", "SceneUiCheck"]).concat(targetArgs(g))},
-			{out: exePath('bin/3d/$g/SurfaceCheck', g), args: cps(["src", "tests/gfx", "tests/3d-ui"]).concat(["-main", "SurfaceCheck"]).concat(targetArgs(g))}
+			{out: exePath('bin/3d/$g/SceneUiCheck', g), args: ui.concat(["-main", "SceneUiCheck"]).concat(targetArgs(g))}
 		]));
 		for (t in tests)
 			interp(cp, t);
@@ -48,9 +47,6 @@ class Scene {
 		// (helder.scene.view: view's markup on the scene graph; natively: its meshes import gfx, which node lacks)
 		native('bin/3d/$t/SceneUiCheck', cps(["src", "tests/3d-ui"]).concat(["-main", "SceneUiCheck"]), t);
 		run(exePath('bin/3d/$t/SceneUiCheck', t), []);
-		// (the boundary tags in windows: <Surface>s, a <Scene> box, picking through it, <Ui>; Xvfb)
-		native('bin/3d/$t/SurfaceCheck', cps(["src", "tests/gfx", "tests/3d-ui"]).concat(["-main", "SurfaceCheck"]), t);
-		shell('LIBGL_ALWAYS_SOFTWARE=1 $XVFB -a -s "-screen 0 640x480x24" ' + exePath('bin/3d/$t/SurfaceCheck', t));
 		run("sh", ["tests/3d/check.sh", 'bin/3d/$t']);
 		sceneTs(t);
 		sceneProps();

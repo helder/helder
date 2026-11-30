@@ -48,6 +48,24 @@ import helder.ui.gesture.TouchScroll;
 // went down (or twice that, on the node it went down on) clicks. The mouse's presses feed the arena too, its
 // clicks as before.
 class Ui extends ScrollHost {
+	// the HTML document it shows, made when first asked for: styled by
+	// HTML's cascade (its user agent sheet, <style>, style attributes),
+	// filling the root and scrolled as a page is
+	public var document(get, never):helder.dom.Document;
+
+	var page:Null<helder.ui.box.DocumentNode> = null;
+
+	function get_document():helder.dom.Document {
+		if (page != null) return page.document;
+		var doc = new helder.dom.Document().implementation.createHTMLDocument();
+		var node = page = helder.ui.box.DocumentNode.html(doc);
+		var scroller = new Node("scroll");
+		scroller.style = Style.of({overflow: Scroll, flexGrow: 1, minHeight: 0});
+		scroller.append(node);
+		root.append(scroller);
+		return doc;
+	}
+
 	public final root:Node;
 	// the layers above the tree (Popup nodes, the last on top)
 	public final overlay:Node;

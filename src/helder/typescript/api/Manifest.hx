@@ -115,8 +115,7 @@ class Manifest {
 			module: m.name,
 			keeps: keeps,
 			classes: classes,
-			renderers: renderers,
-			neutralEvents: events(helder.view.MarkupMacro.NEUTRAL_EVENTS, t)
+			renderers: renderers
 		});
 		var pos = Context.currentPos();
 		local.get().meta.add(META, [macro $v{json}], pos);

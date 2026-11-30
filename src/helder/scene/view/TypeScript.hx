@@ -6,7 +6,7 @@ package helder.scene.view;
 // lines, text3d...: SceneRenderer's), <OrbitControls>, <Ui> and the post
 // chain's <Effects> with its effects.
 @:typescript("helder/scene/view")
-@:typescript.functions(Scene = helder.scene.view.SceneTags.Scene, OrbitControls = helder.scene.view.SceneTags.OrbitControls, Ui = helder.scene.view.SceneTags.Ui,
+@:typescript.functions(Scene = helder.scene.view.SceneTags.Scene, OrbitControls = helder.scene.view.SceneTags.OrbitControls,
 	Effects = helder.scene.view.EffectTags.Effects, Ssao = helder.scene.view.EffectTags.Ssao, Outline = helder.scene.view.EffectTags.Outline,
 	Fxaa = helder.scene.view.EffectTags.Fxaa)
 @:build(helder.typescript.api.Manifest.build())

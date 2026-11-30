@@ -6,7 +6,7 @@ import helder.dom.Element;
 import helder.ui.box.DocumentView;
 
 // The CSS engine as an app has it (the css lane): a tree built in code
-// (helder.dom), styled by sheets compiled at build time (app.css; a
+// (helder.dom), styled by sheets compiled at build time (HTML's; a
 // todo list's look, engine-probe.css), laid out and painted by
 // DocumentView on the CPU: no CSS, HTML or XML parser in its symbols. With
 // -D css.parse, HTML's cascade (DocumentView.html) has them: the check's control.
@@ -19,19 +19,19 @@ class EngineProbe {
 			if (text != null) e.append(doc.createTextNode(text));
 			return e;
 		}
-		var root = el("view", "app");
+		var root = el("div", "app");
 		doc.append(root);
-		var title = el("text", "title", "todos");
+		var title = el("h1", "title", "todos");
 		root.append(title);
-		var list = el("scroll", "list");
-		var row = el("view", "row done");
-		row.append(el("view", "check"), el("text", "label", "Task 1"));
+		var list = el("div", "list");
+		var row = el("div", "row done");
+		row.append(el("span", "check"), el("span", "label", "Task 1"));
 		list.append(row);
 		root.append(list);
 		#if css.parse
-		var view = DocumentView.html(doc, {userAgent: CssUserAgentTheme.app(), author: [CssTheme.file("engine-probe.css")]});
+		var view = DocumentView.html(doc, {userAgent: CssUserAgentTheme.sheet(), author: [CssTheme.file("engine-probe.css")]});
 		#else
-		var view = helder.ui.box.DocumentApp.view(doc, [CssUserAgentTheme.app(), CssTheme.file("engine-probe.css")]);
+		var view = helder.ui.box.DocumentApp.view(doc, [CssUserAgentTheme.sheet(), CssTheme.file("engine-probe.css")]);
 		#end
 		var canvas = new Canvas(480, 560);
 		view.layout(480, 560);

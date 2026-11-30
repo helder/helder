@@ -171,9 +171,9 @@ private function collapse(ks:Array<CssTokenKind>):Array<CssTokenKind> {
 	return out;
 }
 
-// (the site's sheet and the conformance fixtures' inputs: the robustness property's seeds)
+// (HTML's user agent sheet and the conformance fixtures' inputs: the robustness property's seeds)
 private function sheets():Map<String, Bytes> {
-	var out = ["site/site.css" => sys.io.File.getBytes("site/site.css")];
+	var out = ["src/helder/css/ua/html.css" => sys.io.File.getBytes("src/helder/css/ua/html.css")];
 	var dir = "tests/css/fixtures/css-parsing-tests";
 	for (f in sys.FileSystem.readDirectory(dir))
 		if (f.endsWith(".json")) out.set('$dir/$f', sys.io.File.getBytes('$dir/$f'));

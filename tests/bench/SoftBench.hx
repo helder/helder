@@ -1,20 +1,17 @@
 import helder.ui.*;
 import helder.ui.draw.*;
-import helder.ui.controls.*;
 import helder.view.*;
 
 // The CPU's canvas (helder.ui.draw.soft) timed against the GPU on the same
 // scenes (DrawFrame: HELDER_SOFT=1 for the CPU's): a frame painted and
 // read back, the scene laid out once before, the least of RUNS frames
 // (the first one, glyphs rasterized and images taken, printed apart):
-//   SoftBench [rows (5000)]
-// the sample UI, the controls' gallery at 1x and 2x,
-// StressCheck's list of rows, scrolled half way.
+//   SoftBench
+// the sample UI.
 class SoftBench {
 	static inline var RUNS = 20;
 
 	static function main() {
-		var rows = Sys.args().length > 0 ? Std.parseInt(Sys.args()[0]) : 5000;
 		for (f in ["src/helder/text/fonts/Inter.ttf"])
 			helder.text.SystemFonts.get().add(sys.io.File.getBytes(f));
 		var out = [];
@@ -41,15 +38,6 @@ class SoftBench {
 			f.dispose();
 		}
 		scene("sample", 480, 320, 1, ui -> Sample.build(ui.root));
-		for (k in [1.0, 2.0])
-			scene('gallery@${k}x', 760, 660, k, ui -> @:privateAccess Render.render(ControlsGallery.gallery(Look.base), ui.root));
-		scene('stress $rows', 800, 600, 1, ui -> {
-			var app = @:privateAccess new StressCheck(rows);
-			Render.render(@:privateAccess app.view(), ui.root);
-			ui.update();
-			var list = ui.root.find("list");
-			ui.wheel(400, 300, 0, list.contentHeight / 2);
-		});
 	}
 
 	static function ms(s:Float):Float

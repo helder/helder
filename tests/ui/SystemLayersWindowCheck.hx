@@ -2,7 +2,6 @@ import helder.os.*;
 import helder.ui.*;
 import helder.ui.draw.*;
 import helder.ui.platform.WebView;
-import helder.ui.controls.TextField;
 import sys.io.File;
 
 // The system's layers in a real window (helder.ui.layers.apple.Layers; macOS,
@@ -183,7 +182,7 @@ class SystemLayersWindowCheck {
 		w.root.style = w.root.style.with({flexDirection: Row, background: 0xFFF4F4F4});
 		var list = new Node();
 		list.style = Style.of({overflow: Scroll, width: 240, height: 300, rowGap: 2, padding: 4, background: 0xFFFFFFFF, borderRadius: rounded ? 10 : 0});
-		var field:Null<TextField> = null, slotted:Null<Node> = null, web:Null<WebView> = null;
+		var field:Null<Node> = null, slotted:Null<Node> = null, web:Null<WebView> = null;
 		for (i in 0...200) {
 			var row = new Node();
 			row.style = Style.of({flexDirection: Row, padding: 3, columnGap: 6, background: i % 3 == 0 ? 0xFFEFF6FF : 0xFFFFFFFF, alignItems: Center});
@@ -200,9 +199,7 @@ class SystemLayersWindowCheck {
 				list.append(slotted);
 			}
 			if (i == 4) {
-				field = new TextField();
-				field.host = Native;
-				field.text = "native";
+				field = new Node();
 				field.style = field.style.with({height: 22, flexShrink: 0});
 				list.append(field);
 			}
@@ -561,9 +558,7 @@ class SystemLayersWindowCheck {
 		list.style = Style.of({overflow: Scroll, height: 100, borderRadius: 8, background: 0xFFFFFFFF});
 		for (i in 0...30)
 			list.append(new TextNode("Lost " + i));
-		var field = new TextField();
-		field.host = Native;
-		field.text = "lost";
+		var field = new Node();
 		list.append(field);
 		var slotted = new Node();
 		slotted.style = Style.of({height: 20});

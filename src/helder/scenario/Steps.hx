@@ -114,16 +114,13 @@ class Steps {
 	// (f with the events' clock its screen's: what times them (a double click's window, a wheel's
 	// latch, a glide) read the clock its steps run, not the wall's: the same on any host, at any speed)
 	static function timed<T>(context:ScreenContext, f:Void->T):T {
-		var ui = Ui.now, text = helder.ui.controls.EditableText.now;
+		var ui = Ui.now;
 		Ui.now = () -> context.now;
-		helder.ui.controls.EditableText.now = Ui.now;
 		var r = try f() catch (e:haxe.Exception) {
 			Ui.now = ui;
-			helder.ui.controls.EditableText.now = text;
 			throw helder.async.Errors.kept(e);
 		}
 		Ui.now = ui;
-		helder.ui.controls.EditableText.now = text;
 		return r;
 	}
 

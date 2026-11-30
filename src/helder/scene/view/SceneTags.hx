@@ -10,8 +10,6 @@ import helder.scene.render.Pick;
 import helder.scene.render.Renderer;
 import helder.scene.view.SceneRenderer.SceneNode;
 import helder.ui.Event;
-import helder.ui.view.NodeRenderer;
-import helder.ui.view.UiView;
 import helder.view.graph.Graph;
 import helder.view.Render;
 
@@ -48,7 +46,7 @@ class SceneTags {
 		?flexGrow:Float,
 		?width:helder.view.graph.Read<Dynamic>,
 		?height:helder.view.graph.Read<Dynamic>,
-		?style:Dynamic,
+		?style:helder.ui.Style,
 		?animate:Bool,
 		?antialias:Bool,
 		?scale:helder.view.graph.Read<Float>,
@@ -75,10 +73,10 @@ class SceneTags {
 			Render.isReactive(v) ? Graph.renderEffect(() -> (Render.read(v) : Float), (k:Float) -> box.density = k) : box.density = Render.read(v);
 		}
 		if (props.setup != null) box.onRenderer = props.setup;
-		if (props.flexGrow != null) NodeRenderer.setProperty(box, "flexGrow", props.flexGrow);
+		if (props.flexGrow != null) box.style = box.style.with({flexGrow: props.flexGrow});
 		if (props.width != null) bind(box, "width", props.width);
 		if (props.height != null) bind(box, "height", props.height);
-		if (props.style != null) NodeRenderer.setStyle(box, NodeRenderer.styleValue(props.style));
+		if (props.style != null) box.style = props.style;
 		// (in this owner: what is above the boundary, contexts, seen below it)
 		Graph.provide(SceneRenderer.WORLD, box.world, () -> Graph.provide(BOX, box, () -> Render.insert(props.children, box.root, null)));
 		Graph.onCleanup(box.dispose);
@@ -86,8 +84,11 @@ class SceneTags {
 		return box;
 	}
 
-	static function bind(n:helder.ui.Node, name:String, v:Dynamic)
-		Render.isReactive(v) ? Graph.renderEffect(() -> Render.read(v), x -> NodeRenderer.setProperty(n, name, x)) : NodeRenderer.setProperty(n, name, Render.read(v));
+	static function bind(n:helder.ui.Node, name:String, v:Dynamic) {
+		function set(x:Float)
+			n.style = name == "width" ? n.style.with({width: x}) : n.style.with({height: x});
+		Render.isReactive(v) ? Graph.renderEffect(() -> (Render.read(v) : Float), set) : set(Render.read(v));
+	}
 
 	// the <Scene>'s camera orbiting target, driven by the pointers over its
 	// box (OrbitControls: one finger or the left button turns it, two
@@ -207,25 +208,6 @@ class SceneTags {
 		if (props.color != null) n.color = props.color;
 		if (props.knob != null) n.knobColor = props.knob;
 		Graph.onCleanup(() -> props.bind.changed = null);
-		return n;
-	}
-
-	// ui inside a scene: its children ui's markup, over the <Scene>'s box at
-	// its node's place (centred; position, as any node's)
-	public static function Ui(props:{?position:Vec3, ?children:UiView}):SceneNode {
-		var box = Graph.use(BOX);
-		if (box == null) throw "helder.scene: <Ui> is in a <Scene>'s markup";
-		var n = SceneRenderer.createElement("ui");
-		if (props.position != null) n.node.position = props.position;
-		var overlay = new helder.ui.Node("ui");
-		overlay.style = helder.ui.Style.of({position: Absolute});
-		box.append(overlay);
-		box.overlays.push({node: n, ui: overlay, x: Math.NaN, y: Math.NaN});
-		Render.insert(props.children, overlay, null);
-		Graph.onCleanup(() -> {
-			box.remove(overlay);
-			box.overlays = box.overlays.filter(o -> o.ui != overlay);
-		});
 		return n;
 	}
 }
