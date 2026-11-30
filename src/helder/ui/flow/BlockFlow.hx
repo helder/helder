@@ -1441,6 +1441,8 @@ class BlockFlow implements FormattingContext {
 			return {min: r.min + bpx, max: r.max + bpx};
 		}
 		var min = 0.0, max = 0.0;
+		// (floats side by side until one clears them or a block comes, which a formatting context's root sits beside)
+		var left = 0.0, right = 0.0;
 		var c = box.first;
 		while (c != null) {
 			// (an absolutely positioned child: out of flow, no part of its parent's size, CSS 2.1 §10.3.7's shrink-to-fit)
@@ -1452,7 +1454,16 @@ class BlockFlow implements FormattingContext {
 			var cs = c.style.model();
 			var m = fixed(cs.margin[1]) + fixed(cs.margin[3]);
 			min = Math.max(min, c.minContent + m);
-			max = Math.max(max, c.maxContent + m);
+			var clr = c.style.clearSide;
+			if (clr == "left" || clr == "both") left = 0;
+			if (clr == "right" || clr == "both") right = 0;
+			if (c.floating) {
+				if (c.style.floatSide == "left") left += c.maxContent + m else right += c.maxContent + m;
+				max = Math.max(max, left + right);
+			} else {
+				max = Math.max(max, c.maxContent + m + (formattingRoot(c) ? left + right : 0));
+				left = right = 0;
+			}
 			c = c.next;
 		}
 		return {min: min + bpx, max: max + bpx};
