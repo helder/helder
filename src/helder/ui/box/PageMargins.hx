@@ -46,6 +46,9 @@ class PageMargins {
 			var at = along(sizes, height - mt - mb);
 			for (k in 0...3) if (bs[k] != null) place(bs[k], side.x, mt + at[k].start, side.w, at[k].size, side.outer, VARIABLE, side.w, height - mt - mb, space, flow, out);
 		}
+		// (painted from the top left corner clockwise, §5.4)
+		var order = [for (n in NAMES) if (boxes.exists(n)) boxes.get(n)];
+		out.sort((a, b) -> order.indexOf(space.fragments.box(a)) - order.indexOf(space.fragments.box(b)));
 		return out;
 	}
 
@@ -149,7 +152,12 @@ class PageMargins {
 		var mt = vy.start, bh = vy.size;
 		var f = laid(b, Math.max(0, bw), Math.max(0, bh), space, flow);
 		var frags = space.fragments;
-		var content = frags.height(f);
+		// (its height as if auto: to its content's end, a set height aside)
+		var content = bpy, k = frags.first(f);
+		while (k >= 0) {
+			content = Math.max(content, frags.y(k) + frags.height(k) + bpy - m.border[0] - BlockFlow.res(m.padding[0], h));
+			k = frags.next(k);
+		}
 		frags.resize(f, Math.max(0, bw), Math.max(0, bh));
 		// (vertical-align's longhands, Inline 3: top and bottom by baseline-shift, middle the default §6.2 gives)
 		var dy = switch b.style.verticalAlign().kind {

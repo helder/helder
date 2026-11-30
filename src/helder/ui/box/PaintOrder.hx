@@ -561,7 +561,7 @@ class PaintOrder {
 		var s = f.box(id).style, prepared:Null<Collected> = null;
 		// Relative and absolute boxes at z-index: auto paint as a group, but their positioned descendants
 		// participate in the enclosing stacking context (CSS 2 Appendix E).
-		if (!s.stacking() && !s.transformed && s.position != "sticky" && (last == null || last.contextOf(id) < 0)
+		if (!stacks(f.box(id)) && !s.transformed && s.position != "sticky" && (last == null || last.contextOf(id) < 0)
 			&& containsDeferred(id)) {
 			var saved = state;
 			state = st;
@@ -606,14 +606,14 @@ class PaintOrder {
 					if (apart(b)) {
 						var z = b.style.zIndex();
 						if (z != null && z != 0) return true;
-						if (!b.style.stacking() && containsDeferred(k)) return true;
+						if (!stacks(b) && containsDeferred(k)) return true;
 					} else if (!inlineParent && !b.floating && containsDeferred(k)) return true;
 				case Fragments.SPAN:
 					var b = f.box(k);
 					if (apart(b)) {
 						var z = b.style.zIndex();
 						if (z != null && z != 0) return true;
-						if (!b.style.stacking() && containsDeferred(k)) return true;
+						if (!stacks(b) && containsDeferred(k)) return true;
 					} else if (containsDeferred(k)) return true;
 				case Fragments.LINE:
 					if (containsDeferred(k)) return true;
@@ -722,7 +722,16 @@ class PaintOrder {
 
 	// (positioned, or a stacking context: painted in its context's later steps)
 	static function apart(b:Box):Bool
-		return b.style.positioned || b.style.stacking();
+		return b.style.positioned || stacks(b);
+
+	// (a stacking context: its style's, or a flex or grid item's z-index other than auto, positioned or not,
+	// Flexbox §4.3, Grid §9.5)
+	static function stacks(b:Box):Bool {
+		if (b.style.stacking()) return true;
+		if (b.style.zIndex() == null || b.parent == null) return false;
+		var inner = b.parent.style.inner;
+		return inner == BoxStyle.FLEX || inner == BoxStyle.GRID;
+	}
 }
 
 private class Collected {
