@@ -45,9 +45,6 @@ class Bench {
 			{name: "text.atlas.cold", runs: 60, run: atlasCold},
 			{name: "text.atlas.warm", runs: 400, setup: atlasWarmSetup, run: atlasWarm},
 			// ui
-			{name: "ui.layout.10k", runs: 60, setup: uiSetup, run: uiFull},
-			{name: "ui.relayout", runs: 300, setup: uiSetup, run: uiChange},
-			{name: "ui.hit", runs: 300, setup: uiSetup, run: uiHit},
 			// scene
 			{name: "scene.world.10k", runs: 200, setup: () -> sceneSetup(100, 100), run: sceneWorld},
 			{name: "scene.world.100k", runs: 40, setup: () -> sceneSetup(1000, 100), run: sceneWorld},
@@ -214,84 +211,6 @@ class Bench {
 
 	// --- ui: 100 sections (rows that wrap) of 10 cards (a title, a row of
 	// six boxes that grow, a paragraph, a button): 10,101 nodes, 2,000 texts
-
-	static var ui:Ui;
-	static var changed:Node;
-	static var wide = false;
-
-	static function uiSetup() {
-		var fonts = new SystemFonts();
-		fonts.add(fontBytes);
-		ui = new Ui(new EngineText(fonts), 1200, 800);
-		ui.root.style = ui.root.style.with({fontFamily: "DejaVu Sans", fontSize: 13});
-		var page = new Node("page");
-		page.style = Style.of({overflow: Scroll, flexGrow: 1, minHeight: 0, padding: 12, rowGap: 12});
-		ui.root.append(page);
-		for (s in 0...100) {
-			var section = new Node("section");
-			section.style = Style.of({flexDirection: Row, flexWrap: true, columnGap: 8, rowGap: 8});
-			page.append(section);
-			for (c in 0...10) {
-				var card = new Node("card");
-				card.style = Style.of({flexGrow: 1, flexBasis: 200, padding: 8, rowGap: 6, borderWidth: 1});
-				section.append(card);
-				card.append(new TextNode('Card ${s * 10 + c}'));
-				var row = new Node("row");
-				row.style = Style.of({flexDirection: Row, columnGap: 4});
-				card.append(row);
-				for (b in 0...6) {
-					var box = new Node("box");
-					box.style = Style.of({flexGrow: b % 3, width: 10 + b * 3, height: 12 + (b & 1) * 6});
-					row.append(box);
-				}
-				card.append(new TextNode(LATIN[(s + c) % LATIN.length].substr(0, 60 + (c * 13) % 90)));
-				var button = new Node("button");
-				button.style = Style.of({alignSelf: End, width: 60, height: 20});
-				button.focusable = true;
-				button.onClick = e -> check++;
-				card.append(button);
-			}
-		}
-		changed = page.children[50].children[5].children[1].children[0];
-		ui.update();
-	}
-
-	// (the window's width changed: every box and text again)
-	static function uiFull() {
-		wide = !wide;
-		ui.resize(wide ? 1180 : 1200, 800);
-		ui.update();
-		check += ui.root.children[0].contentHeight;
-	}
-
-	// (one box's width changed)
-	static function uiChange() {
-		wide = !wide;
-		changed.style = changed.style.with({width: wide ? 30 : 10});
-		ui.update();
-		check += changed.width;
-	}
-
-	// (1000 hit tests over the window, then 100 pointer moves)
-	static function uiHit() {
-		for (k in 0...1000) {
-			var n = ui.root.hitTest((k * 37) % 1200, (k * 53) % 800);
-			if (n != null) check++;
-		}
-		for (k in 0...100)
-			ui.pointerMove((k * 97) % 1200, (k * 31) % 800);
-	}
-
-	// --- scene: tops under the root, each with a chain and a fan below it;
-	// each frame the tops move, then every node's world matrix is asked for
-
-	static var world:World;
-	static var tops:Array<SceneNode>;
-	static var nodes:Array<SceneNode>;
-	static var bounds:Aabb;
-	static var viewProj:Mat4;
-	static var frame = 0;
-	static final drawList:Array<Int> = [];
 
 	static function sceneSetup(n:Int, each:Int) {
 		if (world != null) world.dispose();

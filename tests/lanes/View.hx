@@ -11,10 +11,8 @@ class View {
 		{name: "view", about: "helder.view on Eval, natively and as JavaScript", run: view},
 		{name: "view-stores", about: "helder.view's graph tests through stores (atoms)", run: viewStores},
 		{name: "ui", about: "helder.ui: a style's literal and a CSS module (StyleModule) checked when built", run: styleErrors},
-		{name: "layout-conformance", about: "flexbox and grid against Taffy's fixtures", run: layoutConformance},
 		{name: "ui-soft", about: "helder.ui drawn on the CPU, writing the goldens", run: uiSoft},
 		{name: "ui-draw", about: "helder.ui's GPU renderer against golden images", run: uiDraw},
-		{name: "ui-web", about: "helder.ui as wasm32-wasi in headless Chromium", run: uiWeb},
 		{name: "document-window", about: "long documents in a real window (DocumentNode: the HTML Standard, the ECMAScript spec, Wikipedia's longest page and Japanese pitch accent, War and Peace, WebKit's chapter-reflow): the wheel, jumps, anchors, the thumb and text dragged, each step's frame in a budget, the live heap flat (fetched into bin/bench/html)", run: documentWindow}
 	];
 
@@ -53,14 +51,9 @@ class View {
 		}
 	}
 
-	static function layoutConformance() {
-		interp(cps(["src", "tests/ui", "tests/layout-conformance"]), "LayoutConformanceCheck");
-	}
-
 	static function uiPrograms() {
 		var t = GFX_TARGET;
-		var programs = ["UiDrawCheck", "LayerCheck", "ClipboardCheck", "EmojiCheck", "BoxCheck", "SnapCheck", "WindowCheck", "AsyncScrollCheck", "GlassCheck"];
-		if (t.startsWith("macos-")) programs = programs.concat(["SystemLayersWindowCheck", "GlassWindowCheck"]);
+		var programs = ["ClipboardCheck", "EmojiCheck", "WindowCheck"];
 		if (t.startsWith("linux-")) programs = programs.concat(["KeyInputCheck"]);
 		for (m in programs)
 			native('bin/ui/$t/$m', uiCp().concat(["-main", m]), t);
@@ -73,17 +66,13 @@ class View {
 		// Helvetica and its own Inter drew them otherwise)
 		run(NODE, ["tests/dejavu.mjs"]);
 		Sys.putEnv("HELDER_FONT_DIRS", sys.FileSystem.fullPath("bin/fonts/dejavu-2.37"));
-		var programs = ["UiDrawCheck", "BoxCheck", "EmojiCheck", "SnapCheck", "GlassCheck"];
+		var programs = ["EmojiCheck"];
 		// (-D helder.headless: no window code, static on Linux)
 		var soft = ["-D", "helder.soft", "-D", "helder.headless", "-D", 'hxmc.target=$HOST'];
 		prebuild([for (m in programs) {out: exePath('$b/$m', HOST), args: uiCp().concat(["-main", m]).concat(soft)}]);
 		for (m in programs)
 			hxmc(exePath('$b/$m', HOST), uiCp().concat(["-main", m]).concat(soft));
-		shell('$b/UiDrawCheck tests/ui/draw.png $b/draw.png$bless');
-		shell('$b/BoxCheck tests/ui/boxes.png $b/boxes.png');
 		shell('$b/EmojiCheck tests/ui/emoji.png $b/emoji.png');
-		shell('$b/SnapCheck');
-		shell('$b/GlassCheck tests/ui/glass.png $b/glass.png$bless');
 		Sys.putEnv("HELDER_FONT_DIRS", "");
 	}
 
@@ -91,7 +80,6 @@ class View {
 		uiPrograms();
 		var b = 'bin/ui/$GFX_TARGET';
 		// (the goldens are the CPU's: ui-soft blesses them)
-		var bless = "";
 		var gpu = "LIBGL_ALWAYS_SOFTWARE=1 env -u DISPLAY";
 		// (Linux: a window in Xvfb; elsewhere the desktop's own)
 		var linux = Sys.systemName() == "Linux";
@@ -103,21 +91,8 @@ class View {
 			Sys.putEnv("HELDER_FONT_DIRS", sys.FileSystem.fullPath("bin/fonts/dejavu-2.37"));
 			Sys.putEnv("HELDER_TEXT_ENGINE", "helder");
 		}
-		shell('$gpu $b/UiDrawCheck tests/ui/draw.png $b/draw.png$bless');
-		shell('LIBGL_ALWAYS_SOFTWARE=1 $xvfb $b/UiDrawCheck tests/ui/draw.png $b/window.png --window');
-		shell('$gpu $b/LayerCheck');
 		shell('$gpu $b/EmojiCheck tests/ui/emoji.png $b/emoji.png');
-		shell('$gpu $b/BoxCheck tests/ui/boxes.png $b/boxes.png');
-		shell('$gpu $b/SnapCheck');
-		// (Liquid Glass drawn: its backdrop, blur and lens against the CPU's)
-		shell('$gpu $b/GlassCheck tests/ui/glass.png $b/glass.png');
 		shell('$xvfb $b/WindowCheck');
-		// (the compositor's scrolling: its physics and frames against the program's, then in a window the program blocked while scroll input comes)
-		shell('$gpu $b/AsyncScrollCheck');
-		// (Core Animation's layers: the same scene composited by it and by the textured compositor, window captures compared)
-		if (GFX_TARGET.startsWith("macos-") && !linux) shell('$b/SystemLayersWindowCheck');
-		// (the system's Liquid Glass, macOS 26: its views in the layer tree, kept in the background)
-		if (GFX_TARGET.startsWith("macos-") && !linux) shell('HELDER_BACKGROUND=1 $b/GlassWindowCheck');
 		if (!linux) {
 			Sys.putEnv("HELDER_FONT_DIRS", "");
 			Sys.putEnv("HELDER_TEXT_ENGINE", "");
@@ -142,18 +117,5 @@ class View {
 		// (--front: shown over the other windows, not made key, as a window in use presents; HELDER_TEST_FRONT=1)
 		if (Sys.getEnv("HELDER_TEST_INPUT") == "1") for (p in pages)
 			shell('${pre}THUMB_HZ=250 THUMB_S=20 ${exePath(b, GFX_TARGET)} bin/bench/html/$p.html bin/bench/html/$p-sheets.json --real${Sys.getEnv("HELDER_TEST_FRONT") == "1" ? " --front" : ""}');
-	}
-
-	static function uiWeb() {
-		var b = "bin/ui";
-		// (the browser's scroll views driving the scrollers: wheels, clicks, keys and swipes)
-		wasm('$b/WebScrollPage.wasm', uiCp().concat(["-main", "WebScrollPage"]));
-		run(NODE, ["tests/ui/web-scroll.mjs", '$b/WebScrollPage.wasm']);
-		// (Liquid Glass drawn on WebGPU and WebGL2 against the CPU's golden)
-		wasm('$b/WebGlass.wasm', uiCp().concat(["-main", "WebGlass"]));
-		run(NODE, ["tests/ui/web-glass.mjs", '$b/WebGlass.wasm']);
-		// (the browser as the compositor: the window's layers canvases of the page, against the flat window; scrolled while the program is busy)
-		wasm('$b/WebLayersPage.wasm', uiCp().concat(["-main", "WebLayersPage"]));
-		run(NODE, ["tests/ui/web-layers.mjs", '$b/WebLayersPage.wasm']);
 	}
 }

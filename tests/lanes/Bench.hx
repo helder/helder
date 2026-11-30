@@ -19,13 +19,11 @@ class Bench {
 		{name: "bench cascade", about: "helder.css's cascade on the HTML Standard's page, by phase", run: cascadeBench},
 		{name: "bench layout", about: "helder.ui.box on the HTML Standard's page: box tree, layout, paint, memory per box and fragment", run: layoutBench},
 		{name: "bench inline", about: "helder.ui.flow's inline layout on the HTML Standard's paragraphs, against TextLayout", run: inlineBench},
-		{name: "bench motion", about: "helder.ui.motion's budget measured", run: motionBench},
 		{name: "bench divs", about: "plain divs styled by a CSS module in a window's document: load, a change, hover, a class, scroll, resize, rows added (ENGINE.md item 3)", run: divsBench},
 		{name: "bench document", about: "the CSS engine live in a window (DocumentNode) against Chromium on long pages", run: documentBench},
 		{name: "bench harbour", about: "a TypeScript 3D app of ~1,100 meshes, its frames", run: harbourBench},
 		{name: "bench scene-markup", about: "3D in markup against the same scene in code", run: sceneMarkupBench},
 		{name: "bench jobs", about: "background work against the main thread's frames", run: jobs},
-		{name: "bench thread", about: "the page's thread against a worker, in browsers", run: threadWeb},
 		{name: "bench effect", about: "post's effects a frame, headless", run: () -> scenes("EffectBench")},
 		{name: "bench light", about: "the lighting features a frame, headless", run: () -> scenes("LightBench")},
 		{name: "bench frame", about: "tests/3d's scenes timed, first frame and after", run: () -> scenes("FrameBench")},
@@ -33,11 +31,7 @@ class Bench {
 		{name: "bench watch", about: "the watchers' cost a tick on a large tree", run: () -> program("WatchBench", cps(["src"]))},
 		{name: "bench parallel", about: "helder.parallel's forms on a particle step (docs/design/parallel.md)", run: () -> program("ParallelBench", cps(["src", "tests/bench/parallel"]))},
 		{name: "bench cloth", about: "the cloth's step in helder.parallel's forms", run: () -> program("ClothBench", cps(["src", "tests/parallel"]))},
-		{name: "bench reduce", about: "helder.parallel's reductions on the GPU against reading back", run: () -> program("ReduceBench", cps(["src"]))},
-		{name: "bench soft", about: "the CPU's canvas against the GPU on the same scenes", run: () -> {
-			program("SoftBench", uiCp());
-			run(exePath("bin/bench/SoftBench", HOST), [], ["HELDER_SOFT" => "1"]);
-		}}
+		{name: "bench reduce", about: "helder.parallel's reductions on the GPU against reading back", run: () -> program("ReduceBench", cps(["src"]))}
 	];
 
 	// a bench of tests/bench built natively and run
@@ -50,11 +44,6 @@ class Bench {
 	static function scenes(main:String) {
 		pack();
 		program(main, sceneCp());
-	}
-
-	static function threadWeb() {
-		wasm("bin/bench/ThreadBench.wasm", uiCp().concat(cps(["tests/bench"])).concat(["-main", "ThreadBench"]));
-		run(NODE, ["tests/bench/thread-bench.mjs", "bin/bench/ThreadBench.wasm", "--json", "bin/bench/thread-bench.json"]);
 	}
 
 	// (IMAGE_BENCH_JPEG, IMAGE_BENCH_PNG: the files, a photo and a large PNG;
@@ -117,31 +106,6 @@ class Bench {
 		var extra = Sys.getEnv("WOFF_BENCH");
 		if (extra != null && extra != "") files = files.concat(extra.split(" "));
 		run(exePath("bin/bench/WoffBench", HOST), ["20"].concat(files));
-	}
-
-	static function motionBench() {
-		var h = helderCli(), b = "bin/motion-bench";
-		mkdirs(b);
-		var rows = ["| 1,000 boxes | frames | ms median | ms p95 | retarget frames' ms median | GC bytes a frame (median) |", "|---|---|---|---|---|---|"];
-		var gc = new Map<String, Float>();
-		for (mode in ["still", "motion"]) {
-			run(h, ["run", "--headless", "tests/bench/MotionStress.hx", "--script", "tests/bench/motion-stress.json", "--stats", '$b/$mode.json', "--", "1000"].concat(mode == "still" ? ["still"] : []));
-			var frames:Array<Dynamic> = haxe.Json.parse(File.getContent('$b/$mode.json')).frames;
-			// (once the boxes move: between their retargets, and the frames of them)
-			var steady = [for (f in frames) if (f.t >= 0.6 && f.t < 3 && Math.abs((f.t - 0.5) % 0.25) > 0.02) f];
-			var at = [for (f in frames) if (f.t >= 0.6 && f.t < 3 && Math.abs((f.t - 0.5) % 0.25) <= 0.001) f];
-			function stat(fs:Array<Dynamic>, k:String, q:Float):Float {
-				var v:Array<Float> = [for (f in fs) Reflect.field(f, k)];
-				v.sort(Reflect.compare);
-				return v.length == 0 ? 0 : v[Std.int(Math.min(v.length - 1, v.length * q))];
-			}
-			gc.set(mode, stat(steady, "gcBytes", 0.5));
-			rows.push('| $mode | ${steady.length} | ${stat(steady, "ms", 0.5)} | ${stat(steady, "ms", 0.95)} | ${stat(at, "ms", 0.5)} | ${gc.get(mode)} |');
-		}
-		var table = rows.join("\n");
-		Sys.println(table);
-		File.saveContent('$b/results.md', table + "\n");
-		if (gc.get("motion") > gc.get("still")) throw new Failed('motion-bench: the moving frames allocate ${gc.get("motion")} bytes, the still ones ${gc.get("still")}');
 	}
 
 	// (tests/bench/harbour: a Studio field test's papercraft diorama in

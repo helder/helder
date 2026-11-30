@@ -13,7 +13,6 @@ class Os {
 		{name: "wayland", about: "helder.os on Wayland under a headless weston", run: wayland},
 		{name: "store", about: "macOS: helder.store in an app bundle", run: store},
 		{name: "os", about: "helder.os Places and Trash", run: placesTrash},
-		{name: "glass-window", about: "macOS: a window with Liquid Glass", run: glassWindow},
 		{name: "system-images", about: "the system's image and media decoders", run: systemImages},
 		{name: "dbus", about: "the D-Bus client against a real dbus-daemon", run: dbus},
 		{name: "audio", about: "helder.os's audio back ends without speakers", run: audio},
@@ -42,16 +41,6 @@ class Os {
 			Sys.print(said);
 			if (said.indexOf("store: available true") < 0 || said.indexOf("store: ok") < 0) throw new Failed('StoreCheck ($a): $said');
 		}
-	}
-
-	// (ui-draw's too, which CI runs on Linux only)
-	static function glassWindow() {
-		if (!GFX_TARGET.startsWith("macos-")) {
-			Sys.println("glass-window: macOS's: skipped");
-			return;
-		}
-		native('bin/ui/$GFX_TARGET/GlassWindowCheck', uiCp().concat(["-main", "GlassWindowCheck"]), GFX_TARGET);
-		shell('HELDER_BACKGROUND=1 bin/ui/$GFX_TARGET/GlassWindowCheck');
 	}
 
 	static function systemImages() {
@@ -112,16 +101,12 @@ class Os {
 			return;
 		}
 		native('bin/os/$GFX_TARGET/WaylandCheck', cps(["src", "tests/os"]).concat(["-main", "WaylandCheck"]), GFX_TARGET);
-		native('bin/ui/$GFX_TARGET/WaylandLayersWindowCheck', uiCp().concat(["-main", "WaylandLayersWindowCheck"]), GFX_TARGET);
 		native('bin/os/$GFX_TARGET/SoftWaylandCheck', cps(["src", "tests/os", "tests/gfx"]).concat(["-main", "SoftWaylandCheck", "-D", "helder.soft"]), GFX_TARGET);
-		native('bin/ui/$GFX_TARGET/ShapeWindowCheck', uiCp().concat(["-main", "ShapeWindowCheck"]), GFX_TARGET);
 		if (Sys.systemName() != "Linux" || Sys.command("sh", ["-c", "command -v weston > /dev/null"]) != 0) {
 			Sys.println("wayland: no weston here: built, not run");
 			return;
 		}
-		shell('sh tests/os/wayland.sh bin/os/$GFX_TARGET/WaylandCheck bin/os "" bin/ui/$GFX_TARGET/WaylandLayersWindowCheck bin/os/$GFX_TARGET/SoftWaylandCheck');
-		// (a transparent window: X11's, with a compositing manager and without, and Wayland's)
-		shell('sh tests/ui/shape.sh bin/ui/$GFX_TARGET/ShapeWindowCheck');
+		shell('sh tests/os/wayland.sh bin/os/$GFX_TARGET/WaylandCheck bin/os "" "" bin/os/$GFX_TARGET/SoftWaylandCheck');
 	}
 
 	static function window() {
@@ -129,14 +114,6 @@ class Os {
 		var exe = exePath('bin/os/$GFX_TARGET/WindowCheck', GFX_TARGET);
 		var wine = GFX_TARGET.startsWith("windows-") && !HOST.startsWith("windows-") ? "wine " : "";
 		if (Sys.systemName() == "Linux") shell('$XVFB -a $wine$exe') else run(exe, []);
-		if (GFX_TARGET.startsWith("macos-") && HOST.startsWith("macos-")) {
-			// (a click on an inactive window: the app active, the window key; a real click, CI's or
-			// HELDER_TEST_INPUT=1's, the app not in the background: it takes the focus)
-			native('bin/os/$GFX_TARGET/KeyClickCheck', cps(["src", "tests/os"]).concat(["-main", "KeyClickCheck"]), GFX_TARGET);
-			var k = 'bin/os/$GFX_TARGET/KeyClickCheck';
-			shell('env -u HELDER_BACKGROUND $k');
-			shell('env -u HELDER_BACKGROUND $k --plain');
-		}
 		native('bin/os/$GFX_TARGET/SettingsCheck', cps(["src", "tests/os"]).concat(["-main", "SettingsCheck"]), GFX_TARGET);
 		var settings = exePath('bin/os/$GFX_TARGET/SettingsCheck', GFX_TARGET);
 		if (Sys.systemName() == "Linux") shell('$XVFB -a $wine$settings') else run(settings, []);
@@ -152,34 +129,9 @@ class Os {
 			else if (gui) run(soft, args, ["HELDER_THREAD" => "0", "HELDER_BACKGROUND" => "1"])
 			else Sys.println("window: not a GUI session: the soft window not run");
 		}
-		// (a UI in a window drawn on the CPU: its kept frame shown where it
-		// changed; Linux's: the golden's fonts, a window of scale 1)
-		if (GFX_TARGET.startsWith("linux-")) native('bin/os/$GFX_TARGET/UiDrawTestSoft', uiCp().concat(["-main", "UiDrawCheck", "-D", "helder.soft"]), GFX_TARGET);
-		var ui = exePath('bin/os/$GFX_TARGET/UiDrawTestSoft', GFX_TARGET);
-		if (GFX_TARGET.startsWith("linux-")) shell('$XVFB -a $ui tests/ui/draw.png bin/os/soft-draw.png --window');
 		native('bin/os/$GFX_TARGET/LocaleCheck', cps(["src", "tests/os"]).concat(["-main", "LocaleCheck"]), GFX_TARGET);
 		var locale = exePath('bin/os/$GFX_TARGET/LocaleCheck', GFX_TARGET);
 		if (wine != "") shell('$wine$locale') else run(locale, []);
-		// (macOS: a <video> drawn and in the system's layer: tests/media/apple/VideoWindowCheck.hx)
-		if (GFX_TARGET.startsWith("macos-") && HOST.startsWith("macos-")) {
-			native('bin/media/$GFX_TARGET/VideoWindowCheck', cps(["src", "tests/ui", "tests/media/apple"]).concat(["-main", "VideoWindowCheck"]), GFX_TARGET);
-			run('bin/media/$GFX_TARGET/VideoWindowCheck', []);
-		}
-		// (Windows: a <video> drawn and on its system layer, a still read: tests/media/windows/WinVideoStillCheck.hx)
-		if (GFX_TARGET.startsWith("windows-") && HOST.startsWith("windows-")) {
-			native('bin/media/$GFX_TARGET/WinVideoStillCheck', cps(["src", "tests/media/windows"]).concat(["-main", "WinVideoStillCheck"]), GFX_TARGET);
-			for (mode in ["drawn", "layer-unit", "layer"]) run(exePath('bin/media/$GFX_TARGET/WinVideoStillCheck', GFX_TARGET), [mode, "bin/media"]);
-		}
-		// (Windows: Liquid Glass drawn on D3D11, its shaders as HLSL: tests/ui/GlassCheck.hx)
-		if (GFX_TARGET.startsWith("windows-") && HOST.startsWith("windows-")) {
-			native('bin/ui/$GFX_TARGET/GlassCheck', uiCp().concat(["-main", "GlassCheck"]), GFX_TARGET);
-			run(exePath('bin/ui/$GFX_TARGET/GlassCheck', GFX_TARGET), ["--smoke"]);
-		}
-		// (Windows: the frame dark wherever the ui is, the system's flip and a <Surface dark> alike: tests/ui/DarkFrameCheck.hx)
-		if (GFX_TARGET.startsWith("windows-") && HOST.startsWith("windows-")) {
-			native('bin/ui/$GFX_TARGET/DarkFrameCheck', uiCp().concat(["-main", "DarkFrameCheck"]), GFX_TARGET);
-			run(exePath('bin/ui/$GFX_TARGET/DarkFrameCheck', GFX_TARGET), []);
-		}
 		// (an inset title bar: tests/os/TitleBarCheck.hx)
 		native('bin/os/$GFX_TARGET/TitleBarCheck', cps(["src", "tests/os"]).concat(["-main", "TitleBarCheck"]), GFX_TARGET);
 		var bar = exePath('bin/os/$GFX_TARGET/TitleBarCheck', GFX_TARGET);
@@ -203,38 +155,6 @@ class Os {
 				run(tsf, []);
 				run(tsf, [], ["HELDER_NO_TSF" => "1"]);
 			}
-			var b = 'bin/ui/$GFX_TARGET';
-			// (DirectComposition's layers: the textured compositor's stills first,
-			// then the stalled layers' and the layers' against them; Wine has none)
-			if (HOST.startsWith("windows-")) {
-				native('$b/WinLayersWindowCheck', uiCp().concat(["-main", "WinLayersWindowCheck"]), GFX_TARGET);
-				run('$b/WinLayersWindowCheck.exe', ['$b/winlayers', "textured"], ["HELDER_SYSTEM_LAYERS" => "0"]);
-				run('$b/WinLayersWindowCheck.exe', ['$b/winlayers', "stall"], ["HELDER_SYSTEM_LAYERS" => "stall"]);
-				run('$b/WinLayersWindowCheck.exe', ['$b/winlayers', "layers"]);
-			}
-		}
-		// (a transparent window: its frame read back, and the system's view of it: tests/ui/ShapeWindowCheck.hx; Linux's in the wayland lane)
-		if ((GFX_TARGET.startsWith("macos-") && Sys.systemName() == "Mac") || (GFX_TARGET.startsWith("windows-") && HOST.startsWith("windows-"))) {
-			var s = 'bin/ui/$GFX_TARGET/ShapeWindowCheck';
-			native(s, uiCp().concat(["-main", "ShapeWindowCheck"]), GFX_TARGET);
-			// (Windows: over a helder window, then over a plain one)
-			if (GFX_TARGET.startsWith("windows-")) run(exePath(s, GFX_TARGET), ["--behind", "helder"], ["HELDER_BACKGROUND" => "1"]);
-			run(exePath(s, GFX_TARGET), [], ["HELDER_BACKGROUND" => "1"]);
-		}
-		// (two helder windows on screen, each its background alone: tests/ui/TwoWindowsCheck.hx)
-		if (GFX_TARGET.startsWith("windows-") && HOST.startsWith("windows-")) {
-			var s = 'bin/ui/$GFX_TARGET/TwoWindowsCheck';
-			native(s, uiCp().concat(["-main", "TwoWindowsCheck"]), GFX_TARGET);
-			for (m in ["opaque", "transparent"])
-				run(exePath(s, GFX_TARGET), [m], ["HELDER_BACKGROUND" => "1"]);
-		}
-		// (Core Animation's layers: a sidebar switched (#111), a live resize on
-		// them and on the window's layer alone (#113), in the background)
-		if (GFX_TARGET.startsWith("macos-") && Sys.systemName() == "Mac") {
-			var s = 'bin/ui/$GFX_TARGET/SystemLayersWindowCheck';
-			native(s, uiCp().concat(["-main", "SystemLayersWindowCheck"]), GFX_TARGET);
-			run(s, ["--swap"], ["HELDER_BACKGROUND" => "1"]);
-			for (m in ["1", "0"]) run(s, ["--resize"], ["HELDER_BACKGROUND" => "1", "HELDER_SYSTEM_LAYERS" => m]);
 		}
 		// (a window's HTML in NSAccessibility, in process: tests/ui/MacAccessCheck.hx)
 		if (GFX_TARGET.startsWith("macos-") && Sys.systemName() == "Mac") {

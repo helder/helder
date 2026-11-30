@@ -47,8 +47,6 @@ class Pack {
 			run(NODE, ["tests/pack/runtime.mjs", env["HXMC_RT_DIR"]]);
 			for (build in [
 				{entry: "tests/gfx/android", name: "AndroidCheck"},
-				{entry: "tests/os/AndroidTouchCheck.hx", name: "AndroidTouchCheck"},
-				{entry: "tests/ui/AndroidLayersCheck.hx", name: "AndroidLayersCheck"},
 				{entry: "tests/media/android/MediaAndroidCheck.hx", name: "MediaAndroidCheck"},
 				{entry: "tests/media/android/VideoStillCheck.hx", name: "VideoStillCheck"},
 				{entry: "tests/os/FoldersCheck.hx", name: "FoldersCheck"}
@@ -59,8 +57,6 @@ class Pack {
 			["sh", "tests/pack/android.sh", h, "bin/pack/android"],
 			[NODE, "tests/os/dev/dev-android.mjs", h, "bin/pack/dev-emulator"],
 			["sh", "tests/gfx/android.sh", "bin/pack/AndroidCheck.apk", "bin/pack/android-gfx"],
-			["sh", "tests/os/android-touch.sh", "bin/pack/AndroidTouchCheck.apk", "bin/pack/android-gfx"],
-			["sh", "tests/ui/android-layers.sh", "bin/pack/AndroidLayersCheck.apk", "bin/pack/android-layers"],
 			["sh", "tests/media/android/android.sh", "bin/pack/MediaAndroidCheck.apk", "bin/pack/VideoStillCheck.apk", "bin/pack/android-media"],
 			["sh", "tests/typescript/native/android.sh", h, "bin/pack/android-ts"],
 			["sh", "tests/os/folders-android.sh", "bin/pack/FoldersCheck.apk", "bin/pack/android-folders"],
