@@ -73,6 +73,13 @@ makes redundant is deleted, not kept beside it.
    DOM nodes and components: today's fast nodes become `div`s (and other
    elements) with styles compiled ahead of time; helder.ui's own lowercase
    elements, `view` included, go. One JSX renderer onto `helder.dom`.
+   **The document is the window's root:** a window shows its
+   `helder.dom` document directly, not as a DocumentNode inside a tree
+   of helder.ui Nodes. helder.ui.Node, its tree, its layout and paint
+   walks and Ui's node-based hosting go; scrolling, compositing, damage
+   and per-element paint layers work on the document's boxes (one paint
+   walk). Extra windows, popups and overlays are documents (or top-layer
+   elements: `dialog`, `popover`) too.
 3. **The speed bar: on par with GPUI.** A simple document of plain `div`s
    with AOT-compiled styles should perform like GPUI (Zed's UI framework):
    startup, a frame after a change, adding many rows, scrolling, resize,
@@ -164,6 +171,12 @@ makes redundant is deleted, not kept beside it.
    Outside the web (windows, menus, tray, dock, global shortcuts, native
    blur and vibrancy, multi-window): small helder APIs, designed once.
    Gestures (pinch, pan, swipe) are a helder API over Pointer Events.
+**Later, to discuss first** (items 6 and 7, and restoring the checks
+dropped on `dom`: scenario and story tests, the damage, render-thread and
+async-scroll window checks, the controls gallery): how the examples,
+the website and the docs are rebuilt, then green CI and the merge into
+main.
+
 6. **State and reactivity:** helder's signals stay as they are. Once the
    DOM is good enough, libraries like React or Solid can run on it; for
    that, hot reloading is an API other libraries build on (or are patched
