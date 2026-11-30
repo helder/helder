@@ -53,12 +53,12 @@ final class Glyphs implements helder.text.Outline {
 			for (i in line.glyphStart...line.glyphEnd) {
 				if (layout.glyphHidden(i)) continue;
 				var face:FontFile = layout.glyphFont(i), fs = layout.glyphFontSet(i);
-				if (run == null) run = new ShapedRun(face, fs.size);
+				if (run == null) run = new ShapedRun(face, fs.sizeOf(face));
 				if (run.face != face || set != fs) {
 					flush(to, paint, style);
 					set = fs;
 					run.face = face;
-					run.size = fs.size;
+					run.size = fs.sizeOf(face);
 					run.scaleX = scaleX;
 					run.skew = fs.oblique ? 0.25 : 0;
 					run.text = layout.text;

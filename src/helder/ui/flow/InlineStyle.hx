@@ -34,6 +34,8 @@ interface InlineStyle {
 	function fontLigatures():InlineLigatures;
 	// font-variant-emoji: a character's text or emoji presentation where no variation selector says
 	function fontEmoji():InlineEmoji;
+	// font-size-adjust (null: none)
+	function fontSizeAdjust():Null<InlineSizeAdjust>;
 	// 0xAARRGGBB
 	function color():Int;
 	// pixels; NaN: normal (the font's own)

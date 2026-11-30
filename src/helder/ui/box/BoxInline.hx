@@ -111,6 +111,9 @@ class BoxInline implements InlineStyle {
 	public function fontEmoji():InlineEmoji
 		return t.emoji;
 
+	public function fontSizeAdjust():Null<InlineSizeAdjust>
+		return t.sizeAdjust;
+
 	public function color():Int
 		return t.colour;
 

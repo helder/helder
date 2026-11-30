@@ -83,11 +83,13 @@ class InlineFonts {
 			optical: style.fontOpticalSizing(),
 			features: featuresOf(style),
 			variations: style.fontVariations(),
-			emoji: style.fontEmoji()
+			emoji: style.fontEmoji(),
+			adjust: style.fontSizeAdjust()
 		};
 		var key = r.families.join(",") + "|" + r.size + "|" + r.weight + "|" + r.stretch + "|" + Std.string(r.style) + "|" + (r.synthesis : Int) + "|"
 			+ r.optical + "|" + (r.emoji : Int) + "|" + (r.features == null ? "" : FontFeature.key(r.features)) + "|"
-			+ (r.variations == null ? "" : [for (k => v in r.variations) k + "=" + v].join(","));
+			+ (r.variations == null ? "" : [for (k => v in r.variations) k + "=" + v].join(",")) + "|"
+			+ (r.adjust == null ? "" : r.adjust.metric + "=" + r.adjust.value);
 		var id = byKey.get(key);
 		if (id == null) {
 			id = base + sets.length;
@@ -197,13 +199,29 @@ class InlineFonts {
 			faces.push(f);
 			lacks = {weight: f.weight, slanted: f.italic};
 		}
-		var set = new FontSet(faces[0], faces.slice(1).concat(fallbacksAt(r.weight, italic)), r.size, fonts.fallbackFor, fonts.emojiFor);
 		// (the first available font: the first whose unicode-range has the space)
+		var first = faces[0];
 		for (f in faces)
 			if (inRange(f, " ".code)) {
-				set.first = f;
+				first = f;
 				break;
 			}
+		var set = new FontSet(faces[0], faces.slice(1).concat(fallbacksAt(r.weight, italic)), r.size, fonts.fallbackFor, fonts.emojiFor);
+		set.first = first;
+		// (font-size-adjust, Fonts 5 §2.5: each face at the size that gives its metric that many ems; from-font, the
+		// first available font's)
+		var a = r.adjust;
+		if (a != null) {
+			var value = Math.isNaN(a.value) ? aspectOf(first, a.metric) : a.value, known = new Map<FontFile, Float>();
+			set.adjust = f -> {
+				var k = known.get(f);
+				if (k == null) {
+					var aspect = aspectOf(f, a.metric);
+					known.set(f, k = aspect > 0 ? value / aspect : 1);
+				}
+				k;
+			}
+		}
 		var s:Int = r.synthesis;
 		set.bold = r.weight >= 600 && lacks.weight < 600 && s & InlineSynthesis.Weight != 0;
 		set.oblique = italic && !lacks.slanted && (s & InlineSynthesis.Style != 0 || r.style.match(FontStyle.Oblique(_)) && s & InlineSynthesis.Oblique != 0);
@@ -312,6 +330,36 @@ class InlineFonts {
 	}
 
 	// (OS/2's sxHeight, else the top of x's glyph, else half the em: font units)
+	// (a font's metric for font-size-adjust, in ems)
+	static function aspectOf(f:FontFile, metric:String):Float {
+		inline function advance(c:Int):Float {
+			var g = f.glyph(c);
+			return g == 0 ? Math.NaN : f.advance(g);
+		}
+		var v = switch metric {
+			case "cap-height": capHeightOf(f);
+			case "ch-width": advance("0".code);
+			case "ic-width" | "ic-height": advance(0x6C34);
+			case _: xHeightOf(f);
+		}
+		if (Math.isNaN(v)) v = metric == "ch-width" ? f.unitsPerEm / 2 : f.unitsPerEm;
+		return v / f.unitsPerEm;
+	}
+
+	static function capHeightOf(f:FontFile):Float {
+		var os2 = f.table("OS/2");
+		if (os2 != null && os2.length >= 90 && (os2.get(0) << 8 | os2.get(1)) >= 2) {
+			var v = os2.get(88) << 8 | os2.get(89);
+			if (v > 0 && v < 0x8000) return v;
+		}
+		var g = f.glyph("H".code);
+		if (g != 0) {
+			var b = f.bounds(g);
+			if (b != null && b.length >= 4 && b[3] > 0) return b[3];
+		}
+		return f.ascender;
+	}
+
 	static function xHeightOf(f:FontFile):Float {
 		var os2 = f.table("OS/2");
 		if (os2 != null && os2.length >= 90 && (os2.get(0) << 8 | os2.get(1)) >= 2) {
@@ -337,5 +385,6 @@ private typedef Request = {
 	optical:Bool,
 	features:Null<Array<FontFeature>>,
 	variations:Null<Map<String, Float>>,
-	emoji:InlineEmoji
+	emoji:InlineEmoji,
+	adjust:Null<InlineSizeAdjust>
 }

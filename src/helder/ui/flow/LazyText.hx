@@ -57,9 +57,9 @@ class LazyText {
 			ends[k] = next;
 			if (k == 0 || clusters[k - 1] != clusters[k]) next = clusters[k];
 		}
-		var run = new ShapedRun(face, fonts.size);
+		var run = new ShapedRun(face, fonts.sizeOf(face));
 		run.skew = fonts.oblique && (face == fonts.primary || !face.italic) ? 0.25 : 0;
-		run.bold = fonts.bold && (face == fonts.primary || face.weight < 600) ? BlockLines.embolden(fonts.size) : 0;
+		run.bold = fonts.bold && (face == fonts.primary || face.weight < 600) ? BlockLines.embolden(fonts.sizeOf(face)) : 0;
 		if (face.hasColor) run.palette = palettes.palette(face, box.style);
 		run.text = c.text;
 		run.reserve(n);

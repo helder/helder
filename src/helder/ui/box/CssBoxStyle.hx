@@ -377,6 +377,7 @@ class CssBoxStyle extends BoxStyle {
 		}
 		t.synthesis = synthesis;
 		t.opticalSizing = keyword("font-optical-sizing") != "none";
+		t.sizeAdjust = TextTerms.sizeAdjust(terms("font-size-adjust"));
 		t.variations = TextTerms.variations(terms("font-variation-settings"));
 		t.features = TextTerms.features(this);
 		t.kerning = switch keyword("font-kerning") {

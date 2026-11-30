@@ -20,6 +20,8 @@ class InlineBasicStyle implements InlineStyle {
 	public var kerning:InlineKerning = Auto;
 	public var ligatures:InlineLigatures = Normal;
 	public var emoji:InlineEmoji = Normal;
+	// font-size-adjust: its metric (ex-height, cap-height, ch-width, ic-width, ic-height) and value (null: none)
+	public var sizeAdjust:Null<InlineSizeAdjust> = null;
 	public var colour = 0xFF000000;
 	public var height = Math.NaN;
 	public var letters = 0.0;
@@ -65,6 +67,7 @@ class InlineBasicStyle implements InlineStyle {
 		s.stretch = stretch;
 		s.variations = variations;
 		s.features = features;
+		s.sizeAdjust = sizeAdjust;
 		s.kerning = kerning;
 		s.ligatures = ligatures;
 		s.colour = colour;
@@ -148,6 +151,9 @@ class InlineBasicStyle implements InlineStyle {
 
 	public function fontEmoji()
 		return emoji;
+
+	public function fontSizeAdjust()
+		return sizeAdjust;
 
 	public function color()
 		return colour;

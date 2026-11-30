@@ -665,13 +665,13 @@ class BlockLines {
 			var face = glyphs.face(g);
 			if (run == null || run.face != face) {
 				flush(glyphs.x(g));
-				run = new ShapedRun(face, fonts.size);
+				run = new ShapedRun(face, fonts.sizeOf(face));
 				// (its columns their size at once: grown a glyph at a time, each push copies)
 				var left = g0 + n - g;
 				run.reserve(left);
 				// (per face: a fallback found at the weight or style asked for is not synthesized again)
 				run.skew = fonts.oblique && (face == fonts.primary || !face.italic) ? 0.25 : 0;
-				run.bold = fonts.bold && (face == fonts.primary || face.weight < 600) ? embolden(fonts.size) : 0;
+				run.bold = fonts.bold && (face == fonts.primary || face.weight < 600) ? embolden(fonts.sizeOf(face)) : 0;
 				if (face.hasColor) run.palette = space.fonts.palette(face, box.style);
 				runX = glyphs.x(g);
 			}

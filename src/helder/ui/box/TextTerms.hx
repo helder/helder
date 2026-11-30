@@ -20,6 +20,19 @@ class TextTerms {
 		return out;
 	}
 
+	// font-size-adjust's metric and value (null: none; NaN: from-font)
+	public static function sizeAdjust(t:Array<CssTerm>):Null<InlineSizeAdjust> {
+		var metric = "ex-height", value = Math.NaN;
+		for (x in t) switch x {
+			case Keyword("none"): return null;
+			case Keyword("from-font"):
+			case Keyword(m): metric = m;
+			case Number(v, _): value = v;
+			case _:
+		}
+		return t.length == 0 ? null : {metric: metric, value: value};
+	}
+
 	// font-variant-caps, -numeric, -east-asian, -position and historical-forms
 	// as their features, font-feature-settings' over them (CSS Fonts 4 §7.2)
 	public static function features(s:CssBoxStyle):Null<Array<FontFeature>> {
