@@ -77,8 +77,15 @@ makes redundant is deleted, not kept beside it.
    memory, binary size. GPUI is a guide to check against as we go, not a
    ported bench suite. The DOM is made cheap where its power isn't used:
    1. a literal inline `style` compiled at build time;
-   2. no selector matching where no compiled sheet can match an element,
-      no matcher linked without sheets;
+   2. closed-world styles: when an app's styles are all CSS modules (and
+      the UA sheet), every rule and class is known at build time, so an
+      element's style per state (`:hover`, `:focus`, `:active`...) is
+      computed then; at run time only state changes, inheritance, `var()`
+      and media/container queries remain. Typed module classes (`s.card`)
+      keep the world closed. What opens it (combinators and structural
+      selectors, class names from strings, CSS or HTML loaded at run
+      time) is compiled to targeted checks or links the full matcher by
+      use, and the build reports what each such selector costs;
    3. style sharing for repeated elements (Blink's matched-properties
       cache), static subtrees as templates;
    4. shadow roots as the cascade boundary for components;
