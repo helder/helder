@@ -1318,7 +1318,10 @@ class BlockFlow implements FormattingContext {
 	public static function replacedSize(box:Box, cbw:Float, cbh:Float, bpx:Float, bpy:Float):{w:Float, h:Float} {
 		var s = box.style.model();
 		var iw = box.image == null ? 0.0 : box.image.width, ih = box.image == null ? 0.0 : box.image.height;
-		if (box.svg != null) {
+		if (box.content != null) {
+			iw = box.content.width;
+			ih = box.content.height;
+		} else if (box.svg != null) {
 			var n = natural(box.svg, cbw - bpx);
 			iw = n.w;
 			ih = n.h;

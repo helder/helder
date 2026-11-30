@@ -25,7 +25,10 @@ typedef BoxTreeOptions = {
 	// an SVG image by its URL as written, where image has none
 	?svg:(url:String) -> Null<helder.canvas.Svg>,
 	// for pages (GCPM 3): running elements out of the flow, string-set's values kept
-	?paged:Bool
+	?paged:Bool,
+	// a replaced content's box drawn again, laid out again (DocumentView's)
+	?shown:Box->Void,
+	?sized:Box->Void
 }
 
 // The box tree of a document (CSS 2.1 §9.2, Display 3 §2): each element's
@@ -41,6 +44,8 @@ class BoxTree {
 	public final pending:Array<String> = [];
 	public var count(default, null) = 0;
 
+	final shown:Null<Box->Void>;
+	final sized:Null<Box->Void>;
 	final styles:DocumentStyles.BoxStyles;
 	final contexts:Contexts;
 	final image:Null<String->Null<Bitmap>>;
@@ -69,6 +74,8 @@ class BoxTree {
 		image = options.image;
 		svg = options.svg;
 		paged = options.paged ?? false;
+		shown = options.shown;
+		sized = options.sized;
 		counters = styles.counting(options.counters);
 		var out = [];
 		var el = doc.documentElement;
@@ -235,7 +242,14 @@ class BoxTree {
 			case Break:
 				out.push(make(Break, s, el));
 			case InlineReplaced | BlockReplaced:
-				var b = make(kind, s, el);
+				var b = make(kind, s, el), c = ReplacedContent.of(el);
+				if (c != null) {
+					b.content = c;
+					c.shown = shown == null ? null : () -> shown(b);
+					c.sized = sized == null ? null : () -> sized(b);
+					out.push(b);
+					return;
+				}
 				if (el.namespaceURI == SVG) b.svg = styles.svg(el)
 				else if (b.flags & Box.EMBEDDED_DOCUMENT == 0) source(b, el.getAttribute(el.localName == "object" ? "data" : "src"));
 				if (b.image == null && b.svg == null && el.localName == "object") {
@@ -275,6 +289,7 @@ class BoxTree {
 	function kindOf(el:Element, s:BoxStyle):BoxKind {
 		var html = el.namespaceURI == "http://www.w3.org/1999/xhtml";
 		var inlineLevel = s.outer == BoxStyle.INLINE;
+		if (ReplacedContent.of(el) != null) return inlineLevel ? InlineReplaced : BlockReplaced;
 		if (html) switch el.localName {
 			case "br": return Break;
 			case "img" | "iframe" | "canvas": return inlineLevel ? InlineReplaced : BlockReplaced;

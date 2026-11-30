@@ -151,7 +151,7 @@ class BoxPainter {
 				case PaintOrder.BORDERS:
 					if (s.visible) collapsed(p, id, b, x, y);
 				case PaintOrder.REPLACED:
-					if (s.visible && (b.image != null || b.svg != null)) replaced(p, id, b, x, y);
+					if (s.visible && (b.image != null || b.svg != null || b.content != null)) replaced(p, id, b, x, y);
 				case PaintOrder.OUTLINE:
 					if (s.visible && !(b.kind == Container && (s.part == BoxStyle.COLUMN || s.part == BoxStyle.COLUMN_GROUP))) {
 						var w = f.width(id), h = f.height(id);
@@ -442,6 +442,10 @@ class BoxPainter {
 		var dw = f.width(id) - s.border[1] - s.border[3] - pl - pr, dh = f.height(id) - s.border[0] - s.border[2] - pt - pb;
 		if (dw <= 0 || dh <= 0) return;
 		var k = Borders.grid(p), x0 = Borders.at(dx, k), y0 = Borders.at(dy, k), x1 = Borders.at(dx + dw, k), y1 = Borders.at(dy + dh, k);
+		if (b.content != null) {
+			b.content.paint(p, x0, y0, x1 - x0, y1 - y0);
+			return;
+		}
 		// (an SVG as its paths, on whole pixels as an image is: an image's in black, its own document's colour; an inline one's paint is the cascade's)
 		if (b.svg != null) {
 			var own = b.flags & Box.INLINE_SVG != 0;

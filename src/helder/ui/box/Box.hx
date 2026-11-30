@@ -43,6 +43,8 @@ class Box {
 	// the formatting context it establishes for its contents, if any
 	public var context(get, set):Null<FormattingContext>;
 	public var image(get, set):Null<Bitmap>;
+	// a replaced element's content a program draws (ReplacedContent)
+	public var content(get, set):Null<ReplacedContent>;
 	// a replaced element's SVG (an image's, or inline <svg>): drawn as vectors, sized by its natural width,
 	// height and ratio where it has them (Images 3 §4)
 	public var svg(get, set):Null<helder.canvas.Svg>;
@@ -213,6 +215,12 @@ class Box {
 
 	inline function set_image(v:Null<Bitmap>):Null<Bitmap>
 		return extra == null && v == null ? v : own().image = v;
+
+	inline function get_content():Null<ReplacedContent>
+		return extra == null ? null : extra.content;
+
+	inline function set_content(v:Null<ReplacedContent>):Null<ReplacedContent>
+		return extra == null && v == null ? v : own().content = v;
 
 	inline function get_svg():Null<helder.canvas.Svg>
 		return extra == null ? null : extra.svg;
@@ -477,6 +485,7 @@ private class BoxExtra {
 	public var context:Null<FormattingContext> = null;
 	public var image:Null<Bitmap> = null;
 	public var svg:Null<helder.canvas.Svg> = null;
+	public var content:Null<ReplacedContent> = null;
 	public var table:Null<TableGrid> = null;
 	public var cellBorders:Null<Array<Float>> = null;
 	public var firstLineColor = 0;

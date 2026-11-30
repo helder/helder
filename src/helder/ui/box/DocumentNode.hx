@@ -63,6 +63,11 @@ class DocumentNode extends helder.ui.Node {
 		this.options.theme = themed.properties();
 		this.options.scheme = themed.dark ? "dark" : "light";
 		view = new DocumentView(document, cascade, this.options);
+		// (a replaced content drawn again or resized: the next frame's update finds it)
+		view.onChange = () -> {
+			layerChanged();
+			changed();
+		};
 		focusable = true;
 		onPointerMove = moved;
 		onPointerLeave = e -> hover(null, e);

@@ -253,6 +253,27 @@ class DocumentView {
 		return lay();
 	}
 
+	// what to do when it changed without a change of its document: a replaced content drawn again (its
+	// host's: a window's next frame)
+	public var onChange:Null<Void->Void> = null;
+
+	// (a replaced content drawn again: nothing of the last paint copied)
+	function shown(b:Box) {
+		spans.fresh = true;
+		if (onChange != null) onChange();
+	}
+
+	// (a replaced content of another size: it and its ancestors laid out again)
+	function sized(b:Box) {
+		stale(b);
+		spans.fresh = true;
+		relayout = true;
+		if (onChange != null) onChange();
+	}
+
+	// (laid out again at the next update: a replaced content resized)
+	var relayout = false;
+
 	// Styled from now on by another cascade (a closed world opened: the
 	// cascade's styles for compiled ones): everything styled and laid out
 	// again at the next layout.
@@ -268,7 +289,7 @@ class DocumentView {
 	// (the box tree made from the styles, nothing of the last one's layout kept)
 	function build() {
 		if (unstyled.length > 0) resume();
-		tree = BoxTree.of(document, styles, {contexts: options.contexts, counters: options.counters, image: image, svg: svg});
+		tree = BoxTree.of(document, styles, {contexts: options.contexts, counters: options.counters, image: image, svg: svg, shown: shown, sized: sized});
 		fonts.inlines.forget();
 		fragments.clear();
 		placedRuns.clear();
@@ -669,6 +690,13 @@ class DocumentView {
 
 	public function update():Int {
 		var c = changes;
+		if (relayout && tree != null) {
+			relayout = false;
+			if (c == null || !c.dirty()) {
+				redone(LAYOUT);
+				return LAYOUT;
+			}
+		}
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
 		// (what is past the cut styled again when it is laid out)
 		var redo = restyle(later(c.restyle.changed()), c.structure ? TREE : NOTHING);
