@@ -18,22 +18,22 @@ class CssPage {
 	// upright, rotate-left, rotate-right
 	public final orientation:String;
 
-	// The page area's size: the page box less its margins (percentages of
-	// its width and height, Paged Media 3 §3.2.3; auto as 0).
-	public function area():{width:Float, height:Float} {
-		inline function margin(p:CssProperty, basis:Float):Float {
-			var v = style.resolve(p, basis);
-			return Math.isNaN(v) ? 0 : v;
-		}
+	// The page box's margins, top, right, bottom, left (percentages of its
+	// width and height, Paged Media 3 §3.2.3): auto ones share what a set
+	// width or height leaves, else none.
+	public final margins:Array<Float>;
+
+	// The page area's size: the page box less its margins.
+	public function area():{width:Float, height:Float}
 		return {
-			width: Math.max(0, width - margin(MarginLeft, width) - margin(MarginRight, width)),
-			height: Math.max(0, height - margin(MarginTop, height) - margin(MarginBottom, height))
+			width: Math.max(0, width - margins[1] - margins[3]),
+			height: Math.max(0, height - margins[0] - margins[2])
 		};
-	}
 
 	@:allow(helder.css)
-	function new(style:CssStyle, width:Float, height:Float, bleed:Float, crop:Bool, cross:Bool, orientation:String) {
+	function new(style:CssStyle, width:Float, height:Float, margins:Array<Float>, bleed:Float, crop:Bool, cross:Bool, orientation:String) {
 		this.style = style;
+		this.margins = margins;
 		this.width = width;
 		this.height = height;
 		this.bleed = bleed;
@@ -165,21 +165,33 @@ class CssPages {
 		var auto = media.type == "print" ? [media.width, media.height] : SIZES["a4"];
 		var dims = found.exists("size") ? size(found["size"].value, style, auto) : null;
 		if (dims == null) dims = auto;
-		// (the page area's width or height set: the page box that size with its margins around it, §3.2's
-		// over-constrained case)
-		inline function margin(p:CssProperty, basis:Float):Float {
-			var v = style.resolve(p, basis);
-			return Math.isNaN(v) ? 0 : v;
+		// (the page area's width or height set: auto margins share what it leaves; none auto, the page box is
+		// that size with its margins around it, §3.2's over-constrained case)
+		var margins = [for (p in [MarginTop, MarginRight, MarginBottom, MarginLeft]) style.resolve(p, p == MarginTop || p == MarginBottom ? dims[1] : dims[0])];
+		for (across in [true, false]) {
+			var k = across ? 0 : 1, a = across ? 3 : 0, b = across ? 1 : 2;
+			var size = style.resolve(across ? Width : Height, dims[k]);
+			var m0 = margins[a], m1 = margins[b];
+			if (Math.isNaN(size)) {
+				if (Math.isNaN(m0)) margins[a] = 0;
+				if (Math.isNaN(m1)) margins[b] = 0;
+			} else if (Math.isNaN(m0) && Math.isNaN(m1))
+				margins[a] = margins[b] = (dims[k] - size) / 2;
+			else if (Math.isNaN(m0))
+				margins[a] = dims[k] - size - m1;
+			else if (Math.isNaN(m1))
+				margins[b] = dims[k] - size - m0;
+			else {
+				dims = dims.copy();
+				dims[k] = size + m0 + m1;
+			}
 		}
-		var w = style.resolve(Width, dims[0]), h = style.resolve(Height, dims[1]);
-		if (!Math.isNaN(w)) dims = [w + margin(MarginLeft, dims[0]) + margin(MarginRight, dims[0]), dims[1]];
-		if (!Math.isNaN(h)) dims = [dims[0], h + margin(MarginTop, dims[1]) + margin(MarginBottom, dims[1])];
 		var m = found.exists("marks") ? marks(found["marks"].value) : null;
 		var crop = m != null && m.crop, cross = m != null && m.cross;
 		// (bleed: auto is 6pt with crop marks, else 0)
 		var b = found.exists("bleed") ? bleed(found["bleed"].value, style) : null;
 		var orientation = found.exists("page-orientation") ? keyword(found["page-orientation"].value) : "upright";
-		return new CssPage(style, dims[0], dims[1], b ?? (crop ? 8 : 0), crop, cross, orientation);
+		return new CssPage(style, dims[0], dims[1], margins, b ?? (crop ? 8 : 0), crop, cross, orientation);
 	}
 
 	// (<length [0,∞]>{1,2} | auto | [ <page-size> || [ portrait | landscape ] ])

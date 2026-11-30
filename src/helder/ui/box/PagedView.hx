@@ -509,12 +509,11 @@ class PagedView {
 		return f;
 	}
 
-	// (a page's style, size, margins and page area: auto margins none, percentages of the page's width and height)
+	// (a page's style, size, margins and page area)
 	function pageOf(index:Int, left:Bool, blank:Bool, ?name:String):Page {
 		var style = styles.pageStyle(index, name, left, blank);
 		var m = new CssBoxStyle(style.style).model();
-		var margins = [for (k in 0...4) BlockFlow.auto(m.margin[k], k % 2 == 0 ? style.height : style.width)];
-		margins = [for (v in margins) Math.isNaN(v) ? 0.0 : v];
+		var margins = style.margins;
 		var inset = [for (k in 0...4) margins[k] + m.border[k] + BlockFlow.res(m.padding[k], k % 2 == 0 ? style.height : style.width)];
 		var turned = style.orientation != "upright";
 		return {
@@ -571,7 +570,9 @@ class PagedView {
 		var page = pages[i];
 		var b = page.bleed;
 		p.save();
-		p.translate(b + page.area[0], b + page.area[1]);
+		// (on pixels, from a whole pixel: its boxes snap in its own space, as they would at the page's corner)
+		var x = b + page.area[0], y = b + page.area[1];
+		p.translate(snap ? Math.round(x) : x, snap ? Math.round(y) : y);
 		var painter = new BoxPainter(fragments, new PaintOrder(fragments, page.root, [0.0, 0.0, page.area[2], page.area[3]]), image, svg);
 		painter.snap = snap;
 		painter.shapes = false;

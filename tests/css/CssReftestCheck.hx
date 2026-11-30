@@ -37,7 +37,7 @@ class CssReftestCheck {
 		var filters = Sys.args();
 		if (filters[0] == "--fonts") return fonts();
 		var bless = Sys.getEnv("BLESS") == "1";
-		// (each test's name before it is drawn: which one hangs or crashes)
+		// (each test's name before it is drawn: which one hangs or crashes; and why one fails)
 		var verbose = Sys.getEnv("VERBOSE") == "1";
 		var fixtures:Dynamic = Json.parse(File.getContent('$here/fixtures/reftests.json'));
 		var manifestPath = '$here/reftest-manifest.json';
@@ -82,6 +82,7 @@ class CssReftestCheck {
 				ran++;
 				if (verbose) Sys.println(id);
 				var r = run(dir, t);
+				if (verbose && !r.pass) Sys.println('  ${r.why}');
 				var pending:Null<String> = entry == null ? "new" : entry.pending;
 				if (r.pass) {
 					st.pass++;
