@@ -1197,26 +1197,33 @@ class DocumentView {
 	public final scrolls = new ObjectMap<{}, Array<Float>>();
 
 	// The innermost scroll container at (x, y) that can scroll by dx, dy
-	// scrolled (within its content's extent): the element; null: none can.
-	public function scrollBy(x:Float, y:Float, dx:Float, dy:Float):Null<Element> {
+	// (within its content's extent): its box, its offset and how far it
+	// scrolls; null: none can.
+	public function scrollerAt(x:Float, y:Float, dx:Float, dy:Float):Null<{box:Box, x:Float, y:Float, maxX:Float, maxY:Float}> {
 		var h = hitBox(x, y);
 		var b = h == null ? null : h.box;
 		while (b != null) {
 			if (b.pseudo == null && b.style.scrolls && b.parent != null && b.parent.parent != null) {
 				var id = fragmentOf(b);
 				if (id >= 0) {
-					var r = range(id), cw = r[0], ch = r[1], ew = r[2], eh = r[3];
-					var key = Box.scrollKey(b), o = scrolls.get(key) ?? [0.0, 0.0];
-					var sx = Math.max(0, Math.min(o[0] + dx, ew - cw)), sy = Math.max(0, Math.min(o[1] + dy, eh - ch));
-					if (sx != o[0] || sy != o[1]) {
-						scrolls.set(key, [sx, sy]);
-						return cast BoxTree.nodeOf(b);
-					}
+					var r = range(id), o = scrolls.get(Box.scrollKey(b)) ?? [0.0, 0.0];
+					var mx = Math.max(0, r[2] - r[0]), my = Math.max(0, r[3] - r[1]);
+					var sx = Math.max(0, Math.min(o[0] + dx, mx)), sy = Math.max(0, Math.min(o[1] + dy, my));
+					if (sx != o[0] || sy != o[1]) return {box: b, x: o[0], y: o[1], maxX: mx, maxY: my};
 				}
 			}
 			b = b.parent;
 		}
 		return null;
+	}
+
+	// The innermost scroll container at (x, y) that can scroll by dx, dy
+	// scrolled (within its content's extent): the element; null: none can.
+	public function scrollBy(x:Float, y:Float, dx:Float, dy:Float):Null<Element> {
+		var s = scrollerAt(x, y, dx, dy);
+		if (s == null) return null;
+		scrolls.set(Box.scrollKey(s.box), [Math.max(0, Math.min(s.x + dx, s.maxX)), Math.max(0, Math.min(s.y + dy, s.maxY))]);
+		return cast BoxTree.nodeOf(s.box);
 	}
 
 	// The text of this layout by box position (BoxTexts): made when first asked

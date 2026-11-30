@@ -209,7 +209,9 @@ export declare class Page {
 	pointerDown(x: number, y: number, button: number, id?: number, type?: PointerType, pressure?: number, at?: number): boolean;
 	pointerUp(x: number, y: number, button: number, id?: number, at?: number): void;
 	pointerCancel(id: number): void;
-	// A wheel or a trackpad's scroll at (x, y): a scroll container in the document under it, else the viewport.
+	// A wheel or a trackpad's scroll at (x, y): a scroll container in the
+	// document under it, else the viewport; a wheel's notches glided where the
+	// platform glides them (eased), a trackpad's (its own momentum) as they come.
 	wheel(x: number, y: number, deltaX: number, deltaY: number, eased?: boolean, mods?: number, phase?: number, momentum?: number, time?: number): void;
 	// the text selected, as it reads in the DOM (each text node's part in tree order)
 	selectedText(): string;

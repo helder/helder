@@ -509,23 +509,49 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		return b == null ? null : n;
 	}
 
-	// A wheel or a trackpad's scroll at (x, y): a scroll container in the document under it, else the viewport.
+	// A wheel or a trackpad's scroll at (x, y): a scroll container in the
+	// document under it, else the viewport; a wheel's notches glided where the
+	// platform glides them (eased), a trackpad's (its own momentum) as they come.
 	public function wheel(x:Float, y:Float, deltaX:Float, deltaY:Float, eased = false, mods = -1, phase = 0, momentum = 0, time = -1.0) {
 		if (mods >= 0) this.mods = mods;
 		var t = target(elementOf(at(x, y)?.node));
 		if (t != null && !DomInput.fire(t, DomInput.wheelAt(x, y, deltaX, deltaY, this.mods))) return;
-		if (view.order != null && view.scrollBy(x + scrollX, y + scrollY, deltaX, deltaY) != null) {
-			Page.accessEpoch++;
-			// (its layer drawn at its offset: nothing recorded again, but where no layer holds it)
-			if (!held.iterator().hasNext()) {
-				view.spans.fresh = true;
-				stale = true;
+		var s = view.order == null ? null : view.scrollerAt(x + scrollX, y + scrollY, deltaX, deltaY);
+		if (s != null) {
+			var key = helder.ui.box.Box.scrollKey(s.box), g = glideOf(key);
+			if (eased) g.by(s.x, s.y, deltaX, deltaY, s.maxX, s.maxY) else {
+				g.stop();
+				scrolled(key, Math.max(0, Math.min(s.x + deltaX, s.maxX)), Math.max(0, Math.min(s.y + deltaY, s.maxY)));
 			}
-			requestFrame();
 			return;
 		}
-		scrollTo(scrollX + deltaX, scrollY + deltaY);
+		var g = glideOf(this);
+		if (eased) g.by(scrollX, scrollY, deltaX, deltaY, Math.max(0, docWidth - width), Math.max(0, docHeight - height)) else {
+			g.stop();
+			scrollTo(scrollX + deltaX, scrollY + deltaY);
+		}
 	}
+
+	// (a scroll container's offset set)
+	function scrolled(key:{}, x:Float, y:Float) {
+		view.scrolls.set(key, [x, y]);
+		Page.accessEpoch++;
+		// (its layer drawn at its offset: nothing recorded again, but where no layer holds it)
+		if (!held.exists(key)) {
+			view.spans.fresh = true;
+			stale = true;
+		}
+		requestFrame();
+	}
+
+	// (the glide of a scroll container by its key, the viewport's by the page)
+	function glideOf(key:{}):Glide {
+		var g = glides.get(key);
+		if (g == null) glides.set(key, g = new Glide(key == this ? scrollTo : (x, y) -> scrolled(key, x, y)));
+		return g;
+	}
+
+	final glides = new Map<{}, Glide>();
 
 	// ---- the selection
 

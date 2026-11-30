@@ -31,6 +31,22 @@ function tests() {
 			equals([Std.string(clicks), Std.string(page.focused == b), Std.string(page.scrollY), names.join(",")], ["1", "true", "120", "Go"]);
 		});
 
+		test("an eased wheel glides: under way, then there", () -> {
+			HtmlRenderer.styleValue(null);
+			var page = new Page(200, 100);
+			var tall = page.document.createElement("div");
+			tall.setAttribute("style", "height:500px");
+			page.document.body.append(tall);
+			page.update();
+			page.wheel(50, 50, 0, 120, true);
+			var still = page.scrollY;
+			Clock.tick(1);
+			Clock.tick(1.1);
+			var mid = page.scrollY;
+			Clock.tick(2);
+			equals([still, mid > 0 && mid < 120 ? 1 : 0, page.scrollY], [0, 1, 120]);
+		});
+
 		test("a scroll container's content its own layer: scrolled, moved, not recorded again", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);
