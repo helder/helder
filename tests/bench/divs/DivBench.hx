@@ -24,6 +24,16 @@ class DivBench implements helder.view.Markup {
 	static function main() {
 		var n = Std.parseInt(Sys.args()[0] ?? "1000") ?? 1000;
 		Clock.tick(0);
+		// (LOADS=k: k loads alone, each its own window: what a profiler samples)
+		var loads = Std.parseInt(Sys.getEnv("LOADS") ?? "") ?? 0;
+		if (loads > 0) {
+			for (_ in 0...loads) {
+				var ui = new Ui(new EngineText(), 800, 600);
+				Render.render(view(signal([for (i in 0...n) new Row(i)])), (cast ui.document.body : helder.dom.Element));
+				ui.update();
+			}
+			return;
+		}
 		var rows:Signal<Array<Row>> = signal([for (i in 0...n) new Row(i)]);
 		var h0 = live(), t0 = Timer.stamp();
 		var ui = new Ui(new EngineText(), 800, 600);
@@ -48,7 +58,9 @@ class DivBench implements helder.view.Markup {
 		var add = (Timer.stamp() - t1) * 1000;
 		var g = step(ui);
 		report("1,000 rows added", [add + g.update + g.draw], [g], {});
-		Sys.println(haxe.Json.stringify({heapAfter: Math.round(live()), boxes: node.view.tree.count, fragments: node.view.fragments.count}));
+		var st = node.view.styles;
+		Sys.println(haxe.Json.stringify({heapAfter: Math.round(live()), boxes: node.view.tree.count, fragments: node.view.fragments.count,
+			shared: st.shares, distinct: st.distinct}));
 	}
 
 	static function view(rows:Signal<Array<Row>>)
