@@ -160,6 +160,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		if (w == width && h == height) return;
 		width = w;
 		height = h;
+		recomposite = true;
 		@:privateAccess context.resized(this, w, h);
 		requestFrame();
 	}
@@ -221,6 +222,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		scrollX = nx;
 		scrollY = ny;
 		moved.set(this, Page.now());
+		recomposite = true;
 		Page.accessEpoch++;
 		requestFrame();
 	}
@@ -237,13 +239,18 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			g.redraw(0);
 		}
 		var t0 = Timer.stamp();
+		// (scrolled past what the document's layer was recorded over: recorded again there)
+		var l = top, w = Math.max(width, docWidth), h = Math.max(height, docHeight);
+		if (!stale && (scrollX < l.x0 && l.x0 > 0 || scrollY < l.y0 && l.y0 > 0 || scrollX + width > l.x1 && l.x1 < w || scrollY + height > l.y1 && l.y1 < h))
+			stale = true;
 		if (stale && view.order != null) record(canvas);
 		var r = helder.ui.draw.Renderer.of(canvas);
 		fading = false;
 		draw(canvas, r);
 		if (g != null && g.keeps()) g.redraw(-1);
 		// (the compositor's frame: the layers walked once more, what each quad moves with tagged)
-		if (r != null && r.composites()) {
+		if (r != null && r.composites() && (recomposite || fading)) {
+			recomposite = false;
 			r.redraw(-2);
 			composing = r;
 			draw(canvas, r);
@@ -270,11 +277,13 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		canvas.popClip();
 	}
 
-	// (the renderer filling the compositor's frame, in the walk for it)
+	// (the renderer filling the compositor's frame, in the walk for it; whether
+	// what it holds changed since the last: a recording, a scroll, the selection)
 	var composing:Null<helder.ui.draw.Renderer> = null;
+	var recomposite = true;
 
 	// (a scroller's frame for the compositor, as drawn: Layer.frame)
-	static function frame(l:Layer, x:Float, y:Float, w:Float, h:Float, ew:Float, eh:Float, sx:Float, sy:Float) {
+	function frame(l:Layer, x:Float, y:Float, w:Float, h:Float, ew:Float, eh:Float, sx:Float, sy:Float) {
 		var q = @:privateAccess l.frame;
 		q[0] = sx;
 		q[1] = sy;
@@ -290,6 +299,13 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		q[11] = y;
 		q[12] = x + w;
 		q[13] = y + h;
+		// (how far the compositor may scroll it and show what it recorded: the
+		// document's layer as far as its area, a scroll container's all of it)
+		var whole = l != top;
+		q[14] = whole || l.x0 <= 0 ? -1e300 : l.x0 - sx;
+		q[15] = whole || l.x1 >= ew ? 1e300 : l.x1 - (sx + w);
+		q[16] = whole || l.y0 <= 0 ? -1e300 : l.y0 - sy;
+		q[17] = whole || l.y1 >= eh ? 1e300 : l.y1 - (sy + h);
 	}
 
 	// (the compositor's viewport past an edge: kept, not clamped)
@@ -315,17 +331,21 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 	// not change copied from the last recording (PaintSpans)
 	function record(canvas:Canvas) {
 		stale = false;
+		recomposite = true;
 		var w = Math.max(width, docWidth), h = Math.max(height, docHeight);
+		// (what is seen and a viewport each way: recorded again once a scroll goes past it)
+		var area = [Math.max(0, scrollX - width), Math.max(0, scrollY - height), Math.min(w, scrollX + 2 * width), Math.min(h, scrollY + 2 * height)];
 		var order = view.order, any = false;
 		for (s in 1...order.parents.length) if (order.scroller[s]) any = true;
-		view.paints(0, h);
+		view.paints(area[1], area[3]);
+		order = view.order;
 		keys.clear();
 		sizes.clear();
 		if (!any) {
 			held.clear();
 			into(top, canvas, w, h);
-			view.paint(painter, [0, 0, w, h]);
-			done(top, 0, 0, w, h, 0xFFFFFFFF);
+			view.paint(painter, area);
+			done(top, area[0], area[1], area[2], area[3], 0xFFFFFFFF);
 			return;
 		}
 		final was = held;
@@ -335,7 +355,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			var inner:Array<Int> = [];
 			// (a scroller's steps in runs apart, what paints between them in another stacking context: its
 			// layer drawn at the first, all of it; a known limit)
-			view.paint(painter, scope == 0 ? [0, 0, w, h] : [-1e6, -1e6, 1e6, 1e6], scope, c -> {
+			view.paint(painter, scope == 0 ? area : [-1e6, -1e6, 1e6, 1e6], scope, c -> {
 				if (inner.indexOf(c) >= 0) return;
 				inner.push(c);
 				var key = view.scrollKey(c), k = was.get(key) ?? new Layer(null, true);
@@ -346,7 +366,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 				@:privateAccess k.parent = l;
 				l.list.layer(k, false);
 			});
-			if (scope == 0) done(l, 0, 0, w, h, 0xFFFFFFFF) else {
+			if (scope == 0) done(l, area[0], area[1], area[2], area[3], 0xFFFFFFFF) else {
 				var q = sizes.get(l), b = view.fragments.box(order.layerFragment[scope]).style;
 				// (its tiles over its own background where that is opaque and alone)
 				var under = b.backgroundColor >>> 24 == 255 && b.background == null ? b.backgroundColor : 0;
@@ -639,6 +659,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		scrollX = x;
 		scrollY = y;
 		moved.set(this, Page.now());
+		recomposite = true;
 		Page.accessEpoch++;
 		requestFrame();
 	}
@@ -647,6 +668,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 	function scrolled(key:{}, x:Float, y:Float) {
 		view.scrolls.set(key, [x, y]);
 		moved.set(key, Page.now());
+		recomposite = true;
 		Page.accessEpoch++;
 		// (its layer drawn at its offset: nothing recorded again, but where no layer holds it)
 		if (!held.exists(key)) {
@@ -709,6 +731,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 	// (the selection from one position to another, painted again; null: none)
 	function setSelection(from:Null<DomPosition>, to:Null<DomPosition>) {
 		selection = from == null || to == null ? null : {from: from, to: to};
+		recomposite = true;
 		requestFrame();
 	}
 

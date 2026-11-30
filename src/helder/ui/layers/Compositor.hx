@@ -121,8 +121,11 @@ class Compositor implements RenderIdle {
 	}
 
 	// before the program's frame paints: what it fills (Renderer.composite)
-	public function begin(r:helder.ui.draw.Renderer)
+	// (one it does not fill, nothing in it changed: not ready, the one shown kept)
+	public function begin(r:helder.ui.draw.Renderer) {
+		@:privateAccess frames[filling].ready = false;
 		r.composite = frames[filling];
+	}
 
 	// after its frame ended: its scrollers to the mirror, its frame's state
 	// to the render thread with the frame (in order)

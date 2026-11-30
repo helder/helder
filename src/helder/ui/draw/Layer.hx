@@ -70,8 +70,9 @@ class Layer {
 	// (a scroller's, as its host drew it, for the compositor: its offsets
 	// x, y; how far it scrolls along x, y; its thumbs' tracks (start,
 	// length) and lengths along x, then y; its clip (x0, y0, x1, y1) in the
-	// coordinates of the content it is in)
-	@:allow(helder.ui) final frame:Array<Float> = [for (_ in 0...14) 0.0];
+	// coordinates of the content it is in; how far it may scroll from its
+	// offsets and still show what it was recorded over, back and on along x, then y)
+	@:allow(helder.ui) final frame:Array<Float> = [for (_ in 0...18) 0.0];
 
 	public function new(node:Null<Drawn>, scroll:Bool) {
 		this.node = node;

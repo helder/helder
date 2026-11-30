@@ -112,11 +112,8 @@ class CompositeFrame {
 		ranges.push(q[2]);
 		ranges.push(0);
 		ranges.push(q[3]);
-		var known = l.recordedAt >= 0;
-		reach.push(known ? Math.min(0, l.x0 - l.seenX0) : -1e300);
-		reach.push(known ? Math.max(0, l.x1 - l.seenX1) : 1e300);
-		reach.push(known ? Math.min(0, l.y0 - l.seenY0) : -1e300);
-		reach.push(known ? Math.max(0, l.y1 - l.seenY1) : 1e300);
+		for (k in 14...18)
+			reach.push(q[k]);
 		for (k in 10...14)
 			clips.push(q[k]);
 		for (x in [true, false]) {
