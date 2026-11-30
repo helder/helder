@@ -191,8 +191,10 @@ class InlineShaper {
 		var base = flags & RTL != 0 ? 1 : 0;
 		// (a left-to-right override's right-to-left letters: its code points reversed, shaped right to left, as
 		// Chromium draws them; from: each reversed unit's in the word)
+		// (and a right-to-left override's left-to-right letters: reversed, shaped left to right, kerned as they stand)
 		var shaped = word, from:Null<Array<Int>> = null;
-		if (flags & (RTL | OVERRIDE) == OVERRIDE && helder.text.Bidi.hasRtl([for (k in 0...word.length) StringTools.fastCodeAt(word, k)])) {
+		var rtlLetters = flags & OVERRIDE != 0 && helder.text.Bidi.hasRtl([for (k in 0...word.length) StringTools.fastCodeAt(word, k)]);
+		if (flags & OVERRIDE != 0 && (flags & RTL == 0) == rtlLetters) {
 			var units = [], map = [], k = word.length;
 			while (k > 0) {
 				var len = k >= 2 && StringTools.fastCodeAt(word, k - 1) >= 0xDC00 && StringTools.fastCodeAt(word, k - 1) < 0xE000 ? 2 : 1;
@@ -204,7 +206,7 @@ class InlineShaper {
 			}
 			shaped = units.join("");
 			from = map;
-			base = 1;
+			base = rtlLetters ? 1 : 0;
 		}
 		if (layout == null) layout = new TextLayout(shaped, fonts, 1, Math.NaN, null, 0, letter, space, base) else layout.reset(shaped, fonts, 1, Math.NaN, null,
 			0, letter, space, base);
