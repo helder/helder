@@ -497,6 +497,12 @@ class BoxPainter {
 				if (out == NONE) out = [];
 				out.push(a.style);
 			}
+			// (a block inside an inline: the inline's decorations too, as its in-flow child's)
+			var split = a.splitInlines();
+			if (split != null) for (s in split) if (s.style.decorates()) {
+				if (out == NONE) out = [];
+				if (out.indexOf(s.style) < 0) out.push(s.style);
+			}
 			// (not past an atomic inline, a float or an absolutely positioned box; through a flex, grid or table
 			// container to its in-flow children, Text Decoration 3 §2.1)
 			if (a.kind == InlineBlock || (a.kind == Container || a.kind == TableWrapper) && a.style.outer == BoxStyle.INLINE

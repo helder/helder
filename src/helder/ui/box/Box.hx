@@ -163,7 +163,7 @@ class Box {
 	function splitFrom(inlineBox:Box)
 		(own().splitInlines ??= []).push(inlineBox);
 
-	@:allow(helder.ui.flow.BlockFlow, helder.ui.box.BoxTree)
+	@:allow(helder.ui.flow.BlockFlow, helder.ui.box.BoxTree, helder.ui.box.BoxPainter)
 	inline function splitInlines():Null<Array<Box>>
 		return extra?.splitInlines;
 
