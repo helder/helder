@@ -466,6 +466,7 @@ class BoxTree {
 		// (its ::first-line's colour: what its first line's text is drawn in, BoxPainter's)
 		var line = styles.pseudo(el, "first-line");
 		b.firstLineColor = line != null ? line.text.colour : 0;
+		b.firstLine = line;
 		var s = styles.pseudo(el, "first-letter");
 		if (s == null) return;
 		var t = firstText(b);

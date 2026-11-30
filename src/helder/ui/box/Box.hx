@@ -55,6 +55,8 @@ class Box {
 	public var cellBorders(get, set):Null<Array<Float>>;
 	// (a block container's ::first-line colour, its first line's text drawn in it; 0: none)
 	public var firstLineColor(get, set):Int;
+	// (a block container's ::first-line style: its first line's text in its descendants' styles under it)
+	public var firstLine(get, set):Null<BoxStyle>;
 	public var flags = 0;
 	// (its place in its tree, depth first: PaintOrder's tree order; -1 until asked)
 	public var rank = -1;
@@ -239,6 +241,12 @@ class Box {
 
 	inline function set_firstLineColor(v:Int):Int
 		return extra == null && v == 0 ? v : own().firstLineColor = v;
+
+	inline function get_firstLine():Null<BoxStyle>
+		return extra == null ? null : extra.firstLine;
+
+	inline function set_firstLine(v:Null<BoxStyle>):Null<BoxStyle>
+		return extra == null && v == null ? v : own().firstLine = v;
 
 	inline function get_cellBorders():Null<Array<Float>>
 		return extra == null ? null : extra.cellBorders;
@@ -489,6 +497,7 @@ private class BoxExtra {
 	public var table:Null<TableGrid> = null;
 	public var cellBorders:Null<Array<Float>> = null;
 	public var firstLineColor = 0;
+	public var firstLine:Null<BoxStyle> = null;
 	public var splitInlines:Null<Array<Box>> = null;
 
 	public function new() {}

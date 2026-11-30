@@ -39,6 +39,10 @@ class CssStyle extends CssStyleGroups {
 		for (k in 0...groups.length) setGroup(k, groups[k]);
 	}
 
+	// An element's style with this as its parent's: a ::first-line's descendants on that line (CssStyles.computedUnder).
+	public function under(el:helder.dom.Element):CssStyle
+		return styles.computedUnder(el, this);
+
 	// ---- typed
 
 	// The property's computed value as terms (a logical one's physical one's).

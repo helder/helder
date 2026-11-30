@@ -124,6 +124,23 @@ class BlockLines {
 				}
 			}
 			lay();
+			// (::first-line: the content up to the first line's end in its style, laid out again until that end stays)
+			var line = from == null && l.lines > 0 ? firstLineOf(block) : null;
+			if (line != null) {
+				var split:Null<{box:Null<Box>, offset:Int}> = null;
+				for (_ in 0...3) {
+					var at = l.lines > 1 ? c.position(l.breakAt(1).unit) : null;
+					if (at != null && split != null && at.box == split.box && at.offset == split.offset) break;
+					split = at;
+					if (placed > 0 && space.unplace != null) space.unplace(placed);
+					placed = 0;
+					tops = [];
+					built = build(block, space, width, pct, false, false, line, split);
+					c = built.content;
+					lay();
+					if (split == null) break;
+				}
+			}
 			// (leaders: their fill repeated to their lines' room, the lines laid out again)
 			if (built.leaders.length > 0 && fill(l, built)) {
 				if (placed > 0 && space.unplace != null) space.unplace(placed);
@@ -298,7 +315,7 @@ class BlockLines {
 	// ---- the content
 
 	// (a text whose small caps its face lacks: its runs of letters to show small apart, BoxInline.smallCaps)
-	function caps(c:InlineContent, k:Box, st:BoxInline, width:Float):Bool {
+	function caps(c:InlineContent, k:Box, st:BoxInline, width:Float, text:String, base:Int, ?style:BoxStyle):Bool {
 		var f = st.fontFeatures();
 		if (f == null) return false;
 		var lower = false, all = false;
@@ -309,7 +326,7 @@ class BlockLines {
 		if (!lower && !all || (st.fontSynthesis() : Int) & InlineSynthesis.SmallCaps == 0) return false;
 		var fonts = c.fonts, face = fonts.set(fonts.idOf(st)).first;
 		if (face.gsubLookups("latn", "smcp").length > 0) return false;
-		var small = BoxInline.smallCaps(k, width), text = k.text, start = 0, was = false;
+		var small = BoxInline.smallCaps(k, width, style), start = 0, was = false;
 		for (i in 0...text.length) {
 			var ch = text.charAt(i), up = ch.toUpperCase(), low = ch.toLowerCase(), code = text.charCodeAt(i);
 			// (a combining mark its letter's: the cluster in one run)
@@ -317,21 +334,51 @@ class BlockLines {
 				|| code >= 0xFE20 && code < 0xFE30;
 			var shown = mark ? was : up != low && (all || ch != up);
 			if (i > start && shown != was) {
-				c.addText(text.substring(start, i), was ? small : st, k, start);
+				c.addText(text.substring(start, i), was ? small : st, k, base + start);
 				start = i;
 			}
 			was = shown;
 		}
-		c.addText(text.substring(start), was ? small : st, k, start);
+		c.addText(text.substring(start), was ? small : st, k, base + start);
 		return true;
+	}
+
+	// (a block's first line's ::first-line style: its own, else its parent's where it is its parent's first content,
+	// each block between's style under it, Pseudo-Elements 4 §2.5; null: none)
+	static function firstLineOf(block:Box):Null<BoxStyle> {
+		var chain = [], b = block;
+		while (b != null) {
+			var own = b.firstLine;
+			if (own != null) {
+				var k = chain.length;
+				while (--k >= 0) own = under(own, chain[k]);
+				return own;
+			}
+			var p = b.parent;
+			if (p == null) return null;
+			var f = p.first;
+			while (f != null && (f.floating || f.absolute)) f = f.next;
+			if (f != b) return null;
+			chain.push(b);
+			b = p;
+		}
+		return null;
+	}
+
+	// (a box's style under a ::first-line's: its element's rules over that one's inherited values; an anonymous box's
+	// that one's own)
+	static function under(s:BoxStyle, b:Box):BoxStyle {
+		var css = s.css, el = Std.downcast(b.source, helder.dom.Element);
+		return css == null || el == null ? s : new helder.ui.box.CssBoxStyle(css.under(el));
 	}
 
 	// (the box tree's inline content: atomics laid out first (measure: their min- or max-content as their
 	// width), the boxes behind its items in the order they come)
-	function build(block:Box, space:Space, width:Float, pct:Float, measure:Bool, min = false):Built {
+	// (line: the ::first-line style the content before split takes (its text box and offset there; null: all of it))
+	function build(block:Box, space:Space, width:Float, pct:Float, measure:Bool, min = false, ?line:BoxStyle, ?split:{box:Null<Box>, offset:Int}):Built {
 		// (kept from a build before: text, inline boxes and breaks alone, none of them a percentage of the width;
 		// on pages none: a cross-reference's text changes between their passes)
-		var kept:Null<Built> = space.exact ? null : cast block.inlineCache;
+		var kept:Null<Built> = space.exact || line != null ? null : cast block.inlineCache;
 		if (kept != null) return kept;
 		var frags = space.fragments;
 		var relative = widthRelative(block, true);
@@ -351,6 +398,16 @@ class BlockLines {
 			a.push(k);
 			return a;
 		}
+		// (on the first line: each box's style under the ::first-line's, until the split)
+		var first = line != null, lineStyles = new haxe.ds.ObjectMap<Box, BoxStyle>();
+		function lineStyle(b:Box):BoxStyle {
+			if (b == block || b.parent == null) return line;
+			var s = lineStyles.get(b);
+			if (s == null) lineStyles.set(b, s = under(lineStyle(b.parent), b));
+			return s;
+		}
+		function text(k:Box, t:String, st:BoxInline, base:Int, ?style:BoxStyle)
+			if (!caps(c, k, st, width, t, base, style)) c.addText(t, st, k, base);
 		function walk(b:Box) {
 			var k = b.first;
 			while (k != null) {
@@ -362,18 +419,29 @@ class BlockLines {
 							out.leaders = put(out.leaders, k);
 						}
 						var st = BoxInline.of(k, width);
-						if (!caps(c, k, st, width)) c.addText(k.text, st, k);
+						if (first) {
+							var ls = lineStyle(k.parent), fs = BoxInline.styled(k, width, ls);
+							if (split != null && split.box == k) {
+								var at = split.offset < 0 ? 0 : split.offset > k.text.length ? k.text.length : split.offset;
+								if (at > 0) text(k, k.text.substring(0, at), fs, 0, ls);
+								if (at < k.text.length) text(k, k.text.substring(at), st, at);
+								first = false;
+							} else text(k, k.text, fs, 0, ls);
+						} else text(k, k.text, st, 0);
 					case Inline if (k.flags & Box.OUTSIDE != 0):
 						out.markers = put(out.markers, k);
 					case Inline:
 						if (widthRelative(k, false)) relative = true;
 						out.opened = put(out.opened, k);
-						var style = !space.exact && k.markerPseudo() ? BoxInline.insideMarker(k, width, space.fonts.inlines) : BoxInline.of(k, width);
+						if (first && split != null && split.box == k) first = false;
+						var style = first ? BoxInline.styled(k, width, lineStyle(k)) : !space.exact && k.markerPseudo() ? BoxInline.insideMarker(k, width,
+							space.fonts.inlines) : BoxInline.of(k, width);
 						c.openBox(style, k);
 						walk(k);
 						c.closeBox(k);
 					case Break:
-						c.addBreak(k, BoxInline.of(k, width));
+						if (first && split != null && split.box == k) first = false;
+						c.addBreak(k, first ? BoxInline.styled(k, width, lineStyle(k.parent)) : BoxInline.of(k, width));
 					case _ if (k.floating):
 						if (measure) {
 							if (k.context != null) k.context.intrinsic(k, space) else flow.intrinsic(k, space);
@@ -384,6 +452,7 @@ class BlockLines {
 						out.absolutes = put(out.absolutes, k);
 						c.addAbspos(k);
 					case _:
+						if (first && split != null && split.box == k) first = false;
 						var w = 0.0, h = 0.0, base = Math.NaN, f = -1;
 						if (measure) {
 							if (k.context != null) k.context.intrinsic(k, space) else flow.intrinsic(k, space);

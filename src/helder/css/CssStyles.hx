@@ -302,6 +302,13 @@ class CssStyles {
 		return s;
 	}
 
+	// The element's style under another parent's (a ::first-line's, Pseudo-Elements 4 §2.5): its own rules, that
+	// parent's values inherited; not kept, nor shared with its siblings.
+	public function computedUnder(el:Element, parent:CssStyle):CssStyle {
+		current();
+		return style(el, null, parent, false, true);
+	}
+
 	// The element's style if it was worked out and not forgotten since; null: not asked for.
 	public function cached(el:Element):Null<CssStyle>
 		return cache.get(el);
@@ -467,7 +474,7 @@ class CssStyles {
 
 	// ---- an element's style
 
-	function style(el:Element, pseudo:Null<String>, parent:Null<CssStyle>, isRoot:Bool):CssStyle {
+	function style(el:Element, pseudo:Null<String>, parent:Null<CssStyle>, isRoot:Bool, foreign = false):CssStyle {
 		var attribute = pseudo == null && declarations != null ? el.getAttribute("style") : null;
 		var hinted = pseudo == null && hints != null ? hints(el) : null;
 		var lists = pseudo == null ? CssHints.lists(el) : null;
@@ -476,7 +483,7 @@ class CssStyles {
 		// (a document whose rules substitute attr(): no style shared by elements whose attributes differ)
 		if ((attrUses || attribute != null && attribute.indexOf("attr(") >= 0) && el.hasAttributes()) hintKey += "\x01" + [for (n in el.getAttributeNames()) n + "=" + el.getAttribute(n)].join("\x00");
 		// (a sibling's or cousin's style, before matching)
-		var sig = sharing && pseudo == null && !isRoot ? signature(el) : null;
+		var sig = sharing && pseudo == null && !isRoot && !foreign ? signature(el) : null;
 		if (sig != null) {
 			var c = share(el, parent, attribute, hintKey, sig);
 			if (c != null) {

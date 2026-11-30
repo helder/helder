@@ -25,9 +25,9 @@ class BoxInline implements InlineStyle {
 	var upper = false;
 	var features:Null<Array<FontFeature>> = null;
 
-	function new(box:Box, cb:Float) {
+	function new(box:Box, cb:Float, ?style:BoxStyle) {
 		this.box = box;
-		s = box.style.model();
+		s = (style ?? box.style).model();
 		this.cb = cb;
 	}
 
@@ -67,9 +67,14 @@ class BoxInline implements InlineStyle {
 
 	// (font-variant's small caps in a face without them, as Chromium synthesizes them: lowercase letters, all
 	// letters for all-small-caps, as capitals at 70% of the size)
+	// (in another style: a ::first-line's, BlockLines)
 	@:allow(helder.ui.flow.BlockLines)
-	static function smallCaps(box:Box, cb:Float):BoxInline {
-		var s = new BoxInline(box, cb);
+	static function styled(box:Box, cb:Float, style:BoxStyle):BoxInline
+		return new BoxInline(box, cb, style);
+
+	@:allow(helder.ui.flow.BlockLines)
+	static function smallCaps(box:Box, cb:Float, ?style:BoxStyle):BoxInline {
+		var s = new BoxInline(box, cb, style);
 		s.scale = 0.7;
 		s.upper = true;
 		var f = s.t.features;
