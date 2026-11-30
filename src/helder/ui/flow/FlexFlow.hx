@@ -296,7 +296,14 @@ class FlexFlow implements FormattingContext {
 			var rows = fr.rows(), splits = row || lines.length == 1;
 			for (k in 0...placed.length) {
 				var it = placed[k], ih = frags.height(it.frag);
-				rows.add(row ? it.line : splits ? k : 0, it.box, it.frag, it.x, it.y, it.y - (row ? it.crossStart : it.mainStart), it.y + ih + (row ? it.crossEnd : it.mainEnd));
+				var top = it.y - (row ? it.crossStart : it.mainStart), bottom = it.y + ih + (row ? it.crossEnd : it.mainEnd);
+				// (a row's line all of it, its items aligned in it)
+				if (row) {
+					var l = it.line, ls = wrapReverse ? crossSize - lineStart[l] - lineCross[l] : lineStart[l];
+					top = Math.min(top, ls);
+					bottom = Math.max(bottom, ls + lineCross[l]);
+				}
+				rows.add(row ? it.line : splits ? k : 0, it.box, it.frag, it.x, it.y, top, bottom);
 			}
 			var r = rows.place(box, frag, space, flow, bl + pl, bt + pt, h);
 			broken = r.broken;

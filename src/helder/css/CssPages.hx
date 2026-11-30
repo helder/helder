@@ -165,6 +165,15 @@ class CssPages {
 		var auto = media.type == "print" ? [media.width, media.height] : SIZES["a4"];
 		var dims = found.exists("size") ? size(found["size"].value, style, auto) : null;
 		if (dims == null) dims = auto;
+		// (the page area's width or height set: the page box that size with its margins around it, §3.2's
+		// over-constrained case)
+		inline function margin(p:CssProperty, basis:Float):Float {
+			var v = style.resolve(p, basis);
+			return Math.isNaN(v) ? 0 : v;
+		}
+		var w = style.resolve(Width, dims[0]), h = style.resolve(Height, dims[1]);
+		if (!Math.isNaN(w)) dims = [w + margin(MarginLeft, dims[0]) + margin(MarginRight, dims[0]), dims[1]];
+		if (!Math.isNaN(h)) dims = [dims[0], h + margin(MarginTop, dims[1]) + margin(MarginBottom, dims[1])];
 		var m = found.exists("marks") ? marks(found["marks"].value) : null;
 		var crop = m != null && m.crop, cross = m != null && m.cross;
 		// (bleed: auto is 6pt with crop marks, else 0)

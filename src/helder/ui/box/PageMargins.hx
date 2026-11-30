@@ -1,5 +1,6 @@
 package helder.ui.box;
 
+import helder.ui.box.Len.Lens;
 import helder.ui.flow.BlockFlow;
 import helder.ui.flow.FormattingContext;
 import helder.ui.flow.Space;
@@ -27,23 +28,23 @@ class PageMargins {
 		var out = [];
 		var mt = margins[0], mr = margins[1], mb = margins[2], ml = margins[3];
 		// (the corners)
-		corner(boxes.get("top-left-corner"), 0, 0, ml, mt, space, flow, out);
-		corner(boxes.get("top-right-corner"), width - mr, 0, mr, mt, space, flow, out);
-		corner(boxes.get("bottom-right-corner"), width - mr, height - mb, mr, mb, space, flow, out);
-		corner(boxes.get("bottom-left-corner"), 0, height - mb, ml, mb, space, flow, out);
+		corner(boxes.get("top-left-corner"), 0, 0, ml, mt, START, START, space, flow, out);
+		corner(boxes.get("top-right-corner"), width - mr, 0, mr, mt, END, START, space, flow, out);
+		corner(boxes.get("bottom-right-corner"), width - mr, height - mb, mr, mb, END, END, space, flow, out);
+		corner(boxes.get("bottom-left-corner"), 0, height - mb, ml, mb, START, END, space, flow, out);
 		// (along the top and bottom: widths from content, the margin's height)
-		for (side in [{names: ["top-left", "top-center", "top-right"], y: 0.0, h: mt}, {names: ["bottom-left", "bottom-center", "bottom-right"], y: height - mb, h: mb}]) {
+		for (side in [{names: ["top-left", "top-center", "top-right"], y: 0.0, h: mt, outer: START}, {names: ["bottom-left", "bottom-center", "bottom-right"], y: height - mb, h: mb, outer: END}]) {
 			var bs = [for (n in side.names) boxes.get(n)];
 			var sizes = [for (b in bs) b == null ? null : across(b, width - ml - mr, space, flow)];
 			var at = along(sizes, width - ml - mr);
-			for (k in 0...3) if (bs[k] != null) place(bs[k], ml + at[k].start, side.y, at[k].size, side.h, space, flow, out);
+			for (k in 0...3) if (bs[k] != null) place(bs[k], ml + at[k].start, side.y, at[k].size, side.h, VARIABLE, side.outer, width - ml - mr, side.h, space, flow, out);
 		}
 		// (along the sides: heights from content, the margin's width)
-		for (side in [{names: ["left-top", "left-middle", "left-bottom"], x: 0.0, w: ml}, {names: ["right-top", "right-middle", "right-bottom"], x: width - mr, w: mr}]) {
+		for (side in [{names: ["left-top", "left-middle", "left-bottom"], x: 0.0, w: ml, outer: START}, {names: ["right-top", "right-middle", "right-bottom"], x: width - mr, w: mr, outer: END}]) {
 			var bs = [for (n in side.names) boxes.get(n)];
 			var sizes = [for (b in bs) b == null ? null : down(b, side.w, height - mt - mb, space, flow)];
 			var at = along(sizes, height - mt - mb);
-			for (k in 0...3) if (bs[k] != null) place(bs[k], side.x, mt + at[k].start, side.w, at[k].size, space, flow, out);
+			for (k in 0...3) if (bs[k] != null) place(bs[k], side.x, mt + at[k].start, side.w, at[k].size, side.outer, VARIABLE, side.w, height - mt - mb, space, flow, out);
 		}
 		return out;
 	}
@@ -83,15 +84,19 @@ class PageMargins {
 				if (Math.isNaN(a.set)) wa = avail - wc else wc = avail - wa;
 			}
 		} else {
-			// (the outer two as one, twice the larger: the middle one centred between them)
-			inline function twice(x:Null<Size>, f:Size->Float):Float
-				return x == null ? 0 : Math.isNaN(x.set) ? f(x) : x.set;
-			var ac:Size = {
-				set: Math.NaN,
-				min: 2 * Math.max(twice(a, x -> x.min), twice(c, x -> x.min)),
-				max: 2 * Math.max(twice(a, x -> x.max), twice(c, x -> x.max))
-			};
-			wb = Math.isNaN(b.set) ? share(b, ac, avail)[0] : b.set;
+			// (each outer one doubled against the middle one, a set one's size fixed: the one that takes more
+			// wins, the middle one centred between them)
+			wb = !Math.isNaN(b.set) ? b.set : a == null && c == null ? avail : Math.NaN;
+			if (Math.isNaN(wb)) {
+				var most = Math.NEGATIVE_INFINITY;
+				for (x in [a, c]) if (x != null) {
+					var r = !Math.isNaN(x.set) ? [avail - 2 * x.set, 2 * x.set] : share(b, {set: Math.NaN, min: 2 * x.min, max: 2 * x.max}, avail, 2);
+					if (r[1] > most) {
+						most = r[1];
+						wb = r[0];
+					}
+				}
+			}
 			wa = used(a, (avail - wb) / 2);
 			wc = used(c, (avail - wb) / 2);
 		}
@@ -99,12 +104,15 @@ class PageMargins {
 	}
 
 	// (two auto sizes sharing avail: by their max-content ones when those fit, else growing from their
-	// min-content ones by what each lacks, else by their min-content ones)
-	static function share(a:Null<Size>, c:Null<Size>, avail:Float):Array<Float> {
+	// min-content ones by what each lacks, else by their min-content ones; none, alike, c weighing weight)
+	static function share(a:Null<Size>, c:Null<Size>, avail:Float, weight = 1.0):Array<Float> {
 		var amin = a == null ? 0 : a.min, amax = a == null ? 0 : a.max;
 		var cmin = c == null ? 0 : c.min, cmax = c == null ? 0 : c.max;
 		var max = amax + cmax, min = amin + cmin;
-		if (max <= 0) return [a == null ? 0 : avail / (c == null ? 1 : 2), c == null ? 0 : avail / (a == null ? 1 : 2)];
+		if (max <= 0) {
+			var fa = a == null ? 0 : 1, fc = c == null ? 0 : weight;
+			return fa + fc <= 0 ? [0, 0] : [avail * fa / (fa + fc), avail * fc / (fa + fc)];
+		}
 		if (max <= avail) return [avail * amax / max, avail * cmax / max];
 		if (min <= avail && max > min) {
 			var spare = avail - min;
@@ -113,19 +121,32 @@ class PageMargins {
 		return min <= 0 ? [avail / 2, avail / 2] : [avail * amin / min, avail * cmin / min];
 	}
 
-	static function corner(b:Null<Box>, x:Float, y:Float, w:Float, h:Float, space:Space, flow:FormattingContext, out:Array<Int>)
-		if (b != null) place(b, x, y, w, h, space, flow, out);
+	static function corner(b:Null<Box>, x:Float, y:Float, w:Float, h:Float, across:Int, down:Int, space:Space, flow:FormattingContext, out:Array<Int>)
+		if (b != null) place(b, x, y, w, h, across, down, w, h, space, flow, out);
+
+	// (which margin an over-constrained fixed dimension ignores, the one away from the page area; along a
+	// side the dimension is variable)
+	static inline var VARIABLE = -1;
+	static inline var START = 0;
+	static inline var END = 1;
 
 	// (a box in its margin rectangle: its set size, else the rectangle's less its margins; its content
 	// placed by vertical-align in its height)
-	static function place(b:Box, x:Float, y:Float, w:Float, h:Float, space:Space, flow:FormattingContext, out:Array<Int>) {
+	static function place(b:Box, x:Float, y:Float, w:Float, h:Float, across:Int, down:Int, sideW:Float, sideH:Float, space:Space, flow:FormattingContext,
+			out:Array<Int>) {
 		var m = b.style.model();
-		var mt = BlockFlow.res(m.margin[0], h), mb = BlockFlow.res(m.margin[2], h);
-		var ml = BlockFlow.res(m.margin[3], w), mr = BlockFlow.res(m.margin[1], w);
 		var bpx = m.border[1] + m.border[3] + BlockFlow.res(m.padding[1], w) + BlockFlow.res(m.padding[3], w);
 		var bpy = m.border[0] + m.border[2] + BlockFlow.res(m.padding[0], h) + BlockFlow.res(m.padding[2], h);
 		var sw = BlockFlow.size(m.width, w, m.borderBox, bpx), sh = BlockFlow.size(m.height, h, m.borderBox, bpy);
-		var bw = Math.isNaN(sw) ? w - ml - mr : sw + bpx, bh = Math.isNaN(sh) ? h - mt - mb : sh + bpy;
+		// (min-content, max-content or fit-content across a fixed dimension: its content's size there)
+		if (Math.isNaN(sw) && across != VARIABLE)
+			sw = BlockFlow.sizing(b, space, w, Math.NaN, Math.NaN, bpx, () -> flow.intrinsic(b, space.child(w, Math.NaN)));
+		var hx = fixed(m.margin[3], m.margin[1], Math.isNaN(sw) ? sw : sw + bpx, w, across, sideW);
+		var ml = hx.start, bw = hx.size;
+		if (Math.isNaN(sh) && down != VARIABLE && ["min-content", "max-content", "fit-content"].contains(b.style.rare.heightKeyword))
+			sh = space.fragments.height(laid(b, Math.max(0, bw), Math.NaN, space, flow)) - bpy;
+		var vy = fixed(m.margin[0], m.margin[2], Math.isNaN(sh) ? sh : sh + bpy, h, down, sideH);
+		var mt = vy.start, bh = vy.size;
 		var f = laid(b, Math.max(0, bw), Math.max(0, bh), space, flow);
 		var frags = space.fragments;
 		var content = frags.height(f);
@@ -145,6 +166,26 @@ class PageMargins {
 		}
 		frags.moveTo(f, x + ml, y + mt);
 		out.push(f);
+	}
+
+	// (a margin, start or end, and a border-box size (NaN: auto) in avail, §5.3.3: auto margins none when
+	// an auto size takes the rest or the box doesn't fit, both auto centring it, one auto the rest; over-
+	// constrained, outer ignored. Along a side, percentages are of the side's length)
+	static function fixed(m0:Len, m1:Len, size:Float, avail:Float, outer:Int, side:Float):{start:Float, size:Float} {
+		var basis = outer == VARIABLE ? side : avail, v0 = BlockFlow.res(m0, basis), v1 = BlockFlow.res(m1, basis);
+		// (along a side the box's outer size is avail already, its percentages of the side's)
+		if (Math.isNaN(size) || outer == VARIABLE) return {start: v0, size: avail - v0 - v1};
+		var a0 = Lens.isAuto(m0), a1 = Lens.isAuto(m1);
+		if (size + v0 + v1 > avail) a0 = a1 = false;
+		return {
+			start: switch [a0, a1] {
+				case [true, true]: (avail - size) / 2;
+				case [true, false]: avail - size - v1;
+				case [false, true]: v0;
+				case _: outer == START ? avail - size - v1 : v0;
+			},
+			size: size
+		};
 	}
 
 	// (laid out at a border-box width, afresh: a running element's boxes are laid out on every page)

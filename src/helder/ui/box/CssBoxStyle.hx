@@ -636,6 +636,7 @@ class CssBoxStyle extends BoxStyle {
 	override function readRare():BoxRare {
 		var r = new BoxRare();
 		r.widthKeyword = keyword("width");
+		r.heightKeyword = keyword("height");
 		r.clip = switch terms("clip") {
 			case [Func("rect", [top, Delim(","), right, Delim(","), bottom, Delim(","), left])]: [termLen([top]), termLen([right]), termLen([bottom]), termLen([left])];
 			case _: null;

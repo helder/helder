@@ -11,6 +11,8 @@ import helder.ui.box.Len;
 class BoxRare {
 	// width's keyword where it is one (min-content, max-content, fit-content: BoxStyle.contentSized)
 	public var widthKeyword(default, null) = "";
+	// height's (a page's margin box: PageMargins)
+	public var heightKeyword(default, null) = "";
 	// min-width's and max-width's (a flex item's: FlexFlow)
 	public var minWidthKeyword(default, null) = "";
 	public var maxWidthKeyword(default, null) = "";
