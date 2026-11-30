@@ -51,6 +51,8 @@ class Box {
 	// (a cell's borders in the collapsing model as laid out, its share of each line: what its padding box is
 	// inside; null: its style's)
 	public var cellBorders(get, set):Null<Array<Float>>;
+	// (a block container's ::first-line colour, its first line's text drawn in it; 0: none)
+	public var firstLineColor(get, set):Int;
 	public var flags = 0;
 	// (its place in its tree, depth first: PaintOrder's tree order; -1 until asked)
 	public var rank = -1;
@@ -223,6 +225,12 @@ class Box {
 
 	inline function set_table(v:Null<TableGrid>):Null<TableGrid>
 		return extra == null && v == null ? v : own().table = v;
+
+	inline function get_firstLineColor():Int
+		return extra == null ? 0 : extra.firstLineColor;
+
+	inline function set_firstLineColor(v:Int):Int
+		return extra == null && v == 0 ? v : own().firstLineColor = v;
 
 	inline function get_cellBorders():Null<Array<Float>>
 		return extra == null ? null : extra.cellBorders;
@@ -471,6 +479,7 @@ private class BoxExtra {
 	public var svg:Null<helder.canvas.Svg> = null;
 	public var table:Null<TableGrid> = null;
 	public var cellBorders:Null<Array<Float>> = null;
+	public var firstLineColor = 0;
 	public var splitInlines:Null<Array<Box>> = null;
 
 	public function new() {}
