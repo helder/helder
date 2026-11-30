@@ -135,6 +135,13 @@ class Page {
 	inline function get_document():Document
 		return view.document;
 
+	// the page showing a document (null: none)
+	public static function of(document:Null<Document>):Null<Page> {
+		for (p in pages)
+			if (p.document == document) return p;
+		return null;
+	}
+
 	// let go: no longer opened by the world's cascade
 	public function dispose()
 		pages.remove(this);

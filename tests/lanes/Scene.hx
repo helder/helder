@@ -47,6 +47,11 @@ class Scene {
 		// (helder.scene.view: view's markup on the scene graph; natively: its meshes import gfx, which node lacks)
 		native('bin/3d/$t/SceneUiCheck', cps(["src", "tests/3d-ui"]).concat(["-main", "SceneUiCheck"]), t);
 		run(exePath('bin/3d/$t/SceneUiCheck', t), []);
+		// (<Scene> and <Sprites> in a window's document, in the background: their frames read back)
+		if (t == HOST) for (m in ["SceneWindow", "SpritesWindow"]) {
+			native('bin/3d/$t/$m', cps(["src", "tests/3d-ui"]).concat(["-main", m]), t);
+			run(exePath('bin/3d/$t/$m', t), [], ["HELDER_BACKGROUND" => "1"]);
+		}
 		run("sh", ["tests/3d/check.sh", 'bin/3d/$t']);
 		sceneTs(t);
 		sceneProps();

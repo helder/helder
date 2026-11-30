@@ -160,6 +160,8 @@ export declare class Page {
 	static accessEpoch: number;
 	// A page of a document styled as HTML is (its user agent sheet, its <style> and <link>s: DocumentView.html's)
 	static html(width: number, height: number, document: unknown, options?: DocumentViewOptions): Page;
+	// the page showing a document (null: none)
+	static of(document: unknown | null): Page | null;
 	readonly view: unknown;
 	readonly document: unknown;
 	readonly width: number;
