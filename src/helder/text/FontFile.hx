@@ -74,6 +74,8 @@ class FontFile {
 	public var unicodeRange:Null<Array<Int>> = null;
 	// @font-face's size-adjust: its glyphs and metrics scaled (1: none)
 	public var sizeAdjust = 1.0;
+	// @font-face's font-feature-settings: its own, under the text's (null: none)
+	public var features:Null<Array<FontFeature>> = null;
 	// the @font-face family it was added under (FontFaces; null: none, its own name): what @font-palette-values names
 	public var alias:Null<String> = null;
 	public var italic(default, null) = false;

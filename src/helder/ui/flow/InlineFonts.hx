@@ -225,7 +225,10 @@ class InlineFonts {
 		var s:Int = r.synthesis;
 		set.bold = r.weight >= 600 && lacks.weight < 600 && s & InlineSynthesis.Weight != 0;
 		set.oblique = italic && !lacks.slanted && (s & InlineSynthesis.Style != 0 || r.style.match(FontStyle.Oblique(_)) && s & InlineSynthesis.Oblique != 0);
-		if (r.features != null) set.features = r.features;
+		// (the face's own features, @font-face's, under the text's)
+		var own = first.features;
+		if (own != null) set.features = r.features == null ? own : [for (f in own) if (!Lambda.exists(r.features, x -> x.tag == f.tag)) f].concat(r.features);
+		else if (r.features != null) set.features = r.features;
 		set.presentation = r.emoji;
 		return set;
 	}
