@@ -457,7 +457,7 @@ class BlockFlow implements FormattingContext {
 				if (box.style.listItem && c.source == null && marker != null && marker.flags & Box.OUTSIDE != 0 && marker.source == box.source)
 					space2.outsideMarkerOffset = box.style.rtl ? br + pr : -(bl + pl);
 				// (a formatting context's root beside floats: in the room they leave, §9.5)
-				var shift = 0.0;
+				var shift = 0.0, beside = false;
 				if (formattingRoot(c) && !ex.empty) {
 					var cm = c.style.model();
 					var ml = auto(cm.margin[3], w), mr = auto(cm.margin[1], w);
@@ -469,6 +469,7 @@ class BlockFlow implements FormattingContext {
 						need += c.minContent;
 					}
 					var definite = !Math.isNaN(sw) && !Math.isNaN(ml) && !Math.isNaN(mr) && c.kind != TableWrapper;
+					beside = !definite;
 					var borderWidth = 0.0, startEdge = 0.0, rtl = box.style.rtl;
 					if (definite) {
 						var bpx = bpxOf(c, w), min = size(cm.minWidth, w, cm.borderBox, bpx), max = size(cm.maxWidth, w, cm.borderBox, bpx);
@@ -539,6 +540,19 @@ class BlockFlow implements FormattingContext {
 				}
 				var cuts = lazy != null ? lazy.count : 0;
 				if (sub == null) cf = child(c, space2);
+				// (its width the room the floats leave beside its border box's whole height: laid out again in the room
+				// beside the height it took, until that room stays the same, LayoutNG's layout opportunities)
+				if (sub == null && beside && fr == null) for (_ in 0...4) {
+					var band = ex.band(cy + py, frags.height(cf), cx, cx + w);
+					var left = Math.max(band.left, cx), right = Math.min(band.right, cx + w);
+					if (Math.abs(right - left - space2.width) < 0.01 && Math.abs(left - cx - shift) < 0.01) break;
+					frags.remove(cf);
+					c.cacheFragment = -1;
+					space2.width = Math.max(0, right - left);
+					shift = left - cx;
+					space2.left = cx + shift;
+					cf = child(c, space2);
+				}
 				if (lazy != null && lazy.reaching) lazy.passed(c, cy + py);
 				// (cut short inside: the children after it neither)
 				if (lazy != null && lazy.count != cuts) cutAfter = true;
