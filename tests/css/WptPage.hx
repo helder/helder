@@ -70,7 +70,9 @@ class WptPage {
 		var h = url.indexOf("#");
 		if (h >= 0) url = url.substr(0, h);
 		var p = url.startsWith(HOST) ? '$wpt/' + url.substr(HOST.length) : url.startsWith("file://") ? url.substr(7) : null;
-		return p != null && FileSystem.exists(p) && !FileSystem.isDirectory(p) ? StringTools.urlDecode(p) : null;
+		// (its escapes decoded before it's looked for: %20 a space in the file's name, a + kept)
+		if (p != null) p = StringTools.urlDecode(p.split("+").join("%2B"));
+		return p != null && FileSystem.exists(p) && !FileSystem.isDirectory(p) ? p : null;
 	}
 
 	public static function options(path:String):DocumentViewOptions
