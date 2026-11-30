@@ -20,6 +20,10 @@ class BoxInline implements InlineStyle {
 	final s:BoxStyle;
 	final cb:Float;
 	var markerGap = 0.0;
+	// (synthesized small caps: its size's share, uppercase, the features asking for them dropped)
+	var scale = 1.0;
+	var upper = false;
+	var features:Null<Array<FontFeature>> = null;
 
 	function new(box:Box, cb:Float) {
 		this.box = box;
@@ -61,6 +65,18 @@ class BoxInline implements InlineStyle {
 		return adjusted;
 	}
 
+	// (font-variant's small caps in a face without them, as Chromium synthesizes them: lowercase letters, all
+	// letters for all-small-caps, as capitals at 70% of the size)
+	@:allow(helder.ui.flow.BlockLines)
+	static function smallCaps(box:Box, cb:Float):BoxInline {
+		var s = new BoxInline(box, cb);
+		s.scale = 0.7;
+		s.upper = true;
+		var f = s.t.features;
+		s.features = f == null ? null : [for (x in f) if (x.tag != "smcp" && x.tag != "c2sc") x];
+		return s;
+	}
+
 	function len(l:Len):Float {
 		var v = Lens.resolve(l, cb, 0);
 		return Math.isNaN(v) ? 0 : v;
@@ -76,7 +92,7 @@ class BoxInline implements InlineStyle {
 		return t.families;
 
 	public function fontSize():Float
-		return t.size;
+		return t.size * scale;
 
 	public function fontWeight():Int
 		return t.weight;
@@ -100,7 +116,7 @@ class BoxInline implements InlineStyle {
 		return t.variations;
 
 	public function fontFeatures():Null<Array<FontFeature>>
-		return t.features;
+		return upper ? features : t.features;
 
 	public function fontKerning():InlineKerning
 		return t.kerning;
@@ -128,7 +144,7 @@ class BoxInline implements InlineStyle {
 		return box.markerPseudo() ? 0 : t.words;
 
 	public function textTransform():InlineTransform
-		return t.transform;
+		return upper ? (t.transform & ~InlineTransform.CASE) | InlineTransform.Uppercase : t.transform;
 
 	public function whiteSpaceCollapse():InlineCollapse
 		return t.collapse;

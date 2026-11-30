@@ -133,7 +133,8 @@ enum abstract InlineSynthesis(Int) from Int to Int {
 	var Weight = 1;
 	var Style = 2;
 	var Oblique = 4;
-	var All = 7;
+	var SmallCaps = 8;
+	var All = 15;
 }
 
 // font-variant-emoji (helder.text.FontSet's presentations, in its order)

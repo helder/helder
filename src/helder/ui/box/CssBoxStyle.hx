@@ -379,6 +379,7 @@ class CssBoxStyle extends BoxStyle {
 		}
 		var synthesis = 0;
 		if (keyword("font-synthesis-weight") != "none") synthesis |= helder.ui.flow.InlineValues.InlineSynthesis.Weight;
+		if (keyword("font-synthesis-small-caps") != "none") synthesis |= helder.ui.flow.InlineValues.InlineSynthesis.SmallCaps;
 		switch keyword("font-synthesis-style") {
 			case "none":
 			case "oblique-only": synthesis |= helder.ui.flow.InlineValues.InlineSynthesis.Oblique;

@@ -8,6 +8,7 @@ import helder.ui.box.BoxStyle;
 import helder.ui.box.Fragments;
 import helder.ui.box.Len.Lens;
 import helder.ui.flow.InlineLayout;
+import helder.ui.flow.InlineValues;
 
 // A block container's lines: its inline formatting context built from the
 // box tree (InlineContent: text runs with their DOM text, inline boxes
@@ -296,6 +297,35 @@ class BlockLines {
 
 	// ---- the content
 
+	// (a text whose small caps its face lacks: its runs of letters to show small apart, BoxInline.smallCaps)
+	function caps(c:InlineContent, k:Box, st:BoxInline, width:Float):Bool {
+		var f = st.fontFeatures();
+		if (f == null) return false;
+		var lower = false, all = false;
+		for (x in f) if (x.value != 0) {
+			if (x.tag == "smcp") lower = true;
+			if (x.tag == "c2sc") all = true;
+		}
+		if (!lower && !all || (st.fontSynthesis() : Int) & InlineSynthesis.SmallCaps == 0) return false;
+		var fonts = c.fonts, face = fonts.set(fonts.idOf(st)).first;
+		if (face.gsubLookups("latn", "smcp").length > 0) return false;
+		var small = BoxInline.smallCaps(k, width), text = k.text, start = 0, was = false;
+		for (i in 0...text.length) {
+			var ch = text.charAt(i), up = ch.toUpperCase(), low = ch.toLowerCase(), code = text.charCodeAt(i);
+			// (a combining mark its letter's: the cluster in one run)
+			var mark = code >= 0x300 && code < 0x370 || code >= 0x1AB0 && code < 0x1B00 || code >= 0x1DC0 && code < 0x1E00 || code >= 0x20D0 && code < 0x2100
+				|| code >= 0xFE20 && code < 0xFE30;
+			var shown = mark ? was : up != low && (all || ch != up);
+			if (i > start && shown != was) {
+				c.addText(text.substring(start, i), was ? small : st, k, start);
+				start = i;
+			}
+			was = shown;
+		}
+		c.addText(text.substring(start), was ? small : st, k, start);
+		return true;
+	}
+
 	// (the box tree's inline content: atomics laid out first (measure: their min- or max-content as their
 	// width), the boxes behind its items in the order they come)
 	function build(block:Box, space:Space, width:Float, pct:Float, measure:Bool, min = false):Built {
@@ -331,7 +361,8 @@ class BlockLines {
 							if (!filling) k.text = k.fill;
 							out.leaders = put(out.leaders, k);
 						}
-						c.addText(k.text, BoxInline.of(k, width), k);
+						var st = BoxInline.of(k, width);
+						if (!caps(c, k, st, width)) c.addText(k.text, st, k);
 					case Inline if (k.flags & Box.OUTSIDE != 0):
 						out.markers = put(out.markers, k);
 					case Inline:
