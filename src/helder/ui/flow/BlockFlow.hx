@@ -561,10 +561,21 @@ class BlockFlow implements FormattingContext {
 				// beside the height it took, until that room stays the same, LayoutNG's layout opportunities)
 				if (sub == null && beside && fr == null) for (_ in 0...4) {
 					var band = ex.band(cy + py, frags.height(cf), cx, cx + w);
+					// (floats on both sides crossing beside the height it took: no room at all, the next place below)
+					var moved = false;
+					if (band.right - band.left < -0.01) {
+						var next = ex.nextBelow(cy + py, frags.height(cf));
+						if (next < Math.POSITIVE_INFINITY) {
+							py = next - cy;
+							space2.top = cy + py;
+							cleared = moved = true;
+							band = ex.band(cy + py, frags.height(cf), cx, cx + w);
+						}
+					}
 					var narrowed = band.left > cx || band.right < cx + w;
 					var il = into(c, narrowed && band.onLeft, 3, w), ir = into(c, narrowed && band.onRight, 1, w);
 					var left = Math.max(band.left, cx) - il, right = Math.min(band.right, cx + w) + ir;
-					if (Math.abs(right - left - space2.width) < 0.01 && Math.abs(left - cx - shift) < 0.01) break;
+					if (!moved && Math.abs(right - left - space2.width) < 0.01 && Math.abs(left - cx - shift) < 0.01) break;
 					frags.remove(cf);
 					c.cacheFragment = -1;
 					space2.width = Math.max(0, right - left);

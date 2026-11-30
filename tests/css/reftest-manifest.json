@@ -8200,7 +8200,7 @@
 		"css/css-contain/contain-html-overflow-002.html": {},
 		"css/css-contain/contain-html-overflow-003.html": {},
 		"css/css-contain/contain-html-overflow-004.html": {},
-		"css/css-contain/contain-inline-size-bfc-floats-001.html": {"pending":"containment: 8000 pixels differ (by up to 255)"},
+		"css/css-contain/contain-inline-size-bfc-floats-001.html": {},
 		"css/css-contain/contain-inline-size-bfc-floats-002.html": {},
 		"css/css-contain/contain-inline-size-fieldset.html": {},
 		"css/css-contain/contain-inline-size-flex.html": {},
