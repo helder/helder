@@ -515,9 +515,18 @@ private class Subst {
 			params: f.params
 		};
 
+	function ownElement(tag:String):Bool
+		return switch Context.getType(host.join(".")) {
+			case TInst(c, _): Lambda.exists(c.get().statics.get(), f -> f.name == "element_" + tag);
+			case _: false;
+		}
+
 	function ex(e:Expr):Expr
 		return switch e.expr {
 			case EConst(CIdent("Host")): macro @:pos(e.pos) $p{host};
+			// (an element of a literal name the renderer makes with a function of its own: Renders' element_<tag>)
+			case ECall({expr: EField({expr: EConst(CIdent("Host"))}, "createElement")}, [{expr: EConst(CString(tag, _))}]) if (ownElement(tag)):
+				macro @:pos(e.pos) $p{host.concat(["element_" + tag])}();
 			case EConst(CIdent("ViewRuntime")): macro @:pos(e.pos) $i{self};
 			case EConst(CIdent("INDEX")): macro @:pos(e.pos) $v{id};
 			case EConst(CIdent("NAME")): macro @:pos(e.pos) $v{name};

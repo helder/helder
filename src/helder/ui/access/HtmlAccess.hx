@@ -62,7 +62,7 @@ class HtmlAccess {
 	static function explicitRole(el:Element, named = true):Null<String> {
 		var r = el.getAttribute("role");
 		if (r == null) return null;
-		for (t in ~/[ \t\n\r\x0C]+/g.split(r.toLowerCase()))
+		for (t in ids(r.toLowerCase()))
 			if (t != "" && roleSet.exists(t) && (named || t != "region" && t != "form")) return t == "directory" ? "list" : t;
 		return null;
 	}
@@ -305,11 +305,25 @@ class HtmlAccess {
 		return "";
 	}
 
-	static function flat(s:String):String
-		return ~/[ \t\n\r\x0C]+/g.replace(s, " ").trim();
+	public static function flat(s:String):String
+		return words(s).join(" ");
 
 	static function ids(s:String):Array<String>
-		return [for (t in ~/[ \t\n\r\x0C]+/g.split(s.trim())) if (t != "") t];
+		return words(s);
+
+	// (s's words between ASCII whitespace)
+	static function words(s:String):Array<String> {
+		var out = [], start = -1;
+		for (i in 0...s.length + 1) {
+			var c = i < s.length ? StringTools.fastCodeAt(s, i) : 32;
+			var space = c == 32 || c == 9 || c == 10 || c == 13 || c == 12;
+			if (space && start >= 0) {
+				out.push(s.substring(start, i));
+				start = -1;
+			} else if (!space && start < 0) start = i;
+		}
+		return out;
+	}
 
 	// accname's computation of node's text alternative (root: the element named;
 	// inLabel: walking aria-labelledby's or a label's content)
@@ -540,7 +554,14 @@ class HtmlAccess {
 		return switch styles.computed(el).keyword(TextTransform) {
 			case "uppercase": text.toUpperCase();
 			case "lowercase": text.toLowerCase();
-			case "capitalize": ~/(^|[\s\-])(\S)/g.map(text, r -> r.matched(1) + r.matched(2).toUpperCase());
+			case "capitalize":
+				var b = new StringBuf(), up = true;
+				for (i in 0...text.length) {
+					var c = text.charAt(i);
+					b.add(up && c.trim() != "" && c != "-" ? c.toUpperCase() : c);
+					up = c.trim() == "" || c == "-";
+				}
+				b.toString();
 			case _: text;
 		}
 	}

@@ -60,8 +60,11 @@ class Ui extends ScrollHost {
 	function get_document():helder.dom.Document {
 		if (page != null) return page.document;
 		var doc = new helder.dom.Document().implementation.createHTMLDocument();
-		var cascade = (d, media, _) -> helder.css.CssCascade.themed(d, [helder.css.CssUserAgentTheme.sheet()], {media: media, attributes: true});
-		var node = page = new helder.ui.box.DocumentNode(doc, cascade, helder.ui.box.DocumentView.every(null));
+		// (HTML's user agent sheet in parts, each installed with what makes its tag: CssUserAgentParts)
+		helder.css.CssUserAgentParts.base();
+		var cascade = (d, media, _) -> helder.css.CssCascade.themed(d, [helder.css.CssUserAgentParts.sheet], {media: media, attributes: true});
+		var counters = s -> helder.ui.box.DocumentView.counted != null ? helder.ui.box.DocumentView.counted(s) : new helder.css.CssNoCounters();
+		var node = page = new helder.ui.box.DocumentNode(doc, cascade, {contexts: helder.ui.flow.Contexts.used(), counters: counters});
 		var scroller = new Node("scroll");
 		scroller.style = Style.of({overflow: Scroll, flexGrow: 1, minHeight: 0});
 		scroller.append(node);

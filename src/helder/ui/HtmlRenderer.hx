@@ -11,16 +11,26 @@ import helder.dom.Node;
 // (className is class, a false flag no attribute), a style object is its
 // CSS text, on* listens (onClick: click, on:my-event: my-event), a marker
 // is a comment.
+#if !macro
+@:build(helder.ui.HtmlTags.build())
+#end
 class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 	// (where elements are made, when first asked for, not when statics are
 	// set: helder.dom's tables may come after; inserted elsewhere, they are adopted)
 	static var made:Null<Document> = null;
 
-	static inline function doc():Document
+	static function doc():Document
 		return made ?? (made = new Document().implementation.createHTMLDocument());
 
-	public static inline function createElement(tag:String):Node
+	// (an element by a name known only when the program runs: every tag's part and what it needs)
+	public static function createElement(tag:String):Node {
+		#if !macro
+		helder.css.CssUserAgentParts.everything();
+		helder.ui.flow.TableFlow.use();
+		helder.ui.box.DocumentView.useCounters();
+		#end
 		return doc().createElement(tag);
+	}
 
 	public static inline function createText(text:String):Node
 		return doc().createTextNode(text);

@@ -154,6 +154,12 @@ class DocumentView {
 		fonts = this.options.fonts ?? new FontMatch();
 	}
 
+	// (counters and generated lists linked: where a program makes a list, its elements' factories)
+	public static var counted(default, null):Null<CssStyles->helder.css.CssCounting> = null;
+
+	public static function useCounters()
+		counted = s -> new helder.css.CssCounters(s);
+
 	// A document styled as HTML is: DocumentCascade's HTML cascade, every formatting context.
 	public static function html(doc:Document, ?options:DocumentViewOptions):DocumentView
 		return new DocumentView(doc, htmlCascade, every(options));

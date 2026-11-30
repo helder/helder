@@ -26,6 +26,10 @@ using StringTools;
 class TableFlow implements FormattingContext {
 	final flow:BlockFlow;
 
+	// (table layout linked: where a program makes a table, its element's factory)
+	public static function use()
+		Contexts.tables = f -> new TableFlow(f);
+
 	public function new(flow:BlockFlow)
 		this.flow = flow;
 

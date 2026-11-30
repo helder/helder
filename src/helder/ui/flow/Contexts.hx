@@ -13,8 +13,9 @@ class Contexts {
 	public var grid:Null<FormattingContext> = null;
 	public var table:Null<FormattingContext> = null;
 
-	// (grid layout over a flow, set by GridFlow.use)
+	// (grid layout over a flow, set by GridFlow.use; tables', TableFlow.use)
 	@:allow(helder.ui.flow) static var grids:Null<BlockFlow->FormattingContext> = null;
+	@:allow(helder.ui.flow) static var tables:Null<BlockFlow->FormattingContext> = null;
 
 	public function new(flow:FormattingContext)
 		this.flow = flow;
@@ -28,11 +29,19 @@ class Contexts {
 		return c;
 	}
 
+	// Flow and flex, grid and tables where the program makes them (GridFlow.use, TableFlow.use)
+	public static function used():Contexts {
+		var flow = new BlockFlow();
+		var c = new Contexts(flow);
+		c.flex = new FlexFlow(flow);
+		return c;
+	}
+
 	public function of(inner:Int, note:String->Void):FormattingContext {
 		var c = switch inner {
 			case BoxStyle.FLEX: flex;
 			case BoxStyle.GRID: grid ?? (grid = gridOf());
-			case BoxStyle.TABLE: table;
+			case BoxStyle.TABLE: table ?? (table = tables != null && Std.isOfType(flow, BlockFlow) ? tables(cast flow) : null);
 			case _: return flow;
 		}
 		if (c != null) return c;

@@ -48,7 +48,7 @@ class DocumentAccess {
 	function walk(n:DomNode, siblings:Array<Int>, out:Array<AccessNode>, inName:Bool) {
 		if (n.nodeType == DomNode.TEXT_NODE) {
 			if (inName) return;
-			var t = StringTools.trim(~/\s+/g.replace((cast n : helder.dom.Text).data, " "));
+			var t = HtmlAccess.flat((cast n : helder.dom.Text).data);
 			if (t == "" || node.view.boxesOf(n).length == 0) return;
 			var a = place({id: idOf(n), role: Label, name: t}, n);
 			siblings.push(a.id);

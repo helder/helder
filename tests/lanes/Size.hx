@@ -18,6 +18,9 @@ private typedef Program = {
 class Size {
 	public static var laneArgs:Array<String> = [];
 
+	static final UNUSED = ["helder_ui_flow_TableFlow", "helder_ui_flow_GridFlow", "helder_css_CssCounters_", "helder_css_CssCounterStyles", "helder_css_Tokenizer",
+		"helder_css_Parser", "helder_css_SelectorParser", "helder_dom_Tokenizer", "helder_dom_TreeBuilder", "helder_dom_XmlParser", "helder_ui_box_PagedView"];
+
 	public static final LANES:Array<Lane> = [
 		{name: "size", about: "release binary sizes against their baselines (CI; size <program> builds just that program)", run: check}
 	];
@@ -41,6 +44,13 @@ class Size {
 			var out = 'bin/size/${p.name}';
 			native(out, args, HOST);
 			wasm('$out.wasm', args);
+		}
+		// (a plain-div counter links by use alone: no table or grid layout, counters or markers, no parser)
+		if (Lambda.exists(programs, p -> p.name == "counter")) {
+			var symbols = output("nm", [exePath("bin/size/counter", HOST)]);
+			var linked = [for (s in UNUSED) if (symbols.indexOf(s) >= 0) s];
+			if (linked.length > 0) throw new Failed('bin/size/counter links what it never uses: ${linked.join(", ")}');
+			Sys.println("counter: no table or grid layout, counters or parsers linked");
 		}
 		run(NODE, ["tests/size/report.mjs", HOST].concat(laneArgs));
 	}

@@ -217,8 +217,22 @@ class CssStyles {
 		this.hints = hints;
 		this.sheets = sheets;
 		this.hintSheet = hintSheet;
+		for (x in sheets) if (x.sheet == CssUserAgentParts.sheet) parts = CssUserAgentParts.version;
 		indexRules();
 	}
+
+	// (the user agent's parts' version indexed: -1, none of them styles it; CssUserAgentParts)
+	var parts = -1;
+
+	// (parts installed since: the rules indexed again, what shared a style by the rules it matched let go)
+	inline function current()
+		if (parts >= 0 && parts != CssUserAgentParts.version) {
+			parts = CssUserAgentParts.version;
+			reindex();
+			shared.clear();
+			candidates.resize(0);
+			twins.clear();
+		}
 
 	final sheets:Array<{sheet:CssSheet, media:Null<CssMedia>}>;
 	final hintSheet:Null<CssSheet>;
@@ -244,6 +258,7 @@ class CssStyles {
 	// rules are indexed by pseudo-element as they are added, so a name no
 	// sheet uses is false without matching anything.
 	public function hasPseudo(el:Element, name:String):Bool {
+		current();
 		var idx = pseudos.get(name);
 		if (idx == null) return false;
 		var found:Array<CssIndexed<Rule>> = [];
@@ -254,6 +269,7 @@ class CssStyles {
 
 	// The element's style, or one of its pseudo-elements' ("before", "after", "marker").
 	public function computed(el:Element, ?pseudo:String):CssStyle {
+		current();
 		if (pseudo != null) {
 			var m = pseudoCache.get(pseudo);
 			if (m == null) pseudoCache.set(pseudo, m = new ObjectMap());
