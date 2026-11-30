@@ -179,7 +179,7 @@ class CssValues {
 		var fallback = comma < 0 ? null : args.slice(comma + 1);
 		inline function fall():Null<Array<CssValue>>
 			return fallback == null ? null : substitute(fallback);
-		var name:Null<String> = null, k = 0;
+		var name:Null<String> = null, k = 0, any = false;
 		switch head {
 			// (a namespace prefix: none is known here, ns| names no attribute; |name the null namespace's)
 			case [Token(_.kind => Ident(_)), Token(_.kind => Delim("|")), Token(_.kind => Ident(_))]
@@ -193,11 +193,13 @@ class CssValues {
 					case Token(_.kind => Ident(a)):
 						name = a;
 						k = 1;
+						any = true;
 					case _: return null;
 				}
 			case _: return null;
 		}
-		var value = el == null || name == null ? null : el.getAttributeNS(null, name);
+		// (no namespace: as getAttribute reads it, an HTML element's name lowercased; |name the null namespace's)
+		var value = el == null || name == null ? null : any ? el.getAttribute(name) : el.getAttributeNS(null, name);
 		if (value == null) return fall();
 		var kind = k < head.length ? head[k] : null;
 		return switch kind {
