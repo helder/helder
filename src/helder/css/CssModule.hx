@@ -142,7 +142,7 @@ class CssModule {
 	// build's. For TypeScript's frontend, CssScope.typescript's haxeType.
 	public static function define(file:String, ?pos:Position, haxeNames = true):String {
 		pos ??= Context.currentPos();
-		var root = root(), m = CssScope.compile(FileSystem.fullPath(file), {root: root});
+		var root = root(), m = CssScope.compile(FileSystem.fullPath(file), {root: root, support: true});
 		if (haxeNames) for (f in m.files)
 			Context.registerModuleDependency(Context.getLocalModule(), f);
 		report(m.diagnostics, pos);

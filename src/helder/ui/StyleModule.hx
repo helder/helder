@@ -145,6 +145,14 @@ private class Compile {
 
 	public function module(pos:Position):Expr {
 		var rules = new helder.css.Parser(text).sheet();
+		// (what helder doesn't support, before what a style can't hold: the build's errors, or a package's warnings)
+		var said = helder.css.CssSupport.check(rules, file, text, helder.css.CssSupport.thirdParty(file, text));
+		for (d in said) if (d.severity == Warning) Context.warning('StyleModule: ${d.message}', at(d.start, d.end));
+		var errors = [for (d in said) if (d.severity == Error) d];
+		for (k in 0...errors.length) {
+			var e = errors[k];
+			if (k < errors.length - 1) Context.reportError('StyleModule: ${e.message}', at(e.start, e.end)) else Context.error('StyleModule: ${e.message}', at(e.start, e.end));
+		}
 		for (r in rules) rule(r, false);
 		var fields:Array<ObjectField> = [];
 		for (c in order) fields.push({field: camel(c, pos), expr: macro helder.ui.Style.of(${style(c, [])})});

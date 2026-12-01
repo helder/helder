@@ -32,7 +32,7 @@ class CssTheme {
 	public static macro function sheet(text:haxe.macro.Expr.ExprOf<String>, ?origin:haxe.macro.Expr.ExprOf<CssOrigin>):haxe.macro.Expr.ExprOf<CssSheet> {
 		var s = constant(try Context.typeExpr(text) catch (_:Dynamic) null);
 		if (s == null) Context.error("CssTheme.sheet: not a constant (CssSheet.parse reads CSS when the program runs)", text.pos);
-		return build(s, Path.directory(Context.getPosInfos(text.pos).file), originOf(origin), text.pos);
+		return build(s, Path.directory(Context.getPosInfos(text.pos).file), originOf(origin), text.pos, null);
 	}
 
 	public static macro function file(path:haxe.macro.Expr.ExprOf<String>, ?origin:haxe.macro.Expr.ExprOf<CssOrigin>):haxe.macro.Expr.ExprOf<CssSheet> {
@@ -41,11 +41,21 @@ class CssTheme {
 		var f = locate(p, Path.directory(Context.getPosInfos(path.pos).file));
 		if (f == null) Context.error('CssTheme.file("$p"): no such file beside the module or under a class path', path.pos);
 		Context.registerModuleDependency(Context.getLocalModule(), f);
-		return build(File.getContent(f), Path.directory(f), originOf(origin), path.pos);
+		return build(File.getContent(f), Path.directory(f), originOf(origin), path.pos, FileSystem.fullPath(f));
 	}
 
 	#if macro
-	static function build(text:String, dir:String, origin:CssOrigin, pos:Position):Expr {
+	// (file: the sheet's, else a string literal's at pos)
+	static function build(text:String, dir:String, origin:CssOrigin, pos:Position, file:Null<String>):Expr {
+		// (what helder doesn't support: the build's errors, a package's sheet's warnings; the user agent's sheets are helder's)
+		if (origin != UserAgent) {
+			var said = CssSupport.check(Css.sheet(text), file ?? "", text, file != null && CssSupport.thirdParty(file, text));
+			if (file != null) @:privateAccess CssModule.report(said, pos) else {
+				for (d in said) if (d.severity == Warning) Context.warning('${d.line}:${d.column}: ${d.message}', pos);
+				var errors = [for (d in said) if (d.severity == Error) '${d.line}:${d.column}: ${d.message}'];
+				if (errors.length > 0) Context.error('CssTheme.sheet: ' + errors.join("; "), pos);
+			}
+		}
 		// (one static per sheet, made once)
 		var name = "Theme" + haxe.crypto.Md5.encode(dir + "\x00" + origin + "\x00" + text).substr(0, 12);
 		var exists = try Context.getType("helder.css.themes." + name) != null catch (_:Dynamic) false;

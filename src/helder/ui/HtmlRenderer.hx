@@ -136,8 +136,16 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 	public static macro function styleOf(value:haxe.macro.Expr):haxe.macro.Expr
 		return switch value.expr {
 			case EConst(CString(s, _)):
-				var file = haxe.macro.Context.getPosInfos(value.pos).file;
-				var c = helder.ui.StyleModule.styles(file, ".s{" + s + "}");
+				var info = haxe.macro.Context.getPosInfos(value.pos), file = info.file;
+				// (what helder doesn't support: the build's errors, at their place in the literal)
+				var text = ".s{" + s + "}";
+				var errors = [for (d in helder.css.CssSupport.check(helder.css.Css.sheet(text), file, text, false)) d];
+				for (k in 0...errors.length) {
+					var d = errors[k], at = info.min + 1 + d.start - 3;
+					var pos = haxe.macro.Context.makePosition({file: file, min: at, max: at + d.end - d.start});
+					if (k < errors.length - 1) haxe.macro.Context.reportError('style: ${d.message}', pos) else haxe.macro.Context.error('style: ${d.message}', pos);
+				}
+				var c = helder.ui.StyleModule.styles(file, text);
 				if (c.missed != null || c.styles.length != 1) {
 					macro @:pos(value.pos) helder.ui.HtmlRenderer.styleCascaded($value);
 				} else {

@@ -12,7 +12,9 @@ typedef CssScopeOptions = {
 	// (default: the working directory), so a build anywhere scopes alike
 	?root:String,
 	// a file's text, null when there is none (default: read from disk)
-	?read:String->Null<String>
+	?read:String->Null<String>,
+	// each file checked against what helder supports (CssSupport, where its registry is): a build's
+	?support:Bool
 }
 
 // A CSS module compiled (CssScope.compile): its file, its key (the file's
@@ -123,6 +125,7 @@ private typedef Composing = {
 private class ScopeBuild {
 	public final all:Array<CssDiagnostic> = [];
 	public final files:Array<String> = [];
+	public final support:Bool;
 	final root:String;
 	final read:String->Null<String>;
 	final done = new Map<String, CssScoped>();
@@ -131,6 +134,7 @@ private class ScopeBuild {
 	public function new(options:CssScopeOptions) {
 		root = Path.removeTrailingSlashes(Path.normalize(options.root ?? Sys.getCwd()));
 		read = options.read ?? disk;
+		support = options.support == true;
 	}
 
 	public static function disk(file:String):Null<String>
@@ -191,7 +195,12 @@ private class ModuleBuild {
 		this.lines = new CssLines(text);
 		this.stem = stem;
 		this.hash = hash;
-		m.rules = rules(Css.sheet(text));
+		var sheet = Css.sheet(text);
+		if (build.support) for (d in CssSupport.check(sheet, m.file, text, CssSupport.thirdParty(m.file, text))) {
+			m.diagnostics.push(d);
+			build.all.push(d);
+		}
+		m.rules = rules(sheet);
 	}
 
 	public function run() {

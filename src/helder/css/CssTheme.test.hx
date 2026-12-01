@@ -11,7 +11,7 @@ import helder.test.Test;
 private inline final SHEET = '@namespace svg url(http://www.w3.org/2000/svg);
 	@layer base, theme;
 	@layer base { p { margin: 1px 2px; color: rgb(10 20 30 / 50%) } }
-	@layer theme { .a > p:nth-child(2n+1 of .b) { color: color-mix(in srgb, red 40%, blue) } }
+	@layer theme { .a > p:nth-child(2n+1 of .b) { color: color(srgb 0.4 0.2 0.6) } }
 	:root { --gap: 4px; --c: oklch(0.7 0.1 none) }
 	div.a#main[title^="x" i], :is(ul, ol) li:not(.b):first-child { padding: calc(var(--gap) * 2 + 1em) var(--gap) !important }
 	a:link::before { content: "→ " counter(item) attr(title) }
