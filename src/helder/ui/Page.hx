@@ -321,6 +321,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		if (nx == scrollX && ny == scrollY) return;
 		scrollX = nx;
 		scrollY = ny;
+		owned.set(this, true);
 		moved.set(this, Page.now());
 		recomposite = true;
 		Page.accessEpoch++;
@@ -409,6 +410,9 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		q[15] = whole || l.x1 >= ew ? 1e300 : l.x1 - (sx + w);
 		q[16] = whole || l.y0 <= 0 ? -1e300 : l.y0 - sy;
 		q[17] = whole || l.y1 >= eh ? 1e300 : l.y1 - (sy + h);
+		// (its offsets the page's own since its last frame, or the compositor's)
+		var key:Null<{}> = l == top ? this : keys.get(l);
+		q[18] = key != null && owned.remove(key) ? 1 : 0;
 	}
 
 	// (the compositor's viewport past an edge: kept, not clamped)
@@ -420,13 +424,19 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 			glideOf(this).stop();
 			mirroredOut = x < 0 || y < 0 || x > docWidth - width || y > docHeight - height;
 			place(x, y);
+			owned.remove(this);
 			return;
 		}
 		var key = keys.get(l);
 		if (key == null) return;
 		glideOf(key).stop();
 		scrolled(key, x, y);
+		owned.remove(key);
 	}
+
+	// (the scrollers whose offsets the page set itself since its last frame (a scroll, a glide, a drag, a layout
+	// clamping it), not the compositor's: the mirror takes those, keeps its own for the rest (Layer.frame's own))
+	final owned = new haxe.ds.ObjectMap<{}, Bool>();
 
 	// the document recorded into its layer, whole, each scroll container's
 	// content into a layer of its own, unscrolled: drawn at its offset as it
@@ -1060,6 +1070,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		if (x == scrollX && y == scrollY) return;
 		scrollX = x;
 		scrollY = y;
+		owned.set(this, true);
 		moved.set(this, Page.now());
 		recomposite = true;
 		Page.accessEpoch++;
@@ -1069,6 +1080,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	// (a scroll container's offset set)
 	function scrolled(key:{}, x:Float, y:Float) {
 		view.scrolls.set(key, [x, y]);
+		owned.set(key, true);
 		moved.set(key, Page.now());
 		recomposite = true;
 		Page.accessEpoch++;

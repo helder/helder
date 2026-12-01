@@ -732,6 +732,25 @@ function tests() {
 			equals([still, mid > 0 && mid < 120 ? 1 : 0, page.scrollY], [0, 1, 120]);
 		});
 
+		test("a mouse's wheel from the window, html and body with overflow set (Wikipedia's): the viewport glides", () -> {
+			var page = new Page(200, 100, null, null, @:privateAccess HtmlOpen.cascade);
+			var doc = page.document, style = doc.createElement("style");
+			style.textContent = "html { overflow-y: scroll } body { overflow: visible auto; margin: 0 } div { height: 500px }";
+			doc.head.append(style);
+			doc.body.append(doc.createElement("div"));
+			page.update();
+			var e = new helder.os.Event();
+			e.kind = Scroll;
+			e.x = 50;
+			e.y = 50;
+			e.deltaY = 120;
+			e.eased = true;
+			PageEvents.deliver(page, e, 1);
+			Clock.tick(1);
+			Clock.tick(2);
+			equals(page.scrollY, 120.0);
+		});
+
 		test("a scrollbar's thumb dragged: the viewport scrolled as far as it moved", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);

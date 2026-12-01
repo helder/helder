@@ -8,8 +8,11 @@ import helder.ui.draw.Layer;
 // wheel and trackpad scrolls the main thread hands it as it reads them
 // (route) by the page's own physics (a trackpad's gesture Trackpad's, a
 // wheel's notches glided: Glide, on its own steps, ticked by step), so
-// that scrolling keeps the display's pace while the program is busy. The offsets go back to the program at its next turn (drain); one
-// the program set itself, since, wins. A scroll is the program's where a
+// that scrolling keeps the display's pace while the program is busy. The
+// offsets go back to the program at its next turn (drain); one the program
+// set itself since its last frame wins (CompositeFrame.owns), and a frame
+// drawn before a drain, from older offsets, moves nothing: the mirror's
+// kept, back within the range. A scroll is the program's where a
 // wheel listener may cancel it (EventTarget.wheels). Not thread safe by
 // itself: the compositor calls it under its lock.
 class ScrollMirror implements helder.ui.scroll.ScrollHost {
@@ -57,25 +60,28 @@ class ScrollMirror implements helder.ui.scroll.ScrollHost {
 	inline function get_moving():Bool
 		return steps.length > 0;
 
-	// the program's last frame: its scrollers, their offsets (the
-	// mirror's kept where it moved them since its last drain)
+	// the program's last frame: its scrollers, their offsets (the program's
+	// where it set them itself, or a scroller seen first; else the mirror's,
+	// within the range unless a trackpad holds it past it)
 	public function adopt(f:CompositeFrame) {
 		scale = f.scale;
 		frames.resize(0);
 		var seen = new haxe.ds.ObjectMap<Layer, Bool>();
 		for (i in 0...f.layers.length) {
-			var l = f.layers[i], m = byLayer.get(l);
+			var l = f.layers[i], m = byLayer.get(l), fresh = m == null;
 			if (m == null) byLayer.set(l, m = new MirrorFrame(l, this));
 			m.parent = f.parents[i] < 0 ? null : byLayer.get(f.layers[f.parents[i]]);
 			m.maxX = f.ranges[4 * i + 1];
 			m.maxY = f.ranges[4 * i + 3];
 			for (k in 0...4)
 				m.clip[k] = f.clips[4 * i + k];
-			if (!m.dirty && !trackpad.holds(m)) {
-				m.glide.stop();
-				m.x = f.offsets[2 * i];
-				m.y = f.offsets[2 * i + 1];
-			}
+			var x = f.offsets[2 * i], y = f.offsets[2 * i + 1];
+			if (fresh || f.owns[i]) {
+				if (x != m.x || y != m.y) m.glide.stop();
+				m.x = x;
+				m.y = y;
+				m.dirty = false;
+			} else if (!trackpad.holds(m) && (m.x < 0 || m.y < 0 || m.x > m.maxX || m.y > m.maxY)) m.moved(clamp(m.x, m.maxX), clamp(m.y, m.maxY));
 			frames.push(m);
 			seen.set(l, true);
 		}

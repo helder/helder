@@ -29,8 +29,10 @@ class CompositeFrame {
 	// their offsets as drawn, their thumbs (per axis: track's start and
 	// length, thumb's length, range, start), their ranges (per axis: least
 	// offset, how far it scrolls), and how far each scrolls from its offsets
-	// and still shows what its content was recorded over (per axis back and on)
+	// and still shows what its content was recorded over (per axis back and on);
+	// whether its offsets are the program's own since its last frame (a scroll of its own, a layout clamping it)
 	final layers:Array<Layer> = [];
+	final owns:Array<Bool> = [];
 	final parents:Array<Int> = [];
 	final offsets:Array<Float> = [];
 	final bars:Array<Float> = [];
@@ -83,6 +85,7 @@ class CompositeFrame {
 		thumb.resize(0);
 		thumbEdges.resize(0);
 		layers.resize(0);
+		owns.resize(0);
 		parents.resize(0);
 		offsets.resize(0);
 		ranges.resize(0);
@@ -105,6 +108,7 @@ class CompositeFrame {
 		if (i >= 0) return i;
 		var q = l.frame;
 		layers.push(l);
+		owns.push(q[18] != 0);
 		parents.push(parent);
 		offsets.push(q[0]);
 		offsets.push(q[1]);
