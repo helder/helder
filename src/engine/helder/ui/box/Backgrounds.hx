@@ -437,8 +437,13 @@ class Gradients {
 	public static function tile(t:CssTerm, w:Float, h:Float):Null<Bitmap> {
 		var tw = Math.ceil(w), th = Math.ceil(h);
 		if (tw <= 0 || th <= 0 || tw * th > 4096 * 4096) return null;
+		// (a linear gradient along an axis the same across the other: a row or a column of it, stretched where it
+		// is drawn (nearest, a gradient's tile's), not the box's whole area drawn on the CPU at each of its sizes)
+		var g = shader(t, 0, 0, tw, th), l = Std.downcast(g, helder.canvas.Gradient.LinearGradient);
+		// (an angle's ends through cos and sin: along an axis within a rounding's error)
+		if (l != null && Math.abs(l.y0 - l.y1) < 1e-6) th = 1 else if (l != null && Math.abs(l.x0 - l.x1) < 1e-6) tw = 1;
 		for (k in tiles) if (k.term == t && k.w == tw && k.h == th) return k.bitmap;
-		var b = drawTile(t, tw, th);
+		var b = g == null ? null : drawTile(g, tw, th);
 		if (b == null) return null;
 		if (tiles.length >= 16) tiles.shift();
 		tiles.push({term: t, w: tw, h: th, bitmap: b});
@@ -447,10 +452,8 @@ class Gradients {
 
 	static final tiles:Array<{term:CssTerm, w:Int, h:Int, bitmap:Bitmap}> = [];
 
-	static function drawTile(t:CssTerm, tw:Int, th:Int):Null<Bitmap> {
+	static function drawTile(g:Gradient, tw:Int, th:Int):Null<Bitmap> {
 		var c = new Canvas(tw, th);
-		var g = shader(t, 0, 0, tw, th);
-		if (g == null) return null;
 		var path = new Path();
 		path.rect(0, 0, tw, th);
 		c.fill(path, Paint.shaded(g));

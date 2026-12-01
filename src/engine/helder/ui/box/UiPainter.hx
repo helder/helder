@@ -232,6 +232,31 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 				}
 			}
 		}
+		// (an image over a rectangle it covers once, a background's (a gradient's tile as one): drawn as the image, its
+		// texture's, where a raster of it made on the CPU at each size was each gradient's pixels three times a frame
+		// of a resize)
+		var pattern = Std.downcast(paint.shader, helder.canvas.Pattern), r = pattern == null ? null : shape(path, 0);
+		if (pattern != null && r != null && !pattern.clamp && paint.blend == null) {
+			var mm = pattern.matrix, bm = pattern.bitmap, ix1 = mm.e + bm.width * mm.a, iy1 = mm.f + bm.height * mm.d;
+			var once = (!pattern.repeatX || r.x >= mm.e - 0.01 && r.x + r.w <= ix1 + 0.01)
+				&& (!pattern.repeatY || r.y >= mm.f - 0.01 && r.y + r.h <= iy1 + 0.01);
+			if (once && r.next < 0 && r.radius == 0 && mm.b == 0 && mm.c == 0 && mm.a > 0 && mm.d > 0) {
+				var x0 = Math.max(r.x, mm.e), y0 = Math.max(r.y, mm.f), x1 = Math.min(r.x + r.w, ix1), y1 = Math.min(r.y + r.h, iy1);
+				if (x1 > x0 && y1 > y0)
+					drawImage(bm, (x0 - mm.e) / mm.a, (y0 - mm.f) / mm.d, (x1 - x0) / mm.a, (y1 - y0) / mm.d, x0, y0, x1 - x0, y1 - y0, paint, pattern.smooth);
+				return;
+			}
+		}
+		// (a linear gradient along an axis over a rectangle: a row or a column of it drawn on the CPU, stretched, not
+		// the rectangle's every pixel at each size it takes)
+		var lg = Std.downcast(paint.shader, helder.canvas.Gradient.LinearGradient), q = lg == null ? null : shape(path, 0);
+		if (lg != null && q != null && q.next < 0 && q.radius == 0 && paint.blend == null && m.b == 0 && m.c == 0 && q.w > 0 && q.h > 0) {
+			var across = Math.abs(lg.y0 - lg.y1) < 1e-6, down = Math.abs(lg.x0 - lg.x1) < 1e-6;
+			if (across || down) {
+				strip(q.x, q.y, q.w, q.h, paint, across);
+				return;
+			}
+		}
 		var b = bounds(path);
 		// (a border's side mitred at its corners, no thicker than THIN: its band, a corner pixel the later
 		// side's; drawn on the CPU it would be a raster a side at every place it is painted)
@@ -427,6 +452,25 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		}
 		redrawn.set(key, img);
 		canvas.image(img, px0 / k, py0 / k, w / k, h / k, 0, 0, 1, 1, 0);
+	}
+
+	// (a fill along one axis over x, y, w, h: its row (across) or its column drawn at the window's pixels, then
+	// drawn stretched as an image)
+	function strip(x:Float, y:Float, w:Float, h:Float, paint:Paint, across:Bool) {
+		var k = pixels, pw = across ? Std.int(Math.ceil(w * Math.abs(m.a) * k)) : 1, ph = across ? 1 : Std.int(Math.ceil(h * Math.abs(m.d) * k));
+		if (pw <= 0 || ph <= 0 || pw > 16384 || ph > 16384) return;
+		var key = 'strip $x $y $w $h $pw $ph ' + keyOfPaint(paint);
+		var img = redrawn.get(key) ?? rastered.get(key);
+		if (img == null) {
+			var c = new helder.canvas.Canvas(pw, ph);
+			c.setTransform(pw / w, 0, 0, ph / h, -x * pw / w, -y * ph / h);
+			var r = new Path();
+			r.rect(x, y, w, h);
+			c.fill(r, paint);
+			img = helder.image.Image.ofBitmap(c.snapshot());
+		}
+		redrawn.set(key, img);
+		canvas.image(img, x, y, w, h, 0, 0, 1, 1, 0);
 	}
 
 	// (what a path draws, as a key: its verbs and points)

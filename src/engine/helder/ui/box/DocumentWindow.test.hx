@@ -75,6 +75,18 @@ function tests() {
 			v.scrollBy(5, 5, 0, 1000);
 			equals(v.hit(5, 5).node.textContent, "100");
 		});
+		test("backgrounds of an image and of gradients, at two widths: drawn as images, none drawn on the CPU", () -> {
+			var v = live('<style>body { margin: 0 } div { height: 40px }</style><div style="background: linear-gradient(90deg, red, blue)"></div>'
+				+ '<div style="background: linear-gradient(red, blue) no-repeat"></div><div style="background: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==) 0 0 / cover"></div>');
+			var c = new Recording(), p = new UiPainter(c, 300, 200);
+			for (w in [300, 280]) {
+				v.layout(w, 200);
+				p.begin(c, w, 200, 2, 0, 0, w, 200);
+				v.paint(p);
+				p.end();
+			}
+			equals([p.rasters, c.calls.filter(k -> k == "image").length], [0, 6]);
+		});
 		test("UiPainter's shapes", () -> {
 			var c = new Recording();
 			var p = new UiPainter(c, 100, 100);
