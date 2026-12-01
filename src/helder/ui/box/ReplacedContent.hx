@@ -54,6 +54,15 @@ abstract class ReplacedContent {
 	public function paste(text:String):Bool
 		return false;
 
+	// its text and selection, an input method's surrounding text (null: none), whether it has lines
+	public function textState():Null<{text:String, start:Int, end:Int, multiline:Bool}>
+		return null;
+
+	// an input method's edit of start...end (UTF-16), its selection set
+	public function replaceRange(start:Int, end:Int, text:String) {}
+
+	public function selectRange(start:Int, end:Int) {}
+
 	// the caret in the document (an input method's place; null: none)
 	public function caretRect():Null<{x:Float, y:Float, width:Float, height:Float}>
 		return null;

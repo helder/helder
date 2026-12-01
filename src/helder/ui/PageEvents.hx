@@ -41,6 +41,8 @@ class PageEvents {
 				page.textInput(e.text);
 			case TextEditing:
 				page.composition(e.text, e.x);
+			case TextSelect:
+				page.selectText(e.x, e.y);
 			case TextReplace:
 				page.replaceText(e.x, e.y, e.text);
 			case _:

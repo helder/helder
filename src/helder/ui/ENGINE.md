@@ -61,6 +61,32 @@ first:** Windows, Linux, the web (wasm) and mobile are finished on those
 platforms later. **Examples, the site and the docs are the user's**, built
 once the package is ready; agents don't rebuild them.
 
+**Port first:** what the node world's deletion (dcf44ac1a) took comes
+back from main, ported onto the document, not re-derived.
+
+**Platform layout:**
+- `helder.os.<platform>` is the raw OS: windows, events, input-method
+  sources (MacWindow's text view, windows/Tsf, wayland/WaylandTextInput,
+  android/TextInput, the browser's textarea), fling physics (os/Glide,
+  android/Fling).
+- `helder.os.Window` is the one seam Page talks to: text through
+  `textInput(on, caret, surrounding text, selection, kind)` with
+  TextEditing, TextReplace and TextSelect back; scrolling through Scroll
+  events with their phase and momentum. No platform `#if` in Page,
+  helder.dom or helder.css.
+- UI behaviour that differs per platform and needs the engine is in
+  `helder.ui.<area>.<platform>`, as `ui/access/*` is: a neutral type in
+  `ui/<area>/`, one factory picking the target's implementation when
+  compiled, so only that target's code links. `ui/scroll/`: Scroller,
+  ScrollHost, Trackpad (macOS's and Wayland's), Glide; `apple/IosScroll`,
+  `android` (Stretch, TouchScroll over os/android/Fling), `web` (the
+  browser's own scrolling). `ui/text/`: the text-input mirror (TextInput:
+  the focused drawn field to Window.textInput, its kind from its
+  attributes). `ui/layers/<platform>` later.
+- Verify: run macOS; type-check the web (wasm) and Linux builds; Linux
+  runs in one Docker container (--cpus=2, timeout 600, --rm); Windows,
+  Android and iOS not run.
+
 ### Done (2026-11-30 – 12-01)
 
 - **Archive:** `examples/`, `apps/`, `site/`, `docs/` tagged

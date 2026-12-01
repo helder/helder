@@ -95,6 +95,18 @@ class TextControl extends ReplacedContent {
 	override public function drag(x:Float, y:Float)
 		edit.select(edit.anchor, indexAt(x, y));
 
+	override public function textState():Null<{text:String, start:Int, end:Int, multiline:Bool}>
+		return {text: edit.text, start: edit.start, end: edit.end, multiline: edit.multiline};
+
+	override public function replaceRange(start:Int, end:Int, text:String) {
+		compose("");
+		edit.select(start, end);
+		edit.replace(text);
+	}
+
+	override public function selectRange(start:Int, end:Int)
+		edit.select(start, end);
+
 	override public function copyText():Null<String>
 		return edit.selected();
 

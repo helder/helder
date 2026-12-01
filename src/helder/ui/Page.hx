@@ -1029,6 +1029,11 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	// text typed (a key's, an input method's committed): to the focused element (item 4's controls edit it)
 	public function textInput(text:String) {
 		var t = target(focused), f = field();
+		// (a composition committed: its end)
+		if (imeOn && t != null) {
+			imeOn = false;
+			DomInput.fire(t, new helder.dom.CompositionEvent("compositionend", {bubbles: true, data: text}));
+		}
 		if (t != null && DomInput.fire(t, new helder.dom.InputEvent("beforeinput", {bubbles: true, cancelable: true, data: text, inputType: "insertText"}))
 			&& f != null) {
 			f.typed(text);
@@ -1036,14 +1041,28 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		requestFrame();
 	}
 
-	// an input method's composition (its caret in it): shown in the focused field, until typed
+	// an input method's composition (its caret in it): its events (compositionstart, update; an empty one's end),
+	// beforeinput's insertCompositionText, shown in the focused field until typed
 	public function composition(text:String, caret:Int) {
 		var t = target(focused), f = field();
-		if (t != null && DomInput.fire(t, new helder.dom.InputEvent("beforeinput", {bubbles: true, cancelable: true, data: text, inputType: "insertCompositionText"}))
-			&& f != null)
+		if (t == null) return;
+		if (!imeOn && text != "") {
+			imeOn = true;
+			DomInput.fire(t, new helder.dom.CompositionEvent("compositionstart", {bubbles: true, data: ""}));
+		}
+		if (imeOn) DomInput.fire(t, new helder.dom.CompositionEvent("compositionupdate", {bubbles: true, data: text}));
+		if (DomInput.fire(t, new helder.dom.InputEvent("beforeinput", {bubbles: true, cancelable: true, data: text, inputType: "insertCompositionText",
+			isComposing: true})) && f != null)
 			f.compose(text);
+		if (imeOn && text == "") {
+			imeOn = false;
+			DomInput.fire(t, new helder.dom.CompositionEvent("compositionend", {bubbles: true, data: ""}));
+		}
 		requestFrame();
 	}
+
+	// (an input method imeOn in the focused field)
+	var imeOn = false;
 
 	// (copy, cut or paste: its ClipboardEvent at the focus, then, unless a listener prevented it, the
 	// field's selection or the page's to the clipboard, the field's cut, the clipboard's text pasted into it;
@@ -1075,8 +1094,26 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		if (type == "cut" && own != null) f.cut();
 	}
 
-	public function replaceText(start:Int, end:Int, text:String)
-		textInput(text);
+	// an input method's edit of the focused field's text around its caret (TSF's, Wayland's, Android's), and its selection
+	public function replaceText(start:Int, end:Int, text:String) {
+		var f = field();
+		if (f != null) f.replaceRange(start, end, text);
+		requestFrame();
+	}
+
+	public function selectText(start:Int, end:Int) {
+		var f = field();
+		if (f != null) f.selectRange(start, end);
+		requestFrame();
+	}
+
+	// the focused text field's text input (helder.ui.text.TextInput's): its caret in the window, its text and
+	// selection, whether it has lines; null when none has the focus
+	public function textField():Null<{element:Element, caret:{x:Float, y:Float, width:Float, height:Float}, text:String, start:Int, end:Int, multiline:Bool}> {
+		var f = field(), s = f == null ? null : f.textState(), r = textCaret();
+		if (s == null || r == null) return null;
+		return {element: focused, caret: r, text: s.text, start: s.start, end: s.end, multiline: s.multiline};
+	}
 
 	// An element scrolled into view: to the top of the viewport, or a third down when out of it.
 	public function reveal(el:Element, top = false) {

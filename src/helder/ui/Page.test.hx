@@ -423,6 +423,28 @@ function tests() {
 			equals([moved, page.scrollY, stretched > 100 ? 1 : 0], [40, 0, 1]);
 		});
 
+		test("an input method at a text field: its composition's events, its edits around the caret, its kind", () -> {
+			var page = new Page(300, 100, null, null, (_, _, _) -> new CompiledStyles());
+			var doc = page.document;
+			var input:helder.dom.HTMLInputElement = cast helder.ui.controls.TextControl.attach(doc.createElement("input"));
+			input.setAttribute("type", "email");
+			input.setAttribute("enterkeyhint", "send");
+			var events = [];
+			for (t in ["compositionstart", "compositionupdate", "compositionend"]) input.addEventListener(t, e -> events.push(t + ":" + (cast e : helder.dom.CompositionEvent).data));
+			doc.body.append(input);
+			page.update();
+			page.keyDown(Key.TAB, 0);
+			page.composition("ni", 2);
+			page.composition("\u306B", 1);
+			page.textInput("\u306B");
+			page.textInput("ce");
+			page.replaceText(0, 1, "N");
+			page.selectText(1, 2);
+			var k = helder.ui.text.TextInput.kindOf(input, false);
+			equals([events.join(" "), input.value, input.selectionStart + "-" + input.selectionEnd, k.keyboard, k.enter, Std.string(k.autocorrect)],
+				["compositionstart: compositionupdate:ni compositionupdate:\u306B compositionend:\u306B", "Nce", "1-2", "email", "send", "false"]);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);

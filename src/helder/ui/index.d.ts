@@ -226,9 +226,15 @@ export declare class Page {
 	keyUp(key: number, mods: number): void;
 	// text typed (a key's, an input method's committed): to the focused element (item 4's controls edit it)
 	textInput(text: string): void;
-	// an input method's composition (its caret in it): shown in the focused field, until typed
+	// an input method's composition (its caret in it): its events (compositionstart, update; an empty one's end),
+	// beforeinput's insertCompositionText, shown in the focused field until typed
 	composition(text: string, caret: number): void;
+	// an input method's edit of the focused field's text around its caret (TSF's, Wayland's, Android's), and its selection
 	replaceText(start: number, end: number, text: string): void;
+	selectText(start: number, end: number): void;
+	// the focused text field's text input (helder.ui.text.TextInput's): its caret in the window, its text and
+	// selection, whether it has lines; null when none has the focus
+	textField(): { element: unknown; caret: { x: number; y: number; width: number; height: number }; text: string; start: number; end: number; multiline: boolean } | null;
 	// An element scrolled into view: to the top of the viewport, or a third down when out of it.
 	reveal(el: unknown, top?: boolean): void;
 	// The window's accessibility tree: the document's (DocumentAccess), under a group the window's size.

@@ -578,6 +578,40 @@ class Window {
 		{};
 	}
 
+	// The one call a page makes for text typed at it (helder.ui.text.TextInput):
+	// on, a field focused: its caret (pixels from the top left), the text
+	// around it and its selection (UTF-16 indices), what it takes; off, none.
+	// Each part given only as it changes: textKind, startTextInput,
+	// textContext; stopTextInput.
+	@:noCompletion public function textInput(on:Bool, x:Int, y:Int, width:Int, height:Int, ?text:String, start = 0, end = 0, ?kind:TextKind) {
+		if (!on) {
+			if (typing) stopTextInput();
+			kindSent = null;
+			return;
+		}
+		var k = kind ?? TextKind.PLAIN;
+		if (!k.equals(kindSent)) {
+			kindSent = k;
+			textKind(k);
+		}
+		var at = '$x,$y,$width,$height';
+		if (!typing || at != inputAt) {
+			inputAt = at;
+			contextSent = null;
+			startTextInput(x, y, width, height);
+		}
+		var c = '$start,$end,${k.multiline},${k.secure},' + text;
+		if (text != null && c != contextSent) {
+			contextSent = c;
+			textContext(text, start, end, k.multiline, k.secure);
+		}
+	}
+
+	// (what textInput gave last: the kind, the caret, the text and selection)
+	var kindSent:Null<TextKind> = null;
+	var inputAt = "";
+	var contextSent:Null<String> = null;
+
 	@:noCompletion public function stopTextInput() {
 		typing = false;
 		if (closed || HEADLESS) return;
