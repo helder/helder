@@ -266,7 +266,7 @@ class Element extends Node {
 	}
 
 	// CSSOM View's scrollIntoView: true or nothing, its top at the start; false
-	// its end; an object's block and inline (across: "start", "center", "end",
+	// its end; an object's block and inline ("start", "center", "end",
 	// "nearest") and behavior ("smooth": glided); what shows the document
 	// scrolls (its host)
 	public function scrollIntoView(?options:Dynamic) {
@@ -276,7 +276,8 @@ class Element extends Node {
 		if (options == false) block = "end" else if (options != null && options != true) {
 			var o:ScrollIntoViewOptions = options;
 			block = o.block ?? "start";
-			across = o.across ?? "nearest";
+			// (inline a keyword in Haxe: a quoted field, {"inline": "center"}, as the web names it)
+			across = Reflect.field(options, "inline") ?? "nearest";
 			smooth = o.behavior == "smooth";
 		}
 		host.scrollIntoView(this, block, across, smooth);
@@ -560,9 +561,8 @@ class Element extends Node {
 	}
 }
 
-// (CSSOM View's ScrollIntoViewOptions: across is its inline, a keyword in Haxe)
+// (CSSOM View's ScrollIntoViewOptions; its inline a quoted field, a keyword in Haxe: {"inline": "center"})
 typedef ScrollIntoViewOptions = {
 	var ?block:String;
-	var ?across:String;
 	var ?behavior:String;
 }

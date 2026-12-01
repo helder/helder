@@ -174,7 +174,7 @@ class Frames {
 			var v = arg(a, 0), e = self(t, Element);
 			if (absent(v)) e.scrollIntoView() else if (Std.isOfType(v, Bool)) e.scrollIntoView(bool(v)) else {
 				var d = dict(v);
-				e.scrollIntoView({block: strOrNull(member(d, "block")), across: strOrNull(member(d, "inline")), behavior: strOrNull(member(d, "behavior"))});
+				e.scrollIntoView({block: strOrNull(member(d, "block")), "inline": strOrNull(member(d, "inline")), behavior: strOrNull(member(d, "behavior"))});
 			}
 			return null;
 		});

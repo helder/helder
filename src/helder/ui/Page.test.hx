@@ -645,7 +645,7 @@ function tests() {
 			page.update();
 			field.scrollIntoView();
 			var top = page.scrollY;
-			deep.scrollIntoView({block: "nearest"});
+			deep.scrollIntoView({block: "nearest", "inline": "nearest"});
 			var inBox = (page.view.scrolls.get(box) ?? [0.0, 0.0])[1];
 			page.scrollTo(0, 0);
 			// (a keyboard 60 high over the 100-point window: the field 16 points clear above it)
