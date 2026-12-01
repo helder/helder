@@ -94,7 +94,7 @@ class ColorGlyphs {
 	static function bitmap(face:FontFile, g:Int, png:haxe.io.Bytes, ppem:Int):Null<Bitmap> {
 		var key = face.id + ":" + g + ":" + ppem;
 		if (bitmaps.exists(key)) return bitmaps.get(key);
-		var d = try helder.image.PngDecoder.decode(png) catch (_:Dynamic) null;
+		var d = try helder.image.png.PngDecoder.decode(png) catch (_:Dynamic) null;
 		var b = d == null ? null : Bitmap.fromStraight(d.width, d.height, d.rgba);
 		bitmaps.set(key, b);
 		return b;

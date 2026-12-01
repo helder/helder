@@ -3,6 +3,8 @@ import haxe.crypto.Crc32;
 import helder.asset.Embed;
 import helder.async.Async;
 import helder.media.*;
+import helder.media.audio.AudioBuffer;
+import helder.media.video.VideoFrame;
 import helder.platform.android.McCodec;
 import helder.platform.android.McVideo;
 import helder.media.ui.VideoTexture;
@@ -42,7 +44,7 @@ class MediaAndroidCheck {
 
 	static function main() {
 		helder.platform.android.Activity.link();
-		helder.media.VorbisDecoder.link();
+		helder.media.audio.VorbisDecoder.link();
 		var expected:Dynamic = haxe.Json.parse(Embed.bytes("tests/media/apple/decoded.json").toString());
 		var t0 = haxe.Timer.stamp();
 		Async.run(_ -> {

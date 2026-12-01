@@ -4,7 +4,7 @@ import helder.math.*;
 import helder.gfx.shader.*;
 import helder.gfx.shader.ShaderMath.*;
 
-// A video frame's planes (helder.media.VideoFrame: luma, and chroma at
+// A video frame's planes (helder.media.video.VideoFrame: luma, and chroma at
 // half its size, NV12's or P010's) into RGB, turned upright: a triangle
 // over the target, each pixel's place in the frame turned by the
 // rotation (turn.x: quarter turns clockwise), chroma read where it is

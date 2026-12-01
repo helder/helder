@@ -1,5 +1,6 @@
-package helder.media;
+package helder.media.video;
 
+import helder.media.Packet;
 import haxe.io.Bytes;
 
 // A system's video decoder (Decoders.video): packets in decode order, the

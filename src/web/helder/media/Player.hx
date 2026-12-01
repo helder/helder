@@ -1,5 +1,10 @@
 package helder.media;
 
+import helder.media.video.VideoDecoder;
+import helder.media.video.VideoFrame;
+import helder.media.audio.AudioBuffer;
+import helder.media.audio.AudioDecoder;
+import helder.media.audio.AudioRing;
 import helder.async.Async;
 import helder.os.audio.Audio;
 import hxmc.unsafe.*;

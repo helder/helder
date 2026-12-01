@@ -3,7 +3,7 @@ package helder.platform.linux;
 import haxe.io.Bytes;
 import helder.image.ImageError;
 import helder.image.ImageLimits;
-import helder.image.JpegDecoder;
+import helder.image.jpeg.JpegDecoder;
 import hxmc.unsafe.*;
 import helder.async.Errors;
 

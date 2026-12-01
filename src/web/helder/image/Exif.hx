@@ -1,5 +1,6 @@
 package helder.image;
 
+import helder.image.jpeg.JpegDecoder;
 import haxe.io.Bytes;
 
 // EXIF's orientation (tag 0x112 of IFD0), and JPEG previews from JPEG,

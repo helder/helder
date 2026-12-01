@@ -1,5 +1,8 @@
 package helder.image;
 
+import helder.image.webp.WebpDecoder;
+import helder.image.jpeg.JpegDecoder;
+import helder.image.png.PngDecoder;
 import helder.test.Test;
 
 // ImageMemory: a decode's planes and pixels off the heap give the same

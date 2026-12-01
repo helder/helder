@@ -7,8 +7,8 @@ import helder.canvas.Svg;
 import helder.compress.Deflate;
 import helder.image.Image;
 import helder.compress.Inflate;
-import helder.image.JpegEncoder;
-import helder.image.PngEncoder;
+import helder.image.jpeg.JpegEncoder;
+import helder.image.png.PngEncoder;
 import helder.text.FontFile;
 import helder.text.SystemFonts;
 import helder.ui.Drawing.ImageDrawing;
@@ -149,7 +149,7 @@ class FrameArchive {
 	// a picture no larger than fit pixels a side, a JPEG when opaque; as it was when it is so already, or does not decode
 	static function smaller(b:Bytes, fit:Int):Bytes {
 		var jpeg = b.length > 2 && b.get(0) == 0xFF && b.get(1) == 0xD8;
-		var d = try jpeg ? helder.image.JpegDecoder.decode(b) : helder.image.PngDecoder.decode(b) catch (_:Dynamic) null;
+		var d = try jpeg ? helder.image.jpeg.JpegDecoder.decode(b) : helder.image.png.PngDecoder.decode(b) catch (_:Dynamic) null;
 		if (d == null) return b;
 		var big = d.width > fit || d.height > fit, solid = opaque(d.rgba);
 		if (!big && !solid) return b;

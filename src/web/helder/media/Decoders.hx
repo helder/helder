@@ -1,5 +1,7 @@
 package helder.media;
 
+import helder.media.video.VideoDecoder;
+import helder.media.audio.AudioDecoder;
 import hxmc.Platform;
 
 // The system's decoder of a track, where it has one (null: none here):
@@ -63,7 +65,7 @@ class Decoders {
 	#end
 
 	// helder's own Vorbis decoder, once linked (VorbisDecoder.link)
-	@:allow(helder.media.VorbisDecoder) static var vorbis:Null<MediaTrack->AudioDecoder>;
+	@:allow(helder.media.audio.VorbisDecoder) static var vorbis:Null<MediaTrack->AudioDecoder>;
 
 	// whether helder's own Vorbis decoder is linked (VorbisDecoder.link):
 	// Vorbis plays here whatever the system has

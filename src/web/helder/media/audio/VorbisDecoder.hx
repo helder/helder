@@ -1,5 +1,9 @@
-package helder.media;
+package helder.media.audio;
 
+import helder.media.Decoders;
+import helder.media.MediaError;
+import helder.media.MediaTrack;
+import helder.media.Packet;
 import haxe.io.Bytes;
 import helder.os.audio.Vorbis;
 

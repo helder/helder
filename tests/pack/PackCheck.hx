@@ -222,7 +222,7 @@ class PackCheck {
 			check("resources: an adaptive icon, a background and a foreground", adaptive.startsWith("<adaptive-icon>") && adaptive.indexOf("<background android:drawable") > 0
 				&& adaptive.indexOf("<foreground android:drawable") > 0);
 		}
-		var fg = res.indexOf("res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png") >= 0 ? helder.image.PngDecoder.decode(data("res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png")) : null;
+		var fg = res.indexOf("res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png") >= 0 ? helder.image.png.PngDecoder.decode(data("res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png")) : null;
 		check("resources: the foreground 432 px (108 dp at xxxhdpi)", fg != null && fg.width == 432 && fg.height == 432);
 		check("resources: Theme.Helder, the activity's: the splash's background, the window's", theme != null
 			&& xml.indexOf("android:theme(0x01010000)=@" + theme.split(" ")[0]) >= 0 && theme.indexOf("0x0101062c=@") > 0 && theme.indexOf("0x01010054=@") > 0, theme);
@@ -458,7 +458,7 @@ class PackCheck {
 		var expected = ["Info.plist", exe, "_CodeSignature/CodeResources"];
 		if (want.icons) {
 			for (f in helder.pack.ios.AssetCatalog.LOOSE) {
-				var png = files.exists(f.file) ? helder.image.PngDecoder.decode(files.get(f.file)) : null;
+				var png = files.exists(f.file) ? helder.image.png.PngDecoder.decode(files.get(f.file)) : null;
 				check('bundle: ${f.file}, ${f.px} px, opaque', png != null && png.width == f.px && png.rgba.get(3) == 255);
 				expected.push(f.file);
 			}

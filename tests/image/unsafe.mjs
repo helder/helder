@@ -11,7 +11,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const files = [
-	...readdirSync("src/web/helder/image").filter(f => f.endsWith(".hx") && !f.endsWith(".test.hx")).sort().map(f => `src/web/helder/image/${f}`),
+	...readdirSync("src/web/helder/image", { recursive: true }).filter(f => f.endsWith(".hx") && !f.endsWith(".test.hx")).sort().map(f => `src/web/helder/image/${f}`),
 	"src/core/helder/compress/Inflate.hx",
 	"src/platform/apple/helder/platform/apple/ImageDecoder.hx",
 	"src/platform/android/helder/platform/android/ImageDecoder.hx",
@@ -55,12 +55,12 @@ console.log(`unsafe: ${found.length} uses of hxmc.unsafe in helder.image, each r
 // addBytes, blit) in them is on a buffer of their own, named here; any
 // other is a raw read of untrusted input, and fails.
 const own = {
-	"GifDecoder.hx": ["data", "indices", "out"], // (data: the frame's joined sub-blocks, read within its length)
-	"JpegDecoder.hx": ["out", "src", "this"], // (this: Coeffs, its own buffer)
-	"WebpDecoder.hx": ["a", "canvas", "d.rgba", "inner"],
-	"Vp8Decoder.hx": ["P", "U", "V", "Y", "b", "ws"],
+	"gif/GifDecoder.hx": ["data", "indices", "out"], // (data: the frame's joined sub-blocks, read within its length)
+	"jpeg/JpegDecoder.hx": ["out", "src", "this"], // (this: Coeffs, its own buffer)
+	"webp/WebpDecoder.hx": ["a", "canvas", "d.rgba", "inner"],
+	"webp/Vp8Decoder.hx": ["P", "U", "V", "Y", "b", "ws"],
 	"Exif.hx": ["rgba"],
-	"PngDecoder.hx": ["canvas", "info", "out"],
+	"png/PngDecoder.hx": ["canvas", "info", "out"],
 	"Image.hx": ["dst", "px", "src"], // (over: a decoder's own canvas and frame)
 	"AnimatedImage.hx": ["image.pixels"],
 };

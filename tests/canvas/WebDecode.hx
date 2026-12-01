@@ -11,12 +11,12 @@ import helder.canvas.web.WebCanvas;
 class WebDecode {
 	static function main() {
 		var png = sys.io.File.getBytes("tests/canvas/images/sample.png");
-		var img = helder.image.PngDecoder.decode(png);
-		var jpg = helder.image.JpegEncoder.encode(img.rgba, img.width, img.height, 90);
+		var img = helder.image.png.PngDecoder.decode(png);
+		var jpg = helder.image.jpeg.JpegEncoder.encode(img.rgba, img.width, img.height, 90);
 		var ours = [
 			Bitmap.fromStraight(img.width, img.height, img.rgba),
 			{
-				var j = helder.image.JpegDecoder.decode(jpg);
+				var j = helder.image.jpeg.JpegDecoder.decode(jpg);
 				Bitmap.fromStraight(j.width, j.height, j.rgba);
 			}
 		];

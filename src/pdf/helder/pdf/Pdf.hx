@@ -1,5 +1,7 @@
 package helder.pdf;
 
+import helder.image.jpx.Jpx;
+
 import helder.gfx.Color;
 import helder.pdf.PdfValue;
 import helder.pdf.Document;

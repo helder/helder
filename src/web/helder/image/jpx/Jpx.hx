@@ -1,4 +1,4 @@
-package helder.pdf;
+package helder.image.jpx;
 
 import haxe.io.Bytes;
 import haxe.ds.Vector;

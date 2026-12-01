@@ -593,12 +593,12 @@ final class Canvas implements Painter {
 
 	// PNG (helder.image's encoder)
 	public function toPng():Bytes
-		return helder.image.PngEncoder.encode(bitmap.straight(), width, height);
+		return helder.image.png.PngEncoder.encode(bitmap.straight(), width, height);
 
 	// JPEG at quality 1 to 100 (helder.image's baseline encoder), over background (0xRRGGBB)
 	public function toJpeg(quality = 92, background = 0x000000):Bytes {
 		var rgba = bitmap.straight();
-		return helder.image.JpegEncoder.encode(rgba, width, height, quality, background);
+		return helder.image.jpeg.JpegEncoder.encode(rgba, width, height, quality, background);
 	}
 
 	static inline function ch(v:Float):Int

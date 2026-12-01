@@ -1,6 +1,6 @@
 import haxe.io.Bytes;
-import helder.image.PngDecoder;
-import helder.image.PngEncoder;
+import helder.image.png.PngDecoder;
+import helder.image.png.PngEncoder;
 import helder.text.*;
 import sys.FileSystem;
 import sys.io.File;

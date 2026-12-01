@@ -1,5 +1,7 @@
 package helder.image;
 
+import helder.image.png.PngCore;
+
 #if (target.name == "hxmc")
 import haxe.io.Bytes;
 import helder.jobs.Job;

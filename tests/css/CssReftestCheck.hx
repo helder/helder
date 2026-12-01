@@ -229,8 +229,8 @@ class CssReftestCheck {
 					if (out != null) {
 						var at = '$out/$dir/${t.name}';
 						FileSystem.createDirectory(haxe.io.Path.directory(at));
-						File.saveBytes('$at.png', helder.image.PngEncoder.encode(test, W, H, true));
-						File.saveBytes('$at.ref.png', helder.image.PngEncoder.encode(ref, W, H, true));
+						File.saveBytes('$at.png', helder.image.png.PngEncoder.encode(test, W, H, true));
+						File.saveBytes('$at.ref.png', helder.image.png.PngEncoder.encode(ref, W, H, true));
 					}
 					return {pass: false, why: '${d.pixels} pixels differ (by up to ${d.max})'};
 				}
@@ -264,7 +264,7 @@ class CssReftestCheck {
 		if (out != null) {
 			var at = '$out/$dir/${t.name}';
 			FileSystem.createDirectory(haxe.io.Path.directory(at));
-			File.saveBytes('$at.png', helder.image.PngEncoder.encode(test, W, H, true));
+			File.saveBytes('$at.png', helder.image.png.PngEncoder.encode(test, W, H, true));
 			File.copy(file, '$at.golden.png');
 		}
 		return {pass: false, why: '${u.flat + u.edges} pixels differ from Chromium\'s'};
@@ -406,7 +406,7 @@ class CssReftestCheck {
 			var dir = Sys.getEnv("PAGES_OUT");
 			if (dir != null) {
 				FileSystem.createDirectory(dir);
-				File.saveBytes('$dir/${haxe.io.Path.withoutDirectory(path)}-${i + 1}.png', helder.image.PngEncoder.encode(px, w, h, true));
+				File.saveBytes('$dir/${haxe.io.Path.withoutDirectory(path)}-${i + 1}.png', helder.image.png.PngEncoder.encode(px, w, h, true));
 			}
 		}
 		if (path.indexOf("-ref") >= 0 || path.indexOf("/reference/") >= 0) drawnPages.set(path, out);

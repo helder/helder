@@ -3,8 +3,8 @@ package helder.platform.web;
 import helder.media.MediaError;
 import helder.media.MediaTrack;
 import helder.media.Packet;
-import helder.media.VideoDecoder;
-import helder.media.VideoFrame;
+import helder.media.video.VideoDecoder;
+import helder.media.video.VideoFrame;
 
 #if (hxmc.target == "wasm32-wasi")
 import haxe.io.Bytes;

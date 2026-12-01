@@ -1,5 +1,6 @@
 package helder.media.ui;
 
+import helder.media.video.VideoFrame;
 import helder.canvas.Painter;
 import helder.dom.Element;
 import helder.media.*;

@@ -65,7 +65,7 @@ class CanvasWindow {
 		frames++;
 		// (--shot <file>: the 30th frame's pixels as a PNG, then closed: the gfx lane's check)
 		if (shot != null && frames == 30) {
-			sys.io.File.saveBytes(shot, helder.image.PngEncoder.encode(c.snapshot().straight(), W, H));
+			sys.io.File.saveBytes(shot, helder.image.png.PngEncoder.encode(c.snapshot().straight(), W, H));
 			window.close();
 		}
 	}

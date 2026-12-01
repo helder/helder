@@ -6,7 +6,7 @@ import haxe.io.Bytes;
 import helder.canvas.Bitmap;
 import helder.gfx.Texture;
 import helder.image.Image;
-import helder.image.PngDecoder;
+import helder.image.png.PngDecoder;
 import helder.image.Resize;
 import helder.text.GlyphAtlas;
 import helder.ui.*;

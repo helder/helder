@@ -2,8 +2,8 @@ package helder.canvas.doc;
 
 import haxe.io.Bytes;
 import helder.image.Image;
-import helder.image.JpegEncoder;
-import helder.image.PngEncoder;
+import helder.image.jpeg.JpegEncoder;
+import helder.image.png.PngEncoder;
 import helder.pdf.Pdf;
 import helder.test.Test;
 

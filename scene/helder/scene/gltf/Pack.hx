@@ -107,8 +107,8 @@ class Pack {
 	static function imageOf(mime:String, b:Bytes):{mime:String, bytes:Bytes} {
 		if (compress == "" || b == null) return {mime: mime, bytes: b};
 		var image = switch mime {
-			case "image/png": helder.image.PngDecoder.decode(b);
-			case "image/jpeg": helder.image.JpegDecoder.decode(b);
+			case "image/png": helder.image.png.PngDecoder.decode(b);
+			case "image/jpeg": helder.image.jpeg.JpegDecoder.decode(b);
 			case _: null;
 		}
 		if (image == null || image.width & 3 != 0 || image.height & 3 != 0) return {mime: mime, bytes: b};

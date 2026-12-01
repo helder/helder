@@ -1,4 +1,4 @@
-package helder.media;
+package helder.media.audio;
 
 import hxmc.unsafe.*;
 

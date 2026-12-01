@@ -1,5 +1,7 @@
 import haxe.io.Bytes;
 import helder.image.*;
+import helder.image.jpeg.JpegDecoder;
+import helder.image.png.PngDecoder;
 
 // helder.image's speed on a photo (the bench image lane, natively; against
 // vips and Bun.Image by tests/bench/image.mjs): a JPEG decoded (one

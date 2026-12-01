@@ -1,5 +1,6 @@
-package helder.media;
+package helder.media.audio;
 
+import helder.media.Packet;
 import haxe.io.Bytes;
 
 // A system's audio decoder (Decoders.audio): packets in, interleaved

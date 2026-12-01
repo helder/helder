@@ -151,7 +151,7 @@ class SystemTextCheck {
 		#end
 		sys.FileSystem.createDirectory("bin/text");
 		var os = Sys.systemName().toLowerCase();
-		sys.io.File.saveBytes('bin/text/system-$os.png', helder.image.PngEncoder.encode(img, W, H));
+		sys.io.File.saveBytes('bin/text/system-$os.png', helder.image.png.PngEncoder.encode(img, W, H));
 		Sys.println('     bin/text/system-$os.png: the platform\'s engine left, helder\'s right');
 	}
 }

@@ -3,9 +3,9 @@ package helder.scene.render;
 import haxe.io.Bytes;
 import helder.gfx.Device;
 import helder.gfx.Texture;
-import helder.image.JpegDecoder;
-import helder.image.PngDecoder;
-import helder.image.WebpDecoder;
+import helder.image.jpeg.JpegDecoder;
+import helder.image.png.PngDecoder;
+import helder.image.webp.WebpDecoder;
 
 // Models' images made textures (GltfScene, PackedModel, Environment):
 // decoded by the decoder the program gives, mime type and bytes to RGBA8

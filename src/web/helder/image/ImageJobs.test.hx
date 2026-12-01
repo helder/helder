@@ -1,5 +1,6 @@
 package helder.image;
 
+import helder.image.png.PngCore;
 import helder.async.*;
 import helder.image.*;
 import hxmc.Buffer;

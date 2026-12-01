@@ -1,5 +1,8 @@
 import haxe.io.Bytes;
 import helder.image.*;
+import helder.image.gif.GifDecoder;
+import helder.image.png.PngDecoder;
+import helder.image.webp.WebpDecoder;
 
 // helder.image's tests, on Eval and natively (bun run test image):
 // png/*.png decoded (every colour type and depth, tRNS, the filters, Adam7;

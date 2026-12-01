@@ -9,7 +9,7 @@ import helder.gfx.Sampler;
 import helder.gfx.Texture;
 import helder.math.Vec2;
 import helder.math.Vec4;
-import helder.media.VideoFrame;
+import helder.media.video.VideoFrame;
 import helder.media.ui.VideoShader;
 
 // A video's frames as an RGBA texture of their size upright (target), each

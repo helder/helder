@@ -1,5 +1,12 @@
-package helder.image;
+package helder.image.jpeg;
 
+import helder.image.ByteReader;
+import helder.image.Exif;
+import helder.image.GcPoint;
+import helder.image.ImageError;
+import helder.image.ImageLimits;
+import helder.image.ImageMemory;
+import helder.image.Strips;
 import haxe.ds.Vector;
 import haxe.io.Bytes;
 import hxmc.simd.*;

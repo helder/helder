@@ -1,5 +1,6 @@
-package helder.image;
+package helder.image.png;
 
+import helder.image.ImageError;
 import helder.compress.Inflate;
 
 import haxe.io.Bytes;

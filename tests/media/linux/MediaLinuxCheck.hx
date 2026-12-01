@@ -3,6 +3,8 @@ import haxe.crypto.Crc32;
 import helder.asset.Embed;
 import helder.async.Async;
 import helder.media.*;
+import helder.media.audio.AudioBuffer;
+import helder.media.video.VideoFrame;
 import helder.platform.linux.Av;
 import helder.platform.linux.AvVideo;
 import helder.media.ui.VideoTexture;

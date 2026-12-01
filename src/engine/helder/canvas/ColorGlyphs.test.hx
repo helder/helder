@@ -49,7 +49,7 @@ private function differing(dir:String, name:String, file:String, list:Array<Dyna
 		ColorGlyphs.draw(c, face, face.glyph(list[i].cp), 48, (i % columns) * cell + 8, Std.int(i / columns) * cell + 56, 1, 0, null, 0xFF000000, 1);
 	sys.FileSystem.createDirectory("bin/colr");
 	File.saveBytes('bin/colr/$name.png', c.toPng());
-	var want = helder.image.PngDecoder.decode(File.getBytes('$dir/$name.png'));
+	var want = helder.image.png.PngDecoder.decode(File.getBytes('$dir/$name.png'));
 	var got = Bytes.alloc(c.width * c.height * 4);
 	c.readPixels(got, 0, 0, c.width, c.height);
 	var out = [];

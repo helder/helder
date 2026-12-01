@@ -1,5 +1,9 @@
 package helder.image;
 
+import helder.image.jpeg.JpegDecoder;
+import helder.image.jpeg.JpegEncoder;
+import helder.image.png.PngDecoder;
+import helder.image.png.PngEncoder;
 import haxe.io.Bytes;
 import helder.test.Gen;
 import helder.test.Test;

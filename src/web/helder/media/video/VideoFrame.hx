@@ -1,4 +1,4 @@
-package helder.media;
+package helder.media.video;
 
 // A decoded picture: when it shows (seconds), its size, and the system's
 // image (Apple's: a CVPixelBuffer on an IOSurface, NV12 or P010 planes),

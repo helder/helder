@@ -1,5 +1,11 @@
-package helder.image;
+package helder.image.webp;
 
+import helder.image.ByteReader;
+import helder.image.DecodeBudget;
+import helder.image.GcPoint;
+import helder.image.ImageError;
+import helder.image.ImageLimits;
+import helder.image.ImageMemory;
 import haxe.io.Bytes;
 
 // WebP files decoded to RGBA8 (Image.decode), as libwebp (Chromium's)
@@ -149,7 +155,7 @@ class WebpDecoder {
 
 // a VP8L bitstream: its header, transforms and entropy-coded image (or,
 // for ALPH, the image alone at a given size)
-@:allow(helder.image.Alpha)
+@:allow(helder.image.webp)
 private class Lossless {
 	static final ORDER = [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 	// the distance codes' (dx, dy) for the first 120

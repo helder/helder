@@ -1,4 +1,4 @@
-package helder.image;
+package helder.image.png;
 
 import helder.compress.Deflate;
 

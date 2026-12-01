@@ -1,5 +1,11 @@
-package helder.image;
+package helder.image.png;
 
+import helder.image.ByteReader;
+import helder.image.DecodeBudget;
+import helder.image.Image;
+import helder.image.ImageError;
+import helder.image.ImageLimits;
+import helder.image.ImageMemory;
 import haxe.io.Bytes;
 import hxmc.ReadOnlySpan;
 import hxmc.Span;

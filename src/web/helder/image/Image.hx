@@ -1,5 +1,9 @@
 package helder.image;
 
+import helder.image.webp.WebpDecoder;
+import helder.image.gif.GifDecoder;
+import helder.image.jpeg.JpegDecoder;
+import helder.image.png.PngDecoder;
 import haxe.io.Bytes;
 import helder.async.Errors;
 

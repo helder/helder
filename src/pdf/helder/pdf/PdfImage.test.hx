@@ -40,8 +40,8 @@ private function jpeg(samples:Array<Int>, transform:Int):Bytes {
 			o.addByte(v);
 	function segment(marker:Int, body:Array<Int>)
 		bytes([0xFF, marker, (body.length + 2) >> 8, (body.length + 2) & 255].concat(body));
-	var dcCounts:Array<Int> = @:privateAccess helder.image.JpegEncoder.DC_LUM_COUNTS, dcValues:Array<Int> = @:privateAccess helder.image.JpegEncoder.DC_LUM_VALUES;
-	var acCounts:Array<Int> = @:privateAccess helder.image.JpegEncoder.AC_LUM_COUNTS, acValues:Array<Int> = @:privateAccess helder.image.JpegEncoder.AC_LUM_VALUES;
+	var dcCounts:Array<Int> = @:privateAccess helder.image.jpeg.JpegEncoder.DC_LUM_COUNTS, dcValues:Array<Int> = @:privateAccess helder.image.jpeg.JpegEncoder.DC_LUM_VALUES;
+	var acCounts:Array<Int> = @:privateAccess helder.image.jpeg.JpegEncoder.AC_LUM_COUNTS, acValues:Array<Int> = @:privateAccess helder.image.jpeg.JpegEncoder.AC_LUM_VALUES;
 	bytes([0xFF, 0xD8]);
 	segment(0xEE, [0x41, 0x64, 0x6F, 0x62, 0x65].concat([0, 100, 0, 0, 0, 0, transform]));
 	segment(0xDB, [0].concat([for (_ in 0...64) 1]));

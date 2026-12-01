@@ -1,7 +1,7 @@
 import haxe.io.Bytes;
 import helder.async.Async;
 import helder.image.ImageJobs;
-import helder.image.PngDecoder;
+import helder.image.png.PngDecoder;
 import helder.jobs.Job;
 import helder.jobs.Jobs;
 import hxmc.Buffer;

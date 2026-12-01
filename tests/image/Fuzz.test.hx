@@ -2,6 +2,7 @@ package image;
 
 import haxe.io.Bytes;
 import helder.image.*;
+import helder.image.jpeg.JpegDecoder;
 import helder.test.Gen;
 import helder.test.Test;
 

@@ -74,7 +74,7 @@ function tests() {
 			PDict(["CFBundlePrimaryIcon" => PDict(["CFBundleIconFiles" => PArray([PString("AppIcon60x60")]), "CFBundleIconName" => PString("AppIcon")])]));
 	});
 	test(".icns: its entries' types and PNGs", () -> {
-		var icns = helder.pack.apple.Icns.write(px -> helder.image.PngEncoder.encode(icon(px), px, px));
+		var icns = helder.pack.apple.Icns.write(px -> helder.image.png.PngEncoder.encode(icon(px), px, px));
 		equals(icns.getString(0, 4), "icns");
 		equals((icns.get(4) << 24) | (icns.get(5) << 16) | (icns.get(6) << 8) | icns.get(7), icns.length);
 		var types = [], at = 8;

@@ -1,5 +1,8 @@
 package helder.image;
 
+import helder.image.webp.WebpDecoder;
+import helder.image.gif.GifDecoder;
+import helder.image.png.PngDecoder;
 import haxe.io.Bytes;
 
 // An animation's frames (a GIF's, WebP's or animated PNG's:

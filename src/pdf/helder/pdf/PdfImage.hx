@@ -1,5 +1,8 @@
 package helder.pdf;
 
+import helder.image.jpx.Jpx;
+import helder.image.jpx.Jpx.JpxImage;
+
 import haxe.io.Bytes;
 import helder.canvas.Bitmap;
 import helder.pdf.PdfValue;
@@ -15,7 +18,7 @@ import helder.pdf.PdfFont;
 // pixels within PdfLimits.maxImagePixels.
 class PdfImage {
 	// JPEG 2000's decoder (Jpx), linked by Pdf.open; Pdf.openPlain leaves it out (a JPX image: Unsupported)
-	public static var jpx:Null<(data:Bytes, reduce:Int, maxPixels:Int) -> Null<Jpx.JpxImage>> = null;
+	public static var jpx:Null<(data:Bytes, reduce:Int, maxPixels:Int) -> Null<JpxImage>> = null;
 	// helder.image's JPEG decoder, linked by Pdf.open and Pdf.render (useJpeg); a web build drawing
 	// through PdfWeb.prepare's browser decoding may leave it out (a JPEG the browser did not take: Unsupported)
 	// (cmyk: a four-component JPEG's samples as they are, its result's cmyk then true)
@@ -23,7 +26,7 @@ class PdfImage {
 
 	public static function useJpeg()
 		// (EXIF's orientation not applied: a PDF reader's image space ignores it)
-		jpegDecoder = (d, s, cmyk) -> helder.image.JpegDecoder.decode(d, null, s, cmyk, false);
+		jpegDecoder = (d, s, cmyk) -> helder.image.jpeg.JpegDecoder.decode(d, null, s, cmyk, false);
 
 	public static var jpxInfo:Null<(data:Bytes) -> Null<{width:Int, height:Int, levels:Int}>> = null;
 
@@ -90,7 +93,7 @@ class PdfImage {
 			resources);
 		var jpg:Null<{width:Int, height:Int, rgba:Bytes, ?cmyk:Bool}> = null;
 		if (jpeg && !mask) {
-			var scale = shownW > 0 && shownH > 0 ? helder.image.JpegDecoder.scaleFor(w, h, shownW, shownH) : 1;
+			var scale = shownW > 0 && shownH > 0 ? helder.image.jpeg.JpegDecoder.scaleFor(w, h, shownW, shownH) : 1;
 			if (jpegDecoder == null) throw PdfError.unsupported("a JPEG image without its decoder linked (PdfImage.useJpeg)");
 			// (a CMYK one's samples, for its colour space and Decode array: a PDF's are not inverted as
 			// Photoshop's own JPEG files are; read as those, a cover's photograph was a negative)

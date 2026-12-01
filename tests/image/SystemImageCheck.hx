@@ -71,7 +71,7 @@ class SystemImageCheck {
 			px.set(4 * i + 2, (i * 7) & 255);
 			px.set(4 * i + 3, 255);
 		}
-		var photo = helder.image.JpegEncoder.encode(px, n, n, 80);
+		var photo = helder.image.jpeg.JpegEncoder.encode(px, n, n, 80);
 		px = null;
 		var heap = hxmc.GcStats.bytesAllocated(), footprint = Footprint.now();
 		for (i in 0...100) {

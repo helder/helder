@@ -138,9 +138,9 @@ function tests() {
 		test("PNG and JPEG round trips", () -> {
 			var c = new Canvas(32, 16);
 			c.fillRect(0, 0, 32, 16, Paint.shaded(new LinearGradient(0, 0, 32, 0).addStop(0, 0xFF2040C0).addStop(1, 0xFFE0A020)));
-			var png = helder.image.PngDecoder.decode(c.toPng());
+			var png = helder.image.png.PngDecoder.decode(c.toPng());
 			equals(png.rgba.toHex(), c.bitmap.straight().toHex());
-			var jpg = helder.image.JpegDecoder.decode(c.toJpeg(95));
+			var jpg = helder.image.jpeg.JpegDecoder.decode(c.toJpeg(95));
 			var err = 0;
 			for (i in 0...32 * 16 * 4)
 				err = Std.int(Math.max(err, Math.abs(jpg.rgba.get(i) - png.rgba.get(i))));

@@ -11,7 +11,7 @@ import helder.ui.*;
 import helder.ui.Paint;
 import helder.ui.Stroke;
 import helder.image.Image;
-import helder.image.PngDecoder;
+import helder.image.png.PngDecoder;
 import helder.image.Resize;
 import helder.ui.draw.UiShader;
 

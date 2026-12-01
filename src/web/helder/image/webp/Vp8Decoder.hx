@@ -1,5 +1,9 @@
-package helder.image;
+package helder.image.webp;
 
+import helder.image.ByteReader;
+import helder.image.GcPoint;
+import helder.image.ImageLimits;
+import helder.image.ImageMemory;
 import haxe.io.Bytes;
 import haxe.ds.Vector;
 

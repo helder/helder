@@ -2,6 +2,9 @@ import haxe.DynamicAccess;
 import haxe.crypto.Crc32;
 import helder.async.Async;
 import helder.media.*;
+import helder.media.audio.AudioBuffer;
+import helder.media.audio.AudioDecoder;
+import helder.media.video.VideoFrame;
 import helder.media.ui.VideoShader;
 import helder.media.ui.VideoTexture;
 import helder.platform.web.WebElement;
@@ -40,7 +43,7 @@ class MediaWebCheck {
 	}
 
 	static function main() {
-		helder.media.VorbisDecoder.link();
+		helder.media.audio.VorbisDecoder.link();
 		Async.main(_ -> {
 			if (Sys.getEnv("MODE") == "autoplay") {
 				autoplay();

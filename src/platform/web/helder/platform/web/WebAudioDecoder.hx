@@ -1,7 +1,7 @@
 package helder.platform.web;
 
-import helder.media.AudioBuffer;
-import helder.media.AudioDecoder;
+import helder.media.audio.AudioBuffer;
+import helder.media.audio.AudioDecoder;
 import helder.media.MediaError;
 import helder.media.MediaTrack;
 import helder.media.Packet;

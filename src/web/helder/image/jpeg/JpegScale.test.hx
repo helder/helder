@@ -1,5 +1,6 @@
-package helder.image;
+package helder.image.jpeg;
 
+import helder.image.Resize;
 import helder.test.Test;
 
 // JpegDecoder at 1/2, 1/4 and 1/8 (reduced IDCTs): sizes rounded up, close

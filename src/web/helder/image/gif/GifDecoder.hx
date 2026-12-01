@@ -1,5 +1,9 @@
-package helder.image;
+package helder.image.gif;
 
+import helder.image.ByteReader;
+import helder.image.DecodeBudget;
+import helder.image.ImageError;
+import helder.image.ImageLimits;
 import haxe.io.Bytes;
 
 // GIF files decoded to RGBA8 (Image.decode), as browsers show an image of

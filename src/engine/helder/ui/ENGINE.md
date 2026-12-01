@@ -491,6 +491,12 @@ access, box, flow, draw, controls), media/ui; app: os, view, dev, asset,
 ui's UiWindow, SafeArea and TypeScript surface; pdf: pdf, canvas/doc; js:
 typescript (the JS runtime), native.
 
+**One SVG renderer** (taken out of part 4 by the lead, 2026-12-01: an
+engine change, not a move): an SVG image a document through the engine,
+canvas's Svg and SvgBuild then deleted; the engine's agent, with the speed
+work. Owed with it: one colour parser (core's CssColor, which Color and
+Canvas 2D read, and css's CssColors).
+
 **After it, the web shape one library at a time** (each its own item):
 `fetch` over the platform HTTP stacks (NSURLSession, WinHTTP, Android's,
 the browser's; TlsSocket where there is none); `crypto.subtle` over the

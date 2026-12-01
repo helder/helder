@@ -1,8 +1,8 @@
 package helder.cli;
 
 import haxe.io.Bytes;
-import helder.image.PngDecoder;
-import helder.image.PngEncoder;
+import helder.image.png.PngDecoder;
+import helder.image.png.PngEncoder;
 import helder.pack.android.Arsc;
 import helder.pack.ios.Plist;
 import helder.test.Test;

@@ -2,7 +2,7 @@ package helder.cli;
 
 import haxe.io.Bytes;
 import helder.cli.Manifest;
-import helder.image.PngEncoder;
+import helder.image.png.PngEncoder;
 
 using StringTools;
 

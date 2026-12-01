@@ -2,6 +2,8 @@ import haxe.DynamicAccess;
 import haxe.crypto.Crc32;
 import helder.async.Async;
 import helder.media.*;
+import helder.media.audio.AudioBuffer;
+import helder.media.video.VideoFrame;
 import helder.platform.apple.VtDecoder;
 import helder.media.ui.VideoTexture;
 import sys.io.File;
@@ -32,7 +34,7 @@ class MediaAppleCheck {
 	}
 
 	static function main() {
-		helder.media.VorbisDecoder.link();
+		helder.media.audio.VorbisDecoder.link();
 		if (Sys.args().length > 0) out = Sys.args()[0];
 		var expected:Dynamic = haxe.Json.parse(File.getContent("tests/media/apple/decoded.json"));
 		var t0 = haxe.Timer.stamp();

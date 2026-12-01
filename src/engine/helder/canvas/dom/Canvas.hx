@@ -80,8 +80,8 @@ class Canvas {
 		if (StringTools.startsWith(f, "image/")) f = f.substr(6);
 		if (StringTools.startsWith(f, ".")) f = f.substr(1);
 		return switch f {
-			case "png": helder.image.PngEncoder.encode(core.snapshot().straight(), width, height);
-			case "jpg" | "jpeg": helder.image.JpegEncoder.encode(core.snapshot().straight(), width, height, Std.int(Math.round((quality ?? 0.92) * 100)));
+			case "png": helder.image.png.PngEncoder.encode(core.snapshot().straight(), width, height);
+			case "jpg" | "jpeg": helder.image.jpeg.JpegEncoder.encode(core.snapshot().straight(), width, height, Std.int(Math.round((quality ?? 0.92) * 100)));
 			case "raw": core.snapshot().straight();
 			case "pdf": helder.canvas.doc.PdfWriter.write(document);
 			case "svg": haxe.io.Bytes.ofString(helder.canvas.doc.SvgWriter.write(document.pages[document.pages.length - 1]));

@@ -806,7 +806,7 @@ class Headless {
 			out = fit;
 		}
 		mkdirs(haxe.io.Path.directory(path));
-		sys.io.File.saveBytes(path, helder.image.PngEncoder.encode(out, w, h, true));
+		sys.io.File.saveBytes(path, helder.image.png.PngEncoder.encode(out, w, h, true));
 	}
 
 	function writeTree(path:String, t:Float, nodes:Null<Array<InspectedNode>>) {

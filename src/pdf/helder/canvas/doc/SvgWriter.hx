@@ -153,7 +153,7 @@ class SvgWriter {
 	}
 
 	static function png(b:Bitmap):String
-		return "data:image/png;base64," + haxe.crypto.Base64.encode(helder.image.PngEncoder.encode(b.straight(), b.width, b.height));
+		return "data:image/png;base64," + haxe.crypto.Base64.encode(helder.image.png.PngEncoder.encode(b.straight(), b.width, b.height));
 
 	function image(o:Op, out:StringBuf) {
 		var r = o.rect, img = o.image;
