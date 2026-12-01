@@ -1,0 +1,13 @@
+{
+  "name": "tools",
+  "about": "the CLI, the compiler and its TypeScript frontend, pack, the test library, the dev host",
+  "uses": [
+    "app",
+    "core",
+    "engine",
+    "gfx",
+    "js",
+    "platform/headless",
+    "web"
+  ]
+}

@@ -19,7 +19,8 @@ class Cli {
 		{name: "typescript-native", about: "helder/native's definitions where their systems are", run: () -> run(NODE, ["tests/typescript/native.mjs"])},
 		{name: "dev", about: "helder.dev.Hot and signals across a reload", run: dev},
 		{name: "dev-host", about: "helder dev's host swapping shared libraries", run: devHost},
-		{name: "compiler-web", about: "helder's toolchain as wasm in a worker", run: compilerWeb}
+		{name: "compiler-web", about: "helder's toolchain as wasm in a worker", run: compilerWeb},
+		{name: "libraries", about: "each library root's library.json against its code: the roots it uses (tests/libraries.mjs)", run: () -> run(NODE, ["tests/libraries.mjs"])}
 	];
 
 	// (the properties with a limit, each run FUZZ_SECONDS (20) natively from

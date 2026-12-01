@@ -1,0 +1,10 @@
+{
+  "name": "core",
+  "about": "async and streams, codecs, math, the one Color and Bitmap, jobs, the definitions' macros",
+  "uses": [
+    "app",
+    "js",
+    "tools",
+    "web"
+  ]
+}

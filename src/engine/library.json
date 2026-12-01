@@ -1,0 +1,19 @@
+{
+  "name": "engine",
+  "about": "dom, css, text, layout, paint, layers, scroll, access, controls",
+  "uses": [
+    "app",
+    "core",
+    "gfx",
+    "js",
+    "pdf",
+    "platform/android",
+    "platform/apple",
+    "platform/headless",
+    "platform/linux",
+    "platform/web",
+    "platform/windows",
+    "tools",
+    "web"
+  ]
+}

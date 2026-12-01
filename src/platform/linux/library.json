@@ -1,0 +1,13 @@
+{
+  "name": "platform/linux",
+  "about": "every implementation for linux",
+  "targets": [
+    "linux-"
+  ],
+  "uses": [
+    "app",
+    "core",
+    "engine",
+    "web"
+  ]
+}

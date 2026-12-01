@@ -491,6 +491,17 @@ access, box, flow, draw, controls), media/ui; app: os, view, dev, asset,
 ui's UiWindow, SafeArea and TypeScript surface; pdf: pdf, canvas/doc; js:
 typescript (the JS runtime), native.
 
+**4c, the manifests:** each root's library.json (its name, what it is,
+its `uses` as its code has them: tests/libraries.mjs checks them, the
+`libraries` lane); a program's build (helder.cli.Entry) joins a platform
+root only for its targets and scene only when the program names it. The
+rest join every build while the libraries reach each other: today engine
+and app use each other (helder.os, view and asset from engine, Page
+from app), gfx uses app's helder.os (windows, surfaces), core's Loop app's
+helder.view, web's Image engine's canvas and ui; the web shape (os's
+neutral APIs where the web has them, its bindings in platform) untangles
+them, and the check shows each cycle gone.
+
 **One SVG renderer** (taken out of part 4 by the lead, 2026-12-01: an
 engine change, not a move): an SVG image a document through the engine,
 canvas's Svg and SvgBuild then deleted; the engine's agent, with the speed

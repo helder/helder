@@ -1,0 +1,13 @@
+{
+  "name": "gfx",
+  "about": "the GPU API over Metal, D3D11, GL, WebGPU and the CPU",
+  "uses": [
+    "app",
+    "core",
+    "platform/apple",
+    "platform/headless",
+    "platform/windows",
+    "tools",
+    "web"
+  ]
+}

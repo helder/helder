@@ -1,0 +1,10 @@
+{
+  "name": "platform/headless",
+  "about": "every implementation for headless",
+  "uses": [
+    "app",
+    "core",
+    "gfx",
+    "web"
+  ]
+}

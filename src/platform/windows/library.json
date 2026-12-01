@@ -1,0 +1,14 @@
+{
+  "name": "platform/windows",
+  "about": "every implementation for windows",
+  "targets": [
+    "windows-"
+  ],
+  "uses": [
+    "app",
+    "core",
+    "engine",
+    "gfx",
+    "web"
+  ]
+}

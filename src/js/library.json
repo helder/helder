@@ -1,0 +1,12 @@
+{
+  "name": "js",
+  "about": "the TypeScript runtime (JavaScript's built-ins), native calls",
+  "uses": [
+    "app",
+    "core",
+    "engine",
+    "platform/android",
+    "tools",
+    "web"
+  ]
+}
