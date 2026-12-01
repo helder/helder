@@ -107,8 +107,11 @@ The dom agent:
    container's content a layer of its own, damage per layer from
    paint-only restyles (its tiles elsewhere kept), the compositor
    (helder.ui.layers: CompositeFrame, ScrollMirror, Compositor) on Page,
-   overlay thumbs that fade, dragged, glides (Glide) and the rubber band
-   (Elastic). Still owed: stacking contexts and animated elements as
+   overlay thumbs that fade, dragged, glides (Glide, main's ScrollGlide)
+   and main's Trackpad ported (helder.ui.scroll: Scroller and ScrollHost,
+   the page's viewport and scroll containers and the compositor's copies
+   of them). Port first: what dcf44ac1a deleted comes back from main, not
+   rewritten. Still owed: stacking contexts and animated elements as
    layers, the system's layers (Core Animation...), the macOS thumb's
    own look.
 2. **The closed world as a build-layer API** (World): one place the

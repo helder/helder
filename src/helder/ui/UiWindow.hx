@@ -120,6 +120,18 @@ class UiWindow {
 		}
 		if (windows.length == 0 && helder.os.App.trims.indexOf(trimAll) < 0) helder.os.App.trims.push(trimAll);
 		page = new Page(width, height);
+		#if !helder.headless
+		// (macOS: its trackpad's gestures and momentum as its own views take them, Trackpad's; Linux's
+		// touchpads, Wayland's: GTK's kinetic glide)
+		page.elastic = Platform.os() == 1 && Platform.apple() < 1;
+		page.kinetic = Platform.os() == 0 && Platform.target() < 9;
+		#end
+		#if (!helder.headless && !helder.soft && hxmc.target != "wasm32-wasi")
+		if (compositor != null) {
+			compositor.mirror.elastic = page.elastic;
+			compositor.mirror.kinetic = page.kinetic;
+		}
+		#end
 		page.clipboard = new SystemClipboard(window);
 		window.dark = page.dark = helder.os.Settings.dark.peek();
 		windows.push(this);

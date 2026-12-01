@@ -211,10 +211,15 @@ export declare class Page {
 	textCaret(): { x: number; y: number; width: number; height: number } | null;
 	pointerUp(x: number, y: number, button: number, id?: number, at?: number): void;
 	pointerCancel(id: number): void;
-	// A wheel or a trackpad's scroll at (x, y): a scroll container in the
-	// document under it, else the viewport; a wheel's notches glided where the
-	// platform glides them (eased), a trackpad's (its own momentum) as they come.
+	// A wheel or a trackpad's scroll at (x, y) (its phases, helder.os.ScrollPhase; time on Page.now's clock): a
+	// trackpad's gesture as macOS's views take it where the window says (elastic: Trackpad, ported from main),
+	// GTK's kinetic scrolling (kinetic); else a scroll container in the document under it, else the viewport,
+	// a wheel's notches glided where the platform glides them (eased).
 	wheel(x: number, y: number, deltaX: number, deltaY: number, eased?: boolean, mods?: number, phase?: number, momentum?: number, time?: number): void;
+	// a trackpad's gestures as macOS's views take them (Trackpad: latched, stretched, sprung back, its momentum
+	// replayed), and as GTK's kinetic scrolling does: the window's (UiWindow, by platform)
+	elastic: boolean;
+	kinetic: boolean;
 	// the text selected, as it reads in the DOM (each text node's part in tree order)
 	selectedText(): string;
 	keyDown(key: number, mods: number): void;

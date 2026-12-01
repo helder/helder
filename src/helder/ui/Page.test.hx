@@ -277,6 +277,152 @@ function tests() {
 			equals([Std.string(marks), s.overflowX, s.overflowY, StringTools.hex(page.view.styles.style(li).text.colour)], ["0", "scroll", "hidden", "FFFF0000"]);
 		});
 
+		// (ported from main's tests/ui/UiCheck.hx trackpad(), onto the page: its viewport and a scroll container)
+		test("a trackpad as macOS's views take it: latched, stretched, sprung back, momentum replayed and bouncing", () -> {
+			var time = 100.0, was = Page.now;
+			Page.now = () -> time;
+			HtmlRenderer.styleValue(null);
+			var page = new Page(200, 100);
+			page.elastic = true;
+			var doc = page.document;
+			doc.body.setAttribute("style", "margin:0");
+			var row = doc.createElement("div"), tall = doc.createElement("div");
+			row.setAttribute("style", "height:40px;overflow:scroll;display:flex");
+			for (i in 0...3) {
+				var c = doc.createElement("div");
+				c.setAttribute("style", "width:100px;height:40px;flex-shrink:0");
+				row.append(c);
+			}
+			tall.setAttribute("style", "height:300px");
+			doc.body.append(row, tall);
+			page.update();
+			function rowX():Float
+				return (page.view.scrolls.get(row) ?? [0.0, 0.0])[0];
+			function wheel(dy:Float, phase:Int, momentum = 0, dx = 0.0, y = 20.0)
+				page.wheel(50, y, dx, dy, false, 0, phase, momentum, time);
+			function frames(seconds:Float) {
+				var end = time + seconds;
+				while (time < end) {
+					time += 1 / 120;
+					Clock.tick(time);
+				}
+			}
+			var out = [];
+			// (a vertical gesture over the row: the page's, the row cannot move that way)
+			wheel(0, 1);
+			wheel(30, 2);
+			out.push(page.scrollY == 30 && rowX() == 0);
+			// (sideways in the same gesture: still the page's, which cannot: nothing)
+			wheel(0, 2, 0, 50);
+			out.push(rowX() == 0);
+			wheel(0, 3);
+			// (past the start: from 30, 100 up, 70 past the start of a 100-point view: AppKit's curve and trackpad coefficient, 4.99)
+			time += 1;
+			wheel(0, 1);
+			wheel(-100, 2);
+			var s = page.scrollY;
+			out.push(Math.abs(s + 4.988) < 0.01);
+			time += 0.2;
+			wheel(0, 3);
+			frames(0.1);
+			out.push(page.scrollY > s && page.scrollY < 0);
+			frames(1);
+			out.push(page.scrollY == 0);
+			// (a vertical swipe drifting sideways: no sideways stretch where nothing scrolls that way; none under 10 points)
+			time += 1;
+			wheel(0, 1);
+			wheel(-6, 2, 0, -3);
+			out.push(page.scrollX == 0 && page.scrollY == 0);
+			wheel(0, 3);
+			frames(1);
+			// (a fling: the momentum's deltas replayed between the frames, all of them in the end)
+			time += 1;
+			wheel(0, 1);
+			wheel(10, 2, 0, 0, 80);
+			time += 0.01;
+			wheel(10, 2, 0, 0, 80);
+			wheel(0, 3);
+			for (i in 0...6) {
+				wheel(8, 0, i == 0 ? 1 : 2, 0, 80);
+				frames(1 / 60);
+			}
+			wheel(0, 0, 3);
+			frames(0.2);
+			out.push(Math.abs(page.scrollY - 68) < 0.01);
+			// (a fling into the end: a bounce past it, back at the end after)
+			time += 1;
+			wheel(0, 1);
+			wheel(60, 2, 0, 0, 80);
+			time += 0.01;
+			wheel(60, 2, 0, 0, 80);
+			wheel(0, 3);
+			var past = 0.0;
+			for (i in 0...10) {
+				wheel(40, 0, i == 0 ? 1 : 2, 0, 80);
+				frames(1 / 60);
+				past = Math.max(past, page.scrollY - 240);
+			}
+			wheel(0, 0, 3);
+			frames(1.5);
+			out.push(past > 0 && page.scrollY == 240);
+			// (Linux's touchpads, GTK's kinetic glide: no Began, Changed moves, Ended at the fingers' lift; v / 4 on)
+			page.elastic = false;
+			page.kinetic = true;
+			page.scrollTo(0, 0);
+			time += 1;
+			for (i in 0...5) {
+				wheel(10, 2);
+				time += 0.02;
+			}
+			wheel(0, 3);
+			var lifted = page.scrollY;
+			frames(3);
+			out.push(lifted == 50 && Math.abs(page.scrollY - 175) < 1.5);
+			// (a glide into the end bouncing past it, back at the end)
+			time += 1;
+			for (i in 0...5) {
+				wheel(15, 2);
+				time += 0.01;
+			}
+			wheel(0, 3);
+			var top = 0.0;
+			for (i in 0...120) {
+				time += 1 / 120;
+				Clock.tick(time);
+				top = Math.max(top, page.scrollY);
+			}
+			out.push(top > 240 && page.scrollY == 240);
+			Page.now = was;
+			equals(out, [true, true, true, true, true, true, true, true, true, true]);
+		});
+
+		// (a gesture over a scroll container that can move its way: the container's, nested ones included)
+		test("a trackpad over a scroll container: latched to it, stretched at its end, the page left still", () -> {
+			var time = 100.0, was = Page.now;
+			Page.now = () -> time;
+			HtmlRenderer.styleValue(null);
+			var page = new Page(200, 100);
+			page.elastic = true;
+			var doc = page.document;
+			doc.body.setAttribute("style", "margin:0");
+			var box = doc.createElement("div"), inner = doc.createElement("div"), tall = doc.createElement("div");
+			box.setAttribute("style", "height:50px;overflow:auto");
+			inner.setAttribute("style", "height:150px");
+			tall.setAttribute("style", "height:300px");
+			box.append(inner);
+			doc.body.append(box, tall);
+			page.update();
+			function boxY():Float
+				return (page.view.scrolls.get(box) ?? [0.0, 0.0])[1];
+			page.wheel(50, 20, 0, 0, false, 0, 1, 0, time);
+			page.wheel(50, 20, 0, 40, false, 0, 2, 0, time);
+			var moved = boxY();
+			page.wheel(50, 20, 0, 200, false, 0, 2, 0, time);
+			var stretched = boxY();
+			Page.now = was;
+			equals([moved, page.scrollY, stretched > 100 ? 1 : 0], [40, 0, 1]);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);
@@ -306,21 +452,6 @@ function tests() {
 			page.pointerUp(196, 30, 1);
 			// (a thumb of 25 points: 75 of travel for 300 of scroll)
 			equals(page.scrollY, 100);
-		});
-
-		test("a trackpad past the top: stretched with resistance, sprung back at the gesture's end", () -> {
-			HtmlRenderer.styleValue(null);
-			var page = new Page(200, 100);
-			var tall = page.document.createElement("div");
-			tall.setAttribute("style", "height:500px");
-			page.document.body.append(tall);
-			page.update();
-			page.wheel(50, 50, 0, -50, false, -1, helder.os.ScrollPhase.Began);
-			var pulled = page.scrollY;
-			page.wheel(50, 50, 0, 0, false, -1, helder.os.ScrollPhase.Ended);
-			Clock.tick(1);
-			Clock.tick(2);
-			equals([pulled < 0 && pulled > -50 ? 1 : 0, page.scrollY], [1, 0]);
 		});
 
 		test("a scroll container's content its own layer: scrolled, moved, not recorded again", () -> {

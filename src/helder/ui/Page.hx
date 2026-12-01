@@ -34,7 +34,7 @@ import helder.ui.draw.TextureCanvas;
 // document's (DocumentAccess). Its styles are compiled ones (CompiledStyles)
 // until the program opens the world (HtmlOpen: the cascade's).
 @:access(helder.ui.box.DocumentView)
-class Page implements helder.ui.draw.Walk.WalkHost {
+class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.ScrollHost {
 	public final view:DocumentView;
 	public var document(get, never):Document;
 	public var width(default, null):Float;
@@ -112,6 +112,8 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		};
 		walk.all();
 		walk.host = this;
+		trackpad = new helder.ui.scroll.Trackpad(this);
+		viewport = new PageScroller(this, this, null);
 		pages.push(this);
 		// (its screen's size and size class: the page made last in it, SizeClass.current)
 		context = ScreenContext.current;
@@ -211,7 +213,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		// (what reads the layout: a script's ResizeObserver)
 		if (stale && document.host != null && document.host.laidOut != null) document.host.laidOut();
 		// (within the document, but while the viewport is stretched past an edge)
-		if (!mirroredOut && !elasticOf(this).stretched) scrollTo(scrollX, scrollY);
+		if (!mirroredOut && !trackpad.holds(viewport)) scrollTo(scrollX, scrollY);
 	}
 
 	// (the document's extent: its root's margin box, or what overflows it, as far as anything paints)
@@ -329,14 +331,14 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 	// (the compositor's offsets, taken at the program's turn: the viewport's or a scroll container's)
 	function mirrored(l:Layer, x:Float, y:Float) {
 		if (l == top) {
-			elasticOf(this).stop();
+			glideOf(this).stop();
 			mirroredOut = x < 0 || y < 0 || x > docWidth - width || y > docHeight - height;
 			place(x, y);
 			return;
 		}
 		var key = keys.get(l);
 		if (key == null) return;
-		elasticOf(key).stop();
+		glideOf(key).stop();
 		scrolled(key, x, y);
 	}
 
@@ -733,30 +735,68 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		return b == null ? null : n;
 	}
 
-	// A wheel or a trackpad's scroll at (x, y): a scroll container in the
-	// document under it, else the viewport; a wheel's notches glided where the
-	// platform glides them (eased), a trackpad's (its own momentum) as they come.
+	// A wheel or a trackpad's scroll at (x, y) (its phases, helder.os.ScrollPhase; time on Page.now's clock): a
+	// trackpad's gesture as macOS's views take it where the window says (elastic: Trackpad, ported from main),
+	// GTK's kinetic scrolling (kinetic); else a scroll container in the document under it, else the viewport,
+	// a wheel's notches glided where the platform glides them (eased).
 	public function wheel(x:Float, y:Float, deltaX:Float, deltaY:Float, eased = false, mods = -1, phase = 0, momentum = 0, time = -1.0) {
 		if (mods >= 0) this.mods = mods;
 		var t = target(elementOf(at(x, y)?.node));
 		if (t != null && !DomInput.fire(t, DomInput.wheelAt(x, y, deltaX, deltaY, this.mods))) return;
-		var pad = phase != 0 || momentum != 0, mx = Math.max(0, docWidth - width), my = Math.max(0, docHeight - height);
-		// (a trackpad's past the viewport's edge: the viewport's stretch, until it springs back)
-		var s = view.order == null || pad && elasticOf(this).stretched ? null : view.scrollerAt(x + scrollX, y + scrollY, deltaX, deltaY);
+		if ((elastic || kinetic) && (phase != 0 || momentum != 0) && !this.mods.has(Control)) {
+			trackpad.scroll(x, y, deltaX, deltaY, phase, momentum, time >= 0 ? time : Page.now());
+			return;
+		}
+		var s = view.order == null ? null : view.scrollerAt(x + scrollX, y + scrollY, deltaX, deltaY);
 		if (s != null) {
-			var key = helder.ui.box.Box.scrollKey(s.box), g = elasticOf(key);
+			var key = helder.ui.box.Box.scrollKey(s.box), g = glideOf(key);
 			if (eased) g.by(s.x, s.y, deltaX, deltaY, s.maxX, s.maxY) else {
 				g.stop();
 				scrolled(key, Math.max(0, Math.min(s.x + deltaX, s.maxX)), Math.max(0, Math.min(s.y + deltaY, s.maxY)));
 			}
 			return;
 		}
-		var g = elasticOf(this);
-		if (pad) g.scroll(scrollX, scrollY, deltaX, deltaY, mx, my, width, height, phase, momentum) else if (eased) g.by(scrollX, scrollY, deltaX, deltaY, mx, my) else {
+		var g = glideOf(this);
+		if (eased) g.by(scrollX, scrollY, deltaX, deltaY, Math.max(0, docWidth - width), Math.max(0, docHeight - height)) else {
 			g.stop();
 			scrollTo(scrollX + deltaX, scrollY + deltaY);
 		}
 	}
+
+	// a trackpad's gestures as macOS's views take them (Trackpad: latched, stretched, sprung back, its momentum
+	// replayed), and as GTK's kinetic scrolling does: the window's (UiWindow, by platform)
+	public var elastic = false;
+	public var kinetic = false;
+	final trackpad:helder.ui.scroll.Trackpad;
+
+	// (ScrollHost's: the scrollers under a point of the window, innermost first, the viewport last)
+	@:noCompletion public function scrollersAt(x:Float, y:Float):Array<helder.ui.scroll.Scroller> {
+		var out:Array<helder.ui.scroll.Scroller> = [];
+		var h = view.order == null ? null : view.hitBox(x + scrollX, y + scrollY), b = h == null ? null : h.box;
+		while (b != null) {
+			if (b.pseudo == null && b.style.scrolls && b.parent != null && b.parent.parent != null) out.push(scrollerOf(b));
+			b = b.parent;
+		}
+		out.push(viewport);
+		return out;
+	}
+
+	@:noCompletion public function animate(step:Float->Bool)
+		Clock.add(step);
+
+	@:noCompletion public function clock():Float
+		return Page.now();
+
+	// (a scroll container's scroller, the same while it is: its key's)
+	function scrollerOf(b:helder.ui.box.Box):helder.ui.scroll.Scroller {
+		var key = helder.ui.box.Box.scrollKey(b), s = scrollers.get(key);
+		if (s == null) scrollers.set(key, s = new PageScroller(this, key, b));
+		@:privateAccess s.box = b;
+		return s;
+	}
+
+	final scrollers = new Map<{}, PageScroller>();
+	final viewport:helder.ui.scroll.Scroller;
 
 	// (the viewport at x, y as given, past its edges while stretched)
 	function place(x:Float, y:Float) {
@@ -784,14 +824,14 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		requestFrame();
 	}
 
-	// (the glides and stretch of a scroll container by its key, the viewport's by the page)
-	function elasticOf(key:{}):Elastic {
-		var g = elastics.get(key);
-		if (g == null) elastics.set(key, g = new Elastic(key == this ? place : (x, y) -> scrolled(key, x, y)));
+	// (a wheel's glide of a scroll container by its key, the viewport's by the page)
+	function glideOf(key:{}):Glide {
+		var g = glides.get(key);
+		if (g == null) glides.set(key, g = new Glide(key == this ? place : (x, y) -> scrolled(key, x, y)));
 		return g;
 	}
 
-	final elastics = new Map<{}, Elastic>();
+	final glides = new Map<{}, Glide>();
 
 	// (a scrollbar's thumb dragged: its axis, the pointer's and the offset's
 	// start, offset per point, how far it goes, and its setter)
@@ -1091,3 +1131,53 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 
 // a place in the document: a text node and an offset in it
 typedef DomPosition = {node:DomNode, offset:Int};
+
+// (a scroller of the page's, Trackpad's: its viewport (box null), a scroll container by its key)
+@:access(helder.ui.Page)
+private class PageScroller implements helder.ui.scroll.Scroller {
+	public var scrollX(get, never):Float;
+	public var scrollY(get, never):Float;
+
+	final page:Page;
+	final key:{};
+	var box:Null<helder.ui.box.Box>;
+
+	public function new(page:Page, key:{}, box:Null<helder.ui.box.Box>) {
+		this.page = page;
+		this.key = key;
+		this.box = box;
+	}
+
+	function get_scrollX():Float
+		return box == null ? page.scrollX : (page.view.scrolls.get(key) ?? [0.0, 0.0])[0];
+
+	function get_scrollY():Float
+		return box == null ? page.scrollY : (page.view.scrolls.get(key) ?? [0.0, 0.0])[1];
+
+	// (its size inside its borders and its content's extent: DocumentView.range)
+	function range():Array<Float> {
+		var id = page.view.fragmentOf(box);
+		return id < 0 ? [0.0, 0.0, 0.0, 0.0] : page.view.range(id);
+	}
+
+	public function maxScroll(x:Bool):Float {
+		if (box == null) return Math.max(0, x ? page.docWidth - page.width : page.docHeight - page.height);
+		var r = range();
+		return Math.max(0, x ? r[2] - r[0] : r[3] - r[1]);
+	}
+
+	public function viewSize(x:Bool):Float {
+		if (box == null) return x ? page.width : page.height;
+		var r = range();
+		return x ? r[0] : r[1];
+	}
+
+	public function scrollsOn(x:Bool):Bool {
+		if (box == null) return true;
+		var w = x ? box.style.overflowX : box.style.overflowY;
+		return w == "scroll" || w == "auto";
+	}
+
+	public function moved(x:Float, y:Float)
+		if (box == null) page.place(x, y) else page.scrolled(key, x, y);
+}

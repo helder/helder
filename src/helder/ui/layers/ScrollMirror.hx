@@ -6,13 +6,18 @@ import helder.ui.draw.Layer;
 // The compositor's copy of the page's scrollers (the viewport's and its
 // scroll containers', as its last frame drew them: adopt), moved by the
 // wheel and trackpad scrolls the main thread hands it as it reads them
-// (route), a wheel's notches glided (Glide on its own steps, ticked by
-// step), so that scrolling keeps the display's pace while the program is
-// busy. The offsets go back to the program at its next turn (drain); one
+// (route) by the page's own physics (a trackpad's gesture Trackpad's, a
+// wheel's notches glided: Glide, on its own steps, ticked by step), so
+// that scrolling keeps the display's pace while the program is busy. The offsets go back to the program at its next turn (drain); one
 // the program set itself, since, wins. A scroll is the program's where a
 // wheel listener may cancel it (EventTarget.wheels). Not thread safe by
 // itself: the compositor calls it under its lock.
-class ScrollMirror {
+class ScrollMirror implements helder.ui.scroll.ScrollHost {
+	// the page's (UiWindow's): a trackpad's gestures as macOS's views take them, as GTK's kinetic scrolling does
+	public var elastic = false;
+	public var kinetic = false;
+	final trackpad:helder.ui.scroll.Trackpad;
+	var now = 0.0;
 	// the window's points to its pixels, as the last frame had them
 	public var scale(default, null) = 1.0;
 	// whether a glide moves: steps go on
@@ -22,7 +27,17 @@ class ScrollMirror {
 	final byLayer = new haxe.ds.ObjectMap<Layer, MirrorFrame>();
 	final steps:Array<Float->Bool> = [];
 
-	public function new() {}
+	public function new()
+		trackpad = new helder.ui.scroll.Trackpad(this);
+
+	// (ScrollHost's: its frames under a point, innermost first)
+	@:noCompletion public function scrollersAt(x:Float, y:Float):Array<helder.ui.scroll.Scroller>
+		return [for (i in 0...frames.length) if (frames[frames.length - 1 - i].under(x, y)) (frames[frames.length - 1 - i] : helder.ui.scroll.Scroller)];
+
+	@:noCompletion public function clock():Float
+		return now;
+
+	@:noCompletion public function requestFrame() {}
 
 	inline function get_moving():Bool
 		return steps.length > 0;
@@ -41,8 +56,8 @@ class ScrollMirror {
 			m.maxY = f.ranges[4 * i + 3];
 			for (k in 0...4)
 				m.clip[k] = f.clips[4 * i + k];
-			if (!m.dirty && !m.elastic.stretched) {
-				m.elastic.stop();
+			if (!m.dirty && !trackpad.holds(m)) {
+				m.glide.stop();
 				m.x = f.offsets[2 * i];
 				m.y = f.offsets[2 * i + 1];
 			}
@@ -63,31 +78,31 @@ class ScrollMirror {
 			dx = dy;
 			dy = 0;
 		}
-		var px = e.x / scale, py = e.y / scale, i = frames.length, pad = e.phase != 0 || e.momentum != 0;
-		// (a trackpad's: the innermost under it that moves, else stretched, the one stretched first; the viewport at last)
-		var at:Null<MirrorFrame> = null;
+		var px = e.x / scale, py = e.y / scale;
+		// (a trackpad's gesture: Trackpad's, as the page's)
+		if ((elastic || kinetic) && (e.phase != 0 || e.momentum != 0) && e.mods & helder.os.Mods.CONTROL == 0) {
+			now = haxe.Timer.stamp();
+			if (!trackpad.scroll(px, py, dx, dy, e.phase, e.momentum, now)) return false;
+			e.routed = 1;
+			return true;
+		}
+		var i = frames.length;
 		while (i-- > 0) {
 			var m = frames[i];
-			if (!m.under(px, py)) continue;
-			if (m.can(dx, dy) || pad && m.elastic.stretched) {
-				at = m;
-				break;
+			if (!m.under(px, py) || !m.can(dx, dy)) continue;
+			if (e.eased) m.glide.by(m.x, m.y, dx, dy, m.maxX, m.maxY) else {
+				m.glide.stop();
+				m.moved(clamp(m.x + dx, m.maxX), clamp(m.y + dy, m.maxY));
 			}
+			e.routed = 1;
+			return true;
 		}
-		if (at == null && pad) at = frames[0];
-		if (at == null) return false;
-		var m = at;
-		if (pad) m.elastic.scroll(m.x, m.y, dx, dy, m.maxX, m.maxY, m.clip[2] - m.clip[0], m.clip[3] - m.clip[1], e.phase, e.momentum) else if (e.eased)
-			m.elastic.by(m.x, m.y, dx, dy, m.maxX, m.maxY) else {
-			m.elastic.stop();
-			m.set(clamp(m.x + dx, m.maxX), clamp(m.y + dy, m.maxY));
-		}
-		e.routed = 1;
-		return true;
+		return false;
 	}
 
 	// a vsync at t (seconds): the glides' steps run
 	public function step(t:Float) {
+		now = t;
 		var i = 0;
 		while (i < steps.length)
 			if (steps[i](t)) i++ else steps.splice(i, 1);
@@ -106,7 +121,7 @@ class ScrollMirror {
 	public function offsets(l:Layer):Null<MirrorFrame>
 		return byLayer.get(l);
 
-	@:allow(helder.ui.layers.MirrorFrame) function animate(s:Float->Bool)
+	@:noCompletion public function animate(s:Float->Bool)
 		steps.push(s);
 
 	static inline function clamp(v:Float, max:Float):Float
@@ -116,24 +131,41 @@ class ScrollMirror {
 // (a scroller in the mirror: its offsets, how far it scrolls, its clip in
 // the coordinates of the content it is in, the scroller that content is in)
 @:allow(helder.ui.layers)
-class MirrorFrame {
+class MirrorFrame implements helder.ui.scroll.Scroller {
 	public final layer:Layer;
 	public var x(default, null) = 0.0;
 	public var y(default, null) = 0.0;
+	public var scrollX(get, never):Float;
+	public var scrollY(get, never):Float;
 	var maxX = 0.0;
 	var maxY = 0.0;
 	final clip = [0.0, 0.0, 0.0, 0.0];
 	var parent:Null<MirrorFrame> = null;
 	// (moved since the last drain)
 	var dirty = false;
-	final elastic:helder.ui.Elastic;
+	final glide:helder.ui.Glide;
 
 	function new(l:Layer, m:ScrollMirror) {
 		layer = l;
-		elastic = new helder.ui.Elastic(set, @:privateAccess m.animate);
+		glide = new helder.ui.Glide(moved, @:privateAccess m.animate);
 	}
 
-	function set(x:Float, y:Float) {
+	inline function get_scrollX():Float
+		return x;
+
+	inline function get_scrollY():Float
+		return y;
+
+	public function maxScroll(ax:Bool):Float
+		return ax ? maxX : maxY;
+
+	public function viewSize(ax:Bool):Float
+		return ax ? clip[2] - clip[0] : clip[3] - clip[1];
+
+	public function scrollsOn(ax:Bool):Bool
+		return true;
+
+	public function moved(x:Float, y:Float) {
 		if (x == this.x && y == this.y) return;
 		this.x = x;
 		this.y = y;
@@ -153,7 +185,7 @@ class MirrorFrame {
 
 	// (whether it moves by dx, dy, where a glide heads)
 	function can(dx:Float, dy:Float):Bool {
-		var fx = elastic.gliding ? elastic.toX : x, fy = elastic.gliding ? elastic.toY : y;
+		var fx = glide.gliding ? glide.toX : x, fy = glide.gliding ? glide.toY : y;
 		return dx < 0 && fx > 0 || dx > 0 && fx < maxX || dy < 0 && fy > 0 || dy > 0 && fy < maxY;
 	}
 }
