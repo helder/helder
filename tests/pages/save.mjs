@@ -136,7 +136,14 @@ const unescape = s => s.replaceAll('&amp;', '&').replaceAll('&quot;', '"').repla
 const DROP = new Set(['script', 'noscript', 'iframe', 'object', 'embed', 'source'])
 const VOID = new Set(['embed', 'source'])
 
-function strip(text) {
+// (where </name is from `from` on, any case: lowercasing the text would move its indices, as 'İ' becomes two)
+function find(text, name, from) {
+  const re = new RegExp(`</${name}`, 'gi')
+  re.lastIndex = from
+  return re.exec(text)?.index ?? -1
+}
+
+export function strip(text) {
   const tag = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][\w-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g
   const out = []
   let last = 0, m
@@ -145,7 +152,7 @@ function strip(text) {
     if (m[1] || !DROP.has(name) && !(name === 'template' && /shadowrootmode/i.test(m[3]))) {
       // (a script's or a style's text is not tags)
       if (!m[1] && (name === 'style' || name === 'textarea' || name === 'title')) {
-        const close = text.toLowerCase().indexOf(`</${name}`, tag.lastIndex)
+        const close = find(text, name, tag.lastIndex)
         if (close >= 0) tag.lastIndex = close
       }
       continue
@@ -158,12 +165,14 @@ function strip(text) {
     // (to its end tag; nested ones of the same name counted, a script's text skipped whole)
     let depth = 1, e
     if (name === 'script') {
-      const close = text.toLowerCase().indexOf('</script', tag.lastIndex)
+      const close = find(text, 'script', tag.lastIndex)
       tag.lastIndex = close < 0 ? text.length : close
     }
     while (depth > 0 && (e = tag.exec(text)))
       if (e[2]?.toLowerCase() === name) depth += e[1] ? -1 : 1
-    last = e ? tag.lastIndex : text.length
+    // (no end tag: dropped to the end; a failed exec would start the pass over)
+    if (!e) return out.join('')
+    last = tag.lastIndex
   }
   out.push(text.slice(last))
   return out.join('')

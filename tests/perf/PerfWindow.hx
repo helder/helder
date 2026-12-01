@@ -15,7 +15,7 @@ using StringTools;
 // allocated, RSS, and the flash check: frames that showed what has content
 // as nothing (the compositor past its tiles, the page past its layout) or
 // went back against a scroll's direction. One line `PERF {json}` at the end.
-//   PerfWindow <tests/pages/name>   (HELDER_BACKGROUND=1)
+//   PerfWindow <tests/pages/name>   (HELDER_BACKGROUND=1; PERF_PHASES=wheel,resize: those alone)
 class PerfWindow {
 	static inline var STALL = 5.0;
 	static var last = Timer.stamp();
@@ -65,7 +65,7 @@ class PerfWindow {
 		out.height = Math.round(@:privateAccess page.docHeight);
 		out.afterLoad = memory();
 		var compositor:Dynamic = #if helder.soft null #else @:privateAccess w.compositor #end;
-		var phases = Script.phases(script, w), p = 0, k = -1, rssPeak = out.afterLoad.rssMB;
+		var only = Sys.getEnv("PERF_PHASES"), phases = [for (p in Script.phases(script, w)) if (only == null || only.split(",").contains(p.name)) p], p = 0, k = -1, rssPeak = out.afterLoad.rssMB;
 		var cur:Null<Phase> = null;
 		App.run(() -> {
 			last = Timer.stamp();
