@@ -629,6 +629,13 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 	function activated(el:Element) {
 		var c = ReplacedContent.of(el);
 		if (c != null && c.activate()) return;
+		// (a label's: its control focused and clicked, a click there activating it)
+		var target = labelled(el);
+		if (target != null && target != el) {
+			if (takesFocus(target)) focusOn(target, false);
+			if (DomInput.fire(target, new helder.dom.MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1}))) activated(target);
+			return;
+		}
 		var n = el;
 		while (n != null && n.localName != "summary") n = n.parentElement;
 		var d = n == null ? null : n.parentElement;
@@ -639,6 +646,34 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		d.toggleAttribute("open");
 		d.dispatchEvent(new helder.dom.Event("toggle", {}));
 	}
+
+	// (the control a label around el names: its for's element, else its first labelable descendant; null none)
+	function labelled(el:Element):Null<Element> {
+		var l = el;
+		while (l != null && l.localName != "label") {
+			if (labelable(l)) return null;
+			l = l.parentElement;
+		}
+		if (l == null) return null;
+		var id = l.getAttribute("for");
+		if (id != null) {
+			var t = document.getElementById(id);
+			return t != null && labelable(t) ? t : null;
+		}
+		var n:Null<DomNode> = l.firstChild;
+		while (n != null && n != l) {
+			if (n.nodeType == DomNode.ELEMENT_NODE && labelable(cast n)) return cast n;
+			n = @:privateAccess DomNode.following(n, l);
+		}
+		return null;
+	}
+
+	static function labelable(el:Element):Bool
+		return switch el.localName {
+			case "input": el.getAttribute("type") != "hidden";
+			case "button" | "select" | "textarea" | "meter" | "output" | "progress": true;
+			case _: false;
+		}
 
 	// (the control a press is in, until its release)
 	var editing:Null<ReplacedContent> = null;

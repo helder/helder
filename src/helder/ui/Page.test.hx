@@ -230,6 +230,27 @@ function tests() {
 			equals(before.concat([Std.string(page.view.boxesOf(body).length), marker()]), ["0", "\u25B8", "1", "\u25BE"]);
 		});
 
+		test("a label's click checks its checkbox, by for or around it", () -> {
+			var page = new Page(300, 100, null, null, (_, _, _) -> new CompiledStyles());
+			var doc = page.document;
+			function check(id:Null<String>):helder.dom.HTMLInputElement {
+				var e = doc.createElement("input");
+				e.setAttribute("type", "checkbox");
+				if (id != null) e.id = id;
+				return cast helder.ui.controls.TextControl.attach(e);
+			}
+			var a = check("a"), b = check(null);
+			var la = doc.createElement("label"), lb = doc.createElement("label");
+			la.setAttribute("for", "a");
+			la.textContent = "A";
+			lb.append(b, doc.createTextNode("B"));
+			doc.body.append(a, la, lb);
+			page.update();
+			@:privateAccess page.activated(la);
+			@:privateAccess page.activated(lb);
+			equals([a.checked, b.checked], [true, true]);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);
