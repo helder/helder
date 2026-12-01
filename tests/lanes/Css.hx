@@ -66,7 +66,7 @@ class Css {
 	// the latter at the CSS file's line; the TypeScript declarations
 	// CssScope makes type a program exactly, tsc's)
 	static function modules() {
-		probe("ModuleProbe", "4px rgb(0, 0, 200) 0px 2px 20px 700", []);
+		probe("ModuleProbe", "4px rgb(0, 0, 200) color(srgb 0.5 0.5 0.892157) 0px 2px 20px 700", []);
 		for (f in [
 			{main: "Misspelt", says: "has no field cardd"},
 			{main: "Broken", says: "broken.module.css:2: characters 20-27"}

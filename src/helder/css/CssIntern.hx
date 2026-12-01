@@ -58,6 +58,19 @@ class CssIntern {
 					term(b, Color(c.from));
 					b.add(">");
 				}
+				// (a color-mix()'s method and colours)
+				if (c.mix != null) {
+					b.add('m${c.mix.space} ${c.mix.hue}[');
+					for (it in c.mix.items) {
+						term(b, Color(it.color));
+						if (it.pct != null) {
+							b.add('(${it.pct.v} ${it.pct.kind}');
+							if (it.pct.expr != null) node(b, it.pct.expr);
+							b.add(")");
+						}
+					}
+					b.add("]");
+				}
 			case Calc(n, type, range):
 				b.add('C$type${range == null ? "" : '${range.min},${range.max}${range.unit}'}');
 				node(b, n);

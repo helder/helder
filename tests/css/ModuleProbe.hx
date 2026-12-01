@@ -25,6 +25,6 @@ class ModuleProbe {
 		var styles = CssCascade.themed(doc, []);
 		var ps = doc.getElementsByTagName("p");
 		var a = styles.computed(ps.item(0)), b = styles.computed(ps.item(1));
-		Sys.println([a.text("padding-top"), a.text("color"), a.text("margin-top"), b.text("margin-top"), b.text("font-size"), b.text("font-weight")].join(" "));
+		Sys.println([a.text("padding-top"), a.text("color"), a.text("background-color"), a.text("margin-top"), b.text("margin-top"), b.text("font-size"), b.text("font-weight")].join(" "));
 	}
 }

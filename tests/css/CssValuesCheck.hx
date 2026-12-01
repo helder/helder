@@ -267,8 +267,8 @@ class CssValuesCheck {
 	// (a case out of checkpoint 1's scope, by its value, whether it passes or not)
 	static function scope(prop:String, value:String):Null<String> {
 		var v = value.toLowerCase();
-		if (~/color-mix\(|light-dark\(|contrast-color\(|device-cmyk\(|\balpha\(|color-layers\(|color\(--/.match(v))
-			return "out of scope: Color 5 and 6 (color-mix(), light-dark(), contrast-color(), alpha()); checkpoint 1 is Color 4 and Color 5's relative colours";
+		if (~/light-dark\(|contrast-color\(|device-cmyk\(|\balpha\(|color-layers\(|color\(--/.match(v))
+			return "out of scope: Color 5 and 6 (light-dark(), contrast-color(), alpha()); checkpoint 1 is Color 4, Color 5's relative colours and color-mix()";
 		if (~/\b(sibling-index|sibling-count|random|random-item|progress|if|calc-size|anchor|anchor-size|inherit|paint|ident)\(|--[a-z][\w-]*\(|-webkit-image-set\(/.match(v)
 			|| prop != "content" && ~/\battr\(/.match(v))
 			return "out of scope: drafts past checkpoint 1 (Values 5's functions, custom functions, -webkit-image-set())";

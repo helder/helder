@@ -290,7 +290,7 @@ class CssResolver {
 			case _: false;
 		})) return inherit(p);
 		if (p == Color && t.length == 1) switch t[0] {
-			case Color(c) if (c.from != null && CssColors.absolute(c) == null):
+			case Color(c) if (CssColors.deferred(c) && CssColors.absolute(c) == null):
 				var pc = parent?.color(Color);
 				var inherited:CssColorValue = pc == null || pc.keyword != null ? {space: "rgb", c: [0, 0, 0], alpha: 1} : {space: "srgb", c: [pc.r, pc.g, pc.b], alpha: pc.a};
 				t = [Color(CssColors.current(c, inherited))];

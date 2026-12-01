@@ -318,6 +318,16 @@ function tests() {
 			equals(text(s, "a", "color"), "rgb(128, 128, 128)");
 		});
 
+		test("color-mix(): specified as Color 5 writes it, computed in its space", () -> {
+			var s = styles('<p id=a style="color: rgb(0 0 200); background-color: color-mix(in srgb, currentcolor, white); border-color: color-mix(in lch longer hue, lch(100 0 40deg) 25%, lch(100 0 60deg)); outline-color: color-mix(in srgb, red 60%, green, blue 50%)"></p>', "");
+			var c = s.computed(s.document.getElementById("a"));
+			equals(c.text("background-color"), "color(srgb 0.5 0.5 0.892157)");
+			equals(c.text("border-top-color"), "lch(100 0 145)");
+			equals(c.text("outline-color"), "color(srgb 0.545455 0 0.454545)");
+			equals(CssColors.specified(CssColors.parse(Css.values("color-mix(in oklab, hsl(120deg 10% 20%) 25%, red)")[0])), "color-mix(rgb(46, 56, 46) 25%, red 75%)");
+			equals(CssColors.parse(Css.values("color-mix(in srgb, red 150%, blue)")[0]), null);
+		});
+
 		test("palette-mix() as Fonts 4 serializes it", () -> {
 			var s = styles('<p id=a style="font-palette: palette-mix(in oklab, 30% light, dark)"></p><p id=b style="font-palette: palette-mix(in hsl shorter hue, dark 50%, light, --foo)"></p><p id=c style="font-palette: palette-mix(in lch longer hue, dark calc(50%), light)"></p><p id=d style="font-palette: palette-mix(in srgb, dark 100%)"></p>', "");
 			equals(text(s, "a", "font-palette"), "palette-mix(light 30%, dark 70%)");

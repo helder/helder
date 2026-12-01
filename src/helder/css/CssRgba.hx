@@ -32,7 +32,7 @@ class CssRgba {
 	static function of(t:Array<CssTerm>):Null<CssRgba>
 		return t.length != 1 ? null : switch t[0] {
 			// (a relative colour: resolved, else of currentcolor, resolved with it)
-			case Color(c) if (c.from != null):
+			case Color(c) if (CssColors.deferred(c)):
 				var a = CssColors.absolute(c);
 				// (its terms the relative colour's: what's written)
 				if (a != null) {

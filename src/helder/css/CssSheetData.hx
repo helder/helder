@@ -195,12 +195,28 @@ private class Writer extends CssPackedWriter {
 		list(c.c, float);
 		float(c.alpha);
 		nstr(c.keyword);
-		nlist(c.parts, p -> {
-			float(p.v);
-			int(p.kind);
-			bool(p.expr != null);
-			if (p.expr != null) calc(p.expr);
-		});
+		nlist(c.parts, part);
+		// (a relative colour's origin, a color-mix()'s method and colours)
+		bool(c.from != null);
+		if (c.from != null) color(c.from);
+		bool(c.mix != null);
+		if (c.mix != null) {
+			str(c.mix.space);
+			nstr(c.mix.hue);
+			list(c.mix.items, it -> {
+				color(it.color);
+				bool(it.pct != null);
+				if (it.pct != null) part(it.pct);
+			});
+		}
+	}
+
+	function part(p:CssColorPart) {
+		float(p.v);
+		int(p.kind);
+		nstr(p.word);
+		bool(p.expr != null);
+		if (p.expr != null) calc(p.expr);
 	}
 
 	function calc(c:CssCalcNode) {
@@ -508,16 +524,28 @@ private class Reader extends CssPacked {
 
 	function color():CssColorValue {
 		var space = str(), c = list(float), alpha = float(), keyword = nstr();
-		var parts = nlist(() -> {
-			var v = float(), kind = int();
-			var p:CssColorPart = {v: v, kind: kind};
-			if (bool()) p.expr = calc();
-			p;
-		});
+		var parts = nlist(part);
 		var out:CssColorValue = {space: space, c: c, alpha: alpha};
 		if (keyword != null) out.keyword = keyword;
 		if (parts != null) out.parts = parts;
+		if (bool()) out.from = color();
+		if (bool()) {
+			var mixSpace = str(), hue = nstr();
+			out.mix = {space: mixSpace, hue: hue, items: list(() -> {
+				var item:{color:CssColorValue, ?pct:CssColorPart} = {color: color()};
+				if (bool()) item.pct = part();
+				item;
+			})};
+		}
 		return out;
+	}
+
+	function part():CssColorPart {
+		var v = float(), kind = int(), word = nstr();
+		var p:CssColorPart = {v: v, kind: kind};
+		if (word != null) p.word = word;
+		if (bool()) p.expr = calc();
+		return p;
 	}
 
 	function calc():CssCalcNode

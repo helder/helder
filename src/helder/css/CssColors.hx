@@ -17,7 +17,13 @@ using StringTools;
 // written, its parts the components as written (a channel keyword a Word
 // in its expression; three when the alpha is left out, the origin's), no
 // components of its own until resolved (CssColors.absolute).
-typedef CssColorValue = {space:String, c:Array<Float>, alpha:Float, ?keyword:String, ?parts:Array<CssColorPart>, ?from:CssColorValue}
+// mix: a color-mix()'s, resolved as from is (CssColorMix).
+typedef CssColorValue = {space:String, c:Array<Float>, alpha:Float, ?keyword:String, ?parts:Array<CssColorPart>, ?from:CssColorValue, ?mix:CssColorMixValue}
+
+// color-mix() (Color 5 §3): its interpolation space (Oklab when none is
+// written), the hue method of a polar one, and its colours, each with its
+// percentage as written (null: none, a math function kept until computed).
+typedef CssColorMixValue = {space:String, hue:Null<String>, items:Array<{color:CssColorValue, ?pct:CssColorPart}>}
 
 // kind: 0 a number, 1 a percentage, 2 an angle (in deg), 3 none; expr: the math function's tree;
 // word: a relative colour's channel keyword, as written
@@ -57,8 +63,8 @@ class CssColors {
 		m;
 	};
 
-	// Whether parse reads this value: a hash, a keyword, or one of Color 4's
-	// functions, relative ones too (color-mix() and the rest are left to the
+	// Whether parse reads this value: a hash, a keyword, one of Color 4's
+	// functions, relative ones too, or color-mix() (the rest are left to the
 	// grammar).
 	public static function handles(v:CssValue):Bool
 		return switch v {
@@ -66,9 +72,13 @@ class CssColors {
 					case Hash(_, _) | Ident(_): true;
 					case _: false;
 				}
-			case Function(name, _, _, _): FUNCTIONS.contains(Css.lower(name));
+			case Function(name, _, _, _): FUNCTIONS.contains(Css.lower(name)) || Css.lower(name) == "color-mix";
 			case _: false;
 		}
+
+	// Whether a colour resolves when computed or used: a relative colour, a color-mix()
+	public static function deferred(c:CssColorValue):Bool
+		return c.from != null || c.mix != null;
 
 	static function isFrom(v:CssValue):Bool
 		return switch v {
@@ -86,6 +96,7 @@ class CssColors {
 					case Ident(w): keyword(w);
 					case _: null;
 				}
+			case Function(name, values, _, _) if (Css.lower(name) == "color-mix"): CssColorMix.parse(values);
 			case Function(name, values, _, _): try function_(Css.lower(name), values) catch (e:Bad) null;
 			case _: null;
 		}
@@ -327,6 +338,7 @@ class CssColors {
 	// resolve later (in the modern syntax, it kept); the others in their
 	// function, a math function as calc() of its value.
 	public static function specified(c:CssColorValue):String {
+		if (c.mix != null) return CssColorMix.specified(c.mix, specified);
 		if (c.from != null) return relative(c);
 		if (c.keyword != null) return c.keyword;
 		if (c.parts != null && Lambda.exists(c.parts, unresolved)) return modern(c);
@@ -337,6 +349,10 @@ class CssColors {
 	// when known; a relative colour's to `currentColor`), math functions too
 	// (in the default context; null when they can't be).
 	public static function computed(c:CssColorValue, ?current:String, ?ctx:CssCalcContext, ?currentColor:CssColorValue):Null<String> {
+		if (c.mix != null) {
+			var r = absolute(c, currentColor, ctx);
+			return r != null ? resolvedText(r) : CssColorMix.specified(c.mix, x -> computed(x, current, ctx, currentColor) ?? specified(x));
+		}
 		if (c.from != null) {
 			var r = absolute(c, currentColor, ctx);
 			return r == null ? relative(c) : resolvedText(r);
@@ -364,6 +380,7 @@ class CssColors {
 	// functions in the context; null where it can't be (currentcolor not
 	// known, a math function of what isn't).
 	public static function absolute(c:CssColorValue, ?current:CssColorValue, ?ctx:CssCalcContext):Null<CssColorValue> {
+		if (c.mix != null) return CssColorMix.absolute(c.mix, x -> absolute(x, current, ctx), ctx);
 		if (c.from == null) {
 			if (c.keyword == "currentcolor") return current == null || current.keyword == "currentcolor" ? null : absolute(current, null, ctx);
 			if (c.keyword != null && c.c.length == 0) {
@@ -404,6 +421,8 @@ class CssColors {
 	// relative colour in color itself: currentcolor the inherited colour).
 	public static function current(c:CssColorValue, color:CssColorValue):CssColorValue {
 		if (c.keyword == "currentcolor") return color;
+		if (c.mix != null)
+			return {space: c.space, c: c.c, alpha: c.alpha, mix: {space: c.mix.space, hue: c.mix.hue, items: [for (it in c.mix.items) {color: current(it.color, color), pct: it.pct}]}};
 		return c.from == null ? c : {space: c.space, c: c.c, alpha: c.alpha, parts: c.parts, from: current(c.from, color)};
 	}
 

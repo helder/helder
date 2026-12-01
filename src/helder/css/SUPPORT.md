@@ -108,15 +108,15 @@ Properties: 330 supported, 384 planned, 42 out, 72 compat;
 | `background` | supported | yes | 14/16 | 377/378 |  |
 | `background-attachment` | supported | no | 12/12 | 14/14 |  |
 | `background-clip` | supported | no | 19/30 |  |  |
-| `background-color` | supported | yes | 35/104 | 5/5 |  |
-| `background-image` | supported | no | 585/763 | 5/5 |  |
+| `background-color` | supported | yes | 36/104 | 5/5 |  |
+| `background-image` | supported | no | 587/763 | 5/5 |  |
 | `background-origin` | supported | no | 16/16 |  |  |
 | `background-position` | supported | no | 77/77 | 102/102 |  |
 | `background-position-x` | supported | no | 43/43 |  |  |
 | `background-position-y` | supported | no | 43/43 |  |  |
 | `background-repeat` | supported | no | 26/26 | 19/19 |  |
 | `background-size` | supported | no | 30/30 |  |  |
-| `border` | supported | yes | 9/10 | 83/84 |  |
+| `border` | supported | yes | 10/10 | 83/84 |  |
 | `border-bottom` | supported | yes | 2/2 | 32/32 |  |
 | `border-bottom-color` | supported | yes | 15/15 | 17/17 |  |
 | `border-bottom-left-radius` | supported | yes | 3/3 |  |  |
@@ -281,7 +281,7 @@ Reftests in css/css-break: 53/62 pass.
 
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|
-| `color` | supported | yes | 8198/10530 | 16/16 |  |
+| `color` | supported | yes | 10101/10530 | 16/16 |  |
 | `opacity` | supported | yes | 280/320 |  |  |
 
 ### css-color-adjust-1
@@ -1485,7 +1485,7 @@ Reftests in css/css-page: 177/203 pass.
 |---|---|---|---|
 | `abs()` | supported |  |  |
 | `acos()` | supported |  |  |
-| `alpha()` | planned |  | Color 5 (color-mix(), light-dark(), relative colours' alpha() and the rest): not yet |
+| `alpha()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
 | `anchor()` | planned |  | anchor positioning: not yet |
 | `anchor-size()` | planned |  | anchor positioning: not yet |
 | `asin()` | supported |  |  |
@@ -1503,13 +1503,13 @@ Reftests in css/css-page: 177/203 pass.
 | `clamp()` | supported |  |  |
 | `click()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `color()` | supported |  |  |
-| `color-interpolate()` | planned |  | Color 5 (color-mix(), light-dark(), relative colours' alpha() and the rest): not yet |
-| `color-layers()` | planned |  | Color 5 (color-mix(), light-dark(), relative colours' alpha() and the rest): not yet |
-| `color-mix()` | planned |  | Color 5 (color-mix(), light-dark(), relative colours' alpha() and the rest): not yet |
+| `color-interpolate()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
+| `color-layers()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
+| `color-mix()` | supported |  |  |
 | `conic-gradient()` | supported |  |  |
 | `content()` | supported |  |  |
 | `contrast()` | supported |  |  |
-| `contrast-color()` | planned |  | Color 5 (color-mix(), light-dark(), relative colours' alpha() and the rest): not yet |
+| `contrast-color()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
 | `control-value()` | planned |  | control-value(): not yet |
 | `cos()` | supported |  |  |
 | `counter()` | supported |  |  |
@@ -1519,9 +1519,9 @@ Reftests in css/css-page: 177/203 pass.
 | `cubic-bezier()` | supported |  |  |
 | `cycle()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `dblclick()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
-| `device-cmyk()` | planned |  | Color 5 (color-mix(), light-dark(), relative colours' alpha() and the rest): not yet |
+| `device-cmyk()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
 | `drop-shadow()` | supported |  |  |
-| `dynamic-range-limit-mix()` | planned |  | Color 5 (color-mix(), light-dark(), relative colours' alpha() and the rest): not yet |
+| `dynamic-range-limit-mix()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
 | `element()` | supported |  |  |
 | `ellipse()` | planned |  | shapes, clip-path and motion paths: not yet |
 | `env()` | supported |  |  |
@@ -1533,13 +1533,13 @@ Reftests in css/css-page: 177/203 pass.
 | `focusin()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `focusout()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `grayscale()` | supported |  |  |
-| `hdr-color()` | planned |  | Color 5 (color-mix(), light-dark(), relative colours' alpha() and the rest): not yet |
+| `hdr-color()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
 | `hsl()` | supported |  |  |
 | `hsla()` | supported |  |  |
 | `hue-rotate()` | supported |  |  |
 | `hwb()` | supported |  |  |
 | `hypot()` | supported |  |  |
-| `ictcp()` | planned |  | Color 5 (color-mix(), light-dark(), relative colours' alpha() and the rest): not yet |
+| `ictcp()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
 | `ident()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `if()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `image()` | planned |  | Images 4 and 5 (image(), cross-fade(), stripes()): not yet |
@@ -1550,13 +1550,13 @@ Reftests in css/css-page: 177/203 pass.
 | `integrity()` | planned |  | url() modifiers and url-pattern(): not yet |
 | `interpolate()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `invert()` | supported |  |  |
-| `jzazbz()` | planned |  | Color 5 (color-mix(), light-dark(), relative colours' alpha() and the rest): not yet |
-| `jzczhz()` | planned |  | Color 5 (color-mix(), light-dark(), relative colours' alpha() and the rest): not yet |
+| `jzazbz()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
+| `jzczhz()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
 | `keypress()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `lab()` | supported |  |  |
 | `lch()` | supported |  |  |
 | `leader()` | supported |  |  |
-| `light-dark()` | planned |  | Color 5 (color-mix(), light-dark(), relative colours' alpha() and the rest): not yet |
+| `light-dark()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
 | `linear()` | supported |  |  |
 | `linear-gradient()` | supported |  |  |
 | `log()` | supported |  |  |
@@ -1645,7 +1645,7 @@ Reftests in css/css-page: 177/203 pass.
 | `url-pattern()` | planned |  | url() modifiers and url-pattern(): not yet |
 | `var()` | supported |  |  |
 | `view()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
-| `wcag2()` | planned |  | Color 5 (color-mix(), light-dark(), relative colours' alpha() and the rest): not yet |
+| `wcag2()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
 | `xywh()` | planned |  | shapes, clip-path and motion paths: not yet |
 
 ## Media features

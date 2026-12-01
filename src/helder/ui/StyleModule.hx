@@ -719,10 +719,10 @@ private class Compile {
 		}
 		var c = helder.css.CssColors.parse(v);
 		if (c == null) fail(Parser.startOf(v), '${d.name}: a colour, or var(--name)');
-		var s = helder.css.CssColors.srgb(c);
-		inline function byte(x:Float):Int
-			return Std.int(Math.max(0, Math.min(255, Math.round(x))));
-		var argb = byte(c.alpha * 255) << 24 | byte(s[0]) << 16 | byte(s[1]) << 8 | byte(s[2]);
+		// (any space's, a system colour, color-mix() and relative colours resolved: one of currentcolor isn't known here)
+		var a = helder.css.CssColors.absolute(c);
+		var argb = a == null ? null : helder.css.CssRgba.argb([helder.css.CssTerm.Color(a)]);
+		if (argb == null) fail(Parser.startOf(v), '${d.name}: a colour known when compiled (not one of currentcolor)');
 		return macro $v{argb};
 	}
 
