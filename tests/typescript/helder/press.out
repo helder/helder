@@ -1,5 +1,6 @@
-0.05 rgba(64, 0, 191, 1) scale(0.975)
-0.1 rgba(128, 0, 128, 1) scale(0.95)
+0.05 rgba(64, 0, 191, 1) scale(0.975) rgba(0, 0, 0, 1) 0px 1px 2px 0px
+0.1 rgba(128, 0, 128, 1) scale(0.95) rgba(0, 0, 0, 1) 0px 2px 4px 0px
 end background-color
 end transform
-0.3 rgba(255, 0, 0, 1) scale(0.9)
+end box-shadow
+0.3 rgba(255, 0, 0, 1) scale(0.9) rgba(0, 0, 0, 1) 0px 4px 8px 0px

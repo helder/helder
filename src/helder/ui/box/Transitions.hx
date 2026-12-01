@@ -22,6 +22,8 @@ private typedef Running = {start:CssTransitionStart, begin:Float, started:Bool};
 class Transitions implements DocumentView.DocumentMotion {
 	final view:DocumentView;
 	final running = new ObjectMap<Element, {base:CssStyle, items:Array<Running>}>();
+	// (each running element's eased values now, of the properties its descendants inherit)
+	final passing = new ObjectMap<Element, Map<Int, Array<CssTerm>>>();
 	var ticking = false;
 
 	public function new(view:DocumentView)
@@ -33,7 +35,7 @@ class Transitions implements DocumentView.DocumentMotion {
 		return showing.get(el);
 
 	public function restyled(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle {
-		var s = ease(el, old, now);
+		var s = inherit(el, ease(el, old, now));
 		if (s != now) showing.set(el, s) else showing.remove(el);
 		return s;
 	}
@@ -63,12 +65,27 @@ class Transitions implements DocumentView.DocumentMotion {
 		}
 		if (items.length == 0) {
 			running.remove(el);
+			passing.remove(el);
 			return now;
 		}
 		r = {base: target, items: items};
 		running.set(el, r);
 		tick();
 		return sample(el, r);
+	}
+
+	// (an element under one whose inherited properties ease: those it inherits, its parent's eased values)
+	function inherit(el:Element, s:BoxStyle):BoxStyle {
+		var css = s.css;
+		if (css == null || s.anonymous) return s;
+		var p = el.parentElement;
+		while (p != null && !passing.exists(p)) p = p.parentElement;
+		if (p == null) return s;
+		var from = passing.get(p), target = running.get(p);
+		if (target == null) return s;
+		var values = new Map<Int, Array<CssTerm>>();
+		for (k => v in from) if (same(css.terms(cast k), target.base.terms(cast k))) values.set(k, v);
+		return values.keys().hasNext() ? new CssBoxStyle(css.with(values)) : s;
 	}
 
 	function sample(el:Element, r:{base:CssStyle, items:Array<Running>}):BoxStyle {
@@ -86,8 +103,12 @@ class Transitions implements DocumentView.DocumentMotion {
 			}
 			values.set(x.start.property, CssTransition.value(x.start, since));
 		}
+		var down = new Map<Int, Array<CssTerm>>();
+		for (k => v in values) if (CssProperties.inherits(cast k)) down.set(k, v);
+		if (down.keys().hasNext()) passing.set(el, down) else passing.remove(el);
 		if (r.items.length == 0) {
 			running.remove(el);
+			passing.remove(el);
 			return new CssBoxStyle(r.base);
 		}
 		return new CssBoxStyle(r.base.with(values));

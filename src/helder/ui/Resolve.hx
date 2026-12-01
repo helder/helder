@@ -132,7 +132,33 @@ class Resolve {
 		if (k != null) p.opacity = a.opacity + (b.opacity - a.opacity) * k;
 		k = at("transform");
 		if (k != null) p.transform = Transform.mix(a.props.transform, b.props.transform, k);
+		k = at("boxShadow");
+		if (k != null) p.shadows = mixShadows(a.props.shadows, b.props.shadows, k);
 		return make(p, b.parentText, b.madeTheme, b.kind, b.passed);
+	}
+
+	// (shadows layer by layer where both have as many, their lengths and plain colours; a missing list the
+	// other's, transparent and still; else the one or the other, halfway)
+	static function mixShadows(a:Null<Array<Style.ShadowLayer>>, b:Null<Array<Style.ShadowLayer>>, k:Float):Null<Array<Style.ShadowLayer>> {
+		if (a == null && b == null) return null;
+		function none(l:Array<Style.ShadowLayer>):Array<Style.ShadowLayer>
+			return [for (x in l) {x: 0, y: 0, blur: 0, spread: 0, color: (0 : Tint), inset: x.inset}];
+		var x = a ?? none(b), y = b ?? none(a);
+		if (x.length != y.length) return k < 0.5 ? a : b;
+		var out:Array<Style.ShadowLayer> = [];
+		for (i in 0...x.length) {
+			var p = x[i], q = y[i];
+			var lengths = [p.x, p.y, p.blur ?? 0, p.spread ?? 0, q.x, q.y, q.blur ?? 0, q.spread ?? 0];
+			var plain = switch [(p.color : Style.TintValue), (q.color : Style.TintValue)] {
+				case [Plain(c), Plain(d)]: mixArgb(c, d, k);
+				case _: null;
+			}
+			if ((p.inset == true) != (q.inset == true) || plain == null || Lambda.exists(lengths, v -> Pixels.isToken(v))) return k < 0.5 ? a : b;
+			inline function mix(u:Float, v:Float):Float
+				return u + (v - u) * k;
+			out.push({x: mix(p.x, q.x), y: mix(p.y, q.y), blur: mix(p.blur ?? 0, q.blur ?? 0), spread: mix(p.spread ?? 0, q.spread ?? 0), color: (plain : Tint), inset: q.inset});
+		}
+		return out;
 	}
 
 	static function mixArgb(x:Int, y:Int, k:Float):Int {
@@ -154,6 +180,7 @@ class Resolve {
 			case "borderColor": x.borderColor(0) != y.borderColor(0);
 			case "opacity": x.opacity != y.opacity;
 			case "transform": Std.string(x.props.transform) != Std.string(y.props.transform);
+			case "boxShadow": Std.string(x.props.shadows) != Std.string(y.props.shadows);
 			case _: false;
 		}
 	}

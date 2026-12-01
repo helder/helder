@@ -72,6 +72,7 @@ class PageHost implements DocumentHost {
 			case "opacity": Std.string(s.opacity);
 			case "background-color": colour(s.backgroundColor);
 			case "color": colour(s.text.color());
+			case "box-shadow": s.shadows == null ? "none" : [for (b in s.shadows) colour(b.color) + " " + [for (l in b.lengths) Std.string(Math.round(l * 100) / 100) + "px"].join(" ")].join(", ");
 			case "transform": s.transformed ? [for (t in s.rare.transform) term(t)].join(" ") : "none";
 			case _: null;
 		}

@@ -92,7 +92,7 @@ class CompiledTransitions implements DocumentMotion {
 	}
 
 	static final NAMES = ["background" => "background-color", "color" => "color", "borderColor" => "border-color", "opacity" => "opacity",
-		"transform" => "transform"];
+		"transform" => "transform", "boxShadow" => "box-shadow"];
 
 	function fire(el:Element, type:String, x:Easing, t:Float) {
 		var e = new TransitionEvent(type, {bubbles: true, propertyName: NAMES.get(x.property) ?? x.property, elapsedTime: type == "transitionend" ? x.duration : 0.0});

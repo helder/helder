@@ -16,5 +16,5 @@ for (const t of [0.05, 0.1, 0.3]) {
 	Clock.tick(t);
 	page.update();
 	const style = getComputedStyle(button);
-	console.log(t, style.backgroundColor, style.transform);
+	console.log(t, style.backgroundColor, style.transform, style.boxShadow);
 }
