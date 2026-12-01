@@ -1368,7 +1368,11 @@ class DocumentView {
 	public static function useImages() {
 		rasters = (url, options) -> BoxImages.data(url) != null ? BoxImages.raster(url) : options.image == null ? null : try options.image(url) catch (_:Dynamic) null;
 		pictures = (url, options) -> BoxImages.svg(url, options.load);
-		BoxImages.drawSvg = (v, p, x, y, w, h, c) -> v.paint(p, x, y, w, h, c);
+		BoxImages.drawSvg = (v, p, x, y, w, h, c) -> {
+			// (on the screen an image, drawn once (SvgImages); a PDF's its paths)
+			var u = Std.downcast((p : Dynamic), UiPainter);
+			if (u == null || !SvgImages.draw(v, u, x, y, w, h, c)) v.paint(p, x, y, w, h, c);
+		};
 	}
 }
 
