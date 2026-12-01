@@ -138,6 +138,23 @@ function tests() {
 			equals([input.value, Std.string(helder.ui.controls.TextControl.of(area) != null), Std.string(helder.ui.box.ReplacedContent.of(select) != null), Std.string(kept)],
 				["abc", "true", "true", "true"]);
 		});
+		test("an img's source chosen by its srcset and sizes at the window's pixel ratio, chosen again at another", () -> {
+			var loaded = [];
+			var page = new Page(1100, 800, null, {
+				url: "https://x.test/",
+				image: u -> {
+					loaded.push(u);
+					return new helder.canvas.Bitmap(4, 4);
+				}
+			}, @:privateAccess HtmlOpen.cascade);
+			page.scale = 2;
+			page.document.body.innerHTML = '<img src="/i?w=3840" srcset="/i?w=640 640w, /i?w=1200 1200w, /i?w=3840 3840w" sizes="(max-width: 768px) 100vw, 600px">';
+			page.update();
+			var first = loaded.copy();
+			page.scale = 1;
+			page.update();
+			equals([first.join(","), loaded[loaded.length - 1]], ["https://x.test/i?w=1200", "https://x.test/i?w=640"]);
+		});
 		test("the open world's cascade: the document's own sheets, one inserted later, a grid", () -> {
 			var page = new Page(300, 200, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;

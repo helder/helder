@@ -29,6 +29,8 @@ typedef DocumentViewOptions = {
 	?loadBytes:helder.css.CssSheet.CssSheetLoader,
 	// an image by its absolute URL
 	?image:(url:String) -> Null<Bitmap>,
+	// the device's pixels a CSS pixel (a window's scale): what srcset chooses by, what resolution queries match
+	?resolution:Float,
 	// a font file by its absolute URL (@font-face's src)
 	?font:(url:String) -> Null<Bytes>,
 	?fonts:FontMatch,
@@ -223,9 +225,13 @@ class DocumentView {
 			if (b != null) postpone(b);
 			b != null;
 		}) : null;
+		var resizedView = width != viewWidth || height != viewHeight;
 		if (styles == null || resized && restyled == null) {
 			styles = cascade(document, media, options);
 			styles.prepare(fonts, options.theme, options.font);
+			// (what an img's sizes reads: the viewport's)
+			viewWidth = width;
+			viewHeight = height;
 			build();
 			if (changes != null) {
 				changes.detach();
@@ -234,6 +240,8 @@ class DocumentView {
 		}
 		viewWidth = width;
 		viewHeight = height;
+		// (the images a srcset or a picture chose, chosen again at this size: what a sizes' vw gives)
+		if (resizedView && tree != null) tree.repick();
 		if (restyled != null) {
 			// (before the fragments go: the cut it leaves for later is the last layout's)
 			if (restyle(later(restyled), NOTHING) == TREE) build();
@@ -304,7 +312,15 @@ class DocumentView {
 		// (the controls of what is in it, before its boxes are made: the parser's, the DOM's own calls')
 		if (controls != null) quietly(document);
 		if (unstyled.length > 0) resume();
-		tree = BoxTree.of(document, styles, {contexts: options.contexts, counters: options.counters, image: image, svg: svg, shown: shown, sized: sized});
+		tree = BoxTree.of(document, styles, {
+			contexts: options.contexts,
+			counters: options.counters,
+			image: image,
+			svg: svg,
+			shown: shown,
+			sized: sized,
+			pick: picker == null ? null : el -> picker(el, viewWidth, viewHeight, options.resolution ?? 1)
+		});
 		fonts.inlines.forget();
 		fragments.clear();
 		placedRuns.clear();
@@ -953,7 +969,7 @@ class DocumentView {
 
 	// (what @media matches at this size: the options' media (its own scheme), else a screen of it in the scheme)
 	function mediaOf(width:Float, height:Float):CssMediaContext
-		return options.media ?? {type: "screen", width: width, height: height, resolution: 1, color: 8, scheme: options.scheme, prefs: options.prefs};
+		return options.media ?? {type: "screen", width: width, height: height, resolution: options.resolution ?? 1, color: 8, scheme: options.scheme, prefs: options.prefs};
 
 	// (the elements marked styled again, those their changes reach too, their
 	// boxes' styles swapped: what it takes, the most of it and redo)
@@ -1448,6 +1464,8 @@ class DocumentView {
 
 	// (images read and decoded, SVG images read: linked by what may show one, useImages; else none is)
 	static var rasters:Null<(String, DocumentViewOptions) -> Null<Bitmap>> = null;
+	// (an <img>'s source chosen: its srcset, sizes and picture, linked with the images)
+	static var picker:Null<(Element, Float, Float, Float) -> Null<String>> = null;
 	static var pictures:Null<(String, DocumentViewOptions) -> Null<helder.canvas.Svg>> = null;
 
 	// Images shown: an <img>'s, a background's (a program that makes no image element and has its styles
@@ -1457,6 +1475,7 @@ class DocumentView {
 	public static function useImages() {
 		rasters = (url, options) -> BoxImages.data(url) != null ? BoxImages.raster(url) : options.image == null ? null : try options.image(url) catch (_:Dynamic) null;
 		pictures = (url, options) -> BoxImages.svg(url, options.load);
+		picker = ImageSource.pick;
 		BoxImages.drawSvg = (v, p, x, y, w, h, c) -> {
 			// (on the screen an image, drawn once (SvgImages); a PDF's its paths)
 			var u = Std.downcast((p : Dynamic), UiPainter);

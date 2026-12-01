@@ -24,6 +24,8 @@ typedef BoxTreeOptions = {
 	?image:(url:String) -> Null<Bitmap>,
 	// an SVG image by its URL as written, where image has none
 	?svg:(url:String) -> Null<helder.canvas.Svg>,
+	// the URL an <img> shows (HTML's source selection: its srcset and sizes, its <picture>'s sources); null: its src
+	?pick:Element->Null<String>,
 	// for pages (GCPM 3): running elements out of the flow, string-set's values kept
 	?paged:Bool,
 	// a replaced content's box drawn again, laid out again (DocumentView's)
@@ -50,6 +52,9 @@ class BoxTree {
 	final contexts:Contexts;
 	final image:Null<String->Null<Bitmap>>;
 	final svg:Null<String->Null<helder.canvas.Svg>>;
+	final pick:Null<Element->Null<String>>;
+	// (the images a srcset or a picture chose, and what: chosen again at another width or pixel ratio, repick)
+	final picked:Array<{box:Box, el:Element, url:Null<String>}> = [];
 	public final counters:helder.css.CssCounting;
 	// paged: each running element (its name, its boxes, where it was: a RUNNING holder, null when inline-level)
 	public final running:Array<{name:String, box:Box, holder:Null<Box>}> = [];
@@ -73,6 +78,7 @@ class BoxTree {
 		contexts = options.contexts ?? throw "BoxTree: no formatting contexts (Contexts.all(), or an app's: DocumentApp)";
 		image = options.image;
 		svg = options.svg;
+		pick = options.pick;
 		paged = options.paged ?? false;
 		shown = options.shown;
 		sized = options.sized;
@@ -301,7 +307,7 @@ class BoxTree {
 					return;
 				}
 				if (el.namespaceURI == SVG) b.svg = styles.svg(el)
-				else if (b.flags & Box.EMBEDDED_DOCUMENT == 0) source(b, el.getAttribute(el.localName == "object" ? "data" : "src"));
+				else if (b.flags & Box.EMBEDDED_DOCUMENT == 0) source(b, chosen(b, el));
 				if (b.image == null && b.svg == null && el.localName == "object") {
 					contents(el, s, out);
 					return;
@@ -790,6 +796,33 @@ class BoxTree {
 		return url == null || url == "" || svg == null ? null : svg(url);
 
 	// (a replaced box's image: a raster, else an SVG)
+	// (an element's image's URL: an <img>'s chosen from its sources, else its src, an <object>'s data)
+	function chosen(b:Box, el:Element):Null<String> {
+		if (el.localName == "object") return el.getAttribute("data");
+		if (el.localName != "img" || pick == null) return el.getAttribute("src");
+		var url = pick(el), p = el.parentElement;
+		if (el.hasAttribute("srcset") || p != null && p.localName == "picture") picked.push({box: b, el: el, url: url});
+		return url;
+	}
+
+	// The images a srcset or a picture chose, chosen again (another width, another pixel ratio): those that change
+	// shown and laid out again (sized); whether any did.
+	public function repick():Bool {
+		if (pick == null) return false;
+		var any = false;
+		for (p in picked) {
+			var url = pick(p.el);
+			if (url == p.url) continue;
+			p.url = url;
+			p.box.image = null;
+			p.box.svg = null;
+			source(p.box, url);
+			if (sized != null) sized(p.box);
+			any = true;
+		}
+		return any;
+	}
+
 	function source(b:Box, url:Null<String>) {
 		b.image = load(url);
 		if (b.image == null) b.svg = vector(url);

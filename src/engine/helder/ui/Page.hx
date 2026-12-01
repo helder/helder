@@ -41,8 +41,23 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	public var document(get, never):Document;
 	public var width(default, null):Float;
 	public var height(default, null):Float;
-	// the window's pixels a unit
-	public var scale = 1.0;
+	// the window's pixels a unit: what the document's images are chosen by (srcset), resolution queries match
+	public var scale(default, set) = 1.0;
+
+	function set_scale(v:Float):Float {
+		if (v == scale) return v;
+		scale = v;
+		if (view == null) return v;
+		@:privateAccess view.options.resolution = v;
+		// (its media queries asked again; its images chosen again)
+		if (view.styles != null) {
+			view.remedia(view.options.prefs);
+			if (@:privateAccess view.tree != null && @:privateAccess view.tree.repick()) requestFrame();
+			stale = true;
+			requestFrame();
+		}
+		return v;
+	}
 	// the viewport's scroll
 	public var scrollX(default, null) = 0.0;
 	public var scrollY(default, null) = 0.0;
