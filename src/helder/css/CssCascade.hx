@@ -42,7 +42,7 @@ typedef CssCascadeOptions = {
 //   styles.computed(el, "before").get("content");  // terms
 class CssCascade {
 	public static function styles(doc:Document, ?options:CssCascadeOptions):CssStyles {
-		@:privateAccess CssStyles.printArea = s -> s.pageStyle(0, null, false, false).area();
+		@:privateAccess CssComputing.printArea = s -> (cast s : CssStyles).pageStyle(0, null, false, false).area();
 		CssResolver.rereads();
 		var o = options ?? {};
 		var sheets:Array<{sheet:CssSheet, media:Null<CssMedia>}> = [];

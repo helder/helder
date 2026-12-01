@@ -24,11 +24,11 @@ typedef CssCandidate = {d:CssDeclared, rank:Int, attached:Bool, layer:Int, speci
 // CssStyles makes one when no style made before fits, and keeps what it
 // works out in the element's groups.
 class CssResolver {
-	final styles:CssStyles;
+	final styles:CssComputing;
 	final parent:Null<CssStyle>;
 	final pseudo:Null<String>;
 	// (the element whose style it is: attr()'s, CssStyles sets it)
-	@:allow(helder.css.CssStyles) var element:Null<helder.dom.Element> = null;
+	@:allow(helder.css.CssComputing) var element:Null<helder.dom.Element> = null;
 	// (attr()'s substitution, Values 5 §7.7, from its arguments and the element, null where nothing substitutes:
 	// CssValues installs it where it reads an attr(), so that otherwise none of it is linked)
 	@:allow(helder.css) static var attrs:Null<(args:Array<CssValue>, el:Null<helder.dom.Element>, fallback:Array<CssValue>->Null<Array<CssValue>>) -> Null<Array<CssValue>>> = null;
@@ -44,7 +44,7 @@ class CssResolver {
 	final cyclic = new Map<String, Bool>();
 	var pairing = false;
 
-	public function new(styles:CssStyles, parent:Null<CssStyle>, pseudo:Null<String>, root:Bool, item:Bool) {
+	public function new(styles:CssComputing, parent:Null<CssStyle>, pseudo:Null<String>, root:Bool, item:Bool) {
 		this.styles = styles;
 		this.parent = parent;
 		this.pseudo = pseudo;

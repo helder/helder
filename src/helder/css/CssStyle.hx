@@ -22,7 +22,7 @@ import helder.css.CssTerm;
 class CssStyle extends CssStyleGroups {
 	// the custom properties: name to value, null for the guaranteed-invalid one
 	public final customs:Map<String, Null<Array<CssValue>>>;
-	@:allow(helder.css) final styles:CssStyles;
+	@:allow(helder.css) final styles:CssComputing;
 	@:allow(helder.css) var id = -1;
 	// the theme's tokens it read (CssStyles.theme: custom properties no element declared; null: none)
 	public var reads(default, null):Null<Array<String>> = null;
@@ -33,7 +33,7 @@ class CssStyle extends CssStyleGroups {
 	}
 
 	@:allow(helder.css)
-	function new(styles:CssStyles, groups:Array<CssGroup>, customs:Map<String, Null<Array<CssValue>>>) {
+	function new(styles:CssComputing, groups:Array<CssGroup>, customs:Map<String, Null<Array<CssValue>>>) {
 		this.styles = styles;
 		this.customs = customs;
 		for (k in 0...groups.length) setGroup(k, groups[k]);
