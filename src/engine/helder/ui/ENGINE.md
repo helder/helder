@@ -496,9 +496,14 @@ objects, 818 B a fragment. The design and where it stands:
    floats or below a br's clear), its lines laid out again into 32
    layouts reused. Done, as that rather than hit tests read from the
    fragments: the same objects gone, carets and bidi as they were.
-5. Pools and methods in BlockFlow (Space, Exclusions, Positioned; its
-   callbacks methods, not closures and captured cells). Next, after a
-   review.
+5. Pools and methods in BlockFlow: a container's floats, positioned
+   boxes and children's spaces made by a state object's methods (Block,
+   given again), a child's space given again once laid out,
+   InlineContent's dropPending inline. Done: layout 811 -> 752 MB, 50 ->
+   46 collections; closures 339k -> 168k, captured cells 2.06M -> 0.9M,
+   spaces 141k -> 103k. Left, each 3-5%: BlockLines' build and layout
+   closures (its walk, the constraints' callbacks), 1.5M short strings,
+   2.26M temporary Arrays, Exclusions and Positioned not pooled yet.
 6. Immutable fragments: children as links (child, x, y) written once, no
    adopt, spoil, save or restore; positioned boxes' static places passed
    up as offsets (LayoutNG's candidates).
