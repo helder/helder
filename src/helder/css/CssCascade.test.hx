@@ -310,6 +310,14 @@ function tests() {
 			var screen = styles('<div id=d></div>', css, {media: {type: "screen", width: 300.0, height: 200.0, resolution: 1.0, color: 8}});
 			equals(text(screen, "d", "width"), "300px");
 		});
+		test("attr() of a namespace prefix's attribute", () -> {
+			var doc = Dom.parseXml('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:c="urn:c"><style>@namespace c "urn:c"; @namespace C "urn:C"; p { background-color: attr(c|tint type(*), red); outline-color: attr(C|tint type(*), blue); color: attr(x|tint type(*), gray) }</style><p id="a" c:tint="green"/></html>');
+			var s = CssCascade.styles(doc);
+			equals(text(s, "a", "background-color"), "rgb(0, 128, 0)");
+			equals(text(s, "a", "outline-color"), "rgb(0, 0, 255)");
+			equals(text(s, "a", "color"), "rgb(128, 128, 128)");
+		});
+
 		test("palette-mix() as Fonts 4 serializes it", () -> {
 			var s = styles('<p id=a style="font-palette: palette-mix(in oklab, 30% light, dark)"></p><p id=b style="font-palette: palette-mix(in hsl shorter hue, dark 50%, light, --foo)"></p><p id=c style="font-palette: palette-mix(in lch longer hue, dark calc(50%), light)"></p><p id=d style="font-palette: palette-mix(in srgb, dark 100%)"></p>', "");
 			equals(text(s, "a", "font-palette"), "palette-mix(light 30%, dark 70%)");

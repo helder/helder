@@ -132,8 +132,9 @@ class CssSheet {
 		var p = CssGrammars.property(name);
 		if (p == null) return [];
 		if (CssStyles.usesAttr(d.value)) CssValues.typed ??= (syntax, text) -> {
-			var v = Css.values(text);
-			v.length > 0 && CssMatch.match(CssGrammars.of(Css.serialize(syntax)), v, []) != null ? v : null;
+			var v = Css.values(text), s = StringTools.trim(Css.serialize(syntax));
+			// (*: the universal syntax, any tokens)
+			v.length > 0 && (s == "*" || CssMatch.match(CssGrammars.of(s), v, []) != null) ? v : null;
 		}
 		var value = CssValues.read(name, d.value);
 		if (value == null) return [];
@@ -184,6 +185,30 @@ private class Builder {
 	public function sheet(rules:Array<CssRule>):CssSheet
 		return @:privateAccess new CssSheet(origin, options.url, block(rules, null, true));
 
+	// (attr()'s prefix|name, an @namespace prefix's: one name, {uri}name, as attr() reads it, Values 5 §7.7; an
+	// unknown prefix's names no attribute)
+	function prefixed(d:CssDeclaration):CssDeclaration {
+		if (!namespaces.prefixes.keys().hasNext() || !CssStyles.usesAttr(d.value)) return d;
+		function names(vs:Array<CssValue>):Array<CssValue>
+			return [
+				for (v in vs) switch v {
+					case Function(n, args, o, c) if (Css.lower(n) == "attr"):
+						var k = 0;
+						while (k < args.length && args[k].match(Token(_.kind => Whitespace))) k++;
+						switch args.slice(k, k + 3) {
+							case [Token(p = _.kind => Ident(prefix)), Token(_.kind => Delim("|")), Token(a = _.kind => Ident(name))]:
+								var uri = namespaces.prefixes.get(prefix) ?? "?";
+								Function(n, args.slice(0, k).concat([Token(new CssToken(Ident('{$uri}$name'), p.start, a.end))]).concat(args.slice(k + 3)), o, c);
+							case _: Function(n, names(args), o, c);
+						}
+					case Function(n, args, o, c): Function(n, names(args), o, c);
+					case Block(o, inner, c): Block(o, names(inner), c);
+					case _: v;
+				}
+			];
+		return new CssDeclaration(d.name, names(d.value), d.important, d.text, d.start, d.end);
+	}
+
 	// (layer: the enclosing layer's name, for a nested one's)
 	function block(rules:Array<CssRule>, layer:Null<String>, top:Bool):Array<CssSheetRule> {
 		var out = [];
@@ -201,7 +226,7 @@ private class Builder {
 							case Declarations(ds): all = all.concat(ds);
 							case _:
 						}
-						out.push(Style(selectors, CssSheet.compile(all)));
+						out.push(Style(selectors, CssSheet.compile([for (d in all) prefixed(d)])));
 					}
 				case At(name, prelude, body):
 					var n = Css.lower(name);

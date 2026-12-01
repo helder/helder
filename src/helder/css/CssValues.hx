@@ -170,6 +170,13 @@ class CssValues {
 	// are parsed, so that a program of compiled sheets links no tokenizer)
 	@:allow(helder.css) static var typed:Null<(syntax:Array<CssValue>, text:String) -> Null<Array<CssValue>>> = null;
 
+	// An element's attribute as attr() names it: {uri}name (a namespace prefix's, CssSheet's) or a name.
+	public static function attribute(el:helder.dom.Element, name:String):Null<String> {
+		if (!StringTools.startsWith(name, "{")) return el.getAttribute(name);
+		var close = name.indexOf("}");
+		return el.getAttributeNS(name.substring(1, close), name.substr(close + 1));
+	}
+
 	// (attr(name type(<syntax>) | unit, fallback), Values 5 §7.7: the element's attribute as the type's tokens, a
 	// number in the unit, else a string; missing or not of its type, the fallback, else nothing to substitute)
 	static function attr(args:Array<CssValue>, el:Null<helder.dom.Element>, substitute:Array<CssValue>->Null<Array<CssValue>>):Null<Array<CssValue>> {
@@ -199,7 +206,7 @@ class CssValues {
 			case _: return null;
 		}
 		// (no namespace: as getAttribute reads it, an HTML element's name lowercased; |name the null namespace's)
-		var value = el == null || name == null ? null : any ? el.getAttribute(name) : el.getAttributeNS(null, name);
+		var value = el == null || name == null ? null : any ? attribute(el, name) : el.getAttributeNS(null, name);
 		if (value == null) return fall();
 		var kind = k < head.length ? head[k] : null;
 		return switch kind {

@@ -239,8 +239,8 @@ class CssCounters implements CssCounting {
 			case Counter("pages", style) if (pages > 0): b.add(format(pages, style));
 			case Counter(name, style): b.add(format(value(name), style));
 			case Counters(name, separator, style): b.add([for (v in values(name)) format(v, style)].join(separator));
-			case Attribute(name): b.add(el.getAttribute(name) ?? "");
-			case AttributeOr(name, fallback): b.add(el.getAttribute(name) ?? fallback);
+			case Attribute(name): b.add(CssValues.attribute(el, name) ?? "");
+			case AttributeOr(name, fallback): b.add(CssValues.attribute(el, name) ?? fallback);
 			case Quote(kind): b.add(quoteAt(kind, s));
 			case ContentOf(part = "before" | "after"):
 				var p = styles.computed(el, part), items = p.generated();
@@ -339,8 +339,8 @@ class CssCounters implements CssCounting {
 			case Image(i): out.push(Image(i));
 			case Counter(name, style): text(format(value(name), style));
 			case Counters(name, separator, style): text([for (v in values(name)) format(v, style)].join(separator));
-			case Attribute(name): text(el.getAttribute(name) ?? "");
-			case AttributeOr(name, fallback): text(el.getAttribute(name) ?? fallback);
+			case Attribute(name): text(CssValues.attribute(el, name) ?? "");
+			case AttributeOr(name, fallback): text(CssValues.attribute(el, name) ?? fallback);
 			case Quote(kind): text(quote(kind, s));
 			case StringValue(name, which): out.push(StringValue(name, which));
 			case RunningElement(name, which): out.push(RunningElement(name, which));

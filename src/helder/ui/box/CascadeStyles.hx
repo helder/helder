@@ -7,6 +7,7 @@ import helder.css.CssProperty;
 import helder.css.CssStyle;
 import helder.css.CssStyles;
 import helder.css.CssTerm;
+import helder.css.CssValues;
 import helder.dom.Document;
 import helder.dom.Element;
 import helder.ui.box.DocumentStyles.DocumentRestyle;
@@ -109,8 +110,8 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 		var s = new StringBuf();
 		for (i in items) switch i {
 			case Text(t): s.add(t);
-			case Attribute(n): s.add(el.getAttribute(n) ?? "");
-			case AttributeOr(n, f): s.add(el.getAttribute(n) ?? f);
+			case Attribute(n): s.add(CssValues.attribute(el, n) ?? "");
+			case AttributeOr(n, f): s.add(CssValues.attribute(el, n) ?? f);
 			case _:
 		}
 		return s.toString();
