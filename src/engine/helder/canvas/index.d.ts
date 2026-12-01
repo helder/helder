@@ -1,5 +1,5 @@
 // helder.canvas for TypeScript programs (helder.typescript): the DOM's
-// Canvas 2D (helder.canvas.dom), as skia-canvas and @napi-rs/canvas have
+// Canvas 2D (helder.dom.canvas), as skia-canvas and @napi-rs/canvas have
 // it, so code written for the browser's canvas runs natively. Each class
 // is the Haxe class `__haxe` names. useGpu() draws every canvas made after
 // it on the GPU (helder.canvas.gpu), useWeb() by the browser's own canvas
@@ -8,7 +8,7 @@
 // Generated from helder's Haxe types (helder.tsc.api.Declarations: node
 // tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 
-declare const __haxe: {Canvas: "helder.canvas.dom.Canvas", CanvasRenderingContext2D: "helder.canvas.dom.CanvasRenderingContext2D", Path2D: "helder.canvas.dom.Path2D", CanvasGradient: "helder.canvas.dom.CanvasGradient", CanvasPattern: "helder.canvas.dom.CanvasPattern", ImageData: "helder.canvas.dom.ImageData", DOMMatrix: "helder.canvas.dom.DOMMatrix", Image: "helder.canvas.dom.Image", TextMetrics: "helder.canvas.dom.TextMetrics", FontLibrary: "helder.canvas.dom.FontLibrary", loadImage: "helder.canvas.dom.Image.ImageLoader.load", useGpu: "helder.canvas.gpu.Gpu.use", useWeb: "helder.canvas.web.Web.use", __module: "helder.canvas.TypeScript"};
+declare const __haxe: {Canvas: "helder.dom.canvas.Canvas", CanvasRenderingContext2D: "helder.dom.canvas.CanvasRenderingContext2D", Path2D: "helder.dom.canvas.Path2D", CanvasGradient: "helder.dom.canvas.CanvasGradient", CanvasPattern: "helder.dom.canvas.CanvasPattern", ImageData: "helder.dom.canvas.ImageData", DOMMatrix: "helder.dom.canvas.DOMMatrix", Image: "helder.dom.canvas.Image", TextMetrics: "helder.dom.canvas.TextMetrics", FontLibrary: "helder.dom.canvas.FontLibrary", loadImage: "helder.dom.canvas.Image.ImageLoader.load", useGpu: "helder.canvas.gpu.Gpu.use", useWeb: "helder.canvas.web.Web.use", __module: "helder.canvas.TypeScript"};
 
 // A canvas as skia-canvas's and @napi-rs/canvas's (and the browser's
 // OffscreenCanvas): `new Canvas(width, height)`, its 2D context

@@ -1,4 +1,4 @@
-package helder.canvas.dom;
+package helder.dom.canvas;
 
 // The browser's DOMMatrix, its 2D part (a to f, m11 to m42): what
 // getTransform gives, setTransform and a pattern's setTransform take. The

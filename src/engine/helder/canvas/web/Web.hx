@@ -11,7 +11,7 @@ class Web {
 		// program keeping the class linked its browser imports through the
 		// painter's dispatch, which macOS can't load: the canvas lane's)
 		#if (hxmc.target == "wasm32-wasi")
-		helder.canvas.dom.Canvas.backend = (w, h) -> new WebCanvas(w, h);
+		helder.dom.canvas.Canvas.backend = (w, h) -> new WebCanvas(w, h);
 		#else
 		throw "useWeb: a web build's (wasm32-wasi)";
 		#end

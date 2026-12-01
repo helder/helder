@@ -1,5 +1,10 @@
-package helder.canvas.dom;
+package helder.dom.canvas;
 
+import helder.canvas.Blend.Blender;
+import helder.canvas.Gradient.ConicGradient;
+import helder.canvas.Gradient.LinearGradient;
+import helder.canvas.Gradient.RadialGradient;
+import helder.canvas.Stroke.Dash;
 import haxe.io.Bytes;
 import helder.canvas.Blend;
 import helder.canvas.Gradient;
@@ -813,7 +818,7 @@ class CanvasRenderingContext2D {
 }
 
 // A fill or stroke style: a colour, a gradient or a pattern
-@:allow(helder.canvas.dom)
+@:allow(helder.dom.canvas)
 private class Style {
 	var color = 0xFF000000;
 	var object:Dynamic = null;
@@ -857,7 +862,7 @@ private class Style {
 	}
 }
 
-@:allow(helder.canvas.dom)
+@:allow(helder.dom.canvas)
 private class DrawState {
 	public var fill = new Style();
 	public var stroke = new Style();
@@ -937,7 +942,7 @@ private class DrawState {
 // CSS's font shorthand as Canvas 2D reads it: style, variant, weight,
 // stretch, the size (px, pt, em of 10px...), a line height (ignored), the
 // families
-@:allow(helder.canvas.dom)
+@:allow(helder.dom.canvas)
 private class FontSpec {
 	public var size = 10.0;
 	public var weight = 400;
@@ -1010,7 +1015,7 @@ private class FontSpec {
 
 // A context's text: the font's faces, a layout kept and reset for each
 // text, the glyphs' outlines
-@:allow(helder.canvas.dom)
+@:allow(helder.dom.canvas)
 private class Text {
 	static var shared:Null<Text> = null;
 
@@ -1123,7 +1128,7 @@ private class Text {
 // CSS's filter property as helder.canvas's filters: blur, brightness,
 // contrast, drop-shadow, grayscale, hue-rotate, invert, opacity, saturate,
 // sepia (null: none, or a value that does not parse)
-@:allow(helder.canvas.dom)
+@:allow(helder.dom.canvas)
 private class Effects {
 	public static function parse(v:String):Null<Array<helder.canvas.Filter>> {
 		var t = StringTools.trim(v);

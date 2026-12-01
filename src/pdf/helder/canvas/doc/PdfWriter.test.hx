@@ -183,8 +183,8 @@ function tests() {
 		});
 
 		test("a shadow's copy is not text: each character once", () -> {
-			var c = new helder.canvas.dom.Canvas(200, 60), ctx = c.getContext("2d");
-			helder.canvas.dom.FontLibrary.use("DejaVu Test", ["tests/canvas/fonts/DejaVuSans-pdf.ttf"]);
+			var c = new helder.dom.canvas.Canvas(200, 60), ctx = c.getContext("2d");
+			helder.dom.canvas.FontLibrary.use("DejaVu Test", ["tests/canvas/fonts/DejaVuSans-pdf.ttf"]);
 			ctx.font = "20px 'DejaVu Test'";
 			ctx.shadowColor = "rgba(0,0,0,0.5)";
 			ctx.shadowBlur = 4;

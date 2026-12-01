@@ -495,7 +495,10 @@ typescript (the JS runtime), native.
 engine change, not a move): an SVG image a document through the engine,
 canvas's Svg and SvgBuild then deleted; the engine's agent, with the speed
 work. Owed with it: one colour parser (core's CssColor, which Color and
-Canvas 2D read, and css's CssColors).
+Canvas 2D read, and css's CssColors). And with it the document's `<canvas>` as
+an HTMLCanvasElement whose `getContext('2d')` is helder.dom.canvas's
+CanvasRenderingContext2D (canvas/dom moved into dom in part 4; the
+element's wiring an engine change).
 
 **After it, the web shape one library at a time** (each its own item):
 `fetch` over the platform HTTP stacks (NSURLSession, WinHTTP, Android's,

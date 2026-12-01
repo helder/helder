@@ -1,4 +1,4 @@
-package helder.canvas.dom;
+package helder.dom.canvas;
 
 // The browser's CanvasGradient: linear, radial or conic (a context's
 // createLinearGradient...), its stops added with CSS colours

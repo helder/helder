@@ -1,4 +1,4 @@
-package helder.canvas.dom;
+package helder.dom.canvas;
 
 // The browser's TextMetrics (measureText): the advance, the ink's box
 // from the alignment point, the font's and the em box's ascent and

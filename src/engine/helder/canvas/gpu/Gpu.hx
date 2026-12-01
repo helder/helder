@@ -5,6 +5,6 @@ package helder.canvas.gpu;
 // apart, so that a program that never calls it keeps no GPU code.
 class Gpu {
 	public static function use() {
-		helder.canvas.dom.Canvas.backend = (w, h) -> new GpuCanvas(w, h);
+		helder.dom.canvas.Canvas.backend = (w, h) -> new GpuCanvas(w, h);
 	}
 }

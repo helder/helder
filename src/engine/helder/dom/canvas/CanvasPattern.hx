@@ -1,4 +1,4 @@
-package helder.canvas.dom;
+package helder.dom.canvas;
 
 // The browser's CanvasPattern: an image repeated (createPattern), placed by setTransform
 class CanvasPattern {

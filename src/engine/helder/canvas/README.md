@@ -326,7 +326,7 @@ helder's) decoded at the size shown, kept in the document's image cache. The
 canvas-web lane checks a PNG and a JPEG, at full and half size, against
 helder's decoders (tests/canvas/WebDecode.hx).
 
-## The DOM facade: `helder.canvas.dom`
+## The DOM facade: `helder.dom.canvas`
 
 The browser's Canvas 2D on the core, shaped like skia-canvas and
 @napi-rs/canvas, so code written for the browser runs natively; a layer

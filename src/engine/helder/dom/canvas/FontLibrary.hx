@@ -1,4 +1,4 @@
-package helder.canvas.dom;
+package helder.dom.canvas;
 
 import helder.text.FontFile;
 

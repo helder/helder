@@ -1,4 +1,4 @@
-package helder.canvas.dom;
+package helder.dom.canvas;
 
 // CSS colours as Canvas 2D reads and writes them: rgb(), rgba(), hsl()
 // and hsla() by CSS Color 4's grammar exactly (the legacy comma form or

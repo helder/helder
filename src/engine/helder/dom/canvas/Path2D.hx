@@ -1,5 +1,6 @@
-package helder.canvas.dom;
+package helder.dom.canvas;
 
+import helder.canvas.SvgPath;
 import helder.canvas.Path;
 
 // The browser's Path2D: a path of its own, filled, stroked or clipped by

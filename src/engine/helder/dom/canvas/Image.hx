@@ -1,4 +1,4 @@
-package helder.canvas.dom;
+package helder.dom.canvas;
 
 // An image as skia-canvas's and @napi-rs/canvas's Image: set src to a
 // file's path (or a data: URL), and it is decoded (helder.image: PNG,
