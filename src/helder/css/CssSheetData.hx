@@ -137,6 +137,12 @@ private class Writer extends CssPackedWriter {
 				str(p.syntax);
 				bool(p.inherits);
 				nlist(p.initial, value);
+			case Keyframes(k):
+				str(k.name);
+				list(k.frames, f -> {
+					list(f.offsets, float);
+					list(f.declarations, declared);
+				});
 		}
 	}
 
@@ -462,6 +468,12 @@ private class Reader extends CssPacked {
 			case 9:
 				var name = str(), syntax = str(), inherits = bool();
 				CssSheetRule.Property({name: name, syntax: syntax, inherits: inherits, initial: nlist(value)});
+			case 10:
+				var name = str();
+				CssSheetRule.Keyframes({name: name, frames: list(() -> {
+					var offsets = list(float);
+					({offsets: offsets, declarations: list(declared)} : CssSheet.CssKeyframe);
+				})});
 			case _:
 				var families = list(str), values = new Map<String, Map<String, Array<Int>>>();
 				for (_ in 0...uint()) {

@@ -43,6 +43,12 @@ typedef CssFontPaletteValues = {name:String, descriptors:Array<CssDeclaration>}
 // name's values
 typedef CssFontFeatureValues = {families:Array<String>, values:Map<String, Map<String, Array<Int>>>}
 
+// An @keyframes rule (Animations 1 §3): its name and its keyframes, each at its offsets (0 to 1) with its
+// declarations (an animation-timing-function the easing from it; !important ones and the other animation-* left out)
+typedef CssKeyframes = {name:String, frames:Array<CssKeyframe>}
+
+typedef CssKeyframe = {offsets:Array<Float>, declarations:Array<CssDeclared>}
+
 enum CssSheetRule {
 	Style(selectors:Array<CssSelector>, declarations:Array<CssDeclared>);
 	Media(media:CssMedia, rules:Array<CssSheetRule>);
@@ -55,6 +61,7 @@ enum CssSheetRule {
 	FontPaletteValues(palette:CssFontPaletteValues);
 	FontFeatureValues(values:CssFontFeatureValues);
 	Property(rule:helder.css.CssSyntax.CssPropertyRule);
+	Keyframes(rule:CssKeyframes);
 }
 
 typedef CssSheetLoader = (url:String) -> Null<{bytes:haxe.io.Bytes, ?charset:String}>;
@@ -268,6 +275,14 @@ private class Builder {
 			case "page" if (body != null): [Page(page(prelude, body))];
 			case "font-face" if (body != null): [FontFace({descriptors: declarations(body), url: options.url})];
 			// (a dashed ident's name, Fonts 4 §9.1)
+			case "keyframes" | "-webkit-keyframes" if (body != null):
+				var items = [for (v in prelude) if (!v.match(Token(_.kind => Whitespace))) v];
+				var name = switch items {
+					case [Token(_.kind => Ident(n))] if (!["none", "initial", "inherit", "unset", "revert", "revert-layer", "default"].contains(Css.lower(n))): n;
+					case [Token(_.kind => Str(s))]: s;
+					case _: null;
+				}
+				name == null ? [] : [Keyframes({name: name, frames: keyframes(body)})];
 			case "property" if (body != null):
 				var items = [for (v in prelude) if (!v.match(Token(_.kind => Whitespace))) v];
 				switch items {
@@ -321,6 +336,38 @@ private class Builder {
 					if (numbers != null && numbers.length > 0) names.set(d.name, numbers);
 				}
 				out.set(type, names);
+			case _:
+		}
+		return out;
+	}
+
+	// (each keyframe block whose selectors are all from, to or percentages from 0 to 100)
+	static function keyframes(body:Array<CssRule>):Array<CssKeyframe> {
+		var out = [];
+		for (r in body) switch r {
+			case Qualified(prelude, ds, _):
+				var offsets = [];
+				for (part in Css.list(Css.serialize(prelude))) {
+					var at = switch [for (v in part) if (!v.match(Token(_.kind => Whitespace))) v] {
+						case [Token(_.kind => Ident(w))] if (Css.lower(w) == "from"): 0.0;
+						case [Token(_.kind => Ident(w))] if (Css.lower(w) == "to"): 1.0;
+						case [Token(_.kind => Percentage(n, _, _))] if (n >= 0 && n <= 100): n / 100;
+						case _: null;
+					}
+					if (at == null) {
+						offsets = null;
+						break;
+					}
+					offsets.push(at);
+				}
+				if (offsets == null || offsets.length == 0) continue;
+				var declared = [];
+				for (d in ds) if (!d.important) {
+					var n = Css.lower(d.name);
+					if (StringTools.startsWith(n, "animation") && n != "animation-timing-function") continue;
+					for (c in CssSheet.declared(d)) declared.push(c);
+				}
+				out.push({offsets: offsets, declarations: declared});
 			case _:
 		}
 		return out;

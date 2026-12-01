@@ -86,6 +86,7 @@ private function rules(list:Array<CssSheetRule>):String
 		case FontPaletteValues(p): 'font-palette-values ${p.name} ${[for (d in p.descriptors) d.name + ":" + Css.serialize(d.value)]}';
 		case FontFeatureValues(v): 'font-feature-values ${v.families} ${[for (t => names in v.values) t + ":" + [for (n => k in names) n + "=" + k]]}';
 		case Property(p): 'property ${p.name} ${p.syntax} ${p.inherits} ${p.initial == null ? "" : Css.serialize(p.initial)}';
+		case Keyframes(k): 'keyframes ${k.name} ${[for (f in k.frames) f.offsets + ":" + [for (d in f.declarations) declared(d)].join("; ")]}';
 	}].join("\n");
 
 private function selector(s:CssSelector):String
