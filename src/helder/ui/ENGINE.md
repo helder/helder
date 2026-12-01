@@ -431,7 +431,12 @@ back on the document; the "restore what was dropped" step starts here:
   1,000);
 - the top layer as a layer of its own, painted above the rest, with
   `::backdrop` boxes (BoxTree); the closed world's dialog and popover
-  sit above the rest by z-index meanwhile, not centred;
+  sit above the rest by z-index meanwhile, not centred; and the top layer
+  linked by use: today TopLayer, EventTarget.listen and its listeners are
+  reached through Element.activate (popover) from the parser's element
+  creation, so every program that parses DOM carries them (a World feature
+  from a popover attribute or dialog seen at build time, or the parser's
+  run-time path opening it);
 
 - with the paint layers: the compositor (async scroll on the display's
   rate, the system layers: Core Animation, DirectComposition, Wayland
