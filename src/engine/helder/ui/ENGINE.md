@@ -847,36 +847,96 @@ References: Chromium LayoutNG, Ladybird LibWeb, Servo/Stylo, WeasyPrint, Taffy.
 
 ### The perf lane (2026-12-01)
 
-`bun run test perf` (tests/perf/README.md): the frozen pages of tests/pages
-in helder's window and in Chromium, the same script (load, wheel, trackpad,
-thumb, hover, resize, typing), 3 runs each, medians. **Budgets:**
-tests/perf/budgets.json, helder's numbers below with room for noise, so that
-a regression fails; **no blank frame on any page, ever** (budget 0). The
-target is Chromium's. First run, one M4 Mac, other agents busy (load 6), a
-1024 x 768 window at scale 1; main thread ms a frame are means (helder: its
-thread's CPU clock; Chromium: CDP's TaskDuration):
+`bun run test perf` (tests/perf/README.md; one page:
+`PERF_PAGES=rows bun run test perf`, one phase: `PERF_PHASES=resize`): the
+frozen pages of tests/pages in helder's window and in Chromium, the same
+script (load, wheel, trackpad, thumb, hover, resize, typing, and wheel and
+trackpad with the program busy 50 ms a frame), 3 runs each, medians.
+**Budgets:** tests/perf/budgets.json, today's helder numbers with room for
+noise, so that a regression fails; **no blank frame on any page, ever**
+(budget 0: compositor frames past their tiles, frames showing what is not
+laid out). The target is Chromium's. Full run, one M4 Mac at dom 4bdfad9ec,
+other agents busy, a 1024 x 768 window at scale 1; main thread ms a frame
+are means (helder: its thread's CPU clock; Chromium: CDP's TaskDuration);
+RSS: helder's process, Chromium's renderer and GPU process:
 
-| page | load to first frame, ms | RSS after load / peak, MB (Chromium: renderer + GPU) | scroll, main thread ms a frame (wheel / thumb) | hover | resize | longest pause, ms |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| html-spec, helder | 1,403 | 944 / 1,056 | 0.3 / 1.9 | 1.0 | 7.3 | 273 |
-| html-spec, Chromium | 668 | 1,253 / 3,954 | 2.6 / 13.9 | 13.9 | 611 | 16 |
-| kitesurfing, helder | 237 | 174 / 369 | 2.4 / 5.6 | 4.9 | 33.7 | 34 |
-| kitesurfing, Chromium | 141 | 339 / 406 | 0.9 / 0.9 | 1.1 | 7.1 | 1 |
-| zen-221, helder | 36 | 96 / 156 | 0.9 / 0.6 | 0.1 | 2.4 | 2 |
-| zen-221, Chromium | 100 | 312 / 336 | 0.7 / 0.5 | 0.8 | 3.4 | 1 |
-| rows, helder | 143 | 144 / 209 | 0.8 / 1.4 | 1.0 | 14.3 | 21 |
-| rows, Chromium | 132 | 311 / 354 | 1.4 / 2.0 | 1.1 | 15.4 | 4 |
-| codeurs, helder | 517 | 408 / 1,063 | 0.4 / 2.8 | 0.7 | 139 | 40 |
-| codeurs, Chromium | 609 | 313 / 347 | 0.7 / 0.4 | 0.6 | 2.2 | 0 |
+| page | load to first frame, ms (helder / Chromium) | RSS after load, MB | RSS at peak | wheel, ms a frame | thumb | hover | resize | longest pause, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| html-spec | 1,362 / 368 | 785 / 1,253 | 996 / 3,386 | 0.8 / 2.1 | 3.4 / 9.0 | 1.2 / 10.5 | 9.9 / 448 | 322 / 7 |
+| kitesurfing | 117 / 168 | 168 / 338 | 258 / 403 | 1.3 / 0.7 | 2.0 / 1.2 | 1.2 / 0.8 | 10.7 / 8.9 | 14 / 1 |
+| united-states | 481 / 320 | 253 / 395 | 402 / 578 | 4.2 / 1.0 | 6.6 / 2.3 | 4.5 / 1.5 | 53 / 34 | 56 / 1 |
+| ar-main | 243 / 228 | 173 / 355 | 218 / 378 | 0.0 / 0.7 | 0.4 / 0.4 | 1.0 / 0.7 | 17.6 / 4.5 | 23 / 1 |
+| zen-221 | 19 / 49 | 95 / 310 | 156 / 339 | 0.6 / 0.4 | 0.4 / 0.4 | 0.1 / 0.5 | 1.6 / 2.2 | 1 / 1 |
+| zen-214 | 30 / 86 | 101 / 317 | 143 / 338 | 0.8 / 0.6 | 0.9 / 0.6 | 0.3 / 0.6 | 2.9 / 1.9 | 1 / 0 |
+| hacker-news | 38 / 52 | 103 / 310 | 144 / 338 | 0.6 / 0.6 | 0.9 / 0.3 | 0.6 / 0.7 | 3.0 / 1.5 | 2 / 0 |
+| mdn-grid | 71 / 107 | 121 / 312 | 162 / 333 | 0.1 / 0.7 | 0.2 / 2.7 | 1.2 / 0.7 | 11.9 / 4.1 | 9 / 3 |
+| codeurs | 326 / 80 | 348 / 311 | 426 / 345 | 0.5 / 0.6 | 0.7 / 0.5 | 0.9 / 0.7 | 6.0 / 2.5 | 24 / 0 |
+| rows (typing 3.1 / 3.0) | 122 / 83 | 135 / 309 | 212 / 380 | 1.1 / 1.1 | 1.9 / 2.0 | 1.5 / 0.9 | 16.4 / 11.2 | 21 / 3 |
 
+No blank frame on any page, busy phases included, since 6e2b5f5e2
+(CompositeFrame.fit): 1,119 in the busy phases over five pages before.
 (The HTML Standard's resize is cheap in helder because only what is seen
 and a screen past it is laid out again; Chromium lays out all 2.5M px.)
-Where helder is furthest behind, in order: the paint of a resize (codeurs
-137 ms a frame of paint, 1.2 GB allocated in 25 frames; kitesurfing 15 ms);
-the collector's major pauses on a long document (239 ms while scrolling,
-273 ms while resizing the HTML Standard); paint while scrolling and
-hovering a page with a sticky or fixed box (kitesurfing 2.3 to 6.3 ms of
-paint a frame: the document layer replayed, not tiled); codeurs' memory
-(116 MB live after load for a 2,323 px page, RSS 1,063 MB at peak); the
-HTML Standard's first frame (1.4 s against 0.67 s); one blank compositor
-frame on codeurs (wheel).
+**Where helder is furthest behind, in order:** (1) the collector's pauses
+on a long document: 322 ms against Chromium's 7 (the HTML Standard), 56 ms
+on United States; (2) load to the first frame: the HTML Standard 3.7
+times Chromium's, codeurs 4 times, United States 1.5; (3) resize: Arabic
+main page 3.9 times, MDN 2.9, Hacker News 2, United States and rows 1.5;
+(4) scrolling and hovering Wikipedia's long articles (a sticky header:
+the document layer replayed, not tiled): United States wheel 4.2 against
+1.0 ms, thumb 6.6 against 2.3, hover 4.5 against 1.5; (5) codeurs'
+memory, the one page over Chromium's (348 against 311 MB after load, 91
+MB live for a 2,323 px page). helder is under Chromium's RSS on every
+other page, half of it on most.
+
+**Low power** (`PERF_LOW=1`: `taskpolicy -c background`, the efficiency
+cores; budgets under `<page>:low`), five pages, helder / Chromium, main
+thread ms a frame:
+
+| page | load, ms | wheel | thumb | hover | resize | longest pause, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| html-spec | 4,649 / 364 | 0.8 / 22.7 | 7.6 / 38.2 | 1.9 / 40.9 | 11.7 / 1,505 | 499 / 860 |
+| kitesurfing | 361 / 348 | 3.3 / 2.1 | 4.7 / 3.4 | 2.2 / 2.4 | 24.5 / 31.7 | 26 / 5 |
+| zen-221 | 63 / 124 | 1.3 / 1.1 | 1.0 / 1.0 | 0.1 / 1.3 | 5.2 / 5.7 | 5 / 1 |
+| rows | 344 / 255 | 2.1 / 3.7 | 3.9 / 8.8 | 1.9 / 4.1 | 37.8 / 56.3 | 36 / 20 |
+| codeurs | 962 / 285 | 0.9 / 1.4 | 1.5 / 1.2 | 1.1 / 1.8 | 11.8 / 7.4 | 37 / 2 |
+
+On the efficiency cores helder's frames cost 1.2 to 3.2 times as much,
+Chromium's 2.6 to 5 (its many threads clamped too); helder's load suffers
+most (3 to 3.4 times: one thread). A stand-in for a weaker CPU only: the
+GPU, memory and display are the same (tests/perf/README.md).
+
+**The scroll's RSS on the HTML Standard** (DocumentWindowCheck,
+DOCUMENT_MEMORY=1 DOCUMENT_SCROLL=1, medians of 3): at 370e48830 1.56 times
+RSS after load (1,183 MB at most, 759 after load), at 1c74d0560 1.46
+(1,283; 881). The ratio rose because RSS after load fell 122 MB (the flat
+fragment steps); the peak fell 100 MB too. The longest pause rose: 449 ms
+against 270 (5 majors against 6; 1,863 against 1,551 ms paused).
+
+**Handed over (2026-12-01), for the next memory and speed work**, each
+measured with the lane:
+- The compositor, busy program: CompositeFrame.fit holds the compositor
+  at its tiles' edge, so on tiled pages (the HTML Standard, Zen Garden) it
+  draws 3 frames of its own in the busy phases where it drew 570 blank
+  ones; async scrolling there wants tiles rastered ahead
+  (Renderer.layerTiles' prefetch: one ring, one tile a frame while moving);
+  a direction-weighted prefetch three rings out was tried and cost main
+  thread time without bringing frames back. Measure: `wheel-busy`,
+  `trackpad-busy`: composited, blank, cpu.
+- Collections: App.collectIdle's full collections between turns are the
+  majors mid-scroll. Local branch `perf-handover` (worktree
+  t3-05220870): majors only after 0.5 s idle, minors after a frame past 3
+  MB: the HTML Standard's longest pause 248 -> 0.9 ms (wheel), 218 -> 6.9
+  ms (thumb), but RSS at peak 1,048 -> 1,411 MB and the frame-end minors
+  cost main thread (Kitesurfing's resize 16 -> 32 ms a frame); keep the
+  idle-only major, tune or drop the minor. Measure: longestPause, major,
+  rssMB per phase.
+- Paint reuse with sticky and fixed boxes (Page.record's `if (!any)`):
+  item (4) above; UiPainter.raster's CPU rasters keyed on geometry
+  (Backgrounds.paint's no-repeat image Pattern and gradients re-rastered at
+  each width; was codeurs' 137 ms resize before the image work).
+- Live resize: MacWindow.frameLive gives up after LIVE_WAIT (0.1 s) and
+  the last frame shows at the top left beside the window's grey; on
+  `perf-handover`, Window.fill gives the layer the window's clear colour
+  (untested on screen: a real drag is the case, the lane's resize is
+  scripted).
