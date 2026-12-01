@@ -424,8 +424,31 @@ each with its gate:
    article under 150 MB.
 4. Churn: slices that resume from their cut instead of re-walking above
    it; collection paced by allocation between busy frames. Gate: load at
-   or under 1.68 s; collections while loading down 10x; RSS while
-   dragging at most 1.5x RSS after load.
+   or under 1.68 s; collections while loading no worse than main's (the
+   user's lead, 2026-12-01: once "down 10x"); RSS while dragging at most
+   1.5x RSS after load. **Done in part** (1c74d0560): a window's paint
+   order made again from a spare one (a jump 13 -> 5 MB allocated) and a
+   collection between turns at three quarters of the live heap allocated:
+   the HTML Standard scrolled through at 1.44 times RSS after load (was
+   1.98), 6 major collections, 1.4 s paused. Loading, dom against main,
+   one Mac, the HTML Standard, a full collection between stages:
+
+   | stage | collections, main / dom | allocated, main / dom |
+   | --- | ---: | ---: |
+   | the DOM | 9 / 9 | 167 / 167 MB |
+   | styles | 16 / 16 | 272 / 273 MB |
+   | the box tree | 20 / 20 | 371 / 329 MB |
+   | the layout whole | 76 / 76 | 1,284 / 1,287 MB |
+   | a paint recorded | 7 / 7 | 149 / 149 MB |
+
+   A window's load on dom (Page): parse 111 MB, insert 285 MB, its first
+   update 512 MB (30 collections), the rest in 103 slices 1,793 MB (101
+   collections, 1.32 s), where laid out in one go it is 1,285 MB (77,
+   1.05 s): resuming from the cut is worth about a quarter of the load's
+   collections and 0.3 s. Ten times fewer would take a nursery of about
+   150 MB while loading (hxmc's own, at most 16 MB a thread; RT_MINOR_KB
+   sets it), or layout allocating less than its 1.3 GB for 380 MB kept
+   (the fragments' design, after).
 5. Paint reuse with scroll containers (PaintSpans also when the page has
    one: Page.record's `if (!any)`) and damage for layout changes; a small
    change in a fixed element re-records only it. Gate: main's dom-column
