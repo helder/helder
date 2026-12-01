@@ -250,6 +250,11 @@ export declare class Page {
 	// the focused text field's text input (helder.ui.text.TextInput's): its caret in the window, its text and
 	// selection, whether it has lines; null when none has the focus
 	textField(): { element: unknown; caret: { x: number; y: number; width: number; height: number }; text: string; start: number; end: number; multiline: boolean } | null;
+	// el brought into its nearest scroller's view (CSSOM View's scrollIntoView, main's Scrolling.reveal): block and
+	// inline "start", "center", "end" or "nearest"; margin around it; bottom, where the view ends in the window (the
+	// soft keyboard's top: the window's height less its height; < 0 the view's own end); duration, the glide's
+	// (seconds; 0 at once, < 0 by its distance)
+	scrollIntoView(el: unknown, block?: string, duration?: number, margin?: number, bottom?: number, across?: string): void;
 	// An element scrolled into view: to the top of the viewport, or a third down when out of it.
 	reveal(el: unknown, top?: boolean): void;
 	// The window's accessibility tree: the document's (DocumentAccess), under a group the window's size.

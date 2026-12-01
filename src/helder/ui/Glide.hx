@@ -9,6 +9,8 @@ package helder.ui;
 // tick (the clock's now is the last tick's, long ago when it was idle).
 class Glide {
 	public var gliding(default, null) = false;
+	// a glide's own length (seconds; 0: by its distance, Chromium's): main's ScrollGlide.fixed
+	public var fixed = 0.0;
 	// where it is heading
 	public var toX(default, null) = 0.0;
 	public var toY(default, null) = 0.0;
@@ -54,7 +56,7 @@ class Glide {
 			vy = (toY - fromY) * r;
 		}
 		var ex = tx - x, ey = ty - y, d2 = ex * ex + ey * ey;
-		length = duration(Math.max(Math.abs(ex), Math.abs(ey)));
+		length = fixed > 0 ? fixed : duration(Math.max(Math.abs(ex), Math.abs(ey)));
 		slope = d2 > 0 ? Math.max(0, Math.min(3, (vx * ex + vy * ey) / d2 * length)) : 0;
 		fromX = x;
 		fromY = y;

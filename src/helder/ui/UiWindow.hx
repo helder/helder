@@ -266,7 +266,9 @@ class UiWindow {
 
 	// (the focused text field's text input to the window: helder.ui.text's)
 	inline function textInput()
-		helder.ui.text.TextInput.send(window, page, scale);
+		texts.send(window, page, scale);
+
+	final texts = new helder.ui.text.TextInput();
 
 	function shown():Color
 		return window.transparent ? background : Color.rgb((background : Int) & 0xFFFFFF);

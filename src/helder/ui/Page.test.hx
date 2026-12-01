@@ -586,6 +586,32 @@ function tests() {
 				page.nativeBegins(vp, 50, 70, 0, 10)], [true, false, true, false]);
 		});
 
+		// (CSSOM View's scrollIntoView through the document's host, and main's keyboard reveal on it)
+		test("scrollIntoView: an element's top at the viewport's, nearest in its scroll container, above a keyboard", () -> {
+			HtmlRenderer.styleValue(null);
+			var page = new Page(200, 100);
+			var doc = page.document;
+			doc.body.setAttribute("style", "margin:0");
+			var box = doc.createElement("div"), deep = doc.createElement("div"), far = doc.createElement("div"), field = doc.createElement("div");
+			box.setAttribute("style", "height:50px;overflow:auto");
+			deep.setAttribute("style", "height:20px;margin-top:100px");
+			box.append(deep);
+			far.setAttribute("style", "height:300px");
+			field.setAttribute("style", "height:20px");
+			var after = doc.createElement("div");
+			after.setAttribute("style", "height:300px");
+			doc.body.append(box, far, field, after);
+			page.update();
+			field.scrollIntoView();
+			var top = page.scrollY;
+			deep.scrollIntoView({block: "nearest"});
+			var inBox = (page.view.scrolls.get(box) ?? [0.0, 0.0])[1];
+			page.scrollTo(0, 0);
+			// (a keyboard 60 high over the 100-point window: the field 16 points clear above it)
+			page.scrollIntoView(field, "nearest", 0, 16, 40);
+			equals([top, inBox, page.scrollY], [350, 70, 334]);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);

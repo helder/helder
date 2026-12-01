@@ -10,6 +10,9 @@ import helder.ui.box.Fragments;
 // node's border boxes from the last layout's fragments, less the page's
 // scroll; the window's size, scale and scheme
 class PageHost implements DocumentHost {
+	public function scrollIntoView(el:helder.dom.Element, block:String, across:String, smooth:Bool)
+		page.scrollIntoView(el, block, smooth ? -1 : 0, 0, -1, across);
+
 	// (no window's clipboard: the page's own)
 	final own = new helder.ui.ClipboardHost.MemoryClipboard();
 

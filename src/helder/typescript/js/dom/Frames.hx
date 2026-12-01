@@ -167,6 +167,14 @@ class Frames {
 			var b = bounds(self(t, Element));
 			return made(new Rect(b[0], b[1], b[2], b[3], true));
 		});
+		op(el, "scrollIntoView", 0, (t, a) -> {
+			var v = arg(a, 0), e = self(t, Element);
+			if (absent(v)) e.scrollIntoView() else if (Std.isOfType(v, Bool)) e.scrollIntoView(bool(v)) else {
+				var d = dict(v);
+				e.scrollIntoView({block: strOrNull(member(d, "block")), across: strOrNull(member(d, "inline")), behavior: strOrNull(member(d, "behavior"))});
+			}
+			return null;
+		});
 		op(el, "getClientRects", 0, (t, _) -> array([for (b in rects(self(t, Element))) made(new Rect(b[0], b[1], b[2], b[3], false))]));
 
 		var cs = iface("CSSStyleDeclaration", null);

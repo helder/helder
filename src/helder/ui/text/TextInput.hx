@@ -15,11 +15,24 @@ import helder.os.Window;
 // spellcheck, as main's README "Text input" has it). The fields stay drawn
 // (helder.ui.controls.TextControl); the input method's edits come back as
 // TextReplace and TextSelect (Page.replaceText, selectText), its
-// composition as TextEditing (Page.composition).
+// composition as TextEditing (Page.composition). While the soft keyboard
+// is up the focused field is kept in its nearest scroller's view above it,
+// 16 points clear, scrolled with the keyboard's animation, whenever a field
+// takes the focus or the keyboard's height changes (main's Ui.reveal and
+// Scrolling.reveal: Page.scrollIntoView, the DOM's scrollIntoView path).
 class TextInput {
+	static inline var KEYBOARD_MARGIN = 16.0;
+
+	// (the field and the keyboard's height last revealed for)
+	var revealed:Null<Element> = null;
+	var revealedAt = 0.0;
+
+	public function new() {}
+
 	// the page's focused field to its window (scale: its pixels a point), each frame
-	public static function send(window:Window, page:helder.ui.Page, scale:Float) {
+	public function send(window:Window, page:helder.ui.Page, scale:Float) {
 		var f = page.textField();
+		reveal(window, page, f == null ? null : f.element);
 		if (f == null) {
 			window.textInput(false, 0, 0, 0, 0);
 			return;
@@ -27,6 +40,20 @@ class TextInput {
 		var r = f.caret, k = scale;
 		window.textInput(true, Math.round(r.x * k), Math.round(r.y * k), Math.round(Math.max(1, r.width * k)), Math.round(r.height * k), f.text, f.start,
 			f.end, kindOf(f.element, f.multiline));
+	}
+
+	// (the keyboard up: a field newly focused, or the keyboard's height changed, kept in view above it)
+	function reveal(window:Window, page:helder.ui.Page, el:Null<Element>) {
+		var k = window.keyboard.peek();
+		if (k <= 0 || el == null) {
+			revealed = null;
+			revealedAt = 0;
+			return;
+		}
+		if (el == revealed && k == revealedAt) return;
+		revealed = el;
+		revealedAt = k;
+		page.scrollIntoView(el, "nearest", window.keyboardDuration, KEYBOARD_MARGIN, page.height - k);
 	}
 
 	// what a field takes, from its element's attributes (HTML's)

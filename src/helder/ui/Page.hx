@@ -1291,6 +1291,51 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		return {element: focused, caret: r, text: s.text, start: s.start, end: s.end, multiline: s.multiline};
 	}
 
+	// el brought into its nearest scroller's view (CSSOM View's scrollIntoView, main's Scrolling.reveal): block and
+	// inline "start", "center", "end" or "nearest"; margin around it; bottom, where the view ends in the window (the
+	// soft keyboard's top: the window's height less its height; < 0 the view's own end); duration, the glide's
+	// (seconds; 0 at once, < 0 by its distance)
+	public function scrollIntoView(el:Element, block = "start", duration = 0.0, margin = 0.0, bottom = -1.0, across = "nearest") {
+		var boxes = view.boxesOf(el);
+		if (boxes.length == 0) return;
+		var id = view.fragmentOf(boxes[0]);
+		if (id < 0) return;
+		var f = view.fragments, at = f.absolute(id), ew = f.width(id), eh = f.height(id);
+		// (its nearest scroller: a scroll container around it, else the viewport)
+		var b = boxes[0].parent;
+		while (b != null && !(b.pseudo == null && b.style.scrolls && b.parent != null && b.parent.parent != null)) b = b.parent;
+		var s:helder.ui.scroll.Scroller = viewport, ox = 0.0, oy = 0.0, top = 0.0;
+		if (b != null && view.fragmentOf(b) >= 0) {
+			var sid = view.fragmentOf(b), sa = f.absolute(sid), m = b.style.model();
+			s = scrollerOf(b);
+			ox = sa.x + m.border[3];
+			oy = sa.y + m.border[0];
+			top = oy - scrollY;
+		}
+		var vw = s.viewSize(true), vh = s.viewSize(false);
+		if (bottom >= 0) vh = Math.max(0, Math.min(vh, bottom - top));
+		function to(how:String, start:Float, size:Float, off:Float, view:Float):Float
+			return switch how {
+				case "start": start - margin;
+				case "end": start + size + margin - view;
+				case "center": start + size / 2 - view / 2;
+				case _: start - margin < off ? start - margin : start + size + margin > off + view ? Math.min(start + size + margin - view, start - margin) : off;
+			}
+		var x = to(across, at.x - ox, ew, s.scrollX, vw), y = to(block, at.y - oy, eh, s.scrollY, vh);
+		x = Math.max(0, Math.min(x, s.maxScroll(true)));
+		y = Math.max(0, Math.min(y, s.maxScroll(false)));
+		if (Math.abs(x - s.scrollX) < 0.5 && Math.abs(y - s.scrollY) < 0.5) return;
+		var g = glideOf(s == viewport ? this : @:privateAccess (cast s : PageScroller).key);
+		if (duration == 0) {
+			g.stop();
+			s.moved(x, y);
+			return;
+		}
+		g.fixed = Math.max(0, duration);
+		g.by(s.scrollX, s.scrollY, x - s.scrollX, y - s.scrollY, s.maxScroll(true), s.maxScroll(false));
+		g.fixed = 0;
+	}
+
 	// An element scrolled into view: to the top of the viewport, or a third down when out of it.
 	public function reveal(el:Element, top = false) {
 		var f = view.fragments, boxes = view.boxesOf(el);

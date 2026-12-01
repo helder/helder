@@ -265,6 +265,23 @@ class Element extends Node {
 		return a == null ? null : a.data;
 	}
 
+	// CSSOM View's scrollIntoView: true or nothing, its top at the start; false
+	// its end; an object's block and inline (across: "start", "center", "end",
+	// "nearest") and behavior ("smooth": glided); what shows the document
+	// scrolls (its host)
+	public function scrollIntoView(?options:Dynamic) {
+		var host = ownerDocument?.host;
+		if (host == null) return;
+		var block = "start", across = "nearest", smooth = false;
+		if (options == false) block = "end" else if (options != null && options != true) {
+			var o:ScrollIntoViewOptions = options;
+			block = o.block ?? "start";
+			across = o.across ?? "nearest";
+			smooth = o.behavior == "smooth";
+		}
+		host.scrollIntoView(this, block, across, smooth);
+	}
+
 	public function setAttribute(qualifiedName:String, value:String) {
 		if (!Names.validAttributeLocalName(qualifiedName)) throw new DOMException("invalid name", "InvalidCharacterError");
 		if (ns == HTML && doc.isHTML) qualifiedName = Names.lower(qualifiedName);
@@ -541,4 +558,11 @@ class Element extends Node {
 		}
 		return true;
 	}
+}
+
+// (CSSOM View's ScrollIntoViewOptions: across is its inline, a keyword in Haxe)
+typedef ScrollIntoViewOptions = {
+	var ?block:String;
+	var ?across:String;
+	var ?behavior:String;
 }
