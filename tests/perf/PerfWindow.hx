@@ -23,7 +23,7 @@ class PerfWindow {
 
 	static function main() {
 		var dir = FileSystem.absolutePath(Sys.args()[0]);
-		var script:Script.ScriptData = haxe.Json.parse(File.getContent(Sys.getEnv("PERF_SCRIPT") ?? "tests/perf/script.json"));
+		var script:PerfScript.ScriptData = haxe.Json.parse(File.getContent(Sys.getEnv("PERF_SCRIPT") ?? "tests/perf/script.json"));
 		var html = File.getContent('$dir/index.html');
 		HtmlOpen.use();
 		var w = new UiWindow({title: "PerfWindow", width: script.width, height: script.height});
@@ -65,7 +65,7 @@ class PerfWindow {
 		out.height = Math.round(@:privateAccess page.docHeight);
 		out.afterLoad = memory();
 		var compositor:Dynamic = #if helder.soft null #else @:privateAccess w.compositor #end;
-		var only = Sys.getEnv("PERF_PHASES"), phases = [for (p in Script.phases(script, w)) if (only == null || only.split(",").contains(p.name)) p], p = 0, k = -1, rssPeak = out.afterLoad.rssMB;
+		var only = Sys.getEnv("PERF_PHASES"), phases = [for (p in PerfScript.Script.phases(script, w)) if (only == null || only.split(",").contains(p.name)) p], p = 0, k = -1, rssPeak = out.afterLoad.rssMB;
 		var cur:Null<Phase> = null;
 		App.run(() -> {
 			last = Timer.stamp();
