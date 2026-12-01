@@ -115,7 +115,7 @@ class DocumentView {
 			// (two orders, one made again in turn from the other: a frame's order allocates nothing once they are
 			// as long as it)
 			var made = spareOrder != null && root >= 0 ? spareOrder.again(root, long() ? window : null, last) : root < 0 ? null : new PaintOrder(fragments, root,
-				null, order != null ? order.count + (order.count >> 3) : 0, long() ? window : null, last, null, true);
+				null, order != null ? order.count + (order.count >> 3) : 0, long() ? window : null, last, null, moverOf != null);
 			spareOrder = order;
 			order = made;
 		}
@@ -341,7 +341,7 @@ class DocumentView {
 		if (w != null && w[0] > Math.NEGATIVE_INFINITY && w[0] <= top - m / 2 && w[1] >= bottom + m / 2) return;
 		window = [top - m, bottom + m];
 		orderDue = false;
-		order = new PaintOrder(fragments, root, null, last != null ? last.count : 0, window, null, null, true);
+		order = new PaintOrder(fragments, root, null, last != null ? last.count : 0, window, null, null, moverOf != null);
 	}
 
 	// (a long document's paint order's window: Math's infinities till a paint asks)
@@ -872,7 +872,7 @@ class DocumentView {
 			case ORDER:
 				orderDue = false;
 				orderFresh = false;
-				order = new PaintOrder(fragments, root, null, 0, null, null, null, true);
+				order = new PaintOrder(fragments, root, null, 0, null, null, null, moverOf != null);
 			case _:
 		}
 	}
@@ -1175,7 +1175,7 @@ class DocumentView {
 			return;
 		}
 		bp.scrolls = scrolls;
-		bp.moved = moverMove;
+		bp.moved = moves == null ? null : moverMove;
 		if (area != null) {
 			bp.spans = spans;
 			bp.area = area;
@@ -1186,7 +1186,7 @@ class DocumentView {
 
 	// What is at (x, y): its box and the offset there (BoxTexts' position), as HitTest finds it.
 	public function hitBox(x:Float, y:Float):Null<BoxPosition>
-		return order == null ? null : HitTest.at(fragments, order, x, y, scrolls, moverMove);
+		return order == null ? null : HitTest.at(fragments, order, x, y, scrolls, moves == null ? null : moverMove);
 
 	// What is at (x, y): a text node and the offset there, or an element (offset -1).
 	public function hit(x:Float, y:Float):Null<{node:Node, offset:Int}> {
@@ -1289,7 +1289,22 @@ class DocumentView {
 
 	// The fixed or sticky box a paint order state paints (PaintOrder.MOVER), as the compositor moves it too; null:
 	// not one.
-	public function mover(state:Int):Null<Mover> {
+	public function mover(state:Int):Null<Mover>
+		return moverOf == null ? null : moverOf(this, state);
+
+	// (fixed and sticky boxes held as the page scrolls: linked where a program can have one, useMovers)
+	static var moverOf:Null<(DocumentView, Int) -> Null<Mover>> = null;
+	static var moves:Null<(DocumentView, Int) -> Array<Float>> = null;
+
+	// Fixed and sticky boxes held as their scroller scrolls (Mover), linked where a program can have one: the
+	// open world, a sheet or a style with position: fixed or sticky.
+	@:world.links("fixed and sticky boxes held as they scroll")
+	public static function useMovers() {
+		moverOf = (v, st) -> v.makeMover(st);
+		moves = (v, st) -> v.moverMoveNow(st);
+	}
+
+	function makeMover(state:Int):Null<Mover> {
 		var o = order;
 		if (o == null || o.kinds[state] != PaintOrder.MOVER) return null;
 		if (moversOf != o) {
@@ -1305,7 +1320,10 @@ class DocumentView {
 	}
 
 	// a mover state's move now: its scroller's offsets now (the viewport's, a scroll container's)
-	public function moverMove(state:Int):Array<Float> {
+	public function moverMove(state:Int):Array<Float>
+		return moves == null ? [0.0, 0.0] : moves(this, state);
+
+	function moverMoveNow(state:Int):Array<Float> {
 		var m = mover(state), out = [0.0, 0.0];
 		if (m == null) return out;
 		var o = m.scroller == null ? viewport : scrolls.get(m.scroller) ?? [0.0, 0.0];

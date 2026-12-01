@@ -84,8 +84,11 @@ class Attrs {
 	}
 
 	// (grid linked where an attribute makes one: display grid, read when the program runs)
-	public static function grids(name:String, v:Dynamic)
+	public static function grids(name:String, v:Dynamic) {
 		if (name == "display" && v != null && (Std.isOfType(v, String) ? key(v) == "grid" : (v : Display) == Grid)) Grids.use();
+		// (a sticky box held as it scrolls, where an attribute makes one)
+		if (name == "position" && v != null && (Std.isOfType(v, String) ? key(v) == "sticky" || key(v) == "fixed" : (v : Position) == Sticky)) Page.useMovers();
+	}
 
 	// whether a name is a style attribute's
 	public static function styles(name:String):Bool

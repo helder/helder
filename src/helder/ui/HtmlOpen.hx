@@ -62,6 +62,8 @@ class HtmlOpen {
 		helder.ui.flow.TableFlow.use();
 		helder.ui.flow.GridFlow.use();
 		helder.ui.box.DocumentView.useCounters();
+		// (fixed and sticky boxes held as they scroll)
+		Page.useMovers();
 		// (a background's image, colour glyphs on a CPU canvas: what a sheet may show)
 		helder.ui.box.DocumentView.useImages();
 		helder.ui.box.BoxPainter.useColours();

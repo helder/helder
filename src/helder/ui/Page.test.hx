@@ -31,6 +31,31 @@ function tests() {
 			equals([Std.string(clicks), Std.string(page.focused == b), Std.string(page.scrollY), names.join(",")], ["1", "true", "120", "Go"]);
 		});
 
+		test("the accessibility tree made again only when what it reads changed: not for a hover, nor a scroll under way", () -> {
+			var time = 100.0, was = Page.now;
+			Page.now = () -> time;
+			var page = new Page(200, 100, null, null, @:privateAccess HtmlOpen.cascade);
+			var doc = page.document;
+			doc.body.innerHTML = '<a href=x style="display:block;height:30px">one</a><div style="height:500px"></div>';
+			page.update();
+			page.update();
+			var first = page.accessTree();
+			page.pointerMove(20, 10);
+			page.update();
+			var hovered = page.accessTree();
+			page.scrollTo(0, 50);
+			page.update();
+			var scrolling = page.accessTree();
+			time += 1;
+			page.update();
+			var rested = page.accessTree();
+			doc.body.append(doc.createElement("button"));
+			page.update();
+			var changed = page.accessTree();
+			Page.now = was;
+			equals([hovered == first, scrolling == first, rested == first, changed == rested], [true, true, false, false]);
+		});
+
 		test("the device's input and the system's settings: what hover, pointer and the preference queries match, live", () -> {
 			var page = new Page(200, 100, null, null, (d, media, _) -> new helder.ui.box.CascadeStyles(helder.css.CssCascade.styles(d, {media: media})));
 			var doc = page.document;

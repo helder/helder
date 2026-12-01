@@ -25,6 +25,7 @@ class CompiledValues {
 			case "grid": macro helder.ui.flow.GridFlow.use();
 			case "table": macro helder.ui.flow.TableFlow.use();
 			case "markers": macro helder.ui.ListCounters.use();
+			case "movers": macro helder.ui.Page.useMovers();
 			case _: macro helder.ui.CompiledValues.useValues();
 		}];
 	#else

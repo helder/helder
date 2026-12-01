@@ -116,7 +116,8 @@ class DocumentChanges implements DomObserver {
 	}
 
 	public function stateChanged(el:Element, old:Int, value:Int) {
-		count++;
+		// (a hover's or a press's: nothing the accessibility tree reads)
+		if ((old ^ value) & ~(helder.dom.ElementState.HOVER | helder.dom.ElementState.ACTIVE) != 0) count++;
 		restyle.stateChanged(el, old, value);
 	}
 }

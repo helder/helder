@@ -486,7 +486,11 @@ final class Props {
 				case "outline": o.outline = v;
 				case "opacity": o.opacity = v;
 				case "overflow": o.overflow = v;
-				case "position": o.position = v;
+				case "position":
+					#if !macro
+					if (v == Sticky) Page.useMovers();
+					#end
+					o.position = v;
 				case "top": o.top = v;
 				case "right": o.right = v;
 				case "bottom": o.bottom = v;
@@ -629,8 +633,9 @@ final class Style {
 	// The style of props: the one made of the same before, else a new one.
 	public static macro function of(props:haxe.macro.Expr):haxe.macro.Expr.ExprOf<Style>
 		return switch props.expr {
-			case EObjectDecl(_) if (grid(props)): macro {
-					helder.ui.Grids.use();
+			case EObjectDecl(_) if (grid(props) || sticky(props)): macro {
+					${grid(props) ? macro helder.ui.Grids.use() : macro null};
+					${sticky(props) ? macro helder.ui.Page.useMovers() : macro null};
 					helder.ui.Style.intern(${typed(props)});
 				};
 			case EObjectDecl(_): macro helder.ui.Style.intern(${typed(props)});
@@ -694,6 +699,21 @@ final class Style {
 		}
 		sets.push(macro __props);
 		return macro @:pos(e.pos) $b{sets};
+	}
+
+	// (a literal with a position that may be sticky, its variants' too: movers linked where it is written)
+	static function sticky(e:Expr):Bool {
+		var fields = switch e.expr {
+			case EObjectDecl(f): f;
+			case _: return false;
+		}
+		for (f in fields)
+			if (sticky(f.expr) || f.field == "position" && switch f.expr.expr {
+				case EConst(CIdent("Relative" | "Absolute" | "null")): false;
+				case EField(_, "Relative" | "Absolute"): false;
+				case _: true;
+			}) return true;
+		return false;
 	}
 
 	// (a literal that says grid, its variants' too: grid layout linked where it is written)

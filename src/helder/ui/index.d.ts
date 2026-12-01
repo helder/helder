@@ -162,6 +162,9 @@ export declare class Page {
 	static html(width: number, height: number, document: unknown, options?: DocumentViewOptions): Page;
 	// the page showing a document (null: none)
 	static of(document: unknown | null): Page | null;
+	// fixed and sticky boxes held as they scroll (helder.ui.box.Mover), linked where a program can have one: the
+	// open world, a compiled sheet or a style with position fixed or sticky
+	static useMovers(): void;
 	readonly view: unknown;
 	readonly document: unknown;
 	readonly width: number;

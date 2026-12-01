@@ -187,6 +187,8 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		width = w;
 		height = h;
 		recomposite = true;
+		// (the tree's places moved)
+		Page.accessEpoch++;
 		@:privateAccess context.resized(this, w, h);
 		requestFrame();
 	}
@@ -197,6 +199,13 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	// document's changes restyled and laid out, the viewport's scroll kept in it
 	public function update() {
 		helder.view.graph.Graph.flush();
+		// (a scroll come to rest: the tree's places moved, told once; while it moves, nothing)
+		if (scrolledAt >= 0) {
+			if (Page.now() - scrolledAt >= SCROLL_REST) {
+				scrolledAt = -1;
+				Page.accessEpoch++;
+			} else requestFrame();
+		}
 		if (view.styles != null) {
 			view.watch();
 			var m = view.mutations();
@@ -325,7 +334,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		owned.set(this, true);
 		moved.set(this, Page.now());
 		recomposite = true;
-		Page.accessEpoch++;
+		scrolledAt = Page.now();
 		requestFrame();
 	}
 
@@ -547,6 +556,14 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 
 	// (a fixed or sticky box's layer, by its layer: drawn moved by it (moverLayer))
 	final moverLayers = new Map<Layer, helder.ui.box.Mover>();
+	static var drawMover:Null<(Page, Layer, helder.ui.box.Mover, Canvas, helder.ui.draw.Walk) -> Void> = null;
+
+	// fixed and sticky boxes held as they scroll (helder.ui.box.Mover), linked where a program can have one: the
+	// open world, a compiled sheet or a style with position fixed or sticky
+	public static function useMovers() {
+		helder.ui.box.DocumentView.useMovers();
+		drawMover = (p, l, m, c, w) -> p.moverLayer(l, m, c, w);
+	}
 	final moverAt = [0.0, 0.0];
 
 	// (a fixed or sticky box's layer met in its parent's: moved by its Mover at its scroller's offsets now, the
@@ -566,7 +583,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	// (a scroller's layer met in its parent's: drawn at its offset now)
 	@:noCompletion public function layer(l:Layer, c:Canvas, w:helder.ui.draw.Walk) {
 		var mv = moverLayers.get(l);
-		if (mv != null) return moverLayer(l, mv, c, w);
+		if (mv != null && drawMover != null) return drawMover(this, l, mv, c, w);
 		var o = view.scrolls.get(keys.get(l));
 		var x = o == null ? 0.0 : o[0], y = o == null ? 0.0 : o[1];
 		var q = sizes.get(l), g = composing;
@@ -1141,7 +1158,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		owned.set(this, true);
 		moved.set(this, Page.now());
 		recomposite = true;
-		Page.accessEpoch++;
+		scrolledAt = Page.now();
 		requestFrame();
 	}
 
@@ -1151,7 +1168,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		owned.set(key, true);
 		moved.set(key, Page.now());
 		recomposite = true;
-		Page.accessEpoch++;
+		scrolledAt = Page.now();
 		// (its layer drawn at its offset: nothing recorded again, but where no layer holds it)
 		if (!held.exists(key)) {
 			view.spans.fresh = true;
@@ -1539,10 +1556,20 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 
 	// The window's accessibility tree: the document's (DocumentAccess), under a group the window's size.
 	public function accessTree():AccessTree {
+		// (made again only when what it reads changed (accessEpoch), as main's Ui kept it: a frame that changed none
+		// of it, a hover's, a scroll's under way, walks nothing)
+		if (accessKept != null && accessKeptAt == Page.accessEpoch) return accessKept;
 		var parts = (accessible ??= new DocumentAccess(view, () -> {x: -scrollX, y: -scrollY})).parts() ?? [];
 		var f = focused == null ? 0 : accessible.idOf(focused);
-		return AccessTree.ofParts(width, height, parts, f);
+		accessKeptAt = Page.accessEpoch;
+		return accessKept = AccessTree.ofParts(width, height, parts, f);
 	}
+
+	var accessKept:Null<AccessTree> = null;
+	var accessKeptAt = -1;
+	// (when a scroll last moved the viewport or a scroll container; -1: at rest, told)
+	var scrolledAt = -1.0;
+	static inline var SCROLL_REST = 0.15;
 
 	public function accessAction(id:Int, action:helder.ui.access.AccessAction, ?value:String):Bool {
 		var el = accessible?.element(id);

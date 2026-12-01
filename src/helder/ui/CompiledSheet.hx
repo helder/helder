@@ -27,6 +27,7 @@ class CompiledSheet {
 				case ["display", Keyword("grid" | "inline-grid" | "grid-lanes")]: kind("grid");
 				case ["display", Keyword(k)] if (StringTools.startsWith(k, "table") || k == "inline-table"): kind("table");
 				case ["display", Keyword("list-item")]: kind("markers");
+				case ["position", Keyword("fixed" | "sticky")]: kind("movers");
 				case ["transition-duration", Dimension(v, _)] if (v > 0): why ??= "transitions (transition-duration)";
 				case _:
 			}

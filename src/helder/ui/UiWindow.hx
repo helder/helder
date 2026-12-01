@@ -262,7 +262,8 @@ class UiWindow {
 		#if (!helder.headless && hxmc.target != "wasm32-wasi")
 		presents = true;
 		#end
-		sendAccess();
+		// (the tree sent where what it reads changed: Page.accessEpoch)
+		if (Page.accessEpoch != accessSent) sendAccess();
 		textInput();
 		syncScroll();
 		if (onFrame != null) {
@@ -322,7 +323,8 @@ class UiWindow {
 		#else
 		c.present(window.surface);
 		#end
-		sendAccess();
+		// (the tree sent where what it reads changed: Page.accessEpoch)
+		if (Page.accessEpoch != accessSent) sendAccess();
 		textInput();
 		syncScroll();
 		if (onFrame != null) onFrame();
