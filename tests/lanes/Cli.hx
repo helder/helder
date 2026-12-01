@@ -61,6 +61,10 @@ class Cli {
 		expect(h, ["dev", "--target"], none, "helder dev: --target takes a value", 2);
 		expect(h, ["build", "-d", "emulator-5554"], none, "helder build: -d/--device picks a phone, emulator or simulator", 2);
 		expect(h, ["run", "tests/cli/counter", "--target", "ios-arm64"], none, "helder run: --target ios-arm64: an iPhone needs a signing identity (not yet)", 2);
+		// (helder test's filters: paths absolute or not pick files, the rest names; filters that pick no test fail)
+		var at = FileSystem.fullPath("src/helder/os");
+		expect(h, ["test", '$at/Pointers.test.hx', '$at/Seal.test.hx', "--target", "host"], none, "across 2 files");
+		expect(h, ["test", "src/helder/os/Pointers.test.hx", "no test is called this", "--target", "host"], none, "helder test: no test on host matches", 1);
 		// (helder devices: no adb on the PATH, an empty directory; then a stand-in adb)
 		rmrf("bin/cli/path");
 		mkdirs("bin/cli/path/none");

@@ -108,7 +108,7 @@ class TestCommand {
 			if (runner[i] == "-t" && runner[i + 1].length > 2 && runner[i + 1].startsWith("/") && runner[i + 1].endsWith("/")) regex = true;
 		var ts = files.filter(f -> f.ts == true);
 		files = files.filter(f -> f.ts != true);
-		generate(files, regex);
+		generate(files, regex, p.helder);
 		writeTypescriptMain(ts, p.helder);
 		var map = new Mapper(files);
 		var cp = Compiler.markup(p.defines);
@@ -144,7 +144,7 @@ class TestCommand {
 			});
 			Term.done();
 		}
-		var results = [], failed = false;
+		var results = [], failed = false, ran = new Map<String, Int>();
 		for (i in 0...steps.length) {
 			var s = steps[i], t = s.target;
 			if (s.none == true) {
@@ -158,6 +158,18 @@ class TestCommand {
 			var r = finish(b, p, runner, map);
 			results.push(Style.status(b.target, r.ok ? Ok : Fail, r.summary));
 			if (!r.ok) failed = true;
+			var n = 0, counts = ~/(\d+) (pass|skip|fail)/g;
+			counts.map(r.summary, m -> {
+				n += Std.parseInt(m.matched(1)) ?? 0;
+				"";
+			});
+			ran.set(t, (ran.get(t) ?? 0) + n);
+		}
+		// (filters that pick no test, on a target that built: a failure, not "0 tests")
+		var picked = names.length > 0 || runner.contains("-t");
+		if (picked && !failed) for (t => n in ran) if (n == 0) {
+			Term.err(Style.status("error", Fail, 'helder test: no test on $t matches ' + filters.join(" ")));
+			failed = true;
 		}
 		if (targets.length > 1) {
 			Term.out("");
@@ -286,7 +298,7 @@ class TestCommand {
 
 	// the links, stale ones removed, and the main (written only when it changed:
 	// the module cache keeps it)
-	static function generate(files:Array<TestFile>, regex:Bool) {
+	static function generate(files:Array<TestFile>, regex:Bool, helder:String) {
 		var wanted = [for (f in files) f.linked => true];
 		function clean(dir:String)
 			for (n in (try FileSystem.readDirectory(dir) catch (_:Dynamic) [])) {
@@ -300,12 +312,17 @@ class TestCommand {
 			mkdirs(Path.directory(f.linked));
 			Link.make(f.real, f.linked);
 		}
-		writeMain("HelderTestMain", files, regex);
-		writeMain("HelderTestInterp", files.filter(f -> f.interp), regex);
+		var font = Link.relative(FileSystem.fullPath('$helder/helder/text/fonts/Inter.ttf'), FileSystem.fullPath("."));
+		writeMain("HelderTestMain", files, regex, font);
+		writeMain("HelderTestInterp", files.filter(f -> f.interp), regex, font);
 	}
 
-	static function writeMain(name:String, files:Array<TestFile>, regex:Bool) {
-		var main = ["// `helder test`'s runner: the test files linked here, in order", 'class $name {', "\tstatic function main() {"];
+	// (on wasm, which has no system fonts, helder's Inter added first: the
+	// tests that lay out text have a font whatever ran before them; font: its
+	// path from the working directory, the one directory WASI opens)
+	static function writeMain(name:String, files:Array<TestFile>, regex:Bool, font:String) {
+		var main = ["// `helder test`'s runner: the test files linked here, in order", 'class $name {', "\tstatic function main() {",
+			'\t\t#if (hxmc.target == "wasm32-wasi") helder.text.SystemFonts.get().add(sys.io.File.getBytes("${lit(font)}")); #end'];
 		for (f in files)
 			main.push('\t\thelder.test.Runner.add("${lit(f.real)}", "${lit(f.linked)}", ' + '${f.module}.tests);');
 		if (regex) main.push('\t\thelder.test.Runner.regex = p -> {\n\t\t\tvar r = new EReg(p, "");\n\t\t\ts -> r.match(s);\n\t\t};');
@@ -314,8 +331,11 @@ class TestCommand {
 		if (!FileSystem.exists(path) || File.getContent(path) != text) File.saveContent(path, text);
 	}
 
+	// (a filter as the files' paths are: relative to the working directory)
 	static function norm(p:String):String {
 		p = p.split("\\").join("/");
+		var cwd = FileSystem.fullPath(".").split("\\").join("/") + "/";
+		if (p.startsWith(cwd)) p = p.substr(cwd.length);
 		return p.startsWith("./") ? p.substr(2) : p;
 	}
 
