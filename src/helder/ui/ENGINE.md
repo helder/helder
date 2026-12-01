@@ -360,24 +360,51 @@ Glass ported); otherwise a module only that target imports
    public decided by one marker; the `*/TypeScript.hx` manifests deleted;
    `CssModule.defineTypeScript` a World fact.
 
-**Right after part 3, first: the long document's memory and speed ported
-from main** (the user's, 2026-12-01). Lost with the node world's deletion
-(dcf44ac1a): DocumentNode and the box code that held main's memory work
-went, and Page was rebuilt rather than ported. On dom the HTML Standard
-holds about 2 GB live heap (1.1–2.3 GB RSS, 1,200 collections while it
-lays out) against main's 311 MB live / 487 MB RSS (Chromium 1,044 MB);
-Wikipedia's article 228 MB. In order:
-1. Measure: main's document-window check with memory back (RSS; the live
-   heap after a full collection; the heap by kind: DOM, styles, boxes,
-   fragments, text and glyphs, images), load and first frame, on the HTML
-   Standard and a few real pages, against main's numbers and Chromium's.
-2. Port main's memory work (#466: fonts mapped, box side tables, inline
-   content cut; the resize PR's parts not yet on Page).
-3. helder.dom's Element slimmed as Node was (#580); the open world's
-   styles shared (CssSharing's hit rate there) and their size.
-4. The collector's churn in the slices.
-Gates: the HTML Standard at or under main's 487 MB RSS and at least its
-speed; a Wikipedia article under 150 MB.
+**Right after part 3, first: speed and memory brought back to main's**
+(the user's, 2026-12-01; from a read-only audit of origin/main against
+dom). The engine's own memory work (#466, 6f6c8cda3: fonts mapped, box
+side tables, inline content cut, fragments as vectors) is still in
+box/flow/text; what dcf44ac1a took is the host side (Ui, DocumentNode,
+Mover, LayerSplit, virtual lists), and what dom added costs too. The
+baseline is main's exact layout, not its estimated one (311 MB live came
+from #471's estimated heights, which #482 removed): about 620 MB live and
+790 MB RSS for the HTML Standard, to measure again on origin/main. In order,
+each with its gate:
+1. Measure, no port: main's document-window with memory, on origin/main
+   and on dom on the same Mac, plus a layout-only probe on both; log
+   MacAccess.active, collections, the heap by kind (DOM, styles, boxes,
+   fragments, text, access). Gate: main's real numbers, written here.
+2. The accessibility tree cached by accessEpoch, sent only when it moved,
+   no bump for a scroll that moves no tree node (main's Ui.hx:2645,
+   UiWindow.hx:520). dom walks the whole document every frame once any
+   accessibility client has connected (MacAccess.active never resets);
+   then window the tree to what is seen plus a margin. Gate: with a client
+   active, a hover frame builds no tree; the heap the same with and
+   without one. (Started early, with the conformance agent's scrolling
+   fixes.)
+3. Engine regressions: the attr() hint key (CssStyles.hx:431: a string per
+   element once any rule uses attr(), and less sharing), Element slimmed
+   as Node was on main (d98fa6064), the three new Node fields (listeners,
+   script, registered) in a rare record. Gate: the HTML Standard at or
+   under main's exact-layout 619 MB live / 787 MB RSS; a Wikipedia
+   article under 150 MB.
+4. Churn: slices that resume from their cut instead of re-walking above
+   it; collection paced by allocation between busy frames. Gate: load at
+   or under 1.68 s; collections while loading down 10x; RSS while
+   dragging at most 1.5x RSS after load.
+5. Paint reuse with scroll containers (PaintSpans also when the page has
+   one: Page.record's `if (!any)`) and damage for layout changes; a small
+   change in a fixed element re-records only it. Gate: main's dom-column
+   hover 1.73/1.99 ms and typing 2.33/2.13 ms (todo/mail), toward
+   helder.ui's 1.28/1.41.
+6. Movers and the system's layers (the next item). Gate: a transform or
+   opacity transition records nothing per tick; main's
+   AsyncScrollWindowCheck and SystemLayersWindowCheck pass on Page.
+7. Live resize's gradients stretched, not rebuilt (main's Ui.hx:464);
+   `content-visibility: auto` with `contain-intrinsic-size`, or a
+   virtual-list element, for main's VirtualScroll, GridScroll and
+   HeightIndex. Gate: drag-resize at or under 4.12 ms (todo), 1,020 rows
+   scrolled at or under 1.92 ms.
 
 **Right after part 3, the system's layers ported from main** (the user's,
 2026-12-01; port first, about 6,000 lines deleted with the node world):
