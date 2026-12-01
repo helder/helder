@@ -434,9 +434,12 @@ HostState; helder.native too (its Script is linked into the programs that
 call native code). What apps linked of pack moved out of it: Der, Rsa and
 Entropy to helder.crypto, Android's permission names to
 helder.os.Permissions. Null safety runs where HELDER_NULL_SAFETY is set
-(tests/Run.hx sets it), not in users' builds. Red before part 2 and not
-its doing: the 3d lane's khrclearcoat, pack's Counter dex, dev-host's
-dylib, dev's web build, compiler-web's archived examples/todo.
+(tests/Run.hx sets it), not in users' builds. Red already at d835bdc58,
+before the restructure: the 3d lane's khrclearcoat, pack's Counter dex
+(classes.json without dex), dev-host's dylib (it asks for libc.so.6 on
+macOS), dev's web build, cli's "an edit while building" (timing);
+compiler-web, red since examples/ went, builds fixtures of its own now
+(tests/compiler-web: todo, ts-todo).
 
 **After it, the web shape one library at a time** (each its own item):
 `fetch` over the platform HTTP stacks (NSURLSession, WinHTTP, Android's,

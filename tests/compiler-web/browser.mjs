@@ -49,7 +49,7 @@ const server = createServer(async (req, res) => {
 		}
 		let file = p === '/fonts/Inter.ttf' ? font
 			: p.startsWith('/compiler-web/') ? path.join(dir, p.slice(14))
-			: p.startsWith('/src/') ? path.join(repo, p) : null;
+			: p.startsWith('/src/') || p.startsWith('/tools/') ? path.join(repo, p) : null;
 		if (!file || (file !== font && !path.resolve(file).startsWith(p.startsWith('/compiler-web/') ? dir : repo))) throw new Error('not served');
 		const headers = { 'content-type': types[path.extname(file)] ?? 'application/octet-stream' };
 		// (the toolchain's modules as brotli where the browser takes it, as a server would send them)
@@ -94,11 +94,11 @@ try {
 	numbers.start = init.ms;
 	numbers.downloaded = init.bytes;
 
-	const read = (ex) => Object.fromEntries(readdirSync(path.join(repo, 'examples', ex)).filter((f) => statSync(path.join(repo, 'examples', ex, f)).isFile())
-		.map((f) => [`/work/${ex}/${f}`, readFileSync(path.join(repo, 'examples', ex, f), 'utf8')]));
+	const read = (ex) => Object.fromEntries(readdirSync(path.join(repo, 'tests/compiler-web', ex)).filter((f) => statSync(path.join(repo, 'tests/compiler-web', ex, f)).isFile())
+		.map((f) => [`/work/${ex}/${f}`, readFileSync(path.join(repo, 'tests/compiler-web', ex, f), 'utf8')]));
 	const examples = [
-		{ ex: 'todo', file: '/work/todo/Todo.hx', title: '<text fontSize={28} fontWeight={700} color="#3b82f6">todos</text>' },
-		{ ex: 'ts-todo', file: '/work/ts-todo/app.tsx', title: '<text fontSize={28} fontWeight={700} color="#3b82f6">todos</text>' },
+		{ ex: 'todo', file: '/work/todo/Todo.hx', title: '<h1>todos</h1>' },
+		{ ex: 'ts-todo', file: '/work/ts-todo/main.tsx', title: '<h1>todos</h1>' },
 	];
 	numbers.examples = {};
 	for (const { ex, file, title } of examples) {
@@ -145,18 +145,18 @@ try {
 		check(`${ex}: its view read (Ui.getTree): the empty list's text`, t1.includes('Nothing here.'), t1.slice(0, 400));
 
 		// a literal edit: patched in the running program, nothing built
-		// (the title's colour: an attribute, bound as any read is)
-		const literal = source.replace('color="#3b82f6">todos', 'color="#ef4444">todos');
+		// (the title's text: a literal, bound as any read is)
+		const literal = source.replace('<h1>todos</h1>', '<h1>things to do</h1>');
 		const e1 = await page.evaluate(([file, text]) => window.client.edit({ [file]: text }), [file, literal]);
 		check(`${ex}: a literal edit patched, no build (${e1.ms} ms)`, e1.kind === 'patched', e1);
 		n.literalEdit = e1.ms;
 		await fh.waitForFunction((f) => window.preview.frames > f, await fh.evaluate(() => window.preview.frames), { timeout: 5000 }).catch(() => {});
 		const t2 = await tree();
-		check(`${ex}: the patched colour shown`, t2.includes('ef4444') && !t2.includes('3b82f6'), t2.slice(0, 400));
+		check(`${ex}: the patched text shown`, t2.includes('things to do') && !t2.includes('"todos"'), t2.slice(0, 400));
 
 		// a structural edit: a build's, swapped in
-		const patched = title.replace('#3b82f6', '#ef4444');
-		const structural = literal.replace(patched, patched + '<text tag="added">a structural edit</text>');
+		const patched = title.replace('todos', 'things to do');
+		const structural = literal.replace(patched, patched + '<p>a structural edit</p>');
 		const e2 = await page.evaluate(([file, text]) => window.client.edit({ [file]: text }), [file, structural]);
 		check(`${ex}: a structural edit is a build's (${e2.why})`, e2.kind === 'build', e2);
 		const b2 = await page.evaluate(async ([ex, file]) => {
@@ -172,7 +172,7 @@ try {
 		n.swap = b2.swap;
 		await fh.waitForFunction(() => window.preview.frames > 0 && window.preview.swaps > 0, null, { timeout: 20000 }).catch(() => {});
 		const t3 = await tree();
-		check(`${ex}: the new view shown, the patched colour kept`, t3.includes('a structural edit') && t3.includes('ef4444'), t3.slice(0, 400));
+		check(`${ex}: the new view shown, the patched text kept`, t3.includes('a structural edit') && t3.includes('things to do'), t3.slice(0, 400));
 		await page.evaluate((ex) => {
 			window.client.running = null;
 			const f = document.getElementById('preview-' + ex);

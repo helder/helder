@@ -205,11 +205,13 @@ export declare class Page {
 	scrollTo(x: number, y: number): void;
 	// The frame drawn on canvas: the document's part in the viewport, its scrollbar, the selection.
 	paint(canvas: unknown): void;
+	// the platform's own scrollbars, drawn where the page places them (UiWindow: macOS's); null: helder's
+	scrollbarArt: unknown | null;
 	pointerMove(x: number, y: number, id?: number, pressure?: number, at?: number): void;
 	// the pointer out of the window
 	pointerLeave(): void;
 	// true: something under it took the press
-	pointerDown(x: number, y: number, button: number, id?: number, type?: PointerType, pressure?: number, at?: number): boolean;
+	pointerDown(x: number, y: number, button: number, id?: number, type?: PointerType, pressure?: number, at?: number, mods?: number): boolean;
 	// the focused text field's caret in the window (an input method's place): null when none is
 	textCaret(): { x: number; y: number; width: number; height: number } | null;
 	pointerUp(x: number, y: number, button: number, id?: number, at?: number): void;
