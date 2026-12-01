@@ -1,5 +1,6 @@
 package helder.typescript;
 
+import helder.compiler.Roots;
 import haxe.io.Path;
 import sys.FileSystem;
 
@@ -42,7 +43,8 @@ class Generator {
 		function list(l:Array<String>)
 			return "[" + l.map(m -> haxe.Json.stringify(m)).join(", ") + "]";
 		var call = 'helder.typescript.api.Declarations.write(${list(modules)}, $check, ${list(MODULES)})';
-		var args = ["-D", "hxmc.markup-braces", "-D", DEFINE + "=" + (stamp ?? "1"), "-D", "message.reporting=classic", "-cp", source];
+		var args = ["-D", "hxmc.markup-braces", "-D", DEFINE + "=" + (stamp ?? "1"), "-D", "message.reporting=classic"];
+		args = args.concat(Roots.cps(source));
 		for (cp in cps) args = args.concat(["-cp", cp]);
 		return args.concat(["--macro", call, "--no-output", "--custom-target", "hxmc=" + Path.join([source, "..", "bin", "declarations"])]);
 	}

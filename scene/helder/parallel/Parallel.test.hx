@@ -9,7 +9,7 @@ import helder.test.Gen;
 import helder.test.Test;
 
 // helder.parallel's forms against each other (`bun run helder test
-// src/helder/parallel`, natively and as wasm32-wasi): random counts, data
+// scene/helder/parallel`, natively and as wasm32-wasi): random counts, data
 // and forms, Simd and Jobs the same bits whatever the threads, Scalar (in
 // doubles) within float32's rounding, the reductions the same bits on any
 // number of threads. The compile-time rules' rejections are the parallel

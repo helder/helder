@@ -25,7 +25,7 @@ worth a tag. What it must avoid are the costs those choices hide.
 
 ## 0. Where helder starts
 
-**What exists** (src/helder/scene/view, docs/graphics/3d.md):
+**What exists** (scene/helder/scene/view, docs/graphics/3d.md):
 
 - **`<Scene>`** (`SceneTags.Scene`) is a ui node: a box in ui's layout
   drawing a `World` into a texture of its size. Its children are scene
@@ -715,7 +715,7 @@ a program decides between them itself.
 
 `Model.of("models/hero.glb")` is already typed when compiling: its nodes,
 meshes, materials and animations are fields named from the file, so a typo
-is a compile error (src/helder/scene/render/Model.hx). r3f gets typed
+is a compile error (scene/helder/scene/render/Model.hx). r3f gets typed
 access only from gltfjsx, a code generator run on the file that writes a
 component with the nodes and materials as typed fields [28]; when the
 file changes, the component must be generated again.

@@ -1,7 +1,7 @@
 package helder.scene;
 
 // helder.scene for TypeScript programs (helder.typescript): what
-// helder/scene (src/helder/scene/index.ts, with its Node, pbr and material)
+// helder/scene (scene/helder/scene/index.ts, with its Node, pbr and material)
 // exports of helder's Haxe classes. A World of nodes (Node: helder/scene's
 // class over a node's handle, its members Script's), cameras, lights,
 // meshes (Shapes, Geometry's shapes and Curve3, MeshRenderer, InstancedMesh,

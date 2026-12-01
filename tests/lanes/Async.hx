@@ -66,7 +66,7 @@ class Async {
 
 	// (a body's rules, helder.parallel.ParallelScan's: a program each rejects,
 	// its message and line expected; then HELDER_PARALLEL's forms, each
-	// site's choice printed. The forms' tests are src/helder/parallel's, the test lane's)
+	// site's choice printed. The forms' tests are scene/helder/parallel's, the test lane's)
 	static function parallelLane() {
 		var cp = cps(["src", "tests/parallel/reject"]);
 		for (r in [

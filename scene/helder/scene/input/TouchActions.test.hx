@@ -8,7 +8,7 @@ import helder.test.Test;
 // no window: a 400 x 300 one by setSize): on-screen sticks and buttons,
 // touch zones, a look zone's drag, the ui's presses left alone, cancels,
 // and nothing allocated per step (natively and as wasm32-wasi:
-// `bun run helder test src/helder/scene --target host,wasm`).
+// `bun run helder test scene/helder/scene --target host,wasm`).
 function tests() {
 	describe("touch actions", () -> {
 		var a:InputMap = null, move:VirtualStick = null, fire:VirtualButton = null;

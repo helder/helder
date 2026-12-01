@@ -6,7 +6,7 @@ import helder.view.graph.Node;
 // Assets loaded together, for a loading screen: what a screen needs before
 // it shows (its models, textures, fonts), the rest after.
 //
-//   final menu = new AssetGroup([Asset.font("fonts/Inter.ttf"), Asset.model("ship.glb"), Asset.image("sky.jpg")]);
+//   final menu = new AssetGroup([Asset.font("fonts/Inter.ttf"), Asset.image("sky.jpg")]);
 //
 //   // markup: a bar, and the screen once all are here
 //   <view width={(menu.progress() * 100) + "%"} height={2}/>

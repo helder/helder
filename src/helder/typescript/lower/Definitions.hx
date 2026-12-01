@@ -144,7 +144,7 @@ class Definitions {
 	}
 
 	// helder/scene's material(pbr.with({...})), as Haxe's MaterialShader.material
-	// (src/helder/scene/render/MaterialShader.hx): the slot object's variants
+	// (scene/helder/scene/render/MaterialShader.hx): the slot object's variants
 	// the renderer draws with (plain, normal mapped, skinned, instanced,
 	// instanced and normal mapped; the view buffers' prepass, plain and
 	// instanced, when it replaces a slot the prepass reads), each compiled by

@@ -12,7 +12,8 @@ function tests() {
 	describe("Pointers", () -> {
 		beforeEach(() -> Pointers.reset());
 		test("the mouse is slot 0, after its own events", () -> {
-			var seen:Array<String> = [];
+			// (presses are counted for the process: earlier tests' too)
+			var seen:Array<String> = [], first = @:privateAccess Pointers.presses + 1;
 			var relay = Pointers.relay(e -> seen.push(e.kind == PointerDown ? 'pd ${e.pointer.id} ${e.pointer.buttons}' : e.kind == PointerMove ? 'pm ${e.x},${e.y}' : e.kind == PointerUp ? "pu" : e.kind == MouseDown ? "md" : e.kind == MouseUp ? "mu" : e.kind == MouseMove ? "mm" : "?"));
 			var e = mouseEvent(MouseMove, 0, 10, 20);
 			relay(e);
@@ -22,7 +23,7 @@ function tests() {
 			relay(mouseEvent(MouseUp, 3, 12, 20));
 			equals(seen, ["mm", "pm 10,20", "md", "pd 0 1", "md", "pm 12,20", "mu", "pm 12,20", "mu", "pu"]);
 			var m = Pointers.get(0);
-			assert(m.type == Mouse && !m.down && m.phase == Up && m.press == 1);
+			assert(m.type == Mouse && !m.down && m.phase == Up && m.press == first);
 		});
 		test("touches: dense slots in down order, the first primary", () -> {
 			var a = Pointers.press(null, 101, Touch, 10, 10, 1, 0), b = Pointers.press(null, 7, Touch, 50, 60, 0.5, 1);

@@ -2,7 +2,7 @@ package helder.asset;
 
 import helder.compiler.Kernel;
 
-// image(path), font, model, sound, bytes and embed's handler (src/helder/
+// image(path), font, sound, bytes and embed's handler (src/helder/
 // compiler/README.md 4), the same for both languages (Haxe's Asset.image...
 // through AssetDefinition, TypeScript's helder/asset through
 // helder.typescript.lower's Definitions): the argument a path literal

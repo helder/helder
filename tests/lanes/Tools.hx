@@ -125,8 +125,11 @@ class Tools {
 		return out;
 	}
 
+	// (src: the package's roots, package.json's haxe.classPath)
 	public static function cps(dirs:Array<String>):Array<String>
-		return [for (d in dirs) for (a in ["-cp", d]) a];
+		return [for (d in dirs) for (r in (d == "src" ? ROOTS : [d])) for (a in ["-cp", r]) a];
+
+	public static final ROOTS:Array<String> = haxe.Json.parse(File.getContent("package.json")).haxe.classPath;
 
 	// the compiler on Eval: `--run main args`
 	public static function interp(cp:Array<String>, main:String, ?args:Array<String>, ?env:Map<String, String>)

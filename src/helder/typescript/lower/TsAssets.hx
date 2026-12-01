@@ -11,7 +11,7 @@ import helder.typescript.check.Kind.*;
 import helder.typescript.check.Project;
 import helder.typescript.lower.Definitions;
 
-// helder/asset's definitions in TypeScript (image(path), font, model,
+// helder/asset's definitions in TypeScript (image(path), font,
 // sound, bytes; `import x from "./x.png" with {type: "image"}`): the file a
 // path names, beside the program's file or in the project (-D helder.root,
 // else the working directory), as Haxe's AssetMacro finds it under the
@@ -21,11 +21,11 @@ import helder.typescript.lower.Definitions;
 // (not in dev builds, which read it from disk; not when helder's CLI keeps
 // it out, -D helder.asset.keep), for the web copied beside the module.
 class TsAssets {
-	public static final KINDS = ["image", "font", "model", "sound", "bytes", "strings"];
+	public static final KINDS = ["image", "font", "sound", "bytes", "strings"];
 
 	// (an import's type attribute: the kind; the extensions each takes)
 	public static final EXTENSIONS = [
-		"image" => ["png", "jpg", "jpeg", "gif", "webp"], "font" => ["ttf", "otf"], "model" => ["glb", "gltf"], "sound" => ["wav", "ogg"]
+		"image" => ["png", "jpg", "jpeg", "gif", "webp"], "font" => ["ttf", "otf"], "sound" => ["wav", "ogg"]
 	];
 
 	// path's file (at: the call, its errors there; null when quiet and not found)

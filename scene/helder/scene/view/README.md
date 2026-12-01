@@ -95,7 +95,7 @@ Example: [Planets](/examples/planets/Planets.hx) (`helder run examples/planets/P
   <TransformGizmo of={world.root.find(picked())} mode={mode} snap={0.25}/>
   ```
 - **`<Stick>`** (`SceneTags.Stick`): an on-screen stick
-  (`helder.scene.input.VirtualStick`, bound by `InputMap`: [Input](/src/helder/scene/README.md#input))
+  (`helder.scene.input.VirtualStick`, bound by `InputMap`: [Input](/scene/helder/scene/README.md#input))
   drawn over the ui, at rest at `left`, `bottom`, under the thumb once it
   holds it; the pointer goes through it.
 - **`<Ui>`** (`SceneTags.Ui`): back to ui inside a scene, drei's `<Html>`:
@@ -107,9 +107,9 @@ Example: [Planets](/examples/planets/Planets.hx) (`helder run examples/planets/P
   HDR: bloom, the tone map, the grade), and in it the effects, each set on
   the chain while its tag is there (`<Ssao>`, `<Dof>`, `<Outline>`,
   `<Fxaa>`, `<Lut>`; a `<Show>` toggles one): typed components, their props
-  the effects' options ([Post effects](/src/helder/scene/README.md#post-effects-and-the-view-buffers)).
+  the effects' options ([Post effects](/scene/helder/scene/README.md#post-effects-and-the-view-buffers)).
 - **`pick`**: `<Scene pick="triangles">` picks by the meshes' triangles
-  (`SceneEvent`'s `normal` and `uv` the triangle's: [Picking](/src/helder/scene/README.md#picking)),
+  (`SceneEvent`'s `normal` and `uv` the triangle's: [Picking](/scene/helder/scene/README.md#picking)),
   `"bounds"` (the default) by their boxes; told when compiling, so a box
   picking by bounds links no raycaster.
 - **Errors**: `<view>` in a scene's markup is no element of
@@ -118,7 +118,7 @@ Example: [Planets](/examples/planets/Planets.hx) (`helder run examples/planets/P
 
 Elements: `node`, `mesh`, the geometry and material tags, the lights,
 `camera` (fov, near, far), `instances` (an `InstancedMesh`:
-[Instancing](/src/helder/scene/README.md#instancing)), `sprites`, `lines`, `text3d`, `lod` and the
+[Instancing](/scene/helder/scene/README.md#instancing)), `sprites`, `lines`, `text3d`, `lod` and the
 helpers; `position`, `rotation`,
 `scale`, `name`, `visible` and `outline` (the node's selection group, 0
 none: `Outline.select`, drawn by `<Outline>`) on every node.
@@ -135,13 +135,13 @@ none: `Outline.select`, drawn by `<Outline>`) on every node.
 
   A mesh of markup is one upload per geometry, and one primitive per
   geometry and material, so the same ones are one instanced draw.
-- **The geometry tags** are `Geometry`'s generators ([Geometry](/src/helder/scene/README.md#geometry)),
+- **The geometry tags** are `Geometry`'s generators ([Geometry](/scene/helder/scene/README.md#geometry)),
   their props its options: `boxGeometry`, `sphereGeometry`,
   `cylinderGeometry`, `coneGeometry`, `capsuleGeometry`, `torusGeometry`,
   `torusKnotGeometry`, `ringGeometry`, `circleGeometry`, `planeGeometry`,
   `latheGeometry` (points), `tubeGeometry` (curve). A prop's change makes
   the geometry again (structure, not motion).
-- **The material tags** are `Material`'s factories ([Materials](/src/helder/scene/README.md#materials)),
+- **The material tags** are `Material`'s factories ([Materials](/scene/helder/scene/README.md#materials)),
   their props their options: `standardMaterial`, `lambertMaterial`,
   `phongMaterial`, `toonMaterial`, `unlitMaterial`, `matcapMaterial`,
   `normalMaterial`, `depthMaterial` (near, far).
@@ -160,26 +160,26 @@ none: `Outline.select`, drawn by `<Outline>`) on every node.
   directional light's by default), `shadowSize`, `shadowBias`,
   `shadowNormalBias`, `shadowRadius`, `shadowStrength` (`Light.shadow`'s
   fields), drawn by the box's `Shadows` (given in `setup`: [Lights and
-  shadows](/src/helder/scene/README.md#shadows)):
+  shadows](/scene/helder/scene/README.md#shadows)):
 
   ```haxe
   <spotLight color={warm} intensity={30} range={12} inner={0.3} outer={0.5} castShadows shadowSize={512}/>
   ```
 - **`lod`**: a node drawn at its levels of detail (`Lod`: [Levels of
-  detail](/src/helder/scene/README.md#levels-of-detail)), `levels={[{mesh: hi, until: 0.15}, {mesh: lo}]}`,
+  detail](/scene/helder/scene/README.md#levels-of-detail)), `levels={[{mesh: hi, until: 0.15}, {mesh: lo}]}`,
   `hysteresis`, and a visible range, `begin` and `end` metres from the
   camera; made by its own `element_lod`, so a program links `Lod` only when
   its markup names one.
 - **`sprites`**: a node drawing `Sprites` (`of={set}`, `mode` `spherical`,
   `axis` or `fixed`), as `instances` draws an `InstancedMesh`.
 - **`lines`**: a node drawing `Lines` (`of={path}`, made by the program,
-  its points its own; `width`, `dashOffset`): [Lines](/src/helder/scene/README.md#lines). Its box's
+  its points its own; `width`, `dashOffset`): [Lines](/scene/helder/scene/README.md#lines). Its box's
   renderer is given a `LineRenderer`.
-- **`text3d`**: a node drawing a `Text3D` ([Text in the world](/src/helder/scene/README.md#text-in-the-world)):
+- **`text3d`**: a node drawing a `Text3D` ([Text in the world](/scene/helder/scene/README.md#text-in-the-world)):
   `of={label}`, or made of `font`, `text`, `size`, `depth`, `bevelSize`,
   `align`, `color`, `lit`, `billboard` and `castShadows` once inserted
   (again when one it is made of changes; `text` and `billboard` set on it).
-- **The helpers** ([Debugging](/src/helder/scene/README.md#debugging)): `axesHelper` (size) and
+- **The helpers** ([Debugging](/scene/helder/scene/README.md#debugging)): `axesHelper` (size) and
   `gridHelper` (size, divisions, fade, color, majorColor) at their own
   node; `boundsHelper`, `lightHelper`, `cameraHelper` (aspect) and
   `skeletonHelper` showing the node they are in (`<mesh><boundsHelper/></mesh>`);

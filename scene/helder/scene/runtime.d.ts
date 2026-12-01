@@ -1,5 +1,5 @@
 // helder.scene for TypeScript programs (helder.typescript): what
-// helder/scene (src/helder/scene/index.ts, with its Node, pbr and material)
+// helder/scene (scene/helder/scene/index.ts, with its Node, pbr and material)
 // exports of helder's Haxe classes. A World of nodes (Node: helder/scene's
 // class over a node's handle, its members Script's), cameras, lights,
 // meshes (Shapes, Geometry's shapes and Curve3, MeshRenderer, InstancedMesh,
@@ -1357,9 +1357,9 @@ export declare class Sprites extends InstancedMesh {
 //   var root = hero.instantiate(world, device);
 //   var hand = root.find(hero.nodes.LeftHand);
 //
-// helder.asset's Asset.model(path) (or Model.of(path, Lazy)) is an Asset
-// of the model instead, loaded in the background (big games, loading
-// screens: `var hero = Asset.model(path).load();` in a coroutine), its
+// Model.of(path, Lazy) is an Asset of the model instead, loaded in the
+// background (big games, loading screens: `var hero = Model.of(path,
+// Lazy).load();` in a coroutine), its
 // names typed the same, reloaded under helder dev (its meshes and
 // materials swapped in the instances: replace); Model.load(path) loads a
 // path known only at run time (an Asset, names unknown, not bundled).
@@ -3137,7 +3137,7 @@ export declare class Event {
 	mods: Array<import("helder/os").Mod>;
 }
 
-// What helder/scene's Node (src/helder/scene/index.ts, a class of the
+// What helder/scene's Node (scene/helder/scene/index.ts, a class of the
 // program's over a node's handle) calls for TypeScript programs: Node's
 // accessors and methods, whose Haxe ones are inline (a node is an Int:
 // World), as functions. A node crosses as helder/scene's Node, its id the

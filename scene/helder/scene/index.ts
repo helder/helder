@@ -1,4 +1,4 @@
-// helder.scene for TypeScript: a World of Nodes (src/helder/scene/README.md),
+// helder.scene for TypeScript: a World of Nodes (scene/helder/scene/README.md),
 // cameras, lights, meshes and materials, glTF models, the renderer, input
 // actions, and what a scene is drawn with (a window, its device, the app's
 // loop: runtime.d.ts, helder's Haxe classes), with Node, a class of
@@ -21,7 +21,7 @@
 // a Node of id 0 (isNone: the root's parent, find's nothing).
 //
 // material(pbr.with({...})) is a material's own shader, Haxe's
-// MaterialShader.material (src/helder/scene/render/MaterialShader.hx): pbr,
+// MaterialShader.material (scene/helder/scene/render/MaterialShader.hx): pbr,
 // the standard material's slot object (./pbr.ts, PbrShader.hx's), with some
 // of its slots replaced, a definition compiled with the program into the
 // variants the renderer draws with; a slot's parameters that are not the
@@ -42,13 +42,6 @@ import {
 import { type Mat4, type Quat, type Vec3 } from "helder/math";
 import type { World } from './runtime';
 
-// helder/asset's model(path): helder/scene's Model where the program has
-// helder/scene (helder.asset.Models), so helder/asset names no type of ours
-declare module "helder/asset" {
-	interface Models {
-		model: import("./runtime").Model<any, any, any, any>;
-	}
-}
 
 export {
   Mesh, Encoder, Binding, World, Camera, Light, Renderer, Shadows, Fog,

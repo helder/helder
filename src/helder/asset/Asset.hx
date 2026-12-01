@@ -11,15 +11,14 @@ import helder.view.graph.Graph;
 import helder.view.graph.Node;
 #end
 
-// A file of the program, by its path (AssetPath): an image, a font, a model,
+// A file of the program, by its path (AssetPath): an image, a font,
 // a sound or bytes. The path is checked when compiling (the file there, in
 // that case) and the file goes with every build that still uses it after
 // dead code elimination (Bundle: the executable's data on desktop, the APK's
 // assets/ on Android, the app's on iOS, beside the page on the web).
 //
 //   @:coroutine static function start() {
-//     var ship = Asset.model("models/ship.glb").load();  // suspends until loaded
-//     ship.instantiate(world, device);
+//     var sky = Asset.image("sky.jpg").load();  // suspends until loaded
 //   }
 //
 // A handle is returned at once, its load started (one per path and kind:
@@ -181,10 +180,6 @@ class Asset<T> #if !macro implements helder.view.graph.Read.Reader<T> #end {
 	@:definition public static macro function font(path:Expr):Expr
 		return AssetDefinition.forward("font", path);
 
-	// a glTF model (helder.scene.render.Model, its names typed from the
-	// file as Model.of types them: model.nodes.LeftHand)
-	@:definition public static macro function model(path:Expr):Expr
-		return AssetDefinition.forward("model", path);
 
 	// a sound file's bytes (WAV or Ogg Vorbis): helder.os.audio.Sound.decode
 	// decodes them whole (effects), Sfx.music streams Vorbis (music)

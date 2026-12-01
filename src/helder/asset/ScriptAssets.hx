@@ -4,7 +4,7 @@ import helder.async.Async;
 import helder.async.Task;
 
 // helder.asset for TypeScript programs (helder/asset): image(path), font,
-// model, sound and bytes, definitions (as Haxe's Asset.image...: the same
+// sound and bytes, definitions (as Haxe's Asset.image...: the same
 // check, AssetCheck), each a handle (Asset). Their calls are compiled: the
 // path a literal, found and bundled when the program is built
 // (helder.typescript.lower's TsAssets), the call given its key's marker
@@ -19,10 +19,6 @@ class ScriptAssets {
 	public static function font(path:String, ?file:String):Asset<helder.text.FontFile>
 		return FontAsset.load(Assets.key(path), file);
 
-	// a glTF model (helder.scene.render.Model; its names are Haxe's alone)
-	@:typescript.returns("Asset<ModelOf>")
-	public static function model(path:String, ?file:String):Asset<helder.scene.render.Model<Dynamic, Dynamic, Dynamic, Dynamic>>
-		return helder.scene.render.Model.asset(Assets.key(path), file, null, null, null, null);
 
 	// a sound file's bytes
 	public static function sound(path:String, ?file:String):Asset<haxe.io.Bytes>

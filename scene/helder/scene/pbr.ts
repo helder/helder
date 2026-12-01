@@ -1,5 +1,5 @@
 // helder.scene's standard material for TypeScript: pbr, the slot object of
-// src/helder/scene/render/PbrShader.hx in TypeScript (the same stages,
+// scene/helder/scene/render/PbrShader.hx in TypeScript (the same stages,
 // slots, options, structs and functions, helder/gfx's operators as methods),
 // so that a program's material(pbr.with({...})) compiles with the
 // program: its variants are the renderer's (plain, normal mapped, skinned,

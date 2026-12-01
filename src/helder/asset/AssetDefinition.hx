@@ -5,7 +5,7 @@ import haxe.macro.Expr;
 import helder.compiler.HaxeAdapter;
 import helder.compiler.Kernel;
 
-// Asset.image(path), font, model, sound, bytes and embed as definitions
+// Asset.image(path), font, sound, bytes and embed as definitions
 // (src/helder/compiler/README.md 4): the argument, a path literal relative
 // to the asset root, read through the definitions' kernel (anything else is
 // rejected as not static, at its position), and handled as AssetMacro has
@@ -24,7 +24,6 @@ class AssetDefinition implements Definition<HaxeAdapter, Expr> {
 		// (the check: AssetCheck's, TypeScript's the same)
 		var path = new AssetCheck(kind).generate(arg, a);
 		return switch kind {
-			case "model": AssetMacro.model(path);
 			case "strings": StringsMacro.make(path);
 			case "embed": AssetMacro.embed(path);
 			case k: AssetMacro.handle(path, k);

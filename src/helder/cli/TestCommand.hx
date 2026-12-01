@@ -1,5 +1,6 @@
 package helder.cli;
 
+import helder.compiler.Roots;
 import helder.compiler.Os;
 import helder.cli.Style.Tone;
 import haxe.io.Path;
@@ -217,7 +218,7 @@ class TestCommand {
 		var wasm = t == "wasm";
 		var exe = wasm ? '$out/ts.wasm' : Sys.systemName() == "Windows" ? '$out/ts-host.exe' : '$out/ts-host';
 		var target = (wasm ? ["-D", "hxmc.target=wasm32-wasi"] : Sys.systemName() == "Linux" ? ["-D", "hxmc.libc=glibc"] : []).concat(Os.define(wasm ? "wasm32-wasi" : Compiler.hostTarget()));
-		var words = connect.concat(Compiler.markup(p.defines)).concat(["-cp", p.helder]).concat(AssetStep.define(exe)).concat([
+		var words = connect.concat(Compiler.markup(p.defines)).concat(Roots.cps(p.helder)).concat(AssetStep.define(exe)).concat([
 			"-main", "helder.typescript.js.Seed", "-D", "helder.typescript=" + FileSystem.fullPath(TS_MAIN), "-D", "helder.root=" + FileSystem.fullPath(".").split("\\").join("/"),
 			"--custom-target", 'hxmc=$exe'
 		]).concat(target);

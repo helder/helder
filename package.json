@@ -54,10 +54,10 @@
       "types": "./src/helder/jobs/index.d.ts"
     },
     "./scene": {
-      "types": "./src/helder/scene/index.ts"
+      "types": "./scene/helder/scene/index.ts"
     },
     "./scene/view": {
-      "types": "./src/helder/scene/view/index.d.ts"
+      "types": "./scene/helder/scene/view/index.d.ts"
     },
     "./native": {
       "types": "./src/helder/native/index.ts"
@@ -75,7 +75,10 @@
   },
   "haxe": {
     "name": "helder",
-    "classPath": "src"
+    "classPath": [
+      "src",
+      "scene"
+    ]
   },
   "scripts": {
     "test": "haxe -cp tests -cp src --run Run",

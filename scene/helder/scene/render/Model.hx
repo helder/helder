@@ -28,9 +28,9 @@ import helder.scene.gltf.GltfScene;
 //   var root = hero.instantiate(world, device);
 //   var hand = root.find(hero.nodes.LeftHand);
 //
-// helder.asset's Asset.model(path) (or Model.of(path, Lazy)) is an Asset
-// of the model instead, loaded in the background (big games, loading
-// screens: `var hero = Asset.model(path).load();` in a coroutine), its
+// Model.of(path, Lazy) is an Asset of the model instead, loaded in the
+// background (big games, loading screens: `var hero = Model.of(path,
+// Lazy).load();` in a coroutine), its
 // names typed the same, reloaded under helder dev (its meshes and
 // materials swapped in the instances: replace); Model.load(path) loads a
 // path known only at run time (an Asset, names unknown, not bundled).
@@ -97,7 +97,7 @@ class Model<N, M, A, C> {
 		scene = next;
 	}
 
-	// (Asset.model's and Model.of(path, Lazy)'s loader)
+	// (Model.of(path, Lazy)'s loader)
 	@:noCompletion public static function asset<N, M, A, C>(key:String, file:Null<String>, nodes:N, meshes:M, materials:A, animations:C,
 			?physical:Map<Int, MaterialShader>):helder.asset.Asset<Model<N, M, A, C>>
 		return helder.asset.Assets.handle("model", key, _ -> new Model(helder.asset.Files.read(key, file), nodes, meshes, materials, animations, physical), (old, fresh) -> {
@@ -122,7 +122,20 @@ class Model<N, M, A, C> {
 			case {expr: EConst(CIdent("Lazy"))}: true;
 			case _: Context.error("Model.of: the mode is Lazy", mode.pos);
 		}
-		if (lazy) return helder.asset.AssetMacro.model(path);
+		if (lazy) {
+			var file = helder.asset.AssetMacro.find(path, "model");
+			helder.asset.AssetMacro.bundle(path, file, false);
+			// (its names typed from the file: a change to it types the module again)
+			Context.registerModuleDependency(Context.getLocalModule(), file);
+			var n = names(sys.io.File.getBytes(file), path, Context.currentPos());
+			var made = macro @:pos(Context.currentPos()) helder.scene.render.Model.asset(${helder.asset.AssetMacro.key(path, false)},
+				$v{helder.asset.AssetMacro.devPath(file)}, ${n.nodes}, ${n.meshes}, ${n.materials}, ${n.animations}, ${n.physical});
+			// (its extensions read when it has some: GltfExtensions)
+			return n.physical.expr.match(EConst(CIdent("null"))) ? made : macro {
+				helder.scene.gltf.GltfExtensions.install();
+				$made;
+			};
+		}
 		var file = helder.asset.AssetMacro.find(path, "model");
 		helder.asset.AssetMacro.bundle(path, file, true);
 		Context.registerModuleDependency(Context.getLocalModule(), file);

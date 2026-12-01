@@ -1,5 +1,5 @@
 // helder.scene's shading models for TypeScript: the slot objects of
-// src/helder/scene/render/shading/*.hx in TypeScript (the same slots,
+// scene/helder/scene/render/shading/*.hx in TypeScript (the same slots,
 // options, structs and functions, helder/gfx's operators as methods), so
 // that a program's material(toon.with({...})) or material(unlit.with({...}))
 // compiles with the program. Keep it in step with those files: what one

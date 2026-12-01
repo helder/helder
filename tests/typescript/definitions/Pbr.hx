@@ -1,7 +1,7 @@
 // helder.scene's standard material's variants (PbrShader.hx: the
 // renderer's five, the view buffers' prepass three), then the physical
 // material's (PhysicalShader: every glTF extension, normal mapped;
-// sheen alone), as pbr.ts prints TypeScript's (src/helder/scene/pbr.ts).
+// sheen alone), as pbr.ts prints TypeScript's (scene/helder/scene/pbr.ts).
 // (A literal below 1e-4 is printed by each runtime's Std.string: Haxe's
 // macros write 1e-06 where helder's compiler writes 0.000001; written here
 // as pbr.ts's)

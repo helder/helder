@@ -4,7 +4,7 @@ import helder.math.Mat4;
 import helder.math.Vec3;
 import helder.math.Quat;
 
-// What helder/scene's Node (src/helder/scene/index.ts, a class of the
+// What helder/scene's Node (scene/helder/scene/index.ts, a class of the
 // program's over a node's handle) calls for TypeScript programs: Node's
 // accessors and methods, whose Haxe ones are inline (a node is an Int:
 // World), as functions. A node crosses as helder/scene's Node, its id the

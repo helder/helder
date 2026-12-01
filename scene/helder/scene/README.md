@@ -17,7 +17,7 @@ These pages go from the scene graph to what draws it:
 - [Lines](#lines), [Text in the world](#text-in-the-world) and
   [Picking](#picking): lines with a width, text as geometry, rays cast
   at triangles;
-- [`<Scene>` markup](/src/helder/scene/view/README.md): the scene in helder.view's markup, inside a
+- [`<Scene>` markup](/scene/helder/scene/view/README.md): the scene in helder.view's markup, inside a
   ui;
 - [Input](#input), [Debugging](#debugging) and
   [TypeScript](#typescript).
@@ -36,7 +36,7 @@ when a program uses them. Slot materials compile at build time for
 each pass that needs them.
 
 GL ES 3.0 and WebGL2 are the portable floor. Where the device has
-[compute](../gfx/README.md#compute), the renderer can use storage
+[compute](../../../src/helder/gfx/README.md#compute), the renderer can use storage
 buffers, indirect draws and compute stages for work such as clustered
 lights and particles. Portable paths use render passes or CPU work.
 Frame paths reuse lists and buffers, and queries such as picking write
@@ -257,7 +257,7 @@ A `VertexData` is read with `position(i)`, `normal(i)`, `uv(i)`,
 material)` uploads one; `Shapes.box`, `sphere`, `capsule` and `plane` are
 the common ones at their usual sizes (`Shapes.plane` is `Geometry.plane`
 turned to face up). In markup a geometry is a tag: `<cylinderGeometry
-radiusTop={0.2} height={1}/>` ([`<Scene>` markup](/src/helder/scene/view/README.md)).
+radiusTop={0.2} height={1}/>` ([`<Scene>` markup](/scene/helder/scene/view/README.md)).
 
 Each column here is a generator, each row a shading model
 ([Materials](#materials)):
@@ -275,9 +275,9 @@ frames at equal lengths that turn as little as they can (parallel
 transport, so no flip where the curve bends back), for a tube's rings or
 a camera on rails.
 
-Tests: `src/helder/scene/render/Geometry.test.hx` (three's counts, closed
+Tests: `scene/helder/scene/render/Geometry.test.hx` (three's counts, closed
 shapes closed and wound one way round, normals unit, uvs 0 to 1, flat, the
-transforms), `src/helder/scene/math/Curve3.test.hx` (lengths, frames
+transforms), `scene/helder/scene/math/Curve3.test.hx` (lengths, frames
 without flips); the 3d lane's `primitives` frame (every generator, smooth
 with its normals as colours, flat in Lambert's light; its TypeScript twin
 the same frame).
@@ -494,10 +494,10 @@ natively (HLSL) and 300 KB as wasm32 (GLSL and WGSL)
 
 Example: [Primitives](/examples/primitives/Primitives.hx) (`helder run examples/primitives/Primitives.hx`).
 
-Tests: `src/helder/scene/render/shading/Shading.test.hx` (the slots on the
+Tests: `scene/helder/scene/render/shading/Shading.test.hx` (the slots on the
 CPU), the 3d lane's `shading` (the seven in a row) and `toon` (soft
 shadows and a point light; its TypeScript twin the same frame) frames,
-`tests/typescript/definitions/shading.ts` (src/helder/scene/shading.ts the
+`tests/typescript/definitions/shading.ts` (scene/helder/scene/shading.ts the
 same text as these).
 
 The same in TypeScript: [TypeScript](#typescript).
@@ -1075,7 +1075,7 @@ Example: [Post effects](/examples/postfx/Postfx.hx) (`helder run examples/postfx
 The high end's own: reflections on a polished floor and a mirror, god
 rays from a low sun behind a colonnade, TAA or SMAA or FXAA, the camera's
 motion blur as you orbit, and a transform gizmo on the shape clicked
-([Markup](/src/helder/scene/view/README.md)):
+([Markup](/scene/helder/scene/view/README.md)):
 
 Example: [High-end effects](/examples/highend/Highend.hx) (`helder run examples/highend/Highend.hx`).
 
@@ -1146,7 +1146,7 @@ the selected tinted), ssao, dof, tiltshift, outline (two groups, one
 behind a glass pane), fxaa, lut and effects (all at once; its probe
 draws it again and checks a frame allocates nothing: `hxmc.GcStats`),
 natively and in Chromium (`3d-web`); their CPU halves in
-`src/helder/scene/render/Effects.test.hx` (natively and as wasm32-wasi);
+`scene/helder/scene/render/Effects.test.hx` (natively and as wasm32-wasi);
 from TypeScript, `tests/typescript/helder/effects.ts`. Phase 7's: ssr,
 taa (8 jittered frames from a cut: the same still however often drawn),
 smaa, motionblur (two frames, the second's shown: the camera turning, a
@@ -1197,7 +1197,7 @@ and written each frame:
 
 Example: [Instancing stress](/examples/instancing/Instancing.hx) (`helder run examples/instancing/Instancing.hx`).
 
-Tests: `src/helder/scene/render/InstancedMesh.test.hx` (the layout, resize,
+Tests: `scene/helder/scene/render/InstancedMesh.test.hx` (the layout, resize,
 nothing allocated), the 3d lane's `instancedmesh` frame (shadows, a set
 culled), `tests/3d-ui/SceneUiCheck.hx`.
 
@@ -1278,7 +1278,7 @@ sprite changed; see-through ones are drawn after the opaque surfaces with
 the see-through instanced sets (an `Additive` halo), `Alpha`'s sorted far
 to near among themselves. Nothing is allocated a frame. In markup:
 `<sprites of={trees} mode="axis"/>`. Tests:
-`src/helder/scene/render/Sprites.test.hx` (the turn, the atlas, the
+`scene/helder/scene/render/Sprites.test.hx` (the turn, the atlas, the
 sorting, nothing allocated, natively and as wasm32-wasi), the 3d lane's
 `sprites` frame (trees on an axis, clouds sorted, additive halos).
 
@@ -1466,11 +1466,11 @@ A program drawing lines links the `LineRenderer` and its shader: 64 KB
 natively, 80 KB as wasm32 (`tests/3d/size/sizes.sh`); one that never
 makes one, nothing.
 
-In markup a line is `<lines of={path}/>` ([`<Scene>` markup](/src/helder/scene/view/README.md):
+In markup a line is `<lines of={path}/>` ([`<Scene>` markup](/scene/helder/scene/view/README.md):
 its box given a `LineRenderer`). Lines are what `DebugDraw` draws with
 ([Debugging](#debugging)).
 
-Tests: `src/helder/scene/render/DebugDraw.test.hx` (a polyline's points
+Tests: `scene/helder/scene/render/DebugDraw.test.hx` (a polyline's points
 as uploaded: its ends padded as neighbours, closed's wrapped, distances
 along it); the 3d lane's `lines` frame (each join and cap at 9 pixels, a
 ribbon 0.12 metres wide running away, a dashed ring behind a pillar, a
@@ -1530,9 +1530,9 @@ boolean ops and the unlit material's shaders; a program that already
 draws text or uses `Material.unlit` pays less.
 
 In markup: `<text3d font={face} text={score} size={0.3} billboard/>`, or
-`of={label}` for one made in code ([`<Scene>` markup](/src/helder/scene/view/README.md)).
+`of={label}` for one made in code ([`<Scene>` markup](/scene/helder/scene/view/README.md)).
 
-Tests: `src/helder/scene/render/Extrude.test.hx` (a square's and a ring's
+Tests: `scene/helder/scene/render/Extrude.test.hx` (a square's and a ring's
 solids closed and facing out, a circle's caps' area, a bevel's inset
 caps, the triangulator with two holes, a text's glyphs flat, solid,
 aligned and on two lines); the 3d lane's `text3d` frame (a word extruded,
@@ -1600,7 +1600,7 @@ raycaster.
 
 Example: [Picking](/examples/picking/Picking.hx) (`helder run examples/picking/Picking.hx`).
 
-Tests: `src/helder/scene/render/Bvh.test.hx` (against brute force on
+Tests: `scene/helder/scene/render/Bvh.test.hx` (against brute force on
 random rays at a torus knot, a soup of crossing triangles and a flat grid:
 the same nearest triangle at the same distance, every triangle by
 `intersectAll`; its leaves; packed equal to built; backs; refit; nothing
@@ -1659,7 +1659,7 @@ A cancel lets go too: the player stops. `TouchDelta` is the drag over
 the step in points times its scale (a look, not clamped); a press and
 its release within a step still count. Equal zones are one control.
 Nothing is allocated per event or per step (`changed`'s closures and the
-key sets' maps are gone). Tests: `src/helder/scene/input/TouchActions.test.hx`
+key sets' maps are gone). Tests: `scene/helder/scene/input/TouchActions.test.hx`
 (natively and as wasm32-wasi, the allocation included),
 `tests/3d/InputCheck.hx`, `<Stick>` drawn in `tests/3d-ui/SurfaceCheck.hx`.
 
@@ -1724,7 +1724,7 @@ major line every tenth, the axes red and blue, fading out at `fade`).
 Unlike `Debug`'s calls they stay in a release: a program attaching one
 wants it. In markup: `<axesHelper size={1}/>`, `<gridHelper size={10}/>`,
 `<boundsHelper/>` in a mesh, `<lightHelper/>` in a light ([`<Scene>`
-markup](/src/helder/scene/view/README.md)), their box given a `DebugDraw`.
+markup](/scene/helder/scene/view/README.md)), their box given a `DebugDraw`.
 
 What it costs a program that uses it (`tests/3d/size/sizes.sh`):
 `DebugDraw` with its calls and the line helpers, 82 KB natively and 99 KB
@@ -1733,7 +1733,7 @@ calls in a release, nothing.
 
 Example: [Debug drawing](/docs/examples/scene-debug/DebugDemo.hx) (`helder run docs/examples/scene-debug/DebugDemo.hx`).
 
-Tests: `src/helder/scene/render/DebugDraw.test.hx` (each call's segments,
+Tests: `scene/helder/scene/render/DebugDraw.test.hx` (each call's segments,
 a colour as written, the ring's capacity, nothing allocated); the 3d
 lane's `debugdraw` frame (each call, a frame allocating nothing) and
 `helpers` frame (each helper, the grid under them).
@@ -1747,7 +1747,7 @@ lane's frames and the examples' videos on the site are made this way.
 
 ## TypeScript
 
-`helder/scene` (src/helder/scene/index.ts, over its own `runtime.d.ts`,
+`helder/scene` (scene/helder/scene/index.ts, over its own `runtime.d.ts`,
 which `TypeScript.hx` declares: [helder.typescript](/src/helder/typescript/README.md))
 is this package for TypeScript programs: World, Camera, Light, Material,
 MeshRenderer, Shapes, Model, Renderer, PostProcess and its effects (Ssao,
@@ -1782,7 +1782,7 @@ Example: [World and nodes](/docs/examples/scene-nodes/Nodes.hx) (`helder run doc
 
 A material of its own is `material(pbr.with({...}))`, as Haxe's
 MaterialShader.material: `pbr` is the standard material's slot object
-(src/helder/scene/pbr.ts: PbrShader.hx in TypeScript, keep the two in
+(scene/helder/scene/pbr.ts: PbrShader.hx in TypeScript, keep the two in
 step; tests/typescript/definitions/pbr.ts checks their text is the same;
 its uniform blocks' arrays, PbrProbes' harmonics, are helder/gfx's
 `UniformArray<Vec4, 7>`, Haxe's `@:length(7)`),
@@ -1798,7 +1798,7 @@ Glow.apply(orb, {glow: bytes})
 ```
 
 The shading models are `helder/scene`'s too: `lambert`, `toon`, `phong`,
-`unlit`, `matcap`, `normals` and `depth` (src/helder/scene/shading.ts,
+`unlit`, `matcap`, `normals` and `depth` (scene/helder/scene/shading.ts,
 helder.scene.render.shading's in TypeScript, checked the same text by
 tests/typescript/definitions/shading.ts), so `material(toon.with({...}))`
 is a toon material of one's own; `Material.toon({...})` and the other

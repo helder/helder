@@ -299,7 +299,7 @@ export const Glow = lit.with({
   and the material type helder.scene renders with (`material.shader`, its
   own blocks in `material.uniforms`). examples/glow replaces two slots.
   In TypeScript `pbr` and `material` are helder/scene's: pbr the same slot
-  object written in TypeScript (src/helder/scene/pbr.ts, its variants the
+  object written in TypeScript (scene/helder/scene/pbr.ts, its variants the
   same text as PbrShader.hx's: tests/typescript/definitions/pbr.ts), and
   `material(pbr.with({...}))` a definition recognised by its import, the
   same variants and blocks as Haxe's (lower/Definitions.hx's `material`,

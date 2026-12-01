@@ -1,5 +1,6 @@
 package helder.cli;
 
+import helder.compiler.Roots;
 import helder.compiler.Os;
 import haxe.io.Path;
 import sys.FileSystem;
@@ -232,7 +233,7 @@ class Entry {
 			if (!FileSystem.exists('$beside/helder/dev/Hot.hx') && env != null && env != "") beside = env;
 			if (!FileSystem.exists('$beside/helder/dev/Hot.hx')) throw "no helder library: add helder to package.json's dependencies";
 			helder = FileSystem.fullPath(beside);
-			classPaths.push(helder);
+			for (c in Roots.roots(helder)) add(c);
 		}
 		// (helder's own sources only while they are this project's: this checkout)
 		var isLib = helder.contains("node_modules");

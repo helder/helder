@@ -1,5 +1,6 @@
 package helder.typescript;
 
+import helder.compiler.Roots;
 import haxe.io.Path;
 import sys.FileSystem;
 import helder.compiler.Compiler;
@@ -179,7 +180,7 @@ class Frontend implements helder.compiler.Plugin {
 			case a: throw 'unexpected argument $a (<compiler> <entry.ts> [-o out] [--target t] [-D name[=value]] [--cp dir] [--dump-ir file] [--roundtrip-ir] [--coverage])';
 		}
 		if (!FileSystem.exists(entry)) throw '$entry: TSHX002: input file not found';
-		var result = ["-cp", source(), "-main", "helder.typescript.js.Seed", "--custom-target", "hxmc=" + out].concat(defines);
+		var result = Roots.cps(source()).concat(["-main", "helder.typescript.js.Seed", "--custom-target", "hxmc=" + out]).concat(defines);
 		// (markup's braces read as code, as helder's CLI builds: helder.cli.Compiler.markup)
 		if (!Lambda.exists(defines, d -> d.startsWith("helder.markup-stock"))) result = result.concat(["-D", "hxmc.markup-braces"]);
 		if (target != null) result = result.concat(["-D", "hxmc.target=" + target]);

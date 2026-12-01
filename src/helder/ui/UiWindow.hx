@@ -127,7 +127,6 @@ class UiWindow {
 			renderer = new helder.ui.draw.Renderer(device);
 			renderer.groups = true;
 			renderer.steps = true;
-			if (device != null && helder.parallel.Parallel.device == null) helder.parallel.Parallel.device = device;
 			#if (!helder.headless && hxmc.target != "wasm32-wasi")
 			// (the compositor: scrolling at the display's rate while the program is busy)
 			if (Compositor.wanted(device)) {

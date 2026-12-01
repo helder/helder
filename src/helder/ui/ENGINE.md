@@ -56,7 +56,15 @@ ones (gestures over Pointer Events).
 **How we work:** everything happens on the `dom` branch: agents push to it
 directly, no PRs, no waiting on CI; local lanes are the gate. Tests are
 WPT, unit tests and property tests. Cleanup is part of every step: what
-the new shape makes redundant is deleted, not kept beside it. **macOS
+the new shape makes redundant is deleted, not kept beside it. **The local gate**
+(2026-12-01): before every push the build of what changed, unit tests
+(host and wasm), ui, ui-web and size; the css lane when helder.css or
+tests/css change or move; css-reftests when engine code changes (css,
+dom, layout, text), not for a move; the typescript lane is CI's (locally
+the frontend built and the declarations lane), except for a change to the
+TypeScript mapping itself. No second run after a rebase that conflicts
+with nothing and brings no change to the files pushed. A CI failure
+found later is fixed in a follow-up commit. **macOS
 first:** Windows, Linux, the web (wasm) and mobile are finished on those
 platforms later. **Examples, the site and the docs are the user's**, built
 once the package is ready; agents don't rebuild them.

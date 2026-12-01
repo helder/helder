@@ -366,7 +366,7 @@ the other branch calls is not reached and not linked (tests/typescript/platform:
 a Windows branch's kernel32 import absent from the Linux and WASI builds,
 in TypeScript and Haxe).
 
-`helder/scene` (src/helder/scene/index.ts, which
+`helder/scene` (scene/helder/scene/index.ts, which
 re-exports the scene API by name from its own `runtime.d.ts`) is
 helder.scene: World, Node, Camera, Light, Material, MeshRenderer, Shapes,
 Model (helder/asset's `model(path)` loads one), Renderer, InputMap and
@@ -375,7 +375,7 @@ App, Event and Surface (a headless one too), helder.gfx's Device, each of
 these by the members marked `@:typescript`.
 
 helder/scene's `material(pbr.with({...}))` is a definition too, Haxe's
-`MaterialShader.material`: `pbr` (src/helder/scene/pbr.ts) is the standard
+`MaterialShader.material`: `pbr` (scene/helder/scene/pbr.ts) is the standard
 material's slot object in TypeScript, the same text as PbrShader.hx's in
 each variant (tests/typescript/definitions/pbr.ts), and the call is
 compiled into its five variants and the blocks of its own as Haxe's are
@@ -537,7 +537,7 @@ hxmc lowers the struct result of a method on a receiver shared with
 another's as the other's). An optional one (`?up:Vec3`, a Null<Vec3>) is
 given as its struct's box, or null.
 helder.scene's Node (a handle: an abstract over Int) is helder/scene's
-class Node (src/helder/scene/index.ts, the program's), an object of the
+class Node (scene/helder/scene/index.ts, the program's), an object of the
 handle (`id`), made where helder gives a node and read where it takes one
 (`Haxe.nodeToJs`, `nodeToHaxe`); its members call `helder.scene.Script`'s
 functions, as Node's own are inline (tests/typescript/helder/scene.ts).

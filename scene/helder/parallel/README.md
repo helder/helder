@@ -251,7 +251,7 @@ memory traffic remains in the loop. Jobs is under the hand lanes from
 
 ## Tests
 
-- src/helder/parallel/Parallel.test.hx (the test lane, natively and as
+- scene/helder/parallel/Parallel.test.hx (the test lane, natively and as
   wasm32-wasi): properties of random n, data and On: Simd and Jobs the
   same bits, Scalar within float32's rounding, the items past n untouched,
   reductions the same bits for 0 to 11 helper threads, Items' layout and

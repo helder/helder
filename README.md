@@ -64,10 +64,10 @@ hosted web releases and store uploads.
 | [text](src/helder/text/README.md) | fonts, shaping, bidi and layout in Haxe; the platform's text where asked |
 | [image](src/helder/image/README.md), [canvas](src/helder/canvas/README.md), [pdf](src/helder/pdf/README.md) | image codecs, 2D drawing, PDF rendering |
 | [media](src/helder/media/README.md) | MP4 and Matroska read in Haxe, exact seeking, the playback clock |
-| [scene](src/helder/scene/README.md), [physics](src/helder/physics/README.md), [sprite](src/helder/sprite/README.md) | 3D (glTF, PBR, shadows, post effects), rigid bodies, 2D sprites |
+| [scene](scene/helder/scene/README.md), [physics](scene/helder/physics/README.md), [sprite](scene/helder/sprite/README.md) | 3D (glTF, PBR, shadows, post effects), rigid bodies, 2D sprites |
 | [asset](src/helder/asset/README.md) | files checked at compile time, bundled by use, hot reloaded |
 | [async](src/helder/async/README.md), [jobs](src/helder/jobs/README.md) | coroutines, sockets, HTTP and WebSocket; work on other threads |
-| [parallel](src/helder/parallel/README.md) | one body over many items, as SIMD lanes, across threads (and, next, the GPU) |
+| [parallel](scene/helder/parallel/README.md) | one body over many items, as SIMD lanes, across threads (and, next, the GPU) |
 | [cli](src/helder/cli/README.md), [pack](src/helder/pack/README.md), [test](src/helder/test/README.md) | the `helder` command, APKs and app bundles without an SDK, tests |
 | [store](src/helder/store/README.md) | in-app purchases on Apple platforms and Android |
 | [headless](src/helder/headless/README.md) | scripted runs and snapshots |

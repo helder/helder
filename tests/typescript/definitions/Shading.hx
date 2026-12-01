@@ -7,7 +7,7 @@ import helder.scene.render.shading.Normals;
 import helder.scene.render.shading.Depth;
 
 // helder.scene's shading models (helder.scene.render.shading), their
-// variants as shading.ts prints TypeScript's (src/helder/scene/shading.ts);
+// variants as shading.ts prints TypeScript's (scene/helder/scene/shading.ts);
 // each a module-level final made by pbr.with or unlit.with (SlotsMacro's
 // resolve: its initializer typed in its module).
 class Shading {

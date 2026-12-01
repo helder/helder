@@ -481,7 +481,7 @@ class Haxe {
 
 	// ---- helder.scene's Node: a handle (an abstract over Int), helder/scene's class
 
-	// helder.scene.Node as helder/scene's Node (src/helder/scene/index.ts, the
+	// helder.scene.Node as helder/scene's Node (scene/helder/scene/index.ts, the
 	// program's: an object of its id, the handle), both ways by its id
 	// (Declarations names it so); Node.NONE is a Node of id 0
 	public static inline var NODE = "helder.scene.Node";
