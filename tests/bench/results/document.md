@@ -158,6 +158,32 @@ glyph ends found in one pass for left-to-right text, and the hot style
 reads (`verticalAlign`, `stacking`, `line-height`, overflow) read once
 a style.
 
+## The HTML Standard on Page (dom, 2026-12-01)
+
+`bun run test document-window` on the Mac: a real window at 1024×768,
+the page's own sheets read by the open world's cascade, each step's frame
+timed whole (the step, the update, the paint, the GPU's work waited on);
+the engine's part is the update's styling, layout and paint.
+
+| | before (dom 376c48402, a probe) | now: frame | the engine |
+| --- | ---: | ---: | ---: |
+| load to the first frame | 2,680 ms update, no paint | 0.9–1.1 s | 0.6 s layout |
+| scroll 100 px (median) | | 15.9 ms (the display's pace) | 10 ms (a layout slice) |
+| hover links (median; the first) | 4,800 ms the first | 16 ms; 69–86 ms | 11 ms |
+| resize 1024 → 688 → 1024 (median; worst) | 435 ms | 35–47 ms; 220–300 ms | 32–43 ms |
+| laid out whole without frames | | 2.5 s (2,485,372 px) | |
+
+The first hover restyled 108,715 elements: a feature inside `:not()`
+kept no guard, so the sheets' `.element:not(:hover) > dt > :link`
+restyled `<body>`'s subtree when the pointer entered it; it keeps its
+compound's guard now. Each restyled element looked at every longhand
+for `transition: all 0s`, the initial value; nothing is looked at when
+no duration or delay lasts. Laid out in slices, the root's positioned
+boxes in inline containing blocks walked every fragment laid out so far
+each slice (16 s to lay it out whole); they walk the block around
+their span now. The worst resizes cross the sheets' 768 px query
+(main: 372–479 ms in a probe).
+
 ## References: Ladybird and Chromium on the HTML Standard
 
 Measured on the same Mac (2026-11-27). The page and its sheets were

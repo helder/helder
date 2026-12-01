@@ -219,7 +219,12 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		}
 		if (width != laidWidth || height != laidHeight || view.styles == null) {
 			var t0 = Timer.stamp();
+			// (a long document laid out where it is seen and a screen past it, the rest in slices; what was at the
+			// viewport's top kept there)
+			var anchor = view.styles != null ? view.anchor(scrollY) : null;
+			view.upTo(scrollY + 2 * height);
 			view.layout(width, height);
+			if (view.partial) queue();
 			view.watch();
 			stats.laid(Timer.stamp() - t0);
 			laidWidth = width;
@@ -227,12 +232,65 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 			stale = true;
 			pending = null;
 			requestFrame();
-		}
+			if (anchor != null) {
+				var by = view.moved(anchor);
+				if (by != 0) {
+					measure();
+					scrollTo(scrollX, scrollY + by);
+				}
+			}
+		} else slice();
+		uncover();
 		measure();
 		// (what reads the layout: a script's ResizeObserver)
 		if (stale && document.host != null && document.host.laidOut != null) document.host.laidOut();
 		// (within the document, but while the viewport is stretched past an edge)
 		if (!mirroredOut && !trackpad.holds(viewport)) scrollTo(scrollX, scrollY);
+	}
+
+	// (a long document laid out to a cut: what the viewport shows laid out before the frame is drawn, and a screen
+	// past it, exactly; what is above it laid out already, nothing moves)
+	function uncover() {
+		if (!view.unlaid(scrollY, scrollY + height)) return;
+		var t0 = Timer.stamp();
+		if (!view.extend(scrollY + 2 * height)) return;
+		stats.laid(Timer.stamp() - t0);
+		stale = true;
+		pending = null;
+		requestFrame();
+	}
+
+	// (a slice more of it between frames, about SLICE ms, until it is whole, before a scroll gets there; between
+	// the loop's turns too (helder.os.App.tasks), so that it is laid out to its end whether frames are drawn or not)
+	function slice() {
+		if (!view.partial) return;
+		queue();
+		var t0 = slicedAt = Timer.stamp();
+		view.extend(view.laidTo() + step);
+		var ms = (Timer.stamp() - t0) * 1000;
+		stats.laid(ms / 1000);
+		// (the slice's length from the last's time: about SLICE ms)
+		step = Math.max(height, Math.min(step * 4, step * SLICE / Math.max(ms, 0.5)));
+		requestFrame();
+	}
+
+	var step = 4000.0;
+	var slicedAt = 0.0;
+	var queued = false;
+	static inline var SLICE = 10.0;
+
+	function queue() {
+		if (queued) return;
+		queued = true;
+		helder.os.App.tasks.push(() -> {
+			if (!view.partial || pages.indexOf(this) < 0) return queued = false;
+			// (a frame's slice just now: none more in its turn)
+			if ((Timer.stamp() - slicedAt) * 1000 > SLICE) {
+				slice();
+				measure();
+			}
+			return queued = view.partial;
+		});
 	}
 
 	// (the document's extent: its root's margin box, or what overflows it, as far as anything paints)

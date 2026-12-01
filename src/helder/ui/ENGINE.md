@@ -402,8 +402,10 @@ back on the document; the "restore what was dropped" step starts here:
   item 4's text editing; text selection by the pointer across elements
   beyond the drag Page has;
 - Liquid Glass and the system backdrops on elements;
-- long documents laid out in slices on Page (the document-window lane,
-  bench document against Chromium);
+- bench document against Chromium on Page (long documents are laid out
+  in slices on it again, with scroll anchoring; the document-window lane
+  has the HTML Standard alone, timing load, scroll, hover and resize, not
+  main's wheel, jumps, anchors and drags over six pages);
 - the scenario monkey (random exploration) on Page;
 - PDF text selection (PdfText) on a document;
 - the devtools' source positions (Ui.nodesAt);

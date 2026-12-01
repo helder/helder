@@ -16,8 +16,18 @@ class View {
 		}},
 		{name: "ui-web", about: "helder.ui as wasm32-wasi in headless Chromium: the browser's scroll views and the text mirror", run: uiWeb},
 		{name: "ui-soft", about: "helder.ui drawn on the CPU, writing the goldens", run: uiSoft},
-		{name: "ui-draw", about: "helder.ui's GPU renderer against golden images", run: uiDraw}
+		{name: "ui-draw", about: "helder.ui's GPU renderer against golden images", run: uiDraw},
+		{name: "document-window", about: "the HTML Standard in a real window (Page, its own sheets): load to the first frame, scroll, hover, resize, each frame timed with its paint against document.md's budgets, laid out whole between the loop's turns (fetched into bin/bench/html)", run: documentWindow}
 	];
+
+	// (a window in the background; Linux: in Xvfb, drawn on the CPU's GL)
+	static function documentWindow() {
+		run(NODE, ["tests/bench/pages.mjs"]);
+		var b = 'bin/ui/$GFX_TARGET/DocumentWindowCheck';
+		native(b, cps(["src", "tests/ui"]).concat(["-main", "DocumentWindowCheck"]), GFX_TARGET);
+		var pre = Sys.systemName() == "Linux" ? 'LIBGL_ALWAYS_SOFTWARE=1 $XVFB -a -s "-screen 0 1280x1024x24" ' : "HELDER_BACKGROUND=1 ";
+		shell('$pre${exePath(b, GFX_TARGET)} bin/bench/html/html-spec.html bin/bench/html/html-spec-sheets.json');
+	}
 
 	static function view() {
 		var cp = cps(["src", "tests/view"]);

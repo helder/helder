@@ -72,6 +72,24 @@ function tests() {
 			equals([none, mouse, colour()], ["FFFF0000", "FF0000FF", "FF008000"]);
 		});
 
+		test("a long document: laid out where it is seen, the rest between the loop's turns; what is at the top kept there", () -> {
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			var doc = page.document;
+			doc.body.innerHTML = [for (k in 0...30000) '<p id=p$k>paragraph $k, words enough to wrap at another width</p>'].join("");
+			page.update();
+			var partial = page.view.partial, p = doc.getElementById("p8");
+			page.scrollTo(0, page.scrollY + doc.host.rects(p)[0][1]);
+			page.update();
+			var top = doc.host.rects(p)[0][1];
+			page.resize(150, 300);
+			page.update();
+			equals(partial, true);
+			equals([top, doc.host.rects(p)[0][1]], [0.0, 0.0]);
+			var tasks = helder.os.App.tasks, t0 = haxe.Timer.stamp();
+			while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
+				for (f in tasks.copy()) if (!f()) tasks.remove(f);
+			equals(page.view.partial, false);
+		});
 		test("the open world's cascade: the document's own sheets, one inserted later, a grid", () -> {
 			var page = new Page(300, 200, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;

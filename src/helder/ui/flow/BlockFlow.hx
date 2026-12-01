@@ -881,7 +881,7 @@ class BlockFlow implements FormattingContext {
 	public function place(list:Positioned, owner:Int, space:Space, cbx:Float, cby:Float, cbw:Float, cbh:Float, split = false, ?fixed:Positioned) {
 		var frags = space.fragments, fr = space.fragmentation;
 		var fixed = fixed ?? space.fixed;
-		var spans:Null<ObjectMap<Box, {first:Int, last:Int}>> = null;
+		var spans:Null<Map<Int, ObjectMap<Box, {first:Int, last:Int}>>> = null;
 		var k = 0;
 		while (k < list.boxes.length) {
 			var b = list.boxes[k], containing = frags.box(owner);
@@ -893,8 +893,21 @@ class BlockFlow implements FormattingContext {
 				var span = b.parent, limit = containing;
 				while (span != null && span != limit && !(span.kind == Inline && span.style.positioned)) span = span.parent;
 				if (span != null && span != limit) {
-					if (spans == null) spans = positionedSpans(frags, owner);
-					var range = spans.get(span);
+					// (the span's fragments are in the block around it, where the box's static place is too: that
+					// block's walked, not the owner's whole tree (the root's: the document's, each slice of a long one))
+					var around = span.parent;
+					while (around != null && around.kind == Inline) around = around.parent;
+					var within = source;
+					while (within >= 0 && within != owner && frags.box(within) != around) within = frags.parent(within);
+					if (within < 0) within = owner;
+					if (spans == null) spans = new Map();
+					var found = spans.get(within);
+					if (found == null) spans.set(within, found = positionedSpans(frags, within));
+					var range = found.get(span);
+					if (range == null && within != owner) {
+						if (!spans.exists(owner)) spans.set(owner, positionedSpans(frags, owner));
+						range = spans.get(owner).get(span);
+					}
 					if (range != null) {
 						var bounds = inlineContainingBlock(frags, span, range.first, range.last);
 						x = bounds.x - to.x;
@@ -940,7 +953,7 @@ class BlockFlow implements FormattingContext {
 		}
 	}
 
-	// (one walk of the block's fragments, since multiple candidates can share an inline containing block)
+	// (one walk of a block's fragments, since multiple candidates can share an inline containing block)
 	static function positionedSpans(frags:Fragments, owner:Int):ObjectMap<Box, {first:Int, last:Int}> {
 		var spans = new ObjectMap<Box, {first:Int, last:Int}>();
 		function find(id:Int) {
