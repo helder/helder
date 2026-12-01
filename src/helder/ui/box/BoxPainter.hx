@@ -588,10 +588,11 @@ class BoxPainter {
 		// (a block's decorations at its line's baseline in its own font's size, whatever the text's vertical-align, Text
 		// Decoration 3 §2: the line's, an inline's at the text's)
 		var lineBaseline = decorations.length > 0 || lineStyle != null ? lineBaselineOf(id, y) : baseline;
+		// (an inline's in its own font's size, from the text's top as if its ascent were the inline's, as Chromium's)
 		inline function at(d:Box):Float
-			return d.kind == Inline ? baseline : lineBaseline;
+			return d.kind == Inline ? baseline - FontMatch.ascent(run.face, run.size) + FontMatch.ascent(run.face, d.style.text.size) : lineBaseline;
 		inline function size(d:Box):Float
-			return d.kind == Inline ? run.size : d.style.text.size;
+			return d.style.text.size;
 		// (underlines and overlines under the text, line-throughs over it)
 		for (d in decorations) decorate(p, d.style, run.face, size(d), x, at(d), f.width(id), false);
 		if (lineStyle != null) decorate(p, lineStyle, run.face, lineStyle.text.size, x, lineBaseline, f.width(id), false);
