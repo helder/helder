@@ -305,7 +305,19 @@ class DocumentView {
 		if (tree == null || tree.lazy.length == 0 || root < 0) return false;
 		var top = viewport[1] - LAZY_MARGIN, bottom = viewport[1] + viewHeight + LAZY_MARGIN, k = 0, any = false;
 		while (k < tree.lazy.length) {
-			var f = fragmentOf(tree.lazy[k].box), y = f < 0 ? 0.0 : fragments.absolute(f).y;
+			// (its box's fragment as its layout kept it, in this layout where its parents lead to the root: not every
+			// box's fragment found, fragmentOf, a map of a long document's each slice)
+			var b = tree.lazy[k].box, f = b.cacheFragment, y = 0.0, up = f;
+			if (f >= 0 && (f >= fragments.count || fragments.box(f) != b)) f = -1;
+			if (f >= 0) {
+				var p = f;
+				while (p >= 0) {
+					y += fragments.y(p);
+					up = p;
+					p = fragments.parent(p);
+				}
+				if (up != root) f = -1;
+			}
 			if (f >= 0 && y <= bottom && y + fragments.height(f) >= top) {
 				tree.loadLater(k);
 				any = true;
