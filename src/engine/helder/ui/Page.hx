@@ -473,6 +473,8 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	// not change copied from the last recording (PaintSpans)
 	function record(canvas:Canvas) {
 		stale = false;
+		// (its layers' paints one frame's: what any of them drew kept for the next, its paragraphs and images)
+		painter.frame();
 		recomposite = true;
 		var w = Math.max(width, docWidth), h = Math.max(height, docHeight);
 		// (what is seen and a viewport each way: recorded again once a scroll goes past it)

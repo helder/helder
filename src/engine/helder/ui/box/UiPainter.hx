@@ -93,9 +93,30 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		rasters = rasterPixels = 0;
 	}
 
-	// ... and ends: what was pushed popped, the images and paragraphs not drawn let go
+	// ... and ends: what was pushed popped, the images and paragraphs not drawn let go (where no frame() says
+	// which paints are one frame's)
 	public function end() {
 		restoreToCount(0);
+		if (!framed) turnOver();
+		// (the numbers given out let go now and then: never given again, a kept key never meets another bitmap)
+		if (nextId - idsFrom > 4096) {
+			ids = new ObjectMap();
+			idsFrom = nextId;
+		}
+	}
+
+	var framed = false;
+
+	// A frame's paints begin (a page's layers, each a paint): what the last
+	// frame drew kept for this one, what it did not let go. Paints so marked
+	// keep what any of a frame's drew, not only the last's.
+	public function frame() {
+		framed = true;
+		turnOver();
+	}
+
+	// (what the last drew the old, what is drawn now new)
+	function turnOver() {
 		var pg = oldParagraphs;
 		oldParagraphs = paragraphs;
 		paragraphs = pg;
@@ -112,11 +133,6 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		rastered = redrawn;
 		redrawn = r;
 		redrawn.clear();
-		// (the numbers given out let go now and then: never given again, a kept key never meets another bitmap)
-		if (nextId - idsFrom > 4096) {
-			ids = new ObjectMap();
-			idsFrom = nextId;
-		}
 	}
 
 	inline function get_matrix():Matrix
