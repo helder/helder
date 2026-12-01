@@ -23,6 +23,7 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 		return made ?? (made = new Document().implementation.createHTMLDocument());
 
 	// (an element by a name known only when the program runs: every tag's part and what it needs)
+	@:world.opens("an element by a name made when the program runs")
 	public static function createElement(tag:String):Node {
 		#if !macro
 		HtmlOpen.use();
@@ -48,24 +49,29 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 	// (a literal name resolved where markup writes it: innerHTML, which
 	// opens the world, linked only where written; a name known when the
 	// program runs, every one)
-	public static macro function setProperty(el:haxe.macro.Expr, name:haxe.macro.Expr, value:haxe.macro.Expr):haxe.macro.Expr
+	// (each at the markup's position: World's report names it)
+	public static macro function setProperty(el:haxe.macro.Expr, name:haxe.macro.Expr, value:haxe.macro.Expr):haxe.macro.Expr {
+		var at = haxe.macro.Context.currentPos();
 		return switch literal(name).expr {
-			case EConst(CString("innerHTML", _)): macro helder.ui.HtmlRenderer.setInner($el, $value);
-			case EConst(CString("textContent", _)): macro helder.ui.HtmlRenderer.setTextContent($el, $value);
-			case EConst(CString("style", _)): macro helder.ui.HtmlRenderer.setStyleNamed($el, "style", $value);
-			case EConst(CString(_, _)): macro helder.ui.HtmlRenderer.setAttribute($el, $name, $value);
-			case _: macro helder.ui.HtmlRenderer.setNamed($el, $name, $value);
+			case EConst(CString("innerHTML", _)): macro @:pos(at) helder.ui.HtmlRenderer.setInner($el, $value);
+			case EConst(CString("textContent", _)): macro @:pos(at) helder.ui.HtmlRenderer.setTextContent($el, $value);
+			case EConst(CString("style", _)): macro @:pos(at) helder.ui.HtmlRenderer.setStyleNamed($el, "style", $value);
+			case EConst(CString(_, _)): macro @:pos(at) helder.ui.HtmlRenderer.setAttribute($el, $name, $value);
+			case _: macro @:pos(at) helder.ui.HtmlRenderer.setNamed($el, $name, $value);
 		}
+	}
 
 	// (the function setting a property named by a literal: Renders' setter)
-	public static macro function setter(name:haxe.macro.Expr):haxe.macro.Expr
+	public static macro function setter(name:haxe.macro.Expr):haxe.macro.Expr {
+		var at = haxe.macro.Context.currentPos();
 		return switch literal(name).expr {
-			case EConst(CString("innerHTML", _)): macro helder.ui.HtmlRenderer.setInner;
-			case EConst(CString("textContent", _)): macro helder.ui.HtmlRenderer.setTextContent;
-			case EConst(CString("style", _)): macro helder.ui.HtmlRenderer.setStyleNamed;
-			case EConst(CString(_, _)): macro helder.ui.HtmlRenderer.setAttribute;
-			case _: macro helder.ui.HtmlRenderer.setNamed;
+			case EConst(CString("innerHTML", _)): macro @:pos(at) helder.ui.HtmlRenderer.setInner;
+			case EConst(CString("textContent", _)): macro @:pos(at) helder.ui.HtmlRenderer.setTextContent;
+			case EConst(CString("style", _)): macro @:pos(at) helder.ui.HtmlRenderer.setStyleNamed;
+			case EConst(CString(_, _)): macro @:pos(at) helder.ui.HtmlRenderer.setAttribute;
+			case _: macro @:pos(at) helder.ui.HtmlRenderer.setNamed;
 		}
+	}
 
 	// (what setter resolves, by name, for TypeScript's markup: Renders' setterTable)
 	public static macro function setterTable():haxe.macro.Expr
@@ -85,6 +91,7 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 		}
 	#end
 
+	@:world.opens("a property named when the program runs")
 	@:noCompletion public static function setNamed(el:Node, name:String, value:Null<Dynamic>)
 		switch name {
 			case "textContent": setTextContent(el, value);
@@ -94,12 +101,14 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 		}
 
 	// (a style bound by name: one made when the program runs)
+	@:world.opens("a style made when the program runs")
 	@:noCompletion public static function setStyleNamed(el:Node, name:String, value:Null<Dynamic>)
 		setStyle(el, styleValue(value));
 
 	@:noCompletion public static function setTextContent(el:Node, value:Null<Dynamic>)
 		(cast el : Element).textContent = value == null ? "" : Std.string(value);
 
+	@:world.opens("innerHTML of a run-time string")
 	@:noCompletion public static function setInner(el:Node, value:Null<Dynamic>) {
 		#if !macro HtmlOpen.use(); #end
 		(cast el : Element).innerHTML = value == null ? "" : Std.string(value);
@@ -130,14 +139,13 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 				var file = haxe.macro.Context.getPosInfos(value.pos).file;
 				var c = helder.ui.StyleModule.styles(file, ".s{" + s + "}");
 				if (c.missed != null || c.styles.length != 1) {
-					haxe.macro.Context.info('helder.ui: style="$s": ${c.missed ?? "not one style"}: the window shows its elements by the cascade', value.pos);
-					macro helder.ui.HtmlRenderer.styleValue($value);
+					macro @:pos(value.pos) helder.ui.HtmlRenderer.styleCascaded($value);
 				} else {
 					var data = helder.css.CssSheetData.encode(helder.css.CssSheet.parse("*{" + s + "}", Author), false);
 					macro helder.ui.HtmlRenderer.literal($v{s}, ${c.styles[0].style}, $v{data});
 				}
 			case _:
-				macro helder.ui.HtmlRenderer.styleValue($value);
+				macro @:pos(value.pos) helder.ui.HtmlRenderer.styleValue($value);
 		}
 
 	#if !macro
@@ -148,7 +156,13 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 	}
 	#end
 
+	// (a literal style no Style holds: read by the cascade)
+	@:world.opens("a style only the cascade holds")
+	@:noCompletion public static function styleCascaded(value:Dynamic):Dynamic
+		return styleValue(value);
+
 	// a style made when the program runs: read by the cascade
+	@:world.opens("a style made when the program runs")
 	public static function styleValue(value:Dynamic):Dynamic {
 		#if !macro
 		HtmlOpen.use();

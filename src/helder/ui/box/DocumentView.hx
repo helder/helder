@@ -157,6 +157,7 @@ class DocumentView {
 	// (counters and generated lists linked: where a program makes a list, its elements' factories)
 	public static var counted(default, null):Null<CssStyles->helder.css.CssCounting> = null;
 
+	@:world.links("counters")
 	public static function useCounters()
 		counted = s -> new helder.css.CssCounters(s);
 
@@ -1335,6 +1336,7 @@ class DocumentView {
 	// Images shown: an <img>'s, a background's (a program that makes no image element and has its styles
 	// compiled links no decoder): a data: URL's decoded here, the rest by the host's loader (options.image);
 	// SVG images by their text.
+	@:world.links("images")
 	public static function useImages() {
 		rasters = (url, options) -> BoxImages.data(url) != null ? BoxImages.raster(url) : options.image == null ? null : try options.image(url) catch (_:Dynamic) null;
 		pictures = (url, options) -> BoxImages.svg(url, options.load);

@@ -39,6 +39,10 @@ class HtmlStyles {
 		made.clear();
 	}
 
+	// (form controls' looks linked: a control's tag; their behaviour, item 4's)
+	@:world.links("controls")
+	public static function controls() {}
+
 	// a literal style attribute's Style
 	public static function literal(text:String, style:Style) {
 		if (literals.exists(text)) return;
@@ -113,7 +117,12 @@ class HtmlStyles {
 	static function tag(name:String):Style
 		return switch name {
 			case "body": BODY;
-			case "button": BUTTON;
+			case "button" | "select": BUTTON;
+			case "input": INPUT;
+			case "textarea": TEXTAREA;
+			case "td": CELL;
+			case "th": HEAD_CELL;
+			case "table" | "caption" | "thead" | "tbody" | "tfoot" | "tr" | "colgroup" | "col": Style.none;
 			case "h1": H1;
 			case "h2": H2;
 			case "h3": H3;
@@ -135,8 +144,29 @@ class HtmlStyles {
 	static final LIST = Style.of({display: Block, margin: [16, 0], padding: [0, 0, 0, 40]});
 	static final BOLD = Style.of({fontWeight: 700});
 	static final ITALIC = Style.of({fontStyle: Italic});
+	static final CELL = Style.of({padding: 1});
+	static final HEAD_CELL = Style.of({padding: 1, fontWeight: 700});
+	// (a field's look as Chromium's, until the controls': a bordered box of 13.33px text)
+	static final INPUT = Style.of({
+		width: 150,
+		padding: [1, 2],
+		borderWidth: 2,
+		borderColor: 0xFF767676,
+		background: 0xFFFFFFFF,
+		fontSize: 13.33,
+		fontFamily: "sans-serif"
+	});
+	static final TEXTAREA = Style.of({
+		width: 180,
+		height: 36,
+		padding: 2,
+		borderWidth: 1,
+		borderColor: 0xFF767676,
+		background: 0xFFFFFFFF,
+		fontSize: 13.33,
+		fontFamily: "monospace"
+	});
 	static final BUTTON = Style.of({
-		display: Block,
 		padding: [1, 6],
 		borderWidth: 1,
 		borderColor: 0xFF767676,

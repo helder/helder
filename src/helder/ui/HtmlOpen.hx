@@ -9,11 +9,18 @@ package helder.ui;
 // without any of them has its styles compiled (CompiledStyles) and links
 // no cascade.
 class HtmlOpen {
+	@:world.links("the cascade, every tag")
+	@:world.opens("the cascade")
 	public static function use() {
 		// (the cascade's styles ease as their transitions say)
 		helder.ui.box.DocumentView.motions = v -> new helder.ui.box.Transitions(v);
 		if (Page.opener == null) Page.openWorld(cascade);
 	}
+
+	// (a CSS module's rules only the cascade holds, and why: CssModule's)
+	@:world.opens("a CSS module only the cascade holds")
+	public static function module(why:String)
+		use();
 
 	static function cascade(d:helder.dom.Document, media:helder.css.CssMedia.CssMediaContext, _):helder.ui.box.DocumentStyles {
 		// (HTML's user agent sheet in parts, each installed with what makes its tag: CssUserAgentParts)

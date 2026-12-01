@@ -44,12 +44,29 @@ class CompiledStyles implements DocumentStyles {
 		// (a flex or grid container's children blockified, CSS Display 3 §2.7)
 		var item = ps != null && (ps.inner == BoxStyle.FLEX || ps.inner == BoxStyle.GRID);
 		var own = HtmlStyles.of(el), d = own.props.display;
-		var kind = HtmlStyles.phrasing(el.localName) && !item ? Resolve.HTML_INLINE : el.localName == "li" && !item
+		var given = d == null ? html(el.localName) : Resolve.HTML;
+		var kind = item ? Resolve.HTML : given != Resolve.HTML ? given : HtmlStyles.phrasing(el.localName) ? Resolve.HTML_INLINE : el.localName == "li"
 			&& (d == null || d == Block) ? Resolve.HTML_LIST : Resolve.HTML;
 		s = Resolve.of(own, mask(el.state), ps == null ? root : ps.text, Theme.base, kind);
 		made.set(el, s);
 		return s;
 	}
+
+	// (HTML's display of a tag that has its own: a table's and its parts', a control's inline-block)
+	static function html(tag:String):Int
+		return switch tag {
+			case "table": Resolve.HTML_TABLE;
+			case "caption": Resolve.HTML_PART + BoxStyle.CAPTION;
+			case "thead": Resolve.HTML_PART + BoxStyle.HEADER_GROUP;
+			case "tbody": Resolve.HTML_PART + BoxStyle.ROW_GROUP;
+			case "tfoot": Resolve.HTML_PART + BoxStyle.FOOTER_GROUP;
+			case "tr": Resolve.HTML_PART + BoxStyle.ROW;
+			case "td" | "th": Resolve.HTML_PART + BoxStyle.CELL;
+			case "colgroup": Resolve.HTML_PART + BoxStyle.COLUMN_GROUP;
+			case "col": Resolve.HTML_PART + BoxStyle.COLUMN;
+			case "input" | "select" | "textarea" | "button": Resolve.HTML_INLINE_BLOCK;
+			case _: Resolve.HTML;
+		}
 
 	// (an element's states as a style's variants: :hover, :active, :focus)
 	static function mask(state:Int):Int

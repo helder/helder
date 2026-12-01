@@ -32,6 +32,8 @@ function tests() {
 		});
 
 		test("closed-world lists: discs by depth, an ol's numbers from its start", () -> {
+			// (what a list's tag in markup links)
+			ListCounters.use();
 			var page = new Page(300, 300);
 			var doc = page.document;
 			function el(tag:String, ?kids:Array<helder.dom.Element>) {
@@ -77,6 +79,28 @@ function tests() {
 			row.setState(helder.dom.ElementState.HOVER, true);
 			page.update();
 			equals(before.concat([size(icon)]), ["30", "0", "10x10", "10x50"]);
+		});
+
+		test("a closed world's table: its cells side by side in a row, no cascade", () -> {
+			// (what a table's tag in markup links)
+			helder.ui.flow.TableFlow.use();
+			// (styled as a closed world is, whatever earlier tests opened)
+			var page = new Page(300, 300, null, null, (_, _, _) -> new CompiledStyles());
+			var doc = page.document;
+			var table = doc.createElement("table"), tr = doc.createElement("tr"), a = doc.createElement("td"), b = doc.createElement("td");
+			a.textContent = "first";
+			b.textContent = "second";
+			tr.append(a, b);
+			table.append(tr);
+			doc.body.append(table);
+			page.update();
+			var v = page.view;
+			function at(e:helder.dom.Element) {
+				var id = v.fragmentOf(v.boxesOf(e)[0]), p = v.fragments.absolute(id);
+				return [p.x, p.y];
+			}
+			var pa = at(a), pb = at(b);
+			equals([pb[0] > pa[0] + 20 ? 1 : 0, pb[1] == pa[1] ? 1 : 0, Std.isOfType(v.styles, CompiledStyles) ? 1 : 0], [1, 1, 1]);
 		});
 
 		test("an eased wheel glides: under way, then there", () -> {

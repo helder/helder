@@ -27,6 +27,10 @@ class Resolve {
 	public static inline var HTML_INLINE = 4;
 	// (an li's: a block list item, its marker ListCounters')
 	public static inline var HTML_LIST = 5;
+	// (a control's: inline-block; a table's; a table part's, HTML_PART + BoxStyle's part)
+	public static inline var HTML_INLINE_BLOCK = 6;
+	public static inline var HTML_TABLE = 7;
+	public static inline var HTML_PART = 8;
 
 	// what a change of one resolved style to another takes (Tree's): nothing, a paint, a paint order, a layout
 	// (a grid's terms into a box's rare part: Grids.fill, set by Grids.use)
@@ -139,6 +143,12 @@ class Resolve {
 		// (grid where grid layout is linked, Grids.use: else, as before, flex)
 		s.displayInner = html ? (d == Flex ? BoxStyle.FLEX : d == Grid ? BoxStyle.GRID : BoxStyle.FLOW) : kind != VIEW
 			|| d == Block ? BoxStyle.FLOW : d == Grid ? BoxStyle.GRID : BoxStyle.FLEX;
+		// (HTML's tables and controls where nothing gives them a display: CompiledStyles')
+		if (d == null && kind >= HTML_INLINE_BLOCK) {
+			s.displayOuter = kind == HTML_INLINE_BLOCK ? BoxStyle.INLINE : BoxStyle.BLOCK;
+			s.displayInner = kind == HTML_INLINE_BLOCK ? BoxStyle.FLOW_ROOT : kind == HTML_TABLE ? BoxStyle.TABLE : BoxStyle.TABLE_PART;
+			if (kind >= HTML_PART) s.displayPart = kind - HTML_PART;
+		}
 		// (the box model: border-box)
 		var pad = p.padding, mar = p.margin, bw = p.borderWidth;
 		for (k in 0...4) {
@@ -154,7 +164,7 @@ class Resolve {
 		s.minHeight = size(p.minHeight);
 		s.maxWidth = size(p.maxWidth);
 		s.maxHeight = size(p.maxHeight);
-		s.borderBox = !html;
+		s.borderBox = p.boxSizing == null ? !html : p.boxSizing == BorderBox;
 		if (p.aspectRatio != null && p.aspectRatio > 0) {
 			s.ratio = p.aspectRatio;
 			s.ratioAuto = false;
@@ -441,6 +451,7 @@ private class Resolved extends BoxStyle {
 		p.gridRow = props.gridRow;
 		p.gridArea = props.gridArea;
 		p.order = props.order;
+		p.boxSizing = props.boxSizing;
 		p.textWrap = props.textWrap;
 		p.fieldSizing = props.fieldSizing;
 		return key = Style.write(p) + "|" + theme + "|" + text.size + " " + text.height + " " + text.weight + " " + text.families.join(",") + " " + text.style + " " + text.letters

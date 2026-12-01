@@ -90,10 +90,11 @@ once the package is ready; agents don't rebuild them.
   the accessibility tree from HTML-AAM, ARIA 1.2 and accname 1.2 (the
   `aria` lane, 1,028 of 1,121), NSAccessibility on it. MutationObserver,
   NodeIterator, TreeWalker, Range; WebIDL bindings for TypeScript.
-- **Numbers:** the counter 4.11 MB (main's 5.74, GPUI's 5.61); bench divs
-  (1,000 rows): load 8.3 ms, a text change 0.28, hover ~0, resize 0.14,
-  1,000 rows added 11.4 (GPUI: 18.3, 15, 15, 15, 34.4). The layout cache
-  holds across inserts.
+- **Numbers:** the counter 4.44 MB (main's 5.74, GPUI's 5.61); bench divs
+  (1,000 rows, a frame in ms, its CSS module's classes registered again
+  since 2026-12-01: the numbers before measured unstyled rows): load 72,
+  a text change 2.9, hover 2.2, a class toggled 1.5, scroll 1.3, resize
+  2.3, 1,000 rows added 13.8 (GPUI: 18.3, 15, 14.9, 15, —, 14.9, 34.4).
 
 ### Now, in order (macOS)
 
@@ -101,7 +102,15 @@ The dom agent:
 1. **Paint layers and the compositor:** a layer per stacking context and
    scroll container, damage per layer, one paint walk; async scroll,
    scrollbars (overlay, macOS's look, dragged), momentum and elastic
-   overscroll.
+   overscroll. Done (2026-12-01) but a layer per stacking context: the
+   document's layer recorded over the viewport and one each way, a scroll
+   container's content a layer of its own, damage per layer from
+   paint-only restyles (its tiles elsewhere kept), the compositor
+   (helder.ui.layers: CompositeFrame, ScrollMirror, Compositor) on Page,
+   overlay thumbs that fade, dragged, glides (Glide) and the rubber band
+   (Elastic). Still owed: stacking contexts and animated elements as
+   layers, the system's layers (Core Animation...), the macOS thumb's
+   own look.
 2. **The closed world as a build-layer API** (World): one place the
    compiler feeds what a program can do to its documents, every fact with
    its source position, and that decides what is linked and how styles
@@ -137,6 +146,31 @@ The dom agent:
    - **First use:** lists and counters, tables and controls become
      features rather than openers; simple descendant selectors through
      the rule index.
+   - **Landed (2026-12-01), helder.ui.World:** the engine marks what
+     decides the link on its functions, `@:world.links("table layout")`
+     (TableFlow.use, ListCounters.use, DocumentView.useCounters,
+     useImages, HtmlStyles.controls, HtmlOpen.use) and
+     `@:world.opens("innerHTML of a run-time string")` (HtmlOpen.use and
+     .module, HtmlRenderer's createElement, setNamed, setStyleNamed,
+     setInner, styleValue, styleCascaded, and the factories of the tags
+     only the cascade styles: svg, style, link, math, summary, details).
+     Once the program is typed (onGenerate; `--no-output` too), World
+     finds the code it can run from main (a rapid type analysis over the
+     typed AST: hxmc's own DCE runs later and gives the macros nothing)
+     and prints `helder: linked: table layout, markers`, with a warning at
+     each live call of an opener from code that is no opener itself.
+     **A producer** is anything that makes calls at the source's position:
+     a macro reifying `@:pos(at)` (HtmlRenderer.setProperty, styleOf), or
+     a frontend lowering with its own positions (the TS frontend's
+     markup); facts with no call (a stylesheet, a class set) go to
+     `World.fact(kind, value, pos)`, kept for the verbose report. The
+     rule index is HtmlStyles (CssModule's classes in order, their
+     states as Style variants, classes under classes as checks up the
+     ancestors), its per-(tag, classes, style) Styles and Resolve's per
+     state the cache; tables (Resolve's HTML table kinds), list items
+     (ListCounters) and controls' looks are closed-world features. Next
+     here: constant HTML strings parsed at build time rather than
+     opening, World's verbose report (each feature's places, sizes).
 3. **Controls:** `button`, text `input`, `textarea`, checkbox, radio,
    `select` (its popup on the top layer), `details`, with `appearance` and
    real editing: selection, copy and paste, IME.

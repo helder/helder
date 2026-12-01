@@ -16,6 +16,13 @@ class ListCounters implements CssCounting {
 
 	public function new() {}
 
+	// (a closed world's lists, linked by a list's tag: Page's counters then theirs)
+	@:world.links("markers")
+	public static function use()
+		made = () -> new ListCounters();
+
+	@:allow(helder.ui) static var made:Null<Void->ListCounters> = null;
+
 	static inline function list(el:Element):Bool
 		return el.localName == "ul" || el.localName == "ol" || el.localName == "menu";
 

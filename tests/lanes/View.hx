@@ -10,7 +10,10 @@ class View {
 	public static final LANES:Array<Lane> = [
 		{name: "view", about: "helder.view on Eval, natively and as JavaScript", run: view},
 		{name: "view-stores", about: "helder.view's graph tests through stores (atoms)", run: viewStores},
-		{name: "ui", about: "helder.ui: a style's literal and a CSS module (StyleModule) checked when built", run: styleErrors},
+		{name: "ui", about: "helder.ui: a style's literal and a CSS module (StyleModule) checked when built; World's report", run: () -> {
+			styleErrors();
+			world();
+		}},
 		{name: "ui-soft", about: "helder.ui drawn on the CPU, writing the goldens", run: uiSoft},
 		{name: "ui-draw", about: "helder.ui's GPU renderer against golden images", run: uiDraw}
 	];
@@ -47,6 +50,24 @@ class View {
 			if (r.code == 0) throw new Failed('${f.main}: built, expected to fail');
 			if (r.log.indexOf(f.says) < 0) throw new Failed('${f.main}: failed without "${f.says}":\n${r.log}');
 			Sys.println('${f.main}: fails as it should (${f.says})');
+		}
+	}
+
+	// (World's report, typed alone: a <table> links table layout and no cascade; innerHTML of a run-time string
+	// warns at its line)
+	static function world() {
+		for (f in [
+			{main: "OneTable", says: ["helder: linked: table layout\n"], not: ["cascade", "WARNING"]},
+			{main: "ModuleMiss", says: ["card.module.css:7: characters 3-4", "a style has no property float: the whole DOM and cascade linked"], not: ["box-sizing"]},
+			{main: "RuntimeInner", says: ["RuntimeInner.hx:8: characters 21-30", "innerHTML of a run-time string links the whole DOM and cascade"], not: []}
+		]) {
+			var out = 'bin/ui/world/${f.main}';
+			var r = build(cps(["src", "tests/world"]).concat(["-main", f.main, "-dce", "full", "--custom-target", 'hxmc=$out', "--no-output"]).concat(os([])),
+				'$out.log');
+			if (r.code != 0) throw new Failed('${f.main}: did not build:\n${r.log}');
+			for (s in f.says) if (r.log.indexOf(s) < 0) throw new Failed('${f.main}: no "$s" in its report:\n${r.log}');
+			for (s in f.not) if (r.log.indexOf(s) >= 0) throw new Failed('${f.main}: "$s" in its report:\n${r.log}');
+			Sys.println('${f.main}: ${f.says.join("; ")}');
 		}
 	}
 

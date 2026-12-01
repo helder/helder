@@ -233,8 +233,9 @@ class CssModule {
 	static function styled(m:CssScoped) {
 		var c = helder.ui.StyleModule.styles(m.file, sys.io.File.getContent(m.file));
 		if (c.missed != null) {
-			Context.info('helder.ui: ${c.missed}: a window shows its elements by the cascade', Context.currentPos());
-			styles.push(macro helder.ui.HtmlOpen.use());
+			// (World's warning there: what no style holds, in the module's file)
+			var why = 'CSS module ${haxe.io.Path.withoutDirectory(m.file)}: ${c.missed}';
+			styles.push(macro @:pos(c.at ?? Context.currentPos()) helder.ui.HtmlOpen.module($v{why}));
 		} else {
 			var scoped = [for (n in m.names) n.name => n.value.split(" ")[0]];
 			var keys = [for (x in c.contexts) x.style => true];

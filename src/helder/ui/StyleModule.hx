@@ -60,7 +60,8 @@ class StyleModule {
 	public static function styles(file:String, text:String):{
 		styles:Array<{name:String, style:Expr}>,
 		contexts:Array<{ancestor:String, state:String, child:Bool, target:String, style:Int}>,
-		missed:Null<String>
+		missed:Null<String>,
+		?at:haxe.macro.Expr.Position
 	} {
 		var c = new Compile(file, text, null);
 		@:privateAccess c.soft = true;
@@ -73,14 +74,24 @@ class StyleModule {
 				contexts: [for (x in @:privateAccess c.contexts) {ancestor: x.ancestor, state: x.state, child: x.child, target: x.target, style: at.get(x.key)}],
 				missed: null
 			};
-		} catch (e:Missed) {styles: [], contexts: [], missed: e.message};
+		} catch (e:Missed) {styles: [], contexts: [], missed: e.why, at: e.at};
 	}
 	#end
 }
 
 #if macro
 // (what no style holds, a soft compile's: the build goes on with the world open)
-class Missed extends haxe.Exception {}
+class Missed extends haxe.Exception {
+	// (where in the file, the message alone)
+	public final at:haxe.macro.Expr.Position;
+	public final why:String;
+
+	public function new(full:String, at, why) {
+		super(full);
+		this.at = at;
+		this.why = why;
+	}
+}
 #end
 
 #if macro
@@ -194,10 +205,10 @@ private class Compile {
 		while (t.length > 0 && t[0].kind.match(Whitespace)) t.shift();
 		var a = compound(t, 0);
 		if (a.end >= t.length) return {name: a.name, state: a.state};
-		if (!nesting || !t[a.end].kind.match(Whitespace | Delim(">")))
-			fail(t[a.end].start, "a style's rule is a class alone with one state: no descendant, child or sibling selector");
 		var k = a.end;
 		while (k < t.length && t[k].kind.match(Whitespace)) k++;
+		if (!nesting || !t[a.end].kind.match(Whitespace | Delim(">")))
+			fail(t[k < t.length ? k : a.end].start, "a style's rule is a class alone with one state: no descendant, child or sibling selector");
 		var child = k < t.length && t[k].kind.match(Delim(">"));
 		if (child) k++;
 		while (k < t.length && t[k].kind.match(Whitespace)) k++;
@@ -437,6 +448,22 @@ private class Compile {
 					if (nums.length == 0 || nums.length > 2 || nums.length == 2 && nums[1] == 0) fail(d.start, "aspect-ratio: a number, or a / b");
 					set("aspectRatio", macro $v{nums.length == 2 ? nums[0] / nums[1] : nums[0]});
 				case "scrollbar-width": set("scrollbarWidth", word(w, d, ["auto" => "Auto", "thin" => "Thin", "none" => "None"], "helder.ui.ScrollbarWidth"));
+				case "box-sizing": set("boxSizing", word(w, d, ["content-box" => "ContentBox", "border-box" => "BorderBox"], "helder.ui.BoxSizing"));
+				case "visibility": set("visibility", word(w, d, ["visible" => "Visible", "hidden" => "Hidden", "collapse" => "Hidden"], "helder.ui.Visibility"));
+				case "user-select" | "-webkit-user-select":
+					set("userSelect", word(w, d, ["auto" => "Auto", "none" => "None", "text" => "Text", "all" => "All"], "helder.ui.UserSelect"));
+				case "text-transform":
+					set("textTransform", word(w, d, ["none" => "None", "uppercase" => "Uppercase", "lowercase" => "Lowercase", "capitalize" => "Capitalize"],
+						"helder.ui.TextTransform"));
+				case "overflow-wrap" | "word-wrap":
+					set("overflowWrap", word(w, d, ["normal" => "Normal", "break-word" => "BreakWord", "anywhere" => "Anywhere"], "helder.ui.OverflowWrap"));
+				case "word-break": set("wordBreak", word(w, d, ["normal" => "Normal", "break-all" => "BreakAll", "keep-all" => "KeepAll"], "helder.ui.WordBreak"));
+				case "hyphens": set("hyphens", word(w, d, ["none" => "None", "manual" => "Manual", "auto" => "Auto"], "helder.ui.Hyphens"));
+				case "word-spacing": set("wordSpacing", px(w[0], d));
+				case "order": set("order", int(w, d));
+				case "grid-template-columns" | "grid-template-rows" | "grid-template-areas" | "grid-auto-columns" | "grid-auto-rows" | "grid-auto-flow"
+					| "grid-column" | "grid-row" | "grid-area":
+					set(fieldOf(d.name), macro $v{flat(d.value).trim()});
 				case name: fail(d.start, 'a style has no property $name');
 			}
 			// (where it was written: a value's type error there)
@@ -607,7 +634,7 @@ private class Compile {
 	}
 
 	function fail<T>(start:Int, message:String):T {
-		if (soft) throw new StyleModule.Missed('${file}:${line(start)}: $message');
+		if (soft) throw new StyleModule.Missed('${file}:${line(start)}: $message', at(start, start + 1), message);
 		return Context.error('StyleModule: $message', at(start, start + 1));
 	}
 
