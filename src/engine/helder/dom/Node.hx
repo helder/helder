@@ -51,7 +51,6 @@ class Node extends EventTarget {
 
 	// the node document
 	var doc:Document;
-	var made:Null<Views> = null;
 
 	function new(type:Int, doc:Document) {
 		super();
@@ -183,8 +182,11 @@ class Node extends EventTarget {
 		return v.serial >= 0 ? v.serial : (v.serial = serials++);
 	}
 
-	inline function views():Views
-		return made ?? (made = new Views());
+	// (its live lists, made when first asked: in its rare record, EventTarget.rare)
+	inline function views():Views {
+		var r = rare ??= new EventTarget.TargetRare();
+		return r.views ?? (r.views = new Views());
+	}
 
 	// (children, the ParentNode member: Document's, DocumentFragment's, Element's)
 	function childElements():HTMLCollection
@@ -478,7 +480,15 @@ class Node extends EventTarget {
 	// (a node leaving a parent: its observers' transient registrations)
 	@:noCompletion public static var leaving:Null<(Node, Node) -> Void> = null;
 	// (MutationObserver's registrations on this node)
-	@:noCompletion public var registered:Null<Array<Dynamic>> = null;
+	@:noCompletion public var registered(get, set):Null<Array<Dynamic>>;
+
+	inline function get_registered():Null<Array<Dynamic>>
+		return rare == null ? null : rare.registered;
+
+	function set_registered(v:Null<Array<Dynamic>>):Null<Array<Dynamic>> {
+		if (v != null || rare != null) (rare ??= new EventTarget.TargetRare()).registered = v;
+		return v;
+	}
 
 	static function children(n:Node):Array<Node> {
 		var out = [], c = n.firstChild;

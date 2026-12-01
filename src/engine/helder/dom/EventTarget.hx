@@ -51,9 +51,28 @@ private class Listener {
 // dispatch along the path from the target up through its parents.
 @:allow(helder.dom)
 class EventTarget {
-	var listeners:Null<Array<Listener>> = null;
-	// (a script's object for this target: helder.typescript's bindings)
-	@:noCompletion public var script:Null<Any> = null;
+	// (what few targets have, in a record made when first set: their listeners, a script's object for them
+	// (helder.typescript's bindings), a node's mutation observers (Node.registered) and live lists (Node.views);
+	// one field a node for the four)
+	var rare:Null<TargetRare> = null;
+	var listeners(get, set):Null<Array<Listener>>;
+	@:noCompletion public var script(get, set):Null<Any>;
+
+	inline function get_listeners():Null<Array<Listener>>
+		return rare == null ? null : rare.listeners;
+
+	function set_listeners(v:Null<Array<Listener>>):Null<Array<Listener>> {
+		if (v != null || rare != null) (rare ??= new TargetRare()).listeners = v;
+		return v;
+	}
+
+	inline function get_script():Null<Any>
+		return rare == null ? null : rare.script;
+
+	function set_script(v:Null<Any>):Null<Any> {
+		if (v != null || rare != null) (rare ??= new TargetRare()).script = v;
+		return v;
+	}
 
 	// what an exception a listener throws is reported to (the window's error event, where a script runs)
 	@:noCompletion public static var report:Dynamic->Void = e -> haxe.Log.trace('Uncaught exception in a listener: $e', null);
@@ -172,4 +191,15 @@ class EventTarget {
 			if (event.stoppedNow) break;
 		}
 	}
+}
+
+// (an event target's rare fields: EventTarget.rare)
+@:noCompletion class TargetRare {
+	public var listeners:Null<Array<Listener>> = null;
+	public var script:Null<Any> = null;
+	public var registered:Null<Array<Dynamic>> = null;
+	// (a node's live lists: Node.views)
+	public var views:Null<Views> = null;
+
+	public function new() {}
 }
