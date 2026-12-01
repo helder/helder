@@ -20,7 +20,7 @@ class PageEvents {
 				}
 				page.wheel(e.x / k, e.y / k, dx / k, dy / k, e.eased, e.mods, e.phase, e.momentum);
 			case MouseDown:
-				page.pointerDown(e.x / k, e.y / k, e.button);
+				page.pointerDown(e.x / k, e.y / k, e.button, 0, Mouse, 1.0, -1.0, e.mods);
 			case MouseUp:
 				page.pointerUp(e.x / k, e.y / k, e.button);
 			// (fingers and pens: the mouse's are its Mouse* events above)

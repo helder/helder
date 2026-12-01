@@ -751,19 +751,60 @@ function tests() {
 			equals(page.scrollY, 120.0);
 		});
 
-		test("a scrollbar's thumb dragged: the viewport scrolled as far as it moved", () -> {
+		// (main's UiCheck "scroll" on the viewport: a track from y 2 of 96 points at x 92, its thumb 96 * 100 / 300 = 32)
+		function bars():Page {
 			HtmlRenderer.styleValue(null);
-			var page = new Page(200, 100);
+			var page = new Page(100, 100);
 			var tall = page.document.createElement("div");
-			tall.setAttribute("style", "height:400px");
+			tall.setAttribute("style", "height:300px");
 			page.document.body.setAttribute("style", "margin:0");
 			page.document.body.append(tall);
 			page.update();
-			page.pointerDown(196, 5, 1);
-			page.pointerMove(196, 30);
-			page.pointerUp(196, 30, 1);
-			// (a thumb of 25 points: 75 of travel for 300 of scroll)
-			equals(page.scrollY, 100);
+			return page;
+		}
+		test("a scrollbar: its thumb dragged, the drag clamped, a press on its track paging, the presses its", () -> {
+			var page = bars(), clicks = 0;
+			page.document.body.addEventListener("click", _ -> clicks++);
+			page.pointerDown(95, 10, 1);
+			page.pointerMove(95, 42);
+			var dragged = page.scrollY;
+			page.pointerMove(95, 500);
+			var clamped = page.scrollY;
+			page.pointerMove(95, 42);
+			page.pointerUp(95, 42, 1);
+			page.pointerDown(95, 90, 1);
+			page.pointerUp(95, 90, 1);
+			var paged = page.scrollY;
+			page.pointerDown(95, 5, 1);
+			page.pointerUp(95, 5, 1);
+			equals([dragged, clamped, paged, page.scrollY, clicks], [100.0, 200.0, 200.0, 100.0, 0]);
+		});
+		test("a scrollbar's gutter takes the press across its width (11 points), not past it", () -> {
+			var page = bars();
+			page.pointerDown(89, 90, 1);
+			page.pointerUp(89, 90, 1);
+			var gutter = page.scrollY;
+			page.pointerDown(88, 90, 1);
+			page.pointerUp(88, 90, 1);
+			equals([gutter, page.scrollY], [100.0, 100.0]);
+		});
+		test("Option and a press on the track: the thumb's middle there, dragged on from it", () -> {
+			var page = bars();
+			page.pointerDown(95, 50, 1, 0, Mouse, 1.0, -1.0, helder.os.Mods.ALT);
+			var jumped = page.scrollY;
+			page.pointerMove(95, 58);
+			page.pointerUp(95, 58, 1);
+			// ((50 - 16 - 2) / 64 * 200, then 8 points of drag at 200 / 64 a point)
+			equals([jumped, page.scrollY], [100.0, 125.0]);
+		});
+		test("the pointer over a scrollbar: shown, a frame asked for; gone from it, faded later", () -> {
+			var page = bars();
+			page.pointerMove(50, 50);
+			page.paint(new helder.ui.draw.DisplayList());
+			page.pointerMove(96, 50);
+			var asked = page.needsFrame, over = @:privateAccess page.barKey == page;
+			page.pointerMove(50, 50);
+			equals([asked, over, @:privateAccess page.barKey == null], [true, true, true]);
 		});
 
 		test("a scroll container's content its own layer: scrolled, moved, not recorded again", () -> {
@@ -789,7 +830,7 @@ function tests() {
 			c.thumbs.resize(0);
 			page.paint(c);
 			equals([before, c.ys.join(","), Std.string(@:privateAccess page.stale)], ["40", "10", "false"]);
-			// (its thumb: none until it moves, then 60 of 360 seen, 24 at least, 30 of 300 down)
+			// (its thumb: none until it moves, then 60 of 360 seen, 20 at least, 30 of 300 down on its track from 2 of 56)
 			equals([thumb, c.thumbs.join(",")], ["", "5.6"]);
 		});
 	});
@@ -822,7 +863,7 @@ private class Reds implements helder.ui.Canvas {
 
 	public function rect(x:Float, y:Float, w:Float, h:Float, radius:Float, fill:helder.gfx.Color, borderWidth:Float, border:helder.gfx.Color,
 			?corners:helder.ui.Corners, ?sides:helder.os.Edges, style:helder.ui.BorderStyle = Solid)
-		if (fill == 0xFFFF0000) ys.push(y + dy) else if (fill == 0x66000000) thumbs.push(y + dy);
+		if (fill == 0xFFFF0000) ys.push(y + dy) else if (fill == 0x59000000) thumbs.push(y + dy);
 
 	public function shadow(x:Float, y:Float, w:Float, h:Float, radius:Float, color:helder.gfx.Color, blur:Float, ?corners:helder.ui.Corners,
 		?offset:Array<Float>) {}

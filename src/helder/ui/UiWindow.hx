@@ -146,6 +146,10 @@ class UiWindow {
 		// (macOS: its trackpad's gestures and momentum as its own views take them, Trackpad's; Linux's
 		// touchpads, Wayland's: GTK's kinetic glide)
 		page.elastic = Platform.os() == 1 && Platform.apple() < 1;
+		// (macOS's overlay scrollers drawn by AppKit, for every appearance: their sizes, their hover's track and wider thumb)
+		#if (!helder.os || helder.os == "macos")
+		if (Platform.os() == 1 && Platform.apple() < 1) page.scrollbarArt = new helder.ui.scroll.apple.MacScrollbarArt();
+		#end
 		page.kinetic = Platform.os() == 0 && Platform.target() < 9;
 		#end
 		#if (!helder.headless && !helder.soft && hxmc.target != "wasm32-wasi")
