@@ -4,7 +4,7 @@ import helder.typescript.js.Values;
 import helder.typescript.js.Buffers;
 
 // Values crossing between a TypeScript program and helder's Haxe API, where
-// the compiled program calls it (helder.typescript.lower.Haxe: the
+// the compiled program calls it (helder.tsc.lower.Haxe: the
 // manifest's types say what each Haxe function takes and gives): a
 // JavaScript value into what Haxe takes untyped (toHaxe: arrays, functions
 // and plain objects made Haxe's), or checked into a type (int, string,
@@ -386,7 +386,7 @@ class Interop {
 		return f;
 	}
 
-	// (keep(key, init), a definition: helder.typescript.lower's Definitions)
+	// (keep(key, init), a definition: helder.tsc.lower's Definitions)
 	// the value the last build kept under key (in Hot's scope) when its
 	// initial value's source is the same, else init()'s; saved on each
 	// snapshot when it is data (as hotSignal's). Without -D hxmc.dev, init()'s.

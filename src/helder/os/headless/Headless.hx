@@ -9,7 +9,7 @@ import helder.os.headless.HeadlessWindow;
 
 using StringTools;
 
-// A headless run of a program (`helder run --headless`, src/helder/cli:
+// A headless run of a program (`helder run --headless`, tools/helder/cli:
 // a build with -D helder.headless, its options in HELDER_HEADLESS as
 // JSON): its windows are HeadlessWindows (helder.os.Window: offscreen
 // surfaces, drawn by the real renderer), its loop (App.run) steps a

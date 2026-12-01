@@ -3,8 +3,8 @@
 // by src/helder/math/typescript.mjs) and shader({vertex, fragment}) as
 // TypeScript itself (CPU code, compiled with the program), as helder.gfx.shader's
 // ShaderMathBuild writes Haxe's. shader(...) is a definition
-// (src/helder/compiler/README.md): the compiler checks and compiles its
-// stages at build time (helder.typescript.lower's TS adapter, the handler
+// (tools/helder/compiler/README.md): the compiler checks and compiles its
+// stages at build time (helder.tsc.lower's TS adapter, the handler
 // helder.gfx.shader.ShaderDefinition shared with Haxe) and passes what it
 // made as its second argument.
 //   node src/helder/gfx/typescript.mjs [--check]

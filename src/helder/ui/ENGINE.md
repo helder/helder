@@ -395,6 +395,21 @@ the program is busy) automatically, as browsers promote to overlays, where
 its effects allow it (no filter or blend, an axis-aligned transform, a
 clip the system can do, opacity), and taken back to the texture when they
 don't; no `layer` attribute.
+**Done:** part 1 (5a5075ec4); part 2: scene, physics, sprite and parallel
+in `scene/` (caec56661); the tools in `tools/` (helder.cli, the compiler
+program, helder.tsc: TypeScript's frontend, pack, the test library, the
+dev host, headless's overlay), all three roots on the checkout's class
+path (package.json's haxe.classPath; helder.compiler.Roots, the lanes'
+cps), `scene/` not published. What libraries' macros expand to stays in
+src: helder.compiler's Kernel, HaxeAdapter and Os (the definitions'
+support), helder.dev's HotMacro, KeepDefinition, HostedMacro and
+HostState; helder.native too (its Script is linked into the programs that
+call native code). What apps linked of pack moved out of it: Der, Rsa and
+Entropy to helder.crypto, Android's permission names to
+helder.os.Permissions. Null safety runs where HELDER_NULL_SAFETY is set
+(tests/Run.hx sets it), not in users' builds. Red before part 2 and not
+its doing: the 3d lane's khrclearcoat, pack's Counter dex, dev-host's
+dylib, dev's web build, compiler-web's archived examples/todo.
 
 **After it, the web shape one library at a time** (each its own item):
 `fetch` over the platform HTTP stacks (NSURLSession, WinHTTP, Android's,

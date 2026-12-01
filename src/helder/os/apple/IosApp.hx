@@ -60,10 +60,10 @@ class IosApp {
 		Mem.call0(Mem.sym("hx_main_body"));
 		#if hxmc.dev_host
 		// (hxmc dev: handed over: the next build's dylib loaded and run here, on the main thread, inside UIKit's loop)
-		while (Mem.getU8(helder.dev.Hosted.block(), helder.dev.DevHost.NEXT) != 0) {
-			var path = LibC.malloc(helder.dev.DevHost.NEXT_BYTES);
-			LibC.memcpy(path, helder.dev.Hosted.block().add(helder.dev.DevHost.NEXT), helder.dev.DevHost.NEXT_BYTES);
-			Mem.setI8(helder.dev.Hosted.block(), helder.dev.DevHost.NEXT, 0);
+		while (Mem.getU8(helder.dev.Hosted.block(), helder.dev.HostState.NEXT) != 0) {
+			var path = LibC.malloc(helder.dev.HostState.NEXT_BYTES);
+			LibC.memcpy(path, helder.dev.Hosted.block().add(helder.dev.HostState.NEXT), helder.dev.HostState.NEXT_BYTES);
+			Mem.setI8(helder.dev.Hosted.block(), helder.dev.HostState.NEXT, 0);
 			var lib = Posix.dlopen(path, 2); // (RTLD_NOW)
 			LibC.free(path);
 			if (lib.isNull()) {

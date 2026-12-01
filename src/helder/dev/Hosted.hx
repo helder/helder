@@ -48,11 +48,12 @@ class Hosted {
 	public static inline var ANDROID_WINDOW = 40;
 	public static inline var ANDROID_WINDOW_SLOTS = 8;
 	// the program's argv (the host's, its library's path left out) and its count
-	public static inline var ARGV = DevHost.ARGV;
-	public static inline var ARGC = DevHost.ARGC;
-	// the next build's library: a C string at DevHost.NEXT (empty: none, the host ends)
-	static inline var NEXT = DevHost.NEXT;
-	static inline var NEXT_BYTES = DevHost.NEXT_BYTES;
+	public static inline var ARGV = HostState.ARGV;
+	public static inline var ARGC = HostState.ARGC;
+	// the next build's library (HostState's)
+	static inline var NEXT = HostState.NEXT;
+	static inline var NEXT_BYTES = HostState.NEXT_BYTES;
+	static inline var BYTES = HostState.BYTES;
 
 	// (the host writes it before a build runs: no initial value of its own)
 	@:keep @:hxmc.export("hxmc_dev_state") @:nullSafety(Off) static var state:Ptr;
@@ -82,8 +83,8 @@ class Hosted {
 	// first to run, before the runtime)
 	@:hxmc.noGc public static function block():Ptr {
 		if (state.isNull()) {
-			var b = LibC.malloc((DevHost.BYTES : Int64));
-			LibC.memset(b, 0, (DevHost.BYTES : Int64));
+			var b = LibC.malloc((BYTES : Int64));
+			LibC.memset(b, 0, (BYTES : Int64));
 			state = b;
 		}
 		return state;

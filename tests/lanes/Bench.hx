@@ -324,7 +324,7 @@ class Bench {
 		exe('$dir/JobsApi', cp.concat(["-main", "JobsApi"]));
 		wasm('$dir/JobsApi.wasm', cp.concat(["-main", "JobsApi"]));
 		var api = exePath('$dir/JobsApi', HOST);
-		var wasi = ["--no-warnings", "--no-turbo-fast-api-calls", "--stack-size=65500", "src/helder/test/wasi.mjs", '$dir/JobsApi.wasm'];
+		var wasi = ["--no-warnings", "--no-turbo-fast-api-calls", "--stack-size=65500", "tools/helder/test/wasi.mjs", '$dir/JobsApi.wasm'];
 		md = md.concat(["", "## Through helder.jobs (JobsApi.hx)", "", "| target | variant | frame median | p99 | max | longest pause | decode |", "| --- | --- | ---: | ---: | ---: | ---: | ---: |"]);
 		for (mode in ["probe", "natural", "wasm"])
 			for (v in ["none", "inline", "job", "gc"]) {

@@ -10,7 +10,7 @@ import helder.gfx.shader.ShaderDefinition;
 import helder.gfx.shader.SlotsMacro;
 #end
 
-// A material's own shader (README.md 3 in src/helder/compiler): pbr (the
+// A material's own shader (README.md 3 in tools/helder/compiler): pbr (the
 // standard material, PbrShader) with some of its slots replaced, compiled
 // at build time into the variants the renderer draws with (plain, normal
 // mapped, skinned, instanced, instanced and normal mapped), set on a
@@ -71,7 +71,7 @@ class MaterialShader {
 	public static final PREPASS_SLOTS = ["position", "normal", "roughness", "alpha"];
 
 	// a TypeScript program's material (helder/scene's material(pbr.with({...})),
-	// a definition: helder.typescript.lower's Definitions compiles the same
+	// a definition: helder.tsc.lower's Definitions compiles the same
 	// variants and passes them here, JSON)
 	@:typescript public static function script(json:String):MaterialShader {
 		var d:Dynamic = haxe.Json.parse(json);

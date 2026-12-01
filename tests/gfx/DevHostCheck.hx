@@ -3,7 +3,7 @@ import helder.gfx.*;
 import helder.os.*;
 import hxmc.Platform;
 
-// helder dev's host without a dev server (src/helder/cli/README.md, "The dev loop";
+// helder dev's host without a dev server (tools/helder/cli/README.md, "The dev loop";
 // bun run test dev-host: tests/os/dev/dev-host.mjs, the builds shared libraries
 // run by helder.dev.DevHost): built as the app
 // (-D devhost_version=1, -D hxmc.dev-host) and as dylibs of later versions

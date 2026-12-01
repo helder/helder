@@ -268,7 +268,7 @@ declares its own with types and metadata the macro reads:
   `helder.web.DomEvents`, `helder.scene.view.SceneEvents`; a field `on`
   types custom events, `on:name`); markup checks handlers against it. Data,
   not code: helder.typescript's manifest and its declarations read it
-  (see [TypeScript declarations](../typescript/README.md)). Without it any `on*` name is taken, its event unknown.
+  (see [TypeScript declarations](../../../tools/helder/tsc/README.md)). Without it any `on*` name is taken, its event unknown.
 
 The macro compiles each literal when it is typed (an expression macro,
 `View.literal`; the `Markup` build macro only wraps the literals) and

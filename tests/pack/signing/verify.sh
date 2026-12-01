@@ -13,7 +13,7 @@
 # and tests/store/StoreCheck.hx's app, HelderStore.framework signed inside it.
 # Usage: sh tests/pack/signing/verify.sh (from the repository's root, after
 # bun install). App Store Connect's own validation is a TestFlight upload
-# with the owner's account (src/helder/pack/README.md).
+# with the owner's account (tools/helder/pack/README.md).
 set -eu
 out=bin/pack/signing
 rm -rf "$out"
@@ -23,7 +23,7 @@ node tests/pack/runtime.mjs bin/pack/rt
 if [ "$#" -gt 0 ]; then
   helder=$1
 else
-  node src/helder/cli/run.mjs help > /dev/null
+  node tools/helder/cli/run.mjs help > /dev/null
   helder=bin/cli/helder
 fi
 cp -R tests/pack/project "$out/project"

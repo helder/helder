@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://helder.build/schema/helder.json",
+  "title": "helder.json",
+  "description": "A Helder app's settings, by target, and where each is published (tools/helder/cli/HelderJson.hx).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"},
+    "name": {"type": "string", "description": "The app's name: the page's title, the stores'."},
+    "label": {"type": "string", "description": "The launcher's and home screen's label (else name)."},
+    "description": {"type": "string"},
+    "id": {"type": "string", "description": "Both phones' id, a.b.c (else org.helder.<name>).", "pattern": "^[A-Za-z][A-Za-z0-9_-]*(\\.[A-Za-z][A-Za-z0-9_-]*)+$"},
+    "version": {"type": "string", "description": "The version shown (versionName, CFBundleShortVersionString)."},
+    "build": {"type": "integer", "minimum": 1, "description": "The build number (versionCode, CFBundleVersion)."},
+    "entry": {"type": "string", "description": "What helder builds from this directory: a .hx, .ts or .tsx file (else its main file)."},
+    "icon": {
+      "description": "The icon's file (an SVG, or a PNG of 1024 px), or one for each purpose.",
+      "oneOf": [
+        {"type": "string"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"any": {"type": "string"}, "maskable": {"type": "string"}, "monochrome": {"type": "string"}}
+        }
+      ]
+    },
+    "colors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "theme": {"type": "string", "description": "The browser's and the system bars' colour."},
+        "background": {"type": "string", "description": "The splash screen's and the page's background."}
+      }
+    },
+    "splash": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image": {"type": "string"},
+        "background": {"type": "string"},
+        "dark": {"type": "object", "additionalProperties": false, "properties": {"image": {"type": "string"}, "background": {"type": "string"}}}
+      }
+    },
+    "display": {"enum": ["fullscreen", "standalone", "minimal-ui", "browser"]},
+    "orientation": {"enum": ["any", "natural", "portrait", "portrait-primary", "portrait-secondary", "landscape", "landscape-primary", "landscape-secondary"]},
+    "lang": {"type": "string"},
+    "locale": {"type": "string", "description": "The default language tag for Asset.strings catalogues."},
+    "dir": {"enum": ["ltr", "rtl", "auto"]},
+    "categories": {"type": "array", "items": {"type": "string"}},
+    "fileHandlers": {"type": "array", "description": "The web manifest's file_handlers: the file types the app opens."},
+    "links": {
+      "type": "object",
+      "description": "The deep links the app opens (App.onOpen): its own URL schemes, and the https domains it is the app of (Android's verified App Links, iOS's universal links: the domain serves assetlinks.json and apple-app-site-association).",
+      "additionalProperties": false,
+      "properties": {
+        "schemes": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9+.-]*$"}},
+        "domains": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "run": {
+      "type": "object",
+      "description": "helder.run: the app at <name>.helder.run (helder publish --run).",
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9](?:[a-z0-9]|-(?!-))*[a-z0-9]$", "minLength": 3, "maxLength": 40, "description": "The address (else name, made a slug)."},
+        "listed": {"type": "boolean", "description": "Listed on helder.build/explore (false)."},
+        "kind": {"enum": ["game", "app", "tool"]},
+        "tags": {"type": "array", "maxItems": 5, "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,23}$"}},
+        "source": {"type": "string", "pattern": "^https://", "description": "Where its source is (a GitHub repository's: the page's verified mark)."},
+        "screenshots": {"type": "array", "maxItems": 8, "items": {"type": "string"}, "description": "Images beside helder.json, an override (else the stories with store: true are rendered at a window's size, else one is taken of the program)."},
+        "downloads": {
+          "type": "object",
+          "description": "The desktops' packages on the project's page: a GitHub release's URL for each (helder.build links only to GitHub releases).",
+          "additionalProperties": false,
+          "properties": {
+            "macos": {"$ref": "#/$defs/release"},
+            "windows": {"$ref": "#/$defs/release"},
+            "linux": {"$ref": "#/$defs/release"}
+          }
+        }
+      }
+    },
+    "listing": {
+      "type": "object",
+      "description": "The stores' pages: helder publish --listing sends them with the screenshots (notes: with the build). Only what is set is sent: a field, language or image type not given is left as the store has it.",
+      "additionalProperties": false,
+      "properties": {
+        "title": {"type": "string", "maxLength": 30, "description": "Play's title, the App Store's name."},
+        "subtitle": {"type": "string", "maxLength": 30, "description": "The App Store's subtitle."},
+        "summary": {"type": "string", "maxLength": 80, "description": "Google Play's short description."},
+        "description": {"type": "string", "maxLength": 4000, "description": "Both stores' description: the text, or a .txt or .md file beside helder.json."},
+        "keywords": {"type": "array", "items": {"type": "string"}, "description": "The App Store's keywords (100 characters together)."},
+        "promo": {"type": "string", "maxLength": 170, "description": "The App Store's promotional text."},
+        "notes": {"type": "string", "maxLength": 4000, "description": "The build's notes: Google Play's release notes (500 characters; helder publish --play), the App Store's whatsNew (--testflight --submit; not on an app's first version)."},
+        "website": {"type": "string", "pattern": "^https://[^ ]+$", "description": "The app's website (Play's contact website, the App Store's marketing URL)."},
+        "support": {"type": "string", "pattern": "^https://[^ ]+$", "description": "The App Store's support URL."},
+        "privacy": {"type": "string", "pattern": "^https://[^ ]+$", "description": "The privacy policy (the App Store's; Play's is set in Play Console)."},
+        "email": {"type": "string", "description": "Google Play's contact email."},
+        "copyright": {"type": "string", "description": "The App Store's copyright line (2026 Codeurs)."},
+        "category": {"type": "string", "description": "The App Store's category (GAMES_SPORTS: a game's subcategory, under GAMES)."},
+        "collects": {"description": "The data the app collects: false (none), or its types; helder setup's answers for App Privacy and Play's data safety.", "oneOf": [{"const": false}, {"type": "array", "items": {"type": "string"}}]},
+        "ads": {"type": "boolean", "description": "Whether the app shows ads: helder setup's answer for Play's ads declaration."},
+        "play": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Google Play's resources by the API's names: listing (edits.listings), details (edits.details); dataSafety, the data safety form's CSV.",
+          "properties": {
+            "listing": {"$ref": "#/$defs/storeAttributes"}, "details": {"$ref": "#/$defs/storeAttributes"},
+            "dataSafety": {"type": "string", "pattern": "\\.[cC][sS][vV]$", "description": "The data safety form as Play Console exports it (App content, Data safety, Export to CSV), a file beside helder.json: sent by every helder publish --listing (applications.dataSafety)."}
+          }
+        },
+        "appStore": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "App Store Connect's resources by the API's names: app, info (appInfos), infoLocalization, version (appStoreVersions), versionLocalization, ageRating (ageRatingDeclarations), reviewDetail (appStoreReviewDetails), categories (appInfos' relationships, an appCategories id each).",
+          "properties": {
+            "app": {"$ref": "#/$defs/storeAttributes"}, "info": {"$ref": "#/$defs/storeAttributes"}, "infoLocalization": {"$ref": "#/$defs/storeAttributes"},
+            "version": {"$ref": "#/$defs/storeAttributes"}, "versionLocalization": {"$ref": "#/$defs/storeAttributes"}, "ageRating": {"$ref": "#/$defs/storeAttributes"},
+            "reviewDetail": {"$ref": "#/$defs/storeAttributes"}, "categories": {"$ref": "#/$defs/storeAttributes"},
+            "price": {
+              "description": "The price, sent when it differs from App Store Connect's: 0 is free; a number is the USA's price; {amount, territory} another base territory's (Apple prices the others from it).",
+              "oneOf": [
+                {"type": "number", "minimum": 0},
+                {"type": "object", "additionalProperties": false, "required": ["amount"],
+                 "properties": {"amount": {"type": "number", "minimum": 0}, "territory": {"type": "string", "pattern": "^[A-Z]{3}$", "default": "USA"}}}
+              ]
+            },
+            "availability": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Where the app is sold, sent when it differs from App Store Connect's.",
+              "properties": {
+                "territories": {"oneOf": [{"const": "all"}, {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[A-Z]{3}$"}}], "default": "all", "description": "all, or territories' codes (USA, BEL: ISO 3166-1 alpha-3)."},
+                "availableInNewTerritories": {"type": "boolean", "description": "Territories Apple adds later too (all's default: true; a list's: false). Fixed once the availability is made."}
+              }
+            }
+          }
+        },
+        "locales": {
+          "type": "object",
+          "description": "Other languages' localized fields: a Google Play language or an App Store locale in either store's spelling (nl-NL; ja-JP or ja), sent to each store in its own.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "title": {"type": "string", "maxLength": 30, "description": "Play's title, the App Store's name."},
+              "subtitle": {"type": "string", "maxLength": 30, "description": "The App Store's subtitle."},
+              "summary": {"type": "string", "maxLength": 80, "description": "Google Play's short description."},
+              "description": {"type": "string", "maxLength": 4000, "description": "Both stores' description: the text, or a .txt or .md file beside helder.json."},
+              "keywords": {"type": "array", "items": {"type": "string"}, "description": "The App Store's keywords (100 characters together)."},
+              "promo": {"type": "string", "maxLength": 170, "description": "The App Store's promotional text."},
+              "notes": {"type": "string", "maxLength": 4000, "description": "The build's notes: Google Play's release notes (500 characters; helder publish --play), the App Store's whatsNew (--testflight --submit; not on an app's first version)."},
+              "play": {"type": "object", "additionalProperties": false, "properties": {"listing": {"$ref": "#/$defs/storeAttributes"}}},
+              "appStore": {"type": "object", "additionalProperties": false, "properties": {"infoLocalization": {"$ref": "#/$defs/storeAttributes"}, "versionLocalization": {"$ref": "#/$defs/storeAttributes"}}}
+            }
+          }
+        }
+      }
+    },
+    "targets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "web": {"$ref": "#/$defs/target"},
+        "windows": {"$ref": "#/$defs/target"},
+        "linux": {"$ref": "#/$defs/target"},
+        "macos": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {"publish": {"type": "array", "items": {"enum": ["notarize"]}}, "store": {"$ref": "#/$defs/store"}}
+        },
+        "android": {
+          "type": "object",
+          "properties": {
+            "package": {"type": "string"},
+            "minSdk": {"type": "integer", "minimum": 29},
+            "targetSdk": {"type": "integer"},
+            "permissions": {"type": "array", "items": {"type": "string"}},
+            "cleartext": {"description": "plain http:// allowed (android:usesCleartextTraffic: a local server's, a test's); Android blocks it otherwise", "type": "boolean"},
+            "key": {"type": "string"},
+            "signing": {"type": "object", "properties": {"certificate": {"type": "string"}, "key": {"type": "string"}}},
+            "serviceAccount": {"type": "string"},
+            "licenseKey": {"description": "Play Console's license key (Monetization setup: base64 RSA): helder.store verifies purchases with it on the device", "type": "string"},
+            "adaptiveIcon": {
+              "description": "the launcher's adaptive icon as its own layers, each a full 108 dp layer (its safe zone the middle 66 dp): foreground, background (else colors.background), monochrome",
+              "type": "object",
+              "properties": {"foreground": {"type": "string"}, "background": {"type": "string"}, "monochrome": {"type": "string"}},
+              "required": ["foreground"],
+              "additionalProperties": false
+            },
+            "publish": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {"const": "play"},
+                  {
+                    "type": "object",
+                    "required": ["to"],
+                    "additionalProperties": false,
+                    "properties": {"to": {"const": "play"}, "track": {"enum": ["internal", "alpha", "beta", "production"]}, "draft": {"type": "boolean"}}
+                  }
+                ]
+              }
+            },
+            "store": {"$ref": "#/$defs/store"}
+          }
+        },
+        "ios": {
+          "type": "object",
+          "properties": {
+            "bundleId": {"type": "string"},
+            "minVersion": {"type": "string"},
+            "entitlements": {"type": "string"},
+            "signing": {"type": "object", "properties": {"certificate": {"type": "string"}, "key": {"type": "string"}, "profile": {"type": "string"}}},
+            "sdk": {"type": "object"},
+            "nonExemptEncryption": {"type": "boolean"},
+            "privacy": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "string"}}},
+            "infoPlist": {"type": "object", "description": "Info.plist's keys, over helder's (NSAppTransportSecurity, NSLocalNetworkUsageDescription...)"},
+            "usage": {
+              "type": "object",
+              "description": "Why the app asks for each permission it uses (helder.os.Permissions, Camera, Location; faceid: Biometrics), Info.plist's usage strings: a build that asks for one without its string fails.",
+              "additionalProperties": false,
+              "properties": {"camera": {"type": "string"}, "microphone": {"type": "string"}, "photos": {"type": "string"}, "location": {"type": "string"}, "faceid": {"type": "string"}}
+            },
+            "publish": {"type": "array", "items": {"enum": ["testflight"]}},
+            "store": {"$ref": "#/$defs/store"}
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "release": {"type": "string", "maxLength": 300, "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases(/[^\\s]*)?$", "description": "A GitHub release's page or one of its files."},
+    "storeAttributes": {"type": "object", "additionalProperties": true, "description": "The store's own attributes, by its API's names, sent as they are (a field the store adds later works too). A string ${NAME} is the environment's NAME."},
+    "store": {"type": "string", "pattern": "^https://", "description": "The app's page in this target's store (helder.run's page links it)."},
+    "target": {"type": "object", "additionalProperties": false, "properties": {"publish": {"type": "array", "maxItems": 0}, "store": {"$ref": "#/$defs/store"}}}
+  }
+}

@@ -518,7 +518,7 @@ elsewhere. The app's options in package.json (`"helder": {"orientation":
 "portrait" | "landscape" | "any", "fullscreen": true}`: the manifest's
 `screenOrientation` and the plist's `UISupportedInterfaceOrientations`,
 `-D helder.fullscreen` making every window immersive from the start;
-src/helder/cli/README.md).
+tools/helder/cli/README.md).
 
 On Android and iOS the frames are the display's: a turn of `App.run` that
 may draw asks for the next vsync and sleeps until it comes (or an event

@@ -20,6 +20,19 @@ enum abstract PermissionStatus(String) to String {
 }
 
 class Permissions {
+	// Android's manifest permissions of one (photos: READ_MEDIA_IMAGES from
+	// Android 13, READ_EXTERNAL_STORAGE before it; helder.pack.android.Classes
+	// puts them in the manifest)
+	@:noCompletion public static function android(p:String):Array<String>
+		return switch p {
+			case "camera": ["CAMERA"];
+			case "microphone": ["RECORD_AUDIO"];
+			case "photos": ["READ_MEDIA_IMAGES", "READ_EXTERNAL_STORAGE"];
+			case "location": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"];
+			case "notifications": ["POST_NOTIFICATIONS"];
+			case _: [];
+		}
+
 	// whether the app may use p: Prompt when asking would show the system's dialog
 	@:typescript public static function status(p:Permission):PermissionStatus {
 		#if (target.name == "hxmc" && !helder.headless)

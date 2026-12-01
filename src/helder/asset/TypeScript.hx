@@ -13,5 +13,5 @@ package helder.asset;
 @:typescript.functions(image = helder.asset.ScriptAssets.image, font = helder.asset.ScriptAssets.font,
 	sound = helder.asset.ScriptAssets.sound, bytes = helder.asset.ScriptAssets.bytes, loaded = helder.asset.ScriptAssets.loaded,
 	ready = helder.asset.ScriptAssets.ready, strings = helder.asset.ScriptAssets.strings)
-@:build(helder.typescript.api.Manifest.build())
+@:build(helder.tsc.api.Manifest.build())
 class TypeScript {}

@@ -6,5 +6,5 @@ package helder.media;
 // byte sources a file is read from.
 @:typescript("helder/media")
 @:typescript.classes(helder.media.Player, helder.media.ByteSource, helder.media.FileSource, helder.media.MemorySource)
-@:build(helder.typescript.api.Manifest.build())
+@:build(helder.tsc.api.Manifest.build())
 class TypeScript {}

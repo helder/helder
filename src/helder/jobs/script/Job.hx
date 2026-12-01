@@ -4,7 +4,7 @@ import helder.async.Async;
 import helder.async.Task;
 
 // A TypeScript program's job (helder/jobs: job(f), a definition compiled
-// by helder.typescript.lower's Definitions, its Sendable check
+// by helder.tsc.lower's Definitions, its Sendable check
 // helder.jobs.JobDefinition's, Haxe's Jobs.job the same): f, a module-level
 // function of the program, run on a worker (natively a pool's thread, in a
 // browser a Web Worker's instance of the program's module) with its input

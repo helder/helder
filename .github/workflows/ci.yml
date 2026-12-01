@@ -109,7 +109,7 @@ concurrency:
 env:
   # (test windows that never take the focus)
   HELDER_BACKGROUND: 1
-  # (no machine-wide job limit: the runners are single-tenant, src/helder/cli/Slots.hx)
+  # (no machine-wide job limit: the runners are single-tenant, tools/helder/cli/Slots.hx)
   HELDER_JOBS: 0
   # (the merged cache whole, not trimmed by a job: the cache job trims it)
   HXMC_CACHE_SIZE: 4G
@@ -584,7 +584,7 @@ jobs:
           du -sh $dirs
           find $dirs -name trim.txt -delete
           cd "$GITHUB_WORKSPACE"
-          node src/helder/cli/run.mjs help > /dev/null
+          node tools/helder/cli/run.mjs help > /dev/null
           for d in ~/.cache/helder ~/Library/Caches/helder ~/AppData/Local/helder/cache; do
             for k in compiler compiler-web; do
               { ls -1td "$d/$k"/*/ 2> /dev/null || true; } | tail -n +3 | xargs -r rm -rf

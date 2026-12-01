@@ -5,5 +5,5 @@ package helder.dev;
 // is (a definition: Slot).
 @:typescript("helder/dev")
 @:typescript.functions(keep = helder.dev.Slot.keep)
-@:build(helder.typescript.api.Manifest.build())
+@:build(helder.tsc.api.Manifest.build())
 class TypeScript {}

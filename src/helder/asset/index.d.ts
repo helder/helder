@@ -6,8 +6,8 @@
 // imports of files with a type (`import icon from "./icon.png" with
 // {type: "image"}`, the same definition).
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
+// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 
 declare const __haxe: {Strings: "helder.asset.Strings", image: "helder.asset.ScriptAssets.image", font: "helder.asset.ScriptAssets.font", sound: "helder.asset.ScriptAssets.sound", bytes: "helder.asset.ScriptAssets.bytes", loaded: "helder.asset.ScriptAssets.loaded", ready: "helder.asset.ScriptAssets.ready", strings: "helder.asset.ScriptAssets.strings", __module: "helder.asset.TypeScript"};
 

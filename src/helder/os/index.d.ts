@@ -5,8 +5,8 @@
 // DeviceInfo, StatusBar), the program's arguments and environment (args(), env(name):
 // Sys's). Its windows, events and App are helder/scene's.
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
+// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 import type {Read} from "helder/view";
 
 declare const __haxe: {Edges: "helder.os.Edges", Store: "helder.os.Store", Settings: "helder.os.Settings", Locale: "helder.os.Locale", Format: "helder.os.Format", Plural: "helder.os.Plural", Network: "helder.os.Network", Share: "helder.os.Share", Permissions: "helder.os.Permissions", Notifications: "helder.os.Notifications", Photos: "helder.os.Photos", Location: "helder.os.Location", Biometrics: "helder.os.Biometrics", Paths: "helder.os.Paths", Places: "helder.os.Places", Trash: "helder.os.Trash", Folders: "helder.os.Folders", DeviceInfo: "helder.os.DeviceInfo", StatusBar: "helder.os.StatusBar", args: "Sys.args", env: "Sys.getEnv", __module: "helder.os.TypeScript"};

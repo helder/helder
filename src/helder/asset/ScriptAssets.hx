@@ -7,7 +7,7 @@ import helder.async.Task;
 // sound and bytes, definitions (as Haxe's Asset.image...: the same
 // check, AssetCheck), each a handle (Asset). Their calls are compiled: the
 // path a literal, found and bundled when the program is built
-// (helder.typescript.lower's TsAssets), the call given its key's marker
+// (helder.tsc.lower's TsAssets), the call given its key's marker
 // and, where the program reads it from disk (helder dev), the file. Also
 // written `import icon from "./icon.png" with {type: "image"}`.
 class ScriptAssets {

@@ -4,7 +4,7 @@ import helder.math.*;
 import haxe.macro.Expr;
 
 // A slot object (ShaderMath.slots, a definition: DESIGN.md 3 in
-// src/helder/compiler): a shader written once with parts a caller may
+// tools/helder/compiler): a shader written once with parts a caller may
 // replace (its slots, each a function with a default) and options a
 // variant fixes at build time:
 //

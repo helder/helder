@@ -1,5 +1,5 @@
 // The browser modules a wasm32-wasi build needs, as the page helder builds
-// for it chooses them (src/helder/cli/Page.hx, Page.packages): each package
+// for it chooses them (tools/helder/cli/Page.hx, Page.packages): each package
 // of src/helder whose imports.mjs names one of the module's import modules
 // (hxmc_canvas, helder_async, ...). A test's page loads these rather than a
 // list of its own, so that what the program links (a TypeScript program's

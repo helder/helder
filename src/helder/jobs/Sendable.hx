@@ -218,7 +218,7 @@ class Sendable {
 
 	// ---- job(f)
 
-	// job(f) (Jobs.job, a definition: src/helder/compiler/README.md 4): f a
+	// job(f) (Jobs.job, a definition: tools/helder/compiler/README.md 4): f a
 	// static or module-level function named (the argument's kernel tree a
 	// reference to it), checked as its tier wants, and a class of its own
 	// beside it, <Class>_<f>_Job: its worker entry (a GC job's: a callback,

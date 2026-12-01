@@ -38,6 +38,8 @@ class Run {
 		// (no helder build server kept warm: the lanes' builds, many at once, each its own compiler; BuildServer)
 		if (Sys.getEnv("HELDER_BUILD_SERVER") == null) Sys.putEnv("HELDER_BUILD_SERVER", "0");
 		if (Sys.getEnv("HELDER_BACKGROUND") == null) Sys.putEnv("HELDER_BACKGROUND", "1");
+		// (helder's packages' null safety, checked in our builds only: helder.compiler.NullSafety)
+		if (Sys.getEnv("HELDER_NULL_SAFETY") == null) Sys.putEnv("HELDER_NULL_SAFETY", "1");
 		var args = Sys.args();
 		buildOnly = args.remove("--build-only");
 		usePrebuilt = args.remove("--prebuilt");
@@ -156,7 +158,7 @@ class Run {
 						if (l == null) break;
 						var s = Sys.time();
 						var opts = buildOnly ? ["--build-only"] : usePrebuilt ? ["--prebuilt"] : [];
-						var p = new Process(TOOL, ["-cp", "tests", "-cp", "src", "--run", "Run", l].concat(shardArgs()).concat(opts)
+						var p = new Process(TOOL, ["-cp", "tests", "-cp", "src", "-cp", "tools", "--run", "Run", l].concat(shardArgs()).concat(opts)
 							.concat(l == "size" ? Size.laneArgs : []));
 						var r = drain(p);
 						var code = p.exitCode();

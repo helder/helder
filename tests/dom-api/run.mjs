@@ -37,7 +37,7 @@ const runnable = files.filter(f => !f.skip && (!filters.length || filters.some(x
 console.log(`dom-api: ${files.length} test files, ${skipped.size} out of scope, ${runnable.length} to run`)
 
 fs.mkdirSync(work, {recursive: true})
-const built = spawnSync(process.execPath, ['src/helder/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
+const built = spawnSync(process.execPath, ['tools/helder/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
 if (built.status !== 0) process.exit(1)
 const server = await Server.start(built.stdout.trim(), process.cwd())
 const t0 = Date.now()

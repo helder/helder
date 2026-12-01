@@ -2,8 +2,8 @@
 // TypeScript programs (helder.typescript): helder.native.Script. A program
 // imports helder/native, not this module.
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
+// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 
 declare const __haxe: {Script: "helder.native.Script", __module: "helder.native.TypeScript"};
 

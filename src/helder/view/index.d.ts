@@ -6,8 +6,8 @@
 // typescript's README); a signal, a memo or a Read comes to the program as a
 // function.
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
+// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 
 declare const __haxe: {render: "helder.view.Render.render", insert: "helder.view.Render.insert", signal: "helder.view.graph.Graph.signalValue", memo: "helder.view.graph.Graph.memo", effect: "helder.view.graph.Graph.effect", renderEffect: "helder.view.graph.Graph.renderEffect", flush: "helder.view.graph.Scheduler.flush", untrack: "helder.view.graph.Graph.untrack", root: "helder.view.graph.Graph.root", onCleanup: "helder.view.graph.Graph.onCleanup", onSettled: "helder.view.graph.Graph.onSettled", isPending: "helder.view.graph.Graph.isPending", For: "helder.view.Flow.For", Repeat: "helder.view.Flow.Repeat", Show: "helder.view.Flow.Show", Switch: "helder.view.Flow.Switch", Match: "helder.view.Flow.Match", Loading: "helder.view.Flow.Loading", Errored: "helder.view.Flow.Errored", __module: "helder.view.TypeScript"};
 

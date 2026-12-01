@@ -155,7 +155,7 @@ class Pack {
 		walk("assets");
 		files.sort(Reflect.compare);
 		if (files.join(",") != "assets/files/kept.txt,assets/files/pixels.png") throw new Failed('bin/asset/web/assets: ${files.join(", ")}');
-		var out = output(NODE, ["--no-warnings", "--stack-size=65500", "src/helder/test/wasi.mjs", "bin/asset/web/Checksum.wasm"]);
+		var out = output(NODE, ["--no-warnings", "--stack-size=65500", "tools/helder/test/wasi.mjs", "bin/asset/web/Checksum.wasm"]);
 		Sys.print(out);
 		for (l in CHECKSUM) if (!out.contains(l + "\n")) throw new Failed('Checksum, wasm32-wasi: no line "$l"');
 	}
@@ -189,7 +189,7 @@ class Pack {
 		rmrf("bin/pack/project");
 		copy("tests/pack/project", "bin/pack/project");
 		mkdirs("bin/pack/project/node_modules/helder");
-		var src = FileSystem.fullPath("src").split("\\").join("/");
+		var src = [for (r in ROOTS) FileSystem.fullPath(r).split("\\").join("/")];
 		File.saveContent("bin/pack/project/node_modules/helder/package.json", haxe.Json.stringify({name: "helder", haxe: {name: "helder", classPath: src}}));
 		var checks = [];
 		// (PACK_ONLY=ios: the iOS half alone, as CI's Mac runs it for Apple's

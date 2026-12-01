@@ -18,7 +18,7 @@ function run(cmd,args){const r=spawnSync(cmd,args,{encoding:'utf8',timeout:60000
 const argv=process.argv.slice(2),only=[];let runs=5,base=null,save=null;
 for(let i=0;i<argv.length;i++){if(argv[i]==='--runs')runs=Number(argv[++i]);else if(argv[i]==='--base')base=argv[++i];else if(argv[i]==='--save')save=argv[++i];else only.push(argv[i]);}
 if(save)fs.mkdirSync(save,{recursive:true});
-const compiler=run(process.execPath,['src/helder/compiler/build.mjs','--quiet']).trim();
+const compiler=run(process.execPath,['tools/helder/compiler/build.mjs','--quiet']).trim();
 const bun=spawnSync('bun',['--version'],{encoding:'utf8'}).status===0;
 function timed(runners,oracle){
     for(const r of runners)assert.equal(run(r.cmd,r.args),oracle,r.name);

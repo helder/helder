@@ -4,13 +4,13 @@
 // compiled with the program, as Haxe's Jobs.job); run(input) a promise of
 // its result.
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
+// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 
 declare const __haxe: {Job: "helder.jobs.script.Job", job: "helder.jobs.script.Job.of", __module: "helder.jobs.TypeScript"};
 
 // A TypeScript program's job (helder/jobs: job(f), a definition compiled
-// by helder.typescript.lower's Definitions, its Sendable check
+// by helder.tsc.lower's Definitions, its Sendable check
 // helder.jobs.JobDefinition's, Haxe's Jobs.job the same): f, a module-level
 // function of the program, run on a worker (natively a pool's thread, in a
 // browser a Web Worker's instance of the program's module) with its input

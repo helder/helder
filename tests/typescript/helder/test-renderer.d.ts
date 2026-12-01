@@ -1,10 +1,10 @@
 // tests/view's TestRenderer for the TypeScript tests (tests/typescript/helder):
 // a tree of nodes written out as HTML. A program's own Haxe classes declared
-// to it as helder's are: a module's declaration class (helder.typescript.api.Modules),
+// to it as helder's are: a module's declaration class (helder.tsc.api.Modules),
 // its declarations generated (tests/typescript/run.mjs checks them).
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
+// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 import type {Mat4, Quat, Vec2, Vec3, Vec4} from "helder/math";
 
 declare const __haxe: {TestNode: "TestRenderer.TestNode", MathProbe: "MathProbe", StoreProbe: "StoreProbe", __module: "TestTypeScript"};

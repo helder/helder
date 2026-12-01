@@ -32,4 +32,4 @@ CPU as well. helder.scene.math adds `Aabb`, `Curve3` and `MathTools`
 
 In TypeScript they are classes (`src/helder/math/index.ts`, written by
 `src/helder/math/typescript.mjs`), the operators methods (`a.mul(b)`,
-`a.add(1)`), crossing to Haxe by value (src/helder/typescript/README.md).
+`a.add(1)`), crossing to Haxe by value (tools/helder/tsc/README.md).

@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 const T = 'tests/typescript', N = `${T}/native`;
 const dir = `bin/typescript/native-${process.pid}`;
 fs.mkdirSync(dir, { recursive: true });
-const built = spawnSync(process.execPath, ['src/helder/compiler/build.mjs'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+const built = spawnSync(process.execPath, ['tools/helder/compiler/build.mjs'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
 if (built.status !== 0) process.exit(1);
 const compiler = built.stdout.trim();
 function run(cmd, args, env) {

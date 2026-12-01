@@ -9,5 +9,5 @@ package helder.jobs;
 @:typescript.classes(helder.jobs.script.Job)
 @:typescript.internal(Job)
 @:typescript.functions(job = helder.jobs.script.Job.of)
-@:build(helder.typescript.api.Manifest.build())
+@:build(helder.tsc.api.Manifest.build())
 class TypeScript {}

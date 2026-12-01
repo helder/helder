@@ -8,5 +8,5 @@ package helder.ui;
 @:typescript.renderers(helder.ui.HtmlRenderer)
 @:typescript.types(helder.gfx.Color, helder.ui.Style, helder.ui.Theme, helder.ui.Token, helder.ui.TextAlign, helder.ui.ImageFit, helder.ui.PointerEvents, helder.canvas.Svg,
 	helder.ui.SizeClass)
-@:build(helder.typescript.api.Manifest.build())
+@:build(helder.tsc.api.Manifest.build())
 class TypeScript {}

@@ -68,11 +68,11 @@ hosted web releases and store uploads.
 | [asset](src/helder/asset/README.md) | files checked at compile time, bundled by use, hot reloaded |
 | [async](src/helder/async/README.md), [jobs](src/helder/jobs/README.md) | coroutines, sockets, HTTP and WebSocket; work on other threads |
 | [parallel](scene/helder/parallel/README.md) | one body over many items, as SIMD lanes, across threads (and, next, the GPU) |
-| [cli](src/helder/cli/README.md), [pack](src/helder/pack/README.md), [test](src/helder/test/README.md) | the `helder` command, APKs and app bundles without an SDK, tests |
+| [cli](tools/helder/cli/README.md), [pack](tools/helder/pack/README.md), [test](tools/helder/test/README.md) | the `helder` command, APKs and app bundles without an SDK, tests |
 | [store](src/helder/store/README.md) | in-app purchases on Apple platforms and Android |
-| [headless](src/helder/headless/README.md) | scripted runs and snapshots |
+| [headless](tools/helder/headless/README.md) | scripted runs and snapshots |
 | [dev](src/helder/dev/README.md) | live reload, preserved state, logs and inspection |
-| [typescript](src/helder/typescript/README.md), [compiler](src/helder/compiler/README.md) | TypeScript and Haxe builds |
+| [typescript](tools/helder/tsc/README.md), [compiler](tools/helder/compiler/README.md) | TypeScript and Haxe builds |
 | [native](src/helder/native/README.md) | native calls and compile-time target checks from TypeScript |
 
 ## Working on helder
@@ -87,7 +87,7 @@ bun run helder examples/counter/Counter.hx   # an example, live
 `examples/` has a program per folder, `apps/` whole apps, `docs/` the guide's
 pages and `site/` the examples' site. An agent can check its own work
 without a display: `helder run --headless` with a script, a snapshot and
-the node tree ([cli](src/helder/cli/README.md), "Headless runs").
+the node tree ([cli](tools/helder/cli/README.md), "Headless runs").
 
 ## Roadmap
 

@@ -27,13 +27,13 @@ const manifest = JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8'
 const font = path.join(repo, 'src/helder/text/fonts/Inter.ttf');
 
 const HARNESS = `<!doctype html><meta charset="utf-8"><title>compiler-web</title><body><script type="module">
-import { CompilerClient } from '/src/helder/compiler/web/client.mjs';
-window.client = new CompilerClient(new Worker('/src/helder/compiler/web/worker.mjs', { type: 'module' }));
+import { CompilerClient } from '/tools/helder/compiler/web/client.mjs';
+window.client = new CompilerClient(new Worker('/tools/helder/compiler/web/worker.mjs', { type: 'module' }));
 window.client.onLog = (t) => console.log('[compiler] ' + t);
 window.ready = true;
 </script>`;
 const PREVIEW = `<!doctype html><meta charset="utf-8"><title>preview</title><style>body { margin: 0 }</style><body><script type="module">
-import { Preview } from '/src/helder/compiler/web/preview.mjs';
+import { Preview } from '/tools/helder/compiler/web/preview.mjs';
 const fonts = [await (await fetch('/fonts/Inter.ttf')).arrayBuffer()];
 window.preview = new Preview({ base: '/src/helder/', fonts, stdout: (s) => console.log('[preview] ' + s), stderr: (s) => console.log('[preview] ' + s) });
 window.ready = true;

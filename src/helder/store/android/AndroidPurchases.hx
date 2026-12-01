@@ -112,12 +112,12 @@ class AndroidPurchases {
 	public static function verify(key:String, data:String, signature:String):Bool
 		return try {
 			var der = haxe.crypto.Base64.decode(~/\s/g.replace(key, ""));
-			var info = helder.pack.android.Der.children(der, helder.pack.android.Der.read(der, 0));
-			var nums = helder.pack.android.Der.children(der, helder.pack.android.Der.read(der, info[1].start + 1));
+			var info = helder.crypto.Der.children(der, helder.crypto.Der.read(der, 0));
+			var nums = helder.crypto.Der.children(der, helder.crypto.Der.read(der, info[1].start + 1));
 			function bytes(i:Int)
 				return der.sub(nums[i].start, nums[i].end - nums[i].start);
-			var m = helder.pack.apple.Rsa.power(bytes(0), bytes(1), haxe.crypto.Base64.decode(~/\s/g.replace(signature, "")));
-			m != null && m.compare(helder.pack.apple.Rsa.padding(SHA1_INFO, haxe.crypto.Sha1.make(Bytes.ofString(data)), m.length)) == 0;
+			var m = helder.crypto.Rsa.power(bytes(0), bytes(1), haxe.crypto.Base64.decode(~/\s/g.replace(signature, "")));
+			m != null && m.compare(helder.crypto.Rsa.padding(SHA1_INFO, haxe.crypto.Sha1.make(Bytes.ofString(data)), m.length)) == 0;
 		} catch (_:Dynamic) false;
 
 	// BillingResponseCode's name

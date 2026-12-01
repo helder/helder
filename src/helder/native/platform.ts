@@ -1,6 +1,6 @@
 // The platform a program is built for, as constants: helder's compiler
 // folds `platform.os`, `platform.target` and `platform.arm` where the
-// program is compiled (helder.typescript.lower.Platform), as Haxe's
+// program is compiled (helder.tsc.lower.Platform), as Haxe's
 // `Platform.os()` and `Platform.target()` are, and a condition of them (===, !==, !,
 // && and ||) with them: an `if` or a `?:` on one lowers only the branch it
 // takes, so what only another platform's branch calls is not linked (Haxe's

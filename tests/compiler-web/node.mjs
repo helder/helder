@@ -12,7 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
 const dir = path.resolve(process.argv[2] ?? path.join(repo, 'bin/compiler-web'));
 const transport = await import(new URL('typescript/dist/wasm/index.js', 'file://' + dir + '/').href);
-const { Toolchain } = await import('../../src/helder/compiler/web/toolchain.mjs');
+const { Toolchain } = await import('../../tools/helder/compiler/web/toolchain.mjs');
 
 let failed = 0;
 const check = (what, ok, detail) => {

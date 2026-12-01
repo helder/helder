@@ -2,7 +2,7 @@ package helder.typescript.js;
 
 import haxe.crypto.Base64;
 import haxe.io.Bytes;
-import helder.pack.Entropy;
+import helder.crypto.Entropy;
 import helder.typescript.js.Buffers.JsBuffer;
 import helder.typescript.js.Buffers.JsDataView;
 import helder.typescript.js.Lib.*;

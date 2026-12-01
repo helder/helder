@@ -1,4 +1,4 @@
-// The built-ins' members are frozen (src/helder/typescript/README.md, "Strict"):
+// The built-ins' members are frozen (tools/helder/tsc/README.md, "Strict"):
 // written, redefined or deleted they throw a TypeError, their descriptors say
 // so, and an object inheriting one may still have its own (node differs: there
 // they are writable).

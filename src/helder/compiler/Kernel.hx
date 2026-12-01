@@ -1,9 +1,9 @@
 package helder.compiler;
 
-// A definition's argument as its handler sees it (src/helder/compiler/
+// A definition's argument as its handler sees it (tools/helder/compiler/
 // README.md): the same tree from either language's adapter, Haxe's
 // (HaxeAdapter, from the macro's untyped expression) or TypeScript's
-// (helder.typescript.lower, from tsgo's checked AST). Only what is static
+// (helder.tsc.lower, from tsgo's checked AST). Only what is static
 // makes one: literals, object and array literals, functions, and references
 // to module-level constants and other definitions; the adapter rejects
 // anything else at its position before the handler runs.

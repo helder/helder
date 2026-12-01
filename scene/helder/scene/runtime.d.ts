@@ -20,8 +20,8 @@
 // drawn with: a window, its device (or a headless one), the app's loop. A
 // program imports helder/scene, not this module.
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
+// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 import type {Asset, FontFile, Image} from "helder/asset";
 import type {Mat4, Quat, Vec2, Vec3, Vec4} from "helder/math";
 import type {WindowOptions} from "helder/os";
@@ -34,7 +34,7 @@ declare const __haxe: {World: "helder.scene.World", Camera: "helder.scene.Camera
 export type Texture = number & {readonly textureBrand: never};
 
 // A shader: what shader({vertex, fragment}) makes (ShaderMath.shader, a
-// definition: README.md in src/helder/compiler), its stages' functions
+// definition: README.md in tools/helder/compiler), its stages' functions
 // compiled at build time:
 //
 //   @:structInit @:publicFields class Vertex { var pos:Vec2; var color:Vec3; }
@@ -1383,7 +1383,7 @@ export declare class Model<N, M, A, C> {
 	dispose(): void;
 }
 
-// A material's own shader (README.md 3 in src/helder/compiler): pbr (the
+// A material's own shader (README.md 3 in tools/helder/compiler): pbr (the
 // standard material, PbrShader) with some of its slots replaced, compiled
 // at build time into the variants the renderer draws with (plain, normal
 // mapped, skinned, instanced, instanced and normal mapped), set on a
@@ -1409,7 +1409,7 @@ export declare class Model<N, M, A, C> {
 // is drawn there by the standard material's, which is the same.
 export declare class MaterialShader {
 	// a TypeScript program's material (helder/scene's material(pbr.with({...})),
-	// a definition: helder.typescript.lower's Definitions compiles the same
+	// a definition: helder.tsc.lower's Definitions compiles the same
 	// variants and passes them here, JSON)
 	static script(json: string): MaterialShader;
 	readonly plain: Shader<unknown, unknown>;
@@ -3141,7 +3141,7 @@ export declare class Event {
 // program's over a node's handle) calls for TypeScript programs: Node's
 // accessors and methods, whose Haxe ones are inline (a node is an Int:
 // World), as functions. A node crosses as helder/scene's Node, its id the
-// handle (helder.typescript.lower.Haxe's NODE).
+// handle (helder.tsc.lower.Haxe's NODE).
 export declare class Script {
 	static world(n: Node): World;
 	static valid(n: Node): boolean;

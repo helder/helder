@@ -3,10 +3,10 @@
 // functions as the graph's async computations, typescript's README); these are
 // helder.async's own tasks, each a promise to the program (a Task<T> is a
 // Promise<T>). Its HTTP client and server are a whole package: their
-// coroutines are the program's async functions (helder.typescript.api.Coroutines).
+// coroutines are the program's async functions (helder.tsc.api.Coroutines).
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
+// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 
 declare const __haxe: {Fetch: "helder.async.Fetch", Client: "helder.async.http.Client", Reply: "helder.async.http.Client.Reply", Url: "helder.async.http.Client.Url", Http: "helder.async.http.Http", Request: "helder.async.http.Http.Request", Response: "helder.async.http.Http.Response", WebSocket: "helder.async.http.WebSocket", delay: "helder.async.Tasks.delay", __module: "helder.async.TypeScript"};
 

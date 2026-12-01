@@ -6,12 +6,13 @@
   "homepage": "https://helder.build",
   "files": [
     "src/",
+    "tools/",
     "!**/*.test.hx",
     "!**/*.test.ts",
     "!**/*.snap"
   ],
   "bin": {
-    "helder": "src/helder/cli/run.mjs"
+    "helder": "tools/helder/cli/run.mjs"
   },
   "exports": {
     "./view": {
@@ -65,10 +66,10 @@
     "./native/platform": {
       "types": "./src/helder/native/platform.ts"
     },
-    "./compiler/web/client": "./src/helder/compiler/web/client.mjs",
-    "./compiler/web/preview": "./src/helder/compiler/web/preview.mjs",
+    "./compiler/web/client": "./tools/helder/compiler/web/client.mjs",
+    "./compiler/web/preview": "./tools/helder/compiler/web/preview.mjs",
     "./test": {
-      "types": "./src/helder/test/index.ts"
+      "types": "./tools/helder/test/index.ts"
     },
     "./tsconfig.json": "./src/helder/typescript/tsconfig.json",
     "./package.json": "./package.json"
@@ -77,12 +78,13 @@
     "name": "helder",
     "classPath": [
       "src",
-      "scene"
+      "scene",
+      "tools"
     ]
   },
   "scripts": {
-    "test": "haxe -cp tests -cp src --run Run",
-    "helder": "node src/helder/cli/run.mjs"
+    "test": "haxe -cp tests -cp src -cp tools --run Run",
+    "helder": "node tools/helder/cli/run.mjs"
   },
   "dependencies": {
     "@hxmc/cli": "0.1.0-nightly.20261127.caf165c"

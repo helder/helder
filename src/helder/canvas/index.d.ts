@@ -5,8 +5,8 @@
 // it on the GPU (helder.canvas.gpu), useWeb() by the browser's own canvas
 // (helder.canvas.web, in a web build), the CPU back end otherwise.
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
+// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 
 declare const __haxe: {Canvas: "helder.canvas.dom.Canvas", CanvasRenderingContext2D: "helder.canvas.dom.CanvasRenderingContext2D", Path2D: "helder.canvas.dom.Path2D", CanvasGradient: "helder.canvas.dom.CanvasGradient", CanvasPattern: "helder.canvas.dom.CanvasPattern", ImageData: "helder.canvas.dom.ImageData", DOMMatrix: "helder.canvas.dom.DOMMatrix", Image: "helder.canvas.dom.Image", TextMetrics: "helder.canvas.dom.TextMetrics", FontLibrary: "helder.canvas.dom.FontLibrary", loadImage: "helder.canvas.dom.Image.ImageLoader.load", useGpu: "helder.canvas.gpu.Gpu.use", useWeb: "helder.canvas.web.Web.use", __module: "helder.canvas.TypeScript"};
 

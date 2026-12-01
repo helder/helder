@@ -679,7 +679,7 @@ look's `parts` over them): `nav-screen`, `nav-bar`, `nav-bar-fill`, `nav-title`,
 
 `helder.ui.actions`, modelled on Zed's GPUI. An action is a value of an
 enum an app or a library declares (`enum ViewerAction { Next; ZoomTo(percent:Float); }`),
-its namespace given by a definition (src/helder/compiler/README.md 4):
+its namespace given by a definition (tools/helder/compiler/README.md 4):
 `actions("viewer", ViewerAction)`, `viewer::ZoomTo` in a keymap. Its
 handler (`ActionsDefinition`, TypeScript's the same) checks it when the
 program is built: the namespace an identifier, a string literal, declared
@@ -1377,7 +1377,7 @@ WebShell.run({content: content, src: "index.html"}, (shell, e) -> if (e.kind == 
   the bridge, nor tie it up. `WebServer`:
   - binds 127.0.0.1 alone (never every address: nothing off the machine);
   - takes only requests whose path starts with `/<secret>/`, 256 random
-    bits of the session's from the system's CSPRNG (`helder.pack.Entropy`:
+    bits of the session's from the system's CSPRNG (`helder.crypto.Entropy`:
     /dev/urandom), given to no one but the web view (in the URLs it loads).
     The origin is `http://127.0.0.1:<port>` with or without it, so the
     page's origin, its storage and its cross-origin isolation are as they

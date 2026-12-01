@@ -8,7 +8,7 @@ import helder.math.Quat;
 // program's over a node's handle) calls for TypeScript programs: Node's
 // accessors and methods, whose Haxe ones are inline (a node is an Int:
 // World), as functions. A node crosses as helder/scene's Node, its id the
-// handle (helder.typescript.lower.Haxe's NODE).
+// handle (helder.tsc.lower.Haxe's NODE).
 class Script {
 	public static function world(n:Node):World
 		return n.world;

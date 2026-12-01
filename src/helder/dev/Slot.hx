@@ -2,7 +2,7 @@ package helder.dev;
 
 // keep(key, () => initial) as TypeScript programs import it (helder/dev:
 // helder.dev.TypeScript): a definition, its calls compiled by
-// helder.typescript.lower's Definitions (KeepDefinition, as Haxe's
+// helder.tsc.lower's Definitions (KeepDefinition, as Haxe's
 // helder.dev.Keep): under -D hxmc.dev the value the last build kept under
 // the key, unless the initial value's source changed, saved on each
 // snapshot (a program's data: numbers, strings, booleans, null, arrays and

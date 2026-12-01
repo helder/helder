@@ -5,5 +5,5 @@ package helder.native;
 // imports helder/native, not this module.
 @:typescript("helder/native/runtime", "runtime.d.ts")
 @:typescript.classes(helder.native.Script)
-@:build(helder.typescript.api.Manifest.build())
+@:build(helder.tsc.api.Manifest.build())
 class TypeScript {}

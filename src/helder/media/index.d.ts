@@ -3,8 +3,8 @@
 // time, duration and playing signals), a Player for audio alone, the
 // byte sources a file is read from.
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
+// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 import type {Read} from "helder/view";
 
 declare const __haxe: {Player: "helder.media.Player", ByteSource: "helder.media.ByteSource", FileSource: "helder.media.FileSource", MemorySource: "helder.media.MemorySource", __module: "helder.media.TypeScript"};

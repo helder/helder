@@ -48,7 +48,7 @@ class Cli {
 	static function cli() {
 		var h = helderCli();
 		Sys.println('helder: ${Math.round(FileSystem.stat(h).size / 1024)} KB');
-		// (the grammar, its parser's own tests src/helder/cli/Options.test.hx:
+		// (the grammar, its parser's own tests tools/helder/cli/Options.test.hx:
 		// helder alone is help; the positional never a target; one error format)
 		var none = new Map();
 		expect(h, [], none, "helder <entry>                 shorthand for: helder dev <entry>");
@@ -79,7 +79,7 @@ class Cli {
 			// hxmc's compiler in its place; on Linux timeout's 124 if it
 			// waits, macOS having no timeout)
 			mkdirs("bin/cli/path/node");
-			File.saveContent("bin/cli/path/node/node", "#!/bin/sh\ni=0\nwhile [ $i -lt 1000 ]; do\n  echo \"src/helder/compiler/Compiler.hx:1: characters 1-2 : a stand-in error, line $i of a compiler that does not build\" >&2\n  i=$((i + 1))\ndone\nexit 1\n");
+			File.saveContent("bin/cli/path/node/node", "#!/bin/sh\ni=0\nwhile [ $i -lt 1000 ]; do\n  echo \"tools/helder/compiler/Compiler.hx:1: characters 1-2 : a stand-in error, line $i of a compiler that does not build\" >&2\n  i=$((i + 1))\ndone\nexit 1\n");
 			run("chmod", ["+x", "bin/cli/path/node/node"]);
 			final broken = ["HELDER_NODE" => FileSystem.fullPath("bin/cli/path/node/node"), "HELDER_BUILD_SERVER" => "0"];
 			final linux = HOST.startsWith("linux-");
@@ -99,7 +99,7 @@ class Cli {
 		// alone in the cache, finds the platform package's runtime objects;
 		// the compiler copied in, not built again)
 		var tmp = (Sys.getEnv("RUNNER_TEMP") ?? Sys.getEnv("TMPDIR") ?? Sys.getEnv("TEMP") ?? "/tmp").split("\\").join("/");
-		var fresh = '$tmp/helder-fresh-${Std.random(1 << 30)}', compiler = Path.directory(StringTools.trim(output(NODE, ["src/helder/compiler/build.mjs", "--quiet"])));
+		var fresh = '$tmp/helder-fresh-${Std.random(1 << 30)}', compiler = Path.directory(StringTools.trim(output(NODE, ["tools/helder/compiler/build.mjs", "--quiet"])));
 		copy(compiler, '$fresh/cache/compiler/${Path.withoutDirectory(compiler)}');
 		if (!HOST.startsWith("windows-")) run("chmod", ["-R", "+x", '$fresh/cache/compiler']);
 		File.copy("tests/cli/counter/Counter.hx", '$fresh/Counter.hx');
@@ -126,7 +126,7 @@ class Cli {
 		copy("tests/cli/project", "bin/cli/project");
 		mkdirs("bin/cli/project/node_modules");
 		mkdirs("bin/cli/project/node_modules/helder");
-		var src = FileSystem.fullPath("src").split("\\").join("/");
+		var src = [for (r in ROOTS) FileSystem.fullPath(r).split("\\").join("/")];
 		File.saveContent("bin/cli/project/node_modules/helder/package.json", haxe.Json.stringify({name: "helder", haxe: {name: "helder", classPath: src}}));
 		expect(h, ["run", "bin/cli/project"], new Map(), "hello from the project");
 		expect(h, ["run", "bin/cli/project/src/app/Hello.hx"], new Map(), "hello from app.Hello, hello from the project");
@@ -161,7 +161,7 @@ class Cli {
 	}
 
 	static function declarations() {
-		var check = ["src/helder/typescript/api/declarations.mjs", "--check"];
+		var check = ["tools/helder/tsc/api/declarations.mjs", "--check"];
 		run(NODE, check);
 		run(NODE, check.concat(["--cp", "tests/view", "TestTypeScript"]));
 		run(NODE, check.concat(["--cp", "tests/typescript/platform", "PlatformTypeScript"]));
@@ -213,7 +213,7 @@ class Cli {
 	}
 
 	static function compilerWeb() {
-		run(NODE, ["src/helder/compiler/web/build.mjs", "bin/compiler-web"]);
+		run(NODE, ["tools/helder/compiler/web/build.mjs", "bin/compiler-web"]);
 		run(NODE, ["tests/compiler-web/node.mjs", "bin/compiler-web"]);
 		run(NODE, ["tests/compiler-web/browser.mjs", "bin/compiler-web"]);
 	}

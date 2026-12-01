@@ -15,5 +15,5 @@ package helder.os;
 	helder.os.Share, helder.os.Permissions, helder.os.Notifications, helder.os.Photos, helder.os.Location, helder.os.Biometrics,
 	helder.os.Paths, helder.os.Places, helder.os.Trash, helder.os.Folders, helder.os.DeviceInfo, helder.os.StatusBar)
 @:typescript.functions(args = Sys.args, env = Sys.getEnv)
-@:build(helder.typescript.api.Manifest.build())
+@:build(helder.tsc.api.Manifest.build())
 class TypeScript {}

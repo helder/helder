@@ -10,7 +10,7 @@ reload. The initializer runs on a first build and when its source
 changes. Use a stable key and store numbers, strings, booleans, null,
 arrays or plain objects of those.
 
-See [the dev command](../cli/README.md) and [the protocol](#the-devtools-protocol).
+See [the dev command](../../../tools/helder/cli/README.md) and [the protocol](#the-devtools-protocol).
 
 ## The devtools protocol
 
@@ -19,7 +19,7 @@ message format on the dev connection, for reloads, logs and the tools.
 JSON-RPC 2.0 as the Chrome DevTools Protocol and Dart's VM service have
 it: methods in domains (`Runtime`, `Log`, `Frame`, `Ui`; libraries add
 their own) that cost nothing until a tool enables them.
-`helder dev` (src/helder/cli) is the relay and `helder inspect` its
+`helder dev` (tools/helder/cli) is the relay and `helder inspect` its
 command-line client.
 
 ```
@@ -134,7 +134,7 @@ A literal's id is `<file>:<line>:<column>:<kind>` (kind: color, length,
 number, string, text, boolean); `value` is JSON of the slot's type,
 `source` the literal as written (quotes and all, or a text's raw run).
 Dev builds only (`-D hxmc.dev`): the method exists once a slot is read
-(src/helder/compiler/service/README.md, "Live literals").
+(tools/helder/compiler/service/README.md, "Live literals").
 
 #### Log
 

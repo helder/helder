@@ -9,7 +9,7 @@ import helder.typescript.js.Interop;
 // strings, booleans, null, Uint8Array's bytes, arrays and plain objects of
 // them, as helder.jobs.JobDefinition checked their types), its result the
 // same. On the worker the program's function is called by its number
-// (call: its body written by helder.typescript.lower, the JavaScript
+// (call: its body written by helder.tsc.lower, the JavaScript
 // runtime started in a browser worker's own instance, the constants set
 // there).
 @:access(helder.jobs)
@@ -45,7 +45,7 @@ class Entry {
 
 	// the program's job of that number called with input (its constants
 	// set first where the instance is a worker's own): written by
-	// helder.typescript.lower for a program with jobs
+	// helder.tsc.lower for a program with jobs
 	@:noCompletion static function call(index:Int, captures:Dynamic, input:Dynamic):Dynamic
 		throw "helder.jobs: the program has no TypeScript job " + index;
 }

@@ -161,7 +161,7 @@ class Builtins {
 	}
 
 	// The built-ins a program installs when it uses them (the frontend calls
-	// these, helder.typescript.lower.Features): what it does not install is
+	// these, helder.tsc.lower.Features): what it does not install is
 	// code nothing reaches, which hxmc leaves out.
 	static var installed:Map<String, Bool> = [];
 

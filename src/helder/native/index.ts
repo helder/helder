@@ -1,5 +1,5 @@
 // C functions called from TypeScript: `native.c({lib, fns})`, a definition
-// (helder's compiler compiles it with the program: helder.typescript.lower's
+// (helder's compiler compiles it with the program: helder.tsc.lower's
 // Natives), each function of `fns` an extern of hxmc's (as Haxe's
 // `@:hxmc.c @:hxmc.lib(lib) extern class`), its C signature read from its
 // annotations; the bodies are never run. The result has the same functions,

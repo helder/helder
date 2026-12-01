@@ -77,7 +77,7 @@ for (let i = 0; i < count; i++) {
 	for (let k = 1 + Math.floor(random() * 40); k > 0; k--) s += token();
 	docs.push([`gen-${i}`, s]);
 }
-const real = ['src/helder/cli/page.html'];
+const real = ['tools/helder/cli/page.html'];
 if (fs.existsSync('bin/bench/html')) for (const f of fs.readdirSync('bin/bench/html')) if (f.endsWith('.html')) real.push(`bin/bench/html/${f}`);
 for (const f of real) if (fs.existsSync(f)) docs.push([path.basename(f, '.html'), fs.readFileSync(f, 'utf8')]);
 const skipped = docs.filter(([, s]) => /<select|<\?/i.test(s)).length;

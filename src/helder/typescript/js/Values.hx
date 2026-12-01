@@ -49,7 +49,7 @@ class JsObject {
 	// values by slot (null before the first)
 	public var shape:Shape;
 	public var slots:Array<Dynamic> = null;
-	// an instance of a typed class (helder.typescript.lower): its declared
+	// an instance of a typed class (helder.tsc.lower): its declared
 	// fields in slots of its own, before the others (its shapes' root's)
 	public var layout(get, never):Layout;
 	// (zero for a new object: compiled code makes typed instances without this constructor)
@@ -58,7 +58,7 @@ class JsObject {
 	public var form = Form.PLAIN;
 
 	static inline var NOT_EXTENSIBLE = 1;
-	// a typed class's prototype (helder.typescript.lower): compiled code
+	// a typed class's prototype (helder.tsc.lower): compiled code
 	// calls its methods directly, so changing it diverges
 	static inline var LOCKED = 2;
 	// (a site's record found a property through it: Shapes.epoch)
@@ -342,7 +342,7 @@ class Layout {
 
 // Arrays keep elements densely (holes are Lib.hole); indices too far past the
 // end live in slots like other properties.
-// A number array (helder.typescript.lower's, made where the checker types
+// A number array (helder.tsc.lower's, made where the checker types
 // the elements numbers: number[], a branded number's, T extends number's)
 // keeps them unboxed in `nums` while each is a number, dense and the array
 // extensible or not: then `items` is empty and `length` is nums.length.
@@ -436,7 +436,7 @@ class JsFunction extends JsObject {
 	// classes: the instance field initializer (this) -> Void, and the superclass
 	public var fields:Dynamic;
 	public var parent:Dynamic;
-	// a typed class (helder.typescript.lower): its instances' layout, and
+	// a typed class (helder.tsc.lower): its instances' layout, and
 	// what makes one (an instance of its own hxmc class) from a prototype
 	public var instanceLayout:Layout = null;
 	public var alloc:JsObject->JsObject = null;

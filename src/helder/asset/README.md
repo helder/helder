@@ -212,5 +212,5 @@ The path is a literal, the file beside the program's file or in the
 project (`-D helder.root`, else the working directory); it is bundled when
 the build starts as `AssetMacro` bundles it (the executable's resources on
 desktop, beside the module for the web; not in dev builds, which read it
-from disk): `helder.typescript.lower.TsAssets`. A model's names are typed
+from disk): `helder.tsc.lower.TsAssets`. A model's names are typed
 in Haxe only.

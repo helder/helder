@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {take} from '../../src/helder/cli/slots.mjs';
+import {take} from '../../tools/helder/cli/slots.mjs';
 import assert from 'node:assert/strict';
 import {SourceMap} from 'node:module';
 // Errors' stacks (bun run test typescript, its stacks): each program of
@@ -20,7 +20,7 @@ fs.writeFileSync(`${dir}/js/package.json`,'{"type":"module"}');
 function run(cmd,args){const release=take();try{const r=spawnSync(cmd,args,{encoding:'utf8',timeout:120000});if(r.error)throw r.error;return r;}finally{release?.();}}
 // (not under run's slot and time limit: build.mjs takes a slot of its own, and
 // waiting for it while holding one could outlast the limit, as run.mjs builds)
-const compiler=spawnSync(process.execPath,['src/helder/compiler/build.mjs','--quiet'],{encoding:'utf8'});
+const compiler=spawnSync(process.execPath,['tools/helder/compiler/build.mjs','--quiet'],{encoding:'utf8'});
 assert.equal(compiler.status,0,compiler.stderr);
 const helder=compiler.stdout.trim();
 const files=fs.readdirSync(T).filter(f=>f.endsWith('.ts')).sort();

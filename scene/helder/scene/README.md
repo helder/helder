@@ -421,7 +421,7 @@ Against Khronos' sample viewer: [examples/gltf-showcase](/examples/gltf-showcase
 ### A material of its own
 
 The standard material is a slot object, `pbr` (`PbrShader`; helder.gfx's
-`slots`, [README.md](/src/helder/compiler/README.md) 3): one shader whose
+`slots`, [README.md](/tools/helder/compiler/README.md) 3): one shader whose
 variants are the renderer's (`pbr.variant({normalMap, skinned,
 instanced, prepass})`: `PbrShader`, `PbrNormalShader`, `PbrSkinnedShader`,
 `PbrInstancedShader`, `PbrInstancedNormalShader`; the view buffers'
@@ -1748,7 +1748,7 @@ lane's frames and the examples' videos on the site are made this way.
 ## TypeScript
 
 `helder/scene` (scene/helder/scene/index.ts, over its own `runtime.d.ts`,
-which `TypeScript.hx` declares: [helder.typescript](/src/helder/typescript/README.md))
+which `TypeScript.hx` declares: [helder.typescript](/tools/helder/tsc/README.md))
 is this package for TypeScript programs: World, Camera, Light, Material,
 MeshRenderer, Shapes, Model, Renderer, PostProcess and its effects (Ssao,
 Dof, Outline, Lut, Ssr, Taa, Smaa, MotionBlur, GodRays; ViewBuffers;

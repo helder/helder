@@ -1,5 +1,6 @@
 package helder.os.android;
 
+import helder.os.Permissions;
 import helder.os.Permissions.Permission;
 import helder.os.Permissions.PermissionStatus;
 import hxmc.unsafe.*;
@@ -49,7 +50,7 @@ class AndroidPermissions {
 	// the manifest's permissions of p on this system (none: nothing to ask)
 	static function manifest(p:Permission, sdk:Int):Array<String>
 		return [
-			for (n in helder.pack.android.Glue.permissions(p))
+			for (n in Permissions.android(p))
 				if ((n != "READ_MEDIA_IMAGES" || sdk >= 33) && (n != "READ_EXTERNAL_STORAGE" || sdk < 33) && (n != "POST_NOTIFICATIONS" || sdk >= 33))
 					"android.permission." + n
 		];

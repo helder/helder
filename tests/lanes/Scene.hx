@@ -104,7 +104,7 @@ class Scene {
 	// scenes): its frames headless as RenderCheck's, glow against Haxe's glow.png,
 	// tsscene against tsscene.png (which check.sh's Haxe twin matches too)
 	static function sceneTs(t:String) {
-		var compiler = StringTools.trim(output(NODE, ["src/helder/compiler/build.mjs", "--quiet"]));
+		var compiler = StringTools.trim(output(NODE, ["tools/helder/compiler/build.mjs", "--quiet"]));
 		var cp = sceneTsPaths();
 		var exe = exePath('bin/3d/$t/ts-frames', t);
 		mkdirs(Path.directory(exe));

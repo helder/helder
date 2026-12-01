@@ -41,5 +41,5 @@ package helder.scene;
 	helder.scene.render.ToneMap, helder.scene.render.Antialias, helder.scene.render.DofMode, helder.scene.render.LineUnits,
 	helder.scene.render.LineJoin, helder.scene.render.LineCap, helder.scene.render.LightKind, helder.scene.render.LightmapMode,
 	helder.scene.render.SpriteMode, helder.scene.render.MaterialBlend)
-@:build(helder.typescript.api.Manifest.build())
+@:build(helder.tsc.api.Manifest.build())
 class TypeScript {}

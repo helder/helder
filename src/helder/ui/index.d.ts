@@ -2,8 +2,8 @@
 // markup (HTML's elements: see helder/view), the events handlers are given,
 // the keys. Each class is the Haxe class `__haxe` names.
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
+// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 import type {Cursor, PointerType} from "helder/os";
 
 declare const __haxe: {UiWindow: "helder.ui.UiWindow", Page: "helder.ui.Page", Key: "helder.ui.Key", Clock: "helder.ui.Clock", __module: "helder.ui.TypeScript"};

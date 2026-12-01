@@ -3,7 +3,7 @@ import path from 'node:path'
 import {spawn} from 'node:child_process'
 
 // helder's compiler as a compilation server (`--server-connect`, the
-// protocol of src/helder/compiler/service/Resident.hx: a request's words one
+// protocol of tools/helder/compiler/service/Resident.hx: a request's words one
 // per line after their length, a 32-bit little-endian integer; the answer
 // after its length too, its lines \x01 output, \x02 failure, else a message).
 // tsgo stays up and Haxe's side stays typed between builds.
@@ -52,7 +52,7 @@ export class Server {
     return this.#process.pid
   }
 
-  // the short form's words (helder.typescript.Frontend.direct), built
+  // the short form's words (helder.tsc.Frontend.direct), built
   build(entry, out, target) {
     const words = ['-cp', path.resolve(this.root, 'src'),
       '-main', 'helder.typescript.js.Seed', '--custom-target', `hxmc=${out}`,

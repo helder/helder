@@ -1,7 +1,7 @@
 // helder.store for TypeScript programs (helder.typescript): in-app purchases.
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
+// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 
 declare const __haxe: {Purchases: "helder.store.Purchases", __module: "helder.store.TypeScript"};
 

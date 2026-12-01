@@ -1,5 +1,5 @@
 // A TypeScript build writes helder's declaration files again when its stamp is
-// stale (helder.typescript.Generator): on a copy of src (HELDER_SRC) and a cache
+// stale (helder.tsc.Generator): on a copy of src (HELDER_SRC) and a cache
 // of its own (HELDER_CACHE), a program built after an edit of a Haxe comment
 // the declarations print sees it in helder/view's index.d.ts; a build with
 // nothing changed writes nothing; a copy under node_modules is never written;
@@ -11,7 +11,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 
-const built = spawnSync(process.execPath, ['src/helder/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']});
+const built = spawnSync(process.execPath, ['tools/helder/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']});
 if (built.status !== 0) process.exit(1);
 const compiler = built.stdout.trim();
 const work = path.resolve(`bin/typescript/stamp-${process.pid}`);

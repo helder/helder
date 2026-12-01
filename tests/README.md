@@ -10,13 +10,13 @@ in [CONTRIBUTING.md](../CONTRIBUTING.md#tests).
 The machine's job limit: a lane's compile, test program's run (a program
 under bin/ but the CLI), wasm run, browser run and bench script takes
 one of `HELDER_JOBS` slots shared by every checkout and session on the
-machine (src/helder/cli/Slots.hx; by default a quarter of the cores, at
+machine (tools/helder/cli/Slots.hx; by default a quarter of the cores, at
 least one), or waits for one, saying once `waiting for a build slot (n
 busy)`. A step that runs the CLI takes no slot of its own: the CLI takes
 them. `-j` alone runs as many lanes at once as there are slots. CI sets
 `HELDER_JOBS=0`: no limit on its single-tenant runners. tests/typescript
 (its builds and runs, the fuzzer's servers) takes them through
-src/helder/cli/slots.mjs.
+tools/helder/cli/slots.mjs.
 
 ## View and UI (lanes/View.hx)
 
@@ -170,9 +170,9 @@ its initial baselines in the same artifact.
 
 | Lane | Checks |
 | --- | --- |
-| `test` | `helder test` (src/helder/cli) built natively, then every *.test.hx (helder.test) natively and as wasm32-wasi (node); every *.test.ts(x) (helder/test) natively and as wasm32-wasi, src/'s and examples/ts-todo's; apps/studio's (its canvas' snapping, its MCP server's sessions and routes, the agents' presence, an agent's patch in the history, its ACP client against a scripted agent on node) |
+| `test` | `helder test` (tools/helder/cli) built natively, then every *.test.hx (helder.test) natively and as wasm32-wasi (node); every *.test.ts(x) (helder/test) natively and as wasm32-wasi, src/'s and examples/ts-todo's; apps/studio's (its canvas' snapping, its MCP server's sessions and routes, the agents' presence, an agent's patch in the history, its ACP client against a scripted agent on node) |
 | `fuzz` | the robustness properties soaked natively (`helder test` with HELDER_PROPERTY_SOAK=FUZZ_SECONDS, 20, and HELDER_PROPERTY_SEED=FUZZ_SEED, random): tests/image, tests/pdf, tests/media and tests/text's Fuzz.test.hx (the test files mutated: Gen.mutated), Markdown.test.hx's, Css.test.hx's, Dom.test.hx's, XmlParser.test.hx's, Brotli.test.hx's, Woff.test.hx's, Colr.test.hx's and helder.view's graph and stores (src/helder/view/graph/AtomsModel.test.hx: random graphs against plain evaluation, stores against fresh copies, and with async memos compared settled); each case within its time (a watchdog) and memory, kept in bin/fuzz/properties before it runs, so that a hang or a crash leaves it for the next run (CI's fuzz job keeps them as an artifact); then helder's TypeScript against node for FUZZ_TS_SECONDS (300) from FUZZ_SEED (tests/typescript/fuzz: random well-typed programs, natively and as wasm32-wasi, each finding shrunk and kept there too) |
-| `cli` | `helder build`, `run`, `dev` and `devices` (src/helder/cli): the grammar's errors and help, an example by file and by directory, a project, natively and for web (--target web); helder devices without adb and with a stand-in one; the dev loop natively (with the dev host and without) and for web without a window or a browser, and its exit policy: a crash keeps it up, the program closed ends it (tests/cli/dev.mjs, tests/cli/closer); a CSS module edited under helder dev: its sheet swapped, nothing built, a name added said to need a rebuild, an error keeping the last sheet (css-module, tests/cli/cards) |
+| `cli` | `helder build`, `run`, `dev` and `devices` (tools/helder/cli): the grammar's errors and help, an example by file and by directory, a project, natively and for web (--target web); helder devices without adb and with a stand-in one; the dev loop natively (with the dev host and without) and for web without a window or a browser, and its exit policy: a crash keeps it up, the program closed ends it (tests/cli/dev.mjs, tests/cli/closer); a CSS module edited under helder dev: its sheet swapped, nothing built, a name added said to need a rebuild, an error keeping the last sheet (css-module, tests/cli/cards) |
 | `devtools` | the devtools protocol (src/helder/dev): `helder dev` relaying a console and a ui program to a tool on its WebSocket, `helder inspect`, without a window (tests/devtools/devtools.mjs); the Frame domain's cost a frame |
 | `declarations` | the generated TypeScript declarations for helder, the tests, platform and scene |
 | `typescript` | helder.typescript (TypeScript through tsgo straight to hxmc IR): the IR checks, then every program of tests/typescript compiled by tsc and run on node, and by helder's compiler (helder.compiler, with this frontend) natively (this machine's target) and as wasm32-wasi, the outputs compared; the programs it must reject; the TypeScript fuzzer's seed 0, 8 programs (tests/typescript/fuzz) |
@@ -180,7 +180,7 @@ its initial baselines in the same artifact.
 | `typescript-native` | helder/native's definitions where their systems are (tests/typescript/native.mjs; the typescript lane runs it too): native.c (libc and libm on Linux, natively, static and glibc; Core Foundation on a Mac), native.objc (Foundation's NSProcessInfo and NSString on a Mac), native.com (WIC's factory, a bitmap's size read back, on Windows; on Linux under Wine with Windows' runtime objects), each refused where its system is not; native.jni's on Android is the android job's (tests/typescript/native/android.sh) |
 | `dev` | the dev loop: helder.dev.Hot and view's signals across a reload, then `haxe --dev` in Chromium and natively |
 | `dev-host` | helder dev's host (helder.dev.DevHost): three builds of a program as shared libraries swapped in one process and window (tests/os/dev/dev-host.mjs), each given the host's arguments as its Sys.args() (tests/os/dev/dev-args.mjs); DEV_HOST_TARGETS (comma-separated) cross-compiles for others too (windows-x86_64: run under Wine; macos-*: built only) |
-| `compiler-web` | helder.compiler.web, helder's toolchain as wasm in a worker: its modules built (src/helder/compiler/web/build.mjs: bin/compiler-web), todo and ts-todo checked and built in node (tests/compiler-web/node.mjs: warm, a type error, a check writing nothing), then in headless Chromium the worker loaded (brotli), both built to wasm32 on the page and each run in a frame of its own (preview.mjs), a literal edit patched with no build and a structural one built and swapped in, each read back from the program's view (Ui.getTree), and the numbers printed (tests/compiler-web/browser.mjs) |
+| `compiler-web` | helder.compiler.web, helder's toolchain as wasm in a worker: its modules built (tools/helder/compiler/web/build.mjs: bin/compiler-web), todo and ts-todo checked and built in node (tests/compiler-web/node.mjs: warm, a type error, a check writing nothing), then in headless Chromium the worker loaded (brotli), both built to wasm32 on the page and each run in a frame of its own (preview.mjs), a literal edit patched with no build and a structural one built and swapped in, each read back from the program's view (Ui.getTree), and the numbers printed (tests/compiler-web/browser.mjs) |
 
 ## Canvas (lanes/Canvas.hx)
 

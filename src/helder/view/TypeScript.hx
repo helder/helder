@@ -16,5 +16,5 @@ package helder.view;
 	isPending = helder.view.graph.Graph.isPending, For = helder.view.Flow.For, Repeat = helder.view.Flow.Repeat, Show = helder.view.Flow.Show,
 	Switch = helder.view.Flow.Switch, Match = helder.view.Flow.Match, Loading = helder.view.Flow.Loading, Errored = helder.view.Flow.Errored)
 @:typescript.jsx(base)
-@:build(helder.typescript.api.Manifest.build())
+@:build(helder.tsc.api.Manifest.build())
 class TypeScript {}

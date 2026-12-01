@@ -22,7 +22,7 @@ check() {
 }
 
 rm -rf "$out/dex"
-"$haxe" -cp src -cp tests/pack/jvm --run JvmDex tests/pack/jvm/classes "$out/dex" > "$out/jvm.txt" 2>&1
+"$haxe" -cp src -cp tools -cp tests/pack/jvm --run JvmDex tests/pack/jvm/classes "$out/dex" > "$out/jvm.txt" 2>&1
 check "the fixtures translated (haxe --run JvmDex)" $?
 cat "$out/jvm.txt"
 grep -q "^jvm: .* classes" "$out/jvm.txt" && ! grep -q "jvm: stub\|jvm: check" "$out/jvm.txt"

@@ -2,8 +2,8 @@
 // initial), a value kept across a reload under `helder dev`, as a signal
 // is (a definition: Slot).
 //
-// Generated from helder's Haxe types (helder.typescript.api.Declarations: node
-// src/helder/typescript/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
+// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 
 declare const __haxe: {keep: "helder.dev.Slot.keep", __module: "helder.dev.TypeScript"};
 
