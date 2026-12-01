@@ -235,7 +235,7 @@ class DocumentView {
 			build();
 			if (changes != null) {
 				changes.detach();
-				changes = new DocumentChanges(document, styles);
+				track();
 			}
 		}
 		viewWidth = width;
@@ -245,10 +245,11 @@ class DocumentView {
 		if (restyled != null) {
 			// (before the fragments go: the cut it leaves for later is the last layout's)
 			if (restyle(later(restyled), NOTHING) == TREE) build();
-			// (the rules in effect may be others now: the tracker's selectors made again)
-			if (changes != null) {
+			// (the rules in effect others now, a query flipped: the tracker's selectors made again; not at every size a
+			// viewport unit restyles, each all the sheets' selectors analysed again)
+			if (changes != null && styles.rules() != tracked) {
 				changes.detach();
-				changes = new DocumentChanges(document, styles);
+				track();
 			}
 		}
 		// (a long document at another width: nearly every box laid out again, the fragments before let go at once,
@@ -751,9 +752,17 @@ class DocumentView {
 
 	// Follows the document's changes from now on (its observer): update()
 	// redoes what they need. After the first layout (its styles' selectors).
+	// (the rules' count its tracker was made at: styles.rules())
+	var tracked = -1;
+
+	function track() {
+		changes = new DocumentChanges(document, styles);
+		tracked = styles.rules();
+	}
+
 	public function watch() {
 		if (changes != null || styles == null) return;
-		changes = new DocumentChanges(document, styles);
+		track();
 	}
 
 	// What gives the controls of the elements in a subtree (input, textarea, select) theirs as it is inserted, as
@@ -999,7 +1008,7 @@ class DocumentView {
 		}
 		if (changes != null) {
 			changes.detach();
-			changes = new DocumentChanges(document, styles);
+			track();
 		}
 		return flipped;
 	}

@@ -506,6 +506,10 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 		take();
 		return new CompiledRestyle(document, helder.css.CssInvalidation.of(selectors));
 	}
+
+	// (its selectors compiled: the same at any size)
+	public function rules():Int
+		return 0;
 	#end
 }
 

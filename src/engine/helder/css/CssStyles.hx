@@ -381,7 +381,12 @@ class CssStyles extends CssComputing {
 
 	// (the rules indexed again for the media: the styles worked out so far kept, those of the elements the
 	// changed rules match let go by the caller)
+	// how many times the rules in effect were indexed again (a resize's media queries flipping some): a tracker of
+	// their selectors made at another count is stale
+	public var reindexed(default, null) = 0;
+
 	function reindex() {
+		reindexed++;
 		index = new CssRuleIndex<Rule>();
 		pseudos.clear();
 		order = 0;

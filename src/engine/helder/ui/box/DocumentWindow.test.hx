@@ -50,6 +50,15 @@ function tests() {
 			w.layout(320, 200);
 			equals(w.fragments.width(w.fragmentOf(w.boxesOf(el(w, "p"))[0])), 160.0);
 		});
+		test("a resize a viewport unit restyles keeps the restyle tracker; a query flipped makes another", () -> @:privateAccess {
+			var v = live('<style>p { width: 50vw } @media (min-width: 250px) { p { color: #f00 } }</style><p id=p>x</p>');
+			v.watch();
+			var c = v.changes;
+			v.layout(310, 200);
+			var kept = v.changes == c;
+			v.layout(200, 200);
+			equals([kept, v.changes == c], [true, false]);
+		});
 		test("a scroll container scrolls its content, painted and hit", () -> {
 			var v = live('<style>body { margin: 0; font: 10px/1 Ahem } #s { overflow: auto; height: 20px; width: 50px } p { margin: 0; height: 10px }</style><div id=s><p id=a style="background:#f00">a</p><p id=b style="background:#0f0">b</p><p id=c style="background:#00f">c</p></div>');
 			equals(v.scrollBy(5, 5, 0, 15), el(v, "s"));

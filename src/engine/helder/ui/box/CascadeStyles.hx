@@ -188,6 +188,9 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 
 	public function tracker(document:Document):DocumentRestyle
 		return new CascadeRestyle(document, helder.css.CssInvalidation.of(css.selectors()));
+
+	public function rules():Int
+		return css.reindexed;
 }
 
 private class CascadeRestyle extends helder.css.CssRestyle implements DocumentRestyle {}

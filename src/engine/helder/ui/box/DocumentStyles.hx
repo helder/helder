@@ -80,6 +80,10 @@ interface DocumentStyles extends BoxStyles extends helder.ui.access.HtmlLook {
 
 	// what follows the document's changes: the elements to style again
 	function tracker(document:Document):DocumentRestyle;
+
+	// (a count that changes as the rules in effect do, a resize's queries flipping some: a tracker made at another
+	// stale)
+	function rules():Int;
 }
 
 // The elements a document's changes style again (DocumentChanges'): the
