@@ -569,6 +569,11 @@ private class Compile {
 					if (d.name == "list-style" && v.indexOf(" ") >= 0) fail(d.start, "list-style: its type alone");
 					if (!~/^[a-z-]+$/.match(v)) fail(d.start, '${d.name}: a counter style\'s name');
 					set("listStyleType", macro $v{v});
+				case "touch-action":
+					var v = flat(d.value).trim();
+					for (w in v.split(" ")) if (w != "" && !["auto", "none", "pan-x", "pan-left", "pan-right", "pan-y", "pan-up", "pan-down", "pinch-zoom",
+						"manipulation"].contains(w)) fail(d.start, 'touch-action: no $w');
+					set("touchAction", macro $v{v});
 				case "box-sizing": set("boxSizing", word(w, d, ["content-box" => "ContentBox", "border-box" => "BorderBox"], "helder.ui.BoxSizing"));
 				case "visibility": set("visibility", word(w, d, ["visible" => "Visible", "hidden" => "Hidden", "collapse" => "Hidden"], "helder.ui.Visibility"));
 				case "user-select" | "-webkit-user-select":

@@ -6,8 +6,8 @@ WPT results: each property's value tests (parsing, computed values, shorthands) 
 Compat (vendor prefixes, WebKit's compat properties): ignored quietly, as browsers ignore what they don't know.
 In CSS a program compiles, planned and out are build errors; in a package's or a generator's CSS, warnings
 
-Properties: 330 supported, 384 planned, 42 out, 72 compat;
-168 of the supported held by the closed world (StyleModule), 162 not yet.
+Properties: 331 supported, 384 planned, 42 out, 71 compat;
+169 of the supported held by the closed world (StyleModule), 162 not yet.
 
 ## Properties
 
@@ -1207,6 +1207,12 @@ Reftests in css/css-page: 177/203 pass.
 | `pointer-timeline` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
 | `pointer-timeline-axis` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
 | `pointer-timeline-name` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
+
+### pointerevents-3
+
+| Property | Status | Closed world | Value tests | Reftests | Why |
+|---|---|---|---|---|---|
+| `touch-action` | supported | yes |  |  | touch-action: helder.ui's Page tests (WPT's pointerevents touch-action cases need a real touch, not run headless) |
 
 ### scroll-animations-1
 

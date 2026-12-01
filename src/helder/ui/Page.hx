@@ -83,6 +83,9 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	var docWidth = 0.0;
 	var hoverChain:Array<Element> = [];
 	var pressed:Null<Element> = null;
+	// (the press's pointer: its id and type, its pointercancel's)
+	var pressedId = 0;
+	var pressedType:PointerType = Mouse;
 	var anchor:Null<DomPosition> = null;
 	var dragged = false;
 	var seen = -1;
@@ -612,11 +615,13 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		// (a finger: what its drag scrolls; a glide stopped)
 		if (type == Touch) {
 			touch.stop();
-			touch.down(id, x, y, Page.now() * 1000);
+			touch.down(id, x, y, Page.now() * 1000, panning(elementOf(this.at(x, y)?.node)));
 		}
 		var h = this.at(x, y);
 		var el = elementOf(h?.node);
 		pressed = el;
+		pressedId = id;
+		pressedType = type;
 		var defaults = fire(el, "down", x, y, button, id, type, pressure);
 		var n = el;
 		while (n != null) {
@@ -742,6 +747,33 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		pressCancelled(id);
 	}
 
+	// (the axes a touch on el may pan, Pointer Events' touch-action: its value and its ancestors' up to the scroll
+	// container around it intersected; 1 x, 2 y, 0 none)
+	function panning(el:Null<Element>):Int {
+		var axes = 3, n = el;
+		while (n != null && axes != 0) {
+			var boxes = view.boxesOf(n);
+			if (boxes.length > 0) {
+				var s = boxes[0].style;
+				axes &= axesOf(s.rare.touchAction);
+				if (s.scrolls) break;
+			}
+			n = n.parentElement;
+		}
+		return axes;
+	}
+
+	static function axesOf(v:String):Int {
+		if (v == "auto" || v == "manipulation" || v == "") return 3;
+		var a = 0;
+		for (w in v.split(" ")) switch w {
+			case "pan-x" | "pan-left" | "pan-right": a |= 1;
+			case "pan-y" | "pan-up" | "pan-down": a |= 2;
+			case _:
+		}
+		return a;
+	}
+
 	// (the press ended without a click: pointercancel at it, :active off)
 	function pressCancelled(id:Int) {
 		var el = pressed;
@@ -752,7 +784,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 			n.setState(ElementState.ACTIVE, false);
 			n = n.parentElement;
 		}
-		if (el != null) DomInput.fire(el, DomInput.pointerAt("pointercancel", pointerX, pointerY, 0, mods, id, Mouse, 0));
+		if (el != null) DomInput.fire(el, DomInput.pointerAt("pointercancel", pointerX, pointerY, 0, mods, pressedId, pressedType, 0));
 		requestFrame();
 	}
 

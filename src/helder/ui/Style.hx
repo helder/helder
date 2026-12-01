@@ -131,6 +131,8 @@ typedef StyleProps = {
 	?overflowY:helder.ui.Overflow,
 	?verticalAlign:String,
 	?listStyleType:String,
+	// touch-action: what a touch may pan here (auto, none, pan-x, pan-y, manipulation)
+	?touchAction:String,
 	// the lines' colour (null: the text's)
 	?textDecorationColor:Tint,
 	?textDecorationThickness:Pixels,
@@ -415,6 +417,7 @@ final class Props {
 	public var overflowY:Null<helder.ui.Overflow> = null;
 	public var verticalAlign:Null<String> = null;
 	public var listStyleType:Null<String> = null;
+	public var touchAction:Null<String> = null;
 	public var textDecorationColor:Null<Tint> = null;
 	public var textDecorationThickness:Null<Pixels> = null;
 	public var textUnderlineOffset:Null<Pixels> = null;
@@ -532,6 +535,7 @@ final class Props {
 				case "overflowY": o.overflowY = v;
 				case "verticalAlign": o.verticalAlign = v;
 				case "listStyleType": o.listStyleType = v;
+				case "touchAction": o.touchAction = v;
 				case "textDecorationColor": o.textDecorationColor = v;
 				case "textDecorationThickness": o.textDecorationThickness = v;
 				case "textUnderlineOffset": o.textUnderlineOffset = v;
@@ -739,7 +743,7 @@ final class Style {
 		for (f in FIELDS.concat(VARIANTS)) if (StringTools.startsWith(f.toLowerCase(), n.toLowerCase().substr(0, 3))) return '; did you mean $f?';
 		return "";
 	}
-	static final FIELDS = ["display", "flexDirection", "flexWrap", "alignItems", "alignSelf", "justifyContent", "alignContent", "flexGrow", "flexShrink", "flexBasis", "gap", "rowGap", "columnGap", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "padding", "margin", "borderWidth", "borderColor", "borderStyle", "borderRadius", "background", "shadows", "outline", "opacity", "overflow", "position", "top", "right", "bottom", "left", "zIndex", "color", "fontSize", "fontWeight", "fontFamily", "fontStyle", "lineHeight", "letterSpacing", "textAlign", "textWrap", "textOverflow", "lineClamp", "textDecoration", "cursor", "pointerEvents", "direction", "fontVariantNumeric", "aspectRatio", "scrollbarWidth", "justifyItems", "justifySelf", "gridTemplateColumns", "gridTemplateRows", "gridTemplateAreas", "gridAutoColumns", "gridAutoRows", "gridAutoFlow", "gridColumn", "gridRow", "gridArea", "visibility", "userSelect", "textTransform", "wordSpacing", "overflowWrap", "wordBreak", "hyphens", "fontFeatureSettings", "order", "boxSizing", "overflowX", "overflowY", "verticalAlign", "listStyleType", "textDecorationColor", "textDecorationThickness", "textUnderlineOffset", "fieldSizing", "outlineStyle", "scrollbarColor", "scrollbarTrackColor", "textShadow", "transform", "transformOrigin", "transition", "backgroundImage"];
+	static final FIELDS = ["display", "flexDirection", "flexWrap", "alignItems", "alignSelf", "justifyContent", "alignContent", "flexGrow", "flexShrink", "flexBasis", "gap", "rowGap", "columnGap", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "padding", "margin", "borderWidth", "borderColor", "borderStyle", "borderRadius", "background", "shadows", "outline", "opacity", "overflow", "position", "top", "right", "bottom", "left", "zIndex", "color", "fontSize", "fontWeight", "fontFamily", "fontStyle", "lineHeight", "letterSpacing", "textAlign", "textWrap", "textOverflow", "lineClamp", "textDecoration", "cursor", "pointerEvents", "direction", "fontVariantNumeric", "aspectRatio", "scrollbarWidth", "justifyItems", "justifySelf", "gridTemplateColumns", "gridTemplateRows", "gridTemplateAreas", "gridAutoColumns", "gridAutoRows", "gridAutoFlow", "gridColumn", "gridRow", "gridArea", "visibility", "userSelect", "textTransform", "wordSpacing", "overflowWrap", "wordBreak", "hyphens", "fontFeatureSettings", "order", "boxSizing", "overflowX", "overflowY", "verticalAlign", "listStyleType", "touchAction", "textDecorationColor", "textDecorationThickness", "textUnderlineOffset", "fieldSizing", "outlineStyle", "scrollbarColor", "scrollbarTrackColor", "textShadow", "transform", "transformOrigin", "transition", "backgroundImage"];
 	static final VARIANTS = ["hover", "pressed", "focus", "disabled", "selected", "checked", "mixed", "placeholder", "dark"];
 	static final GROUP_STATES = ["hover", "pressed", "focus", "disabled", "selected", "checked", "mixed"];
 	#end
@@ -910,6 +914,7 @@ final class Style {
 		o.overflowY = or(b.overflowY, a.overflowY);
 		o.verticalAlign = or(b.verticalAlign, a.verticalAlign);
 		o.listStyleType = or(b.listStyleType, a.listStyleType);
+		o.touchAction = or(b.touchAction, a.touchAction);
 		o.textDecorationColor = or(b.textDecorationColor, a.textDecorationColor);
 		o.textDecorationThickness = or(b.textDecorationThickness, a.textDecorationThickness);
 		o.textUnderlineOffset = or(b.textUnderlineOffset, a.textUnderlineOffset);
@@ -1048,6 +1053,7 @@ final class Style {
 		if (p.overflowY != null) word(out, "ovy", p.overflowY);
 		if (p.verticalAlign != null) word(out, "va", p.verticalAlign);
 		if (p.listStyleType != null) word(out, "lst", p.listStyleType);
+		if (p.touchAction != null) word(out, "ta", p.touchAction);
 		if (p.textDecorationColor != null) tint(out, "tdc", p.textDecorationColor);
 		if (p.textDecorationThickness != null) num(out, "tdt", p.textDecorationThickness);
 		if (p.textUnderlineOffset != null) num(out, "tuo", p.textUnderlineOffset);

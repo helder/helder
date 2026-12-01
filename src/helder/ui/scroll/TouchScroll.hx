@@ -27,6 +27,8 @@ class TouchScroll {
 	var lastY = 0.0;
 	var active = false;
 	var stepping = false;
+	// (the axes it may pan: touch-action's, 1 x, 2 y)
+	var axes = 3;
 
 	public function new(host:ScrollHost, g:helder.os.Glide, ?stretch:Stretcher) {
 		this.host = host;
@@ -39,9 +41,11 @@ class TouchScroll {
 	inline function get_gliding():Bool
 		return g.gliding;
 
-	// a finger down at x, y (time: ms): followed while it is the only one
-	public function down(pointer:Int, x:Float, y:Float, time:Float) {
-		if (id >= 0) return;
+	// a finger down at x, y (time: ms), the axes its element lets it pan
+	// (touch-action's: 1 x, 2 y, 0 none, not followed): followed while it is the only one
+	public function down(pointer:Int, x:Float, y:Float, time:Float, axes = 3) {
+		if (id >= 0 || axes == 0) return;
+		this.axes = axes;
 		g.start(time);
 		id = pointer;
 		startX = lastX = x;
@@ -52,13 +56,14 @@ class TouchScroll {
 	// its move: whether the drag scrolls (the press then cancelled)
 	public function move(pointer:Int, x:Float, y:Float, time:Float):Bool {
 		if (pointer != id) return false;
+		var px = axes & 1 != 0, py = axes & 2 != 0;
 		if (!active) {
-			var tx = x - startX, ty = y - startY;
+			var tx = px ? x - startX : 0, ty = py ? y - startY : 0;
 			if (Math.sqrt(tx * tx + ty * ty) <= SLOP) return false;
 			active = true;
 		}
-		// (the content follows: the scroll the other way)
-		var ddx = lastX - x, ddy = lastY - y;
+		// (the content follows: the scroll the other way, on the axes it may pan)
+		var ddx = px ? lastX - x : 0, ddy = py ? lastY - y : 0;
 		lastX = x;
 		lastY = y;
 		g.move(ddx, ddy, time);

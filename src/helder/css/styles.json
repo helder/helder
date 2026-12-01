@@ -20,7 +20,7 @@
     "paged": {"inherited": false, "impact": "layout", "properties": ["break-before", "break-after", "break-inside", "box-decoration-break", "page"]},
     "effects": {"inherited": false, "impact": "paint", "properties": ["opacity", "transform", "transform-origin", "transform-box", "translate", "rotate", "scale", "filter", "backdrop-filter", "mix-blend-mode", "isolation", "box-shadow", "box-shadow-color", "box-shadow-offset", "box-shadow-blur", "box-shadow-spread", "box-shadow-position", "object-fit", "object-position", "-helder-backdrop", "-helder-material", "-helder-material-spacing", "-helder-material-tint"]},
     "svgStop": {"inherited": false, "impact": "paint", "properties": ["stop-color", "stop-opacity"]},
-    "control": {"inherited": false, "impact": "none", "properties": ["appearance", "user-select", "scrollbar-width", "transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"]}
+    "control": {"inherited": false, "impact": "none", "properties": ["appearance", "user-select", "touch-action", "scrollbar-width", "transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"]}
   },
   "impact": {
     "color": "paint", "font-palette": "paint", "text-emphasis-color": "paint", "text-shadow": "paint", "text-underline-position": "paint", "text-underline-offset": "paint",

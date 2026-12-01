@@ -499,6 +499,53 @@ function tests() {
 			equals([Std.string(s < 0 && s > -0.032), Std.string(page.scrollY), Std.string(st.of(vp, false))], ["true", "0", "0"]);
 		});
 
+		// (Pointer Events' touch-action: what a finger may pan, its element's and its ancestors' up to the scroller)
+		test("touch-action: none keeps the finger (a click), pan-x no vertical scroll, pan-y and manipulation scroll", () -> {
+			HtmlRenderer.styleValue(null);
+			function drag(action:Null<String>):Array<String> {
+				var time = 100.0, was = Page.now;
+				Page.now = () -> time;
+				var page = new Page(200, 100);
+				var doc = page.document;
+				doc.body.setAttribute("style", "margin:0");
+				var tall = doc.createElement("div"), pad = doc.createElement("div");
+				tall.setAttribute("style", "height:600px");
+				pad.setAttribute("style", "height:80px" + (action == null ? "" : ";touch-action:" + action));
+				tall.append(pad);
+				doc.body.append(tall);
+				var clicks = 0, cancel = "", downId = -1;
+				pad.addEventListener("pointerdown", e -> downId = (cast e : helder.dom.PointerEvent).pointerId);
+				pad.addEventListener("click", _ -> clicks++);
+				pad.addEventListener("pointercancel", e -> cancel = (cast e : helder.dom.PointerEvent).pointerType + ":" + (cast e : helder.dom.PointerEvent).pointerId);
+				page.update();
+				page.pointerDown(50, 70, 1, 9, Touch);
+				for (i in 0...4) {
+					time += 0.016;
+					page.pointerMove(50, 70 - (i + 1) * 10, 9);
+				}
+				page.pointerUp(50, 30, 1, 9);
+				var y = page.scrollY;
+				// (its glide run out: nothing left on the clock)
+				for (i in 0...300) Clock.tick(time += 1 / 60);
+				Page.now = was;
+				return [Std.string(y), Std.string(clicks), cancel == "" ? "" : cancel + (cancel == "touch:" + downId ? " as down" : " not as down")];
+			}
+			equals([drag("none"), drag("pan-x"), drag("pan-y"), drag("manipulation"), drag(null)],
+				[["0", "1", ""], ["0", "1", ""], ["40", "0", "touch:10 as down"], ["40", "0", "touch:10 as down"], ["40", "0", "touch:10 as down"]]);
+		});
+
+		test("touch-action from a CSS module, without the cascade", () -> {
+			final m = helder.css.CssModule.load("helder/css/test-modules/touch.module.css");
+			var page = new Page(200, 100, null, null, (_, _, _) -> new CompiledStyles());
+			var doc = page.document;
+			var a = doc.createElement("div"), b = doc.createElement("div");
+			a.className = m.still;
+			b.className = m.side;
+			doc.body.append(a, b);
+			page.update();
+			equals([page.view.styles.style(a).rare.touchAction, page.view.styles.style(b).rare.touchAction], ["none", "pan-x"]);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);

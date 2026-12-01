@@ -311,6 +311,7 @@ class Resolve {
 			return rare ??= new helder.ui.box.BoxRare();
 		if (p.zIndex != null) rare1().zIndex = p.zIndex;
 		if (p.listStyleType != null) rare1().listStyleType = p.listStyleType;
+		if (p.touchAction != null) rare1().touchAction = p.touchAction;
 		if (moved) @:privateAccess rare1().transform = p.transform.terms();
 		var kw = sizing(p.width), kmin = sizing(p.minWidth), kmax = sizing(p.maxWidth);
 		if (kw != "") rare1().widthKeyword = kw;
@@ -556,6 +557,7 @@ private class Resolved extends BoxStyle {
 		p.overflowY = props.overflowY;
 		p.verticalAlign = props.verticalAlign;
 		p.listStyleType = props.listStyleType;
+		p.touchAction = props.touchAction;
 		p.textWrap = props.textWrap;
 		p.fieldSizing = props.fieldSizing;
 		return key = Style.write(p) + "|" + theme + "|" + text.size + " " + text.height + " " + text.weight + " " + text.families.join(",") + " " + text.style + " " + text.letters

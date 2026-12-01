@@ -23,6 +23,8 @@ class BoxRare {
 	public var intrinsicWidth(default, null) = 0.0;
 	public var intrinsicHeight(default, null) = 0.0;
 	public var pointerEvents(default, null) = "auto";
+	// touch-action: what a touch may pan and zoom here (auto, none, pan-x, pan-y, manipulation...)
+	public var touchAction(default, null) = "auto";
 	public var visibility(default, null) = "visible";
 	// scrollbar-width (auto, thin, none); scrollbar-color's thumb and track (null: auto, the window's)
 	public var scrollbarWidth(default, null) = "auto";
