@@ -1240,6 +1240,29 @@ class InlineContent {
 					}
 			}
 		}
+		kernAcross();
+	}
+
+	// (a word's last glyph kerned with the next word's or space's first, across inline boxes' edges too, as Blink
+	// shapes text in one font as one: but for an edge with margin, border or padding, which breaks its shaping)
+	function kernAcross() {
+		for (p in 0...pieces) {
+			var k = pKind.get(p);
+			if (k != WORD && k != SPACE) continue;
+			var i = pItem[p], q = p + 1;
+			while (q < pieces && pWidth[q] == 0 && (kind(pItem[q]) == Open || kind(pItem[q]) == Close)) q++;
+			if (q >= pieces) continue;
+			var kq = pKind.get(q), j = pItem[q];
+			if (kq != WORD && kq != SPACE || iFont[j] != iFont[i] || iLevel[i] & 1 == 1 || iLevel[j] & 1 == 1) continue;
+			if (letterSpacing(i) != letterSpacing(j) || styles[iStyle[i]].fontKerning() == None) continue;
+			var a = pEntry[p], b = pEntry[q];
+			if (shaper.glyphCount(a) == 0 || shaper.glyphCount(b) == 0) continue;
+			var g = shaper.glyphStart(a) + shaper.glyphCount(a) - 1, h = shaper.glyphStart(b);
+			var face = shaper.face(g);
+			if (shaper.face(h) != face) continue;
+			var kern = face.kerning(shaper.id(g), shaper.id(h));
+			if (kern != 0) pWidth[p] += kern * fonts.set(iFont[i]).scale(face);
+		}
 	}
 }
 

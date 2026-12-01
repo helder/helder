@@ -368,7 +368,7 @@ Reftests in css/css-contain: 267/270 pass.
 
 ### css-fonts-4
 
-Reftests in css/css-fonts: 299/346 pass.
+Reftests in css/css-fonts: 300/346 pass.
 
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|
