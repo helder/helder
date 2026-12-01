@@ -60,6 +60,7 @@ class BlockFlow implements FormattingContext {
 		// (cut short by a lazy layout: not kept, laid out again as the cut moves on)
 		if (lazy != null && lazy.count != cuts) {
 			box.uncache();
+			space.fragments.drop(f);
 			return f;
 		}
 		keep(box, key, space, space.fragmentation == null && !marker ? f : -1);
@@ -94,14 +95,14 @@ class BlockFlow implements FormattingContext {
 
 
 	// (the absolutely positioned boxes a list got from from on)
-	static function part(list:Null<Positioned>, from:Int):Positioned {
+	@:allow(helder.ui.flow) static function part(list:Null<Positioned>, from:Int):Positioned {
 		var p = new Positioned();
 		if (list != null) for (k in from...list.boxes.length) p.add(list.boxes[k], list.fragments[k], list.xs[k], list.ys[k], list.aligns[k]);
 		return p;
 	}
 
 	// (them given to a list again)
-	static function again(p:Positioned, list:Null<Positioned>)
+	@:allow(helder.ui.flow) static function again(p:Positioned, list:Null<Positioned>)
 		if (list != null) for (k in 0...p.boxes.length) list.add(p.boxes[k], p.fragments[k], p.xs[k], p.ys[k], p.aligns[k]);
 
 	static inline var MORE = 5;
@@ -226,8 +227,12 @@ class BlockFlow implements FormattingContext {
 		var fixed = cbox ? positioned : box.parent == null ? rootFixed ?? new Positioned() : space.fixed ?? positioned;
 		var escaped = space.positioned != null ? space.positioned.boxes.length : 0;
 		var escapedFixed = space.fixed != null ? space.fixed.boxes.length : 0;
+		// (a child's space given again to the next where its layout was the cache's, nothing made that could keep it: a
+		// long document's slice walks the thousands above its cut each time)
+		var spare:Null<Space> = null;
 		inline function childSpace(width:Float):Space {
-			var cs = space.child(width, pctBase);
+			var cs = spare != null ? spare.again(space, width, pctBase) : space.child(width, pctBase);
+			spare = null;
 			cs.exclusions = ex;
 			cs.positioned = positioned;
 			cs.fixed = fixed;
@@ -560,7 +565,7 @@ class BlockFlow implements FormattingContext {
 					}
 				}
 				var cuts = lazy != null ? lazy.count : 0;
-				var floatsBefore = ex.count;
+				var floatsBefore = ex.count, made = frags.count;
 				if (sub == null) cf = child(c, space2);
 				// (its width the room the floats leave beside its border box's whole height: laid out again in the room
 				// beside the height it took, until that room stays the same, LayoutNG's layout opportunities)
@@ -588,6 +593,7 @@ class BlockFlow implements FormattingContext {
 					space2.left = cx + shift;
 					cf = child(c, space2);
 				}
+				if (sub == null && frags.count == made) spare = space2;
 				if (lazy != null && lazy.reaching) lazy.passed(c, cy + py);
 				// (cut short inside: the children after it neither)
 				if (lazy != null && lazy.count != cuts) cutAfter = true;
@@ -1104,7 +1110,10 @@ class BlockFlow implements FormattingContext {
 			var available = cbh - top - bottom - (Math.isNaN(mt) ? 0 : mt) - (Math.isNaN(mb) ? 0 : mb) - bpy;
 			cs.fixedHeight = clampHeight(s, cbh, bpy, Math.max(0, available)) + bpy;
 		}
-		b.uncache();
+		// (the cache's where it is laid out as before: its width, its containing block's height, a stretched height are
+		// the key; the root's hundreds each slice of a long document, MDN's annotations; on pages, exact's, afresh: a
+		// fixed box and what it holds on each)
+		if (space.exact) b.uncache();
 		var f = child(b, cs);
 		var frags = space.fragments;
 		// A table wrapper's layout determines its intrinsic height before it is stretched.

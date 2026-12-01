@@ -55,6 +55,7 @@ class Fragments {
 		epoch++;
 		spoiled = null;
 		saved = null;
+		dropped = null;
 		runs.resize(0);
 		lazyContent.resize(0);
 		lazyFonts.resize(0);
@@ -201,10 +202,13 @@ class Fragments {
 
 	public function adopt(parent:Int, child:Int, x:Float, y:Float) {
 		var was = parents[child];
-		if (was >= 0 && was != parent) {
+		if (was >= 0 && was != parent && (dropped == null || !dropped.exists(was))) {
 			save(was);
 			spoil(was);
 		}
+		// (in its list already, a cached fragment placed in it again, an absolutely positioned box's in a span's, or its
+		// last still where another took it since: taken out first, never linked after itself)
+		if (was == parent || lasts[parent] == child) unlink(parent, child);
 		parents[child] = parent;
 		nexts[child] = -1;
 		xs[child] = x;
@@ -218,6 +222,13 @@ class Fragments {
 	var spoiled:Null<haxe.ds.IntMap<Bool>> = null;
 	// (a fragment's children as it had them before the first was taken: each one's id and place, in order)
 	var saved:Null<haxe.ds.IntMap<Array<Float>>> = null;
+	// (the fragments no cache keeps, a long document's blocks around its cut: their children taken unsaved)
+	var dropped:Null<haxe.ds.IntMap<Bool>> = null;
+
+	// One no layout will give back: the next takes its children without
+	// keeping it as it was.
+	public function drop(id:Int)
+		(dropped ??= new haxe.ds.IntMap()).set(id, true);
 
 	function save(id:Int) {
 		var s = saved ??= new haxe.ds.IntMap();
@@ -240,8 +251,15 @@ class Fragments {
 		var list = saved == null ? null : saved.get(id);
 		if (list != null) {
 			saved.remove(id);
-			firsts[id] = lasts[id] = -1;
+			// (those still its own let go first: given back in order, not each one looked for in the list)
 			var i = 0;
+			while (i < list.length) {
+				var c = Std.int(list[i]);
+				if (parents[c] == id) parents[c] = -1;
+				i += 3;
+			}
+			firsts[id] = lasts[id] = -1;
+			i = 0;
 			while (i < list.length) {
 				adopt(id, Std.int(list[i]), list[i + 1], list[i + 2]);
 				i += 3;
@@ -269,7 +287,10 @@ class Fragments {
 	// a child taken out of its parent's children again
 	public function remove(child:Int) {
 		var p = parents[child];
-		if (p < 0) return;
+		if (p >= 0) unlink(p, child);
+	}
+
+	function unlink(p:Int, child:Int) {
 		var prev = -1, k = firsts[p];
 		while (k >= 0 && k != child) {
 			prev = k;

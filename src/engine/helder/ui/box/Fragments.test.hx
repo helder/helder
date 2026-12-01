@@ -33,6 +33,20 @@ function tests() {
 			f.restore(wide);
 			equals(children(f, wide), ['$a@0,0', '$b@100,0']);
 		});
+		test("a child placed in its parent again, or back from another: in its list once", () -> {
+			var f = new Fragments();
+			var a = f.add(Fragments.BOX, null, 10, 10), b = f.add(Fragments.BOX, null, 10, 10);
+			var p = f.add(Fragments.BOX, null, 100, 40), q = f.add(Fragments.BOX, null, 100, 40);
+			f.adopt(p, a, 0, 0);
+			f.adopt(p, b, 0, 10);
+			f.adopt(p, b, 0, 20);
+			equals(children(f, p), ['$a@0,0', '$b@0,20']);
+			f.adopt(q, b, 5, 5);
+			f.adopt(p, b, 0, 30);
+			equals(children(f, p), ['$a@0,0', '$b@0,30']);
+			// (the one it was taken from stale, given back on reuse)
+			equals(f.stale(q), true);
+		});
 		test("a stale fragment under a cached one: given back with it", () -> {
 			var f = new Fragments();
 			var c = f.add(Fragments.BOX, null, 10, 10);

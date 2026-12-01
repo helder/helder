@@ -445,7 +445,16 @@ each with its gate:
    update 512 MB (30 collections), the rest in 103 slices 1,793 MB (101
    collections, 1.32 s), where laid out in one go it is 1,285 MB (77,
    1.05 s): resuming from the cut is worth about a quarter of the load's
-   collections and 0.3 s. Ten times fewer would take a nursery of about
+   collections and 0.3 s. **The walk above the cut made cheap** instead
+   of a resume (main has none to port): a slice laid out again with
+   nothing new allocated 6 MB at 2M px and made 3,787 fragments, the
+   root's absolutely positioned boxes (MDN's annotations, never taken
+   from the cache) and tables holding a self-link laid out afresh each
+   time, and a Space a child; now 1 MB and 3 fragments. The slices 1,789
+   -> 1,349 MB (101 -> 80 collections), the live heap after them 714 ->
+   655 MB, the whole layout's (a positioned span's absolutely positioned
+   box had been placed in it again each layout, a copy a slice). Ten
+   times fewer would take a nursery of about
    150 MB while loading (hxmc's own, at most 16 MB a thread; RT_MINOR_KB
    sets it), or layout allocating less than its 1.3 GB for 380 MB kept
    (the fragments' design, after).

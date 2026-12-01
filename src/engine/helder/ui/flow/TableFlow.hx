@@ -43,14 +43,24 @@ class TableFlow implements FormattingContext {
 		if (!paged && wrapper.cacheFragment >= 0 && wrapper.cacheWidth == key && (wrapper.cacheHeight == space.height || Math.isNaN(wrapper.cacheHeight)
 			&& Math.isNaN(space.height))) {
 			space.fragments.restore(wrapper.cacheFragment);
+			var e = wrapper.escapes;
+			if (e != null) {
+				BlockFlow.again(e[0], space.positioned);
+				if (e.length > 1) BlockFlow.again(e[1], space.fixed);
+			}
 			return wrapper.cacheFragment;
 		}
 		var abs = space.positioned?.boxes.length ?? 0, fixed = space.fixed?.boxes.length ?? 0;
 		var f = place(wrapper, space);
+		// (what it left the blocks around it, a cell's self-link: kept, given again where it is reused, as a block's)
 		var escaped = (space.positioned?.boxes.length ?? 0) > abs || (space.fixed?.boxes.length ?? 0) > fixed;
+		wrapper.escapes = !escaped ? null : space.fixed == null || space.fixed == space.positioned ? [BlockFlow.part(space.positioned, abs)] : [
+			BlockFlow.part(space.positioned, abs),
+			BlockFlow.part(space.fixed, fixed)
+		];
 		wrapper.cacheWidth = key;
 		wrapper.cacheHeight = space.height;
-		wrapper.cacheFragment = paged || escaped ? -1 : f;
+		wrapper.cacheFragment = paged ? -1 : f;
 		return f;
 	}
 

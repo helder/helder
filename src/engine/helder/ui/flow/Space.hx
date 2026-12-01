@@ -110,7 +110,10 @@ class Space {
 		reserve = 0;
 		exact = parent.exact;
 		quirks = parent.quirks;
+		kept = parent.kept;
 		lazy = null;
+		looseHeight = false;
+		floatTop = 0;
 		return this;
 	}
 

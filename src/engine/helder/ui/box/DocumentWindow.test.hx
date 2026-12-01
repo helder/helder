@@ -22,6 +22,22 @@ function tests() {
 			fresh.layout(180, 200);
 			equals(geometry(v), geometry(fresh));
 		});
+		test("absolutely positioned boxes laid out again from the cache: placed once, as afresh", () -> {
+			// (one in a positioned span's, one leaving a table for the root's: the table reused with it)
+			var html = '<style>body { margin: 0; font: 10px/1 Ahem } .r { position: relative } .a { position: absolute; left: 2px; top: 10px }</style><div id=t>ab</div><p><span class=r>x<span class=a>n</span></span></p><table id=g><tr><td>c<a class=a>#</a></td></tr></table>';
+			var v = live(html);
+			v.watch();
+			var wrapper = v.boxesOf(el(v, "g")).filter(b -> b.kind == TableWrapper)[0], table = v.fragmentOf(wrapper);
+			for (text in ["ab cd", "ab", "ab cd ef"]) {
+				(cast el(v, "t").firstChild : helder.dom.Text).data = text;
+				v.update();
+				v.layout(300, 200);
+			}
+			equals(v.fragmentOf(wrapper), table);
+			var fresh = DocumentView.html(Dom.parse('<!doctype html>' + StringTools.replace(html, ">ab<", ">ab cd ef<")), {fonts: ahem()});
+			fresh.layout(300, 200);
+			equals(geometry(v), geometry(fresh));
+		});
 		test("media queries and viewport units restyle on a resize, the styles kept", () -> {
 			var v = live('<style>@media (min-width: 250px) { p { color: #f00 } }</style><p id=p>x</p>');
 			var s = v.styles;

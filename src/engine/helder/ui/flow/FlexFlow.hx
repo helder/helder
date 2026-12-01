@@ -40,6 +40,7 @@ class FlexFlow implements FormattingContext {
 		// (cut short by a lazy layout: not kept, laid out again as the cut moves on)
 		if (space.lazy != null && space.lazy.count != cuts) {
 			box.uncache();
+			space.fragments.drop(f);
 			return f;
 		}
 		BlockFlow.keep(box, key, space, reusable ? f : -1);

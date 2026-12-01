@@ -442,8 +442,9 @@ break's side, for a blank page.
   equations against its padding box (the root's: the initial containing
   block, the viewport): auto widths shrink to fit, auto margins centre
   (negative vertical ones too), top and bottom with an auto height
-  stretch it. A layout that leaves such boxes outside itself isn't reused
-  from the cache (`Box.ESCAPES`), nor one beside floats.
+  stretch it. A layout that leaves such boxes outside itself is reused
+  from the cache with them given again (`Box.escapes`, a block's and a
+  table's); one beside floats isn't.
 - `Sticky` (Positioned Layout 3 §3.4) runs after layout, at a scroll of
   0: a sticky box's border box moves as far as its insets ask from its
   scrollport (the nearest ancestor that clips, its padding box, else the

@@ -44,9 +44,10 @@ class DocumentWindowCheck {
 		w.frame();
 		var load = Timer.stamp() - t0;
 		Sys.println('DocumentWindowCheck: load to the first frame ${ms(load)} ms (insert ${ms(inserted)}, style ${Math.round(stats.restyleMs)}, layout ${Math.round(stats.layoutMs)}, paint ${Math.round(stats.paintMs)}), height ${Math.round(@:privateAccess page.docHeight)} px');
-		// (main's "after load": laid out whole, a frame drawn, before any step)
+		// (main's "after load": laid out whole, here by the slices a window's loop lays it out in, a frame drawn,
+		// before any step)
 		if (Sys.getEnv("DOCUMENT_MEMORY") != null) {
-			page.view.finish();
+			while (page.view.partial) @:privateAccess page.slice();
 			if (Sys.getEnv("DOCUMENT_TRACE") != null) memory("laid out whole, no frame drawn");
 			@:privateAccess page.stale = true;
 			w.frame();
