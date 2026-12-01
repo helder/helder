@@ -47,9 +47,9 @@ class New {
 
 	// (the helder this CLI is, as Entry finds it: its package.json's version and TypeScript's range)
 	static function own():{version:String, typescript:String} {
-		var src = Path.directory(Sys.programPath()) + "/../../src", env = Sys.getEnv("HELDER_SRC");
-		if (!FileSystem.exists('$src/helder/dev/Hot.hx') && env != null && env != "") src = env;
-		var json:Dynamic = try haxe.Json.parse(File.getContent('$src/../package.json')) catch (_:Dynamic) null;
+		var home = Path.directory(Sys.programPath()) + "/../..", env = Sys.getEnv("HELDER_SRC");
+		if (helder.compiler.Roots.find(home, "helder/dev/Hot.hx") == null && env != null && env != "") home = helder.compiler.Roots.home(env) ?? env;
+		var json:Dynamic = try haxe.Json.parse(File.getContent('$home/package.json')) catch (_:Dynamic) null;
 		var range:Null<String> = json?.peerDependencies?.typescript;
 		return {version: json?.version ?? "latest", typescript: range ?? ">=7.1.0-0"};
 	}

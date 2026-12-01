@@ -228,7 +228,7 @@ test("a stack against an array", () -> stateful({
 ```
 
 reported as its steps: `push(0)` `push(0)` `push(0)` `push(0)`, then the
-failure. A headless Ui is a system too: src/helder/ui/GridScroll.test.hx
+failure. A headless Ui is a system too: src/engine/helder/ui/GridScroll.test.hx
 wheels, resizes, presses and keys a VirtualGrid, its scroll, selection and
 focus checked after each. Tests: Property.test.hx (shrinking's classic
 cases, replays, the store, rejections, stateful), the robustness ones

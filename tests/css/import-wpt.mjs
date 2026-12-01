@@ -31,7 +31,7 @@ if (checkoutOnly) process.exit(0)
 fs.mkdirSync(out, {recursive: true})
 fs.copyFileSync(path.join(root, 'LICENSE.md'), 'tests/css/WPT-LICENSE.md')
 
-const scope = JSON.parse(fs.readFileSync('src/helder/css/scope.json', 'utf8'))
+const scope = JSON.parse(fs.readFileSync('src/engine/helder/css/scope.json', 'utf8'))
 const module = new Map(Object.entries(scope.modules).flatMap(([m, names]) => names.map(n => [n, m])))
 const report = []
 

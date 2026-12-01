@@ -179,7 +179,7 @@ button) and a .gitignore (bin/, node_modules/).
   - a TypeScript program: a `.ts` or `.tsx` file, a project whose entry is
     `src/main.ts(x)` (and no `src/Main.hx`), or a directory with a
     `main.ts(x)`: built by helder's compiler (tools/helder/compiler), hxmc's
-    with helder's TypeScript frontend (src/helder/typescript), in the compiler's place,
+    with helder's TypeScript frontend (src/js/helder/typescript), in the compiler's place,
     the app's own `typescript` (7.1 or later) checking it; `helder dev`
     watches the program's files and keeps tsgo up in the compilation
     server, a change checked and rebuilt in a few hundred ms;
@@ -244,7 +244,7 @@ for editors' completion):
   `background`, `dark`), `display`, `orientation`, `lang`, `dir`,
   `categories`, `fileHandlers`: the web manifest's members below, by
   other names.
-- **`locale`** sets the default language tag for [string catalogues](../../../src/helder/os/README.md#string-catalogues).
+- **`locale`** sets the default language tag for [string catalogues](../../../src/app/helder/os/README.md#string-catalogues).
 - **`links`**: the deep links the app opens, to `App.onOpen`:
   `{"schemes": ["myapp"], "domains": ["example.com"]}`. Android: a VIEW
   intent filter for each scheme and an https one for each domain
@@ -771,7 +771,7 @@ build time.
   the app's process ends (its end the command's; `--console` lost all of a
   short program's output when it ended during the launch). The app's own
   exit status is not simctl's to give: 0 once it has run.
-- **assets** (helder.asset: src/helder/asset/README.md): after each build
+- **assets** (helder.asset: src/app/helder/asset/README.md): after each build
   the keys whose markers the output has are the program's assets
   (`AssetStep`: their files found under the class paths, then the
   project; a manifest in helder's cache); desktop's executable has them
@@ -833,7 +833,7 @@ program (`helder.dev.Hot`, `helder.os.App`'s client, the page):
 - for `web` the page (`page.html`) runs the module with helder.os's
   `browser.mjs` and the browser modules of the packages it imports (an
   `imports.mjs` naming one of its import modules), helder's Inter
-  (src/helder/text/fonts) for helder.text, the page's `sans-serif`; the WebSocket is at `/__hxmc/ws`, the module at
+  (src/engine/helder/text/fonts) for helder.text, the page's `sans-serif`; the WebSocket is at `/__hxmc/ws`, the module at
   `/__hxmc/app.wasm` (409 for a swap after a failed build), the project's
   files at `/`. A reload swaps the new build into the same page;
 - a change to an asset builds nothing (`asset <key> · sent, nothing
@@ -1072,7 +1072,7 @@ console (`TERM=linux`) gets ASCII too.
 
 ## The devtools' relay
 
-`helder dev` speaks the devtools protocol (src/helder/dev/README.md)
+`helder dev` speaks the devtools protocol (src/app/helder/dev/README.md)
 with a program built with its agent: the program is started with
 `HXMC_DEV_PROTOCOL=1` and says `Runtime.hello`, a reload is a
 `Runtime.reload` request answered once the snapshot is saved
@@ -1159,7 +1159,7 @@ own left alone.
 ## hxmc
 
 Each build is given `-D helder.os` (its target's system: `helder.compiler.Os`,
-src/helder/os/README.md, "One system's code per build"); helder's compiler
+src/app/helder/os/README.md, "One system's code per build"); helder's compiler
 derives it where a build names none, hxmc's own does not.
 
 No workarounds left:

@@ -1,5 +1,5 @@
 // helder.media's decoding in browsers: MediaWebCheck.wasm run by
-// src/helder/os/browser.mjs on a page served from the repository by a
+// src/app/helder/os/browser.mjs on a page served from the repository by a
 // server that honours Range, in Chromium (on WebGPU where it has it, and
 // on WebGL2), Firefox and WebKit, each where Playwright has it installed
 // (else a note). A clip by URL: every request of a video a Range one, and
@@ -20,8 +20,8 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const wasm = path.resolve(process.argv[2]);
 const browsers = process.argv.length > 3 ? process.argv.slice(3) : ['chromium', 'firefox', 'webkit'];
 const page = (gfx, name, mode = '', copied = false) => `<!doctype html><body><script type="module">
-import { run } from '/src/helder/os/browser.mjs';
-const { host } = await run('/module.wasm', { imports: ['/src/helder/os/imports.mjs', '/src/helder/gfx/imports.mjs', '/src/helder/async/imports.mjs', '/src/helder/media/imports.mjs',
+import { run } from '/src/app/helder/os/browser.mjs';
+const { host } = await run('/module.wasm', { imports: ['/src/app/helder/os/imports.mjs', '/src/gfx/helder/gfx/imports.mjs', '/src/core/helder/async/imports.mjs', '/src/web/helder/media/imports.mjs',
 	'/tests/media/web/check.mjs'], env: { BROWSER: '${name}', MODE: '${mode}' }, ${gfx ? `gfx: '${gfx}', ` : ''}${copied ? 'videoCopied: true, ' : ''}stdout: (l) => console.log(l), stderr: (l) => console.log(l) });
 const wait = () => host.exitCode === null ? setTimeout(wait, 10) : console.log('exit ' + host.exitCode);
 wait();

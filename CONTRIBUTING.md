@@ -6,7 +6,7 @@ The docs are a short guide under `docs/`, published with the examples'
 pages on [helder.build](https://helder.build/docs/)
 (helder.build's deploy builds them from main, daily and on its own pushes).
 They show what helder can do; every function and detail lives in the
-packages' READMEs (`src/helder/<package>/README.md`), which the pages link
+packages' READMEs (`src/<library>/helder/<package>/README.md`), which the pages link
 to and do not repeat.
 
 - **Pages**: `docs/index.md` (the introduction, `/docs/`), then
@@ -19,7 +19,7 @@ to and do not repeat.
   as GitHub renders it, less raw HTML. A ` ```ts ` fence followed by a
   ` ```haxe ` one is one sample with a TypeScript and Haxe switch (the
   reader's choice is remembered). Links: another page as `views.md`, a
-  file of the repository as `/src/helder/asset/README.md`.
+  file of the repository as `/src/app/helder/asset/README.md`.
 - **Visuals**: `<Example id="scene-nodes"/>` plays an example of
   `examples/` or `docs/examples/` live in the page (a WebAssembly island,
   started once in view); `region="a,b"` also shows those lines of its
@@ -59,7 +59,7 @@ links, a notice, the footer and its own sheets over it.
 [tests/README.md](tests/README.md) says what each checks).
 
 - **Unit tests** are `*.test.hx` (helder.test) next to their source:
-  `src/helder/jobs/Jobs.test.hx` for `src/helder/jobs`. `helder test`
+  `src/core/helder/jobs/Jobs.test.hx` for `src/core/helder/jobs`. `helder test`
   finds them; the test lane runs them all.
 - **A new module with a model or an inverse ships a property test**
   (helder.test's `property`, or `stateful` for a sequence of operations):

@@ -28,7 +28,7 @@ class WriteCheck {
 		FileSystem.createDirectory(out);
 		var dejavu = face("tests/canvas/fonts/DejaVuSans-pdf.ttf"), otf = face("tests/canvas/fonts/DejaVuSans-pdf.otf");
 		var cid = face("tests/canvas/fonts/DejaVuSans-pdf-cid.otf"), ipa = face("tests/canvas/fonts/IPAGothic-canvas.ttf");
-		var inter = face("src/helder/text/fonts/Inter.ttf");
+		var inter = face("src/engine/helder/text/fonts/Inter.ttf");
 		page("latin", dejavu, ["The office's waffles fit", "a fjord affluent flat"]);
 		page("marks", dejavu, ["Crème brûlée, ño", "šé ą ż"]);
 		page("hebrew", dejavu, ["שלום עולם"]);

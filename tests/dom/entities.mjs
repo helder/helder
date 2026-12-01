@@ -1,6 +1,6 @@
 // The HTML standard's named character references (entities.json, the
 // WHATWG's; the list is closed, so its bytes are pinned by their hash) as
-// src/helder/dom/Entities.hx: every name, with its ";" and the legacy ones
+// src/engine/helder/dom/Entities.hx: every name, with its ";" and the legacy ones
 // without, and its code points.
 //
 //   node tests/dom/entities.mjs [entities.json]
@@ -55,5 +55,5 @@ const out = `package helder.dom;
 	static final DATA = ${lines.join('\n\t\t+ ')};
 }
 `;
-fs.writeFileSync(path.join(root, 'src/helder/dom/Entities.hx'), out);
-console.log(`src/helder/dom/Entities.hx: ${entries.length} references`);
+fs.writeFileSync(path.join(root, 'src/engine/helder/dom/Entities.hx'), out);
+console.log(`src/engine/helder/dom/Entities.hx: ${entries.length} references`);

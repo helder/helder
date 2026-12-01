@@ -1,5 +1,6 @@
 package helder.cli;
 
+import helder.compiler.Roots;
 import haxe.io.Bytes;
 import helder.asset.AssetPath;
 import sys.FileSystem;
@@ -8,10 +9,10 @@ import sys.io.File;
 using StringTools;
 
 // The page a wasm32-wasi build runs in (page.html): helder.os's browser.mjs
-// and the browser modules (src/helder/<package>/imports.mjs) of the
+// and the browser modules (helder/<package>/imports.mjs, in its roots) of the
 // packages the module imports (an imports.mjs naming one of its import
 // modules: hxmc_gfx, helder_async, ...), helder's Inter
-// (src/helder/text/fonts) when it uses helder.text, and the fonts among the program's
+// (src/engine/helder/text/fonts) when it uses helder.text, and the fonts among the program's
 // assets (Asset.font's: the page's fonts too, there from the first frame,
 // before the program's loads finish). `helder dev` serves it with the dev
 // client; `helder build web` writes it beside the module, with the modules
@@ -22,11 +23,12 @@ class Page {
 	public static function packages(helder:String, wasm:String):Array<String> {
 		var names = importModules(File.getBytes(wasm));
 		var out = [];
-		var dirs = FileSystem.readDirectory('$helder/helder');
+		var dirs = [];
+		for (r in Roots.roots(helder)) if (FileSystem.isDirectory('$r/helder')) for (d in FileSystem.readDirectory('$r/helder')) if (!dirs.contains(d)) dirs.push(d);
 		dirs.sort(Reflect.compare);
 		for (d in dirs) {
-			var f = '$helder/helder/$d/imports.mjs';
-			if (!FileSystem.exists(f)) continue;
+			var f = file(helder, d, "imports.mjs");
+			if (f == null) continue;
 			var s = File.getContent(f);
 			if (Lambda.exists(names, n -> new EReg("\\b" + n + "\\b", "").match(s))) out.push(d);
 		}
@@ -36,7 +38,13 @@ class Page {
 	// the fonts the page gives the program (helder.text has no system fonts
 	// in a browser): helder's own, so a page looks the same whatever built it
 	public static function fonts(helder:String, packages:Array<String>):Array<String>
-		return packages.contains("text") ? ['$helder/helder/text/fonts/Inter.ttf'] : [];
+		return packages.contains("text") ? [file(helder, "text", "fonts/Inter.ttf") ?? '$helder/helder/text/fonts/Inter.ttf'] : [];
+
+	// (a package's file, in whichever of helder's roots has it: the page serves them by package)
+	static function file(helder:String, pkg:String, name:String):Null<String> {
+		for (d in Roots.dirs(helder, pkg)) if (FileSystem.exists('$d/$name')) return '$d/$name';
+		return null;
+	}
 
 	// the keys of the program's assets that are fonts (by their extension)
 	public static function assetFonts(wasm:String):Array<String> {
@@ -177,7 +185,7 @@ class Page {
 		for (p in pkgs.concat(["os"])) {
 			TestCommand.mkdirs('$dir/helder/$p');
 			for (f in (p == "os" ? ["browser.mjs", "imports.mjs", "thread.mjs", "worker.mjs"] : p == "jobs" ? ["imports.mjs", "worker.mjs"] : ["imports.mjs"])) {
-				File.copy('$helder/helder/$p/$f', '$dir/helder/$p/$f');
+				File.copy(file(helder, p, f) ?? '$helder/helder/$p/$f', '$dir/helder/$p/$f');
 				files.push('$dir/helder/$p/$f');
 			}
 		}

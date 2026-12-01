@@ -3,7 +3,7 @@ import helder.async.Async;
 import helder.media.*;
 
 // helder.media's WebSource in headless Chromium (browser.mjs runs it, with
-// src/helder/media/imports.mjs): an MP4 by Range requests (its packets
+// src/web/helder/media/imports.mjs): an MP4 by Range requests (its packets
 // against ffprobe's CRC-32s; browser.mjs counts what the server sent until
 // opened.mark is asked for), a
 // server that ignores Range, a Blob the page gave, a file in OPFS, a URL

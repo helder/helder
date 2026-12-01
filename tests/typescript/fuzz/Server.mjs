@@ -1,6 +1,7 @@
 import net from 'node:net'
 import path from 'node:path'
 import {spawn} from 'node:child_process'
+import { cps } from '../../../tools/helder/cli/roots.mjs'
 
 // helder's compiler as a compilation server (`--server-connect`, the
 // protocol of tools/helder/compiler/service/Resident.hx: a request's words one
@@ -54,7 +55,7 @@ export class Server {
 
   // the short form's words (helder.tsc.Frontend.direct), built
   build(entry, out, target) {
-    const words = ['-cp', path.resolve(this.root, 'src'),
+    const words = [...cps(path.resolve(this.root)),
       '-main', 'helder.typescript.js.Seed', '--custom-target', `hxmc=${out}`,
       '-D', `helder.typescript=${path.resolve(entry)}`, '-D', 'hxmc.markup-braces']
     if (target) words.push('-D', `hxmc.target=${target}`)

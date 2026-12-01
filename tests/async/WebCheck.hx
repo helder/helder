@@ -4,7 +4,7 @@ import helder.async.*;
 import helder.async.Async.TimeoutException;
 
 // helder.async in the browser's loop (wasm32-wasi, run by browser.mjs with
-// src/helder/async/imports.mjs: tests/async/web.mjs, under node): main
+// src/core/helder/async/imports.mjs: tests/async/web.mjs, under node): main
 // returns at once and the page's event loop turns the loop; timers, tasks,
 // cancellation, a timeout, fetches. Prints "ok" and the number of checks,
 // exits 1 on a failure.

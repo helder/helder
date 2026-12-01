@@ -1,7 +1,7 @@
-// Every use of hxmc.unsafe in helder.image (src/helder/image/*.hx, the
+// Every use of hxmc.unsafe in helder.image (src/web/helder/image/*.hx, the
 // system decoders it uses, src/helder/platform/*/ImageDecoder.hx, and the
 // two files that hand its images to the GPU and the browser:
-// src/helder/asset/ImageAsset.hx, src/helder/gfx/ImageTexture.hx) against
+// src/app/helder/asset/ImageAsset.hx, src/gfx/helder/gfx/ImageTexture.hx) against
 // the reviewed list, tests/image/unsafe.txt (the image lane). A new use, or
 // one gone from the code but still listed, fails: the list is reviewed
 // with the change that edits it.
@@ -11,11 +11,11 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const files = [
-	...readdirSync("src/helder/image").filter(f => f.endsWith(".hx") && !f.endsWith(".test.hx")).sort().map(f => `src/helder/image/${f}`),
-	"src/helder/platform/apple/ImageDecoder.hx",
-	"src/helder/platform/android/ImageDecoder.hx",
-	"src/helder/asset/ImageAsset.hx",
-	"src/helder/gfx/ImageTexture.hx",
+	...readdirSync("src/web/helder/image").filter(f => f.endsWith(".hx") && !f.endsWith(".test.hx")).sort().map(f => `src/web/helder/image/${f}`),
+	"src/platform/apple/helder/platform/apple/ImageDecoder.hx",
+	"src/platform/android/helder/platform/android/ImageDecoder.hx",
+	"src/app/helder/asset/ImageAsset.hx",
+	"src/gfx/helder/gfx/ImageTexture.hx",
 ];
 const found = [];
 for (const f of files)
@@ -65,11 +65,11 @@ const own = {
 };
 let raw = 0;
 for (const [f, names] of Object.entries(own))
-	readFileSync(`src/helder/image/${f}`, "utf8").split("\n").forEach((line, i) => {
+	readFileSync(`src/web/helder/image/${f}`, "utf8").split("\n").forEach((line, i) => {
 		const code = line.replace(/\/\/.*$/, "");
 		for (const m of code.matchAll(/([A-Za-z_0-9.]+)\.(get|getString|getInt32|getUInt16|getInt64|getFloat|getDouble|addBytes|blit)\(/g))
 			if (!names.includes(m[1])) {
-				console.log(`reads: src/helder/image/${f}:${i + 1}: ${m[1]}.${m[2]}: not through ByteReader`);
+				console.log(`reads: src/web/helder/image/${f}:${i + 1}: ${m[1]}.${m[2]}: not through ByteReader`);
 				raw++;
 			}
 	});

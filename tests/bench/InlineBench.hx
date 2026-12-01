@@ -22,7 +22,7 @@ class InlineBench {
 	static function main() {
 		var args = Sys.args();
 		var runs = Std.parseInt(args[1]) ?? 5;
-		helder.text.SystemFonts.get().add(File.getBytes("src/helder/text/fonts/Inter.ttf"));
+		helder.text.SystemFonts.get().add(File.getBytes("src/engine/helder/text/fonts/Inter.ttf"));
 		var doc = Dom.parse(File.getContent(args[0]));
 		var texts = [for (p in paragraphs(doc.documentElement)) p.textContent];
 		texts = [for (t in texts) if (StringTools.trim(t) != "") t];

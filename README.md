@@ -52,27 +52,29 @@ hosted web releases and store uploads.
 
 ## Packages
 
-`src/helder/<name>`, each with its own README:
+Libraries under `src/<library>/helder/<name>` (core, web, gfx, engine,
+app, pdf, js; each target's code in `src/platform/<target>`), the tools
+under `tools/helder/<name>`, scene's under `scene/helder/<name>`, each
+package with its own README:
 
 | | |
 | --- | --- |
-| [os](src/helder/os/README.md) | windows, input, the app loop, audio, on every platform |
-| [gfx](src/helder/gfx/README.md), [math](src/helder/math/README.md) | a GPU API over GL/GLES, Metal, D3D11, WebGPU, WebGL2 and the CPU; shaders in Haxe and TypeScript; the vectors, matrices and quaternions they share |
-| [view](src/helder/view/README.md) | signals and markup, compiled to direct calls |
-| [ui](src/helder/ui/README.md) | CSS layout, text input, accessibility, keymaps, scrolling, drawn on gfx |
-| [web](src/helder/web/README.md) | view in the browser's DOM: rendering, hydration, islands |
-| [text](src/helder/text/README.md) | fonts, shaping, bidi and layout in Haxe; the platform's text where asked |
-| [image](src/helder/image/README.md), [canvas](src/helder/canvas/README.md), [pdf](src/helder/pdf/README.md) | image codecs, 2D drawing, PDF rendering |
-| [media](src/helder/media/README.md) | MP4 and Matroska read in Haxe, exact seeking, the playback clock |
+| [os](src/app/helder/os/README.md) | windows, input, the app loop, audio, on every platform |
+| [gfx](src/gfx/helder/gfx/README.md), [math](src/core/helder/math/README.md) | a GPU API over GL/GLES, Metal, D3D11, WebGPU, WebGL2 and the CPU; shaders in Haxe and TypeScript; the vectors, matrices and quaternions they share |
+| [view](src/app/helder/view/README.md) | signals and markup, compiled to direct calls |
+| [ui](src/engine/helder/ui/README.md) | CSS layout, text input, accessibility, keymaps, scrolling, drawn on gfx |
+| [text](src/engine/helder/text/README.md) | fonts, shaping, bidi and layout in Haxe; the platform's text where asked |
+| [image](src/web/helder/image/README.md), [canvas](src/engine/helder/canvas/README.md), [pdf](src/pdf/helder/pdf/README.md) | image codecs, 2D drawing, PDF rendering |
+| [media](src/web/helder/media/README.md) | MP4 and Matroska read in Haxe, exact seeking, the playback clock |
 | [scene](scene/helder/scene/README.md), [physics](scene/helder/physics/README.md), [sprite](scene/helder/sprite/README.md) | 3D (glTF, PBR, shadows, post effects), rigid bodies, 2D sprites |
-| [asset](src/helder/asset/README.md) | files checked at compile time, bundled by use, hot reloaded |
-| [async](src/helder/async/README.md), [jobs](src/helder/jobs/README.md) | coroutines, sockets, HTTP and WebSocket; work on other threads |
+| [asset](src/app/helder/asset/README.md) | files checked at compile time, bundled by use, hot reloaded |
+| [async](src/core/helder/async/README.md), [jobs](src/core/helder/jobs/README.md) | coroutines, sockets, HTTP and WebSocket; work on other threads |
 | [parallel](scene/helder/parallel/README.md) | one body over many items, as SIMD lanes, across threads (and, next, the GPU) |
 | [cli](tools/helder/cli/README.md), [pack](tools/helder/pack/README.md), [test](tools/helder/test/README.md) | the `helder` command, APKs and app bundles without an SDK, tests |
 | [headless](tools/helder/headless/README.md) | scripted runs and snapshots |
-| [dev](src/helder/dev/README.md) | live reload, preserved state, logs and inspection |
+| [dev](src/app/helder/dev/README.md) | live reload, preserved state, logs and inspection |
 | [typescript](tools/helder/tsc/README.md), [compiler](tools/helder/compiler/README.md) | TypeScript and Haxe builds |
-| [native](src/helder/native/README.md) | native calls and compile-time target checks from TypeScript |
+| [native](src/js/helder/native/README.md) | native calls and compile-time target checks from TypeScript |
 
 ## Working on helder
 
@@ -90,12 +92,12 @@ the node tree ([cli](tools/helder/cli/README.md), "Headless runs").
 
 ## Roadmap
 
-**Lately**: [video](src/helder/media/README.md) on every platform; layers
+**Lately**: [video](src/web/helder/media/README.md) on every platform; layers
 on macOS, iOS, Android, Windows, Wayland and the web, with Liquid Glass;
-[software rendering](src/helder/gfx/README.md#on-the-cpu) for drawing,
+[software rendering](src/gfx/helder/gfx/README.md#on-the-cpu) for drawing,
 compute and windows; [windows of any shape](docs/apps/windows.md),
 with transparent backgrounds, click-through, backdrops, borderless and
-on-top modes, taskbar control and work areas; [files](src/helder/os/README.md#dialogs-file-types-the-files-the-system-opens),
+on-top modes, taskbar control and work areas; [files](src/app/helder/os/README.md#dialogs-file-types-the-files-the-system-opens),
 from folder grids to trash, thumbnails and dragging out of the viewer.
 
 ### Now

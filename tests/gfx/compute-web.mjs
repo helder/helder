@@ -27,9 +27,9 @@ if (!wasm) {
 const CHROMIUM_ARGS = process.env.CHROMIUM_ARGS ? process.env.CHROMIUM_ARGS.split(' ') : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=swiftshader'];
 const files = {
 	'/test.wasm': wasm,
-	'/os/browser.mjs': path.join(here, '../../src/helder/os/browser.mjs'),
-	'/os/imports.mjs': path.join(here, '../../src/helder/os/imports.mjs'),
-	'/gfx/imports.mjs': path.join(here, '../../src/helder/gfx/imports.mjs'),
+	'/os/browser.mjs': path.join(here, '../../src/app/helder/os/browser.mjs'),
+	'/os/imports.mjs': path.join(here, '../../src/app/helder/os/imports.mjs'),
+	'/gfx/imports.mjs': path.join(here, '../../src/gfx/helder/gfx/imports.mjs'),
 };
 const types = { '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
 const page = `<!doctype html><title>ComputeCheck</title>

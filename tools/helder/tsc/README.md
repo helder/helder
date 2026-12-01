@@ -323,7 +323,7 @@ classes, each the Haxe class `__haxe` names, its functions and components
 not declared) and the module's declaration class (`__module`). TSX is helder.view's markup.
 
 `helder/math` and `helder/gfx` are TypeScript themselves
-(`src/helder/math/index.ts` and `src/helder/gfx/index.ts`, written by their
+(`src/core/helder/math/index.ts` and `src/gfx/helder/gfx/index.ts`, written by their
 `typescript.mjs`), compiled with the program: the math types as CPU code
 (Vec2, Vec3, Vec4, Mat4, Quat; the operators as methods, `a.mul(b)`),
 then the shader builtins (Texture2D, ShaderMath's builtins by their names) and
@@ -355,7 +355,7 @@ helder/asset's declarations name no type of helder/scene's, and a program
 of helder/ui alone (which reaches helder/asset) neither reads helder/scene's
 declarations nor types its declaration class and manifest (examples/ts-todo's
 Haxe typing about half as long).
-`helder/native/platform` (src/helder/native/platform.ts) is the build's target as
+`helder/native/platform` (src/js/helder/native/platform.ts) is the build's target as
 constants: `platform.os` (linux, macos, windows, wasi, android, ios),
 `platform.target` (hxmc's name) and `platform.arm` are literals where they
 are read, and so is a condition of them (`===`, `!==`, `!`, `&&`, `||`):
@@ -384,7 +384,7 @@ JSON given to `MaterialShader.script`. In a shader, `vec3(s).sub(v)` and
 `.div(v)` of a number's vector are the number's, `s - v`, as Haxe's prints
 (TypeScript has no number method).
 
-`helder/native` (src/helder/native/index.ts) calls C, Objective-C, COM and
+`helder/native` (src/js/helder/native/index.ts) calls C, Objective-C, COM and
 Java: `native.c`, `native.objc`, `native.com` and `native.jni` are
 definitions whose functions' annotations are their signatures
 (helder/native's `i8` ... `u64`, `isize`, `usize`, `f32`, `f64`, `bool`,
@@ -442,13 +442,13 @@ Objective-C delegate class, a Java interface's proxy: Haxe's
 `@:hxmc.callback` entries are static functions with a fixed symbol, which
 the frontend does not make), structs by value, variadic functions.
 
-`helder/ui/actions` (src/helder/ui/actions/index.ts, TypeScript over
+`helder/ui/actions` (src/engine/helder/ui/actions/index.ts, TypeScript over
 its own `runtime.d.ts`) is helder.ui's actions: `actions("viewer",
 {next() {}, zoomTo(percent: number) { return {percent}; }})` is a
 definition (the handler Haxe's `actions("viewer", ViewerAction)` runs,
 `ActionsDefinition`; the methods read by `TsActionsAdapter`), its values
 `{type: "zoomTo", percent: 100}` objects the module makes and helder.ui's
-keymaps, dispatch and menus recognise (src/helder/ui/README.md, "Actions
+keymaps, dispatch and menus recognise (src/engine/helder/ui/README.md, "Actions
 and keymaps").
 
 `helder/test` (tools/helder/test/index.ts, TypeScript over
@@ -470,7 +470,7 @@ UiWindow.run(<Surface title="Counter">
 ```
 
 **Modules.** A TypeScript module is a Haxe class, its package's
-`TypeScript` (src/helder/view/TypeScript.hx...), whose metadata names what
+`TypeScript` (src/app/helder/view/TypeScript.hx...), whose metadata names what
 it exports (`api/Modules.hx`): `@:typescript("helder/view")`, its classes
 (`@:typescript.classes`: their public members, or those marked
 `@:typescript`), its functions (`@:typescript.functions(signal =

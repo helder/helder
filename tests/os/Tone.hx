@@ -12,8 +12,8 @@ import hxmc.unsafe.*;
 //     --custom-target hxmc=tone -D hxmc.libc=glibc
 //
 // (macOS and Windows: without -D hxmc.libc=glibc. The browser: -D
-// hxmc.target=wasm32-wasi, run by src/helder/os/browser.mjs with
-// src/helder/os/imports.mjs: main returns at once, so the callback ends the
+// hxmc.target=wasm32-wasi, run by src/app/helder/os/browser.mjs with
+// src/app/helder/os/imports.mjs: main returns at once, so the callback ends the
 // tone; a page starts audio after a click or a key, the browsers' rule.)
 // The callback runs on the audio thread: it keeps its phase in a field and
 // allocates nothing.

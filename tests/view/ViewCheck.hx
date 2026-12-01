@@ -710,7 +710,7 @@ class ViewCheck implements Markup {
 			];
 			// (// target: js, a program compiled as JavaScript: the DOM's types)
 			var js = content.indexOf("\n// target: js") >= 0 || StringTools.startsWith(content, "// target: js");
-			var args = ["-D", "hxmc.markup-braces", "-cp", "src", "-cp", "scene", "-cp", "tools", "-cp", dir, "-main", f.substr(0, f.length - 3)].concat(js ? ["-js", "bin/view/reject.js"] : ["--interp"]).concat(["--no-output"]);
+			var args = ["-D", "hxmc.markup-braces", "-cp", "src/core", "-cp", "src/web", "-cp", "src/gfx", "-cp", "src/engine", "-cp", "src/app", "-cp", "src/js", "-cp", "tools", "-cp", dir, "-main", f.substr(0, f.length - 3)].concat(js ? ["-js", "bin/view/reject.js"] : ["--interp"]).concat(["--no-output"]);
 			args = args.concat(["-cp", "tests/view"]);
 			var p = new sys.io.Process(tool, args);
 			var out = p.stdout.readAll().toString() + p.stderr.readAll().toString();

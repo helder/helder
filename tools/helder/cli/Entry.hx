@@ -227,12 +227,12 @@ class Entry {
 		helder = Lambda.find(classPaths, c -> FileSystem.exists('$c/helder/dev/Hot.hx'));
 		if (helder == null) {
 			// (the CLI's own checkout: bin/cli/helder; else HELDER_SRC, helder's
-			// src/ as a program built from it says: the studio's)
-			var beside = Path.directory(Sys.programPath()) + "/../../src";
+			// own directory or a root of it, as a program built from it says)
 			var env = Sys.getEnv("HELDER_SRC");
-			if (!FileSystem.exists('$beside/helder/dev/Hot.hx') && env != null && env != "") beside = env;
-			if (!FileSystem.exists('$beside/helder/dev/Hot.hx')) throw "no helder library: add helder to package.json's dependencies";
-			helder = FileSystem.fullPath(beside);
+			var found = Roots.find(Path.directory(Sys.programPath()) + "/../..", "helder/dev/Hot.hx")
+				?? (env == null || env == "" ? null : Roots.find(Roots.home(env) ?? env, "helder/dev/Hot.hx"));
+			if (found == null) throw "no helder library: add helder to package.json's dependencies";
+			helder = found;
 			for (c in Roots.roots(helder)) add(c);
 		}
 		// (helder's own sources only while they are this project's: this checkout)

@@ -61,7 +61,7 @@ using StringTools;
 // The program answers {"type":"saved"} and {"type":"frame"} (its first
 // frame: the reload's time, from the change seen). Natively a program with
 // helder.dev's agent (HXMC_DEV_PROTOCOL=1) speaks JSON-RPC instead
-// (src/helder/dev/README.md): Runtime.hello, Runtime.reload answered
+// (src/app/helder/dev/README.md): Runtime.hello, Runtime.reload answered
 // once saved, Runtime.ready; Devtools relays it to the tools connected at
 // /__helder/devtools on the HTTP port (natively too: bin/dev/devtools.json
 // names it). When the program ends by itself, ExitPolicy decides: closed
@@ -989,8 +989,12 @@ class DevCommand {
 			if (f != null && FileSystem.exists(f)) return nostore(Http.file(Path.directory(f), "/" + Path.withoutDirectory(f)));
 			return Response.text("no such asset\n", 404);
 		}
-		if (p.startsWith("/__hxmc/pkg/helder/") && p.endsWith(".mjs"))
-			return nostore(Http.file(e.helder + "/helder", p.substr("/__hxmc/pkg/helder".length)));
+		if (p.startsWith("/__hxmc/pkg/helder/") && p.endsWith(".mjs")) {
+			// (the package's root among helder's: the page asks by package)
+			var rest = p.substr("/__hxmc/pkg/helder".length), pkg = rest.split("/")[1];
+			for (d in Roots.dirs(e.helder, pkg)) if (FileSystem.exists(d + rest.substr(pkg.length + 1))) return nostore(Http.file(Path.directory(d), rest));
+			return Response.text("not found\n", 404);
+		}
 		if (p.startsWith("/__hxmc/fonts/")) {
 			var f = Lambda.find(Page.fonts(e.helder, ["text"]), f -> Path.withoutDirectory(f) == p.substr(14));
 			if (f != null) return Http.file(Path.directory(f), "/" + Path.withoutDirectory(f));

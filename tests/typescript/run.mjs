@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import { takeShard } from '../shard.mjs';
 import { take, jobs as slots, HELD } from '../../tools/helder/cli/slots.mjs';
+import { cps } from '../../tools/helder/cli/roots.mjs';
+const helderCps = cps(process.cwd());
 // The TypeScript frontend's checks (bun run test typescript): every program
 // of cases/ and modules/ compiled by tsc and run on node, then compiled by
 // helder's compiler natively and as wasm32-wasi, their outputs compared; standards/
@@ -49,7 +51,7 @@ const compiler=built.stdout.trim();
 const hxmc=spawnSync(process.execPath,['tools/helder/compiler/build.mjs','--sources','--quiet'],{encoding:'utf8'}).stdout.trim();
 const launcher='node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs';
 if(!cssOnly && mine()) {
-ok(run(process.execPath,[launcher,'-D','hxmc.markup-braces','-cp','src','-cp','scene','-cp','tools','-cp',T,'-cp',`${hxmc}/haxe/src`,'-cp',`${hxmc}/hxmc/src`,'-main','IrTests','-D','hih_no_generators','-D','disable-parallelism','--custom-target',`hxmc=${dir}/ir-tests`]),'IR checks build');
+ok(run(process.execPath,[launcher,'-D','hxmc.markup-braces',...helderCps,'-cp',T,'-cp',`${hxmc}/haxe/src`,'-cp',`${hxmc}/hxmc/src`,'-main','IrTests','-D','hih_no_generators','-D','disable-parallelism','--custom-target',`hxmc=${dir}/ir-tests`]),'IR checks build');
 const ir=run(`${dir}/ir-tests`,process.env.BLESS?['--write-golden']:[]);ok(ir,'IR checks');process.stdout.write(ir.stdout);
 }
 const tsc=['node_modules/typescript/bin/tsc','--target','esnext','--strict','--skipLibCheck'];
@@ -293,7 +295,7 @@ for(const file of fs.readdirSync(D).filter(f=>/\.tsx?$/.test(f)&&f!=='print.ts')
     if(only&&!only.includes(target))continue;
     const ts=`${dir}/def-${stem}${wasm?'.wasm':''}`,hx=`${dir}/def-${main}${wasm?'.wasm':''}`;
     ok(run(compiler,[`${D}/${file}`,'-D','helder.gfx.shaders=all','--target',target,'-o',ts]),`${file} compile ${target}`);
-    ok(run(compiler,['-D','hxmc.markup-braces','-cp','src','-cp','scene','-cp','tools','-cp',D,'-main',main,'-D','helder.gfx.shaders=all','-D',`hxmc.target=${target}`,'--custom-target',`hxmc=${hx}`]),`${main}.hx compile ${target}`);
+    ok(run(compiler,['-D','hxmc.markup-braces',...helderCps,'-cp',D,'-main',main,'-D','helder.gfx.shaders=all','-D',`hxmc.target=${target}`,'--custom-target',`hxmc=${hx}`]),`${main}.hx compile ${target}`);
     const exec=f=>wasm?run(process.execPath,[`${T}/run-wasi.cjs`,f]):run(f,[]);
     const a=exec(ts),b=exec(hx);ok(a,`${file} ${target}`);ok(b,`${main}.hx ${target}`);
     assert.ok(a.stdout.length>0,`${file} printed nothing`);
@@ -311,7 +313,7 @@ for(const file of fs.readdirSync(`${D}/reject`).filter(f=>/\.tsx?$/.test(f)).sor
     assert.notEqual(a.status,0,`${file} should be rejected`);
     assert.ok(a.stderr.includes(want),`${file} should report ${want}, got ${a.stderr}`);
     // (typed for hxmc: a job's checks are its)
-    const b=run(compiler,['-D','hxmc.markup-braces','-cp','src','-cp','scene','-cp','tools','-cp',`${D}/reject`,'-main',main,'--custom-target',`hxmc=${out}-hx`]);
+    const b=run(compiler,['-D','hxmc.markup-braces',...helderCps,'-cp',`${D}/reject`,'-main',main,'--custom-target',`hxmc=${out}-hx`]);
     assert.notEqual(b.status,0,`${main}.hx should be rejected`);
     assert.ok((b.stdout+b.stderr).includes(want),`${main}.hx should report ${want}, got ${b.stdout}${b.stderr}`);
     console.log(`PASS definition rejected: ${file}, ${main}.hx`);
@@ -340,8 +342,8 @@ if(mine()) {
     console.log('PASS fuzz (seed 0, 8 programs)');
 }
 // helder/math's and helder/gfx's TypeScript, as their typescript.mjs write them
-if(mine())ok(run(process.execPath,['src/helder/math/typescript.mjs','--check']),'src/helder/math/index.ts');
-if(mine())ok(run(process.execPath,['src/helder/gfx/typescript.mjs','--check']),'src/helder/gfx/index.ts');
+if(mine())ok(run(process.execPath,['src/core/helder/math/typescript.mjs','--check']),'src/core/helder/math/index.ts');
+if(mine())ok(run(process.execPath,['src/gfx/helder/gfx/typescript.mjs','--check']),'src/gfx/helder/gfx/index.ts');
 // The CLI end to end: TypeScript entries built and run by `helder run` (a file, a directory)
 // (one unit with helder dev's below: the CLI built once)
 if(mine()) {

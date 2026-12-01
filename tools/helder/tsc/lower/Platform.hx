@@ -5,7 +5,7 @@ import helder.tsc.check.Kind;
 import helder.tsc.check.Kind.*;
 import helder.tsc.lower.Definitions.Scope;
 
-// helder/native/platform's `platform` (src/helder/native/platform.ts): the target a
+// helder/native/platform's `platform` (src/js/helder/native/platform.ts): the target a
 // program is built for, as constants folded where the program is compiled,
 // as Haxe's Platform.os() and Platform.target() are (hxmc.ir.Lower.targetConst):
 // `platform.os`, `platform.target` and `platform.arm` are literals, and a

@@ -9,21 +9,22 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { helderFile } from '../page-imports.mjs';
 
 const require = createRequire(import.meta.url);
 let pw;
 try { pw = require('playwright'); } catch { pw = require(path.join(process.execPath, '../../lib/node_modules/playwright')); }
-const here = path.dirname(fileURLToPath(import.meta.url)), src = path.join(here, '../../src/helder');
+const here = path.dirname(fileURLToPath(import.meta.url)), repo = path.join(here, '../..'), at = (rel) => path.join(repo, helderFile(rel));
 const files = {
 	'/page.wasm': process.argv[2],
-	'/os/browser.mjs': src + '/os/browser.mjs',
-	'/os/imports.mjs': src + '/os/imports.mjs',
-	'/os/thread.mjs': src + '/os/thread.mjs',
-	'/os/worker.mjs': src + '/os/worker.mjs',
-	'/gfx/imports.mjs': src + '/gfx/imports.mjs',
-	'/text/imports.mjs': src + '/text/imports.mjs',
-	'/ui/imports.mjs': src + '/ui/imports.mjs',
-	'/Inter.ttf': src + '/text/fonts/Inter.ttf',
+	'/os/browser.mjs': at('os/browser.mjs'),
+	'/os/imports.mjs': at('os/imports.mjs'),
+	'/os/thread.mjs': at('os/thread.mjs'),
+	'/os/worker.mjs': at('os/worker.mjs'),
+	'/gfx/imports.mjs': at('gfx/imports.mjs'),
+	'/text/imports.mjs': at('text/imports.mjs'),
+	'/ui/imports.mjs': at('ui/imports.mjs'),
+	'/Inter.ttf': at('text/fonts/Inter.ttf'),
 };
 const types = { '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.ttf': 'font/ttf' };
 const html = `<!doctype html><title>Web</title><body style="margin:0">
@@ -37,7 +38,7 @@ window.r = run('page.wasm', { imports: ['os', 'gfx', 'text', 'ui', 'async', 'can
 const server = createServer(async (req, res) => {
 	const p = new URL(req.url, 'http://x').pathname;
 	try {
-		const b = p === '/' ? Buffer.from(html) : await readFile(files[p] ?? (p.endsWith('.mjs') ? src + p : ''));
+		const b = p === '/' ? Buffer.from(html) : await readFile(files[p] ?? (p.endsWith('.mjs') && helderFile(p.slice(1)) ? path.join(repo, helderFile(p.slice(1))) : ''));
 		res.writeHead(200, { 'content-type': p === '/' ? 'text/html' : types[path.extname(p)] });
 		res.end(b);
 	} catch {

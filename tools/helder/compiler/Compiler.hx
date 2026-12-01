@@ -171,13 +171,16 @@ class Compiler {
 
 	// helder's sources: the class path holding `marker` (a file under it)
 	public static function source(marker:String):String {
+		// (HELDER_SRC: helder's own directory, or one of its roots)
 		var configured = Sys.getEnv("HELDER_SRC");
-		if (configured != null && configured != "") return configured;
+		if (configured != null && configured != "") return Roots.find(Roots.home(configured) ?? configured, marker) ?? configured;
 		for (start in [beside(), Sys.getCwd()]) if (start != null) {
 			var dir = FileSystem.fullPath(start);
 			while (dir != null && dir != "") {
-				for (candidate in [dir + "/src", dir + "/node_modules/helder/src"])
-					if (FileSystem.exists(candidate + "/" + marker)) return candidate;
+				for (home in [dir, dir + "/node_modules/helder"]) {
+					var r = Roots.find(home, marker);
+					if (r != null) return r;
+				}
 				var up = Path.directory(dir);
 				if (up == dir || up == "") break;
 				dir = up;

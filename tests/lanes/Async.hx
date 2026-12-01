@@ -43,7 +43,7 @@ class Async {
 			var out = 'bin/header-check/$t', cpp = '$out.cpp';
 			var b = build(cp.concat(["-main", "HeaderCheck", "-D", 'hxmc.target=$t', "-D", "hxmc.lower-only", "-D", 'hxmc.header-check=$cpp', "--custom-target", 'hxmc=$out']), '$out.log');
 			if (b.code != 0) throw new Failed('header-check $t: the build failed:\n' + b.log);
-			var asserts = File.getContent(cpp).split("\n").filter(l -> l.indexOf("src/helder/") >= 0).length;
+			var asserts = File.getContent(cpp).split("\n").filter(l -> ~/src\/(\w+\/)+helder\//.match(l)).length;
 			run(zig, ["c++", "-target", triple, "-std=c++17", "-nostdinc++", "-c", "-o", '$out.o', "-x", "c++", cpp]);
 			Sys.println('header-check $t: $asserts assertions of helder\'s, ok');
 		}

@@ -9,12 +9,13 @@ using StringTools;
 // directory, or null.
 class Mixed {
 	public static function of(files:Array<String>, src:String):Null<String> {
-		var own = haxe.io.Path.normalize(src.replace("\\", "/"));
+		// (the compiler's own: each of its roots)
+		var own = [for (r in helder.compiler.Roots.roots(src)) haxe.io.Path.normalize(r.replace("\\", "/"))];
 		var module = ~/^(.*)\/helder\/([a-z0-9_]+)(\/[a-z0-9_]+)*\/index\.(d\.)?ts$/;
 		for (f in files) {
 			var p = haxe.io.Path.normalize(f.replace("\\", "/"));
-			if (p.startsWith(own + "/") || !module.match(p)) continue;
-			if (sys.FileSystem.exists('$own/helder/${module.matched(2)}')) return module.matched(1);
+			if (Lambda.exists(own, r -> p.startsWith(r + "/")) || !module.match(p)) continue;
+			if (Lambda.exists(own, r -> sys.FileSystem.exists('$r/helder/${module.matched(2)}'))) return module.matched(1);
 		}
 		return null;
 	}

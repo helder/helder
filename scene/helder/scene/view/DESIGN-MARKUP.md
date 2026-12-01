@@ -18,7 +18,7 @@ other systems cite the sources at the end, as [n].
 The aim is the best model for helder, not a port of react-three-fiber.
 helder's markup already differs from React's in the way that matters most:
 it is compiled to direct calls, and signals update only what reads them
-(src/helder/view/README.md). So most of r3f's documented pitfalls, which
+(src/app/helder/view/README.md). So most of r3f's documented pitfalls, which
 come from React's re-rendering, do not apply. What helder must take from
 r3f and drei is their vocabulary and their ecosystem's choices of what is
 worth a tag. What it must avoid are the costs those choices hide.
@@ -53,7 +53,7 @@ worth a tag. What it must avoid are the costs those choices hide.
   made when first picked at). A box picking by bounds links no raycaster.
 - **TypeScript.** The same markup is written in TSX (helder.typescript),
   through the same planner (helder.markup). The declarations come from
-  the manifest each renderer's metadata makes (src/helder/view/README.md).
+  the manifest each renderer's metadata makes (src/app/helder/view/README.md).
 
 **What the prototype does that the foundations must change.** These were
 read from `SceneRenderer.hx`, `SceneBox.hx`, `SceneTags.hx` and the
@@ -448,7 +448,7 @@ registries.
 
 helder's lowercase tags are the renderer's closed set (`@:elements`), and
 its capitalized tags are components, functions in scope by Haxe's (or
-TypeScript's) imports (src/helder/view/README.md, Markup). A user's class
+TypeScript's) imports (src/app/helder/view/README.md, Markup). A user's class
 marked `@:tag` gets a capitalized component generated beside it, with the
 same typed props and setters:
 
@@ -472,7 +472,7 @@ as a component of a node, configured by its fields [66]
 ### 3.1 Bindings write the flat stores, typed
 
 A prop's value is one of three things, as helder.view's markup already
-distinguishes (src/helder/view/README.md):
+distinguishes (src/app/helder/view/README.md):
 
 - **a constant** (a literal, a local, a plain field): set once when the
   element is made, no effect;
@@ -749,7 +749,7 @@ A model loaded in the background is an `Asset` (`Asset.model(path)`, or
 `Model.of(path, Lazy)`), an async memo of helder.view's graph. helder.view
 already has Solid 2's `<Loading>`: its fallback shows while what its
 children read on their first load is pending, and a later reload is held,
-with no fallback between (no torn frames) (src/helder/view/README.md,
+with no fallback between (no torn frames) (src/app/helder/view/README.md,
 "Values not ready yet"). It works across the scene boundary because the
 scene renderer has markers:
 
@@ -1029,7 +1029,7 @@ that edits the literal, README.md phase 6) [30].
 store outside React so that a value changing each frame skips React's
 render [29]. helder needs no library for this: signals live in any
 object graph, belong to no owner, and an `onFrame` reads them with `peek`
-(src/helder/view/README.md, Signals). A game's state is plain objects
+(src/app/helder/view/README.md, Signals). A game's state is plain objects
 with signals where markup reads them.
 
 ## 8. One model in Haxe and TSX
@@ -1128,7 +1128,7 @@ struct value (a `Vec3`) where a binding expects one".
 the markup macro passes the expression as a function, which hxmc must then
 treat as a function returning `Dynamic`. A `Quat` is an abstract over
 `@:hxmc.struct QuatData`, a value copied, never allocated
-(src/helder/math/Quat.hx). A closure returning a struct by value,
+(src/core/helder/math/Quat.hx). A closure returning a struct by value,
 used where a function returning `Dynamic` is expected, is the conversion
 hxmc does not make yet, so the caller reads a struct's bytes as a
 reference. `OrbitControls`' `target` works round it in the same way
@@ -1178,7 +1178,7 @@ input:
 
 Its hit testing follows the translation: ui hit-tests through transforms
 already (`Node.transformMatrix`), and a transform's change asks for paint,
-not layout (src/helder/ui/Node.hx).
+not layout (src/engine/helder/ui/Node.hx).
 
 Added with it: `occlude` (hidden when the ray from the camera to the node
 hits a nearer mesh: one raycast a frame per overlay, opt-in),

@@ -8,7 +8,7 @@ import helder.tsc.check.Kind.*;
 import helder.tsc.check.Project;
 import helder.tsc.ir.Builder;
 
-// helder/native's definitions (src/helder/native/index.ts): native.c's C
+// helder/native's definitions (src/js/helder/native/index.ts): native.c's C
 // functions, native.objc's messages, native.com's interfaces and
 // native.jni's Java classes, each function of the definition's object a
 // direct function of the program whose parameters' and result's

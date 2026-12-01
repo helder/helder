@@ -1,4 +1,4 @@
-// helder dev's arguments under the dev host (src/helder/dev; the test lane
+// helder dev's arguments under the dev host (src/app/helder/dev; the test lane
 // dev-host): the host (helder.dev.DevHost) run as `helder dev <entry> -- <args>`
 // runs it, `host <library> <args>`, with two builds of
 // tests/os/dev/DevArgsCheck.hx (no window), the first handing over to the
@@ -9,6 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cps } from '../../../tools/helder/cli/roots.mjs';
+const repoRoot = new URL('../../..', import.meta.url).pathname;
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const [compilerArg, workArg] = process.argv.slice(2);
@@ -26,11 +28,11 @@ const haxe = (args) => {
 	if (r.status !== 0) throw new Error('the build failed: ' + args.join(' ') + '\n' + (r.stdout + r.stderr).slice(-3000));
 };
 const host = path.join(work, 'host' + (win ? '.exe' : ''));
-haxe(['-D', 'hxmc.markup-braces', '-cp', 'src', '-cp', 'scene', '-cp', 'tools', '-main', 'helder.dev.DevHost', '--custom-target', 'hxmc=' + host]);
+haxe(['-D', 'hxmc.markup-braces', ...cps(repoRoot), '-main', 'helder.dev.DevHost', '--custom-target', 'hxmc=' + host]);
 // (Windows: each DLL at a base of its own, as helder dev gives them)
 const libs = [1, 2].map((v) => {
 	const lib = path.join(work, `DevArgs${v}${ext}`);
-	haxe(['-cp', 'src', '-cp', 'scene', '-cp', 'tools', '-cp', 'tests/os/dev', '-main', 'DevArgsCheck', '-D', 'devargs_version=' + v, '-D', 'hxmc.dev',
+	haxe([...cps(repoRoot), '-cp', 'tests/os/dev', '-main', 'DevArgsCheck', '-D', 'devargs_version=' + v, '-D', 'hxmc.dev',
 		'-D', 'hxmc.shared', '-D', 'hxmc.dev-host', '-D', 'hxmc.exports=hxmc_dev_run,hxmc_dev_state',
 		...(win ? ['-D', 'hxmc.dll-base=0x' + (0x10000000 + v * 0x20000000).toString(16)] : []),
 		'helder.dev.Hosted', '--custom-target', 'hxmc=' + lib]);

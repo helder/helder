@@ -1,4 +1,4 @@
-// helder dev's host without a dev server (src/helder/dev; the test lane
+// helder dev's host without a dev server (src/app/helder/dev; the test lane
 // dev-host): the dev host (helder.dev.DevHost) and three builds of
 // tests/gfx/DevHostCheck.hx as its shared libraries (-D hxmc.shared
 // -D hxmc.dev-host: .so, .dll, .dylib), the first run by the host with
@@ -21,6 +21,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cps } from '../../../tools/helder/cli/roots.mjs';
+const repoRoot = new URL('../../..', import.meta.url).pathname;
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const [compilerArg, workArg, targetArg] = process.argv.slice(2);
@@ -48,12 +50,12 @@ const haxe = (args) => {
 	if (r.status !== 0) throw new Error('the build failed: ' + args.join(' ') + '\n' + (r.stdout + r.stderr).slice(-3000));
 };
 const host = path.join(work, 'host' + (win ? '.exe' : ''));
-haxe(['-D', 'hxmc.markup-braces', '-cp', 'src', '-cp', 'scene', '-cp', 'tools', '-main', 'helder.dev.DevHost', '--custom-target', 'hxmc=' + host]);
+haxe(['-D', 'hxmc.markup-braces', ...cps(repoRoot), '-main', 'helder.dev.DevHost', '--custom-target', 'hxmc=' + host]);
 check('the host builds', fs.existsSync(host));
 // (Windows: each DLL at a base of its own, as helder dev gives them)
 const libs = [1, 2, 3].map((v) => {
 	const lib = path.join(work, `DevHost${v}${ext}`);
-	haxe(['-D', 'hxmc.markup-braces', '-cp', 'src', '-cp', 'scene', '-cp', 'tools', '-cp', 'tests/gfx', '-cp', 'tests/gfx/scenes', '-main', 'DevHostCheck', '-D', 'devhost_version=' + v, '-D', 'hxmc.dev',
+	haxe(['-D', 'hxmc.markup-braces', ...cps(repoRoot), '-cp', 'tests/gfx', '-cp', 'tests/gfx/scenes', '-main', 'DevHostCheck', '-D', 'devhost_version=' + v, '-D', 'hxmc.dev',
 		'-D', 'hxmc.shared', '-D', 'hxmc.dev-host', '-D', 'hxmc.exports=hxmc_dev_run,hxmc_dev_state',
 		...(win ? ['-D', 'hxmc.dll-base=0x' + (0x10000000 + (v % 3) * 0x20000000).toString(16)] : []),
 		'helder.dev.Hosted', '--custom-target', 'hxmc=' + lib]);

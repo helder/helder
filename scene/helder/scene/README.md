@@ -36,7 +36,7 @@ when a program uses them. Slot materials compile at build time for
 each pass that needs them.
 
 GL ES 3.0 and WebGL2 are the portable floor. Where the device has
-[compute](../../../src/helder/gfx/README.md#compute), the renderer can use storage
+[compute](../../../src/gfx/helder/gfx/README.md#compute), the renderer can use storage
 buffers, indirect draws and compute stages for work such as clustered
 lights and particles. Portable paths use render passes or CPU work.
 Frame paths reuse lists and buffers, and queries such as picking write
@@ -45,7 +45,7 @@ into results the caller owns.
 ## Math
 
 helder.math's types (`Vec2`, `Vec3`, `Vec4`, `Mat4`, `Quat`:
-[helder.math](/src/helder/math/README.md)) are the CPU's and the shaders'
+[helder.math](/src/core/helder/math/README.md)) are the CPU's and the shaders'
 types, so what the CPU computes is what a shader reads. 3d adds, as
 immutable values like them (`helder.scene.math`):
 
@@ -148,7 +148,7 @@ var hand = root.find(hero.nodes.LeftHand);   // hero.nodes.LeftHnad: a compile e
 
 `Model.of` reads the file's names when compiling (nodes, meshes,
 materials, animations: `model.nodes`, ...). Its path is an asset's
-([helder.asset](/src/helder/asset/README.md)): found under a class path or
+([helder.asset](/src/app/helder/asset/README.md)): found under a class path or
 the project, checked when compiling, the file in every build that still
 uses it (the executable's data, the APK's or the app's `assets/`, beside
 the page), read before anything runs (in the browser fetched before main:

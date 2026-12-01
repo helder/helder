@@ -312,7 +312,7 @@ class TestCommand {
 			mkdirs(Path.directory(f.linked));
 			Link.make(f.real, f.linked);
 		}
-		var font = Link.relative(FileSystem.fullPath('$helder/helder/text/fonts/Inter.ttf'), FileSystem.fullPath("."));
+		var font = Link.relative(FileSystem.fullPath((Roots.dirs(helder, "text")[0] ?? '$helder/helder/text') + "/fonts/Inter.ttf"), FileSystem.fullPath("."));
 		writeMain("HelderTestMain", files, regex, font);
 		writeMain("HelderTestInterp", files.filter(f -> f.interp), regex, font);
 	}
@@ -429,8 +429,8 @@ class Project {
 			var d = clean(n);
 			if (d != "" && d != "." && FileSystem.exists(d) && FileSystem.isDirectory(d) && root(d + "/x") == null && !roots.contains(d)) roots.push(d);
 		}
-		var beside = Path.directory(Sys.programPath()) + "/../../src";
-		helder = [for (d in ["src", "node_modules/helder/src", beside]) if (FileSystem.exists('$d/helder/dev/Hot.hx')) d][0] ?? "src";
+		var beside = Path.directory(Sys.programPath()) + "/../..";
+		helder = [for (h in [".", "node_modules/helder", beside]) Roots.find(h, "helder/dev/Hot.hx")].filter(r -> r != null)[0] ?? "src";
 	}
 
 	static function clean(p:String):String {

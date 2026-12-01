@@ -1,5 +1,5 @@
 // WHATWG Encoding's labels and single-byte indexes as
-// src/helder/css/EncodingData.hx (Css.decode's): every label to its
+// src/engine/helder/css/EncodingData.hx (Css.decode's): every label to its
 // encoding's name, and each single-byte encoding's bytes 0x80 to 0xFF as
 // a string of 128 code points (U+FFFD where the index has none). The
 // Shift_JIS decoder uses the same representation for the JIS0208 index.
@@ -61,5 +61,5 @@ ${single.join('\n')}
 ${jisParts.join(' +\n')};
 }
 `;
-fs.writeFileSync(path.join(here, '../../src/helder/css/EncodingData.hx'), out);
+fs.writeFileSync(path.join(here, '../../src/engine/helder/css/EncodingData.hx'), out);
 console.log(`${labels.length} encodings' labels, ${single.length} single-byte encodings`);

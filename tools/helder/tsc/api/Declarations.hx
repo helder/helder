@@ -9,7 +9,7 @@ import helder.tsc.api.dts.TypeEmitter;
 
 // helder's TypeScript declaration files, generated from its Haxe types
 // (typescript's README): each module's (Modules: helder/view, helder/ui,
-// helder/web), beside its declaration class (src/helder/view/index.d.ts...).
+// helder/web), beside its declaration class (src/app/helder/view/index.d.ts...).
 // An init macro, run by helder's compiler (helder.tsc.Generator: its
 // `--declarations` form, api/declarations.mjs, every TypeScript build):
 //

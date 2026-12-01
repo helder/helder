@@ -7,7 +7,7 @@
 // browser's loop after main returned; then the canvas is resized (a Resize
 // event), characters are typed and the wheel turned (TextInput and Scroll events)
 // and Escape closes the window. A page served here loads the module
-// with src/helder/os/browser.mjs and the packages' imports.mjs; Chromium
+// with src/app/helder/os/browser.mjs and the packages' imports.mjs; Chromium
 // renders with WebGPU on SwiftShader and WebGL2 on ANGLE's SwiftShader (no
 // GPU needed).
 //   node tests/gfx/web.mjs <WebCheck.wasm> [out dir]
@@ -34,9 +34,9 @@ const CHROMIUM_ARGS = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--
 
 const files = {
 	'/test.wasm': wasm,
-	'/os/browser.mjs': path.join(here, '../../src/helder/os/browser.mjs'),
-	'/os/imports.mjs': path.join(here, '../../src/helder/os/imports.mjs'),
-	'/gfx/imports.mjs': path.join(here, '../../src/helder/gfx/imports.mjs'),
+	'/os/browser.mjs': path.join(here, '../../src/app/helder/os/browser.mjs'),
+	'/os/imports.mjs': path.join(here, '../../src/app/helder/os/imports.mjs'),
+	'/gfx/imports.mjs': path.join(here, '../../src/gfx/helder/gfx/imports.mjs'),
 	'/compare.mjs': path.join(here, 'compare.mjs'),
 	'/triangle.png': path.join(here, 'triangle.png'),
 	'/cube.png': path.join(here, 'cube.png'),

@@ -12,7 +12,7 @@ bun run test css
   inheritance helpers (`test_valid_value`, `test_invalid_value`,
   `test_computed_value`, `test_shorthand_value`, the fuzzy color ones,
   `assert_inherited` and `assert_not_inherited`), for checkpoint 1's
-  properties (src/helder/css/scope.json; `--*` for custom properties),
+  properties (src/engine/helder/css/scope.json; `--*` for custom properties),
   grouped by property and kind, each row with its file (`files`); the
   header names each kind's row.
 - `fixtures/selectors.json`: dom/nodes/selectors.js's invalid, valid and
@@ -87,7 +87,7 @@ node tests/css/import-css-parsing-tests.mjs [checkout]
 BLESS=1 bun run test css
 ```
 
-`make-encodings.mjs` makes src/helder/css/EncodingData.hx from WHATWG
+`make-encodings.mjs` makes src/engine/helder/css/EncodingData.hx from WHATWG
 Encoding's encodings.json and indexes.json.
 
 ## Selectors

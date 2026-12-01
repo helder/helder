@@ -80,7 +80,7 @@ export class Toolchain {
 		const wasi = new Wasi(this.vfs, {
 			args: ['helder-compiler'],
 			env: {
-				PWD: '/', HOME: '/cache', HXMC_CACHE: '/cache/hxmc', HELDER_CACHE: '/cache/helder', HELDER_SRC: HELDER + '/src', HELDER_TYPESCRIPT: '/node_modules/typescript',
+				PWD: '/', HOME: '/cache', HXMC_CACHE: '/cache/hxmc', HELDER_CACHE: '/cache/helder', HELDER_SRC: HELDER, HELDER_TYPESCRIPT: '/node_modules/typescript',
 				// (a resident compiler keeps what it makes: a large nursery and old space spare it collections)
 				RT_MINOR_KB: '32768', RT_STACK_MB: '16', ...env,
 			},
@@ -177,7 +177,7 @@ export class Toolchain {
 	compile(cwd, words) {
 		const r = this.request({ kind: 'compile', cwd, words });
 		if (r.ok || !r.messages.includes("the runtime's fields are not known")) return r;
-		this.invalidate([HELDER + '/src/helder/view/ViewRuntime.hx']);
+		this.invalidate([HELDER + '/src/app/helder/view/ViewRuntime.hx']);
 		return this.request({ kind: 'compile', cwd, words });
 	}
 

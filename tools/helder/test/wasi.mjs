@@ -1,9 +1,9 @@
 // A test program built for wasm32-wasi, under node (`helder test --target
 // wasm`): node's WASI with the working directory preopened as itself (the
 // snapshots, files tests read), the environment passed on, and
-// helder.async's imports (src/helder/async/imports.mjs: the loop turned by
+// helder.async's imports (src/core/helder/async/imports.mjs: the loop turned by
 // node's, as in the browser) and helder.jobs' when it wants them
-// (src/helder/jobs/imports.mjs: workers on worker_threads), with the small
+// (src/core/helder/jobs/imports.mjs: workers on worker_threads), with the small
 // part of browser.mjs's host they use; any other import answered with 0.
 // A fetch's URL is relative to the module's file (helder.asset's files,
 // beside it in assets/): file: URLs read from disk, as node's fetch does not.
@@ -14,8 +14,8 @@ import fs from 'node:fs';
 import process from 'node:process';
 import { WASI } from 'node:wasi';
 import { pathToFileURL } from 'node:url';
-import asyncImports from '../../../src/helder/async/imports.mjs';
-import jobsImports from '../../../src/helder/jobs/imports.mjs';
+import asyncImports from '../../../src/core/helder/async/imports.mjs';
+import jobsImports from '../../../src/core/helder/jobs/imports.mjs';
 
 const [file, ...args] = process.argv.slice(2);
 const wasi = new WASI({ version: 'preview1', args: [file, ...args], env: process.env, preopens: { '.': '.' }, returnOnExit: true });

@@ -8,7 +8,7 @@ import helder.pack.ios.Plist;
 // The libraries of helder's that a program's classes need by use
 // (@:helder.apple.framework("<name>"): helder.pack.Uses), prebuilt in
 // helder's src/ (HelderStore: helder.os.Purchases' StoreKit 2,
-// src/helder/platform/apple/store/<platform>/HelderStore, build.sh's), put into the
+// src/platform/apple/helder/platform/apple/store/<platform>/HelderStore, build.sh's), put into the
 // app bundle and signed by helder (CodeSign: ad hoc, else by the app's
 // identity), so the app's own seal binds them:
 // - iOS: Frameworks/<name>.framework/ (the App Store takes no loose
@@ -55,7 +55,9 @@ class Frameworks {
 	public static function binary(src:String, name:String, platform:String):Bytes {
 		var k = KNOWN.get(name);
 		if (k == null) throw 'no library $name of helder\'s';
-		return sys.io.File.getBytes('$src/${k.dir}/$platform/$name');
+		// (in whichever of helder's roots has it: platform/apple's)
+		for (r in helder.compiler.Roots.roots(src)) if (sys.FileSystem.exists('$r/${k.dir}/$platform/$name')) return sys.io.File.getBytes('$r/${k.dir}/$platform/$name');
+		throw 'helder\'s $name for $platform: not in ${helder.compiler.Roots.roots(src).join(", ")}';
 	}
 
 	// the names of those in an iOS bundle already

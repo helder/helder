@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { cps } from './roots.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const TARGETS = {
@@ -77,7 +78,7 @@ for (const p of platforms) {
 	fs.mkdirSync(bin, { recursive: true });
 	const env = { HXMC_RT_DIR: rt };
 	const launcher = path.join(root, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs');
-	run(`${p}/bin/helder`, process.execPath, [launcher, '-D', 'hxmc.markup-braces', '-cp', 'src', '-cp', 'tools', '-main', 'helder.cli.Cli', '-D', `hxmc.target=${target}`, '-D', `helder.os=${target.split('-')[0]}`, '--custom-target', `hxmc=${path.join(bin, 'helder' + ext)}`], env);
+	run(`${p}/bin/helder`, process.execPath, [launcher, '-D', 'hxmc.markup-braces', ...cps(root), '-main', 'helder.cli.Cli', '-D', `hxmc.target=${target}`, '-D', `helder.os=${target.split('-')[0]}`, '--custom-target', `hxmc=${path.join(bin, 'helder' + ext)}`], env);
 	run(`${p}/bin/helder-compiler`, process.execPath, [path.join(root, 'tools/helder/compiler/build.mjs'), '--quiet', '--target', target, '-o', path.join(bin, 'helder-compiler' + ext)], env);
 	const [os, cpu] = p.split('-');
 	fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({

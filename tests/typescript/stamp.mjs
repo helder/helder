@@ -19,9 +19,9 @@ fs.rmSync(work, {recursive: true, force: true});
 fs.mkdirSync(work, {recursive: true});
 const cache = `${work}/cache`, main = `${work}/main.ts`;
 fs.writeFileSync(main, 'console.log("hello")\n');
-fs.cpSync('src', `${work}/repo/src`, {recursive: true});
+for (const d of ['src', 'tools', 'package.json']) fs.cpSync(d, `${work}/repo/${d}`, {recursive: true});
 
-const doc = 'src/helder/view/TypeScript.hx', dts = 'src/helder/view/index.d.ts';
+const doc = 'src/app/helder/view/TypeScript.hx', dts = 'src/app/helder/view/index.d.ts';
 function edit(src, from, to) {
 	const f = `${src}/${doc.slice(4)}`;
 	fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(from, to));

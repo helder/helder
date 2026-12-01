@@ -11,6 +11,7 @@
 //   node tests/compiler-web/browser.mjs [dir: build.mjs's output, bin/compiler-web]
 // (Playwright from npm, with Chromium: npx playwright install chromium)
 import { createServer } from 'node:http';
+import { helderFile } from '../page-imports.mjs';
 import { readFile } from 'node:fs/promises';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -24,7 +25,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
 const dir = path.resolve(process.argv[2] ?? path.join(repo, 'bin/compiler-web'));
 const manifest = JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
-const font = path.join(repo, 'src/helder/text/fonts/Inter.ttf');
+const font = path.join(repo, 'src/engine/helder/text/fonts/Inter.ttf');
 
 const HARNESS = `<!doctype html><meta charset="utf-8"><title>compiler-web</title><body><script type="module">
 import { CompilerClient } from '/tools/helder/compiler/web/client.mjs';
@@ -35,7 +36,7 @@ window.ready = true;
 const PREVIEW = `<!doctype html><meta charset="utf-8"><title>preview</title><style>body { margin: 0 }</style><body><script type="module">
 import { Preview } from '/tools/helder/compiler/web/preview.mjs';
 const fonts = [await (await fetch('/fonts/Inter.ttf')).arrayBuffer()];
-window.preview = new Preview({ base: '/src/helder/', fonts, stdout: (s) => console.log('[preview] ' + s), stderr: (s) => console.log('[preview] ' + s) });
+window.preview = new Preview({ base: '/helder/', fonts, stdout: (s) => console.log('[preview] ' + s), stderr: (s) => console.log('[preview] ' + s) });
 window.ready = true;
 </script>`;
 const types = { '.mjs': 'text/javascript', '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html', '.json': 'application/json', '.ttf': 'font/ttf' };
@@ -49,6 +50,7 @@ const server = createServer(async (req, res) => {
 		}
 		let file = p === '/fonts/Inter.ttf' ? font
 			: p.startsWith('/compiler-web/') ? path.join(dir, p.slice(14))
+			: p.startsWith('/helder/') ? (helderFile(p.slice(8)) == null ? null : path.join(repo, helderFile(p.slice(8))))
 			: p.startsWith('/src/') || p.startsWith('/tools/') ? path.join(repo, p) : null;
 		if (!file || (file !== font && !path.resolve(file).startsWith(p.startsWith('/compiler-web/') ? dir : repo))) throw new Error('not served');
 		const headers = { 'content-type': types[path.extname(file)] ?? 'application/octet-stream' };

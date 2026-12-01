@@ -20,7 +20,7 @@ HTML_IDS = {'-//W3C//DTD XHTML 1.0 Transitional//EN', '-//W3C//DTD XHTML 1.1//EN
 	'-//W3C//DTD MathML 2.0//EN', '-//WAPFORUM//DTD XHTML Mobile 1.0//EN', '-//WAPFORUM//DTD XHTML Mobile 1.1//EN', '-//WAPFORUM//DTD XHTML Mobile 1.2//EN'}
 XHTML = 'http://www.w3.org/1999/xhtml'
 
-data = re.search(r'static final DATA = (.*?);\n', open(os.path.join(here, '../../src/helder/dom/Entities.hx')).read(), re.S).group(1)
+data = re.search(r'static final DATA = (.*?);\n', open(os.path.join(here, '../../src/engine/helder/dom/Entities.hx')).read(), re.S).group(1)
 data = ''.join(re.findall(r'"([^"]*)"', data))
 DTD = ''.join(f'<!ENTITY {n[:-1]} "{"".join(f"&#x{c};" for c in cps.split("."))}">' for n, cps in (e.split(' ') for e in data.split(',')) if n.endswith(';'))
 

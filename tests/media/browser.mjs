@@ -1,5 +1,5 @@
 // helder.media's WebSource in headless Chromium: WebSourceCheck.wasm run by
-// src/helder/os/browser.mjs with helder.async's and helder.media's
+// src/app/helder/os/browser.mjs with helder.async's and helder.media's
 // imports, on a page served from the repository by a server that honours
 // Range (206, Content-Range) and, under /whole/, one that ignores it; the
 // page gives a Blob (option blobs) and writes a file into OPFS first. The
@@ -24,13 +24,13 @@ const wasm = path.resolve(process.argv[2]);
 const expected = JSON.parse(await readFile(path.join(root, 'tests/media/expected.json'), 'utf8'));
 const crcs = expected['h264-aac.mp4'].packets.map((p) => p[7]).sort().join(',');
 const page = `<!doctype html><script type="module">
-import { run } from '/src/helder/os/browser.mjs';
+import { run } from '/src/app/helder/os/browser.mjs';
 const clip = await (await fetch('/tests/media/vp9-opus.webm')).blob();
 const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('media', { create: true });
 const w = await (await dir.getFileHandle('clip.webm', { create: true })).createWritable();
 await w.write(clip);
 await w.close();
-const { host } = await run('/module.wasm', { imports: ['/src/helder/async/imports.mjs', '/src/helder/media/imports.mjs'], blobs: { clip },
+const { host } = await run('/module.wasm', { imports: ['/src/core/helder/async/imports.mjs', '/src/web/helder/media/imports.mjs'], blobs: { clip },
 	env: { CRCS: ${JSON.stringify(crcs)} }, stdout: (l) => console.log(l), stderr: (l) => console.log(l) });
 const wait = () => host.exitCode === null ? setTimeout(wait, 10) : console.log('exit ' + host.exitCode);
 wait();

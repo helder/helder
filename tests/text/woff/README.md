@@ -1,11 +1,11 @@
 # WOFF and WOFF2 fixtures
 
-What `src/helder/text/Woff.test.hx` reads, each against the font it was
+What `src/engine/helder/text/Woff.test.hx` reads, each against the font it was
 made from (`make.py` writes them all again, with fontTools and brotli):
 
 - `inter.woff`, `inter.woff2`, `inter-hmtx.woff2` (hmtx transformed too):
-  `src/helder/text/fonts/Inter.ttf` (SIL Open Font License 1.1:
-  `src/helder/text/fonts/Inter-OFL.txt`).
+  `src/engine/helder/text/fonts/Inter.ttf` (SIL Open Font License 1.1:
+  `src/engine/helder/text/fonts/Inter-OFL.txt`).
 - `dejavu-cff.woff`, `dejavu-cff.woff2`: `tests/canvas/fonts/DejaVuSans-pdf.otf`
   (DejaVu's licence: `tests/canvas/fonts/README.md`).
 - `ahem.woff2`: `tests/flow/fixtures/Ahem.ttf` (WPT's Ahem, public domain).

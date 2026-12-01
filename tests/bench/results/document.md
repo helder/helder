@@ -12,7 +12,7 @@ after this one); the memory figures and a quiet-Mac run are owed.
 ## Engine against helder.ui today, same screens
 
 examples/todo and examples/mail, mounted in helder.ui, mirrored as
-helder.dom trees styled by src/helder/css/ua/app.css (AppUaCheck's
+helder.dom trees styled by src/engine/helder/css/ua/app.css (AppUaCheck's
 mirror, :hover looks as rules), 20 rows, then 1,020. Frame ms, median
 (least) of the frames; the Mac's load 5–6 (not quiet: owed again).
 

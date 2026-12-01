@@ -258,7 +258,7 @@ class PackCheck {
 		var syms = readelf(["--dyn-syms"]);
 		check("library: exports ANativeActivity_onCreate", ~/FUNC\s+GLOBAL\s+DEFAULT\s+\d+\s+ANativeActivity_onCreate/.match(syms));
 		// (Android's own calls behind their constant tests: there, still linked; elsewhere
-		// none, src/helder/os/AppLink.test.hx)
+		// none, src/app/helder/os/AppLink.test.hx)
 		check("library: imports ANativeActivity_finish (libandroid.so)", ~/FUNC\s+GLOBAL\s+DEFAULT\s+UND\s+ANativeActivity_finish/.match(syms)
 			&& libs.contains("libandroid.so"));
 	}

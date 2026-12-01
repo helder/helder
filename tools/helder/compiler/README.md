@@ -16,7 +16,7 @@ compilation server alike.
   A dev build (`-D hxmc.dev`) is also given `-D hxmc.stacks` (an uncaught
   exception reports its frames, `Called from X (file line N)`) and on
   wasm32-wasi `-D hxmc.symbols` (a name section: the browser's stack
-  names each frame, which src/helder/os/browser.mjs turns into Haxe's at
+  names each frame, which src/app/helder/os/browser.mjs turns into Haxe's at
   the exit; hxmc has no lines there yet).
 - `NullSafety.hx`: the packages Haxe's null safety checks, in every build
   this compiler makes (an init macro added before the build's own) and in
@@ -25,7 +25,7 @@ compilation server alike.
   one. A package is listed once it passes Strict on every target, dev and
   headless (the studio, examples/todo and a story host, built with
   `--no-output`).
-- `MarkupHook.hx`: markup in any function ([markup in helder.view](../../../src/helder/view/README.md#markup)).
+- `MarkupHook.hx`: markup in any function ([markup in helder.view](../../../src/app/helder/view/README.md#markup)).
   Around hxmc's parse (`TypeloadParse.parseHook`, again when a compilation
   server has replaced it), each parsed file's markup literals are wrapped as
   `implements Markup` wraps them, `helder.view.View.literal(@:markup

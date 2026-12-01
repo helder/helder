@@ -11,7 +11,7 @@ import TriangleShader;
 //     --custom-target hxmc=triangle -D hxmc.libc=glibc
 //
 // (macOS and Windows: without -D hxmc.libc=glibc; the browser: -D
-// hxmc.target=wasm32-wasi, run by src/helder/os/browser.mjs with the packages'
+// hxmc.target=wasm32-wasi, run by src/app/helder/os/browser.mjs with the packages'
 // imports.mjs, as on the site's examples page.) The shaders are Haxe (TriangleShader.hx),
 // compiled by its definition into the target's shader languages. The
 // tests (tests/gfx) draw the same frames headless and in a window

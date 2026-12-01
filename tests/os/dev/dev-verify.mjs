@@ -16,6 +16,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cps } from '../../../tools/helder/cli/roots.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../../..');
@@ -52,7 +53,7 @@ const cards = [
 fs.writeFileSync(card, cards[0]);
 const out = web ? 'out/app.wasm' : process.platform === 'win32' ? 'out/app.exe' : 'out/app';
 const ref = 'ref/' + path.basename(out);
-const args = (o) => ['-D', 'hxmc.markup-braces', '-cp', path.join(repo, 'src'),
+const args = (o) => ['-D', 'hxmc.markup-braces', ...cps(repo),
 	'-cp', path.join(repo, 'examples', exampleDir), '-cp', 'app', '-main', example,
 	...(web ? ['-D', 'hxmc.target=wasm32-wasi'] : process.platform === 'linux' ? ['-D', 'hxmc.libc=glibc'] : []),
 	'--custom-target', 'hxmc=' + o, '-D', 'hxmc.dev', ...(fs.existsSync(path.join(path.dirname(compiler), 'std')) ? ['-cp', path.join(path.dirname(compiler), 'std')] : [])];

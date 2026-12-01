@@ -67,7 +67,7 @@ at `init`).
 ## The preview
 
 A build's module is a wasm32-wasi program like any `helder build --target
-web` makes: `src/helder/os/browser.mjs` runs it with the imports of the
+web` makes: `src/app/helder/os/browser.mjs` runs it with the imports of the
 packages it uses. `preview.mjs` runs one in a page (helder.os's browser
 imports draw on the DOM's canvases: a frame of its own keeps it apart)
 with helder dev's imports (`hxmc_dev`), so the worker's `edit` reaches it:

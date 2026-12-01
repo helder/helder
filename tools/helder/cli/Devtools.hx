@@ -3,7 +3,7 @@ package helder.cli;
 import haxe.Json;
 import helder.async.http.WebSocket;
 
-// `helder dev` as the devtools' relay (src/helder/dev/README.md): the
+// `helder dev` as the devtools' relay (src/app/helder/dev/README.md): the
 // program speaks JSON-RPC on its connection (helder.dev.Agent), the
 // tools on WebSockets at /__helder/devtools. A tool's request goes to the
 // program under an id of ours and its response back to that tool by it;

@@ -17,11 +17,12 @@ import path from 'node:path';
 import process from 'node:process';
 import {fileURLToPath} from 'node:url';
 import {take} from '../cli/slots.mjs';
+import {roots as helderRoots} from '../cli/roots.mjs';
 
-// (helder's roots: src, the libraries; tools, the compiler and its frontends)
+// (helder's roots: package.json's haxe.classPath, the libraries' and the tools')
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const roots = [path.join(repo, 'src'), path.join(repo, 'tools')];
-const src = roots[0];
+const roots = helderRoots(repo);
+const src = repo;
 const quiet = process.argv.includes('--quiet');
 const option = flag => process.argv.includes(flag) ? process.argv[process.argv.indexOf(flag) + 1] : null;
 const target = option('--target'), out = option('-o');

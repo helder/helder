@@ -158,7 +158,7 @@ class Run {
 						if (l == null) break;
 						var s = Sys.time();
 						var opts = buildOnly ? ["--build-only"] : usePrebuilt ? ["--prebuilt"] : [];
-						var p = new Process(TOOL, ["-cp", "tests", "-cp", "src", "-cp", "tools", "--run", "Run", l].concat(shardArgs()).concat(opts)
+						var p = new Process(TOOL, ["-cp", "tests", "-cp", "tools", "--run", "Run", l].concat(shardArgs()).concat(opts)
 							.concat(l == "size" ? Size.laneArgs : []));
 						var r = drain(p);
 						var code = p.exitCode();

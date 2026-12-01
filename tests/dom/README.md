@@ -39,7 +39,7 @@ bun run test dom            # BLESS=1: manifest.json from the results
   cases (namespaces, references, the internal subset, line ends, XHTML's
   entities, a template, and well-formedness errors). `bin/dom/XmlCheck
   --dir <wpt>/css/CSS2` parses every file there.
-- `entities.mjs`: src/helder/dom/Entities.hx made from the HTML Standard's
+- `entities.mjs`: src/engine/helder/dom/Entities.hx made from the HTML Standard's
   entities.json, its bytes pinned by their hash.
 
 `import-html5lib.mjs` makes the fixtures again at the revisions it pins
@@ -54,7 +54,7 @@ BLESS=1 bun run test dom
 html5lib-tests' serializer tests are not imported: they serialize token
 streams the way html5lib's serializer does (unclosed elements, single
 quotes, unquoted values), not by the HTML Standard's algorithm, which the
-unit tests and the round-trip property check (src/helder/dom/Dom.test.hx).
+unit tests and the round-trip property check (src/engine/helder/dom/Dom.test.hx).
 
 The fixtures are html5lib-tests' (MIT, `HTML5LIB-LICENSE`) and WPT's
 (BSD-3-Clause, `WPT-LICENSE`).

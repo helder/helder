@@ -1,5 +1,5 @@
 #!/bin/sh
-# The media tests' files (src/helder/media/*.test.hx), made by ffmpeg 9 and
+# The media tests' files (src/web/helder/media/*.test.hx), made by ffmpeg 9 and
 # lace.mjs; the tests hold what ffprobe reads in them (CI has no ffprobe).
 #   sh tests/media/fixtures.sh   (from the repository's root)
 set -e

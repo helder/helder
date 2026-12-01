@@ -16,40 +16,40 @@
   },
   "exports": {
     "./view": {
-      "types": "./src/helder/view/index.d.ts"
+      "types": "./src/app/helder/view/index.d.ts"
     },
     "./ui": {
-      "types": "./src/helder/ui/index.d.ts"
+      "types": "./src/app/helder/ui/index.d.ts"
     },
     "./ui/actions": {
-      "types": "./src/helder/ui/actions/index.ts"
+      "types": "./src/engine/helder/ui/actions/index.ts"
     },
     "./canvas": {
-      "types": "./src/helder/canvas/index.d.ts"
+      "types": "./src/engine/helder/canvas/index.d.ts"
     },
     "./async": {
-      "types": "./src/helder/async/index.d.ts"
+      "types": "./src/core/helder/async/index.d.ts"
     },
     "./os": {
-      "types": "./src/helder/os/index.d.ts"
+      "types": "./src/app/helder/os/index.d.ts"
     },
     "./media": {
-      "types": "./src/helder/media/index.d.ts"
+      "types": "./src/web/helder/media/index.d.ts"
     },
     "./gfx": {
-      "types": "./src/helder/gfx/index.ts"
+      "types": "./src/gfx/helder/gfx/index.ts"
     },
     "./math": {
-      "types": "./src/helder/math/index.ts"
+      "types": "./src/core/helder/math/index.ts"
     },
     "./dev": {
-      "types": "./src/helder/dev/index.d.ts"
+      "types": "./src/app/helder/dev/index.d.ts"
     },
     "./asset": {
-      "types": "./src/helder/asset/index.d.ts"
+      "types": "./src/app/helder/asset/index.d.ts"
     },
     "./jobs": {
-      "types": "./src/helder/jobs/index.d.ts"
+      "types": "./src/core/helder/jobs/index.d.ts"
     },
     "./scene": {
       "types": "./scene/helder/scene/index.ts"
@@ -58,29 +58,41 @@
       "types": "./scene/helder/scene/view/index.d.ts"
     },
     "./native": {
-      "types": "./src/helder/native/index.ts"
+      "types": "./src/js/helder/native/index.ts"
     },
     "./native/platform": {
-      "types": "./src/helder/native/platform.ts"
+      "types": "./src/js/helder/native/platform.ts"
     },
     "./compiler/web/client": "./tools/helder/compiler/web/client.mjs",
     "./compiler/web/preview": "./tools/helder/compiler/web/preview.mjs",
     "./test": {
       "types": "./tools/helder/test/index.ts"
     },
-    "./tsconfig.json": "./src/helder/typescript/tsconfig.json",
+    "./tsconfig.json": "./src/js/helder/typescript/tsconfig.json",
     "./package.json": "./package.json"
   },
   "haxe": {
     "name": "helder",
     "classPath": [
-      "src",
+      "src/core",
+      "src/web",
+      "src/gfx",
+      "src/engine",
+      "src/app",
+      "src/pdf",
+      "src/js",
+      "src/platform/apple",
+      "src/platform/windows",
+      "src/platform/linux",
+      "src/platform/android",
+      "src/platform/web",
+      "src/platform/headless",
       "scene",
       "tools"
     ]
   },
   "scripts": {
-    "test": "haxe -cp tests -cp src -cp tools --run Run",
+    "test": "haxe -cp tests -cp tools --run Run",
     "helder": "node tools/helder/cli/run.mjs"
   },
   "dependencies": {

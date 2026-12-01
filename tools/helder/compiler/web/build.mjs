@@ -32,10 +32,11 @@ import path from 'node:path';
 import process from 'node:process';
 import zlib from 'node:zlib';
 import {fileURLToPath} from 'node:url';
+import {roots as helderRoots} from '../../cli/roots.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../../../..');
-const src = path.join(repo, 'src'), tools = path.join(repo, 'tools');
+const src = path.join(repo, 'src'), tools = path.join(repo, 'tools'), roots = helderRoots(repo);
 const out = path.resolve(process.argv[2] ?? path.join(repo, 'bin/compiler-web'));
 const log = (m) => console.error(m);
 
@@ -79,7 +80,7 @@ if (!fs.existsSync(built)) {
 	fs.mkdirSync(path.dirname(built), {recursive: true});
 	const tmp = `${built}.${process.pid}`;
 	log(`building helder's compiler for wasm32-wasi (hxmc ${hxmcVersion})`);
-	const b = spawnSync(process.execPath, [path.join(cli, 'hxmc/bootstrap/haxe.mjs'), '-cp', src, '-cp', tools, '-cp', path.join(hxmc, 'haxe/src'), '-cp', path.join(hxmc, 'hxmc/src'),
+	const b = spawnSync(process.execPath, [path.join(cli, 'hxmc/bootstrap/haxe.mjs'), ...roots.flatMap((r) => ['-cp', r]), '-cp', path.join(hxmc, 'haxe/src'), '-cp', path.join(hxmc, 'hxmc/src'),
 		'-main', 'helder.compiler.web.WebMain', '-D', 'disable-parallelism', '-D', 'hih_no_generators', '-D', 'hxmc.markup-braces', '-D', 'hxmc.target=wasm32-wasi', '-D', 'helder.os=web', '-D', 'hxmc.wasm-eh=legacy',
 		'--custom-target', `hxmc=${tmp}`], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
 	if (b.status !== 0) {

@@ -33,7 +33,7 @@ s.stop();
 `running` is a function sending a devtools request to the program and
 handing its response over (`helder dev`: its relay, `Devtools.request`;
 the studio: its connection to the preview's process), false when none is
-connected. The protocol is `src/helder/dev/README.md`'s.
+connected. The protocol is `src/app/helder/dev/README.md`'s.
 
 ## Live literals
 

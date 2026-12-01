@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { cps, dirs } from './roots.mjs';
 import { createRequire } from 'node:module';
 import { take } from './slots.mjs';
 
@@ -31,7 +32,7 @@ const resolve = (name) => {
 const prebuilt = resolve(`@helder.build/${platform}`);
 if (prebuilt) {
 	const { toolEnv } = await import(pathToFileURL(path.join(resolve('@hxmc/cli'), 'hxmc/bootstrap/launcher.mjs')));
-	const env = toolEnv({ HELDER_COMPILER: path.join(prebuilt, 'bin', 'helder-compiler' + ext), HELDER_SRC: process.env.HELDER_SRC || path.join(root, 'src') });
+	const env = toolEnv({ HELDER_COMPILER: path.join(prebuilt, 'bin', 'helder-compiler' + ext), HELDER_SRC: process.env.HELDER_SRC || root });
 	const r = spawnSync(path.join(prebuilt, 'bin', 'helder' + ext), process.argv.slice(2), { stdio: 'inherit', env });
 	if (r.error) console.error(`helder: ${r.error.message}`);
 	process.exit(r.status ?? 1);
@@ -63,7 +64,7 @@ const force = process.env.FORCE_COLOR, no = process.env.NO_COLOR;
 const color = force ? force !== '0' && force !== 'false' : !no && process.env.TERM !== 'dumb' && !!process.stderr.isTTY;
 const status = (verb, sgr, text) => (color ? `\x1b[${sgr};1m${verb.padStart(9)}\x1b[0m` : verb.padStart(9)) + ' ' + text;
 
-const sources = Math.max(...['src/helder', 'tools/helder'].flatMap((r) => ['cli', 'async', 'pack', 'image', 'compiler', 'ui', 'css', 'dom', 'text', 'canvas', 'gfx', 'math', 'os', 'compress', 'crypto'].map((p) => path.join(root, r, p))).filter((d) => fs.existsSync(d)).map(newest));
+const sources = Math.max(...['cli', 'async', 'pack', 'image', 'compiler', 'ui', 'css', 'dom', 'text', 'canvas', 'gfx', 'math', 'os', 'compress', 'crypto'].flatMap((p) => dirs(root, p)).map(newest));
 if (!fs.existsSync(exe) || fs.statSync(exe).mtimeMs < sources) {
 	const t0 = Date.now();
 	// (built beside it, then renamed over it: a running one, `helder dev`'s, cannot be written over)
@@ -72,7 +73,7 @@ if (!fs.existsSync(exe) || fs.statSync(exe).mtimeMs < sources) {
 	const safe = [...fs.readFileSync(path.join(root, 'tools/helder/compiler/NullSafety.hx'), 'utf8').matchAll(/"([\w.]+)" => "(\w+)"/g)].flatMap((m) => ['--macro', `nullSafety("${m[1]}", ${m[2]})`]);
 	// (under a slot of the machine's job limit: slots.mjs)
 	const release = take();
-	const b = spawnSync(haxe[0], [...haxe.slice(1), '-D', 'hxmc.markup-braces', '-cp', 'src', '-cp', 'tools', '-main', 'helder.cli.Cli', '-D', `helder.os=${{darwin: 'macos', win32: 'windows'}[process.platform] ?? 'linux'}`, ...safe, '--custom-target', `hxmc=${tmp}`], { cwd: root, encoding: 'utf8' });
+	const b = spawnSync(haxe[0], [...haxe.slice(1), '-D', 'hxmc.markup-braces', ...cps(root), '-main', 'helder.cli.Cli', '-D', `helder.os=${{darwin: 'macos', win32: 'windows'}[process.platform] ?? 'linux'}`, ...safe, '--custom-target', `hxmc=${tmp}`], { cwd: root, encoding: 'utf8' });
 	release?.();
 	if (b.status === 0) fs.renameSync(tmp, exe);
 	if (b.status !== 0) {

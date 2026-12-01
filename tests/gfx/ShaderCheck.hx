@@ -306,7 +306,9 @@ class ShaderCheck {
 	// the programs the compiler must reject
 	static function rejects(tool:String, here:String) {
 		var dir = here + "/reject";
-		var src = haxe.io.Path.normalize(here + "/../../src");
+		// (helder's roots: package.json's haxe.classPath)
+		var home = haxe.io.Path.normalize(here + "/../.."), src = [];
+		for (c in (haxe.Json.parse(sys.io.File.getContent('$home/package.json')).haxe.classPath : Array<String>)) src = src.concat(["-cp", '$home/$c']);
 		var files = [for (f in sys.FileSystem.readDirectory(dir)) if (StringTools.endsWith(f, ".hx")) f];
 		files.sort(Reflect.compare);
 		for (f in files) {
@@ -314,7 +316,7 @@ class ShaderCheck {
 				for (l in sys.io.File.getContent('$dir/$f').split("\n"))
 					if (StringTools.startsWith(l, "// expect: ")) StringTools.trim(l.substr(11))
 			];
-			var p = new sys.io.Process(tool, ["-D", "hxmc.markup-braces", "-cp", src, "-cp", dir, "-main", f.substr(0, f.length - 3), "--interp", "--no-output"]);
+			var p = new sys.io.Process(tool, ["-D", "hxmc.markup-braces"].concat(src).concat(["-cp", dir, "-main", f.substr(0, f.length - 3), "--interp", "--no-output"]));
 			var out = p.stdout.readAll().toString() + p.stderr.readAll().toString();
 			var code = p.exitCode();
 			p.close();

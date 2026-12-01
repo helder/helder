@@ -13,7 +13,7 @@ class SoftShaders {
 			for (f in sys.FileSystem.readDirectory(dir)) {
 				var p = '$dir/$f';
 				if (sys.FileSystem.isDirectory(p)) {
-					if (f != "typescript" && p != "src/helder/gfx/shader") walk(p);
+					if (f != "typescript" && p != "src/gfx/helder/gfx/shader") walk(p);
 					continue;
 				}
 				if (!StringTools.endsWith(f, ".hx") || StringTools.endsWith(f, ".test.hx")) continue;

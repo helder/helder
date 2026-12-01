@@ -18,7 +18,7 @@ import TexturedShader;
 //                      printed, Escape closes it (the loop ends)
 //
 // WebGPU reads pixels back asynchronously only: the harness does, through
-// src/helder/gfx/imports.mjs (readPixels), on both.
+// src/gfx/helder/gfx/imports.mjs (readPixels), on both.
 class WebCheck {
 	static function main() {
 		var scene = Sys.args()[1];

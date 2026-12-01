@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { roots } from '../../../tools/helder/cli/roots.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../../..');
@@ -41,7 +42,7 @@ const v1 = original.replace('var count = signal(0);',
 	.replace('static function main() {', 'static var PID = Std.int((Sys.time() * 1000) % 1000000000);\n\n\tstatic function main() {');
 if (v1 === original) throw new Error('Counter.hx changed: its signal line is not found');
 fs.writeFileSync(counter, v1);
-const cp = [`-cp ${path.join(repo, 'src')}`];
+const cp = roots(repo).map((r) => `-cp ${r}`);
 const glibc = process.platform === 'linux' ? ['-D hxmc.libc=glibc'] : [];
 fs.writeFileSync(path.join(work, 'build.hxml'), ['-cp app', '-D hxmc.markup-braces', ...cp, '-main Counter', ...glibc,
 	`--custom-target hxmc=out/counter${process.platform === 'win32' ? '.exe' : ''}`].join('\n') + '\n');

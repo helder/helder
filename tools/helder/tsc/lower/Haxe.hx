@@ -393,7 +393,7 @@ class Haxe {
 
 	// helder.math's vectors, matrix and quaternion (abstracts over
 	// @:hxmc.struct classes: immutable values) as helder/math's
-	// classes (src/helder/math/index.ts, the program's: immutable too), by
+	// classes (src/core/helder/math/index.ts, the program's: immutable too), by
 	// value both ways: the components copied, so neither side sees the
 	// other's (Declarations names them so)
 	public static final MATH = [
