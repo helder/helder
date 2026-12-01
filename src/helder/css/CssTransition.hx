@@ -32,10 +32,16 @@ class CssTransition {
 	public static function starts(before:CssStyle, after:CssStyle):Array<CssTransitionStart> {
 		var names = after.terms(TransitionProperty);
 		if (names.length == 1 && names[0].match(Keyword("none"))) return [];
+		var durations = CssText.layers(after.terms(TransitionDuration)), delays = CssText.layers(after.terms(TransitionDelay));
+		// (none lasts, as the initial 0s: no longhand looked at, every element restyled pays this)
+		var longest = 0.0, latest = Math.NEGATIVE_INFINITY;
+		for (d in durations) longest = Math.max(longest, seconds(d));
+		for (d in delays) latest = Math.max(latest, seconds(d));
+		if (longest + latest <= 0) return [];
 		var lists = {
 			names: CssText.layers(names),
-			durations: CssText.layers(after.terms(TransitionDuration)),
-			delays: CssText.layers(after.terms(TransitionDelay)),
+			durations: durations,
+			delays: delays,
 			easings: CssText.layers(after.terms(TransitionTimingFunction)),
 			behaviors: CssText.layers(after.terms(TransitionBehavior))
 		};

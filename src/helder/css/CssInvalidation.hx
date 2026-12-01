@@ -19,7 +19,9 @@ using StringTools;
 // feature keeps the ids, classes and tag the compound also requires (its
 // guard, as Blink's sets do): a change on an element without them cannot
 // change what the compound matches, so `.row:focus-within .actions` set
-// on <body> invalidates nothing.
+// on <body> invalidates nothing. So does one in the subject compound of a
+// selector inside :is(), :where() or :not(), which reads the same element:
+// its own compound's and the one around it (`.element:not(:hover) > dt`).
 //
 // Conservative, and what it costs: anything inside :has() invalidates the
 // document; a child inserted or removed restyles its parent's subtree when
@@ -87,8 +89,9 @@ class CssInvalidation {
 
 	// (a selector inside a compound whose flags are outer: SELF for a
 	// top-level one; nested: inside :is(), :not(), :has()..., whose
-	// features keep no guard)
-	function complex(s:CssSelector, outer:Int, nested = false) {
+	// features keep no guard but within, the guard of the compound around
+	// it, in its subject compound)
+	function complex(s:CssSelector, outer:Int, nested = false, ?within:Guard) {
 		var last = s.compounds.length - 1;
 		for (k in 0...s.compounds.length) {
 			if (k < last) switch s.combinators[k] {
@@ -102,7 +105,7 @@ class CssInvalidation {
 			}
 			var f = combine(own, outer);
 			for (x in s.compounds[k])
-				simple(x, f, nested ? null : s.compounds[k]);
+				simple(x, f, !nested ? Guard.of(s.compounds[k], x) : k == last && within != null ? within.and(s.compounds[k], x) : null);
 		}
 	}
 
@@ -123,9 +126,7 @@ class CssInvalidation {
 		return SUBTREE;
 	}
 
-	// (compound: the one x is in, for its guard; null: no guard)
-	function simple(x:CssSimple, f:Int, compound:Null<CssCompound>) {
-		var g = compound == null ? null : Guard.of(compound, x);
+	function simple(x:CssSimple, f:Int, g:Null<Guard>) {
 		switch x {
 			case Id(n): put(ids, n, f, g);
 			case Class(n): put(classes, n, f, g);
@@ -139,7 +140,7 @@ class CssInvalidation {
 		switch p {
 			case Is(l) | Where(l) | Not(l):
 				for (s in l)
-					complex(s, f, true);
+					complex(s, f, true, g);
 			case Has(l):
 				// (conservative: anything inside :has() restyles the document)
 				for (s in l)
@@ -247,8 +248,12 @@ private class Guard {
 	}
 
 	// (the compound's but the feature itself)
-	public static function of(compound:CssCompound, feature:CssSimple):Guard {
-		var tag = null, ids = [], classes = [];
+	public static function of(compound:CssCompound, feature:CssSimple):Guard
+		return new Guard(null, [], []).and(compound, feature);
+
+	// (this one's and the compound's but the feature: a compound nested in a compound, the same element's)
+	public function and(compound:CssCompound, feature:CssSimple):Guard {
+		var tag = tag, ids = ids.copy(), classes = classes.copy();
 		for (x in compound) {
 			if (x == feature) continue;
 			switch x {

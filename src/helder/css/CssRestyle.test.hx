@@ -43,6 +43,14 @@ function tests() {
 			t.doc.getElementById("a").setState(ElementState.FOCUS_WITHIN, true);
 			equals(ids(t.r), ["a", "x"]);
 		});
+		test("a guard inside :not(): the compound around it (the HTML Standard's .element:not(:hover))", () -> {
+			var t = tracked("<dl id=a class=element><dt id=t><a id=l href=x></a></dt></dl>", ".element:not(:hover) > dt > :link, .b:is(:hover.c, #d:focus)");
+			t.doc.body.setState(ElementState.HOVER, true);
+			t.doc.body.setState(ElementState.FOCUS, true);
+			equals(t.r.dirty(), false);
+			t.doc.getElementById("a").setState(ElementState.HOVER, true);
+			equals(ids(t.r), ["a", "t", "l"]);
+		});
 		test("a guard reads the old class too: both of .a.b taken away at once", () -> {
 			var t = tracked("<p id=a class='a b'></p><p id=b></p>", ".a.b + p");
 			t.doc.getElementById("a").className = "";
