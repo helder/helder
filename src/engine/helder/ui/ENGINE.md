@@ -472,6 +472,65 @@ each with its gate:
    HeightIndex. Gate: drag-resize at or under 4.12 ms (todo), 1,020 rows
    scrolled at or under 1.92 ms.
 
+**Flat fragments (step 4's item d, the user's, 2026-12-01).** A major
+collection costs per live object, not per byte (hxmc #244): measured
+here, a full collection of 4M small objects 85-145 ms, of 4M arrays of 6
+ints 75-100 ms, of the same ints in 4 columns 15-18 ms (it copies, ~0.2 ms
+a MB); the heap after the HTML Standard's layout (7.25M objects) 171 ms
+quiet, 22-27 ns an object. Before (hxmc's census, `-D hxmc.census`, the
+layout's diff against the box tree's), the HTML Standard's layout
+allocated 1,289 MB to keep 379 MB in 4.08M objects (525 B a fragment):
+Fragments already flat (16 columns, ~112 B a fragment with slack) but
+grown by copying (219 MB); an InlineContent a block (57k kept) with ~30
+arrays of its own (2.03M native arrays kept); building it 652 MB (a
+RawItem an item, columns doubling then cut, strings); a BlockText, its
+constraints and 3 closures a block. Wikipedia: 98 MB for 29 MB, 228k
+objects, 818 B a fragment. The design and where it stands:
+
+1. Fragments' columns in pages (Column), none copied to grow. Done.
+2. Inline content built in scratch (Raw's columns, the pieces' and code
+   points' reused), copied once at its size. Done.
+3. A content's columns packed: 11 ints an item, 5 floats where any is
+   not 0, 4 ints and 2 bytes a piece; ~12 arrays a block. Done.
+4. BlockText without its constraints and closures (those kept beside
+   floats or below a br's clear), its lines laid out again into 32
+   layouts reused. Done, as that rather than hit tests read from the
+   fragments: the same objects gone, carets and bidi as they were.
+5. Pools and methods in BlockFlow (Space, Exclusions, Positioned; its
+   callbacks methods, not closures and captured cells). Next, after a
+   review.
+6. Immutable fragments: children as links (child, x, y) written once, no
+   adopt, spoil, save or restore; positioned boxes' static places passed
+   up as offsets (LayoutNG's candidates).
+7. BoxState's cache fields in columns by box rank.
+
+After 1-4: the HTML Standard's layout 811 MB allocated (-37%), 50
+collections (77), 2.48M objects kept (-39%), 326 MB, 451 B a fragment;
+Wikipedia 76 MB (-22%), 185k objects (-19%), 748 B. The window, loaded
+by slices (DocumentWindowCheck, DOCUMENT_MEMORY=1, a busy Mac): 72-83 ->
+58 collections, the live heap after load 672 -> 620 MB, RSS 890 -> 751
+MB; paused as long all told (~460 ms) and the longest pause the same
+(~190 ms: a major copying the whole heap, which these barely shrink).
+Code: helder.ui.box +29 KB (each column's read two loads, a page then
+its slot, inlined), helder.ui.flow +6 KB. Layout still allocates 11.8M
+objects, step 5's kind 160 MB and ~4M of them: closures 339k, Space
+141k, captured cells 2.06M, Arrays 2.26M. Left of what layout
+keeps: 1.0M native arrays (a content's ~12), 449k Arrays (its styles,
+paragraphs and isolates; Built's), 200k strings, 200k Len.Px, 159k Bytes
+(a content's levels and breaks), 98k BoxState. Packing alone, tried on
+the heap after layout, took 1.63M objects off and a full collection
+about 10% (its bytes copied still): the objects matter most where many
+small ones are made and die (allocation, minor collections) and for
+majors once the old space's bytes are fewer too. Prior art: Blink's
+FragmentItems (an inline formatting context's items, one vector of
+value records and one text), WebKit's InlineDisplay::Content (its lines
+and boxes per inline content). Not taken: a native arena (would need
+`hxmc.unsafe` in helder.ui.box; GC'd number columns get most of it),
+helder.scoped (frees at a scope's end, layout's results outlive it).
+For hxmc: the census does not compile in this nightly
+(hxmc/rt/Census.hx reads raw memory without `@:hxmc.unsafe` on its
+class); patched locally for these numbers, not committed.
+
 **Right after part 3, the system's layers ported from main** (the user's,
 2026-12-01; port first, about 6,000 lines deleted with the node world):
 LayerSplit and LayerPlane (a frame split in paint order into the system's

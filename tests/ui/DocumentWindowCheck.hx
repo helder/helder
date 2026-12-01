@@ -51,7 +51,7 @@ class DocumentWindowCheck {
 			if (Sys.getEnv("DOCUMENT_TRACE") != null) memory("laid out whole, no frame drawn");
 			@:privateAccess page.stale = true;
 			w.frame();
-			Sys.println('DocumentWindowCheck: collections loading: ${hxmc.GcStats.collections() - gc0} (${hxmc.GcStats.majorCollections() - major0} major), ${Math.round(hxmc.GcStats.totalPause() * 1000)} ms paused');
+			Sys.println('DocumentWindowCheck: collections loading: ${hxmc.GcStats.collections() - gc0} (${hxmc.GcStats.majorCollections() - major0} major), ${Math.round(hxmc.GcStats.totalPause() * 1000)} ms paused, the longest ${Math.round(hxmc.GcStats.maxPause() * 1000)} ms');
 			loaded = memory("after load");
 		}
 		var steps:Array<{kind:String, run:Void->Void}> = [];
