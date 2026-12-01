@@ -14,7 +14,7 @@ src/web/helder/image/ImageMemory.hx: @:hxmc.unsafe(gc) public function bytes(n:I
 src/web/helder/image/ImageMemory.hx: var b = hxmc.unsafe.IoBuffer.alloc(n), v = b.view();  # zeroed, its view a Bytes the decoders use as any (its accesses checked); only with offHeapMemory()
 src/web/helder/image/ImageMemory.hx: @:hxmc.unsafe(gc) public function take(v:Bytes):hxmc.Buffer {  # trusted: the view's IoBuffer adopted by the caller's Buffer (moved, not copied)
 src/web/helder/image/ImageMemory.hx: @:hxmc.unsafe(gc) public function dispose() {  # trusted: the buffers under its views freed
-src/web/helder/image/Inflate.hx: import hxmc.unsafe.UInt8;  # the spans' element type
+src/core/helder/compress/Inflate.hx: import hxmc.unsafe.UInt8;  # the spans' element type
 src/web/helder/image/PngCore.hx: import hxmc.unsafe.UInt8;  # the spans' element type
 src/web/helder/image/WebImages.hx: import hxmc.unsafe.UInt8;  # the spans' element type (the browser decoder's imports take a file as a span: wasm32 only)
 src/platform/apple/helder/platform/apple/ImageDecoder.hx: import hxmc.unsafe.Arena;  # iOS's: CFNumber's value and the drawing's CGRect, scoped

@@ -473,7 +473,11 @@ before the restructure: the 3d lane's khrclearcoat, pack's Counter dex
 (classes.json without dex), dev-host's dylib (it asks for libc.so.6 on
 macOS), dev's web build, cli's "an edit while building" (timing);
 compiler-web, red since examples/ went, builds fixtures of its own now
-(tests/compiler-web: todo, ts-todo).
+(tests/compiler-web: todo, ts-todo). Found by a property since, not the
+restructure's (the files byte for byte as they were): Encoders.test.hx's
+"jpeg: a smooth image decoded back within a tolerance" fails for a 1x2
+image at quality 65 (rgba 000000ff000016ff), 4.33 off on average where 4
+is allowed; replay {replay: "0 1 0 0 0 0 0 65 5"}.
 
 **Part 4 (2026-12-01, the user's choices: dom in engine, the window's
 library `app`):** each library a root of its own, `src/<library>/helder/…`

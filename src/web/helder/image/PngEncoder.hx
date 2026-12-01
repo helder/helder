@@ -1,5 +1,7 @@
 package helder.image;
 
+import helder.compress.Deflate;
+
 import haxe.io.Bytes;
 
 // RGBA8 pixels as a PNG file (8-bit RGBA, not interlaced): each row

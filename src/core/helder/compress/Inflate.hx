@@ -1,4 +1,4 @@
-package helder.image;
+package helder.compress;
 
 import haxe.io.Bytes;
 import hxmc.ReadOnlySpan;

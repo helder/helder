@@ -79,7 +79,7 @@ class Tar {
 
 	// a .gz file of data (no name, no time: the same input gives the same bytes)
 	public static function gzip(data:Bytes):Bytes {
-		var body = helder.image.Deflate.raw(data);
+		var body = helder.compress.Deflate.raw(data);
 		var out = new Buf(body.length + 18);
 		out.u8(0x1f);
 		out.u8(0x8b);

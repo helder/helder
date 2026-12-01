@@ -2,7 +2,7 @@ package helder.text;
 
 import haxe.io.Bytes;
 import helder.compress.Brotli;
-import helder.image.Inflate;
+import helder.compress.Inflate;
 
 // WOFF 1.0 and WOFF2 fonts, as the sfnt they wrap (FontFile reads that;
 // FontFile.parse and faceCount unwrap them by their signature). WOFF's

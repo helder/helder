@@ -1,6 +1,11 @@
 # helder.compress
 
-Decompression in pure Haxe, for untrusted input.
+Helder's one codec library, in pure Haxe, for untrusted input: text's
+WOFF2, image's PNG, pack's zip and gzip, pdf's streams read and written.
+
+- `Deflate`, `Inflate`: deflate's encoder (`zlib`, `raw`: one block of the
+  fixed codes, PNG's, zip's, gzip's and PDF's) and inflater (a kernel:
+  PNG's, `exact` for zip's entries, `all` for PDF's streams).
 
 - `Brotli`: RFC 7932, in one go. `Brotli.exact(data, pos, len, size)`
   decodes a stream of exactly `size` bytes (WOFF2's tables);
@@ -19,5 +24,5 @@ Decompression in pure Haxe, for untrusted input.
 - Tests: `Brotli.test.hx`, against the reference's test vectors
   (tests/compress/brotli) and as a fuzz property.
 
-Deflate's inflate is `helder.image.Inflate` (PNG, zip, PDF and WOFF use
+Deflate's inflate is `helder.compress.Inflate` (PNG, zip, PDF and WOFF use
 it).

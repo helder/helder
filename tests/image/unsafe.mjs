@@ -12,6 +12,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const files = [
 	...readdirSync("src/web/helder/image").filter(f => f.endsWith(".hx") && !f.endsWith(".test.hx")).sort().map(f => `src/web/helder/image/${f}`),
+	"src/core/helder/compress/Inflate.hx",
 	"src/platform/apple/helder/platform/apple/ImageDecoder.hx",
 	"src/platform/android/helder/platform/android/ImageDecoder.hx",
 	"src/app/helder/asset/ImageAsset.hx",

@@ -5,7 +5,7 @@ import helder.pack.Tar.TarEntry;
 import helder.test.Gen;
 import helder.test.Test;
 
-// The desktop releases' archives: deflate's raw stream (helder.image.Deflate) and gzip's file
+// The desktop releases' archives: deflate's raw stream (helder.compress.Deflate) and gzip's file
 // inflated back (haxe.zip's inflate), Zip's deflated entries read back,
 // Tar's ustar headers (names, modes, sizes, kinds, the checksum, a long
 // name split into its prefix), the same bytes for the same input.
@@ -38,7 +38,7 @@ function tests() {
 	}
 
 	test("deflate: raw and gzip, inflated back", () -> {
-		var raw = helder.image.Deflate.raw(text);
+		var raw = helder.compress.Deflate.raw(text);
 		assert(raw.length < text.length / 4, "a text shrinks");
 		equals(inflate(raw, text.length).compare(text), 0);
 		var gz = Tar.gzip(text);

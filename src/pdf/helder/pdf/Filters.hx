@@ -47,7 +47,7 @@ class Filters {
 	// (a zlib stream, or a raw one as some writers make it; a damaged or cut
 	// one: what came of it, as viewers show it)
 	public static function inflate(data:Bytes, budget:Int):Bytes {
-		var out = helder.image.Inflate.all(data, budget);
+		var out = helder.compress.Inflate.all(data, budget);
 		if (out == null) throw PdfError.tooLarge("a stream past " + budget + " bytes decoded");
 		return out;
 	}

@@ -75,9 +75,7 @@ anim.play(helder.ui.Clock.add);             // on a clock: its image the frame s
   asset step (helder.scene's `Pack --textures bc|astc`), and back
   (`decode`, tests); helder.gfx's `TextureFormat.BC1`, `BC3`, `ASTC4x4`
   sample them where `Device.supports` says the GPU does.
-- `Deflate`, `Inflate`: helder's deflate encoder (`zlib`, `raw`: one block
-  of the fixed codes, PNG's, zip's, gzip's and PDF's) and inflater (a
-  kernel: PNG's, `exact` for zip's entries, `all` for PDF's streams).
+- PNG's deflate and inflate are helder.compress's `Deflate` and `Inflate`.
 
 ## Limits and errors
 

@@ -1,5 +1,7 @@
 package helder.image;
 
+import helder.compress.Inflate;
+
 import haxe.io.Bytes;
 import hxmc.ReadOnlySpan;
 import hxmc.Span;
