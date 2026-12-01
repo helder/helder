@@ -23,6 +23,7 @@ import helder.math.Quat;
 // A node's id: the world (4 bits: up to 16 worlds alive), the slot's
 // generation (7 bits, never 0 for a live node, so no node is 0, NONE) and
 // the slot (20 bits).
+@:typescript
 class World {
 	@:allow(helder.scene) static var all:Array<World> = [];
 	@:allow(helder.scene) static inline var WORLD_SHIFT = 27;

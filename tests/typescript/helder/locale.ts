@@ -1,5 +1,5 @@
-import { Format, Locale, Plural } from "helder/os";
-import { strings } from "helder/asset";
+import {Format, Locale, Plural} from "helder/app";
+import {strings} from "helder/app";
 
 const t = strings("tests/os/locales");
 console.log(Locale.current().length > 0, Locale.preferred()[0] === Locale.current(), Plural.category("pl", 22));

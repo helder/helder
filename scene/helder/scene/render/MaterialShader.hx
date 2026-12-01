@@ -34,6 +34,7 @@ import helder.gfx.shader.SlotsMacro;
 // normal, roughness or alpha slot also gets the view buffers' prepass
 // variants (prepass, prepassInstanced: ViewBuffers); one that replaces none
 // is drawn there by the standard material's, which is the same.
+@:typescript
 class MaterialShader {
 	@:typescript public final plain:AnyShader;
 	@:typescript public final normalMapped:Null<AnyShader>;

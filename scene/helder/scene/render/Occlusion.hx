@@ -28,6 +28,7 @@ import helder.scene.render.OcclusionShader;
 //
 //   renderer.use(new Occlusion(device));
 //   Occlusion.test(building);           // its node's meshes culled while hidden
+@:typescript
 class Occlusion implements RenderFeature implements RenderFeature.OcclusionSource {
 	// the nodes tested: their query and last answer (Occlusion.test)
 	@:noCompletion public static final KIND = new StoreKind<OcclusionTest>("occlusion");

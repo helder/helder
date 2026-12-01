@@ -24,6 +24,7 @@ import haxe.macro.Expr;
 // are components: Button(props) called when mounted, untracked, in an
 // owner of its own, props an object of its attributes (children: the
 // content, a View), checked against Button's argument.
+@:typescript(opaque)
 class View {
 	#if !macro
 	// the renderer its code is for (Render.idOf: a hash of its class), or 0:

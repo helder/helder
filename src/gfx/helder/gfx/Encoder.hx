@@ -4,6 +4,7 @@ package helder.gfx;
 // into the device's commands, run at each pass's end (Device). What it
 // records is counted in FrameCounts.
 @:hxmc.unsafe(gc)
+@:typescript(opaque)
 final class Encoder {
 	final device:Device;
 

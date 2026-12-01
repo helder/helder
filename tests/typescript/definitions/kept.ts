@@ -1,7 +1,7 @@
 // keep(key, () => initial) in TypeScript (Kept.hx prints the same): a
 // value kept across a reload under helder dev; without -D hxmc.dev, its
 // initial value, made once where it is written.
-import {keep} from "helder/dev";
+import {keep} from "helder/app";
 
 const state = keep("state", () => ({count: 0, label: "ticks"}));
 state.count += 2;

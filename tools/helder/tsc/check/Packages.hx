@@ -15,13 +15,26 @@ class Packages {
 	// helder's own declaration files: under its sources, generated (they name
 	// the Haxe they declare) or in the helder package
 	public static function helders(file:String, globals:String):Bool {
-		var src = Path.directory(Path.directory(Path.directory(globals)));
-		if (file.startsWith(Path.addTrailingSlash(src))) return true;
-		var text = sys.io.File.getContent(file);
-		if (text.indexOf("__module") >= 0 || text.indexOf("__haxe") >= 0) return true;
-		var json = manifest(file);
-		return json != null && json.name == "helder";
+		var known = cache.get(file);
+		if (known != null) return known;
+		// (under any of helder's roots: globals.d.ts is js's, its siblings in package.json's haxe.classPath)
+		if (roots == null || rootsOf != globals) {
+			rootsOf = globals;
+			roots = [for (r in helder.compiler.Roots.roots(Path.directory(Path.directory(Path.directory(globals))))) Path.addTrailingSlash(FileSystem.fullPath(r).split("\\").join("/"))];
+		}
+		var full = FileSystem.fullPath(file).split("\\").join("/");
+		var yes = Lambda.exists(roots, r -> full.startsWith(r)) || {
+			var text = sys.io.File.getContent(file);
+			text.indexOf("__module") >= 0 || text.indexOf("__haxe") >= 0 || manifest(file)?.name == "helder";
+		};
+		cache.set(file, yes);
+		return yes;
 	}
+
+	// (a file's answer, kept: asked for every specifier to it)
+	static final cache = new Map<String, Bool>();
+	static var roots:Null<Array<String>> = null;
+	static var rootsOf:Null<String> = null;
 
 	// (the package.json of the package a file is in)
 	static function manifest(file:String):Null<Dynamic> {

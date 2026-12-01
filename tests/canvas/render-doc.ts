@@ -2,7 +2,7 @@
 // scene a page of bin/canvas/doc/scenes.pdf, each one an SVG of its own
 // (bin/canvas/doc/<scene>.svg); doc.mjs draws them with poppler and
 // Chromium and compares them with the CPU back end's pixels
-import { Canvas } from "helder/canvas";
+import {Canvas} from "helder/engine";
 import { scenes, fonts, images } from "./scenes";
 
 fonts("tests/canvas/fonts");

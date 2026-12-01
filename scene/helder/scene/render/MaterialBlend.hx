@@ -1,6 +1,7 @@
 package helder.scene.render;
 
 // how a see-through material is blended over what is behind (Material.blend)
+@:typescript
 enum abstract MaterialBlend(String) {
 	var None = "none";
 	var Alpha = "alpha";

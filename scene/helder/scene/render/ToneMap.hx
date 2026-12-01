@@ -1,6 +1,7 @@
 package helder.scene.render;
 
 // the curve from linear light to the display
+@:typescript
 enum abstract ToneMap(String) {
 	// Sobotka's AgX: hues kept, highlights to white
 	var AgX = "agx";

@@ -36,6 +36,7 @@ import helder.scene.render.PbrShader;
 // normal-mapped, skinned and see-through draws, instanced sets
 // (InstancedMesh, Sprites) and materials of their own shader (Physical's
 // among them).
+@:typescript
 class Probes implements RenderFeature implements RenderFeature.ProbeSource {
 	public final device:Device;
 	// a cell's texels across (its height half), the rows of roughness, the

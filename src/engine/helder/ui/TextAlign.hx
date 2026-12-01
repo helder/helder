@@ -1,5 +1,6 @@
 package helder.ui;
 
+@:typescript
 enum abstract TextAlign(String) {
 	var Left = "left";
 	var Center = "center";

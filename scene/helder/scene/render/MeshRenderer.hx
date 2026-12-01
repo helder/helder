@@ -5,6 +5,7 @@ import helder.scene.World;
 
 // The mesh a node draws: a component (a store keyed by node), several
 // nodes may share one Mesh.
+@:typescript
 class MeshRenderer {
 	@:noCompletion public static final KIND = new StoreKind<Mesh>("mesh");
 

@@ -21,6 +21,7 @@ enum abstract SurfaceKind(Int) {
 }
 
 @:hxmc.unsafe(gc)
+@:typescript
 class Surface {
 	public final kind:SurfaceKind;
 	// X11: the Display*; Wayland: the wl_display*; Cocoa: the CAMetalLayer*; Win32: the HINSTANCE (or nil)

@@ -6,6 +6,7 @@ import helder.canvas.Path;
 // The browser's Path2D: a path of its own, filled, stroked or clipped by
 // a context with its transform at that time. Made empty, from another
 // Path2D, or from SVG path data ("M 10 10 h 80 v 80 Z").
+@:typescript
 class Path2D {
 	@:noCompletion public final path:Path = new Path();
 

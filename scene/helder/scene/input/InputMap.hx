@@ -37,6 +37,7 @@ import helder.os.Pointers;
 // or pen down that no control took (nor the ui) is the mouse's left
 // button while it is down: Mouse(1) held, the Region bindings under it.
 // Nothing is allocated per event or per step.
+@:typescript
 class InputMap {
 	final names:Array<String> = [];
 	final bindings:Array<Array<Binding>> = [];

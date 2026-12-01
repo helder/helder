@@ -43,6 +43,7 @@ import helder.scene.render.LocalShadows.LocalShadowsOptions;
 // rectangle (ShadowShader). Nothing is allocated a frame. A program that
 // never makes a Shadows links none of this but the material's lookup of a
 // 1x1 map that shadows nothing.
+@:typescript
 class Shadows implements RenderFeature implements RenderFeature.ShadowSource {
 	public final device:Device;
 	// a cascade's tile, in texels

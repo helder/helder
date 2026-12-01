@@ -1,6 +1,6 @@
 // WPT's canvas harness's functions as the converted tests (cases.ts) call
 // them: a failure throws (wpt.ts and chrome.mjs --wpt catch it per test)
-import { Canvas } from "helder/canvas";
+import {Canvas} from "helder/engine";
 
 function fail(message: string): never {
 	throw new Error(message);

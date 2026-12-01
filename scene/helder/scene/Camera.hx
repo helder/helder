@@ -9,6 +9,7 @@ import helder.scene.math.MathTools;
 // (Mat4.perspective, Mat4.orthographic: clip space y up, z from 0 at the
 // near plane). Several cameras may look at one world (split screens,
 // shadow views, XR's two eyes): each is drawn by its own Renderer.draw.
+@:typescript
 class Camera {
 	@:noCompletion public static final KIND = new StoreKind<Camera>("camera");
 
@@ -91,6 +92,7 @@ class Camera {
 
 // a ray through the view to fill (Camera.rayInto): its origin on the near
 // plane, its dir of unit length
+@:typescript
 class CameraRay {
 	public var origin = new Vec3(0, 0, 0);
 	public var dir = new Vec3(0, 0, -1);

@@ -2,7 +2,7 @@
 // browser's own Canvas 2D), as wasm32 in Chromium (web.mjs): each scene's
 // pixels as a line, "scene <name> <data: URL>", for web.mjs to compare
 // with the CPU back end's
-import { Canvas, useWeb } from "helder/canvas";
+import {Canvas, useWeb} from "helder/engine";
 import { scenes, fonts, images } from "./scenes";
 
 useWeb();

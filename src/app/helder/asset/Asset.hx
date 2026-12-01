@@ -42,6 +42,7 @@ import helder.view.graph.Node;
 //
 // Loads advance on the main thread's loop (helder.async: App.run turns it;
 // Assets.poll turns it for a program with a loop of its own).
+@:typescript(opaque)
 class Asset<T> #if !macro implements helder.view.graph.Read.Reader<T> #end {
 	#if !macro
 	public final key:String;

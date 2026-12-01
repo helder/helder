@@ -1,6 +1,6 @@
 // The counter in TypeScript: a signal, TSX bound to it, a button that changes it.
-import { signal } from "helder/view";
-import { UiWindow } from "helder/ui";
+import {signal} from "helder/app";
+import {UiWindow} from "helder/app";
 
 const count = signal(0);
 

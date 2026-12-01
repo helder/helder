@@ -2,7 +2,7 @@
 // installed): Windows Imaging Component's factory made by its CLSID, a
 // bitmap made by one of its methods (slot 17), its size read back through
 // IWICBitmapSource's GetSize ([out] parameters: buffers), both released.
-import { native, i32, u32, pointer, buffer } from "helder/native";
+import {native, i32, u32, pointer, buffer} from "helder/js";
 
 // IWICImagingFactory: its methods from CreateBitmap on (after IUnknown's
 // three and thirteen others)

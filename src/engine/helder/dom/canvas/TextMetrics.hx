@@ -3,6 +3,7 @@ package helder.dom.canvas;
 // The browser's TextMetrics (measureText): the advance, the ink's box
 // from the alignment point, the font's and the em box's ascent and
 // descent, the baselines from textBaseline's
+@:typescript
 class TextMetrics {
 	public var width(default, null) = 0.0;
 	public var actualBoundingBoxLeft(default, null) = 0.0;

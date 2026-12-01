@@ -23,6 +23,7 @@ import helder.scene.render.CullShader;
 // primitives a level. Shadows draw every instance at the set's mesh.
 // Nothing is allocated a frame but a set's buffers when first seen or
 // grown.
+@:typescript
 class InstanceCulling implements RenderFeature implements RenderFeature.CullSource {
 	public static inline var MAX_LEVELS = 4;
 	public static inline var MAX_PRIMITIVES = 4;

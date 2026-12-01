@@ -18,6 +18,7 @@ import helder.scene.Node;
 //
 // Unlike DebugDraw's calls, helpers are not compiled out of a release build:
 // a program attaching one wants it.
+@:typescript
 class Helper {
 	@:noCompletion public static final KIND = new StoreKind<Helper>("helper");
 

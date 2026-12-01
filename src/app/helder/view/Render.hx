@@ -14,6 +14,7 @@ import haxe.macro.Expr;
 // nodes in it); content passes through it unchanged. open mounts content
 // with no parent: a program's root, components making roots of their own
 // (<Surface>s).
+@:typescript(functions)
 class Render {
 	// (the renderer mounting a component, its id (idOf): ViewRuntime.component; Pick.call)
 	@:noCompletion public static var pass = 0;

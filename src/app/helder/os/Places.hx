@@ -1,7 +1,9 @@
 package helder.os;
 
+@:typescript
 typedef Place = {kind:PlaceKind, name:String, path:String};
 
+@:typescript
 enum abstract PlaceKind(String) {
 	var Home = "Home";
 	var Desktop = "Desktop";
@@ -12,9 +14,11 @@ enum abstract PlaceKind(String) {
 	var Music = "Music";
 }
 
+@:typescript
 typedef Volume = {name:String, path:String, total:Float, free:Float, removable:Bool, network:Bool, root:Bool};
 
 // Existing user folders, and mounted volumes a file browser can show.
+@:typescript
 class Places {
 	@:typescript public static function user():Array<Place> {
 		Seal.check("helder.os.Places.user()");

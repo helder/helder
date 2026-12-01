@@ -395,7 +395,7 @@ class Api {
 		}
 		if (module != null && modules.indexOf(module) < 0) modules.push(module);
 		// (helder/view's types: Signal and Memo interfaces, Read an alias)
-		if (module == "helder.view.TypeScript")
+		if (module == "helder.lib.App")
 			for (n in sf.root.statements()) if ((n.kind == KindInterfaceDeclaration || n.kind == KindTypeAliasDeclaration) && n.name() != null && n.name().symbol != null)
 				known.set(n.name().symbol, n.name().text);
 		// (a function: the static `__haxe` names, Class.member)

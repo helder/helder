@@ -4,6 +4,7 @@ import helder.gfx.Encoder;
 import helder.scene.Node;
 
 // a node's axes, size long: x red, y green, z blue
+@:typescript
 class AxesHelper extends Helper {
 	public var size:Float;
 

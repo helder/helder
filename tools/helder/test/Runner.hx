@@ -383,6 +383,7 @@ abstract Body(Step) from Step to Step {
 }
 
 // a test or a group, as registered: marked skipped, only, or with a timeout
+@:typescript
 class Entry {
 	public final name:String;
 	@:allow(helder.test) var parent:Null<Group>;

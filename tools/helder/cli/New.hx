@@ -54,8 +54,7 @@ class New {
 		return {version: json?.version ?? "latest", typescript: range ?? ">=7.1.0-0"};
 	}
 
-	static inline var MAIN = "import {signal} from 'helder/view'
-import {UiWindow} from 'helder/ui'
+	static inline var MAIN = "import {signal, UiWindow} from 'helder/app'
 
 const count = signal(0)
 

@@ -6,6 +6,7 @@ package helder.test;
 // edits the sequence (Property), so 0 is each choice's simplest value and
 // the generators (Gen) map it to theirs: an int's 0 or its bound nearest
 // to it, an array's end, a pick's first item.
+@:typescript
 class Choices {
 	// the most choices a case makes: past it the case is overran (a
 	// recursion's bound in the last resort)

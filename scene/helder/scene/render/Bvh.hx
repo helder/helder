@@ -20,6 +20,7 @@ import helder.math.Vec3;
 //
 //   var bvh = Bvh.build(Geometry.sphere());
 //   if (bvh.intersect(origin, dir, 100, false)) trace(bvh.t, bvh.triangle);
+@:typescript
 class Bvh {
 	// (a node: its box's 6 floats, then a (an inner node's first child, the
 	// second after it; a leaf's first triangle) and n (0: inner; a leaf's

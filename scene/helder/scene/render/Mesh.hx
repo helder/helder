@@ -12,6 +12,7 @@ import helder.scene.math.Aabb;
 // primitive keeps its data on the CPU too (Primitive.data: the same bytes
 // the GPU was given, for casting rays at its triangles: Raycaster), unless
 // Mesh.keepCpu is off when it is made.
+@:typescript(opaque)
 class Mesh {
 	// whether the primitives made from now on keep their data on the CPU
 	// (Primitive.data: raycasts against their triangles; off: only their

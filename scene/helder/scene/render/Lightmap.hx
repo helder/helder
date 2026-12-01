@@ -16,6 +16,7 @@ import helder.scene.Node;
 // added. A primitive without second uvs is drawn as before. Baking is a
 // tool's (Blender's, another's atlas).
 //   Lightmap.attach(node, new Lightmap(baked, new Vec4(0, 0, 0.5, 0.5)));
+@:typescript
 class Lightmap {
 	@:noCompletion public static final KIND = new StoreKind<Lightmap>("lightmap");
 

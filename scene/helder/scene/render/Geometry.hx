@@ -38,6 +38,7 @@ import helder.scene.math.Curve3;
 // reads them. Each also takes flat: true (its vertices unshared, each
 // triangle's three with its face's normal: flat shading, a low-poly
 // look) and tangents: true (VertexData.computeTangents', for normal maps).
+@:typescript
 class Geometry {
 	public static function box(?o:BoxOptions):VertexData {
 		var w = o?.width ?? 1.0, h = o?.height ?? 1.0, d = o?.depth ?? 1.0;

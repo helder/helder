@@ -7,6 +7,7 @@ import helder.gfx.Device;
 // box, sphere, capsule and plane are the common ones at their usual sizes.
 //
 //   var post = Shapes.of(device, Geometry.cylinder({radiusTop: 0.1, radiusBottom: 0.1, height: 2, flat: true}), wood);
+@:typescript
 class Shapes {
 	// a geometry (Geometry's, or any VertexData) as a mesh of one primitive
 	public static function of(device:Device, geometry:VertexData, material:Material):Mesh {

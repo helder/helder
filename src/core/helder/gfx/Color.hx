@@ -11,6 +11,7 @@ import helder.math.Vec4;
 // CSS string converts too, a literal's parsed when compiled (`var c:Color
 // = '#3366ff'`), another's when run (parse). A shader's colour is a Vec4
 // (toVec4).
+@:typescript
 abstract Color(Int) from Int to Int {
 	public static inline var TRANSPARENT:Color = 0;
 	public static inline var BLACK:Color = 0xFF000000;

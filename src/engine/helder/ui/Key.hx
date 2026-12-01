@@ -2,6 +2,7 @@ package helder.ui;
 
 // Key codes: X11 KeySyms, as helder.os.Event.key gives them on every
 // platform (Latin-1 keys are their unshifted character code: 'a' is 0x61)
+@:typescript
 class Key {
 	public static inline var BACKSPACE = 0xFF08;
 	public static inline var TAB = 0xFF09;

@@ -3,6 +3,7 @@ package helder.view.graph;
 // A derived value (view's README, Signals): called to read it, computed when
 // first read and again when read after what it read changed; its readers
 // are marked only when the result differs.
+@:typescript
 abstract Memo<T>(Node<T>) {
 	@:allow(helder.view.graph) inline function new(n:Node<T>)
 		this = n;

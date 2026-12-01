@@ -38,6 +38,7 @@ import helder.scene.Node;
 //   // each frame:
 //   path.count = n;
 //   for (i in 0...n) path.setPoint(i, xs[i], ys[i], zs[i], 1, 1, 1, fade(i));
+@:typescript
 class Lines {
 	@:noCompletion public static final KIND = new StoreKind<Lines>("lines");
 	// the triangles of a join's or a round cap's fan

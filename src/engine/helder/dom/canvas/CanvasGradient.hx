@@ -2,6 +2,7 @@ package helder.dom.canvas;
 
 // The browser's CanvasGradient: linear, radial or conic (a context's
 // createLinearGradient...), its stops added with CSS colours
+@:typescript
 class CanvasGradient {
 	@:noCompletion public final gradient:helder.canvas.Gradient;
 

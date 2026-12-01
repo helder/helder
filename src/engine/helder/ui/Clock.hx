@@ -4,6 +4,7 @@ package helder.ui;
 // seconds) at each tick until it returns false. A window ticks it before
 // each frame and keeps drawing while anything animates (active); a test
 // ticks it by hand.
+@:typescript
 class Clock {
 	// the last tick's time
 	public static var now(get, never):Float;

@@ -63,6 +63,7 @@ import helder.scene.render.PostStage.PostPoint;
 // composite and all but the last stage into two RGBA8 targets of the
 // run's size taken in turn, the last into the output; those added
 // BeforeComposite before it, in linear light, into two RGBA16F ones.
+@:typescript
 class PostProcess {
 	public final device:Device;
 	// the light before the curve (1: as drawn)

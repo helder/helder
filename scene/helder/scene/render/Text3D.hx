@@ -21,6 +21,7 @@ import helder.scene.math.MathTools;
 //
 //   var label = Text3D.attach(world.node("score"), new Text3D(device, font, "0", {size: 0.3, billboard: true}));
 //   label.text = Std.string(score);
+@:typescript
 class Text3D extends InstancedMesh {
 	public final font:helder.text.FontFile;
 	public var text(default, set):String;

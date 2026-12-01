@@ -1,7 +1,7 @@
 // The rendering's update for a script: animation frames on helder's clock (a
 // frame each 1/60 s of its own time with no window), a page's layout read by
 // getBoundingClientRect and the observers, matchMedia.
-import { Page } from "helder/ui";
+import {Page} from "helder/engine";
 
 const page = new Page(400, 300);
 const box = document.createElement("div");

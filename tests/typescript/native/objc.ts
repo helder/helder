@@ -2,7 +2,7 @@
 // its processName (an NSString, read through its UTF8String), its
 // processorCount (an NSUInteger); an NSString made from a C string, its
 // length (UTF-16 units), released.
-import { native, id, pointer, usize, cstring } from "helder/native";
+import {native, id, pointer, usize, cstring} from "helder/js";
 
 const NSProcessInfo = native.objc({
 	class: "NSProcessInfo",

@@ -16,6 +16,7 @@ import helder.scene.render.PostEffects;
 //   post.lut = Lut.fromImage(device, image);                 // a 256 x 16 strip (helder.image's Image)
 //   post.lut = Lut.of(device, 16, (r, g, b) -> new Vec3(...));   // a grade of the program's own
 //   post.lut.strength = 0.5;                                 // halfway from none to the table
+@:typescript
 class Lut implements PostPass {
 	public final device:Device;
 	// the table's size a side (16, 32)

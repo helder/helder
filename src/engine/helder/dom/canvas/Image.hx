@@ -4,6 +4,7 @@ package helder.dom.canvas;
 // file's path (or a data: URL), and it is decoded (helder.image: PNG,
 // JPEG, GIF, WebP) at once; width, height and complete then say so.
 // loadImage(src) gives one decoded.
+@:typescript
 class Image {
 	public var width(default, null) = 0;
 	public var height(default, null) = 0;

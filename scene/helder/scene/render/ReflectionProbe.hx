@@ -15,6 +15,7 @@ import helder.scene.Node;
 // capture(); never every frame.
 //   var hall = ReflectionProbe.attach(world.node("hall"), new ReflectionProbe(new Vec3(12, 4, 8), 0.5));
 //   hall.node.position = new Vec3(0, 2, 0);
+@:typescript
 class ReflectionProbe {
 	@:noCompletion public static final KIND = new StoreKind<ReflectionProbe>("reflectionProbe");
 

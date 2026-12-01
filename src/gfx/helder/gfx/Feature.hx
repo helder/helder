@@ -5,6 +5,7 @@ package helder.gfx;
 // 11_0: cs_5_0) and GL ES 3.1 (Android's floor) have the first three, and
 // some of them Subgroups; WebGL2 and a GL ES 3.0 context none, the render
 // stages' path (helder.scene's fallbacks) staying theirs.
+@:typescript
 enum abstract Feature(String) {
 	// compute stages (ShaderMath.compute, Device.createComputePipeline,
 	// Encoder.beginCompute ... dispatch), storage buffers (BufferUsage.Storage,

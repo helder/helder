@@ -13,6 +13,7 @@ import helder.scene.render.PbrShader;
 // lightmap read at the second uvs placed in its rectangle, its light the
 // ambient), one a node: a run of instanced draws stops at a lightmapped node.
 // A program without one links none of it.
+@:typescript
 class Lightmaps implements RenderFeature implements RenderFeature.LightmapSource {
 	public final device:Device;
 

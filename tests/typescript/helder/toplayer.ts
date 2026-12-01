@@ -1,6 +1,6 @@
 // The top layer: a modal dialog (:modal, Escape cancels it, its returnValue),
 // popovers (popovertarget, light dismiss by a press outside, the auto stack).
-import { Page } from "helder/ui";
+import {Page} from "helder/engine";
 
 const page = new Page(400, 300);
 document.body.innerHTML = `

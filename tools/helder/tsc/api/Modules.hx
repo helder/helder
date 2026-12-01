@@ -65,7 +65,7 @@ class Modules {
 					var parts = haxe.macro.ExprTools.toString(target).split(".");
 					var field = parts.pop(), path = parts.join(".");
 					var cls = api.find(path);
-					if (cls == null) cls = api.add(path, Context.getType(path), [], mod);
+					if (cls == null) cls = api.add(path, typeOf(path), [], mod);
 					if (cls.only != null && cls.only.indexOf(field) < 0) cls.only.push(field);
 					if (mod.classes.indexOf(cls) < 0) mod.classes.push(cls);
 					cls.refresh();
@@ -156,6 +156,19 @@ class Modules {
 			case EConst(CString(s, _)): s;
 			case _: Context.error("helder.typescript: a string expected", e.pos);
 		}
+
+	// a type by its path; a module's functions' class (Module.Module_Fields_,
+	// private) found in its module
+	static function typeOf(path:String):Type {
+		var parts = path.split("."), last = parts.pop();
+		if (StringTools.endsWith(last, "_Fields_"))
+			for (t in Context.getModule(parts.join(".")))
+				switch t {
+					case TInst(_.get() => c, _) if (c.name == last): return t;
+					case _:
+				}
+		return Context.getType(path);
+	}
 
 	// a class's Haxe type path (Module.Name when its module has another name)
 	public static function typePath(c:ClassType):String {

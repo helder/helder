@@ -6,6 +6,7 @@ import helder.os.locale.*;
 import hxmc.Platform;
 #end
 
+@:typescript
 enum abstract Style(String) to String {
 	var Short = "short";
 	var Medium = "medium";
@@ -13,6 +14,7 @@ enum abstract Style(String) to String {
 	var Full = "full";
 }
 
+@:typescript
 typedef NumberOptions = {
 	var ?decimals:Int;
 	var ?percent:Bool;
@@ -20,12 +22,14 @@ typedef NumberOptions = {
 	var ?locale:String;
 }
 
+@:typescript
 typedef DateOptions = {
 	var ?date:Style;
 	var ?time:Style;
 	var ?locale:String;
 }
 
+@:typescript
 class Format {
 	public static function number(x:Float, ?options:NumberOptions):String {
 		var tag = LocaleTag.normalize(options?.locale) ?? Locale.current.peek();

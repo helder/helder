@@ -15,6 +15,7 @@ package helder.scene.input;
 // drag as an axis (TouchDelta: axis 0 x, 1 y; the points dragged over a
 // step times scale), an on-screen stick's axis (Stick: 0 x right, 1 y up),
 // an on-screen button (Button).
+@:typescript
 enum Binding {
 	Key(key:Int);
 	Mouse(button:Int);

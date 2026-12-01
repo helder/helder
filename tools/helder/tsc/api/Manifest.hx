@@ -143,7 +143,8 @@ class Manifest {
 	// a coroutine's member names its wrapper, via: <keep class>_<wrapper>)
 	static function describe(c:ApiClass, t:Types, keep:Array<Expr>, wrappers:Array<Field>, keepIdent:String, pos:Position):Dynamic {
 		var cls = c.cls;
-		var tpath = c.type.split(".");
+		// (a module's functions: named through the module, their class private)
+		var tpath = (cls.kind.match(KModuleFields(_)) ? cls.module : c.type).split(".");
 		var statics:Dynamic = {}, members:Dynamic = {};
 		var self:ComplexType = TPath({
 			pack: cls.pack,

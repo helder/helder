@@ -35,6 +35,7 @@ import helder.ui.scroll.Scrollbars;
 // document's (DocumentAccess). Its styles are compiled ones (CompiledStyles)
 // until the program opens the world (HtmlOpen: the cascade's).
 @:access(helder.ui.box.DocumentView)
+@:typescript
 class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.ScrollHost {
 	public final view:DocumentView;
 	public var document(get, never):Document;

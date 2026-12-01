@@ -270,7 +270,7 @@ and register at their top level:
 
 ```ts
 // examples/ts-todo/todos.test.ts
-import {describe, test, beforeEach, equals} from 'helder/test'
+import {describe, test, beforeEach, equals} from 'helder/test';
 import {added, left} from './todos'
 
 describe('todos', () => {

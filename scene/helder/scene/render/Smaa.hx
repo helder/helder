@@ -9,6 +9,7 @@ package helder.scene.render;
 // a program that sets it on a chain.
 //
 //   post.smaa = new Smaa({threshold: 0.1});
+@:typescript
 class Smaa {
 	// the edges' threshold, of perceptual luma (0.1 SMAA's medium, 0.05 finer)
 	public var threshold:Float;

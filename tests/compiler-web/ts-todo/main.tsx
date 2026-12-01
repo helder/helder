@@ -1,7 +1,7 @@
 // compiler-web's TypeScript program: a title whose text is a literal (the
 // lane patches it), an empty list's text (todos.ts)
-import { signal } from "helder/view";
-import { UiWindow } from "helder/ui";
+import {signal} from "helder/app";
+import {UiWindow} from "helder/app";
 import { shown } from "./todos";
 
 const items = signal<string[]>([]);

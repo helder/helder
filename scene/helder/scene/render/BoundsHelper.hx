@@ -4,6 +4,7 @@ import helder.gfx.Encoder;
 import helder.scene.Node;
 
 // a node's mesh's (or instanced set's) box, in its frame: turned and scaled with it
+@:typescript
 class BoundsHelper extends Helper {
 	public var color:Int;
 

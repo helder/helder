@@ -16,6 +16,7 @@ package helder.scene.render;
 // program that sets it on a chain.
 //
 //   post.ssr = new Ssr({maxDistance: 8, thickness: 0.2});
+@:typescript
 class Ssr {
 	// how much of the reflection is mixed in (1: as Fresnel says)
 	public var intensity:Float;

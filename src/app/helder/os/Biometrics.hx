@@ -4,6 +4,7 @@ package helder.os;
 import hxmc.Platform;
 #end
 
+@:typescript
 enum abstract BiometricKind(String) to String {
 	var None = "none";
 	var Face = "face";
@@ -15,6 +16,7 @@ enum abstract BiometricKind(String) to String {
 // or none is enrolled), and whether the user is verified by it, the
 // system's prompt showing the reason. iOS's Face ID needs helder.json's
 // usage string "faceid"; Android's USE_BIOMETRIC is added to the manifest.
+@:typescript
 class Biometrics {
 	@:typescript public static function kind():BiometricKind {
 		#if (target.name == "hxmc" && !helder.headless)

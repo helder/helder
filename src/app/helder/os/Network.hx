@@ -7,6 +7,7 @@ import helder.view.graph.Signal;
 import hxmc.Platform;
 #end
 
+@:typescript
 enum abstract NetworkKind(String) to String {
 	var None = "none";
 	var Wifi = "wifi";
@@ -17,6 +18,7 @@ enum abstract NetworkKind(String) to String {
 
 // whether the device is online, and through what, sampled about once a
 // second while the app runs and again when it comes back to the foreground
+@:typescript
 class Network {
 	@:typescript public static var online(get, never):Read<Bool>;
 	@:typescript public static var kind(get, never):Read<NetworkKind>;

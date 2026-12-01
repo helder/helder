@@ -5,8 +5,8 @@
 // change and swaps it in, the count going on (a signal: fast refresh keeps
 // it, by where it is made), and the builds counted (keep: a value kept by
 // its key). Edit label.ts while it runs.
-import { signal, effect } from "helder/view";
-import { keep } from "helder/dev";
+import {signal, effect} from "helder/app";
+import {keep} from "helder/app";
 import { label } from "./label";
 
 const builds = keep("builds", () => ({ n: 0 }));

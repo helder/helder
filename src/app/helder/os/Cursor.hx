@@ -3,6 +3,7 @@ package helder.os;
 // The pointer's shape over a window (Window.cursor): the system's own on
 // each platform (X11's cursor font, Win32's IDC_ ones, NSCursor, CSS's names).
 // helder.ui's nodes take it too (Style.cursor, ui's Cursor), with Auto.
+@:typescript
 enum abstract Cursor(String) {
 	// (a node's: its parent's; a window shows Default for it)
 	var Auto = "auto";

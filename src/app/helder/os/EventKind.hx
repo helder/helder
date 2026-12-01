@@ -1,5 +1,6 @@
 package helder.os;
 
+@:typescript
 enum abstract EventKind(String) {
 	var None = "none";
 	// the window's close button: the window stays open until close()

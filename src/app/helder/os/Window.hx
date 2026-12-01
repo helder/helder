@@ -35,6 +35,7 @@ import hxmc.Platform;
 // title the system's), on iOS a UIWindow (helder.platform.apple.IosWindow: the
 // same); on Linux with WAYLAND_DISPLAY set, Wayland's
 // (helder.platform.linux.wayland.WaylandWindow; X11 where it cannot connect, or HELDER_X11=1).
+@:typescript
 class Window {
 	@:typescript public final surface:Surface;
 	// its title bar's text (the browser: the page's title)

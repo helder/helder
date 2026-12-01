@@ -11,5 +11,10 @@
     "platform/web",
     "platform/windows",
     "tools"
-  ]
+  ],
+  "typescript": {
+    "packages": [
+      "helder.async.http"
+    ]
+  }
 }

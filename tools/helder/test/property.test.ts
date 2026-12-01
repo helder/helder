@@ -1,7 +1,8 @@
 // helder/test's properties from TypeScript (natively and as wasm32-wasi):
 // generators composed, a property and a stateful one that hold, a case
 // rejected by assume.
-import {test, equals, assert, property, stateful, assume, gen, int, float, bool, pick, oneOf, array, string, constant, recursive} from "helder/test";
+import {test, equals, assert, property, stateful, assume, gen, int, float, pick, oneOf, array, string, constant, recursive} from "helder/test";
+import {bool} from "helder/js";
 
 type Tree = number | Array<Tree>;
 

@@ -943,7 +943,7 @@ t.cart.items({count: 3});
 ```
 
 ```ts
-import {strings} from 'helder/asset'
+import {strings} from 'helder/app';
 
 const t = strings('locales')
 t.get('title')

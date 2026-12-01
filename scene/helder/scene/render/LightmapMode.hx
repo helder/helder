@@ -1,6 +1,7 @@
 package helder.scene.render;
 
 // what a Lightmap holds: the ambient light alone (the lights added), or all of it
+@:typescript
 enum abstract LightmapMode(String) {
 	var Indirect = "indirect";
 	var All = "all";

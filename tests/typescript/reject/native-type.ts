@@ -1,4 +1,4 @@
-import { native, i32 } from "helder/native";
+import {native, i32} from "helder/js";
 // expect: native-type.ts:5: TSHX001: native.c: parameter s's type is not a C type
 const libc = native.c({
 	fns: {

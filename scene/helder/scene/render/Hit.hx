@@ -14,6 +14,7 @@ import helder.scene.Node;
 // set's instance (-1: a node's mesh). A cast at bounds alone (triangles
 // off, or a primitive with no data on the CPU) gives the box's point, no
 // triangle (-1), the ray's opposite for a normal.
+@:typescript
 class Hit {
 	public var node:Node = Node.NONE;
 	public var distance = 0.0;
@@ -49,6 +50,7 @@ class Hit {
 // The hits of world.raycastAll, nearest first, refilled by each cast: its
 // hits kept between casts (more made only when a cast has more hits than
 // any before it).
+@:typescript
 class HitList {
 	// the last cast's hits
 	public var count(default, null) = 0;
@@ -90,6 +92,7 @@ class HitList {
 // (false: the primitives' bounds alone, Pick.ray's way), their backs too
 // with backfaces, instanced sets (InstancedMesh, Sprites, Text3D) with
 // instances.
+@:typescript
 class RaycastOptions {
 	public var maxDistance = Math.POSITIVE_INFINITY;
 	public var layers = -1;

@@ -1,7 +1,7 @@
 // A store cleared (a screen built again) or let go: the timers and promise
 // continuations set in it before are let go, none runs on the old store;
 // what is set in it after runs
-import { signal, flush } from "helder/view";
+import {signal, flush} from "helder/app";
 import { StoreProbe } from "./test-renderer";
 
 const count = signal(0);

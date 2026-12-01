@@ -73,6 +73,8 @@ class Frontend implements helder.compiler.Plugin {
 			if (Sys.getEnv("HELDER_TS_DEBUG") == "1") Sys.stderr().writeString(haxe.CallStack.toString(haxe.CallStack.exceptionStack()) + "\n");
 			error = Std.string(e);
 		}
+		// (the libraries' declaration classes, made when looked up: helder.tsc.api.Libraries)
+		actx.configMacros.unshift("helder.tsc.api.Libraries.install()");
 		if (api != null) for (m in api.modules) {
 			var parts = m.split(".");
 			actx.classes.push(new core.Globals.GlobalTypePath(parts.slice(0, parts.length - 1), parts[parts.length - 1]));

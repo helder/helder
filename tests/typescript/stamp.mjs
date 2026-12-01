@@ -23,7 +23,7 @@ fs.writeFileSync(main, 'console.log("hello")\n');
 const tops = new Set(JSON.parse(fs.readFileSync('package.json', 'utf8')).haxe.classPath.map((c) => c.split('/')[0]));
 for (const d of [...tops, 'package.json']) fs.cpSync(d, `${work}/repo/${d}`, {recursive: true});
 
-const doc = 'src/app/helder/view/TypeScript.hx', dts = 'src/app/helder/view/index.d.ts';
+const doc = 'src/app/helder/view/Script.hx', dts = 'src/app/haxe.d.ts';
 function edit(src, from, to) {
 	const f = `${src}/${doc.slice(4)}`;
 	fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(from, to));
@@ -43,9 +43,9 @@ try {
 	assert.equal(stamps().length, 1, 'a stamp written');
 	assert.equal(text(src), fs.readFileSync(dts, 'utf8'), 'the same declarations as the repo\'s');
 	// (stale: a comment the declarations print, edited)
-	edit(src, 'signals,\n// computations', 'signals (edited),\n// computations');
+	edit(src, 'what it reads, read back as written', 'what it reads (edited), read back as written');
 	build(src);
-	assert.match(text(src), /signals \(edited\),/, 'written again after the edit');
+	assert.match(text(src), /what it reads \(edited\),/, 'written again after the edit');
 	// (fresh: nothing written)
 	const before = mtime(src), stamp = fs.readFileSync(`${cache}/declarations/${stamps()[0]}`, 'utf8');
 	build(src);
@@ -54,9 +54,9 @@ try {
 	// (linked into a package's node_modules, its real path the copy's: written)
 	fs.mkdirSync(`${work}/app/node_modules`, {recursive: true});
 	fs.symlinkSync(`${work}/repo`, `${work}/app/node_modules/helder`, 'dir');
-	edit(src, 'signals (edited),', 'signals (linked),');
+	edit(src, 'what it reads (edited),', 'what it reads (linked),');
 	build(`${work}/app/node_modules/helder/src`);
-	assert.match(text(src), /signals \(linked\),/, 'written through a link');
+	assert.match(text(src), /what it reads \(linked\),/, 'written through a link');
 	fs.rmSync(`${work}/app/node_modules/helder`);
 	// (installed: under node_modules, never written)
 	fs.mkdirSync(`${work}/pkg/node_modules`, {recursive: true});

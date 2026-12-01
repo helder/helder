@@ -608,6 +608,7 @@ final class GroupProps {
 //
 //   final row = Style.of({flexDirection: Row, padding: [4, 6], hover: {background: 0xFFF4F4F5}});
 //   final picked = row.with({background: app.accent});  // app: a Theme.load
+@:typescript(opaque)
 final class Style {
 	// what it says, its variants in it
 	public final props:Props;

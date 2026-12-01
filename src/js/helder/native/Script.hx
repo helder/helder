@@ -7,6 +7,7 @@ package helder.native;
 // memory malloc's. A program calls them through helder/native (native.string,
 // native.free...), the lowering for a call's arguments.
 @:hxmc.unsafe(gc)
+@:typescript
 class Script {
 	// s as a NUL-terminated UTF-8 string in C's memory (free it), 0 for null
 	public static function cstring(s:Null<String>):Float {

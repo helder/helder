@@ -18,6 +18,7 @@ import helder.math.Vec4;
 // On a phone: one slice of 4 to 6 steps at half size (samples 4, slices 1).
 // Its options alone: its passes are SsaoPass's, linked by a program that
 // sets it on a chain (post.ao's setter).
+@:typescript
 class Ssao {
 	// how far an occluder reaches (metres)
 	public var radius:Float;

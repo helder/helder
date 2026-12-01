@@ -174,8 +174,8 @@ class Natives {
 			case KindVoidKeyword: return "void";
 			case KindTypeReference if (t.typeName().kind == KindIdentifier):
 				var from = Definitions.Scope.imported(t.file, t.typeName().text);
-				if (from != null && from.module == "helder/native" && TYPES.contains(from.name)) return from.name;
-				if (from != null && from.module == "helder/native" && from.name == "Java") {
+				if (from != null && from.module == "helder/js" && TYPES.contains(from.name)) return from.name;
+				if (from != null && from.module == "helder/js" && from.name == "Java") {
 					var args = t.typeArguments() ?? [];
 					var lit = args.length == 1 && args[0].kind == KindLiteralType ? args[0].literal() : null;
 					if (lit == null || lit.kind != KindStringLiteral) fail(t, 'native.$kind: Java<"a/b/C"> names its class by a string literal');

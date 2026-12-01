@@ -3,8 +3,8 @@
 // thinner cut layers on it (law 4); each piece rises about a crease at its
 // base (law 10). Pieces are data (groups of primitives), drawn by one
 // literal inside the <Scene> (app.tsx).
-import { vec4 } from "helder/gfx";
-import { Vec4 } from "helder/math";
+import {vec4} from "helder/gfx";
+import {Vec4} from "helder/core";
 
 // sRGB hex to the renderer's linear colour
 export function ink(hex: string): Vec4 {

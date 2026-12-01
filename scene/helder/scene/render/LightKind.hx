@@ -1,6 +1,7 @@
 package helder.scene.render;
 
 // what kind of light a Light is
+@:typescript
 enum abstract LightKind(String) {
 	var Directional = "directional";
 	var Point = "point";

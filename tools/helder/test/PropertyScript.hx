@@ -14,6 +14,7 @@ import helder.test.Property;
 // recorded), else its error's text; one that caught a Rejected or an
 // Overran (assume, a filter, a sequence run out) has it thrown again here.
 // Options a property doesn't set are null.
+@:typescript
 class PropertyScript {
 	public static function int(min:Int, max:Int):Choices->Int
 		return genInt(min, max);

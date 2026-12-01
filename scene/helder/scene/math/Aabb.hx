@@ -6,6 +6,7 @@ import helder.math.Vec4;
 
 // An axis-aligned box, min to max (an empty one: min above max, Aabb.empty),
 // immutable as the math types are.
+@:typescript
 @:structInit final class Aabb {
 	public final min:Vec3;
 	public final max:Vec3;

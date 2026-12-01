@@ -69,6 +69,7 @@ import hxmc.unsafe.*;
 // (Android and iOS in the background) the loop still turns; in the browser
 // the page turns it between frames too, and while a hidden tab has none.
 @:hxmc.unsafe(gc)
+@:typescript
 class App {
 	public static var windows(default, null):Array<Window> = [];
 	static var running = false;

@@ -36,6 +36,7 @@ import helder.scene.World;
 // cell's with ClusteredLights. A light casts shadows with Shadows when
 // castShadows (a directional light by default, a point or spot light when
 // asked: Shadows' tiles, within its budget), filtered as shadow says.
+@:typescript
 class Light {
 	@:noCompletion public static final KIND = new StoreKind<Light>("light");
 

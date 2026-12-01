@@ -4,7 +4,7 @@
 // hooks, filters, snapshots and report). Tests register at a file's top
 // level, as bun's and jest's:
 //
-//   import { describe, test, equals, snapshot } from "helder/test";
+//   import {describe, test, equals, snapshot} from "helder/test";
 //
 //   describe("todos", () => {
 //     test("adds", () => equals(add([], "milk").length, 1));
@@ -21,8 +21,8 @@
 // `snapshot` checks a string, or a value shown, against the file's
 // `.snap` beside it (Foo.test.ts's Foo.test.snap; `helder test -u`
 // rewrites it).
-import {Script, Entry, UiScript, PropertyScript, Choices as Draws} from './runner'
-import type {Page} from 'helder/ui'
+import {Script, Entry, UiScript, PropertyScript, Choices as Draws} from '../../haxe'
+import type {Page} from 'helder/engine';
 
 export type { Entry };
 

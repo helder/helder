@@ -16,6 +16,7 @@ import helder.scene.render.PbrAreaShader;
 // a frame without the feature, light an area light as a point light at its
 // centre. No shadows. A frame without area lights draws as before: its
 // variants are compiled only when one is drawn.
+@:typescript
 class AreaLights implements RenderFeature implements RenderFeature.AreaSource {
 	public final device:Device;
 	// the tables (RGBA16F, 64 x 128)

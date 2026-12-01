@@ -12,6 +12,7 @@ package helder.scene.render;
 // alone: its pass is GodRaysPass's, linked by a program that sets it.
 //
 //   post.godRays = new GodRays({intensity: 0.6, decay: 0.96});
+@:typescript
 class GodRays {
 	// how much light the shafts add
 	public var intensity:Float;

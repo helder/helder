@@ -38,6 +38,7 @@ import helder.scene.math.MathTools;
 // turn: a sprite is set with set, setPosition, setSize, setRotation,
 // setCell and setColor. Its bounds (InstancedMesh.bounds: the whole set's,
 // culled by them) are the program's, as an InstancedMesh's.
+@:typescript
 class Sprites extends InstancedMesh {
 	// (a sprite's floats: x, y, z, width, height, rotation, cell, r, g, b)
 	static inline var FIELDS = 10;

@@ -10,6 +10,7 @@ import hxmc.Platform;
 #end
 
 // The device's preferred languages.
+@:typescript
 class Locale {
 	@:typescript public static var current(get, never):Read<String>;
 	static var tag:Null<Signal<String>>;

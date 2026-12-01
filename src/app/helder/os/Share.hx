@@ -1,5 +1,6 @@
 package helder.os;
 
+@:typescript
 class Share {
 	// the system's share sheet of text, a URL and files (paths): whether the
 	// user shared, where the system tells, else whether it was shown

@@ -22,6 +22,7 @@ import helder.text.TextLayout;
 // the browser parses it (an invalid value ignored). The default path is
 // kept in the user units of the transform now: a change of transform moves
 // it, so it stays where it was drawn, as the browser's.
+@:typescript
 class CanvasRenderingContext2D {
 	public var canvas(default, null):Canvas;
 

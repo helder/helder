@@ -1,10 +1,10 @@
 // The scenes of examples/ts-scene, a module of their own so that tests/3d's
 // frames draw them headless (tests/3d/ts/frames.ts).
-import {
-	World, Camera, Light, Renderer, Material, MeshRenderer, Shapes, material, pbr, type Device, type Encoder, type Model, type PbrSurface,
-} from "helder/scene";
-import { sin, vec3, vec4 } from "helder/gfx";
-import { type Vec3, type Vec4 } from "helder/math";
+import {World, Camera, Light, Renderer, Material, MeshRenderer, Shapes, material, pbr} from "helder/scene";
+import type {Device, Encoder} from "helder/gfx";
+import type {Model, PbrSurface} from "helder/scene";
+import {sin, vec3, vec4} from "helder/gfx";
+import type {Vec3, Vec4} from "helder/core";
 
 // The standard material with two of its slots replaced, as examples/glow's
 // (helder/scene's material: compiled with the program into the variants

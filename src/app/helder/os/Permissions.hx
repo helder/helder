@@ -4,6 +4,7 @@ package helder.os;
 import hxmc.Platform;
 #end
 
+@:typescript
 enum abstract Permission(String) to String {
 	var Camera = "camera";
 	var Microphone = "microphone";
@@ -12,6 +13,7 @@ enum abstract Permission(String) to String {
 	var Notify = "notifications";
 }
 
+@:typescript
 enum abstract PermissionStatus(String) to String {
 	var Granted = "granted";
 	var Denied = "denied";
@@ -19,6 +21,7 @@ enum abstract PermissionStatus(String) to String {
 	var Unsupported = "unsupported";
 }
 
+@:typescript
 class Permissions {
 	// Android's manifest permissions of one (photos: READ_MEDIA_IMAGES from
 	// Android 13, READ_EXTERNAL_STORAGE before it; helder.pack.android.Classes

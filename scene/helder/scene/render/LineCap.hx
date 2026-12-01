@@ -1,6 +1,7 @@
 package helder.scene.render;
 
 // a line's ends
+@:typescript
 enum abstract LineCap(String) {
 	var Butt = "butt";
 	var Round = "round";

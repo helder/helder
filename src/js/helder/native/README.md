@@ -6,7 +6,7 @@ COM interfaces and Java methods. The compiler reads their signatures
 from the types and emits the calls with your program.
 
 ```ts
-import {native, i32} from 'helder/native'
+import {native, i32} from 'helder/js';
 
 const libc = native.c({fns: {getpid: (): i32 => 0}})
 console.log(libc.getpid())
@@ -23,7 +23,7 @@ The compiler folds `platform.os`, `platform.target` and `platform.arm`
 and keeps only the selected branch of a condition on them.
 
 ```ts
-import {platform} from 'helder/native/platform'
+import {platform} from 'helder/js/platform';
 
 if (platform.os === 'windows') useWin32()
 else if (platform.os === 'macos') useCocoa()

@@ -24,6 +24,7 @@ import helder.scene.StoreKind;
 // begin and end metres from it: a cluster of nodes swapped for one far
 // off (HLOD). The level is the last camera's: a world drawn by several
 // cameras keeps one level a node.
+@:typescript
 class Lod {
 	@:noCompletion public static final KIND = new StoreKind<Lod>("lod");
 	public static final RANGE = new StoreKind<VisibleRange>("visibleRange");

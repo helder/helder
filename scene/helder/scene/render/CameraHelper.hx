@@ -4,6 +4,7 @@ import helder.gfx.Encoder;
 import helder.scene.Node;
 
 // a node's camera's view volume, at the frame's aspect (or its own, above 0)
+@:typescript
 class CameraHelper extends Helper {
 	public var color:Int;
 	public var aspect:Float;

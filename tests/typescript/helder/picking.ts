@@ -6,10 +6,9 @@
 // along), their enums by name; DebugDraw's calls into its ring, helpers on
 // nodes. (Drawn: the 3d lane's lines, debugdraw, helpers and text3d frames,
 // tests/3d/LineScenes.hx.)
-import { World, Shapes, Geometry, Material, MeshRenderer, Hit, HitList, RaycastOptions, Raycaster, Bvh, Lines, DebugDraw,
-	AxesHelper, BoundsHelper, Helper } from "helder/scene";
-import { vec3 } from "helder/gfx";
-import { Quat } from "helder/math";
+import {World, Shapes, Geometry, Material, MeshRenderer, Hit, HitList, RaycastOptions, Raycaster, Bvh, Lines, DebugDraw, AxesHelper, BoundsHelper, Helper} from "helder/scene";
+import {vec3} from "helder/gfx";
+import {Quat} from "helder/core";
 
 const world = new World("pick");
 const box = world.node("box");

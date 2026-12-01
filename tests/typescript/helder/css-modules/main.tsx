@@ -1,3 +1,4 @@
+import type {} from 'helder/app'
 import styles from './card.module.css'
 import './base.module.css'
 import alias from '@styles/card.module.css'

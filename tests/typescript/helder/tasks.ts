@@ -1,6 +1,6 @@
 // helder.async's tasks from TypeScript (helder/async): each a promise, on
 // the same loop as the program's own timers and promises.
-import { delay } from "helder/async";
+import {delay} from "helder/core";
 
 const t0 = Date.now();
 setTimeout(() => console.log("timer 20 ms"), 20);

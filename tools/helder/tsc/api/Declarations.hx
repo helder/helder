@@ -41,8 +41,9 @@ class Declarations {
 		Context.onAfterInitMacros(() -> run(decls, check, known ?? []));
 
 	static function run(decls:Array<String>, check:Bool, known:Array<String>) {
-		// (helder's modules whose root this install has: scene's ships later)
-		known = [for (k in known) if (k == "" || try Context.resolvePath(k.split(".").join("/") + ".hx") != null catch (_:Dynamic) false) k];
+		// (helder's libraries whose root this install has: scene's ships later)
+		Libraries.install();
+		known = [for (k in known) if (Libraries.has(k)) k];
 		var api = Modules.of(known.concat([for (d in decls) if (known.indexOf(d) < 0) d]));
 		typedefs = new Map();
 		// (the typedefs of the modules' packages their declarations name:
@@ -106,7 +107,13 @@ class Declarations {
 	static function owner(api:Api, b:BaseType):Null<ApiModule> {
 		var best:Null<ApiModule> = null, length = -1;
 		var pack = b.pack.join(".");
+		// (a library's module: what is in its root, helder.tsc.api.Libraries')
+		var file = try sys.FileSystem.fullPath(Context.getPosInfos(b.pos).file) catch (_:Dynamic) "";
+		for (m in owners ?? api.modules)
+			if (StringTools.startsWith(m.decl, Libraries.PACK + ".") && StringTools.startsWith(file, haxe.io.Path.addTrailingSlash(sys.FileSystem.fullPath(m.dir))))
+				return m;
 		for (m in owners ?? api.modules) {
+			if (StringTools.startsWith(m.decl, Libraries.PACK + ".")) continue;
 			var parts = m.decl.split(".");
 			parts.pop();
 			var p = parts.join(".");
@@ -163,8 +170,8 @@ class Declarations {
 			// classes, the TypeScript program's, by value: lower/Haxe.hx's MATH)
 			var math = MATH.get(b.pack.concat([b.name]).join("."));
 			if (math != null) {
-				var names = imports.get("helder/math");
-				if (names == null) imports.set("helder/math", names = []);
+				var names = imports.get("helder/core");
+				if (names == null) imports.set("helder/core", names = []);
 				if (names.indexOf(math) < 0) names.push(math);
 				return math;
 			}

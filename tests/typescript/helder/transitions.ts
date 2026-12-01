@@ -1,6 +1,6 @@
 // CSS transitions on helder's motion clock: a style changed eases from the
 // value it had, ticked by hand (Clock.tick), transitionend at its end.
-import { Page, Clock } from "helder/ui";
+import {Page, Clock} from "helder/engine";
 
 const page = new Page(400, 300);
 const box = document.createElement("div");

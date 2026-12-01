@@ -30,6 +30,7 @@ typedef PlayerOptions = {
 //   p.onLoaded = () -> p.play();
 //   // each frame: var f = p.update(); draw f (helder.media.ui.VideoTexture)
 @:hxmc.unsafe(gc)
+@:typescript
 class Player {
 	// (the frames decoded ahead, the seconds of audio)
 	static inline var AHEAD = 8;

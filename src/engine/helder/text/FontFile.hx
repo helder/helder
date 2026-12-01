@@ -13,6 +13,7 @@ import haxe.ds.Vector;
 // and advances; Variations). CFF2 (variable) outlines are not read:
 // FontFile.parse throws. A glyph's points are read into buffers kept for
 // the next (outline: nothing allocated but a variable instance's deltas).
+@:typescript(opaque)
 class FontFile {
 	public var data(default, null):Bytes;
 	// unique per parsed face (atlas keys)

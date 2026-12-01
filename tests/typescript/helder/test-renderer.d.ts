@@ -5,7 +5,7 @@
 //
 // Generated from helder's Haxe types (helder.tsc.api.Declarations: node
 // tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
-import type {Mat4, Quat, Vec2, Vec3, Vec4} from "helder/math";
+import type {Mat4, Quat, Vec2, Vec3, Vec4} from "helder/core";
 
 declare const __haxe: {TestNode: "TestRenderer.TestNode", MathProbe: "MathProbe", StoreProbe: "StoreProbe", __module: "TestTypeScript"};
 

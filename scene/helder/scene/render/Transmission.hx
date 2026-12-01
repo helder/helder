@@ -24,6 +24,7 @@ import helder.scene.render.PostShader;
 // surface shows the environment refracted through it instead. Its cost: a
 // copy of the frame and its mips (a third more) in the target's format,
 // a pass split in two on the frames that need it (Renderer.split counts them).
+@:typescript
 class Transmission implements RenderFeature implements RenderFeature.TransmissionSource {
 	public final device:Device;
 	var pipeline:Null<Pipeline> = null;

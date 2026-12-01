@@ -5,6 +5,7 @@ import helder.scene.Node;
 
 // a node's light (DebugDraw.light: its direction, range or cone), in its
 // colour unless one is given (-1)
+@:typescript
 class LightHelper extends Helper {
 	public var color:Int;
 

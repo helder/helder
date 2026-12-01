@@ -49,6 +49,7 @@ import helder.scene.render.PbrShader.output;
 // It is ordinary gfx code: draw records into the caller's encoder, so a
 // program adds its own passes before or after; each camera of a world
 // (split screens, XR's eyes) is a draw of its own.
+@:typescript
 class Renderer {
 	public final device:Device;
 	// the instanced pipelines' two buffers: the mesh's vertices, the instances' matrices

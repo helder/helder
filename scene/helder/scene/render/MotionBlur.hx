@@ -12,6 +12,7 @@ package helder.scene.render;
 //
 //   post.motionBlur = new MotionBlur({strength: 0.5});                 // the camera's
 //   post.motionBlur = new MotionBlur({strength: 0.5, objects: true});  // and each object's
+@:typescript
 class MotionBlur {
 	// the share of the frame's motion blurred (the shutter: 0.5 a half-open
 	// one, 180 degrees; 1 the whole frame's)

@@ -5,8 +5,9 @@
 // TypeScript (Lut.strip, its grade's Vec3 returned into Haxe: the
 // identity's corners), the enums by name (string unions).
 // (Drawn: the 3d lane's frames, tests/3d/EffectScenes.hx.)
-import { World, Ssao, Dof, Outline, Lut, type ToneMap, type Antialias } from "helder/scene";
-import { vec3, vec4 } from "helder/gfx";
+import {World, Ssao, Dof, Outline, Lut} from "helder/scene";
+import type {ToneMap, Antialias} from "helder/scene";
+import {vec3, vec4} from "helder/gfx";
 
 const ao = new Ssao({radius: 0.8, samples: 6});
 console.log(ao.radius, ao.intensity, ao.samples, ao.slices, ao.halfRes, ao.texture === null);

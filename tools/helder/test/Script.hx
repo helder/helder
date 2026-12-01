@@ -10,6 +10,7 @@ import helder.test.Runner;
 // failure recorded already). Positions are "file:line", the call's, which
 // helder's compiler gives each assertion of helder/test (the lowering's
 // Definitions).
+@:typescript
 class Script {
 	// a test file's tests follow, its module evaluated (helder test's main
 	// imports each one after this call)

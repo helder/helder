@@ -15,6 +15,7 @@ import helder.math.Vec3;
 //
 //   var rail = Curve3.catmullRom([a, b, c, d], true);
 //   var p = rail.pointAt(rail.length * 0.25);
+@:typescript
 class Curve3 {
 	// (the arc length table's steps)
 	static inline var DIVISIONS = 200;

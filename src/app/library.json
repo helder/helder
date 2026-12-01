@@ -13,5 +13,16 @@
     "platform/windows",
     "tools",
     "web"
-  ]
+  ],
+  "typescript": {
+    "jsx": [
+      "base"
+    ],
+    "renderers": [
+      "helder.ui.HtmlRenderer"
+    ],
+    "references": [
+      "helder/asset/imports.d.ts"
+    ]
+  }
 }

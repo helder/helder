@@ -512,7 +512,7 @@ import helder.ui.view.UiFlow.VirtualGrid;
 ```
 
 ```tsx
-import {Selection, VirtualGrid} from 'helder/ui'
+import {Selection, VirtualGrid} from 'helder/ui';
 
 const picked = new Selection(i => files()[i].path, () => files().length)
 <VirtualGrid each={files} by={f => f.path} cellWidth={120} cellHeight={90}
@@ -706,7 +706,8 @@ types the action as (a type has no parameter names), and the bodies never
 run. It is plain TypeScript, checked by tsgo as it is written:
 
 ```tsx
-import {actions, type ActionOf, handle, Keymap} from 'helder/ui/actions'
+import {actions, handle, Keymap} from 'helder/ui/actions';
+import type {ActionOf} from 'helder/ui/actions';
 
 export const Viewer = actions('viewer', {
   next() {},
@@ -1024,7 +1025,8 @@ import helder.ui.controls.Standard;
 ```
 
 ```tsx
-import {Button, Checkbox, Switch, Themed, Look} from 'helder/ui'
+import {Button, Checkbox, Themed, Look} from 'helder/ui';
+import {Switch} from 'helder/app';
 
 <Themed look={Look.base}>
   <Button variant="primary" onPress={save}>Save</Button>

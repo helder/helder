@@ -1,7 +1,8 @@
 // helder/os's purchases where there is no store (Linux, wasm32-wasi): none
 // available, a call's promise rejected with its short error; a result's
 // union narrowed by its state.
-import { Purchases, type Purchase, type PurchaseResult } from "helder/os";
+import {Purchases} from "helder/app";
+import type {Purchase, PurchaseResult} from "helder/app";
 
 function label(r: PurchaseResult): string {
 	return r.state === "purchased" ? "bought " + r.purchase.product : r.state;

@@ -2,9 +2,11 @@ package helder.os;
 
 // a folder the user gave the app: its id (kept across launches; the web:
 // the page's while it is open) and its name
+@:typescript
 typedef FolderGrant = {id:String, name:String};
 
 // a folder's entry: its size in bytes, modified in seconds since the epoch (0: not known)
+@:typescript
 typedef FolderEntry = {name:String, folder:Bool, size:Float, modified:Float};
 
 // Folders the user gives the app in the system's folder picker, where an
@@ -19,6 +21,7 @@ typedef FolderEntry = {name:String, folder:Bool, size:Float, modified:Float};
 // "Trips/2024" a folder inside it. Desktops have none: their programs
 // read paths (Places, FileDialog), and a sandboxed Mac app's bookmarks
 // are not here yet.
+@:typescript
 class Folders {
 	@:typescript public static function available():Bool
 		return #if helder.headless false

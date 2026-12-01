@@ -20,6 +20,7 @@ import helder.scene.Node;
 // changes. Its groups alone: its part of the composite is OutlinePass's,
 // linked by a program that sets it on a chain (post.outline's setter);
 // selecting (Outline.select, Selection) links neither.
+@:typescript
 class Outline {
 	// group 1's width in pixels and colour
 	public var width(get, set):Float;

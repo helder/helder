@@ -5,7 +5,7 @@
 // runner has no fetch for the files beside the module (the asset lane's
 // web check reads them).
 // targets: linux-x86_64
-import {bytes, image, loaded, ready} from "helder/asset";
+import {bytes, image, loaded, ready} from "helder/app";
 import pixels from "./files/pixels.png" with {type: "image"};
 
 async function main() {

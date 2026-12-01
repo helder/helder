@@ -1,6 +1,7 @@
 package helder.scene.render;
 
 // where a polyline's segments meet
+@:typescript
 enum abstract LineJoin(String) {
 	var Miter = "miter";
 	var Round = "round";

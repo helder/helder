@@ -26,6 +26,7 @@ import helder.math.Vec4;
 // light reaches the surface differs); the unlit ones read no light. A
 // factory references its model's shader alone, so a program that never
 // calls Material.toon links no toon shader.
+@:typescript
 class Material {
 	static var count = 0;
 
@@ -328,6 +329,7 @@ class Material {
 
 // a map's uvs (Material.textureTransforms): TEXCOORD_0 or _1 (texCoord),
 // turned by rotation (radians), scaled, then moved (KHR_texture_transform)
+@:typescript
 class UvTransform {
 	public var offset:Vec2;
 	public var rotation:Float;

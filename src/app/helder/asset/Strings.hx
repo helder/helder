@@ -9,6 +9,7 @@ typedef StringSource = {
 	var file:Null<String>;
 }
 
+@:typescript
 class Strings {
 	final files = new Map<String, Asset<Map<String, StringMessage>>>();
 	final fallback:String;

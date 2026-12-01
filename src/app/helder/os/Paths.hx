@@ -17,6 +17,7 @@ import hxmc.Platform;
 // id; else the executable's name). HELDER_HOME=dir puts them under dir
 // instead (dir/data/<name>, dir/cache/<name>): a test's run of an app,
 // which keeps out of the user's own (their settings, its Store's).
+@:typescript
 class Paths {
 	static inline var TEMP = 0;
 	static inline var DOCUMENTS = 9;

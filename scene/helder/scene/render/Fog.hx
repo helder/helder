@@ -14,6 +14,7 @@ import helder.math.Vec4;
 // background (to the camera's far plane) and GpuParticles (faded, as they
 // add light) take it; a program's own shaders read it through FrameInfo.fog
 // (color and shape, as PbrShader.fogAmount takes them).
+@:typescript
 class Fog {
 	public var color:Vec3;
 	// per metre (0.02: half gone at 35 m)

@@ -1,11 +1,8 @@
-// What helder/native (src/js/helder/native/index.ts) does around a C call, for
-// TypeScript programs (helder.typescript): helder.native.Script. A program
-// imports helder/native, not this module.
 //
 // Generated from helder's Haxe types (helder.tsc.api.Declarations: node
 // tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
 
-declare const __haxe: {Script: "helder.native.Script", __module: "helder.native.TypeScript"};
+declare const __haxe: {Script: "helder.native.Script", __module: "helder.lib.Js"};
 
 // What helder/native's C calls (native.c, a definition: the lowering's
 // Natives) do around a call where values cross: a string as a C string, a

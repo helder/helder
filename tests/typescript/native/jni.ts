@@ -3,7 +3,7 @@
 // and Build.VERSION (an int, strings), a static method taking a string and
 // returning one, an object made and a method called on it; its line in
 // logcat under the tag hxmc.
-import { native, i32, i64, Java } from "helder/native";
+import {native, i32, i64, Java} from "helder/js";
 
 const Version = native.jni({
 	class: "android.os.Build$VERSION",

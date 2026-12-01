@@ -6,11 +6,9 @@
 // instanced, instanced and normal mapped) and draw what Haxe's draw
 // (tests/3d's ts-glow frame is glow.png). Keep it in step with
 // PbrShader.hx: what one changes the other does.
-import {
-	slots, position, vec2, vec3, vec4, mat4, sample, sampleLevel, dot, cross, normalize, reflect, mix, clamp, smoothstep, pow, min, max, abs,
-	sqrt, floor, fract, step, discard, length, exp, cos, sin, log, inversesqrt, type Texture2D, type UniformArray,
-} from "helder/gfx";
-import { type Vec2, type Vec3, type Vec4, type Mat4 } from "helder/math";
+import {slots, position, vec2, vec3, vec4, mat4, sample, sampleLevel, dot, cross, normalize, reflect, mix, clamp, smoothstep, pow, min, max, abs, sqrt, floor, fract, step, discard, length, exp, cos, sin, log, inversesqrt} from "helder/gfx";
+import type {Texture2D, UniformArray} from "helder/gfx";
+import type {Vec2, Vec3, Vec4, Mat4} from "helder/core";
 
 // the combined vertex: a variant's attributes those it reads, in this order
 export type PbrVertex = {

@@ -3,6 +3,7 @@ package helder.os;
 import helder.os.locale.Cardinals;
 import helder.os.locale.LocaleTag;
 
+@:typescript
 enum abstract PluralCategory(String) to String {
 	var Zero = "zero";
 	var One = "one";
@@ -12,6 +13,7 @@ enum abstract PluralCategory(String) to String {
 	var Other = "other";
 }
 
+@:typescript
 class Plural {
 	public static function category(locale:String, n:Float):PluralCategory
 		return cast Cardinals.select(n, LocaleTag.normalize(locale) ?? "");

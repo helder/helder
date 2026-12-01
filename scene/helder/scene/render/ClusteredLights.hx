@@ -27,6 +27,7 @@ import helder.scene.render.ClusterShader;
 // same test in the same order, so the same lists. Shadowed local lights
 // take part with their tiles (Shadows). The camera is perspective. Nothing
 // is allocated a frame.
+@:typescript
 class ClusteredLights implements RenderFeature implements RenderFeature.ClusterSource {
 	public final device:Device;
 	// the frame's lights it lights with at most

@@ -122,7 +122,7 @@ class TsAssets {
 				if (callee.kind != KindIdentifier) continue;
 				var from = Scope.imported(sf, callee.text);
 				var args = n.arguments() ?? [];
-				if (from == null || from.module != "helder/asset" || !KINDS.contains(from.name) || args.length != 1 || args[0].kind != KindStringLiteral) continue;
+				if (from == null || from.module != "helder/app" || !KINDS.contains(from.name) || args.length != 1 || args[0].kind != KindStringLiteral) continue;
 				out.push({kind: from.name, path: args[0].text, at: n});
 			}
 			for (s in sf.root.statements()) {

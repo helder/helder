@@ -1,6 +1,7 @@
 package helder.os;
 
 // The system's trash (desktop only).
+@:typescript
 class Trash {
 	@:typescript public static function available():Bool
 		return #if (helder.headless) false

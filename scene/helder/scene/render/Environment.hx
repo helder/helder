@@ -36,6 +36,7 @@ import helder.scene.render.EnvironmentShader;
 // light ReflectionProbes and ProbeGrid fall back to); the image itself
 // drawn behind the scene.
 //   var env = Environment.prefilter(device, image.width, image.height, image.rgba); // or prefilterImage(device, mime, bytes)
+@:typescript
 class Environment implements RenderFeature {
 	public final device:Device;
 	public final texture:Texture;

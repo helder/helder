@@ -1,6 +1,7 @@
 package helder.scene.render;
 
 // a line's width: in pixels on the screen, or in the world's units
+@:typescript
 enum abstract LineUnits(String) {
 	var Pixels = "pixels";
 	var World = "world";

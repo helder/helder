@@ -14,6 +14,7 @@ import helder.math.Mat4;
 // its lights' rows). Each light is tested against the cells its sphere's
 // bounds touch (a few of the grid, not all of it); assign allocates
 // nothing.
+@:typescript
 class Clusters {
 	public final tilesX:Int;
 	public final tilesY:Int;

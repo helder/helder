@@ -1,8 +1,8 @@
 // Press feedback: a CSS module's :active transform and colour eased on
 // helder's motion clock (its transitions the cascade's: a module with one
 // opens the world), the transitions that end together in their order.
-import { render } from "helder/view";
-import { Page, Clock } from "helder/ui";
+import {render} from "helder/app";
+import {Page, Clock} from "helder/engine";
 import s from "./press.module.css";
 
 const page = new Page(400, 300);

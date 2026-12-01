@@ -1,6 +1,7 @@
 package helder.scene.render;
 
 // how sprites face the camera (Sprites.mode)
+@:typescript
 enum abstract SpriteMode(String) {
 	// facing the camera, upright on the screen
 	var Spherical = "spherical";

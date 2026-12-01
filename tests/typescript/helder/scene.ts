@@ -3,9 +3,9 @@
 // light, a material's fields and its constructor's defaults, a fixed step.
 // (InputMap's is examples/ts-scene's: it reaches the windows' code, which a
 // static build does not link)
-import { World, Node, Camera, Light, Material, FixedStep } from "helder/scene";
-import { vec3, vec4 } from "helder/gfx";
-import { Quat } from "helder/math";
+import {World, Node, Camera, Light, Material, FixedStep} from "helder/scene";
+import {vec3, vec4} from "helder/gfx";
+import {Quat} from "helder/core";
 
 const world = new World("test");
 const arm = world.node("arm");

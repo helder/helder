@@ -4,6 +4,7 @@ package helder.os;
 import hxmc.Platform;
 #end
 
+@:typescript
 enum abstract DeviceKind(String) to String {
 	var Phone = "phone";
 	var Tablet = "tablet";
@@ -11,6 +12,7 @@ enum abstract DeviceKind(String) to String {
 	var Web = "web";
 }
 
+@:typescript
 typedef DeviceDetails = {
 	var model:String;
 	var manufacturer:String;
@@ -24,6 +26,7 @@ typedef DeviceDetails = {
 // web: the browser's platform) and its version (Linux: the distribution's
 // name and version), and the kind of device. "" where the system does
 // not tell.
+@:typescript
 class DeviceInfo {
 	@:typescript public static function get():DeviceDetails {
 		#if (target.name == "hxmc")

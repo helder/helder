@@ -6,6 +6,7 @@ package helder.view.graph;
 // next flush: reads see the committed value until then). Made by
 // Graph.signal: a value, or a function for a value derived from what it
 // reads that can also be written. Never a function itself.
+@:typescript
 abstract Signal<T>(Node<T>) {
 	@:allow(helder.view.graph) inline function new(n:Node<T>)
 		this = n;

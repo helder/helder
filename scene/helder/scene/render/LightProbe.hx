@@ -11,6 +11,7 @@ import helder.scene.Node;
 // distances; a ProbeGrid that holds the draw comes first. Diffuse light
 // only, a draw's (its centre's) and evaluated at its vertices: nothing
 // per pixel.
+@:typescript
 class LightProbe {
 	@:noCompletion public static final KIND = new StoreKind<LightProbe>("lightProbe");
 

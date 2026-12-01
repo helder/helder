@@ -13,6 +13,7 @@ package helder.scene;
 //     clock.advance(frameSeconds, dt -> world.step(dt));
 //     draw(world, clock.alpha);
 //   }, onEvent);
+@:typescript
 class FixedStep {
 	public final dt:Float;
 	public final maxSteps:Int;

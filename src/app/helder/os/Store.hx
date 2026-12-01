@@ -31,6 +31,7 @@ import hxmc.unsafe.*;
 // stays in memory: what an earlier run, or the user's own app, kept does
 // not change what the run shows, and the run keeps nothing.
 @:hxmc.unsafe(gc)
+@:typescript
 class Store {
 	public final name:String;
 	// the file (the web: "")

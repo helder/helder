@@ -15,6 +15,7 @@ import helder.scene.Node;
 //   var grid = new ProbeGrid(new Vec3(12, 4, 8), 4, 2, 3);
 //   grid.fill(p -> Sh.ofHemisphere(...));
 //   ProbeGrid.attach(world.node("gi"), grid);
+@:typescript
 class ProbeGrid {
 	@:noCompletion public static final KIND = new StoreKind<ProbeGrid>("probeGrid");
 

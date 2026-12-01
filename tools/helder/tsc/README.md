@@ -460,8 +460,8 @@ Their handlers are Haxe's (`helder.dev.KeepDefinition`,
 `helder.asset.AssetCheck`).
 
 ```tsx
-import {signal} from 'helder/view'
-import {UiWindow, Surface} from 'helder/ui'
+import {signal} from 'helder/app';
+import {UiWindow, Surface} from 'helder/app';
 
 const count = signal(0)
 UiWindow.run(<Surface title="Counter">

@@ -1,7 +1,7 @@
 // native.c on macOS (run.mjs runs it there): Core Foundation's C API, a
 // framework by its path: a CFString made from a C string, its length read,
 // released; the absolute time, a double.
-import { native, f64, i64, u32, pointer, cstring } from "helder/native";
+import {native, f64, i64, u32, pointer, cstring} from "helder/js";
 
 const cf = native.c({
 	lib: "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",

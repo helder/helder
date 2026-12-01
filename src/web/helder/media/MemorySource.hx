@@ -3,6 +3,7 @@ package helder.media;
 import haxe.io.Bytes;
 
 // Bytes already in memory as a ByteSource.
+@:typescript
 class MemorySource implements ByteSource {
 	public var size(get, never):Float;
 

@@ -4,7 +4,7 @@
 // path-objects, fill-and-stroke-styles, line-styles, compositing, transformations, drawing-rectangles-to-the-canvas, shadows); its tests' bodies as WPT wrote them. WPT's code is
 // under the 3-Clause BSD License, (c) web-platform-tests contributors.
 // 568 of 675 tests (107 left out: see convert.mjs).
-import { Canvas, Path2D, DOMMatrix, ImageData, CanvasGradient, CanvasPattern, CanvasRenderingContext2D } from "helder/canvas";
+import {Canvas, Path2D, DOMMatrix, ImageData, CanvasGradient, CanvasPattern, CanvasRenderingContext2D} from "helder/engine";
 import { _assert, _assertSame, _assertDifferent, _assertPixel, _assertPixelApprox, assert_throws_js, assert_throws_dom, assert_equals, assert_not_equals, assert_true, assert_false } from "./harness";
 
 export const cases = [

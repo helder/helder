@@ -13,6 +13,7 @@ package helder.scene.render;
 //
 // Model.of's models need none: their materials get the variants of the
 // extensions they use, made when compiling (PhysicalShader).
+@:typescript
 class Physical implements RenderFeature implements RenderFeature.PhysicalSource {
 	final shader:MaterialShader = PhysicalShader.of({
 		sheen: true,

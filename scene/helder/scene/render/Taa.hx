@@ -10,6 +10,7 @@ package helder.scene.render;
 // passes are TaaPass's, linked by a program that sets it on a chain.
 //
 //   post.taa = new Taa({blend: 0.1});
+@:typescript
 class Taa {
 	// the share of each new frame in the history (0.1: about ten frames
 	// gathered; more: quicker to follow, less smooth)

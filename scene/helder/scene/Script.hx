@@ -9,6 +9,7 @@ import helder.math.Quat;
 // accessors and methods, whose Haxe ones are inline (a node is an Int:
 // World), as functions. A node crosses as helder/scene's Node, its id the
 // handle (helder.tsc.lower.Haxe's NODE).
+@:typescript
 class Script {
 	public static function world(n:Node):World
 		return n.world;

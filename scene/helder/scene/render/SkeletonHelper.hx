@@ -4,6 +4,7 @@ import helder.gfx.Encoder;
 import helder.scene.Node;
 
 // a node's skin's bones (its Skin's joints, each to its parent)
+@:typescript
 class SkeletonHelper extends Helper {
 	public var color:Int;
 

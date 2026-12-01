@@ -155,7 +155,8 @@ class TsJobAdapter extends TsAdapter implements JobAdapter {
 		var from = Scope.imported(n.file, name);
 		if (from != null) {
 			var path = project.resolve(from.specifier);
-			var api = path == null || Lambda.exists(project.declarations, d -> d.path == path);
+			// (helder's API: a declaration file, or a library's entry that re-exports one: helder/core's)
+			var api = path == null || Lambda.exists(project.declarations, d -> d.path == path) || StringTools.startsWith(from.module, "helder/");
 			error('a job cannot read `$name`: ' + (api ? "helder's API (it is the main thread's)" : "an import that is not a function"), n);
 		}
 		// (else a global of JavaScript's: Math, JSON, Number...)

@@ -343,7 +343,7 @@ reads uniforms gets a block of them, `Uniforms` (a field each, in the
 order first read; `params.uniforms`), `uniformBytes()` the block with
 their values now, `bind(encoder)` binding it at `uniformBinding`.
 
-In TypeScript, `import {shader, position, vec4, ...} from "helder/gfx"`: the
+In TypeScript, `import {shader, position, vec4, ...} from "helder/gfx";`: the
 same definition with the operators as methods (`a.mul(b)`) and type
 aliases as the structs, compiled to the same text (helder.typescript's
 README): `fragment: (i, p: {tint: Tint, image: Texture2D}) => ...`, its

@@ -13,6 +13,7 @@ import helder.scene.render.LineShader;
 // after the see-through surfaces, those drawn over everything (overlay) last
 // (AfterTransparent). Their points are uploaded once changed; nothing is
 // allocated a frame. DebugDraw draws through it.
+@:typescript
 class LineRenderer implements RenderFeature {
 	public final device:Device;
 	// the last frame's draws (statistics)

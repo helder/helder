@@ -4,7 +4,7 @@
 // component's prop that reads (Read, helder's and the program's) is given as a
 // function of its value; a signal's call is a read, a write or an update by
 // its argument's type.
-import { signal, memo, For, Show, render, flush, Read } from "helder/view";
+import {signal, memo, For, Show, render, flush, Read} from "helder/app";
 import { TestNode } from "./test-renderer";
 
 const count = signal(1);

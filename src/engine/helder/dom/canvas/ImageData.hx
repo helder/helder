@@ -5,6 +5,7 @@ import haxe.io.Bytes;
 // The browser's ImageData: straight RGBA pixels, rows of width. `data`
 // is its bytes (a TypeScript program's Uint8ClampedArray, sharing them:
 // what it writes there putImageData draws); Haxe reads and writes `bytes`.
+@:typescript
 class ImageData {
 	public var width(default, null):Int;
 	public var height(default, null):Int;

@@ -32,6 +32,7 @@ import helder.scene.render.PbrShader.materialInto;
 // the position, normal, roughness and alpha slots alone, a material's own
 // (MaterialShader: its prepass variants, made when it replaces one of
 // those). Nothing is allocated per frame.
+@:typescript
 class ViewBuffers implements RenderFeature implements RenderFeature.ViewSource {
 
 	public final device:Device;

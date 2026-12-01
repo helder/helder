@@ -1,7 +1,7 @@
 // helder/test on itself, from TypeScript (the test lane: natively and as
 // wasm32-wasi): diff and show on JavaScript's values, the assertions that
 // pass, hooks in order, an async test, a snapshot.
-import { describe, test, beforeAll, beforeEach, afterEach, afterAll, assert, equals, notEquals, approx, throws, rejects, require, snapshot, diff, show } from "helder/test";
+import {describe, test, beforeAll, beforeEach, afterEach, afterAll, assert, equals, notEquals, approx, throws, rejects, require, snapshot, diff, show} from "helder/test";
 
 class Point {
 	constructor(readonly x: number, readonly y: number) {}

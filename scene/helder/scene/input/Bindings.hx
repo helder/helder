@@ -3,6 +3,7 @@ package helder.scene.input;
 // InputMap's bindings as functions, for TypeScript programs (helder/scene:
 // a Binding is an enum, which TypeScript does not construct):
 // actions.bind("jump", Bindings.key(0x20)).
+@:typescript
 class Bindings {
 	public static function key(key:Int):Binding
 		return Key(key);

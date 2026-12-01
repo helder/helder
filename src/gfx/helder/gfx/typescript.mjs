@@ -35,7 +35,7 @@ w(`// helder/gfx for TypeScript: written by src/gfx/helder/gfx/typescript.mjs (d
 // x.mul(2), as Haxe's 2 * x prints).
 // Structs are type aliases of object types (their name the struct's).
 
-import { Vec2, Vec3, Vec4, Mat4 } from "helder/math";
+import { Vec2, Vec3, Vec4, Mat4 } from "helder/core";
 
 type Scalar = number;
 `);

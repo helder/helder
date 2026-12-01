@@ -1,7 +1,7 @@
 // with(...) replaces the slots a slot object has (in Haxe: RejectSlotUnknown.hx).
 // expect: shader: the slot object has no slot colour (it has color)
 import {slots, position, vec3, vec4} from "helder/gfx";
-import {type Vec2, type Vec3, type Vec4} from "helder/math";
+import type {Vec2, Vec3, Vec4} from "helder/core";
 
 type V = {pos: Vec2};
 type O = {pos: Vec4};

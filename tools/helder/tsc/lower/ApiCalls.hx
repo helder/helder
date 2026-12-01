@@ -133,7 +133,8 @@ abstract class ApiCalls extends ClassValues {
 						var m = apiClass(c, n);
 						var member = apiMember(m, name, true, n);
 						if (member.mount) return mount(n, member);
-						var made = c.path == "helder.view.graph.Graph" && name == "signalValue" && actual.length == 1 && !hasSpread(actual);
+						var made = (c.path == "helder.view.Script.Script_Fields_" && name == "signal" || c.path == "helder.view.graph.Graph" && name == "signalValue")
+							&& actual.length == 1 && !hasSpread(actual);
 						// (a signal of the program's value: read back as that value, Interop.signal)
 						var r = made ? bridge.call(bridge.interop("signal"), [any(expr(actual[0]))]) : bridge.callStatic(m, member, apiArguments(actual, member.type), where());
 						return dev && made ? hotSignal(n, r) : r;

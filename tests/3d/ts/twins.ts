@@ -2,11 +2,11 @@
 // (the same goldens): every Geometry generator flat and smooth
 // (primitives.png), toon shading under a soft shadow and a point light
 // (toon.png). Each a draw of the frame, its renderer made on device.
-import {
-	World, Camera, Light, Renderer, Material, MeshRenderer, Shapes, Geometry, Curve3, Shadows, type Device, type Encoder, type VertexData,
-} from "helder/scene";
-import { vec2, vec3, vec4 } from "helder/gfx";
-import { Quat } from "helder/math";
+import {World, Camera, Light, Renderer, Material, MeshRenderer, Shapes, Geometry, Curve3, Shadows} from "helder/scene";
+import type {Device, Encoder} from "helder/gfx";
+import type {VertexData} from "helder/scene";
+import {vec2, vec3, vec4} from "helder/gfx";
+import {Quat} from "helder/core";
 
 export function primitives(device: Device): (enc: Encoder) => void {
 	const r = new Renderer(device);

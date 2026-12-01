@@ -17,6 +17,7 @@ import helder.math.Quat;
 // buffer of their own, for normal maps (NormalMaps): drawn without them,
 // the vertices are as any other's. An immutable value: read with
 // position(i), normal(i), uv(i), index(k); transformed makes another.
+@:typescript
 class VertexData {
 	public final vertices:Bytes;
 	public final indices:Bytes;

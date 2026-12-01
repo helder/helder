@@ -1,6 +1,6 @@
 // an attribute given twice: TypeScript's own error (TS17001) before markup's
 // expect: TS17001
-import { UiWindow } from "helder/ui";
+import {UiWindow} from "helder/app";
 
 function Row() {
 	return <button onClick={() => console.log("a")} onClick={() => console.log("b")}>hi</button>;

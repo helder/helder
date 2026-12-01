@@ -16,6 +16,7 @@ import helder.scene.render.GridShader;
 // renderer when first drawn), blended over the scene, depth tested.
 //
 //   GridHelper.attach(world.node("grid"), {size: 10, divisions: 10});
+@:typescript
 class GridHelper extends Helper {
 	public var size:Float;
 	public var divisions:Int;

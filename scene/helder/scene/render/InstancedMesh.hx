@@ -32,6 +32,7 @@ import helder.scene.math.Aabb;
 // instance, the matrix by columns, each of the first three columns' w the
 // colour's channel less 1, the last column's w 1), so a program can also
 // write it directly (data.setFloat, then changed()).
+@:typescript
 class InstancedMesh {
 	@:noCompletion public static final KIND = new StoreKind<InstancedMesh>("instanced");
 	// bytes an instance in data

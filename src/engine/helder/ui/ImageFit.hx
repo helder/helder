@@ -1,6 +1,7 @@
 package helder.ui;
 
 // How an ImageNode's image fills its content box (CSS's object-fit)
+@:typescript
 enum abstract ImageFit(String) {
 	// stretched to the box
 	var Fill = "fill";

@@ -19,6 +19,7 @@ enum abstract TitleBar(String) to String {
 }
 
 // what a point of an inset window is
+@:typescript
 enum abstract TitleHit(String) {
 	var Content = "content";
 	var Drag = "drag";

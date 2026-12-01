@@ -29,6 +29,7 @@ import helder.async.Errors;
 // (SystemDecoder: ImageIO, AImageDecoder): decode reads the file's size only, its pixels decoded where they are first used (an
 // upload, premultiplied as the system draws them) and dropped after, so an
 // image's pixels are never on the heap unless read.
+@:typescript(opaque)
 class Image {
 	public var width(default, null):Int;
 	public var height(default, null):Int;

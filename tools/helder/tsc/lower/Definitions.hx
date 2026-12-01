@@ -30,7 +30,7 @@ class Definitions {
 	];
 
 	// the definitions by module and name
-	static final known = ["helder/gfx" => ["shader"], "helder/dev" => ["keep"], "helder/jobs" => ["job"], "helder/asset" => TsAssets.KINDS, "helder/scene" => ["material"], "helder/test" => [for (k in located.keys()) k]];
+	static final known = ["helder/gfx" => ["shader"], "helder/app" => ["keep"].concat(TsAssets.KINDS), "helder/core" => ["job"], "helder/scene" => ["material"], "helder/test" => [for (k in located.keys()) k]];
 
 	final src:Project;
 	final defined:String->Null<String>;
@@ -56,7 +56,7 @@ class Definitions {
 		var callee = n.expression();
 		if (callee.kind != KindPropertyAccessExpression || callee.expression().kind != KindIdentifier) return null;
 		var from = Scope.imported(callee.file, callee.expression().text);
-		if (from == null || from.module != "helder/native" || from.name != "native") return null;
+		if (from == null || from.module != "helder/js" || from.name != "native") return null;
 		var k = callee.name().text;
 		return k == "c" || k == "objc" || k == "com" || k == "jni" ? k : null;
 	}
@@ -109,7 +109,7 @@ class Definitions {
 			var type = "ts:" + [for (t in n.typeArguments() ?? []) source(t)].join(",");
 			return Keep(slot.key, type, haxe.crypto.Md5.encode(source(init)).substr(0, 8), init);
 		}
-		if (from.module == "helder/asset") {
+		if (from.module == "helder/app" && TsAssets.KINDS.contains(from.name)) {
 			var a = new TsAdapter(src, defined, "Asset." + from.name);
 			if (args.length != 1) a.error("takes the file's path, a string literal", n);
 			var path = new AssetCheck(from.name).generate(a.node(args[0]), a);
@@ -645,7 +645,7 @@ class TsAdapter implements ShaderAdapter {
 			case KindTypeReference if (t.typeName().kind == KindIdentifier):
 				var n = t.typeName().text;
 				var from = Scope.imported(t.file, n);
-				if (from != null && (from.module == "helder/gfx" || from.module == "helder/math"))
+				if (from != null && (from.module == "helder/gfx" || from.module == "helder/core"))
 					return switch from.name {
 						case "Vec2": TVec(2);
 						case "Vec3": TVec(3);
@@ -683,7 +683,7 @@ class TsAdapter implements ShaderAdapter {
 			case KindTypeReference if (t.typeName().kind == KindIdentifier):
 				var n = t.typeName().text;
 				var from = Scope.imported(t.file, n);
-				if (from != null && (from.module == "helder/gfx" || from.module == "helder/math")) return null;
+				if (from != null && (from.module == "helder/gfx" || from.module == "helder/core")) return null;
 				var alias = from != null ? declaration(from.specifier, from.name, KindTypeAliasDeclaration) : Scope.declared(t.file, n, KindTypeAliasDeclaration);
 				alias == null ? null : objectMembers(alias.type());
 			case _: null;

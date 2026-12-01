@@ -2,7 +2,7 @@
 // Uint8ClampedArray sharing its pixels (what the program writes there
 // putImageData draws), a new ImageData over a typed array's bytes,
 // toBuffer's file a Uint8Array.
-import { Canvas, ImageData } from "helder/canvas";
+import {Canvas, ImageData} from "helder/engine";
 
 const canvas = new Canvas(4, 2);
 const ctx = canvas.getContext("2d")!;

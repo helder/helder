@@ -1,9 +1,10 @@
-import { Read, signal } from "helder/view";
-import { Clock } from "helder/ui";
-import { Scene, Effects, Ssao } from "helder/scene/view";
-import { vec3, vec4 } from "helder/gfx";
-import { Quat } from "helder/math";
-import { Renderer, Shadows } from "helder/scene";
+import {Read, signal} from "helder/app";
+import {Clock} from "helder/engine";
+import {Scene, Effects} from "helder/scene/view";
+import {Ssao} from "helder/scene";
+import {vec3, vec4} from "helder/gfx";
+import {Quat} from "helder/core";
+import {Renderer, Shadows} from "helder/scene";
 import { pieces as town, QUAY, LIGHTHOUSE } from "./harbour";
 import { dressing } from "./dressing";
 import { crease, rise, V3 } from "./paper";

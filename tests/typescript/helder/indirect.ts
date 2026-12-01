@@ -6,8 +6,9 @@
 // (ReflectionProbe.weight), area lights' kinds (Light.rectArea, discArea)
 // and a lightmap's modes. (Drawn: the 3d lane's sh, probes, arealight and
 // lightmap frames, tests/3d/IndirectScenes.hx.)
-import { World, Light, Sh, ProbeGrid, LightProbe, ReflectionProbe, Probes, type LightmapMode } from "helder/scene";
-import { vec3 } from "helder/gfx";
+import {World, Light, Sh, ProbeGrid, LightProbe, ReflectionProbe, Probes} from "helder/scene";
+import type {LightmapMode} from "helder/scene";
+import {vec3} from "helder/gfx";
 
 const up = vec3(0, 1, 0), down = vec3(0, -1, 0), side = vec3(1, 0, 0);
 const hemi = Sh.ofHemisphere(vec3(1, 1, 1), vec3(0, 0, 0));

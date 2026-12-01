@@ -13,6 +13,7 @@ import hxmc.unsafe.*;
 //
 //   var level = Fetch.bytes("levels/2.glb");
 //   var map = Fetch.bytes("maps/big.bin", (loaded, total) -> trace(loaded / total));
+@:typescript
 class Fetch {
 	@:typescript @:coroutine public static function bytes(path:String, ?progress:(loaded:Int, total:Int) -> Void):Bytes {
 		#if (hxmc.target == "wasm32-wasi")

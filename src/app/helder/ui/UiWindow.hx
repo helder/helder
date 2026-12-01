@@ -49,6 +49,7 @@ typedef WindowProps = {
 //
 //   UiWindow.run(<Todo/>, {title: "Todo", width: 480, height: 560});
 @:hxmc.unsafe(gc)
+@:typescript
 class UiWindow {
 	public final window:helder.os.Window;
 	#if !helder.soft

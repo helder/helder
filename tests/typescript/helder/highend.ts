@@ -4,7 +4,7 @@
 // device linked). (Drawn: the 3d lane's
 // ssr, taa, smaa, motionblur, godrays and occlusion frames,
 // tests/3d/HighEndScenes.hx.)
-import { World, Ssr, MotionBlur, GodRays, Taa, Smaa, Occlusion } from "helder/scene";
+import {World, Ssr, MotionBlur, GodRays, Taa, Smaa, Occlusion} from "helder/scene";
 
 const ssr = new Ssr({maxDistance: 12, steps: 24});
 console.log(ssr.intensity, ssr.maxDistance, ssr.thickness, ssr.steps, ssr.maxRoughness, ssr.halfRes, ssr.texture === null);

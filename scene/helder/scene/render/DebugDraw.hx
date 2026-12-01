@@ -35,6 +35,7 @@ import helder.scene.math.MathTools;
 // The ring holds capacity segments (set before the first call): calls past
 // it in a frame are dropped (dropped counts them). Several renderers
 // drawing in a frame: the first one's DebugDraw takes them.
+@:typescript
 class DebugDraw implements RenderFeature {
 	// the segments a frame holds (before the first call), and those dropped
 	// past it (the last frame's)

@@ -28,6 +28,7 @@ typedef SettingsOverride = {
 	@:optional var orientation:Orientation;
 }
 
+@:typescript
 enum abstract Contrast(String) to String {
 	var Normal = "normal";
 	var More = "more";
@@ -35,11 +36,13 @@ enum abstract Contrast(String) to String {
 	var Custom = "custom";
 }
 
+@:typescript
 enum abstract Orientation(String) to String {
 	var Portrait = "portrait";
 	var Landscape = "landscape";
 }
 
+@:typescript
 class Settings {
 	@:typescript public static var textScale(get, never):Read<Float>;
 	@:typescript public static var reducedMotion(get, never):Read<Bool>;

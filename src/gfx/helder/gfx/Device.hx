@@ -21,6 +21,7 @@ import helder.dev.Hot;
 // at most), at calls that answer (readPixels, createShader: their errors
 // thrown there), at settle and at dispose.
 @:hxmc.unsafe(gc)
+@:typescript
 final class Device {
 	@:noCompletion public final backend:Backend;
 	public final surface:Surface;

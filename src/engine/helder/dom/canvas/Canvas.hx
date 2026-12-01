@@ -9,6 +9,7 @@ import haxe.io.Bytes;
 // toDataURL()). Code written for the browser's Canvas 2D runs on it.
 // Setting width or height clears it and resets its context, as the
 // browser's.
+@:typescript
 class Canvas {
 	public var width(get, set):Int;
 	public var height(get, set):Int;

@@ -3,10 +3,10 @@
 // the centre, a box turned by a Quat behind it, a vec4 colour; drawn
 // headless, the sphere's spot red and the other side the background. Before
 // SceneRenderer took them as Haxe's values, the run threw (a class cast).
-import { UiWindow, Surface } from "helder/ui";
-import { Scene } from "helder/scene/view";
-import { vec3, vec4 } from "helder/gfx";
-import { Quat } from "helder/math";
+import {UiWindow, Surface} from "helder/app";
+import {Scene} from "helder/scene/view";
+import {vec3, vec4} from "helder/gfx";
+import {Quat} from "helder/core";
 
 UiWindow.run(<Surface title="Props" width={320} height={240}>
 	<Scene flexGrow={1}>

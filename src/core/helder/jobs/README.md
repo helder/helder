@@ -41,7 +41,7 @@ Async.run(task -> {
 In TypeScript (`helder/jobs`), the same definition:
 
 ```ts
-import {job} from 'helder/jobs'
+import {job} from 'helder/core';
 
 const shortest = 3                       // a constant it reads: sent with its input
 function words(t: {text: string}): number {

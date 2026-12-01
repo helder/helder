@@ -24,6 +24,7 @@ import helder.image.Image;
 // <style> element's rules; defs, title and the like are skipped. paint
 // draws it into any Painter as paths (a PDF's vectors), sized as CSS
 // sizes an image (naturalWidth, naturalHeight, ratio).
+@:typescript(opaque)
 class Svg {
 	// the intrinsic size: width and height, else the viewBox's, else 300 by 150
 	public final width:Float;

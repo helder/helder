@@ -15,59 +15,38 @@
     "helder": "tools/helder/cli/run.mjs"
   },
   "exports": {
-    "./view": {
-      "types": "./src/app/helder/view/index.d.ts"
+    "./core": {
+      "types": "./src/core/index.ts"
     },
-    "./ui": {
-      "types": "./src/app/helder/ui/index.d.ts"
-    },
-    "./ui/actions": {
-      "types": "./src/engine/helder/ui/actions/index.ts"
-    },
-    "./canvas": {
-      "types": "./src/engine/helder/canvas/index.d.ts"
-    },
-    "./async": {
-      "types": "./src/core/helder/async/index.d.ts"
-    },
-    "./os": {
-      "types": "./src/app/helder/os/index.d.ts"
-    },
-    "./media": {
-      "types": "./src/web/helder/media/index.d.ts"
+    "./web": {
+      "types": "./src/web/haxe.d.ts"
     },
     "./gfx": {
-      "types": "./src/gfx/helder/gfx/index.ts"
+      "types": "./src/gfx/index.ts"
     },
-    "./math": {
-      "types": "./src/core/helder/math/index.ts"
+    "./engine": {
+      "types": "./src/engine/haxe.d.ts"
     },
-    "./dev": {
-      "types": "./src/app/helder/dev/index.d.ts"
+    "./app": {
+      "types": "./src/app/haxe.d.ts"
     },
-    "./asset": {
-      "types": "./src/app/helder/asset/index.d.ts"
+    "./pdf": {
+      "types": "./src/pdf/haxe.d.ts"
     },
-    "./jobs": {
-      "types": "./src/core/helder/jobs/index.d.ts"
+    "./js": {
+      "types": "./src/js/index.ts"
+    },
+    "./js/platform": {
+      "types": "./src/js/helder/native/platform.ts"
     },
     "./scene": {
       "types": "./scene/helder/scene/index.ts"
     },
-    "./scene/view": {
-      "types": "./scene/helder/scene/view/index.d.ts"
-    },
-    "./native": {
-      "types": "./src/js/helder/native/index.ts"
-    },
-    "./native/platform": {
-      "types": "./src/js/helder/native/platform.ts"
-    },
-    "./compiler/web/client": "./tools/helder/compiler/web/client.mjs",
-    "./compiler/web/preview": "./tools/helder/compiler/web/preview.mjs",
     "./test": {
       "types": "./tools/helder/test/index.ts"
     },
+    "./compiler/web/client": "./tools/helder/compiler/web/client.mjs",
+    "./compiler/web/preview": "./tools/helder/compiler/web/preview.mjs",
     "./tsconfig.json": "./src/js/helder/typescript/tsconfig.json",
     "./package.json": "./package.json"
   },

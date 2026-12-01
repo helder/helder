@@ -3,6 +3,7 @@ package helder.dom.canvas;
 // The browser's DOMMatrix, its 2D part (a to f, m11 to m42): what
 // getTransform gives, setTransform and a pattern's setTransform take. The
 // *Self methods change it, the others return a new one.
+@:typescript
 class DOMMatrix {
 	public var a:Float;
 	public var b:Float;

@@ -5,6 +5,7 @@ import haxe.io.Bytes;
 // The system's photo picker: the images the user picks, each its file's
 // bytes as encoded (JPEG, PNG, HEIC...; helder.image decodes most), at
 // most max (1); none when cancelled. Picking needs no permission.
+@:typescript
 class Photos {
 	// the camera: a photo the user takes, as a JPEG (the web: the file the
 	// browser gives); null when cancelled or where there is no camera

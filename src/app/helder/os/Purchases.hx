@@ -2,6 +2,7 @@ package helder.os;
 
 // (Play has no consumable kind: a one-time product is a nonConsumable, and
 // consume or finish decides)
+@:typescript
 enum abstract ProductKind(String) to String {
 	var Consumable = "consumable";
 	var NonConsumable = "nonConsumable";
@@ -11,6 +12,7 @@ enum abstract ProductKind(String) to String {
 
 // price: the store's own text ("€4,99"); amount: its number; currency: its
 // ISO 4217 code; period: a subscription's, ISO 8601 ("P1M")
+@:typescript
 typedef Product = {
 	id:String,
 	kind:ProductKind,
@@ -27,6 +29,7 @@ typedef Product = {
 // on the device); verified: the store's signature checked on the device
 // (StoreKit's JWS; Play's against the app's license key, false without
 // one); signed: what a server verifies (the JWS; Play's purchase token)
+@:typescript
 typedef Purchase = {
 	id:String,
 	product:String,
@@ -38,6 +41,7 @@ typedef Purchase = {
 	signed:String
 }
 
+@:typescript
 enum abstract PurchaseState(String) to String {
 	var Purchased = "purchased";
 	var Pending = "pending";
@@ -46,6 +50,7 @@ enum abstract PurchaseState(String) to String {
 
 // pending: waiting on someone else (Ask to Buy, a bank), onPurchase gets it later
 @:typescript.type('{state: "purchased"; purchase: Purchase} | {state: "pending"} | {state: "cancelled"}')
+@:typescript
 typedef PurchaseResult = {state:PurchaseState, ?purchase:Purchase}
 
 // In-app purchases: the products the store sells the app, buying one, the
@@ -60,6 +65,7 @@ typedef PurchaseResult = {state:PurchaseState, ?purchase:Purchase}
 //   var r = Purchases.purchase("pro");
 //   if (r.state == Purchased) { unlock("pro"); Purchases.finish(r.purchase); }
 @:helder.apple.framework("HelderStore")
+@:typescript
 class Purchases {
 	// purchases made outside purchase(): renewals, Ask to Buy, other
 	// devices, refunds, one left unfinished; those that came before it was

@@ -20,6 +20,7 @@ import helder.math.Vec4;
 // Lambertian surface reflects: an environment atlas' irradiance row's
 // meaning); pack writes it as the seven vectors a shader evaluates
 // (irradianceOf in PbrShader: Unity's SHAr, SHAg, SHAb, SHBr, SHBg, SHBb, SHC).
+@:typescript
 class Sh {
 	public final coefficients:Array<Float>;
 

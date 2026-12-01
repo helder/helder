@@ -1,5 +1,6 @@
 package helder.os;
 
+@:typescript
 typedef GeoPosition = {
 	var latitude:Float;
 	var longitude:Float;
@@ -19,6 +20,7 @@ typedef GeoPosition = {
 // fix) when it is denied or there is none. Precise false asks for
 // coarse accuracy (Android's ACCESS_COARSE_LOCATION alone; a few
 // kilometres on Apple's), which may answer sooner.
+@:typescript
 class Location {
 	@:typescript @:helder.permission("location") @:coroutine public static function current(?options:{?precise:Bool}):Null<GeoPosition> {
 		var precise = options?.precise ?? true;

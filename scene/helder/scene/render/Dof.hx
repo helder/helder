@@ -24,6 +24,7 @@ import helder.math.Vec4;
 // RGBA16F, half the frame's size; nothing is allocated per frame. Its
 // options alone: its pass is DofPass's, linked by a program that sets it
 // on a chain (post.dof's setter).
+@:typescript
 class Dof {
 	public var mode:DofMode;
 	// focus: the distance in focus (metres); tiltShift: its focus (0: the

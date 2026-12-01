@@ -24,8 +24,8 @@ npm i -D helder@next typescript@next
 Save this counter as `src/main.tsx`:
 
 ```tsx
-import {signal} from 'helder/view'
-import {UiWindow, Surface} from 'helder/ui'
+import {signal} from 'helder/app';
+import {UiWindow, Surface} from 'helder/app';
 
 const count = signal(0)
 

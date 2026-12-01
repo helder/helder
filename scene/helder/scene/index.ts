@@ -4,8 +4,10 @@
 // loop: runtime.d.ts, helder's Haxe classes), with Node, a class of
 // the program's over a node's handle:
 //
-//   import { World, Camera, Light, Renderer, Window, Device, App } from "helder/scene";
-//   import { vec3 } from "helder/gfx";
+//   import {World, Camera, Light, Renderer} from "helder/scene";
+import {Window} from "helder/app";
+import {Device} from "helder/gfx";
+//   import {vec3} from "helder/gfx";
 //
 //   const world = new World("demo");
 //   const eye = world.node("eye");
@@ -34,17 +36,15 @@
 //   const bytes = new Uint8Array(32);
 //   Glow.apply(orb, {glow: bytes});          // orb.shader, its block
 //   Glow.params.glow.write({color: vec4(1, 0.5, 0.2, 1), time: vec4(t, 0, 0, 0)}, bytes);
-import {Script, MaterialShader, type Material} from './runtime';
-import {
-	UniformWriter, TextureSlot, type Params, type Slots, type SlotsDef, type ShaderCode, type VertexBufferLayout,
-	type UniformBlock, type TextureBinding,
-} from "helder/gfx";
-import { type Mat4, type Quat, type Vec3 } from "helder/math";
-import type { World } from './runtime';
+import {Script, MaterialShader, type Material} from '../../haxe';
+import {UniformWriter, TextureSlot} from "helder/gfx";
+import type {Params, Slots, SlotsDef, ShaderCode, VertexBufferLayout, UniformBlock, TextureBinding} from "helder/gfx";
+import type {Mat4, Quat, Vec3} from "helder/core";
+import type { World } from '../../haxe';
 
 
 export {
-  Mesh, Encoder, Binding, World, Camera, Light, Renderer, Shadows, Fog,
+  Mesh, Binding, World, Camera, Light, Renderer, Shadows, Fog,
   Material, UvTransform, Physical, Transmission, MeshRenderer, Shapes,
   Geometry, VertexData, Curve3, InstancedMesh, Sprites, Model, PostProcess,
   Ssao, Dof, Outline, Lut, ViewBuffers, Ssr, MotionBlur, GodRays, Taa, Smaa,
@@ -52,9 +52,12 @@ export {
   BoundsHelper, LightHelper, CameraHelper, SkeletonHelper, Hit, HitList,
   RaycastOptions, Raycaster, Bvh, Text3D, ClusteredLights, Clusters, Lod,
   InstanceCulling, Environment, Sh, LightProbe, ProbeGrid, ReflectionProbe,
-  Probes, Lightmap, Lightmaps, AreaLights, InputMap, Bindings, FixedStep,
-  Device, Surface, Window, App, Event, Aabb, CameraRay
-} from './runtime'
+  Probes, Lightmap, Lightmaps, AreaLights, InputMap, Bindings, FixedStep, Aabb, CameraRay
+} from '../../haxe'
+export {Device, Encoder} from 'helder/gfx'
+export type {Feature, Texture} from 'helder/gfx'
+export {Surface, Window, App, Event} from 'helder/app'
+export type {EventKind} from 'helder/app'
 export type {
   MaterialShader, BoxOptions, CapsuleOptions, CircleOptions, ClusteredOptions,
   ConeOptions, CylinderOptions, ExtrudeOptions, Frames, GodRaysOptions,
@@ -62,10 +65,9 @@ export type {
   LodLevel, MatcapOptions, MaterialOptions, MotionBlurOptions, PhongOptions,
   PlaneOptions, RingOptions, SmaaOptions, SphereOptions, SpritesOptions,
   SsaoOptions, SsrOptions, TaaOptions, Text3DOptions, TextGeometryOptions,
-  ToonOptions, TorusKnotOptions, TorusOptions, TubeOptions, EventKind,
-  Feature, ToneMap, Antialias, DofMode, LineUnits, LineJoin, LineCap,
-  LightKind, LightmapMode, SpriteMode, MaterialBlend, Texture
-} from './runtime'
+  ToonOptions, TorusKnotOptions, TorusOptions, TubeOptions, ToneMap, Antialias, DofMode, LineUnits, LineJoin, LineCap,
+  LightKind, LightmapMode, SpriteMode, MaterialBlend
+} from '../../haxe'
 export {
 	pbr, pbrColor, pbrAlpha, pbrNormal, pbrRoughness, pbrMetalness, pbrEmissive, pbrPosition, pbrDirect, pbrIndirect, reflectance, litSurface, daylight,
 	sunLight, localLight, ambientAt, physicalDirect, physicalIndirect, physicalMetalness, physicalRoughness, physicalEmissive, uvSetOf, layerMap, iorF0,

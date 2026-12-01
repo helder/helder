@@ -42,6 +42,7 @@ import helder.scene.gltf.GltfScene;
 // (PhysicalShader), and no other, so a game whose models have no sheen links
 // no sheen; a model Model.load reads is drawn by Physical's (every
 // extension), when the program uses it.
+@:typescript
 class Model<N, M, A, C> {
 	#if !macro
 	public var doc(default, null):GltfDoc;

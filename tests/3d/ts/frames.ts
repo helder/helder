@@ -9,7 +9,8 @@
 //
 //   frames <scene> <golden.png> <out.png> [--bless]
 import { FrameCheck } from "./frames/frame-check";
-import { loaded, model } from "helder/asset";
+import {loaded} from "helder/app";
+import {model} from "helder/asset";
 import { Glow, Showcase } from "../scenes/scene";
 import { primitives, toon } from "./twins";
 

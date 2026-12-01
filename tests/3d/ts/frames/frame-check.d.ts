@@ -5,7 +5,7 @@
 //
 // Generated from helder's Haxe types (helder.tsc.api.Declarations: node
 // tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
-import type {Device, Encoder} from "helder/scene";
+import type {Device, Encoder} from "helder/gfx";
 
 declare const __haxe: {FrameCheck: "frames.FrameCheck", __module: "frames.FramesTypeScript"};
 

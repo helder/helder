@@ -4,6 +4,7 @@ import helder.ui.Key;
 import helder.ui.Page;
 
 @:noCompletion
+@:typescript
 class UiScript {
 	// a window's document of no window (tests), its text helder's own (the same on every system)
 	public static function headless(width:Float, height:Float):Page {

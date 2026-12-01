@@ -1,6 +1,7 @@
 package helder.scene.render;
 
 // how depth of field's circle grows (Dof.focus, Dof.tiltShift)
+@:typescript
 enum abstract DofMode(String) {
 	var Focus = "focus";
 	var TiltShift = "tilt-shift";

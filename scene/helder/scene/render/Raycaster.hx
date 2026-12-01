@@ -25,6 +25,7 @@ import helder.scene.render.Hit;
 //
 // Skinned and morphed meshes are cast at in their rest pose (Bvh.refit to
 // fit a tree to moved vertices). Pick.ray stays the bounds-only fast path.
+@:typescript
 class Raycaster implements Bvh.BvhSink {
 	// a node's layers (a mask; 1 unless set), which a cast's options.layers picks
 	public static final LAYERS = new StoreKind<Int>("raycastLayers");

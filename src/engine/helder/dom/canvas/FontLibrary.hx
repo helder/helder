@@ -6,6 +6,7 @@ import helder.text.FontFile;
 // registered under a family (their own name, or an alias), chosen by the
 // weight and style the font asks for; families it does not have are the
 // system's (helder.text's SystemFonts).
+@:typescript
 class FontLibrary {
 	static final registered = new Map<String, Array<FontFile>>();
 	static final order:Array<String> = [];

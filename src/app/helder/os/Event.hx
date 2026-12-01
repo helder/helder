@@ -2,6 +2,7 @@ package helder.os;
 
 // One event, preallocated and refilled for each dispatch (App.run): copy
 // what must outlive the callback.
+@:typescript
 class Event {
 	@:typescript public var kind:EventKind = None;
 	@:typescript public var window:Window;

@@ -37,7 +37,7 @@ class Platform {
 	static function isPlatform(n:Node):Bool {
 		if (n.kind != KindIdentifier) return false;
 		var from = Scope.imported(n.file, n.text);
-		return from != null && from.module == "helder/native/platform" && from.name == "platform";
+		return from != null && from.module == "helder/js/platform" && from.name == "platform";
 	}
 
 	// a field of platform: its value

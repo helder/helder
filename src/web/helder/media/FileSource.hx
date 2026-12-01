@@ -7,6 +7,7 @@ import sys.io.FileInput;
 // A local file as a ByteSource: natively, and on wasm32-wasi where the
 // runtime has files (node's WASI; a browser has none: WebSource). Reads
 // do not suspend: a local file's are short.
+@:typescript
 class FileSource implements ByteSource {
 	public var size(get, never):Float;
 

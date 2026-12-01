@@ -1,6 +1,7 @@
 package helder.os;
 
 // a modifier key held with an event (Mods.has)
+@:typescript
 enum abstract Mod(String) {
 	var Shift = "shift";
 	var Control = "control";

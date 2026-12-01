@@ -365,7 +365,7 @@ TypeScript programs import it as `helder/canvas` (`index.d.ts`, made from
 these classes, written again by a TypeScript build when they change):
 
 ```ts
-import {Canvas, FontLibrary} from 'helder/canvas'
+import {Canvas, FontLibrary} from 'helder/engine';
 
 FontLibrary.use('Inter', ['fonts/Inter.ttf'])
 const canvas = new Canvas(320, 200)

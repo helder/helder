@@ -8,6 +8,7 @@ import hxmc.Platform;
 // or now; a tap opens the app and gives onOpen the notification's id,
 // those tapped before it was set given when it is. Asking to show them
 // is Permissions.request(Notify)'s.
+@:typescript
 class Notifications {
 	@:typescript public static var onOpen(default, set):Null<String->Void> = null;
 
