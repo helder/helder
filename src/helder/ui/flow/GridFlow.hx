@@ -232,7 +232,9 @@ class GridFlow implements FormattingContext {
 			}
 		}
 		frags.resize(frag, w + bpx, h + bpy);
-		// (layout containment: no baseline for its parent, Contain 2 §3.2)
+		// (layout containment: no baseline for its parent, Contain 2 §3.2; a scroll container's within its border box, as
+		// LayoutNG clamps it)
+		if (box.style.scrollContainer && !Math.isNaN(baseline)) baseline = Math.max(0, Math.min(baseline, h + bpy));
 		if (!Math.isNaN(baseline) && !box.style.containment.has(Layout)) frags.setBaseline(frag, baseline);
 		var mt = resume != null ? 0 : BlockFlow.res(s.margin[0], cb), mb = broken ? 0 : BlockFlow.res(s.margin[2], cb);
 		box.topPositive = mt > 0 ? mt : 0;

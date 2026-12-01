@@ -327,7 +327,9 @@ class FlexFlow implements FormattingContext {
 			(a.style.position == "fixed" ? fixed : positioned).add(a, frag, bl + pl, bt + pt, [bl + pl, bt + pt, w, h, fx, fy]);
 		}
 		frags.resize(frag, w + bpx, h + bpy);
-		// (layout containment: no baseline for its parent, Contain 2 §3.2)
+		// (layout containment: no baseline for its parent, Contain 2 §3.2; a scroll container's within its border box, as
+		// LayoutNG clamps it)
+		if (box.style.scrollContainer && !Math.isNaN(baseline)) baseline = Math.max(0, Math.min(baseline, h + bpy));
 		if (!Math.isNaN(baseline) && !box.style.containment.has(Layout)) frags.setBaseline(frag, baseline);
 		if (space.lazy != null) for (it in items) if (it.cuts != null) space.lazy.put(it.cuts);
 		// (its margins for its parent: a flex container's don't collapse with its items')
