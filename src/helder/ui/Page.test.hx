@@ -85,6 +85,9 @@ function tests() {
 			page.update();
 			equals(partial, true);
 			equals([top, doc.host.rects(p)[0][1]], [0.0, 0.0]);
+			// (a scroll past what is laid out: laid out to there, not stopped at the cut)
+			page.scrollTo(0, 20000);
+			equals(page.scrollY, 20000.0);
 			var tasks = helder.os.App.tasks, t0 = haxe.Timer.stamp();
 			while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
 				for (f in tasks.copy()) if (!f()) tasks.remove(f);

@@ -309,6 +309,12 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 
 	// The viewport scrolled to (x, y), within the document.
 	public function scrollTo(x:Float, y:Float) {
+		// (past what a long document has laid out: laid out to there first, as a browser's is whole)
+		if (y > docHeight - height && view.partial && view.extend(y + 2 * height)) {
+			stale = true;
+			pending = null;
+			measure();
+		}
 		var nx = Math.max(0, Math.min(x, docWidth - width)), ny = Math.max(0, Math.min(y, docHeight - height));
 		if (nx == scrollX && ny == scrollY) return;
 		scrollX = nx;
