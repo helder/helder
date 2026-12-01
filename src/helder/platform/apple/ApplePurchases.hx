@@ -1,6 +1,6 @@
-package helder.store.apple;
+package helder.platform.apple;
 
-import helder.store.Purchases;
+import helder.os.Purchases;
 #if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
 import hxmc.Platform;
 import hxmc.objc.Block;

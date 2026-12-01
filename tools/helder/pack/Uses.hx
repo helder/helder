@@ -16,7 +16,7 @@ import haxe.macro.Type;
 //   keys set true (helder.os.Paths.documents: the Files app's);
 // - frameworks: a class marked @:helder.apple.framework("<name>"), the
 //   frameworks of helder's an Apple bundle carries (helder.pack.apple.
-//   Frameworks: helder.store.Purchases' HelderStore);
+//   Frameworks: helder.os.Purchases' HelderStore);
 // - permissions: what is asked of a function marked @:helder.permission
 //   (Permissions.status, request; TypeScript's wrapper of it), its first
 //   argument a constant ("camera"), with where; any other argument asks

@@ -1,7 +1,7 @@
-import helder.store.Purchases;
+import helder.os.Purchases;
 #if (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
 import helder.platform.android.Jni;
-import helder.store.android.AndroidPurchases as P;
+import helder.platform.android.AndroidPurchases as P;
 #end
 
 // helder.store's Google Play Billing on a device or emulator
@@ -58,7 +58,7 @@ class BillingCheck {
 	static final JSON = '{"orderId":"GPA.3312-5551-0623-12345","packageName":"org.helder.billingcheck","productId":"coins","purchaseTime":1763700000000,"purchaseState":0,"purchaseToken":"abcdefghijklmnop.AO-J1Oy","quantity":3,"acknowledged":false}';
 
 	// (on the main thread: what each read gave, "ok" when all agree)
-	@:access(helder.store.android.AndroidPurchases) @:hxmc.unsafe(gc)
+	@:access(helder.platform.android.AndroidPurchases) @:hxmc.unsafe(gc)
 	static function fixtures():String {
 		var said = [];
 		helder.platform.android.MainThread.run(() -> try {

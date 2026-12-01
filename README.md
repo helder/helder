@@ -69,7 +69,6 @@ hosted web releases and store uploads.
 | [async](src/helder/async/README.md), [jobs](src/helder/jobs/README.md) | coroutines, sockets, HTTP and WebSocket; work on other threads |
 | [parallel](scene/helder/parallel/README.md) | one body over many items, as SIMD lanes, across threads (and, next, the GPU) |
 | [cli](tools/helder/cli/README.md), [pack](tools/helder/pack/README.md), [test](tools/helder/test/README.md) | the `helder` command, APKs and app bundles without an SDK, tests |
-| [store](src/helder/store/README.md) | in-app purchases on Apple platforms and Android |
 | [headless](tools/helder/headless/README.md) | scripted runs and snapshots |
 | [dev](src/helder/dev/README.md) | live reload, preserved state, logs and inspection |
 | [typescript](tools/helder/tsc/README.md), [compiler](tools/helder/compiler/README.md) | TypeScript and Haxe builds |

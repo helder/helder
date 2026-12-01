@@ -11,7 +11,7 @@ class Os {
 		{name: "app", about: "App.run turning helder.async's loop", run: app},
 		{name: "window", about: "helder.os's windows, menus, input methods and accessibility", run: window},
 		{name: "wayland", about: "helder.os on Wayland under a headless weston", run: wayland},
-		{name: "store", about: "macOS: helder.store in an app bundle", run: store},
+		{name: "store", about: "macOS: helder.os.Purchases in an app bundle", run: store},
 		{name: "os", about: "helder.os Places and Trash", run: placesTrash},
 		{name: "system-images", about: "the system's image and media decoders", run: systemImages},
 		{name: "dbus", about: "the D-Bus client against a real dbus-daemon", run: dbus},

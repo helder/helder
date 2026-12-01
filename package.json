@@ -33,9 +33,6 @@
     "./os": {
       "types": "./src/helder/os/index.d.ts"
     },
-    "./store": {
-      "types": "./src/helder/store/index.d.ts"
-    },
     "./media": {
       "types": "./src/helder/media/index.d.ts"
     },

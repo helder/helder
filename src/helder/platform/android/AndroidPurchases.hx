@@ -1,10 +1,10 @@
-package helder.store.android;
+package helder.platform.android;
 
-import helder.store.Purchases.PurchaseResult;
-import helder.store.Purchases.Purchase;
-import helder.store.Purchases.Product;
+import helder.os.Purchases.PurchaseResult;
+import helder.os.Purchases.Purchase;
+import helder.os.Purchases.Product;
 import haxe.io.Bytes;
-import helder.store.Purchases;
+import helder.os.Purchases;
 #if (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
 import helder.platform.android.Jni;
 import helder.platform.android.MainThread;
@@ -250,7 +250,7 @@ class AndroidPurchases {
 		loop = helder.async.Loop.current();
 		MainThread.post(() -> {
 			function ignore(r:Answer)
-				if (r.error != null) Sys.println('helder.store: ${r.error}');
+				if (r.error != null) Sys.println('helder.os.Purchases: ${r.error}');
 			connect(e -> if (e == null) unfinished(ignore, () -> {}));
 		});
 	}
@@ -540,7 +540,7 @@ class AndroidPurchases {
 			Jni.deleteGlobal(n);
 			try {
 				if (f != null) f(name, a);
-			} catch (e:Dynamic) Sys.println('helder.store: $name: $e');
+			} catch (e:Dynamic) Sys.println('helder.os.Purchases: $name: $e');
 			if (!a.isNull()) Jni.deleteGlobal(a);
 		});
 		return Ptr.nil();

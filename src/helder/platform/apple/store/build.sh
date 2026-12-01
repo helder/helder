@@ -5,9 +5,9 @@
 # x86_64 in one), iOS 15 and macOS 12 at least, -Osize, local symbols and
 # debug info left out, the Swift back-deployment libraries linked in,
 # signed ad hoc by the linker. Then StoreShim.sha256, the source's hash,
-# which the test lane checks (src/helder/store/Purchases.test.hx).
+# which the test lane checks (src/helder/os/Purchases.test.hx).
 # Needs Xcode; the same Xcode gives the same bytes.
-#   sh src/helder/store/apple/build.sh
+#   sh src/helder/platform/apple/store/build.sh
 set -e
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)

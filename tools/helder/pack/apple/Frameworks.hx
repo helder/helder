@@ -7,8 +7,8 @@ import helder.pack.ios.Plist;
 
 // The libraries of helder's that a program's classes need by use
 // (@:helder.apple.framework("<name>"): helder.pack.Uses), prebuilt in
-// helder's src/ (HelderStore: helder.store's StoreKit 2,
-// src/helder/store/apple/<platform>/HelderStore, build.sh's), put into the
+// helder's src/ (HelderStore: helder.os.Purchases' StoreKit 2,
+// src/helder/platform/apple/store/<platform>/HelderStore, build.sh's), put into the
 // app bundle and signed by helder (CodeSign: ad hoc, else by the app's
 // identity), so the app's own seal binds them:
 // - iOS: Frameworks/<name>.framework/ (the App Store takes no loose
@@ -20,7 +20,7 @@ import helder.pack.ios.Plist;
 //   seal names by its slices' cdhashes (helder.cli.Mac; a framework's
 //   versioned layout needs links, which not every host writes).
 class Frameworks {
-	static final KNOWN = ["HelderStore" => {id: "build.helder.store", dir: "helder/store/apple"}];
+	static final KNOWN = ["HelderStore" => {id: "build.helder.store", dir: "helder/platform/apple/store"}];
 
 	#if macro
 	// (helder.cli.Ios and Mac: --macro helder.pack.apple.Frameworks.check();

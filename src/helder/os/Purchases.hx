@@ -1,4 +1,4 @@
-package helder.store;
+package helder.os;
 
 // (Play has no consumable kind: a one-time product is a nonConsumable, and
 // consume or finish decides)
@@ -74,9 +74,9 @@ class Purchases {
 	// pay is known only once connected: true at first, false after)
 	@:typescript public static function available():Bool {
 		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-		return helder.store.apple.ApplePurchases.load();
+		return helder.platform.apple.ApplePurchases.load();
 		#elseif (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		return helder.store.android.AndroidPurchases.available();
+		return helder.platform.android.AndroidPurchases.available();
 		#else
 		return false;
 		#end
@@ -84,9 +84,9 @@ class Purchases {
 
 	@:typescript @:coroutine public static function products(ids:Array<String>):Array<Product> {
 		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-		return [for (p in helder.store.apple.ApplePurchases.products(ids.join("\n"))) product(p)];
+		return [for (p in helder.platform.apple.ApplePurchases.products(ids.join("\n"))) product(p)];
 		#elseif (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		return helder.store.android.AndroidPurchases.products(ids);
+		return helder.platform.android.AndroidPurchases.products(ids);
 		#else
 		throw none();
 		#end
@@ -96,10 +96,10 @@ class Purchases {
 	@:typescript @:coroutine public static function purchase(id:String, ?options:{?account:String}):PurchaseResult {
 		var account = options?.account ?? "";
 		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-		var r = helder.store.apple.ApplePurchases.purchase(id, account);
+		var r = helder.platform.apple.ApplePurchases.purchase(id, account);
 		return r.code == 2 ? {state: Pending} : r.code == 3 ? {state: Cancelled} : {state: Purchased, purchase: of(haxe.Json.parse(r.text))};
 		#elseif (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		return helder.store.android.AndroidPurchases.purchase(id, account);
+		return helder.platform.android.AndroidPurchases.purchase(id, account);
 		#else
 		throw none();
 		#end
@@ -108,9 +108,9 @@ class Purchases {
 	// what the user owns now: non-consumables, active subscriptions
 	@:typescript @:coroutine public static function owned():Array<Purchase> {
 		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-		return [for (p in helder.store.apple.ApplePurchases.owned()) of(p)];
+		return [for (p in helder.platform.apple.ApplePurchases.owned()) of(p)];
 		#elseif (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		return helder.store.android.AndroidPurchases.owned();
+		return helder.platform.android.AndroidPurchases.owned();
 		#else
 		throw none();
 		#end
@@ -120,9 +120,9 @@ class Purchases {
 	@:typescript @:coroutine public static function finish(p:Purchase):Void {
 		var id = p.id;
 		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-		helder.store.apple.ApplePurchases.finish(id);
+		helder.platform.apple.ApplePurchases.finish(id);
 		#elseif (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		helder.store.android.AndroidPurchases.finish(p);
+		helder.platform.android.AndroidPurchases.finish(p);
 		#else
 		throw none();
 		#end
@@ -132,9 +132,9 @@ class Purchases {
 	@:typescript @:coroutine public static function consume(p:Purchase):Void {
 		var id = p.id;
 		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-		helder.store.apple.ApplePurchases.finish(id);
+		helder.platform.apple.ApplePurchases.finish(id);
 		#elseif (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		helder.store.android.AndroidPurchases.consume(p);
+		helder.platform.android.AndroidPurchases.consume(p);
 		#else
 		throw none();
 		#end
@@ -145,9 +145,9 @@ class Purchases {
 	// button's; owned() after it
 	@:typescript @:coroutine public static function restore():Void {
 		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-		helder.store.apple.ApplePurchases.sync();
+		helder.platform.apple.ApplePurchases.sync();
 		#elseif (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		helder.store.android.AndroidPurchases.restore();
+		helder.platform.android.AndroidPurchases.restore();
 		#else
 		throw none();
 		#end
@@ -164,7 +164,7 @@ class Purchases {
 		return f;
 	}
 
-	@:allow(helder.store) static function update(p:Purchase) {
+	@:allow(helder.os, helder.platform) static function update(p:Purchase) {
 		var f = onPurchase;
 		if (f == null) {
 			early.push(p);
@@ -179,7 +179,7 @@ class Purchases {
 	static function none():String
 		return "purchases: not available here";
 
-	@:allow(helder.store) static function product(p:Dynamic):Product {
+	@:allow(helder.os, helder.platform) static function product(p:Dynamic):Product {
 		var o:Product = {
 			id: p.id,
 			kind: p.kind,
@@ -193,7 +193,7 @@ class Purchases {
 		return o;
 	}
 
-	@:allow(helder.store) static function of(p:Dynamic):Purchase {
+	@:allow(helder.os, helder.platform) static function of(p:Dynamic):Purchase {
 		var o:Purchase = {
 			id: p.id,
 			product: p.product,

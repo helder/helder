@@ -1,4 +1,4 @@
-import helder.store.Purchases;
+import helder.os.Purchases;
 
 // helder.store in an app bundle with no StoreKit configuration (the store
 // lane on a Mac, tests/pack/ios.sh on the simulator): the framework found
