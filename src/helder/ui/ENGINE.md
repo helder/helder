@@ -387,6 +387,22 @@ Then gfx as WebGPU, after a research pass; WebGL left open.
   `fetch`, storage. Small helder APIs where the web stops: windows,
   menus, tray and dock, global shortcuts, native backdrops, gestures over
   Pointer Events, actions and keymaps over keyboard events.
+- **Devtools as the Chrome DevTools Protocol (CDP)**, replacing helder's
+  own devtools protocol (helder.dev.Agent, cli/Devtools.hx: JSON-RPC in
+  its own domains, Runtime, Log, Frame and Ui), so Chrome's DevTools
+  inspect and debug a helder app. The relay and the domain model stay;
+  the methods become CDP's: `Target` and `Page` lifecycle (windows as
+  targets), `DOM` and `CSS` (helder.dom's tree, helder.css's matched and
+  computed rules: the Elements and Styles panels), `Overlay` (highlight),
+  `Page.captureScreenshot` and `screencast` (the page's frame), `Input`
+  (Page's pointer and key entry points), `Emulation` (size, scale, the
+  media features), `Accessibility` (access's tree), `Log` and the console.
+  None of these needs a JavaScript engine. Puppeteer and Playwright drive
+  pages through `Runtime.evaluate` and `callFunctionOn` with JavaScript
+  source (locators, waits, element handles), so automating a helder app
+  with them waits on `eval`: the system's engine (JavaScriptCore on Apple,
+  the browser's) or our own (a lean JavaScript-to-Mir path on hxmc's
+  interpreter, no executable memory, one object model with compiled code).
 - **Hot reload as an API** other libraries build on (signals stay as they
   are; React, Preact or Solid on the DOM later). Styles reload in place:
   a changed sheet or CSS module is diffed by rule, and only the elements
