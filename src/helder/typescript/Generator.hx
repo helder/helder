@@ -21,9 +21,9 @@ class Generator {
 	// declare is named as in their own files: a few modules' files are then
 	// the same as all of helder's)
 	public static final MODULES = ["helder.view.TypeScript", "helder.ui.TypeScript", "helder.canvas.TypeScript",
-		"helder.async.TypeScript", "helder.dev.TypeScript", "helder.scenario.TypeScript", "helder.story.TypeScript", "helder.jobs.TypeScript", "helder.asset.TypeScript",
+		"helder.async.TypeScript", "helder.dev.TypeScript", "helder.jobs.TypeScript", "helder.asset.TypeScript",
 		"helder.scene.TypeScript", "helder.test.TypeScript", "helder.native.TypeScript", "helder.os.TypeScript",
-		"helder.store.TypeScript", "helder.media.TypeScript", "helder.markdown.TypeScript"];
+		"helder.store.TypeScript", "helder.media.TypeScript"];
 
 	// the short form's command line
 	public static function direct(args:Array<String>, source:String):Array<String> {

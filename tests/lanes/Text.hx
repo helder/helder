@@ -8,8 +8,7 @@ class Text {
 	public static final LANES:Array<Lane> = [
 		{name: "text", about: "helder.text's rasterizer and layout on Eval", run: text},
 		{name: "system-text", about: "helder.text on the platform's own text stack", run: systemText},
-		{name: "text-quality", about: "helder.text's engine against Core Text's sheets", run: textQuality},
-		{name: "syntax", about: "helder.syntax reading every source file back byte for byte", run: syntaxLane}
+		{name: "text-quality", about: "helder.text's engine against Core Text's sheets", run: textQuality}
 	];
 
 	static function text() {
@@ -40,12 +39,5 @@ class Text {
 	static function textQuality() {
 		native("bin/text-quality/TextQualityCheck", cps(["src", "tests/text"]).concat(["-main", "TextQualityCheck"]), HOST);
 		run(exePath("bin/text-quality/TextQualityCheck", HOST), ["compare", "tests/text/coretext/sheets", "bin/text-quality"]);
-	}
-
-	static function syntaxLane() {
-		var cp = cps(["src", "tests/syntax"]);
-		interp(cp, "Check");
-		exe("bin/syntax/Check", cp.concat(["-main", "Check"]));
-		run(exePath("bin/syntax/Check", HOST), []);
 	}
 }

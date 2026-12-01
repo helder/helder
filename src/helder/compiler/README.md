@@ -169,7 +169,7 @@ TS checked node ─► TS adapter  ──┘
      generated expression.
    - **TS:** by its import. A call of a name imported from one of helder's
      modules that declares definitions (`helder/gfx`'s `shader`,
-     `helder/dev`'s `keep`, `helder/story`'s `story`, `helder/jobs`'s `job`,
+     `helder/dev`'s `keep`, `helder/jobs`'s `job`,
      `helder/asset`'s `image`, `font`, ...: `lower/Definitions.hx`'s table)
      is one, and so is `<object>.variant(...)` of a slot object
      (`helder/gfx`'s `slots`). The API manifest does not mark them: a
@@ -389,14 +389,6 @@ As built (step 4):
   not a dev build is `initial()`. `Hot.keep` is gone. `Hot.save`, `load`
   and `onSnapshot` stay as the state libraries' primitives (signals,
   helder.scene's HotWorld): a program writes `keep`.
-- `story` is `helder.story.Story`'s in Haxe, `helder/story`'s in TS:
-  `story({name, render, seed, store, caption, ...})`, its fields checked
-  where it is written (static ones static, a seed an integer literal, a
-  caption a store screenshot's). A story file's stories are its module-level values
-  (`Stories.of(module)`); `helder publish --dry-run` and the extension list
-  them, `store: true` marks a store screenshot. A release build is `-D
-  helder.release` (helder build's), where the call is null and its
-  argument is not compiled.
 - `job` is `Jobs.job`'s in Haxe, `helder/jobs`'s in TS. One handler,
   `JobDefinition`, checks the input, the result and the constants the
   function reads (TS's: a worker's instance does not run the program's

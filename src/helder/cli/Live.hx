@@ -185,8 +185,7 @@ class Live {
 	final made = new Map<String, {content:String, made:{name:String, sha:String, bytes:Bytes}}>();
 
 	// the sources under the project's roots (bin, node_modules and dotfiles
-	// left out; stories too: Play's build has none, a story's change reaches
-	// the Board through the studio's frames), and the frames file
+	// left out), and the frames file
 	function watch(w:SampledWatcher) {
 		var files = [], dirs = [];
 		function walk(d:String)
@@ -196,14 +195,14 @@ class Live {
 				if (FileSystem.isDirectory(p)) {
 					dirs.push(p);
 					walk(p);
-				} else if ((n.endsWith(".hx") || ~/\.(m|c)?tsx?$/.match(n)) && !~/\.story\.(hx|tsx?)$/.match(n)) files.push(p);
+				} else if ((n.endsWith(".hx") || ~/\.(m|c)?tsx?$/.match(n))) files.push(p);
 			}
 		for (r in roots) {
 			dirs.push(r);
 			walk(r);
 		}
 		if (frames != null) files.push(frames);
-		w.watch(files, dirs, n -> (n.endsWith(".hx") || ~/\.(m|c)?tsx?$/.match(n)) && !~/\.story\.(hx|tsx?)$/.match(n));
+		w.watch(files, dirs, n -> n.endsWith(".hx") || ~/\.(m|c)?tsx?$/.match(n));
 	}
 }
 

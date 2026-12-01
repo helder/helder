@@ -198,30 +198,18 @@ class UiWindow {
 	inline function get_document():helder.dom.Document
 		return page.document;
 
-	// the screen its frames and events run in (its clock, timers and store:
-	// a play window's scenario, helder.scenario.Player); null: the program's
-	public var screen:Null<ScreenContext> = null;
-
 	// (a test's clock: frames of the same steps the same in two runs)
 	@:noCompletion public static var clock:Null<Void->Float> = null;
 
 	// there is something new to draw
 	public function needsFrame():Bool {
-		var now = #if helder.headless helder.async.Time.now #else haxe.Timer.stamp() #end, sc = screen;
-		return sc != null && (sc.animating || sc.nextTimer() <= now) || redraw || page.needsFrame || Clock.active || ScreenContext.main.nextTimer() <= now || capture != null || window.width != drawnW
+		var now = #if helder.headless helder.async.Time.now #else haxe.Timer.stamp() #end;
+		return redraw || page.needsFrame || Clock.active || ScreenContext.main.nextTimer() <= now || capture != null || window.width != drawnW
 			|| window.height != drawnH || window.scale != drawnScale || (Page.accessEpoch != accessSent && accessListening()) #if (!helder.headless && !helder.soft && hxmc.target != "wasm32-wasi") || compositor != null && compositor.moving() #end;
 	}
 
 	// draws a frame (the loop calls it when needsFrame), the clock ticked first
 	public function frame() {
-		var sc = screen;
-		if (sc != null && ScreenContext.current != sc) {
-			sc.run(() -> {
-				frame();
-				true;
-			});
-			return;
-		}
 		Clock.tick(clock != null ? clock() : #if helder.headless helder.async.Time.now #else haxe.Timer.stamp() #end);
 		var s = window.scale, w = window.width, h = window.height;
 		scale = w / Math.max(1, Math.round(w / s));
@@ -402,14 +390,6 @@ class UiWindow {
 
 	// one of the window's events
 	public function handle(e:OsEvent) {
-		var sc = screen;
-		if (sc != null && ScreenContext.current != sc) {
-			sc.run(() -> {
-				handle(e);
-				true;
-			});
-			return;
-		}
 		var k = scale;
 		switch e.kind {
 			case Close:
@@ -458,11 +438,6 @@ class UiWindow {
 	// frames and events until the last closes (on the web it returns, the frames going on).
 	@:typescript public static function run(?content:HtmlView, ?options:WindowProps) {
 		var o:WindowProps = options ?? {};
-		// (a preview host: what it was given kept for its scenarios, no window, no loop)
-		if (Hosting.on) {
-			Hosting.root = {content: content, options: o};
-			return;
-		}
 		open(content, o);
 		loop();
 	}

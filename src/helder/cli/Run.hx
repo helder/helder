@@ -89,19 +89,14 @@ class Run {
 			return 1;
 		}
 		Term.out(Style.header(command, ["helder.run", anonymous ? "anonymous" : '$name.helder.run', e.label()]));
-		// (the Board: the studio's frames; a TypeScript project's scenarios each a place its web build starts at, ?scenario=)
-		var frames = o.has("no-board") ? null : framesFile(o, e), scenarios = [];
-		if (frames != null && e.typescript != null) {
-			var at = Path.directory(e.typescript);
-			scenarios = Scenes.find(at);
-			if (scenarios.length > 0) e.mainAt(Scenes.entry(at, Scenes.SHARE, e.typescript, scenarios, null, 'helder $command'));
-		}
+		// (the Board: the studio's frames)
+		var frames = o.has("no-board") ? null : framesFile(o, e);
 		var dir = Entry.clean('${e.root}/bin/run/${e.name}');
 		// (a share's write key, kept beside the studio's frames: the same link's next version, live)
 		var keep = (frames != null ? Path.directory(frames) : '${e.root}/bin/studio/${e.name}') + "/share.json";
 		var live = anonymous && o.has("live");
 		var r:Release = {
-			o: o, e: e, cfg: cfg, run: run, name: name, anonymous: anonymous, auth: auth, dir: dir, frames: frames, scenarios: scenarios,
+			o: o, e: e, cfg: cfg, run: run, name: name, anonymous: anonymous, auth: auth, dir: dir, frames: frames,
 			literals: live ? Entry.clean('${e.root}/bin/run/${e.name}.literals') : null,
 			kept: anonymous && !o.has("new") && !dry ? kept(keep) : null, icon: null, shots: [], dry: dry
 		};
@@ -164,8 +159,8 @@ class Run {
 			var a = helder.ui.draw.FrameArchive.decode(File.getBytes(frames));
 			if (a == null) throw '$frames: not a frames file of this helder (the studio writes it again)';
 			File.saveBytes('$dir/_helder/frames.hframes', a.portable(16 * 1024 * 1024, null, PICTURES).encode());
-			Term.out(Style.status("board", Info, '${a.names().length} scenes' + Style.dim(Style.sep() + '${r.scenarios.length} to play from' + Style.sep() + frames)));
-			{frames: "_helder/frames.hframes", scenarios: [for (s in r.scenarios) s.name]};
+			Term.out(Style.status("board", Info, '${a.names().length} scenes' + Style.dim(Style.sep() + frames)));
+			{frames: "_helder/frames.hframes"};
 		};
 		var files = list(dir, "");
 		var total = 0;
@@ -274,15 +269,10 @@ class Run {
 		return best;
 	}
 
-	// helder.run's page shows at most this many screenshots
-	public static inline var SCREENSHOTS = 8;
-
 	// the release's screenshots under _helder/: helder.json's run.screenshots
-	// (files named, an override), else the stories with store: true (the
-	// stores' screenshots, helder.story.StoreShots: the same stories at a
+	// (files named, an override), else one of the program taken headless (a
 	// window's size, 1280x800, or a phone's, 390x844 at 2x, when the app is
-	// portrait; no caption band; in their order, at most SCREENSHOTS), else
-	// one of the program taken headless (that size), else none
+	// portrait), else none
 	@:coroutine static function screenshots(o:Options, e:Entry, run:Null<HelderJson.RunConfig>, dir:String):Array<String> {
 		var named = run?.screenshots;
 		if (named != null) return [
@@ -296,20 +286,6 @@ class Run {
 		];
 		if (o.has("no-screenshot")) return [];
 		var portrait = (e.config?.orientation : Null<String>) == "portrait";
-		// (the stories, built for this machine)
-		var host = Entry.resolve(o.entry);
-		var stories = Shots.find(host, false);
-		if (stories.stores > 0) {
-			var at = Entry.clean('${e.root}/bin/shots/run');
-			var list = Shots.web(host, at, portrait ? 780 : 1280, portrait ? 1688 : 800, portrait ? 2 : 1, SCREENSHOTS);
-			var out = [for (k => s in list) {
-				var to = '_helder/shot-${k + 1}.png';
-				File.copy('$at/${s.file}', '$dir/$to');
-				to;
-			}];
-			Term.out(Style.status("screenshots", Info, '${out.length} of the stories' + Style.dim(Style.sep() + [for (s in list) s.story].join(", "))));
-			return out;
-		}
 		var file = '$dir/_helder/shot-1.png';
 		try {
 			var h = Options.parse("run", [o.entry ?? ".", "--headless", "--snap", file, "--at", "2", "--size", portrait ? "390x844" : "1280x800"].concat(portrait ? ["--scale", "2"] : []));
@@ -317,7 +293,7 @@ class Run {
 			Sys.putEnv("HELDER_CONTROLS", "none");
 			if (HeadlessCommand.run(h, Entry.of(h)) == 0 && FileSystem.exists(file)) return ["_helder/shot-1.png"];
 		} catch (err:Dynamic) {}
-		Term.err(Style.status("warning", Warn, "no screenshot of the program (its page shows its icon): mark stories store: true (helder.story) or name images in helder.json's run.screenshots"));
+		Term.err(Style.status("warning", Warn, "no screenshot of the program (its page shows its icon): name images in helder.json's run.screenshots"));
 		return [];
 	}
 
@@ -497,7 +473,6 @@ typedef Release = {
 	auth:Null<String>,
 	dir:String,
 	frames:Null<String>,
-	scenarios:Array<{name:String, binding:String, file:String}>,
 	literals:Null<String>,
 	kept:Null<{name:String, url:String, key:String}>,
 	icon:Null<String>,

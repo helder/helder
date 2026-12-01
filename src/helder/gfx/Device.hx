@@ -395,8 +395,8 @@ final class Device {
 		c.end();
 	}
 
-	// ---- shared textures (helder.story's native preview host: its frames
-	// drawn into textures another process samples, without copies)
+	// ---- shared textures (a preview host's frames drawn into textures
+	// another process samples, without copies)
 	//
 	// sharing: how this device shares a texture with another process:
 	// "iosurface" (Metal: an IOSurface, found by its id), "dxgi" (Direct3D 11:
@@ -442,7 +442,7 @@ final class Device {
 	// first draw that samples it to endFrame; Metal and GL rely on the
 	// producer's frame being complete before it hands the handle over (its
 	// endFrame waits for the GPU) and on the producer not drawing into a
-	// texture this one samples (helder.story's buffers)
+	// texture this one samples
 	@:noCompletion public function openShared(handle:String, width:Int, height:Int):Null<Texture> {
 		var id = threaded ? ++textureIds : 0, opened = 0;
 		answer(r -> r.make(r.textures, id, opened = r.impl.openShared(handle, width, height)));

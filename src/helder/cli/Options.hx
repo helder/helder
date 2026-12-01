@@ -139,19 +139,6 @@ class Options {
 			],
 		},
 		{
-			name: "pdf",
-			usage: "<input.html> [-o out.pdf] [options]",
-			about: "an HTML document laid out on pages (CSS Paged Media) and written as a PDF: its text, outline and links",
-			entry: false,
-			common: ["out"],
-			own: [
-				{key: "base-url", names: ["--base-url"], value: "<url>", about: "what its sheets, images, fonts and links resolve against (default: the file's)"},
-				{key: "media", names: ["--media"], value: "<print|screen>", about: "what @media matches (default: print)"},
-				{key: "stylesheet", names: ["--stylesheet"], value: "<css>", about: "a user style sheet under the document's (several: in order)"},
-			],
-			notes: ["its sheets, images and fonts are read from files; http(s) ones are not loaded yet (reported)", "-o: the PDF's path (default: the input's, .pdf)"],
-		},
-		{
 			name: "inspect",
 			usage: "[dir] [options]",
 			about: "a running helder dev's program: its ui tree, state, log or frames",
@@ -168,7 +155,7 @@ class Options {
 		},
 		{
 			name: "publish",
-			usage: "[entry] [--run | --play | --testflight | --notarize | --screenshots | --listing | --pull] [options]",
+			usage: "[entry] [--run | --play | --testflight | --notarize | --listing | --pull] [options]",
 			about: "a release built, signed and uploaded: helder.run, Google Play's track, TestFlight, or Apple's notary service (none: every destination helder.json names)",
 			entry: true,
 			common: ["out"],
@@ -184,13 +171,11 @@ class Options {
 				{key: "track", names: ["--track"], value: "<t>", about: "Play's track: internal (the default), alpha, beta, production"},
 				{key: "draft", names: ["--draft"], about: "Play's release a draft (an app never published)"},
 				{key: "dry-run", names: ["--dry-run"], about: "built and signed, what is there read, what would change printed; nothing uploaded"},
-				{key: "screenshots", names: ["--screenshots"], about: "the stories with store: true rendered at the stores' sizes, the review sheet (bin/store)"},
-				{key: "listing", names: ["--listing"], about: "the stores' pages (--play, --testflight: one; else both): helder.json's listing (the text) and the screenshots, what changed; never a build"},
+				{key: "listing", names: ["--listing"], about: "the stores' pages (--play, --testflight: one; else both): helder.json's listing, what changed; never a build"},
 				{key: "submit", names: ["--submit"], about: "--testflight: the build, once processed, on the App Store version (listing.notes its whatsNew) and sent for App Review"},
 				{key: "create-version", names: ["--create-version"], about: "--listing, --submit: the App Store version made (or the one being prepared renamed) when helder.json's is not being prepared"},
 				{key: "pull", names: ["--pull"], about: "the stores' listing text printed as helder.json's listing (--play, --testflight: one; else both), to adopt an app"},
-				{key: "locale", names: ["--locale"], value: "<l>", about: "the listing's language (en-US)"},
-				{key: "no-screenshot", names: ["--no-screenshot"], about: "--listing: the text alone, the stores' screenshots left as they are; --run: no screenshots rendered (the store stories, or one of the program) when helder.json's run.screenshots names none"},
+				{key: "no-screenshot", names: ["--no-screenshot"], about: "--run: no screenshot of the program taken when helder.json's run.screenshots names none"},
 				{key: "frames", names: ["--frames"], value: "<file>", about: "--run: the frames file its Board draws (default: the studio's, bin/studio/<project>/frames.hframes)"},
 				{key: "no-board", names: ["--no-board"], about: "--run: no frames uploaded: the app alone, no Board"},
 			],
@@ -225,7 +210,7 @@ class Options {
 			entry: true,
 			common: [],
 			own: [
-				{key: "no-screenshot", names: ["--no-screenshot"], about: "no screenshots rendered for its page (the store stories, or one of the program)"},
+				{key: "no-screenshot", names: ["--no-screenshot"], about: "no screenshot of the program taken for its page"},
 				{key: "frames", names: ["--frames"], value: "<file>", about: "the frames file its Board draws (default: the studio's, bin/studio/<project>/frames.hframes)"},
 				{key: "no-board", names: ["--no-board"], about: "no frames uploaded: the app alone, no Board"},
 				{key: "live", names: ["--live"], about: "kept live while it runs: a save of live literals patched in Play, any other edit built and shared as the link's next version, the studio's frames swapped into the Board"},
@@ -402,8 +387,6 @@ class Options {
 			if (p != null && isTarget(p) && !exists(p)) throw usage('`$p` is a target: use --target $p');
 		} else if (command == "inspect" || command == "migrate" || command == "new") {
 			if (positionals.length > 1) throw usage('one directory, not ${positionals.join(" and ")}');
-		} else if (command == "pdf") {
-			if (positionals.length != 1) throw usage(positionals.length == 0 ? 'an HTML file to write as a PDF' : 'one HTML file, not ${positionals.join(" and ")}', true);
 		} else if (command != "test" && positionals.length > 0) {
 			throw usage('unexpected argument ${positionals[0]}', true);
 		}

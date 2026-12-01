@@ -47,7 +47,7 @@ using StringTools;
 // Split by lifetime: --play and --testflight send the build and what is
 // the build's (listing.notes: Play's release notes, the App Store's
 // whatsNew with --submit), never the store page; --listing the store page
-// (Listing) and the screenshots, never a build. --pull prints the stores'
+// (Listing), never a build. --pull prints the stores'
 // listing text as helder.json's.
 class Publish {
 	public static inline var PLAY = "https://androidpublisher.googleapis.com";
@@ -55,18 +55,17 @@ class Publish {
 
 	@:coroutine public static function run(o:Options):Int {
 		if (o.has("run")) {
-			if (o.has("play") || o.has("testflight") || o.has("notarize") || o.has("screenshots") || o.has("listing") || o.has("pull")) {
+			if (o.has("play") || o.has("testflight") || o.has("notarize") || o.has("listing") || o.has("pull")) {
 				Term.err(Style.usage("helder publish: --run alone (each destination is its own publish)"));
 				return 2;
 			}
 			return Run.publish(o);
 		}
-		if (!Lambda.exists(["play", "testflight", "notarize", "screenshots", "listing", "pull"], k -> o.has(k))) return every(o);
-		var play = o.has("play"), testflight = o.has("testflight"), shots = o.has("screenshots"), listing = o.has("listing"), notarize = o.has("notarize"),
+		if (!Lambda.exists(["play", "testflight", "notarize", "listing", "pull"], k -> o.has(k))) return every(o);
+		var play = o.has("play"), testflight = o.has("testflight"), listing = o.has("listing"), notarize = o.has("notarize"),
 			pull = o.has("pull");
-		if (!pull && !shots && !listing && !notarize && play == testflight || notarize && (play || testflight || shots || listing || pull)
-			|| pull && (shots || listing)) {
-			Term.err(Style.usage("helder publish: --play or --testflight, --notarize, or --screenshots, --listing, --pull (helder publish --help)"));
+		if (!pull && !listing && !notarize && play == testflight || notarize && (play || testflight || listing || pull) || pull && listing) {
+			Term.err(Style.usage("helder publish: --play or --testflight, --notarize, or --listing, --pull (helder publish --help)"));
 			return 2;
 		}
 		if (o.has("create-version") && !(listing || testflight && o.has("submit"))) {
@@ -92,23 +91,15 @@ class Publish {
 			Term.err(Style.status("error", Fail, Std.string(err)));
 			1;
 		}
-		if (shots || listing) return try {
-			Term.out(Style.header("publish", [listing ? "store listings" : "store screenshots", e.main]));
-			var dir = "bin/store", cfg:Manifest.AppConfig = e.config;
-			var both = !play && !testflight, toPlay = listing && (play || both), toAsc = listing && (testflight || both);
-			// (all that can be checked before the first request: the text, the language, then the images)
-			var locale = o.value("locale") ?? "en-US";
-			if (listing) Listing.validate(cfg?.listing, e.root);
-			for (s in [toPlay ? "play" : null, toAsc ? "appStore" : null])
-				if (s != null && Listing.code(locale, s) == null) throw '--locale $locale: not ${s == "play" ? "a Google Play language" : "an App Store locale"}';
-			// (--listing --no-screenshot: the text alone, the stores' screenshots left as they are)
-			var list = listing && o.has("no-screenshot") ? [] : screenshots(e, dir, App.android(e.name, e.config).orientation == "landscape");
-			Listing.images(list, dir);
+		if (listing) return try {
+			Term.out(Style.header("publish", ["store listings", e.main]));
+			var cfg:Manifest.AppConfig = e.config;
+			var both = !play && !testflight, toPlay = play || both, toAsc = testflight || both;
+			// (all that can be checked before the first request)
+			Listing.validate(cfg?.listing, e.root);
 			var sa = toPlay ? serviceAccount(e) : null, key = toAsc ? ascKey() : null;
-			var changes = [];
-			if (toPlay) changes = changes.concat(playListing(e, dir, list, App.android(e.name, e.config).id, Listing.code(locale, "play"), dry, sa));
-			if (toAsc) changes = changes.concat(ascListing(e, dir, list, App.ios(e.name, e.config), Listing.code(locale, "appStore"), dry, key, o.has("create-version")));
-			review(dir, list, listing ? changes : null, dry);
+			if (toPlay) playListing(e, App.android(e.name, e.config).id, dry, sa);
+			if (toAsc) ascListing(e, App.ios(e.name, e.config), dry, key, o.has("create-version"));
 			0;
 		} catch (err:Dynamic) {
 			Term.err(Style.status("error", Fail, Std.string(err)));
@@ -419,72 +410,20 @@ class Publish {
 		if (plan != null) Listing.submit(api, () -> ascToken(k), app, version, build, false, plan, upload.id);
 	}
 
-	// ---- store screenshots (helder.story.StoreShots, built and run by Shots)
-
-	@:coroutine public static function screenshots(e:Entry, dir:String, landscape:Bool):Array<Dynamic> {
-		var list = Shots.store(e, dir, landscape);
-		// (Google Play's icon: the app's, 512 pixels, opaque)
-		var png = try new Icons(e.config, e.root).ios(512) catch (_:Dynamic) null;
-		if (png != null) {
-			TestCommand.mkdirs('$dir/android-icon');
-			File.saveBytes('$dir/android-icon/icon.png', png);
-			list.push({
-				file: "android-icon/icon.png", size: "android-icon", store: "android", type: "icon", story: "the app's icon", caption: null, width: 512, height: 512,
-				sha256: haxe.crypto.Sha256.make(png).toHex(), md5: haxe.crypto.Md5.make(png).toHex()
-			});
-			File.saveContent('$dir/shots.json', haxe.Json.stringify(list, null, "  "));
-		}
-		Term.out(Style.status("rendered", Ok, '${[for (s in list) if (s.type != "icon") s].length} screenshots in $dir'));
-		return list;
-	}
-
-	// the review sheet: every screenshot by store size, its story, caption,
-	// size and hash, and what would change in the stores (changes; null: not compared)
-	static function review(dir:String, list:Array<Dynamic>, changes:Null<Array<String>>, dry:Bool) {
-		var esc = StringTools.htmlEscape;
-		var h = ['<!doctype html><meta charset="utf-8"><title>Store screenshots</title>',
-			'<style>body{font:14px system-ui;margin:24px;background:#f4f4f5}figure{display:inline-block;margin:8px;vertical-align:top;background:#fff;padding:8px;border-radius:8px}img{height:360px;display:block}figcaption{font-size:12px;color:#52525b;max-width:260px}code{font-size:11px}</style>',
-			'<h1>Store screenshots</h1>'];
-		if (changes != null) {
-			h.push('<h2>${dry ? "What would change" : "What changed"} in the stores</h2><ul>');
-			for (c in changes) h.push('<li>${esc(c)}</li>');
-			if (changes.length == 0) h.push("<li>nothing: the stores have these screenshots</li>");
-			h.push("</ul>");
-		}
-		var sizes = [];
-		for (s in list) if (!sizes.contains(s.size)) sizes.push(s.size);
-		for (size in sizes) {
-			h.push('<h2>${esc(size)}</h2>');
-			for (s in list) if (s.size == size)
-				h.push('<figure><img src="${esc(s.file)}"><figcaption>${esc(s.story)}${s.caption == null ? "" : " &middot; " + esc(s.caption)}<br>${s.width}x${s.height}<br><code>${s.sha256.substr(0, 16)}</code></figcaption></figure>');
-		}
-		File.saveContent('$dir/review.html', h.join("\n"));
-		Term.out(Style.status("review", Info, Style.path('$dir/review.html')));
-	}
-
 	// Google Play's store page, in one edit committed at the end (any
 	// failure: the edit deleted, the store as it was): Listing.play's
-	// details and listings, then each image type of the language
-	// (Listing.playImages: authoritative, by SHA-256 in order); Play keeps
-	// no image of a language without a listing, so that is refused. The
-	// data safety form after it (its own call, no edit)
-	@:coroutine public static function playListing(e:Entry, dir:String, list:Array<Dynamic>, pkg:String, lang:String, dry:Bool, sa:Dynamic):Array<String> {
+	// details and listings. The data safety form after it (its own call, no
+	// edit)
+	@:coroutine public static function playListing(e:Entry, pkg:String, dry:Bool, sa:Dynamic):Array<String> {
 		var cfg:Manifest.AppConfig = e.config;
-		var android = [for (s in list) if (s.store == "android") s];
-		if (cfg?.listing == null && android.length == 0) return [];
+		if (cfg?.listing == null) return [];
 		var api = playApi();
 		var base = '$api/androidpublisher/v3/applications/$pkg';
 		var token = googleToken(sa);
 		var edit:String = json("POST", '$base/edits', token, {}).id;
 		var changes = [];
 		try {
-			var listed = [];
-			changes = Listing.play(cfg?.listing, e.root, base, edit, token, dry, listed);
-			if (android.length > 0) {
-				if (!listed.contains(lang))
-					throw 'Google Play has no $lang listing, and would keep no screenshots of it: listing.title, summary and description for $lang (or --locale)';
-				changes = changes.concat(Listing.playImages(api, pkg, edit, token, lang, dir, android, dry));
-			}
+			changes = Listing.play(cfg?.listing, e.root, base, edit, token, dry);
 		} catch (err:haxe.Exception) {
 			try json("DELETE", '$base/edits/$edit', token) catch (_:Dynamic) {}
 			throw Errors.kept(err);
@@ -498,25 +437,22 @@ class Publish {
 	// App Store Connect's (Listing.appStore): no transaction, so run dry
 	// first, every read made and whatever is missing refused, then again
 	// writing; the version made or renamed only with --create-version
-	@:coroutine public static function ascListing(e:Entry, dir:String, list:Array<Dynamic>, ios:Dynamic, locale:String, dry:Bool, k:{id:String, issuer:String, key:PrivateKey},
-			make:Bool):Array<String> {
+	@:coroutine public static function ascListing(e:Entry, ios:Dynamic, dry:Bool, k:{id:String, issuer:String, key:PrivateKey}, make:Bool):Array<String> {
 		var cfg:Manifest.AppConfig = e.config;
-		var shots = [for (s in list) if (s.store == "ios") s];
-		if (cfg?.listing == null && shots.length == 0) return [];
+		if (cfg?.listing == null) return [];
 		var bundleId:String = ios.id;
 		var api = ascApi();
 		var token = ascToken(k);
 		var apps:Array<Dynamic> = json("GET", '$api/v1/apps?filter%5BbundleId%5D=' + StringTools.urlEncode(bundleId), token).data;
 		if (apps == null || apps.length == 0) throw 'App Store Connect has no app $bundleId';
-		var at = {dir: dir, list: shots, locale: locale};
 		var plan = [];
-		Listing.appStore(cfg?.listing, e.root, api, token, apps[0], ios.versionName, at, make, true, plan);
+		Listing.appStore(cfg?.listing, e.root, api, token, apps[0], ios.versionName, make, true, plan);
 		if (dry || plan.length == 0) {
 			for (c in plan) Term.out(Style.status("would", Info, c));
 			return plan;
 		}
 		var done = [];
-		Listing.appStore(cfg?.listing, e.root, api, ascToken(k), apps[0], ios.versionName, at, make, false, done);
+		Listing.appStore(cfg?.listing, e.root, api, ascToken(k), apps[0], ios.versionName, make, false, done);
 		for (c in done) Term.out(Style.status("listing", Ok, c));
 		return done;
 	}

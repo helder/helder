@@ -4,7 +4,6 @@ import helder.compiler.Kernel;
 import helder.asset.AssetCheck;
 import helder.dev.KeepDefinition;
 import helder.jobs.JobDefinition;
-import helder.story.StoryDefinition;
 import helder.gfx.shader.Ir;
 import helder.gfx.shader.Names;
 import helder.gfx.shader.Fold;
@@ -31,7 +30,7 @@ class Definitions {
 	];
 
 	// the definitions by module and name
-	static final known = ["helder/gfx" => ["shader"], "helder/dev" => ["keep"], "helder/story" => ["story"], "helder/jobs" => ["job"], "helder/asset" => TsAssets.KINDS, "helder/scene" => ["material"], "helder/test" => [for (k in located.keys()) k]];
+	static final known = ["helder/gfx" => ["shader"], "helder/dev" => ["keep"], "helder/jobs" => ["job"], "helder/asset" => TsAssets.KINDS, "helder/scene" => ["material"], "helder/test" => [for (k in located.keys()) k]];
 
 	final src:Project;
 	final defined:String->Null<String>;
@@ -140,9 +139,6 @@ class Definitions {
 			case "shader":
 				var out = new ShaderDefinition().generate(arg, a);
 				out.uniforms == null ? Generated(shaderJson(out)) : GeneratedWith(shaderJson(out), a.uniformRefs);
-			case "story":
-				new StoryDefinition().generate(arg, a);
-				defined("helder.release") != null ? Dropped : Checked;
 			case _: null;
 		}
 	}
@@ -253,17 +249,12 @@ class Definitions {
 
 // What a definition's call is lowered to: its handler's output as the
 // function's last argument (JSON); keep's slot (Interop.hotKeep under -D
-// hxmc.dev, else init()); the call itself, its argument checked (story's);
-// nothing (a story in a release build).
+// hxmc.dev, else init()).
 enum DefinitionCall {
 	Generated(json:String);
 	// (and the uniform(...)s the shader reads, their objects: an array after it)
 	GeneratedWith(json:String, uniforms:Array<Node>);
 	Keep(key:String, type:String, source:String, init:Node);
-	// (its argument checked: the call lowered as helder's API's, story's Stories.define)
-	Checked;
-	// (a release build's: undefined, its argument not lowered)
-	Dropped;
 	// (job(f): f's declaration, the constants it reads)
 	Job(fn:Node, captures:Array<String>);
 	// (image(path)...: the kind, the path, the file where the program reads it from disk)
@@ -497,11 +488,7 @@ class TsAdapter implements ShaderAdapter {
 
 	function notStatic(n:Node):Dynamic
 		return error(n.file.slice(n.file.skipTrivia(n.pos), n.end)
-			+ " is not static (a definition takes literals, object and array literals, functions, and module-level constants and definitions)"
-			+ (what == "story" ? STORY : ""), n);
-
-	// (what a story wants, said where an agent writing one meets it)
-	public static inline var STORY = "; write each story as a literal story({name, width, height, render}) at the module's top level: no helper, no spread, shared code inside render";
+			+ " is not static (a definition takes literals, object and array literals, functions, and module-level constants and definitions)", n);
 
 	// --- functions
 

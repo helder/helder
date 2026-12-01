@@ -30,8 +30,8 @@ using StringTools;
 // milliseconds apart on the machine's: its timers and I/O progress), the
 // script's steps and the outputs' times wait, all moved by the time held.
 //
-// Serve (the option {"serve": {"frames": file}}: the studio's previews,
-// helder.story.Screens): no script and no end, the virtual clock the
+// Serve (the option {"serve": {"frames": file}}: the studio's previews):
+// no script and no end, the virtual clock the
 // machine's (60 frames a second, paced), each frame drawn written to the
 // file (a header "HLDF", width, height, version as 32-bit little-endian
 // integers, then its RGBA rows; written beside it and renamed over it) and

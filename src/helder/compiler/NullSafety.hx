@@ -13,7 +13,6 @@ class NullSafety {
 		"helder.native" => "Strict",
 		"helder.physics" => "Strict",
 		"helder.sprite" => "Strict",
-		"helder.story" => "Strict",
 		"helder.web" => "Strict"
 	];
 }

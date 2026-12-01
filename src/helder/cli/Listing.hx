@@ -18,9 +18,9 @@ using StringTools;
 // iw-IL and he, zh-CN and zh-Hans: SPELLING), to neither when it has none.
 // A string "${NAME}" is the environment's NAME (a phone number kept out of a
 // public repository; not set: the field left out). Only what is set is
-// sent: a field, a language or an image type not given is left as the store
+// sent: a field or a language not given is left as the store
 // has it, and nothing is deleted for being absent. All of it is checked
-// (validate, images) before the first request.
+// (validate) before the first request.
 //
 //   "listing": {
 //     "title": "Little Skies",                Play's title, App Store's name (30 characters)
@@ -261,55 +261,6 @@ class Listing {
 		return out;
 	}
 
-	// ---- the screenshots and images, checked before the first request
-
-	// (the stores' sizes by image type: each one's [width, height], either
-	// way round; Play's screenshots by rule: 320 to 3840 pixels a side, the
-	// long one at most twice the short; at most max of a type, bytes each)
-	static final SPECS:Map<String, {sizes:Array<Array<Int>>, max:Int, bytes:Int}> = [
-		"phoneScreenshots" => {sizes: [], max: 8, bytes: 8 << 20},
-		"sevenInchScreenshots" => {sizes: [], max: 8, bytes: 8 << 20},
-		"tenInchScreenshots" => {sizes: [], max: 8, bytes: 8 << 20},
-		"featureGraphic" => {sizes: [[1024, 500]], max: 1, bytes: 15 << 20},
-		"icon" => {sizes: [[512, 512]], max: 1, bytes: 1 << 20},
-		"APP_IPHONE_67" => {sizes: [[1260, 2736], [1290, 2796], [1320, 2868]], max: 10, bytes: 0},
-		"APP_IPHONE_65" => {sizes: [[1242, 2688], [1284, 2778]], max: 10, bytes: 0},
-		"APP_IPAD_PRO_3GEN_129" => {sizes: [[2048, 2732], [2064, 2752]], max: 10, bytes: 0}
-	];
-
-	// each file there, a PNG of the size shots.json says, one the store
-	// takes for its type, within its count and bytes (another type: its
-	// count, at most 10)
-	public static function images(list:Array<Dynamic>, dir:String) {
-		var counts = new Map<String, Int>();
-		for (s in list) {
-			var store = s.store == "ios" ? "App Store" : "Google Play", type:String = s.type;
-			var at = '$store $type ${s.file}', p = '$dir/${s.file}';
-			if (!FileSystem.exists(p)) throw '$at: no such file';
-			var size = FileSystem.stat(p).size;
-			var i = File.read(p, true), head = try i.read(24) catch (_:Dynamic) haxe.io.Bytes.alloc(0);
-			i.close();
-			if (head.length < 24 || head.get(0) != 0x89 || head.getString(1, 3) != "PNG" || head.getString(12, 4) != "IHDR") throw '$at: not a PNG';
-			inline function u32(o:Int)
-				return (head.get(o) << 24) | (head.get(o + 1) << 16) | (head.get(o + 2) << 8) | head.get(o + 3);
-			var w = u32(16), h = u32(20);
-			if (s.width != null && (w != s.width || h != s.height)) throw '$at: ${w}x$h, not ${s.width}x${s.height}';
-			var key = '$store $type';
-			counts.set(key, (counts.get(key) ?? 0) + 1);
-			var spec = SPECS.get(type);
-			if (spec == null) continue;
-			if (spec.bytes > 0 && size > spec.bytes) throw '$at: ${Math.ceil(size / 1024)} KB, over the store\'s ${spec.bytes >> 20} MB';
-			var ok = spec.sizes.length == 0 ? Math.min(w, h) >= 320 && Math.max(w, h) <= 3840 && Math.max(w, h) <= 2 * Math.min(w, h)
-				: Lambda.exists(spec.sizes, d -> d[0] == w && d[1] == h || d[0] == h && d[1] == w);
-			if (!ok)
-				throw '$at: ${w}x$h is not a size $store takes for $type (${spec.sizes.length == 0 ? "320 to 3840 pixels a side, the long one at most twice the short" : [for (d in spec.sizes) '${d[0]}x${d[1]}'].join(", ")})';
-		}
-		for (key => n in counts) {
-			var spec = SPECS.get(key.substr(key.lastIndexOf(" ") + 1)), max = spec == null ? 10 : spec.max;
-			if (n > max) throw '$key: $n images, the store takes at most $max';
-		}
-	}
-
 	// (a value with its "${NAME}" strings the environment's: unset, null)
 	static function env(v:Dynamic):Dynamic {
 		if (Std.isOfType(v, String)) {
@@ -360,12 +311,10 @@ class Listing {
 	// ---- Google Play (in an edit Publish opened: committed or deleted there)
 
 	// the details and each language's listing, only what is set and differs
-	// (a listing Play has patched, one it has not made); listed: the
-	// languages Play has a listing of once the edit is committed (l null: read alone)
-	@:coroutine public static function play(l:Null<Dynamic>, root:String, base:String, edit:String, token:String, dry:Bool, listed:Array<String>):Array<String> {
+	// (a listing Play has patched, one it has not made)
+	@:coroutine public static function play(l:Null<Dynamic>, root:String, base:String, edit:String, token:String, dry:Bool):Array<String> {
 		var changes = [];
 		var all:Array<Dynamic> = Publish.json("GET", '$base/edits/$edit/listings', token).listings ?? [];
-		for (x in all) listed.push(x.language);
 		if (l == null) return changes;
 		var top:Dynamic = fields(l, root);
 		// (the details: the app's contact)
@@ -390,36 +339,11 @@ class Listing {
 			if (d.keys().length == 0) continue;
 			if (have == null) {
 				changes.push('Google Play $language listing: made (${names(d)})');
-				if (!listed.contains(language)) listed.push(language);
 				d.set("language", language);
 				if (!dry) Publish.json("PUT", '$base/edits/$edit/listings/$language', token, d);
 			} else {
 				changes.push('Google Play $language listing: ${names(d)}');
 				if (!dry) Publish.json("PATCH", '$base/edits/$edit/listings/$language', token, d);
-			}
-		}
-		return changes;
-	}
-
-	// a language's image types, each one's files authoritative: Play's
-	// images of the type by SHA-256, in order, against ours; the same, left
-	// alone; else all of them deleted (deleteall) and ours uploaded in order
-	@:coroutine public static function playImages(api:String, pkg:String, edit:String, token:String, lang:String, dir:String, list:Array<Dynamic>, dry:Bool):Array<String> {
-		var base = '$api/androidpublisher/v3/applications/$pkg/edits/$edit/listings/$lang';
-		var changes = [], types = [];
-		for (s in list) if (!types.contains(s.type)) types.push(s.type);
-		for (type in types) {
-			var ours:Array<Dynamic> = [for (s in list) if (s.type == type) s];
-			var theirs:Array<Dynamic> = Publish.json("GET", '$base/$type', token).images ?? [];
-			if ([for (t in theirs) t.sha256].join(",") == [for (s in ours) s.sha256].join(",")) continue;
-			changes.push('Google Play $lang $type: ${ours.length} uploaded in order' + (theirs.length == 0 ? "" : ', the ${theirs.length} there deleted'));
-			if (dry) continue;
-			if (theirs.length > 0) Publish.json("DELETE", '$base/$type', token);
-			for (s in ours) {
-				var p = '$dir/${s.file}';
-				var r = Publish.http("POST", '$api/upload/androidpublisher/v3/applications/$pkg/edits/$edit/listings/$lang/$type?uploadType=media',
-					["Authorization: Bearer " + token, "Content-Type: image/png"], null, {path: p, offset: 0, length: FileSystem.stat(p).size});
-				if (r.code != 200) throw 'images.upload ${s.file}: HTTP ${r.code} ${r.body.trim()}';
 			}
 		}
 		return changes;
@@ -480,12 +404,12 @@ class Listing {
 	// to go: no version of versionString being prepared (create: made),
 	// no app info being edited
 	@:coroutine public static function appStore(l:Null<Dynamic>, root:String, api:String, token:String, app:Dynamic, versionString:String,
-			shots:{dir:String, list:Array<Dynamic>, locale:String}, makeVersion:Bool, dry:Bool, changes:Array<String>) {
+			makeVersion:Bool, dry:Bool, changes:Array<String>) {
 		var id:String = app.id;
 		var top:Dynamic = l == null ? {} : fields(l, root);
 		var primary:String = app.attributes?.primaryLocale ?? "en-US";
 		var c:Asc = {api: api, token: token, dry: dry, changes: changes};
-		var needInfo = l != null && infoLevel(l), needVersion = shots.list.length > 0 || l != null && versionLevel(l);
+		var needInfo = l != null && infoLevel(l), needVersion = l != null && versionLevel(l);
 
 		// (resolved first: the version, the app info)
 		var v = needInfo || needVersion ? preparing(c, id, versionString, makeVersion) : {version: null, made: false};
@@ -553,10 +477,8 @@ class Listing {
 		if (!needVersion) return;
 		var vid:Null<String> = version?.id;
 		if (vid != null || dry) patch(c, "appStoreVersions", vid, differ(merged(["copyright" => top.copyright], top.appStore?.version), version?.attributes), 'version $versionString');
-		// (the version's listing, per language; the localizations' ids by locale)
+		// (the version's listing, per language)
 		var vlocs:Array<Dynamic> = vid == null ? [] : Publish.json("GET", '$api/v1/appStoreVersions/$vid/appStoreVersionLocalizations', token).data ?? [];
-		var ids = new Map<String, Null<String>>();
-		for (x in vlocs) ids.set(x.attributes.locale, x.id);
 		if (l != null) for (key in languages(l)) {
 			var locale = key == null ? primary : code(key, "appStore");
 			if (locale == null) continue;
@@ -573,8 +495,7 @@ class Listing {
 			if (have != null) patch(c, "appStoreVersionLocalizations", have.id, differ(want, have.attributes), '$locale listing');
 			else if (want.keys().length > 0) {
 				want.set("locale", locale);
-				var made:Dynamic = create(c, "appStoreVersionLocalizations", want, {appStoreVersion: rel("appStoreVersions", vid)}, '$locale listing');
-				ids.set(locale, made?.id);
+				create(c, "appStoreVersionLocalizations", want, {appStoreVersion: rel("appStoreVersions", vid)}, '$locale listing');
 			}
 		}
 		// (the review's contact and notes)
@@ -584,90 +505,6 @@ class Listing {
 			if (have == null) create(c, "appStoreReviewDetails", want, {appStoreVersion: rel("appStoreVersions", vid)}, "review details");
 			else patch(c, "appStoreReviewDetails", have.id, differ(want, have.attributes), "review details");
 		}
-		if (shots.list.length == 0) return;
-		var locale = shots.locale;
-		if (!ids.exists(locale)) {
-			var made:Dynamic = create(c, "appStoreVersionLocalizations", merged(["locale" => locale], null), {appStoreVersion: rel("appStoreVersions", vid)},
-				'$locale listing, for its screenshots');
-			ids.set(locale, made?.id);
-		}
-		appScreenshots(c, ids.get(locale), locale, shots.dir, shots.list);
-	}
-
-	// a localization's screenshot sets by display type, each authoritative:
-	// its screenshots against ours in order, by the MD5 App Store Connect
-	// gives back (sourceFileChecksum; without one, the file's name and
-	// size), those not processed or failed counted as missing; the same,
-	// left alone; else the others deleted, ours missing uploaded (reserved,
-	// the parts sent, committed with the MD5), the set put in our order
-	// (loc null: to be made, with dry)
-	@:coroutine static function appScreenshots(c:Asc, loc:Null<String>, locale:String, dir:String, list:Array<Dynamic>) {
-		var api = c.api, token = c.token;
-		var sets:Array<Dynamic> = loc == null ? [] : Publish.json("GET", '$api/v1/appStoreVersionLocalizations/$loc/appScreenshotSets', token).data ?? [];
-		var types = [];
-		for (s in list) if (!types.contains(s.type)) types.push(s.type);
-		for (type in types) {
-			var ours:Array<Dynamic> = [for (s in list) if (s.type == type) s];
-			var set:Dynamic = Lambda.find(sets, x -> x.attributes.screenshotDisplayType == type);
-			var theirs:Array<Dynamic> = set == null ? [] : Publish.json("GET", '$api/v1/appScreenshotSets/${set.id}/appScreenshots?limit=50', token).data ?? [];
-			// (ours in order: the id of one there that is the same, else null: to upload)
-			var used = [], order:Array<Null<String>> = [];
-			for (s in ours) {
-				var t:Dynamic = Lambda.find(theirs, t -> !used.contains(t.id) && same(t, s, dir));
-				if (t != null) used.push(t.id);
-				order.push(t?.id);
-			}
-			var stale = [for (t in theirs) if (!used.contains(t.id)) t];
-			if (stale.length == 0 && !order.contains(null) && [for (t in theirs) t.id].join(",") == order.join(",")) continue;
-			var uploads = [for (x in order) if (x == null) x].length;
-			var kept = ours.length - uploads, what = [];
-			if (uploads > 0) what.push('$uploads uploaded');
-			if (stale.length > 0) what.push('${stale.length} deleted');
-			if (kept > 0) what.push('$kept kept');
-			c.changes.push('App Store $locale $type: ${what.join(", ")}, in order' + (set == null ? " (its set made)" : ""));
-			if (c.dry) continue;
-			if (set == null) set = Publish.json("POST", '$api/v1/appScreenshotSets', token, {
-				data: {
-					type: "appScreenshotSets",
-					attributes: {screenshotDisplayType: type},
-					relationships: {appStoreVersionLocalization: rel("appStoreVersionLocalizations", loc)}
-				}
-			}, 201).data;
-			for (t in stale) Publish.json("DELETE", '$api/v1/appScreenshots/${t.id}', token, null, 204);
-			for (i in 0...ours.length) {
-				if (order[i] != null) continue;
-				var s = ours[i], path = '$dir/${s.file}', size = FileSystem.stat(path).size;
-				var shot:Dynamic = Publish.json("POST", '$api/v1/appScreenshots', token, {
-					data: {
-						type: "appScreenshots",
-						attributes: {fileName: haxe.io.Path.withoutDirectory(s.file), fileSize: size},
-						relationships: {appScreenshotSet: rel("appScreenshotSets", set.id)}
-					}
-				}, 201).data;
-				for (op in (shot.attributes.uploadOperations ?? [] : Array<Dynamic>)) {
-					var headers = [for (h in (op.requestHeaders ?? [] : Array<Dynamic>)) '${h.name}: ${h.value}'];
-					var r = Publish.http(op.method ?? "PUT", op.url, headers, null, {path: path, offset: op.offset ?? 0, length: op.length ?? size});
-					if (r.code < 200 || r.code >= 300) throw 'a screenshot\'s part: HTTP ${r.code} ${r.body.trim()}';
-				}
-				Publish.json("PATCH", '$api/v1/appScreenshots/${shot.id}', token, {
-					data: {type: "appScreenshots", id: shot.id, attributes: {uploaded: true, sourceFileChecksum: s.md5}}
-				});
-				order[i] = shot.id;
-			}
-			if (kept > 0)
-				Publish.json("PATCH", '$api/v1/appScreenshotSets/${set.id}/relationships/appScreenshots', token, {
-					data: [for (x in order) {type: "appScreenshots", id: x}]
-				});
-		}
-	}
-
-	// (a screenshot App Store Connect has, processed or being, the same file as ours)
-	public static function same(t:Dynamic, s:Dynamic, dir:String):Bool {
-		var a:Dynamic = t.attributes ?? {};
-		var state:Null<String> = a.assetDeliveryState?.state;
-		if (state == "FAILED" || state == "AWAITING_UPLOAD") return false;
-		if (a.sourceFileChecksum != null) return a.sourceFileChecksum == s.md5;
-		return a.fileName == haxe.io.Path.withoutDirectory(s.file) && a.fileSize == FileSystem.stat('$dir/${s.file}').size;
 	}
 
 	// (every page of a list: data and included, links.next followed)

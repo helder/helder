@@ -17,10 +17,9 @@
 # - size: release binary size budgets, native and wasm32-wasi, on Linux
 #   and macOS (Windows PE/COFF symbol attribution is unsupported);
 # - fuzz (pushes to main, nightly): the robustness properties (images, PDF,
-#   media containers, fonts, Markdown) and the UI monkeys soaked for 20 s
+#   media containers, fonts) soaked for 20 s
 #   each from a random seed, then helder's TypeScript against node for 5
-#   minutes (tests/typescript/fuzz), the failing cases (and a monkey's
-#   scenario file) kept as an artifact;
+#   minutes (tests/typescript/fuzz), the failing cases kept as an artifact;
 # - css-reftests: helder.ui.box against WPT's CSS 2.1 reftests and its
 #   noref tests against goldens headless Chromium draws (bin/wpt and the
 #   goldens cached), the same fonts on every machine;
@@ -70,8 +69,8 @@
 #   identity, checked by codesign and assetutil;
 # - desktop-macos, desktop-windows: the window lane, helder/native from TypeScript (typescript-native:
 #   Objective-C, COM) and helder.gfx's shared textures between two
-#   processes (gfx-shared: IOSurface, DXGI), the story host through them
-#   (story-shared) on a macOS and a Windows runner; on macOS the web
+#   processes (gfx-shared: IOSurface, DXGI) on a macOS and a Windows
+#   runner; on macOS the web
 #   view too (the webview-macos lane);
 # - ci: always run, the required jobs' verdict (changes, headless,
 #   typescript, size): one check to require, also when a change
@@ -392,8 +391,8 @@ jobs:
         timeout-minutes: 6
         continue-on-error: true
         run: sudo apt-get install -qqy --no-install-recommends weston wayland-protocols libwayland-dev libwayland-egl1 libxkbcommon0 xcompmgr libxtst6 plasma-wayland-protocols
-      - name: gfx, audio, ui, helder run --headless, the shared textures and the story host across processes, Wayland (a headless weston), the platform's text, images and media decoders (Mesa llvmpipe, Xvfb; libavcodec, no VAAPI driver)
-        run: bun run test -k -j 2 gfx gfx-compute gfx-shared story-shared audio ui-draw wayland dbus system-text system-images canvas-gpu sprite
+      - name: gfx, audio, ui, helder run --headless, the shared textures across processes, Wayland (a headless weston), the platform's text, images and media decoders (Mesa llvmpipe, Xvfb; libavcodec, no VAAPI driver)
+        run: bun run test -k -j 2 gfx gfx-compute gfx-shared audio ui-draw wayland dbus system-text system-images canvas-gpu sprite
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: images, path: "bin/gfx/**/*.png\nbin/canvas/*.png\nbin/ui/**/*.png\nbin/text/*.png\nbin/os/**/*.png", retention-days: 7, if-no-files-found: ignore}
@@ -504,8 +503,8 @@ jobs:
           # (HXMC_RT_DIR is where helder's compiler looks then: arm64's objects there too)
           cp -R node_modules/@hxmc/darwin-arm64/macos-arm64 "$RUNNER_TEMP/rt/package/"
           echo "HXMC_RT_DIR=$RUNNER_TEMP/rt/package" >> "$GITHUB_ENV"
-      - name: window, Liquid Glass's input (glass-window), helder/native from TypeScript (Core Foundation, Objective-C), helder.store's bundle (StoreKit 2), shared textures (IOSurface, helder.gfx's and the story host's)
-        run: bun run test -k os window glass-window store system-images system-text typescript-native gfx-shared story-shared gfx-compute
+      - name: window, Liquid Glass's input (glass-window), helder/native from TypeScript (Core Foundation, Objective-C), helder.store's bundle (StoreKit 2), shared textures (IOSurface)
+        run: bun run test -k os window glass-window store system-images system-text typescript-native gfx-shared gfx-compute
       - uses: actions/upload-artifact@v7
         if: always()
         # (and CoreText's sheets for the text-quality lane: tests/text/coretext/sheets is a copy of bin/text/coretext)
@@ -533,8 +532,8 @@ jobs:
       - uses: actions/checkout@v7
       - id: setup
         uses: ./.github/actions/setup
-      - name: window, the system's decoders, helder/native from TypeScript (COM), shared textures (DXGI, helder.gfx's and the story host's)
-        run: bun run test -k os window system-images system-text typescript-native gfx-shared story-shared gfx-compute tls
+      - name: window, the system's decoders, helder/native from TypeScript (COM), shared textures (DXGI)
+        run: bun run test -k os window system-images system-text typescript-native gfx-shared gfx-compute tls
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: text-windows, path: "bin/text/*.png", retention-days: 7, if-no-files-found: ignore}

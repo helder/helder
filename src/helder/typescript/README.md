@@ -315,7 +315,7 @@ read-only or turned into an accessor (TSHX100 as well).
 
 A program calls helder's Haxe API through declarations: `helder/view`,
 `helder/ui`, `helder/web`, `helder/canvas`, `helder/async` (helder.async's tasks,
-each a promise: a Task<T> is a Promise<T>), `helder/dev`, `helder/story`,
+each a promise: a Task<T> is a Promise<T>), `helder/dev`,
 `helder/jobs` and `helder/asset`, generated from the Haxe types (below).
 Other modules use declaration files internally. Each declares its
 classes, each the Haxe class `__haxe` names, its functions and components
@@ -342,9 +342,7 @@ Definitions of declared modules are recognised the same way, by their
 import: `keep(key, () => initial)` from `helder/dev` (a value kept across a
 reload under `helder dev`, as a signal is: its key in Hot's scope, its
 initial value's source hashed; Interop.hotKeep under -D hxmc.dev, else the
-initial value) and `story({name, render, ...})` from `helder/story` (its
-fields checked by Haxe's handler, then the call lowered as one into
-helder's API; nothing under -D helder.release) and `job(f)` from
+initial value) and `job(f)` from
 `helder/jobs` (f, a module-level function, run on a worker: its input,
 result and the constants it reads checked Sendable, `TsJobAdapter`; a
 function of the lowering's own calls it there, by its number, through
@@ -458,7 +456,7 @@ its own `runner.d.ts`) is helder.test for `*.test.ts(x)`: its assertions'
 calls are given their file and line as their last argument, as Haxe's
 PosInfos (src/helder/test/README.md, "TypeScript").
 Their handlers are Haxe's (`helder.dev.KeepDefinition`,
-`helder.story.StoryDefinition`, `helder.jobs.JobDefinition`,
+`helder.jobs.JobDefinition`,
 `helder.asset.AssetCheck`).
 
 ```tsx

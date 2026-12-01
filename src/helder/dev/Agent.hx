@@ -30,37 +30,9 @@ class Agent {
 	public static function method(name:String, f:Dynamic->Dynamic)
 		methods.set(name, f);
 
-	// a transport of the program's own instead of Hot's connection (a web
-	// worker's messages: helder.story.web.Preview), each line given to it
-	static var sink:Null<String->Void> = null;
-
-	// the protocol spoken over send (its lines), not Hot's connection: the
-	// methods ready, the hello sent; the messages come to dispatch
-	public static function serve(send:String->Void) {
-		sink = send;
-		begin0();
-	}
-
-	// a message of the protocol from serve's other end (or one route passed on: the methods' alone)
-	public static function dispatch(m:Dynamic)
-		handle(m);
-
-	// what sees the dev server's messages first (helder.story's native host:
-	// a request naming a screen run in its context): true, taken (answered
-	// with respond, or a notification); false, the methods' as usual
-	public static var route:Null<Dynamic->Bool> = null;
-
-	// an answer to a request dispatch did not answer itself (a method of the transport's own)
-	public static function respond(id:Dynamic, result:Dynamic, ?error:{code:Int, message:String})
-		reply(id, result, error);
-
 	// Hot.init, connected: the hello, when the dev server speaks the protocol
 	@:allow(helder.dev.Hot) static function start() {
 		if (Sys.getEnv("HXMC_DEV_PROTOCOL") != Std.string(PROTOCOL)) return;
-		begin0();
-	}
-
-	static function begin0() {
 		on = true;
 		methods.set("Runtime.state", _ -> helder.dev.Hot.state());
 		methods.set("Log.enable", _ -> {
@@ -110,12 +82,6 @@ class Agent {
 	// a message of the protocol from the dev server (Hot.poll)
 	@:allow(helder.dev.Hot) static function receive(m:Dynamic) {
 		if (m.method == null) return; // (a response: the hello's)
-		if (route != null && route(m)) return;
-		handle(m);
-	}
-
-	static function handle(m:Dynamic) {
-		if (m.method == null) return;
 		var name:String = m.method;
 		var f = methods.get(name);
 		if (m.id == null) {
@@ -142,7 +108,7 @@ class Agent {
 		line(Json.stringify({jsonrpc: "2.0", id: nextId++, method: method, params: params}));
 
 	static function line(s:String)
-		if (sink != null) sink(s) else helder.dev.Hot.sendLine(s);
+		helder.dev.Hot.sendLine(s);
 
 	// (Log enabled) a trace as an entry, not printed: helder dev prints it
 	static function logTrace(v:Dynamic, ?pos:haxe.PosInfos) {

@@ -27,10 +27,10 @@ using StringTools;
 // bunx playwright install chromium); the gfx, ui-draw and 3d lanes Mesa and
 // Xvfb on Linux.
 class Run {
-	static final HEADLESS = ["view", "text", "image", "ui", "layout-conformance", "gfx-shader", "async", "header-check", "jobs", "parallel", "test", "os", "cli", "asset", "pack", "devtools", "typescript", "canvas", "pdf", "syntax", "text-quality", "ui-soft", "gfx-soft", "css", "dom"];
+	static final HEADLESS = ["view", "text", "image", "ui", "layout-conformance", "gfx-shader", "async", "header-check", "jobs", "parallel", "test", "os", "cli", "asset", "pack", "devtools", "typescript", "canvas", "pdf", "text-quality", "ui-soft", "gfx-soft", "css", "dom"];
 
 	static final LANES:Array<Lane> = [{name: "headless", about: "the lanes that need no GPU, display or browser", run: () -> for (l in HEADLESS) lane(l)}]
-		.concat(View.LANES).concat(Text.LANES).concat(Css.LANES).concat(Flow.LANES).concat(Dom.LANES).concat(Image.LANES).concat(Canvas.LANES).concat(Async.LANES).concat(Os.LANES).concat(Pack.LANES).concat(Cli.LANES).concat(Gfx.LANES).concat(Scene.LANES).concat(Story.LANES).concat(Bench.LANES).concat(Size.LANES).concat(Access.LANES);
+		.concat(View.LANES).concat(Text.LANES).concat(Css.LANES).concat(Flow.LANES).concat(Dom.LANES).concat(Image.LANES).concat(Canvas.LANES).concat(Async.LANES).concat(Os.LANES).concat(Pack.LANES).concat(Cli.LANES).concat(Gfx.LANES).concat(Scene.LANES).concat(Bench.LANES).concat(Size.LANES).concat(Access.LANES);
 
 	static function main() {
 		// (helder.text's own engine for every lane's program: goldens the same on every OS; system-text's the platform's)
@@ -138,7 +138,7 @@ class Run {
 		// (the long ones first, CI's minutes: the short ones fill in after;
 		// the dev loops' lanes alone at the end, as a serial run has them: a
 		// watcher's and a build's times under the others' load timed out)
-		var long = ["pack", "test", "ui", "canvas", "syntax"], alone = ["cli", "devtools"];
+		var long = ["pack", "test", "ui", "canvas"], alone = ["cli", "devtools"];
 		var queue = [for (l in long) if (lanes.contains(l)) l].concat([for (l in lanes) if (!long.contains(l) && !alone.contains(l)) l]);
 		var last = [for (l in alone) if (lanes.contains(l)) l];
 		var failed = [], times = new Map<String, Int>();

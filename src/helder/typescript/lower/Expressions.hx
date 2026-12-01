@@ -1217,11 +1217,6 @@ abstract class Expressions extends Statements {
 				var f = any(expr(init));
 				if (dev && bridge != null) return bridge.call(bridge.interop("hotKeep"), [f, EStr(key), EStr(type), EStr(source)]);
 				return apply(f, pack([]));
-			case Checked:
-				var x = api == null ? null : apiCall(n);
-				if (x == null) fail(n, "this definition is a call into helder's API (its module's declarations)");
-				return x;
-			case Dropped: return b.runtime("getUndefined", []);
 			case Job(fn, captures): return job(n, fn, captures);
 			case AssetCall(kind, path, file): return asset(n, kind, path, file);
 			case Native(kind, def): return new Natives(cast this).library(n, kind, def);

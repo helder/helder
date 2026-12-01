@@ -2,8 +2,8 @@ package helder.os;
 
 // Math.random's (and Std.random's) sequence started again from n: hxmc's
 // xoshiro256** state, splitmix64 of the seed, as hxmc seeds it from the
-// time. A headless run's (--seed), a story's as it is built (helder.story.Host:
-// its stills and loops the same each time); elsewhere nothing
+// time. A headless run's (--seed): its frames the same each time; elsewhere
+// nothing
 class Seed {
 	public static function random(n:Int) {
 		#if (target.name == "hxmc" && !macro)

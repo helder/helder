@@ -31,7 +31,7 @@ and fast.
 | 5 | The port: the box tree is the base layer; a `helder.ui.Node` is a box made from code with an immutable typed `Style` (no DOM, no cascade), DOM documents build the same boxes; one tree for selection, hit testing, focus and accessibility | done: 5a (#447–#503: a live document in a window, its benches, exact layout); the box layer (#498–#516: Box off the DOM, typed BoxStyle, paint reuse, `Style`); helder.ui's nodes on it (#542–#548 and the style sweep: NodeBoxes lays them out, EngineText their text; Layout, StyleSheet and Rules, DrawText gone) |
 | 6 | Floats, positioning, tables, lists, generated content, containment | done (#349, #351, #355, #363, #366, #414, #417) |
 | 7 | Paged media: fragmentation, PagedView, margin boxes, GCPM | done for checkpoint 1 (#375–#442): pages, margin boxes, running heads, cross-references, tables, floats, flex and grid across pages, monolithic overflow |
-| 8 | HTML→PDF end to end | done: `helder pdf` and `PagedView.toPdf()`; real text, outline, links, colour fonts, SVG as vectors, deduplicated images |
+| 8 | HTML→PDF end to end | done: `PagedView.toPdf()`; real text, outline, links, colour fonts, SVG as vectors, deduplicated images |
 
 ## Where it stands (2026-11-29)
 
@@ -498,6 +498,11 @@ resources, PDF/UA and PDF/A), async scrolling ahead of recording.
   CSS is a build error with file:line:col.
 - **Targets:** native and wasm32-wasi. Eval only for code that runs inside
   macros (helder.css's parsing half, for compiled sheets).
+- **Deterministic screens** (helder.scenario's rules, kept when it was
+  archived): a screen's clock, environment and state are its own and
+  repeatable: its clock and zone (ScreenContext, os/Now), its locale and
+  settings (os/Locale, os/Settings), `Math.random` seeded (os/Seed), the
+  machine's files sealed off (os/Seal).
 - **No hxmc.unsafe** in parsers of untrusted input (helder.dom, helder.css,
   WOFF/Brotli); hxmc.kernel and hxmc.simd where measured.
 - **One layout.** helder.ui's nodes are the engine's boxes (NodeBoxes), laid

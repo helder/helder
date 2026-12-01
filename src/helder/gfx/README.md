@@ -173,8 +173,8 @@ enc.beginPass({colors: [{load: Clear, texture: sky, layer: 2}]});   // the +y fa
 ```
 
 Shared textures: a render target another process samples without a copy
-(helder.story's native preview host draws each screen into one, the
-studio composites it). `Device.sharing` says how: `"iosurface"` (Metal: an
+(a preview host draws each screen into one, the studio composites
+it). `Device.sharing` says how: `"iosurface"` (Metal: an
 IOSurface found by its id), `"dxgi"` (Direct3D 11: a texture with a keyed
 mutex, by its DXGI shared handle; a frame holds the mutex from the first
 draw that samples it, or from beginFrame into it, to endFrame), `"dmabuf"`
@@ -184,7 +184,7 @@ EGL_EXT_image_dma_buf_import), or null (WebGPU, WebGL2, Android, an EGL
 without those: llvmpipe without udmabuf; `HELDER_NO_DMABUF=1`). A frame
 into a shared texture waits for the GPU at `endFrame`, so its pixels are
 complete when the other process is told; the producer does not draw into a
-texture the consumer is sampling (helder.story keeps buffers for that).
+texture the consumer is sampling (it keeps buffers for that).
 `tests/gfx/SharedTextureCheck.hx` is the gfx-shared lane's check, two processes:
 
 ```haxe

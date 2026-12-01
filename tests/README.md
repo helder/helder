@@ -32,14 +32,13 @@ src/helder/cli/slots.mjs.
 | `thread-web` | not in CI: the program on the page's thread against the program in a worker (browser.mjs's option worker), ThreadBench.wasm in headless Chromium, Firefox and WebKit where Playwright has them: the first frame, input to frame, frame times, and both while the page is busy (tests/ui/thread-bench.mjs) |
 | `ui-web` | the todo example, resized with the page in steps (web-resize.mjs: each frame shown at its size), the pointer's shape over a button, a disabled one, a link, a field and text (web-cursor.mjs), text editors, the accessibility fixture's ARIA mirror (web-access.mjs) and the browser's scroll views (web-scroll.mjs) as wasm32-wasi in headless Chromium; the viewer's web build (apps/viewer/tests/web.mjs: at its sample folder, the PDF opened, the Markdown sample opened, files dropped on the page, Open folder on a tree of handles) |
 
-## Text and syntax (lanes/Text.hx)
+## Text (lanes/Text.hx)
 
 | Lane | Checks |
 | --- | --- |
 | `text` | helder.text on Eval: the rasterizer, DejaVu Sans, line layout, a sample through the atlas (tests/text/sample.png) |
 | `system-text` | helder.text on the platform's own stack (tests/text/SystemTextCheck.hx, natively: Linux's fontconfig, HarfBuzz and FreeType, Windows' DirectWrite, macOS's Core Text): each script's fallback face, a family found, Devanagari, Bengali and Tamil shaped (reordered and split vowels), TextLayout through it, glyphs rasterised; each script drawn with the platform's engine and helder's (bin/text/system-<os>.png; GFX_TARGET=windows-x86_64 from Linux: under Wine) |
 | `text-quality` | helder.text's own engine against macOS's CoreText (tests/text/TextQualityCheck.hx, natively): Inter Regular and Bold at seven sizes, DejaVu Sans at three and a paragraph, four inks on their pages, 1x and 2x, font smoothing on and off, the way the Renderer draws them, against CoreText's sheets of the same glyphs at the same pens (tests/text/coretext/sheets, drawn by the system-text lane on a Mac: CTFontDrawGlyphs through helder's Core Text back end): SSIM, the ink's weight, the pixels' differences, before (the rasterizer helder had) and now (bin/text-quality/report.md, heatmaps) |
-| `syntax` | helder.syntax, the syntax trees the studio edits (src/helder/syntax; its edits' tests are the test lane's, Syntax.test.hx): every .ts and .tsx file, and every .hx file with markup, of the repository read and printed back byte for byte, read structurally, each Haxe markup literal read as the macro's parser reads it (tests/syntax/Check.hx, on Eval and natively: the read of the largest file timed) |
 
 ## CSS (lanes/Css.hx)
 
@@ -181,6 +180,7 @@ its initial baselines in the same artifact.
 | `typescript-native` | helder/native's definitions where their systems are (tests/typescript/native.mjs; the typescript lane runs it too): native.c (libc and libm on Linux, natively, static and glibc; Core Foundation on a Mac), native.objc (Foundation's NSProcessInfo and NSString on a Mac), native.com (WIC's factory, a bitmap's size read back, on Windows; on Linux under Wine with Windows' runtime objects), each refused where its system is not; native.jni's on Android is the android job's (tests/typescript/native/android.sh) |
 | `dev` | the dev loop: helder.dev.Hot and view's signals across a reload, then `haxe --dev` in Chromium and natively |
 | `dev-host` | helder dev's host (helder.dev.DevHost): three builds of a program as shared libraries swapped in one process and window (tests/os/dev/dev-host.mjs), each given the host's arguments as its Sys.args() (tests/os/dev/dev-args.mjs); DEV_HOST_TARGETS (comma-separated) cross-compiles for others too (windows-x86_64: run under Wine; macos-*: built only) |
+| `compiler-web` | helder.compiler.web, helder's toolchain as wasm in a worker: its modules built (src/helder/compiler/web/build.mjs: bin/compiler-web), todo and ts-todo checked and built in node (tests/compiler-web/node.mjs: warm, a type error, a check writing nothing), then in headless Chromium the worker loaded (brotli), both built to wasm32 on the page and each run in a frame of its own (preview.mjs), a literal edit patched with no build and a structural one built and swapped in, each read back from the program's view (Ui.getTree), and the numbers printed (tests/compiler-web/browser.mjs) |
 
 ## Canvas (lanes/Canvas.hx)
 
@@ -197,10 +197,3 @@ its initial baselines in the same artifact.
 | --- | --- |
 | `3d` | helder.scene and helder.physics: unit tests on Eval, natively and as wasm32-wasi, input actions, the renderer's frames against golden images (Mesa), helder/scene's from TypeScript (tests/3d/ts/frames.ts) |
 | `3d-web` | helder.scene's frames on WebGPU and WebGL2 in headless Chromium |
-
-## Studio and headless (lanes/Studio.hx)
-
-| Lane | Checks |
-| --- | --- |
-| `story-shared` | helder.story's native preview host end to end, as the desktop studio uses it (tests/story/host: SmokeStudio stands in for the studio, SmokeHost is a dev build of one story): the host's dev connection, Host.ready, Host.show, its frames (Host.frame) opened in the stand-in's own device as shared textures (IOSurface, DXGI, dma-buf) or read through shared memory (llvmpipe), drawn and read back: the story's square and background at 1x, then zoomed to 2x (a new target, the first released); the shared textures required on macOS and Windows |
-| `compiler-web` | helder.compiler.web, helder's toolchain as wasm in a worker: its modules built (src/helder/compiler/web/build.mjs: bin/compiler-web), todo and ts-todo checked and built in node (tests/compiler-web/node.mjs: warm, a type error, a check writing nothing), then in headless Chromium the worker loaded (brotli), both built to wasm32 on the page and each run in a frame of its own (preview.mjs), a literal edit patched with no build and a structural one built and swapped in, each read back from the program's view (Ui.getTree), and the numbers printed (tests/compiler-web/browser.mjs) |

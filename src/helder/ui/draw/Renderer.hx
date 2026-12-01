@@ -113,8 +113,8 @@ class Renderer implements TextureCanvas {
 	final textures = new Map<Int, ImageEntry>();
 	// the images' atlas pages
 	final pages:Array<ImagePage> = [];
-	// other processes' textures by their handles (shared images: helder.story's
-	// native preview host's frames), opened once, the last frame that drew each
+	// other processes' textures by their handles (shared images: a preview
+	// host's frames), opened once, the last frame that drew each
 	final opened = new Map<String, {texture:Texture, frame:Int}>();
 	final staleShared:Array<String> = [];
 	// the frames begun (begin)

@@ -64,16 +64,15 @@ hosted web releases and store uploads.
 | [text](src/helder/text/README.md) | fonts, shaping, bidi and layout in Haxe; the platform's text where asked |
 | [image](src/helder/image/README.md), [canvas](src/helder/canvas/README.md), [pdf](src/helder/pdf/README.md) | image codecs, 2D drawing, PDF rendering |
 | [media](src/helder/media/README.md) | MP4 and Matroska read in Haxe, exact seeking, the playback clock |
-| [markdown](src/helder/markdown/README.md) | CommonMark and GFM parsed into a tree, shown as nodes |
 | [scene](src/helder/scene/README.md), [physics](src/helder/physics/README.md), [sprite](src/helder/sprite/README.md) | 3D (glTF, PBR, shadows, post effects), rigid bodies, 2D sprites |
 | [asset](src/helder/asset/README.md) | files checked at compile time, bundled by use, hot reloaded |
 | [async](src/helder/async/README.md), [jobs](src/helder/jobs/README.md) | coroutines, sockets, HTTP and WebSocket; work on other threads |
 | [parallel](src/helder/parallel/README.md) | one body over many items, as SIMD lanes, across threads (and, next, the GPU) |
 | [cli](src/helder/cli/README.md), [pack](src/helder/pack/README.md), [test](src/helder/test/README.md) | the `helder` command, APKs and app bundles without an SDK, tests |
 | [store](src/helder/store/README.md) | in-app purchases on Apple platforms and Android |
-| [story](src/helder/story/README.md), [headless](src/helder/headless/README.md) | screens in isolation, scripted runs and snapshots |
+| [headless](src/helder/headless/README.md) | scripted runs and snapshots |
 | [dev](src/helder/dev/README.md) | live reload, preserved state, logs and inspection |
-| [typescript](src/helder/typescript/README.md), [compiler](src/helder/compiler/README.md), [syntax](src/helder/syntax/README.md) | TypeScript and Haxe builds, source parsing and edits |
+| [typescript](src/helder/typescript/README.md), [compiler](src/helder/compiler/README.md) | TypeScript and Haxe builds |
 | [native](src/helder/native/README.md) | native calls and compile-time target checks from TypeScript |
 
 ## Working on helder

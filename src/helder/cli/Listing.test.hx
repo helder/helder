@@ -101,42 +101,6 @@ function tests() {
 		equals(langs, ["(default)", "ja", "or-IN"]);
 		equals(Listing.notes({locales: {"or-IN": {notes: "x"}}}, dir, "play", 500), []);
 	});
-	test("listing: the images checked: a PNG of its size, one the store takes, within its count", () -> {
-		var dir = "bin/test/listing-images";
-		TestCommand.mkdirs(dir);
-		function png(name:String, w:Int, h:Int):Dynamic {
-			var b = haxe.io.Bytes.alloc(33);
-			for (i => x in [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]) b.set(i, x);
-			for (i in 0...4) {
-				b.set(16 + i, (w >> (24 - 8 * i)) & 0xff);
-				b.set(20 + i, (h >> (24 - 8 * i)) & 0xff);
-			}
-			sys.io.File.saveBytes('$dir/$name', b);
-			return {file: name, width: w, height: h};
-		}
-		function shot(s:Dynamic, store:String, type:String):Dynamic {
-			s.store = store;
-			s.type = type;
-			return s;
-		}
-		Listing.images([shot(png("p.png", 1080, 1920), "android", "phoneScreenshots"), shot(png("i.png", 2868, 1320), "ios", "APP_IPHONE_67")], dir);
-		equals(Std.string(throws(() -> Listing.images([shot(png("w.png", 1000, 2868), "ios", "APP_IPHONE_67")], dir))).indexOf("App Store APP_IPHONE_67 w.png: 1000x2868 is not a size"), 0);
-		equals(Std.string(throws(() -> Listing.images([shot(png("t.png", 400, 1000), "android", "phoneScreenshots")], dir))).indexOf("Google Play phoneScreenshots t.png: 400x1000 is not a size"), 0);
-		var s = shot(png("x.png", 1080, 1920), "android", "phoneScreenshots");
-		s.width = 1080;
-		s.height = 1080;
-		equals(Std.string(throws(() -> Listing.images([s], dir))), "Google Play phoneScreenshots x.png: 1080x1920, not 1080x1080");
-		sys.io.File.saveContent('$dir/n.png', "not a png at all, not at all");
-		equals(Std.string(throws(() -> Listing.images([{file: "n.png", store: "android", type: "icon"}], dir))), "Google Play icon n.png: not a PNG");
-		equals(Std.string(throws(() -> Listing.images([for (_ in 0...9) shot(png("p.png", 1080, 1920), "android", "phoneScreenshots")], dir))),
-			"Google Play phoneScreenshots: 9 images, the store takes at most 8");
-		// (App Store Connect's screenshot: failed or awaiting its upload, not the same file)
-		equals([
-			Listing.same({attributes: {sourceFileChecksum: "m", assetDeliveryState: {state: "COMPLETE"}}}, {md5: "m"}, dir),
-			Listing.same({attributes: {sourceFileChecksum: "m", assetDeliveryState: {state: "FAILED"}}}, {md5: "m"}, dir),
-			Listing.same({attributes: {fileName: "p.png", fileSize: 33}}, {file: "p.png", md5: "m"}, dir)
-		], [true, false, true]);
-	});
 	test("listing: collects and ads, the answers helder setup gives", () -> {
 		equals(HelderJson.parse('{"listing": {"collects": false, "ads": false}}').listing.collects, false);
 		equals(HelderJson.parse('{"listing": {"collects": ["Crash logs"]}}').listing.collects[0], "Crash logs");

@@ -20,8 +20,7 @@
 // properties, Map, Set, Date, typed arrays), shown as `show` writes them;
 // `snapshot` checks a string, or a value shown, against the file's
 // `.snap` beside it (Foo.test.ts's Foo.test.snap; `helder test -u`
-// rewrites it). TSX mounts headless with helder/story's `tree`, its
-// tree as text, which a snapshot keeps.
+// rewrites it).
 import {Script, Entry, UiScript, PropertyScript, Choices as Draws} from './runner'
 import type {Page} from 'helder/ui'
 

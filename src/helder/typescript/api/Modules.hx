@@ -117,7 +117,7 @@ class Modules {
 			files.sort(Reflect.compare);
 			var out = [];
 			for (file in files) {
-				if (!StringTools.endsWith(file, ".hx") || StringTools.endsWith(file, ".test.hx") || StringTools.endsWith(file, ".story.hx")) continue;
+				if (!StringTools.endsWith(file, ".hx") || StringTools.endsWith(file, ".test.hx")) continue;
 				var types = try Context.getModule(pack + "." + file.substr(0, file.length - 3)) catch (_:Dynamic) continue;
 				for (t in types)
 					switch t {

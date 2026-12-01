@@ -11,9 +11,8 @@ using StringTools;
 // helder publish's store sync against a stand-in of both stores
 // (Publish.transport: no request leaves the process), their answers
 // written from the APIs' references (Play Developer API v3's edits,
-// listings, images, tracks; App Store Connect's appStoreVersions,
-// appInfos, appScreenshotSets, appScreenshots): only what is set sent, a
-// screenshot group authoritative and in order, Play's edit committed only
+// listings, tracks; App Store Connect's appStoreVersions, appInfos):
+// only what is set sent, Play's edit committed only
 // at the end, App Store Connect's refusals before the first write, the
 // build's notes with the build. Not run against the live stores.
 function tests() {
@@ -32,19 +31,6 @@ function tests() {
 		File.saveContent('$d/Main.hx', "class Main {\n\tstatic function main() {}\n}\n");
 		return Entry.resolve(d);
 	}
-	// (a store's image: a PNG's header of w x h, told apart by its last byte)
-	function shot(name:String, store:String, type:String, w:Int, h:Int):Dynamic {
-		var b = Bytes.alloc(40);
-		for (i => x in [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]) b.set(i, x);
-		for (i in 0...4) {
-			b.set(16 + i, (w >> (24 - 8 * i)) & 0xff);
-			b.set(20 + i, (h >> (24 - 8 * i)) & 0xff);
-		}
-		b.set(39, name.charCodeAt(0));
-		TestCommand.mkdirs('$dir/store');
-		File.saveBytes('$dir/store/$name.png', b);
-		return {file: '$name.png', store: store, type: type, width: w, height: h, sha256: haxe.crypto.Sha256.make(b).toHex(), md5: haxe.crypto.Md5.make(b).toHex()};
-	}
 	afterEach(() -> Publish.transport = null);
 
 	describe("Google Play", () -> {
@@ -54,53 +40,10 @@ function tests() {
 				.on('GET $play/edits/e1/details', {defaultLanguage: "en-US", contactEmail: "a@b.c"});
 			f.install();
 			var e = app({summary: "Golf", email: "a@b.c", locales: {"ja-JP": {title: "ゴルフ"}, "or-IN": {title: "Golf"}}});
-			Publish.playListing(e, '$dir/store', [], pkg, "en-US", false, {token: "t"});
+			Publish.playListing(e, pkg, false, {token: "t"});
 			equals(f.writes(), ['POST $play/edits', 'PATCH $play/edits/e1/listings/en-US', 'PUT $play/edits/e1/listings/ja-JP', 'POST $play/edits/e1:commit']);
 			equals(f.body('PATCH $play/edits/e1/listings/en-US'), {shortDescription: "Golf"});
 			equals(f.body('PUT $play/edits/e1/listings/ja-JP'), {title: "ゴルフ", language: "ja-JP"});
-		}));
-
-		test("screenshots by SHA-256 in order: the same left alone (the edit deleted), another order all replaced in ours", async(() -> {
-			var a = shot("a", "android", "phoneScreenshots", 1080, 1920), b = shot("b", "android", "phoneScreenshots", 1080, 1920);
-			var f = new Fake().edit(play)
-				.on('GET $play/edits/e1/listings', {listings: [{language: "en-US", title: "Skies"}]})
-				.on('GET $play/edits/e1/listings/en-US/phoneScreenshots', {images: [{id: "1", sha256: a.sha256}, {id: "2", sha256: b.sha256}]});
-			f.install();
-			var e = app(null);
-			equals(Publish.playListing(e, '$dir/store', [a, b], pkg, "en-US", false, {token: "t"}), []);
-			equals(f.writes(), ['POST $play/edits', 'DELETE $play/edits/e1']);
-			f = new Fake().edit(play)
-				.on('GET $play/edits/e1/listings', {listings: [{language: "en-US", title: "Skies"}]})
-				.on('GET $play/edits/e1/listings/en-US/phoneScreenshots', {images: [{id: "2", sha256: b.sha256}, {id: "1", sha256: a.sha256}]})
-				.on('DELETE $play/edits/e1/listings/en-US/phoneScreenshots', {deleted: []})
-				.on('POST /upload$play/edits/e1/listings/en-US/phoneScreenshots', {image: {id: "3"}});
-			f.install();
-			Publish.playListing(e, '$dir/store', [a, b], pkg, "en-US", false, {token: "t"});
-			var up = '/upload$play/edits/e1/listings/en-US/phoneScreenshots';
-			equals(f.writes(), ['POST $play/edits', 'DELETE $play/edits/e1/listings/en-US/phoneScreenshots', 'POST $up', 'POST $up', 'POST $play/edits/e1:commit']);
-			equals([for (i => c in f.calls) if (c == 'POST $up') f.bodies[i]], ['file:$dir/store/a.png', 'file:$dir/store/b.png']);
-		}));
-
-		test("a failure in the edit: the edit deleted, nothing committed; no listing of the language: refused", async(() -> {
-			var a = shot("a", "android", "phoneScreenshots", 1080, 1920);
-			var f = new Fake().edit(play)
-				.on('GET $play/edits/e1/listings', {listings: [{language: "en-US", title: "Skies"}]})
-				.on('GET $play/edits/e1/listings/en-US/phoneScreenshots', {images: []})
-				.on('POST /upload$play/edits/e1/listings/en-US/phoneScreenshots', {error: {code: 500}}, 500);
-			f.install();
-			var e = app(null);
-			var err = Std.string(throwsAsync(() -> {
-				Publish.playListing(e, '$dir/store', [a], pkg, "en-US", false, {token: "t"});
-			}));
-			assert(err.indexOf("images.upload a.png: HTTP 500") >= 0, err);
-			equals(f.writes().slice(-1), ['DELETE $play/edits/e1']);
-			f = new Fake().edit(play).on('GET $play/edits/e1/listings', {listings: [{language: "en-US", title: "Skies"}]});
-			f.install();
-			err = Std.string(throwsAsync(() -> {
-				Publish.playListing(e, '$dir/store', [a], pkg, "nl-NL", false, {token: "t"});
-			}));
-			assert(err.indexOf("Google Play has no nl-NL listing") == 0, err);
-			equals(f.writes(), ['POST $play/edits', 'DELETE $play/edits/e1']);
 		}));
 
 		test("--play: listing.notes on the release, the default language Play's", async(() -> {
@@ -128,14 +71,14 @@ function tests() {
 			f.install();
 			var e = app({description: "Mini golf."});
 			var err = Std.string(throwsAsync(() -> {
-				Publish.ascListing(e, '$dir/store', [], ios, "en-US", false, key, false);
+				Publish.ascListing(e, ios, false, key, false);
 			}));
 			assert(err.indexOf("no version 1.2 being prepared") >= 0 && err.indexOf("--create-version") >= 0, err);
 			equals(f.writes(), []);
 			f = asc().on('GET $editable', {data: []})
 				.on("GET /v1/appStoreVersions/appStoreVersions-new/appStoreVersionLocalizations", {data: [{type: "appStoreVersionLocalizations", id: "vl-en", attributes: {locale: "en-US"}}]});
 			f.install();
-			Publish.ascListing(e, '$dir/store', [], ios, "en-US", false, key, true);
+			Publish.ascListing(e, ios, false, key, true);
 			equals(f.writes(), ["POST /v1/appStoreVersions", "PATCH /v1/appStoreVersionLocalizations/vl-en"]);
 			equals(f.body("POST /v1/appStoreVersions").data.attributes, {platform: "IOS", versionString: "1.2"});
 			equals(f.body("PATCH /v1/appStoreVersionLocalizations/vl-en").data.attributes, {description: "Mini golf."});
@@ -147,11 +90,11 @@ function tests() {
 			f.install();
 			var e = app({promo: "Now with wind."});
 			var err = Std.string(throwsAsync(() -> {
-				Publish.ascListing(e, '$dir/store', [], ios, "en-US", true, key, false);
+				Publish.ascListing(e, ios, true, key, false);
 			}));
 			assert(err.indexOf("the version being prepared is 1.1, helder.json's 1.2") >= 0, err);
 			equals(f.writes(), []);
-			Publish.ascListing(e, '$dir/store', [], ios, "en-US", false, key, true);
+			Publish.ascListing(e, ios, false, key, true);
 			equals(f.writes(), ["PATCH /v1/appStoreVersions/v-1", "POST /v1/appStoreVersionLocalizations"]);
 			equals(f.body("PATCH /v1/appStoreVersions/v-1").data.attributes, {versionString: "1.2"});
 			equals(f.body("POST /v1/appStoreVersionLocalizations").data.attributes, {promotionalText: "Now with wind.", locale: "en-US"});
@@ -164,7 +107,7 @@ function tests() {
 			f.install();
 			var e = app({subtitle: "Mini golf", locales: {"ja-JP": {subtitle: "ミニゴルフ"}}});
 			var err = Std.string(throwsAsync(() -> {
-				Publish.ascListing(e, '$dir/store', [], ios, "en-US", false, key, false);
+				Publish.ascListing(e, ios, false, key, false);
 			}));
 			assert(err.indexOf("no app info being edited") >= 0, err);
 			equals(f.writes(), []);
@@ -173,44 +116,10 @@ function tests() {
 				.on("GET /v1/appInfos/i-next/ageRatingDeclaration", {data: null})
 				.on("GET /v1/appInfos/i-next/appInfoLocalizations", {data: [{type: "appInfoLocalizations", id: "il-en", attributes: {locale: "en-US", name: "Skies", subtitle: "Old"}}]});
 			f.install();
-			Publish.ascListing(e, '$dir/store', [], ios, "en-US", false, key, false);
+			Publish.ascListing(e, ios, false, key, false);
 			equals(f.writes(), ["PATCH /v1/appInfoLocalizations/il-en", "POST /v1/appInfoLocalizations"]);
 			equals(f.body("PATCH /v1/appInfoLocalizations/il-en").data.attributes, {subtitle: "Mini golf"});
 			equals(f.body("POST /v1/appInfoLocalizations").data.attributes, {subtitle: "ミニゴルフ", locale: "ja"});
-		}));
-
-		test("a screenshot set authoritative: the stale and the failed deleted, ours missing uploaded, the set in our order; the same left alone", async(() -> {
-			var a = shot("a", "ios", "APP_IPHONE_67", 1320, 2868), b = shot("b", "ios", "APP_IPHONE_67", 1320, 2868), c = shot("c", "ios", "APP_IPHONE_67", 1320, 2868);
-			var v = {data: [{type: "appStoreVersions", id: "v-2", attributes: {versionString: "1.2", appStoreState: "PREPARE_FOR_SUBMISSION"}}]};
-			function screenshot(id:String, md5:String, state:String):Dynamic
-				return {type: "appScreenshots", id: id, attributes: {fileName: '$id.png', fileSize: 40, sourceFileChecksum: md5, assetDeliveryState: {state: state, errors: []}}};
-			function store(shots:Array<Dynamic>):Fake {
-				var n = 0;
-				return asc().on('GET $editable', v)
-					.on("GET /v1/appStoreVersions/v-2/appStoreVersionLocalizations", {data: [{type: "appStoreVersionLocalizations", id: "vl-en", attributes: {locale: "en-US"}}]})
-					.on("GET /v1/appStoreVersionLocalizations/vl-en/appScreenshotSets", {data: [{type: "appScreenshotSets", id: "set-67", attributes: {screenshotDisplayType: "APP_IPHONE_67"}}]})
-					.on("GET /v1/appScreenshotSets/set-67/appScreenshots", {data: shots})
-					.answer("POST /v1/appScreenshots", body -> {
-						var id = 'new-${n++}';
-						return {data: {type: "appScreenshots", id: id, attributes: {uploadOperations: [{method: "PUT", url: 'http://store/part/$id', offset: 0, length: 40, requestHeaders: []}]}}};
-					});
-			}
-			var f = store([screenshot("s-a", a.md5, "COMPLETE"), screenshot("s-x", "stale", "COMPLETE"), screenshot("s-c", c.md5, "FAILED")]);
-			f.install();
-			var e = app(null);
-			Publish.ascListing(e, '$dir/store', [b, a, c], ios, "en-US", false, key, false);
-			equals(f.writes(), [
-				"DELETE /v1/appScreenshots/s-x", "DELETE /v1/appScreenshots/s-c",
-				"POST /v1/appScreenshots", "PUT /part/new-0", "PATCH /v1/appScreenshots/new-0",
-				"POST /v1/appScreenshots", "PUT /part/new-1", "PATCH /v1/appScreenshots/new-1",
-				"PATCH /v1/appScreenshotSets/set-67/relationships/appScreenshots"
-			]);
-			equals([for (x in (f.body("PATCH /v1/appScreenshotSets/set-67/relationships/appScreenshots").data : Array<Dynamic>)) x.id], ["new-0", "s-a", "new-1"]);
-			equals(f.body("PATCH /v1/appScreenshots/new-0").data.attributes, {uploaded: true, sourceFileChecksum: b.md5});
-			f = store([screenshot("s-b", b.md5, "COMPLETE"), screenshot("s-a", a.md5, "UPLOAD_COMPLETE"), screenshot("s-c", c.md5, "COMPLETE")]);
-			f.install();
-			equals(Publish.ascListing(e, '$dir/store', [b, a, c], ios, "en-US", false, key, false), []);
-			equals(f.writes(), []);
 		}));
 
 		test("--submit: the version resolved before the upload, listing.notes its whatsNew (none on a first version)", async(() -> {

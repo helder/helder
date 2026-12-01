@@ -178,7 +178,7 @@ class BuildCommand {
 			?pack:Void->String, ?prepare:Void->Array<String>):{ok:Bool, ms:Int, messages:String} {
 		TestCommand.mkdirs(Path.directory(exe));
 		var words = e.args().concat(switch mode {
-			// (-D helder.release: what only development has left out, stories: helder.story)
+			// (-D helder.release: what only development has left out)
 			case Release: ["-dce", "full", "-D", "helder.release"].concat(AssetStep.define(exe));
 			case Dev: ["-D", "hxmc.dev", "-D", "disable-hxb-cache"];
 		}).concat(extra ?? []);

@@ -8,7 +8,7 @@ class Css {
 		{name: "css-reftests", about: "helder.ui.box against WPT's CSS 2.1 reftests, drawn natively, and its noref tests against goldens Chromium draws (Playwright; reftest-manifest.json; args: directories or names to run alone)", run: reftests},
 		{name: "css-geometry", about: "helder.ui.box's layout against Chromium's, box by box: the reftests' pages against snapshots geometry.mjs takes (Playwright), the likely cause of each difference (bin/css/geometry/report.md; args: directories or names to run alone), and a property of generated blocks", run: geometry},
 		{name: "css-paged", about: "real documents on pages (tests/paged: an invoice, a report) against their goldens of our own output, drawn by PagedView (BLESS=1 takes them); a screen-only program without the paged host's fragmentation in its symbols", run: pagedLane},
-		{name: "pdf-docs", about: "real-world documents (tests/pdf-docs) through helder pdf, each page rasterised by helder.pdf against its golden of our own output (BLESS=1 takes them); against WeasyPrint's PDFs where bin/pdf-docs has them (CI: similarity.md, diff/)", run: pdfDocs},
+		{name: "pdf-docs", about: "real-world documents (tests/pdf-docs) through PagedView's PDF writer (tests/size/HtmlToPdf), each page rasterised by helder.pdf against its golden of our own output (BLESS=1 takes them); against WeasyPrint's PDFs where bin/pdf-docs has them (CI: similarity.md, diff/)", run: pdfDocs},
 		{name: "box-conformance", about: "Taffy's flexbox and grid fixtures (Chrome's boxes) through helder's CSS engine, DocumentView (box-manifest.json; BLESS=1 takes it; args: fixture ids' parts)", run: boxConformance},
 		{name: "css-render", about: "a page drawn by helder.ui.box: css-render <page> <out.png> [width height] [--tree]", run: render},
 		{name: "css", about: "helder.css's property table, grammars, values, syntax and selectors (parsed, matched on helder.dom) against WPT's fixtures and css-parsing-tests", run: css}
@@ -195,11 +195,10 @@ class Css {
 
 	static function pdfDocs() {
 		if (!sys.FileSystem.exists("bin/fonts/dejavu-2.37/DejaVuSansMono.ttf")) run(NODE, ["tests/css/import-wpt.mjs", "--checkout"]);
-		var cli = helderCli();
-		mkdirs("bin/pdf-docs");
+		exe("bin/pdf-docs/HtmlToPdf", cps(["src", "tests/size"]).concat(["-main", "HtmlToPdf"]));
 		var names = [for (f in sys.FileSystem.readDirectory("tests/pdf-docs")) if (StringTools.endsWith(f, ".html")) f];
 		names.sort(Reflect.compare);
-		for (f in names) run(cli, ["pdf", 'tests/pdf-docs/$f', "-o", 'bin/pdf-docs/${f.substr(0, f.length - 5)}.pdf']);
+		for (f in names) run(exePath("bin/pdf-docs/HtmlToPdf", HOST), ['tests/pdf-docs/$f', "-o", 'bin/pdf-docs/${f.substr(0, f.length - 5)}.pdf']);
 		exe("bin/pdf-docs/DocsCheck", cps(["src", "tests/pdf-docs"]).concat(["-main", "DocsCheck"]));
 		run(exePath("bin/pdf-docs/DocsCheck", HOST), []);
 	}

@@ -5,8 +5,7 @@ import helder.os.Surface;
 import helder.gfx.Color;
 import helder.ui.draw.Renderer;
 
-// helder.gfx's shared textures between two processes (the gfx-shared lane;
-// helder.story's native preview host shares its frames with the studio so):
+// helder.gfx's shared textures between two processes (the gfx-shared lane):
 // this program starts itself as the producer, which makes a shared texture
 // (Device.createShared: an IOSurface on macOS, a DXGI texture with a keyed
 // mutex on Windows, a dma-buf on Linux where EGL exports one), draws into it

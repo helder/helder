@@ -1,7 +1,6 @@
 package helder.os;
 
-// A screen sealed off the machine: a scenario's in a preview host (the
-// studio's) or a UI monkey's case (helder.scenario.Monkey), the current
+// A screen sealed off the machine (a preview's, a test's), the current
 // screen's (ScreenContext.environ) while it runs. What would change or open
 // the machine's own files (the system's trash, the user's places, a store's
 // file, an app's real files: the viewer's NativeFiles) calls check where it
@@ -12,7 +11,7 @@ class Seal {
 	// the current screen's (null: none)
 	public static var current:Null<Seal> = null;
 
-	// whose: a scenario's name, a monkey's case
+	// whose: the screen's name
 	public final name:String;
 	// what it refused, in order
 	public final refused:Array<String> = [];

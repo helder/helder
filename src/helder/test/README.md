@@ -230,11 +230,8 @@ test("a stack against an array", () -> stateful({
 reported as its steps: `push(0)` `push(0)` `push(0)` `push(0)`, then the
 failure. A headless Ui is a system too: src/helder/ui/GridScroll.test.hx
 wheels, resizes, presses and keys a VirtualGrid, its scroll, selection and
-focus checked after each; helder.scenario.Monkey runs a whole program
-that way, booted as its scenarios (apps/studio/SCENARIOS.md, the UI
-monkey). Tests: Property.test.hx (shrinking's classic
-cases, replays, the store, rejections, stateful),
-src/helder/markdown/Markdown.test.hx's properties, the robustness ones
+focus checked after each. Tests: Property.test.hx (shrinking's classic
+cases, replays, the store, rejections, stateful), the robustness ones
 (tests/image, tests/pdf, tests/media and tests/text's Fuzz.test.hx).
 
 ## Running
@@ -303,11 +300,6 @@ prototype by their own properties, Map, Set, Date, typed arrays) and shows
 them as `show` writes them (`{a: [1, 2]}`, `Point {x: 3}`, `Map {"k" =>
 1}`). A body may be async: its promise is awaited within its timeout.
 `Foo.test.ts`'s snapshots are `Foo.test.snap`, as `.test.hx`'s.
-
-TSX mounts headless with helder/story's `tree(story({...}), width,
-height)` (a Ui of that size, helder.text's own shaping: the same tree on
-every OS), which a snapshot keeps (examples/ts-todo/app.test.tsx: its
-view, typed into and filtered).
 
 `helder test`'s main for them is bin/test/ts/main.ts: for each file a
 module telling the runner its name, then the file, imported (ES modules run

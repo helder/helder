@@ -68,9 +68,6 @@ export type FolderGrant = { id: string; name: string };
 // a folder's entry: its size in bytes, modified in seconds since the epoch (0: not known)
 export type FolderEntry = { name: string; folder: boolean; size: number; modified: number };
 
-// a screen's settings over the system's (a scenario's settings), each given one
-export type SettingsOverride = { textScale?: number; reducedMotion?: boolean; reducedTransparency?: boolean; contrast?: Contrast; orientation?: Orientation };
-
 // what a Window is made with: its title; its size in points (0 and 0: the
 // whole screen, on phones and the web); its title bar (TitleBar: the
 // system's, the default; inset; none); whether it is transparent (its

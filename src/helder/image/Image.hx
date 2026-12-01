@@ -44,7 +44,7 @@ class Image {
 	@:noCompletion public var browserPremultiplied(default, null) = false;
 	// (a texture another process shares: helder.gfx's Device.openShared's
 	// handle, a renderer drawing it as it is, its pixels never here:
-	// helder.story's native preview host's frames in the studio; null none)
+	// a preview host's frames; null none)
 	@:noCompletion public var shared(default, null):Null<String> = null;
 	// (a shared image: the frames a renderer drew it in, counted, for whoever
 	// draws into it again to know the GPU is done with what it showed before)

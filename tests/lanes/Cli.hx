@@ -10,7 +10,7 @@ using StringTools;
 class Cli {
 	public static final LANES:Array<Lane> = [
 		{name: "test", about: "every *.test.hx and *.test.ts, natively and as wasm32-wasi", run: helderTest},
-		{name: "fuzz", about: "the robustness properties and UI monkeys soaked (FUZZ_SECONDS each, FUZZ_SEED), then helder's TypeScript against node (FUZZ_TS_SECONDS)", run: fuzz},
+		{name: "fuzz", about: "the robustness properties soaked (FUZZ_SECONDS each, FUZZ_SEED), then helder's TypeScript against node (FUZZ_TS_SECONDS)", run: fuzz},
 		{name: "cli", about: "helder build, run, dev and devices", run: cli},
 		{name: "devtools", about: "the devtools protocol without a window", run: devtools},
 		{name: "declarations", about: "the generated TypeScript declarations", run: declarations},
@@ -18,15 +18,15 @@ class Cli {
 		{name: "test262", about: "tc39's test262 through helder's frontend as JavaScript, natively (tests/test262: a pinned checkout, manifest.json the gate; args: parts of paths)", run: () -> run(NODE, ["tests/test262/run.mjs"].concat(Css.laneArgs))},
 		{name: "typescript-native", about: "helder/native's definitions where their systems are", run: () -> run(NODE, ["tests/typescript/native.mjs"])},
 		{name: "dev", about: "helder.dev.Hot and signals across a reload", run: dev},
-		{name: "dev-host", about: "helder dev's host swapping shared libraries", run: devHost}
+		{name: "dev-host", about: "helder dev's host swapping shared libraries", run: devHost},
+		{name: "compiler-web", about: "helder's toolchain as wasm in a worker", run: compilerWeb}
 	];
 
 	// (the properties with a limit, each run FUZZ_SECONDS (20) natively from
 	// FUZZ_SEED (random: a failure says its seed); a case that hangs,
-	// crashes or blows up is left in bin/fuzz/properties, a UI monkey's
-	// failure written as a scenario file in bin/fuzz/monkey)
+	// crashes or blows up is left in bin/fuzz/properties)
 	static final FUZZ = ["tests/image/Fuzz.test.hx", "tests/pdf/Fuzz.test.hx", "tests/media/Fuzz.test.hx", "tests/text/Fuzz.test.hx",
-		"src/helder/markdown/Markdown.test.hx", "src/helder/css/Css.test.hx", "src/helder/view/graph/AtomsModel.test.hx", "src/helder/dom/Dom.test.hx",
+		"src/helder/css/Css.test.hx", "src/helder/view/graph/AtomsModel.test.hx", "src/helder/dom/Dom.test.hx",
 		"src/helder/dom/XmlParser.test.hx", "src/helder/compress/Brotli.test.hx", "src/helder/text/Woff.test.hx", "src/helder/text/Colr.test.hx"];
 
 	static function fuzz() {
@@ -210,5 +210,11 @@ class Cli {
 			var args = 'tests/os/dev/dev-host.mjs node_modules/.bin/haxe bin/dev-host/$t $t';
 			if (HOST.startsWith("linux-")) shell('$XVFB -a -s "-screen 0 640x480x24" $NODE $args') else run(NODE, args.split(" "));
 		}
+	}
+
+	static function compilerWeb() {
+		run(NODE, ["src/helder/compiler/web/build.mjs", "bin/compiler-web"]);
+		run(NODE, ["tests/compiler-web/node.mjs", "bin/compiler-web"]);
+		run(NODE, ["tests/compiler-web/browser.mjs", "bin/compiler-web"]);
 	}
 }

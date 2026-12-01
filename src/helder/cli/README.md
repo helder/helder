@@ -22,7 +22,6 @@ helder build tests/cli/counter --target web    # bin/web/Counter.wasm, .html and
 helder run tests/cli/tally -- 3               # built, then run with arguments
 helder test                                   # the *.test.hx files (src/helder/test)
 helder inspect --tree                         # a running helder dev's ui tree (--log, --frames, --state)
-helder pdf report.html -o report.pdf          # an HTML document on pages, as a PDF: its text, outline and links
 helder run --headless --script s.json --snap a.png --tree t.json   # no display: scripted, a frame and the node tree
 helder devices                                # this machine, a browser, Android devices, iOS simulators
 helder build --target android                 # bin/android/<name>.apk (arm64), signed with the debug key (or the release key)
@@ -420,11 +419,7 @@ A project the studio has open has a frames file (`bin/studio/<project>/frames.hf
 or `--frames <file>`): it goes up with the release, made portable (the
 fonts it refers to by their files stored with it), and the share's link is
 its **Board** (helder.run draws every scene's still and loop with
-`apps/board`). For a TypeScript project with scenarios, the web build's main
-is generated (`.helder-share.tsx`, helder.cli.Scenes): it starts at
-`?scenario=<name>` (helder.scenario.Player), so each scene's Play from here
-is one build; `/?app` is the app from its start. `--no-board` uploads the
-app alone. The studio's **Share** runs `helder share --live` with its frames.
+`apps/board`). `--no-board` uploads the app alone. The studio's **Share** runs `helder share --live` with its frames.
 
 A share's write key (helder.build's, given once) is kept in
 `bin/studio/<project>/share.json`, beside the frames, never committed:
@@ -450,13 +445,10 @@ helder logout
 - **What is uploaded**: the web build (`bin/run/<name>`: the module, its
   assets, fonts, helder's runtime modules), the icon at 512 px, and the
   screenshots: `run.screenshots` when helder.json names images (an
-  override), else the project's stories with `store: true`, the stores'
-  own screenshots (helder.story's README), rendered as `--screenshots`
-  renders them but at a window's size, 1280x800 (a phone's, 390x844 at
-  2x, when `orientation` is `portrait`), without the caption band, in the
-  stories' order, at most 8 (`bin/shots/run`); else, with no store story,
-  one screenshot of the program taken headless (`helder run --headless`;
-  either way a GPU or Mesa's llvmpipe; `--no-screenshot`: none). Not the page: helder.run renders its own from the page's values
+  override), else one screenshot of the program taken headless (`helder
+  run --headless`, a GPU or Mesa's llvmpipe) at a window's size, 1280x800
+  (a phone's, 390x844 at 2x, when `orientation` is `portrait`);
+  `--no-screenshot`: none. Not the page: helder.run renders its own from the page's values
   (`Page.written`), and accepts only helder's own runtime modules (their
   hashes from helder's main), so only helder's runtime runs there; a
   runtime changed locally is refused. Files are content-addressed: what
@@ -533,17 +525,8 @@ build and what is the build's (`listing.notes`), never the store page;
 - **`--dry-run`**: built and signed, the token got, what is there read
   (the track's releases; the app's id), what would change printed;
   nothing uploaded, nothing committed (Play's edit deleted).
-- **`--screenshots`**: the project's stories marked `store: true`
-  (helder.story's README) rendered at the stores' sizes with their
-  captions into `bin/store` (`helder.cli.Shots`: a program of the
-  entry's story files, `*.story.hx` or a TypeScript program's
-  `*.story.ts(x)`, built for this machine and run: a GPU, or Mesa's
-  llvmpipe; none under the entry's directory, the working directory's
-  as `helder test` finds them), with the review sheet
-  `bin/store/review.html`. The same stories are helder.run's screenshots
-  (`--run`), so the stores and helder.run show the same moments.
 - **`--listing`** (with `--play` or `--testflight` for one store, else
-  both; `--locale`, en-US): helder.json's `listing` (`Listing.hx`: a few
+  both): helder.json's `listing` (`Listing.hx`: a few
   fields both stores share, mapped onto each one's; under `play` and
   `appStore` the stores' resources by their API names, their attributes
   sent as they are, so a field a store adds works without helder knowing
@@ -551,11 +534,10 @@ build and what is the build's (`listing.notes`), never the store page;
   Store locale in either store's spelling, sent to each store in its
   own: `ja-JP` and `ja`, `iw-IL` and `he`, `zh-CN` and `zh-Hans`; to
   neither when it has none; `"${NAME}"` from the environment). Only
-  what is set is sent, where it differs from the store's: a field, a
-  language or an image type not given is left as it is, nothing deleted
-  for being absent. Checked before the first request: the limits in
-  characters (the description's file read), the languages, each image a
-  PNG of a size its store takes for its type, within its count. Play's
+  what is set is sent, where it differs from the store's: a field or a
+  language not given is left as it is, nothing deleted for being absent.
+  Checked before the first request: the limits in characters (the
+  description's file read), the languages. Play's
   listing and details; App Store Connect's app, app info (name,
   subtitle, privacy URL, categories, the age rating: questions still
   unanswered named), the version's listing and copyright, the review's
@@ -570,28 +552,13 @@ build and what is the build's (`listing.notes`), never the store page;
   sent only when it differs; `play.dataSafety`, the data safety form as
   Play Console exports it (App content, Data safety, Export to CSV, once:
   a file beside helder.json), sent every time (`applications.dataSafety`:
-  Play cannot read it back). With `--no-screenshot`: the text alone, no
-  story rendered, the stores' screenshots left as they are. Play's icon
-  (the app's, 512 px) and feature graphic (the first story with
-  `feature: true`, 1024x500) go with the screenshots. Each image type
-  rendered is authoritative: the store ends up with exactly ours, in
-  order, and one already so is left alone. Google Play's (by the
-  SHA-256 Play gives back; a type otherwise replaced whole: `deleteall`,
-  ours uploaded in order; a language Play has no listing of refused, as
-  Play would drop them), all of Play's in one edit committed at the end
-  (a failure deletes it: the store as it was). App Store Connect's
-  version being prepared, its localization's screenshot sets by display
-  type (`APP_IPHONE_67`, `APP_IPHONE_65`, `APP_IPAD_PRO_3GEN_129`, made
-  when missing; by the MD5 App Store Connect gives back,
-  `sourceFileChecksum`, else the file's name and size; one failed or
-  awaiting its upload counted missing): the others deleted, ours missing
-  reserved, sent and committed with their MD5, the set put in our order.
+  Play cannot read it back). All of Play's in one edit committed at the
+  end (a failure deletes it: the store as it was).
   App Store Connect has no transaction, so it is read through first
   with nothing written, and refused when what the listing sets has
   nowhere to go: no version of the app's version being prepared (or
   another one: `--create-version` makes it, or renames that one), no
-  app info being edited. With `--dry-run` the changes are only listed,
-  in the review sheet too.
+  app info being edited. With `--dry-run` the changes are only listed.
 - **`--pull`** (with `--play` or `--testflight` for one store, else
   both): the stores' listing text printed as helder.json's `listing`, to
   adopt an app already listed: the default language's at the top, the
@@ -1125,39 +1092,6 @@ text) and the state `Hot` keeps once, and streams the log (the default:
 what was kept, then each entry) and the frames' stats (a line a second:
 mean and longest frame, work, GC bytes a frame, collections and pauses,
 the agent's bytes) until `helder dev` ends.
-
-## HTML to PDF: helder pdf
-
-`helder pdf <input.html> [-o out.pdf] [--base-url <url>] [--media print|screen]
-[--stylesheet <css>]...` lays an HTML document out on pages and writes it as
-a PDF. It's parsed by helder.dom and styled with the UA sheet, the
-document's own CSS (`<style>`, `<link>`, `@import`) and the user sheets
-`--stylesheet` gives, in order, under the author's. `--media` sets what
-`@media` matches (print by default, A4). Then helder.ui.box's paged host
-(PagedView: CSS Paged Media 3 and Fragmentation 3, margin boxes, named
-pages, GCPM's running heads, strings, leaders and target counters) lays it
-out, and the PDF it writes has real text (its glyphs and their
-characters), bookmarks for its headings (`bookmark-level`) and links to
-URIs and to its own ids.
-
-Its sheets, images and fonts (`@font-face`) are read from files, relative
-to the input or to `--base-url` (a `file:` URL or a path). `http(s)` ones
-aren't loaded yet: each is reported (`skipped`) and left out. The PDF goes
-to `-o`, by default the input's path with `.pdf`. It prints its page
-count, size and time. Exit codes: 0 written; 1 an input, sheet or output
-that couldn't be read, laid out or written (the reason printed); 2 a usage
-error.
-
-From a program, one call: `PagedView.toPdf(html, {url: ..., load: ...,
-image: ..., font: ...})` (helder.ui.box) gives the PDF's bytes;
-`new PagedView(document, options)` its pages, to paint or print one by one.
-
-tests/pdf-docs' documents (an invoice, a report with its contents and
-running heads, a long table, a book chapter with endnotes, floats and
-images, a CV in flex and grid) are the end-to-end check: `bun run test
-pdf-docs` renders each through `helder pdf` and compares its pages with
-their goldens. CI's advisory pdf-docs job compares them with WeasyPrint's
-PDFs too, page by page (the similarity and the diff images an artifact).
 
 ## Stopping
 

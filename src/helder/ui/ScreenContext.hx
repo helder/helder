@@ -11,8 +11,7 @@ import helder.async.Errors;
 // the safe area markup reads (SafeArea.insets), dark or
 // light, reduced motion, and its settings (helder.os.Store's stores, in
 // memory). A program has one, main, which is what those globals have
-// always been; a story host (helder.story.Host: the studio's previews)
-// makes one a screen, so that fifty screens in one program each animate,
+// always been; a host of previews makes one a screen, so that fifty screens in one program each animate,
 // bind keys, keep settings and wait on timers apart, and a screen
 // suspended stops all of it at once. A screen's Ui (its focus, its theme)
 // is its own already.
@@ -96,8 +95,6 @@ class ScreenContext {
 	public function new(name:String, isolated = true, ?atoms:helder.view.graph.Atoms) {
 		this.name = name;
 		this.atoms = atoms;
-		// (a task started in its store runs in it: helder.async.Home, when linked)
-		if (atoms != null) atoms.enter = f -> run(f);
 		var was = helder.view.graph.Atoms.current;
 		helder.view.graph.Atoms.current = atoms;
 		safeArea = Graph.signalOf(Edges.ZERO, {ownedWrite: true});
