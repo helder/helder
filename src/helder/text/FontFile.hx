@@ -1102,12 +1102,12 @@ class FontFile {
 
 	// the glyph's box in font units, without an Array (GlyphAtlas's): boxX0,
 	// boxY0, boxX1, boxY1; false when empty (all 0)
-	@:allow(helder.text) var boxX0 = 0;
-	@:allow(helder.text) var boxY0 = 0;
-	@:allow(helder.text) var boxX1 = 0;
-	@:allow(helder.text) var boxY1 = 0;
+	@:allow(helder.text, helder.platform) var boxX0 = 0;
+	@:allow(helder.text, helder.platform) var boxY0 = 0;
+	@:allow(helder.text, helder.platform) var boxX1 = 0;
+	@:allow(helder.text, helder.platform) var boxY1 = 0;
 
-	@:allow(helder.text) function box(g:Int):Bool {
+	@:allow(helder.text, helder.platform) function box(g:Int):Bool {
 		boxX0 = boxY0 = boxX1 = boxY1 = 0;
 		if (g < 0 || g >= numGlyphs || bitmapsOnly) return false;
 		if (cff != null || coords != null) {

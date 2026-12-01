@@ -77,10 +77,10 @@ class Shaping {
 		tried = true;
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		// (constant conditions, Platform.os() and Platform.target() known when compiling: no other system's links)
-		#if (!helder.os || helder.os == "linux") if (hxmc.Platform.os() == 0 && hxmc.Platform.target() < 9) platform = helder.text.linux.LinuxText.create(); #end
-		#if (!helder.os || helder.os == "windows") if (hxmc.Platform.os() == 2) platform = helder.text.windows.DirectWrite.create(); #end
+		#if (!helder.os || helder.os == "linux") if (hxmc.Platform.os() == 0 && hxmc.Platform.target() < 9) platform = helder.platform.linux.LinuxText.create(); #end
+		#if (!helder.os || helder.os == "windows") if (hxmc.Platform.os() == 2) platform = helder.platform.windows.DirectWrite.create(); #end
 		// (macOS and iOS: Core Text is both's)
-		#if (!helder.os || helder.os == "macos" || helder.os == "ios") if (hxmc.Platform.os() == 1) platform = helder.text.apple.CoreText.create(); #end
+		#if (!helder.os || helder.os == "macos" || helder.os == "ios") if (hxmc.Platform.os() == 1) platform = helder.platform.apple.CoreText.create(); #end
 		#end
 		return platform;
 	}

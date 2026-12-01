@@ -160,7 +160,7 @@ class Async {
 		return d is Loop ? cast d : Loop.current();
 	}
 
-	@:allow(helder.async) static function unhandled(e:Exception)
+	@:allow(helder.async, helder.platform) static function unhandled(e:Exception)
 		if (!Errors.report(e, "task")) Sys.stderr().writeString("helder.async: unhandled error in a task: " + Errors.text(e) + "\n");
 }
 
@@ -168,7 +168,7 @@ class Async {
 class TimeoutException extends CancellationException {}
 
 // a suspension's continuation: resumed once (by f, the loop or a cancellation)
-@:allow(helder.async)
+@:allow(helder.async, helder.platform)
 private class Suspension<T> implements IContinuation<T> implements IDispatchObject implements ICancellationCallback {
 	public var context(get, never):Context;
 

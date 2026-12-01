@@ -21,7 +21,7 @@ typedef Body<T> = Coroutine<(task:Node) -> T>;
 // cancels them, and a child's error (other than a cancellation) cancels it
 // and becomes its own. It is the CancellationToken of its body's context
 // (haxe.coro's), and its Node element (`Node.key`).
-@:allow(helder.async)
+@:allow(helder.async, helder.platform)
 class Node implements ICancellationToken implements IElement<Node> {
 	public static final key = new Key<Node>("helder.async.Node");
 
@@ -110,7 +110,7 @@ class Node implements ICancellationToken implements IElement<Node> {
 		return new Registration(this, cb);
 	}
 
-	@:allow(helder.async) function unregister(cb:ICancellationCallback) {
+	@:allow(helder.async, helder.platform) function unregister(cb:ICancellationCallback) {
 		if (callbacks != null) {
 			var i = callbacks.indexOf(cb);
 			if (i >= 0) {

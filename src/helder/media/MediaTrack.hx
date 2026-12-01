@@ -38,7 +38,7 @@ class MediaTrack {
 	public final delay:Float;
 	public final preroll:Float;
 
-	@:allow(helder.media)
+	@:allow(helder.media, helder.platform)
 	function new(t:TrackInfo) {
 		index = t.index;
 		id = t.id;

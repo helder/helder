@@ -18,7 +18,7 @@ class Task<T> extends Node implements IContinuation<T> implements IDispatchObjec
 	var observers:Null<Array<(result:Null<T>, error:Null<Exception>) -> Void>>;
 	var started = false;
 
-	@:allow(helder.async) function new(parent:Null<Node>, context:Context, body:Null<Body<T>>, reports:Bool) {
+	@:allow(helder.async, helder.platform) function new(parent:Null<Node>, context:Context, body:Null<Body<T>>, reports:Bool) {
 		super(parent, context, reports);
 		this.body = body;
 	}

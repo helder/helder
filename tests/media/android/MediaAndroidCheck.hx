@@ -3,8 +3,8 @@ import haxe.crypto.Crc32;
 import helder.asset.Embed;
 import helder.async.Async;
 import helder.media.*;
-import helder.media.android.McCodec;
-import helder.media.android.McVideo;
+import helder.platform.android.McCodec;
+import helder.platform.android.McVideo;
 import helder.media.ui.VideoTexture;
 
 // helder.media's decoding on Android (CI's android job, android.sh): the

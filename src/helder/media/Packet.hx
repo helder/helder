@@ -22,7 +22,7 @@ class Packet {
 	public var decodeTime(get, never):Float;
 	public var end(get, never):Float;
 
-	@:allow(helder.media)
+	@:allow(helder.media, helder.platform)
 	function new(track, offset, size, dts, pts, duration, key, trim = 0.0) {
 		this.track = track;
 		this.offset = offset;

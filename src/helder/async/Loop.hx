@@ -25,7 +25,7 @@ import hxmc.unsafe.Callback;
 //   var loop = Loop.current();
 //   loop.schedule(500, cont);    // haxe.coro's scheduler: cont resumed in 500 ms
 //   while (loop.turn(0.01)) {}   // or loop.run()
-@:allow(helder.async)
+@:allow(helder.async, helder.platform)
 class Loop extends Dispatcher implements IScheduler implements Driven {
 	#if target.threaded
 	static final tls = new sys.thread.Tls<Loop>();

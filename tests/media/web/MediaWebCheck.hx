@@ -4,8 +4,8 @@ import helder.async.Async;
 import helder.media.*;
 import helder.media.ui.VideoShader;
 import helder.media.ui.VideoTexture;
-import helder.media.web.WebElement;
-import helder.media.web.WebVideoDecoder;
+import helder.platform.web.WebElement;
+import helder.platform.web.WebVideoDecoder;
 import hxmc.unsafe.*;
 
 // helder.media's decoding in a browser (browser.mjs runs it: Chromium,
@@ -79,7 +79,7 @@ class MediaWebCheck {
 	@:coroutine static function first(m:Media, kind:MediaKind):Null<MediaTrack> {
 		var t = Lambda.find(m.tracks, t -> t.kind == kind);
 		if (t == null || Decoders.supported(t)) return t;
-		Sys.println('skipped: ${t.codec} (${helder.media.web.WebCodec.name(t)}): this browser does not decode it');
+		Sys.println('skipped: ${t.codec} (${helder.platform.web.WebCodec.name(t)}): this browser does not decode it');
 		return null;
 	}
 
@@ -212,7 +212,7 @@ class MediaWebCheck {
 		enc.endPass();
 		device.endFrame();
 		var r = Check.read();
-		helder.media.web.Glue.Wait.done(r);
+		helder.platform.web.Glue.Wait.done(r);
 		Check.take(r, hxmc.Span.ofBytes(px));
 		return px;
 	}

@@ -297,8 +297,8 @@ class Cff {
 	static final RETURN = Bytes.ofHex("0b");
 
 	// (while subsetting: the subroutines run, local ones by their INDEX)
-	@:allow(helder.text) var called:Null<Map<Index, Map<Int, Bool>>> = null;
-	@:allow(helder.text) var calledGlobal:Null<Map<Int, Bool>> = null;
+	@:allow(helder.text, helder.platform) var called:Null<Map<Index, Map<Int, Bool>>> = null;
+	@:allow(helder.text, helder.platform) var calledGlobal:Null<Map<Int, Bool>> = null;
 
 	function subrs(x:Index, used:Map<Int, Bool>):Array<Bytes>
 		return [for (n in 0...x.count) used.exists(n) ? data.sub(x.start(n), x.end(n) - x.start(n)) : RETURN];
@@ -396,18 +396,18 @@ class Cff {
 		return b.getBytes();
 	}
 
-	@:allow(helder.text) inline function byte(p:Int):Int
+	@:allow(helder.text, helder.platform) inline function byte(p:Int):Int
 		return data.get(p);
 
-	@:allow(helder.text) inline function u16(p:Int):Int
+	@:allow(helder.text, helder.platform) inline function u16(p:Int):Int
 		return (data.get(p) << 8) | data.get(p + 1);
 
-	@:allow(helder.text) inline function s16(p:Int):Int {
+	@:allow(helder.text, helder.platform) inline function s16(p:Int):Int {
 		var v = u16(p);
 		return v >= 0x8000 ? v - 0x10000 : v;
 	}
 
-	@:allow(helder.text) function subr(local:Bool, i:Int, subrs:Null<Index>):Int {
+	@:allow(helder.text, helder.platform) function subr(local:Bool, i:Int, subrs:Null<Index>):Int {
 		var x = local ? subrs : globalSubrs;
 		if (x == null) throw "Cff: no subroutines";
 		var n = i + bias(x.count);
@@ -415,10 +415,10 @@ class Cff {
 		return n;
 	}
 
-	@:allow(helder.text) function subrStart(local:Bool, n:Int, subrs:Null<Index>):Int
+	@:allow(helder.text, helder.platform) function subrStart(local:Bool, n:Int, subrs:Null<Index>):Int
 		return (local ? subrs : globalSubrs).start(n);
 
-	@:allow(helder.text) function subrEnd(local:Bool, n:Int, subrs:Null<Index>):Int
+	@:allow(helder.text, helder.platform) function subrEnd(local:Bool, n:Int, subrs:Null<Index>):Int
 		return (local ? subrs : globalSubrs).end(n);
 
 	static inline function bias(count:Int):Int

@@ -113,7 +113,7 @@ class Player {
 	var readAt = 0;
 	#if (hxmc.target == "wasm32-wasi")
 	// (the browser's <video>, where WebCodecs does not decode the file)
-	var element:Null<helder.media.web.WebElement>;
+	var element:Null<helder.platform.web.WebElement>;
 	#end
 
 	public static function open(source:ByteSource, ?options:PlayerOptions):Player
@@ -326,7 +326,7 @@ class Player {
 
 	#if (hxmc.target == "wasm32-wasi")
 	// (the element's frame, its controls kept to the player's)
-	function shownOf(e:helder.media.web.WebElement):Null<VideoFrame> {
+	function shownOf(e:helder.platform.web.WebElement):Null<VideoFrame> {
 		e.sound(muted ? 0 : volume, loop);
 		var f = e.current();
 		if (f != shown) {
@@ -399,7 +399,7 @@ class Player {
 				a = null;
 			}
 			var all = Lambda.find(m.tracks, t -> t.kind == Video);
-			if (all != null && (v == null || helder.media.web.WebElement.forced) && fallback(m, all)) return;
+			if (all != null && (v == null || helder.platform.web.WebElement.forced) && fallback(m, all)) return;
 			#end
 			opened(m, v, a);
 			var first = true;
@@ -439,7 +439,7 @@ class Player {
 	// (what WebCodecs does not decode played by the page's <video>: false
 	// where there is none, a worker's)
 	@:coroutine function fallback(m:Media, v:MediaTrack):Bool {
-		var e = helder.media.web.WebElement.open(source);
+		var e = helder.platform.web.WebElement.open(source);
 		if (e == null) return false;
 		element = e;
 		if (!e.ready()) throw new MediaError("the browser does not play this file");

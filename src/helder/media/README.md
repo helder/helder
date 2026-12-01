@@ -4,10 +4,10 @@ Video and audio files read in Haxe, the same on every system: MP4 and
 QuickTime, Matroska and WebM demuxed into tracks and packets from any byte
 source, an index for exact seeking, and the clock a player keeps. Decoded
 by the systems' own decoders, nothing bundled: Apple's VideoToolbox and
-AudioToolbox (`helder.media.apple`), the browser's WebCodecs
-(`helder.media.web`), Android's MediaCodec (`helder.media.android`),
-Windows' Media Foundation (`helder.media.windows`), Linux's libavcodec,
-VAAPI through it (`helder.media.linux`), helder's own Vorbis where an app
+AudioToolbox (`helder.platform.apple`), the browser's WebCodecs
+(`helder.platform.web`), Android's MediaCodec (`helder.platform.android`),
+Windows' Media Foundation (`helder.platform.windows`), Linux's libavcodec,
+VAAPI through it (`helder.platform.linux`), helder's own Vorbis where an app
 links it. A `Player` plays a file, a `<video>` shows it in helder.ui.
 
 ```haxe

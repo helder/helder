@@ -923,7 +923,7 @@ class GLBackend {
 	var norm16:Null<Bool> = null;
 
 	// whether EGL imports dma-bufs (EGL_EXT_image_dma_buf_import: a video
-	// decoder's planes, helder.media.linux.AvVideo's), without exporting any
+	// decoder's planes, helder.platform.linux.AvVideo's), without exporting any
 	function imports():Bool {
 		if (importing == null) {
 			use();
@@ -999,7 +999,7 @@ class GLBackend {
 	var pClientBuffer = Ptr.nil();
 
 	// "ahb:ADDRESS:..." (an AHardwareBuffer of this process's: a video
-	// decoder's, helder.media.android.McVideo) as an external texture, no
+	// decoder's, helder.platform.android.McVideo) as an external texture, no
 	// copy: its YUV the driver's to convert as the buffer is tagged; the
 	// EGLImage holds the buffer while the texture lives
 	function hardwareBuffer(handle:String, w:Int, h:Int):Int {

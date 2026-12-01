@@ -40,14 +40,14 @@ class Spell {
 			if (hxmc.Platform.os() == 0 && hxmc.Platform.target() < 9) {
 				// (Enchant and Hunspell loaded at run time: the dynamic glibc mode; a static musl build links no dlopen)
 				#if (hxmc.libc == "glibc")
-				return helder.text.linux.LinuxSpell.create(lang);
+				return helder.platform.linux.LinuxSpell.create(lang);
 				#else
 				return null;
 				#end
 			}
 			#end
-			#if (!helder.os || helder.os == "windows") if (hxmc.Platform.os() == 2) return helder.text.windows.Spell.create(lang); #end
-			#if (!helder.os || helder.os == "macos") if (hxmc.Platform.os() == 1) return helder.text.apple.Spell.create(lang); #end
+			#if (!helder.os || helder.os == "windows") if (hxmc.Platform.os() == 2) return helder.platform.windows.Spell.create(lang); #end
+			#if (!helder.os || helder.os == "macos") if (hxmc.Platform.os() == 1) return helder.platform.apple.Spell.create(lang); #end
 		}
 		#end
 		return null;

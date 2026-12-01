@@ -2,7 +2,7 @@ import haxe.DynamicAccess;
 import haxe.crypto.Crc32;
 import helder.async.Async;
 import helder.media.*;
-import helder.media.apple.VtDecoder;
+import helder.platform.apple.VtDecoder;
 import helder.media.ui.VideoTexture;
 import sys.io.File;
 

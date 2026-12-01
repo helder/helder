@@ -22,10 +22,10 @@ class Process {
 	public final stderr:Source;
 	public final stdin:Sink;
 	// (natively: readable once it exited, Linux's pidfd, else -1; Eval: the process)
-	@:allow(helder.async) var exitFd = -1;
-	@:allow(helder.async) var proc:Null<sys.io.Process>;
+	@:allow(helder.async, helder.platform) var exitFd = -1;
+	@:allow(helder.async, helder.platform) var proc:Null<sys.io.Process>;
 	// (a thread waits for its exit)
-	@:allow(helder.async) var waited = false;
+	@:allow(helder.async, helder.platform) var waited = false;
 	var code:Null<Int>;
 	final handles:Array<Handle>;
 
@@ -103,7 +103,7 @@ class Process {
 	}
 
 	// (the backend's: it exited, with this code)
-	@:allow(helder.async) function reaped(c:Int) {
+	@:allow(helder.async, helder.platform) function reaped(c:Int) {
 		code = c;
 		closeExitFd();
 	}
@@ -168,7 +168,7 @@ class Process {
 	}
 
 	// (the backend's: the exit code, -1 while it runs)
-	@:allow(helder.async) function poll():Int {
+	@:allow(helder.async, helder.platform) function poll():Int {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		return hxmc.NativeSys.processWait(pid, false);
 		#else

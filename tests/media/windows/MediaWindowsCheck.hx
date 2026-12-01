@@ -4,8 +4,8 @@ import helder.asset.Embed;
 import helder.async.Async;
 import helder.media.*;
 import helder.media.ui.VideoTexture;
-import helder.media.windows.MfTransform;
-import helder.media.windows.MfVideo;
+import helder.platform.windows.MfTransform;
+import helder.platform.windows.MfVideo;
 
 // helder.media's decoding on Windows (the system-images lane on a Windows
 // host, CI's desktop-windows job): the videos of tests/media/apple/
@@ -50,7 +50,7 @@ class MediaWindowsCheck {
 		VorbisDecoder.link();
 		var expected:Dynamic = haxe.Json.parse(Embed.bytes("tests/media/apple/decoded.json").toString());
 		var t0 = haxe.Timer.stamp();
-		say('Media Foundation: ${helder.media.windows.Mf.loaded()}');
+		say('Media Foundation: ${helder.platform.windows.Mf.loaded()}');
 		// (the device first: where it is a GPU's, the decoders decode on it, DXVA)
 		var device = helder.gfx.Device.create(helder.os.Surface.headless(64, 64));
 		say('a hardware device for DXVA: ${!helder.gfx.d3d11.D3D11Backend.decoding.isNull()}');
@@ -166,7 +166,7 @@ class MediaWindowsCheck {
 		var buf = new AudioBuffer(), left = [], outs = [];
 		function hear(k:Int) {
 			var q = d.decoded;
-			var mf = Std.downcast(d, helder.media.windows.MfAudio);
+			var mf = Std.downcast(d, helder.platform.windows.MfAudio);
 			if (k > 0 || q != null) outs.push('${q == null ? "-" : Std.string(q.pts) + "+" + q.duration} n=$k${mf == null ? "" : " at " + Math.round(mf.stamped * t.timescale)}');
 			if (q == null) return;
 			var keep = @:privateAccess Player.keep(q, k, d.rate, 0, @:privateAccess Player.end(t));

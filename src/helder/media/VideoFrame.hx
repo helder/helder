@@ -17,7 +17,7 @@ class VideoFrame {
 	#end
 	final owner:VideoDecoder;
 
-	@:allow(helder.media)
+	@:allow(helder.media, helder.platform)
 	function new(owner:VideoDecoder, time:Float, width:Int, height:Int, matrix:String, full:Bool, bits:Int #if (target.name == "hxmc"), image:hxmc.unsafe.Ptr #end) {
 		this.owner = owner;
 		this.time = time;

@@ -8,7 +8,7 @@
 // a Blob's slices or Range requests; each ends in a turn of the loop
 // (host.wake, helder.async's).
 //
-// WebCodecs (helder.media.web): decoders by handle, our packets in as
+// WebCodecs (helder.platform.web): decoders by handle, our packets in as
 // EncodedVideoChunk and EncodedAudioChunk (their bytes copied: the
 // module's memory may grow), what comes out kept here: a VideoFrame never
 // enters the module's memory, a handle of {bitmap, width, height} that

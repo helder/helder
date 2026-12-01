@@ -29,7 +29,7 @@ import haxe.io.FPHelper;
 // are plain products and sums here (an ulp's difference, rarely a level).
 // Everything is kept for the next glyph: a glyph drawn allocates nothing
 // once its buffers are large enough.
-@:allow(helder.text)
+@:allow(helder.text, helder.platform)
 class GlyphPipeline {
 	// (path commands)
 	static inline var MOVE = 0;
@@ -660,7 +660,7 @@ class GlyphPipeline {
 }
 
 // A path's commands and points, kept and grown (y up, device pixels)
-@:allow(helder.text) class GlyphPath {
+@:allow(helder.text, helder.platform) class GlyphPath {
 	public var cmd = new Vector<Int>(64);
 	public var pt = new Vector<Float>(256);
 	public var nc = 0;

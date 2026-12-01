@@ -71,7 +71,7 @@ class SpellCheck {
 		} else checks(c, "xqzvhelderb");
 		// (Linux: Hunspell's own, Enchant's fallback, where it is there)
 		if (Platform.os() == 0 && Platform.target() < 9) {
-			var h:Null<SpellChecker> = helder.text.linux.LinuxSpell.HunspellChecker.make("en_US");
+			var h:Null<SpellChecker> = helder.platform.linux.LinuxSpell.HunspellChecker.make("en_US");
 			if (h == null) Sys.println("SpellCheck: no Hunspell with an English dictionary: its fallback not checked") else checks(h, "xqzvhelderc");
 		}
 		// (the switches: helder's text engine, HELDER_NO_SPELLCHECK)
