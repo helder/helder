@@ -4055,7 +4055,7 @@
 		"css/CSS2/normal-flow/child-bottom-margin-in-unresolvable-percentage-height.html": {},
 		"css/CSS2/normal-flow/clearance-covers-the-margin-of-a-collapsed-through-block-in-inline.html": {},
 		"css/CSS2/normal-flow/cross-domain-iframe-paint-order.sub.html": {"pending":"generated: 1600 pixels differ (by up to 127)"},
-		"css/CSS2/normal-flow/float-percentage-resolution-quirks-mode.html": {"pending":"floats: 10000 pixels differ (by up to 255)"},
+		"css/CSS2/normal-flow/float-percentage-resolution-quirks-mode.html": {},
 		"css/CSS2/normal-flow/height-001.xht": {},
 		"css/CSS2/normal-flow/height-002.xht": {},
 		"css/CSS2/normal-flow/height-003.xht": {},

@@ -207,6 +207,10 @@ class BlockFlow implements FormattingContext {
 		if (!Math.isNaN(pctBase)) pctBase = clampHeight(s, space.height, bpy, pctBase);
 		// (an anonymous block's children's percentages are of its nearest non-anonymous ancestor's, CSS 2.1 §10.1)
 		if (box.anonymous && box.kind == Block && box.parent != null && !space.looseHeight) pctBase = space.height;
+		// (in quirks mode an auto height block's too, but for a cell's and an absolutely positioned box's, as Blink's
+		// percentage height quirk: the first ancestor with a height, the quirks spec §3.5)
+		else if (space.quirks && Math.isNaN(pctBase) && !space.looseHeight && box.kind == Block && s.part != BoxStyle.CELL && !s.absolute)
+			pctBase = space.height;
 		var frags = space.fragments;
 		var frag = frags.add(Fragments.BOX, box, w + bpx, 0);
 		// (where it is in its formatting context: its border box's left and top, its content box's)

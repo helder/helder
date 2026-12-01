@@ -716,6 +716,7 @@ class PagedView {
 	function spaceFor(w:Float, h:Float):Space {
 		var s = new Space(fragments, fonts, w, h);
 		s.exact = true;
+		s.quirks = document.mode == Quirks;
 		return s;
 	}
 

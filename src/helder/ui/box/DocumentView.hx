@@ -625,6 +625,7 @@ class DocumentView {
 		}
 		var fresh = fragments.count == 0;
 		var space = new Space(fragments, fonts, viewWidth, viewHeight);
+		space.quirks = document.mode == Quirks;
 		if (bottom < Math.POSITIVE_INFINITY && tree.count > LONG) {
 			lazy ??= new Lazy();
 			lazy.bottom = bottom;

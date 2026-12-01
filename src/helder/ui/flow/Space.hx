@@ -69,6 +69,8 @@ class Space {
 	public var reserve = 0.0;
 	// No pixel grid on pages. Keep font metrics and leading unrounded (InlineConstraints.exactMetrics).
 	public var exact = false;
+	// (a quirks mode document's: a block's children's percentage heights of its own base when its height is auto, HTML §7.4 quirk)
+	public var quirks = false;
 	// (a long document laid out to a cut: the root's formatting context's blocks past it not yet, Lazy)
 	public var lazy:Null<Lazy> = null;
 	// (how many layouts at other sizes a box keeps beside its last, BlockFlow's cache: fewer in a long document,
@@ -107,6 +109,7 @@ class Space {
 		pageTop = 0;
 		reserve = 0;
 		exact = parent.exact;
+		quirks = parent.quirks;
 		lazy = null;
 		return this;
 	}
@@ -119,6 +122,7 @@ class Space {
 		s.left = left;
 		s.top = top;
 		s.exact = exact;
+		s.quirks = quirks;
 		s.kept = kept;
 		return s;
 	}
