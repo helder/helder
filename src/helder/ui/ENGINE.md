@@ -360,6 +360,25 @@ Glass ported); otherwise a module only that target imports
    public decided by one marker; the `*/TypeScript.hx` manifests deleted;
    `CssModule.defineTypeScript` a World fact.
 
+**Right after part 3, first: the long document's memory and speed ported
+from main** (the user's, 2026-12-01). Lost with the node world's deletion
+(dcf44ac1a): DocumentNode and the box code that held main's memory work
+went, and Page was rebuilt rather than ported. On dom the HTML Standard
+holds about 2 GB live heap (1.1–2.3 GB RSS, 1,200 collections while it
+lays out) against main's 311 MB live / 487 MB RSS (Chromium 1,044 MB);
+Wikipedia's article 228 MB. In order:
+1. Measure: main's document-window check with memory back (RSS; the live
+   heap after a full collection; the heap by kind: DOM, styles, boxes,
+   fragments, text and glyphs, images), load and first frame, on the HTML
+   Standard and a few real pages, against main's numbers and Chromium's.
+2. Port main's memory work (#466: fonts mapped, box side tables, inline
+   content cut; the resize PR's parts not yet on Page).
+3. helder.dom's Element slimmed as Node was (#580); the open world's
+   styles shared (CssSharing's hit rate there) and their size.
+4. The collector's churn in the slices.
+Gates: the HTML Standard at or under main's 487 MB RSS and at least its
+speed; a Wikipedia article under 150 MB.
+
 **Right after part 3, the system's layers ported from main** (the user's,
 2026-12-01; port first, about 6,000 lines deleted with the node world):
 LayerSplit and LayerPlane (a frame split in paint order into the system's
