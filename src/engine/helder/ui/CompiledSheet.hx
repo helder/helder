@@ -16,7 +16,8 @@ import helder.css.CssTerm;
 // can't hold (custom properties and var(), @import, @font-face and the
 // other at-rules, :has()) is why the world opens instead.
 class CompiledSheet {
-	// (kinds: "lengths", relative lengths alone; "values", anything else computed when it runs; "media")
+	// (kinds: "lengths", relative lengths alone; "values", anything else computed when it runs; "media"; the layouts
+	// and layers its values link: "grid", "table", "markers", "movers", "scrollers")
 	public static function compile(sheet:CssSheet):{data:String, why:Null<String>, kinds:Array<String>} {
 		var kinds:Array<String> = [], why:Null<String> = null;
 		function kind(k:String)
@@ -28,6 +29,7 @@ class CompiledSheet {
 				case ["display", Keyword(k)] if (StringTools.startsWith(k, "table") || k == "inline-table"): kind("table");
 				case ["display", Keyword("list-item")]: kind("markers");
 				case ["position", Keyword("fixed" | "sticky")]: kind("movers");
+				case ["overflow" | "overflow-x" | "overflow-y" | "overflow-block" | "overflow-inline", Keyword("auto" | "scroll")]: kind("scrollers");
 				case ["transition-duration", Dimension(v, _)] if (v > 0): why ??= "transitions (transition-duration)";
 				case _:
 			}

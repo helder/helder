@@ -25,6 +25,9 @@ class Walk {
 	public var mark = false;
 	public var draw = true;
 	public var host:Null<WalkHost> = null;
+	// what of a split list is drawn (DisplayList.split): 0 what is below its layers (its tiles), 1 the rest; -1 all
+	// of it
+	public var place = -1;
 	// (the rectangles saved, 4 each)
 	final saved:Array<Float> = [];
 

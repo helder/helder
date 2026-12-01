@@ -485,7 +485,11 @@ final class Props {
 				case "shadows": o.shadows = v;
 				case "outline": o.outline = v;
 				case "opacity": o.opacity = v;
-				case "overflow": o.overflow = v;
+				case "overflow":
+					#if !macro
+					if (v == Scroll) Page.useSplit();
+					#end
+					o.overflow = v;
 				case "position":
 					#if !macro
 					if (v == Sticky) Page.useMovers();

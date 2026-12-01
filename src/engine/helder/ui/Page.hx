@@ -140,9 +140,15 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		var d = document ?? Document.take() ?? new Document().implementation.createHTMLDocument();
 		view = new DocumentView(d, cascade ?? opener ?? compiled, this.options);
 		d.host = new PageHost(this);
-		view.onChange = () -> {
+		view.onChange = paint -> {
+			// (a replaced content drawn again: its rectangles, the tiles elsewhere kept)
+			var d = paint ? view.takeDamage() : null;
+			if (d == null) pending = null else if (pending != null) {
+				if (!stale) pending = [];
+				for (v in d)
+					pending.push(v);
+			}
 			stale = true;
-			pending = null;
 			requestFrame();
 		};
 		walk.all();
@@ -368,9 +374,10 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		var t0 = Timer.stamp();
 		// (scrolled past what the document's layer was recorded over: recorded again there)
 		var l = top, w = Math.max(width, docWidth), h = Math.max(height, docHeight);
+		// (what changed meanwhile kept: the tiles elsewhere, what the area takes in anew drawn)
 		if (!stale && (scrollX < l.x0 && l.x0 > 0 || scrollY < l.y0 && l.y0 > 0 || scrollX + width > l.x1 && l.x1 < w || scrollY + height > l.y1 && l.y1 < h)) {
 			stale = true;
-			pending = null;
+			if (pending != null) pending = [];
 		}
 		if (stale && view.order != null) record(canvas);
 		var r = helder.ui.draw.Renderer.of(canvas);
@@ -397,8 +404,16 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		frame(top, 0, 0, width, height, docWidth, docHeight, scrollX, scrollY);
 		var c = composing, tagged = c != null && c.enter(top, 0), pushed = stretched(canvas, viewport, 0, 0, width, height);
 		canvas.translate(-scrollX, -scrollY);
+		// (while a scroll moves it, its tiles drawn where they fall, between device pixels too; drawn again where it
+		// rests: update's frame then)
+		@:privateAccess top.moving = scrolledAt >= 0;
 		// (the document's layer from its tiles where the renderer keeps them: a scroll draws nothing anew)
-		if (top.list.length > 0 && (r == null || !top.tiled() || !r.layerTiles(top))) top.list.replay(canvas, walk);
+		if (top.list.length > 0 && (r == null || !top.tiled() || !r.layerTiles(top))) top.list.replay(canvas, walk) else if (top.list.places != null) {
+			// (over its tiles, what is not below its layers: each layer it holds and what is over one, in their order)
+			walk.place = 1;
+			top.list.replay(canvas, walk);
+			walk.place = -1;
+		}
 		if (selection != null)
 			for (q in view.selection(selection.from, selection.to, scrollY, scrollY + height)) canvas.rect(q.x, q.y, q.width, q.height, 0, SELECTION, 0, 0);
 		canvas.translate(scrollX, scrollY);
@@ -406,6 +421,22 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		if (tagged) c.leave();
 		thumbs(canvas, top, 0, 0, width, height, docWidth, docHeight, scrollX, scrollY);
 		canvas.popClip();
+	}
+
+	// (where a mover's box can be in the document as its scroller scrolls, the boxes under it too: a band of it, a
+	// fixed one's over the page's scroll, a sticky one's within its containing block (Mover.offset at the scroll's
+	// ends), across all of it; where its fragment is unknown, everywhere)
+	function travel(frag:Int, mv:Null<helder.ui.box.Mover>):Array<Float> {
+		if (frag < 0 || mv == null) return [-1e9, -1e9, 1e9, 1e9];
+		var fs = view.fragments, y = fs.absolute(frag).y, out = [0.0, 0.0], lo = 0.0, hi = Math.max(0, docHeight - height);
+		if (!mv.fixed) {
+			mv.offset(0, -1e7, out);
+			lo = hi = out[1];
+			mv.offset(0, 1e7, out);
+			lo = Math.min(lo, out[1]);
+			hi = Math.max(hi, out[1]);
+		}
+		return [-1e9, y + fs.inkTop(frag) + Math.min(0, lo), 1e9, y + fs.inkBottom(frag) + Math.max(0, hi)];
 	}
 
 	// (the renderer filling the compositor's frame, in the walk for it; whether
@@ -485,11 +516,11 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		order = view.order;
 		keys.clear();
 		sizes.clear();
+		// (its tiles outside what changed kept)
+		var d = changed(area), units = top.list.places == null ? 0 : top.list.layers;
 		if (!any) {
 			held.clear();
-			// (over the same area: its tiles outside what changed kept)
-			var same = top.x0 == area[0] && top.y0 == area[1] && top.x1 == area[2] && top.y1 == area[3];
-			@:privateAccess top.damage = same ? pending : null;
+			@:privateAccess top.damage = units == 0 ? d : null;
 			pending = [];
 			into(top, canvas, w, h);
 			view.paint(painter, area);
@@ -497,7 +528,6 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 			return;
 		}
 		pending = [];
-		@:privateAccess top.damage = null;
 		final was = held;
 		held = new Map();
 		moverLayers.clear();
@@ -522,11 +552,14 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 				l.list.layer(k, false);
 				if (order.kinds[c] == helder.ui.box.PaintOrder.MOVER) {
 					if (mv != null) moverLayers.set(k, mv);
+					k.reach = travel(order.layerFragment[c], mv);
 					return;
 				}
 				keys.set(k, key);
 				var q = order.rects[c], e = view.range(order.layerFragment[c]);
 				sizes.set(k, [q[0], q[1], q[2], q[3], e[2], e[3]]);
+				// (a scroller's content inside its view)
+				k.reach = q == null ? [-1e9, -1e9, 1e9, 1e9] : [q[0], q[1], q[0] + q[2], q[1] + q[3]];
 			});
 			if (scope == 0) done(l, area[0], area[1], area[2], area[3], 0xFFFFFFFF) else if (order.kinds[scope] == helder.ui.box.PaintOrder.MOVER)
 				done(l, -1e6, -1e6, 1e6, 1e6, 0) else {
@@ -538,7 +571,29 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 			for (c in inner) paint(held.get(keyOf(c)), c);
 		}
 		paint(top, 0);
+		// (what is below the layers it holds kept as tiles, what is over them drawn each frame: DisplayList.split;
+		// where it holds others than before, what its tiles hold another split's: all drawn again)
+		if (splitter != null) splitter(top.list);
+		@:privateAccess top.damage = top.list.layers == units ? d : null;
 	}
+
+	// (what changed since the document's layer was last recorded, where only paint did, and what its area takes in
+	// anew: its tiles there were drawn without what was past the last; null: all)
+	function changed(a:Array<Float>):Null<Array<Float>> {
+		var l = top;
+		if (pending == null || l.list.length == 0) return null;
+		var d = pending.copy();
+		strip(d, a[0], a[1], a[2], Math.min(a[3], l.y0));
+		strip(d, a[0], Math.max(a[1], l.y1), a[2], a[3]);
+		strip(d, a[0], Math.max(a[1], l.y0), Math.min(a[2], l.x0), Math.min(a[3], l.y1));
+		strip(d, Math.max(a[0], l.x1), Math.max(a[1], l.y0), a[2], Math.min(a[3], l.y1));
+		return d;
+	}
+
+	static function strip(d:Array<Float>, x0:Float, y0:Float, x1:Float, y1:Float)
+		if (x1 > x0 && y1 > y0)
+			for (v in [x0, y0, x1, y1])
+				d.push(v);
 
 	function into(l:Layer, canvas:Canvas, w:Float, h:Float) {
 		l.list.target = canvas;
@@ -583,7 +638,15 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	public static function useMovers() {
 		helder.ui.box.DocumentView.useMovers();
 		drawMover = (p, l, m, c, w) -> p.moverLayer(l, m, c, w);
+		useSplit();
 	}
+
+	// the document's layer kept as tiles under the layers it holds (DisplayList.split), linked where a program can
+	// have one: a scroll container's or a mover's; where none is linked, replayed whole each frame as before
+	public static function useSplit()
+		splitter = l -> l.split();
+
+	static var splitter:Null<helder.ui.draw.DisplayList->Void> = null;
 	final moverAt = [0.0, 0.0];
 
 	// (a fixed or sticky box's layer met in its parent's: moved by its Mover at its scroller's offsets now, the

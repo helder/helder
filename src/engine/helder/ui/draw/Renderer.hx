@@ -546,7 +546,8 @@ class Renderer implements TextureCanvas {
 	// it moves by fractions of one, as browsers snap scroll offsets; drawn
 	// again where it comes to rest. Those in view are drawn the frame they
 	// come into it, those next to it after (PREFETCH a frame at rest, one
-	// moving); a rounded clip's corners replayed; past tileBudget,
+	// moving), but where all of those in view are missing while it moves,
+	// replayed; a rounded clip's corners replayed; past tileBudget,
 	// those longest unseen and farthest go first
 	public var tiles = false;
 	public var tileBudget = 96 << 20;
@@ -555,6 +556,7 @@ class Renderer implements TextureCanvas {
 	public var rastered(default, null) = 0;
 	public static inline var TILE = 512;
 	static inline var PREFETCH = 2;
+	static inline var MISSING = 2;
 	final tiled = new haxe.ds.ObjectMap<Layer, LayerTiles>();
 	final tileWalk = new Walk();
 	var rastering = false;
@@ -628,6 +630,21 @@ class Renderer implements TextureCanvas {
 			a = 2 * Math.ceil(Math.max(Math.max(clipR0, clipR1), Math.max(clipR2, clipR3))) + 2;
 			if (2 * a > clipX1 - clipX0 || 2 * a > clipY1 - clipY0) return false;
 		}
+		// (moving onto what it has no tiles of, as a scrollbar's drag does each frame: drawn in place, once, not
+		// into each of the tiles it would need; its tiles drawn where it rests)
+		if (l.moving) {
+			var missing = 0;
+			for (j in j0...j1)
+				for (i in i0...i1) {
+					var k = t.get(i, j);
+					if (k == null || !k.valid(l)) missing++;
+				}
+			if (missing > MISSING && missing == (i1 - i0) * (j1 - j0)) {
+				// (the compositor's frame the same: not its tiles, which are elsewhere)
+				t.replayed = frames;
+				return false;
+			}
+		}
 		for (j in j0...j1)
 			for (i in i0...i1) {
 				var k = t.get(i, j);
@@ -651,6 +668,7 @@ class Renderer implements TextureCanvas {
 			w.mark = false;
 			w.draw = true;
 			w.host = null;
+			w.place = l.list.places != null ? 0 : -1;
 			rastering = true;
 			for (c in 0...4) {
 				var cx = c == 0 || c == 3 ? x0 : x1 - a, cy = c < 2 ? y0 : y1 - a;
@@ -666,6 +684,7 @@ class Renderer implements TextureCanvas {
 				w.ptx = w.pty = 0;
 				l.list.replay(this, w);
 			}
+			w.place = -1;
 			rastering = false;
 			clipX0 = x0;
 			clipY0 = y0;
@@ -779,9 +798,12 @@ class Renderer implements TextureCanvas {
 		w.mark = false;
 		w.draw = true;
 		w.host = null;
+		// (a list split among the layers it holds: what is below them)
+		w.place = l.list.places != null ? 0 : -1;
 		rastering = true;
 		l.list.replay(this, w);
 		rastering = false;
+		w.place = -1;
 		into = null;
 		batch = sBatch;
 		runTextures = sTextures;
@@ -1042,7 +1064,7 @@ class Renderer implements TextureCanvas {
 		var c = composite;
 		if (!l.scroll || contentFrame < 0 || !flat || l.backdrop == 0) return false;
 		var t = tiled.get(l), s = scale;
-		if (t == null || t.content != l.content || t.scale != s || t.tiles.length == 0) return false;
+		if (t == null || t.content != l.content || t.scale != s || t.tiles.length == 0 || t.replayed == frames) return false;
 		// (what the compositor draws from kept from ageing out under it)
 		t.frame = frames;
 		@:privateAccess {
@@ -2212,8 +2234,9 @@ private class LayerTiles {
 	public var ry = 0.0;
 	public var scale = 0.0;
 	public var content = -1;
-	// (the frame it was last drawn in)
+	// (the frame it was last drawn in; the last it was replayed in, its tiles missing: Renderer.layerTiles)
 	public var frame = 0;
+	public var replayed = -1;
 
 	public function new() {}
 

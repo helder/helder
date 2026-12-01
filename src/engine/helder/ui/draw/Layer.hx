@@ -79,6 +79,10 @@ class Layer {
 	// whether its offsets are the host's own since its last frame, 1, or the compositor's, 0)
 	@:allow(helder.ui, helder.platform) final frame:Array<Float> = [for (_ in 0...19) 0.0];
 
+	// where what it draws can be in its parent's list (x0, y0, x1, y1): a scroller's view, a mover's travel
+	// (LayerSplit's unit box: what its parent draws after it there is drawn over it, DisplayList.split)
+	public var reach = [-1e9, -1e9, 1e9, 1e9];
+
 	public function new(node:Null<Drawn>, scroll:Bool) {
 		this.node = node;
 		this.scroll = scroll;
@@ -97,7 +101,8 @@ class Layer {
 		}
 	}
 
-	// whether it can be drawn from tiles: it holds no layer, draws nothing anew each frame
+	// whether it can be drawn from tiles: it holds no layer, or what it draws is split among those it holds (below
+	// them tiles), and draws nothing anew each frame
 	@:allow(helder.ui, helder.platform) inline function tiled():Bool
-		return !volatile && list.layers == 0 && list.live == 0 && list.length > 0;
+		return !volatile && (list.layers == 0 || list.places != null) && list.live == 0 && list.length > 0;
 }

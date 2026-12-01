@@ -188,6 +188,21 @@ function tests() {
 			loop.turn(0);
 			equals([first, [b.image.width, b.image.height], [helder.ui.box.ImageDecodes.pending(b.image) ? 1 : 0]], [[3, 2], [3, 2], [0]]);
 		});
+		test("an image decoded off the loop's thread: what the page draws again is its box, not all", () -> {
+			var rgba = haxe.io.Bytes.alloc(3 * 2 * 4);
+			rgba.fill(0, rgba.length, 255);
+			var png = helder.image.png.PngEncoder.encode(rgba, 3, 2);
+			var page = new Page(400, 300, null, {url: "https://x.test/", imageLater: (u, done) -> helder.ui.box.ImageDecodes.start(png, done)}, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = '<p>a</p><img id=i src="/a.png">';
+			page.update();
+			page.paint(new helder.ui.draw.DisplayList());
+			var loop = helder.async.Loop.current();
+			loop.settle();
+			loop.turn(0);
+			var d = @:privateAccess page.pending;
+			// (where there are no threads, decoded in place: nothing left to draw again)
+			equals(d == null ? -1 : d.length, #if (target.threaded && hxmc.target != "wasm32-wasi") 4 #else 0 #end);
+		});
 		test("the open world's cascade: the document's own sheets, one inserted later, a grid", () -> {
 			var page = new Page(300, 200, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;

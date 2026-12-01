@@ -85,7 +85,7 @@ class PerfWindow {
 		last = Timer.stamp();
 		var compositor:Dynamic = #if helder.soft null #else @:privateAccess w.compositor #end;
 		var only = Sys.getEnv("PERF_PHASES"), phases = [for (p in PerfScript.phases(script, w)) if (only == null || only.split(",").contains(p.name)) p], p = 0, k = -1, rssPeak = out.afterLoad.rssMB;
-		var cur:Null<Phase> = null, idleUntil = 0.0;
+		var cur:Null<Phase> = null, idleUntil = 0.0, rastered = 0;
 		App.run(() -> {
 			last = Timer.stamp();
 			if (k < 0) {
@@ -94,7 +94,13 @@ class PerfWindow {
 				if (cur != null) {
 					var r = rss();
 					if (r > rssPeak) rssPeak = r;
-					Reflect.setField(out.phases, cur.name, cur.result(r, compositor));
+					var res:Dynamic = cur.result(r, compositor);
+					// (the tiles the renderer keeps, MB, and those it drew in the phase: what a layer's tiles cost)
+					#if !helder.soft
+					res.tileMB = mb(@:privateAccess w.renderer.tileBytes);
+					res.tilesDrawn = @:privateAccess w.renderer.rastered - rastered;
+					#end
+					Reflect.setField(out.phases, cur.name, res);
 					cur = null;
 					idleUntil = Timer.stamp() + IDLE;
 				}
@@ -112,6 +118,7 @@ class PerfWindow {
 					return;
 				}
 				cur.begin(compositor);
+				#if !helder.soft rastered = @:privateAccess w.renderer.rastered; #end
 				k = 0;
 				return;
 			}

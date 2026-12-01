@@ -55,8 +55,8 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 		var c = CompiledSheet.compile(@:privateAccess new helder.css.CssSheet(UserAgent, null, p.rules));
 		// (its @page rules and the like left out: a screen's; every tag's part's fixed boxes popovers' and their
 		// backdrops', which hold as the page scrolls only where something else links movers: a program's own fixed or
-		// sticky CSS, the open world)
-		var kinds = tag == "" ? [for (k in c.kinds) if (k != "movers") k] : c.kinds;
+		// sticky CSS, the open world; its scrollers the same, the document's layer kept as tiles under them only so)
+		var kinds = tag == "" ? [for (k in c.kinds) if (k != "movers" && k != "scrollers") k] : c.kinds;
 		return macro {
 			$b{CompiledValues.links(kinds)};
 			helder.ui.CompiledStyles.sheet($v{"ua:" + tag}, $v{c.data}, $v{p.order});

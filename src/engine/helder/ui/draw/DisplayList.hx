@@ -76,6 +76,12 @@ class DisplayList implements TextureCanvas {
 	public var live(default, null) = 0;
 	// (the nodes' system layers in it: LayerSlot)
 	public var slots(default, null) = 0;
+	// where what it draws goes where it holds layers (split): by a call's
+	// place in its ints, 0 below every layer (its tiles), 1 a layer or over
+	// one (drawn each frame); null, not split
+	public var places(default, null):Null<haxe.io.Bytes> = null;
+	// (places' bytes, kept for the next recording's)
+	var placeRoom:Null<haxe.io.Bytes> = null;
 	// (the images' resources: their versions told, stale)
 	final images:Array<Int> = [];
 
@@ -91,6 +97,7 @@ class DisplayList implements TextureCanvas {
 		for (i in 0...nr)
 			resources[i] = null;
 		ni = nf = nr = length = layers = live = slots = 0;
+		places = null;
 		images.resize(0);
 		done();
 		unturn();
@@ -98,6 +105,7 @@ class DisplayList implements TextureCanvas {
 
 	// begins a recording, the one before kept until done
 	public function begin() {
+		places = null;
 		oldTake = take;
 		take = ++takes;
 		var i = oldInts, f = oldFloats, r = oldResources, v = oldVersions;
@@ -487,8 +495,15 @@ class DisplayList implements TextureCanvas {
 	// them: a TextureCanvas); w: the walk it is in (what is seen, its host)
 	public function replay(c:Canvas, ?w:Walk) {
 		var g = Std.downcast(c, TextureCanvas);
-		var i = 0, f = 0, n = ints, v = floats;
+		var i = 0, f = 0, n = ints, v = floats, only = w != null && places != null ? w.place : -1;
 		while (i < ni) {
+			// (what is below its layers alone, 0, or the rest, 1: the others skipped, what sets the clips and the
+			// culling kept)
+			if (only >= 0 && placed(n[i]) && places.get(i) != only) {
+				f += fsize(n[i]);
+				i += size(n[i]);
+				continue;
+			}
 			switch (n[i] : Op) {
 				case NODE:
 					if (w != null) {
@@ -860,6 +875,135 @@ class DisplayList implements TextureCanvas {
 		out[3] = y1;
 		return true;
 	}
+
+	// The places of what it draws where it holds layers (places), so that
+	// what is below every layer is kept as tiles and what is over one is
+	// drawn after it each frame. LayerSplit's rule (origin/main's
+	// helder.ui.layers.LayerSplit over the compositor's quads, LayerPlane
+	// its planes; the system layers' port takes this in), its places
+	// told apart only below or not: what is drawn after a layer where it
+	// can be (Layer.reach: a scroller's view, a mover's travel) over it,
+	// and what overlaps what is over one; the rest below them all. What
+	// is over is drawn in the list's order, which is LayerSplit's places'
+	// wherever two of it overlap.
+	public function split() {
+		places = null;
+		if (layers == 0) return;
+		var n = ints, v = floats, p = placeRoom;
+		if (p == null || p.length < ni) p = placeRoom = haxe.io.Bytes.alloc(ni + (ni >> 2));
+		// (the reaches of the layers met so far; the boxes of what is over them: a few, then the last grown)
+		var reach:Array<Float> = [], over:Array<Float> = [];
+		// (each call's box where it is drawn: moved by the translations before it, cut by the clips around it; under
+		// a transform, everywhere its clips from outside it let it be)
+		final ALL = 1e9;
+		var tx = 0.0, ty = 0.0, turned = 0, i = 0, f = 0, cx0 = -ALL, cy0 = -ALL, cx1 = ALL, cy1 = ALL, clips:Array<Float> = [];
+		while (i < ni) {
+			var op:Op = n[i];
+			switch op {
+				case TRANSLATE:
+					tx += v[f];
+					ty += v[f + 1];
+				case PUSH_TRANSFORM:
+					turned++;
+				case POP_TRANSFORM:
+					turned--;
+				case PUSH_CLIP:
+					clips.push(cx0);
+					clips.push(cy0);
+					clips.push(cx1);
+					clips.push(cy1);
+					if (turned == 0) {
+						cx0 = Math.max(cx0, v[f] + tx);
+						cy0 = Math.max(cy0, v[f + 1] + ty);
+						cx1 = Math.min(cx1, v[f] + v[f + 2] + tx);
+						cy1 = Math.min(cy1, v[f + 1] + v[f + 3] + ty);
+					}
+				case POP_CLIP:
+					if (clips.length > 0) {
+						cy1 = clips.pop();
+						cx1 = clips.pop();
+						cy0 = clips.pop();
+						cx0 = clips.pop();
+					}
+				case LAYER:
+					p.set(i, 1);
+					for (c in (get(n[i + 1]) : Layer).reach)
+						reach.push(c);
+				case RECT | SHADOW | INSET_SHADOW | IMAGE | GPU_TEXTURE | TEXT | TEXT_SHADOW | PATH:
+					var x0 = -ALL, y0 = -ALL, x1 = ALL, y1 = ALL;
+					if (turned == 0) {
+						// (a rectangle's border, a shadow's blur and offset: generously)
+						var e = op == RECT ? v[f + 5] : op == SHADOW ? 3 * Math.abs(v[f + 5]) + 64 : 0.0;
+						x0 = v[f] - e;
+						y0 = v[f + 1] - e;
+						x1 = v[f] + v[f + 2] + e;
+						y1 = v[f + 1] + v[f + 3] + e;
+						if (op == TEXT || op == TEXT_SHADOW) {
+							// (its lines' boxes from its top, a quarter line's more across for the glyphs' overhang, a
+							// shadow's blur and offset more; not down nor up: a line's touching the next would chain a
+							// column of them over a layer one beside it overlaps)
+							var para:helder.ui.Paragraph = get(n[i + 1]), sh = op == TEXT_SHADOW ? 3 * Math.abs(v[f + 3]) + 64 : 0.0;
+							e = para.height / Math.max(1, para.lineCount) / 4 + sh;
+							x0 = v[f] - e;
+							y0 = v[f + 1] - sh;
+							x1 = v[f] + Math.max(v[f + 2], para.width) + e;
+							y1 = v[f + 1] + para.height + sh;
+						} else if (op == PATH) {
+							// (a stroke's miters past its points: generously)
+							var b = (get(n[i + 1]) : Path).bounds(), stroke:Null<Stroke> = get(n[i + 3]);
+							e = stroke == null ? 1.0 : 4 * stroke.width + 1;
+							x0 = b.x - e;
+							y0 = b.y - e;
+							x1 = b.x + b.width + e;
+							y1 = b.y + b.height + e;
+						}
+						x0 = Math.max(x0 + tx, cx0);
+						y0 = Math.max(y0 + ty, cy0);
+						x1 = Math.min(x1 + tx, cx1);
+						y1 = Math.min(y1 + ty, cy1);
+					}
+					// (clipped away: nowhere)
+					var up = x1 > x0 && y1 > y0 && (overlaps(reach, x0, y0, x1, y1) || overlaps(over, x0, y0, x1, y1));
+					p.set(i, up ? 1 : 0);
+					if (up) {
+						var k = over.length;
+						if (k < 4 * KEPT) {
+							over.push(x0);
+							over.push(y0);
+							over.push(x1);
+							over.push(y1);
+						} else {
+							over[k - 4] = Math.min(over[k - 4], x0);
+							over[k - 3] = Math.min(over[k - 3], y0);
+							over[k - 2] = Math.max(over[k - 2], x1);
+							over[k - 1] = Math.max(over[k - 1], y1);
+						}
+					}
+				case _:
+			}
+			f += fsize(op);
+			i += size(op);
+		}
+		places = p;
+	}
+
+	static inline var KEPT = 64;
+
+	static function overlaps(b:Array<Float>, x0:Float, y0:Float, x1:Float, y1:Float):Bool {
+		var k = 0;
+		while (k < b.length) {
+			if (x0 < b[k + 2] && x1 > b[k] && y0 < b[k + 3] && y1 > b[k + 1]) return true;
+			k += 4;
+		}
+		return false;
+	}
+
+	// (a call split puts in a place: one that draws, or a layer)
+	static inline function placed(op:Op):Bool
+		return switch op {
+			case RECT | SHADOW | INSET_SHADOW | IMAGE | GPU_TEXTURE | TEXT | TEXT_SHADOW | PATH | LAYER: true;
+			case _: false;
+		}
 
 	// (an op's ints with its code, its floats, which of its ints are resources' indices: a bit each)
 	static function size(op:Op):Int

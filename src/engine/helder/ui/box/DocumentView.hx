@@ -275,8 +275,8 @@ class DocumentView {
 	}
 
 	// what to do when it changed without a change of its document: a replaced content drawn again (its
-	// host's: a window's next frame)
-	public var onChange:Null<Void->Void> = null;
+	// host's: a window's next frame); paint: what changed only drawn again, where damage says
+	public var onChange:Null<(paint:Bool) -> Void> = null;
 	// what eases an element's style to a new one (CSS transitions: Transitions), made for a view by motions
 	public var motion:Null<DocumentMotion> = null;
 	public static var motions:Null<DocumentView->DocumentMotion> = null;
@@ -285,13 +285,15 @@ class DocumentView {
 	public function restyleLater(el:Element) {
 		if (changes == null) return;
 		changes.restyle.mark(el);
-		if (onChange != null) onChange();
+		if (onChange != null) onChange(false);
 	}
 
 	// (a replaced content drawn again: nothing of the last paint copied)
 	function shown(b:Box) {
 		spans.fresh = true;
-		if (onChange != null) onChange();
+		// (its fragment alone: what the layer's tiles hold elsewhere kept, an image decoded as a scroll nears it)
+		damaged(b);
+		if (onChange != null) onChange(true);
 	}
 
 	// (a replaced content of another size: it and its ancestors laid out again)
@@ -299,7 +301,7 @@ class DocumentView {
 		stale(b);
 		spans.fresh = true;
 		relayout = true;
-		if (onChange != null) onChange();
+		if (onChange != null) onChange(false);
 	}
 
 	// (the lazy images (loading=lazy) within a margin of the viewport, 1250 px
@@ -309,19 +311,7 @@ class DocumentView {
 		if (tree == null || tree.lazy.length == 0 || root < 0) return false;
 		var top = viewport[1] - LAZY_MARGIN, bottom = viewport[1] + viewHeight + LAZY_MARGIN, k = 0, any = false;
 		while (k < tree.lazy.length) {
-			// (its box's fragment as its layout kept it, in this layout where its parents lead to the root: not every
-			// box's fragment found, fragmentOf, a map of a long document's each slice)
-			var b = tree.lazy[k].box, f = b.cacheFragment, y = 0.0, up = f;
-			if (f >= 0 && (f >= fragments.count || fragments.box(f) != b)) f = -1;
-			if (f >= 0) {
-				var p = f;
-				while (p >= 0) {
-					y += fragments.y(p);
-					up = p;
-					p = fragments.parent(p);
-				}
-				if (up != root) f = -1;
-			}
+			var b = tree.lazy[k].box, f = kept(b), y = keptY;
 			if (f >= 0 && y <= bottom && y + fragments.height(f) >= top) {
 				tree.loadLater(k);
 				any = true;
@@ -331,6 +321,23 @@ class DocumentView {
 	}
 
 	static inline var LAZY_MARGIN = 1250;
+
+	// (a box's fragment as its layout kept it, where its parents lead to this layout's root; -1: not so. Not every
+	// box's fragment found, fragmentOf, a map of a long document's at each)
+	function kept(b:Box):Int {
+		var f = b.cacheFragment, up = f;
+		if (f < 0 || f >= fragments.count || fragments.box(f) != b) return -1;
+		keptY = 0;
+		while (f >= 0) {
+			keptY += fragments.y(f);
+			up = f;
+			f = fragments.parent(f);
+		}
+		return up == root ? b.cacheFragment : -1;
+	}
+
+	// (kept's fragment's top in the document)
+	var keptY = 0.0;
 
 	// (laid out again at the next update: a replaced content resized)
 	var relayout = false;
@@ -1342,7 +1349,9 @@ class DocumentView {
 	function damaged(b:Box) {
 		var d = damage;
 		if (d == null) return;
-		var id = b.kind == Block || b.kind == Container ? fragmentOf(b) : -1;
+		var id = kept(b);
+		if (id < 0 && (b.kind == Block || b.kind == Container)) id = fragmentOf(b);
+		if (b.kind != Block && b.kind != Container && b.kind != BlockReplaced && b.kind != InlineReplaced) id = -1;
 		if (id < 0 || b.pseudo != null) {
 			damage = null;
 			return;
@@ -1496,7 +1505,7 @@ class DocumentView {
 		if (rasters == null) return null;
 		var abs = CssUrl.resolve(options.url, url);
 		if (loaded.exists(abs)) return loaded.get(abs);
-		var b = options.imageLater != null && rasters != null && BoxImages.data(abs) == null ? options.imageLater(abs, decoded.bind(abs, _)) : rasters(abs, options);
+		var b = options.imageLater != null && !StringTools.startsWith(abs, "data:") ? options.imageLater(abs, decoded.bind(abs, _)) : rasters(abs, options);
 		loaded.set(abs, b);
 		return b;
 	}
@@ -1511,7 +1520,11 @@ class DocumentView {
 			var stack = [tree.root];
 			while (stack.length > 0) {
 				var k = stack.pop();
-				if (k.image == was) k.image = b;
+				if (k.image == was) {
+					k.image = b;
+					// (where it is: what the layer's tiles hold elsewhere kept)
+					damaged(k);
+				}
 				var c = k.first;
 				while (c != null) {
 					stack.push(c);
@@ -1520,7 +1533,7 @@ class DocumentView {
 			}
 		}
 		spans.fresh = true;
-		if (onChange != null) onChange();
+		if (onChange != null) onChange(true);
 	}
 
 	// (an SVG image: a data: URL's, or a .svg file read as text)
