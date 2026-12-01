@@ -153,8 +153,8 @@ class CssValuesCheck {
 		return got;
 	}
 
-	// (#321 had no relative colours: it kept those of currentcolor as written)
-	static final RELATIVE = ~/\(\s*from\b/i;
+	// (#321 had no relative colours nor color-mix(): it kept those of currentcolor as written)
+	static final RELATIVE = ~/\(\s*from\b|color-mix\(/i;
 	// (#321 had no logical properties: pages with them are left out)
 	static final LOGICAL = ~/(margin|padding|inset|border)-(block|inline)|(min-|max-|\b)(inline|block)-size|border-(start|end)-(start|end)-radius/;
 	static final LONGHANDS = [for (p in helder.css.CssData.properties) if (p.longhands.length == 0 && p.alias == null && !LOGICAL.match(p.name) && p.name != "all") p.name];
