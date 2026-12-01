@@ -184,6 +184,12 @@ each slice (16 s to lay it out whole); they walk the block around
 their span now. The worst resizes cross the sheets' 768 px query
 (main: 372–479 ms in a probe).
 
+The known limit: while the rest is laid out in slices, the document is
+only as tall as what is laid out so far, so the scrollbar's extent grows
+over those 2.5 s (and over a resize's relayout) and its thumb shrinks
+and moves under the pointer. dom keeps no estimated heights for what is
+past the cut (#588; "not now" in ENGINE.md).
+
 ## References: Ladybird and Chromium on the HTML Standard
 
 Measured on the same Mac (2026-11-27). The page and its sheets were
