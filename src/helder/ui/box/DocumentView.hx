@@ -712,6 +712,11 @@ class DocumentView {
 			}
 		}
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
+		// (the document's sheets changed: its cascade made again, everything styled and laid out again)
+		if (c.sheets) {
+			recascade(cascade);
+			return TREE;
+		}
 		// (children inserted and removed: their boxes put in and taken out where they can be, else the tree made
 		// again)
 		var structure = !c.structure ? NOTHING : splice(c) ? LAYOUT : TREE;

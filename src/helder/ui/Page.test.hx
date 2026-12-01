@@ -72,6 +72,33 @@ function tests() {
 			equals([none, mouse, colour()], ["FFFF0000", "FF0000FF", "FF008000"]);
 		});
 
+		test("the open world's cascade: the document's own sheets, one inserted later, a grid", () -> {
+			var page = new Page(300, 200, null, null, @:privateAccess HtmlOpen.cascade);
+			var doc = page.document;
+			var style = doc.createElement("style");
+			style.textContent = "p { color: rgb(0, 0, 255) } .g { display: grid; grid-template-columns: 100px 50px }";
+			doc.head.append(style);
+			var p = doc.createElement("p"), g = doc.createElement("div");
+			p.textContent = "x";
+			g.className = "g";
+			for (k in 0...2) g.append(doc.createElement("span"));
+			doc.body.append(p, g);
+			page.update();
+			inline function colour():String
+				return StringTools.hex(page.view.styles.style(p).text.colour);
+			var before = colour();
+			var later = doc.createElement("style");
+			later.textContent = "p { color: rgb(0, 128, 0) }";
+			doc.head.append(later);
+			page.update();
+			var inserted = colour();
+			later.textContent = "p { color: rgb(128, 0, 0) }";
+			page.update();
+			equals([before, inserted, colour()], ["FF0000FF", "FF008000", "FF800000"]);
+			// (the grid's second track at 100px)
+			equals(doc.host.rects(g.children.item(1))[0][0] - doc.host.rects(g)[0][0], 100.0);
+		});
+
 		test("closed-world lists: discs by depth, an ol's numbers from its start", () -> {
 			// (what a list's tag in markup links)
 			ListCounters.use();

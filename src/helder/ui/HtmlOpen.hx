@@ -22,18 +22,27 @@ class HtmlOpen {
 	public static function module(why:String)
 		use();
 
-	static function cascade(d:helder.dom.Document, media:helder.css.CssMedia.CssMediaContext, _):helder.ui.box.DocumentStyles {
+	static function cascade(d:helder.dom.Document, media:helder.css.CssMedia.CssMediaContext, o:helder.ui.box.DocumentView.DocumentViewOptions):helder.ui.box.DocumentStyles {
 		// (HTML's user agent sheet in parts, each installed with what makes its tag: CssUserAgentParts)
 		helder.css.CssUserAgentParts.base();
 		// (every tag's part and what they need: elements made by the DOM's own calls, the document's html and
 		// body, styled as HTML styles them)
 		helder.css.CssUserAgentParts.everything();
+		// (every layout a sheet can ask for)
 		helder.ui.flow.TableFlow.use();
+		helder.ui.flow.GridFlow.use();
 		helder.ui.box.DocumentView.useCounters();
 		// (a background's image, colour glyphs on a CPU canvas: what a sheet may show)
 		helder.ui.box.DocumentView.useImages();
 		helder.ui.box.BoxPainter.useColours();
 		helder.ui.box.DocumentAccess.useNames();
-		return new helder.ui.box.CascadeStyles(helder.css.CssCascade.themed(d, [helder.css.CssUserAgentParts.sheet], {media: media, attributes: true}));
+		// (the document's own <style> and <link> sheets too, after the user agent's, as a browser has them)
+		return new helder.ui.box.CascadeStyles(helder.css.CssCascade.styles(d, {
+			userAgent: helder.css.CssUserAgentParts.sheet,
+			media: media,
+			url: o?.url,
+			load: o?.load,
+			loadBytes: o?.loadBytes
+		}));
 	}
 }

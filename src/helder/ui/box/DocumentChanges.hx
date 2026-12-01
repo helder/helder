@@ -23,6 +23,9 @@ class DocumentChanges implements DomObserver {
 	static inline var SPLICED = 65536;
 	// the texts changed, once each
 	public final texts:Array<CharacterData> = [];
+	// a <style>'s or a stylesheet <link>'s change (one added or taken, its text, its media, href, rel, type): the
+	// document's sheets read again, everything styled again (DocumentView.update)
+	public var sheets(default, null) = false;
 	// the changes seen, of any kind (what the accessibility tree reads: aria-* too)
 	public var count(default, null) = 0;
 
@@ -38,11 +41,12 @@ class DocumentChanges implements DomObserver {
 		if (document.observer == this) document.observer = null;
 
 	public function dirty():Bool
-		return structure || texts.length > 0 || restyle.dirty();
+		return sheets || structure || texts.length > 0 || restyle.dirty();
 
 	public function clear() {
 		restyle.clear();
 		structure = false;
+		sheets = false;
 		added = [];
 		taken = [];
 		texts.resize(0);
@@ -50,6 +54,7 @@ class DocumentChanges implements DomObserver {
 
 	public function inserted(parent:Node, node:Node) {
 		count++;
+		if (!sheets && (sheet(parent) || holds(node))) sheets = true;
 		restyle.inserted(parent, node);
 		if (node.nodeType == Node.COMMENT_NODE) return;
 		structure = true;
@@ -58,6 +63,7 @@ class DocumentChanges implements DomObserver {
 
 	public function removed(parent:Node, node:Node, previous:Null<Node>, next:Null<Node>) {
 		count++;
+		if (!sheets && (sheet(parent) || holds(node))) sheets = true;
 		restyle.removed(parent, node, previous, next);
 		if (node.nodeType == Node.COMMENT_NODE) return;
 		structure = true;
@@ -67,6 +73,7 @@ class DocumentChanges implements DomObserver {
 	public function attributeChanged(el:Element, namespace:Null<String>, localName:String, old:Null<String>, value:Null<String>) {
 		count++;
 		restyle.attributeChanged(el, namespace, localName, old, value);
+		if (sheet(el) && SHEET_ATTRIBUTES.exists(localName)) sheets = true;
 		// (what the cascade alone reads: styled again; the rest (src, colspan, start...) the boxes' too)
 		if (namespace != null || !STYLED.exists(localName) && !StringTools.startsWith(localName, "data-")
 			&& !StringTools.startsWith(localName, "aria-")) {
@@ -76,11 +83,32 @@ class DocumentChanges implements DomObserver {
 		}
 	}
 
+	static final SHEET_ATTRIBUTES = ["media" => true, "href" => true, "rel" => true, "type" => true, "disabled" => true];
+
+	// (a <style>, or a <link> that may be a stylesheet's)
+	static function sheet(n:Node):Bool {
+		if (n.nodeType != Node.ELEMENT_NODE) return false;
+		var name = (cast n : Element).localName;
+		return name == "style" || name == "link";
+	}
+
+	// (a node that is one or holds one)
+	static function holds(n:Node):Bool {
+		if (sheet(n)) return true;
+		var c = n.firstChild;
+		while (c != null) {
+			if (c.nodeType == Node.ELEMENT_NODE && holds(c)) return true;
+			c = c.nextSibling;
+		}
+		return false;
+	}
+
 	static final STYLED = ["class" => true, "id" => true, "style" => true, "title" => true, "href" => true, "role" => true, "tabindex" => true,
 		"lang" => true, "dir" => true, "hidden" => true];
 
 	public function dataChanged(node:CharacterData) {
 		count++;
+		if (node.parentNode != null && sheet(node.parentNode)) sheets = true;
 		restyle.dataChanged(node);
 		if (node.nodeType == Node.TEXT_NODE || node.nodeType == Node.CDATA_SECTION_NODE) {
 			if (texts.indexOf(node) < 0) texts.push(node);
