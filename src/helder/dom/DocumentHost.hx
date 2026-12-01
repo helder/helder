@@ -10,7 +10,8 @@ interface DocumentHost {
 	function rects(node:Node):Array<Array<Float>>;
 	// an element's computed value of a property, as CSS writes it (null: not styled)
 	function computed(el:Element, property:String):Null<String>;
-	function viewport():{width:Float, height:Float, scale:Float, dark:Bool};
+	// (prefs: the device's input and the system's settings, null a printed page's)
+	function viewport():{width:Float, height:Float, scale:Float, dark:Bool, ?prefs:helder.css.CssMedia.CssMediaPrefs};
 	// the clipboard's text written, and read (null: none; the answer may come later)
 	function writeText(text:String):Void;
 	function readText(answer:Null<String>->Void):Void;
@@ -19,4 +20,6 @@ interface DocumentHost {
 	function scrollIntoView(el:Element, block:String, across:String, smooth:Bool):Void;
 	// (called after each layout or restyle: what reads the layout, ResizeObserver's observations)
 	var laidOut:Null<() -> Void>;
+	// (called when what media queries match changed without a resize: matchMedia's change events)
+	var mediaChanged:Null<() -> Void>;
 }

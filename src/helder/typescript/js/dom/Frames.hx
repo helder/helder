@@ -104,6 +104,9 @@ class Frames {
 			if (a.length < 1) return error("TypeError", "Failed to execute 'matchMedia' on 'Window': 1 argument required, but only 0 present.");
 			var l = new MediaList(str(a[0]));
 			lists.push(l);
+			// (the lists asked again when the window's settings change, a frame or not)
+			var host = Dom.document.host;
+			if (host != null && host.mediaChanged == null) host.mediaChanged = changes;
 			return l.script = new JsDom(proto("MediaQueryList"), l);
 		}));
 		var global = Dom.global;
@@ -266,7 +269,7 @@ class Frames {
 		var l = Dom.document.host;
 		if (l == null) return {type: "screen", width: 800, height: 600, resolution: 1, color: 8, scheme: "light"};
 		var v = l.viewport();
-		return {type: "screen", width: v.width, height: v.height, resolution: v.scale, color: 8, scheme: v.dark ? "dark" : "light"};
+		return {type: "screen", width: v.width, height: v.height, resolution: v.scale, color: 8, scheme: v.dark ? "dark" : "light", prefs: v.prefs};
 	}
 
 	static function rects(n:Node):Array<Array<Float>> {
@@ -329,6 +332,11 @@ class Frames {
 		callbacks = [];
 		for (c in now) try call1(c.fn, undef(), ms) catch (e:Dynamic) Dom.report(e);
 		for (w in watchers.copy()) observe(w, ms);
+		changes();
+	}
+
+	// (each list whose match flipped: its change event)
+	static function changes()
 		for (l in lists) {
 			var m = l.matches();
 			if (m == l.last) continue;
@@ -337,7 +345,6 @@ class Frames {
 			e.isTrusted = true;
 			l.dispatch(e);
 		}
-	}
 
 	static function observe(w:Watcher, ms:Float) {
 		var entries = [];

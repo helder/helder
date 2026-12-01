@@ -103,9 +103,9 @@ export type SizeClass = "compact" | "medium" | "expanded";
 // node's (Ui.cursor).
 export type Cursor = Cursor;
 
-export type DocumentCascade = ((document: unknown, media: { type: string; width: number; height: number; resolution?: number; color?: number; scheme?: string }, options: { url?: string; load?: (url: string) => string | null; loadBytes?: (url: string) => { bytes: Uint8Array; charset?: string } | null; image?: (url: string) => unknown | null; font?: (url: string) => Uint8Array | null; fonts?: unknown; contexts?: unknown; counters?: (arg0: unknown) => unknown; media?: { type: string; width: number; height: number; resolution?: number; color?: number; scheme?: string }; viewport?: { width: number; height: number }; background?: number; userAgent?: unknown; author?: unknown[]; theme?: unknown; scheme?: string }) => unknown);
+export type DocumentCascade = ((document: unknown, media: { type: string; width: number; height: number; resolution?: number; color?: number; scheme?: string; prefs?: { pointer: string; anyPointer: string; hover: string; anyHover: string; reducedMotion: boolean; contrast: string; forcedColors: boolean; invertedColors: boolean } }, options: { url?: string; load?: (url: string) => string | null; loadBytes?: (url: string) => { bytes: Uint8Array; charset?: string } | null; image?: (url: string) => unknown | null; font?: (url: string) => Uint8Array | null; fonts?: unknown; contexts?: unknown; counters?: (arg0: unknown) => unknown; media?: { type: string; width: number; height: number; resolution?: number; color?: number; scheme?: string; prefs?: { pointer: string; anyPointer: string; hover: string; anyHover: string; reducedMotion: boolean; contrast: string; forcedColors: boolean; invertedColors: boolean } }; viewport?: { width: number; height: number }; background?: number; userAgent?: unknown; author?: unknown[]; theme?: unknown; scheme?: string; prefs?: { pointer: string; anyPointer: string; hover: string; anyHover: string; reducedMotion: boolean; contrast: string; forcedColors: boolean; invertedColors: boolean } }) => unknown);
 
-export type DocumentViewOptions = { url?: string; load?: (url: string) => string | null; loadBytes?: (url: string) => { bytes: Uint8Array; charset?: string } | null; image?: (url: string) => unknown | null; font?: (url: string) => Uint8Array | null; fonts?: unknown; contexts?: unknown; counters?: (arg0: unknown) => unknown; media?: { type: string; width: number; height: number; resolution?: number; color?: number; scheme?: string }; viewport?: { width: number; height: number }; background?: number; userAgent?: unknown; author?: unknown[]; theme?: unknown; scheme?: string };
+export type DocumentViewOptions = { url?: string; load?: (url: string) => string | null; loadBytes?: (url: string) => { bytes: Uint8Array; charset?: string } | null; image?: (url: string) => unknown | null; font?: (url: string) => Uint8Array | null; fonts?: unknown; contexts?: unknown; counters?: (arg0: unknown) => unknown; media?: { type: string; width: number; height: number; resolution?: number; color?: number; scheme?: string; prefs?: { pointer: string; anyPointer: string; hover: string; anyHover: string; reducedMotion: boolean; contrast: string; forcedColors: boolean; invertedColors: boolean } }; viewport?: { width: number; height: number }; background?: number; userAgent?: unknown; author?: unknown[]; theme?: unknown; scheme?: string; prefs?: { pointer: string; anyPointer: string; hover: string; anyHover: string; reducedMotion: boolean; contrast: string; forcedColors: boolean; invertedColors: boolean } };
 
 // a place in the document: a text node and an offset in it
 export type DomPosition = { node: unknown; offset: number };
@@ -189,6 +189,9 @@ export declare class Page {
 	readonly focused: unknown | null;
 	// dark or light: what prefers-color-scheme matches
 	dark: boolean;
+	// the window's device and the system's settings, what hover, pointer and the preference queries match (null: a
+	// printed page's: none)
+	prefs: { pointer: string; anyPointer: string; hover: string; anyHover: string; reducedMotion: boolean; contrast: string; forcedColors: boolean; invertedColors: boolean } | null;
 	// the screen it is in (its clock, timers, size)
 	readonly context: unknown;
 	// let go: no longer opened by the world's cascade

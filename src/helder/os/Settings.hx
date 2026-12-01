@@ -14,6 +14,9 @@ typedef SettingsValues = {
 	var contrast:Contrast;
 	var dark:Bool;
 	var orientation:Null<Orientation>;
+	// the display's colours inverted (macOS', iOS' Invert colours), forced to the system's few (Windows' contrast themes)
+	var invertedColors:Bool;
+	var forcedColors:Bool;
 }
 
 // a screen's settings over the system's (a scenario's settings), each given one
@@ -44,6 +47,10 @@ class Settings {
 	@:typescript public static var contrast(get, never):Read<Contrast>;
 	@:typescript public static var dark(get, never):Read<Bool>;
 	@:typescript public static var orientation(get, never):Read<Null<Orientation>>;
+	@:typescript public static var invertedColors(get, never):Read<Bool>;
+	@:typescript public static var forcedColors(get, never):Read<Bool>;
+	// (called after the system's settings changed: what follows them outside the graph, a window's media queries)
+	@:noCompletion public static final changed:Array<Void->Void> = [];
 
 	static var state:Null<SettingsState>;
 	// (the current screen's over the system's: helder.ui.ScreenContext sets it)
@@ -88,6 +95,8 @@ class Settings {
 		return (new helder.view.graph.Read.Const<T>(v) : helder.view.graph.Read.Reader<T>);
 
 	static function get_dark():Read<Bool> return current().dark;
+	static function get_invertedColors():Read<Bool> return current().invertedColors;
+	static function get_forcedColors():Read<Bool> return current().forcedColors;
 	static function get_orientation():Read<Null<Orientation>> {
 		var o = screen?.orientation;
 		return o != null ? fixed((o : Null<Orientation>)) : current().orientation;
@@ -95,13 +104,18 @@ class Settings {
 
 	static function refresh() {
 		var v = values(), s = state;
+		var was = s.reducedMotion.peek() != v.reducedMotion || s.contrast.peek() != v.contrast || s.dark.peek() != v.dark
+			|| s.invertedColors.peek() != v.invertedColors || s.forcedColors.peek() != v.forcedColors;
 		if (s.textScale.peek() != v.textScale) s.textScale(v.textScale);
 		if (s.reducedMotion.peek() != v.reducedMotion) s.reducedMotion(v.reducedMotion);
 		if (s.reducedTransparency.peek() != v.reducedTransparency) s.reducedTransparency(v.reducedTransparency);
 		if (s.contrast.peek() != v.contrast) s.contrast(v.contrast);
 		if (s.dark.peek() != v.dark) s.dark(v.dark);
 		if (s.orientation.peek() != v.orientation) s.orientation(v.orientation);
+		if (s.invertedColors.peek() != v.invertedColors) s.invertedColors(v.invertedColors);
+		if (s.forcedColors.peek() != v.forcedColors) s.forcedColors(v.forcedColors);
 		Graph.flush();
+		if (was) for (f in changed) f();
 	}
 
 	#if js
@@ -109,11 +123,21 @@ class Settings {
 		return js.Syntax.code("globalThis.matchMedia?.({0})", query);
 
 	static final queries = ["(prefers-reduced-motion: reduce)", "(prefers-contrast: more)", "(prefers-contrast: less)",
-		"(prefers-contrast: custom)", "(prefers-color-scheme: dark)", "(orientation: portrait)", "(orientation: landscape)"];
+		"(prefers-contrast: custom)", "(prefers-color-scheme: dark)", "(orientation: portrait)", "(orientation: landscape)", "(inverted-colors: inverted)",
+		"(forced-colors: active)"];
 	#end
 
 	static function values():SettingsValues {
-		var v:SettingsValues = {textScale: 1, reducedMotion: false, reducedTransparency: false, contrast: Normal, dark: false, orientation: null};
+		var v:SettingsValues = {
+			textScale: 1,
+			reducedMotion: false,
+			reducedTransparency: false,
+			contrast: Normal,
+			dark: false,
+			orientation: null,
+			invertedColors: false,
+			forcedColors: false
+		};
 		#if (target.name == "hxmc")
 		#if helder.headless
 		v.dark = App.prefersDark();
@@ -162,6 +186,8 @@ class Settings {
 		v.contrast = bits & 8 != 0 ? Custom : bits & 2 != 0 ? More : bits & 4 != 0 ? Less : Normal;
 		v.dark = bits & 16 != 0;
 		v.orientation = bits & 32 != 0 ? Portrait : bits & 64 != 0 ? Landscape : null;
+		v.invertedColors = bits & 128 != 0;
+		v.forcedColors = bits & 256 != 0;
 	}
 }
 
@@ -172,6 +198,8 @@ private class SettingsState {
 	public final contrast:helder.view.graph.Signal<Contrast>;
 	public final dark:helder.view.graph.Signal<Bool>;
 	public final orientation:helder.view.graph.Signal<Null<Orientation>>;
+	public final invertedColors:helder.view.graph.Signal<Bool>;
+	public final forcedColors:helder.view.graph.Signal<Bool>;
 
 	// (shared: the system's, the same in every screen's store, its watcher's writes seen by all)
 	public function new(v:SettingsValues) {
@@ -181,5 +209,7 @@ private class SettingsState {
 		contrast = Graph.signalOf(v.contrast, {shared: true});
 		dark = Graph.signalOf(v.dark, {shared: true});
 		orientation = Graph.signalOf(v.orientation, {shared: true});
+		invertedColors = Graph.signalOf(v.invertedColors, {shared: true});
+		forcedColors = Graph.signalOf(v.forcedColors, {shared: true});
 	}
 }

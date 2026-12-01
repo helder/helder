@@ -1658,8 +1658,8 @@ Reftests in css/css-page: 177/203 pass.
 
 | Feature | Status | Why |
 |---|---|---|
-| `(any-hover)` | planned | the device's input and preferences: evaluated as a printed page's (no hover, no pointer, no preference), not read from the device yet |
-| `(any-pointer)` | planned | the device's input and preferences: evaluated as a printed page's (no hover, no pointer, no preference), not read from the device yet |
+| `(any-hover)` | supported |  |
+| `(any-pointer)` | supported |  |
 | `(aspect-ratio)` | supported |  |
 | `(color)` | supported |  |
 | `(color-gamut)` | supported |  |
@@ -1671,23 +1671,23 @@ Reftests in css/css-page: 177/203 pass.
 | `(display-mode)` | planned | display-mode and the rest of Media Queries 5: not yet |
 | `(dynamic-range)` | supported |  |
 | `(environment-blending)` | out | foldable and XR devices' features: no target helder builds for has them |
-| `(forced-colors)` | planned | the device's input and preferences: evaluated as a printed page's (no hover, no pointer, no preference), not read from the device yet |
+| `(forced-colors)` | supported |  |
 | `(grid)` | supported |  |
 | `(height)` | supported |  |
 | `(horizontal-viewport-segments)` | out | foldable and XR devices' features: no target helder builds for has them |
-| `(hover)` | planned | the device's input and preferences: evaluated as a printed page's (no hover, no pointer, no preference), not read from the device yet |
-| `(inverted-colors)` | planned | the device's input and preferences: evaluated as a printed page's (no hover, no pointer, no preference), not read from the device yet |
+| `(hover)` | supported |  |
+| `(inverted-colors)` | supported |  |
 | `(monochrome)` | supported |  |
 | `(nav-controls)` | planned | display-mode and the rest of Media Queries 5: not yet |
 | `(orientation)` | supported |  |
 | `(overflow-block)` | supported |  |
 | `(overflow-inline)` | supported |  |
-| `(pointer)` | planned | the device's input and preferences: evaluated as a printed page's (no hover, no pointer, no preference), not read from the device yet |
+| `(pointer)` | supported |  |
 | `(prefers-color-scheme)` | supported |  |
-| `(prefers-contrast)` | planned | the device's input and preferences: evaluated as a printed page's (no hover, no pointer, no preference), not read from the device yet |
-| `(prefers-reduced-data)` | planned | the device's input and preferences: evaluated as a printed page's (no hover, no pointer, no preference), not read from the device yet |
-| `(prefers-reduced-motion)` | planned | the device's input and preferences: evaluated as a printed page's (no hover, no pointer, no preference), not read from the device yet |
-| `(prefers-reduced-transparency)` | planned | the device's input and preferences: evaluated as a printed page's (no hover, no pointer, no preference), not read from the device yet |
+| `(prefers-contrast)` | supported |  |
+| `(prefers-reduced-data)` | planned | prefers-reduced-transparency and prefers-reduced-data: evaluated as no preference, not read from the system yet |
+| `(prefers-reduced-motion)` | supported |  |
+| `(prefers-reduced-transparency)` | planned | prefers-reduced-transparency and prefers-reduced-data: evaluated as no preference, not read from the system yet |
 | `(resolution)` | supported |  |
 | `(scan)` | supported |  |
 | `(scripting)` | supported |  |

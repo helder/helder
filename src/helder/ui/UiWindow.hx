@@ -77,6 +77,29 @@ class UiWindow {
 	@:noCompletion public static var idleWait = 0.1;
 
 	static final windows:Array<UiWindow> = [];
+	static var following = false;
+
+	// (what hover, pointer and the preference queries match: the platform's input devices, a phone's a finger, a
+	// desktop's a mouse or trackpad; the system's accessibility settings)
+	static function prefs():helder.css.CssMedia.CssMediaPrefs {
+		var touch = Platform.os() == 1 && Platform.apple() >= 1 || Platform.target() >= 9;
+		var s = helder.os.Settings;
+		return {
+			pointer: touch ? "coarse" : "fine",
+			anyPointer: touch ? "coarse" : "fine",
+			hover: touch ? "none" : "hover",
+			anyHover: touch ? "none" : "hover",
+			reducedMotion: s.reducedMotion.peek(),
+			contrast: switch s.contrast.peek() {
+				case More: "more";
+				case Less: "less";
+				case Custom: "custom";
+				case _: "no-preference";
+			},
+			forcedColors: s.forcedColors.peek(),
+			invertedColors: s.invertedColors.peek()
+		};
+	}
 	var redraw = true;
 	var drawnW = 0;
 	var drawnH = 0;
@@ -134,6 +157,12 @@ class UiWindow {
 		#end
 		page.clipboard = new SystemClipboard(window);
 		window.dark = page.dark = helder.os.Settings.dark.peek();
+		page.prefs = prefs();
+		// (the settings followed: each window's media queries asked again when they change)
+		if (windows.length == 0 && !following) {
+			following = true;
+			helder.os.Settings.changed.push(() -> for (w in windows) w.page.prefs = prefs());
+		}
 		windows.push(this);
 		#if helder.headless
 		// (a headless run: the events and clock the run's virtual time)

@@ -579,6 +579,16 @@ BLESS=1: properties-manifest.json):
 - `CssPropertiesCheck.hx`: each case through CssSheet and CssCascade
   (CssSyntax: the syntax, the initial value, a value computed).
 
+## Media queries
+
+WPT's css/mediaqueries features known and unknown, natively (`bun run
+test css`: CssMediaCheck; BLESS=1: mediaqueries-manifest.json):
+`fixtures/mediaqueries.json` (made by `import-mediaqueries.mjs`) holds
+the preference features' `query_should_be_known` and
+`query_should_be_unknown` calls and test_media_queries.html's
+`expression_should_be_known` and `expression_should_be_unknown`; a query
+is known when `q, not all and q` matches, in a desktop window's context.
+
 ## Interpolation
 
 Interpolation and transitions against WPT's interpolation tests,

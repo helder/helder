@@ -1,0 +1,728 @@
+{
+ "source": "web-platform-tests css/mediaqueries (forced-colors.html, inverted-colors.html, prefers-contrast.html, prefers-reduced-motion.html, test_media_queries.html)",
+ "license": "BSD-3-Clause (tests/css/WPT-LICENSE.md)",
+ "unread": [
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (multi_range))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (multi_range))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (multi_range))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (multi_range))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (multi_range))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_known(a name not bound to a literal (feature))",
+  "test_media_queries.html: expression_should_be_unknown(a name not bound to a literal (feature))"
+ ],
+ "cases": [
+  {
+   "file": "forced-colors.html",
+   "query": "(forced-colors)",
+   "known": true
+  },
+  {
+   "file": "forced-colors.html",
+   "query": "(forced-colors: none)",
+   "known": true
+  },
+  {
+   "file": "forced-colors.html",
+   "query": "(forced-colors: active)",
+   "known": true
+  },
+  {
+   "file": "forced-colors.html",
+   "query": "(forced-colors: 0)",
+   "known": false
+  },
+  {
+   "file": "forced-colors.html",
+   "query": "(forced-colors: no-preference)",
+   "known": false
+  },
+  {
+   "file": "forced-colors.html",
+   "query": "(forced-colors: 10px)",
+   "known": false
+  },
+  {
+   "file": "forced-colors.html",
+   "query": "(forced-colors: active 0)",
+   "known": false
+  },
+  {
+   "file": "forced-colors.html",
+   "query": "(forced-colors: none active)",
+   "known": false
+  },
+  {
+   "file": "forced-colors.html",
+   "query": "(forced-colors: active/none)",
+   "known": false
+  },
+  {
+   "file": "inverted-colors.html",
+   "query": "(inverted-colors)",
+   "known": true
+  },
+  {
+   "file": "inverted-colors.html",
+   "query": "(inverted-colors: none)",
+   "known": true
+  },
+  {
+   "file": "inverted-colors.html",
+   "query": "(inverted-colors: inverted)",
+   "known": true
+  },
+  {
+   "file": "inverted-colors.html",
+   "query": "(inverted-colors: 0)",
+   "known": false
+  },
+  {
+   "file": "inverted-colors.html",
+   "query": "(inverted-colors: no-preference)",
+   "known": false
+  },
+  {
+   "file": "inverted-colors.html",
+   "query": "(inverted-colors: 10px)",
+   "known": false
+  },
+  {
+   "file": "inverted-colors.html",
+   "query": "(inverted-colors: none inverted)",
+   "known": false
+  },
+  {
+   "file": "inverted-colors.html",
+   "query": "(inverted-colors: none/inverted)",
+   "known": false
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-contrast)",
+   "known": true
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-contrast: no-preference)",
+   "known": true
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-contrast: more)",
+   "known": true
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-contrast: less)",
+   "known": true
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-contrast: custom)",
+   "known": true
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-contrast: increase)",
+   "known": false
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-contrast: none)",
+   "known": false
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-contrast: forced high)",
+   "known": false
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-contrast: forced low)",
+   "known": false
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-contrast > increase)",
+   "known": false
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-increased-contrast)",
+   "known": false
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-decreased-contrast)",
+   "known": false
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-contrast: high)",
+   "known": false
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-contrast: low)",
+   "known": false
+  },
+  {
+   "file": "prefers-contrast.html",
+   "query": "(prefers-contrast: forced)",
+   "known": false
+  },
+  {
+   "file": "prefers-reduced-motion.html",
+   "query": "(prefers-reduced-motion)",
+   "known": true
+  },
+  {
+   "file": "prefers-reduced-motion.html",
+   "query": "(prefers-reduced-motion: no-preference)",
+   "known": true
+  },
+  {
+   "file": "prefers-reduced-motion.html",
+   "query": "(prefers-reduced-motion: reduce)",
+   "known": true
+  },
+  {
+   "file": "prefers-reduced-motion.html",
+   "query": "(prefers-reduced-motion: 0)",
+   "known": false
+  },
+  {
+   "file": "prefers-reduced-motion.html",
+   "query": "(prefers-reduced-motion: none)",
+   "known": false
+  },
+  {
+   "file": "prefers-reduced-motion.html",
+   "query": "(prefers-reduced-motion: 10px)",
+   "known": false
+  },
+  {
+   "file": "prefers-reduced-motion.html",
+   "query": "(prefers-reduced-motion: no-preference reduce)",
+   "known": false
+  },
+  {
+   "file": "prefers-reduced-motion.html",
+   "query": "(prefers-reduced-motion: reduced)",
+   "known": false
+  },
+  {
+   "file": "prefers-reduced-motion.html",
+   "query": "(prefers-reduced-motion: no-preference/reduce)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "((orientation))",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(not (orientation))",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "((orientation) and (orientation))",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "((orientation) or (orientation))",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "((orientation) or ((orientation) and ((orientation) or (orientation) or (not (orientation)))))",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(orientation)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(orientation: portrait)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(orientation: landscape)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(min-orientation)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(min-orientation: portrait)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(min-orientation: landscape)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(max-orientation)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(max-orientation: portrait)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(max-orientation: landscape)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(min-aspect-ratio)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(max-aspect-ratio)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(min-device-aspect-ratio)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(max-device-aspect-ratio)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(max-color)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(min-color)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(max-monochrome)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(min-monochrome)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(scan)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(scan: progressive)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(scan:interlace)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(min-scan:interlace)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(scan: 1)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(max-scan)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(max-scan: progressive)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(grid)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(grid: 0)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(grid: 1)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(min-grid)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(min-grid:0)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(max-grid: 1)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(grid: 2)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(grid: -1)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(overflow-block)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(overflow-block: none)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(overflow-block: paged)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(overflow-block: scroll)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(overflow-block: optional-paged)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(overflow-block: some-random-invalid-thing)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(overflow-block = scroll)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(overflow-block < scroll)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(overflow-inline)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(overflow-inline: none)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(overflow-inline: scroll)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(overflow-inline: some-random-invalid-thing)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(update)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(update: none)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(update: slow)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(update: fast)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(update: some-random-invalid-thing)",
+   "known": false
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(hover)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(hover: hover)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(hover: none)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(any-hover)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(any-hover: hover)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(any-hover: none)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(pointer)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(pointer: coarse)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(pointer: fine)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(pointer: none)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(any-pointer)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(any-pointer: coarse)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(any-pointer: fine)",
+   "known": true
+  },
+  {
+   "file": "test_media_queries.html",
+   "query": "(any-pointer: none)",
+   "known": true
+  }
+ ]
+}

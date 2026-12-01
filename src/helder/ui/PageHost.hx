@@ -18,6 +18,7 @@ class PageHost implements DocumentHost {
 
 	final page:Page;
 	public var laidOut:Null<() -> Void> = null;
+	public var mediaChanged:Null<() -> Void> = null;
 	var made:Null<ObjectMap<Node, Array<Array<Float>>>> = null;
 	var madeFor = -1.0;
 	var madeRoot = -2;
@@ -101,5 +102,5 @@ class PageHost implements DocumentHost {
 		(page.clipboard ?? own).read(answer);
 
 	public function viewport()
-		return {width: page.width, height: page.height, scale: page.scale, dark: page.dark};
+		return {width: page.width, height: page.height, scale: page.scale, dark: page.dark, prefs: page.prefs};
 }

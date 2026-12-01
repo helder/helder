@@ -31,6 +31,47 @@ function tests() {
 			equals([Std.string(clicks), Std.string(page.focused == b), Std.string(page.scrollY), names.join(",")], ["1", "true", "120", "Go"]);
 		});
 
+		test("the device's input and the system's settings: what hover, pointer and the preference queries match, live", () -> {
+			var page = new Page(200, 100, null, null, (d, media, _) -> new helder.ui.box.CascadeStyles(helder.css.CssCascade.styles(d, {media: media})));
+			var doc = page.document;
+			var style = doc.createElement("style");
+			style.textContent = "p { color: red } @media (hover: hover) and (pointer: fine) { p { color: blue } } @media (prefers-reduced-motion: reduce) and (inverted-colors) { p { color: green } }";
+			var p = doc.createElement("p");
+			p.textContent = "x";
+			doc.head.append(style);
+			doc.body.append(p);
+			page.update();
+			inline function colour():String
+				return StringTools.hex(page.view.styles.style(p).text.colour);
+			// (none given: a printed page's, no hover, no pointer, no preference)
+			var none = colour();
+			var prefs:helder.css.CssMedia.CssMediaPrefs = {
+				pointer: "fine",
+				anyPointer: "fine",
+				hover: "hover",
+				anyHover: "hover",
+				reducedMotion: false,
+				contrast: "no-preference",
+				forcedColors: false,
+				invertedColors: false
+			};
+			page.prefs = prefs;
+			page.update();
+			var mouse = colour();
+			page.prefs = {
+				pointer: "fine",
+				anyPointer: "fine",
+				hover: "hover",
+				anyHover: "hover",
+				reducedMotion: true,
+				contrast: "more",
+				forcedColors: false,
+				invertedColors: true
+			};
+			page.update();
+			equals([none, mouse, colour()], ["FFFF0000", "FF0000FF", "FF008000"]);
+		});
+
 		test("closed-world lists: discs by depth, an ol's numbers from its start", () -> {
 			// (what a list's tag in markup links)
 			ListCounters.use();

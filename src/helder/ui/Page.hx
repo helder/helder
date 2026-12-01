@@ -72,6 +72,21 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		return v;
 	}
 
+	// the window's device and the system's settings, what hover, pointer and the preference queries match (null: a
+	// printed page's: none)
+	public var prefs(get, set):Null<helder.css.CssMedia.CssMediaPrefs>;
+
+	inline function get_prefs():Null<helder.css.CssMedia.CssMediaPrefs>
+		return options.prefs;
+
+	function set_prefs(v:Null<helder.css.CssMedia.CssMediaPrefs>):Null<helder.css.CssMedia.CssMediaPrefs> {
+		view.remedia(v);
+		requestFrame();
+		// (matchMedia's lists asked again: their change events)
+		if (document.host != null && document.host.mediaChanged != null) document.host.mediaChanged();
+		return v;
+	}
+
 	final painter = new UiPainter(null, 0, 0);
 	// the screen it is in (its clock, timers, size)
 	public final context:ScreenContext;

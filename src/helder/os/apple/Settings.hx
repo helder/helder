@@ -12,6 +12,7 @@ class Settings {
 			v.reducedMotion = Msg.b(w, ObjC.sel("accessibilityDisplayShouldReduceMotion"));
 			v.reducedTransparency = Msg.b(w, ObjC.sel("accessibilityDisplayShouldReduceTransparency"));
 			v.contrast = Msg.b(w, ObjC.sel("accessibilityDisplayShouldIncreaseContrast")) ? More : Normal;
+			v.invertedColors = Msg.b(w, ObjC.sel("accessibilityDisplayShouldInvertColors"));
 			Runtime.objc_autoreleasePoolPop(pool);
 		});
 	}
@@ -34,6 +35,7 @@ class Settings {
 		v.reducedMotion = Accessibility.UIAccessibilityIsReduceMotionEnabled();
 		v.reducedTransparency = Accessibility.UIAccessibilityIsReduceTransparencyEnabled();
 		v.contrast = Accessibility.UIAccessibilityDarkerSystemColorsEnabled() ? More : Normal;
+		v.invertedColors = Accessibility.UIAccessibilityIsInvertColorsEnabled();
 		Runtime.objc_autoreleasePoolPop(pool);
 	}
 }
@@ -43,4 +45,5 @@ private extern class Accessibility {
 	static function UIAccessibilityIsReduceMotionEnabled():Bool;
 	static function UIAccessibilityIsReduceTransparencyEnabled():Bool;
 	static function UIAccessibilityDarkerSystemColorsEnabled():Bool;
+	static function UIAccessibilityIsInvertColorsEnabled():Bool;
 }

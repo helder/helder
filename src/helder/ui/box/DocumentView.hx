@@ -50,7 +50,9 @@ typedef DocumentViewOptions = {
 	// none of its ancestors declares them (retheme)
 	?theme:Map<String, Array<helder.css.CssValue>>,
 	// prefers-color-scheme's where media isn't given: light (the default) or dark
-	?scheme:String
+	?scheme:String,
+	// the window's device and the system's settings where media isn't given (null: a printed page's)
+	?prefs:helder.css.CssMedia.CssMediaPrefs
 }
 
 // How a view's document is styled at a viewport: DocumentView.html (HTML's
@@ -879,17 +881,9 @@ class DocumentView {
 		if (styles == null) return NOTHING;
 		var els = styles.retheme(tokens);
 		if (flips) {
-			var flipped = styles.resize(mediaOf(viewWidth, viewHeight));
-			if (flipped == null) {
-				styles = null;
-				layout(viewWidth, viewHeight);
-				return TREE;
-			}
+			var flipped = requeried();
+			if (flipped == null) return TREE;
 			els = els.concat(flipped);
-			if (changes != null) {
-				changes.detach();
-				changes = new DocumentChanges(document, styles);
-			}
 		}
 		if (els.length == 0) return NOTHING;
 		var redo = restyle(later(els), NOTHING);
@@ -897,9 +891,37 @@ class DocumentView {
 		return redo;
 	}
 
+	// The window's device and the system's settings (hover, pointer, prefers-reduced-motion, prefers-contrast,
+	// forced-colors, inverted-colors): what a query that flips with them matches styled again. What it redid.
+	public function remedia(prefs:Null<helder.css.CssMedia.CssMediaPrefs>):Int {
+		options.prefs = prefs;
+		if (styles == null) return NOTHING;
+		var els = requeried();
+		if (els == null) return TREE;
+		if (els.length == 0) return NOTHING;
+		var redo = restyle(later(els), NOTHING);
+		redone(redo);
+		return redo;
+	}
+
+	// (the queries asked again at this size: the elements a flip reaches; null: styled again whole, laid out)
+	function requeried():Null<Array<Element>> {
+		var flipped = styles.resize(mediaOf(viewWidth, viewHeight));
+		if (flipped == null) {
+			styles = null;
+			layout(viewWidth, viewHeight);
+			return null;
+		}
+		if (changes != null) {
+			changes.detach();
+			changes = new DocumentChanges(document, styles);
+		}
+		return flipped;
+	}
+
 	// (what @media matches at this size: the options' media (its own scheme), else a screen of it in the scheme)
 	function mediaOf(width:Float, height:Float):CssMediaContext
-		return options.media ?? {type: "screen", width: width, height: height, resolution: 1, color: 8, scheme: options.scheme};
+		return options.media ?? {type: "screen", width: width, height: height, resolution: 1, color: 8, scheme: options.scheme, prefs: options.prefs};
 
 	// (the elements marked styled again, those their changes reach too, their
 	// boxes' styles swapped: what it takes, the most of it and redo)

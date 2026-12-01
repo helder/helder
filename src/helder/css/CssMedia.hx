@@ -14,14 +14,34 @@ typedef CssMediaContext = {
 	?resolution:Float,
 	?color:Int,
 	// prefers-color-scheme's: light (the default) or dark
-	?scheme:String
+	?scheme:String,
+	// the device's input and the user's preferences (null: a printed page's, no hover, no pointer, no preference)
+	?prefs:CssMediaPrefs
+}
+
+// What a window's device and settings say (Media Queries 4 §7, 5 §6): its
+// primary pointer's and any pointer's (fine, coarse, none) and hovering
+// (hover, none), and the system's accessibility settings
+typedef CssMediaPrefs = {
+	pointer:String,
+	anyPointer:String,
+	hover:String,
+	anyHover:String,
+	reducedMotion:Bool,
+	// no-preference, more, less or custom
+	contrast:String,
+	forcedColors:Bool,
+	invertedColors:Bool
 }
 
 // A media query list (Media Queries 4): parsed from component values,
 // evaluated against a context. Types, `not` and `only`, `and`, `or`,
 // `not` of a condition, features in plain and range form (`(width >=
-// 600px)`, `(400px < width < 800px)`); an unknown feature or a malformed
-// query is false (`not` of it too, as §3.2 says of the latter).
+// 600px)`, `(400px < width < 800px)`; a discrete feature in the plain
+// form alone, one of its keywords); an unknown feature, one with a value it
+// doesn't take, or a malformed query is false (`not` of it too, §3.2). The
+// device's input and the system's preferences are the context's prefs (a
+// window's: Page.prefs), else a printed page's.
 class CssMedia {
 	public static final PRINT:CssMediaContext = {type: "print", width: 793.7, height: 1122.5, resolution: 1, color: 8};
 
@@ -156,7 +176,7 @@ class CssMedia {
 		var colon = -1;
 		for (k in 0...items.length) if (items[k].match(Token(_.kind => Colon))) colon = k;
 		if (colon == 1) return switch items[0] {
-			case Token(_.kind => Ident(n)): Feature(Css.lower(n), "=", items.slice(2));
+			case Token(_.kind => Ident(n)): Feature(Css.lower(n), ":", items.slice(2));
 			case _: throw new Bad();
 		}
 		// (range form: operators are delims, `<=` two of them)
@@ -219,7 +239,10 @@ class CssMedia {
 		return switch q {
 			case Never: false;
 			case Typed(type, not, c):
-				var ok = (type == "all" || type == ctx.type) && (c == null || cond(c, ctx) == 1);
+				// (a condition unknown: the query false, `not` or not, Media Queries 4 §3.2)
+				var v = c == null ? 1 : cond(c, ctx);
+				if (v == -1) return false;
+				var ok = (type == "all" || type == ctx.type) && v == 1;
 				not ? !ok : ok;
 			case Condition(c): cond(c, ctx) == 1;
 		}
@@ -253,8 +276,14 @@ class CssMedia {
 	static function feature_(name:String, op:Null<String>, value:Null<Array<CssValue>>, ctx:CssMediaContext):Int {
 		var prefix = name.startsWith("min-") ? "min" : name.startsWith("max-") ? "max" : null;
 		var base = prefix == null ? name : name.substr(4);
-		if (prefix != null && op != "=") return -1;
-		var o = prefix == "min" ? ">=" : prefix == "max" ? "<=" : op;
+		// (min- and max- only in the plain form, with a value; `:` the plain form's, `=` the range form's)
+		var plain = op == ":";
+		if (prefix != null && !plain) return -1;
+		// (a discrete feature: one of its keywords, in the plain form alone)
+		var allowed = DISCRETE.get(base);
+		if (allowed != null && (prefix != null || op != null && !plain || plain && !allowed.contains(word(value) ?? ""))) return -1;
+		if (base == "grid" && (prefix != null || plain && number(value) != 0 && number(value) != 1)) return -1;
+		var o = prefix == "min" ? ">=" : prefix == "max" ? "<=" : plain ? "=" : op;
 		inline function compare(actual:Float, wanted:Null<Float>):Int {
 			if (wanted == null) return -1;
 			return (switch o {
@@ -271,6 +300,8 @@ class CssMedia {
 			case "width" | "device-width": o == null ? (ctx.width != 0 ? 1 : 0) : compare(ctx.width, length(value));
 			case "height" | "device-height": o == null ? (ctx.height != 0 ? 1 : 0) : compare(ctx.height, length(value));
 			case "aspect-ratio" | "device-aspect-ratio": o == null ? 1 : compare(ctx.width / ctx.height, ratio(value));
+			// (in a boolean context true: it has no none)
+			case "orientation" if (o == null): 1;
 			case "orientation" if (o == "=" && prefix == null):
 				var w = word(value);
 				w == null ? -1 : (w == (ctx.height >= ctx.width ? "portrait" : "landscape")) ? 1 : 0;
@@ -279,19 +310,51 @@ class CssMedia {
 			case "monochrome": o == null ? (color == 0 ? 1 : 0) : compare(color == 0 ? 8 : 0, number(value));
 			case "color-index": o == null ? 0 : compare(0, number(value));
 			case "grid": o == null ? 0 : compare(0, number(value));
-			// (a printed page: no hovering, no pointer, no updates, no scripts, light, as it is)
-			case "hover" | "any-hover" | "pointer" | "any-pointer" | "update" | "scripting" | "overflow-inline":
+			// (the window's device, else a printed page's: no hovering, no pointer)
+			case "hover" | "any-hover" | "pointer" | "any-pointer":
+				var p = ctx.prefs;
+				var actual = p == null ? "none" : switch base {
+					case "hover": p.hover;
+					case "any-hover": p.anyHover;
+					case "pointer": p.pointer;
+					case _: p.anyPointer;
+				}
+				o == null ? (actual != "none" ? 1 : 0) : keyword(value, actual);
+			// (a printed page: no updates, no scripts, as it is)
+			case "update" | "scripting" | "overflow-inline":
 				o == null ? 0 : keyword(value, "none");
 			case "overflow-block": o == null ? 1 : keyword(value, "paged");
 			case "prefers-color-scheme": o == null ? 1 : keyword(value, ctx.scheme ?? "light");
-			case "prefers-reduced-motion" | "prefers-reduced-transparency" | "prefers-reduced-data" | "prefers-contrast" | "forced-colors" | "inverted-colors":
-				o == null ? 0 : keyword(value, base == "prefers-contrast" ? "no-preference" : base == "forced-colors" || base == "inverted-colors" ? "none" : "no-preference");
+			// (the system's settings, else none)
+			case "prefers-reduced-motion" | "prefers-contrast" | "forced-colors" | "inverted-colors":
+				var p = ctx.prefs;
+				var actual = switch base {
+					case "prefers-reduced-motion": p != null && p.reducedMotion ? "reduce" : "no-preference";
+					case "prefers-contrast": p?.contrast ?? "no-preference";
+					case "forced-colors": p != null && p.forcedColors ? "active" : "none";
+					case _: p != null && p.invertedColors ? "inverted" : "none";
+				}
+				o == null ? (actual != "none" && actual != "no-preference" ? 1 : 0) : keyword(value, actual);
+			case "prefers-reduced-transparency" | "prefers-reduced-data":
+				o == null ? 0 : keyword(value, "no-preference");
 			case "color-gamut": o == null ? 1 : keyword(value, "srgb");
 			case "dynamic-range" | "video-dynamic-range": o == null ? 1 : keyword(value, "standard");
 			case "scan": o == null ? 0 : 0;
 			case _: -1;
 		}
 	}
+
+	// (each discrete feature's keywords)
+	static final DISCRETE = [
+		"orientation" => ["portrait", "landscape"], "scan" => ["interlace", "progressive"], "update" => ["none", "slow", "fast"],
+		"overflow-block" => ["none", "scroll", "paged"], "overflow-inline" => ["none", "scroll"], "color-gamut" => ["srgb", "p3", "rec2020"],
+		"dynamic-range" => ["standard", "high"], "video-dynamic-range" => ["standard", "high"], "hover" => ["none", "hover"],
+		"any-hover" => ["none", "hover"], "pointer" => ["none", "coarse", "fine"], "any-pointer" => ["none", "coarse", "fine"],
+		"scripting" => ["none", "initial-only", "enabled"], "prefers-color-scheme" => ["light", "dark"],
+		"prefers-reduced-motion" => ["no-preference", "reduce"], "prefers-reduced-transparency" => ["no-preference", "reduce"],
+		"prefers-reduced-data" => ["no-preference", "reduce"], "prefers-contrast" => ["no-preference", "more", "less", "custom"],
+		"forced-colors" => ["none", "active"], "inverted-colors" => ["none", "inverted"]
+	];
 
 	static function keyword(value:Null<Array<CssValue>>, actual:String):Int {
 		var w = word(value);

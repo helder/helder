@@ -26,6 +26,9 @@ class Css {
 		// (BLESS=1: properties-manifest.json's pending cases)
 		exe("bin/css/CssPropertiesCheck", cps(["src", "tests/css"]).concat(["-main", "CssPropertiesCheck"]));
 		run(exePath("bin/css/CssPropertiesCheck", HOST), []);
+		// (BLESS=1: mediaqueries-manifest.json's pending cases)
+		exe("bin/css/CssMediaCheck", cps(["src", "tests/css"]).concat(["-main", "CssMediaCheck"]));
+		run(exePath("bin/css/CssMediaCheck", HOST), []);
 		exe("bin/css/CssSelectorsCheck", cps(["src", "tests/css"]).concat(["-main", "CssSelectorsCheck"]));
 		run(exePath("bin/css/CssSelectorsCheck", HOST), []);
 		// (BLESS=1: cascade-manifest.json's pending cases)

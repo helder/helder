@@ -225,9 +225,9 @@
   },
   "mediaFeatures": {
     "about": "Media Queries 5's features (webref lists none): what CssMedia evaluates, against the document's own medium",
-    "supported": ["width", "height", "aspect-ratio", "orientation", "resolution", "color", "monochrome", "color-index", "grid", "device-width", "device-height", "device-aspect-ratio", "prefers-color-scheme", "overflow-block", "overflow-inline", "color-gamut", "dynamic-range", "video-dynamic-range", "scan", "update", "scripting"],
+    "supported": ["width", "height", "aspect-ratio", "orientation", "resolution", "color", "monochrome", "color-index", "grid", "device-width", "device-height", "device-aspect-ratio", "prefers-color-scheme", "overflow-block", "overflow-inline", "color-gamut", "dynamic-range", "video-dynamic-range", "scan", "update", "scripting", "hover", "any-hover", "pointer", "any-pointer", "prefers-reduced-motion", "prefers-contrast", "forced-colors", "inverted-colors"],
     "planned": {
-      "the device's input and preferences: evaluated as a printed page's (no hover, no pointer, no preference), not read from the device yet": ["hover", "any-hover", "pointer", "any-pointer", "prefers-reduced-motion", "prefers-reduced-transparency", "prefers-reduced-data", "prefers-contrast", "forced-colors", "inverted-colors"],
+      "prefers-reduced-transparency and prefers-reduced-data: evaluated as no preference, not read from the system yet": ["prefers-reduced-transparency", "prefers-reduced-data"],
       "display-mode and the rest of Media Queries 5: not yet": ["display-mode", "video-color-gamut", "nav-controls"]
     },
     "out": {

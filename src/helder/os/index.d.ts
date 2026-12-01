@@ -150,6 +150,8 @@ export declare class Settings {
 	static readonly contrast: Read<Contrast>;
 	static readonly dark: Read<boolean>;
 	static readonly orientation: Read<Orientation | null>;
+	static readonly invertedColors: Read<boolean>;
+	static readonly forcedColors: Read<boolean>;
 }
 
 // The device's preferred languages.

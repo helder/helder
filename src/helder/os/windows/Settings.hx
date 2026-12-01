@@ -21,7 +21,11 @@ class Settings {
 			// HIGHCONTRASTW: length, flags, scheme pointer.
 			var hc:Ptr<Int32> = a.alloc(16);
 			hc[0] = 16;
-			if (User32.SystemParametersInfoW(0x42, 16, hc, 0) != 0 && hc[1] & 1 != 0) v.contrast = More;
+			// (a contrast theme on: its few colours forced, Media Queries 5's forced-colors)
+			if (User32.SystemParametersInfoW(0x42, 16, hc, 0) != 0 && hc[1] & 1 != 0) {
+				v.contrast = More;
+				v.forcedColors = true;
+			}
 		});
 	}
 }
