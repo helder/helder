@@ -94,8 +94,12 @@ class TestCommand {
 			return 1;
 		}
 		// (the filters that are part of a path pick files; the rest names)
-		var paths = filters.filter(f -> Lambda.exists(files, t -> t.real.contains(norm(f))));
+		// (a filter that is a path, there or written as one, is a path even
+		// when no test file is under it: a warning, not a name)
+		var paths = filters.filter(f -> Lambda.exists(files, t -> t.real.contains(norm(f))) || FileSystem.exists(norm(f)) || norm(f).contains("/"));
 		var names = filters.filter(f -> !paths.contains(f));
+		for (f in paths) if (!Lambda.exists(files, t -> t.real.contains(norm(f))))
+			Term.err(Style.status("warning", Warn, 'helder test: no test file under $f'));
 		if (paths.length > 0) files = files.filter(t -> Lambda.exists(paths, f -> t.real.contains(norm(f))));
 		for (n in names) runner = runner.concat(["-n", n]);
 		if (files.length == 0) {

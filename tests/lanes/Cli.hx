@@ -65,6 +65,7 @@ class Cli {
 		var at = FileSystem.fullPath("src/app/helder/os");
 		expect(h, ["test", '$at/Pointers.test.hx', '$at/Seal.test.hx', "--target", "host"], none, "across 2 files");
 		expect(h, ["test", "src/app/helder/os/Pointers.test.hx", "no test is called this", "--target", "host"], none, "helder test: no test on host matches", 1);
+		expect(h, ["test", '$at/Pointers.test.hx', "src/app/helder/ui", "--target", "host"], none, "no test file under src/app/helder/ui");
 		// (helder devices: no adb on the PATH, an empty directory; then a stand-in adb)
 		rmrf("bin/cli/path");
 		mkdirs("bin/cli/path/none");

@@ -19,7 +19,9 @@ fs.rmSync(work, {recursive: true, force: true});
 fs.mkdirSync(work, {recursive: true});
 const cache = `${work}/cache`, main = `${work}/main.ts`;
 fs.writeFileSync(main, 'console.log("hello")\n');
-for (const d of ['src', 'tools', 'package.json']) fs.cpSync(d, `${work}/repo/${d}`, {recursive: true});
+// (every root package.json's haxe.classPath lists, by its first directory)
+const tops = new Set(JSON.parse(fs.readFileSync('package.json', 'utf8')).haxe.classPath.map((c) => c.split('/')[0]));
+for (const d of [...tops, 'package.json']) fs.cpSync(d, `${work}/repo/${d}`, {recursive: true});
 
 const doc = 'src/app/helder/view/TypeScript.hx', dts = 'src/app/helder/view/index.d.ts';
 function edit(src, from, to) {

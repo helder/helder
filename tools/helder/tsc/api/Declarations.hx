@@ -41,6 +41,8 @@ class Declarations {
 		Context.onAfterInitMacros(() -> run(decls, check, known ?? []));
 
 	static function run(decls:Array<String>, check:Bool, known:Array<String>) {
+		// (helder's modules whose root this install has: scene's ships later)
+		known = [for (k in known) if (k == "" || try Context.resolvePath(k.split(".").join("/") + ".hx") != null catch (_:Dynamic) false) k];
 		var api = Modules.of(known.concat([for (d in decls) if (known.indexOf(d) < 0) d]));
 		typedefs = new Map();
 		// (the typedefs of the modules' packages their declarations name:
