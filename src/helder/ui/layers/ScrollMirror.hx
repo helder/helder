@@ -39,6 +39,21 @@ class ScrollMirror implements helder.ui.scroll.ScrollHost {
 
 	@:noCompletion public function requestFrame() {}
 
+	// (ScrollHost's: a drag's move at x, y by dx, dy, the innermost frame there that can move that way, else the outermost)
+	@:noCompletion public function dragScroll(x:Float, y:Float, dx:Float, dy:Float):Null<{scroller:helder.ui.scroll.Scroller, overX:Float, overY:Float}> {
+		var at:Null<MirrorFrame> = null, i = frames.length;
+		while (i-- > 0) if (frames[i].under(x, y) && frames[i].can(dx, dy)) {
+			at = frames[i];
+			break;
+		}
+		if (at == null && frames.length > 0) at = frames[0];
+		if (at == null) return null;
+		var nx = clamp(at.x + dx, at.maxX), ny = clamp(at.y + dy, at.maxY);
+		var ox = at.x + dx - nx, oy = at.y + dy - ny;
+		at.moved(nx, ny);
+		return {scroller: at, overX: ox, overY: oy};
+	}
+
 	inline function get_moving():Bool
 		return steps.length > 0;
 

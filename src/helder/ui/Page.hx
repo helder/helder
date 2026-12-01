@@ -113,6 +113,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		walk.all();
 		walk.host = this;
 		trackpad = new helder.ui.scroll.Trackpad(this);
+		touch = helder.ui.scroll.Touch.make(this);
 		viewport = new PageScroller(this, this, null);
 		pages.push(this);
 		// (its screen's size and size class: the page made last in it, SizeClass.current)
@@ -282,13 +283,14 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	function draw(canvas:Canvas, r:Null<helder.ui.draw.Renderer>) {
 		canvas.pushClip(0, 0, width, height, 0);
 		frame(top, 0, 0, width, height, docWidth, docHeight, scrollX, scrollY);
-		var c = composing, tagged = c != null && c.enter(top, 0);
+		var c = composing, tagged = c != null && c.enter(top, 0), pushed = stretched(canvas, viewport, 0, 0, width, height);
 		canvas.translate(-scrollX, -scrollY);
 		// (the document's layer from its tiles where the renderer keeps them: a scroll draws nothing anew)
 		if (top.list.length > 0 && (r == null || !top.tiled() || !r.layerTiles(top))) top.list.replay(canvas, walk);
 		if (selection != null)
 			for (q in view.selection(selection.from, selection.to, scrollY, scrollY + height)) canvas.rect(q.x, q.y, q.width, q.height, 0, SELECTION, 0, 0);
 		canvas.translate(scrollX, scrollY);
+		if (pushed) canvas.popTransform();
 		if (tagged) c.leave();
 		thumbs(canvas, top, 0, 0, width, height, docWidth, docHeight, scrollX, scrollY);
 		canvas.popClip();
@@ -441,10 +443,13 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		var q = sizes.get(l), g = composing;
 		if (q != null) frame(l, q[0], q[1], q[2], q[3], q[4], q[5], x, y);
 		var tagged = g != null && q != null && g.enter(l, 0);
+		var key = keys.get(l), sc = key == null ? null : scrollers.get(key);
+		var pushed = q != null && sc != null && stretched(c, sc, q[0], q[1], q[0] + q[2], q[1] + q[3]);
 		c.translate(-x, -y);
 		var r = helder.ui.draw.Renderer.of(c);
 		if (r == null || !l.tiled() || !r.layerTiles(l)) l.list.replay(c, w);
 		c.translate(x, y);
+		if (pushed) c.popTransform();
 		if (tagged) g.leave();
 		if (q != null) thumbs(c, l, q[0], q[1], q[2], q[3], q[4], q[5], x, y);
 	}
@@ -519,6 +524,12 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	public function pointerMove(x:Float, y:Float, id = 0, pressure = 1.0, at = -1.0) {
 		pointerX = x;
 		pointerY = y;
+		// (a touch's drag past its slop: the content follows it, its press cancelled)
+		if (touch.move(id, x, y, Page.now() * 1000)) {
+			if (pressed != null) pressCancelled(id);
+			requestFrame();
+			return;
+		}
 		var e = editing;
 		if (e != null) {
 			e.drag(x + scrollX, y + scrollY);
@@ -598,6 +609,11 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		// (the primary button: 1, a script's 0; not the middle's or the secondary's)
 		if (button > 1) return false;
 		if (grab(x, y)) return true;
+		// (a finger: what its drag scrolls; a glide stopped)
+		if (type == Touch) {
+			touch.stop();
+			touch.down(id, x, y, Page.now() * 1000);
+		}
 		var h = this.at(x, y);
 		var el = elementOf(h?.node);
 		pressed = el;
@@ -695,6 +711,11 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 			grabbed = null;
 			return;
 		}
+		// (a touch's drag let go: its glide, no click)
+		if (touch.up(id, Page.now() * 1000, false)) {
+			requestFrame();
+			return;
+		}
 		editing = null;
 		var el = pressed;
 		pressed = null;
@@ -717,6 +738,12 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	}
 
 	public function pointerCancel(id:Int) {
+		touch.up(id, Page.now() * 1000, true);
+		pressCancelled(id);
+	}
+
+	// (the press ended without a click: pointercancel at it, :active off)
+	function pressCancelled(id:Int) {
 		var el = pressed;
 		pressed = null;
 		anchor = null;
@@ -768,6 +795,33 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	public var elastic = false;
 	public var kinetic = false;
 	final trackpad:helder.ui.scroll.Trackpad;
+	// (a touch's drag and glide, Android's stretch: the target's, helder.ui.scroll.Touch)
+	final touch:helder.ui.scroll.TouchScroll;
+
+	// (ScrollHost's: a drag's move at x, y of the window by dx, dy: the nearest scroller there that can move that way
+	// scrolled, else the viewport, and what it could not scroll)
+	@:noCompletion public function dragScroll(x:Float, y:Float, dx:Float, dy:Float):Null<{scroller:helder.ui.scroll.Scroller, overX:Float, overY:Float}> {
+		var s = view.order == null ? null : view.scrollerAt(x + scrollX, y + scrollY, dx, dy);
+		if (s != null) {
+			var nx = Math.max(0, Math.min(s.x + dx, s.maxX)), ny = Math.max(0, Math.min(s.y + dy, s.maxY));
+			scrolled(helder.ui.box.Box.scrollKey(s.box), nx, ny);
+			return {scroller: scrollerOf(s.box), overX: s.x + dx - nx, overY: s.y + dy - ny};
+		}
+		var tx = scrollX + dx, ty = scrollY + dy;
+		scrollTo(tx, ty);
+		return {scroller: viewport, overX: tx - scrollX, overY: ty - scrollY};
+	}
+
+	// (a stretch drawn: a scale along its axis anchored at the end it is past, x0..x1, y0..y1 its view; whether one was pushed)
+	function stretched(c:Canvas, s:helder.ui.scroll.Scroller, x0:Float, y0:Float, x1:Float, y1:Float):Bool {
+		var st = touch.stretch;
+		if (st == null) return false;
+		var sx = st.of(s, true), sy = st.of(s, false);
+		if (sx == 0 && sy == 0) return false;
+		var ax = Math.abs(sx), ay = Math.abs(sy);
+		c.pushTransform(1 + ax, 0, 0, 1 + ay, -(sx < 0 ? x0 : x1) * ax, -(sy < 0 ? y0 : y1) * ay);
+		return true;
+	}
 
 	// (ScrollHost's: the scrollers under a point of the window, innermost first, the viewport last)
 	@:noCompletion public function scrollersAt(x:Float, y:Float):Array<helder.ui.scroll.Scroller> {

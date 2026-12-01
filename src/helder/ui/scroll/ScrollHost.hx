@@ -10,4 +10,8 @@ interface ScrollHost {
 	function animate(step:Float->Bool):Void;
 	function clock():Float;
 	function requestFrame():Void;
+	// a drag's or a glide's move by dx, dy at x, y (the scroll's way): the
+	// nearest scroller there that can move that way scrolled (else the
+	// last), and what it could not scroll, past its end (null: none there)
+	function dragScroll(x:Float, y:Float, dx:Float, dy:Float):Null<{scroller:Scroller, overX:Float, overY:Float}>;
 }

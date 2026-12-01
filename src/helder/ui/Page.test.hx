@@ -445,6 +445,60 @@ function tests() {
 				["compositionstart: compositionupdate:ni compositionupdate:\u306B compositionend:\u306B", "Nce", "1-2", "email", "send", "false"]);
 		});
 
+		// (ported from main's TouchScroll: a drag past the slop scrolls, its press cancelled, let go it glides on)
+		test("a finger's drag scrolls past its slop, no click, a glide after", () -> {
+			var time = 100.0, was = Page.now;
+			Page.now = () -> time;
+			HtmlRenderer.styleValue(null);
+			var page = new Page(200, 100);
+			var doc = page.document;
+			doc.body.setAttribute("style", "margin:0");
+			var tall = doc.createElement("div");
+			tall.setAttribute("style", "height:600px");
+			doc.body.append(tall);
+			var clicks = 0, cancels = 0;
+			tall.addEventListener("click", _ -> clicks++);
+			tall.addEventListener("pointercancel", _ -> cancels++);
+			page.update();
+			page.pointerDown(50, 80, 1, 7, Touch);
+			page.pointerMove(50, 75, 7);
+			var still = page.scrollY;
+			for (i in 0...5) {
+				time += 0.016;
+				page.pointerMove(50, 75 - (i + 1) * 10, 7);
+			}
+			var dragged = page.scrollY;
+			page.pointerUp(50, 25, 1, 7);
+			for (i in 0...60) {
+				time += 1 / 60;
+				Clock.tick(time);
+			}
+			Page.now = was;
+			equals([Std.string(still), Std.string(dragged), Std.string(page.scrollY > dragged + 50), Std.string(clicks), Std.string(cancels)], ["0", "55", "true", "0", "1"]);
+		});
+
+		// (ported from main's Stretch: Android 12's stretch past an end, sprung back)
+		test("Android's stretch: a drag past the start stretches the viewport, let go it springs back", () -> {
+			var time = 100.0, was = Page.now;
+			Page.now = () -> time;
+			HtmlRenderer.styleValue(null);
+			var page = new Page(200, 100);
+			var tall = page.document.createElement("div");
+			tall.setAttribute("style", "height:600px");
+			page.document.body.append(tall);
+			page.update();
+			var st = new helder.ui.scroll.android.Stretch(page), vp = @:privateAccess page.viewport;
+			st.drag(50, 50, 0, -40);
+			var s = st.of(vp, false);
+			st.release(0);
+			for (i in 0...120) {
+				time += 1 / 60;
+				Clock.tick(time);
+			}
+			Page.now = was;
+			equals([Std.string(s < 0 && s > -0.032), Std.string(page.scrollY), Std.string(st.of(vp, false))], ["true", "0", "0"]);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);
