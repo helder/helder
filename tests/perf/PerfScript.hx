@@ -16,7 +16,7 @@ typedef ScriptData = {
 	busy:{ms:Float}
 }
 
-class Script {
+class PerfScript {
 	public static function phases(s:ScriptData, w:UiWindow):Array<Phase> {
 		var page = w.page, k = w.scale, out = [];
 		var cx = s.width / 2, cy = s.height / 2;

@@ -55,7 +55,11 @@ class PerfWindow {
 		w.frame();
 		out.load = ms(Timer.stamp() - t0);
 		// (laid out whole, as a browser's load is, by the slices a window's loop lays it out in, a frame drawn)
-		while (page.view.partial) @:privateAccess page.slice();
+		last = Timer.stamp();
+		while (page.view.partial) {
+			@:privateAccess page.slice();
+			last = Timer.stamp();
+		}
 		@:privateAccess page.stale = true;
 		w.frame();
 		out.loadWhole = ms(Timer.stamp() - t0);
@@ -63,9 +67,11 @@ class PerfWindow {
 		out.loadLongestPause = longest(records0);
 		out.loadAllocatedMB = mb(hxmc.GcStats.bytesAllocated() - alloc0);
 		out.height = Math.round(@:privateAccess page.docHeight);
+		last = Timer.stamp();
 		out.afterLoad = memory();
+		last = Timer.stamp();
 		var compositor:Dynamic = #if helder.soft null #else @:privateAccess w.compositor #end;
-		var only = Sys.getEnv("PERF_PHASES"), phases = [for (p in PerfScript.Script.phases(script, w)) if (only == null || only.split(",").contains(p.name)) p], p = 0, k = -1, rssPeak = out.afterLoad.rssMB;
+		var only = Sys.getEnv("PERF_PHASES"), phases = [for (p in PerfScript.phases(script, w)) if (only == null || only.split(",").contains(p.name)) p], p = 0, k = -1, rssPeak = out.afterLoad.rssMB;
 		var cur:Null<Phase> = null;
 		App.run(() -> {
 			last = Timer.stamp();
