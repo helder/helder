@@ -61,20 +61,27 @@ class StyleModule {
 		styles:Array<{name:String, style:Expr}>,
 		contexts:Array<{ancestor:String, state:String, child:Bool, target:String, style:Int}>,
 		missed:Null<String>,
-		?at:haxe.macro.Expr.Position
+		?at:haxe.macro.Expr.Position,
+		?misses:Array<{why:String, at:haxe.macro.Expr.Position}>
 	} {
 		var c = new Compile(file, text, null);
 		@:privateAccess c.soft = true;
 		@:privateAccess c.nesting = true;
 		return try {
 			var all = @:privateAccess c.all();
+			var ms = @:privateAccess c.misses;
+			if (ms.length > 0) throw ms[0];
 			var at = [for (k in 0...all.length) all[k].name => k];
 			{
 				styles: all,
 				contexts: [for (x in @:privateAccess c.contexts) {ancestor: x.ancestor, state: x.state, child: x.child, target: x.target, style: at.get(x.key)}],
 				missed: null
 			};
-		} catch (e:Missed) {styles: [], contexts: [], missed: e.why, at: e.at};
+		} catch (e:Missed) {
+			var ms = @:privateAccess c.misses;
+			var all:Array<Missed> = ms.length > 0 ? ms : [e];
+			{styles: [], contexts: [], missed: e.why, at: e.at, misses: [for (m in all) {why: m.why, at: m.at}]};
+		}
 	}
 	#end
 }
@@ -131,8 +138,9 @@ private class Compile {
 		return fail(Parser.startOf(v), theme == null ? 'var(--$name): the theme is StyleModule.load\'s second argument' : 'var(--$name): no such token in ${theme.path}');
 	}
 
-	// (soft: what no style holds thrown as Missed, not an error of the build)
+	// (soft: what no style holds thrown as Missed, not an error of the build; each declaration's kept)
 	var soft = false;
+	final misses:Array<Missed> = [];
 	// (nesting: a class under another's taken, HTML's (contexts), each a style
 	// of its own by a key no class has)
 	var nesting = false;
@@ -322,7 +330,7 @@ private class Compile {
 			sides.set(field, s);
 			out.set(field, macro $a{s});
 		}
-		for (d in decls) {
+		for (d in decls) try {
 			var pos = at(d.start, d.end), w = words(d.value);
 			inline function set(f:String, e:Expr)
 				out.set(f, e);
@@ -333,6 +341,45 @@ private class Compile {
 				case "flex-wrap": set("flexWrap", macro $v{flat(d.value).trim() != "nowrap"});
 				case "align-items": set("alignItems", align(w, d));
 				case "align-self": set("alignSelf", align(w, d));
+				case "justify-items": set("justifyItems", align(w, d));
+				case "justify-self": set("justifySelf", align(w, d));
+				case "align-content": set("alignContent", alignContent(w, d));
+				case "place-items":
+					set("alignItems", align([w[0]], d));
+					set("justifyItems", align([w.length > 1 ? w[1] : w[0]], d));
+				case "place-self":
+					set("alignSelf", align([w[0]], d));
+					set("justifySelf", align([w.length > 1 ? w[1] : w[0]], d));
+				case "place-content":
+					set("alignContent", alignContent([w[0]], d));
+					set("justifyContent", word([w.length > 1 ? w[1] : w[0]], d, ["flex-start" => "Start", "start" => "Start", "flex-end" => "End", "end" => "End",
+						"center" => "Center", "space-between" => "SpaceBetween", "space-around" => "SpaceAround", "space-evenly" => "SpaceEvenly", "normal" => "Normal",
+						"stretch" => "Normal"], "helder.ui.Justify"));
+				case "flex-flow":
+					for (v in w) switch v {
+						case Token({kind: Ident("row")}): set("flexDirection", macro helder.ui.Direction.Row);
+						case Token({kind: Ident("column")}): set("flexDirection", macro helder.ui.Direction.Column);
+						case Token({kind: Ident("row-reverse")}): set("flexDirection", macro helder.ui.Direction.RowReverse);
+						case Token({kind: Ident("column-reverse")}): set("flexDirection", macro helder.ui.Direction.ColumnReverse);
+						case Token({kind: Ident("nowrap")}): set("flexWrap", macro false);
+						case Token({kind: Ident("wrap" | "wrap-reverse")}): set("flexWrap", macro true);
+						case _: fail(Parser.startOf(v), "flex-flow: a direction and a wrap");
+					}
+				case "grid-gap":
+					set("rowGap", px(w[0], d));
+					set("columnGap", px(w.length > 1 ? w[1] : w[0], d));
+				case "grid-row-gap": set("rowGap", px(w[0], d));
+				case "grid-column-gap": set("columnGap", px(w[0], d));
+				case "text-decoration-color": set("textDecorationColor", colour(w[0], d));
+				case "text-decoration-thickness": set("textDecorationThickness", px(w[0], d));
+				case "text-underline-offset": set("textUnderlineOffset", px(w[0], d));
+				case "scrollbar-color":
+					if (w.length == 2) {
+						set("scrollbarColor", colour(w[0], d));
+						set("scrollbarTrackColor", colour(w[1], d));
+					} else if (flat(d.value).trim() != "auto") fail(d.start, "scrollbar-color: auto, or a thumb's colour and a track's");
+				case "font-feature-settings": set("fontFeatureSettings", macro $v{flat(d.value).trim() == "normal" ? "" : flat(d.value).trim()});
+				case "field-sizing": set("fieldSizing", word(w, d, ["fixed" => "Fixed", "content" => "Content"], "helder.ui.FieldSizing"));
 				case "justify-content":
 					set("justifyContent", word(w, d, ["flex-start" => "Start", "start" => "Start", "flex-end" => "End", "end" => "End", "center" => "Center",
 						"space-between" => "SpaceBetween", "space-around" => "SpaceAround", "space-evenly" => "SpaceEvenly", "normal" => "Normal"], "helder.ui.Justify"));
@@ -357,6 +404,48 @@ private class Compile {
 				case "padding-top" | "padding-right" | "padding-bottom" | "padding-left" | "margin-top" | "margin-right" | "margin-bottom" | "margin-left":
 					var parts = d.name.split("-");
 					side(parts[0], ["top", "right", "bottom", "left"].indexOf(parts[1]), px(w[0], d));
+				// (logical properties as horizontal left-to-right text has them: inline left and right, block top and bottom)
+				case "margin-inline" | "padding-inline" | "margin-block" | "padding-block":
+					var field = d.name.split("-")[0], block = StringTools.endsWith(d.name, "block");
+					side(field, block ? 0 : 3, px(w[0], d));
+					side(field, block ? 2 : 1, px(w.length > 1 ? w[1] : w[0], d));
+				case "margin-inline-start" | "margin-inline-end" | "margin-block-start" | "margin-block-end" | "padding-inline-start" | "padding-inline-end"
+					| "padding-block-start" | "padding-block-end":
+					var parts = d.name.split("-");
+					side(parts[0], logical(parts[1], parts[2]), px(w[0], d));
+				case "inset-inline" | "inset-block":
+					var block = d.name == "inset-block";
+					set(block ? "top" : "left", length(w[0], d));
+					set(block ? "bottom" : "right", length(w.length > 1 ? w[1] : w[0], d));
+				case "inset-inline-start" | "inset-inline-end" | "inset-block-start" | "inset-block-end":
+					var parts = d.name.split("-");
+					set(["top", "right", "bottom", "left"][logical(parts[1], parts[2])], length(w[0], d));
+				case "inline-size" | "block-size" | "min-inline-size" | "min-block-size" | "max-inline-size" | "max-block-size":
+					set(camelName(StringTools.replace(StringTools.replace(d.name, "inline-size", "width"), "block-size", "height")), length(w[0], d));
+				case "border-inline-width" | "border-block-width":
+					var block = d.name == "border-block-width";
+					side("borderWidth", block ? 0 : 3, px(w[0], d));
+					side("borderWidth", block ? 2 : 1, px(w.length > 1 ? w[1] : w[0], d));
+				case "border-inline-start-width" | "border-inline-end-width" | "border-block-start-width" | "border-block-end-width":
+					var parts = d.name.split("-");
+					side("borderWidth", logical(parts[1], parts[2]), px(w[0], d));
+				// (a side's border: its width that side's; its style and colour the box's, as a style holds one)
+				case "border-top" | "border-right" | "border-bottom" | "border-left" | "border-inline-start" | "border-inline-end" | "border-block-start"
+					| "border-block-end":
+					var parts = d.name.split("-"), k = parts.length == 2 ? ["top", "right", "bottom", "left"].indexOf(parts[1]) : logical(parts[1], parts[2]);
+					var width:Expr = macro 0;
+					for (v in w) switch v {
+						case Token({kind: Dimension(_) | Number(_)}): width = px(v, d);
+						case Token({kind: Ident("none")}): width = macro 0;
+						case Token({kind: Ident("solid" | "dashed" | "dotted")}): set("borderStyle", borderStyle([v], d));
+						case _: set("borderColor", colour(v, d));
+					}
+					side("borderWidth", k, width);
+				case "border-top-color" | "border-right-color" | "border-bottom-color" | "border-left-color": set("borderColor", colour(w[0], d));
+				case "border-top-style" | "border-right-style" | "border-bottom-style" | "border-left-style": set("borderStyle", borderStyle(w, d));
+				case "border-top-left-radius" | "border-top-right-radius" | "border-bottom-right-radius" | "border-bottom-left-radius":
+					side("borderRadius", ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"].indexOf(d.name),
+						px(w[0], d));
 				case "border-width": set("borderWidth", macro $a{edges(w, d)});
 				case "border-top-width" | "border-right-width" | "border-bottom-width" | "border-left-width":
 					side("borderWidth", ["top", "right", "bottom", "left"].indexOf(d.name.split("-")[1]), px(w[0], d));
@@ -481,9 +570,17 @@ private class Compile {
 			// (where it was written: a value's type error there)
 			var f = out.get(fieldOf(d.name));
 			if (f != null && f.pos == Context.currentPos()) out.set(fieldOf(d.name), {expr: f.expr, pos: pos});
+		} catch (e:StyleModule.Missed) {
+			// (soft: each declaration no style holds kept, the rest compiled)
+			if (!soft) throw e;
+			misses.push(e);
 		}
 		return [for (k => v in out) {field: k, expr: v}];
 	}
+
+	// (a logical side, inline or block start or end, as horizontal left-to-right text has it: top 0, right 1, bottom 2, left 3)
+	static function logical(axis:String, edge:String):Int
+		return axis == "block" ? (edge == "start" ? 0 : 2) : (edge == "start" ? 3 : 1);
 
 	static function fieldOf(name:String):String
 		return switch name {
@@ -537,6 +634,10 @@ private class Compile {
 	function align(w:Array<CssValue>, d:CssDeclaration):Expr
 		return word(w, d, ["flex-start" => "Start", "start" => "Start", "flex-end" => "End", "end" => "End", "center" => "Center", "stretch" => "Stretch",
 			"baseline" => "Baseline", "auto" => "Auto", "normal" => "Stretch"], "helder.ui.Align");
+
+	function alignContent(w:Array<CssValue>, d:CssDeclaration):Expr
+		return word(w, d, ["flex-start" => "Start", "start" => "Start", "flex-end" => "End", "end" => "End", "center" => "Center", "stretch" => "Stretch",
+			"space-between" => "SpaceBetween", "space-around" => "SpaceAround", "space-evenly" => "SpaceEvenly", "normal" => "Normal"], "helder.ui.AlignContent");
 
 	function num(w:Array<CssValue>, d:CssDeclaration):Expr
 		return switch w[0] {

@@ -7,7 +7,7 @@ Compat (vendor prefixes, WebKit's compat properties): ignored quietly, as browse
 In CSS a program compiles, planned and out are build errors; in a package's or a generator's CSS, warnings
 
 Properties: 330 supported, 384 planned, 42 out, 72 compat;
-97 of the supported held by the closed world (StyleModule), 233 not yet.
+163 of the supported held by the closed world (StyleModule), 167 not yet.
 
 ## Properties
 
@@ -49,20 +49,20 @@ Properties: 330 supported, 384 planned, 42 out, 72 compat;
 
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|
-| `align-content` | supported | no | 74/75 |  |  |
+| `align-content` | supported | yes | 74/75 |  |  |
 | `align-items` | supported | yes | 65/70 | 1/1 |  |
 | `align-self` | supported | yes | 71/72 |  |  |
 | `column-gap` | supported | yes | 18/18 |  |  |
 | `gap` | supported | yes | 30/30 |  |  |
-| `grid-column-gap` | supported | no | 16/16 |  |  |
-| `grid-gap` | supported | no | 24/24 |  |  |
-| `grid-row-gap` | supported | no | 15/15 |  |  |
+| `grid-column-gap` | supported | yes | 16/16 |  |  |
+| `grid-gap` | supported | yes | 24/24 |  |  |
+| `grid-row-gap` | supported | yes | 15/15 |  |  |
 | `justify-content` | supported | yes | 73/73 |  |  |
-| `justify-items` | supported | no | 71/76 |  |  |
-| `justify-self` | supported | no | 70/71 |  |  |
-| `place-content` | supported | no | 66/66 |  |  |
-| `place-items` | supported | no | 61/71 |  |  |
-| `place-self` | supported | no | 63/63 |  |  |
+| `justify-items` | supported | yes | 71/76 |  |  |
+| `justify-self` | supported | yes | 70/71 |  |  |
+| `place-content` | supported | yes | 66/66 |  |  |
+| `place-items` | supported | yes | 61/71 |  |  |
+| `place-self` | supported | yes | 63/63 |  |  |
 | `row-gap` | supported | yes | 16/16 |  |  |
 
 ### css-anchor-position-1
@@ -117,11 +117,11 @@ Properties: 330 supported, 384 planned, 42 out, 72 compat;
 | `background-repeat` | supported | no | 26/26 | 19/19 |  |
 | `background-size` | supported | no | 30/30 |  |  |
 | `border` | supported | yes | 9/10 | 83/84 |  |
-| `border-bottom` | supported | no | 2/2 | 32/32 |  |
-| `border-bottom-color` | supported | no | 15/15 | 17/17 |  |
-| `border-bottom-left-radius` | supported | no | 3/3 |  |  |
-| `border-bottom-right-radius` | supported | no | 3/3 |  |  |
-| `border-bottom-style` | supported | no | 3/3 | 25/25 |  |
+| `border-bottom` | supported | yes | 2/2 | 32/32 |  |
+| `border-bottom-color` | supported | yes | 15/15 | 17/17 |  |
+| `border-bottom-left-radius` | supported | yes | 3/3 |  |  |
+| `border-bottom-right-radius` | supported | yes | 3/3 |  |  |
+| `border-bottom-style` | supported | yes | 3/3 | 25/25 |  |
 | `border-bottom-width` | supported | yes | 3/3 | 77/77 |  |
 | `border-color` | supported | yes | 14/14 | 99/101 |  |
 | `border-image` | supported | no | 52/52 |  |  |
@@ -130,21 +130,21 @@ Properties: 330 supported, 384 planned, 42 out, 72 compat;
 | `border-image-slice` | supported | no | 16/18 |  |  |
 | `border-image-source` | supported | no | 17/19 |  |  |
 | `border-image-width` | supported | no | 23/23 |  |  |
-| `border-left` | supported | no | 2/2 | 32/32 |  |
-| `border-left-color` | supported | no | 15/15 | 17/17 |  |
-| `border-left-style` | supported | no | 3/3 | 25/25 |  |
+| `border-left` | supported | yes | 2/2 | 32/32 |  |
+| `border-left-color` | supported | yes | 15/15 | 17/17 |  |
+| `border-left-style` | supported | yes | 3/3 | 25/25 |  |
 | `border-left-width` | supported | yes | 52/52 | 76/76 |  |
 | `border-radius` | supported | yes | 52/52 |  |  |
-| `border-right` | supported | no | 2/2 | 32/32 |  |
-| `border-right-color` | supported | no | 15/15 | 17/17 |  |
-| `border-right-style` | supported | no | 3/3 | 25/25 |  |
+| `border-right` | supported | yes | 2/2 | 32/32 |  |
+| `border-right-color` | supported | yes | 15/15 | 17/17 |  |
+| `border-right-style` | supported | yes | 3/3 | 25/25 |  |
 | `border-right-width` | supported | yes | 3/3 | 76/76 |  |
 | `border-style` | supported | yes | 14/14 | 146/147 |  |
-| `border-top` | supported | no | 2/2 | 32/32 |  |
-| `border-top-color` | supported | no | 15/15 | 17/17 |  |
-| `border-top-left-radius` | supported | no | 5/5 |  |  |
-| `border-top-right-radius` | supported | no | 3/3 |  |  |
-| `border-top-style` | supported | no | 3/3 | 25/25 |  |
+| `border-top` | supported | yes | 2/2 | 32/32 |  |
+| `border-top-color` | supported | yes | 15/15 | 17/17 |  |
+| `border-top-left-radius` | supported | yes | 5/5 |  |  |
+| `border-top-right-radius` | supported | yes | 3/3 |  |  |
+| `border-top-style` | supported | yes | 3/3 | 25/25 |  |
 | `border-top-width` | supported | yes | 3/3 | 77/77 |  |
 | `border-width` | supported | yes | 16/16 | 337/337 |  |
 | `box-shadow` | supported | yes | 104/104 |  |  |
@@ -354,7 +354,7 @@ Reftests in css/css-contain: 266/270 pass.
 | `flex` | supported | yes | 132/137 |  |  |
 | `flex-basis` | supported | yes | 45/53 |  |  |
 | `flex-direction` | supported | yes | 11/11 |  |  |
-| `flex-flow` | supported | no | 13/31 |  |  |
+| `flex-flow` | supported | yes | 13/31 |  |  |
 | `flex-grow` | supported | yes | 13/13 |  |  |
 | `flex-shrink` | supported | yes | 13/13 |  |  |
 | `flex-wrap` | supported | yes | 10/30 |  |  |
@@ -374,7 +374,7 @@ Reftests in css/css-fonts: 298/346 pass.
 |---|---|---|---|---|---|
 | `font` | supported | no | 18/18 | 57/57 |  |
 | `font-family` | supported | yes | 41/88 | 39/47 |  |
-| `font-feature-settings` | supported | no | 41/43 |  |  |
+| `font-feature-settings` | supported | yes | 41/43 |  |  |
 | `font-kerning` | supported | no | 9/9 |  |  |
 | `font-language-override` | supported | no | 21/21 |  |  |
 | `font-optical-sizing` | supported | no | 7/7 |  |  |
@@ -404,7 +404,7 @@ Reftests in css/css-fonts: 298/346 pass.
 
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|
-| `field-sizing` | supported | no | 11/11 |  |  |
+| `field-sizing` | supported | yes | 11/11 |  |  |
 | `input-security` | planned |  |  |  | form controls' own properties: not yet |
 | `slider-orientation` | planned |  |  |  | form controls' own properties: not yet |
 
@@ -576,58 +576,58 @@ Reftests in css/css-gcpm: 0/20 pass.
 
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|
-| `block-size` | supported | no | 27/33 |  |  |
+| `block-size` | supported | yes | 27/33 |  |  |
 | `border-block` | supported | no | 2/2 |  |  |
 | `border-block-color` | supported | no | 10/10 |  |  |
-| `border-block-end` | supported | no | 2/2 |  |  |
+| `border-block-end` | supported | yes | 2/2 |  |  |
 | `border-block-end-color` | supported | no | 11/11 |  |  |
 | `border-block-end-style` | supported | no | 12/12 |  |  |
-| `border-block-end-width` | supported | no | 7/7 |  |  |
-| `border-block-start` | supported | no | 2/2 |  |  |
+| `border-block-end-width` | supported | yes | 7/7 |  |  |
+| `border-block-start` | supported | yes | 2/2 |  |  |
 | `border-block-start-color` | supported | no | 11/11 |  |  |
 | `border-block-start-style` | supported | no | 13/13 |  |  |
-| `border-block-start-width` | supported | no | 9/9 |  |  |
+| `border-block-start-width` | supported | yes | 9/9 |  |  |
 | `border-block-style` | supported | no | 9/9 |  |  |
-| `border-block-width` | supported | no | 8/8 |  |  |
+| `border-block-width` | supported | yes | 8/8 |  |  |
 | `border-end-end-radius` | supported | no | 1/1 |  |  |
 | `border-end-start-radius` | supported | no | 1/1 |  |  |
 | `border-inline` | supported | no | 2/2 |  |  |
 | `border-inline-color` | supported | no | 10/10 |  |  |
-| `border-inline-end` | supported | no | 2/2 |  |  |
+| `border-inline-end` | supported | yes | 2/2 |  |  |
 | `border-inline-end-color` | supported | no | 11/11 |  |  |
 | `border-inline-end-style` | supported | no | 12/12 |  |  |
-| `border-inline-end-width` | supported | no | 7/7 |  |  |
-| `border-inline-start` | supported | no | 2/2 |  |  |
+| `border-inline-end-width` | supported | yes | 7/7 |  |  |
+| `border-inline-start` | supported | yes | 2/2 |  |  |
 | `border-inline-start-color` | supported | no | 11/11 |  |  |
 | `border-inline-start-style` | supported | no | 13/13 |  |  |
-| `border-inline-start-width` | supported | no | 9/9 |  |  |
+| `border-inline-start-width` | supported | yes | 9/9 |  |  |
 | `border-inline-style` | supported | no | 9/9 |  |  |
-| `border-inline-width` | supported | no | 8/8 |  |  |
+| `border-inline-width` | supported | yes | 8/8 |  |  |
 | `border-start-end-radius` | supported | no | 1/1 |  |  |
 | `border-start-start-radius` | supported | no | 1/1 |  |  |
-| `inline-size` | supported | no | 27/32 |  |  |
-| `inset-block` | supported | no | 25/25 |  |  |
-| `inset-block-end` | supported | no | 17/17 |  |  |
-| `inset-block-start` | supported | no | 17/17 |  |  |
-| `inset-inline` | supported | no | 26/26 |  |  |
-| `inset-inline-end` | supported | no | 18/18 |  |  |
-| `inset-inline-start` | supported | no | 18/18 |  |  |
-| `margin-block` | supported | no | 11/11 |  |  |
-| `margin-block-end` | supported | no | 4/5 |  |  |
-| `margin-block-start` | supported | no | 5/6 |  |  |
-| `margin-inline` | supported | no | 9/9 |  |  |
-| `margin-inline-end` | supported | no | 4/5 |  |  |
-| `margin-inline-start` | supported | no | 5/5 |  |  |
-| `max-block-size` | supported | no | 33/34 |  |  |
-| `max-inline-size` | supported | no | 33/34 |  |  |
-| `min-block-size` | supported | no | 31/34 |  |  |
-| `min-inline-size` | supported | no | 31/34 |  |  |
-| `padding-block` | supported | no | 10/10 |  |  |
-| `padding-block-end` | supported | no | 7/9 |  |  |
-| `padding-block-start` | supported | no | 7/8 |  |  |
-| `padding-inline` | supported | no | 9/9 |  |  |
-| `padding-inline-end` | supported | no | 6/7 |  |  |
-| `padding-inline-start` | supported | no | 6/7 |  |  |
+| `inline-size` | supported | yes | 27/32 |  |  |
+| `inset-block` | supported | yes | 25/25 |  |  |
+| `inset-block-end` | supported | yes | 17/17 |  |  |
+| `inset-block-start` | supported | yes | 17/17 |  |  |
+| `inset-inline` | supported | yes | 26/26 |  |  |
+| `inset-inline-end` | supported | yes | 18/18 |  |  |
+| `inset-inline-start` | supported | yes | 18/18 |  |  |
+| `margin-block` | supported | yes | 11/11 |  |  |
+| `margin-block-end` | supported | yes | 4/5 |  |  |
+| `margin-block-start` | supported | yes | 5/6 |  |  |
+| `margin-inline` | supported | yes | 9/9 |  |  |
+| `margin-inline-end` | supported | yes | 4/5 |  |  |
+| `margin-inline-start` | supported | yes | 5/5 |  |  |
+| `max-block-size` | supported | yes | 33/34 |  |  |
+| `max-inline-size` | supported | yes | 33/34 |  |  |
+| `min-block-size` | supported | yes | 31/34 |  |  |
+| `min-inline-size` | supported | yes | 31/34 |  |  |
+| `padding-block` | supported | yes | 10/10 |  |  |
+| `padding-block-end` | supported | yes | 7/9 |  |  |
+| `padding-block-start` | supported | yes | 7/8 |  |  |
+| `padding-inline` | supported | yes | 9/9 |  |  |
+| `padding-inline-end` | supported | yes | 6/7 |  |  |
+| `padding-inline-start` | supported | yes | 6/7 |  |  |
 
 ### css-masking-1
 
@@ -832,7 +832,7 @@ Reftests in css/css-page: 177/203 pass.
 
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|
-| `scrollbar-color` | supported | no | 14/14 |  |  |
+| `scrollbar-color` | supported | yes | 14/14 |  |  |
 | `scrollbar-width` | supported | yes | 16/16 |  |  |
 
 ### css-shapes-1
@@ -979,10 +979,10 @@ Reftests in css/css-page: 177/203 pass.
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|
 | `text-decoration` | supported | yes | 35/35 | 33/33 |  |
-| `text-decoration-color` | supported | no | 23/23 |  |  |
+| `text-decoration-color` | supported | yes | 23/23 |  |  |
 | `text-decoration-line` | supported | yes | 100/100 |  |  |
 | `text-decoration-style` | supported | no | 13/13 |  |  |
-| `text-decoration-thickness` | supported | no | 35/35 |  |  |
+| `text-decoration-thickness` | supported | yes | 35/35 |  |  |
 | `text-emphasis` | supported | no | 7/7 |  |  |
 | `text-emphasis-color` | supported | no | 1/1 |  |  |
 | `text-emphasis-position` | supported | no | 15/18 |  |  |
@@ -1001,7 +1001,7 @@ Reftests in css/css-page: 177/203 pass.
 | `text-decoration-skip-self` | planned |  |  |  | Text Decoration 4: not yet |
 | `text-decoration-skip-spaces` | planned |  |  |  | Text Decoration 4: not yet |
 | `text-emphasis-skip` | planned |  |  |  | Text Decoration 4: not yet |
-| `text-underline-offset` | supported | no | 35/35 |  |  |
+| `text-underline-offset` | supported | yes | 35/35 |  |  |
 
 ### css-transforms-1
 
@@ -1693,7 +1693,7 @@ Reftests in css/css-page: 177/203 pass.
 
 ## Supported, not held by the closed world
 
-233 supported properties StyleModule doesn't compile into a Style yet: a CSS module or literal style using one opens the
+167 supported properties StyleModule doesn't compile into a Style yet: a CSS module or literal style using one opens the
 world, read by the cascade when the program runs (World, the dom agent's step). The number falls as StyleModule holds them.
 
-`-helder-backdrop`, `-helder-material`, `-helder-material-spacing`, `-helder-material-tint`, `-helder-scrollbar`, `accent-color`, `align-content`, `alignment-baseline`, `all`, `appearance`, `backdrop-filter`, `background-attachment`, `background-clip`, `background-image`, `background-origin`, `background-position`, `background-position-x`, `background-position-y`, `background-repeat`, `background-size`, `baseline-shift`, `baseline-source`, `block-ellipsis`, `block-size`, `bookmark-label`, `bookmark-level`, `bookmark-state`, `border-block`, `border-block-color`, `border-block-end`, `border-block-end-color`, `border-block-end-style`, `border-block-end-width`, `border-block-start`, `border-block-start-color`, `border-block-start-style`, `border-block-start-width`, `border-block-style`, `border-block-width`, `border-bottom`, `border-bottom-color`, `border-bottom-left-radius`, `border-bottom-right-radius`, `border-bottom-style`, `border-collapse`, `border-end-end-radius`, `border-end-start-radius`, `border-image`, `border-image-outset`, `border-image-repeat`, `border-image-slice`, `border-image-source`, `border-image-width`, `border-inline`, `border-inline-color`, `border-inline-end`, `border-inline-end-color`, `border-inline-end-style`, `border-inline-end-width`, `border-inline-start`, `border-inline-start-color`, `border-inline-start-style`, `border-inline-start-width`, `border-inline-style`, `border-inline-width`, `border-left`, `border-left-color`, `border-left-style`, `border-right`, `border-right-color`, `border-right-style`, `border-spacing`, `border-start-end-radius`, `border-start-start-radius`, `border-top`, `border-top-color`, `border-top-left-radius`, `border-top-right-radius`, `border-top-style`, `box-decoration-break`, `box-shadow-blur`, `box-shadow-color`, `box-shadow-offset`, `box-shadow-position`, `box-shadow-spread`, `break-after`, `break-before`, `break-inside`, `caption-side`, `clear`, `clip`, `contain`, `contain-intrinsic-block-size`, `contain-intrinsic-height`, `contain-intrinsic-inline-size`, `contain-intrinsic-size`, `contain-intrinsic-width`, `content`, `content-visibility`, `continue`, `counter-increment`, `counter-reset`, `counter-set`, `empty-cells`, `field-sizing`, `fill`, `fill-opacity`, `fill-rule`, `filter`, `flex-flow`, `float`, `font`, `font-feature-settings`, `font-kerning`, `font-language-override`, `font-optical-sizing`, `font-palette`, `font-size-adjust`, `font-stretch`, `font-synthesis`, `font-synthesis-position`, `font-synthesis-small-caps`, `font-synthesis-style`, `font-synthesis-weight`, `font-variant`, `font-variant-alternates`, `font-variant-caps`, `font-variant-east-asian`, `font-variant-emoji`, `font-variant-ligatures`, `font-variant-position`, `font-variation-settings`, `font-width`, `grid`, `grid-column-end`, `grid-column-gap`, `grid-column-start`, `grid-gap`, `grid-row-end`, `grid-row-gap`, `grid-row-start`, `grid-template`, `image-orientation`, `inline-size`, `inset-block`, `inset-block-end`, `inset-block-start`, `inset-inline`, `inset-inline-end`, `inset-inline-start`, `isolation`, `justify-items`, `justify-self`, `line-break`, `list-style`, `list-style-image`, `list-style-position`, `list-style-type`, `margin-block`, `margin-block-end`, `margin-block-start`, `margin-inline`, `margin-inline-end`, `margin-inline-start`, `marker-side`, `max-block-size`, `max-inline-size`, `max-lines`, `min-block-size`, `min-inline-size`, `mix-blend-mode`, `object-fit`, `object-position`, `orphans`, `overflow-x`, `overflow-y`, `padding-block`, `padding-block-end`, `padding-block-start`, `padding-inline`, `padding-inline-end`, `padding-inline-start`, `page`, `page-break-after`, `page-break-before`, `page-break-inside`, `place-content`, `place-items`, `place-self`, `quotes`, `rotate`, `scale`, `scrollbar-color`, `stop-color`, `stop-opacity`, `string-set`, `stroke`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-opacity`, `stroke-width`, `tab-size`, `table-layout`, `text-align-all`, `text-align-last`, `text-decoration-color`, `text-decoration-style`, `text-decoration-thickness`, `text-emphasis`, `text-emphasis-color`, `text-emphasis-position`, `text-emphasis-style`, `text-indent`, `text-justify`, `text-shadow`, `text-underline-offset`, `text-underline-position`, `text-wrap-style`, `transform-box`, `transform-origin`, `transition-behavior`, `transition-delay`, `transition-duration`, `transition-property`, `transition-timing-function`, `translate`, `unicode-bidi`, `vertical-align`, `white-space-collapse`, `widows`
+`-helder-backdrop`, `-helder-material`, `-helder-material-spacing`, `-helder-material-tint`, `-helder-scrollbar`, `accent-color`, `alignment-baseline`, `all`, `appearance`, `backdrop-filter`, `background-attachment`, `background-clip`, `background-image`, `background-origin`, `background-position`, `background-position-x`, `background-position-y`, `background-repeat`, `background-size`, `baseline-shift`, `baseline-source`, `block-ellipsis`, `bookmark-label`, `bookmark-level`, `bookmark-state`, `border-block`, `border-block-color`, `border-block-end-color`, `border-block-end-style`, `border-block-start-color`, `border-block-start-style`, `border-block-style`, `border-collapse`, `border-end-end-radius`, `border-end-start-radius`, `border-image`, `border-image-outset`, `border-image-repeat`, `border-image-slice`, `border-image-source`, `border-image-width`, `border-inline`, `border-inline-color`, `border-inline-end-color`, `border-inline-end-style`, `border-inline-start-color`, `border-inline-start-style`, `border-inline-style`, `border-spacing`, `border-start-end-radius`, `border-start-start-radius`, `box-decoration-break`, `box-shadow-blur`, `box-shadow-color`, `box-shadow-offset`, `box-shadow-position`, `box-shadow-spread`, `break-after`, `break-before`, `break-inside`, `caption-side`, `clear`, `clip`, `contain`, `contain-intrinsic-block-size`, `contain-intrinsic-height`, `contain-intrinsic-inline-size`, `contain-intrinsic-size`, `contain-intrinsic-width`, `content`, `content-visibility`, `continue`, `counter-increment`, `counter-reset`, `counter-set`, `empty-cells`, `fill`, `fill-opacity`, `fill-rule`, `filter`, `float`, `font`, `font-kerning`, `font-language-override`, `font-optical-sizing`, `font-palette`, `font-size-adjust`, `font-stretch`, `font-synthesis`, `font-synthesis-position`, `font-synthesis-small-caps`, `font-synthesis-style`, `font-synthesis-weight`, `font-variant`, `font-variant-alternates`, `font-variant-caps`, `font-variant-east-asian`, `font-variant-emoji`, `font-variant-ligatures`, `font-variant-position`, `font-variation-settings`, `font-width`, `grid`, `grid-column-end`, `grid-column-start`, `grid-row-end`, `grid-row-start`, `grid-template`, `image-orientation`, `isolation`, `line-break`, `list-style`, `list-style-image`, `list-style-position`, `list-style-type`, `marker-side`, `max-lines`, `mix-blend-mode`, `object-fit`, `object-position`, `orphans`, `overflow-x`, `overflow-y`, `page`, `page-break-after`, `page-break-before`, `page-break-inside`, `quotes`, `rotate`, `scale`, `stop-color`, `stop-opacity`, `string-set`, `stroke`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-opacity`, `stroke-width`, `tab-size`, `table-layout`, `text-align-all`, `text-align-last`, `text-decoration-style`, `text-emphasis`, `text-emphasis-color`, `text-emphasis-position`, `text-emphasis-style`, `text-indent`, `text-justify`, `text-shadow`, `text-underline-position`, `text-wrap-style`, `transform-box`, `transform-origin`, `transition-behavior`, `transition-delay`, `transition-duration`, `transition-property`, `transition-timing-function`, `translate`, `unicode-bidi`, `vertical-align`, `white-space-collapse`, `widows`

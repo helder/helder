@@ -58,7 +58,8 @@ class View {
 	static function world() {
 		for (f in [
 			{main: "OneTable", says: ["helder: linked: table layout\n"], not: ["cascade", "WARNING"]},
-			{main: "ModuleMiss", says: ["card.module.css:7: characters 3-4", "a style has no property float: the whole DOM and cascade linked"], not: ["box-sizing"]},
+			{main: "ModuleMiss", says: ["card.module.css:8: characters 3-4", "a style has no property float: the whole DOM and cascade linked",
+				"card.module.css:9: characters 3-4"], not: ["box-sizing", "margin-inline"]},
 			{main: "RuntimeInner", says: ["RuntimeInner.hx:8: characters 21-30", "innerHTML of a run-time string links the whole DOM and cascade"], not: []}
 		]) {
 			var out = 'bin/ui/world/${f.main}';
