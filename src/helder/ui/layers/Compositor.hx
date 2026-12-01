@@ -51,6 +51,8 @@ class Compositor implements RenderIdle {
 	// (the last input it took; whether the program is in a turn, not asleep)
 	var routedAt = -1e9;
 	var turn = true;
+	// (the program's frame painting, from its last drain until it is adopted: the compositor's own held)
+	var painting = false;
 	// whether it drew a frame since the program's last
 	public var drewSince(default, null) = false;
 	// frames drawn
@@ -120,9 +122,19 @@ class Compositor implements RenderIdle {
 		lock.release();
 	}
 
-	// before the program's frame paints: what it fills (Renderer.composite)
-	// (one it does not fill, nothing in it changed: not ready, the one shown kept)
-	public function begin(r:helder.ui.draw.Renderer) {
+	// before the program's frame paints: what it fills (Renderer.composite);
+	// the mirror's offsets drained once more, its update and layout done, so
+	// that it is drawn at the latest, and none of the compositor's own drawn
+	// meanwhile (painting: until it is adopted, three periods at most): one
+	// at newer offsets than the frame's, then the frame, scrolled back (one
+	// it does not fill, nothing in it changed: not ready, the one shown kept)
+	public function begin(r:helder.ui.draw.Renderer, ?page:Page) {
+		if (page != null) {
+			drain(page);
+			lock.acquire();
+			painting = true;
+			lock.release();
+		}
 		@:privateAccess frames[filling].ready = false;
 		r.composite = frames[filling];
 	}
@@ -133,7 +145,12 @@ class Compositor implements RenderIdle {
 		var f = frames[filling];
 		r.composite = null;
 		drewSince = false;
-		if (!f.ready || !@:privateAccess r.ended(f)) return;
+		if (!f.ready || !@:privateAccess r.ended(f)) {
+			lock.acquire();
+			painting = false;
+			lock.release();
+			return;
+		}
 		lock.acquire();
 		mirror.adopt(f);
 		lock.release();
@@ -169,6 +186,7 @@ class Compositor implements RenderIdle {
 	function adopt(f:CompositeFrame) {
 		lock.acquire();
 		shown = f;
+		painting = false;
 		shownAt.resize(0);
 		for (v in f.offsets)
 			shownAt.push(v);
@@ -204,8 +222,7 @@ class Compositor implements RenderIdle {
 		var f = shown, s = device.surface;
 		// (one of another size than the window's now: a live resize's frame is
 		// the program's; one with a backdrop: the program's, which draws what it reads)
-		if (f == null || f.backdrops > 0 || f.width != s.width || f.height != s.height || t - drained < period * 0.6
-			|| !turn && drained > routedAt && t - routedAt < period * 0.6) {
+		if (f == null || f.backdrops > 0 || f.width != s.width || f.height != s.height || !FramePace.draws(t, drained, painting, period, turn, routedAt)) {
 			lock.release();
 			return;
 		}
@@ -223,7 +240,7 @@ class Compositor implements RenderIdle {
 		lock.release();
 		r.impl.waitFrame();
 		lock.acquire();
-		if (haxe.Timer.stamp() - drained < period * 0.6) {
+		if (!FramePace.draws(haxe.Timer.stamp(), drained, painting, period, true, routedAt)) {
 			lock.release();
 			return;
 		}

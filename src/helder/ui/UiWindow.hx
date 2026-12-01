@@ -243,7 +243,7 @@ class UiWindow {
 		renderer.begin(device.width, device.height);
 		#if (!helder.headless && hxmc.target != "wasm32-wasi")
 		var c = capture == null ? compositor : null;
-		if (c != null) c.begin(renderer);
+		if (c != null) c.begin(renderer, page);
 		#end
 		page.paint(renderer);
 		renderer.prepare(enc);
