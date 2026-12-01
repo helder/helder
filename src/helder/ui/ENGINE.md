@@ -64,7 +64,8 @@ once the package is ready; agents don't rebuild them.
 **Port first:** what the node world's deletion (dcf44ac1a) took comes
 back from main, ported onto the document, not re-derived.
 
-**Platform layout:**
+**Platform layout** (until the restructure below moves it all into
+`platform/<target>`):
 - `helder.os.<platform>` is the raw OS: windows, events, input-method
   sources (MacWindow's text view, windows/Tsf, wayland/WaylandTextInput,
   android/TextInput, the browser's textarea), fling physics (os/Glide,
@@ -247,6 +248,90 @@ The conformance agent:
 7. Engine gaps by the gate's pending reasons (tables, generated content
    and positioning tails, inline and bidi, floats, paged, SVG).
 
+### The restructure (next, once step 4 lands)
+
+The package into its final shape (the user's review, 2026-12-01). One
+agent does it alone while the other is paused at a clean commit: it moves
+files under everyone. It starts after step 4 (which deletes the old Style
+path and ui's ~40 style enums, so they aren't moved for nothing) and after
+the pdf size program is back under its limit. Moves keep history (`git
+mv`), each part its own commit with the build, unit tests, css-reftests,
+ui, ui-web, typescript and size lanes green.
+
+**Target shape:** one npm package, a few Haxe libraries inside it, each
+its own classpath and manifest, linked by what a program imports.
+
+| Library | Holds | On |
+|---|---|---|
+| core | async and streams, codecs (Deflate, Inflate, Brotli: one small lib shared by text, image, pack, pdf), math (Vec, Mat, Quat; gfx and ui use it), the one Color and the one Bitmap | nothing |
+| web | the web's non-DOM APIs: `fetch`, `Request`, `Response`, `Headers`, `AbortController`, `WebSocket`, `URL`, streams, `TextEncoder`, `crypto.subtle`, `Worker` and `MessageChannel` (over jobs), `CompressionStream`, image decoding and WebCodecs, Web Audio | core |
+| gfx | the GPU API shaped as WebGPU (`GPUDevice`…) over Metal, D3D11, GL, WebGPU and soft; WGSL translated per backend, the shaders-in-Haxe path kept | core |
+| engine | dom, css, text (shaping, layout, fonts), layout (box, flow), paint (Painter, with the CPU, GPU and browser-canvas backends; Canvas 2D the web face over it), layers and the compositor, scroll, access, controls, World | core, gfx, web |
+| app | the window and the page host, `navigator`'s features, view (JSX and signals), the hot-reload API, small helder APIs where the web stops (menus, tray, keymaps, gestures, system materials) | engine |
+| pdf | reading and writing (the writer a Painter backend: canvas/doc moves here) | engine, web |
+| js | the TypeScript runtime (JavaScript's built-ins), linked by use through World | core, web |
+| platform/\<target\> | every implementation for that target: apple, windows, linux, android, web, headless | the libraries it implements |
+| tools (never linked into apps) | cli, compiler (with tsc, null safety, the language service), pack, the test library, the dev host and macros, native modules | |
+
+Open: dom in engine (layout reads it directly; a non-UI program carries
+no DOM) or in web; the app library's name.
+
+**Platform code:** all of a target's implementations together in
+`platform/<target>` (window and events, http, crypto, text, scroll,
+access, layers, decoders, purchases…), each area keeping only its neutral
+type and a factory that picks the target's when compiled. This replaces
+the `helder.os.<platform>` and `helder.ui.<area>.<platform>` layout above,
+and os stops being a package of its own: its neutral APIs go where the
+web has them (`navigator`, `window`), its bindings to `platform/<target>`.
+Platform-only features: a shared concept with a native look per platform
+where one exists (a system material: `-helder-material` in CSS, listed in
+the registry with status helder, and the window's backdrop; Liquid Glass
+on Apple, Mica and Acrylic on Windows, a backdrop blur elsewhere; main's
+Glass ported); otherwise a module only that target imports
+(`helder.platform.apple.X`), a compile error elsewhere.
+
+**Parts, in order:**
+1. **Archive** (tag, then delete): `tools/`, markdown, syntax, scenario
+   (its rules kept: clock, environment and state deterministic, os/Seal and
+   Seed), story (with the story-shared lane, the CLI's shots and publish),
+   async's Home, cli's pdf command.
+2. **Out of the package:** scene, physics, sprite and parallel to their
+   own root, shipped later; tools: compiler (with typescript's compiler
+   part as tsc; null safety checked in our lanes, not in users' builds),
+   pack, native, test (a library of its own), dev's host and macros (its
+   run-time hooks stay as the hot-reload API), cli (Deps gone if the
+   resident compiler keeps it in memory), headless's overlay.
+3. **platform/\<target\>:** os's platform folders, async/http's, text's,
+   ui/scroll's and ui/access's, media's, store's (purchases into os's
+   features first), image's system decoders.
+4. **The libraries:** core, web, gfx, engine, app, pdf, js as above, with
+   their manifests; the consolidations: one Color, one Bitmap, one codec
+   lib, one SVG renderer (an SVG image a document through the engine;
+   canvas's Svg and SvgBuild deleted), canvas/dom into dom
+   (`HTMLCanvasElement.getContext('2d')`), pdf's Jpx into image, image
+   and media as folders per format and kind (`media/audio`,
+   `media/video`).
+5. **TypeScript mapping generated:** `import {X} from 'helder/<lib>'`
+   resolved to the Haxe modules by path, types from Haxe's, what is
+   public decided by one marker; the `*/TypeScript.hx` manifests deleted;
+   `CssModule.defineTypeScript` a World fact.
+
+**After it, the web shape one library at a time** (each its own item):
+`fetch` over the platform HTTP stacks (NSURLSession, WinHTTP, Android's,
+the browser's; TlsSocket where there is none); `crypto.subtle` over the
+system's (CommonCrypto and Security.framework, CNG, libcrypto, Android's,
+the browser's; `NotSupportedError` where the system lacks an algorithm;
+pdf keeps its RC4 and MD5); images and WebCodecs over system decoders
+(ImageIO, WIC, Android's, the browser's), ours the reference for Linux,
+headless, wasm and snapshots; workers over jobs; os's features onto
+`navigator` (Notification, Share, Gamepad, Permissions, Geolocation,
+History, `Intl`, File System Access pickers, `onLine`, `localStorage`,
+Digital Goods for purchases); the web build painting through WebCanvas
+(the browser's canvas, no rasterizer shipped). Then shadow roots, and the
+controls rebuilt as user-agent shadow trees styled by user-agent CSS (the
+field's text laid out by the engine, TextEdit's own line layout gone).
+Then gfx as WebGPU, after a research pass; WebGL left open.
+
 ### After that
 
 - **The rest of the closed world** on the World API: the full cascade
@@ -268,11 +353,6 @@ The conformance agent:
   Pointer Events, actions and keymaps over keyboard events.
 - **Hot reload as an API** other libraries build on (signals stay as they
   are; React, Preact or Solid on the DOM later).
-- **Packages restructured** into a few Haxe libraries inside the one npm
-  package, each its own classpath and manifest, linked by what a program
-  imports: core (math, async, codecs), engine (dom, css, text, layout,
-  paint), pdf, os, gfx, ui (ui, view, web), scene (with physics and
-  sprites; 3D opt in), dev, and the host-side tools.
 - **The other platforms**, finished on them: Windows, Linux, the web,
   mobile, with their accessibility bridges and IME.
 
