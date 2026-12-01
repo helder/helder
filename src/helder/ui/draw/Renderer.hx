@@ -284,8 +284,10 @@ class Renderer implements TextureCanvas {
 		alphas.resize(0);
 		clips.resize(0);
 		clipFrames.resize(0);
-		clipFrame = contentFrame = thumbTag = -1;
+		clipFrame = contentFrame = thumbTag = moverTag = clipMover = -1;
 		frameStack.resize(0);
+		moverStack.resize(0);
+		clipMovers.resize(0);
 		uncull = templating = false;
 		transforms.resize(0);
 		ma = md = mk = 1;
@@ -910,6 +912,11 @@ class Renderer implements TextureCanvas {
 	var uncull = false;
 	final frameStack:Array<Int> = [];
 	final clipFrames:Array<Int> = [];
+	// (the mover the quads are in, their clip's (-1: none); those around them: main's Renderer's)
+	var moverTag = -1;
+	var clipMover = -1;
+	final moverStack:Array<Int> = [];
+	final clipMovers:Array<Int> = [];
 	final entered:Array<Int> = [];
 	var savedGroups = false;
 	var savedClip:Array<Float> = [];
@@ -932,6 +939,21 @@ class Renderer implements TextureCanvas {
 		uncull = true;
 		entered.push(0);
 		return true;
+	}
+
+	// in the compositor's walk: what is drawn until leaveMover moves as offset has it, a function of scroller l's
+	// offsets (a fixed or sticky box's: helder.ui.box.Mover's), from its move as drawn to its move at the
+	// compositor's offsets; false outside it
+	public function mover(l:Layer, offset:(Float, Float, Array<Float>) -> Void):Bool {
+		if (!templating) return false;
+		moverStack.push(moverTag);
+		moverTag = @:privateAccess composite.addMover(composite.frameOf(l, contentFrame), offset);
+		return true;
+	}
+
+	public function leaveMover() {
+		if (!templating || moverStack.length == 0) return;
+		moverTag = moverStack.pop();
 	}
 
 	public function leave() {
@@ -965,10 +987,12 @@ class Renderer implements TextureCanvas {
 		savedGroups = groups;
 		groups = false;
 		templating = true;
-		contentFrame = clipFrame = thumbTag = -1;
+		contentFrame = clipFrame = thumbTag = moverTag = clipMover = -1;
 		uncull = false;
 		frameStack.resize(0);
 		clipFrames.resize(0);
+		moverStack.resize(0);
+		clipMovers.resize(0);
 		entered.resize(0);
 		savedClip = [clipX0, clipY0, clipX1, clipY1, clipR0, clipR1, clipR2, clipR3];
 		clipX0 = clipY0 = clipR0 = clipR1 = clipR2 = clipR3 = 0;
@@ -980,7 +1004,7 @@ class Renderer implements TextureCanvas {
 		var c = composite;
 		if (c == null || !templating) return;
 		templating = uncull = false;
-		contentFrame = clipFrame = thumbTag = -1;
+		contentFrame = clipFrame = thumbTag = moverTag = clipMover = -1;
 		groups = savedGroups;
 		batch = quads;
 		runTextures = frameTextures;
@@ -1336,6 +1360,8 @@ class Renderer implements TextureCanvas {
 	public function pushClip(x:Float, y:Float, w:Float, h:Float, radius:Float, ?corners:Corners) {
 		clipFrames.push(clipFrame);
 		clipFrame = contentFrame;
+		clipMovers.push(clipMover);
+		clipMover = moverTag;
 		clips.push(clipX0);
 		clips.push(clipY0);
 		clips.push(clipX1);
@@ -1400,6 +1426,7 @@ class Renderer implements TextureCanvas {
 
 	public function popClip() {
 		clipFrame = clipFrames.length > 0 ? clipFrames.pop() : -1;
+		clipMover = clipMovers.length > 0 ? clipMovers.pop() : -1;
 		var n = clips.length - 8, c = clips;
 		clipX0 = c[n];
 		clipY0 = c[n + 1];
@@ -2041,6 +2068,8 @@ class Renderer implements TextureCanvas {
 			c.content.push(contentFrame);
 			c.clip.push(clipFrame);
 			c.thumb.push(thumbTag);
+			c.mover.push(moverTag);
+			c.clipMover.push(clipMover);
 		}
 		var fa = fill.a / 255 * alpha, ba = border.a / 255 * alpha;
 		var hx = (x1 - x0) / 2, hy = (y1 - y0) / 2;

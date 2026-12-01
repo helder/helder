@@ -807,6 +807,63 @@ function tests() {
 			equals([asked, over, @:privateAccess page.barKey == null], [true, true, true]);
 		});
 
+		test("position: fixed: after a scroll painted and hit at the same place in the window", () -> {
+			var page = new Page(200, 100, null, null, @:privateAccess HtmlOpen.cascade);
+			var doc = page.document;
+			doc.body.setAttribute("style", "margin:0");
+			doc.body.innerHTML = '<div id=bar style="position:fixed;top:10px;left:0;width:200px;height:20px;background:red"></div><div style="height:1000px"></div>';
+			var c = new Reds();
+			page.update();
+			page.paint(c);
+			var before = c.ys.join(",");
+			page.scrollTo(0, 300);
+			page.update();
+			c.ys.resize(0);
+			page.paint(c);
+			var hit = @:privateAccess page.at(50, 15);
+			equals([before, c.ys.join(","), (cast hit.node : helder.dom.Element).id], ["10", "10", "bar"]);
+		});
+		test("position: sticky on a scroll container (Wikipedia's pinned menus): its boxes one layer, painted where it sticks", () -> {
+			var page = new Page(200, 100, null, null, @:privateAccess HtmlOpen.cascade);
+			var doc = page.document;
+			doc.body.setAttribute("style", "margin:0");
+			doc.body.innerHTML = '<div style="height:50px"></div><div style="position:sticky;top:0;overflow-y:auto;max-height:40px"><div style="height:20px;background:red"></div><div style="height:100px"></div></div><div style="height:1000px"></div>';
+			var c = new Reds();
+			page.update();
+			page.scrollTo(0, 300);
+			page.update();
+			page.paint(c);
+			equals(c.ys.join(","), "0");
+		});
+		test("position: sticky: headers in a scrolled list where CSS puts them, painted and hit (main's sticky headers)", () -> {
+			var page = new Page(300, 200, null, null, @:privateAccess HtmlOpen.cascade);
+			var doc = page.document;
+			doc.body.setAttribute("style", "margin:0");
+			var sections = [for (i in 0...6) '<section><h2 id=h$i style="position:sticky;top:0;height:24px;margin:0;background:red"></h2>'
+				+ [for (_ in 0...5) '<div style="height:30px"></div>'].join("") + '</section>'].join("");
+			doc.body.innerHTML = '<div id=list style="overflow:auto;height:200px;padding:4px">$sections</div>';
+			page.update();
+			var c = new Reds(), out = [], wants = [];
+			for (y in [0.0, 50, 170, 300, 520]) {
+				var list = doc.getElementById("list");
+				@:privateAccess page.scrolled(helder.ui.box.Box.scrollKey(page.view.boxesOf(list)[0]), 0, y);
+				page.update();
+				c.ys.resize(0);
+				page.paint(c);
+				// (each header where its section is, its top at the list's (4 of padding) while it is in view, pushed up at its end)
+				var expected = [for (i in 0...6) {
+					var top = 4 + i * 174.0, end = top + 174 - 24;
+					Math.max(top, Math.min(end, y + 4)) - y;
+				}];
+				var shown = [for (v in c.ys) if (v > -24 && v < 204) v];
+				var want = [for (v in expected) if (v > -24 && v < 204) v];
+				var hit = @:privateAccess page.at(10, 10), id = hit == null ? null : (cast hit.node : helder.dom.Element).id;
+				var under = [for (i in 0...6) if (expected[i] <= 10 && expected[i] + 24 > 10) 'h$i'];
+				out.push('${shown.join(",")} $id');
+				wants.push('${want.join(",")} ${under[under.length - 1]}');
+			}
+			equals(out, wants);
+		});
 		test("a scroll container's content its own layer: scrolled, moved, not recorded again", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);

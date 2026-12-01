@@ -23,6 +23,16 @@ class CompositeFrame {
 	final content:Array<Int> = [];
 	final clip:Array<Int> = [];
 	final thumb:Array<Int> = [];
+	// per quad: the mover it is in, its clip's (-1: none); the movers: each its
+	// scroller's frame, its move as drawn (x, y), its move as a function of
+	// that scroller's offsets (a fixed or sticky box's, helder.ui.box.Mover's:
+	// main's movers, sampled at the compositor's offsets)
+	final mover:Array<Int> = [];
+	final clipMover:Array<Int> = [];
+	final moverFrame:Array<Int> = [];
+	final moverDrawn:Array<Float> = [];
+	final moverOffset:Array<(Float, Float, Array<Float>) -> Void> = [];
+	final moved = [0.0, 0.0];
 	// (a thumb's quads' edges before the grid: its quad, x0, y0, x1, y1, in device pixels)
 	final thumbEdges:Array<Float> = [];
 	// the scrollers' frames: their layers, the frame around each (-1: none),
@@ -83,6 +93,11 @@ class CompositeFrame {
 		content.resize(0);
 		clip.resize(0);
 		thumb.resize(0);
+		mover.resize(0);
+		clipMover.resize(0);
+		moverFrame.resize(0);
+		moverDrawn.resize(0);
+		moverOffset.resize(0);
 		thumbEdges.resize(0);
 		layers.resize(0);
 		owns.resize(0);
@@ -99,6 +114,24 @@ class CompositeFrame {
 		tileTextures.resize(0);
 		backdrops = 0;
 		ready = false;
+	}
+
+	// (a mover in frame f's content, moved by offset: its index)
+	function addMover(f:Int, offset:(Float, Float, Array<Float>) -> Void):Int {
+		offset(offsets[2 * f], offsets[2 * f + 1], moved);
+		moverFrame.push(f);
+		moverDrawn.push(moved[0]);
+		moverDrawn.push(moved[1]);
+		moverOffset.push(offset);
+		return moverFrame.length - 1;
+	}
+
+	// (mover m's move at the compositor's offsets from its move as drawn, into moved)
+	function moverAt(m:Int, now:Array<Float>) {
+		var f = moverFrame[m];
+		moverOffset[m](now[2 * f], now[2 * f + 1], moved);
+		moved[0] -= moverDrawn[2 * m];
+		moved[1] -= moverDrawn[2 * m + 1];
 	}
 
 	// (scroller l's frame, made the first time: its offsets, ranges and thumbs
@@ -183,6 +216,11 @@ class CompositeFrame {
 			// (on the pixel grid as drawn, and moved only by scrolls: kept on it)
 			var grid = snap && src.getFloat(i * STRIDE + 192) != -1e9;
 			var dx = f >= 0 ? shift(f, sh, true) * s : 0.0, dy = f >= 0 ? shift(f, sh, false) * s : 0.0;
+			if (mover[i] >= 0) {
+				moverAt(mover[i], now);
+				dx += moved[0] * s;
+				dy += moved[1] * s;
+			}
 			if (b >= 0) {
 				var tf = b >> 1, tx = b & 1 == 0;
 				var d = (thumbAt(tf, tx, now[2 * tf + (tx ? 0 : 1)]) - thumbAt(tf, tx, offsets[2 * tf + (tx ? 0 : 1)])) * s;
@@ -201,9 +239,19 @@ class CompositeFrame {
 				dy = Math.fround(dy);
 			}
 			if (dx != 0 || dy != 0) move(out, o, dx, dy);
-			if (c >= 0) {
-				var cx = snap ? Math.fround(shift(c, sh, true) * s) : shift(c, sh, true) * s;
-				var cy = snap ? Math.fround(shift(c, sh, false) * s) : shift(c, sh, false) * s;
+			var cm = clipMover[i];
+			if (c >= 0 || cm >= 0) {
+				var mx = 0.0, my = 0.0;
+				if (cm >= 0) {
+					moverAt(cm, now);
+					mx = moved[0];
+					my = moved[1];
+				}
+				var cx = ((c >= 0 ? shift(c, sh, true) : 0) + mx) * s, cy = ((c >= 0 ? shift(c, sh, false) : 0) + my) * s;
+				if (snap) {
+					cx = Math.fround(cx);
+					cy = Math.fround(cy);
+				}
 				if (cx != 0 || cy != 0) moveClip(out, o, cx, cy);
 			}
 			k++;

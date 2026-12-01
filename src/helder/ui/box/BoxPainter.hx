@@ -50,6 +50,8 @@ class BoxPainter {
 	// scroll containers' offsets (x, y) by their element: what they hold
 	// moved back by them (PaintOrder.scroller); null: none scrolled
 	public var scrolls:Null<haxe.ds.ObjectMap<{}, Array<Float>>> = null;
+	// a fixed or sticky box's move (a PaintOrder.MOVER state's), as its scroller is scrolled; null: none moved
+	public var moved:Null<Int->Array<Float>> = null;
 	// what it paints into layers (a window's): the scroller state whose
 	// content alone it paints (0: the document), its scrollers' content met
 	// in it handed to held (once a run of their steps, their clip entered)
@@ -201,7 +203,7 @@ class BoxPainter {
 		var n = order.parents.length;
 		owners.resize(n);
 		owners[0] = 0;
-		for (s in 1...n) owners[s] = order.scroller[s] ? s : owners[order.parents[s]];
+		for (s in 1...n) owners[s] = order.scroller[s] || order.kinds[s] == PaintOrder.MOVER ? s : owners[order.parents[s]];
 	}
 
 	// (the scroller held in scope that a state is in: scope, its content's
@@ -297,6 +299,12 @@ class BoxPainter {
 					any = true;
 				}
 			}
+			if (order.kinds[s] == PaintOrder.MOVER && moved != null) {
+				var o = moved(s);
+				dx -= o[0];
+				dy -= o[1];
+				any = true;
+			}
 			shifts[2 * s] = dx;
 			shifts[2 * s + 1] = dy;
 		}
@@ -343,6 +351,13 @@ class BoxPainter {
 					var m = order.matrices[s];
 					if (order.alphas[s] < 1) p.saveLayer(order.alphas[s]) else p.save();
 					if (m != null) p.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+				case PaintOrder.MOVER:
+					// (a fixed or sticky box moved by its scroller's offset; held, the host draws its layer moved)
+					p.save();
+					if (moved != null) {
+						var o = moved(s);
+						p.translate(o[0], o[1]);
+					}
 				case _:
 					p.save();
 					var r = order.rects[s];

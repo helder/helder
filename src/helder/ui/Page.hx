@@ -320,8 +320,8 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		}
 		var nx = Math.max(0, Math.min(x, docWidth - width)), ny = Math.max(0, Math.min(y, docHeight - height));
 		if (nx == scrollX && ny == scrollY) return;
-		scrollX = nx;
-		scrollY = ny;
+		scrollX = view.viewport[0] = nx;
+		scrollY = view.viewport[1] = ny;
 		owned.set(this, true);
 		moved.set(this, Page.now());
 		recomposite = true;
@@ -451,7 +451,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		// (what is seen and a viewport each way: recorded again once a scroll goes past it)
 		var area = [Math.max(0, scrollX - width), Math.max(0, scrollY - height), Math.min(w, scrollX + 2 * width), Math.min(h, scrollY + 2 * height)];
 		var order = view.order, any = false;
-		for (s in 1...order.parents.length) if (order.scroller[s]) any = true;
+		for (s in 1...order.parents.length) if (order.scroller[s] || order.kinds[s] == helder.ui.box.PaintOrder.MOVER) any = true;
 		view.paints(area[1], area[3]);
 		order = view.order;
 		keys.clear();
@@ -471,6 +471,10 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		@:privateAccess top.damage = null;
 		final was = held;
 		held = new Map();
+		moverLayers.clear();
+		// (a held state's layer key: a scroller's its element's, a fixed or sticky box's its own)
+		inline function keyOf(c:Int):{}
+			return order.kinds[c] == helder.ui.box.PaintOrder.MOVER ? view.moverKey(c) : view.scrollKey(c);
 		function paint(l:Layer, scope:Int) {
 			into(l, canvas, w, h);
 			var inner:Array<Int> = [];
@@ -479,21 +483,30 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 			view.paint(painter, scope == 0 ? area : [-1e6, -1e6, 1e6, 1e6], scope, c -> {
 				if (inner.indexOf(c) >= 0) return;
 				inner.push(c);
-				var key = view.scrollKey(c), k = was.get(key) ?? new Layer(null, true);
+				var mv = view.mover(c), key = keyOf(c), k = held.get(key) ?? was.get(key) ?? new Layer(null, mv == null);
+				// (a layer never in itself: one box's states met again under it)
+				var up:Null<Layer> = l;
+				while (up != null && up != k) up = @:privateAccess up.parent;
+				if (up == k) return;
 				held.set(key, k);
+				@:privateAccess k.parent = l;
+				l.list.layer(k, false);
+				if (order.kinds[c] == helder.ui.box.PaintOrder.MOVER) {
+					if (mv != null) moverLayers.set(k, mv);
+					return;
+				}
 				keys.set(k, key);
 				var q = order.rects[c], e = view.range(order.layerFragment[c]);
 				sizes.set(k, [q[0], q[1], q[2], q[3], e[2], e[3]]);
-				@:privateAccess k.parent = l;
-				l.list.layer(k, false);
 			});
-			if (scope == 0) done(l, area[0], area[1], area[2], area[3], 0xFFFFFFFF) else {
+			if (scope == 0) done(l, area[0], area[1], area[2], area[3], 0xFFFFFFFF) else if (order.kinds[scope] == helder.ui.box.PaintOrder.MOVER)
+				done(l, -1e6, -1e6, 1e6, 1e6, 0) else {
 				var q = sizes.get(l), b = view.fragments.box(order.layerFragment[scope]).style;
 				// (its tiles over its own background where that is opaque and alone)
 				var under = b.backgroundColor >>> 24 == 255 && b.background == null ? b.backgroundColor : 0;
 				done(l, q[0], q[1], q[0] + Math.max(q[2], q[4]), q[1] + Math.max(q[3], q[5]), under);
 			}
-			for (c in inner) paint(held.get(view.scrollKey(c)), c);
+			for (c in inner) paint(held.get(keyOf(c)), c);
 		}
 		paint(top, 0);
 	}
@@ -532,8 +545,28 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	// (what changed since the document's layer was recorded, where only paint did: DocumentView.damage; null: all)
 	var pending:Null<Array<Float>> = null;
 
+	// (a fixed or sticky box's layer, by its layer: drawn moved by it (moverLayer))
+	final moverLayers = new Map<Layer, helder.ui.box.Mover>();
+	final moverAt = [0.0, 0.0];
+
+	// (a fixed or sticky box's layer met in its parent's: moved by its Mover at its scroller's offsets now, the
+	// viewport's or a scroll container's; in the compositor's frame tagged with it, which moves it the same)
+	function moverLayer(l:Layer, m:helder.ui.box.Mover, c:Canvas, w:helder.ui.draw.Walk) {
+		var o = m.scroller == null ? [scrollX, scrollY] : view.scrolls.get(m.scroller) ?? [0.0, 0.0];
+		m.offset(o[0], o[1], moverAt);
+		var dx = moverAt[0], dy = moverAt[1], g = composing;
+		var scroller = m.scroller == null ? top : held.get(m.scroller);
+		var tagged = g != null && scroller != null && g.mover(scroller, m.offset);
+		c.translate(dx, dy);
+		l.list.replay(c, w);
+		c.translate(-dx, -dy);
+		if (tagged) g.leaveMover();
+	}
+
 	// (a scroller's layer met in its parent's: drawn at its offset now)
 	@:noCompletion public function layer(l:Layer, c:Canvas, w:helder.ui.draw.Walk) {
+		var mv = moverLayers.get(l);
+		if (mv != null) return moverLayer(l, mv, c, w);
 		var o = view.scrolls.get(keys.get(l));
 		var x = o == null ? 0.0 : o[0], y = o == null ? 0.0 : o[1];
 		var q = sizes.get(l), g = composing;
@@ -1103,8 +1136,8 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	// (the viewport at x, y as given, past its edges while stretched)
 	function place(x:Float, y:Float) {
 		if (x == scrollX && y == scrollY) return;
-		scrollX = x;
-		scrollY = y;
+		scrollX = view.viewport[0] = x;
+		scrollY = view.viewport[1] = y;
 		owned.set(this, true);
 		moved.set(this, Page.now());
 		recomposite = true;

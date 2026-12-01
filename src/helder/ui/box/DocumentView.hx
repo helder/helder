@@ -115,7 +115,7 @@ class DocumentView {
 			// (two orders, one made again in turn from the other: a frame's order allocates nothing once they are
 			// as long as it)
 			var made = spareOrder != null && root >= 0 ? spareOrder.again(root, long() ? window : null, last) : root < 0 ? null : new PaintOrder(fragments, root,
-				null, order != null ? order.count + (order.count >> 3) : 0, long() ? window : null, last);
+				null, order != null ? order.count + (order.count >> 3) : 0, long() ? window : null, last, null, true);
 			spareOrder = order;
 			order = made;
 		}
@@ -341,7 +341,7 @@ class DocumentView {
 		if (w != null && w[0] > Math.NEGATIVE_INFINITY && w[0] <= top - m / 2 && w[1] >= bottom + m / 2) return;
 		window = [top - m, bottom + m];
 		orderDue = false;
-		order = new PaintOrder(fragments, root, null, last != null ? last.count : 0, window);
+		order = new PaintOrder(fragments, root, null, last != null ? last.count : 0, window, null, null, true);
 	}
 
 	// (a long document's paint order's window: Math's infinities till a paint asks)
@@ -649,7 +649,10 @@ class DocumentView {
 			fragments.moveTo(f, r.marginLeft + off.x, r.topPositive + r.topNegative + off.y);
 		}
 		// (sticky boxes against their scrollport at a scroll of 0; printed pages have none: they stay)
-		if (sticky && (options.media == null || options.media.type != "print")) helder.ui.flow.Sticky.apply(fragments, f, viewWidth, viewHeight);
+		if (sticky && (options.media == null || options.media.type != "print")) {
+			sticks.clear();
+			helder.ui.flow.Sticky.apply(fragments, f, viewWidth, viewHeight, sticks);
+		}
 		orderDue = true;
 		if (fresh) whole = fragments.count;
 		return root = f;
@@ -869,7 +872,7 @@ class DocumentView {
 			case ORDER:
 				orderDue = false;
 				orderFresh = false;
-				order = new PaintOrder(fragments, root);
+				order = new PaintOrder(fragments, root, null, 0, null, null, null, true);
 			case _:
 		}
 	}
@@ -1172,6 +1175,7 @@ class DocumentView {
 			return;
 		}
 		bp.scrolls = scrolls;
+		bp.moved = moverMove;
 		if (area != null) {
 			bp.spans = spans;
 			bp.area = area;
@@ -1182,7 +1186,7 @@ class DocumentView {
 
 	// What is at (x, y): its box and the offset there (BoxTexts' position), as HitTest finds it.
 	public function hitBox(x:Float, y:Float):Null<BoxPosition>
-		return order == null ? null : HitTest.at(fragments, order, x, y, scrolls);
+		return order == null ? null : HitTest.at(fragments, order, x, y, scrolls, moverMove);
 
 	// What is at (x, y): a text node and the offset there, or an element (offset -1).
 	public function hit(x:Float, y:Float):Null<{node:Node, offset:Int}> {
@@ -1279,6 +1283,49 @@ class DocumentView {
 
 	// Scroll containers' offsets (x, y) by their element: what paint and hit testing move their content by.
 	public final scrolls = new ObjectMap<{}, Array<Float>>();
+
+	// The viewport's offsets (x, y): what a fixed box, a sticky one in no scroll container, is moved by (its page's).
+	public final viewport = [0.0, 0.0];
+
+	// The fixed or sticky box a paint order state paints (PaintOrder.MOVER), as the compositor moves it too; null:
+	// not one.
+	public function mover(state:Int):Null<Mover> {
+		var o = order;
+		if (o == null || o.kinds[state] != PaintOrder.MOVER) return null;
+		if (moversOf != o) {
+			moversOf = o;
+			movers.clear();
+		}
+		var m = movers.get(state);
+		if (m != null) return m;
+		var b = fragments.box(o.layerFragment[state]), k = sticks.get(b);
+		m = b.style.position == "fixed" ? Mover.anchored() : k != null ? Mover.sticky(k.data, k.port) : null;
+		if (m != null) movers.set(state, m);
+		return m;
+	}
+
+	// a mover state's move now: its scroller's offsets now (the viewport's, a scroll container's)
+	public function moverMove(state:Int):Array<Float> {
+		var m = mover(state), out = [0.0, 0.0];
+		if (m == null) return out;
+		var o = m.scroller == null ? viewport : scrolls.get(m.scroller) ?? [0.0, 0.0];
+		m.offset(o[0], o[1], out);
+		return out;
+	}
+
+	// a mover state's key, the same from one paint order to the next while its element is: its layer's
+	public function moverKey(state:Int):{} {
+		var b = Box.scrollKey(fragments.box(order.layerFragment[state]));
+		var k = moverKeys.get(b);
+		if (k == null) moverKeys.set(b, k = {});
+		return k;
+	}
+
+	// (what Sticky kept of each sticky box: what moves it; the movers of an order, by state; their layers' keys)
+	final sticks = new ObjectMap<Box, {data:Array<Float>, port:Null<Box>}>();
+	final movers = new Map<Int, Mover>();
+	var moversOf:Null<PaintOrder> = null;
+	final moverKeys = new ObjectMap<{}, {}>();
 
 	// The innermost scroll container at (x, y) that can scroll by dx, dy
 	// (within its content's extent): its box, its offset and how far it

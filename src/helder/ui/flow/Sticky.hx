@@ -7,16 +7,20 @@ import helder.ui.box.Fragments;
 // layout: a sticky box's border box is moved, within its containing
 // block (its margin box kept in it), as far as its insets ask it to be
 // from its scrollport's edges: the nearest ancestor that clips (its
-// padding box), else the viewport. Outer sticky boxes first, inner ones
+// padding box less its padding), else the viewport. Outer sticky boxes first, inner ones
 // then from where those put them. On pages (no scrollport) a sticky box
-// stays where flow put it, positioned all the same.
+// stays where flow put it, positioned all the same. What moves it as its
+// scroller scrolls is kept (kept: per box, per axis, as main's Mover had it:
+// its place before it stuck, its size, its scrollport, its containing block
+// less its margins, its insets; the scrollport's box, null the viewport's):
+// at another offset it is where at (helder.ui.box.Mover).
 class Sticky {
-	public static function apply(f:Fragments, root:Int, width:Float, height:Float) {
+	public static function apply(f:Fragments, root:Int, width:Float, height:Float, ?kept:haxe.ds.ObjectMap<Box, {data:Array<Float>, port:Null<Box>}>) {
 		if (root < 0) return;
 		var stack = [root];
 		while (stack.length > 0) {
 			var id = stack.pop();
-			if (f.kind(id) == Fragments.BOX && f.box(id).style.position == "sticky") stick(f, id, width, height);
+			if (f.kind(id) == Fragments.BOX && f.box(id).style.position == "sticky") stick(f, id, width, height, kept);
 			var c = f.first(id);
 			var kids = [];
 			while (c >= 0) {
@@ -28,20 +32,23 @@ class Sticky {
 		}
 	}
 
-	static function stick(f:Fragments, id:Int, width:Float, height:Float) {
+	static function stick(f:Fragments, id:Int, width:Float, height:Float, kept:Null<haxe.ds.ObjectMap<Box, {data:Array<Float>, port:Null<Box>}>>) {
 		var b = f.box(id), s = b.style;
 		var at = f.absolute(id), w = f.width(id), h = f.height(id);
 		// (the scrollport: the nearest ancestor that clips, its padding box; else the viewport)
-		var px = 0.0, py = 0.0, pw = width, ph = height;
+		var px = 0.0, py = 0.0, pw = width, ph = height, port:Null<Box> = null;
 		var p = f.parent(id);
 		while (p >= 0) {
 			var pb = f.box(p);
 			if (f.kind(p) == Fragments.BOX && pb.style.clips) {
-				var m = pb.style.model(), o = f.absolute(p);
-				px = o.x + m.border[3];
-				py = o.y + m.border[0];
-				pw = f.width(p) - m.border[1] - m.border[3];
-				ph = f.height(p) - m.border[0] - m.border[2];
+				// (its padding box less its padding, as main's Mover had it and browsers do)
+				var m = pb.style.model(), o = f.absolute(p), wid = f.width(p);
+				var pl = BlockFlow.res(m.padding[3], wid), pt = BlockFlow.res(m.padding[0], wid);
+				px = o.x + m.border[3] + pl;
+				py = o.y + m.border[0] + pt;
+				pw = wid - m.border[1] - m.border[3] - pl - BlockFlow.res(m.padding[1], wid);
+				ph = f.height(p) - m.border[0] - m.border[2] - pt - BlockFlow.res(m.padding[2], wid);
+				port = pb;
 				break;
 			}
 			p = f.parent(p);
@@ -58,11 +65,22 @@ class Sticky {
 		var ml = BlockFlow.res(m.margin[3], pwid), mr = BlockFlow.res(m.margin[1], pwid);
 		var top = BlockFlow.auto(s.inset(0), ph), bottom = BlockFlow.auto(s.inset(2), ph);
 		var left = BlockFlow.auto(s.inset(3), pw), right = BlockFlow.auto(s.inset(1), pw);
-		var dx = 0.0, dy = 0.0;
-		if (!Math.isNaN(top) && at.y < py + top) dy = Math.min(py + top - at.y, Math.max(0, cy1 - (at.y + h + mb)));
-		if (!Math.isNaN(bottom) && at.y + h + dy > py + ph - bottom) dy = Math.max(py + ph - bottom - (at.y + h), Math.min(0, cy0 - (at.y - mt)));
-		if (!Math.isNaN(left) && at.x < px + left) dx = Math.min(px + left - at.x, Math.max(0, cx1 - (at.x + w + mr)));
-		if (!Math.isNaN(right) && at.x + w + dx > px + pw - right) dx = Math.max(px + pw - right - (at.x + w), Math.min(0, cx0 - (at.x - ml)));
+		var data = [
+			at.x, w, px, px + pw, cx0 + ml, cx1 - mr, left, right,
+			at.y, h, py, py + ph, cy0 + mt, cy1 - mb, top, bottom
+		];
+		var dx = stuck(data, 0, 0), dy = stuck(data, 1, 0);
+		if (kept != null) kept.set(b, {data: data, port: port});
 		if (dx != 0 || dy != 0) f.moveTo(id, f.x(id) + dx, f.y(id) + dy);
+	}
+
+	// (its move along an axis (0: x) from where flow put it, its scrollport scrolled by scroll there: as far as its
+	// insets ask it to be from the scrollport's edges, within its containing block)
+	public static function stuck(a:Array<Float>, axis:Int, scroll:Float):Float {
+		var k = axis * 8, pos = a[k], size = a[k + 1], v0 = a[k + 2] + scroll, v1 = a[k + 3] + scroll, c0 = a[k + 4], c1 = a[k + 5];
+		var start = a[k + 6], end = a[k + 7], d = 0.0;
+		if (!Math.isNaN(start) && pos + d < v0 + start) d = Math.min(v0 + start - pos, Math.max(0, c1 - (pos + size)));
+		if (!Math.isNaN(end) && pos + d + size > v1 - end) d = Math.max(v1 - end - (pos + size), Math.min(0, c0 - pos));
+		return d;
 	}
 }

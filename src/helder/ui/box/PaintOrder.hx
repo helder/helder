@@ -23,6 +23,9 @@ class PaintOrder {
 	public static inline var ROOT = 0;
 	public static inline var LAYER = 1;
 	public static inline var CLIP = 2;
+	// (a fixed or sticky box's context, where the order is a window's (movers): what it paints a layer of its own,
+	// moved by its Mover as its scroller scrolls)
+	public static inline var MOVER = 3;
 
 	public var count(default, null) = 0;
 	public final steps:Array<Int> = [];
@@ -110,6 +113,8 @@ class PaintOrder {
 
 	final spare:Array<Collected> = [];
 	var scrolls:Null<haxe.ds.ObjectMap<{}, Array<Float>>> = null;
+	// (fixed and sticky boxes' contexts MOVER states: a window's order, not a page's)
+	final movers:Bool;
 
 	// A scroller's page: its offset over its height, whole (0: not a scroller, or none given).
 	public static function pageOf(f:Fragments, id:Int, offset:Float):Int {
@@ -124,9 +129,10 @@ class PaintOrder {
 	// what they show (a page their height: the band one above the page shown, it and one below), made afresh by the
 	// caller when a scroller's page changes)
 	public function new(fragments:Fragments, root:Int, ?area:Array<Float>, steps = 0, ?window:Array<Float>, ?last:PaintOrder,
-			?scrolls:haxe.ds.ObjectMap<{}, Array<Float>>) {
+			?scrolls:haxe.ds.ObjectMap<{}, Array<Float>>, movers = false) {
 		f = fragments;
 		this.scrolls = scrolls;
+		this.movers = movers;
 		if (steps > 0) {
 			this.steps.resize(steps);
 			this.fragments.resize(steps);
@@ -419,13 +425,24 @@ class PaintOrder {
 		matrices.push(m);
 		rects.push(rect);
 		layerFragment.push(frag);
-		transformed.push(transformed[state] || m != null);
+		// (a mover's steps moved too: not culled by where they were laid out)
+		transformed.push(transformed[state] || m != null || kind == MOVER);
 		// (the root's and body's overflow are the viewport's, not a scroller's)
 		var sc = kind == CLIP && frag >= 0 && rect != area && f.box(frag).parent != null && f.box(frag).parent.parent != null && f.box(frag).style.scrolls;
 		scroller.push(sc);
 		scrolled.push(scrolled[state] || sc);
 		scrollClip.push(scrollClip[state] ?? (sc ? [rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3]] : null));
 		return state = parents.length - 1;
+	}
+
+	// (whether the state is in a mover of b's element already, one layer: a table's wrapper's and its table's)
+	function moving(b:Box):Bool {
+		var s = state, key = Box.scrollKey(b);
+		while (s != 0) {
+			if (kinds[s] == MOVER && Box.scrollKey(f.box(layerFragment[s])) == key) return true;
+			s = parents[s];
+		}
+		return false;
 	}
 
 	// ---- a stacking context
@@ -454,6 +471,7 @@ class PaintOrder {
 			if (rect != null) push(CLIP, 1, null, rect, -1);
 		}
 		if (!atomic) {
+			if (movers && (s.position == "fixed" || s.position == "sticky") && !moving(b)) push(MOVER, 1, null, null, id);
 			var m = s.transformed ? Transforms.matrix(s, x, y, f.width(id), f.height(id)) : null;
 			if (m != null || s.opacity < 1) push(LAYER, s.opacity, m, null, id);
 		}

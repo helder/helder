@@ -10,8 +10,11 @@ import helder.ui.flow.BlockFlow;
 // parts): its text box and the offset in its text; another box itself
 // (offset -1). A document's position is DocumentView's, from it.
 class HitTest {
-	// (scrolls: scroll containers' offsets by their element, as BoxPainter's)
-	public static function at(f:Fragments, order:PaintOrder, x:Float, y:Float, ?scrolls:haxe.ds.ObjectMap<{}, Array<Float>>):Null<{box:Box, offset:Int}> {
+	// (scrolls: scroll containers' offsets by their element, as BoxPainter's; moved: a fixed or sticky box's move, a
+	// MOVER state's, as BoxPainter's)
+	public static function at(f:Fragments, order:PaintOrder, x:Float, y:Float, ?scrolls:haxe.ds.ObjectMap<{}, Array<Float>>,
+			?moved:Int->Array<Float>):Null<{box:Box, offset:Int}> {
+		HitTest.moved = moved;
 		var k = order.count;
 		// (each state's point worked out once a test, from its parent's: the steps of a list share a few)
 		stamp++;
@@ -60,6 +63,7 @@ class HitTest {
 	static final xs:Array<Float> = [];
 	static final ys:Array<Float> = [];
 	static final inv = new Matrix();
+	static var moved:Null<Int->Array<Float>> = null;
 
 	// (the point in a state's space: its parent's, its layer's transform undone, its clip tested; false outside a
 	// clip)
@@ -80,6 +84,12 @@ class HitTest {
 							x = nx;
 							y = ny;
 						}
+					}
+				case PaintOrder.MOVER:
+					if (moved != null) {
+						var o = moved(st);
+						x -= o[0];
+						y -= o[1];
 					}
 				case PaintOrder.CLIP:
 					var r = order.rects[st];
