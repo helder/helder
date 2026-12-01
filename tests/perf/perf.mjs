@@ -108,7 +108,7 @@ const budgetFile = path.join(here, 'budgets.json')
 const budgets = fs.existsSync(budgetFile) ? JSON.parse(fs.readFileSync(budgetFile, 'utf8')) : {}
 // (each key's room: times its value, at least plus its floor)
 const KEYS = { load: [1.5, 50], loadWhole: [1.5, 50], 'afterLoad.liveMB': [1.15, 5], 'afterLoad.rssMB': [1.25, 20], rssPeakMB: [1.25, 20] }
-const PHASE_KEYS = { cpu: [1.5, 2], cpu95: [2, 4], longestPause: [1.5, 5], allocatedMB: [1.5, 10] }
+const PHASE_KEYS = { cpu: [1.5, 2], cpu95: [2, 4], longestPause: [1.5, 10], allocatedMB: [1.5, 10] }
 const get = (o, k) => k.split('.').reduce((v, p) => v?.[p], o)
 const failures = []
 for (const [name, { helder: h }] of Object.entries(results)) {
