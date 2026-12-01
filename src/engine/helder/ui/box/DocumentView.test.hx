@@ -124,6 +124,24 @@ function tests() {
 			var r = [for (r in v.selection({node: t, offset: 1}, {node: t, offset: 5})) [r.x, r.y, r.width, r.height]];
 			equals(r, [[40.0, 10.0, 20.0, 10.0], [0.0, 20.0, 10.0, 10.0]]);
 		});
+		test("text positions of more blocks than are kept laid out, one beside a float and below a br's clear: as at first", () -> {
+			// (a block's lines are laid out again when asked, a few at a time: the first asked again after 40 others)
+			var ps = [for (k in 0...40) '<p id=p$k>ab cd</p>'].join("");
+			var doc = Dom.parse('<!doctype html><style>body { margin: 0; font: 10px/1 Ahem; width: 30px } p { margin: 0 }</style>'
+				+ '<p id=q><span style="float:left;width:20px;height:10px"></span>abc def<br style="clear:left">gh</p>$ps');
+			var v = DocumentView.html(doc, {fonts: ahem()});
+			v.layout(30, 2000);
+			var q = (doc.getElementById("q") : Element), t = q.childNodes.item(1), g = q.lastChild;
+			function ask():Array<Float> {
+				// ("abc" below the float, "def" under it, "gh" below the br's clear)
+				var h = v.hit(22, 15), c = v.caret(g, 1), d = v.caret(t, 4);
+				return [h.node == t ? 1 : 0, h.offset, c.x, c.y, d.x, d.y];
+			}
+			var first = ask();
+			for (k in 0...40) v.caret((doc.getElementById('p$k') : Element).firstChild, 1);
+			equals(ask(), first);
+			equals(first, [1.0, 2, 10, 30, 0, 20]);
+		});
 		test("ex, ch, cap and line-height: normal from the first available font (Ahem's: 0.8em, 1em, 0.8em, 1em)", () -> {
 			var doc = Dom.parse('<!doctype html><style>body { margin: 0; font: 20px Ahem } div { height: 0 }</style><body>'
 				+ '<div id=a style="margin-left: 2ch"></div><div id=b style="margin-left: 2ex"></div><div id=c style="margin-left: 1cap"></div>'

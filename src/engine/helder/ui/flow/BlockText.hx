@@ -4,7 +4,7 @@ import helder.ui.box.Box;
 
 // A block container's lines kept for hit testing, carets and selection
 // (InlineLayout's, in its boxes' positions through InlineContent): its content and
-// constraints, laid out again on the first question (the floats beside it
+// what it was laid out in, laid out again on the first question (the floats beside it
 // stay where they were). Its coordinates are its fragment's: the lines'
 // origin at x, y in it.
 class BlockText {
@@ -12,26 +12,60 @@ class BlockText {
 	public final fragment:Int;
 	public final x:Float;
 	public final y:Float;
+	// the width the lines were laid out in: what percentages in them resolve against
+	public final width:Float;
 
-	final constraints:InlineConstraints;
-	var laid:Null<InlineLayout> = null;
+	// (beside floats, or below them after a br's clear: the constraints as they were, their callbacks the floats';
+	// else none kept, a block's few fields made into them when asked)
+	final constraints:Null<InlineConstraints>;
+	final direction:Int;
+	final exact:Bool;
+	final firstLineEnd:Int;
 
-	public function new(content:InlineContent, constraints:InlineConstraints, fragment:Int, x:Float, y:Float) {
+	public function new(content:InlineContent, constraints:InlineConstraints, keep:Bool, fragment:Int, x:Float, y:Float) {
 		this.content = content;
-		this.constraints = constraints;
+		this.constraints = keep ? constraints : null;
+		width = constraints.width;
+		direction = constraints.direction;
+		exact = constraints.exactMetrics;
+		firstLineEnd = constraints.firstLineEnd;
 		this.fragment = fragment;
 		this.x = x;
 		this.y = y;
 	}
 
-	// (the width the lines were laid out in: what percentages in them resolve against)
-	public var width(get, never):Float;
+	// (the lines of the blocks asked last, laid out again into layouts reused: a few kept, not one a block a hover
+	// went over)
+	static inline var KEPT = 32;
+	static final texts:Array<Null<BlockText>> = [];
+	static final laid:Array<InlineLayout> = [];
+	static final generations:Array<Int> = [];
+	static var next = 0;
+	static final scratch = new InlineConstraints(0);
 
-	inline function get_width():Float
-		return constraints.width;
-
-	function lines():InlineLayout
-		return laid ??= new InlineLayout().layout(content, constraints);
+	function lines():InlineLayout {
+		var cons = constraints;
+		if (cons == null) {
+			cons = scratch;
+			cons.width = width;
+			cons.direction = direction;
+			cons.exactMetrics = exact;
+			cons.firstLineEnd = firstLineEnd;
+		}
+		var k = texts.indexOf(this), generation = content.shaper.generation;
+		// (laid out for it already, its shaped words still kept: as it was, beside floats too)
+		if (k >= 0 && generations[k] == generation) return laid[k];
+		if (k < 0) {
+			k = next;
+			next = (next + 1) % KEPT;
+			texts[k] = this;
+			if (laid.length <= k) laid.push(new InlineLayout());
+			// (another block's before: laid out again, whatever its own cache's key says)
+			@:privateAccess laid[k].laidWidth = Math.NaN;
+		}
+		generations[k] = generation;
+		return laid[k].layout(content, cons);
+	}
 
 	// The position nearest (px, py) in the fragment: a text box and the offset in its text (an atomic's 0 or 1).
 	public function hit(px:Float, py:Float):Null<{box:Box, offset:Int}> {

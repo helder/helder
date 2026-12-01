@@ -73,8 +73,12 @@ class BlockLines {
 			return lw == null ? {offset: 0.0, width: width} : {offset: lw.offset - ox, width: lw.width};
 		});
 		constraints.floatEdge = lineWidth == null ? null : _ -> nextFloatEdge;
-		var clearance = space.clearance;
-		constraints.clearance = clearance == null ? null : (side, before) -> clearance(side, oy + before) - oy;
+		var clearance = space.clearance, cleared = false;
+		constraints.clearance = clearance == null ? null : (side, before) -> {
+			var below = clearance(side, oy + before) - oy;
+			if (below > before) cleared = true;
+			return below;
+		};
 		constraints.exactMetrics = space.exact;
 		constraints.lazyText = true;
 		try {
@@ -210,7 +214,7 @@ class BlockLines {
 				// space it reaches, which a long document's blocks would each hold till their next layout)
 				constraints.lazyText = false;
 				if (!narrowed) constraints.lineWidth = null;
-				block.lines = new BlockText(c, constraints, frag, ox, oy);
+				block.lines = new BlockText(c, constraints, narrowed || cleared, frag, ox, oy);
 			}
 			depth--;
 			// (broken inside a line: its content to the fragmentainer's end, the rest of the line's overflow)
