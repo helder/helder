@@ -35,7 +35,7 @@ class TextTerms {
 
 	// font-variant-caps, -numeric, -east-asian, -position and historical-forms
 	// as their features, font-feature-settings' over them (CSS Fonts 4 §7.2)
-	public static function features(s:CssBoxStyle):Null<Array<FontFeature>> {
+	public static function features(s:ComputedBoxStyle):Null<Array<FontFeature>> {
 		var out:Array<FontFeature> = [];
 		for (p in ["font-variant-caps", "font-variant-numeric", "font-variant-east-asian", "font-variant-position", "font-variant-alternates"])
 			for (t in s.terms(p)) switch t {
@@ -59,7 +59,7 @@ class TextTerms {
 	// (font-variant-alternates' functions, their names' values as @font-feature-values gives them for the fonts, Fonts 4
 	// §6.8: stylistic salt, each styleset's ssNN, a character-variant cvNN at its second value, swash swsh and cswh,
 	// ornaments ornm, annotation nalt; a name without values none)
-	static function alternates(f:String, names:Array<Null<String>>, s:CssBoxStyle, out:Array<FontFeature>) {
+	static function alternates(f:String, names:Array<Null<String>>, s:ComputedBoxStyle, out:Array<FontFeature>) {
 		inline function two(n:Int):String
 			return n < 10 ? '0$n' : '$n';
 		for (n in names) {

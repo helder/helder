@@ -367,7 +367,7 @@ class FontMatch {
 	// normal as the inline layout has it
 	public function metrics(q:CssFontQuery):CssFontMetrics {
 		var s = new helder.ui.flow.InlineBasicStyle();
-		s.families = CssBoxStyle.familiesOf(q.family);
+		s.families = ComputedBoxStyle.familiesOf(q.family);
 		s.size = q.size;
 		s.weight = switch q.weight {
 			case [Number(v, _)]: Std.int(v);
