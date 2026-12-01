@@ -206,6 +206,9 @@ class Frames {
 				for (o in w.targets) if (o.target == el) return undef();
 				w.targets.push({target: el, last: null, state: -1});
 				if (watchers.indexOf(w) < 0) watchers.push(w);
+				// (observed again after each of the window's layouts)
+				var host = Dom.document.host;
+				if (host != null && host.laidOut == null) host.laidOut = () -> for (x in watchers.copy()) observe(x, Clock.now * 1000);
 				schedule();
 				return undef();
 			});

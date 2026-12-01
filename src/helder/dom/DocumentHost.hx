@@ -14,4 +14,6 @@ interface DocumentHost {
 	// the clipboard's text written, and read (null: none; the answer may come later)
 	function writeText(text:String):Void;
 	function readText(answer:Null<String>->Void):Void;
+	// (called after each layout or restyle: what reads the layout, ResizeObserver's observations)
+	var laidOut:Null<() -> Void>;
 }

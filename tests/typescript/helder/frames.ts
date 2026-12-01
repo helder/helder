@@ -15,6 +15,11 @@ new IntersectionObserver(entries => console.log("intersecting", entries[0].isInt
 let frames = 0;
 function frame(t: number) {
 	if (++frames < 3) requestAnimationFrame(frame);
-	else console.log("frames", frames, Math.round(t));
+	else {
+		console.log("frames", frames, Math.round(t));
+		// (a layout of the window's: observed after it, no frame asked for)
+		box.setAttribute("style", "width: 200px; height: 40px; margin-top: 10px");
+		page.update();
+	}
 }
 requestAnimationFrame(frame);

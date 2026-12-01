@@ -207,6 +207,8 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			requestFrame();
 		}
 		measure();
+		// (what reads the layout: a script's ResizeObserver)
+		if (stale && document.host != null && document.host.laidOut != null) document.host.laidOut();
 		// (within the document, but while the viewport is stretched past an edge)
 		if (!mirroredOut && !elasticOf(this).stretched) scrollTo(scrollX, scrollY);
 	}

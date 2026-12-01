@@ -14,6 +14,7 @@ class PageHost implements DocumentHost {
 	final own = new helder.ui.ClipboardHost.MemoryClipboard();
 
 	final page:Page;
+	public var laidOut:Null<() -> Void> = null;
 	var made:Null<ObjectMap<Node, Array<Array<Float>>>> = null;
 	var madeFor = -1.0;
 	var madeRoot = -2;

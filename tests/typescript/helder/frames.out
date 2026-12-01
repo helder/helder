@@ -3,3 +3,4 @@ true false 400 300
 resize 120 40
 intersecting true 1
 frames 3 50
+resize 200 40
