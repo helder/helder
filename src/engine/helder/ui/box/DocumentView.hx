@@ -301,6 +301,8 @@ class DocumentView {
 
 	// (the box tree made from the styles, nothing of the last one's layout kept)
 	function build() {
+		// (the controls of what is in it, before its boxes are made: the parser's, the DOM's own calls')
+		if (controls != null) quietly(document);
 		if (unstyled.length > 0) resume();
 		tree = BoxTree.of(document, styles, {contexts: options.contexts, counters: options.counters, image: image, svg: svg, shown: shown, sized: sized});
 		fonts.inlines.forget();
@@ -700,14 +702,22 @@ class DocumentView {
 	public function watch() {
 		if (changes != null || styles == null) return;
 		changes = new DocumentChanges(document, styles);
-		// (the controls of what was in it before it was watched: the parser's, the DOM's own calls')
-		if (controls != null) controls(document);
 	}
 
 	// What gives the controls of the elements in a subtree (input, textarea, select) theirs as it is inserted, as
 	// a browser does, however it was made: the parser, the DOM's own calls (the open world's: HtmlOpen); null, only
 	// HtmlTags' factories give them
 	public static var controls:Null<Node->Void> = null;
+
+	// (controls given to a subtree whose boxes are yet to be made: no box made again for each, the tree whole)
+	@:allow(helder.ui.box.DocumentChanges) static function quietly(n:Node) {
+		ReplacedContent.quiet = true;
+		try controls(n) catch (e:Dynamic) {
+			ReplacedContent.quiet = false;
+			throw e;
+		}
+		ReplacedContent.quiet = false;
+	}
 
 	// The document's changes since the last update, made good: the elements
 	// they may restyle styled again, and by what changed in them, their boxes'

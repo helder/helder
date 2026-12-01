@@ -26,7 +26,8 @@ class View {
 		var b = 'bin/ui/$GFX_TARGET/DocumentWindowCheck';
 		native(b, cps(["src", "tests/ui"]).concat(["-main", "DocumentWindowCheck"]), GFX_TARGET);
 		var pre = Sys.systemName() == "Linux" ? 'LIBGL_ALWAYS_SOFTWARE=1 $XVFB -a -s "-screen 0 1280x1024x24" ' : "HELDER_BACKGROUND=1 ";
-		shell('$pre${exePath(b, GFX_TARGET)} bin/bench/html/html-spec.html bin/bench/html/html-spec-sheets.json');
+		var page = Sys.getEnv("DOCUMENT_PAGE") ?? "html-spec";
+		shell('$pre${exePath(b, GFX_TARGET)} bin/bench/html/$page.html bin/bench/html/$page-sheets.json');
 	}
 
 	static function view() {

@@ -54,7 +54,7 @@ class DocumentChanges implements DomObserver {
 
 	public function inserted(parent:Node, node:Node) {
 		count++;
-		if (DocumentView.controls != null) DocumentView.controls(node);
+		if (DocumentView.controls != null) @:privateAccess DocumentView.quietly(node);
 		if (!sheets && (sheet(parent) || holds(node))) sheets = true;
 		restyle.inserted(parent, node);
 		if (node.nodeType == Node.COMMENT_NODE) return;

@@ -124,6 +124,10 @@ function tests() {
 			doc.body.setAttribute("style", "margin:0");
 			doc.body.innerHTML = '<input id=i style="display:block;width:200px;height:20px">';
 			page.update();
+			// (its control given before its box was made: the tree not made again for it, a page of them laid out once)
+			var tree = page.view.tree;
+			page.update();
+			var kept = page.view.tree == tree;
 			var input:helder.dom.HTMLInputElement = cast doc.getElementById("i");
 			page.pointerDown(20, 10, 1);
 			page.pointerUp(20, 10, 1);
@@ -131,8 +135,8 @@ function tests() {
 			var area = doc.createElement("textarea"), select = doc.createElement("select");
 			doc.body.append(area, select);
 			page.update();
-			equals([input.value, Std.string(helder.ui.controls.TextControl.of(area) != null), Std.string(helder.ui.box.ReplacedContent.of(select) != null)],
-				["abc", "true", "true"]);
+			equals([input.value, Std.string(helder.ui.controls.TextControl.of(area) != null), Std.string(helder.ui.box.ReplacedContent.of(select) != null), Std.string(kept)],
+				["abc", "true", "true", "true"]);
 		});
 		test("the open world's cascade: the document's own sheets, one inserted later, a grid", () -> {
 			var page = new Page(300, 200, null, null, @:privateAccess HtmlOpen.cascade);

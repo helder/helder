@@ -37,6 +37,7 @@ class DocumentWindowCheck {
 				Sys.exit(2);
 			}
 		});
+		window = w;
 		var page = w.page, stats = page.stats, t0 = Timer.stamp(), gc0 = hxmc.GcStats.collections(), major0 = hxmc.GcStats.majorCollections();
 		page.document.documentElement.innerHTML = helder.dom.Dom.parse(html).documentElement.innerHTML;
 		var inserted = Timer.stamp() - t0;
@@ -46,6 +47,7 @@ class DocumentWindowCheck {
 		// (main's "after load": laid out whole, a frame drawn, before any step)
 		if (Sys.getEnv("DOCUMENT_MEMORY") != null) {
 			page.view.finish();
+			if (Sys.getEnv("DOCUMENT_TRACE") != null) memory("laid out whole, no frame drawn");
 			@:privateAccess page.stale = true;
 			w.frame();
 			Sys.println('DocumentWindowCheck: collections loading: ${hxmc.GcStats.collections() - gc0} (${hxmc.GcStats.majorCollections() - major0} major), ${Math.round(hxmc.GcStats.totalPause() * 1000)} ms paused');
@@ -67,7 +69,7 @@ class DocumentWindowCheck {
 				if (k % 30 == 29) {
 					var r = rss();
 					most = Math.max(most, r);
-					if (Sys.getEnv("DOCUMENT_TRACE") != null) Sys.println('DocumentWindowCheck: scroll $k: RSS ${Math.round(r)} MB, heap ${Math.round(hxmc.GcStats.liveBytes() / 1048576)} MB uncollected, ${hxmc.GcStats.collections()} collections (${hxmc.GcStats.majorCollections()} major), tiles ${Math.round(@:privateAccess w.renderer.tileBytes / 1048576)} MB; allocated ${Math.round((hxmc.GcStats.bytesAllocated() - allocAt) / 1048576)} MB in 30 frames, layout ${Math.round((page.stats.layoutBytes - layoutAt) / 1048576)}, paint ${Math.round((page.stats.paintBytes - paintAt) / 1048576)}, paints ${page.stats.paints - paintsAt}');
+					if (Sys.getEnv("DOCUMENT_TRACE") != null) Sys.println('DocumentWindowCheck: scroll $k: RSS ${Math.round(r)} MB, heap ${Math.round(hxmc.GcStats.liveBytes() / 1048576)} MB uncollected, ${hxmc.GcStats.collections()} collections (${hxmc.GcStats.majorCollections()} major), allocated ${Math.round((hxmc.GcStats.bytesAllocated() - allocAt) / 1048576)} MB in 30 frames, layout ${Math.round((page.stats.layoutBytes - layoutAt) / 1048576)}, paint ${Math.round((page.stats.paintBytes - paintAt) / 1048576)}, paints ${page.stats.paints - paintsAt}');
 					allocAt = hxmc.GcStats.bytesAllocated();
 					layoutAt = page.stats.layoutBytes;
 					paintAt = page.stats.paintBytes;
@@ -165,8 +167,24 @@ class DocumentWindowCheck {
 		var before = rss();
 		hxmc.NativeGc.collect(true);
 		var heap = hxmc.GcStats.liveBytes() / 1048576;
-		Sys.println('DocumentWindowCheck: memory $when: RSS ${Math.round(before)} MB before a full collection, live heap ${Math.round(heap)} MB after it, RSS ${Math.round(rss())} MB after');
+		Sys.println('DocumentWindowCheck: memory $when: RSS ${Math.round(before)} MB before a full collection, live heap ${Math.round(heap)} MB after it, RSS ${Math.round(rss())} MB after (SVG images ${Math.round(@:privateAccess helder.ui.box.SvgImages.bytes / 1048576)} MB, ${@:privateAccess helder.ui.box.SvgImages.kept.length} kept; compositor frames ${frames()})');
 		return before;
+	}
+
+	// (the compositor's two frames: their quads, the bytes they hold)
+	static var window:Null<UiWindow> = null;
+
+	static function frames():String {
+		#if helder.soft
+		return "none: drawn on the CPU";
+		#else
+		var c:Dynamic = window == null ? null : @:privateAccess window.compositor;
+		if (c == null) return "none";
+		var fs:Array<helder.ui.layers.CompositeFrame> = @:privateAccess c.frames;
+		var at = window.renderer.atlas;
+		return [for (f in fs) @:privateAccess '${f.batch.count} quads, ${Math.round(f.batch.bytes.length / 1048576)} MB'].join("; ")
+			+ @:privateAccess '; glyph atlas ${at.width}x${at.height}, ${Math.round((at.pixels.length + at.back.length + at.sharp.length) / 1048576)} MB';
+		#end
 	}
 
 	static function rss():Float {
