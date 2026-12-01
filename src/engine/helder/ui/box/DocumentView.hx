@@ -341,7 +341,13 @@ class DocumentView {
 		if (w != null && w[0] > Math.NEGATIVE_INFINITY && w[0] <= top - m / 2 && w[1] >= bottom + m / 2) return;
 		window = [top - m, bottom + m];
 		orderDue = false;
-		order = new PaintOrder(fragments, root, null, last != null ? last.count : 0, window, null, null, moverOf != null);
+		// (two orders, one made again in turn from the other, as get_order's: a window's order allocates nothing
+		// once they are as long as it, where a new one each time a scroll went past its window was 12 to 15 MB of
+		// the HTML Standard's, garbage the next time)
+		var made = spareOrder != null ? spareOrder.again(root, window) : new PaintOrder(fragments, root, null, last != null ? last.count : 0, window, null, null,
+			moverOf != null);
+		spareOrder = last;
+		order = made;
 	}
 
 	// (a long document's paint order's window: Math's infinities till a paint asks)

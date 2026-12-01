@@ -282,16 +282,16 @@ class App {
 		}
 	}
 
-	// (a collection between frames: as a frame ends early, once what was
-	// allocated since the last one reaches the larger of IDLE_BYTES and what
-	// that one left live, the heap is collected and its pages returned, before
-	// garbage a frame promoted grows the heap to what a late collection takes
-	// seconds over; a garbage collector's own trigger waits for the heap to fill.
-	// Frames that never end early (a drag, a live resize) get one between them
-	// at twice that, paced by what they allocate, not in the middle of one, nor
-	// right after a long one)
+	// (a collection between frames: once what was allocated since the last
+	// one reaches the larger of IDLE_BYTES and three quarters of what that one
+	// left live, the heap is collected and its pages returned, before garbage
+	// the frames promoted grows the heap to what a late collection takes seconds
+	// over; the collector's own trigger waits for the old space to reach three
+	// times the live heap. A long turn's (over LONG: a drag's, a far jump's)
+	// waits for twice that, paced by what they allocate, not in the middle of
+	// one: the HTML Standard scrolled through, RSS 1.4 times what it was after
+	// load, 1.6 times at a whole live heap's and four of it for long turns)
 	static inline var IDLE_BYTES = 256.0 * 1024 * 1024;
-	static inline var EARLY = 0.004;
 	static inline var LONG = 0.05;
 	static var allocatedAt = 0.0;
 	static var leftLive = 0.0;
@@ -299,8 +299,8 @@ class App {
 	static function collectIdle(started:Float) {
 		#if (target.name == "hxmc")
 		// (after a long turn not at once: its pause would add to it, the next shorter one's would not)
-		var allocated = hxmc.GcStats.bytesAllocated(), due = Math.max(IDLE_BYTES, leftLive), took = haxe.Timer.stamp() - started;
-		if (allocated - allocatedAt < (took <= EARLY ? due : took <= LONG ? 2 * due : 4 * due)) return;
+		var allocated = hxmc.GcStats.bytesAllocated(), due = Math.max(IDLE_BYTES, leftLive * 0.75), took = haxe.Timer.stamp() - started;
+		if (allocated - allocatedAt < (took <= LONG ? due : 2 * due)) return;
 		hxmc.NativeGc.collect(true);
 		allocatedAt = hxmc.GcStats.bytesAllocated();
 		leftLive = hxmc.GcStats.liveBytes();

@@ -13,6 +13,7 @@ import helder.ui.*;
 class DocumentWindowCheck {
 	static inline var STALL = 3.0;
 	static var last = Timer.stamp();
+	static var loaded = 1.0;
 	static var stepName = "load";
 
 	static function main() {
@@ -36,7 +37,7 @@ class DocumentWindowCheck {
 				Sys.exit(2);
 			}
 		});
-		var page = w.page, stats = page.stats, t0 = Timer.stamp();
+		var page = w.page, stats = page.stats, t0 = Timer.stamp(), gc0 = hxmc.GcStats.collections(), major0 = hxmc.GcStats.majorCollections();
 		page.document.documentElement.innerHTML = helder.dom.Dom.parse(html).documentElement.innerHTML;
 		var inserted = Timer.stamp() - t0;
 		w.frame();
@@ -47,9 +48,37 @@ class DocumentWindowCheck {
 			page.view.finish();
 			@:privateAccess page.stale = true;
 			w.frame();
-			memory("after load");
+			Sys.println('DocumentWindowCheck: collections loading: ${hxmc.GcStats.collections() - gc0} (${hxmc.GcStats.majorCollections() - major0} major), ${Math.round(hxmc.GcStats.totalPause() * 1000)} ms paused');
+			loaded = memory("after load");
 		}
 		var steps:Array<{kind:String, run:Void->Void}> = [];
+		// (scrolled through the whole of it, a frame each, as the loop runs a window's: as a thumb dragged down the
+		// track, then jumps; RSS sampled)
+		if (Sys.getEnv("DOCUMENT_SCROLL") != null) {
+			var most = 0.0, gc1 = 0, major1 = 0, pause1 = 0.0, allocAt = 0.0, layoutAt = 0.0, paintAt = 0.0, paintsAt = 0;
+			steps.push({kind: "", run: () -> {
+				gc1 = hxmc.GcStats.collections();
+				major1 = hxmc.GcStats.majorCollections();
+				pause1 = hxmc.GcStats.totalPause();
+			}});
+			for (k in 0...600) steps.push({kind: "", run: () -> {
+				var h = @:privateAccess page.docHeight - 768;
+				page.scrollTo(0, k < 300 ? h * k / 300 : (k * 104729.0) % h);
+				if (k % 30 == 29) {
+					var r = rss();
+					most = Math.max(most, r);
+					if (Sys.getEnv("DOCUMENT_TRACE") != null) Sys.println('DocumentWindowCheck: scroll $k: RSS ${Math.round(r)} MB, heap ${Math.round(hxmc.GcStats.liveBytes() / 1048576)} MB uncollected, ${hxmc.GcStats.collections()} collections (${hxmc.GcStats.majorCollections()} major), tiles ${Math.round(@:privateAccess w.renderer.tileBytes / 1048576)} MB; allocated ${Math.round((hxmc.GcStats.bytesAllocated() - allocAt) / 1048576)} MB in 30 frames, layout ${Math.round((page.stats.layoutBytes - layoutAt) / 1048576)}, paint ${Math.round((page.stats.paintBytes - paintAt) / 1048576)}, paints ${page.stats.paints - paintsAt}');
+					allocAt = hxmc.GcStats.bytesAllocated();
+					layoutAt = page.stats.layoutBytes;
+					paintAt = page.stats.paintBytes;
+					paintsAt = page.stats.paints;
+				}
+			}});
+			steps.push({kind: "", run: () -> {
+				Sys.println('DocumentWindowCheck: scrolled through it, 600 frames: RSS ${Math.round(most)} MB the most, ${Math.round(most / loaded * 100) / 100} times RSS after load, ${hxmc.GcStats.collections() - gc1} collections (${hxmc.GcStats.majorCollections() - major1} major, ${Math.round((hxmc.GcStats.totalPause() - pause1) * 1000)} ms paused, the longest pause yet ${Math.round(hxmc.GcStats.maxPause() * 1000)} ms)');
+				memory("after the scroll");
+			}});
+		}
 		for (i in 0...30) steps.push({kind: "scroll 100 px", run: () -> page.scrollTo(0, page.scrollY + 100)});
 		var links:Array<Array<Float>> = [];
 		steps.push({kind: "", run: () -> links = visible(page)});
@@ -132,11 +161,12 @@ class DocumentWindowCheck {
 	}
 
 	// (main's: the process's RSS before a full collection, the live heap after it, the RSS after)
-	static function memory(when:String) {
+	static function memory(when:String):Float {
 		var before = rss();
 		hxmc.NativeGc.collect(true);
 		var heap = hxmc.GcStats.liveBytes() / 1048576;
 		Sys.println('DocumentWindowCheck: memory $when: RSS ${Math.round(before)} MB before a full collection, live heap ${Math.round(heap)} MB after it, RSS ${Math.round(rss())} MB after');
+		return before;
 	}
 
 	static function rss():Float {
