@@ -23,6 +23,8 @@ class Document extends Node {
 
 	// an HTML document (else an XML one)
 	var isHTML = false;
+	// (its encoding's name: an XML declaration's, else UTF-8; what a stylesheet without its own is read in)
+	@:allow(helder.dom) var charset = "UTF-8";
 	// bumped by every change to a child list or an attribute in the document: live collections' key
 	var version = 0;
 	// (its live NodeIterators: the removing steps move them)
@@ -94,7 +96,7 @@ class Document extends Node {
 		return mode == Quirks ? "BackCompat" : "CSS1Compat";
 
 	function get_characterSet():String
-		return "UTF-8";
+		return charset;
 
 	function get_doctype():Null<DocumentType> {
 		var c = firstChild;

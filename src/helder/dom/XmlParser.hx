@@ -149,12 +149,14 @@ private class WellFormedness {
 		if (pos < len) fail("content-after-root");
 	}
 
-	// the XML declaration: its version, encoding and standalone (read, none kept)
+	// the XML declaration: its version, encoding (the document's characterSet) and standalone (read, not kept)
 	function declaration() {
 		var start = pos;
 		var end = s.indexOf("?>", pos);
 		if (end < 0) fail("unclosed-declaration");
 		if (!~/^<\?xml\s+version\s*=\s*("1\.[0-9]+"|'1\.[0-9]+')/.match(s.substring(start, end))) fail("bad-declaration");
+		var e = ~/\sencoding\s*=\s*["']([A-Za-z][A-Za-z0-9._-]*)["']/;
+		if (e.match(s.substring(start, end))) @:privateAccess doc.charset = e.matched(1);
 		pos = end + 2;
 	}
 
