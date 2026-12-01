@@ -87,7 +87,8 @@ class Borders {
 	// StrokeData): a dash twice as long as the line is thick and a gap as long, three and two times under 3;
 	// dots as wide as it, round past 3, with gaps as wide; spaced so it ends as it starts, on one (a thin dotted
 	// line's otherwise); too short for two dashes: solid
-	public static function dashes(p:Painter, x:Float, y:Float, w:Float, h:Float, across:Bool, dotted:Bool, color:Int, back = false) {
+	public static function dashes(p:Painter, x:Float, y:Float, w:Float, h:Float, across:Bool, dotted:Bool, color:Int, back = false,
+			corners = false) {
 		if (w <= 0 || h <= 0 || color >>> 24 == 0) return;
 		var thick = across ? h : w, long = across ? w : h, path = new Path();
 		var dash = dotted ? thick : thick * (thick >= 3 ? 2 : 3), gap = dotted ? thick : thick * (thick >= 3 ? 1 : 2);
@@ -97,17 +98,23 @@ class Borders {
 			return;
 		}
 		// (thin dotted: square dots; one pixel wide, its dots and gaps alike over its length; two or three, whole
-		// dots a dot apart from half a dot in, as Chromium draws them)
-		var at = 0.0;
+		// dots a dot apart from half a dot in, or (corners: the sides beside it dotted too) from its start to its
+		// end, each at its place's whole pixel, as Chromium draws them)
+		var at = 0.0, whole = corners && dotted && thick >= 2 && thick <= 3;
 		if (dotted && thick < 2) {
 			var period = long / Math.max(1, Math.round(long / (2 * thick)));
 			dash = gap = period / 2;
-		} else if (dotted && thick <= 3)
+		} else if (dotted && thick <= 3 && !whole)
 			at = Math.ffloor(thick / 2);
 		else
 			gap = fit(long, dash, gap);
+		var origin = across ? x : y;
 		while (at < long - 0.01) {
 			var end = Math.min(long, at + dash), from = back ? long - end : at, to = back ? long - at : end;
+			if (whole) {
+				from = Math.ffloor(origin + from) - origin;
+				to = from + dash;
+			}
 			if (dotted && thick > 3) {
 				var r = thick / 2;
 				path.arc(across ? x + from + r : x + r, across ? y + r : y + from + r, r, 0, 2 * Math.PI);
@@ -161,8 +168,10 @@ class Borders {
 		draw(p, x0, y0, x1 - x0, y1 - y0, widths, styles, colors, radii(s, x1 - x0, y1 - y0));
 	}
 
+	// (ends: a dotted side's dots ending on its corners where the sides beside it are dotted too, a border's, as
+	// Chromium's; an outline's spaced as a side alone)
 	public static function draw(p:Painter, x:Float, y:Float, w:Float, h:Float, widths:Array<Float>, styles:Array<String>, colors:Array<Int>,
-			r:Null<Array<Float>>) {
+			r:Null<Array<Float>>, ends = true) {
 		var t = widths[0], rt = widths[1], b = widths[2], l = widths[3];
 		var visible = [for (k in 0...4) widths[k] > 0 && styles[k] != "none" && styles[k] != "hidden" && colors[k] >>> 24 != 0];
 		var same = true;
@@ -319,11 +328,12 @@ class Borders {
 					clip.close();
 					p.save();
 					p.clip(clip);
+					var corners = ends && visible[before] && styles[before] == st && visible[after] && styles[after] == st;
 					switch k {
-						case 0: dashes(p, x, y, w, t, true, st == "dotted", c);
-						case 1: dashes(p, x + w - rt, y, rt, h, false, st == "dotted", c);
-						case 2: dashes(p, x, y + h - b, w, b, true, st == "dotted", c, st == "dotted");
-						case _: dashes(p, x, y, l, h, false, st == "dotted", c, st == "dotted");
+						case 0: dashes(p, x, y, w, t, true, st == "dotted", c, false, corners);
+						case 1: dashes(p, x + w - rt, y, rt, h, false, st == "dotted", c, false, corners);
+						case 2: dashes(p, x, y + h - b, w, b, true, st == "dotted", c, st == "dotted", corners);
+						case _: dashes(p, x, y, l, h, false, st == "dotted", c, st == "dotted", corners);
 					}
 					p.restore();
 				case _:
@@ -347,7 +357,7 @@ class Borders {
 		var x0 = bx0 - off - ow, y0 = by0 - off - ow, x1 = bx1 + off + ow, y1 = by1 + off + ow;
 		var r = radii(s, bx1 - bx0, by1 - by0);
 		if (r != null) r = [for (v in r) v > 0 ? v + off + ow : 0];
-		draw(p, x0, y0, x1 - x0, y1 - y0, [ow, ow, ow, ow], [st, st, st, st], [c, c, c, c], r);
+		draw(p, x0, y0, x1 - x0, y1 - y0, [ow, ow, ow, ow], [st, st, st, st], [c, c, c, c], r, false);
 	}
 
 	// (a blurred shape in an image of its own size, the blur's reach around it, drawn

@@ -105,7 +105,7 @@ Properties: 330 supported, 384 planned, 42 out, 72 compat;
 
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|
-| `background` | supported | yes | 14/16 | 376/378 |  |
+| `background` | supported | yes | 14/16 | 377/378 |  |
 | `background-attachment` | supported | no | 12/12 | 14/14 |  |
 | `background-clip` | supported | no | 19/30 |  |  |
 | `background-color` | supported | yes | 35/104 | 5/5 |  |
