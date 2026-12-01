@@ -352,7 +352,18 @@ Then gfx as WebGPU, after a research pass; WebGL left open.
   menus, tray and dock, global shortcuts, native backdrops, gestures over
   Pointer Events, actions and keymaps over keyboard events.
 - **Hot reload as an API** other libraries build on (signals stay as they
-  are; React, Preact or Solid on the DOM later).
+  are; React, Preact or Solid on the DOM later). Styles reload in place:
+  a changed sheet or CSS module is diffed by rule, and only the elements
+  its old and new rules' selectors match (through the rule index; a
+  changed `@media`, `@property`, `@keyframes`, `@font-face` or custom
+  property by what reads it) are restyled, the rest's styles kept. Today
+  any sheet change restyles the whole document from a new cascade
+  (cf513073d, DocumentChanges.sheets), fine for an app's page but not for
+  a long document. In a closed world a CSS module's edit installs its new
+  compiled data (CssModule.reload) without a rebuild; a dev build links
+  every value kind's computing, so an edit that brings a new one (a first
+  `calc()`) still reloads, and the release build's World report says
+  what it links.
 - **The other platforms**, finished on them: Windows, Linux, the web,
   mobile, with their accessibility bridges and IME.
 
