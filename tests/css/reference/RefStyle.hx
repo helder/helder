@@ -262,10 +262,12 @@ class RefStyle {
 					case null: defaulted(p);
 					// (a CSS-wide keyword substituted is that keyword where the declaration stands)
 					case Wide(_): wide(p, spec, cands, from) ?? defaulted(p);
-					case Terms(t): compute(p, t);
+					case Terms(t) | Computed(t): compute(p, t);
 					case Unresolved(_): defaulted(p);
 				}
 			case Terms(t): compute(p, t);
+			// (computed when the program was built: as they are)
+			case Computed(t): t;
 			case Wide(_): defaulted(p);
 		}
 	}

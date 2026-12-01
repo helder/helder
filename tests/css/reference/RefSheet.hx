@@ -117,6 +117,8 @@ class RefSheet {
 			case Terms(terms):
 				var parts = CssShorthands.expand(name, terms);
 				parts == null ? [] : [for (l in longhands) if (parts.exists(l)) {property: l, value: Terms(parts[l]), important: d.important}];
+			// (a compiled sheet's, never a parsed one's)
+			case Computed(_): [];
 		}
 	}
 

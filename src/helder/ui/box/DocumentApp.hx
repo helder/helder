@@ -105,7 +105,7 @@ class DocumentApp {
 			case Style(_, declarations):
 				for (d in declarations) if (COUNTED.contains(d.property) && !d.value.match(Terms([Keyword("none" | "normal")]) | Wide("initial"))) out.push("counters");
 				for (d in declarations) if (d.property == "display") switch d.value {
-					case Terms(ts):
+					case Terms(ts) | Computed(ts):
 						for (t in ts) switch t {
 							case Keyword("flex" | "inline-flex"): out.push("flex");
 							case Keyword("list-item"): out.push("counters");
