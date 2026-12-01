@@ -520,6 +520,8 @@ class BoxPainter {
 			BoxImages.draw(b.svg, p, x0, y0, x1 - x0, y1 - y0, own ? b.style.text.colour : 0xFF000000);
 			return;
 		}
+		// (not decoded yet: its box empty till it is, ImageDecodes)
+		if (img == null || ImageDecodes.pending(img)) return;
 		p.drawImage(img, 0, 0, img.width, img.height, x0, y0, x1 - x0, y1 - y0, PLAIN, true);
 	}
 

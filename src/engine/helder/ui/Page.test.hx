@@ -174,6 +174,20 @@ function tests() {
 				// (the eager one as the tree is made, the lazy one in view after its layout, before the frame)
 				["https://x.test/c,https://x.test/a", "https://x.test/c,https://x.test/a,https://x.test/b", "20"]);
 		});
+		test("an image decoded off the loop's thread: its box at its size at once, its pixels shown once decoded", () -> {
+			var rgba = haxe.io.Bytes.alloc(3 * 2 * 4);
+			rgba.fill(0, rgba.length, 255);
+			var png = helder.image.png.PngEncoder.encode(rgba, 3, 2);
+			var page = new Page(400, 300, null, {url: "https://x.test/", imageLater: (u, done) -> helder.ui.box.ImageDecodes.start(png, done)}, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = '<img id=i src="/a.png">';
+			page.update();
+			var b = @:privateAccess page.view.boxesOf(page.document.getElementById("i"))[0];
+			var first = [b.image.width, b.image.height];
+			var loop = helder.async.Loop.current();
+			loop.settle();
+			loop.turn(0);
+			equals([first, [b.image.width, b.image.height], [helder.ui.box.ImageDecodes.pending(b.image) ? 1 : 0]], [[3, 2], [3, 2], [0]]);
+		});
 		test("the open world's cascade: the document's own sheets, one inserted later, a grid", () -> {
 			var page = new Page(300, 200, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;

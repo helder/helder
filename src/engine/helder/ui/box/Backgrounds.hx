@@ -111,6 +111,8 @@ class Backgrounds {
 			switch img[0] {
 				case Url(url, _):
 					bitmap = image(url);
+					// (not decoded yet: drawn once it is, ImageDecodes)
+					if (bitmap != null && ImageDecodes.pending(bitmap)) continue;
 					if (bitmap == null && svg != null) vector = svg(url);
 					if (vector == null && (bitmap == null || bitmap.width == 0 || bitmap.height == 0)) continue;
 				case Func(_, _): gradient = img[0];

@@ -41,6 +41,11 @@ class PerfWindow {
 			var f = local(u);
 			f == null ? null : try helder.image.Image.decode(File.getBytes(f)).toBitmap() catch (_:Dynamic) null;
 		};
+		// (the files decoded off the loop's thread, as a browser's are: ImageDecodes)
+		o.imageLater = (u:String, done:Null<helder.canvas.Bitmap>->Void) -> {
+			var f = local(u);
+			f == null ? null : helder.ui.box.ImageDecodes.start(File.getBytes(f), done);
+		};
 		o.font = (u:String) -> {
 			var f = local(u);
 			f == null ? null : File.getBytes(f);
@@ -63,6 +68,11 @@ class PerfWindow {
 			@:privateAccess page.slice();
 			last = Timer.stamp();
 		}
+		// (its images decoded too, as a browser's load waits for them: ImageDecodes' posts taken)
+		var loop = helder.async.Loop.current();
+		loop.settle();
+		loop.turn(0);
+		page.update();
 		@:privateAccess page.stale = true;
 		w.frame();
 		out.loadWhole = ms(Timer.stamp() - t0);

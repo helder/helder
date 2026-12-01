@@ -310,7 +310,7 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		if (color.a > 0) canvas.rect(view[0], view[1], view[2] - view[0], view[3] - view[1], 0, color, 0, Color.TRANSPARENT);
 
 	public function drawImage(img:Bitmap, sx:Float, sy:Float, sw:Float, sh:Float, dx:Float, dy:Float, dw:Float, dh:Float, paint:Paint, smooth:Bool = true) {
-		if (img.width <= 0 || img.height <= 0 || dw <= 0 || dh <= 0) return;
+		if (img.width <= 0 || img.height <= 0 || dw <= 0 || dh <= 0 || ImageDecodes.pending(img)) return;
 		var i = drawn.get(img);
 		if (i == null) {
 			i = images.get(img) ?? helder.image.Image.ofBitmap(img);

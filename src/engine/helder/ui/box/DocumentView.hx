@@ -29,6 +29,9 @@ typedef DocumentViewOptions = {
 	?loadBytes:helder.css.CssSheet.CssSheetLoader,
 	// an image by its absolute URL
 	?image:(url:String) -> Null<Bitmap>,
+	// an image by its absolute URL decoded later, off the loop's thread (a screen host's: ImageDecodes.start with its
+	// file): a placeholder of its size now, its box at it, done with the image once decoded; in place of image where given
+	?imageLater:(url:String, done:Null<Bitmap>->Void) -> Null<Bitmap>,
 	// the device's pixels a CSS pixel (a window's scale): what srcset chooses by, what resolution queries match
 	?resolution:Float,
 	// a font file by its absolute URL (@font-face's src)
@@ -1493,9 +1496,31 @@ class DocumentView {
 		if (rasters == null) return null;
 		var abs = CssUrl.resolve(options.url, url);
 		if (loaded.exists(abs)) return loaded.get(abs);
-		var b = rasters(abs, options);
+		var b = options.imageLater != null && rasters != null && BoxImages.data(abs) == null ? options.imageLater(abs, decoded.bind(abs, _)) : rasters(abs, options);
 		loaded.set(abs, b);
 		return b;
+	}
+
+	// (an image decoded off the loop's thread: in place of its placeholder in the boxes that show it, a
+	// background's read again as it paints; drawn the next frame)
+	function decoded(abs:String, b:Null<Bitmap>) {
+		var was = loaded.get(abs);
+		if (was == null || !ImageDecodes.pending(was)) return;
+		loaded.set(abs, b);
+		if (tree != null && tree.root != null) {
+			var stack = [tree.root];
+			while (stack.length > 0) {
+				var k = stack.pop();
+				if (k.image == was) k.image = b;
+				var c = k.first;
+				while (c != null) {
+					stack.push(c);
+					c = c.next;
+				}
+			}
+		}
+		spans.fresh = true;
+		if (onChange != null) onChange();
 	}
 
 	// (an SVG image: a data: URL's, or a .svg file read as text)
