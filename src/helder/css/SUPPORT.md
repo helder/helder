@@ -718,7 +718,7 @@ Reftests in css/css-gcpm: 0/20 pass.
 
 ### css-page-3
 
-Reftests in css/css-page: 177/203 pass.
+Reftests in css/css-page: 178/203 pass.
 
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|

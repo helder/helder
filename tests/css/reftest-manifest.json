@@ -9029,7 +9029,7 @@
 		"css/css-page/tentative/safe-printable-inset-001-print.html": {"pending":"positioning: page 1: 63158 pixels differ (by up to 255)"},
 		"css/css-page/tentative/safe-printable-inset-002-print.html": {"pending":"positioning: page 1: 33909 pixels differ (by up to 255)"},
 		"css/css-page/tentative/safe-printable-inset-003-print.html": {"pending":"margin boxes: page 1: 20750 pixels differ (by up to 255)"},
-		"css/css-page/tentative/safe-printable-inset-large-crash-print.html": {"pending":"generated: no reference ../../../common/blank.html"},
+		"css/css-page/tentative/safe-printable-inset-large-crash-print.html": {},
 		"css/css-page/trailing-declaration-crash.html": {},
 		"css/css-values/angle-units-001.html": {},
 		"css/css-values/angle-units-002.html": {},
