@@ -309,7 +309,7 @@ Reftests in css/css-break: 53/62 pass.
 
 ### css-contain-2
 
-Reftests in css/css-contain: 266/270 pass.
+Reftests in css/css-contain: 267/270 pass.
 
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|
@@ -323,7 +323,7 @@ Reftests in css/css-contain: 266/270 pass.
 | `bookmark-label` | supported | no |  |  | GCPM: the css lane's gcpm part (WPT's are pending on the paged host) |
 | `bookmark-level` | supported | no | 1/1 |  |  |
 | `bookmark-state` | supported | no | 1/1 |  |  |
-| `content` | supported | no | 214/221 | 142/159 |  |
+| `content` | supported | no | 214/221 | 146/159 |  |
 | `quotes` | supported | no | 19/24 | 48/48 |  |
 
 ### css-display-3
@@ -368,7 +368,7 @@ Reftests in css/css-contain: 266/270 pass.
 
 ### css-fonts-4
 
-Reftests in css/css-fonts: 298/346 pass.
+Reftests in css/css-fonts: 299/346 pass.
 
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|
@@ -543,7 +543,7 @@ Reftests in css/css-gcpm: 0/20 pass.
 | `text-box` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
 | `text-box-edge` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
 | `text-box-trim` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
-| `vertical-align` | supported | no | 63/63 | 83/87 |  |
+| `vertical-align` | supported | no | 63/63 | 84/87 |  |
 
 ### css-line-grid-1
 
@@ -938,7 +938,7 @@ Reftests in css/css-page: 177/203 pass.
 | `text-justify` | supported | no | 13/13 |  |  |
 | `text-transform` | supported | yes | 49/49 | 20/20 |  |
 | `text-wrap-mode` | supported | yes | 28/28 |  |  |
-| `white-space` | supported | yes | 59/110 | 21/22 |  |
+| `white-space` | supported | yes | 59/110 | 22/22 |  |
 | `white-space-collapse` | supported | no | 20/20 |  |  |
 | `word-break` | supported | yes | 20/20 |  |  |
 | `word-spacing` | supported | yes | 22/22 | 59/59 |  |

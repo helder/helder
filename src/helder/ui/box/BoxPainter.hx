@@ -623,9 +623,10 @@ class BoxPainter {
 					p.stroke(glyphs.path, new helder.canvas.Stroke(placed.bold), paint);
 				}
 			} else if (!Std.isOfType(p, GlyphText) || !(cast p : GlyphText).glyphText(placed, paint)) {
-				if (colours != null) colours(p, glyphs, placed, paint) else {
+				// (each glyph filled on its own, as Skia blends each glyph's mask: where two overlap, as across runs)
+				if (colours != null) colours(p, glyphs, placed, paint) else for (k in 0...placed.count) {
 					glyphs.path.clear();
-					glyphs.addRun(placed);
+					glyphs.addGlyph(placed, k);
 					if (!glyphs.path.isEmpty()) p.fill(glyphs.path, paint);
 				}
 			}

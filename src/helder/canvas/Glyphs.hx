@@ -80,17 +80,19 @@ final class Glyphs implements helder.text.Outline {
 
 	// a run's outlines added to path
 	public function addRun(r:ShapedRun) {
+		for (i in 0...r.count) addGlyph(r, i);
+	}
+
+	public function addGlyph(r:ShapedRun, i:Int) {
 		var s = r.size / r.face.unitsPerEm;
-		for (i in 0...r.count) {
-			transform[0] = s * r.scaleX;
-			transform[1] = 0;
-			transform[2] = r.skew * s * r.scaleX;
-			transform[3] = -s;
-			transform[4] = r.x(i);
-			transform[5] = r.y(i);
-			snap = r.skew == 0 && ahem(r.face, r.size);
-			r.face.outline(r.id(i), this, transform);
-		}
+		transform[0] = s * r.scaleX;
+		transform[1] = 0;
+		transform[2] = r.skew * s * r.scaleX;
+		transform[3] = -s;
+		transform[4] = r.x(i);
+		transform[5] = r.y(i);
+		snap = r.skew == 0 && ahem(r.face, r.size);
+		r.face.outline(r.id(i), this, transform);
 	}
 
 	// (filled: colour glyphs drawn in their colours as they come, ColorGlyphs; the others' outlines added to path)

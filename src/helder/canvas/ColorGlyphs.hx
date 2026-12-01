@@ -19,18 +19,16 @@ class ColorGlyphs {
 	public static function has(face:FontFile, g:Int, size:Float):Bool
 		return face.hasColor && (face.colorPaint(g) != null || face.colorBitmap(g, size) != null);
 
-	// a run's glyphs: plain ones filled as one path, colour ones each drawn
+	// a run's glyphs: plain ones filled, colour ones drawn, each on its own (as Skia blends each glyph's mask: where
+	// two overlap, as across runs)
 	public static function run(p:Painter, glyphs:Glyphs, r:ShapedRun, paint:Paint) {
 		var face = r.face, colour = face.hasColor;
-		glyphs.path.clear();
-		var plain = new ShapedRun(face, r.size);
-		plain.scaleX = r.scaleX;
-		plain.skew = r.skew;
-		for (i in 0...r.count)
-			if (!colour || !draw(p, face, r.id(i), r.size, r.x(i), r.y(i), r.scaleX, r.skew, r.palette, paint.color, paint.alpha))
-				plain.push(r.id(i), r.x(i), r.y(i), r.start(i), r.end(i));
-		glyphs.addRun(plain);
-		if (!glyphs.path.isEmpty()) p.fill(glyphs.path, paint);
+		for (i in 0...r.count) {
+			if (colour && draw(p, face, r.id(i), r.size, r.x(i), r.y(i), r.scaleX, r.skew, r.palette, paint.color, paint.alpha)) continue;
+			glyphs.path.clear();
+			glyphs.addGlyph(r, i);
+			if (!glyphs.path.isEmpty()) p.fill(glyphs.path, paint);
+		}
 	}
 
 	// glyph g of face at (x, y) on the baseline, size pixels, as a run places
