@@ -240,7 +240,53 @@ class Nodes {
 		});
 		op(h, "focus", 0, (t, _) -> undef());
 		op(h, "blur", 0, (t, _) -> undef());
+		attr(h, "popover", t -> {
+			var v = helder.dom.TopLayer.popoverState(element(t));
+			return v;
+		}, (t, v) -> {
+			if (v == null) element(t).removeAttribute("popover") else element(t).setAttribute("popover", str(v));
+		});
+		op(h, "showPopover", 0, (t, _) -> {
+			element(t).showPopover();
+			return undef();
+		});
+		op(h, "hidePopover", 0, (t, _) -> {
+			element(t).hidePopover();
+			return undef();
+		});
+		op(h, "togglePopover", 0, (t, a) -> {
+			var f = arg(a, 0);
+			var force:Null<Bool> = absent(f) ? null : isObject(f) ? (absent(member(f, "force")) ? null : bool(member(f, "force"))) : bool(f);
+			return element(t).togglePopover(force);
+		});
+		attr(h, "inert", t -> element(t).hasAttribute("inert"), (t, v) -> {
+			if (bool(v)) element(t).setAttribute("inert", "") else element(t).removeAttribute("inert");
+		});
+		for (name in ["onbeforetoggle", "ontoggle", "oncancel", "onclose", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onpointerdown",
+			"onpointerup", "onpointermove", "onfocus", "onblur", "onsubmit", "ontransitionend"])
+			Events.handler(h, name, name.substr(2));
 		for (name in Dom.HTML_INTERFACES) iface(name, "HTMLElement");
+		var dialog = proto("HTMLDialogElement");
+		inline function dlg(t:Dynamic):helder.dom.HTMLDialogElement
+			return self(t, helder.dom.HTMLDialogElement);
+		attr(dialog, "open", t -> dlg(t).open, (t, v) -> dlg(t).open = bool(v));
+		attr(dialog, "returnValue", t -> dlg(t).returnValue, (t, v) -> dlg(t).returnValue = str(v));
+		op(dialog, "show", 0, (t, _) -> {
+			dlg(t).show();
+			return undef();
+		});
+		op(dialog, "showModal", 0, (t, _) -> {
+			dlg(t).showModal();
+			return undef();
+		});
+		op(dialog, "close", 0, (t, a) -> {
+			dlg(t).close(absent(arg(a, 0)) ? null : str(a[0]));
+			return undef();
+		});
+		op(dialog, "requestClose", 0, (t, a) -> {
+			dlg(t).requestClose(absent(arg(a, 0)) ? null : str(a[0]));
+			return undef();
+		});
 		iface("HTMLAudioElement", "HTMLMediaElement");
 		iface("HTMLVideoElement", "HTMLMediaElement");
 		iface("SVGElement", "Element");

@@ -246,6 +246,19 @@ class Events {
 		attr(input, "inputType", t -> self(t, InputEvent).inputType);
 		attr(input, "isComposing", t -> self(t, InputEvent).isComposing);
 
+		var tg = iface("ToggleEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			return made(new helder.dom.TopLayer.ToggleEvent(str(a[0]), {
+				bubbles: memberBool(d, "bubbles"),
+				cancelable: memberBool(d, "cancelable"),
+				oldState: absent(member(d, "oldState")) ? "" : str(member(d, "oldState")),
+				newState: absent(member(d, "newState")) ? "" : str(member(d, "newState"))
+			}), nt, "ToggleEvent");
+		});
+		attr(tg, "oldState", t -> self(t, helder.dom.TopLayer.ToggleEvent).oldState);
+		attr(tg, "newState", t -> self(t, helder.dom.TopLayer.ToggleEvent).newState);
+		helder.dom.TopLayer.later = f -> helder.typescript.js.Promises.enqueue(f);
+
 		var te = iface("TransitionEvent", "Event", 1, (a, nt) -> {
 			var d = dict(arg(a, 1));
 			return made(new helder.dom.TransitionEvent(str(a[0]), {

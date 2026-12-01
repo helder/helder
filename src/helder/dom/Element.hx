@@ -61,6 +61,7 @@ class Element extends Node {
 			case "option": return new HTMLOptionElement(document, prefix);
 			case "select": return new HTMLSelectElement(document, prefix);
 			case "selectedcontent": return new HTMLSelectedContentElement(document, prefix);
+			case "dialog": return new HTMLDialogElement(document, prefix);
 			case _:
 		}
 		return new Element(document, localName, namespace, prefix, id);
@@ -74,7 +75,32 @@ class Element extends Node {
 
 	function postConnection() {}
 
-	function removingSteps() {}
+	function removingSteps()
+		if (state & (ElementState.POPOVER_OPEN | ElementState.MODAL) != 0) TopLayer.removed(this);
+
+	// (a button's popovertarget: a click shows, hides or toggles it)
+	override function hasActivation():Bool
+		return localName == "button" && namespaceURI == Namespaces.HTML && hasAttribute("popovertarget");
+
+	override function activate(event:Event):Bool {
+		var target = doc.getElementById(getAttribute("popovertarget"));
+		if (target == null || TopLayer.popoverState(target) == null) return false;
+		switch (getAttribute("popovertargetaction") ?? "toggle").toLowerCase() {
+			case "show": if (!TopLayer.popoverOpen(target)) TopLayer.showPopover(target, this);
+			case "hide": if (TopLayer.popoverOpen(target)) TopLayer.hidePopover(target);
+			case _: if (TopLayer.popoverOpen(target)) TopLayer.hidePopover(target) else TopLayer.showPopover(target, this);
+		}
+		return true;
+	}
+
+	public function showPopover()
+		TopLayer.showPopover(this);
+
+	public function hidePopover()
+		TopLayer.hidePopover(this);
+
+	public function togglePopover(?force:Bool):Bool
+		return TopLayer.togglePopover(this, force);
 
 	function movingSteps() {}
 

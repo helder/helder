@@ -17,4 +17,7 @@ enum abstract ElementState(Int) to Int {
 	var CHECKED = 64;
 	var CHECKED_DIRTY = 128;
 	var INDETERMINATE = 256;
+	// in the top layer: a modal dialog (:modal), an open popover (:popover-open)
+	var MODAL = 512;
+	var POPOVER_OPEN = 1024;
 }

@@ -88,7 +88,7 @@ class SelectorParser {
 					case Token({kind: Ident(n)}): Css.lower(n);
 					default: return null;
 				}
-				if (!STATES.exists(name) || name == "target") return null;
+				if (!STATES.exists(name) || name == "target" || name == "modal" || name == "popover-open") return null;
 				c.skip(2);
 				simple.push(Pseudo(State(STATES.get(name), name)));
 				continue;
@@ -355,12 +355,13 @@ class SelectorParser {
 	// (the element's state bits; after a pseudo-element, these but :target)
 	static final STATES:Map<String, Int> = [
 		"hover" => ElementState.HOVER, "active" => ElementState.ACTIVE, "focus" => ElementState.FOCUS, "focus-visible" => ElementState.FOCUS_VISIBLE,
-		"focus-within" => ElementState.FOCUS_WITHIN, "target" => ElementState.TARGET
+		"focus-within" => ElementState.FOCUS_WITHIN, "target" => ElementState.TARGET, "modal" => ElementState.MODAL,
+		"popover-open" => ElementState.POPOVER_OPEN
 	];
 
 	static final NEVER = [
 		"visited", "local-link", "target-within", "current", "past", "future", "playing", "paused", "seeking", "buffering", "stalled", "muted",
-		"volume-locked", "autofill", "in-range", "out-of-range", "user-valid", "user-invalid", "blank", "modal", "popover-open", "fullscreen",
+		"volume-locked", "autofill", "in-range", "out-of-range", "user-valid", "user-invalid", "blank", "fullscreen",
 		"picture-in-picture", "open", "closed", "host"
 	];
 

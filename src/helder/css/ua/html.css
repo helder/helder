@@ -93,6 +93,11 @@ dialog:popover-open {
   background-color: Canvas;
 }
 
+/* (helder: the top layer above the rest, in the order its elements opened, until it is painted as a layer of its own) */
+dialog:modal, :popover-open {
+  z-index: 2147483647;
+}
+
 :popover-open::backdrop {
   position: fixed;
   inset: 0;

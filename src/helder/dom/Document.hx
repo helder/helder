@@ -27,6 +27,9 @@ class Document extends Node {
 	var version = 0;
 	// (its live NodeIterators: the removing steps move them)
 	var iterators:Array<NodeIterator> = [];
+	// the top layer: its modal dialogs and open popovers, bottom to top (TopLayer)
+	public var topLayer(default, null):Array<Element> = [];
+	var watched = false;
 	// (its live Ranges: the tree's steps move them)
 	var ranges:Array<Range> = [];
 	// what shows this document (its window's Page): its layout, viewport and clipboard as a script reads them
