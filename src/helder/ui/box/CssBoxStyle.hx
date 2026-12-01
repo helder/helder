@@ -675,8 +675,12 @@ class CssBoxStyle extends BoxStyle {
 		r.intrinsicWidth = size("contain-intrinsic-width");
 		r.intrinsicHeight = size("contain-intrinsic-height");
 		r.pointerEvents = keyword("pointer-events");
-		var ta = computed.text("touch-action");
-		if (ta != "") r.touchAction = ta;
+		// (its keywords, read from the terms: serializing links the shorthands' writers)
+		var ta = [for (t in terms("touch-action")) switch t {
+			case Keyword(k) | Ident(k): k;
+			case _: continue;
+		}];
+		if (ta.length > 0) r.touchAction = ta.join(" ");
 		r.visibility = keyword("visibility");
 		r.scrollbarWidth = keyword("scrollbar-width");
 		r.contentNormal = keyword("content") == "normal";
