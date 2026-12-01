@@ -14,6 +14,7 @@ class View {
 			styleErrors();
 			world();
 		}},
+		{name: "ui-web", about: "helder.ui as wasm32-wasi in headless Chromium: the browser's scroll views and the text mirror", run: uiWeb},
 		{name: "ui-soft", about: "helder.ui drawn on the CPU, writing the goldens", run: uiSoft},
 		{name: "ui-draw", about: "helder.ui's GPU renderer against golden images", run: uiDraw}
 	];
@@ -70,6 +71,13 @@ class View {
 			for (s in f.not) if (r.log.indexOf(s) >= 0) throw new Failed('${f.main}: "$s" in its report:\n${r.log}');
 			Sys.println('${f.main}: ${f.says.join("; ")}');
 		}
+	}
+
+	// (the web's own scrolling and text input, end to end: a wheel scrolling a container through the browser's
+	// scroll view, keys typed into a field through the page's textarea mirror; one page, one process)
+	static function uiWeb() {
+		wasm("bin/web/WebPage.wasm", cps(["src", "tests/web"]).concat(["-main", "WebPage"]));
+		run(NODE, ["tests/web/web.mjs", "bin/web/WebPage.wasm"]);
 	}
 
 	static function uiPrograms() {
