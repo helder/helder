@@ -1,6 +1,6 @@
 package helder.ui.scroll.apple;
 
-import helder.os.apple.objc.*;
+import helder.platform.apple.objc.*;
 import hxmc.unsafe.*;
 
 // Ported from main's helder.ui.platform.apple.IosScroll (the node world's),

@@ -17,11 +17,11 @@ class Photos {
 		#if helder.headless
 		return null;
 		#elseif (hxmc.target == "wasm32-wasi")
-		return helder.os.web.Photos.take(front);
+		return helder.platform.web.Photos.take(front);
 		#elseif (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-		return helder.os.apple.Camera.take(front);
+		return helder.platform.apple.Camera.take(front);
 		#elseif (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		return helder.os.android.Camera.take(front);
+		return helder.platform.android.Camera.take(front);
 		#else
 		return null;
 		#end
@@ -34,11 +34,11 @@ class Photos {
 		#if helder.headless
 		return [];
 		#elseif (hxmc.target == "wasm32-wasi")
-		return helder.os.web.Photos.pick(max);
+		return helder.platform.web.Photos.pick(max);
 		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-		return helder.os.apple.ApplePhotos.pick(max);
+		return helder.platform.apple.ApplePhotos.pick(max);
 		#elseif (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		return helder.os.android.AndroidPhotos.pick(max);
+		return helder.platform.android.AndroidPhotos.pick(max);
 		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
 		return dialog();
 		#else
@@ -47,7 +47,7 @@ class Photos {
 	}
 
 	// (the desktop's open dialog, filtered to images: one)
-	@:allow(helder.os) static function dialog():Array<Bytes> {
+	@:allow(helder.os, helder.platform) static function dialog():Array<Bytes> {
 		var w = App.windows[0];
 		if (w == null) return [];
 		var path = FileDialog.pick(w, "Photos", [{name: "Images", extensions: ["jpg", "jpeg", "png", "gif", "webp", "heic", "tiff", "bmp"]}]);

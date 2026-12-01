@@ -1,7 +1,7 @@
 import helder.os.*;
-import helder.os.android.Jni;
-import helder.os.android.MainThread;
-import helder.os.android.TextInput;
+import helder.platform.android.Jni;
+import helder.platform.android.MainThread;
+import helder.platform.android.TextInput;
 
 // Text input in a window the program draws (NativeActivity's, as a drawn
 // UI has it) on Android (CI's android job, read from logcat by

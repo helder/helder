@@ -141,22 +141,22 @@ class Settings {
 		#if (target.name == "hxmc")
 		#if helder.headless
 		v.dark = App.prefersDark();
-		v.reducedMotion = helder.os.headless.Headless.run.reducedMotion;
+		v.reducedMotion = helder.platform.headless.Headless.run.reducedMotion;
 		v.orientation = windowOrientation();
 		#else
 		#if (!helder.os || helder.os == "web")
 		if (Platform.os() == Platform.WASI) {
-			var m = helder.os.web.Dom.settings();
+			var m = helder.platform.web.Dom.settings();
 			web(v, m);
 		} else
 		#end
 		if (!musl()) {
 			v.dark = App.prefersDark();
 			v.orientation = windowOrientation();
-			#if (!helder.os || helder.os == "macos" || helder.os == "ios") if (Platform.os() == Platform.MACOS) { if (Platform.apple() >= 1) helder.os.apple.Settings.ios(v) else helder.os.apple.Settings.mac(v); } else #end
-			#if (!helder.os || helder.os == "windows") if (Platform.os() == Platform.WINDOWS) helder.os.windows.Settings.read(v) else #end
-			#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) helder.os.android.Settings.read(v) else #end
-			#if (!helder.os || helder.os == "linux") helder.os.linux.Settings.read(v); #else {} #end
+			#if (!helder.os || helder.os == "macos" || helder.os == "ios") if (Platform.os() == Platform.MACOS) { if (Platform.apple() >= 1) helder.platform.apple.Settings.ios(v) else helder.platform.apple.Settings.mac(v); } else #end
+			#if (!helder.os || helder.os == "windows") if (Platform.os() == Platform.WINDOWS) helder.platform.windows.Settings.read(v) else #end
+			#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) helder.platform.android.Settings.read(v) else #end
+			#if (!helder.os || helder.os == "linux") helder.platform.linux.Settings.read(v); #else {} #end
 		}
 		#end
 		#elseif js

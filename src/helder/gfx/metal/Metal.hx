@@ -2,7 +2,7 @@ package helder.gfx.metal;
 
 import hxmc.unsafe.*;
 
-// Metal (the framework's one C function; the rest are messages, helder.os.apple.objc.Msg) and
+// Metal (the framework's one C function; the rest are messages, helder.platform.apple.objc.Msg) and
 // the structs its methods take by value.
 @:hxmc.c @:hxmc.lib("/System/Library/Frameworks/Metal.framework/Metal") extern class Metal {
 	static function MTLCreateSystemDefaultDevice():Ptr;

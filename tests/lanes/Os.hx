@@ -90,10 +90,10 @@ class Os {
 		if ([for (x in WAYLAND_XML) if (!FileSystem.exists(x)) x].length == 0) {
 			if (FileSystem.exists("bin/wayland/protocol")) rmrf("bin/wayland/protocol");
 			mkdirs("bin/wayland/protocol");
-			run(TOOL, MARKUP.concat(["-cp", "src", "-cp", "tools", "--run", "helder.os.linux.wayland.Scanner", "bin/wayland/protocol"].concat(WAYLAND_XML)));
+			run(TOOL, MARKUP.concat(["-cp", "src", "-cp", "tools", "--run", "helder.platform.linux.wayland.Scanner", "bin/wayland/protocol"].concat(WAYLAND_XML)));
 			for (f in FileSystem.readDirectory("bin/wayland/protocol"))
-				if (File.getContent('bin/wayland/protocol/$f') != File.getContent('src/helder/os/linux/wayland/protocol/$f'))
-					throw new Failed('src/helder/os/linux/wayland/protocol/$f differs from what the scanner makes of the system\'s XML (bin/wayland/protocol/$f)');
+				if (File.getContent('bin/wayland/protocol/$f') != File.getContent('src/helder/platform/linux/wayland/protocol/$f'))
+					throw new Failed('src/helder/platform/linux/wayland/protocol/$f differs from what the scanner makes of the system\'s XML (bin/wayland/protocol/$f)');
 			Sys.println("wayland: the bindings are the scanner's of the system's XML");
 		} else Sys.println("wayland: no wayland-protocols XML here: the bindings not compared");
 		if (!GFX_TARGET.startsWith("linux-")) {

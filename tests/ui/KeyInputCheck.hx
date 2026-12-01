@@ -1,6 +1,6 @@
 import helder.os.*;
-import helder.os.linux.x11.Xlib;
-import helder.os.apple.objc.*;
+import helder.platform.linux.x11.Xlib;
+import helder.platform.apple.objc.*;
 import hxmc.Platform;
 import hxmc.unsafe.*;
 

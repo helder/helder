@@ -2,7 +2,7 @@ package helder.ui.scroll.apple;
 
 import haxe.io.Bytes;
 import helder.image.Image;
-import helder.os.apple.objc.*;
+import helder.platform.apple.objc.*;
 import hxmc.unsafe.*;
 
 // macOS's own scrollers drawn into a page (Page.scrollbarArt): an

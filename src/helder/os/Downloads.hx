@@ -39,7 +39,7 @@ class Downloads {
 		#if (hxmc.target == "wasm32-wasi")
 		Arena.scoped(a -> {
 			var n = a.cstring(name), t = a.cstring(type);
-			helder.os.web.Dom.download(n, hxmc.ReadOnlySpan.ofBytes(data), data.length, t);
+			helder.platform.web.Dom.download(n, hxmc.ReadOnlySpan.ofBytes(data), data.length, t);
 		});
 		#end
 	}

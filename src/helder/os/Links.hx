@@ -1,13 +1,13 @@
 package helder.os;
 
 #if (!helder.os || helder.os == "android")
-import helder.os.android.Jni;
+import helder.platform.android.Jni;
 #end
 #if (!helder.os || helder.os == "macos" || helder.os == "ios")
-import helder.os.apple.objc.*;
+import helder.platform.apple.objc.*;
 #end
 #if (!helder.os || helder.os == "web")
-import helder.os.web.Dom;
+import helder.platform.web.Dom;
 #end
 import hxmc.Platform;
 import hxmc.unsafe.*;
@@ -58,7 +58,7 @@ class Links {
 			if (Platform.apple() == 0) ok = Msg.bPtr(Msg.id(ObjC.cls("NSWorkspace"), ObjC.sel("sharedWorkspace")), ObjC.sel("openURL:"), u);
 			#if (!helder.os || helder.os == "ios")
 			else {
-				var host = helder.os.apple.IosWindow.controllerNow();
+				var host = helder.platform.apple.IosWindow.controllerNow();
 				var safari = inApp && !host.isNull() ? safariClass() : Ptr.nil();
 				// (SFSafariViewController takes http and https only)
 				var web = StringTools.startsWith(url, "https://") || StringTools.startsWith(url, "http://");
@@ -98,8 +98,8 @@ class Links {
 	#if (!helder.os || helder.os == "android")
 	// (the activity's startActivity of an ACTION_VIEW intent, on Java's main thread)
 	static function android(url:String):Bool {
-		helder.os.android.MainThread.post(() -> {
-			if (helder.os.android.Activity.activity.isNull()) return;
+		helder.platform.android.MainThread.post(() -> {
+			if (helder.platform.android.Activity.activity.isNull()) return;
 			var uri = Jni.cls("android.net.Uri"), intent = Jni.cls("android.content.Intent");
 			var u = Jni.staticObj(uri, Jni.staticMethod(uri, "parse", "(Ljava/lang/String;)Landroid/net/Uri;"), Jni.string(url).toI64());
 			var i = Jni.newObject(intent, Jni.method(intent, "<init>", "(Ljava/lang/String;Landroid/net/Uri;)V"), Jni.string("android.intent.action.VIEW").toI64(),

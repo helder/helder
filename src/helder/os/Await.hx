@@ -8,7 +8,7 @@ import helder.async.Loop;
 // start gets the function to call with it, which resumes the coroutine on
 // its own loop, held meanwhile.
 class Await {
-	@:coroutine @:allow(helder.os) static function answer<T>(start:(T->Void)->Void):T {
+	@:coroutine @:allow(helder.os, helder.platform) static function answer<T>(start:(T->Void)->Void):T {
 		var loop = Loop.current();
 		return Async.suspend(cont -> {
 			var done = false;

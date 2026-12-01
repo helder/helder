@@ -26,11 +26,11 @@ class Location {
 		#if helder.headless
 		return null;
 		#elseif (hxmc.target == "wasm32-wasi")
-		return helder.os.web.Location.current(precise);
+		return helder.platform.web.Location.current(precise);
 		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-		return helder.os.apple.Location.current(precise);
+		return helder.platform.apple.Location.current(precise);
 		#elseif (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		return helder.os.android.AndroidLocation.current(precise);
+		return helder.platform.android.AndroidLocation.current(precise);
 		#else
 		return null;
 		#end
@@ -40,28 +40,28 @@ class Location {
 	@:typescript @:helder.permission("location") public static function watch(f:GeoPosition->Void, ?options:{?precise:Bool}):Void->Void {
 		var precise = options?.precise ?? true;
 		#if (!helder.headless && hxmc.target == "wasm32-wasi")
-		var id = helder.os.web.Location.watch(precise, f);
-		return () -> helder.os.web.Location.stop(id);
+		var id = helder.platform.web.Location.watch(precise, f);
+		return () -> helder.platform.web.Location.stop(id);
 		#elseif (!helder.headless && (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64"))
 		var id = 0, stopped = false;
 		helder.async.Async.launch(_ -> {
-			if (helder.os.apple.Location.bundled() && helder.os.apple.Permissions.request(Permissions.Permission.Location) == Granted && !stopped)
-				id = helder.os.apple.Location.start(precise, f);
+			if (helder.platform.apple.Location.bundled() && helder.platform.apple.Permissions.request(Permissions.Permission.Location) == Granted && !stopped)
+				id = helder.platform.apple.Location.start(precise, f);
 		});
 		return () -> {
 			stopped = true;
-			if (id != 0) helder.os.apple.Location.stop(id);
+			if (id != 0) helder.platform.apple.Location.stop(id);
 		};
 		#elseif (!helder.headless && (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64"))
 		var id = 0, stopped = false, loop = helder.async.Loop.current();
 		helder.async.Async.launch(_ -> {
-			if (helder.os.android.AndroidLocation.allowed(precise) && !stopped)
-				helder.os.android.MainThread.run(() -> id = helder.os.android.AndroidLocation.start(precise, true, p -> if (p != null) loop.post(() -> if (!stopped) f(p))));
+			if (helder.platform.android.AndroidLocation.allowed(precise) && !stopped)
+				helder.platform.android.MainThread.run(() -> id = helder.platform.android.AndroidLocation.start(precise, true, p -> if (p != null) loop.post(() -> if (!stopped) f(p))));
 		});
 		return () -> {
 			stopped = true;
 			var watch = id;
-			if (watch != 0) helder.os.android.MainThread.post(() -> helder.os.android.AndroidLocation.stop(watch));
+			if (watch != 0) helder.platform.android.MainThread.post(() -> helder.platform.android.AndroidLocation.stop(watch));
 		};
 		#else
 		return () -> {};

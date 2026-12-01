@@ -1,6 +1,6 @@
 package helder.ui.access.apple;
 
-import helder.os.apple.objc.*;
+import helder.platform.apple.objc.*;
 import helder.ui.access.AccessNode;
 import helder.ui.access.AccessTree;
 import helder.ui.access.Role;

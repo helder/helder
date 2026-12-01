@@ -6,9 +6,9 @@ import helder.store.Purchases.Product;
 import haxe.io.Bytes;
 import helder.store.Purchases;
 #if (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-import helder.os.android.Jni;
-import helder.os.android.MainThread;
-import helder.os.android.Native.JniFast;
+import helder.platform.android.Jni;
+import helder.platform.android.MainThread;
+import helder.platform.android.Native.JniFast;
 import hxmc.NativeThread;
 import hxmc.unsafe.*;
 #end

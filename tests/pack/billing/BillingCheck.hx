@@ -1,6 +1,6 @@
 import helder.store.Purchases;
 #if (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-import helder.os.android.Jni;
+import helder.platform.android.Jni;
 import helder.store.android.AndroidPurchases as P;
 #end
 
@@ -20,7 +20,7 @@ import helder.store.android.AndroidPurchases as P;
 class BillingCheck {
 	static function main() {
 		#if (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		helder.os.android.Activity.link();
+		helder.platform.android.Activity.link();
 		Sys.println("billing: started");
 		var finished = false;
 		helder.async.Async.launch(_ -> {
@@ -36,7 +36,7 @@ class BillingCheck {
 		var loop = helder.async.Loop.current(), t0 = haxe.Timer.stamp();
 		while (!finished && haxe.Timer.stamp() - t0 < 60) {
 			loop.turn(0);
-			helder.os.android.MainThread.wait(0.05);
+			helder.platform.android.MainThread.wait(0.05);
 		}
 		Sys.println(finished ? "billing: done" : "billing: no answer in 60 s");
 		#else
@@ -61,7 +61,7 @@ class BillingCheck {
 	@:access(helder.store.android.AndroidPurchases) @:hxmc.unsafe(gc)
 	static function fixtures():String {
 		var said = [];
-		helder.os.android.MainThread.run(() -> try {
+		helder.platform.android.MainThread.run(() -> try {
 			var pd = Jni.cls("com.android.billingclient.api.ProductDetails"), pc = Jni.cls("com.android.billingclient.api.Purchase");
 			var made = [for (json in [INAPP, SUBS]) Jni.newObject(pd, Jni.method(pd, "<init>", "(Ljava/lang/String;)V"), Jni.string(json).toI64())];
 			for (d in made) {

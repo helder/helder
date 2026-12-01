@@ -1,6 +1,6 @@
 package helder.ui.access.linux;
 
-import helder.os.linux.DBus;
+import helder.platform.linux.DBus;
 import helder.ui.access.AccessAction;
 import helder.ui.access.AccessNode;
 import helder.ui.access.AccessTree;
@@ -10,7 +10,7 @@ import hxmc.unsafe.*;
 // The UiWindows' accessibility trees on Linux (AT-SPI 2, over D-Bus), for
 // Orca and the other assistive technology: the process connects to the
 // accessibility bus (its address from the session bus's org.a11y.Bus, or
-// AT_SPI_BUS_ADDRESS) with helder's own D-Bus client (helder.os.linux.DBus),
+// AT_SPI_BUS_ADDRESS) with helder's own D-Bus client (helder.platform.linux.DBus),
 // embeds its application in the registry's desktop and answers for the
 // objects under /org/a11y/atspi/accessible: root (the application), and
 // each node by its id (a window's root node is its frame, named by its
@@ -385,11 +385,11 @@ class Access {
 		var k = ui.width > 0 ? window.surface.width / ui.width : 1.0;
 		var ox = 0, oy = 0;
 		// (X11's screen; Wayland has none: the window's)
-		if (coords == 0 && Std.isOfType(@:privateAccess window.native, helder.os.linux.x11.X11Window)) {
+		if (coords == 0 && Std.isOfType(@:privateAccess window.native, helder.platform.linux.x11.X11Window)) {
 			var d = window.surface.display;
 			Arena.scoped(a -> {
 				var x:Ptr<Int32> = a.alloc(4), y:Ptr<Int32> = a.alloc(4), child:Ptr<Int64> = a.alloc(8);
-				if (helder.os.linux.x11.Xlib.XTranslateCoordinates(d, window.surface.handle.toI64(), helder.os.linux.x11.Xlib.XDefaultRootWindow(d), 0, 0, x, y, child) != 0) {
+				if (helder.platform.linux.x11.Xlib.XTranslateCoordinates(d, window.surface.handle.toI64(), helder.platform.linux.x11.Xlib.XDefaultRootWindow(d), 0, 0, x, y, child) != 0) {
 					ox = x.value;
 					oy = y.value;
 				}

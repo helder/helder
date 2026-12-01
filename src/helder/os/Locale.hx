@@ -40,7 +40,7 @@ class Locale {
 		#if (target.name == "hxmc")
 		#if (!helder.os || helder.os == "web")
 		if (Platform.os() == Platform.WASI) {
-			helder.os.locale.web.Locale.watch(refresh);
+			helder.platform.web.Locale.watch(refresh);
 		} else
 		#end
 		#if !helder.headless
@@ -65,15 +65,15 @@ class Locale {
 		var tags = [];
 		#if (target.name == "hxmc")
 		if (Platform.os() == Platform.WASI) {
-			#if (!helder.os || helder.os == "web") tags = helder.os.locale.web.Locale.preferred(); #end
+			#if (!helder.os || helder.os == "web") tags = helder.platform.web.Locale.preferred(); #end
 		} else if (Platform.os() == Platform.WINDOWS) {
-			#if (!helder.os || helder.os == "windows") tags = helder.os.locale.windows.Locale.preferred(); #end
+			#if (!helder.os || helder.os == "windows") tags = helder.platform.windows.Locale.preferred(); #end
 		} else if (Platform.os() == Platform.MACOS) {
 			#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-			tags = helder.os.locale.apple.Locale.preferred();
+			tags = helder.platform.apple.Locale.preferred();
 			#end
 		} else if (Platform.target() >= 9) {
-			#if (!helder.os || helder.os == "android") tags = helder.os.android.AndroidLocale.preferred(); #end
+			#if (!helder.os || helder.os == "android") tags = helder.platform.android.AndroidLocale.preferred(); #end
 		} else {
 			tags = LocaleFallback.preferred(Sys.getEnv);
 		}

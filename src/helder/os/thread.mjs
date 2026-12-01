@@ -22,7 +22,7 @@
 // OffscreenCanvas, WebGL2 in one; imports given as URLs; a module that imports nothing
 // only the page has (PAGE_ONLY: audio's AudioContext, helder.web's DOM,
 // helder.media's <video> element, helder.canvas's Canvas 2D: Chromium's
-// OffscreenCanvas clips without antialiasing; helder.os.web.WebFolders'
+// OffscreenCanvas clips without antialiasing; helder.platform.web.WebFolders'
 // folder picker and drops); no option that is the
 // page's own (audioContext, track, gpu). One window: a second one gets no
 // canvas.

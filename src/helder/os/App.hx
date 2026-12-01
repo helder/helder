@@ -2,27 +2,27 @@ package helder.os;
 
 import helder.async.Driven;
 #if (!helder.os || helder.os == "android")
-import helder.os.android.AndroidWindow;
+import helder.platform.android.AndroidWindow;
 #end
 #if (!helder.os || helder.os == "macos")
-import helder.os.apple.MacWindow;
+import helder.platform.apple.MacWindow;
 #end
 #if (!helder.os || helder.os == "macos" || helder.os == "ios")
-import helder.os.apple.objc.Runtime;
+import helder.platform.apple.objc.Runtime;
 #end
 #if (!helder.os || helder.os == "ios")
-import helder.os.apple.IosApp;
-import helder.os.apple.IosWindow;
+import helder.platform.apple.IosApp;
+import helder.platform.apple.IosWindow;
 #end
 #if (!helder.os || helder.os == "web")
-import helder.os.web.CanvasWindow;
+import helder.platform.web.CanvasWindow;
 #end
 #if (!helder.os || helder.os == "windows")
-import helder.os.windows.WinWindow;
+import helder.platform.windows.WinWindow;
 #end
 #if (!helder.os || helder.os == "linux")
-import helder.os.linux.x11.X11Window;
-import helder.os.linux.wayland.WaylandWindow;
+import helder.platform.linux.x11.X11Window;
+import helder.platform.linux.wayland.WaylandWindow;
 #end
 import hxmc.Platform;
 import hxmc.unsafe.*;
@@ -37,15 +37,15 @@ import hxmc.unsafe.*;
 // loop is then a frame of
 // requestAnimationFrame (CanvasWindow). A frame with nothing to draw calls
 // wait, so that an idle app sleeps until the system has an event for it.
-// On Android the loop runs on the program's own thread (helder.os.android:
+// On Android the loop runs on the program's own thread (helder.platform.android:
 // NativeActivity's callbacks reach it through the thread's looper), and a
 // frame is drawn only while the activity has its window and is not paused
 // (otherwise the loop sleeps in the looper). On iOS the program runs inside
-// UIKit's loop (helder.os.apple.IosApp): each turn runs the main run loop
+// UIKit's loop (helder.platform.apple.IosApp): each turn runs the main run loop
 // without waiting, and draws only while the app is active (not in the
 // background, nor inactive: otherwise it sleeps in the run loop). On both
 // the frames are the display's: a turn that may draw asks for the next
-// vsync (Android's Choreographer, helder.os.android.Vsync; iOS's
+// vsync (Android's Choreographer, helder.platform.android.Vsync; iOS's
 // CADisplayLink) and sleeps until it comes (or an event does), then the
 // next turn draws the frame, App.frame its vsync's time. A frame that
 // waits (App.wait: nothing to draw) asks for none until it has slept, so
@@ -95,7 +95,7 @@ class App {
 	public static var onBackground:Null<Void->Void> = null;
 	public static var onForeground:Null<Void->Void> = null;
 
-	@:allow(helder.os) static function lifecycle(away:Bool) {
+	@:allow(helder.os, helder.platform) static function lifecycle(away:Bool) {
 		if (away == background) return;
 		background = away;
 		settingsAt = 0;
@@ -123,7 +123,7 @@ class App {
 	// is left, the loop doesn't sleep (a long document laid out to its end)
 	public static final tasks:Array<Void->Bool> = [];
 
-	@:allow(helder.os) static function lowMemory() {
+	@:allow(helder.os, helder.platform) static function lowMemory() {
 		helder.async.Errors.guard(() -> {
 			if (onLowMemory != null) onLowMemory();
 			helder.view.graph.Graph.flush();
@@ -131,7 +131,7 @@ class App {
 		}, "event");
 	}
 
-	@:allow(helder.os) static function trim() {
+	@:allow(helder.os, helder.platform) static function trim() {
 		for (t in trims)
 			t();
 		#if (target.name == "hxmc")
@@ -173,7 +173,7 @@ class App {
 		return f;
 	}
 
-	@:allow(helder.os) static function open(paths:Array<String>) {
+	@:allow(helder.os, helder.platform) static function open(paths:Array<String>) {
 		if (paths.length == 0) return;
 		if (onOpen != null) onOpen(paths) else for (p in paths) opened.push(p);
 	}
@@ -186,7 +186,7 @@ class App {
 	public static var backDepth(default, set):Int = 0;
 
 	// (the browser's history: CanvasWindow's, told whether deep)
-	@:allow(helder.os) static var backHistory:Null<Bool->Void> = null;
+	@:allow(helder.os, helder.platform) static var backHistory:Null<Bool->Void> = null;
 
 	static function set_backDepth(n:Int) {
 		if (n < 0) n = 0;
@@ -197,7 +197,7 @@ class App {
 	}
 
 	// the system's back, asked of onBack: whether the app took it
-	@:allow(helder.os) static function back():Bool {
+	@:allow(helder.os, helder.platform) static function back():Bool {
 		var f = onBack;
 		if (f == null) return false;
 		var taken = false;
@@ -257,7 +257,7 @@ class App {
 
 	// one turn of the loop: false once it has ended; a turn done early, after
 	// enough was allocated, a full collection after it (collectIdle)
-	@:allow(helder.os) static function turn(onFrame:Void->Void, onEvent:Event->Void):Bool {
+	@:allow(helder.os, helder.platform) static function turn(onFrame:Void->Void, onEvent:Event->Void):Bool {
 		var started = haxe.Timer.stamp();
 		var going = turnOnce(onFrame, onEvent);
 		if (going) {
@@ -316,15 +316,15 @@ class App {
 		// (a headless run: the script's events, then a frame at the run's virtual time, its outputs taken)
 		if (!running || windows.length == 0) {
 			running = false;
-			helder.os.headless.Headless.run.finish();
+			helder.platform.headless.Headless.run.finish();
 			return false;
 		}
 		Pointers.step();
-		helder.os.headless.Headless.run.events(onEvent);
+		helder.platform.headless.Headless.run.events(onEvent);
 		// (a run on the virtual clock: the jobs handed to the pool so far land
 		// in this frame, whatever the machine's speed, not when their threads
 		// happen to end; serve's frames are the machine's clock's)
-		if (helder.os.headless.Headless.run.serve == null) {
+		if (helder.platform.headless.Headless.run.serve == null) {
 			var l = MainLoop.main;
 			if (l != null) l.settle();
 		}
@@ -332,14 +332,14 @@ class App {
 		if (running && windows.length > 0) {
 			frame.tick(helder.async.Time.now, false);
 			onFrame();
-			if (!helder.os.headless.Headless.run.framed()) running = false;
+			if (!helder.platform.headless.Headless.run.framed()) running = false;
 		}
 		#if hxmc.dev helder.dev.Hot.framed(); #end return true; // (a dev build's frame: helder.dev.Literals' patches)
 		#end
 		if (!running || windows.length == 0) {
 			running = false;
 			// (Android: the vsync asked for comes first, its callback this build's code)
-			#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) helder.os.android.Vsync.drain(); #end
+			#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) helder.platform.android.Vsync.drain(); #end
 			return false;
 		}
 		// (the pointers' motion and presses from this turn's events on)
@@ -362,11 +362,11 @@ class App {
 				if (!AndroidWindow.drawable()) {
 					frame.pause();
 					AndroidWindow.wait(bounded(settingsWait(-1)));
-				} else if (helder.os.android.Vsync.ready()) {
-					frame.tick(helder.os.android.Vsync.take(), true);
+				} else if (helder.platform.android.Vsync.ready()) {
+					frame.tick(helder.platform.android.Vsync.take(), true);
 					onFrame();
 				} else {
-					helder.os.android.Vsync.request();
+					helder.platform.android.Vsync.request();
 					AndroidWindow.wait(bounded(-1));
 				}
 			}
@@ -521,17 +521,17 @@ class App {
 	// (Settings.dark's source: the system's appearance, asked now)
 	@:noCompletion public static function prefersDark():Bool {
 		#if helder.headless
-		return helder.os.headless.Headless.run.dark;
+		return helder.platform.headless.Headless.run.dark;
 		#end
-		#if (!helder.os || helder.os == "web") if (Platform.os() == 3) return helder.os.web.Dom.prefers_dark() == 1; #end
+		#if (!helder.os || helder.os == "web") if (Platform.os() == 3) return helder.platform.web.Dom.prefers_dark() == 1; #end
 		#if (!helder.os || helder.os == "ios") if (Platform.apple() >= 1) return IosWindow.dark(); #end
 		#if (!helder.os || helder.os == "macos")
 		if (Platform.os() == 1) {
-			var key = helder.os.apple.objc.ObjC.str("AppleInterfaceStyle");
-			var v = helder.os.apple.objc.Msg.idPtr(helder.os.apple.objc.Msg.id(helder.os.apple.objc.ObjC.cls("NSUserDefaults"), helder.os.apple.objc.ObjC.sel("standardUserDefaults")),
-				helder.os.apple.objc.ObjC.sel("stringForKey:"), key);
-			helder.os.apple.objc.ObjC.release(key);
-			var s = v.isNull() ? null : helder.os.apple.objc.ObjC.string(v);
+			var key = helder.platform.apple.objc.ObjC.str("AppleInterfaceStyle");
+			var v = helder.platform.apple.objc.Msg.idPtr(helder.platform.apple.objc.Msg.id(helder.platform.apple.objc.ObjC.cls("NSUserDefaults"), helder.platform.apple.objc.ObjC.sel("standardUserDefaults")),
+				helder.platform.apple.objc.ObjC.sel("stringForKey:"), key);
+			helder.platform.apple.objc.ObjC.release(key);
+			var s = v.isNull() ? null : helder.platform.apple.objc.ObjC.string(v);
 			return s != null && s.toLowerCase() == "dark";
 		}
 		#end
@@ -541,7 +541,7 @@ class App {
 			size.value = 4;
 			// (HKEY_CURRENT_USER, RRF_RT_REG_DWORD)
 			var hkcu = Ptr.ofI64(haxe.Int64.make(0xFFFFFFFF, 0x80000001));
-			var r = helder.os.windows.User32.Advapi32.RegGetValueW(hkcu, a.wstring("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+			var r = helder.platform.windows.User32.Advapi32.RegGetValueW(hkcu, a.wstring("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
 				a.wstring("AppsUseLightTheme"), 0x10, Ptr.nil(), data, size);
 			r == 0 && data.value == 0;
 		});

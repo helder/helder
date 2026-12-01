@@ -117,7 +117,7 @@ class Files {
 	// f with the APK's file mapped (AASSET_MODE_BUFFER: the stored entry
 	// mapped in place), closed after
 	@:hxmc.unsafe(gc) static function mapped(key:String, f:(Ptr, Int) -> Void) {
-		var a = helder.os.android.Activity.activity;
+		var a = helder.platform.android.Activity.activity;
 		var m = a.isNull() ? Ptr.nil() : Mem.getPtr(a, 64); // ANativeActivity.assetManager
 		if (m.isNull()) throw 'helder.asset: $key: no activity (Android\'s assets come with it)';
 		var asset = Arena.scopedValue(ar -> AssetManager.AAssetManager_open(m, ar.cstring(key), 3));

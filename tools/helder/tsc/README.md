@@ -405,7 +405,7 @@ functions. Pointers are numbers; `native.string`, `native.bytes`,
   the module its host imports it from.
 - `native.objc({class, lib, statics, methods})`: messages through
   objc_msgSend's address (dlsym's), one indirect C signature per shape as
-  helder.os.apple.objc.Msg's, to the class (objc_getClass) or the first argument;
+  helder.platform.apple.objc.Msg's, to the class (objc_getClass) or the first argument;
   a key's selector its name with each `_` a colon (a quoted key as it is);
   the class and the selectors found once; `lib` a framework loaded with
   the program.
@@ -419,7 +419,7 @@ functions. Pointers are numbers; `native.string`, `native.bytes`,
   class's methods (`new` a constructor) and fields' reads by their JNI
   descriptors, made from the annotations, each ID found once; called
   through JNIEnv's table (the program's thread attached to the
-  activity's VM: `Script`'s ScriptJni, as helder.os.android.Jni's are the
+  activity's VM: `Script`'s ScriptJni, as helder.platform.android.Jni's are the
   main thread's) with their arguments as jvalues (`Call<T>MethodA`); a
   Java exception thrown with its text; strings as java.lang.Strings. Such
   a program's main keeps its thread's own stack, as one of hxmc's Java

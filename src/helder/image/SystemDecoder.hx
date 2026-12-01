@@ -1,8 +1,8 @@
 package helder.image;
 
 #if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-import helder.os.apple.objc.CGRect;
-import helder.os.apple.objc.Runtime;
+import helder.platform.apple.objc.CGRect;
+import helder.platform.apple.objc.Runtime;
 import hxmc.unsafe.Arena;
 import hxmc.unsafe.IoBuffer;
 import hxmc.unsafe.Mem;

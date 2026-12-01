@@ -2,7 +2,7 @@ package helder.media.apple;
 
 import haxe.io.Bytes;
 import helder.media.apple.CoreMedia;
-import helder.os.apple.objc.*;
+import helder.platform.apple.objc.*;
 import hxmc.Platform;
 import hxmc.unsafe.*;
 

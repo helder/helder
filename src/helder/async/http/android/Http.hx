@@ -6,7 +6,7 @@ import haxe.io.Bytes;
 import helder.async.*;
 import helder.async.http.Client.Reply;
 import helder.async.http.Client.RequestOptions;
-import helder.os.android.Jni;
+import helder.platform.android.Jni;
 import hxmc.unsafe.*;
 import helder.async.Errors;
 
@@ -425,7 +425,7 @@ private class Worker {
 private class Java {
 	// (f on this thread attached to the VM: detached after, if it was not before)
 	public static function attached<T>(f:Ptr->T):T {
-		var vm = Mem.getPtr(helder.os.android.Activity.activity, 8), out:Ptr<Ptr> = LibC.malloc(8);
+		var vm = Mem.getPtr(helder.platform.android.Activity.activity, 8), out:Ptr<Ptr> = LibC.malloc(8);
 		var attach = JavaVm.GetEnv(vm, out, 0x10006) != 0;
 		if (attach && JavaVm.AttachCurrentThread(vm, out, Ptr.nil()) != 0) {
 			LibC.free(out);

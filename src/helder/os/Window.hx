@@ -1,23 +1,23 @@
 package helder.os;
 
 #if (!helder.os || helder.os == "android")
-import helder.os.android.AndroidWindow;
+import helder.platform.android.AndroidWindow;
 #end
 #if (!helder.os || helder.os == "macos")
-import helder.os.apple.MacWindow;
+import helder.platform.apple.MacWindow;
 #end
 #if (!helder.os || helder.os == "ios")
-import helder.os.apple.IosWindow;
+import helder.platform.apple.IosWindow;
 #end
 #if (!helder.os || helder.os == "web")
-import helder.os.web.CanvasWindow;
+import helder.platform.web.CanvasWindow;
 #end
 #if (!helder.os || helder.os == "windows")
-import helder.os.windows.WinWindow;
+import helder.platform.windows.WinWindow;
 #end
 #if ((!helder.os || helder.os == "linux") && !helder.headless)
-import helder.os.linux.x11.X11Window;
-import helder.os.linux.wayland.WaylandWindow;
+import helder.platform.linux.x11.X11Window;
+import helder.platform.linux.wayland.WaylandWindow;
 #end
 import helder.os.TitleBar;
 import helder.view.graph.Graph;
@@ -27,14 +27,14 @@ import hxmc.Platform;
 
 // A top-level window, its size in points (pixels on X11). Its Surface
 // carries the native handles for helder.gfx, its size in pixels. Cocoa on
-// macOS (helder.os.apple.MacWindow), Win32 on Windows
-// (helder.os.windows.WinWindow), a canvas in the browser (WebAssembly:
-// helder.os.web.CanvasWindow, its size in CSS pixels), X11 elsewhere
-// (helder.os.linux.x11.X11Window); on Android the activity's window
-// (helder.os.android.AndroidWindow: full screen, one per app, the size and
-// title the system's), on iOS a UIWindow (helder.os.apple.IosWindow: the
+// macOS (helder.platform.apple.MacWindow), Win32 on Windows
+// (helder.platform.windows.WinWindow), a canvas in the browser (WebAssembly:
+// helder.platform.web.CanvasWindow, its size in CSS pixels), X11 elsewhere
+// (helder.platform.linux.x11.X11Window); on Android the activity's window
+// (helder.platform.android.AndroidWindow: full screen, one per app, the size and
+// title the system's), on iOS a UIWindow (helder.platform.apple.IosWindow: the
 // same); on Linux with WAYLAND_DISPLAY set, Wayland's
-// (helder.os.linux.wayland.WaylandWindow; X11 where it cannot connect, or HELDER_X11=1).
+// (helder.platform.linux.wayland.WaylandWindow; X11 where it cannot connect, or HELDER_X11=1).
 class Window {
 	@:typescript public final surface:Surface;
 	// its title bar's text (the browser: the page's title)
@@ -47,11 +47,11 @@ class Window {
 	final native:Any;
 
 	// (a build for a headless run, -D helder.headless: every window a
-	// helder.os.headless.HeadlessWindow, the others' code not linked)
+	// helder.platform.headless.HeadlessWindow, the others' code not linked)
 	static inline final HEADLESS = #if helder.headless true #else false #end;
 
 	#if (!helder.os || helder.headless)
-	inline function headless():helder.os.headless.HeadlessWindow
+	inline function headless():helder.platform.headless.HeadlessWindow
 		return cast native;
 	#end
 
@@ -72,7 +72,7 @@ class Window {
 	// the window's buttons in the app's layout); given when it is made
 	public final titlebar:TitleBar;
 	// (transparent as it was asked for: what the platform's window reads)
-	@:allow(helder.os) final clear:Bool;
+	@:allow(helder.os, helder.platform) final clear:Bool;
 
 	// a window made from its options (WindowOptions: its title, its size, its
 	// title bar, whether it is transparent)
@@ -83,7 +83,7 @@ class Window {
 		clear = options.transparent == true;
 		#if (!helder.os || helder.headless)
 		if (HEADLESS) {
-			native = new helder.os.headless.HeadlessWindow(this, width, height);
+			native = new helder.platform.headless.HeadlessWindow(this, width, height);
 			surface = headless().surface;
 			App.windows.push(this);
 			return;
@@ -189,7 +189,7 @@ class Window {
 		return keyboardHeight;
 
 	// (the platform's window: the keyboard's height now, in points)
-	@:allow(helder.os) function keyboardChanged(points:Float, duration:Float) {
+	@:allow(helder.os, helder.platform) function keyboardChanged(points:Float, duration:Float) {
 		if (points == keyboardHeight.peek()) return;
 		keyboardDuration = duration;
 		keyboardHeight(points);
@@ -530,19 +530,19 @@ class Window {
 	// its composition and candidates there. In the browser keys then reach an
 	// input element of the page, on macOS through a text view (NSTextInputClient)
 	// at the caret: their compositions as TextEditing events; on Windows
-	// through TSF (helder.os.windows.Tsf: its document the field's,
+	// through TSF (helder.platform.windows.Tsf: its document the field's,
 	// textContext), the composition as TextEditing, the candidates below the
 	// caret (where TSF is not there, the IME's own windows placed: imm32);
 	// on Wayland through text-input-unstable-v3 (WaylandTextInput: the
 	// caret's rectangle, the field's text, its compositions as TextEditing);
 	// X11's input method keeps its own place;
 	// Android shows the soft keyboard, its input method through a hidden
-	// EditText (helder.os.android.TextInput, once enabled), compositions as
+	// EditText (helder.platform.android.TextInput, once enabled), compositions as
 	// TextEditing; iOS its keyboard, the view's UIKeyInput (no compositions)
 	@:noCompletion public function startTextInput(x:Int, y:Int, width:Int, height:Int) {
 		if (closed) return;
 		typing = true;
-		#if (!helder.os || helder.headless) if (HEADLESS) helder.os.headless.Headless.run.textInputAt(x, y, width, height) else #end
+		#if (!helder.os || helder.headless) if (HEADLESS) helder.platform.headless.Headless.run.textInputAt(x, y, width, height) else #end
 		#if (!helder.os || helder.os == "web") if (Platform.os() == 3) web().textInput(true, x, y, width, height) else #end
 		#if (!helder.os || helder.os == "windows") if (Platform.os() == 2) win().textInputArea(x, y, width, height) else #end
 		#if (!helder.os || helder.os == "ios") if (Platform.apple() >= 1) ios().textInput(true) else #end
@@ -554,7 +554,7 @@ class Window {
 	// the text around where text is typed (a text field's text and its
 	// selection, UTF-16 indices), what an input method reads and edits:
 	// Windows' TSF document, Wayland's surrounding text (text-input-v3),
-	// Android's InputConnection (helder.os.android.TextInput);
+	// Android's InputConnection (helder.platform.android.TextInput);
 	// multiline (a text area) and secret (a password: no text given, input
 	// methods told) its kind. Given after startTextInput, again whenever it
 	// changes; the input method's edits of it come as TextReplace (and

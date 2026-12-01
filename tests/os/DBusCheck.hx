@@ -1,5 +1,5 @@
-import helder.os.linux.DBus;
-import helder.os.linux.Portal;
+import helder.platform.linux.DBus;
+import helder.platform.linux.Portal;
 
 // helder.os's D-Bus client against a real dbus-daemon (the dbus lane,
 // Linux: a private session bus started for it): Hello, a call of the bus

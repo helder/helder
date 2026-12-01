@@ -12,18 +12,18 @@ import hxmc.Platform;
 class FileDialog {
 	public static function pick(window:Window, title:String, filters:Array<{name:String, extensions:Array<String>}>):Null<String>
 		// (a headless run: the script's answer, helder.headless)
-		return #if helder.headless helder.os.headless.Headless.run.fileDialog(title) #else if (Platform.apple() >= 1 || Platform.os() == 3 || Platform.target() >= 9) null else
-			#if (!helder.os || helder.os == "windows") if (Platform.os() == 2) helder.os.windows.FileOpenDialog.open(window.surface.handle, title, filters) else #end
-			#if (!helder.os || helder.os == "macos") if (Platform.os() == 1) helder.os.apple.OpenPanel.open(title, filters) else #end
+		return #if helder.headless helder.platform.headless.Headless.run.fileDialog(title) #else if (Platform.apple() >= 1 || Platform.os() == 3 || Platform.target() >= 9) null else
+			#if (!helder.os || helder.os == "windows") if (Platform.os() == 2) helder.platform.windows.FileOpenDialog.open(window.surface.handle, title, filters) else #end
+			#if (!helder.os || helder.os == "macos") if (Platform.os() == 1) helder.platform.apple.OpenPanel.open(title, filters) else #end
 			#if (!helder.os || helder.os == "linux") portal(window, title, filters) #else null #end #end;
 
 	#if (!helder.os || helder.os == "linux")
 	// (POSIX's calls behind a constant condition: Platform.os(), the other branches not linked)
 	static function portal(window:Window, title:String, filters:Array<{name:String, extensions:Array<String>}>):Null<String> {
-		var bus = helder.os.linux.DBus.session();
+		var bus = helder.platform.linux.DBus.session();
 		if (bus == null) return null;
 		var parent = "x11:" + StringTools.hex(window.surface.handle.toI64().toInt());
-		var path = helder.os.linux.Portal.openFile(bus, parent, title, filters);
+		var path = helder.platform.linux.Portal.openFile(bus, parent, title, filters);
 		bus.close();
 		return path;
 	}
@@ -35,9 +35,9 @@ class FileDialog {
 
 	#if (!helder.os || helder.os == "linux")
 	static function portalUp():Bool {
-		var bus = helder.os.linux.DBus.session();
+		var bus = helder.platform.linux.DBus.session();
 		if (bus == null) return false;
-		var r = bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", [helder.os.linux.Portal.DESTINATION], 2);
+		var r = bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", [helder.platform.linux.Portal.DESTINATION], 2);
 		bus.close();
 		return r != null && r.body[0] == true;
 	}

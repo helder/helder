@@ -1,20 +1,20 @@
 package helder.os;
 
 #if (!helder.os || helder.os == "macos")
-import helder.os.apple.MacWindow;
+import helder.platform.apple.MacWindow;
 #end
 #if (!helder.os || helder.os == "ios")
-import helder.os.apple.IosWindow;
+import helder.platform.apple.IosWindow;
 #end
 #if (!helder.os || helder.os == "web")
-import helder.os.web.CanvasWindow;
+import helder.platform.web.CanvasWindow;
 #end
 #if (!helder.os || helder.os == "windows")
-import helder.os.windows.WinWindow;
+import helder.platform.windows.WinWindow;
 #end
 #if (!helder.os || helder.os == "linux")
-import helder.os.linux.x11.X11Window;
-import helder.os.linux.wayland.WaylandWindow;
+import helder.platform.linux.x11.X11Window;
+import helder.platform.linux.wayland.WaylandWindow;
 #end
 import hxmc.Platform;
 
@@ -32,7 +32,7 @@ class Clipboard {
 		#if (!helder.os || helder.os == "macos") if (Platform.os() == 1) MacWindow.writeClipboard(text) else #end
 		#if (!helder.os || helder.os == "windows") if (Platform.os() == 2) (cast @:privateAccess window.native : WinWindow).writeClipboard(text) else #end
 		#if (!helder.os || helder.os == "web") if (Platform.os() == 3) CanvasWindow.writeClipboard(text) else #end
-		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) helder.os.android.Clipboard.write(text) else #end
+		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) helder.platform.android.Clipboard.write(text) else #end
 		#if (helder.headless && helder.os == "linux")
 		held = text;
 		#elseif (!helder.os || helder.os == "linux")
@@ -46,7 +46,7 @@ class Clipboard {
 		#if (!helder.os || helder.os == "macos") if (Platform.os() == 1) callback(MacWindow.readClipboard()) else #end
 		#if (!helder.os || helder.os == "windows") if (Platform.os() == 2) callback((cast @:privateAccess window.native : WinWindow).readClipboard()) else #end
 		#if (!helder.os || helder.os == "web") if (Platform.os() == 3) CanvasWindow.readClipboard(callback) else #end
-		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) callback(helder.os.android.Clipboard.read()) else #end
+		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) callback(helder.platform.android.Clipboard.read()) else #end
 		#if (helder.headless && helder.os == "linux")
 		callback(held);
 		#elseif (!helder.os || helder.os == "linux")

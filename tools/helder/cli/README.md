@@ -636,14 +636,14 @@ build time.
 
 - **Android**: hxmc links the program as `libmain.so` (its soname is the
   output's name), the program's `ANativeActivity_onCreate` its entry
-  (`helder.os.android.Activity`). `helder.pack.android` puts it in an APK:
+  (`helder.platform.android.Activity`). `helder.pack.android` puts it in an APK:
   `lib/<abi>/libmain.so` stored and 16 KB aligned (Android 15's pages;
   `extractNativeLibs="false"`), the manifest in binary XML (`Axml`:
   NativeActivity, or `org.hxmc.Activity` for a program showing Android's
   views), `classes.dex` when the program has Java's listeners (`Dex`,
   `Glue`; `helder.pack.android.Classes`, a macro of the build, tells from
   the program as generated: `@:helder.android.dex` on
-  `helder.os.android.Glue` in it; `@:helder.android.views` on a class
+  `helder.platform.android.Glue` in it; `@:helder.android.views` on a class
   the program makes that shows Android's views as the activity's content:
   none does now, a drawn window needs NativeActivity's surface; tested on
   the counter example), and APK Signature Scheme v2
@@ -789,7 +789,7 @@ build time.
   and a later build sends its library alone: `{"type":"reload",
   "snapshot":"-","fetch":"<n>"}`, the app asks for `lib <n>` on a
   connection of its own, writes it into its files and hands over to it in
-  the same process (`helder.dev.Hot`, `helder.os.android.Activity`); its
+  the same process (`helder.dev.Hot`, `helder.platform.android.Activity`); its
   output is logcat's. The simulator's app gets `HXMC_DEV` and
   `HXMC_DEV_SNAPSHOT` (simctl's `SIMCTL_CHILD_`), a later build is a dylib
   (`-D hxmc.shared`) it loads from this machine's files; its output is
@@ -888,7 +888,7 @@ helder run --headless --soft examples/todo --snap out.png   # drawn on the CPU, 
 - **The build**: `-D helder.headless` into `bin/headless/<name>` (a
   release build's otherwise; a build without the define has none of it:
   each hook is behind it, or behind a constant that folds). Its options go
-  to it as JSON in `HELDER_HEADLESS`, which is what `helder.os.headless.Headless`
+  to it as JSON in `HELDER_HEADLESS`, which is what `helder.platform.headless.Headless`
   reads (the built program runs headless again with the same variable).
   With `--headless`, `-o/--out` is the frames' directory.
 - **The windows**: helder.os's `Window` is a `HeadlessWindow`: a headless

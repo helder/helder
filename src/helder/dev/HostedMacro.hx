@@ -5,7 +5,7 @@ import haxe.macro.Context;
 import haxe.macro.Expr;
 
 // (-D hxmc.dev-host) A class whose static variables are what a dev host
-// keeps across builds (Android's activity glue: helder.os.android.Activity,
+// keeps across builds (Android's activity glue: helder.platform.android.Activity,
 // AndroidWindow): each static variable of a plain type (Ptr, Int, Int64,
 // Bool), not inline, becomes a property stored in the host's state block
 // (helder.dev.Hosted) at its slot, from base on, so that every build loaded

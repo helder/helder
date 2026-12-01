@@ -60,8 +60,8 @@ class Store {
 		#end
 		#if (hxmc.target == "wasm32-wasi")
 		if (web) {
-			var h = Arena.scopedValue(a -> helder.os.web.Dom.store_get(a.cstring(item())));
-			if (h != 0) text = @:privateAccess helder.os.web.CanvasWindow.take(h);
+			var h = Arena.scopedValue(a -> helder.platform.web.Dom.store_get(a.cstring(item())));
+			if (h != 0) text = @:privateAccess helder.platform.web.CanvasWindow.take(h);
 		} else
 		#end
 			text = try sys.io.File.getContent(path) catch (_:Dynamic) null;
@@ -86,7 +86,7 @@ class Store {
 		// (past a screen's own stores: a file on the machine, or the page's localStorage)
 		Seal.check('helder.os.Store.open("$name"${dir == null ? "" : ', "' + dir + '"'})');
 		#if (hxmc.target == "wasm32-wasi")
-		if (dir == null && helder.os.web.Dom.store_available() != 0) return new Store(name, "", true);
+		if (dir == null && helder.platform.web.Dom.store_available() != 0) return new Store(name, "", true);
 		#end
 		#if helder.headless
 		if (dir == null) return new Store(name, "", false);
@@ -150,7 +150,7 @@ class Store {
 		#if (hxmc.target == "wasm32-wasi")
 		if (web) {
 			var t = text();
-			Arena.scoped(a -> helder.os.web.Dom.store_set(a.cstring(item()), a.cstring(t)));
+			Arena.scoped(a -> helder.platform.web.Dom.store_set(a.cstring(item()), a.cstring(t)));
 			written = true;
 			return;
 		}

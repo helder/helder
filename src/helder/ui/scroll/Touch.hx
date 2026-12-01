@@ -1,14 +1,14 @@
 package helder.ui.scroll;
 
 // The target's touch scrolling, picked when compiled (only its code linked):
-// Android's fling and its stretch past an end (helder.os.android.Fling,
+// Android's fling and its stretch past an end (helder.platform.android.Fling,
 // android.Stretch), elsewhere helder's glide (helder.os.Glide)
 class Touch {
 	public static function make(host:ScrollHost):TouchScroll {
 		#if (helder.os == "android")
-		return new TouchScroll(host, new helder.os.android.Fling(), new helder.ui.scroll.android.Stretch(host));
+		return new TouchScroll(host, new helder.platform.android.Fling(), new helder.ui.scroll.android.Stretch(host));
 		#elseif !helder.os
-		if (hxmc.Platform.target() >= 9) return new TouchScroll(host, new helder.os.android.Fling(), new helder.ui.scroll.android.Stretch(host));
+		if (hxmc.Platform.target() >= 9) return new TouchScroll(host, new helder.platform.android.Fling(), new helder.ui.scroll.android.Stretch(host));
 		return new TouchScroll(host, new helder.os.Glide());
 		#else
 		return new TouchScroll(host, new helder.os.Glide());

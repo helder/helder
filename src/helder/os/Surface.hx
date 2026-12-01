@@ -64,25 +64,25 @@ class Surface {
 	// a page: not a Window, so no events, and its size is the one it has now)
 	public static function canvas(id:String):Surface {
 		#if (!helder.os || helder.os == "web")
-		var c = Arena.scopedValue(a -> helder.os.web.Dom.canvas(a.cstring(id)));
+		var c = Arena.scopedValue(a -> helder.platform.web.Dom.canvas(a.cstring(id)));
 		if (c == 0) throw "helder.os: no canvas #" + id;
-		return new Surface(Canvas, Ptr.nil(), Ptr.ofI64(c), helder.os.web.Dom.width(c), helder.os.web.Dom.height(c));
+		return new Surface(Canvas, Ptr.nil(), Ptr.ofI64(c), helder.platform.web.Dom.width(c), helder.platform.web.Dom.height(c));
 		#else
 		throw "helder.os: a canvas in a browser only";
 		#end
 	}
 
-	@:allow(helder.os) function resized(w:Int, h:Int) {
+	@:allow(helder.os, helder.platform) function resized(w:Int, h:Int) {
 		width = w;
 		height = h;
 	}
 
-	@:allow(helder.os, helder.gfx) function see(through:Bool, visual = 0) {
+	@:allow(helder.os, helder.gfx, helder.platform) function see(through:Bool, visual = 0) {
 		transparent = through;
 		this.visual = visual;
 	}
 
-	@:allow(helder.os) function reattach(h:Ptr, w:Int, ht:Int) {
+	@:allow(helder.os, helder.platform) function reattach(h:Ptr, w:Int, ht:Int) {
 		handle = h;
 		width = w;
 		height = ht;

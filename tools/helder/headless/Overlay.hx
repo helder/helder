@@ -15,9 +15,9 @@ using StringTools;
 // after its last key, three at most, in a corner (bottom-left by default);
 // and a ripple at each press. One fixed style, light or dark (keysTheme;
 // the run's theme by default), whatever the program's look.
-@:keep class Overlay implements helder.os.headless.Headless.HeadlessOverlay {
+@:keep class Overlay implements helder.platform.headless.Headless.HeadlessOverlay {
 	static function __init__()
-		helder.os.headless.Headless.overlays = (keys, theme, pointer) -> new Overlay(keys, theme, pointer);
+		helder.platform.headless.Headless.overlays = (keys, theme, pointer) -> new Overlay(keys, theme, pointer);
 
 	static inline var SHOWN = 1.5;
 	static inline var FADE = 0.25;

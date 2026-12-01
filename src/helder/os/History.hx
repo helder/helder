@@ -1,7 +1,7 @@
 package helder.os;
 
 #if (!helder.os || helder.os == "web")
-import helder.os.web.Dom;
+import helder.platform.web.Dom;
 #end
 import hxmc.Platform;
 import hxmc.unsafe.*;
@@ -21,7 +21,7 @@ class History {
 		if (Platform.os() == Platform.WASI) {
 			#if (!helder.os || helder.os == "web")
 			var h = Dom.location();
-			if (h != 0) return @:privateAccess helder.os.web.CanvasWindow.take(h);
+			if (h != 0) return @:privateAccess helder.platform.web.CanvasWindow.take(h);
 			#end
 		}
 		return null;

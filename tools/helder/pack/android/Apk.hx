@@ -47,7 +47,7 @@ class Apk {
 	public static inline var THEME_TRANSLUCENT = 0x01030010;
 
 	// the authority of org.hxmc.Files, after the package
-	// (helder.os.android.Share has it too, as a literal: an app does not load the packer)
+	// (helder.platform.android.Share has it too, as a literal: an app does not load the packer)
 	public static inline var FILES = ".hxmc.files";
 
 	// the ABI's directory in the APK
@@ -137,7 +137,7 @@ class Apk {
 
 	// (predictive back: enableOnBackInvokedCallback false, the back key's
 	// path kept, which targetSdk 36 would otherwise stop sending:
-	// helder.os.android's AKEYCODE_BACK to App.onBack)
+	// helder.platform.android's AKEYCODE_BACK to App.onBack)
 	public static function manifestElement(pkg:String, label:String, versionCode:Int, versionName:String, minSdk:Int, targetSdk:Int, code = false,
 			views = false, ?permissions:Array<String>, ?orientation:String, ?icon:Int, ?theme:Int, debuggable = true, cleartext = false,
 			fullscreen = false, ?services:Array<String>, ?links:Links):Axml.Element {

@@ -1,6 +1,6 @@
 package helder.os;
 
-import helder.os.apple.objc.*;
+import helder.platform.apple.objc.*;
 import hxmc.Platform;
 import hxmc.unsafe.*;
 
@@ -19,9 +19,9 @@ class SystemLog {
 			Foundation.NSLog(Msg.id(ObjC.str("%@"), ObjC.sel("autorelease")), Msg.id(ObjC.str(line), ObjC.sel("autorelease")));
 			Runtime.objc_autoreleasePoolPop(pool);
 		} else if (Platform.target() >= 9)
-			Arena.scoped(a -> helder.os.android.Native.Log.__android_log_write(4, a.cstring(tag), a.cstring(line)));
+			Arena.scoped(a -> helder.platform.android.Native.Log.__android_log_write(4, a.cstring(tag), a.cstring(line)));
 		else if (Platform.os() == Platform.WASI)
-			Arena.scoped(a -> helder.os.web.Dom.console_log(a.cstring(line)));
+			Arena.scoped(a -> helder.platform.web.Dom.console_log(a.cstring(line)));
 		else
 			Sys.stderr().writeString(line + "\n");
 	}

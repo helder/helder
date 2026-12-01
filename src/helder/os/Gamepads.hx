@@ -18,11 +18,11 @@ import hxmc.unsafe.*;
 // layout already); Linux's joystick devices (/dev/input/js0 to js3, read
 // without waiting; the xpad driver's numbering, an Xbox pad's, mapped to
 // the standard one); XInput on Windows (xinput1_4.dll); GameController's
-// extended gamepads on macOS and iOS (helder.os.apple.AppleGamepads); the input queue's
+// extended gamepads on macOS and iOS (helder.platform.apple.AppleGamepads); the input queue's
 // gamepad and joystick events on Android (AndroidGamepads: no UI keys
 // then). set() feeds a pad from a program (an on-screen stick, a test),
 // which poll then leaves alone.
-@:allow(helder.os.apple.AppleGamepads, helder.os.android.AndroidGamepads)
+@:allow(helder.platform.apple.AppleGamepads, helder.platform.android.AndroidGamepads)
 @:hxmc.unsafe(gc)
 class Gamepads {
 	public static inline var MAX = 4;
@@ -76,7 +76,7 @@ class Gamepads {
 	public static function enable() {
 		devices = pollDevices;
 		#if (hxmc.target != "wasm32-wasi" && !eval)
-		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) helder.os.android.AndroidGamepads.enable(); #end
+		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) helder.platform.android.AndroidGamepads.enable(); #end
 		#end
 	}
 
@@ -84,8 +84,8 @@ class Gamepads {
 		#if (hxmc.target == "wasm32-wasi")
 		pollWeb();
 		#elseif !eval
-		#if (!helder.os || helder.os == "macos" || helder.os == "ios") if (Platform.os() == Platform.MACOS) helder.os.apple.AppleGamepads.poll() else #end
-		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) helder.os.android.AndroidGamepads.poll() else #end
+		#if (!helder.os || helder.os == "macos" || helder.os == "ios") if (Platform.os() == Platform.MACOS) helder.platform.apple.AppleGamepads.poll() else #end
+		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) helder.platform.android.AndroidGamepads.poll() else #end
 		if (Platform.os() == Platform.LINUX) pollLinux() else
 		if (Platform.os() == Platform.WINDOWS) pollWindows() else
 		{};
@@ -100,7 +100,7 @@ class Gamepads {
 			if (virtual[i]) continue;
 			var there = Arena.scopedValue(a -> {
 				var p = a.alloc(state.length, 4);
-				var r = helder.os.web.Dom.gamepad_state(i, p);
+				var r = helder.platform.web.Dom.gamepad_state(i, p);
 				if (r == 1) BytesPtr.copyIn(state, 0, p, state.length);
 				r;
 			}) == 1;
@@ -166,7 +166,7 @@ class Gamepads {
 			if (virtual[i]) continue;
 			var there = Arena.scopedValue(a -> {
 				var p = a.alloc(16, 8);
-				var r = helder.os.windows.XInput.XInputGetState(i, p);
+				var r = helder.platform.windows.XInput.XInputGetState(i, p);
 				if (r == 0) BytesPtr.copyIn(xstate, 0, p, 16);
 				r;
 			}) == 0;

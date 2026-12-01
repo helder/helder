@@ -19,9 +19,9 @@ class Places {
 	@:typescript public static function user():Array<Place> {
 		Seal.check("helder.os.Places.user()");
 		return #if helder.headless []
-		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64") helder.os.apple.MacPlaces.user()
-		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64") helder.os.windows.WinPlaces.user()
-		#elseif (hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64") helder.os.linux.LinuxPlaces.user()
+		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64") helder.platform.apple.MacPlaces.user()
+		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64") helder.platform.windows.WinPlaces.user()
+		#elseif (hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64") helder.platform.linux.LinuxPlaces.user()
 		#else [] #end;
 	}
 
@@ -29,16 +29,16 @@ class Places {
 	@:typescript public static function volumes():Array<Volume> {
 		Seal.check("helder.os.Places.volumes()");
 		return #if helder.headless []
-		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64") helder.os.apple.MacPlaces.volumes()
-		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64") helder.os.windows.WinPlaces.volumes()
-		#elseif (hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64") helder.os.linux.LinuxPlaces.volumes()
+		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64") helder.platform.apple.MacPlaces.volumes()
+		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64") helder.platform.windows.WinPlaces.volumes()
+		#elseif (hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64") helder.platform.linux.LinuxPlaces.volumes()
 		#else [] #end;
 	}
 
-	@:allow(helder.os) static final kinds:Array<PlaceKind> = [Home, Desktop, Documents, Downloads, Pictures, Movies, Music];
+	@:allow(helder.os, helder.platform) static final kinds:Array<PlaceKind> = [Home, Desktop, Documents, Downloads, Pictures, Movies, Music];
 
 	#if sys
-	@:allow(helder.os) static function directory(path:String):Bool
+	@:allow(helder.os, helder.platform) static function directory(path:String):Bool
 		return try sys.FileSystem.isDirectory(path) catch (_:Dynamic) false;
 	#end
 }

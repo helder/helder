@@ -27,11 +27,11 @@ typedef DeviceDetails = {
 class DeviceInfo {
 	@:typescript public static function get():DeviceDetails {
 		#if (target.name == "hxmc")
-		#if (!helder.os || helder.os == "web") if (Platform.os() == Platform.WASI) return helder.os.web.WebServices.device(); #end
-		#if (!helder.os || helder.os == "macos" || helder.os == "ios") if (Platform.os() == Platform.MACOS) return helder.os.apple.Device.info(); #end
-		#if (!helder.os || helder.os == "windows") if (Platform.os() == Platform.WINDOWS) return helder.os.windows.Device.details(); #end
-		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) return helder.os.android.Device.info(); #end
-		#if (!helder.os || helder.os == "linux") return helder.os.linux.Device.details(); #else throw "unreachable"; #end
+		#if (!helder.os || helder.os == "web") if (Platform.os() == Platform.WASI) return helder.platform.web.WebServices.device(); #end
+		#if (!helder.os || helder.os == "macos" || helder.os == "ios") if (Platform.os() == Platform.MACOS) return helder.platform.apple.Device.info(); #end
+		#if (!helder.os || helder.os == "windows") if (Platform.os() == Platform.WINDOWS) return helder.platform.windows.Device.details(); #end
+		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) return helder.platform.android.Device.info(); #end
+		#if (!helder.os || helder.os == "linux") return helder.platform.linux.Device.details(); #else throw "unreachable"; #end
 		#else
 		return {model: "", manufacturer: "", os: "", osVersion: "", kind: Web};
 		#end

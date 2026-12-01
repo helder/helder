@@ -1,7 +1,7 @@
 package helder.text.windows;
 
 import helder.text.Spell;
-import helder.os.windows.Com;
+import helder.platform.windows.Com;
 import hxmc.unsafe.*;
 
 // Windows' spellchecker (Windows 8 and later; helder.text.Spell):
@@ -130,7 +130,7 @@ class Spell implements SpellChecker {
 }
 
 // (IUnknown's three, then get_SupportedLanguages, IsSupported, CreateSpellChecker)
-@:build(helder.os.windows.Com.build())
+@:build(helder.platform.windows.Com.build())
 @:hxmc.unsafe(gc)
 class ISpellCheckerFactory {
 	@:slot(4) static function IsSupported(self:Ptr, tag:Ptr, out:Ptr<Int32>):Int;
@@ -138,7 +138,7 @@ class ISpellCheckerFactory {
 }
 
 // (get_LanguageTag 3, Check 4, Suggest 5, Add 6, Ignore 7, AutoCorrect 8, ...)
-@:build(helder.os.windows.Com.build())
+@:build(helder.platform.windows.Com.build())
 @:hxmc.unsafe(gc)
 class ISpellChecker {
 	@:slot(4) static function Check(self:Ptr, text:Ptr, out:Ptr<Ptr>):Int;
@@ -148,19 +148,19 @@ class ISpellChecker {
 }
 
 // (ISpellChecker's seventeen, then Remove)
-@:build(helder.os.windows.Com.build())
+@:build(helder.platform.windows.Com.build())
 @:hxmc.unsafe(gc)
 class ISpellChecker2 {
 	@:slot(17) static function Remove(self:Ptr, word:Ptr):Int;
 }
 
-@:build(helder.os.windows.Com.build())
+@:build(helder.platform.windows.Com.build())
 @:hxmc.unsafe(gc)
 class IEnumSpellingError {
 	@:slot(3) static function Next(self:Ptr, out:Ptr<Ptr>):Int;
 }
 
-@:build(helder.os.windows.Com.build())
+@:build(helder.platform.windows.Com.build())
 @:hxmc.unsafe(gc)
 class IEnumString {
 	@:slot(3) static function Next(self:Ptr, count:Int, out:Ptr<Ptr>, fetched:Ptr<Int32>):Int;

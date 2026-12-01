@@ -41,7 +41,7 @@ class MediaAndroidCheck {
 	}
 
 	static function main() {
-		helder.os.android.Activity.link();
+		helder.platform.android.Activity.link();
 		helder.media.VorbisDecoder.link();
 		var expected:Dynamic = haxe.Json.parse(Embed.bytes("tests/media/apple/decoded.json").toString());
 		var t0 = haxe.Timer.stamp();

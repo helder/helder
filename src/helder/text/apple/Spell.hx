@@ -1,8 +1,8 @@
 package helder.text.apple;
 
 import helder.text.Spell;
-import helder.os.apple.objc.ObjC;
-import helder.os.apple.objc.Msg;
+import helder.platform.apple.objc.ObjC;
+import helder.platform.apple.objc.Msg;
 import hxmc.unsafe.*;
 
 // macOS's spellchecker (helder.text.Spell): NSSpellChecker's shared one, in
@@ -20,7 +20,7 @@ class Spell implements SpellChecker {
 	public static function create(lang:String):Null<SpellChecker> {
 		return helder.os.OsThread.get(() -> {
 			// (AppKit loaded: a program without a window has not yet)
-			helder.os.apple.MacWindow.AppKit.NSApplicationLoad();
+			helder.platform.apple.MacWindow.AppKit.NSApplicationLoad();
 			var c = Msg.id(ObjC.cls("NSSpellChecker"), ObjC.sel("sharedSpellChecker"));
 			if (c.isNull()) return null;
 			var chosen:Null<String> = null;

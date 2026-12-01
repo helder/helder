@@ -76,7 +76,7 @@ class Pointers {
 	// --- the back ends' side
 
 	// the pointer down whose system id is key (null: none)
-	@:allow(helder.os) static function find(key:Int, type:PointerType):Null<Pointer> {
+	@:allow(helder.os, helder.platform) static function find(key:Int, type:PointerType):Null<Pointer> {
 		for (i in 1...MAX) {
 			var p = slots[i];
 			if (p.down && p.key == key && p.type == type) return p;
@@ -85,7 +85,7 @@ class Pointers {
 	}
 
 	// a touch or a pen down: its slot (null: every slot taken, ignored)
-	@:allow(helder.os) static function press(window:Window, key:Int, type:PointerType, x:Float, y:Float, pressure:Float, time:Float):Null<Pointer> {
+	@:allow(helder.os, helder.platform) static function press(window:Window, key:Int, type:PointerType, x:Float, y:Float, pressure:Float, time:Float):Null<Pointer> {
 		var stale = find(key, type);
 		if (stale != null) lift(stale, true, time);
 		for (i in 1...MAX) {
@@ -102,7 +102,7 @@ class Pointers {
 		return null;
 	}
 
-	@:allow(helder.os) static function lift(p:Pointer, cancelled:Bool, time:Float) {
+	@:allow(helder.os, helder.platform) static function lift(p:Pointer, cancelled:Bool, time:Float) {
 		if (!p.down) return;
 		p.lift(cancelled, time);
 		ups[p.id] = true;
@@ -120,7 +120,7 @@ class Pointers {
 	}
 
 	// e as one of p's events
-	@:allow(helder.os) static function fill(e:Event, kind:EventKind, p:Pointer, button = 0, mods = 0) {
+	@:allow(helder.os, helder.platform) static function fill(e:Event, kind:EventKind, p:Pointer, button = 0, mods = 0) {
 		e.kind = kind;
 		e.window = p.window;
 		e.pointer = p;
@@ -135,7 +135,7 @@ class Pointers {
 
 	// the event loop's callback with the mouse's pointer events after its
 	// Mouse* events (App.run's: one closure for the run)
-	@:allow(helder.os) static function relay(onEvent:Event->Void):Event->Void
+	@:allow(helder.os, helder.platform) static function relay(onEvent:Event->Void):Event->Void
 		return e -> {
 			onEvent(e);
 			if ((e.kind == MouseMove || e.kind == MouseDown || e.kind == MouseUp) && mouse(e))
@@ -145,7 +145,7 @@ class Pointers {
 	// the mouse's pointer (slot 0) after one of its events: whether event is
 	// its pointer event to send (a press of the first button down, the release
 	// of the last, a move)
-	@:allow(helder.os) static function mouse(e:Event):Bool {
+	@:allow(helder.os, helder.platform) static function mouse(e:Event):Bool {
 		var p = slots[0], time = #if helder.headless helder.async.Time.now #else haxe.Timer.stamp() #end * 1000;
 		// (the DOM's buttons: left 1, right 2, middle 4)
 		var bit = e.button == 1 ? 1 : e.button == 3 ? 2 : e.button == 2 ? 4 : 0;
@@ -182,14 +182,14 @@ class Pointers {
 	}
 
 	// The system takes the mouse's release for a file drag.
-	@:allow(helder.os) static function releaseForDrag(window:Window) {
+	@:allow(helder.os, helder.platform) static function releaseForDrag(window:Window) {
 		var mouse = slots[0];
 		if (mouse.window == window) lift(mouse, true, mouse.time);
 	}
 
 	// every pointer of window let go (its touches cancelled: the app went to
 	// the background, the window closed); their PointerCancels sent
-	@:allow(helder.os) static function cancelAll(window:Null<Window>, e:Event, onEvent:Null<Event->Void>) {
+	@:allow(helder.os, helder.platform) static function cancelAll(window:Null<Window>, e:Event, onEvent:Null<Event->Void>) {
 		for (i in 1...MAX) {
 			var p = slots[i];
 			if (!p.down || (window != null && p.window != window)) continue;
@@ -201,7 +201,7 @@ class Pointers {
 	}
 
 	// (tests: every slot up, nothing pressed)
-	@:allow(helder.os) static function reset() {
+	@:allow(helder.os, helder.platform) static function reset() {
 		for (p in slots) {
 			if (p.down) lift(p, true, p.time);
 			p.frame();

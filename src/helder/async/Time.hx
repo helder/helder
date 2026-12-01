@@ -1,6 +1,6 @@
 package helder.async;
 
-// A headless run's virtual clock (helder.os.headless.Headless): the seconds
+// A headless run's virtual clock (helder.platform.headless.Headless): the seconds
 // since the run began, as the loop has stepped them (each frame 1/fps
 // later; an event's own time while it is handled). What reads the time in
 // a build for a headless run (-D helder.headless: App's frames, ui's Clock

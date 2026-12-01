@@ -40,19 +40,19 @@ class Inject {
 		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64")
 		var view = w.surface.handle;
 		var at = helder.os.OsThread.get(() -> {
-			var win = helder.os.apple.objc.Msg.id(view, helder.os.apple.objc.ObjC.sel("window"));
-			var r = helder.os.apple.objc.Msg.rect(win, helder.os.apple.objc.ObjC.sel("frame"));
-			var screen = helder.os.apple.objc.Msg.id(win, helder.os.apple.objc.ObjC.sel("screen"));
-			var s = helder.os.apple.objc.Msg.rect(screen, helder.os.apple.objc.ObjC.sel("frame"));
-			[helder.os.apple.objc.Msg.i(win, helder.os.apple.objc.ObjC.sel("windowNumber")).toInt() * 1.0, r.origin.x + r.size.width / 2,
+			var win = helder.platform.apple.objc.Msg.id(view, helder.platform.apple.objc.ObjC.sel("window"));
+			var r = helder.platform.apple.objc.Msg.rect(win, helder.platform.apple.objc.ObjC.sel("frame"));
+			var screen = helder.platform.apple.objc.Msg.id(win, helder.platform.apple.objc.ObjC.sel("screen"));
+			var s = helder.platform.apple.objc.Msg.rect(screen, helder.platform.apple.objc.ObjC.sel("frame"));
+			[helder.platform.apple.objc.Msg.i(win, helder.platform.apple.objc.ObjC.sel("windowNumber")).toInt() * 1.0, r.origin.x + r.size.width / 2,
 				s.size.height - (r.origin.y + r.size.height / 2)];
 		});
 		sys.thread.Thread.create(() -> {
-			var until = haxe.Timer.stamp() + ms / 1000, app = helder.os.apple.objc.Msg.id(helder.os.apple.objc.ObjC.cls("NSApplication"), helder.os.apple.objc.ObjC.sel("sharedApplication"));
+			var until = haxe.Timer.stamp() + ms / 1000, app = helder.platform.apple.objc.Msg.id(helder.platform.apple.objc.ObjC.cls("NSApplication"), helder.platform.apple.objc.ObjC.sel("sharedApplication"));
 			while (haxe.Timer.stamp() < until) {
-				var pool = helder.os.apple.objc.Runtime.objc_autoreleasePoolPush();
+				var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 				var cg = CG.CGEventCreateScrollWheelEvent2(Ptr.nil(), 0, 1, -12, 0, 0);
-				var p:Ptr<helder.os.apple.objc.CGPoint> = LibC.malloc(16);
+				var p:Ptr<helder.platform.apple.objc.CGPoint> = LibC.malloc(16);
 				p.value.x = at[1];
 				p.value.y = at[2];
 				CG.CGEventSetLocation(cg, p.value);
@@ -63,7 +63,7 @@ class Inject {
 				CG.CGEventPostToPid(Libc.getpid(), cg);
 				i.sent++;
 				CF.CFRelease(cg);
-				helder.os.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
+				helder.platform.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
 				Sys.sleep(every);
 			}
 			i.done.release();
@@ -72,14 +72,14 @@ class Inject {
 		// (X11: wheel presses sent to the window from a connection of its own, as another client would)
 		var id = w.surface.handle.toI64(), cx = Std.int(w.width / 2), cy = Std.int(w.height / 2);
 		sys.thread.Thread.create(() -> {
-			var d = helder.os.linux.x11.Xlib.XOpenDisplay(Ptr.nil());
+			var d = helder.platform.linux.x11.Xlib.XOpenDisplay(Ptr.nil());
 			var until = haxe.Timer.stamp() + ms / 1000;
 			var raw:Ptr = LibC.malloc(192);
 			while (!d.isNull() && haxe.Timer.stamp() < until) {
 				if (onSent != null) onSent(haxe.Timer.stamp());
 				for (press in [true, false]) {
 					LibC.memset(raw, 0, 192);
-					var b:Ptr<helder.os.linux.x11.Xlib.XKeyEvent> = raw;
+					var b:Ptr<helder.platform.linux.x11.Xlib.XKeyEvent> = raw;
 					b.value.type = press ? 4 : 5;
 					b.value.display = d;
 					b.value.window = id;
@@ -87,14 +87,14 @@ class Inject {
 					b.value.y = cy;
 					b.value.keycode = 5;
 					b.value.same_screen = 1;
-					helder.os.linux.x11.Xlib.XSendEvent(d, id, 0, 0, raw);
+					helder.platform.linux.x11.Xlib.XSendEvent(d, id, 0, 0, raw);
 				}
-				helder.os.linux.x11.Xlib.XFlush(d);
+				helder.platform.linux.x11.Xlib.XFlush(d);
 				i.sent++;
 				Sys.sleep(every);
 			}
 			LibC.free(raw);
-			if (!d.isNull()) helder.os.linux.x11.Xlib.XCloseDisplay(d);
+			if (!d.isNull()) helder.platform.linux.x11.Xlib.XCloseDisplay(d);
 			i.done.release();
 		});
 		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
@@ -103,7 +103,7 @@ class Inject {
 			var p:Ptr<Int32> = LibC.malloc(8);
 			p[0] = cx;
 			p[1] = cy;
-			helder.os.windows.User32.ClientToScreen(hwnd, cast p);
+			helder.platform.windows.User32.ClientToScreen(hwnd, cast p);
 			WinInput.SetCursorPos(p[0], p[1]);
 			LibC.free(cast p);
 			// (INPUT: INPUT_MOUSE, then MOUSEINPUT: dx, dy, mouseData, dwFlags MOUSEEVENTF_WHEEL, time, dwExtraInfo)
@@ -138,12 +138,12 @@ class Inject {
 		if (!supported) return false;
 		var view = w.surface.handle;
 		helder.os.OsThread.get(() -> {
-			var M = helder.os.apple.objc.Msg, O = helder.os.apple.objc.ObjC;
-			var pool = helder.os.apple.objc.Runtime.objc_autoreleasePoolPush();
+			var M = helder.platform.apple.objc.Msg, O = helder.platform.apple.objc.ObjC;
+			var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 			var win = M.id(view, O.sel("window")), app = M.id(O.cls("NSApplication"), O.sel("sharedApplication"));
 			var n = M.i(win, O.sel("windowNumber"));
 			var c = M.rect(M.id(win, O.sel("contentView")), O.sel("frame"));
-			var loc:Ptr<helder.os.apple.objc.CGPoint> = LibC.malloc(16);
+			var loc:Ptr<helder.platform.apple.objc.CGPoint> = LibC.malloc(16);
 			// (the window's coordinates: y up)
 			loc.value.x = x;
 			loc.value.y = c.size.height - y;
@@ -167,7 +167,7 @@ class Inject {
 				CF.CFRelease(e);
 			}
 			LibC.free(loc);
-			helder.os.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
+			helder.platform.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
 			true;
 		});
 		return true;
@@ -180,10 +180,10 @@ class Inject {
 		if (!supported) return null;
 		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64")
 		var view = w.surface.handle;
-		var M = helder.os.apple.objc.Msg, O = helder.os.apple.objc.ObjC;
-		var pool = helder.os.apple.objc.Runtime.objc_autoreleasePoolPush();
+		var M = helder.platform.apple.objc.Msg, O = helder.platform.apple.objc.ObjC;
+		var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 		var n = M.i(M.id(view, O.sel("window")), O.sel("windowNumber")).toInt();
-		var r:Ptr<helder.os.apple.objc.CGRect> = LibC.malloc(32);
+		var r:Ptr<helder.platform.apple.objc.CGRect> = LibC.malloc(32);
 		// (CGRectNull: the window's own bounds)
 		r.value.origin.x = Math.POSITIVE_INFINITY;
 		r.value.origin.y = Math.POSITIVE_INFINITY;
@@ -203,7 +203,7 @@ class Inject {
 			}
 			CF.CFRelease(img);
 		}
-		helder.os.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
+		helder.platform.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
 		return out;
 		#else
 		return null;
@@ -220,19 +220,19 @@ class Inject {
 		if (!supported) return false;
 		var view = w.surface.handle;
 		helder.os.OsThread.get(() -> {
-			var M = helder.os.apple.objc.Msg, O = helder.os.apple.objc.ObjC;
-			var pool = helder.os.apple.objc.Runtime.objc_autoreleasePoolPush();
+			var M = helder.platform.apple.objc.Msg, O = helder.platform.apple.objc.ObjC;
+			var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 			var win = M.id(view, O.sel("window")), app = M.id(O.cls("NSApplication"), O.sel("sharedApplication"));
 			var n = M.i(win, O.sel("windowNumber"));
 			var c = M.rect(M.id(win, O.sel("contentView")), O.sel("frame"));
-			var loc:Ptr<helder.os.apple.objc.CGPoint> = LibC.malloc(16);
+			var loc:Ptr<helder.platform.apple.objc.CGPoint> = LibC.malloc(16);
 			loc.value.x = x;
 			loc.value.y = c.size.height - y;
 			M.vPtrBool(app, O.sel("postEvent:atStart:"), MouseMsg.mouse(O.cls("NSEvent"),
 				O.sel("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"), type, loc.value, 0,
 				M.f(M.id(O.cls("NSProcessInfo"), O.sel("processInfo")), O.sel("systemUptime")), n, Ptr.nil(), 0, 1, type == 2 ? 0.0 : 1.0), false);
 			LibC.free(loc);
-			helder.os.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
+			helder.platform.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
 			true;
 		});
 		return true;
@@ -243,10 +243,10 @@ class Inject {
 #if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64")
 @:hxmc.c @:hxmc.lib("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics") private extern class CG {
 	static function CGEventCreateScrollWheelEvent2(source:Ptr, units:Int, count:Int, wheel1:Int, wheel2:Int, wheel3:Int):Ptr;
-	static function CGEventSetLocation(e:Ptr, p:helder.os.apple.objc.CGPoint):Void;
+	static function CGEventSetLocation(e:Ptr, p:helder.platform.apple.objc.CGPoint):Void;
 	static function CGEventSetIntegerValueField(e:Ptr, field:Int, value:Int64):Void;
 	static function CGEventPostToPid(pid:Int, e:Ptr):Void;
-	static function CGWindowListCreateImage(bounds:helder.os.apple.objc.CGRect, option:Int, window:Int, imageOption:Int):Ptr;
+	static function CGWindowListCreateImage(bounds:helder.platform.apple.objc.CGRect, option:Int, window:Int, imageOption:Int):Ptr;
 	static function CGImageGetDataProvider(image:Ptr):Ptr;
 	static function CGDataProviderCopyData(provider:Ptr):Ptr;
 	static function CGImageGetWidth(image:Ptr):Int64;
@@ -254,10 +254,10 @@ class Inject {
 	static function CGImageGetBytesPerRow(image:Ptr):Int64;
 }
 
-@:build(helder.os.apple.objc.Sender.build())
+@:build(helder.platform.apple.objc.Sender.build())
 @:hxmc.unsafe(gc)
 private class MouseMsg {
-	static function mouse(self:Ptr, sel:Ptr, type:Int64, p:helder.os.apple.objc.CGPoint, flags:Int64, time:Float, window:Int64, context:Ptr, number:Int64, clicks:Int64, pressure:Float):Ptr;
+	static function mouse(self:Ptr, sel:Ptr, type:Int64, p:helder.platform.apple.objc.CGPoint, flags:Int64, time:Float, window:Int64, context:Ptr, number:Int64, clicks:Int64, pressure:Float):Ptr;
 }
 
 @:hxmc.c @:hxmc.lib("/usr/lib/libSystem.B.dylib") private extern class Libc {

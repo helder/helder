@@ -170,7 +170,7 @@ class UiWindow {
 		#if helder.headless
 		// (a headless run: the events and clock the run's virtual time)
 		Page.now = () -> helder.async.Time.now;
-		var run = helder.os.headless.Headless.run;
+		var run = helder.platform.headless.Headless.run;
 		Clock.reducedMotion = run.reducedMotion;
 		if (run.inspector == null) run.inspector = new helder.ui.draw.PageInspector(page);
 		#end
@@ -318,7 +318,7 @@ class UiWindow {
 			capture = null;
 		}
 		#if helder.headless
-		helder.os.headless.Headless.run.present(window.surface, w, h, c.readPixels);
+		helder.platform.headless.Headless.run.present(window.surface, w, h, c.readPixels);
 		#else
 		c.present(window.surface);
 		#end

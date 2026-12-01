@@ -2,10 +2,10 @@ package helder.text.apple;
 
 import hxmc.unsafe.*;
 import helder.text.Shaping;
-import helder.os.apple.objc.ObjC;
-import helder.os.apple.objc.Msg;
-import helder.os.apple.objc.CGRect;
-import helder.os.apple.objc.CGPoint;
+import helder.platform.apple.objc.ObjC;
+import helder.platform.apple.objc.Msg;
+import helder.platform.apple.objc.CGRect;
+import helder.platform.apple.objc.CGPoint;
 
 // macOS's text stack behind helder.text, Core Text through the Core
 // Foundation and Objective-C interop: a family's faces matched by a
@@ -90,7 +90,7 @@ class CoreText implements TextBackend {
 	public function shape(f:FontFile, text:String, start:Int, end:Int, rtl:Bool, out:ShapedGlyphs):Bool {
 		var font = fontOf(f, f.unitsPerEm);
 		if (font.isNull()) return false;
-		var pool = helder.os.apple.objc.Runtime.objc_autoreleasePoolPush();
+		var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 		var n = end - start, units:Ptr<UInt16> = cast room(2 * n + 2);
 		for (i in 0...n)
 			units[i] = StringTools.fastCodeAt(text, start + i);
@@ -132,7 +132,7 @@ class CoreText implements TextBackend {
 		CF.CFRelease(line);
 		CF.CFRelease(astr);
 		CF.CFRelease(str);
-		helder.os.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
+		helder.platform.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
 		return ok && out.count > 0;
 	}
 
@@ -192,7 +192,7 @@ class CoreText implements TextBackend {
 	// point. The bitmap's green channel, rows top down: the text-quality
 	// lane's references (tests/text/TextQualityCheck.hx)
 	public static function sheet(w:Int, h:Int, scale:Float, bg:Int, fg:Int, smooth:Bool, runs:Array<SheetRun>):haxe.io.Bytes {
-		var pool = helder.os.apple.objc.Runtime.objc_autoreleasePoolPush();
+		var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 		var n = w * h * 4, px = LibC.malloc((n : hxmc.I64));
 		LibC.memset(px, 0, (n : hxmc.I64));
 		var space = CG.CGColorSpaceCreateWithName(srgb());
@@ -253,7 +253,7 @@ class CoreText implements TextBackend {
 		CF.CFRelease(back);
 		CF.CFRelease(ink);
 		LibC.free(px);
-		helder.os.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
+		helder.platform.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
 		return green;
 	}
 
@@ -282,7 +282,7 @@ class CoreText implements TextBackend {
 	}
 
 	public function fallback(cp:Int, ?lang:String):Null<{path:String, index:Int}> {
-		var pool = helder.os.apple.objc.Runtime.objc_autoreleasePoolPush();
+		var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 		if (system.isNull()) system = CT.CTFontCreateUIFontForLanguage(2, 13, Ptr.nil()); // (kCTFontUIFontSystem)
 		var units:Ptr<UInt16> = cast room(16), n = 1;
 		if (cp >= 0x10000) {
@@ -318,7 +318,7 @@ class CoreText implements TextBackend {
 				CF.CFRelease(f);
 			}
 		}
-		helder.os.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
+		helder.platform.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
 		return result;
 	}
 
@@ -332,7 +332,7 @@ class CoreText implements TextBackend {
 			case "monospace": 1; // (kCTFontUIFontUserFixedPitch)
 			case _: return null;
 		}
-		var pool = helder.os.apple.objc.Runtime.objc_autoreleasePoolPush();
+		var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 		var f = CT.CTFontCreateUIFontForLanguage(type, 13, Ptr.nil());
 		// (kCTFontItalicTrait, kCTFontBoldTrait: a family's bold face, Menlo Bold, not its regular one emboldened)
 		var traits = (italic ? 1 : 0) | (weight >= 600 ? 2 : 0);
@@ -345,12 +345,12 @@ class CoreText implements TextBackend {
 		}
 		var m = f.isNull() ? null : fileOf(f, -1);
 		if (!f.isNull()) CF.CFRelease(f);
-		helder.os.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
+		helder.platform.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
 		return m == null || m.index < 0 ? null : m;
 	}
 
 	public function find(family:String, weight:Int, italic:Bool):Null<{path:String, index:Int}> {
-		var pool = helder.os.apple.objc.Runtime.objc_autoreleasePoolPush();
+		var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 		var name = ObjC.str(family);
 		var attrs = Msg.idPtrPtr(ObjC.cls("NSDictionary"), ObjC.sel("dictionaryWithObject:forKey:"), name, constant("kCTFontFamilyNameAttribute"));
 		var desc = CT.CTFontDescriptorCreateWithAttributes(attrs);
@@ -376,7 +376,7 @@ class CoreText implements TextBackend {
 			}
 			CF.CFRelease(all);
 		}
-		helder.os.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
+		helder.platform.apple.objc.Runtime.objc_autoreleasePoolPop(pool);
 		return best;
 	}
 }

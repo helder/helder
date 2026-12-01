@@ -1,13 +1,13 @@
 package helder.os;
 
 #if (!helder.os || helder.os == "android")
-import helder.os.android.Haptic;
+import helder.platform.android.Haptic;
 #end
 #if (!helder.os || helder.os == "ios")
-import helder.os.apple.IosWindow;
+import helder.platform.apple.IosWindow;
 #end
 #if (!helder.os || helder.os == "web")
-import helder.os.web.Dom;
+import helder.platform.web.Dom;
 #end
 import hxmc.Platform;
 import hxmc.unsafe.*;

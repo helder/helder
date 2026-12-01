@@ -1,6 +1,6 @@
 package helder.ui.draw;
 
-import helder.os.headless.Inspector;
+import helder.platform.headless.Inspector;
 import helder.ui.Page;
 import helder.ui.access.Role;
 

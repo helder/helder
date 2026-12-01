@@ -13,9 +13,9 @@ class Trash {
 		if (path == "" || path.indexOf("\x00") >= 0) throw "Trash: invalid path";
 		Seal.check('helder.os.Trash.move("$path")');
 		return #if helder.headless throw "Trash: unavailable"
-		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64") helder.os.apple.MacTrash.move(path)
-		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64") helder.os.windows.WinTrash.move(path)
-		#elseif (hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64") helder.os.linux.LinuxTrash.move(path)
+		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64") helder.platform.apple.MacTrash.move(path)
+		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64") helder.platform.windows.WinTrash.move(path)
+		#elseif (hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64") helder.platform.linux.LinuxTrash.move(path)
 		#else throw "Trash: unavailable" #end;
 	}
 }

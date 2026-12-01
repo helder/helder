@@ -226,7 +226,7 @@ class Script {
 #end
 
 #if (target.name == "hxmc")
-// (JNI for Script on the calling thread: helder.os.android.Jni's helpers are
+// (JNI for Script on the calling thread: helder.platform.android.Jni's helpers are
 // the activity's main thread's, the program runs on a thread of its own:
 // attached to the VM, its own JNIEnv; classes by FindClass, the system's)
 @:hxmc.unsafe(gc)
@@ -241,11 +241,11 @@ private class ScriptJni {
 		// on hxmc's reserved stack (InitStackHwm's FindStackTop); written, so
 		// the reference stays)
 		hxmc.unsafe.Mem.setI64(hxmc.unsafe.Mem.sym("hxmc$jni$68656c646572206e6174697665"), 0, 1);
-		var vm =hxmc.unsafe.Mem.getPtr(helder.os.android.Activity.activity, 8);
+		var vm =hxmc.unsafe.Mem.getPtr(helder.platform.android.Activity.activity, 8);
 		var out:hxmc.unsafe.Ptr<hxmc.unsafe.Ptr> = hxmc.unsafe.LibC.malloc(8);
 		out.value = hxmc.unsafe.Ptr.nil();
 		// (JNI_VERSION_1_6; JNI_EDETACHED: attached)
-		if (helder.os.android.Jni.JavaVm.GetEnv(vm, out, 0x10006) != 0) helder.os.android.Jni.JavaVm.AttachCurrentThread(vm, out, hxmc.unsafe.Ptr.nil());
+		if (helder.platform.android.Jni.JavaVm.GetEnv(vm, out, 0x10006) != 0) helder.platform.android.Jni.JavaVm.AttachCurrentThread(vm, out, hxmc.unsafe.Ptr.nil());
 		var e = out.value;
 		hxmc.unsafe.LibC.free(out);
 		return e;
@@ -255,10 +255,10 @@ private class ScriptJni {
 		var c = classes.get(name);
 		if (c != null) return c;
 		var e = env();
-		var local = hxmc.unsafe.Arena.scopedValue(a -> helder.os.android.Jni.JniEnv.FindClass(e, a.cstring(StringTools.replace(name, ".", "/"))));
+		var local = hxmc.unsafe.Arena.scopedValue(a -> helder.platform.android.Jni.JniEnv.FindClass(e, a.cstring(StringTools.replace(name, ".", "/"))));
 		check();
-		c = helder.os.android.Jni.JniEnv.NewGlobalRef(e, local);
-		helder.os.android.Jni.JniEnv.DeleteLocalRef(e, local);
+		c = helder.platform.android.Jni.JniEnv.NewGlobalRef(e, local);
+		helder.platform.android.Jni.JniEnv.DeleteLocalRef(e, local);
 		classes.set(name, c);
 		return c;
 	}
@@ -268,10 +268,10 @@ private class ScriptJni {
 		var m = hxmc.unsafe.Arena.scopedValue(a -> {
 			var n = a.cstring(name), d = a.cstring(descriptor);
 			switch kind {
-				case 0: helder.os.android.Jni.JniEnv.GetMethodID(e, c, n, d);
-				case 1: helder.os.android.Jni.JniEnv.GetStaticMethodID(e, c, n, d);
-				case 2: helder.os.android.Jni.JniEnv.GetFieldID(e, c, n, d);
-				case _: helder.os.android.Jni.JniEnv.GetStaticFieldID(e, c, n, d);
+				case 0: helder.platform.android.Jni.JniEnv.GetMethodID(e, c, n, d);
+				case 1: helder.platform.android.Jni.JniEnv.GetStaticMethodID(e, c, n, d);
+				case 2: helder.platform.android.Jni.JniEnv.GetFieldID(e, c, n, d);
+				case _: helder.platform.android.Jni.JniEnv.GetStaticFieldID(e, c, n, d);
 			}
 		});
 		check();
@@ -282,32 +282,32 @@ private class ScriptJni {
 	// a pending exception: described in logcat, cleared, thrown with its toString
 	public static function check() {
 		var e = env();
-		if (helder.os.android.Jni.JniEnv.ExceptionCheck(e) & 0xff == 0) return;
-		var t = helder.os.android.Jni.JniEnv.ExceptionOccurred(e);
-		helder.os.android.Jni.JniEnv.ExceptionDescribe(e);
-		helder.os.android.Jni.JniEnv.ExceptionClear(e);
-		var m = hxmc.unsafe.Arena.scopedValue(a -> helder.os.android.Jni.JniEnv.GetMethodID(e, helder.os.android.Jni.JniEnv.GetObjectClass(e, t),
+		if (helder.platform.android.Jni.JniEnv.ExceptionCheck(e) & 0xff == 0) return;
+		var t = helder.platform.android.Jni.JniEnv.ExceptionOccurred(e);
+		helder.platform.android.Jni.JniEnv.ExceptionDescribe(e);
+		helder.platform.android.Jni.JniEnv.ExceptionClear(e);
+		var m = hxmc.unsafe.Arena.scopedValue(a -> helder.platform.android.Jni.JniEnv.GetMethodID(e, helder.platform.android.Jni.JniEnv.GetObjectClass(e, t),
 			a.cstring("toString"), a.cstring("()Ljava/lang/String;")));
-		var s = helder.os.android.Jni.JniEnv.CallObjectMethodA(e, t, m, hxmc.unsafe.Ptr.nil());
+		var s = helder.platform.android.Jni.JniEnv.CallObjectMethodA(e, t, m, hxmc.unsafe.Ptr.nil());
 		throw "helder/native: Java threw " + text(s);
 	}
 
 	public static function string(s:String):hxmc.unsafe.Ptr {
 		var e = env();
-		return hxmc.unsafe.Arena.scopedValue(a -> helder.os.android.Jni.JniEnv.NewString(e, a.wstring(s), s.length));
+		return hxmc.unsafe.Arena.scopedValue(a -> helder.platform.android.Jni.JniEnv.NewString(e, a.wstring(s), s.length));
 	}
 
 	public static function text(js:hxmc.unsafe.Ptr):String {
 		var e = env();
-		var n = helder.os.android.Jni.JniEnv.GetStringLength(e, js);
+		var n = helder.platform.android.Jni.JniEnv.GetStringLength(e, js);
 		var r = hxmc.unsafe.Arena.scopedValue(a -> {
 			var buf = a.alloc(2 * n + 2, 2);
-			helder.os.android.Jni.JniEnv.GetStringRegion(e, js, 0, n, buf);
+			helder.platform.android.Jni.JniEnv.GetStringRegion(e, js, 0, n, buf);
 			var s = hxmc.rt.Str.make2(n);
 			hxmc.unsafe.LibC.memcpy(hxmc.rt.Str.unitsAddr(s), buf, (2 * n : hxmc.I64));
 			s;
 		});
-		helder.os.android.Jni.JniEnv.DeleteLocalRef(e, js);
+		helder.platform.android.Jni.JniEnv.DeleteLocalRef(e, js);
 		return r;
 	}
 }

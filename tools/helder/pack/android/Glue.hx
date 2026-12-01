@@ -4,7 +4,7 @@ import helder.pack.android.Dalvik;
 import helder.pack.android.Dex;
 
 // The Java an app needs for views and listeners (classes.dex, written by
-// Dex; the APK gets it when the program uses helder.os.android.Glue, and
+// Dex; the APK gets it when the program uses helder.platform.android.Glue, and
 // org.hxmc.Activity as its activity when it shows Android's views as its
 // content: a class marked @:helder.android.views; Classes, a macro, tells
 // helder.cli.Android):
@@ -17,7 +17,7 @@ import helder.pack.android.Dex;
 //   the window's default pixel format.
 // - org.hxmc.Glue(int id): one listener for every kind of widget, whose
 //   methods call its static native event(id, kind, object, a, b), which
-//   the program registers (RegisterNatives: helder.os.android.Glue); kinds
+//   the program registers (RegisterNatives: helder.platform.android.Glue); kinds
 //   and arguments: CLICK (View.OnClickListener), TEXT
 //   (TextWatcher.afterTextChanged: the Editable), CHECKED
 //   (CompoundButton's: the state), PROGRESS (SeekBar's: the progress, from
@@ -34,7 +34,7 @@ import helder.pack.android.Dex;
 // - org.hxmc.WebClient(int id), org.hxmc.WebChrome(int id): a
 //   WebViewClient and a WebChromeClient whose callbacks call their static
 //   native event(id, kind, object, a, b) as Glue's do (the program registers
-//   it with Glue's handler: helder.os.android.Glue.adopt): WEB_STARTED,
+//   it with Glue's handler: helder.platform.android.Glue.adopt): WEB_STARTED,
 //   WEB_FINISHED (the URL), WEB_ERROR (the WebResourceError; its code, 1 for
 //   the main frame), WEB_NAVIGATED (doUpdateVisitedHistory: the URL),
 //   WEB_OVERRIDE (shouldOverrideUrlLoading: the WebResourceRequest; kept
@@ -49,7 +49,7 @@ import helder.pack.android.Dex;
 //   (helder.ui.platform.android.AndroidWebView).
 // - org.hxmc.Editor(Context): a View that is a text editor
 //   (onCheckIsTextEditor), never drawn, the input method's for a drawn field
-//   (helder.os.android.TextInput): its onCreateInputConnection (the field's
+//   (helder.platform.android.TextInput): its onCreateInputConnection (the field's
 //   EditorInfo, a Connection) and onApplyWindowInsets (the keyboard's
 //   insets) natives.
 // - org.hxmc.Connection(View, boolean): a BaseInputConnection whose edits
@@ -58,21 +58,21 @@ import helder.pack.android.Dex;
 //   sendKeyEvent, performEditorAction, setSelection, getTextBeforeCursor,
 //   getTextAfterCursor, getSelectedText, getCursorCapsMode): the field's
 //   text is the program's, mirrored on the main thread.
-// The classes keep hxmc's names (org.hxmc.*), which helder.os.android
+// The classes keep hxmc's names (org.hxmc.*), which helder.platform.android
 // looks up. Ported from hxmc (hxmc.android.Glue), MIT.
 //
 // And the classes of an app service, each in the APK only when the
 // program uses it (a class marked @:helder.android.dex("<name>"):
 // Classes), with its manifest entry (Apk):
 // - Main: NativeActivity whose onNewIntent sets the activity's intent (a
-//   deep link while running: helder.os.android.Links reads it on
+//   deep link while running: helder.platform.android.Links reads it on
 //   resume); the activity of an app with links (org.hxmc.Activity has it
 //   too).
 // - Request: a transparent activity asking for permissions (the intent's
 //   "permissions") or starting an activity for its result (its "intent"),
 //   its static native result(id, code, data) called with the
 //   permissions' grants (code 0) or the result's code and intent, then
-//   finished (helder.os.android.AndroidRequest).
+//   finished (helder.platform.android.AndroidRequest).
 // - Files: a ContentProvider (<package>.hxmc.files) serving the files
 //   whose paths are in its static `allowed` (a share's: helder.os.Share; a
 //   photo's to take: helder.os.Camera), in the mode asked

@@ -274,7 +274,7 @@ export declare class Trash {
 // Files provider; a security-scoped bookmark kept), Android's (the Storage
 // Access Framework's document tree, its permission kept; never all of the
 // storage), the web's (the File System Access API's showDirectoryPicker:
-// helder.os.web.WebFolders, read only, kept while the page is). The grants
+// helder.platform.web.WebFolders, read only, kept while the page is). The grants
 // picked stay until forgotten (iOS and Android: the store
 // "helder-folders"); inside one a path is relative, "" the folder itself,
 // "Trips/2024" a folder inside it. Desktops have none: their programs

@@ -1,8 +1,8 @@
 package helder.ui.access.android;
 
-import helder.os.android.Jni;
-import helder.os.android.Jni.JniEnv;
-import helder.os.android.MainThread;
+import helder.platform.android.Jni;
+import helder.platform.android.Jni.JniEnv;
+import helder.platform.android.MainThread;
 import helder.ui.access.AccessAction;
 import helder.ui.access.AccessNode;
 import helder.ui.access.AccessTree;

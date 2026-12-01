@@ -258,7 +258,7 @@ mode), both styled by Styles and a Theme of their own. They run natively on Linu
     the browser's wheel, trackpad and scroll chaining, iOS's status bar
     tap. A finger's drag elsewhere is still helder's own. Android has no
     scroll views under the tree: there helder's drag glides by Android's
-    physics, ported as Chromium and Flutter port them (`helder.os.android.Fling`:
+    physics, ported as Chromium and Flutter port them (`helder.platform.android.Fling`:
     a least-squares speed, OverScroller's spline), and stretches past an
     end as Android 12's (`Stretch`, `Ui.stretch`: Flutter's curve and
     spring, a scale anchored at that end). On Linux's Wayland a
@@ -1321,7 +1321,7 @@ Windows, `WebViews` in a browser; none on Linux and Android, where
 everything is drawn); a
 `PlatformEditor` is one text editor, `PlatformMenuItem` a menu's item as
 the platform takes it. The AppKit and Win32 calls they make beside
-helder.os's are theirs (`helder.os.apple.objc.Msg`, `Win32`).
+helder.os's are theirs (`helder.platform.apple.objc.Msg`, `Win32`).
 
 ### The web view
 
@@ -1645,7 +1645,7 @@ IUIAutomation, `WinAccessRemoteCheck`, on the fixture and the screens Linux's
 probe reads; under Wine, whose IUIAutomation has no patterns, the tree
 and its properties); on
 Linux to AT-SPI over D-Bus (`linux.Access`, through helder's own D-Bus
-client, `helder.os.linux.DBus`: Accessible, Component, Action, Value,
+client, `helder.platform.linux.DBus`: Accessible, Component, Action, Value,
 Text by characters, words, sentences and lines with the caret and the
 selection, EditableText, Selection, Table and TableCell; the events of
 what changed since the last frame: children added and removed, names,
@@ -1771,7 +1771,7 @@ field, underlined, until committed. In the browser keys then go through a
 transparent textarea at the caret, which input methods compose in
 (`TextEditing` events), on macOS through a text view at the caret
 (`NSTextInputClient`: input methods and dead keys); on Windows through
-the Text Services Framework (`helder.os.windows.Tsf`: a text store whose
+the Text Services Framework (`helder.platform.windows.Tsf`: a text store whose
 document is the field's text and selection, `Window.textContext`; the
 composition drawn in the field, the candidate window placed below the
 caret through `GetTextExt`; where TSF is not there, IMM32's own windows at
@@ -1798,7 +1798,7 @@ that key) fires `onSubmit`, then `next` moves the focus to the next field
 and `done` lets go of it, the keyboard with it. Android's fields stay drawn:
 the input method talks to an `org.hxmc.Editor` (classes.dex, only in a
 program that takes text) whose InputConnection is helder's
-(`helder.os.android.TextInput`): the field's text and selection mirrored
+(`helder.platform.android.TextInput`): the field's text and selection mirrored
 on the main thread, so the keyboard reads what is around the caret
 (capitalisation, suggestions) and edits it; its composition shown in the
 field, underlined (Gboard's, a CJK keyboard's).

@@ -34,15 +34,15 @@ class Format {
 		var result:Null<String> = null;
 		#if (target.name == "hxmc")
 		if (Platform.os() == Platform.WASI) {
-			#if (!helder.os || helder.os == "web") result = helder.os.locale.web.Locale.number(x, tag, decimals, percent, currency); #end
+			#if (!helder.os || helder.os == "web") result = helder.platform.web.Locale.number(x, tag, decimals, percent, currency); #end
 		} else if (Platform.os() == Platform.WINDOWS) {
-			#if (!helder.os || helder.os == "windows") result = helder.os.locale.windows.Locale.number(x, tag, decimals, percent, currency); #end
+			#if (!helder.os || helder.os == "windows") result = helder.platform.windows.Locale.number(x, tag, decimals, percent, currency); #end
 		} else if (Platform.os() == Platform.MACOS) {
 			#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-			result = helder.os.locale.apple.Locale.number(x, tag, decimals, percent, currency);
+			result = helder.platform.apple.Locale.number(x, tag, decimals, percent, currency);
 			#end
 		} else if (Platform.target() >= 9) {
-			#if (!helder.os || helder.os == "android") result = helder.os.android.AndroidLocale.number(x, tag, decimals, percent, currency); #end
+			#if (!helder.os || helder.os == "android") result = helder.platform.android.AndroidLocale.number(x, tag, decimals, percent, currency); #end
 		}
 		#elseif js
 		var opts:Dynamic = currency != null ? {style: "currency", currency: currency} : percent ? {style: "percent"} : {};
@@ -63,15 +63,15 @@ class Format {
 		#if (target.name == "hxmc")
 		var ds = style(date), ts = style(time);
 		if (Platform.os() == Platform.WASI) {
-			#if (!helder.os || helder.os == "web") result = helder.os.locale.web.Locale.date(milliseconds, tag, ds, ts); #end
+			#if (!helder.os || helder.os == "web") result = helder.platform.web.Locale.date(milliseconds, tag, ds, ts); #end
 		} else if (Platform.os() == Platform.WINDOWS) {
-			#if (!helder.os || helder.os == "windows") result = helder.os.locale.windows.Locale.date(milliseconds, tag, ds, ts); #end
+			#if (!helder.os || helder.os == "windows") result = helder.platform.windows.Locale.date(milliseconds, tag, ds, ts); #end
 		} else if (Platform.os() == Platform.MACOS) {
 			#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-			result = helder.os.locale.apple.Locale.date(milliseconds, tag, ds, ts);
+			result = helder.platform.apple.Locale.date(milliseconds, tag, ds, ts);
 			#end
 		} else if (Platform.target() >= 9) {
-			#if (!helder.os || helder.os == "android") result = helder.os.android.AndroidLocale.date(milliseconds, tag, ds, ts); #end
+			#if (!helder.os || helder.os == "android") result = helder.platform.android.AndroidLocale.date(milliseconds, tag, ds, ts); #end
 		}
 		#elseif js
 		var opts:Dynamic = {};

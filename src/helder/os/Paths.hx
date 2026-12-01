@@ -37,7 +37,7 @@ class Paths {
 
 	// (which: NSSearchPathDirectory's numbers, the other systems' mapped from
 	// them; app: the desktop's folder under data and cache, helder.os.Store's)
-	@:allow(helder.os) static function find(which:Int, ?app:String):Null<String> {
+	@:allow(helder.os, helder.platform) static function find(which:Int, ?app:String):Null<String> {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		var own = Sys.getEnv("HELDER_HOME");
 		if (own != null && own != "" && (which == DATA || which == CACHE)) return own + (which == DATA ? "/data/" : "/cache/") + (app ?? name());
@@ -47,16 +47,16 @@ class Paths {
 		#if (target.name != "hxmc" || hxmc.target == "wasm32-wasi")
 		return null;
 		#elseif (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
-		return which == DATA ? helder.os.android.Paths.files() : helder.os.android.Paths.dir(which == DOCUMENTS ? "documents" : "cache");
+		return which == DATA ? helder.platform.android.Paths.files() : helder.platform.android.Paths.dir(which == DOCUMENTS ? "documents" : "cache");
 		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-		var d = helder.os.apple.Paths.dir(which);
-		return d == null || Platform.apple() >= 1 || which == TEMP || which == DOCUMENTS ? d : d + "/" + (app ?? helder.os.apple.Paths.bundleId() ?? name());
+		var d = helder.platform.apple.Paths.dir(which);
+		return d == null || Platform.apple() >= 1 || which == TEMP || which == DOCUMENTS ? d : d + "/" + (app ?? helder.platform.apple.Paths.bundleId() ?? name());
 		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
-		return helder.os.windows.Paths.path(which, app ?? name());
+		return helder.platform.windows.Paths.path(which, app ?? name());
 		#else
 		var home = Sys.getEnv("HOME") ?? "";
 		var dirs = which != DOCUMENTS ? null : try sys.io.File.getContent((Sys.getEnv("XDG_CONFIG_HOME") ?? home + "/.config") + "/user-dirs.dirs") catch (_:Dynamic) null;
-		return helder.os.linux.Paths.path(which, Sys.getEnv, dirs, app ?? name());
+		return helder.platform.linux.Paths.path(which, Sys.getEnv, dirs, app ?? name());
 		#end
 	}
 

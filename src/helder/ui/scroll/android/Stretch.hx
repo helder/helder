@@ -96,8 +96,8 @@ class Stretch implements helder.ui.scroll.TouchScroll.Stretcher {
 	// (the drag's speed along the stretch's axis: Android's Fling's, none from another glide)
 	public function speedOf(g:helder.os.Glide, time:Float):Float {
 		#if (!helder.os || helder.os == "android")
-		if (Std.isOfType(g, helder.os.android.Fling)) {
-			var v = (cast g : helder.os.android.Fling).velocity(time);
+		if (Std.isOfType(g, helder.platform.android.Fling)) {
+			var v = (cast g : helder.platform.android.Fling).velocity(time);
 			return alongX ? v.x : v.y;
 		}
 		#end
@@ -117,8 +117,8 @@ class Stretch implements helder.ui.scroll.TouchScroll.Stretcher {
 		if (over == null || e == 0) return true;
 		var vx = 0.0, vy = 0.0;
 		#if (!helder.os || helder.os == "android")
-		if (Std.isOfType(g, helder.os.android.Fling)) {
-			var f:helder.os.android.Fling = cast g;
+		if (Std.isOfType(g, helder.platform.android.Fling)) {
+			var f:helder.platform.android.Fling = cast g;
 			vx = f.speedX;
 			vy = f.speedY;
 		}

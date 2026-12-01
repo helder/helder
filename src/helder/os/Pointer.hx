@@ -55,7 +55,7 @@ class Pointer {
 
 	// (the system's own id while down: an Android pointer id, a UITouch's
 	// address, the browser's pointerId)
-	@:allow(helder.os) var key = -1;
+	@:allow(helder.os, helder.platform) var key = -1;
 	// (the samples' ring and its first; the next sample starts a new batch)
 	final sx:Array<Float> = [for (_ in 0...SAMPLES) 0.0];
 	final sy:Array<Float> = [for (_ in 0...SAMPLES) 0.0];
@@ -63,7 +63,7 @@ class Pointer {
 	var first = 0;
 	var batched = true;
 
-	@:allow(helder.os) function new(id:Int) {
+	@:allow(helder.os, helder.platform) function new(id:Int) {
 		this.id = id;
 	}
 
@@ -75,7 +75,7 @@ class Pointer {
 		return sy[(first + i) % SAMPLES];
 
 	// (a batched sample on the way to the next event)
-	@:allow(helder.os) function sample(x:Float, y:Float, time:Float) {
+	@:allow(helder.os, helder.platform) function sample(x:Float, y:Float, time:Float) {
 		if (batched) {
 			batched = false;
 			samples = 0;
@@ -88,7 +88,7 @@ class Pointer {
 		st[i] = time;
 	}
 
-	@:allow(helder.os) function pressAt(window:Window, type:PointerType, x:Float, y:Float, pressure:Float, buttons:Int, time:Float, primary:Bool, press:Int) {
+	@:allow(helder.os, helder.platform) function pressAt(window:Window, type:PointerType, x:Float, y:Float, pressure:Float, buttons:Int, time:Float, primary:Bool, press:Int) {
 		this.window = window;
 		scale = window == null ? 1 : window.scale;
 		this.type = type;
@@ -108,7 +108,7 @@ class Pointer {
 		batched = true;
 	}
 
-	@:allow(helder.os) function moveTo(x:Float, y:Float, pressure:Float, time:Float) {
+	@:allow(helder.os, helder.platform) function moveTo(x:Float, y:Float, pressure:Float, time:Float) {
 		sample(x, y, time);
 		batched = true;
 		dx += x - this.x;
@@ -120,7 +120,7 @@ class Pointer {
 		phase = Move;
 	}
 
-	@:allow(helder.os) function lift(cancelled:Bool, time:Float) {
+	@:allow(helder.os, helder.platform) function lift(cancelled:Bool, time:Float) {
 		phase = cancelled ? Cancel : Up;
 		down = false;
 		pressure = 0;
@@ -129,20 +129,20 @@ class Pointer {
 		key = -1;
 	}
 
-	@:allow(helder.os) function tilt(x:Float, y:Float) {
+	@:allow(helder.os, helder.platform) function tilt(x:Float, y:Float) {
 		tiltX = x;
 		tiltY = y;
 	}
 
-	@:allow(helder.os) function setButtons(b:Int, pressure:Float) {
+	@:allow(helder.os, helder.platform) function setButtons(b:Int, pressure:Float) {
 		buttons = b;
 		this.pressure = pressure;
 	}
 
-	@:allow(helder.os) function setWindow(w:Window)
+	@:allow(helder.os, helder.platform) function setWindow(w:Window)
 		window = w;
 
-	@:allow(helder.os) inline function frame() {
+	@:allow(helder.os, helder.platform) inline function frame() {
 		dx = dy = 0;
 	}
 }

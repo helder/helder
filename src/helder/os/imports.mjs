@@ -1,6 +1,6 @@
 // The JavaScript side of helder.os in the browser: the imports of the module
-// "hxmc_os" (src/helder/os/web/Dom.hx) for Window, App and Event on a canvas
-// (helder.os.web.CanvasWindow). Loaded by browser.mjs (its `canvas` option: the
+// "hxmc_os" (src/helder/platform/web/Dom.hx) for Window, App and Event on a canvas
+// (helder.platform.web.CanvasWindow). Loaded by browser.mjs (its `canvas` option: the
 // canvas of the first window, an element or its id).
 //
 // A canvas's drawing buffer follows its displayed size in device pixels,
@@ -181,7 +181,7 @@ export default function os(host) {
 		document.body.append(input);
 		input.click();
 	};
-	// helder.os.web.WebFolders': a folder is a node, {name, dir: true,
+	// helder.platform.web.WebFolders': a folder is a node, {name, dir: true,
 	// entries()} (an async iterator of nodes), a file {name, dir: false,
 	// file()} (a promise of its File): a FileSystemHandle's, an entry's
 	// (webkitGetAsEntry: a drop where there are no handles), a dropped

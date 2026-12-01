@@ -3027,14 +3027,14 @@ export declare class Surface {
 
 // A top-level window, its size in points (pixels on X11). Its Surface
 // carries the native handles for helder.gfx, its size in pixels. Cocoa on
-// macOS (helder.os.apple.MacWindow), Win32 on Windows
-// (helder.os.windows.WinWindow), a canvas in the browser (WebAssembly:
-// helder.os.web.CanvasWindow, its size in CSS pixels), X11 elsewhere
-// (helder.os.linux.x11.X11Window); on Android the activity's window
-// (helder.os.android.AndroidWindow: full screen, one per app, the size and
-// title the system's), on iOS a UIWindow (helder.os.apple.IosWindow: the
+// macOS (helder.platform.apple.MacWindow), Win32 on Windows
+// (helder.platform.windows.WinWindow), a canvas in the browser (WebAssembly:
+// helder.platform.web.CanvasWindow, its size in CSS pixels), X11 elsewhere
+// (helder.platform.linux.x11.X11Window); on Android the activity's window
+// (helder.platform.android.AndroidWindow: full screen, one per app, the size and
+// title the system's), on iOS a UIWindow (helder.platform.apple.IosWindow: the
 // same); on Linux with WAYLAND_DISPLAY set, Wayland's
-// (helder.os.linux.wayland.WaylandWindow; X11 where it cannot connect, or HELDER_X11=1).
+// (helder.platform.linux.wayland.WaylandWindow; X11 where it cannot connect, or HELDER_X11=1).
 export declare class Window {
 	// a window made from its options (WindowOptions: its title, its size, its
 	// title bar, whether it is transparent)
@@ -3076,15 +3076,15 @@ export declare class Window {
 // loop is then a frame of
 // requestAnimationFrame (CanvasWindow). A frame with nothing to draw calls
 // wait, so that an idle app sleeps until the system has an event for it.
-// On Android the loop runs on the program's own thread (helder.os.android:
+// On Android the loop runs on the program's own thread (helder.platform.android:
 // NativeActivity's callbacks reach it through the thread's looper), and a
 // frame is drawn only while the activity has its window and is not paused
 // (otherwise the loop sleeps in the looper). On iOS the program runs inside
-// UIKit's loop (helder.os.apple.IosApp): each turn runs the main run loop
+// UIKit's loop (helder.platform.apple.IosApp): each turn runs the main run loop
 // without waiting, and draws only while the app is active (not in the
 // background, nor inactive: otherwise it sleeps in the run loop). On both
 // the frames are the display's: a turn that may draw asks for the next
-// vsync (Android's Choreographer, helder.os.android.Vsync; iOS's
+// vsync (Android's Choreographer, helder.platform.android.Vsync; iOS's
 // CADisplayLink) and sleeps until it comes (or an event does), then the
 // next turn draws the frame, App.frame its vsync's time. A frame that
 // waits (App.wait: nothing to draw) asks for none until it has slept, so
