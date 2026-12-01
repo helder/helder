@@ -185,7 +185,8 @@ private class CompiledRestyle implements DocumentRestyle {
 	public function removed(parent:Node, node:Node, previous:Null<Node>, next:Null<Node>) {}
 
 	public function attributeChanged(el:Element, namespace:Null<String>, localName:String, old:Null<String>, value:Null<String>) {
-		if (namespace != null || localName != "class" && localName != "style" && localName != "hidden" && localName != "open" && localName != "popover") return;
+		if (namespace != null || localName != "class" && localName != "style" && localName != "hidden" && localName != "open" && localName != "popover"
+			&& localName != "type") return;
 		mark(el);
 		if (localName == "class" && (over(old) || over(value))) below(el);
 	}

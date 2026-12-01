@@ -61,7 +61,18 @@ class HtmlStyles {
 			var open = dialog && el.hasAttribute("open") || el.state & (ElementState.POPOVER_OPEN : Int) != 0;
 			if (!open) hidden = true else return layered(el, keyed(el.localName, c, t, false, met(el, c)));
 		}
-		return keyed(el.localName, c, t, hidden, met(el, c));
+		return keyed(tagOf(el), c, t, hidden, met(el, c));
+	}
+
+	// (an input by its type: a text field's look, a checkbox's or radio's box, a button's)
+	static function tagOf(el:Element):String {
+		if (el.localName != "input") return el.localName;
+		return switch (el.getAttribute("type") ?? "text").toLowerCase() {
+			case "checkbox" | "radio": "input-check";
+			case "button" | "submit" | "reset": "button";
+			case "hidden": "input-hidden";
+			case _: "input";
+		}
 	}
 
 	static function met(el:Element, c:Null<String>):Null<Array<Context>>
@@ -139,6 +150,8 @@ class HtmlStyles {
 			case "body": BODY;
 			case "button" | "select": BUTTON;
 			case "input": INPUT;
+			case "input-check": CHECK;
+			case "input-hidden": HIDDEN;
 			case "textarea": TEXTAREA;
 			case "td": CELL;
 			case "th": HEAD_CELL;
@@ -165,6 +178,7 @@ class HtmlStyles {
 	static final BOLD = Style.of({fontWeight: 700});
 	static final ITALIC = Style.of({fontStyle: Italic});
 	static final CELL = Style.of({padding: 1});
+	static final CHECK = Style.of({width: 13, height: 13, margin: [3, 3, 3, 4]});
 	// (until the top layer is a layer of its own: above the rest by its z-index, at its place in the flow)
 	static final DIALOG = Style.of({
 		display: Block,

@@ -658,6 +658,9 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		if (button <= 1 && both != null && DomInput.fire(both, DomInput.pointerAt("click", x, y, button, mods, id, Mouse, 0)) && !dragged) {
 			var a = link(el);
 			if (a != null && over != null && link(over) == a) follow(a);
+			// (a checkbox's or a radio's activation)
+			var check = helder.ui.controls.CheckControl.of(both);
+			if (check != null) check.activate();
 		}
 		requestFrame();
 	}
@@ -920,7 +923,10 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			reveal(all[j]);
 		} else if ((key == Key.ENTER || key == Key.SPACE) && focused != null) {
 			var a = link(focused);
-			if (a != null && key == Key.ENTER) follow(a) else if (key == Key.SPACE && focused.localName == "button" || key == Key.ENTER && a == null)
+			var check = helder.ui.controls.CheckControl.of(focused);
+			if (check != null && key == Key.SPACE) {
+				if (DomInput.fire(focused, new helder.dom.MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1}))) check.activate();
+			} else if (a != null && key == Key.ENTER) follow(a) else if (key == Key.SPACE && focused.localName == "button" || key == Key.ENTER && a == null)
 				DomInput.fire(focused, new helder.dom.MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1}));
 		}
 		requestFrame();

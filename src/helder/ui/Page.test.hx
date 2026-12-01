@@ -154,6 +154,31 @@ function tests() {
 			equals([typed, cut[0], cut[1], input.value, Std.string(inputs)], ["hXi", "", "hXi", "hXihXi", "5"]);
 		});
 
+		test("a checkbox toggled by Space, a radio's group checked one at a time, their change events", () -> {
+			var page = new Page(300, 100, null, null, (_, _, _) -> new CompiledStyles());
+			var doc = page.document;
+			function input(type:String, ?name:String):helder.dom.HTMLInputElement {
+				var e = doc.createElement("input");
+				e.setAttribute("type", type);
+				if (name != null) e.setAttribute("name", name);
+				return cast helder.ui.controls.TextControl.attach(e);
+			}
+			var box = input("checkbox"), a = input("radio", "g"), b = input("radio", "g");
+			var changes = 0;
+			doc.body.addEventListener("change", _ -> changes++);
+			doc.body.append(box, a, b);
+			page.update();
+			page.keyDown(Key.TAB, 0);
+			page.keyDown(Key.SPACE, 0);
+			var ticked = box.checked;
+			page.keyDown(Key.TAB, 0);
+			page.keyDown(Key.SPACE, 0);
+			page.keyDown(Key.TAB, 0);
+			page.keyDown(Key.SPACE, 0);
+			equals([ticked, a.checked, b.checked], [true, false, true]);
+			equals(changes, 3);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);

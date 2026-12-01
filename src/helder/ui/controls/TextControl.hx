@@ -64,7 +64,7 @@ class TextControl extends ReplacedContent {
 	// a text field's element made (HtmlTags' factories): its content
 	public static function attach(el:Element):Element {
 		var input = Std.downcast(el, HTMLInputElement);
-		if (input == null || input.texty()) ReplacedContent.set(el, new TextControl(el));
+		if (input == null || input.texty()) ReplacedContent.set(el, new TextControl(el)) else CheckControl.attach(input);
 		return el;
 	}
 
