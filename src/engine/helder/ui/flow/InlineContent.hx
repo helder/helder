@@ -409,7 +409,8 @@ class InlineContent {
 			return i;
 		}
 		// (the run's space taken out: it is the last unit, the items after it empty)
-		function dropPending() {
+		// (inline: a closure would hold the counters and flags it changes in cells, each content)
+		inline function dropPending() {
 			cn--;
 			n--;
 			for (j in pendingItem...items) {

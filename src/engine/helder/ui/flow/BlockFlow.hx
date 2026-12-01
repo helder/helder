@@ -227,118 +227,17 @@ class BlockFlow implements FormattingContext {
 		var fixed = cbox ? positioned : box.parent == null ? rootFixed ?? new Positioned() : space.fixed ?? positioned;
 		var escaped = space.positioned != null ? space.positioned.boxes.length : 0;
 		var escapedFixed = space.fixed != null ? space.fixed.boxes.length : 0;
-		// (a child's space given again to the next where its layout was the cache's, nothing made that could keep it: a
-		// long document's slice walks the thousands above its cut each time)
-		var spare:Null<Space> = null;
-		inline function childSpace(width:Float):Space {
-			var cs = spare != null ? spare.again(space, width, pctBase) : space.child(width, pctBase);
-			spare = null;
-			cs.exclusions = ex;
-			cs.positioned = positioned;
-			cs.fixed = fixed;
-			cs.left = cx;
-			// (the root's formatting context's blocks alone cut, and those of the ones it goes into: their tops are the
-			// document's)
-			cs.lazy = apart ? null : space.lazy;
-			return cs;
-		}
-		function absolute(b:Box, x:Float, y:Float)
-			(b.style.position == "fixed" ? fixed : positioned).add(b, frag, x, y);
-		// (a float at y or below in its formatting context, beside the floats there; floatBottom: where its
-		// margin box ends there)
-		var floatBottom = 0.0, floatTop = 0.0;
-		// (in a fragmentainer: one that doesn't fit broken at its end, its continuation carried to the next, unless it
-		// avoids a break and fits in one; from: a continuation, from its token, at the content's top)
-		function float(b:Box, top:Float, ?from:BreakToken):Int {
-			var m = b.style.model();
-			var fmt = res(m.margin[0], w), fmb = res(m.margin[2], w);
-			var clr = b.style.clearSide;
-			// (cleared unless a continuation: one carried whole from its start is)
-			var fresh = from == null || !from.resumes.iterator().hasNext();
-			if (fresh && (clr == "left" || clr == "right" || clr == "both")) top = Math.max(top, ex.clear(clr));
-			var f = -1, broken = false, breakable = !monolithic(b);
-			// (laid out whole here: one fresh, or a continuation that can't break, carried whole)
-			if (from == null || !breakable) {
-				var fs = childSpace(w);
-				fs.exclusions = null;
-				f = child(b, fs);
-			}
-			// (the next fragmentainer's whole, content before it here: a forced break before it, a float before it
-			// gone there, or it doesn't fit, monolithic or avoiding a break (one taller than a fragmentainer too: a
-			// break before it is better than one inside, as LayoutNG's appeal; broken there only where it must);
-			// carried from its start, a zero exclusion here, its fragment not adopted)
-			if (fr != null && from == null && fr.size < Math.POSITIVE_INFINITY) {
-				var at = space.pageTop + bt + pt + top - cy, h = fmt + frags.height(f);
-				var over = at + h > fr.size + 0.01 && (!breakable || fr.avoids(b));
-				if (at > 0.01 && (ex.pushed || fr.forcesBefore(b) || over)) {
-					fr.push(b);
-					ex.pushed = true;
-					ex.place(b.style.floatSide == "left", 0, 0, top, cx, cx + w);
-					floatBottom = top;
-					frags.remove(f);
-					return frags.add(Fragments.BOX, b, 0, 0);
-				}
-			}
-			if (fr != null && breakable) {
-				var at = space.pageTop + bt + pt + top - cy + (from != null ? 0 : fmt), h = f >= 0 ? frags.height(f) : 0.0;
-				if (from != null || at + h > fr.size + 0.01 && (!fr.avoids(b) || h > fr.size + 0.01)) {
-					var sub = fr.sub(fr.size, from);
-					function lay():Int {
-						var fs = childSpace(w);
-						fs.exclusions = null;
-						fs.fragmentation = sub;
-						fs.pageTop = at;
-						fs.reserve = space.reserve;
-						b.uncache();
-						return child(b, fs);
-					}
-					f = lay();
-					if (sub.decide()) f = lay();
-					var t = sub.token();
-					if (t != null) {
-						fr.carry(b, t);
-						broken = true;
-					}
-					for (d in sub.deferred) fr.defer(d);
-				}
-			}
-			// (a continuation without its top margin (one carried whole from its start keeps it); one broken without its
-			// bottom one)
-			if (!fresh) fmt = 0;
-			if (broken) fmb = 0;
-			var at = ex.place(b.style.floatSide == "left", b.marginLeft + frags.width(f) + b.marginRight, fmt + frags.height(f) + fmb, top, cx, cx + w);
-			var off = offset(b, w, pctBase);
-			frags.adopt(frag, f, at.x + b.marginLeft - bx + off.x, at.y + fmt - by + off.y);
-			floatTop = at.y;
-			floatBottom = at.y + fmt + frags.height(f) + fmb;
-			return f;
-		}
-		function overflow(b:Box, from:BreakToken) {
-			var sub = fr.sub(fr.size, from);
-			var fs = childSpace(w);
-			fs.fragmentation = sub;
-			fs.pageTop = space.pageTop + bt + pt;
-			fs.reserve = reserve;
-			b.cacheFragment = -1;
-			var f = child(b, fs);
-			if (sub.decide()) {
-				b.cacheFragment = -1;
-				f = child(b, fs);
-			}
-			var t = sub.token();
-			if (t != null) fr.carry(b, t);
-			for (d in sub.deferred) fr.defer(d);
-			frags.adopt(frag, f, bl + pl + b.marginLeft, bt + pt);
-		}
+		// (its floats', positioned boxes' and children's spaces' state, Block's)
+		var st = Block.take(this, space, frags, frag, w, bt, pt, bl, pl, bx, by, cx, cy, pctBase, reserve, ex, fr, positioned, fixed, apart);
 		// (floats broken in the fragmentainer before whose continuations this box hosts: first, at its content's top)
 		// (and boxes' content going on past their fixed height: at its content's top, of no height, the flow not around it)
 		if (fr != null && resume != null) for (c in fr.carried(box)) {
 			if (!c.box.floating) {
-				overflow(c.box, c.token);
+				st.overflow(c.box, c.token);
 				continue;
 			}
-			float(c.box, cy, c.token);
-			fr.floated(reserve + space.pageTop + bt + pt + floatBottom - cy);
+			st.float(c.box, cy, c.token);
+			fr.floated(reserve + space.pageTop + bt + pt + st.floatBottom - cy);
 		}
 		var topCollapses = !root && bt == 0 && pt == 0;
 		var autoHeight = Math.isNaN(heightSpec);
@@ -363,7 +262,7 @@ class BlockFlow implements FormattingContext {
 		// (its top as the breaks' bottoms are, past the room kept at the end: what it takes is from there to them)
 		if (own != null) own.enter(box, (own == fr ? reserve : 0) + space.pageTop + bt + pt);
 		if (hasLines) {
-			var ls = childSpace(w);
+			var ls = st.childSpace(w);
 			ls.outsideMarkerOffset = space.outsideMarkerOffset;
 			ls.fragmentation = fr;
 			ls.pageTop = space.pageTop + bt + pt;
@@ -377,19 +276,20 @@ class BlockFlow implements FormattingContext {
 			ls.clearance = (side, before) -> ex.empty ? 0.0 : ex.clear(side, by + before) - by;
 			var placed = [];
 			ls.placeFloat = (b, ly) -> {
-				placed.push(float(b, by + ly));
-				ls.floatTop = floatTop - by;
-				floatBottom - by;
+				placed.push(st.float(b, by + ly));
+				ls.floatTop = st.floatTop - by;
+				st.floatBottom - by;
 			}
 			ls.unplace = n -> {
 				ex.drop(n);
 				for (_ in 0...n) if (placed.length > 0) {
 					var f = placed.pop();
-					if (fr != null) fr.uncarry(frags.box(f));
-					frags.remove(f);
+					// (the state's: fr, assigned above, a local the closure held would be a cell each container)
+					if (st.fr != null) st.fr.uncarry(st.frags.box(f));
+					st.frags.remove(f);
 				}
 			};
-			ls.placeAbsolute = (b, ax, ay) -> absolute(b, ax, ay);
+			ls.placeAbsolute = (b, ax, ay) -> st.absolute(b, ax, ay);
 			var r = lines.layout(box, w, ls, frag, bl + pl, bt + pt, pctBase);
 			if (r.lines > 0) {
 				empty = false;
@@ -433,14 +333,14 @@ class BlockFlow implements FormattingContext {
 						break;
 					}
 					last = c;
-					float(c, cy + y + (atTop ? 0 : gap(pos, neg)));
-					if (fr != null) fr.floated(reserve + space.pageTop + bt + pt + floatBottom - cy);
+					st.float(c, cy + y + (atTop ? 0 : gap(pos, neg)));
+					if (fr != null) fr.floated(reserve + space.pageTop + bt + pt + st.floatBottom - cy);
 					c = c.next;
 					continue;
 				}
 				if (c.absolute) {
 					// (its static place: the content edge on its side, the right one right to left)
-					absolute(c, bl + pl + (box.style.rtl ? w : 0), bt + pt + y + (atTop ? 0 : gap(pos, neg)));
+					st.absolute(c, bl + pl + (box.style.rtl ? w : 0), bt + pt + y + (atTop ? 0 : gap(pos, neg)));
 					c = c.next;
 					continue;
 				}
@@ -470,7 +370,7 @@ class BlockFlow implements FormattingContext {
 						cleared = true;
 					}
 				}
-				var space2 = childSpace(w);
+				var space2 = st.childSpace(w);
 				space2.top = cy + py;
 				var marker = c.first;
 				if (box.style.listItem && c.source == null && marker != null && marker.flags & Box.OUTSIDE != 0 && marker.source == box.source)
@@ -565,7 +465,7 @@ class BlockFlow implements FormattingContext {
 					}
 				}
 				var cuts = lazy != null ? lazy.count : 0;
-				var floatsBefore = ex.count, made = frags.count;
+				var floatsBefore = ex.count;
 				if (sub == null) cf = child(c, space2);
 				// (its width the room the floats leave beside its border box's whole height: laid out again in the room
 				// beside the height it took, until that room stays the same, LayoutNG's layout opportunities)
@@ -593,7 +493,8 @@ class BlockFlow implements FormattingContext {
 					space2.left = cx + shift;
 					cf = child(c, space2);
 				}
-				if (sub == null && frags.count == made) spare = space2;
+				// (its layout done, nothing keeping its space: the next child's)
+				st.spare = space2;
 				if (lazy != null && lazy.reaching) lazy.passed(c, cy + py);
 				// (cut short inside: the children after it neither)
 				if (lazy != null && lazy.count != cuts) cutAfter = true;
@@ -763,6 +664,7 @@ class BlockFlow implements FormattingContext {
 		// (a box whose layout left absolutely positioned boxes outside it is not reused from the cache)
 		var leaked = (space.positioned != null && space.positioned.boxes.length > escaped) || (space.fixed != null && space.fixed.boxes.length > escapedFixed);
 		box.flags = leaked ? box.flags | Box.ESCAPES : box.flags & ~Box.ESCAPES;
+		st.give();
 		return frag;
 	}
 
@@ -1604,4 +1506,183 @@ class BlockFlow implements FormattingContext {
 	}
 
 	static final ZERO = {x: 0.0, y: 0.0};
+}
+
+// (a block container's layout's state its floats', positioned boxes' and
+// children's spaces' functions read: an object's fields, given again to the
+// next container, where they were locals the closures held, a cell each a
+// container (the HTML Standard's: 2M cells, 340k closures a layout))
+@:access(helder.ui.flow.BlockFlow)
+@:allow(helder.ui.flow.BlockFlow)
+private class Block {
+	static final free:Array<Block> = [];
+
+	var flow:BlockFlow;
+	var space:Space;
+	var frags:Fragments;
+	var frag = -1;
+	var w = 0.0;
+	var bt = 0.0;
+	var pt = 0.0;
+	var bl = 0.0;
+	var pl = 0.0;
+	var bx = 0.0;
+	var by = 0.0;
+	var cx = 0.0;
+	var cy = 0.0;
+	var pctBase = 0.0;
+	var reserve = 0.0;
+	var ex:Exclusions;
+	var fr:Null<Fragmentation>;
+	var positioned:Positioned;
+	var fixed:Positioned;
+	var apart = false;
+	public var spare:Null<Space> = null;
+	// (where the last float placed ends, its margin box's top and bottom, in the formatting context)
+	public var floatTop = 0.0;
+	public var floatBottom = 0.0;
+
+	function new() {}
+
+	public static function take(flow:BlockFlow, space:Space, frags:Fragments, frag:Int, w:Float, bt:Float, pt:Float, bl:Float, pl:Float, bx:Float,
+			by:Float, cx:Float, cy:Float, pctBase:Float, reserve:Float, ex:Exclusions, fr:Null<Fragmentation>, positioned:Positioned,
+			fixed:Positioned, apart:Bool):Block {
+		var k = free.length > 0 ? free.pop() : new Block();
+		k.flow = flow;
+		k.space = space;
+		k.frags = frags;
+		k.frag = frag;
+		k.w = w;
+		k.bt = bt;
+		k.pt = pt;
+		k.bl = bl;
+		k.pl = pl;
+		k.bx = bx;
+		k.by = by;
+		k.cx = cx;
+		k.cy = cy;
+		k.pctBase = pctBase;
+		k.reserve = reserve;
+		k.ex = ex;
+		k.fr = fr;
+		k.positioned = positioned;
+		k.fixed = fixed;
+		k.apart = apart;
+		k.spare = null;
+		k.floatTop = k.floatBottom = 0;
+		return k;
+	}
+
+	// (what it held let go: a closed document's not kept)
+	public function give() {
+		space = null;
+		frags = null;
+		ex = null;
+		fr = null;
+		positioned = fixed = null;
+		spare = null;
+		free.push(this);
+	}
+
+	// (a child's space given again to the next once its layout is done: nothing keeps one, and a long document's
+	// slice walks the thousands above its cut each time)
+	public inline function childSpace(width:Float):Space {
+		var cs = spare != null ? spare.again(space, width, pctBase) : space.child(width, pctBase);
+		spare = null;
+		cs.exclusions = ex;
+		cs.positioned = positioned;
+		cs.fixed = fixed;
+		cs.left = cx;
+		// (the root's formatting context's blocks alone cut, and those of the ones it goes into: their tops are the
+		// document's)
+		cs.lazy = apart ? null : space.lazy;
+		return cs;
+	}
+	public function absolute(b:Box, x:Float, y:Float)
+		(b.style.position == "fixed" ? fixed : positioned).add(b, frag, x, y);
+	// (a float at y or below in its formatting context, beside the floats there; floatBottom: where its
+	// margin box ends there)
+	// (in a fragmentainer: one that doesn't fit broken at its end, its continuation carried to the next, unless it
+	// avoids a break and fits in one; from: a continuation, from its token, at the content's top)
+	public function float(b:Box, top:Float, ?from:BreakToken):Int {
+		var m = b.style.model();
+		var fmt = BlockFlow.res(m.margin[0], w), fmb = BlockFlow.res(m.margin[2], w);
+		var clr = b.style.clearSide;
+		// (cleared unless a continuation: one carried whole from its start is)
+		var fresh = from == null || !from.resumes.iterator().hasNext();
+		if (fresh && (clr == "left" || clr == "right" || clr == "both")) top = Math.max(top, ex.clear(clr));
+		var f = -1, broken = false, breakable = !BlockFlow.monolithic(b);
+		// (laid out whole here: one fresh, or a continuation that can't break, carried whole)
+		if (from == null || !breakable) {
+			var fs = childSpace(w);
+			fs.exclusions = null;
+			f = flow.child(b, fs);
+		}
+		// (the next fragmentainer's whole, content before it here: a forced break before it, a float before it
+		// gone there, or it doesn't fit, monolithic or avoiding a break (one taller than a fragmentainer too: a
+		// break before it is better than one inside, as LayoutNG's appeal; broken there only where it must);
+		// carried from its start, a zero exclusion here, its fragment not adopted)
+		if (fr != null && from == null && fr.size < Math.POSITIVE_INFINITY) {
+			var at = space.pageTop + bt + pt + top - cy, h = fmt + frags.height(f);
+			var over = at + h > fr.size + 0.01 && (!breakable || fr.avoids(b));
+			if (at > 0.01 && (ex.pushed || fr.forcesBefore(b) || over)) {
+				fr.push(b);
+				ex.pushed = true;
+				ex.place(b.style.floatSide == "left", 0, 0, top, cx, cx + w);
+				floatBottom = top;
+				frags.remove(f);
+				return frags.add(Fragments.BOX, b, 0, 0);
+			}
+		}
+		if (fr != null && breakable) {
+			var at = space.pageTop + bt + pt + top - cy + (from != null ? 0 : fmt), h = f >= 0 ? frags.height(f) : 0.0;
+			if (from != null || at + h > fr.size + 0.01 && (!fr.avoids(b) || h > fr.size + 0.01)) {
+				var sub = fr.sub(fr.size, from);
+				function lay():Int {
+					var fs = childSpace(w);
+					fs.exclusions = null;
+					fs.fragmentation = sub;
+					fs.pageTop = at;
+					fs.reserve = space.reserve;
+					b.uncache();
+					return flow.child(b, fs);
+				}
+				f = lay();
+				if (sub.decide()) f = lay();
+				var t = sub.token();
+				if (t != null) {
+					fr.carry(b, t);
+					broken = true;
+				}
+				for (d in sub.deferred) fr.defer(d);
+			}
+		}
+		// (a continuation without its top margin (one carried whole from its start keeps it); one broken without its
+		// bottom one)
+		if (!fresh) fmt = 0;
+		if (broken) fmb = 0;
+		var at = ex.place(b.style.floatSide == "left", b.marginLeft + frags.width(f) + b.marginRight, fmt + frags.height(f) + fmb, top, cx, cx + w);
+		var off = BlockFlow.offset(b, w, pctBase);
+		frags.adopt(frag, f, at.x + b.marginLeft - bx + off.x, at.y + fmt - by + off.y);
+		floatTop = at.y;
+		floatBottom = at.y + fmt + frags.height(f) + fmb;
+		return f;
+	}
+	public function overflow(b:Box, from:BreakToken) {
+		var sub = fr.sub(fr.size, from);
+		var fs = childSpace(w);
+		fs.fragmentation = sub;
+		fs.pageTop = space.pageTop + bt + pt;
+		fs.reserve = reserve;
+		b.cacheFragment = -1;
+		var f = flow.child(b, fs);
+		if (sub.decide()) {
+			b.cacheFragment = -1;
+			f = flow.child(b, fs);
+		}
+		var t = sub.token();
+		if (t != null) fr.carry(b, t);
+		for (d in sub.deferred) fr.defer(d);
+		frags.adopt(frag, f, bl + pl + b.marginLeft, bt + pt);
+	}
 }
