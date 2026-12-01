@@ -4,7 +4,7 @@ package helder.ui;
 // agent sheet, the CSS modules' sheets, style attributes parsed), linked
 // by what makes styles known only when the program runs (a style made
 // then, an element by a name made then, innerHTML, a CSS module
-// StyleModule can't hold), which call use as they run: from then on
+// a closed world can't hold: CompiledSheet), which call use as they run: from then on
 // windows' documents are styled by it, those shown already too. A program
 // without any of them has its styles compiled (CompiledStyles) and links
 // no cascade.

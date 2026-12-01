@@ -109,19 +109,13 @@ class SelectControl extends ReplacedContent {
 		if (boxes.length == 0) return;
 		var id = page.view.fragmentOf(boxes[0]), at = page.view.fragments.absolute(id);
 		var w = page.view.fragments.width(id), h = page.view.fragments.height(id);
+		// (its rows' and its own tag: div, styled as HTML's)
+		CompiledStyles.part("div");
 		var p = doc.createElement("div");
 		p.setAttribute("popover", "auto");
 		styled(p, 'position:absolute;left:${at.x}px;top:${at.y + h + 2}px;min-width:${w}px;padding:4px 0;border-radius:6px;border-width:1px',
-			() -> Style.of({
-				position: Absolute,
-				left: at.x,
-				top: at.y + h + 2,
-				minWidth: w,
-				padding: [4, 0],
-				borderRadius: 6,
-				borderWidth: 1,
-				borderColor: 0x33000000
-			}));
+			() -> [word("position", "absolute"), px("left", at.x), px("top", at.y + h + 2), px("min-width", w)].concat(sides("padding-", "", [4, 0, 4, 0]))
+				.concat(corners(6)).concat(sides("border-", "-width", [1, 1, 1, 1])));
 		var options = select.options;
 		for (k in 0...options.length) {
 			var row = doc.createElement("div");
@@ -146,12 +140,9 @@ class SelectControl extends ReplacedContent {
 		highlighted = k;
 		var i = 0, row = p.firstElementChild;
 		while (row != null) {
-			if (i == k) styled(row, "padding:2px 12px;background:#0a84ff;color:#fff;border-radius:4px", () -> Style.of({
-				padding: [2, 12],
-				background: 0xFF0A84FF,
-				color: 0xFFFFFFFF,
-				borderRadius: 4
-			})) else styled(row, "padding:2px 12px", () -> Style.of({padding: [2, 12]}));
+			if (i == k) styled(row, "padding:2px 12px;background:#0a84ff;color:#fff;border-radius:4px", () -> sides("padding-", "", [2, 12, 2, 12])
+				.concat([colour("background-color", 0x0A, 0x84, 0xFF), colour("color", 255, 255, 255)])
+				.concat(corners(4))) else styled(row, "padding:2px 12px", () -> sides("padding-", "", [2, 12, 2, 12]));
 			row = row.nextElementSibling;
 			i++;
 		}
@@ -193,9 +184,27 @@ class SelectControl extends ReplacedContent {
 		if (p != null && p.parentNode != null) p.remove();
 	}
 
-	// (a style attribute's text and the same as a closed world's Style, made only where it holds them)
-	static function styled(el:Element, css:String, style:() -> Style) {
-		if (!@:privateAccess HtmlStyles.literals.exists(css)) HtmlStyles.literal(css, style());
+	// (a style attribute's text, and its declarations computed for a closed world: CompiledStyles')
+	static function styled(el:Element, css:String, declared:() -> Array<helder.css.CssSheet.CssDeclared>) {
+		CompiledStyles.declare(css, declared());
 		el.setAttribute("style", css);
 	}
+
+	static function decl(name:String, t:helder.css.CssTerm):helder.css.CssSheet.CssDeclared
+		return {property: name, id: cast helder.css.CssProperties.of(name), value: Computed([t]), important: false};
+
+	static function px(name:String, v:Float)
+		return decl(name, Dimension(v, "px"));
+
+	static function word(name:String, k:String)
+		return decl(name, Keyword(k));
+
+	static function colour(name:String, r:Int, g:Int, b:Int)
+		return decl(name, Color({space: "srgb", c: [r / 255, g / 255, b / 255], alpha: 1}));
+
+	static function sides(prefix:String, suffix:String, v:Array<Float>)
+		return [for (k in 0...4) px(prefix + ["top", "right", "bottom", "left"][k] + suffix, v[k])];
+
+	static function corners(r:Float)
+		return [for (c in ["top-left", "top-right", "bottom-right", "bottom-left"]) px('border-$c-radius', r)];
 }

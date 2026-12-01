@@ -24,6 +24,37 @@ typedef CssCandidate = {d:CssDeclared, rank:Int, attached:Bool, layer:Int, speci
 // CssStyles makes one when no style made before fits, and keeps what it
 // works out in the element's groups.
 class CssResolver {
+	// A declaration as a candidate in its element's cascade: its origin and
+	// importance's rank (important: author, user, UA), its layer (reversed
+	// for important ones; unlayered: UNLAYERED, last).
+	public static function candidate(d:CssDeclared, origin:CssOrigin, attached:Bool, layer:Int, specificity:Int, order:Int):CssCandidate {
+		var o = switch origin {
+			case UserAgent: 0;
+			case User: 1;
+			case Author: 2;
+		}
+		return {
+			d: d,
+			rank: d.important ? 5 - o : o,
+			attached: attached,
+			layer: d.important ? -layer : layer,
+			specificity: specificity,
+			order: order
+		};
+	}
+
+	public static inline var UNLAYERED = 1 << 20;
+
+	// candidates best first: rank, then attached, layer, specificity, order
+	public static function rank(out:Array<CssCandidate>)
+		out.sort((a, b) -> {
+			if (a.rank != b.rank) return b.rank - a.rank;
+			if (a.attached != b.attached) return a.attached ? -1 : 1;
+			if (a.layer != b.layer) return b.layer - a.layer;
+			if (a.specificity != b.specificity) return b.specificity > a.specificity ? 1 : -1;
+			return b.order - a.order;
+		});
+
 	final styles:CssComputing;
 	final parent:Null<CssStyle>;
 	final pseudo:Null<String>;
@@ -104,11 +135,23 @@ class CssResolver {
 		unblockified = null;
 		if (pseudo == "marker" || pseudo == "before::marker" || pseudo == "after::marker") return v;
 		if (!root && !positioned() && keyword(Float) == "none" && !item) return v;
-		var text = CssText.join(v, CssText.term);
-		var to = root && text == "contents" ? "block" : BLOCKIFIED.get(text);
+		var to = blockOf(v, root);
 		if (to == null) return v;
 		unblockified = v;
-		return [for (w in to.split(" ")) Keyword(w)];
+		return to;
+	}
+
+	// A display blockified (Display 3 §2.7): a flex or grid item's, an
+	// absolutely positioned or floated box's, the root's; null where it is
+	// block-level already.
+	public static function blockOf(v:Array<CssTerm>, root:Bool):Null<Array<CssTerm>> {
+		// (its keywords: display has nothing else)
+		var text = [for (x in v) switch x {
+			case Keyword(k) | Ident(k): k;
+			case _: "?";
+		}].join(" ");
+		var to = root && text == "contents" ? "block" : BLOCKIFIED.get(text);
+		return to == null ? null : [for (w in to.split(" ")) Keyword(w)];
 	}
 
 	// (inline-level displays as block-level, layout-internal ones as block;
@@ -171,10 +214,11 @@ class CssResolver {
 					case null: defaulted(p);
 					// (a CSS-wide keyword substituted is that keyword where the declaration stands)
 					case Wide(_): wide(p, spec, cands, from) ?? defaulted(p);
-					case Terms(t): compute(p, t);
+					case Terms(t) | Computed(t): compute(p, t);
 					case Unresolved(_): defaulted(p);
 				}
 			case Terms(t): compute(p, t);
+			case Computed(t): p == OverflowX || p == OverflowY ? special(p, t) ?? t : t;
 			case Wide(_): defaulted(p);
 		}
 	}
@@ -284,31 +328,47 @@ class CssResolver {
 
 	// (computed values that read the parent's or another property's: null for the rest)
 	function special(p:CssProperty, t:Array<CssTerm>):Null<Array<CssTerm>> {
+		// (visible beside a scrolling axis computes to auto, Overflow 3 §3; browsers keep clip)
+		if ((p == OverflowX || p == OverflowY) && !pairing && t.length == 1 && t[0].match(Keyword("visible"))) {
+			// (the other axis's own value, before its pairing)
+			pairing = true;
+			var other = value(p == OverflowX ? OverflowY : OverflowX, 0);
+			pairing = false;
+			return paired(t, other);
+		}
+		return fromParent(p, t, parent == null ? null : parent.terms);
+	}
+
+	// (overflow's visible beside a scrolling axis: auto; null, as it is)
+	public static function paired(own:Array<CssTerm>, other:Array<CssTerm>):Null<Array<CssTerm>>
+		return own.length == 1 && own[0].match(Keyword("visible")) && other.length == 1 && !other[0].match(Keyword("visible" | "clip")) ? [Keyword("auto")] : null;
+
+	// The computed values that read the parent's (its terms; null at the
+	// root): justify-items' legacy, match-parent, bolder and lighter,
+	// currentcolor in color; null for any other value, which reads nothing
+	// of it.
+	public static function fromParent(p:CssProperty, t:Array<CssTerm>, parent:Null<CssProperty->Array<CssTerm>>):Null<Array<CssTerm>> {
 		switch [p, t] {
 			// (legacy alone: the parent's legacy with a direction, else normal, Align 3 §6.1)
 			case [JustifyItems, [Keyword("legacy")]]:
-				var from = parent == null ? [] : parent.terms(p);
+				var from = parent == null ? [] : parent(p);
 				return from.length == 2 && from[0].match(Keyword("legacy")) ? from : [Keyword("normal")];
 			// (match-parent: the parent's, start and end as its direction's sides)
 			case [TextAlignAll, [Keyword("match-parent")]]:
 				if (parent == null) return [Keyword("start")];
-				var from = parent.terms(p);
-				var rtl = parent.inheritedText.direction == Rtl;
+				var from = parent(p);
+				var rtl = parent(Direction).length == 1 && parent(Direction)[0].match(Keyword("rtl"));
 				return switch from {
 					case [Keyword("start")]: [Keyword(rtl ? "right" : "left")];
 					case [Keyword("end")]: [Keyword(rtl ? "left" : "right")];
 					case _: from;
 				}
-			// (visible beside a scrolling axis computes to auto, Overflow 3 §3; browsers keep clip)
-			case [OverflowX | OverflowY, [Keyword("visible")]] if (!pairing):
-				// (the other axis's own value, before its pairing)
-				pairing = true;
-				var other = value(p == OverflowX ? OverflowY : OverflowX, 0);
-				pairing = false;
-				if (other.length == 1 && !other[0].match(Keyword("visible" | "clip"))) return [Keyword("auto")];
 			// (bolder and lighter: from the parent's weight, Fonts 4 §2.2's table)
 			case [FontWeight, [Keyword(k = "bolder" | "lighter")]]:
-				var w = parent == null || Math.isNaN(parent.font.fontWeight) ? 400 : parent.font.fontWeight;
+				var w = parent == null ? 400.0 : switch parent(FontWeight) {
+					case [Number(v, _)]: v;
+					case _: 400.0;
+				}
 				return [Number(k == "bolder" ? bolder(w) : lighter(w), false)];
 			case _:
 		}
@@ -316,9 +376,30 @@ class CssResolver {
 		if (p == Color && Lambda.exists(t, x -> switch x {
 			case Color(c): c.keyword == "currentcolor";
 			case _: false;
-		})) return inherit(p);
+		})) return parent == null ? null : parent(Color);
 		return null;
 	}
+
+	// A value's computed terms where they read nothing of the element (no
+	// font size, line height, viewport, parent or other property): what a
+	// closed world's sheets keep, computed when the program is built; null
+	// for the rest.
+	public static function contextFree(p:CssProperty, t:Array<CssTerm>):Null<Array<CssTerm>> {
+		if (fromParent(p, t, _ -> []) != null) return null;
+		if (p == Color && Lambda.exists(t, x -> switch x {
+			case Color(c): CssColors.deferred(c);
+			case _: false;
+		})) return null;
+		var name = CssProperties.name(p), canonical = CssCanonical.terms(name, t);
+		var a = CssComputed.terms(name, canonical, CONTEXTS[0]), b = CssComputed.terms(name, canonical, CONTEXTS[1]);
+		return Std.string(a) == Std.string(b) ? a : null;
+	}
+
+	// (two elements as unlike as can be: a value computed the same in both reads nothing of either)
+	static final CONTEXTS:Array<CssComputed.CssComputeContext> = [
+		{fontSize: 16, parentFontSize: 16, rootFontSize: 16, lineHeight: 20, rootLineHeight: 20, viewport: {width: 800, height: 600}},
+		{fontSize: 23, parentFontSize: 29, rootFontSize: 31, lineHeight: 37, rootLineHeight: 41, viewport: {width: 1117, height: 773}}
+	];
 
 	// (the rest: a relative colour of currentcolor in color against the parent's, Color 5 §4)
 	function computed(p:CssProperty, t:Array<CssTerm>):Array<CssTerm> {

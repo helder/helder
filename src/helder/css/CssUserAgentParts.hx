@@ -103,7 +103,9 @@ class CssUserAgentParts {
 					put("", wrap(r), i++);
 			}
 		}
-		for (r in CssSheet.parse(sys.io.File.getContent(file), UserAgent).rules) rule(r, x -> x);
+		// (helder's own after it: the controls', ua/controls.css)
+		var text = sys.io.File.getContent(file) + "\n" + sys.io.File.getContent(Context.resolvePath("helder/css/ua/controls.css"));
+		for (r in CssSheet.parse(text, UserAgent).rules) rule(r, x -> x);
 		return parts = out;
 	}
 

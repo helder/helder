@@ -80,14 +80,7 @@ class CssComputing {
 	// (a style of these candidates: sorted, mapped, worked out, its groups interned)
 	@:allow(helder.css)
 	function cascaded(out:Array<CssCandidate>, parent:Null<CssStyle>, pseudo:Null<String>, isRoot:Bool, item:Bool, ?el:Element):CssStyle {
-		// best first: rank, then attached, layer, specificity, order
-		out.sort((a, b) -> {
-			if (a.rank != b.rank) return b.rank - a.rank;
-			if (a.attached != b.attached) return a.attached ? -1 : 1;
-			if (a.layer != b.layer) return b.layer - a.layer;
-			if (a.specificity != b.specificity) return b.specificity > a.specificity ? 1 : -1;
-			return b.order - a.order;
-		});
+		CssResolver.rank(out);
 		var r = new CssResolver(this, parent, pseudo, isRoot, item);
 		r.element = el;
 		// (direction first, with the custom properties it may use: the logical

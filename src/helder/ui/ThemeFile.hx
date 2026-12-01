@@ -9,8 +9,8 @@ import helder.css.CssValue;
 
 using StringTools;
 
-// A theme's file read when the program is built (Theme.load's,
-// StyleModule's): its :root's custom properties, each a token typed by its
+// A theme's file read when the program is built (Theme.load's):
+// its :root's custom properties, each a token typed by its
 // value (a colour, px, a number), its dark value from @media
 // (prefers-color-scheme: dark) { :root {...} } or light-dark(a, b). Read
 // once a build, by its path.

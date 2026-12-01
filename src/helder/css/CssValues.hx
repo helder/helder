@@ -68,7 +68,7 @@ class CssValues {
 				var name = Css.lower(property);
 				var longhands = CssShorthands.expand(name, terms);
 				longhands == null ? "" : CssShorthands.serialize(name, [for (l => t in longhands) l => serialize(l, Terms(t))], false);
-			case Terms(terms): CssText.join(CssCanonical.terms(Css.lower(property), terms), CssText.term);
+			case Terms(terms) | Computed(terms): CssText.join(CssCanonical.terms(Css.lower(property), terms), CssText.term);
 		}
 
 	// The computed value, as getComputedStyle writes it where no layout is
@@ -97,6 +97,7 @@ class CssValues {
 			case Terms(terms):
 				var computed = CssComputed.terms(name, CssCanonical.terms(name, terms), c);
 				CssText.join(CssCanonical.terms(name, computed), t -> text(t, c));
+			case Computed(terms): written(name, terms, c);
 		}
 	}
 

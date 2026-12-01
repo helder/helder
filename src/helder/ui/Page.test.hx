@@ -118,6 +118,10 @@ function tests() {
 		});
 
 		test("closed-world lists: discs by depth, an ol's numbers from its start", () -> {
+			// (the parts of HTML's user agent sheet its tags in markup install)
+			CompiledStyles.part("ul");
+			CompiledStyles.part("ol");
+			CompiledStyles.part("li");
 			// (what a list's tag in markup links)
 			ListCounters.use();
 			var page = new Page(300, 300, null, null, (_, _, _) -> new CompiledStyles());
@@ -190,6 +194,9 @@ function tests() {
 		});
 
 		test("a closed world's dialog and popover: no box until open, then one", () -> {
+			// (the parts of HTML's user agent sheet its tags in markup install)
+			CompiledStyles.part("dialog");
+			CompiledStyles.part("div");
 			var page = new Page(300, 300, null, null, (_, _, _) -> new CompiledStyles());
 			var doc = page.document;
 			var d = doc.createElement("dialog"), p = doc.createElement("div");
@@ -288,6 +295,10 @@ function tests() {
 		});
 
 		test("details: its content hidden until open, a summary's click opening it, its marker turned", () -> {
+			// (the parts of HTML's user agent sheet its tags in markup install)
+			CompiledStyles.part("details");
+			CompiledStyles.part("summary");
+			CompiledStyles.part("p");
 			ListCounters.use();
 			var page = new Page(300, 200, null, null, (_, _, _) -> new CompiledStyles());
 			var doc = page.document;
@@ -338,6 +349,10 @@ function tests() {
 		});
 
 		test("a module's list-style none, overflow-x and vertical-align held without the cascade", () -> {
+			// (the parts of HTML's user agent sheet its tags in markup install)
+			CompiledStyles.part("ul");
+			CompiledStyles.part("li");
+			CompiledStyles.part("div");
 			final m = helder.css.CssModule.load("helder/css/test-modules/more.module.css");
 			ListCounters.use();
 			var page = new Page(300, 200, null, null, (_, _, _) -> new CompiledStyles());
@@ -360,7 +375,7 @@ function tests() {
 			}
 			walk(page.view.tree.root);
 			var s = page.view.styles.style(box);
-			equals([Std.string(marks), s.overflowX, s.overflowY, StringTools.hex(page.view.styles.style(li).text.colour)], ["0", "scroll", "hidden", "FFFF0000"]);
+			equals([Std.string(marks), s.overflowX, s.overflowY, StringTools.hex(page.view.styles.style(li).text.colour)], ["0", "auto", "hidden", "FFFF0000"]);
 		});
 
 		// (ported from main's tests/ui/UiCheck.hx trackpad(), onto the page: its viewport and a scroll container)

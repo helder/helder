@@ -135,16 +135,8 @@ class CssStyles extends CssComputing {
 	// (layer names in order of first appearance, per origin)
 	final layers = new Map<String, Int>();
 	var root:Null<CssStyle>;
-	// (the style-sharing cache: recent elements whose style a sibling or
-	// cousin may take before matching, most recent first; each element that
-	// took one's equivalent, for its children's cousins; the attributes a
-	// local selector reads)
-	final candidates:Array<Candidate> = [];
-	final twins = new ObjectMap<Element, Element>();
-	// (true: a selector reads its value; false: its presence alone)
-	final watched = new Map<String, Bool>();
-	// (the ids some selector names: an element with another id may share)
-	final ids = new Map<String, Bool>();
+	// (the style-sharing cache: a sibling's or cousin's style before matching)
+	final sharer = new CssSharing<CssStyle>();
 	// (every selector of the rules added, pseudo-elements' too: what a
 	// restyle tracker's invalidation sets are made of; the media queries the
 	// cascade read, and whether any declaration has a viewport unit: what
@@ -152,9 +144,6 @@ class CssStyles extends CssComputing {
 	final ruleSelectors:Array<CssSelector> = [];
 	final queries:Array<CssMedia> = [];
 	var viewportUnits = false;
-	public static inline var CANDIDATES = 32;
-	// (a candidate with more selectors to match again is not kept: cheaper to match)
-	static inline var REVALIDATE = 16;
 	static final NO_SELECTORS:Array<CssSelector> = [];
 	static final NO_RESULTS:Array<Bool> = [];
 	var sharing = true;
@@ -194,8 +183,7 @@ class CssStyles extends CssComputing {
 			CssUserAgentParts.settle();
 			reindex();
 			shared.clear();
-			candidates.resize(0);
-			twins.clear();
+			sharer.clear();
 		}
 
 	final sheets:Array<{sheet:CssSheet, media:Null<CssMedia>}>;
@@ -227,7 +215,7 @@ class CssStyles extends CssComputing {
 		if (idx == null) return false;
 		var found:Array<CssIndexed<Rule>> = [];
 		bloom.moveTo(el);
-		idx.matching(el, found, bloom, null, hasCache);
+		idx.matching(el, found, bloom, null, sharer.hasCache);
 		return found.length > 0;
 	}
 
@@ -294,10 +282,9 @@ class CssStyles extends CssComputing {
 			cache.remove(el);
 			for (m in pseudoCache) m.remove(el);
 		}
-		candidates.resize(0);
-		twins.clear();
+		sharer.clear();
 		bloom.reset();
-		hasCache.clear();
+		sharer.hasCache.clear();
 	}
 
 	// An element's style let go, made again when next asked, the sharing
@@ -404,8 +391,7 @@ class CssStyles extends CssComputing {
 		queries.resize(0);
 		viewportUnits = false;
 		attrUses = false;
-		watched.clear();
-		ids.clear();
+		sharer.unwatch();
 		pages.resize(0);
 		fontFaces.resize(0);
 		counterStyles.resize(0);
@@ -444,14 +430,12 @@ class CssStyles extends CssComputing {
 		// (a document whose rules substitute attr(): no style shared by elements whose attributes differ)
 		if ((attrUses || attribute != null && attribute.indexOf("attr(") >= 0) && el.hasAttributes()) hintKey += "\x01" + [for (n in el.getAttributeNames()) n + "=" + el.getAttribute(n)].join("\x00");
 		// (a sibling's or cousin's style, before matching)
-		var sig = sharing && pseudo == null && !isRoot && !foreign ? signature(el) : null;
+		var sig = sharing && pseudo == null && !isRoot && !foreign ? sharer.signature(el) : null;
 		if (sig != null) {
-			var c = share(el, parent, attribute, hintKey, sig);
+			var c = sharer.share(el, parent, attribute, hintKey, sig);
 			if (c != null) {
 				shares++;
 				if (c.viewport) viewported.set(el, true);
-				// (a twin is for its children's cousins: a leaf needs none; one given children later shares less, never wrongly)
-				if (el.firstElementChild != null) twins.set(el, twins.get(c.el) ?? c.el);
 				return c.style;
 			}
 		}
@@ -459,12 +443,12 @@ class CssStyles extends CssComputing {
 		var found:Array<CssIndexed<Rule>> = [];
 		if (idx != null) {
 			bloom.moveTo(el);
-			idx.matching(el, found, bloom, null, hasCache);
+			idx.matching(el, found, bloom, null, sharer.hasCache);
 		}
 		// (what a sharer must match alike: the selectors that are not local this element tried, and their results)
 		var reval = idx == null || idx.revalidate.length == 0 ? NO_SELECTORS : idx.revalidate.copy();
 		var results = idx == null || idx.revalidated.length == 0 ? NO_RESULTS : idx.revalidated.copy();
-		var local = reval.length <= REVALIDATE;
+		var local = reval.length <= CssSharing.REVALIDATE;
 		var matched = [for (m in found) m.value];
 		var item = item(pseudo == null ? el.parentNode : el);
 		// (the same parent style and cascade: the same style)
@@ -481,7 +465,7 @@ class CssStyles extends CssComputing {
 				&& same(x.rules, matched)) {
 				hits++;
 				if (x.viewport) viewported.set(el, true);
-				if (sig != null && local) remember(el, parent, attribute, hintKey, sig, x.style, reval, results, x.viewport);
+				if (sig != null && local) sharer.remember(el, parent, attribute, hintKey, sig, x.style, reval, results, x.viewport);
 				return x.style;
 			}
 		misses++;
@@ -490,7 +474,7 @@ class CssStyles extends CssComputing {
 		for (r in matched) if (r.viewport) viewport = true;
 		if (hinted != null) for (d in hinted) if (viewportRelative(d)) viewport = true;
 		if (viewport) viewported.set(el, true);
-		if (sig != null && local) remember(el, parent, attribute, hintKey, sig, s, reval, results, viewport);
+		if (sig != null && local) sharer.remember(el, parent, attribute, hintKey, sig, s, reval, results, viewport);
 		bucket.push({
 			viewport: viewport,
 			parent: parent,
@@ -503,143 +487,6 @@ class CssStyles extends CssComputing {
 			style: s
 		});
 		return s;
-	}
-
-	// (the style-sharing cache, as Stylo's and WebKit's: an element takes a
-	// recent element's style when its parent is that element's parent or
-	// that parent's equivalent (a twin: an element that took its style from
-	// the cache, the same way, so their ancestors match alike), and its tag,
-	// namespace, classes, style attribute, hints, state and the attributes
-	// local selectors read are the same, it has no id a selector names, and
-	// the selectors that are not local (CssSelector.local) the recent element
-	// tried match it alike (Stylo's revalidation): every rule then matches
-	// both alike)
-	function share(el:Element, parent:Null<CssStyle>, attribute:Null<String>, hintKey:String, sig:String):Null<Candidate> {
-		var p = el.parentElement, cls = el.getAttributeNS(null, "class"), state = el.state;
-		var rp = p == null ? null : twins.get(p) ?? p;
-		memo.resize(0);
-		memoed.resize(0);
-		for (k in 0...candidates.length) {
-			var c = candidates[k];
-			if (c.parent != parent || c.tag != el.localName || c.ns != el.namespaceURI || c.cls != cls || c.attribute != attribute || c.state != state
-				|| c.sig != sig || c.hints != hintKey) continue;
-			var cp = c.el.parentElement;
-			if (cp != p && (cp == null ? null : twins.get(cp) ?? cp) != rp) continue;
-			if (!revalidates(c, el)) continue;
-			if (k > 0) {
-				candidates.splice(k, 1);
-				candidates.unshift(c);
-			}
-			return c;
-		}
-		return null;
-	}
-
-	// (the candidate's selectors that are not local match el as they matched
-	// it; each matched once on el however many candidates ask, those with
-	// :has() last, the costliest)
-	function revalidates(c:Candidate, el:Element):Bool {
-		for (pass in 0...2)
-			for (k in 0...c.reval.length) {
-				var sel = c.reval[k];
-				if ((pass == 1) != heavy(sel)) continue;
-				var i = memo.indexOf(sel), yes;
-				if (i >= 0) yes = memoed[i] else {
-					yes = CssMatcher.matches(sel, el, null, hasCache);
-					memo.push(sel);
-					memoed.push(yes);
-				}
-				if (yes != c.results[k]) return false;
-			}
-		return true;
-	}
-
-	final memo:Array<CssSelector> = [];
-	final hasCache = new CssMatcher.CssHasCache();
-	final memoed:Array<Bool> = [];
-
-	// (whether a selector has :has(), anywhere)
-	static function heavy(s:CssSelector):Bool {
-		for (c in s.compounds)
-			for (x in c)
-				switch x {
-					case Pseudo(Has(_)): return true;
-					case Pseudo(Is(l) | Where(l) | Not(l)): for (i in l) if (heavy(i)) return true;
-					case Pseudo(NthChild(_, l) | NthLastChild(_, l)) if (l != null): for (i in l) if (heavy(i)) return true;
-					default:
-				}
-		return false;
-	}
-
-	function remember(el:Element, parent:Null<CssStyle>, attribute:Null<String>, hintKey:String, sig:String, style:CssStyle, reval:Array<CssSelector>,
-			results:Array<Bool>, viewport:Bool) {
-		candidates.unshift({
-			viewport: viewport,
-			reval: reval,
-			results: results,
-			el: el,
-			parent: parent,
-			tag: el.localName,
-			ns: el.namespaceURI,
-			cls: el.getAttributeNS(null, "class"),
-			attribute: attribute,
-			state: el.state,
-			sig: sig,
-			hints: hintKey,
-			style: style
-		});
-		if (candidates.length > CANDIDATES) candidates.pop();
-	}
-
-	// (the attributes local selectors read, as one string: their values, or
-	// their presence where no selector reads a value; null: no sharing, an id
-	// some selector names, as WebKit's)
-	function signature(el:Element):Null<String> {
-		var id = el.getAttributeNS(null, "id");
-		if (id != null && ids.exists(Css.lower(id))) return null;
-		if (!el.hasAttributes()) return "";
-		var b:Null<StringBuf> = null;
-		for (n in el.getAttributeNames()) {
-			var k = Css.lower(n), value = watched.get(k);
-			if (value == null) continue;
-			if (b == null) b = new StringBuf();
-			b.add(k);
-			if (value) {
-				b.add("=");
-				b.add(el.getAttribute(n));
-			}
-			b.add("\x00");
-		}
-		return b == null ? "" : b.toString();
-	}
-
-	// (the attributes a selector reads, into watched; the ids it names, into ids)
-	function watch(s:CssSelector)
-		for (c in s.compounds)
-			for (x in c)
-				switch x {
-					case Id(n): ids.set(Css.lower(n), true);
-					case Attribute(n, _, Exists, _, _): mark(n, false);
-					case Attribute(n, _, _, _, _): mark(n, true);
-					case Pseudo(Is(l) | Where(l) | Not(l) | Has(l)): for (i in l) watch(i);
-					case Pseudo(NthChild(_, l) | NthLastChild(_, l)) if (l != null): for (i in l) watch(i);
-					case Pseudo(Link | AnyLink): mark("href", false);
-					case Pseudo(Lang(_)):
-						mark("lang", true);
-						mark("xml:lang", true);
-					case Pseudo(Dir(_)): mark("dir", true);
-					case Pseudo(Default):
-						for (n in ["selected", "checked"]) mark(n, false);
-						mark("type", true);
-					case Pseudo(Required | Optional): mark("required", false);
-					case Pseudo(Indeterminate): mark("value", false);
-					default:
-				}
-
-	// (an attribute read, by its value or its presence: its value wins)
-	function mark(name:String, value:Bool) {
-		var k = Css.lower(name);
-		if (value || !watched.exists(k)) watched.set(k, value || watched.get(k) == true);
 	}
 
 	static function same(a:Array<Int>, b:Array<Rule>):Bool {
@@ -731,7 +578,7 @@ class CssStyles extends CssComputing {
 						case _ if (never(s)):
 						case null:
 							index.add(s, rule);
-							watch(s);
+							sharer.watch(s);
 						case p:
 							var name = pseudoName(p);
 							if (name == null) continue;
@@ -850,38 +697,8 @@ class CssStyles extends CssComputing {
 		}
 
 	@:allow(helder.css)
-	static function candidate(d:CssDeclared, origin:CssOrigin, attached:Bool, layer:Int, specificity:Int, order:Int):CssCandidate {
-		var o = switch origin {
-			case UserAgent: 0;
-			case User: 1;
-			case Author: 2;
-		}
-		// (important: author, user, UA; layers reversed, unlayered last)
-		return {
-			d: d,
-			rank: d.important ? 5 - o : o,
-			attached: attached,
-			layer: d.important ? -layer : layer,
-			specificity: specificity,
-			order: order
-		};
-	}
-}
-
-private typedef Candidate = {
-	viewport:Bool,
-	el:Element,
-	reval:Array<CssSelector>,
-	results:Array<Bool>,
-	parent:Null<CssStyle>,
-	tag:String,
-	ns:Null<String>,
-	cls:Null<String>,
-	attribute:Null<String>,
-	state:Int,
-	sig:String,
-	hints:String,
-	style:CssStyle
+	static inline function candidate(d:CssDeclared, origin:CssOrigin, attached:Bool, layer:Int, specificity:Int, order:Int):CssCandidate
+		return CssResolver.candidate(d, origin, attached, layer, specificity, order);
 }
 
 private typedef Rule = {selector:CssSelector, declarations:Array<CssDeclared>, origin:CssOrigin, layer:Int, order:Int, zero:Bool, index:Int, viewport:Bool}

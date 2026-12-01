@@ -39,9 +39,12 @@ enum CssTerm {
 }
 
 // A property's specified value: a CSS-wide keyword, a value with var() or
-// env() kept to substitute later (its text), or the grammar's terms.
+// env() kept to substitute later (its text), or the grammar's terms; or
+// its computed value, worked out when the program was built where it
+// depends on nothing an element has (a closed world's compiled sheets).
 enum CssSpecified {
 	Wide(keyword:String);
 	Unresolved(text:String);
 	Terms(terms:Array<CssTerm>);
+	Computed(terms:Array<CssTerm>);
 }

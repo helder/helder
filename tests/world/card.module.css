@@ -5,6 +5,7 @@
   margin-inline: 4px;
 }
 .odd {
+  --gap: 4px;
   float: left;
-  filter: blur(2px);
+  padding: var(--gap);
 }

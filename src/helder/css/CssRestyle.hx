@@ -152,8 +152,21 @@ class CssRestyle implements DomObserver {
 		return f;
 	}
 
-	static function split(s:Null<String>):Array<String>
-		return s == null ? [] : [for (c in ~/[ \t\n\x0C\r]+/g.split(s)) if (c != "") c];
+	// (a class list's classes, split at ASCII whitespace without a regular expression: none linked)
+	static function split(s:Null<String>):Array<String> {
+		var out = [];
+		if (s == null) return out;
+		var start = -1;
+		for (k in 0...s.length + 1) {
+			var c = k < s.length ? StringTools.fastCodeAt(s, k) : 32;
+			var space = c == 32 || c == 9 || c == 10 || c == 12 || c == 13;
+			if (space && start >= 0) {
+				out.push(s.substring(start, k));
+				start = -1;
+			} else if (!space && start < 0) start = k;
+		}
+		return out;
+	}
 
 	function apply(el:Element, f:Int) {
 		if (f == 0 || all) return;

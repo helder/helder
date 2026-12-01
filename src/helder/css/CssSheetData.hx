@@ -16,7 +16,15 @@ import helder.css.CssValue;
 // type written and read in its fields' order, enums by their
 // constructor's index. Also CssInitial's table of initial values.
 class CssSheetData {
-	public static function decode(data:String):CssSheet
+	public static function decode(data:String):CssSheet {
+		// (its calc()s resolved where a cascade lays them out)
+		CssCalc.use();
+		return new Reader(data).sheet();
+	}
+
+	// a closed world's compiled sheet (helder.ui's CompiledStyles): calc()
+	// linked by its kind where a sheet has one (CompiledValues)
+	public static function decodeCompiled(data:String):CssSheet
 		return new Reader(data).sheet();
 
 	// urls: false leaves the sheets' URLs out (CssTheme's: the build machine's paths)
@@ -172,6 +180,9 @@ private class Writer extends CssPackedWriter {
 				str(t);
 			case Terms(ts):
 				uint(2);
+				list(ts, term);
+			case Computed(ts):
+				uint(3);
 				list(ts, term);
 		}
 
@@ -508,7 +519,8 @@ private class Reader extends CssPacked {
 		return switch uint() {
 			case 0: Wide(str());
 			case 1: Unresolved(str());
-			case _: Terms(list(term));
+			case 2: Terms(list(term));
+			case _: Computed(list(term));
 		}
 
 	function term():CssTerm
@@ -528,7 +540,6 @@ private class Reader extends CssPacked {
 				CssTerm.Url(v, list(str));
 			case 7: CssTerm.Color(color());
 			case 8:
-				CssCalc.use();
 				var c = calc(), type = str();
 				var range:Null<CssRange> = null;
 				if (bool()) {

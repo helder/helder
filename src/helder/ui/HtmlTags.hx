@@ -26,12 +26,11 @@ class HtmlTags {
 		var tags = [for (t in parts.keys()) if (t != "" && ~/^[a-z][a-z0-9]*$/.match(t)) t];
 		for (t in HTML) if (tags.indexOf(t) < 0) tags.push(t);
 		for (tag in tags) {
-			var body = parts.exists(tag) ? [macro helder.css.CssUserAgentParts.install($v{tag})] : [];
+			var body = parts.exists(tag) ? [macro helder.css.CssUserAgentParts.install($v{tag}), macro helder.ui.CompiledStyles.part($v{tag})] : [];
 			if (TABLES.contains(tag)) body.push(macro helder.ui.flow.TableFlow.use());
 			if (LISTS.contains(tag)) body.push(macro helder.ui.ListCounters.use());
 			if (COUNTED.contains(tag)) body.push(macro helder.ui.box.DocumentView.useCounters());
-			if (tag == "dialog") body.push(macro helder.ui.HtmlStyles.dialogs());
-			if (tag == "summary" || tag == "details") body.push(macro helder.ui.HtmlStyles.details());
+			if (tag == "summary" || tag == "details") body.push(macro helder.ui.ListCounters.use());
 			if (IMAGES.contains(tag)) body.push(macro helder.ui.box.DocumentView.useImages());
 			if (OPENS.contains(tag)) body.push(macro helder.ui.HtmlOpen.use());
 			// (HTML's <video>: its content a player's, helder.media's)

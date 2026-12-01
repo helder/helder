@@ -149,8 +149,8 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		return new Page(width, height, document, DocumentView.every(options), DocumentView.htmlCascade);
 	}
 
-	static function compiled(_, _, _):helder.ui.box.DocumentStyles
-		return new CompiledStyles();
+	static function compiled(_, media, _):helder.ui.box.DocumentStyles
+		return new CompiledStyles(media);
 
 	// (the world opened: documents styled by c, those shown already too)
 	@:noCompletion public static function openWorld(c:DocumentCascade) {

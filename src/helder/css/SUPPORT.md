@@ -7,1260 +7,1260 @@ Compat (vendor prefixes, WebKit's compat properties): ignored quietly, as browse
 In CSS a program compiles, planned and out are build errors; in a package's or a generator's CSS, warnings
 
 Properties: 331 supported, 384 planned, 42 out, 71 compat;
-169 of the supported held by the closed world (StyleModule), 162 not yet.
+every supported one held by the closed world (helder.ui's CompiledStyles), as the cascade has it.
 
 ## Properties
 
 ### animation-triggers-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `animation-trigger` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `event-trigger` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `event-trigger-name` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `event-trigger-source` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `timeline-trigger` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `timeline-trigger-activation-range` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `timeline-trigger-activation-range-end` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `timeline-trigger-activation-range-start` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `timeline-trigger-active-range` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `timeline-trigger-active-range-end` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `timeline-trigger-active-range-start` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `timeline-trigger-name` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `timeline-trigger-range` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `timeline-trigger-source` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `trigger-scope` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `animation-trigger` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `event-trigger` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `event-trigger-name` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `event-trigger-source` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `timeline-trigger` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `timeline-trigger-activation-range` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `timeline-trigger-activation-range-end` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `timeline-trigger-activation-range-start` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `timeline-trigger-active-range` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `timeline-trigger-active-range-end` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `timeline-trigger-active-range-start` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `timeline-trigger-name` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `timeline-trigger-range` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `timeline-trigger-source` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `trigger-scope` | planned |  |  | scroll- and pointer-driven animations: after animations |
 
 ### compositing-2
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `background-blend-mode` | planned |  |  |  | blend modes beyond mix-blend-mode: not yet |
-| `isolation` | supported | no | 7/7 |  |  |
-| `mix-blend-mode` | supported | no | 36/36 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `background-blend-mode` | planned |  |  | blend modes beyond mix-blend-mode: not yet |
+| `isolation` | supported | 7/7 |  |  |
+| `mix-blend-mode` | supported | 36/36 |  |  |
 
 ### coords.html
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `vector-effect` | planned |  |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `vector-effect` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
 
 ### css-align-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `align-content` | supported | yes | 74/75 |  |  |
-| `align-items` | supported | yes | 65/70 | 1/1 |  |
-| `align-self` | supported | yes | 71/72 |  |  |
-| `column-gap` | supported | yes | 18/18 |  |  |
-| `gap` | supported | yes | 30/30 |  |  |
-| `grid-column-gap` | supported | yes | 16/16 |  |  |
-| `grid-gap` | supported | yes | 24/24 |  |  |
-| `grid-row-gap` | supported | yes | 15/15 |  |  |
-| `justify-content` | supported | yes | 73/73 |  |  |
-| `justify-items` | supported | yes | 71/76 |  |  |
-| `justify-self` | supported | yes | 70/71 |  |  |
-| `place-content` | supported | yes | 66/66 |  |  |
-| `place-items` | supported | yes | 61/71 |  |  |
-| `place-self` | supported | yes | 63/63 |  |  |
-| `row-gap` | supported | yes | 16/16 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `align-content` | supported | 74/75 |  |  |
+| `align-items` | supported | 65/70 | 1/1 |  |
+| `align-self` | supported | 71/72 |  |  |
+| `column-gap` | supported | 18/18 |  |  |
+| `gap` | supported | 30/30 |  |  |
+| `grid-column-gap` | supported | 16/16 |  |  |
+| `grid-gap` | supported | 24/24 |  |  |
+| `grid-row-gap` | supported | 15/15 |  |  |
+| `justify-content` | supported | 73/73 |  |  |
+| `justify-items` | supported | 71/76 |  |  |
+| `justify-self` | supported | 70/71 |  |  |
+| `place-content` | supported | 66/66 |  |  |
+| `place-items` | supported | 61/71 |  |  |
+| `place-self` | supported | 63/63 |  |  |
+| `row-gap` | supported | 16/16 |  |  |
 
 ### css-anchor-position-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `anchor-name` | planned |  |  |  | anchor positioning: not yet |
-| `anchor-scope` | planned |  |  |  | anchor positioning: not yet |
-| `position-anchor` | planned |  |  |  | anchor positioning: not yet |
-| `position-area` | planned |  |  |  | anchor positioning: not yet |
-| `position-try` | planned |  |  |  | anchor positioning: not yet |
-| `position-try-fallbacks` | planned |  |  |  | anchor positioning: not yet |
-| `position-try-order` | planned |  |  |  | anchor positioning: not yet |
-| `position-visibility` | planned |  |  |  | anchor positioning: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `anchor-name` | planned |  |  | anchor positioning: not yet |
+| `anchor-scope` | planned |  |  | anchor positioning: not yet |
+| `position-anchor` | planned |  |  | anchor positioning: not yet |
+| `position-area` | planned |  |  | anchor positioning: not yet |
+| `position-try` | planned |  |  | anchor positioning: not yet |
+| `position-try-fallbacks` | planned |  |  | anchor positioning: not yet |
+| `position-try-order` | planned |  |  | anchor positioning: not yet |
+| `position-visibility` | planned |  |  | anchor positioning: not yet |
 
 ### css-animations-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `animation` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-direction` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-fill-mode` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-iteration-count` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-name` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-play-state` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-timing-function` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `animation` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation-direction` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation-fill-mode` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation-iteration-count` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation-name` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation-play-state` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation-timing-function` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
 
 ### css-animations-2
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `animation-composition` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-delay` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-delay-end` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-delay-start` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-duration` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-timeline` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `animation-composition` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation-delay` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation-delay-end` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation-delay-start` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation-duration` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation-timeline` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
 
 ### css-backgrounds-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `background` | supported | yes | 14/16 | 377/378 |  |
-| `background-attachment` | supported | no | 12/12 | 14/14 |  |
-| `background-clip` | supported | no | 19/30 |  |  |
-| `background-color` | supported | yes | 36/104 | 5/5 |  |
-| `background-image` | supported | no | 587/763 | 5/5 |  |
-| `background-origin` | supported | no | 16/16 |  |  |
-| `background-position` | supported | no | 77/77 | 102/102 |  |
-| `background-position-x` | supported | no | 43/43 |  |  |
-| `background-position-y` | supported | no | 43/43 |  |  |
-| `background-repeat` | supported | no | 26/26 | 19/19 |  |
-| `background-size` | supported | no | 30/30 |  |  |
-| `border` | supported | yes | 10/10 | 83/84 |  |
-| `border-bottom` | supported | yes | 2/2 | 32/32 |  |
-| `border-bottom-color` | supported | yes | 15/15 | 17/17 |  |
-| `border-bottom-left-radius` | supported | yes | 3/3 |  |  |
-| `border-bottom-right-radius` | supported | yes | 3/3 |  |  |
-| `border-bottom-style` | supported | yes | 3/3 | 25/25 |  |
-| `border-bottom-width` | supported | yes | 3/3 | 77/77 |  |
-| `border-color` | supported | yes | 14/14 | 99/101 |  |
-| `border-image` | supported | no | 52/52 |  |  |
-| `border-image-outset` | supported | no | 14/16 |  |  |
-| `border-image-repeat` | supported | no | 9/9 |  |  |
-| `border-image-slice` | supported | no | 16/18 |  |  |
-| `border-image-source` | supported | no | 17/19 |  |  |
-| `border-image-width` | supported | no | 23/23 |  |  |
-| `border-left` | supported | yes | 2/2 | 32/32 |  |
-| `border-left-color` | supported | yes | 15/15 | 17/17 |  |
-| `border-left-style` | supported | yes | 3/3 | 25/25 |  |
-| `border-left-width` | supported | yes | 52/52 | 76/76 |  |
-| `border-radius` | supported | yes | 52/52 |  |  |
-| `border-right` | supported | yes | 2/2 | 32/32 |  |
-| `border-right-color` | supported | yes | 15/15 | 17/17 |  |
-| `border-right-style` | supported | yes | 3/3 | 25/25 |  |
-| `border-right-width` | supported | yes | 3/3 | 76/76 |  |
-| `border-style` | supported | yes | 14/14 | 146/147 |  |
-| `border-top` | supported | yes | 2/2 | 32/32 |  |
-| `border-top-color` | supported | yes | 15/15 | 17/17 |  |
-| `border-top-left-radius` | supported | yes | 5/5 |  |  |
-| `border-top-right-radius` | supported | yes | 3/3 |  |  |
-| `border-top-style` | supported | yes | 3/3 | 25/25 |  |
-| `border-top-width` | supported | yes | 3/3 | 77/77 |  |
-| `border-width` | supported | yes | 16/16 | 337/337 |  |
-| `box-shadow` | supported | yes | 104/104 |  |  |
-| `box-shadow-blur` | supported | no | 14/15 |  |  |
-| `box-shadow-color` | supported | no | 43/44 |  |  |
-| `box-shadow-offset` | supported | no | 11/17 |  |  |
-| `box-shadow-position` | supported | no | 13/13 |  |  |
-| `box-shadow-spread` | supported | no | 14/15 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `background` | supported | 14/16 | 377/378 |  |
+| `background-attachment` | supported | 12/12 | 14/14 |  |
+| `background-clip` | supported | 19/30 |  |  |
+| `background-color` | supported | 36/104 | 5/5 |  |
+| `background-image` | supported | 587/763 | 5/5 |  |
+| `background-origin` | supported | 16/16 |  |  |
+| `background-position` | supported | 77/77 | 102/102 |  |
+| `background-position-x` | supported | 43/43 |  |  |
+| `background-position-y` | supported | 43/43 |  |  |
+| `background-repeat` | supported | 26/26 | 19/19 |  |
+| `background-size` | supported | 30/30 |  |  |
+| `border` | supported | 10/10 | 83/84 |  |
+| `border-bottom` | supported | 2/2 | 32/32 |  |
+| `border-bottom-color` | supported | 15/15 | 17/17 |  |
+| `border-bottom-left-radius` | supported | 3/3 |  |  |
+| `border-bottom-right-radius` | supported | 3/3 |  |  |
+| `border-bottom-style` | supported | 3/3 | 25/25 |  |
+| `border-bottom-width` | supported | 3/3 | 77/77 |  |
+| `border-color` | supported | 14/14 | 99/101 |  |
+| `border-image` | supported | 52/52 |  |  |
+| `border-image-outset` | supported | 14/16 |  |  |
+| `border-image-repeat` | supported | 9/9 |  |  |
+| `border-image-slice` | supported | 16/18 |  |  |
+| `border-image-source` | supported | 17/19 |  |  |
+| `border-image-width` | supported | 23/23 |  |  |
+| `border-left` | supported | 2/2 | 32/32 |  |
+| `border-left-color` | supported | 15/15 | 17/17 |  |
+| `border-left-style` | supported | 3/3 | 25/25 |  |
+| `border-left-width` | supported | 52/52 | 76/76 |  |
+| `border-radius` | supported | 52/52 |  |  |
+| `border-right` | supported | 2/2 | 32/32 |  |
+| `border-right-color` | supported | 15/15 | 17/17 |  |
+| `border-right-style` | supported | 3/3 | 25/25 |  |
+| `border-right-width` | supported | 3/3 | 76/76 |  |
+| `border-style` | supported | 14/14 | 146/147 |  |
+| `border-top` | supported | 2/2 | 32/32 |  |
+| `border-top-color` | supported | 15/15 | 17/17 |  |
+| `border-top-left-radius` | supported | 5/5 |  |  |
+| `border-top-right-radius` | supported | 3/3 |  |  |
+| `border-top-style` | supported | 3/3 | 25/25 |  |
+| `border-top-width` | supported | 3/3 | 77/77 |  |
+| `border-width` | supported | 16/16 | 337/337 |  |
+| `box-shadow` | supported | 104/104 |  |  |
+| `box-shadow-blur` | supported | 14/15 |  |  |
+| `box-shadow-color` | supported | 43/44 |  |  |
+| `box-shadow-offset` | supported | 11/17 |  |  |
+| `box-shadow-position` | supported | 13/13 |  |  |
+| `box-shadow-spread` | supported | 14/15 |  |  |
 
 ### css-backgrounds-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `background-position-block` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `background-position-inline` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `background-repeat-block` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `background-repeat-inline` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `background-repeat-x` | planned |  |  |  | Backgrounds 4: not yet |
-| `background-repeat-y` | planned |  |  |  | Backgrounds 4: not yet |
-| `background-tbd` | planned |  |  |  | Backgrounds 4: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `background-position-block` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `background-position-inline` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `background-repeat-block` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `background-repeat-inline` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `background-repeat-x` | planned |  |  | Backgrounds 4: not yet |
+| `background-repeat-y` | planned |  |  | Backgrounds 4: not yet |
+| `background-tbd` | planned |  |  | Backgrounds 4: not yet |
 
 ### css-borders-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `border-block-clip` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-block-end-clip` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-block-end-radius` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-block-start-clip` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-block-start-radius` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-bottom-clip` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-bottom-radius` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-clip` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-inline-clip` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-inline-end-clip` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-inline-end-radius` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-inline-start-clip` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-inline-start-radius` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-left-clip` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-left-radius` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-limit` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-right-clip` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-right-radius` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-top-clip` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `border-top-radius` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-block-end` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-block-end-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-block-start` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-block-start-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-bottom` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-bottom-left` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-bottom-left-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-bottom-right` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-bottom-right-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-bottom-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-end-end` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-end-end-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-end-start` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-end-start-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-inline-end` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-inline-end-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-inline-start` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-inline-start-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-left` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-left-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-right` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-right-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-start-end` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-start-end-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-start-start` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-start-start-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-top` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-top-left` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-top-left-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-top-right` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-top-right-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `corner-top-shape` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `border-block-clip` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-block-end-clip` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-block-end-radius` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-block-start-clip` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-block-start-radius` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-bottom-clip` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-bottom-radius` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-clip` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-inline-clip` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-inline-end-clip` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-inline-end-radius` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-inline-start-clip` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-inline-start-radius` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-left-clip` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-left-radius` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-limit` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-right-clip` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-right-radius` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-top-clip` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `border-top-radius` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-block-end` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-block-end-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-block-start` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-block-start-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-bottom` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-bottom-left` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-bottom-left-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-bottom-right` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-bottom-right-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-bottom-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-end-end` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-end-end-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-end-start` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-end-start-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-inline-end` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-inline-end-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-inline-start` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-inline-start-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-left` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-left-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-right` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-right-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-start-end` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-start-end-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-start-start` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-start-start-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-top` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-top-left` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-top-left-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-top-right` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-top-right-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `corner-top-shape` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
 
 ### css-box-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `margin` | supported | yes | 19/20 | 322/328 |  |
-| `margin-bottom` | supported | yes | 4/4 | 60/64 |  |
-| `margin-left` | supported | yes | 67/72 | 64/64 |  |
-| `margin-right` | supported | yes | 5/5 | 65/65 |  |
-| `margin-top` | supported | yes | 71/72 | 64/64 |  |
-| `padding` | supported | yes | 16/18 | 386/391 |  |
-| `padding-bottom` | supported | yes | 5/5 | 80/81 |  |
-| `padding-left` | supported | yes | 4/4 | 79/80 |  |
-| `padding-right` | supported | yes | 6/8 | 80/80 |  |
-| `padding-top` | supported | yes | 5/6 | 80/81 |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `margin` | supported | 19/20 | 322/328 |  |
+| `margin-bottom` | supported | 4/4 | 60/64 |  |
+| `margin-left` | supported | 67/72 | 64/64 |  |
+| `margin-right` | supported | 5/5 | 65/65 |  |
+| `margin-top` | supported | 71/72 | 64/64 |  |
+| `padding` | supported | 16/18 | 386/391 |  |
+| `padding-bottom` | supported | 5/5 | 80/81 |  |
+| `padding-left` | supported | 4/4 | 79/80 |  |
+| `padding-right` | supported | 6/8 | 80/80 |  |
+| `padding-top` | supported | 5/6 | 80/81 |  |
 
 ### css-box-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `margin-trim` | planned |  |  |  | margin-trim: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `margin-trim` | planned |  |  | margin-trim: not yet |
 
 ### css-break-3
 
 Reftests in css/css-break: 53/62 pass.
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `box-decoration-break` | supported | no | 7/7 |  |  |
-| `break-after` | supported | no | 27/27 |  |  |
-| `break-before` | supported | no | 27/27 |  |  |
-| `break-inside` | supported | no | 13/13 |  |  |
-| `orphans` | supported | no | 11/11 |  |  |
-| `page-break-after` | supported | no |  |  | legacy aliases of break-before and break-after: their reftests are break-*'s (css-break) |
-| `page-break-before` | supported | no |  |  | legacy aliases of break-before and break-after: their reftests are break-*'s (css-break) |
-| `page-break-inside` | supported | no |  | 40/43 |  |
-| `widows` | supported | no | 11/11 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `box-decoration-break` | supported | 7/7 |  |  |
+| `break-after` | supported | 27/27 |  |  |
+| `break-before` | supported | 27/27 |  |  |
+| `break-inside` | supported | 13/13 |  |  |
+| `orphans` | supported | 11/11 |  |  |
+| `page-break-after` | supported |  |  | legacy aliases of break-before and break-after: their reftests are break-*'s (css-break) |
+| `page-break-before` | supported |  |  | legacy aliases of break-before and break-after: their reftests are break-*'s (css-break) |
+| `page-break-inside` | supported |  | 40/43 |  |
+| `widows` | supported | 11/11 |  |  |
 
 ### css-break-4
 
 Reftests in css/css-break: 53/62 pass.
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `margin-break` | planned |  |  |  | margin-break: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `margin-break` | planned |  |  | margin-break: not yet |
 
 ### css-cascade-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `all` | supported | no | 10/10 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `all` | supported | 10/10 |  |  |
 
 ### css-color-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `color` | supported | yes | 10101/10530 | 16/16 |  |
-| `opacity` | supported | yes | 280/320 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `color` | supported | 10101/10530 | 16/16 |  |
+| `opacity` | supported | 280/320 |  |  |
 
 ### css-color-adjust-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `color-adjust` | planned |  |  |  | color-scheme and forced colors: not read yet |
-| `color-scheme` | planned |  |  |  | color-scheme and forced colors: not read yet |
-| `forced-color-adjust` | planned |  |  |  | color-scheme and forced colors: not read yet |
-| `print-color-adjust` | planned |  |  |  | color-scheme and forced colors: not read yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `color-adjust` | planned |  |  | color-scheme and forced colors: not read yet |
+| `color-scheme` | planned |  |  | color-scheme and forced colors: not read yet |
+| `forced-color-adjust` | planned |  |  | color-scheme and forced colors: not read yet |
+| `print-color-adjust` | planned |  |  | color-scheme and forced colors: not read yet |
 
 ### css-color-hdr-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `dynamic-range-limit` | planned |  |  |  | HDR colour: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `dynamic-range-limit` | planned |  |  | HDR colour: not yet |
 
 ### css-conditional-5
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `container` | planned |  |  |  | @container and container queries: not yet |
-| `container-name` | planned |  |  |  | @container and container queries: not yet |
-| `container-type` | planned |  |  |  | @container and container queries: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `container` | planned |  |  | @container and container queries: not yet |
+| `container-name` | planned |  |  | @container and container queries: not yet |
+| `container-type` | planned |  |  | @container and container queries: not yet |
 
 ### css-contain-2
 
 Reftests in css/css-contain: 267/270 pass.
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `contain` | supported | no | 43/43 |  |  |
-| `content-visibility` | supported | no | 12/12 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `contain` | supported | 43/43 |  |  |
+| `content-visibility` | supported | 12/12 |  |  |
 
 ### css-content-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `bookmark-label` | supported | no |  |  | GCPM: the css lane's gcpm part (WPT's are pending on the paged host) |
-| `bookmark-level` | supported | no | 1/1 |  |  |
-| `bookmark-state` | supported | no | 1/1 |  |  |
-| `content` | supported | no | 214/221 | 146/159 |  |
-| `quotes` | supported | no | 19/24 | 48/48 |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `bookmark-label` | supported |  |  | GCPM: the css lane's gcpm part (WPT's are pending on the paged host) |
+| `bookmark-level` | supported | 1/1 |  |  |
+| `bookmark-state` | supported | 1/1 |  |  |
+| `content` | supported | 214/221 | 146/159 |  |
+| `quotes` | supported | 19/24 | 48/48 |  |
 
 ### css-display-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `display` | supported | yes | 272/284 | 20/20 |  |
-| `visibility` | supported | yes | 9/9 | 19/19 |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `display` | supported | 272/284 | 20/20 |  |
+| `visibility` | supported | 9/9 | 19/19 |  |
 
 ### css-display-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `reading-flow` | planned |  |  |  | reading order: not yet |
-| `reading-order` | planned |  |  |  | reading order: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `reading-flow` | planned |  |  | reading order: not yet |
+| `reading-order` | planned |  |  | reading order: not yet |
 
 ### css-exclusions-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `wrap-flow` | out |  |  |  | exclusions: no browser ships them |
-| `wrap-through` | out |  |  |  | exclusions: no browser ships them |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `wrap-flow` | out |  |  | exclusions: no browser ships them |
+| `wrap-through` | out |  |  | exclusions: no browser ships them |
 
 ### css-flexbox-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `flex` | supported | yes | 132/137 |  |  |
-| `flex-basis` | supported | yes | 45/53 |  |  |
-| `flex-direction` | supported | yes | 11/11 |  |  |
-| `flex-flow` | supported | yes | 13/31 |  |  |
-| `flex-grow` | supported | yes | 13/13 |  |  |
-| `flex-shrink` | supported | yes | 13/13 |  |  |
-| `flex-wrap` | supported | yes | 10/30 |  |  |
-| `order` | supported | yes | 14/14 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `flex` | supported | 132/137 |  |  |
+| `flex-basis` | supported | 45/53 |  |  |
+| `flex-direction` | supported | 11/11 |  |  |
+| `flex-flow` | supported | 13/31 |  |  |
+| `flex-grow` | supported | 13/13 |  |  |
+| `flex-shrink` | supported | 13/13 |  |  |
+| `flex-wrap` | supported | 10/30 |  |  |
+| `order` | supported | 14/14 |  |  |
 
 ### css-flexbox-2
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `flex-line-count` | planned |  |  |  | flex-line-count: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `flex-line-count` | planned |  |  | flex-line-count: not yet |
 
 ### css-fonts-4
 
 Reftests in css/css-fonts: 300/346 pass.
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `font` | supported | no | 18/18 | 57/57 |  |
-| `font-family` | supported | yes | 41/88 | 39/47 |  |
-| `font-feature-settings` | supported | yes | 41/43 |  |  |
-| `font-kerning` | supported | no | 9/9 |  |  |
-| `font-language-override` | supported | no | 21/21 |  |  |
-| `font-optical-sizing` | supported | no | 7/7 |  |  |
-| `font-palette` | supported | no | 147/148 |  |  |
-| `font-size` | supported | yes | 25/29 | 90/90 |  |
-| `font-size-adjust` | supported | no | 89/97 |  |  |
-| `font-stretch` | supported | no | 33/35 |  |  |
-| `font-style` | supported | yes | 38/40 | 26/26 |  |
-| `font-synthesis` | supported | no | 37/57 |  |  |
-| `font-synthesis-position` | supported | no | 4/4 |  |  |
-| `font-synthesis-small-caps` | supported | no | 4/4 |  |  |
-| `font-synthesis-style` | supported | no | 7/7 |  |  |
-| `font-synthesis-weight` | supported | no | 4/4 |  |  |
-| `font-variant` | supported | no | 68/68 | 17/17 |  |
-| `font-variant-alternates` | supported | no | 22/23 |  |  |
-| `font-variant-caps` | supported | no | 19/19 |  |  |
-| `font-variant-east-asian` | supported | no | 43/43 |  |  |
-| `font-variant-emoji` | supported | no | 16/16 |  |  |
-| `font-variant-ligatures` | supported | no | 35/35 |  |  |
-| `font-variant-numeric` | supported | yes | 40/40 |  |  |
-| `font-variant-position` | supported | no | 10/10 |  |  |
-| `font-variation-settings` | supported | no | 41/43 |  |  |
-| `font-weight` | supported | yes | 98/100 | 27/27 |  |
-| `font-width` | supported | no | 33/35 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `font` | supported | 18/18 | 57/57 |  |
+| `font-family` | supported | 41/88 | 39/47 |  |
+| `font-feature-settings` | supported | 41/43 |  |  |
+| `font-kerning` | supported | 9/9 |  |  |
+| `font-language-override` | supported | 21/21 |  |  |
+| `font-optical-sizing` | supported | 7/7 |  |  |
+| `font-palette` | supported | 147/148 |  |  |
+| `font-size` | supported | 25/29 | 90/90 |  |
+| `font-size-adjust` | supported | 89/97 |  |  |
+| `font-stretch` | supported | 33/35 |  |  |
+| `font-style` | supported | 38/40 | 26/26 |  |
+| `font-synthesis` | supported | 37/57 |  |  |
+| `font-synthesis-position` | supported | 4/4 |  |  |
+| `font-synthesis-small-caps` | supported | 4/4 |  |  |
+| `font-synthesis-style` | supported | 7/7 |  |  |
+| `font-synthesis-weight` | supported | 4/4 |  |  |
+| `font-variant` | supported | 68/68 | 17/17 |  |
+| `font-variant-alternates` | supported | 22/23 |  |  |
+| `font-variant-caps` | supported | 19/19 |  |  |
+| `font-variant-east-asian` | supported | 43/43 |  |  |
+| `font-variant-emoji` | supported | 16/16 |  |  |
+| `font-variant-ligatures` | supported | 35/35 |  |  |
+| `font-variant-numeric` | supported | 40/40 |  |  |
+| `font-variant-position` | supported | 10/10 |  |  |
+| `font-variation-settings` | supported | 41/43 |  |  |
+| `font-weight` | supported | 98/100 | 27/27 |  |
+| `font-width` | supported | 33/35 |  |  |
 
 ### css-forms-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `field-sizing` | supported | yes | 11/11 |  |  |
-| `input-security` | planned |  |  |  | form controls' own properties: not yet |
-| `slider-orientation` | planned |  |  |  | form controls' own properties: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `field-sizing` | supported | 11/11 |  |  |
+| `input-security` | planned |  |  | form controls' own properties: not yet |
+| `slider-orientation` | planned |  |  | form controls' own properties: not yet |
 
 ### css-gaps-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `column-rule` | planned |  |  |  | multi-column layout: not yet |
-| `column-rule-break` | planned |  |  |  | gap decorations: not yet |
-| `column-rule-color` | planned |  |  |  | multi-column layout: not yet |
-| `column-rule-inset` | planned |  |  |  | gap decorations: not yet |
-| `column-rule-inset-cap` | planned |  |  |  | gap decorations: not yet |
-| `column-rule-inset-cap-end` | planned |  |  |  | gap decorations: not yet |
-| `column-rule-inset-cap-start` | planned |  |  |  | gap decorations: not yet |
-| `column-rule-inset-end` | planned |  |  |  | gap decorations: not yet |
-| `column-rule-inset-junction` | planned |  |  |  | gap decorations: not yet |
-| `column-rule-inset-junction-end` | planned |  |  |  | gap decorations: not yet |
-| `column-rule-inset-junction-start` | planned |  |  |  | gap decorations: not yet |
-| `column-rule-inset-start` | planned |  |  |  | gap decorations: not yet |
-| `column-rule-style` | planned |  |  |  | multi-column layout: not yet |
-| `column-rule-visibility-items` | planned |  |  |  | gap decorations: not yet |
-| `column-rule-width` | planned |  |  |  | multi-column layout: not yet |
-| `row-rule` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-break` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-color` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-inset` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-inset-cap` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-inset-cap-end` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-inset-cap-start` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-inset-end` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-inset-junction` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-inset-junction-end` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-inset-junction-start` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-inset-start` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-style` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-visibility-items` | planned |  |  |  | gap decorations: not yet |
-| `row-rule-width` | planned |  |  |  | gap decorations: not yet |
-| `rule` | planned |  |  |  | gap decorations: not yet |
-| `rule-break` | planned |  |  |  | gap decorations: not yet |
-| `rule-color` | planned |  |  |  | gap decorations: not yet |
-| `rule-inset` | planned |  |  |  | gap decorations: not yet |
-| `rule-inset-cap` | planned |  |  |  | gap decorations: not yet |
-| `rule-inset-end` | planned |  |  |  | gap decorations: not yet |
-| `rule-inset-junction` | planned |  |  |  | gap decorations: not yet |
-| `rule-inset-start` | planned |  |  |  | gap decorations: not yet |
-| `rule-overlap` | planned |  |  |  | gap decorations: not yet |
-| `rule-style` | planned |  |  |  | gap decorations: not yet |
-| `rule-visibility-items` | planned |  |  |  | gap decorations: not yet |
-| `rule-width` | planned |  |  |  | gap decorations: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `column-rule` | planned |  |  | multi-column layout: not yet |
+| `column-rule-break` | planned |  |  | gap decorations: not yet |
+| `column-rule-color` | planned |  |  | multi-column layout: not yet |
+| `column-rule-inset` | planned |  |  | gap decorations: not yet |
+| `column-rule-inset-cap` | planned |  |  | gap decorations: not yet |
+| `column-rule-inset-cap-end` | planned |  |  | gap decorations: not yet |
+| `column-rule-inset-cap-start` | planned |  |  | gap decorations: not yet |
+| `column-rule-inset-end` | planned |  |  | gap decorations: not yet |
+| `column-rule-inset-junction` | planned |  |  | gap decorations: not yet |
+| `column-rule-inset-junction-end` | planned |  |  | gap decorations: not yet |
+| `column-rule-inset-junction-start` | planned |  |  | gap decorations: not yet |
+| `column-rule-inset-start` | planned |  |  | gap decorations: not yet |
+| `column-rule-style` | planned |  |  | multi-column layout: not yet |
+| `column-rule-visibility-items` | planned |  |  | gap decorations: not yet |
+| `column-rule-width` | planned |  |  | multi-column layout: not yet |
+| `row-rule` | planned |  |  | gap decorations: not yet |
+| `row-rule-break` | planned |  |  | gap decorations: not yet |
+| `row-rule-color` | planned |  |  | gap decorations: not yet |
+| `row-rule-inset` | planned |  |  | gap decorations: not yet |
+| `row-rule-inset-cap` | planned |  |  | gap decorations: not yet |
+| `row-rule-inset-cap-end` | planned |  |  | gap decorations: not yet |
+| `row-rule-inset-cap-start` | planned |  |  | gap decorations: not yet |
+| `row-rule-inset-end` | planned |  |  | gap decorations: not yet |
+| `row-rule-inset-junction` | planned |  |  | gap decorations: not yet |
+| `row-rule-inset-junction-end` | planned |  |  | gap decorations: not yet |
+| `row-rule-inset-junction-start` | planned |  |  | gap decorations: not yet |
+| `row-rule-inset-start` | planned |  |  | gap decorations: not yet |
+| `row-rule-style` | planned |  |  | gap decorations: not yet |
+| `row-rule-visibility-items` | planned |  |  | gap decorations: not yet |
+| `row-rule-width` | planned |  |  | gap decorations: not yet |
+| `rule` | planned |  |  | gap decorations: not yet |
+| `rule-break` | planned |  |  | gap decorations: not yet |
+| `rule-color` | planned |  |  | gap decorations: not yet |
+| `rule-inset` | planned |  |  | gap decorations: not yet |
+| `rule-inset-cap` | planned |  |  | gap decorations: not yet |
+| `rule-inset-end` | planned |  |  | gap decorations: not yet |
+| `rule-inset-junction` | planned |  |  | gap decorations: not yet |
+| `rule-inset-start` | planned |  |  | gap decorations: not yet |
+| `rule-overlap` | planned |  |  | gap decorations: not yet |
+| `rule-style` | planned |  |  | gap decorations: not yet |
+| `rule-visibility-items` | planned |  |  | gap decorations: not yet |
+| `rule-width` | planned |  |  | gap decorations: not yet |
 
 ### css-gcpm-3
 
 Reftests in css/css-gcpm: 0/20 pass.
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `footnote-display` | planned |  |  |  | footnotes: not yet |
-| `footnote-policy` | planned |  |  |  | footnotes: not yet |
-| `string-set` | supported | no |  |  | GCPM: the css lane's gcpm part (WPT's are pending on the paged host) |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `footnote-display` | planned |  |  | footnotes: not yet |
+| `footnote-policy` | planned |  |  | footnotes: not yet |
+| `string-set` | supported |  |  | GCPM: the css lane's gcpm part (WPT's are pending on the paged host) |
 
 ### css-gcpm-4
 
 Reftests in css/css-gcpm: 0/20 pass.
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `copy-into` | planned |  |  |  | GCPM 4: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `copy-into` | planned |  |  | GCPM 4: not yet |
 
 ### css-grid-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `grid` | supported | no | 92/92 |  |  |
-| `grid-area` | supported | yes | 41/41 |  |  |
-| `grid-auto-columns` | supported | yes | 72/72 |  |  |
-| `grid-auto-flow` | supported | yes | 18/18 |  |  |
-| `grid-auto-rows` | supported | yes | 71/71 |  |  |
-| `grid-column` | supported | yes | 77/77 |  |  |
-| `grid-column-end` | supported | no | 14/14 |  |  |
-| `grid-column-start` | supported | no | 12/13 |  |  |
-| `grid-row` | supported | yes | 84/84 |  |  |
-| `grid-row-end` | supported | no | 13/13 |  |  |
-| `grid-row-start` | supported | no | 15/17 |  |  |
-| `grid-template` | supported | no | 115/115 |  |  |
-| `grid-template-areas` | supported | yes | 30/30 |  |  |
-| `grid-template-columns` | supported | yes | 206/265 |  |  |
-| `grid-template-rows` | supported | yes | 154/205 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `grid` | supported | 92/92 |  |  |
+| `grid-area` | supported | 41/41 |  |  |
+| `grid-auto-columns` | supported | 72/72 |  |  |
+| `grid-auto-flow` | supported | 18/18 |  |  |
+| `grid-auto-rows` | supported | 71/71 |  |  |
+| `grid-column` | supported | 77/77 |  |  |
+| `grid-column-end` | supported | 14/14 |  |  |
+| `grid-column-start` | supported | 12/13 |  |  |
+| `grid-row` | supported | 84/84 |  |  |
+| `grid-row-end` | supported | 13/13 |  |  |
+| `grid-row-start` | supported | 15/17 |  |  |
+| `grid-template` | supported | 115/115 |  |  |
+| `grid-template-areas` | supported | 30/30 |  |  |
+| `grid-template-columns` | supported | 206/265 |  |  |
+| `grid-template-rows` | supported | 154/205 |  |  |
 
 ### css-grid-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `fit-tolerance` | planned |  |  |  | masonry (Grid 3): not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `fit-tolerance` | planned |  |  | masonry (Grid 3): not yet |
 
 ### css-image-animation-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `image-animation` | planned |  |  |  | image-animation: animated images play as they are |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `image-animation` | planned |  |  | image-animation: animated images play as they are |
 
 ### css-images-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `image-orientation` | supported | no | 12/17 |  |  |
-| `image-rendering` | planned |  |  |  | image-rendering: images are always smoothed |
-| `object-fit` | supported | no | 12/21 |  |  |
-| `object-position` | supported | no | 84/84 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `image-orientation` | supported | 12/17 |  |  |
+| `image-rendering` | planned |  |  | image-rendering: images are always smoothed |
+| `object-fit` | supported | 12/21 |  |  |
+| `object-position` | supported | 84/84 |  |  |
 
 ### css-images-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `image-resolution` | planned |  |  |  | image-resolution: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `image-resolution` | planned |  |  | image-resolution: not yet |
 
 ### css-images-5
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `object-view-box` | planned |  |  |  | object-view-box: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `object-view-box` | planned |  |  | object-view-box: not yet |
 
 ### css-inline-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `alignment-baseline` | supported | no | 25/25 |  |  |
-| `baseline-shift` | supported | no | 23/23 |  |  |
-| `baseline-source` | supported | no | 12/12 |  |  |
-| `dominant-baseline` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
-| `initial-letter` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
-| `initial-letter-align` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
-| `initial-letter-wrap` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
-| `inline-sizing` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
-| `line-fit-edge` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
-| `line-height` | supported | yes | 26/32 | 94/94 |  |
-| `text-box` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
-| `text-box-edge` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
-| `text-box-trim` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
-| `vertical-align` | supported | yes | 63/63 | 84/87 |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `alignment-baseline` | supported | 25/25 |  |  |
+| `baseline-shift` | supported | 23/23 |  |  |
+| `baseline-source` | supported | 12/12 |  |  |
+| `dominant-baseline` | planned |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
+| `initial-letter` | planned |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
+| `initial-letter-align` | planned |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
+| `initial-letter-wrap` | planned |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
+| `inline-sizing` | planned |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
+| `line-fit-edge` | planned |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
+| `line-height` | supported | 26/32 | 94/94 |  |
+| `text-box` | planned |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
+| `text-box-edge` | planned |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
+| `text-box-trim` | planned |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
+| `vertical-align` | supported | 63/63 | 84/87 |  |
 
 ### css-line-grid-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `box-snap` | out |  |  |  | line grids: no browser ships them |
-| `line-grid` | out |  |  |  | line grids: no browser ships them |
-| `line-snap` | out |  |  |  | line grids: no browser ships them |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `box-snap` | out |  |  | line grids: no browser ships them |
+| `line-grid` | out |  |  | line grids: no browser ships them |
+| `line-snap` | out |  |  | line grids: no browser ships them |
 
 ### css-link-params-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `link-parameters` | out |  |  |  | link parameters: no browser ships them |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `link-parameters` | out |  |  | link parameters: no browser ships them |
 
 ### css-lists-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `counter-increment` | supported | no | 31/34 | 68/68 |  |
-| `counter-reset` | supported | no | 39/42 | 68/68 |  |
-| `counter-set` | supported | no | 30/33 | 1/1 |  |
-| `list-style` | supported | yes | 34/34 | 34/34 |  |
-| `list-style-image` | supported | no | 18/18 | 20/20 |  |
-| `list-style-position` | supported | no | 7/7 | 19/19 |  |
-| `list-style-type` | supported | yes | 65/65 | 32/32 |  |
-| `marker-side` | supported | no |  |  | marker-side: helder.ui's list markers' tests (no WPT case names it) |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `counter-increment` | supported | 31/34 | 68/68 |  |
+| `counter-reset` | supported | 39/42 | 68/68 |  |
+| `counter-set` | supported | 30/33 | 1/1 |  |
+| `list-style` | supported | 34/34 | 34/34 |  |
+| `list-style-image` | supported | 18/18 | 20/20 |  |
+| `list-style-position` | supported | 7/7 | 19/19 |  |
+| `list-style-type` | supported | 65/65 | 32/32 |  |
+| `marker-side` | supported |  |  | marker-side: helder.ui's list markers' tests (no WPT case names it) |
 
 ### css-logical-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `block-size` | supported | yes | 27/33 |  |  |
-| `border-block` | supported | no | 2/2 |  |  |
-| `border-block-color` | supported | no | 10/10 |  |  |
-| `border-block-end` | supported | yes | 2/2 |  |  |
-| `border-block-end-color` | supported | no | 11/11 |  |  |
-| `border-block-end-style` | supported | no | 12/12 |  |  |
-| `border-block-end-width` | supported | yes | 7/7 |  |  |
-| `border-block-start` | supported | yes | 2/2 |  |  |
-| `border-block-start-color` | supported | no | 11/11 |  |  |
-| `border-block-start-style` | supported | no | 13/13 |  |  |
-| `border-block-start-width` | supported | yes | 9/9 |  |  |
-| `border-block-style` | supported | no | 9/9 |  |  |
-| `border-block-width` | supported | yes | 8/8 |  |  |
-| `border-end-end-radius` | supported | no | 1/1 |  |  |
-| `border-end-start-radius` | supported | no | 1/1 |  |  |
-| `border-inline` | supported | no | 2/2 |  |  |
-| `border-inline-color` | supported | no | 10/10 |  |  |
-| `border-inline-end` | supported | yes | 2/2 |  |  |
-| `border-inline-end-color` | supported | no | 11/11 |  |  |
-| `border-inline-end-style` | supported | no | 12/12 |  |  |
-| `border-inline-end-width` | supported | yes | 7/7 |  |  |
-| `border-inline-start` | supported | yes | 2/2 |  |  |
-| `border-inline-start-color` | supported | no | 11/11 |  |  |
-| `border-inline-start-style` | supported | no | 13/13 |  |  |
-| `border-inline-start-width` | supported | yes | 9/9 |  |  |
-| `border-inline-style` | supported | no | 9/9 |  |  |
-| `border-inline-width` | supported | yes | 8/8 |  |  |
-| `border-start-end-radius` | supported | no | 1/1 |  |  |
-| `border-start-start-radius` | supported | no | 1/1 |  |  |
-| `inline-size` | supported | yes | 27/32 |  |  |
-| `inset-block` | supported | yes | 25/25 |  |  |
-| `inset-block-end` | supported | yes | 17/17 |  |  |
-| `inset-block-start` | supported | yes | 17/17 |  |  |
-| `inset-inline` | supported | yes | 26/26 |  |  |
-| `inset-inline-end` | supported | yes | 18/18 |  |  |
-| `inset-inline-start` | supported | yes | 18/18 |  |  |
-| `margin-block` | supported | yes | 11/11 |  |  |
-| `margin-block-end` | supported | yes | 4/5 |  |  |
-| `margin-block-start` | supported | yes | 5/6 |  |  |
-| `margin-inline` | supported | yes | 9/9 |  |  |
-| `margin-inline-end` | supported | yes | 4/5 |  |  |
-| `margin-inline-start` | supported | yes | 5/5 |  |  |
-| `max-block-size` | supported | yes | 33/34 |  |  |
-| `max-inline-size` | supported | yes | 33/34 |  |  |
-| `min-block-size` | supported | yes | 31/34 |  |  |
-| `min-inline-size` | supported | yes | 31/34 |  |  |
-| `padding-block` | supported | yes | 10/10 |  |  |
-| `padding-block-end` | supported | yes | 7/9 |  |  |
-| `padding-block-start` | supported | yes | 7/8 |  |  |
-| `padding-inline` | supported | yes | 9/9 |  |  |
-| `padding-inline-end` | supported | yes | 6/7 |  |  |
-| `padding-inline-start` | supported | yes | 6/7 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `block-size` | supported | 27/33 |  |  |
+| `border-block` | supported | 2/2 |  |  |
+| `border-block-color` | supported | 10/10 |  |  |
+| `border-block-end` | supported | 2/2 |  |  |
+| `border-block-end-color` | supported | 11/11 |  |  |
+| `border-block-end-style` | supported | 12/12 |  |  |
+| `border-block-end-width` | supported | 7/7 |  |  |
+| `border-block-start` | supported | 2/2 |  |  |
+| `border-block-start-color` | supported | 11/11 |  |  |
+| `border-block-start-style` | supported | 13/13 |  |  |
+| `border-block-start-width` | supported | 9/9 |  |  |
+| `border-block-style` | supported | 9/9 |  |  |
+| `border-block-width` | supported | 8/8 |  |  |
+| `border-end-end-radius` | supported | 1/1 |  |  |
+| `border-end-start-radius` | supported | 1/1 |  |  |
+| `border-inline` | supported | 2/2 |  |  |
+| `border-inline-color` | supported | 10/10 |  |  |
+| `border-inline-end` | supported | 2/2 |  |  |
+| `border-inline-end-color` | supported | 11/11 |  |  |
+| `border-inline-end-style` | supported | 12/12 |  |  |
+| `border-inline-end-width` | supported | 7/7 |  |  |
+| `border-inline-start` | supported | 2/2 |  |  |
+| `border-inline-start-color` | supported | 11/11 |  |  |
+| `border-inline-start-style` | supported | 13/13 |  |  |
+| `border-inline-start-width` | supported | 9/9 |  |  |
+| `border-inline-style` | supported | 9/9 |  |  |
+| `border-inline-width` | supported | 8/8 |  |  |
+| `border-start-end-radius` | supported | 1/1 |  |  |
+| `border-start-start-radius` | supported | 1/1 |  |  |
+| `inline-size` | supported | 27/32 |  |  |
+| `inset-block` | supported | 25/25 |  |  |
+| `inset-block-end` | supported | 17/17 |  |  |
+| `inset-block-start` | supported | 17/17 |  |  |
+| `inset-inline` | supported | 26/26 |  |  |
+| `inset-inline-end` | supported | 18/18 |  |  |
+| `inset-inline-start` | supported | 18/18 |  |  |
+| `margin-block` | supported | 11/11 |  |  |
+| `margin-block-end` | supported | 4/5 |  |  |
+| `margin-block-start` | supported | 5/6 |  |  |
+| `margin-inline` | supported | 9/9 |  |  |
+| `margin-inline-end` | supported | 4/5 |  |  |
+| `margin-inline-start` | supported | 5/5 |  |  |
+| `max-block-size` | supported | 33/34 |  |  |
+| `max-inline-size` | supported | 33/34 |  |  |
+| `min-block-size` | supported | 31/34 |  |  |
+| `min-inline-size` | supported | 31/34 |  |  |
+| `padding-block` | supported | 10/10 |  |  |
+| `padding-block-end` | supported | 7/9 |  |  |
+| `padding-block-start` | supported | 7/8 |  |  |
+| `padding-inline` | supported | 9/9 |  |  |
+| `padding-inline-end` | supported | 6/7 |  |  |
+| `padding-inline-start` | supported | 6/7 |  |  |
 
 ### css-masking-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `clip` | supported | no | 12/12 | 46/46 |  |
-| `clip-path` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `clip-rule` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border-mode` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border-outset` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border-repeat` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border-slice` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border-source` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border-width` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-clip` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-composite` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-image` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-mode` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-origin` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-position` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-repeat` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-size` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-type` | planned |  |  |  | clip-path and masks: not drawn yet (clip is) |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `clip` | supported | 12/12 | 46/46 |  |
+| `clip-path` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `clip-rule` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-border` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-border-mode` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-border-outset` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-border-repeat` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-border-slice` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-border-source` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-border-width` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-clip` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-composite` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-image` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-mode` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-origin` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-position` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-repeat` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-size` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `mask-type` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
 
 ### css-multicol-2
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `column-count` | planned |  |  |  | multi-column layout: not yet |
-| `column-fill` | planned |  |  |  | multi-column layout: not yet |
-| `column-height` | planned |  |  |  | multi-column layout: not yet |
-| `column-span` | planned |  |  |  | multi-column layout: not yet |
-| `column-wrap` | planned |  |  |  | multi-column layout: not yet |
-| `columns` | planned |  |  |  | multi-column layout: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `column-count` | planned |  |  | multi-column layout: not yet |
+| `column-fill` | planned |  |  | multi-column layout: not yet |
+| `column-height` | planned |  |  | multi-column layout: not yet |
+| `column-span` | planned |  |  | multi-column layout: not yet |
+| `column-wrap` | planned |  |  | multi-column layout: not yet |
+| `columns` | planned |  |  | multi-column layout: not yet |
 
 ### css-overflow-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `overflow` | supported | yes | 37/37 | 17/17 |  |
-| `overflow-block` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `overflow-inline` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `overflow-x` | supported | yes | 9/9 |  |  |
-| `overflow-y` | supported | yes | 9/9 |  |  |
-| `scroll-behavior` | planned |  |  |  | scroll-behavior and scrollbar-gutter: not yet |
-| `scrollbar-gutter` | planned |  |  |  | scroll-behavior and scrollbar-gutter: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `overflow` | supported | 37/37 | 17/17 |  |
+| `overflow-block` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `overflow-inline` | planned |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
+| `overflow-x` | supported | 9/9 |  |  |
+| `overflow-y` | supported | 9/9 |  |  |
+| `scroll-behavior` | planned |  |  | scroll-behavior and scrollbar-gutter: not yet |
+| `scrollbar-gutter` | planned |  |  | scroll-behavior and scrollbar-gutter: not yet |
 
 ### css-overflow-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `block-ellipsis` | supported | no | 15/15 |  |  |
-| `continue` | supported | no | 14/14 |  |  |
-| `line-clamp` | supported | yes | 32/32 |  |  |
-| `max-lines` | supported | no | 14/14 |  |  |
-| `overflow-clip-margin` | planned |  |  |  | overflow-clip-margin: not yet |
-| `overflow-clip-margin-block` | planned |  |  |  | overflow-clip-margin: not yet |
-| `overflow-clip-margin-block-end` | planned |  |  |  | overflow-clip-margin: not yet |
-| `overflow-clip-margin-block-start` | planned |  |  |  | overflow-clip-margin: not yet |
-| `overflow-clip-margin-bottom` | planned |  |  |  | overflow-clip-margin: not yet |
-| `overflow-clip-margin-inline` | planned |  |  |  | overflow-clip-margin: not yet |
-| `overflow-clip-margin-inline-end` | planned |  |  |  | overflow-clip-margin: not yet |
-| `overflow-clip-margin-inline-start` | planned |  |  |  | overflow-clip-margin: not yet |
-| `overflow-clip-margin-left` | planned |  |  |  | overflow-clip-margin: not yet |
-| `overflow-clip-margin-right` | planned |  |  |  | overflow-clip-margin: not yet |
-| `overflow-clip-margin-top` | planned |  |  |  | overflow-clip-margin: not yet |
-| `text-overflow` | supported | yes | 14/14 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `block-ellipsis` | supported | 15/15 |  |  |
+| `continue` | supported | 14/14 |  |  |
+| `line-clamp` | supported | 32/32 |  |  |
+| `max-lines` | supported | 14/14 |  |  |
+| `overflow-clip-margin` | planned |  |  | overflow-clip-margin: not yet |
+| `overflow-clip-margin-block` | planned |  |  | overflow-clip-margin: not yet |
+| `overflow-clip-margin-block-end` | planned |  |  | overflow-clip-margin: not yet |
+| `overflow-clip-margin-block-start` | planned |  |  | overflow-clip-margin: not yet |
+| `overflow-clip-margin-bottom` | planned |  |  | overflow-clip-margin: not yet |
+| `overflow-clip-margin-inline` | planned |  |  | overflow-clip-margin: not yet |
+| `overflow-clip-margin-inline-end` | planned |  |  | overflow-clip-margin: not yet |
+| `overflow-clip-margin-inline-start` | planned |  |  | overflow-clip-margin: not yet |
+| `overflow-clip-margin-left` | planned |  |  | overflow-clip-margin: not yet |
+| `overflow-clip-margin-right` | planned |  |  | overflow-clip-margin: not yet |
+| `overflow-clip-margin-top` | planned |  |  | overflow-clip-margin: not yet |
+| `text-overflow` | supported | 14/14 |  |  |
 
 ### css-overflow-5
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `scroll-axis-lock` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-marker-group` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-target-group` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `scroll-axis-lock` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-marker-group` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-target-group` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
 
 ### css-overscroll-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `overscroll-behavior` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `overscroll-behavior-block` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `overscroll-behavior-inline` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `overscroll-behavior-x` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `overscroll-behavior-y` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `overscroll-behavior` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `overscroll-behavior-block` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `overscroll-behavior-inline` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `overscroll-behavior-x` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `overscroll-behavior-y` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
 
 ### css-page-3
 
 Reftests in css/css-page: 178/203 pass.
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `page` | supported | no | 21/21 | 21/23 |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `page` | supported | 21/21 | 21/23 |  |
 
 ### css-page-floats-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `clear` | supported | no | 15/15 | 20/20 |  |
-| `float` | supported | no | 14/14 | 15/15 |  |
-| `float-defer` | planned |  |  |  | page floats beyond CSS 2.1's: not yet |
-| `float-offset` | planned |  |  |  | page floats beyond CSS 2.1's: not yet |
-| `float-reference` | planned |  |  |  | page floats beyond CSS 2.1's: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `clear` | supported | 15/15 | 20/20 |  |
+| `float` | supported | 14/14 | 15/15 |  |
+| `float-defer` | planned |  |  | page floats beyond CSS 2.1's: not yet |
+| `float-offset` | planned |  |  | page floats beyond CSS 2.1's: not yet |
+| `float-reference` | planned |  |  | page floats beyond CSS 2.1's: not yet |
 
 ### css-position-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `bottom` | supported | yes | 13/13 | 68/68 |  |
-| `inset` | supported | yes | 23/23 |  |  |
-| `left` | supported | yes | 19/42 | 65/65 |  |
-| `position` | supported | yes | 13/13 | 25/25 |  |
-| `right` | supported | yes | 13/13 | 71/71 |  |
-| `top` | supported | yes | 13/110 | 68/68 |  |
-| `z-index` | supported | yes | 31/42 | 26/28 |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `bottom` | supported | 13/13 | 68/68 |  |
+| `inset` | supported | 23/23 |  |  |
+| `left` | supported | 19/42 | 65/65 |  |
+| `position` | supported | 13/13 | 25/25 |  |
+| `right` | supported | 13/13 | 71/71 |  |
+| `top` | supported | 13/110 | 68/68 |  |
+| `z-index` | supported | 31/42 | 26/28 |  |
 
 ### css-position-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `overlay` | planned |  |  |  | the top layer's overlay property: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `overlay` | planned |  |  | the top layer's overlay property: not yet |
 
 ### css-regions-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `flow-from` | out |  |  |  | regions: no browser ships them |
-| `flow-into` | out |  |  |  | regions: no browser ships them |
-| `region-fragment` | out |  |  |  | regions: no browser ships them |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `flow-from` | out |  |  | regions: no browser ships them |
+| `flow-into` | out |  |  | regions: no browser ships them |
+| `region-fragment` | out |  |  | regions: no browser ships them |
 
 ### css-rhythm-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `block-step` | out |  |  |  | vertical rhythm: no browser ships it |
-| `block-step-align` | out |  |  |  | vertical rhythm: no browser ships it |
-| `block-step-insert` | out |  |  |  | vertical rhythm: no browser ships it |
-| `block-step-round` | out |  |  |  | vertical rhythm: no browser ships it |
-| `block-step-size` | out |  |  |  | vertical rhythm: no browser ships it |
-| `line-height-step` | out |  |  |  | vertical rhythm: no browser ships it |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `block-step` | out |  |  | vertical rhythm: no browser ships it |
+| `block-step-align` | out |  |  | vertical rhythm: no browser ships it |
+| `block-step-insert` | out |  |  | vertical rhythm: no browser ships it |
+| `block-step-round` | out |  |  | vertical rhythm: no browser ships it |
+| `block-step-size` | out |  |  | vertical rhythm: no browser ships it |
+| `line-height-step` | out |  |  | vertical rhythm: no browser ships it |
 
 ### css-round-display-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `border-boundary` | out |  |  |  | round displays: no target helder builds for has one |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `border-boundary` | out |  |  | round displays: no target helder builds for has one |
 
 ### css-ruby-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `ruby-align` | planned |  |  |  | ruby layout: not yet |
-| `ruby-merge` | planned |  |  |  | ruby layout: not yet |
-| `ruby-overhang` | planned |  |  |  | ruby layout: not yet |
-| `ruby-position` | planned |  |  |  | ruby layout: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `ruby-align` | planned |  |  | ruby layout: not yet |
+| `ruby-merge` | planned |  |  | ruby layout: not yet |
+| `ruby-overhang` | planned |  |  | ruby layout: not yet |
+| `ruby-position` | planned |  |  | ruby layout: not yet |
 
 ### css-scroll-anchoring-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `overflow-anchor` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `overflow-anchor` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
 
 ### css-scroll-snap-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `scroll-margin` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-margin-block` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-margin-block-end` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-margin-block-start` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-margin-bottom` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-margin-inline` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-margin-inline-end` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-margin-inline-start` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-margin-left` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-margin-right` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-margin-top` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-padding` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-padding-block` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-padding-block-end` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-padding-block-start` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-padding-bottom` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-padding-inline` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-padding-inline-end` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-padding-inline-start` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-padding-left` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-padding-right` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-padding-top` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-snap-align` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-snap-stop` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
-| `scroll-snap-type` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `scroll-margin` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-margin-block` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-margin-block-end` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-margin-block-start` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-margin-bottom` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-margin-inline` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-margin-inline-end` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-margin-inline-start` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-margin-left` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-margin-right` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-margin-top` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-padding` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-padding-block` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-padding-block-end` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-padding-block-start` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-padding-bottom` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-padding-inline` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-padding-inline-end` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-padding-inline-start` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-padding-left` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-padding-right` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-padding-top` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-snap-align` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-snap-stop` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| `scroll-snap-type` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
 
 ### css-scroll-snap-2
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `scroll-initial-target` | planned |  |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `scroll-initial-target` | planned |  |  | scrolling beyond scroll containers (snap, overscroll, anchoring, scroll markers): not yet |
 
 ### css-scrollbars-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `scrollbar-color` | supported | yes | 14/14 |  |  |
-| `scrollbar-width` | supported | yes | 16/16 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `scrollbar-color` | supported | 14/14 |  |  |
+| `scrollbar-width` | supported | 16/16 |  |  |
 
 ### css-shapes-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `shape-image-threshold` | planned |  |  |  | shapes: not yet |
-| `shape-margin` | planned |  |  |  | shapes: not yet |
-| `shape-outside` | planned |  |  |  | shapes: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `shape-image-threshold` | planned |  |  | shapes: not yet |
+| `shape-margin` | planned |  |  | shapes: not yet |
+| `shape-outside` | planned |  |  | shapes: not yet |
 
 ### css-shapes-2
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `shape-inside` | planned |  |  |  | shapes: not yet |
-| `shape-padding` | planned |  |  |  | shapes: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `shape-inside` | planned |  |  | shapes: not yet |
+| `shape-padding` | planned |  |  | shapes: not yet |
 
 ### css-sizing-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `box-sizing` | supported | yes | 13/13 |  |  |
-| `column-width` | planned |  |  |  | multi-column layout: not yet |
-| `height` | supported | yes | 67/79 | 86/86 |  |
-| `max-height` | supported | yes | 54/59 | 82/82 |  |
-| `max-width` | supported | yes | 54/64 | 82/82 |  |
-| `min-height` | supported | yes | 45/49 | 81/81 |  |
-| `min-width` | supported | yes | 45/49 | 81/81 |  |
-| `width` | supported | yes | 91/287 | 84/84 |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `box-sizing` | supported | 13/13 |  |  |
+| `column-width` | planned |  |  | multi-column layout: not yet |
+| `height` | supported | 67/79 | 86/86 |  |
+| `max-height` | supported | 54/59 | 82/82 |  |
+| `max-width` | supported | 54/64 | 82/82 |  |
+| `min-height` | supported | 45/49 | 81/81 |  |
+| `min-width` | supported | 45/49 | 81/81 |  |
+| `width` | supported | 91/287 | 84/84 |  |
 
 ### css-sizing-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `aspect-ratio` | supported | yes | 40/40 |  |  |
-| `contain-intrinsic-block-size` | supported | no | 13/13 |  |  |
-| `contain-intrinsic-height` | supported | no | 15/15 |  |  |
-| `contain-intrinsic-inline-size` | supported | no | 11/11 |  |  |
-| `contain-intrinsic-size` | supported | no | 28/28 |  |  |
-| `contain-intrinsic-width` | supported | no | 14/14 |  |  |
-| `frame-sizing` | planned |  |  |  | Sizing 4's calc-size(), interpolate-size and the rest: not yet |
-| `interpolate-size` | planned |  |  |  | Sizing 4's calc-size(), interpolate-size and the rest: not yet |
-| `max-size` | planned |  |  |  | Sizing 4's calc-size(), interpolate-size and the rest: not yet |
-| `min-intrinsic-sizing` | planned |  |  |  | Sizing 4's calc-size(), interpolate-size and the rest: not yet |
-| `min-size` | planned |  |  |  | Sizing 4's calc-size(), interpolate-size and the rest: not yet |
-| `size` | planned |  |  |  | Sizing 4's calc-size(), interpolate-size and the rest: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `aspect-ratio` | supported | 40/40 |  |  |
+| `contain-intrinsic-block-size` | supported | 13/13 |  |  |
+| `contain-intrinsic-height` | supported | 15/15 |  |  |
+| `contain-intrinsic-inline-size` | supported | 11/11 |  |  |
+| `contain-intrinsic-size` | supported | 28/28 |  |  |
+| `contain-intrinsic-width` | supported | 14/14 |  |  |
+| `frame-sizing` | planned |  |  | Sizing 4's calc-size(), interpolate-size and the rest: not yet |
+| `interpolate-size` | planned |  |  | Sizing 4's calc-size(), interpolate-size and the rest: not yet |
+| `max-size` | planned |  |  | Sizing 4's calc-size(), interpolate-size and the rest: not yet |
+| `min-intrinsic-sizing` | planned |  |  | Sizing 4's calc-size(), interpolate-size and the rest: not yet |
+| `min-size` | planned |  |  | Sizing 4's calc-size(), interpolate-size and the rest: not yet |
+| `size` | planned |  |  | Sizing 4's calc-size(), interpolate-size and the rest: not yet |
 
 ### css-spatial-nav-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `spatial-navigation-action` | out |  |  |  | spatial navigation: no browser ships it |
-| `spatial-navigation-contain` | out |  |  |  | spatial navigation: no browser ships it |
-| `spatial-navigation-function` | out |  |  |  | spatial navigation: no browser ships it |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `spatial-navigation-action` | out |  |  | spatial navigation: no browser ships it |
+| `spatial-navigation-contain` | out |  |  | spatial navigation: no browser ships it |
+| `spatial-navigation-function` | out |  |  | spatial navigation: no browser ships it |
 
 ### css-speech-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `cue` | out |  |  |  | speech: aural, not drawn |
-| `cue-after` | out |  |  |  | speech: aural, not drawn |
-| `cue-before` | out |  |  |  | speech: aural, not drawn |
-| `pause` | out |  |  |  | speech: aural, not drawn |
-| `pause-after` | out |  |  |  | speech: aural, not drawn |
-| `pause-before` | out |  |  |  | speech: aural, not drawn |
-| `rest` | out |  |  |  | speech: aural, not drawn |
-| `rest-after` | out |  |  |  | speech: aural, not drawn |
-| `rest-before` | out |  |  |  | speech: aural, not drawn |
-| `speak` | out |  |  |  | speech: aural, not drawn |
-| `speak-as` | out |  |  |  | speech: aural, not drawn |
-| `voice-balance` | out |  |  |  | speech: aural, not drawn |
-| `voice-duration` | out |  |  |  | speech: aural, not drawn |
-| `voice-family` | out |  |  |  | speech: aural, not drawn |
-| `voice-pitch` | out |  |  |  | speech: aural, not drawn |
-| `voice-range` | out |  |  |  | speech: aural, not drawn |
-| `voice-rate` | out |  |  |  | speech: aural, not drawn |
-| `voice-stress` | out |  |  |  | speech: aural, not drawn |
-| `voice-volume` | out |  |  |  | speech: aural, not drawn |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `cue` | out |  |  | speech: aural, not drawn |
+| `cue-after` | out |  |  | speech: aural, not drawn |
+| `cue-before` | out |  |  | speech: aural, not drawn |
+| `pause` | out |  |  | speech: aural, not drawn |
+| `pause-after` | out |  |  | speech: aural, not drawn |
+| `pause-before` | out |  |  | speech: aural, not drawn |
+| `rest` | out |  |  | speech: aural, not drawn |
+| `rest-after` | out |  |  | speech: aural, not drawn |
+| `rest-before` | out |  |  | speech: aural, not drawn |
+| `speak` | out |  |  | speech: aural, not drawn |
+| `speak-as` | out |  |  | speech: aural, not drawn |
+| `voice-balance` | out |  |  | speech: aural, not drawn |
+| `voice-duration` | out |  |  | speech: aural, not drawn |
+| `voice-family` | out |  |  | speech: aural, not drawn |
+| `voice-pitch` | out |  |  | speech: aural, not drawn |
+| `voice-range` | out |  |  | speech: aural, not drawn |
+| `voice-rate` | out |  |  | speech: aural, not drawn |
+| `voice-stress` | out |  |  | speech: aural, not drawn |
+| `voice-volume` | out |  |  | speech: aural, not drawn |
 
 ### css-tables-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `border-collapse` | supported | no | 7/7 | 21/21 |  |
-| `border-spacing` | supported | no | 15/15 | 80/80 |  |
-| `caption-side` | supported | no | 9/9 | 21/21 |  |
-| `empty-cells` | supported | no | 7/7 | 21/21 |  |
-| `table-layout` | supported | no | 7/7 | 20/21 |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `border-collapse` | supported | 7/7 | 21/21 |  |
+| `border-spacing` | supported | 15/15 | 80/80 |  |
+| `caption-side` | supported | 9/9 | 21/21 |  |
+| `empty-cells` | supported | 7/7 | 21/21 |  |
+| `table-layout` | supported | 7/7 | 20/21 |  |
 
 ### css-text-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `hyphens` | supported | yes | 10/10 |  |  |
-| `letter-spacing` | supported | yes | 46/48 | 58/59 |  |
-| `line-break` | supported | no | 16/16 |  |  |
-| `overflow-wrap` | supported | yes | 10/10 |  |  |
-| `tab-size` | supported | no | 23/25 |  |  |
-| `text-align` | supported | yes | 21/21 | 19/19 |  |
-| `text-align-all` | supported | no | 13/13 |  |  |
-| `text-align-last` | supported | no | 22/22 |  |  |
-| `text-indent` | supported | no | 41/41 | 65/65 |  |
-| `text-justify` | supported | no | 13/13 |  |  |
-| `text-transform` | supported | yes | 49/49 | 20/20 |  |
-| `text-wrap-mode` | supported | yes | 28/28 |  |  |
-| `white-space` | supported | yes | 59/110 | 22/22 |  |
-| `white-space-collapse` | supported | no | 20/20 |  |  |
-| `word-break` | supported | yes | 20/20 |  |  |
-| `word-spacing` | supported | yes | 22/22 | 59/59 |  |
-| `word-wrap` | supported | yes | 10/10 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `hyphens` | supported | 10/10 |  |  |
+| `letter-spacing` | supported | 46/48 | 58/59 |  |
+| `line-break` | supported | 16/16 |  |  |
+| `overflow-wrap` | supported | 10/10 |  |  |
+| `tab-size` | supported | 23/25 |  |  |
+| `text-align` | supported | 21/21 | 19/19 |  |
+| `text-align-all` | supported | 13/13 |  |  |
+| `text-align-last` | supported | 22/22 |  |  |
+| `text-indent` | supported | 41/41 | 65/65 |  |
+| `text-justify` | supported | 13/13 |  |  |
+| `text-transform` | supported | 49/49 | 20/20 |  |
+| `text-wrap-mode` | supported | 28/28 |  |  |
+| `white-space` | supported | 59/110 | 22/22 |  |
+| `white-space-collapse` | supported | 20/20 |  |  |
+| `word-break` | supported | 20/20 |  |  |
+| `word-spacing` | supported | 22/22 | 59/59 |  |
+| `word-wrap` | supported | 10/10 |  |  |
 
 ### css-text-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `hanging-punctuation` | planned |  |  |  | Text 4: not yet |
-| `hyphenate-character` | planned |  |  |  | Text 4: not yet |
-| `hyphenate-limit-chars` | planned |  |  |  | Text 4: not yet |
-| `hyphenate-limit-last` | planned |  |  |  | Text 4: not yet |
-| `hyphenate-limit-lines` | planned |  |  |  | Text 4: not yet |
-| `hyphenate-limit-zone` | planned |  |  |  | Text 4: not yet |
-| `line-padding` | planned |  |  |  | Text 4: not yet |
-| `text-autospace` | planned |  |  |  | Text 4: not yet |
-| `text-autospace-size` | planned |  |  |  | Text 4: not yet |
-| `text-group-align` | planned |  |  |  | Text 4: not yet |
-| `text-spacing` | planned |  |  |  | Text 4: not yet |
-| `text-spacing-trim` | planned |  |  |  | Text 4: not yet |
-| `text-wrap` | supported | yes | 58/58 |  |  |
-| `text-wrap-style` | supported | no | 26/26 |  |  |
-| `white-space-trim` | planned |  |  |  | Text 4: not yet |
-| `word-space-transform` | planned |  |  |  | Text 4: not yet |
-| `wrap-after` | planned |  |  |  | Text 4: not yet |
-| `wrap-before` | planned |  |  |  | Text 4: not yet |
-| `wrap-inside` | planned |  |  |  | Text 4: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `hanging-punctuation` | planned |  |  | Text 4: not yet |
+| `hyphenate-character` | planned |  |  | Text 4: not yet |
+| `hyphenate-limit-chars` | planned |  |  | Text 4: not yet |
+| `hyphenate-limit-last` | planned |  |  | Text 4: not yet |
+| `hyphenate-limit-lines` | planned |  |  | Text 4: not yet |
+| `hyphenate-limit-zone` | planned |  |  | Text 4: not yet |
+| `line-padding` | planned |  |  | Text 4: not yet |
+| `text-autospace` | planned |  |  | Text 4: not yet |
+| `text-autospace-size` | planned |  |  | Text 4: not yet |
+| `text-group-align` | planned |  |  | Text 4: not yet |
+| `text-spacing` | planned |  |  | Text 4: not yet |
+| `text-spacing-trim` | planned |  |  | Text 4: not yet |
+| `text-wrap` | supported | 58/58 |  |  |
+| `text-wrap-style` | supported | 26/26 |  |  |
+| `white-space-trim` | planned |  |  | Text 4: not yet |
+| `word-space-transform` | planned |  |  | Text 4: not yet |
+| `wrap-after` | planned |  |  | Text 4: not yet |
+| `wrap-before` | planned |  |  | Text 4: not yet |
+| `wrap-inside` | planned |  |  | Text 4: not yet |
 
 ### css-text-5
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `text-fit` | planned |  |  |  | Text 5: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `text-fit` | planned |  |  | Text 5: not yet |
 
 ### css-text-decor-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `text-decoration` | supported | yes | 35/35 | 33/33 |  |
-| `text-decoration-color` | supported | yes | 23/23 |  |  |
-| `text-decoration-line` | supported | yes | 100/100 |  |  |
-| `text-decoration-style` | supported | no | 13/13 |  |  |
-| `text-decoration-thickness` | supported | yes | 35/35 |  |  |
-| `text-emphasis` | supported | no | 7/7 |  |  |
-| `text-emphasis-color` | supported | no | 1/1 |  |  |
-| `text-emphasis-position` | supported | no | 15/18 |  |  |
-| `text-emphasis-style` | supported | no | 1/10 |  |  |
-| `text-shadow` | supported | no | 26/26 |  |  |
-| `text-underline-position` | supported | no | 23/23 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `text-decoration` | supported | 35/35 | 33/33 |  |
+| `text-decoration-color` | supported | 23/23 |  |  |
+| `text-decoration-line` | supported | 100/100 |  |  |
+| `text-decoration-style` | supported | 13/13 |  |  |
+| `text-decoration-thickness` | supported | 35/35 |  |  |
+| `text-emphasis` | supported | 7/7 |  |  |
+| `text-emphasis-color` | supported | 1/1 |  |  |
+| `text-emphasis-position` | supported | 15/18 |  |  |
+| `text-emphasis-style` | supported | 1/10 |  |  |
+| `text-shadow` | supported | 26/26 |  |  |
+| `text-underline-position` | supported | 23/23 |  |  |
 
 ### css-text-decor-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `text-decoration-inset` | planned |  |  |  | Text Decoration 4: not yet |
-| `text-decoration-skip` | planned |  |  |  | Text Decoration 4: not yet |
-| `text-decoration-skip-box` | planned |  |  |  | Text Decoration 4: not yet |
-| `text-decoration-skip-ink` | planned |  |  |  | Text Decoration 4: not yet |
-| `text-decoration-skip-self` | planned |  |  |  | Text Decoration 4: not yet |
-| `text-decoration-skip-spaces` | planned |  |  |  | Text Decoration 4: not yet |
-| `text-emphasis-skip` | planned |  |  |  | Text Decoration 4: not yet |
-| `text-underline-offset` | supported | yes | 35/35 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `text-decoration-inset` | planned |  |  | Text Decoration 4: not yet |
+| `text-decoration-skip` | planned |  |  | Text Decoration 4: not yet |
+| `text-decoration-skip-box` | planned |  |  | Text Decoration 4: not yet |
+| `text-decoration-skip-ink` | planned |  |  | Text Decoration 4: not yet |
+| `text-decoration-skip-self` | planned |  |  | Text Decoration 4: not yet |
+| `text-decoration-skip-spaces` | planned |  |  | Text Decoration 4: not yet |
+| `text-emphasis-skip` | planned |  |  | Text Decoration 4: not yet |
+| `text-underline-offset` | supported | 35/35 |  |  |
 
 ### css-transforms-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `transform` | supported | yes | 196/225 |  |  |
-| `transform-box` | supported | no | 14/14 |  |  |
-| `transform-origin` | supported | no | 27/50 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `transform` | supported | 196/225 |  |  |
+| `transform-box` | supported | 14/14 |  |  |
+| `transform-origin` | supported | 27/50 |  |  |
 
 ### css-transforms-2
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `backface-visibility` | planned |  |  |  | 3D transforms: not yet |
-| `perspective` | planned |  |  |  | 3D transforms: not yet |
-| `perspective-origin` | planned |  |  |  | 3D transforms: not yet |
-| `rotate` | supported | no | 56/64 |  |  |
-| `scale` | supported | no | 91/95 |  |  |
-| `transform-style` | planned |  |  |  | 3D transforms: not yet |
-| `translate` | supported | no | 46/46 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `backface-visibility` | planned |  |  | 3D transforms: not yet |
+| `perspective` | planned |  |  | 3D transforms: not yet |
+| `perspective-origin` | planned |  |  | 3D transforms: not yet |
+| `rotate` | supported | 56/64 |  |  |
+| `scale` | supported | 91/95 |  |  |
+| `transform-style` | planned |  |  | 3D transforms: not yet |
+| `translate` | supported | 46/46 |  |  |
 
 ### css-transitions-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `transition` | supported | yes | 52/52 |  |  |
-| `transition-behavior` | supported | no | 4/4 |  |  |
-| `transition-delay` | supported | no | 64/66 |  |  |
-| `transition-duration` | supported | no | 13/13 |  |  |
-| `transition-property` | supported | no | 89/89 |  |  |
-| `transition-timing-function` | supported | no | 67/70 |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `transition` | supported | 52/52 |  |  |
+| `transition-behavior` | supported | 4/4 |  |  |
+| `transition-delay` | supported | 64/66 |  |  |
+| `transition-duration` | supported | 13/13 |  |  |
+| `transition-property` | supported | 89/89 |  |  |
+| `transition-timing-function` | supported | 67/70 |  |  |
 
 ### css-ui-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `outline` | supported | yes | 25/25 | 33/34 |  |
-| `outline-color` | supported | yes | 19/19 | 17/17 |  |
-| `outline-offset` | supported | yes | 31/31 |  |  |
-| `outline-style` | supported | yes | 24/24 | 24/24 |  |
-| `outline-width` | supported | yes | 15/15 | 77/77 |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `outline` | supported | 25/25 | 33/34 |  |
+| `outline-color` | supported | 19/19 | 17/17 |  |
+| `outline-offset` | supported | 31/31 |  |  |
+| `outline-style` | supported | 24/24 | 24/24 |  |
+| `outline-width` | supported | 15/15 | 77/77 |  |
 
 ### css-ui-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `accent-color` | supported | no | 17/17 |  |  |
-| `appearance` | supported | no | 1/1 |  |  |
-| `caret` | planned |  |  |  | carets, resize handles and interest: not yet |
-| `caret-animation` | planned |  |  |  | carets, resize handles and interest: not yet |
-| `caret-color` | planned |  |  |  | carets, resize handles and interest: not yet |
-| `caret-shape` | planned |  |  |  | carets, resize handles and interest: not yet |
-| `cursor` | supported | yes | 94/105 |  |  |
-| `interactivity` | planned |  |  |  | carets, resize handles and interest: not yet |
-| `interest-delay` | planned |  |  |  | carets, resize handles and interest: not yet |
-| `interest-delay-end` | planned |  |  |  | carets, resize handles and interest: not yet |
-| `interest-delay-start` | planned |  |  |  | carets, resize handles and interest: not yet |
-| `nav-down` | out |  |  |  | nav-up, nav-down, nav-left, nav-right: directional navigation no browser ships |
-| `nav-left` | out |  |  |  | nav-up, nav-down, nav-left, nav-right: directional navigation no browser ships |
-| `nav-right` | out |  |  |  | nav-up, nav-down, nav-left, nav-right: directional navigation no browser ships |
-| `nav-up` | out |  |  |  | nav-up, nav-down, nav-left, nav-right: directional navigation no browser ships |
-| `pointer-events` | supported | yes |  |  | pointer-events: helder.ui's hit-testing tests (reftests can't test input) |
-| `resize` | planned |  |  |  | carets, resize handles and interest: not yet |
-| `user-select` | supported | yes | 13/13 |  |  |
-| `window-drag` | planned |  |  |  | carets, resize handles and interest: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `accent-color` | supported | 17/17 |  |  |
+| `appearance` | supported | 1/1 |  |  |
+| `caret` | planned |  |  | carets, resize handles and interest: not yet |
+| `caret-animation` | planned |  |  | carets, resize handles and interest: not yet |
+| `caret-color` | planned |  |  | carets, resize handles and interest: not yet |
+| `caret-shape` | planned |  |  | carets, resize handles and interest: not yet |
+| `cursor` | supported | 94/105 |  |  |
+| `interactivity` | planned |  |  | carets, resize handles and interest: not yet |
+| `interest-delay` | planned |  |  | carets, resize handles and interest: not yet |
+| `interest-delay-end` | planned |  |  | carets, resize handles and interest: not yet |
+| `interest-delay-start` | planned |  |  | carets, resize handles and interest: not yet |
+| `nav-down` | out |  |  | nav-up, nav-down, nav-left, nav-right: directional navigation no browser ships |
+| `nav-left` | out |  |  | nav-up, nav-down, nav-left, nav-right: directional navigation no browser ships |
+| `nav-right` | out |  |  | nav-up, nav-down, nav-left, nav-right: directional navigation no browser ships |
+| `nav-up` | out |  |  | nav-up, nav-down, nav-left, nav-right: directional navigation no browser ships |
+| `pointer-events` | supported |  |  | pointer-events: helder.ui's hit-testing tests (reftests can't test input) |
+| `resize` | planned |  |  | carets, resize handles and interest: not yet |
+| `user-select` | supported | 13/13 |  |  |
+| `window-drag` | planned |  |  | carets, resize handles and interest: not yet |
 
 ### css-view-transitions-2
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `view-transition-class` | planned |  |  |  | view transitions: not yet |
-| `view-transition-group` | planned |  |  |  | view transitions: not yet |
-| `view-transition-name` | planned |  |  |  | view transitions: not yet |
-| `view-transition-scope` | planned |  |  |  | view transitions: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `view-transition-class` | planned |  |  | view transitions: not yet |
+| `view-transition-group` | planned |  |  | view transitions: not yet |
+| `view-transition-name` | planned |  |  | view transitions: not yet |
+| `view-transition-scope` | planned |  |  | view transitions: not yet |
 
 ### css-viewport
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `zoom` | planned |  |  |  | zoom: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `zoom` | planned |  |  | zoom: not yet |
 
 ### css-will-change-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `will-change` | planned |  |  |  | will-change: the stacking context and containing block it makes, not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `will-change` | planned |  |  | will-change: the stacking context and containing block it makes, not yet |
 
 ### css-writing-modes-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `direction` | supported | yes | 7/7 | 12/13 |  |
-| `unicode-bidi` | supported | no | 15/15 | 7/9 |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `direction` | supported | 7/7 | 12/13 |  |
+| `unicode-bidi` | supported | 15/15 | 7/9 |  |
 
 ### css-writing-modes-4
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `glyph-orientation-vertical` | planned |  |  |  | writing-mode and vertical text: not yet |
-| `text-combine-upright` | planned |  |  |  | writing-mode and vertical text: not yet |
-| `text-orientation` | planned |  |  |  | writing-mode and vertical text: not yet |
-| `writing-mode` | planned |  |  |  | writing-mode and vertical text: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `glyph-orientation-vertical` | planned |  |  | writing-mode and vertical text: not yet |
+| `text-combine-upright` | planned |  |  | writing-mode and vertical text: not yet |
+| `text-orientation` | planned |  |  | writing-mode and vertical text: not yet |
+| `writing-mode` | planned |  |  | writing-mode and vertical text: not yet |
 
 ### fill-stroke-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `fill-break` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `fill-color` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `fill-image` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `fill-origin` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `fill-position` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `fill-repeat` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `fill-size` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `stroke-align` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `stroke-break` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `stroke-color` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `stroke-dash-corner` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `stroke-dash-justify` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `stroke-image` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `stroke-origin` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `stroke-position` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `stroke-repeat` | planned |  |  |  | fill and stroke of text and boxes: not yet |
-| `stroke-size` | planned |  |  |  | fill and stroke of text and boxes: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `fill-break` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `fill-color` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `fill-image` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `fill-origin` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `fill-position` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `fill-repeat` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `fill-size` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `stroke-align` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `stroke-break` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `stroke-color` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `stroke-dash-corner` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `stroke-dash-justify` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `stroke-image` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `stroke-origin` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `stroke-position` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `stroke-repeat` | planned |  |  | fill and stroke of text and boxes: not yet |
+| `stroke-size` | planned |  |  | fill and stroke of text and boxes: not yet |
 
 ### filter-effects-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `backdrop-filter` | supported | no | 260/260 |  |  |
-| `color-interpolation-filters` | planned |  |  |  | SVG filter primitives' properties: not yet (filter is) |
-| `filter` | supported | no | 331/365 |  |  |
-| `flood-color` | planned |  |  |  | SVG filter primitives' properties: not yet (filter is) |
-| `flood-opacity` | planned |  |  |  | SVG filter primitives' properties: not yet (filter is) |
-| `lighting-color` | planned |  |  |  | SVG filter primitives' properties: not yet (filter is) |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `backdrop-filter` | supported | 260/260 |  |  |
+| `color-interpolation-filters` | planned |  |  | SVG filter primitives' properties: not yet (filter is) |
+| `filter` | supported | 331/365 |  |  |
+| `flood-color` | planned |  |  | SVG filter primitives' properties: not yet (filter is) |
+| `flood-opacity` | planned |  |  | SVG filter primitives' properties: not yet (filter is) |
+| `lighting-color` | planned |  |  | SVG filter primitives' properties: not yet (filter is) |
 
 ### geometry.html
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `cx` | planned |  |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
-| `cy` | planned |  |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
-| `r` | planned |  |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
-| `rx` | planned |  |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
-| `ry` | planned |  |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
-| `x` | planned |  |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
-| `y` | planned |  |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `cx` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
+| `cy` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
+| `r` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
+| `rx` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
+| `ry` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
+| `x` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
+| `y` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
 
 ### helder
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `-helder-backdrop` | supported | no |  |  |  |
-| `-helder-material` | supported | no |  |  |  |
-| `-helder-material-spacing` | supported | no |  |  |  |
-| `-helder-material-tint` | supported | no |  |  |  |
-| `-helder-scrollbar` | supported | no |  |  |  |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `-helder-backdrop` | supported |  |  |  |
+| `-helder-material` | supported |  |  |  |
+| `-helder-material-spacing` | supported |  |  |  |
+| `-helder-material-tint` | supported |  |  |  |
+| `-helder-scrollbar` | supported |  |  |  |
 
 ### mathml-core
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `math-depth` | planned |  |  |  | MathML layout: not yet |
-| `math-shift` | planned |  |  |  | MathML layout: not yet |
-| `math-style` | planned |  |  |  | MathML layout: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `math-depth` | planned |  |  | MathML layout: not yet |
+| `math-shift` | planned |  |  | MathML layout: not yet |
+| `math-style` | planned |  |  | MathML layout: not yet |
 
 ### motion-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `offset` | planned |  |  |  | motion paths: not yet |
-| `offset-anchor` | planned |  |  |  | motion paths: not yet |
-| `offset-distance` | planned |  |  |  | motion paths: not yet |
-| `offset-path` | planned |  |  |  | motion paths: not yet |
-| `offset-position` | planned |  |  |  | motion paths: not yet |
-| `offset-rotate` | planned |  |  |  | motion paths: not yet |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `offset` | planned |  |  | motion paths: not yet |
+| `offset-anchor` | planned |  |  | motion paths: not yet |
+| `offset-distance` | planned |  |  | motion paths: not yet |
+| `offset-path` | planned |  |  | motion paths: not yet |
+| `offset-position` | planned |  |  | motion paths: not yet |
+| `offset-rotate` | planned |  |  | motion paths: not yet |
 
 ### painting.html
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `color-interpolation` | planned |  |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
-| `marker` | planned |  |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
-| `marker-end` | planned |  |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
-| `marker-mid` | planned |  |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
-| `marker-start` | planned |  |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
-| `paint-order` | planned |  |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
-| `shape-rendering` | planned |  |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
-| `text-rendering` | planned |  |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `color-interpolation` | planned |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
+| `marker` | planned |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
+| `marker-end` | planned |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
+| `marker-mid` | planned |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
+| `marker-start` | planned |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
+| `paint-order` | planned |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
+| `shape-rendering` | planned |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
+| `text-rendering` | planned |  |  | SVG painting in CSS: inline SVG reads its attributes, not these |
 
 ### paths.html
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `d` | planned |  |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
-| `path-length` | planned |  |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `d` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
+| `path-length` | planned |  |  | SVG geometry in CSS: inline SVG reads its attributes, not these |
 
 ### pointer-animations-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `animation-range-center` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `pointer-timeline` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `pointer-timeline-axis` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `pointer-timeline-name` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `animation-range-center` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `pointer-timeline` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `pointer-timeline-axis` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `pointer-timeline-name` | planned |  |  | scroll- and pointer-driven animations: after animations |
 
 ### pointerevents-3
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `touch-action` | supported | yes |  |  | touch-action: helder.ui's Page tests (WPT's pointerevents touch-action cases need a real touch, not run headless) |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `touch-action` | supported |  |  | touch-action: helder.ui's Page tests (WPT's pointerevents touch-action cases need a real touch, not run headless) |
 
 ### scroll-animations-1
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `animation-range` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `animation-range-end` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `animation-range-start` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `scroll-timeline` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `scroll-timeline-axis` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `scroll-timeline-name` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `timeline-scope` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `view-timeline` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `view-timeline-axis` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `view-timeline-inset` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
-| `view-timeline-name` | planned |  |  |  | scroll- and pointer-driven animations: after animations |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `animation-range` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `animation-range-end` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `animation-range-start` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `scroll-timeline` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `scroll-timeline-axis` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `scroll-timeline-name` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `timeline-scope` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `view-timeline` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `view-timeline-axis` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `view-timeline-inset` | planned |  |  | scroll- and pointer-driven animations: after animations |
+| `view-timeline-name` | planned |  |  | scroll- and pointer-driven animations: after animations |
 
 ### strokes
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `stroke-alignment` | planned |  |  |  | SVG strokes in CSS: inline SVG reads its attributes, not these |
-| `stroke-dashadjust` | planned |  |  |  | SVG strokes in CSS: inline SVG reads its attributes, not these |
-| `stroke-dashcorner` | planned |  |  |  | SVG strokes in CSS: inline SVG reads its attributes, not these |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `stroke-alignment` | planned |  |  | SVG strokes in CSS: inline SVG reads its attributes, not these |
+| `stroke-dashadjust` | planned |  |  | SVG strokes in CSS: inline SVG reads its attributes, not these |
+| `stroke-dashcorner` | planned |  |  | SVG strokes in CSS: inline SVG reads its attributes, not these |
 
 ### svg-2
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `fill` | supported | no |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
-| `fill-opacity` | supported | no |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
-| `fill-rule` | supported | no |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
-| `stop-color` | supported | no |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
-| `stop-opacity` | supported | no |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
-| `stroke` | supported | no |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
-| `stroke-dasharray` | supported | no |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
-| `stroke-dashoffset` | supported | no |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
-| `stroke-linecap` | supported | no |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
-| `stroke-linejoin` | supported | no |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
-| `stroke-miterlimit` | supported | no |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
-| `stroke-opacity` | supported | no |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
-| `stroke-width` | supported | no |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `fill` | supported |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
+| `fill-opacity` | supported |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
+| `fill-rule` | supported |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
+| `stop-color` | supported |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
+| `stop-opacity` | supported |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
+| `stroke` | supported |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
+| `stroke-dasharray` | supported |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
+| `stroke-dashoffset` | supported |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
+| `stroke-linecap` | supported |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
+| `stroke-linejoin` | supported |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
+| `stroke-miterlimit` | supported |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
+| `stroke-opacity` | supported |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
+| `stroke-width` | supported |  |  | SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported) |
 
 ### text.html
 
-| Property | Status | Closed world | Value tests | Reftests | Why |
-|---|---|---|---|---|---|
-| `text-anchor` | planned |  |  |  | SVG text in CSS: inline SVG reads its attributes, not these |
+| Property | Status | Value tests | Reftests | Why |
+|---|---|---|---|---|
+| `text-anchor` | planned |  |  | SVG text in CSS: inline SVG reads its attributes, not these |
 
 ## At-rules
 
@@ -1697,9 +1697,11 @@ Reftests in css/css-page: 178/203 pass.
 | `(video-dynamic-range)` | supported |  |
 | `(width)` | supported |  |
 
-## Supported, not held by the closed world
+## What the closed world doesn't hold
 
-162 supported properties StyleModule doesn't compile into a Style yet: a CSS module or literal style using one opens the
-world, read by the cascade when the program runs (World, the dom agent's step). The number falls as StyleModule holds them.
-
-`-helder-backdrop`, `-helder-material`, `-helder-material-spacing`, `-helder-material-tint`, `-helder-scrollbar`, `accent-color`, `alignment-baseline`, `all`, `appearance`, `backdrop-filter`, `background-attachment`, `background-clip`, `background-image`, `background-origin`, `background-position`, `background-position-x`, `background-position-y`, `background-repeat`, `background-size`, `baseline-shift`, `baseline-source`, `block-ellipsis`, `bookmark-label`, `bookmark-level`, `bookmark-state`, `border-block`, `border-block-color`, `border-block-end-color`, `border-block-end-style`, `border-block-start-color`, `border-block-start-style`, `border-block-style`, `border-collapse`, `border-end-end-radius`, `border-end-start-radius`, `border-image`, `border-image-outset`, `border-image-repeat`, `border-image-slice`, `border-image-source`, `border-image-width`, `border-inline`, `border-inline-color`, `border-inline-end-color`, `border-inline-end-style`, `border-inline-start-color`, `border-inline-start-style`, `border-inline-style`, `border-spacing`, `border-start-end-radius`, `border-start-start-radius`, `box-decoration-break`, `box-shadow-blur`, `box-shadow-color`, `box-shadow-offset`, `box-shadow-position`, `box-shadow-spread`, `break-after`, `break-before`, `break-inside`, `caption-side`, `clear`, `clip`, `contain`, `contain-intrinsic-block-size`, `contain-intrinsic-height`, `contain-intrinsic-inline-size`, `contain-intrinsic-size`, `contain-intrinsic-width`, `content`, `content-visibility`, `continue`, `counter-increment`, `counter-reset`, `counter-set`, `empty-cells`, `fill`, `fill-opacity`, `fill-rule`, `filter`, `float`, `font`, `font-kerning`, `font-language-override`, `font-optical-sizing`, `font-palette`, `font-size-adjust`, `font-stretch`, `font-synthesis`, `font-synthesis-position`, `font-synthesis-small-caps`, `font-synthesis-style`, `font-synthesis-weight`, `font-variant`, `font-variant-alternates`, `font-variant-caps`, `font-variant-east-asian`, `font-variant-emoji`, `font-variant-ligatures`, `font-variant-position`, `font-variation-settings`, `font-width`, `grid`, `grid-column-end`, `grid-column-start`, `grid-row-end`, `grid-row-start`, `grid-template`, `image-orientation`, `isolation`, `line-break`, `list-style-image`, `list-style-position`, `marker-side`, `max-lines`, `mix-blend-mode`, `object-fit`, `object-position`, `orphans`, `page`, `page-break-after`, `page-break-before`, `page-break-inside`, `quotes`, `rotate`, `scale`, `stop-color`, `stop-opacity`, `string-set`, `stroke`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-opacity`, `stroke-width`, `tab-size`, `table-layout`, `text-align-all`, `text-align-last`, `text-decoration-style`, `text-emphasis`, `text-emphasis-color`, `text-emphasis-position`, `text-emphasis-style`, `text-indent`, `text-justify`, `text-shadow`, `text-underline-position`, `text-wrap-style`, `transform-box`, `transform-origin`, `transition-behavior`, `transition-delay`, `transition-duration`, `transition-property`, `transition-timing-function`, `translate`, `unicode-bidi`, `white-space-collapse`, `widows`
+A CSS module or literal style is compiled when the program is built (helder.ui's CompiledSheet): its selectors matched by
+helder.css's matcher when it runs, its values computed when built where they read nothing of the element, the rest by
+their kind (relative lengths, helder.css's computing, calc(), media queries), each linked where a sheet has one. What it
+can't hold opens the world, read by the cascade when the program runs (World warns at its place): custom properties
+and var(), transitions (a transition-duration above 0), :has(), and the at-rules but @media and @layer (@import,
+@font-face, @page, @counter-style, @font-palette-values, @font-feature-values, @property).

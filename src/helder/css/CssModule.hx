@@ -168,7 +168,7 @@ class CssModule {
 		var substitutes = @:privateAccess CssTheme.substitutes(scoped);
 		var data = CssSheetData.encode(scoped, false);
 		var installs = [for (d in deps) macro $p{d.split(".").concat(["install"])}()];
-		styled(m);
+		styled(m, scoped, substitutes);
 		if (Context.defined("hxmc.dev")) {
 			var key = typescript ? CssScope.devKey(m.file) : assetKey(m.file, root);
 			var dev = FileSystem.fullPath(m.file).split("\\").join("/");
@@ -222,32 +222,26 @@ class CssModule {
 		return Context.makePosition({file: d.file, min: bytes(d.start), max: bytes(Std.int(Math.max(d.end, d.start + 1)))});
 	}
 
-	// (each module's classes as Styles, StyleModule's, for a window showing
-	// its elements without a cascade (helder.ui's HtmlStyles): registered
-	// when a program that has windows starts (one typing helder.ui.Page); a
-	// class no style holds opens that world, the cascade showing them, as the
-	// build notes)
+	// (each module's sheet compiled for a window showing its elements
+	// without a cascade (helder.ui's CompiledStyles): registered when a
+	// program that has windows starts (one typing helder.ui.Page); what a
+	// closed world can't hold opens that world, the cascade showing them,
+	// as the build notes)
 	static var styles:Array<Expr> = [];
 	static var styling = false;
 
-	static function styled(m:CssScoped) {
-		var c = helder.ui.StyleModule.styles(m.file, sys.io.File.getContent(m.file));
-		if (c.missed != null) {
-			// (World's warning at each: what no style holds, in the module's file)
-			for (x in c.misses ?? [{why: c.missed, at: c.at ?? Context.currentPos()}]) {
-				var why = 'CSS module ${haxe.io.Path.withoutDirectory(m.file)}: ${x.why}';
-				styles.push(macro @:pos(x.at) helder.ui.HtmlOpen.module($v{why}));
-			}
+	static function styled(m:CssScoped, scoped:CssSheet, substitutes:Bool) {
+		var c = helder.ui.CompiledSheet.compile(scoped);
+		var why = c.why ?? (substitutes ? "var() of a theme's token" : null);
+		if (why != null) {
+			// (World's warning: what a closed world can't hold, at its first place in the module: the name in its reason)
+			var text = sys.io.File.getContent(m.file), named = ~/\(([^)]+)\)/;
+			var k = named.match(why) ? text.indexOf(named.matched(1)) : -1;
+			var at = k < 0 ? Context.makePosition({file: m.file, min: 0, max: 0}) : Context.makePosition({file: m.file, min: k, max: k + named.matched(1).length});
+			styles.push(macro @:pos(at) helder.ui.HtmlOpen.module($v{'CSS module ${haxe.io.Path.withoutDirectory(m.file)}: $why'}));
 		} else {
-			var scoped = [for (n in m.names) n.name => n.value.split(" ")[0]];
-			var keys = [for (x in c.contexts) x.style => true];
-			var names = [for (k in 0...c.styles.length) if (!keys.exists(k)) scoped.get(c.styles[k].name) ?? c.styles[k].name];
-			var values = [for (k in 0...c.styles.length) if (!keys.exists(k)) c.styles[k].style];
-			styles.push(macro helder.ui.HtmlStyles.module($v{names}, $a{values}));
-			for (x in c.contexts) {
-				var a = scoped.get(x.ancestor) ?? x.ancestor, t = scoped.get(x.target) ?? x.target, v = c.styles[x.style].style;
-				styles.push(macro helder.ui.HtmlStyles.context($v{a}, $v{x.state}, $v{x.child}, $v{t}, $v));
-			}
+			for (e in helder.ui.CompiledValues.links(c.kinds)) styles.push(e);
+			styles.push(macro helder.ui.CompiledStyles.sheet($v{m.key}, $v{c.data}));
 		}
 		if (styling) return;
 		styling = true;

@@ -10,7 +10,7 @@ class View {
 	public static final LANES:Array<Lane> = [
 		{name: "view", about: "helder.view on Eval, natively and as JavaScript", run: view},
 		{name: "view-stores", about: "helder.view's graph tests through stores (atoms)", run: viewStores},
-		{name: "ui", about: "helder.ui: a style's literal and a CSS module (StyleModule) checked when built; World's report", run: () -> {
+		{name: "ui", about: "helder.ui: a style checked when built; World's report", run: () -> {
 			styleErrors();
 			world();
 		}},
@@ -52,9 +52,7 @@ class View {
 	// style has, an error of the build at its place)
 	static function styleErrors() {
 		for (f in [
-			{main: "MisspeltField", says: "a style has no field paddin; did you mean padding?"},
-			{main: "MisspeltClass", says: "has no field cardd"},
-			{main: "Descendant", says: "descendant.module.css:2: characters 7-8"}
+			{main: "MisspeltField", says: "a style has no field paddin; did you mean padding?"}
 		]) {
 			var out = 'bin/ui/style-errors/${f.main}';
 			var r = build(cps(["src", "tests/ui/fast/errors"]).concat(["-main", f.main, "--custom-target", 'hxmc=$out']).concat(os([])), '$out.log');
@@ -68,9 +66,8 @@ class View {
 	// warns at its line)
 	static function world() {
 		for (f in [
-			{main: "OneTable", says: ["helder: linked: table layout\n"], not: ["cascade", "WARNING"]},
-			{main: "ModuleMiss", says: ["card.module.css:8: characters 3-4", "a style has no property float: the whole DOM and cascade linked",
-				"card.module.css:9: characters 3-4"], not: ["box-sizing", "margin-inline"]},
+			{main: "OneTable", says: ["helder: linked: computed values: relative lengths, table layout\n"], not: ["cascade", "WARNING"]},
+			{main: "ModuleMiss", says: ["card.module.css:8: characters 3-8", "custom properties (--gap)"], not: ["box-sizing", "margin-inline", "float"]},
 			{main: "RuntimeInner", says: ["RuntimeInner.hx:8: characters 21-30", "innerHTML of a run-time string links the whole DOM and cascade"], not: []}
 		]) {
 			var out = 'bin/ui/world/${f.main}';

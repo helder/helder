@@ -66,8 +66,30 @@ class BoxStyle {
 	public function decorates():Bool
 		return text.decoration != 0;
 
-	// A CSS colour value as 0xAARRGGBB, currentcolor as current.
+	// A CSS colour value as 0xAARRGGBB, currentcolor as current: an sRGB
+	// one here (what a closed world's sheets computed when built), any
+	// other where something installs colours (the cascade: CssBoxStyle;
+	// a closed world's values computed when it runs)
 	public static function argb(c:helder.css.CssColors.CssColorValue, current:Int):Int {
+		switch c.keyword {
+			case "currentcolor": return current;
+			case "transparent": return 0;
+			case null if (c.space == "srgb" && c.c.length >= 3):
+				inline function byte(x:Float):Int {
+					var v = Math.round((Math.isNaN(x) ? 0 : x) * 255);
+					return v < 0 ? 0 : v > 255 ? 255 : v;
+				}
+				return (byte(c.alpha) << 24) | (byte(c.c[0]) << 16) | (byte(c.c[1]) << 8) | byte(c.c[2]);
+			case _:
+		}
+		var f = colours;
+		return f == null ? 0xFF000000 : f(c, current);
+	}
+
+	@:allow(helder.ui) static var colours:Null<(c:helder.css.CssColors.CssColorValue, current:Int) -> Int> = null;
+
+	// (any colour: system colours, rgb(), hsl() and hwb() converted)
+	@:allow(helder.ui) static function anyColour(c:helder.css.CssColors.CssColorValue, current:Int):Int {
 		switch c.keyword {
 			case "currentcolor": return current;
 			case "transparent": return 0;

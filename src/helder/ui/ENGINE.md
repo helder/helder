@@ -106,13 +106,50 @@ back from main, ported onto the document, not re-derived.
 - **Styles:** literal `style="…"` compiled at build time (CssInline).
   Closed-world styles, one tree: DocumentView and BoxTree take their
   styles from a source, the cascade's (CascadeStyles) or compiled ones
-  (CompiledStyles: tag defaults, module classes and literal style per
-  state, resolved by `Resolve.of`; an element restyled when its class,
-  style, hidden or state changes). What opens the world (a run-time style
-  string, `<style>`, `innerHTML`/the parser, `createElement` of a run-time
-  name, a module class StyleModule can't hold) swaps the source on the
-  same view. Images, SVG, WOFF, colour glyphs and accname's full names
-  linked by use.
+  (CompiledStyles). What opens the world (a run-time style string,
+  `<style>`, `innerHTML`/the parser, `createElement` of a run-time name,
+  a module the closed world can't hold) swaps the source on the same
+  view. Images, SVG, WOFF, colour glyphs and accname's full names linked
+  by use.
+- **Step 4, the build-time cascade (2026-12-01):** one mapping and one
+  matcher for both worlds.
+  - At build time CompiledSheet compiles each CSS module, literal style
+    and HTML UA part (ua/html.css, then helder's ua/controls.css: the
+    controls' look and a closed details' content, read by both worlds).
+    A value that reads nothing of the element is computed then by
+    helder.css (CssResolver.contextFree: `Computed` terms, colours as
+    sRGB); the rest is kept with its kind.
+  - World links each kind's run-time computing only where a sheet has
+    one (CompiledValues): relative lengths, helder.css's computing,
+    calc(), media queries, and the grid, table and marker layouts.
+  - At run time CompiledStyles matches with helder.css's CssRuleIndex
+    and CssMatcher over the decoded selectors. It ranks with the
+    cascade's order (CssResolver.candidate and rank) and merges per
+    property: inherit, initial, unset, revert, logical properties by
+    direction, blockification and overflow pairing from CssResolver's
+    statics. ComputedBoxStyle reads the result into a box's style, as
+    it reads the cascade's.
+  - One CompiledBoxStyle per (matched rules, literal, parent style).
+    Siblings and cousins share styles through CssSharing (Stylo's
+    cache, out of CssStyles, which uses it too). Invalidation is the
+    cascade's (CssRestyle, CssInvalidation).
+  - StyleModule's per-property switch, HtmlStyles, Resolve and
+    CompiledTransitions are gone. CompiledStyles.test checks the
+    compiled styles against CascadeStyles in states, contexts and
+    inheritance. SUPPORT.md: every supported property held.
+  - Counter: 4,867,232 B (+207 KB on macOS, +140 KB on wasm). Bench
+    divs, update ms against origin/dom under the same load: load 15.6
+    (16.8), 1,000 rows added 19.8–22.2 (24.1), hover 0.03 (0.01), a
+    class toggled 0.08–0.1 (0.01), a text change 0.85 (0.66).
+  - **Owed:**
+    - a slimmer decoder for compiled data, and a per-element memo for
+      restyles: a class toggle 0.08 ms against 0.01, a text change 0.85
+      against 0.66;
+    - what still opens the world: custom properties and var(),
+      transitions above 0 s (their easing is the cascade's Transitions),
+      :has(), and at-rules other than @media and @layer;
+    - the UA base's em padding (popover, dialog) links "relative
+      lengths" into every closed world.
 - **Events and accessibility:** EventTarget, Event, UI and Pointer Events;
   the accessibility tree from HTML-AAM, ARIA 1.2 and accname 1.2 (the
   `aria` lane, 1,028 of 1,121), NSAccessibility on it. MutationObserver,
@@ -179,7 +216,7 @@ The dom agent:
    - **Landed (2026-12-01), helder.ui.World:** the engine marks what
      decides the link on its functions, `@:world.links("table layout")`
      (TableFlow.use, ListCounters.use, DocumentView.useCounters,
-     useImages, the controls' attach: text editing, select, checkbox and radio, HtmlStyles.details, HtmlOpen.use) and
+     useImages, the controls' attach: text editing, select, checkbox and radio, HtmlOpen.use, CompiledValues' kinds) and
      `@:world.opens("innerHTML of a run-time string")` (HtmlOpen.use and
      .module, HtmlRenderer's createElement, setNamed, setStyleNamed,
      setInner, styleValue, styleCascaded, and the factories of the tags
@@ -194,11 +231,10 @@ The dom agent:
      a frontend lowering with its own positions (the TS frontend's
      markup); facts with no call (a stylesheet, a class set) go to
      `World.fact(kind, value, pos)`, kept for the verbose report. The
-     rule index is HtmlStyles (CssModule's classes in order, their
-     states as Style variants, classes under classes as checks up the
-     ancestors), its per-(tag, classes, style) Styles and Resolve's per
-     state the cache; tables (Resolve's HTML table kinds), list items
-     (ListCounters) and controls' looks are closed-world features. Next
+     rule index is CompiledStyles' (step 4 above: helder.css's
+     CssRuleIndex over each compiled sheet's selectors, a style per
+     distinct set of rules); tables, list items (ListCounters) and the
+     controls' looks are closed-world features. Next
      here: constant HTML strings parsed at build time rather than
      opening, World's verbose report (each feature's places, sizes).
 3. **Controls:** `button`, text `input`, `textarea`, checkbox, radio,
@@ -236,8 +272,8 @@ The conformance agent:
      sheets, Tailwind's output) one warning per feature with how often
      it's used. CSS parsed when the program runs (documents) drops what
      it doesn't know, as browsers do. A supported property must never
-     fail to compile for the closed world (StyleModule's "a style has no
-     property box-sizing" is a bug, not a limit).
+     fail to compile for the closed world (since step 4 none does: the
+     closed world holds every supported property).
    - **The support table, generated:** per spec module and property, its
      status and its WPT results (reftests and value tests mapped to the
      properties they test by spec directory and `<link rel=help>`), as
@@ -391,7 +427,8 @@ back on the document; the "restore what was dropped" step starts here:
   long press), `touch-action`; OrbitControls and TransformGizmo over
   `<Scene>` on it;
 - motion: Web Animations and `@keyframes` (CSS transitions are in, both
-  worlds: helder.ui.box.Transitions, CompiledTransitions); ResizeObserver's
+  worlds: helder.ui.box.Transitions; a closed world's module with a transition
+  opens the world); ResizeObserver's
   `contentRect` is the border box, not the content box (PageHost has
   only border boxes);
 - actions and keymaps: a small helder API over keyboard events (no web

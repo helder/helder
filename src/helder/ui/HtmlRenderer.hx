@@ -130,9 +130,10 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 		if (s == "") e.removeAttribute("style") else e.setAttribute("style", s);
 	}
 
-	// a style where markup writes it: a literal compiled at build time to a
-	// Style (HtmlStyles'), its text the attribute; one StyleModule can't hold,
-	// or one made when the program runs, read by the cascade (the world opened)
+	// a style where markup writes it: a literal compiled at build time
+	// (CompiledSheet's, for CompiledStyles), its text the attribute; one a
+	// closed world can't hold, or one made when the program runs, read by
+	// the cascade (the world opened)
 	public static macro function styleOf(value:haxe.macro.Expr):haxe.macro.Expr
 		return switch value.expr {
 			case EConst(CString(s, _)):
@@ -145,20 +146,24 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 					var pos = haxe.macro.Context.makePosition({file: file, min: at, max: at + d.end - d.start});
 					if (k < errors.length - 1) haxe.macro.Context.reportError('style: ${d.message}', pos) else haxe.macro.Context.error('style: ${d.message}', pos);
 				}
-				var c = helder.ui.StyleModule.styles(file, text);
-				if (c.missed != null || c.styles.length != 1) {
+				var sheet = helder.css.CssSheet.parse("*{" + s + "}", Author);
+				var c = helder.ui.CompiledSheet.compile(sheet);
+				if (c.why != null) {
 					macro @:pos(value.pos) helder.ui.HtmlRenderer.styleCascaded($value);
 				} else {
-					var data = helder.css.CssSheetData.encode(helder.css.CssSheet.parse("*{" + s + "}", Author), false);
-					macro helder.ui.HtmlRenderer.literal($v{s}, ${c.styles[0].style}, $v{data});
+					var data = helder.css.CssSheetData.encode(sheet, false);
+					macro {
+						$b{helder.ui.CompiledValues.links(c.kinds)};
+						helder.ui.HtmlRenderer.literal($v{s}, $v{c.data}, $v{data});
+					}
 				}
 			case _:
 				macro @:pos(value.pos) helder.ui.HtmlRenderer.styleValue($value);
 		}
 
 	#if !macro
-	@:noCompletion public static function literal(text:String, style:Style, data:String):LiteralStyle {
-		HtmlStyles.literal(text, style);
+	@:noCompletion public static function literal(text:String, compiled:String, data:String):LiteralStyle {
+		CompiledStyles.literal(text, compiled);
 		helder.css.CssInline.compiled(text, data);
 		return new LiteralStyle(text);
 	}
@@ -210,7 +215,7 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 		return Std.isOfType(v, Node);
 }
 
-// a literal style's text, its Style compiled (HtmlStyles')
+// a literal style's text, its declarations compiled (CompiledStyles')
 class LiteralStyle {
 	public final text:String;
 

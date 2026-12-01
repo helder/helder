@@ -70,6 +70,14 @@ class ComputedBoxStyle extends BoxStyle {
 			case _: "";
 		}
 
+	// (a value of keywords as written: "safe center"; no printer linked)
+	static function words(t:Array<CssTerm>):String
+		return [for (x in t) switch x {
+			case Keyword(k) | Ident(k): k;
+			case Part(_, inner): words(inner);
+			case _: continue;
+		}].join(" ");
+
 	public function px(p:String):Float
 		return !typed(p) ? 0 : switch len(p) {
 			case Px(v): v;
@@ -463,7 +471,7 @@ class ComputedBoxStyle extends BoxStyle {
 		wrapValue = keyword("flex-wrap");
 		for (p in ALIGNS) {
 			var k = keyword(p);
-			aligns.push(k == "" ? helder.css.CssText.join(terms(p), helder.css.CssText.term) : k);
+			aligns.push(k == "" ? words(terms(p)) : k);
 		}
 		rowGapValue = keyword("row-gap") == "normal" ? Len.Auto : len("row-gap");
 		columnGapValue = keyword("column-gap") == "normal" ? Len.Auto : len("column-gap");

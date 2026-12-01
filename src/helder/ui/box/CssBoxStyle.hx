@@ -19,6 +19,8 @@ class CssBoxStyle extends ComputedBoxStyle {
 
 	public function new(css:CssStyle, anonymous = false) {
 		super(anonymous);
+		// (the cascade's colours: any space, system ones)
+		BoxStyle.colours = BoxStyle.anyColour;
 		computed = css;
 	}
 
