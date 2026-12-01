@@ -146,11 +146,11 @@ function tests() {
 		test("larger, smaller, bolder, lighter", () -> {
 			var s = styles('<div id=a><p id=b><i id=c>a</i></p></div><div style="font-size: 20px"><p id=d>b</p></div><div style="font-size: 9px"><p id=e>c</p></div><div style="font-size: 48px"><p id=f>d</p></div>',
 				"#a { font-size: larger } #b { font-size: larger; width: 1em } #c { font-size: smaller } #d { font-size: larger } #e { font-size: smaller } #f { font-size: larger }");
-			// (a step along the table from one of its sizes, else 1.2)
-			equals(text(s, "a", "font-size"), "18px");
-			equals(text(s, "b", "font-size"), "24px");
-			equals(text(s, "b", "width"), "24px");
-			equals(text(s, "c", "font-size"), "18px");
+			// (by 1.2, as Chromium's, not a step along the keyword table)
+			equals(text(s, "a", "font-size"), "19.2px");
+			equals(text(s, "b", "font-size"), "23.04px");
+			equals(text(s, "b", "width"), "23.04px");
+			equals(text(s, "c", "font-size"), "19.2px");
 			equals(text(s, "d", "font-size"), "24px");
 			equals(text(s, "e", "font-size"), "7.5px");
 			equals(text(s, "f", "font-size"), "57.6px");
