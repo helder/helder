@@ -24,6 +24,36 @@ function tests() {
 			],
 			check: f -> f.check()
 		}, {cases: 150, steps: 30}));
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		test("the page's own scroll in its painted frame: the mirror takes it", () -> {
+			// (a paint's two walks, its own and the compositor's, read the same: the second once found it taken)
+			var device = helder.gfx.Device.create(helder.os.Surface.headless(400, 300)), r = new helder.ui.draw.Renderer(device);
+			var page = new Page(400, 300, null, null, @:privateAccess helder.ui.HtmlOpen.cascade), m = new ScrollMirror();
+			page.document.body.innerHTML = [for (k in 0...300) '<p>paragraph $k</p>'].join("");
+			function paint() {
+				var enc = device.beginFrame(), f = new CompositeFrame();
+				enc.beginPass(({colors: [{load: Clear, clear: new helder.math.Vec4(1, 1, 1, 1)}]} : helder.gfx.PassDesc));
+				r.composite = f;
+				r.begin(400, 300);
+				page.update();
+				page.paint(r);
+				r.end(enc);
+				enc.endPass();
+				r.composite = null;
+				device.endFrame();
+				m.adopt(f);
+			}
+			paint();
+			var out = [];
+			for (y in [500.0, 1200, 300]) {
+				page.scrollTo(0, y);
+				paint();
+				out.push(m.offsets(@:privateAccess page.top).y);
+			}
+			device.dispose();
+			equals(out, [500.0, 1200, 300]);
+		});
+		#end
 		test("a frame taken before a drain: the compositor's offset kept", () -> {
 			var f = new Fixture();
 			f.wheel(3);
@@ -74,6 +104,8 @@ private class Fixture {
 			page.frame(page.top, 0, 0, page.width, page.height, page.docWidth, page.docHeight, page.scrollX, page.scrollY);
 			var f = new CompositeFrame();
 			f.frameOf(page.top, -1);
+			// (the page's own offsets let go once the compositor's frame took them, as its paint does)
+			page.owned.clear();
 			m.adopt(f);
 		}
 	}

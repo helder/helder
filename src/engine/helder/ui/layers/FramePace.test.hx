@@ -21,6 +21,8 @@ function tests() {
 				page.frame(page.top, 0, 0, page.width, page.height, page.docWidth, page.docHeight, page.scrollX, page.scrollY);
 				var f = new CompositeFrame();
 				f.frameOf(page.top, -1);
+				// (the page's own offsets let go once the compositor's frame took them, as its paint does)
+				page.owned.clear();
 				m.adopt(f);
 			}
 			function drain() {

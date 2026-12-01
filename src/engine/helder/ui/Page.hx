@@ -369,7 +369,8 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 			draw(canvas, r);
 			composing = null;
 			r.redraw(-3);
-		}
+			owned.clear();
+		} else if (r == null || !r.composites()) owned.clear();
 		if (fading) needsFrame = true;
 		stats.painted(Timer.stamp() - t0, painter.rasters);
 	}
@@ -421,9 +422,10 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		q[15] = whole || l.x1 >= ew ? 1e300 : l.x1 - (sx + w);
 		q[16] = whole || l.y0 <= 0 ? -1e300 : l.y0 - sy;
 		q[17] = whole || l.y1 >= eh ? 1e300 : l.y1 - (sy + h);
-		// (its offsets the page's own since its last frame, or the compositor's)
+		// (its offsets the page's own since its last frame, or the compositor's: the same in both of a paint's
+		// walks, let go once the compositor's frame took them)
 		var key:Null<{}> = l == top ? this : keys.get(l);
-		q[18] = key != null && owned.remove(key) ? 1 : 0;
+		q[18] = key != null && owned.exists(key) ? 1 : 0;
 	}
 
 	// (the compositor's viewport past an edge: kept, not clamped)
