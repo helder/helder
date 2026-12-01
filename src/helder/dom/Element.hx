@@ -62,6 +62,8 @@ class Element extends Node {
 			case "select": return new HTMLSelectElement(document, prefix);
 			case "selectedcontent": return new HTMLSelectedContentElement(document, prefix);
 			case "dialog": return new HTMLDialogElement(document, prefix);
+			case "input": return new HTMLInputElement(document, prefix);
+			case "textarea": return new HTMLTextAreaElement(document, prefix);
 			case _:
 		}
 		return new Element(document, localName, namespace, prefix, id);

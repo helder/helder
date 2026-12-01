@@ -131,6 +131,29 @@ function tests() {
 			equals(page.focused == c, true);
 		});
 
+		test("a text field: focused by Tab, typed into, moved in, cut and pasted, its input events", () -> {
+			var page = new Page(300, 100, null, null, (_, _, _) -> new CompiledStyles());
+			var doc = page.document;
+			var input:helder.dom.HTMLInputElement = cast helder.ui.controls.TextControl.attach(doc.createElement("input"));
+			var inputs = 0;
+			input.addEventListener("input", _ -> inputs++);
+			doc.body.append(input);
+			var clip = new ClipboardHost.MemoryClipboard();
+			page.clipboard = clip;
+			page.update();
+			page.keyDown(Key.TAB, 0);
+			page.textInput("hi");
+			page.keyDown(Key.LEFT, 0);
+			page.textInput("X");
+			var typed = input.value;
+			page.keyDown("a".code, helder.os.Mods.META);
+			page.keyDown("x".code, helder.os.Mods.META);
+			var cut = [input.value, clip.text];
+			page.keyDown("v".code, helder.os.Mods.META);
+			page.keyDown("v".code, helder.os.Mods.META);
+			equals([typed, cut[0], cut[1], input.value, Std.string(inputs)], ["hXi", "", "hXi", "hXihXi", "5"]);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);

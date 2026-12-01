@@ -231,12 +231,26 @@ class UiWindow {
 		presents = true;
 		#end
 		sendAccess();
+		textInput();
 		if (onFrame != null) {
 			device.settle();
 			onFrame();
 		}
 		#end
 	}
+
+	// (the focused text field's caret to the window: an input method's place, text input on while there is one)
+	function textInput() {
+		var a = page.textCaret(), k = scale;
+		var now = a == null ? "" : '${Math.round(a.x * k)},${Math.round(a.y * k)},${Math.round(Math.max(1, a.width * k))},${Math.round(a.height * k)}';
+		if (now == typing) return;
+		typing = now;
+		if (a == null) window.stopTextInput() else
+			window.startTextInput(Math.round(a.x * k), Math.round(a.y * k), Math.round(Math.max(1, a.width * k)), Math.round(a.height * k));
+	}
+
+	// (the caret last given to the window, "": none)
+	var typing = "";
 
 	function shown():Color
 		return window.transparent ? background : Color.rgb((background : Int) & 0xFFFFFF);
@@ -271,6 +285,7 @@ class UiWindow {
 		c.present(window.surface);
 		#end
 		sendAccess();
+		textInput();
 		if (onFrame != null) onFrame();
 	}
 	#end

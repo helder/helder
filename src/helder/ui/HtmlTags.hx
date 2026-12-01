@@ -37,6 +37,8 @@ class HtmlTags {
 			if (OPENS.contains(tag)) body.push(macro helder.ui.HtmlOpen.use());
 			// (HTML's <video>: its content a player's, helder.media's)
 			if (tag == "video") body.push(macro return helder.media.ui.Video.attach(cast doc().createElement("video")));
+			// (a text field's: its content an edited text, helder.ui.controls')
+			else if (tag == "input" || tag == "textarea") body.push(macro return helder.ui.controls.TextControl.attach(cast doc().createElement($v{tag})));
 			else body.push(macro return doc().createElement($v{tag}));
 			fields.push({
 				name: "element_" + tag,

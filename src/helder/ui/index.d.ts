@@ -207,6 +207,8 @@ export declare class Page {
 	pointerLeave(): void;
 	// true: something under it took the press
 	pointerDown(x: number, y: number, button: number, id?: number, type?: PointerType, pressure?: number, at?: number): boolean;
+	// the focused text field's caret in the window (an input method's place): null when none is
+	textCaret(): { x: number; y: number; width: number; height: number } | null;
 	pointerUp(x: number, y: number, button: number, id?: number, at?: number): void;
 	pointerCancel(id: number): void;
 	// A wheel or a trackpad's scroll at (x, y): a scroll container in the
@@ -219,6 +221,7 @@ export declare class Page {
 	keyUp(key: number, mods: number): void;
 	// text typed (a key's, an input method's committed): to the focused element (item 4's controls edit it)
 	textInput(text: string): void;
+	// an input method's composition (its caret in it): shown in the focused field, until typed
 	composition(text: string, caret: number): void;
 	replaceText(start: number, end: number, text: string): void;
 	// An element scrolled into view: to the top of the viewport, or a third down when out of it.
