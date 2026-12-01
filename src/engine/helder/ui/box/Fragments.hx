@@ -19,23 +19,23 @@ class Fragments {
 	// (how many times cleared: a fragment's id another's after it)
 	public var epoch(default, null) = 0;
 
-	final kinds = new Column<Int>();
-	final boxes = new Column<Box>();
-	final parents = new Column<Int>();
-	final firsts = new Column<Int>();
-	final lasts = new Column<Int>();
-	final nexts = new Column<Int>();
-	final xs = new Column<Float>();
-	final ys = new Column<Float>();
-	final ws = new Column<Float>();
-	final hs = new Column<Float>();
-	final baselines = new Column<Float>();
-	final starts = new Column<Int>();
-	final ends = new Column<Int>();
-	final datas = new Column<Int>();
+	var kinds = new Column<Int>();
+	var boxes = new Column<Box>();
+	var parents = new Column<Int>();
+	var firsts = new Column<Int>();
+	var lasts = new Column<Int>();
+	var nexts = new Column<Int>();
+	var xs = new Column<Float>();
+	var ys = new Column<Float>();
+	var ws = new Column<Float>();
+	var hs = new Column<Float>();
+	var baselines = new Column<Float>();
+	var starts = new Column<Int>();
+	var ends = new Column<Int>();
+	var datas = new Column<Int>();
 	// (how far each one's subtree paints above its top and down from it: ink, worked out once)
-	final inkTops = new Column<Float>();
-	final inkBottoms = new Column<Float>();
+	var inkTops = new Column<Float>();
+	var inkBottoms = new Column<Float>();
 	public final runs:Array<Null<ShapedRun>> = [];
 	// (by run: a line's plain text whose run is made when first asked for, glyphs(): its content, item, units
 	// and fonts, the layout's palettes)
@@ -114,22 +114,22 @@ class Fragments {
 	function grow() {
 		// (doubling while small, then a page more: no column copied once past a page)
 		capacity = capacity < 64 ? 64 : capacity < Column.PAGE ? capacity * 2 : capacity + Column.PAGE;
-		kinds.grow(capacity);
-		boxes.grow(capacity);
-		parents.grow(capacity);
-		firsts.grow(capacity);
-		lasts.grow(capacity);
-		nexts.grow(capacity);
-		xs.grow(capacity);
-		ys.grow(capacity);
-		ws.grow(capacity);
-		hs.grow(capacity);
-		baselines.grow(capacity);
-		starts.grow(capacity);
-		ends.grow(capacity);
-		datas.grow(capacity);
-		inkTops.grow(capacity);
-		inkBottoms.grow(capacity);
+		kinds = kinds.grow(capacity);
+		boxes = boxes.grow(capacity);
+		parents = parents.grow(capacity);
+		firsts = firsts.grow(capacity);
+		lasts = lasts.grow(capacity);
+		nexts = nexts.grow(capacity);
+		xs = xs.grow(capacity);
+		ys = ys.grow(capacity);
+		ws = ws.grow(capacity);
+		hs = hs.grow(capacity);
+		baselines = baselines.grow(capacity);
+		starts = starts.grow(capacity);
+		ends = ends.grow(capacity);
+		datas = datas.grow(capacity);
+		inkTops = inkTops.grow(capacity);
+		inkBottoms = inkBottoms.grow(capacity);
 	}
 
 	// child appended to parent's children, at (x, y) in it
