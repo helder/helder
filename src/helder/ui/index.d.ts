@@ -216,6 +216,14 @@ export declare class Page {
 	// GTK's kinetic scrolling (kinetic); else a scroll container in the document under it, else the viewport,
 	// a wheel's notches glided where the platform glides them (eased).
 	wheel(x: number, y: number, deltaX: number, deltaY: number, eased?: boolean, mods?: number, phase?: number, momentum?: number, time?: number): void;
+	// the platform's own scroll views drive the scrollers (the browser's: helder.ui.scroll.NativeScroll): the wheel
+	// and touches theirs, not the page's
+	nativeScroll: boolean;
+	// the scrollers as a platform's scroll views drive them, in paint order: the viewport, then each scroll container
+	// (its padding box in the window, its ancestors' scrolls applied; its content's size; its offsets)
+	scrollViews(): unknown[];
+	// a platform's scroll view moved its scroller to x, y (an event: what the graph was written lands at its end)
+	nativeScrolled(s: unknown, x: number, y: number): void;
 	// a trackpad's gestures as macOS's views take them (Trackpad: latched, stretched, sprung back, its momentum
 	// replayed), and as GTK's kinetic scrolling does: the window's (UiWindow, by platform)
 	elastic: boolean;

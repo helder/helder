@@ -613,7 +613,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		if (button > 1) return false;
 		if (grab(x, y)) return true;
 		// (a finger: what its drag scrolls; a glide stopped)
-		if (type == Touch) {
+		if (type == Touch && !nativeScroll) {
 			touch.stop();
 			touch.down(id, x, y, Page.now() * 1000, panning(elementOf(this.at(x, y)?.node)));
 		}
@@ -802,6 +802,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		if (mods >= 0) this.mods = mods;
 		var t = target(elementOf(at(x, y)?.node));
 		if (t != null && !DomInput.fire(t, DomInput.wheelAt(x, y, deltaX, deltaY, this.mods))) return;
+		if (nativeScroll) return;
 		if ((elastic || kinetic) && (phase != 0 || momentum != 0) && !this.mods.has(Control)) {
 			trackpad.scroll(x, y, deltaX, deltaY, phase, momentum, time >= 0 ? time : Page.now());
 			return;
@@ -820,6 +821,71 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 			g.stop();
 			scrollTo(scrollX + deltaX, scrollY + deltaY);
 		}
+	}
+
+	// the platform's own scroll views drive the scrollers (the browser's: helder.ui.scroll.NativeScroll): the wheel
+	// and touches theirs, not the page's
+	public var nativeScroll = false;
+
+	// the scrollers as a platform's scroll views drive them, in paint order: the viewport, then each scroll container
+	// (its padding box in the window, its ancestors' scrolls applied; its content's size; its offsets)
+	public function scrollViews():Array<helder.ui.scroll.ScrollView> {
+		var out = [], vp = viewOf(viewport, null);
+		vp.x = vp.y = 0;
+		vp.width = width;
+		vp.height = height;
+		vp.contentWidth = Math.max(width, docWidth);
+		vp.contentHeight = Math.max(height, docHeight);
+		vp.offsetX = scrollX;
+		vp.offsetY = scrollY;
+		vp.scrollsX = docWidth > width + 0.5;
+		vp.scrollsY = docHeight > height + 0.5;
+		out.push(vp);
+		var tree = view.tree;
+		function walk(b:Null<helder.ui.box.Box>, parent:helder.ui.scroll.ScrollView, dx:Float, dy:Float) {
+			while (b != null) {
+				var p = parent, ox = dx, oy = dy;
+				if (b.pseudo == null && b.style.scrolls && b.parent != null && b.parent.parent != null) {
+					var id = view.fragmentOf(b);
+					if (id >= 0) {
+						var sc = scrollerOf(b), v = viewOf(sc, parent), a = view.fragments.absolute(id), r = view.range(id), m = b.style.model();
+						v.x = a.x + m.border[3] - dx;
+						v.y = a.y + m.border[0] - dy;
+						v.width = r[0];
+						v.height = r[1];
+						v.contentWidth = Math.max(r[0], r[2]);
+						v.contentHeight = Math.max(r[1], r[3]);
+						v.offsetX = sc.scrollX;
+						v.offsetY = sc.scrollY;
+						v.scrollsX = sc.scrollsOn(true) && r[2] > r[0] + 0.5;
+						v.scrollsY = sc.scrollsOn(false) && r[3] > r[1] + 0.5;
+						out.push(v);
+						p = v;
+						ox = dx + sc.scrollX;
+						oy = dy + sc.scrollY;
+					}
+				}
+				walk(b.first, p, ox, oy);
+				b = b.next;
+			}
+		}
+		if (tree != null && tree.root != null) walk(tree.root, vp, scrollX, scrollY);
+		return out;
+	}
+
+	function viewOf(s:helder.ui.scroll.Scroller, parent:Null<helder.ui.scroll.ScrollView>):helder.ui.scroll.ScrollView {
+		var v = views.get(s);
+		if (v == null) views.set(s, v = @:privateAccess new helder.ui.scroll.ScrollView(s));
+		v.parent = parent;
+		return v;
+	}
+
+	final views = new haxe.ds.ObjectMap<helder.ui.scroll.Scroller, helder.ui.scroll.ScrollView>();
+
+	// a platform's scroll view moved its scroller to x, y (an event: what the graph was written lands at its end)
+	public function nativeScrolled(s:helder.ui.scroll.Scroller, x:Float, y:Float) {
+		s.moved(x, y);
+		helder.view.graph.Graph.flush();
 	}
 
 	// a trackpad's gestures as macOS's views take them (Trackpad: latched, stretched, sprung back, its momentum

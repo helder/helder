@@ -244,12 +244,25 @@ class UiWindow {
 		#end
 		sendAccess();
 		textInput();
+		syncScroll();
 		if (onFrame != null) {
 			device.settle();
 			onFrame();
 		}
 		#end
 	}
+
+	// (the platform's own scroll views kept in step after a frame, their scrolls taken: helder.ui.scroll's)
+	function syncScroll() {
+		if (scrolls == null && !scrollsMade) {
+			scrollsMade = true;
+			scrolls = helder.ui.scroll.NativeScroll.NativeScrolls.make(window, page);
+		}
+		if (scrolls != null) scrolls.update();
+	}
+
+	var scrolls:Null<helder.ui.scroll.NativeScroll> = null;
+	var scrollsMade = false;
 
 	// (the focused text field's text input to the window: helder.ui.text's)
 	inline function textInput()
@@ -289,6 +302,7 @@ class UiWindow {
 		#end
 		sendAccess();
 		textInput();
+		syncScroll();
 		if (onFrame != null) onFrame();
 	}
 	#end
@@ -348,6 +362,8 @@ class UiWindow {
 
 	// the actions assistive technology asked for (the browser's, Linux's, Android's), done
 	function pollAccess() {
+		// (the platform's scroll views' scrolls: helder.ui.scroll.NativeScroll's)
+		if (scrolls != null) scrolls.poll();
 		#if (!helder.os || helder.os == "web") if (Platform.os() == 3 && access != null) WebMirror.poll(page); #end
 		#if ((!helder.os || helder.os == "linux") && !helder.soft) if (Platform.os() == 0 && Platform.target() < 9 && adapter != null) helder.ui.access.linux.Access.dispatch(); #end
 		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9 && adapter != null) helder.ui.access.android.Access.dispatch(); #end
@@ -399,6 +415,8 @@ class UiWindow {
 		if (compositor != null) compositor.dispose();
 		compositor = null;
 		#end
+		if (scrolls != null) scrolls.dispose();
+		scrolls = null;
 		#if !helder.soft if (device != null) device.dispose(); #end
 		page.dispose();
 		window.close();

@@ -546,6 +546,27 @@ function tests() {
 			equals([page.view.styles.style(a).rare.touchAction, page.view.styles.style(b).rare.touchAction], ["none", "pan-x"]);
 		});
 
+		// (ported from main's Ui.scrollViews: what the browser's own scroll views take, web.Scroll's)
+		test("scroll views: the viewport and a scroll container, its box, its content, its parent; a native scroll moves it", () -> {
+			HtmlRenderer.styleValue(null);
+			var page = new Page(200, 100);
+			var doc = page.document;
+			doc.body.setAttribute("style", "margin:0");
+			var top = doc.createElement("div"), box = doc.createElement("div"), inner = doc.createElement("div"), tall = doc.createElement("div");
+			top.setAttribute("style", "height:20px");
+			box.setAttribute("style", "height:50px;overflow:auto");
+			inner.setAttribute("style", "height:150px");
+			tall.setAttribute("style", "height:300px");
+			box.append(inner);
+			doc.body.append(top, box, tall);
+			page.update();
+			var views = page.scrollViews(), v = views[1];
+			page.nativeScrolled(v.node, 0, 30);
+			var after = page.scrollViews()[1];
+			equals([Std.string(views.length), Std.string(v.y), Std.string(v.height), Std.string(v.contentHeight), Std.string(v.parent == views[0]),
+				Std.string(v.scrollsY), Std.string(after.offsetY), Std.string(views[0].contentHeight)], ["2", "20", "50", "150", "true", "true", "30", "370"]);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);
