@@ -149,7 +149,7 @@ The dom agent:
    - **Landed (2026-12-01), helder.ui.World:** the engine marks what
      decides the link on its functions, `@:world.links("table layout")`
      (TableFlow.use, ListCounters.use, DocumentView.useCounters,
-     useImages, HtmlStyles.controls, HtmlOpen.use) and
+     useImages, the controls' attach: text editing, select, checkbox and radio, HtmlStyles.details, HtmlOpen.use) and
      `@:world.opens("innerHTML of a run-time string")` (HtmlOpen.use and
      .module, HtmlRenderer's createElement, setNamed, setStyleNamed,
      setInner, styleValue, styleCascaded, and the factories of the tags

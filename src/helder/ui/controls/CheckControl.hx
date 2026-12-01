@@ -21,6 +21,7 @@ class CheckControl extends ReplacedContent {
 		el.shown = repaint;
 	}
 
+	@:world.links("checkbox and radio")
 	public static function attach(el:HTMLInputElement) {
 		if (el.type == "checkbox" || el.type == "radio") ReplacedContent.set(el, new CheckControl(el));
 	}

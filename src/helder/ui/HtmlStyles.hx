@@ -42,9 +42,10 @@ class HtmlStyles {
 		made.clear();
 	}
 
-	// (form controls' looks linked: a control's tag; their behaviour, item 4's)
-	@:world.links("controls")
-	public static function controls() {}
+	// (details and summary linked: their tags; a summary's marker ListCounters')
+	@:world.links("details")
+	public static function details()
+		ListCounters.use();
 
 	// a literal style attribute's Style
 	public static function literal(text:String, style:Style) {

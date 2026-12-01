@@ -13,7 +13,6 @@ class HtmlTags {
 	// (list items' markers: ListCounters' in a closed world; summary's and details' the cascade's counters)
 	static final LISTS = ["ol", "ul", "li", "menu", "dir"];
 	static final COUNTED = [];
-	static final CONTROLS = ["input", "select", "textarea", "button"];
 	// (tags that show an image: decoders linked; tags whose styles only the cascade has: the world opened)
 	static final IMAGES = ["img", "picture", "input", "object", "embed", "video"];
 	static final OPENS = ["svg", "style", "link", "math"];
@@ -31,9 +30,8 @@ class HtmlTags {
 			if (TABLES.contains(tag)) body.push(macro helder.ui.flow.TableFlow.use());
 			if (LISTS.contains(tag)) body.push(macro helder.ui.ListCounters.use());
 			if (COUNTED.contains(tag)) body.push(macro helder.ui.box.DocumentView.useCounters());
-			if (CONTROLS.contains(tag)) body.push(macro helder.ui.HtmlStyles.controls());
 			if (tag == "dialog") body.push(macro helder.ui.HtmlStyles.dialogs());
-			if (tag == "summary" || tag == "details") body.push(macro helder.ui.ListCounters.use());
+			if (tag == "summary" || tag == "details") body.push(macro helder.ui.HtmlStyles.details());
 			if (IMAGES.contains(tag)) body.push(macro helder.ui.box.DocumentView.useImages());
 			if (OPENS.contains(tag)) body.push(macro helder.ui.HtmlOpen.use());
 			// (HTML's <video>: its content a player's, helder.media's)

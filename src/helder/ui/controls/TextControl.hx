@@ -61,7 +61,8 @@ class TextControl extends ReplacedContent {
 		if (area != null) area.shown = shown else (cast el : HTMLInputElement).shown = shown;
 	}
 
-	// a text field's element made (HtmlTags' factories): its content
+	// a text field's element made (HtmlTags' factories): its content; a checkbox's or radio's CheckControl
+	@:world.links("text editing")
 	public static function attach(el:Element):Element {
 		var input = Std.downcast(el, HTMLInputElement);
 		if (input == null || input.texty()) ReplacedContent.set(el, new TextControl(el)) else CheckControl.attach(input);

@@ -39,6 +39,7 @@ class SelectControl extends ReplacedContent {
 		};
 	}
 
+	@:world.links("select")
 	public static function attach(el:Element):Element {
 		var s = Std.downcast(el, HTMLSelectElement);
 		if (s != null && !s.hasAttribute("multiple")) ReplacedContent.set(el, new SelectControl(s));
