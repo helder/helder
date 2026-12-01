@@ -157,10 +157,25 @@ class BlockLines {
 			var last = l.lines, overflows = false;
 			if (fr != null) {
 				var top = space.reserve + space.pageTop - shift, next = 0;
+				var statics = floats.length > 0 ? floatStatics(l) : [];
+				// (a break before line k past the floats leading it that it was pushed below, placed here: not placed again;
+				// one carried to the next fragmentainer whole, none here, is)
+				function breakAt(k:Int):InlineBreak {
+					var at = l.breakAt(k), past = -1;
+					for (j in 0...statics.length) {
+						var s = statics[j];
+						if (s.line == k && s.leading && j < placedTops.length && placedTops[j] + 0.01 < l.lineTop(k)
+							&& bottoms[j] > placedTops[j] + 0.01) past = s.item;
+					}
+					if (past < 0) return at;
+					var p = at.piece;
+					while (p < c.pieces && c.pieceItem(p) <= past) p++;
+					return InlineBreak.at(c, p, p < c.pieces ? c.pieceStart(p) : c.text.length, at.line, at.afterForced);
+				}
 				for (k in 0...l.lines) {
 					while (next < bottoms.length && next < tops.length && tops[next] < l.lineTop(k)) fr.floated(top + bottoms[next++]);
 					var bottom = top + (k == 0 ? 0 : l.lineTop(k - 1) + l.lineHeight(k - 1));
-					if (fr.inLines(block, 0, k, l.lines, bottom, l.breakAt(k)) || fr.stopped) {
+					if (fr.inLines(block, 0, k, l.lines, bottom, breakAt(k)) || fr.stopped) {
 						last = k;
 						break;
 					}
@@ -253,7 +268,7 @@ class BlockLines {
 		return changed;
 	}
 
-	static function floatStatics(l:InlineLayout):Array<{item:Int, y:Float, leading:Bool, bottom:Float}> {
+	static function floatStatics(l:InlineLayout):Array<{item:Int, y:Float, leading:Bool, bottom:Float, line:Int}> {
 		var out = [];
 		for (line in 0...l.lines) {
 			var start = l.lineFragmentStart(line), end = l.lineFragmentEnd(line);
@@ -268,7 +283,7 @@ class BlockLines {
 			}
 			for (f in start...end) if (l.kind(f) == Float) {
 				var item = l.item(f);
-				out.push({item: item, y: l.y(f), leading: item < first, bottom: l.lineTop(line) + l.lineHeight(line)});
+				out.push({item: item, y: l.y(f), leading: item < first, bottom: l.lineTop(line) + l.lineHeight(line), line: line});
 			}
 		}
 		out.sort((a, b) -> a.item - b.item);

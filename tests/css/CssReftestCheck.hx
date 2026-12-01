@@ -390,7 +390,8 @@ class CssReftestCheck {
 		printPage ??= CssSheet.parse("@page { size: 5in 3in; margin: 0.5in }", User);
 		var v = new PagedView(WptPage.parse(path), {url: o.url, fonts: o.fonts, load: o.load, loadBytes: o.loadBytes, font: o.font, image: o.image, user: [printPage], media: PRINT, limit: MAX_PAGES + 1});
 		var n = v.layout();
-		if (n > MAX_PAGES) throw '$n pages';
+		// (PAGES_OUT: a runaway document's first pages drawn, to see why)
+		if (n > MAX_PAGES && Sys.getEnv("PAGES_OUT") != null) n = 6 else if (n > MAX_PAGES) throw '$n pages';
 		var out = [];
 		for (i in 0...n) {
 			var page = v.pages[i];

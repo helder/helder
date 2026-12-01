@@ -66,6 +66,11 @@ function tests() {
 			// (20px down the page: 6 lines of 10px before its end)
 			equals([lineCount(v, 0, "p"), lineCount(v, 1, "p")], [6, 4]);
 		});
+		test("floats filling a page, one more and its line on the next: the floats before not placed again, page after page", () -> {
+			var f = '<div style="float:left;width:45px;height:40px"></div>';
+			var v = paged('<div>' + [for (_ in 0...9) f].join("") + '<span>x</span></div>');
+			equals(v.layout(), 2);
+		});
 		test("content starting past the page's end, its margin: on the next page", () -> {
 			var v = paged('<div id=a style="margin-top:120px">a</div>');
 			equals(v.layout(), 2);
