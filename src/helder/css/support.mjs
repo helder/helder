@@ -94,9 +94,18 @@ for (const [name, [code, module]] of Object.entries(support.properties)) {
   if (!byModule.has(module)) byModule.set(module, [])
   byModule.get(module).push(name)
 }
+// (the closed world: the properties StyleModule compiles into a Style, read from its switch; a supported one it
+// doesn't hold opens the world, its module read by the cascade when the program runs)
+const styleModule = fs.readFileSync('src/helder/ui/StyleModule.hx', 'utf8')
+const from = styleModule.indexOf('switch d.name {'), to = styleModule.indexOf("case name: fail(d.start, 'a style has no property")
+if (from < 0 || to < from) throw Error("StyleModule's property switch not found: support.mjs reads its cases")
+const held = new Set()
+for (const c of styleModule.slice(from, to).matchAll(/case ("[^:]*?):/g)) for (const n of c[1].matchAll(/"([a-z-]+)"/g)) held.add(n[1])
 const totals = {supported: 0, planned: 0, out: 0, compat: 0}
 for (const [, [code]] of Object.entries(support.properties)) totals[statusName[code[0]]]++
-lines.push(`Properties: ${totals.supported} supported, ${totals.planned} planned, ${totals.out} out, ${totals.compat} compat.`, '')
+const open = Object.entries(support.properties).filter(([n, [code]]) => code === 's' && !held.has(n)).map(([n]) => n).sort()
+lines.push(`Properties: ${totals.supported} supported, ${totals.planned} planned, ${totals.out} out, ${totals.compat} compat;`,
+  `${totals.supported - open.length} of the supported held by the closed world (StyleModule), ${open.length} not yet.`, '')
 const untested = []
 lines.push('## Properties', '')
 for (const module of [...byModule.keys()].sort()) {
@@ -104,13 +113,14 @@ for (const module of [...byModule.keys()].sort()) {
   const dir = module.replace(/-\d+$/, '')
   lines.push(`### ${module}`, '')
   if (dirs.has(dir)) lines.push(`Reftests in css/${dir}: ${result(dirs.get(dir))} pass.`, '')
-  lines.push('| Property | Status | Value tests | Reftests | Why |', '|---|---|---|---|---|')
+  lines.push('| Property | Status | Closed world | Value tests | Reftests | Why |', '|---|---|---|---|---|---|')
   for (const name of names) {
     const s = status(support.properties[name][0])
     const v = valueResults.get(name), r = tested.property.get(name)
     const why = s.why ?? (s.status === 'supported' && !(v?.pass > 0) && !(r?.pass > 0) ? elsewhere.get(name) ?? '' : '')
     if (s.status === 'supported' && !(v?.pass > 0) && !(r?.pass > 0) && !name.startsWith('-helder-') && !elsewhere.has(name)) untested.push(name)
-    lines.push(`| \`${name}\` | ${s.status} | ${result(v)} | ${result(r)} | ${why} |`)
+    const world = s.status !== 'supported' ? '' : held.has(name) ? 'yes' : 'no'
+    lines.push(`| \`${name}\` | ${s.status} | ${world} | ${result(v)} | ${result(r)} | ${why} |`)
   }
   lines.push('')
 }
@@ -125,8 +135,18 @@ for (const [kind, title] of [['atRules', 'At-rules'], ['selectors', 'Selectors']
   }
   lines.push('')
 }
+lines.push('## Media features', '', '| Feature | Status | Why |', '|---|---|---|')
+for (const [name, code] of Object.entries(support.mediaFeatures)) {
+  const s = status(code)
+  lines.push(`| \`(${name})\` | ${s.status} | ${s.why ?? ''} |`)
+}
+lines.push('')
+lines.push('## Supported, not held by the closed world', '',
+  `${open.length} supported properties StyleModule doesn't compile into a Style yet: a CSS module or literal style using one opens the`,
+  'world, read by the cascade when the program runs (World, the dom agent\'s step). The number falls as StyleModule holds them.', '',
+  open.map(n => '`' + n + '`').join(', '), '')
 fs.writeFileSync(out + '/SUPPORT.md', lines.join('\n'))
-console.log(`SUPPORT.md: ${totals.supported} supported, ${totals.planned} planned, ${totals.out} out, ${totals.compat} compat`)
+console.log(`SUPPORT.md: ${totals.supported} supported, ${totals.planned} planned, ${totals.out} out, ${totals.compat} compat; ${open.length} supported not held by the closed world`)
 // (supported is a fact: a property WPT passes, or one scope.json says where it's tested)
 if (untested.length) {
   console.error('supported without a passing WPT case (scope.json: planned, or testedElsewhere?): ' + untested.join(' '))

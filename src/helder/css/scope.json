@@ -221,6 +221,17 @@
     "specs": ["compat.spec.whatwg.org", "css-size-adjust-1"],
     "prefixes": ["-webkit-", "-moz-", "-ms-", "-o-", "-apple-", "-epub-"]
   },
+  "mediaFeatures": {
+    "about": "Media Queries 5's features (webref lists none): what CssMedia evaluates, against the document's own medium",
+    "supported": ["width", "height", "aspect-ratio", "orientation", "resolution", "color", "monochrome", "color-index", "grid", "device-width", "device-height", "device-aspect-ratio", "prefers-color-scheme", "overflow-block", "overflow-inline", "color-gamut", "dynamic-range", "video-dynamic-range", "scan", "update", "scripting"],
+    "planned": {
+      "the device's input and preferences: evaluated as a printed page's (no hover, no pointer, no preference), not read from the device yet": ["hover", "any-hover", "pointer", "any-pointer", "prefers-reduced-motion", "prefers-reduced-transparency", "prefers-reduced-data", "prefers-contrast", "forced-colors", "inverted-colors"],
+      "display-mode and the rest of Media Queries 5: not yet": ["display-mode", "video-color-gamut", "nav-controls"]
+    },
+    "out": {
+      "foldable and XR devices' features: no target helder builds for has them": ["horizontal-viewport-segments", "vertical-viewport-segments", "device-posture", "environment-blending"]
+    }
+  },
   "atRules": {
     "supported": ["@media", "@supports", "@layer", "@import", "@namespace", "@charset", "@page", "@font-face", "@font-palette-values", "@font-feature-values", "@annotation", "@character-variant", "@historical-forms", "@ornaments", "@styleset", "@stylistic", "@swash", "@counter-style", "@top-left-corner", "@top-left", "@top-center", "@top-right", "@top-right-corner", "@bottom-left-corner", "@bottom-left", "@bottom-center", "@bottom-right", "@bottom-right-corner", "@left-top", "@left-middle", "@left-bottom", "@right-top", "@right-middle", "@right-bottom"],
   "planned": {

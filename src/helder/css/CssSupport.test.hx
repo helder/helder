@@ -47,6 +47,14 @@ function tests() {
 			equals(CssSupport.thirdParty("app.css", ".a {}"), false);
 		});
 
+		test("media features", () -> {
+			equals(check("@media (min-width: 400px) and (orientation: landscape), (400px < height < 800px) { .a { color: red } }"), []);
+			var said = check("@media (hover: hover) and (wdth > 2px) { .a { color: red } }");
+			equals(said.length, 2);
+			equals(said[0].substr(0, 31), "1:9 error (hover): planned, not");
+			equals(said[1], "1:28 error (wdth): no such media feature");
+		});
+
 		test("descriptors and custom properties not checked", () -> {
 			equals(check("@font-face { font-family: x; src: local(x) } .a { --x: anything(1) } @media (width > 1px) { .b { color: red } }"), []);
 		});

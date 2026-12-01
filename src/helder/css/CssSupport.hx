@@ -23,7 +23,11 @@ enum abstract CssSupportStatus(String) to String {
 // a file starting with a /*! banner, as Tailwind's output does), one
 // warning per feature, with how often it's used. CSS read when a program
 // runs is never checked: what it doesn't know is dropped, as browsers do.
-// A build loads the registry (load, located), so a program links none of it.
+// Media queries' features are checked too, against scope.json's own list
+// (webref has none). Not checked: what a custom property's value holds
+// (`--x: color-mix(...)` is only seen where var(--x) is used, which is
+// past a compiler), and descriptors (@font-face's, @page's). A build
+// loads the registry (load, located), so a program links none of it.
 //
 //   CssSupport.load(File.getContent("src/helder/css/support.json"));
 //   CssSupport.status("property", "clip-path");   // {status: Planned, why: "clip-path and masks: ..."}
@@ -62,6 +66,7 @@ class CssSupport {
 			case "property": data.properties;
 			case "atRule": data.atRules;
 			case "selector": data.selectors;
+			case "mediaFeature": data.mediaFeatures;
 			case _: data.functions;
 		}
 		var entry:Dynamic = Reflect.field(table, name);
@@ -94,11 +99,11 @@ class CssSupport {
 		function report(kind:String, name:String, start:Int, end:Int) {
 			var s = status(kind, name);
 			if (s.status == Supported || s.status == Compat) return;
-			var what = kind == "property" ? name : kind == "atRule" ? name : kind == "selector" ? name : name;
+			var what = kind == "mediaFeature" ? '($name)' : name;
 			var message = switch s.status {
 				case Planned: '$what: planned, not supported yet (${s.why})';
 				case Out: '$what: not supported (${s.why})';
-				case _: kind == "property" ? '$what: no such property' : kind == "function" ? '$what: no such function' : kind == "atRule" ? '$what: no such at-rule' : '$what: no such selector';
+				case _: '$what: no such ' + (kind == "atRule" ? "at-rule" : kind == "mediaFeature" ? "media feature" : kind);
 			}
 			var at = lines.at(start);
 			var d:CssDiagnostic = {file: file, line: at.line, column: at.column, start: start, end: end, message: message, severity: thirdParty ? Warning : Error};
@@ -152,6 +157,26 @@ class CssSupport {
 				k++;
 			}
 		}
+		// (a media query's features: a parenthesized block's name before its colon, a boolean one's, a range form's;
+		// min- and max- the feature's)
+		function media(vs:Array<CssValue>) {
+			for (v in vs) switch v {
+				case Block(_.kind => OpenParen, inner, _):
+					var items = [for (x in inner) if (!x.match(Token(_.kind => Whitespace))) x];
+					var colon = Lambda.findIndex(items, x -> x.match(Token(_.kind => Colon)));
+					var names = colon > 0 ? [items[0]] : items;
+					for (x in names) switch x {
+						case Token(t = _.kind => Ident(n)) if (!["and", "or", "not", "only"].contains(n.toLowerCase())):
+							var name = n.toLowerCase();
+							if (name.startsWith("min-") || name.startsWith("max-")) name = name.substr(4);
+							report("mediaFeature", name, t.start, t.end);
+						case Block(_, _, _): media([x]);
+						case _:
+					}
+				case Function(_, inner, _, _): media(inner);
+				case _:
+			}
+		}
 		function declarations(ds:Array<CssDeclaration>) {
 			for (d in ds) {
 				// (custom properties, and CSS modules' composes)
@@ -172,6 +197,7 @@ class CssSupport {
 					var name = "@" + n.toLowerCase();
 					var start = prelude.length > 0 ? Parser.startOf(prelude[0]) - n.length - 1 : 0;
 					report("atRule", name, start < 0 ? 0 : start, start + n.length + 1);
+					if (name == "@media" || name == "@import" || name == "@custom-media") media(prelude);
 					// (style rules inside: a grouping rule's; another's block holds descriptors)
 					if (block != null && GROUPING.contains(name)) walk(block);
 			}

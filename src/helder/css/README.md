@@ -442,14 +442,20 @@ literal styles in markup), a build error at each use, at its line and
 column; in a package's or a generator's CSS (under `node_modules`, or a
 file that starts with a `/*!` banner, as Tailwind's output does), one
 warning per feature with how often it's used. CSS read when a program runs
-is not checked: what it doesn't know is dropped, as browsers do.
-Custom properties' values and descriptors (`@font-face`'s, `@page`'s) are
-not checked.
+is not checked: what it doesn't know is dropped, as browsers do. Media
+queries' features are checked against scope.json's `mediaFeatures` (webref
+lists none). Not checked: what a custom property's value holds (`--x:
+color-mix(...)` is only used where `var(--x)` is, past a compiler: Tailwind
+puts its transforms and colours there), and descriptors (`@font-face`'s,
+`@page`'s).
 
 **SUPPORT.md** is the registry beside the WPT results, written by
 support.mjs, which the css and css-reftests lanes run: per module and
 property its status, its value tests' passes and the reftests that name it
-in a `<link rel=help>`; the at-rules, selectors and functions too. A
+in a `<link rel=help>`, and whether the closed world holds it (StyleModule
+compiles it into a Style; one it doesn't opens the world, and SUPPORT.md
+lists them, a number the World work brings down); the at-rules, selectors,
+functions and media features too. A
 property marked supported without a passing case fails the lane, unless
 scope.json's `testedElsewhere` says where it is tested (SVG painting by the
 svg lane, the GCPM ones by the css lane's gcpm part).
