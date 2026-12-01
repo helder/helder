@@ -844,3 +844,39 @@ Interned and shared style groups, a style-sharing cache, property ids, flat
 fragments, a layout cache keyed on constraints, break opportunities once per
 text, a shaped-word cache, glyph runs shared by layout, paint and PdfWriter.
 References: Chromium LayoutNG, Ladybird LibWeb, Servo/Stylo, WeasyPrint, Taffy.
+
+### The perf lane (2026-12-01)
+
+`bun run test perf` (tests/perf/README.md): the frozen pages of tests/pages
+in helder's window and in Chromium, the same script (load, wheel, trackpad,
+thumb, hover, resize, typing), 3 runs each, medians. **Budgets:**
+tests/perf/budgets.json, helder's numbers below with room for noise, so that
+a regression fails; **no blank frame on any page, ever** (budget 0). The
+target is Chromium's. First run, one M4 Mac, other agents busy (load 6), a
+1024 x 768 window at scale 1; main thread ms a frame are means (helder: its
+thread's CPU clock; Chromium: CDP's TaskDuration):
+
+| page | load to first frame, ms | RSS after load / peak, MB (Chromium: renderer + GPU) | scroll, main thread ms a frame (wheel / thumb) | hover | resize | longest pause, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| html-spec, helder | 1,403 | 944 / 1,056 | 0.3 / 1.9 | 1.0 | 7.3 | 273 |
+| html-spec, Chromium | 668 | 1,253 / 3,954 | 2.6 / 13.9 | 13.9 | 611 | 16 |
+| kitesurfing, helder | 237 | 174 / 369 | 2.4 / 5.6 | 4.9 | 33.7 | 34 |
+| kitesurfing, Chromium | 141 | 339 / 406 | 0.9 / 0.9 | 1.1 | 7.1 | 1 |
+| zen-221, helder | 36 | 96 / 156 | 0.9 / 0.6 | 0.1 | 2.4 | 2 |
+| zen-221, Chromium | 100 | 312 / 336 | 0.7 / 0.5 | 0.8 | 3.4 | 1 |
+| rows, helder | 143 | 144 / 209 | 0.8 / 1.4 | 1.0 | 14.3 | 21 |
+| rows, Chromium | 132 | 311 / 354 | 1.4 / 2.0 | 1.1 | 15.4 | 4 |
+| codeurs, helder | 517 | 408 / 1,063 | 0.4 / 2.8 | 0.7 | 139 | 40 |
+| codeurs, Chromium | 609 | 313 / 347 | 0.7 / 0.4 | 0.6 | 2.2 | 0 |
+
+(The HTML Standard's resize is cheap in helder because only what is seen
+and a screen past it is laid out again; Chromium lays out all 2.5M px.)
+Where helder is furthest behind, in order: the paint of a resize (codeurs
+137 ms a frame of paint, 1.2 GB allocated in 25 frames; kitesurfing 15 ms);
+the collector's major pauses on a long document (239 ms while scrolling,
+273 ms while resizing the HTML Standard); paint while scrolling and
+hovering a page with a sticky or fixed box (kitesurfing 2.3 to 6.3 ms of
+paint a frame: the document layer replayed, not tiled); codeurs' memory
+(116 MB live after load for a 2,323 px page, RSS 1,063 MB at peak); the
+HTML Standard's first frame (1.4 s against 0.67 s); one blank compositor
+frame on codeurs (wheel).

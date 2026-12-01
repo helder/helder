@@ -55,8 +55,9 @@ class Compositor implements RenderIdle {
 	var painting = false;
 	// whether it drew a frame since the program's last
 	public var drewSince(default, null) = false;
-	// frames drawn
+	// frames drawn; of those, the ones a tiled scroller showed past its tiles in (CompositeFrame.uncovered)
 	public var count(default, null) = 0;
+	public var uncovered(default, null) = 0;
 	public var onFrame:Null<Float->Void> = null;
 
 	public function new(device:Device)
@@ -304,6 +305,7 @@ class Compositor implements RenderIdle {
 		var need = f.quads() * CompositeFrame.STRIDE;
 		if (out.length < need) out = Bytes.alloc(need * 2);
 		var n = f.compose(now, out, runTextures, runs);
+		if (capture == null && f.uncovered(now)) uncovered++;
 		if (n * CompositeFrame.STRIDE > f.capacity) return;
 		var b = f.buffers[ring = (ring + 1) % f.buffers.length], c = commands, bg = f.background;
 		c.clear();

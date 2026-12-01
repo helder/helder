@@ -264,6 +264,34 @@ class CompositeFrame {
 		return k;
 	}
 
+	// whether a tiled scroller shows a cell at the offsets now that none of
+	// its tiles covers: what it would show blank (a scroll past its tiles)
+	public function uncovered(now:Array<Float>):Bool {
+		for (g in 0...groups.length) if (bare(g, now, 1)) return true;
+		return false;
+	}
+
+	// (whether tile group g leaves a cell of what it shows at the offsets now uncovered; slack: device pixels at its
+	// edges let go, the grid's rounding)
+	function bare(g:Int, now:Array<Float>, slack:Float):Bool {
+		var d = groupData, s = scale, T = helder.ui.draw.Renderer.TILE;
+		var o = g * GROUP, f = Std.int(d[o]), c = Std.int(d[o + 1]);
+		var cdx = c >= 0 ? shift(c, now, true) * s : 0.0, cdy = c >= 0 ? shift(c, now, false) * s : 0.0;
+		var cx0 = Math.max(d[o + 2] + cdx, 0), cy0 = Math.max(d[o + 3] + cdy, 0);
+		var cx1 = Math.min(d[o + 4] + cdx, width), cy1 = Math.min(d[o + 5] + cdy, height);
+		if (cx1 <= cx0 || cy1 <= cy0) return false;
+		var fx = (d[o + 12] + shift(f, now, true) - d[o + 10]) * s, fy = (d[o + 13] + shift(f, now, false) - d[o + 11]) * s;
+		var first = tileAt[g], last = g + 1 < tileAt.length ? tileAt[g + 1] : Std.int(tiles.length / 2);
+		for (j in Math.floor((cy0 + slack - fy) / T)...Math.ceil((cy1 - slack - fy) / T))
+			for (i in Math.floor((cx0 + slack - fx) / T)...Math.ceil((cx1 - slack - fx) / T)) {
+				var t = first;
+				while (t < last && (tiles[2 * t] != i || tiles[2 * t + 1] != j))
+					t++;
+				if (t == last) return true;
+			}
+		return false;
+	}
+
 	// (an unturned quad's edges along x (else y) at e0, e1: its corners, half size and centre there)
 	function along(b:Bytes, o:Int, x:Bool, e0:Float, e1:Float) {
 		var m = 1.0, w = width, h = height, k = x ? 0 : 4;
