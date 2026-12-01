@@ -1,7 +1,5 @@
 package helder.css;
 
-import helder.css.CssCalc;
-import helder.css.CssColors;
 import helder.css.CssComputed;
 import helder.css.CssTerm;
 import helder.css.CssToken;
@@ -17,8 +15,8 @@ typedef CssPropertyRule = {name:String, syntax:String, inherits:Bool, initial:Nu
 // initial value that doesn't parse or isn't computationally independent
 // drops the rule; one left out where the syntax isn't * keeps the rule,
 // which registers nothing: registers()). computed() is a value of the syntax computed, as
-// tokens to substitute (written as getComputedStyle has them): built
-// from the computed terms, so that compiled sheets link no tokenizer.
+// tokens to substitute (written as getComputedStyle has them, read back:
+// no tokenizer linked for it).
 class CssSyntax {
 	static final TYPES = [
 		"angle", "color", "custom-ident", "image", "integer", "length", "length-percentage", "number", "percentage", "resolution", "string", "time",
@@ -31,10 +29,6 @@ class CssSyntax {
 	];
 	static final grammars = new Map<String, CssGrammar>();
 	// (the transform functions as written: their terms' names are lowercase)
-	static final CAMEL = [
-		for (n in ["translateX", "translateY", "translateZ", "translate3d", "scaleX", "scaleY", "scaleZ", "scale3d", "rotateX", "rotateY", "rotateZ", "rotate3d",
-			"skewX", "skewY", "matrix3d"]) n.toLowerCase() => n
-	];
 
 	// An @property's rule of its descriptors (null: invalid, dropped)
 	public static function rule(name:String, declarations:Array<CssDeclaration>):Null<CssPropertyRule> {
@@ -113,23 +107,49 @@ class CssSyntax {
 			var name = base.substring(1, base.length - 1);
 			return TYPES.contains(name) && !(multiplied && name == "transform-list");
 		}
-		return IDENT.match(base) && !RESERVED.contains(Css.lower(unescape(base)));
+		var name = unescape(base);
+		return ident(name) && !RESERVED.contains(Css.lower(name));
 	}
 
-	// (an ident, its escapes too: a hex one and the white space after it, or any other character)
-	static final IDENT = ~/^(--|-?([A-Za-z_\x{80}-\x{10FFFF}]|\\[0-9A-Fa-f]{1,6}[ \t\n]?|\\[^0-9A-Fa-f\n]))([A-Za-z0-9_\x{80}-\x{10FFFF}-]|\\[0-9A-Fa-f]{1,6}[ \t\n]?|\\[^0-9A-Fa-f\n])*$/u;
+	// (an ident's name, unescaped: -- or an optional - and a letter, then letters, digits and -)
+	static function ident(s:String):Bool {
+		var k = StringTools.startsWith(s, "--") ? 2 : StringTools.startsWith(s, "-") ? 1 : 0;
+		if (k < 2 && (k >= s.length || !letter(StringTools.fastCodeAt(s, k)))) return false;
+		for (i in k...s.length) {
+			var c = StringTools.fastCodeAt(s, i);
+			if (!letter(c) && !(c >= "0".code && c <= "9".code) && c != "-".code) return false;
+		}
+		return true;
+	}
 
+	static inline function letter(c:Int):Bool
+		return c >= "a".code && c <= "z".code || c >= "A".code && c <= "Z".code || c == "_".code || c >= 0x80;
+
+	// (escapes read: a hex one and the white space after it, or any other character)
 	static function unescape(s:String):String {
 		if (s.indexOf("\\") < 0) return s;
-		return ~/\\([0-9A-Fa-f]{1,6})[ \t\n]?|\\(.)/g.map(s, r -> {
-			var hex = r.matched(1);
-			if (hex == null) return r.matched(2);
-			var code = Std.parseInt("0x" + hex);
-			var b = new StringBuf();
+		var b = new StringBuf(), k = 0;
+		while (k < s.length) {
+			var c = StringTools.fastCodeAt(s, k++);
+			if (c != "\\".code || k >= s.length) {
+				b.addChar(c);
+				continue;
+			}
+			var from = k;
+			while (k < s.length && k - from < 6 && hex(StringTools.fastCodeAt(s, k))) k++;
+			if (k == from) {
+				b.addChar(StringTools.fastCodeAt(s, k++));
+				continue;
+			}
+			var code = Std.parseInt("0x" + s.substring(from, k));
 			b.addChar(code == 0 || code > 0x10FFFF || code >= 0xD800 && code <= 0xDFFF ? 0xFFFD : code);
-			b.toString();
-		});
+			if (k < s.length && " \t\n".indexOf(s.charAt(k)) >= 0) k++;
+		}
+		return b.toString();
 	}
+
+	static inline function hex(c:Int):Bool
+		return c >= "0".code && c <= "9".code || c >= "a".code && c <= "f".code || c >= "A".code && c <= "F".code;
 
 	// Values' terms of a syntax that isn't the universal one; null: not of it
 	public static function match(syntax:String, values:Array<CssValue>):Null<Array<CssTerm>> {
@@ -170,122 +190,95 @@ class CssSyntax {
 		if (universal(rule.syntax)) return values;
 		var terms = match(rule.syntax, values);
 		if (terms == null) return null;
-		var out = tokens(CssCanonical.terms("", CssComputed.terms("", CssCanonical.terms("", terms), ctx)));
-		return out ?? trim(values);
+		return tokens(CssValues.written("", CssComputed.terms("", CssCanonical.terms("", terms), ctx), ctx));
 	}
 
-	// ---- terms as tokens
+	// ---- the computed value as tokens
 
-	static function tokens(terms:Array<CssTerm>):Null<Array<CssValue>> {
-		var out:Array<CssValue> = [];
-		for (k in 0...terms.length) {
-			var t = terms[k];
-			var comma = t.match(Delim(","));
-			if (k > 0 && !comma) out.push(space());
-			var v = token(t);
-			if (v == null) return null;
-			for (x in v) out.push(x);
+	// (as getComputedStyle writes it, read back: idents, numbers, percentages, dimensions, strings, functions,
+	// parentheses, commas and delimiters, all a computed value's text holds; no tokenizer linked for it)
+	static function tokens(text:String):Array<CssValue> {
+		var at = 0;
+		inline function tok(k:CssTokenKind):CssValue
+			return Token(new CssToken(k, 0, 0));
+		function read(close:Int):Array<CssValue> {
+			var out:Array<CssValue> = [];
+			while (at < text.length) {
+				var c = StringTools.fastCodeAt(text, at);
+				if (c == close) {
+					at++;
+					break;
+				}
+				if (c == " ".code) {
+					while (at < text.length && StringTools.fastCodeAt(text, at) == " ".code) at++;
+					out.push(tok(Whitespace));
+				} else if (c == ",".code) {
+					at++;
+					out.push(tok(Comma));
+				} else if (c == "(".code) {
+					at++;
+					out.push(Block(new CssToken(OpenParen, 0, 0), read(")".code), new CssToken(CloseParen, 0, 0)));
+				} else if (c == "\"".code) {
+					var b = new StringBuf();
+					at++;
+					while (at < text.length && StringTools.fastCodeAt(text, at) != "\"".code) {
+						if (StringTools.fastCodeAt(text, at) == "\\".code) at++;
+						b.addChar(StringTools.fastCodeAt(text, at++));
+					}
+					at++;
+					out.push(tok(Str(b.toString())));
+				} else if (isDigit(c) || (c == ".".code || c == "-".code || c == "+".code) && at + 1 < text.length
+					&& (isDigit(StringTools.fastCodeAt(text, at + 1)) || StringTools.fastCodeAt(text, at + 1) == ".".code)) {
+					var from = at++;
+					while (at < text.length && (isDigit(StringTools.fastCodeAt(text, at)) || ".eE".indexOf(text.charAt(at)) >= 0
+						|| (text.charAt(at) == "-" || text.charAt(at) == "+") && "eE".indexOf(text.charAt(at - 1)) >= 0)) at++;
+					var digits = text.substring(from, at), v = Std.parseFloat(digits), integer = digits.indexOf(".") < 0 && digits.indexOf("e") < 0;
+					var unitFrom = at;
+					while (at < text.length && (isLetter(StringTools.fastCodeAt(text, at)) || StringTools.fastCodeAt(text, at) == "%".code)) at++;
+					var unit = text.substring(unitFrom, at);
+					out.push(tok(unit == "" ? Number(v, integer, digits) : unit == "%" ? Percentage(v, integer, digits) : Dimension(v, integer, digits, unit)));
+				} else if (isLetter(c) || c == "-".code || c == "\\".code) {
+					var from = at;
+					while (at < text.length && (isLetter(StringTools.fastCodeAt(text, at)) || isDigit(StringTools.fastCodeAt(text, at))
+						|| StringTools.fastCodeAt(text, at) == "-".code)) at++;
+					var name = text.substring(from, at);
+					if (at < text.length && StringTools.fastCodeAt(text, at) == "(".code) {
+						at++;
+						name = camel(name);
+						out.push(Function(name, read(")".code), new CssToken(Function(name), 0, 0), new CssToken(CloseParen, 0, 0)));
+					} else out.push(tok(Ident(name)));
+				} else {
+					at++;
+					out.push(tok(Delim(String.fromCharCode(c))));
+				}
+			}
+			return out;
 		}
-		return out;
+		return read(-1);
 	}
 
-	static function token(t:CssTerm):Null<Array<CssValue>>
-		return switch t {
-			case Keyword(n) | Ident(n): [tok(Ident(n))];
-			case Number(v, integer): [number(v, "")];
-			case Percentage(v): [number(v, "%")];
-			case Dimension(v, unit): [number(v, unit)];
-			case Str(s): [tok(Str(s))];
-			case Url(v, _): [fn("url", [tok(Str(v))])];
-			case Color(c): color(c);
-			case Calc(n, _, _): [fn("calc", calc(n))];
-			case Func(name, args):
-				var inner = tokens(args);
-				inner == null ? null : [fn(CAMEL.get(name) ?? name, inner)];
-			case Delim(","): [tok(Comma)];
-			case Delim(d): [tok(Delim(d))];
-			case Part(_, ts): tokens(ts);
-			case Brackets(_, _) | Raw(_): null;
+	// (the transform functions as their specs write them: computed terms' names are lowercase)
+	static function camel(name:String):String
+		return switch name {
+			case "translatex": "translateX";
+			case "translatey": "translateY";
+			case "translatez": "translateZ";
+			case "scalex": "scaleX";
+			case "scaley": "scaleY";
+			case "scalez": "scaleZ";
+			case "rotatex": "rotateX";
+			case "rotatey": "rotateY";
+			case "rotatez": "rotateZ";
+			case "skewx": "skewX";
+			case "skewy": "skewY";
+			case _: name;
 		}
 
-	// (a colour as computed: currentcolor and the system colours by name, else as CssColors writes it)
-	static function color(c:CssColorValue):Null<Array<CssValue>> {
-		if (c.keyword == "currentcolor") return [tok(Ident("currentcolor"))];
-		var a = CssColors.absolute(c);
-		if (a == null) return null;
-		var none = Lambda.exists(a.c, Math.isNaN) || Math.isNaN(a.alpha);
-		inline function n(x:Float):CssValue
-			return Math.isNaN(x) ? tok(Ident("none")) : number(x, "");
-		var alpha:Array<CssValue> = Math.isNaN(a.alpha) ? [space(), tok(Delim("/")), space(), tok(Ident("none"))] : a.alpha >= 1 ? [] : [space(), tok(Delim("/")), space(), number(a.alpha, "")];
-		return switch a.space {
-			case "rgb" | "hsl" | "hwb" if (!none):
-				var s = CssColors.srgb(a);
-				var parts:Array<CssValue> = [];
-				for (k in 0...3) {
-					if (k > 0) parts = parts.concat([tok(Comma), space()]);
-					parts.push(number(Math.round(Math.max(0, Math.min(255, s[k])) + 1e-9), ""));
-				}
-				if (a.alpha < 1) parts = parts.concat([tok(Comma), space(), number(Math.max(0, a.alpha), "")]);
-				[fn(a.alpha < 1 ? "rgba" : "rgb", parts)];
-			case "rgb": [fn("color", [tok(Ident("srgb")), space(), n(a.c[0] / 255), space(), n(a.c[1] / 255), space(), n(a.c[2] / 255)].concat(alpha))];
-			case "hsl" | "hwb" | "lab" | "lch" | "oklab" | "oklch": [fn(a.space, [n(a.c[0]), space(), n(a.c[1]), space(), n(a.c[2])].concat(alpha))];
-			case s: [fn("color", [tok(Ident(s)), space(), n(a.c[0]), space(), n(a.c[1]), space(), n(a.c[2])].concat(alpha))];
-		}
-	}
+	static inline function isDigit(c:Int):Bool
+		return c >= "0".code && c <= "9".code;
 
-	static function calc(n:CssCalcNode):Array<CssValue>
-		return switch n {
-			case Value(v, unit): [number(v, unit)];
-			case Word(w): [tok(Ident(w))];
-			case Fn(name, args):
-				var out:Array<CssValue> = [];
-				for (k in 0...args.length) {
-					if (k > 0) out = out.concat([tok(Comma), space()]);
-					out = out.concat(calc(args[k]));
-				}
-				[fn(name, out)];
-			case Negate(x): [tok(Delim("-")), space()].concat(nested(x));
-			case Invert(x): [number(1, ""), space(), tok(Delim("/")), space()].concat(nested(x));
-			case Sum(items):
-				var out:Array<CssValue> = [];
-				for (k in 0...items.length) switch items[k] {
-					case Negate(x) if (k > 0): out = out.concat([space(), tok(Delim("-")), space()]).concat(nested(x));
-					case x:
-						if (k > 0) out = out.concat([space(), tok(Delim("+")), space()]);
-						out = out.concat(nested(x));
-				}
-				out;
-			case Product(items):
-				var out:Array<CssValue> = [];
-				for (k in 0...items.length) switch items[k] {
-					case Invert(x) if (k > 0): out = out.concat([space(), tok(Delim("/")), space()]).concat(nested(x));
-					case x:
-						if (k > 0) out = out.concat([space(), tok(Delim("*")), space()]);
-						out = out.concat(nested(x));
-				}
-				out;
-		}
-
-	// (a sum or product inside another: in parentheses)
-	static function nested(n:CssCalcNode):Array<CssValue>
-		return switch n {
-			case Sum(_) | Product(_): [Block(new CssToken(OpenParen, 0, 0), calc(n), new CssToken(CloseParen, 0, 0))];
-			case _: calc(n);
-		}
-
-	static function number(v:Float, unit:String):CssValue {
-		var text = CssNumber.format(v), integer = Math.ffloor(v) == v;
-		return tok(unit == "" ? Number(v, integer, text) : unit == "%" ? Percentage(v, integer, text) : Dimension(v, integer, text, unit));
-	}
-
-	static inline function tok(k:CssTokenKind):CssValue
-		return Token(new CssToken(k, 0, 0));
-
-	static inline function space():CssValue
-		return tok(Whitespace);
-
-	static function fn(name:String, args:Array<CssValue>):CssValue
-		return Function(name, args, new CssToken(Function(name), 0, 0), new CssToken(CloseParen, 0, 0));
+	static inline function isLetter(c:Int):Bool
+		return c >= "a".code && c <= "z".code || c >= "A".code && c <= "Z".code || c == "_".code || c >= 0x80;
 
 	static function trim(values:Array<CssValue>):Array<CssValue> {
 		var a = 0, z = values.length;

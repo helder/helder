@@ -280,8 +280,8 @@ class CssMedia {
 		var plain = op == ":";
 		if (prefix != null && !plain) return -1;
 		// (a discrete feature: one of its keywords, in the plain form alone)
-		var allowed = DISCRETE.get(base);
-		if (allowed != null && (prefix != null || op != null && !plain || plain && !allowed.contains(word(value) ?? ""))) return -1;
+		var allowed = discrete(base);
+		if (allowed != null && (prefix != null || op != null && !plain || plain && allowed.indexOf('|${word(value) ?? ""}|') < 0)) return -1;
 		if (base == "grid" && (prefix != null || plain && number(value) != 0 && number(value) != 1)) return -1;
 		var o = prefix == "min" ? ">=" : prefix == "max" ? "<=" : plain ? "=" : op;
 		inline function compare(actual:Float, wanted:Null<Float>):Int {
@@ -344,17 +344,26 @@ class CssMedia {
 		}
 	}
 
-	// (each discrete feature's keywords)
-	static final DISCRETE = [
-		"orientation" => ["portrait", "landscape"], "scan" => ["interlace", "progressive"], "update" => ["none", "slow", "fast"],
-		"overflow-block" => ["none", "scroll", "paged"], "overflow-inline" => ["none", "scroll"], "color-gamut" => ["srgb", "p3", "rec2020"],
-		"dynamic-range" => ["standard", "high"], "video-dynamic-range" => ["standard", "high"], "hover" => ["none", "hover"],
-		"any-hover" => ["none", "hover"], "pointer" => ["none", "coarse", "fine"], "any-pointer" => ["none", "coarse", "fine"],
-		"scripting" => ["none", "initial-only", "enabled"], "prefers-color-scheme" => ["light", "dark"],
-		"prefers-reduced-motion" => ["no-preference", "reduce"], "prefers-reduced-transparency" => ["no-preference", "reduce"],
-		"prefers-reduced-data" => ["no-preference", "reduce"], "prefers-contrast" => ["no-preference", "more", "less", "custom"],
-		"forced-colors" => ["none", "active"], "inverted-colors" => ["none", "inverted"]
-	];
+	// (a discrete feature's keywords, |each|, a switch not a map: nothing made when the class is)
+	static function discrete(feature:String):Null<String>
+		return switch feature {
+			case "orientation": "|portrait|landscape|";
+			case "scan": "|interlace|progressive|";
+			case "update": "|none|slow|fast|";
+			case "overflow-block": "|none|scroll|paged|";
+			case "overflow-inline": "|none|scroll|";
+			case "color-gamut": "|srgb|p3|rec2020|";
+			case "dynamic-range" | "video-dynamic-range": "|standard|high|";
+			case "hover" | "any-hover": "|none|hover|";
+			case "pointer" | "any-pointer": "|none|coarse|fine|";
+			case "scripting": "|none|initial-only|enabled|";
+			case "prefers-color-scheme": "|light|dark|";
+			case "prefers-reduced-motion" | "prefers-reduced-transparency" | "prefers-reduced-data": "|no-preference|reduce|";
+			case "prefers-contrast": "|no-preference|more|less|custom|";
+			case "forced-colors": "|none|active|";
+			case "inverted-colors": "|none|inverted|";
+			case _: null;
+		}
 
 	static function keyword(value:Null<Array<CssValue>>, actual:String):Int {
 		var w = word(value);
