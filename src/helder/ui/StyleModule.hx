@@ -391,6 +391,10 @@ private class Compile {
 				case "background" | "background-color": set("background", colour(w[0], d));
 				case "color": set("color", colour(w[0], d));
 				case "opacity": set("opacity", num(w, d));
+				case "transform": set("transform", macro helder.ui.Transform.parse($v{flat(d.value).trim()}));
+				case "transition":
+					if (helder.ui.Transition.parse(flat(d.value).trim()) == null) fail(d.start, "a style's transition is CSS's shorthand of properties, durations, delays and timing functions");
+					set("transition", macro helder.ui.Transition.parse($v{flat(d.value).trim()}));
 				case "overflow":
 					set("overflow", word(w, d, ["visible" => "Visible", "hidden" => "Hidden", "clip" => "Hidden", "scroll" => "Scroll", "auto" => "Scroll"], "helder.ui.Overflow"));
 				case "position": set("position", word(w, d, ["relative" => "Relative", "absolute" => "Absolute", "sticky" => "Sticky"], "helder.ui.Position"));

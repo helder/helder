@@ -115,8 +115,61 @@ class Resolve {
 		return true;
 	}
 
+	// (a compiled style eased from one to another (CompiledTransitions): the
+	// properties Transition eases at their progress, null where they don't
+	// move, the rest the second's)
+	public static function eased(from:BoxStyle, to:BoxStyle, at:String->Null<Float>):BoxStyle {
+		if (!Std.isOfType(from, Resolved) || !Std.isOfType(to, Resolved)) return to;
+		var a:Resolved = cast from, b:Resolved = cast to;
+		var p = Style.merge(new Props(), b.props);
+		var k = at("background");
+		if (k != null) p.background = (mixArgb(a.backgroundColor, b.backgroundColor, k) : Tint);
+		k = at("color");
+		if (k != null) p.color = (mixArgb(a.text.color(), b.text.color(), k) : Tint);
+		k = at("borderColor");
+		if (k != null) p.borderColor = (mixArgb(a.borderColor(0), b.borderColor(0), k) : Tint);
+		k = at("opacity");
+		if (k != null) p.opacity = a.opacity + (b.opacity - a.opacity) * k;
+		k = at("transform");
+		if (k != null) p.transform = Transform.mix(a.props.transform, b.props.transform, k);
+		return make(p, b.parentText, b.madeTheme, b.kind, b.passed);
+	}
+
+	static function mixArgb(x:Int, y:Int, k:Float):Int {
+		var out = 0;
+		for (shift in [24, 16, 8, 0]) {
+			var u = (x >>> shift) & 0xFF, v = (y >>> shift) & 0xFF;
+			out |= (Math.round(u + (v - u) * k) & 0xFF) << shift;
+		}
+		return out;
+	}
+
+	// (what a style's transition eases, in Transition's names, and whether a and b differ in it)
+	public static function differs(a:BoxStyle, b:BoxStyle, property:String):Bool {
+		if (!Std.isOfType(a, Resolved) || !Std.isOfType(b, Resolved)) return false;
+		var x:Resolved = cast a, y:Resolved = cast b;
+		return switch property {
+			case "background": x.backgroundColor != y.backgroundColor;
+			case "color": x.text.color() != y.text.color();
+			case "borderColor": x.borderColor(0) != y.borderColor(0);
+			case "opacity": x.opacity != y.opacity;
+			case "transform": Std.string(x.props.transform) != Std.string(y.props.transform);
+			case _: false;
+		}
+	}
+
+	// (a compiled style's transition: what it eases)
+	public static function transitionOf(s:BoxStyle):Null<Transition>
+		return Std.isOfType(s, Resolved) ? (cast s : Resolved).props.transition : null;
+
 	static function make(p:Props, parent:InlineBasicStyle, theme:Theme, kind:Int, passed:Int):BoxStyle {
 		var s = new Resolved(p);
+		s.parentText = parent;
+		s.madeTheme = theme;
+		s.kind = kind;
+		s.passed = passed;
+		// (a transition: the view's motion eases what it names, CompiledTransitions)
+		if (p.transition != null && helder.ui.box.DocumentView.motions == null) helder.ui.box.DocumentView.motions = v -> new CompiledTransitions(v);
 		var t = text(p, parent, theme);
 		// (its lengths in the theme: one a token's, its layout the theme's too)
 		var tokened = false;
@@ -209,6 +262,8 @@ class Resolve {
 			| (t.wrap == Wrap ? BoxStyle.WRAPS : 0) | (t.dir == Rtl ? BoxStyle.RTL : 0);
 		var opacity = p.opacity ?? 1.0;
 		if (opacity < 1 || p.zIndex != null) bits |= BoxStyle.STACKS;
+		var moved = p.transform != null && !p.transform.isIdentity();
+		if (moved) bits |= BoxStyle.STACKS | BoxStyle.MOVED;
 		s.traits = bits;
 		s.overflowXWord = s.overflowYWord = ov == Scroll ? "scroll" : ov == Hidden ? "hidden" : "visible";
 		s.opacityValue = opacity;
@@ -217,6 +272,7 @@ class Resolve {
 		function rare1():helder.ui.box.BoxRare
 			return rare ??= new helder.ui.box.BoxRare();
 		if (p.zIndex != null) rare1().zIndex = p.zIndex;
+		if (moved) @:privateAccess rare1().transform = p.transform.terms();
 		var kw = sizing(p.width), kmin = sizing(p.minWidth), kmax = sizing(p.maxWidth);
 		if (kw != "") rare1().widthKeyword = kw;
 		if (kmin != "") rare1().minWidthKeyword = kmin;
@@ -396,6 +452,11 @@ class Resolve {
 // (a style resolved: what it was resolved from, what of it a layout reads written out once)
 private class Resolved extends BoxStyle {
 	public final props:Props;
+	// (what it was made with: a transition's eased styles made the same way)
+	public var parentText:InlineBasicStyle = null;
+	public var madeTheme:Theme = null;
+	public var kind = 0;
+	public var passed = 0;
 	var key:Null<String> = null;
 	// (the theme its lengths were resolved in, where one is a token's: -1 none)
 	public var theme = -1;

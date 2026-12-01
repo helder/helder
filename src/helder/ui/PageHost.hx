@@ -62,7 +62,31 @@ class PageHost implements DocumentHost {
 		}
 		if (s == null && page.view.styles != null) s = page.view.styles.cached(el);
 		var css = s == null ? null : s.css;
-		return css == null ? null : css.text(property);
+		if (css != null) return css.text(property);
+		// (a compiled style: what paint reads of it)
+		if (s == null) return null;
+		inline function colour(c:Int):String
+			return 'rgba(${(c >> 16) & 0xFF}, ${(c >> 8) & 0xFF}, ${c & 0xFF}, ${Math.round(((c >>> 24) & 0xFF) / 255 * 1000) / 1000})';
+		return switch property {
+			case "opacity": Std.string(s.opacity);
+			case "background-color": colour(s.backgroundColor);
+			case "color": colour(s.text.color());
+			case "transform": s.transformed ? [for (t in s.rare.transform) term(t)].join(" ") : "none";
+			case _: null;
+		}
+	}
+
+	static function term(t:helder.css.CssTerm):String {
+		inline function n(v:Float)
+			return Std.string(Math.round(v * 10000) / 10000);
+		return switch t {
+			case Func(name, args): name + "(" + [for (a in args) term(a)].join(", ") + ")";
+			case Number(v, _): n(v);
+			case Dimension(v, unit): n(v) + unit;
+			case Percentage(v): n(v) + "%";
+			case Keyword(k): k;
+			case _: Std.string(t);
+		}
 	}
 
 	public function writeText(text:String)

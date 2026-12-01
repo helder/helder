@@ -1,0 +1,10 @@
+.button {
+	width: 100px;
+	height: 40px;
+	background: #0000ff;
+	transition: transform 200ms linear, background-color 200ms linear;
+}
+.button:active {
+	transform: scale(0.9);
+	background: #ff0000;
+}

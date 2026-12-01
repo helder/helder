@@ -105,6 +105,22 @@ class Transform {
 	public function isIdentity():Bool
 		return names.length == 0;
 
+	// a transform k of the way from a to b (CSS's interpolation, Transforms 1
+	// §9): function by function where both lists have the same ones, a
+	// missing one each other's identity; else the one or the other, halfway
+	public static function mix(a:Null<Transform>, b:Null<Transform>, k:Float):Null<Transform> {
+		if (a == null && b == null) return null;
+		var x = a ?? identityOf(b), y = b ?? identityOf(a);
+		if (x.names.join(",") != y.names.join(",")) return k < 0.5 ? a : b;
+		return new Transform(x.names, [for (i in 0...x.args.length) [for (j in 0...x.args[i].length) x.args[i][j] + (y.args[i][j] - x.args[i][j]) * k]],
+			[for (i in 0...x.percent.length) [for (j in 0...x.percent[i].length) x.percent[i][j] || y.percent[i][j]]]);
+	}
+
+	// (each function's identity: scale's 1, every other's 0)
+	static function identityOf(t:Transform):Transform
+		return new Transform(t.names, [for (i in 0...t.names.length) [for (v in t.args[i]) StringTools.startsWith(t.names[i], "scale") ? 1.0 : 0.0]],
+			[for (p in t.percent) [for (_ in p) false]]);
+
 	// the matrix for a box of w by h pixels, about its top left (x' = a x +
 	// c y + e, y' = b x + d y + f)
 	public function toMatrix(w:Float, h:Float):Matrix {
@@ -137,6 +153,23 @@ class Transform {
 	public static function origin(css:String):Array<Dim> {
 		var p = Gradient.position(StringTools.trim(css));
 		return [Dim.parse(p.x), Dim.parse(p.y)];
+	}
+
+	// its functions as CSS's computed terms (what the engine's boxes paint: Transforms.matrix)
+	public function terms():Array<helder.css.CssTerm> {
+		if (names.length == 0) return [Keyword("none")];
+		return [
+			for (i in 0...names.length) {
+				var n = names[i];
+				Func(n, [
+					for (k in 0...args[i].length) {
+						var v = args[i][k];
+						(percent[i][k] ? Percentage(v) : StringTools.startsWith(n, "translate") ? Dimension(v, "px")
+							: n == "rotate" || StringTools.startsWith(n, "skew") ? Dimension(v, "deg") : Number(v, false) : helder.css.CssTerm);
+					}
+				]);
+			}
+		];
 	}
 
 	public function toString():String
