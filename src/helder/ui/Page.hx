@@ -265,12 +265,14 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	function slice() {
 		if (!view.partial) return;
 		queue();
-		var t0 = slicedAt = Timer.stamp();
-		view.extend(view.laidTo() + step);
+		var t0 = slicedAt = Timer.stamp(), at = view.laidTo();
+		view.extend(at + step);
 		var ms = (Timer.stamp() - t0) * 1000;
 		stats.laid(ms / 1000);
-		// (the slice's length from the last's time: about SLICE ms)
-		step = Math.max(height, Math.min(step * 4, step * SLICE / Math.max(ms, 0.5)));
+		// (the slice's length from the last's time: about SLICE ms; a hundredth of what is laid out at least, as
+		// a slice walks what is above its cut again: shorter ones would cost that walk alone, a long document's
+		// end never reached)
+		step = Math.max(Math.max(height, at / 100), Math.min(step * 4, step * SLICE / Math.max(ms, 0.5)));
 		requestFrame();
 	}
 
