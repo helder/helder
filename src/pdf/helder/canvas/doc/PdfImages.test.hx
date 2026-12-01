@@ -23,21 +23,21 @@ function tests() {
 			var pdf = write(decoded(jpeg), 1);
 			equals(indexOf(pdf, jpeg) >= 0, true);
 			equals(pdf.toString().indexOf("/DCTDecode") >= 0, true);
-			assert(same(pdf, write(Bitmap.fromImage(Image.decode(jpeg)), 1)), "drawn otherwise than its pixels");
+			assert(same(pdf, write(Image.decode(jpeg).toBitmap(), 1)), "drawn otherwise than its pixels");
 		});
 		test("a JPEG's EXIF orientations: placed by the matrix", () -> {
 			var jpeg = JpegEncoder.encode(pattern(24, 16), 24, 16);
 			for (o in 2...9) {
 				var turned = exif(jpeg, o);
 				var b = decoded(turned);
-				assert(same(write(b, 1), write(Bitmap.fromImage(Image.decode(turned)), 1)), 'orientation $o drawn otherwise');
+				assert(same(write(b, 1), write(Image.decode(turned).toBitmap(), 1)), 'orientation $o drawn otherwise');
 			}
 		});
 		test("a PNG's IDAT as it is", () -> {
 			var png = PngEncoder.encode(pattern(20, 10), 20, 10, true);
 			var pdf = write(decoded(png), 1);
 			equals(pdf.toString().indexOf("/Predictor 15") >= 0, true);
-			assert(same(pdf, write(Bitmap.fromImage(Image.decode(png)), 1)), "drawn otherwise than its pixels");
+			assert(same(pdf, write(Image.decode(png).toBitmap(), 1)), "drawn otherwise than its pixels");
 		});
 	});
 }
@@ -51,7 +51,7 @@ private function write(b:Bitmap, n:Int):Bytes {
 }
 
 private function decoded(file:Bytes):Bitmap {
-	var b = Bitmap.fromImage(Image.decode(file));
+	var b = Image.decode(file).toBitmap();
 	b.source = file;
 	return b;
 }

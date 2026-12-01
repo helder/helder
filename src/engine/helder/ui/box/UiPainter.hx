@@ -272,7 +272,7 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		if (img.width <= 0 || img.height <= 0 || dw <= 0 || dh <= 0) return;
 		var i = drawn.get(img);
 		if (i == null) {
-			i = images.get(img) ?? img.toImage();
+			i = images.get(img) ?? helder.image.Image.ofBitmap(img);
 			drawn.set(img, i);
 		}
 		var faded = paint.alpha < 1;
@@ -423,7 +423,7 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 			draw(c);
 			rasters++;
 			rasterPixels += w * h;
-			img = c.snapshot().toImage();
+			img = helder.image.Image.ofBitmap(c.snapshot());
 		}
 		redrawn.set(key, img);
 		canvas.image(img, px0 / k, py0 / k, w / k, h / k, 0, 0, 1, 1, 0);

@@ -95,7 +95,7 @@ class WptPage {
 				var f = file(u);
 				if (f == null || f.toLowerCase().endsWith(".svg")) return null;
 				var bytes = File.getBytes(f);
-				try Bitmap.fromImage(Image.decode(bytes)) catch (_:Dynamic) null;
+				try Image.decode(bytes).toBitmap() catch (_:Dynamic) null;
 			}
 		};
 }

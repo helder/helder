@@ -71,6 +71,14 @@ class Image {
 
 	static var nextId = 1;
 
+	// its pixels premultiplied, as a canvas keeps them
+	public inline function toBitmap():helder.canvas.Bitmap
+		return helder.canvas.Bitmap.fromStraight(width, height, pixels);
+
+	// a canvas's pixels, straight again
+	public static inline function ofBitmap(b:helder.canvas.Bitmap):Image
+		return new Image(b.width, b.height, b.straight());
+
 	public function new(width:Int, height:Int, ?pixels:Bytes) {
 		if (width <= 0 || height <= 0) throw "Image: an empty size";
 		if (pixels != null && pixels.length != width * height * 4) throw "Image: " + pixels.length + " bytes for " + width + "x" + height;

@@ -4,7 +4,8 @@ import haxe.io.Bytes;
 
 // Pixels as the canvas keeps them: RGBA8, premultiplied, rows of width.
 // A canvas draws into one (Canvas.bitmap), images drawn and patterns are
-// one; helder.image's Image (straight alpha) converts both ways.
+// one; helder.image's Image (straight alpha) converts both ways
+// (Image.toBitmap, Image.ofBitmap).
 final class Bitmap {
 	public final width:Int;
 	public final height:Int;
@@ -27,9 +28,6 @@ final class Bitmap {
 		b.writeStraight(rgba, 0, 0, width, height);
 		return b;
 	}
-
-	public static inline function fromImage(image:helder.image.Image):Bitmap
-		return fromStraight(image.width, image.height, image.pixels);
 
 	// straight RGBA rows of w (the source's whole width) at (x, y): premultiplied in
 	public function writeStraight(rgba:Bytes, x:Int, y:Int, w:Int, h:Int, srcStride = -1) {
@@ -91,9 +89,6 @@ final class Bitmap {
 		readStraight(out, 0, 0, width, height);
 		return out;
 	}
-
-	public function toImage():helder.image.Image
-		return new helder.image.Image(width, height, straight());
 
 	static inline function div255(v:Int):Int
 		return Std.int((v + 128 + ((v + 128) >> 8)) >> 8);

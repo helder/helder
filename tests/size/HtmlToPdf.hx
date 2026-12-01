@@ -43,7 +43,7 @@ class HtmlToPdf {
 			image: u -> {
 				if (u.toLowerCase().split("?")[0].endsWith(".svg")) return null;
 				final b = read(u);
-				final bitmap = b == null ? null : try Bitmap.fromImage(Image.decode(b)) catch (_:Dynamic) null;
+				final bitmap = b == null ? null : try Image.decode(b).toBitmap() catch (_:Dynamic) null;
 				// (its file kept: a JPEG or PNG written into the PDF as it is)
 				if (bitmap != null) bitmap.source = b;
 				bitmap;

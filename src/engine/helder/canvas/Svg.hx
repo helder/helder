@@ -140,7 +140,7 @@ class Svg {
 		var w:Int = width != null ? width : Std.int(Math.ceil(this.width)), h:Int = height != null ? height : Std.int(Math.ceil(this.height));
 		var canvas = new Canvas(w, h);
 		new SvgCanvas(canvas, color).group(root, viewport(0, 0, w, h));
-		var img = canvas.bitmap.toImage();
+		var img = helder.image.Image.ofBitmap(canvas.bitmap);
 		img.drawing = {svg: this, color: color};
 		return img;
 	}

@@ -44,7 +44,7 @@ class Image {
 		} else
 			bytes = sys.io.File.getBytes(v);
 		var img = helder.image.Image.decode(bytes);
-		bitmap = helder.canvas.Bitmap.fromImage(img);
+		bitmap = img.toBitmap();
 		width = img.width;
 		height = img.height;
 		complete = true;

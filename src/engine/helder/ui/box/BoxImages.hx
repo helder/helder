@@ -42,7 +42,7 @@ class BoxImages {
 	public static function raster(url:String):Null<Bitmap> {
 		var d = data(url);
 		if (d == null || d.type == "image/svg+xml") return null;
-		return try Bitmap.fromImage(helder.image.Image.decode(d.bytes)) catch (_:Dynamic) null;
+		return try helder.image.Image.decode(d.bytes).toBitmap() catch (_:Dynamic) null;
 	}
 
 	// an SVG image by its URL (absolute): a data: URL of image/svg+xml, or a

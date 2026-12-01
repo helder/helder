@@ -144,7 +144,7 @@ class Path {
 			SvgCanvas.strokeStyle(line, stroke.width, stroke.cap == Round ? 1 : stroke.cap == Square ? 2 : 0, stroke.join == Round ? 1 : stroke.join == Bevel ? 2 : 0, stroke.miterLimit ?? 4, stroke.dashes, stroke.dashOffset ?? 0);
 			c.stroke(p, line, paint);
 		}
-		return c.bitmap.toImage();
+		return helder.image.Image.ofBitmap(c.bitmap);
 	}
 
 	// (a colour, or a gradient over the w by h pixels m maps to; null: none)
