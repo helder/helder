@@ -179,6 +179,36 @@ class CssResolver {
 		}
 	}
 
+	// A keyframe's declarations computed on el (Animations 1 §3: its font size, line height, colour, font and custom
+	// properties its own, so relative units, var() and currentcolor are): by physical property, those that compute
+	public static function keyframe(styles:CssStyles, el:helder.dom.Element, declarations:Array<CssSheet.CssDeclared>):Map<Int, Array<CssTerm>> {
+		var own = styles.computed(el), up = el.parentNode;
+		var parent = up != null && up.nodeType == helder.dom.Node.ELEMENT_NODE ? styles.computed(cast up) : null;
+		var r = new CssResolver(styles, parent, null, el.ownerDocument.documentElement == el, false);
+		var kept:Array<CssProperty> = [FontSize, LineHeight, CssProperty.Color, Direction, FontFamily, FontWeight, FontStyle, FontWidth];
+		for (p in kept) r.cache.set(p, own.terms(p));
+		for (k => v in own.customs) r.customs.set(k, v);
+		var rtl = r.keyword(Direction) == "rtl", out = new Map<Int, Array<CssTerm>>();
+		for (d in declarations) {
+			if (d.id < 0) continue;
+			var p:CssProperty = CssProperties.physical(cast d.id, rtl);
+			var v = switch d.value {
+				case Terms(t): r.compute(p, t);
+				case Unresolved(_):
+					var s = r.substitute(d.values ?? []);
+					switch s == null || rereader == null ? null : rereader(d.property, d.shorthand, s) {
+						case Terms(t): r.compute(p, t);
+						case _: null;
+					}
+				case Wide("inherit"): r.inherit(p);
+				case Wide("initial"): r.initial(p);
+				case Wide(_): null;
+			}
+			if (v != null) out.set(p, v);
+		}
+		return out;
+	}
+
 	// (a CSS-wide keyword's value; null for another value)
 	function wide(p:CssProperty, v:CssSpecified, cands:Array<CssCandidate>, from:Int):Null<Array<CssTerm>> {
 		var c = cands[from];

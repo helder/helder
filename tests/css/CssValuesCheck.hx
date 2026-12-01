@@ -269,7 +269,7 @@ class CssValuesCheck {
 		var v = value.toLowerCase();
 		if (~/light-dark\(|contrast-color\(|device-cmyk\(|\balpha\(|color-layers\(|color\(--/.match(v))
 			return "out of scope: Color 5 and 6 (light-dark(), contrast-color(), alpha()); checkpoint 1 is Color 4, Color 5's relative colours and color-mix()";
-		if (~/\b(sibling-index|sibling-count|random|random-item|progress|if|calc-size|anchor|anchor-size|inherit|paint|ident)\(|--[a-z][\w-]*\(|-webkit-image-set\(/.match(v)
+		if (~/\b(sibling-index|sibling-count|range-index|random|random-item|progress|if|calc-size|anchor|anchor-size|inherit|paint|ident)\(|--[a-z][\w-]*\(|-webkit-image-set\(/.match(v)
 			|| prop != "content" && ~/\battr\(/.match(v))
 			return "out of scope: drafts past checkpoint 1 (Values 5's functions, custom functions, -webkit-image-set())";
 		if (~/url\([^)]*\b(param|cross-origin|crossorigin|integrity|referrer-policy|referrerpolicy)\(/.match(v))

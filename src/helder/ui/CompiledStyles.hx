@@ -149,6 +149,10 @@ class CompiledStyles implements DocumentStyles {
 		}
 	}
 
+	// (the paint order made again for any composited change)
+	public function composites(old:BoxStyle, now:BoxStyle):Bool
+		return false;
+
 	public function same(box:BoxStyle, old:BoxStyle):Bool
 		return box == old || box.anonymous && box.text == old.text;
 

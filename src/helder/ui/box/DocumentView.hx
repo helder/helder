@@ -276,6 +276,12 @@ class DocumentView {
 		if (onChange != null) onChange();
 	}
 
+	// (an element's style as its boxes are made: its motion's, an animation's)
+	function styled(el:Element, s:BoxStyle):BoxStyle {
+		if (motion == null && motions != null) motion = motions(this);
+		return motion == null ? s : motion.styled(el, s);
+	}
+
 	// (a replaced content of another size: it and its ancestors laid out again)
 	function sized(b:Box) {
 		stale(b);
@@ -302,7 +308,15 @@ class DocumentView {
 	// (the box tree made from the styles, nothing of the last one's layout kept)
 	function build() {
 		if (unstyled.length > 0) resume();
-		tree = BoxTree.of(document, styles, {contexts: options.contexts, counters: options.counters, image: image, svg: svg, shown: shown, sized: sized});
+		tree = BoxTree.of(document, styles, {
+			contexts: options.contexts,
+			counters: options.counters,
+			image: image,
+			svg: svg,
+			shown: shown,
+			sized: sized,
+			styled: styled
+		});
 		fonts.inlines.forget();
 		fragments.clear();
 		placedRuns.clear();
@@ -972,8 +986,17 @@ class DocumentView {
 				remade.push(el);
 				continue;
 			}
-			// (what the paint order's steps hold changed: the next made afresh, nothing of the last one's used; what
-			// a paint recorded of it changed: nothing copied from the last paint)
+			// (a layer's opacity or transform alone: its states in the paint order patched, painted again, not ordered
+			// again; else what the paint order's steps hold changed: the next made afresh, nothing of the last one's
+			// used; what a paint recorded of it changed: nothing copied from the last paint)
+			if (level == ORDER && styles.composites(old, now) && order != null) {
+				var patched = true;
+				for (b in boxesOf(el)) if (b.pseudo == null && !order.relayer(b, now)) patched = false;
+				if (patched) {
+					level = PAINT;
+					damage = null;
+				}
+			}
 			if (level == ORDER) orderFresh = true;
 			if (level == ORDER || level == PAINT) spans.fresh = true;
 			var boxes = boxesOf(el);
@@ -1372,4 +1395,6 @@ class DocumentView {
 interface DocumentMotion {
 	function shown(el:Element):Null<BoxStyle>;
 	function restyled(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle;
+	// (an element styled as its boxes are made: the style it shows, an animation's from its first)
+	function styled(el:Element, now:BoxStyle):BoxStyle;
 }

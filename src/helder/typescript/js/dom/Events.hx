@@ -273,6 +273,20 @@ class Events {
 		attr(te, "elapsedTime", t -> self(t, helder.dom.TransitionEvent).elapsedTime);
 		attr(te, "pseudoElement", t -> self(t, helder.dom.TransitionEvent).pseudoElement);
 
+		var ae = iface("AnimationEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			return made(new helder.dom.AnimationEvent(str(a[0]), {
+				bubbles: memberBool(d, "bubbles"),
+				cancelable: memberBool(d, "cancelable"),
+				animationName: absent(member(d, "animationName")) ? "" : str(member(d, "animationName")),
+				elapsedTime: number(d, "elapsedTime"),
+				pseudoElement: absent(member(d, "pseudoElement")) ? "" : str(member(d, "pseudoElement"))
+			}), nt, "AnimationEvent");
+		});
+		attr(ae, "animationName", t -> self(t, helder.dom.AnimationEvent).animationName);
+		attr(ae, "elapsedTime", t -> self(t, helder.dom.AnimationEvent).elapsedTime);
+		attr(ae, "pseudoElement", t -> self(t, helder.dom.AnimationEvent).pseudoElement);
+
 		var exception = iface("DOMException", null, 0, (a, nt) -> {
 			var e = new DOMException(absent(arg(a, 0)) ? "" : str(a[0]), absent(arg(a, 1)) ? "Error" : str(a[1]));
 			return new JsDom(protoFor(nt, "DOMException"), e);

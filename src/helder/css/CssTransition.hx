@@ -112,8 +112,11 @@ class CssTransition {
 
 	// (the value as it transitions: currentcolor as the element's colour, a
 	// logical property's physical one's)
-	public static function resolved(s:CssStyle, p:CssProperty):Array<CssTerm> {
-		var t = s.terms(p);
+	public static function resolved(s:CssStyle, p:CssProperty):Array<CssTerm>
+		return resolve(s, p, s.terms(p));
+
+	// (a value of p as it interpolates on an element of style s: currentcolor as its colour)
+	public static function resolve(s:CssStyle, p:CssProperty, t:Array<CssTerm>):Array<CssTerm> {
 		// (outline-color's auto is currentcolor's, to interpolate)
 		if (p == OutlineColor && t.length == 1 && t[0].match(Keyword("auto"))) return s.terms(Color);
 		var current = s.terms(Color);

@@ -149,13 +149,13 @@ pass):
 
 
 <!-- values -->
-24487 of 24799 required (98.7%): checkpoint 1's progress; 312 pending, our gaps; 5152 skipped, not checkpoint 1's.
+24776 of 25094 required (98.7%): checkpoint 1's progress; 318 pending, our gaps; 5174 skipped, not checkpoint 1's.
 
 | Pending, by the stage that clears them | Cases |
 | --- | --- |
 | layout | 255 |
-| values | 37 |
-| cascade | 20 |
+| values | 42 |
+| cascade | 21 |
 
 | Pending because | Cases |
 | --- | --- |
@@ -168,19 +168,21 @@ pass):
 | layout: the font's own metrics | 6 |
 | values: Align 3's `[ first | last ]? && baseline` takes `baseline last` | 5 |
 | values: Images 3's grammar still has `<angle> || flip`, which browsers dropped and WPT rejects | 5 |
+| cascade: the test's own sizes (font size, container) | 3 |
 | values: WPT's computed gradients in cursor: its expected texts drop a parenthesis, and cursor's grammar has image-set() of URLs, not <image> | 3 |
-| cascade: the test's own sizes (font size, container) | 2 |
+| values: a shorthand's longhands differ | 3 |
+| values: differs | 2 |
 | values: WPT disagrees with itself: translateX() as written in one file, scalex() lowercase in the others (followed) | 1 |
 | values: its initial value: WPT has Text Decoration 4's auto, checkpoint 1's table 3's over right | 1 |
 
 | Skipped because | Cases |
 | --- | --- |
 | outdated fixture: css-parsing-tests leaves lab() and lch() unclamped (WPT and Color 4: L in its range, C at least 0) | 2760 |
-| out of scope: drafts past checkpoint 1 (Values 5's functions, custom functions, -webkit-image-set()) | 618 |
+| out of scope: drafts past checkpoint 1 (Values 5's functions, custom functions, -webkit-image-set()) | 637 |
 | outdated fixture: css-parsing-tests resolves none in hsl() and hwb() (WPT: kept) | 488 |
 | outdated fixture: css-parsing-tests keeps rgb()'s fractions (WPT: rounded) | 468 |
 | out of scope: Color 5 and 6 (light-dark(), contrast-color(), alpha()); checkpoint 1 is Color 4, Color 5's relative colours and color-mix() | 447 |
-| out of scope: container query units (@container is deferred) | 85 |
+| out of scope: container query units (@container is deferred) | 88 |
 | out of scope: url()'s request modifiers and param() (Values 5) | 78 |
 | out of scope: Text 4's white-space-trim | 51 |
 | out of scope: Flexbox 2's balance | 38 |
@@ -197,6 +199,7 @@ pass):
 | colors | 4326 | 0 | 3735 |
 | compositing-2 | 43 | 0 | 0 |
 | css-align-3 | 738 | 5 | 18 |
+| css-animations-1 | 289 | 6 | 22 |
 | css-backgrounds-3 | 1506 | 27 | 245 |
 | css-box-3 | 202 | 6 | 6 |
 | css-break-3 | 96 | 0 | 0 |
@@ -633,7 +636,7 @@ At WPT bc5ea7a9006b, made by import-wpt.mjs.
 
 ### Values
 
-41643 calls of the helpers read in 97 directories of css/ (a loop's items and a helper's calls each one); 21890 rows for 305 in-scope properties from 894 files (373 duplicates dropped), 9743 calls on 332 properties out of scope (most: position-area 2541, clip-path 341, shape-outside 271, offset-path 208, will-change 171, mask 159, animation-timing-function 125, animation-range 111), and 316 not read statically:
+41643 calls of the helpers read in 97 directories of css/ (a loop's items and a helper's calls each one); 22207 rows for 314 in-scope properties from 929 files (376 duplicates dropped), 9423 calls on 323 properties out of scope (most: position-area 2541, clip-path 341, shape-outside 271, offset-path 208, will-change 171, mask 159, animation-range 111, text-box 100), and 316 not read statically:
 
 | Why not read | Calls |
 | --- | --- |
@@ -646,6 +649,7 @@ At WPT bc5ea7a9006b, made by import-wpt.mjs.
 | --- | --- | --- | --- | --- | --- | --- |
 | compositing-2 | 2 | 18 | 5 | 18 | 0 | 2 |
 | css-align-3 | 15 | 245 | 242 | 240 | 22 | 12 |
+| css-animations-1 | 9 | 118 | 92 | 95 | 4 | 8 |
 | css-backgrounds-3 | 48 | 489 | 729 | 485 | 43 | 32 |
 | css-box-3 | 10 | 97 | 75 | 26 | 8 | 8 |
 | css-break-3 | 6 | 35 | 18 | 37 | 0 | 6 |

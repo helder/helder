@@ -20,21 +20,26 @@ class CssCanonical {
 		terms = CssShorthands.plain(terms);
 		for (t in terms) if (!symbols(t) || !image(t)) return false;
 		return switch property {
+			// (Animations 1 §3.2: a name's string not empty)
+			case "animation-name": !terms.exists(t -> t.match(Str("")));
 			// (CSS UI 4 §5.1: a cursor's image-set() of URLs only)
 			case "cursor": !terms.exists(t -> switch t {
 					case Func("image-set", args): args.exists(a -> a.match(Func(_, _)) && !a.match(Func("url" | "src", _)));
 					case _: false;
 				});
 			// (Transitions 1 §2.2: a duration not negative; Easing 1 §2.3: steps() at least 1, 2 for jump-none)
-			case "transition" | "transition-timing-function" | "transition-duration":
+			case "transition" | "transition-timing-function" | "transition-duration" | "animation" | "animation-timing-function" | "animation-duration":
 				var ok = true;
 				for (layer in CssText.layers(terms)) {
 					var times = layer.filter(t -> t.match(Dimension(_, "s" | "ms")));
-					if (property != "transition-timing-function" && times.length > 0 && switch times[0] {
+					if (!StringTools.endsWith(property, "-timing-function") && times.length > 0 && switch times[0] {
 						case Dimension(v, _): v < 0;
 						case _: false;
 					}) ok = false;
 					for (t in layer) switch t {
+						// (Easing 2 §3.1: linear() of two stops at least)
+						case Func("linear", args) if (args.filter(a -> a.match(Delim(","))).length < 1): ok = false;
+						case Func("steps", [Number(n, _)]) | Func("steps", [Number(n, _), Delim(","), _]) if (Math.isNaN(n)): ok = false;
 						case Func("steps", [Number(n, _), Delim(","), Keyword("jump-none")]) if (n < 2): ok = false;
 						case Func("steps", [Number(n, _)]) | Func("steps", [Number(n, _), Delim(","), _]) if (n < 1): ok = false;
 						case _:
@@ -219,8 +224,14 @@ class CssCanonical {
 					case Func("hue-rotate", [Number(0, _)]): Func("hue-rotate", [Dimension(0, "deg")]);
 					case _: t;
 				}];
+			// (Animations 1 §3.2: a name's string the ident it spells, but none and the CSS-wide keywords)
+			case "animation-name":
+				[for (t in terms) switch t {
+					case Str(s) if (!["none", "initial", "inherit", "unset", "revert", "revert-layer", "default"].contains(s.toLowerCase())): Ident(s);
+					case _: t;
+				}];
 			// (Easing 1 §2.3: step-start and step-end as steps(); end, the default, left out)
-			case "transition-timing-function":
+			case "transition-timing-function" | "animation-timing-function":
 				[for (t in terms) switch t {
 					case Keyword("step-start"): Func("steps", [Number(1, true), Delim(","), Keyword("start")]);
 					case Keyword("step-end"): Func("steps", [Number(1, true)]);

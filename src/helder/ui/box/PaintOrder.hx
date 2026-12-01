@@ -412,6 +412,23 @@ class PaintOrder {
 		return ctxBounds[k] - dx > x1 || ctxBounds[k + 1] - dy > y1 || ctxBounds[k + 2] - dx < x0 || ctxBounds[k + 3] - dy < y0;
 	}
 
+	// A box's layers given its new style's opacity and transform: false where that isn't a patch (it becomes a
+	// layer or stops being one, its opacity crosses 1, its transform comes or goes: the order made again)
+	public function relayer(b:Box, s:BoxStyle):Bool {
+		var found = false;
+		for (k in 1...kinds.length) {
+			var id = layerFragment[k];
+			if (kinds[k] != LAYER || id < 0 || f.box(id) != b) continue;
+			var at = f.absolute(id);
+			var m = s.transformed ? Transforms.matrix(s, at.x, at.y, f.width(id), f.height(id)) : null;
+			if ((m == null) != (matrices[k] == null) || (s.opacity < 1) != (alphas[k] < 1)) return false;
+			alphas[k] = s.opacity;
+			matrices[k] = m;
+			found = true;
+		}
+		return found;
+	}
+
 	function push(kind:Int, alpha:Float, m:Null<Matrix>, rect:Null<Array<Float>>, frag:Int):Int {
 		parents.push(state);
 		kinds.push(kind);

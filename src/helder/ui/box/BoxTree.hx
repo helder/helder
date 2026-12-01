@@ -28,7 +28,9 @@ typedef BoxTreeOptions = {
 	?paged:Bool,
 	// a replaced content's box drawn again, laid out again (DocumentView's)
 	?shown:Box->Void,
-	?sized:Box->Void
+	?sized:Box->Void,
+	// an element's style as its boxes are made: the style it shows (DocumentView's motion: its animations)
+	?styled:(el:Element, now:BoxStyle) -> BoxStyle
 }
 
 // The box tree of a document (CSS 2.1 §9.2, Display 3 §2): each element's
@@ -45,6 +47,7 @@ class BoxTree {
 	public var count(default, null) = 0;
 
 	final shown:Null<Box->Void>;
+	final styled:Null<(el:Element, now:BoxStyle) -> BoxStyle>;
 	final sized:Null<Box->Void>;
 	final styles:DocumentStyles.BoxStyles;
 	final contexts:Contexts;
@@ -75,6 +78,7 @@ class BoxTree {
 		svg = options.svg;
 		paged = options.paged ?? false;
 		shown = options.shown;
+		styled = options.styled;
 		sized = options.sized;
 		counters = styles.counting(options.counters);
 		var out = [];
@@ -200,7 +204,7 @@ class BoxTree {
 	}
 
 	inline function style(el:Element):BoxStyle
-		return styles.style(el);
+		return styled == null ? styles.style(el) : styled(el, styles.style(el));
 
 	function note(what:String)
 		if (!pending.contains(what)) pending.push(what);

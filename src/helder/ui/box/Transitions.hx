@@ -34,6 +34,10 @@ class Transitions implements DocumentView.DocumentMotion {
 	public function shown(el:Element):Null<BoxStyle>
 		return showing.get(el);
 
+	// (its boxes made again: the style its transitions show)
+	public function styled(el:Element, now:BoxStyle):BoxStyle
+		return showing.get(el) ?? now;
+
 	public function restyled(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle {
 		var s = inherit(el, ease(el, old, now));
 		if (s != now) showing.set(el, s) else showing.remove(el);

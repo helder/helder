@@ -23,6 +23,7 @@ private inline final SHEET = '@namespace svg url(http://www.w3.org/2000/svg);
 	@page :first { margin: 2cm; @top-center { content: "x" } }
 	@font-face { font-family: X; src: url(x.woff2) format("woff2") }
 	@property --tint { syntax: "<color> | none"; inherits: false; initial-value: color-mix(in srgb, red, blue) }
+	@keyframes spin { from, 50% { transform: rotate(0deg); animation-timing-function: ease-in } to { transform: rotate(1turn) } }
 	@counter-style thumbs { system: cyclic; symbols: "👍" }
 	li { list-style: square inside; background: url(a.png) no-repeat 0 0 / cover, linear-gradient(to right, red, blue) }
 	p { margin-left: -0.333333333333em; opacity: 1e-3; line-height: 1.15 }';

@@ -112,9 +112,12 @@ class CssComputed {
 			case "font-feature-settings" | "font-variation-settings": features(out);
 			case "font-palette": [for (t in out) CssCanonical.paletteMix(t)];
 			case "filter" | "backdrop-filter": [for (t in out) filter(t)];
+			// (auto: 0s, a time-driven animation's, Animations 2 §2.4)
+			case "animation-duration": [for (t in out) t.match(Keyword("auto")) ? Dimension(0, "s") : t];
 			// (a number of steps at least 1, 2 for jump-none, Easing 1 §2.3)
-			case "transition-timing-function":
+			case "transition-timing-function" | "animation-timing-function":
 				[for (t in out) switch t {
+					case Func("linear", args): linear(args);
 					case Func("steps", [Number(n, i), Delim(","), Keyword(p)]): Func("steps", [Number(Math.max(p == "jump-none" ? 2 : 1, n), i), Delim(","), Keyword(p)]);
 					case Func("steps", [Number(n, i)]): Func("steps", [Number(Math.max(1, n), i)]);
 					case _: t;
@@ -347,4 +350,48 @@ class CssComputed {
 			case Dimension(v, "px") if (v > 1): Dimension(Math.ffloor(v), "px");
 			case _: t;
 		}
+
+	// (linear()'s computed form, Easing 2 §3.1: each stop one point a percentage, the first at 0% and the last at 100%
+	// where none is given, none before the one before it, those between two given spread evenly)
+	static function linear(args:Array<CssTerm>):CssTerm {
+		var points:Array<{out:CssTerm, at:Null<Float>}> = [], stop:Array<CssTerm> = [];
+		function close() {
+			var out:Null<CssTerm> = null, at:Array<Float> = [];
+			for (x in stop) switch x {
+				case Percentage(p) | Calc(Value(p, "%"), _, _): at.push(p);
+				case _: out = x;
+			}
+			if (out == null) return;
+			if (at.length == 0) points.push({out: out, at: null}) else for (p in at) points.push({out: out, at: p});
+			stop = [];
+		}
+		for (a in args) if (a.match(Delim(","))) close() else stop.push(a);
+		close();
+		if (points.length == 0) return Func("linear", args);
+		if (points[0].at == null) points[0].at = 0;
+		if (points[points.length - 1].at == null) points[points.length - 1].at = 100;
+		var most = points[0].at;
+		for (p in points) if (p.at != null) {
+			if (p.at < most) p.at = most;
+			most = p.at;
+		}
+		var k = 1;
+		while (k < points.length) {
+			if (points[k].at != null) {
+				k++;
+				continue;
+			}
+			var a = k - 1, b = k;
+			while (points[b].at == null) b++;
+			for (j in a + 1...b) points[j].at = points[a].at + (points[b].at - points[a].at) * (j - a) / (b - a);
+			k = b;
+		}
+		var out:Array<CssTerm> = [];
+		for (k in 0...points.length) {
+			if (k > 0) out.push(Delim(","));
+			out.push(points[k].out);
+			out.push(Percentage(points[k].at));
+		}
+		return Func("linear", out);
+	}
 }

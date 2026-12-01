@@ -180,6 +180,16 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 		return reaches(a, b) ? DocumentView.ORDER : DocumentView.PAINT;
 	}
 
+	public function composites(old:BoxStyle, now:BoxStyle):Bool {
+		var a = old.css, b = now.css;
+		if ((cast a.impact(b) : Int) != (cast helder.css.CssProperties.CssImpact.Composite : Int)) return false;
+		// (filters, blending and isolation aren't a layer's state)
+		for (p in LAYERED) if (a.terms(p) != b.terms(p) && CssIntern.key(a.terms(p)) != CssIntern.key(b.terms(p))) return false;
+		return true;
+	}
+
+	static final LAYERED:Array<CssProperty> = [Filter, BackdropFilter, MixBlendMode, Isolation];
+
 	public function same(box:BoxStyle, old:BoxStyle):Bool
 		return box.css == old.css;
 

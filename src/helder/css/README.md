@@ -719,7 +719,10 @@ styles.pages;                              // @page rules: selectors, declaratio
   independent, else no rule) computed by their syntax (`1em` a `<length>`
   in px, a `<color>` resolved, as getComputedStyle has them), one not of
   it invalid at computed-value time, not inherited where `inherits:
-  false`, their initial value where none is set, then the value computed as
+  false`, their initial value where none is set; `@keyframes` collected by
+  name (CssStyles.keyframes, the last of a name's), a keyframe's declarations
+  computed on an element by CssResolver.keyframe (its units, var() and
+  currentcolor its own) for helder.ui.box.Animations to run; then the value computed as
   CssComputed does with the element's font size (font properties' em
   their parent's), the root's, the media's size and the colour
   (currentcolor in color itself the inherited colour); and what needs the

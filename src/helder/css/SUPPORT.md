@@ -6,8 +6,8 @@ WPT results: each property's value tests (parsing, computed values, shorthands) 
 Compat (vendor prefixes, WebKit's compat properties): ignored quietly, as browsers ignore what they don't know.
 In CSS a program compiles, planned and out are build errors; in a package's or a generator's CSS, warnings
 
-Properties: 331 supported, 384 planned, 42 out, 71 compat;
-169 of the supported held by the closed world (StyleModule), 162 not yet.
+Properties: 340 supported, 375 planned, 42 out, 71 compat;
+169 of the supported held by the closed world (StyleModule), 171 not yet.
 
 ## Properties
 
@@ -82,24 +82,24 @@ Properties: 331 supported, 384 planned, 42 out, 71 compat;
 
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|
-| `animation` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-direction` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-fill-mode` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-iteration-count` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-name` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-play-state` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-timing-function` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation` | supported | no | 33/37 |  |  |
+| `animation-delay` | supported | no | 14/25 |  |  |
+| `animation-direction` | supported | no | 11/11 |  |  |
+| `animation-duration` | supported | no | 17/25 |  |  |
+| `animation-fill-mode` | supported | no | 11/11 |  |  |
+| `animation-iteration-count` | supported | no | 12/13 |  |  |
+| `animation-name` | supported | no | 64/64 |  |  |
+| `animation-play-state` | supported | no | 9/9 |  |  |
+| `animation-timing-function` | supported | no | 118/122 |  |  |
 
 ### css-animations-2
 
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|
-| `animation-composition` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-delay` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-delay-end` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-delay-start` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-duration` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-timeline` | planned |  |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation-composition` | planned |  |  |  | animations' composition and timelines, animation-delay-start and -end, and the Web Animations API's objects (element.getAnimations(), CSSAnimation's pause(), play(), currentTime): not yet (animations run on the document's clock, replacing) |
+| `animation-delay-end` | planned |  |  |  | animations' composition and timelines, animation-delay-start and -end, and the Web Animations API's objects (element.getAnimations(), CSSAnimation's pause(), play(), currentTime): not yet (animations run on the document's clock, replacing) |
+| `animation-delay-start` | planned |  |  |  | animations' composition and timelines, animation-delay-start and -end, and the Web Animations API's objects (element.getAnimations(), CSSAnimation's pause(), play(), currentTime): not yet (animations run on the document's clock, replacing) |
+| `animation-timeline` | planned |  |  |  | animations' composition and timelines, animation-delay-start and -end, and the Web Animations API's objects (element.getAnimations(), CSSAnimation's pause(), play(), currentTime): not yet (animations run on the document's clock, replacing) |
 
 ### css-backgrounds-3
 
@@ -718,7 +718,7 @@ Reftests in css/css-gcpm: 0/20 pass.
 
 ### css-page-3
 
-Reftests in css/css-page: 177/203 pass.
+Reftests in css/css-page: 178/203 pass.
 
 | Property | Status | Closed world | Value tests | Reftests | Why |
 |---|---|---|---|---|---|
@@ -1288,7 +1288,7 @@ Reftests in css/css-page: 177/203 pass.
 | `@function` | planned |  | mixins and functions: not yet |
 | `@historical-forms` | supported |  |  |
 | `@import` | supported |  |  |
-| `@keyframes` | planned |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `@keyframes` | supported |  |  |
 | `@layer` | supported |  |  |
 | `@left-bottom` | supported |  |  |
 | `@left-middle` | supported |  |  |
@@ -1699,7 +1699,7 @@ Reftests in css/css-page: 177/203 pass.
 
 ## Supported, not held by the closed world
 
-162 supported properties StyleModule doesn't compile into a Style yet: a CSS module or literal style using one opens the
+171 supported properties StyleModule doesn't compile into a Style yet: a CSS module or literal style using one opens the
 world, read by the cascade when the program runs (World, the dom agent's step). The number falls as StyleModule holds them.
 
-`-helder-backdrop`, `-helder-material`, `-helder-material-spacing`, `-helder-material-tint`, `-helder-scrollbar`, `accent-color`, `alignment-baseline`, `all`, `appearance`, `backdrop-filter`, `background-attachment`, `background-clip`, `background-image`, `background-origin`, `background-position`, `background-position-x`, `background-position-y`, `background-repeat`, `background-size`, `baseline-shift`, `baseline-source`, `block-ellipsis`, `bookmark-label`, `bookmark-level`, `bookmark-state`, `border-block`, `border-block-color`, `border-block-end-color`, `border-block-end-style`, `border-block-start-color`, `border-block-start-style`, `border-block-style`, `border-collapse`, `border-end-end-radius`, `border-end-start-radius`, `border-image`, `border-image-outset`, `border-image-repeat`, `border-image-slice`, `border-image-source`, `border-image-width`, `border-inline`, `border-inline-color`, `border-inline-end-color`, `border-inline-end-style`, `border-inline-start-color`, `border-inline-start-style`, `border-inline-style`, `border-spacing`, `border-start-end-radius`, `border-start-start-radius`, `box-decoration-break`, `box-shadow-blur`, `box-shadow-color`, `box-shadow-offset`, `box-shadow-position`, `box-shadow-spread`, `break-after`, `break-before`, `break-inside`, `caption-side`, `clear`, `clip`, `contain`, `contain-intrinsic-block-size`, `contain-intrinsic-height`, `contain-intrinsic-inline-size`, `contain-intrinsic-size`, `contain-intrinsic-width`, `content`, `content-visibility`, `continue`, `counter-increment`, `counter-reset`, `counter-set`, `empty-cells`, `fill`, `fill-opacity`, `fill-rule`, `filter`, `float`, `font`, `font-kerning`, `font-language-override`, `font-optical-sizing`, `font-palette`, `font-size-adjust`, `font-stretch`, `font-synthesis`, `font-synthesis-position`, `font-synthesis-small-caps`, `font-synthesis-style`, `font-synthesis-weight`, `font-variant`, `font-variant-alternates`, `font-variant-caps`, `font-variant-east-asian`, `font-variant-emoji`, `font-variant-ligatures`, `font-variant-position`, `font-variation-settings`, `font-width`, `grid`, `grid-column-end`, `grid-column-start`, `grid-row-end`, `grid-row-start`, `grid-template`, `image-orientation`, `isolation`, `line-break`, `list-style-image`, `list-style-position`, `marker-side`, `max-lines`, `mix-blend-mode`, `object-fit`, `object-position`, `orphans`, `page`, `page-break-after`, `page-break-before`, `page-break-inside`, `quotes`, `rotate`, `scale`, `stop-color`, `stop-opacity`, `string-set`, `stroke`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-opacity`, `stroke-width`, `tab-size`, `table-layout`, `text-align-all`, `text-align-last`, `text-decoration-style`, `text-emphasis`, `text-emphasis-color`, `text-emphasis-position`, `text-emphasis-style`, `text-indent`, `text-justify`, `text-shadow`, `text-underline-position`, `text-wrap-style`, `transform-box`, `transform-origin`, `transition-behavior`, `transition-delay`, `transition-duration`, `transition-property`, `transition-timing-function`, `translate`, `unicode-bidi`, `white-space-collapse`, `widows`
+`-helder-backdrop`, `-helder-material`, `-helder-material-spacing`, `-helder-material-tint`, `-helder-scrollbar`, `accent-color`, `alignment-baseline`, `all`, `animation`, `animation-delay`, `animation-direction`, `animation-duration`, `animation-fill-mode`, `animation-iteration-count`, `animation-name`, `animation-play-state`, `animation-timing-function`, `appearance`, `backdrop-filter`, `background-attachment`, `background-clip`, `background-image`, `background-origin`, `background-position`, `background-position-x`, `background-position-y`, `background-repeat`, `background-size`, `baseline-shift`, `baseline-source`, `block-ellipsis`, `bookmark-label`, `bookmark-level`, `bookmark-state`, `border-block`, `border-block-color`, `border-block-end-color`, `border-block-end-style`, `border-block-start-color`, `border-block-start-style`, `border-block-style`, `border-collapse`, `border-end-end-radius`, `border-end-start-radius`, `border-image`, `border-image-outset`, `border-image-repeat`, `border-image-slice`, `border-image-source`, `border-image-width`, `border-inline`, `border-inline-color`, `border-inline-end-color`, `border-inline-end-style`, `border-inline-start-color`, `border-inline-start-style`, `border-inline-style`, `border-spacing`, `border-start-end-radius`, `border-start-start-radius`, `box-decoration-break`, `box-shadow-blur`, `box-shadow-color`, `box-shadow-offset`, `box-shadow-position`, `box-shadow-spread`, `break-after`, `break-before`, `break-inside`, `caption-side`, `clear`, `clip`, `contain`, `contain-intrinsic-block-size`, `contain-intrinsic-height`, `contain-intrinsic-inline-size`, `contain-intrinsic-size`, `contain-intrinsic-width`, `content`, `content-visibility`, `continue`, `counter-increment`, `counter-reset`, `counter-set`, `empty-cells`, `fill`, `fill-opacity`, `fill-rule`, `filter`, `float`, `font`, `font-kerning`, `font-language-override`, `font-optical-sizing`, `font-palette`, `font-size-adjust`, `font-stretch`, `font-synthesis`, `font-synthesis-position`, `font-synthesis-small-caps`, `font-synthesis-style`, `font-synthesis-weight`, `font-variant`, `font-variant-alternates`, `font-variant-caps`, `font-variant-east-asian`, `font-variant-emoji`, `font-variant-ligatures`, `font-variant-position`, `font-variation-settings`, `font-width`, `grid`, `grid-column-end`, `grid-column-start`, `grid-row-end`, `grid-row-start`, `grid-template`, `image-orientation`, `isolation`, `line-break`, `list-style-image`, `list-style-position`, `marker-side`, `max-lines`, `mix-blend-mode`, `object-fit`, `object-position`, `orphans`, `page`, `page-break-after`, `page-break-before`, `page-break-inside`, `quotes`, `rotate`, `scale`, `stop-color`, `stop-opacity`, `string-set`, `stroke`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-opacity`, `stroke-width`, `tab-size`, `table-layout`, `text-align-all`, `text-align-last`, `text-decoration-style`, `text-emphasis`, `text-emphasis-color`, `text-emphasis-position`, `text-emphasis-style`, `text-indent`, `text-justify`, `text-shadow`, `text-underline-position`, `text-wrap-style`, `transform-box`, `transform-origin`, `transition-behavior`, `transition-delay`, `transition-duration`, `transition-property`, `transition-timing-function`, `translate`, `unicode-bidi`, `white-space-collapse`, `widows`

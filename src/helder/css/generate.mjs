@@ -93,15 +93,20 @@ for (const [key, list] of [['atRules', css.atrules], ['selectors', css.selectors
 const syntax = p => scope.overrides[p.name]?.syntax ?? p.syntax ?? null
 const chosen = [...module.keys()].sort().map(name => {
   const p = properties.get(name)
-  for (const l of p.longhands ?? []) if (!module.has(l)) throw Error(`${name}'s longhand ${l} is out of scope`)
+  // (an override's longhands and initial value: a level's whose later one webref has, Animations 1's animation-delay)
+  const longhands = scope.overrides[name]?.longhands ?? p.longhands ?? []
+  for (const l of longhands) if (!module.has(l)) throw Error(`${name}'s longhand ${l} is out of scope`)
   if (p.legacyAliasOf && !module.has(p.legacyAliasOf)) throw Error(`${name} aliases ${p.legacyAliasOf}, out of scope`)
+  // (an override's definition parts over webref's)
+  const o = scope.overrides[name] ?? {}
+  const inherited = o.inherited ?? p.inherited
   return {
-    name, module: module.get(name), href: scope.overrides[name]?.href ?? p.href,
-    syntax: syntax(p), initial: p.initial ?? null,
-    inherited: /^yes\b/.test(p.inherited ?? '') ? true : /^no\b/.test(p.inherited ?? '') ? false : null,
-    appliesTo: p.appliesTo ?? null, percentages: p.percentages ?? null,
-    computed: p.computedValue ?? null, animation: p.animationType ?? null,
-    longhands: p.longhands ?? [], alias: p.legacyAliasOf ?? null
+    name, module: module.get(name), href: o.href ?? p.href,
+    syntax: syntax(p), initial: o.initial ?? p.initial ?? null,
+    inherited: /^yes\b/.test(inherited ?? '') ? true : /^no\b/.test(inherited ?? '') ? false : null,
+    appliesTo: o.appliesTo ?? p.appliesTo ?? null, percentages: o.percentages ?? p.percentages ?? null,
+    computed: o.computedValue ?? p.computedValue ?? null, animation: o.animationType ?? p.animationType ?? null,
+    longhands, alias: p.legacyAliasOf ?? null
   }
 })
 // (a legacy name has its property's definition; a shorthand inherits as all its longhands do)

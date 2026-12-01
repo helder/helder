@@ -12,8 +12,8 @@ class HtmlOpen {
 	@:world.links("the cascade, every tag")
 	@:world.opens("the cascade")
 	public static function use() {
-		// (the cascade's styles ease as their transitions say)
-		helder.ui.box.DocumentView.motions = v -> new helder.ui.box.Transitions(v);
+		// (the cascade's styles ease as their transitions say, and run their animations over them)
+		helder.ui.box.DocumentView.motions = v -> new helder.ui.box.Animations(v, new helder.ui.box.Transitions(v));
 		if (Page.opener == null) Page.openWorld(cascade);
 	}
 
