@@ -261,7 +261,13 @@ class DocumentView {
 			root = -1;
 			tailOf = null;
 		}
-		return lay();
+		var f = lay();
+		// (the lazy images it shows now loaded before its frame, laid out again with them: not empty a frame first)
+		if (near()) {
+			relayout = false;
+			f = lay();
+		}
+		return f;
 	}
 
 	// what to do when it changed without a change of its document: a replaced content drawn again (its
@@ -291,6 +297,24 @@ class DocumentView {
 		relayout = true;
 		if (onChange != null) onChange();
 	}
+
+	// (the lazy images (loading=lazy) within a margin of the viewport, 1250 px
+	// as Chromium's on a fast connection: loaded, laid out again, sized; those
+	// past a long document's cut not yet)
+	function near():Bool {
+		if (tree == null || tree.lazy.length == 0 || root < 0) return false;
+		var top = viewport[1] - LAZY_MARGIN, bottom = viewport[1] + viewHeight + LAZY_MARGIN, k = 0, any = false;
+		while (k < tree.lazy.length) {
+			var f = fragmentOf(tree.lazy[k].box), y = f < 0 ? 0.0 : fragments.absolute(f).y;
+			if (f >= 0 && y <= bottom && y + fragments.height(f) >= top) {
+				tree.loadLater(k);
+				any = true;
+			} else k++;
+		}
+		return any;
+	}
+
+	static inline var LAZY_MARGIN = 1250;
 
 	// (laid out again at the next update: a replaced content resized)
 	var relayout = false;
@@ -746,6 +770,7 @@ class DocumentView {
 		return changes == null ? 0 : changes.count;
 
 	public function update():Int {
+		near();
 		var c = changes;
 		if (relayout && tree != null) {
 			relayout = false;

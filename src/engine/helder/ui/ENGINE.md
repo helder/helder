@@ -532,6 +532,18 @@ value records and one text), WebKit's InlineDisplay::Content (its lines
 and boxes per inline content). Not taken: a native arena (would need
 `hxmc.unsafe` in helder.ui.box; GC'd number columns get most of it),
 helder.scoped (frees at a scope's end, layout's results outlive it).
+Images (the user's, 2026-12-01): an img's source chosen by its srcset,
+sizes and picture at the window's pixel ratio (ImageSource), loading=lazy
+(loaded within 1250 px of the viewport, those in view before the first
+frame), then decode at display size. Decoded pixels released once uploaded
+(decoded again from the file) is parked: they are a quarter of what is
+live and a few ms of a full collection (helder-browser, 1100x800 at 2x, a
+full collection 12-15 s after load): Zen Garden 221 58 MB live, 11.4 MB
+pixels in 1 bitmap, full collection 7-11 ms; codeurs.be 91 MB, 24.8 MB in
+6, 11 ms; Wikipedia's Kitesurfing 64 MB, 17.8 MB in 43, 16 ms (longest
+pause 20 ms). The heap's peaks before a collection (112-213 MB) are
+garbage, the old space grown to about 3x what is live: the allocators per
+interaction are the next item.
 For hxmc: the census does not compile in this nightly
 (hxmc/rt/Census.hx reads raw memory without `@:hxmc.unsafe` on its
 class); patched locally for these numbers, not committed.

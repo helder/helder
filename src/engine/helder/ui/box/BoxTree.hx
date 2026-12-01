@@ -55,6 +55,8 @@ class BoxTree {
 	final pick:Null<Element->Null<String>>;
 	// (the images a srcset or a picture chose, and what: chosen again at another width or pixel ratio, repick)
 	final picked:Array<{box:Box, el:Element, url:Null<String>}> = [];
+	// the images loading=lazy left for later: their boxes and URLs (loadLater takes one)
+	public final lazy:Array<{box:Box, url:Null<String>}> = [];
 	public final counters:helder.css.CssCounting;
 	// paged: each running element (its name, its boxes, where it was: a RUNNING holder, null when inline-level)
 	public final running:Array<{name:String, box:Box, holder:Null<Box>}> = [];
@@ -307,7 +309,13 @@ class BoxTree {
 					return;
 				}
 				if (el.namespaceURI == SVG) b.svg = styles.svg(el)
-				else if (b.flags & Box.EMBEDDED_DOCUMENT == 0) source(b, chosen(b, el));
+				else if (b.flags & Box.EMBEDDED_DOCUMENT == 0) {
+					var url = chosen(b, el);
+					// (loading=lazy on a screen: its box laid out empty (its width and height attributes' size) till
+					// it nears the viewport, DocumentView.near; on pages every one)
+					var loading = el.localName == "img" && !paged ? el.getAttribute("loading") : null;
+					if (loading != null && loading.toLowerCase() == "lazy") lazy.push({box: b, url: url}) else source(b, url);
+				}
 				if (b.image == null && b.svg == null && el.localName == "object") {
 					contents(el, s, out);
 					return;
@@ -814,6 +822,12 @@ class BoxTree {
 			var url = pick(p.el);
 			if (url == p.url) continue;
 			p.url = url;
+			// (one not loaded yet: its URL the one it will load)
+			var later = Lambda.find(lazy, l -> l.box == p.box);
+			if (later != null) {
+				later.url = url;
+				continue;
+			}
 			p.box.image = null;
 			p.box.svg = null;
 			source(p.box, url);
@@ -821,6 +835,14 @@ class BoxTree {
 			any = true;
 		}
 		return any;
+	}
+
+	// A lazy image loaded (lazy's kth), its box laid out again (sized).
+	public function loadLater(k:Int) {
+		var l = lazy[k];
+		lazy.splice(k, 1);
+		source(l.box, l.url);
+		if (sized != null && (l.box.image != null || l.box.svg != null)) sized(l.box);
 	}
 
 	function source(b:Box, url:Null<String>) {

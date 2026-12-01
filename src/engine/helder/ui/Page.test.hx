@@ -155,6 +155,25 @@ function tests() {
 			page.update();
 			equals([first.join(","), loaded[loaded.length - 1]], ["https://x.test/i?w=1200", "https://x.test/i?w=640"]);
 		});
+		test("lazy images loaded as a scroll nears them, laid out at their size then", () -> {
+			var loaded = [];
+			var page = new Page(400, 300, null, {
+				url: "https://x.test/",
+				image: u -> {
+					loaded.push(u);
+					return new helder.canvas.Bitmap(40, 20);
+				}
+			}, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = '<style>body { margin: 0 } img { display: block }</style><img src="/a" loading=lazy><div style="height: 4000px"></div><img id=b src="/b" loading=lazy><img src="/c">';
+			page.update();
+			var first = loaded.copy();
+			page.scrollTo(0, 3000);
+			page.update();
+			var b = @:privateAccess page.view.boxesOf(page.document.getElementById("b"))[0];
+			equals([first.join(","), loaded.join(","), Std.string(@:privateAccess page.view.fragments.height(page.view.fragmentOf(b)))],
+				// (the eager one as the tree is made, the lazy one in view after its layout, before the frame)
+				["https://x.test/c,https://x.test/a", "https://x.test/c,https://x.test/a,https://x.test/b", "20"]);
+		});
 		test("the open world's cascade: the document's own sheets, one inserted later, a grid", () -> {
 			var page = new Page(300, 200, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;
