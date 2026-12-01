@@ -37,6 +37,8 @@ class Css {
 		// (BLESS=1: gcpm-manifest.json's pending cases)
 		exe("bin/css/CssGcpmCheck", cps(["src", "tests/css"]).concat(["-main", "CssGcpmCheck"]));
 		run(exePath("bin/css/CssGcpmCheck", HOST), []);
+		// (what CSS helder supports beside its WPT results, SUPPORT.md: a supported property without a passing case fails)
+		run(NODE, ["src/helder/css/support.mjs"]);
 		themes();
 		modules();
 	}
@@ -137,6 +139,8 @@ class Css {
 		if (laneArgs.length == 0) {
 			paged();
 			boxConformance();
+			// (SUPPORT.md again from the results: the reftests' help links read from the checkout)
+			run(NODE, ["src/helder/css/support.mjs"]);
 		}
 	}
 

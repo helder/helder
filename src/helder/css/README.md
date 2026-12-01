@@ -422,27 +422,37 @@ them as any other:
 
 Rendering them is the port's (helder.ui onto helder.dom).
 
-scope.json lists the properties in scope under their module, and every
-other webref property is out, by its spec (`outSpecs`) or by name (`out`),
-each with why; the generator fails on a property it can't place, a
-longhand or alias out of scope, or a type no definition gives.
-manifest.json has the package's hash and the counts. Out are 601:
+scope.json is what CSS helder supports, for apps: every property, at-rule,
+selector (pseudo-classes and elements) and value function of @webref/css
+is supported, planned (with what's missing) or out (with why). Supported
+properties are listed under their module (`modules`: the ones the grammar
+tables are generated for); the rest are planned or out by name (`planned`,
+`out`) or by spec (`plannedSpecs`, `outSpecs`); at-rules, selectors and
+functions in `atRules`, `selectors` and `functions`. Vendor prefixes and
+WebKit's compat properties are `compat`, ignored quietly as browsers ignore
+what they don't know. The generator fails on anything it can't place, a
+longhand or alias out of scope, or a type no definition gives, and writes
+support.json, the registry flat (a code per name, the reasons apart).
+manifest.json has the package's hash and the counts by status.
 
-| Out | Properties |
-| --- | --- |
-| -webkit- aliases and WebKit's compat properties | 68 |
-| logical properties, writing modes (deferred) | 72 |
-| animation, transitions, view transitions, will-change: a page is still | 55 |
-| scrolling, line clamping, overflow 4 | 56 |
-| SVG's presentation properties, fill and stroke | 52 |
-| Borders 4 (corner shapes, partial borders), Backgrounds 4, Gaps 1's decorations | 86 |
-| interaction (UI 4's carets, cursors, appearance; spatial navigation; reading order; the top layer) | 27 |
-| masking (CSS 2.1's `clip` is in), filters, blending, containment | 30 |
-| multicol, footnotes, regions, shapes and exclusions, forms, `@container` (deferred) | 29 |
-| speech | 19 |
-| Text 4 and 5, Text Decoration 4, Inline 3 past `line-height` and `vertical-align` | 37 |
-| Sizing 4, Transforms 2 (3D, `translate`/`rotate`/`scale`), anchor positioning, motion paths | 33 |
-| `image-rendering`, `image-resolution` and Images 5, ruby, MathML, line grids, color schemes, palettes, HDR, page floats past CSS 2.1's, zoom, the rest of the next levels | 37 |
+**What isn't supported is an error.** `CssSupport.check(rules, file, text,
+thirdParty)` is a sheet's uses of what support.json doesn't call
+supported: in CSS a program compiles (CSS modules, CssTheme's sheets,
+literal styles in markup), a build error at each use, at its line and
+column; in a package's or a generator's CSS (under `node_modules`, or a
+file that starts with a `/*!` banner, as Tailwind's output does), one
+warning per feature with how often it's used. CSS read when a program runs
+is not checked: what it doesn't know is dropped, as browsers do.
+Custom properties' values and descriptors (`@font-face`'s, `@page`'s) are
+not checked.
+
+**SUPPORT.md** is the registry beside the WPT results, written by
+support.mjs, which the css and css-reftests lanes run: per module and
+property its status, its value tests' passes and the reftests that name it
+in a `<link rel=help>`; the at-rules, selectors and functions too. A
+property marked supported without a passing case fails the lane, unless
+scope.json's `testedElsewhere` says where it is tested (SVG painting by the
+svg lane, the GCPM ones by the css lane's gcpm part).
 
 ## Value grammars
 
