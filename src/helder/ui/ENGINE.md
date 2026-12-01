@@ -360,6 +360,23 @@ Glass ported); otherwise a module only that target imports
    public decided by one marker; the `*/TypeScript.hx` manifests deleted;
    `CssModule.defineTypeScript` a World fact.
 
+**Right after part 3, the system's layers ported from main** (the user's,
+2026-12-01; port first, about 6,000 lines deleted with the node world):
+LayerSplit and LayerPlane (a frame split in paint order into the system's
+layers, each buffer's damage history), then platform/apple's Core
+Animation layers and LayerViews and the web's, the others (Android's
+SurfaceControl, DirectComposition, Wayland subsurfaces) ported and
+type-checked. On dom they map so: the page's document and scroll-container
+layers are main's top-level scrollers; elements animating transform or
+opacity are its movers; `<video>` and native views are LayerSlots. Video
+stays drawn by helder by default (VideoTexture: every CSS effect applies,
+as in a browser), and is promoted to the system's video layer
+(AVSampleBufferDisplayLayer and the others: zero copy, HDR, smooth while
+the program is busy) automatically, as browsers promote to overlays, where
+its effects allow it (no filter or blend, an axis-aligned transform, a
+clip the system can do, opacity), and taken back to the texture when they
+don't; no `layer` attribute.
+
 **After it, the web shape one library at a time** (each its own item):
 `fetch` over the platform HTTP stacks (NSURLSession, WinHTTP, Android's,
 the browser's; TlsSocket where there is none); `crypto.subtle` over the
