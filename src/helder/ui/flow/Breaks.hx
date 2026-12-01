@@ -311,11 +311,20 @@ class Breaks implements Fragmentation.Fragmentainer {
 		var v = value(b, "before");
 		if (forced(v)) return v;
 		var c = b.first;
-		while (c != null && (c.floating || c.absolute || !c.blockLevel)) c = c.next;
+		// (a table's first row group and row too, Break 3 §3.1: their forced break before the table's; its columns not)
+		while (c != null && (c.floating || c.absolute || !c.blockLevel && !rowish(c) || column(c))) c = c.next;
 		if (c == null) return v;
 		var inner = starting(c);
 		return forced(inner) || v == "auto" ? inner : v;
 	}
+
+	static inline function rowish(c:Box):Bool {
+		var p = c.style.part;
+		return p >= BoxStyle.ROW_GROUP && p <= BoxStyle.ROW;
+	}
+
+	static inline function column(c:Box):Bool
+		return c.style.part == BoxStyle.COLUMN || c.style.part == BoxStyle.COLUMN_GROUP;
 
 	static function previous(c:Box):Null<Box> {
 		var p = c.parent.first;

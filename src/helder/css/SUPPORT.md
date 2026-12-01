@@ -260,7 +260,7 @@ Reftests in css/css-break: 53/62 pass.
 | `orphans` | supported | no | 11/11 |  |  |
 | `page-break-after` | supported | no |  |  | legacy aliases of break-before and break-after: their reftests are break-*'s (css-break) |
 | `page-break-before` | supported | no |  |  | legacy aliases of break-before and break-after: their reftests are break-*'s (css-break) |
-| `page-break-inside` | supported | no |  | 39/43 |  |
+| `page-break-inside` | supported | no |  | 40/43 |  |
 | `widows` | supported | no | 11/11 |  |  |
 
 ### css-break-4
