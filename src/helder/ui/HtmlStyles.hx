@@ -20,6 +20,8 @@ class HtmlStyles {
 	// (the rules under another class, by their own class; the classes they are under)
 	static final contexts = new Map<String, Array<Context>>();
 	@:allow(helder.ui) static final under = new Map<String, Bool>();
+	// (whether a rule's target is a tag: what a class's change restyles under it every element)
+	static var tagged = false;
 
 	// a module's classes (their names as the class attribute has them) and their Styles
 	public static function module(names:Array<String>, styles:Array<Style>) {
@@ -36,6 +38,7 @@ class HtmlStyles {
 		var mask:Int = state == "hover" ? ElementState.HOVER : state == "pressed" ? ElementState.ACTIVE : state == "focus" ? ElementState.FOCUS : 0;
 		list.push({ancestor: ancestor, state: mask, child: child, style: style, order: count++});
 		under.set(ancestor, true);
+		if (StringTools.startsWith(target, "tag:")) tagged = true;
 		made.clear();
 	}
 
@@ -83,7 +86,7 @@ class HtmlStyles {
 	}
 
 	static function met(el:Element, c:Null<String>):Null<Array<Context>>
-		return c == null || !contexts.iterator().hasNext() ? null : matched(el, c);
+		return !contexts.iterator().hasNext() ? null : matched(el, c ?? "");
 
 	static function keyed(tag:String, c:Null<String>, t:Null<String>, hidden:Bool, met:Null<Array<Context>>):Style {
 		var key = tag + "|" + c + "|" + t + (hidden ? "|h" : "") + (met == null ? "" : "|" + [for (m in met) m.order].join(","));
@@ -111,7 +114,8 @@ class HtmlStyles {
 	// (the rules under another class that el's ancestors meet; null: none)
 	static function matched(el:Element, c:String):Null<Array<Context>> {
 		var out:Null<Array<Context>> = null;
-		for (name in c.split(" ")) {
+		// (its classes', and its tag's: "tag:" and its name)
+		for (name in c.split(" ").concat(["tag:" + el.localName])) {
 			var list = contexts.get(name);
 			if (list != null) for (x in list) if (meets(el, x)) (out ??= []).push(x);
 		}
@@ -129,6 +133,7 @@ class HtmlStyles {
 	}
 
 	@:allow(helder.ui) static function has(el:Element, name:String):Bool {
+		if (StringTools.startsWith(name, "tag:")) return el.localName == name.substr(4);
 		var c = el.getAttribute("class");
 		return c != null && (" " + c + " ").indexOf(" " + name + " ") >= 0;
 	}

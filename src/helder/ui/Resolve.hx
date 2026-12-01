@@ -58,6 +58,10 @@ class Resolve {
 	static final cache = new haxe.ds.ObjectMap<Style, Array<Dynamic>>();
 	static var cached = 0;
 
+	// (an axis's overflow keyword: visible where the other clips is auto, CSS Overflow 3 §3.1)
+	static function axis(o:Null<Overflow>, clips:Bool):String
+		return o == Scroll ? "scroll" : o == Hidden ? "hidden" : clips ? "auto" : "visible";
+
 	public static function of(style:Style, mask:Int, parent:InlineBasicStyle, theme:Theme, kind:Int):BoxStyle {
 		// (states it has no variant for change nothing: one resolution for them all; an ancestor's pointerEvents
 		// None kept, what it inherits)
@@ -284,21 +288,29 @@ class Resolve {
 			case _: html ? "static" : "relative";
 		}
 		var ov = p.overflow, cut = p.textOverflow != null && p.textOverflow != Clip;
-		var bits = (ov != null && ov != Visible ? BoxStyle.CLIPS : 0) | (cut ? BoxStyle.CUTS : 0) | (ov == Scroll ? BoxStyle.SCROLLS : 0)
-			| (ov == Hidden ? BoxStyle.HIDDEN_OVERFLOW : 0) | BoxStyle.VISIBLE | BoxStyle.COLLAPSE
+		// (each axis its own where given, overflow's else)
+		var ox:Null<Overflow> = p.overflowX ?? ov, oy:Null<Overflow> = p.overflowY ?? ov;
+		var clips = ox != null && ox != Visible || oy != null && oy != Visible, scrolls = ox == Scroll || oy == Scroll;
+		var bits = (clips ? BoxStyle.CLIPS : 0) | (cut ? BoxStyle.CUTS : 0) | (scrolls ? BoxStyle.SCROLLS : 0)
+			| (!scrolls && (ox == Hidden || oy == Hidden) ? BoxStyle.HIDDEN_OVERFLOW : 0) | BoxStyle.VISIBLE | BoxStyle.COLLAPSE
 			| (t.wrap == Wrap ? BoxStyle.WRAPS : 0) | (t.dir == Rtl ? BoxStyle.RTL : 0);
 		var opacity = p.opacity ?? 1.0;
 		if (opacity < 1 || p.zIndex != null) bits |= BoxStyle.STACKS;
 		var moved = p.transform != null && !p.transform.isIdentity();
 		if (moved) bits |= BoxStyle.STACKS | BoxStyle.MOVED;
 		s.traits = bits;
-		s.overflowXWord = s.overflowYWord = ov == Scroll ? "scroll" : ov == Hidden ? "hidden" : "visible";
+		s.overflowXWord = axis(ox, clips);
+		s.overflowYWord = axis(oy, clips);
+		// (vertical-align: a keyword, or a length up)
+		var va = p.verticalAlign;
+		if (va != null) @:privateAccess s.aligned = StringTools.endsWith(va, "px") ? {kind: "length", shift: Std.parseFloat(va)} : {kind: va, shift: 0};
 		s.opacityValue = opacity;
 		// (what few boxes have: a z-index, a grid's terms)
 		var rare:Null<helder.ui.box.BoxRare> = null;
 		function rare1():helder.ui.box.BoxRare
 			return rare ??= new helder.ui.box.BoxRare();
 		if (p.zIndex != null) rare1().zIndex = p.zIndex;
+		if (p.listStyleType != null) rare1().listStyleType = p.listStyleType;
 		if (moved) @:privateAccess rare1().transform = p.transform.terms();
 		var kw = sizing(p.width), kmin = sizing(p.minWidth), kmax = sizing(p.maxWidth);
 		if (kw != "") rare1().widthKeyword = kw;
@@ -540,6 +552,10 @@ private class Resolved extends BoxStyle {
 		p.gridArea = props.gridArea;
 		p.order = props.order;
 		p.boxSizing = props.boxSizing;
+		p.overflowX = props.overflowX;
+		p.overflowY = props.overflowY;
+		p.verticalAlign = props.verticalAlign;
+		p.listStyleType = props.listStyleType;
 		p.textWrap = props.textWrap;
 		p.fieldSizing = props.fieldSizing;
 		return key = Style.write(p) + "|" + theme + "|" + text.size + " " + text.height + " " + text.weight + " " + text.families.join(",") + " " + text.style + " " + text.letters

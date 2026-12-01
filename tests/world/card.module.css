@@ -6,5 +6,5 @@
 }
 .odd {
   float: left;
-  vertical-align: middle;
+  filter: blur(2px);
 }

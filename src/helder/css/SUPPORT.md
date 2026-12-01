@@ -7,7 +7,7 @@ Compat (vendor prefixes, WebKit's compat properties): ignored quietly, as browse
 In CSS a program compiles, planned and out are build errors; in a package's or a generator's CSS, warnings
 
 Properties: 330 supported, 384 planned, 42 out, 72 compat;
-163 of the supported held by the closed world (StyleModule), 167 not yet.
+168 of the supported held by the closed world (StyleModule), 162 not yet.
 
 ## Properties
 
@@ -543,7 +543,7 @@ Reftests in css/css-gcpm: 0/20 pass.
 | `text-box` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
 | `text-box-edge` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
 | `text-box-trim` | planned |  |  |  | Inline 3's text-box trimming, initial letters and baselines: not yet |
-| `vertical-align` | supported | no | 63/63 | 84/87 |  |
+| `vertical-align` | supported | yes | 63/63 | 84/87 |  |
 
 ### css-line-grid-1
 
@@ -566,10 +566,10 @@ Reftests in css/css-gcpm: 0/20 pass.
 | `counter-increment` | supported | no | 31/34 | 68/68 |  |
 | `counter-reset` | supported | no | 39/42 | 68/68 |  |
 | `counter-set` | supported | no | 30/33 | 1/1 |  |
-| `list-style` | supported | no | 34/34 | 34/34 |  |
+| `list-style` | supported | yes | 34/34 | 34/34 |  |
 | `list-style-image` | supported | no | 18/18 | 20/20 |  |
 | `list-style-position` | supported | no | 7/7 | 19/19 |  |
-| `list-style-type` | supported | no | 65/65 | 32/32 |  |
+| `list-style-type` | supported | yes | 65/65 | 32/32 |  |
 | `marker-side` | supported | no |  |  | marker-side: helder.ui's list markers' tests (no WPT case names it) |
 
 ### css-logical-1
@@ -672,8 +672,8 @@ Reftests in css/css-gcpm: 0/20 pass.
 | `overflow` | supported | yes | 37/37 | 17/17 |  |
 | `overflow-block` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
 | `overflow-inline` | planned |  |  |  | corner shapes, partial borders and side radii (Borders 4): not yet |
-| `overflow-x` | supported | no | 9/9 |  |  |
-| `overflow-y` | supported | no | 9/9 |  |  |
+| `overflow-x` | supported | yes | 9/9 |  |  |
+| `overflow-y` | supported | yes | 9/9 |  |  |
 | `scroll-behavior` | planned |  |  |  | scroll-behavior and scrollbar-gutter: not yet |
 | `scrollbar-gutter` | planned |  |  |  | scroll-behavior and scrollbar-gutter: not yet |
 
@@ -1693,7 +1693,7 @@ Reftests in css/css-page: 177/203 pass.
 
 ## Supported, not held by the closed world
 
-167 supported properties StyleModule doesn't compile into a Style yet: a CSS module or literal style using one opens the
+162 supported properties StyleModule doesn't compile into a Style yet: a CSS module or literal style using one opens the
 world, read by the cascade when the program runs (World, the dom agent's step). The number falls as StyleModule holds them.
 
-`-helder-backdrop`, `-helder-material`, `-helder-material-spacing`, `-helder-material-tint`, `-helder-scrollbar`, `accent-color`, `alignment-baseline`, `all`, `appearance`, `backdrop-filter`, `background-attachment`, `background-clip`, `background-image`, `background-origin`, `background-position`, `background-position-x`, `background-position-y`, `background-repeat`, `background-size`, `baseline-shift`, `baseline-source`, `block-ellipsis`, `bookmark-label`, `bookmark-level`, `bookmark-state`, `border-block`, `border-block-color`, `border-block-end-color`, `border-block-end-style`, `border-block-start-color`, `border-block-start-style`, `border-block-style`, `border-collapse`, `border-end-end-radius`, `border-end-start-radius`, `border-image`, `border-image-outset`, `border-image-repeat`, `border-image-slice`, `border-image-source`, `border-image-width`, `border-inline`, `border-inline-color`, `border-inline-end-color`, `border-inline-end-style`, `border-inline-start-color`, `border-inline-start-style`, `border-inline-style`, `border-spacing`, `border-start-end-radius`, `border-start-start-radius`, `box-decoration-break`, `box-shadow-blur`, `box-shadow-color`, `box-shadow-offset`, `box-shadow-position`, `box-shadow-spread`, `break-after`, `break-before`, `break-inside`, `caption-side`, `clear`, `clip`, `contain`, `contain-intrinsic-block-size`, `contain-intrinsic-height`, `contain-intrinsic-inline-size`, `contain-intrinsic-size`, `contain-intrinsic-width`, `content`, `content-visibility`, `continue`, `counter-increment`, `counter-reset`, `counter-set`, `empty-cells`, `fill`, `fill-opacity`, `fill-rule`, `filter`, `float`, `font`, `font-kerning`, `font-language-override`, `font-optical-sizing`, `font-palette`, `font-size-adjust`, `font-stretch`, `font-synthesis`, `font-synthesis-position`, `font-synthesis-small-caps`, `font-synthesis-style`, `font-synthesis-weight`, `font-variant`, `font-variant-alternates`, `font-variant-caps`, `font-variant-east-asian`, `font-variant-emoji`, `font-variant-ligatures`, `font-variant-position`, `font-variation-settings`, `font-width`, `grid`, `grid-column-end`, `grid-column-start`, `grid-row-end`, `grid-row-start`, `grid-template`, `image-orientation`, `isolation`, `line-break`, `list-style`, `list-style-image`, `list-style-position`, `list-style-type`, `marker-side`, `max-lines`, `mix-blend-mode`, `object-fit`, `object-position`, `orphans`, `overflow-x`, `overflow-y`, `page`, `page-break-after`, `page-break-before`, `page-break-inside`, `quotes`, `rotate`, `scale`, `stop-color`, `stop-opacity`, `string-set`, `stroke`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-opacity`, `stroke-width`, `tab-size`, `table-layout`, `text-align-all`, `text-align-last`, `text-decoration-style`, `text-emphasis`, `text-emphasis-color`, `text-emphasis-position`, `text-emphasis-style`, `text-indent`, `text-justify`, `text-shadow`, `text-underline-position`, `text-wrap-style`, `transform-box`, `transform-origin`, `transition-behavior`, `transition-delay`, `transition-duration`, `transition-property`, `transition-timing-function`, `translate`, `unicode-bidi`, `vertical-align`, `white-space-collapse`, `widows`
+`-helder-backdrop`, `-helder-material`, `-helder-material-spacing`, `-helder-material-tint`, `-helder-scrollbar`, `accent-color`, `alignment-baseline`, `all`, `appearance`, `backdrop-filter`, `background-attachment`, `background-clip`, `background-image`, `background-origin`, `background-position`, `background-position-x`, `background-position-y`, `background-repeat`, `background-size`, `baseline-shift`, `baseline-source`, `block-ellipsis`, `bookmark-label`, `bookmark-level`, `bookmark-state`, `border-block`, `border-block-color`, `border-block-end-color`, `border-block-end-style`, `border-block-start-color`, `border-block-start-style`, `border-block-style`, `border-collapse`, `border-end-end-radius`, `border-end-start-radius`, `border-image`, `border-image-outset`, `border-image-repeat`, `border-image-slice`, `border-image-source`, `border-image-width`, `border-inline`, `border-inline-color`, `border-inline-end-color`, `border-inline-end-style`, `border-inline-start-color`, `border-inline-start-style`, `border-inline-style`, `border-spacing`, `border-start-end-radius`, `border-start-start-radius`, `box-decoration-break`, `box-shadow-blur`, `box-shadow-color`, `box-shadow-offset`, `box-shadow-position`, `box-shadow-spread`, `break-after`, `break-before`, `break-inside`, `caption-side`, `clear`, `clip`, `contain`, `contain-intrinsic-block-size`, `contain-intrinsic-height`, `contain-intrinsic-inline-size`, `contain-intrinsic-size`, `contain-intrinsic-width`, `content`, `content-visibility`, `continue`, `counter-increment`, `counter-reset`, `counter-set`, `empty-cells`, `fill`, `fill-opacity`, `fill-rule`, `filter`, `float`, `font`, `font-kerning`, `font-language-override`, `font-optical-sizing`, `font-palette`, `font-size-adjust`, `font-stretch`, `font-synthesis`, `font-synthesis-position`, `font-synthesis-small-caps`, `font-synthesis-style`, `font-synthesis-weight`, `font-variant`, `font-variant-alternates`, `font-variant-caps`, `font-variant-east-asian`, `font-variant-emoji`, `font-variant-ligatures`, `font-variant-position`, `font-variation-settings`, `font-width`, `grid`, `grid-column-end`, `grid-column-start`, `grid-row-end`, `grid-row-start`, `grid-template`, `image-orientation`, `isolation`, `line-break`, `list-style-image`, `list-style-position`, `marker-side`, `max-lines`, `mix-blend-mode`, `object-fit`, `object-position`, `orphans`, `page`, `page-break-after`, `page-break-before`, `page-break-inside`, `quotes`, `rotate`, `scale`, `stop-color`, `stop-opacity`, `string-set`, `stroke`, `stroke-dasharray`, `stroke-dashoffset`, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, `stroke-opacity`, `stroke-width`, `tab-size`, `table-layout`, `text-align-all`, `text-align-last`, `text-decoration-style`, `text-emphasis`, `text-emphasis-color`, `text-emphasis-position`, `text-emphasis-style`, `text-indent`, `text-justify`, `text-shadow`, `text-underline-position`, `text-wrap-style`, `transform-box`, `transform-origin`, `transition-behavior`, `transition-delay`, `transition-duration`, `transition-property`, `transition-timing-function`, `translate`, `unicode-bidi`, `white-space-collapse`, `widows`

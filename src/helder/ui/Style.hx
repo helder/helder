@@ -125,6 +125,12 @@ typedef StyleProps = {
 	?order:Int,
 	// what width and height size (HTML's default content-box; a view's border-box)
 	?boxSizing:helder.ui.BoxSizing,
+	// overflow along one axis (over overflow's), vertical-align's keyword or a length in px ("4px"),
+	// list-style-type's ("none": no marker)
+	?overflowX:helder.ui.Overflow,
+	?overflowY:helder.ui.Overflow,
+	?verticalAlign:String,
+	?listStyleType:String,
 	// the lines' colour (null: the text's)
 	?textDecorationColor:Tint,
 	?textDecorationThickness:Pixels,
@@ -405,6 +411,10 @@ final class Props {
 	public var fontFeatureSettings:Null<String> = null;
 	public var order:Null<Int> = null;
 	public var boxSizing:Null<helder.ui.BoxSizing> = null;
+	public var overflowX:Null<helder.ui.Overflow> = null;
+	public var overflowY:Null<helder.ui.Overflow> = null;
+	public var verticalAlign:Null<String> = null;
+	public var listStyleType:Null<String> = null;
 	public var textDecorationColor:Null<Tint> = null;
 	public var textDecorationThickness:Null<Pixels> = null;
 	public var textUnderlineOffset:Null<Pixels> = null;
@@ -518,6 +528,10 @@ final class Props {
 				case "fontFeatureSettings": o.fontFeatureSettings = v;
 				case "order": o.order = v;
 				case "boxSizing": o.boxSizing = v;
+				case "overflowX": o.overflowX = v;
+				case "overflowY": o.overflowY = v;
+				case "verticalAlign": o.verticalAlign = v;
+				case "listStyleType": o.listStyleType = v;
 				case "textDecorationColor": o.textDecorationColor = v;
 				case "textDecorationThickness": o.textDecorationThickness = v;
 				case "textUnderlineOffset": o.textUnderlineOffset = v;
@@ -725,7 +739,7 @@ final class Style {
 		for (f in FIELDS.concat(VARIANTS)) if (StringTools.startsWith(f.toLowerCase(), n.toLowerCase().substr(0, 3))) return '; did you mean $f?';
 		return "";
 	}
-	static final FIELDS = ["display", "flexDirection", "flexWrap", "alignItems", "alignSelf", "justifyContent", "alignContent", "flexGrow", "flexShrink", "flexBasis", "gap", "rowGap", "columnGap", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "padding", "margin", "borderWidth", "borderColor", "borderStyle", "borderRadius", "background", "shadows", "outline", "opacity", "overflow", "position", "top", "right", "bottom", "left", "zIndex", "color", "fontSize", "fontWeight", "fontFamily", "fontStyle", "lineHeight", "letterSpacing", "textAlign", "textWrap", "textOverflow", "lineClamp", "textDecoration", "cursor", "pointerEvents", "direction", "fontVariantNumeric", "aspectRatio", "scrollbarWidth", "justifyItems", "justifySelf", "gridTemplateColumns", "gridTemplateRows", "gridTemplateAreas", "gridAutoColumns", "gridAutoRows", "gridAutoFlow", "gridColumn", "gridRow", "gridArea", "visibility", "userSelect", "textTransform", "wordSpacing", "overflowWrap", "wordBreak", "hyphens", "fontFeatureSettings", "order", "boxSizing", "textDecorationColor", "textDecorationThickness", "textUnderlineOffset", "fieldSizing", "outlineStyle", "scrollbarColor", "scrollbarTrackColor", "textShadow", "transform", "transformOrigin", "transition", "backgroundImage"];
+	static final FIELDS = ["display", "flexDirection", "flexWrap", "alignItems", "alignSelf", "justifyContent", "alignContent", "flexGrow", "flexShrink", "flexBasis", "gap", "rowGap", "columnGap", "width", "height", "minWidth", "minHeight", "maxWidth", "maxHeight", "padding", "margin", "borderWidth", "borderColor", "borderStyle", "borderRadius", "background", "shadows", "outline", "opacity", "overflow", "position", "top", "right", "bottom", "left", "zIndex", "color", "fontSize", "fontWeight", "fontFamily", "fontStyle", "lineHeight", "letterSpacing", "textAlign", "textWrap", "textOverflow", "lineClamp", "textDecoration", "cursor", "pointerEvents", "direction", "fontVariantNumeric", "aspectRatio", "scrollbarWidth", "justifyItems", "justifySelf", "gridTemplateColumns", "gridTemplateRows", "gridTemplateAreas", "gridAutoColumns", "gridAutoRows", "gridAutoFlow", "gridColumn", "gridRow", "gridArea", "visibility", "userSelect", "textTransform", "wordSpacing", "overflowWrap", "wordBreak", "hyphens", "fontFeatureSettings", "order", "boxSizing", "overflowX", "overflowY", "verticalAlign", "listStyleType", "textDecorationColor", "textDecorationThickness", "textUnderlineOffset", "fieldSizing", "outlineStyle", "scrollbarColor", "scrollbarTrackColor", "textShadow", "transform", "transformOrigin", "transition", "backgroundImage"];
 	static final VARIANTS = ["hover", "pressed", "focus", "disabled", "selected", "checked", "mixed", "placeholder", "dark"];
 	static final GROUP_STATES = ["hover", "pressed", "focus", "disabled", "selected", "checked", "mixed"];
 	#end
@@ -892,6 +906,10 @@ final class Style {
 		o.fontFeatureSettings = or(b.fontFeatureSettings, a.fontFeatureSettings);
 		o.order = or(b.order, a.order);
 		o.boxSizing = or(b.boxSizing, a.boxSizing);
+		o.overflowX = or(b.overflowX, a.overflowX);
+		o.overflowY = or(b.overflowY, a.overflowY);
+		o.verticalAlign = or(b.verticalAlign, a.verticalAlign);
+		o.listStyleType = or(b.listStyleType, a.listStyleType);
 		o.textDecorationColor = or(b.textDecorationColor, a.textDecorationColor);
 		o.textDecorationThickness = or(b.textDecorationThickness, a.textDecorationThickness);
 		o.textUnderlineOffset = or(b.textUnderlineOffset, a.textUnderlineOffset);
@@ -1026,6 +1044,10 @@ final class Style {
 		if (p.fontFeatureSettings != null) word(out, "ffs", p.fontFeatureSettings);
 		if (p.order != null) word(out, "ord", p.order);
 		if (p.boxSizing != null) word(out, "bsz", p.boxSizing);
+		if (p.overflowX != null) word(out, "ovx", p.overflowX);
+		if (p.overflowY != null) word(out, "ovy", p.overflowY);
+		if (p.verticalAlign != null) word(out, "va", p.verticalAlign);
+		if (p.listStyleType != null) word(out, "lst", p.listStyleType);
 		if (p.textDecorationColor != null) tint(out, "tdc", p.textDecorationColor);
 		if (p.textDecorationThickness != null) num(out, "tdt", p.textDecorationThickness);
 		if (p.textUnderlineOffset != null) num(out, "tuo", p.textUnderlineOffset);

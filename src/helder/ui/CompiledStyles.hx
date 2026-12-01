@@ -75,7 +75,8 @@ class CompiledStyles implements DocumentStyles {
 
 	// (an li's marker: its text's, inline; no other pseudo-element)
 	public function pseudo(el:Element, which:String):Null<BoxStyle>
-		return which == "marker" && style(el).listItem ? Resolve.of(Style.none, 0, style(el).text, Theme.base, Resolve.HTML_INLINE) : null;
+		return which == "marker" && style(el).listItem && style(el).rare.listStyleType != "none" ? Resolve.of(Style.none, 0, style(el).text, Theme.base,
+			Resolve.HTML_INLINE) : null;
 
 	public function word(s:BoxStyle, name:String):String
 		return "";
@@ -218,11 +219,12 @@ private class CompiledRestyle implements DocumentRestyle {
 		return false;
 	}
 
-	// (what is under el that a rule under a class may style: each element with a class)
+	// (what is under el that a rule under a class may style: each element with a class, every one where a rule
+	// names a tag)
 	function below(el:Element) {
-		var n = el.firstElementChild;
+		var n = el.firstElementChild, tags = @:privateAccess HtmlStyles.tagged;
 		while (n != null) {
-			if (n.hasAttribute("class")) mark(n);
+			if (tags || n.hasAttribute("class")) mark(n);
 			below(n);
 			n = n.nextElementSibling;
 		}

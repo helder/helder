@@ -251,6 +251,32 @@ function tests() {
 			equals([a.checked, b.checked], [true, true]);
 		});
 
+		test("a module's list-style none, overflow-x and vertical-align held without the cascade", () -> {
+			final m = helder.css.CssModule.load("helder/css/test-modules/more.module.css");
+			ListCounters.use();
+			var page = new Page(300, 200, null, null, (_, _, _) -> new CompiledStyles());
+			var doc = page.document;
+			var ul = doc.createElement("ul"), li = doc.createElement("li"), box = doc.createElement("div");
+			ul.className = m.plain;
+			li.textContent = "x";
+			li.className = m.item;
+			ul.append(li);
+			box.className = m.wide;
+			doc.body.append(ul, box);
+			page.update();
+			var marks = 0;
+			function walk(b:Null<helder.ui.box.Box>) {
+				while (b != null) {
+					if (b.markerPseudo()) marks++;
+					walk(b.first);
+					b = b.next;
+				}
+			}
+			walk(page.view.tree.root);
+			var s = page.view.styles.style(box);
+			equals([Std.string(marks), s.overflowX, s.overflowY, StringTools.hex(page.view.styles.style(li).text.colour)], ["0", "scroll", "hidden", "FFFF0000"]);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);

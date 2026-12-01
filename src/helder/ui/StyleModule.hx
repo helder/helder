@@ -220,7 +220,10 @@ private class Compile {
 		while (t.length > 0 && t[t.length - 1].kind.match(Whitespace)) t.pop();
 		while (t.length > 0 && t[0].kind.match(Whitespace)) t.shift();
 		var a = compound(t, 0);
-		if (a.end >= t.length) return {name: a.name, state: a.state};
+		if (a.end >= t.length) {
+			if (StringTools.startsWith(a.name, "tag:")) fail(t[0].start, "a module's rule names a class: a tag alone is global");
+			return {name: a.name, state: a.state};
+		}
 		var k = a.end;
 		while (k < t.length && t[k].kind.match(Whitespace)) k++;
 		if (!nesting || !t[a.end].kind.match(Whitespace | Delim(">")))
@@ -228,7 +231,7 @@ private class Compile {
 		var child = k < t.length && t[k].kind.match(Delim(">"));
 		if (child) k++;
 		while (k < t.length && t[k].kind.match(Whitespace)) k++;
-		if (k >= t.length || !t[k].kind.match(Delim("."))) fail(t[k < t.length ? k : a.end].start, "a class under another: .a .b or .a > .b");
+		if (k >= t.length || !t[k].kind.match(Delim(".") | Ident(_))) fail(t[k < t.length ? k : a.end].start, "a class under another: .a .b, .a > .b, .a li");
 		if (a.state != "" && a.state != "hover" && a.state != "pressed" && a.state != "focus")
 			fail(t[0].start, "a class under another's state: :hover, :active or :focus");
 		var b = compound(t, k);
@@ -240,13 +243,15 @@ private class Compile {
 
 	// (.name and its state from k: where it ends)
 	function compound(t:Array<CssToken>, k:Int):{name:String, state:String, end:Int} {
-		if (k + 1 >= t.length || !t[k].kind.match(Delim(".")))
+		// (for HTML, a tag on either side of a class under another: "tag:" and its name)
+		var tag = nesting && k < t.length && t[k].kind.match(Ident(_));
+		if (!tag && (k + 1 >= t.length || !t[k].kind.match(Delim("."))))
 			fail(k < t.length ? t[k].start : 0, "a style's rule is a class alone (.name), with one of its states");
-		var name = switch t[k + 1].kind {
-			case Ident(n): n;
+		var name = switch t[tag ? k : k + 1].kind {
+			case Ident(n): tag ? "tag:" + n.toLowerCase() : n;
 			case _: fail(t[k + 1].start, "a class's name");
 		}
-		var end = k + 2;
+		var end = tag ? k + 1 : k + 2;
 		if (end >= t.length || t[end].kind.match(Whitespace | Delim(">"))) return {name: name, state: "", end: end};
 		var state = stateOf(t, end);
 		end = t[end].kind.match(OpenSquare) ? Lambda.findIndex(t, x -> x.kind.match(CloseSquare)) + 1 : t[end].kind.match(Colon) && end + 1 < t.length
@@ -549,6 +554,21 @@ private class Compile {
 					if (nums.length == 0 || nums.length > 2 || nums.length == 2 && nums[1] == 0) fail(d.start, "aspect-ratio: a number, or a / b");
 					set("aspectRatio", macro $v{nums.length == 2 ? nums[0] / nums[1] : nums[0]});
 				case "scrollbar-width": set("scrollbarWidth", word(w, d, ["auto" => "Auto", "thin" => "Thin", "none" => "None"], "helder.ui.ScrollbarWidth"));
+				case "overflow-x" | "overflow-y":
+					set(d.name == "overflow-x" ? "overflowX" : "overflowY", word(w, d, ["visible" => "Visible", "hidden" => "Hidden", "clip" => "Hidden",
+						"scroll" => "Scroll", "auto" => "Scroll"], "helder.ui.Overflow"));
+				case "vertical-align":
+					var v = flat(d.value).trim();
+					switch v {
+						case "baseline" | "sub" | "super" | "top" | "bottom" | "middle" | "text-top" | "text-bottom": set("verticalAlign", macro $v{v});
+						case _ if (StringTools.endsWith(v, "px")): set("verticalAlign", macro $v{v});
+						case _: fail(d.start, "vertical-align: a keyword or a length in px");
+					}
+				case "list-style-type" | "list-style":
+					var v = flat(d.value).trim();
+					if (d.name == "list-style" && v.indexOf(" ") >= 0) fail(d.start, "list-style: its type alone");
+					if (!~/^[a-z-]+$/.match(v)) fail(d.start, '${d.name}: a counter style\'s name');
+					set("listStyleType", macro $v{v});
 				case "box-sizing": set("boxSizing", word(w, d, ["content-box" => "ContentBox", "border-box" => "BorderBox"], "helder.ui.BoxSizing"));
 				case "visibility": set("visibility", word(w, d, ["visible" => "Visible", "hidden" => "Hidden", "collapse" => "Hidden"], "helder.ui.Visibility"));
 				case "user-select" | "-webkit-user-select":
