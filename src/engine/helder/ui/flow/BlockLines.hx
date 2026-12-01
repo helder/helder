@@ -415,11 +415,12 @@ class BlockLines {
 			return a;
 		}
 		// (on the first line: each box's style under the ::first-line's, until the split)
-		var first = line != null, lineStyles = new haxe.ds.ObjectMap<Box, BoxStyle>();
+		var first = line != null, lineStyles:Null<haxe.ds.ObjectMap<Box, BoxStyle>> = null;
 		function lineStyle(b:Box):BoxStyle {
 			if (b == block || b.parent == null) return line;
-			var s = lineStyles.get(b);
-			if (s == null) lineStyles.set(b, s = under(lineStyle(b.parent), b));
+			var m = lineStyles ??= new haxe.ds.ObjectMap();
+			var s = m.get(b);
+			if (s == null) m.set(b, s = under(lineStyle(b.parent), b));
 			return s;
 		}
 		function text(k:Box, t:String, st:BoxInline, base:Int, ?style:BoxStyle)

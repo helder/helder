@@ -90,7 +90,7 @@ class InlineContent {
 	var shapedIn = -1;
 
 	// (what the builder was given, before finish processes it)
-	var raw:Array<RawItem> = [];
+	var raw:Null<Raw> = null;
 
 	public final startsBlock:Bool;
 
@@ -122,9 +122,9 @@ class InlineContent {
 	// its bottom margin edge then); style's margins around it
 	public function addAtomic(width:Float, height:Float, baseline:Float, style:InlineStyle, ?source:Box) {
 		var r = push(Atomic, "￼", style, source, 0);
-		r.width = width;
-		r.height = height;
-		r.baseline = baseline;
+		raw.sizes[3 * r] = width;
+		raw.sizes[3 * r + 1] = height;
+		raw.sizes[3 * r + 2] = baseline;
 	}
 
 	// a forced break (<br>; style: its own, else its box's)
@@ -138,11 +138,9 @@ class InlineContent {
 	public function addAbspos(?source:Box)
 		push(Abspos, "", null, source, 0);
 
-	function push(kind:InlineItem, text:String, style:Null<InlineStyle>, source:Null<Box>, offset:Int):RawItem {
+	function push(kind:InlineItem, text:String, style:Null<InlineStyle>, source:Null<Box>, offset:Int):Int {
 		if (finished) throw new haxe.Exception("InlineContent: finished");
-		var r = new RawItem(kind, text, style == null ? -1 : styleIndex(style), source, offset);
-		raw.push(r);
-		return r;
+		return (raw ??= Raw.take()).push(kind, text, style == null ? -1 : styleIndex(style), source, offset);
 	}
 
 	function styleIndex(s:InlineStyle):Int {
@@ -360,17 +358,18 @@ class InlineContent {
 		if (finished) return;
 		finished = true;
 		// (its items and units about as many as what it was given: their columns that long at once)
-		var units = 0;
-		for (r in raw) units += r.text.length;
-		itemRoom(raw.length + 4, true);
+		var units = 0, given = raw == null ? 0 : raw.length;
+		for (j in 0...given) units += raw.texts[j].length;
+		itemRoom(given + 4, true);
 		room(units + 4, true);
 		process();
 		bidiLevels();
 		opportunities();
 		segment();
 		shape();
-		// (not kept: a long document's contents each held its source runs)
-		raw = [];
+		// (not kept: a long document's contents each held its source runs; the columns the next content's)
+		if (raw != null) raw.give();
+		raw = null;
 	}
 
 	// an item's style's flags (flags): wraps (text-wrap-mode), break-spaces,
@@ -394,7 +393,7 @@ class InlineContent {
 
 	// (the items in order with their processed text: white space, transforms)
 	function process() {
-		var n = 0, cps:Array<Int> = [];
+		var n = 0, cps = codes, cn = 0;
 		var stack:Array<Int> = [], styleStack:Array<Int> = [0];
 		// (the collapsible white space in progress: its space's item, the
 		// character before it, whether it has a segment break; a line's start)
@@ -405,7 +404,7 @@ class InlineContent {
 			room(n + len);
 			for (k in 0...len)
 				offsets[n + k] = offset;
-			cps.push(c);
+			cps[cn++] = c;
 			n += len;
 		}
 		inline function newItem(kind:InlineItem, style:Int, source:Null<Box>):Int {
@@ -426,7 +425,7 @@ class InlineContent {
 		}
 		// (the run's space taken out: it is the last unit, the items after it empty)
 		function dropPending() {
-			cps.pop();
+			cn--;
 			n--;
 			for (j in pendingItem...items) {
 				if (iStart[j] > n) iStart[j] = n;
@@ -434,38 +433,39 @@ class InlineContent {
 			}
 			pending = false;
 		}
-		for (r in raw) {
-			switch r.kind {
+		for (j in 0...(raw == null ? 0 : raw.length)) {
+			var rKind:InlineItem = cast raw.kinds[j], rStyle = raw.styles[j], rSource = raw.sources[j];
+			switch rKind {
 				case Open:
-					var i = newItem(Open, r.style, r.source);
+					var i = newItem(Open, rStyle, rSource);
 					iParent[i] = iBox[i];
 					iDepth[i] = stack.length + 1;
 					iBox[i] = i;
 					stack.push(i);
-					styleStack.push(r.style);
+					styleStack.push(rStyle);
 				case Close:
 					var open = stack.length == 0 ? -1 : stack.pop();
 					if (open >= 0) styleStack.pop();
-					var i = newItem(Close, open < 0 ? 0 : iStyle[open], r.source);
+					var i = newItem(Close, open < 0 ? 0 : iStyle[open], rSource);
 					iBox[i] = open;
 					iMatch[i] = open;
 					if (open >= 0) iMatch[open] = i;
 				case Float | Abspos:
-					newItem(r.kind, styleStack[styleStack.length - 1], r.source);
+					newItem(rKind, styleStack[styleStack.length - 1], rSource);
 				case Atomic:
 					pending = false;
 					segment = false;
 					lineStart = false;
 					letterBefore = false;
 					before = 0xFFFC;
-					var i = newItem(Atomic, r.style, r.source);
+					var i = newItem(Atomic, rStyle, rSource);
 					emit(0xFFFC, 0);
 					iEnd[i] = n;
-					iWidth[i] = r.width;
-					iHeight[i] = r.height;
-					iBaseline[i] = r.baseline;
+					iWidth[i] = raw.sizes[3 * j];
+					iHeight[i] = raw.sizes[3 * j + 1];
+					iBaseline[i] = raw.sizes[3 * j + 2];
 				case Break:
-					var i = newItem(Break, r.style < 0 ? styleStack[styleStack.length - 1] : r.style, r.source);
+					var i = newItem(Break, rStyle < 0 ? styleStack[styleStack.length - 1] : rStyle, rSource);
 					emit(10, 0);
 					iEnd[i] = n;
 					pending = false;
@@ -473,8 +473,8 @@ class InlineContent {
 					lineStart = true;
 					letterBefore = false;
 				case Text:
-					var st = styles[r.style], mode = st.whiteSpaceCollapse(), transform:Int = st.textTransform();
-					var s = r.text, item = -1, k = 0;
+					var st = styles[rStyle], mode = st.whiteSpaceCollapse(), transform:Int = st.textTransform();
+					var s = raw.texts[j], item = -1, k = 0;
 					var collapse = mode == Collapse || mode == PreserveBreaks || mode == Discard;
 					while (k < s.length) {
 						var c = StringTools.fastCodeAt(s, k), len = 1;
@@ -485,7 +485,7 @@ class InlineContent {
 								len = 2;
 							}
 						}
-						var offset = r.offset + k;
+						var offset = raw.offsets[j] + k;
 						k += len;
 						// (carriage returns are spaces; segment breaks too where they are not preserved)
 						var space = c == 32 || c == 9 || c == 13;
@@ -495,7 +495,7 @@ class InlineContent {
 							if (pending) {
 								if (c == 10) segment = true;
 								// (a nowrap item's space before a wrapping one's: Blink keeps the second, its break the wrapping one's)
-								if (pendingItem == item || pendingItem >= 0 && item < 0 && iSource[pendingItem] == r.source && iStyle[pendingItem] == r.style
+								if (pendingItem == item || pendingItem >= 0 && item < 0 && iSource[pendingItem] == rSource && iStyle[pendingItem] == rStyle
 									|| styles[iStyle[pendingItem]].textWrapMode() != NoWrap || st.textWrapMode() == NoWrap)
 									continue;
 								var seg = segment;
@@ -503,7 +503,7 @@ class InlineContent {
 								segment = seg;
 							}
 							if (lineStart) continue;
-							if (item < 0) item = newItem(Text, r.style, r.source);
+							if (item < 0) item = newItem(Text, rStyle, rSource);
 							if (!segment) segment = c == 10;
 							pending = true;
 							pendingItem = item;
@@ -517,7 +517,7 @@ class InlineContent {
 							if (pending && mode == PreserveBreaks) dropPending();
 							pending = false;
 							segment = false;
-							var b = newItem(Break, r.style, r.source);
+							var b = newItem(Break, rStyle, rSource);
 							emit(10, offset);
 							iEnd[b] = n;
 							item = -1;
@@ -529,7 +529,7 @@ class InlineContent {
 						pending = false;
 						segment = false;
 						lineStart = false;
-						if (item < 0) item = newItem(Text, r.style, r.source);
+						if (item < 0) item = newItem(Text, rStyle, rSource);
 						if (space) {
 							// (preserved: a tab stays a tab, the others are spaces)
 							emit(c == 9 ? 9 : 32, offset);
@@ -564,8 +564,8 @@ class InlineContent {
 			iMatch[open] = i;
 		}
 		var buf = new StringBuf();
-		for (c in cps)
-			buf.addChar(c);
+		for (k in 0...cn)
+			buf.addChar(cps[k]);
 		text = buf.toString();
 		// (what each item's style asks, read once a style)
 		var last = -1, flags = 0, font = 0, letter = 0.0, word = 0.0;
@@ -621,6 +621,16 @@ class InlineContent {
 	}
 
 	static final NO_LEVELS = Bytes.alloc(0);
+	// (process's code points, segment's pieces: scratch the next content takes again, its own columns copied
+	// from them at their size once)
+	static final codes:Array<Int> = [];
+	static var sKind = NO_LEVELS;
+	static var sStart = new Vector<Int>(0);
+	static var sEnd = new Vector<Int>(0);
+	static var sItem = new Vector<Int>(0);
+	static var sBreak = NO_LEVELS;
+	static var sEntry = new Vector<Int>(0);
+	static var sWidth = new Vector<Float>(0);
 	// (columns before their first use: sized to what finish counts, not a guess each content makes and drops)
 	static final NO_INTS = new Vector<Int>(0);
 	static final NO_FLOATS = new Vector<Float>(0);
@@ -1138,6 +1148,33 @@ class InlineContent {
 
 	function segment() {
 		pieces = 0;
+		pKind = sKind;
+		pStart = sStart;
+		pEnd = sEnd;
+		pItem = sItem;
+		pBreak = sBreak;
+		pEntry = sEntry;
+		pWidth = sWidth;
+		split();
+		// (kept grown for the next; this one's own at its size)
+		sKind = pKind;
+		sStart = pStart;
+		sEnd = pEnd;
+		sItem = pItem;
+		sBreak = pBreak;
+		sEntry = pEntry;
+		sWidth = pWidth;
+		var m = pieces;
+		pKind = pKind.sub(0, m);
+		pStart = fit(pStart, m);
+		pEnd = fit(pEnd, m);
+		pItem = fit(pItem, m);
+		pBreak = pBreak.sub(0, m);
+		pEntry = fit(pEntry, m);
+		pWidth = fit(pWidth, m);
+	}
+
+	function split() {
 		for (i in 0...items) {
 			var k = kind(i);
 			if (k != Text) {
@@ -1282,22 +1319,43 @@ enum abstract InlineItem(Int) to Int {
 	var Abspos;
 }
 
-// (what the builder was given, finish's to process)
-private class RawItem {
-	public final kind:InlineItem;
-	public final text:String;
-	public final style:Int;
-	public final source:Null<Box>;
-	public final offset:Int;
-	public var width = 0.0;
-	public var height = 0.0;
-	public var baseline = 0.0;
+// (what the builder was given, finish's to process: columns, a set a
+// content being built (an inline-block's is built inside its parent's),
+// given back by finish for the next)
+private class Raw {
+	static final free:Array<Raw> = [];
 
-	public function new(kind:InlineItem, text:String, style:Int, source:Null<Box>, offset:Int) {
-		this.kind = kind;
-		this.text = text;
-		this.style = style;
-		this.source = source;
-		this.offset = offset;
+	public var length(default, null) = 0;
+	public final kinds:Array<Int> = [];
+	public final texts:Array<String> = [];
+	public final styles:Array<Int> = [];
+	public final sources:Array<Null<Box>> = [];
+	public final offsets:Array<Int> = [];
+	// (an atomic's width, height and baseline, 3 an item)
+	public final sizes:Array<Float> = [];
+
+	function new() {}
+
+	public static function take():Raw
+		return free.length > 0 ? free.pop() : new Raw();
+
+	public function push(kind:InlineItem, text:String, style:Int, source:Null<Box>, offset:Int):Int {
+		var i = length++;
+		kinds[i] = cast kind;
+		texts[i] = text;
+		styles[i] = style;
+		sources[i] = source;
+		offsets[i] = offset;
+		return i;
+	}
+
+	// (its boxes and texts let go: a closed document's not held)
+	public function give() {
+		for (i in 0...length) {
+			texts[i] = null;
+			sources[i] = null;
+		}
+		length = 0;
+		free.push(this);
 	}
 }
