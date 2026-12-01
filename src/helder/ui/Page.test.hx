@@ -34,7 +34,7 @@ function tests() {
 		test("closed-world lists: discs by depth, an ol's numbers from its start", () -> {
 			// (what a list's tag in markup links)
 			ListCounters.use();
-			var page = new Page(300, 300);
+			var page = new Page(300, 300, null, null, (_, _, _) -> new CompiledStyles());
 			var doc = page.document;
 			function el(tag:String, ?kids:Array<helder.dom.Element>) {
 				var e = doc.createElement(tag);
@@ -199,6 +199,35 @@ function tests() {
 			page.keyDown(Key.DOWN, 0);
 			page.keyDown(Key.ENTER, 0);
 			equals([Std.string(rows), sel.value, Std.string(changes), Std.string(helder.ui.controls.SelectControl.of(sel).popup == null)], ["3", "two", "1", "true"]);
+		});
+
+		test("details: its content hidden until open, a summary's click opening it, its marker turned", () -> {
+			ListCounters.use();
+			var page = new Page(300, 200, null, null, (_, _, _) -> new CompiledStyles());
+			var doc = page.document;
+			var d = doc.createElement("details"), sum = doc.createElement("summary"), body = doc.createElement("p");
+			sum.textContent = "More";
+			body.textContent = "Hidden";
+			d.append(sum, body);
+			doc.body.append(d);
+			page.update();
+			function marker():String {
+				var found = "";
+				function walk(b:Null<helder.ui.box.Box>) {
+					while (b != null) {
+						if (b.markerPseudo() && b.first != null) found = StringTools.trim(b.first.text);
+						walk(b.first);
+						b = b.next;
+					}
+				}
+				walk(page.view.tree.root);
+				return found;
+			}
+			var before = [Std.string(page.view.boxesOf(body).length), marker()];
+			page.keyDown(Key.TAB, 0);
+			page.keyDown(Key.ENTER, 0);
+			page.update();
+			equals(before.concat([Std.string(page.view.boxesOf(body).length), marker()]), ["0", "\u25B8", "1", "\u25BE"]);
 		});
 
 		test("an eased wheel glides: under way, then there", () -> {

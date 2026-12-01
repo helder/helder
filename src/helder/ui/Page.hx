@@ -101,7 +101,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		this.options = options ?? {};
 		if (this.options.contexts == null) this.options.contexts = helder.ui.flow.Contexts.used();
 		if (this.options.counters == null)
-			this.options.counters = s -> DocumentView.counted != null ? DocumentView.counted(s) : ListCounters.made != null ? ListCounters.made() : new helder.css.CssNoCounters();
+			this.options.counters = s -> s != null && DocumentView.counted != null ? DocumentView.counted(s) : ListCounters.made != null ? ListCounters.made() : new helder.css.CssNoCounters();
 		var d = document ?? Document.take() ?? new Document().implementation.createHTMLDocument();
 		view = new DocumentView(d, cascade ?? opener ?? compiled, this.options);
 		d.host = new PageHost(this);
@@ -624,6 +624,22 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		return el != null;
 	}
 
+	// (a click's default action, unless a listener prevented it: a control's activation (a checkbox's or a
+	// radio's, a select's options shown), a summary's details opened or closed)
+	function activated(el:Element) {
+		var c = ReplacedContent.of(el);
+		if (c != null && c.activate()) return;
+		var n = el;
+		while (n != null && n.localName != "summary") n = n.parentElement;
+		var d = n == null ? null : n.parentElement;
+		if (d == null || d.localName != "details") return;
+		var first = d.firstElementChild;
+		while (first != null && first.localName != "summary") first = first.nextElementSibling;
+		if (first != n) return;
+		d.toggleAttribute("open");
+		d.dispatchEvent(new helder.dom.Event("toggle", {}));
+	}
+
 	// (the control a press is in, until its release)
 	var editing:Null<ReplacedContent> = null;
 
@@ -658,9 +674,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		if (button <= 1 && both != null && DomInput.fire(both, DomInput.pointerAt("click", x, y, button, mods, id, Mouse, 0)) && !dragged) {
 			var a = link(el);
 			if (a != null && over != null && link(over) == a) follow(a);
-			// (a control's activation: a checkbox's or a radio's, a select's options shown)
-			var c = ReplacedContent.of(both);
-			if (c != null) c.activate();
+			activated(both);
 		}
 		requestFrame();
 	}
@@ -921,11 +935,11 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			reveal(all[j]);
 		} else if ((key == Key.ENTER || key == Key.SPACE) && focused != null) {
 			var a = link(focused);
-			var c = ReplacedContent.of(focused);
-			if (c != null && key == Key.SPACE) {
-				if (DomInput.fire(focused, new helder.dom.MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1}))) c.activate();
-			} else if (a != null && key == Key.ENTER) follow(a) else if (key == Key.SPACE && focused.localName == "button" || key == Key.ENTER && a == null)
-				DomInput.fire(focused, new helder.dom.MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1}));
+			var c = ReplacedContent.of(focused), el = focused;
+			if (a != null && key == Key.ENTER) follow(a) else if (key == Key.SPACE && (c != null || el.localName == "button" || el.localName == "summary")
+				|| key == Key.ENTER && a == null) {
+				if (DomInput.fire(el, new helder.dom.MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1}))) activated(el);
+			}
 		}
 		requestFrame();
 	}

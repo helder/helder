@@ -55,14 +55,21 @@ class HtmlStyles {
 
 	public static function of(el:Element):Style {
 		var c = el.getAttribute("class"), t = el.getAttribute("style"), hidden = el.hasAttribute("hidden");
+		// (a closed details' content: all but its first summary hidden)
+		var p = el.parentElement;
+		if (p != null && p.localName == "details" && !p.hasAttribute("open") && !(el.localName == "summary" && first(p, "summary") == el)) hidden = true;
 		// (the top layer's: a dialog shown while open, a popover while :popover-open, HTML's user agent sheet's)
 		var dialog = el.localName == "dialog", popover = el.hasAttribute("popover");
 		if (dialog || popover) {
 			var open = dialog && el.hasAttribute("open") || el.state & (ElementState.POPOVER_OPEN : Int) != 0;
 			if (!open) hidden = true else return layered(el, keyed(el.localName, c, t, false, met(el, c)));
 		}
-		return keyed(tagOf(el), c, t, hidden, met(el, c));
+		var s = keyed(tagOf(el), c, t, hidden, met(el, c));
+		// (an open details' summary: a style of its own, its marker made again as it opens and closes)
+		return el.localName == "summary" && p != null && p.hasAttribute("open") ? s.over(OPENED.props) : s;
 	}
+
+	static final OPENED = Style.of({order: 0});
 
 	// (an input by its type: a text field's look, a checkbox's or radio's box, a button's)
 	static function tagOf(el:Element):String {
@@ -90,6 +97,12 @@ class HtmlStyles {
 	// (an open dialog or popover: above the rest, bordered, its own look over it)
 	static function layered(el:Element, own:Style):Style
 		return (el.localName == "dialog" ? DIALOG : POPOVER).over(own.props);
+
+	static function first(p:Element, tag:String):Null<Element> {
+		var c = p.firstElementChild;
+		while (c != null && c.localName != tag) c = c.nextElementSibling;
+		return c;
+	}
 
 	// (dialogs and popovers linked: a dialog's tag)
 	@:world.links("dialogs and popovers")

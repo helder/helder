@@ -59,6 +59,11 @@ class ListCounters implements CssCounting {
 	public function resolveTargets(pageOf:Element->Int) {}
 
 	public function marker(el:Element, ?pseudo:String):Null<Array<CssGeneratedPart>> {
+		// (a summary's: its details' disclosure, open or closed)
+		if (el.localName == "summary") {
+			var d = el.parentElement;
+			return [Text(d != null && d.hasAttribute("open") ? "\u25BE " : "\u25B8 ")];
+		}
 		var n = lists.length;
 		if (n == 0) return [Text("• ")];
 		var l = lists[n - 1];

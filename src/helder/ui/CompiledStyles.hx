@@ -45,7 +45,7 @@ class CompiledStyles implements DocumentStyles {
 		var item = ps != null && (ps.inner == BoxStyle.FLEX || ps.inner == BoxStyle.GRID);
 		var own = HtmlStyles.of(el), d = own.props.display;
 		var given = d == null ? html(el.localName) : Resolve.HTML;
-		var kind = item ? Resolve.HTML : given != Resolve.HTML ? given : HtmlStyles.phrasing(el.localName) ? Resolve.HTML_INLINE : el.localName == "li"
+		var kind = item ? Resolve.HTML : given != Resolve.HTML ? given : HtmlStyles.phrasing(el.localName) ? Resolve.HTML_INLINE : (el.localName == "li" || el.localName == "summary")
 			&& (d == null || d == Block) ? Resolve.HTML_LIST : Resolve.HTML;
 		s = Resolve.of(own, mask(el.state), ps == null ? root : ps.text, Theme.base, kind);
 		made.set(el, s);
@@ -95,8 +95,9 @@ class CompiledStyles implements DocumentStyles {
 	public function generated(el:Element, which:String):String
 		return "";
 
+	// (the page's: a closed world's lists, ListCounters, which read no styles)
 	public function counting(make:Null<CssStyles->CssCounting>):CssCounting
-		return new helder.css.CssNoCounters();
+		return make == null ? new helder.css.CssNoCounters() : make(null);
 
 	public function counted(el:Element, limit:Int):Bool
 		return false;
@@ -137,6 +138,8 @@ class CompiledStyles implements DocumentStyles {
 
 	public function level(old:BoxStyle, now:BoxStyle):Int {
 		if (old.none != now.none || old.outer != now.outer || old.inner != now.inner || old.position != now.position) return DocumentView.TREE;
+		// (a list item's style changed: its marker made again, a summary's as its details opens)
+		if (old.listItem && now.listItem && old != now) return DocumentView.TREE;
 		return switch Resolve.level(old, now) {
 			case Resolve.NOTHING: DocumentView.NOTHING;
 			case Resolve.PAINT: DocumentView.PAINT;
@@ -189,6 +192,14 @@ private class CompiledRestyle implements DocumentRestyle {
 			&& localName != "type") return;
 		mark(el);
 		if (localName == "class" && (over(old) || over(value))) below(el);
+		// (a details opened or closed: its children shown or hidden)
+		if (localName == "open" && el.localName == "details") {
+			var c = el.firstElementChild;
+			while (c != null) {
+				mark(c);
+				c = c.nextElementSibling;
+			}
+		}
 	}
 
 	public function dataChanged(node:helder.dom.CharacterData) {}
