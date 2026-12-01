@@ -9,7 +9,7 @@ import haxe.macro.Expr;
 // (CssData's, and the prose ones CssShorthands writes out) and kept as
 // data (CssSheetData.encodeInitials), read when first asked: a program
 // that cascades links no CSS parser for them, nor code per value.
-typedef CssInitialValue = {specified:Null<CssSpecified>, of:Null<CssSpecified>}
+typedef CssInitialValue = {specified:Null<CssSpecified>, of:Null<CssSpecified>, computed:Null<CssSpecified>}
 
 class CssInitial {
 	#if !macro
@@ -27,6 +27,16 @@ class CssInitial {
 		return v == null ? null : v.of;
 	}
 
+	// a longhand's initial value computed, as an element with nothing declared has it
+	// (CssResolver's, but where the value depends on another property or the parent's)
+	public static function computed(longhand:String):Null<Array<CssTerm>> {
+		var v = table().get(longhand);
+		return v == null ? null : switch v.computed {
+			case Terms(t): t;
+			case _: null;
+		}
+	}
+
 	static function table():Map<String, CssInitialValue>
 		return values ??= CssSheetData.decodeInitials(data());
 	#end
@@ -38,13 +48,22 @@ class CssInitial {
 			var specified = p.initial == null ? null : CssValues.parse(p.name, p.initial);
 			var text = written.get(p.name) ?? p.initial;
 			var of = text == null ? null : CssValues.parse(p.name, text);
-			if (specified != null || of != null) entries.push({name: p.name, specified: specified, of: of});
+			if (specified != null || of != null) entries.push({name: p.name, specified: specified, of: of, computed: compute(p.name, of)});
 		}
 		for (n => text in written)
 			if (CssData.properties.filter(p -> p.name == n).length == 0) {
 				var of = CssValues.parse(n, text);
-				if (of != null) entries.push({name: n, specified: null, of: of});
+				if (of != null) entries.push({name: n, specified: null, of: of, computed: compute(n, of)});
 			}
 		return macro $v{CssSheetData.encodeInitials(entries)};
 	}
+
+	#if macro
+	// (an initial value computed as the root has it: initial values read no font size, viewport or colour)
+	static function compute(name:String, of:Null<CssSpecified>):Null<CssSpecified>
+		return switch of {
+			case Terms(t) if (CssProperties.of(name) != null): Terms(CssComputed.terms(name, CssCanonical.terms(name, t), CssValues.DEFAULT));
+			case _: null;
+		}
+	#end
 }

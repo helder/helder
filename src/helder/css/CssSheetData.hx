@@ -26,8 +26,8 @@ class CssSheetData {
 		return w.toString();
 	}
 
-	// (CssInitial's: each property's initial value as its table says it, and with prose written out)
-	public static function encodeInitials(entries:Array<{name:String, specified:Null<CssSpecified>, of:Null<CssSpecified>}>):String {
+	// (CssInitial's: each property's initial value as its table says it, with prose written out, and computed)
+	public static function encodeInitials(entries:Array<{name:String, specified:Null<CssSpecified>, of:Null<CssSpecified>, computed:Null<CssSpecified>}>):String {
 		var w = new Writer(false);
 		w.list(entries, e -> {
 			w.str(e.name);
@@ -36,6 +36,8 @@ class CssSheetData {
 			// (0 none, 1 the same as specified, 2 its own)
 			w.uint(e.of == null ? 0 : e.specified != null && w.same(e.of, e.specified) ? 1 : 2);
 			if (e.of != null && !(e.specified != null && w.same(e.of, e.specified))) w.spec(e.of);
+			w.uint(e.computed == null ? 0 : e.of != null && w.same(e.computed, e.of) ? 1 : 2);
+			if (e.computed != null && !(e.of != null && w.same(e.computed, e.of))) w.spec(e.computed);
 		});
 		return w.toString();
 	}
@@ -50,7 +52,12 @@ class CssSheetData {
 				case 1: specified;
 				case _: r.spec();
 			}
-			out.set(name, {specified: specified, of: of});
+			var computed = switch r.uint() {
+				case 0: null;
+				case 1: of;
+				case _: r.spec();
+			}
+			out.set(name, {specified: specified, of: of, computed: computed});
 		}
 		return out;
 	}

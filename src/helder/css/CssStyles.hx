@@ -171,6 +171,8 @@ class CssStyles extends CssComputing {
 			hints:Null<Element->Array<CssDeclared>>, ?hintSheet:CssSheet) {
 		this.document = document;
 		super(media);
+		// (its sheets' values computed as each element needs them)
+		CssResolver.computes();
 		this.declarations = declarations;
 		this.hints = hints;
 		this.sheets = sheets;

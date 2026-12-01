@@ -252,10 +252,28 @@ class CssResolver {
 
 	function initial(p:CssProperty):Array<CssTerm> {
 		var t = styles.initialTerms(p);
-		return t == null ? [] : compute(p, t);
+		if (t == null) return [];
+		return special(p, t) ?? #if macro null #else CssInitial.computed(CssProperties.name(p)) #end ?? compute(p, t);
 	}
 
 	function compute(p:CssProperty, t:Array<CssTerm>):Array<CssTerm> {
+		var s = special(p, t);
+		if (s != null) return s;
+		var c = computing;
+		return c == null ? t : c(this, p, t);
+	}
+
+	// (a value's computing, CssComputed's: installed where a value can need
+	// it when the program runs (CssStyles; a closed world's, by the kinds
+	// its values have), so that a world whose values were computed when it
+	// was built links none of it)
+	static var computing:Null<(r:CssResolver, p:CssProperty, t:Array<CssTerm>) -> Array<CssTerm>> = null;
+
+	public static function computes()
+		computing = (r, p, t) -> r.computed(p, t);
+
+	// (computed values that read the parent's or another property's: null for the rest)
+	function special(p:CssProperty, t:Array<CssTerm>):Null<Array<CssTerm>> {
 		switch [p, t] {
 			// (legacy alone: the parent's legacy with a direction, else normal, Align 3 §6.1)
 			case [JustifyItems, [Keyword("legacy")]]:
@@ -284,11 +302,16 @@ class CssResolver {
 				return [Number(k == "bolder" ? bolder(w) : lighter(w), false)];
 			case _:
 		}
-		// (currentcolor in color itself is the inherited colour, Color 4 §3.3; a relative colour's too)
+		// (currentcolor in color itself is the inherited colour, Color 4 §3.3)
 		if (p == Color && Lambda.exists(t, x -> switch x {
 			case Color(c): c.keyword == "currentcolor";
 			case _: false;
 		})) return inherit(p);
+		return null;
+	}
+
+	// (the rest: a relative colour of currentcolor in color against the parent's, Color 5 §4)
+	function computed(p:CssProperty, t:Array<CssTerm>):Array<CssTerm> {
 		if (p == Color && t.length == 1) switch t[0] {
 			case Color(c) if (CssColors.deferred(c) && CssColors.absolute(c) == null):
 				var pc = parent?.color(Color);

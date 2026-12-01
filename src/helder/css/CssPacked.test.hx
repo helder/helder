@@ -24,6 +24,14 @@ function tests() {
 			equals(CssTable.types.length, CssData.types.length);
 			equals([for (t in CssTable.types) t.name + " " + t.syntax], [for (t in CssData.types) t.name + " " + t.syntax]);
 		});
+		test("initial values computed when built, as an element anywhere computes them", () -> {
+			var ctx:CssComputed.CssComputeContext = {fontSize: 30, parentFontSize: 23, rootFontSize: 19, lineHeight: 41, viewport: {width: 1111, height: 777}};
+			for (k in 0...CssProperties.COUNT) {
+				var name = CssProperties.name(cast k), t = CssShorthands.initialTerms(name);
+				if (t == null) continue;
+				equals(name + " " + Std.string(CssInitial.computed(name)), name + " " + Std.string(CssComputed.terms(name, CssCanonical.terms(name, t), ctx)));
+			}
+		});
 		test("CssProperties' columns", () -> {
 			for (k in 0...CssProperties.COUNT) {
 				var p:CssProperty = cast k;
@@ -47,4 +55,4 @@ function tests() {
 
 // (a value as its encoding: anonymous structures' fields in no fixed order otherwise)
 private function written(v:Null<CssTerm.CssSpecified>):String
-	return CssSheetData.encodeInitials([{name: "", specified: v, of: null}]);
+	return CssSheetData.encodeInitials([{name: "", specified: v, of: null, computed: null}]);
