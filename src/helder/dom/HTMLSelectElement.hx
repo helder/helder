@@ -13,6 +13,46 @@ class HTMLSelectElement extends Element {
 		doc.selects++;
 	}
 
+	// its options, in tree order (HTML's list of options)
+	public var options(get, never):Array<HTMLOptionElement>;
+	// the first selected option's index (-1: none), its value
+	public var selectedIndex(get, set):Int;
+	public var value(get, set):String;
+	// (what shows it: told when the selection changes)
+	@:noCompletion public var shown:Null<Void->Void> = null;
+
+	inline function get_options():Array<HTMLOptionElement>
+		return listOptions();
+
+	function get_selectedIndex():Int {
+		var all = listOptions();
+		for (i in 0...all.length) if (all[i].selected) return i;
+		return -1;
+	}
+
+	function set_selectedIndex(i:Int):Int {
+		var all = listOptions();
+		for (k in 0...all.length) {
+			all[k].selectedness = k == i;
+			all[k].dirtiness = true;
+		}
+		resetSelectedness(true);
+		if (shown != null) shown();
+		return i;
+	}
+
+	function get_value():String {
+		var i = get_selectedIndex();
+		return i < 0 ? "" : listOptions()[i].value;
+	}
+
+	function set_value(v:String):String {
+		var all = listOptions(), at = -1;
+		for (i in 0...all.length) if (at < 0 && all[i].value == v) at = i;
+		set_selectedIndex(at);
+		return v;
+	}
+
 	inline function multiple():Bool
 		return valueByNamespace(null, "multiple") != null;
 
@@ -31,7 +71,7 @@ class HTMLSelectElement extends Element {
 	}
 
 	// the list of options
-	function options():Array<HTMLOptionElement> {
+	function listOptions():Array<HTMLOptionElement> {
 		var out:Array<HTMLOptionElement> = [];
 		var n = firstChild;
 		while (n != null) {
@@ -60,7 +100,7 @@ class HTMLSelectElement extends Element {
 		if (multiple()) return false;
 		var changed = false;
 		var firstEnabled:Null<HTMLOptionElement> = null, lastSelected:Null<HTMLOptionElement> = null;
-		for (o in options()) {
+		for (o in listOptions()) {
 			if (o.selectedness) {
 				if (lastSelected != null) {
 					lastSelected.selectedness = false;
@@ -104,7 +144,7 @@ class HTMLSelectElement extends Element {
 		pending = false;
 		if (multiple()) return;
 		var selected:Null<HTMLOptionElement> = null;
-		for (o in options())
+		for (o in listOptions())
 			if (o.selectedness) {
 				selected = o;
 				break;
@@ -119,7 +159,7 @@ class HTMLSelectElement extends Element {
 		if (localName != "multiple" || old != null && value != null) return;
 		if (value == null) {
 			var first = true;
-			for (o in options())
+			for (o in listOptions())
 				if (o.selectedness) {
 					if (!first) o.selectedness = false;
 					first = false;

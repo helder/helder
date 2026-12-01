@@ -39,6 +39,7 @@ class HtmlTags {
 			if (tag == "video") body.push(macro return helder.media.ui.Video.attach(cast doc().createElement("video")));
 			// (a text field's: its content an edited text, helder.ui.controls')
 			else if (tag == "input" || tag == "textarea") body.push(macro return helder.ui.controls.TextControl.attach(cast doc().createElement($v{tag})));
+			else if (tag == "select") body.push(macro return helder.ui.controls.SelectControl.attach(cast doc().createElement("select")));
 			else body.push(macro return doc().createElement($v{tag}));
 			fields.push({
 				name: "element_" + tag,

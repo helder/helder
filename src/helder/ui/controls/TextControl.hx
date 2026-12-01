@@ -71,6 +71,40 @@ class TextControl extends ReplacedContent {
 	public static function of(el:Null<Element>):Null<TextControl>
 		return el == null ? null : Std.downcast(ReplacedContent.of(el), TextControl);
 
+	override public function focus(on:Bool) {
+		focused = on;
+		if (!on) compose("");
+	}
+
+	override public function keyDown(k:Int, mods:Int):Bool
+		return edit.key(k, mods);
+
+	override public function typed(s:String):Bool {
+		compose("");
+		edit.insert(s);
+		return true;
+	}
+
+	override public function press(x:Float, y:Float, extend:Bool):Bool {
+		var i = indexAt(x, y);
+		edit.select(extend ? edit.anchor : i, i);
+		return true;
+	}
+
+	override public function drag(x:Float, y:Float)
+		edit.select(edit.anchor, indexAt(x, y));
+
+	override public function copyText():Null<String>
+		return edit.selected();
+
+	override public function cut()
+		if (!edit.readOnly) edit.replace("");
+
+	override public function paste(s:String):Bool {
+		edit.replace(s);
+		return true;
+	}
+
 	function set_focused(v:Bool):Bool {
 		if (v != focused) {
 			focused = v;
@@ -105,7 +139,7 @@ class TextControl extends ReplacedContent {
 	}
 
 	// an input method's composition at the caret ("": none)
-	public function compose(s:String) {
+	override public function compose(s:String) {
 		composition = s;
 		repaint();
 	}
@@ -117,7 +151,7 @@ class TextControl extends ReplacedContent {
 	}
 
 	// the caret's rectangle in the document (an input method's place): null unless painted
-	public function caretRect():Null<{x:Float, y:Float, width:Float, height:Float}> {
+	override public function caretRect():Null<{x:Float, y:Float, width:Float, height:Float}> {
 		var p = para;
 		if (p == null) return null;
 		var c = p.caret(edit.caret + composition.length);

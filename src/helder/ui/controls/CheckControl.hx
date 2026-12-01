@@ -29,13 +29,14 @@ class CheckControl extends ReplacedContent {
 		return el == null ? null : Std.downcast(ReplacedContent.of(el), CheckControl);
 
 	// its activation: toggled (a radio: checked), then input and change
-	public function activate() {
-		if (input.disabled) return;
+	override public function activate():Bool {
+		if (input.disabled) return true;
 		var radio = input.type == "radio";
-		if (radio && input.checked) return;
+		if (radio && input.checked) return true;
 		input.checked = radio ? true : !input.checked;
 		input.dispatchEvent(new helder.dom.InputEvent("input", {bubbles: true, composed: true}));
 		input.dispatchEvent(new helder.dom.Event("change", {bubbles: true}));
+		return true;
 	}
 
 	public function paint(p:Painter, x:Float, y:Float, w:Float, h:Float) {

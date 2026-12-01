@@ -15,6 +15,7 @@ import helder.ui.box.DocumentView;
 import helder.ui.box.DocumentView.DocumentCascade;
 import helder.ui.box.DocumentView.DocumentViewOptions;
 import helder.ui.box.DomInput;
+import helder.ui.box.ReplacedContent;
 import helder.ui.box.UiPainter;
 import helder.ui.draw.Damage;
 import helder.ui.draw.Layer;
@@ -518,7 +519,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		pointerY = y;
 		var e = editing;
 		if (e != null) {
-			e.edit.select(e.edit.anchor, e.indexAt(x + scrollX, y + scrollY));
+			e.drag(x + scrollX, y + scrollY);
 			requestFrame();
 			return;
 		}
@@ -605,13 +606,12 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			n = n.parentElement;
 		}
 		if (defaults) {
-			// (in a text field: its caret placed, Shift extending its selection, a drag selecting)
-			var field = helder.ui.controls.TextControl.of(el);
-			if (field != null) {
+			// (in a control that takes the press, a text field: its caret placed, Shift extending its selection,
+			// a drag selecting)
+			var c = el == null ? null : ReplacedContent.of(el);
+			if (c != null && c.press(x + scrollX, y + scrollY, this.mods.has(Shift))) {
 				focusOn(el, false);
-				var i = field.indexAt(x + scrollX, y + scrollY);
-				field.edit.select(this.mods.has(Shift) ? field.edit.anchor : i, i);
-				editing = field;
+				editing = c;
 				requestFrame();
 				return true;
 			}
@@ -624,12 +624,12 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		return el != null;
 	}
 
-	// (the text field a press is selecting in, until its release)
-	var editing:Null<helder.ui.controls.TextControl> = null;
+	// (the control a press is in, until its release)
+	var editing:Null<ReplacedContent> = null;
 
-	// (the text field focused: what keys, typed text and the clipboard edit)
-	function field():Null<helder.ui.controls.TextControl>
-		return helder.ui.controls.TextControl.of(focused);
+	// (the focused element's control, a text field's: what keys, typed text and the clipboard edit)
+	function field():Null<ReplacedContent>
+		return focused == null ? null : ReplacedContent.of(focused);
 
 	// the focused text field's caret in the window (an input method's place): null when none is
 	public function textCaret():Null<{x:Float, y:Float, width:Float, height:Float}> {
@@ -658,9 +658,9 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		if (button <= 1 && both != null && DomInput.fire(both, DomInput.pointerAt("click", x, y, button, mods, id, Mouse, 0)) && !dragged) {
 			var a = link(el);
 			if (a != null && over != null && link(over) == a) follow(a);
-			// (a checkbox's or a radio's activation)
-			var check = helder.ui.controls.CheckControl.of(both);
-			if (check != null) check.activate();
+			// (a control's activation: a checkbox's or a radio's, a select's options shown)
+			var c = ReplacedContent.of(both);
+			if (c != null) c.activate();
 		}
 		requestFrame();
 	}
@@ -867,12 +867,9 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		}
 		focused = el;
 		focusVisible = visible;
-		var wasField = helder.ui.controls.TextControl.of(was), nowField = helder.ui.controls.TextControl.of(el);
-		if (wasField != null) {
-			wasField.focused = false;
-			wasField.compose("");
-		}
-		if (nowField != null) nowField.focused = true;
+		var wasField = was == null ? null : ReplacedContent.of(was), nowField = el == null ? null : ReplacedContent.of(el);
+		if (wasField != null) wasField.focus(false);
+		if (nowField != null) nowField.focus(true);
 		Page.accessEpoch++;
 		if (was != null) {
 			DomInput.fire(was, new FocusEvent("blur", {relatedTarget: el}));
@@ -902,8 +899,9 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			requestFrame();
 			return;
 		}
-		var f = field();
-		if (f != null && f.edit.key(key, this.mods)) {
+		// (an open popup's control takes the keys first, then the focused element's: a field's, a select's)
+		var m = ReplacedContent.modal, f = field();
+		if (m != null && m.keyDown(key, this.mods) || f != null && f.keyDown(key, this.mods)) {
 			requestFrame();
 			return;
 		}
@@ -923,9 +921,9 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			reveal(all[j]);
 		} else if ((key == Key.ENTER || key == Key.SPACE) && focused != null) {
 			var a = link(focused);
-			var check = helder.ui.controls.CheckControl.of(focused);
-			if (check != null && key == Key.SPACE) {
-				if (DomInput.fire(focused, new helder.dom.MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1}))) check.activate();
+			var c = ReplacedContent.of(focused);
+			if (c != null && key == Key.SPACE) {
+				if (DomInput.fire(focused, new helder.dom.MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1}))) c.activate();
 			} else if (a != null && key == Key.ENTER) follow(a) else if (key == Key.SPACE && focused.localName == "button" || key == Key.ENTER && a == null)
 				DomInput.fire(focused, new helder.dom.MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1}));
 		}
@@ -944,8 +942,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 		var t = target(focused), f = field();
 		if (t != null && DomInput.fire(t, new helder.dom.InputEvent("beforeinput", {bubbles: true, cancelable: true, data: text, inputType: "insertText"}))
 			&& f != null) {
-			f.compose("");
-			f.edit.insert(text);
+			f.typed(text);
 		}
 		requestFrame();
 	}
@@ -971,7 +968,7 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			clipboard.read(text -> {
 				data.setData("text/plain", text ?? "");
 				if (DomInput.fire(t, new helder.dom.ClipboardEvent("paste", {bubbles: true, cancelable: true, composed: true, clipboardData: data}))
-					&& f != null && text != null) f.edit.replace(text);
+					&& f != null && text != null) f.paste(text);
 				requestFrame();
 			});
 			return;
@@ -983,10 +980,10 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			if (put != "") clipboard.write(put);
 			return;
 		}
-		var text = f != null ? f.edit.selected() : selection != null ? selectedText() : "";
+		var own = f == null ? null : f.copyText(), text = own ?? (selection != null ? selectedText() : "");
 		if (text == "") return;
 		clipboard.write(text);
-		if (type == "cut" && f != null && !f.edit.readOnly) f.edit.replace("");
+		if (type == "cut" && own != null) f.cut();
 	}
 
 	public function replaceText(start:Int, end:Int, text:String)

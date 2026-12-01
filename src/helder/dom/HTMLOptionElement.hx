@@ -8,6 +8,31 @@ class HTMLOptionElement extends Element {
 	public var selected(get, set):Bool;
 	// its selected attribute
 	public var defaultSelected(get, set):Bool;
+	// its text (its text content, white space collapsed), its label (the label attribute's, else its text),
+	// its value (the value attribute's, else its text)
+	public var text(get, never):String;
+	public var label(get, never):String;
+	public var value(get, never):String;
+
+	function get_text():String {
+		// (its runs between white space, one space between them)
+		var t = textContent ?? "", words = [], start = -1;
+		for (i in 0...t.length + 1) {
+			var c = i < t.length ? StringTools.fastCodeAt(t, i) : " ".code;
+			var space = c == " ".code || c == "\t".code || c == "\n".code || c == "\r".code || c == 0x0C;
+			if (space && start >= 0) {
+				words.push(t.substring(start, i));
+				start = -1;
+			} else if (!space && start < 0) start = i;
+		}
+		return words.join(" ");
+	}
+
+	function get_label():String
+		return getAttribute("label") ?? text;
+
+	function get_value():String
+		return getAttribute("value") ?? text;
 
 	var selectedness = false;
 	var dirtiness = false;
@@ -28,6 +53,7 @@ class HTMLOptionElement extends Element {
 		if (s == null) return v;
 		if (v) deselectOthers(s);
 		s.resetSelectedness(true);
+		if (s.shown != null) s.shown();
 		return v;
 	}
 
@@ -128,7 +154,7 @@ class HTMLOptionElement extends Element {
 	// (a single select: an option selected, or added selected, leaves the others unselected)
 	function deselectOthers(select:HTMLSelectElement)
 		if (!select.multiple())
-			for (o in select.options())
+			for (o in select.listOptions())
 				if (o != this) o.selectedness = false;
 
 	override function childrenParsed() {

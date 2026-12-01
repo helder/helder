@@ -179,6 +179,28 @@ function tests() {
 			equals(changes, 3);
 		});
 
+		test("a select: opened by Space, its options in a popover, Down and Enter choosing, change", () -> {
+			var page = new Page(300, 200, null, null, (_, _, _) -> new CompiledStyles());
+			var doc = page.document;
+			var sel:helder.dom.HTMLSelectElement = cast helder.ui.controls.SelectControl.attach(doc.createElement("select"));
+			for (t in ["one", "two", "three"]) {
+				var o = doc.createElement("option");
+				o.textContent = t;
+				sel.append(o);
+			}
+			var changes = 0;
+			sel.addEventListener("change", _ -> changes++);
+			doc.body.append(sel);
+			page.update();
+			page.keyDown(Key.TAB, 0);
+			page.keyDown(Key.SPACE, 0);
+			var popup = helder.ui.controls.SelectControl.of(sel).popup;
+			var rows = popup == null ? 0 : popup.childNodes.length;
+			page.keyDown(Key.DOWN, 0);
+			page.keyDown(Key.ENTER, 0);
+			equals([Std.string(rows), sel.value, Std.string(changes), Std.string(helder.ui.controls.SelectControl.of(sel).popup == null)], ["3", "two", "1", "true"]);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);

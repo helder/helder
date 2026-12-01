@@ -20,6 +20,47 @@ abstract class ReplacedContent {
 
 	public abstract function paint(p:Painter, x:Float, y:Float, w:Float, h:Float):Void;
 
+	// ---- a control's interaction with its element (Page's: those a program makes linked alone)
+
+	// a key while its element is focused: whether it took it
+	public function keyDown(key:Int, mods:Int):Bool
+		return false;
+
+	// its activation (a click, Space): whether it has one
+	public function activate():Bool
+		return false;
+
+	// text typed while focused, an input method's composition ("": none)
+	public function typed(text:String):Bool
+		return false;
+
+	public function compose(text:String) {}
+
+	// a press at x, y (the document's: Shift extending), the drag after it: whether it took them
+	public function press(x:Float, y:Float, extend:Bool):Bool
+		return false;
+
+	public function drag(x:Float, y:Float) {}
+
+	// its element focused or not
+	public function focus(on:Bool) {}
+
+	// its selection's text (copy; null: none of its own), cut out, the clipboard's text pasted in
+	public function copyText():Null<String>
+		return null;
+
+	public function cut() {}
+
+	public function paste(text:String):Bool
+		return false;
+
+	// the caret in the document (an input method's place; null: none)
+	public function caretRect():Null<{x:Float, y:Float, width:Float, height:Float}>
+		return null;
+
+	// the one that takes the keys first (an open popup's: a select's)
+	public static var modal:Null<ReplacedContent> = null;
+
 	// drawn again at the next frame
 	public function repaint()
 		if (shown != null) shown();
