@@ -289,7 +289,9 @@ class CoreText implements TextBackend {
 	public function fallback(cp:Int, ?lang:String):Null<{path:String, index:Int}> {
 		var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 		if (system.isNull()) system = CT.CTFontCreateUIFontForLanguage(2, 13, Ptr.nil()); // (kCTFontUIFontSystem)
-		var units:Ptr<UInt16> = cast room(16), n = 1;
+		// (its characters, glyphs and range in one room, taken once: a second room() larger frees the first, its
+		// characters then freed memory Core Text read and its glyphs wrote into, the heap's lists broken)
+		var scratch = room(64), units:Ptr<UInt16> = cast scratch, n = 1;
 		if (cp >= 0x10000) {
 			units[0] = 0xD800 + ((cp - 0x10000) >> 10);
 			units[1] = 0xDC00 + ((cp - 0x10000) & 0x3FF);
@@ -313,7 +315,7 @@ class CoreText implements TextBackend {
 		}
 		if (result == null) {
 			var str = CF.CFStringCreateWithCharacters(Ptr.nil(), cast units, (n : hxmc.I64));
-			var range:Ptr<CFRange> = cast room(64).add(32);
+			var range:Ptr<CFRange> = cast scratch.add(32);
 			range.value.location = 0;
 			range.value.length = n;
 			var f = CT.CTFontCreateForString(system, str, range.value);
