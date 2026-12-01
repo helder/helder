@@ -271,6 +271,54 @@ class CompositeFrame {
 		return false;
 	}
 
+	// each tiled scroller's reach cut to what its tiles cover: the
+	// compositor keeps its offsets within reach (Compositor.offsetsNow), so
+	// it waits at their edge for the program's next frame, never showing a
+	// strip of nothing; along each axis, then across (a diagonal scroll's
+	// corner), the other axis held where that fails
+	public function fit() {
+		var at = offsets.copy(), step = helder.ui.draw.Renderer.TILE / scale / 4;
+		for (g in 0...groups.length) {
+			var f = Std.int(groupData[g * GROUP]);
+			if (f < 0 || bare(g, at, 0)) continue;
+			for (a in 0...2)
+				for (on in [false, true]) {
+					var k = 4 * f + 2 * a + (on ? 1 : 0), o = offsets[2 * f + a], dir = on ? 1 : -1;
+					var limit = Math.min(Math.abs(reach[k]), on ? ranges[4 * f + 2 * a + 1] - o : o), good = 0.0, bad = -1.0;
+					function covered(d:Float):Bool {
+						at[2 * f + a] = o + dir * d;
+						var c = !bare(g, at, 0);
+						at[2 * f + a] = o;
+						return c;
+					}
+					while (good < limit) {
+						var d = Math.min(limit, good + step);
+						if (!covered(d)) {
+							bad = d;
+							break;
+						}
+						good = d;
+					}
+					if (bad >= 0) {
+						for (_ in 0...8) {
+							var m = (good + bad) / 2;
+							if (covered(m)) good = m else bad = m;
+						}
+						good = Math.ffloor(good * scale) / scale;
+					}
+					reach[k] = dir * Math.max(0, Math.min(Math.abs(reach[k]), good));
+				}
+			for (cx in 0...2)
+				for (cy in 0...2) {
+					at[2 * f] = offsets[2 * f] + reach[4 * f + cx];
+					at[2 * f + 1] = offsets[2 * f + 1] + reach[4 * f + 2 + cy];
+					if (bare(g, at, 0)) reach[4 * f + cx] = 0;
+				}
+			at[2 * f] = offsets[2 * f];
+			at[2 * f + 1] = offsets[2 * f + 1];
+		}
+	}
+
 	// (whether tile group g leaves a cell of what it shows at the offsets now uncovered; slack: device pixels at its
 	// edges let go, the grid's rounding)
 	function bare(g:Int, now:Array<Float>, slack:Float):Bool {

@@ -45,4 +45,45 @@ function tests() {
 			equals(out, [200.0, 0.0, 0.0, -124.0]);
 		});
 	});
+	describe("CompositeFrame's tiles", () -> {
+		// (a 1024 x 768 window at scale 1 scrolled to 300 of a 3000 px document, recorded far past it, its tiles
+		// rows 0 to 2 (content 0 to 1536) and columns 0 and 1)
+		function frame():{f:CompositeFrame, top:Int} {
+			var f = new CompositeFrame(), l = new helder.ui.draw.Layer(null, true);
+			@:privateAccess {
+				l.frame[1] = 300;
+				l.frame[3] = 2232;
+				for (k in 14...18) l.frame[k] = k % 2 == 0 ? -1e300 : 1e300;
+				f.width = 1024;
+				f.height = 768;
+				var top = f.frameOf(l, -1);
+				f.groups.push(0);
+				f.tileAt.push(0);
+				for (v in [top, -1, 0, 0, 1024, 768, 0, 0, 0, 0, 0, 0, 0, -300, 1, 0]) f.groupData.push(v);
+				for (j in 0...3) for (i in 0...2) {
+					f.tiles.push(i);
+					f.tiles.push(j);
+				}
+				return {f: f, top: top};
+			}
+		}
+		test("a scroll past the tiles shows a strip of nothing", () -> {
+			var t = frame();
+			equals([for (y in [0.0, 300, 768, 900]) t.f.uncovered([0, y])], [false, false, false, true]);
+		});
+		test("the compositor reaches as far as the tiles cover, not as far as the recording", () -> {
+			var t = frame();
+			t.f.fit();
+			@:privateAccess equals(t.f.reach, [0.0, 0.0, -300.0, 468.0]);
+		});
+		test("no offset within the reach is shown blank", () -> {
+			var t = frame(), blank = 0;
+			t.f.fit();
+			@:privateAccess for (k in 0...200) {
+				var y = 300 + Math.max(t.f.reach[2], Math.min(t.f.reach[3], (k - 100) * 13.7));
+				if (t.f.uncovered([0, y])) blank++;
+			}
+			equals(blank, 0);
+		});
+	});
 }

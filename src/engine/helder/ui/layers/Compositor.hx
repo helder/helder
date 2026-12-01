@@ -152,6 +152,7 @@ class Compositor implements RenderIdle {
 			lock.release();
 			return;
 		}
+		f.fit();
 		lock.acquire();
 		mirror.adopt(f);
 		lock.release();
