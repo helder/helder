@@ -103,6 +103,34 @@ function tests() {
 			equals([pb[0] > pa[0] + 20 ? 1 : 0, pb[1] == pa[1] ? 1 : 0, Std.isOfType(v.styles, CompiledStyles) ? 1 : 0], [1, 1, 1]);
 		});
 
+		test("a closed world's dialog and popover: no box until open, then one", () -> {
+			var page = new Page(300, 300, null, null, (_, _, _) -> new CompiledStyles());
+			var doc = page.document;
+			var d = doc.createElement("dialog"), p = doc.createElement("div");
+			d.textContent = "hi";
+			p.setAttribute("popover", "");
+			p.textContent = "pop";
+			doc.body.append(d, p);
+			page.update();
+			var before = [page.view.boxesOf(d).length, page.view.boxesOf(p).length];
+			d.setAttribute("open", "");
+			p.setState(helder.dom.ElementState.POPOVER_OPEN, true);
+			page.update();
+			equals(before.concat([page.view.boxesOf(d).length > 0 ? 1 : 0, page.view.boxesOf(p).length > 0 ? 1 : 0]), [0, 0, 1, 1]);
+		});
+
+		test("Tab passes over what is inert", () -> {
+			var page = new Page(300, 300, null, null, (_, _, _) -> new CompiledStyles());
+			var doc = page.document;
+			var a = doc.createElement("button"), b = doc.createElement("button"), c = doc.createElement("button");
+			b.setAttribute("inert", "");
+			doc.body.append(a, b, c);
+			page.update();
+			page.keyDown(Key.TAB, 0);
+			page.keyDown(Key.TAB, 0);
+			equals(page.focused == c, true);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);

@@ -185,7 +185,7 @@ private class CompiledRestyle implements DocumentRestyle {
 	public function removed(parent:Node, node:Node, previous:Null<Node>, next:Null<Node>) {}
 
 	public function attributeChanged(el:Element, namespace:Null<String>, localName:String, old:Null<String>, value:Null<String>) {
-		if (namespace != null || localName != "class" && localName != "style" && localName != "hidden") return;
+		if (namespace != null || localName != "class" && localName != "style" && localName != "hidden" && localName != "open" && localName != "popover") return;
 		mark(el);
 		if (localName == "class" && (over(old) || over(value))) below(el);
 	}
@@ -216,6 +216,6 @@ private class CompiledRestyle implements DocumentRestyle {
 		}
 	}
 
-	// (hover, active, focus: ElementState's)
-	static inline var STYLED = 1 | 2 | 4;
+	// (hover, active, focus, :modal, :popover-open: ElementState's)
+	static inline var STYLED = 1 | 2 | 4 | 512 | 1024;
 }

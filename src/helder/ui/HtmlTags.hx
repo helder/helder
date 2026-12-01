@@ -32,6 +32,7 @@ class HtmlTags {
 			if (LISTS.contains(tag)) body.push(macro helder.ui.ListCounters.use());
 			if (COUNTED.contains(tag)) body.push(macro helder.ui.box.DocumentView.useCounters());
 			if (CONTROLS.contains(tag)) body.push(macro helder.ui.HtmlStyles.controls());
+			if (tag == "dialog") body.push(macro helder.ui.HtmlStyles.dialogs());
 			if (IMAGES.contains(tag)) body.push(macro helder.ui.box.DocumentView.useImages());
 			if (OPENS.contains(tag)) body.push(macro helder.ui.HtmlOpen.use());
 			// (HTML's <video>: its content a player's, helder.media's)

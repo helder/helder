@@ -250,6 +250,17 @@ The conformance agent:
 **Owed: what the node world's deletion dropped** (2026-12-01), to come
 back on the document; the "restore what was dropped" step starts here:
 
+- from a port of Rune's todo app (2026-12-01): a growing list kept at
+  its bottom (`overflow-anchor`, or a `column-reverse` scroller); boot
+  measurable by launch marks (process start, first layout, first frame
+  encoded, first frame presented), and boot and memory with the layout
+  and allocation pass (first frame 121 ms against Rune's 96, 148 against
+  108 with 1,000 rows; 97 MB against 91 with 3 rows, 139 against 111 with
+  1,000);
+- the top layer as a layer of its own, painted above the rest, with
+  `::backdrop` boxes (BoxTree); the closed world's dialog and popover
+  sit above the rest by z-index meanwhile, not centred;
+
 - with the paint layers: the compositor (async scroll on the display's
   rate, the system layers: Core Animation, DirectComposition, Wayland
   subsurfaces, Android's SurfaceControl, the browser's), scrollbars

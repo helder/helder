@@ -860,7 +860,9 @@ class Page implements helder.ui.draw.Walk.WalkHost {
 			var back = this.mods.has(Shift);
 			var all = [], n:Null<DomNode> = document.documentElement;
 			while (n != null) {
-				if (n.nodeType == DomNode.ELEMENT_NODE && takesFocus(cast n) && view.boxesOf(n).length > 0) all.push((cast n : Element));
+				// (none inert: an inert subtree's, or outside the topmost modal dialog)
+				if (n.nodeType == DomNode.ELEMENT_NODE && takesFocus(cast n) && view.boxesOf(n).length > 0 && !helder.dom.TopLayer.inert(n))
+					all.push((cast n : Element));
 				n = next(n);
 			}
 			if (all.length == 0) return;

@@ -55,14 +55,34 @@ class HtmlStyles {
 
 	public static function of(el:Element):Style {
 		var c = el.getAttribute("class"), t = el.getAttribute("style"), hidden = el.hasAttribute("hidden");
-		var met = c == null || !contexts.iterator().hasNext() ? null : matched(el, c);
-		var key = el.localName + "|" + c + "|" + t + (hidden ? "|h" : "") + (met == null ? "" : "|" + [for (m in met) m.order].join(","));
+		// (the top layer's: a dialog shown while open, a popover while :popover-open, HTML's user agent sheet's)
+		var dialog = el.localName == "dialog", popover = el.hasAttribute("popover");
+		if (dialog || popover) {
+			var open = dialog && el.hasAttribute("open") || el.state & (ElementState.POPOVER_OPEN : Int) != 0;
+			if (!open) hidden = true else return layered(el, keyed(el.localName, c, t, false, met(el, c)));
+		}
+		return keyed(el.localName, c, t, hidden, met(el, c));
+	}
+
+	static function met(el:Element, c:Null<String>):Null<Array<Context>>
+		return c == null || !contexts.iterator().hasNext() ? null : matched(el, c);
+
+	static function keyed(tag:String, c:Null<String>, t:Null<String>, hidden:Bool, met:Null<Array<Context>>):Style {
+		var key = tag + "|" + c + "|" + t + (hidden ? "|h" : "") + (met == null ? "" : "|" + [for (m in met) m.order].join(","));
 		var known = made.get(key);
 		if (known != null) return known;
-		var s = make(el.localName, c, t, hidden, met);
+		var s = make(tag, c, t, hidden, met);
 		made.set(key, s);
 		return s;
 	}
+
+	// (an open dialog or popover: above the rest, bordered, its own look over it)
+	static function layered(el:Element, own:Style):Style
+		return (el.localName == "dialog" ? DIALOG : POPOVER).over(own.props);
+
+	// (dialogs and popovers linked: a dialog's tag)
+	@:world.links("dialogs and popovers")
+	public static function dialogs() {}
 
 	// (the rules under another class that el's ancestors meet; null: none)
 	static function matched(el:Element, c:String):Null<Array<Context>> {
@@ -145,6 +165,27 @@ class HtmlStyles {
 	static final BOLD = Style.of({fontWeight: 700});
 	static final ITALIC = Style.of({fontStyle: Italic});
 	static final CELL = Style.of({padding: 1});
+	// (until the top layer is a layer of its own: above the rest by its z-index, at its place in the flow)
+	static final DIALOG = Style.of({
+		display: Block,
+		position: Absolute,
+		zIndex: 2147483647,
+		borderWidth: 3,
+		borderColor: 0xFF000000,
+		padding: 16,
+		background: 0xFFFFFFFF,
+		color: 0xFF000000
+	});
+	static final POPOVER = Style.of({
+		display: Block,
+		position: Absolute,
+		zIndex: 2147483647,
+		borderWidth: 3,
+		borderColor: 0xFF000000,
+		padding: 4,
+		background: 0xFFFFFFFF,
+		color: 0xFF000000
+	});
 	static final HEAD_CELL = Style.of({padding: 1, fontWeight: 700});
 	// (a field's look as Chromium's, until the controls': a bordered box of 13.33px text)
 	static final INPUT = Style.of({
