@@ -120,11 +120,23 @@ function tests() {
 		});
 		test("a short text's columns sized as it is finished, none refitted", () -> @:privateAccess {
 			var c = content(c -> c.addText("water the plants", ahem()));
-			equals(c.iKind.length, c.items + 4);
+			equals(c.it.length, (c.items + 4) * InlineContent.I);
 			equals(c.breaks.length, c.text.length + 1);
-			var kinds = c.iKind;
+			var items = c.it;
 			c.compact();
-			equals(c.iKind == kinds, true);
+			equals(c.it == items, true);
+		});
+		test("a block's columns: a record an item and a piece, the floats none where all are 0", () -> @:privateAccess {
+			var c = content(c -> c.addText("water the plants", ahem()));
+			c.compact();
+			equals([c.start(0), c.end(0), c.pieces, c.pieceStart(2), c.pieceEnd(2)], [0, 16, 5, 6, 9]);
+			equals(c.fl == null, true);
+			var a = content(c -> {
+				c.addText("a", ahem());
+				c.addAtomic(30, 20, 15, ahem());
+			});
+			a.compact();
+			equals([a.atomicWidth(1), a.atomicHeight(1), a.atomicBaseline(1), a.atomicWidth(0)], [30.0, 20, 15, 0]);
 		});
 		test("an isolate's controls: its content at its own level", () -> {
 			var rtl = ahem(s -> {

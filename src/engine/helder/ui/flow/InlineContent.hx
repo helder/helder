@@ -45,25 +45,13 @@ class InlineContent {
 	public final styles:Array<InlineStyle> = [];
 
 	// --- items ---
-	var iKind = NO_INTS;
-	var iStart = NO_INTS;
-	var iEnd = NO_INTS;
-	var iStyle = NO_INTS;
-	var iBox = NO_INTS;
-	var iMatch = NO_INTS;
-	var iLevel = NO_INTS;
-	var iFont = NO_INTS;
-	// (an atomic's sizes, the items' spacing: let go where every item's is 0, compact())
-	var iWidth:Null<Vector<Float>> = NO_FLOATS;
-	var iHeight:Null<Vector<Float>> = NO_FLOATS;
-	var iBaseline:Null<Vector<Float>> = NO_FLOATS;
+	// (I ints an item: its kind, start and end units, style, box (an Open's own, else the one around it), match
+	// (an Open's Close and back), bidi level, font, parent box and depth (an Open's), its style's flags)
+	var it = NO_INTS;
+	// (F floats an item: an atomic's width, height and baseline, the letter and word spacing; null where every
+	// one is 0, compact())
+	var fl:Null<Vector<Float>> = NO_FLOATS;
 	var iSource = NO_BOXES;
-	// (an Open's: the box around it and its depth; every item's: its style's flags, spacing)
-	var iParent = NO_INTS;
-	var iDepth = NO_INTS;
-	var iFlags = NO_INTS;
-	var iLetter:Null<Vector<Float>> = NO_FLOATS;
-	var iWord:Null<Vector<Float>> = NO_FLOATS;
 	// (the bidi paragraphs: each one's first unit and base level)
 	final paragraphs:Array<Int> = [];
 	// (each item's isolate initiator's or PDI's level: an Open's or Close's of an isolating box; -1 else)
@@ -80,12 +68,9 @@ class InlineContent {
 	// --- pieces ---
 	// (a byte each: a kind, an opportunity)
 	// (empty until the first piece: a block of a word or two holds a few, its columns no larger)
-	var pKind = NO_LEVELS;
-	var pStart = NO_INTS;
-	var pEnd = NO_INTS;
-	var pItem = NO_INTS;
-	var pBreak = NO_LEVELS;
-	var pEntry = NO_INTS;
+	// (P ints a piece: its start and end units, item, shaped-word entry; 2 bytes: its kind, the opportunity before it)
+	var pc = NO_INTS;
+	var pb = NO_LEVELS;
 	var pWidth = NO_FLOATS;
 	var shapedIn = -1;
 
@@ -155,19 +140,19 @@ class InlineContent {
 	// --- items ---
 
 	public inline function kind(i:Int):InlineItem
-		return cast iKind[i];
+		return cast it[I * i + I_KIND];
 
 	public inline function start(i:Int):Int
-		return iStart[i];
+		return it[I * i + I_START];
 
 	public inline function end(i:Int):Int
-		return iEnd[i];
+		return it[I * i + I_END];
 
 	public inline function style(i:Int):InlineStyle
-		return styles[iStyle[i]];
+		return styles[it[I * i + I_STYLE]];
 
 	public inline function styleOf(i:Int):Int
-		return iStyle[i];
+		return it[I * i + I_STYLE];
 
 	public inline function source(i:Int):Null<Box>
 		return iSource[i];
@@ -175,10 +160,10 @@ class InlineContent {
 	// the Open item of the inline box an item is in (-1: the root; an Open's
 	// and a Close's: their box's own Open); an Open's and a Close's each other
 	public inline function box(i:Int):Int
-		return iBox[i];
+		return it[I * i + I_BOX];
 
 	public inline function match(i:Int):Int
-		return iMatch[i];
+		return it[I * i + I_MATCH];
 
 	// A line without bidi reordering visits the physical left edge first.
 	@:allow(helder.ui.flow.LineBuilder)
@@ -197,14 +182,14 @@ class InlineContent {
 
 	// an Open's: the box around it (-1: the root), its depth (1: in the root)
 	public inline function parent(open:Int):Int
-		return iParent[open];
+		return it[I * open + I_PARENT];
 
 	public inline function depth(open:Int):Int
-		return iDepth[open];
+		return it[I * open + I_DEPTH];
 
 	// its bidi level (a text item's units all have it)
 	public inline function level(i:Int):Int
-		return iLevel[i];
+		return it[I * i + I_LEVEL];
 
 	// an isolating box's Open or Close: its initiator's or PDI's level, at
 	// which it parts the runs around it (UAX #9 keeps isolates where X9
@@ -214,29 +199,29 @@ class InlineContent {
 
 	// its font (InlineFonts' id: its style's)
 	public inline function font(i:Int):Int
-		return iFont[i];
+		return it[I * i + I_FONT];
 
 	public inline function letterSpacing(i:Int):Float
-		return iLetter == null ? 0 : iLetter[i];
+		return fl == null ? 0 : fl[F * i + F_LETTER];
 
 	public inline function wordSpacing(i:Int):Float
-		return iWord == null ? 0 : iWord[i];
+		return fl == null ? 0 : fl[F * i + F_WORD];
 
 	public inline function atomicWidth(i:Int):Float
-		return iWidth == null ? 0 : iWidth[i];
+		return fl == null ? 0 : fl[F * i + F_WIDTH];
 
 	public inline function atomicHeight(i:Int):Float
-		return iHeight == null ? 0 : iHeight[i];
+		return fl == null ? 0 : fl[F * i + F_HEIGHT];
 
 	public inline function atomicBaseline(i:Int):Float
-		return iBaseline == null ? 0 : iBaseline[i];
+		return fl == null ? 0 : fl[F * i + F_BASELINE];
 
 	// the item a unit of the text is in (not a zero-length one)
 	public function itemAt(u:Int):Int {
 		var lo = 0, hi = items - 1;
 		while (lo < hi) {
 			var mid = (lo + hi) >> 1;
-			if (iEnd[mid] <= u) lo = mid + 1 else hi = mid;
+			if (it[I * mid + I_END] <= u) lo = mid + 1 else hi = mid;
 		}
 		return lo;
 	}
@@ -254,7 +239,7 @@ class InlineContent {
 			var i = items - 1;
 			while (i > 0 && (iSource[i] == null || kind(i) == Open || kind(i) == Close))
 				i--;
-			return kind(i) == Text ? {box: iSource[i], offset: iEnd[i] > iStart[i] ? sourceOffset(iEnd[i] - 1) + 1 : 0} : {box: iSource[i], offset: 1};
+			return kind(i) == Text ? {box: iSource[i], offset: it[I * i + I_END] > it[I * i + I_START] ? sourceOffset(it[I * i + I_END] - 1) + 1 : 0} : {box: iSource[i], offset: 1};
 		}
 		var i = itemAt(u);
 		// (a text box's own break, a preserved newline: its place in the text)
@@ -270,15 +255,15 @@ class InlineContent {
 		for (i in 0...items) {
 			if (iSource[i] != box) continue;
 			// (a text box's own break, a preserved newline: at its place in the text, as its characters are)
-			if (kind(i) != Text && box.kind == Text && iEnd[i] > iStart[i]) {
-				if (sourceOffset(iStart[i]) >= offset) return iStart[i];
-				found = iEnd[i];
+			if (kind(i) != Text && box.kind == Text && it[I * i + I_END] > it[I * i + I_START]) {
+				if (sourceOffset(it[I * i + I_START]) >= offset) return it[I * i + I_START];
+				found = it[I * i + I_END];
 				continue;
 			}
-			if (kind(i) != Text) return offset > 0 ? iEnd[i] : iStart[i];
-			for (u in iStart[i]...iEnd[i])
+			if (kind(i) != Text) return offset > 0 ? it[I * i + I_END] : it[I * i + I_START];
+			for (u in it[I * i + I_START]...it[I * i + I_END])
 				if (sourceOffset(u) >= offset) return u;
-			found = iEnd[i];
+			found = it[I * i + I_END];
 		}
 		return found;
 	}
@@ -323,24 +308,24 @@ class InlineContent {
 	public static inline var ITEM = 3;
 
 	public inline function pieceKind(p:Int):Int
-		return pKind.get(p);
+		return pb.get(2 * p + 0);
 
 	public inline function pieceStart(p:Int):Int
-		return pStart[p];
+		return pc[P * p + P_START];
 
 	public inline function pieceEnd(p:Int):Int
-		return pEnd[p];
+		return pc[P * p + P_END];
 
 	public inline function pieceItem(p:Int):Int
-		return pItem[p];
+		return pc[P * p + P_ITEM];
 
 	// the opportunity before it (LineBreaks' NONE, ALLOWED, FORCED; HYPHEN)
 	public inline function pieceBreak(p:Int):Int
-		return pBreak.get(p);
+		return pb.get(2 * p + 1);
 
 	// its shaped word (InlineShaper's entry; -1: none)
 	public inline function pieceEntry(p:Int):Int
-		return pEntry[p];
+		return pc[P * p + P_ENTRY];
 
 	// its advance: a word's or spaces', an Open's start edges, a Close's end
 	// ones, an atomic's margin box; a tab's, its stops' interval
@@ -389,7 +374,7 @@ class InlineContent {
 	public static inline var OVERRIDE = 256;
 
 	public inline function flags(i:Int):Int
-		return iFlags[i];
+		return it[I * i + I_FLAGS];
 
 	// (the items in order with their processed text: white space, transforms)
 	function process() {
@@ -410,17 +395,17 @@ class InlineContent {
 		inline function newItem(kind:InlineItem, style:Int, source:Null<Box>):Int {
 			var i = items++;
 			itemRoom(items);
-			iKind[i] = kind;
-			iStart[i] = n;
-			iEnd[i] = n;
-			iStyle[i] = style;
-			iBox[i] = stack.length == 0 ? -1 : stack[stack.length - 1];
-			iMatch[i] = -1;
-			iLevel[i] = 0;
+			it[I * i + I_KIND] = kind;
+			it[I * i + I_START] = n;
+			it[I * i + I_END] = n;
+			it[I * i + I_STYLE] = style;
+			it[I * i + I_BOX] = stack.length == 0 ? -1 : stack[stack.length - 1];
+			it[I * i + I_MATCH] = -1;
+			it[I * i + I_LEVEL] = 0;
 			iSource[i] = source;
-			iParent[i] = -1;
-			iDepth[i] = 0;
-			iWidth[i] = iHeight[i] = iBaseline[i] = 0;
+			it[I * i + I_PARENT] = -1;
+			it[I * i + I_DEPTH] = 0;
+			fl[F * i + F_WIDTH] = fl[F * i + F_HEIGHT] = fl[F * i + F_BASELINE] = 0;
 			return i;
 		}
 		// (the run's space taken out: it is the last unit, the items after it empty)
@@ -428,8 +413,8 @@ class InlineContent {
 			cn--;
 			n--;
 			for (j in pendingItem...items) {
-				if (iStart[j] > n) iStart[j] = n;
-				if (iEnd[j] > n) iEnd[j] = n;
+				if (it[I * j + I_START] > n) it[I * j + I_START] = n;
+				if (it[I * j + I_END] > n) it[I * j + I_END] = n;
 			}
 			pending = false;
 		}
@@ -438,18 +423,18 @@ class InlineContent {
 			switch rKind {
 				case Open:
 					var i = newItem(Open, rStyle, rSource);
-					iParent[i] = iBox[i];
-					iDepth[i] = stack.length + 1;
-					iBox[i] = i;
+					it[I * i + I_PARENT] = it[I * i + I_BOX];
+					it[I * i + I_DEPTH] = stack.length + 1;
+					it[I * i + I_BOX] = i;
 					stack.push(i);
 					styleStack.push(rStyle);
 				case Close:
 					var open = stack.length == 0 ? -1 : stack.pop();
 					if (open >= 0) styleStack.pop();
-					var i = newItem(Close, open < 0 ? 0 : iStyle[open], rSource);
-					iBox[i] = open;
-					iMatch[i] = open;
-					if (open >= 0) iMatch[open] = i;
+					var i = newItem(Close, open < 0 ? 0 : it[I * open + I_STYLE], rSource);
+					it[I * i + I_BOX] = open;
+					it[I * i + I_MATCH] = open;
+					if (open >= 0) it[I * open + I_MATCH] = i;
 				case Float | Abspos:
 					newItem(rKind, styleStack[styleStack.length - 1], rSource);
 				case Atomic:
@@ -460,14 +445,14 @@ class InlineContent {
 					before = 0xFFFC;
 					var i = newItem(Atomic, rStyle, rSource);
 					emit(0xFFFC, 0);
-					iEnd[i] = n;
-					iWidth[i] = raw.sizes[3 * j];
-					iHeight[i] = raw.sizes[3 * j + 1];
-					iBaseline[i] = raw.sizes[3 * j + 2];
+					it[I * i + I_END] = n;
+					fl[F * i + F_WIDTH] = raw.sizes[3 * j];
+					fl[F * i + F_HEIGHT] = raw.sizes[3 * j + 1];
+					fl[F * i + F_BASELINE] = raw.sizes[3 * j + 2];
 				case Break:
 					var i = newItem(Break, rStyle < 0 ? styleStack[styleStack.length - 1] : rStyle, rSource);
 					emit(10, 0);
-					iEnd[i] = n;
+					it[I * i + I_END] = n;
 					pending = false;
 					segment = false;
 					lineStart = true;
@@ -495,8 +480,8 @@ class InlineContent {
 							if (pending) {
 								if (c == 10) segment = true;
 								// (a nowrap item's space before a wrapping one's: Blink keeps the second, its break the wrapping one's)
-								if (pendingItem == item || pendingItem >= 0 && item < 0 && iSource[pendingItem] == rSource && iStyle[pendingItem] == rStyle
-									|| styles[iStyle[pendingItem]].textWrapMode() != NoWrap || st.textWrapMode() == NoWrap)
+								if (pendingItem == item || pendingItem >= 0 && item < 0 && iSource[pendingItem] == rSource && it[I * pendingItem + I_STYLE] == rStyle
+									|| styles[it[I * pendingItem + I_STYLE]].textWrapMode() != NoWrap || st.textWrapMode() == NoWrap)
 									continue;
 								var seg = segment;
 								dropPending();
@@ -508,7 +493,7 @@ class InlineContent {
 							pending = true;
 							pendingItem = item;
 							emit(32, offset);
-							iEnd[item] = n;
+							it[I * item + I_END] = n;
 							letterBefore = false;
 							continue;
 						}
@@ -519,7 +504,7 @@ class InlineContent {
 							segment = false;
 							var b = newItem(Break, rStyle, rSource);
 							emit(10, offset);
-							iEnd[b] = n;
+							it[I * b + I_END] = n;
 							item = -1;
 							lineStart = true;
 							letterBefore = false;
@@ -551,17 +536,17 @@ class InlineContent {
 							letterBefore = isLetter(c);
 						}
 						before = c;
-						iEnd[item] = n;
+						it[I * item + I_END] = n;
 					}
 			}
 		}
 		// (boxes left open: closed at the end)
 		while (stack.length > 0) {
 			var open = stack.pop();
-			var i = newItem(Close, iStyle[open], null);
-			iBox[i] = open;
-			iMatch[i] = open;
-			iMatch[open] = i;
+			var i = newItem(Close, it[I * open + I_STYLE], null);
+			it[I * i + I_BOX] = open;
+			it[I * i + I_MATCH] = open;
+			it[I * open + I_MATCH] = i;
 		}
 		var buf = new StringBuf();
 		for (k in 0...cn)
@@ -570,8 +555,8 @@ class InlineContent {
 		// (what each item's style asks, read once a style)
 		var last = -1, flags = 0, font = 0, letter = 0.0, word = 0.0;
 		for (i in 0...items) {
-			if (iStyle[i] != last) {
-				last = iStyle[i];
+			if (it[I * i + I_STYLE] != last) {
+				last = it[I * i + I_STYLE];
 				var st = styles[last];
 				var ws = st.whiteSpaceCollapse(), wrap = st.textWrapMode() == Wrap;
 				var collapsible = ws == Collapse || ws == PreserveBreaks || ws == Discard;
@@ -584,10 +569,10 @@ class InlineContent {
 				letter = st.letterSpacing();
 				word = st.wordSpacing();
 			}
-			iFlags[i] = flags;
-			iFont[i] = font;
-			iLetter[i] = letter;
-			iWord[i] = word;
+			it[I * i + I_FLAGS] = flags;
+			it[I * i + I_FONT] = font;
+			fl[F * i + F_LETTER] = letter;
+			fl[F * i + F_WORD] = word;
 		}
 	}
 
@@ -597,39 +582,47 @@ class InlineContent {
 	}
 
 	function itemRoom(n:Int, exact = false) {
-		if (n <= iKind.length) return;
+		if (n * I <= it.length) return;
 		var m = exact ? n : n * 2;
-		iKind = ints(iKind, m);
-		iStart = ints(iStart, m);
-		iEnd = ints(iEnd, m);
-		iStyle = ints(iStyle, m);
-		iBox = ints(iBox, m);
-		iMatch = ints(iMatch, m);
-		iLevel = ints(iLevel, m);
-		iFont = ints(iFont, m);
-		iParent = ints(iParent, m);
-		iDepth = ints(iDepth, m);
-		iFlags = ints(iFlags, m);
-		iWidth = floats(iWidth, m);
-		iHeight = floats(iHeight, m);
-		iBaseline = floats(iBaseline, m);
-		iLetter = floats(iLetter, m);
-		iWord = floats(iWord, m);
+		it = ints(it, m * I);
+		fl = floats(fl, m * F);
 		var s = new Vector<Box>(m);
 		Vector.blit(iSource, 0, s, 0, iSource.length);
 		iSource = s;
 	}
 
+	// (a content's columns packed a record an item and a piece: a few arrays a block, not one a field, each an
+	// object for the collector to trace)
+	static inline var I = 11;
+	static inline var I_KIND = 0;
+	static inline var I_START = 1;
+	static inline var I_END = 2;
+	static inline var I_STYLE = 3;
+	static inline var I_BOX = 4;
+	static inline var I_MATCH = 5;
+	static inline var I_LEVEL = 6;
+	static inline var I_FONT = 7;
+	static inline var I_PARENT = 8;
+	static inline var I_DEPTH = 9;
+	static inline var I_FLAGS = 10;
+	static inline var F = 5;
+	static inline var F_WIDTH = 0;
+	static inline var F_HEIGHT = 1;
+	static inline var F_BASELINE = 2;
+	static inline var F_LETTER = 3;
+	static inline var F_WORD = 4;
+	static inline var P = 4;
+	static inline var P_START = 0;
+	static inline var P_END = 1;
+	static inline var P_ITEM = 2;
+	static inline var P_ENTRY = 3;
+
 	static final NO_LEVELS = Bytes.alloc(0);
 	// (process's code points, segment's pieces: scratch the next content takes again, its own columns copied
 	// from them at their size once)
 	static final codes:Array<Int> = [];
-	static var sKind = NO_LEVELS;
-	static var sStart = new Vector<Int>(0);
-	static var sEnd = new Vector<Int>(0);
-	static var sItem = new Vector<Int>(0);
-	static var sBreak = NO_LEVELS;
-	static var sEntry = new Vector<Int>(0);
+	static var sPc = new Vector<Int>(0);
+	static var sPb = Bytes.alloc(0);
 	static var sWidth = new Vector<Float>(0);
 	// (columns before their first use: sized to what finish counts, not a guess each content makes and drops)
 	static final NO_INTS = new Vector<Int>(0);
@@ -643,14 +636,10 @@ class InlineContent {
 	}
 
 	function pieceRoom(n:Int) {
-		if (n <= pKind.length) return;
-		var m = pKind.length == 0 ? (n < 4 ? 4 : n) : n * 2;
-		pKind = bytes(pKind, m);
-		pStart = ints(pStart, m);
-		pEnd = ints(pEnd, m);
-		pItem = ints(pItem, m);
-		pBreak = bytes(pBreak, m);
-		pEntry = ints(pEntry, m);
+		if (n <= pWidth.length) return;
+		var m = pWidth.length == 0 ? (n < 4 ? 4 : n) : n * 2;
+		pc = ints(pc, m * P);
+		pb = bytes(pb, m * 2);
 		pWidth = floats(pWidth, m);
 	}
 
@@ -665,50 +654,27 @@ class InlineContent {
 		compacted = true;
 		inline function slack(length:Int, used:Int):Bool
 			return length > used + (used >> 2) + 8;
-		if (slack(iKind.length, items)) {
+		if (slack(iSource.length, items)) {
 			var m = items;
-			iKind = fit(iKind, m);
-			iStart = fit(iStart, m);
-			iEnd = fit(iEnd, m);
-			iStyle = fit(iStyle, m);
-			iBox = fit(iBox, m);
-			iMatch = fit(iMatch, m);
-			iLevel = fit(iLevel, m);
-			iFont = fit(iFont, m);
-			iParent = fit(iParent, m);
-			iDepth = fit(iDepth, m);
-			iFlags = fit(iFlags, m);
-			iWidth = fit(iWidth, m);
-			iHeight = fit(iHeight, m);
-			iBaseline = fit(iBaseline, m);
-			iLetter = fit(iLetter, m);
-			iWord = fit(iWord, m);
-			iSource = fit(iSource, m);
+			it = fitInts(it, m * I);
+			if (fl != null) fl = fitFloats(fl, m * F);
+			iSource = fitBoxes(iSource, m);
 		}
-		if (slack(pKind.length, pieces)) {
+		if (slack(pWidth.length, pieces)) {
 			var m = pieces;
-			pKind = pKind.sub(0, m);
-			pStart = fit(pStart, m);
-			pEnd = fit(pEnd, m);
-			pItem = fit(pItem, m);
-			pBreak = pBreak.sub(0, m);
-			pEntry = fit(pEntry, m);
-			pWidth = fit(pWidth, m);
+			pc = fitInts(pc, m * P);
+			pb = pb.sub(0, m * 2);
+			pWidth = fitFloats(pWidth, m);
 		}
-		// (columns of zeros alone: none)
-		inline function zeros(v:Null<Vector<Float>>):Bool {
-			var z = v != null;
-			if (z) for (i in 0...items) if (v[i] != 0) {
-				z = false;
+		// (no atomics, no spacing: no floats)
+		if (fl != null) {
+			var zero = true;
+			for (k in 0...items * F) if (fl[k] != 0) {
+				zero = false;
 				break;
 			}
-			return z;
+			if (zero) fl = null;
 		}
-		if (zeros(iWidth)) iWidth = null;
-		if (zeros(iHeight)) iHeight = null;
-		if (zeros(iBaseline)) iBaseline = null;
-		if (zeros(iLetter)) iLetter = null;
-		if (zeros(iWord)) iWord = null;
 		var n = text.length;
 		var o = offsets, count = 0;
 		for (u in 0...n + 1) if (u == 0 || u >= o.length || o[u] != o[u - 1] + 1) count++;
@@ -724,8 +690,20 @@ class InlineContent {
 		if (slack(breaks.length, n + 1)) breaks = breaks.sub(0, n + 1);
 	}
 
-	static function fit<T>(v:Vector<T>, n:Int):Vector<T> {
-		var w = new Vector<T>(n);
+	static function fitInts(v:Vector<Int>, n:Int):Vector<Int> {
+		var w = new Vector<Int>(n);
+		Vector.blit(v, 0, w, 0, n);
+		return w;
+	}
+
+	static function fitFloats(v:Vector<Float>, n:Int):Vector<Float> {
+		var w = new Vector<Float>(n);
+		Vector.blit(v, 0, w, 0, n);
+		return w;
+	}
+
+	static function fitBoxes(v:Vector<Box>, n:Int):Vector<Box> {
+		var w = new Vector<Box>(n);
 		Vector.blit(v, 0, w, 0, n);
 		return w;
 	}
@@ -841,7 +819,7 @@ class InlineContent {
 		bidi = any;
 		if (!any) {
 			for (i in 0...items)
-				iLevel[i] = 0;
+				it[I * i + I_LEVEL] = 0;
 			return;
 		}
 		// (the code points of a paragraph, the controls among them, the unit each is: -1 a control's)
@@ -880,9 +858,9 @@ class InlineContent {
 			switch kind(i) {
 				case Open:
 					open.push(i);
-					var ub = styles[iStyle[i]].unicodeBidi();
+					var ub = styles[it[I * i + I_STYLE]].unicodeBidi();
 					if (ub != Normal) overrides.push(ub == BidiOverride || ub == IsolateOverride);
-					var cs = opening(styles[iStyle[i]]);
+					var cs = opening(styles[it[I * i + I_STYLE]]);
 					if (cs.length > 0 && cs[0] >= 0x2066 && cs[0] <= 0x2068) {
 						pending.push(marks.length);
 						pending.push(cps.length);
@@ -893,8 +871,8 @@ class InlineContent {
 				case Close:
 					if (open.length > 0) {
 						var o = open.pop();
-						if (styles[iStyle[o]].unicodeBidi() != Normal && overrides.length > 1) overrides.pop();
-						var cs = closing(styles[iStyle[o]]);
+						if (styles[it[I * o + I_STYLE]].unicodeBidi() != Normal && overrides.length > 1) overrides.pop();
+						var cs = closing(styles[it[I * o + I_STYLE]]);
 						if (cs.length > 0 && cs[cs.length - 1] == 0x2069) {
 							pending.push(marks.length);
 							pending.push(cps.length + cs.length - 1);
@@ -906,19 +884,19 @@ class InlineContent {
 				case Break:
 					// (its paragraph ends here; the boxes still open, opened again after it)
 					cps.push(10);
-					at.push(iStart[i]);
+					at.push(it[I * i + I_START]);
 					paragraph();
-					first = iEnd[i];
+					first = it[I * i + I_END];
 					if (forced >= 0) control(forced);
 					for (o in open)
-						for (c in opening(styles[iStyle[o]]))
+						for (c in opening(styles[it[I * o + I_STYLE]]))
 							control(c);
 				case _:
-					iFlags[i] = overrides[overrides.length - 1] ? iFlags[i] | OVERRIDE : iFlags[i] & ~OVERRIDE;
-					var u = iStart[i];
-					while (u < iEnd[i]) {
+					it[I * i + I_FLAGS] = overrides[overrides.length - 1] ? it[I * i + I_FLAGS] | OVERRIDE : it[I * i + I_FLAGS] & ~OVERRIDE;
+					var u = it[I * i + I_START];
+					while (u < it[I * i + I_END]) {
 						var c = StringTools.fastCodeAt(text, u), len = 1;
-						if (c >= 0xD800 && c < 0xDC00 && u + 1 < iEnd[i]) {
+						if (c >= 0xD800 && c < 0xDC00 && u + 1 < it[I * i + I_END]) {
 							c = 0x10000 + ((c - 0xD800) << 10) + (StringTools.fastCodeAt(text, u + 1) - 0xDC00);
 							len = 2;
 						}
@@ -932,7 +910,7 @@ class InlineContent {
 		splitLevels();
 		// (zero-length items: the level of what is before them)
 		for (j in 0...items)
-			if (iEnd[j] == iStart[j]) iLevel[j] = j > 0 ? iLevel[j - 1] : base;
+			if (it[I * j + I_END] == it[I * j + I_START]) it[I * j + I_LEVEL] = j > 0 ? it[I * (j - 1) + I_LEVEL] : base;
 		if (marks.length == 0) return;
 		// (the isolating boxes' Opens and Closes, met in the same order)
 		var m = 0, opened:Array<Int> = [];
@@ -941,7 +919,7 @@ class InlineContent {
 			isolates[j] = -1;
 			switch kind(j) {
 				case Open:
-					var cs = opening(styles[iStyle[j]]);
+					var cs = opening(styles[it[I * j + I_STYLE]]);
 					var iso = cs.length > 0 && cs[0] >= 0x2066 && cs[0] <= 0x2068;
 					opened.push(iso ? 1 : 0);
 					if (iso) isolates[j] = marks[m++];
@@ -977,9 +955,9 @@ class InlineContent {
 	function splitLevels() {
 		var cuts = 0;
 		for (i in 0...items) {
-			if (iEnd[i] > iStart[i]) iLevel[i] = levels.get(iStart[i]);
+			if (it[I * i + I_END] > it[I * i + I_START]) it[I * i + I_LEVEL] = levels.get(it[I * i + I_START]);
 			if (kind(i) == Text)
-				for (u in iStart[i] + 1...iEnd[i])
+				for (u in it[I * i + I_START] + 1...it[I * i + I_END])
 					if (levels.get(u) != levels.get(u - 1)) cuts++;
 		}
 		if (cuts == 0) return;
@@ -995,40 +973,40 @@ class InlineContent {
 			copyFrom(from, i, items);
 			items++;
 			if (from.kind(i) == Text)
-				for (u in from.iStart[i] + 1...from.iEnd[i])
+				for (u in from.it[I * i + I_START] + 1...from.it[I * i + I_END])
 					if (levels.get(u) != levels.get(u - 1)) {
-						iEnd[items - 1] = u;
+						it[I * (items - 1) + I_END] = u;
 						copyFrom(from, i, items);
-						iStart[items] = u;
-						iLevel[items] = levels.get(u);
+						it[I * items + I_START] = u;
+						it[I * items + I_LEVEL] = levels.get(u);
 						items++;
 					}
 		}
 		for (i in 0...items) {
-			if (iBox[i] >= 0) iBox[i] = moved[iBox[i]];
-			if (iMatch[i] >= 0) iMatch[i] = moved[iMatch[i]];
-			if (iParent[i] >= 0) iParent[i] = moved[iParent[i]];
+			if (it[I * i + I_BOX] >= 0) it[I * i + I_BOX] = moved[it[I * i + I_BOX]];
+			if (it[I * i + I_MATCH] >= 0) it[I * i + I_MATCH] = moved[it[I * i + I_MATCH]];
+			if (it[I * i + I_PARENT] >= 0) it[I * i + I_PARENT] = moved[it[I * i + I_PARENT]];
 		}
 	}
 
 	function copyFrom(o:InlineContent, from:Int, to:Int) {
-		iKind[to] = o.iKind[from];
-		iStart[to] = o.iStart[from];
-		iEnd[to] = o.iEnd[from];
-		iStyle[to] = o.iStyle[from];
-		iBox[to] = o.iBox[from];
-		iMatch[to] = o.iMatch[from];
-		iLevel[to] = o.iLevel[from];
-		iFont[to] = o.iFont[from];
-		iWidth[to] = o.atomicWidth(from);
-		iHeight[to] = o.atomicHeight(from);
-		iBaseline[to] = o.atomicBaseline(from);
+		it[I * to + I_KIND] = o.it[I * from + I_KIND];
+		it[I * to + I_START] = o.it[I * from + I_START];
+		it[I * to + I_END] = o.it[I * from + I_END];
+		it[I * to + I_STYLE] = o.it[I * from + I_STYLE];
+		it[I * to + I_BOX] = o.it[I * from + I_BOX];
+		it[I * to + I_MATCH] = o.it[I * from + I_MATCH];
+		it[I * to + I_LEVEL] = o.it[I * from + I_LEVEL];
+		it[I * to + I_FONT] = o.it[I * from + I_FONT];
+		fl[F * to + F_WIDTH] = o.atomicWidth(from);
+		fl[F * to + F_HEIGHT] = o.atomicHeight(from);
+		fl[F * to + F_BASELINE] = o.atomicBaseline(from);
 		iSource[to] = o.iSource[from];
-		iParent[to] = o.iParent[from];
-		iDepth[to] = o.iDepth[from];
-		iFlags[to] = o.iFlags[from];
-		iLetter[to] = o.letterSpacing(from);
-		iWord[to] = o.wordSpacing(from);
+		it[I * to + I_PARENT] = o.it[I * from + I_PARENT];
+		it[I * to + I_DEPTH] = o.it[I * from + I_DEPTH];
+		it[I * to + I_FLAGS] = o.it[I * from + I_FLAGS];
+		fl[F * to + F_LETTER] = o.letterSpacing(from);
+		fl[F * to + F_WORD] = o.wordSpacing(from);
 	}
 
 	// --- break opportunities ---
@@ -1040,8 +1018,8 @@ class InlineContent {
 		if (breaks.length < n + 1) breaks = Bytes.alloc(n + 1);
 		var opts = Bytes.alloc(n + 1);
 		for (i in 0...items) {
-			if (iEnd[i] == iStart[i]) continue;
-			var s = styles[iStyle[i]], o = 0;
+			if (it[I * i + I_END] == it[I * i + I_START]) continue;
+			var s = styles[it[I * i + I_STYLE]], o = 0;
 			switch s.lineBreak() {
 				case Strict: o |= LineBreaks.STRICT;
 				case Loose: o |= LineBreaks.LOOSE;
@@ -1054,21 +1032,21 @@ class InlineContent {
 				case _:
 			}
 			if (kind(i) == Atomic) o |= LineBreaks.ATOMIC;
-			if (o != 0) opts.fill(iStart[i], iEnd[i] - iStart[i], o);
+			if (o != 0) opts.fill(it[I * i + I_START], it[I * i + I_END] - it[I * i + I_START], o);
 		}
 		analyzer.analyze(text, 0, n, breaks, opts);
 		// (white-space's wrapping, hyphens, break-spaces' spaces: each boundary by the items on its sides)
 		var a = 0;
 		for (u in 1...n) {
-			while (a < items - 1 && iEnd[a] <= u - 1)
+			while (a < items - 1 && it[I * a + I_END] <= u - 1)
 				a++;
 			var s = breaks.get(u), status = s & LineBreaks.STATUS;
-			var before = StringTools.fastCodeAt(text, u - 1), fa = iFlags[a];
+			var before = StringTools.fastCodeAt(text, u - 1), fa = it[I * a + I_FLAGS];
 			// (break-spaces: after every preserved space)
 			if (status == LineBreaks.NONE && fa & BREAK_SPACES != 0 && (before == 32 || before == 9) && StringTools.fastCodeAt(text, u) != 10)
 				status = LineBreaks.ALLOWED;
 			// (a wrapping item that ends in a space: a break at its end, whatever starts the next, as Blink's line breaker)
-			if (status == LineBreaks.NONE && fa & WRAPS != 0 && iEnd[a] == u && (before == 32 || before == 9) && StringTools.fastCodeAt(text, u) != 10)
+			if (status == LineBreaks.NONE && fa & WRAPS != 0 && it[I * a + I_END] == u && (before == 32 || before == 9) && StringTools.fastCodeAt(text, u) != 10)
 				status = LineBreaks.ALLOWED;
 			if (status != LineBreaks.ALLOWED) {
 				if (status != s & LineBreaks.STATUS) breaks.set(u, s & ~LineBreaks.STATUS | status);
@@ -1098,12 +1076,12 @@ class InlineContent {
 
 	function hyphenate() {
 		for (i in 0...items) {
-			if (kind(i) != Text || iFlags[i] & WRAPS == 0) continue;
-			var st = styles[iStyle[i]];
+			if (kind(i) != Text || it[I * i + I_FLAGS] & WRAPS == 0) continue;
+			var st = styles[it[I * i + I_STYLE]];
 			if (st.hyphens() != Auto) continue;
 			var h = helder.text.Hyphenation.get(st.lang());
 			if (h == null) continue;
-			var u = iStart[i], e = iEnd[i];
+			var u = it[I * i + I_START], e = it[I * i + I_END];
 			inline function at(k:Int):Int
 				return StringTools.fastCodeAt(text, k);
 			while (u < e) {
@@ -1148,42 +1126,30 @@ class InlineContent {
 
 	function segment() {
 		pieces = 0;
-		pKind = sKind;
-		pStart = sStart;
-		pEnd = sEnd;
-		pItem = sItem;
-		pBreak = sBreak;
-		pEntry = sEntry;
+		pc = sPc;
+		pb = sPb;
 		pWidth = sWidth;
 		split();
 		// (kept grown for the next; this one's own at its size)
-		sKind = pKind;
-		sStart = pStart;
-		sEnd = pEnd;
-		sItem = pItem;
-		sBreak = pBreak;
-		sEntry = pEntry;
+		sPc = pc;
+		sPb = pb;
 		sWidth = pWidth;
 		var m = pieces;
-		pKind = pKind.sub(0, m);
-		pStart = fit(pStart, m);
-		pEnd = fit(pEnd, m);
-		pItem = fit(pItem, m);
-		pBreak = pBreak.sub(0, m);
-		pEntry = fit(pEntry, m);
-		pWidth = fit(pWidth, m);
+		pc = fitInts(pc, m * P);
+		pb = pb.sub(0, m * 2);
+		pWidth = fitFloats(pWidth, m);
 	}
 
 	function split() {
 		for (i in 0...items) {
 			var k = kind(i);
 			if (k != Text) {
-				var p = addPiece(ITEM, iStart[i], iEnd[i], i);
+				var p = addPiece(ITEM, it[I * i + I_START], it[I * i + I_END], i);
 				// (a Close ends what is before it: no break before it; but a box's closing control is text: after a forced break, on the next line)
-				pBreak.set(p, k == Close && !takesBreak(i) ? LineBreaks.NONE : breakBefore(i));
+				pb.set(2 * p + 1, k == Close && !takesBreak(i) ? LineBreaks.NONE : breakBefore(i));
 				continue;
 			}
-			var u = iStart[i], e = iEnd[i];
+			var u = it[I * i + I_START], e = it[I * i + I_END];
 			while (u < e) {
 				var c = StringTools.fastCodeAt(text, u);
 				var kindOf = c == 9 ? TAB : c == 32 ? SPACE : WORD;
@@ -1195,7 +1161,7 @@ class InlineContent {
 						v++;
 					}
 				var p = addPiece(kindOf, u, v, i);
-				pBreak.set(p, u == iStart[i] ? breakBefore(i) : breaks.get(u) & (LineBreaks.STATUS | HYPHEN));
+				pb.set(2 * p + 1, u == it[I * i + I_START] ? breakBefore(i) : breaks.get(u) & (LineBreaks.STATUS | HYPHEN));
 				u = v;
 			}
 		}
@@ -1204,14 +1170,14 @@ class InlineContent {
 	// (the opportunity before item i: the boundary at its start, taken by
 	// the first item there after any Close (they end what is before them))
 	function breakBefore(i:Int):Int {
-		var at = iStart[i];
+		var at = it[I * i + I_START];
 		if (at == 0) return LineBreaks.NONE;
 		var s = breaks.get(at) & (LineBreaks.STATUS | HYPHEN);
 		if (s == LineBreaks.NONE) return s;
 		var j = i - 1;
-		while (j >= 0 && iStart[j] == at && iEnd[j] == at && kind(j) != Close)
+		while (j >= 0 && it[I * j + I_START] == at && it[I * j + I_END] == at && kind(j) != Close)
 			j--;
-		if (j >= 0 && kind(j) == Close && iStart[j] == at && takesBreak(j)) return LineBreaks.NONE;
+		if (j >= 0 && kind(j) == Close && it[I * j + I_START] == at && takesBreak(j)) return LineBreaks.NONE;
 		return j == i - 1 ? s : LineBreaks.NONE;
 	}
 
@@ -1222,12 +1188,12 @@ class InlineContent {
 	// left-to-right box's end, which neither Chromium, whose sheet doesn't
 	// have it, nor Firefox does)
 	function takesBreak(close:Int):Bool {
-		var b = iBox[close], at = iStart[close];
-		if (!rtl || b < 0 || iFlags[b] & CONTROLS == 0 || at == 0 || breaks.get(at) & LineBreaks.STATUS != LineBreaks.FORCED) return false;
+		var b = it[I * close + I_BOX], at = it[I * close + I_START];
+		if (!rtl || b < 0 || it[I * b + I_FLAGS] & CONTROLS == 0 || at == 0 || breaks.get(at) & LineBreaks.STATUS != LineBreaks.FORCED) return false;
 		// (the first such Close there takes it)
 		var j = close - 1;
-		while (j >= 0 && iStart[j] == at && iEnd[j] == at) {
-			if (kind(j) == Close && iBox[j] >= 0 && iFlags[iBox[j]] & CONTROLS != 0) return false;
+		while (j >= 0 && it[I * j + I_START] == at && it[I * j + I_END] == at) {
+			if (kind(j) == Close && it[I * j + I_BOX] >= 0 && it[I * (it[I * j + I_BOX]) + I_FLAGS] & CONTROLS != 0) return false;
 			j--;
 		}
 		return true;
@@ -1236,12 +1202,12 @@ class InlineContent {
 	function addPiece(kind:Int, start:Int, end:Int, item:Int):Int {
 		var p = pieces++;
 		pieceRoom(pieces);
-		pKind.set(p, kind);
-		pStart[p] = start;
-		pEnd[p] = end;
-		pItem[p] = item;
-		pBreak.set(p, LineBreaks.NONE);
-		pEntry[p] = -1;
+		pb.set(2 * p + 0, kind);
+		pc[P * p + P_START] = start;
+		pc[P * p + P_END] = end;
+		pc[P * p + P_ITEM] = item;
+		pb.set(2 * p + 1, LineBreaks.NONE);
+		pc[P * p + P_ENTRY] = -1;
 		pWidth[p] = 0;
 		return p;
 	}
@@ -1250,13 +1216,13 @@ class InlineContent {
 	function shape() {
 		shapedIn = shaper.generation;
 		for (p in 0...pieces) {
-			var i = pItem[p];
-			switch pKind.get(p) {
+			var i = pc[P * p + P_ITEM];
+			switch pb.get(2 * p + 0) {
 				case WORD | SPACE:
-					var f = iFont[i];
-					var rtl = pKind.get(p) != WORD ? 0 : (iLevel[i] & 1 == 1 ? InlineShaper.RTL : 0) | (iFlags[i] & OVERRIDE != 0 ? InlineShaper.OVERRIDE : 0);
-					var e = shaper.shape(fonts.set(f), f, text, pStart[p], pEnd[p], rtl, letterSpacing(i), wordSpacing(i));
-					pEntry[p] = e;
+					var f = it[I * i + I_FONT];
+					var rtl = pb.get(2 * p + 0) != WORD ? 0 : (it[I * i + I_LEVEL] & 1 == 1 ? InlineShaper.RTL : 0) | (it[I * i + I_FLAGS] & OVERRIDE != 0 ? InlineShaper.OVERRIDE : 0);
+					var e = shaper.shape(fonts.set(f), f, text, pc[P * p + P_START], pc[P * p + P_END], rtl, letterSpacing(i), wordSpacing(i));
+					pc[P * p + P_ENTRY] = e;
 					pWidth[p] = shaper.width(e);
 				case TAB:
 					// (tab-size: spaces of the block container's font, each with its spacing, as Blink measures it; or a length)
@@ -1267,7 +1233,7 @@ class InlineContent {
 						pWidth[p] = t * shaper.width(e);
 					} else pWidth[p] = -t;
 				case _:
-					var s = styles[iStyle[i]];
+					var s = styles[it[I * i + I_STYLE]];
 					pWidth[p] = switch kind(i) {
 						case Open | Close:
 							if ((kind(i) == Open) == opensAtStart(s)) s.marginStart() + s.borderStart() + s.paddingStart()
@@ -1284,21 +1250,21 @@ class InlineContent {
 	// shapes text in one font as one: but for an edge with margin, border or padding, which breaks its shaping)
 	function kernAcross() {
 		for (p in 0...pieces) {
-			var k = pKind.get(p);
+			var k = pb.get(2 * p + 0);
 			if (k != WORD && k != SPACE) continue;
-			var i = pItem[p], q = p + 1;
-			while (q < pieces && pWidth[q] == 0 && (kind(pItem[q]) == Open || kind(pItem[q]) == Close)) q++;
+			var i = pc[P * p + P_ITEM], q = p + 1;
+			while (q < pieces && pWidth[q] == 0 && (kind(pc[P * q + P_ITEM]) == Open || kind(pc[P * q + P_ITEM]) == Close)) q++;
 			if (q >= pieces) continue;
-			var kq = pKind.get(q), j = pItem[q];
-			if (kq != WORD && kq != SPACE || iFont[j] != iFont[i] || iLevel[i] & 1 == 1 || iLevel[j] & 1 == 1) continue;
-			if (letterSpacing(i) != letterSpacing(j) || styles[iStyle[i]].fontKerning() == None) continue;
-			var a = pEntry[p], b = pEntry[q];
+			var kq = pb.get(2 * q + 0), j = pc[P * q + P_ITEM];
+			if (kq != WORD && kq != SPACE || it[I * j + I_FONT] != it[I * i + I_FONT] || it[I * i + I_LEVEL] & 1 == 1 || it[I * j + I_LEVEL] & 1 == 1) continue;
+			if (letterSpacing(i) != letterSpacing(j) || styles[it[I * i + I_STYLE]].fontKerning() == None) continue;
+			var a = pc[P * p + P_ENTRY], b = pc[P * q + P_ENTRY];
 			if (shaper.glyphCount(a) == 0 || shaper.glyphCount(b) == 0) continue;
 			var g = shaper.glyphStart(a) + shaper.glyphCount(a) - 1, h = shaper.glyphStart(b);
 			var face = shaper.face(g);
 			if (shaper.face(h) != face) continue;
 			var kern = face.kerning(shaper.id(g), shaper.id(h));
-			if (kern != 0) pWidth[p] += kern * fonts.set(iFont[i]).scale(face);
+			if (kern != 0) pWidth[p] += kern * fonts.set(it[I * i + I_FONT]).scale(face);
 		}
 	}
 }
