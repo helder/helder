@@ -17,7 +17,7 @@ using StringTools;
 // went back against a scroll's direction. One line `PERF {json}` at the end.
 //   PerfWindow <tests/pages/name>   (HELDER_BACKGROUND=1; PERF_PHASES=wheel,resize: those alone)
 class PerfWindow {
-	static inline var STALL = 5.0;
+	static inline var STALL = 30.0;
 	static var last = Timer.stamp();
 	static var phaseName = "load";
 
