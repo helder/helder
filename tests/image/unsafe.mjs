@@ -1,4 +1,5 @@
-// Every use of hxmc.unsafe in helder.image (src/helder/image/*.hx, and the
+// Every use of hxmc.unsafe in helder.image (src/helder/image/*.hx, the
+// system decoders it uses, src/helder/platform/*/ImageDecoder.hx, and the
 // two files that hand its images to the GPU and the browser:
 // src/helder/asset/ImageAsset.hx, src/helder/gfx/ImageTexture.hx) against
 // the reviewed list, tests/image/unsafe.txt (the image lane). A new use, or
@@ -11,6 +12,8 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const files = [
 	...readdirSync("src/helder/image").filter(f => f.endsWith(".hx") && !f.endsWith(".test.hx")).sort().map(f => `src/helder/image/${f}`),
+	"src/helder/platform/apple/ImageDecoder.hx",
+	"src/helder/platform/android/ImageDecoder.hx",
 	"src/helder/asset/ImageAsset.hx",
 	"src/helder/gfx/ImageTexture.hx",
 ];
