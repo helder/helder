@@ -235,6 +235,12 @@ class App {
 		onEvent = e -> if (!escapeBack(e)) inner(e);
 		// (the mouse's pointer events after its own: Pointers)
 		onEvent = Pointers.relay(onEvent);
+		// (an input: the program not idle, no full collection for a while, collectIdle)
+		var relayed = onEvent;
+		onEvent = e -> {
+			active();
+			relayed(e);
+		};
 		#if (!helder.os || helder.os == "web")
 		if (Platform.os() == 3) {
 			CanvasWindow.start(onFrame, onEvent);
@@ -256,14 +262,14 @@ class App {
 		while (turn(onFrame, onEvent)) {}
 	}
 
-	// one turn of the loop: false once it has ended; a turn done early, after
-	// enough was allocated, a full collection after it (collectIdle)
+	// one turn of the loop: false once it has ended; the program idle, a full
+	// collection after it (collectIdle)
 	@:allow(helder.os, helder.platform) static function turn(onFrame:Void->Void, onEvent:Event->Void):Bool {
 		var started = haxe.Timer.stamp();
 		var going = turnOnce(onFrame, onEvent);
 		if (going) {
 			work(started);
-			collectIdle(started);
+			collectIdle();
 		}
 		return going;
 	}
@@ -283,25 +289,37 @@ class App {
 		}
 	}
 
-	// (a collection between frames: once what was allocated since the last
-	// one reaches the larger of IDLE_BYTES and three quarters of what that one
-	// left live, the heap is collected and its pages returned, before garbage
-	// the frames promoted grows the heap to what a late collection takes seconds
-	// over; the collector's own trigger waits for the old space to reach three
-	// times the live heap. A long turn's (over LONG: a drag's, a far jump's)
-	// waits for twice that, paced by what they allocate, not in the middle of
-	// one: the HTML Standard scrolled through, RSS 1.4 times what it was after
-	// load, 1.6 times at a whole live heap's and four of it for long turns)
-	static inline var IDLE_BYTES = 256.0 * 1024 * 1024;
-	static inline var LONG = 0.05;
+	// (a full collection only when the program is idle: no input, no frame
+	// drawn (UiWindow's: a scroll's, a glide's, an animation's) for IDLE, and
+	// what was allocated since the last one at least IDLE_BYTES or a tenth of
+	// what that one left live; its pause never in an interaction (the HTML
+	// Standard's 200 to 300 ms, a drag's or a resize's frames waiting on it).
+	// While the program is busy, the collector's own (the old space at three
+	// times the live heap) is the only one; a wait is cut short where one is
+	// due once the program has been quiet for IDLE, bounded)
+	static inline var IDLE = 0.5;
+	static inline var IDLE_BYTES = 32.0 * 1024 * 1024;
 	static var allocatedAt = 0.0;
 	static var leftLive = 0.0;
+	static var activeAt = 0.0;
 
-	static function collectIdle(started:Float) {
+	// Something moved (an input, a frame drawn): a full collection waits
+	// till the program is idle again.
+	public static inline function active()
+		activeAt = haxe.Timer.stamp();
+
+	// (whether enough was allocated since the last full collection for another)
+	static inline function collectionDue():Bool {
 		#if (target.name == "hxmc")
-		// (after a long turn not at once: its pause would add to it, the next shorter one's would not)
-		var allocated = hxmc.GcStats.bytesAllocated(), due = Math.max(IDLE_BYTES, leftLive * 0.75), took = haxe.Timer.stamp() - started;
-		if (allocated - allocatedAt < (took <= LONG ? due : 2 * due)) return;
+		return hxmc.GcStats.bytesAllocated() - allocatedAt >= Math.max(IDLE_BYTES, leftLive * 0.1);
+		#else
+		return false;
+		#end
+	}
+
+	static function collectIdle() {
+		#if (target.name == "hxmc")
+		if (haxe.Timer.stamp() - activeAt < IDLE || !collectionDue()) return;
 		hxmc.NativeGc.collect(true);
 		allocatedAt = hxmc.GcStats.bytesAllocated();
 		leftLive = hxmc.GcStats.liveBytes();
@@ -471,6 +489,11 @@ class App {
 	// (seconds bounded by the loops' timers and what they wait for)
 	static inline function bounded(seconds:Float):Float {
 		if (tasks.length > 0) return 0;
+		// (a full collection due once the program has been quiet for IDLE: woken then, collectIdle)
+		if (collectionDue()) {
+			var quiet = Math.max(0, activeAt + IDLE - haxe.Timer.stamp());
+			if (seconds < 0 || quiet < seconds) seconds = quiet;
+		}
 		var l = MainLoop.main;
 		var s = l != null ? l.bound(seconds) : seconds;
 		var next = eventNext != null ? eventNext() : 1e6;

@@ -221,10 +221,16 @@ class UiWindow {
 		page.resize(w / scale, h / scale);
 		page.scale = scale;
 		page.update();
+		// (the compositor gliding: the program busy too, a full collection would stop its frames with the program's)
+		#if (!helder.headless && !helder.soft && hxmc.target != "wasm32-wasi")
+		if (compositor != null && compositor.moving()) helder.os.App.active();
+		#end
 		if (!redraw && !page.needsFrame && capture == null && w == drawnW && h == drawnH && s == drawnScale) {
 			if (Page.accessEpoch != accessSent && accessListening()) sendAccess();
 			return;
 		}
+		// (a frame drawn: the program busy, its full collections later, helder.os.App's)
+		helder.os.App.active();
 		#if (helder.headless || helder.soft)
 		if (soft != null) return softFrame(w, h, s);
 		#end
@@ -396,6 +402,8 @@ class UiWindow {
 
 	// one of the window's events
 	public function handle(e:OsEvent) {
+		// (an input: the program busy, its full collections later, helder.os.App's; a scripted one's too)
+		helder.os.App.active();
 		var k = scale;
 		switch e.kind {
 			case Close:

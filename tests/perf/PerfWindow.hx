@@ -18,6 +18,9 @@ using StringTools;
 //   PerfWindow <tests/pages/name>   (HELDER_BACKGROUND=1; PERF_PHASES=wheel,resize: those alone)
 class PerfWindow {
 	static inline var STALL = 30.0;
+	// (between phases: the program idle, as between a person's interactions, long enough for a glide to end and
+	// the idle program's full collection, helder.os.App's)
+	static inline var IDLE = 2.0;
 	static var last = Timer.stamp();
 	static var phaseName = "load";
 
@@ -72,16 +75,20 @@ class PerfWindow {
 		last = Timer.stamp();
 		var compositor:Dynamic = #if helder.soft null #else @:privateAccess w.compositor #end;
 		var only = Sys.getEnv("PERF_PHASES"), phases = [for (p in PerfScript.phases(script, w)) if (only == null || only.split(",").contains(p.name)) p], p = 0, k = -1, rssPeak = out.afterLoad.rssMB;
-		var cur:Null<Phase> = null;
+		var cur:Null<Phase> = null, idleUntil = 0.0;
 		App.run(() -> {
 			last = Timer.stamp();
 			if (k < 0) {
-				// (between phases, untimed: the last one's end, the next one's setup)
+				// (between phases, untimed: the last one's end, a second's idle (a person's pause: what the program
+				// does when idle, its full collection, not in a phase), the next one's setup)
 				if (cur != null) {
 					var r = rss();
 					if (r > rssPeak) rssPeak = r;
 					Reflect.setField(out.phases, cur.name, cur.result(r, compositor));
+					cur = null;
+					idleUntil = Timer.stamp() + IDLE;
 				}
+				if (Timer.stamp() < idleUntil) return;
 				if (p == phases.length) {
 					out.rssPeakMB = rssPeak;
 					out.afterInteraction = memory();
