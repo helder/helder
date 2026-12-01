@@ -26,25 +26,25 @@ class DocumentStats {
 		restyleMs = layoutMs = paintMs = lastRestyle = lastLayout = lastPaint = layoutBytes = paintBytes = 0;
 	}
 
-	@:allow(helder.ui) function restyled(s:Float, redo:Int) {
+	@:allow(helder.ui, helder.platform) function restyled(s:Float, redo:Int) {
 		restyles++;
 		restyleMs += lastRestyle = s * 1000;
 		lastRedo = redo;
 	}
 
-	@:allow(helder.ui) function laid(s:Float, bytes = 0.0) {
+	@:allow(helder.ui, helder.platform) function laid(s:Float, bytes = 0.0) {
 		layouts++;
 		layoutMs += lastLayout = s * 1000;
 		layoutBytes += bytes;
 	}
 
-	@:allow(helder.ui) function painted(s:Float, r:Int, bytes = 0.0) {
+	@:allow(helder.ui, helder.platform) function painted(s:Float, r:Int, bytes = 0.0) {
 		paints++;
 		paintMs += lastPaint = s * 1000;
 		rasters += r;
 		paintBytes += bytes;
 	}
 
-	@:allow(helder.ui) static inline function bytes():Float
+	@:allow(helder.ui, helder.platform) static inline function bytes():Float
 		return #if (target.name == "hxmc") hxmc.GcStats.bytesAllocated() #else 0 #end;
 }

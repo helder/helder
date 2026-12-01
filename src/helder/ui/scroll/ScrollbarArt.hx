@@ -1,7 +1,7 @@
 package helder.ui.scroll;
 
 // A platform's own scrollbars, drawn into a page (Page.scrollbarArt:
-// macOS's, helder.ui.scroll.apple.MacScrollbarArt): their sizes, and their
+// macOS's, helder.platform.apple.MacScrollbarArt): their sizes, and their
 // track and thumb drawn where the page places them. The page keeps their
 // state (where the thumb is, its fading, its drag).
 interface ScrollbarArt {

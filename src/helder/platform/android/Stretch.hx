@@ -1,4 +1,4 @@
-package helder.ui.scroll.android;
+package helder.platform.android;
 
 import helder.ui.scroll.Scroller;
 import helder.ui.scroll.ScrollHost;

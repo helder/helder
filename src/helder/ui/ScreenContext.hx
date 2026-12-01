@@ -50,7 +50,7 @@ class ScreenContext {
 	public final height:Signal<Float>;
 	public final sizeClass:Signal<SizeClass>;
 	// (the Ui whose width it is)
-	@:allow(helder.ui) var surface:Null<Page> = null;
+	@:allow(helder.ui, helder.platform) var surface:Null<Page> = null;
 	// reduced motion (Clock.reducedMotion while current)
 	public var reducedMotion = false;
 	// its atoms' store (helder.view.graph.Atoms: a preview host's screen's; null: the default)
@@ -88,7 +88,7 @@ class ScreenContext {
 	@:allow(helder.ui.Clock) final steps:Array<Float->Bool> = [];
 	@:allow(helder.ui.Clock) final timers:Array<Timer> = [];
 	// (ticked since a Ui's last update: now is the frame's time, not an idle clock's)
-	@:allow(helder.ui) var ticked = false;
+	@:allow(helder.ui, helder.platform) var ticked = false;
 
 	// (isolated: settings of its own, in memory; the main context's are the platform's)
 	// (atoms: its store, its own signals made there)
@@ -190,7 +190,7 @@ class ScreenContext {
 	}
 
 	// (a page: its surface's width now)
-	@:allow(helder.ui) function resized(page:Page, w:Float, h:Float) {
+	@:allow(helder.ui, helder.platform) function resized(page:Page, w:Float, h:Float) {
 		if (surface != page) return;
 		if (width.peek() != w) width(w);
 		if (height.peek() != h) height(h);

@@ -9,7 +9,7 @@ package helder.ui.scroll;
 // applied), its content's size (the box and how far it scrolls on each
 // axis) and its offsets from its start (0 to how far it scrolls, right to
 // left too). Page.scrollViews lists them, in paint order.
-@:allow(helder.ui)
+@:allow(helder.ui, helder.platform)
 class ScrollView {
 	public final node:Scroller;
 	public var x(default, null) = 0.0;

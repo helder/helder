@@ -1,5 +1,6 @@
-package helder.ui.access.windows;
+package helder.platform.windows;
 
+import helder.ui.Paragraph;
 import helder.ui.access.AccessAction;
 import helder.ui.access.AccessNode;
 import helder.ui.access.AccessTree;

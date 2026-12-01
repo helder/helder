@@ -21,7 +21,7 @@ class ListCounters implements CssCounting {
 	public static function use()
 		made = () -> new ListCounters();
 
-	@:allow(helder.ui) static var made:Null<Void->ListCounters> = null;
+	@:allow(helder.ui, helder.platform) static var made:Null<Void->ListCounters> = null;
 
 	static inline function list(el:Element):Bool
 		return el.localName == "ul" || el.localName == "ol" || el.localName == "menu";

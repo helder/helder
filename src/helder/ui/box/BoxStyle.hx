@@ -19,7 +19,7 @@ using StringTools;
 // so that a program whose boxes are all made from code links no cascade.
 // An anonymous box's style is its parent's inherited values and the
 // initial ones (CSS 2.1 §9.2.1.1).
-@:allow(helder.ui)
+@:allow(helder.ui, helder.platform)
 class BoxStyle {
 	public final anonymous:Bool;
 	// (its InlineStyles by split edges, BoxInline.of's)
@@ -86,10 +86,10 @@ class BoxStyle {
 		return f == null ? 0xFF000000 : f(c, current);
 	}
 
-	@:allow(helder.ui) static var colours:Null<(c:helder.css.CssColors.CssColorValue, current:Int) -> Int> = null;
+	@:allow(helder.ui, helder.platform) static var colours:Null<(c:helder.css.CssColors.CssColorValue, current:Int) -> Int> = null;
 
 	// (any colour: system colours, rgb(), hsl() and hwb() converted)
-	@:allow(helder.ui) static function anyColour(c:helder.css.CssColors.CssColorValue, current:Int):Int {
+	@:allow(helder.ui, helder.platform) static function anyColour(c:helder.css.CssColors.CssColorValue, current:Int):Int {
 		switch c.keyword {
 			case "currentcolor": return current;
 			case "transparent": return 0;

@@ -248,7 +248,7 @@ abstract Measure(Len) from Len to Len {
 // the theme in scope. (A token is a float far below any length, as
 // helder.ui's Length.token.)
 abstract Pixels(Float) from Float from Int to Float {
-	@:from @:allow(helder.ui) static function ofToken(t:Token<Length>):Pixels {
+	@:from @:allow(helder.ui, helder.platform) static function ofToken(t:Token<Length>):Pixels {
 		names ??= [];
 		ids ??= new Map();
 		var k = ids.get(t.name);
@@ -264,11 +264,11 @@ abstract Pixels(Float) from Float from Int to Float {
 	static var names:Array<String>;
 	static var ids:Map<String, Int>;
 
-	@:allow(helder.ui) static inline function isToken(v:Float):Bool
+	@:allow(helder.ui, helder.platform) static inline function isToken(v:Float):Bool
 		return v <= -BASE;
 
 	// (v in a theme: a token's value there, else itself)
-	@:allow(helder.ui) static inline function resolve(v:Float, theme:Theme):Float
+	@:allow(helder.ui, helder.platform) static inline function resolve(v:Float, theme:Theme):Float
 		return v <= -BASE ? theme.length(names[Std.int(-v - BASE)]) : v;
 }
 
@@ -336,7 +336,7 @@ abstract Edges(Array<Float>) to Array<Float> {
 // (what a style says as a class's fields: read fast and small where an
 // anonymous object's are neither; a literal made one when the program is
 // built, Style.of's)
-@:allow(helder.ui)
+@:allow(helder.ui, helder.platform)
 final class Props {
 	public var display:Null<Display> = null;
 	public var flexDirection:Null<Direction> = null;
@@ -585,7 +585,7 @@ final class Props {
 	}
 }
 
-@:allow(helder.ui)
+@:allow(helder.ui, helder.platform)
 final class GroupProps {
 	public var hover:Null<Props> = null;
 	public var pressed:Null<Props> = null;
@@ -622,7 +622,7 @@ final class Style {
 	public static final none = intern(new Props());
 
 	// (whether it reads the theme: a token, a dark variant; one that doesn't is resolved once for every theme)
-	@:allow(helder.ui) final themed:Bool;
+	@:allow(helder.ui, helder.platform) final themed:Bool;
 
 	function new(props:Props, key:String, themed:Bool) {
 		this.props = props;
@@ -665,7 +665,7 @@ final class Style {
 		return s;
 	}
 
-	@:allow(helder.ui) static inline var BOUND = 4096;
+	@:allow(helder.ui, helder.platform) static inline var BOUND = 4096;
 
 	// This style with p over it (a variant's too: merged); p a literal, an object, or a Style.
 	public macro function with(self:haxe.macro.Expr, p:haxe.macro.Expr):haxe.macro.Expr.ExprOf<Style>
@@ -780,8 +780,8 @@ final class Style {
 	public static inline var GROUP = 8;
 	// (passed down with the group's states, what it inherits besides its text: an ancestor's pointerEvents None,
 	// its visibility Hidden)
-	@:allow(helder.ui) static inline var PASS = 1 << 12;
-	@:allow(helder.ui) static inline var HIDE = 1 << 13;
+	@:allow(helder.ui, helder.platform) static inline var PASS = 1 << 12;
+	@:allow(helder.ui, helder.platform) static inline var HIDE = 1 << 13;
 
 	// (what it says in states: its own (mask's low bits) and its group's (shifted by GROUP), the variants over it
 	// in order; dark: the theme's tone)
@@ -981,7 +981,7 @@ final class Style {
 	// (what it says written out: its key. Floats as their bits or integers:
 	// hxmc's Float to String throws in a static initializer, where styles are
 	// made)
-	@:allow(helder.ui) static function write(p:Null<Props>):String {
+	@:allow(helder.ui, helder.platform) static function write(p:Null<Props>):String {
 		if (p == null) return "";
 		var out = new StringBuf();
 		if (p.display != null) word(out, "d", p.display);

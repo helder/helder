@@ -148,7 +148,7 @@ class UiWindow {
 		page.elastic = Platform.os() == 1 && Platform.apple() < 1;
 		// (macOS's overlay scrollers drawn by AppKit, for every appearance: their sizes, their hover's track and wider thumb)
 		#if (!helder.os || helder.os == "macos")
-		if (Platform.os() == 1 && Platform.apple() < 1) page.scrollbarArt = new helder.ui.scroll.apple.MacScrollbarArt();
+		if (Platform.os() == 1 && Platform.apple() < 1) page.scrollbarArt = new helder.platform.apple.MacScrollbarArt();
 		#end
 		page.kinetic = Platform.os() == 0 && Platform.target() < 9;
 		#end
@@ -333,11 +333,11 @@ class UiWindow {
 
 	function accessListening():Bool {
 		if (Platform.os() == 3) return access != null;
-		#if (!helder.os || helder.os == "ios") if (Platform.apple() >= 1) return adapter != null && (cast adapter : helder.ui.access.apple.IosAccess).listening(); #end
-		#if (!helder.os || helder.os == "macos") if (Platform.os() == 1) return adapter != null && (cast adapter : helder.ui.access.apple.MacAccess).listening(); #end
-		#if (!helder.os || helder.os == "windows") if (Platform.os() == 2) return adapter != null && (cast adapter : helder.ui.access.windows.Access).listening(); #end
-		#if ((!helder.os || helder.os == "linux") && !helder.soft) if (Platform.os() == 0 && Platform.target() < 9) return adapter != null && helder.ui.access.linux.Access.listening(); #end
-		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) return adapter != null && (cast adapter : helder.ui.access.android.Access).listening(); #end
+		#if (!helder.os || helder.os == "ios") if (Platform.apple() >= 1) return adapter != null && (cast adapter : helder.platform.apple.IosAccess).listening(); #end
+		#if (!helder.os || helder.os == "macos") if (Platform.os() == 1) return adapter != null && (cast adapter : helder.platform.apple.MacAccess).listening(); #end
+		#if (!helder.os || helder.os == "windows") if (Platform.os() == 2) return adapter != null && (cast adapter : helder.platform.windows.Access).listening(); #end
+		#if ((!helder.os || helder.os == "linux") && !helder.soft) if (Platform.os() == 0 && Platform.target() < 9) return adapter != null && helder.platform.linux.Access.listening(); #end
+		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) return adapter != null && (cast adapter : helder.platform.android.Access).listening(); #end
 		return false;
 	}
 
@@ -354,32 +354,32 @@ class UiWindow {
 		#end
 		#if (!helder.os || helder.os == "ios")
 		if (Platform.apple() >= 1) {
-			if (adapter == null) adapter = new helder.ui.access.apple.IosAccess(window, page);
-			(cast adapter : helder.ui.access.apple.IosAccess).update();
+			if (adapter == null) adapter = new helder.platform.apple.IosAccess(window, page);
+			(cast adapter : helder.platform.apple.IosAccess).update();
 		}
 		#end
 		#if (!helder.os || helder.os == "macos")
 		if (Platform.os() == 1 && Platform.apple() < 1) {
-			if (adapter == null) adapter = new helder.ui.access.apple.MacAccess(window, page);
-			(cast adapter : helder.ui.access.apple.MacAccess).update();
+			if (adapter == null) adapter = new helder.platform.apple.MacAccess(window, page);
+			(cast adapter : helder.platform.apple.MacAccess).update();
 		}
 		#end
 		#if (!helder.os || helder.os == "windows")
 		if (Platform.os() == 2) {
-			if (adapter == null) adapter = new helder.ui.access.windows.Access(window, page);
-			(cast adapter : helder.ui.access.windows.Access).update();
+			if (adapter == null) adapter = new helder.platform.windows.Access(window, page);
+			(cast adapter : helder.platform.windows.Access).update();
 		}
 		#end
 		#if ((!helder.os || helder.os == "linux") && !helder.soft)
 		if (Platform.os() == 0 && Platform.target() < 9) {
-			if (adapter == null) adapter = new helder.ui.access.linux.Access(window, page);
-			(cast adapter : helder.ui.access.linux.Access).update();
+			if (adapter == null) adapter = new helder.platform.linux.Access(window, page);
+			(cast adapter : helder.platform.linux.Access).update();
 		}
 		#end
 		#if (!helder.os || helder.os == "android")
 		if (Platform.target() >= 9) {
-			if (adapter == null) adapter = new helder.ui.access.android.Access(window, page);
-			(cast adapter : helder.ui.access.android.Access).update();
+			if (adapter == null) adapter = new helder.platform.android.Access(window, page);
+			(cast adapter : helder.platform.android.Access).update();
 		}
 		#end
 	}
@@ -389,8 +389,8 @@ class UiWindow {
 		// (the platform's scroll views' scrolls: helder.ui.scroll.NativeScroll's)
 		if (scrolls != null) scrolls.poll();
 		#if (!helder.os || helder.os == "web") if (Platform.os() == 3 && access != null) WebMirror.poll(page); #end
-		#if ((!helder.os || helder.os == "linux") && !helder.soft) if (Platform.os() == 0 && Platform.target() < 9 && adapter != null) helder.ui.access.linux.Access.dispatch(); #end
-		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9 && adapter != null) helder.ui.access.android.Access.dispatch(); #end
+		#if ((!helder.os || helder.os == "linux") && !helder.soft) if (Platform.os() == 0 && Platform.target() < 9 && adapter != null) helder.platform.linux.Access.dispatch(); #end
+		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9 && adapter != null) helder.platform.android.Access.dispatch(); #end
 	}
 
 	// one of the window's events
@@ -422,11 +422,11 @@ class UiWindow {
 
 	@:typescript public function close() {
 		if (windows.indexOf(this) < 0) return;
-		#if (!helder.os || helder.os == "ios") if (Platform.apple() >= 1 && adapter != null) (cast adapter : helder.ui.access.apple.IosAccess).dispose(); #end
-		#if (!helder.os || helder.os == "macos") if (Platform.os() == 1 && Platform.apple() < 1 && adapter != null) (cast adapter : helder.ui.access.apple.MacAccess).dispose(); #end
-		#if (!helder.os || helder.os == "windows") if (Platform.os() == 2 && adapter != null) (cast adapter : helder.ui.access.windows.Access).dispose(); #end
-		#if ((!helder.os || helder.os == "linux") && !helder.soft) if (Platform.os() == 0 && Platform.target() < 9 && adapter != null) (cast adapter : helder.ui.access.linux.Access).dispose(); #end
-		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9 && adapter != null) (cast adapter : helder.ui.access.android.Access).dispose(); #end
+		#if (!helder.os || helder.os == "ios") if (Platform.apple() >= 1 && adapter != null) (cast adapter : helder.platform.apple.IosAccess).dispose(); #end
+		#if (!helder.os || helder.os == "macos") if (Platform.os() == 1 && Platform.apple() < 1 && adapter != null) (cast adapter : helder.platform.apple.MacAccess).dispose(); #end
+		#if (!helder.os || helder.os == "windows") if (Platform.os() == 2 && adapter != null) (cast adapter : helder.platform.windows.Access).dispose(); #end
+		#if ((!helder.os || helder.os == "linux") && !helder.soft) if (Platform.os() == 0 && Platform.target() < 9 && adapter != null) (cast adapter : helder.platform.linux.Access).dispose(); #end
+		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9 && adapter != null) (cast adapter : helder.platform.android.Access).dispose(); #end
 		#if (!helder.headless && !helder.soft && hxmc.target != "wasm32-wasi")
 		if (compositor != null) compositor.dispose();
 		compositor = null;
@@ -506,12 +506,12 @@ class SystemClipboard implements ClipboardHost {
 @:noCompletion
 class WebMirror {
 	public static function send(canvas:Int, json:String)
-		Arena.scoped(a -> helder.ui.access.web.Access.access_update(canvas, a.cstring(json)));
+		Arena.scoped(a -> helder.platform.web.Access.access_update(canvas, a.cstring(json)));
 
 	public static function poll(page:Page)
 		Arena.scoped(a -> {
 			var p:Ptr<Int32> = a.alloc(8);
-			while (helder.ui.access.web.Access.access_action(p) != 0)
+			while (helder.platform.web.Access.access_action(p) != 0)
 				page.accessAction(p[0], p[1]);
 		});
 }

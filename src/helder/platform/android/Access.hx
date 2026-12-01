@@ -1,4 +1,4 @@
-package helder.ui.access.android;
+package helder.platform.android;
 
 import helder.platform.android.Jni;
 import helder.platform.android.Jni.JniEnv;

@@ -20,7 +20,7 @@ class Font {
 	// OpenType features asked for (Style.fontFeatureSettings; "": the default ones)
 	public final features:String;
 	// (its text as a key, made once: EngineText's)
-	@:allow(helder.ui) var key:Null<String> = null;
+	@:allow(helder.ui, helder.platform) var key:Null<String> = null;
 
 	public function new(family:String, size:Float, weight:Int, italic:Bool, lineHeight:Float, letterSpacing = 0.0, wordSpacing = 0.0,
 			?overflowWrap:OverflowWrap, ?wordBreak:WordBreak, features = "", ?hyphens:Hyphens, ?lang:String) {

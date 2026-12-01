@@ -17,12 +17,12 @@ class NativeScrolls {
 		#if helder.headless
 		return null;
 		#elseif (helder.os == "web")
-		return new helder.ui.scroll.web.Scroll(window.surface.handle.toI64().toInt(), page);
+		return new helder.platform.web.Scroll(window.surface.handle.toI64().toInt(), page);
 		#elseif (helder.os == "ios")
-		return new helder.ui.scroll.apple.IosScroll(window, page);
+		return new helder.platform.apple.IosScroll(window, page);
 		#elseif !helder.os
-		if (hxmc.Platform.os() == 3) return new helder.ui.scroll.web.Scroll(window.surface.handle.toI64().toInt(), page);
-		if (hxmc.Platform.apple() >= 1) return new helder.ui.scroll.apple.IosScroll(window, page);
+		if (hxmc.Platform.os() == 3) return new helder.platform.web.Scroll(window.surface.handle.toI64().toInt(), page);
+		if (hxmc.Platform.apple() >= 1) return new helder.platform.apple.IosScroll(window, page);
 		return null;
 		#else
 		return null;

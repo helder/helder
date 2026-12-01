@@ -1,4 +1,4 @@
-package helder.ui.scroll.apple;
+package helder.platform.apple;
 
 import helder.platform.apple.objc.*;
 import hxmc.unsafe.*;

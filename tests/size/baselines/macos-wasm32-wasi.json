@@ -36,7 +36,7 @@
       "helder.ui.flow": 531950,
       "helder.ui.layers": 8219,
       "helder.ui.scroll": 18766,
-      "helder.ui.scroll.web": 11111,
+      "helder.platform.web": 11111,
       "helder.ui.text": 5350,
       "helder.view": 30952,
       "helder.view.graph": 66061,

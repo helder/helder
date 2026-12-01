@@ -1,4 +1,4 @@
-package helder.ui.access.web;
+package helder.platform.web;
 
 import hxmc.unsafe.*;
 

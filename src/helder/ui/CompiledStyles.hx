@@ -83,9 +83,9 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 	var watched = 0;
 
 	// (the kinds of values computed when the program runs, each installed where a sheet has one: CompiledValues)
-	@:allow(helder.ui) static var lengths = false;
-	@:allow(helder.ui) static var computing:Null<(p:CssProperty, t:Array<CssTerm>, ctx:CssComputeContext) -> Array<CssTerm>> = null;
-	@:allow(helder.ui) static var mediaMatches:Null<(m:CssMedia, ctx:CssMediaContext) -> Bool> = null;
+	@:allow(helder.ui, helder.platform) static var lengths = false;
+	@:allow(helder.ui, helder.platform) static var computing:Null<(p:CssProperty, t:Array<CssTerm>, ctx:CssComputeContext) -> Array<CssTerm>> = null;
+	@:allow(helder.ui, helder.platform) static var mediaMatches:Null<(m:CssMedia, ctx:CssMediaContext) -> Bool> = null;
 
 	// (sheets and literals given before the statics are made, a module's __init__'s: taken in when first needed)
 	static var queue:Null<Array<() -> Void>>;

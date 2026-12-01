@@ -1,4 +1,4 @@
-package helder.ui.access.apple;
+package helder.platform.apple;
 
 import helder.platform.apple.objc.*;
 import helder.ui.access.AccessNode;

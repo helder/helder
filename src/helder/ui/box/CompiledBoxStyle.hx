@@ -16,7 +16,7 @@ class CompiledBoxStyle extends ComputedBoxStyle {
 	final own:IntMap<Array<CssTerm>>;
 	final parent:Null<CompiledBoxStyle>;
 	// (display before blockification, where it was: CompiledStyles')
-	@:allow(helder.ui) var original:Null<Array<CssTerm>> = null;
+	@:allow(helder.ui, helder.platform) var original:Null<Array<CssTerm>> = null;
 
 	public function new(own:IntMap<Array<CssTerm>>, parent:Null<CompiledBoxStyle>, anonymous = false) {
 		super(anonymous);

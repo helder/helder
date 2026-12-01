@@ -23,7 +23,7 @@ class Theme {
 	// (each token's kind, as its file has it: "colour", "length", "number")
 	final kinds:Map<String, String>;
 	// (one for each theme: what a style that reads tokens is resolved in)
-	@:allow(helder.ui) final id:Int;
+	@:allow(helder.ui, helder.platform) final id:Int;
 	static var made = 0;
 
 	// the theme of no tokens, light
@@ -139,7 +139,7 @@ class Theme {
 	}
 
 	#if macro
-	@:allow(helder.ui) static function locate(p:String, pos:Position):String {
+	@:allow(helder.ui, helder.platform) static function locate(p:String, pos:Position):String {
 		var file = @:privateAccess helder.css.CssModule.locate(p, haxe.io.Path.directory(Context.getPosInfos(pos).file));
 		if (file == null) Context.error('"$p": no such file beside the module or under a class path', pos);
 		file = sys.FileSystem.fullPath(file);

@@ -1,7 +1,7 @@
 // The JavaScript side of helder.ui in the browser, loaded by
 // src/helder/os/browser.mjs (run's imports: 'ui/imports.mjs' beside os, gfx
 // and text's): the imports of the module "hxmc_ui"
-// (src/helder/ui/access/web/Access.hx), the accessibility tree's adapter.
+// (src/helder/platform/web/Access.hx), the accessibility tree's adapter.
 //
 // A UiWindow's accessibility tree (helder.ui.access.AccessTree) is mirrored
 // as elements inside its canvas: a canvas's children are its fallback

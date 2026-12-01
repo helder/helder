@@ -29,7 +29,7 @@ import helder.pack.android.Dex;
 //   code and the action; handled when non-zero).
 // - org.hxmc.AccessProvider and org.hxmc.AccessDelegate: an
 //   AccessibilityNodeProvider and a View.AccessibilityDelegate whose
-//   methods are natives (helder.ui.access.android.Access registers them): a
+//   methods are natives (helder.platform.android.Access registers them): a
 //   drawn window's accessibility tree as the content view's virtual views.
 // - org.hxmc.WebClient(int id), org.hxmc.WebChrome(int id): a
 //   WebViewClient and a WebChromeClient whose callbacks call their static
@@ -234,7 +234,7 @@ class Glue {
 		};
 
 	// org.hxmc.AccessProvider: an AccessibilityNodeProvider whose methods are
-	// natives (helder.ui.access.android.Access's): a drawn window's nodes as
+	// natives (helder.platform.android.Access's): a drawn window's nodes as
 	// virtual views
 	static function accessProvider():DexClass
 		return {

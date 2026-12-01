@@ -23,7 +23,7 @@ import helder.os.ScrollPhase;
 // rate: applied as it comes it judders), from the gesture's last move on;
 // one reaching an end bounces there
 // (the rest of it dropped), as WebKit's and Chromium's.
-@:allow(helder.ui)
+@:allow(helder.ui, helder.platform)
 class Trackpad {
 	static inline var C = 0.075;
 	// (a push past an end under this: kept, no stretch yet)

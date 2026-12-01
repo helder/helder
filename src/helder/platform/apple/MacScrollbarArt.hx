@@ -1,4 +1,4 @@
-package helder.ui.scroll.apple;
+package helder.platform.apple;
 
 import haxe.io.Bytes;
 import helder.image.Image;

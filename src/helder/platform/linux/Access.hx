@@ -1,4 +1,4 @@
-package helder.ui.access.linux;
+package helder.platform.linux;
 
 import helder.platform.linux.DBus;
 import helder.ui.access.AccessAction;

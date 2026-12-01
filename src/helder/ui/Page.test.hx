@@ -616,7 +616,7 @@ function tests() {
 			tall.setAttribute("style", "height:600px");
 			page.document.body.append(tall);
 			page.update();
-			var st = new helder.ui.scroll.android.Stretch(page), vp = @:privateAccess page.viewport;
+			var st = new helder.platform.android.Stretch(page), vp = @:privateAccess page.viewport;
 			st.drag(50, 50, 0, -40);
 			var s = st.of(vp, false);
 			st.release(0);

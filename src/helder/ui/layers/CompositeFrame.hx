@@ -12,7 +12,7 @@ import helder.ui.draw.Layer;
 // as tiles, all of those drawn over what its layer was recorded over, cut
 // to its clip where they fall at the compositor's offsets. Filled on the
 // program's thread, then read by the compositor's only (two, in turn).
-@:allow(helder.ui)
+@:allow(helder.ui, helder.platform)
 class CompositeFrame {
 	public static inline var STRIDE = 224;
 	static inline var GROUP = 16;

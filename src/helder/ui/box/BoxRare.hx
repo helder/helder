@@ -7,7 +7,7 @@ import helder.ui.box.Len;
 // BoxStyle so that a style stays small: CSS's initial values until set (by
 // code, or read from the cascade's style: CssBoxStyle). Lists of terms
 // where layout reads them as terms (the grid's, a transform's).
-@:allow(helder.ui)
+@:allow(helder.ui, helder.platform)
 class BoxRare {
 	// width's keyword where it is one (min-content, max-content, fit-content: BoxStyle.contentSized)
 	public var widthKeyword(default, null) = "";
