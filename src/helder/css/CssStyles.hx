@@ -139,6 +139,8 @@ class CssStyles {
 	public final counterStyles:Array<CssCounterStyle> = [];
 	public final fontPaletteValues:Array<CssFontPaletteValues> = [];
 	public final fontFeatureValues:Array<CssFontFeatureValues> = [];
+	// the custom properties registered by @property, by name: the last valid rule of a name's
+	public final registered = new Map<String, helder.css.CssSyntax.CssPropertyRule>();
 	// the first available font's metrics for a style (ex, ch, cap, ic, line-height: normal):
 	// what an engine with fonts installs; null, they stay as written
 	public var metrics:Null<CssFontQuery->CssFontMetrics> = null;
@@ -453,6 +455,7 @@ class CssStyles {
 		fontFaces.resize(0);
 		counterStyles.resize(0);
 		fontPaletteValues.resize(0);
+		registered.clear();
 		paged = null;
 		indexRules();
 	}
@@ -960,6 +963,7 @@ class CssStyles {
 			case CounterStyle(c): counterStyles.push(c);
 			case FontPaletteValues(p): fontPaletteValues.push(p);
 			case FontFeatureValues(v): fontFeatureValues.push(v);
+			case Property(p): if (CssSyntax.registers(p)) registered.set(p.name, p);
 		}
 	}
 

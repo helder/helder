@@ -22,6 +22,7 @@ private inline final SHEET = '@namespace svg url(http://www.w3.org/2000/svg);
 	@supports not (display: grid) { .g { display: table } }
 	@page :first { margin: 2cm; @top-center { content: "x" } }
 	@font-face { font-family: X; src: url(x.woff2) format("woff2") }
+	@property --tint { syntax: "<color> | none"; inherits: false; initial-value: color-mix(in srgb, red, blue) }
 	@counter-style thumbs { system: cyclic; symbols: "👍" }
 	li { list-style: square inside; background: url(a.png) no-repeat 0 0 / cover, linear-gradient(to right, red, blue) }
 	p { margin-left: -0.333333333333em; opacity: 1e-3; line-height: 1.15 }';
@@ -84,6 +85,7 @@ private function rules(list:Array<CssSheetRule>):String
 		case CounterStyle(style): 'counter-style ${style.name} ${[for (d in style.descriptors) d.name + ":" + Css.serialize(d.value)]}';
 		case FontPaletteValues(p): 'font-palette-values ${p.name} ${[for (d in p.descriptors) d.name + ":" + Css.serialize(d.value)]}';
 		case FontFeatureValues(v): 'font-feature-values ${v.families} ${[for (t => names in v.values) t + ":" + [for (n => k in names) n + "=" + k]]}';
+		case Property(p): 'property ${p.name} ${p.syntax} ${p.inherits} ${p.initial == null ? "" : Css.serialize(p.initial)}';
 	}].join("\n");
 
 private function selector(s:CssSelector):String

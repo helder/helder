@@ -338,9 +338,12 @@ class CssResolver {
 	// map when it declares none.
 	public function allCustoms():Map<String, Null<Array<CssValue>>> {
 		var inherited = parent?.customs;
-		if (Lambda.count(customCandidates) == 0) return inherited ?? EMPTY;
+		// (registered properties: each one's value, initial where no one declares it, not inherited where it isn't)
+		var registered = styles.registered.keys().hasNext();
+		if (Lambda.count(customCandidates) == 0 && !registered) return inherited ?? EMPTY;
 		var out = inherited == null ? new Map() : inherited.copy();
 		for (name in customCandidates.keys()) out.set(name, custom(name));
+		if (registered) for (name in styles.registered.keys()) if (!customCandidates.exists(name)) out.set(name, custom(name));
 		return out;
 	}
 
@@ -356,17 +359,41 @@ class CssResolver {
 			return null;
 		}
 		resolving.set(name, true);
+		declared = false;
 		var v = customValue(name, 0);
 		resolving.remove(name);
-		if (cyclic.exists(name)) v = null;
+		// (a registered property's declared value of its syntax, computed; one that isn't, a cycle's or one with
+		// nothing to substitute invalid at computed-value time: as unset, Properties and Values API 1 §2.4)
+		var r = styles.registered.get(name);
+		if (r != null && (declared || cyclic.exists(name))) {
+			var c = v == null || cyclic.exists(name) ? null : CssSyntax.computed(r, v, context(Width));
+			v = c ?? unsetCustom(name);
+		} else if (cyclic.exists(name)) v = null;
 		customs.set(name, v);
 		return v;
+	}
+
+	// (whether the value customValue gave is a declaration's, to compute: not an inherited or initial one)
+	var declared = false;
+
+	// (a registered property's initial value, computed: none for the universal syntax's without one)
+	function initialCustom(name:String):Null<Array<CssValue>> {
+		var r = styles.registered.get(name);
+		if (r == null || r.initial == null) return null;
+		return CssSyntax.computed(r, r.initial, context(Width));
+	}
+
+	// (unset: the parent's, or a registered property that doesn't inherit its initial value)
+	function unsetCustom(name:String):Null<Array<CssValue>> {
+		var r = styles.registered.get(name);
+		return r != null && !r.inherits ? initialCustom(name) : inheritedCustom(name);
 	}
 
 	// (the parent's; where no ancestor declares it, the theme's token of the name, below every rule, as a registered
 	// property's initial value, the read kept, found or not: what a theme changed styles again)
 	function inheritedCustom(name:String):Null<Array<CssValue>> {
 		if (parent != null && parent.customs.exists(name)) return parent.customs.get(name);
+		if (styles.registered.exists(name)) return initialCustom(name);
 		// (read with no token of the name too: one given later styles it again)
 		(themeReads ??= []).push(name);
 		return styles.theme?.get(name);
@@ -377,7 +404,7 @@ class CssResolver {
 
 	function customValue(name:String, from:Int):Null<Array<CssValue>> {
 		var cands = customCandidates.get(name);
-		if (cands == null || from >= cands.length) return inheritedCustom(name);
+		if (cands == null || from >= cands.length) return unsetCustom(name);
 		var c = cands[from];
 		var values = c.d.values ?? [];
 		var keyword = switch [for (v in values) if (!v.match(Token(_.kind => Whitespace))) v] {
@@ -385,14 +412,15 @@ class CssResolver {
 			case _: null;
 		}
 		return switch keyword {
-			case "initial": null;
-			case "inherit" | "unset": inheritedCustom(name);
+			case "initial": initialCustom(name);
+			case "inherit": inheritedCustom(name);
+			case "unset": unsetCustom(name);
 			case "revert":
 				var next = below(cands, from, x -> origin(x.rank) != origin(c.rank));
-				next < 0 ? inheritedCustom(name) : customValue(name, next);
+				next < 0 ? unsetCustom(name) : customValue(name, next);
 			case "revert-layer":
 				var next = below(cands, from, x -> x.rank != c.rank || x.layer != c.layer);
-				next < 0 ? inheritedCustom(name) : customValue(name, next);
+				next < 0 ? unsetCustom(name) : customValue(name, next);
 			case _:
 				var v = substitute(values);
 				// (a CSS-wide keyword substituted: that keyword where the declaration stands)
@@ -401,15 +429,18 @@ class CssResolver {
 					case _: null;
 				}
 				switch w {
-					case null: v;
-					case "initial": null;
-					case "inherit" | "unset": inheritedCustom(name);
+					case null:
+						declared = true;
+						v;
+					case "initial": initialCustom(name);
+					case "inherit": inheritedCustom(name);
+					case "unset": unsetCustom(name);
 					case "revert":
 						var next = below(cands, from, x -> origin(x.rank) != origin(c.rank));
-						next < 0 ? inheritedCustom(name) : customValue(name, next);
+						next < 0 ? unsetCustom(name) : customValue(name, next);
 					case _:
 						var next = below(cands, from, x -> x.rank != c.rank || x.layer != c.layer);
-						next < 0 ? inheritedCustom(name) : customValue(name, next);
+						next < 0 ? unsetCustom(name) : customValue(name, next);
 				}
 		}
 	}

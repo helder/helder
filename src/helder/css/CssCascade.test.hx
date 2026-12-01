@@ -328,6 +328,36 @@ function tests() {
 			equals(CssColors.parse(Css.values("color-mix(in srgb, red 150%, blue)")[0]), null);
 		});
 
+		test("color-mix() of currentcolor: computed as itself, used with each element's own colour", () -> {
+			var mix = "color-mix(in srgb, currentcolor 50%, red)";
+			var s = styles('<div id=p style="color: blue; border: 1px solid $mix; --c: $mix"><p id=c style="color: lime; border-top-color: inherit; background-color: var(--c)"></p></div>', "");
+			inline function rgb(c:CssRgba):Array<Int>
+				return [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)];
+			var parent = s.computed(s.document.getElementById("p")), child = s.computed(s.document.getElementById("c"));
+			equals(rgb(parent.color(BorderTopColor)), [128, 0, 128]);
+			equals(rgb(child.color(BorderTopColor)), [128, 128, 0]);
+			equals(rgb(child.color(BackgroundColor)), [128, 128, 0]);
+			equals(child.text("border-top-color"), "color(srgb 0.5 0.5 0)");
+		});
+
+		test("@property: a registered custom property's syntax, inheritance and initial value", () -> {
+			var css = "@property --len { syntax: '<length>'; inherits: false; initial-value: 10px } @property --c { syntax: '<color>'; inherits: true; initial-value: green } @property --bad { syntax: '<length>'; inherits: true; initial-value: 3em } @property --any { syntax: '*'; inherits: false }"
+				+ " #a { font-size: 10px; --len: 2em; --c: 1px } #b { --len: red } #c { background-color: var(--c); margin-top: var(--len) } #d { --bad: 1px; --any: foo(){} }";
+			var s = styles('<div id=a><p id=b></p><p id=c></p></div><p id=d></p>', css);
+			equals(text(s, "a", "--len"), "20px");
+			// (not inherited; one not of its syntax unset: its initial value)
+			equals(text(s, "c", "--len"), "10px");
+			equals(text(s, "b", "--len"), "10px");
+			// (inherited, the parent's 1px invalid: the initial value)
+			equals(text(s, "a", "--c"), "rgb(0, 128, 0)");
+			equals(text(s, "c", "background-color"), "rgb(0, 128, 0)");
+			equals(text(s, "c", "margin-top"), "10px");
+			// (an initial value of the element's units: no rule, its value as written)
+			equals(text(s, "d", "--bad"), "1px");
+			equals(text(s, "d", "--any"), "foo(){}");
+			equals(text(s, "a", "--any"), "");
+		});
+
 		test("palette-mix() as Fonts 4 serializes it", () -> {
 			var s = styles('<p id=a style="font-palette: palette-mix(in oklab, 30% light, dark)"></p><p id=b style="font-palette: palette-mix(in hsl shorter hue, dark 50%, light, --foo)"></p><p id=c style="font-palette: palette-mix(in lch longer hue, dark calc(50%), light)"></p><p id=d style="font-palette: palette-mix(in srgb, dark 100%)"></p>', "");
 			equals(text(s, "a", "font-palette"), "palette-mix(light 30%, dark 70%)");

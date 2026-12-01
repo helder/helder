@@ -198,7 +198,9 @@ class Parser {
 		i++;
 		whitespace();
 		var from = i, isCustom = name.startsWith("--");
-		var value = values(SEMICOLON, nested, !isCustom && nested);
+		// (@property's initial-value: any value, a {} block anywhere in it, as a custom property's)
+		var any = isCustom || Css.lower(name) == "initial-value";
+		var value = values(SEMICOLON, nested, !any && nested);
 		if (value == null) return null;
 		var to = i;
 		var last = to - 1;
@@ -227,7 +229,7 @@ class Parser {
 					default:
 						solid++;
 				}
-			if (curly && solid > 1) return null;
+			if (curly && solid > 1 && !any) return null;
 			if (name.length == 13 && Css.lower(name) == "unicode-range" && to > from) {
 				var p = new Parser(source, Tokenizer.tokenize(source, true, tokens[from].start, tokens[to - 1].end));
 				value = p.values(NONE, false, false);

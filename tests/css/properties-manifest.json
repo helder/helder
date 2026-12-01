@@ -1,0 +1,13 @@
+{
+	"schema": 1,
+	"pending": {
+		"not registered": [
+			"register <image> | light-dark(none, none)",
+			"register \\1F914 hmm | 🤔hmm",
+			"register \\1F914 | 🤔",
+			"register \\1F914\\1F914 | 🤔🤔",
+			"register \\1F914hmm | 🤔hmm",
+			"register hmm\\1F914 | hmm🤔"
+		]
+	}
+}

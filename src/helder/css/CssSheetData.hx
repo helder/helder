@@ -132,6 +132,11 @@ private class Writer extends CssPackedWriter {
 						list(v.values[t][n], int);
 					});
 				});
+			case Property(p):
+				str(p.name);
+				str(p.syntax);
+				bool(p.inherits);
+				nlist(p.initial, value);
 		}
 	}
 
@@ -454,6 +459,9 @@ private class Reader extends CssPacked {
 			case 7:
 				var name = str();
 				CssSheetRule.FontPaletteValues({name: name, descriptors: list(declaration)});
+			case 9:
+				var name = str(), syntax = str(), inherits = bool();
+				CssSheetRule.Property({name: name, syntax: syntax, inherits: inherits, initial: nlist(value)});
 			case _:
 				var families = list(str), values = new Map<String, Map<String, Array<Int>>>();
 				for (_ in 0...uint()) {

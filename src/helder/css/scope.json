@@ -235,10 +235,9 @@
     }
   },
   "atRules": {
-    "supported": ["@media", "@supports", "@layer", "@import", "@namespace", "@charset", "@page", "@font-face", "@font-palette-values", "@font-feature-values", "@annotation", "@character-variant", "@historical-forms", "@ornaments", "@styleset", "@stylistic", "@swash", "@counter-style", "@top-left-corner", "@top-left", "@top-center", "@top-right", "@top-right-corner", "@bottom-left-corner", "@bottom-left", "@bottom-center", "@bottom-right", "@bottom-right-corner", "@left-top", "@left-middle", "@left-bottom", "@right-top", "@right-middle", "@right-bottom"],
+    "supported": ["@property", "@media", "@supports", "@layer", "@import", "@namespace", "@charset", "@page", "@font-face", "@font-palette-values", "@font-feature-values", "@annotation", "@character-variant", "@historical-forms", "@ornaments", "@styleset", "@stylistic", "@swash", "@counter-style", "@top-left-corner", "@top-left", "@top-center", "@top-right", "@top-right-corner", "@bottom-left-corner", "@bottom-left", "@bottom-center", "@bottom-right", "@bottom-right-corner", "@left-top", "@left-middle", "@left-bottom", "@right-top", "@right-middle", "@right-bottom"],
   "planned": {
       "animations: @keyframes and animation-* not run yet (transitions are)": ["@keyframes"],
-      "@property: registered custom properties not yet": ["@property"],
       "@container and container queries: not yet": ["@container"],
       "@scope: not yet": ["@scope"],
       "@starting-style: transitions from it not yet": ["@starting-style"],

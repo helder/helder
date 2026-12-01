@@ -713,7 +713,13 @@ styles.pages;                              // @page rules: selectors, declaratio
   or a cycle, makes the value invalid at computed-value time, as `unset`;
   a fallback's `{}` block is its contents; a CSS-wide keyword substituted
   is that keyword where the declaration stands; a shorthand's longhands
-  take their part once it is substituted), then the value computed as
+  take their part once it is substituted); custom properties registered
+  by `@property` (Properties and Values API 1, CssSyntax: syntax and
+  inherits optional, an initial-value of the syntax and computationally
+  independent, else no rule) computed by their syntax (`1em` a `<length>`
+  in px, a `<color>` resolved, as getComputedStyle has them), one not of
+  it invalid at computed-value time, not inherited where `inherits:
+  false`, their initial value where none is set, then the value computed as
   CssComputed does with the element's font size (font properties' em
   their parent's), the root's, the media's size and the colour
   (currentcolor in color itself the inherited colour); and what needs the

@@ -1302,7 +1302,7 @@ Reftests in css/css-page: 177/203 pass.
 | `@page` | supported |  |  |
 | `@position-try` | planned |  | anchor positioning: not yet |
 | `@private` | planned |  | mixins and functions: not yet |
-| `@property` | planned |  | @property: registered custom properties not yet |
+| `@property` | supported |  |  |
 | `@right-bottom` | supported |  |  |
 | `@right-middle` | supported |  |  |
 | `@right-top` | supported |  |  |

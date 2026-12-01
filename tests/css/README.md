@@ -562,6 +562,23 @@ pages and what its words want):
   pending in reftest-manifest.json, stage paged: the paged host draws them
   (Chromium has no GCPM, so no golden).
 
+## Registered custom properties
+
+WPT's css-properties-values-api cases that read statically, through
+helder.css's cascade, natively (`bun run test css`: CssPropertiesCheck;
+BLESS=1: properties-manifest.json):
+
+- `fixtures/properties.json` (made by `import-properties.mjs` from the
+  checkout): at-property.html's `test_descriptor` (an @property's
+  descriptor as CSSOM reads it: an invalid syntax or inherits ignored, an
+  invalid initial-value dropping the rule), `test_applied` and
+  `test_not_applied` (the property's computed value on an element), and
+  register-property-syntax-parsing.html's `assert_valid` and
+  `assert_invalid` (a syntax and an initial value registerProperty()
+  takes or not, its arguments as JavaScript makes them strings).
+- `CssPropertiesCheck.hx`: each case through CssSheet and CssCascade
+  (CssSyntax: the syntax, the initial value, a value computed).
+
 ## Interpolation
 
 Interpolation and transitions against WPT's interpolation tests,

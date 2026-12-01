@@ -138,7 +138,7 @@ class CssCascadeCheck {
 				return wrong.length == 0 ? null : wrong.join(", ");
 			case kind:
 				var p = page(c.page);
-				logical = LOGICAL.match(pages[c.page]);
+				logical = LOGICAL.match(pages[c.page]) || REGISTERED.match(pages[c.page]);
 				var as = values(p, c.a), bs:Array<String> = c.b.value != null ? [c.b.value] : values(p, c.b);
 				if (as.length == 0) return 'no element ${c.a.el}';
 				for (k in 0...as.length) {
@@ -154,7 +154,7 @@ class CssCascadeCheck {
 		var els = if (el == "@root") [p.doc.documentElement] else if (el == "@body") [p.doc.body] else if (el.startsWith("@all:"))
 			CssMatcher.query(CssSelector.parse(el.substr(5)), p.doc) else [p.doc.getElementById(el)];
 		var out = [for (e in els) if (e != null) p.styles.computed(e).text(ref.property)];
-		// (the same through #321's cascade, frozen; it had no logical properties, and zeroed widths under none)
+		// (the same through #321's cascade, frozen; it had no logical properties nor @property, and zeroed widths under none)
 		if (logical || ~/^(border-(top|right|bottom|left)-width|outline-width)$/.match(ref.property)) return out;
 		var old = reference.RefCascade.styles(p.doc, {media: {type: "screen", width: 800, height: 600}});
 		var k = 0;
@@ -167,6 +167,8 @@ class CssCascadeCheck {
 		return out;
 	}
 
+	// (#321 registered no custom properties: a page with @property is WPT's alone, its cases checked as they say)
+	static final REGISTERED = ~/@property\b/;
 	static final LOGICAL = ~/(margin|padding|inset|border)-(block|inline)|(min-|max-|\b)(inline|block)-size|border-(start|end)-(start|end)-radius/;
 	static var logical = false;
 	static final parity:Array<String> = [];

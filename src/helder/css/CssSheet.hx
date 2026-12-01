@@ -54,6 +54,7 @@ enum CssSheetRule {
 	CounterStyle(style:CssCounterStyle);
 	FontPaletteValues(palette:CssFontPaletteValues);
 	FontFeatureValues(values:CssFontFeatureValues);
+	Property(rule:helder.css.CssSyntax.CssPropertyRule);
 }
 
 typedef CssSheetLoader = (url:String) -> Null<{bytes:haxe.io.Bytes, ?charset:String}>;
@@ -267,6 +268,14 @@ private class Builder {
 			case "page" if (body != null): [Page(page(prelude, body))];
 			case "font-face" if (body != null): [FontFace({descriptors: declarations(body), url: options.url})];
 			// (a dashed ident's name, Fonts 4 §9.1)
+			case "property" if (body != null):
+				var items = [for (v in prelude) if (!v.match(Token(_.kind => Whitespace))) v];
+				switch items {
+					case [Token(_.kind => Ident(n))] if (StringTools.startsWith(n, "--") && n.length > 2):
+						var rule = CssSyntax.rule(n, declarations(body));
+						rule == null ? [] : [Property(rule)];
+					case _: [];
+				}
 			case "font-palette-values" if (body != null):
 				var items = [for (v in prelude) if (!v.match(Token(_.kind => Whitespace))) v];
 				switch items {
