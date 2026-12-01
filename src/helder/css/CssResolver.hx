@@ -269,8 +269,18 @@ class CssResolver {
 	// was built links none of it)
 	static var computing:Null<(r:CssResolver, p:CssProperty, t:Array<CssTerm>) -> Array<CssTerm>> = null;
 
-	public static function computes()
+	public static function computes() {
 		computing = (r, p, t) -> r.computed(p, t);
+		registers = (r, rule, v) -> CssSyntax.computed(rule, v, r.context(Width));
+	}
+
+	// (a registered custom property's value of its syntax, computed (CssSyntax's), with the rest)
+	static var registers:Null<(r:CssResolver, rule:CssSyntax.CssPropertyRule, v:Array<CssValue>) -> Null<Array<CssValue>>> = null;
+
+	function registeredValue(rule:CssSyntax.CssPropertyRule, v:Array<CssValue>):Null<Array<CssValue>> {
+		var c = registers;
+		return c == null ? v : c(this, rule, v);
+	}
 
 	// (computed values that read the parent's or another property's: null for the rest)
 	function special(p:CssProperty, t:Array<CssTerm>):Null<Array<CssTerm>> {
@@ -389,7 +399,7 @@ class CssResolver {
 		// nothing to substitute invalid at computed-value time: as unset, Properties and Values API 1 §2.4)
 		var r = styles.registered.get(name);
 		if (r != null && (declared || cyclic.exists(name))) {
-			var c = v == null || cyclic.exists(name) ? null : CssSyntax.computed(r, v, context(Width));
+			var c = v == null || cyclic.exists(name) ? null : registeredValue(r, v);
 			v = c ?? unsetCustom(name);
 		} else if (cyclic.exists(name)) v = null;
 		customs.set(name, v);
@@ -403,7 +413,7 @@ class CssResolver {
 	function initialCustom(name:String):Null<Array<CssValue>> {
 		var r = styles.registered.get(name);
 		if (r == null || r.initial == null) return null;
-		return CssSyntax.computed(r, r.initial, context(Width));
+		return registeredValue(r, r.initial);
 	}
 
 	// (unset: the parent's, or a registered property that doesn't inherit its initial value)
