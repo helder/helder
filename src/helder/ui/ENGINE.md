@@ -374,6 +374,40 @@ each with its gate:
    and on dom on the same Mac, plus a layout-only probe on both; log
    MacAccess.active, collections, the heap by kind (DOM, styles, boxes,
    fragments, text, access). Gate: main's real numbers, written here.
+   **Done** (2026-12-01, one Mac, origin/main 7acfe5633 against dom
+   4d6ded94d). In the window (main's DocumentWindowCheck --real, dom's
+   with DOCUMENT_MEMORY=1), laid out whole, a frame drawn, before any
+   step: live heap after a full collection, RSS before and after it:
+
+   | page | main | dom |
+   | --- | ---: | ---: |
+   | the HTML Standard (341,289 elements) | 899 MB; 1,241 / 1,072 MB | 680 MB; 872 / 814 MB |
+   | Telemann (Wikipedia's longest, 30,033) | 173 MB; 372 / 377 MB | 173 MB; 354 / 314 MB |
+   | Japanese pitch accent (Wikipedia, 25,849) | 87 MB; 275 / 276 MB | 114 MB; 298 / 266 MB |
+
+   main's exact layout today is 899 MB live for the HTML Standard, not
+   619 MB; after its drags 956 to 1,072 MB live, 1,232 to 1,701 MB RSS.
+   dom's after its steps (scroll, hover, 25 widths): 875 MB live. The
+   engine alone (a layout-only census, DocumentView laid out whole, a
+   full collection after each stage), dom against main:
+
+   | stage | HTML Standard, main | dom | Telemann main / dom | pitch accent main / dom |
+   | --- | ---: | ---: | ---: | ---: |
+   | DOM | 98 MB, 138 B a node | 103 MB, 146 B a node | 11 / 11 MB | 8 / 8 MB |
+   | the cascade | 2 MB | 2 MB | | |
+   | styles (924 / 934 distinct for 341,289) | 25 MB, 75 B an element | 25 MB, 77 B | | |
+   | the box tree (688,578 boxes) | 143 MB, 218 B a box | 128 MB, 195 B | 17 / 15 MB | 18 / 16 MB |
+   | the layout whole (756,634 fragments) | 365 MB, 506 B a fragment | 377 MB, 522 B | 52 / 57 MB | 31 / 32 MB |
+   | a paint recorded | 67 MB | 67 MB | | |
+   | all told | 730 MB, 2,243 B an element | 733 MB, 2,253 B | 101 / 105 MB | 78 / 78 MB |
+
+   So dom's engine is at main's per node (the DOM's 8 bytes a node more:
+   Node's three new fields), and the layout is the most of it (fragments,
+   lines, inline content: half the heap); the rest is the window's
+   (layers, recordings, the compositor's frames) and churn. MacAccess
+   was never active on this Mac (no client asked). The 2.4 GB seen while
+   scrolling the HTML Standard in the helder-browser was its live heap
+   uncollected, its RSS 2.3 GB: churn, step 4's.
 2. The accessibility tree cached by accessEpoch, sent only when it moved,
    no bump for a scroll that moves no tree node (main's Ui.hx:2645,
    UiWindow.hx:520). dom walks the whole document every frame once any

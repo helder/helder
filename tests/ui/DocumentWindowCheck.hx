@@ -42,6 +42,13 @@ class DocumentWindowCheck {
 		w.frame();
 		var load = Timer.stamp() - t0;
 		Sys.println('DocumentWindowCheck: load to the first frame ${ms(load)} ms (insert ${ms(inserted)}, style ${Math.round(stats.restyleMs)}, layout ${Math.round(stats.layoutMs)}, paint ${Math.round(stats.paintMs)}), height ${Math.round(@:privateAccess page.docHeight)} px');
+		// (main's "after load": laid out whole, a frame drawn, before any step)
+		if (Sys.getEnv("DOCUMENT_MEMORY") != null) {
+			page.view.finish();
+			@:privateAccess page.stale = true;
+			w.frame();
+			memory("after load");
+		}
 		var steps:Array<{kind:String, run:Void->Void}> = [];
 		for (i in 0...30) steps.push({kind: "scroll 100 px", run: () -> page.scrollTo(0, page.scrollY + 100)});
 		var links:Array<Array<Float>> = [];
@@ -64,6 +71,7 @@ class DocumentWindowCheck {
 				if (idle < 0) idle = last;
 				if (page.view.partial && last - idle < 30) return;
 				Sys.println('DocumentWindowCheck: ${page.view.partial ? "not laid out whole in 30 s without frames" : "laid out whole without frames in " + ms(last - idle) + " ms"}, height ${Math.round(@:privateAccess page.docHeight)} px');
+				memory("laid out whole");
 				report(times, engine, first, page.view.partial);
 				return;
 			}
@@ -123,6 +131,25 @@ class DocumentWindowCheck {
 		return out;
 	}
 
+	// (main's: the process's RSS before a full collection, the live heap after it, the RSS after)
+	static function memory(when:String) {
+		var before = rss();
+		hxmc.NativeGc.collect(true);
+		var heap = hxmc.GcStats.liveBytes() / 1048576;
+		Sys.println('DocumentWindowCheck: memory $when: RSS ${Math.round(before)} MB before a full collection, live heap ${Math.round(heap)} MB after it, RSS ${Math.round(rss())} MB after');
+	}
+
+	static function rss():Float {
+		var p = new sys.io.Process("ps", ["-o", "rss=", "-p", Std.string(Pid.getpid())]);
+		var v = Std.parseFloat(StringTools.trim(p.stdout.readAll().toString()));
+		p.close();
+		return v / 1024;
+	}
+
 	static function ms(s:Float):Float
 		return Math.round(s * 10000) / 10;
+}
+
+@:hxmc.c @:hxmc.lib("/usr/lib/libSystem.B.dylib") private extern class Pid {
+	static function getpid():Int;
 }
