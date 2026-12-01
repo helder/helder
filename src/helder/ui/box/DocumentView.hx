@@ -692,8 +692,16 @@ class DocumentView {
 	// Follows the document's changes from now on (its observer): update()
 	// redoes what they need. After the first layout (its styles' selectors).
 	public function watch() {
-		if (changes == null && styles != null) changes = new DocumentChanges(document, styles);
+		if (changes != null || styles == null) return;
+		changes = new DocumentChanges(document, styles);
+		// (the controls of what was in it before it was watched: the parser's, the DOM's own calls')
+		if (controls != null) controls(document);
 	}
+
+	// What gives the controls of the elements in a subtree (input, textarea, select) theirs as it is inserted, as
+	// a browser does, however it was made: the parser, the DOM's own calls (the open world's: HtmlOpen); null, only
+	// HtmlTags' factories give them
+	public static var controls:Null<Node->Void> = null;
 
 	// The document's changes since the last update, made good: the elements
 	// they may restyle styled again, and by what changed in them, their boxes'

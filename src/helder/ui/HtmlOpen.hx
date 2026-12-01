@@ -52,6 +52,24 @@ class HtmlOpen {
 		}));
 	}
 
+	// (the controls of a subtree's elements that have none yet)
+	static function controls(n:helder.dom.Node) {
+		if (n.nodeType != helder.dom.Node.ELEMENT_NODE && n.nodeType != helder.dom.Node.DOCUMENT_NODE) return;
+		if (n.nodeType == helder.dom.Node.ELEMENT_NODE) {
+			var el:helder.dom.Element = cast n;
+			if (el.namespaceURI == "http://www.w3.org/1999/xhtml" && helder.ui.box.ReplacedContent.of(el) == null) switch el.localName {
+				case "input" | "textarea": helder.ui.controls.TextControl.attach(el);
+				case "select": helder.ui.controls.SelectControl.attach(el);
+				case _:
+			}
+		}
+		var c = n.firstChild;
+		while (c != null) {
+			controls(c);
+			c = c.nextSibling;
+		}
+	}
+
 	static function links() {
 		// (HTML's user agent sheet in parts, each installed with what makes its tag: CssUserAgentParts)
 		helder.css.CssUserAgentParts.base();
@@ -64,6 +82,8 @@ class HtmlOpen {
 		helder.ui.box.DocumentView.useCounters();
 		// (fixed and sticky boxes held as they scroll)
 		Page.useMovers();
+		// (an input, a textarea, a select its control however it was made: parsed, the DOM's own calls)
+		helder.ui.box.DocumentView.controls = controls;
 		// (a background's image, colour glyphs on a CPU canvas: what a sheet may show)
 		helder.ui.box.DocumentView.useImages();
 		helder.ui.box.BoxPainter.useColours();

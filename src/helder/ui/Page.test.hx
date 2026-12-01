@@ -118,6 +118,22 @@ function tests() {
 				for (f in tasks.copy()) if (!f()) tasks.remove(f);
 			equals(page.view.partial, false);
 		});
+		test("controls however their elements were made: an input parsed typed into, a textarea and a select the DOM made", () -> {
+			var page = new Page(300, 200, null, null, @:privateAccess HtmlOpen.cascade);
+			var doc = page.document;
+			doc.body.setAttribute("style", "margin:0");
+			doc.body.innerHTML = '<input id=i style="display:block;width:200px;height:20px">';
+			page.update();
+			var input:helder.dom.HTMLInputElement = cast doc.getElementById("i");
+			page.pointerDown(20, 10, 1);
+			page.pointerUp(20, 10, 1);
+			page.textInput("abc");
+			var area = doc.createElement("textarea"), select = doc.createElement("select");
+			doc.body.append(area, select);
+			page.update();
+			equals([input.value, Std.string(helder.ui.controls.TextControl.of(area) != null), Std.string(helder.ui.box.ReplacedContent.of(select) != null)],
+				["abc", "true", "true"]);
+		});
 		test("the open world's cascade: the document's own sheets, one inserted later, a grid", () -> {
 			var page = new Page(300, 200, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;
