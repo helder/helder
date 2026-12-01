@@ -567,6 +567,25 @@ function tests() {
 				Std.string(v.scrollsY), Std.string(after.offsetY), Std.string(views[0].contentHeight)], ["2", "20", "50", "150", "true", "true", "30", "370"]);
 		});
 
+		// (ported from main's Scrolling.begins: whose a platform's drag is, iOS's UIScrollViews' pans)
+		test("a platform's drag is the nearest scroller's that can move that way, none under touch-action: none", () -> {
+			HtmlRenderer.styleValue(null);
+			var page = new Page(200, 100);
+			var doc = page.document;
+			doc.body.setAttribute("style", "margin:0");
+			var box = doc.createElement("div"), inner = doc.createElement("div"), still = doc.createElement("div"), tall = doc.createElement("div");
+			box.setAttribute("style", "height:50px;overflow:auto");
+			inner.setAttribute("style", "height:150px");
+			still.setAttribute("style", "height:40px;touch-action:none");
+			tall.setAttribute("style", "height:300px");
+			box.append(inner);
+			doc.body.append(box, still, tall);
+			page.update();
+			var views = page.scrollViews(), vp = views[0].node, inBox = views[1].node;
+			equals([page.nativeBegins(inBox, 50, 20, 0, 10), page.nativeBegins(vp, 50, 20, 0, 10), page.nativeBegins(vp, 50, 95, 0, 10),
+				page.nativeBegins(vp, 50, 70, 0, 10)], [true, false, true, false]);
+		});
+
 		test("an eased wheel glides: under way, then there", () -> {
 			HtmlRenderer.styleValue(null);
 			var page = new Page(200, 100);

@@ -216,9 +216,16 @@ export declare class Page {
 	// GTK's kinetic scrolling (kinetic); else a scroll container in the document under it, else the viewport,
 	// a wheel's notches glided where the platform glides them (eased).
 	wheel(x: number, y: number, deltaX: number, deltaY: number, eased?: boolean, mods?: number, phase?: number, momentum?: number, time?: number): void;
-	// the platform's own scroll views drive the scrollers (the browser's: helder.ui.scroll.NativeScroll): the wheel
-	// and touches theirs, not the page's
+	// the platform's own scroll views drive the scrollers (the browser's, iOS's: helder.ui.scroll.NativeScroll): the
+	// wheel and touches theirs, not the page's; their scrollbars shown, not the page's (nativeBars); a touch stops their
+	// glides (nativeHalt)
 	nativeScroll: boolean;
+	nativeBars: boolean;
+	nativeHalt: (() => boolean) | null;
+	// whether a platform's drag at x, y (the window's) moving the content by dx, dy is s's (main's Scrolling.begins):
+	// none where the element's touch-action keeps the pointer; the nearest scroller there that can move that way, else
+	// the innermost that scrolls on the drag's axis
+	nativeBegins(s: unknown, x: number, y: number, dx: number, dy: number): boolean;
 	// the scrollers as a platform's scroll views drive them, in paint order: the viewport, then each scroll container
 	// (its padding box in the window, its ancestors' scrolls applied; its content's size; its offsets)
 	scrollViews(): unknown[];

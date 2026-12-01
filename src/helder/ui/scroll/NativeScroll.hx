@@ -10,6 +10,7 @@ interface NativeScroll {
 	function dispose():Void;
 }
 
+@:hxmc.unsafe(gc)
 class NativeScrolls {
 	// the window's (null: none, the page scrolling itself)
 	public static function make(window:helder.os.Window, page:helder.ui.Page):Null<NativeScroll> {
@@ -17,8 +18,11 @@ class NativeScrolls {
 		return null;
 		#elseif (helder.os == "web")
 		return new helder.ui.scroll.web.Scroll(window.surface.handle.toI64().toInt(), page);
+		#elseif (helder.os == "ios")
+		return new helder.ui.scroll.apple.IosScroll(window, page);
 		#elseif !helder.os
 		if (hxmc.Platform.os() == 3) return new helder.ui.scroll.web.Scroll(window.surface.handle.toI64().toInt(), page);
+		if (hxmc.Platform.apple() >= 1) return new helder.ui.scroll.apple.IosScroll(window, page);
 		return null;
 		#else
 		return null;

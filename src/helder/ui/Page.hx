@@ -460,6 +460,8 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	// (a scroller's overlay scrollbars where its content overflows it: at its
 	// right and its bottom, their thumbs where its offset puts them)
 	function thumbs(c:Canvas, l:Layer, x:Float, y:Float, w:Float, h:Float, ew:Float, eh:Float, sx:Float, sy:Float) {
+		// (a platform's scroll views showing their own)
+		if (nativeBars) return;
 		// (overlay ones, as macOS's: shown while it moves, then faded)
 		var at = moved.get(l == top ? this : keys.get(l));
 		if (at == null) return;
@@ -613,6 +615,8 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		if (button > 1) return false;
 		if (grab(x, y)) return true;
 		// (a finger: what its drag scrolls; a glide stopped)
+		// (a platform's glides stopped by a touch)
+		if (type == Touch && nativeScroll && nativeHalt != null) nativeHalt();
 		if (type == Touch && !nativeScroll) {
 			touch.stop();
 			touch.down(id, x, y, Page.now() * 1000, panning(elementOf(this.at(x, y)?.node)));
@@ -823,9 +827,29 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		}
 	}
 
-	// the platform's own scroll views drive the scrollers (the browser's: helder.ui.scroll.NativeScroll): the wheel
-	// and touches theirs, not the page's
+	// the platform's own scroll views drive the scrollers (the browser's, iOS's: helder.ui.scroll.NativeScroll): the
+	// wheel and touches theirs, not the page's; their scrollbars shown, not the page's (nativeBars); a touch stops their
+	// glides (nativeHalt)
 	public var nativeScroll = false;
+	public var nativeBars = false;
+	public var nativeHalt:Null<Void->Bool> = null;
+
+	// whether a platform's drag at x, y (the window's) moving the content by dx, dy is s's (main's Scrolling.begins):
+	// none where the element's touch-action keeps the pointer; the nearest scroller there that can move that way, else
+	// the innermost that scrolls on the drag's axis
+	public function nativeBegins(s:helder.ui.scroll.Scroller, x:Float, y:Float, dx:Float, dy:Float):Bool {
+		var axes = panning(elementOf(this.at(x, y)?.node));
+		if (axes & 1 == 0) dx = 0;
+		if (axes & 2 == 0) dy = 0;
+		if (dx == 0 && dy == 0) return false;
+		var first:Null<helder.ui.scroll.Scroller> = null, alongX = Math.abs(dx) > Math.abs(dy);
+		for (n in scrollersAt(x, y)) {
+			if (@:privateAccess helder.ui.scroll.Trackpad.canScroll(n, dx, true) || @:privateAccess helder.ui.scroll.Trackpad.canScroll(n, dy, false))
+				return n == s;
+			if (first == null && n.scrollsOn(alongX) && n.maxScroll(alongX) > 0) first = n;
+		}
+		return first == s;
+	}
 
 	// the scrollers as a platform's scroll views drive them, in paint order: the viewport, then each scroll container
 	// (its padding box in the window, its ancestors' scrolls applied; its content's size; its offsets)
