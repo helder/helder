@@ -578,10 +578,15 @@ Entropy to helder.web.crypto, Android's permission names to
 helder.app.os.Permissions. Null safety runs where HELDER_NULL_SAFETY is set
 (tests/Run.hx sets it), not in users' builds. Red already at d835bdc58,
 before the restructure: the 3d lane's khrclearcoat, pack's Counter dex
-(classes.json without dex), dev-host's dylib (it asks for libc.so.6 on
-macOS), dev's web build, cli's "an edit while building" (timing);
-compiler-web, red since examples/ went, builds fixtures of its own now
-(tests/compiler-web: todo, ts-todo). Found by a property since, not the
+(classes.json without dex); compiler-web, red since examples/ went, builds fixtures of its own now
+(tests/compiler-web: todo, ts-todo). Green since 2026-12-02: dev-host's
+dylib (it asked for libc.so.6 on macOS: Linux's externs named it outside
+glibc's mode, a36cfea9d); cli's "an edit while building" and native-nohost's
+"broken: the last good build keeps running" (not timing: macOS killed a
+program whose executable a build renamed away as it started, b49c99b7e; a
+second hand-over asked during the first, 2c854ac3b; a reload's time taken
+by the next build's, 1bd90779b); dev's web build (green in the cli lane at
+1bd90779b, no commit of these aimed at it). Found by a property since, not the
 restructure's (the files byte for byte as they were): Encoders.test.hx's
 "jpeg: a smooth image decoded back within a tolerance" fails for a 1x2
 image at quality 65 (rgba 000000ff000016ff), 4.33 off on average where 4
