@@ -5,9 +5,13 @@ import helder.test.Test;
 function tests() {
 	// (WASI has no /tmp: the folder these need is the host's alone)
 	#if !(hxmc.target == "wasm32-wasi")
-	// (the compiler's helder: a folder with helder/math in it)
-	var src = haxe.io.Path.normalize((Sys.getEnv("TMPDIR") ?? "/tmp") + "/helder-mixed-" + Std.random(1000000));
+	// (the compiler's helder: a home of its own (a package.json naming its root, as helder's checkout has), its
+	// root holding helder/math; not a folder alone, whose home Roots looks for above it: a package.json there, a CI
+	// machine's /tmp's, made it another's)
+	var home = haxe.io.Path.normalize((Sys.getEnv("TMPDIR") ?? "/tmp") + "/helder-mixed-" + Std.random(1000000));
+	var src = '$home/src';
 	sys.FileSystem.createDirectory('$src/helder/math');
+	sys.io.File.saveContent('$home/package.json', '{"haxe": {"classPath": ["src"]}}');
 	describe("Mixed", () -> {
 		test("another checkout's helder/math: named", () -> {
 			equals(Mixed.of(["/p/app.tsx", "/old/src/helder/math/index.ts"], src), "/old/src");
@@ -22,6 +26,8 @@ function tests() {
 		sys.FileSystem.deleteDirectory('$src/helder/math');
 		sys.FileSystem.deleteDirectory('$src/helder');
 		sys.FileSystem.deleteDirectory(src);
+		sys.FileSystem.deleteFile('$home/package.json');
+		sys.FileSystem.deleteDirectory(home);
 	});
 	#end
 }
