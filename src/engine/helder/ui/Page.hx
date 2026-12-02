@@ -512,10 +512,11 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		var w = Math.max(width, docWidth), h = Math.max(height, docHeight);
 		// (what is seen and a viewport each way: recorded again once a scroll goes past it)
 		var area = [Math.max(0, scrollX - width), Math.max(0, scrollY - height), Math.min(w, scrollX + 2 * width), Math.min(h, scrollY + 2 * height)];
+		// (the window first: a long document's order read before it is the whole document's, about a million steps
+		// on the HTML Standard, its room then kept by both orders for good)
+		view.paints(area[1], area[3]);
 		var order = view.order, any = false;
 		for (s in 1...order.parents.length) if (order.scroller[s] || order.kinds[s] == helder.ui.box.PaintOrder.MOVER) any = true;
-		view.paints(area[1], area[3]);
-		order = view.order;
 		keys.clear();
 		sizes.clear();
 		// (its tiles outside what changed kept)

@@ -57,6 +57,9 @@ class Fragments {
 		saved = null;
 		dropped = null;
 		runs.resize(0);
+		made.resize(0);
+		madeFrom = 0;
+		asked.resize(0);
 		lazyContent.resize(0);
 		lazyFonts.resize(0);
 		boxClips = null;
@@ -363,9 +366,46 @@ class Fragments {
 		var r = datas[id];
 		if (r < 0 || r >= runs.length) return null;
 		var g = runs[r];
+		asked[r] = frame;
 		if (g != null) return g;
 		var c = r < lazyContent.length ? lazyContent[r] : null;
-		return c == null ? null : runs[r] = helder.ui.flow.LazyText.make(c, lazyItem[r], lazyStart[r], lazyEnd[r], lazyFonts[r], boxes[id], palettes);
+		if (c == null) return null;
+		made.push(r);
+		return runs[r] = helder.ui.flow.LazyText.make(c, lazyItem[r], lazyStart[r], lazyEnd[r], lazyFonts[r], boxes[id], palettes);
+	}
+
+	// Runs made from their line's text, held at most `keep` (paint's few screens and the last ones drawn): a
+	// long document scrolled through would hold all of them, about 400 B each (the HTML Standard: 312k, 120 MB);
+	// the oldest let go of are made again when asked for.
+	public var keep = 16384;
+
+	// (the runs made, oldest first from madeFrom; the paint each was last asked for in)
+	final made:Array<Int> = [];
+	var madeFrom = 0;
+	final asked:Array<Int> = [];
+	var frame = 0;
+
+	// how many runs made from their line's text are held
+	public var held(get, never):Int;
+
+	inline function get_held():Int
+		return made.length - madeFrom;
+
+	// A paint begins: past keep, the runs made longest ago let go of, down to three quarters of it; one asked
+	// for in this paint or the last kept (made the newest again)
+	public function painting() {
+		frame++;
+		if (held <= keep) return;
+		var tries = held;
+		while (held > keep - (keep >> 2) && tries-- > 0) {
+			var r = made[madeFrom++];
+			if (asked[r] >= frame - 1) made.push(r) else runs[r] = null;
+		}
+		// (the queue's head cut off once it is most of it)
+		if (madeFrom > made.length >> 1) {
+			made.splice(0, madeFrom);
+			madeFrom = 0;
+		}
 	}
 
 	// a text fragment's run left for later (glyphs()): an item's text from start to end in its content

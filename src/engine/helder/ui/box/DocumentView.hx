@@ -119,8 +119,8 @@ class DocumentView {
 			orderFresh = false;
 			// (two orders, one made again in turn from the other: a frame's order allocates nothing once they are
 			// as long as it)
-			var made = spareOrder != null && root >= 0 ? spareOrder.again(root, long() ? window : null, last) : root < 0 ? null : new PaintOrder(fragments, root,
-				null, order != null ? order.count + (order.count >> 3) : 0, long() ? window : null, last, null, moverOf != null);
+			var made = spareOrder != null && root >= 0 ? spareOrder.again(root, long() ? seen() : null, last) : root < 0 ? null : new PaintOrder(fragments,
+				root, null, order != null ? order.count + (order.count >> 3) : 0, long() ? seen() : null, last, null, moverOf != null);
 			spareOrder = order;
 			order = made;
 		}
@@ -433,6 +433,15 @@ class DocumentView {
 
 	// (a long document's paint order's window: Math's infinities till a paint asks)
 	var window = [Math.NEGATIVE_INFINITY, Math.POSITIVE_INFINITY];
+
+	// (a long document's window where no paint has asked for one yet: what is seen and twice as much each way, as
+	// paints' is; not the whole document's order, about a million steps on the HTML Standard, its room then kept
+	// by both orders for good)
+	function seen():Array<Float> {
+		if (window[0] > Math.NEGATIVE_INFINITY) return window;
+		var h = Math.max(viewHeight, 1), top = viewport[1];
+		return window = [top - 2 * h, top + 3 * h];
+	}
 
 	inline function long():Bool
 		return tree != null && tree.count > LONG;
@@ -1280,6 +1289,7 @@ class DocumentView {
 			Backgrounds.paint(p, s, 0, 0, all[2], all[3], images(), all, false, false, false, false, svg);
 		}
 		if (order == null) return;
+		if (scope == 0) fragments.painting();
 		var bp = new BoxPainter(fragments, order, images(), svg);
 		if (area != null) {
 			if (scope == 0) placedRuns.next();

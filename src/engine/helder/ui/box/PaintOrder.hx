@@ -186,6 +186,7 @@ class PaintOrder {
 		this.window = window;
 		epoch = f.epoch;
 		stamp = ++stamps;
+		ctxOf.clear();
 		basis = -1;
 		this.last = last != null && last != this && last.f == f && last.epoch == epoch && area == null && window == null && last.area == null
 			&& last.window == null ? last : null;
@@ -206,9 +207,9 @@ class PaintOrder {
 	var last:Null<PaintOrder> = null;
 	// how many contexts were copied from the last order
 	public var reused(default, null) = 0;
-	// (each context's record by its fragment: where ctxStamp is this order's stamp)
-	final ctxOf:Array<Int> = [];
-	final ctxStamp:Array<Int> = [];
+	// (each context's record by its fragment: a map, not columns by fragment, which a long document's paints
+	// grew to its last fragment, two orders' 14 MB on the HTML Standard)
+	final ctxOf = new haxe.ds.IntMap<Int>();
 	var stamp = 0;
 	static var stamps = 0;
 
@@ -238,16 +239,10 @@ class PaintOrder {
 		return ctxState1[r] == ctxState0[r];
 
 	inline function contextOf(id:Int):Int
-		return id < ctxStamp.length && ctxStamp[id] == stamp ? ctxOf[id] : -1;
+		return ctxOf.exists(id) ? ctxOf.get(id) : -1;
 
-	function setContext(id:Int, r:Int) {
-		if (id >= ctxStamp.length) {
-			ctxStamp.resize(id + 1 + (id >> 2));
-			ctxOf.resize(ctxStamp.length);
-		}
-		ctxStamp[id] = stamp;
-		ctxOf[id] = r;
-	}
+	inline function setContext(id:Int, r:Int)
+		ctxOf.set(id, r);
 	final ctxFrag:Array<Int> = [];
 	final ctxX:Array<Float> = [];
 	final ctxY:Array<Float> = [];

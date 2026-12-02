@@ -118,6 +118,20 @@ function tests() {
 				for (f in tasks.copy()) if (!f()) tasks.remove(f);
 			equals(page.view.partial, false);
 		});
+		test("a long document's paint order: what is seen and around it, not the whole document's, however it is asked for", () -> {
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = [for (k in 0...30000) '<p>paragraph $k</p>'].join("");
+			page.update();
+			var tasks = helder.os.App.tasks, t0 = haxe.Timer.stamp();
+			while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
+				for (f in tasks.copy()) if (!f()) tasks.remove(f);
+			equals(page.view.partial, false);
+			// (asked for before any paint gave a window: the whole document's order was 120k steps here)
+			assert(page.view.order.count < 2000);
+			page.scrollTo(0, 500000);
+			page.paint(new helder.ui.draw.DisplayList());
+			assert(page.view.order.count < 2000);
+		});
 		test("controls however their elements were made: an input parsed typed into, a textarea and a select the DOM made", () -> {
 			var page = new Page(300, 200, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;

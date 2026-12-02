@@ -42,6 +42,34 @@ function tests() {
 			}
 			assert(texts > 10);
 		});
+		test("glyph runs made for paint, held at most keep: a long document scrolled through and back", () -> {
+			var v = DocumentView.html(Dom.parse('<!doctype html><style>body { margin: 0; font: 10px/1 Ahem }</style>'
+				+ [for (k in 0...400) '<p>aa bb $k</p>'].join("")), {fonts: ahem()});
+			v.upTo(Math.POSITIVE_INFINITY);
+			v.layout(200, 100);
+			var f = v.fragments, most = 0, made = 0;
+			f.keep = 40;
+			function screen(y:Float) {
+				var list = new helder.ui.draw.DisplayList(), p = new UiPainter(list, 200, 100);
+				p.begin(list, 200, 100, 1, 0, y, 200, y + 100);
+				v.paint(p, [0, y, 200, y + 100]);
+				p.end();
+				if (f.held > most) most = f.held;
+			}
+			var y = 0.0;
+			while (y < 8000) {
+				screen(y);
+				y += 100;
+			}
+			for (k in 0...f.count) if (f.kind(k) == Fragments.TEXT) made++;
+			assert(made > 300);
+			// (a screen's few runs over keep at most, between paints)
+			assert(most <= 50);
+			// (back at the top: its runs made again)
+			screen(0);
+			for (k in 0...f.count) if (f.kind(k) == Fragments.TEXT && f.absolute(k).y < 100) assert(f.glyphs(k) != null && f.glyphs(k).count > 0);
+			assert(f.held <= 50);
+		});
 		test("backgrounds and borders", () -> {
 			var c = draw('<div style="width:10px;height:10px;background:#f00;border:2px solid #00f"></div>');
 			equals(at(c, 1, 1), 0x0000FFFF);
