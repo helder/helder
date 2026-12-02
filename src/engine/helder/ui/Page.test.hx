@@ -188,6 +188,19 @@ function tests() {
 			loop.turn(0);
 			equals([first, [b.image.width, b.image.height], [helder.ui.box.ImageDecodes.pending(b.image) ? 1 : 0]], [[3, 2], [3, 2], [0]]);
 		});
+		test("a skewed box's ink: the page as tall as what it holds, not its viewport (an infinite reach once)", () -> {
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = '<span style="display:inline-block;transform:skew(12deg)">x</span><div style="height:900px"></div>';
+			page.update();
+			equals(@:privateAccess page.docHeight > 900, true);
+		});
+		test("the open world's presentational hints: an img's width and height attributes", () -> {
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = '<img id=i width=53 height=9><table id=t width=120><tr><td>x</td></tr></table>';
+			page.update();
+			var host = page.document.host, img = page.document.getElementById("i"), t = page.document.getElementById("t");
+			equals([host.rects(img)[0][2], host.rects(img)[0][3], host.rects(t)[0][2]], [53.0, 9.0, 120.0]);
+		});
 		test("an image decoded off the loop's thread: what the page draws again is its box, not all", () -> {
 			var rgba = haxe.io.Bytes.alloc(3 * 2 * 4);
 			rgba.fill(0, rgba.length, 255);

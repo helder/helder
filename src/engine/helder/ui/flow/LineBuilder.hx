@@ -520,6 +520,7 @@ class LineBuilder {
 				a = Math.round(a);
 				d = Math.round(d);
 				gap = Math.round(gap);
+				a += helder.ui.box.FontMatch.taller(face, a, d);
 			}
 			var above = leadingAbove(gap);
 			contribute(s, a + above, d + gap - above);

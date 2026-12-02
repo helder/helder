@@ -37,6 +37,12 @@ function tests() {
 			equals(a[2], d[0] + d[2] - c[0]);
 			equals(b[3], c[1] + c[3] - a[1]);
 		});
+		test("percentage columns widen an auto table, as LayoutNG's: to all of the space at 100%", () -> {
+			var v = view('<div style="width:400px"><table id=a style="border-spacing:0"><tr><td style="padding:0"><div style="width:50px"></div></td>'
+				+ '<td style="width:100%;padding:0">x</td></table><table id=b style="border-spacing:0"><tr><td style="padding:0">xx</td>'
+				+ '<td style="width:50%;padding:0">xxxxx</td></table></div>');
+			equals([rect(v, "a")[2], rect(v, "b")[2]], [400.0, 100.0]);
+		});
 		test("fixed layout: the first row's widths, the rest shared", () -> {
 			var v = view('<table style="table-layout:fixed;width:300px;border-spacing:0"><tr><td id=a style="width:100px;padding:0">a</td><td id=b style="padding:0">b</td><td id=c style="padding:0">c</td>'
 				+ '<tr><td id=d style="width:250px;padding:0">wide</td></table>');

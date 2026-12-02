@@ -135,8 +135,9 @@ class Fragments {
 	// child appended to parent's children, at (x, y) in it
 	// How far a fragment's subtree paints above its top (its own top 0)
 	// and down from it: its border box, what its style paints past it (a
-	// shadow, an outline), its children's but past a clip; everywhere
-	// (infinities) where a transform moves it. Worked out once a fragment:
+	// shadow, an outline), its children's but past a clip; under a
+	// transform, that across its width transformed (everywhere,
+	// infinities, where it has no matrix). Worked out once a fragment:
 	// one reused keeps its subtree, and so its ink.
 	public function inkTop(id:Int):Float {
 		ink(id);
@@ -151,14 +152,10 @@ class Fragments {
 	function ink(id:Int) {
 		if (inkTops[id] == inkTops[id]) return;
 		var top = 0.0, bottom = hs[id], b = boxes[id], k = kinds[id];
-		var clips = false;
+		var clips = false, turned = false;
 		if (b != null && (k == BOX || k == SPAN)) {
 			var s = b.style;
-			if (s.transformed) {
-				inkTops[id] = Math.NEGATIVE_INFINITY;
-				inkBottoms[id] = Math.POSITIVE_INFINITY;
-				return;
-			}
+			turned = s.transformed;
 			var r = s.reach;
 			if (r != r) r = s.reach = BoxPainter.reach(s);
 			top -= r;
@@ -173,6 +170,19 @@ class Fragments {
 				if (t < top) top = t;
 				if (e > bottom) bottom = e;
 				c = nexts[c];
+			}
+		}
+		if (turned) {
+			// (a skew's or a rotation's corners: the page's height takes in what it moves, Overflow 3 §2.2)
+			var m = Transforms.matrix(b.style, 0, 0, ws[id], hs[id]);
+			if (m == null) {
+				top = Math.NEGATIVE_INFINITY;
+				bottom = Math.POSITIVE_INFINITY;
+			} else {
+				var w = ws[id], y0 = m.b * 0 + m.d * top + m.f, y1 = m.b * w + m.d * top + m.f;
+				var y2 = m.d * bottom + m.f, y3 = m.b * w + m.d * bottom + m.f;
+				top = Math.min(Math.min(y0, y1), Math.min(y2, y3));
+				bottom = Math.max(Math.max(y0, y1), Math.max(y2, y3));
 			}
 		}
 		inkTops[id] = top;

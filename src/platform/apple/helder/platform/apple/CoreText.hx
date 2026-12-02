@@ -329,11 +329,17 @@ class CoreText implements TextBackend {
 		return result;
 	}
 
-	// sans-serif and system-ui: the system font (San Francisco, whose family
-	// names are the system's own: .SF NS, .SF UI...), monospace: the user's
-	// fixed pitch font; its italic where it has one (a weight: the variable
-	// face's instance, SystemFonts')
+	// sans-serif: Helvetica, as Safari's and Chromium's on macOS (a page's
+	// text as wide and its lines as tall as theirs); system-ui (and
+	// sans-serif without Helvetica): the system font (San Francisco, whose
+	// family names are the system's own: .SF NS, .SF UI...), monospace: the
+	// user's fixed pitch font; its italic where it has one (a weight: the
+	// variable face's instance, SystemFonts')
 	public function generic(name:String, weight:Int, italic:Bool):Null<{path:String, index:Int}> {
+		if (name == "sans-serif") {
+			var h = find("Helvetica", weight, italic);
+			if (h != null) return h;
+		}
 		var type = switch name {
 			case "sans-serif" | "system-ui": 2; // (kCTFontUIFontSystem)
 			case "monospace": 1; // (kCTFontUIFontUserFixedPitch)

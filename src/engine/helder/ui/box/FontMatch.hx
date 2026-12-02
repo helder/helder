@@ -436,8 +436,16 @@ class FontMatch {
 		return style.text.size;
 
 	// ascent, descent (positive, below) and line gap in px, rounded as Chromium's SimpleFontData does
-	public static function ascent(f:FontFile, size:Float):Float
-		return Math.round(f.ascender * size / f.unitsPerEm);
+	public static function ascent(f:FontFile, size:Float):Float {
+		var a = Math.round(f.ascender * size / f.unitsPerEm);
+		return a + taller(f, a, descent(f, size));
+	}
+
+	// (what Blink adds to Times', Helvetica's and Courier's rounded ascent, SimpleFontDataMac: 15% of their
+	// height, so that their lines are as tall as their Microsoft counterparts', the web's; a page set in
+	// sans-serif on a Mac, Helvetica, has Chromium's and Safari's line heights)
+	public static inline function taller(f:FontFile, ascent:Float, descent:Float):Float
+		return f.family == "Helvetica" || f.family == "Times" || f.family == "Courier" ? Math.floor((ascent + descent) * 0.15 + 0.5) : 0;
 
 	public static function descent(f:FontFile, size:Float):Float
 		return Math.round(-f.descender * size / f.unitsPerEm);

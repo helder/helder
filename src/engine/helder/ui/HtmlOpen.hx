@@ -48,7 +48,9 @@ class HtmlOpen {
 			media: media,
 			url: o?.url,
 			load: o?.load,
-			loadBytes: o?.loadBytes
+			loadBytes: o?.loadBytes,
+			// (HTML's presentational hints: an img's width and height, a table's bgcolor and align, as a browser's)
+			hints: true
 		}));
 	}
 

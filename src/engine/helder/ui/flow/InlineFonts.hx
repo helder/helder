@@ -43,6 +43,8 @@ class InlineFonts {
 	final sets:Array<FontSet> = [];
 	final ascents:Array<Float> = [];
 	final descents:Array<Float> = [];
+	// (what Blink adds to a set's rounded ascent: FontMatch.taller)
+	final talls:Array<Float> = [];
 	final gaps:Array<Float> = [];
 	final xHeights:Array<Float> = [];
 	// (the last style asked for, and its set: runs of one style)
@@ -108,7 +110,7 @@ class InlineFonts {
 	// gap (each rounded, as Blink rounds them; exact: the font's own, as
 	// print wants them), the x-height
 	public inline function ascent(id:Int, exact = false):Float
-		return exact ? ascents[id - base] : Math.round(ascents[id - base]);
+		return exact ? ascents[id - base] : Math.round(ascents[id - base]) + talls[id - base];
 
 	public inline function descent(id:Int, exact = false):Float
 		return exact ? descents[id - base] : Math.round(descents[id - base]);
@@ -143,6 +145,7 @@ class InlineFonts {
 		sets.resize(0);
 		ascents.resize(0);
 		descents.resize(0);
+		talls.resize(0);
 		gaps.resize(0);
 		xHeights.resize(0);
 		lastStyle = null;
@@ -155,6 +158,7 @@ class InlineFonts {
 		sets.push(set);
 		ascents.push(f.ascender * s);
 		descents.push(-f.descender * s);
+		talls.push(helder.ui.box.FontMatch.taller(f, Math.round(f.ascender * s), Math.round(-f.descender * s)));
 		gaps.push(f.lineGap * s);
 		xHeights.push(xHeightOf(f) * s);
 	}

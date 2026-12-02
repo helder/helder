@@ -75,11 +75,9 @@ class TableFlow implements FormattingContext {
 		var s = t.style.model();
 		var edges = outerEdges(t, g, 0);
 		var spacing = g.spacingH * Math.max(2, g.columns + 1);
-		var min = edges + spacing, max = edges + spacing;
-		for (c in g.cols) {
+		var min = edges + spacing, max = edges + spacing + maxContent(g.cols);
+		for (c in g.cols)
 			min += c.min;
-			max += c.pct > 0 ? c.min : c.max;
-		}
 		switch s.width {
 			case Px(v):
 				min = Math.max(min, v);
@@ -460,6 +458,25 @@ class TableFlow implements FormattingContext {
 
 	// ---- column widths
 
+	// (the columns' max-content width, as LayoutNG's (ComputeGridInlineMinMax): their max-content widths, at
+	// least a percentage column's at its percentage, and the others' at what the percentages leave them; all
+	// of the space where they take 100%, as wide as a table can be)
+	static function maxContent(cols:Array<TableColumn>):Float {
+		var sum = 0.0, byPct = 0.0, pct = 0.0, others = 0.0;
+		for (c in cols) {
+			sum += c.max;
+			if (c.pct > 0) {
+				byPct = Math.max(byPct, c.max * 100 / c.pct);
+				pct += c.pct;
+			} else others += c.max;
+		}
+		var rest = pct <= 0 || others <= 0 ? 0.0 : pct >= 100 ? WIDEST : others * 100 / (100 - pct);
+		return Math.min(WIDEST, Math.max(sum, Math.max(byPct, rest)));
+	}
+
+	// (LayoutUnit's largest, Chromium's bound on a table's width)
+	static inline var WIDEST = 33554431.0;
+
 	// (the columns' widths for the space between the outer spacing: Tables 3 §3.9's guesses, the
 	// width between two of them shared linearly, past the last one given to auto columns first)
 	public static function distribute(cols:Array<TableColumn>, w:Float):Array<Float> {
@@ -566,11 +583,9 @@ class TableFlow implements FormattingContext {
 		t.cellBorders = collapse ? edges : null;
 		var cols = g.columns;
 		var outerH = edges[1] + edges[3] + g.spacingH * Math.max(2, cols + 1);
-		var minW = outerH, maxW = outerH;
-		for (c in g.cols) {
+		var minW = outerH, maxW = outerH + maxContent(g.cols);
+		for (c in g.cols)
 			minW += c.min;
-			maxW += c.pct > 0 ? c.min : c.max;
-		}
 		// (a table's width is its border box's, at least its min-content: §17.5.2)
 		var ml = BlockFlow.auto(ts.margin[3], cb), mr = BlockFlow.auto(ts.margin[1], cb);
 		// (a table's width and height are its border box's under box-sizing: border-box, as HTML's
