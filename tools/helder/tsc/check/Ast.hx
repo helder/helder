@@ -213,7 +213,9 @@ class SourceFile {
 		return pos - unit(lines[l - 1]) + 1;
 	}
 
-	public function text():String return string(extendedData(1, 0));
+	public function text():String return cached ??= string(extendedData(1, 0));
+
+	var cached:Null<String> = null;
 
 	public function fileName():String return string(extendedData(1, 4));
 

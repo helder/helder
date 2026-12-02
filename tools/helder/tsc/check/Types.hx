@@ -39,7 +39,7 @@ class Types {
 	final tsgo:Tsgo;
 	final at:{snapshot:Int, project:Dynamic};
 	final byId:Map<Int, TsType> = [];
-	final pending:Array<TsType> = [];
+	var pending:Array<TsType> = [];
 	final number:Int;
 	final numberLiteral:Int;
 	final boolean:Int;
@@ -88,19 +88,16 @@ class Types {
 	// a file's types: of its expressions and names in one request, then of
 	// its functions' results
 	public function load(sf:SourceFile) {
-		if (matches == null) matches = [for (name in ["RegExpMatchArray", "RegExpExecArray"]) {
+		if (matches == null) {
 			// (64: SymbolFlags.Interface)
-			final r:Dynamic = try tsgo.call("resolveName", {snapshot: at.snapshot, project: at.project, name: name, meaning: 64}) catch (_:Dynamic) null;
-			final id:Dynamic = r == null ? null : r.reference != null ? r.reference.id : r.id;
-			if (id != null) Std.string(id);
-		}];
-		if (collections == null) {
-			collections = [];
-			for (name in ["Map", "Set"]) {
-				final r:Dynamic = try tsgo.call("resolveName", {snapshot: at.snapshot, project: at.project, name: name, meaning: 64}) catch (_:Dynamic) null;
+			final names = ["RegExpMatchArray", "RegExpExecArray", "Map", "Set"];
+			final found = [for (r in tsgo.batch([for (n in names) {method: "resolveName", params: {snapshot: at.snapshot, project: at.project, name: n, meaning: 64}}])) {
 				final id:Dynamic = r == null ? null : r.reference != null ? r.reference.id : r.id;
-				if (id != null) collections.set(Std.string(id), name);
-			}
+				id == null ? null : Std.string(id);
+			}];
+			matches = [for (i in 0...2) if (found[i] != null) found[i]];
+			collections = [];
+			for (i in 2...4) if (found[i] != null) collections.set(found[i], names[i]);
 		}
 		var ids = [for (i in 1...sf.count) if (typed.contains(sf.kindAt(i))) i];
 		if (ids.length > 0) {
@@ -108,20 +105,17 @@ class Types {
 			for (j in 0...ids.length) if (result[j] != null) sf.types.set(ids[j], add(result[j]));
 		}
 		// (an object literal's contextual type: whose values it is, for its layout's sites, lower.Reps)
-		for (i in 1...sf.count) if (sf.kindAt(i) == KindObjectLiteralExpression) {
-			var t:Dynamic = tsgo.call("getContextualType", {snapshot: at.snapshot, project: at.project, location: sf.location(i)});
-			if (t != null) sf.contextual.set(i, add(t));
-		}
-		for (i in 1...sf.count) if (sf.kindAt(i) == KindFunctionDeclaration || sf.kindAt(i) == KindMethodDeclaration || sf.kindAt(i) == KindGetAccessor) {
-			var signature:Dynamic = tsgo.call("getSignatureFromDeclaration", {snapshot: at.snapshot, project: at.project, location: sf.location(i)});
-			if (signature == null) continue;
-			var result:Dynamic = request("getReturnTypeOfSignature", signature.id);
-			if (result != null) sf.returns.set(i, add(result));
-		}
+		var literals = [for (i in 1...sf.count) if (sf.kindAt(i) == KindObjectLiteralExpression) i];
+		var contextual = tsgo.batch([for (i in literals) {method: "getContextualType", params: {snapshot: at.snapshot, project: at.project, location: sf.location(i)}}]);
+		for (j in 0...literals.length) if (contextual[j] != null) sf.contextual.set(literals[j], add(contextual[j]));
+		var functions = [for (i in 1...sf.count) if (sf.kindAt(i) == KindFunctionDeclaration || sf.kindAt(i) == KindMethodDeclaration || sf.kindAt(i) == KindGetAccessor) i];
+		var signatures = tsgo.batch([for (i in functions) {method: "getSignatureFromDeclaration", params: {snapshot: at.snapshot, project: at.project, location: sf.location(i)}}]);
+		var signed = [for (j in 0...functions.length) if (signatures[j] != null) j];
+		var returns = tsgo.batch([for (j in signed) {method: "getReturnTypeOfSignature", params: {snapshot: at.snapshot, project: at.project, objectId: signatures[j].id}}]);
+		for (k in 0...signed.length) if (returns[k] != null) sf.returns.set(functions[signed[k]], add(returns[k]));
 		resolve();
 	}
 
-	function request(method:String, id:Dynamic):Dynamic return tsgo.call(method, {snapshot: at.snapshot, project: at.project, objectId: id});
 
 	function add(data:Dynamic):TsType {
 		var id:Int = data.id;
@@ -136,25 +130,32 @@ class Types {
 	}
 
 	// (the members of the unions, the elements of the arrays, found so far)
+	// (each round's queries in one batch: the types they find, the next round's)
 	function resolve() {
 		while (pending.length > 0) {
-			var t = pending.pop();
-			if (t.flags & union != 0) {
-				var members:Array<Dynamic> = request("getTypesOfType", t.id);
-				t.members = [for (m in members ?? []) add(m)];
+			var round = pending, asks:Array<Null<{method:String, params:Dynamic}>> = [];
+			pending = [];
+			for (t in round) asks.push(
+				if (t.flags & (union | intersection) != 0) {method: "getTypesOfType", params: {snapshot: at.snapshot, project: at.project, objectId: t.id}}
+				else if (t.flags & typeParameter != 0 && !t.isThis) {method: "getBaseConstraintOfType", params: {snapshot: at.snapshot, project: at.project, type: t.id}}
+				else if (t.flags & object != 0 && t.objectFlags & reference != 0) {method: "isArrayType", params: {snapshot: at.snapshot, project: at.project, type: t.id}}
+				else null);
+			var asked = [for (j in 0...round.length) if (asks[j] != null) j];
+			var answers = tsgo.batch([for (j in asked) asks[j]]);
+			var arrays = [];
+			for (k in 0...asked.length) {
+				var t = round[asked[k]], a:Dynamic = answers[k];
+				if (t.flags & union != 0) t.members = [for (m in (a : Array<Dynamic>) ?? []) add(m)];
+				else if (t.flags & intersection != 0) t.parts = [for (m in (a : Array<Dynamic>) ?? []) add(m)];
+				else if (t.flags & typeParameter != 0) {
+					if (a != null && a.id != t.id) t.constraint = add(a);
+				}
+				else if (a == true) arrays.push(t);
 			}
-			else if (t.flags & intersection != 0) {
-				var parts:Array<Dynamic> = request("getTypesOfType", t.id);
-				t.parts = [for (m in parts ?? []) add(m)];
-			}
-			else if (t.flags & typeParameter != 0 && !t.isThis) {
-				var c:Dynamic = tsgo.call("getBaseConstraintOfType", {snapshot: at.snapshot, project: at.project, type: t.id});
-				if (c != null && c.id != t.id) t.constraint = add(c);
-			}
-			else if (t.flags & object != 0 && t.objectFlags & reference != 0
-				&& tsgo.call("isArrayType", {snapshot: at.snapshot, project: at.project, type: t.id}) == true) {
-				var args:Array<Dynamic> = tsgo.call("getTypeArguments", {snapshot: at.snapshot, project: at.project, type: t.id});
-				if (args != null && args.length == 1) t.element = add(args[0]);
+			var args = tsgo.batch([for (t in arrays) {method: "getTypeArguments", params: {snapshot: at.snapshot, project: at.project, type: t.id}}]);
+			for (k in 0...arrays.length) {
+				var a:Array<Dynamic> = args[k];
+				if (a != null && a.length == 1) arrays[k].element = add(a[0]);
 			}
 		}
 	}
@@ -189,12 +190,17 @@ class Types {
 				}
 			case _:
 		}
+		var pairs:Array<{source:Int, target:Map<Int, Bool>, id:Int}> = [];
 		for (r in reads) {
 			var to:Map<Int, Bool> = [];
-			for (name in r.names.keys()) for (f in literals.get(name) ?? []) if (!to.exists(f.id))
-				to.set(f.id, f.id == r.t.id || tsgo.call("isTypeAssignableTo", {snapshot: at.snapshot, project: at.project, source: f.id, target: r.t.id}) == true);
+			for (name in r.names.keys()) for (f in literals.get(name) ?? []) if (!to.exists(f.id)) {
+				to.set(f.id, f.id == r.t.id);
+				if (f.id != r.t.id) pairs.push({source: f.id, target: to, id: r.t.id});
+			}
 			assignable.set(r.t.id, to);
 		}
+		var answers = tsgo.batch([for (p in pairs) {method: "isTypeAssignableTo", params: {snapshot: at.snapshot, project: at.project, source: p.source, target: p.id}}]);
+		for (k in 0...pairs.length) pairs[k].target.set(pairs[k].source, answers[k] == true);
 	}
 
 	// whether a literal's type (source) is assignable to a type its keys are read through

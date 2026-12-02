@@ -621,34 +621,41 @@ whose marked statics are functions, Render's macros) and its library.json's
 helder.tsc.api.Libraries makes its declaration class (helder.lib.<Name>)
 when looked up, typing only the modules with the marker. The twelve
 `*/TypeScript.hx` manifests are gone; the functions they renamed are
-module-level ones (each package's Script.hx). 5a writes each library's
-declarations to `<root>/haxe.d.ts` (a root with TypeScript of its own
-re-exports them from its index.ts); 5b: helder a tsgo content mapper
-(TypeScript 7.1's `contentMappers`) for `.hx` and `.module.css`, the
-generated files, their stamps and the CSS overlay gone, a TypeScript
-program importing user Haxe (`./Foo.hx`) as helder's; helder's own build
-answers from what it typed. With it, the tsgo review's findings
-(batched type queries, the snapshot kept across rebuilds, symbols by
-file and id, stderr drained, `.d.mts`, a diagnostic without a position).
+module-level ones (each package's Script.hx).
 
-**Paused here (2026-12-01, night; resume from this):** parts 1–4 done;
-part 5's first step (5a, the commit after 3406cb9c2: libraries' modules
-from the markers, the manifests deleted, each root's haxe.d.ts generated,
-TypeScript imports by library) pushed. Next, in order: (1) 5b, helder as
-tsgo's content mapper (protocol: tsconfig `contentMappers: [{package,
-extensions}]`, helder's package.json `typescript.contentMapper.exec`;
-JSON-RPC over stdio, `initialize` (positionEncoding utf-16), `openProject`,
-`transform` ({fileName, content, projectHandle} -> {text, extension,
-mappings, diagnostics}), `closeProject`; users pass `--runExternalCode`;
-no API hook, so when helder drives tsgo the mapper it spawns answers from
-the build's cache): `.hx` (helder's library entries and user modules) and
-`.module.css`; then delete haxe.d.ts, Generator's stamps and CssModules'
-overlay; (2) the tsgo review's fixes with it (batched type queries,
-the snapshot kept across rebuilds, symbols by file and id, stderr drained,
-`.d.mts` followed, a diagnostic without a position, Config/Tables caches
-stamped, SourceFile.text cached); (3) `CssModule.defineTypeScript` as a
-World fact; then report to the user and stop: the web shape is its own
-item.
+**Part 5 done (2026-12-02).** No declaration file is in the tree: each
+library's is written into helder's cache (`Generator.dir`:
+`<cache>/declarations/<hash>.d/app.d.ts`), a package installed's too, and
+each root has an `index.helder` that package.json's exports and the
+entries name. helder is tsgo's content mapper (`helder.tsc.Mapper`, the
+compiler's `--content-mapper`, `tools/helder/tsc/mapper.mjs`; package.json's
+`typescript.contentMapper`, named by `helder/tsconfig.json`'s
+`contentMappers` by path, so a project only extends it): it answers for
+`index.helder` (from the cache, written again when stale), `.module.css`
+(CssScope.typescript) and a program's own Haxe module
+(`import {Score} from './game/Score.hx'`: its public types and functions,
+declared by a compile of `helder.lib.hx.<module>`). tsgo runs it given
+`--runExternalCode`; its answers are `.ts` and checked whole, which found
+three stale names in the declarations (helder/os's Mod, engine's Cursor
+aliasing itself, the asset imports' modules). helder's own builds drive
+tsgo through its API, where no mapper runs: they lay the same text over
+tsgo's files (`index.d.helder.ts`, `X.d.hx.ts`, the CSS modules' as before)
+and add an imported Haxe module's class path; TypeScript calling user Haxe
+runs natively and as wasm (tests/typescript/helder/haxe-modules). Kept,
+not deleted as planned: Generator's stamp (the cache's freshness check:
+without it every build compiles the declarations, 2.5 s) and CssModules'
+overlay (the build's way in, where no mapper runs). The review's fixes:
+tsgo's per-item queries batched (`Tsgo.batch`: Types' contextual types,
+signatures, return types, the unions', constraints' and arrays' rounds,
+assignability; each file's module resolutions); a compilation server's
+build with nothing changed returns the last project (no walk, no load),
+its CSS and Haxe modules kept while their files are unchanged, so the
+snapshot is reused; tsgo's stderr drained; `.d.mts` (any declaration
+file, the overlays' too) followed; a diagnostic without a position;
+`SourceFile.text` cached. Not done: symbols keyed by file and id, Config's
+and Tables' caches stamped, Node.child's allocation, ApiCalls asking
+`callable` after tsgo stopped. `CssModule.define` (Haxe's `load` and the
+TypeScript frontend's modules) gives World a `stylesheet` fact.
 
 **One SVG renderer** (taken out of part 4 by the lead, 2026-12-01: an
 engine change, not a move): an SVG image a document through the engine,

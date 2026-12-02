@@ -122,7 +122,9 @@ class CssModule {
 	public static function defineTypeScript(files:Array<String>) {
 		Context.onAfterInitMacros(() -> {
 			var installs = [for (file in files) {
-				var path = define(file, null, false).split(".").concat(["install"]);
+				// (a TypeScript import's sheet: World's fact at the module's file)
+				var at = Context.makePosition({file: FileSystem.fullPath(file), min: 0, max: 0});
+				var path = define(file, at, false).split(".").concat(["install"]);
 				macro $p{path}();
 			}];
 			if (Context.defined("hxmc.dev")) installs.push(macro helder.typescript.js.Interop.hostLoop());
@@ -143,6 +145,8 @@ class CssModule {
 	public static function define(file:String, ?pos:Position, haxeNames = true):String {
 		pos ??= Context.currentPos();
 		var root = root(), m = CssScope.compile(FileSystem.fullPath(file), {root: root, support: true});
+		// (the closed world's: a sheet the program has, where it is taken)
+		helder.ui.World.fact("stylesheet", FileSystem.fullPath(file), pos);
 		if (haxeNames) for (f in m.files)
 			Context.registerModuleDependency(Context.getLocalModule(), f);
 		report(m.diagnostics, pos);

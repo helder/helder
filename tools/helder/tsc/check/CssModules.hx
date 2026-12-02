@@ -21,6 +21,10 @@ class CssModules {
 
 	public function synthetic(file:String):Bool return virtualSources.exists(file);
 
+	// (the files the modules found so far read: a next build keeps them while these are unchanged)
+	public function sources():Array<String>
+		return [for (c in candidates) if (c.module != null) for (f in c.module.files) f];
+
 	// Seed the virtual declarations where tsgo will look for them. Its
 	// resolver still decides which substitution or fallback wins.
 	public function discover(importer:String, name:String, options:Dynamic) {

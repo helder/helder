@@ -67,6 +67,9 @@ class Tsgo {
 		process = new sys.io.Process(executable, ["--api", "--cwd", cwd, "--useCaseSensitiveFileNames=" + (Sys.systemName() != "Windows" && Sys.systemName() != "Mac")]);
 		input = process.stdin;
 		output = process.stdout;
+		// (its stderr read as it comes: a full pipe would stop tsgo mid-answer)
+		final err = process.stderr;
+		sys.thread.Thread.create(() -> try while (true) err.readLine() catch (_:Dynamic) {});
 	}
 
 	// The typescript package (7.1 or later) installed for a file, from its
@@ -177,6 +180,20 @@ class Tsgo {
 		} catch (_:Dynamic) {}
 	}
 	#end
+
+	// many requests in one round trip (batchRequests, its pages followed):
+	// their results in order, null for one that failed
+	public function batch(requests:Array<{method:String, params:Dynamic}>):Array<Dynamic> {
+		if (requests.length == 0) return [];
+		if (requests.length == 1) return [try call(requests[0].method, requests[0].params) catch (_:Dynamic) null];
+		var r:Dynamic = call("batchRequests", {requests: requests});
+		var responses:Array<Dynamic> = r.responses;
+		while (r.continuationToken != null) {
+			r = call("batchRequests", {requests: [], continuationToken: r.continuationToken});
+			responses = responses.concat(r.responses);
+		}
+		return [for (x in responses) x.error != null ? null : x.result];
+	}
 }
 
 #if (hxmc.target == "wasm32-wasi")

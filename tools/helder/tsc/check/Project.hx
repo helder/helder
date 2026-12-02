@@ -18,7 +18,7 @@ class Project {
 	public final declarations:Array<SourceFile> = [];
 	public final isJS:Bool;
 	public final css:CssModules;
-	public final hx:HaxeModules = new HaxeModules();
+	public final hx:HaxeModules;
 	public var types(default, null):Types;
 	final modules:Map<Node, String> = [];
 
@@ -45,6 +45,13 @@ class Project {
 		}
 		var s = session;
 		try {
+			// (nothing changed since the last build: its project, as it was)
+			if (kept != null && last != null && kept.entry == read[0] && kept.key == last.key && !last.unresolved && changed(last.stamps).length == 0) {
+				read = kept.read.copy();
+				if (after != null) after(kept.project);
+				if (!hxmc.Driver.resident) stop();
+				return kept.project;
+			}
 			var project = new Project(entry, globals, root, s.tsgo, s.tables);
 			if (after != null) after(project);
 			if (!hxmc.Driver.resident) stop();
@@ -60,7 +67,17 @@ class Project {
 		if (session != null) session.tsgo.close();
 		session = null;
 		last = null;
+		kept = null;
 	}
+
+	// (a compilation server's last project, its key and files: what an
+	// unchanged build returns; its CSS and Haxe modules a next build's while
+	// their files are unchanged)
+	static var kept:Null<{entry:String, key:String, project:Project, read:Array<String>}> = null;
+
+	// (the files whose stamp differs, deleted ones among them)
+	static function changed(stamps:Map<String, String>):Array<String>
+		return [for (f => s in stamps) if (stamp(f) != s) f];
 
 	// The last build's snapshot, kept by a compilation server: the next build
 	// with the same entry and options updates it with the files that changed
@@ -80,13 +97,17 @@ class Project {
 	public static var libraries:Null<String> = null;
 
 	// (each library root's index.d.helder.ts: what tsgo reads for its index.helder)
+	static var libraryCache:Array<String> = [];
+
 	static function libraryFiles(globals:String):Dynamic {
 		var out:Dynamic = {};
+		libraryCache = [];
 		if (libraries == null) return out;
 		for (r in helder.compiler.Roots.roots(haxe.io.Path.directory(haxe.io.Path.directory(haxe.io.Path.directory(globals))))) {
 			var m:Dynamic = try haxe.Json.parse(sys.io.File.getContent('$r/library.json')) catch (_:Dynamic) null;
 			if (m == null) continue;
 			var file = haxe.io.Path.join([libraries, (m.name : String).split("/").join("_") + ".d.ts"]);
+			if (sys.FileSystem.exists(file)) libraryCache.push(file);
 			if (sys.FileSystem.exists(file)) Reflect.setField(out, haxe.io.Path.join([haxe.io.Path.normalize(sys.FileSystem.fullPath(r)), "index.d.helder.ts"]), sys.io.File.getContent(file));
 		}
 		return out;
@@ -121,8 +142,13 @@ class Project {
 	}
 
 	function new(entry:String, globals:String, root:String, tsgo:Tsgo, tables:Tables) {
-		css = new CssModules(root);
 		var absolute = haxe.io.Path.normalize(sys.FileSystem.fullPath(entry));
+		var previous = kept?.project, edited = last == null ? [] : changed(last.stamps);
+		var same = previous != null && previous.css.root == sys.FileSystem.fullPath(root)
+			&& !Lambda.exists(edited, f -> previous.css.sources().contains(f) || previous.hx.files.contains(f));
+		css = same ? previous.css : new CssModules(root);
+		hx = same ? previous.hx : new HaxeModules();
+		kept = null;
 		path = relative(absolute);
 		isJS = ~/\.[cm]?jsx?$/.match(absolute);
 		if (!sys.FileSystem.exists(absolute)) throw path + ": TSHX002: input file not found";
@@ -140,7 +166,8 @@ class Project {
 		// again by a build, Generator)
 		function keep() {
 			var stamps = [for (f in read) f => stamp(f)];
-			for (f in declared) {
+			// (and the libraries' declarations in the cache: written again by Generator)
+			for (f in declared.concat(libraryCache)) {
 				var s = stamp(f);
 				if (s != "") stamps.set(f, s);
 			}
@@ -163,6 +190,7 @@ class Project {
 			throw e;
 		}
 		keep();
+		kept = {entry: absolute, key: last.key, project: this, read: read.copy()};
 	}
 
 	var config:Null<String> = null;
@@ -185,8 +213,16 @@ class Project {
 		return sf;
 	}
 
-	function resolved(tsgo:Tsgo, at:{snapshot:Int, project:Dynamic}, file:String, specifier:Node):Dynamic
-		return tsgo.call("getResolvedModule", {snapshot: at.snapshot, project: at.project, file: file, moduleName: specifier.text, mode: 99});
+	// (each import's and export's module resolved, by its declaration's index: one batch a file)
+	function resolvedIn(tsgo:Tsgo, at:{snapshot:Int, project:Dynamic}, file:String, sf:SourceFile):Map<Int, Dynamic> {
+		var asked:Array<{index:Int, text:String}> = [];
+		for (i in 1...sf.count) if (sf.kindAt(i) == KindImportDeclaration || sf.kindAt(i) == KindExportDeclaration) {
+			var specifier = sf.node(i).moduleSpecifier();
+			if (specifier != null && specifier.kind == KindStringLiteral) asked.push({index: i, text: specifier.text});
+		}
+		var answers = tsgo.batch([for (x in asked) {method: "getResolvedModule", params: {snapshot: at.snapshot, project: at.project, file: file, moduleName: x.text, mode: 99}}]);
+		return [for (k in 0...asked.length) asked[k].index => answers[k]];
+	}
 
 	// The files the entry reaches through its imports, parsed, their module
 	// specifiers resolved; the roots the program needs: the entry, the
@@ -233,6 +269,7 @@ class Project {
 				var sf = parse(tsgo, tables, at, name);
 				var from = importers.get(name);
 				if (from != null && Packages.commonJS(sf)) fail(from, Packages.name(from.text, relative(name)) + " is CommonJS, which helder does not compile yet");
+				var answers = resolvedIn(tsgo, at, name, sf);
 				for (i in 1...sf.count) switch sf.kindAt(i) {
 					case KindImportDeclaration | KindExportDeclaration:
 						var n = sf.node(i), specifier = n.moduleSpecifier();
@@ -241,7 +278,7 @@ class Project {
 							fail(specifier, "only *.module.css imports are supported");
 						css.discover(name, specifier.text, options);
 						hx.discover(name, specifier.text);
-						var r = resolved(tsgo, at, name, specifier);
+						var r:Dynamic = answers.get(i);
 						if (r == null || r.resolvedFileName == null) continue;
 						var target:String = r.resolvedFileName;
 						var cssSource = css.resolve(target, read, message -> fail(specifier, message));
@@ -289,7 +326,7 @@ class Project {
 		var errors:Array<String> = [];
 		function report(list:Array<Dynamic>)
 			if (list != null) for (d in list) {
-				var where = d.fileName == null ? path : relative(d.fileName) + ":" + (d.startPosition.line + 1);
+				var where = d.fileName == null ? path : relative(d.fileName) + (d.startPosition != null ? ":" + (d.startPosition.line + 1) : "");
 				if (d.fileName != null && d.startPosition != null && d.endPosition != null && d.startPosition.line == d.endPosition.line)
 					where += ": characters " + d.startPosition.character + "-" + d.endPosition.character + " ";
 				if (d.code == 2307 || d.code == 2792) unresolved = true;
@@ -312,13 +349,14 @@ class Project {
 			// (JavaScript's types are no promise: its JSDoc and what is inferred go
 			// unchecked (checkJs off), so its values are the runtime's, untyped)
 			if (program && !~/\.[cm]?jsx?$/.match(name)) types.load(sf);
+			var answers = !walked || !program ? resolvedIn(tsgo, at, name, sf) : null;
 			for (i in 1...sf.count) switch sf.kindAt(i) {
 				case KindImportDeclaration | KindExportDeclaration:
 					var specifier = sf.node(i).moduleSpecifier();
 					if (specifier != null && specifier.kind == KindStringLiteral) {
 						// (walk resolved the specifiers of the files the entry reaches)
 						if (!walked || !program) {
-							var r:Dynamic = resolved(tsgo, at, name, specifier);
+							var r:Dynamic = answers.get(i);
 							if (r != null && r.resolvedFileName != null) modules.set(specifier, r.resolvedFileName);
 						}
 						var target = modules.get(specifier);
