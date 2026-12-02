@@ -57,6 +57,9 @@ class World {
 		final warned = new Map<String, Bool>();
 		watching = false;
 		facts.resize(0);
+		// (a dev build keeps every function, so what it links says nothing; the walk was 1.8 s of a
+		// hello world's 2.8 s rebuild under helder dev: helder build and run report it)
+		if (Context.defined("hxmc.dev")) return;
 		var r = new Reach();
 		var main = Context.getMainExpr();
 		if (main == null) return;
