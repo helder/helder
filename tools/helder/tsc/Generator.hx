@@ -22,9 +22,17 @@ class Generator {
 
 	// helder's libraries' declarations, by library (core.d.ts, js_platform.d.ts...):
 	// in helder's cache, by its sources' path; what a build lays over each
-	// root's index.helder for tsgo, and what helder's content mapper answers
-	public static function dir(source:String):String
+	// root's index.helder for tsgo, and what helder's content mapper answers.
+	// The web's compiler (wasm32-wasi: no process to make them with, ensure)
+	// has them beside its sources, made on the host when it is built
+	// (tools/helder/compiler/web/build.mjs: <helder>/declarations)
+	public static function dir(source:String):String {
+		#if (hxmc.target == "wasm32-wasi")
+		return Path.join([Roots.home(source) ?? source, "declarations"]);
+		#else
 		return Path.join([helder.compiler.Compiler.cache(), "declarations", haxe.crypto.Md5.encode(FileSystem.fullPath(source)).substr(0, 16) + ".d"]);
+		#end
+	}
 
 	// helder's modules (each written, or typed, `known`, so that what they
 	// declare is named as in their own files: a few modules' files are then

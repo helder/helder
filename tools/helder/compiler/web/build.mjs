@@ -105,6 +105,23 @@ function add(base, rel, at, keep = () => true) {
 const helderJson = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'));
 files.push(['helder/package.json', path.join(repo, 'package.json')]);
 for (const [dir, at] of [[src, 'helder/src'], [tools, 'helder/tools']]) add(dir, '', at, (rel) => !rel.endsWith('.md') && !rel.includes('.test.') && !rel.endsWith('.snap'));
+// helder's libraries' declarations, made here by the host's compiler: the
+// web's has no process to make them with (helder.tsc.Generator.dir: on
+// wasm32-wasi, <helder>/declarations)
+const declarations = path.join(cache, 'compiler-web', 'declarations-' + process.pid);
+{
+	const host = spawnSync(process.execPath, [path.join(tools, 'helder/compiler/build.mjs')], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']}).stdout.trim().split('\n').pop();
+	fs.rmSync(declarations, {recursive: true, force: true});
+	const d = spawnSync(host, ['--declarations', '--out', declarations], {encoding: 'utf8', cwd: repo});
+	if (d.status !== 0) {
+		process.stderr.write(d.stdout + d.stderr);
+		throw new Error('helder\'s declarations could not be made for the web compiler');
+	}
+	for (const f of fs.readdirSync(declarations).sort()) {
+		const p = path.join(declarations, f);
+		files.push([`helder/declarations/${f}`, p]);
+	}
+}
 files.push(['@hxmc/cli/package.json', cliJson]);
 const std = path.join(cli, 'haxe/upstream/std');
 for (const e of fs.readdirSync(std).sort()) {
@@ -130,6 +147,7 @@ const index = Buffer.from(JSON.stringify(files.map(([p], i) => [p, datas[i].leng
 const head = Buffer.alloc(4);
 head.writeUInt32LE(index.length);
 const bundle = Buffer.concat([head, index, ...datas]);
+fs.rmSync(declarations, {recursive: true, force: true});
 
 fs.mkdirSync(out, {recursive: true});
 const manifest = {hxmc: hxmcVersion, typescript: tsVersion, helder: helderJson.version, files: {}};

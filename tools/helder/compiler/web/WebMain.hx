@@ -89,6 +89,8 @@ class WebMain {
 	// a request run as the compilation server runs one (Server's worker
 	// loop), its answer read as Resident reads it: \x01 lines printed, \x02
 	// failed, the rest messages
+	static inline var COLLECT = 1536 * 1024 * 1024;
+
 	static function compile(words:Array<String>):Dynamic {
 		var out = new StringBuf();
 		var conn:compiler.server.Server.ServerConnection = {
@@ -103,6 +105,10 @@ class WebMain {
 		@:privateAccess Server.runRequest(sctx, io, request);
 		CompilerIo.close(io);
 		ServerCache.cleanup(sctx);
+		// (a full collection between requests once the heap is large: wasm32's memory only grows, to 4 GB, and the
+		// collector grew it by a TypeScript build's worth each time (ts-todo's: 600 MB) rather than collect, the
+		// seventh build out of memory; a warm build kept fast while the heap is small)
+		if (hxmc.GcStats.liveBytes() > COLLECT) hxmc.NativeGc.collect(true);
 		var ok = true, messages = [], printed = [];
 		for (line in out.toString().split("\n")) {
 			if (line.startsWith("\x01")) {
