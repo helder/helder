@@ -271,7 +271,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 					scrollTo(scrollX, scrollY + by);
 				}
 			}
-		} else slice();
+		} else if (!scrolling()) slice();
 		uncover();
 		measure();
 		// (what reads the layout: a script's ResizeObserver)
@@ -298,7 +298,7 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		if (!view.partial) return;
 		queue();
 		var t0 = slicedAt = Timer.stamp(), at = view.laidTo();
-		view.extend(at + step);
+		view.extend(at + step, SLICE);
 		var ms = (Timer.stamp() - t0) * 1000;
 		stats.laid(ms / 1000);
 		// (the slice's length from the last's time: about SLICE ms; a hundredth of what is laid out at least, as
@@ -307,6 +307,10 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		step = Math.max(Math.max(height, at / 100), Math.min(step * 4, step * SLICE / Math.max(ms, 0.5)));
 		requestFrame();
 	}
+
+	// (a scroll in flight: one in the last SCROLL_REST)
+	inline function scrolling():Bool
+		return scrolledAt >= 0 && Page.now() - scrolledAt < SCROLL_REST;
 
 	var step = 4000.0;
 	var slicedAt = 0.0;
@@ -318,8 +322,9 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		queued = true;
 		helder.os.App.tasks.push(() -> {
 			if (!view.partial || pages.indexOf(this) < 0) return queued = false;
-			// (a frame's slice just now: none more in its turn)
-			if ((Timer.stamp() - slicedAt) * 1000 > SLICE) {
+			// (a frame's slice just now: none more in its turn; none while a scroll is in flight, its frames' time: what
+			// it shows laid out as it comes, uncover)
+			if (!scrolling() && (Timer.stamp() - slicedAt) * 1000 > SLICE) {
 				slice();
 				measure();
 			}

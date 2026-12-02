@@ -8,7 +8,11 @@ class Phase {
 	// (ms the program sleeps a frame, after the step, before it draws: busy)
 	public var busy = 0.0;
 	public var unlaid = 0;
+	// (frames drawn while the page was laid out in part: a long one's idle steps not done)
+	public var partial = 0;
 	final times:Array<Float> = [];
+	// (each frame's start: the time between two, what the loop did between them too, its idle steps)
+	final starts:Array<Float> = [];
 	final cpu:Array<Float> = [];
 	var style = 0.0;
 	var layout = 0.0;
@@ -42,6 +46,9 @@ class Phase {
 		}
 	}
 
+	public function start(t:Float)
+		starts.push(t);
+
 	public function frame(ms:Float, c:Float, s:Float, l:Float, p:Float) {
 		times.push(ms);
 		cpu.push(c);
@@ -56,6 +63,9 @@ class Phase {
 		u.sort(Reflect.compare);
 		inline function at(a:Array<Float>, q:Float) return r1(a[Std.int(Math.min(n - 1, Math.floor(q * n)))]);
 		var total = Lambda.fold(cpu, (a, b) -> a + b, 0.0);
+		var gaps = [for (i in 1...starts.length) (starts[i] - starts[i - 1]) * 1000];
+		gaps.sort(Reflect.compare);
+		inline function gap(q:Float) return gaps.length == 0 ? 0 : r1(gaps[Std.int(Math.min(gaps.length - 1, Math.floor(q * gaps.length)))]);
 		return {
 			frames: n,
 			p50: at(t, 0.5),
@@ -82,7 +92,10 @@ class Phase {
 			composited: c == null ? 0 : c.count - composited0,
 			blank: c == null ? 0 : c.uncovered - uncovered0,
 			unlaid: unlaid,
-			back: back
+			back: back,
+			gap95: gap(0.95),
+			gapMax: gap(1),
+			partial: partial
 		};
 	}
 

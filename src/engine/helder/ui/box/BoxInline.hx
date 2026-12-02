@@ -19,6 +19,8 @@ class BoxInline implements InlineStyle {
 
 	final s:BoxStyle;
 	final cb:Float;
+	// (the trees made when it was: one of an older tree not kept, BoxInline.of)
+	final made = BoxTree.made;
 	var markerGap = 0.0;
 	// (synthesized small caps: its size's share, uppercase, the features asking for them dropped)
 	var scale = 1.0;
@@ -44,7 +46,9 @@ class BoxInline implements InlineStyle {
 		var style = box.style;
 		var edges = box.kind == Text ? 0 : box.flags & (Box.NO_START | Box.NO_END);
 		var b = style.inlines[edges];
-		if (b == null || b.cb != cb) style.inlines[edges] = b = new BoxInline(box, cb);
+		// (one of an older tree made again: its box let go, or that box would keep all of its tree, its style cached
+		// with its element across a tree made again, the HTML Standard's 300 MB a time)
+		if (b == null || b.cb != cb || b.made != BoxTree.made) style.inlines[edges] = b = new BoxInline(box, cb);
 		return b;
 	}
 

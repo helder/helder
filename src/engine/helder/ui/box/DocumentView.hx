@@ -383,12 +383,23 @@ class DocumentView {
 	// (the next part of a tree made in part, where a lazy layout stopped before it: what knew its boxes forgotten,
 	// the block it went into laid out again; whether there was one)
 	function more():Bool {
-		var b = tree.resume();
+		// (a part of what the time left allows, half of it, else a few ms' worth: a slice's making never runs past its
+		// time, as making a step of 32,000 to 64,000 boxes at once did, 50 to 170 ms on the HTML Standard)
+		var ms = deadline > 0 ? Math.max(1, (deadline - haxe.Timer.stamp()) * 500) : PART_MS;
+		var n0 = tree.count, t0 = haxe.Timer.stamp();
+		var b = tree.resume(Std.int(Math.max(500, Math.min(madeRate * ms, BoxTree.STEP))));
+		var took = (haxe.Timer.stamp() - t0) * 1000;
+		if (tree.count - n0 > 200 && took > 0.2) madeRate = (tree.count - n0) / took;
 		if (b == null) return false;
 		grown();
 		stale(b);
 		return true;
 	}
+
+	// (boxes made a millisecond, as the last part's were; a lay's end, its slice's time: 0, none)
+	var madeRate = 1000.0;
+	var deadline = 0.0;
+	static inline var PART_MS = 8.0;
 
 	// (the rest of a tree made in part)
 	function complete() {
@@ -462,10 +473,19 @@ class DocumentView {
 
 	// Lays out to bottom at least, the cut moved on (what was laid out kept
 	// as it is: what comes after it laid out): whether it laid out more.
-	public function extend(bottom:Float):Bool {
+	// ms: about how long it may take (0: as long as it takes), what is left past it laid out by the next
+	public function extend(bottom:Float, ms = 0.0):Bool {
 		if (!partial || tree == null || laidTo() >= bottom) return false;
+		var was = this.bottom;
 		this.bottom = Math.max(this.bottom, bottom);
+		deadline = ms > 0 ? haxe.Timer.stamp() + ms / 1000 : 0;
+		// (stopped where the tree is not made yet: made on first, then one layout, not one that stops where the last did)
+		if (lazy != null && stoppedAt(Box.UNBUILT)) more();
 		lay();
+		// (stopped by its time: the bottom as far as it got, or the next layout (a restyle's, an image's size) would
+		// go on to it in one go)
+		if (deadline > 0 && partial) this.bottom = Math.max(was, laidTo());
+		deadline = 0;
 		return true;
 	}
 
@@ -698,7 +718,9 @@ class DocumentView {
 		var f = once();
 		// (stopped before what a restyle left past the cut, or what is not made yet, short of the bottom: styled or
 		// made, laid out on)
-		while (partial && laidTo() < bottom && (stoppedAt(Box.UNSTYLED) && catchUp() || stoppedAt(Box.UNBUILT) && more())) f = once();
+		while (partial && laidTo() < bottom && (deadline <= 0 || haxe.Timer.stamp() < deadline)
+			&& (stoppedAt(Box.UNSTYLED) && catchUp() || stoppedAt(Box.UNBUILT) && more()))
+			f = once();
 		return f;
 	}
 
@@ -725,7 +747,9 @@ class DocumentView {
 		var fresh = fragments.count == 0;
 		var space = new Space(fragments, fonts, viewWidth, viewHeight);
 		space.quirks = document.mode == Quirks;
-		if (bottom < Math.POSITIVE_INFINITY && (tree.count > LONG || tree.partial)) {
+		// (laid out to a cut while its tree was made in part: so on once it is whole, not laid out whole at once in
+		// the frame that made its last part, United States' 70 ms)
+		if (bottom < Math.POSITIVE_INFINITY && (tree.count > LONG || tree.partial || lazy != null)) {
 			lazy ??= new Lazy();
 			lazy.bottom = bottom;
 			lazy.reset();
@@ -847,11 +871,13 @@ class DocumentView {
 		}
 		// (children inserted and removed: their boxes put in and taken out where they can be, else the tree made
 		// again)
-		var structure = !c.structure ? NOTHING : splice(c) ? LAYOUT : TREE;
+		var structure = !c.structure ? NOTHING : splice(c) ? LAYOUT : remake(c);
 		// (what is past the cut styled again when it is laid out)
 		var redo = restyle(later(c.restyle.changed()), structure);
 		// (a text changed in place: its run's text, its blocks laid out again)
 		if (redo < TREE) for (t in c.texts) {
+			// (past where a tree made in part stopped: made from the text as it is then)
+			if (tree != null && tree.ahead(t)) continue;
 			var boxes = boxesOf(t);
 			if (boxes.length != 1 || boxes[0].offset != 0 || t.data.length == 0) {
 				redo = TREE;
@@ -913,6 +939,23 @@ class DocumentView {
 		}
 		tailOf = null;
 		return true;
+	}
+
+	// (what splice can't put in place: the boxes of each changed node's parent made again, the nearest block around it
+	// that can be, as a restyle's of another kind are; the whole tree only where none can be. A text set on an element
+	// of a long document (textContent) made the whole tree again, the HTML Standard's 650,000 boxes)
+	function remake(c:DocumentChanges):Int {
+		if (c.added == null || c.taken == null) return TREE;
+		var parents:Array<Element> = [];
+		function parent(p:Null<Node>):Bool {
+			if (p == null || p.nodeType != Node.ELEMENT_NODE) return false;
+			if (p.isConnected && parents.indexOf(cast p) < 0) parents.push(cast p);
+			return true;
+		}
+		for (r in c.taken) if (!parent(r.parent)) return TREE;
+		for (n in c.added) if (n.isConnected && !parent(n.parentNode)) return TREE;
+		for (r in c.taken) disown(r.node);
+		return rebuild(parents, NOTHING);
 	}
 
 	// (n inside another node of the set)
@@ -1127,9 +1170,18 @@ class DocumentView {
 			}
 			if (level > redo) redo = level;
 		}
-		// (boxes of another kind: the nearest block around them that can be made again from its styles, or the tree)
-		for (el in remade) {
+		redo = rebuild(remade, redo);
+		// (styles swapped: the font sets' lookups by style made older, or they keep the old styles)
+		if (swaps.keys().hasNext()) fonts.inlines.restyled();
+		return redo;
+	}
+
+	// (boxes of another kind, or of changed children: the nearest block around them that can be made again from its
+	// styles, or the tree; one past where a tree made in part stopped made as it is then)
+	function rebuild(els:Array<Element>, redo:Int):Int {
+		for (el in els) {
 			if (redo == TREE) break;
+			if (tree != null && tree.ahead(el)) continue;
 			// (it, else the nearest block around it that can be: a list item's marker counts on its list, say; one
 			// in what was made again already is)
 			var e = el, done = false;
@@ -1150,8 +1202,6 @@ class DocumentView {
 			}
 			redo = done ? (redo > LAYOUT ? redo : LAYOUT) : TREE;
 		}
-		// (styles swapped: the font sets' lookups by style made older, or they keep the old styles)
-		if (swaps.keys().hasNext()) fonts.inlines.restyled();
 		return redo;
 	}
 

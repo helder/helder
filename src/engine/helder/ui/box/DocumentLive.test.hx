@@ -69,14 +69,32 @@ function tests() {
 			equals(v.update(), DocumentView.LAYOUT);
 			equals(top(v, "b"), 30.0);
 		});
-		test("children inserted remake the tree", () -> {
-			var v = live('<ul id=u><li>a</li></ul>');
-			var u = el(v, "u");
+		test("children inserted where they can't be spliced remake their parent's block, the rest kept", () -> {
+			var v = live('<ul id=u><li>a</li></ul><p id=p>p</p>');
+			var u = el(v, "u"), p = v.boxesOf(el(v, "p"))[0];
 			var li = v.document.createElement("li");
 			li.append(v.document.createTextNode("b"));
 			u.append(li);
-			equals(v.update(), DocumentView.TREE);
+			equals(v.update(), DocumentView.LAYOUT);
 			equals(v.boxesOf(li).length > 0, true);
+			equals(v.boxesOf(el(v, "p"))[0] == p, true);
+		});
+		test("a tree made again keeps nothing of the one before: its styles' inline styles made again with it", () -> {
+			var v = live('<style>body { font: 10px/1 Ahem }</style><p id=p>a <b id=b>b</b> c</p>');
+			// (made again as a change it can't splice makes it, its elements' styles kept)
+			var was = v.tree;
+			@:privateAccess v.build();
+			v.layout(300, 200);
+			equals(v.tree == was, false);
+			function rootOf(b:Box):Box {
+				while (b.parent != null) b = b.parent;
+				return b;
+			}
+			// (each style's inline style kept is of a box of this tree, not one of the tree made before, which it kept whole)
+			var styles = [for (id in ["p", "b"]) for (b in v.boxesOf(el(v, id))) for (k in [b, b.first]) if (k != null) k.style];
+			var kept = [for (s in styles) for (i in @:privateAccess s.inlines) if (i != null) rootOf(i.box) == v.tree.root];
+			assert(kept.length > 0);
+			equals(kept.indexOf(false), -1);
 		});
 		test("a viewport unit at another width restyles, the boxes kept", () -> {
 			var v = live('<style>body { margin: 0 } #a { width: 50vw; height: 10px }</style><div id=a></div><div id=b>y</div>');

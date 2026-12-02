@@ -51,6 +51,9 @@ class Fragments {
 	public function new() {}
 
 	public function clear() {
+		// (the boxes let go: a slot past the next layout's count kept one of a tree made again since, and through its
+		// parents all of that tree, the HTML Standard's 300 MB a time)
+		for (i in 0...count) boxes[i] = null;
 		count = 0;
 		epoch++;
 		spoiled = null;

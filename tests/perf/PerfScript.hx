@@ -131,6 +131,13 @@ class PerfScript {
 		return out;
 	}
 
+	// The wheel and the trackpad as soon as the first frame is drawn, the page still laid out in part (its idle
+	// steps between the frames), down from the top, one after the other.
+	public static function early(s:ScriptData, w:UiWindow):Array<Phase> {
+		var all = phases(s, w);
+		return [for (p in all) if (p.name == "wheel" || p.name == "trackpad") new Phase(p.name + "-early", p.steps, () -> true, true)];
+	}
+
 	// (a text field's point in the viewport, as the page hits it)
 	static function input(page:Page):Null<Array<Float>> {
 		var y = 4.0;

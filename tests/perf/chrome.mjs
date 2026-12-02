@@ -61,7 +61,9 @@ const at = (a, q) => {
 const r1 = v => Math.round(v * 10) / 10
 const r2 = v => Math.round(v * 100) / 100
 
-export async function chrome(dir, script, scale) {
+// (early: the wheel and the trackpad as soon as the first frame with content is drawn, the page still loading,
+// those alone, as PerfWindow's PERF_EARLY)
+export async function chrome(dir, script, scale, early = false) {
   const server = await serve(dir)
   const url = `http://127.0.0.1:${server.address().port}/index.html`
   const { chromium } = playwright()
@@ -73,8 +75,12 @@ export async function chrome(dir, script, scale) {
     const cdp = await context.newCDPSession(tab)
     await cdp.send('Performance.enable')
     const out = { page: path.basename(dir), scale, phases: {} }
-    await tab.goto(url, { waitUntil: 'load' })
-    const t = await tab.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => {
+    await tab.goto(url, { waitUntil: early ? 'commit' : 'load' })
+    const t = early ? await tab.evaluate(() => new Promise(done => {
+      const go = () => requestAnimationFrame(() => done({ frame: performance.now(), fcp: performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? null, height: document.documentElement.scrollHeight }))
+      if (performance.getEntriesByName('first-contentful-paint').length) go()
+      else new PerformanceObserver((_, o) => (o.disconnect(), go())).observe({ type: 'paint', buffered: true })
+    })) : await tab.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => {
       const paint = performance.getEntriesByName('first-contentful-paint')[0]
       done({ frame: performance.now(), fcp: paint ? paint.startTime : null, height: document.documentElement.scrollHeight })
     }))))
@@ -85,7 +91,7 @@ export async function chrome(dir, script, scale) {
       await cdp.send('HeapProfiler.collectGarbage')
       return Math.round((await cdp.send('Runtime.getHeapUsage')).usedSize / 104857.6) / 10
     }
-    out.afterLoad = { liveMB: await heap(), ...(await memory(browser)) }
+    out.afterLoad = early ? await memory(browser) : { liveMB: await heap(), ...(await memory(browser)) }
     let peak = out.afterLoad.rssMB
 
     // (a frame's timestamps and scroll offsets kept by the page itself)
@@ -147,15 +153,17 @@ export async function chrome(dir, script, scale) {
     const precise = dy => cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: cx, y: cy, deltaX: 0, deltaY: dy })
 
     const wh = script.wheel
-    await phase('wheel', [...Array.from({ length: wh.notches * wh.every }, (_, i) => i % wh.every === 0 ? () => wheel(wh.delta) : () => {}), ...Array.from({ length: wh.settle }, () => () => {})], top, true)
+    const suffix = early ? '-early' : ''
+    await phase('wheel' + suffix, [...Array.from({ length: wh.notches * wh.every }, (_, i) => i % wh.every === 0 ? () => wheel(wh.delta) : () => {}), ...Array.from({ length: wh.settle }, () => () => {})], top, true)
 
     const tp = script.trackpad
-    await phase('trackpad', [
+    await phase('trackpad' + suffix, [
       () => {}, ...Array.from({ length: tp.frames }, () => () => precise(tp.delta)), () => {},
       () => precise(tp.delta * tp.decay), ...Array.from({ length: tp.momentum }, (_, i) => () => precise(tp.delta * tp.decay ** (i + 2))), () => {},
       ...Array.from({ length: tp.settle }, () => () => {})
     ], null, true)
 
+    if (!early) {
     // (no scrollbar in headless Chromium: the thumb's moves as the scrolls they make, as helder's thumb maps them)
     const th = script.thumb
     let geo
@@ -207,6 +215,7 @@ export async function chrome(dir, script, scale) {
       })
       return field != null
     }, false)
+    }
 
     const done = new Promise(r => cdp.once('Tracing.tracingComplete', r))
     await cdp.send('Tracing.end')
@@ -220,7 +229,7 @@ export async function chrome(dir, script, scale) {
       p.longestPause = r1(Math.max(0, ...inside.map(g => g.dur)))
     }
     out.rssPeakMB = peak
-    out.afterInteraction = { liveMB: await heap(), ...(await memory(browser)) }
+    out.afterInteraction = early ? await memory(browser) : { liveMB: await heap(), ...(await memory(browser)) }
     return out
   } finally {
     await browser.close()

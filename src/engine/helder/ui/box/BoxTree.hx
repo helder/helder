@@ -103,7 +103,11 @@ class BoxTree {
 	public static function of(doc:Document, styles:DocumentStyles.BoxStyles, ?options:BoxTreeOptions):BoxTree
 		return new BoxTree(doc, styles, options ?? {});
 
+	// (how many trees were made: a style's cached inline style of an older one made again, BoxInline.of)
+	@:allow(helder.ui.box.BoxInline) static var made = 0;
+
 	function new(doc:Document, styles:DocumentStyles.BoxStyles, options:BoxTreeOptions) {
+		made++;
 		this.styles = styles;
 		contexts = options.contexts ?? throw "BoxTree: no formatting contexts (Contexts.all(), or an app's: DocumentApp)";
 		image = options.image;

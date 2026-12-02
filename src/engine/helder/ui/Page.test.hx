@@ -148,6 +148,25 @@ function tests() {
 			assert(settled > 0);
 			equals(held(), settled);
 		});
+		test("a text set on an element of a long document (textContent): its boxes made again, not the whole tree, laid out in part or whole", () -> {
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			var doc = page.document;
+			doc.body.innerHTML = [for (k in 0...30000) '<p>paragraph $k</p>'].join("") + '<div id=f style="position: fixed; bottom: 0">a</div>';
+			page.update();
+			var tree = page.view.tree, f = doc.getElementById("f");
+			// (past where its making stopped: made as it is later, nothing made now)
+			f.textContent = "b";
+			page.update();
+			equals([page.view.tree == tree, page.view.tree.partial], [true, true]);
+			var tasks = helder.os.App.tasks, t0 = haxe.Timer.stamp();
+			while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
+				for (t in tasks.copy()) if (!t()) tasks.remove(t);
+			equals(page.view.boxesOf(f.firstChild)[0].text, "b");
+			f.textContent = "cc";
+			page.update();
+			equals(page.view.tree == tree, true);
+			equals(page.view.boxesOf(f.firstChild)[0].text, "cc");
+		});
 		test("a long document's paint order: what is seen and around it, not the whole document's, however it is asked for", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = [for (k in 0...30000) '<p>paragraph $k</p>'].join("");

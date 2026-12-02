@@ -39,8 +39,11 @@ fs.mkdirSync(out, { recursive: true })
 if (!env.PERF_RESULTS && PAGES.some(p => names.includes(p.name) && !fs.existsSync(path.join(folder(p), 'index.html'))))
   execFileSync(process.execPath, [path.join(here, '../pages/save.mjs')], { stdio: 'inherit' })
 
-function helder(dir) {
-  const r = spawnSync(bin, [dir], { encoding: 'utf8', maxBuffer: 1 << 26, env: { ...env, HELDER_BACKGROUND: '1', HELDER_TEXT_ENGINE: env.HELDER_TEXT_ENGINE ?? 'helder' } })
+// (the pages scrolled as soon as they show, as well: long ones, laid out in part for a while)
+const EARLY = ['html-spec', 'united-states']
+
+function helder(dir, more = {}) {
+  const r = spawnSync(bin, [dir], { encoding: 'utf8', maxBuffer: 1 << 26, env: { ...env, ...more, HELDER_BACKGROUND: '1', HELDER_TEXT_ENGINE: env.HELDER_TEXT_ENGINE ?? 'helder' } })
   const line = r.stdout.split('\n').find(l => l.startsWith('PERF '))
   if (!line) throw new Error(`${dir}: ${r.stdout.slice(-2000)}${r.stderr.slice(-2000)}`)
   return JSON.parse(line.slice(5))
@@ -61,13 +64,18 @@ if (!stored) for (const name of names) {
   const p = PAGES.find(q => q.name === name)
   if (!p) throw new Error(`no page ${name}`)
   const dir = path.resolve(folder(p)), h = [], c = []
+  // (the long pages scrolled at once too, while laid out in part: PERF_EARLY, its phases with the others)
+  const early = EARLY.includes(name) && env.PERF_EARLY !== '0'
   for (let i = 0; i < runs; i++) {
-    h.push(helder(dir))
+    const r = helder(dir)
+    if (early) Object.assign(r.phases, helder(dir, { PERF_EARLY: '1' }).phases)
+    h.push(r)
     process.stdout.write(`${name}: helder run ${i + 1}/${runs}\n`)
   }
   if (env.PERF_CHROME !== '0')
     for (let i = 0; i < runs; i++) {
       const r = await chrome(dir, script, h[0].scale)
+      if (early) Object.assign(r.phases, (await chrome(dir, script, h[0].scale, true)).phases)
       c.push(r)
       process.stdout.write(`${name}: chromium run ${i + 1}/${runs}\n`)
     }
@@ -89,6 +97,7 @@ const ROWS = [
 const PHASE_ROWS = [
   ['frame p50 / p95 / max, ms', p => `${f(p.p50)} / ${f(p.p95)} / ${f(p.max)}`],
   ['frames over 25 ms (helder: drawn back to back, some wait on the drawable)', p => p.dropped],
+  ['helder: time between frames p95 / max, ms (its idle steps between them too); frames laid out in part', p => p.gap95 != null ? `${f(p.gap95)} / ${f(p.gapMax)}; ${p.partial}` : null],
   ['main thread a frame, ms (mean)', p => p.cpu],
   ['style + layout (+ paint) a frame, ms', p => `${f(p.style)} + ${f(p.layout)}${p.paint != null ? ` + ${f(p.paint)}` : ''}`],
   ['collections (major), longest pause ms', p => `${p.collections ?? ''} (${p.major ?? ''}), ${f(p.longestPause)}`],

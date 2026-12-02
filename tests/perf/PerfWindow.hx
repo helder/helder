@@ -66,29 +66,33 @@ class PerfWindow {
 		doc.documentElement.replaceWith(doc.adoptNode(parsed.documentElement));
 		w.frame();
 		out.load = ms(Timer.stamp() - t0);
+		// (PERF_EARLY=1: the wheel and the trackpad at once, while it is laid out in part, then done)
+		var early = Sys.getEnv("PERF_EARLY") == "1";
 		// (laid out whole, as a browser's load is, by the slices a window's loop lays it out in, a frame drawn)
 		last = Timer.stamp();
-		while (page.view.partial) {
+		if (!early) while (page.view.partial) {
 			@:privateAccess page.slice();
 			last = Timer.stamp();
 		}
 		// (its images decoded too, as a browser's load waits for them: ImageDecodes' posts taken)
 		var loop = helder.async.Loop.current();
-		loop.settle();
-		loop.turn(0);
-		page.update();
-		@:privateAccess page.stale = true;
-		w.frame();
+		if (!early) {
+			loop.settle();
+			loop.turn(0);
+			page.update();
+			@:privateAccess page.stale = true;
+			w.frame();
+		}
 		out.loadWhole = ms(Timer.stamp() - t0);
 		out.loadCollections = hxmc.GcStats.collections() - gc0;
 		out.loadLongestPause = longest(records0);
 		out.loadAllocatedMB = mb(hxmc.GcStats.bytesAllocated() - alloc0);
 		out.height = Math.round(@:privateAccess page.docHeight);
 		last = Timer.stamp();
-		out.afterLoad = memory();
+		out.afterLoad = early ? {rssMB: rss()} : memory();
 		last = Timer.stamp();
 		var compositor:Dynamic = #if helder.soft null #else @:privateAccess w.compositor #end;
-		var only = Sys.getEnv("PERF_PHASES"), phases = [for (p in PerfScript.phases(script, w)) if (only == null || only.split(",").contains(p.name)) p], p = 0, k = -1, rssPeak = out.afterLoad.rssMB;
+		var only = Sys.getEnv("PERF_PHASES"), phases = [for (p in (early ? PerfScript.early(script, w) : PerfScript.phases(script, w))) if (only == null || only.split(",").contains(p.name)) p], p = 0, k = -1, rssPeak = out.afterLoad.rssMB;
 		var cur:Null<Phase> = null, idleUntil = 0.0, rastered = 0;
 		App.run(() -> {
 			last = Timer.stamp();
@@ -106,7 +110,7 @@ class PerfWindow {
 					#end
 					Reflect.setField(out.phases, cur.name, res);
 					cur = null;
-					idleUntil = Timer.stamp() + IDLE;
+					idleUntil = Timer.stamp() + (early ? 0 : IDLE);
 				}
 				if (Timer.stamp() < idleUntil) return;
 				if (p == phases.length) {
@@ -126,6 +130,8 @@ class PerfWindow {
 				k = 0;
 				return;
 			}
+			cur.start(Timer.stamp());
+			if (page.view.partial) cur.partial++;
 			var st = page.stats, r0 = st.restyleMs, l0 = st.layoutMs, p0 = st.paintMs, y0 = page.scrollY, t = Timer.stamp(), c0 = Cpu.ms();
 			cur.steps[k](k);
 			if (cur.busy > 0) Sys.sleep(cur.busy / 1000);
