@@ -198,6 +198,7 @@ and hands the key to the module.
 | --- | --- | --- |
 | `Ui.getTree` | `{}` | `{uis: [{width, height, root: node, overlay: node}]}` |
 | `Ui.nodesAt` | `{file, line, col?}` | `{nodes: [{id, tag, source, component}]}` |
+| `Ui.capture` | `{file}` | `{width, height}`: the first window's frame presented last (Metal's drawable, read back; dev builds, macOS), written to `file` as RGBA8 after its width and height (u32 LE each); null before a frame is presented or elsewhere |
 
 A node is `{id, tag, x, y, width, height, style: {display, direction,
 grow, opacity, background, color, fontSize}, text, source, component,

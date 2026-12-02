@@ -71,6 +71,10 @@ abstract Impl(Native) {
 	// (whether a frame was presented since asked last: Metal's, which a macOS window shows itself at)
 	public inline function presented():Bool
 		return #if (helder.os == "macos" || helder.os == "ios") this.presented() #else false #end;
+
+	// (dev builds: the pixels presented last, Metal's; null elsewhere)
+	public inline function readShown():Null<{width:Int, height:Int, pixels:haxe.io.Bytes}>
+		return #if (hxmc.dev && !helder.soft && (helder.os == "macos" || helder.os == "ios")) this.readShown() #else null #end;
 }
 #elseif (helder.os == "web")
 import helder.gfx.gl.GLBackend;
@@ -279,6 +283,9 @@ abstract Impl(Any) {
 	public inline function presented():Bool
 		return false;
 
+	public inline function readShown():Null<{width:Int, height:Int, pixels:haxe.io.Bytes}>
+		return null;
+
 	public inline function dispose()
 		webgl() ? gl().dispose() : wgpu().dispose();
 }
@@ -442,6 +449,10 @@ abstract Impl(Any) {
 
 	public inline function software():Bool
 		return Platform.os() == 2 && d3d().software;
+
+	// (dev builds: the pixels presented last, Metal's; null elsewhere)
+	public inline function readShown():Null<{width:Int, height:Int, pixels:haxe.io.Bytes}>
+		return #if hxmc.dev Platform.os() == 1 ? mtl().readShown() : #end null;
 
 	public inline function readPixels(dst:haxe.io.Bytes)
 		Platform.os() == 1 ? mtl().readPixels(dst) : Platform.os() == 2 ? d3d().readPixels(dst) : Platform.os() != 3 ? gl().readPixels(dst) : webgl() ? gl().readPixels(dst) : wgpu().readPixels(dst);

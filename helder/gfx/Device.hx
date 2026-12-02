@@ -701,6 +701,15 @@ final class Device {
 	@:typescript public function readPixels(dst:haxe.io.Bytes)
 		answer(r -> r.impl.readPixels(dst));
 
+	// (dev builds: the pixels of the frame presented last, RGBA8, rows top to
+	// bottom: what the window shows, the devtools' Ui.capture; null where the
+	// back end cannot tell)
+	@:noCompletion public function readShown():Null<{width:Int, height:Int, pixels:haxe.io.Bytes}> {
+		var r = null;
+		answer(x -> r = x.impl.readShown());
+		return r;
+	}
+
 	// the size of the colour target in pixels
 	@:typescript public var width(get, never):Int;
 	@:typescript public var height(get, never):Int;

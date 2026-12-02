@@ -218,6 +218,8 @@ class Cli {
 			var args = 'tests/os/dev/dev-host.mjs node_modules/.bin/haxe bin/dev-host/$t $t';
 			if (HOST.startsWith("linux-")) shell('$XVFB -a -s "-screen 0 640x480x24" $NODE $args') else run(NODE, args.split(" "));
 		}
+		// (macOS: helder dev's hello world in a window, each edit timed to the frame presented)
+		if (HOST.startsWith("macos-")) run(NODE, ["tests/cli/window.mjs", helderCli(), "bin/cli/dev-window"]);
 	}
 
 	static function compilerWeb() {

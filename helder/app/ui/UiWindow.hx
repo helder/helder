@@ -179,6 +179,22 @@ class UiWindow {
 			helder.app.os.Settings.changed.push(() -> for (w in windows) w.page.prefs = prefs());
 		}
 		windows.push(this);
+		#if (hxmc.dev && !helder.headless)
+		// (the devtools' Ui.capture {file}: the first window's pixels as shown, RGBA8 after its width and height, u32 LE each)
+		if (windows.length == 1) helder.app.dev.Agent.method("Ui.capture", p -> {
+			var w = windows.length == 0 ? null : windows[0];
+			var c = w == null ? null : #if !helder.soft w.device != null ? w.device.readShown() : #end null;
+			if (c == null) return null;
+			var head = haxe.io.Bytes.alloc(8);
+			head.setInt32(0, c.width);
+			head.setInt32(4, c.height);
+			var b = new haxe.io.BytesBuffer();
+			b.add(head);
+			b.add(c.pixels);
+			sys.io.File.saveBytes(p.file, b.getBytes());
+			return {width: c.width, height: c.height};
+		});
+		#end
 		#if helder.headless
 		// (a headless run: the events and clock the run's virtual time)
 		Page.now = () -> helder.core.async.Time.now;
