@@ -70,6 +70,8 @@ class Frontend implements helder.tools.compiler.Plugin {
 				actx.configMacros.push('helder.engine.css.CssModule.defineTypeScript(${haxe.Json.stringify(css)})');
 				actx.classes.push(new core.Globals.GlobalTypePath(["helder", "js"], "CssModuleKeep"));
 			}
+			// (eval or Function of source: the interpreter in the seed, Seed.libInstallEval)
+			if (helder.tools.tsc.lower.Features.of(project).indexOf("Eval") >= 0) actx.configMacros.push('haxe.macro.Compiler.define("helder.eval")');
 			phase("check (tsgo)");
 			// (its assets' files bundled: the executable's resources are the build's before it is typed)
 			helder.tools.tsc.lower.TsAssets.bundle(com, project);

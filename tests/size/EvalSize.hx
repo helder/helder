@@ -9,7 +9,7 @@ class EvalSize {
 	static function main() {
 		Seed.libInit();
 		Seed.libInstallAll();
-		Seed.libInstallEval();
+		Eval.install();
 		for (source in Sys.args()) Sys.println(Seed.consoleText(Eval.run(source)));
 	}
 }

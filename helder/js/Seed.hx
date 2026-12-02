@@ -268,8 +268,13 @@ class Seed {
 
 	public static function libInstallAll():Void Builtins.installAll();
 
-	// eval and Function: source compiled and run when the program runs (helder.js.eval)
+	// eval and Function: source compiled and run when the program runs
+	// (helder.js.eval). Only where the frontend defines helder.eval, for a
+	// program that needs it: the seed of every other one neither types nor
+	// lowers the interpreter. Haxe programs call helder.js.eval.Eval.install.
+	#if helder.eval
 	public static function libInstallEval():Void helder.js.eval.Eval.install();
+	#end
 
 	public static function libInstallDom():Void Builtins.installDom();
 
@@ -668,7 +673,9 @@ class Seed {
 		libInstallReflect();
 		libInstallWebGlobals();
 		libInstallAll();
+		#if helder.eval
 		libInstallEval();
+		#end
 		libInstallDom();
 		libInstallDomFrames();
 		libInstallDomOpen();

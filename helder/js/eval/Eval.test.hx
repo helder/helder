@@ -7,7 +7,7 @@ import helder.tools.test.Test;
 private function value(src:String):String {
 	Seed.libInit();
 	Seed.libInstallAll();
-	Seed.libInstallEval();
+	Eval.install();
 	return try Seed.consoleText(Eval.run(src)) catch (e:Dynamic) "threw " + (try Seed.consoleText(e) catch (_:Dynamic) "?");
 }
 

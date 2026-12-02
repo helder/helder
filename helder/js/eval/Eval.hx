@@ -4,8 +4,9 @@ import helder.js.Values;
 
 // eval and Function for a program that names them: source compiled to
 // bytecode when the program runs (Parser, Resolve) and run by Run, over the
-// runtime's own values and built-ins. Installed by Seed.libInstallEval;
-// a program that does not install it links none of this.
+// runtime's own values and built-ins. Installed by Eval.install;
+// a program that does not install it links none of this. (Seed.libInstallEval,
+// for compiled TypeScript, exists where the frontend defines helder.eval.)
 class Eval {
 	static var installed = false;
 

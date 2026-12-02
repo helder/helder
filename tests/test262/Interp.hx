@@ -25,7 +25,7 @@ class Interp {
 	static function main() {
 		Seed.libInit();
 		Seed.libInstallAll();
-		Seed.libInstallEval();
+		Eval.install();
 		var batch:{harness:haxe.DynamicAccess<String>, tests:Array<{source:String, includes:Array<String>, negative:Null<{phase:String, type:String}>, async:Bool}>} = haxe.Json.parse(sys.io.File.getContent(Sys.args()[0]));
 		Builtins.globals.set("$DONE", Builtins.nativeFunction("$DONE", 1, (_, a, _) -> {
 			done++;
