@@ -109,6 +109,8 @@ class DevCommand {
 	static var phoneLog:Null<Process> = null;
 	static var socket:Null<Socket> = null;
 	static var saved = false;
+	// (the dev host handing over: asked, saved, the new build not connected yet; one hand-over at a time)
+	static var handing = false;
 	static var appPort = 0;
 	static var programArgs:Array<String> = [];
 	static var hostExe:Null<String> = null;
@@ -521,13 +523,16 @@ class DevCommand {
 
 	// the program's connection (JSON lines: @hxmc/cli's {"type"}, or the devtools' protocol)
 	@:coroutine static function connection(s:Socket) {
-		var before = socket;
+		var before = socket, wasHanding = handing;
 		socket = s;
+		handing = false;
 		var r = new Reader(s), line;
 		try while ((line = r.readLine()) != null) {
 			// (Android: an asset's file asked for on a connection of its own: "ok" and the bytes, then the end)
 			if (line.startsWith("asset ")) {
 				if (socket == s) socket = before;
+				// (not the program's connection: the hand-over left as it was)
+				handing = wasHanding;
 				var f = assetFiles.get(line.substr(6).trim());
 				var b = f != null && FileSystem.exists(f) ? File.getBytes(f) : null;
 				if (b == null) s.writeString("missing\n") else {
@@ -540,6 +545,8 @@ class DevCommand {
 			// (Android: a build's library asked for on a connection of its own, the bytes then the end)
 			if (line.startsWith("lib ")) {
 				if (socket == s) socket = before;
+				// (not the program's connection: the hand-over left as it was)
+				handing = wasHanding;
 				var f = fetchable;
 				if (f != null && f.n == line.substr(4).trim()) s.write(f.bytes, 0, f.bytes.length);
 				s.close();
@@ -592,6 +599,7 @@ class DevCommand {
 		p.closeStdin();
 		var c = new Child(p);
 		child = c;
+		handing = false;
 		saved = false;
 		var drained = relay(task, p);
 		task.async(_ -> {
@@ -688,11 +696,16 @@ class DevCommand {
 				true;
 			} catch (_:Dynamic) false)) stale.remove(f);
 		var c = child;
-		if (c != null && socket != null) {
+		// (the last hand-over done first: a reload asked while the build handed to has not connected
+		// reached the one handing over, and the host ended, a new process started without the state)
+		if (c != null && handing) until(() -> !handing || c.exited, 10);
+		if (c != null && socket != null && !c.exited) {
 			try FileSystem.deleteFile(snapshot) catch (_:Dynamic) {};
 			saved = false;
 			// (the host hands over to the new build; if it ends meanwhile, that was the reload's)
 			c.replaced = true;
+			// (until the new build connects: connection; set first, it may connect before this resumes)
+			handing = true;
 			askReload(snapshot, native(FileSystem.fullPath(lib)));
 			until(() -> saved || c.exited, 10);
 			if (!c.exited) {
