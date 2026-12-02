@@ -55,6 +55,17 @@ function tests() {
 				for (e in all) equals('$state ${e.localName}.${e.className} ${look(compiled.style(e))}', '$state ${e.localName}.${e.className} ${look(cascade.style(e))}');
 			}
 		});
+
+		test("a named colour: its sRGB, not black", () -> {
+			final m = helder.engine.css.CssModule.load("helder/engine/css/test-modules/named.module.css");
+			CompiledStyles.part("div");
+			var page = new Page(100, 100, null, null, (_, _, _) -> new CompiledStyles());
+			var e = page.document.createElement("div");
+			e.className = m.named;
+			page.document.body.append(e);
+			var s = new CompiledStyles().style(e);
+			equals([StringTools.hex(s.backgroundColor, 8), StringTools.hex(s.borderColor(0), 8)], ["FFFF0000", "FF008000"]);
+		});
 	});
 }
 
