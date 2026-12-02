@@ -958,3 +958,87 @@ read once an element, CssReads; hints parsed once a text; no attribute
 nodes made by matching; no closures in fill), layout 754 MB (native
 arrays 446, 1.5M short strings 73, 2.3M arrays 52, closures and their
 cells 37, Space objects 23).
+
+**Layout's live memory, a design note (2026-12-02, parked for the
+restructure; no code yet)**. *Unbounded first:* paint's glyph runs are
+never let go. A text fragment's run is made when it is first drawn
+(Fragments.glyphs, from lazyContent) and kept in `runs` for good. On the
+HTML Standard laid out whole (574 MB live), scrolling top to bottom a
+screen at a time and painting each screen (3,246 screens, 2.6 s) took the
+runs made from 6.3k to 312k of 358k, and the live heap from 575 to 780 MB.
+It stayed at 776 MB back at the top. That is about 400 B a run once warm
+(31-33 MB per 80k runs), plus about 75 MB in the first 600k px that is
+not yet broken down (font and glyph caches, likely). The perf lane shows
+the same growth after its interactions: the HTML Standard's live heap 665
+-> 764 MB, United States 80 -> 164, kitesurfing 31 -> 78. First fix,
+cheap and independent of the rest: let go of runs outside a window
+around the viewport (they are remade from lazyContent on the next
+glyphs()), and bound the made runs.
+*What the 327 MB of layout is still needed for once lines are built and
+painted* (the census above):
+- InlineContent, about 170 MB of packed arrays plus 14 MB of objects
+  (73k blocks). It is held from three places:
+  - the block's `inlineCache` (BlockLines.Built: the content kept for a
+    layout at another width, so a resize does not shape again);
+  - the block's `lines` (BlockText: hit tests, carets, selection;
+    BoxTexts);
+  - Fragments' `lazyContent` (a text fragment's run made on first paint).
+  Far from the viewport, none of the three is needed until the block
+  comes near again, or a hit test, selection or geometry query lands in
+  it.
+- Fragments' columns, about 97 MB (757k fragments, 16 columns of 8 B).
+  The 88k box fragments (about 11 MB) carry the scroll extent, anchors,
+  scrollIntoView, positioned and sticky boxes, and every element's
+  geometry: keep them all. The 669k line, span and text fragments (about
+  86 MB) are paint's and hit testing's only.
+- Small change: BoxState 14 MB (block caches, margins), Built 5,
+  BlockText 4, InlineBasicStyle 5.5, BoxInline 3.
+
+*Proposal, in steps, each measured like the census:*
+1. Runs let go of outside the window (above).
+2. A far block's inline layout let go of: its InlineContent, Built and
+   BlockText dropped; its block fragment and height kept. It is rebuilt
+   on demand at its kept constraints: BlockText already keeps them
+   (InlineConstraints, floats' line widths included). Rebuilding the
+   content gives the same items and units, so the same lazyItem, start
+   and end indices. Requested by paint's glyphs() (its content rebuilt,
+   the lines not broken again), a hit test or selection (BlockText
+   again), and resize (shaping again, in the idle steps: the whole
+   layout after a resize as slow as the first, off the frame). The cost
+   is shaping, about 22 µs a block (1.6 s for 73k), so a screen's 50 to
+   100 blocks take about 2 ms. Expected: about -190 MB on the HTML
+   Standard.
+3. Far line, span and text fragments let go of, about -85 MB. Fragments
+   are append-only, and ids are kept by caches (Box.cacheFragment,
+   BlockText.fragment, Lazy's stops). So:
+   - refill in place: a block re-laid at the same constraints makes the
+     same fragment sequence, written back into its old id range
+     (checked: same count, else appended);
+   - or a free list of id ranges. A block's inline subtree is one
+     contiguous range when it has no atomic inline reused from a cache
+     (the common case).
+   Do this after 2, and only if 32-bit columns (fixed point, the census
+   note) don't make it unnecessary.
+The window is the painted area plus a few screens each way, plus
+anything pinned: selection, caret, focus, hover target, find-in-page
+match.
+*Parked with it:* the box slimming, commit `cabf4af0c` (local, branch
+`spec` of the perf worktree; not gated, not pushed). `pseudo` is three
+flag bits and `context` is unset where it is the flow's, so a Block
+needs no BoxExtra: 124,675 -> 14,212 of them, the HTML Standard laid out
+whole 580 -> 568 MB live. Whitespace-only text between blocks already
+makes no box (0 on the HTML Standard), and 353,324 of the 353,436 Text
+boxes share their parent's style object. Next there:
+- a Text box without first, last, extra and state: 96 -> 64 B, about
+  11 MB (its 11 leaders' fill and 53 min-content widths moved);
+- the DOM against main's slimmed Element (d06219a3e);
+- items' kind, level and flags in one slot.
+*hxmc's low-latency collector* (#246, `-D hxmc.gc=low-latency`, with
+collectIdle a 3 ms majorSlice a turn; the perf lane at 2ad6ec627 against
+the copying collector of the same compiler and Chromium, 3 runs):
+- the HTML Standard's longest pause while loading 51 -> 16.5 ms, and its
+  resize main-thread time a frame p95 44 -> 18 ms;
+- load to the first frame 0-8% longer, laid out whole within 1%;
+- the interactions' longest pause unchanged (2-8 ms, minor collections);
+- peak RSS +8% on the HTML Standard (1,004 -> 1,081 MB) and up to +10%
+  on small pages (zen 163 -> 180 MB).
