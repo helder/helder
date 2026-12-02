@@ -70,12 +70,24 @@ class Mapper {
 		}
 
 	static function transform(source:String, file:String, content:String, root:Null<String>):Dynamic {
-		if (file.endsWith(".hx")) return {text: helders(source, file) ?? declared(file, content), extension: ".ts"};
+		if (file.endsWith(".hx")) {
+			final cached = helders(source, file);
+			final dts = cached != null ? cache(source, file) : compiled(file, content);
+			return {text: cached ?? File.getContent(dts), extension: ".ts", mappings: spans(dts, content)};
+		}
 		if (!file.endsWith(".module.css")) throw '$file: not a file helder maps';
 		final css = CssScope.typescript(Path.normalize(file), {root: root ?? Sys.getCwd(), read: f -> f == file ? content : FileSystem.exists(f) ? File.getContent(f) : null});
+		final bytes = Bytes.ofString(content);
 		return {
 			text: css.source,
 			extension: ".ts",
+			// (each class's key to its first place in the file: go to definition from styles.name to its rule)
+			mappings: !utf8 ? [] : [
+				for (k in css.marks) {
+					final o = offset(content, k.start), n = Bytes.ofString(k.name);
+					if (o + n.length <= bytes.length && bytes.getString(o, n.length) == k.name) [Bytes.ofString(css.source.substr(0, k.at)).length, n.length, o, n.length, 1];
+				}
+			],
 			diagnostics: [
 				for (d in css.diagnostics)
 					if (d.file == file) {messageText: d.message, start: offset(content, d.start), length: offset(content, d.end) - offset(content, d.start), code: 1}
@@ -102,7 +114,11 @@ class Mapper {
 
 	// (a Haxe module's declarations: a compile of its declaration class, its
 	// class path what its package leaves of its directory)
-	public static function declared(file:String, content:String):String {
+	public static function declared(file:String, content:String):String
+		return File.getContent(compiled(file, content));
+
+	// (its declaration file, written)
+	static function compiled(file:String, content:String):String {
 		final at = hx(file, content);
 		final out = Path.join([helder.tools.compiler.Compiler.cache(), "declarations", "hx", haxe.crypto.Md5.encode(file).substr(0, 16)]);
 		final p = new sys.io.Process(Sys.programPath(), ["--declarations", "--cp", at.cp, "--out", out, at.decl]);
@@ -111,7 +127,23 @@ class Mapper {
 		final code = p.exitCode();
 		p.close();
 		if (code != 0) throw '$file: its declarations could not be made\n' + [for (l in (std + err).split("\n")) if (l.trim() != "" && l.indexOf(": Warning :") < 0) l].join("\n");
-		return File.getContent(Path.join([out, at.decl.split(".").slice(3).join("_") + ".d.ts"]));
+		return Path.join([out, at.decl.split(".").slice(3).join("_") + ".d.ts"]);
+	}
+
+	// (the declarations' names in the .hx, beside their file (helder.tools.tsc.api.Declarations' mappings):
+	// those whose span in content, the editor's text, still has the name, as one wrong span fails the file;
+	// none where positions are UTF-16's)
+	static function spans(dts:String, content:String):Array<Array<Int>> {
+		if (!utf8) return [];
+		final all:Array<Array<Int>> = try haxe.Json.parse(File.getContent(dts + ".mappings.json")) catch (_:Dynamic) [];
+		final bytes = Bytes.ofString(content), text = File.getBytes(dts);
+		return [for (s in all) if (s[2] + s[3] <= bytes.length && s[0] + s[1] <= text.length && same(bytes, s[2], s[3], text, s[0], s[1])) s];
+	}
+
+	// (whether a span in content holds the name the text's span has: the same bytes, or the constructor's new)
+	static function same(a:Bytes, at:Int, length:Int, b:Bytes, bt:Int, bl:Int):Bool {
+		final name = a.getString(at, length);
+		return name == b.getString(bt, bl) || name == "new" && b.getString(bt, bl) == "constructor";
 	}
 
 	// (a Haxe module's class path and declaration class: helder.lib.hx.<module>)

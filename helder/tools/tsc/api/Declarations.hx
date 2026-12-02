@@ -69,10 +69,20 @@ class Declarations {
 			// <its path with _>.d.ts, where builds and the content mapper read it)
 			var hx = StringTools.startsWith(m.decl, Libraries.HX + ".");
 			if (hx && check) continue;
-			var text = module(api, m);
+			var text = module(api, m), spansOf = mappings;
 			var file = hx ? haxe.io.Path.join([Context.definedValue("helder.declarations.out"), m.decl.split(".").slice(3).join("_") + ".d.ts"]) : haxe.io.Path.join([m.dir, m.file]);
 			var library = hx;
 			if (library) sys.FileSystem.createDirectory(haxe.io.Path.directory(file));
+			// (its declarations' names in the .hx, beside it: what the content mapper gives as mappings;
+			// written on their own, an edit above a declaration moves them, not the text)
+			if (hx && !check) {
+				var json = haxe.Json.stringify(spansOf), map = file + ".mappings.json";
+				if (!sys.FileSystem.exists(map) || sys.io.File.getContent(map) != json) {
+					var tmp = map + "." + Std.random(0x7fffffff) + ".tmp";
+					sys.io.File.saveContent(tmp, json);
+					sys.FileSystem.rename(tmp, map);
+				}
+			}
 			var old = sys.FileSystem.exists(file) ? sys.io.File.getContent(file) : null;
 			if (old == text) continue;
 			if (check) stale.push(file) else {
@@ -85,6 +95,43 @@ class Declarations {
 		if (stale.length > 0)
 			Context.fatalError("helder.js: " + stale.join(", ") + " differ from helder's Haxe types: write them again (node helder/tools/tsc/api/declarations.mjs)",
 				Context.currentPos());
+	}
+
+	// (the last module's mappings, spans)
+	static var mappings:Array<Array<Int>> = [];
+
+	// (each mark as a content mapper's mappings take it: [the text's start, its
+	// length, the .hx's start, its length, 1 (an atom: the name as a whole)],
+	// in UTF-8 bytes; the marks of the module's own .hx only, a span map
+	// pointing into the file it maps)
+	static function spans(text:String, base:Int, marks:Array<{at:Int, name:String, haxe:String, pos:haxe.macro.Expr.Position}>, file:String):Array<Array<Int>> {
+		var source = try sys.io.File.getBytes(file) catch (_:Dynamic) return [];
+		var full = try haxe.io.Path.normalize(sys.FileSystem.fullPath(file)) catch (_:Dynamic) return [];
+		var out = [];
+		for (k in marks) {
+			var info = Context.getPosInfos(k.pos);
+			var where = try haxe.io.Path.normalize(sys.FileSystem.fullPath(info.file)) catch (_:Dynamic) "";
+			if (where != full) continue;
+			var name = haxe.io.Bytes.ofString(k.haxe), o = find(source, name, info.min, info.max);
+			if (o < 0) continue;
+			out.push([haxe.io.Bytes.ofString(text.substr(0, base + k.at)).length, haxe.io.Bytes.ofString(k.name).length, o, name.length, 1]);
+		}
+		return out;
+	}
+
+	// (name's first offset in source between from and to as a whole word, -1 when none)
+	static function find(source:haxe.io.Bytes, name:haxe.io.Bytes, from:Int, to:Int):Int {
+		inline function word(c:Int):Bool
+			return c >= "a".code && c <= "z".code || c >= "A".code && c <= "Z".code || c >= "0".code && c <= "9".code || c == "_".code || c == "$".code;
+		var end = Std.int(Math.min(to, source.length)) - name.length;
+		var i = Std.int(Math.max(0, from));
+		while (i <= end) {
+			var j = 0;
+			while (j < name.length && source.get(i + j) == name.get(j)) j++;
+			if (j == name.length && (i == 0 || !word(source.get(i - 1))) && (i + j >= source.length || !word(source.get(i + j)))) return i;
+			i++;
+		}
+		return -1;
 	}
 
 	// (where each type is declared: its module and name)
@@ -278,7 +325,9 @@ class Declarations {
 			list.sort(Reflect.compare);
 			head.push('import type {' + list.join(", ") + '} from ' + haxe.Json.stringify(k) + ';');
 		}
-		return head.join("\n") + "\n\n" + e.toString() + "\nexport {};\n";
+		var text = head.join("\n") + "\n\n" + e.toString() + "\nexport {};\n";
+		mappings = StringTools.endsWith(m.name, ".hx") ? spans(text, head.join("\n").length + 2, e.marks, m.name) : [];
+		return text;
 	}
 
 	// (helder's module d as a program's module m names it: its library's package,

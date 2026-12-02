@@ -81,7 +81,13 @@ of its declaration class (`helder.lib.hx.<module>`): helder's own written
 into helder's cache (every marked module, and what an `index.ts` re-exports
 unmarked; `tests/libraries.mjs` checks each marked module is re-exported,
 but one marked `@:typescript.internal` too), a program's own
-(`import {Score} from "./game/Score.hx"`) when imported. tsgo runs a content mapper only when
+(`import {Score} from "./game/Score.hx"`) when imported. Its answers carry
+`mappings` (TypeScript 7's: `[text start, length, file start, length,
+kind]` tuples in UTF-8 bytes), each declaration's name in the text to its
+name in the `.hx` (the declarations record them, beside each module's
+`.d.ts` as `.d.ts.mappings.json`), a CSS module's each class to its first
+rule: an editor's go to definition lands on the `.hx` or `.module.css`
+(the typescript lane's `definition.mjs`, through `tsc --lsp`). tsgo runs a content mapper only when
 given `--runExternalCode` (`tsc -p`, an editor's setting); helder's own
 builds drive tsgo through its API, where no mapper runs: they lay the same
 text over tsgo's files themselves (TypeScript's arbitrary-extension

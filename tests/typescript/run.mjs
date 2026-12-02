@@ -250,6 +250,10 @@ if(mine()) {
 ok(run(process.execPath,[`${T}/native.mjs`]),'helder/js\'s checks (native.mjs)');
 console.log('PASS native (native.mjs)');
 }
+// go to definition into Haxe through tsgo's language server: helder's App and a member, a program's own .hx (definition.mjs)
+if(mine()) {
+const r=run(process.execPath,[`${T}/definition.mjs`]);ok(r,'go to definition (definition.mjs)');process.stdout.write(r.stdout);
+}
 // helder's declaration files written by a build when stale (stamp.mjs)
 if(mine()) {
 const r=run(process.execPath,[`${T}/stamp.mjs`]);ok(r,'the declarations\' stamp (stamp.mjs)');process.stdout.write(r.stdout);
