@@ -89,6 +89,35 @@ class Features {
 		};
 	}
 
+	// the places in a program's own files that install the open world (dom.open), once each:
+	// what Linked warns at when its opener is kept
+	public static function openers(project:Project, helder:Array<String>):Array<{at:String, why:String}> {
+		var g = Groups.named("dom.open"), out = [], seen = new Map<String, Bool>();
+		for (sf in project.files) {
+			var path = sf.path.split("\\").join("/");
+			if (StringTools.endsWith(path, ".d.ts") || path.indexOf("/node_modules/") >= 0 || Lambda.exists(helder, r -> StringTools.startsWith(path, r))) continue;
+			for (i in 1...sf.count) if (sf.kindAt(i) == KindIdentifier) {
+				var n = sf.node(i);
+				if (n.parent.kind == KindJsxAttribute || !g.names.contains(n.text)) continue;
+				var start = sf.skipTrivia(n.pos), col = sf.column(start);
+				var at = '${relative(sf.path)}:${sf.line(start)}: characters $col-${col + n.text.length}';
+				if (seen.exists(at)) continue;
+				seen.set(at, true);
+				out.push({at: at, why: why(n.text)});
+			}
+		}
+		return out;
+	}
+
+	// (an opener's name: what it opens the world for)
+	static function why(name:String):String
+		return switch name {
+			case "innerHTML" | "outerHTML" | "insertAdjacentHTML" | "DOMParser": '$name of a run-time string';
+			case "createElement" | "createElementNS": "an element by a name made when the program runs";
+			case "cssText": "a style made when the program runs";
+			case _: '$name set when the program runs';
+		}
+
 	// (a file as the report names it: from the working directory)
 	static function relative(path:String):String {
 		var cwd = haxe.io.Path.addTrailingSlash(Sys.getCwd().split("\\").join("/"));

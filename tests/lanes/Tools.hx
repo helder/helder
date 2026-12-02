@@ -197,15 +197,12 @@ class Tools {
 	public static function build(args:Array<String>, log:String, ?tool:String):{code:Int, log:String, seconds:Float} {
 		var t0 = Sys.time();
 		var out = "", err = "", code = 0;
-		function go() {
-			var p = new Process(tool ?? TOOL, tool == null ? MARKUP.concat(args) : args);
-			var r = drain(p);
-			out = r.out;
-			err = r.err;
-			code = p.exitCode();
-			p.close();
-		}
-		go();
+		var p = new Process(tool ?? TOOL, tool == null ? MARKUP.concat(args) : args);
+		var r = drain(p);
+		out = r.out;
+		err = r.err;
+		code = p.exitCode();
+		p.close();
 		mkdirs(Path.directory(log));
 		File.saveContent(log, out + err);
 		return {code: code, log: out + err, seconds: Sys.time() - t0};

@@ -29,4 +29,19 @@ class Linked {
 		out.sort(Reflect.compare);
 		return out;
 	}
+
+	// whether an opener (@:world.opens) is kept, after of()'s reach: the
+	// cascade and every tag linked
+	public static function opens(com:context.Common.CommonContext, p:hxmc.ir.Ir.Program):Bool {
+		final live = [for (f in p.funcs) f.name => true];
+		for (t in com.types)
+			switch t {
+				case TClassDecl(c):
+					final prefix = hxmc.ir.Lower.nativeName(c) + "_";
+					for (f in c.clStatics.toArray().concat(c.clFields.toArray()))
+						if (core.Meta.has(Custom(":world.opens"), f.cfMeta) && live.exists(prefix + f.cfName)) return true;
+				case _:
+			}
+		return false;
+	}
 }

@@ -177,6 +177,10 @@ class Frontend implements helder.tools.compiler.Plugin {
 			// (the engine's features it links, as hxmc's reach keeps them: World's line for a Haxe program)
 			final linked = Linked.of(com, p);
 			compiler.io.CompilerIo.writeOut(com.requestScope.io, "helder: linked: " + (linked.length == 0 ? "no features" : linked.join(", ")) + "\n");
+			// (an opener kept: a warning at each of the program's own names that install it, else none)
+			if (Linked.opens(com, p))
+				for (o in helder.tools.tsc.lower.Features.openers(ready.project, [for (r in Roots.roots(source())) haxe.io.Path.addTrailingSlash(r) + "helder/"]))
+					compiler.io.CompilerIo.writeOut(com.requestScope.io, '${o.at} : Warning : ${o.why} links the whole DOM and cascade\n');
 			phase("reach (the report's)");
 		});
 		phase("generate");

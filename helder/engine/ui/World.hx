@@ -6,6 +6,7 @@ import haxe.macro.Expr;
 import haxe.macro.Type;
 
 using haxe.macro.Tools;
+using StringTools;
 
 // The closed world's build layer: what a program can do to its documents,
 // as the compiler learns it, and what that links. Producers (HtmlRenderer's
@@ -41,7 +42,19 @@ class World {
 		Context.onGenerate(report, false);
 	}
 
+	// (a place in the program's own files: not helder's, not a library's or
+	// the standard library's, nor a macro's; warnings only there, or nowhere)
+	static function own(pos:Position):Bool {
+		var file = Context.getPosInfos(pos).file;
+		if (file == "" || file.charAt(0) == "?") return false;
+		var path = haxe.io.Path.normalize(sys.FileSystem.fullPath(file));
+		var helder = haxe.io.Path.normalize(sys.FileSystem.fullPath(Context.getPosInfos((macro null).pos).file));
+		var root = helder.substr(0, helder.length - "helder/engine/ui/World.hx".length);
+		return !path.startsWith(root + "helder/") && path.indexOf("/node_modules/") < 0 && path.indexOf("/std/") < 0;
+	}
+
 	static function report(types:Array<Type>) {
+		final warned = new Map<String, Bool>();
 		watching = false;
 		facts.resize(0);
 		var r = new Reach();
@@ -63,10 +76,15 @@ class World {
 				var name = p.getValue();
 				if (linked.indexOf(name) < 0) linked.push(name);
 			}
-			if (s.inOpener) continue;
+			if (s.inOpener || !own(s.pos)) continue;
 			for (m in s.callee.meta.extract(":world.opens")) {
 				var why = s.detail ?? (m.params.length > 0 ? m.params[0].getValue() : "this");
-				Context.warning(s.detail != null ? '$why: the whole DOM and cascade linked' : '$why links the whole DOM and cascade', s.pos);
+				var text = s.detail != null ? '$why: the whole DOM and cascade linked' : '$why links the whole DOM and cascade';
+				// (a place called from several live functions: once)
+				var key = Std.string(s.pos) + text;
+				if (warned.exists(key)) continue;
+				warned.set(key, true);
+				Context.warning(text, s.pos);
 			}
 		}
 		linked.sort((a, b) -> a < b ? -1 : a > b ? 1 : 0);
