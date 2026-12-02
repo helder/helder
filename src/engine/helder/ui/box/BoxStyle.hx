@@ -76,7 +76,7 @@ class BoxStyle {
 			case "transparent": return 0;
 			case null if (c.space == "srgb" && c.c.length >= 3):
 				inline function byte(x:Float):Int {
-					var v = Math.round((Math.isNaN(x) ? 0 : x) * 255);
+					var v = Math.round(Math.isNaN(x) ? 0 : x < 0 ? 0 : x > 1 ? 255 : x * 255);
 					return v < 0 ? 0 : v > 255 ? 255 : v;
 				}
 				return (byte(c.alpha) << 24) | (byte(c.c[0]) << 16) | (byte(c.c[1]) << 8) | byte(c.c[2]);

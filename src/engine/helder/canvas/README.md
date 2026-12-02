@@ -119,8 +119,8 @@ stored as it is; shaders and blend modes compose in floats.
 **SVG** (helder.ui.svg's `Svg`: an inline `<svg>` or an SVG image as the
 engine styled it; `SvgPath`: path data, Path2D's too) draws through it: its groups' opacities as layers, its clip paths
 as clips, its gradients (spread included) as shaders, its strokes as
-`Stroke`, its colours CSS's (`helder.gfx.CssColor`: the grammar of helder.gfx's `Color`
-and the DOM facade read too). helder.ui's `Path.render` draws on it; its CSS gradients
+`Stroke`, its colours CSS's (helder.css's `CssColors`, the one colour parser, which
+helder.gfx's `Color` and the DOM facade read too). helder.ui's `Path.render` draws on it; its CSS gradients
 (`Gradient.render`) are this one's shaders (`premultiplied`: stops mixed
 as CSS mixes them), their rows shaded without a canvas.
 

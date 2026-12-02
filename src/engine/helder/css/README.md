@@ -122,9 +122,12 @@ tests/css/make-encodings.mjs); the multi-byte CJK ones (GBK, gb18030,
 Big5, EUC-JP, ISO-2022-JP, Shift_JIS, EUC-KR) are not decoded, so their
 labels count as unknown ones and the next fallback applies.
 
-helder.gfx's `CssColor` parses a colour written as a string (for SVG's
-paints and helder.ui's styles); `<color>` on component values is the
-values' layer.
+The syntax layer (Css, Tokenizer, Parser, Serializer, the encodings,
+tokens, component values, rules and declarations as data), CssNumber,
+CssCalc and the colours (CssColors, CssColorSpace, CssColorMix) are in
+core (src/core/helder/css, the same package): helder.gfx's `Color`
+parses a colour's text with them (CssColors.argb), as Canvas 2D does, so
+there is one colour parser.
 
 ### Tests
 

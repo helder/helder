@@ -26,7 +26,7 @@ abstract Color(Int) from Int to Int {
 	@:from public static macro function ofString(e:haxe.macro.Expr.ExprOf<String>):haxe.macro.Expr {
 		switch e.expr {
 			case EConst(CString(s, _)):
-				var c = CssColor.parse(s);
+				var c = tryParse(s);
 				if (c == null) haxe.macro.Context.error('Not a colour: $s', e.pos);
 				return macro($v{c} : helder.gfx.Color);
 			default:
@@ -98,11 +98,8 @@ abstract Color(Int) from Int to Int {
 		return s.toString();
 	}
 
-	// a CSS colour: "#rgb", "#rgba", "#rrggbb", "#rrggbbaa" (the # may be
-	// left out), rgb() and rgba() (numbers or percentages, commas or
-	// spaces, an alpha after a slash), hsl() and hsla(), oklch() and
-	// oklab() (to sRGB, clipped), the 148 names, transparent; anything else
-	// throws
+	// a CSS colour (helder.css's CssColors: any of Color 4's and 5's, to
+	// sRGB, clipped; a hex's # may be left out); anything else throws
 	public static function parse(s:String):Color {
 		var c = tryParse(s);
 		if (c == null) throw "Color.parse: " + s;
@@ -110,8 +107,11 @@ abstract Color(Int) from Int to Int {
 	}
 
 	// as parse, null when it is not one
-	public static inline function tryParse(s:String):Null<Color>
-		return CssColor.parse(s);
+	public static function tryParse(s:String):Null<Color> {
+		final t = StringTools.trim(s);
+		// (a hex without its #, as helder's colours were written before)
+		return helder.css.CssColors.argb(~/^([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.match(t) ? "#" + t : t);
+	}
 
 	static inline function clamp(f:Float):Float
 		return f < 0 ? 0 : f > 1 ? 1 : f;

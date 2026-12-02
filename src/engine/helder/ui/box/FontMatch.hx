@@ -2,6 +2,7 @@ package helder.ui.box;
 
 import haxe.io.Bytes;
 import helder.css.CssFontMetrics;
+import helder.css.CssFontQuery;
 import helder.css.CssSheet;
 import helder.css.CssTerm;
 import helder.text.FontFaces;

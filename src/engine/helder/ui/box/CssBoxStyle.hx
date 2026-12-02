@@ -207,7 +207,7 @@ class CssBoxStyle extends ComputedBoxStyle {
 
 	static function rgba(c:CssRgba):Int {
 		inline function byte(x:Float):Int {
-			var v = Math.round((Math.isNaN(x) ? 0 : x) * 255);
+			var v = Math.round(Math.isNaN(x) ? 0 : x < 0 ? 0 : x > 1 ? 255 : x * 255);
 			return v < 0 ? 0 : v > 255 ? 255 : v;
 		}
 		// (system colours: the light scheme's, CssColors.system)

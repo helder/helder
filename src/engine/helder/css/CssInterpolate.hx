@@ -195,7 +195,7 @@ class CssInterpolate {
 			var h = c.c[2] * Math.PI / 180;
 			return [c.c[0], c.c[1] * Math.cos(h), c.c[1] * Math.sin(h)];
 		}
-		var s = @:privateAccess CssRgba.srgb(c);
+		var s = CssColorSpace.srgb(c);
 		var lin = [for (x in s) {
 			var a = Math.abs(x);
 			(x < 0 ? -1 : 1) * (a <= 0.04045 ? a / 12.92 : Math.pow((a + 0.055) / 1.055, 2.4));
