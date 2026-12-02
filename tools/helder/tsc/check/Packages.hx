@@ -17,6 +17,8 @@ class Packages {
 	public static function helders(file:String, globals:String):Bool {
 		var known = cache.get(file);
 		if (known != null) return known;
+		// (a Haxe module the program imports: HaxeModules')
+		if (file.endsWith(".d.hx.ts")) return true;
 		// (under any of helder's roots: globals.d.ts is js's, its siblings in package.json's haxe.classPath)
 		if (roots == null || rootsOf != globals) {
 			rootsOf = globals;

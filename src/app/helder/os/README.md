@@ -572,7 +572,7 @@ program's.
 markup or an effect as `Settings.textScale()`, `Settings.reducedMotion()`,
 `Settings.reducedTransparency()`, `Settings.contrast()`, `Settings.dark()`,
 and `Settings.orientation()`.
-In TypeScript, import `Settings` from `helder/os`.
+In TypeScript, import `Settings` from `helder/app`.
 
 Text scale is a multiplier, defaulting to 1. Contrast is `normal`, `more`,
 `less`, or `custom` (a forced palette in the browser). Orientation is
@@ -599,7 +599,7 @@ for reads. The callback receives null when Android supplies no text.
 
 One API for each, the system's own underneath; where a system has none
 the call answers its "unsupported" value (false, `Unsupported`, nothing)
-and never throws. All of it is in TypeScript's `helder/os` too. Each is
+and never throws. All of it is in TypeScript's `helder/app` too. Each is
 linked only when used: an APK gets the Java classes (helder.pack.android.Glue)
 and manifest entries a program's calls need, nothing else.
 
@@ -1011,7 +1011,7 @@ and local deletion time in a `.trashinfo` file and renaming the item on
 its own filesystem.
 
 On the web, phones and headless runs, Places gives empty arrays and Trash
-is unavailable. Both APIs are also exported from `helder/os` in TypeScript.
+is unavailable. Both APIs are also exported from `helder/app` in TypeScript.
 
 ## Folders
 
@@ -1034,7 +1034,7 @@ last batch `done`) and answers whether the folder could be read.
 `file(grant, path)` is the item's path on disk where it has one (iOS),
 for code that reads paths (the system's image decoders). `delete` answers
 true when the item went to a trash it can be put back from, false when it
-is gone, and throws when it was not deleted. Also in `helder/os` for
+is gone, and throws when it was not deleted. Also in `helder/app` for
 TypeScript (all but `list` and `open`).
 
 - iOS: `UIDocumentPickerViewController` of folders (On My iPhone, iCloud

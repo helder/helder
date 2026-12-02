@@ -13,7 +13,7 @@ using StringTools;
 // (`ensure`) writes them again when the stamp of the last generation is
 // stale: a Haxe file it read changed, or the compiler; else it costs a
 // stat per file. `<compiler> --declarations [--check] [--cp dir]...
-// [pack.Module]...` is the generator's short form (api/declarations.mjs):
+// [--out dir] [pack.Module]...` is the generator's short form (api/declarations.mjs):
 // a program's own modules, their declaration classes and class paths given.
 class Generator {
 	public static inline var DEFINE = "helder.declarations";
@@ -33,22 +33,24 @@ class Generator {
 
 	// the short form's command line
 	public static function direct(args:Array<String>, source:String):Array<String> {
-		var check = false, cps = [], modules = [];
+		var check = false, cps = [], modules = [], out = null;
 		while (args.length > 0) switch args.shift() {
 			case "--check": check = true;
 			case "--cp": cps.push(args.shift());
-			case a if (a.startsWith("-")): throw 'unexpected argument $a (<compiler> --declarations [--check] [--cp dir]... [pack.Module]...)';
+			case "--out": out = args.shift();
+			case a if (a.startsWith("-")): throw 'unexpected argument $a (<compiler> --declarations [--check] [--cp dir]... [--out dir] [pack.Module]...)';
 			case m: modules.push(m);
 		}
-		return command(source, modules.length > 0 ? modules : MODULES, check, cps, null);
+		return command(source, modules.length > 0 ? modules : MODULES, check, cps, null, out);
 	}
 
 	// (stamp: where the generation writes what it read)
-	static function command(source:String, modules:Array<String>, check:Bool, cps:Array<String>, stamp:Null<String>):Array<String> {
+	// (out: where a library's or a Haxe module's are written, by default dir(source))
+	static function command(source:String, modules:Array<String>, check:Bool, cps:Array<String>, stamp:Null<String>, ?out:String):Array<String> {
 		function list(l:Array<String>)
 			return "[" + l.map(m -> haxe.Json.stringify(m)).join(", ") + "]";
 		var call = 'helder.tsc.api.Declarations.write(${list(modules)}, $check, ${list(MODULES)})';
-		var args = ["-D", "hxmc.markup-braces", "-D", DEFINE + "=" + (stamp ?? "1"), "-D", OUT + "=" + dir(source), "-D", "message.reporting=classic"];
+		var args = ["-D", "hxmc.markup-braces", "-D", DEFINE + "=" + (stamp ?? "1"), "-D", OUT + "=" + (out ?? dir(source)), "-D", "message.reporting=classic"];
 		args = args.concat(Roots.cps(source));
 		for (cp in cps) args = args.concat(["-cp", cp]);
 		return args.concat(["--macro", call, "--no-output", "--custom-target", "hxmc=" + Path.join([source, "..", "bin", "declarations"])]);

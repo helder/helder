@@ -249,8 +249,10 @@ class DefinitionEmitter {
 	// a typedef: its structure, named
 	public function emitTypedef(name:String, dt:DefType) {
 		comment(Docs.of(dt.pos));
-		var t = TypeEmitter.typeMeta(dt.meta);
-		line('export type ' + name + params(dt.params) + ' = ' + (t != null ? t : type(dt.type)) + ';');
+		var t = TypeEmitter.typeMeta(dt.meta) ?? type(dt.type);
+		// (another module's type of its name: the import given on, not an alias of itself)
+		if (t == name && dt.params.length == 0) line('export type {' + name + '};');
+		else line('export type ' + name + params(dt.params) + ' = ' + t + ';');
 	}
 
 	// a function of the module: a class's static, its host not declared

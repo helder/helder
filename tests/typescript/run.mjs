@@ -96,7 +96,16 @@ function cssModules(target) {
     }
     console.log(`PASS CSS modules ${target}`)
 }
+function haxeModules(target) {
+    const fixture = `${T}/helder/haxe-modules`, out = `${dir}/haxe-modules${target === HOST ? '' : '.wasm'}`
+    ok(run(compiler, [`${fixture}/main.ts`, '--target', target, '-o', out]), `Haxe modules compile ${target}`)
+    const r = target === HOST ? run(out, []) : run(process.execPath, [`${T}/run-wasi.cjs`, out])
+    ok(r, `Haxe modules ${target}`)
+    assert.equal(r.stdout, fs.readFileSync(`${fixture}/main.out`, 'utf8'), `Haxe modules stdout ${target}`)
+    console.log(`PASS Haxe modules ${target}`)
+}
 for (const target of targets) if (mine()) cssModules(target)
+for (const target of targets) if (mine()) haxeModules(target)
 if (cssOnly) {
     for (const file of rejected.filter(f => f.startsWith('css-'))) if (mine()) reject(file)
     process.exit(0)
@@ -378,12 +387,13 @@ for(const entry of ['tests/typescript/hello/main.ts','tests/typescript/hello']) 
 // new's project checks and builds (its package.json set aside: this checkout's
 // helder resolved, as its own node_modules' would be)
 {
-    const tsc=p=>run(process.execPath,['node_modules/typescript/bin/tsc','--noEmit','-p',p]);
+    // (helder's content mapper answers for its libraries, .module.css and .hx: tsgo runs it given --runExternalCode)
+    const tsc=p=>run(process.execPath,['node_modules/typescript/bin/tsc','--noEmit','--runExternalCode','-p',p]);
     const fresh=`${dir}/new-app`;fs.rmSync(fresh,{recursive:true,force:true});
     ok(run(process.execPath,['tools/helder/cli/run.mjs','new',fresh]),'helder new');
     assert.notEqual(run(process.execPath,['tools/helder/cli/run.mjs','new',fresh]).status,0,'helder new: a directory not empty is refused');
     fs.rmSync(`${fresh}/package.json`);
-    const projects=['tests/typescript/hello','tests/typescript/ticker',`${T}/editor/ok`,`${T}/editor/dom`,fresh];
+    const projects=['tests/typescript/hello','tests/typescript/ticker',`${T}/editor/ok`,`${T}/editor/dom`,`${T}/helder/css-modules`,`${T}/helder/haxe-modules`,fresh];
     for(const p of projects) {
         const r=tsc(p);assert.equal(r.status,0,`tsc -p ${p}: the editor finds errors\n${r.stdout}${r.stderr}`);
     }

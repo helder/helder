@@ -69,7 +69,20 @@ its package.json's directory, parsed by tsgo, `extends` too), else helder's
 own, `tsconfig.json` here: the package's `helder/tsconfig.json`, which a
 project extends (`{"extends": "helder/tsconfig.json"}`, as the examples,
 apps/tables, `helder new`'s and the Studio's starter do), so an editor's
-TypeScript checks what the build does. Its options are the defaults
+TypeScript checks what the build does. It names helder as tsgo's content
+mapper (`contentMappers`; helder's package.json's
+`typescript.contentMapper`: `tools/helder/tsc/mapper.mjs`, the compiler's
+`--content-mapper`, `Mapper.hx`), which answers for what TypeScript cannot
+read: each library root's `index.helder` (the library's declarations,
+from helder's cache), a `.module.css` (its names, `CssScope.typescript`) and
+a program's own Haxe module (`import {Score} from "./game/Score.hx"`: its
+public types and functions, declared by a compile of its declaration
+class, `helder.lib.hx.<module>`). tsgo runs a content mapper only when
+given `--runExternalCode` (`tsc -p`, an editor's setting); helder's own
+builds drive tsgo through its API, where no mapper runs: they lay the same
+text over tsgo's files themselves (TypeScript's arbitrary-extension
+declarations: `index.d.helder.ts`, `X.d.hx.ts`; `HaxeModules.hx` adds an
+imported module's class path to the build). Its options are the defaults
 (read from it, not a second copy), its `files` brings `globals.d.ts` in
 for the editor (the build adds it itself) and its `include` is the
 extending project's (`${configDir}`). Options that only add checks or
@@ -585,12 +598,12 @@ Haxe types by helder's compiler (`Generator.hx`), with the `//` comment
 above each declaration in its Haxe source. Every TypeScript build (the
 CLI's, the short form's, a compilation server's) writes helder's again
 before tsgo reads them when the stamp of the last generation is stale (in
-helder's cache, by the real path of helder's `src`: the Haxe files and
+helder's cache, by the real path of helder's sources: the Haxe files and
 directories it read, by size and time, and the compiler): a stat per file
-when it is not (8 ms), a generation when it is (2.5 s); never under
-node_modules (a package installed ships them; a link, apps/tables',
-resolves out of it), a file written only when it differs, whole (a
-temporary renamed over it). A compilation server tells tsgo of the files
+when it is not (8 ms), a generation when it is (2.5 s). They are written
+into helder's cache, by library (`<cache>/declarations/<hash>.d/app.d.ts`:
+`Generator.dir`), never into the package, a file written only when it
+differs, whole (a temporary renamed over it). A compilation server tells tsgo of the files
 written (the program's declaration files are among those it compares).
 The generation is a compile of the modules' declaration classes that types
 signatures only: under `-D helder.declarations` the manifest's macro does
@@ -820,8 +833,8 @@ compile and stop with TSHX100 at the line it names. The declaration
 files must be as the Haxe types make them (`declarations.mjs --check`,
 helder's and tests/view's TestTypeScript's `helder/test-renderer.d.ts`),
 and a build writes helder's again when stale (`stamp.mjs`: a copy
-of src edited, built, written; built again, untouched; under node_modules,
-skipped).
+of src edited, built, written; built again, untouched; linked or installed
+under node_modules, written into the cache).
 `stacks/` (stacks.mjs) checks errors' stacks: each program compiled by tsc
 with source maps and run by node, its frames in the program's files (name,
 file, line, column) and the rest of its output the same as helder's, natively

@@ -98,6 +98,11 @@
     "type": "git",
     "url": "git+https://github.com/helder/helder.git"
   },
+  "typescript": {
+    "contentMapper": {
+      "exec": ["node", "tools/helder/tsc/mapper.mjs"]
+    }
+  },
   "peerDependenciesMeta": {
     "typescript": {
       "optional": true

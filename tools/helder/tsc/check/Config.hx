@@ -41,7 +41,8 @@ class Config {
 		var text = sys.io.File.getContent(file), name = relative(file);
 		var errors:Array<String> = [];
 		var diagnostics:Array<Dynamic> = parsed.errors;
-		if (diagnostics != null) for (d in diagnostics) errors.push(name + ":" + (d.startPosition != null ? d.startPosition.line + 1 : 1) + ": TS" + d.code + ": " + d.text);
+		// (a content mapper's, helder's: its builds lay the files over tsgo's themselves, check.Project)
+		if (diagnostics != null) for (d in diagnostics) if (d.code != 18068 && d.code != 18075) errors.push(name + ":" + (d.startPosition != null ? d.startPosition.line + 1 : 1) + ": TS" + d.code + ": " + d.text);
 		var given:Dynamic = parsed.options ?? {};
 		function refuse(option:String, why:String)
 			errors.push(name + ":" + line(text, option) + ": TSHX004: compilerOptions." + option + ": " + why);

@@ -15,7 +15,7 @@ enum abstract Mod(String) {
 // The modifier keys held with an event (Event.mods), a set of Mod kept as
 // bits (`e.mods.has(Meta)`; `e.mods & Mods.META != 0`); TypeScript's are
 // their names
-@:typescript.type('Array<import("helder/os").Mod>')
+@:typescript.type('Array<import("helder/app").Mod>')
 abstract Mods(Int) from Int to Int {
 	public static inline var NONE:Mods = 0;
 	public static inline var SHIFT:Mods = 1;

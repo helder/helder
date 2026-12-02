@@ -62,6 +62,9 @@ class Frontend implements helder.compiler.Plugin {
 			phase("declarations");
 			var root = core.Define.rawDefinedValueSafe(com.defines, "helder.root", "");
 			project = Project.check(entry, Path.join([source(), "helder/typescript/globals.d.ts"]), root == "" ? Sys.getCwd() : root, p -> api = new Api(p));
+			// (the Haxe modules it imports: their class paths the build's)
+			for (cp in project.hx.cps) actx.configMacros.push('haxe.macro.Compiler.addClassPath(${haxe.Json.stringify(cp)})');
+			if (project.hx.modules.length > 0) actx.configMacros.push('helder.tsc.api.Libraries.allow(${haxe.Json.stringify(project.hx.modules)})');
 			var css = [for (m in project.css.active) m.files[0]];
 			if (css.length > 0) {
 				actx.configMacros.push('helder.css.CssModule.defineTypeScript(${haxe.Json.stringify(css)})');
@@ -169,6 +172,10 @@ class Frontend implements helder.compiler.Plugin {
 	// `<compiler> <entry> ...`: the compiler's short form for a TypeScript program
 	public function direct(args:Array<String>):Null<Array<String>> {
 		if (args[0] == "--declarations") return Generator.direct(args.slice(1), source());
+		if (args[0] == "--content-mapper") {
+			Mapper.serve(source());
+			Sys.exit(0);
+		}
 		if (!~/\.(m|c)?[jt]sx?$/.match(args[0])) return null;
 		args = args.copy();
 		var entry = args.shift(), out = "bin/" + Path.withoutExtension(Path.withoutDirectory(entry)), target:Null<String> = null;

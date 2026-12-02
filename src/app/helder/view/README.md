@@ -27,8 +27,8 @@ function main() {
 
 The same in TypeScript (TSX), but for `const` and `=>`: helder.typescript
 compiles TSX through the same planner (helder.markup), its declarations
-(index.d.ts) generated from these classes' types (`TypeScript.hx`, the
-module's declaration).
+(`helder/app`'s) generated from these classes' types (what is marked
+`@:typescript`: helder.tsc.api.Libraries).
 
 ## Signals
 

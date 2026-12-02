@@ -18,6 +18,7 @@ class Project {
 	public final declarations:Array<SourceFile> = [];
 	public final isJS:Bool;
 	public final css:CssModules;
+	public final hx:HaxeModules = new HaxeModules();
 	public var types(default, null):Types;
 	final modules:Map<Node, String> = [];
 
@@ -91,7 +92,7 @@ class Project {
 		return out;
 	}
 
-	static function snapshot(tsgo:Tsgo, key:String, roots:Array<String>, options:Dynamic, css:CssModules, mapped:Dynamic):{snapshot:Int, project:Dynamic} {
+	static function snapshot(tsgo:Tsgo, key:String, roots:Array<String>, options:Dynamic, css:CssModules, hx:HaxeModules, mapped:Dynamic):{snapshot:Int, project:Dynamic} {
 		var previous = last;
 		last = null;
 		if (previous != null && previous.key == key) {
@@ -111,6 +112,7 @@ class Project {
 		var params:Dynamic = {createPrograms: [{rootFiles: roots, compilerOptions: options}]};
 		var files:Dynamic = Reflect.copy(mapped);
 		for (f in Reflect.fields(css.overlay)) Reflect.setField(files, f, Reflect.field(css.overlay, f));
+		for (f in Reflect.fields(hx.overlay)) Reflect.setField(files, f, Reflect.field(hx.overlay, f));
 		if (Reflect.fields(files).length > 0) params.fileSystem = {kind: "layer", files: files};
 		var r:Dynamic = tsgo.call("createSnapshot", params);
 		// (a project is named by its handle since 7.1's nightlies of November 2026, by its id before)
@@ -132,7 +134,7 @@ class Project {
 		// allowJs file is: the last build's roots tried first)
 		var roots = last != null && last.base == base ? last.roots : [absolute, globals];
 		var at:Null<{snapshot:Int, project:Dynamic}> = null;
-		function key() return base + "\n" + roots.join("\n") + "\n" + css.revision;
+		function key() return base + "\n" + roots.join("\n") + "\n" + css.revision + "\n" + hx.files.join("\n");
 		// (kept for the next build, a failed one's too: its files are watched;
 		// its declaration files' too, those on disk: helder's are written
 		// again by a build, Generator)
@@ -146,10 +148,10 @@ class Project {
 		}
 		try {
 			while (true) {
-				at = snapshot(tsgo, key(), roots, options, css, mapped);
-				var revision = css.revision;
+				at = snapshot(tsgo, key(), roots, options, css, hx, mapped);
+				var revision = css.revision, imported = hx.revision;
 				var needed = walk(tsgo, tables, cast at, absolute, globals, options);
-				if (revision == css.revision && needed.join("\n") == roots.join("\n")) break;
+				if (revision == css.revision && imported == hx.revision && needed.join("\n") == roots.join("\n")) break;
 				tsgo.call("release", {snapshot: at.snapshot});
 				at = null;
 				roots = needed;
@@ -201,6 +203,7 @@ class Project {
 		var program = [for (n in names) n => true];
 		read = [for (n in names) if (!declaration(n) && !css.synthetic(n) && n != globals) n];
 		if (config != null) read.push(config);
+		for (f in hx.files) read.push(f);
 		var needed = [absolute, globals], importers = new Map<String, Node>();
 		var seen = [absolute => true], queue = [absolute];
 		var resolver:Null<Int> = null;
@@ -237,6 +240,7 @@ class Project {
 						if (StringTools.endsWith(specifier.text, ".css") && !StringTools.endsWith(specifier.text, ".module.css"))
 							fail(specifier, "only *.module.css imports are supported");
 						css.discover(name, specifier.text, options);
+						hx.discover(name, specifier.text);
 						var r = resolved(tsgo, at, name, specifier);
 						if (r == null || r.resolvedFileName == null) continue;
 						var target:String = r.resolvedFileName;

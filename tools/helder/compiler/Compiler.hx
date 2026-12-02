@@ -242,7 +242,8 @@ class Compiler {
 	}
 
 	static function environment() {
-		var cli = locate("node_modules/@hxmc/cli");
+		// (a project's, or its helder's own: not hoisted, or helder linked into it)
+		var cli = locate("node_modules/@hxmc/cli") ?? locate("node_modules/helder/node_modules/@hxmc/cli");
 		if (cli == null) return;
 		if ((Sys.getEnv("HAXE_STD_PATH") ?? "") == "") Sys.putEnv("HAXE_STD_PATH", cli + "/haxe/upstream/std");
 		if ((Sys.getEnv("HXMC_STD") ?? "") == "") Sys.putEnv("HXMC_STD", cli + "/hxmc/bootstrap/hxmc-std");

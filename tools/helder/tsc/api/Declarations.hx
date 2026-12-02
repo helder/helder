@@ -43,6 +43,7 @@ class Declarations {
 	static function run(decls:Array<String>, check:Bool, known:Array<String>) {
 		// (helder's libraries whose root this install has: scene's ships later)
 		Libraries.install();
+		Libraries.allow([for (d in decls) if (StringTools.startsWith(d, Libraries.HX + ".")) d.substr(Libraries.HX.length + 1)]);
 		known = [for (k in known) if (Libraries.has(k)) k];
 		var api = Modules.of(known.concat([for (d in decls) if (known.indexOf(d) < 0) d]));
 		typedefs = new Map();
@@ -67,7 +68,9 @@ class Declarations {
 			var library = StringTools.startsWith(m.decl, Libraries.PACK + ".");
 			if (library && check) continue;
 			var text = module(api, m);
-			var file = library ? haxe.io.Path.join([Context.definedValue("helder.declarations.out"), m.name.substr("helder/".length).split("/").join("_") + ".d.ts"]) : haxe.io.Path.join([m.dir, m.file]);
+			// (a Haxe module's: hx_<its path>.d.ts, Mapper's)
+			var name = StringTools.startsWith(m.decl, Libraries.HX + ".") ? m.decl.split(".").slice(2).join("_") : m.name.substr("helder/".length).split("/").join("_");
+			var file = library ? haxe.io.Path.join([Context.definedValue("helder.declarations.out"), name + ".d.ts"]) : haxe.io.Path.join([m.dir, m.file]);
 			if (library) sys.FileSystem.createDirectory(haxe.io.Path.directory(file));
 			var old = sys.FileSystem.exists(file) ? sys.io.File.getContent(file) : null;
 			if (old == text) continue;

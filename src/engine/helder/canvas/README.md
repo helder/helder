@@ -361,8 +361,9 @@ which an app using only the core never pulls in.
   typed array in TypeScript (helder's TypeScript has none: a copy as
   numbers; Haxe reads `bytes`), WebP from `toBuffer`.
 
-TypeScript programs import it as `helder/canvas` (`index.d.ts`, made from
-these classes, written again by a TypeScript build when they change):
+TypeScript programs import it from `helder/engine` (its declarations made
+from these classes, again when they change: helder's content mapper's and
+its builds'):
 
 ```ts
 import {Canvas, FontLibrary} from 'helder/engine';
