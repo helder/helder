@@ -240,6 +240,7 @@ class MacWindow {
 			Runtime.class_replaceMethod(made, ObjC.sel("windowDidEndLiveResize:"), Callback.addr(endResize), Mem.cstr("v@:@"));
 			Runtime.class_replaceMethod(made, ObjC.sel("liveFrame:"), Callback.addr(liveFrame), Mem.cstr("v@:@"));
 			Runtime.class_replaceMethod(made, ObjC.sel("applicationShouldTerminate:"), Callback.addr(shouldTerminate), Mem.cstr("Q@:@"));
+			Runtime.class_replaceMethod(made, ObjC.sel("applicationShouldHandleReopen:hasVisibleWindows:"), Callback.addr(shouldReopen), Mem.cstr("c@:@c"));
 		Runtime.class_replaceMethod(made, ObjC.sel("draggingEntered:"), Callback.addr(dragEntered), Mem.cstr("Q@:@"));
 		Runtime.class_replaceMethod(made, ObjC.sel("draggingUpdated:"), Callback.addr(dragEntered), Mem.cstr("Q@:@"));
 		Runtime.class_replaceMethod(made, ObjC.sel("prepareForDragOperation:"), Callback.addr(prepareDrag), Mem.cstr("c@:@"));
@@ -272,6 +273,7 @@ class MacWindow {
 		Runtime.class_addMethod(cls, ObjC.sel("liveFrame:"), Callback.addr(liveFrame), Mem.cstr("v@:@"));
 		// (the application's delegate too)
 		Runtime.class_addMethod(cls, ObjC.sel("applicationShouldTerminate:"), Callback.addr(shouldTerminate), Mem.cstr("Q@:@"));
+		Runtime.class_addMethod(cls, ObjC.sel("applicationShouldHandleReopen:hasVisibleWindows:"), Callback.addr(shouldReopen), Mem.cstr("c@:@c"));
 		// (the windows' dragging destination: NSWindow passes it its drags' messages)
 		Runtime.class_addMethod(cls, ObjC.sel("draggingEntered:"), Callback.addr(dragEntered), Mem.cstr("Q@:@"));
 		Runtime.class_addMethod(cls, ObjC.sel("draggingUpdated:"), Callback.addr(dragEntered), Mem.cstr("Q@:@"));
@@ -885,7 +887,8 @@ class MacWindow {
 		return 0;
 	}
 
-	// Quit: each window asked to close; NSTerminateCancel (the loop is ours)
+	// Quit: each window asked to close, then the loop ended, whatever the app does on a window's close or the last's
+	// (App.onLastWindowClosed); NSTerminateCancel (the loop is ours)
 	@:hxmc.callback static function shouldTerminate(self:Ptr, cmd:Ptr, sender:Ptr):Int64 {
 		for (w in open.copy()) {
 			var e = event;
@@ -893,7 +896,14 @@ class MacWindow {
 			e.window = w.owner;
 			dispatch(e);
 		}
+		OsThread.back(App.quit);
 		return 0;
+	}
+
+	// the Dock's icon clicked: with no window shown, the app's to open one (App.onReopen)
+	@:hxmc.callback static function shouldReopen(self:Ptr, cmd:Ptr, sender:Ptr, visible:Int):Int {
+		if (visible == 0) OsThread.back(() -> @:privateAccess App.reopened());
+		return 1;
 	}
 
 	// another display: a new scale (ScaleChange), and a Resize when the pixels changed

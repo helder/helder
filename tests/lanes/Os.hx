@@ -24,6 +24,20 @@ class Os {
 		native('bin/os/$GFX_TARGET/AppLoopCheck', cps(["src", "tests/os"]).concat(["-main", "AppLoopCheck"]), GFX_TARGET);
 		var exe = exePath('bin/os/$GFX_TARGET/AppLoopCheck', GFX_TARGET);
 		if (GFX_TARGET.startsWith("linux-")) shell('$XVFB -a ' + exe) else run(exe, []);
+		// (its last window closed while a timer repeats: the process exits)
+		native('bin/os/$GFX_TARGET/AppQuitCheck', cps(["src", "tests/os"]).concat(["-main", "AppQuitCheck"]), GFX_TARGET);
+		var quit = exePath('bin/os/$GFX_TARGET/AppQuitCheck', GFX_TARGET);
+		// (killed by an alarm if it hangs: 142; `stay`: the app goes on without windows, reopened, then quit)
+		for (mode in ["", "stay"]) {
+			var out = 'bin/os/$GFX_TARGET/AppQuitCheck$mode.txt';
+			var code = Sys.command("sh", ["-c", (GFX_TARGET.startsWith("linux-") ? '$XVFB -a ' : "") + 'perl -e \'alarm shift; exec @ARGV\' 20 $quit $mode > $out']);
+			var said = File.getContent(out);
+			Sys.print(said);
+			if (code == 142) throw new Failed('AppQuitCheck $mode: still running 20 s on');
+			var want = mode == "" ? "AppQuitCheck: the loop ended" : "told 2 times, reopened 1, quit true";
+			if (code != 0 || said.indexOf(want) < 0) throw new Failed('AppQuitCheck $mode: exit code $code');
+			if (mode == "stay" && said.indexOf("without windows for 0 ticks") >= 0) throw new Failed("AppQuitCheck stay: its loop stopped without windows");
+		}
 	}
 
 	// (the viewer's own tests from its directory, its project: helder test there)

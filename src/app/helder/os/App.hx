@@ -257,10 +257,19 @@ class App {
 				}
 				if (eventAdopt != null) eventAdopt(false);
 			});
+			ended();
 			return;
 		}
 		while (turn(onFrame, onEvent)) {}
+		ended();
 	}
+
+	// The loop ended (its last window closed, quit, the system's Quit: each window asked to close): what Haxe's event
+	// loop has pending (a repeating haxe.Timer, a MainLoop event) let go, so that the program ends with main, as a
+	// closed app quits, rather than waiting for it in Haxe's own loop after main, which reads none of the system's
+	// events (macOS's beach ball, its Quit in vain); what main does after run still runs
+	static function ended()
+		if (eventEnd != null) eventEnd();
 
 	// one turn of the loop: false once it has ended; the program idle, a full
 	// collection after it (collectIdle)
@@ -355,7 +364,16 @@ class App {
 		}
 		#if hxmc.dev helder.dev.Hot.framed(); #end return true; // (a dev build's frame: helder.dev.Literals' patches)
 		#end
-		if (!running || windows.length == 0) {
+		// (the last window closed, and the app said it goes on: told once, the loop turning on without windows, the
+		// system's events read as ever)
+		if (windows.length > 0) {
+			hadWindow = true;
+			told = false;
+		} else if (running && hadWindow && !told && onLastWindowClosed != null) {
+			told = true;
+			helder.async.Errors.guard(onLastWindowClosed, "last window closed");
+		}
+		if (!running || windows.length == 0 && onLastWindowClosed == null) {
 			running = false;
 			// (Android: the vsync asked for comes first, its callback this build's code)
 			#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) helder.platform.android.Vsync.drain(); #end
@@ -420,6 +438,9 @@ class App {
 			if (running && windows.length > 0) {
 				frame.tick(haxe.Timer.stamp(), false);
 				onFrame();
+			} else if (running) {
+				// (no window, the app going on without one: asleep until the system or a timer has something)
+				wait(-1);
 			}
 		}
 		#if (!helder.os || helder.os == "macos" || helder.os == "ios") if (Platform.os() == 1) Runtime.objc_autoreleasePoolPop(pool); #end
@@ -459,6 +480,7 @@ class App {
 	// program's thread's too (eventAdopt)
 	static var eventTurn:Null<Void->Void>;
 	static var eventAdopt:Null<Bool->Void>;
+	static var eventEnd:Null<Void->Void>;
 	static var eventNext:Null<Void->Float>;
 	@:ifFeature("haxe.Timer.new") static final events = HaxeLoop.install();
 
@@ -525,6 +547,21 @@ class App {
 
 	public static function quit()
 		running = false;
+
+	// When the last window closes (Electron's window-all-closed). Not set, the app quits then; set, it goes on
+	// without windows, macOS's way (its menu bar, its Dock icon; onReopen opens one again), until it quits (quit()).
+	// Quit (Cmd-Q, the Dock's) quits either way. A window can hide rather than close in its own onClose.
+	public static var onLastWindowClosed:Null<Void->Void> = null;
+
+	// The app asked for with no window shown (macOS: its Dock icon clicked, applicationShouldHandleReopen;
+	// Electron's activate): a window opened again
+	public static var onReopen:Null<Void->Void> = null;
+
+	static var hadWindow = false;
+	static var told = false;
+
+	@:allow(helder.platform) static function reopened()
+		if (onReopen != null) helder.async.Errors.guard(onReopen, "reopen");
 
 	// whether the system's appearance is dark: the browser's
 	// prefers-color-scheme, macOS's AppleInterfaceStyle, iOS's trait collection, Windows'

@@ -7,6 +7,17 @@ import helder.test.Test;
 // app in the background, the browser's tab hidden: those calls are their
 // targets', a device's or a browser's)
 function tests() {
+	describe("App's loop's end", () -> {
+		test("a repeating timer let go as the loop ends: the program ends with main, as a closed app quits", () -> {
+			var timer = new haxe.Timer(50);
+			timer.run = () -> {};
+			haxe.Timer.delay(() -> {}, 60000);
+			assert(haxe.EventLoop.main.hasEvents(true));
+			// (its last window closed, quit, or the system's Quit)
+			@:privateAccess App.ended();
+			equals(haxe.EventLoop.main.hasEvents(true), false);
+		});
+	});
 	describe("App's lifecycle", () -> {
 		test("out of sight and back, each told once", () -> {
 			var away = 0, back = 0;
