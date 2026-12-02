@@ -1094,6 +1094,38 @@ caught by interpreted code.
    Dynamic and the type test inline. Bench against QuickJS on the six
    programs above; the aim is within 2×.
 
+### Where it stands (2026-12-02, branch js-interp)
+
+Steps 1 and 2 are on branch js-interp (not dom): helder/js/eval
+(Lexer, Emitter, Parser, Resolve, Run, Eval; QuickJS's MIT notice in
+each ported file). The size lane's eval program holds it under 512 KB:
+253 KB of code native (Run 86, Parser 78, Resolve 27, Emitter 25, Lexer
+22), 272 KB wasm; the counter is unchanged. test262 --interp: 27,640 of
+29,220 (94.6%) of the built-ins in scope and test/language; what fails is
+mostly the runtime's (frozen built-ins' members, descriptors, Promise's
+combinators), direct eval's scopes (eval inside interpreted code is still
+the global one) and early errors not yet ported. Not there: sloppy code,
+`with`, modules (step 3).
+
+**For hxmc, the value model where it shows** (`sample` of the
+bytecode loop, macOS arm64; the lead deferred it to after the
+interpreter, nothing in the interpreter works around it):
+
+- A loop of number arithmetic (`s = s + i % 7`, 80M steps): the loop's
+  own code 56% of the samples; `Dyn.isOf` 14% (every `Std.isOfType` and
+  `Lib.isNumber` on a Dynamic is a call); `hx_box_float` 7% (a Float stored
+  in an `Array<Dynamic>`, the operand stack, is an allocation); the
+  collector's forwarding and write barrier 12% (those boxes, stored into
+  the stack array); `Seed.numeric` and `modulo` 10%. A number unboxed in a
+  Dynamic (NaN-boxing or a tagged word) and the type test inline would
+  remove the first three.
+- fib(35), calls: growing arrays 29% (`Boxes.arrGrow`, `hx_apush_slow`,
+  `grownCap`, `hx_aset_slow`, `storeConv`: a frame's locals and stack made
+  by push and grown by stores past their end), `Dyn.isOf` 7%, the frame
+  allocated. Sized arrays (`new Array` with a length, no growth) are the
+  interpreter's to do in step 4; the store conversion of a boxed Float
+  into `Array<Dynamic>` is hxmc's.
+
 ### The JIT, left open
 
 Nothing is built. What keeps it possible: bytecode as the one input, its
