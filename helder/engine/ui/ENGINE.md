@@ -974,7 +974,7 @@ no WebAssembly (`Main`: `!abi.wasm`), and the native tier is linux-x86_64
 alone. The limit found before, every callable known and built ahead, is
 that loaded code binds calls by symbol through the host table when it is
 loaded. There is a way around it: JavaScript needs only `Seed`'s entry
-points as symbols (about 250), everything else is reached through values
+points as symbols (179 today), everything else is reached through values
 (`JsFunction`), so a table of `Seed` alone, kept as roots, would do. That
 is a new mode in hxmc (a partial host) for a slower interpreter. Not
 worth it.
