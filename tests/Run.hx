@@ -15,7 +15,7 @@ using StringTools;
 //                                  headless's too; every failure listed at the end;
 //                                  -x <lane>: not that one, as headless -x typescript;
 //                                  -j <n>: n lanes at once, each its own process;
-//                                  -j alone: the machine's job slots)
+//                                  -j alone: as many as the cores)
 //   bun run test help              the lanes
 //
 // The lanes are in tests/lanes, a file per group; tests/README.md says what
@@ -68,9 +68,8 @@ class Run {
 		var i = args.indexOf("--jobs");
 		if (i < 0) i = args.indexOf("-j");
 		if (i >= 0) {
-			// (-j alone: the machine's job slots, helder.tools.cli.Slots; the cores' with no limit)
 			var n = Std.parseInt(args[i + 1] ?? "");
-			workerCount = jobs = n ?? (slots.count > 0 ? slots.count : cpus());
+			workerCount = jobs = n ?? cpus();
 			if (jobs < 1) {
 				Sys.stderr().writeString("--jobs must be positive\n");
 				Sys.exit(2);

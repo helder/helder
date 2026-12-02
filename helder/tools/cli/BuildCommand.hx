@@ -233,16 +233,7 @@ class BuildCommand {
 	static var warm:Null<BuildServer> = null;
 
 	@:coroutine public static function compile(words:Array<String>, server:Null<Compiler.CompileServer>):{ok:Bool, messages:String} {
-		var tool = Compiler.tool(), slot = Compiler.slot();
-		var r = try compileHeld(tool, words, server) catch (e:haxe.Exception) {
-			slot?.release();
-			throw e;
-		}
-		slot?.release();
-		return r;
-	}
-
-	@:coroutine static function compileHeld(tool:String, words:Array<String>, server:Null<Compiler.CompileServer>):{ok:Bool, messages:String} {
+		var tool = Compiler.tool();
 		if (server != null) return server.request(words, Sys.getCwd());
 		var w = warm;
 		if (w != null) {

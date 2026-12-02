@@ -4,7 +4,6 @@ import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import { takeShard } from '../shard.mjs';
-import { take, jobs as slots, HELD } from '../../helder/tools/cli/slots.mjs';
 import { cps } from '../../helder/tools/cli/roots.mjs';
 const helderCps = cps(process.cwd());
 // The TypeScript frontend's checks (bun run test typescript): every program
@@ -12,8 +11,7 @@ const helderCps = cps(process.cwd());
 // helder's compiler natively and as wasm32-wasi, their outputs compared; standards/
 // throw on a mismatch themselves; reject/ must fail with a diagnostic.
 // --shard i/n selects this machine's work. --jobs sets its local worker count
-// (by default the machine's job slots', at most 4: helder/tools/cli/slots.mjs);
-// each build and run takes a slot.
+// (by default the cores', at most 4).
 // (UTC, as CI's machines: node, the oracle, writes local times in the
 // machine's zone, a WASI program in UTC)
 process.env.TZ='UTC';
@@ -22,7 +20,7 @@ const args=process.argv.slice(2);
 const cssOnly = args[0] === '--css-modules'
 if (cssOnly) args.shift()
 const [partI,partN]=takeShard(args);
-const jobs=args[0]==='--jobs' ? Number(args[1]) : Math.max(1,Math.min(4,slots()||os.availableParallelism()));
+const jobs=args[0]==='--jobs' ? Number(args[1]) : Math.max(1,Math.min(4,os.availableParallelism()));
 if((args.length && (args[0]!=='--jobs' || args.length!==2)) || !Number.isSafeInteger(jobs) || jobs<1) {
     throw new Error('usage: run.mjs [--css-modules] [--shard i/n] [--jobs n]')
 }
@@ -57,7 +55,7 @@ const ir=run(`${dir}/ir-tests`,process.env.BLESS?['--write-golden']:[]);ok(ir,'I
 const tsc=['node_modules/typescript/bin/tsc','--ignoreConfig','--target','esnext','--strict','--skipLibCheck'];
 // (maxBuffer: definitions/pbr.ts prints every variant's shader text in four languages, past spawnSync's 1 MB)
 // (under a slot, its children under it too)
-function run(cmd,args,env) {const release=take();try {const r=spawnSync(cmd,args,{encoding:'utf8',timeout:120000,maxBuffer:64*1024*1024,env:{...process.env,...env,[HELD]:'1'}});if(r.error)throw r.error;return r;} finally {release?.();}}
+function run(cmd,args,env) {const r=spawnSync(cmd,args,{encoding:'utf8',timeout:120000,maxBuffer:64*1024*1024,env:{...process.env,...env}});if(r.error)throw r.error;return r;}
 // (util.inspect's symbol keys: Node 24 writes Symbol(k): v, earlier ones
 // [Symbol(k)]: v; helder's one way: both outputs written one way, so the
 // oracle's version does not matter)

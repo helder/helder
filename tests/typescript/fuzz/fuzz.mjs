@@ -9,7 +9,6 @@ import {Server} from './Server.mjs'
 import {Runner} from './Runner.mjs'
 import {Shrinker} from './Shrinker.mjs'
 import {emit} from './Program.mjs'
-import {wait} from '../../../helder/tools/cli/slots.mjs'
 
 // A differential fuzzer of helder's TypeScript (tests/typescript/fuzz,
 // README.md there): random well-typed programs run by node and by helder's
@@ -54,12 +53,10 @@ fs.mkdirSync(store, {recursive: true})
 const t0 = Date.now()
 const GRACE = 120
 const stats = {programs: 0, cases: 0, wasm: 0, typing: 0, findings: [], replayed: 0}
-// (each server under a slot of the machine's job limit while it runs)
 const workers = await Promise.all(Array.from({length: jobs}, async (_, k) => {
-  const release = await wait()
   const server = await Server.start(compiler, root)
   const runner = new Runner(server, path.join(out, `w${k}`), {lies})
-  return {server, runner, release}
+  return {server, runner}
 }))
 let next = only != null ? Number(only) : 0
 const last = only != null ? Number(only) + 1 : programs
@@ -91,7 +88,6 @@ function end(error) {
   clearInterval(sampler)
   for (const w of workers) {
     w.server.stop()
-    w.release?.()
   }
   if (error) console.error(error)
   report()
