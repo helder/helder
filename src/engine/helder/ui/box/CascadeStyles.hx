@@ -95,7 +95,8 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 		return css.computed(el).running();
 
 	public function svg(el:Element):Null<helder.ui.svg.Svg> {
-		DocumentView.useImages();
+		// (drawn, not read: an inline one links no SVG image reading)
+		DocumentView.useSvg();
 		return try helder.ui.svg.Svg.of(el, css) catch (_:Dynamic) null;
 	}
 

@@ -1668,6 +1668,13 @@ class DocumentView {
 		rasters = (url, options) -> BoxImages.data(url) != null ? BoxImages.raster(url) : options.image == null ? null : try options.image(url) catch (_:Dynamic) null;
 		pictures = (url, options) -> BoxImages.svg(url, options.load);
 		picker = ImageSource.pick;
+		useSvg();
+	}
+
+	// SVG drawn: an inline <svg>'s (its document's cascade, no parser) or an
+	// SVG image's (useImages, which reads them: XmlParser, a cascade of their own)
+	@:world.links("svg")
+	public static function useSvg() {
 		BoxImages.drawSvg = (v, p, x, y, w, h, c) -> {
 			// (on the screen an image, drawn once (SvgImages); a PDF's its paths)
 			var u = Std.downcast((p : Dynamic), UiPainter);
