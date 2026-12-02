@@ -127,6 +127,27 @@ function tests() {
 			page.update();
 			equals(doc.host.rects(box)[0], [8.0, 10.0, 120.0, 40.0]);
 		});
+		test("styles a restyle swapped let go: a window resized across a media query again and again keeps none of the old ones", () -> {
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = '<style>@media (max-width: 350px) { p { font-size: 20px } }</style>' + [for (k in 0...20) '<p>paragraph $k</p>'].join("");
+			page.update();
+			var inlines = @:privateAccess page.view.fonts.inlines;
+			// (the styles the font sets' lookups hold, both generations)
+			function held():Int
+				return Lambda.count({iterator: @:privateAccess inlines.byStyle.keys}) + Lambda.count({iterator: @:privateAccess inlines.olderStyle.keys});
+			function resizes(n:Int)
+				for (_ in 0...n) {
+					page.resize(300, 300);
+					page.update();
+					page.resize(400, 300);
+					page.update();
+				}
+			resizes(2);
+			var settled = held();
+			resizes(5);
+			assert(settled > 0);
+			equals(held(), settled);
+		});
 		test("a long document's paint order: what is seen and around it, not the whole document's, however it is asked for", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = [for (k in 0...30000) '<p>paragraph $k</p>'].join("");

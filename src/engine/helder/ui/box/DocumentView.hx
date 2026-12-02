@@ -1150,6 +1150,8 @@ class DocumentView {
 			}
 			redo = done ? (redo > LAYOUT ? redo : LAYOUT) : TREE;
 		}
+		// (styles swapped: the font sets' lookups by style made older, or they keep the old styles)
+		if (swaps.keys().hasNext()) fonts.inlines.restyled();
 		return redo;
 	}
 

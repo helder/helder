@@ -39,8 +39,11 @@ class InlineFonts {
 	// the shaper of these sets (its cache keyed by their numbers: another InlineFonts' would collide)
 	public final shaper:InlineShaper;
 	final byKey = new Map<String, Int>();
-	final byStyle = new haxe.ds.ObjectMap<InlineStyle, Int>();
-	final bySource = new haxe.ds.ObjectMap<{}, Int>();
+	var byStyle = new haxe.ds.ObjectMap<InlineStyle, Int>();
+	var bySource = new haxe.ds.ObjectMap<{}, Int>();
+	// (the lookups before the last restyle: one asked for again moved back, the rest let go at the next)
+	var olderStyle = new haxe.ds.ObjectMap<InlineStyle, Int>();
+	var olderSource = new haxe.ds.ObjectMap<{}, Int>();
 	final sets:Array<FontSet> = [];
 	final ascents:Array<Float> = [];
 	final descents:Array<Float> = [];
@@ -69,9 +72,14 @@ class InlineFonts {
 		// (each style object once: styles are interned, so most are seen again; the key only for a style not seen)
 		var known = byStyle.get(style);
 		if (known == null) {
-			// (another style of the same font's: a box's in a block of another width)
-			known = bySource.get(style.fontSource());
-			if (known != null) byStyle.set(style, known);
+			// (another style of the same font's: a box's in a block of another width; or one asked for before the
+			// last restyle)
+			var source = style.fontSource();
+			known = bySource.get(source) ?? olderStyle.get(style) ?? olderSource.get(source);
+			if (known != null) {
+				byStyle.set(style, known);
+				bySource.set(source, known);
+			}
 		}
 		if (known != null) {
 			lastStyle = style;
@@ -141,6 +149,22 @@ class InlineFonts {
 	public function forget() {
 		byStyle.clear();
 		bySource.clear();
+		olderStyle.clear();
+		olderSource.clear();
+		lastStyle = null;
+	}
+
+	// Styles swapped for others (a restyle): the lookups made since the last one older, those before it let go,
+	// so the styles swapped out are not kept (a window resized across its sheets' media queries kept each one's,
+	// 9 MB a resize of the HTML Standard's); one still in use moved back when asked for, its key not made again.
+	public function restyled() {
+		var s = olderStyle, o = olderSource;
+		olderStyle = byStyle;
+		olderSource = bySource;
+		s.clear();
+		o.clear();
+		byStyle = s;
+		bySource = o;
 		lastStyle = null;
 	}
 
@@ -149,6 +173,8 @@ class InlineFonts {
 		fallbackSets.clear();
 		byStyle.clear();
 		bySource.clear();
+		olderStyle.clear();
+		olderSource.clear();
 		// (numbers never given twice: the shaper's cache keeps the old ones' words)
 		base += sets.length;
 		sets.resize(0);

@@ -993,6 +993,25 @@ the same growth after its interactions: the HTML Standard's live heap 665
 cheap and independent of the rest: let go of runs outside a window
 around the viewport (they are remade from lazyContent on the next
 glyphs()), and bound the made runs.
+*Done (dcf5fcb2c and after):*
+- The made runs are capped at Fragments.keep, 16,384.
+- The "75 MB not broken down" was a long document's paint order made
+  over the whole document whenever it was read before a paint set a
+  window: about a million steps, kept by both orders' arrays. It now
+  takes a window around the viewport (DocumentView.seen).
+- PaintOrder's contexts by fragment are a map.
+- Scrolled through and back: 575 -> 594 MB, and a second pass adds 0.
+- A resize leaked: InlineFonts' lookups by style kept every style a
+  restyle swapped out, about 9 MB a resize of the HTML Standard. They
+  are now two generations (InlineFonts.restyled), so what isn't asked
+  for again is let go at the next restyle.
+- Each interaction phase of the perf lane, alone and repeated on the
+  HTML Standard (live after a full collection, from 583 MB after load),
+  levels off. These are bounded, not leaks:
+  - thumb: 622, 633, 635, 635 (paint's paragraphs and runs around
+    where the drag ends);
+  - hover: 635, 635, 635;
+  - resize: 640, 658, 659 (it was 645, 672, 679, 688).
 *What the 327 MB of layout is still needed for once lines are built and
 painted* (the census above):
 - InlineContent, about 170 MB of packed arrays plus 14 MB of objects
