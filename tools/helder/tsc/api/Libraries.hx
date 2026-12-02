@@ -26,8 +26,9 @@ using StringTools;
 //
 // and its library.json's "typescript" ({jsx, renderers, references,
 // internal, packages}: what the module adds that is no type's). Only the
-// modules whose text has the marker are typed. Its declarations' file is
-// the root's haxe.d.ts.
+// modules whose text has the marker are typed. Its declarations are written
+// into helder's cache (Generator.dir), what a build and the content mapper
+// answer for the root's index.helder.
 class Libraries {
 	public static inline var PACK = "helder.lib";
 
@@ -91,7 +92,7 @@ class Libraries {
 						types.push(path(qualified(e.module, e.pack, e.name)));
 					case _:
 				}
-		var meta:Metadata = [{name: ":typescript", params: [macro $v{"helder/" + name}, macro "haxe.d.ts"], pos: Context.currentPos()}];
+		var meta:Metadata = [{name: ":typescript", params: [macro $v{"helder/" + name}], pos: Context.currentPos()}];
 		function add(n:String, es:Array<Expr>)
 			if (es.length > 0) meta.push({name: n, params: es, pos: Context.currentPos()});
 		add(":typescript.classes", classes);
@@ -103,7 +104,7 @@ class Libraries {
 		add(":typescript.jsx", [for (p in strings(ts.jsx)) macro $i{p}]);
 		add(":typescript.renderers", [for (p in strings(ts.renderers)) path(p)]);
 		meta.push({name: ":build", params: [macro helder.tsc.api.Manifest.build()], pos: Context.currentPos()});
-		// (placed at the root's library.json: its declarations' file is written beside it)
+		// (placed at the root's library.json: the module's root)
 		var at = Context.makePosition({file: Path.join([FileSystem.fullPath(root), "library.json"]), min: 0, max: 0});
 		return {pack: PACK.split("."), name: className(name), pos: at, meta: meta, kind: TDClass(), fields: []};
 	}

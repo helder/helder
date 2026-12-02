@@ -36,11 +36,11 @@ import {Device} from "helder/gfx";
 //   const bytes = new Uint8Array(32);
 //   Glow.apply(orb, {glow: bytes});          // orb.shader, its block
 //   Glow.params.glow.write({color: vec4(1, 0.5, 0.2, 1), time: vec4(t, 0, 0, 0)}, bytes);
-import {Script, MaterialShader, type Material} from '../../haxe';
+import {Script, MaterialShader, type Material} from '../../index.helder';
 import {UniformWriter, TextureSlot} from "helder/gfx";
 import type {Params, Slots, SlotsDef, ShaderCode, VertexBufferLayout, UniformBlock, TextureBinding} from "helder/gfx";
 import type {Mat4, Quat, Vec3} from "helder/core";
-import type { World } from '../../haxe';
+import type { World } from '../../index.helder';
 
 
 export {
@@ -53,7 +53,7 @@ export {
   RaycastOptions, Raycaster, Bvh, Text3D, ClusteredLights, Clusters, Lod,
   InstanceCulling, Environment, Sh, LightProbe, ProbeGrid, ReflectionProbe,
   Probes, Lightmap, Lightmaps, AreaLights, InputMap, Bindings, FixedStep, Aabb, CameraRay
-} from '../../haxe'
+} from '../../index.helder'
 export {Device, Encoder} from 'helder/gfx'
 export type {Feature, Texture} from 'helder/gfx'
 export {Surface, Window, App, Event} from 'helder/app'
@@ -67,7 +67,7 @@ export type {
   SsaoOptions, SsrOptions, TaaOptions, Text3DOptions, TextGeometryOptions,
   ToonOptions, TorusKnotOptions, TorusOptions, TubeOptions, ToneMap, Antialias, DofMode, LineUnits, LineJoin, LineCap,
   LightKind, LightmapMode, SpriteMode, MaterialBlend
-} from '../../haxe'
+} from '../../index.helder'
 export {
 	pbr, pbrColor, pbrAlpha, pbrNormal, pbrRoughness, pbrMetalness, pbrEmissive, pbrPosition, pbrDirect, pbrIndirect, reflectance, litSurface, daylight,
 	sunLight, localLight, ambientAt, physicalDirect, physicalIndirect, physicalMetalness, physicalRoughness, physicalEmissive, uvSetOf, layerMap, iorF0,

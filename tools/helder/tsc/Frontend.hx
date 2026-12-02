@@ -58,6 +58,7 @@ class Frontend implements helder.compiler.Plugin {
 		try {
 			// (helder's declaration files as its Haxe types make them, before tsgo reads them)
 			Generator.ensure(source());
+			Project.libraries = Generator.dir(source());
 			phase("declarations");
 			var root = core.Define.rawDefinedValueSafe(com.defines, "helder.root", "");
 			project = Project.check(entry, Path.join([source(), "helder/typescript/globals.d.ts"]), root == "" ? Sys.getCwd() : root, p -> api = new Api(p));

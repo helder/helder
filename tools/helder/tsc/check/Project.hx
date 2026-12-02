@@ -74,7 +74,24 @@ class Project {
 		return s.size + "@" + s.mtime.getTime();
 	}
 
-	static function snapshot(tsgo:Tsgo, key:String, roots:Array<String>, options:Dynamic, css:CssModules):{snapshot:Int, project:Dynamic} {
+	// helder's libraries' declarations (helder.tsc.Generator.dir): set by the
+	// frontend before a check; each laid over its root's index.helder
+	public static var libraries:Null<String> = null;
+
+	// (each library root's index.d.helder.ts: what tsgo reads for its index.helder)
+	static function libraryFiles(globals:String):Dynamic {
+		var out:Dynamic = {};
+		if (libraries == null) return out;
+		for (r in helder.compiler.Roots.roots(haxe.io.Path.directory(haxe.io.Path.directory(haxe.io.Path.directory(globals))))) {
+			var m:Dynamic = try haxe.Json.parse(sys.io.File.getContent('$r/library.json')) catch (_:Dynamic) null;
+			if (m == null) continue;
+			var file = haxe.io.Path.join([libraries, (m.name : String).split("/").join("_") + ".d.ts"]);
+			if (sys.FileSystem.exists(file)) Reflect.setField(out, haxe.io.Path.join([haxe.io.Path.normalize(sys.FileSystem.fullPath(r)), "index.d.helder.ts"]), sys.io.File.getContent(file));
+		}
+		return out;
+	}
+
+	static function snapshot(tsgo:Tsgo, key:String, roots:Array<String>, options:Dynamic, css:CssModules, mapped:Dynamic):{snapshot:Int, project:Dynamic} {
 		var previous = last;
 		last = null;
 		if (previous != null && previous.key == key) {
@@ -92,7 +109,9 @@ class Project {
 		}
 		if (previous != null) tsgo.call("release", {snapshot: previous.snapshot});
 		var params:Dynamic = {createPrograms: [{rootFiles: roots, compilerOptions: options}]};
-		if (css.revision > 0) params.fileSystem = {kind: "layer", files: css.overlay};
+		var files:Dynamic = Reflect.copy(mapped);
+		for (f in Reflect.fields(css.overlay)) Reflect.setField(files, f, Reflect.field(css.overlay, f));
+		if (Reflect.fields(files).length > 0) params.fileSystem = {kind: "layer", files: files};
 		var r:Dynamic = tsgo.call("createSnapshot", params);
 		// (a project is named by its handle since 7.1's nightlies of November 2026, by its id before)
 		var p:Dynamic = r.projects[0];
@@ -107,7 +126,8 @@ class Project {
 		if (!sys.FileSystem.exists(absolute)) throw path + ": TSHX002: input file not found";
 		var options = Config.options(tsgo, absolute, haxe.io.Path.join([haxe.io.Path.directory(globals), "tsconfig.json"]), relative, f -> config = f);
 		options.allowArbitraryExtensions = true;
-		var base = absolute + "\n" + haxe.Json.stringify(options);
+		var mapped = libraryFiles(globals);
+		var base = absolute + "\n" + haxe.Json.stringify(options) + "\n" + haxe.crypto.Md5.encode(haxe.Json.stringify(mapped));
 		// (a package's implementation is one of the program's roots, as an
 		// allowJs file is: the last build's roots tried first)
 		var roots = last != null && last.base == base ? last.roots : [absolute, globals];
@@ -126,7 +146,7 @@ class Project {
 		}
 		try {
 			while (true) {
-				at = snapshot(tsgo, key(), roots, options, css);
+				at = snapshot(tsgo, key(), roots, options, css, mapped);
 				var revision = css.revision;
 				var needed = walk(tsgo, tables, cast at, absolute, globals, options);
 				if (revision == css.revision && needed.join("\n") == roots.join("\n")) break;
@@ -151,8 +171,8 @@ class Project {
 	// (the files walk parsed, by name: a specifier's node is the key of modules)
 	var parsed:Map<String, SourceFile> = [];
 
-	static function declaration(file:String):Bool
-		return ~/\.d\.[cm]?ts$/.match(file) || StringTools.endsWith(file, ".d.css.ts");
+	public static function declaration(file:String):Bool
+		return ~/\.d\.[cm]?ts$/.match(file) || StringTools.endsWith(file, ".d.css.ts") || StringTools.endsWith(file, ".d.helder.ts") || StringTools.endsWith(file, ".d.hx.ts");
 
 	static function script(file:String):Bool
 		return ~/\.[cm]?jsx?$/.match(file);
@@ -298,7 +318,7 @@ class Project {
 							if (r != null && r.resolvedFileName != null) modules.set(specifier, r.resolvedFileName);
 						}
 						var target = modules.get(specifier);
-						if (target != null && StringTools.endsWith(target, ".d.ts") && !seen.exists(target)) {
+						if (target != null && declaration(target) && !seen.exists(target)) {
 							seen.set(target, true);
 							pending.push(target);
 						}

@@ -17,6 +17,14 @@ using StringTools;
 // a program's own modules, their declaration classes and class paths given.
 class Generator {
 	public static inline var DEFINE = "helder.declarations";
+	// (where the libraries' declarations are written: dir(source))
+	public static inline var OUT = "helder.declarations.out";
+
+	// helder's libraries' declarations, by library (core.d.ts, js_platform.d.ts...):
+	// in helder's cache, by its sources' path; what a build lays over each
+	// root's index.helder for tsgo, and what helder's content mapper answers
+	public static function dir(source:String):String
+		return Path.join([helder.compiler.Compiler.cache(), "declarations", haxe.crypto.Md5.encode(FileSystem.fullPath(source)).substr(0, 16) + ".d"]);
 
 	// helder's modules (each written, or typed, `known`, so that what they
 	// declare is named as in their own files: a few modules' files are then
@@ -40,7 +48,7 @@ class Generator {
 		function list(l:Array<String>)
 			return "[" + l.map(m -> haxe.Json.stringify(m)).join(", ") + "]";
 		var call = 'helder.tsc.api.Declarations.write(${list(modules)}, $check, ${list(MODULES)})';
-		var args = ["-D", "hxmc.markup-braces", "-D", DEFINE + "=" + (stamp ?? "1"), "-D", "message.reporting=classic"];
+		var args = ["-D", "hxmc.markup-braces", "-D", DEFINE + "=" + (stamp ?? "1"), "-D", OUT + "=" + dir(source), "-D", "message.reporting=classic"];
 		args = args.concat(Roots.cps(source));
 		for (cp in cps) args = args.concat(["-cp", cp]);
 		return args.concat(["--macro", call, "--no-output", "--custom-target", "hxmc=" + Path.join([source, "..", "bin", "declarations"])]);
@@ -48,13 +56,12 @@ class Generator {
 
 	// A TypeScript build's start: helder's declaration files written again
 	// when its stamp is stale (in helder's cache, by its sources' path), by
-	// this compiler run on them; never into a package installed (under
-	// node_modules: it ships them made). A program's own modules are not
+	// this compiler run on them (a package installed's too: written into the
+	// cache, never into the package). A program's own modules are not
 	// (tests/view's TestTypeScript: their class paths are its build's).
 	public static function ensure(source:String) {
 		#if (hxmc.target != "wasm32-wasi")
 		var src = FileSystem.fullPath(source);
-		if (~/[\/\\]node_modules[\/\\]/.match(src + "/")) return;
 		var stamp = Path.join([helder.compiler.Compiler.cache(), "declarations", haxe.crypto.Md5.encode(src).substr(0, 16)]);
 		if (Stamp.fresh(stamp, header())) return;
 		var p = new sys.io.Process(Sys.programPath(), command(src, MODULES, false, [], stamp));

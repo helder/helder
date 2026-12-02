@@ -63,8 +63,12 @@ class Declarations {
 		var stale = [];
 		for (m in api.modules) {
 			if (decls.indexOf(m.decl) < 0) continue;
+			// (a library's: in helder's cache, where helder's builds and its content mapper read it, Generator.dir)
+			var library = StringTools.startsWith(m.decl, Libraries.PACK + ".");
+			if (library && check) continue;
 			var text = module(api, m);
-			var file = haxe.io.Path.join([m.dir, m.file]);
+			var file = library ? haxe.io.Path.join([Context.definedValue("helder.declarations.out"), m.name.substr("helder/".length).split("/").join("_") + ".d.ts"]) : haxe.io.Path.join([m.dir, m.file]);
+			if (library) sys.FileSystem.createDirectory(haxe.io.Path.directory(file));
 			var old = sys.FileSystem.exists(file) ? sys.io.File.getContent(file) : null;
 			if (old == text) continue;
 			if (check) stale.push(file) else {

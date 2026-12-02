@@ -19,19 +19,19 @@
       "types": "./src/core/index.ts"
     },
     "./web": {
-      "types": "./src/web/haxe.d.ts"
+      "types": "./src/web/index.helder"
     },
     "./gfx": {
       "types": "./src/gfx/index.ts"
     },
     "./engine": {
-      "types": "./src/engine/haxe.d.ts"
+      "types": "./src/engine/index.helder"
     },
     "./app": {
-      "types": "./src/app/haxe.d.ts"
+      "types": "./src/app/index.helder"
     },
     "./pdf": {
-      "types": "./src/pdf/haxe.d.ts"
+      "types": "./src/pdf/index.helder"
     },
     "./js": {
       "types": "./src/js/index.ts"

@@ -43,7 +43,7 @@ class Frontend extends ApiCalls {
 	// (a declaration file's: helder's API, which the program calls through its manifest)
 	function declared(specifier:Node):Bool {
 		var name = src.resolve(specifier);
-		return name != null && StringTools.endsWith(name, ".d.ts");
+		return name != null && helder.tsc.check.Project.declaration(name);
 	}
 
 	function targetModule(specifier:Node):Module {
