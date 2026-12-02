@@ -18,6 +18,7 @@ class Phase {
 	var pause0 = 0.0;
 	var records0 = 0;
 	var alloc0 = 0.0;
+	var main0 = 0.0;
 	var composited0 = 0;
 	var uncovered0 = 0;
 
@@ -34,6 +35,7 @@ class Phase {
 		pause0 = hxmc.GcStats.totalPause();
 		records0 = PerfWindow.recordCount();
 		alloc0 = hxmc.GcStats.bytesAllocated();
+		main0 = hxmc.GcStats.threadBytesAllocated();
 		if (c != null) {
 			composited0 = c.count;
 			uncovered0 = c.uncovered;
@@ -74,6 +76,8 @@ class Phase {
 			paused: PerfWindow.ms(hxmc.GcStats.totalPause() - pause0),
 			longestPause: PerfWindow.longest(records0),
 			allocatedMB: PerfWindow.mb(hxmc.GcStats.bytesAllocated() - alloc0),
+			// (the program's own thread's: the others' count their buffers whole in allocatedMB, the compositor's)
+			mainMB: PerfWindow.mb(hxmc.GcStats.threadBytesAllocated() - main0),
 			rssMB: rss,
 			composited: c == null ? 0 : c.count - composited0,
 			blank: c == null ? 0 : c.uncovered - uncovered0,

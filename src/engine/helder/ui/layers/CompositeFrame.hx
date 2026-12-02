@@ -175,6 +175,18 @@ class CompositeFrame {
 		return d;
 	}
 
+	// (shift at offsets within their ranges: a stretch past an edge shows what is at it, stretched, not what is
+	// past it)
+	function within(f:Int, now:Array<Float>, x:Bool):Float {
+		var d = 0.0;
+		while (f >= 0) {
+			var k = 2 * f + (x ? 0 : 1), r = 4 * f + (x ? 0 : 2);
+			d += offsets[k] - Math.max(ranges[r], Math.min(ranges[r + 1], now[k]));
+			f = parents[f];
+		}
+		return d;
+	}
+
 	// (where frame f's thumb along x starts at its offset v, as Scrolling.thumb does, unstretched)
 	inline function thumbAt(f:Int, x:Bool, v:Float):Float {
 		var o = f * 10 + (x ? 0 : 5), max = bars[o + 3];
@@ -324,11 +336,11 @@ class CompositeFrame {
 	function bare(g:Int, now:Array<Float>, slack:Float):Bool {
 		var d = groupData, s = scale, T = helder.ui.draw.Renderer.TILE;
 		var o = g * GROUP, f = Std.int(d[o]), c = Std.int(d[o + 1]);
-		var cdx = c >= 0 ? shift(c, now, true) * s : 0.0, cdy = c >= 0 ? shift(c, now, false) * s : 0.0;
+		var cdx = c >= 0 ? within(c, now, true) * s : 0.0, cdy = c >= 0 ? within(c, now, false) * s : 0.0;
 		var cx0 = Math.max(d[o + 2] + cdx, 0), cy0 = Math.max(d[o + 3] + cdy, 0);
 		var cx1 = Math.min(d[o + 4] + cdx, width), cy1 = Math.min(d[o + 5] + cdy, height);
 		if (cx1 <= cx0 || cy1 <= cy0) return false;
-		var fx = (d[o + 12] + shift(f, now, true) - d[o + 10]) * s, fy = (d[o + 13] + shift(f, now, false) - d[o + 11]) * s;
+		var fx = (d[o + 12] + within(f, now, true) - d[o + 10]) * s, fy = (d[o + 13] + within(f, now, false) - d[o + 11]) * s;
 		var first = tileAt[g], last = g + 1 < tileAt.length ? tileAt[g + 1] : Std.int(tiles.length / 2);
 		for (j in Math.floor((cy0 + slack - fy) / T)...Math.ceil((cy1 - slack - fy) / T))
 			for (i in Math.floor((cx0 + slack - fx) / T)...Math.ceil((cx1 - slack - fx) / T)) {
@@ -409,7 +421,7 @@ class CompositeFrame {
 	// (group g's tiles where they fall now, cut to its clip and the frame, as helder.ui.draw.Renderer.drawTiles cuts them)
 	function tileGroup(g:Int, now:Array<Float>, out:Bytes) {
 		var d = groupData, o = g * GROUP, f = Std.int(d[o]), c = Std.int(d[o + 1]), s = scale, T = helder.ui.draw.Renderer.TILE;
-		var cdx = c >= 0 ? shift(c, now, true) * s : 0.0, cdy = c >= 0 ? shift(c, now, false) * s : 0.0;
+		var cdx = c >= 0 ? within(c, now, true) * s : 0.0, cdy = c >= 0 ? within(c, now, false) * s : 0.0;
 		if (snap) {
 			cdx = Math.fround(cdx);
 			cdy = Math.fround(cdy);

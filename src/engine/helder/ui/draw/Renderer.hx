@@ -546,8 +546,8 @@ class Renderer implements TextureCanvas {
 	// it moves by fractions of one, as browsers snap scroll offsets; drawn
 	// again where it comes to rest. Those in view are drawn the frame they
 	// come into it, those next to it after (PREFETCH a frame at rest, one
-	// moving), but where all of those in view are missing while it moves,
-	// replayed; a rounded clip's corners replayed; past tileBudget,
+	// moving), but where more than half of those in view are missing while
+	// it moves, replayed; a rounded clip's corners replayed; past tileBudget,
 	// those longest unseen and farthest go first
 	public var tiles = false;
 	public var tileBudget = 96 << 20;
@@ -556,6 +556,9 @@ class Renderer implements TextureCanvas {
 	public var rastered(default, null) = 0;
 	public static inline var TILE = 512;
 	static inline var PREFETCH = 2;
+	// (tiles evicted kept for others, their textures with them)
+	static inline var SPARE = 8;
+	final spare:Array<LayerTile> = [];
 	static inline var MISSING = 2;
 	final tiled = new haxe.ds.ObjectMap<Layer, LayerTiles>();
 	final tileWalk = new Walk();
@@ -630,7 +633,7 @@ class Renderer implements TextureCanvas {
 			a = 2 * Math.ceil(Math.max(Math.max(clipR0, clipR1), Math.max(clipR2, clipR3))) + 2;
 			if (2 * a > clipX1 - clipX0 || 2 * a > clipY1 - clipY0) return false;
 		}
-		// (moving onto what it has no tiles of, as a scrollbar's drag does each frame: drawn in place, once, not
+		// (moving onto what it has few tiles of, as a scrollbar's drag does each frame: drawn in place, once, not
 		// into each of the tiles it would need; its tiles drawn where it rests)
 		if (l.moving) {
 			var missing = 0;
@@ -639,7 +642,7 @@ class Renderer implements TextureCanvas {
 					var k = t.get(i, j);
 					if (k == null || !k.valid(l)) missing++;
 				}
-			if (missing > MISSING && missing == (i1 - i0) * (j1 - j0)) {
+			if (missing > MISSING && 2 * missing > (i1 - i0) * (j1 - j0)) {
 				// (the compositor's frame the same: not its tiles, which are elsewhere)
 				t.replayed = frames;
 				return false;
@@ -754,7 +757,9 @@ class Renderer implements TextureCanvas {
 	function raster(l:Layer, t:LayerTiles, i:Int, j:Int):LayerTile {
 		var k = t.get(i, j);
 		if (k == null) {
-			k = new LayerTile(i, j);
+			// (one evicted reused, its texture and batch: a scrollbar's drag brings new tiles each frame)
+			k = spare.pop();
+			if (k == null) k = new LayerTile(i, j) else k.move(i, j);
 			t.put(k);
 			tileBytes += TILE * TILE * 4;
 		}
@@ -860,9 +865,15 @@ class Renderer implements TextureCanvas {
 			for (t in tiled)
 				for (k in t.tiles.copy())
 					if (k.frame < frames - 1) {
-						t.remove(k, device);
+						t.remove(k);
+						k.group.free(device);
 						tileBytes -= TILE * TILE * 4;
 					}
+		if (all) {
+			for (k in spare)
+				k.group.free(device);
+			spare.resize(0);
+		}
 		while (tileBytes > tileBudget) {
 			var worst:Null<LayerTile> = null, from:Null<LayerTiles> = null;
 			for (t in tiled)
@@ -872,7 +883,8 @@ class Renderer implements TextureCanvas {
 						from = t;
 					}
 			if (worst == null) break;
-			from.remove(worst, device);
+			from.remove(worst);
+			if (spare.length < SPARE) spare.push(worst) else worst.group.free(device);
 			tileBytes -= TILE * TILE * 4;
 		}
 	}
@@ -2256,10 +2268,9 @@ private class LayerTiles {
 		for (k in tiles)
 			k.content = -1;
 
-	public function remove(k:LayerTile, device:Device) {
+	public function remove(k:LayerTile) {
 		at.remove(key(k.i, k.j));
 		tiles.remove(k);
-		k.group.free(device);
 	}
 
 	public function free(device:Device) {
@@ -2271,8 +2282,8 @@ private class LayerTiles {
 }
 
 private class LayerTile {
-	public final i:Int;
-	public final j:Int;
+	public var i(default, null):Int;
+	public var j(default, null):Int;
 	public final group = new Group();
 	// (what its layer painted, the layer's record, when drawn into; whether all of it was recorded then)
 	public var content = -1;
@@ -2290,6 +2301,13 @@ private class LayerTile {
 
 	public inline function valid(l:Layer):Bool
 		return content == l.content && (whole || stamp == l.stamp);
+
+	// (another place's, drawn into before it is drawn)
+	public function move(i:Int, j:Int) {
+		this.i = i;
+		this.j = j;
+		content = stamp = -1;
+	}
 }
 
 // (an image's texture: its own (page -1), or a page's, its place x, y in it)

@@ -76,6 +76,26 @@ function tests() {
 			t.f.fit();
 			@:privateAccess equals(t.f.reach, [0.0, 0.0, -300.0, 468.0]);
 		});
+		test("a stretch past the document's end shows its end, not a strip of nothing", () -> {
+			var f = new CompositeFrame(), l = new helder.ui.draw.Layer(null, true);
+			@:privateAccess {
+				// (a 1536 px document scrolled to its end, 768, its tiles all of it)
+				l.frame[1] = 768;
+				l.frame[3] = 768;
+				for (k in 14...18) l.frame[k] = k % 2 == 0 ? -1e300 : 1e300;
+				f.width = 1024;
+				f.height = 768;
+				var top = f.frameOf(l, -1);
+				f.groups.push(0);
+				f.tileAt.push(0);
+				for (v in [top, -1, 0, 0, 1024, 768, 0, 0, 0, 0, 0, 0, 0, -768, 1, 0]) f.groupData.push(v);
+				for (j in 0...3) for (i in 0...2) {
+					f.tiles.push(i);
+					f.tiles.push(j);
+				}
+			}
+			equals([f.uncovered([0, 768]), f.uncovered([0, 800])], [false, false]);
+		});
 		test("no offset within the reach is shown blank", () -> {
 			var t = frame(), blank = 0;
 			t.f.fit();
