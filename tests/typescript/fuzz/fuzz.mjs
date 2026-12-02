@@ -66,31 +66,37 @@ const last = only != null ? Number(only) + 1 : programs
 const done = () => next >= last || (seconds && Date.now() - t0 > seconds * 1000)
 
 console.log(`typescript fuzz: seed ${seed}${lies ? ', lies' : ''}, ${perProgram} cases a program, ${jobs} servers${seconds ? `, ${seconds} s` : `, ${last - next} programs`} (HELDER_PROPERTY_SEED=${seed} replays it)`)
-// (a timed run ends at its time and a grace, whatever is in flight: its time was looked at between programs alone, and
-// a cold server's first build on a CI runner ran past the job's 30 minutes)
 // (the machine's memory as it runs: a runner stopped mid-run says nothing else)
 const sampler = setInterval(() => console.log(`typescript fuzz: ${Math.round((Date.now() - t0) / 1000)} s: ${memory()}`), 15000)
-let overtime = false
+sampler.unref()
+// (a timed run ends at its time and a grace, whatever is in flight: its
+// time was looked at between programs alone, and a cold server's first
+// build on a CI runner ran past the job's 30 minutes. It ends here: a
+// request to a server stopped may never settle)
 const stopAt = seconds ? setTimeout(() => {
-  overtime = true
   console.log(`typescript fuzz: ${seconds + GRACE} s: stopped, what was in flight left`)
-  for (const w of workers) w.server.stop()
+  end(null)
 }, (seconds + GRACE) * 1000) : null
+let error = null
 try {
   await replay(workers[0])
   await Promise.all(workers.map(w => work(w)))
 } catch (e) {
-  if (!overtime) throw e
-} finally {
+  error = e
+}
+end(error)
+
+function end(error) {
   if (stopAt) clearTimeout(stopAt)
   clearInterval(sampler)
   for (const w of workers) {
     w.server.stop()
     w.release?.()
   }
+  if (error) console.error(error)
+  report()
+  process.exit(error || stats.findings.length ? 1 : 0)
 }
-report()
-process.exit(stats.findings.length ? 1 : 0)
 
 async function work({runner}) {
   while (!done()) {
