@@ -1,4 +1,4 @@
-// a program's own Haxe module, imported (helder.tsc.check.HaxeModules; an
+// a program's own Haxe module, imported (helder.tools.tsc.check.HaxeModules; an
 // editor's, helder's content mapper)
 import {Score, double} from './game/Score.hx'
 

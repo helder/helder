@@ -1,15 +1,15 @@
-import helder.dom.Dom;
-import helder.dom.Element;
-import helder.text.TextLayout;
-import helder.ui.flow.InlineBasicStyle;
-import helder.ui.flow.InlineConstraints;
-import helder.ui.flow.InlineContent;
-import helder.ui.flow.InlineFonts;
-import helder.ui.flow.InlineLayout;
-import helder.ui.flow.InlineShaper;
+import helder.engine.dom.Dom;
+import helder.engine.dom.Element;
+import helder.engine.text.TextLayout;
+import helder.engine.ui.flow.InlineBasicStyle;
+import helder.engine.ui.flow.InlineConstraints;
+import helder.engine.ui.flow.InlineContent;
+import helder.engine.ui.flow.InlineFonts;
+import helder.engine.ui.flow.InlineLayout;
+import helder.engine.ui.flow.InlineShaper;
 import sys.io.File;
 
-// helder.ui.flow's inline layout on the text of every <p> of a page (bench
+// helder.engine.ui.flow's inline layout on the text of every <p> of a page (bench
 // inline: the HTML Standard), natively, in Inter at 16px: each paragraph's
 // content built (white space, bidi, opportunities, shaping) and laid out at
 // 700px, with the shaped-word cache empty (cold) and full (warm), then laid
@@ -22,7 +22,7 @@ class InlineBench {
 	static function main() {
 		var args = Sys.args();
 		var runs = Std.parseInt(args[1]) ?? 5;
-		helder.text.SystemFonts.get().add(File.getBytes("src/engine/helder/text/fonts/Inter.ttf"));
+		helder.engine.text.SystemFonts.get().add(File.getBytes("helder/engine/text/fonts/Inter.ttf"));
 		var doc = Dom.parse(File.getContent(args[0]));
 		var texts = [for (p in paragraphs(doc.documentElement)) p.textContent];
 		texts = [for (t in texts) if (StringTools.trim(t) != "") t];

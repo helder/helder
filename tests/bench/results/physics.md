@@ -1,6 +1,6 @@
 # Physics without garbage: before and after
 
-The README's "An allocation-free core", for helder.physics: a step
+The README's "An allocation-free core", for helder.scene.physics: a step
 allocated 45-570 KB on the GC heap (baseline.md: 330 KB for 200 crates);
 it now allocates nothing once its buffers have grown to the world's size
 (6be57d0). The same numbers bit for bit: PhysicsCheck unchanged (its

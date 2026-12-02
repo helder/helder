@@ -1,4 +1,4 @@
-import helder.os.*;
+import helder.app.os.*;
 
 // The screen of a phone, without a GPU (CI's emulator and simulator jobs:
 // tests/pack/android.sh and ios.sh read its lines, logcat's and simctl's):

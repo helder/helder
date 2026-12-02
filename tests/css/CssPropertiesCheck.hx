@@ -1,9 +1,9 @@
 import haxe.DynamicAccess;
-import helder.css.Css;
-import helder.css.CssCascade;
-import helder.css.CssSheet;
-import helder.css.CssSyntax;
-import helder.dom.Dom;
+import helder.core.css.Css;
+import helder.engine.css.CssCascade;
+import helder.engine.css.CssSheet;
+import helder.engine.css.CssSyntax;
+import helder.engine.dom.Dom;
 import sys.FileSystem;
 import sys.io.File;
 

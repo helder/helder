@@ -3,7 +3,7 @@
 // what it reads before its first await tracked), a run superseded is
 // cancelled (its pending await throws an AbortError, its finally blocks
 // run, the async call it awaits cancelled with it), writes after an await
-// commit at the end of the loop's turn (helder.async's loop, which runs the
+// commit at the end of the loop's turn (helder.core.async's loop, which runs the
 // program's timers and promises).
 import {signal, memo, effect, flush} from "helder/app";
 

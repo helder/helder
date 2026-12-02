@@ -1,4 +1,4 @@
-import helder.dev.Keep;
+import helder.app.dev.Keep;
 
 // keep(key, () -> initial) in Haxe: kept.ts prints the same.
 class Kept {

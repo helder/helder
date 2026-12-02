@@ -31,7 +31,7 @@ class Inject {
 	}
 
 	// every `every` seconds for ms, each sent's time (haxe.Timer.stamp) to sent
-	public static function start(w:helder.os.Window, ms:Int, every = 0.016, ?onSent:Float->Void):Inject {
+	public static function start(w:helder.app.os.Window, ms:Int, every = 0.016, ?onSent:Float->Void):Inject {
 		var i = new Inject();
 		if (!supported) {
 			i.done.release();
@@ -39,7 +39,7 @@ class Inject {
 		}
 		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64")
 		var view = w.surface.handle;
-		var at = helder.os.OsThread.get(() -> {
+		var at = helder.app.os.OsThread.get(() -> {
 			var win = helder.platform.apple.objc.Msg.id(view, helder.platform.apple.objc.ObjC.sel("window"));
 			var r = helder.platform.apple.objc.Msg.rect(win, helder.platform.apple.objc.ObjC.sel("frame"));
 			var screen = helder.platform.apple.objc.Msg.id(win, helder.platform.apple.objc.ObjC.sel("screen"));
@@ -134,10 +134,10 @@ class Inject {
 	// w's content, as NSEvents posted to the application's own queue, which
 	// the main thread reads (no window server: a single CGEventPostToPid one
 	// is dropped now and then); false, nothing sent, where not supported
-	public static function at(w:helder.os.Window, x:Float, y:Float, click:Bool, pixels = 4):Bool {
+	public static function at(w:helder.app.os.Window, x:Float, y:Float, click:Bool, pixels = 4):Bool {
 		if (!supported) return false;
 		var view = w.surface.handle;
-		helder.os.OsThread.get(() -> {
+		helder.app.os.OsThread.get(() -> {
 			var M = helder.platform.apple.objc.Msg, O = helder.platform.apple.objc.ObjC;
 			var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 			var win = M.id(view, O.sel("window")), app = M.id(O.cls("NSApplication"), O.sel("sharedApplication"));
@@ -176,7 +176,7 @@ class Inject {
 	// what the window server shows of a window now: its pixels as presented,
 	// the system's layers composed (BGRA, rows stride bytes apart, its title
 	// bar included; one buffer, the next call's too); null where they can't be read
-	public static function screen(w:helder.os.Window):Null<{px:haxe.io.Bytes, width:Int, height:Int, stride:Int}> {
+	public static function screen(w:helder.app.os.Window):Null<{px:haxe.io.Bytes, width:Int, height:Int, stride:Int}> {
 		if (!supported) return null;
 		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64")
 		var view = w.surface.handle;
@@ -216,10 +216,10 @@ class Inject {
 	// left button down, 2 up, 6 dragged, 5 moved), posted to the
 	// application's own queue as a mouse's come (a drag's many queue
 	// between frames); false, nothing sent, where not supported
-	public static function mouse(w:helder.os.Window, x:Float, y:Float, type:Int):Bool {
+	public static function mouse(w:helder.app.os.Window, x:Float, y:Float, type:Int):Bool {
 		if (!supported) return false;
 		var view = w.surface.handle;
-		helder.os.OsThread.get(() -> {
+		helder.app.os.OsThread.get(() -> {
 			var M = helder.platform.apple.objc.Msg, O = helder.platform.apple.objc.ObjC;
 			var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 			var win = M.id(view, O.sel("window")), app = M.id(O.cls("NSApplication"), O.sel("sharedApplication"));

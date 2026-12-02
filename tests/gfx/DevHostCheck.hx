@@ -1,11 +1,12 @@
-import helder.dev.Keep;
+import helder.app.dev.Keep;
 import helder.gfx.*;
-import helder.os.*;
+import helder.core.*;
+import helder.app.os.*;
 import hxmc.Platform;
 
-// helder dev's host without a dev server (tools/helder/cli/README.md, "The dev loop";
+// helder dev's host without a dev server (helder/tools/cli/README.md, "The dev loop";
 // bun run test dev-host: tests/os/dev/dev-host.mjs, the builds shared libraries
-// run by helder.dev.DevHost): built as the app
+// run by helder.tools.dev.DevHost): built as the app
 // (-D devhost_version=1, -D hxmc.dev-host) and as dylibs of later versions
 // (-D hxmc.shared, 2, 3), which the running build hands over to in turn
 // (HXMC_DEV_NEXT, a second after its first frame: Hot). Each build draws the
@@ -29,8 +30,8 @@ class DevHostCheck {
 			frames++;
 			if (frames == 10) {
 				// (the window's view: iOS, macOS; the HWND: Windows; the X11 window: Linux)
-				var view = helder.dev.Hosted.get(Platform.os() == 2 ? helder.dev.Hosted.UI_WINDOW : Platform.os() == 0 ? helder.dev.Hosted.X11_WINDOW : helder.dev.Hosted.UI_VIEW);
-				Sys.println('DevHostCheck: v$version n=${state.n} pid=${helder.dev.Hosted.pid()} view=${haxe.Int64.toStr(view.toI64())} ${device.width}x${device.height}');
+				var view = helder.app.dev.Hosted.get(Platform.os() == 2 ? helder.app.dev.Hosted.UI_WINDOW : Platform.os() == 0 ? helder.app.dev.Hosted.X11_WINDOW : helder.app.dev.Hosted.UI_VIEW);
+				Sys.println('DevHostCheck: v$version n=${state.n} pid=${helder.app.dev.Hosted.pid()} view=${haxe.Int64.toStr(view.toI64())} ${device.width}x${device.height}');
 			}
 		}, e -> {});
 	}

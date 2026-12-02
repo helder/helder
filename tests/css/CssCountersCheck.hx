@@ -1,11 +1,11 @@
 import haxe.DynamicAccess;
-import helder.css.CssCascade;
-import helder.css.CssCounterDescriptors;
-import helder.css.CssCounters;
-import helder.css.CssStyles;
-import helder.dom.Dom;
-import helder.dom.Element;
-import helder.dom.Node;
+import helder.engine.css.CssCascade;
+import helder.engine.css.CssCounterDescriptors;
+import helder.engine.css.CssCounters;
+import helder.engine.css.CssStyles;
+import helder.engine.dom.Dom;
+import helder.engine.dom.Element;
+import helder.engine.dom.Node;
 import sys.FileSystem;
 import sys.io.File;
 
@@ -43,7 +43,7 @@ class CssCountersCheck {
 			var kind:String = r[0];
 			if (kind == "name") continue;
 			var descriptor:String = r[1], value:String = r[2];
-			var got = CssCounterDescriptors.text(descriptor, helder.css.Css.values(value));
+			var got = CssCounterDescriptors.text(descriptor, helder.core.css.Css.values(value));
 			var key = '$kind $descriptor: $value';
 			if (kind == "valid") {
 				var want:String = r.length == 5 && r[3] != null ? r[3] : value;

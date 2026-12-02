@@ -1,14 +1,14 @@
 import haxe.io.Bytes;
-import helder.pack.Zip;
-import helder.pack.ios.Plist;
-import helder.pack.windows.Authenticode;
-import helder.pack.windows.Pe;
+import helder.tools.pack.Zip;
+import helder.tools.pack.ios.Plist;
+import helder.tools.pack.windows.Authenticode;
+import helder.tools.pack.windows.Pe;
 import sys.FileSystem;
 import sys.io.File;
 
 using StringTools;
 
-// The desktop releases `helder build --package` makes (helder.cli.Desktop;
+// The desktop releases `helder build --package` makes (helder.tools.cli.Desktop;
 // the viewer-package lane), checked on Eval without the platforms' tools:
 //   haxe -cp src -cp tests/pack --run DesktopCheck <dir> <id> <package>...
 // - a .tar.gz (Linux): gunzipped, its ustar entries read: the program

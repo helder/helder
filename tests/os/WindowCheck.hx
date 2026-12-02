@@ -1,11 +1,11 @@
-import helder.os.*;
+import helder.app.os.*;
 import helder.platform.apple.objc.*;
 import helder.platform.windows.User32;
 import helder.platform.linux.x11.Xlib;
 import hxmc.Platform;
 import hxmc.unsafe.*;
 
-// helder.os's windows (`bun run test window`; Linux: Xvfb, Windows: also
+// helder.app.os's windows (`bun run test window`; Linux: Xvfb, Windows: also
 // under Wine): files dropped through each system's own mechanism, Event.Drop
 // with their paths and where; moveTo and position; fullscreen asked.
 //
@@ -58,7 +58,7 @@ class WindowCheck {
 				// (in the background, the pointer passed through to the windows under it, unless real input is allowed)
 				var view = window.surface.handle, passive = Sys.getEnv("HELDER_BACKGROUND") == "1" && Sys.getEnv("GITHUB_ACTIONS") != "true"
 					&& Sys.getEnv("HELDER_TEST_INPUT") != "1";
-				var ignores = helder.os.OsThread.get(() -> Msg.b(Msg.id(view, ObjC.sel("window")), ObjC.sel("ignoresMouseEvents")));
+				var ignores = helder.app.os.OsThread.get(() -> Msg.b(Msg.id(view, ObjC.sel("window")), ObjC.sel("ignoresMouseEvents")));
 				check('the pointer ${passive ? "passed through a background window" : "taken"}', ignores == passive, 'ignoresMouseEvents $ignores');
 				#end
 				integration(check);
@@ -196,7 +196,7 @@ private class DragOut {
 		}
 		check("drag out: a dragging item per file URL", got.join("|") == files.join("|"), got.join("|"));
 		// (every item a frame AppKit takes, finite and not empty: one without made beginDraggingSession throw and abort the app)
-		function frames(paths:Array<String>, img:Null<helder.image.Image>):Array<String> {
+		function frames(paths:Array<String>, img:Null<helder.web.image.Image>):Array<String> {
 			var list = @:privateAccess helder.platform.apple.FileDrag.items(w, Ptr.nil(), paths, img, 4, 6);
 			return [for (i in 0...Msg.i(list, ObjC.sel("count")).toInt()) {
 				var f = Msg.rect(Msg.idInt(list, ObjC.sel("objectAtIndex:"), i), ObjC.sel("draggingFrame"));
@@ -204,8 +204,8 @@ private class DragOut {
 				(ok ? "" : "bad ") + f.size.width + "x" + f.size.height;
 			}];
 		}
-		// (an empty picture never comes: helder.image's Image refuses an empty size)
-		var none = frames(files, null), three = frames(files.concat(["/tmp/photos/d.gif"]), new helder.image.Image(40, 30));
+		// (an empty picture never comes: helder.web.image's Image refuses an empty size)
+		var none = frames(files, null), three = frames(files.concat(["/tmp/photos/d.gif"]), new helder.web.image.Image(40, 30));
 		check("drag out: no picture, each item a valid frame", none.join(",") == "32x32,32x32", none.join(","));
 		check("drag out: a picture and three files, the first its size, the others valid", three.join(",") == "40x30,32x32,32x32", three.join(","));
 		var drag = @:privateAccess new helder.platform.apple.FileDrag([Copy, Move], op -> done = op), source = @:privateAccess drag.source;

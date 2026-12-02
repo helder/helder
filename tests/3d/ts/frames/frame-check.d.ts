@@ -1,10 +1,10 @@
 // tests/3d/ts/frames.ts's own module: FrameCheck, which draws a frame
 // headless and compares it (declared as helder's modules are:
-// helder.tsc.api.Modules; frame-check.d.ts generated, checked by the
+// helder.tools.tsc.api.Modules; frame-check.d.ts generated, checked by the
 // declarations lane)
 //
-// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
-// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tools.tsc.api.Declarations: node
+// helder/tools/tsc/api/declarations.mjs); edit the Haxe, not this file.
 import type {Device, Encoder} from "helder/gfx";
 
 declare const __haxe: {FrameCheck: "frames.FrameCheck", __module: "frames.FramesTypeScript"};

@@ -1,10 +1,11 @@
-import helder.math.Quat;
+import helder.core.math.Quat;
 import helder.gfx.*;
-import helder.math.Vec3;
-import helder.math.Vec4;
-import helder.os.*;
-import helder.asset.Embed;
-import helder.asset.Assets;
+import helder.core.*;
+import helder.core.math.Vec3;
+import helder.core.math.Vec4;
+import helder.app.os.*;
+import helder.app.asset.Embed;
+import helder.app.asset.Assets;
 import helder.scene.*;
 import helder.scene.anim.*;
 import helder.scene.gltf.*;
@@ -16,7 +17,7 @@ import helder.scene.render.*;
 // tests/3d/SampleModel.hx) behind the scene and lighting it,
 // NormalMaps for normals.glb's crate (its tangents computed when loaded),
 // Shadows.cascaded; morph.glb's surface plays its weights; a pane of glass
-// is a blended material. Images decode through helder.image's PNG decoder,
+// is a blended material. Images decode through helder.web.image's PNG decoder,
 // named here. Drag sideways to turn; Escape closes.
 //
 //   haxe -cp src

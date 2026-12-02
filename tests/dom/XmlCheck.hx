@@ -1,10 +1,10 @@
-import helder.dom.*;
+import helder.engine.dom.*;
 import sys.FileSystem;
 import sys.io.File;
 
 using StringTools;
 
-// helder.dom's XML parser against expat's trees (tests/dom/fixtures/xml:
+// helder.engine.dom's XML parser against expat's trees (tests/dom/fixtures/xml:
 // WPT's CSS2 .xht and .svg files and the cases import-xml.py writes; one
 // expat refuses must be refused), natively:
 //

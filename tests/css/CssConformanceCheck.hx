@@ -1,17 +1,17 @@
 import haxe.Json;
 import haxe.io.Bytes;
-import helder.css.Css;
-import helder.css.CssAnB;
-import helder.css.CssDeclaration;
-import helder.css.CssRule;
-import helder.css.CssValue;
-import helder.css.Parser;
+import helder.core.css.Css;
+import helder.engine.css.CssAnB;
+import helder.core.css.CssDeclaration;
+import helder.core.css.CssRule;
+import helder.core.css.CssValue;
+import helder.core.css.Parser;
 import sys.FileSystem;
 import sys.io.File;
 
 using StringTools;
 
-// helder.css against css-parsing-tests (fixtures/css-parsing-tests):
+// helder.engine.css against css-parsing-tests (fixtures/css-parsing-tests):
 // each case of manifest.json run through its file's entry point, our
 // result in the fixtures' JSON form against the expected one. That one
 // is upstream's, less the parse errors it lists (["error", "invalid"],

@@ -1,8 +1,8 @@
 import haxe.Json;
-import helder.dom.Dom;
-import helder.ui.box.DocumentView;
-import helder.ui.box.Geometry;
-import helder.ui.box.GeometryDiff;
+import helder.engine.dom.Dom;
+import helder.engine.ui.box.DocumentView;
+import helder.engine.ui.box.Geometry;
+import helder.engine.ui.box.GeometryDiff;
 import sys.io.Process;
 
 // Chromium's geometry of a page of HTML and CSS, for properties to hold

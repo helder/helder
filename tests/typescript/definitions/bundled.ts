@@ -1,4 +1,4 @@
-// helder/asset's definitions in TypeScript (Bundled.hx prints the same):
+// helder/app/asset's definitions in TypeScript (Bundled.hx prints the same):
 // a file's bytes and an image by their paths, found and bundled when the
 // program is built, and an image imported with its type, the same
 // definition; each loaded, then read. Natively only: the tests' WASI

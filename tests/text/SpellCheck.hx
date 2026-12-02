@@ -1,9 +1,9 @@
-import helder.text.Spell;
-import helder.text.SpellChecker;
+import helder.engine.text.Spell;
+import helder.engine.text.SpellChecker;
 import hxmc.Platform;
 import hxmc.unsafe.*;
 
-// The platform's spellchecker (helder.text.Spell; the window lane, natively
+// The platform's spellchecker (helder.engine.text.Spell; the window lane, natively
 // on each desktop, Windows also under Wine): made for English, a right word
 // and a wrong one, suggestions for the wrong one (the right among them), a
 // word added to the user's dictionary right from then, and removed (Linux: Enchant's
@@ -75,7 +75,7 @@ class SpellCheck {
 			if (h == null) Sys.println("SpellCheck: no Hunspell with an English dictionary: its fallback not checked") else checks(h, "xqzvhelderc");
 		}
 		// (the switches: helder's text engine, HELDER_NO_SPELLCHECK)
-		helder.text.Shaping.engine = helder.text.Shaping.HELDER;
+		helder.engine.text.Shaping.engine = helder.engine.text.Shaping.HELDER;
 		check("the deterministic text engine: Spell.checker() off", Spell.checker() == null);
 		if (conf != "") remove(conf);
 		Sys.println('SpellCheck: ' + (failed == 0 ? "ok" : '$failed FAILED'));

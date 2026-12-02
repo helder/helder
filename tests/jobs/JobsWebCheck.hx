@@ -1,11 +1,11 @@
-import helder.async.Async;
-import helder.async.Async.TimeoutException;
-import helder.jobs.*;
-import helder.os.App;
-import helder.os.Window;
+import helder.core.async.Async;
+import helder.core.async.Async.TimeoutException;
+import helder.core.jobs.*;
+import helder.app.os.App;
+import helder.app.os.Window;
 import hxmc.Buffer;
 
-// helder.jobs in a browser (tests/jobs/browser.mjs: headless Chromium), on
+// helder.core.jobs in a browser (tests/jobs/browser.mjs: headless Chromium), on
 // App.run's loop: jobs on Web Workers instantiating this module (a GC-free
 // one, a GC one, a channel, an error, a cancelled one's worker ended and
 // the next job on a new one), then the canvas hidden: no frames, and a

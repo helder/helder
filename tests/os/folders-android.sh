@@ -1,5 +1,5 @@
 #!/bin/sh
-# helder.os.Folders on the Android device or emulator adb reaches (CI's
+# helder.app.os.Folders on the Android device or emulator adb reaches (CI's
 # android job): /sdcard/Download/helder-folders pushed (a.txt "hello",
 # Sub/b.txt "bye"), tests/os/FoldersCheck.hx's APK installed with its data
 # cleared and started: its pick shows the system's picker

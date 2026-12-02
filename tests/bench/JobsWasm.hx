@@ -44,7 +44,7 @@ class JobsWasm {
 	}
 
 	@:hxmc.callback static function here():Int {
-		var px = helder.image.png.PngDecoder.decode(png).rgba;
+		var px = helder.web.image.png.PngDecoder.decode(png).rgba;
 		return sample(px);
 	}
 
@@ -67,7 +67,7 @@ class JobsWasm {
 
 	// (the pixels' address: valid until the next GC point, the host copies them first)
 	@:hxmc.callback static function job():Int {
-		pixels = helder.image.png.PngDecoder.decode(png).rgba;
+		pixels = helder.web.image.png.PngDecoder.decode(png).rgba;
 		return BytesPtr.of(pixels, 0, pixels.length).toI64().toInt();
 	}
 

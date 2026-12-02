@@ -1,4 +1,4 @@
-import helder.math.*;
+import helder.core.math.*;
 import LitShader;
 import haxe.io.Bytes;
 import helder.gfx.shader.*;

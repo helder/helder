@@ -1,5 +1,5 @@
 import haxe.io.Bytes;
-import helder.os.Window;
+import helder.app.os.Window;
 import helder.platform.windows.User32;
 import hxmc.unsafe.*;
 

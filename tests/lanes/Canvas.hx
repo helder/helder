@@ -8,14 +8,14 @@ using StringTools;
 
 class Canvas {
 	public static final LANES:Array<Lane> = [
-		{name: "canvas", about: "helder.canvas against Chromium's scenes and WPT", run: canvasLane},
-		{name: "canvas-gpu", about: "helder.canvas's GPU back end against the CPU's", run: canvasGpu},
-		{name: "canvas-web", about: "helder.canvas's web back end in headless Chromium", run: canvasWeb},
-		{name: "canvas-doc", about: "helder.canvas's PDF and SVG documents", run: canvasDoc}
+		{name: "canvas", about: "helder.engine.canvas against Chromium's scenes and WPT", run: canvasLane},
+		{name: "canvas-gpu", about: "helder.engine.canvas's GPU back end against the CPU's", run: canvasGpu},
+		{name: "canvas-web", about: "helder.engine.canvas's web back end in headless Chromium", run: canvasWeb},
+		{name: "canvas-doc", about: "helder.engine.canvas's PDF and SVG documents", run: canvasDoc}
 	];
 
 	static function canvasDoc() {
-		var compiler = StringTools.trim(output(NODE, ["tools/helder/compiler/build.mjs", "--quiet"]));
+		var compiler = StringTools.trim(output(NODE, ["helder/tools/compiler/build.mjs", "--quiet"]));
 		mkdirs("bin/canvas/ours");
 		mkdirs("bin/canvas/doc");
 		run(compiler, ["tests/canvas/render.ts", "-o", exePath("bin/canvas/render", HOST)].concat(targetArgs(HOST)));
@@ -30,7 +30,7 @@ class Canvas {
 	}
 
 	static function canvasWeb() {
-		var compiler = StringTools.trim(output(NODE, ["tools/helder/compiler/build.mjs", "--quiet"]));
+		var compiler = StringTools.trim(output(NODE, ["helder/tools/compiler/build.mjs", "--quiet"]));
 		run(compiler, ["tests/canvas/render-web.ts", "-o", "bin/canvas/render-web.wasm"].concat(targetArgs("wasm32-wasi")));
 		run(NODE, ["tests/canvas/web.mjs", "bin/canvas/render-web.wasm"]);
 		// (the references are Chromium 153's; CI's Playwright has 141, whose zero-length subpaths' caps differ: caps looser)
@@ -41,7 +41,7 @@ class Canvas {
 	}
 
 	static function canvasGpu() {
-		var compiler = StringTools.trim(output(NODE, ["tools/helder/compiler/build.mjs", "--quiet"]));
+		var compiler = StringTools.trim(output(NODE, ["helder/tools/compiler/build.mjs", "--quiet"]));
 		var args = targetArgs(GFX_TARGET);
 		mkdirs("bin/canvas/ours");
 		mkdirs("bin/canvas/gpu");
@@ -60,7 +60,7 @@ class Canvas {
 	}
 
 	static function canvasLane() {
-		var compiler = StringTools.trim(output(NODE, ["tools/helder/compiler/build.mjs", "--quiet"]));
+		var compiler = StringTools.trim(output(NODE, ["helder/tools/compiler/build.mjs", "--quiet"]));
 		var args = targetArgs(HOST);
 		mkdirs("bin/canvas/ours");
 		run(compiler, ["tests/canvas/render.ts", "-o", exePath("bin/canvas/render", HOST)].concat(args));

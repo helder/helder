@@ -1,6 +1,7 @@
-import helder.math.*;
+import helder.core.math.*;
 import haxe.io.Bytes;
 import helder.gfx.*;
+import helder.core.*;
 import helder.gfx.shader.*;
 import helder.gfx.shader.ShaderMath.*;
 

@@ -1,11 +1,11 @@
 import haxe.io.Bytes;
 import haxe.io.Path;
-import helder.canvas.Bitmap;
-import helder.dom.Document;
-import helder.dom.Dom;
-import helder.image.Image;
-import helder.ui.box.DocumentView;
-import helder.ui.box.FontMatch;
+import helder.core.Bitmap;
+import helder.engine.dom.Document;
+import helder.engine.dom.Dom;
+import helder.web.image.Image;
+import helder.engine.ui.box.DocumentView;
+import helder.engine.ui.box.FontMatch;
 import sys.FileSystem;
 import sys.io.File;
 
@@ -29,7 +29,7 @@ class WptPage {
 	public static function shared():FontMatch {
 		if (fonts != null) return fonts;
 		// (helder's own shaping, as the lanes run it: the same pixels however the runner is started, on every OS)
-		helder.text.Shaping.engine = helder.text.Shaping.HELDER;
+		helder.engine.text.Shaping.engine = helder.engine.text.Shaping.HELDER;
 		// (the same fonts on every machine, none of the system's: DejaVu's
 		// directory alone, then the fonts WPT's runners install)
 		if (!FileSystem.exists(DEJAVU)) throw 'no $DEJAVU (node tests/css/import-wpt.mjs --checkout)';

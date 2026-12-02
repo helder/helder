@@ -14,7 +14,7 @@ class SoftShaders {
 			for (f in sys.FileSystem.readDirectory(dir)) {
 				var p = '$dir/$f';
 				if (sys.FileSystem.isDirectory(p)) {
-					if (f != "typescript" && p != "src/gfx/helder/gfx/shader") walk(root, p);
+					if (p != "helder/gfx/shader" && p != "helder/platform" && p != "helder/tools" && p != "helder/js") walk(root, p);
 					continue;
 				}
 				if (!StringTools.endsWith(f, ".hx") || StringTools.endsWith(f, ".test.hx")) continue;
@@ -40,9 +40,8 @@ class SoftShaders {
 					}
 			}
 		}
-		var roots:Array<String> = haxe.Json.parse(sys.io.File.getContent("package.json")).haxe.classPath;
-		for (r in roots)
-			if (StringTools.startsWith(r, "src/") && !StringTools.startsWith(r, "src/platform") || r == "scene") walk(r, r);
+		// (helder's libraries but its platforms', its tools' and the TypeScript runtime's: one class path, the checkout's)
+		walk(".", "helder");
 		return macro [$a{out}];
 	}
 }

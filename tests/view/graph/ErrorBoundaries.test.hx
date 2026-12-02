@@ -1,10 +1,10 @@
 package view.graph;
 
-import helder.test.Test;
-import helder.view.graph.Awaitable;
-import helder.view.graph.Memo;
-import helder.view.graph.Node;
-import helder.view.graph.Graph.*;
+import helder.tools.test.Test;
+import helder.app.view.graph.Awaitable;
+import helder.app.view.graph.Memo;
+import helder.app.view.graph.Node;
+import helder.app.view.graph.Graph.*;
 import view.graph.Kit;
 
 private class MyError {

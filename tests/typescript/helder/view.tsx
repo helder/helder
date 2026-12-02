@@ -1,4 +1,4 @@
-// helder.view from TypeScript: signals, memos and effects, TSX bound to them,
+// helder.app.view from TypeScript: signals, memos and effects, TSX bound to them,
 // a component of the program's, control flow, events, rendered headless.
 import {signal, memo, effect, flush, For, Show, render} from "helder/app";
 import { TestNode } from "./test-renderer";

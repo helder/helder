@@ -1,7 +1,7 @@
-import helder.css.Css;
+import helder.core.css.Css;
 import sys.io.File;
 
-// helder.css's speed on stylesheets (the bench css lane, natively and as
+// helder.engine.css's speed on stylesheets (the bench css lane, natively and as
 // wasm32-wasi): each sheet tokenized, and parsed as a stylesheet (tokens,
 // then rules and declarations), each the least of RUNS (10) after one
 // warm-up; a JSON line per sheet and phase.

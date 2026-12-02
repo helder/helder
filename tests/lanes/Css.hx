@@ -4,14 +4,14 @@ import lanes.Tools.*;
 
 class Css {
 	public static final LANES:Array<Lane> = [
-		{name: "css-differential", about: "helder.css's tokens and values against @csstools' on real stylesheets (fetched)", run: differential},
-		{name: "css-reftests", about: "helder.ui.box against WPT's CSS 2.1 reftests, drawn natively, and its noref tests against goldens Chromium draws (Playwright; reftest-manifest.json; args: directories or names to run alone)", run: reftests},
-		{name: "css-geometry", about: "helder.ui.box's layout against Chromium's, box by box: the reftests' pages against snapshots geometry.mjs takes (Playwright), the likely cause of each difference (bin/css/geometry/report.md; args: directories or names to run alone), and a property of generated blocks", run: geometry},
+		{name: "css-differential", about: "helder.engine.css's tokens and values against @csstools' on real stylesheets (fetched)", run: differential},
+		{name: "css-reftests", about: "helder.engine.ui.box against WPT's CSS 2.1 reftests, drawn natively, and its noref tests against goldens Chromium draws (Playwright; reftest-manifest.json; args: directories or names to run alone)", run: reftests},
+		{name: "css-geometry", about: "helder.engine.ui.box's layout against Chromium's, box by box: the reftests' pages against snapshots geometry.mjs takes (Playwright), the likely cause of each difference (bin/css/geometry/report.md; args: directories or names to run alone), and a property of generated blocks", run: geometry},
 		{name: "css-paged", about: "real documents on pages (tests/paged: an invoice, a report) against their goldens of our own output, drawn by PagedView (BLESS=1 takes them); a screen-only program without the paged host's fragmentation in its symbols", run: pagedLane},
 		{name: "pdf-docs", about: "real-world documents (tests/pdf-docs) through PagedView's PDF writer (tests/size/HtmlToPdf), each page rasterised by helder.pdf against its golden of our own output (BLESS=1 takes them); against WeasyPrint's PDFs where bin/pdf-docs has them (CI: similarity.md, diff/)", run: pdfDocs},
 		{name: "box-conformance", about: "Taffy's flexbox and grid fixtures (Chrome's boxes) through helder's CSS engine, DocumentView (box-manifest.json; BLESS=1 takes it; args: fixture ids' parts)", run: boxConformance},
-		{name: "css-render", about: "a page drawn by helder.ui.box: css-render <page> <out.png> [width height] [--tree]", run: render},
-		{name: "css", about: "helder.css's property table, grammars, values, syntax and selectors (parsed, matched on helder.dom) against WPT's fixtures and css-parsing-tests", run: css}
+		{name: "css-render", about: "a page drawn by helder.engine.ui.box: css-render <page> <out.png> [width height] [--tree]", run: render},
+		{name: "css", about: "helder.engine.css's property table, grammars, values, syntax and selectors (parsed, matched on helder.engine.dom) against WPT's fixtures and css-parsing-tests", run: css}
 	];
 
 	static function css() {
@@ -44,7 +44,7 @@ class Css {
 		exe("bin/css/CssGcpmCheck", cps(["src", "tests/css"]).concat(["-main", "CssGcpmCheck"]));
 		run(exePath("bin/css/CssGcpmCheck", HOST), []);
 		// (what CSS helder supports beside its WPT results, SUPPORT.md: a supported property without a passing case fails)
-		run(NODE, ["src/engine/helder/css/support.mjs"]);
+		run(NODE, ["helder/engine/css/support.mjs"]);
 		themes();
 		modules();
 	}
@@ -109,13 +109,13 @@ class Css {
 
 	// (a probe built with -dce full and symbols: what it prints, and a CSS
 	// parser in its symbols only when it parses, -D css.parse; not on Windows)
-	// (app: an app's probe, its tree built in code and laid out: helder.dom's
+	// (app: an app's probe, its tree built in code and laid out: helder.engine.dom's
 	// HTML and XML parsers counted too, and grid, which its sheets can't
 	// make: DocumentApp; HTML's sheet makes tables and list items)
 	static function probe(main:String, expected:String, defines:Array<String>, app = false) {
 		if (Sys.systemName() == "Windows") return;
-		var parser = ["helder_css_Tokenizer", "helder_css_Parser", "helder_css__Parser_", "helder_css_SelectorParser", "helder_css__CssSheet_Builder"];
-		if (app) parser = parser.concat(["helder_dom_Tokenizer", "helder_dom_TreeBuilder", "helder_dom_XmlParser", "helder_ui_flow_GridFlow"]);
+		var parser = ["helder_core_css_Tokenizer", "helder_core_css_Parser", "helder_css__Parser_", "helder_engine_css_SelectorParser", "helder_css__CssSheet_Builder"];
+		if (app) parser = parser.concat(["helder_engine_dom_Tokenizer", "helder_engine_dom_TreeBuilder", "helder_engine_dom_XmlParser", "helder_engine_ui_flow_GridFlow"]);
 		var parses = defines.contains("css.parse");
 		var out = 'bin/css/$main-${parses ? "parse" : "sym"}';
 		exe(out, cps(["src", "tests/css"]).concat(["-main", main, "-dce", "full", "-D", "hxmc.symbols"]).concat(defines));
@@ -146,7 +146,7 @@ class Css {
 			paged();
 			boxConformance();
 			// (SUPPORT.md again from the results: the reftests' help links read from the checkout)
-			run(NODE, ["src/engine/helder/css/support.mjs"]);
+			run(NODE, ["helder/engine/css/support.mjs"]);
 		}
 	}
 
@@ -173,7 +173,7 @@ class Css {
 	// pages links them, so the check checks)
 	static function screenOnly() {
 		if (Sys.systemName() == "Windows") return;
-		var paged = ["helder_ui_flow_Breaks", "helder_ui_flow_BreakToken", "helder_ui_box_PagedView", "helder_ui_box_PageMargins"];
+		var paged = ["helder_engine_ui_flow_Breaks", "helder_engine_ui_flow_BreakToken", "helder_engine_ui_box_PagedView", "helder_engine_ui_box_PageMargins"];
 		for (main in ["ScreenProbe", "PagedProbe"]) {
 			var out = 'bin/paged/$main';
 			exe(out, cps(["src", "tests/paged"]).concat(["-main", main, "-dce", "full", "-D", "hxmc.symbols"]));

@@ -1,4 +1,4 @@
-import helder.os.*;
+import helder.app.os.*;
 import helder.platform.windows.Com;
 import helder.platform.windows.Tsf;
 import helder.platform.windows.Tsf.IUnknownQi;
@@ -38,8 +38,8 @@ class TsfCheck {
 		App.run(() -> {
 			frames++;
 			if (frames == 3) {
-				// (on the window's thread, the main one, as an input method runs: helder.os.OsThread)
-				helder.os.OsThread.run(() -> run(window));
+				// (on the window's thread, the main one, as an input method runs: helder.app.os.OsThread)
+				helder.app.os.OsThread.run(() -> run(window));
 				App.quit();
 			}
 			App.wait(0.02);

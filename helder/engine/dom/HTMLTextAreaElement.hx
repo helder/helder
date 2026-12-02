@@ -1,0 +1,108 @@
+package helder.engine.dom;
+
+// HTML's textarea element (4.10.11): its value (its text content until set,
+// then its own), and the selection in it as an input's. What shows it is
+// told of each change by shown.
+@:allow(helder.engine.dom)
+class HTMLTextAreaElement extends Element {
+	public var value(get, set):String;
+	public var defaultValue(get, set):String;
+	public var placeholder(get, set):String;
+	public var disabled(get, set):Bool;
+	public var readOnly(get, set):Bool;
+	public var selectionStart(get, set):Int;
+	public var selectionEnd(get, set):Int;
+	public var selectionDirection(default, null) = "none";
+
+	@:noCompletion public var shown:Null<Void->Void> = null;
+
+	var own:Null<String> = null;
+	var selStart = 0;
+	var selEnd = 0;
+
+	function new(doc:Document, prefix:Null<String>)
+		super(doc, "textarea", Namespaces.HTML, prefix);
+
+	function get_value():String
+		return own ?? defaultValue;
+
+	function set_value(v:String):String {
+		v = v ?? "";
+		var was = get_value();
+		own = StringTools.replace(v, "\r\n", "\n");
+		if (own != was) selStart = selEnd = own.length;
+		changed();
+		return v;
+	}
+
+	function get_defaultValue():String
+		return textContent ?? "";
+
+	function set_defaultValue(v:String):String {
+		textContent = v;
+		return v;
+	}
+
+	function get_placeholder():String
+		return getAttribute("placeholder") ?? "";
+
+	function set_placeholder(v:String):String {
+		setAttribute("placeholder", v);
+		return v;
+	}
+
+	function get_disabled():Bool
+		return hasAttribute("disabled");
+
+	function set_disabled(v:Bool):Bool {
+		toggleAttribute("disabled", v);
+		return v;
+	}
+
+	function get_readOnly():Bool
+		return hasAttribute("readonly");
+
+	function set_readOnly(v:Bool):Bool {
+		toggleAttribute("readonly", v);
+		return v;
+	}
+
+	function get_selectionStart():Int
+		return clamp(selStart);
+
+	function set_selectionStart(v:Int):Int {
+		setSelectionRange(v, Std.int(Math.max(v, selEnd)));
+		return v;
+	}
+
+	function get_selectionEnd():Int
+		return clamp(selEnd);
+
+	function set_selectionEnd(v:Int):Int {
+		setSelectionRange(Std.int(Math.min(selStart, v)), v);
+		return v;
+	}
+
+	inline function clamp(i:Int):Int
+		return Std.int(Math.max(0, Math.min(i, value.length)));
+
+	public function setSelectionRange(start:Int, end:Int, ?direction:String) {
+		var n = value.length;
+		this.selEnd = Std.int(Math.max(0, Math.min(end, n)));
+		this.selStart = Std.int(Math.max(0, Math.min(start, this.selEnd)));
+		selectionDirection = direction ?? "none";
+		changed();
+	}
+
+	public function select()
+		setSelectionRange(0, value.length);
+
+	public function reset() {
+		own = null;
+		selStart = selEnd = 0;
+		changed();
+	}
+
+	function changed()
+		if (shown != null) shown();
+}

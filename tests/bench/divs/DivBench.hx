@@ -1,10 +1,11 @@
 import haxe.Timer;
-import helder.css.CssModule;
-import helder.ui.*;
-import helder.view.Render;
-import helder.view.graph.Graph.*;
-import helder.view.graph.Signal;
-import helder.view.Flow.*;
+import helder.engine.css.CssModule;
+import helder.engine.ui.*;
+import helder.app.ui.*;
+import helder.app.view.Render;
+import helder.app.view.graph.Graph.*;
+import helder.app.view.graph.Signal;
+import helder.app.view.Flow.*;
 
 // A document of plain divs styled by a CSS module, in a window's document
 // (Ui.document: its styles compiled, CompiledStyles; built with -D divs.open,
@@ -19,7 +20,7 @@ import helder.view.Flow.*;
 // engine's restyle, layout and paint recording, what the paint recorded
 // against what it kept (PaintSpans; the cascade's only), GC bytes; the live
 // heap.
-class DivBench implements helder.view.Markup {
+class DivBench implements helder.app.view.Markup {
 	static final s = CssModule.load("rows.module.css");
 	static var frame:Null<DrawFrame> = null;
 
@@ -63,7 +64,7 @@ class DivBench implements helder.view.Markup {
 		// (the boxes by kind, anonymous ones apart: BOXES=1)
 		if (Sys.getEnv("BOXES") != null) {
 			var kinds = new Map<String, Int>();
-			function walk(b:helder.ui.box.Box) {
+			function walk(b:helder.engine.ui.box.Box) {
 				var k = b.kind.toString() + (b.anonymous ? " anonymous" : "");
 				kinds.set(k, (kinds.get(k) ?? 0) + 1);
 				var c = b.first;

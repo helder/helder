@@ -1,6 +1,6 @@
-import helder.tsc.ir.Builder;
-import helder.tsc.ir.Verifier;
-import helder.tsc.ir.TextIR;
+import helder.tools.tsc.ir.Builder;
+import helder.tools.tsc.ir.Verifier;
+import helder.tools.tsc.ir.TextIR;
 import hxmc.ir.Ir;
 import haxe.ds.Vector;
 

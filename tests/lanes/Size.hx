@@ -18,9 +18,9 @@ private typedef Program = {
 class Size {
 	public static var laneArgs:Array<String> = [];
 
-	static final UNUSED = ["helder_ui_flow_TableFlow", "helder_ui_flow_GridFlow", "helder_css_CssCounters_", "helder_css_CssCounterStyles", "helder_css_Tokenizer",
-		"helder_css_Parser", "helder_css_SelectorParser", "helder_dom_Tokenizer", "helder_dom_TreeBuilder", "helder_dom_XmlParser", "helder_ui_box_PagedView",
-		"helder_css_CssStyles_", "helder_ui_box_CssBoxStyle", "helder_css_CssComputed_", "helder_css_CssCanonical_"];
+	static final UNUSED = ["helder_engine_ui_flow_TableFlow", "helder_engine_ui_flow_GridFlow", "helder_engine_css_CssCounters_", "helder_engine_css_CssCounterStyles", "helder_core_css_Tokenizer",
+		"helder_core_css_Parser", "helder_engine_css_SelectorParser", "helder_engine_dom_Tokenizer", "helder_engine_dom_TreeBuilder", "helder_engine_dom_XmlParser", "helder_engine_ui_box_PagedView",
+		"helder_engine_css_CssStyles_", "helder_engine_ui_box_CssBoxStyle", "helder_engine_css_CssComputed_", "helder_engine_css_CssCanonical_"];
 
 	public static final LANES:Array<Lane> = [
 		{name: "size", about: "release binary sizes against their baselines (CI; size <program> builds just that program)", run: check}
@@ -47,7 +47,7 @@ class Size {
 			wasm('$out.wasm', args);
 		}
 		// (a plain-div counter links by use alone: no table or grid layout, counters or markers, no parser, no cascade, no
-		// value computed when it runs: its sheets' selectors matched by helder.css's matcher, their values computed when built)
+		// value computed when it runs: its sheets' selectors matched by helder.engine.css's matcher, their values computed when built)
 		if (Lambda.exists(programs, p -> p.name == "counter")) {
 			var symbols = output("nm", [exePath("bin/size/counter", HOST)]);
 			var linked = [for (s in UNUSED) if (symbols.indexOf(s) >= 0) s];

@@ -1,4 +1,4 @@
-import helder.ui.UiWindow;
+import helder.app.ui.UiWindow;
 
 // A window's frame read back after a few, checked, the run ended: what the
 // window checks of 3d-ui share

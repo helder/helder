@@ -4,15 +4,15 @@ import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import { takeShard } from '../shard.mjs';
-import { take, jobs as slots, HELD } from '../../tools/helder/cli/slots.mjs';
-import { cps } from '../../tools/helder/cli/roots.mjs';
+import { take, jobs as slots, HELD } from '../../helder/tools/cli/slots.mjs';
+import { cps } from '../../helder/tools/cli/roots.mjs';
 const helderCps = cps(process.cwd());
 // The TypeScript frontend's checks (bun run test typescript): every program
 // of cases/ and modules/ compiled by tsc and run on node, then compiled by
 // helder's compiler natively and as wasm32-wasi, their outputs compared; standards/
 // throw on a mismatch themselves; reject/ must fail with a diagnostic.
 // --shard i/n selects this machine's work. --jobs sets its local worker count
-// (by default the machine's job slots', at most 4: tools/helder/cli/slots.mjs);
+// (by default the machine's job slots', at most 4: helder/tools/cli/slots.mjs);
 // each build and run takes a slot.
 // (UTC, as CI's machines: node, the oracle, writes local times in the
 // machine's zone, a WASI program in UTC)
@@ -27,7 +27,7 @@ if((args.length && (args[0]!=='--jobs' || args.length!==2)) || !Number.isSafeInt
     throw new Error('usage: run.mjs [--css-modules] [--shard i/n] [--jobs n]')
 }
 if(jobs>1) {
-    const b=spawnSync(process.execPath,['tools/helder/compiler/build.mjs'],{stdio:['ignore','ignore','inherit']});
+    const b=spawnSync(process.execPath,['helder/tools/compiler/build.mjs'],{stdio:['ignore','ignore','inherit']});
     if(b.status!==0)process.exit(1);
     const {spawn}=await import('node:child_process');
     const t0=Date.now();
@@ -44,11 +44,11 @@ const [shardI,shardN]=[partI,partN];
 let unit=0;
 const mine=()=>unit++%shardN===shardI;
 const dir=`bin/typescript/run-${process.pid}`; fs.mkdirSync(dir,{recursive:true});
-const built=spawnSync(process.execPath,['tools/helder/compiler/build.mjs'],{encoding:'utf8',stdio:['ignore','pipe','inherit']});
+const built=spawnSync(process.execPath,['helder/tools/compiler/build.mjs'],{encoding:'utf8',stdio:['ignore','pipe','inherit']});
 if(built.status!==0)process.exit(1);
 const compiler=built.stdout.trim();
 // (the IR checks: the verifier, the text form and its golden file)
-const hxmc=spawnSync(process.execPath,['tools/helder/compiler/build.mjs','--sources','--quiet'],{encoding:'utf8'}).stdout.trim();
+const hxmc=spawnSync(process.execPath,['helder/tools/compiler/build.mjs','--sources','--quiet'],{encoding:'utf8'}).stdout.trim();
 const launcher='node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs';
 if(!cssOnly && mine()) {
 ok(run(process.execPath,[launcher,'-D','hxmc.markup-braces',...helderCps,'-cp',T,'-cp',`${hxmc}/haxe/src`,'-cp',`${hxmc}/hxmc/src`,'-main','IrTests','-D','hih_no_generators','-D','disable-parallelism','--custom-target',`hxmc=${dir}/ir-tests`]),'IR checks build');
@@ -181,16 +181,16 @@ for (const file of rejected) if (mine()) reject(file)
 for(const file of fs.readdirSync(`${T}/helder`).filter(f=>/\.tsx?$/.test(f)&&!f.endsWith('.d.ts')).sort())for(const target of targets) {
     if(!mine())continue;
     const stem=file.replace(/\.tsx?$/,''),out=`${dir}/helder-${stem}${target!==HOST?`-${target}.wasm`:''}`;
-    // (helder.os formats with the system's formatters natively on a Mac: locale.out is Linux's, ICU-less)
+    // (helder.app.os formats with the system's formatters natively on a Mac: locale.out is Linux's, ICU-less)
     // (frames.ts lays a page out: wasm32-wasi has no system fonts to measure with)
     if(['frames','transitions','toplayer','press'].includes(stem)&&target!==HOST) {console.log(`SKIP helder ${file} ${target}: a page's layout needs the system's fonts`);continue;}
-    if(stem==='locale'&&target===HOST&&!HOST.startsWith('linux')) {console.log(`SKIP helder ${file} ${target}: its output is Linux's (helder.os's formats are the system's here)`);continue;}
+    if(stem==='locale'&&target===HOST&&!HOST.startsWith('linux')) {console.log(`SKIP helder ${file} ${target}: its output is Linux's (helder.app.os's formats are the system's here)`);continue;}
     ok(run(compiler,[`${T}/helder/${file}`,'--cp','tests/view','--cp','tests/ui','--roundtrip-ir','--target',target,'-o',out]),`${file} compile ${target}`);
     const r=target===HOST?run(out,[]):run(process.execPath,[`${T}/run-wasi.cjs`,out]);ok(r,`${file} ${target}`);
     assert.equal(r.stdout,fs.readFileSync(`${T}/helder/${stem}.out`,'utf8'),`${file} stdout ${target}`);
     console.log(`PASS helder ${file} ${target}`);
 }
-// helder/canvas natively links neither back end it does not use: useWeb's
+// helder/core natively links neither back end it does not use: useWeb's
 // WebCanvas (its imports, the wasm module hxmc_canvas, are no library here)
 // and useGpu's GpuCanvas, which a type test of the Painter a call's missing
 // argument makes (each implementation's default) once named (hxmc's Reach:
@@ -199,11 +199,11 @@ if(mine()&&!HOST.startsWith('windows')) {
     const out=`${dir}/canvas-links`;
     ok(run(compiler,[`${T}/helder/bytes.ts`,'--cp','tests/view','--cp','tests/ui','-D','hxmc.symbols','-o',out]),'bytes.ts compile (symbols)');
     const nm=run('nm',[out]);ok(nm,'nm');
-    assert.doesNotMatch(nm.stdout,/\bU _?canvas_run\b/,'helder/canvas native: hxmc_canvas\'s imports (WebCanvas) linked');
-    assert.doesNotMatch(nm.stdout,/helder_canvas_(web|gpu)_/,'helder/canvas native: a back end it does not use (WebCanvas, GpuCanvas) linked');
+    assert.doesNotMatch(nm.stdout,/\bU _?canvas_run\b/,'helder/core native: hxmc_canvas\'s imports (WebCanvas) linked');
+    assert.doesNotMatch(nm.stdout,/helder_canvas_(web|gpu)_/,'helder/core native: a back end it does not use (WebCanvas, GpuCanvas) linked');
     const libs=HOST.startsWith('macos')?run('otool',['-L',out]):run('readelf',['-d',out]);ok(libs,'the libraries linked');
-    assert.doesNotMatch(libs.stdout,/hxmc_canvas/,'helder/canvas native: libhxmc_canvas linked');
-    console.log('PASS helder/canvas native: no WebCanvas, no GpuCanvas, no hxmc_canvas');
+    assert.doesNotMatch(libs.stdout,/hxmc_canvas/,'helder/core native: libhxmc_canvas linked');
+    console.log('PASS helder/core native: no WebCanvas, no GpuCanvas, no hxmc_canvas');
 }
 // helder/native/platform's constants folded as Haxe's Platform.os() is: platform/main.ts
 // and Main.hx built for Linux (glibc's dynamic mode, where a C function of a
@@ -244,10 +244,10 @@ if(mine()) {
 ok(spawnSync(process.execPath,[`${T}/stacks.mjs`],{encoding:'utf8',timeout:600000}),'errors\' stacks (stacks.mjs)');
 console.log('PASS stacks (stacks.mjs)');
 }
-// helder/native's definitions: native.mjs (native.c, objc, com, jni where
+// helder/js's definitions: native.mjs (native.c, objc, com, jni where
 // their systems are; refused elsewhere)
 if(mine()) {
-ok(run(process.execPath,[`${T}/native.mjs`]),'helder/native\'s checks (native.mjs)');
+ok(run(process.execPath,[`${T}/native.mjs`]),'helder/js\'s checks (native.mjs)');
 console.log('PASS native (native.mjs)');
 }
 // helder's declaration files written by a build when stale (stamp.mjs)
@@ -289,7 +289,7 @@ for(const name of fs.readdirSync(`${T}/configs`).sort()) {
     }
     console.log(`PASS config ${name}`);
 }
-// Definitions (tools/helder/compiler/README.md) in both languages:
+// Definitions (helder/tools/compiler/README.md) in both languages:
 // definitions/<name>.ts (or .tsx) and the Haxe program <Name>.hx, built natively and
 // as wasm32-wasi, print the same (a shader's text in all four languages,
 // its writers' bytes); each pair of definitions/reject is refused by both
@@ -349,14 +349,14 @@ if(mine()) {
     process.stdout.write(r.stdout.split('\n').filter(l=>l.startsWith('typescript fuzz: 8')).join('\n')+'\n');
     console.log('PASS fuzz (seed 0, 8 programs)');
 }
-// helder/math's and helder/gfx's TypeScript, as their typescript.mjs write them
-if(mine())ok(run(process.execPath,['src/core/helder/math/typescript.mjs','--check']),'src/core/helder/math/index.ts');
-if(mine())ok(run(process.execPath,['src/gfx/helder/gfx/typescript.mjs','--check']),'src/gfx/helder/gfx/index.ts');
+// helder/core/math's and helder/gfx's TypeScript, as their typescript.mjs write them
+if(mine())ok(run(process.execPath,['helder/core/math/typescript.mjs','--check']),'helder/core/math/index.ts');
+if(mine())ok(run(process.execPath,['helder/gfx/typescript.mjs','--check']),'helder/gfx/index.ts');
 // The CLI end to end: TypeScript entries built and run by `helder run` (a file, a directory)
 // (one unit with helder dev's below: the CLI built once)
 if(mine()) {
 for(const entry of ['tests/typescript/hello/main.ts','tests/typescript/hello']) {
-    const r=run(process.execPath,['tools/helder/cli/run.mjs','run',entry]);ok(r,`helder run ${entry}`);
+    const r=run(process.execPath,['helder/tools/cli/run.mjs','run',entry]);ok(r,`helder run ${entry}`);
     assert.match(r.stdout,/1\. hello, helder\n2\. hello, TypeScript\ndone\n/,`helder run ${entry}`);
     console.log(`PASS helder run ${entry}`);
 }
@@ -367,7 +367,7 @@ for(const entry of ['tests/typescript/hello/main.ts','tests/typescript/hello']) 
     const work=`${dir}/ticker`;fs.mkdirSync(work,{recursive:true});
     for(const f of ['main.ts','label.ts'])fs.copyFileSync(`tests/typescript/ticker/${f}`,`${work}/${f}`);
     const {spawn}=await import('node:child_process');
-    const p=spawn(process.execPath,['tools/helder/cli/run.mjs','dev',`${work}/main.ts`],{stdio:['ignore','pipe','pipe'],detached:true});
+    const p=spawn(process.execPath,['helder/tools/cli/run.mjs','dev',`${work}/main.ts`],{stdio:['ignore','pipe','pipe'],detached:true});
     let out='';p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>out+=d);
     const until=async(re,ms)=>{const end=Date.now()+ms;while(Date.now()<end){const m=out.match(re);if(m)return m;await new Promise(r=>setTimeout(r,50));}return null;};
     const before=await until(/tick 3\n/,120000);
@@ -390,8 +390,8 @@ for(const entry of ['tests/typescript/hello/main.ts','tests/typescript/hello']) 
     // (helder's content mapper answers for its libraries, .module.css and .hx: tsgo runs it given --runExternalCode)
     const tsc=p=>run(process.execPath,['node_modules/typescript/bin/tsc','--noEmit','--runExternalCode','-p',p]);
     const fresh=`${dir}/new-app`;fs.rmSync(fresh,{recursive:true,force:true});
-    ok(run(process.execPath,['tools/helder/cli/run.mjs','new',fresh]),'helder new');
-    assert.notEqual(run(process.execPath,['tools/helder/cli/run.mjs','new',fresh]).status,0,'helder new: a directory not empty is refused');
+    ok(run(process.execPath,['helder/tools/cli/run.mjs','new',fresh]),'helder new');
+    assert.notEqual(run(process.execPath,['helder/tools/cli/run.mjs','new',fresh]).status,0,'helder new: a directory not empty is refused');
     fs.rmSync(`${fresh}/package.json`);
     const projects=['tests/typescript/hello','tests/typescript/ticker',`${T}/editor/ok`,`${T}/editor/dom`,`${T}/helder/css-modules`,`${T}/helder/haxe-modules`,fresh];
     for(const p of projects) {

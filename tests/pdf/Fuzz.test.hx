@@ -4,8 +4,8 @@ import haxe.io.Bytes;
 import helder.pdf.Pdf;
 import helder.pdf.PdfError;
 import helder.pdf.PdfLimits;
-import helder.test.Gen;
-import helder.test.Test;
+import helder.tools.test.Gen;
+import helder.tools.test.Test;
 
 // helder.pdf against the corpus mutated (Gen.mutated: its numbers made
 // huge, runs cut out and repeated, the file cut short): each mutant opened,

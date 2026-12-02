@@ -1,9 +1,9 @@
-import helder.math.Quat;
-import helder.math.Mat4;
-import helder.math.Vec3;
-import helder.math.Vec4;
-import helder.asset.Asset;
-import helder.asset.Assets;
+import helder.core.math.Quat;
+import helder.core.math.Mat4;
+import helder.core.math.Vec3;
+import helder.core.math.Vec4;
+import helder.app.asset.Asset;
+import helder.app.asset.Assets;
 import helder.scene.*;
 import helder.scene.math.*;
 
@@ -259,9 +259,9 @@ class SceneCheck {
 		var a = new Asset<Int>("seven");
 		check("loading", a.state.match(Loading) && !a.ready && a.peek() == null);
 		var pending = try {
-			helder.view.graph.Graph.untrack(a.read);
+			helder.app.view.graph.Graph.untrack(a.read);
 			false;
-		} catch (_:helder.view.graph.Awaitable.NotReady) true;
+		} catch (_:helder.app.view.graph.Awaitable.NotReady) true;
 		check("its value before it is here: not ready", pending);
 		var polls = 0;
 		Assets.track(() -> {
@@ -272,22 +272,22 @@ class SceneCheck {
 		});
 		check("still loading", Assets.poll() == 1 && !a.ready);
 		var left = Assets.poll();
-		helder.view.graph.Graph.flush();
-		check("loaded on a later poll", left == 0 && a.ready && helder.view.graph.Graph.untrack(a.read) == 7 && a.peek() == 7);
+		helder.app.view.graph.Graph.flush();
+		check("loaded on a later poll", left == 0 && a.ready && helder.app.view.graph.Graph.untrack(a.read) == 7 && a.peek() == 7);
 		a.resolve(8);
-		helder.view.graph.Graph.flush();
-		check("a reload's value behind the same handle", helder.view.graph.Graph.untrack(a.read) == 8);
+		helder.app.view.graph.Graph.flush();
+		check("a reload's value behind the same handle", helder.app.view.graph.Graph.untrack(a.read) == 8);
 		var b = new Asset<String>("gone");
 		b.fail("gone");
 		check("failed", switch b.state {
 			case Failed(e): e == "gone";
 			case _: false;
 		});
-		helder.view.graph.Graph.flush();
+		helder.app.view.graph.Graph.flush();
 		var failed = try {
-			helder.view.graph.Graph.untrack(b.read);
+			helder.app.view.graph.Graph.untrack(b.read);
 			false;
-		} catch (e:helder.asset.Asset.AssetError) e.message == "gone: gone";
+		} catch (e:helder.app.asset.Asset.AssetError) e.message == "gone: gone";
 		check("its value after a failure: AssetError", failed);
 	}
 

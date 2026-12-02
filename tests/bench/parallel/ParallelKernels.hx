@@ -14,7 +14,7 @@ import hxmc.unsafe.Ptr;
 //            on lanes, its if a select, transposed back and stored
 //   vec      one particle a turn, its Vec4 one register (the form for a
 //            body all of whose values are Vec4s: not general)
-//   chunk    a range of lanes on helder.jobs.Spread's threads: a GC-free
+//   chunk    a range of lanes on helder.core.jobs.Spread's threads: a GC-free
 //            callback of a context (the buffer, the count, the uniforms)
 //
 // lanes and vec round every operation to float32, as the GPU does (no

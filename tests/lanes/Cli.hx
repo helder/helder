@@ -14,10 +14,10 @@ class Cli {
 		{name: "cli", about: "helder build, run, dev and devices", run: cli},
 		{name: "devtools", about: "the devtools protocol without a window", run: devtools},
 		{name: "declarations", about: "the generated TypeScript declarations", run: declarations},
-		{name: "typescript", about: "helder.typescript's programs against tsc and node", run: () -> run(NODE, ["tests/typescript/run.mjs"].concat(shardArgs()).concat(workerCount == null ? [] : ["--jobs", Std.string(workerCount)]))},
+		{name: "typescript", about: "helder.js's programs against tsc and node", run: () -> run(NODE, ["tests/typescript/run.mjs"].concat(shardArgs()).concat(workerCount == null ? [] : ["--jobs", Std.string(workerCount)]))},
 		{name: "test262", about: "tc39's test262 through helder's frontend as JavaScript, natively (tests/test262: a pinned checkout, manifest.json the gate; args: parts of paths)", run: () -> run(NODE, ["tests/test262/run.mjs"].concat(Css.laneArgs))},
-		{name: "typescript-native", about: "helder/native's definitions where their systems are", run: () -> run(NODE, ["tests/typescript/native.mjs"])},
-		{name: "dev", about: "helder.dev.Hot and signals across a reload", run: dev},
+		{name: "typescript-native", about: "helder/js's definitions where their systems are", run: () -> run(NODE, ["tests/typescript/native.mjs"])},
+		{name: "dev", about: "helder.app.dev.Hot and signals across a reload", run: dev},
 		{name: "dev-host", about: "helder dev's host swapping shared libraries", run: devHost},
 		{name: "compiler-web", about: "helder's toolchain as wasm in a worker", run: compilerWeb},
 		{name: "libraries", about: "each library root's library.json against its code: the roots it uses (tests/libraries.mjs)", run: () -> run(NODE, ["tests/libraries.mjs"])}
@@ -27,8 +27,8 @@ class Cli {
 	// FUZZ_SEED (random: a failure says its seed); a case that hangs,
 	// crashes or blows up is left in bin/fuzz/properties)
 	static final FUZZ = ["tests/image/Fuzz.test.hx", "tests/pdf/Fuzz.test.hx", "tests/media/Fuzz.test.hx", "tests/text/Fuzz.test.hx",
-		"src/engine/helder/css/Css.test.hx", "src/app/helder/view/graph/AtomsModel.test.hx", "src/engine/helder/dom/Dom.test.hx",
-		"src/engine/helder/dom/XmlParser.test.hx", "src/core/helder/compress/Brotli.test.hx", "src/engine/helder/text/Woff.test.hx", "src/engine/helder/text/Colr.test.hx"];
+		"helder/engine/css/Css.test.hx", "helder/app/view/graph/AtomsModel.test.hx", "helder/engine/dom/Dom.test.hx",
+		"helder/engine/dom/XmlParser.test.hx", "helder/core/compress/Brotli.test.hx", "helder/engine/text/Woff.test.hx", "helder/engine/text/Colr.test.hx"];
 
 	static function fuzz() {
 		// (its own bin/fuzz: beside the test lane under -j, the two wrote one bin/test/src)
@@ -49,7 +49,7 @@ class Cli {
 	static function cli() {
 		var h = helderCli();
 		Sys.println('helder: ${Math.round(FileSystem.stat(h).size / 1024)} KB');
-		// (the grammar, its parser's own tests tools/helder/cli/Options.test.hx:
+		// (the grammar, its parser's own tests helder/tools/cli/Options.test.hx:
 		// helder alone is help; the positional never a target; one error format)
 		var none = new Map();
 		expect(h, [], none, "helder <entry>                 shorthand for: helder dev <entry>");
@@ -63,10 +63,10 @@ class Cli {
 		expect(h, ["build", "-d", "emulator-5554"], none, "helder build: -d/--device picks a phone, emulator or simulator", 2);
 		expect(h, ["run", "tests/cli/counter", "--target", "ios-arm64"], none, "helder run: --target ios-arm64: an iPhone needs a signing identity (not yet)", 2);
 		// (helder test's filters: paths absolute or not pick files, the rest names; filters that pick no test fail)
-		var at = FileSystem.fullPath("src/app/helder/os");
+		var at = FileSystem.fullPath("helder/app/os");
 		expect(h, ["test", '$at/Pointers.test.hx', '$at/Seal.test.hx', "--target", "host"], none, "across 2 files");
-		expect(h, ["test", "src/app/helder/os/Pointers.test.hx", "no test is called this", "--target", "host"], none, "helder test: no test on host matches", 1);
-		expect(h, ["test", '$at/Pointers.test.hx', "src/app/helder/ui", "--target", "host"], none, "no test file under src/app/helder/ui");
+		expect(h, ["test", "helder/app/os/Pointers.test.hx", "no test is called this", "--target", "host"], none, "helder test: no test on host matches", 1);
+		expect(h, ["test", '$at/Pointers.test.hx', "helder/app/ui", "--target", "host"], none, "no test file under helder/app/ui");
 		// (helder devices: no adb on the PATH, an empty directory; then a stand-in adb)
 		rmrf("bin/cli/path");
 		mkdirs("bin/cli/path/none");
@@ -85,7 +85,7 @@ class Cli {
 			// hxmc's compiler in its place; on Linux timeout's 124 if it
 			// waits, macOS having no timeout)
 			mkdirs("bin/cli/path/node");
-			File.saveContent("bin/cli/path/node/node", "#!/bin/sh\ni=0\nwhile [ $i -lt 1000 ]; do\n  echo \"tools/helder/compiler/Compiler.hx:1: characters 1-2 : a stand-in error, line $i of a compiler that does not build\" >&2\n  i=$((i + 1))\ndone\nexit 1\n");
+			File.saveContent("bin/cli/path/node/node", "#!/bin/sh\ni=0\nwhile [ $i -lt 1000 ]; do\n  echo \"helder/tools/compiler/Compiler.hx:1: characters 1-2 : a stand-in error, line $i of a compiler that does not build\" >&2\n  i=$((i + 1))\ndone\nexit 1\n");
 			run("chmod", ["+x", "bin/cli/path/node/node"]);
 			final broken = ["HELDER_NODE" => FileSystem.fullPath("bin/cli/path/node/node"), "HELDER_BUILD_SERVER" => "0"];
 			final linux = HOST.startsWith("linux-");
@@ -105,7 +105,7 @@ class Cli {
 		// alone in the cache, finds the platform package's runtime objects;
 		// the compiler copied in, not built again)
 		var tmp = (Sys.getEnv("RUNNER_TEMP") ?? Sys.getEnv("TMPDIR") ?? Sys.getEnv("TEMP") ?? "/tmp").split("\\").join("/");
-		var fresh = '$tmp/helder-fresh-${Std.random(1 << 30)}', compiler = Path.directory(StringTools.trim(output(NODE, ["tools/helder/compiler/build.mjs", "--quiet"])));
+		var fresh = '$tmp/helder-fresh-${Std.random(1 << 30)}', compiler = Path.directory(StringTools.trim(output(NODE, ["helder/tools/compiler/build.mjs", "--quiet"])));
 		copy(compiler, '$fresh/cache/compiler/${Path.withoutDirectory(compiler)}');
 		if (!HOST.startsWith("windows-")) run("chmod", ["-R", "+x", '$fresh/cache/compiler']);
 		File.copy("tests/cli/counter/Counter.hx", '$fresh/Counter.hx');
@@ -122,9 +122,9 @@ class Cli {
 		run(h, ["build", "--target", "web", "tests/cli/counter"]);
 		// (its imports the browser's and WASI's only: no other system's library reached, #83)
 		run(NODE, ["tests/cli/imports.mjs", "bin/web/Counter.wasm"]);
-		for (f in ["Counter.html", "Counter.wasm", "helder/os/browser.mjs", "helder/ui/imports.mjs"])
+		for (f in ["Counter.html", "Counter.wasm", "helder/app/os/browser.mjs", "helder/engine/ui/imports.mjs"])
 			if (!FileSystem.exists('bin/web/$f')) throw new Failed('helder build --target web: no bin/web/$f');
-		// (helder.text's page ships helder's Inter, whatever machine built it)
+		// (helder.engine.text's page ships helder's Inter, whatever machine built it)
 		if (!File.getContent("bin/web/Counter.html").contains('"fonts/Inter.ttf"') || !FileSystem.exists("bin/web/fonts/Inter.ttf"))
 			throw new Failed("helder build --target web: no fonts/Inter.ttf in the page");
 		expect(h, ["run", "tests/cli/tally", "--", "3"], new Map(), "v1 count=3");
@@ -167,7 +167,7 @@ class Cli {
 	}
 
 	static function declarations() {
-		var check = ["tools/helder/tsc/api/declarations.mjs", "--check"];
+		var check = ["helder/tools/tsc/api/declarations.mjs", "--check"];
 		run(NODE, check);
 		run(NODE, check.concat(["--cp", "tests/view", "TestTypeScript"]));
 		run(NODE, check.concat(["--cp", "tests/typescript/platform", "PlatformTypeScript"]));
@@ -190,7 +190,7 @@ class Cli {
 		exe("bin/dev/RefreshCheck", views.concat(["-main", "RefreshCheck"]));
 		// (an effect's thrown value uncaught in a dev build: printed, exit code 1, not a crash: tests/headless/DevThrow.hx)
 		exe("bin/dev/DevThrow", cps(["src", "tests/headless"]).concat(["-D", "hxmc.dev", "-main", "DevThrow"]));
-		expect(exePath("bin/dev/DevThrow", HOST), [], [], "Uncaught exception: helder.ui: <view> has no attribute flex-direction", 1);
+		expect(exePath("bin/dev/DevThrow", HOST), [], [], "Uncaught exception: helder.engine.ui: <view> has no attribute flex-direction", 1);
 		run(exePath("bin/dev/RefreshCheck", HOST), ["save", "bin/dev/refresh.snapshot"]);
 		run(exePath("bin/dev/RefreshCheck", HOST), ["restore", "-"], snapshot("bin/dev/refresh.snapshot"));
 		exe("bin/dev/RefreshTestChanged", views.concat(["-main", "RefreshCheck", "-D", "refresh_changed"]));
@@ -219,7 +219,7 @@ class Cli {
 	}
 
 	static function compilerWeb() {
-		run(NODE, ["tools/helder/compiler/web/build.mjs", "bin/compiler-web"]);
+		run(NODE, ["helder/tools/compiler/web/build.mjs", "bin/compiler-web"]);
 		run(NODE, ["tests/compiler-web/node.mjs", "bin/compiler-web"]);
 		run(NODE, ["tests/compiler-web/browser.mjs", "bin/compiler-web"]);
 	}

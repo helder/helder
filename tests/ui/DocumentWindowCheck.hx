@@ -1,6 +1,7 @@
 import haxe.Timer;
-import helder.os.*;
-import helder.ui.*;
+import helder.app.os.*;
+import helder.engine.ui.*;
+import helder.app.ui.*;
 
 // A long document in a real window (Page, the open world's cascade with the
 // page's own sheets), each step's frame timed whole: the step, the update, the
@@ -39,7 +40,7 @@ class DocumentWindowCheck {
 		});
 		window = w;
 		var page = w.page, stats = page.stats, t0 = Timer.stamp(), gc0 = hxmc.GcStats.collections(), major0 = hxmc.GcStats.majorCollections();
-		page.document.documentElement.innerHTML = helder.dom.Dom.parse(html).documentElement.innerHTML;
+		page.document.documentElement.innerHTML = helder.engine.dom.Dom.parse(html).documentElement.innerHTML;
 		var inserted = Timer.stamp() - t0;
 		w.frame();
 		var load = Timer.stamp() - t0;
@@ -168,7 +169,7 @@ class DocumentWindowCheck {
 		var before = rss();
 		hxmc.NativeGc.collect(true);
 		var heap = hxmc.GcStats.liveBytes() / 1048576;
-		Sys.println('DocumentWindowCheck: memory $when: RSS ${Math.round(before)} MB before a full collection, live heap ${Math.round(heap)} MB after it, RSS ${Math.round(rss())} MB after (SVG images ${Math.round(@:privateAccess helder.ui.box.SvgImages.bytes / 1048576)} MB, ${@:privateAccess helder.ui.box.SvgImages.kept.length} kept; compositor frames ${frames()})');
+		Sys.println('DocumentWindowCheck: memory $when: RSS ${Math.round(before)} MB before a full collection, live heap ${Math.round(heap)} MB after it, RSS ${Math.round(rss())} MB after (SVG images ${Math.round(@:privateAccess helder.engine.ui.box.SvgImages.bytes / 1048576)} MB, ${@:privateAccess helder.engine.ui.box.SvgImages.kept.length} kept; compositor frames ${frames()})');
 		return before;
 	}
 
@@ -181,7 +182,7 @@ class DocumentWindowCheck {
 		#else
 		var c:Dynamic = window == null ? null : @:privateAccess window.compositor;
 		if (c == null) return "none";
-		var fs:Array<helder.ui.layers.CompositeFrame> = @:privateAccess c.frames;
+		var fs:Array<helder.engine.ui.layers.CompositeFrame> = @:privateAccess c.frames;
 		var at = window.renderer.atlas;
 		return [for (f in fs) @:privateAccess '${f.batch.count} quads, ${Math.round(f.batch.bytes.length / 1048576)} MB'].join("; ")
 			+ @:privateAccess '; glyph atlas ${at.width}x${at.height}, ${Math.round((at.pixels.length + at.back.length + at.sharp.length) / 1048576)} MB';

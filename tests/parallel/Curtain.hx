@@ -1,10 +1,11 @@
 import Cloth;
 import haxe.io.Bytes;
 import helder.gfx.*;
+import helder.core.*;
 import helder.gfx.shader.*;
 import helder.gfx.shader.ShaderMath.*;
-import helder.math.*;
-import helder.os.*;
+import helder.core.math.*;
+import helder.app.os.*;
 
 // A cloth in a window (close it, or press Escape):
 //

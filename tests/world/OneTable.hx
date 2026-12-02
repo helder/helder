@@ -1,5 +1,5 @@
-import helder.ui.UiWindow;
-import helder.view.*;
+import helder.app.ui.UiWindow;
+import helder.app.view.*;
 
 // World's report: a <table> links table layout, not the cascade
 class OneTable implements Markup {

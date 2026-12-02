@@ -19,7 +19,7 @@ to and do not repeat.
   as GitHub renders it, less raw HTML. A ` ```ts ` fence followed by a
   ` ```haxe ` one is one sample with a TypeScript and Haxe switch (the
   reader's choice is remembered). Links: another page as `views.md`, a
-  file of the repository as `/src/app/helder/asset/README.md`.
+  file of the repository as `/helder/app/asset/README.md`.
 - **Visuals**: `<Example id="scene-nodes"/>` plays an example of
   `examples/` or `docs/examples/` live in the page (a WebAssembly island,
   started once in view); `region="a,b"` also shows those lines of its
@@ -58,11 +58,11 @@ links, a notice, the footer and its own sheets over it.
 `bun run test <lane>` runs one (`bun run test help` lists them,
 [tests/README.md](tests/README.md) says what each checks).
 
-- **Unit tests** are `*.test.hx` (helder.test) next to their source:
-  `src/core/helder/jobs/Jobs.test.hx` for `src/core/helder/jobs`. `helder test`
+- **Unit tests** are `*.test.hx` (helder.tools.test) next to their source:
+  `helder/core/jobs/Jobs.test.hx` for `helder/core/jobs`. `helder test`
   finds them; the test lane runs them all.
 - **A new module with a model or an inverse ships a property test**
-  (helder.test's `property`, or `stateful` for a sequence of operations):
+  (helder.tools.test's `property`, or `stateful` for a sequence of operations):
   a parser against its printer, an edit against its undo, a structure
   against a plain array. Reviews ask for it.
 - **Checks** are native or integration programs that exit non-zero on a

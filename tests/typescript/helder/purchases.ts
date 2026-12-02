@@ -1,4 +1,4 @@
-// helder/os's purchases where there is no store (Linux, wasm32-wasi): none
+// helder/app/os's purchases where there is no store (Linux, wasm32-wasi): none
 // available, a call's promise rejected with its short error; a result's
 // union narrowed by its state.
 import {Purchases} from "helder/app";

@@ -1,7 +1,7 @@
 package async;
 
-import helder.async.*;
-import helder.test.Test;
+import helder.core.async.*;
+import helder.tools.test.Test;
 import sys.FileSystem;
 import sys.io.File;
 

@@ -1,4 +1,4 @@
-# HTML parsing (helder.dom)
+# HTML parsing (helder.engine.dom)
 
 `bun run test bench html`, 2026-11-26, an Apple M4 laptop shared with
 other sessions' builds (load averages of 9 to 200 over the day: times vary
@@ -24,7 +24,7 @@ own arenas.
 
 ## Against lexbor, interleaved
 
-The build before the speed work (helder.dom as first merged), the build
+The build before the speed work (helder.engine.dom as first merged), the build
 after it and lexbor, in turn, 4 rounds of 10 runs each, the least
 (natively; one load for all three):
 

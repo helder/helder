@@ -1,5 +1,5 @@
-import helder.ui.UiWindow;
-import helder.view.*;
+import helder.app.ui.UiWindow;
+import helder.app.view.*;
 
 // HTML's <video> in a window's document (the os lane's, macOS, in the
 // background): a clip played, its loadeddata, its frames drawn in its box

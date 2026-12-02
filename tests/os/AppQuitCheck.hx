@@ -1,5 +1,5 @@
-import helder.os.App;
-import helder.os.Window;
+import helder.app.os.App;
+import helder.app.os.Window;
 
 // A windowed program and its end (`bun run test app`; Linux: Xvfb). By default its last window closing while a
 // repeating haxe.Timer runs ends the loop, main returns and the process exits, the timer let go (App.ended), as a
@@ -51,7 +51,7 @@ class AppQuitCheck {
 	// (the system's message to the app's delegate: [delegate applicationShouldHandleReopen:NSApp hasVisibleWindows:NO])
 	static function dock() {
 		#if (helder.os == "macos")
-		helder.os.OsThread.run(() -> {
+		helder.app.os.OsThread.run(() -> {
 			var app = helder.platform.apple.objc.Msg.id(helder.platform.apple.objc.ObjC.cls("NSApplication"), helder.platform.apple.objc.ObjC.sel("sharedApplication"));
 			var delegate = helder.platform.apple.objc.Msg.id(app, helder.platform.apple.objc.ObjC.sel("delegate"));
 			helder.platform.apple.objc.Msg.idPtrBool(delegate, helder.platform.apple.objc.ObjC.sel("applicationShouldHandleReopen:hasVisibleWindows:"), app, false);
@@ -64,7 +64,7 @@ class AppQuitCheck {
 	// ([NSApp terminate:nil]: what Cmd-Q and the Dock's Quit send)
 	static function quit() {
 		#if (helder.os == "macos")
-		helder.os.OsThread.run(() -> {
+		helder.app.os.OsThread.run(() -> {
 			var app = helder.platform.apple.objc.Msg.id(helder.platform.apple.objc.ObjC.cls("NSApplication"), helder.platform.apple.objc.ObjC.sel("sharedApplication"));
 			helder.platform.apple.objc.Msg.vPtr(app, helder.platform.apple.objc.ObjC.sel("terminate:"), hxmc.unsafe.Ptr.nil());
 		});

@@ -1,10 +1,10 @@
 import helder.gfx.Buffer;
 import helder.gfx.Device;
 import helder.gfx.shader.ShaderMath.*;
-import helder.math.Vec4;
-import helder.parallel.Items;
-import helder.parallel.On;
-import helder.parallel.Parallel;
+import helder.core.math.Vec4;
+import helder.scene.parallel.Items;
+import helder.scene.parallel.On;
+import helder.scene.parallel.Parallel;
 
 // A point of the cloth: pos.xyz its place, pos.w its inverse mass (0:
 // pinned), prev.xyz its place a step before (Verlet: the velocity is the

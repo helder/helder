@@ -16,13 +16,13 @@ Live heap: 14.4 MB after load, 35.5 MB with 2,000 rows. The program: 8.3 MB nati
 
 Gaps:
 
-- A window resize back to a width seen before did not lay the document out again (helder.ui's layout cache answered the node's size): fixed, DocumentNode.settle.
-- The document is one helder.ui node and one layer: a change to one row records the visible part of the document again (paint ~0.2 ms here), where helder.ui's nodes recorded and damaged the changed node alone.
+- A window resize back to a width seen before did not lay the document out again (helder.engine.ui's layout cache answered the node's size): fixed, DocumentNode.settle.
+- The document is one helder.engine.ui node and one layer: a change to one row records the visible part of the document again (paint ~0.2 ms here), where helder.engine.ui's nodes recorded and damaged the changed node alone.
 - Rows added: 31 ms of restyle for 4,000 elements (the matcher on every element), the closed-world styles' target (item 3.2).
 
 ## Closed world (compiled styles, one tree)
 
-2026-11-30, after closed-world styles on the engine's boxes: the bench's module is all StyleModule holds, so DocumentView's styles are compiled (CompiledStyles) and no cascade runs; `OPEN=1` builds the cascade's (HtmlOpen). The mirror of helder.ui nodes this replaced is in the last column. One run each, update ms:
+2026-11-30, after closed-world styles on the engine's boxes: the bench's module is all StyleModule holds, so DocumentView's styles are compiled (CompiledStyles) and no cascade runs; `OPEN=1` builds the cascade's (HtmlOpen). The mirror of helder.engine.ui nodes this replaced is in the last column. One run each, update ms:
 
 | operation | compiled | cascade | mirror (replaced) |
 | --- | ---: | ---: | ---: |
@@ -55,5 +55,5 @@ helder's load leaves out the markup's mount (~2 ms); GPUI's includes opening the
 | | with symbols | stripped |
 | --- | ---: | ---: |
 | helder, dom (d9ae1f319) | 7,994,720 | 7,603,760 |
-| helder, main's baseline (helder.ui's own nodes) | 5,740,992 | |
+| helder, main's baseline (helder.engine.ui's own nodes) | 5,740,992 | |
 | GPUI 0.2.2 (tests/bench/gpui/src/counter.rs) | 5,610,960 | 4,338,224 |

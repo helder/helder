@@ -1,8 +1,8 @@
-import helder.test.Gen;
-import helder.test.Runner;
-import helder.test.Test;
+import helder.tools.test.Gen;
+import helder.tools.test.Runner;
+import helder.tools.test.Test;
 
-// helder.ui.box's block layout against Chromium's, as a property:
+// helder.engine.ui.box's block layout against Chromium's, as a property:
 // generated nested blocks (widths, heights, margins, padding, borders,
 // lines of Ahem) laid out by both (Chromium), each box within 0.5 px. A
 // failure is shrunk to its smallest page and shows where it differs.

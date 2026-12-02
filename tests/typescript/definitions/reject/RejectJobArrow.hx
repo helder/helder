@@ -1,6 +1,6 @@
 // a job's function is named (in TypeScript: job-arrow.ts).
 // expect: job: a job is a static or module-level function, named (Class.field, field)
-import helder.jobs.Jobs;
+import helder.core.jobs.Jobs;
 
 class RejectJobArrow {
 	static function main() {

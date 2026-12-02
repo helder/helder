@@ -1,8 +1,9 @@
-import helder.math.Quat;
+import helder.core.math.Quat;
 import helder.gfx.*;
-import helder.math.Vec3;
-import helder.math.Vec4;
-import helder.os.*;
+import helder.core.*;
+import helder.core.math.Vec3;
+import helder.core.math.Vec4;
+import helder.app.os.*;
 import helder.scene.*;
 import helder.scene.math.*;
 import helder.scene.render.*;
@@ -12,8 +13,8 @@ import helder.scene.render.*;
 // moon on the planet's own orbit node, so one rotation each and the
 // scene graph's world matrices do the rest. The simulation runs at 60
 // steps a second (FixedStep) whatever the display's rate; under `hxmc dev`
-// the clock survives a rebuild (helder.dev.Keep's keep). A debug overlay
-// (helder.scene.debug, drawn with helder.ui) shows the frame times and the
+// the clock survives a rebuild (helder.app.dev.Keep's keep). A debug overlay
+// (helder.scene.debug, drawn with helder.engine.ui) shows the frame times and the
 // renderer's draws; O toggles it. Escape closes.
 //
 //   haxe -cp src
@@ -82,11 +83,11 @@ class Orbits {
 		var window = new Window({title: "Orbits", width: 640, height: 480});
 		var device = Device.create(window.surface);
 		var orbits = new Orbits(device);
-		// (the debug overlay, drawn with helder.ui: frame times and draws; O toggles it)
+		// (the debug overlay, drawn with helder.engine.ui: frame times and draws; O toggles it)
 		var overlay = new helder.scene.debug.Overlay(device), stats = new helder.scene.debug.FrameStats(), showStats = true;
 		overlay.scale = window.scale;
 		// (under `hxmc dev` the clock is carried across a reload: the planets stay where they were)
-		var clock = helder.dev.Keep.keep("orbits.clock", () -> new FixedStep(1 / 60)), last = Sys.time();
+		var clock = helder.app.dev.Keep.keep("orbits.clock", () -> new FixedStep(1 / 60)), last = Sys.time();
 		App.run(() -> {
 			var now = Sys.time();
 			clock.advance(Math.min(now - last, 0.25), _ -> orbits.at(clock.time));

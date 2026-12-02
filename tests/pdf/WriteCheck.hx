@@ -1,16 +1,16 @@
 import haxe.Json;
-import helder.canvas.Glyphs;
-import helder.canvas.Paint;
-import helder.canvas.doc.Document;
-import helder.canvas.doc.PdfWriter;
+import helder.engine.canvas.Glyphs;
+import helder.engine.canvas.Paint;
+import helder.pdf.doc.Document;
+import helder.pdf.doc.PdfWriter;
 import helder.pdf.Pdf;
-import helder.text.FontFile;
-import helder.text.FontSet;
-import helder.text.TextLayout;
+import helder.engine.text.FontFile;
+import helder.engine.text.FontSet;
+import helder.engine.text.TextLayout;
 import sys.FileSystem;
 import sys.io.File;
 
-// The pdf lane's written files: pages of text drawn into a helder.canvas
+// The pdf lane's written files: pages of text drawn into a helder.engine.canvas
 // Document and written by PdfWriter (bin/pdf/written), each read back by
 // helder.pdf (its text, line by line, the drawn one), with what pdf.js
 // should read of them (expected.json: tests/pdf/written.mjs); a links,
@@ -28,7 +28,7 @@ class WriteCheck {
 		FileSystem.createDirectory(out);
 		var dejavu = face("tests/canvas/fonts/DejaVuSans-pdf.ttf"), otf = face("tests/canvas/fonts/DejaVuSans-pdf.otf");
 		var cid = face("tests/canvas/fonts/DejaVuSans-pdf-cid.otf"), ipa = face("tests/canvas/fonts/IPAGothic-canvas.ttf");
-		var inter = face("src/engine/helder/text/fonts/Inter.ttf");
+		var inter = face("helder/engine/text/fonts/Inter.ttf");
 		page("latin", dejavu, ["The office's waffles fit", "a fjord affluent flat"]);
 		page("marks", dejavu, ["Crème brûlée, ño", "šé ą ż"]);
 		page("hebrew", dejavu, ["שלום עולם"]);
@@ -78,7 +78,7 @@ class WriteCheck {
 		doc.bookmark("Inside", 2, 0, 50);
 		doc.bookmark("Second", 1, 1, 0);
 		doc.title = "Written by helder";
-		doc.author = "helder.canvas";
+		doc.author = "helder.engine.canvas";
 		doc.subject = "PdfWriter's document features";
 		doc.keywords = "pdf, links";
 		doc.lang = "en";
@@ -90,7 +90,7 @@ class WriteCheck {
 			destinations: ["second"],
 			outline: ([{title: "First", items: ["Inside"]}, {title: "Second", items: []}] : Array<Dynamic>),
 			title: "Written by helder",
-			author: "helder.canvas",
+			author: "helder.engine.canvas",
 			language: "en"
 		});
 	}

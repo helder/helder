@@ -1,7 +1,7 @@
 // A stand-in for hxmc's runtime-object release, from what
 // tests/pack/runtime.mjs fetched: <out>/<tag>/<target>-<object>.gz of
 // <dir>'s Android objects, the tag @hxmc/cli's package.json names (the
-// pack lane's HELDER_RT_URL=file://<out>: helder.cli.Runtime's first use)
+// pack lane's HELDER_RT_URL=file://<out>: helder.tools.cli.Runtime's first use)
 //   node tests/pack/release.mjs <dir> <out>
 import fs from 'node:fs';
 import path from 'node:path';

@@ -1,5 +1,5 @@
-import helder.os.*;
-import helder.view.graph.Graph;
+import helder.app.os.*;
+import helder.app.view.graph.Graph;
 import hxmc.Platform;
 
 class SettingsCheck {

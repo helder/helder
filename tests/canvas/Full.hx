@@ -1,6 +1,7 @@
-import helder.canvas.*;
-import helder.canvas.Gradient;
-import helder.canvas.Stroke;
+import helder.engine.canvas.*;
+import helder.core.*;
+import helder.engine.canvas.Gradient;
+import helder.engine.canvas.Stroke;
 
 // The canvas lane's DCE check, the large side: every paint, blend mode,
 // join, cap, dashes, clips, layers, images, text and both encoders
@@ -36,9 +37,9 @@ class Full {
 		c.drawImage(c.bitmap, 0, 0, 64, 64, 0, 0, 128, 128, new Paint());
 		c.restore();
 		c.restore();
-		var fonts = helder.text.SystemFonts.get();
+		var fonts = helder.engine.text.SystemFonts.get();
 		var face = fonts.match("sans-serif", 400);
-		if (face != null) Glyphs.fill(c, new helder.text.TextLayout("text", new helder.text.FontSet(face, 16), 1.2, Math.POSITIVE_INFINITY), 4, 120, new Paint());
+		if (face != null) Glyphs.fill(c, new helder.engine.text.TextLayout("text", new helder.engine.text.FontSet(face, 16), 1.2, Math.POSITIVE_INFINITY), 4, 120, new Paint());
 		Sys.println('full: ${c.toPng().length} bytes of PNG, ${c.toJpeg(90).length} of JPEG');
 	}
 }

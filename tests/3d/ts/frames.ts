@@ -30,7 +30,7 @@ async function main() {
 			return enc => glow.draw(enc);
 		});
 	} else {
-		// (scene's own loader: helder.asset's model(path) went with scene's root of its own, part 2a)
+		// (scene's own loader: helder.app.asset's model(path) went with scene's root of its own, part 2a)
 		const sample = await loaded(Model.load("tests/3d/scenes/sample.glb"));
 		FrameCheck.run(device => {
 			const scene = new Showcase(device, sample);

@@ -2,7 +2,7 @@
 // summary: A 440 Hz sine for two seconds from an audio callback that allocates nothing: WebAudio here, ALSA, Core Audio or WASAPI natively
 // tags: os, audio
 // demo: sound
-import helder.os.audio.Audio;
+import helder.app.os.audio.Audio;
 import hxmc.Platform;
 import hxmc.unsafe.*;
 
@@ -12,8 +12,8 @@ import hxmc.unsafe.*;
 //     --custom-target hxmc=tone -D hxmc.libc=glibc
 //
 // (macOS and Windows: without -D hxmc.libc=glibc. The browser: -D
-// hxmc.target=wasm32-wasi, run by src/app/helder/os/browser.mjs with
-// src/app/helder/os/imports.mjs: main returns at once, so the callback ends the
+// hxmc.target=wasm32-wasi, run by helder/app/os/browser.mjs with
+// helder/app/os/imports.mjs: main returns at once, so the callback ends the
 // tone; a page starts audio after a click or a key, the browsers' rule.)
 // The callback runs on the audio thread: it keeps its phase in a field and
 // allocates nothing.

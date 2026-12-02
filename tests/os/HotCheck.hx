@@ -1,8 +1,8 @@
-import helder.dev.Hot;
-import helder.dev.Keep;
+import helder.app.dev.Hot;
+import helder.app.dev.Keep;
 import store.Store;
 
-// helder.dev.Hot's primitives across a reload, without the dev server: the
+// helder.app.dev.Hot's primitives across a reload, without the dev server: the
 // program runs twice (bun run test dev), as two builds would under `helder dev`:
 //   HotCheck save <file>      changes its state, writes the snapshot (what
 //                            the dev server asks a build for) to file

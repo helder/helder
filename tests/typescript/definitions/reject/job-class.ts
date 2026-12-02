@@ -1,5 +1,5 @@
 // a job's input is Sendable (in Haxe: RejectJobClass.hx).
-// expect: job: helder.jobs: area's input cannot be sent: .corner: Point is a class (shared mutable state)
+// expect: job: helder.core.jobs: area's input cannot be sent: .corner: Point is a class (shared mutable state)
 import {job} from "helder/core";
 
 class Point {

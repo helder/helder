@@ -1,3 +1,0 @@
-// helder/js: its declarations are made from this root's @:typescript, by
-// helder's content mapper (tools/helder/tsc/map); a helder build lays them
-// over this file for tsgo (index.d.helder.ts)

@@ -1,7 +1,7 @@
 // The canvas lane's references: scenes.ts drawn by Chromium's canvas
 // (headless, through Playwright), each scene's pixels as
 // tests/canvas/ref/<scene>.png. The same file helder draws (render.ts),
-// its "helder/canvas" the browser's own classes (browser.mjs), its fonts
+// its "helder/core" the browser's own classes (browser.mjs), its fonts
 // and images loaded by the page first. Run again when a scene changes:
 //
 //   node tests/canvas/chrome.mjs [out dir]     (bun add --no-save playwright; bunx playwright install chromium)

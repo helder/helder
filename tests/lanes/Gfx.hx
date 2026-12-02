@@ -10,7 +10,7 @@ class Gfx {
 		{name: "gfx-shader", about: "shader definitions on Eval and their emitted code", run: gfxShader},
 		{name: "gfx", about: "helder.gfx's scenes against golden images", run: gfx},
 		{name: "gfx-shared", about: "helder.gfx's shared textures between two processes", run: gfxShared},
-		{name: "sprite", about: "helder.sprite's SpriteBatch on a GPU", run: sprite},
+		{name: "sprite", about: "helder.scene.sprite's SpriteBatch on a GPU", run: sprite},
 		{name: "gfx-web", about: "helder.gfx on WebGPU and WebGL2 in headless Chromium", run: gfxWeb},
 		{name: "gfx-compute", about: "helder.gfx's compute tier, headless", run: gfxCompute},
 		{name: "gfx-compute-web", about: "helder.gfx's compute tier in headless Chromium", run: gfxComputeWeb},
@@ -50,7 +50,7 @@ class Gfx {
 		run(NODE, ["tests/gfx/web.mjs", "bin/gfx/WebCheck.wasm", "bin/gfx"]);
 	}
 
-	// (ComputeCheck, then helder.parallel's Gpu form: tests/parallel/GpuCheck,
+	// (ComputeCheck, then helder.scene.parallel's Gpu form: tests/parallel/GpuCheck,
 	// and the cloth's against its CPU forms: ClothCheck)
 	static function gfxCompute() {
 		for (c in [
@@ -75,7 +75,7 @@ class Gfx {
 	static function gfxComputeWeb() {
 		wasm("bin/gfx-compute/ComputeCheck.wasm", cps(["src", "tests/gfx"]).concat(["-main", "ComputeCheck"]));
 		run(NODE, ["tests/gfx/compute-web.mjs", "bin/gfx-compute/ComputeCheck.wasm"]);
-		// (helder.parallel's Gpu form, its results awaited: Items.read)
+		// (helder.scene.parallel's Gpu form, its results awaited: Items.read)
 		wasm("bin/gfx-compute/GpuWebCheck.wasm", cps(["src", "tests/parallel"]).concat(["-main", "GpuWebCheck"]));
 		run(NODE, ["tests/parallel/browser.mjs", "bin/gfx-compute/GpuWebCheck.wasm"]);
 	}

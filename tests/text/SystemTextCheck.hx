@@ -1,8 +1,8 @@
 import haxe.io.Bytes;
-import helder.text.*;
-import helder.text.Shaping;
+import helder.engine.text.*;
+import helder.engine.text.Shaping;
 
-// The platform's text stack behind helder.text (the system-text lane,
+// The platform's text stack behind helder.engine.text (the system-text lane,
 // natively: Linux's fontconfig, HarfBuzz and FreeType; Windows' DirectWrite;
 // macOS's and iOS's Core Text, iOS's in CI's ios-simulator job:
 // tests/pack/ios.sh): fallback faces for each script, a family found, the
@@ -151,7 +151,7 @@ class SystemTextCheck {
 		#end
 		sys.FileSystem.createDirectory("bin/text");
 		var os = Sys.systemName().toLowerCase();
-		sys.io.File.saveBytes('bin/text/system-$os.png', helder.image.png.PngEncoder.encode(img, W, H));
+		sys.io.File.saveBytes('bin/text/system-$os.png', helder.web.image.png.PngEncoder.encode(img, W, H));
 		Sys.println('     bin/text/system-$os.png: the platform\'s engine left, helder\'s right');
 	}
 }

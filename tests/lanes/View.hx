@@ -8,15 +8,15 @@ using StringTools;
 
 class View {
 	public static final LANES:Array<Lane> = [
-		{name: "view", about: "helder.view on Eval, natively and as JavaScript", run: view},
-		{name: "view-stores", about: "helder.view's graph tests through stores (atoms)", run: viewStores},
-		{name: "ui", about: "helder.ui: a style checked when built; World's report", run: () -> {
+		{name: "view", about: "helder.app.view on Eval, natively and as JavaScript", run: view},
+		{name: "view-stores", about: "helder.app.view's graph tests through stores (atoms)", run: viewStores},
+		{name: "ui", about: "helder.engine.ui: a style checked when built; World's report", run: () -> {
 			styleErrors();
 			world();
 		}},
-		{name: "ui-web", about: "helder.ui as wasm32-wasi in headless Chromium: the browser's scroll views and the text mirror", run: uiWeb},
-		{name: "ui-soft", about: "helder.ui drawn on the CPU, writing the goldens", run: uiSoft},
-		{name: "ui-draw", about: "helder.ui's GPU renderer against golden images", run: uiDraw},
+		{name: "ui-web", about: "helder.engine.ui as wasm32-wasi in headless Chromium: the browser's scroll views and the text mirror", run: uiWeb},
+		{name: "ui-soft", about: "helder.engine.ui drawn on the CPU, writing the goldens", run: uiSoft},
+		{name: "ui-draw", about: "helder.engine.ui's GPU renderer against golden images", run: uiDraw},
 		{name: "document-window", about: "the HTML Standard in a real window (Page, its own sheets): load to the first frame, scroll, hover, resize, each frame timed with its paint against document.md's budgets, laid out whole between the loop's turns (fetched into bin/bench/html)", run: documentWindow}
 	];
 

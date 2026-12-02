@@ -1,6 +1,6 @@
-import helder.css.CssCascade;
-import helder.css.CssModule;
-import helder.dom.Dom;
+import helder.engine.css.CssCascade;
+import helder.engine.css.CssModule;
+import helder.engine.dom.Dom;
 
 // The CSS modules probe (the css lane): a document styled through a module
 // alone (CssModule.load: scoped, composed, compiled when the program is).
@@ -14,7 +14,7 @@ class ModuleProbe {
 		#if css.typescript
 		if (args[0] == "--typescript") {
 			for (m in ["card", "base"]) {
-				var t = helder.css.CssScope.typescript('tests/css/modules/$m.module.css');
+				var t = helder.engine.css.CssScope.typescript('tests/css/modules/$m.module.css');
 				sys.io.File.saveContent('${args[1]}/$m.module.d.css.ts', t.declaration);
 			}
 			return;

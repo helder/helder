@@ -9,7 +9,7 @@ using StringTools;
 
 class Scene {
 	public static final LANES:Array<Lane> = [
-		{name: "3d", about: "helder.scene and helder.physics against golden frames", run: scene},
+		{name: "3d", about: "helder.scene and helder.scene.physics against golden frames", run: scene},
 		{name: "3d-web", about: "helder.scene's frames on WebGPU and WebGL2", run: sceneWeb}
 	];
 
@@ -57,7 +57,7 @@ class Scene {
 		run("sh", ["tests/3d/check.sh", 'bin/3d/$t']);
 		sceneTs(t);
 		sceneProps();
-		// (Model.of's files in the executable's data, helder.asset's Bundle: it
+		// (Model.of's files in the executable's data, helder.app.asset's Bundle: it
 		// alone in a directory, run from it, nothing beside it)
 		var exe = Path.withoutDirectory(exePath("bin/3d/alone/RenderCheck", t));
 		rmrf("bin/3d/alone");
@@ -106,7 +106,7 @@ class Scene {
 	// scenes): its frames headless as RenderCheck's, glow against Haxe's glow.png,
 	// tsscene against tsscene.png (which check.sh's Haxe twin matches too)
 	static function sceneTs(t:String) {
-		var compiler = StringTools.trim(output(NODE, ["tools/helder/compiler/build.mjs", "--quiet"]));
+		var compiler = StringTools.trim(output(NODE, ["helder/tools/compiler/build.mjs", "--quiet"]));
 		var cp = sceneTsPaths();
 		var exe = exePath('bin/3d/$t/ts-frames', t);
 		mkdirs(Path.directory(exe));
@@ -169,7 +169,7 @@ class Scene {
 
 	static function sceneWeb() {
 		pack();
-		// (Model.of's files beside the module, helder.asset's Bundle: fetched by
+		// (Model.of's files beside the module, helder.app.asset's Bundle: fetched by
 		// browser.mjs before main; Lazy's at run time)
 		rmrf("bin/3d/assets");
 		wasm("bin/3d/SceneWebCheck.wasm", sceneCp().concat(["-main", "SceneWebCheck", "-D", "helder.asset.out=bin/3d/SceneWebCheck.wasm"]));

@@ -1,7 +1,7 @@
 #!/bin/sh
 # A signed app checked by Apple's own tools, on a Mac (CI's ios-signing job):
 # the pack project built for an iPhone and signed by helder
-# (helder.pack.apple.CodeSign) with this directory's throwaway identity
+# (helder.tools.pack.apple.CodeSign) with this directory's throwaway identity
 # (ca.pem: a test CA; cert.pem and key.pem: its RSA leaf; test.mobileprovision:
 # a stand-in App Store profile the CA signed), the CA trusted in the system
 # keychain (codesign checks the chain; the runner is thrown away after), then
@@ -13,7 +13,7 @@
 # and tests/store/StoreCheck.hx's app, HelderStore.framework signed inside it.
 # Usage: sh tests/pack/signing/verify.sh (from the repository's root, after
 # bun install). App Store Connect's own validation is a TestFlight upload
-# with the owner's account (tools/helder/pack/README.md).
+# with the owner's account (helder/tools/pack/README.md).
 set -eu
 out=bin/pack/signing
 rm -rf "$out"
@@ -23,7 +23,7 @@ node tests/pack/runtime.mjs bin/pack/rt
 if [ "$#" -gt 0 ]; then
   helder=$1
 else
-  node tools/helder/cli/run.mjs help > /dev/null
+  node helder/tools/cli/run.mjs help > /dev/null
   helder=bin/cli/helder
 fi
 cp -R tests/pack/project "$out/project"

@@ -1,12 +1,12 @@
-import helder.css.CssCascade;
-import helder.css.CssModule;
-import helder.dom.Dom;
+import helder.engine.css.CssCascade;
+import helder.engine.css.CssModule;
+import helder.engine.dom.Dom;
 
 class CssModuleProbe {
 	// markup rendered into a document's body: its HTML
-	@:typescript public static function html(v:helder.ui.HtmlView):String {
-		var doc = new helder.dom.Document().implementation.createHTMLDocument();
-		helder.view.Render.render(v, doc.body);
+	@:typescript public static function html(v:helder.engine.ui.HtmlView):String {
+		var doc = new helder.engine.dom.Document().implementation.createHTMLDocument();
+		helder.app.view.Render.render(v, doc.body);
 		return doc.body.innerHTML;
 	}
 

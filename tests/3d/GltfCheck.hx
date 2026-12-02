@@ -1,6 +1,6 @@
-import helder.math.Quat;
+import helder.core.math.Quat;
 import haxe.io.Bytes;
-import helder.math.Vec3;
+import helder.core.math.Vec3;
 import helder.scene.*;
 import helder.scene.anim.*;
 import helder.scene.gltf.*;

@@ -1,14 +1,14 @@
 import haxe.io.Bytes;
-import helder.pack.Zip;
-import helder.pack.android.*;
-import helder.pack.ios.Plist;
+import helder.tools.pack.Zip;
+import helder.tools.pack.android.*;
+import helder.tools.pack.ios.Plist;
 import sys.FileSystem;
 import sys.io.File;
 import sys.io.Process;
 
 using StringTools;
 
-// The apps `helder build` packages (helder.pack; the pack lane), checked
+// The apps `helder build` packages (helder.tools.pack; the pack lane), checked
 // without a device, on Eval:
 //   haxe -cp src -cp tests/pack --run PackCheck <apk, app or ipa>...
 // An APK:
@@ -222,7 +222,7 @@ class PackCheck {
 			check("resources: an adaptive icon, a background and a foreground", adaptive.startsWith("<adaptive-icon>") && adaptive.indexOf("<background android:drawable") > 0
 				&& adaptive.indexOf("<foreground android:drawable") > 0);
 		}
-		var fg = res.indexOf("res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png") >= 0 ? helder.image.png.PngDecoder.decode(data("res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png")) : null;
+		var fg = res.indexOf("res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png") >= 0 ? helder.web.image.png.PngDecoder.decode(data("res/mipmap-xxxhdpi-v4/ic_launcher_foreground.png")) : null;
 		check("resources: the foreground 432 px (108 dp at xxxhdpi)", fg != null && fg.width == 432 && fg.height == 432);
 		check("resources: Theme.Helder, the activity's: the splash's background, the window's", theme != null
 			&& xml.indexOf("android:theme(0x01010000)=@" + theme.split(" ")[0]) >= 0 && theme.indexOf("0x0101062c=@") > 0 && theme.indexOf("0x01010054=@") > 0, theme);
@@ -258,12 +258,12 @@ class PackCheck {
 		var syms = readelf(["--dyn-syms"]);
 		check("library: exports ANativeActivity_onCreate", ~/FUNC\s+GLOBAL\s+DEFAULT\s+\d+\s+ANativeActivity_onCreate/.match(syms));
 		// (Android's own calls behind their constant tests: there, still linked; elsewhere
-		// none, src/app/helder/os/AppLink.test.hx)
+		// none, helder/app/os/AppLink.test.hx)
 		check("library: imports ANativeActivity_finish (libandroid.so)", ~/FUNC\s+GLOBAL\s+DEFAULT\s+UND\s+ANativeActivity_finish/.match(syms)
 			&& libs.contains("libandroid.so"));
 	}
 
-	// an App Bundle (helder.pack.android.Aab): the base module's layout, the
+	// an App Bundle (helder.tools.pack.android.Aab): the base module's layout, the
 	// manifest and resource table in aapt2's protobuf (read back: the
 	// manifest's element and package, not debuggable), both ABIs'
 	// libraries, the JAR signature (MANIFEST.MF's digests recomputed, the
@@ -457,8 +457,8 @@ class PackCheck {
 		assets([for (k => v in files) if (k.startsWith("assets/")) k.substr(7) => v]);
 		var expected = ["Info.plist", exe, "_CodeSignature/CodeResources"];
 		if (want.icons) {
-			for (f in helder.pack.ios.AssetCatalog.LOOSE) {
-				var png = files.exists(f.file) ? helder.image.png.PngDecoder.decode(files.get(f.file)) : null;
+			for (f in helder.tools.pack.ios.AssetCatalog.LOOSE) {
+				var png = files.exists(f.file) ? helder.web.image.png.PngDecoder.decode(files.get(f.file)) : null;
 				check('bundle: ${f.file}, ${f.px} px, opaque', png != null && png.width == f.px && png.rgba.get(3) == 255);
 				expected.push(f.file);
 			}
@@ -677,7 +677,7 @@ class PackCheck {
 			}
 			check("entitlements: the profile's for the bundle, get-task-allow false", Type.enumEq(e.get("get-task-allow"), PBool(false))
 				&& Type.enumEq(e.get("application-identifier"), PString("HLDRTEST01." + want.id)));
-			check("entitlements: the DER of the XML's", b.sub(der + 8, be32(b, der + 4) - 8).compare(helder.pack.apple.CodeSign.entitlementsDer(e)) == 0);
+			check("entitlements: the DER of the XML's", b.sub(der + 8, be32(b, der + 4) - 8).compare(helder.tools.pack.apple.CodeSign.entitlementsDer(e)) == 0);
 		}
 		var req = blobs.get(2);
 		check("requirements: a designated requirement (an expression)", be32(b, req + 8) == 1 && be32(b, req + 12) == 3 && be32(b, req + 20) == 0xfade0c00);
@@ -700,7 +700,7 @@ class PackCheck {
 	// viraptor/actool's samples): the same blocks, header, key format
 	// attributes and rendition layouts, TLVs, facet and bitmap keys' shapes
 	static function car(bytes:Bytes, min:String) {
-		var c = try helder.pack.ios.AssetCatalog.read(bytes) catch (e:Dynamic) {
+		var c = try helder.tools.pack.ios.AssetCatalog.read(bytes) catch (e:Dynamic) {
 			check("Assets.car: read back", false, Std.string(e));
 			return;
 		}
@@ -709,14 +709,14 @@ class PackCheck {
 		check("Assets.car: 120, 180 (iPhone), 152, 167 (iPad), 1024 (marketing)", images.join(" ") == "1:120 1:180 2:152 2:167 6:1024", images.join(" "));
 		check("Assets.car: opaque, flagged so (no alpha: the App Store's icon)", Lambda.foreach(c.renditions, r -> r.pixels == null || r.pixels.get(3) == 255 && r.celm & 2 != 0));
 		check("Assets.car: iOS, the deployment target", c.platform == "ios" && c.deployment == min, c.platform + " " + c.deployment);
-		var ref = helder.pack.ios.AssetCatalog.read(File.getBytes("tests/pack/reference/Assets.car"));
+		var ref = helder.tools.pack.ios.AssetCatalog.read(File.getBytes("tests/pack/reference/Assets.car"));
 		check("Assets.car: actool's blocks (and iOS's APPEARANCEKEYS)", [for (n in ref.blocks) if (!c.blocks.contains(n)) n].length == 0
 			&& [for (n in c.blocks) if (!ref.blocks.contains(n)) n].join(",") == "APPEARANCEKEYS", c.blocks.join(" "));
 		check("Assets.car: the key format's attributes, actool's", [for (a in c.keyformat) if (!ref.keyformat.contains(a) && a != 15 && a != 16) a].length == 0);
 		check("Assets.car: the renditions' key size, two bytes an attribute", c.renditionKeySize == 2 * c.keyformat.length && ref.renditionKeySize == 2 * ref.keyformat.length);
 		var refIcon = Lambda.find(ref.renditions, r -> r.layout == 12 && r.key.get(2) == 220);
 		var icon = Lambda.find(c.renditions, r -> r.layout == 12);
-		var tags = (r:helder.pack.ios.AssetCatalog.Rendition) -> {
+		var tags = (r:helder.tools.pack.ios.AssetCatalog.Rendition) -> {
 			var t = [for (k in r.tlvs.keys()) k];
 			t.sort(Reflect.compare);
 			t.join(",");

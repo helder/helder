@@ -1,4 +1,4 @@
-# helder.css: restyling a viewer's rows
+# helder.engine.css: restyling a viewer's rows
 
 `bun run test bench row` (tests/bench/RowBench.hx), 2026-11-26, natively
 on a MacBook (darwin-arm64) shared with other builds (load average about

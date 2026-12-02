@@ -1,13 +1,13 @@
-import helder.canvas.Canvas;
-import helder.css.CssSheet;
-import helder.ui.box.DocumentView;
-import helder.ui.box.PagedView;
-import helder.ui.box.Fragments;
+import helder.engine.canvas.Canvas;
+import helder.engine.css.CssSheet;
+import helder.engine.ui.box.DocumentView;
+import helder.engine.ui.box.PagedView;
+import helder.engine.ui.box.Fragments;
 import sys.io.File;
 
 using StringTools;
 
-// A page drawn by helder.ui.box, natively, as a reftest's run draws it
+// A page drawn by helder.engine.ui.box, natively, as a reftest's run draws it
 // (800 by 600 unless said); --tree prints its boxes and fragments.
 //
 //   bun run test css-render <page.html|.xht> <out.png> [width height] [--tree] [--ref <reference>]

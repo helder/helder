@@ -1,5 +1,5 @@
 // WHATWG Encoding's labels and single-byte indexes as
-// src/engine/helder/css/EncodingData.hx (Css.decode's): every label to its
+// helder/engine/css/EncodingData.hx (Css.decode's): every label to its
 // encoding's name, and each single-byte encoding's bytes 0x80 to 0xFF as
 // a string of 128 code points (U+FFFD where the index has none). The
 // Shift_JIS decoder uses the same representation for the JIS0208 index.
@@ -39,7 +39,7 @@ const jisParts = [];
 for (let i = 0; i < jis.length; i += 128)
 	jisParts.push(`\t\t"${jis.slice(i, i + 128).map(escaped).join('')}"`);
 
-const out = `package helder.css;
+const out = `package helder.engine.css;
 
 // WHATWG Encoding's labels to their encodings' names and its single-byte
 // encodings' bytes 0x80 to 0xFF, with JIS0208; made by tests/css/make-encodings.mjs
@@ -61,5 +61,5 @@ ${single.join('\n')}
 ${jisParts.join(' +\n')};
 }
 `;
-fs.writeFileSync(path.join(here, '../../src/engine/helder/css/EncodingData.hx'), out);
+fs.writeFileSync(path.join(here, '../../helder/engine/css/EncodingData.hx'), out);
 console.log(`${labels.length} encodings' labels, ${single.length} single-byte encodings`);

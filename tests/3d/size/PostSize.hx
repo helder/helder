@@ -1,7 +1,8 @@
 import helder.gfx.*;
-import helder.math.Vec3;
-import helder.math.Vec4;
-import helder.os.*;
+import helder.core.*;
+import helder.core.math.Vec3;
+import helder.core.math.Vec4;
+import helder.app.os.*;
 
 // What each of post's effects adds to a program (sizes.sh's post table):
 // a window drawing a scene in HDR through a PostProcess (bloom, the grade:

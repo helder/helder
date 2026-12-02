@@ -2,6 +2,6 @@
 // one unbalanced is an unterminated literal (write &lbrace;).
 // expect: MarkupBrace.hx:6: character 17
 // expect: Unterminated markup literal
-class MarkupBrace implements helder.view.Markup {
+class MarkupBrace implements helder.app.view.Markup {
 	static var e = <p>if (a) { b</p>;
 }

@@ -1,8 +1,8 @@
 import haxe.io.Bytes;
 import haxe.io.BytesBuffer;
-import helder.math.Vec3;
+import helder.core.math.Vec3;
 import helder.scene.math.MathTools;
-import helder.math.Quat;
+import helder.core.math.Quat;
 
 // The sample glTF scene of helder.scene (tests/3d/scenes/sample.glb, MIT as the
 // repository), generated here: a ground, a turned pedestal carrying a

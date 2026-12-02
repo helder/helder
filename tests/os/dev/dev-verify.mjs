@@ -1,7 +1,7 @@
-// The dev loop's builds are fresh builds (bun run test dev; tools/helder/cli/README.md, "The dev loop"): a
+// The dev loop's builds are fresh builds (bun run test dev; helder/tools/cli/README.md, "The dev loop"): a
 // compilation server built as `helder dev` asks it (-D hxmc.dev, its typed
 // modules kept in memory: -D disable-hxb-cache) through edits of a copy of
-// one of helder.ui's examples: its main's string, then a module it uses
+// one of helder.engine.ui's examples: its main's string, then a module it uses
 // whose API changes (a static's type, a function added, a structure's
 // field added, then back), then a module of markup it uses (an attribute
 // changed and an element added; a component of its own and a Show, code
@@ -16,7 +16,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cps } from '../../../tools/helder/cli/roots.mjs';
+import { cps } from '../../../helder/tools/cli/roots.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../../..');
@@ -42,7 +42,7 @@ const helpers = [
 fs.writeFileSync(helper, helpers[0]);
 // a module of markup (the markup macro: components, attributes, bindings), edited
 const card = path.join(work, 'app', 'DevCard.hx');
-const cardHead = 'import helder.view.*;\nimport helder.view.Flow.*;\nimport helder.view.graph.Graph.*;\n\n';
+const cardHead = 'import helder.app.view.*;\nimport helder.app.view.Flow.*;\nimport helder.app.view.graph.Graph.*;\n\n';
 const cards = [
 	cardHead + 'class DevCard implements Markup {\n\tpublic static function view(title:String):View {\n\t\tvar n = signal(0);\n\t\treturn <view padding={8} rowGap={4}>\n\t\t\t<text fontSize={14}>{title}</text>\n\t\t\t<button onPress={() -> n(c -> c + 1)}>add</button>\n\t\t</view>;\n\t}\n}\n',
 	// (an attribute changed, an element added)

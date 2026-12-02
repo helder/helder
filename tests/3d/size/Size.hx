@@ -1,7 +1,8 @@
-import helder.math.Vec4;
+import helder.core.math.Vec4;
 import helder.gfx.*;
-import helder.math.Vec3;
-import helder.os.*;
+import helder.core.*;
+import helder.core.math.Vec3;
+import helder.app.os.*;
 
 // helder.scene's cost per feature (sizes.sh, run by hand: no lane runs it): one program, a
 // window clearing its frame, with each level adding a feature on top of
@@ -26,7 +27,7 @@ import helder.os.*;
 // size_lines (a LineRenderer and Lines), -D size_debug (DebugDraw, its
 // calls and the line helpers), -D size_grid (GridHelper's infinite grid),
 // -D size_raycast (world.raycast: Raycaster and Bvh), -D size_text3d
-// (Text3D: helder.text's layout, canvas' outlines and boolean ops, the
+// (Text3D: helder.engine.text's layout, canvas' outlines and boolean ops, the
 // triangulator; its font read at run time, not embedded), -D
 // size_debugcalls (Debug's calls alone, built with -D helder.release:
 // compiled out, nothing linked); and phase 6's, the glTF material
@@ -48,7 +49,7 @@ class Size {
 		var device = Device.create(window.surface);
 		var pass:PassDesc = {colors: [{load: Clear, clear: new Vec4(0.1, 0.1, 0.12, 1)}]};
 		#if (size_level >= 1)
-		var q = helder.math.Quat.axisAngle(new Vec3(0, 1, 0), 0.3);
+		var q = helder.core.math.Quat.axisAngle(new Vec3(0, 1, 0), 0.3);
 		var m = helder.scene.math.MathTools.inverse(q.toMat4());
 		pass.colors[0].clear = new Vec4(m.c0.x * 0.1, 0.1, 0.12, 1);
 		#end
@@ -61,14 +62,14 @@ class Size {
 		var clock = new helder.scene.FixedStep();
 		#end
 		#if (size_level >= 3 && !size_packed)
-		var doc = helder.scene.gltf.Gltf.parse(helder.asset.Embed.bytes("sample.glb"));
+		var doc = helder.scene.gltf.Gltf.parse(helder.app.asset.Embed.bytes("sample.glb"));
 		#end
 		#if (size_level == 3)
 		helder.scene.gltf.GltfNodes.build(doc, world);
 		#end
 		#if size_packed
 		var renderer = new helder.scene.render.Renderer(device);
-		helder.scene.render.PackedModel.read(helder.asset.Embed.bytes("bin/3d/sample.hxm3d"), device).instantiate(world);
+		helder.scene.render.PackedModel.read(helder.app.asset.Embed.bytes("bin/3d/sample.hxm3d"), device).instantiate(world);
 		#elseif (size_level >= 4)
 		var renderer = new helder.scene.render.Renderer(device);
 		#if (size_level >= 5 && size_local)
@@ -100,7 +101,7 @@ class Size {
 			helder.scene.render.Geometry.box(), helder.scene.render.Geometry.sphere(), helder.scene.render.Geometry.cylinder(),
 			helder.scene.render.Geometry.cone(), helder.scene.render.Geometry.capsule(), helder.scene.render.Geometry.torus(),
 			helder.scene.render.Geometry.torusKnot(), helder.scene.render.Geometry.ring(), helder.scene.render.Geometry.circle(),
-			helder.scene.render.Geometry.plane(), helder.scene.render.Geometry.lathe([new helder.math.Vec2(0.5, 0), new helder.math.Vec2(0.2, 1)]),
+			helder.scene.render.Geometry.plane(), helder.scene.render.Geometry.lathe([new helder.core.math.Vec2(0.5, 0), new helder.core.math.Vec2(0.2, 1)]),
 			helder.scene.render.Geometry.tube(curve, {radius: 0.1})
 		])
 			helder.scene.render.MeshRenderer.attach(world.node(), helder.scene.render.Shapes.of(device, g, new helder.scene.render.Material()));
@@ -126,7 +127,7 @@ class Size {
 		helder.scene.render.GridHelper.attach(world.node());
 		#end
 		#if size_text3d
-		var font = helder.text.FontFile.parse(sys.io.File.getBytes(Sys.args()[0]));
+		var font = helder.engine.text.FontFile.parse(sys.io.File.getBytes(Sys.args()[0]));
 		helder.scene.render.Text3D.attach(world.node(), new helder.scene.render.Text3D(device, font, "size"));
 		#end
 		#if (size_sheen || size_specular || size_clearcoat || size_transmission || size_iridescence || size_anisotropy || size_uvsets)

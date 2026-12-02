@@ -1,5 +1,5 @@
 import haxe.Timer;
-import helder.math.Vec3;
+import helder.core.math.Vec3;
 import helder.scene.Camera;
 import helder.scene.Node;
 import helder.scene.World;
@@ -8,9 +8,9 @@ import helder.scene.render.Mesh;
 import helder.scene.render.MeshRenderer;
 import helder.scene.render.VertexData;
 import helder.scene.view.SceneRenderer;
-import helder.view.*;
-import helder.view.graph.Graph;
-import helder.view.graph.Signal;
+import helder.app.view.*;
+import helder.app.view.graph.Graph;
+import helder.app.view.graph.Signal;
 
 // The same scene built in code and in markup (DESIGN-MARKUP.md 9.1), at n
 // nodes: each a mesh of one shared geometry and material (one instanced
@@ -22,7 +22,7 @@ import helder.view.graph.Signal;
 //   signals     each mesh's position bound to a signal of its own, each
 //               written every frame, then a flush (the worst case)
 //   steps       each mesh's own clock step writing its signal (examples/
-//               planets' pattern: helder.ui.Clock.add per node)
+//               planets' pattern: helder.engine.ui.Clock.add per node)
 //
 // Measured, each variant in a process of its own: mounting (ms, GC bytes),
 // FRAMES frames with every node moving (the markup's share: the writes, the
@@ -64,7 +64,7 @@ class SceneMarkupBench implements Markup {
 		geometry = helder.scene.render.Geometry.box({width: 0.5, height: 0.5, depth: 0.5});
 		material = Material.standard({});
 		#if (hxmc.target != "wasm32-wasi")
-		device = helder.gfx.Device.create(helder.os.Surface.headless(64, 64));
+		device = helder.gfx.Device.create(helder.app.os.Surface.headless(64, 64));
 		renderer = new helder.scene.render.Renderer(device);
 		SceneRenderer.device = device;
 		mesh = helder.scene.render.Shapes.of(device, geometry, material);
@@ -75,7 +75,7 @@ class SceneMarkupBench implements Markup {
 
 		// --- mount
 		var nodes:Array<Node> = [];
-		var signals:Array<Signal<Vec3>> = [for (k in 0...n) helder.view.graph.Graph.signal(start(k, n))];
+		var signals:Array<Signal<Vec3>> = [for (k in 0...n) helder.app.view.graph.Graph.signal(start(k, n))];
 		var dispose:Void->Void = () -> {};
 		Graph.flush();
 		var b0 = GcStats.bytes(), t0 = Timer.stamp();
@@ -104,7 +104,7 @@ class SceneMarkupBench implements Markup {
 				if (variant == "steps")
 					for (k in 0...n) {
 						var s = signals[k];
-						helder.ui.Clock.add(t -> {
+						helder.engine.ui.Clock.add(t -> {
 							s(moved(k, n, t));
 							true;
 						});
@@ -130,7 +130,7 @@ class SceneMarkupBench implements Markup {
 						signals[k](moved(k, n, t));
 					Graph.flush();
 				case "steps":
-					helder.ui.Clock.tick(t);
+					helder.engine.ui.Clock.tick(t);
 					Graph.flush();
 				case _:
 			}
@@ -159,9 +159,9 @@ class SceneMarkupBench implements Markup {
 		for (_ in 0...IDLE) {
 			asks = 0;
 			// (the steps go on: each writes its signal again)
-			if (variant == "steps") helder.ui.Clock.tick(t);
+			if (variant == "steps") helder.engine.ui.Clock.tick(t);
 			Graph.flush();
-			if (asks > 0 || helder.ui.Clock.active) idle++;
+			if (asks > 0 || helder.engine.ui.Clock.active) idle++;
 		}
 
 		// --- unmount

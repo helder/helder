@@ -1,12 +1,12 @@
 package image;
 
 import haxe.io.Bytes;
-import helder.image.*;
-import helder.image.jpeg.JpegDecoder;
-import helder.test.Gen;
-import helder.test.Test;
+import helder.web.image.*;
+import helder.web.image.jpeg.JpegDecoder;
+import helder.tools.test.Gen;
+import helder.tools.test.Test;
 
-// helder.image's decoders against the test images mutated (Gen.mutated),
+// helder.web.image's decoders against the test images mutated (Gen.mutated),
 // natively and on wasm32-wasi: each decoded by Image.decode and
 // AnimatedImage.decode (a JPEG also at 1/8) under a small ImageLimits
 // budget ends in a decode or an ImageError, no read past the end

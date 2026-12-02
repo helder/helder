@@ -1,7 +1,7 @@
 package lanes;
 
 import haxe.io.Path;
-import helder.cli.Slots;
+import helder.tools.cli.Slots;
 import sys.FileSystem;
 import sys.io.File;
 import sys.io.Process;
@@ -11,7 +11,7 @@ using StringTools;
 class Tools {
 	public static final TOOL = Sys.getEnv("HAXE") ?? (Sys.systemName() == "Windows" ? "haxe.cmd" : "haxe");
 
-	// (markup's braces read as code, as every helder build does: helder.cli.Compiler.markup)
+	// (markup's braces read as code, as every helder build does: helder.tools.cli.Compiler.markup)
 	public static final MARKUP = ["-D", "hxmc.markup-braces"];
 
 	public static final NODE = Sys.getEnv("NODE") ?? "node";
@@ -24,7 +24,7 @@ class Tools {
 	// next one's display is not the last one's still letting go)
 	public static final XVFB = "sh " + FileSystem.fullPath("tests/xvfb-run.sh");
 
-	// the machine's job limit (helder.cli.Slots): HELDER_JOBS slots, shared
+	// the machine's job limit (helder.tools.cli.Slots): HELDER_JOBS slots, shared
 	// by every worktree and session; a lane's compile, test program's run,
 	// browser run and bench takes one
 	public static final slots = Slots.shared();
@@ -42,7 +42,7 @@ class Tools {
 	public static function helderCli():String {
 		// (built by the run that started this lane: -j's)
 		if (Sys.getEnv("RUN_CLI_BUILT") == "1" && FileSystem.exists(exePath("bin/cli/helder", HOST))) return exePath("bin/cli/helder", HOST);
-		exe("bin/cli/helder", cps(["src"]).concat(["-main", "helder.cli.Cli"]));
+		exe("bin/cli/helder", cps(["src"]).concat(["-main", "helder.tools.cli.Cli"]));
 		return exePath("bin/cli/helder", HOST);
 	}
 
@@ -154,7 +154,7 @@ class Tools {
 	public static function targetArgs(target:String):Array<String>
 		return ["-D", 'hxmc.target=$target'].concat(target.startsWith("linux-") ? ["-D", "hxmc.libc=glibc"] : []);
 
-	// helder.os, as the CLI gives it (helder.compiler.Os): the build's
+	// helder.app.os, as the CLI gives it (helder.core.compiler.Os): the build's
 	// target's system, its shared code typed for that one only
 	public static function os(args:Array<String>):Array<String> {
 		if (Lambda.exists(args, a -> a.startsWith("helder.os="))) return [];

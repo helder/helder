@@ -1,9 +1,10 @@
-import helder.math.Vec4;
+import helder.core.math.Vec4;
 import haxe.io.Bytes;
 import helder.gfx.*;
-import helder.os.Surface;
-import helder.gfx.Color;
-import helder.ui.draw.Renderer;
+import helder.core.*;
+import helder.app.os.Surface;
+import helder.core.Color;
+import helder.engine.ui.draw.Renderer;
 
 // helder.gfx's shared textures between two processes (the gfx-shared lane):
 // this program starts itself as the producer, which makes a shared texture
@@ -11,7 +12,7 @@ import helder.ui.draw.Renderer;
 // mutex on Windows, a dma-buf on Linux where EGL exports one), draws into it
 // (frameInto: a red top-left quarter and a green bottom-right one on blue)
 // and prints its handle; the consumer opens it (openShared), draws it into
-// its own frame with helder.ui's renderer (gpuTexture) and reads its pixels
+// its own frame with helder.engine.ui's renderer (gpuTexture) and reads its pixels
 // back: each quarter's colour, the right way up. Then the producer draws
 // again (the colours swapped) and the consumer's next frame must show that:
 // a frame arrives through the same texture, synchronised.

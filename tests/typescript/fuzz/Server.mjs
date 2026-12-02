@@ -1,10 +1,10 @@
 import net from 'node:net'
 import path from 'node:path'
 import {spawn} from 'node:child_process'
-import { cps } from '../../../tools/helder/cli/roots.mjs'
+import { cps } from '../../../helder/tools/cli/roots.mjs'
 
 // helder's compiler as a compilation server (`--server-connect`, the
-// protocol of tools/helder/compiler/service/Resident.hx: a request's words one
+// protocol of helder/tools/compiler/service/Resident.hx: a request's words one
 // per line after their length, a 32-bit little-endian integer; the answer
 // after its length too, its lines \x01 output, \x02 failure, else a message).
 // tsgo stays up and Haxe's side stays typed between builds.
@@ -53,10 +53,10 @@ export class Server {
     return this.#process.pid
   }
 
-  // the short form's words (helder.tsc.Frontend.direct), built
+  // the short form's words (helder.tools.tsc.Frontend.direct), built
   build(entry, out, target) {
     const words = [...cps(path.resolve(this.root)),
-      '-main', 'helder.typescript.js.Seed', '--custom-target', `hxmc=${out}`,
+      '-main', 'helder.js.Seed', '--custom-target', `hxmc=${out}`,
       '-D', `helder.typescript=${path.resolve(entry)}`, '-D', 'hxmc.markup-braces']
     if (target) words.push('-D', `hxmc.target=${target}`)
     return this.request(words)

@@ -1,16 +1,16 @@
 import haxe.DynamicAccess;
 import haxe.crypto.Crc32;
-import helder.asset.Embed;
-import helder.async.Async;
-import helder.media.*;
-import helder.media.audio.AudioBuffer;
-import helder.media.video.VideoFrame;
+import helder.app.asset.Embed;
+import helder.core.async.Async;
+import helder.web.media.*;
+import helder.web.media.audio.AudioBuffer;
+import helder.web.media.video.VideoFrame;
 import helder.platform.linux.Av;
 import helder.platform.linux.AvVideo;
-import helder.media.ui.VideoTexture;
+import helder.engine.media.ui.VideoTexture;
 import sys.io.File;
 
-// helder.media's decoding on Linux (the system-images lane on a Linux host,
+// helder.web.media's decoding on Linux (the system-images lane on a Linux host,
 // CI's gfx job: libavcodec installed, no VAAPI driver): the videos of
 // tests/media/apple/decoded.json through libavcodec in software, their
 // count, times and planes' CRC-32 against ffmpeg's; the audio tracks,
@@ -62,7 +62,7 @@ class MediaLinuxCheck {
 			Sys.exit(1);
 		}
 		say('libavcodec ${Av.major}');
-		var device = helder.gfx.Device.create(helder.os.Surface.headless(64, 64));
+		var device = helder.gfx.Device.create(helder.app.os.Surface.headless(64, 64));
 		Async.run(_ -> {
 			try {
 				var videos:DynamicAccess<Dynamic> = expected.video, rgbs:DynamicAccess<Dynamic> = expected.rgb;

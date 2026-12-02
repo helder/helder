@@ -1,8 +1,8 @@
 import haxe.io.Bytes;
-import helder.pack.Zip;
-import helder.pack.Zip.ZipEntry;
-import helder.pack.android.Libraries;
-import helder.pack.android.Maven;
+import helder.tools.pack.Zip;
+import helder.tools.pack.Zip.ZipEntry;
+import helder.tools.pack.android.Libraries;
+import helder.tools.pack.android.Maven;
 import sys.FileSystem;
 import sys.io.File;
 
@@ -43,7 +43,7 @@ class JvmDex {
 		for (s in r.stubs)
 			Sys.println('jvm: stub $s');
 		for (e in r.dex)
-			for (err in helder.pack.android.Dex.check(e))
+			for (err in helder.tools.pack.android.Dex.check(e))
 				Sys.println('jvm: check: $err');
 	}
 

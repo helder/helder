@@ -1,5 +1,5 @@
 #!/bin/sh
-# helder.media on the Android device or emulator adb reaches (CI's android
+# helder.web.media on the Android device or emulator adb reaches (CI's android
 # job): MediaAndroidCheck.apk (MediaCodec's decoding against ffmpeg's, the
 # player, A/V sync; its lines from logcat, tag hxmc), then VideoStillCheck.apk
 # three times, drawn by helder, on its system layer (setprop

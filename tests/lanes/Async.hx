@@ -8,16 +8,16 @@ using StringTools;
 
 class Async {
 	public static final LANES:Array<Lane> = [
-		{name: "tls", about: "helder.async's https, wss and http natively", run: () -> {
+		{name: "tls", about: "helder.core.async's https, wss and http natively", run: () -> {
 			exe("bin/async/TlsCheck", cps(["src", "tests/async"]).concat(["-main", "TlsCheck"]));
 			run(exePath("bin/async/TlsCheck", HOST), []);
 		}},
-		{name: "async", about: "helder.async on Eval, natively and as wasm32-wasi", run: async},
+		{name: "async", about: "helder.core.async on Eval, natively and as wasm32-wasi", run: async},
 		{name: "header-check", about: "typed C bindings against each POSIX target's headers", run: headerCheck},
-		{name: "jobs", about: "helder.jobs' sendable check's rejections", run: jobsLane},
-		{name: "parallel", about: "helder.parallel's body rules' rejections and HELDER_PARALLEL", run: parallelLane},
-		{name: "jobs-web", about: "helder.jobs on Web Workers in headless Chromium", run: jobsWeb},
-		{name: "async-web", about: "helder.async's browser loop in headless Chromium", run: asyncWeb}
+		{name: "jobs", about: "helder.core.jobs' sendable check's rejections", run: jobsLane},
+		{name: "parallel", about: "helder.scene.parallel's body rules' rejections and HELDER_PARALLEL", run: parallelLane},
+		{name: "jobs-web", about: "helder.core.jobs on Web Workers in headless Chromium", run: jobsWeb},
+		{name: "async-web", about: "helder.core.async's browser loop in headless Chromium", run: asyncWeb}
 	];
 
 	static function async() {
@@ -53,9 +53,9 @@ class Async {
 	static function jobsLane() {
 		var cp = cps(["src", "tests/jobs/reject"]);
 		for (r in [
-			{main: "NotSendable", want: "helder.jobs: count's input cannot be sent: .items[]: Item is a class"},
-			{main: "NotSendableChannel", want: "helder.jobs: a Channel's value cannot be sent: Int -> Void is a function"},
-			{main: "NotKernel", want: "a GC-free job is an @:hxmc.kernel @:hxmc.callback static function (job:helder.jobs.Job):Int (raw)"},
+			{main: "NotSendable", want: "helder.core.jobs: count's input cannot be sent: .items[]: Item is a class"},
+			{main: "NotSendableChannel", want: "helder.core.jobs: a Channel's value cannot be sent: Int -> Void is a function"},
+			{main: "NotKernel", want: "a GC-free job is an @:hxmc.kernel @:hxmc.callback static function (job:helder.core.jobs.Job):Int (raw)"},
 			{main: "ReadsRaw", want: "Mem, Atomic and C functions need @:hxmc.unsafe"}
 		]) {
 			var b = build(cp.concat(["-main", r.main, "--custom-target", 'hxmc=bin/jobs/reject/${r.main}']), 'bin/jobs/reject/${r.main}.log');
@@ -64,9 +64,9 @@ class Async {
 		}
 	}
 
-	// (a body's rules, helder.parallel.ParallelScan's: a program each rejects,
+	// (a body's rules, helder.scene.parallel.ParallelScan's: a program each rejects,
 	// its message and line expected; then HELDER_PARALLEL's forms, each
-	// site's choice printed. The forms' tests are scene/helder/parallel's, the test lane's)
+	// site's choice printed. The forms' tests are helder/scene/parallel's, the test lane's)
 	static function parallelLane() {
 		var cp = cps(["src", "tests/parallel/reject"]);
 		for (r in [

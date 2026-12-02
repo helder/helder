@@ -2,6 +2,6 @@
 // expect: Asset.image("files/../files/pixels.png"): a part ".."
 class RejectAssetParent {
 	static function main() {
-		trace(helder.asset.Asset.image("files/../files/pixels.png"));
+		trace(helder.app.asset.Asset.image("files/../files/pixels.png"));
 	}
 }

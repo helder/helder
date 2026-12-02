@@ -1,10 +1,11 @@
 
-import helder.math.Vec4;
+import helder.core.math.Vec4;
 import InstancesShader;
 import haxe.io.Bytes;
 import helder.gfx.*;
+import helder.core.*;
 import helder.gfx.shader.ShaderMath.*;
-import helder.os.*;
+import helder.app.os.*;
 
 // A field of shapes, turning, in a window (Escape closes):
 //

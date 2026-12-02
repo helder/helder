@@ -1,8 +1,8 @@
-import helder.math.Vec3;
-import helder.math.Vec4;
+import helder.core.math.Vec3;
+import helder.core.math.Vec4;
 import helder.scene.World;
 import helder.scene.view.SceneRenderer;
-import helder.view.*;
+import helder.app.view.*;
 
 // helder.scene.view's markup linking what it names alone (markup.mjs, the
 // 3d lane on Linux): a mesh of a box in the standard material, written as

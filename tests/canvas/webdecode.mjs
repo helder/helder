@@ -12,7 +12,7 @@ let pw;
 try { pw = require("playwright"); } catch { try { pw = require("/opt/node-tools/node_modules/playwright"); } catch { pw = require(path.join(process.execPath, "../../lib/node_modules/playwright")); } }
 const served = { "/index.html": ["text/html", "<!doctype html><meta charset=utf-8><body></body>"], "/module.wasm": ["application/wasm", readFileSync(process.argv[2])],
 	"/tests/canvas/images/sample.png": ["image/png", readFileSync("tests/canvas/images/sample.png")] };
-for (const f of ["src/app/helder/os/browser.mjs", "src/engine/helder/canvas/imports.mjs"]) served["/" + f] = ["text/javascript", readFileSync(f)];
+for (const f of ["helder/app/os/browser.mjs", "helder/engine/canvas/imports.mjs"]) served["/" + f] = ["text/javascript", readFileSync(f)];
 const browser = await pw.chromium.launch();
 const page = await browser.newPage();
 await page.route("http://canvas.test/**", route => {
@@ -21,11 +21,11 @@ await page.route("http://canvas.test/**", route => {
 });
 await page.goto("http://canvas.test/index.html");
 const lines = await page.evaluate(async () => {
-	const { run } = await import("/src/app/helder/os/browser.mjs");
+	const { run } = await import("/helder/app/os/browser.mjs");
 	const out = [];
 	let end;
 	const over = new Promise(r => end = r);
-	await run("/module.wasm", { imports: ["/src/engine/helder/canvas/imports.mjs"], files: { "tests/canvas/images/sample.png": "/tests/canvas/images/sample.png" },
+	await run("/module.wasm", { imports: ["/helder/engine/canvas/imports.mjs"], files: { "tests/canvas/images/sample.png": "/tests/canvas/images/sample.png" },
 		stdout: l => { out.push(l); if (l.startsWith("webdecode: done")) end(); }, stderr: l => out.push("stderr: " + l) });
 	await Promise.race([over, new Promise(r => setTimeout(r, 30000))]);
 	return out;

@@ -3,19 +3,21 @@ package reference;
 // #321's cascade as it was merged (bee738a8), frozen: the oracle that
 // computed styles through CssStyle's groups are checked against.
 
-import helder.css.*;
+import helder.engine.css.*;
+
+import helder.core.css.*;
 import reference.RefSheet;
 import reference.RefStyles;
 import reference.RefCascade;
 import reference.RefUserAgent;
 import reference.RefHints;
-import helder.css.CssTerm;
-import helder.css.CssCalc;
-import helder.css.CssComputed;
+import helder.engine.css.CssTerm;
+import helder.core.css.CssCalc;
+import helder.engine.css.CssComputed;
 
-import helder.css.CssComputed;
-import helder.css.CssTerm;
-import helder.dom.Element;
+import helder.engine.css.CssComputed;
+import helder.engine.css.CssTerm;
+import helder.engine.dom.Element;
 
 // A declaration in an element's cascade: what it sets, and where it
 // stands (Cascade 5 §6): rank (origin and importance: UA, user, author

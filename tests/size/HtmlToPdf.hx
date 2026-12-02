@@ -1,12 +1,12 @@
 import haxe.io.Bytes;
 import haxe.io.Path;
-import helder.canvas.Bitmap;
-import helder.css.Css;
-import helder.css.CssMedia;
-import helder.css.CssSheet;
-import helder.dom.Dom;
-import helder.image.Image;
-import helder.ui.box.PagedView;
+import helder.core.Bitmap;
+import helder.core.css.Css;
+import helder.engine.css.CssMedia;
+import helder.engine.css.CssSheet;
+import helder.engine.dom.Dom;
+import helder.web.image.Image;
+import helder.engine.ui.box.PagedView;
 import sys.FileSystem;
 import sys.io.File;
 

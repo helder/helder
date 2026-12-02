@@ -1,6 +1,6 @@
-import helder.css.CssCascade;
-import helder.css.CssUserAgentTheme;
-import helder.dom.Dom;
+import helder.engine.css.CssCascade;
+import helder.engine.css.CssUserAgentTheme;
+import helder.engine.dom.Dom;
 
 // The user agent's sheet compiled at build time (the css lane): a
 // document styled by it alone (CssCascade.themed), its values printed.

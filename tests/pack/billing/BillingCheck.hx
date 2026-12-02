@@ -1,4 +1,4 @@
-import helder.os.Purchases;
+import helder.app.os.Purchases;
 #if (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
 import helder.platform.android.Jni;
 import helder.platform.android.AndroidPurchases as P;
@@ -23,7 +23,7 @@ class BillingCheck {
 		helder.platform.android.Activity.link();
 		Sys.println("billing: started");
 		var finished = false;
-		helder.async.Async.launch(_ -> {
+		helder.core.async.Async.launch(_ -> {
 			Sys.println('billing: available ${Purchases.available()}');
 			try Sys.println('billing: products ${Purchases.products(["x"]).length}') catch (e:Dynamic) Sys.println('billing: products failed $e');
 			try Sys.println('billing: owned ${Purchases.owned().length}') catch (e:Dynamic) Sys.println('billing: owned failed $e');
@@ -33,7 +33,7 @@ class BillingCheck {
 			if (e != null) Sys.println('billing: failed $e');
 			finished = true;
 		});
-		var loop = helder.async.Loop.current(), t0 = haxe.Timer.stamp();
+		var loop = helder.core.async.Loop.current(), t0 = haxe.Timer.stamp();
 		while (!finished && haxe.Timer.stamp() - t0 < 60) {
 			loop.turn(0);
 			helder.platform.android.MainThread.wait(0.05);

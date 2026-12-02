@@ -1,4 +1,5 @@
-import helder.ui.*;
+import helder.engine.ui.*;
+import helder.app.ui.*;
 
 // A TextEngine for tests (spans laid out in the paragraph's font): every character is half the font size wide, a
 // line is size * lineHeight high, lines break at spaces (or anywhere in a

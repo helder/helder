@@ -1,9 +1,9 @@
 import haxe.io.Bytes;
-import helder.compress.Brotli;
-import helder.text.Woff;
+import helder.core.compress.Brotli;
+import helder.engine.text.Woff;
 import sys.io.File;
 
-// WOFF2's and WOFF's unwrapping (helder.text.Woff) of each file, natively,
+// WOFF2's and WOFF's unwrapping (helder.engine.text.Woff) of each file, natively,
 // the least time of runs: the whole of it, and of a WOFF2 its Brotli stream
 // alone (bench woff: a JSON line a file).
 //

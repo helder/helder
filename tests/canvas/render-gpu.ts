@@ -1,4 +1,4 @@
-// The canvas lane's scenes on the GPU back end (helder.canvas.gpu, headless:
+// The canvas lane's scenes on the GPU back end (helder.engine.canvas.gpu, headless:
 // Mesa's llvmpipe on Linux): bin/canvas/gpu/<scene>.png, compared with the
 // CPU back end's (render.ts) by the canvas-gpu lane
 import {Canvas, useGpu} from "helder/engine";

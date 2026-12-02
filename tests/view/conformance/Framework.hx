@@ -1,7 +1,7 @@
-import helder.view.graph.Atoms;
-import helder.view.graph.Graph;
+import helder.app.view.graph.Atoms;
+import helder.app.view.graph.Graph;
 
-// helder.view's graph as reactive-framework-test-suite's ReactiveFramework
+// helder.app.view's graph as reactive-framework-test-suite's ReactiveFramework
 // (conformance.mjs), as atly's conformance adapter is. The graph defers
 // writes to a flush (Solid 2's): a write outside a batch flushes at once,
 // a batch at its end, an effect made outside one runs its first time at

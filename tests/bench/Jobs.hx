@@ -6,7 +6,7 @@ import hxmc.Span;
 import hxmc.unsafe.IoBuffer;
 import hxmc.unsafe.Mem;
 import hxmc.unsafe.UInt8;
-import helder.image.png.PngCore;
+import helder.web.image.png.PngCore;
 import sys.thread.Lock;
 import sys.thread.Thread;
 
@@ -164,7 +164,7 @@ class Jobs {
 			switch job {
 				#if (!jobs_only || jobs_only == "b")
 				case "b":
-					gcPixels = helder.image.png.PngDecoder.decode(png).rgba;
+					gcPixels = helder.web.image.png.PngDecoder.decode(png).rgba;
 					finish();
 				#end
 				#if (!jobs_only || jobs_only == "d" || jobs_only == "d0")
@@ -204,7 +204,7 @@ class Jobs {
 		switch variant {
 			#if (!jobs_only || jobs_only == "a")
 			case "a":
-				var px = helder.image.png.PngDecoder.decode(png).rgba;
+				var px = helder.web.image.png.PngDecoder.decode(png).rgba;
 				JobsFrame.check += sample(i -> px.get(i), px.length);
 			#end
 			case "none":
@@ -269,7 +269,7 @@ class Jobs {
 	#if !jobs_only
 	// --- b and d give PngDecoder's pixels
 	static function verify() {
-		var want = helder.image.png.PngDecoder.decode(png).rgba;
+		var want = helder.web.image.png.PngDecoder.decode(png).rgba;
 		for (v in ["b", "d"]) {
 			job = v;
 			request.release();

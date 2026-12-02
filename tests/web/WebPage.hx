@@ -1,5 +1,5 @@
-import helder.ui.UiWindow;
-import helder.view.*;
+import helder.app.ui.UiWindow;
+import helder.app.view.*;
 
 // The web's own scrolling and text input, end to end (web.mjs: wasm32-wasi
 // in headless Chromium): a scroll container the browser's scroll view
@@ -15,7 +15,7 @@ class WebPage implements Markup {
 			var last = "", ready = false;
 			w.onFrame = () -> {
 				var doc = w.document, box = doc.body.firstElementChild.firstElementChild;
-				var input:helder.dom.HTMLInputElement = cast box.nextElementSibling;
+				var input:helder.engine.dom.HTMLInputElement = cast box.nextElementSibling;
 				if (!ready) {
 					var v = w.page.view, id = v.fragmentOf(v.boxesOf(input)[0]), a = v.fragments.absolute(id);
 					Sys.println('ready ${Math.round(a.x + v.fragments.width(id) / 2)} ${Math.round(a.y + v.fragments.height(id) / 2)}');

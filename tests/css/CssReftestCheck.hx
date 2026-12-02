@@ -1,17 +1,17 @@
 import haxe.DynamicAccess;
 import haxe.Json;
 import haxe.io.Bytes;
-import helder.canvas.Canvas;
-import helder.image.Image;
-import helder.css.CssSheet;
-import helder.ui.box.DocumentView;
-import helder.ui.box.PagedView;
+import helder.engine.canvas.Canvas;
+import helder.web.image.Image;
+import helder.engine.css.CssSheet;
+import helder.engine.ui.box.DocumentView;
+import helder.engine.ui.box.PagedView;
 import sys.FileSystem;
 import sys.io.File;
 
 using StringTools;
 
-// WPT's CSS reftests drawn by helder.ui.box (natively, on the CPU canvas):
+// WPT's CSS reftests drawn by helder.engine.ui.box (natively, on the CPU canvas):
 // each in-scope test of fixtures/reftests.json and its references at
 // 800 by 600, their pixels compared as WPT's runner compares them (`==`
 // all alike, `!=` not, within the test's <meta name=fuzzy>); a crash
@@ -132,7 +132,7 @@ class CssReftestCheck {
 		var files = [for (n in FileSystem.readDirectory(WptPage.DEJAVU)) if (n.endsWith(".ttf")) '${WptPage.DEJAVU}/$n'].concat(WptPage.installed());
 		files.sort(Reflect.compare);
 		for (path in files) {
-			var f = helder.text.FontFile.parse(File.getBytes(path), 0);
+			var f = helder.engine.text.FontFile.parse(File.getBytes(path), 0);
 			faces.push({file: path, family: path.endsWith("/Ahem.ttf") ? "Ahem" : f.family, weight: f.weight, italic: f.italic});
 		}
 		var generic:DynamicAccess<String> = {};
@@ -230,8 +230,8 @@ class CssReftestCheck {
 					if (out != null) {
 						var at = '$out/$dir/${t.name}';
 						FileSystem.createDirectory(haxe.io.Path.directory(at));
-						File.saveBytes('$at.png', helder.image.png.PngEncoder.encode(test, W, H, true));
-						File.saveBytes('$at.ref.png', helder.image.png.PngEncoder.encode(ref, W, H, true));
+						File.saveBytes('$at.png', helder.web.image.png.PngEncoder.encode(test, W, H, true));
+						File.saveBytes('$at.ref.png', helder.web.image.png.PngEncoder.encode(ref, W, H, true));
 					}
 					return {pass: false, why: '${d.pixels} pixels differ (by up to ${d.max})'};
 				}
@@ -265,7 +265,7 @@ class CssReftestCheck {
 		if (out != null) {
 			var at = '$out/$dir/${t.name}';
 			FileSystem.createDirectory(haxe.io.Path.directory(at));
-			File.saveBytes('$at.png', helder.image.png.PngEncoder.encode(test, W, H, true));
+			File.saveBytes('$at.png', helder.web.image.png.PngEncoder.encode(test, W, H, true));
 			File.copy(file, '$at.golden.png');
 		}
 		return {pass: false, why: '${u.flat + u.edges} pixels differ from Chromium\'s'};
@@ -328,7 +328,7 @@ class CssReftestCheck {
 
 	static inline var MAX_PAGES = 100;
 	// (the medium @media sees: WPT's default page, 5in by 3in, as its runners print)
-	public static final PRINT:helder.css.CssMedia.CssMediaContext = {type: "print", width: 480, height: 288, resolution: 1, color: 8};
+	public static final PRINT:helder.engine.css.CssMedia.CssMediaContext = {type: "print", width: 480, height: 288, resolution: 1, color: 8};
 
 	// (a print reftest against its references, page by page)
 	static function runPages(dir:String, t:Dynamic, path:String):{pass:Bool, why:String} {
@@ -407,7 +407,7 @@ class CssReftestCheck {
 			var dir = Sys.getEnv("PAGES_OUT");
 			if (dir != null) {
 				FileSystem.createDirectory(dir);
-				File.saveBytes('$dir/${haxe.io.Path.withoutDirectory(path)}-${i + 1}.png', helder.image.png.PngEncoder.encode(px, w, h, true));
+				File.saveBytes('$dir/${haxe.io.Path.withoutDirectory(path)}-${i + 1}.png', helder.web.image.png.PngEncoder.encode(px, w, h, true));
 			}
 		}
 		if (path.indexOf("-ref") >= 0 || path.indexOf("/reference/") >= 0) drawnPages.set(path, out);
@@ -523,7 +523,7 @@ class CssReftestCheck {
 		if (~/::?first-(line|letter)/.match(src)) return "inline";
 		if (~/::?(before|after|marker)|counter|list-style|display\s*:\s*list-item|<li/.match(src)) return "generated";
 		if (~/inline-block|vertical-align|line-height|white-space|text-align|text-indent|letter-spacing|word-spacing|direction|<br|text-transform/.match(src)) return "inline";
-		// (ex and ch: helder.css computes them without the font's metrics yet)
+		// (ex and ch: helder.engine.css computes them without the font's metrics yet)
 		if (~/[0-9.](ex|ch)\b/.match(src)) return "fonts";
 		if (needs.contains("svg") || needs.contains("image")) return "images";
 		if (~/font(-family|-size|-weight|-style|-variant)?\s*:/.match(src)) return "fonts";

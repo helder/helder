@@ -1,16 +1,16 @@
 import haxe.DynamicAccess;
 import haxe.crypto.Crc32;
-import helder.asset.Embed;
-import helder.async.Async;
-import helder.media.*;
-import helder.media.audio.AudioBuffer;
-import helder.media.audio.VorbisDecoder;
-import helder.media.video.VideoFrame;
-import helder.media.ui.VideoTexture;
+import helder.app.asset.Embed;
+import helder.core.async.Async;
+import helder.web.media.*;
+import helder.web.media.audio.AudioBuffer;
+import helder.web.media.audio.VorbisDecoder;
+import helder.web.media.video.VideoFrame;
+import helder.engine.media.ui.VideoTexture;
 import helder.platform.windows.MfTransform;
 import helder.platform.windows.MfVideo;
 
-// helder.media's decoding on Windows (the system-images lane on a Windows
+// helder.web.media's decoding on Windows (the system-images lane on a Windows
 // host, CI's desktop-windows job): the videos of tests/media/apple/
 // decoded.json through Media Foundation, their count, times and planes'
 // CRC-32 against ffmpeg's; the audio tracks, their frames and samples;
@@ -55,7 +55,7 @@ class MediaWindowsCheck {
 		var t0 = haxe.Timer.stamp();
 		say('Media Foundation: ${helder.platform.windows.Mf.loaded()}');
 		// (the device first: where it is a GPU's, the decoders decode on it, DXVA)
-		var device = helder.gfx.Device.create(helder.os.Surface.headless(64, 64));
+		var device = helder.gfx.Device.create(helder.app.os.Surface.headless(64, 64));
 		say('a hardware device for DXVA: ${!helder.gfx.d3d11.D3D11Backend.decoding.isNull()}');
 		Async.run(_ -> {
 			try {

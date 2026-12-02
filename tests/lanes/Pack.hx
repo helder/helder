@@ -13,7 +13,7 @@ class Pack {
 		{name: "android-device", about: "Android packaging and UI tests on adb's device", run: androidDevice},
 		{name: "ios-device", about: "iOS tests on a shared simulator (--shard 0/2, 1/2)", run: iosDevice},
 		{name: "signing", about: "iOS distribution signing verified by Apple's tools", run: signing},
-		{name: "asset", about: "helder.asset's rejections and embedded files", run: assetLane},
+		{name: "asset", about: "helder.app.asset's rejections and embedded files", run: assetLane},
 		{name: "pack", about: "Android and iOS packaging, checked without a device", run: packLane}
 	];
 
@@ -155,7 +155,7 @@ class Pack {
 		walk("assets");
 		files.sort(Reflect.compare);
 		if (files.join(",") != "assets/files/kept.txt,assets/files/pixels.png") throw new Failed('bin/asset/web/assets: ${files.join(", ")}');
-		var out = output(NODE, ["--no-warnings", "--stack-size=65500", "tools/helder/test/wasi.mjs", "bin/asset/web/Checksum.wasm"]);
+		var out = output(NODE, ["--no-warnings", "--stack-size=65500", "helder/tools/test/wasi.mjs", "bin/asset/web/Checksum.wasm"]);
 		Sys.print(out);
 		for (l in CHECKSUM) if (!out.contains(l + "\n")) throw new Failed('Checksum, wasm32-wasi: no line "$l"');
 	}

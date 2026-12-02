@@ -1,6 +1,6 @@
-import helder.gfx.Color;
-import helder.ui.Style.ShadowLayer;
-import helder.ui.Style.Tint;
+import helder.core.Color;
+import helder.engine.ui.Style.ShadowLayer;
+import helder.engine.ui.Style.Tint;
 
 // CSS's shadows as a style's layers, the first on top: the checks' cases
 // are written as CSS writes them ("0 2 8 #00000040", "inset 0 1px 3px

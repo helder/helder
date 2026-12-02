@@ -1,4 +1,4 @@
-// helder.css against @csstools/css-tokenizer and css-parser-algorithms
+// helder.engine.css against @csstools/css-tokenizer and css-parser-algorithms
 // (spec-conformant, pinned devDependencies) on real stylesheets
 // (sheets.mjs): every token's kind, offsets and value, and the component
 // values' tree, the same; the first difference of each sheet printed. Then
@@ -91,7 +91,7 @@ function compare(what, name, ours, theirs) {
 	const n = Math.max(ours.length, theirs.length);
 	for (let i = 0; i < n; i++)
 		if (ours[i] !== theirs[i]) {
-			console.log(`${name}: ${what} ${i} differ\n  helder.css: ${ours[i]}\n  @csstools:  ${theirs[i]}`);
+			console.log(`${name}: ${what} ${i} differ\n  helder.engine.css: ${ours[i]}\n  @csstools:  ${theirs[i]}`);
 			return false;
 		}
 	return true;

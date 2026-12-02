@@ -4,7 +4,7 @@ import {e, s, block, lit} from './Program.mjs'
 // the generator knows the type of everything in scope, and draws only what
 // TypeScript's types describe (an index read only in bounds, a hole never
 // read into a typed slot). Weighted towards what helder represents
-// specially (tools/helder/tsc/README.md, "Strict"): numbers in typed
+// specially (helder/tools/tsc/README.md, "Strict"): numbers in typed
 // slots, loop counters, number arrays, classes with layouts, captured
 // bindings, strings built in loops, branded numbers and generics.
 

@@ -3,6 +3,6 @@
 class RejectAssetNotLiteral {
 	static function main() {
 		var name = "files/note.txt";
-		trace(helder.asset.Asset.bytes(name));
+		trace(helder.app.asset.Asset.bytes(name));
 	}
 }

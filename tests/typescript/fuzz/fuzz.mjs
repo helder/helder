@@ -8,7 +8,7 @@ import {Server} from './Server.mjs'
 import {Runner} from './Runner.mjs'
 import {Shrinker} from './Shrinker.mjs'
 import {emit} from './Program.mjs'
-import {wait} from '../../../tools/helder/cli/slots.mjs'
+import {wait} from '../../../helder/tools/cli/slots.mjs'
 
 // A differential fuzzer of helder's TypeScript (tests/typescript/fuzz,
 // README.md there): random well-typed programs run by node and by helder's
@@ -44,7 +44,7 @@ const write = flag('--write')
 const known = flag('--known')
 const root = process.cwd()
 
-const built = spawnSync(process.execPath, ['tools/helder/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
+const built = spawnSync(process.execPath, ['helder/tools/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
 if (built.status !== 0) process.exit(1)
 const compiler = built.stdout.trim()
 const store = path.resolve(option('--store', path.join(out, 'properties')))

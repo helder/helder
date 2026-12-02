@@ -1,10 +1,11 @@
 import haxe.io.Bytes;
 import helder.gfx.*;
-import helder.os.*;
+import helder.core.*;
+import helder.app.os.*;
 import Cube.Spin;
 
 // The cube on Android (CI's android job: an x86-64 emulator; android.sh
-// reads the results from logcat, where helder.os sends what the app prints):
+// reads the results from logcat, where helder.app.os sends what the app prints):
 //   helder build tests/gfx/android --target android-x86_64 -o AndroidCheck.apk
 //   (tests/gfx/android/package.json: tests/gfx and the gfx examples' class
 //   paths; the app org.helder.androidcheck)

@@ -1,8 +1,9 @@
-import helder.math.*;
+import helder.core.math.*;
 import haxe.io.Bytes;
 import helder.gfx.*;
+import helder.core.*;
 import helder.gfx.shader.*;
-import helder.os.*;
+import helder.app.os.*;
 import ComputeShaders;
 
 // The compute tier (gfx's lanes: GL on Mesa, D3D11 on WARP, Metal; in

@@ -2,10 +2,10 @@ package os.audio;
 
 import haxe.crypto.Base64;
 import haxe.io.Bytes;
-import helder.os.audio.Sound;
-import helder.os.audio.Vorbis;
+import helder.app.os.audio.Sound;
+import helder.app.os.audio.Vorbis;
 import os.audio.fixtures.VorbisFixture;
-import helder.test.Test;
+import helder.tools.test.Test;
 
 // Vorbis: two files ffmpeg's libvorbis wrote (VorbisFixture: stereo at
 // 44.1 kHz with short and long blocks, mono at 48 kHz) decoded to what

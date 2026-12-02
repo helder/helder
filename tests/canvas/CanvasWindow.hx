@@ -1,13 +1,14 @@
 // title: Canvas in a window
-// summary: helder.canvas drawn on the GPU into a desktop window: paths, gradients, strokes, a clip and a layer, animated
+// summary: helder.engine.canvas drawn on the GPU into a desktop window: paths, gradients, strokes, a clip and a layer, animated
 // tags: canvas, gfx, 2d
-import helder.canvas.*;
-import helder.canvas.Gradient;
-import helder.canvas.Stroke;
-import helder.canvas.gpu.GpuCanvas;
-import helder.os.*;
+import helder.engine.canvas.*;
+import helder.core.*;
+import helder.engine.canvas.Gradient;
+import helder.engine.canvas.Stroke;
+import helder.engine.canvas.gpu.GpuCanvas;
+import helder.app.os.*;
 
-// helder.canvas's GPU back end on a window's device: each frame the
+// helder.engine.canvas's GPU back end on a window's device: each frame the
 // canvas drawn (a gradient sky, a turning star, dashed orbits, a clipped
 // layer at half opacity), then presented (close it, or press Escape):
 //
@@ -65,7 +66,7 @@ class CanvasWindow {
 		frames++;
 		// (--shot <file>: the 30th frame's pixels as a PNG, then closed: the gfx lane's check)
 		if (shot != null && frames == 30) {
-			sys.io.File.saveBytes(shot, helder.image.png.PngEncoder.encode(c.snapshot().straight(), W, H));
+			sys.io.File.saveBytes(shot, helder.web.image.png.PngEncoder.encode(c.snapshot().straight(), W, H));
 			window.close();
 		}
 	}

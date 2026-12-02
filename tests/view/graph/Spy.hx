@@ -30,7 +30,7 @@ class Spy {
 	// whether a call had these arguments (the missing ones null)
 	public function calledWith(?a:Dynamic, ?b:Dynamic):Bool {
 		for (c in args)
-			if (helder.test.Equal.diff(c, [a, b]) == null) return true;
+			if (helder.tools.test.Equal.diff(c, [a, b]) == null) return true;
 		return false;
 	}
 

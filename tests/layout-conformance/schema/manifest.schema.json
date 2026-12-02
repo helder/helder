@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://helder.build/schema/layout-conformance/manifest-v1.json",
-  "title": "helder.ui layout conformance manifest",
+  "title": "helder.engine.ui layout conformance manifest",
   "description": "The ordered coverage gate: every fixture is listed, decoded and validated; each listed variant of a case is required to pass unless pending, and a pending one is required to fail.",
   "type": "object",
   "additionalProperties": false,

@@ -8,7 +8,7 @@ import haxe.coro.context.Context;
 // continuation's `error` again, still the caught one, and throws it.
 //   haxe -main CatchThenCall --interp   (-cp tests/async/rep)
 // prints "result null error x"; expected "result after: 1 error null".
-// helder.async's suspending functions clear it (Async.stale); a coroutine of
+// helder.core.async's suspending functions clear it (Async.stale); a coroutine of
 // the program's own that returns at once is still affected.
 class CatchThenCall {
 	static var later:Array<Void->Void> = [];

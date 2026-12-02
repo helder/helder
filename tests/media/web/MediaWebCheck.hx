@@ -1,17 +1,17 @@
 import haxe.DynamicAccess;
 import haxe.crypto.Crc32;
-import helder.async.Async;
-import helder.media.*;
-import helder.media.audio.AudioBuffer;
-import helder.media.audio.AudioDecoder;
-import helder.media.video.VideoFrame;
-import helder.media.ui.VideoShader;
-import helder.media.ui.VideoTexture;
+import helder.core.async.Async;
+import helder.web.media.*;
+import helder.web.media.audio.AudioBuffer;
+import helder.web.media.audio.AudioDecoder;
+import helder.web.media.video.VideoFrame;
+import helder.engine.media.ui.VideoShader;
+import helder.engine.media.ui.VideoTexture;
 import helder.platform.web.WebElement;
 import helder.platform.web.WebVideoDecoder;
 import hxmc.unsafe.*;
 
-// helder.media's decoding in a browser (browser.mjs runs it: Chromium,
+// helder.web.media's decoding in a browser (browser.mjs runs it: Chromium,
 // Firefox, WebKit): tests/media's videos through WebCodecs, each frame's
 // time and planes' CRC-32 against ffmpeg's (tests/media/apple/decoded.json,
 // as MediaAppleCheck checks Apple's), the audio tracks' frames and samples;
@@ -43,20 +43,20 @@ class MediaWebCheck {
 	}
 
 	static function main() {
-		helder.media.audio.VorbisDecoder.link();
+		helder.web.media.audio.VorbisDecoder.link();
 		Async.main(_ -> {
 			if (Sys.getEnv("MODE") == "autoplay") {
 				autoplay();
 				Sys.println(failed == 0 ? 'ok ($checks checks)' : '$failed of $checks checks failed');
 				Sys.exit(failed == 0 ? 0 : 1);
 			}
-			var expected:Dynamic = haxe.Json.parse(helder.async.Fetch.bytes("tests/media/apple/decoded.json").toString());
+			var expected:Dynamic = haxe.Json.parse(helder.core.async.Fetch.bytes("tests/media/apple/decoded.json").toString());
 			var videos:DynamicAccess<Dynamic> = expected.video;
 			for (f => e in videos) video(f, e);
 			var audios:DynamicAccess<Dynamic> = expected.audio;
 			for (k => e in audios) audio(k, e);
 			colours(expected.rgb);
-			colours(haxe.Json.parse(helder.async.Fetch.bytes("tests/media/web/rgb.json").toString()));
+			colours(haxe.Json.parse(helder.core.async.Fetch.bytes("tests/media/web/rgb.json").toString()));
 			seeks(videos);
 			ranged();
 			played(audios["apple/vp9-yuv.webm:0"]);
@@ -200,10 +200,10 @@ class MediaWebCheck {
 		vt.record(enc);
 		var blit = Blit.of(device), u = haxe.io.Bytes.alloc(64);
 		VideoShader.params.video.write({
-			r: new helder.math.Vec4(1, 0, 0, 0),
-			g: new helder.math.Vec4(0, 1, 0, 0),
-			b: new helder.math.Vec4(0, 0, 1, 0),
-			turn: new helder.math.Vec4(0, 1, 1, 1)
+			r: new helder.core.math.Vec4(1, 0, 0, 0),
+			g: new helder.core.math.Vec4(0, 1, 0, 0),
+			b: new helder.core.math.Vec4(0, 0, 1, 0),
+			turn: new helder.core.math.Vec4(0, 1, 1, 1)
 		}, u);
 		enc.beginPass({colors: [{load: Clear}]});
 		enc.setPipeline(blit);
@@ -230,7 +230,7 @@ class MediaWebCheck {
 				m.close();
 				continue;
 			}
-			var device = helder.gfx.Device.create(helder.os.Surface.headless(e.width, e.height)), vt = new VideoTexture(device);
+			var device = helder.gfx.Device.create(helder.app.os.Surface.headless(e.width, e.height)), vt = new VideoTexture(device);
 			var r = decodeAll(m, t, true), frame = r.frames[(e.frame : Int)];
 			var ok = frame != null && vt.prepare(frame, t.rotation);
 			var px = ok ? readBack(vt) : haxe.io.Bytes.alloc(0), w = vt.width, h = vt.height;
@@ -340,10 +340,10 @@ class MediaWebCheck {
 		m.close();
 		if (!ok) return Sys.println('skipped: ranged: $f\'s VP9 not decoded here');
 		WebSource.block = 256;
-		helder.async.Fetch.bytes("begin.mark");
+		helder.core.async.Fetch.bytes("begin.mark");
 		var p = Player.open(WebSource.of("tests/media/" + f), {silent: true});
 		var fr = shown(p, 0);
-		helder.async.Fetch.bytes("ranged.mark");
+		helder.core.async.Fetch.bytes("ranged.mark");
 		WebSource.block = 65536;
 		check('ranged: $f by URL, its first frame', fr != null && fr.time == 0, fr == null ? "none" : '${fr.time}');
 		p.close();
@@ -447,7 +447,7 @@ class MediaWebCheck {
 		while (haxe.Timer.stamp() - t0 < 2 && Math.abs(p.time() - 0.25) > 0.06) Async.delay(0.01);
 		fr = p.update();
 		check("element: seek(0.25)", Math.abs(p.time() - 0.25) <= 0.06, '${p.time()}');
-		var device = helder.gfx.Device.create(helder.os.Surface.headless(128, 96)), vt = new VideoTexture(device);
+		var device = helder.gfx.Device.create(helder.app.os.Surface.headless(128, 96)), vt = new VideoTexture(device);
 		var ok = fr != null && vt.prepare(fr, 0), px = ok ? readBack(vt) : haxe.io.Bytes.alloc(0), lit = 0;
 		for (i in 0...px.length >> 2) if (px.get(i * 4) + px.get(i * 4 + 1) + px.get(i * 4 + 2) > 60) lit++;
 		check("element: its frame drawn", ok && vt.width == 128 && lit > px.length >> 3, '${vt.width}x${vt.height}, $lit lit');
@@ -458,7 +458,7 @@ class MediaWebCheck {
 }
 
 // (the page's: the frame's pixels, helder.gfx's readPixels, which resolves later)
-@:hxmc.c @:hxmc.lib("helder_media_check") extern class Check {
+@:hxmc.c @:hxmc.lib("helder_web_media_check") extern class Check {
 	static function read():Int;
 	@:hxmc.fast @:hxmc.safe static function take(h:Int, into:hxmc.Span<UInt8>):Void;
 	static function pixels_length(frame:Int):Int;

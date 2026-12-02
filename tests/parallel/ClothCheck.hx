@@ -1,9 +1,9 @@
 import Cloth;
 import helder.gfx.Device;
 import helder.gfx.shader.ShaderMath.*;
-import helder.os.Surface;
-import helder.parallel.On;
-import helder.parallel.Parallel;
+import helder.app.os.Surface;
+import helder.scene.parallel.On;
+import helder.scene.parallel.Parallel;
 
 // the cloth simulation (Cloth.hx) (gfx-compute; gfx-soft: the CPU back end):
 // Simd and Jobs the same bits, Scalar near them, the pins kept, the cloth

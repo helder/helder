@@ -1,5 +1,6 @@
-import helder.os.*;
-import helder.ui.*;
+import helder.app.os.*;
+import helder.engine.ui.*;
+import helder.app.ui.*;
 
 // tests/perf/script.json's phases as a window's input, a step a frame (chrome.mjs
 // plays the same in Chromium): each event made as the system's are, routed to
@@ -147,7 +148,7 @@ class PerfScript {
 				var h = page.view.hit(x + page.scrollX, y + page.scrollY);
 				var n = h == null ? null : h.node;
 				while (n != null && n.nodeName != "INPUT" && n.nodeName != "TEXTAREA") n = n.parentNode;
-				if (n != null && (n.nodeName == "TEXTAREA" || ["text", "search", ""].contains((cast n : helder.dom.Element).getAttribute("type") ?? ""))) return [x + 6, y];
+				if (n != null && (n.nodeName == "TEXTAREA" || ["text", "search", ""].contains((cast n : helder.engine.dom.Element).getAttribute("type") ?? ""))) return [x + 6, y];
 				x += 12;
 			}
 			y += 6;

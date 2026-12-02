@@ -1,6 +1,6 @@
 //
-// Generated from helder's Haxe types (helder.tsc.api.Declarations: node
-// tools/helder/tsc/api/declarations.mjs); edit the Haxe, not this file.
+// Generated from helder's Haxe types (helder.tools.tsc.api.Declarations: node
+// helder/tools/tsc/api/declarations.mjs); edit the Haxe, not this file.
 
 declare const __haxe: {CssModuleProbe: "CssModuleProbe", __module: "CssModuleTypeScript"};
 

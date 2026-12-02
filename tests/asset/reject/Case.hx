@@ -2,5 +2,5 @@
 // web tell them apart) is a compile error
 class Case {
 	static function main()
-		helder.asset.Asset.bytes("files/Kept.txt");
+		helder.app.asset.Asset.bytes("files/Kept.txt");
 }

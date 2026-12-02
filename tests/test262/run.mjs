@@ -50,7 +50,7 @@ const runnable = tests.filter(t => !t.skip && (!filters.length || filters.some(f
 console.log(`test262 ${REVISION.slice(0, 8)}: ${tests.length} tests in scope's directories, ${tests.filter(t => t.skip).length} out of scope, ${runnable.length} to run`)
 
 fs.mkdirSync(work, {recursive: true})
-const built = spawnSync(process.execPath, ['tools/helder/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
+const built = spawnSync(process.execPath, ['helder/tools/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
 if (built.status !== 0) process.exit(1)
 const server = await Server.start(built.stdout.trim(), process.cwd())
 const t0 = Date.now()

@@ -46,7 +46,7 @@ grep "hxmc" "$out/logcat.txt" | tail -20
 grep -q "$line" "$out/logcat.txt"
 check "its line in logcat" $?
 
-# The assets (tests/asset/Checksum.hx: helder.asset's files in the APK's
+# The assets (tests/asset/Checksum.hx: helder.app.asset's files in the APK's
 # assets/, read through AAssetManager): `helder run` prints each file's
 # size and CRC-32, an image's decoded pixels', the bundle's list: the lines
 # of tests/asset/checksum.txt, which every other build prints too.
@@ -108,7 +108,7 @@ adb shell am start -n $sid/android.app.NativeActivity
 wait_for "first frame after resume" 30
 sleep 1
 adb logcat -d -v raw -s hxmc:I > "$out/screen.txt"
-adb logcat -d -s helder.os:D > "$out/screen-lifecycle.txt"
+adb logcat -d -s helder.app.os:D > "$out/screen-lifecycle.txt"
 adb shell am force-stop $sid
 adb shell settings put system user_rotation 0
 node tests/pack/screen.mjs "$out/screen.txt" android
@@ -129,7 +129,7 @@ adb logcat -d -v raw -s hxmc:I > "$out/settings.txt"
 adb shell am force-stop "$settings_id"
 adb shell settings put system user_rotation 0
 
-# helder.image on Android (tests/image/SystemImageCheck.hx): helder's cases
+# helder.web.image on Android (tests/image/SystemImageCheck.hx): helder's cases
 # decoded by AImageDecoder (SystemDecoder) and PNGs by helder, on the loop
 # and as jobs, a hundred photos through the pipeline; "images: N checks ok".
 "$helder" run tests/image/SystemImageCheck.hx --target android > "$out/images.txt" 2>&1

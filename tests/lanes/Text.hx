@@ -6,9 +6,9 @@ using StringTools;
 
 class Text {
 	public static final LANES:Array<Lane> = [
-		{name: "text", about: "helder.text's rasterizer and layout on Eval", run: text},
-		{name: "system-text", about: "helder.text on the platform's own text stack", run: systemText},
-		{name: "text-quality", about: "helder.text's engine against Core Text's sheets", run: textQuality}
+		{name: "text", about: "helder.engine.text's rasterizer and layout on Eval", run: text},
+		{name: "system-text", about: "helder.engine.text on the platform's own text stack", run: systemText},
+		{name: "text-quality", about: "helder.engine.text's engine against Core Text's sheets", run: textQuality}
 	];
 
 	static function text() {

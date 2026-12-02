@@ -33,10 +33,10 @@ const CHROMIUM_ARGS = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--
 const scenes = process.env.SCENES ? process.env.SCENES.split(',') : ['gltf', 'orbits', 'shadows', 'physics', 'instances', 'skin', 'overlay', 'textured', 'packed', 'spot', 'sky', 'lazy', 'normals', 'blend', 'walker', 'packedskin', 'packednormals', 'cascades', 'environment', 'morph', 'chains', 'packedmorph', 'bloom', 'normalgrid', 'gpuparticles', 'fog', 'poststage', 'unevenscale', 'softshadows', 'shading', 'primitives', 'toon', 'sprites', 'hemisphere', 'prepass', 'ssao', 'dof', 'tiltshift', 'outline', 'fxaa', 'lut', 'effects', 'lines', 'debugdraw', 'helpers', 'text3d', 'ssr', 'taa', 'smaa', 'motionblur', 'godrays', 'occlusion', 'physical', 'transmission', 'lights8', 'clustered', 'spotshadow', 'pointshadow', 'shadowatlas', 'lod', 'sh', 'probes', 'arealight', 'lightmap'];
 const files = {
 	'/test.wasm': wasm,
-	'/os/browser.mjs': path.join(here, '../../src/app/helder/os/browser.mjs'),
-	'/os/imports.mjs': path.join(here, '../../src/app/helder/os/imports.mjs'),
-	'/gfx/imports.mjs': path.join(here, '../../src/gfx/helder/gfx/imports.mjs'),
-	'/async/imports.mjs': path.join(here, '../../src/core/helder/async/imports.mjs'),
+	'/os/browser.mjs': path.join(here, '../../helder/app/os/browser.mjs'),
+	'/os/imports.mjs': path.join(here, '../../helder/app/os/imports.mjs'),
+	'/gfx/imports.mjs': path.join(here, '../../helder/gfx/imports.mjs'),
+	'/async/imports.mjs': path.join(here, '../../helder/core/async/imports.mjs'),
 	'/compare.mjs': path.join(here, '../gfx/compare.mjs'),
 };
 // (the packed samples draw the glTF ones' frames)

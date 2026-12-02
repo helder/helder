@@ -53,28 +53,28 @@ hosted web releases and store uploads.
 ## Packages
 
 Libraries under `src/<library>/helder/<name>` (core, web, gfx, engine,
-app, pdf, js; each target's code in `src/platform/<target>`), the tools
-under `tools/helder/<name>`, scene's under `scene/helder/<name>`, each
+app, pdf, js; each target's code in `helder/platform/<target>`), the tools
+under `helder/tools/<name>`, scene's under `helder/scene/<name>`, each
 package with its own README:
 
 | | |
 | --- | --- |
-| [os](src/app/helder/os/README.md) | windows, input, the app loop, audio, on every platform |
-| [gfx](src/gfx/helder/gfx/README.md), [math](src/core/helder/math/README.md) | a GPU API over GL/GLES, Metal, D3D11, WebGPU, WebGL2 and the CPU; shaders in Haxe and TypeScript; the vectors, matrices and quaternions they share |
-| [view](src/app/helder/view/README.md) | signals and markup, compiled to direct calls |
-| [ui](src/engine/helder/ui/README.md) | CSS layout, text input, accessibility, keymaps, scrolling, drawn on gfx |
-| [text](src/engine/helder/text/README.md) | fonts, shaping, bidi and layout in Haxe; the platform's text where asked |
-| [image](src/web/helder/image/README.md), [canvas](src/engine/helder/canvas/README.md), [pdf](src/pdf/helder/pdf/README.md) | image codecs, 2D drawing, PDF rendering |
-| [media](src/web/helder/media/README.md) | MP4 and Matroska read in Haxe, exact seeking, the playback clock |
-| [scene](scene/helder/scene/README.md), [physics](scene/helder/physics/README.md), [sprite](scene/helder/sprite/README.md) | 3D (glTF, PBR, shadows, post effects), rigid bodies, 2D sprites |
-| [asset](src/app/helder/asset/README.md) | files checked at compile time, bundled by use, hot reloaded |
-| [async](src/core/helder/async/README.md), [jobs](src/core/helder/jobs/README.md) | coroutines, sockets, HTTP and WebSocket; work on other threads |
-| [parallel](scene/helder/parallel/README.md) | one body over many items, as SIMD lanes, across threads (and, next, the GPU) |
-| [cli](tools/helder/cli/README.md), [pack](tools/helder/pack/README.md), [test](tools/helder/test/README.md) | the `helder` command, APKs and app bundles without an SDK, tests |
-| [headless](tools/helder/headless/README.md) | scripted runs and snapshots |
-| [dev](src/app/helder/dev/README.md) | live reload, preserved state, logs and inspection |
-| [typescript](tools/helder/tsc/README.md), [compiler](tools/helder/compiler/README.md) | TypeScript and Haxe builds |
-| [native](src/js/helder/native/README.md) | native calls and compile-time target checks from TypeScript |
+| [os](helder/app/os/README.md) | windows, input, the app loop, audio, on every platform |
+| [gfx](helder/gfx/README.md), [math](helder/core/math/README.md) | a GPU API over GL/GLES, Metal, D3D11, WebGPU, WebGL2 and the CPU; shaders in Haxe and TypeScript; the vectors, matrices and quaternions they share |
+| [view](helder/app/view/README.md) | signals and markup, compiled to direct calls |
+| [ui](helder/engine/ui/README.md) | CSS layout, text input, accessibility, keymaps, scrolling, drawn on gfx |
+| [text](helder/engine/text/README.md) | fonts, shaping, bidi and layout in Haxe; the platform's text where asked |
+| [image](helder/web/image/README.md), [canvas](helder/engine/canvas/README.md), [pdf](helder/pdf/README.md) | image codecs, 2D drawing, PDF rendering |
+| [media](helder/web/media/README.md) | MP4 and Matroska read in Haxe, exact seeking, the playback clock |
+| [scene](helder/scene/README.md), [physics](helder/scene/physics/README.md), [sprite](helder/scene/sprite/README.md) | 3D (glTF, PBR, shadows, post effects), rigid bodies, 2D sprites |
+| [asset](helder/app/asset/README.md) | files checked at compile time, bundled by use, hot reloaded |
+| [async](helder/core/async/README.md), [jobs](helder/core/jobs/README.md) | coroutines, sockets, HTTP and WebSocket; work on other threads |
+| [parallel](helder/scene/parallel/README.md) | one body over many items, as SIMD lanes, across threads (and, next, the GPU) |
+| [cli](helder/tools/cli/README.md), [pack](helder/tools/pack/README.md), [test](helder/tools/test/README.md) | the `helder` command, APKs and app bundles without an SDK, tests |
+| [headless](helder/tools/headless/README.md) | scripted runs and snapshots |
+| [dev](helder/app/dev/README.md) | live reload, preserved state, logs and inspection |
+| [typescript](helder/tools/tsc/README.md), [compiler](helder/tools/compiler/README.md) | TypeScript and Haxe builds |
+| [native](helder/js/README.md) | native calls and compile-time target checks from TypeScript |
 
 ## Working on helder
 
@@ -88,16 +88,16 @@ bun run helder examples/counter/Counter.hx   # an example, live
 `examples/` has a program per folder, `apps/` whole apps, `docs/` the guide's
 pages and `site/` the examples' site. An agent can check its own work
 without a display: `helder run --headless` with a script, a snapshot and
-the node tree ([cli](tools/helder/cli/README.md), "Headless runs").
+the node tree ([cli](helder/tools/cli/README.md), "Headless runs").
 
 ## Roadmap
 
-**Lately**: [video](src/web/helder/media/README.md) on every platform; layers
+**Lately**: [video](helder/web/media/README.md) on every platform; layers
 on macOS, iOS, Android, Windows, Wayland and the web, with Liquid Glass;
-[software rendering](src/gfx/helder/gfx/README.md#on-the-cpu) for drawing,
+[software rendering](helder/gfx/README.md#on-the-cpu) for drawing,
 compute and windows; [windows of any shape](docs/apps/windows.md),
 with transparent backgrounds, click-through, backdrops, borderless and
-on-top modes, taskbar control and work areas; [files](src/app/helder/os/README.md#dialogs-file-types-the-files-the-system-opens),
+on-top modes, taskbar control and work areas; [files](helder/app/os/README.md#dialogs-file-types-the-files-the-system-opens),
 from folder grids to trash, thumbnails and dragging out of the viewer.
 
 ### Now
@@ -127,7 +127,7 @@ from folder grids to trash, thumbnails and dragging out of the viewer.
 
 ## License
 
-[MIT](LICENSE). helder.pack's asset catalog and code signing are helder's own
+[MIT](LICENSE). helder.tools.pack's asset catalog and code signing are helder's own
 code, written from the formats as
 [viraptor/actool](https://github.com/viraptor/actool) (MIT) and
 [rcodesign](https://github.com/indygreg/apple-platform-rs) (MPL-2.0, read

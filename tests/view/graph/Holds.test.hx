@@ -1,9 +1,9 @@
 package view.graph;
 
-import helder.test.Test;
-import helder.view.graph.Awaitable;
-import helder.view.graph.Memo;
-import helder.view.graph.Graph.*;
+import helder.tools.test.Test;
+import helder.app.view.graph.Awaitable;
+import helder.app.view.graph.Memo;
+import helder.app.view.graph.Graph.*;
 import view.graph.Kit;
 
 // Holds and transactions (F-1, F-2, F-3, F-7): spec-async-semantics A15 and
@@ -382,7 +382,7 @@ function tests() {
 		d9(0);
 		flush();
 		equals(log, []);
-		@:privateAccess helder.view.graph.Scheduler.forget(null);
+		@:privateAccess helder.app.view.graph.Scheduler.forget(null);
 	});
 
 	test("an answer asked and moved off in one flush holds nothing", () -> {
@@ -410,7 +410,7 @@ function tests() {
 		s0(2);
 		flush();
 		equals(log, ["2", "error e0", "6"]);
-		@:privateAccess helder.view.graph.Scheduler.forget(null);
+		@:privateAccess helder.app.view.graph.Scheduler.forget(null);
 	});
 
 	test("latest looks ahead to a held value through a memo computed for a write beside the hold", () -> {
@@ -439,7 +439,7 @@ function tests() {
 		flush();
 		// (Solid 2.0.4: 1, 2, 1; tests/view/graph/solid-oracle.mjs, case 3)
 		equals(log, ["1", "2", "1"]);
-		@:privateAccess helder.view.graph.Scheduler.forget(null);
+		@:privateAccess helder.app.view.graph.Scheduler.forget(null);
 	}).skip(); // (known gap: here 1, 2, 0: the memo reads s0's committed value; apps/studio/SCENARIOS.md, open)
 
 	// born-held.test.ts (A29, creation-time form; F-2, F-7)

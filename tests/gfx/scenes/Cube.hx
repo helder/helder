@@ -1,10 +1,11 @@
-import helder.math.*;
+import helder.core.math.*;
 import CubeShader;
 import haxe.io.Bytes;
 import helder.gfx.*;
+import helder.core.*;
 import helder.gfx.shader.*;
 import helder.gfx.shader.ShaderMath.*;
-import helder.os.*;
+import helder.app.os.*;
 import CubeShader.BackdropShader;
 import CubeShader.ShadowShader;
 
@@ -236,7 +237,7 @@ class Spin {
 	}
 
 	// a window's event: a pointer's drag turns it (the mouse's left button,
-	// or the first finger or pen down: helder.os's pointer events, the
+	// or the first finger or pen down: helder.app.os's pointer events, the
 	// content following it), held still under a pointer resting, flicked
 	// on at the drag's speed when let go moving (from rest when the system
 	// took it: a browser panning the page); what scrolls sideways nudges it (a

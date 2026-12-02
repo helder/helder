@@ -1,7 +1,7 @@
 import haxe.io.Path;
-import helder.os.Paths;
-import helder.os.Places;
-import helder.os.Trash;
+import helder.app.os.Paths;
+import helder.app.os.Places;
+import helder.app.os.Trash;
 import sys.FileSystem;
 import sys.io.File;
 

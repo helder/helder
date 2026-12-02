@@ -1,0 +1,1691 @@
+package helder.engine.ui.box;
+
+import haxe.io.Bytes;
+import helder.core.Bitmap;
+import helder.engine.canvas.Canvas;
+import helder.engine.canvas.Painter;
+import haxe.ds.ObjectMap;
+import helder.engine.css.CssCascade;
+import helder.engine.css.CssMedia;
+import helder.engine.css.CssProperty;
+import helder.engine.css.CssStyle;
+import helder.engine.css.CssStyles;
+import helder.engine.css.CssUrl;
+import helder.engine.dom.CharacterData;
+import helder.engine.dom.Document;
+import helder.engine.dom.Element;
+import helder.engine.dom.Node;
+import helder.engine.ui.box.BoxTexts.BoxPosition;
+import helder.engine.ui.flow.Contexts;
+import helder.engine.ui.flow.Lazy;
+import helder.engine.ui.flow.Space;
+
+typedef DocumentViewOptions = {
+	// the document's URL: what links, images and fonts resolve against
+	?url:String,
+	// a stylesheet's text by its absolute URL (<link>, @import)
+	?load:(url:String) -> Null<String>,
+	// a stylesheet's source bytes and optional transport charset
+	?loadBytes:helder.engine.css.CssSheet.CssSheetLoader,
+	// an image by its absolute URL
+	?image:(url:String) -> Null<Bitmap>,
+	// an image by its absolute URL decoded later, off the loop's thread (a screen host's: ImageDecodes.start with its
+	// file): a placeholder of its size now, its box at it, done with the image once decoded; in place of image where given
+	?imageLater:(url:String, done:Null<Bitmap>->Void) -> Null<Bitmap>,
+	// the device's pixels a CSS pixel (a window's scale): what srcset chooses by, what resolution queries match
+	?resolution:Float,
+	// a font file by its absolute URL (@font-face's src)
+	?font:(url:String) -> Null<Bytes>,
+	?fonts:FontMatch,
+	?contexts:Contexts,
+	// its counters and generated content (BoxTree's: html's CssCounters; an app's, DocumentApp)
+	?counters:CssStyles->helder.engine.css.CssCounting,
+	// what @media matches (default: a screen of the view's size)
+	?media:CssMediaContext,
+	// what vw and vh resolve against (default: the cascade's: on print, the
+	// first page's area; else media's size); a paged host gives the page area
+	?viewport:{width:Float, height:Float},
+	// the canvas under the root's background (default white)
+	?background:Int,
+	// the user agent's sheet (default: HTML's)
+	?userAgent:helder.engine.css.CssSheet,
+	// author sheets after the document's own
+	?author:Array<helder.engine.css.CssSheet>,
+	// the theme's tokens: custom properties (name without its "--" to its component values) every element has where
+	// none of its ancestors declares them (retheme)
+	?theme:Map<String, Array<helder.core.css.CssValue>>,
+	// prefers-color-scheme's where media isn't given: light (the default) or dark
+	?scheme:String,
+	// the window's device and the system's settings where media isn't given (null: a printed page's)
+	?prefs:helder.engine.css.CssMedia.CssMediaPrefs
+}
+
+// How a view's document is styled at a viewport: DocumentView.html (HTML's
+// cascade: the user agent's sheet, <style>, <link>, style attributes,
+// presentational hints, all parsed when the program runs) or an app's
+// (CssCascade.themed with sheets compiled at build time: no parser linked).
+// a block and where its top was: what a layout keeps in place (DocumentView.anchor)
+typedef DocumentAnchor = {box:Box, y:Float};
+
+typedef DocumentCascade = (document:Document, media:CssMediaContext, options:DocumentViewOptions) -> DocumentStyles;
+
+// A helder.engine.dom document styled, laid out and painted: the cascade (the
+// caller's, so that a program links only the one it uses), the box tree,
+// flow layout into fragments, paint in CSS 2.1 Appendix E's order, hit
+// testing.
+//
+//   var view = DocumentView.render(doc, 800, canvas);   // HTML's cascade; canvas: a Painter, 800 wide
+//   var app = new DocumentView(doc, (d, media, _) -> new CascadeStyles(CssCascade.themed(d, [CssUserAgentTheme.sheet(), CssTheme.file("app.css")], {media: media})));
+//   view.hit(10, 20);                                    // {node, offset}
+//   view.selection({node: a, offset: 0}, {node: b, offset: 3});   // its rectangles
+//   File.saveBytes("page.png", DocumentView.png(doc, 800, 600));
+//
+// Live (watch): the document's changes followed (DocumentChanges: helder.engine.css's
+// CssRestyle and what changed in its tree), and update() redoing only what
+// they need, by the impact of each restyled element's properties
+// (CssProperties.impact): its boxes' styles swapped and painted again, the
+// paint order made again (opacity, transforms), the boxes' layout redone
+// where it changed (their caches and their ancestors' let go, the rest
+// reused), or the box tree made again.
+class DocumentView {
+	// what update redid, the most of it
+	public static inline var NOTHING = 0;
+	public static inline var PAINT = 1;
+	public static inline var ORDER = 2;
+	public static inline var LAYOUT = 3;
+	public static inline var TREE = 4;
+
+	public final document:Document;
+	public final fragments = new Fragments();
+	public final fonts:FontMatch;
+	public var styles(default, null):Null<DocumentStyles> = null;
+	public var tree(default, null):Null<BoxTree> = null;
+	public var root(default, null) = -1;
+	// (made when first asked for after a layout, by paint or a hit test: a layout alone, a test's or a
+	// position query's, makes none)
+	@:isVar public var order(get, null):Null<PaintOrder> = null;
+	var orderDue = false;
+	// (what the last paint recorded of each stacking context, for the next to copy: PaintSpans)
+	final spans = new PaintSpans();
+	// (the order before the last, made again into the next)
+	var spareOrder:Null<PaintOrder> = null;
+	// (a restyle changed what a paint order's steps hold: the next one made without the last one's)
+	var orderFresh = false;
+
+	function get_order():Null<PaintOrder> {
+		if (orderDue) {
+			orderDue = false;
+			var last = orderFresh || long() || sticky ? null : order;
+			orderFresh = false;
+			// (two orders, one made again in turn from the other: a frame's order allocates nothing once they are
+			// as long as it)
+			var made = spareOrder != null && root >= 0 ? spareOrder.again(root, long() ? seen() : null, last) : root < 0 ? null : new PaintOrder(fragments,
+				root, null, order != null ? order.count + (order.count >> 3) : 0, long() ? seen() : null, last, null, moverOf != null);
+			spareOrder = order;
+			order = made;
+		}
+		return order;
+	}
+
+	final options:DocumentViewOptions;
+	var cascade:DocumentCascade;
+	final loaded = new Map<String, Null<Bitmap>>();
+	final svgs = new Map<String, Null<helder.engine.ui.svg.Svg>>();
+	var viewWidth = 0.0;
+	var viewHeight = 0.0;
+	// (the document's changes followed, watch; each node's boxes, made as asked
+	// for; the boxes with lines; the fragments a whole layout made)
+	var changes:Null<DocumentChanges> = null;
+	var owners:Null<ObjectMap<Node, Array<Box>>> = null;
+	var placed:Null<ObjectMap<Box, Int>> = null;
+	var whole = 0;
+	// (the glyph runs a window's paints placed: kept while the fragments are)
+	final placedRuns = new BoxPainter.PlacedRuns();
+	var sticky = false;
+	// (a long document laid out to a cut (upTo's bottom), Lazy: its cuts; what is after them whose styles a
+	// restyle left to work out, in the document's order (Box.UNSTYLED), the tail's boxes by element)
+	var bottom = Math.POSITIVE_INFINITY;
+	var lazy:Null<Lazy> = null;
+	final unstyled:Array<Box> = [];
+	var tailOf:Null<ObjectMap<Element, Box>> = null;
+	// (a document of this many boxes is laid out to a cut where upTo gives one)
+	public static inline var LONG = 50000;
+	// (what a slice styles again before laying out more: about so many elements)
+	static inline var RESTYLED = 2000;
+
+	public function new(document:Document, cascade:DocumentCascade, ?options:DocumentViewOptions) {
+		this.document = document;
+		this.cascade = cascade;
+		this.options = options ?? {};
+		if (this.options.contexts == null) throw "DocumentView: no formatting contexts (DocumentView.html's: every one; an app's: DocumentApp)";
+		fonts = this.options.fonts ?? new FontMatch();
+	}
+
+	// (counters and generated lists linked: where a program makes a list, its elements' factories)
+	public static var counted(default, null):Null<CssStyles->helder.engine.css.CssCounting> = null;
+
+	@:world.links("counters")
+	public static function useCounters()
+		counted = s -> new helder.engine.css.CssCounters(s);
+
+	// A document styled as HTML is: DocumentCascade's HTML cascade, every formatting context.
+	public static function html(doc:Document, ?options:DocumentViewOptions):DocumentView
+		return new DocumentView(doc, htmlCascade, every(options));
+
+	// (the options with every formatting context, unless they name theirs)
+	public static function every(options:Null<DocumentViewOptions>):DocumentViewOptions {
+		useImages();
+		BoxPainter.useColours();
+		var o:DocumentViewOptions = options ?? {};
+		if (o.contexts == null) o.contexts = Contexts.all();
+		if (o.counters == null) o.counters = s -> new helder.engine.css.CssCounters(s);
+		return o;
+	}
+
+	public static function htmlCascade(document:Document, media:CssMediaContext, options:DocumentViewOptions):DocumentStyles {
+		useImages();
+		BoxPainter.useColours();
+		return new CascadeStyles(CssCascade.styles(document, {
+			media: media,
+			viewport: options.viewport,
+			load: options.load,
+			loadBytes: options.loadBytes,
+			url: options.url,
+			userAgent: options.userAgent,
+			author: options.author,
+			hints: true
+		}));
+	}
+
+	public static function render(doc:Document, width:Int, painter:Painter, ?options:DocumentViewOptions):DocumentView {
+		BoxPainter.useColours();
+		var v = html(doc, options);
+		v.layout(width, painter.height);
+		v.paint(painter);
+		return v;
+	}
+
+	// The document drawn on the CPU at width by height, as a PNG.
+	public static function png(doc:Document, width:Int, height:Int, ?options:DocumentViewOptions):Bytes {
+		var c = new Canvas(width, height);
+		render(doc, width, c, options);
+		return c.toPng();
+	}
+
+	// Styles and boxes (once, or again at another size where a media query
+	// or a viewport unit reads it), then layout in a viewport of width by
+	// height, the boxes' layout cache reused: the root's fragment.
+	public function layout(width:Float, height:Float):Int {
+		var media = mediaOf(width, height);
+		// (at another size where only viewport units read it: the elements they styled, styled again, the
+		// boxes and their kept content stay)
+		var resizedWidth = width != viewWidth;
+		var resized = styles != null && (width != viewWidth || height != viewHeight) && !styles.holds(media);
+		// (what is past the cut not matched now: styled again before it is laid out, Box.UNSTYLED)
+		var tail = resized ? tail() : null;
+		var restyled = resized ? styles.resize(media, el -> {
+			var b = tail == null ? null : tail.get(el);
+			if (b != null) postpone(b);
+			b != null;
+		}) : null;
+		var resizedView = width != viewWidth || height != viewHeight;
+		if (styles == null || resized && restyled == null) {
+			styles = cascade(document, media, options);
+			styles.prepare(fonts, options.theme, options.font);
+			// (what an img's sizes reads: the viewport's)
+			viewWidth = width;
+			viewHeight = height;
+			build();
+			if (changes != null) {
+				changes.detach();
+				track();
+			}
+		}
+		viewWidth = width;
+		viewHeight = height;
+		// (the images a srcset or a picture chose, chosen again at this size: what a sizes' vw gives)
+		if (resizedView && tree != null) tree.repick();
+		if (restyled != null) {
+			// (before the fragments go: the cut it leaves for later is the last layout's)
+			if (restyle(later(restyled), NOTHING) == TREE) build();
+			// (the rules in effect others now, a query flipped: the tracker's selectors made again; not at every size a
+			// viewport unit restyles, each all the sheets' selectors analysed again)
+			if (changes != null && styles.rules() != tracked) {
+				changes.detach();
+				track();
+			}
+		}
+		// (a long document at another width: nearly every box laid out again, the fragments before let go at once,
+		// not kept for the cache till they are three layouts' worth, the boxes' intrinsic sizes and inline content
+		// kept; an app's kept, its boxes of a set width laid out again from the cache)
+		if (resizedWidth && long() && fragments.count > 0) {
+			fragments.clear();
+			placedRuns.clear();
+			Box.forgetFragments();
+			root = -1;
+			tailOf = null;
+		}
+		var f = lay();
+		// (the lazy images it shows now loaded before its frame, laid out again with them: not empty a frame first)
+		if (near()) {
+			relayout = false;
+			f = lay();
+		}
+		return f;
+	}
+
+	// what to do when it changed without a change of its document: a replaced content drawn again (its
+	// host's: a window's next frame); paint: what changed only drawn again, where damage says
+	public var onChange:Null<(paint:Bool) -> Void> = null;
+	// what eases an element's style to a new one (CSS transitions: Transitions), made for a view by motions
+	public var motion:Null<DocumentMotion> = null;
+	public static var motions:Null<DocumentView->DocumentMotion> = null;
+
+	// el styled again at the next update (what moves on the clock asks)
+	public function restyleLater(el:Element) {
+		if (changes == null) return;
+		changes.restyle.mark(el);
+		if (onChange != null) onChange(false);
+	}
+
+	// (a replaced content drawn again: nothing of the last paint copied)
+	function shown(b:Box) {
+		spans.fresh = true;
+		// (its fragment alone: what the layer's tiles hold elsewhere kept, an image decoded as a scroll nears it)
+		damaged(b);
+		if (onChange != null) onChange(true);
+	}
+
+	// (a replaced content of another size: it and its ancestors laid out again)
+	function sized(b:Box) {
+		stale(b);
+		spans.fresh = true;
+		relayout = true;
+		if (onChange != null) onChange(false);
+	}
+
+	// (the lazy images (loading=lazy) within a margin of the viewport, 1250 px
+	// as Chromium's on a fast connection: loaded, laid out again, sized; those
+	// past a long document's cut not yet)
+	function near():Bool {
+		if (tree == null || tree.lazy.length == 0 || root < 0) return false;
+		var top = viewport[1] - LAZY_MARGIN, bottom = viewport[1] + viewHeight + LAZY_MARGIN, k = 0, any = false;
+		while (k < tree.lazy.length) {
+			var b = tree.lazy[k].box, f = kept(b), y = keptY;
+			if (f >= 0 && y <= bottom && y + fragments.height(f) >= top) {
+				tree.loadLater(k);
+				any = true;
+			} else k++;
+		}
+		return any;
+	}
+
+	static inline var LAZY_MARGIN = 1250;
+
+	// (a box's fragment as its layout kept it, where its parents lead to this layout's root; -1: not so. Not every
+	// box's fragment found, fragmentOf, a map of a long document's at each)
+	function kept(b:Box):Int {
+		var f = b.cacheFragment, up = f;
+		if (f < 0 || f >= fragments.count || fragments.box(f) != b) return -1;
+		keptY = 0;
+		while (f >= 0) {
+			keptY += fragments.y(f);
+			up = f;
+			f = fragments.parent(f);
+		}
+		return up == root ? b.cacheFragment : -1;
+	}
+
+	// (kept's fragment's top in the document)
+	var keptY = 0.0;
+
+	// (laid out again at the next update: a replaced content resized)
+	var relayout = false;
+
+	// Styled from now on by another cascade (a closed world opened: the
+	// cascade's styles for compiled ones): everything styled and laid out
+	// again at the next layout.
+	public function recascade(c:DocumentCascade) {
+		cascade = c;
+		styles = null;
+		if (changes != null) {
+			changes.detach();
+			changes = null;
+		}
+	}
+
+	// (the box tree made from the styles, nothing of the last one's layout kept)
+	function build() {
+		// (the controls of what is in it, before its boxes are made: the parser's, the DOM's own calls')
+		if (controls != null) quietly(document);
+		if (unstyled.length > 0) resume();
+		tree = BoxTree.of(document, styles, {
+			contexts: options.contexts,
+			counters: options.counters,
+			// (images where a program can show one, useImages: else none linked)
+			image: imaging == null ? null : images(),
+			svg: svg,
+			shown: shown,
+			sized: sized,
+			pick: picker == null ? null : el -> picker(el, viewWidth, viewHeight, options.resolution ?? 1),
+			// (a long document laid out to a bottom: its boxes made, and styled, as its layout comes to them)
+			budget: bottom < Math.POSITIVE_INFINITY && !styles.crossReferences() ? BoxTree.FIRST : -1
+		});
+		fonts.inlines.forget();
+		fragments.clear();
+		placedRuns.clear();
+		owners = null;
+		tailOf = null;
+		// (whether any box sticks: Sticky.apply walks every fragment)
+		sticky = tree.sticks;
+	}
+
+	// (the next part of a tree made in part, where a lazy layout stopped before it: what knew its boxes forgotten,
+	// the block it went into laid out again; whether there was one)
+	function more():Bool {
+		// (a part of what the time left allows, half of it, else a few ms' worth: a slice's making never runs past its
+		// time, as making a step of 32,000 to 64,000 boxes at once did, 50 to 170 ms on the HTML Standard)
+		var ms = deadline > 0 ? Math.max(1, (deadline - haxe.Timer.stamp()) * 500) : PART_MS;
+		var n0 = tree.count, t0 = haxe.Timer.stamp();
+		var b = tree.resume(Std.int(Math.max(500, Math.min(madeRate * ms, BoxTree.STEP))));
+		var took = (haxe.Timer.stamp() - t0) * 1000;
+		if (tree.count - n0 > 200 && took > 0.2) madeRate = (tree.count - n0) / took;
+		if (b == null) return false;
+		grown();
+		stale(b);
+		return true;
+	}
+
+	// (boxes made a millisecond, as the last part's were; a lay's end, its slice's time: 0, none)
+	var madeRate = 1000.0;
+	var deadline = 0.0;
+	static inline var PART_MS = 8.0;
+
+	// (the rest of a tree made in part)
+	function complete() {
+		if (!tree.partial) return;
+		var grew = [];
+		while (tree.partial) grew.push(tree.resume(1 << 30));
+		grown();
+		for (b in grew) stale(b);
+	}
+
+	inline function grown() {
+		owners = null;
+		placed = null;
+		sticky = tree.sticks;
+	}
+
+	// Lays out, where the document is long (LONG boxes), from its top to
+	// bottom at least (in its coordinates), exactly: the rest, past the
+	// cut, not laid out yet, the document only as tall as what is (extend
+	// lays out more). The layouts from the next on; infinity: whole.
+	public function upTo(bottom:Float)
+		this.bottom = bottom;
+
+	// A long document's paint order made for what a paint shows (top...
+	// bottom, in its coordinates) and a margin of twice as much, as a
+	// window records it: made again only when less than half the margin is
+	// left. A short one's is the whole document's.
+	public function paints(top:Float, bottom:Float) {
+		if (!long() || root < 0) return;
+		var last = @:bypassAccessor order, w = last != null && !orderDue ? last.window : null, m = Math.max(bottom - top, 1) * 2;
+		if (w != null && w[0] > Math.NEGATIVE_INFINITY && w[0] <= top - m / 2 && w[1] >= bottom + m / 2) return;
+		window = [top - m, bottom + m];
+		orderDue = false;
+		// (two orders, one made again in turn from the other, as get_order's: a window's order allocates nothing
+		// once they are as long as it, where a new one each time a scroll went past its window was 12 to 15 MB of
+		// the HTML Standard's, garbage the next time)
+		var made = spareOrder != null ? spareOrder.again(root, window) : new PaintOrder(fragments, root, null, last != null ? last.count : 0, window, null, null,
+			moverOf != null);
+		spareOrder = last;
+		order = made;
+	}
+
+	// (a long document's paint order's window: Math's infinities till a paint asks)
+	var window = [Math.NEGATIVE_INFINITY, Math.POSITIVE_INFINITY];
+
+	// (a long document's window where no paint has asked for one yet: what is seen and twice as much each way, as
+	// paints' is; not the whole document's order, about a million steps on the HTML Standard, its room then kept
+	// by both orders for good)
+	function seen():Array<Float> {
+		if (window[0] > Math.NEGATIVE_INFINITY) return window;
+		var h = Math.max(viewHeight, 1), top = viewport[1];
+		return window = [top - 2 * h, top + 3 * h];
+	}
+
+	inline function long():Bool
+		return tree != null && tree.count > LONG;
+
+	// whether the last layout stopped short of the document's end
+	public var partial(get, never):Bool;
+
+	inline function get_partial():Bool
+		return lazy != null && lazy.count > 0;
+
+	// Whether what top...bottom shows isn't laid out yet: past the cut.
+	public function unlaid(top:Float, bottom:Float):Bool
+		return partial && bottom > laidTo();
+
+	// how far the document is laid out: its bottom where it is whole
+	public function laidTo():Float
+		return root < 0 ? 0 : partial ? fragments.y(root) + (lazy.at < Math.POSITIVE_INFINITY ? lazy.at : fragments.height(root)) : Math.POSITIVE_INFINITY;
+
+	// Lays out to bottom at least, the cut moved on (what was laid out kept
+	// as it is: what comes after it laid out): whether it laid out more.
+	// ms: about how long it may take (0: as long as it takes), what is left past it laid out by the next
+	public function extend(bottom:Float, ms = 0.0):Bool {
+		if (!partial || tree == null || laidTo() >= bottom) return false;
+		var was = this.bottom;
+		this.bottom = Math.max(this.bottom, bottom);
+		deadline = ms > 0 ? haxe.Timer.stamp() + ms / 1000 : 0;
+		// (stopped where the tree is not made yet: made on first, then one layout, not one that stops where the last did)
+		if (lazy != null && stoppedAt(Box.UNBUILT)) more();
+		lay();
+		// (stopped by its time: the bottom as far as it got, or the next layout (a restyle's, an image's size) would
+		// go on to it in one go)
+		if (deadline > 0 && partial) this.bottom = Math.max(was, laidTo());
+		deadline = 0;
+		return true;
+	}
+
+	// Lays out the rest of the document.
+	public function finish() {
+		bottom = Math.POSITIVE_INFINITY;
+		if (partial) lay();
+	}
+
+	// What is at y, to keep in place across a layout (scroll anchoring): the
+	// deepest block there, and its top.
+	public function anchor(y:Float):Null<DocumentAnchor> {
+		if (root < 0) return null;
+		var f = root, x0 = 0.0, y0 = 0.0, out:Null<DocumentAnchor> = null;
+		while (true) {
+			var top = y0 + fragments.y(f);
+			out = {box: fragments.box(f), y: top};
+			var c = fragments.first(f), next = -1;
+			while (c >= 0) {
+				var cy = top + fragments.y(c);
+				if (fragments.kind(c) == Fragments.BOX && cy <= y && cy + fragments.height(c) > y) {
+					next = c;
+					break;
+				}
+				c = fragments.next(c);
+			}
+			if (next < 0) return out;
+			y0 = top;
+			f = next;
+		}
+	}
+
+	// How far an anchor's block moved since anchor gave it (0: it isn't laid out now).
+	public function moved(a:DocumentAnchor):Float {
+		// (down from the root through its ancestors' fragments: a frame's anchor without every fragment mapped)
+		var path = [], b = a.box;
+		while (b != null) {
+			path.push(b);
+			b = b.parent;
+		}
+		var f = root;
+		if (f < 0 || fragments.box(f) != path[path.length - 1]) return 0;
+		var y = fragments.y(f), k = path.length - 1;
+		while (--k >= 0) {
+			var c = fragments.first(f);
+			while (c >= 0 && !(fragments.kind(c) == Fragments.BOX && fragments.box(c) == path[k])) c = fragments.next(c);
+			if (c < 0) return 0;
+			f = c;
+			y += fragments.y(f);
+		}
+		return y - a.y;
+	}
+
+	// A box laid out where a layout to a cut stopped short of it (a link's
+	// target): the cut moved past it.
+	public function show(b:Box) {
+		if (!partial || fragmentOf(b) >= 0) return;
+		reaching = b;
+		lay();
+		// (a cut short of it all the same, before what a restyle left: on to its end)
+		if (fragmentOf(b) < 0) finish();
+	}
+
+	// (the box the next layout lays out to)
+	var reaching:Null<Box> = null;
+
+	// (the boxes past the cuts, in the document's order, by element: what a restyle can leave for later)
+	function tail():Null<ObjectMap<Element, Box>> {
+		if (tailOf != null) return tailOf;
+		var rests = partial ? lazy.rests : long() && bottom < Math.POSITIVE_INFINITY ? restsAt(bottom) : null;
+		if (rests == null || rests.length == 0) return null;
+		var m = new ObjectMap<Element, Box>();
+		for (k in 0...rests.length) {
+			var b = rests[k];
+			while (b != null) {
+				if (BoxTree.nodeOf(b) != null && BoxTree.nodeOf(b).nodeType == Node.ELEMENT_NODE && b.pseudo == null) m.set(cast BoxTree.nodeOf(b), b);
+				b = b.next;
+			}
+		}
+		return tailOf = m;
+	}
+
+	// (where a cut at bottom would be in the layout there is, exact: each block of the root's formatting context
+	// its first child past it, innermost first, as Lazy's rests)
+	function restsAt(bottom:Float):Array<Box> {
+		var out = [];
+		if (root < 0) return out;
+		var f = root, top = fragments.y(root);
+		while (true) {
+			var c = fragments.first(f), last = -1, past = -1;
+			while (c >= 0) {
+				if (fragments.kind(c) == Fragments.BOX) {
+					if (top + fragments.y(c) > bottom) {
+						past = c;
+						break;
+					}
+					last = c;
+				}
+				c = fragments.next(c);
+			}
+			if (past >= 0) out.push(fragments.box(past));
+			// (into the block straddling it, where it is of the same formatting context)
+			if (last < 0) break;
+			var b = fragments.box(last);
+			if (b.kind != Block || helder.engine.ui.flow.BlockFlow.formattingRoot(b) && !helder.engine.ui.flow.BlockFlow.cutInto(b)) break;
+			top += fragments.y(last);
+			f = last;
+		}
+		out.reverse();
+		return out;
+	}
+
+	// (the elements to style again left with the boxes postponed: what their rules' matches don't give)
+	final waiting:Array<Element> = [];
+
+	// (a box past the cut to style again before it is laid out)
+	function postpone(b:Box) {
+		if (b.flags & Box.UNSTYLED != 0) return;
+		b.flags |= Box.UNSTYLED;
+		unstyled.push(b);
+	}
+
+	// (of the elements to style again, those past the cut left for when it gets there, their box past it
+	// postponed whole: the others)
+	function later(els:Array<Element>):Array<Element> {
+		var tail = tail();
+		if (tail == null) return els;
+		var now = [for (el in els) if (!postponed(el)) el];
+		// (the document's order: the cut goes past them in it)
+		if (unstyled.length > 1) {
+			var rank = new ObjectMap<Box, Int>(), k = 0, rests = partial ? lazy.rests : restsAt(bottom);
+			for (i in 0...rests.length) {
+				var b = rests[i];
+				while (b != null) {
+					rank.set(b, k++);
+					b = b.next;
+				}
+			}
+			unstyled.sort((a, b) -> (rank.get(a) ?? 0) - (rank.get(b) ?? 0));
+		}
+		return now;
+	}
+
+	// (an element past the cut: its box there postponed, styled again before it is laid out)
+	function postponed(el:Element):Bool {
+		var tail = tail();
+		if (tail == null) return false;
+		var e = el, b:Null<Box> = null;
+		while (e != null && (b = tail.get(e)) == null) e = e.parentElement;
+		if (b == null) return false;
+		postpone(b);
+		waiting.push(el);
+		return true;
+	}
+
+	// (what was postponed styled again, the tree to be made: the elements in it the rules the resizes changed
+	// match, those left with it and what they pass down, not every one in it)
+	function resume() {
+		var els = waiting.copy();
+		for (b in unstyled) {
+			b.flags &= ~Box.UNSTYLED;
+			if (BoxTree.nodeOf(b) != null && BoxTree.nodeOf(b).nodeType == Node.ELEMENT_NODE) for (el in styles.rematch(cast BoxTree.nodeOf(b))) els.push(el);
+		}
+		unstyled.resize(0);
+		waiting.resize(0);
+		styles.settle();
+		var olds = new ObjectMap<Element, BoxStyle>();
+		for (el in els) {
+			var o = styles.cached(el);
+			if (o != null) olds.set(el, o);
+		}
+		styles.forget(els);
+		var k = 0;
+		while (k < els.length) {
+			var el = els[k++], old = olds.get(el);
+			if (old == null) continue;
+			var now = styles.style(el);
+			if (now == old || !styles.passesDown(old, now)) continue;
+			var ch = el.firstElementChild;
+			while (ch != null) {
+				var o = styles.cached(ch);
+				if (o != null && !olds.exists(ch)) {
+					olds.set(ch, o);
+					styles.drop(ch);
+					els.push(ch);
+				}
+				ch = ch.nextElementSibling;
+			}
+		}
+	}
+
+	// (the elements of a box (its element and what is in it), in tree order)
+	static function elementsOf(b:Box, out:Array<Element>) {
+		if (BoxTree.nodeOf(b) == null || BoxTree.nodeOf(b).nodeType != Node.ELEMENT_NODE) return;
+		var stack:Array<Node> = [BoxTree.nodeOf(b)];
+		while (stack.length > 0) {
+			var n = stack.pop();
+			if (n.nodeType != Node.ELEMENT_NODE) continue;
+			out.push(cast n);
+			var c = n.lastChild;
+			while (c != null) {
+				stack.push(c);
+				c = c.previousSibling;
+			}
+		}
+	}
+
+	// (the next of what a restyle left past the cut styled, about RESTYLED elements: the cut goes on past them)
+	function catchUp():Bool {
+		if (unstyled.length == 0) return false;
+		var els = [], k = 0;
+		while (k < unstyled.length && els.length < RESTYLED) {
+			unstyled[k].flags &= ~Box.UNSTYLED;
+			elementsOf(unstyled[k++], els);
+		}
+		unstyled.splice(0, k);
+		if (unstyled.length == 0) {
+			waiting.resize(0);
+			styles.settle();
+		}
+		if (restyle(els, NOTHING) == TREE) build();
+		return true;
+	}
+
+	// (laid out at the view's size from the cache; the fragments of the layouts
+	// before it, kept for the cache, dropped once they are a few times a whole
+	// layout's, and everything laid out afresh; the elements kept to style
+	// again in the blocks it will lay out styled first)
+	function lay():Int {
+		var f = once();
+		// (stopped before what a restyle left past the cut, or what is not made yet, short of the bottom: styled or
+		// made, laid out on)
+		while (partial && laidTo() < bottom && (deadline <= 0 || haxe.Timer.stamp() < deadline)
+			&& (stoppedAt(Box.UNSTYLED) && catchUp() || stoppedAt(Box.UNBUILT) && more()))
+			f = once();
+		return f;
+	}
+
+	function stoppedAt(flag:Int):Bool {
+		for (b in lazy.rests) if (b.flags & flag != 0) return true;
+		return false;
+	}
+
+	function once():Int {
+		boxTexts = null;
+		placed = null;
+		var r = tree.root;
+		if (r == null) return root = -1;
+		// (the fragments of the layouts before it, kept for the cache, a few times what the last one holds: let go,
+		// everything laid out afresh)
+		if (fragments.count > 3 * whole + 4096) {
+			var held = holds();
+			if (held * 2 > fragments.count) whole = held else {
+				fragments.clear();
+				placedRuns.clear();
+				forget(r);
+			}
+		}
+		var fresh = fragments.count == 0;
+		var space = new Space(fragments, fonts, viewWidth, viewHeight);
+		space.quirks = document.mode == Quirks;
+		// (laid out to a cut while its tree was made in part: so on once it is whole, not laid out whole at once in
+		// the frame that made its last part, United States' 70 ms)
+		if (bottom < Math.POSITIVE_INFINITY && (tree.count > LONG || tree.partial || lazy != null)) {
+			lazy ??= new Lazy();
+			lazy.bottom = bottom;
+			lazy.reset();
+			if (reaching != null) lazy.reach(reaching, 2 * viewHeight);
+			reaching = null;
+			space.lazy = lazy;
+		} else {
+			lazy = null;
+			// (laid out whole: made whole first)
+			complete();
+		}
+		tailOf = null;
+		var flow = r.absolute ? Std.downcast(options.contexts.flow, helder.engine.ui.flow.BlockFlow) : null;
+		var f = flow != null ? flow.positionedDocument(r, space) : (r.context ?? options.contexts.flow).layout(r, space);
+		// (what a cached layout's children were taken for given back: the tree drawn is whole)
+		space.fragments.restore(f);
+		// (past a box it was to reach: the cut where that left it)
+		if (lazy != null) bottom = Math.max(bottom, lazy.bottom);
+		if (flow == null) {
+			var off = helder.engine.ui.flow.BlockFlow.offset(r, viewWidth, viewHeight);
+			fragments.moveTo(f, r.marginLeft + off.x, r.topPositive + r.topNegative + off.y);
+		}
+		// (sticky boxes against their scrollport at a scroll of 0; printed pages have none: they stay)
+		if (sticky && (options.media == null || options.media.type != "print")) {
+			sticks.clear();
+			helder.engine.ui.flow.Sticky.apply(fragments, f, viewWidth, viewHeight, sticks);
+		}
+		orderDue = true;
+		if (fresh) whole = fragments.count;
+		return root = f;
+	}
+
+	// (the fragments the last layout's tree holds)
+	function holds():Int {
+		if (root < 0) return 0;
+		var n = 0, stack = [root];
+		while (stack.length > 0) {
+			var id = stack.pop();
+			n++;
+			var c = fragments.first(id);
+			while (c >= 0) {
+				stack.push(c);
+				c = fragments.next(c);
+			}
+		}
+		return n;
+	}
+
+	// (every box's layout cache let go)
+	static function forget(b:Box) {
+		var stack = [b];
+		while (stack.length > 0) {
+			var x = stack.pop();
+			x.uncache();
+			x.cacheWidth = x.cacheHeight = x.minContent = x.maxContent = Math.NaN;
+			var c = x.first;
+			while (c != null) {
+				stack.push(c);
+				c = c.next;
+			}
+		}
+	}
+
+	// Follows the document's changes from now on (its observer): update()
+	// redoes what they need. After the first layout (its styles' selectors).
+	// (the rules' count its tracker was made at: styles.rules())
+	var tracked = -1;
+
+	function track() {
+		changes = new DocumentChanges(document, styles);
+		tracked = styles.rules();
+	}
+
+	public function watch() {
+		if (changes != null || styles == null) return;
+		track();
+	}
+
+	// What gives the controls of the elements in a subtree (input, textarea, select) theirs as it is inserted, as
+	// a browser does, however it was made: the parser, the DOM's own calls (the open world's: HtmlOpen); null, only
+	// HtmlTags' factories give them
+	public static var controls:Null<Node->Void> = null;
+
+	// (controls given to a subtree whose boxes are yet to be made: no box made again for each, the tree whole)
+	@:allow(helder.engine.ui.box.DocumentChanges) static function quietly(n:Node) {
+		ReplacedContent.quiet = true;
+		try controls(n) catch (e:Dynamic) {
+			ReplacedContent.quiet = false;
+			throw e;
+		}
+		ReplacedContent.quiet = false;
+	}
+
+	// The document's changes since the last update, made good: the elements
+	// they may restyle styled again, and by what changed in them, their boxes'
+	// styles swapped (PAINT), the paint order made again (ORDER), the boxes
+	// laid out again where they changed (LAYOUT), or the box tree made again
+	// (TREE: children inserted or removed, a display, float, position or
+	// generated content changed). What it redid, the most of it.
+	// the document's changes seen so far, of any kind (a count: what changed since is told by another)
+	public function mutations():Int
+		return changes == null ? 0 : changes.count;
+
+	public function update():Int {
+		near();
+		var c = changes;
+		if (relayout && tree != null) {
+			relayout = false;
+			if (c == null || !c.dirty()) {
+				redone(LAYOUT);
+				return LAYOUT;
+			}
+		}
+		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
+		// (the document's sheets changed: its cascade made again, everything styled and laid out again)
+		if (c.sheets) {
+			recascade(cascade);
+			return TREE;
+		}
+		// (children inserted and removed: their boxes put in and taken out where they can be, else the tree made
+		// again)
+		var structure = !c.structure ? NOTHING : splice(c) ? LAYOUT : remake(c);
+		// (what is past the cut styled again when it is laid out)
+		var redo = restyle(later(c.restyle.changed()), structure);
+		// (a text changed in place: its run's text, its blocks laid out again)
+		if (redo < TREE) for (t in c.texts) {
+			// (past where a tree made in part stopped: made from the text as it is then)
+			if (tree != null && tree.ahead(t)) continue;
+			var boxes = boxesOf(t);
+			if (boxes.length != 1 || boxes[0].offset != 0 || t.data.length == 0) {
+				redo = TREE;
+				break;
+			}
+			boxes[0].text = t.data;
+			stale(boxes[0]);
+			redo = LAYOUT;
+		}
+		c.clear();
+		redone(redo);
+		return redo;
+	}
+
+	// (the nodes removed and inserted, their boxes taken out and put in among their parents' blocks, those laid
+	// out again: false where one can't be, the tree to be made again)
+	function splice(c:DocumentChanges):Bool {
+		if (c.added == null || c.taken == null || long() || unstyled.length > 0 || lazy != null) return false;
+		var out:Array<Box> = [], parents:Array<Box> = [];
+		for (r in c.taken) {
+			var boxes = [for (b in boxesOf(r.node)) if (b.parent != null && BoxTree.nodeOf(b.parent) != r.node) b];
+			if (boxes.length == 0) {
+				// (none: never styled, inserted since the last update or under display: none; display: contents,
+				// its children's boxes its parent's)
+				var s = r.node.nodeType == Node.ELEMENT_NODE ? styles.cached(cast r.node) : null;
+				if (s != null && !s.none) return false;
+				continue;
+			}
+			for (b in boxes) {
+				out.push(b);
+				if (parents.indexOf(b.parent) < 0) parents.push(b.parent);
+			}
+		}
+		if (out.length > 0) {
+			if (!tree.removeBoxes(out)) return false;
+			for (r in c.taken) disown(r.node);
+			for (p in parents) stale(p);
+		}
+		var added = new ObjectMap<Node, Bool>(), known = new ObjectMap<Box, Bool>();
+		for (n in c.added) added.set(n, true);
+		for (n in c.added) {
+			// (one in another inserted, made with it; one removed since, none)
+			if (!n.isConnected || inside(n, added)) continue;
+			var p = n.parentNode;
+			if (n.nodeType != Node.ELEMENT_NODE) {
+				// (whitespace among blocks: no box; other text, the lines it is in made again)
+				if (n.nodeType == Node.TEXT_NODE && blank((cast n : helder.engine.dom.Text).data) && p != null && blocks(p, known)) continue;
+				return false;
+			}
+			if (p == null || p.nodeType != Node.ELEMENT_NODE) return false;
+			var own = [for (b in boxesOf(p)) if (b.pseudo == null) b];
+			if (own.length == 0 && displayNone(p)) continue;
+			if (own.length != 1 || !attached(own[0])) return false;
+			var made = tree.insertElement(cast n, own[0], after(n, own[0]), known);
+			if (made == null) return false;
+			owned(cast n, made);
+			for (b in made) if (b.style.position == "sticky") sticky = true;
+			stale(own[0]);
+		}
+		tailOf = null;
+		return true;
+	}
+
+	// (what splice can't put in place: the boxes of each changed node's parent made again, the nearest block around it
+	// that can be, as a restyle's of another kind are; the whole tree only where none can be. A text set on an element
+	// of a long document (textContent) made the whole tree again, the HTML Standard's 650,000 boxes)
+	function remake(c:DocumentChanges):Int {
+		if (c.added == null || c.taken == null) return TREE;
+		var parents:Array<Element> = [];
+		function parent(p:Null<Node>):Bool {
+			if (p == null || p.nodeType != Node.ELEMENT_NODE) return false;
+			if (p.isConnected && parents.indexOf(cast p) < 0) parents.push(cast p);
+			return true;
+		}
+		for (r in c.taken) if (!parent(r.parent)) return TREE;
+		for (n in c.added) if (n.isConnected && !parent(n.parentNode)) return TREE;
+		for (r in c.taken) disown(r.node);
+		return rebuild(parents, NOTHING);
+	}
+
+	// (n inside another node of the set)
+	static function inside(n:Node, set:ObjectMap<Node, Bool>):Bool {
+		var p = n.parentNode;
+		while (p != null) {
+			if (set.exists(p)) return true;
+			p = p.parentNode;
+		}
+		return false;
+	}
+
+	// (the last box of the nearest sibling before n with one in parent: what n's boxes go after; the one
+	// inserted before it, in a splice in the document's order)
+	function after(n:Node, parent:Box):Null<Box> {
+		var s = n.previousSibling;
+		while (s != null) {
+			var found:Null<Box> = null;
+			for (b in boxesOf(s)) if (b.parent == parent) found = b;
+			if (found != null) return found;
+			s = s.previousSibling;
+		}
+		return null;
+	}
+
+	// (an element of no box: display none, or under one)
+	function displayNone(n:Node):Bool {
+		var e:Null<Node> = n;
+		while (e != null && e.nodeType == Node.ELEMENT_NODE) {
+			if (styles.style(cast e).none) return true;
+			e = e.parentNode;
+		}
+		return false;
+	}
+
+	// (an element whose box holds blocks alone; known: those seen to)
+	function blocks(p:Node, known:ObjectMap<Box, Bool>):Bool {
+		var own = [for (b in boxesOf(p)) if (b.pseudo == null) b];
+		if (own.length != 1) return false;
+		if (known.exists(own[0])) return true;
+		var k = own[0].first;
+		while (k != null) {
+			if (!k.blockLevel) return false;
+			k = k.next;
+		}
+		known.set(own[0], true);
+		return true;
+	}
+
+	static function blank(t:String):Bool {
+		for (i in 0...t.length) switch StringTools.fastCodeAt(t, i) {
+			case 32 | 9 | 10 | 13 | 12:
+			case _: return false;
+		}
+		return true;
+	}
+
+	// (a removed node's boxes and those of what is in it: no longer its)
+	function disown(n:Node) {
+		if (owners == null) return;
+		var stack = [n];
+		while (stack.length > 0) {
+			var x = stack.pop();
+			owners.remove(x);
+			var c = x.firstChild;
+			while (c != null) {
+				stack.push(c);
+				c = c.nextSibling;
+			}
+		}
+	}
+
+	// (what a restyle redid, carried on: the tree made again and laid out, laid out, a paint order made again)
+	function redone(redo:Int) {
+		switch redo {
+			case TREE:
+				// (the elements under one whose display changed: blockified again)
+				build();
+				lay();
+			case LAYOUT:
+				lay();
+			case ORDER:
+				orderDue = false;
+				orderFresh = false;
+				order = new PaintOrder(fragments, root, null, 0, null, null, null, moverOf != null);
+			case _:
+		}
+	}
+
+	// The theme's tokens (CssStyles.retheme: custom properties every element
+	// has where no ancestor declares them) and colour scheme
+	// (prefers-color-scheme's, light or dark): what read a token that changed,
+	// or what a query that flips with the scheme matches, styled again, its
+	// boxes swapped and laid out at the last size. What it redid.
+	public function retheme(tokens:Null<Map<String, Array<helder.core.css.CssValue>>>, ?scheme:String):Int {
+		options.theme = tokens;
+		var flips = scheme != null && scheme != (options.scheme ?? "light");
+		if (scheme != null) options.scheme = scheme;
+		if (styles == null) return NOTHING;
+		var els = styles.retheme(tokens);
+		if (flips) {
+			var flipped = requeried();
+			if (flipped == null) return TREE;
+			els = els.concat(flipped);
+		}
+		if (els.length == 0) return NOTHING;
+		var redo = restyle(later(els), NOTHING);
+		redone(redo);
+		return redo;
+	}
+
+	// The window's device and the system's settings (hover, pointer, prefers-reduced-motion, prefers-contrast,
+	// forced-colors, inverted-colors): what a query that flips with them matches styled again. What it redid.
+	public function remedia(prefs:Null<helder.engine.css.CssMedia.CssMediaPrefs>):Int {
+		options.prefs = prefs;
+		if (styles == null) return NOTHING;
+		var els = requeried();
+		if (els == null) return TREE;
+		if (els.length == 0) return NOTHING;
+		var redo = restyle(later(els), NOTHING);
+		redone(redo);
+		return redo;
+	}
+
+	// (the queries asked again at this size: the elements a flip reaches; null: styled again whole, laid out)
+	function requeried():Null<Array<Element>> {
+		var flipped = styles.resize(mediaOf(viewWidth, viewHeight));
+		if (flipped == null) {
+			styles = null;
+			layout(viewWidth, viewHeight);
+			return null;
+		}
+		if (changes != null) {
+			changes.detach();
+			track();
+		}
+		return flipped;
+	}
+
+	// (what @media matches at this size: the options' media (its own scheme), else a screen of it in the scheme)
+	function mediaOf(width:Float, height:Float):CssMediaContext
+		return options.media ?? {type: "screen", width: width, height: height, resolution: options.resolution ?? 1, color: 8, scheme: options.scheme, prefs: options.prefs};
+
+	// (the elements marked styled again, those their changes reach too, their
+	// boxes' styles swapped: what it takes, the most of it and redo)
+	function restyle(marked:Array<Element>, redo:Int):Int {
+		var olds = new ObjectMap<Element, BoxStyle>(), queued = new ObjectMap<Element, Bool>();
+		for (el in marked) {
+			var o = styles.cached(el);
+			if (o != null) olds.set(el, o);
+			queued.set(el, true);
+		}
+		styles.forget(marked);
+		var swaps = new ObjectMap<BoxStyle, BoxStyle>(), remade:Array<Element> = [];
+		var levels = new ObjectMap<BoxStyle, ObjectMap<BoxStyle, Int>>();
+		var k = 0;
+		while (k < marked.length && redo < TREE) {
+			var el = marked[k++], old = olds.get(el);
+			// (an element never styled is under display: none, or new: an insertion's tree)
+			if (old == null) continue;
+			var now = styles.style(el);
+			if (motion == null && motions != null) motion = motions(this);
+			if (motion != null) {
+				// (the style shown: a transition's, else the cascade's)
+				old = motion.shown(el) ?? old;
+				now = motion.restyled(el, old, now);
+			}
+			if (now == old) continue;
+			// (what its children inherit, or their blockification, changed: they are styled again too)
+			if (styles.passesDown(old, now)) {
+				var ch = el.firstElementChild;
+				while (ch != null) {
+					var o = styles.cached(ch);
+					if (o != null && !queued.exists(ch) && !postponed(ch)) {
+						olds.set(ch, o);
+						queued.set(ch, true);
+						styles.drop(ch);
+						marked.push(ch);
+					}
+					ch = ch.nextElementSibling;
+				}
+			}
+			// (what the change of one style to another takes, worked out once a pair: many elements share both)
+			var pairs = levels.get(old);
+			if (pairs == null) levels.set(old, pairs = new ObjectMap());
+			var level = pairs.get(now);
+			if (level == null) pairs.set(now, level = styles.level(old, now));
+			if (level == NOTHING) continue;
+			if (level == TREE) {
+				remade.push(el);
+				continue;
+			}
+			// (what the paint order's steps hold changed: the next made afresh, nothing of the last one's used; what
+			// a paint recorded of it changed: nothing copied from the last paint)
+			if (level == ORDER) orderFresh = true;
+			if (level == ORDER || level == PAINT) spans.fresh = true;
+			var boxes = boxesOf(el);
+			if (level == PAINT) for (b in boxes) damaged(b) else damage = null;
+			for (b in boxes) if (b.pseudo == null) swap(b, el, old, now, swaps, level == LAYOUT);
+			// (its pseudo-elements' boxes: their styles made again, swapped the same way, or the tree made again)
+			for (b in boxes) if (b.pseudo != null && redo < TREE) {
+				var was = b.style, next = styles.pseudo(el, b.pseudo);
+				if (next == null) {
+					remade.push(el);
+					continue;
+				}
+				if (styles.same(was, next)) continue;
+				orderFresh = true;
+				spans.fresh = true;
+				var l = styles.level(was, next);
+				if (l == TREE) remade.push(el) else swap(b, el, was, next, swaps, l == LAYOUT);
+			}
+			if (level > redo) redo = level;
+		}
+		redo = rebuild(remade, redo);
+		// (styles swapped: the font sets' lookups by style made older, or they keep the old styles)
+		if (swaps.keys().hasNext()) fonts.inlines.restyled();
+		return redo;
+	}
+
+	// (boxes of another kind, or of changed children: the nearest block around them that can be made again from its
+	// styles, or the tree; one past where a tree made in part stopped made as it is then)
+	function rebuild(els:Array<Element>, redo:Int):Int {
+		for (el in els) {
+			if (redo == TREE) break;
+			if (tree != null && tree.ahead(el)) continue;
+			// (it, else the nearest block around it that can be: a list item's marker counts on its list, say; one
+			// in what was made again already is)
+			var e = el, done = false;
+			while (e != null && !done) {
+				var bs = [for (b in boxesOf(e)) if (b.pseudo == null) b];
+				if (bs.length > 0 && !attached(bs[0])) done = true;
+				else if (bs.length == 1 && bs[0].parent != null && (e == el || bs[0].kind == Block || bs[0].kind == Container)) {
+					var p = bs[0].parent, made = tree.rebuild(e, bs[0]);
+					if (made != null) {
+						stale(p);
+						owned(e, made);
+						tailOf = null;
+						for (b in made) if (b.style.position == "sticky") sticky = true;
+						done = true;
+					}
+				}
+				e = e.parentElement;
+			}
+			redo = done ? (redo > LAYOUT ? redo : LAYOUT) : TREE;
+		}
+		return redo;
+	}
+
+	// (the boxes of el and what is in it, made again: those of its nodes)
+	function owned(el:Element, made:Array<Box>) {
+		if (owners == null) return;
+		var stack:Array<Node> = [el];
+		while (stack.length > 0) {
+			var n = stack.pop();
+			owners.remove(n);
+			var c = n.firstChild;
+			while (c != null) {
+				stack.push(c);
+				c = c.nextSibling;
+			}
+		}
+		var boxes = made.copy();
+		while (boxes.length > 0) {
+			var b = boxes.pop();
+			if (BoxTree.nodeOf(b) != null) {
+				var list = owners.get(BoxTree.nodeOf(b));
+				if (list == null) owners.set(BoxTree.nodeOf(b), list = []);
+				list.push(b);
+			}
+			var c = b.first;
+			while (c != null) {
+				boxes.push(c);
+				c = c.next;
+			}
+		}
+	}
+
+	// (in the tree, not in a part of it made again)
+	function attached(b:Box):Bool {
+		while (b.parent != null) b = b.parent;
+		return b == tree.root;
+	}
+
+	// (an element's boxes and what they hold of it, its text runs and anonymous
+	// boxes, given its new style; laid out again: their caches and their
+	// ancestors' let go)
+	function swap(b:Box, el:Element, old:BoxStyle, now:BoxStyle, swaps:ObjectMap<BoxStyle, BoxStyle>, relayout:Bool) {
+		if (styles.same(b.style, old)) {
+			var s = swaps.get(b.style);
+			if (s == null) swaps.set(b.style, s = styles.restyled(b.style, now));
+			b.restyle(s);
+			// (the lines it is in keep its old inline style: built again)
+			var p:Null<Box> = b;
+			while (p != null) {
+				p.inlineCache = null;
+				p = p.parent;
+			}
+			if (relayout) stale(b);
+		}
+		var c = b.first;
+		while (c != null) {
+			if (c.pseudo == null && (BoxTree.nodeOf(c) == null || BoxTree.nodeOf(c) == el || BoxTree.nodeOf(c).nodeType != Node.ELEMENT_NODE)) swap(c, el, old, now, swaps, relayout);
+			c = c.next;
+		}
+	}
+
+	// (a box and its ancestors laid out again)
+	static function stale(b:Null<Box>) {
+		while (b != null) {
+			b.uncache();
+			b.inlineCache = null;
+			b.cacheWidth = b.minContent = b.maxContent = Math.NaN;
+			b = b.parent;
+		}
+	}
+
+	// A box's fragment in this layout (its first, in the fragments' tree
+	// order: a box broken across lines has several); -1: none. (Fragments of
+	// layouts before, kept for the cache, are not this one's.)
+	public function fragmentOf(b:Box):Int {
+		if (placed == null) {
+			var m = new ObjectMap<Box, Int>();
+			if (root >= 0) {
+				// (in tree order: a fragment, then its children, then its next sibling)
+				var stack = [root];
+				while (stack.length > 0) {
+					var id = stack.pop();
+					var box = fragments.box(id);
+					if (box != null && !m.exists(box)) m.set(box, id);
+					if (id != root && fragments.next(id) >= 0) stack.push(fragments.next(id));
+					if (fragments.first(id) >= 0) stack.push(fragments.first(id));
+				}
+			}
+			placed = m;
+		}
+		return placed.get(b) ?? -1;
+	}
+
+	// A node's boxes: an element's (its parts, its pseudo-elements'), a text's runs.
+	public function boxesOf(n:Node):Array<Box> {
+		if (owners == null) {
+			var m = new ObjectMap<Node, Array<Box>>();
+			if (tree != null && tree.root != null) {
+				var stack = [tree.root];
+				while (stack.length > 0) {
+					var b = stack.pop();
+					if (BoxTree.nodeOf(b) != null) {
+						var list = m.get(BoxTree.nodeOf(b));
+						if (list == null) m.set(BoxTree.nodeOf(b), list = []);
+						list.push(b);
+					}
+					var c = b.first;
+					while (c != null) {
+						stack.push(c);
+						c = c.next;
+					}
+				}
+			}
+			owners = m;
+		}
+		// (in what is not made yet, past where the making stopped: the rest made; a node that has no boxes, none)
+		if (!owners.exists(n) && tree != null && tree.ahead(n)) {
+			complete();
+			return boxesOf(n);
+		}
+		return owners.get(n) ?? [];
+	}
+
+	// Paints on p: all of it, or (area: x0, y0, x1, y1) what is seen of it
+	// alone, as a window's view of a long document (the canvas's background
+	// over that area, under everything).
+	//
+	// Into layers (held: a window's): what scope's scroller holds alone (0:
+	// the document), unscrolled; each scroller met in it handed to held, its
+	// clip entered, in place of its content.
+	public function paint(p:Painter, ?area:Array<Float>, scope = 0, ?held:Int->Void) {
+		if (scope == 0) p.clear(options.background ?? 0xFFFFFFFF);
+		// (a root without a box, display: none: its background the canvas's still, as Chromium paints it)
+		if (tree != null && tree.root == null && styles != null && document.documentElement != null) {
+			var s = styles.style(document.documentElement);
+			var all = area == null ? [0.0, 0.0, p.width * 1.0, p.height * 1.0] : [area[0], area[1], area[2] - area[0], area[3] - area[1]];
+			Backgrounds.paint(p, s, 0, 0, all[2], all[3], images(), all, false, false, false, false, svg);
+		}
+		if (order == null) return;
+		if (scope == 0) fragments.painting();
+		var bp = new BoxPainter(fragments, order, images(), svg);
+		if (area != null) {
+			if (scope == 0) placedRuns.next();
+			bp.placedRuns = placedRuns;
+		}
+		if (held != null) {
+			bp.held = held;
+			bp.scope = scope;
+			bp.area = area;
+			bp.propagate = scope == 0;
+			if (scope == 0 && area != null) bp.canvasArea = [area[0], area[1], area[2] - area[0], area[3] - area[1]];
+			spans.fresh = true;
+			bp.paint(p);
+			return;
+		}
+		bp.scrolls = scrolls;
+		bp.moved = moves == null ? null : moverMove;
+		if (area != null) {
+			bp.spans = spans;
+			bp.area = area;
+			bp.canvasArea = [area[0], area[1], area[2] - area[0], area[3] - area[1]];
+		}
+		bp.paint(p);
+	}
+
+	// What is at (x, y): its box and the offset there (BoxTexts' position), as HitTest finds it.
+	public function hitBox(x:Float, y:Float):Null<BoxPosition>
+		return order == null ? null : HitTest.at(fragments, order, x, y, scrolls, moves == null ? null : moverMove);
+
+	// What is at (x, y): a text node and the offset there, or an element (offset -1).
+	public function hit(x:Float, y:Float):Null<{node:Node, offset:Int}> {
+		var p = hitBox(x, y);
+		return p == null ? null : domOf(p);
+	}
+
+	// A box position as the document has it: a text box's its text node's (the box's text a slice of it from
+	// its offset); an atomic's its element's 0 or 1; else the nearest element's (offset -1), a text's parent's
+	public function domOf(p:BoxPosition):Null<{node:Node, offset:Int}> {
+		var n = BoxTree.nodeOf(p.box);
+		if (n != null && p.box.kind == Text && n.nodeType == Node.TEXT_NODE) return {node: n, offset: p.box.offset + p.offset};
+		if (n != null && p.offset >= 0 && p.box.pseudo == null && n.nodeType == Node.ELEMENT_NODE) return {node: n, offset: p.offset};
+		var b:Null<Box> = p.box;
+		while (b != null && BoxTree.nodeOf(b) == null) b = b.parent;
+		if (b == null) return null;
+		var e = BoxTree.nodeOf(b);
+		return {node: e.nodeType == Node.TEXT_NODE ? e.parentNode : e, offset: -1};
+	}
+
+	// A DOM position as a box position: in a text node, the run of it holding the offset (a ::first-letter's
+	// or the rest's); an element's, its first box's; null: no box has it
+	public function boxOf(node:Node, offset:Int):Null<BoxPosition> {
+		var boxes = boxesOf(node);
+		if (boxes.length == 0) return null;
+		if (node.nodeType != Node.TEXT_NODE) return {box: boxes[0], offset: offset};
+		var last = boxes[0];
+		for (b in boxes) {
+			if (b.kind != Text) continue;
+			last = b;
+			if (offset < b.offset + b.text.length) return {box: b, offset: Std.int(Math.max(0, offset - b.offset))};
+		}
+		return {box: last, offset: offset - last.offset};
+	}
+
+	// a scroller fragment's size inside its borders and its content's extent
+	// (its children's margin boxes' far edges, and its padding's at the end):
+	// width, height, extent's width, height
+	public function range(id:Int):Array<Float> {
+		var m = fragments.box(id).style.model();
+		var cw = fragments.width(id) - m.border[1] - m.border[3], ch = fragments.height(id) - m.border[0] - m.border[2];
+		var ew = 0.0, eh = 0.0, c = fragments.first(id);
+		while (c >= 0) {
+			ew = Math.max(ew, fragments.x(c) + fragments.width(c));
+			eh = Math.max(eh, fragments.y(c) + fragments.height(c));
+			c = fragments.next(c);
+		}
+		eh += helder.engine.ui.box.Len.Lens.resolve(m.padding[2], cw, 0) - m.border[0];
+		ew -= m.border[3];
+		return [cw, ch, ew, eh];
+	}
+
+	// what paint-level restyles changed since taken (takeDamage): rectangles
+	// x0, y0, x1, y1 in the document's coordinates, each a box's fragment and
+	// what it holds, widened by what it paints past them; null: unknown, all
+	public var damage(default, null):Null<Array<Float>> = [];
+
+	public function takeDamage():Null<Array<Float>> {
+		var d = damage;
+		damage = [];
+		return d;
+	}
+
+	function damaged(b:Box) {
+		var d = damage;
+		if (d == null) return;
+		var id = kept(b);
+		if (id < 0 && (b.kind == Block || b.kind == Container)) id = fragmentOf(b);
+		if (b.kind != Block && b.kind != Container && b.kind != BlockReplaced && b.kind != InlineReplaced) id = -1;
+		if (id < 0 || b.pseudo != null) {
+			damage = null;
+			return;
+		}
+		var a = fragments.absolute(id), r = [a.x, a.y, a.x + fragments.width(id), a.y + fragments.height(id)];
+		function inside(f:Int, x:Float, y:Float) {
+			var c = fragments.first(f);
+			while (c >= 0) {
+				var cx = x + fragments.x(c), cy = y + fragments.y(c);
+				r[0] = Math.min(r[0], cx);
+				r[1] = Math.min(r[1], cy);
+				r[2] = Math.max(r[2], cx + fragments.width(c));
+				r[3] = Math.max(r[3], cy + fragments.height(c));
+				inside(c, cx, cy);
+				c = fragments.next(c);
+			}
+		}
+		inside(id, a.x, a.y);
+		var reach = @:privateAccess BoxPainter.reach(b.style) + 2;
+		for (v in [r[0] - reach, r[1] - reach, r[2] + reach, r[3] + reach])
+			d.push(v);
+	}
+
+	// a scroller state's key in scrolls (BoxPainter.held's)
+	public function scrollKey(state:Int):{}
+		return Box.scrollKey(fragments.box(order.layerFragment[state]));
+
+	// Scroll containers' offsets (x, y) by their element: what paint and hit testing move their content by.
+	public final scrolls = new ObjectMap<{}, Array<Float>>();
+
+	// The viewport's offsets (x, y): what a fixed box, a sticky one in no scroll container, is moved by (its page's).
+	public final viewport = [0.0, 0.0];
+
+	// The fixed or sticky box a paint order state paints (PaintOrder.MOVER), as the compositor moves it too; null:
+	// not one.
+	public function mover(state:Int):Null<Mover>
+		return moverOf == null ? null : moverOf(this, state);
+
+	// (fixed and sticky boxes held as the page scrolls: linked where a program can have one, useMovers)
+	static var moverOf:Null<(DocumentView, Int) -> Null<Mover>> = null;
+	static var moves:Null<(DocumentView, Int) -> Array<Float>> = null;
+
+	// Fixed and sticky boxes held as their scroller scrolls (Mover), linked where a program can have one: the
+	// open world, a sheet or a style with position: fixed or sticky.
+	@:world.links("fixed and sticky boxes held as they scroll")
+	public static function useMovers() {
+		moverOf = (v, st) -> v.makeMover(st);
+		moves = (v, st) -> v.moverMoveNow(st);
+	}
+
+	function makeMover(state:Int):Null<Mover> {
+		var o = order;
+		if (o == null || o.kinds[state] != PaintOrder.MOVER) return null;
+		if (moversOf != o) {
+			moversOf = o;
+			movers.clear();
+		}
+		var m = movers.get(state);
+		if (m != null) return m;
+		var b = fragments.box(o.layerFragment[state]), k = sticks.get(b);
+		m = b.style.position == "fixed" ? Mover.anchored() : k != null ? Mover.sticky(k.data, k.port) : null;
+		if (m != null) movers.set(state, m);
+		return m;
+	}
+
+	// a mover state's move now: its scroller's offsets now (the viewport's, a scroll container's)
+	public function moverMove(state:Int):Array<Float>
+		return moves == null ? [0.0, 0.0] : moves(this, state);
+
+	function moverMoveNow(state:Int):Array<Float> {
+		var m = mover(state), out = [0.0, 0.0];
+		if (m == null) return out;
+		var o = m.scroller == null ? viewport : scrolls.get(m.scroller) ?? [0.0, 0.0];
+		m.offset(o[0], o[1], out);
+		return out;
+	}
+
+	// a mover state's key, the same from one paint order to the next while its element is: its layer's
+	public function moverKey(state:Int):{} {
+		var b = Box.scrollKey(fragments.box(order.layerFragment[state]));
+		var k = moverKeys.get(b);
+		if (k == null) moverKeys.set(b, k = {});
+		return k;
+	}
+
+	// (what Sticky kept of each sticky box: what moves it; the movers of an order, by state; their layers' keys)
+	final sticks = new ObjectMap<Box, {data:Array<Float>, port:Null<Box>}>();
+	final movers = new Map<Int, Mover>();
+	var moversOf:Null<PaintOrder> = null;
+	final moverKeys = new ObjectMap<{}, {}>();
+
+	// The innermost scroll container at (x, y) that can scroll by dx, dy
+	// (within its content's extent): its box, its offset and how far it
+	// scrolls; null: none can.
+	public function scrollerAt(x:Float, y:Float, dx:Float, dy:Float):Null<{box:Box, x:Float, y:Float, maxX:Float, maxY:Float}> {
+		var h = hitBox(x, y);
+		var b = h == null ? null : h.box;
+		while (b != null) {
+			if (b.pseudo == null && b.style.scrolls && b.parent != null && b.parent.parent != null) {
+				var id = fragmentOf(b);
+				if (id >= 0) {
+					var r = range(id), o = scrolls.get(Box.scrollKey(b)) ?? [0.0, 0.0];
+					var mx = Math.max(0, r[2] - r[0]), my = Math.max(0, r[3] - r[1]);
+					var sx = Math.max(0, Math.min(o[0] + dx, mx)), sy = Math.max(0, Math.min(o[1] + dy, my));
+					if (sx != o[0] || sy != o[1]) return {box: b, x: o[0], y: o[1], maxX: mx, maxY: my};
+				}
+			}
+			b = b.parent;
+		}
+		return null;
+	}
+
+	// The innermost scroll container at (x, y) that can scroll by dx, dy
+	// scrolled (within its content's extent): the element; null: none can.
+	public function scrollBy(x:Float, y:Float, dx:Float, dy:Float):Null<Element> {
+		var s = scrollerAt(x, y, dx, dy);
+		if (s == null) return null;
+		scrolls.set(Box.scrollKey(s.box), [Math.max(0, Math.min(s.x + dx, s.maxX)), Math.max(0, Math.min(s.y + dy, s.maxY))]);
+		return cast BoxTree.nodeOf(s.box);
+	}
+
+	// The text of this layout by box position (BoxTexts): made when first asked
+	public function texts():BoxTexts
+		return boxTexts ??= new BoxTexts(fragments, tree == null || root < 0 ? null : tree.root);
+
+	var boxTexts:Null<BoxTexts> = null;
+
+	// The text position nearest (x, y), as a selection's end follows the
+	// pointer (BoxTexts.position), as the document has it; null: no text.
+	public function position(x:Float, y:Float):Null<{node:Node, offset:Int}> {
+		var p = texts().position(x, y);
+		return p == null ? null : domOf(p);
+	}
+
+	// The caret at a DOM position (a text node and an offset in it) in the
+	// document, its line's height; null: not in any lines. Transforms aside.
+	public function caret(node:Node, offset:Int):Null<{x:Float, y:Float, height:Float}> {
+		var p = boxOf(node, offset);
+		return p == null ? null : texts().caret(p);
+	}
+
+	// The rectangles a selection from one DOM position to another covers in
+	// the document (BoxTexts.rects). Transforms aside.
+	public function selection(from:{node:Node, offset:Int}, to:{node:Node, offset:Int}, top = Math.NEGATIVE_INFINITY,
+			bottom = Math.POSITIVE_INFINITY):Array<{x:Float, y:Float, width:Float, height:Float}> {
+		var a = boxOf(from.node, from.offset), z = boxOf(to.node, to.offset);
+		return a == null || z == null ? [] : texts().rects(a, z, top, bottom);
+	}
+
+	function image(url:String):Null<Bitmap> {
+		if (rasters == null) return null;
+		var abs = CssUrl.resolve(options.url, url);
+		if (loaded.exists(abs)) return loaded.get(abs);
+		var b = options.imageLater != null && !StringTools.startsWith(abs, "data:") ? options.imageLater(abs, decoded.bind(abs, _)) : rasters(abs, options);
+		loaded.set(abs, b);
+		return b;
+	}
+
+	// (a canvas element drawn on: its boxes show its pixels, drawn the next frame)
+	public function canvasDrawn(el:helder.engine.dom.HTMLCanvasElement, b:Null<Bitmap>) {
+		if (b != null && tree != null && tree.root != null)
+			for (k in boxesOf(el)) {
+				if (k.kind != BlockReplaced && k.kind != InlineReplaced) continue;
+				k.image = b;
+				damaged(k);
+			}
+		if (onChange != null) onChange(true);
+	}
+
+	// (an image decoded off the loop's thread: in place of its placeholder in the boxes that show it, a
+	// background's read again as it paints; drawn the next frame)
+	function decoded(abs:String, b:Null<Bitmap>) {
+		var was = loaded.get(abs);
+		if (was == null || !ImageDecodes.pending(was)) return;
+		loaded.set(abs, b);
+		if (tree != null && tree.root != null) {
+			var stack = [tree.root];
+			while (stack.length > 0) {
+				var k = stack.pop();
+				if (k.image == was) {
+					k.image = b;
+					// (where it is: what the layer's tiles hold elsewhere kept)
+					damaged(k);
+				}
+				var c = k.first;
+				while (c != null) {
+					stack.push(c);
+					c = c.next;
+				}
+			}
+		}
+		spans.fresh = true;
+		if (onChange != null) onChange(true);
+	}
+
+	// (an SVG image: a data: URL's, or a .svg file read as text)
+	function svg(url:String):Null<helder.engine.ui.svg.Svg> {
+		if (pictures == null) return null;
+		var abs = CssUrl.resolve(options.url, url);
+		if (svgs.exists(abs)) return svgs.get(abs);
+		var v = pictures(abs, options);
+		svgs.set(abs, v);
+		return v;
+	}
+
+	// (images read and decoded, SVG images read: linked by what may show one, useImages; else none is)
+	static var rasters:Null<(String, DocumentViewOptions) -> Null<Bitmap>> = null;
+	// (an <img>'s source chosen: its srcset, sizes and picture, linked with the images)
+	static var picker:Null<(Element, Float, Float, Float) -> Null<String>> = null;
+	static var pictures:Null<(String, DocumentViewOptions) -> Null<helder.engine.ui.svg.Svg>> = null;
+
+	// Images shown: an <img>'s, a background's (a program that makes no image element and has its styles
+	// compiled links no decoder): a data: URL's decoded here, the rest by the host's loader (options.image);
+	// SVG images by their text.
+	static var imaging:Null<(DocumentView, String) -> Null<Bitmap>> = null;
+
+	// (its images by URL where a program can show one: none else)
+	function images():String->Null<Bitmap>
+		return imaging == null ? noImage : url -> imaging(this, url);
+
+	static function noImage(_:String):Null<Bitmap>
+		return null;
+
+	@:world.links("images")
+	public static function useImages() {
+		imaging = (v, url) -> v.image(url);
+		rasters = (url, options) -> BoxImages.data(url) != null ? BoxImages.raster(url) : options.image == null ? null : try options.image(url) catch (_:Dynamic) null;
+		pictures = (url, options) -> BoxImages.svg(url, options.load);
+		picker = ImageSource.pick;
+		useSvg();
+	}
+
+	// SVG drawn: an inline <svg>'s (its document's cascade, no parser) or an
+	// SVG image's (useImages, which reads them: XmlParser, a cascade of their own)
+	@:world.links("svg")
+	public static function useSvg() {
+		BoxImages.drawSvg = (v, p, x, y, w, h, c) -> {
+			// (on the screen an image, drawn once (SvgImages); a PDF's its paths)
+			var u = Std.downcast((p : Dynamic), UiPainter);
+			if (u == null || !SvgImages.draw(v, u, x, y, w, h, c)) v.paint(p, x, y, w, h, c);
+		};
+	}
+}
+
+// What eases an element's style from the one it had to the one it is given
+// (CSS transitions): the style to show now
+interface DocumentMotion {
+	function shown(el:Element):Null<BoxStyle>;
+	function restyled(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle;
+}

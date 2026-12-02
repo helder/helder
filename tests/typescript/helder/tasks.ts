@@ -1,4 +1,4 @@
-// helder.async's tasks from TypeScript (helder/async): each a promise, on
+// helder.core.async's tasks from TypeScript (helder/core/async): each a promise, on
 // the same loop as the program's own timers and promises.
 import {delay} from "helder/core";
 

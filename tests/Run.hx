@@ -33,12 +33,12 @@ class Run {
 		.concat(View.LANES).concat(Text.LANES).concat(Css.LANES).concat(Flow.LANES).concat(Dom.LANES).concat(Image.LANES).concat(Canvas.LANES).concat(Async.LANES).concat(Os.LANES).concat(Pack.LANES).concat(Cli.LANES).concat(Gfx.LANES).concat(Scene.LANES).concat(Bench.LANES).concat(Size.LANES).concat(Access.LANES).concat(Perf.LANES);
 
 	static function main() {
-		// (helder.text's own engine for every lane's program: goldens the same on every OS; system-text's the platform's)
+		// (helder.engine.text's own engine for every lane's program: goldens the same on every OS; system-text's the platform's)
 		if (Sys.getEnv("HELDER_TEXT_ENGINE") == null) Sys.putEnv("HELDER_TEXT_ENGINE", "helder");
 		// (no helder build server kept warm: the lanes' builds, many at once, each its own compiler; BuildServer)
 		if (Sys.getEnv("HELDER_BUILD_SERVER") == null) Sys.putEnv("HELDER_BUILD_SERVER", "0");
 		if (Sys.getEnv("HELDER_BACKGROUND") == null) Sys.putEnv("HELDER_BACKGROUND", "1");
-		// (helder's packages' null safety, checked in our builds only: helder.compiler.NullSafety)
+		// (helder's packages' null safety, checked in our builds only: helder.tools.compiler.NullSafety)
 		if (Sys.getEnv("HELDER_NULL_SAFETY") == null) Sys.putEnv("HELDER_NULL_SAFETY", "1");
 		var args = Sys.args();
 		buildOnly = args.remove("--build-only");
@@ -68,7 +68,7 @@ class Run {
 		var i = args.indexOf("--jobs");
 		if (i < 0) i = args.indexOf("-j");
 		if (i >= 0) {
-			// (-j alone: the machine's job slots, helder.cli.Slots; the cores' with no limit)
+			// (-j alone: the machine's job slots, helder.tools.cli.Slots; the cores' with no limit)
 			var n = Std.parseInt(args[i + 1] ?? "");
 			workerCount = jobs = n ?? (slots.count > 0 ? slots.count : cpus());
 			if (jobs < 1) {
@@ -158,7 +158,7 @@ class Run {
 						if (l == null) break;
 						var s = Sys.time();
 						var opts = buildOnly ? ["--build-only"] : usePrebuilt ? ["--prebuilt"] : [];
-						var p = new Process(TOOL, ["-cp", "tests", "-cp", "tools", "--run", "Run", l].concat(shardArgs()).concat(opts)
+						var p = new Process(TOOL, ["-cp", "tests", "-cp", ".", "--run", "Run", l].concat(shardArgs()).concat(opts)
 							.concat(l == "size" ? Size.laneArgs : []));
 						var r = drain(p);
 						var code = p.exitCode();

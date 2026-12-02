@@ -1,7 +1,7 @@
 // Canvas 2D through the DOM, as a page's script reaches it: a <canvas>
 // found in the document, its context untyped and typed (one object), what
 // it draws read back, Path2D, the wrong element's getContext a TypeError,
-// a width set clearing it. (The page showing it: helder.ui's Page tests;
+// a width set clearing it. (The page showing it: helder.engine.ui's Page tests;
 // no page here, so it runs on wasm too, which has no fonts to lay out with.)
 document.body.innerHTML = `<canvas id="c" width="20" height="10"></canvas><div id="d"></div>`;
 const el: any = document.getElementById("c");

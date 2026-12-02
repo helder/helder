@@ -1,15 +1,15 @@
 import haxe.Exception;
 import haxe.io.Bytes;
-import helder.async.*;
-import helder.async.Async.TimeoutException;
-import helder.async.http.Client;
-import helder.async.http.Http;
-import helder.async.http.WebSocket;
+import helder.core.async.*;
+import helder.core.async.Async.TimeoutException;
+import helder.web.async.http.Client;
+import helder.web.async.http.Http;
+import helder.web.async.http.WebSocket;
 
-// helder.async on Eval and natively: `haxe -cp src -cp tests/async -main
+// helder.core.async on Eval and natively: `haxe -cp src -cp tests/async -main
 // AsyncCheck --interp`; prints "ok" and the number of checks, exits 1 on a
 // failure. The loop, then TCP, processes, the watcher, HTTP and WebSocket
-// (tasks, cancellation, errors and timers: Tasks.test.hx, helder.test's).
+// (tasks, cancellation, errors and timers: Tasks.test.hx, helder.tools.test's).
 class AsyncCheck {
 	static var checks = 0;
 	static var failures = 0;

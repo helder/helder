@@ -1,4 +1,4 @@
-import helder.os.*;
+import helder.app.os.*;
 import helder.platform.android.Jni;
 import helder.platform.android.MainThread;
 import helder.platform.android.TextInput;

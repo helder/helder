@@ -1,4 +1,4 @@
-// The canvas lane's scenes on the web back end (helder.canvas.web: the
+// The canvas lane's scenes on the web back end (helder.engine.canvas.web: the
 // browser's own Canvas 2D), as wasm32 in Chromium (web.mjs): each scene's
 // pixels as a line, "scene <name> <data: URL>", for web.mjs to compare
 // with the CPU back end's

@@ -4,7 +4,7 @@ import lanes.Tools.*;
 
 class Dom {
 	public static final LANES:Array<Lane> = [
-		{name: "dom", about: "helder.dom against html5lib's and WPT's parser tests, parse5 and expat", run: dom},
+		{name: "dom", about: "helder.engine.dom against html5lib's and WPT's parser tests, parse5 and expat", run: dom},
 		{name: "dom-api", about: "the DOM's API as a script sees it against WPT's dom/, uievents/ and pointerevents/ testharness.js tests, natively through helder's TypeScript frontend (tests/dom-api: manifest.json the gate; args: parts of paths)", run: () -> run(NODE, ["tests/dom-api/run.mjs"].concat(Css.laneArgs))}
 	];
 

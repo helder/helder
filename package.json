@@ -5,74 +5,60 @@
   "license": "MIT",
   "homepage": "https://helder.build",
   "files": [
-    "src/",
-    "tools/",
+    "helder/",
+    "!helder/scene/",
     "!**/*.test.hx",
     "!**/*.test.ts",
     "!**/*.snap"
   ],
   "bin": {
-    "helder": "tools/helder/cli/run.mjs"
+    "helder": "helder/tools/cli/run.mjs"
   },
   "exports": {
     "./core": {
-      "types": "./src/core/index.ts"
+      "types": "./helder/core/index.ts"
     },
     "./web": {
-      "types": "./src/web/index.helder"
+      "types": "./helder/web/index.helder"
     },
     "./gfx": {
-      "types": "./src/gfx/index.ts"
+      "types": "./helder/gfx/index.ts"
     },
     "./engine": {
-      "types": "./src/engine/index.helder"
+      "types": "./helder/engine/index.helder"
     },
     "./app": {
-      "types": "./src/app/index.helder"
+      "types": "./helder/app/index.helder"
     },
     "./pdf": {
-      "types": "./src/pdf/index.helder"
+      "types": "./helder/pdf/index.helder"
     },
     "./js": {
-      "types": "./src/js/index.ts"
+      "types": "./helder/js/index.ts"
     },
     "./js/platform": {
-      "types": "./src/js/helder/native/platform.ts"
+      "types": "./helder/js/platform.ts"
     },
     "./scene": {
-      "types": "./scene/helder/scene/index.ts"
+      "types": "./helder/scene/index.ts"
     },
     "./test": {
-      "types": "./tools/helder/test/index.ts"
+      "types": "./helder/tools/test/index.ts"
     },
-    "./compiler/web/client": "./tools/helder/compiler/web/client.mjs",
-    "./compiler/web/preview": "./tools/helder/compiler/web/preview.mjs",
-    "./tsconfig.json": "./src/js/helder/typescript/tsconfig.json",
+    "./compiler/web/client": "./helder/tools/compiler/web/client.mjs",
+    "./compiler/web/preview": "./helder/tools/compiler/web/preview.mjs",
+    "./tsconfig.json": "./helder/js/tsconfig.json",
     "./package.json": "./package.json"
   },
   "haxe": {
     "name": "helder",
     "classPath": [
-      "src/core",
-      "src/web",
-      "src/gfx",
-      "src/engine",
-      "src/app",
-      "src/pdf",
-      "src/js",
-      "src/platform/apple",
-      "src/platform/windows",
-      "src/platform/linux",
-      "src/platform/android",
-      "src/platform/web",
-      "src/platform/headless",
-      "scene",
-      "tools"
+      "."
     ]
   },
   "scripts": {
-    "test": "haxe -cp tests -cp tools --run Run",
-    "helder": "node tools/helder/cli/run.mjs"
+    "test": "haxe -cp tests -cp . --run Run",
+    "helder": "node helder/tools/cli/run.mjs"
   },
   "dependencies": {
     "@hxmc/cli": "0.1.0-nightly.20261127.caf165c"
@@ -100,7 +86,7 @@
   },
   "typescript": {
     "contentMapper": {
-      "exec": ["node", "tools/helder/tsc/mapper.mjs"]
+      "exec": ["node", "helder/tools/tsc/mapper.mjs"]
     }
   },
   "peerDependenciesMeta": {

@@ -1,6 +1,6 @@
-import helder.view.*;
-import helder.ui.UiWindow;
-import helder.view.graph.Graph.*;
+import helder.app.view.*;
+import helder.app.ui.UiWindow;
+import helder.app.view.graph.Graph.*;
 
 // compiler-web's Haxe program: a title whose text is a literal (the lane
 // patches it), an empty list's text

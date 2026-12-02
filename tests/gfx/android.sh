@@ -1,8 +1,8 @@
 #!/bin/sh
 # AndroidCheck.apk (AndroidCheck.hx) on the device or emulator adb reaches
 # (CI's android job: an x86-64 emulator with KVM): installs it, starts its
-# NativeActivity and reads the app's lines from logcat (helder.os sends what
-# the app prints there, tag hxmc; with its own lifecycle lines, tag helder.os
+# NativeActivity and reads the app's lines from logcat (helder.app.os sends what
+# the app prints there, tag hxmc; with its own lifecycle lines, tag helder.app.os
 # at the debug level: each activity callback, the window's size):
 #   - the cube rendered headless on the device's GPU matches cube.png
 #     (GfxCheck's rule); the activity's window, waited for, has a size, and
@@ -37,7 +37,7 @@ failed=0
 wait_for() {
 	i=0
 	while [ $i -lt "$2" ]; do
-		adb logcat -d -s hxmc:I helder.os:D > "$log" 2>/dev/null
+		adb logcat -d -s hxmc:I helder.app.os:D > "$log" 2>/dev/null
 		grep -q "$1" "$log" && return 0
 		if adb logcat -d 2>/dev/null | grep -q "Fatal signal\|FATAL EXCEPTION\|dlopen failed\|CANNOT LINK"; then
 			echo "android.sh: the app crashed or did not load"
@@ -54,7 +54,7 @@ wait_for() {
 wait_count() {
 	i=0
 	while [ $i -lt "$3" ]; do
-		adb logcat -d -s hxmc:I helder.os:D > "$log" 2>/dev/null
+		adb logcat -d -s hxmc:I helder.app.os:D > "$log" 2>/dev/null
 		[ "$(grep -c "$1" "$log")" -ge "$2" ] && return 0
 		sleep 1
 		i=$((i + 1))
@@ -99,11 +99,11 @@ check "the tap: no mouse events, no scrolls (a touch is its pointer's alone)" $?
 # let go; then a fling (a quick swipe): flicked on at the drag's speed
 # after the finger lifted. No scrolls, no mouse events: the pointers alone.
 angle() {
-	adb logcat -d -s hxmc:I helder.os:D > "$log" 2>/dev/null
+	adb logcat -d -s hxmc:I helder.app.os:D > "$log" 2>/dev/null
 	grep -o "AndroidCheck: spin $1 angle -*[0-9]*" "$log" | tail -1 | grep -o -- "-*[0-9]*$"
 }
 speed() {
-	adb logcat -d -s hxmc:I helder.os:D > "$log" 2>/dev/null
+	adb logcat -d -s hxmc:I helder.app.os:D > "$log" 2>/dev/null
 	grep -o "AndroidCheck: spin free angle -*[0-9]* speed -*[0-9]*" "$log" | tail -1 | grep -o -- "-*[0-9]*$"
 }
 size=$(grep -o "AndroidCheck: window [0-9]*x[0-9]*" "$log" | head -1 | grep -o "[0-9]*x[0-9]*$")
@@ -145,7 +145,7 @@ wait_count "event PointerUp [0-9]* touch" $((ups + 1)) 20
 check "a fling: its release" $?
 # (the speed the release gave it, logged with it: the spin's lines every 20
 # frames came up to 1.7 s after it on the emulator, the flick eased off by then)
-adb logcat -d -s hxmc:I helder.os:D > "$log" 2>/dev/null
+adb logcat -d -s hxmc:I helder.app.os:D > "$log" 2>/dev/null
 flick=$(tail -n +$((lines + 1)) "$log" | grep -o "AndroidCheck: let go, spin speed -*[0-9]*" | head -1 | grep -o -- "-*[0-9]*$")
 echo "android.sh: the fling's speed as let go: $flick mrad/s (its own 600)"
 [ -n "$flick" ] && [ "$flick" -ge 1500 ]
@@ -164,7 +164,7 @@ frames=$(grep -o "frames [0-9]*" "$log" | tail -1 | cut -d' ' -f2)
 wait_for "AndroidCheck: frames $((frames + 60))" 60
 check "frames after Resume" $?
 relaunch() {
-	adb logcat -d -s hxmc:I helder.os:D > "$log" 2>/dev/null
+	adb logcat -d -s hxmc:I helder.app.os:D > "$log" 2>/dev/null
 	made=$(grep -c "onCreate: a new activity" "$log")
 	resumed=$(grep -c "event Resume" "$log")
 	adb shell settings put system font_scale "$1"

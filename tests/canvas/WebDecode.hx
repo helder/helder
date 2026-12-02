@@ -1,7 +1,7 @@
-import helder.canvas.Bitmap;
-import helder.canvas.Paint;
-import helder.canvas.web.BrowserImages;
-import helder.canvas.web.WebCanvas;
+import helder.core.Bitmap;
+import helder.engine.canvas.Paint;
+import helder.engine.canvas.web.BrowserImages;
+import helder.engine.canvas.web.WebCanvas;
 
 // The canvas-web lane's browser decoding check (webdecode.mjs): a PNG
 // and a JPEG (tests/canvas/images/sample.png, and it encoded by helder)
@@ -11,12 +11,12 @@ import helder.canvas.web.WebCanvas;
 class WebDecode {
 	static function main() {
 		var png = sys.io.File.getBytes("tests/canvas/images/sample.png");
-		var img = helder.image.png.PngDecoder.decode(png);
-		var jpg = helder.image.jpeg.JpegEncoder.encode(img.rgba, img.width, img.height, 90);
+		var img = helder.web.image.png.PngDecoder.decode(png);
+		var jpg = helder.web.image.jpeg.JpegEncoder.encode(img.rgba, img.width, img.height, 90);
 		var ours = [
 			Bitmap.fromStraight(img.width, img.height, img.rgba),
 			{
-				var j = helder.image.jpeg.JpegDecoder.decode(jpg);
+				var j = helder.web.image.jpeg.JpegDecoder.decode(jpg);
 				Bitmap.fromStraight(j.width, j.height, j.rgba);
 			}
 		];

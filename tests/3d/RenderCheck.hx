@@ -1,6 +1,7 @@
 import haxe.io.Bytes;
 import helder.gfx.*;
-import helder.os.*;
+import helder.core.*;
+import helder.app.os.*;
 
 // helder.scene's frames natively against golden images (bun run test 3d), by
 // helder.gfx's rule (GfxCheck.compareBytes: a pixel matches within 2 of

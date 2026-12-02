@@ -1,13 +1,13 @@
-import helder.css.CssCascade;
-import helder.dom.Dom;
-import helder.dom.Element;
-import helder.ui.access.HtmlAccess;
+import helder.engine.css.CssCascade;
+import helder.engine.dom.Dom;
+import helder.engine.dom.Element;
+import helder.engine.ui.access.HtmlAccess;
 import sys.FileSystem;
 import sys.io.File;
 
 using StringTools;
 
-// The accessibility tree's computation (helder.ui.access.HtmlAccess) against
+// The accessibility tree's computation (helder.engine.ui.access.HtmlAccess) against
 // WPT's accname/, wai-aria/ and html-aam/ (bin/wpt), read statically: each
 // element with data-expectedrole or data-expectedlabel, its computed role
 // or name; a role list a script assigns (AriaUtils.assignAndVerifyRolesByRoleNames).
@@ -65,7 +65,7 @@ class AriaCheck {
 		var text = File.getContent(file);
 		if (text.indexOf("data-expected") < 0 && text.indexOf("assignAndVerifyRolesByRoleNames") < 0) return;
 		var doc = Dom.parse(text);
-		var access = new HtmlAccess(new helder.ui.box.CascadeStyles(CssCascade.styles(doc, {hints: true})));
+		var access = new HtmlAccess(new helder.engine.ui.box.CascadeStyles(CssCascade.styles(doc, {hints: true})));
 		var name = file.substr(wpt.length + 1);
 		var k = 0;
 		for (e in doc.getElementsByTagName("*")) {

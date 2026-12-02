@@ -146,7 +146,7 @@ async function console_() {
 	const state = (await t.call('Runtime.state')).result;
 	check('Runtime.state: the key Hot keeps', state.kept.some((k) => k.key === 'Pulse.main.state' || /state/.test(k.key)), JSON.stringify(state));
 	const noUi = await t.call('Ui.getTree');
-	check('Ui.getTree without helder.ui: no such method', noUi.error?.code === -32601, JSON.stringify(noUi));
+	check('Ui.getTree without helder.engine.ui: no such method', noUi.error?.code === -32601, JSON.stringify(noUi));
 
 	// a reload with the tool connected: the new build allocates
 	const frameCount = (m) => Number(/frames=(\d+)/.exec(m.params.message)[1]);

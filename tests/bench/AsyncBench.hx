@@ -1,6 +1,6 @@
-import helder.async.*;
+import helder.core.async.*;
 
-// helder.async's costs: tasks started and awaited, timers, switches between
+// helder.core.async's costs: tasks started and awaited, timers, switches between
 // two tasks through the loop (yield), a lock passed around. Prints each per
 // second.
 class AsyncBench {

@@ -8,7 +8,7 @@ import haxe.io.Bytes;
 class Png {
 	// rgba: width * height * 4 bytes, rows top to bottom; alpha is dropped
 	public static function golden(rgba:Bytes, width:Int, height:Int):Bytes
-		return helder.image.png.PngEncoder.encode(rgba, width, height, true);
+		return helder.web.image.png.PngEncoder.encode(rgba, width, height, true);
 
 	public static function encode(rgba:Bytes, width:Int, height:Int):Bytes {
 		var raw = new haxe.io.BytesBuffer();

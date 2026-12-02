@@ -2,6 +2,6 @@
 class NotLiteral {
 	static function main() {
 		var name = "files/kept.txt";
-		helder.asset.Asset.bytes(name);
+		helder.app.asset.Asset.bytes(name);
 	}
 }

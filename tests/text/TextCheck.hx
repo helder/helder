@@ -1,7 +1,7 @@
 import haxe.io.Bytes;
-import helder.text.*;
+import helder.engine.text.*;
 
-// helder.text's tests, on Eval (bun run test text; needs DejaVu Sans, as the
+// helder.engine.text's tests, on Eval (bun run test text; needs DejaVu Sans, as the
 // Linux CI machines have, else the font-dependent checks are skipped):
 //
 //   <tool> -cp src -cp tests/text -cp tests/gfx --run TextCheck [--bless]

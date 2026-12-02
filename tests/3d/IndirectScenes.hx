@@ -1,7 +1,8 @@
-import helder.asset.Embed;
+import helder.app.asset.Embed;
 import helder.gfx.*;
-import helder.math.Vec3;
-import helder.math.Vec4;
+import helder.core.*;
+import helder.core.math.Vec3;
+import helder.core.math.Vec4;
 import helder.scene.*;
 import helder.scene.render.*;
 import helder.scene.render.LightmapMode;
@@ -127,7 +128,7 @@ class IndirectScenes {
 				for (k in 0...2) {
 					var f = world.node();
 					f.position = new Vec3(k == 0 ? -2 : 2, 0, 0);
-					f.rotation = helder.math.Quat.axisAngle(new Vec3(1, 0, 0), -Math.PI / 2);
+					f.rotation = helder.core.math.Quat.axisAngle(new Vec3(1, 0, 0), -Math.PI / 2);
 					MeshRenderer.attach(f, Shapes.of(device, Geometry.plane({width: 4, height: 6}), new Material("floor", new Vec4(0.5, 0.5, 0.52, 1), 0, k == 0 ? 0.7 : 0.15)));
 				}
 				var ball = world.node();
@@ -186,7 +187,7 @@ class IndirectScenes {
 				for (k in 0...2) {
 					var n = world.node();
 					n.position = new Vec3(k == 0 ? -1.5 : 1.5, 0, 0);
-					n.rotation = helder.math.Quat.axisAngle(new Vec3(1, 0, 0), -Math.PI / 2);
+					n.rotation = helder.core.math.Quat.axisAngle(new Vec3(1, 0, 0), -Math.PI / 2);
 					MeshRenderer.attach(n, tile);
 					var l = Lightmap.attach(n, new Lightmap(baked, new Vec4(k * 0.5, 0, 0.5, 1), true));
 					l.mode = k == 0 ? Indirect : All;
@@ -208,7 +209,7 @@ class IndirectScenes {
 	// (a bright background: a black mark in the corner, where the tests'
 	// check that something was drawn looks for the clear colour)
 	public static function blackCorner(device:Device, r:Renderer) {
-		var ui = new helder.ui.draw.Renderer(device);
+		var ui = new helder.engine.ui.draw.Renderer(device);
 		var markPass:PassDesc = {colors: [{load: Load}]};
 		r.inject(AfterPass, (enc, frame) -> {
 			ui.begin(device.width, device.height);

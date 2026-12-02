@@ -1,4 +1,4 @@
-# The converted WPT tests helder.canvas fails (wpt/check.mjs: a failure not listed, or a listed one that passes, fails the lane), and why
+# The converted WPT tests helder.engine.canvas fails (wpt/check.mjs: a failure not listed, or a listed one that passes, fails the lane), and why
 2d.path.arc.selfintersect.1: a stroke 8 times wider than its arc's radius: the outline's inner side, made by offsetting, reaches past the swept region
 2d.path.ellipse.basics: a boolean or a string given for a number: helder's TypeScript does not convert it (its declared type is number)
 2d.path.isPointInStroke.scaleddashes: a boolean or a string given for a number: helder's TypeScript does not convert it (its declared type is number)

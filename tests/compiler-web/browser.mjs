@@ -1,8 +1,8 @@
-// helder.compiler.web in headless Chromium (the compiler-web lane's second
+// helder.tools.compiler.web in headless Chromium (the compiler-web lane's second
 // half): the worker (worker.mjs, client.mjs) loads build.mjs's toolchain
 // as a page would (brotli where the page accepts it), builds todo and
 // ts-todo to wasm32 on the page, runs each in a frame of its own
-// (preview.mjs: helder.os's browser imports and helder dev's), reads its
+// (preview.mjs: helder.app.os's browser imports and helder dev's), reads its
 // view (Ui.getTree through the devtools protocol), then makes a literal
 // edit (patched in the running program, no build) and a structural one (a
 // build, swapped in) and reads the view again; then prints the numbers:
@@ -25,16 +25,16 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
 const dir = path.resolve(process.argv[2] ?? path.join(repo, 'bin/compiler-web'));
 const manifest = JSON.parse(readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
-const font = path.join(repo, 'src/engine/helder/text/fonts/Inter.ttf');
+const font = path.join(repo, 'helder/engine/text/fonts/Inter.ttf');
 
 const HARNESS = `<!doctype html><meta charset="utf-8"><title>compiler-web</title><body><script type="module">
-import { CompilerClient } from '/tools/helder/compiler/web/client.mjs';
-window.client = new CompilerClient(new Worker('/tools/helder/compiler/web/worker.mjs', { type: 'module' }));
+import { CompilerClient } from '/helder/tools/compiler/web/client.mjs';
+window.client = new CompilerClient(new Worker('/helder/tools/compiler/web/worker.mjs', { type: 'module' }));
 window.client.onLog = (t) => console.log('[compiler] ' + t);
 window.ready = true;
 </script>`;
 const PREVIEW = `<!doctype html><meta charset="utf-8"><title>preview</title><style>body { margin: 0 }</style><body><script type="module">
-import { Preview } from '/tools/helder/compiler/web/preview.mjs';
+import { Preview } from '/helder/tools/compiler/web/preview.mjs';
 const fonts = [await (await fetch('/fonts/Inter.ttf')).arrayBuffer()];
 window.preview = new Preview({ base: '/helder/', fonts, stdout: (s) => console.log('[preview] ' + s), stderr: (s) => console.log('[preview] ' + s) });
 window.ready = true;
@@ -51,7 +51,7 @@ const server = createServer(async (req, res) => {
 		let file = p === '/fonts/Inter.ttf' ? font
 			: p.startsWith('/compiler-web/') ? path.join(dir, p.slice(14))
 			: p.startsWith('/helder/') ? (helderFile(p.slice(8)) == null ? null : path.join(repo, helderFile(p.slice(8))))
-			: p.startsWith('/src/') || p.startsWith('/tools/') ? path.join(repo, p) : null;
+			: p.startsWith('/src/') || p.startsWith('/helder/tools/') ? path.join(repo, p) : null;
 		if (!file || (file !== font && !path.resolve(file).startsWith(p.startsWith('/compiler-web/') ? dir : repo))) throw new Error('not served');
 		const headers = { 'content-type': types[path.extname(file)] ?? 'application/octet-stream' };
 		// (the toolchain's modules as brotli where the browser takes it, as a server would send them)

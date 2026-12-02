@@ -1,8 +1,9 @@
 
-import helder.math.Vec4;
+import helder.core.math.Vec4;
 import helder.gfx.*;
+import helder.core.*;
 import helder.gfx.shader.ShaderMath.*;
-import helder.os.*;
+import helder.app.os.*;
 import TriangleShader;
 
 // A coloured triangle in a window (close it, or press Escape):
@@ -11,7 +12,7 @@ import TriangleShader;
 //     --custom-target hxmc=triangle -D hxmc.libc=glibc
 //
 // (macOS and Windows: without -D hxmc.libc=glibc; the browser: -D
-// hxmc.target=wasm32-wasi, run by src/app/helder/os/browser.mjs with the packages'
+// hxmc.target=wasm32-wasi, run by helder/app/os/browser.mjs with the packages'
 // imports.mjs, as on the site's examples page.) The shaders are Haxe (TriangleShader.hx),
 // compiled by its definition into the target's shader languages. The
 // tests (tests/gfx) draw the same frames headless and in a window

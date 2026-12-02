@@ -1,10 +1,10 @@
 # dom-api
 
 WPT's testharness.js tests of the DOM's API (dom/, uievents/,
-pointerevents/) against helder.dom, run as a script runs them: through
+pointerevents/) against helder.engine.dom, run as a script runs them: through
 helder's TypeScript frontend as plain JavaScript, natively, with the DOM's
-bindings (src/js/helder/typescript/js/dom: the window is the global object,
-every helder.dom object seen through its WebIDL interface). `bun run test
+bindings (helder/js/dom: the window is the global object,
+every helder.engine.dom object seen through its WebIDL interface). `bun run test
 dom-api [part of a path...]` (`node tests/dom-api/run.mjs` the same). The
 tests are bin/wpt's checkout (tests/css/import-wpt.mjs --checkout), never
 vendored.

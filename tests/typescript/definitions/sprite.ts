@@ -1,4 +1,4 @@
-// helder.sprite's shader (scene/helder/sprite/SpriteShader.hx) in TypeScript:
+// helder.scene.sprite's shader (helder/scene/sprite/SpriteShader.hx) in TypeScript:
 // the same text in every language as Haxe's (Sprite.hx prints that one).
 import {shader, position, sample, vec2, vec4} from "helder/gfx";
 import type {Texture2D} from "helder/gfx";

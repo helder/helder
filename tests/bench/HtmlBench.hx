@@ -1,7 +1,7 @@
-import helder.dom.Dom;
+import helder.engine.dom.Dom;
 import sys.io.File;
 
-// helder.dom's parse of each file, the least time of runs (bench html: the
+// helder.engine.dom's parse of each file, the least time of runs (bench html: the
 // file read and decoded before, not timed): a JSON line a file.
 //
 //   bin/bench/HtmlBench <runs> <file.html> ...

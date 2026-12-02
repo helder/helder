@@ -1,5 +1,6 @@
 import helder.gfx.*;
-import helder.os.*;
+import helder.core.*;
+import helder.app.os.*;
 
 // helder.scene's frames in a browser, on WebGPU or WebGL2 (web.mjs runs it
 // in headless Chromium and compares the pixels with <scene>.png, as

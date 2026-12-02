@@ -1,9 +1,10 @@
-import helder.math.Quat;
+import helder.core.math.Quat;
 import helder.gfx.*;
-import helder.math.Vec3;
-import helder.math.Vec4;
-import helder.os.*;
-import helder.physics.*;
+import helder.core.*;
+import helder.core.math.Vec3;
+import helder.core.math.Vec4;
+import helder.app.os.*;
+import helder.scene.physics.*;
 import helder.scene.*;
 import helder.scene.math.*;
 import helder.scene.render.*;

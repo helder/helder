@@ -1,14 +1,14 @@
 import haxe.Json;
-import helder.ui.box.Box;
-import helder.ui.flow.InlineBasicStyle;
-import helder.ui.flow.InlineConstraints;
-import helder.ui.flow.InlineContent;
-import helder.ui.flow.InlineLayout;
-import helder.ui.flow.InlineValues;
+import helder.engine.ui.box.Box;
+import helder.engine.ui.flow.InlineBasicStyle;
+import helder.engine.ui.flow.InlineConstraints;
+import helder.engine.ui.flow.InlineContent;
+import helder.engine.ui.flow.InlineLayout;
+import helder.engine.ui.flow.InlineValues;
 
 // The differential's layouts (tests/flow/differential.mjs): each case of a
 // JSON file (a tree of text, inline boxes, inline-blocks and breaks, every
-// element's computed style given) laid out in Ahem by helder.ui.flow, the
+// element's computed style given) laid out in Ahem by helder.engine.ui.flow, the
 // rectangles Chromium's getClientRects would give written as JSON: each
 // text node's text runs, each inline box's spans, each atomic's border box,
 // and the block's height.
@@ -16,7 +16,7 @@ import helder.ui.flow.InlineValues;
 class InlineDiffCheck {
 	static function main() {
 		var args = Sys.args();
-		helder.text.SystemFonts.get().add(sys.io.File.getBytes("tests/flow/fixtures/Ahem.ttf"));
+		helder.engine.text.SystemFonts.get().add(sys.io.File.getBytes("tests/flow/fixtures/Ahem.ttf"));
 		var cases:Array<Dynamic> = Json.parse(sys.io.File.getContent(args[0]));
 		var out = [for (c in cases) layout(c)];
 		sys.io.File.saveContent(args[1], Json.stringify(out));

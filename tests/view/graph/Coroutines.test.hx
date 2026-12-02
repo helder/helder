@@ -1,10 +1,10 @@
 package view.graph;
 
-import helder.async.Async;
-import helder.test.Test;
-import helder.view.graph.Graph.*;
+import helder.core.async.Async;
+import helder.tools.test.Test;
+import helder.app.view.graph.Graph.*;
 
-// A coroutine computation (view's README, Holds): a task started now, on helder.async's loop,
+// A coroutine computation (view's README, Holds): a task started now, on helder.core.async's loop,
 // which also flushes the writes when its task ends.
 function tests() {
 	Stores.hooks();

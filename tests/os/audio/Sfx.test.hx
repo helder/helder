@@ -1,9 +1,9 @@
 package os.audio;
 
 import haxe.crypto.Base64;
-import helder.os.audio.Sfx;
+import helder.app.os.audio.Sfx;
 import os.audio.fixtures.VorbisFixture;
-import helder.test.Test;
+import helder.tools.test.Test;
 import hxmc.unsafe.*;
 
 // Sfx, short effects mixed by voices: a sound at its gain and the master

@@ -1,5 +1,5 @@
-import helder.ui.UiWindow;
-import helder.view.*;
+import helder.app.ui.UiWindow;
+import helder.app.view.*;
 
 // World's report: innerHTML of a run-time string warns at its line
 class RuntimeInner implements Markup {

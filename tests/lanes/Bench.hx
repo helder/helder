@@ -10,15 +10,15 @@ class Bench {
 	// (bun run test bench <name>: one of them; bench alone: the engine's)
 	public static final LANES:Array<Lane> = [
 		{name: "bench", about: "the engine's benchmarks and the programs' sizes", run: bench},
-		{name: "bench image", about: "helder.image's decode speed against vips", run: imageBench},
-		{name: "bench css", about: "helder.css's tokenizer and parser against lightningcss", run: cssBench},
-		{name: "bench row", about: "helder.css's restyle of a viewer's rows: made, hovered, unhovered, focused, selected", run: rowBench},
-		{name: "bench match", about: "helder.css's selector matching: each selector against the rule index and Bloom filter", run: matchBench},
-		{name: "bench html", about: "helder.dom's parse against @lukeed/html and lexbor", run: htmlBench},
-		{name: "bench woff", about: "helder.text's WOFF and WOFF2 unwrapping, natively", run: woffBench},
-		{name: "bench cascade", about: "helder.css's cascade on the HTML Standard's page, by phase", run: cascadeBench},
-		{name: "bench layout", about: "helder.ui.box on the HTML Standard's page: box tree, layout, paint, memory per box and fragment", run: layoutBench},
-		{name: "bench inline", about: "helder.ui.flow's inline layout on the HTML Standard's paragraphs, against TextLayout", run: inlineBench},
+		{name: "bench image", about: "helder.web.image's decode speed against vips", run: imageBench},
+		{name: "bench css", about: "helder.engine.css's tokenizer and parser against lightningcss", run: cssBench},
+		{name: "bench row", about: "helder.engine.css's restyle of a viewer's rows: made, hovered, unhovered, focused, selected", run: rowBench},
+		{name: "bench match", about: "helder.engine.css's selector matching: each selector against the rule index and Bloom filter", run: matchBench},
+		{name: "bench html", about: "helder.engine.dom's parse against @lukeed/html and lexbor", run: htmlBench},
+		{name: "bench woff", about: "helder.engine.text's WOFF and WOFF2 unwrapping, natively", run: woffBench},
+		{name: "bench cascade", about: "helder.engine.css's cascade on the HTML Standard's page, by phase", run: cascadeBench},
+		{name: "bench layout", about: "helder.engine.ui.box on the HTML Standard's page: box tree, layout, paint, memory per box and fragment", run: layoutBench},
+		{name: "bench inline", about: "helder.engine.ui.flow's inline layout on the HTML Standard's paragraphs, against TextLayout", run: inlineBench},
 		{name: "bench divs", about: "plain divs styled by a CSS module in a window's document: load, a change, hover, a class, scroll, resize, rows added (ENGINE.md item 3)", run: divsBench},
 		{name: "bench harbour", about: "a TypeScript 3D app of ~1,100 meshes, its frames", run: harbourBench},
 		{name: "bench scene-markup", about: "3D in markup against the same scene in code", run: sceneMarkupBench},
@@ -26,11 +26,11 @@ class Bench {
 		{name: "bench effect", about: "post's effects a frame, headless", run: () -> scenes("EffectBench")},
 		{name: "bench light", about: "the lighting features a frame, headless", run: () -> scenes("LightBench")},
 		{name: "bench frame", about: "tests/3d's scenes timed, first frame and after", run: () -> scenes("FrameBench")},
-		{name: "bench async", about: "helder.async's tasks, timers, switches and locks", run: () -> program("AsyncBench", cps(["src"]))},
+		{name: "bench async", about: "helder.core.async's tasks, timers, switches and locks", run: () -> program("AsyncBench", cps(["src"]))},
 		{name: "bench watch", about: "the watchers' cost a tick on a large tree", run: () -> program("WatchBench", cps(["src"]))},
-		{name: "bench parallel", about: "helder.parallel's forms on a particle step (docs/design/parallel.md)", run: () -> program("ParallelBench", cps(["src", "tests/bench/parallel"]))},
-		{name: "bench cloth", about: "the cloth's step in helder.parallel's forms", run: () -> program("ClothBench", cps(["src", "tests/parallel"]))},
-		{name: "bench reduce", about: "helder.parallel's reductions on the GPU against reading back", run: () -> program("ReduceBench", cps(["src"]))}
+		{name: "bench parallel", about: "helder.scene.parallel's forms on a particle step (docs/design/parallel.md)", run: () -> program("ParallelBench", cps(["src", "tests/bench/parallel"]))},
+		{name: "bench cloth", about: "the cloth's step in helder.scene.parallel's forms", run: () -> program("ClothBench", cps(["src", "tests/parallel"]))},
+		{name: "bench reduce", about: "helder.scene.parallel's reductions on the GPU against reading back", run: () -> program("ReduceBench", cps(["src"]))}
 	];
 
 	// a bench of tests/bench built natively and run
@@ -320,12 +320,12 @@ class Bench {
 			var rows = lines(NODE, ["--no-turbo-fast-api-calls", "--stack-size=65500", "tests/bench/jobs.mjs", '$dir/JobsWasm.wasm', font, png, v]);
 			md.push('| $v | ' + [for (c in 3...11) cell(rows, c)].join(" | ") + " |");
 		}
-		// (the same through helder.jobs: frames on helder.async's loop, ImageJobs' job, a job's round trip)
+		// (the same through helder.core.jobs: frames on helder.core.async's loop, ImageJobs' job, a job's round trip)
 		exe('$dir/JobsApi', cp.concat(["-main", "JobsApi"]));
 		wasm('$dir/JobsApi.wasm', cp.concat(["-main", "JobsApi"]));
 		var api = exePath('$dir/JobsApi', HOST);
-		var wasi = ["--no-warnings", "--no-turbo-fast-api-calls", "--stack-size=65500", "tools/helder/test/wasi.mjs", '$dir/JobsApi.wasm'];
-		md = md.concat(["", "## Through helder.jobs (JobsApi.hx)", "", "| target | variant | frame median | p99 | max | longest pause | decode |", "| --- | --- | ---: | ---: | ---: | ---: | ---: |"]);
+		var wasi = ["--no-warnings", "--no-turbo-fast-api-calls", "--stack-size=65500", "helder/tools/test/wasi.mjs", '$dir/JobsApi.wasm'];
+		md = md.concat(["", "## Through helder.core.jobs (JobsApi.hx)", "", "| target | variant | frame median | p99 | max | longest pause | decode |", "| --- | --- | ---: | ---: | ---: | ---: | ---: |"]);
 		for (mode in ["probe", "natural", "wasm"])
 			for (v in ["none", "inline", "job", "gc"]) {
 				var a = [font, png, v].concat(mode == "probe" ? ["probe"] : []);

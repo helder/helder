@@ -1,19 +1,19 @@
 import haxe.DynamicAccess;
-import helder.css.CssCascade;
-import helder.css.CssMatcher;
-import helder.css.CssSelector;
-import helder.css.CssStyles;
-import helder.dom.Dom;
-import helder.dom.Document;
-import helder.dom.Element;
+import helder.engine.css.CssCascade;
+import helder.engine.css.CssMatcher;
+import helder.engine.css.CssSelector;
+import helder.engine.css.CssStyles;
+import helder.engine.dom.Dom;
+import helder.engine.dom.Document;
+import helder.engine.dom.Element;
 import sys.FileSystem;
 import sys.io.File;
 
 using StringTools;
 
-// helder.css's cascade against WPT's css-cascade and css-variables tests
+// helder.engine.css's cascade against WPT's css-cascade and css-variables tests
 // that read statically (fixtures/cascade.json), natively (bun run test
-// css): each page parsed by helder.dom and cascaded as WPT's harness shows
+// css): each page parsed by helder.engine.dom and cascaded as WPT's harness shows
 // it (a screen of 800 by 600), each case required to pass unless
 // cascade-manifest.json's `pending` says why (tagged with the stage that
 // clears it); a pending case that passes fails too, until BLESS=1. The

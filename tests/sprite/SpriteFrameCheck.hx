@@ -1,12 +1,13 @@
-import helder.math.Vec4;
+import helder.core.math.Vec4;
 import haxe.io.Bytes;
 import helder.gfx.*;
-import helder.image.Image;
-import helder.os.Surface;
-import helder.sprite.Atlas;
-import helder.sprite.SpriteBatch;
+import helder.core.*;
+import helder.web.image.Image;
+import helder.app.os.Surface;
+import helder.scene.sprite.Atlas;
+import helder.scene.sprite.SpriteBatch;
 
-// helder.sprite's SpriteBatch on a GPU, headless (Mesa's llvmpipe on
+// helder.scene.sprite's SpriteBatch on a GPU, headless (Mesa's llvmpipe on
 // Linux): a 4x4 sheet of four colours, its quarters drawn as sprites
 // over a dark clear, and the pixels read back: a sprite where it was put
 // (trimmed about its source's centre), scaled, turned a quarter, faded

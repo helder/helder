@@ -16,7 +16,7 @@ nodes left over its count before mounting).
 Variants: `code` (world.node, MeshRenderer.attach, a loop writing
 positions), `constant` (markup, positions set once; the same loop writing
 the nodes it made), `signals` (each position bound to a signal written
-every frame), `steps` (examples/planets' pattern: a helder.ui.Clock step
+every frame), `steps` (examples/planets' pattern: a helder.engine.ui.Clock step
 per node writing its signal). The design's `onFrame` variants come with
 M2. `constant` builds its rows with an array comprehension, not a `<For>`:
 a row's `p()` (a Vec3 through a closure) is the Quat gap of 10.1 until M1.

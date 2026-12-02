@@ -1,10 +1,10 @@
-import helder.os.*;
+import helder.app.os.*;
 import helder.platform.linux.x11.Xlib;
 import helder.platform.apple.objc.*;
 import hxmc.Platform;
 import hxmc.unsafe.*;
 
-// helder.os's text input (bun run test ui-draw under Xvfb; macOS in CI).
+// helder.app.os's text input (bun run test ui-draw under Xvfb; macOS in CI).
 // X11: key presses typed through the input method (Xutf8LookupString),
 // with the keyboard's last three keycodes given other symbols
 // (XChangeKeyboardMapping, which every client hears of: MappingNotify): a

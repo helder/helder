@@ -1,0 +1,21 @@
+{
+  "name": "scene",
+  "about": "3D, physics, sprites, parallel; shipped later",
+  "when": [
+    "helder.scene",
+    "helder.scene.physics",
+    "helder.scene.sprite",
+    "helder.scene.parallel",
+    "helder/scene"
+  ],
+  "uses": [
+    "app",
+    "core",
+    "engine",
+    "gfx",
+    "js",
+    "platform/web",
+    "tools",
+    "web"
+  ]
+}

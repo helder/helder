@@ -1,4 +1,4 @@
-// helder.os.audio on a phone (CI's emulator and simulator jobs,
+// helder.app.os.audio on a phone (CI's emulator and simulator jobs,
 // tests/pack/android.sh and ios.sh): an output opened on the system's
 // default (AAudio on Android, RemoteIO on iOS), a quiet tone for two
 // seconds, then a line of what the system pulled: the mix's callbacks
@@ -15,7 +15,7 @@ class AudioCheck {
 		#if (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
 		helder.platform.android.Activity.link();
 		#end
-		var out = try helder.os.audio.Audio.open({sampleRate: 48000, channels: 2, frames: 256}, (buffer, n) -> {
+		var out = try helder.app.os.audio.Audio.open({sampleRate: 48000, channels: 2, frames: 256}, (buffer, n) -> {
 			calls++;
 			frames += n;
 			for (i in 0...n) {

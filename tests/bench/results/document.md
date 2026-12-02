@@ -9,19 +9,19 @@ own work (DocumentNode.stats: restyle, layout, paint recording) is apart
 from the frame. These are the numbers before the speed work (the PRs
 after this one); the memory figures and a quiet-Mac run are owed.
 
-## Engine against helder.ui today, same screens
+## Engine against helder.engine.ui today, same screens
 
-examples/todo and examples/mail, mounted in helder.ui, mirrored as
-helder.dom trees styled by src/engine/helder/css/ua/app.css (AppUaCheck's
+examples/todo and examples/mail, mounted in helder.engine.ui, mirrored as
+helder.engine.dom trees styled by helder/engine/css/ua/app.css (AppUaCheck's
 mirror, :hover looks as rules), 20 rows, then 1,020. Frame ms, median
 (least) of the frames; the Mac's load 5–6 (not quiet: owed again).
 
 ### Now: after speed PRs 1–3 (layout cache, flex reuse, inline content)
 
 Load 4.1; frame ms median (least); "ratio" the engine's median over
-helder.ui's (first frame: the least of each, the medians being noisy).
+helder.engine.ui's (first frame: the least of each, the medians being noisy).
 
-| todo | helder.ui | engine | engine: update / draw | ratio |
+| todo | helder.engine.ui | engine | engine: update / draw | ratio |
 | --- | ---: | ---: | ---: | ---: |
 | first frame (20 rows) | (2.8) | 6.4 (4.3) | 3.9 / 2.5 | 1.5 |
 | scroll the list (1,020 rows) | 1.3 | 2.6 | 0.4 / 2.2 | 2.0 |
@@ -31,7 +31,7 @@ helder.ui's (first frame: the least of each, the medians being noisy).
 | drag-resize, a new width each frame | 4.4 | 10.1 | 7.5 / 2.6 | 2.3 |
 | add 1,000 rows | 17.6 | 39.2 | 36.4 / 2.8 | 2.2 |
 
-| mail | helder.ui | engine | engine: update / draw | ratio |
+| mail | helder.engine.ui | engine | engine: update / draw | ratio |
 | --- | ---: | ---: | ---: | ---: |
 | first frame (20 rows) | (3.0) | 6.0 (5.9) | 3.2 / 2.9 | 2.0 |
 | scroll the list | 2.1 | 3.4 | 0.4 / 3.1 | 1.6 |
@@ -43,14 +43,14 @@ helder.ui's (first frame: the least of each, the medians being noisy).
 
 What is left over 1.5×: the draw of any change (the node records as one
 display-list entry: any change records and draws the whole window again,
-2.3–3.1 ms against helder.ui's 1.3–2.1), the paint order made again over
+2.3–3.1 ms against helder.engine.ui's 1.3–2.1), the paint order made again over
 the whole document after a relayout, a scroll container in the document
 repainted as it scrolls, new rows' styles (the cascade, 29 ms of todo's
 36), first frame's sheets (to come from #456's compiled data).
 
 ### After the layout cache keeps a few layouts per box (speed PR 1)
 
-| todo | helder.ui | engine | engine: update (restyle + relayout) / draw (paint + renderer + GPU) |
+| todo | helder.engine.ui | engine | engine: update (restyle + relayout) / draw (paint + renderer + GPU) |
 | --- | ---: | ---: | ---: |
 | first frame (20 rows) | 4.0 (least) | 12.2 (9.8) | 8.5 / 5.3 |
 | scroll the list (1,020 rows) | 2.6 | 3.9 | 0.6 / 3.3 |
@@ -60,7 +60,7 @@ repainted as it scrolls, new rows' styles (the cascade, 29 ms of todo's
 | drag-resize, a new width each frame | 7.5 | 31.9 (27.4) | 28.3 / 3.5 |
 | add 1,000 rows | 34.7 | 110 (94) | 106 / 3.8 |
 
-| mail | helder.ui | engine | engine: update / draw |
+| mail | helder.engine.ui | engine | engine: update / draw |
 | --- | ---: | ---: | ---: |
 | first frame (20 rows) | 4.4 (least) | 10.7 (7.9) | 7.9 / 2.7 |
 | scroll the list | 2.8 | 4.0 | 0.4 / 3.5 |
@@ -72,7 +72,7 @@ repainted as it scrolls, new rows' styles (the cascade, 29 ms of todo's
 
 ### Before the speed work (#452's first run)
 
-| todo | helder.ui frame ms | engine frame ms | engine's own: style + layout + paint |
+| todo | helder.engine.ui frame ms | engine frame ms | engine's own: style + layout + paint |
 | --- | ---: | ---: | ---: |
 | first frame (20 rows) | 5.3 | 21.6 | 0 + 16.6 + 0.4 |
 | scroll the list (1,020 rows) | 2.8 | 5.0 | 0 + 0 + 1.0 |
@@ -81,7 +81,7 @@ repainted as it scrolls, new rows' styles (the cascade, 29 ms of todo's
 | resize the window | 9.1 | 413 | 0 + 408 + 1.2 |
 | add 1,000 rows | 33 | 279 | 268 + 0 + 0.8 |
 
-| mail | helder.ui frame ms | engine frame ms | engine's own |
+| mail | helder.engine.ui frame ms | engine frame ms | engine's own |
 | --- | ---: | ---: | ---: |
 | first frame (20 rows) | 3.4 | 34.3 | 0 + 30.3 + 0.2 |
 | scroll the list | 2.3 | 4.5 | 0 + 0 + 0.7 |
@@ -212,7 +212,7 @@ well.
 ## Exact layout (2026-11-27)
 
 The whole document laid out, nothing estimated: what is seen first,
-the rest in slices between the loop's turns (helder.os App.tasks, with
+the rest in slices between the loop's turns (helder.app.os App.tasks, with
 or without frames). The HTML Standard, the same Mac, least of 3 runs,
 measured as the references above (a 1280 × 800 viewport; the relayout
 the whole document at 900 px, from 1280):
@@ -292,11 +292,11 @@ styles what the changed rules match there, not all of it: 702 → 160 ms
 across 1000 px, to what is seen (a frame at a scroll of 400,000 px, its
 anchor laid out exactly with all above it: 372 ms).
 
-## helder.ui, the DOM and boxes made from code (Phase A, 2026-11-27)
+## helder.engine.ui, the DOM and boxes made from code (Phase A, 2026-11-27)
 
 `bench document`'s app screens (DocumentBench apps), natively on the
 same Mac, the median of a frame (ms), the least of 5 runs; × is against
-helder.ui. *dom* is the screens as helder.dom trees styled by the cascade
+helder.engine.ui. *dom* is the screens as helder.engine.dom trees styled by the cascade
 (ua/app.css and the screen's sheet, compiled at build time); *fast* is
 the same boxes made from code with no element behind them (BoxScreen,
 the "fast nodes" prototype, option C: each style's computed values as
@@ -304,7 +304,7 @@ data, CssStyle groups filled from them, no matching or cascade run).
 Both lay out, paint and hit test with the same engine and draw the same
 pixels (0 differ on either screen).
 
-| | helder.ui | dom | × | fast | × |
+| | helder.engine.ui | dom | × | fast | × |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | **todo:** first frame (20 rows) | 2.69 | 4.40 | 1.64 | 2.79 | 1.04 |
 | scroll the list (1,020 rows) | 1.92 | 2.21 | 1.16 | 2.22 | 1.16 |
@@ -334,31 +334,31 @@ Size, the size lane's flags (full DCE, release), todo's screen:
 
 | | native | | wasm32 | |
 | --- | ---: | ---: | ---: | ---: |
-| helder.ui todo | 5.47 MB | | 3.97 MB | |
+| helder.engine.ui todo | 5.47 MB | | 3.97 MB | |
 | dom (TodoDocument) | 7.94 MB | +45.1% | 6.07 MB | +53.0% |
 | fast (TodoBoxes) | 6.61 MB | +20.8% | 4.99 MB | +25.7% |
 
 The fast build links no resolver, matcher, Bloom filter, computed values
-or shorthands; what is left of helder.css (310 KB) is values (CssCalc 64
+or shorthands; what is left of helder.engine.css (310 KB) is values (CssCalc 64
 KB, CssColors 51, CssColorSpace 26, CssRgba 21), CssStyle's groups, and
 what a CssStyle reads of its CssStyles (CssStyles 17, CssMedia 21; an
-empty document behind it, helder.dom's tag tables 34 KB).
+empty document behind it, helder.engine.dom's tag tables 34 KB).
 
 ## Is it worth it
 
 - Wins: scrolling costs the engine nothing (the compositor moves the
   recorded layer); a colour-only :hover is a restyle and a repaint of
-  what is recorded, 0.16 ms on the sample; within ~1.7× of helder.ui for
+  what is recorded, 0.16 ms on the sample; within ~1.7× of helder.engine.ui for
   scroll and hover on the app screens.
 - Loses: layout. App screens are nested flex boxes (app.css: every
   element a column flex box), and FlexFlow lays each item out again for
   each pass (measure, cross size, final), each pass rebuilding the
   item's inline content and line breaks: 0.25 ms a todo row, 70–700×
-  helder.ui on a relayout of 1,020 rows. Caching the sized passes
+  helder.engine.ui on a relayout of 1,020 rows. Caching the sized passes
   (this PR) took a todo relayout from seconds to 0.25–0.4 s; reusing a
   measured layout when the final size equals it (Taffy's, LayoutNG's)
   and keeping inline content across layouts are the next wins.
 - Top costs (`sample`, symbolized build): FlexFlow.measureCross and
   contentMain re-laying items; InlineContent and LineBreaks rebuilt per
   layout; BoxStyle.keyword and idOf by name through string maps; GC
-  (0.5–1 MB a frame where helder.ui allocates ~1 KB).
+  (0.5–1 MB a frame where helder.engine.ui allocates ~1 KB).

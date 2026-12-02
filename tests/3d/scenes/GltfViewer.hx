@@ -1,7 +1,8 @@
-import helder.math.Quat;
+import helder.core.math.Quat;
 import helder.gfx.*;
-import helder.math.Vec3;
-import helder.os.*;
+import helder.core.*;
+import helder.core.math.Vec3;
+import helder.app.os.*;
 import helder.scene.*;
 import helder.scene.anim.*;
 import helder.scene.gltf.*;

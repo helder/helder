@@ -1,6 +1,6 @@
-import helder.os.*;
+import helder.app.os.*;
 
-// helder.os.Clipboard between two windows of one process
+// helder.app.os.Clipboard between two windows of one process
 // (bun run test ui-draw, X11 under Xvfb): the text one writes, the other reads
 // through the selection's protocol (SelectionRequest answered,
 // SelectionNotify read); the writer reads its own at once; ownership moves

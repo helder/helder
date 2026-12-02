@@ -1,16 +1,17 @@
-import helder.math.Quat;
+import helder.core.math.Quat;
 import haxe.Timer;
 import haxe.io.Bytes;
-import helder.math.Mat4;
-import helder.math.Vec3;
-import helder.math.Vec4;
-import helder.physics.*;
+import helder.core.math.Mat4;
+import helder.core.math.Vec3;
+import helder.core.math.Vec4;
+import helder.scene.physics.*;
 import helder.scene.Camera;
 import helder.scene.World;
 import helder.scene.Node as SceneNode;
 import helder.scene.math.*;
-import helder.text.*;
-import helder.ui.*;
+import helder.engine.text.*;
+import helder.engine.ui.*;
+import helder.app.ui.*;
 
 // The engine's workloads timed, with the collector's counters (GcStats):
 // text (shaping and layout, a long paragraph hyphenated or not, a
@@ -40,8 +41,8 @@ class Bench {
 			{name: "text.layout.mixed", runs: 200, run: () -> layoutAll(MIXED)},
 			{name: "text.layout.long", runs: 60, run: () -> layoutLong(null)},
 			{name: "text.layout.long.hyphens", runs: 60, setup: hyphensSetup, run: () -> layoutLong(Hyphenation.get("en"))},
-			{name: "text.hyphenator.en-us", runs: 40, run: () -> check += new Hyphenator(helder.text.hyphenation.EnUs.patterns()).left},
-			{name: "text.hyphenator.de-1996", runs: 20, run: () -> check += new Hyphenator(helder.text.hyphenation.De1996.patterns()).left},
+			{name: "text.hyphenator.en-us", runs: 40, run: () -> check += new Hyphenator(helder.engine.text.hyphenation.EnUs.patterns()).left},
+			{name: "text.hyphenator.de-1996", runs: 20, run: () -> check += new Hyphenator(helder.engine.text.hyphenation.De1996.patterns()).left},
 			{name: "text.atlas.cold", runs: 60, run: atlasCold},
 			{name: "text.atlas.warm", runs: 400, setup: atlasWarmSetup, run: atlasWarm},
 			// ui
@@ -144,7 +145,7 @@ class Bench {
 	static final LONG = [for (_ in 0...25) LATIN[0] + " " + LATIN[1] + " " + LATIN[2] + " "].join("");
 
 	static function hyphensSetup()
-		Hyphenation.add(helder.text.hyphenation.EnUs.patterns());
+		Hyphenation.add(helder.engine.text.hyphenation.EnUs.patterns());
 
 	static function layoutLong(h:Null<Hyphenator>) {
 		var l = new TextLayout(LONG, new FontSet(font, [], 16), 1.25, 480, null, 0, 0, 0, -1, Math.NaN, TextLayout.BREAK_WORD, h);

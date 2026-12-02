@@ -5,7 +5,7 @@
 # the newest iOS runtime and iPhone made, booted and deleted at the end)
 # `helder run --target ios -d <it>` (built, installed, launched, its output
 # followed from the files simctl writes it to until it ends) prints the
-# hello line; then the audio stream, helder.store's StoreKit, helder.os's
+# hello line; then the audio stream, helder.store's StoreKit, helder.app.os's
 # Folders. IOS_SUITE=smoke stops there (CI's pull
 # requests); the full suite (the default; CI's pushes to main and its
 # nightly) goes on: the assets, the screen,
@@ -85,7 +85,7 @@ check "store: HelderStore.framework loaded" $?
 grep -q "store: ok" "$out/store.txt"
 check "store: products and owned answered (StoreKit 2)" $?
 
-# helder.os.Folders (tests/os/FoldersCheck.hx): a folder of the app's
+# helder.app.os.Folders (tests/os/FoldersCheck.hx): a folder of the app's
 # Documents kept as a picked one is (a bookmark), resolved again, listed,
 # a file read, one deleted, forgotten: "folders: ok" (the picker itself
 # cannot be answered unattended).
@@ -96,7 +96,7 @@ check "folders: a bookmark kept and resolved, listed, read, deleted" $?
 
 [ "$suite" = full ] || exit $failed
 
-# The assets (tests/asset/Checksum.hx: helder.asset's files in the app's
+# The assets (tests/asset/Checksum.hx: helder.app.asset's files in the app's
 # assets/, sealed by CodeResources: the pack lane's codesign on a Mac
 # verifies the bundle), `helder run` prints each file's size and CRC-32,
 # an image's decoded pixels', the bundle's list: the lines of
@@ -144,7 +144,7 @@ kill $console > /dev/null 2>&1
 node tests/pack/screen.mjs "$out/screen.txt" ios
 check "the screen's lines (tests/pack/screen.mjs)" $?
 
-# helder.image on iOS (tests/image/SystemImageCheck.hx): helder's cases decoded by
+# helder.web.image on iOS (tests/image/SystemImageCheck.hx): helder's cases decoded by
 # ImageIO (SystemDecoder) and PNGs by helder, on the loop and as jobs; its
 # last line "images: N checks ok".
 "$helder" run tests/image/SystemImageCheck.hx --target ios -d "$udid" > "$out/images.txt" 2>&1
@@ -152,10 +152,10 @@ tail -20 "$out/images.txt"
 grep -q "images: .* checks ok" "$out/images.txt"
 check "images: the system's decoders" $?
 
-# helder.text on Core Text (tests/text/SystemTextCheck.hx): each script's
+# helder.engine.text on Core Text (tests/text/SystemTextCheck.hx): each script's
 # fallback face, Indic scripts shaped by the system; "system-text: all passed".
 "$helder" run tests/text/SystemTextCheck.hx --target ios -d "$udid" > "$out/text.txt" 2>&1
 tail -30 "$out/text.txt"
 grep -q "system-text: all passed" "$out/text.txt"
-check "system-text: Core Text behind helder.text" $?
+check "system-text: Core Text behind helder.engine.text" $?
 exit $failed

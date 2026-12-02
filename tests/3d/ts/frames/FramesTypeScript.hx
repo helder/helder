@@ -2,9 +2,9 @@ package frames;
 
 // tests/3d/ts/frames.ts's own module: FrameCheck, which draws a frame
 // headless and compares it (declared as helder's modules are:
-// helder.tsc.api.Modules; frame-check.d.ts generated, checked by the
+// helder.tools.tsc.api.Modules; frame-check.d.ts generated, checked by the
 // declarations lane)
 @:typescript("./frame-check", "frame-check.d.ts")
 @:typescript.classes(frames.FrameCheck)
-@:build(helder.tsc.api.Manifest.build())
+@:build(helder.tools.tsc.api.Manifest.build())
 class FramesTypeScript {}

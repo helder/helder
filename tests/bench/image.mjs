@@ -1,4 +1,4 @@
-// helder.image against vips (vips, vipsthumbnail: libvips' CLI) and Bun.Image
+// helder.web.image against vips (vips, vipsthumbnail: libvips' CLI) and Bun.Image
 // where they are installed, on the same files (the bench image lane): a table
 // in bin/bench/image.md. Each time the median of five runs; vips' and bun's
 // include their process start or file writes where noted.
@@ -40,6 +40,6 @@ console.log(JSON.stringify([
 ]));`;
 	for (const r of JSON.parse(execFileSync("bun", ["-e", script, jpg, png], { encoding: "utf8" }))) other.push({ ...r, tool: `Bun.Image (${execFileSync("bun", ["--version"], { encoding: "utf8" }).trim()})` });
 }
-const lines = ["| task | tool | ms |", "| --- | --- | ---: |", ...rows.map(r => `| ${r.task} | helder.image | ${r.ms} |`), ...other.map(r => `| ${r.task} | ${r.tool} | ${r.ms} |`)];
+const lines = ["| task | tool | ms |", "| --- | --- | ---: |", ...rows.map(r => `| ${r.task} | helder.web.image | ${r.ms} |`), ...other.map(r => `| ${r.task} | ${r.tool} | ${r.ms} |`)];
 writeFileSync("bin/bench/image.md", lines.join("\n") + "\n");
 console.log(lines.join("\n"));

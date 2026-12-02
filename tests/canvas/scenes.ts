@@ -1,6 +1,6 @@
-// The canvas lane's reference scenes: each drawn by helder.canvas's DOM
+// The canvas lane's reference scenes: each drawn by helder.engine.canvas's DOM
 // facade (render.ts, natively) and by Chromium's canvas (chrome.mjs, this
-// same file bundled with "helder/canvas" as the browser's own classes),
+// same file bundled with "helder/core" as the browser's own classes),
 // the two compared (compare.mjs). Code as written for the browser.
 import {Canvas, CanvasRenderingContext2D, Path2D, FontLibrary, DOMMatrix, ImageData, loadImage} from "helder/engine";
 

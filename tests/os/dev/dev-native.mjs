@@ -1,5 +1,5 @@
-// The dev loop natively (bun run test dev; tools/helder/cli/README.md, "The dev loop"): `hxmc dev` on a copy
-// of helder.ui's Counter example as a native program in a window (run under
+// The dev loop natively (bun run test dev; helder/tools/cli/README.md, "The dev loop"): `hxmc dev` on a copy
+// of helder.engine.ui's Counter example as a native program in a window (run under
 // Xvfb on Linux), its count printed, set to 3 on a cold start (as a click
 // would; a reload must bring it back, not set it again):
 // - an edit: the new build swapped in, the count still 3; on Linux (the dev
@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { roots } from '../../../tools/helder/cli/roots.mjs';
+import { roots } from '../../../helder/tools/cli/roots.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../../..');
@@ -38,7 +38,7 @@ fs.mkdirSync(path.join(work, 'app'), { recursive: true });
 const counter = path.join(work, 'app', 'Counter.hx');
 const original = fs.readFileSync(path.join(repo, 'tests/cli/counter/Counter.hx'), 'utf8');
 const v1 = original.replace('var count = signal(0);',
-	'var count = signal(0);\n\t\tif (!helder.dev.Hot.reloading) count(3);\n\t\teffect(() -> count(), v -> trace("v1 count=" + v + " pid=" + PID));')
+	'var count = signal(0);\n\t\tif (!helder.app.dev.Hot.reloading) count(3);\n\t\teffect(() -> count(), v -> trace("v1 count=" + v + " pid=" + PID));')
 	.replace('static function main() {', 'static var PID = Std.int((Sys.time() * 1000) % 1000000000);\n\n\tstatic function main() {');
 if (v1 === original) throw new Error('Counter.hx changed: its signal line is not found');
 fs.writeFileSync(counter, v1);
@@ -91,7 +91,7 @@ const pidOf = (l) => /pid=(\d+)/.exec(l)?.[1];
 // the dev host's window and process, as each build that takes it prints it
 // (Linux, Windows; on macOS the builds run in the host too, but print nothing of it)
 const hosted = process.platform === 'linux' || process.platform === 'win32';
-const hostWindows = () => lines.filter((l) => /^helder\.dev: the host's window /.test(l));
+const hostWindows = () => lines.filter((l) => /^helder\.app\.dev: the host's window /.test(l));
 const sameHost = (what) => {
 	if (!hosted) return;
 	const w = hostWindows();

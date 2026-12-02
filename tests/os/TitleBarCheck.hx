@@ -1,10 +1,10 @@
-import helder.os.*;
-import helder.os.TitleBar;
+import helder.app.os.*;
+import helder.app.os.TitleBar;
 import helder.platform.apple.objc.*;
 import hxmc.Platform;
 import hxmc.unsafe.*;
 
-// An inset title bar (helder.os's TitleBar) on the system's own window
+// An inset title bar (helder.app.os's TitleBar) on the system's own window
 // (`bun run test window`): the app's answer (Window.titlebarAt) and the
 // window's buttons where the system has them.
 // - macOS: the content under the title bar (a full-size content view, the
@@ -37,8 +37,8 @@ class TitleBarCheck {
 			if (step == 0) {
 				step = 1;
 				if (Platform.os() == 1) mac(window);
-				// (the hit tests sent on the window's thread, the main one: helder.os.OsThread)
-				if (Platform.os() == 2) helder.os.OsThread.run(() -> windows(window));
+				// (the hit tests sent on the window's thread, the main one: helder.app.os.OsThread)
+				if (Platform.os() == 2) helder.app.os.OsThread.run(() -> windows(window));
 				if (Platform.os() == 0 && !Std.isOfType(@:privateAccess window.native, helder.platform.linux.wayland.WaylandWindow)) x11(window);
 				window.resize(500, 320);
 			} else if (step == 1 && frames > 12) {

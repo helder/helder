@@ -1,9 +1,9 @@
-import helder.os.*;
+import helder.app.os.*;
 import helder.platform.linux.wayland.WaylandWindow;
-import helder.ui.UiWindow;
+import helder.app.ui.UiWindow;
 import hxmc.unsafe.*;
 
-// helder.os on Wayland (`bun run test wayland`: under a headless weston,
+// helder.app.os on Wayland (`bun run test wayland`: under a headless weston,
 // tests/os/wayland.sh): the back end chosen by WAYLAND_DISPLAY, a window
 // configured by the compositor, GL's frames through EGL on its wl_surface
 // read back (its background's colour), the buffer at the compositor's
@@ -24,7 +24,7 @@ class WaylandCheck {
 		var scale = Sys.args().length > 0 ? Std.parseInt(Sys.args()[0]) : 1;
 		check("Wayland chosen (WAYLAND_DISPLAY=" + Sys.getEnv("WAYLAND_DISPLAY") + ")", WaylandWindow.active());
 		var w = new UiWindow({title: "WaylandCheck", width: 320, height: 200});
-		w.background = helder.gfx.Color.rgb(0x2050A0);
+		w.background = helder.core.Color.rgb(0x2050A0);
 		var native:WaylandWindow = @:privateAccess w.window.native;
 		check("the surface: a wl_egl_window on the wl_display", w.window.surface.kind == Wayland && !w.window.surface.handle.isNull());
 		check("configured by the compositor", @:privateAccess native.configured);

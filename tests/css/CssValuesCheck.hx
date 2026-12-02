@@ -1,16 +1,16 @@
 import haxe.DynamicAccess;
-import helder.css.CssCascade;
-import helder.css.CssGrammars;
-import helder.dom.Dom;
-import helder.css.CssShorthands;
-import helder.css.CssTerm;
-import helder.css.CssValues;
+import helder.engine.css.CssCascade;
+import helder.engine.css.CssGrammars;
+import helder.engine.dom.Dom;
+import helder.engine.css.CssShorthands;
+import helder.engine.css.CssTerm;
+import helder.engine.css.CssValues;
 import sys.FileSystem;
 import sys.io.File;
 
 using StringTools;
 
-// helder.css's values against WPT's cases (fixtures/values.json) and
+// helder.engine.css's values against WPT's cases (fixtures/values.json) and
 // css-parsing-tests' colours (fixtures/colors), natively (bun run test css).
 // values-manifest.json sorts the cases that don't pass:
 //
@@ -34,9 +34,9 @@ using StringTools;
 // colour computed, or rejected where the expected is null.
 class CssValuesCheck {
 	// (each property's module, CssData's: the run time's table has none)
-	static final MODULES = [for (p in helder.css.CssData.properties) p.name => p.module];
+	static final MODULES = [for (p in helder.engine.css.CssData.properties) p.name => p.module];
 	// (and each one's initial value as webref writes it, prose too)
-	static final INITIALS = [for (p in helder.css.CssData.properties) p.name => p.initial];
+	static final INITIALS = [for (p in helder.engine.css.CssData.properties) p.name => p.initial];
 
 	static final here = "tests/css";
 	static final rows = new Array<{key:String, module:String, ok:Bool, why:String, want:String, skip:Null<String>}>();
@@ -136,7 +136,7 @@ class CssValuesCheck {
 		var target = doc.getElementById("target") ?? doc.body;
 		if (target == null) return null;
 		target.setAttribute("style", (target.getAttribute("style") ?? "") + ";" + prop + ": " + value);
-		var media:helder.css.CssMedia.CssMediaContext = {type: "screen", width: 800, height: 600};
+		var media:helder.engine.css.CssMedia.CssMediaContext = {type: "screen", width: 800, height: 600};
 		var style = CssCascade.styles(doc, {media: media}).computed(target);
 		var got = style.text(prop);
 		// (the same through #321's cascade, frozen: the row's property, and every longhand on a page's first row)
@@ -157,7 +157,7 @@ class CssValuesCheck {
 	static final RELATIVE = ~/\(\s*from\b|color-mix\(/i;
 	// (#321 had no logical properties: pages with them are left out)
 	static final LOGICAL = ~/(margin|padding|inset|border)-(block|inline)|(min-|max-|\b)(inline|block)-size|border-(start|end)-(start|end)-radius/;
-	static final LONGHANDS = [for (p in helder.css.CssData.properties) if (p.longhands.length == 0 && p.alias == null && !LOGICAL.match(p.name) && p.name != "all") p.name];
+	static final LONGHANDS = [for (p in helder.engine.css.CssData.properties) if (p.longhands.length == 0 && p.alias == null && !LOGICAL.match(p.name) && p.name != "all") p.name];
 	// (#321 zeroed a border's or outline's computed width under a none style; Borders 4 zeroes the used one)
 	static final ZEROED = ~/^(border-(top|right|bottom|left)-width|outline-width)$/;
 	static final parityPages = new Map<Int, Bool>();

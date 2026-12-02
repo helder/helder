@@ -17,22 +17,15 @@ try { pw = require('playwright'); } catch { pw = require(path.join(process.execP
 const here = path.dirname(fileURLToPath(import.meta.url)), repo = path.join(here, '../..'), at = (rel) => path.join(repo, helderFile(rel));
 const files = {
 	'/page.wasm': process.argv[2],
-	'/os/browser.mjs': at('os/browser.mjs'),
-	'/os/imports.mjs': at('os/imports.mjs'),
-	'/os/thread.mjs': at('os/thread.mjs'),
-	'/os/worker.mjs': at('os/worker.mjs'),
-	'/gfx/imports.mjs': at('gfx/imports.mjs'),
-	'/text/imports.mjs': at('text/imports.mjs'),
-	'/ui/imports.mjs': at('ui/imports.mjs'),
-	'/Inter.ttf': at('text/fonts/Inter.ttf'),
+	'/Inter.ttf': at('engine/text/fonts/Inter.ttf'),
 };
 const types = { '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.ttf': 'font/ttf' };
 const html = `<!doctype html><title>Web</title><body style="margin:0">
 <canvas id="c" style="width: 400px; height: 300px; display: block"></canvas>
 <script type="module">
-import { run } from './os/browser.mjs';
+import { run } from './app/os/browser.mjs';
 window.log = [];
-window.r = run('page.wasm', { imports: ['os', 'gfx', 'text', 'ui', 'async', 'canvas', 'media', 'jobs'].map((m) => m + '/imports.mjs'), canvas: 'c', gfx: 'webgl2',
+window.r = run('page.wasm', { imports: ['app/os', 'gfx', 'engine/text', 'engine/ui', 'core/async', 'engine/canvas', 'web/media', 'core/jobs'].map((m) => m + '/imports.mjs'), canvas: 'c', gfx: 'webgl2',
 	fonts: ['Inter.ttf'], stdout: (s) => window.log.push(s), stderr: (s) => window.log.push('stderr: ' + s) });
 </script>`;
 const server = createServer(async (req, res) => {

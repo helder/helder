@@ -1,6 +1,6 @@
 import helder.scene.World;
 import helder.scene.view.SceneRenderer;
-import helder.view.*;
+import helder.app.view.*;
 
 // A prop's value is checked against its type (SceneProps) when compiling.
 // expect: PropType.hx:10: characters

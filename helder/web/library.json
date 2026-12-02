@@ -1,0 +1,20 @@
+{
+  "name": "web",
+  "about": "the web's non-DOM APIs: http, images, media, crypto",
+  "uses": [
+    "app",
+    "core",
+    "engine",
+    "platform/android",
+    "platform/apple",
+    "platform/linux",
+    "platform/web",
+    "platform/windows",
+    "tools"
+  ],
+  "typescript": {
+    "packages": [
+      "helder.web.async.http"
+    ]
+  }
+}

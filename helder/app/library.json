@@ -1,0 +1,28 @@
+{
+  "name": "app",
+  "about": "the window and the page host, os's features, view, hot reload, assets",
+  "uses": [
+    "core",
+    "engine",
+    "gfx",
+    "platform/android",
+    "platform/apple",
+    "platform/headless",
+    "platform/linux",
+    "platform/web",
+    "platform/windows",
+    "tools",
+    "web"
+  ],
+  "typescript": {
+    "jsx": [
+      "base"
+    ],
+    "renderers": [
+      "helder.engine.ui.HtmlRenderer"
+    ],
+    "references": [
+      "helder/app/asset/imports.d.ts"
+    ]
+  }
+}

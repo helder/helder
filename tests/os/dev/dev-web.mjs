@@ -1,5 +1,5 @@
-// The dev loop in the browser (bun run test dev; tools/helder/cli/README.md, "The dev loop"): `hxmc dev` on a
-// copy of helder.ui's Counter example (tests/cli/counter/Counter.hx, with
+// The dev loop in the browser (bun run test dev; helder/tools/cli/README.md, "The dev loop"): `hxmc dev` on a
+// copy of helder.engine.ui's Counter example (tests/cli/counter/Counter.hx, with
 // a line printing its count), in headless Chromium:
 // - the counter clicked three times (its button in the canvas's ARIA mirror);
 // - an edit (the button's label, what it prints): the new build swapped in,
@@ -24,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { roots } from '../../../tools/helder/cli/roots.mjs';
+import { roots } from '../../../helder/tools/cli/roots.mjs';
 
 const require = createRequire(import.meta.url);
 let pw;

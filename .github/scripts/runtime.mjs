@@ -4,7 +4,7 @@
 // only runtime files it knows)
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { roots } from '../../tools/helder/cli/roots.mjs'
+import { roots } from '../../helder/tools/cli/roots.mjs'
 const files = []
 for (const root of roots('.')) for (const pkg of statSync(`${root}/helder`, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(`${root}/helder`) : []) {
   const dir = `${root}/helder/${pkg}`

@@ -1,9 +1,10 @@
 import helder.platform.apple.objc.*;
-import helder.ui.*;
-import helder.ui.UiWindow;
-import helder.view.*;
-import helder.view.graph.Graph.*;
-import helder.view.Flow.*;
+import helder.engine.ui.*;
+import helder.app.ui.*;
+import helder.app.ui.UiWindow;
+import helder.app.view.*;
+import helder.app.view.graph.Graph.*;
+import helder.app.view.Flow.*;
 import hxmc.unsafe.*;
 
 // A window's HTML in macOS's accessibility (MacAccess): a page of an HTML
@@ -41,7 +42,7 @@ class MacAccessCheck implements Markup {
 			<button onClick={() -> saved++}>Save</button>
 			<div role="checkbox" tabindex="0" aria-checked={() -> checked() ? "true" : "false"} onClick={() -> checked(c -> !c)}>Remember</div>
 			<div role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="1" aria-valuenow={() -> Std.string(volume())}
-				onKeyDown={(e:helder.dom.KeyboardEvent) -> if (e.key == "ArrowRight") volume(v -> Math.round(v * 10 + 1) / 10) else if (e.key == "ArrowLeft") volume(v -> Math.round(v * 10 - 1) / 10)}>volume</div>
+				onKeyDown={(e:helder.engine.dom.KeyboardEvent) -> if (e.key == "ArrowRight") volume(v -> Math.round(v * 10 + 1) / 10) else if (e.key == "ArrowLeft") volume(v -> Math.round(v * 10 - 1) / 10)}>volume</div>
 			<input aria-label="Name" placeholder="Name"/>
 		</div>, {title: "MacAccessCheck", width: 320, height: 240, ref: w -> checkTree(w, () -> saved, () -> checked.peek(), () -> volume.peek())});
 		Sys.println('MacAccessCheck: $checks checks' + (failed == 0 ? ", ok" : ', $failed FAILED'));
@@ -60,7 +61,7 @@ class MacAccessCheck implements Markup {
 		w.onFrame = () -> {
 			frames++;
 			// (assistive technology and the fields asking AppKit as the system does: on the main thread)
-			helder.os.OsThread.run(() -> switch step {
+			helder.app.os.OsThread.run(() -> switch step {
 					case 0:
 						var ma:Null<helder.platform.apple.MacAccess> = cast @:privateAccess w.adapter;
 						check("no tree before a question", ma != null && @:privateAccess ma.tree == null);

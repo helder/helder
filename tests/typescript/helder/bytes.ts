@@ -1,4 +1,4 @@
-// helder's bytes as typed arrays (helder/canvas): ImageData's data a
+// helder's bytes as typed arrays (helder/core): ImageData's data a
 // Uint8ClampedArray sharing its pixels (what the program writes there
 // putImageData draws), a new ImageData over a typed array's bytes,
 // toBuffer's file a Uint8Array.

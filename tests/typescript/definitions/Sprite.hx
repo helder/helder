@@ -1,7 +1,7 @@
 import helder.gfx.shader.ShaderMath.*;
-import helder.sprite.SpriteShader;
+import helder.scene.sprite.SpriteShader;
 
-// helder.sprite's shader as Haxe compiles it: sprite.ts prints the same.
+// helder.scene.sprite's shader as Haxe compiles it: sprite.ts prints the same.
 class Sprite {
 	static function main() {
 		Print.shader(SpriteShader);

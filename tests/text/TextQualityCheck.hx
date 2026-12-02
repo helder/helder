@@ -1,17 +1,17 @@
 import haxe.io.Bytes;
-import helder.image.png.PngDecoder;
-import helder.image.png.PngEncoder;
-import helder.text.*;
+import helder.web.image.png.PngDecoder;
+import helder.web.image.png.PngEncoder;
+import helder.engine.text.*;
 import sys.FileSystem;
 import sys.io.File;
 
 using StringTools;
 
-// The text-quality lane: helder.text's own engine against macOS's CoreText.
+// The text-quality lane: helder.engine.text's own engine against macOS's CoreText.
 // Sample strings (Inter Regular and Bold at seven sizes, DejaVu Sans at
 // three, a paragraph of Inter 16/26) laid out by helder's engine, drawn in
 // four inks on their pages (dark on light, light grey and near white on
-// dark, a mid blue on light), at 1x and 2x, the way helder.ui's Renderer
+// dark, a mid blue on light), at 1x and 2x, the way helder.engine.ui's Renderer
 // draws them (each glyph's coverage from the atlas, blended in sRGB-encoded
 // space over the page) in each font smoothing mode, and compared with
 // CoreText drawing the same glyphs at the same pens (CTFontDrawGlyphs
@@ -341,7 +341,7 @@ class TextQualityCheck {
 
 	static function report(rows:Array<Row>):String {
 		var b = new StringBuf();
-		b.add("# helder.text's engine against CoreText\n\n");
+		b.add("# helder.engine.text's engine against CoreText\n\n");
 		b.add("Sample rows (Inter Regular and Bold 9 to 32, DejaVu Sans 11 to 16) pooled by pixel, and the Inter 16/26 paragraph; ");
 		b.add("green channel, 0 to 255. weight: helder's ink over CoreText's (1 is the same); SSIM: mean of the rows' structural similarity; ");
 		b.add("|d|: the share of pixels off by 0, 1 to 2, 3 to 8, 9 to 32 and more.\n\n");

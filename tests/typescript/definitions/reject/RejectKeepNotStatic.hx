@@ -1,6 +1,6 @@
 // keep's key is static (in TypeScript: keep-not-static.ts).
 // expect: keep: key is not static
-import helder.dev.Keep;
+import helder.app.dev.Keep;
 
 class RejectKeepNotStatic {
 	static function main() {

@@ -8,15 +8,15 @@ using StringTools;
 
 class Os {
 	public static final LANES:Array<Lane> = [
-		{name: "app", about: "App.run turning helder.async's loop", run: app},
-		{name: "window", about: "helder.os's windows, menus, input methods and accessibility", run: window},
-		{name: "wayland", about: "helder.os on Wayland under a headless weston", run: wayland},
-		{name: "store", about: "macOS: helder.os.Purchases in an app bundle", run: store},
-		{name: "os", about: "helder.os Places and Trash", run: placesTrash},
+		{name: "app", about: "App.run turning helder.core.async's loop", run: app},
+		{name: "window", about: "helder.app.os's windows, menus, input methods and accessibility", run: window},
+		{name: "wayland", about: "helder.app.os on Wayland under a headless weston", run: wayland},
+		{name: "store", about: "macOS: helder.app.os.Purchases in an app bundle", run: store},
+		{name: "os", about: "helder.app.os Places and Trash", run: placesTrash},
 		{name: "system-images", about: "the system's image and media decoders", run: systemImages},
 		{name: "dbus", about: "the D-Bus client against a real dbus-daemon", run: dbus},
-		{name: "audio", about: "helder.os's audio back ends without speakers", run: audio},
-		{name: "audio-web", about: "WebAudio and helder.media on the web", run: audioWeb},
+		{name: "audio", about: "helder.app.os's audio back ends without speakers", run: audio},
+		{name: "audio-web", about: "WebAudio and helder.web.media on the web", run: audioWeb},
 		{name: "touch-web", about: "pointers, back and history in headless Chromium", run: touchWeb}
 	];
 
@@ -81,17 +81,17 @@ class Os {
 			args.push("bin/os/gradient.heic");
 		}
 		if (GFX_TARGET.startsWith("windows-") && !HOST.startsWith("windows-")) run("wine", [exe].concat(args)) else run(exe, args);
-		// (macOS: helder.media's decoders, VideoToolbox's and AudioToolbox's: tests/media/apple/MediaAppleCheck.hx)
+		// (macOS: helder.web.media's decoders, VideoToolbox's and AudioToolbox's: tests/media/apple/MediaAppleCheck.hx)
 		if (GFX_TARGET.startsWith("macos-") && HOST.startsWith("macos-")) {
 			native('bin/media/$GFX_TARGET/MediaAppleCheck', cps(["src", "tests/media/apple"]).concat(["-main", "MediaAppleCheck"]), GFX_TARGET);
 			run('bin/media/$GFX_TARGET/MediaAppleCheck', ["bin/media"]);
 		}
-		// (Windows: helder.media's decoders, Media Foundation's: tests/media/windows/MediaWindowsCheck.hx)
+		// (Windows: helder.web.media's decoders, Media Foundation's: tests/media/windows/MediaWindowsCheck.hx)
 		if (GFX_TARGET.startsWith("windows-") && HOST.startsWith("windows-")) {
 			native('bin/media/$GFX_TARGET/MediaWindowsCheck', cps(["src", "tests/media/windows"]).concat(["-main", "MediaWindowsCheck"]), GFX_TARGET);
 			run(exePath('bin/media/$GFX_TARGET/MediaWindowsCheck', GFX_TARGET), []);
 		}
-		// (Linux: helder.media's decoders, libavcodec's and VAAPI's: tests/media/linux/MediaLinuxCheck.hx)
+		// (Linux: helder.web.media's decoders, libavcodec's and VAAPI's: tests/media/linux/MediaLinuxCheck.hx)
 		if (GFX_TARGET.startsWith("linux-") && Sys.systemName() == "Linux") {
 			native('bin/media/$GFX_TARGET/MediaLinuxCheck', cps(["src", "tests/media/linux"]).concat(["-main", "MediaLinuxCheck"]), GFX_TARGET);
 			run('bin/media/$GFX_TARGET/MediaLinuxCheck', ["bin/media"]);
@@ -122,8 +122,8 @@ class Os {
 			mkdirs("bin/wayland/protocol");
 			run(TOOL, MARKUP.concat(cps(["src"])).concat(["--run", "helder.platform.linux.wayland.Scanner", "bin/wayland/protocol"].concat(WAYLAND_XML)));
 			for (f in FileSystem.readDirectory("bin/wayland/protocol"))
-				if (File.getContent('bin/wayland/protocol/$f') != File.getContent('src/platform/linux/helder/platform/linux/wayland/protocol/$f'))
-					throw new Failed('src/platform/linux/helder/platform/linux/wayland/protocol/$f differs from what the scanner makes of the system\'s XML (bin/wayland/protocol/$f)');
+				if (File.getContent('bin/wayland/protocol/$f') != File.getContent('helder/platform/linux/wayland/protocol/$f'))
+					throw new Failed('helder/platform/linux/wayland/protocol/$f differs from what the scanner makes of the system\'s XML (bin/wayland/protocol/$f)');
 			Sys.println("wayland: the bindings are the scanner's of the system's XML");
 		} else Sys.println("wayland: no wayland-protocols XML here: the bindings not compared");
 		if (!GFX_TARGET.startsWith("linux-")) {
@@ -148,7 +148,7 @@ class Os {
 		var settings = exePath('bin/os/$GFX_TARGET/SettingsCheck', GFX_TARGET);
 		if (Sys.systemName() == "Linux") shell('$XVFB -a $wine$settings') else run(settings, []);
 		// (a window drawn on the CPU, -D helder.soft: its frames shown by
-		// helder.os.Blit, read back from the window: GfxCheck's window mode;
+		// helder.app.os.Blit, read back from the window: GfxCheck's window mode;
 		// macOS: in a GUI session, the program on the main thread)
 		native('bin/os/$GFX_TARGET/GfxTestSoft', gfxCp().concat(["-main", "GfxCheck", "-D", "helder.soft"]), GFX_TARGET);
 		var soft = exePath('bin/os/$GFX_TARGET/GfxTestSoft', GFX_TARGET);

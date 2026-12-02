@@ -1,9 +1,9 @@
-import helder.os.Event;
+import helder.app.os.Event;
 import helder.scene.input.*;
 
 // helder.scene's step 4 so far (bun run test 3d: natively and as wasm32-wasi;
-// not on Eval: helder.os.Event names a Window):
-// InputMap from synthetic helder.os events: keys, mouse buttons, screen
+// not on Eval: helder.app.os.Event names a Window):
+// InputMap from synthetic helder.app.os events: keys, mouse buttons, screen
 // regions, key axes, presses within a step, rebinding.
 class InputCheck {
 	static var checks = 0;
@@ -19,7 +19,7 @@ class InputCheck {
 
 	static final e = new Event();
 
-	static function send(kind:helder.os.EventKind, key = 0, button = 0, x = 0, y = 0) {
+	static function send(kind:helder.app.os.EventKind, key = 0, button = 0, x = 0, y = 0) {
 		e.kind = kind;
 		e.key = key;
 		e.button = button;
@@ -76,15 +76,15 @@ class InputCheck {
 		var g = new InputMap();
 		g.bind("jump", PadButton(0)).bind("moveX", PadAxis(0, 1)).bind("moveY", PadAxis(1, -1));
 		var pressed = [for (b in 0...17) b == 0];
-		helder.os.Gamepads.set(1, pressed, [0.5, -1, 0, 0]);
+		helder.app.os.Gamepads.set(1, pressed, [0.5, -1, 0, 0]);
 		g.step();
-		check("a pad's button presses", g.pressed("jump") && g.held("jump") && helder.os.Gamepads.connected(1));
+		check("a pad's button presses", g.pressed("jump") && g.held("jump") && helder.app.os.Gamepads.connected(1));
 		check('a stick past its dead zone (${g.axis("moveX")}, ${g.axis("moveY")})', Math.abs(g.axis("moveX") - (0.5 - 0.15) / 0.85) < 1e-9 && g.axis("moveY") == 1);
-		helder.os.Gamepads.set(1, null, [0.1, 0, 0, 0]);
+		helder.app.os.Gamepads.set(1, null, [0.1, 0, 0, 0]);
 		g.step();
 		check("released, the stick at rest within the dead zone", g.released("jump") && !g.held("jump") && g.axis("moveX") == 0);
-		helder.os.Gamepads.set(1);
-		check("the pad given back", !helder.os.Gamepads.connected(1));
+		helder.app.os.Gamepads.set(1);
+		check("the pad given back", !helder.app.os.Gamepads.connected(1));
 		Sys.println('InputCheck: $checks checks, ' + (failed == 0 ? "ok" : '$failed FAILED'));
 		if (failed > 0) Sys.exit(1);
 	}

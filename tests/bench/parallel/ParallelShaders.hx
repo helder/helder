@@ -1,4 +1,4 @@
-import helder.math.*;
+import helder.core.math.*;
 import helder.gfx.shader.*;
 import helder.gfx.shader.ShaderMath.*;
 
@@ -6,7 +6,7 @@ import helder.gfx.shader.ShaderMath.*;
 // written once as a compute stage. The GPU runs it through compute(); the
 // CPU forms in ParallelKernels.hx are written by hand as the kernel
 // compiler would emit them from this same body (scalar, 4 lanes, chunks on
-// helder.jobs.Spread), over the same std430 bytes.
+// helder.core.jobs.Spread), over the same std430 bytes.
 @:structInit @:publicFields class Particle {
 	// xyz: where it is, w: carried (its age, its kind)
 	var pos:Vec4;

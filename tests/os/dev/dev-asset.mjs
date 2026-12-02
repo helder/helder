@@ -1,6 +1,6 @@
 // helder dev's asset reload in the browser (the dev lane): `helder dev
 // app/Swatch.hx --target web` (tests/cli/swatch: an image and a text loaded
-// by path, helder.asset) in headless Chromium; a new PNG written over the
+// by path, helder.app.asset) in headless Chromium; a new PNG written over the
 // image is sent to the page ({"type":"asset"}), which hands the key to the
 // running module: it fetches /__hxmc/assets/swatch.png and puts the new
 // pixels in the same Image (its line in the page's log says so), with no

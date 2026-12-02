@@ -1,5 +1,5 @@
 // A TypeScript build writes helder's declaration files again when its stamp is
-// stale (helder.tsc.Generator): on a copy of src (HELDER_SRC) and a cache
+// stale (helder.tools.tsc.Generator): on a copy of src (HELDER_SRC) and a cache
 // of its own (HELDER_CACHE), a program built after an edit of a Haxe comment
 // the declarations print sees it in helder/app's (in the cache); a build with
 // nothing changed writes nothing; one linked into node_modules (apps/tables')
@@ -11,7 +11,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 
-const built = spawnSync(process.execPath, ['tools/helder/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']});
+const built = spawnSync(process.execPath, ['helder/tools/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']});
 if (built.status !== 0) process.exit(1);
 const compiler = built.stdout.trim();
 const work = path.resolve(`bin/typescript/stamp-${process.pid}`);
@@ -19,13 +19,12 @@ fs.rmSync(work, {recursive: true, force: true});
 fs.mkdirSync(work, {recursive: true});
 const cache = `${work}/cache`, main = `${work}/main.ts`;
 fs.writeFileSync(main, 'console.log("hello")\n');
-// (every root package.json's haxe.classPath lists, by its first directory)
-const tops = new Set(JSON.parse(fs.readFileSync('package.json', 'utf8')).haxe.classPath.map((c) => c.split('/')[0]));
-for (const d of [...tops, 'package.json']) fs.cpSync(d, `${work}/repo/${d}`, {recursive: true});
+// (helder's libraries and its package.json)
+for (const d of ['helder', 'package.json']) fs.cpSync(d, `${work}/repo/${d}`, {recursive: true});
 
-const doc = 'src/app/helder/view/Script.hx';
+const doc = 'helder/app/view/Script.hx';
 function edit(src, from, to) {
-	const f = `${src}/${doc.slice(4)}`;
+	const f = `${src}/${doc}`;
 	fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(from, to));
 }
 function build(src) {
@@ -40,7 +39,7 @@ const text = () => fs.readFileSync(app(), 'utf8');
 const mtime = () => fs.statSync(app()).mtimeMs;
 
 try {
-	const src = `${work}/repo/src`;
+	const src = `${work}/repo`;
 	// (no stamp: written, the same files)
 	build(src);
 	assert.equal(stamps().length, 1, 'a stamp written');
@@ -58,17 +57,17 @@ try {
 	fs.mkdirSync(`${work}/app/node_modules`, {recursive: true});
 	fs.symlinkSync(`${work}/repo`, `${work}/app/node_modules/helder`, 'dir');
 	edit(src, 'what it reads (edited),', 'what it reads (linked),');
-	build(`${work}/app/node_modules/helder/src`);
+	build(`${work}/app/node_modules/helder`);
 	assert.match(text(), /what it reads \(linked\),/, 'written through a link');
 	fs.rmSync(`${work}/app/node_modules/helder`);
 	// (installed: under node_modules, never written)
 	fs.mkdirSync(`${work}/pkg/node_modules`, {recursive: true});
 	fs.renameSync(`${work}/repo`, `${work}/pkg/node_modules/helder`);
-	const installed = `${work}/pkg/node_modules/helder/src`;
+	const installed = `${work}/pkg/node_modules/helder`;
 	edit(installed, 'what it reads (linked),', 'what it reads (installed),');
 	build(installed);
 	assert.match(text(), /what it reads \(installed\),/, 'a package installed: its declarations written into the cache');
-	assert.ok(!fs.existsSync(`${installed}/app/haxe.d.ts`), 'nothing written into the package');
+	assert.ok(!fs.existsSync(`${installed}/helder/app/haxe.d.ts`), 'nothing written into the package');
 	console.log('PASS declarations (stale: written again; fresh: untouched; linked: written; installed: into the cache, not the package)');
 } finally {
 	fs.rmSync(work, {recursive: true, force: true});

@@ -1,8 +1,8 @@
 package view.graph;
 
-import helder.view.graph.Awaitable;
-import helder.view.graph.Compute;
-import helder.view.graph.Graph.*;
+import helder.app.view.graph.Awaitable;
+import helder.app.view.graph.Compute;
+import helder.app.view.graph.Graph.*;
 
 // Async helpers for the ported async tests: Solid's promises, deferreds,
 // fetchers and fake timers as Laters answered by hand. An answer lands at

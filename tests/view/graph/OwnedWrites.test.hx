@@ -1,7 +1,7 @@
 package view.graph;
 
-import helder.test.Test;
-import helder.view.graph.Graph.*;
+import helder.tools.test.Test;
+import helder.app.view.graph.Graph.*;
 
 // owned-scope-write-guard.test.ts (the signal setter)
 private function make():Void->Void {

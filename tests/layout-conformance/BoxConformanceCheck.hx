@@ -1,10 +1,10 @@
 import haxe.DynamicAccess;
 import haxe.Json;
-import helder.dom.Dom;
-import helder.dom.Element;
-import helder.ui.box.DocumentView;
-import helder.ui.box.FontMatch;
-import helder.ui.box.Fragments;
+import helder.engine.dom.Dom;
+import helder.engine.dom.Element;
+import helder.engine.ui.box.DocumentView;
+import helder.engine.ui.box.FontMatch;
+import helder.engine.ui.box.Fragments;
 import sys.FileSystem;
 import sys.io.File;
 
@@ -18,7 +18,7 @@ using StringTools;
 // DocumentView, each node's border box compared, x and y from its
 // parent's, within TOLERANCE pixels. All four variants: box-sizing and
 // direction are CSS's here. box-manifest.json gates them as
-// manifest.json does helder.ui's: a case is required unless pending says
+// manifest.json does helder.engine.ui's: a case is required unless pending says
 // why; a pending one that passes fails the run too, until BLESS=1.
 // SHOW=1 prints each case that fails.
 //
@@ -29,7 +29,7 @@ class BoxConformanceCheck {
 	static final VARIANTS = ["border-box-ltr", "border-box-rtl", "content-box-ltr", "content-box-rtl"];
 
 	static function main() {
-		helder.text.Shaping.engine = helder.text.Shaping.HELDER;
+		helder.engine.text.Shaping.engine = helder.engine.text.Shaping.HELDER;
 		var filters = Sys.args();
 		var bless = Sys.getEnv("BLESS") == "1";
 		// (SHOW=1: each case that fails, and how)
@@ -118,7 +118,7 @@ class BoxConformanceCheck {
 		view.layout(100000, 100000);
 		var frags = view.fragments;
 		function boxOf(el:Element):Int {
-			for (k in 0...frags.count) if (frags.kind(k) == Fragments.BOX && helder.ui.box.BoxTree.nodeOf(frags.box(k)) == el && boxIn(frags, k, view.root)) return k;
+			for (k in 0...frags.count) if (frags.kind(k) == Fragments.BOX && helder.engine.ui.box.BoxTree.nodeOf(frags.box(k)) == el && boxIn(frags, k, view.root)) return k;
 			return -1;
 		}
 		var want:Array<Array<Float>> = Reflect.field(f.variants, variant);

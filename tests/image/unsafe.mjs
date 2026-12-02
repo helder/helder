@@ -1,7 +1,7 @@
-// Every use of hxmc.unsafe in helder.image (src/web/helder/image/*.hx, the
+// Every use of hxmc.unsafe in helder.web.image (helder/web/image/*.hx, the
 // system decoders it uses, src/helder/platform/*/ImageDecoder.hx, and the
 // two files that hand its images to the GPU and the browser:
-// src/app/helder/asset/ImageAsset.hx, src/gfx/helder/gfx/ImageTexture.hx) against
+// helder/app/asset/ImageAsset.hx, helder/gfx/ImageTexture.hx) against
 // the reviewed list, tests/image/unsafe.txt (the image lane). A new use, or
 // one gone from the code but still listed, fails: the list is reviewed
 // with the change that edits it.
@@ -11,12 +11,12 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const files = [
-	...readdirSync("src/web/helder/image", { recursive: true }).filter(f => f.endsWith(".hx") && !f.endsWith(".test.hx")).sort().map(f => `src/web/helder/image/${f}`),
-	"src/core/helder/compress/Inflate.hx",
-	"src/platform/apple/helder/platform/apple/ImageDecoder.hx",
-	"src/platform/android/helder/platform/android/ImageDecoder.hx",
-	"src/app/helder/asset/ImageAsset.hx",
-	"src/gfx/helder/gfx/ImageTexture.hx",
+	...readdirSync("helder/web/image", { recursive: true }).filter(f => f.endsWith(".hx") && !f.endsWith(".test.hx")).sort().map(f => `helder/web/image/${f}`),
+	"helder/core/compress/Inflate.hx",
+	"helder/platform/apple/ImageDecoder.hx",
+	"helder/platform/android/ImageDecoder.hx",
+	"helder/app/asset/ImageAsset.hx",
+	"helder/gfx/ImageTexture.hx",
 ];
 const found = [];
 for (const f of files)
@@ -48,7 +48,7 @@ if (added.length + gone.length > 0) {
 	console.log(`unsafe: ${listPath} differs from the code (review the change; --write rewrites the list)`);
 	process.exit(1);
 }
-console.log(`unsafe: ${found.length} uses of hxmc.unsafe in helder.image, each reviewed (${listPath})`);
+console.log(`unsafe: ${found.length} uses of hxmc.unsafe in helder.web.image, each reviewed (${listPath})`);
 
 // The decoders read their input through ByteReader only (every read checked
 // against the file's end): a Bytes read (get, getString, getInt32...,
@@ -66,11 +66,11 @@ const own = {
 };
 let raw = 0;
 for (const [f, names] of Object.entries(own))
-	readFileSync(`src/web/helder/image/${f}`, "utf8").split("\n").forEach((line, i) => {
+	readFileSync(`helder/web/image/${f}`, "utf8").split("\n").forEach((line, i) => {
 		const code = line.replace(/\/\/.*$/, "");
 		for (const m of code.matchAll(/([A-Za-z_0-9.]+)\.(get|getString|getInt32|getUInt16|getInt64|getFloat|getDouble|addBytes|blit)\(/g))
 			if (!names.includes(m[1])) {
-				console.log(`reads: src/web/helder/image/${f}:${i + 1}: ${m[1]}.${m[2]}: not through ByteReader`);
+				console.log(`reads: helder/web/image/${f}:${i + 1}: ${m[1]}.${m[2]}: not through ByteReader`);
 				raw++;
 			}
 	});

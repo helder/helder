@@ -1,11 +1,11 @@
 import haxe.io.Bytes;
 import haxe.Json;
-import helder.text.*;
-import helder.text.GlyphPipeline;
+import helder.engine.text.*;
+import helder.engine.text.GlyphPipeline;
 
 using StringTools;
 
-// helder.text's CoreGraphics glyph pipeline (GlyphPipeline) against
+// helder.engine.text's CoreGraphics glyph pipeline (GlyphPipeline) against
 // CoreGraphics' own output, captured on macOS 15.3 (24D60) by Rune
 // (github.com/anomalyco/rune, MIT; tests/text/coretext/README.md): the
 // dilation radius against the native luminance sweep, dilated paths

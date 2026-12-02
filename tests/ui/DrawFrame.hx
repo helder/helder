@@ -1,16 +1,18 @@
-import helder.math.Vec4;
+import helder.core.math.Vec4;
 import haxe.io.Bytes;
-import helder.ui.*;
-import helder.ui.draw.soft.SoftCanvas;
+import helder.engine.ui.*;
+import helder.app.ui.*;
+import helder.engine.ui.draw.soft.SoftCanvas;
 #if !helder.soft
 import helder.gfx.*;
-import helder.ui.draw.Renderer;
+import helder.core.*;
+import helder.engine.ui.draw.Renderer;
 #end
 
 // What the image tests draw a Ui with, headless, and read back (RGBA8,
 // rows top to bottom): the GPU (a headless device, the Renderer: Mesa's
 // llvmpipe on Linux, Metal on macOS), or the CPU's canvas
-// (helder.ui.draw.soft) with HELDER_SOFT=1 or in a -D helder.soft build,
+// (helder.engine.ui.draw.soft) with HELDER_SOFT=1 or in a -D helder.soft build,
 // which links no GPU. One a program, its device and renderer (or canvas)
 // kept from frame to frame, as a window keeps them.
 class DrawFrame {
@@ -35,7 +37,7 @@ class DrawFrame {
 			renderer = null;
 		} else {
 			soft = null;
-			device = Device.create(helder.os.Surface.headless(width, height));
+			device = Device.create(helder.app.os.Surface.headless(width, height));
 			renderer = new Renderer(device);
 		}
 		#end
@@ -80,11 +82,11 @@ class DrawFrame {
 	// the ui painted on background (opaque), its pixels read into out (a new buffer when not given)
 	public static final PHASES = [0.0, 0.0, 0.0];
 
-	public function draw(page:Page, ?out:Bytes, background:helder.gfx.Color = helder.gfx.Color.WHITE):Bytes
+	public function draw(page:Page, ?out:Bytes, background:helder.core.Color = helder.core.Color.WHITE):Bytes
 		return paint(c -> page.paint(c), out, background);
 
 	// what f draws on a canvas, the same way
-	public function paint(f:Canvas->Void, ?out:Bytes, background:helder.gfx.Color = helder.gfx.Color.WHITE):Bytes {
+	public function paint(f:Canvas->Void, ?out:Bytes, background:helder.core.Color = helder.core.Color.WHITE):Bytes {
 		var pixels = out ?? Bytes.alloc(width * height * 4);
 		if (soft != null) {
 			soft.begin(width, height, background);

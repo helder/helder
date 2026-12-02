@@ -5,7 +5,7 @@ import {Server} from '../typescript/fuzz/Server.mjs'
 import {execute} from '../typescript/fuzz/Runner.mjs'
 
 // WPT's testharness.js tests of the DOM's API (dom/, uievents/,
-// pointerevents/) against helder.dom, through helder's TypeScript frontend
+// pointerevents/) against helder.engine.dom, through helder's TypeScript frontend
 // as plain JavaScript, natively: the checkout in bin/wpt (tests/css/import-wpt.mjs
 // --checkout); manifest.json the gate (README.md).
 //
@@ -37,7 +37,7 @@ const runnable = files.filter(f => !f.skip && (!filters.length || filters.some(x
 console.log(`dom-api: ${files.length} test files, ${skipped.size} out of scope, ${runnable.length} to run`)
 
 fs.mkdirSync(work, {recursive: true})
-const built = spawnSync(process.execPath, ['tools/helder/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
+const built = spawnSync(process.execPath, ['helder/tools/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
 if (built.status !== 0) process.exit(1)
 const server = await Server.start(built.stdout.trim(), process.cwd())
 const t0 = Date.now()

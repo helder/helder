@@ -1,6 +1,6 @@
 package markup;
 
-import helder.view.View;
+import helder.app.view.View;
 
 // Components as module-level functions, no `implements Markup`: the CLI
 // compiles markup in any function of the project (view's README, Markup).

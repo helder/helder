@@ -1,6 +1,7 @@
 import haxe.Timer;
-import helder.os.*;
-import helder.ui.*;
+import helder.app.os.*;
+import helder.engine.ui.*;
+import helder.app.ui.*;
 import sys.FileSystem;
 import sys.io.File;
 
@@ -19,7 +20,7 @@ using StringTools;
 class PerfWindow {
 	static inline var STALL = 30.0;
 	// (between phases: the program idle, as between a person's interactions, long enough for a glide to end and
-	// the idle program's full collection, helder.os.App's)
+	// the idle program's full collection, helder.app.os.App's)
 	static inline var IDLE = 2.0;
 	static var last = Timer.stamp();
 	static var phaseName = "load";
@@ -39,12 +40,12 @@ class PerfWindow {
 		};
 		o.image = (u:String) -> {
 			var f = local(u);
-			f == null ? null : try helder.image.Image.decode(File.getBytes(f)).toBitmap() catch (_:Dynamic) null;
+			f == null ? null : try helder.web.image.Image.decode(File.getBytes(f)).toBitmap() catch (_:Dynamic) null;
 		};
 		// (the files decoded off the loop's thread, as a browser's are: ImageDecodes)
-		o.imageLater = (u:String, done:Null<helder.canvas.Bitmap>->Void) -> {
+		o.imageLater = (u:String, done:Null<helder.core.Bitmap>->Void) -> {
 			var f = local(u);
-			f == null ? null : helder.ui.box.ImageDecodes.start(File.getBytes(f), done);
+			f == null ? null : helder.engine.ui.box.ImageDecodes.start(File.getBytes(f), done);
 		};
 		o.font = (u:String) -> {
 			var f = local(u);
@@ -60,7 +61,7 @@ class PerfWindow {
 		var page = w.page, out:Dynamic = {page: haxe.io.Path.withoutDirectory(dir), scale: w.scale, phases: {}};
 		var t0 = Timer.stamp(), gc0 = hxmc.GcStats.collections(), records0 = recordCount(), alloc0 = hxmc.GcStats.bytesAllocated();
 		// (parsed once, its tree taken in whole, as a browser's parser builds the document it shows)
-		var doc = page.document, parsed = helder.dom.Dom.parse(html);
+		var doc = page.document, parsed = helder.engine.dom.Dom.parse(html);
 		// (its mode the parser's: quirks where it has no doctype)
 		@:privateAccess doc.mode = parsed.mode;
 		doc.documentElement.replaceWith(doc.adoptNode(parsed.documentElement));
@@ -75,7 +76,7 @@ class PerfWindow {
 			last = Timer.stamp();
 		}
 		// (its images decoded too, as a browser's load waits for them: ImageDecodes' posts taken)
-		var loop = helder.async.Loop.current();
+		var loop = helder.core.async.Loop.current();
 		if (!early) {
 			loop.settle();
 			loop.turn(0);
