@@ -84,7 +84,8 @@ class Frame {
 	// a generator's or an async function's: its object, and how it stopped last
 	public var gen:Dynamic = null;
 	public var started = false;
-	public var awaiting = false;
+	// (0 an await, 1 a yield, 2 a yield*)
+	public var stopped = 0;
 	public function new(fn:JsFunction, c:Closure, locals:Array<Dynamic>, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
 		this.fn = fn;
 		this.c = c;
@@ -153,9 +154,15 @@ class Run {
 			f.started = true;
 			return mode == 1 ? exec(f, true, sent) : exec(f, false, null);
 		}
+		if (f.stopped == 2) {
+			// (a yield*'s: the code after it gives next, return and throw to the inner iterator)
+			f.stack[f.sp - 1] = sent;
+			f.stack[f.sp++] = (mode == 0 ? 0.0 : mode == 2 ? 1.0 : 2.0);
+			return exec(f, false, null);
+		}
 		if (mode == 1) return exec(f, true, sent);
 		f.stack[f.sp - 1] = sent;
-		if (!f.awaiting) f.stack[f.sp++] = mode == 2;
+		if (f.stopped == 1) f.stack[f.sp++] = mode == 2;
 		return exec(f, false, null);
 	}
 
@@ -253,6 +260,74 @@ class Run {
 			if (Lib.has(e.obj, k)) return k;
 		}
 		return UNINIT;
+	}
+
+	// an iterator's next value, or UNINIT where it is over; an iterator that
+	// ended or threw is undefined on the stack from then on: not closed again
+	static function iterNext(stack:Array<Dynamic>, at:Int):Dynamic {
+		var it = stack[at];
+		try {
+			var r = Lib.call(stack[at + 1], it, []);
+			if (!Lib.isObject(r)) Lib.error("TypeError", "Iterator result " + Seed.text(r) + " is not an object");
+			if (Seed.truth(Lib.getNamed(r, "done"))) {
+				stack[at] = Lib.undef();
+				return UNINIT;
+			}
+			return Lib.getNamed(r, "value");
+		} catch (e:Dynamic) {
+			stack[at] = Lib.undef();
+			throw e;
+		}
+	}
+
+	static var brands = 0;
+	static inline var BRAND = "\x00#brand@";
+
+	static function privateSymbol(name:String):String return "\x00" + name + "@" + (brands++);
+
+	// a class's brand, kept on the object its private methods are defined with (its prototype, or itself)
+	static function brandOf(home:Dynamic, make:Bool):String {
+		if (Lib.isObject(home) && Lib.privateHas(home, BRAND)) return Lib.privateGet(home, BRAND);
+		if (!make) return null;
+		var key = privateSymbol("#brand");
+		Lib.privateDefine(home, BRAND, key, 3);
+		return key;
+	}
+
+	static function addBrand(obj:Dynamic, home:Dynamic) {
+		var key = brandOf(home, true);
+		if (obj == null) return;
+		if (Lib.privateHas(obj, key)) Lib.error("TypeError", "Cannot initialize private methods of class twice on the same object");
+		Lib.privateDefine(obj, key, true, 3);
+	}
+
+	static function hasBrand(obj:Dynamic, fn:Dynamic):Bool {
+		var c:Closure = (fn : JsFunction).code;
+		var key = brandOf(c.home, false);
+		return key != null && Lib.isObject(obj) && Lib.privateHas(obj, key);
+	}
+
+	static function defineClass(f:Frame, parent:Dynamic, b:Code, name:String, heritage:Bool):JsFunction {
+		var protoParent:JsObject = Builtins.ObjectProto, ctorParent:JsObject = Builtins.FunctionProto;
+		if (heritage) {
+			if (parent == null) protoParent = null;
+			else {
+				if (!Lib.isConstructor(parent)) Lib.error("TypeError", "Class extends value " + Lib.describe(parent) + " is not a constructor or null");
+				var pp:Dynamic = Lib.get(parent, "prototype");
+				if (pp != null && !Lib.isObject(pp)) Lib.error("TypeError", "Class extends value does not have valid prototype property " + Seed.text(pp));
+				protoParent = pp;
+				ctorParent = parent;
+			}
+		}
+		var ctor = closure(b, f);
+		ctor.proto = ctorParent;
+		ctor.name = name;
+		ctor.parent = heritage && parent != null ? parent : null;
+		var proto = new JsObject(protoParent);
+		proto.setOwn("constructor", ctor, Attr.HIDDEN);
+		ctor.setOwn("prototype", proto, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
+		(ctor.code : Closure).home = proto;
+		return ctor;
 	}
 
 	static function slice(stack:Array<Dynamic>, from:Int, n:Int):Array<Dynamic> return [for (i in from...from + n) stack[i]];
@@ -644,16 +719,89 @@ class Run {
 							stack[sp++] = Lib.getNamed(it, "next");
 							stack[sp++] = ITER_MARK;
 						case Op.for_of_next:
-							var off = code[pc++];
-							var r = Lib.call(stack[sp - 2 - off], stack[sp - 3 - off], []);
-							if (!Lib.isObject(r)) Lib.error("TypeError", "Iterator result " + Seed.text(r) + " is not an object");
-							if (Seed.truth(Lib.getNamed(r, "done"))) {
+							var v = iterNext(stack, sp - 3 - code[pc++]);
+							if (v == UNINIT) {
 								stack[sp++] = u;
 								stack[sp++] = true;
 							} else {
-								stack[sp++] = Lib.getNamed(r, "value");
+								stack[sp++] = v;
 								stack[sp++] = false;
 							}
+						case Op.for_await_of_start:
+							var it = Promises.asyncIterator(stack[sp - 1]);
+							stack[sp - 1] = it;
+							stack[sp++] = Lib.getNamed(it, "next");
+							stack[sp++] = ITER_MARK;
+						case Op.for_await_of_next:
+							stack[sp] = Lib.call(stack[sp - 2], stack[sp - 3], []);
+							sp++;
+						case Op.iterator_get_value_done:
+							var r:Dynamic = stack[sp - 1];
+							if (!Lib.isObject(r)) Lib.error("TypeError", "Iterator result " + Seed.text(r) + " is not an object");
+							var done = Seed.truth(Lib.getNamed(r, "done"));
+							stack[sp - 1] = done ? u : Lib.getNamed(r, "value");
+							stack[sp++] = done;
+						case Op.iterator_next:
+							// iter next _ value -> iter next _ result
+							stack[sp - 1] = Lib.call(stack[sp - 3], stack[sp - 4], [stack[sp - 1]]);
+						case Op.iterator_call:
+							// iter next _ value -> iter next _ result, whether there was no such method
+							var flags = code[pc++];
+							var method:Dynamic = Lib.getNamed(stack[sp - 4], flags & 1 != 0 ? "throw" : "return");
+							if (method == null || Lib.same(method, u)) stack[sp++] = true;
+							else {
+								stack[sp - 1] = Lib.call(method, stack[sp - 4], flags & 2 != 0 ? [] : [stack[sp - 1]]);
+								stack[sp++] = false;
+							}
+						case Op.yield_star:
+							// (the inner result's value: the generator makes its own result of it)
+							var v = Lib.getNamed(stack[sp - 1], "value");
+							f.pc = pc;
+							f.sp = sp;
+							f.stopped = 2;
+							Async.suspend(f.gen, 0, 0, "");
+							return v;
+						case Op.async_yield_star:
+							f.pc = pc;
+							f.sp = sp;
+							f.stopped = 2;
+							Async.suspend(f.gen, 0, 0, "");
+							return stack[sp - 1];
+						case Op.to_string:
+							var v:Dynamic = stack[sp - 1];
+							if (!Std.isOfType(v, String)) stack[sp - 1] = Seed.text(v);
+						case Op.private_symbol:
+							stack[sp++] = privateSymbol(consts[code[pc++]]);
+						case Op.get_private_field:
+							sp--;
+							stack[sp - 1] = Lib.privateGet(stack[sp - 1], stack[sp]);
+						case Op.put_private_field:
+							// obj value key ->
+							sp -= 3;
+							Lib.privateSet(stack[sp], stack[sp + 2], stack[sp + 1]);
+						case Op.define_private_field:
+							// obj key value -> obj
+							sp -= 2;
+							Lib.privateDefine(stack[sp - 1], stack[sp], stack[sp + 1], 0);
+						case Op.private_in:
+							// obj key -> whether it has it (a method or an accessor: its class's brand)
+							sp--;
+							var o:Dynamic = stack[sp - 1], k:Dynamic = stack[sp];
+							if (!Lib.isObject(o)) Lib.error("TypeError", "Cannot use 'in' operator to search for a private member in " + Seed.text(o));
+							stack[sp - 1] = Std.isOfType(k, JsFunction) ? hasBrand(o, k) : Lib.privateHas(o, k);
+						case Op.add_brand:
+							sp -= 2;
+							addBrand(stack[sp], stack[sp + 1]);
+						case Op.check_brand:
+							if (!hasBrand(stack[sp - 2], stack[sp - 1])) Lib.error("TypeError", "Receiver must be an instance of the class that declares the private member");
+						case Op.define_class | Op.define_class_computed:
+							// parent code -> constructor prototype (computed: the name's key under them)
+							var computed = code[pc - 1] == Op.define_class_computed;
+							var name:String = computed ? Symbols.functionName(Lib.key(stack[sp - 3])) : consts[code[pc]];
+							var ctor = defineClass(f, stack[sp - 2], stack[sp - 1], name, code[pc + 1] & 1 != 0);
+							pc += 2;
+							stack[sp - 2] = ctor;
+							stack[sp - 1] = ctor.getOwn("prototype");
 						case Op.iterator_check_object:
 							if (!Lib.isObject(stack[sp - 1])) Lib.error("TypeError", "Iterator result " + Seed.text(stack[sp - 1]) + " is not an object");
 						case Op.iterator_close:
@@ -799,13 +947,13 @@ class Run {
 						case Op.yield_:
 							f.pc = pc;
 							f.sp = sp;
-							f.awaiting = false;
+							f.stopped = 1;
 							Async.suspend(f.gen, 0, 0, "");
 							return stack[sp - 1];
 						case Op.await_:
 							f.pc = pc;
 							f.sp = sp;
-							f.awaiting = true;
+							f.stopped = 0;
 							Async.suspend(f.gen, 0, 1, "");
 							return stack[sp - 1];
 						case var op:

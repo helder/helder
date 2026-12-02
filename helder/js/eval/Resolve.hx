@@ -280,6 +280,99 @@ class Resolve {
 		out.push(ci);
 	}
 
+	// a private name's variable, in this function or one around it: its
+	// kind, and in `privateRef`/`privateIdx` where it is
+	static var privateRef = false;
+	static var privateIdx = 0;
+	static function findPrivate(s:FunctionDef, name:String, scopeLevel:Int):Int {
+		var fd = s, isRef = false;
+		while (true) {
+			var idx = fd.scopes[scopeLevel].first;
+			while (idx >= 0) {
+				if (fd.vars[idx].name == name) break;
+				idx = fd.vars[idx].scopeNext;
+			}
+			if (idx >= 0) {
+				var vd = fd.vars[idx];
+				if (isRef) {
+					vd.isCaptured = true;
+					idx = closureVar(s, fd, true, false, idx, name, true, true, VarKind.NORMAL);
+				}
+				privateRef = isRef;
+				privateIdx = idx;
+				return vd.kind;
+			}
+			scopeLevel = fd.parentScopeLevel;
+			if (fd.parent == null) return Lib.error("SyntaxError", "undefined private field '" + name + "'");
+			fd = fd.parent;
+			isRef = true;
+		}
+	}
+
+	static function getPrivate(s:FunctionDef, out:Array<Int>) {
+		if (privateRef) {
+			out.push(Op.get_var_ref);
+			out.push(privateIdx);
+		} else {
+			out.push(captured(s, privateIdx) ? Op.get_cell : Op.get_loc);
+			out.push(slot(s, privateIdx));
+		}
+	}
+
+	// obj.#x read, written and tested: a field by its key, a method or an accessor by its class's brand
+	static function privateField(s:FunctionDef, out:Array<Int>, nameIdx:Int, scopeLevel:Int, op:Int) {
+		var name:String = s.consts[nameIdx];
+		var kind = findPrivate(s, name, scopeLevel);
+		inline function readOnly() {
+			out.push(Op.throw_error);
+			out.push(nameIdx);
+			out.push(0);
+		}
+		switch op {
+			case Op.scope_get_private_field | Op.scope_get_private_field2:
+				switch kind {
+					case VarKind.PRIVATE_FIELD:
+						if (op == Op.scope_get_private_field2) out.push(Op.dup);
+						getPrivate(s, out);
+						out.push(Op.get_private_field);
+					case VarKind.PRIVATE_METHOD:
+						getPrivate(s, out);
+						out.push(Op.check_brand);
+						if (op != Op.scope_get_private_field2) out.push(Op.nip);
+					case VarKind.PRIVATE_GETTER | VarKind.PRIVATE_GETTER_SETTER:
+						if (op == Op.scope_get_private_field2) out.push(Op.dup);
+						getPrivate(s, out);
+						out.push(Op.check_brand);
+						out.push(Op.call_method);
+						out.push(0);
+					case _:
+						readOnly();
+				}
+			case Op.scope_put_private_field:
+				switch kind {
+					case VarKind.PRIVATE_FIELD:
+						getPrivate(s, out);
+						out.push(Op.put_private_field);
+					case VarKind.PRIVATE_SETTER | VarKind.PRIVATE_GETTER_SETTER:
+						findPrivate(s, name + "<set>", scopeLevel);
+						getPrivate(s, out);
+						// obj value func -> value obj func -> obj func value
+						out.push(Op.swap);
+						out.push(Op.rot3r);
+						out.push(Op.check_brand);
+						out.push(Op.rot3l);
+						out.push(Op.call_method);
+						out.push(1);
+						out.push(Op.drop);
+					case _:
+						readOnly();
+				}
+			case _:
+				getPrivate(s, out);
+				out.push(Op.private_in);
+		}
+	}
+
 	// (a local set where its scope is entered: uninitialized, in a cell where captured)
 	static function enterVar(s:FunctionDef, out:Array<Int>, idx:Int) {
 		var vd = s.vars[idx], at = slot(s, idx);
@@ -321,6 +414,9 @@ class Resolve {
 			switch op {
 				case Op.scope_get_var_undef | Op.scope_get_var | Op.scope_put_var | Op.scope_delete_var | Op.scope_put_var_init | Op.scope_get_var_checkthis:
 					scopeVar(s, out, code[pos + 1], code[pos + 2], op);
+				case Op.scope_get_private_field | Op.scope_get_private_field2 | Op.scope_put_private_field | Op.scope_in_private_field:
+					privateField(s, out, code[pos + 1], code[pos + 2], op);
+				case Op.set_class_name:
 				case Op.get_loc | Op.put_loc | Op.set_loc:
 					// (the parser's own: a variable's or an argument's number)
 					var idx = code[pos + 1];

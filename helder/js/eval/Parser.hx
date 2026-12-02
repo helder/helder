@@ -229,24 +229,24 @@ class Parser extends Emitter {
 							nextToken();
 							return 0;
 						}
-						emitAtom(Op.get_field2, "concat");
-					}
+					} else emitOp(Op.add);
 					depth++;
 				}
 			}
 			if (sep == 96) break;
 			nextToken();
 			expr();
+			// (a string as soon as it is evaluated, before the next one is)
+			if (!call) {
+				emitOp(Op.to_string);
+				emitOp(Op.add);
+			}
 			depth++;
 			if (tok != 125) fail("expected '}' after template expression");
 			gotLf = false;
 			templatePart();
 		}
 		if (call) fd.code[objectAt] = cpoolAdd(Globals.templateObject(cooked, raws));
-		else {
-			emitOp(Op.call_method);
-			emitInt(depth - 1);
-		}
 		nextToken();
 		return depth + 1;
 	}
@@ -492,7 +492,7 @@ class Parser extends Emitter {
 					emitScope(Op.scope_get_var, name, fd.scopeLevel);
 				}
 			case 123 | 91:
-				if (skipParens(false) == 61) destructuringElement(0, false, skipBits & SKIP_HAS_ELLIPSIS, true, false);
+				if (skipParens(false) == 61) destructuringElement(0, false, false, skipBits & SKIP_HAS_ELLIPSIS, true);
 				else if (tok == 123) objectLiteral();
 				else arrayLiteral();
 			case Tok.NEW:
@@ -563,18 +563,6 @@ class Parser extends Emitter {
 							dropCount = 2;
 						case Op.get_array_el:
 							fd.code[p] = Op.get_array_el2;
-							dropCount = 2;
-						case Op.get_field_opt_chain | Op.get_array_el_opt_chain:
-							// (a call on an optional chain's member: (a?.b)() loses this, a?.b() keeps it:
-							// the member read again with its object kept, the chain's end leaving two values)
-							var field = opcode == Op.get_field_opt_chain;
-							fd.code[p] = field ? Op.get_field2 : Op.get_array_el2;
-							opcode = field ? Op.get_field : Op.get_array_el;
-							// (the chain's label is before this operation: a short chain ends with undefined alone)
-							var done = emitGoto(Op.goto_, -1);
-							// (not reached: the chain's undefined needs its this beside it; see optionalCallFix)
-							emitLabel(done);
-							fd.lastOpcodePos = -1;
 							dropCount = 2;
 						case Op.scope_get_var:
 							if (atomName(fd.code[p + 1]) == "eval" && callType == CALL_NORMAL && !optional) opcode = Op.eval;
@@ -699,14 +687,8 @@ class Parser extends Emitter {
 				emitOp(prev == Op.get_super ? Op.get_super_value : Op.get_array_el);
 			}
 		}
-		if (chainLabel >= 0) {
-			// (the chain's end; its last read is marked: a call right after it is a method's)
-			var p = fd.lastOpcodePos, op = prevOpcode();
-			emitLabel(chainLabel);
-			if (op == Op.get_field || op == Op.get_array_el) {
-				fd.lastOpcodePos = -1;
-			}
-		}
+		// (the chain's end: what follows is no part of it, (a?.b)() calls without this)
+		if (chainLabel >= 0) emitLabel(chainLabel);
 	}
 
 	// (after super(...): its result is this, then this class's fields)
@@ -951,7 +933,7 @@ class Parser extends Emitter {
 		} else if (tok == Tok.IDENT && peekToken(true) == Tok.ARROW) {
 			return functionDecl(FuncType.ARROW, FuncKind.NORMAL, null, tokPos);
 		} else if ((tok == 123 || tok == 91) && skipParens(false) == 61) {
-			destructuringElement(0, false, skipBits & SKIP_HAS_ELLIPSIS, true, false);
+			destructuringElement(0, false, false, skipBits & SKIP_HAS_ELLIPSIS, true);
 			return;
 		}
 		// (a name given to an anonymous function assigned to it)
@@ -1053,7 +1035,7 @@ class Parser extends Emitter {
 				}
 			} else if ((tok == 91 || tok == 123) && skipParens(false) == 61) {
 				emitOp(Op.undefined);
-				destructuringElement(kind, true, skipBits & SKIP_HAS_ELLIPSIS, true, false);
+				destructuringElement(kind, false, true, skipBits & SKIP_HAS_ELLIPSIS, true);
 			} else fail("variable name expected");
 			if (tok != 44) break;
 			nextToken();
@@ -1090,7 +1072,7 @@ class Parser extends Emitter {
 			nextToken();
 			if (!(tok == Tok.IDENT && !reservedIdent)) {
 				if (tok == 91 || tok == 123) {
-					destructuringElement(kind, true, -1, false, false);
+					destructuringElement(kind, false, true, -1, false);
 					hasDestructuring = true;
 				} else fail("variable name expected");
 			} else {
@@ -1108,7 +1090,7 @@ class Parser extends Emitter {
 		}) fail("'for of' expression cannot start with 'async'");
 		else {
 			var after = tok == 91 || tok == 123 ? skipParens(false) : 0;
-			if (after == Tok.IN || after == TOK_OF) destructuringElement(0, true, skipBits & SKIP_HAS_ELLIPSIS, true, false);
+			if (after == Tok.IN || after == TOK_OF) destructuringElement(0, false, true, skipBits & SKIP_HAS_ELLIPSIS, true);
 			else {
 				postfixExpr(PF_POSTFIX_CALL);
 				var lv = getLValue(false, Tok.FOR);
@@ -1461,7 +1443,7 @@ class Parser extends Emitter {
 			else {
 				expect(40);
 				if (!(tok == Tok.IDENT && !reservedIdent)) {
-					if (tok == 91 || tok == 123) destructuringElement(Tok.LET, true, -1, true, false);
+					if (tok == 91 || tok == 123) destructuringElement(Tok.LET, false, true, -1, true);
 					else fail("identifier expected");
 				} else {
 					var name = str;
@@ -1658,7 +1640,7 @@ class Parser extends Emitter {
 						emitOp(Op.get_loc);
 						emitInt(idx | FunctionDef.ARG_OFFSET);
 					}
-					var hasInit = destructuringElement(f.hasParameterExpressions ? Tok.LET : Tok.VAR, true, -1, true, false);
+					var hasInit = destructuringElement(f.hasParameterExpressions ? Tok.LET : Tok.VAR, true, true, -1, true);
 					if (hasInit) hasOptArg = true;
 					if (!hasOptArg && !rest) f.definedArgCount++;
 				} else if (tok == Tok.IDENT) {
@@ -1753,7 +1735,7 @@ class Parser extends Emitter {
 			}
 		}
 		if (!expression) {
-			if (funcType != FuncType.CLASS_STATIC_INIT) expect(123);
+			expect(123);
 			directives();
 			checkFunctionNames(f, funcName);
 			while (tok != 125) sourceElement();
@@ -1770,6 +1752,7 @@ class Parser extends Emitter {
 
 		var idx = cpoolAdd(null);
 		f.parentCpoolIdx = idx;
+		lastFunc = f;
 		if (isExpr) {
 			// (a class's constructor is made by its define_class)
 			if (funcType != FuncType.CLASS_CONSTRUCTOR && funcType != FuncType.DERIVED_CLASS_CONSTRUCTOR) {
@@ -1787,14 +1770,723 @@ class Parser extends Emitter {
 		}
 	}
 
-	// ---- what comes with the rest of the syntax
 
-	function yieldExpr(flags:Int) fail("yield is not supported yet");
+	// (the function functionDecl parsed last)
+	var lastFunc:FunctionDef = null;
 
-	function classDecl(isExpr:Bool) fail("class is not supported yet");
+	// ---- yield
 
-	function emitClassFieldInit() {}
+	function yieldExpr(flags:Int) {
+		if (fd.funcKind & FuncKind.GENERATOR == 0) fail("unexpected 'yield' keyword");
+		if (!fd.inFunctionBody) fail("yield in default expression");
+		nextToken();
+		var isStar = false;
+		if (tok != 59 && tok != 41 && tok != 93 && tok != 125 && tok != 44 && tok != 58 && tok != Tok.EOF && !gotLf) {
+			if (tok == 42) {
+				isStar = true;
+				nextToken();
+			}
+			assignExpr2(flags);
+		} else emitOp(Op.undefined);
+		var isAsync = fd.funcKind == FuncKind.ASYNC_GENERATOR;
+		if (!isStar) {
+			if (isAsync) emitOp(Op.await_);
+			emitOp(Op.yield_);
+			// (resumed by return: as a return statement here)
+			var next = emitGoto(Op.if_false, -1);
+			emitReturn(true);
+			emitLabel(next);
+			return;
+		}
+		var labelLoop = newLabel(), labelYield = newLabel();
+		emitOp(isAsync ? Op.for_await_of_start : Op.for_of_start);
+		// (no catch offset: the inner iterator is closed by the code below)
+		emitOp(Op.drop);
+		emitOp(Op.undefined);
+		emitOp(Op.undefined);
+		emitLabel(labelLoop);
+		emitOp(Op.iterator_next);
+		if (isAsync) emitOp(Op.await_);
+		emitOp(Op.iterator_check_object);
+		emitAtom(Op.get_field2, "done");
+		var labelNext = emitGoto(Op.if_true, -1);
+		emitLabel(labelYield);
+		if (isAsync) {
+			emitAtom(Op.get_field, "value");
+			emitOp(Op.async_yield_star);
+		} else emitOp(Op.yield_star);
+		// on the stack: what the generator was resumed with, and how (0 next, 1 return, 2 throw)
+		emitOp(Op.dup);
+		var labelReturn = emitGoto(Op.if_true, -1);
+		emitOp(Op.drop);
+		emitGoto(Op.goto_, labelLoop);
+		emitLabel(labelReturn);
+		pushNumber(2);
+		emitOp(Op.strict_eq);
+		var labelThrow = emitGoto(Op.if_true, -1);
+		// return
+		if (isAsync) emitOp(Op.await_);
+		emitOp(Op.iterator_call);
+		emitInt(0);
+		var labelReturn1 = emitGoto(Op.if_true, -1);
+		if (isAsync) emitOp(Op.await_);
+		emitOp(Op.iterator_check_object);
+		emitAtom(Op.get_field2, "done");
+		emitGoto(Op.if_false, labelYield);
+		emitAtom(Op.get_field, "value");
+		emitLabel(labelReturn1);
+		emitOp(Op.nip);
+		emitOp(Op.nip);
+		emitOp(Op.nip);
+		emitReturn(true);
+		// throw
+		emitLabel(labelThrow);
+		emitOp(Op.iterator_call);
+		emitInt(1);
+		var labelThrow1 = emitGoto(Op.if_true, -1);
+		if (isAsync) emitOp(Op.await_);
+		emitOp(Op.iterator_check_object);
+		emitAtom(Op.get_field2, "done");
+		emitGoto(Op.if_false, labelYield);
+		emitGoto(Op.goto_, labelNext);
+		// (no throw method: the iterator closed, then a TypeError)
+		emitLabel(labelThrow1);
+		emitOp(Op.iterator_call);
+		emitInt(2);
+		var labelThrow2 = emitGoto(Op.if_true, -1);
+		if (isAsync) emitOp(Op.await_);
+		emitLabel(labelThrow2);
+		emitOp(Op.throw_error);
+		emitInt(atom(""));
+		emitInt(4);
+		emitLabel(labelNext);
+		emitAtom(Op.get_field, "value");
+		emitOp(Op.nip);
+		emitOp(Op.nip);
+		emitOp(Op.nip);
+	}
 
-	function destructuringElement(kind:Int, isArg:Bool, hasEllipsis:Int, allowInitializer:Bool, exportFlag:Bool):Bool
-		return fail("destructuring is not supported yet");
+	// ---- destructuring
+
+	function checkDuplicateParameter(name:String) {
+		for (a in fd.args) if (a.name == name) fail("duplicate parameter names not allowed in this context");
+		for (v in fd.vars) if (v.name == name && v.scopeLevel == 0) fail("duplicate parameter names not allowed in this context");
+	}
+
+	function destructuringVar(kind:Int, isArg:Bool):String {
+		if (!(tok == Tok.IDENT && !reservedIdent) || fd.strict && (str == "eval" || str == "arguments")) fail("invalid destructuring target");
+		var name = str;
+		if (isArg) checkDuplicateParameter(name);
+		nextToken();
+		return name;
+	}
+
+	// the rest of an iterator as an array: enum_rec xxx -> enum_rec xxx array
+	function emitSpreadCode(depth:Int) {
+		emitOp(Op.array_from);
+		emitInt(0);
+		pushNumber(0);
+		var next = newLabel();
+		emitLabel(next);
+		emitOp(Op.for_of_next);
+		emitInt(2 + depth);
+		var done = emitGoto(Op.if_true, -1);
+		emitOp(Op.define_array_el);
+		emitOp(Op.inc);
+		emitGoto(Op.goto_, next);
+		emitLabel(done);
+		emitOp(Op.drop);
+		emitOp(Op.drop);
+	}
+
+	// a name left out of a rest property: source excludeList (key) -> the same, the key defined in excludeList
+	function exclude(name:String) {
+		if (name == null) {
+			emitOp(Op.perm3);
+			emitOp(Op.null_);
+			emitOp(Op.define_array_el);
+			emitOp(Op.perm3);
+		} else {
+			emitOp(Op.swap);
+			emitOp(Op.null_);
+			emitAtom(Op.define_field, name);
+			emitOp(Op.swap);
+		}
+	}
+
+	// a pattern, { ... } or [ ... ]: with `kind` a declaration's (var, let,
+	// const), without an assignment's; `hasVal`: the value is on the stack and
+	// is taken, else it follows the pattern's = and stays as the expression's.
+	// Whether the pattern had an initializer of its own.
+	function destructuringElement(kind:Int, isArg:Bool, hasVal:Bool, hasEllipsis:Int, allowInitializer:Bool):Bool {
+		if (hasEllipsis < 0) {
+			skipParens(false);
+			hasEllipsis = skipBits & SKIP_HAS_ELLIPSIS;
+		}
+		var labelParse = newLabel(), labelAssign = newLabel();
+		var startAddr = fd.code.length;
+		if (hasVal) {
+			emitOp(Op.dup);
+			emitOp(Op.undefined);
+			emitOp(Op.strict_eq);
+			emitGoto(Op.if_true, labelParse);
+			emitLabel(labelAssign);
+		} else {
+			emitGoto(Op.goto_, labelParse);
+			emitLabel(labelAssign);
+			emitOp(Op.dup);
+		}
+		var assignAddr = fd.code.length;
+		var lexical = kind == Tok.CONST || kind == Tok.LET;
+		inline function varTarget(name:String) return new LValue(Op.scope_get_var, fd.scopeLevel, atom(name), 0);
+		// (the value's default, and the value stored)
+		function setVal(lv:LValue, varName:String) {
+			if (kind != 0) {
+				defineName(varName, kind);
+				lv.scope = fd.scopeLevel;
+			}
+			if (tok == 61) {
+				emitOp(Op.dup);
+				emitOp(Op.undefined);
+				emitOp(Op.strict_eq);
+				var hasValue = emitGoto(Op.if_false, -1);
+				nextToken();
+				emitOp(Op.drop);
+				assignExpr();
+				if (lv.opcode == Op.scope_get_var) setObjectName(atomName(lv.name));
+				emitLabel(hasValue);
+			}
+			putLValue(lv, Emitter.PUT_NOKEEP_DEPTH, lexical);
+		}
+		if (tok == 123) {
+			nextToken();
+			// (a value that is no object is an error)
+			emitOp(Op.to_object);
+			if (hasEllipsis != 0) {
+				// (the names taken, under the source)
+				emitOp(Op.object);
+				emitOp(Op.swap);
+			}
+			while (tok != 125) {
+				var lv:LValue, varName:String = null;
+				if (tok == Tok.ELLIPSIS) {
+					if (hasEllipsis == 0) fail("unexpected ellipsis token");
+					nextToken();
+					if (kind != 0) {
+						varName = destructuringVar(kind, isArg);
+						lv = varTarget(varName);
+					} else {
+						postfixExpr(PF_POSTFIX_CALL);
+						lv = getLValue(false, 123);
+					}
+					if (tok != 125) fail("assignment rest property must be last");
+					emitOp(Op.object);
+					emitOp(Op.copy_data_properties);
+					emitInt(0 | (lv.depth + 1) << 2 | (lv.depth + 2) << 5);
+				} else {
+					var type = propertyName(false, true, false), name = propName;
+					if (type == PROP_IDENT) {
+						expect(58);
+						var nested = false;
+						if (tok == 91 || tok == 123) {
+							var after = skipParens(false);
+							nested = after == 44 || after == 61 || after == 125;
+						}
+						if (nested) {
+							if (name == null) {
+								if (hasEllipsis != 0) {
+									emitOp(Op.to_propkey);
+									exclude(null);
+								}
+								emitOp(Op.get_array_el2);
+							} else {
+								if (hasEllipsis != 0) exclude(name);
+								emitAtom(Op.get_field2, name);
+							}
+							destructuringElement(kind, isArg, true, -1, true);
+							if (tok == 125) break;
+							expect(44);
+							continue;
+						}
+						if (name == null) {
+							emitOp(Op.to_propkey);
+							if (hasEllipsis != 0) exclude(null);
+							// source prop -> source source prop
+							emitOp(Op.dup1);
+						} else {
+							if (hasEllipsis != 0) exclude(name);
+							emitOp(Op.dup);
+						}
+						if (kind != 0) {
+							varName = destructuringVar(kind, isArg);
+							lv = varTarget(varName);
+						} else {
+							postfixExpr(PF_POSTFIX_CALL);
+							lv = getLValue(false, 123);
+							// (the target's operands under the source)
+							if (name == null) switch lv.depth {
+								case 1: emitOp(Op.rot3r);
+								case 2: emitOp(Op.swap2);
+								case 3:
+									emitOp(Op.rot5l);
+									emitOp(Op.rot5l);
+								case _:
+							} else switch lv.depth {
+								case 1: emitOp(Op.swap);
+								case 2: emitOp(Op.rot3l);
+								case 3: emitOp(Op.rot4l);
+								case _:
+							}
+						}
+						if (name == null) emitOp(Op.get_array_el);
+						else emitAtom(Op.get_field, name);
+					} else {
+						// { a }: the property's name is the variable's
+						if (isArg) checkDuplicateParameter(name);
+						if (fd.strict && (name == "eval" || name == "arguments")) fail("invalid destructuring target");
+						if (hasEllipsis != 0) exclude(name);
+						varName = name;
+						lv = varTarget(name);
+						emitAtom(Op.get_field2, name);
+					}
+				}
+				setVal(lv, varName);
+				if (tok == 125) break;
+				expect(44);
+			}
+			emitOp(Op.drop);
+			if (hasEllipsis != 0) emitOp(Op.drop);
+			nextToken();
+		} else if (tok == 91) {
+			nextToken();
+			// (a yield inside may return: the iterator is closed then)
+			var be = pushBreakEntry(null, -1, -1, 2);
+			be.hasIterator = true;
+			emitOp(Op.for_of_start);
+			var hasSpread = false;
+			while (tok != 93) {
+				if (tok == Tok.ELLIPSIS) {
+					nextToken();
+					if (tok == 44 || tok == 93) fail("missing binding pattern...");
+					hasSpread = true;
+				}
+				if (tok == 44) {
+					// (a hole: the value skipped)
+					emitOp(Op.for_of_next);
+					emitInt(0);
+					emitOp(Op.drop);
+					emitOp(Op.drop);
+				} else {
+					var nested = false, after = 0;
+					if (tok == 91 || tok == 123) {
+						after = skipParens(false);
+						nested = after == 44 || after == 61 || after == 93;
+					}
+					if (nested) {
+						var bits = skipBits;
+						if (hasSpread) {
+							if (after == 61) fail("rest element cannot have a default value");
+							emitSpreadCode(0);
+						} else {
+							emitOp(Op.for_of_next);
+							emitInt(0);
+							emitOp(Op.drop);
+						}
+						destructuringElement(kind, isArg, true, bits & SKIP_HAS_ELLIPSIS, true);
+					} else {
+						var lv:LValue, varName:String = null;
+						if (kind != 0) {
+							varName = destructuringVar(kind, isArg);
+							defineName(varName, kind);
+							lv = varTarget(varName);
+						} else {
+							postfixExpr(PF_POSTFIX_CALL);
+							lv = getLValue(false, 91);
+						}
+						if (hasSpread) emitSpreadCode(lv.depth);
+						else {
+							emitOp(Op.for_of_next);
+							emitInt(lv.depth);
+							emitOp(Op.drop);
+						}
+						if (tok == 61 && !hasSpread) {
+							emitOp(Op.dup);
+							emitOp(Op.undefined);
+							emitOp(Op.strict_eq);
+							var hasValue = emitGoto(Op.if_false, -1);
+							nextToken();
+							emitOp(Op.drop);
+							assignExpr();
+							if (lv.opcode == Op.scope_get_var) setObjectName(atomName(lv.name));
+							emitLabel(hasValue);
+						}
+						putLValue(lv, Emitter.PUT_NOKEEP_DEPTH, lexical);
+					}
+				}
+				if (tok == 93) break;
+				if (hasSpread) fail("rest element must be the last one");
+				expect(44);
+			}
+			// (an iterator that ended is undefined by now: nothing to close)
+			emitOp(Op.iterator_close);
+			popBreakEntry();
+			nextToken();
+		} else fail("invalid assignment syntax");
+		if (tok == 61 && allowInitializer) {
+			var labelDone = emitGoto(Op.goto_, -1);
+			nextToken();
+			emitLabel(labelParse);
+			if (hasVal) emitOp(Op.drop);
+			assignExpr();
+			emitGoto(Op.goto_, labelAssign);
+			emitLabel(labelDone);
+			return true;
+		}
+		if (!hasVal) fail("too complicated destructuring expression");
+		// (no initializer: the test for one is not needed)
+		for (i in startAddr...assignAddr) fd.code[i] = Op.nop;
+		return false;
+	}
+
+	// ---- classes
+
+	static inline var CLASS_FIELDS_INIT = "<class_fields_init>";
+
+	// a constructor's start (a derived one's: after super returns): the class's fields set on this
+	function emitClassFieldInit() {
+		emitScope(Op.scope_get_var, CLASS_FIELDS_INIT, fd.scopeLevel);
+		// (a class without fields has no initializer)
+		emitOp(Op.dup);
+		var next = emitGoto(Op.if_false, -1);
+		emitScope(Op.scope_get_var, Emitter.THIS, 0);
+		emitOp(Op.swap);
+		emitOp(Op.call_method);
+		emitInt(0);
+		emitLabel(next);
+		emitOp(Op.drop);
+	}
+
+	function classDefaultCtor(hasSuper:Bool):FunctionDef {
+		var outer = fd;
+		var f = fd = new FunctionDef(outer, false, false);
+		f.hasHomeObject = true;
+		f.superAllowed = true;
+		f.hasThisBinding = true;
+		f.newTargetAllowed = true;
+		pushScope();
+		f.bodyScope = f.scopeLevel;
+		if (hasSuper) {
+			f.isDerivedClassConstructor = true;
+			f.superCallAllowed = true;
+			f.argumentsAllowed = true;
+			f.hasArgumentsBinding = true;
+			f.funcType = FuncType.DERIVED_CLASS_CONSTRUCTOR;
+			emitOp(Op.init_ctor);
+			emitScope(Op.scope_put_var_init, Emitter.THIS, 0);
+			emitClassFieldInit();
+		} else {
+			f.funcType = FuncType.CLASS_CONSTRUCTOR;
+			emitOp(Op.check_ctor);
+			emitClassFieldInit();
+		}
+		emitReturn(false);
+		fd = outer;
+		f.parentCpoolIdx = cpoolAdd(null);
+		return f;
+	}
+
+	function addPrivateClassField(name:String, kind:Int, isStatic:Bool):Int {
+		var idx = addScopeVar(name, kind);
+		var vd = fd.vars[idx];
+		vd.isLexical = true;
+		vd.isConst = true;
+		vd.isStaticPrivate = isStatic;
+		return idx;
+	}
+
+	function findPrivateClassField(name:String, scope:Int):Int {
+		var idx = fd.scopes[scope].first;
+		while (idx >= 0) {
+			var vd = fd.vars[idx];
+			if (vd.scopeLevel != scope) break;
+			if (vd.name == name) return idx;
+			idx = vd.scopeNext;
+		}
+		return -1;
+	}
+
+	// the function that sets a class's fields (its instances', or its own static ones): started
+	function classInitStart(cf:ClassFields) {
+		var outer = fd;
+		var f = new FunctionDef(outer, false, false);
+		f.hasHomeObject = true;
+		f.hasThisBinding = true;
+		f.newTargetAllowed = true;
+		f.superAllowed = true;
+		f.funcType = FuncType.METHOD;
+		f.inFunctionBody = true;
+		cf.fd = f;
+		fd = f;
+		if (!cf.isStatic) {
+			// (the class's brand on the new instance, where it has private methods: known when the class ends)
+			emitOp(Op.push_false);
+			cf.brandPushPos = f.lastOpcodePos;
+			var label = emitGoto(Op.if_false, -1);
+			emitScope(Op.scope_get_var, Emitter.THIS, 0);
+			emitScope(Op.scope_get_var, Emitter.HOME_OBJECT, 0);
+			emitOp(Op.add_brand);
+			emitLabel(label);
+		}
+		fd = outer;
+	}
+
+	function classInitEnd(cf:ClassFields) {
+		var outer = fd;
+		fd = cf.fd;
+		emitOp(Op.return_undef);
+		fd = outer;
+		var idx = cpoolAdd(null);
+		cf.fd.parentCpoolIdx = idx;
+		emitOp(Op.fclosure);
+		emitInt(idx);
+		emitOp(Op.set_home_object);
+	}
+
+	function classDecl(isExpr:Bool) {
+		var f = fd, classStart = tokPos;
+		// (a class is strict code)
+		var savedStrict = f.strict;
+		f.strict = true;
+		nextToken();
+		var className:String = null;
+		if (tok == Tok.IDENT) {
+			if (reservedIdent) reservedIdentifier();
+			className = str;
+			nextToken();
+		} else if (!isExpr) fail("class statement requires a name");
+		var classVarName = isExpr ? null : className;
+		pushScope();
+		var flags = 0;
+		if (tok == Tok.EXTENDS) {
+			flags = 1;
+			nextToken();
+			postfixExpr(PF_POSTFIX_CALL);
+		} else emitOp(Op.undefined);
+		// (the class's name inside it: a constant)
+		if (className != null) defineVar(className, Emitter.DEF_CONST);
+		expect(123);
+		// (this scope has the private names)
+		pushScope();
+		emitOp(Op.push_const);
+		var ctorCpoolOffset = f.code.length;
+		emitInt(0);
+		emitOp(Op.define_class);
+		emitInt(atom(className == null ? "" : className));
+		emitInt(flags);
+		var defineClassOffset = f.lastOpcodePos;
+		var fields = [new ClassFields(false), new ClassFields(true)];
+		var ctor:FunctionDef = null;
+		while (tok != 125) {
+			if (tok == 59) {
+				nextToken();
+				continue;
+			}
+			var isStatic = false;
+			if (tok == Tok.STATIC) {
+				var next = peekToken(false);
+				if (!(next == 59 || next == 125 || next == 40 || next == 61)) isStatic = true;
+			}
+			var type = -1, name:String = null;
+			if (isStatic) {
+				nextToken();
+				if (tok == 123) {
+					// static { ... }: a function of the static initializer, called with the class
+					var cf = fields[1];
+					if (cf.fd == null) classInitStart(cf);
+					fd = cf.fd;
+					functionDecl(FuncType.CLASS_STATIC_INIT, FuncKind.NORMAL, null, tokPos);
+					pushScope();
+					emitScope(Op.scope_get_var, Emitter.THIS, 0);
+					emitOp(Op.swap);
+					emitOp(Op.call_method);
+					emitInt(0);
+					emitOp(Op.drop);
+					popScope();
+					fd = f;
+					continue;
+				}
+				// (a field named static)
+				if (tok == 59 || tok == 61) {
+					isStatic = false;
+					name = "static";
+					type = PROP_IDENT;
+				}
+			}
+			if (isStatic) emitOp(Op.swap);
+			var start = tokPos;
+			if (type < 0) {
+				type = propertyName(true, false, true);
+				name = propName;
+			}
+			var isPrivate = type & PROP_PRIVATE != 0;
+			type &= ~PROP_PRIVATE;
+			if (name == "constructor" && !isStatic && type != PROP_IDENT || name == "prototype" && isStatic || name == "#constructor") fail("invalid method name");
+			if (type == PROP_GET || type == PROP_SET) {
+				var isSet = type == PROP_SET;
+				if (isPrivate) {
+					var idx = findPrivateClassField(name, f.scopeLevel);
+					if (idx >= 0) {
+						var k = f.vars[idx].kind, static1 = f.vars[idx].isStaticPrivate;
+						if (k == VarKind.PRIVATE_FIELD || k == VarKind.PRIVATE_METHOD || k == VarKind.PRIVATE_GETTER_SETTER
+							|| k == (isSet ? VarKind.PRIVATE_SETTER : VarKind.PRIVATE_GETTER)
+							|| k == (isSet ? VarKind.PRIVATE_GETTER : VarKind.PRIVATE_SETTER) && isStatic != static1) fail("private class field is already defined");
+						f.vars[idx].kind = VarKind.PRIVATE_GETTER_SETTER;
+					} else addPrivateClassField(name, isSet ? VarKind.PRIVATE_SETTER : VarKind.PRIVATE_GETTER, isStatic);
+					fields[isStatic ? 1 : 0].needBrand = true;
+				}
+				functionDecl(isSet ? FuncType.SETTER : FuncType.GETTER, FuncKind.NORMAL, null, start);
+				if (isPrivate) {
+					// (its home object: the brand it checks)
+					emitOp(Op.set_home_object);
+					if (isSet) {
+						var setter = name + "<set>";
+						emitScope(Op.scope_put_var_init, setter, f.scopeLevel);
+						addPrivateClassField(setter, VarKind.PRIVATE_SETTER, isStatic);
+					} else emitScope(Op.scope_put_var_init, name, f.scopeLevel);
+				} else {
+					if (name == null) emitOp(Op.define_method_computed);
+					else emitAtom(Op.define_method, name);
+					emitInt(isSet ? 2 : 1);
+				}
+			} else if (type == PROP_IDENT && tok != 40) {
+				// a field
+				var cf = fields[isStatic ? 1 : 0], fieldVar:String = null;
+				if (name == "constructor" || name == "prototype") fail("invalid field name");
+				if (isPrivate) {
+					if (findPrivateClassField(name, f.scopeLevel) >= 0) fail("private class field is already defined");
+					addPrivateClassField(name, VarKind.PRIVATE_FIELD, isStatic);
+					emitAtom(Op.private_symbol, name);
+					emitScope(Op.scope_put_var_init, name, f.scopeLevel);
+				}
+				if (cf.fd == null) classInitStart(cf);
+				if (name == null) {
+					// (a computed name is evaluated once, where the class is: kept in a variable)
+					fieldVar = (isStatic ? "<static_computed_field>" : "<computed_field>") + cf.computedCount;
+					defineVar(fieldVar, Emitter.DEF_CONST);
+					emitOp(Op.to_propkey);
+					emitScope(Op.scope_put_var_init, fieldVar, f.scopeLevel);
+				}
+				fd = cf.fd;
+				emitScope(Op.scope_get_var, Emitter.THIS, 0);
+				if (name == null) {
+					emitScope(Op.scope_get_var, fieldVar, fd.scopeLevel);
+					cf.computedCount++;
+				} else if (isPrivate) emitScope(Op.scope_get_var, name, fd.scopeLevel);
+				if (tok == 61) {
+					nextToken();
+					assignExpr();
+				} else emitOp(Op.undefined);
+				if (isPrivate) {
+					setObjectNameComputed();
+					emitOp(Op.define_private_field);
+				} else if (name == null) {
+					setObjectNameComputed();
+					emitOp(Op.define_array_el);
+					emitOp(Op.drop);
+				} else {
+					setObjectName(name);
+					emitAtom(Op.define_field, name);
+				}
+				// (this, left by the definition)
+				emitOp(Op.drop);
+				fd = f;
+				expectSemi();
+			} else {
+				var funcType = FuncType.METHOD, kind = FuncKind.NORMAL;
+				if (type == PROP_STAR) kind = FuncKind.GENERATOR;
+				else if (type == PROP_ASYNC) kind = FuncKind.ASYNC;
+				else if (type == PROP_ASYNC_STAR) kind = FuncKind.ASYNC_GENERATOR;
+				else if (name == "constructor" && !isStatic) {
+					if (ctor != null) fail("property constructor appears more than once");
+					funcType = flags & 1 != 0 ? FuncType.DERIVED_CLASS_CONSTRUCTOR : FuncType.CLASS_CONSTRUCTOR;
+				}
+				if (isPrivate) fields[isStatic ? 1 : 0].needBrand = true;
+				functionDecl(funcType, kind, null, start);
+				if (funcType != FuncType.METHOD) ctor = lastFunc;
+				else if (isPrivate) {
+					if (findPrivateClassField(name, f.scopeLevel) >= 0) fail("private class field is already defined");
+					addPrivateClassField(name, VarKind.PRIVATE_METHOD, isStatic);
+					emitOp(Op.set_home_object);
+					emitAtom(Op.set_name, name);
+					emitScope(Op.scope_put_var_init, name, f.scopeLevel);
+				} else {
+					if (name == null) emitOp(Op.define_method_computed);
+					else emitAtom(Op.define_method, name);
+					emitInt(0);
+				}
+			}
+			if (isStatic) emitOp(Op.swap);
+		}
+		if (ctor == null) ctor = classDefaultCtor(flags & 1 != 0);
+		f.code[ctorCpoolOffset] = ctor.parentCpoolIdx;
+		ctor.funcName = className == null ? "" : className;
+		ctor.sourceStart = classStart;
+		ctor.sourceEnd = pos;
+		nextToken();
+		var cf = fields[0];
+		if (cf.needBrand) {
+			// (the brand its private methods check, on the prototype)
+			emitOp(Op.dup);
+			emitOp(Op.null_);
+			emitOp(Op.swap);
+			emitOp(Op.add_brand);
+			if (cf.fd == null) classInitStart(cf);
+			cf.fd.code[cf.brandPushPos] = Op.push_true;
+		}
+		// (the fields' initializer, where the constructor finds it)
+		defineVar(CLASS_FIELDS_INIT, Emitter.DEF_CONST);
+		if (cf.fd != null) classInitEnd(cf);
+		else emitOp(Op.undefined);
+		emitScope(Op.scope_put_var_init, CLASS_FIELDS_INIT, f.scopeLevel);
+		// (the prototype)
+		emitOp(Op.drop);
+		if (fields[1].needBrand) {
+			emitOp(Op.dup);
+			emitOp(Op.dup);
+			emitOp(Op.add_brand);
+		}
+		if (className != null) {
+			emitOp(Op.dup);
+			emitScope(Op.scope_put_var_init, className, f.scopeLevel);
+		}
+		if (fields[1].fd != null) {
+			// the static fields and blocks
+			emitOp(Op.dup);
+			classInitEnd(fields[1]);
+			emitOp(Op.call_method);
+			emitInt(0);
+			emitOp(Op.drop);
+		}
+		popScope();
+		popScope();
+		if (classVarName != null) {
+			// (a class declaration is a let of its block)
+			defineVar(classVarName, Emitter.DEF_LET);
+			emitScope(Op.scope_put_var_init, classVarName, f.scopeLevel);
+		} else if (className == null) {
+			// (a name given later is the class's before its static initializers run: its define_class's)
+			emitOp(Op.set_class_name);
+			emitInt(f.lastOpcodePos + 1 - defineClassOffset);
+		}
+		f.strict = savedStrict;
+	}
+}
+
+private class ClassFields {
+	public var fd:FunctionDef = null;
+	public var computedCount = 0;
+	public var needBrand = false;
+	public var brandPushPos = 0;
+	public var isStatic:Bool;
+	public function new(isStatic:Bool) this.isStatic = isStatic;
 }
