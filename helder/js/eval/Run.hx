@@ -1,0 +1,839 @@
+/*
+ * The interpreter's loop, after QuickJS's JS_CallInternal (quickjs.c): a
+ * stack of values a frame, the operations Op lists. Values, objects, calls
+ * and the built-ins are helder.js's (Lib, Seed, Builtins): what an operation
+ * does to an object is what compiled TypeScript's call does.
+ *
+ * QuickJS Javascript Engine
+ *
+ * Copyright (c) 2017-2025 Fabrice Bellard
+ * Copyright (c) 2017-2025 Charlie Gordon
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ */
+package helder.js.eval;
+
+import helder.js.Values;
+import helder.js.eval.Def;
+import helder.js.eval.Resolve.CatchMark;
+
+// A captured variable.
+class Ref {
+	public var v:Dynamic;
+	public function new(v:Dynamic) this.v = v;
+}
+
+// (a let, const or class before its declaration ran; a derived constructor's this before super)
+class Uninit {
+	public function new() {}
+}
+
+// An interpreted function's own: its code, the variables it captured, the
+// object its methods' super starts from.
+class Closure {
+	public var code:Code;
+	public var refs:Array<Ref>;
+	public var home:Dynamic = null;
+	public function new(code:Code, refs:Array<Ref>) {
+		this.code = code;
+		this.refs = refs;
+	}
+}
+
+class JsArguments extends JsObject {
+	override public function tag():String return "Arguments";
+}
+
+// (for-in: the keys when it started, each given if it is still there)
+class ForIn {
+	public var obj:Dynamic;
+	public var keys:Array<Dynamic>;
+	public var i = 0;
+	public function new(obj:Dynamic, keys:Array<Dynamic>) {
+		this.obj = obj;
+		this.keys = keys;
+	}
+}
+
+class Frame {
+	public var fn:JsFunction;
+	public var c:Closure;
+	public var locals:Array<Dynamic>;
+	public var stack:Array<Dynamic> = [];
+	public var sp = 0;
+	public var pc = 0;
+	public var self:Dynamic;
+	public var newTarget:Dynamic;
+	public var args:Array<Dynamic>;
+	// a generator's or an async function's: its object, and how it stopped last
+	public var gen:Dynamic = null;
+	public var started = false;
+	public var awaiting = false;
+	public function new(fn:JsFunction, c:Closure, locals:Array<Dynamic>, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
+		this.fn = fn;
+		this.c = c;
+		this.locals = locals;
+		this.self = self;
+		this.newTarget = newTarget;
+		this.args = args;
+	}
+}
+
+class Run {
+	public static final UNINIT:Dynamic = new Uninit();
+	static final ITER_MARK:Dynamic = new CatchMark(0);
+	// (what exec returns where a generator stops before its body)
+	static final INITIAL:Dynamic = new Uninit();
+
+	public static function make(b:Code, refs:Array<Ref>):JsFunction {
+		var kind = b.isClassConstructor ? (b.isDerivedClassConstructor ? JsFunction.DERIVED : JsFunction.BASE) : b.isConstructor ? JsFunction.PLAIN : JsFunction.METHOD;
+		var fn = new JsFunction(Builtins.FunctionProto, kind, b.name, b.definedArgCount);
+		var c = new Closure(b, refs);
+		fn.code = c;
+		fn.native = (self, args, target) -> call(fn, c, self, args, target);
+		return fn;
+	}
+
+	static function closure(b:Code, f:Frame):JsFunction {
+		var refs:Array<Ref> = [], argCount = f.c.code.argCount;
+		for (cv in b.closureVars) refs.push(cv.isLocal ? cast f.locals[cv.isArg ? cv.varIdx : argCount + cv.varIdx] : f.c.refs[cv.varIdx]);
+		var fn = make(b, refs);
+		if (b.funcKind == FuncKind.GENERATOR || b.funcKind == FuncKind.ASYNC_GENERATOR) {
+			// (a generator function's prototype: what its generators inherit from)
+			var p = new JsObject(b.funcKind == FuncKind.GENERATOR ? Async.GeneratorProto : Promises.AsyncGeneratorProto);
+			fn.setOwn("prototype", p, Attr.HIDDEN | Attr.LOCKED);
+		}
+		return fn;
+	}
+
+	public static function call(fn:JsFunction, c:Closure, self:Dynamic, args:Array<Dynamic>, target:Dynamic):Dynamic {
+		var b = c.code, u = Lib.undef();
+		var locals = new Array<Dynamic>();
+		var n = b.localCount, given = args.length < b.argCount ? args.length : b.argCount;
+		for (i in 0...given) locals.push(args[i]);
+		for (i in given...n) locals.push(u);
+		var constructing = !Lib.same(target, u);
+		if (constructing && !b.isDerivedClassConstructor)
+			self = b.isClassConstructor ? Lib.allocate(target, Lib.protoFrom(target, Builtins.ObjectProto)) : new JsObject(Lib.protoFrom(target, Builtins.ObjectProto));
+		var f = new Frame(fn, c, locals, self, target, args);
+		if (b.funcKind == FuncKind.NORMAL) {
+			var r = exec(f, false, null);
+			return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
+		}
+		var step = Builtins.nativeFunction("", 3, (_, a, _) -> resume(f, a[0], a[1], Std.int(Seed.numeric(a[2]))));
+		if (b.funcKind == FuncKind.ASYNC) return Promises.async(step);
+		// (a generator's parameters are evaluated by the call)
+		exec(f, false, null);
+		var g:JsObject = b.funcKind == FuncKind.GENERATOR ? Async.generator(step) : Promises.asyncGenerator(step);
+		var p = Lib.get(fn, "prototype");
+		if (Lib.isObject(p)) g.proto = p;
+		return g;
+	}
+
+	// a generator's next, throw (mode 1) or return (2); an async function's turn after an await
+	static function resume(f:Frame, g:Dynamic, sent:Dynamic, mode:Int):Dynamic {
+		f.gen = g;
+		if (!f.started) {
+			f.started = true;
+			return mode == 1 ? exec(f, true, sent) : exec(f, false, null);
+		}
+		if (mode == 1) return exec(f, true, sent);
+		f.stack[f.sp - 1] = sent;
+		if (!f.awaiting) f.stack[f.sp++] = mode == 2;
+		return exec(f, false, null);
+	}
+
+	static function arguments(args:Array<Dynamic>):Dynamic {
+		var o = new JsArguments(Builtins.ObjectProto);
+		for (i in 0...args.length) o.setOwn(Std.string(i), args[i]);
+		o.setOwn("length", (args.length : Float), Attr.HIDDEN);
+		o.setOwn(Symbols.iterator, Lib.getNamed(Builtins.ArrayProto, "values"), Attr.HIDDEN);
+		var thrower = Builtins.nativeFunction("", 0, (_, _, _) -> Lib.error("TypeError", "'callee' may not be accessed in strict mode"));
+		Lib.defineMethod(o, "callee", thrower, 1, false);
+		Lib.defineMethod(o, "callee", thrower, 2, false);
+		return o;
+	}
+
+	static function uninitialized(b:Code, slot:Int):Dynamic {
+		var name = b.names[slot];
+		return Lib.error("ReferenceError", name == "this" ? "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"
+			: "Cannot access '" + name + "' before initialization");
+	}
+
+	static function uninitializedRef(b:Code, i:Int):Dynamic {
+		var name = b.closureVars[i].name;
+		return Lib.error("ReferenceError", name == "this" ? "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"
+			: "Cannot access '" + name + "' before initialization");
+	}
+
+	static function throwError(name:String, type:Int):Dynamic return switch type {
+		case 0: Lib.error("TypeError", "Assignment to constant variable '" + name + "'");
+		case 2: Lib.error("ReferenceError", "Cannot access '" + name + "' before initialization");
+		case 3: Lib.error("ReferenceError", "Unsupported reference to 'super'");
+		case 4: Lib.error("TypeError", "The iterator does not provide a 'throw' method");
+		case _: Lib.error("SyntaxError", "Identifier '" + name + "' has already been declared");
+	}
+
+	static function getVar(name:String):Dynamic return Builtins.global(name);
+
+	static function getVarUndef(name:String):Dynamic {
+		if (Builtins.globals.exists(name)) return Builtins.globals.get(name);
+		var g:JsObject = Builtins.globals.get("globalThis");
+		return Lib.has(g, name) ? Lib.get(g, name) : Lib.undef();
+	}
+
+	static function putVar(name:String, v:Dynamic) {
+		var g:JsObject = Builtins.globals.get("globalThis");
+		if (Builtins.globals.exists(name)) Builtins.globals.set(name, v);
+		else if (!Lib.has(g, name)) Lib.error("ReferenceError", name + " is not defined");
+		Lib.putNamed(g, name, v);
+	}
+
+	static function propKey(v:Dynamic):Dynamic return Lib.isNumber(v) || Std.isOfType(v, String) ? v : Lib.key(v);
+
+	static function setName(f:Dynamic, name:String) {
+		if (!Std.isOfType(f, JsFunction)) return;
+		var fn:JsFunction = f;
+		if (!fn.hasOwn("name")) fn.name = name;
+	}
+
+	static function defineMethod(f:Frame, obj:Dynamic, k:Dynamic, fn:Dynamic, flags:Int) {
+		if (Std.isOfType(fn, JsFunction) && (fn : JsFunction).code != null) {
+			var c:Closure = (fn : JsFunction).code;
+			if (c.code.needHomeObject) c.home = obj;
+		}
+		Lib.defineMethod(obj, k, fn, flags & 3, flags & 4 != 0);
+	}
+
+	static function append(arr:Dynamic, idx:Dynamic, source:Dynamic):Float {
+		var i:Float = idx;
+		for (v in Lib.toList(source)) {
+			Lib.defineOwn(arr, Seed.numberText(i), v);
+			i++;
+		}
+		return i;
+	}
+
+	static function copyDataProperties(target:Dynamic, source:Dynamic, excluded:Dynamic) {
+		if (excluded == null || Lib.same(excluded, Lib.undef())) {
+			Lib.assignSpread(target, source);
+			return;
+		}
+		if (source == null || Lib.same(source, Lib.undef())) return;
+		var o = Lib.toObject(source);
+		for (k in Objects.ownPropertyKeys(o)) if (!Lib.hasOwnKey(excluded, k) && Lib.enumerableOwn(o, k)) Lib.defineOwn(target, k, Lib.getKey(o, k, o));
+	}
+
+	static function deleteProperty(o:Dynamic, k:Dynamic):Bool {
+		if (o == null || Lib.same(o, Lib.undef())) Lib.error("TypeError", "Cannot convert undefined or null to object");
+		if (!Lib.isObject(o)) return true;
+		if (!Lib.remove(o, k)) Lib.error("TypeError", "Cannot delete property '" + Seed.text(Lib.key(k)) + "' of " + Lib.describe(o));
+		return true;
+	}
+
+	static function forInNext(e:ForIn):Dynamic {
+		while (e.i < e.keys.length) {
+			var k = e.keys[e.i++];
+			if (Lib.has(e.obj, k)) return k;
+		}
+		return UNINIT;
+	}
+
+	static function slice(stack:Array<Dynamic>, from:Int, n:Int):Array<Dynamic> return [for (i in from...from + n) stack[i]];
+
+	static function exec(f:Frame, thrown:Bool, error:Dynamic):Dynamic {
+		var c = f.c, b = c.code, code = b.code, consts = b.consts, locals = f.locals, stack = f.stack, refs = c.refs;
+		var pc = f.pc, sp = f.sp;
+		var u:Dynamic = Lib.undef();
+		while (true) {
+			try {
+				if (thrown) {
+					thrown = false;
+					throw error;
+				}
+				while (true) {
+					switch code[pc++] {
+						case Op.push_const:
+							stack[sp++] = consts[code[pc++]];
+						case Op.fclosure:
+							stack[sp++] = closure(consts[code[pc++]], f);
+						case Op.undefined:
+							stack[sp++] = u;
+						case Op.null_:
+							stack[sp++] = null;
+						case Op.push_this:
+							stack[sp++] = f.self;
+						case Op.push_false:
+							stack[sp++] = false;
+						case Op.push_true:
+							stack[sp++] = true;
+						case Op.object:
+							stack[sp++] = new JsObject(Builtins.ObjectProto);
+						case Op.special_object:
+							stack[sp++] = switch code[pc++] {
+								case Special.ARGUMENTS: arguments(f.args);
+								case Special.THIS_FUNC: f.fn;
+								case Special.NEW_TARGET: f.newTarget;
+								case _: c.home;
+							}
+						case Op.rest:
+							var first = code[pc++];
+							stack[sp++] = Lib.array(first < f.args.length ? f.args.slice(first) : []);
+						case Op.drop:
+							sp--;
+						case Op.nip:
+							stack[sp - 2] = stack[sp - 1];
+							sp--;
+						case Op.nip1:
+							stack[sp - 3] = stack[sp - 2];
+							stack[sp - 2] = stack[sp - 1];
+							sp--;
+						case Op.dup:
+							stack[sp] = stack[sp - 1];
+							sp++;
+						case Op.dup1:
+							// a b -> a a b
+							stack[sp] = stack[sp - 1];
+							stack[sp - 1] = stack[sp - 2];
+							sp++;
+						case Op.dup2:
+							stack[sp] = stack[sp - 2];
+							stack[sp + 1] = stack[sp - 1];
+							sp += 2;
+						case Op.dup3:
+							stack[sp] = stack[sp - 3];
+							stack[sp + 1] = stack[sp - 2];
+							stack[sp + 2] = stack[sp - 1];
+							sp += 3;
+						case Op.insert2:
+							// obj a -> a obj a
+							stack[sp] = stack[sp - 1];
+							stack[sp - 1] = stack[sp - 2];
+							stack[sp - 2] = stack[sp];
+							sp++;
+						case Op.insert3:
+							// obj prop a -> a obj prop a
+							stack[sp] = stack[sp - 1];
+							stack[sp - 1] = stack[sp - 2];
+							stack[sp - 2] = stack[sp - 3];
+							stack[sp - 3] = stack[sp];
+							sp++;
+						case Op.insert4:
+							stack[sp] = stack[sp - 1];
+							stack[sp - 1] = stack[sp - 2];
+							stack[sp - 2] = stack[sp - 3];
+							stack[sp - 3] = stack[sp - 4];
+							stack[sp - 4] = stack[sp];
+							sp++;
+						case Op.perm3:
+							// obj a b -> a obj b
+							var t = stack[sp - 2];
+							stack[sp - 2] = stack[sp - 3];
+							stack[sp - 3] = t;
+						case Op.perm4:
+							// obj prop a b -> a obj prop b
+							var t = stack[sp - 2];
+							stack[sp - 2] = stack[sp - 3];
+							stack[sp - 3] = stack[sp - 4];
+							stack[sp - 4] = t;
+						case Op.perm5:
+							var t = stack[sp - 2];
+							stack[sp - 2] = stack[sp - 3];
+							stack[sp - 3] = stack[sp - 4];
+							stack[sp - 4] = stack[sp - 5];
+							stack[sp - 5] = t;
+						case Op.swap:
+							var t = stack[sp - 2];
+							stack[sp - 2] = stack[sp - 1];
+							stack[sp - 1] = t;
+						case Op.swap2:
+							var t1 = stack[sp - 4], t2 = stack[sp - 3];
+							stack[sp - 4] = stack[sp - 2];
+							stack[sp - 3] = stack[sp - 1];
+							stack[sp - 2] = t1;
+							stack[sp - 1] = t2;
+						case Op.rot3l:
+							// x a b -> a b x
+							var t = stack[sp - 3];
+							stack[sp - 3] = stack[sp - 2];
+							stack[sp - 2] = stack[sp - 1];
+							stack[sp - 1] = t;
+						case Op.rot3r:
+							// a b x -> x a b
+							var t = stack[sp - 1];
+							stack[sp - 1] = stack[sp - 2];
+							stack[sp - 2] = stack[sp - 3];
+							stack[sp - 3] = t;
+						case Op.rot4l:
+							var t = stack[sp - 4];
+							stack[sp - 4] = stack[sp - 3];
+							stack[sp - 3] = stack[sp - 2];
+							stack[sp - 2] = stack[sp - 1];
+							stack[sp - 1] = t;
+						case Op.rot5l:
+							var t = stack[sp - 5];
+							stack[sp - 5] = stack[sp - 4];
+							stack[sp - 4] = stack[sp - 3];
+							stack[sp - 3] = stack[sp - 2];
+							stack[sp - 2] = stack[sp - 1];
+							stack[sp - 1] = t;
+
+						case Op.call:
+							var n = code[pc++];
+							var args = slice(stack, sp - n, n);
+							sp -= n + 1;
+							var r = Lib.call(stack[sp], u, args);
+							stack[sp++] = r;
+						case Op.call_method:
+							var n = code[pc++];
+							var args = slice(stack, sp - n, n);
+							sp -= n + 2;
+							var r = Lib.call(stack[sp + 1], stack[sp], args);
+							stack[sp++] = r;
+						case Op.call_constructor:
+							var n = code[pc++];
+							var args = slice(stack, sp - n, n);
+							sp -= n + 2;
+							var r = Lib.construct(stack[sp], args, stack[sp + 1]);
+							stack[sp++] = r;
+						case Op.array_from:
+							var n = code[pc++];
+							sp -= n;
+							stack[sp] = Lib.array(slice(stack, sp, n));
+							sp++;
+						case Op.apply:
+							var magic = code[pc++];
+							sp -= 3;
+							var args = Lib.toList(stack[sp + 2]);
+							var r = magic == 0 ? Lib.call(stack[sp], stack[sp + 1], args) : Lib.construct(stack[sp], args, stack[sp + 1]);
+							stack[sp++] = r;
+						case Op.eval:
+							// (eval(...) by its name: the global scope's, as (0, eval)(...) is, until scopes have names when they run)
+							var n = code[pc++];
+							pc++;
+							var args = slice(stack, sp - n, n);
+							sp -= n + 1;
+							var r = Lib.call(stack[sp], u, args);
+							stack[sp++] = r;
+						case Op.apply_eval:
+							pc++;
+							sp -= 2;
+							var r = Lib.call(stack[sp], u, Lib.toList(stack[sp + 1]));
+							stack[sp++] = r;
+						case Op.return_ | Op.return_async:
+							return stack[sp - 1];
+						case Op.return_undef:
+							return u;
+						case Op.check_ctor_return:
+							var v = stack[sp - 1];
+							if (Lib.isObject(v)) stack[sp++] = false;
+							else if (!Lib.same(v, u)) Lib.error("TypeError", "Derived constructors may only return object or undefined");
+							else stack[sp++] = true;
+						case Op.check_ctor:
+							if (Lib.same(f.newTarget, u)) Lib.error("TypeError", "Class constructor " + b.name + " cannot be invoked without 'new'");
+						case Op.init_ctor:
+							var parent = Lib.prototypeOf(f.fn);
+							if (!Lib.isConstructor(parent)) Lib.error("TypeError", "Super constructor " + Seed.text(parent) + " of anonymous class is not a constructor");
+							stack[sp++] = Lib.construct(parent, f.args, f.newTarget);
+						case Op.throw_:
+							throw Frames.throwing(stack[--sp]);
+						case Op.throw_error:
+							throwError(consts[code[pc]], code[pc + 1]);
+						case Op.regexp:
+							sp--;
+							stack[sp - 1] = Seed.libRegExp(stack[sp - 1], stack[sp]);
+						case Op.get_super:
+							var o:Dynamic = stack[sp - 1];
+							stack[sp - 1] = Lib.isObject(o) ? Lib.prototypeOf(o) : null;
+
+						case Op.get_var:
+							stack[sp++] = getVar(consts[code[pc++]]);
+						case Op.get_var_undef:
+							stack[sp++] = getVarUndef(consts[code[pc++]]);
+						case Op.put_var | Op.put_var_init:
+							putVar(consts[code[pc++]], stack[--sp]);
+						case Op.delete_var:
+							pc++;
+							stack[sp++] = false;
+
+						case Op.get_field:
+							stack[sp - 1] = Lib.getNamed(stack[sp - 1], consts[code[pc++]]);
+						case Op.get_field2:
+							stack[sp] = Lib.getNamed(stack[sp - 1], consts[code[pc++]]);
+							sp++;
+						case Op.put_field:
+							sp -= 2;
+							Lib.putNamed(stack[sp], consts[code[pc++]], stack[sp + 1]);
+						case Op.get_array_el:
+							sp--;
+							stack[sp - 1] = Lib.get(stack[sp - 1], stack[sp]);
+						case Op.get_array_el2:
+							stack[sp - 1] = Lib.get(stack[sp - 2], stack[sp - 1]);
+						case Op.get_array_el3:
+							// obj prop -> obj key value
+							var o = stack[sp - 2];
+							if (o == null || Lib.same(o, u)) Lib.get(o, stack[sp - 1]);
+							var k = propKey(stack[sp - 1]);
+							stack[sp - 1] = k;
+							stack[sp++] = Lib.get(o, k);
+						case Op.put_array_el:
+							sp -= 3;
+							Lib.put(stack[sp], stack[sp + 1], stack[sp + 2]);
+						case Op.get_super_value:
+							// this proto key -> value
+							sp -= 2;
+							var p:Dynamic = stack[sp];
+							stack[sp - 1] = p == null ? u : Lib.getKey(p, Lib.key(stack[sp + 1]), stack[sp - 1]);
+						case Op.put_super_value:
+							// this proto key value ->
+							sp -= 4;
+							var p:Dynamic = stack[sp + 1], k = Lib.key(stack[sp + 2]);
+							if (!Lib.setResult(p == null ? stack[sp] : p, k, stack[sp + 3], stack[sp])) Lib.error("TypeError", "Cannot assign to read only property '" + k + "'");
+						case Op.define_field:
+							sp--;
+							Lib.defineOwn(stack[sp - 1], consts[code[pc++]], stack[sp]);
+						case Op.set_name:
+							setName(stack[sp - 1], consts[code[pc++]]);
+						case Op.set_name_computed:
+							setName(stack[sp - 1], Symbols.functionName(Lib.key(stack[sp - 2])));
+						case Op.set_proto:
+							sp--;
+							var p:Dynamic = stack[sp];
+							if (p == null || Lib.isObject(p)) Lib.setPrototype(stack[sp - 1], p);
+						case Op.set_home_object:
+							var fn:Dynamic = stack[sp - 1];
+							if (Std.isOfType(fn, JsFunction) && (fn : JsFunction).code != null) ((fn : JsFunction).code : Closure).home = stack[sp - 2];
+						case Op.define_array_el:
+							sp--;
+							Lib.defineOwn(stack[sp - 2], Lib.key(stack[sp - 1]), stack[sp]);
+						case Op.append:
+							sp--;
+							stack[sp - 1] = append(stack[sp - 2], stack[sp - 1], stack[sp]);
+						case Op.copy_data_properties:
+							var mask = code[pc++];
+							copyDataProperties(stack[sp - 1 - (mask & 3)], stack[sp - 1 - (mask >> 2 & 7)], stack[sp - 1 - (mask >> 5 & 7)]);
+						case Op.define_method:
+							sp--;
+							defineMethod(f, stack[sp - 1], consts[code[pc]], stack[sp], code[pc + 1]);
+							pc += 2;
+						case Op.define_method_computed:
+							sp -= 2;
+							defineMethod(f, stack[sp - 1], stack[sp], stack[sp + 1], code[pc++]);
+
+						case Op.get_loc:
+							stack[sp++] = locals[code[pc++]];
+						case Op.put_loc:
+							locals[code[pc++]] = stack[--sp];
+						case Op.set_loc:
+							locals[code[pc++]] = stack[sp - 1];
+						case Op.set_loc_uninitialized:
+							locals[code[pc++]] = UNINIT;
+						case Op.get_loc_check:
+							var v = locals[code[pc++]];
+							if (v == UNINIT) uninitialized(b, code[pc - 1]);
+							stack[sp++] = v;
+						case Op.put_loc_check:
+							var i = code[pc++];
+							if (locals[i] == UNINIT) uninitialized(b, i);
+							locals[i] = stack[--sp];
+						case Op.put_loc_check_init:
+							var i = code[pc++];
+							if (locals[i] != UNINIT) Lib.error("ReferenceError", "Super constructor may only be called once");
+							locals[i] = stack[--sp];
+						case Op.get_cell:
+							stack[sp++] = (locals[code[pc++]] : Ref).v;
+						case Op.put_cell:
+							(locals[code[pc++]] : Ref).v = stack[--sp];
+						case Op.set_cell:
+							(locals[code[pc++]] : Ref).v = stack[sp - 1];
+						case Op.get_cell_check:
+							var v = (locals[code[pc++]] : Ref).v;
+							if (v == UNINIT) uninitialized(b, code[pc - 1]);
+							stack[sp++] = v;
+						case Op.put_cell_check:
+							var r:Ref = locals[code[pc++]];
+							if (r.v == UNINIT) uninitialized(b, code[pc - 1]);
+							r.v = stack[--sp];
+						case Op.put_cell_check_init:
+							var r:Ref = locals[code[pc++]];
+							if (r.v != UNINIT) Lib.error("ReferenceError", "Super constructor may only be called once");
+							r.v = stack[--sp];
+						case Op.new_cell:
+							var i = code[pc++];
+							locals[i] = new Ref(locals[i]);
+						case Op.close_loc:
+							var i = code[pc++];
+							locals[i] = new Ref((locals[i] : Ref).v);
+						case Op.get_var_ref:
+							stack[sp++] = refs[code[pc++]].v;
+						case Op.put_var_ref:
+							refs[code[pc++]].v = stack[--sp];
+						case Op.set_var_ref:
+							refs[code[pc++]].v = stack[sp - 1];
+						case Op.get_var_ref_check:
+							var v = refs[code[pc++]].v;
+							if (v == UNINIT) uninitializedRef(b, code[pc - 1]);
+							stack[sp++] = v;
+						case Op.put_var_ref_check:
+							var r = refs[code[pc++]];
+							if (r.v == UNINIT) uninitializedRef(b, code[pc - 1]);
+							r.v = stack[--sp];
+						case Op.put_var_ref_check_init:
+							var r = refs[code[pc++]];
+							if (r.v != UNINIT) Lib.error("ReferenceError", "Super constructor may only be called once");
+							r.v = stack[--sp];
+
+						case Op.if_false:
+							if (Seed.truth(stack[--sp])) pc++;
+							else pc = code[pc];
+						case Op.if_true:
+							if (Seed.truth(stack[--sp])) pc = code[pc];
+							else pc++;
+						case Op.goto_:
+							pc = code[pc];
+						case Op.catch_:
+							stack[sp++] = consts[code[pc++]];
+						case Op.gosub:
+							stack[sp++] = pc + 1;
+							pc = code[pc];
+						case Op.ret:
+							pc = stack[--sp];
+						case Op.nip_catch:
+							var v = stack[sp - 1], i = sp - 2;
+							while (i >= 0 && !Std.isOfType(stack[i], CatchMark)) i--;
+							stack[i] = v;
+							sp = i + 1;
+
+						case Op.to_object:
+							stack[sp - 1] = Lib.toObject(stack[sp - 1]);
+						case Op.to_propkey:
+							stack[sp - 1] = propKey(stack[sp - 1]);
+
+						case Op.for_in_start:
+							var o:Dynamic = stack[sp - 1];
+							var keys:JsArray = Lib.forInKeys(o);
+							stack[sp - 1] = new ForIn(o, Lib.toList(keys));
+						case Op.for_in_next:
+							var k = forInNext(stack[sp - 1]);
+							if (k == UNINIT) {
+								stack[sp++] = u;
+								stack[sp++] = true;
+							} else {
+								stack[sp++] = k;
+								stack[sp++] = false;
+							}
+						case Op.for_of_start:
+							var it = Lib.iterator(stack[sp - 1]);
+							stack[sp - 1] = it;
+							stack[sp++] = Lib.getNamed(it, "next");
+							stack[sp++] = ITER_MARK;
+						case Op.for_of_next:
+							var off = code[pc++];
+							var r = Lib.call(stack[sp - 2 - off], stack[sp - 3 - off], []);
+							if (!Lib.isObject(r)) Lib.error("TypeError", "Iterator result " + Seed.text(r) + " is not an object");
+							if (Seed.truth(Lib.getNamed(r, "done"))) {
+								stack[sp++] = u;
+								stack[sp++] = true;
+							} else {
+								stack[sp++] = Lib.getNamed(r, "value");
+								stack[sp++] = false;
+							}
+						case Op.iterator_check_object:
+							if (!Lib.isObject(stack[sp - 1])) Lib.error("TypeError", "Iterator result " + Seed.text(stack[sp - 1]) + " is not an object");
+						case Op.iterator_close:
+							sp -= 3;
+							Lib.close(stack[sp], false);
+
+						case Op.neg:
+							var v:Float = Seed.numeric(stack[sp - 1]);
+							stack[sp - 1] = -v;
+						case Op.plus:
+							var v:Float = Seed.numeric(stack[sp - 1]);
+							stack[sp - 1] = v;
+						case Op.dec:
+							var v:Float = Seed.numeric(stack[sp - 1]);
+							stack[sp - 1] = v - 1;
+						case Op.inc:
+							var v:Float = Seed.numeric(stack[sp - 1]);
+							stack[sp - 1] = v + 1;
+						case Op.post_dec:
+							var v:Float = Seed.numeric(stack[sp - 1]);
+							stack[sp - 1] = v;
+							stack[sp++] = v - 1;
+						case Op.post_inc:
+							var v:Float = Seed.numeric(stack[sp - 1]);
+							stack[sp - 1] = v;
+							stack[sp++] = v + 1;
+						case Op.not:
+							var v:Float = ~Lib.toInt32(stack[sp - 1]);
+							stack[sp - 1] = v;
+						case Op.lnot:
+							stack[sp - 1] = !Seed.truth(stack[sp - 1]);
+						case Op.typeof_:
+							stack[sp - 1] = Seed.typeOf(stack[sp - 1]);
+						case Op.delete_:
+							sp--;
+							stack[sp - 1] = deleteProperty(stack[sp - 1], stack[sp]);
+
+						case Op.add:
+							sp--;
+							var x:Dynamic = stack[sp - 1], y:Dynamic = stack[sp];
+							if (Lib.isNumber(x) && Lib.isNumber(y)) {
+								var r:Float = (x : Float) + (y : Float);
+								stack[sp - 1] = r;
+							} else stack[sp - 1] = Seed.add(x, y);
+						case Op.sub:
+							sp--;
+							var r:Float = Seed.numeric(stack[sp - 1]) - Seed.numeric(stack[sp]);
+							stack[sp - 1] = r;
+						case Op.mul:
+							sp--;
+							var r:Float = Seed.numeric(stack[sp - 1]) * Seed.numeric(stack[sp]);
+							stack[sp - 1] = r;
+						case Op.div:
+							sp--;
+							var r:Float = Seed.numeric(stack[sp - 1]) / Seed.numeric(stack[sp]);
+							stack[sp - 1] = r;
+						case Op.mod:
+							sp--;
+							var x = Seed.numeric(stack[sp - 1]);
+							stack[sp - 1] = Seed.modulo(x, Seed.numeric(stack[sp]));
+						case Op.pow:
+							sp--;
+							var x = Seed.numeric(stack[sp - 1]);
+							stack[sp - 1] = Seed.power(x, Seed.numeric(stack[sp]));
+						case Op.shl:
+							sp--;
+							var x = Lib.toInt32(stack[sp - 1]);
+							var r:Float = x << (Lib.toInt32(stack[sp]) & 31);
+							stack[sp - 1] = r;
+						case Op.sar:
+							sp--;
+							var x = Lib.toInt32(stack[sp - 1]);
+							var r:Float = x >> (Lib.toInt32(stack[sp]) & 31);
+							stack[sp - 1] = r;
+						case Op.shr:
+							sp--;
+							var x = Lib.toInt32(stack[sp - 1]);
+							stack[sp - 1] = Seed.libUnsigned(x >>> (Lib.toInt32(stack[sp]) & 31));
+						case Op.lt:
+							sp--;
+							var x:Dynamic = stack[sp - 1], y:Dynamic = stack[sp];
+							stack[sp - 1] = Lib.isNumber(x) && Lib.isNumber(y) ? (x : Float) < (y : Float) : Lib.relation(x, y, "<");
+						case Op.lte:
+							sp--;
+							var x:Dynamic = stack[sp - 1], y:Dynamic = stack[sp];
+							stack[sp - 1] = Lib.isNumber(x) && Lib.isNumber(y) ? (x : Float) <= (y : Float) : Lib.relation(x, y, "<=");
+						case Op.gt:
+							sp--;
+							var x:Dynamic = stack[sp - 1], y:Dynamic = stack[sp];
+							stack[sp - 1] = Lib.isNumber(x) && Lib.isNumber(y) ? (x : Float) > (y : Float) : Lib.relation(x, y, ">");
+						case Op.gte:
+							sp--;
+							var x:Dynamic = stack[sp - 1], y:Dynamic = stack[sp];
+							stack[sp - 1] = Lib.isNumber(x) && Lib.isNumber(y) ? (x : Float) >= (y : Float) : Lib.relation(x, y, ">=");
+						case Op.instanceof_:
+							sp--;
+							stack[sp - 1] = Lib.instanceOf(stack[sp - 1], stack[sp]);
+						case Op.in_:
+							sp--;
+							if (!Lib.isObject(stack[sp])) Lib.error("TypeError", "Cannot use 'in' operator to search for '" + Seed.text(Lib.key(stack[sp - 1])) + "' in " + Seed.text(stack[sp]));
+							stack[sp - 1] = Lib.has(stack[sp], stack[sp - 1]);
+						case Op.eq:
+							sp--;
+							stack[sp - 1] = Seed.looseEq(stack[sp - 1], stack[sp]);
+						case Op.neq:
+							sp--;
+							stack[sp - 1] = !Seed.looseEq(stack[sp - 1], stack[sp]);
+						case Op.strict_eq:
+							sp--;
+							stack[sp - 1] = Seed.strictEq(stack[sp - 1], stack[sp]);
+						case Op.strict_neq:
+							sp--;
+							stack[sp - 1] = !Seed.strictEq(stack[sp - 1], stack[sp]);
+						case Op.and:
+							sp--;
+							var x = Lib.toInt32(stack[sp - 1]);
+							var r:Float = x & Lib.toInt32(stack[sp]);
+							stack[sp - 1] = r;
+						case Op.xor:
+							sp--;
+							var x = Lib.toInt32(stack[sp - 1]);
+							var r:Float = x ^ Lib.toInt32(stack[sp]);
+							stack[sp - 1] = r;
+						case Op.or:
+							sp--;
+							var x = Lib.toInt32(stack[sp - 1]);
+							var r:Float = x | Lib.toInt32(stack[sp]);
+							stack[sp - 1] = r;
+						case Op.is_undefined_or_null:
+							var v:Dynamic = stack[sp - 1];
+							stack[sp - 1] = v == null || Lib.same(v, u);
+						case Op.is_undefined:
+							stack[sp - 1] = Lib.same(stack[sp - 1], u);
+						case Op.is_null:
+							var v:Dynamic = stack[sp - 1];
+							stack[sp - 1] = v == null;
+						case Op.nop:
+
+						case Op.initial_yield:
+							f.pc = pc;
+							f.sp = sp;
+							return INITIAL;
+						case Op.yield_:
+							f.pc = pc;
+							f.sp = sp;
+							f.awaiting = false;
+							Async.suspend(f.gen, 0, 0, "");
+							return stack[sp - 1];
+						case Op.await_:
+							f.pc = pc;
+							f.sp = sp;
+							f.awaiting = true;
+							Async.suspend(f.gen, 0, 1, "");
+							return stack[sp - 1];
+						case var op:
+							return more(f, op);
+					}
+				}
+			} catch (e:Dynamic) {
+				// the nearest catch on the stack; a for-of's iterator on the way is closed
+				var handled = false;
+				while (sp > 0) {
+					var v:Dynamic = stack[--sp];
+					if (!Std.isOfType(v, CatchMark)) continue;
+					var m:CatchMark = v;
+					if (m.pos == 0) {
+						sp -= 2;
+						Lib.close(stack[sp], true);
+					} else {
+						stack[sp++] = e;
+						pc = m.pos;
+						handled = true;
+						break;
+					}
+				}
+				if (!handled) throw e;
+			}
+		}
+	}
+
+	// (the operations that come with the rest of the syntax)
+	static function more(f:Frame, op:Int):Dynamic return Lib.error("SyntaxError", "eval: an operation not supported yet (" + op + ")");
+}

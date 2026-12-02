@@ -439,6 +439,8 @@ class JsFunction extends JsObject {
 	// a typed class (helder.tools.tsc.lower): its instances' layout, and
 	// what makes one (an instance of its own hxmc class) from a prototype
 	public var instanceLayout:Layout = null;
+	// (a function the interpreter runs, helder.js.eval: its code and what it captured; `native` enters it)
+	public var code:Dynamic = null;
 	public var alloc:JsObject->JsObject = null;
 	public function new(proto:JsObject, kind:Int, name:String, arity:Int) {
 		super(proto);

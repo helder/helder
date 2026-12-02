@@ -9,7 +9,9 @@ import helder.tools.tsc.check.Project;
 // whose methods it may call (by name: any receiver), whose syntax it has.
 // What it does not install, nothing reaches, and hxmc leaves the code out.
 // A program the names do not describe (globalThis, a method called by a
-// computed name) installs them all.
+// computed name) installs them all; so does one that names eval or calls
+// Function with source (helder.js.eval: what the source names is known only
+// when it runs).
 class Features {
 	// the installers' names (Seed.libInstall<name>), by what makes a program need them
 	static final byName:Map<String, Array<String>> = {
@@ -49,12 +51,26 @@ class Features {
 	// (a property escape, \p{...} or \P{...}: its tables)
 	static final properties = ~/\\[pP]\{/;
 
+	// a call or a new of the global Function with source to compile
+	static function source(n:Node):Bool {
+		var callee = n.expression();
+		if (callee == null || callee.kind != KindIdentifier || callee.text != "Function") return false;
+		var args = n.arguments() ?? [];
+		return !(args.length == 1 && (args[0].kind == KindStringLiteral || args[0].kind == KindNoSubstitutionTemplateLiteral) && StringTools.trim(args[0].text) == "return this");
+	}
+
 	public static function of(project:Project):Array<String> {
 		var groups = new Map<String, Bool>();
 		for (sf in project.files) for (i in 1...sf.count) switch sf.kindAt(i) {
 			case KindIdentifier:
-				var g = byName.get(sf.node(i).text);
+				var n = sf.node(i);
+				var g = byName.get(n.text);
 				if (g != null) for (x in g) groups.set(x, true);
+				// (eval the global: not a property named so)
+				if (n.text == "eval" && !(n.parent != null && n.parent.kind == KindPropertyAccessExpression && n.parent.name() == n)) groups.set("Eval", true);
+			// (Function(...) and new Function(...) of source; Function("return this") alone is how libraries find the global object: Builtins')
+			case KindNewExpression if (source(sf.node(i))):
+				groups.set("Eval", true);
 			case KindRegularExpressionLiteral:
 				groups.set("RegExp", true);
 				if (properties.match(sf.node(i).text)) groups.set("RegExpProperties", true);
@@ -68,6 +84,7 @@ class Features {
 			case KindAwaitExpression | KindAsyncKeyword | KindAwaitKeyword:
 				groups.set("Promise", true);
 			case KindCallExpression:
+				if (source(sf.node(i))) groups.set("Eval", true);
 				var callee = sf.node(i).expression();
 				if (callee != null && callee.kind == KindElementAccessExpression) {
 					var key = callee.argumentExpression();
@@ -79,6 +96,7 @@ class Features {
 			case _:
 		}
 		// (the DOM only where named: a program of globalThis alone links no document)
+		if (groups.exists("Eval")) return ["All", "Eval"].concat([for (g in ["Dom", "DomFrames", "DomOpen", "DomClipboard", "DomCanvas"]) if (groups.exists(g)) g]);
 		if (groups.exists("All")) return ["All"].concat([for (g in ["Dom", "DomFrames", "DomOpen", "DomClipboard", "DomCanvas"]) if (groups.exists(g)) g]);
 		var out = [for (g in groups.keys()) g];
 		out.sort(Reflect.compare);

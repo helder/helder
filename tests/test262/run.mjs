@@ -19,11 +19,17 @@ import {execute} from '../typescript/fuzz/Runner.mjs'
 // that started last, and the batch's rest runs again.
 
 const REVISION = '4db99ac4dc8924279ae07ed3246385924e878519'
+// --interp: the same tests, and test/language, through the interpreter
+// (helder.js.eval): one program built once (Interp.hx) runs each batch's
+// tests from their sources, each test's harness and source one eval; its
+// gate is manifest-interp.json (the tests that fail, by directory).
+const interp = process.argv.includes('--interp')
 const SCOPE = ['Array', 'String', 'Object', 'JSON', 'Map', 'Set', 'Promise', 'Math', 'Number'].map(d => `test/built-ins/${d}`)
-const BATCH = 120
+  .concat(interp ? ['test/language'] : [])
+const BATCH = interp ? 400 : 120
 const root = path.resolve('bin/test262/checkout'), work = path.resolve('bin/test262/work')
-const here = 'tests/test262', manifestPath = `${here}/manifest.json`
-const filters = process.argv.slice(2)
+const here = 'tests/test262', manifestPath = interp ? `${here}/manifest-interp.json` : `${here}/manifest.json`
+const filters = process.argv.slice(2).filter(a => a !== '--interp')
 const bless = process.env.BLESS === '1'
 
 // features and flags outside helder's scope (or a realm's): never run
@@ -43,18 +49,42 @@ const SHIMS = {'fnGlobalObject.js': 'function fnGlobalObject() {\n  return globa
 
 checkout()
 const tests = collect()
-const manifest = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')).cases : {}
+const manifest = readManifest()
 const results = new Map()
 for (const t of tests) if (t.skip) results.set(t.id, {status: 'skipped', why: t.skip})
 const runnable = tests.filter(t => !t.skip && (!filters.length || filters.some(f => t.id.includes(f))))
 console.log(`test262 ${REVISION.slice(0, 8)}: ${tests.length} tests in scope's directories, ${tests.filter(t => t.skip).length} out of scope, ${runnable.length} to run`)
 
 fs.mkdirSync(work, {recursive: true})
+const t0 = Date.now()
+let builds = 0
+if (interp) {
+  const runner = buildInterp()
+  const groups = new Map()
+  for (const t of runnable) {
+    const dir = path.dirname(t.id)
+    groups.set(dir, [...(groups.get(dir) ?? []), t])
+  }
+  // (small directories together: a process a batch)
+  let pending = [], done = 0
+  const flush = async () => {
+    if (!pending.length) return
+    await batchInterp(pending, runner)
+    done += pending.length
+    console.log(`${done}/${runnable.length} (${pending.filter(t => results.get(t.id)?.status === 'pass').length}/${pending.length} of ${path.dirname(pending[0].id)}..., ${Math.round((Date.now() - t0) / 1000)} s)`)
+    pending = []
+  }
+  for (const [, list] of groups) for (const t of list) {
+    pending.push(t)
+    if (pending.length >= BATCH) await flush()
+  }
+  await flush()
+  console.log(`test262 --interp: ${runnable.length} tests in ${Math.round((Date.now() - t0) / 1000)} s`)
+  process.exit(report())
+}
 const built = spawnSync(process.execPath, ['helder/tools/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
 if (built.status !== 0) process.exit(1)
 const server = await Server.start(built.stdout.trim(), process.cwd())
-const t0 = Date.now()
-let builds = 0
 try {
   const groups = new Map()
   for (const t of runnable) {
@@ -101,6 +131,42 @@ async function batch(list, dir) {
       return
     }
     for (const [id, v] of r.verdicts) results.set(id, v)
+    pending = pending.filter(t => !results.has(t.id))
+  }
+}
+
+// the interpreter's runner (tests/test262/Interp.hx), built by hxmc for this machine
+function buildInterp() {
+  const exe = path.resolve('bin/test262/interp')
+  const os = {darwin: 'macos', win32: 'windows'}[process.platform] ?? 'linux'
+  const target = `${os}-${process.arch === 'arm64' ? 'arm64' : 'x86_64'}`
+  const args = ['-D', 'hxmc.markup-braces', '-cp', '.', '-cp', here, '-main', 'Interp', '-dce', 'full', '-D', 'helder.release',
+    '-D', `hxmc.target=${target}`, '-D', `helder.os=${os}`, ...(os === 'linux' ? ['-D', 'hxmc.libc=glibc'] : []), '--custom-target', `hxmc=${exe}`]
+  const b = spawnSync(process.execPath, ['node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs', ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']})
+  if (b.status !== 0) {
+    process.stderr.write(b.stdout + b.stderr)
+    process.exit(1)
+  }
+  return os === 'windows' ? `${exe}.exe` : exe
+}
+
+// a batch through the interpreter: a crash or a hang ends the test that started last, the rest runs again
+async function batchInterp(list, runner) {
+  let pending = list
+  while (pending.length) {
+    const file = path.join(work, 'interp-batch.json')
+    const harness = {}
+    for (const t of pending) for (const i of ['assert.js', 'sta.js', ...t.includes])
+      harness[i] ??= SHIMS[i] ?? fs.readFileSync(path.join(root, 'harness', i), 'utf8')
+    fs.writeFileSync(file, JSON.stringify({harness, tests: pending.map(t => ({source: t.source, includes: t.includes, negative: t.negative, async: t.async}))}))
+    const r = await execute(runner, [file], 20000)
+    const got = verdicts(pending, r)
+    if (!got.size) {
+      results.set(pending[0].id, {status: 'crash', why: `no verdict: ${firstLine(r.stderr)}`})
+      pending = pending.slice(1)
+      continue
+    }
+    for (const [id, v] of got) results.set(id, v)
     pending = pending.filter(t => !results.has(t.id))
   }
 }
@@ -299,8 +365,8 @@ function collect() {
     const source = fs.readFileSync(file, 'utf8')
     const m = meta(source)
     const id = path.relative(root, file)
-    out.push({id, source, includes: m.includes, async: m.flags.includes('async'), negative: m.negative?.phase === 'runtime' ? m.negative.type : null,
-      skip: skipped(m, source)})
+    out.push({id, source, includes: m.includes, async: m.flags.includes('async'),
+      negative: interp ? m.negative : m.negative?.phase === 'runtime' ? m.negative.type : null, skip: skipped(m, source)})
   }
   return out.sort((a, b) => a.id < b.id ? -1 : 1)
 }
@@ -310,7 +376,7 @@ function skipped(m, source) {
   const flag = m.flags.find(f => FLAGS.has(f))
   if (flag) return `flag ${flag}`
   if (m.flags.includes('module')) return 'module code (a program of its own: not yet)'
-  if (m.negative && m.negative.phase !== 'runtime') return `negative, ${m.negative.phase} phase (not yet)`
+  if (m.negative && m.negative.phase !== 'runtime' && !(interp && m.negative.phase === 'parse')) return `negative, ${m.negative.phase} phase (not yet)`
   const feature = m.features.find(f => FEATURES.has(f) || f.startsWith('Intl') || f.startsWith('Temporal'))
   if (feature) return `feature ${feature}`
   const harness = m.includes.find(i => HARNESS_OUT.has(i))
@@ -318,8 +384,10 @@ function skipped(m, source) {
   if (/\$262\./.test(source)) return 'a $262 host hook'
   // (a BigInt literal in a test whose features do not say so)
   if (/(?<![\w.])\d+n\b/.test(source)) return 'a BigInt literal'
-  if (/\beval\s*\(|\bFunction\s*\(|\bnew\s+Function\b/.test(source)) return 'eval or Function (helder has neither)'
+  if (!interp && /\beval\s*\(|\bFunction\s*\(|\bnew\s+Function\b/.test(source)) return 'eval or Function (compiled code has neither)'
   if (/\bProxy\b|__proto__|setPrototypeOf/.test(source)) return 'Proxy, __proto__ or setPrototypeOf (excluded by helder)'
+  // (compiled code refuses these when built; the interpreter runs them and they fail or pass)
+  if (interp) return null
   // (helder freezes the built-ins' members: an assignment or a delete of one is TSHX001 by design)
   if (BUILTIN_WRITE.test(source)) return "writes a built-in's member (frozen in helder: TSHX001)"
   return null
@@ -336,6 +404,15 @@ function meta(source) {
   const negative = /^negative:[ \t]*\n((?:[ \t]+.*\n?)+)/m.exec(y)?.[1]
   return {includes: list('includes'), flags: list('flags'), features: list('features'),
     negative: negative ? {phase: /phase:\s*(\w+)/.exec(negative)?.[1], type: /type:\s*(\w+)/.exec(negative)?.[1]} : null}
+}
+
+function readManifest() {
+  if (!fs.existsSync(manifestPath)) return {}
+  const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+  if (!interp) return m.cases
+  const out = {}
+  for (const [d, files] of Object.entries(m.pending)) for (const f of files) out[`${d}/${f}`] = true
+  return out
 }
 
 function* walk(dir) {
@@ -385,8 +462,27 @@ function report() {
   const top = [...clusters].sort((a, b) => b[1].count - a[1].count).slice(0, 25)
   const table = lines.join('\n')
   const failures = top.map(([k, c]) => `- ${c.count}× ${k.slice(0, 160)} (${c.example})`).join('\n')
-  fs.writeFileSync('bin/test262/report.md', `# test262 at ${REVISION.slice(0, 8)}\n\n${table}\n\n## Failure clusters\n\n${failures}\n`)
+  fs.writeFileSync(interp ? 'bin/test262/report-interp.md' : 'bin/test262/report.md', `# test262 at ${REVISION.slice(0, 8)}\n\n${table}\n\n## Failure clusters\n\n${failures}\n`)
   console.log(table + '\n\nfailure clusters (bin/test262/report.md):\n' + top.slice(0, 10).map(([k, c]) => `  ${c.count}× ${k.slice(0, 140)} (${c.example})`).join('\n'))
+  if (bless && interp) {
+    // (the tests that fail, by directory: no reasons, bin/test262/report-interp.md has the clusters)
+    const next = filters.length ? {...manifest} : {}
+    for (const t of tests) {
+      const r = results.get(t.id)
+      if (r && r.status !== 'pass' && r.status !== 'skipped' && r.status !== 'wrapper') next[t.id] = true
+      else if (r && r.status === 'pass') delete next[t.id]
+    }
+    const dirs = new Map()
+    for (const id of Object.keys(next).sort()) {
+      const d = path.dirname(id)
+      dirs.set(d, [...(dirs.get(d) ?? []), path.basename(id)])
+    }
+    const entries = [...dirs].map(([d, files]) => `\t\t${JSON.stringify(d)}: ${JSON.stringify(files)}`)
+    fs.writeFileSync(manifestPath, `{\n\t"schema": 1,\n\t"revision": "${REVISION}",\n\t"pending": {\n${entries.join(',\n')}\n\t}\n}\n`)
+    readme(table)
+    console.log(`BLESS: ${manifestPath}, ${here}/README.md`)
+    return 0
+  }
   if (bless) {
     const next = filters.length ? {...manifest} : {}
     for (const t of tests) {
@@ -409,9 +505,10 @@ function report() {
 function readme(table) {
   const file = `${here}/README.md`
   const text = fs.readFileSync(file, 'utf8')
-  const start = text.indexOf('<!-- counts -->'), end = text.indexOf('<!-- /counts -->')
+  const tag = interp ? 'interp-counts' : 'counts'
+  const start = text.indexOf(`<!-- ${tag} -->`), end = text.indexOf(`<!-- /${tag} -->`)
   if (start < 0 || end < 0) return
-  fs.writeFileSync(file, text.slice(0, start) + '<!-- counts -->\n' + table + '\n' + text.slice(end))
+  fs.writeFileSync(file, text.slice(0, start) + `<!-- ${tag} -->\n` + table + '\n' + text.slice(end))
 }
 
 // (a failure's message without its numbers, names in quotes and ids, to cluster by)

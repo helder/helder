@@ -95,5 +95,31 @@
       "sys.io": 3424,
       "sys.thread": 17296
     }
+  },
+  "eval": {
+    "total": 1924864,
+    "code": 1266900,
+    "const": 414244,
+    "data": 67784,
+    "packages": {
+      "(runtime)": 51140,
+      "(top)": 9744,
+      "haxe": 7088,
+      "haxe.crypto": 5152,
+      "haxe.ds": 24304,
+      "haxe.exceptions": 1520,
+      "haxe.io": 4320,
+      "haxe.iterators": 592,
+      "helder.app.os": 448,
+      "helder.app.view.graph": 352,
+      "helder.core.async": 5152,
+      "helder.engine.text.unicode": 320,
+      "helder.js": 753776,
+      "helder.js.eval": 208640,
+      "helder.web.crypto": 656,
+      "hxmc": 896,
+      "hxmc.rt": 190176,
+      "sys.io": 2624
+    }
   }
 }

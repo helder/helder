@@ -114,12 +114,14 @@ JavaScript file's values are the runtime's. As a bundler does,
 `process.env.NODE_ENV` where nothing binds `process` is the build's mode
 (`"production"`, `"development"` under `helder dev`), with no process
 global, and `Function("return this")` (that body alone: how libraries
-find the global object) is a function returning globalThis. CommonJS (a
+find the global object) is a function returning globalThis; other source
+given to `Function`, and `eval`, is compiled and run when the program
+runs (below). CommonJS (a
 `.cjs`, or a file of no import or export that uses `require`,
 `module.exports` or `exports`) is refused at the import naming the
 package; so is a package of values whose JavaScript is not there (one of
 types only, or an `import type`, needs none). The lowering sees the
-implementation as one more module; what it excludes (eval, Proxy...) is
+implementation as one more module; what it excludes (Proxy...) is
 refused at the package file's line.
 
 `Tsgo.hx` starts the `typescript` package's tsgo (`tsc --api`, found from the
@@ -684,7 +686,18 @@ cycle, or an object that is not extensible, refused; a typed class's
 locked prototype diverges), which moves the epoch the sites' records hold
 by where the object was looked through.
 
-Excluded, with a diagnostic: `eval`, `Function`, `with`, `Intl`, dynamic
+`eval` and `Function` of source run it through an interpreter in the
+runtime (`helder.js.eval`, helder/js/eval: a parser to bytecode and a loop
+after QuickJS's, over the runtime's own values, objects and built-ins, so
+compiled and interpreted code share them and call each other). A program
+that names `eval`, or calls `Function` with anything but `"return this"`,
+installs it (`Features`: `Seed.libInstallEval`) with every built-in, as
+what the source names is known only when it runs; a program that does not
+links none of it. The source is strict code in the global scope: `eval`
+does not see the locals of the compiled code that calls it, and its own
+declarations stay its own.
+
+Excluded, with a diagnostic: `with`, `Intl`, dynamic
 `import()`, `WeakRef` and `FinalizationRegistry`. WeakMap and WeakSet are
 Map and Set underneath, their entries held strongly. hxmc's collector has
 weak cells for foreign references only (`hxmc.rt.Foreign`: an Objective-C

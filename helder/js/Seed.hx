@@ -268,6 +268,9 @@ class Seed {
 
 	public static function libInstallAll():Void Builtins.installAll();
 
+	// eval and Function: source compiled and run when the program runs (helder.js.eval)
+	public static function libInstallEval():Void helder.js.eval.Eval.install();
+
 	public static function libInstallDom():Void Builtins.installDom();
 
 	public static function libInstallDomFrames():Void Builtins.installDomFrames();
@@ -665,6 +668,7 @@ class Seed {
 		libInstallReflect();
 		libInstallWebGlobals();
 		libInstallAll();
+		libInstallEval();
 		libInstallDom();
 		libInstallDomFrames();
 		libInstallDomOpen();

@@ -1,0 +1,125 @@
+import helder.js.Builtins;
+import helder.js.Lib;
+import helder.js.Promises;
+import helder.js.Seed;
+import helder.js.eval.Eval;
+
+// test262 through the interpreter (helder.js.eval): a batch of tests, each
+// one's harness and source one eval of its own, a line a test as run.mjs
+// reads them (`# i` when it starts, `P i` or `F i why`). The batch is a JSON
+// file: the harness files by name, the tests (run.mjs's --interp writes it).
+class Interp {
+	static var done = 0;
+	static var doneError:Dynamic = null;
+
+	static function describe(e:Dynamic):String {
+		var text = try {
+			if (Lib.isObject(e)) Seed.text(Lib.get(Lib.get(e, "constructor"), "name")) + ": " + Seed.text(Lib.get(e, "message")) else Seed.text(e);
+		} catch (_:Dynamic) "an error that does not describe itself";
+		return StringTools.replace(text, "\n", " ").substr(0, 300);
+	}
+
+	static function name(e:Dynamic):String
+		return try (Lib.isObject(e) ? Seed.text(Lib.get(Lib.get(e, "constructor"), "name")) : Seed.typeOf(e)) catch (_:Dynamic) "?";
+
+	static function main() {
+		Seed.libInit();
+		Seed.libInstallAll();
+		Seed.libInstallEval();
+		var batch:{harness:haxe.DynamicAccess<String>, tests:Array<{source:String, includes:Array<String>, negative:Null<{phase:String, type:String}>, async:Bool}>} = haxe.Json.parse(sys.io.File.getContent(Sys.args()[0]));
+		Builtins.globals.set("$DONE", Builtins.nativeFunction("$DONE", 1, (_, a, _) -> {
+			done++;
+			if (a.length > 0 && !Lib.same(a[0], Lib.undef())) doneError = a[0];
+			return Lib.undef();
+		}));
+		Builtins.globals.set("print", Builtins.nativeFunction("print", 1, (_, a, _) -> Lib.undef()));
+		// (the built-ins as they were, put back after each test: propertyHelper's verifyProperty deletes what it checks)
+		var restore = Eval.run(RESTORE);
+		for (i in 0...batch.tests.length) {
+			var t = batch.tests[i];
+			Sys.println("# " + i);
+			// (a test that hangs is the one that started last: its line out before it runs)
+			Sys.stdout().flush();
+			var negative = t.negative;
+			if (negative != null && negative.phase != "runtime") {
+				// (an early error: the source alone does not compile)
+				var threw:Dynamic = null, ok = false;
+				try Eval.compile(t.source) catch (e:Dynamic) {
+					threw = e;
+					ok = true;
+				}
+				if (!ok) Sys.println("F " + i + " expected a " + negative.type + " when parsed");
+				else if (name(threw) == negative.type) Sys.println("P " + i);
+				else Sys.println("F " + i + " expected a " + negative.type + ", threw " + describe(threw));
+				continue;
+			}
+			var b = new StringBuf();
+			for (inc in ["assert.js", "sta.js"].concat(t.includes)) {
+				b.add(batch.harness.get(inc));
+				b.add("\n");
+			}
+			b.add(t.source);
+			done = 0;
+			doneError = null;
+			var threw = false, error:Dynamic = null;
+			try {
+				Eval.run(b.toString());
+				if (t.async) Promises.runEventLoop();
+			} catch (e:Dynamic) {
+				threw = true;
+				error = e;
+			}
+			if (negative != null) {
+				if (!threw) Sys.println("F " + i + " expected a " + negative.type);
+				else if (name(error) == negative.type) Sys.println("P " + i);
+				else Sys.println("F " + i + " expected a " + negative.type + ", threw " + describe(error));
+			} else if (threw) Sys.println("F " + i + " " + describe(error));
+			else if (t.async && done != 1) Sys.println("F " + i + " $DONE called " + done + " times");
+			else if (t.async && doneError != null) Sys.println("F " + i + " " + describe(doneError));
+			else Sys.println("P " + i);
+			try Lib.call(restore, Lib.undef(), []) catch (e:Dynamic) Sys.println("! restore: " + describe(e));
+		}
+	}
+
+	static final RESTORE = "(function () {
+  var roots = [], seen = new Set();
+  function add(o) {
+    if ((typeof o === 'object' || typeof o === 'function') && o !== null && !seen.has(o)) {
+      seen.add(o);
+      roots.push(o);
+    }
+  }
+  add(globalThis);
+  var keys = Reflect.ownKeys(globalThis);
+  for (var i = 0; i < keys.length; i++) {
+    var d = Object.getOwnPropertyDescriptor(globalThis, keys[i]);
+    if (d === undefined || !('value' in d)) continue;
+    add(d.value);
+    if (typeof d.value === 'function') add(d.value.prototype);
+  }
+  var arrayIterator = Object.getPrototypeOf([][Symbol.iterator]());
+  add(arrayIterator);
+  add(Object.getPrototypeOf(arrayIterator));
+  add(Object.getPrototypeOf(''[Symbol.iterator]()));
+  add(Object.getPrototypeOf(new Map()[Symbol.iterator]()));
+  add(Object.getPrototypeOf(new Set()[Symbol.iterator]()));
+  var saved = roots.map(function (o) {
+    var ks = Reflect.ownKeys(o);
+    return {keys: ks, descs: ks.map(function (k) { return Object.getOwnPropertyDescriptor(o, k); })};
+  });
+  function same(a, b) {
+    return a.configurable === b.configurable && a.enumerable === b.enumerable && a.writable === b.writable
+      && Object.is(a.value, b.value) && a.get === b.get && a.set === b.set;
+  }
+  return function () {
+    for (var i = 0; i < roots.length; i++) {
+      var o = roots[i], s = saved[i], now = Reflect.ownKeys(o);
+      for (var j = 0; j < now.length; j++) if (s.keys.indexOf(now[j]) < 0) try { delete o[now[j]]; } catch (_) {}
+      for (var j = 0; j < s.keys.length; j++) {
+        var cur = Object.getOwnPropertyDescriptor(o, s.keys[j]);
+        if (cur === undefined || !same(cur, s.descs[j])) try { Object.defineProperty(o, s.keys[j], s.descs[j]); } catch (_) {}
+      }
+    }
+  };
+})()";
+}

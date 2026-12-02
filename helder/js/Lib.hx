@@ -194,7 +194,7 @@ class Lib {
 		return switch (name) {
 			case "name": f.name;
 			case "length": f.rest ? f.arity - 1 : f.arity;
-			case "prototype" if (f.kind == JsFunction.PLAIN && f.native == null):
+			case "prototype" if (f.kind == JsFunction.PLAIN && (f.native == null || f.code != null)):
 				var p = new JsObject(Builtins.ObjectProto);
 				p.setOwn("constructor", f, Attr.HIDDEN);
 				f.setOwn("prototype", p, Attr.HIDDEN | Attr.LOCKED);

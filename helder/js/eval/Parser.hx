@@ -1,0 +1,1800 @@
+/*
+ * JavaScript source to bytecode in one pass, after QuickJS's parser
+ * (quickjs.c: js_parse_postfix_expr, js_parse_unary, js_parse_assign_expr2,
+ * js_parse_statement_or_decl, js_parse_function_decl2, js_parse_program and
+ * what they call): the same order, the same early errors, the same code.
+ * What differs: operands are whole words, a name is a constant, a variable
+ * is assigned by its name (no reference object: strict code only, no `with`).
+ *
+ * QuickJS Javascript Engine
+ *
+ * Copyright (c) 2017-2025 Fabrice Bellard
+ * Copyright (c) 2017-2025 Charlie Gordon
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ */
+package helder.js.eval;
+
+import helder.js.eval.Def;
+import helder.js.eval.Emitter;
+import helder.js.eval.Lexer;
+
+class Parser extends Emitter {
+	static inline var PF_IN_ACCEPTED = 1;
+	static inline var PF_POSTFIX_CALL = 2;
+	static inline var PF_POW_ALLOWED = 8;
+	static inline var PF_POW_FORBIDDEN = 16;
+
+	static inline var DECL_MASK_FUNC = 1;
+	static inline var DECL_MASK_FUNC_WITH_LABEL = 2;
+	static inline var DECL_MASK_OTHER = 4;
+	static inline var DECL_MASK_ALL = 7;
+
+	static inline var SKIP_HAS_SEMI = 1;
+	static inline var SKIP_HAS_ELLIPSIS = 2;
+	static inline var SKIP_HAS_ASSIGNMENT = 4;
+
+	static inline var PROP_IDENT = 0;
+	static inline var PROP_VAR = 1;
+	static inline var PROP_GET = 2;
+	static inline var PROP_SET = 3;
+	static inline var PROP_STAR = 4;
+	static inline var PROP_ASYNC = 5;
+	static inline var PROP_ASYNC_STAR = 6;
+	static inline var PROP_PRIVATE = 16;
+
+	static inline var CALL_NORMAL = 0;
+	static inline var CALL_NEW = 1;
+	static inline var CALL_SUPER_CTOR = 2;
+	static inline var CALL_TEMPLATE = 3;
+
+	// (TOK_OF: `of` where the parser asks for it)
+	static inline var TOK_OF = -2;
+	static inline var TOK_LF = 10;
+
+	// a program run by eval: its last statement's value is the call's
+	public static function program(src:String):FunctionDef {
+		var p = new Parser(src);
+		return p.parseProgram();
+	}
+
+	function new(src:String) super(src);
+
+	function parseProgram():FunctionDef {
+		var f = fd = new FunctionDef(null, true, false);
+		f.hasThisBinding = true;
+		f.funcName = "<eval>";
+		f.evalRetIdx = Emitter.addVar(f, Emitter.RET);
+		nextToken();
+		directives();
+		pushScope();
+		f.bodyScope = f.scopeLevel;
+		while (tok != Tok.EOF) sourceElement();
+		emitOp(Op.get_loc);
+		emitInt(f.evalRetIdx);
+		emitOp(Op.return_);
+		f.sourceEnd = end;
+		return f;
+	}
+
+	// ---- tokens
+
+	function expect(t:Int) {
+		if (tok != t) unexpected(t);
+		nextToken();
+	}
+
+	function tokenText(t:Int):String {
+		if (t == Tok.EOF) return "end of input";
+		if (t < 256) return "'" + String.fromCharCode(t) + "'";
+		if (t >= Tok.FIRST_KEYWORD && t <= Tok.LAST_ANY_KEYWORD) return "'" + Tok.KEYWORDS[t - Tok.FIRST_KEYWORD] + "'";
+		return switch t {
+			case Tok.NUMBER: "number";
+			case Tok.STRING: "string";
+			case Tok.TEMPLATE: "template";
+			case Tok.IDENT: "identifier";
+			case Tok.REGEXP: "regexp";
+			case Tok.PRIVATE_NAME: "private name";
+			case Tok.ARROW: "'=>'";
+			case _: "token '" + src.substring(tokPos, pos) + "'";
+		}
+	}
+
+	function unexpected(wanted = -1):Dynamic {
+		var got = tok == Tok.IDENT ? "identifier '" + str + "'" : tokenText(tok);
+		return fail(wanted < 0 ? "unexpected " + got : "expecting " + tokenText(wanted) + ", got " + got);
+	}
+
+	function expectSemi() {
+		if (tok != 59) {
+			// (a semicolon where the line ends, the block does, or the source)
+			if (tok == Tok.EOF || tok == 125 || gotLf) return;
+			fail("expecting ';'");
+		}
+		nextToken();
+	}
+
+	inline function isIdent():Bool return tok == Tok.IDENT && !reservedIdent;
+
+	// an identifier that reads as a keyword in some places (of, get, async, ...)
+	inline function isPseudo(name:String):Bool return tok == Tok.IDENT && str == name && !hasEscape;
+
+	static inline function tokenIsIdent(t:Int):Bool return t == Tok.IDENT || t >= Tok.FIRST_KEYWORD && t <= Tok.LAST_ANY_KEYWORD;
+
+	function reservedIdentifier():Dynamic return fail("'" + str + "' is a reserved identifier");
+
+	// the token after this one; with `noLineTerminator`, a line break as one
+	function peekToken(noLineTerminator:Bool):Int {
+		var t = peek();
+		return noLineTerminator && peekLf ? TOK_LF : t;
+	}
+
+	static function regexpAllowed(t:Int):Bool return switch t {
+		case Tok.NUMBER | Tok.STRING | Tok.REGEXP | Tok.DEC | Tok.INC | Tok.NULL | Tok.FALSE | Tok.TRUE | Tok.THIS | 41 | 93 | 125 | Tok.IDENT: false;
+		case _: true;
+	}
+
+	// what follows the brackets this token opens, without parsing them
+	// (js_parse_skip_parens_token); `skipBits` says what they hold
+	var skipBits = 0;
+	function skipParens(noLineTerminator:Bool):Int {
+		var state = [0], p = getPos(), last = 0, out = Tok.EOF, bits = 0;
+		try {
+			while (true) {
+				var template = false;
+				switch tok {
+					case 40 | 91 | 123:
+						state.push(tok);
+					case 41:
+						if (state.pop() != 40) break;
+					case 93:
+						if (state.pop() != 91) break;
+					case 125:
+						var c = state.pop();
+						if (c == 96) {
+							gotLf = false;
+							templatePart();
+							template = true;
+						} else if (c != 123) break;
+					case Tok.TEMPLATE:
+						template = true;
+					case Tok.EOF:
+						break;
+					case 59:
+						if (state.length == 2) bits |= SKIP_HAS_SEMI;
+					case Tok.ELLIPSIS:
+						if (state.length == 2) bits |= SKIP_HAS_ELLIPSIS;
+					case 61:
+						bits |= SKIP_HAS_ASSIGNMENT;
+					case Tok.DIV_ASSIGN | 47:
+						if (regexpAllowed(last)) regexp();
+					case _:
+				}
+				// (${ in a template: its } goes on with the template)
+				if (template && sep != 96) state.push(96);
+				last = tok == Tok.IDENT && (isPseudo("of") || isPseudo("yield")) ? TOK_OF : tok;
+				var line = lastPos;
+				nextToken();
+				if (state.length <= 1) {
+					out = isPseudo("of") ? TOK_OF : tok;
+					if (noLineTerminator && gotLf) out = TOK_LF;
+					break;
+				}
+			}
+		} catch (e:Dynamic) {}
+		skipBits = bits;
+		seek(p);
+		return out;
+	}
+
+	// ---- expressions
+
+	function template(call:Bool):Int {
+		var depth = 0;
+		var cooked:Array<Dynamic> = null, raws:Array<Dynamic> = null;
+		if (call) {
+			cooked = [];
+			raws = [];
+			// (the template object, one per place in the source, made when its parts are known)
+			emitOp(Op.push_const);
+			emitInt(0);
+		}
+		var objectAt = fd.code.length - 1;
+		while (true) {
+			if (call) {
+				cooked.push(str == null ? Lib.undef() : str);
+				raws.push(raw);
+			} else {
+				if (str == null) fail("invalid escape sequence in template");
+				if (str.length != 0 || depth == 0) {
+					pushString(str);
+					if (depth == 0) {
+						if (sep == 96) {
+							nextToken();
+							return 0;
+						}
+						emitAtom(Op.get_field2, "concat");
+					}
+					depth++;
+				}
+			}
+			if (sep == 96) break;
+			nextToken();
+			expr();
+			depth++;
+			if (tok != 125) fail("expected '}' after template expression");
+			gotLf = false;
+			templatePart();
+		}
+		if (call) fd.code[objectAt] = cpoolAdd(Globals.templateObject(cooked, raws));
+		else {
+			emitOp(Op.call_method);
+			emitInt(depth - 1);
+		}
+		nextToken();
+		return depth + 1;
+	}
+
+	// a property's name: its kind, the name in `propName` (null: computed, its value on the stack)
+	var propName:String = null;
+	function propertyName(allowMethod:Bool, allowVar:Bool, allowPrivate:Bool):Int {
+		var type = PROP_IDENT, isPrivate = 0, name:String = null, plain = false, found = false;
+		if (allowMethod) {
+			if ((isPseudo("get") || isPseudo("set")) && (!allowPrivate || peekToken(true) != TOK_LF)) {
+				name = str;
+				nextToken();
+				if (tok == 58 || tok == 44 || tok == 125 || tok == 40 || tok == 61 || tok == 59) {
+					plain = true;
+					found = true;
+				} else type = name == "set" ? PROP_SET : PROP_GET;
+			} else if (tok == 42) {
+				nextToken();
+				type = PROP_STAR;
+			} else if (isPseudo("async") && peekToken(true) != TOK_LF) {
+				name = str;
+				nextToken();
+				if (tok == 58 || tok == 44 || tok == 125 || tok == 40 || tok == 61 || tok == 59) {
+					plain = true;
+					found = true;
+				} else if (tok == 42) {
+					nextToken();
+					type = PROP_ASYNC_STAR;
+				} else type = PROP_ASYNC;
+			}
+		}
+		if (!found) {
+			if (tokenIsIdent(tok)) {
+				// (only an identifier that is no reserved word can be a variable)
+				plain = tok == Tok.IDENT && !reservedIdent;
+				name = str;
+				nextToken();
+				found = true;
+			} else if (tok == Tok.STRING) {
+				name = str;
+				nextToken();
+			} else if (tok == Tok.NUMBER) {
+				name = Seed.numberText(num);
+				nextToken();
+			} else if (tok == 91) {
+				nextToken();
+				assignExpr();
+				expect(93);
+				name = null;
+			} else if (tok == Tok.PRIVATE_NAME && allowPrivate) {
+				name = str;
+				nextToken();
+				isPrivate = PROP_PRIVATE;
+			} else fail("invalid property name");
+		}
+		if (found && plain && type == PROP_IDENT && allowVar && !(tok == 58 || tok == 40 && allowMethod)) type = PROP_VAR;
+		if (type != PROP_IDENT && type != PROP_VAR && tok != 40) fail("invalid property name");
+		propName = name;
+		return type | isPrivate;
+	}
+
+	function objectLiteral() {
+		nextToken();
+		emitOp(Op.object);
+		var hasProto = false;
+		while (tok != 125) {
+			var start = tokPos;
+			if (tok == Tok.ELLIPSIS) {
+				nextToken();
+				assignExpr();
+				// (no names left out)
+				emitOp(Op.null_);
+				emitOp(Op.copy_data_properties);
+				emitInt(2 | 1 << 2);
+				emitOp(Op.drop);
+				emitOp(Op.drop);
+			} else {
+				var type = propertyName(true, true, false), name = propName;
+				if (type == PROP_VAR) {
+					if (name == "arguments" && !fd.argumentsAllowed) fail("'arguments' identifier is not allowed in class field initializer");
+					emitScope(Op.scope_get_var, name, fd.scopeLevel);
+					emitAtom(Op.define_field, name);
+				} else if (tok == 40) {
+					var getset = type == PROP_GET || type == PROP_SET;
+					var funcType = getset ? (type == PROP_GET ? FuncType.GETTER : FuncType.SETTER) : FuncType.METHOD;
+					var kind = type == PROP_STAR ? FuncKind.GENERATOR : type == PROP_ASYNC ? FuncKind.ASYNC : type == PROP_ASYNC_STAR ? FuncKind.ASYNC_GENERATOR
+						: FuncKind.NORMAL;
+					functionDecl(funcType, kind, null, start);
+					if (name == null) emitOp(Op.define_method_computed);
+					else emitAtom(Op.define_method, name);
+					// (0 a method, 1 a getter, 2 a setter; 4: enumerable)
+					emitInt((type == PROP_GET ? 1 : type == PROP_SET ? 2 : 0) | 4);
+				} else {
+					// (a computed key is a key before its value is evaluated)
+					if (name == null) emitOp(Op.to_propkey);
+					expect(58);
+					assignExpr();
+					if (name == null) {
+						setObjectNameComputed();
+						emitOp(Op.define_array_el);
+						emitOp(Op.drop);
+					} else if (name == "__proto__") {
+						if (hasProto) fail("duplicate __proto__ property name");
+						emitOp(Op.set_proto);
+						hasProto = true;
+					} else {
+						setObjectName(name);
+						emitAtom(Op.define_field, name);
+					}
+				}
+			}
+			if (tok != 44) break;
+			nextToken();
+		}
+		expect(125);
+	}
+
+	function arrayLiteral() {
+		nextToken();
+		// (a short array of plain elements: its values on the stack)
+		var idx = 0;
+		while (tok != 93 && idx < 32) {
+			if (tok == 44 || tok == Tok.ELLIPSIS) break;
+			assignExpr();
+			idx++;
+			if (tok == 44) nextToken();
+			else if (tok != 93) return expect(93);
+		}
+		emitOp(Op.array_from);
+		emitInt(idx);
+		// (longer ones and holes: by index)
+		var needLength = false;
+		while (tok != 93) {
+			if (tok == Tok.ELLIPSIS) break;
+			needLength = true;
+			if (tok != 44) {
+				assignExpr();
+				emitAtom(Op.define_field, Std.string(idx));
+				needLength = false;
+			}
+			idx++;
+			if (tok == 44) nextToken();
+			else if (tok != 93) return expect(93);
+		}
+		if (tok == 93) {
+			if (needLength) {
+				emitOp(Op.dup);
+				pushNumber(idx);
+				emitAtom(Op.put_field, "length");
+			}
+			return expect(93);
+		}
+		// (spread: the index is a value)
+		pushNumber(idx);
+		while (tok != 93) {
+			if (tok == Tok.ELLIPSIS) {
+				nextToken();
+				assignExpr();
+				emitOp(Op.append);
+			} else {
+				needLength = true;
+				if (tok != 44) {
+					assignExpr();
+					emitOp(Op.define_array_el);
+					needLength = false;
+				}
+				emitOp(Op.inc);
+			}
+			if (tok != 44) break;
+			nextToken();
+		}
+		if (needLength) {
+			emitOp(Op.dup1);
+			emitAtom(Op.put_field, "length");
+		} else emitOp(Op.drop);
+		expect(93);
+	}
+
+	function exprParen() {
+		expect(40);
+		expr();
+		expect(41);
+	}
+
+	// (a value that may be undefined or null before `?.`: the chain ends there with undefined)
+	function optionalChainTest(label:Int, dropCount:Int):Int {
+		if (label < 0) label = newLabel();
+		emitOp(Op.dup);
+		emitOp(Op.is_undefined_or_null);
+		var next = emitGoto(Op.if_false, -1);
+		for (_ in 0...dropCount) emitOp(Op.drop);
+		emitOp(Op.undefined);
+		emitGoto(Op.goto_, label);
+		emitLabel(next);
+		return label;
+	}
+
+	function postfixExpr(flags:Int) {
+		var callType = CALL_NORMAL, acceptLparen = flags & PF_POSTFIX_CALL != 0, chainLabel = -1;
+		switch tok {
+			case Tok.NUMBER:
+				pushNumber(num);
+				nextToken();
+			case Tok.TEMPLATE:
+				template(false);
+			case Tok.STRING:
+				pushString(str);
+				nextToken();
+			case Tok.DIV_ASSIGN | 47:
+				regexp();
+				// (an early error: the pattern compiled now, a new object each time it runs)
+				try Seed.libRegExp(str, raw) catch (e:Dynamic) fail("invalid regular expression: " + Seed.text(Lib.get(e, "message")));
+				pushString(str);
+				pushString(raw);
+				emitOp(Op.regexp);
+				nextToken();
+			case 40:
+				exprParen();
+			case Tok.FUNCTION:
+				functionDecl(FuncType.EXPR, FuncKind.NORMAL, null, tokPos);
+			case Tok.CLASS:
+				classDecl(true);
+			case Tok.NULL:
+				nextToken();
+				emitOp(Op.null_);
+			case Tok.THIS:
+				nextToken();
+				emitScope(Op.scope_get_var, Emitter.THIS, 0);
+			case Tok.FALSE:
+				nextToken();
+				emitOp(Op.push_false);
+			case Tok.TRUE:
+				nextToken();
+				emitOp(Op.push_true);
+			case Tok.IDENT:
+				if (reservedIdent) reservedIdentifier();
+				if (isPseudo("async") && peekToken(true) == Tok.FUNCTION) {
+					functionDecl(FuncType.EXPR, FuncKind.NORMAL, null, tokPos);
+				} else {
+					var name = str;
+					if (name == "arguments" && !fd.argumentsAllowed) fail("'arguments' identifier is not allowed in class field initializer");
+					nextToken();
+					emitScope(Op.scope_get_var, name, fd.scopeLevel);
+				}
+			case 123 | 91:
+				if (skipParens(false) == 61) destructuringElement(0, false, skipBits & SKIP_HAS_ELLIPSIS, true, false);
+				else if (tok == 123) objectLiteral();
+				else arrayLiteral();
+			case Tok.NEW:
+				nextToken();
+				if (tok == 46) {
+					nextToken();
+					if (!isPseudo("target")) fail("expecting target");
+					if (!fd.newTargetAllowed) fail("new.target only allowed within functions");
+					nextToken();
+					emitScope(Op.scope_get_var, Emitter.NEW_TARGET, 0);
+				} else {
+					postfixExpr(0);
+					acceptLparen = true;
+					if (tok != 40) {
+						// (new without arguments)
+						emitOp(Op.dup);
+						emitOp(Op.call_constructor);
+						emitInt(0);
+					} else callType = CALL_NEW;
+				}
+			case Tok.SUPER:
+				nextToken();
+				if (tok == 40) {
+					if (!fd.superCallAllowed) fail("super() is only valid in a derived class constructor");
+					callType = CALL_SUPER_CTOR;
+				} else if (tok == 46 || tok == 91) {
+					if (!fd.superAllowed) fail("'super' is only valid in a method");
+					emitScope(Op.scope_get_var, Emitter.THIS, 0);
+					emitScope(Op.scope_get_var, Emitter.HOME_OBJECT, 0);
+					emitOp(Op.get_super);
+				} else fail("invalid use of 'super'");
+			case Tok.IMPORT:
+				fail("import is not supported here");
+			case _:
+				unexpected();
+		}
+		while (true) {
+			var optional = false, toCall = false, toIndex = false, toProp = false;
+			if (tok == Tok.QUESTION_MARK_DOT) {
+				nextToken();
+				optional = true;
+				if (tok == 40 && acceptLparen) toCall = true;
+				else if (tok == 91) toIndex = true;
+				else toProp = true;
+			} else if (tok == Tok.TEMPLATE && callType == CALL_NORMAL) {
+				if (chainLabel >= 0) fail("template literal cannot appear in an optional chain");
+				callType = CALL_TEMPLATE;
+				toCall = true;
+			} else if (tok == 40 && acceptLparen) toCall = true;
+			else if (tok == 46) {
+				nextToken();
+				toProp = true;
+			} else if (tok == 91) toIndex = true;
+			else break;
+
+			if (toCall) {
+				if (callType != CALL_TEMPLATE) nextToken();
+				var opcode = Op.invalid, dropCount = 1;
+				if (callType == CALL_NORMAL || callType == CALL_TEMPLATE) {
+					var p = fd.lastOpcodePos;
+					switch (opcode = prevOpcode()) {
+						case Op.get_field:
+							// (the object stays: the call's this)
+							fd.code[p] = Op.get_field2;
+							dropCount = 2;
+						case Op.scope_get_private_field:
+							fd.code[p] = Op.scope_get_private_field2;
+							dropCount = 2;
+						case Op.get_array_el:
+							fd.code[p] = Op.get_array_el2;
+							dropCount = 2;
+						case Op.get_field_opt_chain | Op.get_array_el_opt_chain:
+							// (a call on an optional chain's member: (a?.b)() loses this, a?.b() keeps it:
+							// the member read again with its object kept, the chain's end leaving two values)
+							var field = opcode == Op.get_field_opt_chain;
+							fd.code[p] = field ? Op.get_field2 : Op.get_array_el2;
+							opcode = field ? Op.get_field : Op.get_array_el;
+							// (the chain's label is before this operation: a short chain ends with undefined alone)
+							var done = emitGoto(Op.goto_, -1);
+							// (not reached: the chain's undefined needs its this beside it; see optionalCallFix)
+							emitLabel(done);
+							fd.lastOpcodePos = -1;
+							dropCount = 2;
+						case Op.scope_get_var:
+							if (atomName(fd.code[p + 1]) == "eval" && callType == CALL_NORMAL && !optional) opcode = Op.eval;
+							dropCount = 1;
+						case Op.get_super_value:
+							// (on the stack: this, the function)
+							fd.code[p] = Op.get_array_el;
+							opcode = Op.get_array_el;
+							dropCount = 2;
+						case _:
+							opcode = Op.invalid;
+					}
+					if (optional) chainLabel = optionalChainTest(chainLabel, dropCount);
+				}
+				var argCount = 0, spread = false;
+				if (callType == CALL_TEMPLATE) argCount = template(true);
+				else {
+					if (callType == CALL_SUPER_CTOR) {
+						emitScope(Op.scope_get_var, Emitter.THIS_ACTIVE_FUNC, 0);
+						emitOp(Op.get_super);
+						emitScope(Op.scope_get_var, Emitter.NEW_TARGET, 0);
+					} else if (callType == CALL_NEW) emitOp(Op.dup);
+					while (tok != 41) {
+						if (tok == Tok.ELLIPSIS) break;
+						assignExpr();
+						argCount++;
+						if (tok == 41) break;
+						expect(44);
+					}
+					if (tok == Tok.ELLIPSIS) {
+						spread = true;
+						emitOp(Op.array_from);
+						emitInt(argCount);
+						pushNumber(argCount);
+						while (tok != 41) {
+							if (tok == Tok.ELLIPSIS) {
+								nextToken();
+								assignExpr();
+								emitOp(Op.append);
+							} else {
+								assignExpr();
+								emitOp(Op.define_array_el);
+								emitOp(Op.inc);
+							}
+							if (tok == 41) break;
+							expect(44);
+						}
+						nextToken();
+						// (the index)
+						emitOp(Op.drop);
+					} else nextToken();
+				}
+				if (spread) switch opcode {
+					case Op.get_field | Op.scope_get_private_field | Op.get_array_el:
+						// obj func array -> func obj array
+						emitOp(Op.perm3);
+						emitOp(Op.apply);
+						emitInt(0);
+					case Op.eval:
+						emitOp(Op.apply_eval);
+						emitInt(fd.scopeLevel);
+					case _:
+						if (callType == CALL_SUPER_CTOR) {
+							emitOp(Op.apply);
+							emitInt(2);
+							superCallDone();
+						} else if (callType == CALL_NEW) {
+							emitOp(Op.perm3);
+							emitOp(Op.apply);
+							emitInt(1);
+						} else {
+							// func array -> func undefined array
+							emitOp(Op.undefined);
+							emitOp(Op.swap);
+							emitOp(Op.apply);
+							emitInt(0);
+						}
+				} else switch opcode {
+					case Op.get_field | Op.scope_get_private_field | Op.get_array_el:
+						emitOp(Op.call_method);
+						emitInt(argCount);
+					case Op.eval:
+						emitOp(Op.eval);
+						emitInt(argCount);
+						emitInt(fd.scopeLevel);
+					case _:
+						if (callType == CALL_SUPER_CTOR) {
+							emitOp(Op.call_constructor);
+							emitInt(argCount);
+							superCallDone();
+						} else if (callType == CALL_NEW) {
+							emitOp(Op.call_constructor);
+							emitInt(argCount);
+						} else {
+							emitOp(Op.call);
+							emitInt(argCount);
+						}
+				}
+				callType = CALL_NORMAL;
+			} else if (toProp) {
+				if (tok == Tok.PRIVATE_NAME) {
+					if (prevOpcode() == Op.get_super) fail("private class field forbidden after super");
+					if (optional) chainLabel = optionalChainTest(chainLabel, 1);
+					emitScope(Op.scope_get_private_field, str, fd.scopeLevel);
+				} else {
+					if (!tokenIsIdent(tok)) fail("expecting field name");
+					if (prevOpcode() == Op.get_super) {
+						pushString(str);
+						emitOp(Op.get_super_value);
+					} else {
+						if (optional) chainLabel = optionalChainTest(chainLabel, 1);
+						emitAtom(Op.get_field, str);
+					}
+				}
+				nextToken();
+			} else {
+				var prev = prevOpcode();
+				if (optional) chainLabel = optionalChainTest(chainLabel, 1);
+				nextToken();
+				expr();
+				expect(93);
+				emitOp(prev == Op.get_super ? Op.get_super_value : Op.get_array_el);
+			}
+		}
+		if (chainLabel >= 0) {
+			// (the chain's end; its last read is marked: a call right after it is a method's)
+			var p = fd.lastOpcodePos, op = prevOpcode();
+			emitLabel(chainLabel);
+			if (op == Op.get_field || op == Op.get_array_el) {
+				fd.lastOpcodePos = -1;
+			}
+		}
+	}
+
+	// (after super(...): its result is this, then this class's fields)
+	function superCallDone() {
+		emitOp(Op.dup);
+		emitScope(Op.scope_put_var_init, Emitter.THIS, 0);
+		emitClassFieldInit();
+	}
+
+	function deleteExpr() {
+		nextToken();
+		unary(PF_POW_FORBIDDEN);
+		var p = fd.lastOpcodePos;
+		switch prevOpcode() {
+			case Op.get_field:
+				var name = fd.code[p + 1];
+				removeLast();
+				emitOp(Op.push_const);
+				emitInt(name);
+				emitOp(Op.delete_);
+			case Op.get_array_el:
+				removeLast();
+				emitOp(Op.delete_);
+			case Op.scope_get_var:
+				var name = atomName(fd.code[p + 1]);
+				if (name == Emitter.THIS || name == Emitter.NEW_TARGET) {
+					emitOp(Op.drop);
+					emitOp(Op.push_true);
+				} else if (fd.strict) fail("cannot delete a direct reference in strict mode");
+				else fd.code[p] = Op.scope_delete_var;
+			case Op.scope_get_private_field:
+				fail("cannot delete a private class field");
+			case Op.get_super_value:
+				removeLast();
+				emitOp(Op.throw_error);
+				emitInt(atom(""));
+				emitInt(3);
+			case _:
+				emitOp(Op.drop);
+				emitOp(Op.push_true);
+		}
+	}
+
+	function unary(flags:Int) {
+		switch tok {
+			case 43 | 45 | 33 | 126 | Tok.VOID:
+				var op = tok;
+				nextToken();
+				unary(PF_POW_FORBIDDEN);
+				switch op {
+					case 45: emitOp(Op.neg);
+					case 43: emitOp(Op.plus);
+					case 33: emitOp(Op.lnot);
+					case 126: emitOp(Op.not);
+					case _:
+						emitOp(Op.drop);
+						emitOp(Op.undefined);
+				}
+				flags = 0;
+			case Tok.DEC | Tok.INC:
+				var op = tok;
+				nextToken();
+				unary(0);
+				var lv = getLValue(true, op);
+				emitOp(op == Tok.DEC ? Op.dec : Op.inc);
+				putLValue(lv, Emitter.PUT_KEEP_TOP);
+			case Tok.TYPEOF:
+				nextToken();
+				unary(PF_POW_FORBIDDEN);
+				// (a name that is not there is "undefined", not an error)
+				if (prevOpcode() == Op.scope_get_var) fd.code[fd.lastOpcodePos] = Op.scope_get_var_undef;
+				emitOp(Op.typeof_);
+				flags = 0;
+			case Tok.DELETE:
+				deleteExpr();
+				flags = 0;
+			case Tok.AWAIT:
+				if (fd.funcKind & FuncKind.ASYNC == 0) fail("unexpected 'await' keyword");
+				if (!fd.inFunctionBody) fail("await in default expression");
+				nextToken();
+				unary(PF_POW_FORBIDDEN);
+				emitOp(Op.await_);
+				flags = 0;
+			case _:
+				postfixExpr(PF_POSTFIX_CALL);
+				if (!gotLf && (tok == Tok.DEC || tok == Tok.INC)) {
+					var op = tok;
+					var lv = getLValue(true, op);
+					emitOp(op == Tok.DEC ? Op.post_dec : Op.post_inc);
+					putLValue(lv, Emitter.PUT_KEEP_SECOND);
+					nextToken();
+				}
+		}
+		if (flags & (PF_POW_ALLOWED | PF_POW_FORBIDDEN) != 0 && tok == Tok.POW) {
+			// (-2 ** 2 is no expression: the unary operator's operand or the power's base?)
+			if (flags & PF_POW_FORBIDDEN != 0) fail("unparenthesized unary expression can't appear on the left-hand side of '**'");
+			nextToken();
+			unary(PF_POW_ALLOWED);
+			emitOp(Op.pow);
+		}
+	}
+
+	function binary(level:Int, flags:Int) {
+		if (level == 0) return unary(PF_POW_ALLOWED);
+		if (tok == Tok.PRIVATE_NAME && level == 4 && flags & PF_IN_ACCEPTED != 0 && peekToken(false) == Tok.IN) {
+			// #x in obj
+			var name = str;
+			nextToken();
+			nextToken();
+			binary(level - 1, flags);
+			emitScope(Op.scope_in_private_field, name, fd.scopeLevel);
+		} else binary(level - 1, flags);
+		while (true) {
+			var op = tok, opcode:Int;
+			switch level {
+				case 1:
+					opcode = switch op {
+						case 42: Op.mul;
+						case 47: Op.div;
+						case 37: Op.mod;
+						case _: return;
+					}
+				case 2:
+					opcode = switch op {
+						case 43: Op.add;
+						case 45: Op.sub;
+						case _: return;
+					}
+				case 3:
+					opcode = switch op {
+						case Tok.SHL: Op.shl;
+						case Tok.SAR: Op.sar;
+						case Tok.SHR: Op.shr;
+						case _: return;
+					}
+				case 4:
+					opcode = switch op {
+						case Tok.LT: Op.lt;
+						case Tok.GT: Op.gt;
+						case Tok.LTE: Op.lte;
+						case Tok.GTE: Op.gte;
+						case Tok.INSTANCEOF: Op.instanceof_;
+						case Tok.IN:
+							if (flags & PF_IN_ACCEPTED == 0) return;
+							Op.in_;
+						case _: return;
+					}
+				case 5:
+					opcode = switch op {
+						case Tok.EQ: Op.eq;
+						case Tok.NEQ: Op.neq;
+						case Tok.STRICT_EQ: Op.strict_eq;
+						case Tok.STRICT_NEQ: Op.strict_neq;
+						case _: return;
+					}
+				case 6:
+					if (op != 38) return;
+					opcode = Op.and;
+				case 7:
+					if (op != 94) return;
+					opcode = Op.xor;
+				case _:
+					if (op != 124) return;
+					opcode = Op.or;
+			}
+			nextToken();
+			binary(level - 1, flags);
+			emitOp(opcode);
+		}
+	}
+
+	function logicalAndOr(op:Int, flags:Int) {
+		inline function operand() if (op == Tok.LAND) binary(8, flags) else logicalAndOr(Tok.LAND, flags);
+		operand();
+		if (tok != op) return;
+		var label = newLabel();
+		while (true) {
+			nextToken();
+			emitOp(Op.dup);
+			emitGoto(op == Tok.LAND ? Op.if_false : Op.if_true, label);
+			emitOp(Op.drop);
+			operand();
+			if (tok != op) {
+				if (tok == Tok.DOUBLE_QUESTION_MARK) fail("cannot mix ?? with && or ||");
+				break;
+			}
+		}
+		emitLabel(label);
+	}
+
+	function coalesce(flags:Int) {
+		logicalAndOr(Tok.LOR, flags);
+		if (tok != Tok.DOUBLE_QUESTION_MARK) return;
+		var label = newLabel();
+		while (true) {
+			nextToken();
+			emitOp(Op.dup);
+			emitOp(Op.is_undefined_or_null);
+			emitGoto(Op.if_false, label);
+			emitOp(Op.drop);
+			binary(8, flags);
+			if (tok != Tok.DOUBLE_QUESTION_MARK) break;
+		}
+		emitLabel(label);
+	}
+
+	function conditional(flags:Int) {
+		coalesce(flags);
+		if (tok != 63) return;
+		nextToken();
+		var label1 = emitGoto(Op.if_false, -1);
+		assignExpr();
+		expect(58);
+		var label2 = emitGoto(Op.goto_, -1);
+		emitLabel(label1);
+		assignExpr2(flags & PF_IN_ACCEPTED);
+		emitLabel(label2);
+	}
+
+	inline function assignExpr() assignExpr2(PF_IN_ACCEPTED);
+
+	function assignExpr2(flags:Int) {
+		if (tok == Tok.YIELD) return yieldExpr(flags);
+		if (tok == 40 && skipParens(true) == Tok.ARROW) return functionDecl(FuncType.ARROW, FuncKind.NORMAL, null, tokPos);
+		if (isPseudo("async")) {
+			var p = getPos();
+			var t = peekToken(true);
+			if (t == Tok.FUNCTION) return functionDecl(FuncType.EXPR, FuncKind.NORMAL, null, tokPos);
+			var start = tokPos;
+			nextToken();
+			var arrow = false;
+			if (!gotLf) {
+				if (tok == 40) arrow = skipParens(true) == Tok.ARROW;
+				else if (tok == Tok.IDENT && !gotLf) {
+					if (reservedIdent) reservedIdentifier();
+					arrow = peekToken(true) == Tok.ARROW;
+				}
+			}
+			if (arrow) return functionDecl(FuncType.ARROW, FuncKind.ASYNC, null, start);
+			// (`async` the identifier)
+			seek(p);
+		} else if (tok == Tok.IDENT && peekToken(true) == Tok.ARROW) {
+			return functionDecl(FuncType.ARROW, FuncKind.NORMAL, null, tokPos);
+		} else if ((tok == 123 || tok == 91) && skipParens(false) == 61) {
+			destructuringElement(0, false, skipBits & SKIP_HAS_ELLIPSIS, true, false);
+			return;
+		}
+		// (a name given to an anonymous function assigned to it)
+		var name0:String = tok == Tok.IDENT ? str : null;
+		conditional(flags);
+		var op = tok;
+		if (op == 61 || op >= Tok.MUL_ASSIGN && op <= Tok.POW_ASSIGN) {
+			nextToken();
+			var lv = getLValue(op != 61, op);
+			assignExpr2(flags);
+			if (op == 61) {
+				if (lv.opcode == Op.scope_get_var && atomName(lv.name) == name0) setObjectName(name0);
+			} else emitOp(switch op {
+				case Tok.MUL_ASSIGN: Op.mul;
+				case Tok.DIV_ASSIGN: Op.div;
+				case Tok.MOD_ASSIGN: Op.mod;
+				case Tok.PLUS_ASSIGN: Op.add;
+				case Tok.MINUS_ASSIGN: Op.sub;
+				case Tok.SHL_ASSIGN: Op.shl;
+				case Tok.SAR_ASSIGN: Op.sar;
+				case Tok.SHR_ASSIGN: Op.shr;
+				case Tok.AND_ASSIGN: Op.and;
+				case Tok.XOR_ASSIGN: Op.xor;
+				case Tok.OR_ASSIGN: Op.or;
+				case _: Op.pow;
+			});
+			putLValue(lv, Emitter.PUT_KEEP_TOP);
+		} else if (op >= Tok.LAND_ASSIGN && op <= Tok.DOUBLE_QUESTION_MARK_ASSIGN) {
+			nextToken();
+			var lv = getLValue(true, op);
+			emitOp(Op.dup);
+			if (op == Tok.DOUBLE_QUESTION_MARK_ASSIGN) emitOp(Op.is_undefined_or_null);
+			var label1 = emitGoto(op == Tok.LOR_ASSIGN ? Op.if_true : Op.if_false, -1);
+			emitOp(Op.drop);
+			assignExpr2(flags);
+			if (lv.opcode == Op.scope_get_var && atomName(lv.name) == name0) setObjectName(name0);
+			emitOp(switch lv.depth {
+				case 0: Op.dup;
+				case 1: Op.insert2;
+				case 2: Op.insert3;
+				case _: Op.insert4;
+			});
+			putLValue(lv, Emitter.PUT_NOKEEP_DEPTH);
+			var label2 = emitGoto(Op.goto_, -1);
+			emitLabel(label1);
+			// (the place's operands under the value)
+			for (_ in 0...lv.depth) emitOp(Op.nip);
+			emitLabel(label2);
+		}
+	}
+
+	function expr2(flags:Int) {
+		var comma = false;
+		while (true) {
+			assignExpr2(flags);
+			// (a, b is no place to assign to)
+			if (comma) fd.lastOpcodePos = -1;
+			if (tok != 44) break;
+			comma = true;
+			nextToken();
+			emitOp(Op.drop);
+		}
+	}
+
+	inline function expr() expr2(PF_IN_ACCEPTED);
+
+	// ---- statements
+
+	function block() {
+		expect(123);
+		if (tok != 125) {
+			pushScope();
+			while (tok != 125) statementOrDecl(DECL_MASK_ALL);
+			popScope();
+		}
+		nextToken();
+	}
+
+	function varDecl(flags:Int, kind:Int) {
+		while (true) {
+			if (tok == Tok.IDENT) {
+				if (reservedIdent) reservedIdentifier();
+				var name = str;
+				if (name == "let" && (kind == Tok.LET || kind == Tok.CONST)) fail("'let' is not a valid lexical identifier");
+				nextToken();
+				defineName(name, kind);
+				if (tok == 61) {
+					nextToken();
+					assignExpr2(flags);
+					setObjectName(name);
+					emitScope(kind == Tok.VAR ? Op.scope_put_var : Op.scope_put_var_init, name, fd.scopeLevel);
+				} else {
+					if (kind == Tok.CONST) fail("missing initializer for const variable");
+					if (kind == Tok.LET) {
+						// (a let without a value is undefined from here)
+						emitOp(Op.undefined);
+						emitScope(Op.scope_put_var_init, name, fd.scopeLevel);
+					}
+				}
+			} else if ((tok == 91 || tok == 123) && skipParens(false) == 61) {
+				emitOp(Op.undefined);
+				destructuringElement(kind, true, skipBits & SKIP_HAS_ELLIPSIS, true, false);
+			} else fail("variable name expected");
+			if (tok != 44) break;
+			nextToken();
+		}
+	}
+
+	function isLabel():Bool return tok == Tok.IDENT && !reservedIdent && peekToken(false) == 58;
+
+	// whether `let` here starts a declaration (sloppy code: in strict code it is a keyword)
+	function isLet(declMask:Int):Bool {
+		if (!isPseudo("let")) return false;
+		var p = getPos(), res = false;
+		var line = gotLf;
+		nextToken();
+		if (tok == 91) res = true;
+		else if (tok == 123 || tok == Tok.IDENT && !reservedIdent || tok == Tok.LET || tok == Tok.YIELD || tok == Tok.AWAIT)
+			res = !gotLf || declMask & DECL_MASK_OTHER != 0;
+		seek(p);
+		return res;
+	}
+
+	function forInOf(labelName:String, isAsync:Bool) {
+		var blockScope = fd.scopeLevel;
+		var labelCont = newLabel(), labelBody = newLabel(), labelBreak = newLabel(), labelNext = newLabel();
+		// (the variables the loop's head declares)
+		pushScope();
+		var be = pushBreakEntry(labelName, labelBreak, labelCont, 1);
+		be.scopeLevel = blockScope;
+		var labelExpr = emitGoto(Op.goto_, -1);
+		emitLabel(labelBody);
+		var kind = isLet(DECL_MASK_OTHER) ? Tok.LET : tok;
+		var varName:String = null, hasDestructuring = false;
+		if (kind == Tok.VAR || kind == Tok.LET || kind == Tok.CONST) {
+			nextToken();
+			if (!(tok == Tok.IDENT && !reservedIdent)) {
+				if (tok == 91 || tok == 123) {
+					destructuringElement(kind, true, -1, false, false);
+					hasDestructuring = true;
+				} else fail("variable name expected");
+			} else {
+				varName = str;
+				nextToken();
+				defineName(varName, kind);
+				emitScope(kind == Tok.VAR ? Op.scope_put_var : Op.scope_put_var_init, varName, fd.scopeLevel);
+			}
+		} else if (!isAsync && isPseudo("async") && peekToken(false) == Tok.IDENT && {
+			var p = getPos();
+			nextToken();
+			var of = isPseudo("of");
+			seek(p);
+			of;
+		}) fail("'for of' expression cannot start with 'async'");
+		else {
+			var after = tok == 91 || tok == 123 ? skipParens(false) : 0;
+			if (after == Tok.IN || after == TOK_OF) destructuringElement(0, true, skipBits & SKIP_HAS_ELLIPSIS, true, false);
+			else {
+				postfixExpr(PF_POSTFIX_CALL);
+				var lv = getLValue(false, Tok.FOR);
+				putLValue(lv, Emitter.PUT_NOKEEP_BOTTOM);
+			}
+		}
+		emitGoto(Op.goto_, labelNext);
+		emitLabel(labelExpr);
+		var hasInitializer = false;
+		if (tok == 61) {
+			// (for (var x = 1 in o): sloppy code's alone)
+			hasInitializer = true;
+			nextToken();
+			assignExpr2(0);
+			if (varName != null) emitScope(Op.scope_put_var, varName, fd.scopeLevel);
+		}
+		var isForOf = false;
+		if (isPseudo("of")) {
+			be.hasIterator = isForOf = true;
+			be.isAsyncIterator = isAsync;
+			be.dropCount += 2;
+			if (hasInitializer) fail("a declaration in the head of a for-of loop can't have an initializer");
+		} else if (tok == Tok.IN) {
+			if (isAsync) fail("'for await' loop should be used with 'of'");
+			if (hasInitializer && (kind != Tok.VAR || fd.strict || hasDestructuring)) fail("a declaration in the head of a for-in loop can't have an initializer");
+		} else fail("expected 'of' or 'in' in for control expression");
+		nextToken();
+		if (isForOf) assignExpr();
+		else expr();
+		// (the head's variables are closed once the expression is evaluated: closures made in it hold them uninitialized)
+		closeScopes(fd.scopeLevel, blockScope);
+		emitOp(isForOf ? (isAsync ? Op.for_await_of_start : Op.for_of_start) : Op.for_in_start);
+		emitGoto(Op.goto_, labelCont);
+		expect(41);
+		emitLabel(labelNext);
+		statement();
+		closeScopes(fd.scopeLevel, blockScope);
+		emitLabel(labelCont);
+		if (isForOf) {
+			if (isAsync) {
+				// iter next catch_offset -> iter next catch_offset result
+				emitOp(Op.for_await_of_next);
+				emitOp(Op.await_);
+				emitOp(Op.iterator_get_value_done);
+			} else {
+				emitOp(Op.for_of_next);
+				emitInt(0);
+			}
+		} else emitOp(Op.for_in_next);
+		// on the stack: the enumeration, the value, whether it is over
+		emitGoto(Op.if_false, labelBody);
+		emitOp(Op.drop);
+		emitLabel(labelBreak);
+		if (isForOf) {
+			if (isAsync) {
+				// (left by break: the iterator is closed there; here it is over)
+				emitOp(Op.drop);
+				emitOp(Op.drop);
+				emitOp(Op.drop);
+			} else {
+				emitOp(Op.drop);
+				emitOp(Op.drop);
+				emitOp(Op.drop);
+			}
+		} else emitOp(Op.drop);
+		popBreakEntry();
+		popScope();
+	}
+
+	function statement() statementOrDecl(0);
+
+	function statementOrDecl(declMask:Int) {
+		var labelName:String = null;
+		if (isLabel()) {
+			labelName = str;
+			var be = fd.topBreak;
+			while (be != null) {
+				if (be.labelName == labelName) fail("duplicate label name");
+				be = be.prev;
+			}
+			nextToken();
+			expect(58);
+			if (tok != Tok.FOR && tok != Tok.DO && tok != Tok.WHILE) {
+				// (a labelled statement that is no loop)
+				var labelBreak = newLabel();
+				var be = pushBreakEntry(labelName, labelBreak, -1, 0);
+				be.isRegularStmt = true;
+				statementOrDecl(!fd.strict && declMask & DECL_MASK_FUNC_WITH_LABEL != 0 ? DECL_MASK_FUNC | DECL_MASK_FUNC_WITH_LABEL : 0);
+				emitLabel(labelBreak);
+				popBreakEntry();
+				return;
+			}
+		}
+		var t = tok;
+		if (t == Tok.IDENT) {
+			if (reservedIdent) reservedIdentifier();
+			if (isLet(declMask)) t = Tok.LET;
+			else if (isPseudo("async") && peekToken(true) == Tok.FUNCTION) {
+				if (declMask & DECL_MASK_OTHER == 0) fail("function declarations can't appear in single-statement context");
+				functionDecl(FuncType.VAR, FuncKind.NORMAL, null, tokPos);
+				return;
+			}
+		}
+		switch t {
+			case 123:
+				block();
+			case Tok.RETURN:
+				if (fd.isEval) fail("return not in a function");
+				if (fd.funcType == FuncType.CLASS_STATIC_INIT) fail("return in a static initializer block");
+				nextToken();
+				if (tok != 59 && tok != 125 && tok != Tok.EOF && !gotLf) {
+					expr();
+					emitReturn(true);
+				} else emitReturn(false);
+				expectSemi();
+			case Tok.THROW:
+				nextToken();
+				if (gotLf) fail("line terminator not allowed after throw");
+				expr();
+				emitOp(Op.throw_);
+				expectSemi();
+			case Tok.LET | Tok.CONST | Tok.VAR:
+				if (t != Tok.VAR && declMask & DECL_MASK_OTHER == 0) fail("lexical declarations can't appear in single-statement context");
+				nextToken();
+				varDecl(PF_IN_ACCEPTED, t);
+				expectSemi();
+			case Tok.IF:
+				nextToken();
+				// (a scope of its own: let f; if (1) function f() {})
+				pushScope();
+				setEvalRetUndefined();
+				exprParen();
+				var label1 = emitGoto(Op.if_false, -1);
+				var mask = fd.strict ? 0 : DECL_MASK_FUNC;
+				statementOrDecl(mask);
+				if (tok == Tok.ELSE) {
+					var label2 = emitGoto(Op.goto_, -1);
+					nextToken();
+					emitLabel(label1);
+					statementOrDecl(mask);
+					label1 = label2;
+				}
+				emitLabel(label1);
+				popScope();
+			case Tok.WHILE:
+				var labelCont = newLabel(), labelBreak = newLabel();
+				pushBreakEntry(labelName, labelBreak, labelCont, 0);
+				nextToken();
+				setEvalRetUndefined();
+				emitLabel(labelCont);
+				exprParen();
+				emitGoto(Op.if_false, labelBreak);
+				statement();
+				emitGoto(Op.goto_, labelCont);
+				emitLabel(labelBreak);
+				popBreakEntry();
+			case Tok.DO:
+				var labelCont = newLabel(), labelBreak = newLabel(), label1 = newLabel();
+				pushBreakEntry(labelName, labelBreak, labelCont, 0);
+				nextToken();
+				emitLabel(label1);
+				setEvalRetUndefined();
+				statement();
+				emitLabel(labelCont);
+				expect(Tok.WHILE);
+				exprParen();
+				// (the semicolon after do-while may be left out anywhere)
+				if (tok == 59) nextToken();
+				emitGoto(Op.if_true, label1);
+				emitLabel(labelBreak);
+				popBreakEntry();
+			case Tok.FOR:
+				forStatement(labelName);
+			case Tok.BREAK | Tok.CONTINUE:
+				var isCont = t == Tok.CONTINUE;
+				nextToken();
+				var label:String = !gotLf && tok == Tok.IDENT && !reservedIdent ? str : null;
+				emitBreak(label, isCont);
+				if (label != null) nextToken();
+				expectSemi();
+			case Tok.SWITCH:
+				switchStatement(labelName);
+			case Tok.TRY:
+				tryStatement();
+			case 59:
+				nextToken();
+			case Tok.WITH:
+				fail("invalid keyword: with");
+			case Tok.FUNCTION:
+				if (declMask & DECL_MASK_FUNC == 0) fail("function declarations can't appear in single-statement context");
+				if (declMask & DECL_MASK_OTHER == 0 && peekToken(false) == 42) fail("function declarations can't appear in single-statement context");
+				functionDecl(FuncType.VAR, FuncKind.NORMAL, null, tokPos);
+			case Tok.CLASS:
+				if (declMask & DECL_MASK_OTHER == 0) fail("class declarations can't appear in single-statement context");
+				classDecl(false);
+			case Tok.DEBUGGER:
+				nextToken();
+				expectSemi();
+			case Tok.ENUM | Tok.EXPORT | Tok.EXTENDS:
+				unexpected();
+			case _:
+				expr();
+				if (fd.evalRetIdx >= 0) {
+					// (the value eval returns)
+					emitOp(Op.put_loc);
+					emitInt(fd.evalRetIdx);
+				} else emitOp(Op.drop);
+				expectSemi();
+		}
+	}
+
+	function forStatement(labelName:String) {
+		nextToken();
+		setEvalRetUndefined();
+		var bits = 0, isAsync = false;
+		if (tok == 40) {
+			skipParens(false);
+			bits = skipBits;
+		} else if (tok == Tok.AWAIT) {
+			if (fd.funcKind & FuncKind.ASYNC == 0) fail("for await is only valid in asynchronous functions");
+			isAsync = true;
+			nextToken();
+		}
+		expect(40);
+		if (isAsync || bits & SKIP_HAS_SEMI == 0) return forInOf(labelName, isAsync);
+		var blockScope = fd.scopeLevel;
+		// (the variables the head declares, each iteration its own)
+		pushScope();
+		var forScope = fd.scopeLevel;
+		if (tok != 59) {
+			var kind = isLet(DECL_MASK_OTHER) ? Tok.LET : tok;
+			if (kind == Tok.VAR || kind == Tok.LET || kind == Tok.CONST) {
+				nextToken();
+				varDecl(0, kind);
+			} else {
+				expr2(0);
+				emitOp(Op.drop);
+			}
+			// (closures made by the head keep its values as they were)
+			closeScopes(fd.scopeLevel, blockScope);
+		}
+		expect(59);
+		var labelTest = newLabel(), labelCont = newLabel(), labelBody = newLabel(), labelBreak = newLabel();
+		pushBreakEntry(labelName, labelBreak, labelCont, 0);
+		emitLabel(labelTest);
+		if (tok != 59) {
+			expr();
+			emitGoto(Op.if_false, labelBreak);
+		}
+		expect(59);
+		emitGoto(Op.goto_, labelBody);
+		emitLabel(labelCont);
+		// (each iteration's variables its own: copied before the step, also after continue)
+		emitOp(Op.leave_scope);
+		emitInt(forScope);
+		if (tok != 41) {
+			expr();
+			emitOp(Op.drop);
+		}
+		emitGoto(Op.goto_, labelTest);
+		expect(41);
+		emitLabel(labelBody);
+		statement();
+		emitGoto(Op.goto_, labelCont);
+		emitLabel(labelBreak);
+		popBreakEntry();
+		popScope();
+	}
+
+	function switchStatement(labelName:String) {
+		nextToken();
+		setEvalRetUndefined();
+		exprParen();
+		pushScope();
+		var labelBreak = newLabel();
+		pushBreakEntry(labelName, labelBreak, -1, 1);
+		expect(123);
+		var defaultPos = -1, labelCase = -1;
+		while (tok != 125) {
+			if (tok == Tok.CASE) {
+				var label1 = -1;
+				// (falling into this case from the one before: past its test)
+				if (labelCase >= 0) label1 = emitGoto(Op.goto_, -1);
+				emitLabel(labelCase);
+				labelCase = -1;
+				while (true) {
+					nextToken();
+					emitOp(Op.dup);
+					expr();
+					expect(58);
+					emitOp(Op.strict_eq);
+					if (tok == Tok.CASE) label1 = emitGoto(Op.if_true, label1);
+					else {
+						labelCase = emitGoto(Op.if_false, -1);
+						emitLabel(label1);
+						break;
+					}
+				}
+			} else if (tok == Tok.DEFAULT) {
+				nextToken();
+				expect(58);
+				if (defaultPos >= 0) fail("duplicate default");
+				if (labelCase < 0) labelCase = emitGoto(Op.goto_, -1);
+				// (a label of no number yet: the last test's, known when the switch ends)
+				emitOp(Op.label);
+				emitInt(0);
+				defaultPos = fd.code.length - 1;
+				fd.lastOpcodePos = -1;
+			} else {
+				if (labelCase < 0) fail("invalid switch statement");
+				statementOrDecl(DECL_MASK_ALL);
+			}
+		}
+		expect(125);
+		if (defaultPos >= 0) {
+			if (labelCase < 0) labelCase = newLabel();
+			fd.code[defaultPos] = labelCase;
+			fd.labels[labelCase] = defaultPos + 1;
+		} else emitLabel(labelCase);
+		emitLabel(labelBreak);
+		// (the value switched on)
+		emitOp(Op.drop);
+		popBreakEntry();
+		popScope();
+	}
+
+	function tryStatement() {
+		setEvalRetUndefined();
+		nextToken();
+		var labelCatch = newLabel(), labelCatch2 = newLabel(), labelFinally = newLabel(), labelEnd = newLabel();
+		emitGoto(Op.catch_, labelCatch);
+		var be = pushBreakEntry(null, -1, -1, 1);
+		be.labelFinally = labelFinally;
+		block();
+		popBreakEntry();
+		if (isLiveCode()) {
+			// (the catch offset, then a value in a returned one's place)
+			emitOp(Op.drop);
+			emitOp(Op.undefined);
+			emitGoto(Op.gosub, labelFinally);
+			emitOp(Op.drop);
+			emitGoto(Op.goto_, labelEnd);
+		}
+		if (tok == Tok.CATCH) {
+			nextToken();
+			// (the catch's variable)
+			pushScope();
+			emitLabel(labelCatch);
+			if (tok == 123) emitOp(Op.drop);
+			else {
+				expect(40);
+				if (!(tok == Tok.IDENT && !reservedIdent)) {
+					if (tok == 91 || tok == 123) destructuringElement(Tok.LET, true, -1, true, false);
+					else fail("identifier expected");
+				} else {
+					var name = str;
+					nextToken();
+					defineName(name, Tok.CATCH);
+					emitScope(Op.scope_put_var, name, fd.scopeLevel);
+				}
+				expect(41);
+			}
+			emitGoto(Op.catch_, labelCatch2);
+			// (the catch's block)
+			pushScope();
+			be = pushBreakEntry(null, -1, -1, 1);
+			be.labelFinally = labelFinally;
+			block();
+			popBreakEntry();
+			popScope();
+			popScope();
+			if (isLiveCode()) {
+				emitOp(Op.drop);
+				emitOp(Op.undefined);
+				emitGoto(Op.gosub, labelFinally);
+				emitOp(Op.drop);
+				emitGoto(Op.goto_, labelEnd);
+			}
+			// (thrown in the catch block: the finally block runs, then it is thrown on)
+			emitLabel(labelCatch2);
+			emitGoto(Op.gosub, labelFinally);
+			emitOp(Op.throw_);
+		} else if (tok == Tok.FINALLY) {
+			emitLabel(labelCatch);
+			emitGoto(Op.gosub, labelFinally);
+			emitOp(Op.throw_);
+		} else fail("expecting catch or finally");
+		emitLabel(labelFinally);
+		if (tok == Tok.FINALLY) {
+			var saved = fd.evalRetIdx;
+			nextToken();
+			// on the stack: the value returned, where gosub came from
+			pushBreakEntry(null, -1, -1, 2);
+			// (a finally block that ends normally leaves eval's value as the try's)
+			if (fd.evalRetIdx >= 0) fd.evalRetIdx = Emitter.addVar(fd, Emitter.RET);
+			block();
+			fd.evalRetIdx = saved;
+			popBreakEntry();
+		}
+		emitOp(Op.ret);
+		emitLabel(labelEnd);
+	}
+
+	function sourceElement() {
+		if (tok == Tok.FUNCTION || isPseudo("async") && peekToken(true) == Tok.FUNCTION)
+			functionDecl(FuncType.STATEMENT, FuncKind.NORMAL, null, tokPos);
+		else statementOrDecl(DECL_MASK_ALL);
+	}
+
+	// ---- functions
+
+	// the directives a body starts with ("use strict"); the body is parsed from its start again after
+	function directives() {
+		if (tok != Tok.STRING) return;
+		var p = getPos();
+		while (tok == Tok.STRING) {
+			var text = src.substring(tokPos + 1, pos - 1);
+			nextToken();
+			var over = false;
+			switch tok {
+				case 59:
+					nextToken();
+				case 125 | Tok.EOF:
+				case Tok.NUMBER | Tok.STRING | Tok.TEMPLATE | Tok.IDENT | Tok.REGEXP | Tok.DEC | Tok.INC | Tok.NULL | Tok.FALSE | Tok.TRUE | Tok.IF | Tok.RETURN
+					| Tok.VAR | Tok.THIS | Tok.DELETE | Tok.TYPEOF | Tok.NEW | Tok.DO | Tok.WHILE | Tok.FOR | Tok.SWITCH | Tok.THROW | Tok.TRY | Tok.FUNCTION
+					| Tok.DEBUGGER | Tok.WITH | Tok.CLASS | Tok.CONST | Tok.ENUM | Tok.EXPORT | Tok.IMPORT | Tok.SUPER | Tok.INTERFACE | Tok.LET | Tok.PACKAGE
+					| Tok.PRIVATE | Tok.PROTECTED | Tok.PUBLIC | Tok.STATIC:
+					// (a semicolon where the line ends)
+					if (!gotLf) over = true;
+				case _:
+					over = true;
+			}
+			if (over) break;
+			if (text == "use strict") {
+				fd.hasUseStrict = true;
+				fd.strict = true;
+			}
+		}
+		seek(p);
+	}
+
+	function checkFunctionNames(f:FunctionDef, funcName:String) {
+		if (f.strict) {
+			if (!f.hasSimpleParameterList && f.hasUseStrict) fail("\"use strict\" not allowed in function with default or destructuring parameter");
+			if (funcName == "eval" || funcName == "arguments") fail("invalid function name in strict code");
+			for (a in f.args) if (a.name == "eval" || a.name == "arguments") fail("invalid argument name in strict code");
+		}
+		if (f.strict || !f.hasSimpleParameterList || f.funcType == FuncType.ARROW || f.funcType == FuncType.METHOD) {
+			for (i in 0...f.args.length) {
+				var name = f.args[i].name;
+				if (name == null) continue;
+				for (j in 0...i) if (f.args[j].name == name) fail("duplicate argument names not allowed in this context");
+				// (a destructuring parameter's variable of the same name)
+				for (v in f.vars) if (v.name == name && v.scopeLevel == 0) fail("duplicate argument names not allowed in this context");
+			}
+		}
+	}
+
+	// a function from its `function` (or its parameters: a method, an arrow)
+	// to its end, as a constant of the function around it, and what that
+	// one does with it: a value on the stack, or a variable's.
+	function functionDecl(funcType:Int, funcKind:Int, funcName:String, start:Int) {
+		var outer = fd, createFuncVar = false, lexicalFuncIdx = -1;
+		if (funcType == FuncType.STATEMENT || funcType == FuncType.VAR || funcType == FuncType.EXPR) {
+			if (funcKind == FuncKind.NORMAL && isPseudo("async") && peekToken(true) != TOK_LF) {
+				nextToken();
+				funcKind = FuncKind.ASYNC;
+			}
+			nextToken();
+			if (tok == 42) {
+				nextToken();
+				funcKind |= FuncKind.GENERATOR;
+			}
+			if (tok == Tok.IDENT) {
+				if (reservedIdent || str == "yield" && funcType == FuncType.EXPR && funcKind & FuncKind.GENERATOR != 0
+					|| str == "await" && funcType == FuncType.EXPR && funcKind & FuncKind.ASYNC != 0) reservedIdentifier();
+			}
+			if (tok == Tok.IDENT) {
+				funcName = str;
+				nextToken();
+			} else if (funcType != FuncType.EXPR) fail("function name expected");
+		}
+		if (funcType == FuncType.VAR) {
+			// (a function declared in a block: a lexical name, made where the block is entered)
+			lexicalFuncIdx = defineVar(funcName, Emitter.DEF_FUNCTION_DECL);
+		}
+		var isExpr = funcType != FuncType.STATEMENT && funcType != FuncType.VAR;
+		var f = fd = new FunctionDef(outer, false, isExpr);
+		f.funcName = funcName == null ? "" : funcName;
+		f.sourceStart = start;
+		f.hasPrototype = (funcType == FuncType.STATEMENT || funcType == FuncType.VAR || funcType == FuncType.EXPR) && funcKind == FuncKind.NORMAL;
+		f.hasHomeObject = funcType == FuncType.METHOD || funcType == FuncType.GETTER || funcType == FuncType.SETTER
+			|| funcType == FuncType.CLASS_CONSTRUCTOR || funcType == FuncType.DERIVED_CLASS_CONSTRUCTOR;
+		f.hasArgumentsBinding = funcType != FuncType.ARROW && funcType != FuncType.CLASS_STATIC_INIT;
+		f.hasThisBinding = funcType != FuncType.ARROW;
+		f.isDerivedClassConstructor = funcType == FuncType.DERIVED_CLASS_CONSTRUCTOR;
+		if (funcType == FuncType.ARROW) {
+			f.newTargetAllowed = outer.newTargetAllowed;
+			f.superCallAllowed = outer.superCallAllowed;
+			f.superAllowed = outer.superAllowed;
+			f.argumentsAllowed = outer.argumentsAllowed;
+		} else if (funcType == FuncType.CLASS_STATIC_INIT) {
+			f.newTargetAllowed = true;
+			f.superAllowed = true;
+		} else {
+			f.newTargetAllowed = true;
+			f.superCallAllowed = f.isDerivedClassConstructor;
+			f.superAllowed = f.hasHomeObject;
+			f.argumentsAllowed = true;
+		}
+		f.funcKind = funcKind;
+		f.funcType = funcType;
+		if (funcType == FuncType.CLASS_CONSTRUCTOR || funcType == FuncType.DERIVED_CLASS_CONSTRUCTOR) emitOp(Op.check_ctor);
+		if (funcType == FuncType.CLASS_CONSTRUCTOR) emitClassFieldInit();
+
+		// the parameters
+		var hasOptArg = false;
+		if (funcType == FuncType.ARROW && tok == Tok.IDENT) {
+			if (reservedIdent) reservedIdentifier();
+			addArg(str);
+			f.definedArgCount = 1;
+		} else if (funcType != FuncType.CLASS_STATIC_INIT) {
+			if (tok == 40) {
+				skipParens(false);
+				if (skipBits & SKIP_HAS_ASSIGNMENT != 0) f.hasParameterExpressions = true;
+				nextToken();
+			} else expect(40);
+			if (f.hasParameterExpressions) {
+				// (the parameters' own scope, above nothing)
+				f.scopeLevel = -1;
+				pushScope();
+			}
+			while (tok != 41) {
+				var rest = false;
+				if (tok == Tok.ELLIPSIS) {
+					f.hasSimpleParameterList = false;
+					rest = true;
+					nextToken();
+				}
+				if (tok == 91 || tok == 123) {
+					f.hasSimpleParameterList = false;
+					var idx = addArg(null);
+					if (rest) {
+						emitOp(Op.rest);
+						emitInt(idx);
+					} else {
+						emitOp(Op.get_loc);
+						emitInt(idx | FunctionDef.ARG_OFFSET);
+					}
+					var hasInit = destructuringElement(f.hasParameterExpressions ? Tok.LET : Tok.VAR, true, -1, true, false);
+					if (hasInit) hasOptArg = true;
+					if (!hasOptArg && !rest) f.definedArgCount++;
+				} else if (tok == Tok.IDENT) {
+					if (reservedIdent) reservedIdentifier();
+					var name = str;
+					if (name == "yield" && f.funcKind == FuncKind.GENERATOR) fail("yield is a reserved identifier");
+					if (f.hasParameterExpressions) defineName(name, Tok.LET);
+					// (a parameter may be a function of the body's, hoisted: its variable is the argument)
+					var idx = addArg(name);
+					nextToken();
+					if (rest) {
+						emitOp(Op.rest);
+						emitInt(idx);
+						if (f.hasParameterExpressions) {
+							emitOp(Op.dup);
+							emitScope(Op.scope_put_var_init, name, f.scopeLevel);
+						}
+						emitOp(Op.put_loc);
+						emitInt(idx | FunctionDef.ARG_OFFSET);
+						hasOptArg = true;
+					} else if (tok == 61) {
+						f.hasSimpleParameterList = false;
+						hasOptArg = true;
+						nextToken();
+						var label = newLabel();
+						emitOp(Op.get_loc);
+						emitInt(idx | FunctionDef.ARG_OFFSET);
+						emitOp(Op.dup);
+						emitOp(Op.undefined);
+						emitOp(Op.strict_eq);
+						emitGoto(Op.if_false, label);
+						emitOp(Op.drop);
+						assignExpr();
+						setObjectName(name);
+						emitOp(Op.dup);
+						emitOp(Op.put_loc);
+						emitInt(idx | FunctionDef.ARG_OFFSET);
+						emitLabel(label);
+						emitScope(Op.scope_put_var_init, name, f.scopeLevel);
+					} else {
+						if (!hasOptArg) f.definedArgCount++;
+						if (f.hasParameterExpressions) {
+							// (the argument, in the parameters' scope)
+							emitOp(Op.get_loc);
+							emitInt(idx | FunctionDef.ARG_OFFSET);
+							emitScope(Op.scope_put_var_init, name, f.scopeLevel);
+						}
+					}
+				} else fail("missing formal parameter");
+				if (rest && tok != 41) fail("missing closing parenthesis after rest parameter");
+				if (tok == 41) break;
+				expect(44);
+			}
+			if (funcType == FuncType.GETTER && f.args.length != 0 || funcType == FuncType.SETTER && f.args.length != 1)
+				fail("invalid number of arguments for getter or setter");
+		}
+		if (f.hasParameterExpressions) {
+			// (the parameters' variables are the body's too: each copied to a variable of the function)
+			var idx = f.scopes[f.scopeLevel].first;
+			while (idx >= 0) {
+				var vd = f.vars[idx];
+				if (vd.scopeLevel != f.scopeLevel) break;
+				if (Emitter.findVar(f, vd.name) < 0) {
+					Emitter.addVar(f, vd.name);
+					emitScope(Op.scope_get_var, vd.name, f.scopeLevel);
+					emitScope(Op.scope_put_var, vd.name, 0);
+				}
+				idx = vd.scopeNext;
+			}
+			emitOp(Op.leave_scope);
+			emitInt(f.scopeLevel);
+			f.scopeLevel = 0;
+			f.scopeFirst = f.scopes[0].first;
+		}
+		if (funcType != FuncType.CLASS_STATIC_INIT) nextToken();
+		// (a generator starts when next is first called: after its parameters)
+		if (funcKind == FuncKind.GENERATOR || funcKind == FuncKind.ASYNC_GENERATOR) emitOp(Op.initial_yield);
+		f.inFunctionBody = true;
+		pushScope();
+		f.bodyScope = f.scopeLevel;
+		var expression = false;
+		if (funcType == FuncType.ARROW) {
+			if (tok != Tok.ARROW) unexpected(Tok.ARROW);
+			if (gotLf) fail("line terminator not allowed before '=>'");
+			nextToken();
+			if (tok != 123) {
+				checkFunctionNames(f, funcName);
+				assignExpr();
+				emitOp(funcKind != FuncKind.NORMAL ? Op.return_async : Op.return_);
+				f.sourceEnd = lastPos;
+				expression = true;
+			}
+		}
+		if (!expression) {
+			if (funcType != FuncType.CLASS_STATIC_INIT) expect(123);
+			directives();
+			checkFunctionNames(f, funcName);
+			while (tok != 125) sourceElement();
+			f.sourceEnd = pos;
+			// (the body's end: the function around it reads what follows)
+			fd = outer;
+			nextToken();
+			fd = f;
+			if (isLiveCode()) emitReturn(false);
+		}
+		fd = outer;
+		// (the token after the function was read in it: an identifier may be another word here)
+		if (expression && (tok == Tok.IDENT || tok >= Tok.FIRST_KEYWORD && tok <= Tok.LAST_ANY_KEYWORD) && !hasEscape) identToken(str);
+
+		var idx = cpoolAdd(null);
+		f.parentCpoolIdx = idx;
+		if (isExpr) {
+			// (a class's constructor is made by its define_class)
+			if (funcType != FuncType.CLASS_CONSTRUCTOR && funcType != FuncType.DERIVED_CLASS_CONSTRUCTOR) {
+				emitOp(Op.fclosure);
+				emitInt(idx);
+				if (funcName == null) emitAtom(Op.set_name, "");
+			}
+		} else if (funcType == FuncType.VAR) {
+			fd.vars[lexicalFuncIdx].funcPoolIdx = idx;
+		} else {
+			// (assigned where the function starts)
+			var varIdx = defineVar(funcName, Emitter.DEF_VAR);
+			if (varIdx & FunctionDef.ARG_OFFSET != 0) fd.args[varIdx - FunctionDef.ARG_OFFSET].funcPoolIdx = idx;
+			else fd.vars[varIdx].funcPoolIdx = idx;
+		}
+	}
+
+	// ---- what comes with the rest of the syntax
+
+	function yieldExpr(flags:Int) fail("yield is not supported yet");
+
+	function classDecl(isExpr:Bool) fail("class is not supported yet");
+
+	function emitClassFieldInit() {}
+
+	function destructuringElement(kind:Int, isArg:Bool, hasEllipsis:Int, allowInitializer:Bool, exportFlag:Bool):Bool
+		return fail("destructuring is not supported yet");
+}

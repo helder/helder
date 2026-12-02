@@ -1,4 +1,5 @@
 [
   { "name": "counter", "dir": "tests/cli/counter", "main": "Counter" },
-  { "name": "pdf", "dir": "tests/size", "main": "HtmlToPdf" }
+  { "name": "pdf", "dir": "tests/size", "main": "HtmlToPdf" },
+  { "name": "eval", "dir": "tests/size", "main": "EvalSize", "budgets": { "helder.js.eval": 524288 } }
 ]

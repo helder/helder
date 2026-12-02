@@ -1,0 +1,233 @@
+/*
+ * A function while it is compiled, after QuickJS's JSFunctionDef, JSVarDef,
+ * JSVarScope, JSClosureVar and BlockEnv (quickjs.c), and the bytecode it
+ * becomes (JSFunctionBytecode).
+ *
+ * QuickJS Javascript Engine
+ *
+ * Copyright (c) 2017-2025 Fabrice Bellard
+ * Copyright (c) 2017-2025 Charlie Gordon
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ */
+package helder.js.eval;
+
+class VarKind {
+	public static inline var NORMAL = 0;
+	// (a function declared in a block: lexical)
+	public static inline var FUNCTION_DECL = 1;
+	public static inline var CATCH = 2;
+	// (a function expression's own name)
+	public static inline var FUNCTION_NAME = 3;
+	public static inline var PRIVATE_FIELD = 4;
+	public static inline var PRIVATE_METHOD = 5;
+	public static inline var PRIVATE_GETTER = 6;
+	public static inline var PRIVATE_SETTER = 7;
+	public static inline var PRIVATE_GETTER_SETTER = 8;
+}
+
+class VarDef {
+	public var name:String;
+	// (0: a function's own, `var` and what the compiler adds)
+	public var scopeLevel = 0;
+	// the next variable of the same or an enclosing scope; for a `var`, the
+	// scope it was declared in
+	public var scopeNext = -1;
+	public var isConst = false;
+	public var isLexical = false;
+	public var isCaptured = false;
+	public var isStaticPrivate = false;
+	public var kind = VarKind.NORMAL;
+	// (a function declaration's place in the constants: made where its scope is entered)
+	public var funcPoolIdx = -1;
+	public function new(name:String) this.name = name;
+}
+
+class Scope {
+	public var parent:Int;
+	public var first:Int;
+	public function new(parent:Int, first:Int) {
+		this.parent = parent;
+		this.first = first;
+	}
+}
+
+// A variable of an enclosing function: where the function that makes the
+// closure finds it (its own local or argument, or one of its own closure
+// variables).
+class ClosureVar {
+	public var isLocal:Bool;
+	public var isArg:Bool;
+	public var isConst:Bool;
+	public var isLexical:Bool;
+	public var kind:Int;
+	public var varIdx:Int;
+	public var name:String;
+	public function new(isLocal:Bool, isArg:Bool, varIdx:Int, name:String, isConst:Bool, isLexical:Bool, kind:Int) {
+		this.isLocal = isLocal;
+		this.isArg = isArg;
+		this.varIdx = varIdx;
+		this.name = name;
+		this.isConst = isConst;
+		this.isLexical = isLexical;
+		this.kind = kind;
+	}
+}
+
+// What break, continue and return leave on their way out: a statement with a
+// label, a loop, a switch, a try with a finally.
+class BlockEnv {
+	public var prev:BlockEnv;
+	public var labelName:String = null;
+	public var labelBreak = -1;
+	public var labelCont = -1;
+	// (values on the stack to drop when leaving)
+	public var dropCount = 0;
+	public var labelFinally = -1;
+	public var scopeLevel = 0;
+	public var hasIterator = false;
+	public var isAsyncIterator = false;
+	// (a labelled statement that is no loop or switch: break needs its label)
+	public var isRegularStmt = false;
+	public function new(prev:BlockEnv) this.prev = prev;
+}
+
+class FuncKind {
+	public static inline var NORMAL = 0;
+	public static inline var GENERATOR = 1;
+	public static inline var ASYNC = 2;
+	public static inline var ASYNC_GENERATOR = 3;
+}
+
+class FuncType {
+	public static inline var STATEMENT = 0;
+	public static inline var VAR = 1;
+	public static inline var EXPR = 2;
+	public static inline var ARROW = 3;
+	public static inline var GETTER = 4;
+	public static inline var SETTER = 5;
+	public static inline var METHOD = 6;
+	public static inline var CLASS_STATIC_INIT = 7;
+	public static inline var CLASS_CONSTRUCTOR = 8;
+	public static inline var DERIVED_CLASS_CONSTRUCTOR = 9;
+}
+
+class Special {
+	public static inline var ARGUMENTS = 0;
+	public static inline var THIS_FUNC = 1;
+	public static inline var NEW_TARGET = 2;
+	public static inline var HOME_OBJECT = 3;
+}
+
+class FunctionDef {
+	public static inline var ARG_OFFSET = 0x20000000;
+	// (the scope of a function's arguments where they have expressions, and
+	// the end of its chain: variables are not seen from it)
+	public static inline var ARG_SCOPE_INDEX = 1;
+	public static inline var ARG_SCOPE_END = -2;
+
+	public var parent:FunctionDef;
+	public var parentScopeLevel = 0;
+	public var parentCpoolIdx = -1;
+	public var children:Array<FunctionDef> = [];
+
+	public var isEval = false;
+	public var isFuncExpr = false;
+	public var hasHomeObject = false;
+	public var hasPrototype = false;
+	public var hasSimpleParameterList = true;
+	public var hasParameterExpressions = false;
+	public var hasUseStrict = false;
+	public var isDerivedClassConstructor = false;
+	public var inFunctionBody = false;
+	public var funcKind = FuncKind.NORMAL;
+	public var funcType = FuncType.STATEMENT;
+	public var strict = true;
+	public var funcName:String = "";
+
+	public var hasArgumentsBinding = false;
+	public var hasThisBinding = false;
+	public var newTargetAllowed = false;
+	public var superCallAllowed = false;
+	public var superAllowed = false;
+	public var argumentsAllowed = false;
+
+	public var vars:Array<VarDef> = [];
+	public var args:Array<VarDef> = [];
+	public var definedArgCount = 0;
+	public var argumentsVarIdx = -1;
+	public var funcVarIdx = -1;
+	public var evalRetIdx = -1;
+	public var thisVarIdx = -1;
+	public var newTargetVarIdx = -1;
+	public var thisActiveFuncVarIdx = -1;
+	public var homeObjectVarIdx = -1;
+
+	public var scopeLevel = 0;
+	public var scopeFirst = -1;
+	public var scopes:Array<Scope> = [new Scope(-1, -1)];
+	public var bodyScope = 0;
+
+	public var code:Array<Int> = [];
+	public var lastOpcodePos = -1;
+	public var consts:Array<Dynamic> = [];
+	public var atoms:Map<String, Int> = new Map();
+	// (a label's place in the code while it is written, -1 before)
+	public var labels:Array<Int> = [];
+	public var topBreak:BlockEnv = null;
+	public var closureVars:Array<ClosureVar> = [];
+	// (the source, for Function.prototype.toString)
+	public var sourceStart = 0;
+	public var sourceEnd = 0;
+	public var result:Code = null;
+
+	public function new(parent:FunctionDef, isEval:Bool, isFuncExpr:Bool) {
+		this.parent = parent;
+		this.isEval = isEval;
+		this.isFuncExpr = isFuncExpr;
+		if (parent != null) {
+			parent.children.push(this);
+			parentScopeLevel = parent.scopeLevel;
+			strict = parent.strict;
+		}
+	}
+}
+
+// A compiled function: what Run executes.
+class Code {
+	public var code:Array<Int>;
+	public var consts:Array<Dynamic>;
+	public var argCount = 0;
+	// (arguments, then variables)
+	public var localCount = 0;
+	public var definedArgCount = 0;
+	public var closureVars:Array<ClosureVar>;
+	public var name:String;
+	public var funcKind = FuncKind.NORMAL;
+	public var hasPrototype = false;
+	public var isConstructor = false;
+	public var isClassConstructor = false;
+	public var isDerivedClassConstructor = false;
+	public var isArrow = false;
+	public var needHomeObject = false;
+	// (locals by slot, for errors: a variable read before it is initialized)
+	public var names:Array<String>;
+	public var source:String = null;
+	public function new() {}
+}
