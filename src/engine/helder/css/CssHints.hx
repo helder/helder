@@ -62,7 +62,7 @@ class CssHints {
 	// (an SVG element's style attribute and the sheets' rules over them).
 	// Whether HTML's hints are taken or not.
 	public static function presentation(el:Element):Array<CssDeclared> {
-		if (el.namespaceURI != SVG) return [];
+		if (el.namespaceURI != SVG) return NONE;
 		var css = new StringBuf();
 		for (name in PRESENTATION) {
 			var v = el.getAttribute(name);
@@ -75,11 +75,29 @@ class CssHints {
 			v = v.trim();
 			css.add('$name: ${~/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.match(v) ? v + "px" : v};');
 		}
-		var text = css.toString();
-		return text == "" ? [] : CssSheet.attribute(text);
+		return parsed(css.toString());
 	}
 
 	static inline var SVG = "http://www.w3.org/2000/svg";
+
+	// (no hints: one array, never changed)
+	public static final NONE:Array<CssDeclared> = [];
+
+	// (hints as written parsed once: a table's cells' alike)
+	static function parsed(text:String):Array<CssDeclared> {
+		if (text == "") return NONE;
+		var d = seen.get(text);
+		if (d != null) return d;
+		if (seenCount++ > 512) {
+			seen.clear();
+			seenCount = 0;
+		}
+		seen.set(text, d = CssSheet.attribute(text));
+		return d;
+	}
+
+	static final seen = new Map<String, Array<CssDeclared>>();
+	static var seenCount = 0;
 	static final PRESENTATION = [
 		"fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
 		"stroke-dasharray", "stroke-dashoffset", "stop-color", "stop-opacity", "color", "opacity", "visibility", "display"
@@ -126,11 +144,13 @@ class CssHints {
 	}
 
 	public static function declarations(el:Element):Array<CssDeclared> {
-		if (el.namespaceURI != HTML) return [];
+		if (el.namespaceURI != HTML) return NONE;
+		var name = el.localName;
+		// (hints from its own attributes alone, but for the body's margins, center's alignment and a cell's table's)
+		if (!el.hasAttributes() && name != "body" && name != "center" && name != "td" && name != "th") return NONE;
 		var css = new StringBuf();
 		inline function add(property:String, value:Null<String>)
 			if (value != null) css.add('$property: $value;');
-		var name = el.localName;
 		align(el, name, css);
 		switch name {
 			case "body":
@@ -202,8 +222,7 @@ class CssHints {
 				add("font-size", fontSize(el.getAttribute("size")));
 			case _:
 		}
-		var text = css.toString();
-		return text == "" ? [] : CssSheet.attribute(text);
+		return parsed(css.toString());
 	}
 
 	static function ancestor(el:Element, name:String):Null<Element> {

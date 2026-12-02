@@ -27,7 +27,8 @@ class CssRuleIndex<T> {
 	final roots:Array<CssIndexed<T>> = [];
 	var count = 0;
 	final scratch:Array<CssIndexed<T>> = [];
-	final seen:Array<String> = [];
+	// (whether any entry is in a class's bucket)
+	var classed = false;
 
 	// what matching did since made or reset: entries visited, rejected by the Bloom filter, matched
 	public var visited(default, null) = 0;
@@ -51,7 +52,9 @@ class CssRuleIndex<T> {
 		var e = new CssIndexed(selector, value, count++);
 		switch selector.bucket {
 			case ById(k): push(ids, k, e);
-			case ByClass(k): push(classes, k, e);
+			case ByClass(k):
+				push(classes, k, e);
+				classed = true;
 			case ByTag(keys): for (k in keys) push(tags, k, e);
 			case ByRoot: roots.push(e);
 			case ByAttribute(name):
@@ -70,26 +73,12 @@ class CssRuleIndex<T> {
 
 	// the entries el's buckets hold, into out (not matched)
 	public function candidates(el:Element, out:Array<CssIndexed<T>>) {
-		var id = el.getAttributeNS(null, "id");
+		var id = CssReads.id(el);
 		if (id != null && id != "") append(ids.get(Css.lower(id)), out);
-		var cls = el.getAttributeNS(null, "class");
-		if (cls != null && classes.keys().hasNext()) {
-			var n = cls.length, k = 0;
-			seen.resize(0);
-			while (k < n) {
-				while (k < n && space(cls.fastCodeAt(k)))
-					k++;
-				var start = k;
-				while (k < n && !space(cls.fastCodeAt(k)))
-					k++;
-				if (k == start) continue;
-				// (class="a a": its bucket once)
-				var key = Css.lower(cls.substring(start, k));
-				if (seen.contains(key)) continue;
-				seen.push(key);
+		// (class="a a": its bucket once)
+		if (classed)
+			for (key in CssReads.tokens(el))
 				append(classes.get(key), out);
-			}
-		}
 		append(tags.get(Css.lower(el.localName)), out);
 		for (a in attributeNames)
 			if (el.hasAttributeNS(null, a.written) || (a.lower != a.written && el.hasAttributeNS(null, a.lower))) append(attributes.get(a.lower), out);
@@ -125,11 +114,14 @@ class CssRuleIndex<T> {
 			}
 		}
 		// (each entry in one bucket: sorted by order, no duplicates)
-		if (out.length - from > 1) {
-			var part = out.splice(from, out.length - from);
-			part.sort((a, b) -> a.order - b.order);
-			for (e in part)
-				out.push(e);
+		// (in place: few, mostly in order already)
+		for (i in from + 1...out.length) {
+			var e = out[i], j = i;
+			while (j > from && out[j - 1].order > e.order) {
+				out[j] = out[j - 1];
+				j--;
+			}
+			out[j] = e;
 		}
 	}
 

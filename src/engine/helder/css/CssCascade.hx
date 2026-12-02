@@ -53,7 +53,10 @@ class CssCascade {
 		for (s in o.author ?? []) sheets.push({sheet: s, media: null});
 		var hints = o.hints == true;
 		// (SVG's presentation attributes always; HTML's hints when asked)
-		var declared = hints ? el -> CssHints.declarations(el).concat(CssHints.presentation(el)) : CssHints.presentation;
+		var declared = hints ? el -> {
+			var html = CssHints.declarations(el), svg = CssHints.presentation(el);
+			svg.length == 0 ? html : html.length == 0 ? svg : html.concat(svg);
+		} : CssHints.presentation;
 		var styles = @:privateAccess new CssStyles(doc, sheets, o.media ?? CssMedia.PRINT, CssSheet.attribute, declared, hints ? CssUserAgent.hints() : null);
 		@:privateAccess styles.sharing = o.share != false;
 		@:privateAccess styles.viewportSize = o.viewport;

@@ -14,6 +14,9 @@ class CssSharing<T> {
 	final twins = new ObjectMap<Element, Element>();
 	// (true: a selector reads its value; false: its presence alone)
 	final watched = new Map<String, Bool>();
+	// (watched as lists, signature's: its names and whether each is read by value)
+	final watchNames:Array<String> = [];
+	final watchValues:Array<Bool> = [];
 	// (the ids some selector names: an element with another id may share)
 	final ids = new Map<String, Bool>();
 
@@ -43,6 +46,8 @@ class CssSharing<T> {
 	// what the selectors read let go (the rules indexed again)
 	public function unwatch() {
 		watched.clear();
+		watchNames.resize(0);
+		watchValues.resize(0);
 		ids.clear();
 	}
 
@@ -138,10 +143,31 @@ class CssSharing<T> {
 	// their presence where no selector reads a value; null: no sharing, an id
 	// some selector names, as WebKit's)
 	public function signature(el:Element):Null<String> {
-		var id = el.getAttributeNS(null, "id");
+		var id = CssReads.id(el);
 		if (id != null && ids.exists(Css.lower(id))) return null;
 		if (!el.hasAttributes()) return "";
 		var b:Null<StringBuf> = null;
+		// (an HTML element's, its attributes' names lowercase: the watched ones asked for by name, none of its others
+		// read)
+		if (el.namespaceURI == "http://www.w3.org/1999/xhtml" && el.ownerDocument != null && @:privateAccess el.ownerDocument.isHTML) {
+			for (k in 0...watchNames.length) {
+				var n = watchNames[k];
+				if (watchValues[k]) {
+					var v = el.getAttributeNS(null, n);
+					if (v == null) continue;
+					if (b == null) b = new StringBuf();
+					b.add(n);
+					b.add("=");
+					b.add(v);
+				} else {
+					if (!el.hasAttributeNS(null, n)) continue;
+					if (b == null) b = new StringBuf();
+					b.add(n);
+				}
+				b.add("\x00");
+			}
+			return b == null ? "" : b.toString();
+		}
 		for (n in el.getAttributeNames()) {
 			var k = Css.lower(n), value = watched.get(k);
 			if (value == null) continue;
@@ -183,6 +209,11 @@ class CssSharing<T> {
 	function mark(name:String, value:Bool) {
 		var k = Css.lower(name);
 		if (value || !watched.exists(k)) watched.set(k, value || watched.get(k) == true);
+		var i = watchNames.indexOf(k);
+		if (i < 0) {
+			watchNames.push(k);
+			watchValues.push(watched.get(k));
+		} else watchValues[i] = watched.get(k);
 	}
 }
 

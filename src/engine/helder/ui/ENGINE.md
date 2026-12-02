@@ -940,3 +940,21 @@ measured with the lane:
   `perf-handover`, Window.fill gives the layer the window's clear colour
   (untested on screen: a real drag is the case, the lane's resize is
   scripted).
+
+**Memory census of the whole HTML Standard (2026-12-02, hxmc's census,
+a full collection before each stage)**: 582 MB live laid out whole. DOM
++98 MB (Element 136 B, Text 96 B a node; the parser's lazy attributes
+keep the whole source, so one Element pins it: 30.5 MB here, a known
+cost); cascade +2; styles +26 (931 distinct of 341k elements); box tree
++99 (Box 96 B, 657k); layout +327, of which InlineContent's packed
+arrays about 170 MB (items 83: 11 slots of 8 bytes an item; pieces 53
+and widths 13: one a word) and Fragments' 16 columns about 97 MB (8
+bytes a slot). Next memory target: 32-bit slots there, positions and
+sizes as Int32 fixed point (1/64 px, Blink's LayoutUnit: Float32's 0.25
+px steps past 2M px are too coarse for a long document), Float32 only
+for small values (advances, widths within a line), about 120 MB.
+Allocation: styling 277 -> 228 MB, building 206 -> 192 MB (id and class
+read once an element, CssReads; hints parsed once a text; no attribute
+nodes made by matching; no closures in fill), layout 754 MB (native
+arrays 446, 1.5M short strings 73, 2.3M arrays 52, closures and their
+cells 37, Space objects 23).

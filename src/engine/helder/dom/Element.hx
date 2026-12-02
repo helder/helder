@@ -332,11 +332,27 @@ class Element extends Node {
 		return true;
 	}
 
-	public function hasAttribute(qualifiedName:String):Bool
+	public function hasAttribute(qualifiedName:String):Bool {
+		// (the parser's: by name in place, no value made)
+		if (raw != null && attrs == null) {
+			if (ns == HTML && doc.isHTML) qualifiedName = Names.lower(qualifiedName);
+			for (i in 0...rawCount())
+				if (Attrs.nameIs(src, raw, i, qualifiedName)) return true;
+			return false;
+		}
 		return valueByName(qualifiedName) != null;
+	}
 
-	public function hasAttributeNS(namespace:Null<String>, localName:String):Bool
+	public function hasAttributeNS(namespace:Null<String>, localName:String):Bool {
+		// (the parser's: by name in place, no value made)
+		if (raw != null && attrs == null) {
+			if (namespace != null && namespace != "") return false;
+			for (i in 0...rawCount())
+				if (Attrs.nameIs(src, raw, i, localName)) return true;
+			return false;
+		}
 		return valueByNamespace(namespace, localName) != null;
+	}
 
 	public function getAttributeNode(qualifiedName:String):Null<Attr>
 		return byName(qualifiedName);

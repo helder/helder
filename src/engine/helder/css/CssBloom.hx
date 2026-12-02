@@ -104,9 +104,9 @@ class CssBloom {
 	public function push(el:Element) {
 		var from = hashes.length;
 		hashes.push(CssHash.of(el.localName));
-		var id = el.getAttributeNS(null, "id");
+		var id = CssReads.id(el);
 		if (id != null && id != "") hashes.push(CssHash.of(id));
-		var cls = el.getAttributeNS(null, "class");
+		var cls = CssReads.className(el);
 		if (cls != null) {
 			var n = cls.length, k = 0;
 			while (k < n) {

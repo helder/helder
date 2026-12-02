@@ -133,11 +133,11 @@ class CssMatcher {
 			case Universal(ns):
 				namespaced(ns, el.namespaceURI);
 			case Id(name):
-				var id = el.getAttributeNS(null, "id");
+				var id = CssReads.id(el);
 				id != null && (quirks(el) ? Css.lower(id) == Css.lower(name) : id == name);
 			case Class(name):
-				var cls = el.getAttributeNS(null, "class");
-				cls != null && includes(cls, name, quirks(el));
+				var q = quirks(el), cls = q ? CssReads.classLower(el) : CssReads.className(el);
+				cls != null && includes(cls, q ? Css.lower(name) : name, false);
 			case Attribute(name, ns, op, value, sensitivity):
 				attribute(el, name, ns, op, value, sensitivity);
 			case Pseudo(p):
@@ -151,6 +151,12 @@ class CssMatcher {
 			case Insensitive: true;
 			case Sensitive: false;
 			case AsDocument: lower && INSENSITIVE.exists(local);
+		}
+		// (no namespace, a selector's without a prefix: by name, the element's attributes not made into nodes)
+		if (ns == NoNamespace) {
+			if (op == Exists) return el.hasAttributeNS(null, local);
+			var v = el.getAttributeNS(null, local);
+			return v != null && compare(op, v, value, insensitive);
 		}
 		for (a in el.attributes) {
 			if (a.localName != local || !namespaced(ns, a.namespaceURI)) continue;

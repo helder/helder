@@ -529,52 +529,52 @@ class BoxTree {
 	function fill(b:Box, kids:Array<Box>, blocks = false) {
 		// (a flex or grid container's items: each in-flow block, each run of inline content in an anonymous
 		// block, a run of white space alone none, Flexbox §4, Grid §6)
-		var inner = b.style.inner;
-		if (inner == BoxStyle.FLEX || inner == BoxStyle.GRID) {
-			var run = [];
-			function wrap() {
-				if (run.length > 0 && !Lambda.foreach(run, blank)) {
-					var anon = make(Block, b.style.anonymousChild());
-					for (k in run) anon.append(k);
-					b.append(anon);
-				}
-				run = [];
-			}
-			for (k in kids) if (inFlowBlock(k) || outOfFlow(k)) {
-				wrap();
-				b.append(k);
-			} else run.push(k);
-			wrap();
-			return;
-		}
+		var inner = b.style.inner, items = inner == BoxStyle.FLEX || inner == BoxStyle.GRID;
 		// (blocks: the rest of a block's children, after a block of its own)
-		if (!blocks && !Lambda.exists(kids, inFlowBlock)) {
+		if (!items && !blocks && !anyBlock(kids)) {
 			// (white space beside out-of-flow boxes alone makes no line: dropped, the block empty for its margins)
-			var none = Lambda.foreach(kids, k -> blank(k) || outOfFlow(k));
+			var none = all(kids, 0, kids.length, true);
 			for (k in kids) if (!none || !blank(k)) b.append(k);
 			return;
 		}
-		var run = [];
-		function flush() {
-			if (run.length == 0) return;
-			// (floats and absolutely positioned boxes alone between blocks stay blocks' siblings)
-			if (Lambda.foreach(run, k -> blank(k) || outOfFlow(k))) {
-				for (k in run) if (!blank(k)) b.append(k);
-			} else {
-				var anon = make(Block, b.style.anonymousChild());
-				for (k in run) anon.append(k);
-				b.append(anon);
-			}
-			run = [];
-		}
-		for (k in kids) {
-			if (inFlowBlock(k)) {
-				flush();
+		// (each in-flow block, an item's out-of-flow box too, as it is; the runs between them in anonymous blocks)
+		var from = 0;
+		for (i in 0...kids.length) {
+			var k = kids[i];
+			if (inFlowBlock(k) || items && outOfFlow(k)) {
+				run(b, kids, from, i, !items);
 				b.append(k);
-			} else
-				run.push(k);
+				from = i + 1;
+			}
 		}
-		flush();
+		run(b, kids, from, kids.length, !items);
+	}
+
+	// (kids from...to, between blocks: an anonymous block around them; white space alone none, nor (between a block
+	// container's blocks, out) floats and absolutely positioned boxes alone, which stay the blocks' siblings)
+	function run(b:Box, kids:Array<Box>, from:Int, to:Int, out:Bool) {
+		if (from == to) return;
+		if (all(kids, from, to, out)) {
+			if (out) for (i in from...to) if (!blank(kids[i])) b.append(kids[i]);
+			return;
+		}
+		var anon = make(Block, b.style.anonymousChild());
+		for (i in from...to)
+			anon.append(kids[i]);
+		b.append(anon);
+	}
+
+	// (whether each is blank, or out of flow too; loops, no closures: a box tree's every block)
+	static function all(kids:Array<Box>, from:Int, to:Int, orOut:Bool):Bool {
+		for (i in from...to)
+			if (!blank(kids[i]) && !(orOut && outOfFlow(kids[i]))) return false;
+		return true;
+	}
+
+	static function anyBlock(kids:Array<Box>):Bool {
+		for (k in kids)
+			if (inFlowBlock(k)) return true;
+		return false;
 	}
 
 	static inline function outOfFlow(b:Box):Bool
@@ -777,7 +777,13 @@ class BoxTree {
 	// (runs of table parts out of a table: an anonymous table around each, §17.2.1's third rule;
 	// white space between them in it, around them not)
 	function orphans(kids:Array<Box>, s:BoxStyle, inlineParent:Bool):Array<Box> {
-		if (!Lambda.exists(kids, isPart)) return kids;
+		var parts = false;
+		for (k in kids)
+			if (isPart(k)) {
+				parts = true;
+				break;
+			}
+		if (!parts) return kids;
 		var out = [], run:Array<Box> = [];
 		function flush() {
 			var tail = [];

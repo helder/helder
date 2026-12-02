@@ -470,6 +470,22 @@ class CssStyles extends CssComputing {
 		return false;
 	}
 
+	// (hints as a sharing key: once an array, a table's cells' hints one array, CssHints')
+	static function keyOf(hinted:Array<CssDeclared>):String {
+		var k = hintKeys.get(hinted);
+		if (k == null) {
+			if (hintKeyCount++ > 512) {
+				hintKeys.clear();
+				hintKeyCount = 0;
+			}
+			hintKeys.set(hinted, k = Std.string([for (d in hinted) [d.property, Std.string(d.value)]]));
+		}
+		return k;
+	}
+
+	static final hintKeys = new ObjectMap<Array<CssDeclared>, String>();
+	static var hintKeyCount = 0;
+
 	// ---- an element's style
 
 	function style(el:Element, pseudo:Null<String>, parent:Null<CssStyle>, isRoot:Bool, foreign = false):CssStyle {
@@ -477,7 +493,7 @@ class CssStyles extends CssComputing {
 		var hinted = pseudo == null && hints != null ? hints(el) : null;
 		var lists = pseudo == null ? CssHints.lists(el) : null;
 		if (lists != null) hinted = hinted == null ? lists : hinted.concat(lists);
-		var hintKey = hinted == null || hinted.length == 0 ? "" : Std.string([for (d in hinted) [d.property, Std.string(d.value)]]);
+		var hintKey = hinted == null || hinted.length == 0 ? "" : lists == null ? keyOf(hinted) : Std.string([for (d in hinted) [d.property, Std.string(d.value)]]);
 		// (a document whose rules substitute attr(): no style shared by elements whose attributes differ)
 		if ((attrUses || attribute != null && attribute.indexOf("attr(") >= 0) && el.hasAttributes()) hintKey += "\x01" + [for (n in el.getAttributeNames()) n + "=" + el.getAttribute(n)].join("\x00");
 		// (a sibling's or cousin's style, before matching)
@@ -490,36 +506,42 @@ class CssStyles extends CssComputing {
 				return c.style;
 			}
 		}
+		// (before matching: it works out its ancestors' styles, which would use the matches' array)
+		var item = item(pseudo == null ? el.parentNode : el);
 		var idx = pseudo == null ? index : pseudos.get(pseudo);
-		var found:Array<CssIndexed<Rule>> = [];
+		// (the rules matched in an array reused, but where a style is worked out within another's)
+		var found = depth++ == 0 ? foundScratch : [];
+		found.resize(0);
 		if (idx != null) {
 			bloom.moveTo(el);
 			idx.matching(el, found, bloom, null, sharer.hasCache);
 		}
-		// (what a sharer must match alike: the selectors that are not local this element tried, and their results)
-		var reval = idx == null || idx.revalidate.length == 0 ? NO_SELECTORS : idx.revalidate.copy();
-		var results = idx == null || idx.revalidated.length == 0 ? NO_RESULTS : idx.revalidated.copy();
-		var local = reval.length <= CssSharing.REVALIDATE;
-		var matched = [for (m in found) m.value];
-		var item = item(pseudo == null ? el.parentNode : el);
+		depth--;
+		// (what a sharer must match alike: the selectors that are not local this element tried, and their results;
+		// copied where one keeps them)
+		var tried = idx == null ? 0 : idx.revalidate.length, local = tried <= CssSharing.REVALIDATE;
+		var keep = sig != null && local && tried > 0;
+		var reval = keep ? idx.revalidate.copy() : NO_SELECTORS;
+		var results = keep ? idx.revalidated.copy() : NO_RESULTS;
 		// (the same parent style and cascade: the same style)
 		var h = parent == null ? 1 : parent.id;
 		h = h * 31 + (pseudo == null ? 0 : pseudo.length);
 		h = h * 31 + (isRoot ? 1 : 0) + (item ? 2 : 0);
-		for (r in matched) h = h * 31 + r.index;
+		for (m in found) h = h * 31 + m.value.index;
 		if (attribute != null) h = h * 31 + hash(attribute);
 		if (hintKey != "") h = h * 31 + hash(hintKey);
 		var bucket = shared.get(h);
 		if (bucket == null) shared.set(h, bucket = []);
 		for (x in bucket)
 			if (x.parent == parent && x.pseudo == pseudo && x.root == isRoot && x.item == item && x.attribute == attribute && x.hints == hintKey
-				&& same(x.rules, matched)) {
+				&& same(x.rules, found)) {
 				hits++;
 				if (x.viewport) viewported.set(el, true);
 				if (sig != null && local) sharer.remember(el, parent, attribute, hintKey, sig, x.style, reval, results, x.viewport);
 				return x.style;
 			}
 		misses++;
+		var matched = [for (m in found) m.value];
 		var s = resolve(el, pseudo, parent, isRoot, item, matched, attribute, hinted);
 		var viewport = attribute != null && viewportText(attribute);
 		for (r in matched) if (r.viewport) viewport = true;
@@ -540,11 +562,15 @@ class CssStyles extends CssComputing {
 		return s;
 	}
 
-	static function same(a:Array<Int>, b:Array<Rule>):Bool {
+	static function same(a:Array<Int>, b:Array<CssIndexed<Rule>>):Bool {
 		if (a.length != b.length) return false;
-		for (k in 0...a.length) if (a[k] != b[k].index) return false;
+		for (k in 0...a.length) if (a[k] != b[k].value.index) return false;
 		return true;
 	}
+
+	// (style's matches, reused: depth, how many styles are being worked out within each other)
+	final foundScratch:Array<CssIndexed<Rule>> = [];
+	var depth = 0;
 
 	static function hash(s:String):Int {
 		var h = 0;
