@@ -197,7 +197,9 @@ class Frontend implements helder.compiler.Plugin {
 		if (target != null) result = result.concat(["-D", "hxmc.target=" + target]);
 		// (Linux: the dynamic glibc mode, as helder's CLI builds (Entry.args) and the lanes: the system's
 		// libraries (Wayland's, X11's, EGL's, GTK's) are shared ones, and helder.os types them for any Linux build)
-		final linux = target != null ? StringTools.startsWith(target, "linux-") : Sys.systemName() == "Linux";
+		// (the target given by --target or by -D hxmc.target=; neither: the host's)
+		final given = target ?? Lambda.fold(defines, (d, t) -> StringTools.startsWith(d, "hxmc.target=") ? d.substr(12) : t, null);
+		final linux = given != null ? StringTools.startsWith(given, "linux-") : Sys.systemName() == "Linux";
 		if (linux && !Lambda.exists(defines, d -> StringTools.startsWith(d, "hxmc.libc"))) result = result.concat(["-D", "hxmc.libc=glibc"]);
 		return result;
 	}
