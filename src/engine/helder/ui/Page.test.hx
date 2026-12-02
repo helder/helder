@@ -118,6 +118,15 @@ function tests() {
 				for (f in tasks.copy()) if (!f()) tasks.remove(f);
 			equals(page.view.partial, false);
 		});
+		test("a document made from code, styled in the open world: body's margins HTML's 8px, as a browser's, a child's top margin through them", () -> {
+			// (tests/typescript/helder/frames.ts's box: Chromium's getBoundingClientRect, 8, 10)
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			var doc = page.document, box = doc.createElement("div");
+			box.setAttribute("style", "width: 120px; height: 40px; margin-top: 10px");
+			doc.body.append(box);
+			page.update();
+			equals(doc.host.rects(box)[0], [8.0, 10.0, 120.0, 40.0]);
+		});
 		test("a long document's paint order: what is seen and around it, not the whole document's, however it is asked for", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = [for (k in 0...30000) '<p>paragraph $k</p>'].join("");
