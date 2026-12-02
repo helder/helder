@@ -197,7 +197,9 @@ function rename(full, lib) {
 	return null;
 }
 const symbols = new Map(names.map(([o, n]) => [o.split(".").join("_"), n.split(".").join("_")]));
-const symbolKeys = [...symbols.keys()].sort((a, b) => b.length - a.length);
+// (a split package's too, helder_canvas_LinearGradient: its half as a dotted name's, by the file's library)
+const splitSymbols = new Map([...split.keys()].map((o) => [o.split(".").join("_"), o]));
+const symbolKeys = [...symbols.keys(), ...splitSymbols.keys()].sort((a, b) => b.length - a.length);
 const symbolRe = new RegExp("\\b(" + symbolKeys.map(esc).join("|") + ")(?=_|\\b)", "g");
 
 // TypeScript's module specifiers (package.json's exports): never paths of the tree
@@ -310,7 +312,7 @@ for (const f of files) {
 		const n = rename(["helder", ...names].join("."), lib);
 		return n == null ? m : "[" + sp + n.split(".").map((x) => JSON.stringify(x)).join(", ");
 	});
-	text = text.replace(symbolRe, (m) => symbols.get(m) ?? m);
+	text = text.replace(symbolRe, (m) => symbols.get(m) ?? (splitSymbols.has(m) ? rename(splitSymbols.get(m), lib).split(".").join("_") : m));
 	text = text.replace(pathRe, (m, p, offset, all) => {
 		// (a TypeScript import's specifier: a package's or a relative one, not the tree's)
 		const before = all.slice(Math.max(0, offset - 12), offset);

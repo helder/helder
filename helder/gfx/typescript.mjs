@@ -389,6 +389,13 @@ export function slots<D extends SlotsDef>(def: D): Slots<D> {
 	};
 }
 `);
+// (then the library's Haxe types' declarations: what the root's index.ts re-exported before the rename joined them)
+w(`
+// helder/gfx: the GPU API's TypeScript side, and its Haxe types' declarations
+// (the TypeScript side's names first)
+export {Device, Encoder} from './index.helder';
+export type {Feature, Texture} from './index.helder';
+`);
 const text = out.join('\n');
 const file = new URL('./index.ts', import.meta.url);
 if (process.argv.includes('--check')) {

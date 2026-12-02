@@ -421,7 +421,7 @@ export function slots<D extends SlotsDef>(def: D): Slots<D> {
 	};
 }
 
-// (the library's root's own index, merged by the rename)
+
 // helder/gfx: the GPU API's TypeScript side, and its Haxe types' declarations
 // (the TypeScript side's names first)
 export {Device, Encoder} from './index.helder';

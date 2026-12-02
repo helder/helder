@@ -19,7 +19,9 @@ class SoftShaders {
 				}
 				if (!StringTools.endsWith(f, ".hx") || StringTools.endsWith(f, ".test.hx")) continue;
 				if (!~/= (shader|slots)\(|\.(gpuVariant|variant)\(|MaterialShader\.material\(|pbr\.with\(/.match(sys.io.File.getContent(p))) continue;
-				var module = p.substr(root.length + 1, p.length - root.length - 4).split("/").join(".");
+				// (the checkout's root, ".": the path is the module's already)
+				var rel = root == "." ? p : p.substr(root.length + 1);
+				var module = rel.substr(0, rel.length - 3).split("/").join(".");
 				var types = try Context.getModule(module) catch (_:Dynamic) [];
 				for (t in types)
 					switch t {

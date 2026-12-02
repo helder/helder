@@ -22,7 +22,7 @@
       "helder.engine.ui.HtmlRenderer"
     ],
     "references": [
-      "helder/app/asset/imports.d.ts"
+      "asset/imports.d.ts"
     ]
   }
 }

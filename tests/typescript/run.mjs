@@ -92,7 +92,7 @@ function cssModules(target) {
     if (target === HOST && process.platform !== 'win32') {
         const symbols = run('nm', [out])
         ok(symbols, 'CSS module symbols')
-        assert.doesNotMatch(symbols.stdout, /helder_css_(?:Tokenizer|Parser|_Parser_|SelectorParser|_CssSheet_Builder)/)
+        assert.doesNotMatch(symbols.stdout, /helder_core_css_(?:Tokenizer|Parser|_Parser_)|helder_engine_css_(?:SelectorParser|_CssSheet_Builder)/)
     }
     console.log(`PASS CSS modules ${target}`)
 }
@@ -200,7 +200,7 @@ if(mine()&&!HOST.startsWith('windows')) {
     ok(run(compiler,[`${T}/helder/bytes.ts`,'--cp','tests/view','--cp','tests/ui','-D','hxmc.symbols','-o',out]),'bytes.ts compile (symbols)');
     const nm=run('nm',[out]);ok(nm,'nm');
     assert.doesNotMatch(nm.stdout,/\bU _?canvas_run\b/,'helder/core native: hxmc_canvas\'s imports (WebCanvas) linked');
-    assert.doesNotMatch(nm.stdout,/helder_canvas_(web|gpu)_/,'helder/core native: a back end it does not use (WebCanvas, GpuCanvas) linked');
+    assert.doesNotMatch(nm.stdout,/helder_engine_canvas_(web|gpu)_/,'helder/core native: a back end it does not use (WebCanvas, GpuCanvas) linked');
     const libs=HOST.startsWith('macos')?run('otool',['-L',out]):run('readelf',['-d',out]);ok(libs,'the libraries linked');
     assert.doesNotMatch(libs.stdout,/hxmc_canvas/,'helder/core native: libhxmc_canvas linked');
     console.log('PASS helder/core native: no WebCanvas, no GpuCanvas, no hxmc_canvas');

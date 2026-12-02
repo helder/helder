@@ -18,8 +18,8 @@
 // first window draws on (else one is made). It runs in a page: helder.app.os's
 // browser imports draw on the DOM's canvases and read its events.
 
-// the packages with browser modules (src/helder/<package>/imports.mjs)
-export const PACKAGES = ['async', 'canvas', 'gfx', 'jobs', 'os', 'text', 'ui', 'web'];
+// the packages with browser modules (helder/<package>/imports.mjs, by path)
+export const PACKAGES = ['app/os', 'core/async', 'core/jobs', 'engine/canvas', 'engine/text', 'engine/ui', 'gfx', 'web/media'];
 
 const decoder = new TextDecoder(), encoder = new TextEncoder();
 
