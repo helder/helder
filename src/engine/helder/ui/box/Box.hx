@@ -97,6 +97,9 @@ class Box {
 	// (its last layout placed floats in its formatting context that reach below it: not reused from its cache,
 	// which would leave them out of the blocks after it)
 	public static inline var SPILLS = 65536;
+	// (bits 17 to 19: its pseudo-element, PSEUDOS', so generated content's boxes need no extra)
+	static inline var PSEUDO_SHIFT = 17;
+	static final PSEUDOS:Array<Null<String>> = [null, "before", "after", "marker", "before::marker", "after::marker", "first-letter"];
 
 	public inline function markerPseudo():Bool
 		return pseudo == "marker" || pseudo == "before::marker" || pseudo == "after::marker";
@@ -164,7 +167,10 @@ class Box {
 		this.kind = kind;
 		this.style = style;
 		this.source = source;
-		if (pseudo != null) own().pseudo = pseudo;
+		if (pseudo == null) return;
+		var i = PSEUDOS.indexOf(pseudo);
+		if (i < 0) throw 'Box: no pseudo-element $pseudo';
+		flags = i << PSEUDO_SHIFT;
 	}
 
 	inline function own():BoxExtra
@@ -181,8 +187,8 @@ class Box {
 	inline function splitInlines():Null<Array<Box>>
 		return extra?.splitInlines;
 
-	inline function get_pseudo():Null<String>
-		return extra == null ? null : extra.pseudo;
+	function get_pseudo():Null<String>
+		return PSEUDOS[(flags >> PSEUDO_SHIFT) & 7];
 
 	inline function get_lang():Null<String>
 		return extra == null ? null : extra.lang;
@@ -498,7 +504,6 @@ class Box {
 }
 
 private class BoxExtra {
-	public var pseudo:Null<String> = null;
 	public var lang:Null<String> = null;
 	public var colSpan = -1;
 	public var rowSpan = -1;

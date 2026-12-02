@@ -315,7 +315,11 @@ class BoxTree {
 		if (kind != Text && !sticks && s.position == "sticky") sticks = true;
 		var b = new Box(kind, s, node, pseudo);
 		if (node != null && pseudo == null && node.nodeType == Node.ELEMENT_NODE) facts(b, cast node, s);
-		if (b.container || kind == TableWrapper) b.context = contexts.of(kind == TableWrapper ? BoxStyle.TABLE : s.inner, note);
+		// (none where it is the flow's: layout reads null as the flow, and a block needs no extra for it)
+		if (b.container || kind == TableWrapper) {
+			var c = contexts.of(kind == TableWrapper ? BoxStyle.TABLE : s.inner, note);
+			if (c != contexts.flow) b.context = c;
+		}
 		return b;
 	}
 

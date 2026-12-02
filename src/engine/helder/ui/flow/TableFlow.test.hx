@@ -116,12 +116,12 @@ private class Laid {
 
 	public function new(doc:helder.dom.Document, exact = false) {
 		document = doc;
-		var fonts = new FontMatch();
+		var fonts = new FontMatch(), contexts = helder.ui.flow.Contexts.all();
 		fonts.register(sys.io.File.getBytes("tests/flow/fixtures/Ahem.ttf"), "Ahem");
-		var tree = BoxTree.build(doc, CssCascade.styles(doc, {media: {type: "screen", width: 800, height: 600}, hints: true}), {contexts: helder.ui.flow.Contexts.all(), counters: s -> new helder.css.CssCounters(s)});
+		var tree = BoxTree.build(doc, CssCascade.styles(doc, {media: {type: "screen", width: 800, height: 600}, hints: true}), {contexts: contexts, counters: s -> new helder.css.CssCounters(s)});
 		var space = new Space(fragments, fonts, 800, 600);
 		space.exact = exact;
-		tree.root.context.layout(tree.root, space);
+		(tree.root.context ?? contexts.flow).layout(tree.root, space);
 	}
 }
 

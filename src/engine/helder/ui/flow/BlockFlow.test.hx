@@ -229,15 +229,16 @@ private class Laid {
 	public final fragments = new Fragments();
 	final tree:BoxTree;
 	final fonts = new FontMatch();
+	final contexts = helder.ui.flow.Contexts.all();
 
 	public function new(doc:helder.dom.Document) {
 		document = doc;
 		fonts.register(sys.io.File.getBytes("tests/flow/fixtures/Ahem.ttf"), "Ahem");
-		tree = BoxTree.build(doc, CssCascade.styles(doc, {media: {type: "screen", width: 800, height: 600}, hints: true}), {contexts: helder.ui.flow.Contexts.all(), counters: s -> new helder.css.CssCounters(s)});
+		tree = BoxTree.build(doc, CssCascade.styles(doc, {media: {type: "screen", width: 800, height: 600}, hints: true}), {contexts: contexts, counters: s -> new helder.css.CssCounters(s)});
 	}
 
 	public function layout(width:Float):Int
-		return tree.root.context.layout(tree.root, new Space(fragments, fonts, width, 600));
+		return (tree.root.context ?? contexts.flow).layout(tree.root, new Space(fragments, fonts, width, 600));
 }
 
 // an element's border box: x, y, width, height
