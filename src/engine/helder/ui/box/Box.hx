@@ -143,6 +143,8 @@ class Box {
 	// (ESCAPES: what its last layout left for containing blocks outside it, BlockFlow's: absolutely positioned
 	// boxes and their static places, the positioned list's and the fixed one's)
 	public var escapes(get, set):Null<Array<helder.ui.flow.Positioned>>;
+	// (SPILLS: its own floats, Exclusions.since's, where nothing floated before it: placed again when it is reused)
+	public var spilled(get, set):Null<Array<Float>>;
 	// (its inline content as BlockLines built it, kept while its text and styles stay: BlockLines' Built)
 	public var inlineCache(get, set):Null<Any>;
 	// (its lines' last layout, kept for hit testing, carets and selection)
@@ -325,6 +327,12 @@ class Box {
 
 	inline function set_escapes(v:Null<Array<helder.ui.flow.Positioned>>):Null<Array<helder.ui.flow.Positioned>>
 		return state == null && v == null ? v : laid().escapes = v;
+
+	inline function get_spilled():Null<Array<Float>>
+		return state == null ? null : state.spilled;
+
+	inline function set_spilled(v:Null<Array<Float>>):Null<Array<Float>>
+		return state == null && v == null ? v : laid().spilled = v;
 
 	inline function get_minContent():Float
 		return state == null ? Math.NaN : state.minContent;
@@ -518,6 +526,7 @@ private class BoxState {
 	public var epoch = 0;
 	public var cacheFragment = -1;
 	public var escapes:Null<Array<helder.ui.flow.Positioned>> = null;
+	public var spilled:Null<Array<Float>> = null;
 	public var minContent = Math.NaN;
 	public var maxContent = Math.NaN;
 	public var inlineCache:Null<Any> = null;

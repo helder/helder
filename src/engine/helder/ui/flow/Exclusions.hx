@@ -93,6 +93,25 @@ class Exclusions {
 		if (lefts.length > 0) lastTop = y0s[lefts.length - 1];
 	}
 
+	// The floats from the from-th on, moved by -dx, -dy: left (1 or 0), x, y, width and height each (a block's
+	// own, kept with its cached layout, Box.SPILLS).
+	public function since(from:Int, dx:Float, dy:Float):Array<Float> {
+		var out = [];
+		for (k in from...lefts.length)
+			for (v in [lefts[k] ? 1 : 0, x0s[k] - dx, y0s[k] - dy, x1s[k] - x0s[k], y1s[k] - y0s[k]])
+				out.push(v);
+		return out;
+	}
+
+	// Floats since gave, moved by dx, dy, added again.
+	public function again(floats:Array<Float>, dx:Float, dy:Float) {
+		var k = 0;
+		while (k < floats.length) {
+			add(floats[k] == 1, floats[k + 1] + dx, floats[k + 2] + dy, floats[k + 3], floats[k + 4]);
+			k += 5;
+		}
+	}
+
 	// The last n floats taken out again (a line's floats placed anew).
 	public function drop(n:Int) {
 		var k = lefts.length - n;

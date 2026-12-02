@@ -363,6 +363,8 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	// The frame drawn on canvas: the document's part in the viewport, its scrollbar, the selection.
 	public function paint(canvas:Canvas) {
 		needsFrame = false;
+		// (a thumb dragged while the content grew, a long document laid out on: kept under the pointer)
+		if (grabbed != null) drag(grabbed.at);
 		var g = Std.downcast(canvas, TextureCanvas);
 		if (g != null && g.keeps()) {
 			// (one layer yet: every frame drawn whole)
@@ -789,10 +791,8 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 			requestFrame();
 			return;
 		}
-		var g = grabbed;
-		if (g != null) {
-			var to = g.start + ((g.down ? y : x) - g.from) * g.rate;
-			g.set(Math.max(0, Math.min(to, g.max)));
+		if (grabbed != null) {
+			drag(grabbed.down ? y : x);
 			return;
 		}
 		// (over a scroller's bar: shown, active)
@@ -1272,7 +1272,18 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 
 	// (a scrollbar's thumb dragged: its axis, the pointer's and the offset's
 	// start, offset per point, how far it goes, and its setter)
-	var grabbed:Null<{key:{}, down:Bool, from:Float, start:Float, rate:Float, max:Float, set:Float->Void}> = null;
+	// (a thumb dragged: where in it it was grabbed, its track's start and length, the view's size along it, the
+	// content's now (a long document's grows as it is laid out), the pointer's last place along it)
+	var grabbed:Null<{key:{}, down:Bool, grip:Float, t0:Float, track:Float, view:Float, extent:Void->Float, at:Float, set:Float->Void}> = null;
+
+	// (the dragged thumb under the pointer at along: its grip there, the offset that puts it there at the content's
+	// size now, as main's scrollbar kept it while the content grew)
+	function drag(along:Float) {
+		var g = grabbed, content = g.extent(), max = content - g.view;
+		g.at = along;
+		var len = Scrollbars.length(g.track, g.view, content), room = g.track - len;
+		g.set(room > 0 && max > 0 ? Math.max(0, Math.min(1, (along - g.grip - g.t0) / room)) * max : 0);
+	}
 
 	// (a press on a scrollbar, the viewport's or a scroll container's, the
 	// innermost first: its thumb grabbed)
@@ -1294,15 +1305,20 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 				p = @:privateAccess p.parent;
 			}
 			var key = keys.get(l), o = view.scrolls.get(key) ?? [0.0, 0.0];
-			if (barIn(key, press, x, y, q[0] + dx, q[1] + dy, q[2], q[3], q[4], q[5], o[0], o[1], (sx, sy) -> scrolled(key, sx, sy))) return true;
+			// (its content's extent as its layer has it now)
+			var extent = (h:Bool) -> {
+				var now = sizes.get(l) ?? q;
+				h ? now[4] : now[5];
+			};
+			if (barIn(key, press, x, y, q[0] + dx, q[1] + dy, q[2], q[3], q[4], q[5], o[0], o[1], (sx, sy) -> scrolled(key, sx, sy), extent)) return true;
 		}
-		return barIn(this, press, x, y, 0, 0, width, height, docWidth, docHeight, scrollX, scrollY, scrollTo);
+		return barIn(this, press, x, y, 0, 0, width, height, docWidth, docHeight, scrollX, scrollY, scrollTo, h -> h ? docWidth : docHeight);
 	}
 
 	// (a press, or the pointer, at px, py on a scroller's bar: its gutter across, its track along, as macOS's
 	// overlay scroller takes it, and main's Ui did)
 	function barIn(key:{}, press:Bool, px:Float, py:Float, x:Float, y:Float, w:Float, h:Float, ew:Float, eh:Float, sx:Float, sy:Float,
-			set:(x:Float, y:Float) -> Void):Bool {
+			set:(x:Float, y:Float) -> Void, extent:Bool->Float):Bool {
 		if (px < x || py < y || px > x + w || py > y + h) return false;
 		var art = scrollbarArt, gw = Scrollbars.gutter(art), edge = Scrollbars.size(art) + Scrollbars.inset(art);
 		for (horizontal in [false, true]) {
@@ -1327,8 +1343,8 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 				put(offset + (along < start ? -view : view));
 				return true;
 			}
-			grabbed = {key: key, down: !horizontal, from: along, start: offset, rate: t[1] > len ? max / (t[1] - len) : 0, max: max,
-				set: v -> horizontal ? set(v, sy) : set(sx, v)};
+			grabbed = {key: key, down: !horizontal, grip: along - Scrollbars.start(t, len, offset, max), t0: t[0], track: t[1], view: view,
+				extent: () -> extent(horizontal), at: along, set: v -> horizontal ? set(v, sy) : set(sx, v)};
 			requestFrame();
 			return true;
 		}

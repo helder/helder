@@ -36,15 +36,18 @@ class BlockFlow implements FormattingContext {
 		// alone, those boxes given to the blocks around it again with their static places, Box.escapes)
 		var escapes = box.flags & Box.ESCAPES != 0;
 		var reusable = space.fragmentation == null && (ex == null || ex.empty || clear && box.flags & Box.UNFLOATED != 0)
-			&& (!escapes || box.escapes != null) && box.flags & Box.SPILLS == 0;
+			&& (!escapes || box.escapes != null) && (box.flags & Box.SPILLS == 0 || ex != null && ex.empty && box.spilled != null);
 		var marker = !Math.isNaN(space.outsideMarkerOffset);
 		var cached = reusable && !marker ? hit(box, key, space) : -1;
-		if (cached >= 0 && (!escapes || cached == box.cacheFragment && box.cacheWidth == key)) {
+		// (what it left outside it, its boxes or floats, its last layout's alone)
+		if (cached >= 0 && (!escapes && box.flags & Box.SPILLS == 0 || cached == box.cacheFragment && box.cacheWidth == key)) {
 			if (escapes) {
 				var e = box.escapes;
 				again(e[0], space.positioned);
 				if (e.length > 1) again(e[1], space.fixed);
 			}
+			// (its own floats reaching below it: placed again, for the blocks after it)
+			if (box.flags & Box.SPILLS != 0) ex.again(box.spilled, space.left, space.top);
 			return cached;
 		}
 		var lazy = space.lazy;
@@ -53,8 +56,14 @@ class BlockFlow implements FormattingContext {
 		var f = box.kind == BlockReplaced || box.kind == InlineReplaced ? replaced(box, space) : container(box, space);
 		if (clear && (ex == null || ex.count == floats)) box.flags |= Box.UNFLOATED else box.flags &= ~Box.UNFLOATED;
 		// (floats of its own reaching below it: what comes after it beside them, which a reuse wouldn't place again)
-		if (ex != null && ex.count > floats && ex.lowest() > space.top + space.fragments.height(f) + 1e-6) box.flags |= Box.SPILLS
-		else box.flags &= ~Box.SPILLS;
+		if (ex != null && ex.count > floats && ex.lowest() > space.top + space.fragments.height(f) + 1e-6) {
+			box.flags |= Box.SPILLS;
+			// (kept where nothing floated before it: what a reuse places again)
+			box.spilled = floats == 0 ? ex.since(0, space.left, space.top) : null;
+		} else {
+			box.flags &= ~Box.SPILLS;
+			box.spilled = null;
+		}
 		// (what it left the blocks around it: kept, given again where it is reused)
 		box.escapes = box.flags & Box.ESCAPES == 0 ? null : space.fixed == null || space.fixed == space.positioned ? [part(space.positioned, p0)] : [
 			part(space.positioned, p0),

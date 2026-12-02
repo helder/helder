@@ -1255,8 +1255,8 @@ class DocumentView {
 			}
 			owners = m;
 		}
-		// (in what is not made yet: the rest made)
-		if (!owners.exists(n) && tree != null && tree.partial) {
+		// (in what is not made yet, past where the making stopped: the rest made; a node that has no boxes, none)
+		if (!owners.exists(n) && tree != null && tree.ahead(n)) {
 			complete();
 			return boxesOf(n);
 		}

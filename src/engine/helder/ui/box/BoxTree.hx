@@ -86,6 +86,9 @@ class BoxTree {
 	// (the boxes made first, for a first frame, and those resume makes at a time after)
 	public static inline var FIRST = 4000;
 	public static inline var STEP = 32000;
+	// (each step twice the last, to this: fewer layouts again, a step's making no more than about 100 ms)
+	static inline var MOST = 64000;
+	var step = STEP;
 
 	// whether its boxes are made in part: placeholders left (unbuilt)
 	public var partial(get, never):Bool;
@@ -121,14 +124,15 @@ class BoxTree {
 		if (!partial) budget = -1;
 	}
 
-	// Makes the first placeholder's boxes, step more of them, in its place: the rest of its element's children,
+	// Makes the first placeholder's boxes, most more of them (the next step's by default), in its place: the rest of its element's children,
 	// and where they stop again placeholders of their own; the block they went into (null: none left).
-	public function resume(step = STEP):Null<Box> {
+	public function resume(?most:Int):Null<Box> {
 		if (unbuilt.length == 0) return null;
 		var p = unbuilt.shift(), r = rests.get(p), box = p.parent;
 		rests.remove(p);
 		insertAt = 0;
-		budget = count + step;
+		budget = count + (most ?? step);
+		if (most == null) step = Std.int(Math.min(step * 2, MOST));
 		stopped = false;
 		var kids = [];
 		contents(r.el, r.style, kids, true, r.from, true);
@@ -140,6 +144,17 @@ class BoxTree {
 			resolve(_ -> 0);
 		}
 		return box;
+	}
+
+	// Whether n's boxes are not made yet: it is in the document at or after where the making stopped (its earliest
+	// rest's first node, in tree order). Others not made have none: display: none's, the head's, a detached node.
+	public function ahead(n:Node):Bool {
+		if (!partial || !n.isConnected) return false;
+		for (p in unbuilt) {
+			var from = rests.get(p).from;
+			if (from != null) return n == from || from.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING != 0;
+		}
+		return false;
 	}
 
 	// The rest of its boxes made.

@@ -194,6 +194,40 @@ function tests() {
 			page.update();
 			equals(@:privateAccess page.docHeight > 900, true);
 		});
+		test("a long document's boxes made in part: a display: none element's lookup keeps it so, one past the part makes the rest", () -> {
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = '<div id=h style="display:none">h</div>' + [for (k in 0...3000) '<p>$k</p>'].join("") + '<p id=z>z</p>';
+			page.update();
+			var view = page.view, doc = page.document;
+			equals(view.tree.partial, true);
+			equals(view.boxesOf(doc.getElementById("h")).length, 0);
+			equals(view.boxesOf(doc.head).length, 0);
+			equals(view.tree.partial, true);
+			equals(view.boxesOf(doc.getElementById("z")).length > 0, true);
+			equals(view.tree.partial, false);
+		});
+		test("a scrollbar's thumb dragged stays under the pointer while a long document's layout grows it", () -> {
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = [for (k in 0...3000) '<p>$k</p>'].join("");
+			page.update();
+			page.paint(new helder.ui.draw.DisplayList());
+			// (the thumb's start and length along the track now)
+			function thumb():Array<Float> @:privateAccess {
+				var art = page.scrollbarArt, t = helder.ui.scroll.Scrollbars.track(art, false, 0, 0, page.width, page.height, page.docWidth, page.docHeight);
+				var len = helder.ui.scroll.Scrollbars.length(t[1], page.height, page.docHeight);
+				return [helder.ui.scroll.Scrollbars.start(t, len, page.scrollY, page.docHeight - page.height), len];
+			}
+			var x = page.width - 4, at = thumb(), y = at[0] + at[1] / 2;
+			page.pointerDown(x, y, 0);
+			page.pointerMove(x, y + 40);
+			var grip = y + 40 - thumb()[0], before = @:privateAccess page.docHeight;
+			page.view.finish();
+			@:privateAccess page.measure();
+			page.paint(new helder.ui.draw.DisplayList());
+			equals(@:privateAccess page.docHeight > before, true);
+			equals(Math.abs(y + 40 - thumb()[0] - grip) < 0.5, true);
+			page.pointerUp(x, y + 40, 0);
+		});
 		test("legacy alignment: a center's table and a div align=center's block centred, their text too", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = '<div style="width:300px"><center><table id=t width=100><tr><td>x</td></tr></table></center>'
