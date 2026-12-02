@@ -48,6 +48,9 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 	public function counting(make:Null<CssStyles->CssCounting>):CssCounting
 		return make != null ? make(css) : throw "BoxTree: no counters (CssCounters, or an app's: DocumentApp)";
 
+	public function crossReferences():Bool
+		return css.targets;
+
 	public function counted(el:Element, limit:Int):Bool {
 		var reset = new Map<String, Int>(), left = limit;
 		function names(terms:Array<CssTerm>):Array<String>

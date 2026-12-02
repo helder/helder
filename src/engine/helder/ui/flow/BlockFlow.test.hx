@@ -16,6 +16,16 @@ import helder.ui.box.Fragments;
 // as a plain model of §8.3.1 has them.
 function tests() {
 	describe("BlockFlow", () -> {
+		test("a block's floats reaching below it: the blocks after it beside them when it is laid out again from its cache", () -> {
+			var v = view('<div id=a><div style="float:right;width:100px;height:300px"></div></div><div id=b style="overflow:hidden">x</div>');
+			var first = rect(v, "b");
+			@:privateAccess {
+				v.tree.root.uncache();
+				v.tree.root.first.uncache();
+			}
+			v.layout(800);
+			equals([first[2], rect(v, "b")[2]], [700.0, 700.0]);
+		});
 		test("widths", () -> {
 			var v = view('<div id=a style="width:200px;margin:0 auto"></div><div id=b style="width:100px;margin:0 10px"></div>'
 				+ '<div id=c style="width:50%;padding:0 10px;border:0 solid;border-left-width:4px;box-sizing:border-box"></div>'

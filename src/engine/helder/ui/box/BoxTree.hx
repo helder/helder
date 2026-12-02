@@ -30,7 +30,10 @@ typedef BoxTreeOptions = {
 	?paged:Bool,
 	// a replaced content's box drawn again, laid out again (DocumentView's)
 	?shown:Box->Void,
-	?sized:Box->Void
+	?sized:Box->Void,
+	// a long document's boxes made a part at a time: about this many first, then more as its layout comes to
+	// them (resume); none: all at once
+	?budget:Int
 }
 
 // The box tree of a document (CSS 2.1 §9.2, Display 3 §2): each element's
@@ -45,6 +48,8 @@ class BoxTree {
 	// what this slice lays out in another way than its spec says, once each ("flex: ...")
 	public final pending:Array<String> = [];
 	public var count(default, null) = 0;
+	// whether any of its boxes sticks (position: sticky)
+	public var sticks(default, null) = false;
 
 	final shown:Null<Box->Void>;
 	final sized:Null<Box->Void>;
@@ -67,6 +72,26 @@ class BoxTree {
 	// each cross-reference's text box (target-counter(), target-counters(), target-text()), resolveTargets' to fill
 	public final targets:Array<{box:Box, target:helder.css.CssCounters.CssTarget}> = [];
 	final paged:Bool;
+	// (a long document's boxes made a part at a time (BoxTreeOptions.budget): the elements past where the making
+	// stopped not styled nor made; each plain block around where it stopped holds a placeholder for the rest of
+	// its children (Box.UNBUILT, a lazy layout stops before it), innermost first here, resume makes the first.
+	// Their counters stay entered meanwhile: what comes after is made in the document's order)
+	public final unbuilt:Array<Box> = [];
+	final rests = new haxe.ds.ObjectMap<Box, {el:Element, style:BoxStyle, from:Null<Node>}>();
+	var budget = -1;
+	var stopped = false;
+	// (whether the boxes around the element being made are plain blocks, a cut's: a lazy layout goes into each)
+	var chain = false;
+	var insertAt = 0;
+	// (the boxes made first, for a first frame, and those resume makes at a time after)
+	public static inline var FIRST = 4000;
+	public static inline var STEP = 32000;
+
+	// whether its boxes are made in part: placeholders left (unbuilt)
+	public var partial(get, never):Bool;
+
+	inline function get_partial():Bool
+		return unbuilt.length > 0;
 
 	// (the cascade's styles: CascadeStyles)
 	public static function build(doc:Document, styles:CssStyles, ?options:BoxTreeOptions):BoxTree
@@ -85,12 +110,67 @@ class BoxTree {
 		shown = options.shown;
 		sized = options.sized;
 		counters = styles.counting(options.counters);
+		budget = paged ? -1 : options.budget ?? -1;
+		chain = budget >= 0;
 		var out = [];
 		var el = doc.documentElement;
 		if (el != null) generate(el, out);
 		root = out.length > 0 ? out[0] : null;
 		// (cross-references to what the walk passed; a page counter's: 0 until the pages are known)
-		resolve(_ -> 0);
+		if (!partial) resolve(_ -> 0);
+		if (!partial) budget = -1;
+	}
+
+	// Makes the first placeholder's boxes, step more of them, in its place: the rest of its element's children,
+	// and where they stop again placeholders of their own; the block they went into (null: none left).
+	public function resume(step = STEP):Null<Box> {
+		if (unbuilt.length == 0) return null;
+		var p = unbuilt.shift(), r = rests.get(p), box = p.parent;
+		rests.remove(p);
+		insertAt = 0;
+		budget = count + step;
+		stopped = false;
+		var kids = [];
+		contents(r.el, r.style, kids, true, r.from, true);
+		p.remove();
+		fill(box, orphans(kids, r.style, false), true);
+		if (!stopped) counters.exit(r.el);
+		if (!partial) {
+			budget = -1;
+			resolve(_ -> 0);
+		}
+		return box;
+	}
+
+	// The rest of its boxes made.
+	public function finish()
+		while (resume(1 << 30) != null) {}
+
+	// (a block in a chain of plain ones, its children's boxes made in part: in flow, a block container of its own
+	// (not a flex, grid or table one), not a scroller of a set height: one a lazy layout goes into, BlockFlow.cutInto)
+	static function plain(b:Box, s:BoxStyle):Bool {
+		if (b.kind != Block || b.floating || b.absolute) return false;
+		if (!s.scrollContainer) return true;
+		var m = s.model();
+		return helder.ui.box.Len.Lens.isAuto(m.height) && helder.ui.box.Len.Lens.isAuto(m.maxHeight);
+	}
+
+	// (where the making can stop, before n: an element whose boxes start a block in flow, the inline content before
+	// it ended there)
+	function before(n:Node):Bool {
+		if (n.nodeType != Node.ELEMENT_NODE) return false;
+		var s = style(cast n);
+		return !s.none && !s.contents && s.outer != BoxStyle.INLINE && s.part == 0 && !s.floating && !s.absolute;
+	}
+
+	// (the rest of el's children, from from, left to make: a placeholder in out)
+	function stop(el:Element, s:BoxStyle, from:Null<Node>, out:Array<Box>) {
+		var p = make(Block, s.anonymousChild());
+		p.flags |= Box.UNBUILT;
+		rests.set(p, {el: el, style: s, from: from});
+		unbuilt.insert(insertAt++, p);
+		out.push(p);
+		stopped = true;
 	}
 
 	// An element's boxes made again from its styles (a display, a float,
@@ -106,6 +186,7 @@ class BoxTree {
 		var p = old.parent;
 		// (a split block's replacement also changes the inline pieces around it)
 		if (paged || p == null || old.splitInlines() != null || counted(el)) return null;
+		chain = false;
 		var out = [], s = style(el);
 		if (!s.none) boxes(el, s, out);
 		var same = out.length == 1 && out[0].kind == old.kind;
@@ -122,6 +203,7 @@ class BoxTree {
 	public function insertElement(el:Element, parent:Box, after:Null<Box>, ?known:haxe.ds.ObjectMap<Box, Bool>):Null<Array<Box>> {
 		if (paged || !(known != null && known.exists(parent)) && !among(parent) || counted(el)) return null;
 		if (known != null) known.set(parent, true);
+		chain = false;
 		var out = [], s = style(el);
 		if (!s.none) boxes(el, s, out);
 		if (!Lambda.foreach(out, b -> inFlowBlock(b) || outOfFlow(b))) return null;
@@ -215,6 +297,7 @@ class BoxTree {
 
 	function make(kind:BoxKind, s:BoxStyle, ?node:Node, ?pseudo:String):Box {
 		count++;
+		if (kind != Text && !sticks && s.position == "sticky") sticks = true;
 		var b = new Box(kind, s, node, pseudo);
 		if (node != null && pseudo == null && node.nodeType == Node.ELEMENT_NODE) facts(b, cast node, s);
 		if (b.container || kind == TableWrapper) b.context = contexts.of(kind == TableWrapper ? BoxStyle.TABLE : s.inner, note);
@@ -283,7 +366,8 @@ class BoxTree {
 			for (k in kids) running.push({name: name, box: k, holder: holder});
 		} else
 			boxes(el, s, out);
-		counters.exit(el);
+		// (stopped in it: its counters left entered, its rest's to leave)
+		if (!stopped) counters.exit(el);
 	}
 
 	function boxes(el:Element, s:BoxStyle, out:Array<Box>) {
@@ -342,7 +426,7 @@ class BoxTree {
 				var kids = [];
 				var marker = s.listItem ? marker(el, s) : null;
 				if (marker != null && marker.flags & Box.OUTSIDE == 0) kids.push(marker);
-				contents(el, s, kids);
+				contents(el, s, kids, chain && plain(b, s));
 				fill(b, orphans(kids, s, false));
 				firstLetter(el, b);
 				if (marker != null && marker.flags & Box.OUTSIDE != 0) placeOutside(b, marker);
@@ -372,13 +456,25 @@ class BoxTree {
 		}
 	}
 
-	// el's children's boxes, ::before and ::after around them
-	function contents(el:Element, s:BoxStyle, out:Array<Box>) {
-		pseudo(el, "before", out);
-		var n = el.firstChild;
+	// el's children's boxes, ::before and ::after around them; plain: el's a block in a chain of plain ones, which
+	// can stop past the budget (a placeholder for the rest); resuming: from from on, its ::before made
+	function contents(el:Element, s:BoxStyle, out:Array<Box>, plain = false, ?from:Node, resuming = false) {
+		if (!resuming) pseudo(el, "before", out);
+		var n = resuming ? from : el.firstChild;
 		while (n != null) {
+			if (plain && budget >= 0 && count >= budget && before(n)) {
+				stop(el, s, n, out);
+				return;
+			}
+			chain = plain;
 			switch n.nodeType {
-				case Node.ELEMENT_NODE: generate(cast n, out);
+				case Node.ELEMENT_NODE:
+					generate(cast n, out);
+					// (stopped in it: the rest of these children too)
+					if (stopped) {
+						stop(el, s, n.nextSibling, out);
+						return;
+					}
 				case Node.TEXT_NODE | Node.CDATA_SECTION_NODE:
 					var t:Text = cast n;
 					if (t.data.length > 0) {
@@ -415,7 +511,7 @@ class BoxTree {
 
 	// A block container's children: inline-level runs beside blocks in
 	// anonymous blocks, a run of collapsible white space alone dropped.
-	function fill(b:Box, kids:Array<Box>) {
+	function fill(b:Box, kids:Array<Box>, blocks = false) {
 		// (a flex or grid container's items: each in-flow block, each run of inline content in an anonymous
 		// block, a run of white space alone none, Flexbox §4, Grid §6)
 		var inner = b.style.inner;
@@ -436,7 +532,8 @@ class BoxTree {
 			wrap();
 			return;
 		}
-		if (!Lambda.exists(kids, inFlowBlock)) {
+		// (blocks: the rest of a block's children, after a block of its own)
+		if (!blocks && !Lambda.exists(kids, inFlowBlock)) {
 			// (white space beside out-of-flow boxes alone makes no line: dropped, the block empty for its margins)
 			var none = Lambda.foreach(kids, k -> blank(k) || outOfFlow(k));
 			for (k in kids) if (!none || !blank(k)) b.append(k);

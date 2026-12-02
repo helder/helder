@@ -63,9 +63,10 @@ class Lazy {
 	}
 
 	// Whether the layout of block stops before child, at top in the root's
-	// formatting context: past bottom, or not styled yet.
+	// formatting context: past bottom, or not styled or made yet.
 	public function cut(block:Box, child:Box, top:Float):Bool {
-		if (target != null && child.flags & Box.UNSTYLED == 0 || top <= bottom && child.flags & Box.UNSTYLED == 0) return false;
+		var ready = child.flags & (Box.UNSTYLED | Box.UNBUILT) == 0;
+		if (target != null && ready || top <= bottom && ready) return false;
 		at = Math.min(at, top);
 		stop(block, child);
 		return true;

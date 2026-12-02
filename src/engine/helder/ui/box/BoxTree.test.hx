@@ -108,6 +108,25 @@ function tests() {
 			}
 			walk(t.root);
 		}, {cases: 200}));
+		test("made in part, then the rest: the tree made at once", () -> property(MARKUP, html -> {
+			function made(budget:Int):String {
+				var doc = Dom.parse('<!doctype html><body>$html<div>$html</div>$html');
+				var t = BoxTree.build(doc, CssCascade.styles(doc), {contexts: helder.ui.flow.Contexts.all(), counters: s -> new helder.css.CssCounters(s), budget: budget});
+				t.finish();
+				return t.dump();
+			}
+			equals(made(1), made(-1));
+		}, {cases: 200}));
+		test("made in part: counters and ::after go on where the making stopped", () -> {
+			var body = '<style>body { counter-reset: n } p { counter-increment: n } p::before { content: counter(n) } div::after { content: "end" }</style>'
+				+ '<div>' + [for (_ in 0...30) '<p>x</p>'].join("") + '</div>';
+			var doc = Dom.parse('<!doctype html><body>$body');
+			var t = BoxTree.build(doc, CssCascade.styles(doc), {contexts: helder.ui.flow.Contexts.all(), counters: s -> new helder.css.CssCounters(s), budget: 10});
+			equals(t.partial, true);
+			t.finish();
+			equals(t.partial, false);
+			equals(t.dump(), tree(body) + "\n");
+		});
 		test("the text runs are the document's text, in order", () -> property(MARKUP, html -> {
 			var doc = Dom.parse('<!doctype html><body>$html');
 			var t = BoxTree.build(doc, CssCascade.styles(doc), {contexts: helder.ui.flow.Contexts.all(), counters: s -> new helder.css.CssCounters(s)});

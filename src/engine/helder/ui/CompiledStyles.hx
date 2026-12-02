@@ -375,6 +375,9 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 	public function counting(make:Null<CssStyles->CssCounting>):CssCounting
 		return make == null ? new helder.css.CssNoCounters() : make(null);
 
+	public function crossReferences():Bool
+		return false;
+
 	public function counted(el:Element, limit:Int):Bool
 		return false;
 

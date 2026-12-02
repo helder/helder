@@ -32,6 +32,10 @@ interface BoxStyles {
 	// a running element's name (paged media; null: none)
 	function running(el:Element):Null<String>;
 
+	// whether a rule makes cross-references (target-counter(): its counters wanted where its targets are, the
+	// whole tree made at once)
+	function crossReferences():Bool;
+
 	// an inline <svg>'s picture
 	function svg(el:Element):Null<helder.canvas.Svg>;
 

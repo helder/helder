@@ -366,7 +366,9 @@ class DocumentView {
 			svg: svg,
 			shown: shown,
 			sized: sized,
-			pick: picker == null ? null : el -> picker(el, viewWidth, viewHeight, options.resolution ?? 1)
+			pick: picker == null ? null : el -> picker(el, viewWidth, viewHeight, options.resolution ?? 1),
+			// (a long document laid out to a bottom: its boxes made, and styled, as its layout comes to them)
+			budget: bottom < Math.POSITIVE_INFINITY && !styles.crossReferences() ? BoxTree.FIRST : -1
 		});
 		fonts.inlines.forget();
 		fragments.clear();
@@ -374,19 +376,32 @@ class DocumentView {
 		owners = null;
 		tailOf = null;
 		// (whether any box sticks: Sticky.apply walks every fragment)
-		sticky = false;
-		if (tree.root != null) {
-			var stack = [tree.root];
-			while (stack.length > 0 && !sticky) {
-				var b = stack.pop();
-				if (b.kind != Text && b.style.position == "sticky") sticky = true;
-				var c = b.first;
-				while (c != null) {
-					stack.push(c);
-					c = c.next;
-				}
-			}
-		}
+		sticky = tree.sticks;
+	}
+
+	// (the next part of a tree made in part, where a lazy layout stopped before it: what knew its boxes forgotten,
+	// the block it went into laid out again; whether there was one)
+	function more():Bool {
+		var b = tree.resume();
+		if (b == null) return false;
+		grown();
+		stale(b);
+		return true;
+	}
+
+	// (the rest of a tree made in part)
+	function complete() {
+		if (!tree.partial) return;
+		var grew = [];
+		while (tree.partial) grew.push(tree.resume(1 << 30));
+		grown();
+		for (b in grew) stale(b);
+	}
+
+	inline function grown() {
+		owners = null;
+		placed = null;
+		sticky = tree.sticks;
 	}
 
 	// Lays out, where the document is long (LONG boxes), from its top to
@@ -671,13 +686,14 @@ class DocumentView {
 	// again in the blocks it will lay out styled first)
 	function lay():Int {
 		var f = once();
-		// (stopped before what a restyle left past the cut, short of the bottom: styled, laid out on)
-		while (partial && laidTo() < bottom && stoppedUnstyled() && catchUp()) f = once();
+		// (stopped before what a restyle left past the cut, or what is not made yet, short of the bottom: styled or
+		// made, laid out on)
+		while (partial && laidTo() < bottom && (stoppedAt(Box.UNSTYLED) && catchUp() || stoppedAt(Box.UNBUILT) && more())) f = once();
 		return f;
 	}
 
-	function stoppedUnstyled():Bool {
-		for (b in lazy.rests) if (b.flags & Box.UNSTYLED != 0) return true;
+	function stoppedAt(flag:Int):Bool {
+		for (b in lazy.rests) if (b.flags & flag != 0) return true;
 		return false;
 	}
 
@@ -699,15 +715,18 @@ class DocumentView {
 		var fresh = fragments.count == 0;
 		var space = new Space(fragments, fonts, viewWidth, viewHeight);
 		space.quirks = document.mode == Quirks;
-		if (bottom < Math.POSITIVE_INFINITY && tree.count > LONG) {
+		if (bottom < Math.POSITIVE_INFINITY && (tree.count > LONG || tree.partial)) {
 			lazy ??= new Lazy();
 			lazy.bottom = bottom;
 			lazy.reset();
 			if (reaching != null) lazy.reach(reaching, 2 * viewHeight);
 			reaching = null;
 			space.lazy = lazy;
-		} else
+		} else {
 			lazy = null;
+			// (laid out whole: made whole first)
+			complete();
+		}
 		tailOf = null;
 		var flow = r.absolute ? Std.downcast(options.contexts.flow, helder.ui.flow.BlockFlow) : null;
 		var f = flow != null ? flow.positionedDocument(r, space) : (r.context ?? options.contexts.flow).layout(r, space);
@@ -1235,6 +1254,11 @@ class DocumentView {
 				}
 			}
 			owners = m;
+		}
+		// (in what is not made yet: the rest made)
+		if (!owners.exists(n) && tree != null && tree.partial) {
+			complete();
+			return boxesOf(n);
 		}
 		return owners.get(n) ?? [];
 	}

@@ -91,6 +91,12 @@ class Box {
 	// (an svg element in a document: drawn in the cascade's colour, not an image's black)
 	public static inline var INLINE_SVG = 8192;
 	public static inline var EMBEDDED_DOCUMENT = 16384;
+	// (the rest of a block's children not made yet: a long document's tree made in part, BoxTree.unbuilt; a lazy
+	// layout stops before it)
+	public static inline var UNBUILT = 32768;
+	// (its last layout placed floats in its formatting context that reach below it: not reused from its cache,
+	// which would leave them out of the blocks after it)
+	public static inline var SPILLS = 65536;
 
 	public inline function markerPseudo():Bool
 		return pseudo == "marker" || pseudo == "before::marker" || pseudo == "after::marker";
