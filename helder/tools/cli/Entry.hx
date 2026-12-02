@@ -200,6 +200,11 @@ class Entry {
 			if (own && h.main != null) main = h.main;
 			if (own && h.name != null) name = h.name;
 			if (h.defines != null) for (k in Reflect.fields(h.defines)) defines = defines.concat(["-D", '$k=${Reflect.field(h.defines, k)}']);
+			// (a TypeScript program's runtime groups beyond what it names, or kept out: helder.js.Groups' names)
+			if (own) for (k in ["include", "exclude"]) {
+				var groups:Null<Array<String>> = Reflect.field(h, k);
+				if (groups != null && groups.length > 0) defines = defines.concat(["-D", 'helder.$k=${groups.join(",")}']);
+			}
 		}
 		if (own) name ??= Path.withoutDirectory(Std.string(json.name ?? Path.withoutDirectory(FileSystem.fullPath(dir))));
 		if (FileSystem.exists('$dir/helder.hxml')) hxml = '$dir/helder.hxml';

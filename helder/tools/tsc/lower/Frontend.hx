@@ -100,6 +100,18 @@ class Frontend extends ApiCalls {
 		b = outer;
 	}
 
+	// the build's report: each group installed and its first reason; a group kept out though named, a warning
+	public var report(default, null):Array<String> = [];
+
+	static function reportOf(s:Features.Selection):Array<String> {
+		var out = ["helder: script groups: " + (s.groups.length == 0 ? "none" : [for (g in s.groups) '${g.name} (${g.why})'].join(", "))];
+		for (x in s.excluded) {
+			var at = x.why.lastIndexOf(", ");
+			out.push('${x.why.substr(at + 2)}: Warning : ${x.why.substr(0, at)} is helder\'s ${x.group}, which package.json\'s helder.exclude keeps out: a script calling it fails');
+		}
+		return out;
+	}
+
 	// (an internal error at the statement it was lowering)
 	public function lower()
 		try lowerProgram() catch (e:String) throw StringTools.startsWith(e, "TSHX003") ? where() + ": " + e : e;
@@ -108,8 +120,10 @@ class Frontend extends ApiCalls {
 		var main = Builder.func(p, "main", TVoid);
 		b = new Builder(p, main);
 		b.runtime("libInit", []);
-		var features = Features.of(src);
+		var selection = Features.select(src, groups("helder.include"), groups("helder.exclude"));
+		var features = selection.installers;
 		for (f in features) b.runtime("libInstall" + f, []);
+		report = reportOf(selection);
 		var eventLoop = features.contains("Promise") || features.contains("All") || features.contains("FromAsync") || features.contains("Dom") || features.contains("DomFrames") || features.contains("DomOpen") || features.contains("DomClipboard") || features.contains("DomCanvas");
 		modules = moduleOrder();
 		types = src.types;

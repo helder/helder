@@ -697,17 +697,26 @@ script object an object, kept on it), not written member by member as
 `@:world.links("<group>")`, installed where needed (compiled TypeScript:
 by the names a program spells, `Features`; an interpreter: all, or a
 build's `include`). Groups nest and split by size (`canvas`, `css`,
-`css.tables`, `navigator.geolocation`), listed in one place. Still to
-come: a typed path (a lib.dom interface's symbol mapped to the helder
-class implementing it: direct calls, an unchecked cast checked at the
-boundary), World's report on every build following hxmc's reach (a
-TypeScript program's report today counts Seed.main's keep-everything
-list: `canvas` listed where hxmc links none) with each group's why,
-`include`/`exclude` overrides, a runtime error naming a group not linked,
-then `Nodes.hx`'s bindings generated one interface at a time. First
+`css.tables`, `navigator.geolocation`), listed in one place. First
 group: `canvas` (the element's width, height, getContext, toDataURL;
 CanvasRenderingContext2D, Path2D, ImageData, DOMMatrix, CanvasGradient,
 CanvasPattern, TextMetrics).
+
+**Groups, done (2026-12-02).** One list, `helder/js/Groups.hx`: each
+group's dotted name (`dom`, `dom.frames`, `dom.open`, `clipboard`,
+`canvas`, `regexp`, `promise`...), its installer and the names that need
+it; the frontend's Features reads it. Every TypeScript build reports the
+groups it installs with each one's first reason (`canvas (getContext,
+src/main.ts:4)`), and what of the engine it links as hxmc's reach keeps
+it (`helder.tools.tsc.Linked`: the reach run once more after the
+lowering, about 35 ms; World's line counted Seed.main's every installer).
+package.json's `"helder": {"include", "exclude"}` adds a group or keeps
+one out (its dotted parts too); a name a program spells of a group kept
+out is a warning at its line. Still to come: a typed path (a lib.dom
+interface's symbol mapped to the helder class implementing it: direct
+calls, an unchecked cast checked at the boundary); a runtime error naming
+the group of a name a script reaches by a computed name when it is not
+installed; then `Nodes.hx`'s bindings generated one interface at a time.
 
 **One tree, helder/ (2026-12-02, the user's).** Every library is a folder
 of one top-level `helder/`: `helder/core`, `web`, `gfx`, `engine`, `app`,

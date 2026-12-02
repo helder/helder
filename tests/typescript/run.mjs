@@ -254,6 +254,19 @@ console.log('PASS native (native.mjs)');
 if(mine()) {
 const r=run(process.execPath,[`${T}/stamp.mjs`]);ok(r,'the declarations\' stamp (stamp.mjs)');process.stdout.write(r.stdout);
 }
+// the runtime's groups (helder.js.Groups): the build's report says each one's first reason, package.json's
+// helder.include and helder.exclude (the CLI's -D helder.include, helder.exclude) add one or keep one out
+if(mine()) {
+fs.writeFileSync(`${dir}/groups.ts`,'const c = document.createElement("canvas");\nconsole.log((c as HTMLCanvasElement).getContext("2d") === null, JSON.stringify([1]));\n');
+const r=run(compiler,[`${dir}/groups.ts`,'-D','helder.include=date','-D','helder.exclude=canvas','-o',`${dir}/groups`]);ok(r,'groups.ts compile');
+const said=r.stdout+r.stderr;
+assert.match(said,/helder: script groups: date \(included\), dom \(document, [^)]*groups\.ts:1\), dom\.open \(createElement, [^)]*\), json \(JSON, [^)]*groups\.ts:2\)/,'the groups and their reasons');
+assert.match(said,/groups\.ts:2: Warning : getContext is helder's canvas, which package\.json's helder\.exclude keeps out/,'an excluded group named: a warning');
+assert.match(said,/helder: linked: /,'the engine\'s features, from hxmc\'s reach');
+const bad=run(compiler,[`${dir}/groups.ts`,'-D','helder.exclude=canvass','-o',`${dir}/groups-bad`]);
+assert.notEqual(bad.status,0,'a group no group is called');assert.match(bad.stdout+bad.stderr,/no group is called canvass/,'its name said');
+console.log('PASS groups (the report, include, exclude)');
+}
 // helder/app without helder/scene: helder/scene's declaration class is not typed
 if(mine()) {
 fs.writeFileSync(`${dir}/asset-only.ts`,'import {image} from "helder/app";\nconsole.log("ok");\n');

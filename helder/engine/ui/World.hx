@@ -70,6 +70,8 @@ class World {
 			}
 		}
 		linked.sort((a, b) -> a < b ? -1 : a > b ? 1 : 0);
+		// (a TypeScript program's line is its frontend's, from hxmc's reach: helder.tools.tsc.Linked)
+		if (Context.defined("helder.installs")) return;
 		Sys.println('helder: linked: ${linked.length == 0 ? "no features" : linked.join(", ")}');
 	}
 }
@@ -159,6 +161,12 @@ private class Reach {
 		walk(e);
 	}
 
+	// (helder.installs: the TypeScript frontend's, each group's installer; all, without it)
+	static function installs():Array<String> {
+		var v = Context.definedValue("helder.installs");
+		return v == null ? [for (g in helder.js.Groups.list) g.installer] : v.split(",");
+	}
+
 	function walk(e:TypedExpr) {
 		switch e.expr {
 			case TCall({expr: TField(_, FStatic(c, f))}, [{expr: TConst(TString(why))}]) if (f.get().meta.has(":world.opens")):
@@ -168,6 +176,9 @@ private class Reach {
 				return;
 			case TField(_, FStatic(c, f)):
 				var cl = c.get(), cf = f.get();
+				// (a TypeScript program's runtime: Seed.main calls every installer, the program those of the groups it installs)
+				if (cl.module == "helder.js.Seed" && StringTools.startsWith(cf.name, "libInstall") && !installs().contains(cf.name.substr("libInstall".length)))
+					return;
 				site(cf, e.pos);
 				reach(cl, cf, true);
 			case TField(x, FInstance(c, _, f)):

@@ -71,6 +71,13 @@ class Frontend implements helder.tools.compiler.Plugin {
 				actx.classes.push(new core.Globals.GlobalTypePath(["helder", "js"], "CssModuleKeep"));
 			}
 			phase("check (tsgo)");
+			// (the runtime's groups it installs: World's report follows them, not Seed.main's every installer)
+			function given(d:String):Array<String> {
+				var v = core.Define.rawDefinedValueSafe(com.defines, d, "");
+				return v == "" || v == "1" ? [] : [for (g in v.split(",")) if (StringTools.trim(g) != "") StringTools.trim(g)];
+			}
+			var installs = helder.tools.tsc.lower.Features.of(project, given("helder.include"), given("helder.exclude"));
+			actx.configMacros.push('haxe.macro.Compiler.define("helder.installs", ${haxe.Json.stringify(installs.length == 0 ? "-" : installs.join(","))})');
 			// (its assets' files bundled: the executable's resources are the build's before it is typed)
 			helder.tools.tsc.lower.TsAssets.bundle(com, project);
 		} catch (e:Dynamic) {
@@ -137,6 +144,8 @@ class Frontend implements helder.tools.compiler.Plugin {
 				if (why == m) throw e;
 				throw why;
 			}
+			// (the build's report of its groups, through the compiler's output: a compilation server's client sees it)
+			for (l in frontend.report) compiler.io.CompilerIo.writeOut(com.requestScope.io, l + "\n");
 			// (what the program links of helder's API: its package's classes and permissions)
 			final own = Roots.roots(source());
 			Uses.record(com, [for (f in p.funcs) f.name], [
@@ -165,6 +174,10 @@ class Frontend implements helder.tools.compiler.Plugin {
 				Sys.println(haxe.Json.stringify(frontend.coverage()));
 				Sys.exit(0);
 			}
+			// (the engine's features it links, as hxmc's reach keeps them: World's line for a Haxe program)
+			final linked = Linked.of(com, p);
+			compiler.io.CompilerIo.writeOut(com.requestScope.io, "helder: linked: " + (linked.length == 0 ? "no features" : linked.join(", ")) + "\n");
+			phase("reach (the report's)");
 		});
 		phase("generate");
 	}

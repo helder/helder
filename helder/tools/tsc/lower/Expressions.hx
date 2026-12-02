@@ -18,6 +18,12 @@ import helder.tools.tsc.lower.Core.*;
 // constructions, optional chains and spreads.
 @:access(helder.tools.tsc.lower.Core)
 abstract class Expressions extends Statements {
+	// (package.json's "helder": {"include", "exclude"}: the CLI's -D helder.include=canvas,dom)
+	function groups(define:String):Array<String> {
+		var v = definitions.define(define);
+		return v == null || v == "" || v == "1" ? [] : [for (g in v.split(",")) if (StringTools.trim(g) != "") StringTools.trim(g)];
+	}
+
 	// (a call, a construction, a property read, an await: where its frame is
 	// when what it runs makes an error, V8's column; the code after it from
 	// where it was before)
@@ -1167,7 +1173,7 @@ abstract class Expressions extends Statements {
 		var ready = b.runtime("libReady", []);
 		var start = b.block(() -> {
 			b.runtime("libInit", []);
-			for (feature in Features.of(src)) b.runtime("libInstall" + feature, []);
+			for (feature in Features.of(src, groups("helder.include"), groups("helder.exclude"))) b.runtime("libInstall" + feature, []);
 			b.out.push(SExpr(ECall(reps.startup, new Vector(0))));
 		});
 		b.out.push(SIf(ready, Vector.fromArrayCopy([]), start));
