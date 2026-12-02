@@ -1069,19 +1069,14 @@ private class Lay {
 	// constraints of their own for lines kept to be laid out again (hit testing, beside floats): callbacks on this
 	// block's functions and place, not this state's, the next block's
 	public function kept():InlineConstraints {
-		// (the space's, pinned where they are a reused state's)
-		var own = pin != null ? pin() : null;
-		var lw = !narrowed ? null : own != null ? own.lineWidth : lineWidth, cl = own != null ? own.clearance : clearance;
-		var ox = ox, oy = oy, w = width, next = Math.POSITIVE_INFINITY;
-		var c = new InlineConstraints(w, lw == null ? null : (y, h) -> {
-			var r = lw(oy + y, h);
-			next = r == null ? Math.POSITIVE_INFINITY : r.next - oy;
-			return r == null ? {offset: 0.0, width: w} : {offset: r.offset - ox, width: r.width};
-		}, constraints.direction, lw == null ? null : _ -> next);
-		c.clearance = cl == null ? null : (side, before) -> cl(side, oy + before) - oy;
-		c.firstLineEnd = constraints.firstLineEnd;
-		c.exactMetrics = constraints.exactMetrics;
-		c.quirks = constraints.quirks;
+		// (a state of their own, on the space's functions, pinned where they are a reused state's)
+		var own = pin != null ? pin() : null, k = new Lay();
+		k.begin(!narrowed ? null : own != null ? own.lineWidth : lineWidth, own != null ? own.clearance : clearance, null, ox, oy, width);
+		var c = k.constraints, from = constraints;
+		c.direction = from.direction;
+		c.firstLineEnd = from.firstLineEnd;
+		c.exactMetrics = from.exactMetrics;
+		c.quirks = from.quirks;
 		return c;
 	}
 }

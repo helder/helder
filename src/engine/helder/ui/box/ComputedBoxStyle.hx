@@ -206,10 +206,10 @@ class ComputedBoxStyle extends BoxStyle {
 			}
 			return;
 		}
-		for (k in 0...4) {
-			margin.push(len(MARGINS[k]));
-			padding.push(len(PADDINGS[k]));
-			border.push(px(BORDER_WIDTHS[k]));
+		for (k in 0...SIDES.length) {
+			margin.push(len(SIDE_NAMES[k]));
+			padding.push(len(SIDE_NAMES[4 + k]));
+			border.push(px(SIDE_NAMES[8 + k]));
 		}
 		width = len("width");
 		height = len("height");
@@ -421,9 +421,9 @@ class ComputedBoxStyle extends BoxStyle {
 				r.push(Number(0, true));
 		}
 		if (any) radiusTerms = r;
-		for (k in 0...4) {
-			sideStyles.push(keyword(BORDER_STYLES[k]));
-			sideColors.push(color(BORDER_COLORS[k]));
+		for (k in 0...SIDES.length) {
+			sideStyles.push(keyword(SIDE_NAMES[12 + k]));
+			sideColors.push(color(SIDE_NAMES[16 + k]));
 		}
 		var shadow = terms("box-shadow");
 		if (shadow.length > 0 && !shadow[0].match(Keyword("none"))) {
@@ -491,11 +491,10 @@ class ComputedBoxStyle extends BoxStyle {
 
 	static final SIDES = ["top", "right", "bottom", "left"];
 	// (the sides' properties' names, made once: each style reads them)
-	static final MARGINS = [for (s in SIDES) 'margin-$s'];
-	static final PADDINGS = [for (s in SIDES) 'padding-$s'];
-	static final BORDER_WIDTHS = [for (s in SIDES) 'border-$s-width'];
-	static final BORDER_STYLES = [for (s in SIDES) 'border-$s-style'];
-	static final BORDER_COLORS = [for (s in SIDES) 'border-$s-color'];
+	// (margin, padding, border width, style and colour, each side's, in that order: four each)
+	static final SIDE_NAMES = ("margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left "
+		+ "border-top-width border-right-width border-bottom-width border-left-width border-top-style border-right-style "
+		+ "border-bottom-style border-left-style border-top-color border-right-color border-bottom-color border-left-color").split(" ");
 
 	override function readTraits():Int {
 		positionWord = keyword("position");
