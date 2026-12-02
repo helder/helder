@@ -124,7 +124,7 @@ class CssCounters implements CssCounting {
 			case _:
 		}
 		// (an element a cross-reference may name: its counters as they are here)
-		if (pseudo == null && el.getAttribute("id") != null) snapshots.set(el, [for (name => list in scopes) if (list.length > 0) name => [for (c in list) c.value]]);
+		if (pseudo == null && styles.targets && el.getAttribute("id") != null) snapshots.set(el, [for (name => list in scopes) if (list.length > 0) name => [for (c in list) c.value]]);
 		// (style containment, Contain 2 §3.3: in its subtree, below the element's own counters, increments and sets make counters
 		// of their own, and quotes nest there alone)
 		if (pseudo == null && s.containment().has(Style)) contained.push({level: levels.length - 1, counted: counted, quotes: quotes});

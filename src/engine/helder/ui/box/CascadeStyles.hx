@@ -35,7 +35,8 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 		return box(css.computed(el));
 
 	public function pseudo(el:Element, which:String):Null<BoxStyle> {
-		if (which != "marker" && which.indexOf("::") < 0 && !css.hasPseudo(el, which)) return null;
+		if (which == "before" || which == "after" ? !css.generates(el, which) : which != "marker" && which.indexOf("::") < 0 && !css.hasPseudo(el, which))
+			return null;
 		var c = css.computed(el, which);
 		if ((which == "before" || which == "after") && c.generated() == null) return null;
 		return new CssBoxStyle(c);

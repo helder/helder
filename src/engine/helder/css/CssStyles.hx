@@ -125,6 +125,8 @@ class CssStyles extends CssComputing {
 	final declarations:Null<String->Array<CssDeclared>>;
 	var index = new CssRuleIndex<Rule>();
 	final pseudos = new Map<String, CssRuleIndex<Rule>>();
+	// (the rules of pseudos that declare content: what can generate a ::before or ::after, generates)
+	final generators = new Map<String, CssRuleIndex<Rule>>();
 	final bloom = new CssBloom();
 	final cache = new ObjectMap<Element, CssStyle>();
 	// (a map a pseudo-element, not a map an element: a sheet's *::before matches every element of a long document)
@@ -149,6 +151,9 @@ class CssStyles extends CssComputing {
 	var sharing = true;
 	// (a rule substitutes attr(): styles shared only by elements of the same attributes)
 	var attrUses = false;
+	// whether a rule makes a cross-reference (target-counter(), target-counters()): what CssCounters keeps each
+	// element's counters for (an inline style's not seen: a known limit)
+	public var targets(default, null) = false;
 	// (how styles came: shared from a sibling or cousin before matching, a
 	// cascade seen before, or worked out; distinct styles)
 	public var shares(default, null) = 0;
@@ -210,14 +215,31 @@ class CssStyles extends CssComputing {
 	// rules are indexed by pseudo-element as they are added, so a name no
 	// sheet uses is false without matching anything.
 	public function hasPseudo(el:Element, name:String):Bool {
+		var found = pseudoRules(el, name);
+		return found != null && found.length > 0;
+	}
+
+	// Whether the element's ::before or ::after (name) can be generated: a rule for it matches that declares its
+	// content (not inherited: none else gives it one), so that one a reset's rule matches (*::before {...}) is
+	// not styled whole to find it has none.
+	public function generates(el:Element, name:String):Bool {
+		var found = pseudoRules(el, name, generators);
+		return found != null && found.length > 0;
+	}
+
+	// (the rules for the element's pseudo-element that match it, of those from, in an array reused; null: none for it)
+	function pseudoRules(el:Element, name:String, ?from:Map<String, CssRuleIndex<Rule>>):Null<Array<CssIndexed<Rule>>> {
 		current();
-		var idx = pseudos.get(name);
-		if (idx == null) return false;
-		var found:Array<CssIndexed<Rule>> = [];
+		var idx = (from ?? pseudos).get(name);
+		if (idx == null) return null;
+		var found = pseudoFound;
+		found.resize(0);
 		bloom.moveTo(el);
 		idx.matching(el, found, bloom, null, sharer.hasCache);
-		return found.length > 0;
+		return found;
 	}
+
+	final pseudoFound:Array<CssIndexed<Rule>> = [];
 
 	// The element's style, or one of its pseudo-elements' ("before", "after", "marker").
 	override public function computed(el:Element, ?pseudo:String):CssStyle {
@@ -389,6 +411,7 @@ class CssStyles extends CssComputing {
 		reindexed++;
 		index = new CssRuleIndex<Rule>();
 		pseudos.clear();
+		generators.clear();
 		order = 0;
 		ruleCount = 0;
 		layers.clear();
@@ -396,6 +419,7 @@ class CssStyles extends CssComputing {
 		queries.resize(0);
 		viewportUnits = false;
 		attrUses = false;
+		targets = false;
 		sharer.unwatch();
 		pages.resize(0);
 		fontFaces.resize(0);
@@ -415,10 +439,32 @@ class CssStyles extends CssComputing {
 	}
 
 	// (whether values hold an attr() to substitute: no style shared across attributes then)
-	@:allow(helder.css) static function usesAttr(values:Array<CssValue>):Bool {
+	@:allow(helder.css) static function usesAttr(values:Array<CssValue>):Bool
+		return calls(values, n -> n == "attr");
+
+	// (whether a declaration makes a cross-reference: target-counter(), target-counters())
+	static function targeting(d:CssDeclared):Bool {
+		function target(n:String)
+			return n == "target-counter" || n == "target-counters";
+		function within(t:Array<CssTerm>):Bool {
+			for (x in t) switch x {
+				case Func(n, args): if (target(n) || within(args)) return true;
+				case _:
+			}
+			return false;
+		}
+		return switch d.value {
+			case Terms(t) | Computed(t): within(t);
+			case Unresolved(_): d.values != null && calls(d.values, target);
+			case _: false;
+		}
+	}
+
+	// (whether values call a function of a name f says yes to, lowercase, inside others too)
+	static function calls(values:Array<CssValue>, f:String->Bool):Bool {
 		for (v in values) switch v {
-			case Function(name, inner, _, _): if (Css.lower(name) == "attr" || usesAttr(inner)) return true;
-			case Block(_, inner, _): if (usesAttr(inner)) return true;
+			case Function(name, inner, _, _): if (f(Css.lower(name)) || calls(inner, f)) return true;
+			case Block(_, inner, _): if (calls(inner, f)) return true;
 			case _:
 		}
 		return false;
@@ -562,9 +608,12 @@ class CssStyles extends CssComputing {
 	function add(rules:Array<CssSheetRule>, origin:CssOrigin, layer:Null<String>, zero = false) {
 		for (r in rules) switch r {
 			case Style(selectors, declarations):
-				var o = order++, viewport = false;
+				var o = order++, viewport = false, content = false;
 				for (d in declarations) if (viewportRelative(d)) viewport = true;
+				// (content, or all: what generates a ::before or ::after)
+				for (d in declarations) if (d.property == "content" || d.property == "all") content = true;
 				for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
+				for (d in declarations) if (!targets && targeting(d)) targets = true;
 				if (viewport) viewportUnits = true;
 				var l = layer == null ? UNLAYERED : layers.get(key(origin, layer));
 				for (s in selectors) {
@@ -590,6 +639,11 @@ class CssStyles extends CssComputing {
 							var i = pseudos.get(name);
 							if (i == null) pseudos.set(name, i = new CssRuleIndex());
 							i.add(s, rule);
+							if (content) {
+								var g = generators.get(name);
+								if (g == null) generators.set(name, g = new CssRuleIndex());
+								g.add(s, rule);
+							}
 					}
 				}
 			case Media(m, inner):

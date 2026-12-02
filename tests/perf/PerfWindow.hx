@@ -59,7 +59,9 @@ class PerfWindow {
 		});
 		var page = w.page, out:Dynamic = {page: haxe.io.Path.withoutDirectory(dir), scale: w.scale, phases: {}};
 		var t0 = Timer.stamp(), gc0 = hxmc.GcStats.collections(), records0 = recordCount(), alloc0 = hxmc.GcStats.bytesAllocated();
-		page.document.documentElement.innerHTML = helder.dom.Dom.parse(html).documentElement.innerHTML;
+		// (parsed once, its tree taken in whole, as a browser's parser builds the document it shows)
+		var doc = page.document;
+		doc.documentElement.replaceWith(doc.adoptNode(helder.dom.Dom.parse(html).documentElement));
 		w.frame();
 		out.load = ms(Timer.stamp() - t0);
 		// (laid out whole, as a browser's load is, by the slices a window's loop lays it out in, a frame drawn)
