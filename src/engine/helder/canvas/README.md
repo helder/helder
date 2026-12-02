@@ -116,10 +116,8 @@ of a pixel. A colour drawn source-over takes an integer path, four pixels
 at a time in 16-bit lanes, a run of whole coverage of an opaque colour
 stored as it is; shaders and blend modes compose in floats.
 
-**SVG** (`Svg.parse`: a constant's read when compiled, `SvgBuild`, markup's
-`<svg>` too, else `Svg.read`; `render`: the static subset icon sets use, checked
-against Chromium in helder.ui's tests; helder.ui's `Svg` and the CLI's
-icons) draws through it: its groups' opacities as layers, its clip paths
+**SVG** (helder.ui.svg's `Svg`: an inline `<svg>` or an SVG image as the
+engine styled it; `SvgPath`: path data, Path2D's too) draws through it: its groups' opacities as layers, its clip paths
 as clips, its gradients (spread included) as shaders, its strokes as
 `Stroke`, its colours CSS's (`helder.gfx.CssColor`: the grammar of helder.gfx's `Color`
 and the DOM facade read too). helder.ui's `Path.render` draws on it; its CSS gradients

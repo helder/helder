@@ -790,10 +790,6 @@ class HaxeTarget implements Target<Expr> {
 	public function choose(renderer:String, then:Array<Expr>, otherwise:Array<Expr>):Array<Expr>
 		return [macro @:pos(pos) if (__RENDERER__($v{renderer})) $b{then} else $b{otherwise}];
 
-	// (read when compiled: Svg.parse of a constant)
-	public function drawing(text:String, where:Where):Expr
-		return macro @:pos(at(where)) helder.canvas.Svg.parse($v{text});
-
 	public function clones(renderer:String):Bool
 		return HostMacro.info(renderer).clones;
 

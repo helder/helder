@@ -384,7 +384,7 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 	public function running(el:Element):Null<String>
 		return null;
 
-	public function svg(el:Element):Null<helder.canvas.Svg>
+	public function svg(el:Element):Null<helder.ui.svg.Svg>
 		return null;
 
 	public function prepare(fonts:FontMatch, theme:Null<Map<String, Array<helder.css.CssValue>>>, font:Null<(url:String) -> Null<haxe.io.Bytes>>) {}

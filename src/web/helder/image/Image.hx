@@ -72,7 +72,7 @@ class Image {
 	// Svg.render: {svg:Svg, color:Int}, an icon in its colour; helder.ui's
 	// Gradient.render: {gradient:Gradient, scale:Float}); null once its
 	// pixels change
-	@:allow(helder.canvas.Svg) @:allow(helder.ui.Gradient) public var drawing(default, null):Null<Any> = null;
+	@:allow(helder.ui.svg.Svg) @:allow(helder.ui.Gradient) public var drawing(default, null):Null<Any> = null;
 
 	static var nextId = 1;
 

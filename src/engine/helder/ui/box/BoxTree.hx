@@ -23,7 +23,7 @@ typedef BoxTreeOptions = {
 	// an image by its URL as written (an <img>'s src, content's url()); null: none
 	?image:(url:String) -> Null<Bitmap>,
 	// an SVG image by its URL as written, where image has none
-	?svg:(url:String) -> Null<helder.canvas.Svg>,
+	?svg:(url:String) -> Null<helder.ui.svg.Svg>,
 	// the URL an <img> shows (HTML's source selection: its srcset and sizes, its <picture>'s sources); null: its src
 	?pick:Element->Null<String>,
 	// for pages (GCPM 3): running elements out of the flow, string-set's values kept
@@ -56,7 +56,7 @@ class BoxTree {
 	final styles:DocumentStyles.BoxStyles;
 	final contexts:Contexts;
 	final image:Null<String->Null<Bitmap>>;
-	final svg:Null<String->Null<helder.canvas.Svg>>;
+	final svg:Null<String->Null<helder.ui.svg.Svg>>;
 	final pick:Null<Element->Null<String>>;
 	// (the images a srcset or a picture chose, and what: chosen again at another width or pixel ratio, repick)
 	final picked:Array<{box:Box, el:Element, url:Null<String>}> = [];
@@ -948,7 +948,7 @@ class BoxTree {
 	function load(url:Null<String>):Null<Bitmap>
 		return url == null || url == "" || image == null ? null : image(url);
 
-	function vector(url:Null<String>):Null<helder.canvas.Svg>
+	function vector(url:Null<String>):Null<helder.ui.svg.Svg>
 		return url == null || url == "" || svg == null ? null : svg(url);
 
 	// (a replaced box's image: a raster, else an SVG)

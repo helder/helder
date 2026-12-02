@@ -1331,7 +1331,7 @@ class BlockFlow implements FormattingContext {
 	// (an SVG's natural size where it has one, else its ratio's at the
 	// available width, else 300 by 150: CSS 2.1 §10.3.2's and Images 3's
 	// default object size)
-	static function natural(svg:helder.canvas.Svg, available:Float):{w:Float, h:Float} {
+	static function natural(svg:helder.ui.svg.Svg, available:Float):{w:Float, h:Float} {
 		var w = svg.naturalWidth, h = svg.naturalHeight, r = svg.ratio;
 		if (!Math.isNaN(w) && !Math.isNaN(h)) return {w: w, h: h};
 		if (!Math.isNaN(w)) return {w: w, h: Math.isNaN(r) ? 150 : w / r};

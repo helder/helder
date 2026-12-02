@@ -134,7 +134,7 @@ class CssTheme {
 		return try Context.resolvePath(path) catch (_:Dynamic) null;
 	}
 
-	// (the string a typed expression always is, else null: SvgBuild's)
+	// (the string a typed expression always is, else null)
 	static function constant(t:Null<TypedExpr>):Null<String> {
 		if (t == null) return null;
 		return switch t.expr {

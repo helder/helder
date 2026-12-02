@@ -1,8 +1,8 @@
 package helder.ui;
 
 import helder.os.Rect;
-import helder.canvas.Svg.SvgCanvas;
-import helder.canvas.Svg.SvgParse;
+import helder.canvas.SvgPath;
+import helder.ui.svg.SvgCanvas;
 import helder.ui.Paint;
 import helder.image.Image;
 
@@ -24,7 +24,7 @@ class Path {
 
 	public function new(?d:String) {
 		if (d == null) return;
-		for (v in SvgParse.pathData(d))
+		for (v in SvgPath.commands(d))
 			commands.push(v);
 		// (the pen where the data left it)
 		var i = 0;
@@ -75,7 +75,7 @@ class Path {
 	}
 
 	public function arcTo(rx:Float, ry:Float, rotation:Float, large:Bool, sweep:Bool, x:Float, y:Float):Path {
-		SvgParse.arc(commands, px, py, rx, ry, rotation, large, sweep, x, y);
+		SvgPath.arcCommands(commands, px, py, rx, ry, rotation, large, sweep, x, y);
 		px = x;
 		py = y;
 		return this;
@@ -98,7 +98,7 @@ class Path {
 	}
 
 	public function ellipse(cx:Float, cy:Float, rx:Float, ry:Float):Path {
-		SvgParse.ellipse(commands, cx, cy, rx, ry);
+		SvgPath.ellipse(commands, cx, cy, rx, ry);
 		px = sx = cx + rx;
 		py = sy = cy;
 		return this;
@@ -134,7 +134,7 @@ class Path {
 	// units mapped to pixels by m (a, b, c, d, e, f: x' = a x + c y + e,
 	// y' = b x + d y + f), drawn by helder.canvas; a gradient spans the whole image
 	public function render(w:Int, h:Int, m:Array<Float>, fill:Null<Paint>, ?stroke:Stroke):Image {
-		var c = new helder.canvas.Canvas(w, h), p = SvgCanvas.into(commands, new helder.canvas.Path());
+		var c = new helder.canvas.Canvas(w, h), p = SvgPath.into(commands, new helder.canvas.Path());
 		c.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
 		var paint = fill == null ? null : paintOf(fill, m, w, h);
 		if (paint != null) c.fill(p, paint, evenOdd);

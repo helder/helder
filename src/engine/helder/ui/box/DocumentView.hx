@@ -130,7 +130,7 @@ class DocumentView {
 	final options:DocumentViewOptions;
 	var cascade:DocumentCascade;
 	final loaded = new Map<String, Null<Bitmap>>();
-	final svgs = new Map<String, Null<helder.canvas.Svg>>();
+	final svgs = new Map<String, Null<helder.ui.svg.Svg>>();
 	var viewWidth = 0.0;
 	var viewHeight = 0.0;
 	// (the document's changes followed, watch; each node's boxes, made as asked
@@ -1624,7 +1624,7 @@ class DocumentView {
 	}
 
 	// (an SVG image: a data: URL's, or a .svg file read as text)
-	function svg(url:String):Null<helder.canvas.Svg> {
+	function svg(url:String):Null<helder.ui.svg.Svg> {
 		if (pictures == null) return null;
 		var abs = CssUrl.resolve(options.url, url);
 		if (svgs.exists(abs)) return svgs.get(abs);
@@ -1637,7 +1637,7 @@ class DocumentView {
 	static var rasters:Null<(String, DocumentViewOptions) -> Null<Bitmap>> = null;
 	// (an <img>'s source chosen: its srcset, sizes and picture, linked with the images)
 	static var picker:Null<(Element, Float, Float, Float) -> Null<String>> = null;
-	static var pictures:Null<(String, DocumentViewOptions) -> Null<helder.canvas.Svg>> = null;
+	static var pictures:Null<(String, DocumentViewOptions) -> Null<helder.ui.svg.Svg>> = null;
 
 	// Images shown: an <img>'s, a background's (a program that makes no image element and has its styles
 	// compiled links no decoder): a data: URL's decoded here, the rest by the host's loader (options.image);

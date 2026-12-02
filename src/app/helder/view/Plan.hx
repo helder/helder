@@ -614,9 +614,6 @@ interface Target<E> {
 	function factory(c:Component<E>, props:Array<{name:String, value:E, at:Int}>, content:Null<E>, at:Int, agnostic:Bool):E;
 	// the literal's value: its holes, then the View of its mount (or its parts)
 	function view(v:Planned<E>):E;
-	// a drawing (helder.canvas.Svg) of an <svg>'s text, fixed: read when
-	// compiled where the target can (Haxe's: Svg.parse), else when it runs
-	function drawing(text:String, where:Where):E;
 	// whether a renderer clones a node (its optional cloneNode): an element's fixed attributes then set once, on
 	// a template its mounts clone
 	function clones(renderer:String):Bool;

@@ -4,7 +4,9 @@ package helder.canvas;
 // moves, lines, cubic and quadratic curves (their smooth forms too),
 // elliptical arcs (as cubic curves, F.6's endpoint parameters), closes;
 // an error ends it, what came before kept, as SVG says. Path2D's string
-// constructor, helder.ui's Svg.
+// constructor, helder.ui's Path and Svg. Also as commands: 0 move x y,
+// 1 line x y, 2 cubic c1x c1y c2x c2y x y, 3 close (quadratic curves and
+// arcs made cubic), what helder.ui's Path and Svg keep.
 class SvgPath {
 	public static function parse(d:String, p:Path) {
 		var i = 0, n = d.length;
@@ -188,5 +190,98 @@ class SvgPath {
 			p.cubicTo(px(ax, ay), py(ax, ay), px(bx, by), py(bx, by), last ? x2 : px(c2, s2), last ? y2 : py(c2, s2));
 			t += step;
 		}
+	}
+
+	// path data as commands; an error ends it, what came before kept
+	public static function commands(d:String):Array<Float> {
+		final c = new Path(), p:Array<Float> = [];
+		parse(d, c);
+		commandsOf(c, p, false);
+		return p;
+	}
+
+	// an elliptical arc from x1, y1 as cubic curves' commands, added to p
+	public static function arcCommands(p:Array<Float>, x1:Float, y1:Float, rx:Float, ry:Float, angle:Float, large:Bool, sweep:Bool, x2:Float, y2:Float) {
+		final c = new Path();
+		c.moveTo(x1, y1);
+		arc(c, x1, y1, rx, ry, angle, large, sweep, x2, y2);
+		commandsOf(c, p, true);
+	}
+
+	// an ellipse from its right point, through its bottom (positive y) first,
+	// closed (Path's ellipse: its quarter turns as cubic curves), added to p
+	public static function ellipse(p:Array<Float>, cx:Float, cy:Float, rx:Float, ry:Float) {
+		final c = new Path();
+		c.ellipse(cx, cy, rx, ry, 0, 0, 2 * Math.PI);
+		c.close();
+		commandsOf(c, p, false);
+	}
+
+	// a path's verbs as commands, added to p; skipMove: its first move left
+	// out (a segment's start, the pen's)
+	public static function commandsOf(c:Path, p:Array<Float>, skipMove:Bool) {
+		var k = 0, x = 0.0, y = 0.0, sx = 0.0, sy = 0.0;
+		for (v in 0...c.verbCount) {
+			switch c.verbs[v] {
+				case Path.MOVE:
+					x = sx = c.points[k];
+					y = sy = c.points[k + 1];
+					k += 2;
+					if (skipMove && v == 0) continue;
+					p.push(0); p.push(x); p.push(y);
+				case Path.LINE:
+					x = c.points[k];
+					y = c.points[k + 1];
+					k += 2;
+					p.push(1); p.push(x); p.push(y);
+				case Path.QUAD:
+					final qx = c.points[k], qy = c.points[k + 1], ex = c.points[k + 2], ey = c.points[k + 3];
+					k += 4;
+					cubic(p, x + 2 / 3 * (qx - x), y + 2 / 3 * (qy - y), ex + 2 / 3 * (qx - ex), ey + 2 / 3 * (qy - ey), ex, ey);
+					x = ex;
+					y = ey;
+				case Path.CUBIC:
+					cubic(p, c.points[k], c.points[k + 1], c.points[k + 2], c.points[k + 3], c.points[k + 4], c.points[k + 5]);
+					x = c.points[k + 4];
+					y = c.points[k + 5];
+					k += 6;
+				case _:
+					p.push(3);
+					x = sx;
+					y = sy;
+			}
+		}
+	}
+
+	// commands as a path, into out
+	public static function into(p:Array<Float>, out:Path):Path {
+		out.clear();
+		var i = 0;
+		while (i < p.length)
+			switch Std.int(p[i]) {
+				case 0:
+					out.moveTo(p[i + 1], p[i + 2]);
+					i += 3;
+				case 1:
+					out.lineTo(p[i + 1], p[i + 2]);
+					i += 3;
+				case 2:
+					out.cubicTo(p[i + 1], p[i + 2], p[i + 3], p[i + 4], p[i + 5], p[i + 6]);
+					i += 7;
+				case _:
+					out.close();
+					i++;
+			}
+		return out;
+	}
+
+	public static inline function cubic(p:Array<Float>, x1:Float, y1:Float, x2:Float, y2:Float, x:Float, y:Float) {
+		p.push(2);
+		p.push(x1);
+		p.push(y1);
+		p.push(x2);
+		p.push(y2);
+		p.push(x);
+		p.push(y);
 	}
 }

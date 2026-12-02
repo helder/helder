@@ -20,7 +20,7 @@ class BoxPainter {
 	final f:Fragments;
 	final order:PaintOrder;
 	final image:String->Null<Bitmap>;
-	final svg:Null<String->Null<helder.canvas.Svg>>;
+	final svg:Null<String->Null<helder.ui.svg.Svg>>;
 	final glyphs = new Glyphs();
 	// (the states pushed now, innermost last)
 	final stack:Array<Int> = [];
@@ -63,7 +63,7 @@ class BoxPainter {
 	// (each state's offset from its scrollers, x and y: culling where things are drawn)
 	final shifts:Array<Float> = [];
 
-	public function new(fragments:Fragments, order:PaintOrder, image:String->Null<Bitmap>, ?svg:String->Null<helder.canvas.Svg>) {
+	public function new(fragments:Fragments, order:PaintOrder, image:String->Null<Bitmap>, ?svg:String->Null<helder.ui.svg.Svg>) {
 		f = fragments;
 		this.order = order;
 		this.image = image;

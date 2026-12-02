@@ -3,7 +3,7 @@ package helder.ui.box;
 import helder.canvas.Bitmap;
 import helder.canvas.Canvas;
 import helder.canvas.Paint;
-import helder.canvas.Svg;
+import helder.ui.svg.Svg;
 
 // SVG images on the screen drawn once at the size and the pixels they are
 // shown at, on the CPU, then as that image, as a browser rasters an SVG

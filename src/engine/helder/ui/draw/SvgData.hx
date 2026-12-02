@@ -2,13 +2,13 @@ package helder.ui.draw;
 
 import haxe.io.Bytes;
 import helder.canvas.Matrix;
-import helder.canvas.Svg;
+import helder.ui.svg.Svg;
 import helder.ui.draw.FrameStreams.FrameInput;
 
 // An SVG drawing (Svg: the shapes it was parsed to) as data and back, for
 // a frame's icons (FrameArchive): rendered again at the size it was, the
 // same pixels; at another, as crisp as the live one.
-@:access(helder.canvas.Svg)
+@:access(helder.ui.svg.Svg)
 class SvgData {
 	public static function write(svg:Svg):Bytes {
 		var o = new FrameStreams();

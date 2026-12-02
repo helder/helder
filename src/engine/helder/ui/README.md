@@ -185,16 +185,16 @@ mode), both styled by Styles and a Theme of their own. They run natively on Linu
     `Contain`, `Cover` or `None`, placed by `position` (CSS's object-position:
     `"right 10px top"`, markup `objectPosition`; centred by default, the
     part outside cut), its corners rounded with the node's.
-  - SVG: `Svg.parse` (helder.canvas's `Svg`) reads the static subset icon sets use (shapes, all of
-    path data, fills and strokes with their joins, caps and dashes, linear
-    and radial gradients, opacities, transforms, use and symbol, clip-path,
-    nested viewports, CSS colours, currentColor); `render` draws it at any
-    size, checked against Chromium's pixels on 30 cases. An `ImageNode`'s
-    `svg` (markup: `src={svg}`) is drawn at the window's pixel size in the
-    node's colour. Not drawn: text, images, patterns, masks, filters, markers.
-    Markup's `<svg>` is such an image, its drawing read when compiled (as
-    `Svg.parse` of a constant: `SvgBuild`), so the program links no parser;
-    `Svg.read` reads a string made when the program runs.
+  - SVG: one renderer (helder.ui.svg): an inline `<svg>` and an SVG image
+    alike, an image's text a document of its own (`Svg.read`: the XML
+    parser, its `<style>` sheets, style and presentation attributes
+    cascaded as a document's are), an inline one's elements as its
+    document's cascade styled them (`Svg.of`). The static subset icon sets
+    use (shapes, all of path data, fills and strokes with their joins, caps
+    and dashes, linear and radial gradients, opacities, transforms, use and
+    symbol, clip-path, nested viewports, CSS colours, currentColor);
+    `render` draws it at any size. Not drawn: text, images, patterns,
+    masks, filters, markers.
   - Text selection, as a browser's: a node that is `selectable` (markup
     `selectable`) is a scope whose texts share one selection
     (`Ui.textSelection`, a `TextSelection`: its scope and an anchor and a

@@ -1,6 +1,7 @@
 package helder.ui;
 
 import helder.gfx.Color;
+import helder.ui.svg.Svg;
 
 // what Svg.render keeps as the image's drawing (Image.drawing), for a
 // writer to draw as vectors instead of the pixels: the drawing in its

@@ -44,7 +44,7 @@ class Backgrounds {
 	// The background of a box at (x, y, w, h) (its border box); area: where it is painted
 	// instead of its clip box (the canvas's), positioned from the box all the same.
 	public static function paint(p:Painter, s:BoxStyle, x:Float, y:Float, w:Float, h:Float, image:String->Null<Bitmap>, ?area:Array<Float>,
-			noLeft = false, noRight = false, noTop = false, noBottom = false, ?svg:String->Null<helder.canvas.Svg>, ?borders:Array<Float>,
+			noLeft = false, noRight = false, noTop = false, noBottom = false, ?svg:String->Null<helder.ui.svg.Svg>, ?borders:Array<Float>,
 			padded = true) {
 		var color = s.backgroundColor, parts = s.background;
 		if (color >>> 24 == 0 && parts == null) return;
@@ -107,7 +107,7 @@ class Backgrounds {
 		while (k-- > 0) {
 			var img = images[k];
 			if (img.length != 1) continue;
-			var bitmap:Null<Bitmap> = null, gradient:Null<CssTerm> = null, vector:Null<helder.canvas.Svg> = null;
+			var bitmap:Null<Bitmap> = null, gradient:Null<CssTerm> = null, vector:Null<helder.ui.svg.Svg> = null;
 			switch img[0] {
 				case Url(url, _):
 					bitmap = image(url);

@@ -37,7 +37,7 @@ interface BoxStyles {
 	function crossReferences():Bool;
 
 	// an inline <svg>'s picture
-	function svg(el:Element):Null<helder.canvas.Svg>;
+	function svg(el:Element):Null<helder.ui.svg.Svg>;
 
 }
 

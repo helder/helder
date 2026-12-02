@@ -47,7 +47,7 @@ class Box {
 	public var content(get, set):Null<ReplacedContent>;
 	// a replaced element's SVG (an image's, or inline <svg>): drawn as vectors, sized by its natural width,
 	// height and ratio where it has them (Images 3 §4)
-	public var svg(get, set):Null<helder.canvas.Svg>;
+	public var svg(get, set):Null<helder.ui.svg.Svg>;
 	// a table box's grid as laid out (its columns, rows, collapsed borders)
 	public var table(get, set):Null<TableGrid>;
 	// (a cell's borders in the collapsing model as laid out, its share of each line: what its padding box is
@@ -232,10 +232,10 @@ class Box {
 	inline function set_content(v:Null<ReplacedContent>):Null<ReplacedContent>
 		return extra == null && v == null ? v : own().content = v;
 
-	inline function get_svg():Null<helder.canvas.Svg>
+	inline function get_svg():Null<helder.ui.svg.Svg>
 		return extra == null ? null : extra.svg;
 
-	inline function set_svg(v:Null<helder.canvas.Svg>):Null<helder.canvas.Svg>
+	inline function set_svg(v:Null<helder.ui.svg.Svg>):Null<helder.ui.svg.Svg>
 		return extra == null && v == null ? v : own().svg = v;
 
 	inline function get_table():Null<TableGrid>
@@ -506,7 +506,7 @@ private class BoxExtra {
 	public var fill = "";
 	public var context:Null<FormattingContext> = null;
 	public var image:Null<Bitmap> = null;
-	public var svg:Null<helder.canvas.Svg> = null;
+	public var svg:Null<helder.ui.svg.Svg> = null;
 	public var content:Null<ReplacedContent> = null;
 	public var table:Null<TableGrid> = null;
 	public var cellBorders:Null<Array<Float>> = null;

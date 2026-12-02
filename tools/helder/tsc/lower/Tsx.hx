@@ -1080,10 +1080,6 @@ class TsTarget implements Target<TsMarkup> {
 	public function choose(renderer:String, then:Array<TsMarkup>, otherwise:Array<TsMarkup>):Array<TsMarkup>
 		return otherwise;
 
-	// (TSX's <svg>: not yet; an icon's text through Icons.parse)
-	public function drawing(text:String, where:Where):TsMarkup
-		return error("markup: <svg> in TSX is not supported yet: Icons.parse(text) gives an Svg for <image src>", where);
-
 	// (no templates in TypeScript's lowering yet: each mount makes its elements)
 	public function clones(renderer:String):Bool
 		return false;

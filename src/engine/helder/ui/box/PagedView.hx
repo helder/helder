@@ -98,7 +98,7 @@ class PagedView {
 
 	final options:PagedViewOptions;
 	final images = new Map<String, Null<Bitmap>>();
-	final svgs = new Map<String, Null<helder.canvas.Svg>>();
+	final svgs = new Map<String, Null<helder.ui.svg.Svg>>();
 
 	public function new(document:Document, ?options:PagedViewOptions) {
 		this.document = document;
@@ -730,7 +730,7 @@ class PagedView {
 	}
 
 	// (an SVG image: a data: URL's, or a .svg file read as text)
-	function svg(url:String):Null<helder.canvas.Svg> {
+	function svg(url:String):Null<helder.ui.svg.Svg> {
 		var abs = CssUrl.resolve(options.url, url);
 		if (svgs.exists(abs)) return svgs.get(abs);
 		var v = BoxImages.svg(abs, options.load);

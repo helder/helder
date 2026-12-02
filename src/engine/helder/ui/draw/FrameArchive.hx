@@ -3,7 +3,7 @@ package helder.ui.draw;
 import haxe.crypto.Md5;
 import haxe.io.Bytes;
 import haxe.io.BytesBuffer;
-import helder.canvas.Svg;
+import helder.ui.svg.Svg;
 import helder.compress.Deflate;
 import helder.image.Image;
 import helder.compress.Inflate;
