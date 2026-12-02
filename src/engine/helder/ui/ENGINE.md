@@ -728,6 +728,17 @@ Then gfx as WebGPU, after a research pass; WebGL left open.
 
 ### After that
 
+- **The GPU back end linked by use** (the user, 2026-12-02): a program
+  that draws pages on the CPU links no GPU back end. Today gfx's `Impl`
+  forwards to the system's back end statically (Metal, D3D11, GL), so
+  `Replay`'s calls link GLBackend's EGL calls though no GL device is made
+  (`GLBackend.new` not live): a Linux TypeScript program drawing a page
+  (tests/typescript's toplayer.ts) needs libEGL.so.1 to load, unused.
+  The back end installed by what makes a GPU device for a surface (a
+  window), as useImages installs images; on Linux EGL and GL opened with
+  dlopen at a GL device's first use (helder.os.Dl), so a windowed program
+  without them falls back to the CPU's renderer rather than failing to
+  load. Checked by the size lane and a Linux build's imports.
 - **The rest of the closed world** on the World API: the full cascade
   run at build time into the rule index (pseudo-elements, structural
   and sibling selectors as targeted checks, `composes` across files),
