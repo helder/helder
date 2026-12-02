@@ -7,7 +7,7 @@
 # their own, its kiosk shell (the window fullscreen at the output's
 # corner, 400 x 300 points), at scale 1 (textured, layers, stall) and 2
 # (textured, layers); a window drawn on the CPU (SoftWaylandCheck: wl_shm
-# frames, the screenshot's pixels).
+# frames, the screenshot's pixels). Each run within 120 s: a hang fails it.
 #   wayland.sh <WaylandCheck> <out dir> [AsyncScrollWindowCheck [WaylandLayersWindowCheck [SoftWaylandCheck]]]
 set -e
 test=$1; out=$2; async=$3; layers=$4; soft=$5
@@ -21,13 +21,13 @@ for scale in 1 2; do
 	w=$!
 	i=0
 	while [ ! -S "$XDG_RUNTIME_DIR/$sock" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-	WAYLAND_DISPLAY=$sock "$test" $scale || status=1
+	WAYLAND_DISPLAY=$sock timeout 120 "$test" $scale || status=1
 	if [ -n "$soft" ]; then
-		WAYLAND_DISPLAY=$sock "$soft" || status=1
+		WAYLAND_DISPLAY=$sock timeout 120 "$soft" || status=1
 	fi
 	if [ -n "$async" ] && [ $scale = 1 ]; then
-		WAYLAND_DISPLAY=$sock "$async" || status=1
-		WAYLAND_DISPLAY=$sock "$async" --anim || status=1
+		WAYLAND_DISPLAY=$sock timeout 120 "$async" || status=1
+		WAYLAND_DISPLAY=$sock timeout 120 "$async" --anim || status=1
 	fi
 	kill $w 2> /dev/null || true
 	wait $w 2> /dev/null || true

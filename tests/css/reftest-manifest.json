@@ -3367,7 +3367,7 @@
 		"css/CSS2/margin-padding-clear/margin-collapse-147.xht": {},
 		"css/CSS2/margin-padding-clear/margin-collapse-148.xht": {},
 		"css/CSS2/margin-padding-clear/margin-collapse-151.xht": {},
-		"css/CSS2/margin-padding-clear/margin-collapse-154.xht": {},
+		"css/CSS2/margin-padding-clear/margin-collapse-154.xht": {"skip":"chromium: two floats' left edges antialiased apart on macOS and Linux (navy over cyan on macOS, as helder's, over lime on Linux): 60 unexplained edge pixels on Linux, none on macOS"},
 		"css/CSS2/margin-padding-clear/margin-collapse-155.xht": {},
 		"css/CSS2/margin-padding-clear/margin-collapse-156.xht": {},
 		"css/CSS2/margin-padding-clear/margin-collapse-159.xht": {},

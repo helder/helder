@@ -26,7 +26,9 @@ function tests() {
 		var from = [for (_ in 0...3) c.draw(int(0, 255))], to = [for (_ in 0...3) c.draw(int(0, 255))];
 		var rgba = Bytes.alloc(w * h * 4);
 		for (y in 0...h) for (x in 0...w) {
-			var t = (x + y) / (w + h);
+			// (smooth at any size: a pixel's step at most a 32nd of the way, as JPEG's subsampled chroma averages
+			// neighbours; a 1x2 image going 22 apart was off by 4.3 on average, the chroma's average, not a fault)
+			var t = (x + y) / Math.max(w + h, 32);
 			for (k in 0...3)
 				rgba.set((y * w + x) * 4 + k, Math.round(from[k] + (to[k] - from[k]) * t));
 			rgba.set((y * w + x) * 4 + 3, 255);

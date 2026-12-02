@@ -115,6 +115,8 @@ class UiWindow {
 	public function new(options:UiWindowOptions) {
 		var width = options.width, height = options.height, antialias = options.antialias != false;
 		window = new helder.os.Window({title: options.title, width: width, height: height, titlebar: options.titlebar, transparent: options.transparent});
+		// (Android: text fields get the soft keyboard and the input method; dropped with the node window, 6a53ff984)
+		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) helder.platform.android.TextInput.enable(); #end
 		#if (helder.headless || helder.soft)
 		if (helder.ui.draw.soft.SoftCanvas.wanted() #if !helder.soft || (device = gpu(window.surface, antialias)) == null #end) {
 			soft = new helder.ui.draw.soft.SoftCanvas();

@@ -236,7 +236,8 @@ class Brotli {
 				at += copy;
 				remaining -= copy;
 			}
-			p1 = out.get(at - 1);
+			// (none yet: a dictionary word a transform left empty, at the start: 0, as before any output)
+			p1 = at > 0 ? out.get(at - 1) : 0;
 			p2 = at > 1 ? out.get(at - 2) : 0;
 		}
 		return slot;

@@ -45,6 +45,15 @@ function tests() {
 		test("the static dictionary: RFC 7932's", () -> {
 			equals(Sha256.make(helder.asset.Embed.bytes("helder/compress/dictionary.bin")).toHex(), "20e42eb1b511c21806d4d227d07e5dd06877d8ce7b3a817f378f313653f35c70");
 		});
+		test("a dictionary word left empty by its transform, first in the output: an error or decoded, no read before it", () -> {
+			// (the fuzz's case: text-q9-w10.br, its 25 bytes at 26 repeated; it read the byte before the output's start)
+			var b = File.getBytes('$dir/text-q9-w10.br'), m = Bytes.alloc(b.length + 25);
+			m.blit(0, b, 0, 51);
+			m.blit(51, b, 26, 25);
+			m.blit(76, b, 51, b.length - 51);
+			var e = error(() -> Brotli.all(m, 1 << 20));
+			assert(e == null || e.startsWith("Brotli: "), e);
+		});
 		test("a mutated stream: decoded, or an error", () -> {
 			var seeds = [for (name in manifest.keys()) if (sys.FileSystem.stat('$dir/$name').size <= 4096) name => File.getBytes('$dir/$name')];
 			property(mutated(seeds), b -> {

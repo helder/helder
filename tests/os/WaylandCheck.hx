@@ -77,7 +77,7 @@ class WaylandCheck {
 			}
 			w.page.requestFrame();
 		};
-		UiWindow.run();
+		UiWindow.loop();
 		Sys.println('WaylandCheck: ${failed == 0 ? "ok" : failed + " failed"}');
 		Sys.exit(failed == 0 ? 0 : 1);
 	}
