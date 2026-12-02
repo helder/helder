@@ -35,8 +35,10 @@ class Cli {
 		run(helderCli(), ["test"].concat(FUZZ).concat(["--target", "host", "--out", "bin/fuzz"]),
 			["HELDER_PROPERTY_SOAK" => Sys.getEnv("FUZZ_SECONDS") ?? "20", "HELDER_PROPERTY_SEED" => Sys.getEnv("FUZZ_SEED") ?? "random"]);
 		// (helder's TypeScript against node: FUZZ_TS_SECONDS (300) of random
-		// programs, its findings shrunk and kept with the properties')
-		run(NODE, ["tests/typescript/fuzz/fuzz.mjs", "--seconds", Sys.getEnv("FUZZ_TS_SECONDS") ?? "300", "--out", "bin/fuzz/typescript",
+		// programs, its findings shrunk and kept with the properties'. One
+		// server: two grew to 7 and 9 GB in their cold builds and the CI
+		// runner's 16 GB ran out, the runner stopped (run 46958955663))
+		run(NODE, ["tests/typescript/fuzz/fuzz.mjs", "--seconds", Sys.getEnv("FUZZ_TS_SECONDS") ?? "300", "--jobs", "1", "--out", "bin/fuzz/typescript",
 			"--store", "bin/fuzz/properties"], ["HELDER_PROPERTY_SEED" => Sys.getEnv("FUZZ_SEED") ?? "random"]);
 	}
 
