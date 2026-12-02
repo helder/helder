@@ -18,6 +18,7 @@ using StringTools;
 // test passes when it draws. reftest-manifest.json is the gate: every
 // test is required to pass unless it is pending (its stage, and why) or
 // skipped; a pending test that passes fails the run too, until BLESS=1
+// (not one pending on one platform alone, "platform: ...": it passes on the other)
 // writes the manifest from the results. Per chapter counts at the end.
 // Print reftests (-print, WPT's) are drawn by PagedView instead, at WPT's
 // default page (5in by 3in, 0.5in margins, under the test's @page), and
@@ -84,14 +85,18 @@ class CssReftestCheck {
 				var r = run(dir, t);
 				if (verbose && !r.pass) Sys.println('  ${r.why}');
 				var pending:Null<String> = entry == null ? "new" : entry.pending;
+				// (pending on one platform alone, its fonts': passing on the other is no news, and a bless keeps it)
+				var platform = pending != null && pending.startsWith("platform:");
 				if (r.pass) {
 					st.pass++;
-					if (pending != null && entry != null) fixed.push('$id (pending: $pending)');
-					next[id] = {};
+					if (platform) next[id] = entry else {
+						if (pending != null && entry != null) fixed.push('$id (pending: $pending)');
+						next[id] = {};
+					}
 				} else {
 					st.pending++;
 					if (pending == null) failures.push('$id: ${r.why}');
-					next[id] = {pending: pending == null || pending == "new" || bless ? reason(dir, t, r.why, pending) : pending};
+					next[id] = {pending: !platform && (pending == null || pending == "new" || bless) ? reason(dir, t, r.why, pending) : pending};
 				}
 			}
 		}
