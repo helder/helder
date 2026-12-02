@@ -18,6 +18,8 @@ interface DocumentHost {
 	// el brought into view in the scrollers around it (CSSOM View's scrollIntoView: block and inline "start",
 	// "center", "end" or "nearest"; smooth: glided)
 	function scrollIntoView(el:Element, block:String, across:String, smooth:Bool):Void;
+	// a canvas element drawn on (once until it is shown again: its drawn flag cleared then)
+	function canvasDrawn(el:Element):Void;
 	// (called after each layout or restyle: what reads the layout, ResizeObserver's observations)
 	var laidOut:Null<() -> Void>;
 	// (called when what media queries match changed without a resize: matchMedia's change events)

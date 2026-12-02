@@ -20,8 +20,10 @@ class Canvas {
 	// back end set another (gpu.GpuCanvas.use(), web.WebCanvas.use())
 	@:noCompletion public static var backend:(width:Int, height:Int) -> helder.canvas.Painter = (w, h) -> new helder.canvas.Canvas(w, h);
 	var context:Null<CanvasRenderingContext2D> = null;
-	// (every page drawn, recorded beside its pixels: toBuffer("pdf"), "svg")
+	// (every page drawn, recorded beside its pixels: toBuffer("pdf"), "svg"; not a document's <canvas>'s: PixelCanvas)
 	@:noCompletion public final document = new helder.canvas.doc.Document();
+	// (called as its context draws: a document's <canvas> shown again)
+	@:noCompletion public var onDraw:Null<() -> Void> = null;
 
 	public function new(width = 300, height = 150) {
 		core = make(width, height);
@@ -61,7 +63,7 @@ class Canvas {
 
 	function resize(w:Int, h:Int) {
 		// (a canvas resized starts its page again)
-		document.pages.pop();
+		if (document.pages.length > 0) document.pages.pop();
 		core = make(w, h);
 		if (context != null) context.attach(core);
 	}
@@ -101,4 +103,17 @@ class Canvas {
 		if (f != "image/jpeg" && f != "image/jpg") f = "image/png";
 		return "data:" + f + ";base64," + haxe.crypto.Base64.encode(toBuffer(f, quality));
 	}
+}
+
+// A document's <canvas>'s pixels (HTMLCanvasElement): nothing recorded, as
+// an animation draws on it frame after frame
+@:noCompletion class PixelCanvas extends Canvas implements helder.dom.HTMLCanvasElement.CanvasSurface {
+	override function make(w:Int, h:Int):helder.canvas.Painter
+		return Canvas.backend(w, h);
+
+	public function sized(w:Int, h:Int)
+		resize(w, h);
+
+	public function bitmap():helder.canvas.Bitmap
+		return core.snapshot();
 }

@@ -272,6 +272,53 @@ function tests() {
 			loop.turn(0);
 			equals([first, [b.image.width, b.image.height], [helder.ui.box.ImageDecodes.pending(b.image) ? 1 : 0]], [[3, 2], [3, 2], [0]]);
 		});
+		test("a canvas element's 2D context draws its box's pixels, shown the next frame; a width set clears it", () -> {
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = '<canvas id=c width=20 height=10></canvas>';
+			page.update();
+			page.paint(new helder.ui.draw.DisplayList());
+			var el:helder.dom.HTMLCanvasElement = cast page.document.getElementById("c");
+			var ctx = el.getContext("2d");
+			ctx.fillStyle = "#ff0000";
+			ctx.fillRect(0, 0, 20, 10);
+			var b = @:privateAccess page.view.boxesOf(el)[0];
+			var px = b.image.pixels.getInt32(0);
+			equals([b.image == el.bitmap(), @:privateAccess page.stale || @:privateAccess page.canvases.length == 1, px != 0, el.drawn], [true, true, true, true]);
+			page.paint(new helder.ui.draw.DisplayList());
+			// (shown: told again at the next drawing)
+			equals(el.drawn, false);
+			el.width = 30;
+			page.update();
+			var boxes = @:privateAccess page.view.boxesOf(el);
+			var resized = boxes[0];
+			equals([resized.image.width, resized.image.pixels.getInt32(0)], [30, 0]);
+		});
+		#if (target.name == "hxmc")
+		test("a canvas drawn on again after a frame: its new pixels drawn, not the last frame's", () -> {
+			var page = new Page(100, 60, null, null, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = '<style>body { margin: 0 }</style><canvas id=c width=20 height=10 style="display:block"></canvas>';
+			page.update();
+			var el:helder.dom.HTMLCanvasElement = cast page.document.getElementById("c");
+			var ctx = el.getContext("2d");
+			var soft = new helder.ui.draw.soft.SoftCanvas();
+			// (the page painted and drawn on the CPU, one soft canvas throughout: its images kept by version)
+			function shown():Int {
+				page.update();
+				var list = new helder.ui.draw.DisplayList();
+				page.paint(list);
+				soft.begin(100, 60, helder.gfx.Color.WHITE);
+				list.replay(soft);
+				// (the canvas at the page's corner: its middle)
+				return soft.frame.pixels.getInt32((5 * 100 + 10) * 4);
+			}
+			ctx.fillStyle = "#ff0000";
+			ctx.fillRect(0, 0, 20, 10);
+			var red = shown();
+			ctx.fillStyle = "#0000ff";
+			ctx.fillRect(0, 0, 20, 10);
+			equals([red, shown()], [0xFF0000FF, 0xFFFF0000]);
+		});
+		#end
 		test("a skewed box's ink: the page as tall as what it holds, not its viewport (an infinite reach once)", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = '<span style="display:inline-block;transform:skew(12deg)">x</span><div style="height:900px"></div>';

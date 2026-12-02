@@ -48,6 +48,13 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 	final marks:Array<Int> = [];
 	// (what was pushed onto the canvas, in order: CLIP, GROUP, TRANSFORM)
 	final pushed:Array<Int> = [];
+	// a bitmap's pixels changed (a canvas element's): the image made of it
+	// (a copy, straight) made again from them, its renderers' textures after
+	public function changed(b:Bitmap) {
+		final i = drawn.get(b) ?? images.get(b);
+		if (i != null) i.replace(Image.ofBitmap(b));
+	}
+
 	// (the images made of bitmaps, kept while they are drawn in each paint)
 	var images = new ObjectMap<Bitmap, Image>();
 	var drawn = new ObjectMap<Bitmap, Image>();

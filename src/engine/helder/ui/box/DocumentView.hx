@@ -1597,6 +1597,17 @@ class DocumentView {
 		return b;
 	}
 
+	// (a canvas element drawn on: its boxes show its pixels, drawn the next frame)
+	public function canvasDrawn(el:helder.dom.HTMLCanvasElement, b:Null<Bitmap>) {
+		if (b != null && tree != null && tree.root != null)
+			for (k in boxesOf(el)) {
+				if (k.kind != BlockReplaced && k.kind != InlineReplaced) continue;
+				k.image = b;
+				damaged(k);
+			}
+		if (onChange != null) onChange(true);
+	}
+
 	// (an image decoded off the loop's thread: in place of its placeholder in the boxes that show it, a
 	// background's read again as it paints; drawn the next frame)
 	function decoded(abs:String, b:Null<Bitmap>) {

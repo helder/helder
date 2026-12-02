@@ -105,6 +105,14 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	}
 
 	final painter = new UiPainter(null, 0, 0);
+	// (the canvas elements drawn on since the last recording)
+	final canvases:Array<helder.dom.HTMLCanvasElement> = [];
+
+	// a canvas element drawn on (its context's first drawing since it was last shown): its pixels drawn anew
+	@:allow(helder.ui.PageHost) function canvasDrawn(el:helder.dom.HTMLCanvasElement) {
+		canvases.push(el);
+		view.canvasDrawn(el, el.bitmap());
+	}
 	// the screen it is in (its clock, timers, size)
 	public final context:ScreenContext;
 	final options:DocumentViewOptions;
@@ -522,6 +530,13 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 	// not change copied from the last recording (PaintSpans)
 	function record(canvas:Canvas) {
 		stale = false;
+		// (the canvases drawn on shown now, their pixels as drawn by now: told again at their next drawing)
+		for (c in canvases) {
+			c.drawn = false;
+			final b = c.bitmap();
+			if (b != null) painter.changed(b);
+		}
+		canvases.resize(0);
 		// (its layers' paints one frame's: what any of them drew kept for the next, its paragraphs and images)
 		painter.frame();
 		recomposite = true;

@@ -64,6 +64,10 @@ class Element extends Node {
 			case "dialog": return new HTMLDialogElement(document, prefix);
 			case "input": return new HTMLInputElement(document, prefix);
 			case "textarea": return new HTMLTextAreaElement(document, prefix);
+			#if !macro
+			// (its context, helder.canvas's rasterizer, not in a macro's reach)
+			case "canvas": return new HTMLCanvasElement(document, prefix);
+			#end
 			case _:
 		}
 		return new Element(document, localName, namespace, prefix, id);

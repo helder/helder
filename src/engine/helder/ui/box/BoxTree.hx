@@ -369,8 +369,10 @@ class BoxTree {
 		// (a canvas: its bitmap, transparent with nothing drawn on it, its width and height attributes' size, 300 by 150
 		// by default, HTML's)
 		if (el.namespaceURI == XHTML && el.localName == "canvas") {
+			// (its 2D context's pixels where one draws on it)
+			var drawn = Std.downcast(el, helder.dom.HTMLCanvasElement)?.bitmap();
 			var w = number(el.getAttribute("width")), h = number(el.getAttribute("height"));
-			b.image = new Bitmap(w < 0 ? 300 : w, h < 0 ? 150 : h);
+			b.image = drawn ?? new Bitmap(w < 0 ? 300 : w, h < 0 ? 150 : h);
 		}
 	}
 
@@ -437,7 +439,8 @@ class BoxTree {
 					return;
 				}
 				if (el.namespaceURI == SVG) b.svg = styles.svg(el)
-				else if (b.flags & Box.EMBEDDED_DOCUMENT == 0) {
+				// (a canvas's pixels its own: no source loaded over them)
+				else if (b.flags & Box.EMBEDDED_DOCUMENT == 0 && !(el.localName == "canvas" && el.namespaceURI == XHTML)) {
 					var url = chosen(b, el);
 					// (loading=lazy on a screen: its box laid out empty (its width and height attributes' size) till
 					// it nears the viewport, DocumentView.near; on pages every one)

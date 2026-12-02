@@ -69,6 +69,7 @@ class CanvasRenderingContext2D {
 		core.restoreToCount(0);
 		core.resetTransform();
 		core.clear();
+		drawn();
 		stack.resize(0);
 		s = new DrawState();
 		path.clear();
@@ -303,7 +304,12 @@ class CanvasRenderingContext2D {
 	// layer composited by the state's blend)
 	var layered = false;
 
+	// (its pixels changed: a document's <canvas> shown again)
+	inline function drawn()
+		if (canvas.onDraw != null) canvas.onDraw();
+
 	function effects(draw:() -> Void) {
+		drawn();
 		var shadow = ((s.shadowColor >>> 24) & 255) > 0 && (s.shadowBlur > 0 || s.shadowX != 0 || s.shadowY != 0);
 		if (s.filters == null && !shadow) {
 			draw();
@@ -648,6 +654,7 @@ class CanvasRenderingContext2D {
 	public function clearRect(x:Float, y:Float, w:Float, h:Float) {
 		if (!finite4(x, y, w, h)) return;
 		core.clearRect(x, y, w, h);
+		drawn();
 	}
 
 	static inline function finite4(a:Float, b:Float, c:Float, d:Float):Bool
@@ -773,6 +780,7 @@ class CanvasRenderingContext2D {
 		for (j in 0...h)
 			rows.blit(j * w * 4, data.bytes, ((y0 + j) * data.width + x0) * 4, w * 4);
 		core.writePixels(rows, dx + x0, dy + y0, w, h);
+		drawn();
 	}
 
 	// ---- text

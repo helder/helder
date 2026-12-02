@@ -26,6 +26,9 @@ class PageHost implements DocumentHost {
 	public function new(page:Page)
 		this.page = page;
 
+	public function canvasDrawn(el:helder.dom.Element)
+		page.canvasDrawn(cast el);
+
 	public function rects(node:Node):Array<Array<Float>> {
 		var view = page.view;
 		// (made again once a frame, or after a new layout)
