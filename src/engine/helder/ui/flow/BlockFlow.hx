@@ -279,29 +279,8 @@ class BlockFlow implements FormattingContext {
 			ls.fragmentation = fr;
 			ls.pageTop = space.pageTop + bt + pt;
 			ls.reserve = reserve;
-			ls.lineWidth = (ly, lh) -> {
-				if (ex.empty) return null;
-				var b = ex.band(by + ly, lh, cx, cx + w);
-				var next = ex.nextBelow(by + ly, lh);
-				return {offset: b.left - bx, width: b.right - b.left, next: next - by};
-			};
-			ls.clearance = (side, before) -> ex.empty ? 0.0 : ex.clear(side, by + before) - by;
-			var placed = [];
-			ls.placeFloat = (b, ly) -> {
-				placed.push(st.float(b, by + ly));
-				ls.floatTop = st.floatTop - by;
-				st.floatBottom - by;
-			}
-			ls.unplace = n -> {
-				ex.drop(n);
-				for (_ in 0...n) if (placed.length > 0) {
-					var f = placed.pop();
-					// (the state's: fr, assigned above, a local the closure held would be a cell each container)
-					if (st.fr != null) st.fr.uncarry(st.frags.box(f));
-					st.frags.remove(f);
-				}
-			};
-			ls.placeAbsolute = (b, ax, ay) -> st.absolute(b, ax, ay);
+			// (the floats' room, clearance, floats and absolutely positioned boxes met in the lines: the state's)
+			st.lines(ls);
 			var r = lines.layout(box, w, ls, frag, bl + pl, bt + pt, pctBase);
 			if (r.lines > 0) {
 				empty = false;
@@ -1564,7 +1543,74 @@ private class Block {
 	public var floatTop = 0.0;
 	public var floatBottom = 0.0;
 
-	function new() {}
+	// (its lines' space's callbacks, bound once a state: the room the floats leave, clearance, a float placed and
+	// taken out, an absolutely positioned box; the floats the lines placed)
+	var linesSpace:Null<Space> = null;
+	final placedFloats:Array<Int> = [];
+	final roomFn:(ly:Float, lh:Float) -> Null<{offset:Float, width:Float, next:Float}>;
+	final clearFn:(side:String, before:Float) -> Float;
+	final placeFn:(b:Box, ly:Float) -> Float;
+	final unplaceFn:(n:Int) -> Void;
+	final absoluteFn:(b:Box, x:Float, y:Float) -> Void;
+	final pinFn:() -> {lineWidth:Null<(y:Float, h:Float) -> Null<{offset:Float, width:Float, next:Float}>>, clearance:Null<(side:String, before:Float) -> Float>};
+
+	function new() {
+		roomFn = room;
+		clearFn = clearAt;
+		placeFn = placeAt;
+		unplaceFn = unplaceLast;
+		absoluteFn = absolute;
+		pinFn = pin;
+	}
+
+	// (ls, its lines' space: its callbacks this state's)
+	public function lines(ls:Space) {
+		linesSpace = ls;
+		placedFloats.resize(0);
+		ls.lineWidth = roomFn;
+		ls.clearance = clearFn;
+		ls.placeFloat = placeFn;
+		ls.unplace = unplaceFn;
+		ls.placeAbsolute = absoluteFn;
+		ls.pin = pinFn;
+	}
+
+	function room(ly:Float, lh:Float):Null<{offset:Float, width:Float, next:Float}>
+		return roomIn(ex, bx, by, cx, w, ly, lh);
+
+	static function roomIn(ex:Exclusions, bx:Float, by:Float, cx:Float, w:Float, ly:Float, lh:Float):Null<{offset:Float, width:Float, next:Float}> {
+		if (ex.empty) return null;
+		var b = ex.band(by + ly, lh, cx, cx + w);
+		var next = ex.nextBelow(by + ly, lh);
+		return {offset: b.left - bx, width: b.right - b.left, next: next - by};
+	}
+
+	function clearAt(side:String, before:Float):Float
+		return ex.empty ? 0.0 : ex.clear(side, by + before) - by;
+
+	function placeAt(b:Box, ly:Float):Float {
+		placedFloats.push(float(b, by + ly));
+		linesSpace.floatTop = floatTop - by;
+		return floatBottom - by;
+	}
+
+	function unplaceLast(n:Int) {
+		ex.drop(n);
+		for (_ in 0...n) if (placedFloats.length > 0) {
+			var f = placedFloats.pop();
+			if (fr != null) fr.uncarry(frags.box(f));
+			frags.remove(f);
+		}
+	}
+
+	// (room and clearance on this block's place now, of their own: lines kept beside floats hold them)
+	function pin() {
+		var ex = ex, bx = bx, by = by, cx = cx, w = w;
+		return {
+			lineWidth: (ly:Float, lh:Float) -> roomIn(ex, bx, by, cx, w, ly, lh),
+			clearance: (side:String, before:Float) -> ex.empty ? 0.0 : ex.clear(side, by + before) - by
+		};
+	}
 
 	public static function take(flow:BlockFlow, space:Space, frags:Fragments, frag:Int, w:Float, bt:Float, pt:Float, bl:Float, pl:Float, bx:Float,
 			by:Float, cx:Float, cy:Float, pctBase:Float, reserve:Float, ex:Exclusions, fr:Null<Fragmentation>, positioned:Positioned,
@@ -1603,6 +1649,7 @@ private class Block {
 		fr = null;
 		positioned = fixed = null;
 		spare = null;
+		linesSpace = null;
 		free.push(this);
 	}
 

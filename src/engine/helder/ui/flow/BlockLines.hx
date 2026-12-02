@@ -29,6 +29,9 @@ class BlockLines {
 	var filling = false;
 	final markerLayout = new InlineLayout();
 	static final NO_BOXES:Array<Box> = [];
+	// (firstLineOf's, reused)
+	static final lineChain:Array<Box> = [];
+	static final NO_STATICS:Array<{x:Float, y:Float}> = [];
 	static final NO_FRAGMENTS:Array<Int> = [];
 	// (text's: each glyph's characters' end)
 	final ends:Array<Int> = [];
@@ -43,7 +46,13 @@ class BlockLines {
 	final aParent:Array<Int> = [];
 	final aChild:Array<Int> = [];
 	final aX:Array<Float> = [];
+	// (a line's spans by depth and its adoptions in order, fragments(): kept to grow)
+	final spansOrder:Array<Int> = [];
+	final adoptOrder:Array<Int> = [];
 	final aY:Array<Float> = [];
+
+	// (each depth's lines' state, layout's)
+	final lays:Array<Lay> = [];
 
 	public function new(flow:BlockFlow)
 		this.flow = flow;
@@ -64,71 +73,17 @@ class BlockLines {
 		var shift = resume != null && resume.line == BreakToken.LINE ? resume.shift ?? 0.0 : 0.0;
 		if (shift > 0) block.flags |= Box.SLICED;
 		oy -= shift;
-		// (the function, not the space's field: the lines are laid out again for hit testing, the space gone on)
-		var lineWidth = space.lineWidth, narrowed = false, nextFloatEdge = Math.POSITIVE_INFINITY;
-		var constraints = new InlineConstraints(width, lineWidth == null ? null : (y, h) -> {
-			var lw = lineWidth(oy + y, h);
-			nextFloatEdge = lw == null ? Math.POSITIVE_INFINITY : lw.next - oy;
-			if (lw != null) narrowed = true;
-			return lw == null ? {offset: 0.0, width: width} : {offset: lw.offset - ox, width: lw.width};
-		});
-		constraints.floatEdge = lineWidth == null ? null : _ -> nextFloatEdge;
-		var clearance = space.clearance, cleared = false;
-		constraints.clearance = clearance == null ? null : (side, before) -> {
-			var below = clearance(side, oy + before) - oy;
-			if (below > before) cleared = true;
-			return below;
-		};
+		// (the lines' state and the constraints' callbacks one a depth, reused: none made a block)
+		if (lays.length < depth) lays.push(new Lay());
+		var st = lays[depth - 1], constraints = st.constraints;
+		st.begin(space.lineWidth, space.clearance, space.pin, ox, oy, width);
 		constraints.exactMetrics = space.exact;
 		constraints.quirks = space.quirks;
 		constraints.lazyText = true;
+		st.built = built;
 		try {
 			// (floats placed where their lines put them, the lines then laid out around them: until they stay)
-			var floats:Array<Box> = [];
-			var tops:Array<Float> = [], bottoms:Array<Float> = [], placedTops:Array<Float> = [];
-			var placed = 0;
-			function lay() {
-				var skipped = 0;
-				if (from != null) {
-					var end = from.piece < c.pieces ? c.pieceItem(from.piece) : c.items;
-					for (i in 0...end) if (c.kind(i) == Float) skipped++;
-				}
-				floats = built.floats.slice(skipped);
-				for (round in 0...(floats.length > 0 && space.placeFloat != null ? 4 : 1)) {
-					l.layout(c, constraints, from);
-					if (floats.length == 0 || space.placeFloat == null) break;
-					var at = floatStatics(l);
-					var nextTops = [for (k in 0...at.length) {
-						var a = at[k];
-						// (when a leading float pushes its line down, it stays at its earlier placement; one after content
-						// on its line that was pushed below the line's top goes below the line, as LayoutNG places it)
-						a.leading && k < tops.length ? Math.min(tops[k], a.y) : !a.leading && k < placedTops.length
-							&& placedTops[k] > a.y + 0.01 ? Math.max(a.y, a.bottom) : a.y;
-					}];
-					var same = round > 0 && nextTops.length == tops.length;
-					if (same) for (k in 0...nextTops.length) if (nextTops[k] != tops[k]) same = false;
-					if (same) break;
-					if (round > 0 && space.unplace != null) space.unplace(placed);
-					tops = nextTops;
-					bottoms = [];
-					placedTops = [];
-					placed = 0;
-					for (k in 0...floats.length) {
-						var b = space.placeFloat(floats[k], oy + (k < tops.length ? tops[k] : 0)) - oy, top = space.floatTop - oy;
-						// (one after content on its line pushed down beside the line: below the line at once)
-						if (k < at.length && !at[k].leading && top > at[k].y + 0.01 && top < at[k].bottom - 0.01 && space.unplace != null) {
-							space.unplace(1);
-							tops[k] = at[k].bottom;
-							b = space.placeFloat(floats[k], oy + tops[k]) - oy;
-							top = space.floatTop - oy;
-						}
-						bottoms.push(b);
-						placedTops.push(top);
-						placed++;
-					}
-				}
-			}
-			lay();
+			lay(st, l, from, space, oy);
 			// (::first-line: the content up to the first line's end in its style, laid out again until that end stays)
 			var line = from == null && l.lines > 0 ? firstLineOf(block) : null;
 			if (line != null) {
@@ -137,31 +92,32 @@ class BlockLines {
 				for (pass in 0...2) {
 					var split = pass == 0 ? null : l.lines > 1 ? c.position(l.breakAt(1).unit) : null;
 					if (pass == 1 && split == null) break;
-					if (placed > 0 && space.unplace != null) space.unplace(placed);
-					placed = 0;
-					tops = [];
-					built = build(block, space, width, pct, false, false, line, split);
+					if (st.placed > 0 && space.unplace != null) space.unplace(st.placed);
+					st.placed = 0;
+					st.tops.resize(0);
+					built = st.built = build(block, space, width, pct, false, false, line, split);
 					c = built.content;
 					constraints.firstLineEnd = built.lineEnd;
-					lay();
+					lay(st, l, from, space, oy);
 				}
 			}
 			// (leaders: their fill repeated to their lines' room, the lines laid out again)
 			if (built.leaders.length > 0 && fill(l, built)) {
-				if (placed > 0 && space.unplace != null) space.unplace(placed);
-				placed = 0;
-				tops = [];
+				if (st.placed > 0 && space.unplace != null) space.unplace(st.placed);
+				st.placed = 0;
+				st.tops.resize(0);
 				filling = true;
-				built = build(block, space, width, pct, false);
+				built = st.built = build(block, space, width, pct, false);
 				filling = false;
 				c = built.content;
-				lay();
+				lay(st, l, from, space, oy);
 			}
 			// (class B: between lines, from the second here, the floats of the lines before it before it too; a
 			// break taken ends this fragment's lines)
 			var last = l.lines, overflows = false;
 			if (fr != null) {
 				var top = space.reserve + space.pageTop - shift, next = 0;
+				var floats = st.floats, tops = st.tops, bottoms = st.bottoms, placedTops = st.placedTops;
 				var statics = floats.length > 0 ? floatStatics(l) : [];
 				// (a break before line k past the floats leading it that it was pushed below, placed here: not placed again;
 				// one carried to the next fragmentainer whole, none here, is)
@@ -200,7 +156,7 @@ class BlockLines {
 			// (the floats of the lines from last on: the next fragmentainer's)
 			if (last < l.lines && space.unplace != null) {
 				var later = 0;
-				for (k in 0...floats.length) if (k < tops.length && tops[k] >= end) later++;
+				for (k in 0...st.floats.length) if (k < st.tops.length && st.tops[k] >= end) later++;
 				if (later > 0) space.unplace(later);
 			}
 			if (space.placeAbsolute != null) {
@@ -213,9 +169,9 @@ class BlockLines {
 				c.compact();
 				// (a hit test's lines have their glyphs; no floats beside them: no callback kept, nor the layout's
 				// space it reaches, which a long document's blocks would each hold till their next layout)
-				constraints.lazyText = false;
-				if (!narrowed) constraints.lineWidth = null;
-				block.lines = new BlockText(c, constraints, narrowed || cleared, frag, ox, oy);
+				// (kept with its callbacks where floats are beside it, its own: this state's are the next block's)
+				var keep = st.narrowed || st.cleared;
+				block.lines = new BlockText(c, keep ? st.kept() : constraints, keep, frag, ox, oy);
 			}
 			depth--;
 			// (broken inside a line: its content to the fragmentainer's end, the rest of the line's overflow)
@@ -225,6 +181,54 @@ class BlockLines {
 		} catch (e:haxe.Exception) {
 			depth--;
 			throw e;
+		}
+	}
+
+	// (the lines laid out and the floats beside them placed where they put them, then the lines again around them:
+	// until they stay)
+	function lay(st:Lay, l:InlineLayout, from:Null<InlineBreak>, space:Space, oy:Float) {
+		var built = st.built, c = built.content, constraints = st.constraints;
+		var skipped = 0;
+		if (from != null) {
+			var end = from.piece < c.pieces ? c.pieceItem(from.piece) : c.items;
+			for (i in 0...end) if (c.kind(i) == Float) skipped++;
+		}
+		st.floats = skipped == 0 ? built.floats : built.floats.slice(skipped);
+		var floats = st.floats, tops = st.tops;
+		for (round in 0...(floats.length > 0 && space.placeFloat != null ? 4 : 1)) {
+			l.layout(c, constraints, from);
+			if (floats.length == 0 || space.placeFloat == null) break;
+			var at = floatStatics(l);
+			var nextTops = [for (k in 0...at.length) {
+				var a = at[k];
+				// (when a leading float pushes its line down, it stays at its earlier placement; one after content
+				// on its line that was pushed below the line's top goes below the line, as LayoutNG places it)
+				a.leading && k < tops.length ? Math.min(tops[k], a.y) : !a.leading && k < st.placedTops.length
+					&& st.placedTops[k] > a.y + 0.01 ? Math.max(a.y, a.bottom) : a.y;
+			}];
+			var same = round > 0 && nextTops.length == tops.length;
+			if (same) for (k in 0...nextTops.length) if (nextTops[k] != tops[k]) same = false;
+			if (same) break;
+			if (round > 0 && space.unplace != null) space.unplace(st.placed);
+			tops.resize(0);
+			for (t in nextTops)
+				tops.push(t);
+			st.bottoms.resize(0);
+			st.placedTops.resize(0);
+			st.placed = 0;
+			for (k in 0...floats.length) {
+				var b = space.placeFloat(floats[k], oy + (k < tops.length ? tops[k] : 0)) - oy, top = space.floatTop - oy;
+				// (one after content on its line pushed down beside the line: below the line at once)
+				if (k < at.length && !at[k].leading && top > at[k].y + 0.01 && top < at[k].bottom - 0.01 && space.unplace != null) {
+					space.unplace(1);
+					tops[k] = at[k].bottom;
+					b = space.placeFloat(floats[k], oy + tops[k]) - oy;
+					top = space.floatTop - oy;
+				}
+				st.bottoms.push(b);
+				st.placedTops.push(top);
+				st.placed++;
+			}
 		}
 	}
 
@@ -301,6 +305,7 @@ class BlockLines {
 	// line starts, or where the next one does when in-flow content comes
 	// before it on its line, as LayoutNG has it)
 	static function absoluteStatics(l:InlineLayout, boxes:Array<Box>, width:Float, rtl:Bool):Array<{x:Float, y:Float}> {
+		if (boxes.length == 0) return NO_STATICS;
 		var out = [], k = 0;
 		for (line in 0...l.lines)
 			for (f in l.lineFragmentStart(line)...l.lineFragmentEnd(line)) {
@@ -366,7 +371,8 @@ class BlockLines {
 	// (a block's first line's ::first-line style: its own, else its parent's where it is its parent's first content,
 	// each block between's style under it, Pseudo-Elements 4 §2.5; null: none)
 	static function firstLineOf(block:Box):Null<BoxStyle> {
-		var chain = [], b = block;
+		var chain = lineChain, b = block;
+		chain.resize(0);
 		while (b != null) {
 			var own = b.firstLine;
 			if (own != null) {
@@ -651,8 +657,18 @@ class BlockLines {
 				aY.resize(n);
 			}
 			for (k in 0...n) aParent[k] = -2;
-			var order = [for (f in start...end) if (l.kind(f) == BoxSpan) f];
-			order.sort((a, b) -> c.depth(l.item(a)) - c.depth(l.item(b)));
+			// (the spans outermost first: by depth, in place, few)
+			var order = spansOrder;
+			order.resize(0);
+			for (f in start...end) if (l.kind(f) == BoxSpan) {
+				var d = c.depth(l.item(f)), j = order.length;
+				order.push(f);
+				while (j > 0 && c.depth(l.item(order[j - 1])) > d) {
+					order[j] = order[j - 1];
+					j--;
+				}
+				order[j] = f;
+			}
 			for (f in order) {
 				var open = l.item(f);
 				var box = openBox(open);
@@ -724,8 +740,20 @@ class BlockLines {
 			}
 			inline function rank(f:Int):Int
 				return l.kind(f) == BoxSpan ? c.depth(l.item(f)) : 1 << 20;
-			var all = [for (f in start...end) if (aParent[f - start] != -2) f];
-			all.sort((a, b) -> key(a) != key(b) ? key(a) - key(b) : rank(a) != rank(b) ? rank(a) - rank(b) : a - b);
+			// (in place, few: by key, rank, then order)
+			var all = adoptOrder;
+			all.resize(0);
+			for (f in start...end) if (aParent[f - start] != -2) {
+				var j = all.length;
+				all.push(f);
+				while (j > 0) {
+					var g = all[j - 1];
+					if (key(g) < key(f) || key(g) == key(f) && (rank(g) < rank(f) || rank(g) == rank(f) && g < f)) break;
+					all[j] = g;
+					j--;
+				}
+				all[j] = f;
+			}
 			for (f in all) {
 				var a = f - start;
 				if (aChild[a] >= 0) frags.adopt(aParent[a], aChild[a], aX[a], aY[a]);
@@ -963,5 +991,97 @@ private class Built {
 			case _: -1;
 		}
 		return slotted = out;
+	}
+}
+
+// A block's lines' layout state, BlockLines.layout's at a depth, reused block
+// after block: the floats placed beside its lines, and its constraints with
+// their callbacks bound once (the room the floats leave a line, their next
+// edge, clearance), which read where the block is and note what they met.
+private class Lay {
+	public final constraints = new InlineConstraints(0);
+	public var built:Null<Built> = null;
+	public var floats:Array<Box> = [];
+	public final tops:Array<Float> = [];
+	public final bottoms:Array<Float> = [];
+	public final placedTops:Array<Float> = [];
+	public var placed = 0;
+	// (lines beside floats, or below them after a clearance)
+	public var narrowed = false;
+	public var cleared = false;
+	var lineWidth:Null<(y:Float, h:Float) -> Null<{offset:Float, width:Float, next:Float}>> = null;
+	var clearance:Null<(side:String, before:Float) -> Float> = null;
+	var pin:Null<() -> {lineWidth:Null<(y:Float, h:Float) -> Null<{offset:Float, width:Float, next:Float}>>, clearance:Null<(side:String, before:Float) -> Float>}> = null;
+	var ox = 0.0;
+	var oy = 0.0;
+	var width = 0.0;
+	var nextFloatEdge = Math.POSITIVE_INFINITY;
+	final room:(y:Float, h:Float) -> {offset:Float, width:Float};
+	final edge:(y:Float) -> Float;
+	final clear:(side:String, before:Float) -> Float;
+
+	public function new() {
+		room = roomAt;
+		edge = edgeAt;
+		clear = clearAt;
+	}
+
+	// (a block's: its space's functions, where its lines' origin is in it, their width)
+	public function begin(lineWidth, clearance, pin, ox:Float, oy:Float, width:Float) {
+		this.lineWidth = lineWidth;
+		this.clearance = clearance;
+		this.pin = pin;
+		this.ox = ox;
+		this.oy = oy;
+		this.width = width;
+		narrowed = cleared = false;
+		nextFloatEdge = Math.POSITIVE_INFINITY;
+		placed = 0;
+		tops.resize(0);
+		bottoms.resize(0);
+		placedTops.resize(0);
+		floats = @:privateAccess BlockLines.NO_BOXES;
+		var c = constraints;
+		c.width = width;
+		c.direction = -1;
+		c.firstLineEnd = -1;
+		c.lineWidth = lineWidth == null ? null : room;
+		c.floatEdge = lineWidth == null ? null : edge;
+		c.clearance = clearance == null ? null : clear;
+	}
+
+	function roomAt(y:Float, h:Float):{offset:Float, width:Float} {
+		var lw = lineWidth(oy + y, h);
+		nextFloatEdge = lw == null ? Math.POSITIVE_INFINITY : lw.next - oy;
+		if (lw != null) narrowed = true;
+		return lw == null ? {offset: 0.0, width: width} : {offset: lw.offset - ox, width: lw.width};
+	}
+
+	function edgeAt(_:Float):Float
+		return nextFloatEdge;
+
+	function clearAt(side:String, before:Float):Float {
+		var below = clearance(side, oy + before) - oy;
+		if (below > before) cleared = true;
+		return below;
+	}
+
+	// constraints of their own for lines kept to be laid out again (hit testing, beside floats): callbacks on this
+	// block's functions and place, not this state's, the next block's
+	public function kept():InlineConstraints {
+		// (the space's, pinned where they are a reused state's)
+		var own = pin != null ? pin() : null;
+		var lw = !narrowed ? null : own != null ? own.lineWidth : lineWidth, cl = own != null ? own.clearance : clearance;
+		var ox = ox, oy = oy, w = width, next = Math.POSITIVE_INFINITY;
+		var c = new InlineConstraints(w, lw == null ? null : (y, h) -> {
+			var r = lw(oy + y, h);
+			next = r == null ? Math.POSITIVE_INFINITY : r.next - oy;
+			return r == null ? {offset: 0.0, width: w} : {offset: r.offset - ox, width: r.width};
+		}, constraints.direction, lw == null ? null : _ -> next);
+		c.clearance = cl == null ? null : (side, before) -> cl(side, oy + before) - oy;
+		c.firstLineEnd = constraints.firstLineEnd;
+		c.exactMetrics = constraints.exactMetrics;
+		c.quirks = constraints.quirks;
+		return c;
 	}
 }

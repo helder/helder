@@ -40,6 +40,7 @@ class InlineFonts {
 	public final shaper:InlineShaper;
 	final byKey = new Map<String, Int>();
 	final byStyle = new haxe.ds.ObjectMap<InlineStyle, Int>();
+	final bySource = new haxe.ds.ObjectMap<{}, Int>();
 	final sets:Array<FontSet> = [];
 	final ascents:Array<Float> = [];
 	final descents:Array<Float> = [];
@@ -67,6 +68,11 @@ class InlineFonts {
 		if (style == lastStyle) return lastId;
 		// (each style object once: styles are interned, so most are seen again; the key only for a style not seen)
 		var known = byStyle.get(style);
+		if (known == null) {
+			// (another style of the same font's: a box's in a block of another width)
+			known = bySource.get(style.fontSource());
+			if (known != null) byStyle.set(style, known);
+		}
 		if (known != null) {
 			lastStyle = style;
 			return lastId = known;
@@ -99,6 +105,7 @@ class InlineFonts {
 			add(make(r));
 		}
 		byStyle.set(style, id);
+		bySource.set(style.fontSource(), id);
 		lastStyle = style;
 		return lastId = id;
 	}
@@ -133,6 +140,7 @@ class InlineFonts {
 	// stay, by their key.
 	public function forget() {
 		byStyle.clear();
+		bySource.clear();
 		lastStyle = null;
 	}
 
@@ -140,6 +148,7 @@ class InlineFonts {
 		byKey.clear();
 		fallbackSets.clear();
 		byStyle.clear();
+		bySource.clear();
 		// (numbers never given twice: the shaper's cache keeps the old ones' words)
 		base += sets.length;
 		sets.resize(0);

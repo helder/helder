@@ -46,6 +46,10 @@ class Space {
 	public var unplace:Null<(n:Int) -> Void> = null;
 	// an absolutely positioned box met in a line, its static position (from the box's border box)
 	public var placeAbsolute:Null<(box:Box, x:Float, y:Float) -> Void> = null;
+	// (lineWidth and clearance as they are now, of their own: what lines kept to be laid out again hold, where
+	// those are a reused state's, BlockFlow's)
+	public var pin:Null<() -> {lineWidth:Null<(y:Float, h:Float) -> Null<{offset:Float, width:Float, next:Float}>>,
+		clearance:Null<(side:String, before:Float) -> Float>}> = null;
 	// the block formatting context's floats (null: none yet)
 	public var exclusions:Null<Exclusions> = null;
 	// the containing block's content box's left, the box's border box's top, in the layout's
@@ -98,6 +102,7 @@ class Space {
 		placeFloat = null;
 		unplace = null;
 		placeAbsolute = null;
+		pin = null;
 		exclusions = parent.exclusions;
 		positioned = parent.positioned;
 		fixed = parent.fixed;

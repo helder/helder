@@ -123,6 +123,9 @@ class InlineBasicStyle implements InlineStyle {
 	public function fontFamilies()
 		return families;
 
+	public function fontSource():{}
+		return this;
+
 	public function fontSize()
 		return size;
 

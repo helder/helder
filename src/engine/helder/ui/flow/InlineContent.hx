@@ -377,9 +377,16 @@ class InlineContent {
 		return it[I * i + I_FLAGS];
 
 	// (the items in order with their processed text: white space, transforms)
+	static final openScratch:Array<Int> = [];
+	static final styleScratch:Array<Int> = [];
+
 	function process() {
 		var n = 0, cps = codes, cn = 0;
-		var stack:Array<Int> = [], styleStack:Array<Int> = [0];
+		// (the boxes open and their styles: arrays reused, as codes is)
+		var stack = openScratch, styleStack = styleScratch;
+		stack.resize(0);
+		styleStack.resize(0);
+		styleStack.push(0);
 		// (the collapsible white space in progress: its space's item, the
 		// character before it, whether it has a segment break; a line's start)
 		var pending = false, pendingItem = -1, before = -1, segment = false;

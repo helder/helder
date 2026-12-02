@@ -15,6 +15,9 @@ import helder.ui.flow.InlineValues;
 interface InlineStyle {
 	// font-family's list (generic families by their CSS names)
 	function fontFamilies():Array<String>;
+	// (what its font properties come from, one object for styles of the same font: InlineFonts' key, which
+	// boxes of one style in blocks of other widths share)
+	function fontSource():{};
 	function fontSize():Float;
 	function fontWeight():Int;
 	function fontStyle():InlineFontStyle;

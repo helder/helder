@@ -94,6 +94,10 @@ class BoxInline implements InlineStyle {
 	}
 
 	// (the style's text part: what the box doesn't change)
+	// (its text style's, but where synthesized small caps scale its size)
+	public function fontSource():{}
+		return upper ? this : t;
+
 	var t(get, never):helder.ui.flow.InlineBasicStyle;
 
 	inline function get_t():helder.ui.flow.InlineBasicStyle
