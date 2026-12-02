@@ -19,19 +19,19 @@
       "types": "./helder/core/index.ts"
     },
     "./web": {
-      "types": "./helder/web/index.helder"
+      "types": "./helder/web/index.ts"
     },
     "./gfx": {
       "types": "./helder/gfx/index.ts"
     },
     "./engine": {
-      "types": "./helder/engine/index.helder"
+      "types": "./helder/engine/index.ts"
     },
     "./app": {
-      "types": "./helder/app/index.helder"
+      "types": "./helder/app/index.ts"
     },
     "./pdf": {
-      "types": "./helder/pdf/index.helder"
+      "types": "./helder/pdf/index.ts"
     },
     "./js": {
       "types": "./helder/js/index.ts"

@@ -25,7 +25,7 @@ assert.equal(compiler.status,0,compiler.stderr);
 const helder=compiler.stdout.trim();
 const files=fs.readdirSync(T).filter(f=>f.endsWith('.ts')).sort();
 const oracle=files.filter(f=>!fs.existsSync(`${T}/${f.slice(0,-3)}.out`));
-const tsc=run(process.execPath,['node_modules/typescript/bin/tsc','--target','esnext','--strict','--skipLibCheck','--module','esnext','--moduleResolution','bundler','--moduleDetection','force','--sourceMap','--outDir',`${dir}/js`,...oracle.map(f=>`${T}/${f}`)]);
+const tsc=run(process.execPath,['node_modules/typescript/bin/tsc','--ignoreConfig','--target','esnext','--strict','--skipLibCheck','--module','esnext','--moduleResolution','bundler','--moduleDetection','force','--sourceMap','--outDir',`${dir}/js`,...oracle.map(f=>`${T}/${f}`)]);
 assert.equal(tsc.status,0,tsc.stdout);
 // (a frame: at name (file:line:column), or at file:line:column; the program's
 // own files only, named from here, an unnamed one <anonymous>)

@@ -25,6 +25,8 @@ import haxe.macro.Expr;
 // owner of its own, props an object of its attributes (children: the
 // content, a View), checked against Button's argument.
 @:typescript(opaque)
+// (HtmlRenderer the renderer markup reaches its types do not name)
+@:typescript.renderers(helder.engine.ui.HtmlRenderer)
 class View {
 	#if !macro
 	// the renderer its code is for (Render.idOf: a hash of its class), or 0:

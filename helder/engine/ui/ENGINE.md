@@ -751,8 +751,45 @@ of CI run 46882145818 are fixed with it:
 - The TS test runner is now `helder/tools/test/Script.hx`.
 - `property.test.ts`'s `bool` comes from helder/test again.
 
-Still to come: step 1 (an `index.ts` per library, no `library.json` or
-`index.helder`).
+**Step 1, an `index.ts` per library: done (2026-12-02).** There is no
+`library.json` and no `index.helder` any more. Each library's `index.ts`
+re-exports its Haxe modules one line each (`export * from './os/App.hx';`;
+core, gfx, js, scene and the test library name what they take from each
+module), and package.json's exports all point at an `index.ts`.
+
+- **Declarations are per module.** Each module's declaration class is
+  `helder.lib.hx.<module>` (helder.tools.tsc.api.Libraries), written into
+  helder's cache as `helder_<path>.d.ts`. Generator makes them for every
+  module with a `@:typescript` line and for what an `index.ts` re-exports
+  unmarked (web's http package). A build lays all of helder's over their
+  `.hx` files at once (HaxeModules), and the content mapper answers from
+  the same files. A program's own declarations name helder's types through
+  the library's package (`helder/gfx`).
+- **The checkout's own `tsconfig.json`** (it extends `helder/js/tsconfig.json`)
+  includes every library's `index.ts` and `examples/`. An editor, or
+  `tsc -p . --runExternalCode`, checks all of helder's declarations through
+  the content mapper, the `.hx` modules as TypeScript source, so an error
+  in one points at its `.hx`. The typescript lane's editor check runs it
+  (it found `strings`, `render` and `MaterialShader`'s hand-written types
+  naming another module's type without importing it).
+- **`@:typescript.internal`:** a module declared for the signatures that
+  name it, re-exported by no library (core's `Job`, gfx's Haxe `Shader`).
+- **Known gap:** web's http package, exported as unmarked modules (all
+  that is public), failed compiler-web's check after a failed one in the
+  same warm compiler (`Type not found : helder.web.async.http._Http.Http`,
+  a private pack the module does not have); its types are marked
+  `@:typescript` now, as the rest of helder's are. A program's own unmarked
+  `.hx` module may meet the same in a warm compiler; the cause is not found.
+- **What `library.json` held:**
+  - `targets` and `when` did nothing after the rename (one class path,
+    platform code under `#if`, scene linked by use), so Entry's check is
+    gone;
+  - JSX's namespace is declared beside `Read` (`@:typescript.jsx(base)`,
+    with `ReadFrom`), and the renderers sit on `View`;
+  - app's asset import types are a reference in its `index.ts`;
+  - `uses` is a report: the libraries lane prints each library's uses and
+    the cycles, and fails when a marked module is not re-exported by its
+    library's `index.ts` (tests/libraries.mjs).
 
 **Moving work from before the rename.** The script reads the old tree's
 folders, so it runs in a checkout from before the rename. It is

@@ -33,22 +33,6 @@ class Roots {
 		return null;
 	}
 
-	// helder's libraries: each folder under helder/ with a library.json (helder/app, helder/platform/apple...)
-	public static function libraries(root:String):Array<String> {
-		var out = [];
-		for (r in roots(root)) {
-			function walk(d:String, depth:Int)
-				for (n in (try FileSystem.readDirectory(d) catch (_:Dynamic) [])) {
-					var p = '$d/$n';
-					if (!FileSystem.isDirectory(p)) continue;
-					if (FileSystem.exists('$p/library.json')) out.push(FileSystem.fullPath(p)) else if (depth < 1) walk(p, depth + 1);
-				}
-			walk('$r/helder', 0);
-		}
-		out.sort(Reflect.compare);
-		return out;
-	}
-
 	// the class path root holding helder's tools (helder/tools: the compiler, the CLI, the test library)
 	public static function tools(root:String):String
 		return home(root) ?? Path.join([root, ".."]);

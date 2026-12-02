@@ -15,6 +15,7 @@ import helder.core.async.Errors;
 //
 //   var server = Server.listen("127.0.0.1", 8080);
 //   Http.serve(server, req -> Http.file("public", req.path) ?? Response.text("not found", 404));
+@:typescript
 class Http {
 	@:noCompletion @:coroutine public static function serve(server:Server, handler:Coroutine<Request->Null<Response>>):Void {
 		var node = Async.context().get(Node.key);
@@ -79,6 +80,7 @@ class Http {
 	}
 }
 
+@:typescript
 class Request {
 	public final method:String;
 	// decoded, without the query
@@ -136,6 +138,7 @@ class Request {
 	}
 }
 
+@:typescript
 class Response {
 	public var status:Int;
 	// names in lower case

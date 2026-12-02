@@ -73,15 +73,19 @@ TypeScript checks what the build does. It names helder as tsgo's content
 mapper (`contentMappers`; helder's package.json's
 `typescript.contentMapper`: `helder/tools/tsc/mapper.mjs`, the compiler's
 `--content-mapper`, `Mapper.hx`), which answers for what TypeScript cannot
-read: each library root's `index.helder` (the library's declarations,
-from helder's cache), a `.module.css` (its names, `CssScope.typescript`) and
-a program's own Haxe module (`import {Score} from "./game/Score.hx"`: its
-public types and functions, declared by a compile of its declaration
-class, `helder.lib.hx.<module>`). tsgo runs a content mapper only when
+read: a Haxe module and a `.module.css` (its names, `CssScope.typescript`).
+A library's `index.ts` re-exports its Haxe modules
+(`export * from './os/App.hx'`, one line each); a module's declarations are
+what it marks `@:typescript` (else what it has public), made by a compile
+of its declaration class (`helder.lib.hx.<module>`): helder's own written
+into helder's cache (every marked module, and what an `index.ts` re-exports
+unmarked; `tests/libraries.mjs` checks each marked module is re-exported,
+but one marked `@:typescript.internal` too), a program's own
+(`import {Score} from "./game/Score.hx"`) when imported. tsgo runs a content mapper only when
 given `--runExternalCode` (`tsc -p`, an editor's setting); helder's own
 builds drive tsgo through its API, where no mapper runs: they lay the same
 text over tsgo's files themselves (TypeScript's arbitrary-extension
-declarations: `index.d.helder.ts`, `X.d.hx.ts`; `HaxeModules.hx` adds an
+declarations: `X.d.hx.ts` beside each module, helder's all at once; `HaxeModules.hx` adds an
 imported module's class path to the build). Its options are the defaults
 (read from it, not a second copy), its `files` brings `globals.d.ts` in
 for the editor (the build adds it itself) and its `include` is the

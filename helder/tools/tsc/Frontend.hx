@@ -58,7 +58,7 @@ class Frontend implements helder.tools.compiler.Plugin {
 		try {
 			// (helder's declaration files as its Haxe types make them, before tsgo reads them)
 			Generator.ensure(source());
-			Project.libraries = Generator.dir(source());
+			helder.tools.tsc.check.HaxeModules.source = source();
 			phase("declarations");
 			var root = core.Define.rawDefinedValueSafe(com.defines, "helder.root", "");
 			project = Project.check(entry, Path.join([source(), "helder/js/globals.d.ts"]), root == "" ? Sys.getCwd() : root, p -> api = new Api(p));
@@ -77,7 +77,7 @@ class Frontend implements helder.tools.compiler.Plugin {
 			if (Sys.getEnv("HELDER_TS_DEBUG") == "1") Sys.stderr().writeString(haxe.CallStack.toString(haxe.CallStack.exceptionStack()) + "\n");
 			error = Std.string(e);
 		}
-		// (the libraries' declaration classes, made when looked up: helder.tools.tsc.api.Libraries)
+		// (the modules' declaration classes, made when looked up: helder.tools.tsc.api.Libraries)
 		actx.configMacros.unshift("helder.tools.tsc.api.Libraries.install()");
 		if (api != null) for (m in api.modules) {
 			var parts = m.split(".");

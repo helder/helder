@@ -54,7 +54,7 @@ if(!cssOnly && mine()) {
 ok(run(process.execPath,[launcher,'-D','hxmc.markup-braces',...helderCps,'-cp',T,'-cp',`${hxmc}/haxe/src`,'-cp',`${hxmc}/hxmc/src`,'-main','IrTests','-D','hih_no_generators','-D','disable-parallelism','--custom-target',`hxmc=${dir}/ir-tests`]),'IR checks build');
 const ir=run(`${dir}/ir-tests`,process.env.BLESS?['--write-golden']:[]);ok(ir,'IR checks');process.stdout.write(ir.stdout);
 }
-const tsc=['node_modules/typescript/bin/tsc','--target','esnext','--strict','--skipLibCheck'];
+const tsc=['node_modules/typescript/bin/tsc','--ignoreConfig','--target','esnext','--strict','--skipLibCheck'];
 // (maxBuffer: definitions/pbr.ts prints every variant's shader text in four languages, past spawnSync's 1 MB)
 // (under a slot, its children under it too)
 function run(cmd,args,env) {const release=take();try {const r=spawnSync(cmd,args,{encoding:'utf8',timeout:120000,maxBuffer:64*1024*1024,env:{...process.env,...env,[HELD]:'1'}});if(r.error)throw r.error;return r;} finally {release?.();}}
@@ -393,7 +393,8 @@ for(const entry of ['tests/typescript/hello/main.ts','tests/typescript/hello']) 
     ok(run(process.execPath,['helder/tools/cli/run.mjs','new',fresh]),'helder new');
     assert.notEqual(run(process.execPath,['helder/tools/cli/run.mjs','new',fresh]).status,0,'helder new: a directory not empty is refused');
     fs.rmSync(`${fresh}/package.json`);
-    const projects=['tests/typescript/hello','tests/typescript/ticker',`${T}/editor/ok`,`${T}/editor/dom`,`${T}/helder/css-modules`,`${T}/helder/haxe-modules`,fresh];
+    // (the checkout's own: every library's index.ts, each Haxe module's declarations through the mapper; examples/)
+    const projects=['.','tests/typescript/hello','tests/typescript/ticker',`${T}/editor/ok`,`${T}/editor/dom`,`${T}/helder/css-modules`,`${T}/helder/haxe-modules`,fresh];
     for(const p of projects) {
         const r=tsc(p);assert.equal(r.status,0,`tsc -p ${p}: the editor finds errors\n${r.stdout}${r.stderr}`);
     }

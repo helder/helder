@@ -1,9 +1,0 @@
-{
-  "name": "pdf",
-  "about": "PDF read and written",
-  "uses": [
-    "core",
-    "engine",
-    "web"
-  ]
-}

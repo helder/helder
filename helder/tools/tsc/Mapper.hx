@@ -13,13 +13,14 @@ using StringTools;
 // typescript.contentMapper): what TypeScript reads for the files it cannot,
 // over JSON-RPC on stdio (Content-Length framed):
 //
-//   index.helder   a library's declarations (Generator: helder's cache)
+//   *.hx           a Haxe module's declarations (Libraries' helder.lib.hx.*):
+//                  helder's own from its cache (Generator), what its roots'
+//                  index.ts re-export; a program's own made when asked
 //   *.module.css   its names (CssScope.typescript)
-//   *.hx           a Haxe module's public types and functions (Libraries' helder.lib.hx.*)
 //
 // tsgo starts it only for a configured project (tsc -p, an editor) given
 // --runExternalCode; helder's own builds lay the same text over tsgo's
-// files themselves (check.Project: index.d.helder.ts, X.d.hx.ts).
+// files themselves (check.Project: X.d.hx.ts beside each module).
 class Mapper {
 	// (each project's directory, by its handle)
 	static final projects = new Map<String, String>();
@@ -69,8 +70,7 @@ class Mapper {
 		}
 
 	static function transform(source:String, file:String, content:String, root:Null<String>):Dynamic {
-		if (file.endsWith(".helder")) return {text: library(source, Path.directory(file)), extension: ".ts"};
-		if (file.endsWith(".hx")) return {text: declared(file, content), extension: ".ts"};
+		if (file.endsWith(".hx")) return {text: helders(source, file) ?? declared(file, content), extension: ".ts"};
 		if (!file.endsWith(".module.css")) throw '$file: not a file helder maps';
 		final css = CssScope.typescript(Path.normalize(file), {root: root ?? Sys.getCwd(), read: f -> f == file ? content : FileSystem.exists(f) ? File.getContent(f) : null});
 		return {
@@ -83,11 +83,21 @@ class Mapper {
 		};
 	}
 
-	// (a library root's declarations: written again when stale)
-	public static function library(source:String, root:String):String {
+	// (one of helder's modules: its declarations from helder's cache, written
+	// again when stale; null: not one of helder's, or one no index.ts re-exports)
+	public static function helders(source:String, file:String):Null<String> {
+		final cached = cache(source, file);
+		if (cached == null) return null;
 		Generator.ensure(source);
-		final name:String = haxe.Json.parse(File.getContent('$root/library.json')).name;
-		return File.getContent(Path.join([Generator.dir(source), name.split("/").join("_") + ".d.ts"]));
+		return FileSystem.exists(cached) ? File.getContent(cached) : null;
+	}
+
+	// (where helder's cache has a module's declarations: <its path with _>.d.ts; null: not under helder's roots)
+	public static function cache(source:String, file:String):Null<String> {
+		final full = Path.normalize(FileSystem.fullPath(file));
+		final root = Lambda.find(helder.tools.compiler.Roots.roots(source), r -> full.startsWith(Path.normalize(r) + "/"));
+		if (root == null) return null;
+		return Path.join([Generator.dir(source), Path.withoutExtension(full.substr(Path.normalize(root).length + 1)).split("/").join("_") + ".d.ts"]);
 	}
 
 	// (a Haxe module's declarations: a compile of its declaration class, its
@@ -101,7 +111,7 @@ class Mapper {
 		final code = p.exitCode();
 		p.close();
 		if (code != 0) throw '$file: its declarations could not be made\n' + [for (l in (std + err).split("\n")) if (l.trim() != "" && l.indexOf(": Warning :") < 0) l].join("\n");
-		return File.getContent(Path.join([out, at.decl.split(".").slice(2).join("_") + ".d.ts"]));
+		return File.getContent(Path.join([out, at.decl.split(".").slice(3).join("_") + ".d.ts"]));
 	}
 
 	// (a Haxe module's class path and declaration class: helder.lib.hx.<module>)

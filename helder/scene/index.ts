@@ -36,38 +36,111 @@ import {Device} from "helder/gfx";
 //   const bytes = new Uint8Array(32);
 //   Glow.apply(orb, {glow: bytes});          // orb.shader, its block
 //   Glow.params.glow.write({color: vec4(1, 0.5, 0.2, 1), time: vec4(t, 0, 0, 0)}, bytes);
-import {Script, MaterialShader, type Material} from './index.helder';
+import {Script} from './Script.hx';
+import {MaterialShader} from './render/MaterialShader.hx';
+import {type Material} from './render/Material.hx';
 import {UniformWriter, TextureSlot} from "helder/gfx";
 import type {Params, Slots, SlotsDef, ShaderCode, VertexBufferLayout, UniformBlock, TextureBinding} from "helder/gfx";
 import type {Mat4, Quat, Vec3} from "helder/core";
-import type { World } from './index.helder';
+import type {World} from './World.hx';
 
 
-export {
-  Mesh, Binding, World, Camera, Light, Renderer, Shadows, Fog,
-  Material, UvTransform, Physical, Transmission, MeshRenderer, Shapes,
-  Geometry, VertexData, Curve3, InstancedMesh, Sprites, Model, PostProcess,
-  Ssao, Dof, Outline, Lut, ViewBuffers, Ssr, MotionBlur, GodRays, Taa, Smaa,
-  Occlusion, Lines, LineRenderer, DebugDraw, Helper, AxesHelper, GridHelper,
-  BoundsHelper, LightHelper, CameraHelper, SkeletonHelper, Hit, HitList,
-  RaycastOptions, Raycaster, Bvh, Text3D, ClusteredLights, Clusters, Lod,
-  InstanceCulling, Environment, Sh, LightProbe, ProbeGrid, ReflectionProbe,
-  Probes, Lightmap, Lightmaps, AreaLights, InputMap, Bindings, FixedStep, Aabb, CameraRay, Scene
-} from './index.helder'
+export {Mesh} from './render/Mesh.hx';
+export {Binding} from './input/Binding.hx';
+export {World} from './World.hx';
+export {Camera, CameraRay} from './Camera.hx';
+export {Light} from './render/Light.hx';
+export {Renderer} from './render/Renderer.hx';
+export {Shadows} from './render/Shadows.hx';
+export {Fog} from './render/Fog.hx';
+export {Material, UvTransform} from './render/Material.hx';
+export {Physical} from './render/Physical.hx';
+export {Transmission} from './render/Transmission.hx';
+export {MeshRenderer} from './render/MeshRenderer.hx';
+export {Shapes} from './render/Shapes.hx';
+export {Geometry} from './render/Geometry.hx';
+export {VertexData} from './render/VertexData.hx';
+export {Curve3} from './math/Curve3.hx';
+export {InstancedMesh} from './render/InstancedMesh.hx';
+export {Sprites} from './render/Sprites.hx';
+export {Model} from './render/Model.hx';
+export {PostProcess} from './render/PostProcess.hx';
+export {Ssao} from './render/Ssao.hx';
+export {Dof} from './render/Dof.hx';
+export {Outline} from './render/Outline.hx';
+export {Lut} from './render/Lut.hx';
+export {ViewBuffers} from './render/ViewBuffers.hx';
+export {Ssr} from './render/Ssr.hx';
+export {MotionBlur} from './render/MotionBlur.hx';
+export {GodRays} from './render/GodRays.hx';
+export {Taa} from './render/Taa.hx';
+export {Smaa} from './render/Smaa.hx';
+export {Occlusion} from './render/Occlusion.hx';
+export {Lines} from './render/Lines.hx';
+export {LineRenderer} from './render/LineRenderer.hx';
+export {DebugDraw} from './render/DebugDraw.hx';
+export {Helper} from './render/Helper.hx';
+export {AxesHelper} from './render/AxesHelper.hx';
+export {GridHelper} from './render/GridHelper.hx';
+export {BoundsHelper} from './render/BoundsHelper.hx';
+export {LightHelper} from './render/LightHelper.hx';
+export {CameraHelper} from './render/CameraHelper.hx';
+export {SkeletonHelper} from './render/SkeletonHelper.hx';
+export {Hit, HitList, RaycastOptions} from './render/Hit.hx';
+export {Raycaster} from './render/Raycaster.hx';
+export {Bvh} from './render/Bvh.hx';
+export {Text3D} from './render/Text3D.hx';
+export {ClusteredLights} from './render/ClusteredLights.hx';
+export {Clusters} from './render/Clusters.hx';
+export {Lod} from './render/Lod.hx';
+export {InstanceCulling} from './render/InstanceCulling.hx';
+export {Environment} from './render/Environment.hx';
+export {Sh} from './render/Sh.hx';
+export {LightProbe} from './render/LightProbe.hx';
+export {ProbeGrid} from './render/ProbeGrid.hx';
+export {ReflectionProbe} from './render/ReflectionProbe.hx';
+export {Probes} from './render/Probes.hx';
+export {Lightmap} from './render/Lightmap.hx';
+export {Lightmaps} from './render/Lightmaps.hx';
+export {AreaLights} from './render/AreaLights.hx';
+export {InputMap} from './input/InputMap.hx';
+export {Bindings} from './input/Bindings.hx';
+export {FixedStep} from './FixedStep.hx';
+export {Aabb} from './math/Aabb.hx';
+export {Scene} from './view/Script.hx';
 export {Device, Encoder} from 'helder/gfx'
 export type {Feature, Texture} from 'helder/gfx'
 export {Surface, Window, App, Event} from 'helder/app'
 export type {EventKind} from 'helder/app'
-export type {
-  MaterialShader, BoxOptions, CapsuleOptions, CircleOptions, ClusteredOptions,
-  ConeOptions, CylinderOptions, ExtrudeOptions, Frames, GodRaysOptions,
-  GridOptions, LatheOptions, LightShadow, LinesOptions, LocalShadowsOptions,
-  LodLevel, MatcapOptions, MaterialOptions, MotionBlurOptions, PhongOptions,
-  PlaneOptions, RingOptions, SmaaOptions, SphereOptions, SpritesOptions,
-  SsaoOptions, SsrOptions, TaaOptions, Text3DOptions, TextGeometryOptions,
-  ToonOptions, TorusKnotOptions, TorusOptions, TubeOptions, ToneMap, Antialias, DofMode, LineUnits, LineJoin, LineCap,
-  LightKind, LightmapMode, SpriteMode, MaterialBlend
-} from './index.helder'
+export type {MaterialShader} from './render/MaterialShader.hx';
+export type {BoxOptions, CapsuleOptions, CircleOptions, ConeOptions, CylinderOptions, LatheOptions, PlaneOptions, RingOptions, SphereOptions, TorusKnotOptions, TorusOptions, TubeOptions} from './render/Geometry.hx';
+export type {ClusteredOptions} from './render/ClusteredLights.hx';
+export type {ExtrudeOptions, TextGeometryOptions} from './render/Extrude.hx';
+export type {LocalShadowsOptions} from './render/LocalShadows.hx';
+export type {Frames} from './math/Curve3.hx';
+export type {GodRaysOptions} from './render/GodRays.hx';
+export type {GridOptions} from './render/GridHelper.hx';
+export type {LightShadow} from './render/Light.hx';
+export type {LinesOptions} from './render/Lines.hx';
+export type {LodLevel} from './render/Lod.hx';
+export type {MatcapOptions, MaterialOptions, PhongOptions, ToonOptions} from './render/Material.hx';
+export type {MotionBlurOptions} from './render/MotionBlur.hx';
+export type {SmaaOptions} from './render/Smaa.hx';
+export type {SpritesOptions} from './render/Sprites.hx';
+export type {SsaoOptions} from './render/Ssao.hx';
+export type {SsrOptions} from './render/Ssr.hx';
+export type {TaaOptions} from './render/Taa.hx';
+export type {Text3DOptions} from './render/Text3D.hx';
+export type {ToneMap} from './render/ToneMap.hx';
+export type {Antialias} from './render/Antialias.hx';
+export type {DofMode} from './render/DofMode.hx';
+export type {LineUnits} from './render/LineUnits.hx';
+export type {LineJoin} from './render/LineJoin.hx';
+export type {LineCap} from './render/LineCap.hx';
+export type {LightKind} from './render/LightKind.hx';
+export type {LightmapMode} from './render/LightmapMode.hx';
+export type {SpriteMode} from './render/SpriteMode.hx';
+export type {MaterialBlend} from './render/MaterialBlend.hx';
 export {
 	pbr, pbrColor, pbrAlpha, pbrNormal, pbrRoughness, pbrMetalness, pbrEmissive, pbrPosition, pbrDirect, pbrIndirect, reflectance, litSurface, daylight,
 	sunLight, localLight, ambientAt, physicalDirect, physicalIndirect, physicalMetalness, physicalRoughness, physicalEmissive, uvSetOf, layerMap, iorF0,

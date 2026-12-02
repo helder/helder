@@ -10,7 +10,10 @@ package helder.app.view.graph;
 //   <Counter step={1}/>  <Counter step={size}/>  <Counter step={a() + b()}/>
 //
 // A constant is a small cell, not a closure; a signal or a memo is its node.
+// (its module declares JSX's namespace: TSX's values are Views, a component's
+// Read props given what makes one, ReadFrom, declared beside it)
 @:typescript
+@:typescript.jsx(base)
 abstract Read<T>(Reader<T>) from Reader<T> to Reader<T> {
 	inline function new(r:Reader<T>)
 		this = r;

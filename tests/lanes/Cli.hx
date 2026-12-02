@@ -20,7 +20,7 @@ class Cli {
 		{name: "dev", about: "helder.app.dev.Hot and signals across a reload", run: dev},
 		{name: "dev-host", about: "helder dev's host swapping shared libraries", run: devHost},
 		{name: "compiler-web", about: "helder's toolchain as wasm in a worker", run: compilerWeb},
-		{name: "libraries", about: "each library root's library.json against its code: the roots it uses (tests/libraries.mjs)", run: () -> run(NODE, ["tests/libraries.mjs"])}
+		{name: "libraries", about: "each library's index.ts re-exports its marked modules; the libraries each one uses, and their cycles (tests/libraries.mjs)", run: () -> run(NODE, ["tests/libraries.mjs"])}
 	];
 
 	// (the properties with a limit, each run FUZZ_SECONDS (20) natively from

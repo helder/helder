@@ -17,6 +17,7 @@ import helder.core.async.Errors;
 //   var res = Client.request("http://127.0.0.1:4983/", {method: "POST", body: '{"type":"init"}',
 //     headers: ["content-type" => "application/json"]});
 //   trace(res.status, res.text());
+@:typescript
 class Client {
 	@:coroutine public static function request(url:String, ?options:RequestOptions):Reply {
 		// (the browser: its fetch, for every url: no sockets there)
@@ -136,6 +137,7 @@ class Client {
 	}
 }
 
+@:typescript
 typedef RequestOptions = {
 	?method:String,
 	// names as given, sent as they are
@@ -150,6 +152,7 @@ typedef RequestOptions = {
 	?ca:String
 }
 
+@:typescript
 class Reply {
 	public final status:Int;
 	// names in lower case
@@ -169,6 +172,7 @@ class Reply {
 		return body.toString();
 }
 
+@:typescript
 class Url {
 	public final host:String;
 	public final port:Int;

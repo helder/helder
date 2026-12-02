@@ -92,27 +92,6 @@ class Project {
 		return s.size + "@" + s.mtime.getTime();
 	}
 
-	// helder's libraries' declarations (helder.tools.tsc.Generator.dir): set by the
-	// frontend before a check; each laid over its root's index.helder
-	public static var libraries:Null<String> = null;
-
-	// (each library root's index.d.helder.ts: what tsgo reads for its index.helder)
-	static var libraryCache:Array<String> = [];
-
-	static function libraryFiles(globals:String):Dynamic {
-		var out:Dynamic = {};
-		libraryCache = [];
-		if (libraries == null) return out;
-		for (r in helder.tools.compiler.Roots.libraries(haxe.io.Path.directory(haxe.io.Path.directory(haxe.io.Path.directory(globals))))) {
-			var m:Dynamic = try haxe.Json.parse(sys.io.File.getContent('$r/library.json')) catch (_:Dynamic) null;
-			if (m == null) continue;
-			var file = haxe.io.Path.join([libraries, (m.name : String).split("/").join("_") + ".d.ts"]);
-			if (sys.FileSystem.exists(file)) libraryCache.push(file);
-			if (sys.FileSystem.exists(file)) Reflect.setField(out, haxe.io.Path.join([haxe.io.Path.normalize(sys.FileSystem.fullPath(r)), "index.d.helder.ts"]), sys.io.File.getContent(file));
-		}
-		return out;
-	}
-
 	static function snapshot(tsgo:Tsgo, key:String, roots:Array<String>, options:Dynamic, css:CssModules, hx:HaxeModules, mapped:Dynamic):{snapshot:Int, project:Dynamic} {
 		var previous = last;
 		last = null;
@@ -154,7 +133,8 @@ class Project {
 		if (!sys.FileSystem.exists(absolute)) throw path + ": TSHX002: input file not found";
 		var options = Config.options(tsgo, absolute, haxe.io.Path.join([haxe.io.Path.directory(globals), "tsconfig.json"]), relative, f -> config = f);
 		options.allowArbitraryExtensions = true;
-		var mapped = libraryFiles(globals);
+		// (nothing laid over by the frontend itself: helder's modules and a program's are HaxeModules', CSS modules CssModules')
+		var mapped:Dynamic = {};
 		var base = absolute + "\n" + haxe.Json.stringify(options) + "\n" + haxe.crypto.Md5.encode(haxe.Json.stringify(mapped));
 		// (a package's implementation is one of the program's roots, as an
 		// allowJs file is: the last build's roots tried first)
@@ -166,8 +146,8 @@ class Project {
 		// again by a build, Generator)
 		function keep() {
 			var stamps = [for (f in read) f => stamp(f)];
-			// (and the libraries' declarations in the cache: written again by Generator)
-			for (f in declared.concat(libraryCache)) {
+			// (and helder's modules' declarations in its cache: written again by Generator)
+			for (f in declared.concat(hx.cached)) {
 				var s = stamp(f);
 				if (s != "") stamps.set(f, s);
 			}
@@ -202,7 +182,7 @@ class Project {
 	var parsed:Map<String, SourceFile> = [];
 
 	public static function declaration(file:String):Bool
-		return ~/\.d\.[cm]?ts$/.match(file) || StringTools.endsWith(file, ".d.css.ts") || StringTools.endsWith(file, ".d.helder.ts") || StringTools.endsWith(file, ".d.hx.ts");
+		return ~/\.d\.[cm]?ts$/.match(file) || StringTools.endsWith(file, ".d.css.ts") || StringTools.endsWith(file, ".d.hx.ts");
 
 	static function script(file:String):Bool
 		return ~/\.[cm]?jsx?$/.match(file);

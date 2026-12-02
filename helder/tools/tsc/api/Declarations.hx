@@ -44,7 +44,8 @@ class Declarations {
 		// (helder's libraries whose root this install has: scene's ships later)
 		Libraries.install();
 		Libraries.allow([for (d in decls) if (StringTools.startsWith(d, Libraries.HX + ".")) d.substr(Libraries.HX.length + 1)]);
-		known = [for (k in known) if (Libraries.has(k)) k];
+		// (helder's modules whose root this build's class path has: scene's ships later)
+		known = [for (k in known) if (exists(k)) k];
 		var api = Modules.of(known.concat([for (d in decls) if (known.indexOf(d) < 0) d]));
 		typedefs = new Map();
 		// (the typedefs of the modules' packages their declarations name:
@@ -64,13 +65,13 @@ class Declarations {
 		var stale = [];
 		for (m in api.modules) {
 			if (decls.indexOf(m.decl) < 0) continue;
-			// (a library's: in helder's cache, where helder's builds and its content mapper read it, Generator.dir)
-			var library = StringTools.startsWith(m.decl, Libraries.PACK + ".");
-			if (library && check) continue;
+			// (a Haxe module's: in the out directory (helder's cache, Generator.dir; a program's module's, Mapper's),
+			// <its path with _>.d.ts, where builds and the content mapper read it)
+			var hx = StringTools.startsWith(m.decl, Libraries.HX + ".");
+			if (hx && check) continue;
 			var text = module(api, m);
-			// (a Haxe module's: hx_<its path>.d.ts, Mapper's)
-			var name = StringTools.startsWith(m.decl, Libraries.HX + ".") ? m.decl.split(".").slice(2).join("_") : m.name.substr("helder/".length).split("/").join("_");
-			var file = library ? haxe.io.Path.join([Context.definedValue("helder.declarations.out"), name + ".d.ts"]) : haxe.io.Path.join([m.dir, m.file]);
+			var file = hx ? haxe.io.Path.join([Context.definedValue("helder.declarations.out"), m.decl.split(".").slice(3).join("_") + ".d.ts"]) : haxe.io.Path.join([m.dir, m.file]);
+			var library = hx;
 			if (library) sys.FileSystem.createDirectory(haxe.io.Path.directory(file));
 			var old = sys.FileSystem.exists(file) ? sys.io.File.getContent(file) : null;
 			if (old == text) continue;
@@ -114,13 +115,11 @@ class Declarations {
 	static function owner(api:Api, b:BaseType):Null<ApiModule> {
 		var best:Null<ApiModule> = null, length = -1;
 		var pack = b.pack.join(".");
-		// (a library's module: what is in its root, helder.tools.tsc.api.Libraries')
-		var file = try sys.FileSystem.fullPath(Context.getPosInfos(b.pos).file) catch (_:Dynamic) "";
+		// (a Haxe module's: the module that has it, where that is one of these)
 		for (m in owners ?? api.modules)
-			if (StringTools.startsWith(m.decl, Libraries.PACK + ".") && StringTools.startsWith(file, haxe.io.Path.addTrailingSlash(sys.FileSystem.fullPath(m.dir))))
-				return m;
+			if (m.decl == Libraries.HX + "." + b.module) return m;
 		for (m in owners ?? api.modules) {
-			if (StringTools.startsWith(m.decl, Libraries.PACK + ".")) continue;
+			if (StringTools.startsWith(m.decl, Libraries.HX + ".")) continue;
 			var parts = m.decl.split(".");
 			parts.pop();
 			var p = parts.join(".");
@@ -202,6 +201,9 @@ class Declarations {
 			if (d.module != m && !exported(d.module, d.name)) return null;
 			if (d.module != m) {
 				var specifier = d.module.name;
+				// (a Haxe module's: its .hx file, relative to this one's; one of
+				// helder's named from a program's module, by its library's package)
+				if (StringTools.endsWith(specifier, ".hx")) specifier = library(m, d.module) ?? relativeTo(m, specifier);
 				// A library type reference can use the runtime declaration directly.
 				// Going through its public .ts module would also load that module's code.
 				if (StringTools.startsWith(m.name, "helder/")
@@ -278,6 +280,36 @@ class Declarations {
 		}
 		return head.join("\n") + "\n\n" + e.toString() + "\nexport {};\n";
 	}
+
+	// (helder's module d as a program's module m names it: its library's package,
+	// helder/gfx; null: m is helder's own, or no library re-exports d)
+	static function library(m:ApiModule, d:ApiModule):Null<String> {
+		final own = Libraries.HX + ".helder.";
+		if (StringTools.startsWith(m.decl, own) || !StringTools.startsWith(d.decl, own)) return null;
+		final parts = d.decl.substr(own.length).split(".");
+		final file = try sys.io.File.getContent(d.name) catch (_:Dynamic) "";
+		if (~/^[ \t]*@:typescript\.internal\b/m.match(file)) return null;
+		return switch parts[0] {
+			case "core" | "web" | "gfx" | "engine" | "app" | "pdf" | "js" | "scene": "helder/" + parts[0];
+			case "tools" if (parts[1] == "test"): "helder/test";
+			case _: null;
+		}
+	}
+
+	// (a module's .hx file as m imports it: relative to m's own file's directory, ./ first)
+	static function relativeTo(m:ApiModule, file:String):String {
+		var from = StringTools.endsWith(m.name, ".hx") ? haxe.io.Path.directory(m.name) : m.dir;
+		var a = haxe.io.Path.normalize(sys.FileSystem.fullPath(from)).split("/"), b = haxe.io.Path.normalize(sys.FileSystem.fullPath(file)).split("/");
+		var i = 0;
+		while (i < a.length && i < b.length - 1 && a[i] == b[i]) i++;
+		var up = [for (_ in i...a.length) ".."];
+		var rel = up.concat(b.slice(i)).join("/");
+		return StringTools.startsWith(rel, "../") ? rel : "./" + rel;
+	}
+
+	// (a Haxe module the class path has)
+	static function exists(decl:String):Bool
+		return !StringTools.startsWith(decl, Libraries.HX + ".") || (try Context.getModule(decl.substr(Libraries.HX.length + 1)).length > 0 catch (_:Dynamic) false);
 
 	// (a class its module exports: not a function's host, not internal)
 	static function exported(m:ApiModule, name:String):Bool

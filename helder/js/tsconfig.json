@@ -15,7 +15,7 @@
 		"noEmit": true,
 		"allowArbitraryExtensions": true
 	},
-	"contentMappers": [{"package": "../..", "extensions": [".helder", ".hx", ".module.css"]}],
+	"contentMappers": [{"package": "../..", "extensions": [".hx", ".module.css"]}],
 	"files": ["./globals.d.ts"],
 	"include": ["${configDir}/**/*"],
 	"exclude": ["${configDir}/node_modules", "${configDir}/bin"]
