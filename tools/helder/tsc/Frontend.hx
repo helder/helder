@@ -195,6 +195,10 @@ class Frontend implements helder.compiler.Plugin {
 		// (markup's braces read as code, as helder's CLI builds: helder.cli.Compiler.markup)
 		if (!Lambda.exists(defines, d -> d.startsWith("helder.markup-stock"))) result = result.concat(["-D", "hxmc.markup-braces"]);
 		if (target != null) result = result.concat(["-D", "hxmc.target=" + target]);
+		// (Linux: the dynamic glibc mode, as helder's CLI builds (Entry.args) and the lanes: the system's
+		// libraries (Wayland's, X11's, EGL's, GTK's) are shared ones, and helder.os types them for any Linux build)
+		final linux = target != null ? StringTools.startsWith(target, "linux-") : Sys.systemName() == "Linux";
+		if (linux && !Lambda.exists(defines, d -> StringTools.startsWith(d, "hxmc.libc"))) result = result.concat(["-D", "hxmc.libc=glibc"]);
 		return result;
 	}
 
