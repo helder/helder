@@ -627,6 +627,16 @@ class MacWindow {
 		return files;
 	}
 
+	// (behind its frames: what shows where none is drawn yet, a live resize's
+	// frame late at the window's new size, its last one at the top left)
+	function fill(argb:Int) {
+		helder.os.OsThread.run(() -> {
+			var c = CoreText.CG.CGColorCreateSRGB((argb >> 16 & 0xFF) / 255, (argb >> 8 & 0xFF) / 255, (argb & 0xFF) / 255, 1);
+			Msg.vPtr(layer, ObjC.sel("setBackgroundColor:"), c);
+			CoreText.CG.CGColorRelease(c);
+		});
+	}
+
 	function setMinSize(w:Int, h:Int) {
 		helder.os.OsThread.run(() -> {
 			size.value.width = w;

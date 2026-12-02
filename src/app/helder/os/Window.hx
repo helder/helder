@@ -650,6 +650,14 @@ class Window {
 		#if ((!helder.os || helder.os == "linux") && !helder.headless) (Std.isOfType(native, WaylandWindow) ? wayland().resize(width, height) : x11().resize(width, height)); #else {} #end
 	}
 
+	// the colour shown where no frame is drawn yet, opaque (a live resize's
+	// frame late at the window's new size: the content's background, not
+	// the system's window colour); macOS's, elsewhere none yet
+	@:noCompletion public function fill(argb:Int) {
+		if (closed || HEADLESS) return;
+		#if (!helder.os || helder.os == "macos") if (Platform.apple() < 1 && Platform.os() == 1) mac().fill(argb); #end
+	}
+
 	// the smallest content the user may resize it to, in points (the browser: the canvas's CSS minimum)
 	public function setMinSize(width:Int, height:Int) {
 		if (closed || HEADLESS) return;

@@ -441,6 +441,7 @@ class CoreText implements TextBackend {
 	// (the text-quality lane's references: CoreText.sheet)
 	static function CGColorSpaceCreateWithName(name:Ptr):Ptr;
 	static function CGColorCreateSRGB(r:Float, g:Float, b:Float, a:Float):Ptr;
+	static function CGColorRelease(c:Ptr):Void;
 	static function CGContextSetFillColorWithColor(ctx:Ptr, color:Ptr):Void;
 	static function CGContextFillRect(ctx:Ptr, rect:CGRect):Void;
 	static function CGContextScaleCTM(ctx:Ptr, sx:Float, sy:Float):Void;

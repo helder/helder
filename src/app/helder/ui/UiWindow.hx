@@ -242,6 +242,8 @@ class UiWindow {
 		drawnH = h;
 		drawnScale = s;
 		var bg = shown(), a = bg.a / 255;
+		// (the same behind the window's frames: a live resize's late frame shows it beside its last, not the system's)
+		if (!window.transparent && (bg : Int) != filled) window.fill(filled = (bg : Int));
 		ClearValue.set(pass.colors[0], bg.r / 255 * a, bg.g / 255 * a, bg.b / 255 * a, a);
 		// (the document's layer drawn from tiles kept between frames: a scroll draws nothing anew)
 		renderer.tiles = true;
@@ -297,6 +299,8 @@ class UiWindow {
 		texts.send(window, page, scale);
 
 	final texts = new helder.ui.text.TextInput();
+
+	var filled = 0;
 
 	function shown():Color
 		return window.transparent ? background : Color.rgb((background : Int) & 0xFFFFFF);
