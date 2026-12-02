@@ -916,6 +916,195 @@ CI and the merge into main.
 the WeasyPrint features still missing (footnotes, multi-column, http(s)
 resources, PDF/UA and PDF/A), async scrolling ahead of recording.
 
+## JavaScript at run time: eval, Function, a page's scripts (research, 2026-12-02)
+
+Everything is compiled ahead of time today, so `eval`, `new Function` and
+a page's `<script>` have nothing to run them (test262's eval and Function
+tests are out of scope, `Function` throws EvalError but for `"return
+this"`). Measured on macOS arm64, code bytes as the size lane counts them
+(tests/size/syms.mjs), hxmc 0.1.0-nightly.20261127, QuickJS 2026-06-04
+built by clang.
+
+**The recommendation: a bytecode interpreter in helder.js, over its own
+object model, its front half following QuickJS.** Only the lexer, the
+parser, the bytecode compiler and the opcode loop are new; values,
+objects, shapes, built-ins, the DOM bindings and the collector are
+helder.js's and hxmc's. Target 350 KB of code, gated at 512 KB by a size
+program; a program that never names `eval` or `Function` links none of it.
+
+### What was measured
+
+| | code | notes |
+| --- | --- | --- |
+| QuickJS, whole engine, `-Os` | 519 KB (file 732 KB) | `-O2`: 710 KB (file 947 KB) |
+| of which its parser | 64 KB | `js_parse_*`, `next_token` |
+| its bytecode compiler | 45 KB | `js_create_function`, `resolve_labels`, `resolve_scope_var` |
+| its interpreter | 35 KB loop, about 50 KB with calls, closures, generators | `JS_CallInternal` |
+| its regexp and Unicode | 43 KB | |
+| its built-ins, objects, collector | 304 KB | what helder.js already is |
+| helder.js, `Builtins.init` alone | 376 KB (program 641 KB) | hxmc.rt 183 KB |
+| helder.js, every installer but the DOM's | 739 KB (program 1,044 KB) | what a program with `eval` links: names are looked up when it runs |
+| **the prototype** (below) | **+70 KB** (wasm32: +58 KB) | parser 47 KB, evaluator 16 KB, 5 KB of helder.js newly reached |
+| hxmc's Mir pipeline in the compiler | about 730 KB | MirBuild 198, DataGen 103, InterpGen 104, MemLower 85, the pools 81 (hxmc's docs, x86-64), Loader 80, HostTable 33, BundleFacts 31, `rt.Interp` 19; Opt 213 more |
+
+So QuickJS's front half and loop are 150–175 KB in C; the rest of its
+megabyte is a runtime helder.js has, and helder.js's is the larger one.
+
+### The options
+
+| | code added | reuses helder.js | speed against QuickJS | DOM and objects | test262 | JIT later |
+| --- | --- | --- | --- | --- | --- | --- |
+| (a) JS → Mir → `hxmc.rt.Interp` | 730 KB of hxmc, a JS → IR lowering (helder.tools.tsc's is 14.8k lines and needs tsgo's types) and a parser: over 1 MB | yes, through `Seed` | slower than (b): each JS operation is a `CALLN` out through a register image | same objects | as (b) | hxmc's native tier, linux-x86_64 only |
+| (b) an interpreter in helder.js, tree-walking | 250–350 KB (prototype × 4–5) | all | 2.7–7× slower, measured | same objects, same bindings | language/, eval, Function | none: no frames to resume or compile |
+| **(b) an interpreter in helder.js, bytecode, QuickJS's front half ported** | **300–450 KB** | all | 1.5–3× slower until values are cheaper (below) | same objects, same bindings | language/, eval, Function, negative parse tests | bytecode is its input |
+| (c) the system's engine | 0 | none: a second object model | JavaScriptCore with its JIT 1.3–7× faster; without (an iOS app's) 1–5× slower | every value wrapped both ways, two collectors, cycles across them leak | the engine's | the engine's, where allowed |
+| (d) QuickJS linked as C | 519 KB | none | 1× | as (c), on every platform | QuickJS's | none |
+| (d) constant strings compiled when built | 0 | all | compiled code's | same | — | — |
+
+**(a), hxmc's Mir interpreter.** It runs word-level code after MemLower:
+loads, stores and calls, 200 operations. JavaScript lowered to it is a
+chain of calls to `Seed`, so the level buys nothing and each call pays the
+crossing (`InterpAbi`'s register image and call-out). Three things rule it
+out as it stands. Size: the pipeline from IR to descriptors is 730 KB
+before a parser and a lowering. Linking: a Mir host is all or nothing
+(`Driver.run`: Reach does not run, every function stays, the host table
+names every symbol loaded code may bind: 212 KB for the compiler), so a
+program with `eval` would keep everything, against linking by use. Targets:
+no WebAssembly (`Main`: `!abi.wasm`), and the native tier is linux-x86_64
+alone. The limit found before, every callable known and built ahead, is
+that loaded code binds calls by symbol through the host table when it is
+loaded. There is a way around it: JavaScript needs only `Seed`'s entry
+points as symbols (about 250), everything else is reached through values
+(`JsFunction`), so a table of `Seed` alone, kept as roots, would do. That
+is a new mode in hxmc (a partial host) for a slower interpreter. Not
+worth it.
+
+**(c), the system's engine.** Apple: JavaScriptCore, a system framework,
+no bytes, synchronous C API, no JIT in an iOS app. Windows: nothing
+current in-process (jscript9 is legacy ES5; WebView2 is another process,
+asynchronous, strings across). Linux: none to count on
+(libjavascriptcoregtk where WebKitGTK is installed). Android: none public
+in-process (WebView and androidx.javascriptengine are asynchronous,
+strings across). Web: the page's own, through an import. Everywhere it is
+a second object model: a helder.engine.dom node seen by the engine is a
+wrapper, a script's object seen by compiled TypeScript another, identity
+and prototype chains differ, two collectors hold each other's cycles. The
+system's WebAssembly runtime does not help: something must still compile
+JavaScript to it when the program runs. Kept out; a program that wants
+the host's engine on Apple or the web can call it through `native`.
+
+**(d).** QuickJS linked as C costs more than the interpreter and has
+(c)'s two worlds. MicroQuickJS is 100 KB but an ES5 subset. What does
+earn a place: `eval` or `Function` of a string the frontend can read is
+compiled when built, as `Function("return this")` already is, and costs
+nothing.
+
+### The prototype
+
+Not pushed (proto/evalproto in the research worktree, 946 lines): a lexer
+and a recursive descent parser to a tree, and an evaluator over
+`Lib`/`Seed`/`Builtins`. Expressions, functions, arrows, closures,
+`this`, `new`, object and array literals, `var`/`let`/`const` (function
+scope), `if`, loops, `try`. `eval("1+2")` is 3, `new Function("a", "b",
+"return a+b")(3, 4)` is 7, `[3, 1, 2].map(x => x * 2).sort().join('-')`
+runs through the compiled built-ins, a `TypeError` thrown by the runtime is
+caught by interpreted code.
+
+- An interpreted function is a `JsFunction` whose `native` is the
+  evaluator's closure, so compiled code, built-ins and bindings call it
+  as any function, and it calls them through `Lib.call`. Nothing else was
+  needed for interop.
+- Size: 65 KB of its own for 910 lines (72 bytes a line). Without
+  `-D evalproto` the same program has none of its symbols.
+- Speed, best of three, seconds: fib(30) 0.22 against QuickJS's 0.05, ten
+  million loop steps 0.76 against 0.11, two million `new` and method
+  calls 1.23 against 0.43, array push, sum, map, filter 0.74 against
+  0.20, strings and keys 0.11 against 0.04, three million closure calls
+  0.31 against 0.07. JavaScriptCore without its JIT: 0.05, 0.52, 0.34,
+  0.34, 0.06, 0.12.
+- Where the loop's time goes (`sample`): the tree walk 60%, and the value
+  model a third: `Dyn.isOf` 19% (each `Std.isOfType` on a Dynamic is a
+  call), `hx_box_float` 7% (a number stored as Dynamic is allocated),
+  `Seed.numeric`/`modulo` 10%. A bytecode loop removes the first; the
+  second stays whatever is ported and is hxmc's to fix (numbers unboxed in
+  a Dynamic, a type test inline). fib's is the call: the arguments' and
+  the variables' arrays (`hx_apush_slow` 15%), which frames in one stack
+  remove.
+
+### The design
+
+- **Where**: `helder.js.eval` (Lexer, Parser, Compiler, Bytecode, Run),
+  installed by `Seed.libInstallEval`, `@:world.links("eval")`: the
+  frontend installs it where a program names `eval`, or calls `Function`
+  with a string it cannot read; the engine installs it for a document
+  that may have scripts. Otherwise `Function` stays the stub it is.
+- **The front half follows QuickJS** (quickjs.c's `next_token` to
+  `js_create_function`, 15k lines, and `JS_CallInternal`, 3k): one pass
+  from tokens to stack bytecode, then scopes and labels resolved. Its
+  order gives the early errors, TDZ, `with`, direct eval's scopes and
+  the completion values test262 checks, and it is the fastest interpreter
+  of its kind (boajs.dev/benchmarks). Ported by structure, not line by
+  line: its opcodes that touch objects become the calls compiled
+  TypeScript makes (`Seed.libGetAt`, `libPutAt`, `libCallAt`, `add`,
+  `libIterator`...), atoms become strings and `Site`s, refcounts go.
+  Its runtime half is not ported.
+- **Budget**: lexer and parser 150 KB, compiler 80 KB, the loop and
+  frames 100 KB, glue 20 KB. A size program `eval` in the size lane holds
+  it; the gate is 512 KB.
+- **Functions**: a third body in `JsFunction` beside `impl` and `native`
+  (`code`: its bytecode and scope), so `prototype`, `name` and `length`
+  stay lazy (the prototype makes a prototype object for every closure).
+  Frames are objects (pc, stack, scope), so generators and async
+  functions suspend by returning; `Async`'s step protocol is compiled
+  code's.
+- **Scopes**: `eval` from compiled code is indirect: global scope, strict
+  (compiled locals have no names when the program runs; a direct `eval`
+  there is refused when built, as now). Inside interpreted code direct
+  `eval` sees its scopes. A script's top-level `var` and functions are
+  the global object's properties (`Builtins.globals`).
+- **The DOM**: nothing of its own. A binding is a `JsFunction` on an
+  interface's prototype, a platform object a `JsDom`; the interpreter
+  finds them by name (`Builtins.global`) and calls them as built-ins.
+  Since names are read when the program runs, linking is by group: all
+  installers, or the build's `include` (above). `on*` attributes and
+  `<script>` are `Function` and the global scope.
+- **Sloppy mode** is needed by a page's scripts and not by `eval` from a
+  module: `this` as the global object, `arguments` aliasing, `with`,
+  undeclared assignment. helder.js is strict only today (test262's
+  noStrict is out); it comes with scripts, not before.
+- **test262**: the runner gains a mode that runs each test through the
+  interpreter. That brings in language/, eval-code, the Function
+  constructor's tests, negative parse tests and the harness files that
+  need eval, and it runs the built-ins' tests a second way over the same
+  runtime: a difference between compiled and interpreted is a bug in one
+  of the two halves.
+
+### The order
+
+1. `libInstallEval`, `JsFunction.code`, the lexer, parser and compiler
+   for the prototype's subset plus `switch`, labels, `for in`/`of`,
+   templates, regular expression literals, getters and setters, block
+   scopes; the loop; the size program; the test262 mode on language/.
+2. Classes, destructuring, spread, optional chaining, generators, async
+   functions; constant strings compiled when built.
+3. Sloppy mode and global scripts; `<script>` and `on*` attributes
+   through the bindings; modules.
+4. Speed: `Site`s at the property and call opcodes (the records compiled
+   code uses), frames in one stack; with hxmc, numbers unboxed in a
+   Dynamic and the type test inline. Bench against QuickJS on the six
+   programs above; the aim is within 2×.
+
+### The JIT, left open
+
+Nothing is built. What keeps it possible: bytecode as the one input, its
+object opcodes the same `Seed` calls the ahead-of-time frontend emits (so
+a function's bytecode maps onto hxmc's IR as compiled TypeScript does),
+and `Site` records at each property and call for feedback. Then hxmc's
+plan for code made at run time (hxmc's docs/plans/compiler.md, "A JIT
+library for interpreters written in Haxe", about 0.5 ms a function, hot
+ones only) on the desktops, a WebAssembly module per hot function on the
+web, and the interpreter alone on iOS and consoles.
+
 ## Decisions
 
 - **One tree, helder.engine.dom**, modelled on the WHATWG DOM spec's names and
