@@ -20,6 +20,6 @@ runs:
         prefix="modules-${{ runner.os }}-${{ runner.arch }}-hxmc-$hxmc-"
         # (git's hashes of the commit's files, not hashFiles: that one reads
         # every file, and timed out on a Mac busy booting its simulator)
-        tree=$(git rev-parse HEAD:bun.lock HEAD:src HEAD:tests HEAD:tools HEAD:scene | git hash-object --stdin | cut -c1-16)
+        tree=$(git rev-parse HEAD:bun.lock HEAD:helder HEAD:tests | git hash-object --stdin | cut -c1-16)
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
         echo "key=$prefix$tree" >> "$GITHUB_OUTPUT"
