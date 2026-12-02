@@ -345,24 +345,29 @@ class SceneRenderer implements helder.app.view.Renders<SceneNode> {
 			case "outline": helder.scene.render.Outline.select(n, value);
 			// (a set prop: its component's field, as SceneSet's own function)
 			case _ if (SceneSet.byName(el, name, value)):
+			case _: remake(el, name, value);
+		}
+	}
+
+	// a component's property: the component made again from them (typed
+	// markup's make props, SceneSet.prop: a set prop has its own setter
+	// there, so byName's every setter is not linked for a geometry's size)
+	static function remake(el:SceneNode, name:String, value:Dynamic) {
+		el.props.set(name, value);
+		if (el.refresh != null) {
+			el.refresh(el);
+			return;
+		}
+		switch el.tag {
+			case "mesh": el.remesh();
+			case "instances" | "sprites": el.reinstance();
+			case "light" | "directionalLight" | "pointLight" | "spotLight" | "hemisphereLight": el.relight();
+			case "camera": el.recamera();
+			// (a geometry or a material of a mesh: the mesh made again)
+			case t if (part(t) != None):
+				el.made = null;
+				if (el.parent != null && el.parent.tag == "mesh") el.parent.remesh();
 			case _:
-				// (a component's property: the component made again from them)
-				el.props.set(name, value);
-				if (el.refresh != null) {
-					el.refresh(el);
-					return;
-				}
-				switch el.tag {
-					case "mesh": el.remesh();
-					case "instances" | "sprites": el.reinstance();
-					case "light" | "directionalLight" | "pointLight" | "spotLight" | "hemisphereLight": el.relight();
-					case "camera": el.recamera();
-					// (a geometry or a material of a mesh: the mesh made again)
-					case t if (part(t) != None):
-						el.made = null;
-						if (el.parent != null && el.parent.tag == "mesh") el.parent.remesh();
-					case _:
-				}
 		}
 	}
 

@@ -50,10 +50,12 @@ class SceneSet {
 		SceneRenderer.changed();
 	}
 
-	// a make prop (or one of no setter of its own yet): by name, its
-	// component made again (SceneRenderer.setProperty)
-	public static function prop(n:SceneNode, name:String, v:Dynamic)
-		SceneRenderer.setProperty(n, name, v);
+	// a make prop: by name, its component made again (SceneRenderer.remake;
+	// every set prop has a setter above, every element's node props any_'s)
+	public static function prop(n:SceneNode, name:String, v:Dynamic) {
+		SceneRenderer.changed();
+		@:privateAccess SceneRenderer.remake(n, name, #if helder.typescript @:privateAccess SceneRenderer.fromScript(v) #else v #end);
+	}
 
 	// --- the lights': their Light, in place
 
