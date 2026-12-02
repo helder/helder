@@ -154,6 +154,12 @@ class BoxTree {
 	// rest's first node, in tree order). Others not made have none: display: none's, the head's, a detached node.
 	public function ahead(n:Node):Bool {
 		if (!partial || !n.isConnected) return false;
+		// (in a fixed element made early: made)
+		var e:Null<Node> = n;
+		while (e != null) {
+			if (e.nodeType == Node.ELEMENT_NODE && early.exists(cast e)) return false;
+			e = e.parentNode;
+		}
 		for (p in unbuilt) {
 			var from = rests.get(p).from;
 			if (from != null) return n == from || from.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING != 0;
@@ -189,8 +195,27 @@ class BoxTree {
 		rests.set(p, {el: el, style: s, from: from});
 		unbuilt.insert(insertAt++, p);
 		out.push(p);
+		// (its fixed children past the stop made now, after it, once a parent: what the viewport holds shows from the
+		// first frame (a browser's toolbar, last in a long document), not once the making gets there)
+		if (!scanned.exists(el)) {
+			scanned.set(el, true);
+			var n = from, was = budget;
+			budget = -1;
+			while (n != null) {
+				if (n.nodeType == Node.ELEMENT_NODE && style(cast n).position == "fixed") {
+					early.set(cast n, true);
+					generate(cast n, out);
+				}
+				n = n.nextSibling;
+			}
+			budget = was;
+		}
 		stopped = true;
 	}
+
+	// (fixed elements made before the rest around them, BoxTree.stop; the parents looked through for them)
+	final early = new haxe.ds.ObjectMap<Element, Bool>();
+	final scanned = new haxe.ds.ObjectMap<Element, Bool>();
 
 	// An element's boxes made again from its styles (a display, a float,
 	// its own or what is in it), in its box old's place: the boxes made
@@ -487,6 +512,7 @@ class BoxTree {
 			}
 			chain = plain;
 			switch n.nodeType {
+				case Node.ELEMENT_NODE if (early.exists(cast n)):
 				case Node.ELEMENT_NODE:
 					generate(cast n, out);
 					// (stopped in it: the rest of these children too)

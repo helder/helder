@@ -302,7 +302,7 @@ class BlockFlow implements FormattingContext {
 			// (prev: the in-flow sibling before; last: any, a float too)
 			var prev:Null<Box> = null, last:Null<Box> = null;
 			// (a long document laid out to a cut: what is past it, or after a child cut short, not yet, Lazy)
-			var lazy = fr == null && !apart ? space.lazy : null, cutAfter = false;
+			var lazy = fr == null && !apart ? space.lazy : null, cutAfter = false, cutAt:Null<Box> = null;
 			while (c != null) {
 				if (fr != null && fr.stopped) {
 					broken = true;
@@ -311,9 +311,13 @@ class BlockFlow implements FormattingContext {
 				if (lazy != null) {
 					if (cutAfter) {
 						lazy.stop(box, c);
+						cutAt = c;
 						break;
 					}
-				if (lazy.cut(box, c, cy + y + (atTop ? 0 : gap(pos, clearNeg)))) break;
+					if (lazy.cut(box, c, cy + y + (atTop ? 0 : gap(pos, clearNeg)))) {
+						cutAt = c;
+						break;
+					}
 				}
 				var cs = c.style;
 				// (out of flow: a float placed beside the floats before it, an absolutely positioned box's static place kept;
@@ -558,6 +562,13 @@ class BlockFlow implements FormattingContext {
 				clearPos = clearedThrough ? c.topPositive : 0.0;
 				clearNeg = clearedThrough ? c.topNegative : 0.0;
 				c = c.next;
+			}
+			// (cut short: its fixed children past the cut given to their containing block all the same, where their place
+			// is theirs (a top or bottom set), not their static one: what the viewport holds is seen as it loads)
+			while (cutAt != null) {
+				if (cutAt.absolute && cutAt.style.position == "fixed" && (!Lens.isAuto(cutAt.style.inset(0)) || !Lens.isAuto(cutAt.style.inset(2))))
+					st.absolute(cutAt, bl + pl + (box.style.rtl ? w : 0), bt + pt + y);
+				cutAt = cutAt.next;
 			}
 			if (fr != null && fr.stopped) broken = true;
 		}

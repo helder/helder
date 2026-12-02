@@ -167,6 +167,27 @@ function tests() {
 			equals(page.view.tree == tree, true);
 			equals(page.view.boxesOf(f.firstChild)[0].text, "cc");
 		});
+		test("a resize of a long document: its extent the one last measured whole while laid out in part again, then the new one", () -> {
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = [for (k in 0...8000) '<p>paragraph $k, words enough to wrap at another width</p>'].join("");
+			page.update();
+			function whole() {
+				var tasks = helder.os.App.tasks, t0 = haxe.Timer.stamp();
+				while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
+					for (t in tasks.copy()) if (!t()) tasks.remove(t);
+			}
+			whole();
+			var before = @:privateAccess page.docHeight;
+			page.scrollTo(0, before / 2);
+			page.update();
+			page.resize(200, 300);
+			page.update();
+			// (laid out in part: its scrollbar's thumb placed against the extent it had, not at the bottom of what is laid out)
+			var partial = page.view.partial, during = @:privateAccess page.docHeight;
+			whole();
+			var after = @:privateAccess page.docHeight;
+			equals([partial, during == before, after > before], [true, true, true]);
+		});
 		test("a long document's paint order: what is seen and around it, not the whole document's, however it is asked for", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = [for (k in 0...30000) '<p>paragraph $k</p>'].join("");
@@ -1061,6 +1082,29 @@ function tests() {
 			var hit = @:privateAccess page.at(50, 15);
 			equals([before, c.ys.join(","), (cast hit.node : helder.dom.Element).id], ["10", "10", "bar"]);
 		});
+		test("position: fixed at the top of a long document, its element last in it (a browser's toolbar): painted with its text however far down", () -> {
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			var doc = page.document;
+			doc.body.setAttribute("style", "margin:0");
+			doc.body.innerHTML = [for (k in 0...30000) '<p>paragraph $k</p>'].join("")
+				+ '<div style="position:fixed;top:0;left:0;right:0;height:40px;background:red;color:red">bar</div>';
+			page.update();
+			var c = new Reds(), seen = [];
+			function at(y:Float) {
+				page.scrollTo(0, y);
+				page.update();
+				c.ys.resize(0);
+				c.texts.resize(0);
+				page.paint(c);
+				seen.push('$y: ${c.ys.indexOf(0) >= 0} ${c.texts.length > 0}');
+			}
+			for (y in [0.0, 1500, 3000, 20000]) at(y);
+			var tasks = helder.os.App.tasks, t0 = haxe.Timer.stamp();
+			while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
+				for (t in tasks.copy()) if (!t()) tasks.remove(t);
+			for (y in [3000.0, 200000, 600000, 0]) at(y);
+			equals(seen, [for (y in [0.0, 1500, 3000, 20000, 3000, 200000, 600000, 0]) '$y: true true']);
+		});
 		test("position: sticky on a scroll container (Wikipedia's pinned menus): its boxes one layer, painted where it sticks", () -> {
 			var page = new Page(200, 100, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;
@@ -1135,6 +1179,8 @@ function tests() {
 private class Reds implements helder.ui.Canvas {
 	public final ys:Array<Float> = [];
 	public final thumbs:Array<Float> = [];
+	// (red text's tops)
+	public final texts:Array<Float> = [];
 	var dy = 0.0;
 
 	public function new() {}
@@ -1172,7 +1218,8 @@ private class Reds implements helder.ui.Canvas {
 		?corners:helder.ui.Corners) {}
 
 	public function text(p:helder.ui.Paragraph, x:Float, y:Float, width:Float, align:helder.ui.TextAlign, color:helder.gfx.Color,
-		?colors:Array<helder.gfx.Color>) {}
+		?colors:Array<helder.gfx.Color>)
+		if (color == 0xFFFF0000) texts.push(y + dy);
 
 	public function textShadow(p:helder.ui.Paragraph, x:Float, y:Float, width:Float, align:helder.ui.TextAlign, color:helder.gfx.Color, blur:Float,
 		?colors:Array<helder.gfx.Color>) {}

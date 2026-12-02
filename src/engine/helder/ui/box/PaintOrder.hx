@@ -443,6 +443,14 @@ class PaintOrder {
 	// ---- a stacking context
 
 	function context(id:Int, x:Float, y:Float, atomic = false) {
+		// (a fixed or sticky box's context whole, in a window too: what is in it paints where it is held)
+		var w = window;
+		if (held(id)) window = null;
+		contextIn(id, x, y, atomic);
+		window = w;
+	}
+
+	function contextIn(id:Int, x:Float, y:Float, atomic:Bool) {
 		var saved = state;
 		if (reuse(id, x, y, atomic)) return;
 		var rec = record(id, x, y, atomic, state), outer = current;
@@ -457,6 +465,14 @@ class PaintOrder {
 	}
 
 	function collectContext(id:Int, x:Float, y:Float, atomic:Bool, ?ancestor:Collected):Collected {
+		var w = window;
+		if (held(id)) window = null;
+		var c = collectIn(id, x, y, atomic, ancestor);
+		window = w;
+		return c;
+	}
+
+	function collectIn(id:Int, x:Float, y:Float, atomic:Bool, ?ancestor:Collected):Collected {
 		var saved = state;
 		var b = f.box(id), s = b.style;
 		var clips = f.clipsOfPositioned(id);
@@ -682,6 +698,9 @@ class PaintOrder {
 		return n != null && n.nodeType == helder.dom.Node.ELEMENT_NODE && (cast n : helder.dom.Element).localName == "body";
 	}
 
+	inline function held(k:Int):Bool
+		return f.kind(k) == Fragments.BOX && (f.box(k).style.position == "fixed" || f.box(k).style.position == "sticky");
+
 	// (a context's descendants in flow: blocks, lines, and what paints apart)
 	function walk(id:Int, x:Float, y:Float, c:Collected, st:Int, scope:Collected) {
 		var k = f.first(id);
@@ -697,8 +716,10 @@ class PaintOrder {
 		}
 		while (k >= 0) {
 			var kx = x + f.x(k), ky = y + f.y(k);
-			// (in a window: what paints wholly above or below it left out)
-			if (window != null && (ky + f.inkBottom(k) < window[0] || ky + f.inkTop(k) > window[1]) || ky + f.inkBottom(k) < lo || ky + f.inkTop(k) > hi) {
+			// (in a window: what paints wholly above or below it left out; not a fixed or sticky box, which paints where it
+			// is held, not where it is laid out: a browser's toolbar at the top, its element last in a long document)
+			if ((window != null && (ky + f.inkBottom(k) < window[0] || ky + f.inkTop(k) > window[1]) || ky + f.inkBottom(k) < lo
+				|| ky + f.inkTop(k) > hi) && !held(k)) {
 				k = f.next(k);
 				continue;
 			}

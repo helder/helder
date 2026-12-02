@@ -344,7 +344,18 @@ class Page implements helder.ui.draw.Walk.WalkHost implements helder.ui.scroll.S
 		var ink = f.y(r) + f.inkBottom(r);
 		docHeight = ink > h && ink < Math.POSITIVE_INFINITY ? ink : h;
 		docWidth = f.x(r) + f.width(r);
+		// (laid out in part again, a resize's: the extent last measured whole until the new end is laid out, not what
+		// is laid out so far, a scrollbar's thumb at its bottom, then up as the slices go on; the same tree's, a new
+		// document's unknown)
+		if (!view.partial) {
+			wholeHeight = docHeight;
+			wholeOf = view.tree;
+		} else if (wholeOf == view.tree && wholeHeight > docHeight) docHeight = wholeHeight;
 	}
+
+	// (the extent of the last layout laid out whole, and the tree it was of)
+	var wholeHeight = 0.0;
+	var wholeOf:Null<helder.ui.box.BoxTree> = null;
 
 	// The viewport scrolled to (x, y), within the document.
 	public function scrollTo(x:Float, y:Float) {
