@@ -63,6 +63,8 @@ class Node<T> extends Owner implements Read.Reader<T> {
 	var pendingIn:Null<Tx> = null;
 	var awaiting(get, set):Null<Awaitable<Dynamic>>;
 	var asked = 0;
+	// (the run whose answer waits to land: a run since asked anew, and it is dropped)
+	var answerOf(get, set):Int;
 	var answer:Dynamic = null;
 	var answerFailed = false;
 	final fn:Null<Null<T>->Dynamic>;
@@ -721,6 +723,7 @@ class Node<T> extends Owner implements Read.Reader<T> {
 	function answered(id:Int, v:Dynamic, failed:Bool) {
 		if (id != asked || disposed) return;
 		awaiting = null;
+		answerOf = id;
 		answer = v;
 		answerFailed = failed;
 		Scheduler.landing(this);
@@ -1026,6 +1029,12 @@ class Node<T> extends Owner implements Read.Reader<T> {
 	function set_caughtBy(v:Null<Boundary>):Null<Boundary>
 		return v == null && extra == null ? v : (extra ??= new Extra()).caughtBy = v;
 
+	inline function get_answerOf():Int
+		return extra == null ? -1 : extra.answerOf;
+
+	function set_answerOf(v:Int):Int
+		return (extra ??= new Extra()).answerOf = v;
+
 	inline function get_retired():Null<Owner>
 		return extra == null ? null : extra.retired;
 
@@ -1037,6 +1046,7 @@ class Node<T> extends Owner implements Read.Reader<T> {
 private class Extra {
 	public var pendingValue:Dynamic = null;
 	public var awaiting:Null<Awaitable<Dynamic>> = null;
+	public var answerOf = -1;
 	public var stagedError:Dynamic = null;
 	public var stalledOn:Null<Node<Dynamic>> = null;
 	public var blockedIn:Null<Tx> = null;

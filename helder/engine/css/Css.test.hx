@@ -98,6 +98,11 @@ function tests() {
 		});
 	});
 	describe("serialize", () -> {
+		test("\"<\" \"!\" before a function starting with \"--\": apart, not a CDO (the fuzz lane's seed 2069346071)", () -> {
+			var text = "<!\\--url(";
+			equals(kinds(text), [Delim("<"), Delim("!"), Function("--url")]);
+			equals(kinds(Css.serialize(Css.values(text))), [Delim("<"), Delim("!"), Function("--url")]);
+		});
 		test("comments where two tokens would read as one", () -> {
 			for (s in ["a/**/b", "1/**/2", "#a/**/-b", "<!/**/--x", "<!/**/-->", "--/**/>", "a/**/(", "1/**/%", "\\\n", "//**/*"]) {
 				var ts = Css.tokens(s);

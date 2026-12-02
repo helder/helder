@@ -80,6 +80,11 @@ class Scheduler {
 				landings = landingsTaken;
 				landingsTaken = ls;
 				for (n in ls) {
+					// (an answer to a run superseded since it was queued: dropped, the new run's wait kept)
+					if (n.answerOf != n.asked) {
+						n.answer = null;
+						continue;
+					}
 					var tx = n.pendingIn != null ? n.pendingIn.find() : null;
 					if (tx == null || tx.committed) tx = newTx(n.home);
 					n.pendingIn = null;

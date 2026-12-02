@@ -39,6 +39,24 @@ function tests() {
 	// a held change let go before the answer it waited on)
 	test("stores: found by the fuzzer", () -> for (r in FOUND)
 		property(modelGen(true), s -> model(s), {replay: r}));
+	// (an answer to a run superseded before it landed, landed over the new
+	// run's wait: the fuzz lane's, shrunk; a store asks its memos in another
+	// order than a fresh graph, so only its copy's answer landed late)
+	test("stores, settled: found by the fuzzer", () -> {
+		var memos = [for (_ in 0...31) Inner(0)];
+		memos[0] = Async(0);
+		memos[4] = Cond(3, 5, 0, 1);
+		memos[7] = Async(9);
+		memos[13] = Inner(12);
+		memos[30] = Inner(5);
+		settledModel({
+			signals: 5,
+			memos: memos,
+			boundaries: [],
+			effects: [{node: 18, how: 0, render: false, cleanup: false, writes: true}],
+			ops: [Make(4), Write(4, 3, 0), Flush]
+		});
+	});
 	test("stores against fresh copies of the graph", () -> property(modelGen(), s -> model(s), {cases: 120, limit: 20, memory: 10}));
 	// (memory 64: a settle reads every node, again while reading asks, at each
 	// Read op; a 283-op case rose 26 MB, its garbage included)
