@@ -11,6 +11,15 @@ using StringTools;
 // XML parses back to that tree, and mutated documents never throw.
 function tests() {
 	describe("parseXml", () -> {
+		test("under an element: its root that element's last child, its doctype's entities read, no doctype kept; an error keeps what came before", () -> {
+			final doc = XmlParser.document('<box/>', null), box = doc.documentElement;
+			final a = XmlParser.under(box, '<?xml version="1.0"?><!DOCTYPE a [<!ENTITY e "x">]><!-- c --><a n="&e;"/>', null);
+			final errors = [];
+			final broken = XmlParser.under(box, '<b>', errors);
+			equals([a.localName, a.getAttribute("n"), box.lastElementChild.localName, doc.doctype == null ? "none" : "kept", errors.length > 0 ? "error" : ""],
+				["a", "x", "b", "none", "error"]);
+			equals(broken == box.lastElementChild, true);
+		});
 		test("namespaces", () -> {
 			var doc = Dom.parseXml('<a xmlns="urn:a" xmlns:b="urn:b"><b:c b:d="1" e="2"/><f xmlns=""/></a>');
 			var a = doc.documentElement;

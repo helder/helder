@@ -39,6 +39,8 @@ private class WellFormedness {
 	var at = -1;
 
 	var stack:Array<Element> = [];
+	// (parsed under an element of a document: its root that element's child, no doctype or charset of its own)
+	var base:Null<Element> = null;
 	// namespace bindings: prefix, URI pairs, each element's from its mark
 	var bindings = ["xml", Namespaces.XML, "xmlns", Namespaces.XMLNS];
 	var marks:Array<Int> = [];
@@ -70,6 +72,24 @@ private class WellFormedness {
 		doc.parsing--;
 		doc.checkpoint();
 		return doc;
+	}
+
+	// A document's text parsed under parent, in parent's document (its
+	// doctype's entities read, not kept; what is outside its root under
+	// parent too): its root element, null where none was parsed.
+	public static function under(parent:Element, xml:String, errors:Null<Array<ParseError>>):Null<Element> {
+		final doc = parent.doc, last = parent.lastElementChild;
+		doc.parsing++;
+		final p = new XmlParser(doc, xml);
+		p.base = parent;
+		try p.parse() catch (e:WellFormedness) {
+			p.flushText();
+			if (errors != null) errors.push({code: e.code, offset: e.offset});
+		}
+		doc.parsing--;
+		doc.checkpoint();
+		final root = parent.lastElementChild;
+		return root == last ? null : root;
 	}
 
 	inline function fail(code:String, ?offset:Int):Dynamic
@@ -156,7 +176,7 @@ private class WellFormedness {
 		if (end < 0) fail("unclosed-declaration");
 		if (!~/^<\?xml\s+version\s*=\s*("1\.[0-9]+"|'1\.[0-9]+')/.match(s.substring(start, end))) fail("bad-declaration");
 		var e = ~/\sencoding\s*=\s*["']([A-Za-z][A-Za-z0-9._-]*)["']/;
-		if (e.match(s.substring(start, end))) @:privateAccess doc.charset = e.matched(1);
+		if (base == null && e.match(s.substring(start, end))) @:privateAccess doc.charset = e.matched(1);
 		pos = end + 2;
 	}
 
@@ -164,8 +184,8 @@ private class WellFormedness {
 	function misc()
 		while (true) {
 			skipWs();
-			if (lookingAt("<!--")) comment(doc);
-			else if (lookingAt("<?")) pi(doc);
+			if (lookingAt("<!--")) comment(base ?? doc);
+			else if (lookingAt("<?")) pi(base ?? doc);
 			else return;
 		}
 
@@ -212,7 +232,7 @@ private class WellFormedness {
 		var d = new DocumentType(doc, n, publicId, systemId);
 		d.start = start;
 		d.end = pos;
-		Node.insert(d, doc, null);
+		if (base == null) Node.insert(d, doc, null);
 	}
 
 	// the internal subset: its general entities kept, every other declaration read past
@@ -288,7 +308,7 @@ private class WellFormedness {
 	// --- content: elements and their children, until the stack is back at depth
 
 	function current():Node {
-		if (stack.length == 0) return doc;
+		if (stack.length == 0) return base ?? doc;
 		var e = stack[stack.length - 1];
 		return e.isHTML(Tags.TEMPLATE) ? (cast e : HTMLTemplateElement).content : e;
 	}

@@ -41,6 +41,24 @@ function tests() {
 			// (the clip's corner empty; the gradient's red at the left, inside the circle)
 			equals([px.getInt32(0) >>> 24 == 0, px.getInt32((20 * 40 + 4) * 4) >>> 24 > 0], [true, true]);
 		});
+		test("images without a sheet share one cascade: each its own paint, past the cascade made again", () -> {
+			// (the first shape's fill colour)
+			function fill(svg:Svg):Int {
+				var g:Any = @:privateAccess svg.root;
+				while (Std.isOfType(g, helder.ui.svg.Svg.SvgGroup)) g = (cast g : helder.ui.svg.Svg.SvgGroup).children[0];
+				return switch (cast g : helder.ui.svg.Svg.SvgShape).style.fill {
+					case Rgba(c): c;
+					case _: -1;
+				}
+			}
+			final colours = [for (k in 0...300) 0xFF000000 | (k * 40503 & 0xFFFFFF)];
+			final svgs = [for (c in colours) Svg.read('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><g fill="#${StringTools.hex(c & 0xFFFFFF, 6)}">'
+				+ '<rect width="8" height="8"/></g></svg>')];
+			// (one with a sheet of its own between them: its rules reach no other)
+			Svg.read('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><style>rect { fill: red }</style><rect width="8" height="8"/></svg>');
+			final after = Svg.read('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#0000ff"/></svg>');
+			equals([for (k in 0...300) if (fill(svgs[k]) != colours[k]) k].concat([fill(after)]), [0xFF0000FF]);
+		});
 		test("not well-formed, or no svg element: an error", () -> {
 			equals([
 				(try {Svg.read('<svg xmlns="http://www.w3.org/2000/svg"><rect></svg>'); false;} catch (_:Dynamic) true),

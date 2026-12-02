@@ -54,14 +54,39 @@ class SvgTree {
 
 	// an SVG image's text: a document of its own, its outermost svg element's drawing
 	public static function read(text:String):Svg {
+		none ??= CssSheet.parse("", UserAgent);
+		// (no sheet of its own and a viewBox, likely: parsed into one
+		// document shared by such images and cascaded there, the cascade's
+		// root style resolved once, not each image's (most of a small one's
+		// time); one without a viewBox keeps its element to build again at
+		// another size, so its own document, not pinning the shared one)
+		if (text.indexOf("<style") < 0 && text.indexOf("viewBox") >= 0) {
+			if (shared == null || sharedCount++ >= SHARED) {
+				// (its root parsed, as each image is: no DOM's mutations linked)
+				final d = XmlParser.document('<svg xmlns="$NS"/>', null);
+				shared = {doc: d, styles: CssCascade.styles(d, {userAgent: none})};
+				sharedCount = 0;
+			}
+			final errors = [];
+			final el = XmlParser.under(shared.doc.documentElement, text, errors);
+			check(el, errors);
+			return of(el, shared.styles);
+		}
 		final errors = [];
 		final doc = XmlParser.document(text, errors);
-		final el = doc.documentElement;
+		check(doc.documentElement, errors);
+		return of(doc.documentElement, CssCascade.styles(doc, {userAgent: none}));
+	}
+
+	static function check(el:Null<Element>, errors:Array<helder.dom.ParseError>) {
 		if (errors.length > 0) throw 'Svg: not well-formed (${errors[0].code})';
 		if (el == null || el.namespaceURI != NS || el.localName != "svg") throw "Svg: no svg element";
-		none ??= CssSheet.parse("", UserAgent);
-		return of(el, CssCascade.styles(doc, {userAgent: none}));
 	}
+
+	// (images cascaded in one document before it is made again: what it holds bounded)
+	static inline var SHARED = 256;
+	static var shared:Null<{doc:helder.dom.Document, styles:CssStyles}> = null;
+	static var sharedCount = 0;
 
 	public static function of(el:Element, styles:CssStyles):Svg {
 		var vb:Null<{x:Float, y:Float, w:Float, h:Float}> = null;
