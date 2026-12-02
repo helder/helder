@@ -20,9 +20,11 @@ export class Server {
     const listener = net.createServer()
     await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve))
     const {port} = listener.address()
-    // (a resident compiler keeps what it makes: a large nursery and old
-    // space spare it collections, as Resident's)
-    const env = {RT_OLD_MB: '4096', RT_MINOR_KB: '32768', ...process.env}
+    // (a resident compiler keeps what it makes: a large nursery spares it
+    // collections, as Resident's; its old space 1 GB before the first major,
+    // not Resident's 4: two servers' cold builds at 4 each, and their tsgo,
+    // the CI runner stopped twice, 3 minutes in)
+    const env = {RT_OLD_MB: '1024', RT_MINOR_KB: '32768', ...process.env}
     const child = spawn(compiler, ['--server-connect', `127.0.0.1:${port}`],
       {stdio: ['ignore', 'pipe', 'pipe'], env})
     const server = new Server(root)

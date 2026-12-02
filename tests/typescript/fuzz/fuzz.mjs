@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import {spawnSync} from 'node:child_process'
@@ -67,6 +68,8 @@ const done = () => next >= last || (seconds && Date.now() - t0 > seconds * 1000)
 console.log(`typescript fuzz: seed ${seed}${lies ? ', lies' : ''}, ${perProgram} cases a program, ${jobs} servers${seconds ? `, ${seconds} s` : `, ${last - next} programs`} (HELDER_PROPERTY_SEED=${seed} replays it)`)
 // (a timed run ends at its time and a grace, whatever is in flight: its time was looked at between programs alone, and
 // a cold server's first build on a CI runner ran past the job's 30 minutes)
+// (the machine's memory as it runs: a runner stopped mid-run says nothing else)
+const sampler = setInterval(() => console.log(`typescript fuzz: ${Math.round((Date.now() - t0) / 1000)} s: ${memory()}`), 15000)
 let overtime = false
 const stopAt = seconds ? setTimeout(() => {
   overtime = true
@@ -80,6 +83,7 @@ try {
   if (!overtime) throw e
 } finally {
   if (stopAt) clearTimeout(stopAt)
+  clearInterval(sampler)
   for (const w of workers) {
     w.server.stop()
     w.release?.()
@@ -178,6 +182,18 @@ function keep(result, why) {
 
 function clean(result) {
   for (const f of [result.file, result.exe, result.exe + '.wasm']) fs.rmSync(f, {force: true})
+}
+
+// (free memory, and each server's resident size where /proc says it)
+function memory() {
+  const rss = workers.map(w => {
+    try {
+      return Math.round(Number(/VmRSS:\s+(\d+)/.exec(fs.readFileSync(`/proc/${w.server.pid}/status`, 'utf8'))[1]) / 1024)
+    } catch {
+      return '?'
+    }
+  })
+  return `${Math.round(os.freemem() / 2 ** 20)} MB free, servers ${rss.join(', ')} MB`
 }
 
 function firstLine(text) {
