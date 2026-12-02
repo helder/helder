@@ -292,7 +292,7 @@ The conformance agent:
 7. Engine gaps by the gate's pending reasons (tables, generated content
    and positioning tails, inline and bidi, floats, paged, SVG).
 
-### The restructure (next, once step 4 lands)
+### The restructure (finished 2026-12-02: parts 1–5)
 
 The package into its final shape (the user's review, 2026-12-01). One
 agent does it alone while the other is paused at a clean commit: it moves
@@ -656,6 +656,18 @@ file, the overlays' too) followed; a diagnostic without a position;
 and Tables' caches stamped, Node.child's allocation, ApiCalls asking
 `callable` after tsgo stopped. `CssModule.define` (Haxe's `load` and the
 TypeScript frontend's modules) gives World a `stylesheet` fact.
+
+**The restructure is finished (2026-12-02, dom at 3d0df1fb7, reviewed by
+the lead).** Kept on purpose, not deleted: Generator's stamp (the cache's
+freshness check; without it every TypeScript build compiles the
+declarations, 2.5 s) and CssModules' overlay (helder's builds drive tsgo
+through its API, where no content mapper runs). Known reds at the end, none
+the restructure's: unit tests' jpeg property case (Encoders.test.hx, a
+random input, replay above), the cli lane's dev native-nohost "an edit
+while building" and "broken: the last good build keeps running" (both red
+on origin/dom before part 5), and tests/typescript's frames.ts (x 8, not
+0: layout, red on origin/dom; with the conformance agent). Next is the web
+shape, its own item.
 
 **One SVG renderer** (taken out of part 4 by the lead, 2026-12-01: an
 engine change, not a move): an SVG image a document through the engine,
