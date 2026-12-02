@@ -258,8 +258,8 @@ const r=run(process.execPath,[`${T}/stamp.mjs`]);ok(r,'the declarations\' stamp 
 if(mine()) {
 fs.writeFileSync(`${dir}/asset-only.ts`,'import {image} from "helder/app";\nconsole.log("ok");\n');
 const r=run(compiler,[`${dir}/asset-only.ts`,'-o',`${dir}/asset-only`],{HELDER_TS_TIMES:'1'});ok(r,'asset-only.ts compile');
-assert.match(r.stderr,/manifest helder\/app:/,'helder/app typed');
-assert.doesNotMatch(r.stderr,/manifest helder\/scene:/,'helder/scene typed for a program of helder/app alone');
+assert.match(r.stderr,/manifest \S*\/helder\/app\//,'helder/app typed');
+assert.doesNotMatch(r.stderr,/manifest \S*\/helder\/scene\//,'helder/scene typed for a program of helder/app alone');
 console.log('PASS helder/app alone: helder/scene not typed');
 }
 // Programs whose values their types do not describe: compiled, then stopped
