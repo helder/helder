@@ -266,6 +266,8 @@ class Run {
 	// ended or threw is undefined on the stack from then on: not closed again
 	static function iterNext(stack:Array<Dynamic>, at:Int):Dynamic {
 		var it = stack[at];
+		// (over already: no more next calls)
+		if (Lib.same(it, Lib.undef())) return UNINIT;
 		try {
 			var r = Lib.call(stack[at + 1], it, []);
 			if (!Lib.isObject(r)) Lib.error("TypeError", "Iterator result " + Seed.text(r) + " is not an object");
@@ -740,6 +742,8 @@ class Run {
 							if (!Lib.isObject(r)) Lib.error("TypeError", "Iterator result " + Seed.text(r) + " is not an object");
 							var done = Seed.truth(Lib.getNamed(r, "done"));
 							stack[sp - 1] = done ? u : Lib.getNamed(r, "value");
+							// (an iterator that is over is not closed: undefined in its place, iter next catch value)
+							if (done) stack[sp - 4] = u;
 							stack[sp++] = done;
 						case Op.iterator_next:
 							// iter next _ value -> iter next _ result

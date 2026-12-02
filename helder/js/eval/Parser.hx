@@ -1144,18 +1144,9 @@ class Parser extends Emitter {
 		emitGoto(Op.if_false, labelBody);
 		emitOp(Op.drop);
 		emitLabel(labelBreak);
-		if (isForOf) {
-			if (isAsync) {
-				// (left by break: the iterator is closed there; here it is over)
-				emitOp(Op.drop);
-				emitOp(Op.drop);
-				emitOp(Op.drop);
-			} else {
-				emitOp(Op.drop);
-				emitOp(Op.drop);
-				emitOp(Op.drop);
-			}
-		} else emitOp(Op.drop);
+		// (left by break: closed; over: its iterator is undefined by now, nothing to close)
+		if (isForOf) emitIteratorClose(isAsync, false);
+		else emitOp(Op.drop);
 		popBreakEntry();
 		popScope();
 	}
