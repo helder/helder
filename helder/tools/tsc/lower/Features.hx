@@ -49,7 +49,8 @@ class Features {
 			function at(i:Int, what:String):String
 				return what + ", " + relative(sf.path) + ":" + sf.line(sf.node(i).pos);
 			for (i in 1...sf.count) switch sf.kindAt(i) {
-				case KindIdentifier:
+				// (a JSX attribute's name is markup's, set by the renderer: <div className> is no script's className)
+				case KindIdentifier if (sf.node(i).parent.kind != KindJsxAttribute):
 					var gs = byName.get(sf.node(i).text);
 					if (gs != null) for (g in gs) add(g, at(i, sf.node(i).text));
 				case KindRegularExpressionLiteral:
