@@ -75,7 +75,7 @@ class WaylandCheck {
 				check("in time", false, "phase " + phase);
 				w.close();
 			}
-			w.ui.requestFrame();
+			w.page.requestFrame();
 		};
 		UiWindow.run();
 		Sys.println('WaylandCheck: ${failed == 0 ? "ok" : failed + " failed"}');

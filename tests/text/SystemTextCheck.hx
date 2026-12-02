@@ -41,11 +41,11 @@ class SystemTextCheck {
 		var fonts = SystemFonts.get();
 		var sans = fonts.match("sans-serif", 400);
 		check("a sans-serif face", sans != null);
-		// (the generic families: the system's own interface faces, as its native apps draw)
+		// (the generic families as the browsers draw them: macOS's sans-serif Helvetica, as Safari's and Chromium's
+		// (system-ui the system's own interface face, San Francisco); Windows' Segoe UI)
 		var ui = sans == null ? "" : sans.family;
-		var expected = hxmc.Platform.os() == 1 ? ui.charAt(0) == "." || ui == "System Font" // (Apple's San Francisco: .SF NS, .SF UI...)
-			: hxmc.Platform.os() == 2 ? ui == "Segoe UI" || ui == "Segoe UI Variable" : true;
-		check("sans-serif: the system's interface font", expected, ui);
+		var expected = hxmc.Platform.os() == 1 ? ui == "Helvetica" : hxmc.Platform.os() == 2 ? ui == "Segoe UI" || ui == "Segoe UI Variable" : true;
+		check(hxmc.Platform.os() == 1 ? "sans-serif: Helvetica, as the browsers'" : "sans-serif: the system's interface font", expected, ui);
 		var bold = fonts.match("sans-serif", 700);
 		check("sans-serif bold: the same family, heavier", bold != null && bold.family == ui && bold != sans, bold == null ? "none" : bold.family);
 		var mono = fonts.match("monospace", 400);

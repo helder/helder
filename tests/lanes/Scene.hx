@@ -50,7 +50,9 @@ class Scene {
 		// (<Scene> and <Sprites> in a window's document, in the background: their frames read back)
 		if (t == HOST) for (m in ["SceneWindow", "SpritesWindow"]) {
 			native('bin/3d/$t/$m', cps(["src", "tests/3d-ui"]).concat(["-main", m]), t);
-			run(exePath('bin/3d/$t/$m', t), [], ["HELDER_BACKGROUND" => "1"]);
+			// (Linux: in Xvfb, as the other windows' checks)
+			if (Sys.systemName() == "Linux") shell('HELDER_BACKGROUND=1 $XVFB -a ' + exePath('bin/3d/$t/$m', t))
+			else run(exePath('bin/3d/$t/$m', t), [], ["HELDER_BACKGROUND" => "1"]);
 		}
 		run("sh", ["tests/3d/check.sh", 'bin/3d/$t']);
 		sceneTs(t);

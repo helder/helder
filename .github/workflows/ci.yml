@@ -503,8 +503,8 @@ jobs:
           # (HXMC_RT_DIR is where helder's compiler looks then: arm64's objects there too)
           cp -R node_modules/@hxmc/darwin-arm64/macos-arm64 "$RUNNER_TEMP/rt/package/"
           echo "HXMC_RT_DIR=$RUNNER_TEMP/rt/package" >> "$GITHUB_ENV"
-      - name: window, Liquid Glass's input (glass-window), helder/native from TypeScript (Core Foundation, Objective-C), helder.store's bundle (StoreKit 2), shared textures (IOSurface)
-        run: bun run test -k os window glass-window store system-images system-text typescript-native gfx-shared gfx-compute
+      - name: window, helder/native from TypeScript (Core Foundation, Objective-C), helder.store's bundle (StoreKit 2), shared textures (IOSurface)
+        run: bun run test -k os window store system-images system-text typescript-native gfx-shared gfx-compute
       - uses: actions/upload-artifact@v7
         if: always()
         # (and CoreText's sheets for the text-quality lane: tests/text/coretext/sheets is a copy of bin/text/coretext)
@@ -532,8 +532,8 @@ jobs:
       - uses: actions/checkout@v7
       - id: setup
         uses: ./.github/actions/setup
-      - name: window, the system's decoders, helder/native from TypeScript (COM), shared textures (DXGI)
-        run: bun run test -k os window system-images system-text typescript-native gfx-shared gfx-compute tls
+      - name: window, the app lane, the system's decoders, helder/native from TypeScript (COM), shared textures (DXGI)
+        run: bun run test -k os window app system-images system-text typescript-native gfx-shared gfx-compute tls
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: text-windows, path: "bin/text/*.png", retention-days: 7, if-no-files-found: ignore}

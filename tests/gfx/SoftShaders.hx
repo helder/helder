@@ -4,21 +4,22 @@ import haxe.macro.Expr;
 import haxe.macro.Type;
 #end
 
-// (SoftShaderCheck's) every shader src/helder defines: its modules' statics
+// (SoftShaderCheck's) every shader the libraries and helder.scene define
+// (package.json's haxe.classPath roots, not a platform's or tools'): its modules' statics
 // (module-level finals) of a Shader, and a MaterialShader's variants
 class SoftShaders {
 	public static macro function all():Expr {
 		var out:Array<Expr> = [], pos = Context.currentPos();
-		function walk(dir:String) {
+		function walk(root:String, dir:String) {
 			for (f in sys.FileSystem.readDirectory(dir)) {
 				var p = '$dir/$f';
 				if (sys.FileSystem.isDirectory(p)) {
-					if (f != "typescript" && p != "src/gfx/helder/gfx/shader") walk(p);
+					if (f != "typescript" && p != "src/gfx/helder/gfx/shader") walk(root, p);
 					continue;
 				}
 				if (!StringTools.endsWith(f, ".hx") || StringTools.endsWith(f, ".test.hx")) continue;
 				if (!~/= (shader|slots)\(|\.(gpuVariant|variant)\(|MaterialShader\.material\(|pbr\.with\(/.match(sys.io.File.getContent(p))) continue;
-				var module = p.substr(4, p.length - 7).split("/").join(".");
+				var module = p.substr(root.length + 1, p.length - root.length - 4).split("/").join(".");
 				var types = try Context.getModule(module) catch (_:Dynamic) [];
 				for (t in types)
 					switch t {
@@ -39,7 +40,9 @@ class SoftShaders {
 					}
 			}
 		}
-		walk("src/helder");
+		var roots:Array<String> = haxe.Json.parse(sys.io.File.getContent("package.json")).haxe.classPath;
+		for (r in roots)
+			if (StringTools.startsWith(r, "src/") && !StringTools.startsWith(r, "src/platform") || r == "scene") walk(r, r);
 		return macro [$a{out}];
 	}
 }

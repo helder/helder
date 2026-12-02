@@ -29,9 +29,25 @@ class Os {
 		var quit = exePath('bin/os/$GFX_TARGET/AppQuitCheck', GFX_TARGET);
 		// (killed by an alarm if it hangs: 142; `stay`: the app goes on without windows, reopened, then quit)
 		for (mode in ["", "stay"]) {
-			var out = 'bin/os/$GFX_TARGET/AppQuitCheck$mode.txt';
-			var code = Sys.command("sh", ["-c", (GFX_TARGET.startsWith("linux-") ? '$XVFB -a ' : "") + 'perl -e \'alarm shift; exec @ARGV\' 20 $quit $mode > $out']);
-			var said = File.getContent(out);
+			var said = "", code = 0;
+			if (Sys.systemName() == "Windows") {
+				// (no sh or perl there: killed by a watchdog thread)
+				var p = new sys.io.Process(quit, mode == "" ? [] : [mode]), done = false;
+				sys.thread.Thread.create(() -> {
+					var until = Sys.time() + 20;
+					while (!done && Sys.time() < until) Sys.sleep(0.1);
+					if (!done) p.kill();
+				});
+				said = p.stdout.readAll().toString();
+				code = p.exitCode();
+				done = true;
+				p.close();
+				if (said.indexOf("main returns") < 0 && code != 0) code = 142;
+			} else {
+				var out = 'bin/os/$GFX_TARGET/AppQuitCheck$mode.txt';
+				code = Sys.command("sh", ["-c", (GFX_TARGET.startsWith("linux-") ? '$XVFB -a ' : "") + 'perl -e \'alarm shift; exec @ARGV\' 20 $quit $mode > $out']);
+				said = File.getContent(out);
+			}
 			Sys.print(said);
 			if (code == 142) throw new Failed('AppQuitCheck $mode: still running 20 s on');
 			var want = mode == "" ? "AppQuitCheck: the loop ended" : "told 2 times, reopened 1, quit true";

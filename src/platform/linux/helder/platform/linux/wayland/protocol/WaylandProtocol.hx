@@ -1,7 +1,5 @@
 package helder.platform.linux.wayland.protocol;
 
-import helder.os.Pointer;
-import helder.os.TextKind.Keyboard;
 import helder.platform.linux.wayland.Proxy;
 import hxmc.unsafe.*;
 
