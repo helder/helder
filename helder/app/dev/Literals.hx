@@ -156,9 +156,9 @@ class Literals {
 	public static function list():Array<Dynamic>
 		return [for (s in order) s.describe()];
 
-	// (Hot.framed) the first frame after a patch
+	// (Hot.framed) the first frame presented after a patch
 	static function framed() {
-		if (patchedAt < 0) return;
+		if (patchedAt < 0 || Hot.drawn == false) return;
 		var ms = Math.round((haxe.Timer.stamp() - patchedAt) * 10000) / 10;
 		helder.app.dev.Agent.notify("Hot.patched", {ms: ms, ids: patchedIds});
 		patchedAt = -1;

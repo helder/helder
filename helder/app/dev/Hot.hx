@@ -443,10 +443,14 @@ class Hot {
 	// last build saved and nothing asked for is dropped (logged)
 	// (each frame's end: helder.app.dev.Literals' patches told their frame)
 	@:noCompletion public static var afterFrame:Null<Void->Void> = null;
+	// (whether the turn presented a frame: a window's loop says, after its
+	// present; null where none does, a program without windows)
+	@:noCompletion public static var drawn:Null<Bool> = null;
 
 	@:noCompletion public static function framed() {
 		helder.app.dev.Agent.frame();
 		if (afterFrame != null) afterFrame();
+		drawn = null;
 		if (settled) return;
 		init();
 		settled = true;

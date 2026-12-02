@@ -127,7 +127,7 @@ source.
 
 | notification | from | params |
 | --- | --- | --- |
-| `Hot.patched` | program | `{ms, ids}`: the first frame after a patch, ms from the patch |
+| `Hot.patched` | program | `{ms, ids}`: the first frame presented after a patch (a window's, after its present), ms from the patch |
 | `Runtime.patched` | CLI | `{ms, frameMs, changedAt, ids}`: a save's literals patched, nothing built; ms from the change seen to that frame |
 
 A literal's id is `<file>:<line>:<column>:<kind>` (kind: color, length,

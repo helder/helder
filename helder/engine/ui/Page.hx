@@ -219,6 +219,10 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	public function dispose()
 		pages.remove(this);
 
+	// the document changed since the last update (a patch, a script between frames): a frame to show it
+	public function mutated():Bool
+		return view.styles != null && view.mutations() != seen;
+
 	public function requestFrame()
 		needsFrame = true;
 

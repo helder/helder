@@ -219,7 +219,7 @@ class UiWindow {
 	// there is something new to draw
 	public function needsFrame():Bool {
 		var now = #if helder.headless helder.core.async.Time.now #else haxe.Timer.stamp() #end;
-		return redraw || page.needsFrame || Clock.active || ScreenContext.main.nextTimer() <= now || capture != null || window.width != drawnW
+		return redraw || page.needsFrame || page.mutated() || Clock.active || ScreenContext.main.nextTimer() <= now || capture != null || window.width != drawnW
 			|| window.height != drawnH || window.scale != drawnScale || (Page.accessEpoch != accessSent && accessListening()) #if (!helder.headless && !helder.soft && hxmc.target != "wasm32-wasi") || compositor != null && compositor.moving() #end;
 	}
 
@@ -507,6 +507,8 @@ class UiWindow {
 			for (w in windows)
 				if (w.device != null) w.device.settle();
 			#end
+			// (dev builds: whether this turn presented a frame, settled above: a patch is shown at one, Literals)
+			#if hxmc.dev helder.app.dev.Hot.drawn = drew; #end
 			if (!drew) App.wait(idleWait);
 		}, e -> for (w in windows.copy()) if (w.window == e.window) w.handle(e));
 	}
