@@ -346,7 +346,11 @@ class DevCommand {
 		// asset's change is its file's, and an editor's temporary file beside
 		// it, written then renamed over it, is no change of the directory's.
 		// After a failed build every name: the file it lacked may come)
-		w.watch(files, dirs, lastError == null ? sourceNames : null);
+		// (the project's own files checked every tick: helder's sources, when the project is in its checkout, and
+		// a package's are many, their slices 2 s around; an edit to the program's first seen within the tick)
+		var helder = Path.addTrailingSlash(FileSystem.fullPath(e.helder)) + "helder/";
+		var own = [for (f in files) if (!f.startsWith(helder) && f.indexOf("/node_modules/") < 0) f];
+		w.watch(files, dirs, lastError == null ? sourceNames : null, own.length <= 256 ? own : own.slice(0, 256));
 	}
 
 	// (SampledWatcher's filter: the names a directory's listing counts)

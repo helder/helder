@@ -8,7 +8,9 @@ import haxe.io.Bytes;
 // next slice of all paths in a shuffled order, max(64, ceil(n / 20)) of
 // them, so that a large set is covered about every 20 ticks (2 s) and the
 // file being edited is seen within a tick. A path found changed joins the
-// recent ones (the oldest drops out).
+// recent ones (the oldest drops out). The paths given as first (a
+// project's own files, few) are checked every tick too: their first edit is
+// seen within a tick, not when the slice reaches them.
 //
 // A file's check is its stamp, taken when it is watched: natively its mtime
 // and ctime to the nanosecond and its size (hxmc.NativeSys.statTimes, one
@@ -34,6 +36,7 @@ class SampledWatcher implements Watcher {
 	final debounce:Float;
 	var entries = new Map<String, Entry>();
 	var recent:Array<String> = [];
+	var first:Array<String> = [];
 	var queue:Array<String> = [];
 	var perTick = MIN_PER_TICK;
 	var closed = false;
@@ -48,7 +51,7 @@ class SampledWatcher implements Watcher {
 	// path watched before keeps its state (taken when it was first watched,
 	// or when next() reported it): a change while the build ran is seen next.
 	// listed: the names a directory's entries count (null: every one)
-	public function watch(files:Array<String>, dirs:Array<String>, ?listed:String->Bool) {
+	public function watch(files:Array<String>, dirs:Array<String>, ?listed:String->Bool, ?first:Array<String>) {
 		var old = entries;
 		entries = new Map();
 		this.listed = listed;
@@ -63,6 +66,7 @@ class SampledWatcher implements Watcher {
 		for (d in dirs) add(d, true);
 		for (f in files) add(f, false);
 		recent = [for (r in recent) if (entries.exists(r)) r];
+		this.first = first == null ? [] : [for (f in first) if (entries.exists(f)) f];
 		queue = [];
 	}
 
@@ -95,6 +99,11 @@ class SampledWatcher implements Watcher {
 				queue[j] = t;
 			}
 			perTick = Std.int(Math.max(MIN_PER_TICK, Math.ceil(queue.length / TICKS_PER_PASS)));
+		}
+		for (p in first) if (recent.indexOf(p) < 0 && entries.get(p).changed(p, listed)) {
+			recent.push(p);
+			if (recent.length > RECENT) recent.shift();
+			return p;
 		}
 		for (i in 0...recent.length) {
 			var p = recent[i];
