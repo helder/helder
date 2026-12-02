@@ -51,6 +51,7 @@ const store = path.resolve(option('--store', path.join(out, 'properties')))
 fs.mkdirSync(store, {recursive: true})
 
 const t0 = Date.now()
+const GRACE = 120
 const stats = {programs: 0, cases: 0, wasm: 0, typing: 0, findings: [], replayed: 0}
 // (each server under a slot of the machine's job limit while it runs)
 const workers = await Promise.all(Array.from({length: jobs}, async (_, k) => {
@@ -64,10 +65,21 @@ const last = only != null ? Number(only) + 1 : programs
 const done = () => next >= last || (seconds && Date.now() - t0 > seconds * 1000)
 
 console.log(`typescript fuzz: seed ${seed}${lies ? ', lies' : ''}, ${perProgram} cases a program, ${jobs} servers${seconds ? `, ${seconds} s` : `, ${last - next} programs`} (HELDER_PROPERTY_SEED=${seed} replays it)`)
-await replay(workers[0])
+// (a timed run ends at its time and a grace, whatever is in flight: its time was looked at between programs alone, and
+// a cold server's first build on a CI runner ran past the job's 30 minutes)
+let overtime = false
+const stopAt = seconds ? setTimeout(() => {
+  overtime = true
+  console.log(`typescript fuzz: ${seconds + GRACE} s: stopped, what was in flight left`)
+  for (const w of workers) w.server.stop()
+}, (seconds + GRACE) * 1000) : null
 try {
+  await replay(workers[0])
   await Promise.all(workers.map(w => work(w)))
+} catch (e) {
+  if (!overtime) throw e
 } finally {
+  if (stopAt) clearTimeout(stopAt)
   for (const w of workers) {
     w.server.stop()
     w.release?.()
