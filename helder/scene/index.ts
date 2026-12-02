@@ -52,7 +52,7 @@ export {
   BoundsHelper, LightHelper, CameraHelper, SkeletonHelper, Hit, HitList,
   RaycastOptions, Raycaster, Bvh, Text3D, ClusteredLights, Clusters, Lod,
   InstanceCulling, Environment, Sh, LightProbe, ProbeGrid, ReflectionProbe,
-  Probes, Lightmap, Lightmaps, AreaLights, InputMap, Bindings, FixedStep, Aabb, CameraRay
+  Probes, Lightmap, Lightmaps, AreaLights, InputMap, Bindings, FixedStep, Aabb, CameraRay, Scene
 } from './index.helder'
 export {Device, Encoder} from 'helder/gfx'
 export type {Feature, Texture} from 'helder/gfx'
