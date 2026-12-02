@@ -346,7 +346,14 @@ class ComputedBoxStyle extends BoxStyle {
 			case "plaintext": Plaintext;
 			case _: Normal;
 		}
-		t.align = TextTerms.align(keyword("text-align-all"), Start);
+		var align = keyword("text-align-all");
+		t.align = TextTerms.align(align, Start);
+		t.legacy = switch align {
+			case "-webkit-left": helder.ui.flow.InlineBasicStyle.LEGACY_LEFT;
+			case "-webkit-right": helder.ui.flow.InlineBasicStyle.LEGACY_RIGHT;
+			case "-webkit-center": helder.ui.flow.InlineBasicStyle.LEGACY_CENTER;
+			case _: 0;
+		}
 		t.alignLast = TextTerms.align(keyword("text-align-last"), Auto);
 		t.justify = switch keyword("text-justify") {
 			case "none": None;

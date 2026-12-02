@@ -194,6 +194,24 @@ function tests() {
 			page.update();
 			equals(@:privateAccess page.docHeight > 900, true);
 		});
+		test("legacy alignment: a center's table and a div align=center's block centred, their text too", () -> {
+			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = '<div style="width:300px"><center><table id=t width=100><tr><td>x</td></tr></table></center>'
+				+ '<div align=center><div id=b style="width:100px;margin:0">y</div></div><table border=0><tr><td id=c>z</td></tr></table></div>';
+			page.update();
+			var host = page.document.host, at = id -> host.rects(page.document.getElementById(id))[0];
+			equals([at("t")[0], at("b")[0]], [8.0 + 100, 8.0 + 100]);
+			equals(host.computed(page.document.getElementById("c"), "border-top-style"), "none");
+		});
+		test("quirks mode's line height quirk: a line of an image alone as tall as the image", () -> {
+			var doc = helder.dom.Dom.parse('<body style="margin:0"><div id=d><img width=20 height=20></div><div id=e>x</div>');
+			equals(doc.mode, helder.dom.DocumentMode.Quirks);
+			var page = new Page(400, 300, doc, null, @:privateAccess HtmlOpen.cascade);
+			page.update();
+			var host = page.document.host;
+			equals(host.rects(doc.getElementById("d"))[0][3], 20.0);
+			equals(host.rects(doc.getElementById("e"))[0][3] > 10, true);
+		});
 		test("the open world's presentational hints: an img's width and height attributes", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = '<img id=i width=53 height=9><table id=t width=120><tr><td>x</td></tr></table>';

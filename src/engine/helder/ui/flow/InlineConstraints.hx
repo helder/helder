@@ -22,6 +22,9 @@ class InlineConstraints {
 	public var firstLineEnd = -1;
 	public var direction:Int;
 	public var exactMetrics = false;
+	// (a quirks mode document's: a box with no text on a line, nor vertical edges, of line-height 0 there, the
+	// root's strut too, the Quirks Mode Standard §3.3)
+	public var quirks = false;
 	// (a block's own layout: the glyphs of its plain text not placed, made from the content when asked,
 	// BlockLines' LazyText; a hit test's lines have theirs)
 	public var lazyText = false;

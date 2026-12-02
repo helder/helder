@@ -44,7 +44,8 @@ class HtmlOpen {
 		links();
 		// (the document's own <style> and <link> sheets too, after the user agent's, as a browser has them)
 		return new helder.ui.box.CascadeStyles(helder.css.CssCascade.styles(d, {
-			userAgent: helder.css.CssUserAgentParts.sheet,
+			// (a quirks mode document's: html.css and its quirks, HTML §15.3's, whole)
+			userAgent: d.mode == helder.dom.DocumentMode.Quirks ? helder.css.CssUserAgent.sheet(true) : helder.css.CssUserAgentParts.sheet,
 			media: media,
 			url: o?.url,
 			load: o?.load,

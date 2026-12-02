@@ -1196,10 +1196,20 @@ class BlockFlow implements FormattingContext {
 			ml = cb - w - bpx - mr;
 		} else if (Math.isNaN(mr)) {
 			mr = cb - w - bpx - ml;
-		} else if (rtl) {
-			ml = cb - w - bpx - mr;
-		} else
+		} else {
+			// (over-constrained: its end margin takes the rest; where its parent's text-align is a legacy one, HTML's
+			// center's or align's (-webkit-center, -webkit-left, -webkit-right), the room aligned so, as Blink's
+			// ResolveInlineMargins)
+			var free = cb - w - bpx - ml - mr, legacy = box.parent == null ? 0 : box.parent.style.text.legacy;
+			if (legacy != 0 && free > 0)
+				ml += switch legacy {
+					case InlineBasicStyle.LEGACY_CENTER: free / 2;
+					case InlineBasicStyle.LEGACY_RIGHT: free;
+					case _: 0;
+				}
+			else if (rtl) ml += free;
 			mr = cb - w - bpx - ml;
+		}
 		box.marginLeft = ml;
 		box.marginRight = mr;
 		return w;

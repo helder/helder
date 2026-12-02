@@ -54,6 +54,14 @@
     "-helder-scrollbar": {"syntax": "system | overlay | always", "initial": "system", "inherited": "yes", "appliesTo": "scroll containers", "percentages": "n/a", "computedValue": "specified keyword", "animationType": "discrete", "href": "https://github.com/helder/helder/blob/main/src/engine/helder/css/ua/README.md#properties-of-our-own-and-the-rethinks-a-design-note"}
   },
   "overrides": {
+    "text-align": {
+      "syntax": "start | end | left | right | center | <string> | justify | match-parent | justify-all | -webkit-left | -webkit-right | -webkit-center",
+      "why": "Chromium's and WebKit's legacy alignment (HTML's center, align=center on a div or a cell): the text aligned, and block-level descendants with fixed margins aligned to it too"
+    },
+    "text-align-all": {
+      "syntax": "start | end | left | right | center | <string> | justify | match-parent | -webkit-left | -webkit-right | -webkit-center",
+      "why": "Chromium's and WebKit's legacy alignment (HTML's center, align=center on a div or a cell): the text aligned, and block-level descendants with fixed margins aligned to it too"
+    },
     "clip": {
       "syntax": "<rect()> | rect( <top> <right> <bottom> <left> ) | auto",
       "why": "CSS Masking 1 allows the legacy whitespace-separated form of rect() as well as commas"

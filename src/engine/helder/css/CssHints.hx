@@ -85,12 +85,53 @@ class CssHints {
 		"stroke-dasharray", "stroke-dashoffset", "stop-color", "stop-opacity", "color", "opacity", "visibility", "display"
 	];
 
+	// (the align attribute where the spec says so in prose, HTML §15.3.3 and §15.3.8: center, a div's and a table
+	// part's centre or side, their block-level descendants aligned too (text-align's legacy keywords, Blink's); an
+	// image's float or vertical-align, an hr's margins. A p's, a heading's and a table's: html-hints.css's)
+	static function align(el:Element, name:String, css:StringBuf) {
+		if (name == "center") {
+			css.add("text-align: -webkit-center;");
+			return;
+		}
+		var a = el.getAttribute("align");
+		if (a == null) return;
+		a = a.trim().toLowerCase();
+		switch name {
+			case "div" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th":
+				var v = switch a {
+					case "center" | "middle": "-webkit-center";
+					case "left": "-webkit-left";
+					case "right": "-webkit-right";
+					case "justify": "justify";
+					case _: null;
+				}
+				if (v != null) css.add('text-align: $v;');
+			case "img" | "object" | "embed" | "iframe" | "input":
+				switch a {
+					case "left" | "right": css.add('float: $a;');
+					case "top" | "bottom": css.add('vertical-align: $a;');
+					case "texttop": css.add("vertical-align: text-top;");
+					case "absmiddle" | "abscenter": css.add("vertical-align: middle;");
+					case _:
+				}
+			case "hr":
+				switch a {
+					case "left": css.add("margin-left: 0; margin-right: auto;");
+					case "right": css.add("margin-left: auto; margin-right: 0;");
+					case "center": css.add("margin-left: auto; margin-right: auto;");
+					case _:
+				}
+			case _:
+		}
+	}
+
 	public static function declarations(el:Element):Array<CssDeclared> {
 		if (el.namespaceURI != HTML) return [];
 		var css = new StringBuf();
 		inline function add(property:String, value:Null<String>)
 			if (value != null) css.add('$property: $value;');
 		var name = el.localName;
+		align(el, name, css);
 		switch name {
 			case "body":
 				add("color", color(el.getAttribute("text")));

@@ -38,6 +38,12 @@ class InlineBasicStyle implements InlineStyle {
 	public var dir:InlineDirection = Ltr;
 	public var bidi:InlineBidi = Normal;
 	public var align:InlineAlign = Start;
+	// (text-align's legacy keywords, which align block-level children too: -webkit-left, -webkit-right,
+	// -webkit-center; 0 none)
+	public var legacy = 0;
+	public static inline var LEGACY_LEFT = 1;
+	public static inline var LEGACY_RIGHT = 2;
+	public static inline var LEGACY_CENTER = 3;
 	public var alignLast:InlineAlign = Auto;
 	public var justify:InlineJustify = Auto;
 	public var indent = 0.0;
@@ -86,6 +92,7 @@ class InlineBasicStyle implements InlineStyle {
 		s.dir = dir;
 		s.bidi = bidi;
 		s.align = align;
+		s.legacy = legacy;
 		s.alignLast = alignLast;
 		s.justify = justify;
 		s.indent = indent;

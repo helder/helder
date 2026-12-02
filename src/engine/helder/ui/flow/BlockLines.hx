@@ -80,6 +80,7 @@ class BlockLines {
 			return below;
 		};
 		constraints.exactMetrics = space.exact;
+		constraints.quirks = space.quirks;
 		constraints.lazyText = true;
 		try {
 			// (floats placed where their lines put them, the lines then laid out around them: until they stay)
@@ -880,6 +881,7 @@ class BlockLines {
 			for (p in 0...mc.pieces) w += mc.pieceWidth(p);
 			var mcons = new InlineConstraints(w);
 			mcons.exactMetrics = space.exact;
+			mcons.quirks = space.quirks;
 			mcons.lazyText = true;
 			var ml = markerLayout.layout(mc, mcons);
 			if (ml.lines == 0) continue;

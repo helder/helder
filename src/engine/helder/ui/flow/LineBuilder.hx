@@ -36,6 +36,7 @@ class LineBuilder {
 	var dir = 0;
 	// (the fonts' metrics and leading unrounded: InlineConstraints.exactMetrics)
 	var exact = false;
+	var quirks = false;
 	// (this layout's plain text left without its glyphs: InlineConstraints.lazyText, no ellipsis to cut it)
 	var lazy = false;
 	// (the break found: the piece and unit the next line starts at, its flags, the width used)
@@ -67,6 +68,7 @@ class LineBuilder {
 		var root = c.root;
 		dir = cons.direction < 0 ? c.direction : cons.direction;
 		exact = cons.exactMetrics;
+		quirks = cons.quirks;
 		lazy = cons.lazyText && root.textOverflow() != Ellipsis && root.lineClamp() <= 0;
 		stop = from == null ? cons.firstLineEnd : -1;
 		var indent = root.textIndent(), eachLine = root.textIndentEachLine(), hanging = root.textIndentHanging();
@@ -411,6 +413,7 @@ class LineBuilder {
 	static inline var STARTS = 1;
 	static inline var ENDS = 2;
 	static inline var ATOMIC = 4;
+	static inline var TEXT = 8;
 
 	// the root's strut: its line height
 	function strutHeight():Float {
@@ -461,6 +464,30 @@ class LineBuilder {
 		}
 		sTop[s] = sAbove[s];
 		sBottom[s] = -sBelow[s];
+	}
+
+	// (the line height quirk, the Quirks Mode Standard §3.3: a box that has no text on line k, in it or in a box in
+	// it, and no top or bottom border or padding, of line-height 0 there; the root's strut too, a line of images
+	// alone as tall as they are)
+	function quirk(k:Int) {
+		var o = out;
+		for (f in o.lFirst[k]...o.fragments)
+			if (o.fKind[f] == TextRun) {
+				var s = fSlot[f];
+				while (s >= 0 && sEdges[s] & TEXT == 0) {
+					sEdges[s] |= TEXT;
+					s = sParent[s];
+				}
+			}
+		for (s in 0...slots) {
+			if (sEdges[s] & (TEXT | ATOMIC) != 0) continue;
+			var st = c.styles[sStyle[s]];
+			if (s > 0 && st.borderTop() + st.borderBottom() + st.paddingTop() + st.paddingBottom() != 0) continue;
+			var a = sAscent[s], d = sDescent[s], leading = -(a + d), half = leadingAbove(leading);
+			sTop[s] = sAbove[s] = a + half;
+			sBelow[s] = d + leading - half;
+			sBottom[s] = -sBelow[s];
+		}
 	}
 
 	// (a box's baseline's shift up from its parent's by vertical-align: by its
@@ -1095,6 +1122,7 @@ class LineBuilder {
 		var height = 0.0, baseline = 0.0;
 		for (s in 0...slots)
 			metrics(s);
+		if (quirks) quirk(k);
 		// (text in its own style where it differs from its box's; at
 		// line-height: normal, each fallback face its glyphs are in too)
 		for (f in o.lFirst[k]...o.fragments)

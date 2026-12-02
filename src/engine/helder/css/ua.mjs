@@ -37,8 +37,15 @@ for (const m of section.matchAll(/<pre><code class="css">([\s\S]*?)<\/code><\/pr
   }
   // (the lists' type attributes always apply: a list numbers wrongly without them, as without ol's start)
   const kind = /presentational hints/.test(tail) && heading.trim() !== 'Lists' ? 'hints' : /quirks mode/.test(tail) ? 'quirks' : 'base'
-  kinds[kind].push(`/* ${heading.trim()} */\n${headings(css).trim()}`)
+  kinds[kind].push(`/* ${heading.trim()} */\n${conditional(headings(css)).trim()}`)
 }
+// (the rules the spec qualifies in a comment, "only if border is not equivalent to zero": CssHints's, which parses it)
+function conditional(css) {
+  // (a comment after a rule on its line is the rule's: moved into it first)
+  return css.replace(/\}([ \t]*\/\*[^\n]*?\*\/)/g, '$1 }').split(/(?<=\})\s*/)
+    .filter(r => !/only if border is not equivalent to zero/.test(r)).join('\n')
+}
+
 const print = fs.readFileSync('src/engine/helder/css/print.css', 'utf8')
 kinds.base.push(print.trim())
 // (#321's frozen cascade, the tests' oracle, had no logical properties: its sheets physical)
