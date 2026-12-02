@@ -432,9 +432,11 @@ class DevCommand {
 	// a build, then the program reloaded (or the errors shown)
 	@:coroutine static function rebuild(task:Node, seen:Null<Float>) {
 		building = true;
-		// (natively: the running executable moved aside, it cannot be written over)
+		// (Windows: the running executable moved aside, it cannot be written over. Not elsewhere:
+		// hxmc writes beside it and renames over it, and macOS kills a program whose executable is
+		// renamed away while it starts (SIGKILL, exit 137): an edit right after a reload did)
 		var aside = out + ".running";
-		var moved = !web && !hosted && mobile == null && child != null && FileSystem.exists(out) && (try {
+		var moved = !web && !hosted && mobile == null && Sys.systemName() == "Windows" && child != null && FileSystem.exists(out) && (try {
 			FileSystem.rename(out, aside);
 			true;
 		} catch (_:Dynamic) false);
