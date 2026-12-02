@@ -198,6 +198,16 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	inline function get_document():Document
 		return view.document;
 
+	// (helder dev: a sheet swapped, every page styled and laid out again)
+	@:noCompletion public static function restyleAll()
+		for (p in pages) {
+			p.view.recascade(@:privateAccess p.view.cascade);
+			p.laidWidth = Math.NaN;
+			p.stale = true;
+			p.pending = null;
+			p.requestFrame();
+		}
+
 	// the page showing a document (null: none)
 	public static function of(document:Null<Document>):Null<Page> {
 		for (p in pages)

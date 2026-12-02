@@ -92,13 +92,23 @@ class CssModule {
 		var base = haxe.io.Path.withoutDirectory(file), index = at.get(key);
 		var errors = [for (d in m.diagnostics) if (d.severity == Error) '${d.file}:${d.line}:${d.column}: ${d.message}'];
 		var said = if (index == null) '$base: not loaded by this build' else if (errors.length > 0) errors.concat(['$base not swapped: the last sheet stays']).join("\n") else {
-			list[index] = CssScope.sheet(m);
+			var sheet = list[index] = CssScope.sheet(m);
 			changed();
+			// (a closed world's styles: its compiled rules swapped too, the pages styled again)
+			var held = swapped == null ? null : swapped(key, sheet);
+			if (held != null) return say('$base not swapped: $held');
 			var was = names == "" ? [] : [for (l in names.split("\n")) l.split("=")[0]], is = [for (n in m.names) n.name];
 			var changes = [for (n in is) if (!was.contains(n)) "+" + n].concat([for (n in was) if (!is.contains(n)) "-" + n]);
 			var now = CssScope.signature(m);
 			if (now == names) '$base swapped, nothing built' else '$base swapped, but its names changed (${changes.length == 0 ? "what they compose" : changes.join(" ")}): rebuild to use them';
 		}
+		return say(said);
+	}
+
+	// (a closed world's: CompiledStyles.swap, set once a compiled sheet is installed)
+	@:noCompletion public static var swapped:Null<(key:String, sheet:CssSheet) -> Null<String>> = null;
+
+	static function say(said:String):String {
 		#if hxmc.dev
 		for (l in said.split("\n"))
 			Sys.stderr().writeString("helder.engine.css: " + l + "\n");
@@ -156,8 +166,17 @@ class CssModule {
 
 	static function make(m:CssScoped, root:String, pos:Position, typescript:Bool):String {
 		var type = CssScope.typeName(m), name = type.split(".").pop();
-		var exists = try Context.getType(type) != null catch (_:Dynamic) false;
-		if (exists) return type;
+		var existing = try Context.getType(type) catch (_:Dynamic) null;
+		// (made by an earlier build a compilation server keeps: its styles registered again, this
+		// build's CssModuleStyles is its own, those of what it composes first)
+		if (existing != null) {
+			for (d in m.composes) make(d, root, pos, typescript);
+			switch existing {
+				case TInst(c, _): for (e in c.get().meta.extract(STYLES)) addStyles(e.params);
+				case _:
+			}
+			return type;
+		}
 		var deps = [for (d in m.composes) make(d, root, pos, typescript)];
 		var fields:Array<Field> = [], values:Array<ObjectField> = [], seen = new Map<String, Bool>();
 		for (n in m.names) {
@@ -172,7 +191,8 @@ class CssModule {
 		var substitutes = @:privateAccess CssTheme.substitutes(scoped);
 		var data = CssSheetData.encode(scoped, false);
 		var installs = [for (d in deps) macro $p{d.split(".").concat(["install"])}()];
-		styled(m, scoped, substitutes);
+		var own = styled(m, scoped, substitutes);
+		addStyles(own);
 		if (Context.defined("hxmc.dev")) {
 			var key = typescript ? CssScope.devKey(m.file) : assetKey(m.file, root);
 			var dev = FileSystem.fullPath(m.file).split("\\").join("/");
@@ -204,7 +224,7 @@ class CssModule {
 			}
 		};
 		c.pack = ["helder", "engine", "css", "modules"];
-		c.meta = [{name: ":keep", pos: pos}];
+		c.meta = [{name: ":keep", pos: pos}, {name: STYLES, params: own, pos: pos}];
 		Context.defineType(c);
 		return type;
 	}
@@ -234,19 +254,23 @@ class CssModule {
 	static var styles:Array<Expr> = [];
 	static var styling = false;
 
-	static function styled(m:CssScoped, scoped:CssSheet, substitutes:Bool) {
+	// (a module class's styles, kept on it for the builds after: make)
+	static inline var STYLES = ":css.styles";
+
+	// (what registers the module's sheet compiled, or opens the world for it)
+	static function styled(m:CssScoped, scoped:CssSheet, substitutes:Bool):Array<Expr> {
 		var c = helder.engine.ui.CompiledSheet.compile(scoped);
 		var why = c.why ?? (substitutes ? "var() of a theme's token" : null);
-		if (why != null) {
-			// (World's warning: what a closed world can't hold, at its first place in the module: the name in its reason)
-			var text = sys.io.File.getContent(m.file), named = ~/\(([^)]+)\)/;
-			var k = named.match(why) ? text.indexOf(named.matched(1)) : -1;
-			var at = k < 0 ? Context.makePosition({file: m.file, min: 0, max: 0}) : Context.makePosition({file: m.file, min: k, max: k + named.matched(1).length});
-			styles.push(macro @:pos(at) helder.engine.ui.HtmlOpen.module($v{'CSS module ${haxe.io.Path.withoutDirectory(m.file)}: $why'}));
-		} else {
-			for (e in helder.engine.ui.CompiledValues.links(c.kinds)) styles.push(e);
-			styles.push(macro helder.engine.ui.CompiledStyles.sheet($v{m.key}, $v{c.data}));
-		}
+		if (why == null) return helder.engine.ui.CompiledValues.links(c.kinds).concat([macro helder.engine.ui.CompiledStyles.sheet($v{m.key}, $v{c.data})]);
+		// (World's warning: what a closed world can't hold, at its first place in the module: the name in its reason)
+		var text = sys.io.File.getContent(m.file), named = ~/\(([^)]+)\)/;
+		var k = named.match(why) ? text.indexOf(named.matched(1)) : -1;
+		var at = k < 0 ? Context.makePosition({file: m.file, min: 0, max: 0}) : Context.makePosition({file: m.file, min: k, max: k + named.matched(1).length});
+		return [macro @:pos(at) helder.engine.ui.HtmlOpen.module($v{'CSS module ${haxe.io.Path.withoutDirectory(m.file)}: $why'})];
+	}
+
+	static function addStyles(exprs:Array<Expr>) {
+		for (e in exprs) styles.push(e);
 		if (styling) return;
 		styling = true;
 		Context.onAfterTyping(types -> {

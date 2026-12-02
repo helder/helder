@@ -2,7 +2,8 @@ package helder.engine.ui;
 
 import helder.core.Color;
 
-#if macro
+// (dev builds too: a CSS module's edit compiled as it runs, CompiledStyles.swap)
+#if (macro || hxmc.dev)
 import helder.engine.css.CssProperty;
 import helder.engine.css.CssResolver;
 import helder.engine.css.CssSheet;

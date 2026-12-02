@@ -85,8 +85,12 @@ class CssScope {
 	}
 
 	// the Haxe class CssModule.define makes for it
-	public static function typeName(m:CssScoped):String
-		return "helder.engine.css.modules.Css_" + m.key.replace("-", "_");
+	// (named by its content too, what it composes from included: an edited
+	// module is a class a compilation server has not kept, its old sheet with it)
+	public static function typeName(m:CssScoped):String {
+		var content = signature(m) + CssSheetData.encode(sheet(m), false) + [for (d in m.composes) typeName(d)].join(",");
+		return "helder.engine.css.modules.Css_" + m.key.replace("-", "_") + "_" + haxe.crypto.Md5.encode(content).substr(0, 8);
+	}
 
 	// TypeScript's frontend's entry point: one per module file imported
 	public static function typescript(file:String, ?options:CssScopeOptions):CssScopeTypeScript {

@@ -71,7 +71,7 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 
 	#if !macro
 	// (every compiled sheet's rules, the program's)
-	static final index = new CssRuleIndex<Entry>();
+	static var index = new CssRuleIndex<Entry>();
 	// (the pseudo-elements' rules apart, by name: an element asked for one no rule styles matches nothing)
 	static final pseudos = new Map<String, CssRuleIndex<Entry>>();
 	static final selectors:Array<CssSelector> = [];
@@ -106,6 +106,38 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 	static function add(key:String, data:String, order:Null<Array<Int>>) {
 		if (installed.exists(key)) return;
 		installed.set(key, true);
+		#if hxmc.dev
+		sheets.push({key: key, data: data, order: order});
+		helder.engine.css.CssModule.swapped = swap;
+		#end
+		install(data, order);
+	}
+
+	#if hxmc.dev
+	// (helder dev: the sheets in the order they came, a CSS module's swapped for its edit)
+	static final sheets:Array<{key:String, data:String, order:Null<Array<Int>>}> = [];
+
+	// a CSS module's sheet edited (CssModule.reload): compiled, its rules in
+	// its place, every page styled again; what a closed world can't hold
+	// needs a build, said so
+	static function swap(key:String, sheet:CssSheet):Null<String> {
+		take();
+		var c = CompiledSheet.compile(sheet);
+		if (c.why != null) return '${c.why}: the cascade needs a build';
+		for (s in sheets) if (s.key == key) s.data = c.data;
+		index = new CssRuleIndex();
+		pseudos.clear();
+		selectors.resize(0);
+		layers.clear();
+		count = 0;
+		for (s in sheets) install(s.data, s.order);
+		version++;
+		helder.engine.ui.Page.restyleAll();
+		return null;
+	}
+	#end
+
+	static function install(data:String, order:Null<Array<Int>>) {
 		var s = CssSheetData.decodeCompiled(data), k = 0;
 		function add(list:Array<CssSheetRule>, layer:Null<String>, media:Array<CssMedia>)
 			for (r in list) switch r {

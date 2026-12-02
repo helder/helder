@@ -67,7 +67,8 @@ function tests() {
 			var b = haxe.crypto.Md5.encode('$DIR/base.module.css').substr(0, 6);
 			equals(t.declaration.split("\n").slice(1).join("\n"), "declare const names: {readonly base: string; readonly reset: string};\nexport default names;\n");
 			equals(t.source.split("\n")[1], 'const names: {readonly base: string; readonly reset: string} = Object.freeze({base: "base_base_$b base_reset_$b", reset: "base_reset_$b"});');
-			equals(t.haxeType, 'helder.engine.css.modules.Css_base_$b');
+			// (its class named by its content too: an edited module another class)
+			equals(~/^helder\.engine\.css\.modules\.Css_base_[0-9a-f]{6}_[0-9a-f]{8}$/.match(t.haxeType) && t.haxeType.indexOf('Css_base_${b}_') > 0, true);
 			equals(CssScope.typescript('$DIR/card.module.css').declaration.indexOf('readonly "card-title": string') > 0, true);
 		});
 	});
