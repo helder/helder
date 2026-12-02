@@ -546,7 +546,7 @@ jobs:
   # removed), saved as the OS's one entry, the older entries deleted (a run
   # that ends after a newer one's: its merge restored first, still warm).
   cache:
-    needs: [changes, headless, typescript, size, css-reftests, fuzz, gfx, gfx-3d, gfx-apps, browser, android, ios-simulator, ios-signing, desktop-macos, desktop-windows]
+    needs: [changes, headless, typescript, size, css-reftests, fuzz, gfx, gfx-3d, gfx-apps, browser, desktop-macos, desktop-windows]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.changes.outputs.code == 'true' }}
     strategy:
       fail-fast: false
