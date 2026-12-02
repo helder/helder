@@ -21,7 +21,7 @@ class AppleNotifications {
 	static var delegate = Ptr.nil();
 
 	public static function schedule(id:String, title:String, body:String, seconds:Float, at:Null<Date>):Bool {
-		var center = listen();
+		var center = delegated();
 		if (center.isNull()) return false;
 		var pool = Runtime.objc_autoreleasePoolPush();
 		function str(s:String):Ptr
@@ -45,7 +45,7 @@ class AppleNotifications {
 	}
 
 	public static function cancel(id:String) {
-		var center = listen();
+		var center = delegated();
 		if (center.isNull()) return;
 		var pool = Runtime.objc_autoreleasePoolPush();
 		var ids = Msg.idPtr(ObjC.cls("NSArray"), ObjC.sel("arrayWithObject:"), Msg.id(ObjC.str(id), ObjC.sel("autorelease")));
@@ -54,8 +54,12 @@ class AppleNotifications {
 		Runtime.objc_autoreleasePoolPop(pool);
 	}
 
+	// (the center's taps told: Notifications.onOpen; no raw value handed to safe code)
+	public static function listen()
+		delegated();
+
 	// the center, its delegate set (nil: no app bundle)
-	public static function listen():Ptr {
+	static function delegated():Ptr {
 		var center = @:privateAccess Permissions.notifications();
 		if (center.isNull() || !delegate.isNull()) return center;
 		var cls = Runtime.objc_allocateClassPair(ObjC.cls("NSObject"), Mem.cstr("HxmcNotificationDelegate"), 0);
