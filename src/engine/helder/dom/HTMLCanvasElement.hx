@@ -53,6 +53,7 @@ class HTMLCanvasElement extends Element {
 		if (canvas == null) {
 			final c = new helder.dom.canvas.Canvas.PixelCanvas(width, height);
 			c.onDraw = draw;
+			c.element = this;
 			canvas = c;
 			surface = c;
 		}

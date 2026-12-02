@@ -5,6 +5,8 @@ package helder.dom.canvas;
 // *Self methods change it, the others return a new one.
 @:typescript
 class DOMMatrix {
+	// (its script object, once made: a script sees one object for it)
+	@:noCompletion public var script:Dynamic = null;
 	public var a:Float;
 	public var b:Float;
 	public var c:Float;

@@ -328,6 +328,11 @@ class Interop {
 	public static function unwrap(v:Dynamic):Dynamic {
 		if (v == Seed.undefinedValue) return null;
 		if (Std.isOfType(v, JsFunction) && (v : JsFunction).haxe != null) return (v : JsFunction).haxe;
+		// (a script object of helder's: a node's, a web interface's (WebBind), its Haxe object)
+		if (unhost != null) {
+			final x = unhost(v);
+			if (x != null) return x;
+		}
 		return v;
 	}
 

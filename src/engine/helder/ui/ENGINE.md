@@ -669,16 +669,48 @@ on origin/dom before part 5), and tests/typescript's frames.ts (x 8, not
 0: layout, red on origin/dom; with the conformance agent). Next is the web
 shape, its own item.
 
-**One SVG renderer** (taken out of part 4 by the lead, 2026-12-01: an
-engine change, not a move): an SVG image a document through the engine,
-canvas's Svg and SvgBuild then deleted; the engine's agent, with the speed
-work. Owed with it: one colour parser (core's CssColor, which Color and
-Canvas 2D read, and css's CssColors). And with it the document's `<canvas>` as
-an HTMLCanvasElement whose `getContext('2d')` is helder.dom.canvas's
-CanvasRenderingContext2D (canvas/dom moved into dom in part 4; the
-element's wiring an engine change).
+**One SVG renderer: done (2026-12-02).** An SVG image is a document
+through the engine (XmlParser, cascaded alone: its `<style>` sheets,
+style and presentation attributes), drawn by the builder inline `<svg>`
+uses (helder.ui.svg: SvgTree, Svg, SvgCanvas); canvas's Svg and SvgBuild
+deleted (991b6d232; 547 SVGs against the old: 529 the same pixels, 18
+their own sheets now read). Images without a sheet of their own and with
+a viewBox share one cascade, its root style resolved once (2f189b3a4:
+reading the 547 38 -> 17 ms, the old parser's 8). An inline `<svg>` links
+its drawing, not SVG image reading (2a1b897b0, useSvg: the css lane's
+EngineProbe). The document's `<canvas>` an HTMLCanvasElement, its
+`getContext('2d')` helder.dom.canvas's context, shown the next frame,
+linked by use (067e2689a). One colour parser (91452fb61): helder.css's
+syntax layer, CssCalc and the colours in core (src/core/helder/css, the
+same package), Color and Canvas 2D reading through CssColors; core's
+CssColor deleted.
 
-**After it, the web shape one library at a time** (each its own item):
+**The web shape, step 0: web interfaces reached from script without
+hand-written bindings** (agreed with the user, 2026-12-02). One access
+layer, the JS runtime's (helder.typescript.js): compiled TypeScript and,
+one day, a page's scripts run by an interpreter go through it. A web
+interface's binding is made from the Haxe class that implements it when
+compiled (WebBind: its public members as WebIDL's attributes and
+operations, WebIDL's conversions, its constructor where public, one
+script object an object, kept on it), not written member by member as
+`Nodes.hx` is; each group of interfaces has an installer
+`@:world.links("<group>")`, installed where needed (compiled TypeScript:
+by the names a program spells, `Features`; an interpreter: all, or a
+build's `include`). Groups nest and split by size (`canvas`, `css`,
+`css.tables`, `navigator.geolocation`), listed in one place. Still to
+come: a typed path (a lib.dom interface's symbol mapped to the helder
+class implementing it: direct calls, an unchecked cast checked at the
+boundary), World's report on every build following hxmc's reach (a
+TypeScript program's report today counts Seed.main's keep-everything
+list: `canvas` listed where hxmc links none) with each group's why,
+`include`/`exclude` overrides, a runtime error naming a group not linked,
+then `Nodes.hx`'s bindings generated one interface at a time. First
+group: `canvas` (the element's width, height, getContext, toDataURL;
+CanvasRenderingContext2D, Path2D, ImageData, DOMMatrix, CanvasGradient,
+CanvasPattern, TextMetrics).
+
+**After it, the web shape one library at a time** (each its own item, its
+script interfaces made by WebBind from the start):
 `fetch` over the platform HTTP stacks (NSURLSession, WinHTTP, Android's,
 the browser's; TlsSocket where there is none); `crypto.subtle` over the
 system's (CommonCrypto and Security.framework, CNG, libcrypto, Android's,

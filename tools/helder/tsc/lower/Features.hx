@@ -39,6 +39,9 @@ class Features {
 		add("DomOpen", ["setAttribute", "setAttributeNS", "toggleAttribute", "className", "classList", "innerHTML", "outerHTML", "createElement",
 			"createElementNS", "DOMParser", "insertAdjacentHTML", "cssText"]);
 		add("DomClipboard", ["navigator", "ClipboardItem", "ClipboardEvent", "DataTransfer", "writeText", "readText", "clipboardData"]);
+		// (Canvas 2D: a <canvas>'s context and what it draws with, helder.dom.canvas's through WebBind)
+		add("DomCanvas", ["getContext", "toDataURL", "CanvasRenderingContext2D", "Path2D", "ImageData", "DOMMatrix", "CanvasGradient", "CanvasPattern",
+			"TextMetrics"]);
 		add("All", ["globalThis"]);
 		m;
 	};
@@ -76,7 +79,7 @@ class Features {
 			case _:
 		}
 		// (the DOM only where named: a program of globalThis alone links no document)
-		if (groups.exists("All")) return ["All"].concat([for (g in ["Dom", "DomFrames", "DomOpen", "DomClipboard"]) if (groups.exists(g)) g]);
+		if (groups.exists("All")) return ["All"].concat([for (g in ["Dom", "DomFrames", "DomOpen", "DomClipboard", "DomCanvas"]) if (groups.exists(g)) g]);
 		var out = [for (g in groups.keys()) g];
 		out.sort(Reflect.compare);
 		return out;

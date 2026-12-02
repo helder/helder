@@ -8,6 +8,8 @@ import helder.canvas.Path;
 // Path2D, or from SVG path data ("M 10 10 h 80 v 80 Z").
 @:typescript
 class Path2D {
+	// (its script object, once made: a script sees one object for it)
+	@:noCompletion public var script:Dynamic = null;
 	@:noCompletion public final path:Path = new Path();
 
 	public function new(?init:Dynamic) {

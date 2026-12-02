@@ -4,6 +4,8 @@ package helder.dom.canvas;
 // createLinearGradient...), its stops added with CSS colours
 @:typescript
 class CanvasGradient {
+	// (its script object, once made: a script sees one object for it)
+	@:noCompletion public var script:Dynamic = null;
 	@:noCompletion public final gradient:helder.canvas.Gradient;
 
 	@:noCompletion public function new(gradient:helder.canvas.Gradient) {

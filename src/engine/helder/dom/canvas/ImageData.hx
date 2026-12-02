@@ -7,6 +7,8 @@ import haxe.io.Bytes;
 // what it writes there putImageData draws); Haxe reads and writes `bytes`.
 @:typescript
 class ImageData {
+	// (its script object, once made: a script sees one object for it)
+	@:noCompletion public var script:Dynamic = null;
 	public var width(default, null):Int;
 	public var height(default, null):Int;
 	public final colorSpace = "srgb";

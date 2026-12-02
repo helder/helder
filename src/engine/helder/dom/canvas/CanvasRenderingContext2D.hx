@@ -24,6 +24,8 @@ import helder.text.TextLayout;
 // it, so it stays where it was drawn, as the browser's.
 @:typescript
 class CanvasRenderingContext2D {
+	// (its script object, once made: a script sees one object for it)
+	@:noCompletion public var script:Dynamic = null;
 	public var canvas(default, null):Canvas;
 
 	var core:helder.canvas.Painter;

@@ -5,6 +5,8 @@ package helder.dom.canvas;
 // descent, the baselines from textBaseline's
 @:typescript
 class TextMetrics {
+	// (its script object, once made: a script sees one object for it)
+	@:noCompletion public var script:Dynamic = null;
 	public var width(default, null) = 0.0;
 	public var actualBoundingBoxLeft(default, null) = 0.0;
 	public var actualBoundingBoxRight(default, null) = 0.0;

@@ -173,8 +173,18 @@ class Dom {
 		if (Std.isOfType(x, helder.dom.Range.AbstractRange)) return Ranges.object(x);
 		if (Std.isOfType(x, DOMException)) return new JsDom(proto("DOMException"), x);
 		if (Std.isOfType(x, AbortController)) return new JsDom(proto("AbortController"), x);
+		for (r in registered) {
+			final o = r(x);
+			if (o != null) return o;
+		}
 		return x;
 	}
+
+	// (the web interfaces installed by group, WebBind.iface's: an object's script object, null where it is not theirs)
+	static final registered:Array<Dynamic->Null<Dynamic>> = [];
+
+	public static function register(object:Dynamic->Null<Dynamic>)
+		registered.push(object);
 
 	public static function staticList(items:Array<Node>):Dynamic
 		return wrap(@:privateAccess new NodeList(null, items));

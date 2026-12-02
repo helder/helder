@@ -1,0 +1,6 @@
+true true true true
+255,0,0,255
+0,0,255,255 true
+true false 20 10
+TypeError
+30 30 0,0,0,0

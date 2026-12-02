@@ -276,6 +276,8 @@ class Seed {
 
 	public static function libInstallDomClipboard():Void Builtins.installDomClipboard();
 
+	public static function libInstallDomCanvas():Void Builtins.installDomCanvas();
+
 	public static function libTypeofGlobal(name:String):String return Builtins.globals.exists(name) ? typeOf(Builtins.globals.get(name)) : "undefined";
 
 	public static function libTypeofNamespace(ns:Dynamic, name:String):String return Lib.hasOwnKey(ns, name) ? typeOf(Lib.get(ns, name)) : libTypeofGlobal(name);
@@ -667,6 +669,7 @@ class Seed {
 		libInstallDomFrames();
 		libInstallDomOpen();
 		libInstallDomClipboard();
+		libInstallDomCanvas();
 		libTypeofGlobal("Object");
 		libTypeofNamespace(libObject([], []), "x");
 		var o = libObject([], []);

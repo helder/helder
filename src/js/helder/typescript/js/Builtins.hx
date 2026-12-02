@@ -287,6 +287,13 @@ class Builtins {
 		publish();
 	}
 
+	// Canvas 2D: a <canvas>'s context, Path2D, ImageData, DOMMatrix and the rest (WebBind's, from helder.dom.canvas)
+	public static function installDomCanvas() if (once("dom canvas")) {
+		installDom();
+		helder.typescript.js.dom.Canvases.setup();
+		publish();
+	}
+
 	public static function installStructuredClone() if (once("structuredClone")) {
 		globals.set("structuredClone", native("structuredClone", 1, (_, a, _) -> clone(arg(a, 0), new haxe.ds.ObjectMap())));
 		freeze();

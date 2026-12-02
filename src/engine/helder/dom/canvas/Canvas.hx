@@ -108,6 +108,9 @@ class Canvas {
 // A document's <canvas>'s pixels (HTMLCanvasElement): nothing recorded, as
 // an animation draws on it frame after frame
 @:noCompletion class PixelCanvas extends Canvas implements helder.dom.HTMLCanvasElement.CanvasSurface {
+	// (the element it is the pixels of: its context's canvas, as a script sees it)
+	public var element:Null<helder.dom.Element> = null;
+
 	override function make(w:Int, h:Int):helder.canvas.Painter
 		return Canvas.backend(w, h);
 
