@@ -11,8 +11,6 @@ import helder.canvas.Bitmap;
 // after. A frame never waits on one. Where there are no threads
 // (WebAssembly), decoded in place.
 class ImageDecodes {
-	// (the pixels a placeholder has: none yet, its size its file's)
-	public static final PENDING = Bytes.alloc(0);
 
 	// A placeholder of the image's size, its pixels decoded later (done
 	// then, on this thread's loop, with them, or null: not an image); null:
@@ -28,15 +26,16 @@ class ImageDecodes {
 			sys.thread.Thread.create(work);
 		}
 		queue.add({bytes: bytes, done: done, loop: loop});
-		return new Bitmap(size.width, size.height, PENDING);
+		return new Bitmap(size.width, size.height, Bytes.alloc(0));
 		#else
 		return decode(bytes);
 		#end
 	}
 
-	// Whether b is a placeholder, its pixels not decoded yet.
+	// Whether b is a placeholder, its pixels not decoded yet: a size and no pixels (no static to compare with: a
+	// program without images links none of this).
 	public static inline function pending(b:Bitmap):Bool
-		return b.pixels == PENDING;
+		return b.pixels.length == 0 && b.width > 0 && b.height > 0;
 
 	static function decode(bytes:Bytes):Null<Bitmap>
 		return try helder.image.Image.decode(bytes).toBitmap() catch (_:Dynamic) null;

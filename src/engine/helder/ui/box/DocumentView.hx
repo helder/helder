@@ -362,7 +362,8 @@ class DocumentView {
 		tree = BoxTree.of(document, styles, {
 			contexts: options.contexts,
 			counters: options.counters,
-			image: image,
+			// (images where a program can show one, useImages: else none linked)
+			image: imaging == null ? null : images(),
 			svg: svg,
 			shown: shown,
 			sized: sized,
@@ -1276,10 +1277,10 @@ class DocumentView {
 		if (tree != null && tree.root == null && styles != null && document.documentElement != null) {
 			var s = styles.style(document.documentElement);
 			var all = area == null ? [0.0, 0.0, p.width * 1.0, p.height * 1.0] : [area[0], area[1], area[2] - area[0], area[3] - area[1]];
-			Backgrounds.paint(p, s, 0, 0, all[2], all[3], image, all, false, false, false, false, svg);
+			Backgrounds.paint(p, s, 0, 0, all[2], all[3], images(), all, false, false, false, false, svg);
 		}
 		if (order == null) return;
-		var bp = new BoxPainter(fragments, order, image, svg);
+		var bp = new BoxPainter(fragments, order, images(), svg);
 		if (area != null) {
 			if (scope == 0) placedRuns.next();
 			bp.placedRuns = placedRuns;
@@ -1579,8 +1580,18 @@ class DocumentView {
 	// Images shown: an <img>'s, a background's (a program that makes no image element and has its styles
 	// compiled links no decoder): a data: URL's decoded here, the rest by the host's loader (options.image);
 	// SVG images by their text.
+	static var imaging:Null<(DocumentView, String) -> Null<Bitmap>> = null;
+
+	// (its images by URL where a program can show one: none else)
+	function images():String->Null<Bitmap>
+		return imaging == null ? noImage : url -> imaging(this, url);
+
+	static function noImage(_:String):Null<Bitmap>
+		return null;
+
 	@:world.links("images")
 	public static function useImages() {
+		imaging = (v, url) -> v.image(url);
 		rasters = (url, options) -> BoxImages.data(url) != null ? BoxImages.raster(url) : options.image == null ? null : try options.image(url) catch (_:Dynamic) null;
 		pictures = (url, options) -> BoxImages.svg(url, options.load);
 		picker = ImageSource.pick;
