@@ -511,11 +511,15 @@ class DevCommand {
 	}
 
 	// the first frame of a reloaded build
-	@:coroutine public static function measured() {
-		if (timing == null) return;
-		var ms = Math.round((haxe.Timer.stamp() - timing.seen) * 1000), build = timing.build;
+	// (natively: the build's own, which its program's connection took; the web's: the last build's)
+	@:coroutine public static function measured(?t:{seen:Float, build:Int}) {
+		if (t == null) {
+			t = timing;
+			timing = null;
+		}
+		if (t == null) return;
+		var ms = Math.round((haxe.Timer.stamp() - t.seen) * 1000), build = t.build;
 		log(Style.status("reloaded", Ok, 'in ${Style.time(ms)}' + Style.dim(Style.sep() + 'build $build ms')));
-		timing = null;
 		Devtools.reloaded(ms, build);
 	}
 
@@ -526,12 +530,17 @@ class DevCommand {
 		var before = socket, wasHanding = handing;
 		socket = s;
 		handing = false;
+		// (the build this program runs: its first frame says its reload's time; taken now, a build
+		// after it may end before that frame, two edits close together)
+		var mine = timing;
+		timing = null;
 		var r = new Reader(s), line;
 		try while ((line = r.readLine()) != null) {
 			// (Android: an asset's file asked for on a connection of its own: "ok" and the bytes, then the end)
 			if (line.startsWith("asset ")) {
 				if (socket == s) socket = before;
-				// (not the program's connection: the hand-over left as it was)
+				// (not the program's connection: its build's time and hand-over left as they were)
+				timing ??= mine;
 				handing = wasHanding;
 				var f = assetFiles.get(line.substr(6).trim());
 				var b = f != null && FileSystem.exists(f) ? File.getBytes(f) : null;
@@ -545,7 +554,8 @@ class DevCommand {
 			// (Android: a build's library asked for on a connection of its own, the bytes then the end)
 			if (line.startsWith("lib ")) {
 				if (socket == s) socket = before;
-				// (not the program's connection: the hand-over left as it was)
+				// (not the program's connection: its build's time and hand-over left as they were)
+				timing ??= mine;
 				handing = wasHanding;
 				var f = fetchable;
 				if (f != null && f.n == line.substr(4).trim()) s.write(f.bytes, 0, f.bytes.length);
@@ -555,10 +565,17 @@ class DevCommand {
 			var m:Dynamic = try haxe.Json.parse(line) catch (_:Dynamic) null;
 			if (m == null) continue;
 			if (m.jsonrpc != null) {
+				if (m.method == "Runtime.ready") {
+					measured(mine);
+					mine = null;
+				}
 				if (socket == s) Devtools.fromProgram(m, line);
 				continue;
 			}
-			if (m.type == "frame") measured();
+			if (m.type == "frame") {
+				measured(mine);
+				mine = null;
+			}
 			if (m.type == "saved" && socket == s) saved = true;
 		} catch (_:haxe.Exception) {}
 		if (socket == s) {

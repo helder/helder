@@ -66,7 +66,6 @@ class Devtools {
 			broadcast("Log", notification("Log.entry", m.params));
 			return;
 		}
-		if (method == "Runtime.ready") DevCommand.measured();
 		if (method == "Hot.patched") DevCommand.patchFramed(m.params);
 		broadcast(method.substr(0, method.indexOf(".")), line);
 	}

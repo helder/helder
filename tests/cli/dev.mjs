@@ -35,7 +35,10 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 let failures = 0;
 const check = (what, ok, detail = '') => {
 	console.log((ok ? 'ok   ' : 'FAIL ') + what + (ok || !detail ? '' : ': ' + detail));
-	if (!ok) failures++;
+	if (ok) return;
+	failures++;
+	// (what helder dev said last, but the program's counts)
+	if (!process.env.DEV_VERBOSE) for (const l of lines.filter((x) => !/count=\d+$/.test(x)).slice(-12)) console.log('  | ' + l);
 };
 
 fs.rmSync(work, { recursive: true, force: true });
@@ -148,18 +151,19 @@ async function native() {
 	if (hosted) check(`the dev host: the same process (${pids().length} builds)`, pids().length >= 4 && pids().every((p) => p === pids()[0]), pids().join(' '));
 	// (an edit while a build runs: seen after it, built again; the second
 	// written 60 ms after the first, which is seen within 35 ms and built in
-	// about 200)
+	// about 200. Its builds counted, not its reloads: the first build's
+	// program may be replaced before its first frame, which no reload says.
+	// The last build's program then runs: its reload said after it)
 	{
 		await sleep(300);
-		const reloads = () => lines.filter((l) => /^\s*reloaded in/.test(l)).length, r0 = reloads();
-		const again = line(/^v4 count=/);
+		const from = lines.length, after = () => lines.slice(from);
+		const builds = () => after().filter((l) => /^\s*rebuilt in/.test(l)).length;
+		const shown = () => after().findLastIndex((l) => /^\s*reloaded in/.test(l)) > after().findLastIndex((l) => /^\s*rebuilt in/.test(l));
 		edit((s) => s.replace('"v4 count="', '"v4b count="'));
 		await sleep(60);
 		edit((s) => s.replace('"v4b count="', '"v4 count="'));
-		await line(/^v4b count=/, 5000).catch(() => null);
-		await again;
-		for (let i = 0; i < 100 && reloads() < r0 + 2; i++) await sleep(50);
-		check(`an edit while building: built after it (${reloads() - r0} reloads)`, reloads() >= r0 + 2);
+		for (let i = 0; i < 100 && !(builds() >= 2 && shown()); i++) await sleep(50);
+		check(`an edit while building: built after it (${builds()} builds, the last shown)`, builds() >= 2 && shown());
 	}
 	const failed = line(/^\s*failed in/);
 	edit((s) => s.replace('"v4 count="', '"v5 count=" +* broken'));
