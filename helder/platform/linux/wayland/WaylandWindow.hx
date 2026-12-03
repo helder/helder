@@ -1271,7 +1271,7 @@ class WaylandWindow {
 		return null;
 	}
 
-	static function byWindow(win:Null<Window>):Null<WaylandWindow> {
+	static function byWindow(win:Null<helder.core.input.Source>):Null<WaylandWindow> {
 		for (w in open)
 			if (w.owner == win) return w;
 		return null;
