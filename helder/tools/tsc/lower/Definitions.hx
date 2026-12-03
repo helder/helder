@@ -2,7 +2,7 @@ package helder.tools.tsc.lower;
 
 import helder.core.compiler.Kernel;
 import helder.app.asset.AssetCheck;
-import helder.app.dev.KeepDefinition;
+import helder.core.dev.KeepDefinition;
 import helder.core.jobs.JobDefinition;
 import helder.gfx.shader.Ir;
 import helder.gfx.shader.Names;

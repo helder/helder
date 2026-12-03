@@ -1,4 +1,4 @@
-import helder.app.dev.Keep;
+import helder.core.dev.Keep;
 import helder.gfx.*;
 import helder.core.*;
 import helder.app.os.*;
@@ -30,8 +30,8 @@ class DevHostCheck {
 			frames++;
 			if (frames == 10) {
 				// (the window's view: iOS, macOS; the HWND: Windows; the X11 window: Linux)
-				var view = helder.app.dev.Hosted.get(Platform.os() == 2 ? helder.app.dev.Hosted.UI_WINDOW : Platform.os() == 0 ? helder.app.dev.Hosted.X11_WINDOW : helder.app.dev.Hosted.UI_VIEW);
-				Sys.println('DevHostCheck: v$version n=${state.n} pid=${helder.app.dev.Hosted.pid()} view=${haxe.Int64.toStr(view.toI64())} ${device.width}x${device.height}');
+				var view = helder.core.dev.Hosted.get(Platform.os() == 2 ? helder.core.dev.Hosted.UI_WINDOW : Platform.os() == 0 ? helder.core.dev.Hosted.X11_WINDOW : helder.core.dev.Hosted.UI_VIEW);
+				Sys.println('DevHostCheck: v$version n=${state.n} pid=${helder.core.dev.Hosted.pid()} view=${haxe.Int64.toStr(view.toI64())} ${device.width}x${device.height}');
 			}
 		}, e -> {});
 	}

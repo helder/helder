@@ -682,9 +682,9 @@ class Promises {
 		}
 	}
 
-	// A turn's word with helder dev (helder.app.dev.Hot, as helder.app.os.App's loop
+	// A turn's word with helder dev (helder.core.dev.Hot, as helder.app.os.App's loop
 	// has it): false once a reload asked this build to end.
 	public static inline function devTurn():Bool {
-		#if (hxmc.dev && target.name == "hxmc") return helder.app.dev.Hot.poll(); #else return true; #end
+		#if (hxmc.dev && target.name == "hxmc") return helder.core.dev.Hot.poll(); #else return true; #end
 	}
 }

@@ -72,7 +72,7 @@ package with its own README:
 | [parallel](helder/scene/parallel/README.md) | one body over many items, as SIMD lanes, across threads (and, next, the GPU) |
 | [cli](helder/tools/cli/README.md), [pack](helder/tools/pack/README.md), [test](helder/tools/test/README.md) | the `helder` command, APKs and app bundles without an SDK, tests |
 | [headless](helder/tools/headless/README.md) | scripted runs and snapshots |
-| [dev](helder/app/dev/README.md) | live reload, preserved state, logs and inspection |
+| [dev](helder/core/dev/README.md) | live reload, preserved state, logs and inspection |
 | [typescript](helder/tools/tsc/README.md), [compiler](helder/tools/compiler/README.md) | TypeScript and Haxe builds |
 | [native](helder/js/README.md) | native calls and compile-time target checks from TypeScript |
 

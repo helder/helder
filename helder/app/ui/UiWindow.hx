@@ -181,7 +181,7 @@ class UiWindow {
 		windows.push(this);
 		#if (hxmc.dev && !helder.headless)
 		// (the devtools' Ui.capture {file}: the first window's pixels as shown, RGBA8 after its width and height, u32 LE each)
-		if (windows.length == 1) helder.app.dev.Agent.method("Ui.capture", p -> {
+		if (windows.length == 1) helder.core.dev.Agent.method("Ui.capture", p -> {
 			var w = windows.length == 0 ? null : windows[0];
 			var c = w == null ? null : #if !helder.soft w.device != null ? w.device.readShown() : #end null;
 			if (c == null) return null;
@@ -524,7 +524,7 @@ class UiWindow {
 				if (w.device != null) w.device.settle();
 			#end
 			// (dev builds: whether this turn presented a frame, settled above: a patch is shown at one, Literals)
-			#if hxmc.dev helder.app.dev.Hot.drawn = drew; #end
+			#if hxmc.dev helder.core.dev.Hot.drawn = drew; #end
 			if (!drew) App.wait(idleWait);
 		}, e -> for (w in windows.copy()) if (w.window == e.window) w.handle(e));
 	}

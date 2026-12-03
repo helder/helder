@@ -21,7 +21,7 @@ import hxmc.unsafe.*;
 // Close event. A key's text comes from XLookupString (Latin-1, or a Unicode
 // KeySym; no input method yet: compose sequences and IMEs), the wheel
 // from buttons 4 to 7. The scale stays 1. Run by hxmc dev's host
-// (-D hxmc.dev-host: helder.app.dev.Hosted), the connection and the first window
+// (-D hxmc.dev-host: helder.core.dev.Hosted), the connection and the first window
 // are the host's: made by the first build, left by each build that hands
 // over (its input method and contexts closed) and taken by the next, at the
 // size the window has.
@@ -100,22 +100,22 @@ class X11Window {
 		var black = Xlib.XBlackPixel(display, screen);
 		#if hxmc.dev_host
 		// (the host's window, as the last build left it)
-		var kept = helder.app.dev.Hosted.hosted() && open.length == 0 ? helder.app.dev.Hosted.get(helder.app.dev.Hosted.X11_WINDOW) : Ptr.nil();
+		var kept = helder.core.dev.Hosted.hosted() && open.length == 0 ? helder.core.dev.Hosted.get(helder.core.dev.Hosted.X11_WINDOW) : Ptr.nil();
 		if (!kept.isNull()) {
 			id = kept.toI64();
-			var w = haxe.Int64.toInt(helder.app.dev.Hosted.get(helder.app.dev.Hosted.WIDTH).toI64()), h = haxe.Int64.toInt(helder.app.dev.Hosted.get(helder.app.dev.Hosted.HEIGHT).toI64());
+			var w = haxe.Int64.toInt(helder.core.dev.Hosted.get(helder.core.dev.Hosted.WIDTH).toI64()), h = haxe.Int64.toInt(helder.core.dev.Hosted.get(helder.core.dev.Hosted.HEIGHT).toI64());
 			if (w > 0 && h > 0) {
 				width = w;
 				height = h;
 			}
-			Sys.stderr().writeString("helder.app.dev: the host's window 0x" + StringTools.hex(haxe.Int64.toInt(id)) + " (process " + helder.app.dev.Hosted.pid() + ")\n");
+			Sys.stderr().writeString("helder.app.dev: the host's window 0x" + StringTools.hex(haxe.Int64.toInt(id)) + " (process " + helder.core.dev.Hosted.pid() + ")\n");
 		} else {
 			id = Xlib.XCreateSimpleWindow(display, Xlib.XRootWindow(display, screen), 0, 0, width, height, 0, black, black);
-			if (helder.app.dev.Hosted.hosted() && open.length == 0) {
-				helder.app.dev.Hosted.set(helder.app.dev.Hosted.X11_WINDOW, Ptr.ofI64(id));
-				helder.app.dev.Hosted.set(helder.app.dev.Hosted.WIDTH, Ptr.ofI64(width));
-				helder.app.dev.Hosted.set(helder.app.dev.Hosted.HEIGHT, Ptr.ofI64(height));
-				Sys.stderr().writeString("helder.app.dev: the host's window 0x" + StringTools.hex(haxe.Int64.toInt(id)) + " (process " + helder.app.dev.Hosted.pid() + ")\n");
+			if (helder.core.dev.Hosted.hosted() && open.length == 0) {
+				helder.core.dev.Hosted.set(helder.core.dev.Hosted.X11_WINDOW, Ptr.ofI64(id));
+				helder.core.dev.Hosted.set(helder.core.dev.Hosted.WIDTH, Ptr.ofI64(width));
+				helder.core.dev.Hosted.set(helder.core.dev.Hosted.HEIGHT, Ptr.ofI64(height));
+				Sys.stderr().writeString("helder.app.dev: the host's window 0x" + StringTools.hex(haxe.Int64.toInt(id)) + " (process " + helder.core.dev.Hosted.pid() + ")\n");
 			}
 		}
 		#else
@@ -160,8 +160,8 @@ class X11Window {
 		queueLock.release();
 		#if hxmc.dev_host
 		// (handing over: the input context closed, the window left to the next build; another window closed)
-		if (helder.app.dev.Hosted.hosted()) helder.app.dev.Hot.onDispose(() -> if (open.indexOf(this) >= 0) {
-			if (helder.app.dev.Hosted.get(helder.app.dev.Hosted.X11_WINDOW).toI64() == id) {
+		if (helder.core.dev.Hosted.hosted()) helder.core.dev.Hot.onDispose(() -> if (open.indexOf(this) >= 0) {
+			if (helder.core.dev.Hosted.get(helder.core.dev.Hosted.X11_WINDOW).toI64() == id) {
 				queueLock.acquire();
 				open.remove(this);
 				queueLock.release();
@@ -191,10 +191,10 @@ class X11Window {
 		// same display, Mesa's software path by Xlib's own calls)
 		Xlib.XInitThreads();
 		#if hxmc.dev_host
-		display = helder.app.dev.Hosted.hosted() ? helder.app.dev.Hosted.get(helder.app.dev.Hosted.X11_DISPLAY) : Ptr.nil();
+		display = helder.core.dev.Hosted.hosted() ? helder.core.dev.Hosted.get(helder.core.dev.Hosted.X11_DISPLAY) : Ptr.nil();
 		if (display.isNull()) {
 			display = Xlib.XOpenDisplay(Ptr.nil());
-			if (helder.app.dev.Hosted.hosted()) helder.app.dev.Hosted.set(helder.app.dev.Hosted.X11_DISPLAY, display);
+			if (helder.core.dev.Hosted.hosted()) helder.core.dev.Hosted.set(helder.core.dev.Hosted.X11_DISPLAY, display);
 		}
 		#else
 		display = Xlib.XOpenDisplay(Ptr.nil());
@@ -206,7 +206,7 @@ class X11Window {
 			Sys.sleep(0.05);
 			display = Xlib.XOpenDisplay(Ptr.nil());
 			#if hxmc.dev_host
-			if (!display.isNull() && helder.app.dev.Hosted.hosted()) helder.app.dev.Hosted.set(helder.app.dev.Hosted.X11_DISPLAY, display);
+			if (!display.isNull() && helder.core.dev.Hosted.hosted()) helder.core.dev.Hosted.set(helder.core.dev.Hosted.X11_DISPLAY, display);
 			#end
 		}
 		if (display.isNull()) throw "helder.app.os: cannot open the X display (DISPLAY=" + Sys.getEnv("DISPLAY") + ")";
@@ -271,8 +271,8 @@ class X11Window {
 		if (drag != null && drag.window == this) drag.finish(DragOperation.None);
 		#if hxmc.dev_host
 		// (the host's window: left to the next build when handing over, else gone with the host's state)
-		if (helder.app.dev.Hosted.hosted() && helder.app.dev.Hosted.get(helder.app.dev.Hosted.X11_WINDOW).toI64() == id) {
-			if (helder.app.dev.Hosted.handingOver) {
+		if (helder.core.dev.Hosted.hosted() && helder.core.dev.Hosted.get(helder.core.dev.Hosted.X11_WINDOW).toI64() == id) {
+			if (helder.core.dev.Hosted.handingOver) {
 				queueLock.acquire();
 				open.remove(this);
 				queueLock.release();
@@ -281,8 +281,8 @@ class X11Window {
 				if (open.length == 0) handOver();
 				return;
 			}
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.X11_WINDOW, Ptr.nil());
-			if (open.length == 1) helder.app.dev.Hosted.set(helder.app.dev.Hosted.X11_DISPLAY, Ptr.nil());
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.X11_WINDOW, Ptr.nil());
+			if (open.length == 1) helder.core.dev.Hosted.set(helder.core.dev.Hosted.X11_DISPLAY, Ptr.nil());
 		}
 		#end
 		queueLock.acquire();
@@ -865,9 +865,9 @@ class X11Window {
 					if (c.value.width != w.surface.width || c.value.height != w.surface.height) {
 						w.surface.resized(c.value.width, c.value.height);
 						#if hxmc.dev_host
-						if (helder.app.dev.Hosted.hosted() && helder.app.dev.Hosted.get(helder.app.dev.Hosted.X11_WINDOW).toI64() == w.id) {
-							helder.app.dev.Hosted.set(helder.app.dev.Hosted.WIDTH, Ptr.ofI64(c.value.width));
-							helder.app.dev.Hosted.set(helder.app.dev.Hosted.HEIGHT, Ptr.ofI64(c.value.height));
+						if (helder.core.dev.Hosted.hosted() && helder.core.dev.Hosted.get(helder.core.dev.Hosted.X11_WINDOW).toI64() == w.id) {
+							helder.core.dev.Hosted.set(helder.core.dev.Hosted.WIDTH, Ptr.ofI64(c.value.width));
+							helder.core.dev.Hosted.set(helder.core.dev.Hosted.HEIGHT, Ptr.ofI64(c.value.height));
 						}
 						#end
 						e.kind = Resize;

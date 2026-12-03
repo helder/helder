@@ -54,7 +54,7 @@ function tests() {
 		}));
 	});
 	describe("TextLayout, hyphens auto", () -> {
-		var inter = FontFile.parse(helder.app.asset.Embed.bytes("helder/engine/text/fonts/Inter.ttf"));
+		var inter = FontFile.parse(helder.core.Embed.bytes("helder/engine/text/fonts/Inter.ttf"));
 		var set = new FontSet(inter, [], 16);
 		// (each line's text, "-" where a hyphen is shown at its end)
 		function lines(l:TextLayout):Array<String>

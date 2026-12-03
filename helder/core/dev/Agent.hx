@@ -1,10 +1,10 @@
-package helder.app.dev;
+package helder.core.dev;
 
 #if (hxmc.dev && !macro)
 import haxe.Json;
 
 // The program's side of the devtools protocol (README.md here): JSON-RPC
-// 2.0 on helder.app.dev.Hot's connection to `helder dev`, in dev builds only.
+// 2.0 on helder.core.dev.Hot's connection to `helder dev`, in dev builds only.
 // Hot connects, reads the lines and hands the protocol's messages here
 // (Runtime.reload stays Hot's); the agent speaks only when the dev server
 // says it does (HXMC_DEV_PROTOCOL, set by helder dev), else Hot speaks
@@ -31,10 +31,10 @@ class Agent {
 		methods.set(name, f);
 
 	// Hot.init, connected: the hello, when the dev server speaks the protocol
-	@:allow(helder.app.dev.Hot) static function start() {
+	@:allow(helder.core.dev.Hot) static function start() {
 		if (Sys.getEnv("HXMC_DEV_PROTOCOL") != Std.string(PROTOCOL)) return;
 		on = true;
-		methods.set("Runtime.state", _ -> helder.app.dev.Hot.state());
+		methods.set("Runtime.state", _ -> helder.core.dev.Hot.state());
 		methods.set("Log.enable", _ -> {
 			if (trace0 == null) {
 				trace0 = haxe.Log.trace;
@@ -56,11 +56,11 @@ class Agent {
 				name: haxe.macro.Compiler.getDefine("helder.name"),
 				target: target,
 				#if hxmc.dev_host
-				hosted: helder.app.dev.Hosted.hosted(),
+				hosted: helder.core.dev.Hosted.hosted(),
 				#else
 				hosted: false,
 				#end
-				reloaded: helder.app.dev.Hot.reloading,
+				reloaded: helder.core.dev.Hot.reloading,
 			},
 			domains: domains(),
 		});
@@ -80,7 +80,7 @@ class Agent {
 	}
 
 	// a message of the protocol from the dev server (Hot.poll)
-	@:allow(helder.app.dev.Hot) static function receive(m:Dynamic) {
+	@:allow(helder.core.dev.Hot) static function receive(m:Dynamic) {
 		if (m.method == null) return; // (a response: the hello's)
 		var name:String = m.method;
 		var f = methods.get(name);
@@ -108,7 +108,7 @@ class Agent {
 		line(Json.stringify({jsonrpc: "2.0", id: nextId++, method: method, params: params}));
 
 	static function line(s:String)
-		helder.app.dev.Hot.sendLine(s);
+		helder.core.dev.Hot.sendLine(s);
 
 	// (Log enabled) a trace as an entry, not printed: helder dev prints it
 	static function logTrace(v:Dynamic, ?pos:haxe.PosInfos) {
@@ -125,7 +125,7 @@ class Agent {
 	}
 
 	// Hot.dispose: the domains off (the GC's stats too: no report at exit)
-	@:allow(helder.app.dev.Hot) static function dispose() {
+	@:allow(helder.core.dev.Hot) static function dispose() {
 		if (framing) Frames.disable();
 		if (trace0 != null) haxe.Log.trace = trace0;
 		trace0 = null;
@@ -150,7 +150,7 @@ class Agent {
 	public static inline function frame()
 		if (framing) Frames.frame();
 
-	@:allow(helder.app.dev.Frames) static function setFraming(v:Bool)
+	@:allow(helder.core.dev.Frames) static function setFraming(v:Bool)
 		framing = v;
 }
 

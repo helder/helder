@@ -1,4 +1,4 @@
-package helder.app.dev;
+package helder.core.dev;
 
 import haxe.macro.Expr;
 #if macro
@@ -11,7 +11,7 @@ import helder.core.compiler.Kernel;
 // `helder dev` (fast refresh), a definition (helder/tools/compiler/README.md
 // 4; its handler KeepDefinition, TypeScript's helder/app/dev the same):
 //
-//   import helder.app.dev.Keep;
+//   import helder.core.dev.Keep;
 //   var clock = keep("clock", () -> new FixedStep(1 / 60));
 //
 // The key is a string literal, relative to Hot's scope (a component's
@@ -29,7 +29,7 @@ import helder.core.compiler.Kernel;
 		case t: a.error("the initial value is made by a function of no arguments (() => value), not " + haxe.macro.TypeTools.toString(t), init.pos);
 	}
 	var source = haxe.crypto.Md5.encode(haxe.macro.ExprTools.toString(init)).substr(0, 8);
-	return macro @:pos(Context.currentPos()) helder.app.dev.Hot.keepValue($v{slot.key}, $v{HotMacro.hash(t)}, $v{source}, $init);
+	return macro @:pos(Context.currentPos()) helder.core.dev.Hot.keepValue($v{slot.key}, $v{HotMacro.hash(t)}, $v{source}, $init);
 }
 
 #if macro

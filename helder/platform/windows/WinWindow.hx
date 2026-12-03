@@ -107,7 +107,7 @@ class WinWindow {
 		var w = Math.round(width * scale), h = Math.round(height * scale);
 		#if hxmc.dev_host
 		// (hxmc dev's host: the first window as the last build left it, its procedure and its class's this build's)
-		var kept = helder.app.dev.Hosted.hosted() && open.length == 0 ? helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_WINDOW) : Ptr.nil();
+		var kept = helder.core.dev.Hosted.hosted() && open.length == 0 ? helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_WINDOW) : Ptr.nil();
 		if (!kept.isNull()) {
 			hwnd = kept;
 			User32.SetWindowLongPtrW(hwnd, -4, Callback.addr(wndProc)); // GWLP_WNDPROC
@@ -143,10 +143,10 @@ class WinWindow {
 		// window is open's, so that the procedure's WM_NCCALCSIZE is ours: CreateWindowExW's went to DefWindowProc, a caption)
 		if (owner.titlebar == Inset) User32.SetWindowPos(hwnd, Ptr.nil(), 0, 0, 0, 0, 0x20 | 0x1 | 0x2 | 0x4 | 0x10);
 		#if hxmc.dev_host
-		if (helder.app.dev.Hosted.hosted() && open.length == 1) {
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.UI_WINDOW, hwnd);
+		if (helder.core.dev.Hosted.hosted() && open.length == 1) {
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.UI_WINDOW, hwnd);
 			hostWindow();
-		} else if (helder.app.dev.Hosted.hosted()) helder.app.dev.Hot.onDispose(() -> if (open.indexOf(this) >= 0) destroy());
+		} else if (helder.core.dev.Hosted.hosted()) helder.core.dev.Hot.onDispose(() -> if (open.indexOf(this) >= 0) destroy());
 		#end
 		// (shown at the poll after its first frame: Windows' white until the swap chain's first Present not seen)
 		hidden = true;
@@ -164,8 +164,8 @@ class WinWindow {
 	// message reaches this build's code once the host has unloaded it, until
 	// the next build takes the window; the program's other windows closed)
 	function hostWindow() {
-		Sys.stderr().writeString("helder.app.dev: the host's window 0x" + StringTools.hex(haxe.Int64.toInt(hwnd.toI64())) + " (process " + helder.app.dev.Hosted.pid() + ")\n");
-		helder.app.dev.Hot.onDispose(() -> if (open.indexOf(this) >= 0) {
+		Sys.stderr().writeString("helder.app.dev: the host's window 0x" + StringTools.hex(haxe.Int64.toInt(hwnd.toI64())) + " (process " + helder.core.dev.Hosted.pid() + ")\n");
+		helder.core.dev.Hot.onDispose(() -> if (open.indexOf(this) >= 0) {
 			open.remove(this);
 			User32.KillTimer(hwnd, SIZING_TIMER);
 			var def = Arena.scopedValue(a -> Kernel32.GetProcAddress(Kernel32.GetModuleHandleW(a.wstring("user32.dll")), a.cstring("DefWindowProcW")));
@@ -192,7 +192,7 @@ class WinWindow {
 		className = p;
 		#if hxmc.dev_host
 		// (the class an earlier build registered: kept, its procedure set when its window is taken)
-		if (helder.app.dev.Hosted.hosted() && !helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_WINDOW).isNull()) return;
+		if (helder.core.dev.Hosted.hosted() && !helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_WINDOW).isNull()) return;
 		#end
 		Arena.scoped(a -> {
 			var wc = a.make(WNDCLASSEXW);
@@ -237,7 +237,7 @@ class WinWindow {
 		}
 		#if hxmc.dev_host
 		// (handing over: the window left to the next build)
-		if (helder.app.dev.Hosted.handingOver && helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_WINDOW) == hwnd) return;
+		if (helder.core.dev.Hosted.handingOver && helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_WINDOW) == hwnd) return;
 		#end
 		User32.DestroyWindow(hwnd);
 		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")

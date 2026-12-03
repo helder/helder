@@ -43,7 +43,7 @@ function tests() {
 			equals(error(() -> Brotli.all(Bytes.ofHex("0b0080580300"), 16)), "Brotli: data after the stream");
 		});
 		test("the static dictionary: RFC 7932's", () -> {
-			equals(Sha256.make(helder.app.asset.Embed.bytes("helder/core/compress/dictionary.bin")).toHex(), "20e42eb1b511c21806d4d227d07e5dd06877d8ce7b3a817f378f313653f35c70");
+			equals(Sha256.make(helder.core.Embed.bytes("helder/core/compress/dictionary.bin")).toHex(), "20e42eb1b511c21806d4d227d07e5dd06877d8ce7b3a817f378f313653f35c70");
 		});
 		test("a dictionary word left empty by its transform, first in the output: an error or decoded, no read before it", () -> {
 			// (the fuzz's case: text-q9-w10.br, its 25 bytes at 26 repeated; it read the byte before the output's start)

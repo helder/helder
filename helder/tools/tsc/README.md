@@ -51,7 +51,7 @@ Under `helder dev` the build lists the program's files for the watcher
 (`-D helder.typescript.deps`, also when the check failed), tsgo's errors
 come back as the compiler's, at their file, line and columns, and the
 JavaScript event loop answers the dev server between its timers
-(`helder.app.dev.Hot.poll`, as helder.app.os.App's loop does), so a reload swaps the
+(`helder.core.dev.Hot.poll`, as helder.app.os.App's loop does), so a reload swaps the
 new build in. A reload starts the program afresh and its signals where they were, as
 Haxe's (helder.core.graph.Refresh): a signal made by `signal(value)` is kept by
 where it is made (the module, the function or class, the variable; a
@@ -478,7 +478,7 @@ and keymaps").
 its own `runner.d.ts`) is helder.tools.test for `*.test.ts(x)`: its assertions'
 calls are given their file and line as their last argument, as Haxe's
 PosInfos (helder/tools/test/README.md, "TypeScript").
-Their handlers are Haxe's (`helder.app.dev.KeepDefinition`,
+Their handlers are Haxe's (`helder.core.dev.KeepDefinition`,
 `helder.core.jobs.JobDefinition`,
 `helder.app.asset.AssetCheck`).
 

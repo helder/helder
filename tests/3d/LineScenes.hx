@@ -186,7 +186,7 @@ class LineScenes {
 				enc -> r.draw(enc, world, camera);
 			case "text3d":
 				r.use(new Shadows(device, 1024));
-				var font = helder.engine.text.FontFile.parse(helder.app.asset.Embed.bytes("tests/canvas/fonts/DejaVuSans-Bold-canvas.ttf"));
+				var font = helder.engine.text.FontFile.parse(helder.core.Embed.bytes("tests/canvas/fonts/DejaVuSans-Bold-canvas.ttf"));
 				var word = world.node("word");
 				word.position = new Vec3(-0.4, 0.45, 0.3);
 				word.rotation = Quat.fromEuler(0, 0.25, 0);

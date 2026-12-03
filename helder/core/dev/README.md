@@ -5,7 +5,7 @@ to the dev host. It can patch live literals, or reload the program and
 restore its signals.
 
 Use `keep(key, () => initial)` from `helder/app/dev` in TypeScript, or
-`helder.app.dev.Keep.keep` in Haxe, for plain data that should survive a
+`helder.core.dev.Keep.keep` in Haxe, for plain data that should survive a
 reload. The initializer runs on a first build and when its source
 changes. Use a stable key and store numbers, strings, booleans, null,
 arrays or plain objects of those.
@@ -28,7 +28,7 @@ program (agent) ──JSON lines──▶ helder dev ◀──WebSocket── to
 ```
 
 The agent is compiled in dev builds only (`-D hxmc.dev`, which `helder
-dev` adds, as `helder.app.dev.Hot`): a release build has none of it, byte for
+dev` adds, as `helder.core.dev.Hot`): a release build has none of it, byte for
 byte.
 
 ```sh
@@ -221,7 +221,7 @@ last 8 kept; helder.app.dev does not depend on ui.
 
 `Agent` (the dispatch, Runtime and Log), `Frames` (the Frame domain) and
 `GcCounters` (the collector's counters, the one place they are read:
-`hxmc.GcStats`). `helder.app.dev.Hot` holds the
+`hxmc.GcStats`). `helder.core.dev.Hot` holds the
 connection: it hands the agent each message but `Runtime.reload`, calls
 `Agent.turn` and `Agent.frame` at each turn's start and end, and
 `Agent.dispose` before a reload. A library adds a method with

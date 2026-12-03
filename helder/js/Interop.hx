@@ -365,26 +365,26 @@ class Interop {
 	public static function hotSignal(f:Dynamic, key:String, type:String, init:String):Dynamic {
 		#if hxmc.dev
 		var s:helder.core.graph.Signal<Dynamic> = cast unwrap(f);
-		var last:Null<{v:Dynamic, i:String}> = helder.app.dev.Hot.load(key, type);
+		var last:Null<{v:Dynamic, i:String}> = helder.core.dev.Hot.load(key, type);
 		if (last != null && last.i != init) {
-			Sys.stderr().writeString("helder.app.dev: " + helder.app.dev.Hot.path() + (helder.app.dev.Hot.path() == "" ? "" : "/") + key + " reset: its initial value changed\n");
+			Sys.stderr().writeString("helder.app.dev: " + helder.core.dev.Hot.path() + (helder.core.dev.Hot.path() == "" ? "" : "/") + key + " reset: its initial value changed\n");
 			last = null;
 		}
 		if (last != null) @:privateAccess s.node().value = toHaxe(fromTree(last.v));
-		helder.core.graph.Graph.onCleanup(helder.app.dev.Hot.onSnapshot(() -> {
+		helder.core.graph.Graph.onCleanup(helder.core.dev.Hot.onSnapshot(() -> {
 			var tree:Dynamic = try toTree(toJs(s.peek())) catch (e:Dynamic) {
 				Sys.stderr().writeString("helder.app.dev: " + key + " not kept: " + Std.string(e) + "\n");
 				return;
 			}
-			helder.app.dev.Hot.save(key, {v: tree, i: init}, type);
+			helder.core.dev.Hot.save(key, {v: tree, i: init}, type);
 		}));
 		// (its other stores' nodes kept too, under its key in the store's scope)
-		@:privateAccess s.node().copied = (n, store) -> helder.app.dev.Hot.at(store.name, () -> {
-			var last:Null<{v:Dynamic, i:String}> = helder.app.dev.Hot.load(key, type);
+		@:privateAccess s.node().copied = (n, store) -> helder.core.dev.Hot.at(store.name, () -> {
+			var last:Null<{v:Dynamic, i:String}> = helder.core.dev.Hot.load(key, type);
 			if (last != null && last.i == init) n.value = toHaxe(fromTree(last.v));
-			helder.app.dev.Hot.onSnapshot(() -> {
+			helder.core.dev.Hot.onSnapshot(() -> {
 				var tree:Dynamic = try toTree(toJs(n.peek())) catch (_:Dynamic) return;
-				helder.app.dev.Hot.save(key, {v: tree, i: init}, type);
+				helder.core.dev.Hot.save(key, {v: tree, i: init}, type);
 			});
 		});
 		#end
@@ -397,18 +397,18 @@ class Interop {
 	// snapshot when it is data (as hotSignal's). Without -D hxmc.dev, init()'s.
 	public static function hotKeep(init:Dynamic, key:String, type:String, source:String):Dynamic {
 		#if hxmc.dev
-		var last:Null<{v:Dynamic, i:String}> = helder.app.dev.Hot.load(key, type);
+		var last:Null<{v:Dynamic, i:String}> = helder.core.dev.Hot.load(key, type);
 		if (last != null && last.i != source) {
-			Sys.stderr().writeString("helder.app.dev: " + helder.app.dev.Hot.path() + (helder.app.dev.Hot.path() == "" ? "" : "/") + key + " reset: its initial value changed\n");
+			Sys.stderr().writeString("helder.app.dev: " + helder.core.dev.Hot.path() + (helder.core.dev.Hot.path() == "" ? "" : "/") + key + " reset: its initial value changed\n");
 			last = null;
 		}
 		var value:Dynamic = last != null ? fromTree(last.v) : Lib.call(init, Seed.undefinedValue, []);
-		helder.app.dev.Hot.onSnapshot(() -> {
+		helder.core.dev.Hot.onSnapshot(() -> {
 			var tree:Dynamic = try toTree(value) catch (e:Dynamic) {
 				Sys.stderr().writeString("helder.app.dev: " + key + " not kept: " + Std.string(e) + "\n");
 				return;
 			}
-			helder.app.dev.Hot.save(key, {v: tree, i: source}, type);
+			helder.core.dev.Hot.save(key, {v: tree, i: source}, type);
 		});
 		return value;
 		#else

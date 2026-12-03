@@ -160,7 +160,7 @@ class Assets {
 		#if (hxmc.target == "wasm32-wasi")
 		DevWebAssets.asset_register(hxmc.unsafe.Callback.addr(webChanged));
 		#elseif (target.name == "hxmc")
-		helder.app.dev.Agent.method("Assets.changed", p -> {
+		helder.core.dev.Agent.method("Assets.changed", p -> {
 			changed(p.key);
 			return {};
 		});

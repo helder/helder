@@ -965,11 +965,11 @@ The JSON files use [helder's asset bundling](../asset/README.md), with
 catalogues preloaded on the web and a message's readers updated on
 reload under `helder dev`. TypeScript uses `get` with named parameters.
 
-## Fast refresh: `helder.app.dev.Hot`
+## Fast refresh: `helder.core.dev.Hot`
 
 Under `helder dev` (`-D hxmc.dev`) a
 reload is a fresh start of the new build with the old one's state carried
-over by key. `helder.app.dev.Hot` is the public layer state libraries use for it
+over by key. `helder.core.dev.Hot` is the public layer state libraries use for it
 (helder.app.view's signals included): `onSnapshot` and `onDispose`, `save` and
 `load` by key with the type's hash (`typeOf((_ : T))`), `here()` and
 `scope(name, f)` for keys, `keep(key, init)`, `reloading`. The app loop

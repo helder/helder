@@ -147,7 +147,7 @@ class Options {
 			own: [
 				{key: "tree", names: ["--tree"], about: "the ui tree (Ui.getTree), once, each node with where markup wrote it"},
 				{key: "at", names: ["--at"], value: "<file:line[:col]>", about: "the nodes made from that place in the source (Ui.nodesAt), once"},
-				{key: "state", names: ["--state"], about: "the keys helder.app.dev.Hot keeps (Runtime.state), once"},
+				{key: "state", names: ["--state"], about: "the keys helder.core.dev.Hot keeps (Runtime.state), once"},
 				{key: "log", names: ["--log"], about: "the log, then each entry as it comes (the default)"},
 				{key: "frames", names: ["--frames"], about: "the frames' stats, a line per batch"},
 				{key: "port", names: ["--port"], value: "<n>", number: true, about: "helder dev's HTTP port (else bin/dev/devtools.json, from dir or here up)"},

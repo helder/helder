@@ -1,5 +1,7 @@
 package helder.app.dev;
 
+import helder.core.dev.Hot;
+
 // Live literals (dev builds only, -D hxmc.dev): the literals of markup —
 // attributes' values (numbers, strings, colours, lengths, flags), style
 // props, text, the values of a ternary's branches in an attribute, a
@@ -27,7 +29,7 @@ package helder.app.dev;
 // is kept only while the literal's compiled value is the one it replaced
 // (a source changed there wins).
 //
-// Over the devtools protocol (helder.app.dev.Agent), the method
+// Over the devtools protocol (helder.core.dev.Agent), the method
 // `Hot.literals`: `{}` lists the slots, `{set: [{id, value} | {id, source}]}`
 // patches them (value: JSON of the slot's type; source: the literal as
 // written, quotes and all, or a text's raw run) and answers `{set, stale,
@@ -83,7 +85,7 @@ class Literals {
 	static function start() {
 		if (started) return;
 		started = true;
-		helder.app.dev.Agent.method("Hot.literals", call);
+		helder.core.dev.Agent.method("Hot.literals", call);
 		Hot.at("", () -> {
 			var kept:Null<Array<String>> = Hot.load("helder.literals", "helder.literals.1");
 			if (kept != null) {
@@ -160,7 +162,7 @@ class Literals {
 	static function framed() {
 		if (patchedAt < 0 || Hot.drawn == false) return;
 		var ms = Math.round((haxe.Timer.stamp() - patchedAt) * 10000) / 10;
-		helder.app.dev.Agent.notify("Hot.patched", {ms: ms, ids: patchedIds});
+		helder.core.dev.Agent.notify("Hot.patched", {ms: ms, ids: patchedIds});
 		patchedAt = -1;
 		patchedIds = [];
 	}

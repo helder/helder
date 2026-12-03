@@ -434,7 +434,7 @@ class Project {
 			if (d != "" && d != "." && FileSystem.exists(d) && FileSystem.isDirectory(d) && root(d + "/x") == null && !roots.contains(d)) roots.push(d);
 		}
 		var beside = Path.directory(Sys.programPath()) + "/../..";
-		helder = [for (h in [".", "node_modules/helder", beside]) Roots.find(h, "helder/app/dev/Hot.hx")].filter(r -> r != null)[0] ?? "src";
+		helder = [for (h in [".", "node_modules/helder", beside]) Roots.find(h, "helder/core/dev/Hot.hx")].filter(r -> r != null)[0] ?? "src";
 	}
 
 	static function clean(p:String):String {

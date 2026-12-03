@@ -506,7 +506,7 @@ class Brotli {
 	// (Embed's: Asset.embed would link Asset, whose loads are helder.core.async's,
 	// into every program that reads a font, a page's too: tests/web/links.mjs)
 	static function dictionary():Bytes {
-		if (words == null) words = helder.app.asset.Embed.bytes("helder/core/compress/dictionary.bin");
+		if (words == null) words = helder.core.Embed.bytes("helder/core/compress/dictionary.bin");
 		return words;
 	}
 

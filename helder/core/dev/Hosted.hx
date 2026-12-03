@@ -1,4 +1,4 @@
-package helder.app.dev;
+package helder.core.dev;
 
 #if (hxmc.dev_host && !macro)
 import hxmc.Platform;

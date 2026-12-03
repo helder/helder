@@ -72,7 +72,7 @@ class Render {
 		var d = helder.core.graph.Graph.root(dispose -> {
 			#if hxmc.dev
 			// (hxmc dev: its roots' cleanups, their windows' closing, run before the next build starts)
-			helder.core.graph.Graph.onCleanup(helder.app.dev.Hot.onDispose(dispose));
+			helder.core.graph.Graph.onCleanup(helder.core.dev.Hot.onDispose(dispose));
 			#end
 			helder.core.graph.Graph.untrack(() -> values(content));
 			dispose;

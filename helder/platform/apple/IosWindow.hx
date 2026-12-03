@@ -115,10 +115,10 @@ class IosWindow {
 		size = LibC.malloc(16);
 		#if hxmc.dev_host
 		// (hxmc dev's host: the window, its controller and view as the last build left them)
-		var kept = helder.app.dev.Hosted.hosted() ? helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_VIEW) : Ptr.nil();
+		var kept = helder.core.dev.Hosted.hosted() ? helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_VIEW) : Ptr.nil();
 		if (!kept.isNull()) {
-			window = helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_WINDOW);
-			controller = helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_CONTROLLER);
+			window = helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_WINDOW);
+			controller = helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_CONTROLLER);
 			view = kept;
 			layer = Msg.id(view, ObjC.sel("layer"));
 		} else {
@@ -133,10 +133,10 @@ class IosWindow {
 		Msg.vPtr(controller, ObjC.sel("setView:"), view);
 		Msg.vPtr(window, ObjC.sel("setRootViewController:"), controller);
 		#if hxmc.dev_host
-		if (helder.app.dev.Hosted.hosted()) {
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.UI_WINDOW, window);
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.UI_CONTROLLER, controller);
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.UI_VIEW, view);
+		if (helder.core.dev.Hosted.hosted()) {
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.UI_WINDOW, window);
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.UI_CONTROLLER, controller);
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.UI_VIEW, view);
 		}
 		}
 		#end
@@ -692,7 +692,7 @@ class IosWindow {
 		}
 		#if hxmc.dev_host
 		// (handing over: the window, its controller and view left to the next build)
-		if (helder.app.dev.Hosted.handingOver && helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_VIEW) == view) {
+		if (helder.core.dev.Hosted.handingOver && helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_VIEW) == view) {
 			LibC.free(size);
 			return;
 		}

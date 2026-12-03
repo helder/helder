@@ -16,7 +16,7 @@ class Cards {
 			var w = CssCascade.themed(doc, []).computed(doc.getElementsByTagName("div").item(0)).text("width");
 			if (w != last) Sys.println('cards: width ${last = w}');
 			#if hxmc.dev
-			helder.app.dev.Hot.framed();
+			helder.core.dev.Hot.framed();
 			#end
 			Async.delay(0.1);
 		});
@@ -25,7 +25,7 @@ class Cards {
 	// (the dev server's messages: false once this build handed over)
 	static function alive():Bool {
 		#if hxmc.dev
-		return helder.app.dev.Hot.poll();
+		return helder.core.dev.Hot.poll();
 		#else
 		return true;
 		#end

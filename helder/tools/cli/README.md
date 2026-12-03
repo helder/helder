@@ -789,7 +789,7 @@ build time.
   and a later build sends its library alone: `{"type":"reload",
   "snapshot":"-","fetch":"<n>"}`, the app asks for `lib <n>` on a
   connection of its own, writes it into its files and hands over to it in
-  the same process (`helder.app.dev.Hot`, `helder.platform.android.Activity`); its
+  the same process (`helder.core.dev.Hot`, `helder.platform.android.Activity`); its
   output is logcat's. The simulator's app gets `HXMC_DEV` and
   `HXMC_DEV_SNAPSHOT` (simctl's `SIMCTL_CHILD_`), a later build is a dylib
   (`-D hxmc.shared`) it loads from this machine's files; its output is
@@ -801,7 +801,7 @@ build time.
 ## The dev loop
 
 Ported from @hxmc/cli's `dev.mjs`, and speaking the same protocol to the
-program (`helder.app.dev.Hot`, `helder.app.os.App`'s client, the page):
+program (`helder.core.dev.Hot`, `helder.app.os.App`'s client, the page):
 
 - the compiler is a resident compilation server (`--server-connect`, a
   request at a time on one connection), each change's files invalidated
@@ -1072,7 +1072,7 @@ console (`TERM=linux`) gets ASCII too.
 
 ## The devtools' relay
 
-`helder dev` speaks the devtools protocol (helder/app/dev/README.md)
+`helder dev` speaks the devtools protocol (helder/core/dev/README.md)
 with a program built with its agent: the program is started with
 `HXMC_DEV_PROTOCOL=1` and says `Runtime.hello`, a reload is a
 `Runtime.reload` request answered once the snapshot is saved

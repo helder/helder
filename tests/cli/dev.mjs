@@ -1,5 +1,5 @@
 // `helder dev` without a window or a browser (the cli lane):
-// - native: tests/cli/tally (a console program whose count helder.app.dev.Hot
+// - native: tests/cli/tally (a console program whose count helder.core.dev.Hot
 //   keeps) copied into the work directory; edits reload it with its count
 //   (on Linux in the dev host: the same process), a broken edit keeps the
 //   last good build running, the fix applies;

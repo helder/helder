@@ -8,7 +8,7 @@ import haxe.macro.Expr;
 // keeps across builds (Android's activity glue: helder.platform.android.Activity,
 // AndroidWindow): each static variable of a plain type (Ptr, Int, Int64,
 // Bool), not inline, becomes a property stored in the host's state block
-// (helder.app.dev.Hosted) at its slot, from base on, so that every build loaded
+// (helder.core.dev.Hosted) at its slot, from base on, so that every build loaded
 // into the process reads and writes the same ones: the first build's
 // callbacks (the activity's, on the UI thread) and the running build's
 // program thread. Their initial values must be zero (the block starts
@@ -62,7 +62,7 @@ class HostedMacro {
 				case _: "";
 			}
 			var get:Expr, set:Expr;
-			var at = macro helder.app.dev.Hosted.block();
+			var at = macro helder.core.dev.Hosted.block();
 			switch name {
 				case "Ptr":
 					get = macro hxmc.unsafe.Mem.getPtr($at, $v{off});

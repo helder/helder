@@ -1095,7 +1095,7 @@ class MetalBackend {
 		Runtime.objc_release(queue);
 		#if hxmc.dev_host
 		// (handing over: the layer keeps its device and its last frame for the next build)
-		if (!layer.isNull() && !helder.app.dev.Hosted.handingOver) Msg.vPtr(layer, ObjC.sel("setDevice:"), Ptr.nil());
+		if (!layer.isNull() && !helder.core.dev.Hosted.handingOver) Msg.vPtr(layer, ObjC.sel("setDevice:"), Ptr.nil());
 		#else
 		if (!layer.isNull()) Msg.vPtr(layer, ObjC.sel("setDevice:"), Ptr.nil());
 		#end

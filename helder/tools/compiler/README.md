@@ -378,7 +378,7 @@ value itself.
 | `keep(key, () => initial)` | a key literal and an initialiser | Generates a dev-reload slot, replacing `Hot.keep` and `Hot.save`. |
 
 As built (step 4):
-- `keep` is `helder.app.dev.Keep`'s in Haxe, `helder/app/dev`'s in TS:
+- `keep` is `helder.core.dev.Keep`'s in Haxe, `helder/app/dev`'s in TS:
   `keep(key, () => initial)`, a key literal and a function of no
   arguments (rejected otherwise, with the same diagnostic in both
   languages: a key that is not static or empty, an initialiser that takes

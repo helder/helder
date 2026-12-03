@@ -180,7 +180,7 @@ class AndroidWindow {
 		Activity.router = Ptr.nil();
 		#if hxmc.dev_host
 		// (handing over to the next build: the activity goes on)
-		if (helder.app.dev.Hosted.handingOver) return;
+		if (helder.core.dev.Hosted.handingOver) return;
 		#end
 		// (a constant test: kept by reflection, a method of this class is lowered
 		// on the other targets too, and libandroid stays out of their links)

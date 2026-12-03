@@ -265,13 +265,13 @@ class D3D11Backend {
 		compose = false;
 		#if hxmc.dev_host
 		// (the host keeps the swap chain, not a composition of this build's)
-		if (helder.app.dev.Hosted.hosted()) composed = false;
+		if (helder.core.dev.Hosted.hosted()) composed = false;
 		// (hxmc dev's host: the device, its context and the window's swap chain as the last build left them)
-		var keptDevice = surface.kind == Win32 && helder.app.dev.Hosted.hosted() ? helder.app.dev.Hosted.get(helder.app.dev.Hosted.D3D_DEVICE) : Ptr.nil();
+		var keptDevice = surface.kind == Win32 && helder.core.dev.Hosted.hosted() ? helder.core.dev.Hosted.get(helder.core.dev.Hosted.D3D_DEVICE) : Ptr.nil();
 		if (!keptDevice.isNull()) {
 			device = keptDevice;
-			context = helder.app.dev.Hosted.get(helder.app.dev.Hosted.D3D_CONTEXT);
-			swapChain = helder.app.dev.Hosted.get(helder.app.dev.Hosted.D3D_SWAP_CHAIN);
+			context = helder.core.dev.Hosted.get(helder.core.dev.Hosted.D3D_CONTEXT);
+			swapChain = helder.core.dev.Hosted.get(helder.core.dev.Hosted.D3D_SWAP_CHAIN);
 			paced();
 			shaderModel = ID3D11Device.GetFeatureLevel(device) >= D3D.FEATURE_LEVEL_11_0 ? "_5_0" : "_4_0";
 			if (Sys.getEnv("HXMC_GFX_D3D11_NO_OFFSETS") != "1") offsetting();
@@ -299,10 +299,10 @@ class D3D11Backend {
 		if (surface.kind == Win32) {
 			createSwapChain(composed);
 			#if hxmc.dev_host
-			if (helder.app.dev.Hosted.hosted()) {
-				helder.app.dev.Hosted.set(helder.app.dev.Hosted.D3D_DEVICE, device);
-				helder.app.dev.Hosted.set(helder.app.dev.Hosted.D3D_CONTEXT, context);
-				helder.app.dev.Hosted.set(helder.app.dev.Hosted.D3D_SWAP_CHAIN, swapChain);
+			if (helder.core.dev.Hosted.hosted()) {
+				helder.core.dev.Hosted.set(helder.core.dev.Hosted.D3D_DEVICE, device);
+				helder.core.dev.Hosted.set(helder.core.dev.Hosted.D3D_CONTEXT, context);
+				helder.core.dev.Hosted.set(helder.core.dev.Hosted.D3D_SWAP_CHAIN, swapChain);
 			}
 			#end
 		} else {
@@ -1647,7 +1647,7 @@ class D3D11Backend {
 		Com.release(target);
 		#if hxmc.dev_host
 		// (handing over: the swap chain, the context and the device left to the next build)
-		var keep = helder.app.dev.Hosted.handingOver && helder.app.dev.Hosted.get(helder.app.dev.Hosted.D3D_DEVICE) == device;
+		var keep = helder.core.dev.Hosted.handingOver && helder.core.dev.Hosted.get(helder.core.dev.Hosted.D3D_DEVICE) == device;
 		if (!latency.isNull()) hxmc.unsafe.Win32.CloseHandle(latency);
 		if (!keep) {
 			if (composition != null) composition.dispose();

@@ -1,6 +1,6 @@
 package helder.tools.dev;
 
-import helder.app.dev.HostState;
+import helder.core.dev.HostState;
 
 import hxmc.Platform;
 
@@ -8,7 +8,7 @@ import hxmc.unsafe.*;
 
 // The dev host (helder dev natively, no reloads): one process
 // for the whole session, which loads each build of the program as a shared
-// library and runs it (helder.app.dev.Hosted). It knows nothing of windows or
+// library and runs it (helder.core.dev.Hosted). It knows nothing of windows or
 // GPUs: it keeps a state block that the builds hand over to each other (the
 // window, the GPU context and surface, the display connection, made by the
 // first build and kept by the host's process), and the libraries loaded.
@@ -21,7 +21,7 @@ import hxmc.unsafe.*;
 // on Windows (.dll). What a build gave the system that calls its code (a
 // window procedure, an Objective-C class's methods, UI Automation
 // providers, child windows) is taken back or handed on at its dispose
-// (helder.app.dev.Hot.onDispose: WinWindow, MacWindow, UiWindow), before
+// (helder.core.dev.Hot.onDispose: WinWindow, MacWindow, UiWindow), before
 // the host closes it. Built once and cached by `helder dev`
 // (helder.tools.cli.DevCommand; -D hxmc.libc=glibc on Linux).
 @:hxmc.unsafe(gc)

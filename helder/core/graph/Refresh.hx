@@ -6,7 +6,7 @@ import haxe.macro.Expr;
 #end
 
 // Fast refresh for helder.app.view under `helder dev` (-D hxmc.dev),
-// written on helder.app.dev.Hot's public calls only, as any state library would
+// written on helder.core.dev.Hot's public calls only, as any state library would
 // be. A signal's key is the static place it is made (HotMacro.here: the
 // type, the function, the variable it is assigned to) inside the scope of
 // the component instance making it: the markup macro runs each component
@@ -37,14 +37,14 @@ class Refresh {
 			case TFun(_, _): return made;
 			case _:
 		}
-		var key = helder.app.dev.HotMacro.here(Context.currentPos());
-		var type = helder.app.dev.HotMacro.hash(t);
+		var key = helder.core.dev.HotMacro.here(Context.currentPos());
+		var type = helder.core.dev.HotMacro.hash(t);
 		// (a value whose type is not known yet: the type expected, `var s:Signal<Array<String>> = signal([])`)
 		if (type == "") {
 			var expected = Context.getExpectedType();
 			if (expected != null)
 				switch Context.follow(expected) {
-					case TAbstract(_.get() => {pack: ["helder", "core", "graph"], name: "Signal"}, [p]): type = helder.app.dev.HotMacro.hash(p);
+					case TAbstract(_.get() => {pack: ["helder", "core", "graph"], name: "Signal"}, [p]): type = helder.core.dev.HotMacro.hash(p);
 					case _:
 				}
 		}
@@ -79,21 +79,21 @@ class Refresh {
 	// reset each build; saved on each snapshot
 	public static function kept<T>(s:helder.core.graph.Signal<T>, key:String, type:String, init:String, reset:Bool):helder.core.graph.Signal<T> {
 		// (boxed: a null value is kept too; with the initial value's hash)
-		var last:Null<{v:T, ?i:String}> = helder.app.dev.Hot.load(key, type);
+		var last:Null<{v:T, ?i:String}> = helder.core.dev.Hot.load(key, type);
 		if (last != null && reset) last = null;
 		if (last != null && last.i != null && last.i != init) {
-			var line = "helder.app.dev: " + helder.app.dev.Hot.path() + (helder.app.dev.Hot.path() == "" ? "" : "/") + key + " reset: its initial value changed";
+			var line = "helder.app.dev: " + helder.core.dev.Hot.path() + (helder.core.dev.Hot.path() == "" ? "" : "/") + key + " reset: its initial value changed";
 			Sys.stderr().writeString(line + "\n");
 			last = null;
 		}
 		// (set before anything reads it: its value from the start)
 		if (last != null) @:privateAccess s.node().value = last.v;
-		helder.core.graph.Graph.onCleanup(helder.app.dev.Hot.onSnapshot(() -> helder.app.dev.Hot.save(key, {v: s.peek(), i: init}, type)));
+		helder.core.graph.Graph.onCleanup(helder.core.dev.Hot.onSnapshot(() -> helder.core.dev.Hot.save(key, {v: s.peek(), i: init}, type)));
 		// (its other stores' nodes kept too, under its key in the store's scope)
-		@:privateAccess if (!reset) s.node().copied = (n, store) -> helder.app.dev.Hot.at(store.name, () -> {
-			var last:Null<{v:T, ?i:String}> = helder.app.dev.Hot.load(key, type);
+		@:privateAccess if (!reset) s.node().copied = (n, store) -> helder.core.dev.Hot.at(store.name, () -> {
+			var last:Null<{v:T, ?i:String}> = helder.core.dev.Hot.load(key, type);
 			if (last != null && last.i == init) n.value = last.v;
-			helder.app.dev.Hot.onSnapshot(() -> helder.app.dev.Hot.save(key, {v: n.peek(), i: init}, type));
+			helder.core.dev.Hot.onSnapshot(() -> helder.core.dev.Hot.save(key, {v: n.peek(), i: init}, type));
 		});
 		return s;
 	}

@@ -32,7 +32,7 @@ class IosApp {
 	#if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64") @:hxmc.export("hxmc_ui_main") #end
 	static function main():Void {
 		#if hxmc.dev_host
-		helder.app.dev.Hosted.block();
+		helder.core.dev.Hosted.block();
 		#end
 		var cls = Runtime.objc_allocateClassPair(ObjC.cls("UIResponder"), Mem.cstr("HxmcAppDelegate"), 0);
 		Runtime.class_addMethod(cls, ObjC.sel("application:didFinishLaunchingWithOptions:"), Callback.addr(didFinishLaunching), Mem.cstr("B@:@@"));
@@ -60,10 +60,10 @@ class IosApp {
 		Mem.call0(Mem.sym("hx_main_body"));
 		#if hxmc.dev_host
 		// (hxmc dev: handed over: the next build's dylib loaded and run here, on the main thread, inside UIKit's loop)
-		while (Mem.getU8(helder.app.dev.Hosted.block(), helder.app.dev.HostState.NEXT) != 0) {
-			var path = LibC.malloc(helder.app.dev.HostState.NEXT_BYTES);
-			LibC.memcpy(path, helder.app.dev.Hosted.block().add(helder.app.dev.HostState.NEXT), helder.app.dev.HostState.NEXT_BYTES);
-			Mem.setI8(helder.app.dev.Hosted.block(), helder.app.dev.HostState.NEXT, 0);
+		while (Mem.getU8(helder.core.dev.Hosted.block(), helder.core.dev.HostState.NEXT) != 0) {
+			var path = LibC.malloc(helder.core.dev.HostState.NEXT_BYTES);
+			LibC.memcpy(path, helder.core.dev.Hosted.block().add(helder.core.dev.HostState.NEXT), helder.core.dev.HostState.NEXT_BYTES);
+			Mem.setI8(helder.core.dev.Hosted.block(), helder.core.dev.HostState.NEXT, 0);
 			var lib = Posix.dlopen(path, 2); // (RTLD_NOW)
 			LibC.free(path);
 			if (lib.isNull()) {
@@ -72,7 +72,7 @@ class IosApp {
 			}
 			var slot = Posix.dlsym(lib, Mem.cstr("hxmc_dev_state")), run = Posix.dlsym(lib, Mem.cstr("hxmc_dev_run"));
 			if (slot.isNull() || run.isNull()) break;
-			Mem.setPtr(slot, 0, helder.app.dev.Hosted.block());
+			Mem.setPtr(slot, 0, helder.core.dev.Hosted.block());
 			HostedRun.run(run, 1);
 		}
 		#end

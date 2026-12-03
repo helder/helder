@@ -338,7 +338,7 @@ class App {
 	static function turnOnce(onFrame:Void->Void, onEvent:Event->Void):Bool {
 		#if hxmc.dev
 		// (hxmc dev: the dev server's messages; a build that handed over ends here)
-		if (!helder.app.dev.Hot.poll()) running = false;
+		if (!helder.core.dev.Hot.poll()) running = false;
 		#end
 		#if helder.headless
 		// (a headless run: the script's events, then a frame at the run's virtual time, its outputs taken)
@@ -362,7 +362,7 @@ class App {
 			onFrame();
 			if (!helder.platform.headless.Headless.run.framed()) running = false;
 		}
-		#if hxmc.dev helder.app.dev.Hot.framed(); #end return true; // (a dev build's frame: helder.app.dev.Literals' patches)
+		#if hxmc.dev helder.core.dev.Hot.framed(); #end return true; // (a dev build's frame: helder.app.dev.Literals' patches)
 		#end
 		// (the last window closed, and the app said it goes on: told once, the loop turning on without windows, the
 		// system's events read as ever)
@@ -448,7 +448,7 @@ class App {
 		if (Platform.os() == 1 && OsThread.program != 0) OsThread.run(popMain);
 		#end
 		#if hxmc.dev
-		helder.app.dev.Hot.framed();
+		helder.core.dev.Hot.framed();
 		#end
 		return true;
 	}

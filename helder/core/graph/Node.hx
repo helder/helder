@@ -655,11 +655,11 @@ class Node<T> extends Owner implements Read.Reader<T> {
 
 	function call():Dynamic {
 		var arg = kind == COMPUTED ? current() : value;
-		if (hotPath == null) return helder.app.dev.Hot.scope("$c", () -> {
-			hotPath = helder.app.dev.Hot.path();
+		if (hotPath == null) return helder.core.dev.Hot.scope("$c", () -> {
+			hotPath = helder.core.dev.Hot.path();
 			fn(arg);
 		});
-		return helder.app.dev.Hot.at(hotPath, () -> fn(arg));
+		return helder.core.dev.Hot.at(hotPath, () -> fn(arg));
 	}
 	#else
 	inline function call():Dynamic
@@ -804,7 +804,7 @@ class Node<T> extends Owner implements Read.Reader<T> {
 		}
 		if (parent != null && parent.handle(e)) return;
 		if (kind == EFFECT && onFailure == null) {
-			trace('helder.app.view: an effect failed, its run skipped: $e');
+			trace('helder.core.graph: an effect failed, its run skipped: $e');
 			return;
 		}
 		Scheduler.failed(exception(e));
@@ -934,7 +934,7 @@ class Node<T> extends Owner implements Read.Reader<T> {
 		#if hxmc.dev
 		// (hxmc dev: in its compute's scope, what it makes keyed as there: helder.core.graph.Refresh)
 		// (an Exception caught, a thrown string wrapped: Errors.kept reads its stack)
-		var c = try (hotPath == null ? apply(value, prev) : helder.app.dev.Hot.at(hotPath, () -> apply(value, prev))) catch (e:haxe.Exception) {
+		var c = try (hotPath == null ? apply(value, prev) : helder.core.dev.Hot.at(hotPath, () -> apply(value, prev))) catch (e:haxe.Exception) {
 		#else
 		var c = try apply(value, prev) catch (e:haxe.Exception) {
 		#end

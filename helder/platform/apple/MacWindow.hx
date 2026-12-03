@@ -89,13 +89,13 @@ class MacWindow {
 		rect.value.size.height = height;
 		#if hxmc.dev_host
 		// (hxmc dev's host: the first window, its views and layer as the last build left them)
-		var kept = helder.app.dev.Hosted.hosted() && open.length == 0 ? helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_WINDOW) : Ptr.nil();
+		var kept = helder.core.dev.Hosted.hosted() && open.length == 0 ? helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_WINDOW) : Ptr.nil();
 		if (!kept.isNull()) {
 			window = kept;
-			textView = helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_CONTROLLER);
-			view = helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_VIEW);
+			textView = helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_CONTROLLER);
+			view = helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_VIEW);
 			Msg.vBool(textView, ObjC.sel("setHidden:"), true);
-			layer = helder.app.dev.Hosted.get(helder.app.dev.Hosted.MAC_LAYER);
+			layer = helder.core.dev.Hosted.get(helder.core.dev.Hosted.MAC_LAYER);
 			var t = ObjC.str(title);
 			Msg.vPtr(window, ObjC.sel("setTitle:"), t);
 			ObjC.release(t);
@@ -161,11 +161,11 @@ class MacWindow {
 		}
 		open.push(this);
 		#if hxmc.dev_host
-		if (helder.app.dev.Hosted.hosted() && open.length == 1) {
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.UI_WINDOW, window);
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.UI_CONTROLLER, textView);
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.UI_VIEW, view);
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.MAC_LAYER, layer);
+		if (helder.core.dev.Hosted.hosted() && open.length == 1) {
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.UI_WINDOW, window);
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.UI_CONTROLLER, textView);
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.UI_VIEW, view);
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.MAC_LAYER, layer);
 		}
 		#end
 		measure();
@@ -229,7 +229,7 @@ class MacWindow {
 		#if hxmc.dev_host
 		// (hxmc dev: the classes an earlier build made, their methods this build's; its delegate)
 		var made = Runtime.objc_getClass(Mem.cstr("HxmcWindowDelegate"));
-		if (!made.isNull() && helder.app.dev.Hosted.hosted()) {
+		if (!made.isNull() && helder.core.dev.Hosted.hosted()) {
 			mode = ObjC.str("kCFRunLoopDefaultMode");
 			Runtime.class_replaceMethod(made, ObjC.sel("windowShouldClose:"), Callback.addr(shouldClose), Mem.cstr("c@:@"));
 			Runtime.class_replaceMethod(made, ObjC.sel("windowDidResize:"), Callback.addr(didResize), Mem.cstr("v@:@"));
@@ -247,7 +247,7 @@ class MacWindow {
 		Runtime.class_replaceMethod(made, ObjC.sel("performDragOperation:"), Callback.addr(performDrag), Mem.cstr("c@:@"));
 			Runtime.class_replaceMethod(made, ObjC.sel("application:openURLs:"), Callback.addr(openURLs), Mem.cstr("v@:@@"));
 			Runtime.class_replaceMethod(made, ObjC.sel("getURL:withReply:"), Callback.addr(getURL), Mem.cstr("v@:@@"));
-			delegate = helder.app.dev.Hosted.get(helder.app.dev.Hosted.MAC_DELEGATE);
+			delegate = helder.core.dev.Hosted.get(helder.core.dev.Hosted.MAC_DELEGATE);
 			var t = Runtime.objc_getClass(Mem.cstr("HxmcTextView"));
 			Runtime.class_replaceMethod(t, ObjC.sel("insertText:replacementRange:"), Callback.addr(insertText), Mem.cstr("v@:@{_NSRange=QQ}"));
 			Runtime.class_replaceMethod(t, ObjC.sel("insertText:"), Callback.addr(insertText), Mem.cstr("v@:@"));
@@ -289,7 +289,7 @@ class MacWindow {
 		Msg.vPtrPtrIntInt(Msg.id(ObjC.cls("NSAppleEventManager"), ObjC.sel("sharedAppleEventManager")), ObjC.sel("setEventHandler:andSelector:forEventClass:andEventID:"),
 			delegate, ObjC.sel("getURL:withReply:"), 0x4755524C, 0x4755524C);
 		#if hxmc.dev_host
-		if (helder.app.dev.Hosted.hosted()) helder.app.dev.Hosted.set(helder.app.dev.Hosted.MAC_DELEGATE, delegate);
+		if (helder.core.dev.Hosted.hosted()) helder.core.dev.Hosted.set(helder.core.dev.Hosted.MAC_DELEGATE, delegate);
 		#end
 		menus();
 		// (an NSRange by value after the text: not read)
@@ -386,7 +386,7 @@ class MacWindow {
 			rememberDragEvent(Ptr.nil());
 			#if hxmc.dev_host
 			// (handing over: the window, its views and layer left to the next build)
-			if (helder.app.dev.Hosted.handingOver && helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_WINDOW) == window) {
+			if (helder.core.dev.Hosted.handingOver && helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_WINDOW) == window) {
 				LibC.free(rect);
 				LibC.free(size);
 				return;

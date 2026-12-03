@@ -229,13 +229,13 @@ class Entry {
 	function finish() {
 		manifest = Manifest.find(root);
 		if (manifest != null) config = Manifest.load(manifest) else deprecated = Manifest.legacy(config);
-		helder = Lambda.find(classPaths, c -> FileSystem.exists('$c/helder/app/dev/Hot.hx'));
+		helder = Lambda.find(classPaths, c -> FileSystem.exists('$c/helder/core/dev/Hot.hx'));
 		if (helder == null) {
 			// (the CLI's own checkout: bin/cli/helder; else HELDER_SRC, helder's
 			// own directory or a root of it, as a program built from it says)
 			var env = Sys.getEnv("HELDER_SRC");
-			var found = Roots.find(Path.directory(Sys.programPath()) + "/../..", "helder/app/dev/Hot.hx")
-				?? (env == null || env == "" ? null : Roots.find(Roots.home(env) ?? env, "helder/app/dev/Hot.hx"));
+			var found = Roots.find(Path.directory(Sys.programPath()) + "/../..", "helder/core/dev/Hot.hx")
+				?? (env == null || env == "" ? null : Roots.find(Roots.home(env) ?? env, "helder/core/dev/Hot.hx"));
 			if (found == null) throw "no helder library: add helder to package.json's dependencies";
 			helder = found;
 			for (c in Roots.roots(helder)) add(c);

@@ -1,9 +1,9 @@
-package helder.app.dev;
+package helder.core.dev;
 
 import helder.core.compiler.Kernel;
 
 // keep(key, () -> initial)'s handler (helder/tools/compiler/README.md 4), the
-// same for both languages (Haxe's helder.app.dev.Keep, TypeScript's helder/app/dev):
+// same for both languages (Haxe's helder.core.dev.Keep, TypeScript's helder/app/dev):
 // its arguments, a key literal and a function of no arguments making the
 // initial value, checked at their positions. What each adapter generates of
 // it is a dev-reload slot: under -D hxmc.dev the value the last build kept

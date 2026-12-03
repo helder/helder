@@ -1,4 +1,4 @@
-package helder.app.dev;
+package helder.core.dev;
 
 import helder.core.async.Errors;
 #if macro
@@ -44,7 +44,7 @@ import haxe.macro.Expr;
 // to onSnapshot and onDispose run in the scope, and with the keys, of where
 // they were given, so that save(key) there reaches what load(key) read.
 //
-// A program keeps a value with keep(key, () -> initial) (helder.app.dev.Keep, a
+// A program keeps a value with keep(key, () -> initial) (helder.core.dev.Keep, a
 // definition: TypeScript's helder/app/dev the same), which these make.
 //
 // Without -D hxmc.dev every call compiles to nothing (macros: no argument is
@@ -59,10 +59,10 @@ class Hot {
 		return false;
 
 	public static macro function onSnapshot(f:Expr):Expr
-		return macro(helder.app.dev.Hot.none : Void->Void);
+		return macro(helder.core.dev.Hot.none : Void->Void);
 
 	public static macro function onDispose(f:Expr):Expr
-		return macro(helder.app.dev.Hot.none : Void->Void);
+		return macro(helder.core.dev.Hot.none : Void->Void);
 
 	public static macro function save(key:Expr, value:Expr, type:Expr, rest:Array<Expr>):Expr
 		return macro {};
@@ -258,7 +258,7 @@ class Hot {
 				if (fd >= 0 && hxmc.NativeNet.connect(fd, new sys.net.Host(at.substr(0, at.lastIndexOf(":"))).ip, Std.parseInt(at.substr(at.lastIndexOf(":") + 1)) ?? 0) >= 0) {
 					hxmc.NativeNet.setBlocking(fd, false);
 					socket = fd;
-					helder.app.dev.Agent.start();
+					helder.core.dev.Agent.start();
 				} else log("no dev server at " + at);
 			}
 		}
@@ -313,7 +313,7 @@ class Hot {
 			try d.f() catch (e:Dynamic) log("a dispose function failed: " + Std.string(e));
 			frame = savedFrame;
 		}
-		helder.app.dev.Agent.dispose();
+		helder.core.dev.Agent.dispose();
 		done = true;
 	}
 
@@ -323,7 +323,7 @@ class Hot {
 	// this build hands over to the library at path (its snapshot written):
 	// what the host keeps left to it, the dev server told, main returns
 	static function handOverTo(path:String) {
-		helder.app.dev.Hosted.handOver(path);
+		helder.core.dev.Hosted.handOver(path);
 		dispose();
 		answerSaved();
 		if (socket >= 0) hxmc.NativeNet.close(socket);
@@ -339,7 +339,7 @@ class Hot {
 		// (tests, without a dev server: a build hands over to the next of the
 		// libraries HXMC_DEV_NEXT lists (separated by ';') a second after its
 		// first frame, its snapshot in HXMC_DEV_SNAPSHOT)
-		if (settled && !done && helder.app.dev.Hosted.hosted()) {
+		if (settled && !done && helder.core.dev.Hosted.hosted()) {
 			var next = Sys.getEnv("HXMC_DEV_NEXT");
 			if (next != null && next != "") {
 				if (settledAt < 0) settledAt = haxe.Timer.stamp();
@@ -359,9 +359,9 @@ class Hot {
 		// (what the program printed, in the terminal as it prints it: its output is a pipe)
 		if (hxmc.Platform.os() != 3) Sys.stdout().flush();
 		if (socket < 0) return !done;
-		helder.app.dev.Agent.turn();
+		helder.core.dev.Agent.turn();
 		if (inbuf == null) inbuf = haxe.io.Bytes.alloc(4096);
-		var buf = inbuf, own = helder.app.dev.Agent.begin();
+		var buf = inbuf, own = helder.core.dev.Agent.begin();
 		while (true) {
 			var n = hxmc.NativeNet.recv(socket, buf, 0, buf.length);
 			if (n == 0 || (n < 0 && !hxmc.NativeNet.blocked())) {
@@ -370,7 +370,7 @@ class Hot {
 				hxmc.NativeNet.close(socket);
 				socket = -1;
 				if (Sys.getEnv("HXMC_DEV_EXIT_WITH_SERVER") == "1") Sys.exit(0);
-				helder.app.dev.Agent.end(own);
+				helder.core.dev.Agent.end(own);
 				return !done;
 			}
 			if (n < 0) break;
@@ -384,7 +384,7 @@ class Hot {
 			// (helder dev's protocol: a reload is Runtime.reload, the rest the agent's)
 			if (m != null && m.jsonrpc != null) {
 				if (m.method != "Runtime.reload") {
-					helder.app.dev.Agent.receive(m);
+					helder.core.dev.Agent.receive(m);
 					continue;
 				}
 				reloadId = m.id;
@@ -394,8 +394,8 @@ class Hot {
 				var data = snapshot();
 				#if hxmc.dev_host
 				// (Android: the library fetched from the dev server into the app's files, the snapshot there too)
-				if (helder.app.dev.Hosted.hosted() && m.fetch != null) {
-					var files = helder.app.dev.Hosted.text(helder.app.dev.Hosted.FILES);
+				if (helder.core.dev.Hosted.hosted() && m.fetch != null) {
+					var files = helder.core.dev.Hosted.text(helder.core.dev.Hosted.FILES);
 					var lib = files + "/hxmc-dev-" + m.fetch + ".so";
 					fetch(Std.string(m.fetch), lib);
 					m.snapshot = files + "/hxmc-dev.snapshot";
@@ -406,7 +406,7 @@ class Hot {
 				sys.io.File.saveContent(m.snapshot, data);
 				#if hxmc.dev_host
 				// (a dev host's program: the next build named, what the host keeps left to it, main returns)
-				if (helder.app.dev.Hosted.hosted() && m.library != null) {
+				if (helder.core.dev.Hosted.hosted() && m.library != null) {
 					handOverTo(m.library);
 					return false;
 				}
@@ -416,7 +416,7 @@ class Hot {
 				Sys.exit(0);
 			}
 		}
-		helder.app.dev.Agent.end(own);
+		helder.core.dev.Agent.end(own);
 		#end
 		return !done;
 	}
@@ -448,7 +448,7 @@ class Hot {
 	@:noCompletion public static var drawn:Null<Bool> = null;
 
 	@:noCompletion public static function framed() {
-		helder.app.dev.Agent.frame();
+		helder.core.dev.Agent.frame();
 		if (afterFrame != null) afterFrame();
 		drawn = null;
 		if (settled) return;
@@ -464,7 +464,7 @@ class Hot {
 			restored = new Map();
 		}
 		#if (target.name == "hxmc")
-		if (hxmc.Platform.os() == 3) DevWeb.frame() else if (helder.app.dev.Agent.on) helder.app.dev.Agent.notify("Runtime.ready", {startedAt: startedAt, ms: Math.round((haxe.Timer.stamp() - startStamp) * 10000) / 10}) else send('{"type":"frame"}');
+		if (hxmc.Platform.os() == 3) DevWeb.frame() else if (helder.core.dev.Agent.on) helder.core.dev.Agent.notify("Runtime.ready", {startedAt: startedAt, ms: Math.round((haxe.Timer.stamp() - startStamp) * 10000) / 10}) else send('{"type":"frame"}');
 		#end
 	}
 
@@ -494,7 +494,7 @@ class Hot {
 	}
 	#end
 
-	// a line to the dev server (helder.app.dev.Agent's messages)
+	// a line to the dev server (helder.core.dev.Agent's messages)
 	@:noCompletion public static function sendLine(line:String)
 		if (hxmc.Platform.os() == 3) sendDevtools(haxe.io.Bytes.ofString(line)) else send(line);
 
@@ -502,7 +502,7 @@ class Hot {
 	// the agent's, its answer through DevWeb.devtools_send
 	@:hxmc.callback static function webDevtools(n:Int):Int {
 		var m:Dynamic = try haxe.Json.parse(fromPage(n, true).toString()) catch (_:Dynamic) null;
-		if (m != null) helder.app.dev.Agent.receive(m);
+		if (m != null) helder.core.dev.Agent.receive(m);
 		return 0;
 	}
 

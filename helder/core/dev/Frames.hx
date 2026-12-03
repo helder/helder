@@ -1,4 +1,4 @@
-package helder.app.dev;
+package helder.core.dev;
 
 #if (hxmc.dev && !macro)
 import haxe.ds.Vector;
@@ -10,7 +10,7 @@ import haxe.ds.Vector;
 // interval (or per CAP frames). A frame recorded allocates nothing; a batch
 // sent counts its own garbage apart (Agent.own, agentBytes), so the frames'
 // bytes are the program's.
-@:allow(helder.app.dev.Agent)
+@:allow(helder.core.dev.Agent)
 class Frames {
 	static inline var CAP = 256;
 
@@ -91,7 +91,7 @@ class Frames {
 		s.add(Math.round(Agent.own - ownSent));
 		s.add("}}");
 		n = 0;
-		helder.app.dev.Hot.sendLine(s.toString());
+		helder.core.dev.Hot.sendLine(s.toString());
 		ownSent = Agent.own;
 		Agent.own += GcCounters.bytes() - b0;
 		// (the frame being recorded: its bytes from here)

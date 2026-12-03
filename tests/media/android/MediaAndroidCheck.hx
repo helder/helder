@@ -1,6 +1,6 @@
 import haxe.DynamicAccess;
 import haxe.crypto.Crc32;
-import helder.app.asset.Embed;
+import helder.core.Embed;
 import helder.core.async.Async;
 import helder.web.media.*;
 import helder.web.media.audio.AudioBuffer;

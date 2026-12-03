@@ -30,7 +30,7 @@ using StringTools;
 // {"type":"asset","key"}, the file at /__hxmc/assets/<key>). A build with errors changes
 // nothing: the last good build keeps running, the errors show here (and in
 // the page's overlay). A build that compiles reloads the program, its state
-// carried over by key (helder.app.dev.Hot's snapshot):
+// carried over by key (helder.core.dev.Hot's snapshot):
 // - natively, the program started with HXMC_DEV=<host:port> (our socket for
 //   it, JSON lines) and HXMC_DEV_SNAPSHOT=<file>. On Linux (glibc), Windows
 //   and macOS it runs in the dev host (helder.tools.dev.DevHost, built once and
@@ -61,7 +61,7 @@ using StringTools;
 // The program answers {"type":"saved"} and {"type":"frame"} (its first
 // frame: the reload's time, from the change seen). Natively a program with
 // helder.tools.dev's agent (HXMC_DEV_PROTOCOL=1) speaks JSON-RPC instead
-// (helder/app/dev/README.md): Runtime.hello, Runtime.reload answered
+// (helder/core/dev/README.md): Runtime.hello, Runtime.reload answered
 // once saved, Runtime.ready; Devtools relays it to the tools connected at
 // /__helder/devtools on the HTTP port (natively too: bin/dev/devtools.json
 // names it). When the program ends by itself, ExitPolicy decides: closed
@@ -449,7 +449,7 @@ class DevCommand {
 		var startedAt = Sys.time();
 		// (a TypeScript program's files, which no Haxe module names: the compiler adds them)
 		if (e.typescript != null) extra = extra.concat(["-D", 'helder.typescript.deps=$deps']);
-		if (hosted) extra = extra.concat(["-D", "hxmc.shared", "-D", "hxmc.dev-host", "-D", "hxmc.exports=hxmc_dev_run,hxmc_dev_state", "helder.app.dev.Hosted"]);
+		if (hosted) extra = extra.concat(["-D", "hxmc.shared", "-D", "hxmc.dev-host", "-D", "hxmc.exports=hxmc_dev_run,hxmc_dev_state", "helder.core.dev.Hosted"]);
 		// (Windows: a DLL at a base of its own, not the one the running build's DLL has, nor the build's before)
 		if (hosted && e.target.startsWith("windows-")) extra = extra.concat(["-D", "hxmc.dll-base=" + ["0x10000000", "0x30000000", "0x50000000"][(libCount + 1) % 3]]);
 		// (a phone: the dev host's app, built for this server; once it runs
@@ -892,7 +892,7 @@ class DevCommand {
 	// the dev host's executable, built once (by its sources' hash and the compiler's)
 	@:coroutine static function buildHost() {
 		var tool = Compiler.tool();
-		var key = File.getContent(Roots.tools(e.helder) + "/helder/tools/dev/DevHost.hx") + File.getContent(e.helder + "/helder/app/dev/HostState.hx") + (FileSystem.exists(tool) ? Std.string(FileSystem.stat(tool).mtime.getTime()) : tool);
+		var key = File.getContent(Roots.tools(e.helder) + "/helder/tools/dev/DevHost.hx") + File.getContent(e.helder + "/helder/core/dev/HostState.hx") + (FileSystem.exists(tool) ? Std.string(FileSystem.stat(tool).mtime.getTime()) : tool);
 		var dir = cache() + "/dev-host";
 		var win = e.target.startsWith("windows-");
 		var exe = '$dir/host-' + haxe.crypto.Md5.encode(key).substr(0, 16) + (win ? ".exe" : "");

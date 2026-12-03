@@ -35,7 +35,7 @@ class ViewRuntime {
 		var d = helder.core.graph.Graph.root(dispose -> {
 			#if hxmc.dev
 			// (hxmc dev: its effects' cleanups run before the next build starts)
-			helder.core.graph.Graph.onCleanup(helder.app.dev.Hot.onDispose(dispose));
+			helder.core.graph.Graph.onCleanup(helder.core.dev.Hot.onDispose(dispose));
 			#end
 			var nodes = insert(content, parent, null);
 			helder.core.graph.Graph.onCleanup(() -> for (n in nodes)
@@ -212,7 +212,7 @@ class ViewRuntime {
 	#if hxmc.dev
 	// (hxmc dev: a component in the scope of its name, fast refresh's keys: helder.core.graph.Refresh)
 	public static function componentIn(scope:String, parent:HostNode, before:Null<HostNode>, out:Null<Array<HostNode>>, factory:Void->Any)
-		helder.app.dev.Hot.scope(scope, () -> component(parent, before, out, factory));
+		helder.core.dev.Hot.scope(scope, () -> component(parent, before, out, factory));
 	#end
 
 	// an element's children, all static text
@@ -429,7 +429,7 @@ class ViewRuntime {
 			var read:helder.core.graph.Read<Dynamic> = cell != null ? (cell : helder.core.graph.Read.Reader<Dynamic>) : (new helder.core.graph.Read.Const<Dynamic>(item) : helder.core.graph.Read.Reader<Dynamic>);
 			#if hxmc.dev
 			// (hxmc dev: a row's keys under its position)
-			var s = helder.app.dev.Hot.scope(Std.string(at), () -> mountIn(home, list.render(read), parent, anchor));
+			var s = helder.core.dev.Hot.scope(Std.string(at), () -> mountIn(home, list.render(read), parent, anchor));
 			#else
 			var s = mountIn(home, list.render(read), parent, anchor);
 			#end

@@ -129,7 +129,7 @@ class Activity {
 		#if hxmc.dev_host
 		// (the app's files directory: where the dev server's builds are written, and the snapshot)
 		var files = Mem.getPtr(a, 32);
-		if (!files.isNull()) helder.app.dev.Hosted.set(helder.app.dev.Hosted.FILES, files);
+		if (!files.isNull()) helder.core.dev.Hosted.set(helder.core.dev.Hosted.FILES, files);
 		#end
 		if (lock.isNull()) {
 			// (once per process: the runtime starts once; the manifest keeps
@@ -541,10 +541,10 @@ class Activity {
 		Threads.main(1, argv);
 		#if hxmc.dev_host
 		// (hxmc dev: handed over: the next build's library, from the app's files, run on this thread)
-		while (Mem.getU8(helder.app.dev.Hosted.block(), helder.app.dev.HostState.NEXT) != 0) {
-			var path = LibC.malloc(helder.app.dev.HostState.NEXT_BYTES);
-			LibC.memcpy(path, helder.app.dev.Hosted.block().add(helder.app.dev.HostState.NEXT), helder.app.dev.HostState.NEXT_BYTES);
-			Mem.setI8(helder.app.dev.Hosted.block(), helder.app.dev.HostState.NEXT, 0);
+		while (Mem.getU8(helder.core.dev.Hosted.block(), helder.core.dev.HostState.NEXT) != 0) {
+			var path = LibC.malloc(helder.core.dev.HostState.NEXT_BYTES);
+			LibC.memcpy(path, helder.core.dev.Hosted.block().add(helder.core.dev.HostState.NEXT), helder.core.dev.HostState.NEXT_BYTES);
+			Mem.setI8(helder.core.dev.Hosted.block(), helder.core.dev.HostState.NEXT, 0);
 			var lib = Posix.dlopen(path, 2); // (RTLD_NOW)
 			LibC.free(path);
 			if (lib.isNull()) {
@@ -553,7 +553,7 @@ class Activity {
 			}
 			var slot = Posix.dlsym(lib, Mem.cstr("hxmc_dev_state")), run = Posix.dlsym(lib, Mem.cstr("hxmc_dev_run"));
 			if (slot.isNull() || run.isNull()) break;
-			Mem.setPtr(slot, 0, helder.app.dev.Hosted.block());
+			Mem.setPtr(slot, 0, helder.core.dev.Hosted.block());
 			HostedRun.run(run, 1);
 		}
 		#end

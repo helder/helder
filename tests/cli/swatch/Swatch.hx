@@ -25,7 +25,7 @@ class Swatch {
 				Sys.println('swatch: ${img.width}x${img.height} px $px version $version' + (img == first ? " same image" : " another image"));
 			}
 			#if hxmc.dev
-			helder.app.dev.Hot.framed();
+			helder.core.dev.Hot.framed();
 			#end
 			Async.delay(0.1);
 		});
@@ -34,7 +34,7 @@ class Swatch {
 	// (the dev server's messages: false once this build handed over)
 	static function alive():Bool {
 		#if hxmc.dev
-		return helder.app.dev.Hot.poll();
+		return helder.core.dev.Hot.poll();
 		#else
 		return true;
 		#end

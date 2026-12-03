@@ -1,4 +1,4 @@
-package helder.app.dev;
+package helder.core.dev;
 
 // The state block a dev host (helder.tools.dev.DevHost) keeps across builds, as
 // Hosted reads it: slots of 8 bytes, the program's argv and its count among

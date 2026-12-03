@@ -872,7 +872,7 @@ Then gfx as WebGPU, after a research pass; WebGL left open.
   menus, tray and dock, global shortcuts, native backdrops, gestures over
   Pointer Events, actions and keymaps over keyboard events.
 - **Devtools as the Chrome DevTools Protocol (CDP)**, replacing helder's
-  own devtools protocol (helder.app.dev.Agent, cli/Devtools.hx: JSON-RPC in
+  own devtools protocol (helder.core.dev.Agent, cli/Devtools.hx: JSON-RPC in
   its own domains, Runtime, Log, Frame and Ui), so Chrome's DevTools
   inspect and debug a helder app. The relay and the domain model stay;
   the methods become CDP's: `Target` and `Page` lifecycle (windows as

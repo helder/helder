@@ -3,7 +3,7 @@
 // tests/gfx/DevHostCheck.hx as its shared libraries (-D hxmc.shared
 // -D hxmc.dev-host: .so, .dll, .dylib), the first run by the host with
 // HXMC_DEV_NEXT naming the other two, which the running build hands over to
-// in turn (helder.app.dev.Hot, a second after its first frame), in the same
+// in turn (helder.core.dev.Hot, a second after its first frame), in the same
 // process, on the same window, the GPU device kept: each build's line shows
 // its version, a count kept across the builds (keep, the snapshot) and
 // one more, the process and the window (the HWND on Windows, the view on
@@ -58,7 +58,7 @@ const libs = [1, 2, 3].map((v) => {
 	haxe(['-D', 'hxmc.markup-braces', ...cps(repoRoot), '-cp', 'tests/gfx', '-cp', 'tests/gfx/scenes', '-main', 'DevHostCheck', '-D', 'devhost_version=' + v, '-D', 'hxmc.dev',
 		'-D', 'hxmc.shared', '-D', 'hxmc.dev-host', '-D', 'hxmc.exports=hxmc_dev_run,hxmc_dev_state',
 		...(win ? ['-D', 'hxmc.dll-base=0x' + (0x10000000 + (v % 3) * 0x20000000).toString(16)] : []),
-		'helder.app.dev.Hosted', '--custom-target', 'hxmc=' + lib]);
+		'helder.core.dev.Hosted', '--custom-target', 'hxmc=' + lib]);
 	return lib;
 });
 check(`three builds as ${ext} libraries`, libs.every((l) => fs.existsSync(l)));
