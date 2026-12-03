@@ -134,11 +134,14 @@ class Bind {
 
 	// helder.engine.dom's and web interfaces' exceptions as a script's error
 	public static function guard(f:() -> Dynamic):Dynamic {
+		var r:Dynamic = null;
 		try {
-			return f();
+			r = f();
 		} catch (e:DOMException) {
+			if (reactions != null) reactions();
 			return throw toError(e);
 		} catch (e:haxe.Exception) {
+			if (reactions != null) reactions();
 			for (g in guards)
 				if (g(e)) return undef();
 			for (m in errorMappers) {
@@ -146,8 +149,16 @@ class Bind {
 				if (err != null) return throw err;
 			}
 			throw e;
+		} catch (e:Dynamic) {
+			if (reactions != null) reactions();
+			throw e;
 		}
+		if (reactions != null) reactions();
+		return r;
 	}
+
+	// (the custom element reactions an operation queued, run as it ends: [CEReactions]; null where none can be)
+	public static var reactions:Null<Void->Void> = null;
 
 	// the object a script sees for a host value (made once, then the same)
 	public static var wrap:Dynamic->Dynamic = x -> x;

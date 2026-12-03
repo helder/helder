@@ -330,6 +330,27 @@ class Builtins {
 		publish();
 	}
 
+	// custom elements (helder.js.dom.CustomElements)
+	public static function installDomCustom() if (once("dom custom")) {
+		installDom();
+		helder.js.dom.CustomElements.setup();
+		publish();
+	}
+
+	// XPath (helder.js.dom.XPaths, helder.engine.dom.XPath)
+	public static function installDomXPath() if (once("dom xpath")) {
+		installDom();
+		helder.js.dom.XPaths.setup();
+		publish();
+	}
+
+	// an element's dataset (helder.js.dom.Datasets)
+	public static function installDomDataset() if (once("dom dataset")) {
+		installDom();
+		helder.js.dom.Datasets.setup();
+		publish();
+	}
+
 	// document.cookie (helder.js.dom.Cookies)
 	public static function installDomCookie() if (once("dom cookie")) {
 		installDom();

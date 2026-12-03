@@ -90,12 +90,33 @@ class Locations {
 		attr(proto("Document"), "location", t -> self(t, Document) == Dom.document ? location() : null, (t, v) -> {
 			if (self(t, Document) == Dom.document) go(str(v), new Place().url());
 		});
+		// (a node's base URL: its document's first <base href> against the document's URL, else that URL)
+		attr(proto("Node"), "baseURI", t -> {
+			var n = self(t, helder.engine.dom.Node), d = n.nodeType == helder.engine.dom.Node.DOCUMENT_NODE ? (cast n : Document) : n.ownerDocument;
+			return d == null ? "about:blank" : base(d);
+		});
 		Events.handler(proto("Window"), "onhashchange", "hashchange");
 		Events.handler(proto("Window"), "onpopstate", "popstate");
 	}
 
 	// (the window's one Location: its members its own, [LegacyUnforgeable], not configurable; its valueOf
 	// Object's, its toPrimitive undefined)
+	public static function base(d:Document):String {
+		var u = Url.parse(d.url);
+		var n:Null<helder.engine.dom.Node> = d.firstChild;
+		while (n != null && u != null) {
+			if (n.nodeType == helder.engine.dom.Node.ELEMENT_NODE) {
+				var e:helder.engine.dom.Element = cast n;
+				if (e.localName == "base" && e.namespaceURI == helder.engine.dom.Namespaces.HTML && e.hasAttribute("href")) {
+					var r = Url.parse(e.getAttribute("href"), u);
+					return r == null ? d.url : r.href();
+				}
+			}
+			n = @:privateAccess helder.engine.dom.Node.following(n, d);
+		}
+		return d.url;
+	}
+
 	static function location():Dynamic {
 		if (place != null) return place;
 		var p = proto("Location"), o = new JsDom(p, new Place());
@@ -116,9 +137,9 @@ class Locations {
 		navigate(x, self(t, Place).url());
 	}
 
-	// (href set, assign, replace: url parsed against the document's; a SyntaxError where it does not parse)
+	// (href set, assign, replace: url parsed against the document's base URL; a SyntaxError where it does not parse)
 	static function go(text:String, base:Url) {
-		var x = Url.parse(text, base);
+		var x = Url.parse(text, Url.parse(Locations.base(Dom.document)) ?? base);
 		if (x == null) throw new helder.engine.dom.DOMException("Failed to set the 'href' property on 'Location': '" + text + "' is not a valid URL.", "SyntaxError");
 		navigate(x, base);
 	}

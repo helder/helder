@@ -144,6 +144,11 @@ listeners and set back when one cancels it, a label's control clicked, a
 summary's details toggled, a form's submit and reset buttons); a form's
 owner, elements and reset (`Forms`); and `getSelection()`, the
 document's one live range, or none (`Selection`, made when asked for).
+XPath 1.0 (`XPath`): an expression parsed once and evaluated at a node,
+every axis but namespace's and the core function library. Custom
+elements reach the DOM through `CustomHooks` (`Element.custom`: a
+script's registry, where there is one), told of each element connected,
+disconnected, adopted and of each attribute changed.
 
 The tree is linked siblings, no arrays per node; the collections are views
 over it, read again after any change to the document's child lists or

@@ -13,7 +13,7 @@ class DOMException extends haxe.Exception {
 		this.name = name;
 	}
 
-	// (the legacy codes, for the names that have one)
+	// (the legacy codes, for the names that have one: WebIDL's table)
 	function get_code():Int
 		return switch name {
 			case "IndexSizeError": 1;
@@ -26,7 +26,18 @@ class DOMException extends haxe.Exception {
 			case "InUseAttributeError": 10;
 			case "InvalidStateError": 11;
 			case "SyntaxError": 12;
+			case "InvalidModificationError": 13;
 			case "NamespaceError": 14;
+			case "InvalidAccessError": 15;
+			case "TypeMismatchError": 17;
+			case "SecurityError": 18;
+			case "NetworkError": 19;
+			case "AbortError": 20;
+			case "URLMismatchError": 21;
+			case "QuotaExceededError": 22;
+			case "TimeoutError": 23;
+			case "InvalidNodeTypeError": 24;
+			case "DataCloneError": 25;
 			case _: 0;
 		}
 

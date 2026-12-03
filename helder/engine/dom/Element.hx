@@ -198,6 +198,8 @@ class Element extends Node {
 	// (HTML's activation behaviours beyond a popover button's: a checkbox's, a label's, a summary's,
 	// a form's buttons'; linked by use, HtmlActivation.use)
 	@:noCompletion public static var behaviours:Null<Behaviours> = null;
+	// (custom elements' reactions: a registry's, where a script has one)
+	@:noCompletion public static var custom:Null<CustomHooks> = null;
 
 	override function hasActivation():Bool
 		return localName == "button" && namespaceURI == Namespaces.HTML && hasAttribute("popovertarget") || behaviours != null && behaviours.has(this);
@@ -603,6 +605,7 @@ class Element extends Node {
 		attributeChangeSteps(attr.localName, old, value, attr.namespaceURI);
 		d.depth--;
 		d.checkpoint();
+		if (custom != null) custom.attributeChanged(this, attr.localName, old, value, attr.namespaceURI);
 	}
 
 	function changeAttr(attr:Attr, value:String) {

@@ -20,7 +20,8 @@ import {execute} from '../typescript/fuzz/Runner.mjs'
 // last, and the rest of the batch runs again.
 
 const SUITES = ['dom', 'uievents', 'pointerevents', 'html/semantics/forms', 'html/interaction/focus', 'selection', 'webmessaging', 'css/cssom', 'url',
-  'html/browsers/history/the-location-interface', 'user-timing', 'cookies', 'html/webappapis/scripting/processing-model-2']
+  'html/browsers/history/the-location-interface', 'user-timing', 'cookies', 'html/webappapis/scripting/processing-model-2',
+  'custom-elements', 'domxpath', 'html/dom/elements/global-attributes']
 // (css/cssom's inline style alone: CSSStyleDeclaration and the style attribute, not its sheets or getComputedStyle)
 const INLINE = /^css\/cssom\/(cssstyledeclaration|css-?style-|CSSStyleDeclaration|style-|cssom-(setProperty|cssText|getPropertyValue|cssstyledeclaration)|setproperty|inline-style|serialize-(values|custom-props|variable|whitespace)|serialization-CSSDeclaration|[a-z-]*shorthand|overflow-serialization|flex-serialization|property-accessors|variable-names|functional-values|computed-style-set-property)/i
 const BATCH = 30, LIMIT = 1000
@@ -75,6 +76,8 @@ async function batch(list, name) {
   while (pending.length) {
     const r = await runHelder(pending, name)
     if (r.refused) {
+      // (a sloppy script's assignment to a name never declared: a global of its own, declared in its body and built again)
+      if (implicit(pending, r.errors)) continue
       if (pending.length === 1) {
         refused.set(pending[0].id, r.refused)
         return
@@ -85,13 +88,24 @@ async function batch(list, name) {
       const first = r.errors.findIndex(e => /TS1\d\d\d\b/.test(e.text))
       const errors = r.errors.filter((e, i) => first < 0 || i <= first || !/TS1\d\d\d\b/.test(e.text))
       // (an unknown binding placed outside the files: those that name it)
+      // (an unknown binding: the files that use the name without declaring it)
       const named = e => {
         const m = /unknown binding ([\w$]+)/.exec(e.text)
-        return m ? pending.filter(f => new RegExp(`(^|[^\\w$.])${m[1].replace(/\$/g, '\\$')}\\b`).test(f.scripts.join('\n'))) : []
+        if (!m) return []
+        const name = m[1].replace(/\$/g, '\\$')
+        const uses = new RegExp(`(^|[^\\w$.])${name}\\b`), declares = new RegExp(`\\b(var|let|const|function|class)\\s+${name}\\b|[(,]\\s*${name}\\s*[,)=]|\\b${name}\\s*=>|[{,]\\s*${name}\\s*[,}]`)
+        return pending.filter(f => {
+          // (code alone: comments and strings out)
+          const text = f.scripts.join('\n').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(["'`])(?:\\[\s\S]|(?!\1)[^\\])*\1/g, '""')
+            .replace(/\/\/[^\n]*/g, '')
+          return uses.test(text) && !declares.test(text)
+        })
       }
       let placed = true
       for (const e of errors) {
-        const f = pending[at(e)], by = f ? [f] : named(e)
+        // (an unknown binding's line is not where the name is: the compiler's place for it may be another file's)
+        const unknown = /unknown binding/.test(e.text)
+        const f = unknown ? null : pending[at(e)], by = f ? [f] : named(e)
         if (by.length === 0) placed = false
         for (const x of by) bad.set(x, (bad.get(x) ?? []).concat(e.text))
       }
@@ -135,10 +149,16 @@ async function runHelder(list, name) {
     const starts = list.map((_, i) => lines.indexOf(`function __body${i}() {`) + 1), tail = lines.findIndex(l => l.startsWith('const __pages = ')) + 1
     const ranges = starts.map((from, i) => [from, (i + 1 < starts.length ? starts[i + 1] : tail) - 1])
     fs.writeFileSync(file + '.log', b.messages)
+    // (each error a block: an [ERROR] line and what follows to the next, or a TypeScript one-line error; its line
+    // the block's first line's, -1 where it names none: an unknown binding's, blamed on the files that name it)
     const out = b.messages.split('\n'), errors = []
+    const where = new RegExp(`${name}\\.mjs(?::(\\d+):)?`), short = new RegExp(`${name}\\.mjs:\\d+:.*\\bTS\\d`)
     for (let i = 0; i < out.length; i++) {
-      const m = new RegExp(`${name}\\.mjs:(\\d+):`).exec(out[i])
-      if (m) errors.push({line: Number(m[1]), text: out.slice(i, i + 4).join(' ')})
+      if (!out[i].includes('[ERROR]') && !short.test(out[i])) continue
+      let j = i + 1
+      while (j < out.length && !out[j].includes('[ERROR]') && !short.test(out[j])) j++
+      const m = where.exec(out[i])
+      errors.push({line: m && m[1] ? Number(m[1]) : -1, text: out.slice(i, Math.min(j, i + 6)).join(' ')})
     }
     return {refused: firstLine(out.filter(l => /ERROR|error|TS\d|TSHX/.test(l)).join(' ')) || 'the build failed', errors, ranges}
   }
@@ -161,9 +181,28 @@ async function runHelder(list, name) {
   return {subtests, harness, ended, hung: r.hung, stderr: r.stderr}
 }
 
+// (the files assigning an unknown binding they never declare: it declared for them; false when none is new)
+function implicit(list, errors) {
+  let added = false
+  for (const e of errors ?? []) {
+    const m = /unknown binding ([A-Za-z_$][\w$]*)/.exec(e.text)
+    if (!m) continue
+    const name = m[1].replace(/\$/g, '\\$')
+    const assigns = new RegExp(`(^|[;{}\\n(])\\s*${name}\\s*=(?!=)`)
+    const declares = new RegExp(`\\b(var|let|const|function|class)\\s+${name}\\b`)
+    for (const f of list) {
+      const text = f.scripts.join('\n')
+      if (f.implicit?.has(m[1]) || !assigns.test(text) || declares.test(text)) continue
+      f.implicit = new Set([...(f.implicit ?? []), m[1]])
+      added = true
+    }
+  }
+  return added
+}
+
 function program(list) {
   // (a file's fetch of a resource beside it: its text, inlined, answered by a fetch of its own)
-  const bodies = list.map((f, i) => `function __body${i}() {\n${f.fetched && Object.keys(f.fetched).length ? `const fetch = __fetchFrom(${JSON.stringify(f.fetched)});\n` : ''}${scoped(f.scripts.join('\n;\n'))}\n}`)
+  const bodies = list.map((f, i) => `function __body${i}() {\n${f.fetched && Object.keys(f.fetched).length ? `const fetch = __fetchFrom(${JSON.stringify(f.fetched)});\n` : ''}${f.implicit ? `var ${[...f.implicit].join(', ')};\n` : ''}${scoped(f.scripts.join('\n;\n'))}\n}`)
   return `${HARNESS}
 ${bodies.join('\n')}
 const __pages = ${JSON.stringify(list.map(f => f.page))}

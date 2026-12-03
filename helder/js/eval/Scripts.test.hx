@@ -44,5 +44,24 @@ function tests() {
 			helder.js.Promises.runEventLoop();
 			equals(doc.getElementById("out").textContent, "true:hello-eval:1, 2");
 		});
+		test("a page's scripts see every group (Groups.installEvery): location, style, forms, selection, cookies, URL, MessageChannel", () -> {
+			var html = '<!doctype html><html><body><p id="a"></p><input id="i" value="v">
+				<script>document.getElementById("a").textContent = [typeof location, typeof document.body.style, document.getElementById("i").value,
+					typeof getSelection, typeof document.cookie, typeof URL, typeof MessageChannel, typeof performance.mark, typeof customElements].join(" ")</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://site.example/", _ -> null);
+			equals(doc.getElementById("a").textContent, "object object v function string function function function object");
+		});
+		test("document.currentScript while a classic script runs, the page's URL and base for URL", () -> {
+			var html = '<!doctype html><html><head><base href="/docs/"></head><body><p id="a"></p>
+				<script id="s1">document.getElementById("a").textContent = [document.currentScript && document.currentScript.id, document.URL,
+					document.baseURI, new URL("x.js", document.baseURI).href, new URL("y", location).href].join(" ")</script>
+				<script>setTimeout(() => document.getElementById("a").textContent += " " + document.currentScript)</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://site.example/a/page", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(doc.getElementById("a").textContent,
+				"s1 https://site.example/a/page https://site.example/docs/ https://site.example/docs/x.js https://site.example/a/y null");
+		});
 	});
 }

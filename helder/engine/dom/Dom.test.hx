@@ -415,6 +415,40 @@ function tests() {
 			equals([for (e in Forms.elements(doc.getElementById("f")).elements()) e.id], ["t", "s", "go", "r"]);
 		});
 	});
+	describe("xpath", () -> {
+		function ids(x:String, at:Node):String
+			return switch XPath.parse(x).evaluate(at) {
+				case Nodes(n): [for (e in n) e.nodeType == Node.ELEMENT_NODE ? (cast e : Element).id : e.nodeName].join(",");
+				case v: XPath.str(v);
+			}
+		test("paths, axes, predicates and functions; HTML's names case-insensitive", () -> {
+			var doc = Dom.parse("<div id=a><p id=b class=x>one</p><p id=c>two<b id=d hx-on:click=go>three</b></p></div><span id=e lang=en-GB>four</span>");
+			equals(ids("//P", doc), "b,c");
+			equals(ids("//p[2]/b", doc), "d");
+			equals(ids("//p[@class='x']/following-sibling::*", doc), "c");
+			equals(ids("//b/ancestor::*[1]", doc), "c");
+			equals(ids("(//b/ancestor::*)[1]", doc), "");
+			equals(ids("count(//p) + 1", doc), "3");
+			equals(ids("string(//p[1])", doc), "one");
+			equals(ids("normalize-space(concat(' a ', //b, '  '))", doc), "a three");
+			equals(ids("//*[lang('en')]", doc), "e");
+			equals(ids("//p[last()]/text()", doc), "#text");
+			equals(ids("substring('12345', 1.5, 2.6)", doc), "234");
+			equals(ids("//p[1] | //span", doc), "b,e");
+		});
+		test("htmx's hx-on query: elements by an attribute's name", () -> {
+			var doc = Dom.parse("<div id=a><p id=b data-hx-on-x=1></p><b id=d hx-on:click=go>three</b><i id=f>no</i></div>");
+			equals(ids('.//*[@*[ starts-with(name(), "hx-on:") or starts-with(name(), "data-hx-on:") or starts-with(name(), "hx-on-") or starts-with(name(), "data-hx-on-") ]]',
+				doc.getElementById("a")), "b,d");
+		});
+		test("not an expression: a SyntaxError", () -> {
+			var name = try {
+				XPath.parse("//p[");
+				"none";
+			} catch (e:DOMException) e.name;
+			equals(name, "SyntaxError");
+		});
+	});
 	describe("properties", () -> {
 		test("generated markup parsed, serialized and parsed again: the same tree", () -> property(MARKUP, html -> {
 			var doc = Dom.parse(html);

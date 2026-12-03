@@ -318,6 +318,12 @@ class Seed {
 
 	public static function libInstallDomCookie():Void Builtins.installDomCookie();
 
+	public static function libInstallDomDataset():Void Builtins.installDomDataset();
+
+	public static function libInstallDomXPath():Void Builtins.installDomXPath();
+
+	public static function libInstallDomCustom():Void Builtins.installDomCustom();
+
 	public static function libInstallDomSelection():Void Builtins.installDomSelection();
 
 	public static function libTypeofGlobal(name:String):String return Builtins.globals.exists(name) ? typeOf(Builtins.globals.get(name)) : "undefined";
@@ -728,6 +734,9 @@ class Seed {
 		libInstallWebUrl();
 		libInstallDomLocation();
 		libInstallDomCookie();
+		libInstallDomDataset();
+		libInstallDomXPath();
+		libInstallDomCustom();
 		libInstallDomSelection();
 		libTypeofGlobal("Object");
 		libTypeofNamespace(libObject([], []), "x");

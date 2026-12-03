@@ -8,8 +8,27 @@ package helder.js;
 // installed (a name as common as value then links no DOM of its own). The frontend's Features reads it, the build's
 // report names the groups, and package.json's "helder": {"include",
 // "exclude"} take their names. What no group's names reach a program has
-// always (Object, Array, Math...).
+// always (Object, Array, Math...). A program whose names come when it runs
+// (an interpreter's: helder.js.eval) installs every one (installEvery).
 class Groups {
+	// every group's installer called (Seed.libInstall<installer>), but eval's own: made from the
+	// table when compiled, so a group added is installed too; one with no installer an error here
+	public static macro function installEvery():haxe.macro.Expr {
+		var seed = switch haxe.macro.Context.getType("helder.js.Seed") {
+			case TInst(c, _): [for (f in c.get().statics.get()) f.name];
+			case _: [];
+		}
+		var calls = [];
+		for (g in list) {
+			// (eval's the caller's own; a worker's only where helder.worker is defined, as Seed's)
+			if (g.installer == "Eval" || g.installer == "DomWorker" && !haxe.macro.Context.defined("helder.worker")) continue;
+			var name = "libInstall" + g.installer;
+			if (!seed.contains(name)) haxe.macro.Context.error('Groups: ${g.name}\'s installer Seed.$name is missing', haxe.macro.Context.currentPos());
+			calls.push(macro helder.js.Seed.$name());
+		}
+		return macro $b{calls};
+	}
+
 	public static final list:Array<Group> = [
 		{name: "regexp", installer: "RegExp", names: ["RegExp", "match", "matchAll", "search"]},
 		// (also a pattern's \p{...}: Features)
@@ -67,7 +86,14 @@ class Groups {
 			"submit", "requestSubmit", "reset", "labels", "htmlFor", "control", "disabled", "readOnly", "required", "placeholder", "multiple", "type",
 			"name", "textLength", "valueAsNumber"]},
 		// (the window's Location: its document's URL, a navigation through what shows it)
-		{name: "dom.location", installer: "DomLocation", names: ["location", "Location"]},
+		{name: "dom.location", installer: "DomLocation", names: ["location", "Location", "baseURI"]},
+		// (custom elements: customElements, the registry)
+		{name: "dom.custom", installer: "DomCustom", names: ["customElements", "CustomElementRegistry"]},
+		// (XPath 1.0: document.evaluate, XPathEvaluator, within the DOM)
+		{name: "dom.xpath", installer: "DomXPath", names: ["evaluate", "XPathEvaluator", "XPathResult", "XPathExpression", "createExpression",
+			"createNSResolver"]},
+		// (an element's dataset: its data-* attributes, DOMStringMap's (a Proxy's))
+		{name: "dom.dataset", installer: "DomDataset", names: ["dataset", "DOMStringMap"]},
 		// (document.cookie: a jar of each document's own)
 		{name: "dom.cookie", installer: "DomCookie", names: ["cookie"]},
 		// (the document's selection: within the DOM)
@@ -90,7 +116,8 @@ class Groups {
 	];
 
 	// (the groups within another: installed by their names only where that one is)
-	public static final within:Map<String, String> = ["dom.style" => "dom", "dom.forms" => "dom", "dom.cookie" => "dom", "dom.selection" => "dom"];
+	public static final within:Map<String, String> = ["dom.style" => "dom", "dom.forms" => "dom", "dom.cookie" => "dom", "dom.selection" => "dom",
+		"dom.dataset" => "dom", "dom.xpath" => "dom"];
 
 	// a group by its name (null: none is called that)
 	public static function named(name:String):Null<Group> {

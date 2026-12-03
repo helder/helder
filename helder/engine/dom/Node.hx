@@ -545,6 +545,20 @@ class Node extends EventTarget {
 		}
 		document.version++;
 		if (document.selects > 0) steps(first, last, document);
+		// (custom elements: each inserted element now connected, in tree order)
+		var hooks = Element.custom;
+		if (hooks != null && parent.isConnected) {
+			var n = first;
+			while (true) {
+				var d:Null<Node> = n;
+				while (d != null) {
+					if (d.nodeType == ELEMENT_NODE) hooks.connected(cast d);
+					d = following(d, n);
+				}
+				if (n == last || n.nextSibling == null) break;
+				n = n.nextSibling;
+			}
+		}
 	}
 
 	// the insertion steps, then the post-connection steps, of the inserted nodes and their descendants
@@ -638,6 +652,9 @@ class Node extends EventTarget {
 		var d = parent.doc;
 		d.version++;
 		if (d.observer != null) d.observer.removed(parent, node, prev, next);
+		// (custom elements: each removed element disconnected, where it was connected)
+		var hooks = Element.custom;
+		if (hooks != null && parent.isConnected) eachElement(node, e -> hooks.disconnected(e));
 		// (the focus fixup rule: the focused element gone, the viewport focused, no events)
 		var f = d.focused;
 		if (f != null && node.contains(f)) d.moveFocus(null, false, false);
@@ -662,7 +679,10 @@ class Node extends EventTarget {
 		if (old.selects > 0) document.selects++;
 		while (n != null) {
 			n.doc = document;
-			if (n.nodeType == ELEMENT_NODE) (cast n : Element).adopted(old);
+			if (n.nodeType == ELEMENT_NODE) {
+				(cast n : Element).adopted(old);
+				if (Element.custom != null) Element.custom.adopted(cast n, old, document);
+			}
 			n = following(n, node);
 		}
 	}

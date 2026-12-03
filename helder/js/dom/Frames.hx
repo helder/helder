@@ -192,8 +192,9 @@ class Frames {
 			var e = self(t, Element);
 			return root(e) ? viewportSize(false) : rects(e).length == 0 ? 0.0 : Math.round(bounds(e)[3] - border(e, "top") - border(e, "bottom"));
 		});
-		attr(el, "scrollTop", t -> 0.0);
-		attr(el, "scrollLeft", t -> 0.0);
+		// (set: nothing scrolls an element here, so it stays where a box with no overflow is, 0)
+		attr(el, "scrollTop", t -> 0.0, (t, v) -> {});
+		attr(el, "scrollLeft", t -> 0.0, (t, v) -> {});
 		attr(el, "assignedSlot", t -> null);
 		var he = proto("HTMLElement");
 		attr(he, "offsetWidth", t -> Math.round(bounds(self(t, Element))[2]));

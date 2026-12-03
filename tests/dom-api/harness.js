@@ -232,6 +232,7 @@ async function __run(n, html, body, limit) {
   __single = null
   __allowUncaught = false
   __completions = []
+  __isolate()
   // (a file's own page, as a browser's: the timeline's marks and the selection the last file left gone)
   if (typeof performance.clearMarks === 'function') {
     performance.clearMarks()
@@ -549,5 +550,35 @@ function __fetchFrom(map) {
     const text = map[url]
     if (text === undefined) return Promise.reject(new TypeError('Failed to fetch ' + url))
     return Promise.resolve({ok: true, status: 200, json: () => Promise.resolve(JSON.parse(text)), text: () => Promise.resolve(text)})
+  }
+}
+
+// (each file a page of its own, as a browser's: the global object's properties as they were before the first,
+// and the listeners an earlier file left on the window, the document, its root and body removed)
+const __globals = new Map(Object.getOwnPropertyNames(globalThis).map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]))
+const __listening = []
+const __add = EventTarget.prototype.addEventListener
+EventTarget.prototype.addEventListener = function (type, listener, options) {
+  if (this === globalThis || this === document || this === document.documentElement || this === document.body)
+    __listening.push([this, type, listener, typeof options === 'boolean' ? options : !!(options && options.capture)])
+  return __add.call(this, type, listener, options)
+}
+// (and every interface's constructor and prototype as they were: a file that tampers with NodeList.prototype's length)
+const __objects = [globalThis]
+for (const [, d] of __globals) {
+  const v = d.value
+  if (typeof v === 'function' && v.prototype && typeof v.prototype === 'object') __objects.push(v, v.prototype)
+}
+const __shapes = __objects.map(o => new Map(Reflect.ownKeys(o).map(k => [k, Object.getOwnPropertyDescriptor(o, k)])))
+function __isolate() {
+  for (const [target, type, listener, capture] of __listening.splice(0)) target.removeEventListener(type, listener, capture)
+  for (let i = 0; i < __objects.length; i++) {
+    const o = __objects[i], shape = __shapes[i]
+    for (const k of Reflect.ownKeys(o)) if (!shape.has(k)) try { delete o[k] } catch (_) {}
+    for (const [k, d] of shape) {
+      const now = Object.getOwnPropertyDescriptor(o, k)
+      if (now && now.value === d.value && now.get === d.get && now.set === d.set) continue
+      try { Object.defineProperty(o, k, d) } catch (_) {}
+    }
   }
 }

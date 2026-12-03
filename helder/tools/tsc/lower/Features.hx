@@ -103,9 +103,9 @@ class Features {
 			}
 		}
 		// (the DOM only where named: a program of globalThis alone links no document)
-		// (eval: every group, the interpreter after them)
-		var groups = why.exists("all") || why.exists("eval")
-			? ["all"].concat(why.exists("eval") ? ["eval"] : []).concat([for (g in ["dom", "dom.frames", "dom.open", "dom.location", "clipboard", "canvas", "messaging", "fetch", "crypto.subtle", "worker"]) if (why.exists(g)) g].concat([
+		// (eval: every group (Groups.installEvery's), its names coming as it runs; all: the DOM's only where named)
+		var groups = why.exists("eval") ? [for (g in Groups.list) if (!out(g.name)) g.name] : why.exists("all")
+			? ["all"].concat([for (g in ["dom", "dom.frames", "dom.open", "dom.location", "dom.custom", "clipboard", "canvas", "messaging", "fetch", "crypto.subtle", "worker"]) if (why.exists(g)) g].concat([
 				for (g in order) if (Groups.within.exists(g)) g
 			]))
 			: order.copy();

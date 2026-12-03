@@ -17,18 +17,13 @@ class Scripts {
 	// script's or module's source by its URL. The event loop is the caller's.
 	public static function load(html:String, url:String, fetch:String->Null<String>):Document {
 		Seed.libInit();
-		Seed.libInstallAll();
-		Seed.libInstallDom();
-		Seed.libInstallDomFrames();
-		Seed.libInstallDomOpen();
-		Seed.libInstallDomClipboard();
-		Seed.libInstallDomCanvas();
-		Seed.libInstallFetch();
-		Seed.libInstallWebCrypto();
+		// (a page's names come as it runs: every group)
+		Groups.installEvery();
 		Eval.install();
 		Modules.install();
 		Modules.fetch = fetch;
 		var doc = helder.engine.dom.Dom.parse(html);
+		doc.url = url;
 		helder.js.dom.Dom.adopt(doc);
 		var elements = [];
 		walk(doc, elements);
@@ -89,7 +84,11 @@ class Scripts {
 			el.dispatchEvent(new Event("error"));
 			return;
 		}
+		// (document.currentScript: this one while it runs; a module's null)
+		var was = helder.js.dom.Dom.currentScript;
+		helder.js.dom.Dom.currentScript = el;
 		guard(() -> Eval.script(code, src == null ? url : resolve(src, url)));
+		helder.js.dom.Dom.currentScript = was;
 		if (src != null) el.dispatchEvent(new Event("load"));
 	}
 

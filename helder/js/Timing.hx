@@ -117,7 +117,7 @@ class Timing {
 				if (start < 0) return error("TypeError", "'" + name + "' cannot have a negative start time.");
 			}
 			var d = getNamed(options, "detail");
-			if (d != undef()) detail = Globals.clone(d, new haxe.ds.ObjectMap());
+			if (d != undef()) detail = serialized(d);
 		}
 		return new JsEntry(proto, name, "mark", start, 0, detail);
 	}
@@ -140,7 +140,18 @@ class Timing {
 		var start = if (opt("start") != undef()) time(opt("start")) else if (opt("duration") != undef() && opt("end") != undef()) end
 			- Seed.numeric(opt("duration")) else if (first != undef() && first != null && !isObject(first)) time(first) else 0.0;
 		var d = opt("detail");
-		return new JsEntry(measureProto, name, "measure", start, end - start, d == undef() || d == null ? null : Globals.clone(d, new haxe.ds.ObjectMap()));
+		return new JsEntry(measureProto, name, "measure", start, end - start, d == undef() || d == null ? null : serialized(d));
+	}
+
+	// (a detail structured-cloned; one that cannot be a DOMException's DataCloneError where the DOM is installed)
+	static function serialized(v:Dynamic):Dynamic {
+		try {
+			return Globals.clone(v, new haxe.ds.ObjectMap());
+		} catch (e:Dynamic) {
+			var c = Builtins.globals.get("DOMException");
+			if (c == null) throw e;
+			throw construct(c, ["The detail cannot be structured-cloned.", "DataCloneError"], c);
+		}
 	}
 
 	// (a DOMException's SyntaxError where the DOM is installed, else ECMAScript's)

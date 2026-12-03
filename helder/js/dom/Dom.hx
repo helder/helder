@@ -65,6 +65,9 @@ class Dom {
 	// (optional override for unqualified EventTarget calls when running inside a Worker realm)
 	public static var defaultTarget:Null<Void->Null<EventTarget>> = null;
 
+	// (the classic script running: document.currentScript, its runner's (helder.js.eval.Scripts))
+	public static var currentScript:Null<Element> = null;
+
 	public static function setup() {
 		global = Builtins.globals.get("globalThis");
 		Bind.domActive = true;

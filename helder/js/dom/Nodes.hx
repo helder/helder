@@ -114,7 +114,15 @@ class Nodes {
 		op(d, "getElementsByTagName", 1, (t, a) -> wrap(doc(t).getElementsByTagName(str(a[0]))));
 		op(d, "getElementsByTagNameNS", 2, (t, a) -> wrap(doc(t).getElementsByTagNameNS(ns(a[0]), str(a[1]))));
 		op(d, "getElementsByClassName", 1, (t, a) -> wrap(doc(t).getElementsByClassName(str(a[0]))));
-		op(d, "createElement", 1, (t, a) -> wrap(doc(t).createElement(str(a[0]))));
+		op(d, "createElement", 1, (t, a) -> {
+			var name = str(a[0]);
+			// (a defined custom element's name: its constructor's element, synchronously)
+			if (creating != null) {
+				var made = creating(doc(t), name);
+				if (made != null) return made;
+			}
+			return wrap(doc(t).createElement(name));
+		});
 		op(d, "createElementNS", 2, (t, a) -> wrap(doc(t).createElementNS(ns(a[0]), str(a[1]))));
 		op(d, "createDocumentFragment", 0, (t, _) -> wrap(doc(t).createDocumentFragment()));
 		op(d, "createTextNode", 1, (t, a) -> wrap(doc(t).createTextNode(str(a[0]))));
@@ -151,6 +159,7 @@ class Nodes {
 		attr(d, "defaultView", t -> doc(t).defaultView == null ? null : Dom.global);
 		attr(d, "readyState", t -> "complete");
 		attr(d, "activeElement", t -> wrap(doc(t).activeElement));
+		attr(d, "currentScript", t -> doc(t) == Dom.document ? wrap(Dom.currentScript) : null);
 		// (a document shown in no window, or in one not focused: false)
 		op(d, "hasFocus", 0, (t, _) -> doc(t).defaultView != null || doc(t).host != null);
 		parentNode(d);
@@ -234,7 +243,7 @@ class Nodes {
 		childNode(e);
 		siblings(e);
 
-		var h = iface("HTMLElement", "Element");
+		var h = iface("HTMLElement", "Element", 0, (a, nt) -> constructing == null ? error("TypeError", "Illegal constructor") : constructing(nt));
 		reflect(h, "title");
 		reflect(h, "lang");
 		reflect(h, "dir");
@@ -475,6 +484,10 @@ class Nodes {
 		op(impl, "createHTMLDocument", 0, (t, a) -> wrap(imp(t).createHTMLDocument(absent(arg(a, 0)) ? null : str(a[0]))));
 		op(impl, "hasFeature", 0, (t, _) -> true);
 	}
+
+	// (custom elements': HTMLElement's constructor for a defined one, createElement of a defined name)
+	public static var constructing:Null<Dynamic->Dynamic> = null;
+	public static var creating:Null<(Document, String) -> Null<Dynamic>> = null;
 
 	// (a traversal's filter: a function, or an object's acceptNode, its answer an unsigned short)
 	static function filter(f:Dynamic):Null<Node->Int> {
