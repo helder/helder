@@ -40,6 +40,20 @@ class CatchMark {
 	public function new(pos:Int) this.pos = pos;
 }
 
+// A global name's cache at one place: a global let's cell, or the global
+// object's own data property's slot by its shape (a dictionary's, changed
+// in place: its key and attributes there checked too), while Run's
+// lexical epoch holds.
+class GlobalCache {
+	public final name:String;
+	public var epoch = -1;
+	public var lex:Null<helder.js.eval.Run.LexRef> = null;
+	public var shape:Null<helder.js.Shapes.Shape> = null;
+	public var slot = 0;
+	public var attr = 0;
+	public function new(name:String) this.name = name;
+}
+
 class Resolve {
 	static inline var ARG = FunctionDef.ARG_OFFSET;
 
@@ -86,6 +100,9 @@ class Resolve {
 		c.closureVars = fd.closureVars;
 		c.name = fd.funcName;
 		c.funcKind = fd.funcKind;
+		c.maxStack = depth(c.code, c.consts);
+		// (an arguments object, a rest parameter, a derived default constructor: the arguments as given)
+		c.needArgs = fd.argumentsVarIdx >= 0 || fd.code.indexOf(Op.rest) >= 0 || fd.code.indexOf(Op.init_ctor) >= 0;
 		c.strict = fd.strict;
 		c.url = fd.url;
 		if (fd.module != null) c.functions = [for (g in fd.globalVars) if (g.funcPoolIdx >= 0) g.name => g.funcPoolIdx];
@@ -780,6 +797,16 @@ class Resolve {
 					out.push(op);
 					patches.push(out.length);
 					out.push(code[pos + 1]);
+				case Op.get_field | Op.get_field2 | Op.put_field:
+					// (each its own inline cache: the records compiled code's sites keep; .length an array's or a string's at once)
+					var key:String = s.consts[code[pos + 1]];
+					s.consts.push(new helder.js.Sites.Site(key));
+					out.push(op == Op.get_field && key == "length" ? Op.get_length : op);
+					out.push(s.consts.length - 1);
+				case Op.get_var | Op.get_var_undef | Op.put_var | Op.put_var_init:
+					s.consts.push(new GlobalCache(s.consts[code[pos + 1]]));
+					out.push(op);
+					out.push(s.consts.length - 1);
 				case Op.with_get_var | Op.with_put_var | Op.with_delete_var | Op.with_get_ref:
 					out.push(op);
 					out.push(code[pos + 1]);
@@ -800,5 +827,58 @@ class Resolve {
 			} else out[p] = a;
 		}
 		s.code = out;
+	}
+
+	// ---- the stack a frame needs, after QuickJS's compute_stack_size: the
+	// deepest its operand stack gets on any path (a frame's room is reserved
+	// when it is entered, so a call it makes starts past it)
+	public static function depth(code:Array<Int>, consts:Array<Dynamic>):Int {
+		var at:Array<Int> = [for (_ in 0...code.length + 1) -1], work = [0], max = 0;
+		at[0] = 0;
+		inline function reach(pc:Int, d:Int) if (pc < at.length && at[pc] < d) {
+			at[pc] = d;
+			work.push(pc);
+		}
+		while (work.length > 0) {
+			var pc = work.pop(), d = at[pc];
+			if (pc >= code.length) continue;
+			var op = code[pc], next = pc + 1 + Op.SIZE[op];
+			var e = switch op {
+				case Op.call: -code[pc + 1];
+				case Op.call_method | Op.call_constructor: -code[pc + 1] - 1;
+				case Op.array_from: 1 - code[pc + 1];
+				case Op.eval: -code[pc + 1];
+				case _: Op.STACK[op];
+			}
+			var after = d + e;
+			if (after > max) max = after;
+			if (d + 4 > max) max = d + 4;
+			switch op {
+				case Op.return_ | Op.return_undef | Op.return_async | Op.throw_ | Op.throw_error | Op.ret:
+				case Op.goto_:
+					reach(code[pc + 1], after);
+				case Op.if_false | Op.if_true:
+					reach(code[pc + 1], after);
+					reach(next, after);
+				case Op.catch_:
+					reach((consts[code[pc + 1]] : CatchMark).pos, after);
+					reach(next, after);
+				case Op.gosub:
+					reach(code[pc + 1], d + 1);
+					reach(next, d);
+				case Op.with_get_var | Op.with_delete_var:
+					reach(code[pc + 2], d);
+					reach(next, d - 1);
+				case Op.with_put_var:
+					reach(code[pc + 2], d - 2);
+					reach(next, d - 1);
+				case Op.with_get_ref:
+					reach(code[pc + 2], d + 1);
+					reach(next, d - 1);
+				case _:
+					reach(next, after);
+			}
+		}
+		return max + 2;
 	}
 }

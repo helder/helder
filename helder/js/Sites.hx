@@ -53,9 +53,9 @@ class Site {
 class Sites {
 	static inline var FOUND = 4;
 
-	// a receiver's shape for a site, else null (null, undefined, a symbol: the runtime's way)
+	// a receiver's shape for a site, else null (null, undefined, a symbol, a proxy: the runtime's way)
 	static function shapeOf(o:Dynamic):Null<Shape> {
-		if (Std.isOfType(o, JsObject)) return (o : JsObject).shape;
+		if (Std.isOfType(o, JsObject)) return (o : JsObject).bits & JsObject.PROXY != 0 ? null : (o : JsObject).shape;
 		if (Std.isOfType(o, String)) return Shapes.string;
 		if (Std.isOfType(o, Float) || Std.isOfType(o, Int)) return Shapes.number;
 		if (Std.isOfType(o, Bool)) return Shapes.boolean;
@@ -142,8 +142,10 @@ class Sites {
 		return Lib.undef();
 	}
 
-	public static function put(o:Dynamic, site:Site, v:Dynamic):Dynamic {
-		if (!Std.isOfType(o, JsObject)) return Lib.put(o, site.key, v);
+	// (sloppy: a write that is refused is dropped, not thrown: helder.js.eval's sloppy code)
+	public static function put(o:Dynamic, site:Site, v:Dynamic, sloppy = false):Dynamic {
+		if (!Std.isOfType(o, JsObject)) return sloppy && o != null && !Lib.same(o, Lib.undef()) ? v : Lib.put(o, site.key, v);
+		if ((o : JsObject).bits & JsObject.PROXY != 0) return write(o, site.key, v, sloppy);
 		var obj:JsObject = o;
 		var s = obj.shape;
 		for (f in site.found) if (f.shape == s) {
@@ -163,15 +165,15 @@ class Sites {
 				case _:
 			}
 		}
-		return fillPut(obj, s, site, v);
+		return fillPut(obj, s, site, v, sloppy);
 	}
 
-	static function fillPut(obj:JsObject, s:Shape, site:Site, v:Dynamic):Dynamic {
+	static function fillPut(obj:JsObject, s:Shape, site:Site, v:Dynamic, sloppy:Bool):Dynamic {
 		var key = site.key;
-		if (s.dict || exotic(obj, key) || Lib.index(key) >= 0) return Lib.put(obj, key, v);
+		if (s.dict || exotic(obj, key) || Lib.index(key) >= 0) return write(obj, key, v, sloppy);
 		var i = s.slotOf(key);
 		if (i >= 0) {
-			if (s.attrs[i] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) != 0) return Lib.put(obj, key, v);
+			if (s.attrs[i] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) != 0) return write(obj, key, v, sloppy);
 			record(site, new Found(Found.SET, s, i, null, null, null));
 			site.shape = s;
 			site.slot = i;
@@ -185,20 +187,26 @@ class Sites {
 				obj.layout.set(obj, j, v);
 				return v;
 			}
-			return Lib.put(obj, key, v);
+			return write(obj, key, v, sloppy);
 		}
 		// (a new property: nothing on the chain takes the write, a setter or a read-only one)
-		if (!obj.extensible || Lib.inherited(obj.proto, key) != null || Std.isOfType(v, Accessor)) return Lib.put(obj, key, v);
+		if (!obj.extensible || Lib.inherited(obj.proto, key) != null || Std.isOfType(v, Accessor)) return write(obj, key, v, sloppy);
 		var h = obj.proto;
 		while (h != null) {
-			if (exotic(h, key) || h.layout != null || h.bits & JsObject.PROXY != 0) return Lib.put(obj, key, v);
+			if (exotic(h, key) || h.layout != null || h.bits & JsObject.PROXY != 0) return write(obj, key, v, sloppy);
 			h = h.proto;
 		}
 		var next = s.with(key, 0, Shapes.KEYS, false);
-		if (next == null) return Lib.put(obj, key, v);
+		if (next == null) return write(obj, key, v, sloppy);
 		Shapes.watch(obj.proto, null);
 		record(site, new Found(Found.ADD, s, i, obj.proto, null, next));
 		obj.add(key, v, 0, Shapes.KEYS, false);
+		return v;
+	}
+
+	static function write(obj:JsObject, key:String, v:Dynamic, sloppy:Bool):Dynamic {
+		if (!sloppy) return Lib.put(obj, key, v);
+		Lib.setResult(obj, key, v, obj);
 		return v;
 	}
 

@@ -321,6 +321,9 @@ class Code {
 	public var name:String;
 	public var funcKind = FuncKind.NORMAL;
 	public var strict = false;
+	// (its operand stack's deepest, Resolve.depth; whether it keeps its arguments as given)
+	public var maxStack = 0;
+	public var needArgs = false;
 	public var hasPrototype = false;
 	public var isConstructor = false;
 	public var isClassConstructor = false;

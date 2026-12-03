@@ -32,6 +32,7 @@ package helder.js.eval;
 import helder.js.Values;
 import helder.js.eval.Def;
 import helder.js.eval.Resolve.CatchMark;
+import helder.js.eval.Resolve.GlobalCache;
 
 // A captured variable.
 class Ref {
@@ -81,28 +82,36 @@ class ForIn {
 	}
 }
 
+// A call's frame: its locals then its operand stack, in the values' stack
+// all calls share (Run.values) from `base`, or a generator's or an async
+// function's own array, which outlives its turns.
 class Frame {
 	public var fn:JsFunction;
 	public var c:Closure;
-	public var locals:Array<Dynamic>;
-	public var stack:Array<Dynamic> = [];
-	public var sp = 0;
+	public var S:Array<Dynamic>;
+	public var base:Int;
+	// (where its operand stack starts: a catch is looked for down to it)
+	public var stackBase:Int;
+	public var sp:Int;
 	public var pc = 0;
 	public var self:Dynamic;
 	public var newTarget:Dynamic;
+	// (the arguments as given, where the function keeps them: Code.needArgs)
 	public var args:Array<Dynamic>;
 	// a generator's or an async function's: its object, and how it stopped last
 	public var gen:Dynamic = null;
 	public var started = false;
 	// (0 an await, 1 a yield, 2 a yield*)
 	public var stopped = 0;
-	public function new(fn:JsFunction, c:Closure, locals:Array<Dynamic>, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
+	public function new(fn:JsFunction, c:Closure, S:Array<Dynamic>, base:Int, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
 		this.fn = fn;
 		this.c = c;
-		this.locals = locals;
+		this.S = S;
+		this.base = base;
 		this.self = self;
 		this.newTarget = newTarget;
 		this.args = args;
+		stackBase = sp = base + c.code.localCount;
 	}
 }
 
@@ -123,7 +132,7 @@ class Run {
 
 	static function closure(b:Code, f:Frame):JsFunction {
 		var refs:Array<Ref> = [], argCount = f.c.code.argCount;
-		for (cv in b.closureVars) refs.push(cv.isLocal ? cast f.locals[cv.isArg ? cv.varIdx : argCount + cv.varIdx] : f.c.refs[cv.varIdx]);
+		for (cv in b.closureVars) refs.push(cv.isLocal ? cast f.S[f.base + (cv.isArg ? cv.varIdx : argCount + cv.varIdx)] : f.c.refs[cv.varIdx]);
 		var fn = make(b, refs);
 		if (b.funcKind == FuncKind.GENERATOR || b.funcKind == FuncKind.ASYNC_GENERATOR) {
 			// (a generator function's prototype: what its generators inherit from)
@@ -133,22 +142,44 @@ class Run {
 		return fn;
 	}
 
+	// ---- the values' stack every frame not a generator's is in
+
+	static var values:Array<Dynamic> = [];
+	// (the first slot no frame holds)
+	static var top = 0;
+
+	static inline function reserve(n:Int) if (values.length < n) values.resize(n + (n >> 1) + 1024);
+
+	// (a sloppy function's this: the global object for none, an object for a primitive)
+	static inline function thisOf(b:Code, self:Dynamic):Dynamic
+		return b.strict || b.isArrow ? self : self == null || Lib.same(self, Lib.undef()) ? global() : Lib.isObject(self) ? self : Lib.toObject(self);
+
+	// a call from outside the loop (a built-in's, compiled code's): its arguments as a list
 	public static function call(fn:JsFunction, c:Closure, self:Dynamic, args:Array<Dynamic>, target:Dynamic):Dynamic {
 		var b = c.code, u = Lib.undef();
-		var locals = new Array<Dynamic>();
-		var n = b.localCount, given = args.length < b.argCount ? args.length : b.argCount;
-		for (i in 0...given) locals.push(args[i]);
-		for (i in given...n) locals.push(u);
 		var constructing = !Lib.same(target, u);
 		if (constructing && !b.isDerivedClassConstructor)
 			self = b.isClassConstructor ? Lib.allocate(target, Lib.protoFrom(target, Builtins.ObjectProto)) : new JsObject(Lib.protoFrom(target, Builtins.ObjectProto));
-		// (a sloppy function's this: the global object for none, an object for a primitive)
-		else if (!b.strict && !b.isArrow) self = self == null || Lib.same(self, u) ? global() : Lib.isObject(self) ? self : Lib.toObject(self);
-		var f = new Frame(fn, c, locals, self, target, args);
+		else self = thisOf(b, self);
+		var n = b.localCount, given = args.length < b.argCount ? args.length : b.argCount;
 		if (b.funcKind == FuncKind.NORMAL) {
+			var base = top, saved = top;
+			reserve(base + n + b.maxStack);
+			var S = values;
+			for (i in 0...given) S[base + i] = args[i];
+			for (i in given...n) S[base + i] = u;
+			top = base + n + b.maxStack;
+			var f = new Frame(fn, c, S, base, self, target, b.needArgs ? args : null);
 			var r = exec(f, false, null);
+			top = saved;
 			return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 		}
+		// (a generator or an async function: a frame of its own, kept between its turns)
+		var S:Array<Dynamic> = [];
+		S.resize(n + b.maxStack);
+		for (i in 0...given) S[i] = args[i];
+		for (i in given...n) S[i] = u;
+		var f = new Frame(fn, c, S, 0, self, target, args);
 		var step = Builtins.nativeFunction("", 3, (_, a, _) -> resume(f, a[0], a[1], Std.int(Seed.numeric(a[2]))));
 		if (b.funcKind == FuncKind.ASYNC) return Promises.async(step);
 		// (a generator's parameters are evaluated by the call)
@@ -157,6 +188,30 @@ class Run {
 		var p = Lib.get(fn, "prototype");
 		if (Lib.isObject(p)) g.proto = p;
 		return g;
+	}
+
+	// (an interpreted function the loop calls itself: an ordinary one's, its
+	// arguments copied from the caller's stack into its frame, no list made)
+	static inline function interpreted(v:Dynamic):Bool
+		return Std.isOfType(v, JsFunction) && (v : JsFunction).code != null && ((v : JsFunction).code : Closure).code.funcKind == FuncKind.NORMAL;
+
+	static function invoke(fn:JsFunction, self:Dynamic, from:Array<Dynamic>, at:Int, argc:Int, target:Dynamic):Dynamic {
+		var c:Closure = fn.code, b = c.code, u = Lib.undef();
+		var constructing = !Lib.same(target, u);
+		if (constructing && !b.isDerivedClassConstructor)
+			self = b.isClassConstructor ? Lib.allocate(target, Lib.protoFrom(target, Builtins.ObjectProto)) : new JsObject(Lib.protoFrom(target, Builtins.ObjectProto));
+		else self = thisOf(b, self);
+		var n = b.localCount, given = argc < b.argCount ? argc : b.argCount;
+		var base = top, saved = top;
+		reserve(base + n + b.maxStack);
+		var S = values;
+		for (i in 0...given) S[base + i] = from[at + i];
+		for (i in given...n) S[base + i] = u;
+		top = base + n + b.maxStack;
+		var f = new Frame(fn, c, S, base, self, target, b.needArgs ? [for (i in 0...argc) from[at + i]] : null);
+		var r = exec(f, false, null);
+		top = saved;
+		return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 	}
 
 	// a generator's next, throw (mode 1) or return (2); an async function's turn after an await
@@ -168,13 +223,13 @@ class Run {
 		}
 		if (f.stopped == 2) {
 			// (a yield*'s: the code after it gives next, return and throw to the inner iterator)
-			f.stack[f.sp - 1] = sent;
-			f.stack[f.sp++] = (mode == 0 ? 0.0 : mode == 2 ? 1.0 : 2.0);
+			f.S[f.sp - 1] = sent;
+			f.S[f.sp++] = (mode == 0 ? 0.0 : mode == 2 ? 1.0 : 2.0);
 			return exec(f, false, null);
 		}
 		if (mode == 1) return exec(f, true, sent);
-		f.stack[f.sp - 1] = sent;
-		if (f.stopped == 1) f.stack[f.sp++] = mode == 2;
+		f.S[f.sp - 1] = sent;
+		if (f.stopped == 1) f.S[f.sp++] = mode == 2;
 		return exec(f, false, null);
 	}
 
@@ -224,8 +279,58 @@ class Run {
 	// ---- the global scope: its lexical names, then the global object's properties
 
 	public static var lexicals:Map<String, LexRef> = new Map();
+	// (moved when a global lexical name is made: GlobalCache's records checked against it)
+	static var lexEpoch = 0;
 
-	static inline function global():JsObject return Builtins.globals.get("globalThis");
+	// (a fresh global scope's lexical names: a test's, a page's)
+	public static function resetLexicals() {
+		lexicals = new Map();
+		lexEpoch++;
+	}
+
+	static function globalGet(gc:GlobalCache, undef:Bool):Dynamic {
+		if (gc.epoch == lexEpoch) {
+			var r = gc.lex;
+			if (r != null) {
+				if (r.v == UNINIT) Lib.error("ReferenceError", "Cannot access '" + gc.name + "' before initialization");
+				return r.v;
+			}
+			var g = global(), s = g.shape, i = gc.slot;
+			if (s == gc.shape && i < s.keys.length && s.keys[i] == gc.name && s.attrs[i] == gc.attr) return g.slots[i];
+		}
+		var v = getVar(gc.name, undef);
+		refill(gc);
+		return v;
+	}
+
+	static function globalPut(gc:GlobalCache, v:Dynamic, strict:Bool, init:Bool) {
+		if (gc.epoch == lexEpoch && gc.lex == null && !init) {
+			var g = global(), s = g.shape, i = gc.slot;
+			if (s == gc.shape && i < s.keys.length && s.keys[i] == gc.name && s.attrs[i] == gc.attr && gc.attr & (Attr.READONLY | Attr.FROZEN) == 0) {
+				g.slots[i] = v;
+				return;
+			}
+		}
+		putVar(gc.name, v, strict, init);
+		refill(gc);
+	}
+
+	// (where a global name is now: a lexical cell, a data property's slot, or neither cached)
+	static function refill(gc:GlobalCache) {
+		gc.epoch = lexEpoch;
+		gc.lex = lexicals.get(gc.name);
+		gc.shape = null;
+		if (gc.lex != null) return;
+		var g = global(), s = g.shape, i = s.slotOf(gc.name);
+		if (i < 0 || g.layout != null || s.attrs[i] & Attr.ACCESSOR != 0) return;
+		gc.shape = s;
+		gc.slot = i;
+		gc.attr = s.attrs[i];
+	}
+
+	// (the global object, held: not looked up by name at each global read)
+	static var globalObject:JsObject = null;
+	static inline function global():JsObject return globalObject != null ? globalObject : globalObject = Builtins.globals.get("globalThis");
 
 	static function getVar(name:String, undef:Bool):Dynamic {
 		var r = lexicals.get(name);
@@ -298,6 +403,7 @@ class Run {
 			var name = d.names[i], kind = d.kinds[i];
 			if (kind >= 2) {
 				lexicals.set(name, new LexRef(UNINIT, kind == 3));
+				lexEpoch++;
 				continue;
 			}
 			var t:Dynamic = target(name), v:Dynamic = kind == 1 ? closure(f.c.code.consts[d.pool[i]], f) : Lib.undef();
@@ -332,14 +438,14 @@ class Run {
 
 	// a module's function declaration, its closure the module's cells (Modules)
 	public static function moduleFunction(b:Code, module:Closure):JsFunction
-		return closure(b, new Frame(null, module, [], Lib.undef(), Lib.undef(), []));
+		return closure(b, new Frame(null, module, [], 0, Lib.undef(), Lib.undef(), []));
 	public static var direct:(String, EvalScope, Array<Ref>) -> Dynamic = null;
 
 	static function evalCall(f:Frame, fn:Dynamic, args:Array<Dynamic>, scope:EvalScope):Dynamic {
 		if (fn != intrinsicEval || intrinsicEval == null) return Lib.call(fn, Lib.undef(), args);
 		var src = Lib.arg(args, 0);
 		if (!Std.isOfType(src, String)) return src;
-		var refs:Array<Ref> = [for (s in scope.sources) s >= 0 ? f.locals[s] : f.c.refs[-1 - s]];
+		var refs:Array<Ref> = [for (s in scope.sources) s >= 0 ? f.S[f.base + s] : f.c.refs[-1 - s]];
 		return direct(src, scope, refs);
 	}
 
@@ -481,10 +587,19 @@ class Run {
 		return ctor;
 	}
 
+	// (a call of a function the loop does not run itself: no list for up to three arguments, Lib's fixed entries)
+	static function callOut(fn:Dynamic, self:Dynamic, S:Array<Dynamic>, at:Int, n:Int):Dynamic return switch n {
+		case 0: Lib.call0(fn, self);
+		case 1: Lib.call1(fn, self, S[at]);
+		case 2: Lib.call2(fn, self, S[at], S[at + 1]);
+		case 3: Lib.call3(fn, self, S[at], S[at + 1], S[at + 2]);
+		case _: Lib.call(fn, self, slice(S, at, n));
+	}
+
 	static function slice(stack:Array<Dynamic>, from:Int, n:Int):Array<Dynamic> return [for (i in from...from + n) stack[i]];
 
 	static function exec(f:Frame, thrown:Bool, error:Dynamic):Dynamic {
-		var c = f.c, b = c.code, code = b.code, consts = b.consts, locals = f.locals, stack = f.stack, refs = c.refs;
+		var c = f.c, b = c.code, code = b.code, consts = b.consts, stack = f.S, L = f.base, refs = c.refs;
 		var pc = f.pc, sp = f.sp;
 		var u:Dynamic = Lib.undef();
 		while (true) {
@@ -514,7 +629,7 @@ class Run {
 						case Op.special_object:
 							stack[sp++] = switch code[pc++] {
 								case Special.ARGUMENTS: arguments(f.args, null, f.fn);
-								case Special.MAPPED_ARGUMENTS: arguments(f.args, [for (i in 0...b.argCount) f.locals[i]], f.fn);
+								case Special.MAPPED_ARGUMENTS: arguments(f.args, [for (i in 0...b.argCount) stack[L + i]], f.fn);
 								case Special.VAR_OBJECT: new JsObject(null);
 								case Special.THIS_FUNC: f.fn;
 								case Special.NEW_TARGET: f.newTarget;
@@ -624,21 +739,22 @@ class Run {
 
 						case Op.call:
 							var n = code[pc++];
-							var args = slice(stack, sp - n, n);
+							var fn:Dynamic = stack[sp - n - 1];
+							var r = interpreted(fn) ? invoke(fn, u, stack, sp - n, n, u) : callOut(fn, u, stack, sp - n, n);
 							sp -= n + 1;
-							var r = Lib.call(stack[sp], u, args);
 							stack[sp++] = r;
 						case Op.call_method:
 							var n = code[pc++];
-							var args = slice(stack, sp - n, n);
+							var fn:Dynamic = stack[sp - n - 1];
+							var r = interpreted(fn) ? invoke(fn, stack[sp - n - 2], stack, sp - n, n, u) : callOut(fn, stack[sp - n - 2], stack, sp - n, n);
 							sp -= n + 2;
-							var r = Lib.call(stack[sp + 1], stack[sp], args);
 							stack[sp++] = r;
 						case Op.call_constructor:
 							var n = code[pc++];
-							var args = slice(stack, sp - n, n);
+							var fn:Dynamic = stack[sp - n - 2], target:Dynamic = stack[sp - n - 1];
+							var r = interpreted(fn) && fn == target && (fn : JsFunction).kind == JsFunction.PLAIN ? invoke(fn, u, stack, sp - n, n, target)
+								: Lib.construct(fn, slice(stack, sp - n, n), target);
 							sp -= n + 2;
-							var r = Lib.construct(stack[sp], args, stack[sp + 1]);
 							stack[sp++] = r;
 						case Op.array_from:
 							var n = code[pc++];
@@ -714,25 +830,35 @@ class Run {
 							stack[sp - 1] = Lib.isObject(o) ? Lib.prototypeOf(o) : null;
 
 						case Op.get_var:
-							stack[sp++] = getVar(consts[code[pc++]], false);
+							stack[sp++] = globalGet(consts[code[pc++]], false);
 						case Op.get_var_undef:
-							stack[sp++] = getVar(consts[code[pc++]], true);
+							stack[sp++] = globalGet(consts[code[pc++]], true);
 						case Op.put_var:
-							putVar(consts[code[pc++]], stack[--sp], b.strict, false);
+							globalPut(consts[code[pc++]], stack[--sp], b.strict, false);
 						case Op.put_var_init:
-							putVar(consts[code[pc++]], stack[--sp], b.strict, true);
+							globalPut(consts[code[pc++]], stack[--sp], b.strict, true);
 						case Op.delete_var:
 							stack[sp++] = deleteVar(consts[code[pc++]]);
 
 						case Op.get_field:
-							stack[sp - 1] = Lib.getNamed(stack[sp - 1], consts[code[pc++]]);
+							stack[sp - 1] = Sites.get(stack[sp - 1], consts[code[pc++]]);
+						case Op.get_length:
+							var o:Dynamic = stack[sp - 1];
+							if (Std.isOfType(o, JsArray)) {
+								pc++;
+								var n:Float = (o : JsArray).length;
+								stack[sp - 1] = n;
+							} else if (Std.isOfType(o, String)) {
+								pc++;
+								var n:Float = (o : String).length;
+								stack[sp - 1] = n;
+							} else stack[sp - 1] = Sites.get(o, consts[code[pc++]]);
 						case Op.get_field2:
-							stack[sp] = Lib.getNamed(stack[sp - 1], consts[code[pc++]]);
+							stack[sp] = Sites.get(stack[sp - 1], consts[code[pc++]]);
 							sp++;
 						case Op.put_field:
 							sp -= 2;
-							if (b.strict) Lib.putNamed(stack[sp], consts[code[pc++]], stack[sp + 1]);
-							else sloppyPut(stack[sp], consts[code[pc++]], stack[sp + 1]);
+							Sites.put(stack[sp], consts[code[pc++]], stack[sp + 1], !b.strict);
 						case Op.get_array_el:
 							sp--;
 							stack[sp - 1] = Lib.get(stack[sp - 1], stack[sp]);
@@ -791,49 +917,49 @@ class Run {
 							defineMethod(f, stack[sp - 1], stack[sp], stack[sp + 1], code[pc++]);
 
 						case Op.get_loc:
-							stack[sp++] = locals[code[pc++]];
+							stack[sp++] = stack[L + code[pc++]];
 						case Op.put_loc:
-							locals[code[pc++]] = stack[--sp];
+							stack[L + code[pc++]] = stack[--sp];
 						case Op.set_loc:
-							locals[code[pc++]] = stack[sp - 1];
+							stack[L + code[pc++]] = stack[sp - 1];
 						case Op.set_loc_uninitialized:
-							locals[code[pc++]] = UNINIT;
+							stack[L + code[pc++]] = UNINIT;
 						case Op.get_loc_check:
-							var v = locals[code[pc++]];
+							var v = stack[L + code[pc++]];
 							if (v == UNINIT) uninitialized(b, code[pc - 1]);
 							stack[sp++] = v;
 						case Op.put_loc_check:
 							var i = code[pc++];
-							if (locals[i] == UNINIT) uninitialized(b, i);
-							locals[i] = stack[--sp];
+							if (stack[L + i] == UNINIT) uninitialized(b, i);
+							stack[L + i] = stack[--sp];
 						case Op.put_loc_check_init:
 							var i = code[pc++];
-							if (locals[i] != UNINIT) Lib.error("ReferenceError", "Super constructor may only be called once");
-							locals[i] = stack[--sp];
+							if (stack[L + i] != UNINIT) Lib.error("ReferenceError", "Super constructor may only be called once");
+							stack[L + i] = stack[--sp];
 						case Op.get_cell:
-							stack[sp++] = (locals[code[pc++]] : Ref).v;
+							stack[sp++] = (stack[L + code[pc++]] : Ref).v;
 						case Op.put_cell:
-							(locals[code[pc++]] : Ref).v = stack[--sp];
+							(stack[L + code[pc++]] : Ref).v = stack[--sp];
 						case Op.set_cell:
-							(locals[code[pc++]] : Ref).v = stack[sp - 1];
+							(stack[L + code[pc++]] : Ref).v = stack[sp - 1];
 						case Op.get_cell_check:
-							var v = (locals[code[pc++]] : Ref).v;
+							var v = (stack[L + code[pc++]] : Ref).v;
 							if (v == UNINIT) uninitialized(b, code[pc - 1]);
 							stack[sp++] = v;
 						case Op.put_cell_check:
-							var r:Ref = locals[code[pc++]];
+							var r:Ref = stack[L + code[pc++]];
 							if (r.v == UNINIT) uninitialized(b, code[pc - 1]);
 							r.v = stack[--sp];
 						case Op.put_cell_check_init:
-							var r:Ref = locals[code[pc++]];
+							var r:Ref = stack[L + code[pc++]];
 							if (r.v != UNINIT) Lib.error("ReferenceError", "Super constructor may only be called once");
 							r.v = stack[--sp];
 						case Op.new_cell:
 							var i = code[pc++];
-							locals[i] = new Ref(locals[i]);
+							stack[L + i] = new Ref(stack[L + i]);
 						case Op.close_loc:
 							var i = code[pc++];
-							locals[i] = new Ref((locals[i] : Ref).v);
+							stack[L + i] = new Ref((stack[L + i] : Ref).v);
 						case Op.get_var_ref:
 							stack[sp++] = refs[code[pc++]].v;
 						case Op.put_var_ref:
@@ -1041,8 +1167,12 @@ class Run {
 							stack[sp - 1] = r;
 						case Op.mod:
 							sp--;
-							var x = Seed.numeric(stack[sp - 1]);
-							stack[sp - 1] = Seed.modulo(x, Seed.numeric(stack[sp]));
+							var x = Seed.numeric(stack[sp - 1]), y = Seed.numeric(stack[sp]);
+							// (two small non-negative integers: an integer remainder, no fmod)
+							if (x > 0 && y > 0 && x < 2147483648.0 && y < 2147483648.0 && x == Math.ffloor(x) && y == Math.ffloor(y)) {
+								var r:Float = Std.int(x) % Std.int(y);
+								stack[sp - 1] = r;
+							} else stack[sp - 1] = Seed.modulo(x, y);
 						case Op.pow:
 							sp--;
 							var x = Seed.numeric(stack[sp - 1]);
@@ -1149,7 +1279,10 @@ class Run {
 			} catch (e:Dynamic) {
 				// the nearest catch on the stack; a for-of's iterator on the way is closed
 				var handled = false;
-				while (sp > 0) {
+				// (the catches of this frame only: below its stack are its locals and its callers')
+				var bottom = f.stackBase;
+				if (f.S == values) top = L + b.localCount + b.maxStack;
+				while (sp > bottom) {
 					var v:Dynamic = stack[--sp];
 					if (!Std.isOfType(v, CatchMark)) continue;
 					var m:CatchMark = v;
