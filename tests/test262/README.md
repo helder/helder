@@ -71,42 +71,42 @@ Still out: what the runtime leaves out as above. The gate is manifest-interp.jso
 <!-- interp-counts -->
 | area | pass | judged | rate | set aside (wrapping) | out of scope |
 | --- | --- | --- | --- | --- | --- |
-| built-ins/Array | 2684 | 2821 | 95.1% | 0 | 262 |
+| built-ins/Array | 2711 | 2855 | 95.0% | 0 | 228 |
 | built-ins/JSON | 106 | 118 | 89.8% | 0 | 48 |
-| built-ins/Map | 128 | 153 | 83.7% | 0 | 51 |
+| built-ins/Map | 132 | 154 | 85.7% | 0 | 50 |
 | built-ins/Math | 279 | 317 | 88.0% | 0 | 10 |
 | built-ins/Number | 315 | 337 | 93.5% | 0 | 3 |
-| built-ins/Object | 2982 | 3284 | 90.8% | 0 | 127 |
-| built-ins/Promise | 338 | 715 | 47.3% | 0 | 17 |
-| built-ins/Set | 328 | 358 | 91.6% | 0 | 25 |
-| built-ins/String | 1067 | 1206 | 88.5% | 0 | 17 |
-| language/arguments-object | 205 | 206 | 99.5% | 0 | 57 |
+| built-ins/Object | 3002 | 3295 | 91.1% | 0 | 116 |
+| built-ins/Promise | 345 | 718 | 48.1% | 0 | 14 |
+| built-ins/Set | 335 | 359 | 93.3% | 0 | 24 |
+| built-ins/String | 1076 | 1209 | 89.0% | 0 | 14 |
+| language/arguments-object | 261 | 263 | 99.2% | 0 | 0 |
 | language/asi | 102 | 102 | 100.0% | 0 | 0 |
 | language/block-scope | 145 | 145 | 100.0% | 0 | 0 |
-| language/comments | 25 | 29 | 86.2% | 0 | 23 |
+| language/comments | 43 | 52 | 82.7% | 0 | 0 |
 | language/computed-property-names | 41 | 45 | 91.1% | 0 | 3 |
 | language/destructuring | 17 | 17 | 100.0% | 0 | 2 |
-| language/directive-prologue | 0 | 0 | -% | 0 | 62 |
-| language/eval-code | 92 | 121 | 76.0% | 0 | 226 |
-| language/export | 0 | 0 | -% | 0 | 3 |
-| language/expressions | 9154 | 9366 | 97.7% | 0 | 1790 |
-| language/function-code | 97 | 108 | 89.8% | 0 | 109 |
-| language/future-reserved-words | 48 | 48 | 100.0% | 0 | 7 |
-| language/global-code | 22 | 25 | 88.0% | 0 | 17 |
-| language/identifier-resolution | 6 | 9 | 66.7% | 0 | 5 |
+| language/directive-prologue | 62 | 62 | 100.0% | 0 | 0 |
+| language/eval-code | 337 | 345 | 97.7% | 0 | 2 |
+| language/export | 3 | 3 | 100.0% | 0 | 0 |
+| language/expressions | 10134 | 10504 | 96.5% | 0 | 652 |
+| language/function-code | 214 | 217 | 98.6% | 0 | 0 |
+| language/future-reserved-words | 55 | 55 | 100.0% | 0 | 0 |
+| language/global-code | 28 | 29 | 96.6% | 0 | 13 |
+| language/identifier-resolution | 13 | 14 | 92.9% | 0 | 0 |
 | language/identifiers | 264 | 268 | 98.5% | 0 | 0 |
-| language/import | 0 | 0 | -% | 0 | 129 |
+| language/import | 6 | 21 | 28.6% | 0 | 108 |
 | language/keywords | 25 | 25 | 100.0% | 0 | 0 |
-| language/line-terminators | 33 | 41 | 80.5% | 0 | 0 |
-| language/literals | 339 | 380 | 89.2% | 0 | 156 |
-| language/module-code | 1 | 1 | 100.0% | 0 | 598 |
+| language/line-terminators | 41 | 41 | 100.0% | 0 | 0 |
+| language/literals | 351 | 394 | 89.1% | 0 | 142 |
+| language/module-code | 577 | 590 | 97.8% | 0 | 9 |
 | language/punctuators | 11 | 11 | 100.0% | 0 | 0 |
-| language/reserved-words | 26 | 26 | 100.0% | 0 | 1 |
+| language/reserved-words | 27 | 27 | 100.0% | 0 | 0 |
 | language/rest-parameters | 11 | 11 | 100.0% | 0 | 0 |
 | language/source-text | 1 | 1 | 100.0% | 0 | 0 |
 | language/statementList | 80 | 80 | 100.0% | 0 | 0 |
-| language/statements | 8504 | 8679 | 98.0% | 0 | 720 |
-| language/types | 99 | 100 | 99.0% | 0 | 13 |
+| language/statements | 9011 | 9143 | 98.6% | 0 | 256 |
+| language/types | 109 | 109 | 100.0% | 0 | 4 |
 | language/white-space | 65 | 67 | 97.0% | 0 | 0 |
-| all | 27640 | 29220 | 94.6% | | |
+| all | 30335 | 32003 | 94.8% | | |
 <!-- /interp-counts -->

@@ -93,30 +93,31 @@
     }
   },
   "eval": {
-    "total": 1481845,
-    "code": 1066478,
+    "total": 1582941,
+    "code": 1156712,
     "const": 0,
-    "data": 340158,
+    "data": 345658,
     "packages": {
-      "(runtime)": 31008,
-      "(top)": 6970,
+      "(runtime)": 31890,
+      "(top)": 7506,
       "haxe": 1048,
       "haxe.crypto": 4540,
       "haxe.ds": 22560,
       "haxe.exceptions": 1283,
-      "haxe.io": 1740,
+      "haxe.io": 1910,
       "haxe.iterators": 381,
       "helder.app.os": 411,
       "helder.app.view.graph": 205,
       "helder.engine.text.unicode": 120,
-      "helder.js": 593010,
-      "helder.js.eval": 272459,
+      "helder.js": 595498,
+      "helder.js.eval": 352759,
       "helder.web.crypto": 885,
       "hxmc": 257,
-      "hxmc.rt": 102083,
-      "hxmc.rt.wasm": 23109,
+      "hxmc.rt": 106464,
+      "hxmc.rt.wasm": 24117,
       "hxmc.unsafe": 282,
-      "sys.io": 686
+      "sys": 119,
+      "sys.io": 838
     }
   }
 }

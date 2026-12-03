@@ -97,29 +97,30 @@
     }
   },
   "eval": {
-    "total": 1976528,
-    "code": 1316868,
-    "const": 420254,
-    "data": 68504,
+    "total": 2099344,
+    "code": 1409636,
+    "const": 430968,
+    "data": 71848,
     "packages": {
-      "(runtime)": 51412,
-      "(top)": 9744,
+      "(runtime)": 53044,
+      "(top)": 10688,
       "haxe": 7088,
       "haxe.crypto": 5152,
       "haxe.ds": 24304,
       "haxe.exceptions": 1520,
-      "haxe.io": 4320,
+      "haxe.io": 4640,
       "haxe.iterators": 592,
       "helder.app.os": 448,
       "helder.app.view.graph": 352,
       "helder.core.async": 5152,
       "helder.engine.text.unicode": 320,
-      "helder.js": 759072,
-      "helder.js.eval": 253040,
+      "helder.js": 761536,
+      "helder.js.eval": 334416,
       "helder.web.crypto": 656,
       "hxmc": 896,
-      "hxmc.rt": 190176,
-      "sys.io": 2624
+      "hxmc.rt": 195680,
+      "sys": 240,
+      "sys.io": 2912
     }
   }
 }
