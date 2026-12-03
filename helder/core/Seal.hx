@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core;
 
 // A screen sealed off the machine (a preview's, a test's), the current
 // screen's (ScreenContext.environ) while it runs. What would change or open

@@ -1,5 +1,8 @@
 package helder.app.os;
 
+import helder.core.Seal;
+import helder.core.Seal.SealError;
+
 import helder.tools.test.Test;
 import helder.engine.ui.ScreenContext;
 
@@ -14,7 +17,7 @@ function tests() {
 		c.run(() -> {
 			var effects:Array<Void->Void> = [() -> Trash.move(NOWHERE), () -> Places.user(), () -> Places.volumes(), () -> Store.open("sealed-test", "bin/test/seal")];
 			for (f in effects)
-				try f() catch (e:Seal.SealError) thrown.push(e.message.split(" refused")[0]);
+				try f() catch (e:SealError) thrown.push(e.message.split(" refused")[0]);
 			// (its own stores: in memory, not refused)
 			Store.open("sealed-test").set("a", "1");
 		});

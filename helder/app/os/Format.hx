@@ -1,5 +1,7 @@
 package helder.app.os;
 
+import helder.core.Now;
+
 import helder.app.os.locale.*;
 
 #if (target.name == "hxmc")

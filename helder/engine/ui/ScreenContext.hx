@@ -55,21 +55,21 @@ class ScreenContext {
 	public var reducedMotion = false;
 	// its atoms' store (helder.core.graph.Atoms: a preview host's screen's; null: the default)
 	public final atoms:Null<helder.core.graph.Atoms>;
-	// the wall clock's ms at its clock's 0 (a scenario's time: helder.app.os.Now; null: the system's)
+	// the wall clock's ms at its clock's 0 (a scenario's time: helder.core.Now; null: the system's)
 	public var epoch:Null<Float> = null;
 	// its time zone (minutes east of UTC), language and settings over the
-	// system's (a scenario's zone, locale and settings: helder.app.os.Now, Locale,
+	// system's (a scenario's zone, locale and settings: helder.core.Now, Locale,
 	// Settings while it is current; null: the system's)
 	public var zone:Null<Int> = null;
 	public var locale:Null<String> = null;
 	public var settings:Null<helder.app.os.Settings.SettingsOverride> = null;
 	// (a screen with a store of its own: TypeScript's timers on its clock
-	// (helder.app.os.Now.after), Math.random a sequence of its own, swapped in
+	// (helder.core.Now.after), Math.random a sequence of its own, swapped in
 	// while it is current: screens side by side draw the same as alone)
 	final after:Null<(Float, Void->Void)->(Void->Void)>;
 	#if (target.name == "hxmc")
-	final random:Null<helder.app.os.Seed.SeedState>;
-	static final outside = new helder.app.os.Seed.SeedState();
+	final random:Null<helder.core.Random.RandomState>;
+	static final outside = new helder.core.Random.RandomState();
 	#end
 	final wall:Void->Float;
 	// suspended: its clock is not ticked, its timers do not run (a host's screen off screen)
@@ -79,9 +79,9 @@ class ScreenContext {
 	// the platform's, as the main context's); in memory, kept for the run
 	public final stores:Null<Map<String, helder.app.os.Store>>;
 	#end
-	// sealed off the machine while it is current (helder.app.os.Seal: a
+	// sealed off the machine while it is current (helder.core.Seal: a
 	// scenario's screen, a monkey's case; null: not)
-	public var seal:Null<helder.app.os.Seal> = null;
+	public var seal:Null<helder.core.Seal> = null;
 
 	// its clock's time (its last tick); Clock's steps and timers
 	@:allow(helder.engine.ui.Clock) public var now(default, null) = 0.0;
@@ -113,7 +113,7 @@ class ScreenContext {
 			() -> t.cancel();
 		};
 		#if (target.name == "hxmc")
-		random = atoms == null ? null : helder.app.os.Seed.seeded(1);
+		random = atoms == null ? null : helder.core.Random.seeded(1);
 		#end
 		helder.core.graph.Atoms.current = was;
 		// (a new screen starts where the program's clock is, with its motion setting)
@@ -154,8 +154,8 @@ class ScreenContext {
 		environ(this);
 		#if (target.name == "hxmc")
 		if (random != null) {
-			helder.app.os.Seed.save(was?.random ?? outside);
-			helder.app.os.Seed.restore(random);
+			helder.core.Random.save(was?.random ?? outside);
+			helder.core.Random.restore(random);
 		}
 		#end
 		#if (target.name == "hxmc")
@@ -170,8 +170,8 @@ class ScreenContext {
 		environ(was);
 		#if (target.name == "hxmc")
 		if (random != null) {
-			helder.app.os.Seed.save(random);
-			helder.app.os.Seed.restore(was?.random ?? outside);
+			helder.core.Random.save(random);
+			helder.core.Random.restore(was?.random ?? outside);
 		}
 		#end
 		#if (target.name == "hxmc")
@@ -181,12 +181,12 @@ class ScreenContext {
 
 	// (c's clock, zone, language and settings what helder.app.os reads; none: the system's)
 	static function environ(c:Null<ScreenContext>) {
-		helder.app.os.Now.get = c?.epoch == null ? null : c.wall;
-		helder.app.os.Now.zone = c?.zone;
-		helder.app.os.Now.after = c?.after;
+		helder.core.Now.get = c?.epoch == null ? null : c.wall;
+		helder.core.Now.zone = c?.zone;
+		helder.core.Now.after = c?.after;
 		helder.app.os.Locale.screen = c?.locale;
 		helder.app.os.Settings.screen = c?.settings;
-		helder.app.os.Seal.current = c?.seal;
+		helder.core.Seal.current = c?.seal;
 	}
 
 	// (a page: its surface's width now)

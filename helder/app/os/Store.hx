@@ -1,5 +1,7 @@
 package helder.app.os;
 
+import helder.core.Seal;
+
 import hxmc.Platform;
 
 import hxmc.unsafe.*;

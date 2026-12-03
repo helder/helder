@@ -9,7 +9,7 @@ class JsDate extends JsObject {
 }
 
 // Date: the specification's time arithmetic (exact in UTC); local time uses
-// the screen's zone (helder.app.os.Now: a scenario's), else the host's offset
+// the screen's zone (helder.core.Now: a scenario's), else the host's offset
 // for each instant.
 class Dates {
 	public static var DateProto:JsObject;
@@ -90,7 +90,7 @@ class Dates {
 
 	// (local time minus UTC, in ms, at UTC instant t: the screen's zone, else the system's)
 	static function offsetAt(t:Float):Float
-		return helder.app.os.Now.offset(t);
+		return helder.core.Now.offset(t);
 
 	static function localTime(t:Float):Float return t + offsetAt(t);
 
@@ -101,7 +101,7 @@ class Dates {
 	}
 
 	public static function now():Float {
-		var at = helder.app.os.Now.get;
+		var at = helder.core.Now.get;
 		return Math.ffloor(at != null ? at() : Date.now().getTime());
 	}
 

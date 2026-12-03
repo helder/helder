@@ -176,7 +176,7 @@ class Promises {
 				if (!(delay >= 1 && delay <= 2147483647)) delay = 1;
 				t.interval = repeat ? delay : -1;
 				t.due = now() + delay;
-				var at = helder.app.os.Now.after;
+				var at = helder.core.Now.after;
 				if (at != null) screenTimer(t, at, delay);
 				else if (eventHost != null) hostTimer(t);
 				else if (immediate) immediates.push(t); else timers.push(t);

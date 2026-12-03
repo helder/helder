@@ -919,9 +919,9 @@ class Headless {
 		return null;
 	}
 
-	// Math.random's (and Std.random's) sequence from n (helder.app.os.Seed)
+	// Math.random's (and Std.random's) sequence from n (helder.core.Random)
 	static inline function seed(n:Int)
-		helder.app.os.Seed.random(n);
+		helder.core.Random.random(n);
 }
 
 enum ActKind {

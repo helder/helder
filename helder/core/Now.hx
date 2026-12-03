@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core;
 
 // What a screen's clock is (a preview host's: helder.engine.ui.ScreenContext sets
 // these while it is current, a scenario's time and zone; null: the system's).

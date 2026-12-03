@@ -1,5 +1,7 @@
 package helder.app.os;
 
+import helder.core.Seal;
+
 @:typescript
 typedef Place = {kind:PlaceKind, name:String, path:String};
 
