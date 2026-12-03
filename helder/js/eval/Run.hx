@@ -1019,6 +1019,29 @@ class Run {
 							if (r.v != UNINIT) Lib.error("ReferenceError", "Super constructor may only be called once");
 							r.v = stack[--sp];
 
+						case Op.cmp_jump:
+							sp -= 2;
+							var x:Dynamic = stack[sp], y:Dynamic = stack[sp + 1], r:Bool;
+							var kind = code[pc];
+							if (Lib.isNumber(x) && Lib.isNumber(y)) {
+								var p:Float = x, q:Float = y;
+								r = switch kind {
+									case 0: p < q;
+									case 1: p <= q;
+									case 2: p > q;
+									case 3: p >= q;
+									case 4: p == q;
+									case _: p != q;
+								}
+							} else r = switch kind {
+								case 0: Lib.relation(x, y, "<");
+								case 1: Lib.relation(x, y, "<=");
+								case 2: Lib.relation(x, y, ">");
+								case 3: Lib.relation(x, y, ">=");
+								case 4: Seed.strictEq(x, y);
+								case _: !Seed.strictEq(x, y);
+							}
+							pc = r == (code[pc + 1] != 0) ? code[pc + 2] : pc + 3;
 						case Op.if_false:
 							if (Seed.truth(stack[--sp])) pc++;
 							else pc = code[pc];

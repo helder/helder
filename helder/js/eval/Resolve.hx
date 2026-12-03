@@ -784,6 +784,8 @@ class Resolve {
 		special(s.funcVarIdx, Special.THIS_FUNC);
 		special(s.varObjectIdx, Special.VAR_OBJECT);
 
+		fuse(s);
+		code = s.code;
 		var addr:Array<Int> = [for (_ in 0...s.labels.length) -1];
 		// (where a jump's operand is, and the label it names)
 		var patches:Array<Int> = [];
@@ -798,6 +800,12 @@ class Resolve {
 					out.push(op);
 					patches.push(out.length);
 					out.push(code[pos + 1]);
+				case Op.cmp_jump:
+					out.push(op);
+					out.push(code[pos + 1]);
+					out.push(code[pos + 2]);
+					patches.push(out.length);
+					out.push(code[pos + 3]);
 				case Op.get_field | Op.get_field2 | Op.put_field:
 					// (each its own inline cache: the records compiled code's sites keep; .length an array's or a string's at once)
 					var key:String = s.consts[code[pos + 1]];
@@ -826,6 +834,30 @@ class Resolve {
 				s.consts.push(new CatchMark(a));
 				out[p] = s.consts.length - 1;
 			} else out[p] = a;
+		}
+		s.code = out;
+	}
+
+	// (a comparison right before a branch, nothing jumping between them: one
+	// operation, no boolean pushed and tested; QuickJS fuses less, this loop
+	// has no registers)
+	static final COMPARE = [Op.lt, Op.lte, Op.gt, Op.gte, Op.strict_eq, Op.strict_neq];
+
+	static function fuse(s:FunctionDef) {
+		var code = s.code, out:Array<Int> = [], pos = 0, n = code.length;
+		while (pos < n) {
+			var op = code[pos], next = pos + 1 + Op.SIZE[op];
+			var kind = COMPARE.indexOf(op);
+			if (kind >= 0 && next < n && (code[next] == Op.if_false || code[next] == Op.if_true)) {
+				out.push(Op.cmp_jump);
+				out.push(kind);
+				out.push(code[next] == Op.if_true ? 1 : 0);
+				out.push(code[next + 1]);
+				pos = next + 2;
+				continue;
+			}
+			for (i in pos...next) out.push(code[i]);
+			pos = next;
 		}
 		s.code = out;
 	}
@@ -860,6 +892,9 @@ class Resolve {
 					reach(code[pc + 1], after);
 				case Op.if_false | Op.if_true:
 					reach(code[pc + 1], after);
+					reach(next, after);
+				case Op.cmp_jump:
+					reach(code[pc + 3], after);
 					reach(next, after);
 				case Op.catch_:
 					reach((consts[code[pc + 1]] : CatchMark).pos, after);
