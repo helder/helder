@@ -152,7 +152,7 @@ class MediaAppleCheck {
 	// from the IOSurfaces' planes) against ffmpeg's, upright, where the
 	// picture is flat (chroma's upsampling and siting differ at edges)
 	@:coroutine static function colours(rgbs:DynamicAccess<Dynamic>) {
-		var device = helder.gfx.Device.create(helder.app.os.Surface.headless(64, 64));
+		var device = helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64));
 		var vt = new VideoTexture(device);
 		for (f => e in rgbs) {
 			if (!decodes(f)) continue;

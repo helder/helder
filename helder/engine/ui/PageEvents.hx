@@ -14,7 +14,7 @@ class PageEvents {
 			case Scroll:
 				// (Shift turns a vertical wheel sideways, as browsers do)
 				var dx = e.deltaX, dy = e.deltaY;
-				if (e.mods & helder.app.os.Mods.SHIFT != 0 && dx == 0) {
+				if (e.mods & helder.core.input.Mods.SHIFT != 0 && dx == 0) {
 					dx = dy;
 					dy = 0;
 				}
@@ -24,14 +24,14 @@ class PageEvents {
 			case MouseUp:
 				page.pointerUp(e.x / k, e.y / k, e.button);
 			// (fingers and pens: the mouse's are its Mouse* events above)
-			case PointerDown if (e.pointer.type != helder.app.os.PointerType.Mouse):
+			case PointerDown if (e.pointer.type != helder.core.input.PointerType.Mouse):
 				var p = e.pointer;
-				if (page.pointerDown(p.x / k, p.y / k, 1, p.id, p.type, p.pressure)) p.owner = helder.app.os.PointerOwner.Ui;
-			case PointerMove if (e.pointer.type != helder.app.os.PointerType.Mouse):
+				if (page.pointerDown(p.x / k, p.y / k, 1, p.id, p.type, p.pressure)) p.owner = helder.core.input.PointerOwner.Ui;
+			case PointerMove if (e.pointer.type != helder.core.input.PointerType.Mouse):
 				page.pointerMove(e.pointer.x / k, e.pointer.y / k, e.pointer.id, e.pointer.pressure);
-			case PointerUp if (e.pointer.type != helder.app.os.PointerType.Mouse):
+			case PointerUp if (e.pointer.type != helder.core.input.PointerType.Mouse):
 				page.pointerUp(e.pointer.x / k, e.pointer.y / k, 1, e.pointer.id);
-			case PointerCancel if (e.pointer.type != helder.app.os.PointerType.Mouse):
+			case PointerCancel if (e.pointer.type != helder.core.input.PointerType.Mouse):
 				page.pointerCancel(e.pointer.id);
 			case KeyDown:
 				page.keyDown(e.key, e.mods);

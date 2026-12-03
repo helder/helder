@@ -148,7 +148,7 @@ class Os {
 		var settings = exePath('bin/os/$GFX_TARGET/SettingsCheck', GFX_TARGET);
 		if (Sys.systemName() == "Linux") shell('$XVFB -a $wine$settings') else run(settings, []);
 		// (a window drawn on the CPU, -D helder.soft: its frames shown by
-		// helder.app.os.Blit, read back from the window: GfxCheck's window mode;
+		// helder.gfx.Blit, read back from the window: GfxCheck's window mode;
 		// macOS: in a GUI session, the program on the main thread)
 		native('bin/os/$GFX_TARGET/GfxTestSoft', gfxCp().concat(["-main", "GfxCheck", "-D", "helder.soft"]), GFX_TARGET);
 		var soft = exePath('bin/os/$GFX_TARGET/GfxTestSoft', GFX_TARGET);

@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core.input;
 
 // Who a pointer down belongs to (Pointer.owner, cleared at each press):
 // nobody yet (None: the game's to take), a ui node it went down on (Ui:

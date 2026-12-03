@@ -2,6 +2,7 @@ import haxe.io.Bytes;
 import helder.gfx.*;
 import helder.core.*;
 import helder.app.os.*;
+import helder.gfx.Surface;
 import helder.platform.linux.x11.Xlib;
 import hxmc.Platform;
 import hxmc.unsafe.*;
@@ -50,7 +51,7 @@ class GfxCheck {
 		var ok = switch args[0] {
 			case "headless": headless(name, golden, out, args[4] == "--bless");
 			// (-D helder.soft -D helder.headless: the CPU's back end, static on Linux: no window code linked;
-			// -D helder.soft alone: its frames shown by helder.app.os.Blit)
+			// -D helder.soft alone: its frames shown by helder.gfx.Blit)
 			#if !(helder.soft && helder.headless)
 			case "window": window(name, golden, out, args.length > 4 ? Std.parseInt(args[4]) : 5);
 			#end

@@ -262,15 +262,15 @@ class Interop {
 		return c;
 	}
 
-	// the modifier keys: their names (helder.app.os.Mods), or a number of their bits
+	// the modifier keys: their names (helder.core.input.Mods), or a number of their bits
 	public static function mods(v:Dynamic, where:String):Int {
 		if (Std.isOfType(v, Float)) return int(v, where);
 		if (!Std.isOfType(v, JsArray)) Seed.diverge("an array of key names", v, where);
-		return helder.app.os.Mods.ofNames([for (x in (v : JsArray).elements()) string(x, where)]);
+		return helder.core.input.Mods.ofNames([for (x in (v : JsArray).elements()) string(x, where)]);
 	}
 
 	public static function modsToJs(m:Int):Dynamic
-		return toJs((m : helder.app.os.Mods).names());
+		return toJs((m : helder.core.input.Mods).names());
 
 	// a Read of colours (reader's), each value as color takes it
 	public static function colorReader(v:Dynamic, where:String):helder.core.graph.Read<helder.core.Color> {

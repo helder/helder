@@ -1,6 +1,6 @@
 package helder.platform.apple;
 
-import helder.app.os.OsThread;
+import helder.core.async.OsThread;
 #if (target.name == "hxmc")
 import helder.app.os.Notifications;
 #end

@@ -1,11 +1,11 @@
 package helder.platform.linux.x11;
 
-import helder.app.os.Blit;
-import helder.app.os.Cursor;
-import helder.app.os.Mods;
-import helder.app.os.OsThread;
-import helder.app.os.Rect;
-import helder.app.os.Surface;
+import helder.gfx.Blit;
+import helder.core.input.Cursor;
+import helder.core.input.Mods;
+import helder.core.async.OsThread;
+import helder.core.geom.Rect;
+import helder.gfx.Surface;
 import helder.app.os.TitleBar.TitleBars;
 import helder.app.os.UriList;
 import helder.app.os.Window;

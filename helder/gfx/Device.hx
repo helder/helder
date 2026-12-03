@@ -1,8 +1,8 @@
 package helder.gfx;
 
 import helder.core.async.Errors;
-import helder.app.os.Rect;
-import helder.app.os.Surface;
+import helder.core.geom.Rect;
+import helder.gfx.Surface;
 #if hxmc.dev
 import helder.core.dev.Hot;
 #end

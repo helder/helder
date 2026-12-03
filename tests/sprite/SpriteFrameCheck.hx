@@ -3,7 +3,7 @@ import haxe.io.Bytes;
 import helder.gfx.*;
 import helder.core.*;
 import helder.web.image.Image;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.scene.sprite.Atlas;
 import helder.scene.sprite.SpriteBatch;
 

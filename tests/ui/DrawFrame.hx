@@ -37,7 +37,7 @@ class DrawFrame {
 			renderer = null;
 		} else {
 			soft = null;
-			device = Device.create(helder.app.os.Surface.headless(width, height));
+			device = Device.create(helder.gfx.Surface.headless(width, height));
 			renderer = new Renderer(device);
 		}
 		#end

@@ -230,7 +230,7 @@ class MediaWebCheck {
 				m.close();
 				continue;
 			}
-			var device = helder.gfx.Device.create(helder.app.os.Surface.headless(e.width, e.height)), vt = new VideoTexture(device);
+			var device = helder.gfx.Device.create(helder.gfx.Surface.headless(e.width, e.height)), vt = new VideoTexture(device);
 			var r = decodeAll(m, t, true), frame = r.frames[(e.frame : Int)];
 			var ok = frame != null && vt.prepare(frame, t.rotation);
 			var px = ok ? readBack(vt) : haxe.io.Bytes.alloc(0), w = vt.width, h = vt.height;
@@ -447,7 +447,7 @@ class MediaWebCheck {
 		while (haxe.Timer.stamp() - t0 < 2 && Math.abs(p.time() - 0.25) > 0.06) Async.delay(0.01);
 		fr = p.update();
 		check("element: seek(0.25)", Math.abs(p.time() - 0.25) <= 0.06, '${p.time()}');
-		var device = helder.gfx.Device.create(helder.app.os.Surface.headless(128, 96)), vt = new VideoTexture(device);
+		var device = helder.gfx.Device.create(helder.gfx.Surface.headless(128, 96)), vt = new VideoTexture(device);
 		var ok = fr != null && vt.prepare(fr, 0), px = ok ? readBack(vt) : haxe.io.Bytes.alloc(0), lit = 0;
 		for (i in 0...px.length >> 2) if (px.get(i * 4) + px.get(i * 4 + 1) + px.get(i * 4 + 2) > 60) lit++;
 		check("element: its frame drawn", ok && vt.width == 128 && lit > px.length >> 3, '${vt.width}x${vt.height}, $lit lit');

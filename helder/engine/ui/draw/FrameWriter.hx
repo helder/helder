@@ -1,6 +1,6 @@
 package helder.engine.ui.draw;
 
-import helder.app.os.Edges;
+import helder.core.geom.Edges;
 import haxe.io.Bytes;
 import helder.core.Color;
 import helder.gfx.Texture;

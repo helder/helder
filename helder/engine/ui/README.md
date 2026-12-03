@@ -243,7 +243,7 @@ mode), both styled by Styles and a Theme of their own. They run natively on Linu
     a press released within 8 points on its node clicks. The first
     finger's drag scrolls what is under where it started (Wheel events at
     that point, as the wheel's, then a glide when let go moving:
-    `helder.app.os.Glide`), unless a recogniser inside wins it first
+    `helder.core.input.Glide`), unless a recogniser inside wins it first
     (below). `pointerDown` answers whether the press is the ui's (not the
     root's, the body's, nor a world drawn under the ui: `Node.ownsPointer`,
     a `<Scene>`'s box says no); `UiWindow` marks the pointer `owner = Ui`
@@ -918,7 +918,7 @@ and `<textarea/>` are a text field (`TextField`, `TextArea`: native where
 words: a text area's by default, a field's asked; misspelled words
 underlined with a red wave, their corrections and Add to Dictionary in a
 right click's menu; `helder.engine.text.Spell`, off in the deterministic modes),
-its soft keyboard (`helder.app.os.TextKind`, Text input below): `keyboard`
+its soft keyboard (`helder.core.input.TextKind`, Text input below): `keyboard`
 (`text`, `email`, `number`, `decimal`, `phone`, `url`, `search`),
 `enterKeyHint` (`default`, `done`, `next`, `go`, `search`, `send`),
 `autoCapitalize` (`none`, `words`, `sentences`, `characters`),
@@ -1738,7 +1738,7 @@ it. A `-D helder.soft` build without `helder.headless` draws its windows on
 it: the frame kept from one to the next (`keep`), only what the UI damaged
 drawn (`damage`, `redraw`: each rectangle's background, then what is in
 it, as the Renderer's kept frame), and those rectangles shown by the
-system's own path (`helder.app.os.Blit`: XImage or MIT-SHM, wl_shm, a layer's
+system's own path (`helder.gfx.Blit`: XImage or MIT-SHM, wl_shm, a layer's
 CGImage, StretchDIBits, putImageData), the system's layers off.
 Its frames are the GPU's within a level (Metal's and llvmpipe's, every
 golden scene, below) and the same bytes on every machine given the same

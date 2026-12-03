@@ -548,11 +548,11 @@ function tests() {
 			page.keyDown(Key.LEFT, 0);
 			page.textInput("X");
 			var typed = input.value;
-			page.keyDown("a".code, helder.app.os.Mods.META);
-			page.keyDown("x".code, helder.app.os.Mods.META);
+			page.keyDown("a".code, helder.core.input.Mods.META);
+			page.keyDown("x".code, helder.core.input.Mods.META);
 			var cut = [input.value, clip.text];
-			page.keyDown("v".code, helder.app.os.Mods.META);
-			page.keyDown("v".code, helder.app.os.Mods.META);
+			page.keyDown("v".code, helder.core.input.Mods.META);
+			page.keyDown("v".code, helder.core.input.Mods.META);
 			equals([typed, cut[0], cut[1], input.value, Std.string(inputs)], ["hXi", "", "hXi", "hXihXi", "5"]);
 		});
 
@@ -1096,7 +1096,7 @@ function tests() {
 		});
 		test("Option and a press on the track: the thumb's middle there, dragged on from it", () -> {
 			var page = bars();
-			page.pointerDown(95, 50, 1, 0, Mouse, 1.0, -1.0, helder.app.os.Mods.ALT);
+			page.pointerDown(95, 50, 1, 0, Mouse, 1.0, -1.0, helder.core.input.Mods.ALT);
 			var jumped = page.scrollY;
 			page.pointerMove(95, 58);
 			page.pointerUp(95, 58, 1);
@@ -1250,7 +1250,7 @@ private class Reds implements helder.engine.ui.Canvas {
 	public function popTransform() {}
 
 	public function rect(x:Float, y:Float, w:Float, h:Float, radius:Float, fill:helder.core.Color, borderWidth:Float, border:helder.core.Color,
-			?corners:helder.engine.ui.Corners, ?sides:helder.app.os.Edges, style:helder.engine.ui.BorderStyle = Solid)
+			?corners:helder.engine.ui.Corners, ?sides:helder.core.geom.Edges, style:helder.engine.ui.BorderStyle = Solid)
 		if (fill == 0xFFFF0000) ys.push(y + dy) else if (fill == 0x59000000) thumbs.push(y + dy);
 
 	public function shadow(x:Float, y:Float, w:Float, h:Float, radius:Float, color:helder.core.Color, blur:Float, ?corners:helder.engine.ui.Corners,

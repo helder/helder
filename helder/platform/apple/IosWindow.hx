@@ -4,12 +4,12 @@ import helder.app.os.App;
 import helder.app.os.AppAudio;
 import helder.app.os.EventKind;
 import helder.app.os.FrameClock;
-import helder.app.os.OsThread;
+import helder.core.async.OsThread;
 import helder.app.os.Pointer;
-import helder.app.os.PointerType;
+import helder.core.input.PointerType;
 import helder.app.os.Pointers;
-import helder.app.os.Surface;
-import helder.app.os.TextKind;
+import helder.gfx.Surface;
+import helder.core.input.TextKind;
 import helder.app.os.Window;
 import helder.app.os.Event;
 import helder.platform.apple.objc.*;
@@ -53,7 +53,7 @@ import hxmc.unsafe.*;
 // keyboard's frame (UIKeyboardWillChangeFrameNotification) is
 // Window.keyboard: its overlap with the view, its animation's duration, a
 // Resize.
-// The program runs on a thread of its own (helder.app.os.OsThread), UIKit on
+// The program runs on a thread of its own (helder.core.async.OsThread), UIKit on
 // the main one: every call into UIKit goes there (OsThread.run), and while
 // the program runs on, the main thread turns the run loop itself (pump),
 // so that UIKit's own scrolling (IosScroll), animations and the keyboard

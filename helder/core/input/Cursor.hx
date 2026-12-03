@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core.input;
 
 // The pointer's shape over a window (Window.cursor): the system's own on
 // each platform (X11's cursor font, Win32's IDC_ ones, NSCursor, CSS's names).
@@ -38,5 +38,5 @@ enum abstract Cursor(String) {
 		}
 
 	@:noCompletion @:from static macro function ofString(e:haxe.macro.Expr.ExprOf<String>):haxe.macro.Expr
-		return helder.app.os.Literal.of(e);
+		return helder.core.Literal.of(e);
 }

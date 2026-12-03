@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core.input;
 
 // What a text field takes, for the system's keyboard (Window.textKind, a
 // native editor's): its keys (Keyboard), its Enter key's label (EnterKey),
@@ -52,7 +52,7 @@ enum abstract Keyboard(String) to String {
 	public static function parse(s:String):Keyboard
 		return switch s {
 			case "text" | "email" | "number" | "decimal" | "phone" | "url" | "search": cast s;
-			case _: throw 'helder.app.os: keyboard="$s" is not text, email, number, decimal, phone, url or search';
+			case _: throw 'helder.core.input: keyboard="$s" is not text, email, number, decimal, phone, url or search';
 		}
 }
 
@@ -67,7 +67,7 @@ enum abstract EnterKey(String) to String {
 	public static function parse(s:String):EnterKey
 		return switch s {
 			case "default" | "done" | "next" | "go" | "search" | "send": cast s;
-			case _: throw 'helder.app.os: enterkey="$s" is not default, done, next, go, search or send';
+			case _: throw 'helder.core.input: enterkey="$s" is not default, done, next, go, search or send';
 		}
 }
 
@@ -80,6 +80,6 @@ enum abstract Capitalize(String) to String {
 	public static function parse(s:String):Capitalize
 		return switch s {
 			case "none" | "words" | "sentences" | "characters": cast s;
-			case _: throw 'helder.app.os: autocapitalize="$s" is not none, words, sentences or characters';
+			case _: throw 'helder.core.input: autocapitalize="$s" is not none, words, sentences or characters';
 		}
 }

@@ -19,7 +19,7 @@ import hxmc.unsafe.*;
 // indicators (but where scrollbar-width is none) and status bar tap (the
 // first scroller that scrolls down) are the app's. A touch stops one gliding
 // (Page.nativeHalt). Kept in step after each frame. The views are the main
-// thread's (helder.app.os.OsThread); their offsets go to the window's
+// thread's (helder.core.async.OsThread); their offsets go to the window's
 // compositor at once as they move, so that a glide and a bounce keep the
 // display's pace while the program is busy, and to the program at its
 // next call (OsThread.soon); a drag's start is asked of the program
@@ -47,7 +47,7 @@ class IosScroll implements helder.engine.ui.scroll.NativeScroll {
 		this.ui = ui;
 		ui.nativeScroll = true;
 		view = window.surface.handle;
-		if (viewClass.isNull()) helder.app.os.OsThread.run(classes);
+		if (viewClass.isNull()) helder.core.async.OsThread.run(classes);
 		ui.nativeBars = true;
 		ui.nativeHalt = halt;
 	}
@@ -81,7 +81,7 @@ class IosScroll implements helder.engine.ui.scroll.NativeScroll {
 
 	// (UiWindow: after each frame)
 	public function update()
-		helder.app.os.OsThread.run(updateNow);
+		helder.core.async.OsThread.run(updateNow);
 
 	function updateNow() {
 		if (!ui.nativeScroll) {
@@ -172,7 +172,7 @@ class IosScroll implements helder.engine.ui.scroll.NativeScroll {
 
 	// (Page.nativeHalt: the views gliding stopped where they are)
 	function halt():Bool
-		return helder.app.os.OsThread.get(haltNow);
+		return helder.core.async.OsThread.get(haltNow);
 
 	function haltNow():Bool {
 		var any = false;
@@ -188,7 +188,7 @@ class IosScroll implements helder.engine.ui.scroll.NativeScroll {
 	}
 
 	public function dispose() {
-		helder.app.os.OsThread.run(clear);
+		helder.core.async.OsThread.run(clear);
 		ui.nativeHalt = null;
 		ui.nativeBars = false;
 		ui.nativeScroll = false;
@@ -210,7 +210,7 @@ class IosScroll implements helder.engine.ui.scroll.NativeScroll {
 		var at = Msg.pointPtr(g, ObjC.sel("locationInView:"), s.view), d = Msg.pointPtr(g, ObjC.sel("velocityInView:"), s.view);
 		if (d.x == 0 && d.y == 0) d = Msg.pointPtr(g, ObjC.sel("translationInView:"), s.view);
 		var x = at.x / k, y = at.y / k, dx = -d.x, dy = -d.y;
-		return helder.app.os.OsThread.hold(() -> s.ui.nativeBegins(o.n, x, y, dx, dy)) ? 1 : 0;
+		return helder.core.async.OsThread.hold(() -> s.ui.nativeBegins(o.n, x, y, dx, dy)) ? 1 : 0;
 	}
 
 	@:hxmc.callback static function didScroll(self:Ptr, cmd:Ptr, v:Ptr):Void {
@@ -222,6 +222,6 @@ class IosScroll implements helder.engine.ui.scroll.NativeScroll {
 			last[7] = p.y;
 		}
 		var x = p.x / k, y = p.y / k;
-		helder.app.os.OsThread.soon(() -> s.ui.nativeScrolled(n, x, y));
+		helder.core.async.OsThread.soon(() -> s.ui.nativeScrolled(n, x, y));
 	}
 }

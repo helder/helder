@@ -1,11 +1,11 @@
 package helder.platform.headless;
 
-import helder.app.os.Mods;
+import helder.core.input.Mods;
 import haxe.io.Bytes;
 import helder.platform.headless.Inspector;
 import helder.platform.headless.Script;
 import helder.app.os.Event;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.platform.headless.HeadlessWindow;
 
 using StringTools;

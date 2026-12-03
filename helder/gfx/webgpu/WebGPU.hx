@@ -13,7 +13,7 @@ import hxmc.unsafe.*;
 @:hxmc.c @:hxmc.fast @:hxmc.lib("hxmc_gfx") extern class WebGPU {
 	// 1: there is a device (navigator.gpu and an adapter)
 	static function ready():Int;
-	// a colour target: a canvas (its handle: helder.app.os.Surface's) configured
+	// a colour target: a canvas (its handle: helder.gfx.Surface's) configured
 	// for WebGPU in the preferred format, or a texture of that size (RGBA8)
 	// (antialias 1: the canvas's frames multisampled, 4 samples a pixel; the page's run option antialias, when set, decides)
 	static function target_canvas(canvas:Int, antialias:Int, alpha:Int):Int;

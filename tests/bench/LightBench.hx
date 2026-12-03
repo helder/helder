@@ -4,6 +4,7 @@ import helder.core.*;
 import helder.core.math.Vec3;
 import helder.core.math.Vec4;
 import helder.app.os.*;
+import helder.gfx.Surface;
 import helder.scene.*;
 import helder.scene.render.*;
 import helder.scene.render.Lod.LodLevel;

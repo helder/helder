@@ -1,5 +1,8 @@
 package helder.app.os;
 
+import helder.core.input.PointerType;
+import helder.core.input.PointerOwner;
+
 // A pointer: the mouse, a finger or a pen (type), one of Pointers' slots,
 // preallocated and refilled (copy what must outlive a frame). Its id is the
 // slot: small and dense (0 the mouse, touches and pens from 1), stable from

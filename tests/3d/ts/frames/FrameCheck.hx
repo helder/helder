@@ -4,6 +4,7 @@ import haxe.io.Bytes;
 import helder.gfx.*;
 import helder.core.*;
 import helder.app.os.*;
+import helder.gfx.Surface;
 
 // helder/scene's frames drawn by TypeScript (tests/3d/ts/frames.ts), as
 // RenderCheck draws Haxe's: headless, 256 x 192, against a golden image by

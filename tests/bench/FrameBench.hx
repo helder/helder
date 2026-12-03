@@ -2,6 +2,7 @@ import haxe.io.Bytes;
 import helder.gfx.*;
 import helder.core.*;
 import helder.app.os.*;
+import helder.gfx.Surface;
 
 // tests/3d's scenes timed, whatever back end the build has (the GPU's, or
 // the CPU's: -D helder.soft): the first frame (the scene made, drawn and

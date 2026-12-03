@@ -1,6 +1,6 @@
 package helder.engine.ui.scroll;
 
-import helder.app.os.ScrollPhase;
+import helder.core.input.ScrollPhase;
 
 // Ported from main's helder.engine.ui.Trackpad (the node world's), onto Scroller
 // and ScrollHost: the page's viewport and scroll containers, nested ones

@@ -10,7 +10,7 @@ import hxmc.unsafe.*;
 class OpenPanel {
 	// (made and set up, not shown: the tests' check)
 	public static function make(title:String, filters:Array<{name:String, extensions:Array<String>}>):Ptr {
-		return helder.app.os.OsThread.get(() -> {
+		return helder.core.async.OsThread.get(() -> {
 			var panel = Msg.id(ObjC.cls("NSOpenPanel"), ObjC.sel("openPanel"));
 			if (panel.isNull()) return panel;
 			var t = ObjC.str(title);
@@ -33,7 +33,7 @@ class OpenPanel {
 	}
 
 	public static function open(title:String, filters:Array<{name:String, extensions:Array<String>}>):Null<String> {
-		return helder.app.os.OsThread.get(() -> {
+		return helder.core.async.OsThread.get(() -> {
 			var pool = Runtime.objc_autoreleasePoolPush();
 			var panel = make(title, filters);
 			var path:Null<String> = null;

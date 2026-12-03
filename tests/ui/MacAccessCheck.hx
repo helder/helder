@@ -61,7 +61,7 @@ class MacAccessCheck implements Markup {
 		w.onFrame = () -> {
 			frames++;
 			// (assistive technology and the fields asking AppKit as the system does: on the main thread)
-			helder.app.os.OsThread.run(() -> switch step {
+			helder.core.async.OsThread.run(() -> switch step {
 					case 0:
 						var ma:Null<helder.platform.apple.MacAccess> = cast @:privateAccess w.adapter;
 						check("no tree before a question", ma != null && @:privateAccess ma.tree == null);

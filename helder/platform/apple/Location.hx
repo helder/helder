@@ -32,7 +32,7 @@ class Location {
 		return hxmc.Platform.apple() >= 1 || Paths.bundleId() != null;
 
 	public static function start(precise:Bool, f:GeoPosition->Void):Int {
-		return helder.app.os.OsThread.get(() -> {
+		return helder.core.async.OsThread.get(() -> {
 			var id = nextId++;
 			watches.set(id, f);
 			Msg.v(located(precise), ObjC.sel("startUpdatingLocation"));
@@ -41,7 +41,7 @@ class Location {
 	}
 
 	public static function stop(id:Int) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			watches.remove(id);
 			if (!watches.keys().hasNext() && !manager.isNull()) Msg.v(manager, ObjC.sel("stopUpdatingLocation"));
 		});

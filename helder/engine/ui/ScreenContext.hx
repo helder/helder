@@ -1,7 +1,7 @@
 package helder.engine.ui;
 
-import helder.app.os.Edges;
-import helder.app.os.Rect;
+import helder.core.geom.Edges;
+import helder.core.geom.Rect;
 import helder.core.graph.Graph;
 import helder.core.graph.Signal;
 import helder.core.async.Errors;

@@ -1,6 +1,6 @@
 ﻿package helder.gfx;
 
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 #if (helder.soft || (helder.os && helder.os != "web"))
 #if helder.soft
 import helder.gfx.soft.SoftBackend as Native;

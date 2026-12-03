@@ -1,5 +1,12 @@
 package helder.app.os;
 
+import helder.core.geom.Edges;
+import helder.core.geom.Rect;
+import helder.core.input.TextKind;
+import helder.core.input.Cursor;
+import helder.app.os.Event;
+import helder.gfx.Surface;
+
 #if (!helder.os || helder.os == "android")
 import helder.platform.android.AndroidWindow;
 #end

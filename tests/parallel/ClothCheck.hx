@@ -1,7 +1,7 @@
 import Cloth;
 import helder.gfx.Device;
 import helder.gfx.shader.ShaderMath.*;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.scene.parallel.On;
 import helder.scene.parallel.Parallel;
 

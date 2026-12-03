@@ -334,7 +334,7 @@ class UiWindow {
 
 	#if (helder.headless || helder.soft)
 	#if !helder.soft
-	static function gpu(surface:helder.app.os.Surface, antialias:Bool):Null<Device>
+	static function gpu(surface:helder.gfx.Surface, antialias:Bool):Null<Device>
 		return try Device.create(surface, {antialias: antialias, thread: true}) catch (e:Dynamic) {
 			Sys.println('helder: no GPU device ($e): drawn on the CPU');
 			null;

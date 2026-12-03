@@ -1,7 +1,7 @@
 package helder.platform.apple;
 
-import helder.app.os.TextKind.Keyboard;
-import helder.app.os.TextKind;
+import helder.core.input.TextKind.Keyboard;
+import helder.core.input.TextKind;
 import helder.platform.apple.objc.*;
 import hxmc.unsafe.*;
 

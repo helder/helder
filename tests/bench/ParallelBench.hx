@@ -46,7 +46,7 @@ class ParallelBench {
 	static function main() {
 		Sys.println('parallel: ${hxmc.Platform.os() == 2 ? "windows" : hxmc.Platform.os() == 1 ? "macos" : hxmc.Platform.os() == 3 ? "wasm32" : "linux"}, ${helder.core.jobs.Spread.threads() + 1} threads');
 		if (Sys.getEnv("PARALLEL_GPU") != "0") {
-			device = try helder.gfx.Device.create(helder.app.os.Surface.headless(64, 64)) catch (_:Dynamic) null;
+			device = try helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64)) catch (_:Dynamic) null;
 			if (device != null && !device.has(Compute)) device = null;
 			Parallel.device = device;
 			Sys.println('parallel: gpu: ' + (device == null ? "none" : Std.string(device.backend)));

@@ -1,5 +1,8 @@
 package helder.app.os;
 
+import helder.app.os.Event;
+import helder.core.async.OsThread;
+
 import helder.core.async.Driven;
 #if (!helder.os || helder.os == "android")
 import helder.platform.android.AndroidWindow;

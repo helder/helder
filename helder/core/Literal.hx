@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core;
 
 #if macro
 import haxe.macro.Context;

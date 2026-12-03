@@ -1,11 +1,11 @@
 package helder.platform.web;
 
 import helder.app.os.App;
-import helder.app.os.Cursor;
+import helder.core.input.Cursor;
 import helder.app.os.EventKind;
-import helder.app.os.PointerType;
+import helder.core.input.PointerType;
 import helder.app.os.Pointers;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.app.os.Window;
 import helder.app.os.Event;
 import hxmc.unsafe.*;

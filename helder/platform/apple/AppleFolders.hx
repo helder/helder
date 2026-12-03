@@ -1,6 +1,6 @@
 package helder.platform.apple;
 
-import helder.app.os.OsThread;
+import helder.core.async.OsThread;
 import helder.app.os.KeptFolders;
 import helder.app.os.Folders.FolderEntry;
 import helder.app.os.Folders.FolderGrant;

@@ -1,6 +1,6 @@
 package helder.platform.windows;
 
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.platform.windows.User32;
 import hxmc.unsafe.*;
 

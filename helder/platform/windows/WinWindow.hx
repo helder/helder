@@ -1,13 +1,13 @@
 package helder.platform.windows;
 
 import helder.app.os.App;
-import helder.app.os.Blit;
-import helder.app.os.Cursor;
+import helder.gfx.Blit;
+import helder.core.input.Cursor;
 import helder.app.os.EventKind;
-import helder.app.os.Mods;
-import helder.app.os.OsThread;
-import helder.app.os.Rect;
-import helder.app.os.Surface;
+import helder.core.input.Mods;
+import helder.core.async.OsThread;
+import helder.core.geom.Rect;
+import helder.gfx.Surface;
 import helder.app.os.TitleBar.TitleBars;
 import helder.app.os.TitleBar.TitleHit;
 import helder.app.os.Window;
@@ -40,7 +40,7 @@ import hxmc.unsafe.*;
 // Windows moves, snaps and maximises on a double click) and its maximise
 // button (HTMAXBUTTON: Windows 11's snap layouts over it, its presses
 // taken here); the app draws the buttons (helder.engine.ui's WindowControls).
-// Where the program has a thread of its own (helder.app.os.OsThread), the
+// Where the program has a thread of its own (helder.core.async.OsThread), the
 // windows are the main thread's, as Win32 binds a window to the thread
 // that made it: every call into them, TSF and the clipboard runs there
 // (OsThread.run), and what the procedure tells comes back to the

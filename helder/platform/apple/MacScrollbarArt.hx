@@ -29,7 +29,7 @@ class MacScrollbarArt implements helder.engine.ui.scroll.ScrollbarArt {
 	final sizes:Array<Array<Float>> = [];
 
 	public function new() {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			for (vertical in [true, false])
 				for (overlay in [false, true]) {
 					rect.value.origin.x = rect.value.origin.y = 0;
@@ -155,7 +155,7 @@ class MacScrollbarArt implements helder.engine.ui.scroll.ScrollbarArt {
 
 	// s's knob (else its slot) drawn into a w by h point bitmap, from x, y in s
 	function draw(s:Ptr, dark:Bool, scale:Float, w:Float, h:Float, x:Float, y:Float, isKnob:Bool):Null<Image> {
-		return helder.app.os.OsThread.get(() -> {
+		return helder.core.async.OsThread.get(() -> {
 			var pw = Math.ceil(w * scale), ph = Math.ceil(h * scale);
 			if (pw <= 0 || ph <= 0) return null;
 			var pool = Runtime.objc_autoreleasePoolPush();

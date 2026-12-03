@@ -87,7 +87,7 @@ class Loop extends Dispatcher implements IScheduler implements Driven {
 	}
 
 	#if (target.threaded && target.name == "hxmc")
-	// (the main thread's loop on the program's thread too, and the other way round: helder.app.os.OsThread)
+	// (the main thread's loop on the program's thread too, and the other way round: helder.core.async.OsThread)
 	static function shared():Null<Loop> {
 		var m = Driven.MainLoop.main, id = hxmc.NativeThread.current();
 		return m != null && Driven.MainLoop.program != 0 && (id == 1 || id == Driven.MainLoop.program) ? cast m : null;

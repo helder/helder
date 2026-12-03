@@ -62,7 +62,7 @@ class Permissions {
 					Msg.vIntPtr(load("Photos", "PHPhotoLibrary"), ObjC.sel("requestAuthorizationForAccessLevel:handler:"), 2, cast answer);
 				case Location:
 					// (the manager's: the main thread's, whose run loop tells its delegate)
-					helder.app.os.OsThread.run(() -> {
+					helder.core.async.OsThread.run(() -> {
 						located = done;
 						Msg.v(manager(), ObjC.sel("requestWhenInUseAuthorization"));
 					});
@@ -115,7 +115,7 @@ class Permissions {
 
 	// (CLAuthorizationStatus: notDetermined 0, restricted 1, denied 2, always 3, when in use 4; services off: denied)
 	static function location():PermissionStatus {
-		return helder.app.os.OsThread.get(() -> {
+		return helder.core.async.OsThread.get(() -> {
 			if (!Msg.b(load("CoreLocation", "CLLocationManager"), ObjC.sel("locationServicesEnabled"))) return Denied;
 			var s = Msg.i(manager(), ObjC.sel("authorizationStatus"));
 			return s == 0 ? Prompt : s >= 3 ? Granted : Denied;

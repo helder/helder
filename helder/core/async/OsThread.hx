@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core.async;
 
 import hxmc.NativeThread;
 import hxmc.Platform;

@@ -29,7 +29,7 @@ import hxmc.unsafe.*;
 // (UIAccessibilityLayoutChangedNotification, with the focused element: the
 // cursor moves there); a live region's change is an announcement
 // (UIAccessibilityAnnouncementNotification). All of it is the main
-// thread's (helder.app.os.OsThread); a question or action that needs the
+// thread's (helder.core.async.OsThread); a question or action that needs the
 // program's tree waits for it (OsThread.hold).
 @:hxmc.unsafe(gc)
 class IosAccess {
@@ -55,7 +55,7 @@ class IosAccess {
 	public function new(window:helder.app.os.Window, ui:helder.engine.ui.Page) {
 		this.ui = ui;
 		view = window.surface.handle;
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			if (elementClass.isNull()) classes();
 			all.push(this);
 		});
@@ -101,7 +101,7 @@ class IosAccess {
 
 	// (UiWindow: after each frame)
 	public function update()
-		helder.app.os.OsThread.run(updateNow);
+		helder.core.async.OsThread.run(updateNow);
 
 	function updateNow() {
 		if (!made) {
@@ -190,7 +190,7 @@ class IosAccess {
 			|| n.role == Link;
 
 	public function dispose()
-		helder.app.os.OsThread.run(disposeNow);
+		helder.core.async.OsThread.run(disposeNow);
 
 	function disposeNow() {
 		for (e in elements)
@@ -310,13 +310,13 @@ class IosAccess {
 	}
 
 	@:hxmc.callback static function activate(self:Ptr, cmd:Ptr):Int
-		return helder.app.os.OsThread.hold(() -> act(self, Click)) ? 1 : 0;
+		return helder.core.async.OsThread.hold(() -> act(self, Click)) ? 1 : 0;
 
 	@:hxmc.callback static function increment(self:Ptr, cmd:Ptr):Void
-		helder.app.os.OsThread.holdVoid(() -> act(self, Increment));
+		helder.core.async.OsThread.holdVoid(() -> act(self, Increment));
 
 	@:hxmc.callback static function decrement(self:Ptr, cmd:Ptr):Void
-		helder.app.os.OsThread.holdVoid(() -> act(self, Decrement));
+		helder.core.async.OsThread.holdVoid(() -> act(self, Decrement));
 
 	@:hxmc.callback static function notElement(self:Ptr, cmd:Ptr):Int
 		return 0;
@@ -338,7 +338,7 @@ class IosAccess {
 			if (m.view == self) {
 				if (!m.active) {
 					m.active = true;
-					helder.app.os.OsThread.holdVoid(m.updateNow);
+					helder.core.async.OsThread.holdVoid(m.updateNow);
 				}
 				return m.list;
 			}

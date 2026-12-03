@@ -395,6 +395,7 @@ w(`
 // (the TypeScript side's names first)
 export {Device} from './Device.hx';
 export {Encoder} from './Encoder.hx';
+export {Surface} from './Surface.hx';
 export type {Feature} from './Feature.hx';
 export type {Texture} from './Texture.hx';
 `);

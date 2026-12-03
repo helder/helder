@@ -6,8 +6,8 @@ import helder.engine.dom.Element;
 import helder.engine.dom.ElementState;
 import helder.engine.dom.FocusEvent;
 import helder.engine.dom.Node as DomNode;
-import helder.app.os.Mods;
-import helder.app.os.PointerType;
+import helder.core.input.Mods;
+import helder.core.input.PointerType;
 import helder.engine.ui.access.AccessNode;
 import helder.engine.ui.access.AccessTree;
 import helder.engine.ui.box.DocumentAccess;
@@ -1103,7 +1103,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		return b == null ? null : n;
 	}
 
-	// A wheel or a trackpad's scroll at (x, y) (its phases, helder.app.os.ScrollPhase; time on Page.now's clock): a
+	// A wheel or a trackpad's scroll at (x, y) (its phases, helder.core.input.ScrollPhase; time on Page.now's clock): a
 	// trackpad's gesture as macOS's views take it where the window says (elastic: Trackpad, ported from main),
 	// GTK's kinetic scrolling (kinetic); else a scroll container in the document under it, else the viewport,
 	// a wheel's notches glided where the platform glides them (eased).

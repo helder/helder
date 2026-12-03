@@ -3,7 +3,7 @@ package helder.gfx.gl;
 import helder.gfx.egl.Egl;
 import helder.gfx.*;
 import helder.core.*;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import hxmc.Platform;
 import hxmc.unsafe.*;
 
@@ -209,7 +209,7 @@ class GLBackend {
 		this.surface = surface;
 		if (!handing && Platform.os() != 3) {
 			handing = true;
-			helder.app.os.OsThread.leaving.push(letGo);
+			helder.core.async.OsThread.leaving.push(letGo);
 		}
 		scratch = LibC.malloc((64 : Int64));
 		if (Platform.os() == 3) {

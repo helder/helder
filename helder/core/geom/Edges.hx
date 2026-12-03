@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core.geom;
 
 // Four lengths from a box's edges, in the units of what gives them (a
 // window's safe area in pixels, Window.safe; helder.app.ui's padding and

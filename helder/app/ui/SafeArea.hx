@@ -2,8 +2,8 @@ package helder.app.ui;
 
 import helder.engine.ui.ScreenContext;
 
-import helder.app.os.Edges;
-import helder.app.os.Rect;
+import helder.core.geom.Edges;
+import helder.core.geom.Rect;
 import helder.core.graph.Graph;
 import helder.core.graph.Signal;
 

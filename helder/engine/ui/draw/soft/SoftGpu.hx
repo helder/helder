@@ -36,7 +36,7 @@ class SoftGpu {
 
 	public function new(canvas:SoftCanvas) {
 		this.canvas = canvas;
-		device = Device.create(helder.app.os.Surface.headless(1, 1));
+		device = Device.create(helder.gfx.Surface.headless(1, 1));
 	}
 
 	inline function get_scale()

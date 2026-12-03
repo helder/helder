@@ -1,7 +1,7 @@
 package helder.engine.ui.text;
 
 import helder.engine.dom.Element;
-import helder.app.os.TextKind;
+import helder.core.input.TextKind;
 import helder.app.os.Window;
 
 // The page's text input mirrored to its window (Window.textInput, the one

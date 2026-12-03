@@ -37,8 +37,8 @@ class TitleBarCheck {
 			if (step == 0) {
 				step = 1;
 				if (Platform.os() == 1) mac(window);
-				// (the hit tests sent on the window's thread, the main one: helder.app.os.OsThread)
-				if (Platform.os() == 2) helder.app.os.OsThread.run(() -> windows(window));
+				// (the hit tests sent on the window's thread, the main one: helder.core.async.OsThread)
+				if (Platform.os() == 2) helder.core.async.OsThread.run(() -> windows(window));
 				if (Platform.os() == 0 && !Std.isOfType(@:privateAccess window.native, helder.platform.linux.wayland.WaylandWindow)) x11(window);
 				window.resize(500, 320);
 			} else if (step == 1 && frames > 12) {

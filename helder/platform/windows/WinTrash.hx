@@ -16,7 +16,7 @@ class WinTrash {
 
 	public static function move(path:String):Null<String> {
 		path = sys.FileSystem.fullPath(path);
-		var error = helder.app.os.OsThread.get(() -> recycle(path));
+		var error = helder.core.async.OsThread.get(() -> recycle(path));
 		if (error != null) throw 'Trash: $path ($error)';
 		return null;
 	}

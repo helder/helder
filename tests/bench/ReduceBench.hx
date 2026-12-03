@@ -22,7 +22,7 @@ class ReduceBench {
 	static final FORMS = ["gpu", "read+simd", "read+jobs", "simd", "jobs"];
 
 	static function main() {
-		var device = try helder.gfx.Device.create(helder.app.os.Surface.headless(64, 64)) catch (_:Dynamic) null;
+		var device = try helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64)) catch (_:Dynamic) null;
 		if (device == null || !device.has(Compute)) {
 			Sys.println("reduce: no device with compute stages");
 			Sys.exit(3);

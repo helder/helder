@@ -3,7 +3,7 @@ package helder.scene.render;
 import helder.gfx.Device;
 import helder.core.math.Vec3;
 import helder.core.math.Vec4;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.scene.Camera;
 import helder.scene.World;
 import helder.tools.test.Test;

@@ -6,7 +6,7 @@ import helder.app.os.Settings.SettingsValues;
 @:hxmc.unsafe(gc)
 class Settings {
 	public static function mac(v:SettingsValues) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			var pool = Runtime.objc_autoreleasePoolPush();
 			var w = Msg.id(ObjC.cls("NSWorkspace"), ObjC.sel("sharedWorkspace"));
 			v.reducedMotion = Msg.b(w, ObjC.sel("accessibilityDisplayShouldReduceMotion"));
@@ -19,7 +19,7 @@ class Settings {
 
 	// (UIKit's: the main thread's, OsThread)
 	public static function ios(v:SettingsValues)
-		helder.app.os.OsThread.run(() -> iosNow(v));
+		helder.core.async.OsThread.run(() -> iosNow(v));
 
 	static function iosNow(v:SettingsValues) {
 		var pool = Runtime.objc_autoreleasePoolPush();

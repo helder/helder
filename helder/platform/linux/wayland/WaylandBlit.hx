@@ -1,6 +1,6 @@
 package helder.platform.linux.wayland;
 
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.platform.linux.wayland.WaylandClient;
 import helder.platform.linux.wayland.protocol.WaylandProtocol;
 import hxmc.unsafe.*;

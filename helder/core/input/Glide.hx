@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core.input;
 
 // A drag's glide, as a touch screen's: the drag's speed tracked from its
 // moves (smoothed), and once let go moving (its last move within 100 ms) a

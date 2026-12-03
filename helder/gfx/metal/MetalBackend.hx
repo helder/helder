@@ -4,7 +4,7 @@ import helder.gfx.*;
 
 import helder.core.*;
 import helder.gfx.metal.Metal;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.platform.apple.objc.*;
 import hxmc.unsafe.*;
 
@@ -914,7 +914,7 @@ class MetalBackend {
 			Runtime.objc_release(d);
 		}
 		if (!main) return run(true);
-		helder.app.os.OsThread.post(() -> {
+		helder.core.async.OsThread.post(() -> {
 			run(false);
 			postLock.acquire();
 			posted--;

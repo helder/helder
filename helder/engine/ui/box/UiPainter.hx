@@ -15,7 +15,7 @@ import helder.engine.canvas.ShapedRun;
 import helder.engine.canvas.Stroke;
 import helder.core.Color;
 import helder.web.image.Image;
-import helder.app.os.Edges;
+import helder.core.geom.Edges;
 import helder.engine.ui.Corners;
 import helder.engine.ui.draw.RunParagraph;
 

@@ -7,7 +7,7 @@ import helder.gfx.d3d11.D3D11;
 import helder.gfx.d3d11.DComp;
 import helder.platform.windows.Com;
 import helder.platform.windows.Com.IUnknown;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import hxmc.unsafe.*;
 
 // The Direct3D 11 back end (Windows): a device and its immediate context,
@@ -554,8 +554,8 @@ class D3D11Backend {
 		var factory = scratch.value;
 		// (made on the window's thread, the main one where the program has its
 		// own: DXGI may send the window messages as it hooks it, which a
-		// thread waiting for the program would not serve: helder.app.os.OsThread)
-		hr = helder.app.os.OsThread.get(() -> Arena.scopedValue(a -> {
+		// thread waiting for the program would not serve: helder.core.async.OsThread)
+		hr = helder.core.async.OsThread.get(() -> Arena.scopedValue(a -> {
 			var d = a.make(DXGI_SWAP_CHAIN_DESC1);
 			d.value.Width = width;
 			d.value.Height = height;

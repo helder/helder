@@ -19,7 +19,7 @@ import hxmc.unsafe.*;
 // background: no GPU work there) and Resume (IosWindow); willResignActive
 // and didBecomeActive hold the frames and give them back. Those the program
 // has to hear before the callback returns (the background: no GPU work
-// after it) wait for it (helder.app.os.OsThread.holdVoid); the others come at
+// after it) wait for it (helder.core.async.OsThread.holdVoid); the others come at
 // its next call (OsThread.soon).
 // (kept, with its export, for iOS only: @:hxmc.ios leaves a class out of
 // other targets only in hxmc's own packages)
@@ -115,7 +115,7 @@ class IosApp {
 	static function link(o:Ptr, activity:Bool) {
 		if (running) {
 			var url = urlOf(o, activity);
-			if (url != null) helder.app.os.OsThread.soon(() -> helder.app.os.App.open([url]));
+			if (url != null) helder.core.async.OsThread.soon(() -> helder.app.os.App.open([url]));
 			return;
 		}
 		if (waitingCount >= 8) return;
@@ -150,7 +150,7 @@ class IosApp {
 
 	@:hxmc.callback static function didEnterBackground(self:Ptr, cmd:Ptr, app:Ptr):Void {
 		if (!running) return;
-		helder.app.os.OsThread.holdVoid(() -> {
+		helder.core.async.OsThread.holdVoid(() -> {
 			IosWindow.suspend(true);
 			// (the system ends the largest background apps first)
 			helder.app.os.App.trim();
@@ -158,10 +158,10 @@ class IosApp {
 	}
 
 	@:hxmc.callback static function memoryWarning(self:Ptr, cmd:Ptr, app:Ptr):Void
-		if (running) helder.app.os.OsThread.soon(helder.app.os.App.lowMemory);
+		if (running) helder.core.async.OsThread.soon(helder.app.os.App.lowMemory);
 
 	@:hxmc.callback static function willEnterForeground(self:Ptr, cmd:Ptr, app:Ptr):Void
-		if (running) helder.app.os.OsThread.soon(() -> IosWindow.suspend(false));
+		if (running) helder.core.async.OsThread.soon(() -> IosWindow.suspend(false));
 
 	@:hxmc.callback static function willResignActive(self:Ptr, cmd:Ptr, app:Ptr):Void
 		if (running) IosWindow.activate(false);

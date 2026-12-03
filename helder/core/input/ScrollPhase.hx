@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core.input;
 
 // A trackpad's scroll gesture and its momentum, as a Scroll event's phase and
 // momentum (0: none, a wheel's)

@@ -95,13 +95,13 @@ class ScrollMirror implements helder.engine.ui.scroll.ScrollHost {
 		if (e.kind != Scroll || helder.engine.dom.EventTarget.wheels > 0 || frames.length == 0) return false;
 		var dx = e.deltaX / scale, dy = e.deltaY / scale;
 		// (Shift turns a vertical wheel sideways, as browsers do)
-		if (e.mods & helder.app.os.Mods.SHIFT != 0 && dx == 0) {
+		if (e.mods & helder.core.input.Mods.SHIFT != 0 && dx == 0) {
 			dx = dy;
 			dy = 0;
 		}
 		var px = e.x / scale, py = e.y / scale;
 		// (a trackpad's gesture: Trackpad's, as the page's)
-		if ((elastic || kinetic) && (e.phase != 0 || e.momentum != 0) && e.mods & helder.app.os.Mods.CONTROL == 0) {
+		if ((elastic || kinetic) && (e.phase != 0 || e.momentum != 0) && e.mods & helder.core.input.Mods.CONTROL == 0) {
 			now = haxe.Timer.stamp();
 			if (!trackpad.scroll(px, py, dx, dy, e.phase, e.momentum, now)) return false;
 			e.routed = 1;

@@ -14,7 +14,7 @@ class ClothBench {
 	static final FORMS = [Scalar, Simd, Jobs, Gpu];
 
 	static function main() {
-		var device = try helder.gfx.Device.create(helder.app.os.Surface.headless(64, 64)) catch (_:Dynamic) null;
+		var device = try helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64)) catch (_:Dynamic) null;
 		if (device != null && device.has(Compute)) Parallel.device = device;
 		var forms = FORMS.filter(f -> f != Gpu || Parallel.device != null);
 		Sys.println('cloth: ${helder.core.jobs.Spread.threads() + 1} threads, gpu ' + (Parallel.device == null ? "none" : Std.string(device.backend)));

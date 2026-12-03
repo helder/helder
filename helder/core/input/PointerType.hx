@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core.input;
 
 // What a pointer is (Pointer.type): the mouse (or a trackpad's cursor), a
 // finger on a touch screen, a pen or stylus. Kept apart so that gestures can
@@ -10,5 +10,5 @@ enum abstract PointerType(String) {
 	var Pen = "pen";
 
 	@:noCompletion @:from static macro function ofString(e:haxe.macro.Expr.ExprOf<String>):haxe.macro.Expr
-		return helder.app.os.Literal.of(e);
+		return helder.core.Literal.of(e);
 }

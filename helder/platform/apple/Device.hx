@@ -1,6 +1,6 @@
 package helder.platform.apple;
 
-import helder.app.os.OsThread;
+import helder.core.async.OsThread;
 #if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
 import helder.app.os.DeviceInfo.DeviceDetails;
 import helder.platform.apple.objc.*;

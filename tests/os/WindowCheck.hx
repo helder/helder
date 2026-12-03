@@ -1,4 +1,5 @@
 import helder.app.os.*;
+import helder.core.async.OsThread;
 import helder.platform.apple.objc.*;
 import helder.platform.windows.User32;
 import helder.platform.linux.x11.Xlib;
@@ -58,7 +59,7 @@ class WindowCheck {
 				// (in the background, the pointer passed through to the windows under it, unless real input is allowed)
 				var view = window.surface.handle, passive = Sys.getEnv("HELDER_BACKGROUND") == "1" && Sys.getEnv("GITHUB_ACTIONS") != "true"
 					&& Sys.getEnv("HELDER_TEST_INPUT") != "1";
-				var ignores = helder.app.os.OsThread.get(() -> Msg.b(Msg.id(view, ObjC.sel("window")), ObjC.sel("ignoresMouseEvents")));
+				var ignores = helder.core.async.OsThread.get(() -> Msg.b(Msg.id(view, ObjC.sel("window")), ObjC.sel("ignoresMouseEvents")));
 				check('the pointer ${passive ? "passed through a background window" : "taken"}', ignores == passive, 'ignoresMouseEvents $ignores');
 				#end
 				integration(check);

@@ -97,7 +97,7 @@ class SelectControl extends ReplacedContent {
 
 	override public function keyDown(k:Int, mods:Int):Bool {
 		if (popup != null) return key(k);
-		if (k != Key.SPACE && k != Key.ENTER && !(k == Key.DOWN && mods & helder.app.os.Mods.ALT != 0)) return false;
+		if (k != Key.SPACE && k != Key.ENTER && !(k == Key.DOWN && mods & helder.core.input.Mods.ALT != 0)) return false;
 		show();
 		return true;
 	}

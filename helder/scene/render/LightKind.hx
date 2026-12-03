@@ -11,5 +11,5 @@ enum abstract LightKind(String) {
 	var DiscArea = "disc-area";
 
 	@:noCompletion @:from static macro function ofString(e:haxe.macro.Expr.ExprOf<String>):haxe.macro.Expr
-		return helder.app.os.Literal.of(e);
+		return helder.core.Literal.of(e);
 }

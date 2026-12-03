@@ -1,5 +1,7 @@
 package helder.app.os;
 
+import helder.core.input.PointerType;
+
 import helder.app.os.Event;
 
 // Every pointer, one stream for the mouse, fingers and pens (the DOM's

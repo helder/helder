@@ -62,7 +62,7 @@ class MediaLinuxCheck {
 			Sys.exit(1);
 		}
 		say('libavcodec ${Av.major}');
-		var device = helder.gfx.Device.create(helder.app.os.Surface.headless(64, 64));
+		var device = helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64));
 		Async.run(_ -> {
 			try {
 				var videos:DynamicAccess<Dynamic> = expected.video, rgbs:DynamicAccess<Dynamic> = expected.rgb;

@@ -1,6 +1,6 @@
 package helder.platform.linux.x11;
 
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.app.os.Swizzle;
 import helder.platform.linux.x11.Xlib;
 import hxmc.unsafe.*;

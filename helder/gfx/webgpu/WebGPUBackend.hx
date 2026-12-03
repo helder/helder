@@ -3,7 +3,7 @@ package helder.gfx.webgpu;
 import helder.gfx.*;
 
 import helder.core.*;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import hxmc.unsafe.*;
 
 // The WebGPU back end (the browser, WebAssembly): the device imports.mjs

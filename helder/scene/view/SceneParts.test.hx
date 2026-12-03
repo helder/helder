@@ -67,7 +67,7 @@ private class Fixture {
 
 	public function new() {
 		SceneRenderer.device = null;
-		device = helder.gfx.Device.create(helder.app.os.Surface.headless(16, 16));
+		device = helder.gfx.Device.create(helder.gfx.Surface.headless(16, 16));
 		SceneRenderer.device = device;
 	}
 

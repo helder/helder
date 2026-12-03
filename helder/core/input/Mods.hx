@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core.input;
 
 // a modifier key held with an event (Mods.has)
 @:typescript
@@ -9,13 +9,13 @@ enum abstract Mod(String) {
 	var Meta = "meta";
 
 	@:noCompletion @:from static macro function ofString(e:haxe.macro.Expr.ExprOf<String>):haxe.macro.Expr
-		return helder.app.os.Literal.of(e);
+		return helder.core.Literal.of(e);
 }
 
 // The modifier keys held with an event (Event.mods), a set of Mod kept as
 // bits (`e.mods.has(Meta)`; `e.mods & Mods.META != 0`); TypeScript's are
 // their names
-@:typescript.type('Array<import("helder/app").Mod>')
+@:typescript.type('Array<import("helder/core").Mod>')
 abstract Mods(Int) from Int to Int {
 	public static inline var NONE:Mods = 0;
 	public static inline var SHIFT:Mods = 1;

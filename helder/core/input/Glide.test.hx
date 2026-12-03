@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core.input;
 
 import helder.tools.test.Test;
 

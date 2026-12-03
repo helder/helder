@@ -55,7 +55,7 @@ class MediaWindowsCheck {
 		var t0 = haxe.Timer.stamp();
 		say('Media Foundation: ${helder.platform.windows.Mf.loaded()}');
 		// (the device first: where it is a GPU's, the decoders decode on it, DXVA)
-		var device = helder.gfx.Device.create(helder.app.os.Surface.headless(64, 64));
+		var device = helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64));
 		say('a hardware device for DXVA: ${!helder.gfx.d3d11.D3D11Backend.decoding.isNull()}');
 		Async.run(_ -> {
 			try {
