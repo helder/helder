@@ -550,13 +550,13 @@ private class GraphHooks implements IDispatchObject {
 	var queued = false;
 
 	static function __init__() {
-		helder.app.view.graph.Scheduler.later = f -> {
+		helder.core.graph.Scheduler.later = f -> {
 			if (flushes == null) flushes = new GraphHooks(f);
 			if (flushes.queued) return;
 			flushes.queued = true;
 			Loop.current().dispatch(flushes);
 		};
-		helder.app.view.graph.Coroutines.start = (body, ok, fail) -> {
+		helder.core.graph.Coroutines.start = (body, ok, fail) -> {
 			var t = new Task<Dynamic>(null, Loop.current().context(), @:coroutine function(_) return body(), false);
 			t.onCompletion((r, e) -> if (e != null) fail(e) else ok(r));
 			t.onDispatch();

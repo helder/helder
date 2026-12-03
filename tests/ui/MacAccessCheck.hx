@@ -3,7 +3,7 @@ import helder.engine.ui.*;
 import helder.app.ui.*;
 import helder.app.ui.UiWindow;
 import helder.app.view.*;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 import helder.app.view.Flow.*;
 import hxmc.unsafe.*;
 

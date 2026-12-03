@@ -1,7 +1,7 @@
 package view.graph;
 
 import helder.tools.test.Test;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 
 // equals-comparator-errors.test.ts (sync, without error boundaries)
 private typedef User = {id:Int};

@@ -20,9 +20,9 @@ import helder.platform.linux.x11.X11Window;
 import helder.platform.linux.wayland.WaylandWindow;
 #end
 import helder.app.os.TitleBar;
-import helder.app.view.graph.Graph;
-import helder.app.view.graph.Read;
-import helder.app.view.graph.Signal;
+import helder.core.graph.Graph;
+import helder.core.graph.Read;
+import helder.core.graph.Signal;
 import hxmc.Platform;
 
 // A top-level window, its size in points (pixels on X11). Its Surface

@@ -442,7 +442,7 @@ class Plan<E> {
 
 	// a component mounted: the runtime's component with its factory; with the
 	// target's dev keys (hxmc.dev), componentIn, in Hot.scope of its name
-	// (name[key] with a key attribute: fast refresh's keys, helder.app.view.Refresh)
+	// (name[key] with a key attribute: fast refresh's keys, helder.core.graph.Refresh)
 	function component(name:String, attrs:Array<PAttr>, children:Array<PNode>, at:Int, parent:E, before:E, out:E):E {
 		if (!target.devKeys()) return target.call(Runtime, "component", [parent, before, out, factory(name, attrs, children, at)], null);
 		var key:Null<E> = null;

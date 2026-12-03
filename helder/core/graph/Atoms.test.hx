@@ -1,8 +1,8 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 import helder.tools.test.Test;
-import helder.app.view.graph.Awaitable;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Awaitable;
+import helder.core.graph.Graph.*;
 
 // (made at the module's top level: the default store their home)
 final count = signal(0);
@@ -253,7 +253,7 @@ function tests() {
 		equals(attempt(() -> {
 			flush();
 			0;
-		}), "two screens' transactions merged: a node of one store read another's (helder.app.view.graph.Atoms)");
+		}), "two screens' transactions merged: a node of one store read another's (helder.core.graph.Atoms)");
 	}));
 	test("an effect's error handler runs in its store", () -> two((a, b) -> {
 		var bad = signal(false), seen = [];

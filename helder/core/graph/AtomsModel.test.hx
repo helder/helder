@@ -1,9 +1,9 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 import helder.tools.test.Gen;
 import helder.tools.test.Test;
-import helder.app.view.graph.Awaitable;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Awaitable;
+import helder.core.graph.Graph.*;
 
 // The graph fuzzed, two ways (atly's fuzz test's):
 //

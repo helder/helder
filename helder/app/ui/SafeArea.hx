@@ -4,8 +4,8 @@ import helder.engine.ui.ScreenContext;
 
 import helder.app.os.Edges;
 import helder.app.os.Rect;
-import helder.app.view.graph.Graph;
-import helder.app.view.graph.Signal;
+import helder.core.graph.Graph;
+import helder.core.graph.Signal;
 
 // The main window's safe area for markup, as CSS's env(): a literal
 // attribute naming env(safe-area-inset-top) (right, bottom, left; a
@@ -25,9 +25,9 @@ import helder.app.view.graph.Signal;
 class SafeArea {
 	// top, right, bottom, left in UI pixels (the current screen's:
 	// helder.engine.ui.ScreenContext, a story host's screens each their own)
-	public static var insets(get, never):helder.app.view.graph.Read<Edges>;
+	public static var insets(get, never):helder.core.graph.Read<Edges>;
 
-	static inline function get_insets():helder.app.view.graph.Read<Edges>
+	static inline function get_insets():helder.core.graph.Read<Edges>
 		return ScreenContext.current.safeArea;
 
 	// (UiWindow) the insets now: the signal set when they changed

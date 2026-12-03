@@ -1,5 +1,5 @@
-import helder.app.view.graph.Atoms;
-import helder.app.view.graph.Graph;
+import helder.core.graph.Atoms;
+import helder.core.graph.Graph;
 
 // helder.app.view's graph as reactive-framework-test-suite's ReactiveFramework
 // (conformance.mjs), as atly's conformance adapter is. The graph defers

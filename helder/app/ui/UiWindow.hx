@@ -19,7 +19,7 @@ import helder.gfx.ColorTarget.ClearValue;
 import helder.core.math.Vec4;
 import helder.app.os.App;
 import helder.app.os.Event as OsEvent;
-import helder.app.view.graph.Graph;
+import helder.core.graph.Graph;
 import helder.app.view.Render;
 import hxmc.Platform;
 import hxmc.unsafe.*;

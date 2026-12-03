@@ -24,11 +24,11 @@ class LocaleCheck {
 			|| t.cart.items({count: 2}) != (nl ? "2 artikelen" : "2 items")) throw "Unexpected catalogue result";
 		Sys.println('locale: ${tags.join(",")} $en / $de / $pct / $yen / $us / $germany');
 		if (Platform.os() == Platform.WASI) {
-			helder.app.view.graph.Graph.effect(() -> t.title(), title -> {
+			helder.core.graph.Graph.effect(() -> t.title(), title -> {
 				Sys.println('title: $title');
 				Sys.stdout().flush();
 			});
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 		}
 	}
 }

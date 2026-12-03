@@ -1,4 +1,4 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 // A prop that reads (view's README, Signals): a constant, a signal, a memo or a
 // function, each read by calling it (`props.step()`), tracked as what it
@@ -44,9 +44,9 @@ abstract Read<T>(Reader<T>) from Reader<T> to Reader<T> {
 		} catch (_:Dynamic) false;
 		if (fn) return macro {
 			var f = $e;
-			(new helder.app.view.graph.Read.Thunk<$inner>(() -> (f() : $inner)) : helder.app.view.graph.Read<$inner>);
+			(new helder.core.graph.Read.Thunk<$inner>(() -> (f() : $inner)) : helder.core.graph.Read<$inner>);
 		};
-		return macro (new helder.app.view.graph.Read.Const<$inner>($e) : helder.app.view.graph.Read<$inner>);
+		return macro (new helder.core.graph.Read.Const<$inner>($e) : helder.core.graph.Read<$inner>);
 	}
 
 	@:op(a()) inline function get():T

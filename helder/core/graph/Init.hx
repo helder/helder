@@ -1,4 +1,4 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 // What Graph.signal is made from: a value, or a function (with or
 // without the previous value) for a value derived from what it reads.
@@ -19,7 +19,7 @@ abstract Init<T>(InitKind<T>) {
 	@:from static inline function ofValue<T>(v:T):Init<T>
 		return new Init(Value(v));
 
-	@:allow(helder.app.view.graph) inline function kind():InitKind<T>
+	@:allow(helder.core.graph) inline function kind():InitKind<T>
 		return this;
 }
 

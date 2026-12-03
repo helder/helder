@@ -8,9 +8,9 @@ import helder.web.media.audio.AudioRing;
 import helder.core.async.Async;
 import helder.app.os.audio.Audio;
 import hxmc.unsafe.*;
-import helder.app.view.graph.Graph;
-import helder.app.view.graph.Read;
-import helder.app.view.graph.Signal;
+import helder.core.graph.Graph;
+import helder.core.graph.Read;
+import helder.core.graph.Signal;
 
 typedef PlayerOptions = {
 	// the audio output (helder.app.os.audio.AudioConfig's device: "file:PATH" in tests)
@@ -47,7 +47,7 @@ class Player {
 	// an audio track this system does not decode, played without it (Vorbis
 	// where helder's decoder is not linked: VorbisDecoder.link; null: none)
 	public var unheard(default, null):Null<MediaTrack>;
-	// the state, Reads (helder.app.view.graph: a hole or effect that reads one
+	// the state, Reads (helder.core.graph: a hole or effect that reads one
 	// follows it): seconds (0 until loaded), loaded, the error (null: none),
 	// ended, playing, the time (seconds: the clock's, read when asked)
 	public final duration:Read<Float>;

@@ -1,4 +1,4 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 // A transaction (view's README, Holds): the change one flush makes, or an
 // async answer landing, over the nodes it stages. Computations run for it
@@ -8,7 +8,7 @@ package helder.app.view.graph;
 // staging becomes the committed value, its effects' applies run in one
 // frame. A computation that reads what another transaction staged joins
 // it: the two become one (merged here, find() its survivor).
-@:allow(helder.app.view.graph)
+@:allow(helder.core.graph)
 class Tx {
 	var into:Null<Tx> = null;
 	// the store whose nodes it stages (Atoms; null: the default): two stores' never merge
@@ -62,7 +62,7 @@ class Tx {
 		a = a.find();
 		b = b.find();
 		if (a == b) return a;
-		if (a.store != b.store) throw new Owner.GraphError("two screens' transactions merged: a node of one store read another's (helder.app.view.graph.Atoms)");
+		if (a.store != b.store) throw new Owner.GraphError("two screens' transactions merged: a node of one store read another's (helder.core.graph.Atoms)");
 		a.shared = true;
 		b.shared = true;
 		b.into = a;

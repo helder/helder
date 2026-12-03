@@ -40,7 +40,7 @@
       "helder.engine.ui.scroll": 20128,
       "helder.engine.ui.text": 6112,
       "helder.app.view": 35248,
-      "helder.app.view.graph": 77776,
+      "helder.core.graph": 77776,
       "hxmc": 3904,
       "hxmc.rt": 208944,
       "hxmc.unsafe": 1216,

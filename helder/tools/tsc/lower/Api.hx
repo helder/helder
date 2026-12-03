@@ -395,7 +395,7 @@ class Api {
 		}
 		if (module != null && modules.indexOf(module) < 0) modules.push(module);
 		// (helder/app/view's types: Signal and Memo interfaces, Read an alias)
-		if (module == "helder.lib.hx.helder.app.view.graph.Signal" || module == "helder.lib.hx.helder.app.view.graph.Memo" || module == "helder.lib.hx.helder.app.view.graph.Read")
+		if (module == "helder.lib.hx.helder.core.graph.Signal" || module == "helder.lib.hx.helder.core.graph.Memo" || module == "helder.lib.hx.helder.core.graph.Read")
 			for (n in sf.root.statements()) if ((n.kind == KindInterfaceDeclaration || n.kind == KindTypeAliasDeclaration) && n.name() != null && n.name().symbol != null)
 				known.set(n.name().symbol, n.name().text);
 		// (a function: the static `__haxe` names, Class.member)
@@ -438,7 +438,7 @@ class Api {
 					var target = project.resolve(n.moduleSpecifier());
 					var from = project.declarations.find(d -> d.path == target);
 					// (helder/app's index.ts, re-exporting graph's modules: no declaration file itself)
-					if (from != null || target != null && StringTools.endsWith(target.split("\\").join("/"), "/helder/app/index.ts")) importedKnown.set(spec.name().symbol, exported);
+					if (from != null || target != null && (StringTools.endsWith(target.split("\\").join("/"), "/helder/app/index.ts") || StringTools.endsWith(target.split("\\").join("/"), "/helder/core/index.ts"))) importedKnown.set(spec.name().symbol, exported);
 				}
 			}
 		}

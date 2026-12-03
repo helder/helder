@@ -1,10 +1,10 @@
 import helder.app.view.*;
 import helder.app.view.Flow.*;
-import helder.app.view.graph.Graph.*;
-import helder.app.view.graph.Signal;
-import helder.app.view.graph.Read;
-import helder.app.view.graph.Owner;
-import helder.app.view.graph.Awaitable.Later;
+import helder.core.graph.Graph.*;
+import helder.core.graph.Signal;
+import helder.core.graph.Read;
+import helder.core.graph.Owner;
+import helder.core.graph.Awaitable.Later;
 import TestRenderer.TestNode;
 import TestRenderer.TestEvent;
 import OtherRenderer.OtherNode;
@@ -14,7 +14,7 @@ import OtherRenderer.OtherNode;
 //
 //   <tool> -cp src -cp tests/view --run ViewCheck <tool>
 //
-// the graph as markup uses it (helder.app.view.graph: its own tests are
+// the graph as markup uses it (helder.core.graph: its own tests are
 // tests/view/graph's; writes land at a flush); markup (elements, attributes, JSX's whitespace
 // and entities, holes evaluated where the literal is, nesting, components
 // and their props, text runs, reactive text, attributes and regions); the
@@ -355,7 +355,7 @@ class ViewCheck implements Markup {
 		check("Loading: its children once it is", root.toHtml() == "<root><div><p>one</p><!--loading--></div></root>", root.toHtml());
 		// (a reload: a new value on its way, then here; the fallback never again, the content held)
 		var pending = [];
-		var dispose = helder.app.view.graph.Graph.root(d -> {
+		var dispose = helder.core.graph.Graph.root(d -> {
 			renderEffect(() -> isPending(() -> a.value()), v -> pending.push(v));
 			d;
 		});
@@ -751,7 +751,7 @@ class TestWidgets implements Markup {
 // memo, pending until set (a Later answered at the next flush); fail: its
 // error; refresh: a new one on its way, the last one kept meanwhile
 class Coming<T> {
-	public final value:helder.app.view.graph.Memo<T>;
+	public final value:helder.core.graph.Memo<T>;
 
 	var next:Later<T>;
 	final asked:Signal<Int>;

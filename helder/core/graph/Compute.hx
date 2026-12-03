@@ -1,4 +1,4 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 // A computation's function: given the previous value (null on the first
 // run) or not; an effect's may return nothing; a memo's may return an

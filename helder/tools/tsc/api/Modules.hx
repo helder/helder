@@ -15,12 +15,12 @@ import haxe.macro.Type;
 //                                                        // modules, tests and stories aside): what is added to
 //                                                        // it is the program's too; @:typescript.hide on a
 //                                                        // class, or @:noCompletion, leaves it out
-//   @:typescript.functions(signal = helder.app.view.graph.Graph.signalValue, ...)
+//   @:typescript.functions(signal = helder.core.graph.Graph.signalValue, ...)
 //                                                        // a class's static as a function of the module
 //                                                        // (a declared class's capitalised statics, its
 //                                                        // components, are its module's by their names)
 //   @:typescript.internal(Name, ...)                  // local classes retained for aliases and signatures
-//   @:typescript.types(helder.app.view.graph.Signal, ...)   // abstracts (interfaces, unions) and opaque classes
+//   @:typescript.types(helder.core.graph.Signal, ...)   // abstracts (interfaces, unions) and opaque classes
 //   @:typescript.imports("helder/app/view")                  // modules whose types it names
 //   @:typescript.references("imports.d.ts")              // files beside it it references (ambient modules)
 //   @:typescript.jsx(neutral)                            // its part of JSX: the neutral elements (ui's events)

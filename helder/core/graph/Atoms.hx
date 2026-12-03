@@ -1,4 +1,4 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 // A store of values, Jotai's: every signal and memo is an atom whose value
 // is per store. Each keeps the node of the store it was made in inline (its
@@ -26,7 +26,7 @@ package helder.app.view.graph;
 // (Solid 2 has no instances of the graph, only layers over it that come
 // and go: transactions, optimistic lanes, hydration's snapshot scopes; a
 // store is atly's view that never closes.)
-@:allow(helder.app.view.graph)
+@:allow(helder.core.graph)
 class Atoms {
 	// the store values resolve in now (null: the default)
 	public static var current:Null<Atoms> = null;

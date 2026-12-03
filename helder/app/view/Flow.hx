@@ -1,8 +1,8 @@
 package helder.app.view;
 
-import helder.app.view.graph.Graph;
-import helder.app.view.graph.Read;
-import helder.app.view.graph.Context;
+import helder.core.graph.Graph;
+import helder.core.graph.Read;
+import helder.core.graph.Context;
 
 // Control flow components for markup (import helder.app.view.Flow.*), Solid 2's:
 //

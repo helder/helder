@@ -5,7 +5,7 @@ package helder.app.view;
 
 // content mounted in an owner of its own: the owner and the nodes put in place
 class Shown<N> {
-	public final owner:helder.app.view.graph.Owner;
+	public final owner:helder.core.graph.Owner;
 	public final nodes:Array<N>;
 
 	public function new(owner, nodes) {
@@ -18,7 +18,7 @@ class Shown<N> {
 class Row<N> {
 	public var item:Dynamic;
 	public final shown:Shown<N>;
-	public final cell:Null<helder.app.view.graph.Node<Dynamic>>;
+	public final cell:Null<helder.core.graph.Node<Dynamic>>;
 
 	public function new(item, shown, cell) {
 		this.item = item;

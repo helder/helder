@@ -11,8 +11,8 @@ package helder.app.dev;
 //   Literals.string(id, "#3b82f6", anchor)     Literals.int(id, 24, anchor)
 //   Literals.float(id, 1.5, anchor)            Literals.bool(id, true, anchor)
 //
-// A slot is a signal (helder.app.view.graph), shared by every store (each
-// screen's, helder.app.view.graph.Atoms): a literal in a reactive position
+// A slot is a signal (helder.core.graph), shared by every store (each
+// screen's, helder.core.graph.Atoms): a literal in a reactive position
 // (an attribute, a text, a prop that reads) is bound as any read is, so a
 // patch re-runs only what reads it; a read outside a computation (a
 // component's prop of no Read type, read once) cannot follow a patch: the
@@ -62,7 +62,7 @@ class Literals {
 	static function read(id:String, value:Dynamic, anchor:String):Dynamic {
 		var s = slots.get(id);
 		if (s == null) s = add(id, value, anchor);
-		if (@:privateAccess helder.app.view.graph.Node.observer == null) s.untracked = true;
+		if (@:privateAccess helder.core.graph.Node.observer == null) s.untracked = true;
 		return s.node.read();
 	}
 
@@ -140,7 +140,7 @@ class Literals {
 			done.push(id);
 			if (s.untracked) stale.push(id);
 		}
-		helder.app.view.graph.Graph.flush();
+		helder.core.graph.Graph.flush();
 		if (done.length > 0) {
 			if (patchedAt < 0) patchedAt = haxe.Timer.stamp();
 			patchedIds = patchedIds.concat(done);
@@ -174,7 +174,7 @@ private class Slot {
 	public final kind:String;
 	// the value compiled in
 	public final base:Dynamic;
-	public final node:helder.app.view.graph.Node<Dynamic>;
+	public final node:helder.core.graph.Node<Dynamic>;
 	// read outside a computation (a patch does not reach it)
 	public var untracked = false;
 	public var patched = false;
@@ -186,7 +186,7 @@ private class Slot {
 		kind = id.substr(id.lastIndexOf(":") + 1);
 		// (shared: a literal is code, not state: every store reads the one slot,
 		// a patch seen by every screen at once, a screen made later too)
-		node = @:privateAccess helder.app.view.graph.Node.signal(value, {shared: true});
+		node = @:privateAccess helder.core.graph.Node.signal(value, {shared: true});
 	}
 
 	// a patch: {value} of the slot's type, or {source} as written

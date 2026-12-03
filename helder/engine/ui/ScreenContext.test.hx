@@ -57,7 +57,7 @@ function tests() {
 			equals(a.run(() -> helder.app.os.Store.open("prefs").get("theme")), "dark");
 			equals(helder.app.os.Store.scope, null);
 			a.run(() -> SafeArea.set(44, 0, 34, 0));
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 			equals(a.safeArea.peek().top, 44);
 			equals(b.safeArea.peek().top, 0);
 			equals(SafeArea.insets.peek().top, ScreenContext.main.safeArea.peek().top);

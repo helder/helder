@@ -1,4 +1,4 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 // An effect's second half (view's README, Effects in two halves): given the
 // value its compute returned and the previous one (null on the first

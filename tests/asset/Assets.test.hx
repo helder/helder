@@ -6,7 +6,7 @@ import helder.app.asset.Asset;
 import helder.app.asset.Assets;
 import helder.web.image.Image;
 import helder.tools.test.Test;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 
 // helder.app.asset in a program (natively: the files in the executable's
 // data; as wasm32-wasi beside the module, fetched): the bundle has what
@@ -179,7 +179,7 @@ function tests() {
 		test("a reload reaches the readers in every store (each screen's), one made later too", () -> {
 			var a = new Asset<String>("shared"), seen = [];
 			a.resolve("one");
-			var stores = [for (name in ["a", "b"]) new helder.app.view.graph.Atoms(name)];
+			var stores = [for (name in ["a", "b"]) new helder.core.graph.Atoms(name)];
 			for (s in stores)
 				s.run(() -> root(_ -> effect(() -> a.read(), x -> seen.push('${s.name}:$x'))));
 			flush();
@@ -187,7 +187,7 @@ function tests() {
 			flush();
 			a.resolve("two");
 			flush();
-			var later = new helder.app.view.graph.Atoms("c");
+			var later = new helder.core.graph.Atoms("c");
 			seen.push('c:${later.run(() -> untrack(a.read))}');
 			for (s in stores.concat([later]))
 				s.dispose();

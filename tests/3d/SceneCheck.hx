@@ -259,9 +259,9 @@ class SceneCheck {
 		var a = new Asset<Int>("seven");
 		check("loading", a.state.match(Loading) && !a.ready && a.peek() == null);
 		var pending = try {
-			helder.app.view.graph.Graph.untrack(a.read);
+			helder.core.graph.Graph.untrack(a.read);
 			false;
-		} catch (_:helder.app.view.graph.Awaitable.NotReady) true;
+		} catch (_:helder.core.graph.Awaitable.NotReady) true;
 		check("its value before it is here: not ready", pending);
 		var polls = 0;
 		Assets.track(() -> {
@@ -272,20 +272,20 @@ class SceneCheck {
 		});
 		check("still loading", Assets.poll() == 1 && !a.ready);
 		var left = Assets.poll();
-		helder.app.view.graph.Graph.flush();
-		check("loaded on a later poll", left == 0 && a.ready && helder.app.view.graph.Graph.untrack(a.read) == 7 && a.peek() == 7);
+		helder.core.graph.Graph.flush();
+		check("loaded on a later poll", left == 0 && a.ready && helder.core.graph.Graph.untrack(a.read) == 7 && a.peek() == 7);
 		a.resolve(8);
-		helder.app.view.graph.Graph.flush();
-		check("a reload's value behind the same handle", helder.app.view.graph.Graph.untrack(a.read) == 8);
+		helder.core.graph.Graph.flush();
+		check("a reload's value behind the same handle", helder.core.graph.Graph.untrack(a.read) == 8);
 		var b = new Asset<String>("gone");
 		b.fail("gone");
 		check("failed", switch b.state {
 			case Failed(e): e == "gone";
 			case _: false;
 		});
-		helder.app.view.graph.Graph.flush();
+		helder.core.graph.Graph.flush();
 		var failed = try {
-			helder.app.view.graph.Graph.untrack(b.read);
+			helder.core.graph.Graph.untrack(b.read);
 			false;
 		} catch (e:helder.app.asset.Asset.AssetError) e.message == "gone: gone";
 		check("its value after a failure: AssetError", failed);

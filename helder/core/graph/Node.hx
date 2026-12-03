@@ -1,7 +1,7 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
-import helder.app.view.graph.Awaitable.NotReady;
-import helder.app.view.graph.Owner.GraphError;
+import helder.core.graph.Awaitable.NotReady;
+import helder.core.graph.Owner.GraphError;
 import helder.core.async.Errors;
 
 // A node of the graph: a signal (a value), a computed (a memo, or a
@@ -22,7 +22,7 @@ import helder.core.async.Errors;
 // (NotReady): a memo is pending in turn, a render effect blocks the
 // transaction (or an armed loading boundary above it catches it), a user
 // effect waits. The answer lands into that transaction (Scheduler).
-@:allow(helder.app.view.graph)
+@:allow(helder.core.graph)
 class Node<T> extends Owner implements Read.Reader<T> {
 	static inline var SIGNAL = 0;
 	static inline var COMPUTED = 1;
@@ -83,7 +83,7 @@ class Node<T> extends Owner implements Read.Reader<T> {
 	var sources:Null<Array<Node<Dynamic>>> = null;
 	// (one more than its highest source's, a signal's 0: a queue runs the lower
 	// first among those of one owner depth, Solid 2's heap)
-	@:allow(helder.app.view.graph) var height = 0;
+	@:allow(helder.core.graph) var height = 0;
 	var observers:Null<Array<Node<Dynamic>>> = null;
 	// (a run's tracking: the old sources read again in order, then the new ones)
 	var run = 0;
@@ -649,7 +649,7 @@ class Node<T> extends Owner implements Read.Reader<T> {
 	}
 
 	// (its function run, given the previous value; hxmc dev: in a scope of
-	// its own, the same each run, fast refresh's keys: helder.app.view.Refresh)
+	// its own, the same each run, fast refresh's keys: helder.core.graph.Refresh)
 	#if hxmc.dev
 	var hotPath:Null<String> = null;
 
@@ -932,7 +932,7 @@ class Node<T> extends Owner implements Read.Reader<T> {
 		Atoms.current = home;
 		observer = null;
 		#if hxmc.dev
-		// (hxmc dev: in its compute's scope, what it makes keyed as there: helder.app.view.Refresh)
+		// (hxmc dev: in its compute's scope, what it makes keyed as there: helder.core.graph.Refresh)
 		// (an Exception caught, a thrown string wrapped: Errors.kept reads its stack)
 		var c = try (hotPath == null ? apply(value, prev) : helder.app.dev.Hot.at(hotPath, () -> apply(value, prev))) catch (e:haxe.Exception) {
 		#else

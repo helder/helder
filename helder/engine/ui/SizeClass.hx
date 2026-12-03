@@ -1,6 +1,6 @@
 package helder.engine.ui;
 
-import helder.app.view.graph.Signal;
+import helder.core.graph.Signal;
 
 // How much room a screen has, by its width in points (UI pixels), as
 // iOS's and Android's window size classes: Compact under 600 (a phone, a

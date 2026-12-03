@@ -1,4 +1,4 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 // helder.app.view's reactive graph: Solid 2's semantics on a
 // runtime of helder's own. Signals hold values, memos derive them, effects
@@ -16,9 +16,9 @@ class Graph {
 	// a signal: of a value, or of a function's value (derived from what it
 	// reads, writable); a signal never holds a function (view's README, Signals)
 	#if hxmc.dev
-	// (hxmc dev: kept across a reload by its key, helder.app.view.Refresh)
+	// (hxmc dev: kept across a reload by its key, helder.core.graph.Refresh)
 	public static macro function signal(init:haxe.macro.Expr, rest:Array<haxe.macro.Expr>):haxe.macro.Expr
-		return helder.app.view.Refresh.signal(init, rest);
+		return helder.core.graph.Refresh.signal(init, rest);
 	#else
 	public static inline function signal<T>(init:Init<T>, ?options:NodeOptions<T>):Signal<T>
 		return signalOf(init, options);
@@ -124,7 +124,7 @@ class Graph {
 		// (an error as the new answer is still a new answer on its way)
 		if (r.failed) return r.hit;
 		if (r.notReady) {
-			if (Node.observer != null) throw helder.app.view.graph.Awaitable.NotReady.instance;
+			if (Node.observer != null) throw helder.core.graph.Awaitable.NotReady.instance;
 			return false;
 		}
 		return r.hit;
@@ -134,7 +134,7 @@ class Graph {
 	public static function latest<T>(fn:Void->T):T {
 		var r = Node.probing(Node.PROBE_LATEST, fn);
 		if (r.failed) throw r.error;
-		if (r.notReady) throw helder.app.view.graph.Awaitable.NotReady.instance;
+		if (r.notReady) throw helder.core.graph.Awaitable.NotReady.instance;
 		return r.result;
 	}
 

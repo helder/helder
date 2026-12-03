@@ -1,7 +1,7 @@
 package helder.app.os;
 
-import helder.app.view.graph.Graph;
-import helder.app.view.graph.Read;
+import helder.core.graph.Graph;
+import helder.core.graph.Read;
 
 #if (target.name == "hxmc")
 import hxmc.Platform;
@@ -95,7 +95,7 @@ class Settings {
 	}
 
 	static inline function fixed<T>(v:T):Read<T>
-		return (new helder.app.view.graph.Read.Const<T>(v) : helder.app.view.graph.Read.Reader<T>);
+		return (new helder.core.graph.Read.Const<T>(v) : helder.core.graph.Read.Reader<T>);
 
 	static function get_dark():Read<Bool> return current().dark;
 	static function get_invertedColors():Read<Bool> return current().invertedColors;
@@ -195,14 +195,14 @@ class Settings {
 }
 
 private class SettingsState {
-	public final textScale:helder.app.view.graph.Signal<Float>;
-	public final reducedMotion:helder.app.view.graph.Signal<Bool>;
-	public final reducedTransparency:helder.app.view.graph.Signal<Bool>;
-	public final contrast:helder.app.view.graph.Signal<Contrast>;
-	public final dark:helder.app.view.graph.Signal<Bool>;
-	public final orientation:helder.app.view.graph.Signal<Null<Orientation>>;
-	public final invertedColors:helder.app.view.graph.Signal<Bool>;
-	public final forcedColors:helder.app.view.graph.Signal<Bool>;
+	public final textScale:helder.core.graph.Signal<Float>;
+	public final reducedMotion:helder.core.graph.Signal<Bool>;
+	public final reducedTransparency:helder.core.graph.Signal<Bool>;
+	public final contrast:helder.core.graph.Signal<Contrast>;
+	public final dark:helder.core.graph.Signal<Bool>;
+	public final orientation:helder.core.graph.Signal<Null<Orientation>>;
+	public final invertedColors:helder.core.graph.Signal<Bool>;
+	public final forcedColors:helder.core.graph.Signal<Bool>;
 
 	// (shared: the system's, the same in every screen's store, its watcher's writes seen by all)
 	public function new(v:SettingsValues) {

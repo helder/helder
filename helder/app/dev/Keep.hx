@@ -18,7 +18,7 @@ import helder.core.compiler.Kernel;
 // instance: Hot.scope), the initial value made by a function of no
 // arguments. Under -D hxmc.dev: the value the last build kept under the key
 // when its type (HotMacro.hash) and the initial value's source are the same
-// (an edit to it starts afresh, said so, as a signal's: helder.app.view.Refresh),
+// (an edit to it starts afresh, said so, as a signal's: helder.core.graph.Refresh),
 // else init(); saved on each snapshot. Without it: init() alone.
 @:definition macro function keep(key:Expr, init:Expr):Expr {
 	var a = new HaxeAdapter("keep");

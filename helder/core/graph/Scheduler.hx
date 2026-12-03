@@ -1,4 +1,4 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 import helder.core.async.Errors;
 
@@ -12,7 +12,7 @@ import helder.core.async.Errors;
 // flush comes from flush(), or, after a write outside one, from `later`
 // (helder.core.async's loop: when the task running ends, as Solid 2's
 // microtask; unset, nothing flushes until flush() is called).
-@:allow(helder.app.view.graph)
+@:allow(helder.core.graph)
 class Scheduler {
 	// how a flush is asked for after a write (the loop's: at the end of its task)
 	public static var later:Null<(Void->Void)->Void> = null;

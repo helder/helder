@@ -1,10 +1,10 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 // What owns computations, cleanups and context values: the ownership
 // tree. Computations made while another runs belong to it; disposing an
 // owner unwinds it: its children first, newest first, then its own
 // cleanups, the last registered first (Solid 2's order).
-@:allow(helder.app.view.graph)
+@:allow(helder.core.graph)
 class Owner {
 	// the owner of the code running now (null: none)
 	public static var current(default, null):Null<Owner> = null;

@@ -68,16 +68,16 @@ class Render {
 	// (<Surface>s, UiWindow.run), called in a root, what they return opened in
 	// turn (a component's View); its dispose
 	public static function open(content:RootView):Void->Void {
-		var top = helder.app.view.graph.Graph.getOwner() == null;
-		var d = helder.app.view.graph.Graph.root(dispose -> {
+		var top = helder.core.graph.Graph.getOwner() == null;
+		var d = helder.core.graph.Graph.root(dispose -> {
 			#if hxmc.dev
 			// (hxmc dev: its roots' cleanups, their windows' closing, run before the next build starts)
-			helder.app.view.graph.Graph.onCleanup(helder.app.dev.Hot.onDispose(dispose));
+			helder.core.graph.Graph.onCleanup(helder.app.dev.Hot.onDispose(dispose));
 			#end
-			helder.app.view.graph.Graph.untrack(() -> values(content));
+			helder.core.graph.Graph.untrack(() -> values(content));
 			dispose;
 		});
-		if (top) helder.app.view.graph.Graph.flush();
+		if (top) helder.core.graph.Graph.flush();
 		return d;
 	}
 
@@ -93,14 +93,14 @@ class Render {
 				values(x);
 		} else if (isReactive(v)) {
 			// (a region, Show's: what it gives opened again when it changes, the roots it opened before disposed)
-			var home = helder.app.view.graph.Graph.getOwner(), shown:Null<helder.app.view.graph.Owner> = null;
-			helder.app.view.graph.Graph.renderEffect(() -> read(v), (x:Dynamic) -> {
+			var home = helder.core.graph.Graph.getOwner(), shown:Null<helder.core.graph.Owner> = null;
+			helder.core.graph.Graph.renderEffect(() -> read(v), (x:Dynamic) -> {
 				if (shown != null) shown.dispose();
-				shown = new helder.app.view.graph.Owner(home);
-				helder.app.view.graph.Graph.runWithOwner(shown, () -> values(x));
+				shown = new helder.core.graph.Owner(home);
+				helder.core.graph.Graph.runWithOwner(shown, () -> values(x));
 			});
-			helder.app.view.graph.Graph.onCleanup(() -> if (shown != null) shown.dispose());
-		} else if (Std.isOfType(v, helder.app.view.graph.Read.Const)) values((v : helder.app.view.graph.Read.Const<Dynamic>).value);
+			helder.core.graph.Graph.onCleanup(() -> if (shown != null) shown.dispose());
+		} else if (Std.isOfType(v, helder.core.graph.Read.Const)) values((v : helder.core.graph.Read.Const<Dynamic>).value);
 		else throw "helder.app.view: content with no parent is components only, not " + Std.string(v);
 	}
 
@@ -108,16 +108,16 @@ class Render {
 	// of a function, a function (a hole that may read: () -> ...); a Read's
 	// constant is not
 	public static function isReactive(v:Dynamic):Bool
-		return v != null && ((Std.isOfType(v, helder.app.view.graph.Read.Reader) && !Std.isOfType(v, helder.app.view.graph.Read.Const)) || Reflect.isFunction(v));
+		return v != null && ((Std.isOfType(v, helder.core.graph.Read.Reader) && !Std.isOfType(v, helder.core.graph.Read.Const)) || Reflect.isFunction(v));
 
 	// a reactive value's value (tracked), else the value; a node or a Read
 	// that it gives read in turn ({row()} of a list of signals: its value)
 	public static function read(v:Dynamic):Dynamic {
-		if (Std.isOfType(v, helder.app.view.graph.Read.Reader)) v = (v : helder.app.view.graph.Read.Reader<Dynamic>).read();
+		if (Std.isOfType(v, helder.core.graph.Read.Reader)) v = (v : helder.core.graph.Read.Reader<Dynamic>).read();
 		else if (Reflect.isFunction(v)) v = (v : Void->Dynamic)();
 		else return v;
-		while (Std.isOfType(v, helder.app.view.graph.Read.Reader))
-			v = (v : helder.app.view.graph.Read.Reader<Dynamic>).read();
+		while (Std.isOfType(v, helder.core.graph.Read.Reader))
+			v = (v : helder.core.graph.Read.Reader<Dynamic>).read();
 		return v;
 	}
 	#end

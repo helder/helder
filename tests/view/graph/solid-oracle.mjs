@@ -1,5 +1,5 @@
 // Solid 2 as the judge (@solidjs/signals 2.0.4): cases the stores fuzzer
-// shrank (helder/app/view/graph/AtomsModel.test.hx), their graph and one
+// shrank (helder/core/graph/AtomsModel.test.hx), their graph and one
 // store's ops run against the real package, each effect's applies printed.
 // Solid has no stores: one run is one store, as ours are.
 //

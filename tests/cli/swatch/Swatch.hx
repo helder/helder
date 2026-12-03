@@ -1,6 +1,6 @@
 import helder.app.asset.Asset;
 import helder.core.async.Async;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 
 // A console program for the dev loop with assets (the cli lane natively,
 // the asset-web lane in Chromium): an image and a text, loaded by path

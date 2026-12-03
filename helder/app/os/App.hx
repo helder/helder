@@ -103,7 +103,7 @@ class App {
 		helder.core.async.Errors.guard(() -> {
 			var f = away ? onBackground : onForeground;
 			if (f != null) f();
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 		}, "event");
 	}
 
@@ -127,7 +127,7 @@ class App {
 	@:allow(helder.app.os, helder.platform) static function lowMemory() {
 		helder.core.async.Errors.guard(() -> {
 			if (onLowMemory != null) onLowMemory();
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 			trim();
 		}, "event");
 	}
@@ -145,7 +145,7 @@ class App {
 	// closed, a menu left) and says it did (true); false, or none set, and
 	// the system's own back follows (Android's activity finished or sent to
 	// the back, the browser's page left). Told on the app's thread between
-	// frames, its writes landed (helder.app.view.graph) as an event's. On the
+	// frames, its writes landed (helder.core.graph) as an event's. On the
 	// desktop and in the browser Escape is it too, when onBack is set and
 	// no text is typed (Window.typing: a text field focused keeps its
 	// Escape): taken, its KeyDown goes no further; not taken, the app gets
@@ -204,7 +204,7 @@ class App {
 		var taken = false;
 		helder.core.async.Errors.guard(() -> {
 			taken = f();
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 		}, "event");
 		return taken;
 	}
@@ -220,15 +220,15 @@ class App {
 
 	@:typescript public static function run(onFrame:Void->Void, onEvent:Event->Void) {
 		running = true;
-		// (helder.app.view.graph's writes land at the end of each event and frame)
+		// (helder.core.graph's writes land at the end of each event and frame)
 		var frame = onFrame, event = onEvent;
 		onFrame = () -> helder.core.async.Errors.guard(() -> {
 			frame();
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 		}, "frame");
 		onEvent = e -> helder.core.async.Errors.guard(() -> {
 			event(e);
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 		}, "event");
 		// (Escape as the system's back, on the desktop and in the browser: onBack's)
 		var inner = onEvent;

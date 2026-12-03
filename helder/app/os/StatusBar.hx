@@ -45,7 +45,7 @@ class StatusBar {
 		if (Platform.target() >= 9) {
 			if (current == Auto && !following) {
 				following = true;
-				helder.app.view.graph.Graph.root(_ -> helder.app.view.graph.Graph.effect(() -> Settings.dark(), _ -> if (current == Auto) apply()));
+				helder.core.graph.Graph.root(_ -> helder.core.graph.Graph.effect(() -> Settings.dark(), _ -> if (current == Auto) apply()));
 			}
 			helder.platform.android.AndroidStatusBar.set(current == Light || (current == Auto && Settings.dark.peek()), hide);
 		}

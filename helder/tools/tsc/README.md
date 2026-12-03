@@ -53,7 +53,7 @@ come back as the compiler's, at their file, line and columns, and the
 JavaScript event loop answers the dev server between its timers
 (`helder.app.dev.Hot.poll`, as helder.app.os.App's loop does), so a reload swaps the
 new build in. A reload starts the program afresh and its signals where they were, as
-Haxe's (helder.app.view.Refresh): a signal made by `signal(value)` is kept by
+Haxe's (helder.core.graph.Refresh): a signal made by `signal(value)` is kept by
 where it is made (the module, the function or class, the variable; a
 component instance's scope around it, as the markup's), its value saved
 on each snapshot when it is data (numbers, strings, booleans, null,
@@ -497,7 +497,7 @@ UiWindow.run(<Surface title="Counter">
 it exports (`api/Modules.hx`): `@:typescript("helder/app/view")`, its classes
 (`@:typescript.classes`: their public members, or those marked
 `@:typescript`), its functions (`@:typescript.functions(signal =
-helder.app.view.graph.Graph.signalValue, ...)`), its types
+helder.core.graph.Graph.signalValue, ...)`), its types
 (`@:typescript.types`: Signal, Memo and Read, View, an enum abstract's
 values), the renderers its markup reaches that its types do not name
 (`@:typescript.renderers`), its part of JSX (`@:typescript.jsx`). A

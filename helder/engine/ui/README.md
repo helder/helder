@@ -8,7 +8,7 @@ signals, Solid's way (`helder.app.view`, which renders into its nodes).
 import helder.app.ui.UiWindow;
 import helder.app.ui.UiWindow.Surface;
 import helder.app.view.*;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 
 class Counter implements Markup {
 	static function main() {
@@ -346,7 +346,7 @@ mode), both styled by Styles and a Theme of their own. They run natively on Linu
   `transition`, `spring` and `color` are signals moving toward a target
   as the `Clock` ticks (a window ticks it each frame and keeps drawing
   while anything moves; `Clock.finish()` ends every animation, for tests). Signals (`signal`,
-  `memo`, `effect`, `flush`, `untrack`, contexts: `helder.app.view.graph`),
+  `memo`, `effect`, `flush`, `untrack`, contexts: `helder.core.graph`),
   `Render` and the control flow components `For`, `Repeat`, `Show`,
   `Switch`, `Errored`, `Loading` are `helder.app.view`'s ([its
   README](../../../app/helder/app/view/README.md)). The graph's writes land at the end of each

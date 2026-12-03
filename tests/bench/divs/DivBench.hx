@@ -3,8 +3,8 @@ import helder.engine.css.CssModule;
 import helder.engine.ui.*;
 import helder.app.ui.*;
 import helder.app.view.Render;
-import helder.app.view.graph.Graph.*;
-import helder.app.view.graph.Signal;
+import helder.core.graph.Graph.*;
+import helder.core.graph.Signal;
 import helder.app.view.Flow.*;
 
 // A document of plain divs styled by a CSS module, in a window's document

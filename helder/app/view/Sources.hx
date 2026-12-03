@@ -9,7 +9,7 @@ import helder.app.view.Source;
 class Sources {
 	static final spans = new Map<String, Source>();
 	static final components = new Map<String, SourceComponent>();
-	static final context = new helder.app.view.graph.Context<SourceComponent>(null, true);
+	static final context = new helder.core.graph.Context<SourceComponent>(null, true);
 
 	// the span (the same object for the same place)
 	public static function span(file:String, start:Int, end:Int, line:Int, col:Int, endLine:Int, endCol:Int):Source {
@@ -32,17 +32,17 @@ class Sources {
 
 	// a component's factory starting, in the component's own owner (ViewRuntime.component's)
 	public static function enter(name:String, call:Source, definition:Null<Source>) {
-		if (helder.app.view.graph.Owner.current == null) return;
+		if (helder.core.graph.Owner.current == null) return;
 		var key = call.toString();
 		var c = components.get(key);
 		if (c == null) {
 			c = new SourceComponent(name, call, definition);
 			components.set(key, c);
 		}
-		helder.app.view.graph.Owner.setContext(context, c);
+		helder.core.graph.Owner.setContext(context, c);
 	}
 
 	// the innermost component being mounted where the code runs (null: none)
 	public static function current():Null<SourceComponent>
-		return helder.app.view.graph.Owner.current == null ? null : helder.app.view.graph.Owner.use(context);
+		return helder.core.graph.Owner.current == null ? null : helder.core.graph.Owner.use(context);
 }

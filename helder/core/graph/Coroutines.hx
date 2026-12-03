@@ -1,4 +1,4 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 import haxe.coro.Coroutine;
 
@@ -12,7 +12,7 @@ class Coroutines {
 }
 
 // (a coroutine computation's Awaitable: started when made)
-@:allow(helder.app.view.graph)
+@:allow(helder.core.graph)
 class CoroutineRun<T> implements Awaitable<T> {
 	final later = new Awaitable.Later<T>();
 	final stop:Void->Void;

@@ -5,7 +5,7 @@ import helder.engine.dom.Dom;
 import helder.engine.dom.Element;
 import helder.tools.test.Test;
 import helder.app.view.Render;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 
 function tests() {
 	test("elements, attributes, text and styles", () -> {
@@ -40,9 +40,9 @@ class HtmlFixture implements helder.app.view.Markup {
 	public static function card(title:String)
 		return <div className="card" style={{padding: 8}}><h1 hidden>{title}</h1><p>text</p></div>;
 
-	public static function counter(count:helder.app.view.graph.Signal<Int>)
+	public static function counter(count:helder.core.graph.Signal<Int>)
 		return <span>count {count}</span>;
 
-	public static function button(count:helder.app.view.graph.Signal<Int>)
+	public static function button(count:helder.core.graph.Signal<Int>)
 		return <button onClick={() -> count(c -> c + 1)}>{count}</button>;
 }

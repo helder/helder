@@ -133,7 +133,7 @@ abstract class ApiCalls extends ClassValues {
 						var m = apiClass(c, n);
 						var member = apiMember(m, name, true, n);
 						if (member.mount) return mount(n, member);
-						var made = (c.path == "helder.app.view.Script.Script_Fields_" && name == "signal" || c.path == "helder.app.view.graph.Graph" && name == "signalValue")
+						var made = (c.path == "helder.app.view.Script.Script_Fields_" && name == "signal" || c.path == "helder.core.graph.Graph" && name == "signalValue")
 							&& actual.length == 1 && !hasSpread(actual);
 						// (a signal of the program's value: read back as that value, Interop.signal)
 						var r = made ? bridge.call(bridge.interop("signal"), [any(expr(actual[0]))]) : bridge.callStatic(m, member, apiArguments(actual, member.type), where());
@@ -180,7 +180,7 @@ abstract class ApiCalls extends ClassValues {
 	}
 
 	// (helder dev) a signal made by signal(value), kept across reloads as
-	// Haxe's (helder.app.view.Refresh): keyed by where it is made (the module,
+	// Haxe's (helder.core.graph.Refresh): keyed by where it is made (the module,
 	// the function or class, the variable; Hot's scope adds the component
 	// instance's), its value's type by the type argument written, its
 	// initial value's source hashed (an edit to it starts afresh)

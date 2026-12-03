@@ -1,10 +1,10 @@
 import helder.app.view.*;
 import helder.app.view.Flow.*;
-import helder.app.view.graph.Graph.*;
-import helder.app.view.graph.Signal;
+import helder.core.graph.Graph.*;
+import helder.core.graph.Signal;
 import TestRenderer.TestNode;
 
-// helder.app.view's fast refresh (-D hxmc.dev, helder.app.view.Refresh) across a
+// helder.app.view's fast refresh (-D hxmc.dev, helder.core.graph.Refresh) across a
 // reload, as HotCheck does for helder.app.dev.Hot: the program runs twice
 // (bun run test dev), once changing its state and writing the snapshot, then
 // started from it (HXMC_DEV_SNAPSHOT):
@@ -76,7 +76,7 @@ class RefreshCheck implements Markup {
 				callback({f: () -> 2});
 				flush();
 				// (a screen's store: its own value of count, kept apart)
-				var screen = new helder.app.view.graph.Atoms("screen"), other = new helder.app.view.graph.Atoms("other");
+				var screen = new helder.core.graph.Atoms("screen"), other = new helder.core.graph.Atoms("other");
 				screen.run(() -> count(8));
 				other.run(() -> count(9));
 				flush();
@@ -99,7 +99,7 @@ class RefreshCheck implements Markup {
 				#end
 				check("@:hot(reset): not kept", fresh() == 0);
 				check("each store's own value, kept by the same key in its scope",
-					new helder.app.view.graph.Atoms("screen").run(() -> count()) == 8 && new helder.app.view.graph.Atoms("other").run(() -> count()) == 9 && count() == 5);
+					new helder.core.graph.Atoms("screen").run(() -> count()) == 8 && new helder.core.graph.Atoms("other").run(() -> count()) == 9 && count() == 5);
 				helder.app.dev.Hot.framed();
 		}
 		Sys.println(failures == 0 ? 'RefreshCheck $phase: ok' : 'RefreshCheck $phase: $failures failed');

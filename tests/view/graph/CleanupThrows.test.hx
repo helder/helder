@@ -1,8 +1,8 @@
 package view.graph;
 
 import helder.tools.test.Test;
-import helder.app.view.graph.Graph.*;
-import helder.app.view.graph.Owner;
+import helder.core.graph.Graph.*;
+import helder.core.graph.Owner;
 
 // cleanup-throw-continues.test.ts
 private function boom(message = "boom"):Void
@@ -128,7 +128,7 @@ function tests() {
 		// (adapted: Solid's source is a lazy memo; helder's memos have no lazy option)
 		test("a throwing hook does not stop the teardown around it", () -> {
 			var log:Array<String> = [];
-			var source:Null<helder.app.view.graph.Memo<Int>> = null;
+			var source:Null<helder.core.graph.Memo<Int>> = null;
 			var disposeSource = root(dispose -> {
 				source = memo(() -> 1, {
 					unobserved: () -> {

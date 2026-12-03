@@ -1,4 +1,4 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 // A value in the graph (view's README, Signals): called to read it (tracked inside
 // a computation), called with a value to write it, with a function to
@@ -8,7 +8,7 @@ package helder.app.view.graph;
 // reads that can also be written. Never a function itself.
 @:typescript
 abstract Signal<T>(Node<T>) {
-	@:allow(helder.app.view.graph) inline function new(n:Node<T>)
+	@:allow(helder.core.graph) inline function new(n:Node<T>)
 		this = n;
 
 	@:op(a()) inline function read():T
@@ -28,6 +28,6 @@ abstract Signal<T>(Node<T>) {
 	public inline function peek():T
 		return this.peek();
 
-	@:allow(helder.app.view.graph) inline function node():Node<T>
+	@:allow(helder.core.graph) inline function node():Node<T>
 		return this;
 }

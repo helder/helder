@@ -1,9 +1,9 @@
 package helder.app.os;
 
 import helder.app.os.locale.*;
-import helder.app.view.graph.Graph;
-import helder.app.view.graph.Read;
-import helder.app.view.graph.Signal;
+import helder.core.graph.Graph;
+import helder.core.graph.Read;
+import helder.core.graph.Signal;
 
 #if (target.name == "hxmc")
 import hxmc.Platform;
@@ -20,7 +20,7 @@ class Locale {
 
 	static function get_current():Read<String> {
 		var s = screen;
-		if (s != null) return (new helder.app.view.graph.Read.Const(s) : helder.app.view.graph.Read.Reader<String>);
+		if (s != null) return (new helder.core.graph.Read.Const(s) : helder.core.graph.Read.Reader<String>);
 		init();
 		return tag;
 	}

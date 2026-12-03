@@ -2,8 +2,8 @@ package helder.engine.ui;
 
 import helder.app.os.Edges;
 import helder.app.os.Rect;
-import helder.app.view.graph.Graph;
-import helder.app.view.graph.Signal;
+import helder.core.graph.Graph;
+import helder.core.graph.Signal;
 import helder.core.async.Errors;
 
 // What one screen of a program has of its own, instead of the program's
@@ -53,8 +53,8 @@ class ScreenContext {
 	@:allow(helder.engine.ui, helder.platform) var surface:Null<Page> = null;
 	// reduced motion (Clock.reducedMotion while current)
 	public var reducedMotion = false;
-	// its atoms' store (helder.app.view.graph.Atoms: a preview host's screen's; null: the default)
-	public final atoms:Null<helder.app.view.graph.Atoms>;
+	// its atoms' store (helder.core.graph.Atoms: a preview host's screen's; null: the default)
+	public final atoms:Null<helder.core.graph.Atoms>;
 	// the wall clock's ms at its clock's 0 (a scenario's time: helder.app.os.Now; null: the system's)
 	public var epoch:Null<Float> = null;
 	// its time zone (minutes east of UTC), language and settings over the
@@ -92,11 +92,11 @@ class ScreenContext {
 
 	// (isolated: settings of its own, in memory; the main context's are the platform's)
 	// (atoms: its store, its own signals made there)
-	public function new(name:String, isolated = true, ?atoms:helder.app.view.graph.Atoms) {
+	public function new(name:String, isolated = true, ?atoms:helder.core.graph.Atoms) {
 		this.name = name;
 		this.atoms = atoms;
-		var was = helder.app.view.graph.Atoms.current;
-		helder.app.view.graph.Atoms.current = atoms;
+		var was = helder.core.graph.Atoms.current;
+		helder.core.graph.Atoms.current = atoms;
 		safeArea = Graph.signalOf(Edges.ZERO, {ownedWrite: true});
 		titlebarArea = Graph.signalOf((null : Null<Rect>), {ownedWrite: true});
 		dark = Graph.signalOf(true, {ownedWrite: true});
@@ -115,7 +115,7 @@ class ScreenContext {
 		#if (target.name == "hxmc")
 		random = atoms == null ? null : helder.app.os.Seed.seeded(1);
 		#end
-		helder.app.view.graph.Atoms.current = was;
+		helder.core.graph.Atoms.current = was;
 		// (a new screen starts where the program's clock is, with its motion setting)
 		if (first != null) {
 			now = first.now;
@@ -149,8 +149,8 @@ class ScreenContext {
 
 	inline function enter(was:Null<ScreenContext>) {
 		cur = this;
-		helder.app.view.graph.Atoms.current = atoms;
-		helder.app.view.graph.Atoms.screen = true;
+		helder.core.graph.Atoms.current = atoms;
+		helder.core.graph.Atoms.screen = true;
 		environ(this);
 		#if (target.name == "hxmc")
 		if (random != null) {
@@ -165,8 +165,8 @@ class ScreenContext {
 
 	inline function leave(was:Null<ScreenContext>) {
 		cur = was;
-		helder.app.view.graph.Atoms.current = was?.atoms;
-		helder.app.view.graph.Atoms.screen = was != null;
+		helder.core.graph.Atoms.current = was?.atoms;
+		helder.core.graph.Atoms.screen = was != null;
 		environ(was);
 		#if (target.name == "hxmc")
 		if (random != null) {

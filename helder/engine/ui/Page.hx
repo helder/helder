@@ -242,7 +242,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	// what changed since the last frame made good: the program's writes (helder.app.view's graph), the
 	// document's changes restyled and laid out, the viewport's scroll kept in it
 	public function update() {
-		helder.app.view.graph.Graph.flush();
+		helder.core.graph.Graph.flush();
 		// (a scroll come to rest: the tree's places moved, told once; while it moves, nothing)
 		if (scrolledAt >= 0) {
 			if (Page.now() - scrolledAt >= SCROLL_REST) {
@@ -1214,7 +1214,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	// a platform's scroll view moved its scroller to x, y (an event: what the graph was written lands at its end)
 	public function nativeScrolled(s:helder.engine.ui.scroll.Scroller, x:Float, y:Float) {
 		s.moved(x, y);
-		helder.app.view.graph.Graph.flush();
+		helder.core.graph.Graph.flush();
 	}
 
 	// a trackpad's gestures as macOS's views take them (Trackpad: latched, stretched, sprung back, its momentum

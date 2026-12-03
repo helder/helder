@@ -1,4 +1,4 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 // options of a signal and a memo
 typedef NodeOptions<T> = {

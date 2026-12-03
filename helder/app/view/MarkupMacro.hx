@@ -230,10 +230,10 @@ class MarkupMacro {
 			case _: false;
 		}
 
-	// (helder.app.view.graph.Read<T>, through Null and typedefs: a prop that reads)
+	// (helder.core.graph.Read<T>, through Null and typedefs: a prop that reads)
 	static function isRead(t:Type):Bool {
 		return switch t {
-			case TAbstract(_.get() => {pack: ["helder", "app", "view", "graph"], name: "Read"}, _): true;
+			case TAbstract(_.get() => {pack: ["helder", "core", "graph"], name: "Read"}, _): true;
 			case TAbstract(_.get() => {pack: [], name: "Null"}, [p]): isRead(p);
 			case TType(_, _): isRead(Context.follow(t, true));
 			case TMono(m) if (m.get() != null): isRead(m.get());
@@ -580,7 +580,7 @@ class HaxeTarget implements Target<Expr> {
 	// (whether t is a Signal, a Memo or a Read)
 	static function isNode(t:Type):Bool
 		return switch t {
-			case TAbstract(_.get() => {pack: ["helder", "app", "view", "graph"], name: "Signal" | "Memo" | "Read"}, _): true;
+			case TAbstract(_.get() => {pack: ["helder", "core", "graph"], name: "Signal" | "Memo" | "Read"}, _): true;
 			case TAbstract(_.get() => {name: "Null", pack: []}, [x]): isNode(x);
 			case TType(_, _) | TLazy(_): isNode(Context.follow(t, true));
 			case TMono(m) if (m.get() != null): isNode(m.get());
@@ -590,7 +590,7 @@ class HaxeTarget implements Target<Expr> {
 	// (what a reader gives: a Signal's, a Memo's, a Read's value, a function of none's result; else null)
 	static function readerOf(t:Type):Null<Type>
 		return switch t {
-			case TAbstract(_.get() => {pack: ["helder", "app", "view", "graph"], name: "Signal" | "Memo" | "Read"}, [v]): v;
+			case TAbstract(_.get() => {pack: ["helder", "core", "graph"], name: "Signal" | "Memo" | "Read"}, [v]): v;
 			case TAbstract(_.get() => {name: "Null", pack: []}, [x]): readerOf(x);
 			case TType(_, _) | TLazy(_): readerOf(Context.follow(t, true));
 			case TFun([], r): r;
@@ -607,7 +607,7 @@ class HaxeTarget implements Target<Expr> {
 		var set = (v:Expr) -> fn != null ? macro @:pos(p) $p{fn}($el, ($v : $ct)) : macro @:pos(p) $p{setters}.prop($el, $v{name}, $v);
 		if (!reads) return set(macro cast $held);
 		var x = set(macro __x);
-		return macro @:pos(p) helder.app.view.graph.Graph.renderEffect((cast $held : Void->Dynamic), (__x:Dynamic) -> $x);
+		return macro @:pos(p) helder.core.graph.Graph.renderEffect((cast $held : Void->Dynamic), (__x:Dynamic) -> $x);
 	}
 
 	// a listener checked against its renderer's events (MarkupMacro.events; a

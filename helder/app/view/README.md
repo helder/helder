@@ -1,15 +1,15 @@
 # helder.app.view
 
 Signals and JSX-like markup for Haxe and TypeScript, on every target:
-a reactive graph based on Solid 2 (helder.app.view.graph) and markup
+a reactive graph based on Solid 2 (helder.core.graph) and markup
 literals compiled to direct calls on a renderer, with no virtual DOM.
 `helder.ui` renders it into its nodes, drawn or native.
 
 ```haxe
 import helder.app.view.*;
 import helder.app.view.Flow.*;
-import helder.app.view.graph.Graph.*;
-import helder.app.view.graph.Signal;
+import helder.core.graph.Graph.*;
+import helder.core.graph.Signal;
 
 function Checkbox(props:{checked:Signal<Bool>, label:String})
 	return <button role="checkbox" aria-checked={props.checked} onPress={() -> props.checked(c -> !c)}>
@@ -32,7 +32,7 @@ compiles TSX through the same planner (helder.markup), its declarations
 
 ## Signals
 
-`helder.app.view.graph.Graph`: `signal(v)` (called to read, `count()`, tracked
+`helder.core.graph.Graph`: `signal(v)` (called to read, `count()`, tracked
 in a computation; with a value to write, `count(5)`; with a function to
 update, `count(c -> c + 1)`; `peek()` reads untracked; a signal never
 holds a function, `signal(fn)` is a value derived from what fn reads that

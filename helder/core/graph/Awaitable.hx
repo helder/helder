@@ -1,4 +1,4 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
 // Async work a computation returns (view's README, Holds): its answer later
 // (a value or an error, once), and a cancel when the run that asked is

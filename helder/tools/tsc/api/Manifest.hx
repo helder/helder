@@ -599,7 +599,7 @@ class Types {
 					case ["", "Void"]: "Void";
 					case ["", "Any"]: "Dynamic";
 					case ["", "Null"]: {"null": of(ps[0])};
-					case ["helder.app.view.graph", "Read"]: {read: of(ps[0])};
+					case ["helder.core.graph", "Read"]: {read: of(ps[0])};
 					case _ if (a.meta.has(":coreType")): "Dynamic";
 					case _:
 						{

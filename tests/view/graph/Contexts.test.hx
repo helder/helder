@@ -1,7 +1,7 @@
 package view.graph;
 
 import helder.tools.test.Test;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 
 // context.test.ts
 function tests() {
@@ -42,25 +42,25 @@ function tests() {
 	});
 
 	test("should throw error when trying to get context outside owner", () -> {
-		var c:helder.app.view.graph.Context<Int> = context();
+		var c:helder.core.graph.Context<Int> = context();
 		throws(() -> use(c));
 	});
 
 	test("should throw error when trying to set context outside owner", () -> {
-		var c:helder.app.view.graph.Context<Int> = context();
+		var c:helder.core.graph.Context<Int> = context();
 		throws(() -> setContext(c, 1));
 	});
 
 	test("should throw error when trying to get context without setting it first", () -> {
-		var c:helder.app.view.graph.Context<Int> = context();
+		var c:helder.core.graph.Context<Int> = context();
 		throws(() -> root(_ -> use(c)));
 	});
 
 	describe("ContextNotFoundError dev messages", () -> {
 		test("null is a value: a null default and a provided null both read back", () -> {
-			var optNull:helder.app.view.graph.Context<Null<String>> = context(null);
+			var optNull:helder.core.graph.Context<Null<String>> = context(null);
 			root(_ -> equals(use(optNull), null));
-			var noDefault:helder.app.view.graph.Context<Null<String>> = context();
+			var noDefault:helder.core.graph.Context<Null<String>> = context();
 			root(_ -> {
 				setContext(noDefault, null);
 				equals(use(noDefault), null);

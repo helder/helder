@@ -1,4 +1,4 @@
-package helder.app.view;
+package helder.core.graph;
 
 #if macro
 import haxe.macro.Context;
@@ -30,7 +30,7 @@ class Refresh {
 	// Graph.signal(init, ?options) under -D hxmc.dev: a value's signal kept by
 	// its key; a derived one (a function) as it is
 	public static function signal(init:Expr, rest:Array<Expr>):Expr {
-		var made = {expr: ECall(macro @:pos(init.pos) helder.app.view.graph.Graph.signalOf, [init].concat(rest)), pos: init.pos};
+		var made = {expr: ECall(macro @:pos(init.pos) helder.core.graph.Graph.signalOf, [init].concat(rest)), pos: init.pos};
 		var t = try Context.typeof(init) catch (_:Dynamic) null;
 		if (t == null) return made;
 		switch Context.follow(t) {
@@ -44,14 +44,14 @@ class Refresh {
 			var expected = Context.getExpectedType();
 			if (expected != null)
 				switch Context.follow(expected) {
-					case TAbstract(_.get() => {pack: ["helder", "app", "view", "graph"], name: "Signal"}, [p]): type = helder.app.dev.HotMacro.hash(p);
+					case TAbstract(_.get() => {pack: ["helder", "core", "graph"], name: "Signal"}, [p]): type = helder.app.dev.HotMacro.hash(p);
 					case _:
 				}
 		}
 		// (the initial value's source, whitespace aside; @:hot(reset) where it is made)
 		var source = haxe.crypto.Md5.encode(haxe.macro.ExprTools.toString(init)).substr(0, 8);
 		var reset = resets();
-		return macro @:pos(init.pos) helder.app.view.Refresh.kept($made, $v{key}, $v{type}, $v{source}, $v{reset});
+		return macro @:pos(init.pos) helder.core.graph.Refresh.kept($made, $v{key}, $v{type}, $v{source}, $v{reset});
 	}
 
 	// whether the class or the function being typed is marked @:hot(reset)
@@ -77,7 +77,7 @@ class Refresh {
 	// the signal s, its value the one the last build's signal of this key
 	// had, when its initial value's source (init) is the same and it is not
 	// reset each build; saved on each snapshot
-	public static function kept<T>(s:helder.app.view.graph.Signal<T>, key:String, type:String, init:String, reset:Bool):helder.app.view.graph.Signal<T> {
+	public static function kept<T>(s:helder.core.graph.Signal<T>, key:String, type:String, init:String, reset:Bool):helder.core.graph.Signal<T> {
 		// (boxed: a null value is kept too; with the initial value's hash)
 		var last:Null<{v:T, ?i:String}> = helder.app.dev.Hot.load(key, type);
 		if (last != null && reset) last = null;
@@ -88,7 +88,7 @@ class Refresh {
 		}
 		// (set before anything reads it: its value from the start)
 		if (last != null) @:privateAccess s.node().value = last.v;
-		helder.app.view.graph.Graph.onCleanup(helder.app.dev.Hot.onSnapshot(() -> helder.app.dev.Hot.save(key, {v: s.peek(), i: init}, type)));
+		helder.core.graph.Graph.onCleanup(helder.app.dev.Hot.onSnapshot(() -> helder.app.dev.Hot.save(key, {v: s.peek(), i: init}, type)));
 		// (its other stores' nodes kept too, under its key in the store's scope)
 		@:privateAccess if (!reset) s.node().copied = (n, store) -> helder.app.dev.Hot.at(store.name, () -> {
 			var last:Null<{v:T, ?i:String}> = helder.app.dev.Hot.load(key, type);

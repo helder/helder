@@ -178,7 +178,7 @@ class Purchases {
 		}
 		helder.core.async.Errors.guard(() -> {
 			f(p);
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 		}, "event");
 	}
 

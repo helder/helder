@@ -27,7 +27,7 @@ class Cli {
 	// FUZZ_SEED (random: a failure says its seed); a case that hangs,
 	// crashes or blows up is left in bin/fuzz/properties)
 	static final FUZZ = ["tests/image/Fuzz.test.hx", "tests/pdf/Fuzz.test.hx", "tests/media/Fuzz.test.hx", "tests/text/Fuzz.test.hx",
-		"helder/engine/css/Css.test.hx", "helder/app/view/graph/AtomsModel.test.hx", "helder/engine/dom/Dom.test.hx",
+		"helder/engine/css/Css.test.hx", "helder/core/graph/AtomsModel.test.hx", "helder/engine/dom/Dom.test.hx",
 		"helder/engine/dom/XmlParser.test.hx", "helder/core/compress/Brotli.test.hx", "helder/engine/text/Woff.test.hx", "helder/engine/text/Colr.test.hx"];
 
 	static function fuzz() {

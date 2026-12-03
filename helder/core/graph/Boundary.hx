@@ -1,6 +1,6 @@
-package helder.app.view.graph;
+package helder.core.graph;
 
-import helder.app.view.graph.Awaitable.NotReady;
+import helder.core.graph.Awaitable.NotReady;
 import helder.core.async.Errors;
 
 // The core of `<Loading>` (Graph.loadingBoundary; view's README, Holds,
@@ -10,7 +10,7 @@ import helder.core.async.Errors;
 // that, the boundary shows its fallback until it settles. Once it has
 // shown content it is disarmed: what is pending under it is forwarded,
 // held like any reader, the content kept.
-@:allow(helder.app.view.graph)
+@:allow(helder.core.graph)
 class Boundary extends Owner {
 	var armed = true;
 	// (an error boundary showing its fallback: its content is behind it)
