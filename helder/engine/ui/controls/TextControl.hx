@@ -35,7 +35,6 @@ class TextControl extends ReplacedContent {
 	final at = [0.0, 0.0, 0.0, 0.0];
 
 	static final engine = new EngineText();
-	static final SELECTION = 0x663B82F6;
 
 	function new(el:Element) {
 		element = el;
@@ -233,8 +232,10 @@ class TextControl extends ReplacedContent {
 		} else scroll = 0;
 		c.pushClip(x, y, w, h, 0);
 		var ox = x - scroll;
-		if (!empty && edit.start != edit.end && composition == "")
-			for (r in p.selection(edit.start, edit.end)) c.rect(ox + r.x, ty + r.y, r.width, p.caret(edit.start).height, 0, SELECTION, 0, 0);
+		if (!empty && edit.start != edit.end && composition == "") {
+			var selColor = ControlPlatform.theme(ControlPlatform.forDocument(element.ownerDocument)).light.selectionColor;
+			for (r in p.selection(edit.start, edit.end)) c.rect(ox + r.x, ty + r.y, r.width, p.caret(edit.start).height, 0, selColor, 0, 0);
+		}
 		var colour = colour();
 		c.text(p, ox, ty, edit.multiline ? w : p.width, Left, empty ? (colour & 0xFFFFFF) | 0x80000000 : colour);
 		// (the composition underlined)

@@ -57,8 +57,23 @@ class HtmlOpen {
 		}));
 	}
 
-	// (the controls of a subtree's elements that have none yet)
+	// (the controls of a subtree's elements that have none yet: platform-native UA Shadow DOM
+	// on open-world cascade documents; closed-world CompiledStyles pages keep ReplacedContent alone)
 	static function controls(n:helder.engine.dom.Node) {
+		var doc:Null<helder.engine.dom.Document> = n.nodeType == helder.engine.dom.Node.DOCUMENT_NODE ? cast n : n.ownerDocument;
+		var page = doc == null ? null : Page.of(doc);
+		if (page != null && Std.isOfType(page.view.styles, CompiledStyles)) {
+			closedControls(n);
+			return;
+		}
+		var attached = helder.engine.ui.controls.PlatformControls.attach(n);
+		if (attached && page != null && Std.isOfType(page.view.styles, helder.engine.ui.box.CascadeStyles)) {
+			var cs:helder.engine.ui.box.CascadeStyles = cast page.view.styles;
+			helder.engine.ui.controls.PlatformControls.syncSubtree(n, cs.css);
+		}
+	}
+
+	static function closedControls(n:helder.engine.dom.Node) {
 		if (n.nodeType != helder.engine.dom.Node.ELEMENT_NODE && n.nodeType != helder.engine.dom.Node.DOCUMENT_NODE) return;
 		if (n.nodeType == helder.engine.dom.Node.ELEMENT_NODE) {
 			var el:helder.engine.dom.Element = cast n;
@@ -70,7 +85,7 @@ class HtmlOpen {
 		}
 		var c = n.firstChild;
 		while (c != null) {
-			controls(c);
+			closedControls(c);
 			c = c.nextSibling;
 		}
 	}

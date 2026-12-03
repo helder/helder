@@ -15,6 +15,7 @@ class HTMLTextAreaElement extends Element {
 	public var selectionDirection(default, null) = "none";
 
 	@:noCompletion public var shown:Null<Void->Void> = null;
+	@:noCompletion public var onAttrChange:Null<(localName:String, old:Null<String>, value:Null<String>) -> Void> = null;
 
 	var own:Null<String> = null;
 	var selStart = 0;
@@ -106,4 +107,10 @@ class HTMLTextAreaElement extends Element {
 
 	function changed()
 		if (shown != null) shown();
+
+	override function attributeChangeSteps(localName:String, old:Null<String>, v:Null<String>, namespace:Null<String>) {
+		if (namespace != null) return;
+		if (onAttrChange != null) onAttrChange(localName, old, v);
+		if (localName == "placeholder" || localName == "disabled" || localName == "readonly") changed();
+	}
 }

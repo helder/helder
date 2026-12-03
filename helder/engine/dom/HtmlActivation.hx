@@ -12,6 +12,7 @@ class HtmlActivation implements Behaviours {
 	// (a radio's group: the one checked before its click, set back if cancelled)
 	var before:Null<HTMLInputElement> = null;
 	var was = false;
+	var wasIndeterminate = false;
 
 	function new() {}
 
@@ -40,7 +41,9 @@ class HtmlActivation implements Behaviours {
 		switch i.type {
 			case "checkbox":
 				was = i.checked;
+				wasIndeterminate = i.indeterminate;
 				i.checked = !was;
+				i.indeterminate = false;
 			case "radio":
 				was = i.checked;
 				before = was ? null : checkedOf(i);
@@ -55,6 +58,7 @@ class HtmlActivation implements Behaviours {
 		switch i.type {
 			case "checkbox":
 				i.checked = was;
+				i.indeterminate = wasIndeterminate;
 			case "radio":
 				if (before != null && before.type == "radio") before.checked = true else i.checked = was;
 				before = null;
@@ -150,10 +154,15 @@ class HtmlActivation implements Behaviours {
 		return false;
 	}
 
-	// (the details whose summary el is: its parent's first summary child)
+	// (the details whose summary el is: its parent's first summary child, or the fallback summary in a details UA shadow root)
 	static function summarises(el:Element):Null<Element> {
 		var d = el.parentElement;
-		return d != null && d.isHTML(Tags.DETAILS) && d.firstSummary() == el ? d : null;
+		if (d != null && d.isHTML(Tags.DETAILS) && d.firstSummary() == el) return d;
+		if (Node.shadows != null) {
+			var sr = Slots.rootShadow(el);
+			if (sr != null && sr.isUserAgent && sr.host != null && sr.host.isHTML(Tags.DETAILS) && sr.host.firstSummary() == null) return sr.host;
+		}
+		return null;
 	}
 
 	// (the radio of el's group that is checked: same name, same form owner, same tree)

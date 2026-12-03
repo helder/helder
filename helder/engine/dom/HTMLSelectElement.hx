@@ -20,6 +20,7 @@ class HTMLSelectElement extends Element {
 	public var value(get, set):String;
 	// (what shows it: told when the selection changes)
 	@:noCompletion public var shown:Null<Void->Void> = null;
+	@:noCompletion public var onAttrChange:Null<(localName:String, old:Null<String>, value:Null<String>) -> Void> = null;
 
 	inline function get_options():Array<HTMLOptionElement>
 		return listOptions();
@@ -165,6 +166,7 @@ class HTMLSelectElement extends Element {
 
 	override function attributeChangeSteps(localName:String, old:Null<String>, value:Null<String>, namespace:Null<String>) {
 		if (namespace != null) return;
+		if (onAttrChange != null) onAttrChange(localName, old, value);
 		if (localName == "size") resetSelectedness(false);
 		if (localName != "multiple" || old != null && value != null) return;
 		if (value == null) {

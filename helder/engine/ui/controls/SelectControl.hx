@@ -113,11 +113,13 @@ class SelectControl extends ReplacedContent {
 		var w = page.view.fragments.width(id), h = page.view.fragments.height(id);
 		// (its rows' and its own tag: div, styled as HTML's)
 		CompiledStyles.part("div");
+		var theme = ControlPlatform.theme(ControlPlatform.forDocument(doc));
+		var pr = theme.metrics.popupRadius;
 		var p = doc.createElement("div");
 		p.setAttribute("popover", "auto");
-		styled(p, 'position:absolute;left:${at.x}px;top:${at.y + h + 2}px;min-width:${w}px;padding:4px 0;border-radius:6px;border-width:1px',
+		styled(p, 'position:absolute;left:${at.x}px;top:${at.y + h + 2}px;min-width:${w}px;padding:4px 0;border-radius:${pr}px;border-width:1px',
 			() -> [word("position", "absolute"), px("left", at.x), px("top", at.y + h + 2), px("min-width", w)].concat(sides("padding-", "", [4, 0, 4, 0]))
-				.concat(corners(6)).concat(sides("border-", "-width", [1, 1, 1, 1])));
+				.concat(corners(pr)).concat(sides("border-", "-width", [1, 1, 1, 1])));
 		var options = select.options;
 		for (k in 0...options.length) {
 			var row = doc.createElement("div");
@@ -135,15 +137,18 @@ class SelectControl extends ReplacedContent {
 		mark(select.selectedIndex);
 	}
 
-	// (a row marked: the accent behind it, its text white)
+	// (a row marked: the platform accent behind it, its text white)
 	function mark(k:Int) {
 		var p = popup;
 		if (p == null) return;
 		highlighted = k;
+		var pal = ControlPlatform.theme(ControlPlatform.forDocument(select.ownerDocument)).light;
+		var ac = pal.accentColor;
+		var r = (ac >> 16) & 0xFF, g = (ac >> 8) & 0xFF, b = ac & 0xFF;
 		var i = 0, row = p.firstElementChild;
 		while (row != null) {
-			if (i == k) styled(row, "padding:2px 12px;background:#0a84ff;color:#fff;border-radius:4px", () -> sides("padding-", "", [2, 12, 2, 12])
-				.concat([colour("background-color", 0x0A, 0x84, 0xFF), colour("color", 255, 255, 255)])
+			if (i == k) styled(row, 'padding:2px 12px;background:${pal.accent};color:#fff;border-radius:4px', () -> sides("padding-", "", [2, 12, 2, 12])
+				.concat([colour("background-color", r, g, b), colour("color", 255, 255, 255)])
 				.concat(corners(4))) else styled(row, "padding:2px 12px", () -> sides("padding-", "", [2, 12, 2, 12]));
 			row = row.nextElementSibling;
 			i++;

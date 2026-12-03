@@ -19,10 +19,12 @@ class HTMLInputElement extends Element {
 	public var selectionEnd(get, set):Int;
 	public var selectionDirection(default, null) = "none";
 	// (shown neither checked nor not: a script's alone)
-	public var indeterminate = false;
+	public var indeterminate(default, set) = false;
 
-	// (what shows it: told when its value, checkedness or selection change)
+	// (what shows it: told when its value, checkedness, indeterminate or selection change)
 	@:noCompletion public var shown:Null<Void->Void> = null;
+	// (what tracks attribute changes: UA shadow controls reacting to type, min, max, step, value, style...)
+	@:noCompletion public var onAttrChange:Null<(localName:String, old:Null<String>, value:Null<String>) -> Void> = null;
 
 	var own:Null<String> = null;
 	var ownChecked:Null<Bool> = null;
@@ -108,9 +110,19 @@ class HTMLInputElement extends Element {
 	function get_checked():Bool
 		return ownChecked ?? hasAttribute("checked");
 
+	function set_indeterminate(v:Bool):Bool {
+		if (indeterminate == v) return v;
+		indeterminate = v;
+		setState(ElementState.INDETERMINATE, v);
+		changed();
+		return v;
+	}
+
 	function set_checked(v:Bool):Bool {
 		ownChecked = v;
-		// (a radio checked: the others of its group in its form or document unchecked)
+		setState(ElementState.CHECKED_DIRTY, true);
+		setState(ElementState.CHECKED, v);
+		// (a radio checked: the others of its group in its form or tree unchecked)
 		if (v && type == "radio") {
 			var name = getAttribute("name");
 			if (name != null && name != "") for (r in [for (e in ownerDocument.getElementsByTagName("input")) e])
@@ -118,6 +130,8 @@ class HTMLInputElement extends Element {
 					var o:HTMLInputElement = cast r;
 					if (o.type == "radio" && o.checked) {
 						o.ownChecked = false;
+						o.setState(ElementState.CHECKED_DIRTY, true);
+						o.setState(ElementState.CHECKED, false);
 						o.changed();
 					}
 				}
@@ -192,6 +206,7 @@ class HTMLInputElement extends Element {
 	public function reset() {
 		own = null;
 		ownChecked = null;
+		setState(ElementState.CHECKED_DIRTY | ElementState.CHECKED, false);
 		selStart = selEnd = 0;
 		changed();
 	}
@@ -199,6 +214,11 @@ class HTMLInputElement extends Element {
 	function changed()
 		if (shown != null) shown();
 
-	override function attributeChangeSteps(localName:String, old:Null<String>, v:Null<String>, namespace:Null<String>)
-		if (namespace == null && (localName == "value" && own == null || localName == "checked" && ownChecked == null)) changed();
+	override function attributeChangeSteps(localName:String, old:Null<String>, v:Null<String>, namespace:Null<String>) {
+		if (namespace != null) return;
+		if (onAttrChange != null) onAttrChange(localName, old, v);
+		if (localName == "value" && own == null || localName == "checked" && ownChecked == null || localName == "type" || localName == "min"
+			|| localName == "max" || localName == "step" || localName == "placeholder" || localName == "disabled" || localName == "readonly"
+			|| localName == "multiple") changed();
+	}
 }
