@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.web.storage;
 
 #if (target.name == "hxmc")
 import hxmc.Platform;
@@ -37,7 +37,7 @@ class Paths {
 		return made(Documents.find());
 
 	// (which: NSSearchPathDirectory's numbers, the other systems' mapped from
-	// them; app: the desktop's folder under data and cache, helder.app.os.Store's)
+	// them; app: the desktop's folder under data and cache, helder.web.storage.Storage's)
 	@:allow(helder.app.os, helder.platform) static function find(which:Int, ?app:String):Null<String> {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		var own = Sys.getEnv("HELDER_HOME");

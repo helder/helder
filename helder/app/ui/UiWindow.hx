@@ -93,7 +93,7 @@ class UiWindow {
 	// desktop's a mouse or trackpad; the system's accessibility settings)
 	static function prefs():helder.engine.css.CssMedia.CssMediaPrefs {
 		var touch = Platform.os() == 1 && Platform.apple() >= 1 || Platform.target() >= 9;
-		var s = helder.app.os.Settings;
+		var s = helder.web.Preferences;
 		return {
 			pointer: touch ? "coarse" : "fine",
 			anyPointer: touch ? "coarse" : "fine",
@@ -171,12 +171,12 @@ class UiWindow {
 		}
 		#end
 		page.clipboard = new SystemClipboard(window);
-		window.dark = page.dark = helder.app.os.Settings.dark.peek();
+		window.dark = page.dark = helder.web.Preferences.dark.peek();
 		page.prefs = prefs();
 		// (the settings followed: each window's media queries asked again when they change)
 		if (windows.length == 0 && !following) {
 			following = true;
-			helder.app.os.Settings.changed.push(() -> for (w in windows) w.page.prefs = prefs());
+			helder.web.Preferences.changed.push(() -> for (w in windows) w.page.prefs = prefs());
 		}
 		windows.push(this);
 		#if (hxmc.dev && !helder.headless)

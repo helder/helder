@@ -418,11 +418,11 @@ class SystemFonts {
 	// "helder-fonts 1", then "d <time> <dir>" and "f <index> <weight>
 	// <italic> <min> <max> <family> <subfamily> <path>", tab-separated
 
-	// (the app's cache (helder.app.os.Paths); none for HELDER_FONT_DIRS' own, nor on the web or Eval)
+	// (the app's cache (helder.web.storage.Paths); none for HELDER_FONT_DIRS' own, nor on the web or Eval)
 	static function cachePath():Null<String> {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		if (only() != null) return null;
-		var d = try helder.app.os.Paths.cache() catch (_:Dynamic) null;
+		var d = try helder.web.storage.Paths.cache() catch (_:Dynamic) null;
 		return d == null ? null : d + "/helder-fonts.txt";
 		#else
 		return null;

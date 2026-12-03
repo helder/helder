@@ -1,4 +1,4 @@
-package helder.app.os.locale;
+package helder.web.intl;
 
 // Generated from Unicode CLDR 48.2 by gen-plurals.mjs. See LICENSE.cldr.
 class Cardinals {

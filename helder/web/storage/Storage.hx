@@ -1,14 +1,16 @@
-package helder.app.os;
+package helder.web.storage;
 
 import helder.core.Seal;
-
 import hxmc.Platform;
-
 import hxmc.unsafe.*;
 
-// A small key-value store kept between runs: an app's settings, a game's
-// save. Strings by key, read into memory when opened, written through at
-// each change (set, remove, clear), where the platform keeps an app's data:
+// The Web Storage interface (localStorage): strings by key kept between
+// runs, an app's settings, a game's save. Storage.local is the app's own
+// (TypeScript's localStorage), in its data folder (Paths.data():
+// localStorage.json; the web: the page's localStorage, the item
+// "helder.store/localStorage"); Storage.open(name) is a named one, read
+// into memory when opened, written through at each change (setItem,
+// removeItem, clear), where the platform keeps an app's data:
 //
 //   Linux     $XDG_DATA_HOME/<name>/store.json (~/.local/share/<name>/)
 //   macOS     ~/Library/Application Support/<name>/store.json
@@ -18,9 +20,9 @@ import hxmc.unsafe.*;
 //   the web   localStorage, the item "helder.store/<name>" (an origin's: a
 //             page of several programs names each its own)
 //
-//   var save = Store.open("golf");
-//   var best = save.get("best") ?? "";
-//   save.set("best", "3,2,4");
+//   var save = Storage.open("golf");
+//   var best = save.getItem("best") ?? "";
+//   save.setItem("best", "3,2,4");
 //
 // The file is JSON (an object of strings), written to a temporary file then
 // renamed over the old one, so a crash mid-write leaves the last one whole.
@@ -34,7 +36,7 @@ import hxmc.unsafe.*;
 // not change what the run shows, and the run keeps nothing.
 @:hxmc.unsafe(gc)
 @:typescript
-class Store {
+class Storage {
 	public final name:String;
 	// the file (the web: "")
 	public final path:String;
@@ -49,7 +51,7 @@ class Store {
 	// the stores open() gives while set (null: the platform's): a screen's of
 	// a story host (helder.engine.ui.ScreenContext, which sets it while current),
 	// each name's store in memory, kept for the run
-	@:noCompletion public static var scope:Null<Map<String, Store>> = null;
+	@:noCompletion public static var scope:Null<Map<String, Storage>> = null;
 
 	function new(name:String, path:String, web:Bool, memory = false) {
 		this.name = name;
@@ -76,26 +78,53 @@ class Store {
 	}
 
 	// the store of that name (letters, digits, '.', '-' and '_'), in the platform's place or in dir
-	public static function open(name:String, ?dir:String):Store {
-		if (!~/^[A-Za-z0-9._-]+$/.match(name) || name.charAt(0) == ".") throw 'helder.app.os.Store: a name of letters, digits, ".", "-" and "_": $name';
+	public static function open(name:String, ?dir:String):Storage {
+		if (!~/^[A-Za-z0-9._-]+$/.match(name) || name.charAt(0) == ".") throw 'helder.web.storage.Storage: a name of letters, digits, ".", "-" and "_": $name';
 		if (scope != null && dir == null) {
 			var s = scope.get(name);
 			if (s == null) {
-				s = new Store(name, "", false, true);
+				s = new Storage(name, "", false, true);
 				scope.set(name, s);
 			}
 			return s;
 		}
 		// (past a screen's own stores: a file on the machine, or the page's localStorage)
-		Seal.check('helder.app.os.Store.open("$name"${dir == null ? "" : ', "' + dir + '"'})');
+		Seal.check('helder.web.storage.Storage.open("$name"${dir == null ? "" : ', "' + dir + '"'})');
 		#if (hxmc.target == "wasm32-wasi")
-		if (dir == null && helder.platform.web.Dom.store_available() != 0) return new Store(name, "", true);
+		if (dir == null && helder.platform.web.Dom.store_available() != 0) return new Storage(name, "", true);
 		#end
 		#if helder.headless
-		if (dir == null) return new Store(name, "", false);
+		if (dir == null) return new Storage(name, "", false);
 		#end
-		return new Store(name, dir != null ? dir + "/" + name + ".json" : place(name), false);
+		return new Storage(name, dir != null ? dir + "/" + name + ".json" : place(name), false);
 	}
+
+	// the app's own (localStorage): a screen's in memory while one is
+	// current, else the app's data folder's localStorage.json
+	public static var local(get, never):Storage;
+	static var own:Null<Storage> = null;
+
+	static function get_local():Storage {
+		if (scope != null) {
+			var s = scope.get(LOCAL);
+			if (s == null) scope.set(LOCAL, s = new Storage(LOCAL, "", false, true));
+			return s;
+		}
+		if (own != null) return own;
+		Seal.check("helder.web.storage.Storage.local");
+		#if (hxmc.target == "wasm32-wasi")
+		if (helder.platform.web.Dom.store_available() != 0) return own = new Storage(LOCAL, "", true);
+		#end
+		#if helder.headless
+		return own = new Storage(LOCAL, "", false);
+		#else
+		var d = Platform.os() == 3 ? "." : @:privateAccess Paths.find(14) ?? ".";
+		try if (!sys.FileSystem.exists(d)) sys.FileSystem.createDirectory(d) catch (_:Dynamic) {}
+		return own = new Storage(LOCAL, d + "/" + LOCAL + ".json", false);
+		#end
+	}
+
+	static inline var LOCAL = "localStorage";
 
 	// (the platform's file for the app's data, its directory made when missing)
 	// (Paths' data: the app's own on a phone, the desktop's under the store's name)
@@ -109,27 +138,38 @@ class Store {
 	inline function item():String
 		return "helder.store/" + name;
 
-	public function get(key:String):Null<String>
-		return values.get(key);
+	// the number of keys
+	public var length(get, never):Int;
 
-	public function exists(key:String):Bool
-		return values.exists(key);
-
-	public function keys():Array<String> {
-		var out = [for (k in values.keys()) k];
-		out.sort(Reflect.compare);
-		return out;
+	function get_length():Int {
+		var n = 0;
+		for (_ in values.keys()) n++;
+		return n;
 	}
 
-	public function set(key:String, value:String) {
+	// the nth key, in order (null past the last)
+	public function key(index:Int):Null<String>
+		return keys()[index];
+
+	public function getItem(key:String):Null<String>
+		return values.get(key);
+
+	public function setItem(key:String, value:String) {
 		if (values.get(key) == value) return;
 		values.set(key, value);
 		write();
 	}
 
-	public function remove(key:String) {
+	public function removeItem(key:String) {
 		if (!values.remove(key)) return;
 		write();
+	}
+
+	// (the keys in order)
+	@:noCompletion public function keys():Array<String> {
+		var out = [for (k in values.keys()) k];
+		out.sort(Reflect.compare);
+		return out;
 	}
 
 	public function clear() {

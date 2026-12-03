@@ -13,7 +13,7 @@ import haxe.macro.Type;
 // - android: a class marked @:helder.android.permission("<name>", ...),
 //   the manifest's permissions;
 // - plist: a class marked @:helder.ios.plist("<key>", ...), Info.plist's
-//   keys set true (helder.app.os.Paths.documents: the Files app's);
+//   keys set true (helder.web.storage.Paths.documents: the Files app's);
 // - frameworks: a class marked @:helder.apple.framework("<name>"), the
 //   frameworks of helder's an Apple bundle carries (helder.tools.pack.apple.
 //   Frameworks: helder.app.os.Purchases' HelderStore);

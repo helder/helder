@@ -94,6 +94,7 @@ class Window {
 			native = new helder.platform.headless.HeadlessWindow(this, width, height);
 			surface = headless().surface;
 			App.windows.push(this);
+		helder.web.Preferences.viewport = App.orientation;
 			return;
 		}
 		#end
@@ -112,6 +113,7 @@ class Window {
 			#if (!helder.os || helder.os == "android") Platform.target() >= 9 ? android().surface : #end
 			#if ((!helder.os || helder.os == "linux") && !helder.headless) (Std.isOfType(native, WaylandWindow) ? wayland().surface : x11().surface) #else throw "unreachable" #end;
 		App.windows.push(this);
+		helder.web.Preferences.viewport = App.orientation;
 	}
 
 	// whether what is behind it shows through its clear pixels: asked for

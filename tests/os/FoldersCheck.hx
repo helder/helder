@@ -92,7 +92,7 @@ class FoldersCheck {
 
 	@:coroutine static function grant():Null<FolderGrant> {
 		#if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
-		var dir = helder.app.os.Paths.documents() + "/FoldersCheck";
+		var dir = helder.web.storage.Paths.documents() + "/FoldersCheck";
 		sys.FileSystem.createDirectory(dir + "/Sub");
 		sys.io.File.saveContent(dir + "/a.txt", "hello");
 		sys.io.File.saveContent(dir + "/Sub/b.txt", "bye");

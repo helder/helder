@@ -1,7 +1,7 @@
 package helder.app.asset;
 
 import haxe.io.Path;
-import helder.app.os.locale.LocaleTag;
+import helder.web.intl.LocaleTag;
 import sys.FileSystem;
 import sys.io.File;
 

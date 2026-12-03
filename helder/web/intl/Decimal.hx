@@ -1,4 +1,4 @@
-package helder.app.os.locale;
+package helder.web.intl;
 
 class Decimal {
 	public static function plain(value:Float):String {

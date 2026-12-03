@@ -1,7 +1,7 @@
 package helder.platform.windows;
 
-import helder.app.os.locale.LocaleTag;
-import helder.app.os.locale.Decimal;
+import helder.web.intl.LocaleTag;
+import helder.web.intl.Decimal;
 import hxmc.unsafe.*;
 
 @:hxmc.unsafe(gc)

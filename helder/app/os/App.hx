@@ -487,15 +487,14 @@ class App {
 	static var eventNext:Null<Void->Float>;
 	@:ifFeature("haxe.Timer.new") static final events = HaxeLoop.install();
 
-	static var settingsRefresh:Array<Void->Void> = [];
 	static var settingsAt = 0.0;
 
 	static function watchSettings(refresh:Void->Void)
-		settingsRefresh.push(refresh);
+		helder.web.Preferences.polled.push(refresh);
 
 	// Sample settings in a sleeping app, too, once it asks for them.
 	static inline function settingsWait(seconds:Float):Float {
-		if (settingsRefresh.length == 0 || background) return seconds;
+		if (helder.web.Preferences.polled.length == 0 || background) return seconds;
 		var next = Math.max(0, settingsAt - haxe.Timer.stamp());
 		return seconds < 0 ? next : Math.min(seconds, next);
 	}
@@ -505,9 +504,9 @@ class App {
 		var l = MainLoop.main;
 		if (l != null) l.turn(0);
 		if (eventTurn != null) eventTurn();
-		if (settingsRefresh.length != 0 && !background && haxe.Timer.stamp() >= settingsAt) {
+		if (helder.web.Preferences.polled.length != 0 && !background && haxe.Timer.stamp() >= settingsAt) {
 			settingsAt = haxe.Timer.stamp() + 1;
-			for (refresh in settingsRefresh) helder.core.async.Errors.guard(refresh, "settings");
+			for (refresh in helder.web.Preferences.polled) helder.core.async.Errors.guard(refresh, "settings");
 		}
 	}
 
@@ -582,44 +581,10 @@ class App {
 		return false;
 	}
 
-	// (Settings.dark's source: the system's appearance, asked now)
-	@:noCompletion public static function prefersDark():Bool {
-		#if helder.headless
-		return helder.platform.headless.Headless.run.dark;
-		#end
-		#if (!helder.os || helder.os == "web") if (Platform.os() == 3) return helder.platform.web.Dom.prefers_dark() == 1; #end
-		#if (!helder.os || helder.os == "ios") if (Platform.apple() >= 1) return IosWindow.dark(); #end
-		#if (!helder.os || helder.os == "macos")
-		if (Platform.os() == 1) {
-			var key = helder.platform.apple.objc.ObjC.str("AppleInterfaceStyle");
-			var v = helder.platform.apple.objc.Msg.idPtr(helder.platform.apple.objc.Msg.id(helder.platform.apple.objc.ObjC.cls("NSUserDefaults"), helder.platform.apple.objc.ObjC.sel("standardUserDefaults")),
-				helder.platform.apple.objc.ObjC.sel("stringForKey:"), key);
-			helder.platform.apple.objc.ObjC.release(key);
-			var s = v.isNull() ? null : helder.platform.apple.objc.ObjC.string(v);
-			return s != null && s.toLowerCase() == "dark";
-		}
-		#end
-		#if (!helder.os || helder.os == "windows")
-		if (Platform.os() == 2) return Arena.scopedValue(a -> {
-			var data:Ptr<Int32> = a.alloc(4), size:Ptr<Int32> = a.alloc(4);
-			size.value = 4;
-			// (HKEY_CURRENT_USER, RRF_RT_REG_DWORD)
-			var hkcu = Ptr.ofI64(haxe.Int64.make(0xFFFFFFFF, 0x80000001));
-			var r = helder.platform.windows.User32.Advapi32.RegGetValueW(hkcu, a.wstring("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-				a.wstring("AppsUseLightTheme"), 0x10, Ptr.nil(), data, size);
-			r == 0 && data.value == 0;
-		});
-		#end
-		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) return AndroidWindow.night(); #end
-		var gtk = Sys.getEnv("GTK_THEME");
-		if (gtk != null) return StringTools.endsWith(gtk.toLowerCase(), ":dark") || gtk.toLowerCase().indexOf("dark") >= 0;
-		var home = Sys.getEnv("HOME");
-		var ini = try sys.io.File.getContent((Sys.getEnv("XDG_CONFIG_HOME") ?? home + "/.config") + "/gtk-3.0/settings.ini") catch (e:Dynamic) "";
-		for (line in ini.split("\n")) {
-			var l = StringTools.replace(StringTools.trim(line), " ", "").toLowerCase();
-			if (l == "gtk-application-prefer-dark-theme=1" || l == "gtk-application-prefer-dark-theme=true") return true;
-			if (StringTools.startsWith(l, "gtk-theme-name=") && l.indexOf("dark") >= 0) return true;
-		}
-		return false;
+
+	// (the first window's orientation: helder.web.Preferences' viewport)
+	@:noCompletion public static function orientation():Null<helder.web.Preferences.Orientation> {
+		var w = windows[0];
+		return w == null || w.width <= 0 || w.height <= 0 ? null : w.width > w.height ? Landscape : Portrait;
 	}
 }

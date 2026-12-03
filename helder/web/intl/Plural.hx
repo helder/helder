@@ -1,7 +1,5 @@
-package helder.app.os;
+package helder.web.intl;
 
-import helder.app.os.locale.Cardinals;
-import helder.app.os.locale.LocaleTag;
 
 @:typescript
 enum abstract PluralCategory(String) to String {

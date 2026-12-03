@@ -1,4 +1,4 @@
-package helder.app.os.locale;
+package helder.web.intl;
 
 class LocaleFallback {
 	public static function environment(category:String, read:String->Null<String>):Null<String> {

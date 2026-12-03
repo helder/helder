@@ -1,7 +1,7 @@
 package helder.app.asset;
 
-import helder.app.os.Locale;
-import helder.app.os.locale.LocaleTag;
+import helder.web.Navigator;
+import helder.web.intl.LocaleTag;
 
 typedef StringSource = {
 	var tag:String;
@@ -25,7 +25,7 @@ class Strings {
 
 	// Read a message with named string and number arguments.
 	@:typescript public function get(key:String, ?params:Dynamic):String {
-		for (tag in candidates(Locale.current(), fallback)) {
+		for (tag in candidates(Navigator.language(), fallback)) {
 			var file = files.get(tag);
 			if (file == null) continue;
 			var message = file.read().get(key);

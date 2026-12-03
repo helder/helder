@@ -9,7 +9,7 @@ import helder.core.async.Errors;
 // What one screen of a program has of its own, instead of the program's
 // globals: the animation clock's steps and its timers (Clock),
 // the safe area markup reads (SafeArea.insets), dark or
-// light, reduced motion, and its settings (helder.app.os.Store's stores, in
+// light, reduced motion, and its settings (helder.web.storage.Storage's stores, in
 // memory). A program has one, main, which is what those globals have
 // always been; a host of previews makes one a screen, so that fifty screens in one program each animate,
 // bind keys, keep settings and wait on timers apart, and a screen
@@ -62,7 +62,7 @@ class ScreenContext {
 	// Settings while it is current; null: the system's)
 	public var zone:Null<Int> = null;
 	public var locale:Null<String> = null;
-	public var settings:Null<helder.app.os.Settings.SettingsOverride> = null;
+	public var settings:Null<helder.web.Preferences.PreferencesOverride> = null;
 	// (a screen with a store of its own: TypeScript's timers on its clock
 	// (helder.core.Now.after), Math.random a sequence of its own, swapped in
 	// while it is current: screens side by side draw the same as alone)
@@ -75,9 +75,9 @@ class ScreenContext {
 	// suspended: its clock is not ticked, its timers do not run (a host's screen off screen)
 	public var suspended = false;
 	#if (target.name == "hxmc")
-	// its settings: helder.app.os.Store.open's stores while it is current (null:
+	// its settings: helder.web.storage.Storage.open's stores while it is current (null:
 	// the platform's, as the main context's); in memory, kept for the run
-	public final stores:Null<Map<String, helder.app.os.Store>>;
+	public final stores:Null<Map<String, helder.web.storage.Storage>>;
 	#end
 	// sealed off the machine while it is current (helder.core.Seal: a
 	// scenario's screen, a monkey's case; null: not)
@@ -159,7 +159,7 @@ class ScreenContext {
 		}
 		#end
 		#if (target.name == "hxmc")
-		helder.app.os.Store.scope = stores;
+		helder.web.storage.Storage.scope = stores;
 		#end
 	}
 
@@ -175,7 +175,7 @@ class ScreenContext {
 		}
 		#end
 		#if (target.name == "hxmc")
-		helder.app.os.Store.scope = was?.stores;
+		helder.web.storage.Storage.scope = was?.stores;
 		#end
 	}
 
@@ -184,8 +184,8 @@ class ScreenContext {
 		helder.core.Now.get = c?.epoch == null ? null : c.wall;
 		helder.core.Now.zone = c?.zone;
 		helder.core.Now.after = c?.after;
-		helder.app.os.Locale.screen = c?.locale;
-		helder.app.os.Settings.screen = c?.settings;
+		helder.web.Navigator.screen = c?.locale;
+		helder.web.Preferences.screen = c?.settings;
 		helder.core.Seal.current = c?.seal;
 	}
 

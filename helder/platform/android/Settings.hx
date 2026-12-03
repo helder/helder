@@ -1,12 +1,12 @@
 package helder.platform.android;
 
-import helder.app.os.Settings.SettingsValues;
+import helder.web.Preferences.PreferenceValues;
 import hxmc.unsafe.*;
 
 @:hxmc.android
 @:hxmc.unsafe(gc)
 class Settings {
-	public static function read(v:SettingsValues) {
+	public static function read(v:PreferenceValues) {
 		MainThread.run(() -> {
 			if (Activity.activity.isNull()) return;
 			var resources = Jni.obj(Jni.activity, Jni.method(Jni.cls("android.content.Context"), "getResources", "()Landroid/content/res/Resources;"));

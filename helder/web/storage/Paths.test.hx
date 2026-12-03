@@ -1,4 +1,6 @@
-package helder.app.os;
+package helder.web.storage;
+
+import helder.app.os.DeviceInfo;
 
 import helder.tools.test.Test;
 

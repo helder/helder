@@ -416,7 +416,7 @@ mode), both styled by Styles and a Theme of their own. They run natively on Linu
   looks (`Look`): "Controls" below. Others (menus, tabs) are still views
   with a role, `focusable` and `onPress`, as in the examples. A
   `UiWindow`'s `Ui.dark` follows the system's appearance
-  (`helder.app.os.Settings.dark`: the browser's colour scheme, macOS's,
+  (`helder.web.Preferences.dark`: the browser's colour scheme, macOS's,
   Windows', GTK's settings), or a `<Surface dark={...}>`'s own; code outside a
   `Ui` reads the screen's (`ScreenContext.dark`).
 - **`helder.engine.ui.code`**: a code editor. `CodeModel` is its document: a

@@ -1,4 +1,4 @@
-package helder.app.os.locale;
+package helder.web.intl;
 
 class LocaleTag {
 	static final subtag = ~/^[a-zA-Z0-9]{1,8}$/;

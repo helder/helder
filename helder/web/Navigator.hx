@@ -1,6 +1,7 @@
-package helder.app.os;
+package helder.web;
 
-import helder.app.os.locale.*;
+
+import helder.web.intl.*;
 import helder.core.graph.Graph;
 import helder.core.graph.Read;
 import helder.core.graph.Signal;
@@ -9,35 +10,36 @@ import helder.core.graph.Signal;
 import hxmc.Platform;
 #end
 
-// The device's preferred languages.
+// navigator.language and navigator.languages: the user's preferred
+// languages, the first one reactive (a languagechange read again).
 @:typescript
-class Locale {
-	@:typescript public static var current(get, never):Read<String>;
+class Navigator {
+	@:typescript public static var language(get, never):Read<String>;
 	static var tag:Null<Signal<String>>;
-	static var languages:Array<String>;
+	static var known:Array<String>;
 	// (the current screen's language over the device's: helder.engine.ui.ScreenContext sets it, a scenario's locale)
 	@:noCompletion public static var screen:Null<String> = null;
 
-	static function get_current():Read<String> {
+	static function get_language():Read<String> {
 		var s = screen;
 		if (s != null) return (new helder.core.graph.Read.Const(s) : helder.core.graph.Read.Reader<String>);
 		init();
 		return tag;
 	}
 
-	// An ordered list of the user's preferred language tags.
-	@:typescript public static function preferred():Array<String> {
+	// the user's preferred language tags, in order
+	@:typescript public static function languages():Array<String> {
 		var s = screen;
 		if (s != null) return [s];
 		init();
-		return languages.copy();
+		return known.copy();
 	}
 
 	static function init() {
 		if (tag != null) return;
-		languages = preferences();
+		known = preferences();
 		// (shared: the device's, the same in every screen's store, its watcher's writes seen by all)
-		tag = Graph.signalOf(languages[0], {shared: true});
+		tag = Graph.signalOf(known[0], {shared: true});
 		#if (target.name == "hxmc")
 		#if (!helder.os || helder.os == "web")
 		if (Platform.os() == Platform.WASI) {
@@ -46,7 +48,7 @@ class Locale {
 		#end
 		#if !helder.headless
 		if (!(Platform.os() == Platform.LINUX && Platform.target() < 2)) {
-			@:privateAccess App.watchSettings(refresh);
+			Preferences.polled.push(refresh);
 		}
 		#else {} #end
 		#elseif js
@@ -56,9 +58,9 @@ class Locale {
 	}
 
 	static function refresh() {
-		languages = preferences();
-		if (tag.peek() == languages[0]) return;
-		tag(languages[0]);
+		known = preferences();
+		if (tag.peek() == known[0]) return;
+		tag(known[0]);
 		Graph.flush();
 	}
 

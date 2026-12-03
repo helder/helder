@@ -1,13 +1,14 @@
-package helder.app.os;
+package helder.web;
 
 import helder.core.graph.Graph;
 import helder.core.graph.Read;
 
 #if (target.name == "hxmc")
 import hxmc.Platform;
+import hxmc.unsafe.*;
 #end
 
-typedef SettingsValues = {
+typedef PreferenceValues = {
 	var textScale:Float;
 	var reducedMotion:Bool;
 	var reducedTransparency:Bool;
@@ -20,7 +21,7 @@ typedef SettingsValues = {
 }
 
 // a screen's settings over the system's (a scenario's settings), each given one
-typedef SettingsOverride = {
+typedef PreferencesOverride = {
 	@:optional var textScale:Float;
 	@:optional var reducedMotion:Bool;
 	@:optional var reducedTransparency:Bool;
@@ -43,7 +44,7 @@ enum abstract Orientation(String) to String {
 }
 
 @:typescript
-class Settings {
+class Preferences {
 	@:typescript public static var textScale(get, never):Read<Float>;
 	@:typescript public static var reducedMotion(get, never):Read<Bool>;
 	@:typescript public static var reducedTransparency(get, never):Read<Bool>;
@@ -52,18 +53,23 @@ class Settings {
 	@:typescript public static var orientation(get, never):Read<Null<Orientation>>;
 	@:typescript public static var invertedColors(get, never):Read<Bool>;
 	@:typescript public static var forcedColors(get, never):Read<Bool>;
+	// (each second, while the app runs: the system's values read again, Navigator's too; helder.app.os.App's loop)
+	@:noCompletion public static final polled:Array<Void->Void> = [];
+	// (the viewport's orientation: helder.app.os.App's first window, when there is one)
+	@:noCompletion public static var viewport:Null<Void->Null<Orientation>> = null;
+
 	// (called after the system's settings changed: what follows them outside the graph, a window's media queries)
 	@:noCompletion public static final changed:Array<Void->Void> = [];
 
-	static var state:Null<SettingsState>;
+	static var state:Null<PreferencesState>;
 	// (the current screen's over the system's: helder.engine.ui.ScreenContext sets it)
-	@:noCompletion public static var screen:Null<SettingsOverride> = null;
+	@:noCompletion public static var screen:Null<PreferencesOverride> = null;
 
-	static function current():SettingsState {
+	static function current():PreferencesState {
 		if (state == null) {
-			state = new SettingsState(values());
+			state = new PreferencesState(values());
 			#if (target.name == "hxmc" && !helder.headless)
-			if (!musl()) @:privateAccess App.watchSettings(refresh);
+			if (!musl()) polled.push(refresh);
 			#elseif js
 			for (query in queries) {
 				var media = mediaQuery(query);
@@ -130,8 +136,8 @@ class Settings {
 		"(forced-colors: active)"];
 	#end
 
-	static function values():SettingsValues {
-		var v:SettingsValues = {
+	static function values():PreferenceValues {
+		var v:PreferenceValues = {
 			textScale: 1,
 			reducedMotion: false,
 			reducedTransparency: false,
@@ -143,7 +149,7 @@ class Settings {
 		};
 		#if (target.name == "hxmc")
 		#if helder.headless
-		v.dark = App.prefersDark();
+		v.dark = systemDark();
 		v.reducedMotion = helder.platform.headless.Headless.run.reducedMotion;
 		v.orientation = windowOrientation();
 		#else
@@ -154,7 +160,7 @@ class Settings {
 		} else
 		#end
 		if (!musl()) {
-			v.dark = App.prefersDark();
+			v.dark = systemDark();
 			v.orientation = windowOrientation();
 			#if (!helder.os || helder.os == "macos" || helder.os == "ios") if (Platform.os() == Platform.MACOS) { if (Platform.apple() >= 1) helder.platform.apple.Settings.ios(v) else helder.platform.apple.Settings.mac(v); } else #end
 			#if (!helder.os || helder.os == "windows") if (Platform.os() == Platform.WINDOWS) helder.platform.windows.Settings.read(v) else #end
@@ -174,17 +180,59 @@ class Settings {
 	}
 
 	#if (target.name == "hxmc")
+	// (dark's source: the system's appearance, asked now)
+	@:noCompletion @:hxmc.unsafe(gc) public static function systemDark():Bool {
+		#if helder.headless
+		return helder.platform.headless.Headless.run.dark;
+		#end
+		#if (!helder.os || helder.os == "web") if (Platform.os() == 3) return helder.platform.web.Dom.prefers_dark() == 1; #end
+		#if (!helder.os || helder.os == "ios") if (Platform.apple() >= 1) return helder.platform.apple.IosWindow.dark(); #end
+		#if (!helder.os || helder.os == "macos")
+		if (Platform.os() == 1) {
+			var key = helder.platform.apple.objc.ObjC.str("AppleInterfaceStyle");
+			var v = helder.platform.apple.objc.Msg.idPtr(helder.platform.apple.objc.Msg.id(helder.platform.apple.objc.ObjC.cls("NSUserDefaults"), helder.platform.apple.objc.ObjC.sel("standardUserDefaults")),
+				helder.platform.apple.objc.ObjC.sel("stringForKey:"), key);
+			helder.platform.apple.objc.ObjC.release(key);
+			var s = v.isNull() ? null : helder.platform.apple.objc.ObjC.string(v);
+			return s != null && s.toLowerCase() == "dark";
+		}
+		#end
+		#if (!helder.os || helder.os == "windows")
+		if (Platform.os() == 2) return Arena.scopedValue(a -> {
+			var data:Ptr<Int32> = a.alloc(4), size:Ptr<Int32> = a.alloc(4);
+			size.value = 4;
+			// (HKEY_CURRENT_USER, RRF_RT_REG_DWORD)
+			var hkcu = Ptr.ofI64(haxe.Int64.make(0xFFFFFFFF, 0x80000001));
+			var r = helder.platform.windows.User32.Advapi32.RegGetValueW(hkcu, a.wstring("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+				a.wstring("AppsUseLightTheme"), 0x10, Ptr.nil(), data, size);
+			r == 0 && data.value == 0;
+		});
+		#end
+		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) return helder.platform.android.AndroidWindow.night(); #end
+		var gtk = Sys.getEnv("GTK_THEME");
+		if (gtk != null) return StringTools.endsWith(gtk.toLowerCase(), ":dark") || gtk.toLowerCase().indexOf("dark") >= 0;
+		var home = Sys.getEnv("HOME");
+		var ini = try sys.io.File.getContent((Sys.getEnv("XDG_CONFIG_HOME") ?? home + "/.config") + "/gtk-3.0/settings.ini") catch (e:Dynamic) "";
+		for (line in ini.split("\n")) {
+			var l = StringTools.replace(StringTools.trim(line), " ", "").toLowerCase();
+			if (l == "gtk-application-prefer-dark-theme=1" || l == "gtk-application-prefer-dark-theme=true") return true;
+			if (StringTools.startsWith(l, "gtk-theme-name=") && l.indexOf("dark") >= 0) return true;
+		}
+		return false;
+	}
+	#end
+
+	#if (target.name == "hxmc")
 	// (a static Linux executable, musl's: no window back end links there, so App stays out)
 	static inline function musl():Bool
 		return Platform.os() == Platform.LINUX && Platform.target() < 2;
 
 	static function windowOrientation():Null<Orientation> {
-		var w = App.windows[0];
-		return w == null || w.width <= 0 || w.height <= 0 ? null : w.width > w.height ? Landscape : Portrait;
+		return viewport == null ? null : viewport();
 	}
 	#end
 
-	static function web(v:SettingsValues, bits:Int) {
+	static function web(v:PreferenceValues, bits:Int) {
 		v.reducedMotion = bits & 1 != 0;
 		v.contrast = bits & 8 != 0 ? Custom : bits & 2 != 0 ? More : bits & 4 != 0 ? Less : Normal;
 		v.dark = bits & 16 != 0;
@@ -194,7 +242,7 @@ class Settings {
 	}
 }
 
-private class SettingsState {
+private class PreferencesState {
 	public final textScale:helder.core.graph.Signal<Float>;
 	public final reducedMotion:helder.core.graph.Signal<Bool>;
 	public final reducedTransparency:helder.core.graph.Signal<Bool>;
@@ -205,7 +253,7 @@ private class SettingsState {
 	public final forcedColors:helder.core.graph.Signal<Bool>;
 
 	// (shared: the system's, the same in every screen's store, its watcher's writes seen by all)
-	public function new(v:SettingsValues) {
+	public function new(v:PreferenceValues) {
 		textScale = Graph.signalOf(v.textScale, {shared: true});
 		reducedMotion = Graph.signalOf(v.reducedMotion, {shared: true});
 		reducedTransparency = Graph.signalOf(v.reducedTransparency, {shared: true});

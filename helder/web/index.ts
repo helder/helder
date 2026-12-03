@@ -8,3 +8,8 @@ export * from './media/ByteSource.hx';
 export * from './media/FileSource.hx';
 export * from './media/MemorySource.hx';
 export * from './media/Player.hx';
+export * from './Navigator.hx';
+export * from './Preferences.hx';
+export * from './intl/Plural.hx';
+export * from './storage/Paths.hx';
+export * from './storage/Storage.hx';

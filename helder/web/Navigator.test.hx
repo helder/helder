@@ -1,11 +1,13 @@
-package helder.app.os;
+package helder.web;
 
-import helder.app.os.locale.LocaleFallback;
-import helder.app.os.locale.LocaleTag;
+import helder.web.intl.Plural;
+
+import helder.web.intl.LocaleFallback;
+import helder.web.intl.LocaleTag;
 import helder.tools.test.Test;
 
 function tests() {
-	describe("Locale", () -> {
+	describe("Navigator", () -> {
 		test("keeps language preferences in order", () -> {
 			var env = ["LANG" => "en_US.UTF-8", "LC_MESSAGES" => "sr_RS.UTF-8@latin", "LANGUAGE" => "fr_CA:fr:fr"];
 			equals(LocaleTag.preferred(LocaleFallback.preferred(env.get)).join(","), "fr-CA,fr,sr-Latn-RS");

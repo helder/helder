@@ -2,14 +2,14 @@ package helder.platform.android;
 
 import hxmc.unsafe.*;
 
-// The app's directories (helder.app.os.Paths): the Context's, absolute paths
+// The app's directories (helder.web.storage.Paths): the Context's, absolute paths
 // asked of Java on the main thread. getExternalFilesDir(DIRECTORY_DOCUMENTS)
 // is the app's own on the shared storage (a file manager sees it; null
 // while that storage is not mounted).
 @:hxmc.android
 @:hxmc.unsafe(gc)
 class Paths {
-	// (ANativeActivity.internalDataPath: getFilesDir's, no Java needed; helder.app.os.Store's too)
+	// (ANativeActivity.internalDataPath: getFilesDir's, no Java needed; helder.web.storage.Storage's too)
 	public static function files():Null<String> {
 		var a = Activity.activity;
 		if (a.isNull()) return null;

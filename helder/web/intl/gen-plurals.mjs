@@ -48,7 +48,7 @@ const regions = [...new Set(regional.values())].map(parent => {
 	const tags = [...regional].filter(([, p]) => p === parent).map(([l]) => JSON.stringify(l));
 	return `\t\t\tcase ${tags.join(' | ')}: "${parent}";`;
 }).join('\n');
-writeFileSync(new URL('Cardinals.hx', import.meta.url), `package helder.app.os.locale;
+writeFileSync(new URL('Cardinals.hx', import.meta.url), `package helder.web.intl;
 
 // Generated from Unicode CLDR 48.2 by gen-plurals.mjs. See LICENSE.cldr.
 class Cardinals {

@@ -1,8 +1,9 @@
 package helder.app.os;
 
+import helder.web.Navigator;
 import helder.core.Now;
 
-import helder.app.os.locale.*;
+import helder.web.intl.*;
 
 #if (target.name == "hxmc")
 import hxmc.Platform;
@@ -34,7 +35,7 @@ typedef DateOptions = {
 @:typescript
 class Format {
 	public static function number(x:Float, ?options:NumberOptions):String {
-		var tag = LocaleTag.normalize(options?.locale) ?? Locale.current.peek();
+		var tag = LocaleTag.normalize(options?.locale) ?? Navigator.language.peek();
 		var given = options?.decimals, decimals = given == null ? -1 : given < 0 ? 0 : given > 20 ? 20 : given;
 		var currency = options?.currency?.toUpperCase(), percent = currency == null && options?.percent == true;
 		var result:Null<String> = null;
@@ -63,7 +64,7 @@ class Format {
 		if (!Math.isFinite(milliseconds) || Math.abs(milliseconds) > 8640000000000000.0) return "";
 		// (a screen's zone (a scenario's): the instant whose system local time is its local time)
 		if (Now.zone != null) milliseconds += Now.offset(milliseconds) - Now.system(milliseconds);
-		var tag = LocaleTag.normalize(options?.locale) ?? Locale.current.peek();
+		var tag = LocaleTag.normalize(options?.locale) ?? Navigator.language.peek();
 		var date = options?.date ?? (options?.time == null ? Medium : null), time = options?.time;
 		var result:Null<String> = null;
 		#if (target.name == "hxmc")

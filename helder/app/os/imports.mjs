@@ -1186,7 +1186,7 @@ export default function os(host) {
 			for (let a = 0; a < 4; a++) f[17 + a] = pad.axes[a] ?? 0;
 			return 1;
 		},
-		// helder.app.os.Store's: localStorage (a private window's may throw: none then)
+		// helder.web.storage.Storage's: localStorage (a private window's may throw: none then)
 		store_available() {
 			try {
 				return typeof localStorage === 'object' && localStorage !== null ? 1 : 0;

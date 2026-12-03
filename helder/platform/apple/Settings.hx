@@ -1,11 +1,11 @@
 package helder.platform.apple;
 
 import helder.platform.apple.objc.*;
-import helder.app.os.Settings.SettingsValues;
+import helder.web.Preferences.PreferenceValues;
 
 @:hxmc.unsafe(gc)
 class Settings {
-	public static function mac(v:SettingsValues) {
+	public static function mac(v:PreferenceValues) {
 		helder.core.async.OsThread.run(() -> {
 			var pool = Runtime.objc_autoreleasePoolPush();
 			var w = Msg.id(ObjC.cls("NSWorkspace"), ObjC.sel("sharedWorkspace"));
@@ -18,10 +18,10 @@ class Settings {
 	}
 
 	// (UIKit's: the main thread's, OsThread)
-	public static function ios(v:SettingsValues)
+	public static function ios(v:PreferenceValues)
 		helder.core.async.OsThread.run(() -> iosNow(v));
 
-	static function iosNow(v:SettingsValues) {
+	static function iosNow(v:PreferenceValues) {
 		var pool = Runtime.objc_autoreleasePoolPush();
 		var controller = helder.platform.apple.IosWindow.controllerNow();
 		var traits = Msg.id(controller, ObjC.sel("traitCollection"));

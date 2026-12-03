@@ -1,12 +1,12 @@
 package helder.platform.linux;
 
-import helder.app.os.Settings.SettingsValues;
+import helder.web.Preferences.PreferenceValues;
 import hxmc.Platform;
 import hxmc.unsafe.*;
 
 @:hxmc.unsafe(gc)
 class Settings {
-	public static function read(v:SettingsValues) {
+	public static function read(v:PreferenceValues) {
 		if (Platform.os() == Platform.LINUX) {
 			if (Platform.target() >= 2 && Platform.target() < 9) {
 				var ui = GnomeSettings.interfaceSettings, access = GnomeSettings.accessibilitySettings;

@@ -52,10 +52,13 @@ function tests() {
 		});
 		test("settings and the safe area are each screen's", () -> {
 			var a = new ScreenContext("a"), b = new ScreenContext("b");
-			a.run(() -> helder.app.os.Store.open("prefs").set("theme", "dark"));
-			equals(b.run(() -> helder.app.os.Store.open("prefs").get("theme")), null);
-			equals(a.run(() -> helder.app.os.Store.open("prefs").get("theme")), "dark");
-			equals(helder.app.os.Store.scope, null);
+			a.run(() -> helder.web.storage.Storage.open("prefs").setItem("theme", "dark"));
+			equals(b.run(() -> helder.web.storage.Storage.open("prefs").getItem("theme")), null);
+			equals(a.run(() -> helder.web.storage.Storage.open("prefs").getItem("theme")), "dark");
+			a.run(() -> helder.web.storage.Storage.local.setItem("seen", "1"));
+			equals(b.run(() -> helder.web.storage.Storage.local.getItem("seen")), null);
+			equals(a.run(() -> helder.web.storage.Storage.local.getItem("seen")), "1");
+			equals(helder.web.storage.Storage.scope, null);
 			a.run(() -> SafeArea.set(44, 0, 34, 0));
 			helder.core.graph.Graph.flush();
 			equals(a.safeArea.peek().top, 44);

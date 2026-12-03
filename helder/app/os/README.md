@@ -568,7 +568,7 @@ program's.
 
 ## Platform settings and clipboard
 
-`helder.app.os.Settings` exposes read-only `helder.app.view` signals. Read them in
+`helder.web.Preferences` exposes read-only `helder.app.view` signals. Read them in
 markup or an effect as `Settings.textScale()`, `Settings.reducedMotion()`,
 `Settings.reducedTransparency()`, `Settings.contrast()`, `Settings.dark()`,
 and `Settings.orientation()`.
