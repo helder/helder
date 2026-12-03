@@ -137,7 +137,7 @@ class Rsa {
 		return 0;
 	}
 
-	static function add(a:Vector<Int>, b:Vector<Int>):Vector<Int> {
+	public static function add(a:Vector<Int>, b:Vector<Int>):Vector<Int> {
 		var n = (a.length > b.length ? a.length : b.length) + 1;
 		var r = new Vector<Int>(n, 0), c = 0;
 		for (i in 0...n) {
@@ -149,7 +149,7 @@ class Rsa {
 	}
 
 	// a - b, a >= b
-	static function sub(a:Vector<Int>, b:Vector<Int>):Vector<Int> {
+	public static function sub(a:Vector<Int>, b:Vector<Int>):Vector<Int> {
 		var r = new Vector<Int>(a.length, 0), c = 0;
 		for (i in 0...a.length) {
 			var s = a[i] - limb(b, i) - c;
@@ -159,7 +159,7 @@ class Rsa {
 		return trim(r);
 	}
 
-	static function mul(a:Vector<Int>, b:Vector<Int>):Vector<Int> {
+	public static function mul(a:Vector<Int>, b:Vector<Int>):Vector<Int> {
 		var r = new Vector<Int>(a.length + b.length + 1, 0);
 		for (i in 0...a.length) {
 			var c = 0, ai = a[i];
@@ -178,6 +178,9 @@ class Rsa {
 		}
 		return trim(r);
 	}
+
+	public static function modPow(base:Vector<Int>, exp:Vector<Int>, m:Vector<Int>):Vector<Int>
+		return trim(new Mont(m).pow(mod(base, m), exp));
 
 	static function bitLength(a:Vector<Int>):Int {
 		var i = a.length - 1;

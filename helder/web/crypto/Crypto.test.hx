@@ -314,8 +314,13 @@ function tests() {
 					equals(subtle.decrypt({name: "AES-GCM", iv: iv}, kB, ct).toString(), "ecdh secret");
 				}
 
-				// Ed25519 not exposed by Apple SecKey -> NotSupportedError
-				expectCryptoError(() -> subtle.generateKey("Ed25519", true, ["sign", "verify"]), "NotSupportedError");
+				// Ed25519 pure-Haxe sign/verify
+				var ed:CryptoKeyPair = subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+				var edMsg = Bytes.ofString("hello ed25519");
+				var edSig = subtle.sign("Ed25519", ed.privateKey, edMsg);
+				equals(edSig.length, 64);
+				equals(subtle.verify("Ed25519", ed.publicKey, edSig, edMsg), true);
+				expectCryptoError(() -> subtle.generateKey("UnknownAlgorithm", true, ["sign"]), "NotSupportedError");
 			});
 		}
 		#end

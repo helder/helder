@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import vm from 'node:vm'
 import net from 'node:net'
 import path from 'node:path'
@@ -8,11 +9,15 @@ import {Server} from '../typescript/fuzz/Server.mjs'
 
 // Standalone WPT Web APIs runner for helder (outside tests/dom-api/).
 // Measures helder's WPT pass counts across:
-//   encoding/, url/, urlpattern/, fetch/, WebCryptoAPI/, workers/, xhr/, import-maps/
+//   encoding/, url/, urlpattern/, fetch/, WebCryptoAPI/, workers/, xhr/,
+//   import-maps/, streams/, compression/, FileAPI/, console/, mimesniff/
 //
 // Usage:
-//   node tests/wpt-web/run.mjs [suite-or-filter ...] [--checkout] [--batch=N] [--limit=MS]
+//   node tests/wpt-web/run.mjs [suite-or-filter ...] [--jobs=N] [--batch=N] [--limit=MS] [--rebuild] [--verbose] [--compiled] [--checkout]
 //
+// Default mode pre-compiles ONE native interpreter binary (tests/wpt-web/WptWeb.hx ->
+// bin/wpt-web-runner) and executes WPT files directly through helder.js.eval + Modules
+// in parallel workers with O(1) per-file memory and compact summary streaming.
 // Manages its own sparse WPT checkout at bin/wpt-web pinned to REVISION so it
 // never conflicts with bin/wpt (owned by tests/css/import-wpt.mjs / tests/dom-api/).
 
@@ -22,8 +27,13 @@ const SPARSE = [
   '/resources/', '/common/', '/LICENSE.md',
   '/encoding/', '/url/', '/urlpattern/', '/fetch/',
   '/WebCryptoAPI/', '/workers/', '/xhr/', '/import-maps/',
+  '/streams/', '/compression/', '/FileAPI/', '/console/', '/mimesniff/',
 ]
-const SUITES = ['encoding', 'url', 'urlpattern', 'fetch', 'WebCryptoAPI', 'workers', 'xhr', 'import-maps']
+const SUITES = [
+  'encoding', 'url', 'urlpattern', 'fetch', 'WebCryptoAPI',
+  'workers', 'xhr', 'import-maps',
+  'streams', 'compression', 'FileAPI', 'console', 'mimesniff',
+]
 const KITESURF_BASELINE = {
   encoding: '1,140,000 (100%)',
   url: '98.8%',
@@ -33,6 +43,11 @@ const KITESURF_BASELINE = {
   workers: '—',
   xhr: '—',
   'import-maps': '—',
+  streams: '—',
+  compression: '—',
+  FileAPI: '—',
+  console: '—',
+  mimesniff: '—',
 }
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -64,15 +79,26 @@ const STATUS_REASONS = {
 
 const args = process.argv.slice(2)
 let wantCheckout = false
-let BATCH = 20
+let compiled = false
+let rebuild = false
+let verbose = false
+let BATCH = null
 let LIMIT = 4000
+let JOBS = Math.min(4, Math.max(1, os.cpus().length))
+let MAX_RSS_MB = 1536
 const filters = []
 for (const a of args) {
   if (a === '--checkout') wantCheckout = true
+  else if (a === '--compiled') compiled = true
+  else if (a === '--rebuild') rebuild = true
+  else if (a === '--verbose') verbose = true
   else if (a.startsWith('--batch=')) BATCH = Math.max(1, Number(a.slice(8)) || 20)
   else if (a.startsWith('--limit=')) LIMIT = Math.max(200, Number(a.slice(8)) || 4000)
+  else if (a.startsWith('--jobs=')) JOBS = Math.max(1, Number(a.slice(7)) || 1)
+  else if (a.startsWith('--max-rss=')) MAX_RSS_MB = Math.max(0, Number(a.slice(10)) || 0)
   else filters.push(a)
 }
+if (BATCH === null) BATCH = compiled ? 20 : 32
 
 const wpt = path.resolve('bin/wpt-web')
 const work = path.resolve(`bin/wpt-web-work/work-${process.pid}`)
@@ -96,30 +122,45 @@ const files = collect(suitesToWalk, httpServer.port)
 const results = new Map(), skipped = new Map(), refused = new Map()
 for (const f of files) if (f.skip) skipped.set(f.id, f.skip)
 const runnable = files.filter(f => !f.skip && (!filters.length || filters.some(x => x === f.suite || x.toLowerCase() === f.suite.toLowerCase() || f.id.includes(x))))
-console.log(`wpt-web: ${files.length} test files, ${skipped.size} skipped, ${runnable.length} to run (server ${baseOrigin})`)
+console.log(`wpt-web: ${files.length} test files, ${skipped.size} skipped, ${runnable.length} to run (mode=${compiled ? 'compiled' : 'interp'}, jobs=${compiled ? 1 : JOBS}, server ${baseOrigin})`)
 
 fs.mkdirSync(work, {recursive: true})
-const built = spawnSync(process.execPath, ['helder/tools/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
-if (built.status !== 0) {
-  await httpServer.close()
-  process.exit(1)
-}
-const compiler = built.stdout.trim()
-let server = await Server.start(compiler, process.cwd())
-const BUILD_LIMIT = (n) => (180 + 18 * n) * 1000
+const activeWorkers = new Map()
+let peakWorkerRssKb = 0
+let peakWorkerFile = ''
+let peakTotalWorkerRssKb = 0
+const rssSampler = setInterval(() => sampleWorkerRss(), 250)
+rssSampler.unref()
+
 const t0 = Date.now()
+let server = null
+let compiler = null
 try {
-  for (let i = 0; i < runnable.length; i += BATCH) {
-    await runBatch(runnable.slice(i, i + BATCH), `b${Math.floor(i / BATCH)}`)
-    const c = countAll()
-    console.log(`${Math.min(i + BATCH, runnable.length)}/${runnable.length} files, ${c.pass}/${c.all} subtests pass (${Math.round((Date.now() - t0) / 1000)} s)`)
+  if (compiled) {
+    const built = spawnSync(process.execPath, ['helder/tools/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
+    if (built.status !== 0) {
+      await httpServer.close()
+      process.exit(1)
+    }
+    compiler = built.stdout.trim()
+    server = await Server.start(compiler, process.cwd())
+    for (let i = 0; i < runnable.length; i += BATCH) {
+      await runBatchCompiled(runnable.slice(i, i + BATCH), `b${Math.floor(i / BATCH)}`)
+      const c = countAll()
+      console.log(`${Math.min(i + BATCH, runnable.length)}/${runnable.length} files, ${c.pass.toLocaleString('en-US')}/${c.all.toLocaleString('en-US')} subtests pass (${((Date.now() - t0) / 1000).toFixed(1)} s)`)
+    }
+  } else {
+    const runner = buildRunner(rebuild)
+    await runAllInterp(runner, runnable)
   }
 } finally {
-  server.stop()
+  clearInterval(rssSampler)
+  if (server) server.stop()
   await httpServer.close()
   fs.rmSync(work, {recursive: true, force: true})
 }
-report()
+const elapsedSec = (Date.now() - t0) / 1000
+report(elapsedSec)
 
 // ---- sparse checkout management
 
@@ -141,12 +182,179 @@ function ensureCheckout(force) {
   git('checkout', '--force', 'FETCH_HEAD')
 }
 
-// ---- compilation & execution
+// ---- single-binary interpreter runner (WptWeb.hx)
 
-async function runBatch(list, name) {
+function newestMtime(dir) {
+  let max = 0
+  const stack = [dir]
+  while (stack.length) {
+    const cur = stack.pop()
+    let entries
+    try { entries = fs.readdirSync(cur, {withFileTypes: true}) } catch (_) { continue }
+    for (const e of entries) {
+      const p = path.join(cur, e.name)
+      if (e.isDirectory()) {
+        if (e.name !== 'node_modules' && e.name !== 'bin' && e.name !== '.git') stack.push(p)
+      } else if (e.name.endsWith('.hx') || e.name.endsWith('.bin')) {
+        try {
+          const mt = fs.statSync(p).mtimeMs
+          if (mt > max) max = mt
+        } catch (_) {}
+      }
+    }
+  }
+  return max
+}
+
+function buildRunner(force) {
+  const osName = {darwin: 'macos', win32: 'windows'}[process.platform] ?? 'linux'
+  const base = path.resolve('bin/wpt-web-runner')
+  const exe = osName === 'windows' ? `${base}.exe` : base
+  if (!force && fs.existsSync(exe)) {
+    const exeMtime = fs.statSync(exe).mtimeMs
+    const hxMtime = Math.max(fs.statSync(path.join(here, 'WptWeb.hx')).mtimeMs, newestMtime('helder'))
+    if (exeMtime >= hxMtime) return exe
+  }
+  fs.mkdirSync(path.dirname(base), {recursive: true})
+  const hxArgs = [
+    '-D', 'hxmc.markup-braces',
+    '-cp', '.', '-cp', here,
+    '-main', 'WptWeb',
+    '-dce', 'full',
+    '-D', 'helder.release',
+    '-D', 'helder.worker',
+    '-D', 'helder.eval',
+    '-D', `helder.os=${osName}`,
+    ...(osName === 'linux' ? ['-D', 'hxmc.libc=glibc'] : []),
+    '--custom-target', `hxmc=${base}`,
+  ]
+  const tb = Date.now()
+  console.log(`wpt-web: building ${path.relative(process.cwd(), exe)}...`)
+  const b = spawnSync(process.execPath, ['node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs', ...hxArgs], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']})
+  if (b.status !== 0) {
+    process.stderr.write((b.stdout || '') + (b.stderr || ''))
+    process.exit(1)
+  }
+  console.log(`wpt-web: built ${path.relative(process.cwd(), exe)} in ${((Date.now() - tb) / 1000).toFixed(1)} s`)
+  return exe
+}
+
+function makeBalancedBatches(list, batchSize) {
+  if (list.length === 0) return []
+  const count = Math.max(Math.min(JOBS, list.length), Math.ceil(list.length / batchSize))
+  const buckets = Array.from({length: count}, () => [])
+  // Interleave files across batches so heavy suites/files spread evenly across workers.
+  for (let i = 0; i < list.length; i++) buckets[i % count].push(list[i])
+  return buckets.filter(b => b.length > 0)
+}
+
+async function runAllInterp(runner, list) {
+  const batches = makeBalancedBatches(list, BATCH)
+  let nextIdx = 0
+  let completedFiles = 0
+  let lastLog = Date.now()
+  const workerCount = Math.min(JOBS, Math.max(1, batches.length))
+  const workers = Array.from({length: workerCount}, (_, w) => (async () => {
+    while (true) {
+      const bi = nextIdx++
+      if (bi >= batches.length) break
+      const batch = batches[bi]
+      await runBatchInterp(runner, batch, `w${w}_b${bi}`)
+      completedFiles += batch.length
+      if (Date.now() - lastLog >= 2000 || completedFiles >= list.length) {
+        lastLog = Date.now()
+        const c = countAll()
+        console.log(`${completedFiles}/${list.length} files, ${c.pass.toLocaleString('en-US')}/${c.all.toLocaleString('en-US')} subtests pass (${((Date.now() - t0) / 1000).toFixed(1)} s)`)
+      }
+    }
+  })())
+  await Promise.all(workers)
+}
+
+async function runBatchInterp(runner, list, name) {
+  let pending = list
+  let attempt = 0
+  while (pending.length) {
+    const batchFile = path.join(work, `${name}_${attempt++}.json`)
+    const payload = {
+      wptRoot: wpt,
+      port: httpServer.port,
+      harness: HARNESS,
+      limit: LIMIT,
+      verbose,
+      maxFails: 25,
+      tests: pending.map(f => ({
+        id: f.id,
+        page: f.page,
+        url: `${baseOrigin}/${f.id}${f.search ?? ''}`,
+        scripts: f.scripts,
+        limit: LIMIT,
+      })),
+    }
+    fs.writeFileSync(batchFile, JSON.stringify(payload))
+    const r = await executeStreaming(runner, [batchFile], pending, 60000 + pending.length * (LIMIT + 1500))
+    fs.rmSync(batchFile, {force: true})
+
+    const done = new Set(r.ended)
+    for (const f of pending) {
+      if (r.summaries.has(f.id) || r.failures.has(f.id) || r.harness.has(f.id) || done.has(f.id)) {
+        const s = r.summaries.get(f.id) ?? {pass: 0, fail: 0, timeout: 0, notrun: 0, precond: 0}
+        results.set(f.id, {
+          ...s,
+          failures: r.failures.get(f.id) ?? [],
+          harness: r.harness.get(f.id),
+        })
+      }
+    }
+    const firstUndone = pending.findIndex(f => !done.has(f.id))
+    if (firstUndone < 0) return
+    const bad = pending[firstUndone]
+    const prev = results.get(bad.id) ?? {pass: 0, fail: 0, timeout: 0, notrun: 0, precond: 0, failures: []}
+    results.set(bad.id, {
+      ...prev,
+      harness: r.rssExceeded ? `rss limit exceeded (>${MAX_RSS_MB} MB)` : r.hung ? 'hang' : `crash: ${firstLine(r.stderr) || 'exit ' + r.code}`,
+    })
+    pending = pending.slice(firstUndone + 1)
+  }
+}
+
+function sampleWorkerRss() {
+  if (activeWorkers.size === 0) return
+  try {
+    const pidList = [...activeWorkers.keys()].join(',')
+    const out = spawnSync('ps', ['-o', 'pid=,rss=', '-p', pidList], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']})
+    if (out.status !== 0 || !out.stdout) return
+    let total = 0
+    for (const line of out.stdout.split('\n')) {
+      const m = /^\s*(\d+)\s+(\d+)/.exec(line)
+      if (!m) continue
+      const pid = Number(m[1]), kb = Number(m[2])
+      if (kb > 0) {
+        const info = activeWorkers.get(pid)
+        if (kb > peakWorkerRssKb) {
+          peakWorkerRssKb = kb
+          peakWorkerFile = info?.currentFile ?? ''
+        }
+        total += kb
+        if (MAX_RSS_MB > 0 && kb > MAX_RSS_MB * 1024 && info && !info.rssExceeded) {
+          info.rssExceeded = true
+          try { info.child.kill('SIGKILL') } catch (_) {}
+        }
+      }
+    }
+    if (total > peakTotalWorkerRssKb) peakTotalWorkerRssKb = total
+  } catch (_) {}
+}
+
+// ---- legacy AOT compiled mode (--compiled)
+
+const BUILD_LIMIT = (n) => (180 + 18 * n) * 1000
+
+async function runBatchCompiled(list, name) {
   let pending = list.filter(f => {
     try {
-      new vm.Script(`(function () {\n${f.scripts.join('\n;\n')}\n})`)
+      const src = f.scripts.filter(s => s.kind !== 'importmap').map(s => s.code).join('\n;\n')
+      new vm.Script(`(function () {\n${src}\n})`)
       return true
     } catch (e) {
       refused.set(f.id, `syntax: ${firstLine(e.message)}`)
@@ -165,7 +373,7 @@ async function runBatch(list, name) {
       const errors = r.errors.filter((e, i) => first < 0 || i <= first || !/TS1\d\d\d\b/.test(e.text))
       const named = e => {
         const m = /unknown binding ([\w$]+)/.exec(e.text)
-        return m ? pending.filter(f => new RegExp(`(^|[^\\w$.])${m[1].replace(/\$/g, '\\$')}\\b`).test(f.scripts.join('\n'))) : []
+        return m ? pending.filter(f => new RegExp(`(^|[^\\w$.])${m[1].replace(/\$/g, '\\$')}\\b`).test(f.scripts.map(s => s.code).join('\n'))) : []
       }
       let placed = true
       for (const e of errors) {
@@ -179,17 +387,19 @@ async function runBatch(list, name) {
         continue
       }
       const half = Math.ceil(pending.length / 2)
-      await runBatch(pending.slice(0, half), name + 'a')
-      await runBatch(pending.slice(half), name + 'b')
+      await runBatchCompiled(pending.slice(0, half), name + 'a')
+      await runBatchCompiled(pending.slice(half), name + 'b')
       return
     }
     const done = new Set(r.ended)
-    for (const f of pending) if (r.subtests.has(f.id) || r.harness.has(f.id) || done.has(f.id)) {
-      results.set(f.id, {subtests: r.subtests.get(f.id) ?? [], harness: r.harness.get(f.id)})
+    for (const f of pending) if (r.summaries.has(f.id) || r.failures.has(f.id) || r.harness.has(f.id) || done.has(f.id)) {
+      const s = r.summaries.get(f.id) ?? {pass: 0, fail: 0, timeout: 0, notrun: 0, precond: 0}
+      results.set(f.id, {...s, failures: r.failures.get(f.id) ?? [], harness: r.harness.get(f.id)})
     }
     const last = pending.find(f => !done.has(f.id))
     if (!last) return
-    results.set(last.id, {subtests: r.subtests.get(last.id) ?? [], harness: r.hung ? 'hang' : `crash: ${firstLine(r.stderr)}`})
+    const prev = results.get(last.id) ?? {pass: 0, fail: 0, timeout: 0, notrun: 0, precond: 0, failures: []}
+    results.set(last.id, {...prev, harness: r.hung ? 'hang' : `crash: ${firstLine(r.stderr)}`})
     pending = pending.slice(pending.indexOf(last) + 1)
   }
 }
@@ -198,11 +408,11 @@ async function runHelder(list, name) {
   const file = path.join(work, `${name}.mjs`), exe = path.join(work, name)
   const text = program(list)
   fs.writeFileSync(file, text)
-  const t0 = Date.now()
+  const tb = Date.now()
   let timer
   const b = await Promise.race([server.build(file, exe), new Promise(resolve => timer = setTimeout(() => resolve(null), BUILD_LIMIT(list.length)))])
   clearTimeout(timer)
-  console.log(`  ${name}: ${list.length} files built in ${Math.round((Date.now() - t0) / 1000)} s${b ? '' : ' (stopped at limit)'}`)
+  console.log(`  ${name}: ${list.length} files built in ${Math.round((Date.now() - tb) / 1000)} s${b ? '' : ' (stopped at limit)'}`)
   if (!b) {
     server.stop()
     server = await Server.start(compiler, process.cwd())
@@ -221,17 +431,19 @@ async function runHelder(list, name) {
     }
     return {refused: firstLine(out.filter(l => /ERROR|error|TS\d|TSHX/.test(l)).join(' ')) || 'build failed', errors, ranges}
   }
-  const r = await executeStreaming(exe, list, 30000 + list.length * (LIMIT + 1000))
+  const r = await executeStreaming(exe, [], list, 30000 + list.length * (LIMIT + 1000))
   fs.rmSync(exe, {force: true})
   return r
 }
 
-function executeStreaming(exe, list, timeoutMs) {
+function executeStreaming(exe, exeArgs, list, timeoutMs) {
   return new Promise(resolve => {
-    const child = spawn(exe, [], {stdio: ['ignore', 'pipe', 'pipe']})
-    const subtests = new Map(), harness = new Map(), ended = []
+    const child = spawn(exe, exeArgs, {stdio: ['ignore', 'pipe', 'pipe']})
+    const workerInfo = {child, currentFile: list[0]?.id ?? '', rssExceeded: false}
+    if (child.pid) activeWorkers.set(child.pid, workerInfo)
+    const summaries = new Map(), failures = new Map(), harness = new Map(), ended = []
     let stderr = '', hung = false
-    const idleMs = Math.max(8000, LIMIT + 5000)
+    const idleMs = Math.max(60000, LIMIT * 3)
     let idleTimer = null, doneTimer = null
     const bumpIdle = () => {
       if (idleTimer) clearTimeout(idleTimer)
@@ -244,24 +456,51 @@ function executeStreaming(exe, list, timeoutMs) {
     const rl = readline.createInterface({input: child.stdout, crlfDelay: Infinity})
     rl.on('line', line => {
       bumpIdle()
-      const m = /^([RHE]) (\d+)(?:\t(.*))?$/.exec(line)
+      const m = /^([#RFHSE]) (\d+)(?:\t(.*))?$/.exec(line)
       if (!m) return
       const f = list[Number(m[2])]
       if (!f) return
-      if (m[1] === 'E') {
+      const tag = m[1]
+      if (tag === '#') {
+        workerInfo.currentFile = f.id
+        return
+      } else if (tag === 'E') {
         ended.push(f.id)
         if (ended.length >= list.length && !doneTimer) {
-          // All files in this batch finished; don't let dangling timers/workers stall process exit.
           doneTimer = setTimeout(() => child.kill('SIGKILL'), 250)
         }
-      } else if (m[1] === 'H') {
+      } else if (tag === 'H') {
         harness.set(f.id, m[3])
-      } else {
+      } else if (tag === 'S') {
+        const parts = (m[3] ?? '').split('\t').map(Number)
+        summaries.set(f.id, {
+          pass: parts[0] || 0,
+          fail: parts[1] || 0,
+          timeout: parts[2] || 0,
+          notrun: parts[3] || 0,
+          precond: parts[4] || 0,
+        })
+      } else if (tag === 'F') {
         const parts = (m[3] ?? '').split('\t')
         const status = parts[0], test = parts[1] ?? '', message = parts.slice(2).join('\t')
-        let arr = subtests.get(f.id)
-        if (!arr) { arr = []; subtests.set(f.id, arr) }
+        let arr = failures.get(f.id)
+        if (!arr) { arr = []; failures.set(f.id, arr) }
         arr.push({status, name: test, message})
+      } else if (tag === 'R') {
+        const parts = (m[3] ?? '').split('\t')
+        const status = parts[0], test = parts[1] ?? '', message = parts.slice(2).join('\t')
+        let s = summaries.get(f.id)
+        if (!s) { s = {pass: 0, fail: 0, timeout: 0, notrun: 0, precond: 0}; summaries.set(f.id, s) }
+        if (status === 'PASS') s.pass++
+        else if (status === 'FAIL') s.fail++
+        else if (status === 'TIMEOUT') s.timeout++
+        else if (status === 'NOTRUN') s.notrun++
+        else s.precond++
+        if (status !== 'PASS') {
+          let arr = failures.get(f.id)
+          if (!arr) { arr = []; failures.set(f.id, arr) }
+          if (verbose || arr.length < 25) arr.push({status, name: test, message})
+        }
       }
     })
     child.stderr.on('data', d => {
@@ -271,12 +510,13 @@ function executeStreaming(exe, list, timeoutMs) {
       hung = true
       child.kill('SIGKILL')
     }, timeoutMs)
-    child.once('close', () => {
+    child.once('close', code => {
+      if (child.pid) activeWorkers.delete(child.pid)
       clearTimeout(timer)
       if (idleTimer) clearTimeout(idleTimer)
       if (doneTimer) clearTimeout(doneTimer)
       rl.close()
-      resolve({subtests, harness, ended, hung, stderr})
+      resolve({summaries, failures, harness, ended, hung, rssExceeded: workerInfo.rssExceeded, stderr, code})
     })
   })
 }
@@ -284,7 +524,7 @@ function executeStreaming(exe, list, timeoutMs) {
 function program(list) {
   const urls = list.map(f => `${baseOrigin}/${f.id}${f.search ?? ''}`)
   const bodies = list.map((f, i) => {
-    const src = f.scripts.join('\n;\n')
+    const src = f.scripts.filter(s => s.kind !== 'importmap').map(s => s.code).join('\n;\n')
     const prologue = []
     if (!/\b(?:var|let|const|function)\s+location\b/.test(src)) {
       prologue.push(`const location = __makeLocation(__urls[${i}]);`)
@@ -352,6 +592,12 @@ function substitute(text, port) {
     .replace(/\{\{location\[server\]\}\}/g, `http://localhost:${p}`)
 }
 
+function resolveScriptUrl(file, src, port) {
+  const rel = path.relative(wpt, file).split(path.sep).join('/')
+  const pageUrl = `http://localhost:${port}/${rel}`
+  try { return new URL(src, pageUrl).href } catch (_) { return pageUrl }
+}
+
 function parseHtml(file, rawText, port) {
   if (/-manual\./.test(file)) return {skip: 'manual'}
   if (/\.xhtml$/.test(file)) return {skip: 'XHTML'}
@@ -364,16 +610,21 @@ function parseHtml(file, rawText, port) {
   const scripts = []
   for (const m of text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
     const attrs = m[1]
-    const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(attrs)?.[1]
+    const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(attrs)?.[1]?.toLowerCase()
+    if (type === 'importmap') {
+      scripts.push({kind: 'importmap', code: m[2]})
+      continue
+    }
     if (type && !/javascript|^module$/i.test(type)) continue
+    const kind = type === 'module' ? 'module' : 'classic'
     const src = /\bsrc\s*=\s*["']?([^"'\s>]+)/i.exec(attrs)?.[1]
     if (src) {
       const s = includeScript(file, src, port)
       if (s === null) continue
       if (s === undefined) return {skip: `missing script ${src}`}
-      scripts.push(s)
+      scripts.push({kind, code: s, url: resolveScriptUrl(file, src, port)})
     } else {
-      scripts.push(m[2])
+      scripts.push({kind, code: m[2]})
     }
   }
   if (scripts.length === 0) return {skip: 'no runnable scripts'}
@@ -390,12 +641,13 @@ function parseJsTest(file, rawText, port) {
   if (globals && !/\b(window|default)\b/.test(globals)) return {skip: `globals ${globals.trim()}`}
   const scripts = []
   for (const m of text.matchAll(/^\/\/ META: script=(.*)$/gm)) {
-    const s = includeScript(file, m[1].trim(), port)
+    const src = m[1].trim()
+    const s = includeScript(file, src, port)
     if (s === null) continue
-    if (s === undefined) return {skip: `missing script ${m[1].trim()}`}
-    scripts.push(s)
+    if (s === undefined) return {skip: `missing script ${src}`}
+    scripts.push({kind: 'classic', code: s, url: resolveScriptUrl(file, src, port)})
   }
-  scripts.push(text)
+  scripts.push({kind: 'classic', code: text})
   const title = /^\/\/ META: title=(.*)$/m.exec(text)?.[1]?.trim() ?? path.basename(file)
   return {page: `<!doctype html><title>${title.replace(/</g, '&lt;')}</title><body>`, scripts}
 }
@@ -613,8 +865,11 @@ async function dispatchRequest(req, res, body, rootDir, stash, port) {
   applyHeadersSidecar(fullPath + '.headers', hdrs)
 
   let data = fs.readFileSync(fullPath)
-  if (/\.sub\./.test(fullPath)) {
-    data = Buffer.from(substitute(data.toString('utf8'), port), 'utf8')
+  const pipe = parsed.searchParams.get('pipe') ?? ''
+  if (/\.sub\./.test(fullPath) || pipe.split('|').includes('sub')) {
+    let text = substitute(data.toString('utf8'), port)
+    text = text.replace(/\{\{GET\[([^\]]+)\]\}\}/g, (_, k) => parsed.searchParams.get(k) ?? '')
+    data = Buffer.from(text, 'utf8')
   }
   res.send(200, 'OK', hdrs, data, isHead)
 }
@@ -1050,6 +1305,15 @@ async function handlePyEndpoint(pathname, parsed, req, res, body, stash, port) {
     return true
   }
 
+  // encoding/resources/single-byte-raw.py
+  if (base === 'single-byte-raw.py') {
+    const label = q.get('label') ?? ''
+    const out = Buffer.alloc(255)
+    for (let i = 0; i < 255; i++) out[i] = i
+    res.send(200, 'OK', [['Content-Type', `text/plain;charset=${label}`]], out, isHead)
+    return true
+  }
+
   // hello.py
   if (base === 'hello.py') {
     res.send(200, 'OK', [['Content-Type', 'text/plain']], Buffer.from('Hello'), isHead)
@@ -1067,14 +1331,14 @@ function sleep(ms) {
 
 function countAll() {
   let pass = 0, all = 0
-  for (const r of results.values()) for (const s of r.subtests) {
-    all++
-    if (s.status === 'PASS') pass++
+  for (const r of results.values()) {
+    pass += r.pass
+    all += r.pass + r.fail + r.timeout + r.notrun + r.precond
   }
   return {pass, all}
 }
 
-function report() {
+function report(elapsedSec) {
   const bySuite = new Map()
   for (const s of suitesToWalk) bySuite.set(s, {pass: 0, all: 0, files: 0, refused: 0, skipped: 0})
   for (const f of files) {
@@ -1091,10 +1355,8 @@ function report() {
     const row = bySuite.get(suite)
     if (!row) continue
     row.files++
-    for (const t of r.subtests) {
-      row.all++
-      if (t.status === 'PASS') row.pass++
-    }
+    row.pass += r.pass
+    row.all += r.pass + r.fail + r.timeout + r.notrun + r.precond
   }
 
   const lines = [
@@ -1117,18 +1379,30 @@ function report() {
 
   const table = lines.join('\n')
   const failing = []
+  let totalNonPass = 0
   for (const [id, r] of results) {
+    totalNonPass += r.fail + r.timeout + r.notrun + r.precond
     if (r.harness) failing.push(`${id}: harness ${r.harness}`)
-    for (const t of r.subtests) if (t.status !== 'PASS') failing.push(`${id}: ${t.name}: ${t.status} ${t.message}`)
+    for (const t of r.failures) failing.push(`${id}: ${t.name}: ${t.status} ${t.message}`)
   }
+
+  const nodeRssMb = (process.memoryUsage().rss / (1024 * 1024)).toFixed(1)
+  const workerRssMb = (peakWorkerRssKb / 1024).toFixed(1)
+  const totalWorkerRssMb = (peakTotalWorkerRssKb / 1024).toFixed(1)
+  const peakNote = peakWorkerFile && peakWorkerRssKb > 256 * 1024 ? ` [${peakWorkerFile}]` : ''
+  const perfLine = `Wall-clock: ${elapsedSec.toFixed(1)} s | Peak worker RSS: ${workerRssMb} MB${peakNote} (all workers combined: ${totalWorkerRssMb} MB, Node orchestrator: ${nodeRssMb} MB)`
 
   fs.mkdirSync(reportDir, {recursive: true})
   const sampleFailing = failing.slice(0, 500)
   fs.writeFileSync(
     path.join(reportDir, 'report.md'),
-    `# WPT Web APIs Report\n\nWPT revision: \`${REVISION}\`\n\n${table}\n\n## Refused (${refused.size})\n\n${[...refused].map(([id, why]) => `- ${id}: ${why.slice(0, 300)}`).join('\n')}\n\n## Failing (${failing.length}${failing.length > sampleFailing.length ? `, showing first ${sampleFailing.length}` : ''})\n\n${sampleFailing.map(l => `- ${l}`).join('\n')}\n`
+    `# WPT Web APIs Report\n\nWPT revision: \`${REVISION}\`\n\n${perfLine}\n\n${table}\n\n## Refused (${refused.size})\n\n${[...refused].map(([id, why]) => `- ${id}: ${why.slice(0, 300)}`).join('\n')}\n\n## Failing (${totalNonPass.toLocaleString('en-US')} non-pass subtests, ${failing.length} sampled entries${failing.length > sampleFailing.length ? `, showing first ${sampleFailing.length}` : ''})\n\n${sampleFailing.map(l => `- ${l}`).join('\n')}\n`
   )
-  console.log('\n' + table + `\n\nReport written to bin/wpt-web-report/report.md (${failing.length} failing subtests, ${refused.size} refused files)`)
+  fs.writeFileSync(
+    path.join(reportDir, 'summary.json'),
+    JSON.stringify(Object.fromEntries(results), null, 0)
+  )
+  console.log('\n' + table + `\n\n${perfLine}\nReport written to bin/wpt-web-report/report.md (${totalNonPass.toLocaleString('en-US')} non-pass subtests, ${refused.size} refused files)`)
 }
 
 function firstLine(s) {

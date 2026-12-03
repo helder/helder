@@ -190,6 +190,9 @@ class TextDecoder {
 					if (fatal) {
 						out = null;
 						pbLen = 0;
+						resetDecoder();
+						bomSeen = false;
+						doNotFlush = false;
 						throw EncodingError.typeError("The encoded data was not valid for encoding " + encoding);
 					}
 					emit(0xfffd);

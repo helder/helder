@@ -16,9 +16,12 @@ interface CryptoBackend {
 	function hmacSign(hash:String, key:Bytes, data:Bytes):Bytes;
 	function aesCbcEncrypt(key:Bytes, iv:Bytes, data:Bytes):Bytes;
 	function aesCbcDecrypt(key:Bytes, iv:Bytes, data:Bytes):Bytes;
+	function aesCbcDecryptStrict(key:Bytes, iv:Bytes, data:Bytes):Bytes;
 	function aesCtr(key:Bytes, counter:Bytes, lengthBits:Int, data:Bytes):Bytes;
 	function aesGcmEncrypt(key:Bytes, iv:Bytes, aad:Null<Bytes>, tagBits:Int, data:Bytes):Bytes;
 	function aesGcmDecrypt(key:Bytes, iv:Bytes, aad:Null<Bytes>, tagBits:Int, data:Bytes):Bytes;
+	function aesOcbEncrypt(key:Bytes, iv:Bytes, aad:Null<Bytes>, tagBits:Int, data:Bytes):Bytes;
+	function aesOcbDecrypt(key:Bytes, iv:Bytes, aad:Null<Bytes>, tagBits:Int, data:Bytes):Bytes;
 	function aesKwWrap(key:Bytes, data:Bytes):Bytes;
 	function aesKwUnwrap(key:Bytes, data:Bytes):Bytes;
 	function pbkdf2(hash:String, password:Bytes, salt:Bytes, iterations:Int, lengthBytes:Int):Bytes;
@@ -67,6 +70,13 @@ class BaseCryptoBackend implements CryptoBackend {
 	public function aesCbcDecrypt(key:Bytes, iv:Bytes, data:Bytes):Bytes
 		throw CryptoError.notSupported("AES-CBC is not supported on this platform");
 
+	public function aesCbcDecryptStrict(key:Bytes, iv:Bytes, data:Bytes):Bytes {
+		if (!available()) throw CryptoError.notSupported("AES-CBC is not supported on this platform");
+		return try KeyFormat.aesCbcDecrypt(aesEcbDecrypt, key, iv, data) catch (e:CryptoError) {
+			if (e.name == "NotSupportedError") aesCbcDecrypt(key, iv, data) else throw e;
+		};
+	}
+
 	public function aesCtr(key:Bytes, counter:Bytes, lengthBits:Int, data:Bytes):Bytes {
 		if (!available()) throw CryptoError.notSupported("AES-CTR is not supported on this platform");
 		return KeyFormat.aesCtr(aesEcbEncrypt, key, counter, lengthBits, data);
@@ -80,6 +90,16 @@ class BaseCryptoBackend implements CryptoBackend {
 	public function aesGcmDecrypt(key:Bytes, iv:Bytes, aad:Null<Bytes>, tagBits:Int, data:Bytes):Bytes {
 		if (!available()) throw CryptoError.notSupported("AES-GCM is not supported on this platform");
 		return KeyFormat.aesGcmDecrypt(aesEcbEncrypt, key, iv, aad, tagBits, data);
+	}
+
+	public function aesOcbEncrypt(key:Bytes, iv:Bytes, aad:Null<Bytes>, tagBits:Int, data:Bytes):Bytes {
+		if (!available()) throw CryptoError.notSupported("AES-OCB is not supported on this platform");
+		return KeyFormat.aesOcbEncrypt(aesEcbEncrypt, key, iv, aad, tagBits, data);
+	}
+
+	public function aesOcbDecrypt(key:Bytes, iv:Bytes, aad:Null<Bytes>, tagBits:Int, data:Bytes):Bytes {
+		if (!available()) throw CryptoError.notSupported("AES-OCB is not supported on this platform");
+		return KeyFormat.aesOcbDecrypt(aesEcbEncrypt, aesEcbDecrypt, key, iv, aad, tagBits, data);
 	}
 
 	public function aesKwWrap(key:Bytes, data:Bytes):Bytes {
@@ -133,14 +153,20 @@ class BaseCryptoBackend implements CryptoBackend {
 	public function ecdhDerive(curve:String, privateX963:Bytes, publicX963:Bytes):Bytes
 		throw CryptoError.notSupported('ECDH "$curve" is not supported on this platform');
 
-	public function ed25519Generate():RawKeyPair
-		throw CryptoError.notSupported("Ed25519 is not supported on this platform");
+	public function ed25519Generate():RawKeyPair {
+		if (!available()) throw CryptoError.notSupported("Ed25519 is not supported on this platform");
+		return Curve25519.ed25519Generate(d -> digest("SHA-512", d));
+	}
 
-	public function ed25519Sign(privateRaw:Bytes, data:Bytes):Bytes
-		throw CryptoError.notSupported("Ed25519 is not supported on this platform");
+	public function ed25519Sign(privateRaw:Bytes, data:Bytes):Bytes {
+		if (!available()) throw CryptoError.notSupported("Ed25519 is not supported on this platform");
+		return Curve25519.ed25519Sign(d -> digest("SHA-512", d), privateRaw, data);
+	}
 
-	public function ed25519Verify(publicRaw:Bytes, signature:Bytes, data:Bytes):Bool
-		throw CryptoError.notSupported("Ed25519 is not supported on this platform");
+	public function ed25519Verify(publicRaw:Bytes, signature:Bytes, data:Bytes):Bool {
+		if (!available()) throw CryptoError.notSupported("Ed25519 is not supported on this platform");
+		return Curve25519.ed25519Verify(d -> digest("SHA-512", d), publicRaw, signature, data);
+	}
 }
 
 class CryptoBackends {

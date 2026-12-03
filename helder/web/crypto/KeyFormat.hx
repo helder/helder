@@ -14,7 +14,21 @@ class KeyFormat {
 	public static inline var OID_P256 = "1.2.840.10045.3.1.7";
 	public static inline var OID_P384 = "1.3.132.0.34";
 	public static inline var OID_P521 = "1.3.132.0.35";
+	public static inline var OID_X25519 = "1.3.101.110";
+	public static inline var OID_X448 = "1.3.101.111";
 	public static inline var OID_ED25519 = "1.3.101.112";
+	public static inline var OID_ED448 = "1.3.101.113";
+	public static inline var OID_ML_KEM_512 = "2.16.840.1.101.3.4.4.1";
+	public static inline var OID_ML_KEM_768 = "2.16.840.1.101.3.4.4.2";
+	public static inline var OID_ML_KEM_1024 = "2.16.840.1.101.3.4.4.3";
+
+	public static function mlKemOid(name:String):String
+		return switch name {
+			case "ML-KEM-512": OID_ML_KEM_512;
+			case "ML-KEM-768": OID_ML_KEM_768;
+			case "ML-KEM-1024": OID_ML_KEM_1024;
+			case _: throw CryptoError.notSupported('Unsupported ML-KEM algorithm: $name');
+		}
 
 	public static function hashLength(hash:String):Int
 		return switch hash {
@@ -253,6 +267,11 @@ class KeyFormat {
 		};
 	}
 
+	public static function rsaPrivateToPublic(pkcs1Priv:Bytes):Bytes {
+		var info = rsaPrivateInfo(pkcs1Priv);
+		return Der.seq([Der.integer(info.n), Der.integer(info.e)]);
+	}
+
 	public static function rsaPrivateToJwk(pkcs1:Bytes, algo:String, hash:String, ext:Bool, ops:Array<String>):Dynamic {
 		var info = rsaPrivateInfo(pkcs1);
 		return {
@@ -304,6 +323,208 @@ class KeyFormat {
 
 	// ---- EC key formats (X9.63: pub = 04||X||Y, priv = 04||X||Y||d) ----
 
+	static function ecCurveParams(curve:String):{p:haxe.ds.Vector<Int>, b:haxe.ds.Vector<Int>, n:haxe.ds.Vector<Int>, gx:haxe.ds.Vector<Int>, gy:haxe.ds.Vector<Int>, sqrtExp:haxe.ds.Vector<Int>, coord:Int} {
+		return switch curve {
+			case "P-256": {
+				p: Rsa.fromBytes(Bytes.ofHex("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff")),
+				b: Rsa.fromBytes(Bytes.ofHex("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b")),
+				n: Rsa.fromBytes(Bytes.ofHex("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")),
+				gx: Rsa.fromBytes(Bytes.ofHex("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296")),
+				gy: Rsa.fromBytes(Bytes.ofHex("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5")),
+				sqrtExp: Rsa.fromBytes(Bytes.ofHex("3fffffffc0000000400000000000000000000000400000000000000000000000")),
+				coord: 32
+			};
+			case "P-384": {
+				p: Rsa.fromBytes(Bytes.ofHex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff")),
+				b: Rsa.fromBytes(Bytes.ofHex("b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef")),
+				n: Rsa.fromBytes(Bytes.ofHex("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973")),
+				gx: Rsa.fromBytes(Bytes.ofHex("aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7")),
+				gy: Rsa.fromBytes(Bytes.ofHex("3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f")),
+				sqrtExp: Rsa.fromBytes(Bytes.ofHex("3fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffbfffffffc00000000000000040000000")),
+				coord: 48
+			};
+			case "P-521": {
+				p: Rsa.fromBytes(Bytes.ofHex("01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")),
+				b: Rsa.fromBytes(Bytes.ofHex("0051953eb9618e1c9a1f929a21a0b68540eea2da725b99b315f3b8b489918ef109e156193951ec7e937b1652c0bd3bb1bf073573df883d2c34f1ef451fd46b503f00")),
+				n: Rsa.fromBytes(Bytes.ofHex("01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409")),
+				gx: Rsa.fromBytes(Bytes.ofHex("00c6858e06b70404e9cd9e3ecb662395b4429c648139053fb521f828af606b4d3dbaa14b5e77efe75928fe1dc127a2ffa8de3348b3c1856a429bf97e7e31c2e5bd66")),
+				gy: Rsa.fromBytes(Bytes.ofHex("011839296a789a3bc0045c8a5fb42c7d1bd998f54449579b446817afbd17273e662c97ee72995ef42640c550b9013fad0761353c7086a272c24088be94769fd16650")),
+				sqrtExp: Rsa.fromBytes(Bytes.ofHex("008000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")),
+				coord: 66
+			};
+			case _: throw CryptoError.notSupported('Unsupported named curve: $curve');
+		}
+	}
+
+	static inline function fpAdd(a:haxe.ds.Vector<Int>, b:haxe.ds.Vector<Int>, p:haxe.ds.Vector<Int>):haxe.ds.Vector<Int> {
+		var s = Rsa.add(a, b);
+		return Rsa.cmp(s, p) >= 0 ? Rsa.sub(s, p) : s;
+	}
+
+	static inline function fpSub(a:haxe.ds.Vector<Int>, b:haxe.ds.Vector<Int>, p:haxe.ds.Vector<Int>):haxe.ds.Vector<Int>
+		return Rsa.cmp(a, b) >= 0 ? Rsa.sub(a, b) : Rsa.sub(Rsa.add(a, p), b);
+
+	static inline function fpMul(a:haxe.ds.Vector<Int>, b:haxe.ds.Vector<Int>, p:haxe.ds.Vector<Int>):haxe.ds.Vector<Int>
+		return Rsa.mod(Rsa.mul(a, b), p);
+
+	static function fpInv(a:haxe.ds.Vector<Int>, p:haxe.ds.Vector<Int>):haxe.ds.Vector<Int> {
+		var two = Rsa.fromBytes(Bytes.ofHex("02"));
+		return Rsa.modPow(a, Rsa.sub(p, two), p);
+	}
+
+	// Decode uncompressed (04||X||Y) or compressed (02/03||X) SEC1 EC public point into uncompressed X9.63 (04||X||Y).
+	public static function ecDecodePoint(curve:String, raw:Bytes):Bytes {
+		var cp = ecCurveParams(curve);
+		var coord = cp.coord;
+		if (raw.length == 1 + 2 * coord && raw.get(0) == 4) {
+			var x = Rsa.fromBytes(raw.sub(1, coord));
+			var y = Rsa.fromBytes(raw.sub(1 + coord, coord));
+			if (Rsa.cmp(x, cp.p) >= 0 || Rsa.cmp(y, cp.p) >= 0) throw CryptoError.dataError("EC point coordinate out of range");
+			// Verify y^2 == x^3 - 3x + b (mod p)
+			var lhs = fpMul(y, y, cp.p);
+			var x2 = fpMul(x, x, cp.p);
+			var x3 = fpMul(x2, x, cp.p);
+			var x3m = fpAdd(fpAdd(x, x, cp.p), x, cp.p);
+			var rhs = fpAdd(fpSub(x3, x3m, cp.p), cp.b, cp.p);
+			if (Rsa.cmp(lhs, rhs) != 0) throw CryptoError.dataError("EC point is not on curve");
+			return raw.sub(0, raw.length);
+		}
+		if (raw.length == 1 + coord && (raw.get(0) == 2 || raw.get(0) == 3)) {
+			var parity = raw.get(0) & 1;
+			var xBytes = raw.sub(1, coord);
+			var x = Rsa.fromBytes(xBytes);
+			if (Rsa.cmp(x, cp.p) >= 0) throw CryptoError.dataError("EC compressed point x out of range");
+			var x2 = fpMul(x, x, cp.p);
+			var x3 = fpMul(x2, x, cp.p);
+			var threeX = fpAdd(fpAdd(x, x, cp.p), x, cp.p);
+			var rhs = fpAdd(fpSub(x3, threeX, cp.p), cp.b, cp.p);
+			var y = Rsa.modPow(rhs, cp.sqrtExp, cp.p);
+			if (Rsa.cmp(fpMul(y, y, cp.p), rhs) != 0) throw CryptoError.dataError("EC compressed point is not on curve");
+			if ((y[0] & 1) != parity) y = fpSub(cp.p, y, cp.p);
+			var yBytes = Rsa.toBytes(y, coord);
+			var out = Bytes.alloc(1 + 2 * coord);
+			out.set(0, 4);
+			out.blit(1, xBytes, 0, coord);
+			out.blit(1 + coord, yBytes, 0, coord);
+			return out;
+		}
+		throw CryptoError.dataError("Invalid EC point format");
+	}
+
+	static var ecWindowCache:Map<String, Array<{x:haxe.ds.Vector<Int>, y:haxe.ds.Vector<Int>}>> = new Map();
+	static final BI_ZERO = Rsa.fromBytes(Bytes.ofHex("00"));
+	static final BI_ONE = Rsa.fromBytes(Bytes.ofHex("01"));
+
+	static inline function ecDouble(rx:haxe.ds.Vector<Int>, ry:haxe.ds.Vector<Int>, rz:haxe.ds.Vector<Int>, p:haxe.ds.Vector<Int>):{x:haxe.ds.Vector<Int>, y:haxe.ds.Vector<Int>, z:haxe.ds.Vector<Int>} {
+		var delta = fpMul(rz, rz, p);
+		var gamma = fpMul(ry, ry, p);
+		var beta = fpMul(rx, gamma, p);
+		var t = fpMul(fpSub(rx, delta, p), fpAdd(rx, delta, p), p);
+		var alpha = fpAdd(t, fpAdd(t, t, p), p);
+		var beta2 = fpAdd(beta, beta, p);
+		var beta4 = fpAdd(beta2, beta2, p);
+		var beta8 = fpAdd(beta4, beta4, p);
+		var nx = fpSub(fpMul(alpha, alpha, p), beta8, p);
+		var yz = fpAdd(ry, rz, p);
+		var nz = fpSub(fpSub(fpMul(yz, yz, p), gamma, p), delta, p);
+		var g2 = fpMul(gamma, gamma, p);
+		var g22 = fpAdd(g2, g2, p);
+		var g24 = fpAdd(g22, g22, p);
+		var g28 = fpAdd(g24, g24, p);
+		var ny = fpSub(fpMul(alpha, fpSub(beta4, nx, p), p), g28, p);
+		return {x: nx, y: ny, z: nz};
+	}
+
+	static function ecAddMixed(rx:haxe.ds.Vector<Int>, ry:haxe.ds.Vector<Int>, rz:haxe.ds.Vector<Int>, ax:haxe.ds.Vector<Int>, ay:haxe.ds.Vector<Int>, p:haxe.ds.Vector<Int>):{inf:Bool, x:haxe.ds.Vector<Int>, y:haxe.ds.Vector<Int>, z:haxe.ds.Vector<Int>} {
+		var z1z1 = fpMul(rz, rz, p);
+		var u2 = fpMul(ax, z1z1, p);
+		var s2 = fpMul(ay, fpMul(rz, z1z1, p), p);
+		if (Rsa.cmp(rx, u2) == 0) {
+			if (Rsa.cmp(ry, s2) == 0) {
+				var d = ecDouble(rx, ry, rz, p);
+				return {inf: false, x: d.x, y: d.y, z: d.z};
+			}
+			return {inf: true, x: BI_ZERO, y: BI_ONE, z: BI_ZERO};
+		}
+		var h = fpSub(u2, rx, p);
+		var hh = fpMul(h, h, p);
+		var hh2 = fpAdd(hh, hh, p);
+		var i = fpAdd(hh2, hh2, p);
+		var j = fpMul(h, i, p);
+		var r = fpSub(s2, ry, p);
+		r = fpAdd(r, r, p);
+		var v = fpMul(rx, i, p);
+		var nx = fpSub(fpSub(fpMul(r, r, p), j, p), fpAdd(v, v, p), p);
+		var y1j = fpMul(ry, j, p);
+		var ny = fpSub(fpMul(r, fpSub(v, nx, p), p), fpAdd(y1j, y1j, p), p);
+		var z1h = fpAdd(rz, h, p);
+		var nz = fpSub(fpSub(fpMul(z1h, z1h, p), z1z1, p), hh, p);
+		return {inf: false, x: nx, y: ny, z: nz};
+	}
+
+	static function ecWindowTable(curve:String):Array<{x:haxe.ds.Vector<Int>, y:haxe.ds.Vector<Int>}> {
+		var cached = ecWindowCache.get(curve);
+		if (cached != null) return cached;
+		var cp = ecCurveParams(curve);
+		var p = cp.p;
+		var tbl:Array<{x:haxe.ds.Vector<Int>, y:haxe.ds.Vector<Int>}> = [{x: BI_ZERO, y: BI_ZERO}, {x: cp.gx, y: cp.gy}];
+		var cx = cp.gx, cy = cp.gy, cz = BI_ONE;
+		for (k in 2...16) {
+			var nxt = ecAddMixed(cx, cy, cz, cp.gx, cp.gy, p);
+			cx = nxt.x; cy = nxt.y; cz = nxt.z;
+			var zInv = fpInv(cz, p);
+			var zInv2 = fpMul(zInv, zInv, p);
+			var zInv3 = fpMul(zInv2, zInv, p);
+			tbl.push({x: fpMul(cx, zInv2, p), y: fpMul(cy, zInv3, p)});
+		}
+		ecWindowCache.set(curve, tbl);
+		return tbl;
+	}
+
+	// Derive uncompressed public key (04||X||Y) from private scalar d on NIST curves (a = -3) using 4-bit windowed mixed Jacobian-affine multiplication.
+	public static function ecPublicFromPrivate(curve:String, dBytes:Bytes):Bytes {
+		var cp = ecCurveParams(curve);
+		var p = cp.p;
+		var d = Rsa.fromBytes(dBytes);
+		if (Rsa.cmp(d, BI_ZERO) <= 0 || Rsa.cmp(d, cp.n) >= 0) throw CryptoError.dataError("EC private scalar out of range");
+		var tbl = ecWindowTable(curve);
+		var rx = BI_ZERO, ry = BI_ONE, rz = BI_ZERO;
+		var rInf = true;
+		for (byteIdx in 0...dBytes.length) {
+			var b = dBytes.get(byteIdx);
+			for (half in 0...2) {
+				var w = half == 0 ? (b >> 4) & 0xf : b & 0xf;
+				if (!rInf) {
+					var d1 = ecDouble(rx, ry, rz, p);
+					var d2 = ecDouble(d1.x, d1.y, d1.z, p);
+					var d3 = ecDouble(d2.x, d2.y, d2.z, p);
+					var d4 = ecDouble(d3.x, d3.y, d3.z, p);
+					rx = d4.x; ry = d4.y; rz = d4.z;
+				}
+				if (w != 0) {
+					var pt = tbl[w];
+					if (rInf) {
+						rx = pt.x; ry = pt.y; rz = BI_ONE; rInf = false;
+					} else {
+						var res = ecAddMixed(rx, ry, rz, pt.x, pt.y, p);
+						rInf = res.inf; rx = res.x; ry = res.y; rz = res.z;
+					}
+				}
+			}
+		}
+		if (rInf || Rsa.cmp(rz, BI_ZERO) == 0) throw CryptoError.dataError("EC private key maps to point at infinity");
+		var zInv = fpInv(rz, p);
+		var zInv2 = fpMul(zInv, zInv, p);
+		var zInv3 = fpMul(zInv2, zInv, p);
+		var ax = fpMul(rx, zInv2, p);
+		var ay = fpMul(ry, zInv3, p);
+		var out = Bytes.alloc(1 + 2 * cp.coord);
+		out.set(0, 4);
+		out.blit(1, Rsa.toBytes(ax, cp.coord), 0, cp.coord);
+		out.blit(1 + cp.coord, Rsa.toBytes(ay, cp.coord), 0, cp.coord);
+		return out;
+	}
+
 	public static function ecPublicToSpki(curve:String, x963Pub:Bytes):Bytes {
 		var coord = curveCoordBytes(curve);
 		if (x963Pub.length != 1 + 2 * coord || x963Pub.get(0) != 4) throw CryptoError.dataError("Invalid EC public key");
@@ -311,7 +532,6 @@ class KeyFormat {
 	}
 
 	public static function ecSpkiToPublic(curve:String, spki:Bytes):Bytes {
-		var coord = curveCoordBytes(curve);
 		var root = derRead(spki, 0);
 		if (root.tag != 0x30 || root.end != spki.length) throw CryptoError.dataError("Invalid EC SPKI");
 		var parts = derChildren(spki, root);
@@ -320,8 +540,7 @@ class KeyFormat {
 		if (algParts.length != 2 || readOid(spki, algParts[0]) != OID_EC_PUBLIC || readOid(spki, algParts[1]) != curveOid(curve))
 			throw CryptoError.dataError("EC SPKI curve mismatch");
 		var raw = readBitString(spki, parts[1]);
-		if (raw.length != 1 + 2 * coord || raw.get(0) != 4) throw CryptoError.dataError("Unsupported EC point format");
-		return raw;
+		return ecDecodePoint(curve, raw);
 	}
 
 	public static function ecPrivateToPkcs8(curve:String, x963Priv:Bytes):Bytes {
@@ -352,11 +571,10 @@ class KeyFormat {
 		for (i in 2...ecParts.length) {
 			if (ecParts[i].tag == 0xa1) {
 				var inner = derChildren(ecBytes, ecParts[i]);
-				if (inner.length == 1) pub = readBitString(ecBytes, inner[0]);
+				if (inner.length == 1) pub = ecDecodePoint(curve, readBitString(ecBytes, inner[0]));
 			}
 		}
-		if (pub == null || pub.length != 1 + 2 * coord || pub.get(0) != 4)
-			throw CryptoError.dataError("EC PKCS#8 private key must include uncompressed publicKey");
+		if (pub == null) pub = ecPublicFromPrivate(curve, d);
 		var out = Bytes.alloc(1 + 3 * coord);
 		out.blit(0, pub, 0, 1 + 2 * coord);
 		out.blit(1 + 2 * coord, d, 0, coord);
@@ -419,41 +637,85 @@ class KeyFormat {
 		return {isPrivate: true, raw: out};
 	}
 
-	// ---- Ed25519 key formats (RFC 8410) ----
+	// ---- OKP key formats (RFC 8410: Ed25519, X25519, Ed448, X448) ----
 
-	public static function ed25519PublicToSpki(raw:Bytes):Bytes {
-		if (raw.length != 32) throw CryptoError.dataError("Invalid Ed25519 public key length");
-		return Der.seq([Der.seq([Der.oid(OID_ED25519)]), Der.bitString(raw)]);
+	public static function okpPublicToSpki(oid:String, keyLen:Int, raw:Bytes):Bytes {
+		if (raw.length != keyLen) throw CryptoError.dataError('Invalid OKP public key length: expected $keyLen');
+		return Der.seq([Der.seq([Der.oid(oid)]), Der.bitString(raw)]);
 	}
 
-	public static function ed25519SpkiToPublic(spki:Bytes):Bytes {
+	public static function okpSpkiToPublic(oid:String, keyLen:Int, spki:Bytes):Bytes {
 		var root = derRead(spki, 0);
+		if (root.tag != 0x30 || root.end != spki.length) throw CryptoError.dataError("Invalid OKP SPKI");
 		var parts = derChildren(spki, root);
-		if (root.tag != 0x30 || parts.length != 2 || parts[0].tag != 0x30) throw CryptoError.dataError("Invalid Ed25519 SPKI");
+		if (parts.length != 2 || parts[0].tag != 0x30) throw CryptoError.dataError("Invalid OKP SPKI structure");
 		var algParts = derChildren(spki, parts[0]);
-		if (algParts.length != 1 || readOid(spki, algParts[0]) != OID_ED25519) throw CryptoError.dataError("SPKI is not Ed25519");
+		if (algParts.length != 1 || readOid(spki, algParts[0]) != oid) throw CryptoError.dataError("SPKI OID mismatch");
 		var raw = readBitString(spki, parts[1]);
-		if (raw.length != 32) throw CryptoError.dataError("Invalid Ed25519 public key length");
+		if (raw.length != keyLen) throw CryptoError.dataError('Invalid OKP public key length: expected $keyLen');
 		return raw;
 	}
 
-	public static function ed25519PrivateToPkcs8(raw:Bytes):Bytes {
-		if (raw.length != 32) throw CryptoError.dataError("Invalid Ed25519 private key length");
-		return Der.seq([Der.small(0), Der.seq([Der.oid(OID_ED25519)]), octetString(octetString(raw))]);
+	public static function okpPrivateToPkcs8(oid:String, keyLen:Int, raw:Bytes):Bytes {
+		if (raw.length != keyLen) throw CryptoError.dataError('Invalid OKP private key length: expected $keyLen');
+		return Der.seq([Der.small(0), Der.seq([Der.oid(oid)]), octetString(octetString(raw))]);
 	}
 
-	public static function ed25519Pkcs8ToPrivate(pkcs8:Bytes):Bytes {
+	public static function okpPkcs8ToPrivate(oid:String, keyLen:Int, pkcs8:Bytes):Bytes {
 		var root = derRead(pkcs8, 0);
+		if (root.tag != 0x30 || root.end != pkcs8.length) throw CryptoError.dataError("Invalid OKP PKCS#8");
 		var parts = derChildren(pkcs8, root);
-		if (root.tag != 0x30 || parts.length < 3 || parts[1].tag != 0x30 || parts[2].tag != 0x04) throw CryptoError.dataError("Invalid Ed25519 PKCS#8");
+		if (parts.length < 3 || parts[0].tag != 0x02 || parts[1].tag != 0x30 || parts[2].tag != 0x04)
+			throw CryptoError.dataError("Invalid OKP PKCS#8 structure");
+		var verBytes = readUnsignedInt(pkcs8, parts[0]);
+		if (verBytes.length != 1 || (verBytes.get(0) != 0 && verBytes.get(0) != 1))
+			throw CryptoError.dataError("Unsupported OKP PKCS#8 version");
 		var algParts = derChildren(pkcs8, parts[1]);
-		if (algParts.length != 1 || readOid(pkcs8, algParts[0]) != OID_ED25519) throw CryptoError.dataError("PKCS#8 is not Ed25519");
+		if (algParts.length != 1 || readOid(pkcs8, algParts[0]) != oid) throw CryptoError.dataError("PKCS#8 OID mismatch");
 		var innerBytes = pkcs8.sub(parts[2].start, parts[2].end - parts[2].start);
 		var inner = derRead(innerBytes, 0);
-		if (inner.tag != 0x04) throw CryptoError.dataError("Invalid Ed25519 private key octet string");
+		if (inner.tag != 0x04 || inner.end != innerBytes.length) throw CryptoError.dataError("Invalid OKP private key octet string");
 		var raw = innerBytes.sub(inner.start, inner.end - inner.start);
-		if (raw.length != 32) throw CryptoError.dataError("Invalid Ed25519 private key length");
+		if (raw.length != keyLen) throw CryptoError.dataError('Invalid OKP private key length: expected $keyLen');
 		return raw;
+	}
+
+	public static inline function ed25519PublicToSpki(raw:Bytes):Bytes
+		return okpPublicToSpki(OID_ED25519, 32, raw);
+
+	public static inline function ed25519SpkiToPublic(spki:Bytes):Bytes
+		return okpSpkiToPublic(OID_ED25519, 32, spki);
+
+	public static inline function ed25519PrivateToPkcs8(raw:Bytes):Bytes
+		return okpPrivateToPkcs8(OID_ED25519, 32, raw);
+
+	public static inline function ed25519Pkcs8ToPrivate(pkcs8:Bytes):Bytes
+		return okpPkcs8ToPrivate(OID_ED25519, 32, pkcs8);
+
+	// ---- ML-KEM PKCS#8 seed format (RFC 9935: PrivateKeyInfo with [0] IMPLICIT 64-byte seed) ----
+
+	public static function mlKemPrivateToPkcs8(oid:String, seed:Bytes):Bytes {
+		if (seed.length != 64) throw CryptoError.dataError("Invalid ML-KEM private seed length: expected 64");
+		return Der.seq([Der.small(0), Der.seq([Der.oid(oid)]), octetString(Der.tlv(0x80, seed))]);
+	}
+
+	public static function mlKemPkcs8ToPrivate(oid:String, pkcs8:Bytes):Bytes {
+		var root = derRead(pkcs8, 0);
+		if (root.tag != 0x30 || root.end != pkcs8.length) throw CryptoError.dataError("Invalid ML-KEM PKCS#8");
+		var parts = derChildren(pkcs8, root);
+		if (parts.length < 3 || parts[0].tag != 0x02 || parts[1].tag != 0x30 || parts[2].tag != 0x04)
+			throw CryptoError.dataError("Invalid ML-KEM PKCS#8 structure");
+		var verBytes = readUnsignedInt(pkcs8, parts[0]);
+		if (verBytes.length != 1 || (verBytes.get(0) != 0 && verBytes.get(0) != 1))
+			throw CryptoError.dataError("Unsupported ML-KEM PKCS#8 version");
+		var algParts = derChildren(pkcs8, parts[1]);
+		if (algParts.length != 1 || readOid(pkcs8, algParts[0]) != oid) throw CryptoError.dataError("ML-KEM PKCS#8 OID mismatch");
+		var innerBytes = pkcs8.sub(parts[2].start, parts[2].end - parts[2].start);
+		var inner = derRead(innerBytes, 0);
+		if (inner.tag != 0x80 || inner.end != innerBytes.length) throw CryptoError.dataError("Expected ML-KEM [0] seed in PKCS#8");
+		var seed = innerBytes.sub(inner.start, inner.end - inner.start);
+		if (seed.length != 64) throw CryptoError.dataError("Invalid ML-KEM seed length in PKCS#8");
+		return seed;
 	}
 
 	// ---- Symmetric JWK ----
@@ -472,17 +734,28 @@ class KeyFormat {
 			case "AES-CBC": 'A${keyBits}CBC';
 			case "AES-CTR": 'A${keyBits}CTR';
 			case "AES-KW": 'A${keyBits}KW';
+			case "AES-OCB": 'A${keyBits}OCB';
+			case "KMAC128": "K128";
+			case "KMAC256": "K256";
 			case _: "";
 		}
 
-	public static function octToJwk(raw:Bytes, algo:String, hash:Null<String>, ext:Bool, ops:Array<String>):Dynamic
-		return {
+	public static function octToJwk(raw:Bytes, algo:String, hash:Null<String>, ext:Bool, ops:Array<String>):Dynamic {
+		var alg = jwkSymmetricAlg(algo, hash, raw.length * 8);
+		if (alg == "") return {
 			kty: "oct",
 			k: b64UrlEncode(raw),
-			alg: jwkSymmetricAlg(algo, hash, raw.length * 8),
 			ext: ext,
 			key_ops: ops.copy()
 		};
+		return {
+			kty: "oct",
+			k: b64UrlEncode(raw),
+			alg: alg,
+			ext: ext,
+			key_ops: ops.copy()
+		};
+	}
 
 	public static function octJwkToRaw(jwk:Dynamic, algo:String, hash:Null<String>):Bytes {
 		var kty:Null<String> = Reflect.field(jwk, "kty");
@@ -875,5 +1148,189 @@ class KeyFormat {
 		}
 		if (bad != 0 || sepIdx < 0) throw CryptoError.operationError("RSA-OAEP decryption failed");
 		return db.sub(sepIdx + 1, dbLen - sepIdx - 1);
+	}
+
+	// ---- AES-OCB (RFC 7253 OCB3) over AES-ECB ----
+
+	static function ocbDouble(b:Bytes):Bytes {
+		var out = Bytes.alloc(16);
+		var carry = 0;
+		var i = 15;
+		while (i >= 0) {
+			var v = b.get(i);
+			out.set(i, ((v << 1) | carry) & 0xff);
+			carry = (v >> 7) & 1;
+			i--;
+		}
+		if (carry != 0) out.set(15, out.get(15) ^ 0x87);
+		return out;
+	}
+
+	static function ocbNtz(n:Int):Int {
+		var c = 0;
+		var v = n;
+		while ((v & 1) == 0) {
+			c++;
+			v >>= 1;
+		}
+		return c;
+	}
+
+	static function ocbXor16(a:Bytes, b:Bytes, bOff = 0):Bytes {
+		var out = Bytes.alloc(16);
+		for (i in 0...16) out.set(i, a.get(i) ^ b.get(bOff + i));
+		return out;
+	}
+
+	static function ocbGetL(lCache:Array<Bytes>, idx:Int):Bytes {
+		while (lCache.length <= idx) lCache.push(ocbDouble(lCache[lCache.length - 1]));
+		return lCache[idx];
+	}
+
+	static function ocbInit(ecbEnc:(Bytes, Bytes) -> Bytes, key:Bytes, iv:Bytes, tagBits:Int):{
+		lStar:Bytes,
+		lDollar:Bytes,
+		lCache:Array<Bytes>,
+		offset0:Bytes
+	} {
+		if (iv.length < 1 || iv.length > 15) throw CryptoError.operationError("AES-OCB iv must be 1 to 15 bytes");
+		if (tagBits != 64 && tagBits != 96 && tagBits != 128) throw CryptoError.operationError('Invalid AES-OCB tagLength: $tagBits');
+		var lStar = ecbEnc(key, Bytes.alloc(16));
+		var lDollar = ocbDouble(lStar);
+		var l0 = ocbDouble(lDollar);
+		var nonce = Bytes.alloc(16);
+		nonce.set(0, ((tagBits % 128) << 1) & 0xfe);
+		var nLen = iv.length;
+		nonce.set(15 - nLen, nonce.get(15 - nLen) | 1);
+		nonce.blit(16 - nLen, iv, 0, nLen);
+		var bottom = nonce.get(15) & 0x3f;
+		var top = nonce.sub(0, 16);
+		top.set(15, top.get(15) & 0xc0);
+		var ktop = ecbEnc(key, top);
+		var stretch = Bytes.alloc(24);
+		stretch.blit(0, ktop, 0, 16);
+		for (i in 0...8) stretch.set(16 + i, ktop.get(i) ^ ktop.get(i + 1));
+		var byteOff = bottom >> 3;
+		var bitOff = bottom & 7;
+		var offset0 = Bytes.alloc(16);
+		for (i in 0...16) {
+			var b0 = stretch.get(byteOff + i);
+			offset0.set(i, bitOff == 0 ? b0 : ((b0 << bitOff) | (stretch.get(byteOff + i + 1) >> (8 - bitOff))) & 0xff);
+		}
+		return {lStar: lStar, lDollar: lDollar, lCache: [l0], offset0: offset0};
+	}
+
+	static function ocbHash(ecbEnc:(Bytes, Bytes) -> Bytes, key:Bytes, aad:Null<Bytes>, lStar:Bytes, lCache:Array<Bytes>):Bytes {
+		var sum = Bytes.alloc(16);
+		if (aad == null || aad.length == 0) return sum;
+		var offset = Bytes.alloc(16);
+		var m = aad.length >> 4;
+		for (i in 1...m + 1) {
+			offset = ocbXor16(offset, ocbGetL(lCache, ocbNtz(i)));
+			var enc = ecbEnc(key, ocbXor16(offset, aad, (i - 1) << 4));
+			for (j in 0...16) sum.set(j, sum.get(j) ^ enc.get(j));
+		}
+		var rem = aad.length & 15;
+		if (rem > 0) {
+			offset = ocbXor16(offset, lStar);
+			var block = Bytes.alloc(16);
+			block.blit(0, aad, m << 4, rem);
+			block.set(rem, 0x80);
+			var enc = ecbEnc(key, ocbXor16(block, offset));
+			for (j in 0...16) sum.set(j, sum.get(j) ^ enc.get(j));
+		}
+		return sum;
+	}
+
+	public static function aesOcbEncrypt(ecbEnc:(Bytes, Bytes) -> Bytes, key:Bytes, iv:Bytes, aad:Null<Bytes>, tagBits:Int, data:Bytes):Bytes {
+		var st = ocbInit(ecbEnc, key, iv, tagBits);
+		var offset = st.offset0;
+		var checksum = Bytes.alloc(16);
+		var tagBytes = tagBits >> 3;
+		var out = Bytes.alloc(data.length + tagBytes);
+		var m = data.length >> 4;
+		for (i in 1...m + 1) {
+			offset = ocbXor16(offset, ocbGetL(st.lCache, ocbNtz(i)));
+			var pOff = (i - 1) << 4;
+			var c = ocbXor16(offset, ecbEnc(key, ocbXor16(offset, data, pOff)));
+			out.blit(pOff, c, 0, 16);
+			for (j in 0...16) checksum.set(j, checksum.get(j) ^ data.get(pOff + j));
+		}
+		var rem = data.length & 15;
+		if (rem > 0) {
+			offset = ocbXor16(offset, st.lStar);
+			var pad = ecbEnc(key, offset);
+			var base = m << 4;
+			for (j in 0...rem) {
+				var pb = data.get(base + j);
+				out.set(base + j, pb ^ pad.get(j));
+				checksum.set(j, checksum.get(j) ^ pb);
+			}
+			checksum.set(rem, checksum.get(rem) ^ 0x80);
+		}
+		var tagIn = ocbXor16(ocbXor16(checksum, offset), st.lDollar);
+		var tagFull = ocbXor16(ecbEnc(key, tagIn), ocbHash(ecbEnc, key, aad, st.lStar, st.lCache));
+		out.blit(data.length, tagFull, 0, tagBytes);
+		return out;
+	}
+
+	public static function aesOcbDecrypt(ecbEnc:(Bytes, Bytes) -> Bytes, ecbDec:(Bytes, Bytes) -> Bytes, key:Bytes, iv:Bytes, aad:Null<Bytes>, tagBits:Int,
+			data:Bytes):Bytes {
+		var st = ocbInit(ecbEnc, key, iv, tagBits);
+		var tagBytes = tagBits >> 3;
+		if (data.length < tagBytes) throw CryptoError.operationError("AES-OCB ciphertext shorter than tag");
+		var cLen = data.length - tagBytes;
+		var offset = st.offset0;
+		var checksum = Bytes.alloc(16);
+		var out = Bytes.alloc(cLen);
+		var m = cLen >> 4;
+		for (i in 1...m + 1) {
+			offset = ocbXor16(offset, ocbGetL(st.lCache, ocbNtz(i)));
+			var cOff = (i - 1) << 4;
+			var p = ocbXor16(offset, ecbDec(key, ocbXor16(offset, data, cOff)));
+			out.blit(cOff, p, 0, 16);
+			for (j in 0...16) checksum.set(j, checksum.get(j) ^ p.get(j));
+		}
+		var rem = cLen & 15;
+		if (rem > 0) {
+			offset = ocbXor16(offset, st.lStar);
+			var pad = ecbEnc(key, offset);
+			var base = m << 4;
+			for (j in 0...rem) {
+				var pb = data.get(base + j) ^ pad.get(j);
+				out.set(base + j, pb);
+				checksum.set(j, checksum.get(j) ^ pb);
+			}
+			checksum.set(rem, checksum.get(rem) ^ 0x80);
+		}
+		var tagIn = ocbXor16(ocbXor16(checksum, offset), st.lDollar);
+		var tagFull = ocbXor16(ecbEnc(key, tagIn), ocbHash(ecbEnc, key, aad, st.lStar, st.lCache));
+		if (!constantTimeEquals(tagFull.sub(0, tagBytes), data.sub(cLen, tagBytes)))
+			throw CryptoError.operationError("AES-OCB authentication tag mismatch");
+		return out;
+	}
+
+	// ---- Strict PKCS#7 AES-CBC Decrypt ----
+
+	public static function aesCbcDecrypt(ecbDec:(Bytes, Bytes) -> Bytes, key:Bytes, iv:Bytes, data:Bytes):Bytes {
+		if (iv.length != 16) throw CryptoError.operationError("AES-CBC iv must be 16 bytes");
+		if (data.length == 0 || (data.length & 15) != 0) throw CryptoError.operationError("AES-CBC ciphertext must be a non-empty multiple of 16 bytes");
+		var raw = ecbDec(key, data);
+		var n = data.length;
+		var out = Bytes.alloc(n);
+		for (i in 0...16) out.set(i, raw.get(i) ^ iv.get(i));
+		var pos = 16;
+		while (pos < n) {
+			for (i in 0...16) out.set(pos + i, raw.get(pos + i) ^ data.get(pos - 16 + i));
+			pos += 16;
+		}
+		var pad = out.get(n - 1);
+		var bad = (pad < 1 || pad > 16) ? 1 : 0;
+		var checkLen = bad == 0 ? pad : 16;
+		for (i in 0...checkLen) {
+			if (out.get(n - 1 - i) != pad) bad = 1;
+		}
+		if (bad != 0) throw CryptoError.operationError("Invalid AES-CBC PKCS#7 padding");
+		return out.sub(0, n - pad);
 	}
 }

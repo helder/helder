@@ -19,6 +19,8 @@ typedef CryptoKeyPair = {
 class CryptoKey {
 	// (its script object, once made: WebBind)
 	@:noCompletion public var script:Dynamic = null;
+	@:noCompletion public var cachedAlgorithm:Dynamic = null;
+	@:noCompletion public var cachedUsages:Dynamic = null;
 	public final type:String;
 	public final extractable:Bool;
 	public var algorithm(get, never):Dynamic;
@@ -52,7 +54,7 @@ class CryptoKey {
 		return switch algoName {
 			case "HMAC":
 				{name: "HMAC", hash: {name: hashName}, length: keyLength};
-			case "AES-GCM" | "AES-CBC" | "AES-CTR" | "AES-KW":
+			case "AES-GCM" | "AES-CBC" | "AES-CTR" | "AES-KW" | "AES-OCB" | "KMAC128" | "KMAC256":
 				{name: algoName, length: keyLength};
 			case "RSASSA-PKCS1-v1_5" | "RSA-PSS" | "RSA-OAEP":
 				var pe = publicExponent != null ? publicExponent.sub(0, publicExponent.length) : Bytes.ofHex("010001");

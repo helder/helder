@@ -44,6 +44,9 @@ class CryptoError extends haxe.Exception {
 	@:noCompletion public static inline function typeMismatch(message = "Type mismatch"):CryptoError
 		return new CryptoError(message, "TypeMismatchError");
 
+	@:noCompletion public static inline function typeError(message = "Invalid type"):CryptoError
+		return new CryptoError(message, "TypeError");
+
 	override function toString():String
 		return '$name: $message';
 }

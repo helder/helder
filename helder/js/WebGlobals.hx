@@ -26,6 +26,7 @@ private class JsTextDecoder extends JsObject {
 @:access(helder.js.Builtins)
 class WebGlobals {
 	public static var crypto:Null<JsObject> = null;
+	public static var makeDomError:Null<(String, String) -> Dynamic> = null;
 	static final webEncoder = new WebTextEncoder();
 
 	public static function setup():Void {
@@ -199,8 +200,19 @@ class WebGlobals {
 	}
 
 	static function namedError(name:String, message:String):Dynamic {
+		if (makeDomError != null) {
+			var domErr = makeDomError(name, message);
+			if (domErr != null) throw domErr;
+		}
 		var e:JsObject = Builtins.makeError("Error", message);
 		e.setOwn("name", name, Attr.HIDDEN);
+		var code = switch name {
+			case "InvalidCharacterError": 5;
+			case "TypeMismatchError": 17;
+			case "QuotaExceededError": 22;
+			case _: 0;
+		};
+		e.setOwn("code", (code : Float), Attr.HIDDEN);
 		throw e;
 	}
 }
