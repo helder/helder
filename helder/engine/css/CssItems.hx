@@ -87,19 +87,30 @@ class CssItems {
 	// null for normal and none.
 	public static function content(t:Array<CssTerm>):Null<Array<CssContentItem>> {
 		if (t.length == 1 && t[0].match(Keyword("normal" | "none"))) return null;
+		return contentItems(t, 0, true);
+	}
+
+	// Content 3 §1: the alternative text after `/` for assistive technology (null when absent).
+	public static function altContent(t:Array<CssTerm>):Null<Array<CssContentItem>> {
+		if (t.length == 1 && t[0].match(Keyword("normal" | "none"))) return null;
+		for (i in 0...t.length) if (t[i].match(Delim("/"))) return contentItems(t, i + 1, false);
+		return null;
+	}
+
+	static function contentItems(t:Array<CssTerm>, start:Int, stopAtSlash:Bool):Array<CssContentItem> {
 		var out = [];
-		for (x in t) switch x {
+		for (i in start...t.length) switch t[i] {
 			// (what follows is the alternative text)
-			case Delim("/"): break;
+			case Delim("/") if (stopAtSlash): break;
 			case Str(s): out.push(Text(s));
-			case Url(_, _): out.push(Image(x));
+			case Url(_, _): out.push(Image(t[i]));
 			case Func("counter", args): out.push(Counter(name(args, 0), name(args, 1) ?? "decimal"));
 			case Func("counters", args): out.push(Counters(name(args, 0), string(args, 1) ?? "", name(args, 2) ?? "decimal"));
 			case Func("attr", args):
 				var n:Null<String> = null, rest:Null<String> = null;
 				for (a in args) switch a {
 					case Ident(x) | Keyword(x) if (n == null): n = x;
-					case Raw(t) if (rest == null): rest = t;
+					case Raw(r) if (rest == null): rest = r;
 					case _:
 				}
 				if (n != null) out.push(rest == null ? Attribute(n) : AttributeOr(n, fallback(rest)));
@@ -116,8 +127,8 @@ class CssItems {
 			case Func("target-text", args) if (arg(args, 0) != null): out.push(TargetText(arg(args, 0), name(args, 1) ?? "content"));
 			case Func("image" | "image-set" | "linear-gradient" | "radial-gradient" | "conic-gradient" | "repeating-linear-gradient" | "repeating-radial-gradient"
 				| "repeating-conic-gradient", _):
-				out.push(Image(x));
-			case _: out.push(Other(x));
+				out.push(Image(t[i]));
+			case _: out.push(Other(t[i]));
 		}
 		return out;
 	}

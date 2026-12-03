@@ -110,8 +110,10 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 
 	public function generated(el:Element, which:String):String {
 		if (!css.hasPseudo(el, which)) return "";
-		var items = css.computed(el, which).generated();
-		if (items == null) return "";
+		var c = css.computed(el, which);
+		var vis = c.generated();
+		if (vis == null) return "";
+		var items = c.generatedAlt() ?? vis;
 		var s = new StringBuf();
 		for (i in items) switch i {
 			case Text(t): s.add(t);

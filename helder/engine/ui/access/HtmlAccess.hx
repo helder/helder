@@ -15,6 +15,10 @@ using StringTools;
 // DOM alone.
 class HtmlAccess {
 	final styles:Null<HtmlLook>;
+	var ownsBuilt = false;
+	var ownerOf:haxe.ds.ObjectMap<Element, Element> = null;
+	var ownedBy:haxe.ds.ObjectMap<Element, Array<Element>> = null;
+	var actionTargets:haxe.ds.ObjectMap<Element, Bool> = null;
 
 	public function new(?styles:HtmlLook)
 		this.styles = styles;
@@ -32,12 +36,21 @@ class HtmlAccess {
 	// the computed role: an author's (the first valid token), else the element's own
 	public function role(el:Element):String {
 		var explicit = explicitRole(el, authorNamed(el));
+		var out:String;
 		if (explicit != null) {
-			if (explicit != "none" && explicit != "presentation") return explicit == "img" ? "image" : explicit;
+			if (explicit != "none" && explicit != "presentation") out = explicit == "img" ? "image" : explicit;
 			// (presentational roles conflicting with focus or a global property: the implicit role)
-			if (!focusable(el) && !hasGlobal(el) && !requiredContext(el)) return "none";
-		}
-		return implicitRole(el);
+			else if (!focusable(el) && !hasGlobal(el) && !requiredContext(el)) out = "none";
+			else out = implicitRole(el);
+		} else out = implicitRole(el);
+		if ((out == "generic" || out == "none") && hasMinimumRole(el) && implicitRole(el) == "generic") return "group";
+		return out;
+	}
+
+	static function hasMinimumRole(el:Element):Bool {
+		if (el.hasAttribute("autofocus") || el.hasAttribute("popover")) return true;
+		var d = el.getAttribute("draggable");
+		return d != null && d.toLowerCase() != "false";
 	}
 
 	// (region and form need a name: without one the next token)
@@ -161,13 +174,72 @@ class HtmlAccess {
 		return "image";
 	}
 
-	// (an li in a list: ul, ol, menu or a list role)
+	// (an li in a list: ul, ol, menu or a list role, including across generic wrappers and aria-owns)
 	function listed(el:Element):Bool {
-		var p = el.parentElement;
-		if (p == null) return false;
-		var r = explicitRole(p);
-		if (r != null) return r == "list" || r == "directory";
-		return p.localName == "ul" || p.localName == "ol" || p.localName == "menu";
+		ensureRelations(el);
+		var owner = ownerOf != null ? ownerOf.get(el) : null;
+		var p = owner ?? el.parentElement;
+		while (p != null) {
+			var r = explicitRole(p);
+			if (r != null) {
+				if (r == "list" || r == "directory") return true;
+				if (r != "generic") return false;
+			} else {
+				if (p.localName == "ul" || p.localName == "ol" || p.localName == "menu") return true;
+				if (implicitRole(p) != "generic") return false;
+			}
+			p = (ownerOf != null ? ownerOf.get(p) : null) ?? p.parentElement;
+		}
+		return false;
+	}
+
+	function ensureRelations(el:Element):Void {
+		if (ownsBuilt) return;
+		ownsBuilt = true;
+		var doc = el.ownerDocument;
+		if (doc == null) return;
+		ownerOf = new haxe.ds.ObjectMap();
+		ownedBy = new haxe.ds.ObjectMap();
+		actionTargets = new haxe.ds.ObjectMap();
+		for (n in doc.getElementsByTagName("*")) {
+			var e:Element = cast n;
+			var actions = e.getAttribute("aria-actions");
+			if (actions != null && actions.trim() != "")
+				for (id in ids(actions)) {
+					var t = doc.getElementById(id);
+					if (t != null) actionTargets.set(t, true);
+				}
+			var owns = e.getAttribute("aria-owns");
+			if (owns == null || owns.trim() == "" || hidden(e)) continue;
+			var list:Array<Element> = [];
+			for (id in ids(owns)) {
+				var t = doc.getElementById(id);
+				if (t == null || t == e || ownerOf.exists(t) || hiddenFromAllUsers(t)) continue;
+				// (avoid cycles where target is an ancestor of owner)
+				var a = e.parentElement, cycle = false;
+				while (a != null) {
+					if (a == t) { cycle = true; break; }
+					a = a.parentElement;
+				}
+				if (cycle) continue;
+				ownerOf.set(t, e);
+				list.push(t);
+			}
+			if (list.length > 0) ownedBy.set(e, list);
+		}
+	}
+
+	function hiddenFromAllUsers(el:Element):Bool {
+		var n:Null<Element> = el;
+		while (n != null) {
+			if (displayNone(n)) return true;
+			n = n.parentElement;
+		}
+		if (styles != null) {
+			var v = styles.keyword(el, Visibility);
+			if (v == "hidden" || v == "collapse") return true;
+		}
+		return false;
 	}
 
 	static function inputRole(el:Element):String {
@@ -228,20 +300,27 @@ class HtmlAccess {
 
 	// ---- hidden
 
-	// not rendered, or hidden from assistive technology
-	public function hidden(el:Element):Bool {
+	// excluded from the accessibility tree along with all descendants
+	function excluded(el:Element, ignoreAncestorAriaHidden = false):Bool {
+		if (el.getAttribute("aria-hidden") == "true") return true;
 		var n:Null<Element> = el;
 		while (n != null) {
-			if (n.getAttribute("aria-hidden") == "true") return true;
+			if (!ignoreAncestorAriaHidden && n.getAttribute("aria-hidden") == "true") return true;
 			if (displayNone(n)) return true;
 			n = n.parentElement;
 		}
-		if (styles != null) {
-			var v = styles.keyword(el, Visibility);
-			if (v == "hidden" || v == "collapse") return true;
-		}
 		return false;
 	}
+
+	function visibilityHidden(el:Element):Bool {
+		if (styles == null) return false;
+		var v = styles.keyword(el, Visibility);
+		return v == "hidden" || v == "collapse";
+	}
+
+	// not rendered, or hidden from assistive technology
+	public function hidden(el:Element):Bool
+		return excluded(el) || visibilityHidden(el);
 
 	function displayNone(el:Element):Bool {
 		if (styles == null) return el.hasAttribute("hidden") && el.getAttribute("hidden") != "until-found"
@@ -301,21 +380,38 @@ class HtmlAccess {
 
 	// accname's computation of node's text alternative (root: the element named;
 	// inLabel: walking aria-labelledby's or a label's content)
-	function compute(node:Node, walk:Walk, referenced:Bool):String {
+	function compute(node:Node, walk:Walk, referenced:Bool, owned = false):String {
 		if (node.nodeType == Node.TEXT_NODE) return (cast node : helder.engine.dom.Text).data;
 		if (node.nodeType != Node.ELEMENT_NODE) return "";
 		var el:Element = cast node;
+		ensureRelations(el);
 		if (walk.seen.indexOf(el) >= 0) return "";
 		walk.seen.push(el);
 		var isRoot = el == walk.root;
 		// 2A: hidden, unless referenced: a hidden element referenced is named whole, a shown one without its hidden content
 		if (referenced) walk.hiddenRoot = hidden(el);
-		else if (hidden(el) && !walk.hiddenRoot) return "";
+		else if (!walk.hiddenRoot) {
+			if (excluded(el, owned)) return "";
+			if (visibilityHidden(el)) {
+				// (visibility: hidden hides this element's own text, but descendants with visibility: visible remain visible)
+				var out = new StringBuf();
+				var c = el.firstElementChild;
+				while (c != null) {
+					var s = compute(c, walk, false);
+					if (s != "") {
+						if (block(c)) out.add(" " + s + " ") else out.add(s);
+					}
+					c = c.nextElementSibling;
+				}
+				return out.toString();
+			}
+		}
 		var r = role(el);
+		var prohibited = PROHIBITED.contains(r) && !(actionTargets != null && actionTargets.exists(el));
 		// 2B: aria-labelledby, not while already following it
 		if (!walk.inReference) {
 			var by = el.getAttribute("aria-labelledby");
-			if (by != null && !PROHIBITED.contains(r)) {
+			if (by != null && !prohibited) {
 				var parts = [];
 				var doc = el.ownerDocument;
 				for (id in ids(by)) {
@@ -325,6 +421,7 @@ class HtmlAccess {
 					w.seen = walk.seen.copy();
 					w.seen.remove(t);
 					parts.push(flat(compute(t, w, true)));
+					if (t != el && walk.seen.indexOf(t) < 0) walk.seen.push(t);
 				}
 				var s = parts.filter(p -> p != "").join(" ");
 				if (s.trim() != "") return s;
@@ -337,7 +434,7 @@ class HtmlAccess {
 		}
 		// 2D: aria-label
 		var label = el.getAttribute("aria-label");
-		if (label != null && label.trim() != "" && !PROHIBITED.contains(r)) return label;
+		if (label != null && label.trim() != "" && !prohibited) return label;
 		// 2E: the host language's label (not for a presentational element, but an img's alt is its own)
 		if (r != "none" || el.localName == "img") {
 			var native = nativeName(el, walk);
@@ -351,7 +448,13 @@ class HtmlAccess {
 				if (s.trim() != "" || !isRoot && !referenced) return s;
 			}
 		}
-		// 2I: the tooltip
+		// Name from heading (alertdialog, article, dialog)
+		if (isRoot && (r == "alertdialog" || r == "article" || r == "dialog")) {
+			var h = headingName(el);
+			if (h != null && h.trim() != "") return h;
+		}
+		// 2I: the tooltip (suppressed for presentational <img alt="">)
+		if (el.localName == "img" && el.getAttribute("alt") == "" && r == "none") return "";
 		var title = el.getAttribute("title");
 		if (title != null && title.trim() != "") return title;
 		if (el.localName == "input" || el.localName == "textarea") {
@@ -359,6 +462,17 @@ class HtmlAccess {
 			if (ph != null && ph.trim() != "") return ph;
 		}
 		return "";
+	}
+
+	function headingName(el:Element):Null<String> {
+		for (d in below(el)) {
+			if (hidden(d)) continue;
+			if (role(d) == "heading") {
+				var s = name(d);
+				if (s != "") return s;
+			}
+		}
+		return null;
 	}
 
 	// (a control's value as part of another's name)
@@ -375,7 +489,9 @@ class HtmlAccess {
 				}
 				if (el.localName == "input") return el.getAttribute("value") ?? "";
 				var chosen = [for (o in below(el)) if (o.getAttribute("role") == "option" && o.getAttribute("aria-selected") == "true") o.textContent ?? ""];
-				return chosen.join(" ");
+				if (chosen.length > 0) return chosen.join(" ");
+				if (r == "combobox") return content(el, walk);
+				return "";
 			case "slider" | "spinbutton" | "progressbar" | "meter" | "scrollbar":
 				var t = el.getAttribute("aria-valuetext");
 				if (t != null) return t;
@@ -415,6 +531,7 @@ class HtmlAccess {
 
 	// (HTML-AAM's: labels, alt, legend, caption, figcaption, value, summary, title elements)
 	function nativeName(el:Element, walk:Walk):Null<String> {
+		if (el.namespaceURI == "http://www.w3.org/2000/svg") return child(el, "title", walk);
 		switch el.localName {
 			case "input":
 				var t = (el.getAttribute("type") ?? "text").toLowerCase();
@@ -492,22 +609,57 @@ class HtmlAccess {
 		w.inContent = true;
 		w.hiddenRoot = walk.hiddenRoot;
 		w.seen = walk.seen;
+		w.excludedActions = walk.excludedActions;
 		return content(el, w);
 	}
 
 	// 2F: each child's text, ::before and ::after included, block children apart
 	function content(el:Element, walk:Walk):String {
+		ensureRelations(el);
 		var w = new Walk(walk.root, walk.inReference);
 		w.inContent = true;
 		w.hiddenRoot = walk.hiddenRoot;
 		w.seen = walk.seen;
+		w.excludedActions = walk.excludedActions;
+		var actions = el.getAttribute("aria-actions");
+		if (actions != null && actions.trim() != "" && el.ownerDocument != null) {
+			var excl = w.excludedActions == null ? [] : w.excludedActions.copy();
+			for (id in ids(actions)) {
+				var t = el.ownerDocument.getElementById(id);
+				if (t != null && excl.indexOf(t) < 0) excl.push(t);
+			}
+			w.excludedActions = excl;
+		}
 		var out = new StringBuf();
 		out.add(pseudo(el, "before"));
 		var c = el.firstChild;
 		while (c != null) {
-			var s = c.nodeType == Node.TEXT_NODE ? transformed(el, (cast c : helder.engine.dom.Text).data) : compute(c, w, false);
-			if (c.nodeType == Node.ELEMENT_NODE && block(cast c)) out.add(" " + s + " ") else out.add(s);
+			if (c.nodeType == Node.ELEMENT_NODE) {
+				var ce:Element = cast c;
+				if (ownerOf != null && ownerOf.get(ce) != null && ownerOf.get(ce) != el) {
+					c = c.nextSibling;
+					continue;
+				}
+				if (w.excludedActions != null && w.excludedActions.indexOf(ce) >= 0) {
+					c = c.nextSibling;
+					continue;
+				}
+				var s = compute(ce, w, false);
+				if (block(ce)) out.add(" " + s + " ") else out.add(s);
+			} else if (c.nodeType == Node.TEXT_NODE) {
+				out.add(transformed(el, (cast c : helder.engine.dom.Text).data));
+			}
 			c = c.nextSibling;
+		}
+		var owned = ownedBy != null ? ownedBy.get(el) : null;
+		if (owned != null) {
+			for (o in owned) {
+				if (w.excludedActions != null && w.excludedActions.indexOf(o) >= 0) continue;
+				var s = compute(o, w, false, true);
+				if (s != "") {
+					if (block(o)) out.add(" " + s + " ") else out.add(s);
+				}
+			}
 		}
 		out.add(pseudo(el, "after"));
 		return out.toString();
@@ -551,6 +703,7 @@ private class Walk {
 	// (the element referenced was hidden: its content named, hidden or not)
 	public var hiddenRoot = false;
 	public var seen:Array<Element> = [];
+	public var excludedActions:Null<Array<Element>> = null;
 
 	public function new(root, inReference) {
 		this.root = root;

@@ -154,6 +154,9 @@ class CssStyle extends CssStyleGroups {
 	public inline function generated():Null<Array<CssItems.CssContentItem>>
 		return CssItems.content(terms(Content));
 
+	public inline function generatedAlt():Null<Array<CssItems.CssContentItem>>
+		return CssItems.altContent(terms(Content));
+
 	// counter-reset's, counter-increment's or counter-set's counters.
 	public inline function counters(p:CssProperty):Array<CssItems.CssCounter>
 		return CssItems.counters(terms(p));
