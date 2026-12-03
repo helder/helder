@@ -78,6 +78,13 @@ function tests() {
 				} catch (_:Dynamic) {}
 			}, {cases: 200, seconds: 3, limit: 10, memory: 256});
 		});
+		test("a table's length past 31 bits: an error of its own (the fuzz lane's seed 547843704)", () -> {
+			var seeds = [for (f in ["ahem.woff2", "opensans-latin.woff2", "dejavu-cff.woff", "pair.woff2"]) f => file(f)];
+			property(mutated(seeds), b -> {
+				var e = error(() -> Woff.sfnt(b));
+				assert(e == null || e.startsWith("Woff: ") || e.startsWith("Brotli: "), e);
+			}, {replay: "2 8 324139443 2 101665837 2 0"});
+		});
 	});
 }
 

@@ -495,7 +495,8 @@ private class Reader {
 		for (i in 0...5) {
 			var c = u8();
 			if (i == 0 && c == 0x80) throw "Woff: a number with a leading zero";
-			if (v & 0x7e000000 != 0) throw "Woff: a number too large";
+			// (WOFF2's UIntBase128: seven bits more must fit 32, 0xFE000000's; past 31, a Haxe Int's sign)
+			if (v & 0xfe000000 != 0 || (v << 7) < 0) throw "Woff: a number too large";
 			v = v << 7 | (c & 0x7f);
 			if (c & 0x80 == 0) return v;
 		}
