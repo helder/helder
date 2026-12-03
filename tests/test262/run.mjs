@@ -158,7 +158,7 @@ async function batchInterp(list, runner) {
     const harness = {}
     for (const t of pending) for (const i of ['assert.js', 'sta.js', ...t.includes])
       harness[i] ??= SHIMS[i] ?? fs.readFileSync(path.join(root, 'harness', i), 'utf8')
-    fs.writeFileSync(file, JSON.stringify({harness, tests: pending.map(t => ({source: t.source, includes: t.includes, negative: t.negative, async: t.async}))}))
+    fs.writeFileSync(file, JSON.stringify({harness, tests: pending.map(t => ({source: t.source, includes: t.includes, negative: t.negative, async: t.async, flags: t.flags}))}))
     const r = await execute(runner, [file], 20000)
     const got = verdicts(pending, r)
     if (!got.size) {
@@ -365,7 +365,7 @@ function collect() {
     const source = fs.readFileSync(file, 'utf8')
     const m = meta(source)
     const id = path.relative(root, file)
-    out.push({id, source, includes: m.includes, async: m.flags.includes('async'),
+    out.push({id, source, includes: m.includes, async: m.flags.includes('async'), flags: m.flags,
       negative: interp ? m.negative : m.negative?.phase === 'runtime' ? m.negative.type : null, skip: skipped(m, source)})
   }
   return out.sort((a, b) => a.id < b.id ? -1 : 1)
@@ -373,7 +373,8 @@ function collect() {
 
 // (why a test is out of scope, or null)
 function skipped(m, source) {
-  const flag = m.flags.find(f => FLAGS.has(f))
+  // (the interpreter runs sloppy code and raw tests)
+  const flag = m.flags.find(f => FLAGS.has(f) && !(interp && (f === 'noStrict' || f === 'raw')))
   if (flag) return `flag ${flag}`
   if (m.flags.includes('module')) return 'module code (a program of its own: not yet)'
   if (m.negative && m.negative.phase !== 'runtime' && !(interp && m.negative.phase === 'parse')) return `negative, ${m.negative.phase} phase (not yet)`

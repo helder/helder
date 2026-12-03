@@ -59,6 +59,55 @@ class VarDef {
 	public function new(name:String) this.name = name;
 }
 
+// A declaration of global code that is not a local: a script's var,
+// function and lexical names, a sloppy eval's vars and functions (made on
+// the global object, the caller's variable object or a variable of the
+// caller when it runs: Run.instantiate, after QuickJS's js_closure2 and
+// instantiate_hoisted_definitions).
+class GlobalVar {
+	public var name:String;
+	public var isLexical = false;
+	public var isConst = false;
+	public var funcPoolIdx = -1;
+	public var scopeLevel = 0;
+	public function new(name:String) this.name = name;
+}
+
+// (what Run.instantiate is given)
+class GlobalDecl {
+	public var names:Array<String>;
+	// (0 a var, 1 a function, 2 a let or class, 3 a const)
+	public var kinds:Array<Int>;
+	public var pool:Array<Int>;
+	public var isEval:Bool;
+	public function new(names:Array<String>, kinds:Array<Int>, pool:Array<Int>, isEval:Bool) {
+		this.names = names;
+		this.kinds = kinds;
+		this.pool = pool;
+		this.isEval = isEval;
+	}
+}
+
+// What a direct eval at one place of a function sees of it (QuickJS's
+// add_closure_variables from the caller's vardefs): its variables in
+// scope there, innermost first, then its arguments and own variables,
+// then its closure variables; each a local cell or a closure variable.
+class EvalScope {
+	public var names:Array<String>;
+	public var isConst:Array<Bool>;
+	public var isLexical:Array<Bool>;
+	public var kinds:Array<Int>;
+	// (>= 0 a local's slot, else -1 - the closure variable's index)
+	public var sources:Array<Int>;
+	public var strict:Bool;
+	public var newTargetAllowed:Bool;
+	public var superCallAllowed:Bool;
+	public var superAllowed:Bool;
+	public var argumentsAllowed:Bool;
+	public var inWith:Bool;
+	public function new() {}
+}
+
 class Scope {
 	public var parent:Int;
 	public var first:Int;
@@ -133,6 +182,10 @@ class Special {
 	public static inline var THIS_FUNC = 1;
 	public static inline var NEW_TARGET = 2;
 	public static inline var HOME_OBJECT = 3;
+	// (a sloppy function's arguments, its elements its parameters' cells)
+	public static inline var MAPPED_ARGUMENTS = 4;
+	// (a sloppy function's object its direct evals' vars are made on)
+	public static inline var VAR_OBJECT = 5;
 }
 
 class FunctionDef {
@@ -158,8 +211,25 @@ class FunctionDef {
 	public var inFunctionBody = false;
 	public var funcKind = FuncKind.NORMAL;
 	public var funcType = FuncType.STATEMENT;
-	public var strict = true;
+	// (sloppy unless "use strict", a class, a module or strict code around it)
+	public var strict = false;
 	public var funcName:String = "";
+	// global code: its vars and functions not locals (a script, a sloppy
+	// eval), a script's lexical names too
+	public var isGlobalVar = false;
+	public var isScript = false;
+	public var globalVars:Array<GlobalVar> = [];
+	// (a direct eval in it: every variable it sees captured, Resolve.evalVariables)
+	public var hasEvalCall = false;
+	// (a sloppy function with a direct eval: the object its eval's vars are made on)
+	public var varObjectIdx = -1;
+	// (a sloppy function of simple parameters whose arguments object aliases them)
+	public var mappedArguments = false;
+	// (inside a with statement: a call by a name may have the with's object as its this)
+	public var inWith = 0;
+	// a direct eval's code: how many of its closure variables are its caller's (Run gives them)
+	public var evalClosureCount = 0;
+	public var evalScope:EvalScope = null;
 
 	public var hasArgumentsBinding = false;
 	public var hasThisBinding = false;
@@ -205,6 +275,7 @@ class FunctionDef {
 			parent.children.push(this);
 			parentScopeLevel = parent.scopeLevel;
 			strict = parent.strict;
+			if (parent.inWith > 0) inWith = 1;
 		}
 	}
 }
@@ -220,6 +291,7 @@ class Code {
 	public var closureVars:Array<ClosureVar>;
 	public var name:String;
 	public var funcKind = FuncKind.NORMAL;
+	public var strict = false;
 	public var hasPrototype = false;
 	public var isConstructor = false;
 	public var isClassConstructor = false;

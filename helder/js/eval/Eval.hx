@@ -1,12 +1,15 @@
 package helder.js.eval;
 
 import helder.js.Values;
+import helder.js.eval.Def;
+import helder.js.eval.Run.Ref;
 
-// eval and Function for a program that names them: source compiled to
-// bytecode when the program runs (Parser, Resolve) and run by Run, over the
-// runtime's own values and built-ins. Installed by Eval.install;
-// a program that does not install it links none of this. (Seed.libInstallEval,
-// for compiled TypeScript, exists where the frontend defines helder.eval.)
+// eval and Function for a program that names them, and a page's scripts:
+// source compiled to bytecode when the program runs (Parser, Resolve) and
+// run by Run, over the runtime's own values and built-ins. Installed by
+// Eval.install; a program that does not install it links none of this.
+// (Seed.libInstallEval, for compiled TypeScript, exists where the frontend
+// defines helder.eval.)
 class Eval {
 	static var installed = false;
 
@@ -19,30 +22,50 @@ class Eval {
 			return Std.isOfType(x, String) ? run(x) : x;
 		});
 		Builtins.globals.set("eval", eval);
-		var g:JsObject = Builtins.globals.get("globalThis");
+		var g = global();
 		g.setOwn("eval", eval, Attr.HIDDEN);
+		// (the global object's own names the global scope reads: compiled code has them as keywords or by name)
+		if (!g.hasOwn("globalThis")) g.setOwn("globalThis", g, Attr.HIDDEN);
+		for (k => v in ["undefined" => Lib.undef(), "NaN" => Math.NaN, "Infinity" => Math.POSITIVE_INFINITY])
+			if (!g.hasOwn(k)) g.setOwn(k, v, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
+		Run.intrinsicEval = eval;
+		Run.direct = direct;
 		var f:JsFunction = Builtins.globals.get("Function");
 		f.native = (_, a, _) -> {
 			var n = a.length;
 			var params = [for (i in 0...n - 1) Seed.text(a[i])].join(",");
 			var body = n > 0 ? Seed.text(a[n - 1]) : "";
-			// (how libraries find the global object, lodash's: a sloppy function's this, which strict code has not)
-			if (n == 1 && StringTools.trim(body) == "return this") return Builtins.nativeFunction("anonymous", 0, (_, _, _) -> Builtins.globals.get("globalThis"));
 			// (the body alone first: it may not close the function and go on)
-			compile("(function anonymous(\n) {\n" + body + "\n})");
+			compile("(function anonymous(\n) {\n" + body + "\n})", Parser.EVAL);
 			return run("(function anonymous(" + params + "\n) {\n" + body + "\n})");
 		};
 	}
 
+	static inline function global():JsObject return Builtins.globals.get("globalThis");
+
 	// source to a function of no arguments that runs it (a SyntaxError where it does not parse)
-	public static function compile(src:String):JsFunction {
-		var fd = Parser.program(src);
+	public static function compile(src:String, kind = Parser.SCRIPT):JsFunction {
+		var fd = Parser.program(src, kind);
 		return Run.make(Resolve.create(fd, src), []);
 	}
 
-	// a program's value, run in the global scope (strict: its declarations are its own)
+	// an indirect eval's value: global code, sloppy unless it says "use strict"
 	public static function run(src:String):Dynamic {
-		var fn = compile(src);
-		return Run.call(fn, fn.code, Builtins.globals.get("globalThis"), [], Lib.undef());
+		var fn = compile(src, Parser.EVAL);
+		return Run.call(fn, fn.code, global(), [], Lib.undef());
+	}
+
+	// a classic script: its vars and functions the global object's, its
+	// lexical names the global scope's
+	public static function script(src:String):Dynamic {
+		var fn = compile(src, Parser.SCRIPT);
+		return Run.call(fn, fn.code, global(), [], Lib.undef());
+	}
+
+	// a direct eval: its caller's variables in `refs`, in `scope`'s order
+	static function direct(src:String, scope:EvalScope, refs:Array<Ref>):Dynamic {
+		var fd = Parser.program(src, Parser.EVAL, scope);
+		var fn = Run.make(Resolve.create(fd, src), refs);
+		return Run.call(fn, fn.code, Lib.undef(), [], Lib.undef());
 	}
 }

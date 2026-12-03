@@ -68,21 +68,43 @@ class Parser extends Emitter {
 	static inline var TOK_OF = -2;
 	static inline var TOK_LF = 10;
 
-	// a program run by eval: its last statement's value is the call's
-	public static function program(src:String):FunctionDef {
+	public static inline var SCRIPT = 0;
+	public static inline var EVAL = 1;
+	public static inline var STRICT_EVAL = 2;
+
+	// global code (a script, an indirect eval) or a direct eval's (`scope`:
+	// its caller's variables there): its last statement's value is its result
+	public static function program(src:String, kind:Int, ?scope:EvalScope):FunctionDef {
 		var p = new Parser(src);
-		return p.parseProgram();
+		return p.parseProgram(kind, scope);
 	}
 
 	function new(src:String) super(src);
 
-	function parseProgram():FunctionDef {
+	function parseProgram(kind:Int, scope:EvalScope):FunctionDef {
 		var f = fd = new FunctionDef(null, true, false);
-		f.hasThisBinding = true;
 		f.funcName = "<eval>";
+		f.strict = kind == STRICT_EVAL || scope != null && scope.strict;
+		f.hasThisBinding = scope == null;
+		f.argumentsAllowed = true;
+		if (scope != null) {
+			// (what the caller allows: QuickJS's __JS_EvalInternal)
+			f.newTargetAllowed = scope.newTargetAllowed;
+			f.superCallAllowed = scope.superCallAllowed;
+			f.superAllowed = scope.superAllowed;
+			f.argumentsAllowed = scope.argumentsAllowed;
+			if (scope.inWith) f.inWith = 1;
+			f.evalScope = scope;
+			f.evalClosureCount = scope.names.length;
+			for (i in 0...scope.names.length)
+				f.closureVars.push(new ClosureVar(false, false, i, scope.names[i], scope.isConst[i], scope.isLexical[i], scope.kinds[i]));
+		}
 		f.evalRetIdx = Emitter.addVar(f, Emitter.RET);
 		nextToken();
 		directives();
+		// (global code's vars are the global object's, or the caller's; a script's lexical names too)
+		f.isScript = kind == SCRIPT;
+		f.isGlobalVar = kind == SCRIPT || !f.strict;
 		pushScope();
 		f.bodyScope = f.scopeLevel;
 		while (tok != Tok.EOF) sourceElement();
@@ -565,8 +587,15 @@ class Parser extends Emitter {
 							fd.code[p] = Op.get_array_el2;
 							dropCount = 2;
 						case Op.scope_get_var:
-							if (atomName(fd.code[p + 1]) == "eval" && callType == CALL_NORMAL && !optional) opcode = Op.eval;
-							dropCount = 1;
+							if (atomName(fd.code[p + 1]) == "eval" && callType == CALL_NORMAL && !optional) {
+								opcode = Op.eval;
+								fd.hasEvalCall = true;
+							} else if (fd.inWith > 0) {
+								// (a with's object is the this of a function found on it)
+								fd.code[p] = Op.scope_get_ref;
+								opcode = Op.scope_get_ref;
+								dropCount = 2;
+							} else dropCount = 1;
 						case Op.get_super_value:
 							// (on the stack: this, the function)
 							fd.code[p] = Op.get_array_el;
@@ -616,7 +645,7 @@ class Parser extends Emitter {
 					} else nextToken();
 				}
 				if (spread) switch opcode {
-					case Op.get_field | Op.scope_get_private_field | Op.get_array_el:
+					case Op.get_field | Op.scope_get_private_field | Op.get_array_el | Op.scope_get_ref:
 						// obj func array -> func obj array
 						emitOp(Op.perm3);
 						emitOp(Op.apply);
@@ -641,7 +670,7 @@ class Parser extends Emitter {
 							emitInt(0);
 						}
 				} else switch opcode {
-					case Op.get_field | Op.scope_get_private_field | Op.get_array_el:
+					case Op.get_field | Op.scope_get_private_field | Op.get_array_el | Op.scope_get_ref:
 						emitOp(Op.call_method);
 						emitInt(argCount);
 					case Op.eval:
@@ -1269,7 +1298,20 @@ class Parser extends Emitter {
 			case 59:
 				nextToken();
 			case Tok.WITH:
-				fail("invalid keyword: with");
+				if (fd.strict) fail("invalid keyword: with");
+				nextToken();
+				exprParen();
+				pushScope();
+				// (its object in a variable of its scope: the names inside are looked for on it first, Resolve)
+				var withIdx = addScopeVar(Emitter.WITH, VarKind.NORMAL);
+				emitOp(Op.to_object);
+				emitOp(Op.put_loc);
+				emitInt(withIdx);
+				setEvalRetUndefined();
+				fd.inWith++;
+				statement();
+				fd.inWith--;
+				popScope();
 			case Tok.FUNCTION:
 				if (declMask & DECL_MASK_FUNC == 0) fail("function declarations can't appear in single-statement context");
 				if (declMask & DECL_MASK_OTHER == 0 && peekToken(false) == 42) fail("function declarations can't appear in single-statement context");
@@ -1751,12 +1793,15 @@ class Parser extends Emitter {
 				emitInt(idx);
 				if (funcName == null) emitAtom(Op.set_name, "");
 			}
-		} else if (funcType == FuncType.VAR) {
+		} else if (funcType == FuncType.VAR && lexicalFuncIdx != Emitter.GLOBAL) {
 			fd.vars[lexicalFuncIdx].funcPoolIdx = idx;
+		} else if (funcType == FuncType.VAR) {
+			findGlobalVar(funcName).funcPoolIdx = idx;
 		} else {
 			// (assigned where the function starts)
 			var varIdx = defineVar(funcName, Emitter.DEF_VAR);
-			if (varIdx & FunctionDef.ARG_OFFSET != 0) fd.args[varIdx - FunctionDef.ARG_OFFSET].funcPoolIdx = idx;
+			if (varIdx == Emitter.GLOBAL) findGlobalVar(funcName).funcPoolIdx = idx;
+			else if (varIdx & FunctionDef.ARG_OFFSET != 0) fd.args[varIdx - FunctionDef.ARG_OFFSET].funcPoolIdx = idx;
 			else fd.vars[varIdx].funcPoolIdx = idx;
 		}
 	}

@@ -39,6 +39,16 @@ class Ref {
 	public function new(v:Dynamic) this.v = v;
 }
 
+// A global let, const or class: a script's, in the global scope beside the
+// global object's properties (QuickJS's global_var_obj).
+class LexRef extends Ref {
+	public var isConst:Bool;
+	public function new(v:Dynamic, isConst:Bool) {
+		super(v);
+		this.isConst = isConst;
+	}
+}
+
 // (a let, const or class before its declaration ran; a derived constructor's this before super)
 class Uninit {
 	public function new() {}
@@ -132,6 +142,8 @@ class Run {
 		var constructing = !Lib.same(target, u);
 		if (constructing && !b.isDerivedClassConstructor)
 			self = b.isClassConstructor ? Lib.allocate(target, Lib.protoFrom(target, Builtins.ObjectProto)) : new JsObject(Lib.protoFrom(target, Builtins.ObjectProto));
+		// (a sloppy function's this: the global object for none, an object for a primitive)
+		else if (!b.strict && !b.isArrow) self = self == null || Lib.same(self, u) ? global() : Lib.isObject(self) ? self : Lib.toObject(self);
 		var f = new Frame(fn, c, locals, self, target, args);
 		if (b.funcKind == FuncKind.NORMAL) {
 			var r = exec(f, false, null);
@@ -166,15 +178,27 @@ class Run {
 		return exec(f, false, null);
 	}
 
-	static function arguments(args:Array<Dynamic>):Dynamic {
+	// a function's arguments object: a strict one's (callee a thrower), or
+	// a sloppy one's mapping its parameters' cells (callee the function)
+	static var thrower:JsFunction = null;
+	static function arguments(args:Array<Dynamic>, cells:Null<Array<Dynamic>>, fn:JsFunction):Dynamic {
 		var o = new JsArguments(Builtins.ObjectProto);
 		for (i in 0...args.length) o.setOwn(Std.string(i), args[i]);
 		o.setOwn("length", (args.length : Float), Attr.HIDDEN);
 		o.setOwn(Symbols.iterator, Lib.getNamed(Builtins.ArrayProto, "values"), Attr.HIDDEN);
-		var thrower = Builtins.nativeFunction("", 0, (_, _, _) -> Lib.error("TypeError", "'callee' may not be accessed in strict mode"));
-		Lib.defineMethod(o, "callee", thrower, 1, false);
-		Lib.defineMethod(o, "callee", thrower, 2, false);
-		return o;
+		if (cells == null) {
+			if (thrower == null) {
+				thrower = Builtins.nativeFunction("", 0, (_, _, _) -> Lib.error("TypeError", "'callee' may not be accessed in strict mode"));
+				thrower.extensible = false;
+			}
+			o.setOwn("callee", new Accessor(thrower, thrower), Attr.HIDDEN | Attr.LOCKED);
+			return o;
+		}
+		o.setOwn("callee", fn, Attr.HIDDEN);
+		// (the parameters given: those not passed are not mapped)
+		var refs:Array<Ref> = [for (i in 0...(args.length < cells.length ? args.length : cells.length)) cells[i]];
+		MappedArguments.install();
+		return new MappedArguments(o, refs);
 	}
 
 	static function uninitialized(b:Code, slot:Int):Dynamic {
@@ -197,19 +221,121 @@ class Run {
 		case _: Lib.error("SyntaxError", "Identifier '" + name + "' has already been declared");
 	}
 
-	static function getVar(name:String):Dynamic return Builtins.global(name);
+	// ---- the global scope: its lexical names, then the global object's properties
 
-	static function getVarUndef(name:String):Dynamic {
-		if (Builtins.globals.exists(name)) return Builtins.globals.get(name);
-		var g:JsObject = Builtins.globals.get("globalThis");
-		return Lib.has(g, name) ? Lib.get(g, name) : Lib.undef();
+	public static var lexicals:Map<String, LexRef> = new Map();
+
+	static inline function global():JsObject return Builtins.globals.get("globalThis");
+
+	static function getVar(name:String, undef:Bool):Dynamic {
+		var r = lexicals.get(name);
+		if (r != null) {
+			if (r.v == UNINIT) Lib.error("ReferenceError", "Cannot access '" + name + "' before initialization");
+			return r.v;
+		}
+		var g = global();
+		if (Lib.has(g, name)) return Lib.getKey(g, name, g);
+		return undef ? Lib.undef() : Lib.error("ReferenceError", name + " is not defined");
 	}
 
-	static function putVar(name:String, v:Dynamic) {
-		var g:JsObject = Builtins.globals.get("globalThis");
-		if (Builtins.globals.exists(name)) Builtins.globals.set(name, v);
-		else if (!Lib.has(g, name)) Lib.error("ReferenceError", name + " is not defined");
-		Lib.putNamed(g, name, v);
+	static function putVar(name:String, v:Dynamic, strict:Bool, init:Bool) {
+		var r = lexicals.get(name);
+		if (r != null) {
+			if (!init) {
+				if (r.v == UNINIT) Lib.error("ReferenceError", "Cannot access '" + name + "' before initialization");
+				if (r.isConst) Lib.error("TypeError", "Assignment to constant variable '" + name + "'");
+			}
+			r.v = v;
+			return;
+		}
+		var g = global();
+		// (sloppy code makes an undeclared name the global object's property)
+		if (strict && !Lib.has(g, name)) Lib.error("ReferenceError", name + " is not defined");
+		if (!Lib.setResult(g, name, v, g) && strict) Lib.error("TypeError", "Cannot assign to read only property '" + name + "' of object");
+	}
+
+	static function deleteVar(name:String):Bool {
+		if (lexicals.exists(name)) return false;
+		var g = global();
+		return !Lib.has(g, name) || Lib.removeResult(g, name);
+	}
+
+	// global code's declarations, before it runs (GlobalDeclarationInstantiation,
+	// EvalDeclarationInstantiation; QuickJS's js_closure2 checks and
+	// instantiate_hoisted_definitions): a sloppy direct eval's vars are its
+	// caller's (a variable of the same name, else its variable object)
+	static function instantiate(f:Frame, d:GlobalDecl) {
+		var g = global(), refs = f.c.refs, n = d.names.length;
+		// (where a sloppy direct eval's var goes: a caller's variable, its variable object, or the global object)
+		function target(name:String):Dynamic {
+			var cvs = f.c.code.closureVars;
+			for (i in 0...cvs.length) {
+				if (cvs[i].name == name) return refs[i];
+				if (cvs[i].name == Emitter.VAR_OBJECT) return refs[i].v;
+			}
+			return g;
+		}
+		for (i in 0...n) {
+			var name = d.names[i], kind = d.kinds[i];
+			if (kind >= 2) {
+				if (lexicals.exists(name)) Lib.error("SyntaxError", "Identifier '" + name + "' has already been declared");
+				var desc = g.hasOwn(name) ? Objects.descriptor(g, name) : null;
+				if (desc != null && !Seed.truth(Lib.get(desc, "configurable"))) Lib.error("SyntaxError", "Identifier '" + name + "' has already been declared");
+				continue;
+			}
+			var t = target(name);
+			if (t != g) continue;
+			if (lexicals.exists(name)) Lib.error("SyntaxError", "Identifier '" + name + "' has already been declared");
+			var desc = g.hasOwn(name) ? Objects.descriptor(g, name) : null;
+			if (kind == 1) {
+				// (CanDeclareGlobalFunction)
+				if (desc == null ? !g.extensible : !Seed.truth(Lib.get(desc, "configurable"))
+					&& (Lib.has(desc, "get") || !Seed.truth(Lib.get(desc, "writable")) || !Seed.truth(Lib.get(desc, "enumerable"))))
+					Lib.error("TypeError", "Cannot define global function '" + name + "'");
+			} else if (desc == null && !g.extensible) Lib.error("TypeError", "Cannot define global variable '" + name + "'");
+		}
+		for (i in 0...n) {
+			var name = d.names[i], kind = d.kinds[i];
+			if (kind >= 2) {
+				lexicals.set(name, new LexRef(UNINIT, kind == 3));
+				continue;
+			}
+			var t:Dynamic = target(name), v:Dynamic = kind == 1 ? closure(f.c.code.consts[d.pool[i]], f) : Lib.undef();
+			if (Std.isOfType(t, Ref)) {
+				if (kind == 1) (t : Ref).v = v;
+				continue;
+			}
+			var o:JsObject = t, own = o.hasOwn(name);
+			if (kind == 1) {
+				var configurable = !own || Seed.truth(Lib.get(Objects.descriptor(o, name), "configurable"));
+				// (CreateGlobalFunctionBinding: an eval's are configurable)
+				if (configurable) Lib.defineOwn(o, name, v, d.isEval ? 0 : Attr.LOCKED);
+				else Lib.setResult(o, name, v, o);
+			} else if (!own && o.extensible) Lib.defineOwn(o, name, v, d.isEval ? 0 : Attr.LOCKED);
+		}
+	}
+
+	// ---- with, and a sloppy function's variables made by eval
+
+	// (a with's object: a name it has unless Symbol.unscopables hides it)
+	static function withHas(o:Dynamic, name:String, isWith:Bool):Bool {
+		if (!Lib.has(o, name)) return false;
+		if (!isWith) return true;
+		var u = Lib.get(o, Symbols.wellKnown("unscopables").key);
+		return !(Lib.isObject(u) && Seed.truth(Lib.get(u, name)));
+	}
+
+	// ---- direct eval: eval named so, the intrinsic one, given a string
+
+	public static var intrinsicEval:Dynamic = null;
+	public static var direct:(String, EvalScope, Array<Ref>) -> Dynamic = null;
+
+	static function evalCall(f:Frame, fn:Dynamic, args:Array<Dynamic>, scope:EvalScope):Dynamic {
+		if (fn != intrinsicEval || intrinsicEval == null) return Lib.call(fn, Lib.undef(), args);
+		var src = Lib.arg(args, 0);
+		if (!Std.isOfType(src, String)) return src;
+		var refs:Array<Ref> = [for (s in scope.sources) s >= 0 ? f.locals[s] : f.c.refs[-1 - s]];
+		return direct(src, scope, refs);
 	}
 
 	static function propKey(v:Dynamic):Dynamic return Lib.isNumber(v) || Std.isOfType(v, String) ? v : Lib.key(v);
@@ -364,7 +490,9 @@ class Run {
 							stack[sp++] = new JsObject(Builtins.ObjectProto);
 						case Op.special_object:
 							stack[sp++] = switch code[pc++] {
-								case Special.ARGUMENTS: arguments(f.args);
+								case Special.ARGUMENTS: arguments(f.args, null, f.fn);
+								case Special.MAPPED_ARGUMENTS: arguments(f.args, [for (i in 0...b.argCount) f.locals[i]], f.fn);
+								case Special.VAR_OBJECT: new JsObject(null);
 								case Special.THIS_FUNC: f.fn;
 								case Special.NEW_TARGET: f.newTarget;
 								case _: c.home;
@@ -501,18 +629,41 @@ class Run {
 							var r = magic == 0 ? Lib.call(stack[sp], stack[sp + 1], args) : Lib.construct(stack[sp], args, stack[sp + 1]);
 							stack[sp++] = r;
 						case Op.eval:
-							// (eval(...) by its name: the global scope's, as (0, eval)(...) is, until scopes have names when they run)
 							var n = code[pc++];
-							pc++;
+							var scope:EvalScope = consts[code[pc++]];
 							var args = slice(stack, sp - n, n);
 							sp -= n + 1;
-							var r = Lib.call(stack[sp], u, args);
+							var r = evalCall(f, stack[sp], args, scope);
 							stack[sp++] = r;
 						case Op.apply_eval:
-							pc++;
+							var scope:EvalScope = consts[code[pc++]];
 							sp -= 2;
-							var r = Lib.call(stack[sp], u, Lib.toList(stack[sp + 1]));
+							var r = evalCall(f, stack[sp], Lib.toList(stack[sp + 1]), scope);
 							stack[sp++] = r;
+						case Op.global_decl:
+							instantiate(f, consts[code[pc++]]);
+						case Op.with_get_var | Op.with_put_var | Op.with_delete_var | Op.with_get_ref:
+							// (an object on the stack: the name done on it if it has it, else the object dropped)
+							var op = code[pc - 1], name:String = consts[code[pc]], target = code[pc + 1], isWith = code[pc + 2] != 0;
+							pc += 3;
+							var o:Dynamic = stack[sp - 1];
+							if (!withHas(o, name, isWith)) sp--;
+							else {
+								pc = target;
+								switch op {
+									case Op.with_get_var:
+										stack[sp - 1] = Lib.has(o, name) ? Lib.getKey(o, name, o) : (b.strict ? Lib.error("ReferenceError", name + " is not defined") : u);
+									case Op.with_put_var:
+										if (!Lib.has(o, name) && b.strict) Lib.error("ReferenceError", name + " is not defined");
+										if (!Lib.setResult(o, name, stack[sp - 2], o) && b.strict) Lib.error("TypeError", "Cannot assign to read only property '" + name + "'");
+										sp -= 2;
+									case Op.with_delete_var:
+										stack[sp - 1] = Lib.removeResult(o, name);
+									case _:
+										// (obj -> obj func: the object the call's this)
+										stack[sp++] = Lib.has(o, name) ? Lib.getKey(o, name, o) : u;
+								}
+							}
 						case Op.return_ | Op.return_async:
 							return stack[sp - 1];
 						case Op.return_undef:
@@ -540,14 +691,15 @@ class Run {
 							stack[sp - 1] = Lib.isObject(o) ? Lib.prototypeOf(o) : null;
 
 						case Op.get_var:
-							stack[sp++] = getVar(consts[code[pc++]]);
+							stack[sp++] = getVar(consts[code[pc++]], false);
 						case Op.get_var_undef:
-							stack[sp++] = getVarUndef(consts[code[pc++]]);
-						case Op.put_var | Op.put_var_init:
-							putVar(consts[code[pc++]], stack[--sp]);
+							stack[sp++] = getVar(consts[code[pc++]], true);
+						case Op.put_var:
+							putVar(consts[code[pc++]], stack[--sp], b.strict, false);
+						case Op.put_var_init:
+							putVar(consts[code[pc++]], stack[--sp], b.strict, true);
 						case Op.delete_var:
-							pc++;
-							stack[sp++] = false;
+							stack[sp++] = deleteVar(consts[code[pc++]]);
 
 						case Op.get_field:
 							stack[sp - 1] = Lib.getNamed(stack[sp - 1], consts[code[pc++]]);

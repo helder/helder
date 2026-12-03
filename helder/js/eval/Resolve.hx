@@ -58,8 +58,18 @@ class Resolve {
 		}
 		for (vd in fd.vars) if (vd.scopeNext < 0 && vd.scopeLevel > 1) vd.scopeNext = fd.scopes[fd.scopes[vd.scopeLevel].parent].first;
 
+		// (a direct eval: its closure variables first, ordered by scope, before any other lookup)
+		if (fd.hasEvalCall) evalVariables(fd);
+
 		// (the functions inside first: what they capture is then known here)
 		for (child in fd.children) fd.consts[child.parentCpoolIdx] = create(child, src);
+
+		// a sloppy function of simple parameters: its arguments object's elements are its parameters (QuickJS's js_build_mapped_arguments)
+		if (!fd.strict && fd.hasSimpleParameterList && fd.hasArgumentsBinding && (fd.argumentsVarIdx >= 0 || namesArguments(fd))) {
+			argumentsVar(fd);
+			fd.mappedArguments = true;
+			for (a in fd.args) a.isCaptured = true;
+		}
 
 		variables(fd);
 		labels(fd);
@@ -73,6 +83,7 @@ class Resolve {
 		c.closureVars = fd.closureVars;
 		c.name = fd.funcName;
 		c.funcKind = fd.funcKind;
+		c.strict = fd.strict;
 		c.hasPrototype = fd.hasPrototype;
 		c.isConstructor = fd.hasPrototype;
 		c.isClassConstructor = fd.funcType == FuncType.CLASS_CONSTRUCTOR || fd.funcType == FuncType.DERIVED_CLASS_CONSTRUCTOR;
@@ -163,15 +174,75 @@ class Resolve {
 
 	static function isPseudo(name:String):Bool return name == "this" || name == "new.target" || name == "<home_object>" || name == "<this_active_func>";
 
+	// the with operation testing an object for a name, for a scope operation
+	static function withOp(op:Int):Int return switch op {
+		case Op.scope_put_var: Op.with_put_var;
+		case Op.scope_delete_var: Op.with_delete_var;
+		case Op.scope_get_ref: Op.with_get_ref;
+		case _: Op.with_get_var;
+	}
+
+	// a name looked for on an object (a with's, a sloppy function's
+	// variables made by eval) before the scopes further out, the object on
+	// the stack (QuickJS's var_object_test): found, the operation is done on
+	// it and the code goes on at `done`
+	static var done = -1;
+	static function objectTest(s:FunctionDef, out:Array<Int>, op:Int, nameIdx:Int, isWith:Bool) {
+		if (done < 0) {
+			s.labels.push(-1);
+			done = s.labels.length - 1;
+		}
+		out.push(withOp(op));
+		out.push(nameIdx);
+		out.push(done);
+		out.push(isWith ? 1 : 0);
+	}
+
+	static function getLocal(s:FunctionDef, out:Array<Int>, idx:Int) {
+		out.push(captured(s, idx) ? Op.get_cell : Op.get_loc);
+		out.push(slot(s, idx));
+	}
+
+	// `fd`'s variable as one of `s`'s closure variables (s's own closure variable where fd is s)
+	static function refOf(s:FunctionDef, fd:FunctionDef, varIdx:Int, isClosure:Bool):Int {
+		if (isClosure) {
+			if (fd == s) return varIdx;
+			var cv = fd.closureVars[varIdx];
+			return closureVar(s, fd, false, false, varIdx, cv.name, cv.isConst, cv.isLexical, cv.kind);
+		}
+		if (varIdx & ARG != 0) {
+			fd.args[varIdx - ARG].isCaptured = true;
+			return closureVar(s, fd, true, true, varIdx - ARG, fd.args[varIdx - ARG].name, false, false, VarKind.NORMAL);
+		}
+		var vd = fd.vars[varIdx];
+		vd.isCaptured = true;
+		return closureVar(s, fd, true, false, varIdx, vd.name, vd.isConst, vd.isLexical, vd.kind);
+	}
+
 	static function scopeVar(s:FunctionDef, out:Array<Int>, nameIdx:Int, scopeLevel:Int, op:Int) {
+		done = -1;
+		scopeVar1(s, out, nameIdx, scopeLevel, op);
+		if (done >= 0) {
+			out.push(Op.label);
+			out.push(done);
+			done = -1;
+		}
+	}
+
+	static function scopeVar1(s:FunctionDef, out:Array<Int>, nameIdx:Int, scopeLevel:Int, op:Int) {
 		var name:String = s.consts[nameIdx];
 		var pseudo = isPseudo(name);
 		var isPut = op == Op.scope_put_var || op == Op.scope_put_var_init;
+		// (a call by a name: its this, undefined unless a with's object has it)
+		var isRef = op == Op.scope_get_ref;
+		if (isRef) op = Op.scope_get_var;
 		inline function readOnly() {
 			out.push(Op.throw_error);
 			out.push(nameIdx);
 			out.push(0);
 		}
+		inline function test(isWith:Bool) objectTest(s, out, isRef ? Op.scope_get_ref : op, nameIdx, isWith);
+		inline function undefThis() if (isRef) out.push(Op.undefined);
 		// this function's scopes, from the one the name is used in
 		var varIdx = -1, idx = s.scopes[scopeLevel].first;
 		while (idx >= 0) {
@@ -180,6 +251,10 @@ class Resolve {
 				if (op == Op.scope_put_var && vd.isConst) return readOnly();
 				varIdx = idx;
 				break;
+			}
+			if (vd.name == Emitter.WITH && !pseudo && op != Op.scope_put_var_init) {
+				getLocal(s, out, idx);
+				test(true);
 			}
 			idx = vd.scopeNext;
 		}
@@ -204,6 +279,7 @@ class Resolve {
 				out.push(Op.drop);
 				return;
 			}
+			undefThis();
 			var cell = vd.isCaptured;
 			var lexical = !isArg && vd.isLexical;
 			var o:Int;
@@ -217,8 +293,13 @@ class Resolve {
 			out.push(slot(s, varIdx));
 			return;
 		}
+		// (a sloppy function's variables made by a direct eval)
+		if (!argScope && s.varObjectIdx >= 0 && !pseudo) {
+			getLocal(s, out, s.varObjectIdx);
+			test(false);
+		}
 		// the functions around it
-		var fd = s, found:FunctionDef = null;
+		var fd = s, found:FunctionDef = null, isClosure = false;
 		while (fd.parent != null) {
 			scopeLevel = fd.parentScopeLevel;
 			fd = fd.parent;
@@ -229,6 +310,11 @@ class Resolve {
 					if (op == Op.scope_put_var && vd.isConst) return readOnly();
 					varIdx = idx;
 					break;
+				}
+				if (vd.name == Emitter.WITH && !pseudo && op != Op.scope_put_var_init) {
+					out.push(Op.get_var_ref);
+					out.push(refOf(s, fd, idx, false));
+					test(true);
 				}
 				idx = vd.scopeNext;
 			}
@@ -241,9 +327,32 @@ class Resolve {
 				found = fd;
 				break;
 			}
+			if (!argScope && fd.varObjectIdx >= 0 && !pseudo) {
+				out.push(Op.get_var_ref);
+				out.push(refOf(s, fd, fd.varObjectIdx, false));
+				test(false);
+			}
+		}
+		// a direct eval's code: its caller's variables, innermost first
+		if (found == null && fd.evalClosureCount > 0) {
+			for (i in 0...fd.evalClosureCount) {
+				var cv = fd.closureVars[i];
+				if (cv.name == name) {
+					found = fd;
+					varIdx = i;
+					isClosure = true;
+					break;
+				}
+				if ((cv.name == Emitter.WITH || cv.name == Emitter.VAR_OBJECT) && !pseudo && op != Op.scope_put_var_init) {
+					out.push(Op.get_var_ref);
+					out.push(refOf(s, fd, i, true));
+					test(cv.name == Emitter.WITH);
+				}
+			}
 		}
 		if (found == null) {
 			// a global
+			undefThis();
 			switch op {
 				case Op.scope_get_var_undef: out.push(Op.get_var_undef);
 				case Op.scope_put_var: out.push(Op.put_var);
@@ -254,15 +363,7 @@ class Resolve {
 			out.push(nameIdx);
 			return;
 		}
-		var ci:Int;
-		if (varIdx & ARG != 0) {
-			found.args[varIdx - ARG].isCaptured = true;
-			ci = closureVar(s, found, true, true, varIdx - ARG, name, false, false, VarKind.NORMAL);
-		} else {
-			var vd = found.vars[varIdx];
-			vd.isCaptured = true;
-			ci = closureVar(s, found, true, false, varIdx, name, vd.isConst, vd.isLexical, vd.kind);
-		}
+		var ci = refOf(s, found, varIdx, isClosure);
 		var cv = s.closureVars[ci];
 		if (op == Op.scope_put_var && cv.isConst) return readOnly();
 		if (op == Op.scope_delete_var) {
@@ -273,11 +374,121 @@ class Resolve {
 			out.push(Op.drop);
 			return;
 		}
+		undefThis();
 		if (isPut) {
 			if (cv.isLexical) out.push(op == Op.scope_put_var_init ? (name == "this" ? Op.put_var_ref_check_init : Op.put_var_ref) : Op.put_var_ref_check);
 			else out.push(Op.put_var_ref);
 		} else out.push(cv.isLexical ? Op.get_var_ref_check : Op.get_var_ref);
 		out.push(ci);
+	}
+
+	// ---- direct eval
+
+	// a function with a direct eval: every variable it and the functions
+	// around it have in its closure, in scope order (QuickJS's add_eval_variables)
+	static function evalVariables(s:FunctionDef) {
+		// (sloppy: eval's vars are made on an object of the caller's)
+		if (!s.isEval && !s.strict) s.varObjectIdx = addVar(s, Emitter.VAR_OBJECT);
+		var hasThis = s.hasThisBinding;
+		inline function pseudos(fd:FunctionDef) {
+			pseudoVar(fd, "this");
+			pseudoVar(fd, "new.target");
+			if (fd.isDerivedClassConstructor) pseudoVar(fd, "<this_active_func>");
+			if (fd.hasHomeObject) pseudoVar(fd, "<home_object>");
+		}
+		if (hasThis) pseudos(s);
+		var hasArguments = s.hasArgumentsBinding;
+		if (hasArguments) argumentsVar(s);
+		if (s.isFuncExpr && s.funcName != "") funcVar(s, s.funcName);
+		// (its own: in cells, the eval given them where it runs)
+		for (a in s.args) a.isCaptured = true;
+		for (v in s.vars) if (v.name != Emitter.RET) v.isCaptured = true;
+		var fd = s;
+		while (fd.parent != null) {
+			var level = fd.parentScopeLevel;
+			fd = fd.parent;
+			if (!hasThis && fd.hasThisBinding) {
+				pseudos(fd);
+				hasThis = true;
+			}
+			if (!hasArguments && fd.hasArgumentsBinding) {
+				argumentsVar(fd);
+				hasArguments = true;
+			}
+			if (fd.isFuncExpr && fd.funcName != "") funcVar(fd, fd.funcName);
+			var idx = fd.scopes[level].first;
+			while (idx >= 0) {
+				refOf(s, fd, idx, false);
+				idx = fd.vars[idx].scopeNext;
+			}
+			if (idx != FunctionDef.ARG_SCOPE_END) {
+				for (i in 0...fd.args.length) if (fd.args[i].name != null) refOf(s, fd, i | ARG, false);
+				for (i in 0...fd.vars.length) {
+					var vd = fd.vars[i];
+					if (vd.scopeLevel == 0 && vd.name != Emitter.RET) refOf(s, fd, i, false);
+				}
+			}
+			if (fd.evalClosureCount > 0) for (i in 0...fd.evalClosureCount) refOf(s, fd, i, true);
+		}
+	}
+
+	// what a direct eval at `scopeLevel` of `s` sees (QuickJS's add_closure_variables)
+	static function evalScope(s:FunctionDef, scopeLevel:Int):EvalScope {
+		var e = new EvalScope();
+		e.names = [];
+		e.isConst = [];
+		e.isLexical = [];
+		e.kinds = [];
+		e.sources = [];
+		inline function add(name:String, isConst:Bool, isLexical:Bool, kind:Int, source:Int) {
+			e.names.push(name);
+			e.isConst.push(isConst);
+			e.isLexical.push(isLexical);
+			e.kinds.push(kind);
+			e.sources.push(source);
+		}
+		var idx = s.scopes[scopeLevel].first;
+		while (idx >= 0) {
+			var vd = s.vars[idx];
+			if (vd.scopeLevel != 0) add(vd.name, vd.isConst, vd.isLexical, vd.kind, slot(s, idx));
+			idx = vd.scopeNext;
+		}
+		if (idx != FunctionDef.ARG_SCOPE_END) {
+			for (i in 0...s.args.length) if (s.args[i].name != null) add(s.args[i].name, false, false, VarKind.NORMAL, i);
+			for (i in 0...s.vars.length) {
+				var vd = s.vars[i];
+				if (vd.scopeLevel == 0 && vd.name != Emitter.RET) add(vd.name, vd.isConst, vd.isLexical, vd.kind, slot(s, i));
+			}
+		} else for (i in 0...s.vars.length) {
+			var vd = s.vars[i];
+			if (vd.scopeLevel == 0 && isPseudo(vd.name)) add(vd.name, vd.isConst, vd.isLexical, vd.kind, slot(s, i));
+		}
+		for (i in 0...s.closureVars.length) {
+			var cv = s.closureVars[i];
+			add(cv.name, cv.isConst, cv.isLexical, cv.kind, -1 - i);
+		}
+		e.strict = s.strict;
+		e.newTargetAllowed = s.newTargetAllowed;
+		e.superCallAllowed = s.superCallAllowed;
+		e.superAllowed = s.superAllowed;
+		e.argumentsAllowed = s.argumentsAllowed;
+		e.inWith = e.names.indexOf(Emitter.WITH) >= 0;
+		return e;
+	}
+
+	// (whether a function reads `arguments` itself: a sloppy one's then aliases its parameters)
+	static function namesArguments(s:FunctionDef):Bool {
+		var code = s.code, pos = 0;
+		while (pos < code.length) {
+			var op = code[pos];
+			switch op {
+				case Op.scope_get_var_undef | Op.scope_get_var | Op.scope_put_var | Op.scope_delete_var | Op.scope_get_ref:
+					if (s.consts[code[pos + 1]] == "arguments") return true;
+				case _:
+			}
+			pos += 1 + Op.SIZE[op];
+		}
+		return false;
 	}
 
 	// a private name's variable, in this function or one around it: its
@@ -303,7 +514,15 @@ class Resolve {
 				return vd.kind;
 			}
 			scopeLevel = fd.parentScopeLevel;
-			if (fd.parent == null) return Lib.error("SyntaxError", "undefined private field '" + name + "'");
+			if (fd.parent == null) {
+				// (a direct eval in a class: its private names are its caller's)
+				for (i in 0...fd.evalClosureCount) if (fd.closureVars[i].name == name) {
+					privateRef = true;
+					privateIdx = refOf(s, fd, i, true);
+					return fd.closureVars[i].kind;
+				}
+				return Lib.error("SyntaxError", "undefined private field '" + name + "'");
+			}
 			fd = fd.parent;
 			isRef = true;
 		}
@@ -373,6 +592,19 @@ class Resolve {
 		}
 	}
 
+	// global code's declarations, made where its body starts (Run.instantiate)
+	static function globalDecl(s:FunctionDef, out:Array<Int>) {
+		var names = [], kinds = [], pool = [];
+		for (g in s.globalVars) {
+			names.push(g.name);
+			kinds.push(g.isLexical ? (g.isConst ? 3 : 2) : g.funcPoolIdx >= 0 ? 1 : 0);
+			pool.push(g.funcPoolIdx);
+		}
+		s.consts.push(new GlobalDecl(names, kinds, pool, !s.isScript));
+		out.push(Op.global_decl);
+		out.push(s.consts.length - 1);
+	}
+
 	// (a local set where its scope is entered: uninitialized, in a cell where captured)
 	static function enterVar(s:FunctionDef, out:Array<Int>, idx:Int) {
 		var vd = s.vars[idx], at = slot(s, idx);
@@ -412,8 +644,18 @@ class Resolve {
 		while (pos < n) {
 			var op = code[pos], next = pos + 1 + Op.SIZE[op];
 			switch op {
-				case Op.scope_get_var_undef | Op.scope_get_var | Op.scope_put_var | Op.scope_delete_var | Op.scope_put_var_init | Op.scope_get_var_checkthis:
+				case Op.scope_get_var_undef | Op.scope_get_var | Op.scope_put_var | Op.scope_delete_var | Op.scope_put_var_init | Op.scope_get_var_checkthis
+					| Op.scope_get_ref:
 					scopeVar(s, out, code[pos + 1], code[pos + 2], op);
+				case Op.eval:
+					s.consts.push(evalScope(s, code[pos + 2]));
+					out.push(op);
+					out.push(code[pos + 1]);
+					out.push(s.consts.length - 1);
+				case Op.apply_eval:
+					s.consts.push(evalScope(s, code[pos + 1]));
+					out.push(op);
+					out.push(s.consts.length - 1);
 				case Op.scope_get_private_field | Op.scope_get_private_field2 | Op.scope_put_private_field | Op.scope_in_private_field:
 					privateField(s, out, code[pos + 1], code[pos + 2], op);
 				case Op.set_class_name:
@@ -435,7 +677,10 @@ class Resolve {
 						enterVar(s, out, idx);
 						idx = vd.scopeNext;
 					}
-					if (scope == s.bodyScope) hoisted(s, out);
+					if (scope == s.bodyScope) {
+						if (s.globalVars.length > 0) globalDecl(s, out);
+						hoisted(s, out);
+					}
 					idx = s.scopes[scope].first;
 					while (idx >= 0) {
 						var vd = s.vars[idx];
@@ -508,8 +753,9 @@ class Resolve {
 				putLocal(s, out, s.thisVarIdx);
 			}
 		}
-		special(s.argumentsVarIdx, Special.ARGUMENTS);
+		special(s.argumentsVarIdx, s.mappedArguments ? Special.MAPPED_ARGUMENTS : Special.ARGUMENTS);
 		special(s.funcVarIdx, Special.THIS_FUNC);
+		special(s.varObjectIdx, Special.VAR_OBJECT);
 
 		var addr:Array<Int> = [for (_ in 0...s.labels.length) -1];
 		// (where a jump's operand is, and the label it names)
@@ -525,6 +771,12 @@ class Resolve {
 					out.push(op);
 					patches.push(out.length);
 					out.push(code[pos + 1]);
+				case Op.with_get_var | Op.with_put_var | Op.with_delete_var | Op.with_get_ref:
+					out.push(op);
+					out.push(code[pos + 1]);
+					patches.push(out.length);
+					out.push(code[pos + 2]);
+					out.push(code[pos + 3]);
 				case _:
 					for (i in pos...next) out.push(code[i]);
 			}

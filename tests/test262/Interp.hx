@@ -26,13 +26,14 @@ class Interp {
 		Seed.libInit();
 		Seed.libInstallAll();
 		Eval.install();
-		var batch:{harness:haxe.DynamicAccess<String>, tests:Array<{source:String, includes:Array<String>, negative:Null<{phase:String, type:String}>, async:Bool}>} = haxe.Json.parse(sys.io.File.getContent(Sys.args()[0]));
-		Builtins.globals.set("$DONE", Builtins.nativeFunction("$DONE", 1, (_, a, _) -> {
+		var batch:{harness:haxe.DynamicAccess<String>, tests:Array<{source:String, includes:Array<String>, negative:Null<{phase:String, type:String}>, async:Bool, flags:Array<String>}>} = haxe.Json.parse(sys.io.File.getContent(Sys.args()[0]));
+		var g:helder.js.Values.JsObject = Builtins.globals.get("globalThis");
+		g.setOwn("$DONE", Builtins.nativeFunction("$DONE", 1, (_, a, _) -> {
 			done++;
 			if (a.length > 0 && !Lib.same(a[0], Lib.undef())) doneError = a[0];
 			return Lib.undef();
-		}));
-		Builtins.globals.set("print", Builtins.nativeFunction("print", 1, (_, a, _) -> Lib.undef()));
+		}), helder.js.Values.Attr.HIDDEN);
+		g.setOwn("print", Builtins.nativeFunction("print", 1, (_, a, _) -> Lib.undef()), helder.js.Values.Attr.HIDDEN);
 		// (the built-ins as they were, put back after each test: propertyHelper's verifyProperty deletes what it checks)
 		var restore = Eval.run(RESTORE);
 		for (i in 0...batch.tests.length) {
@@ -41,10 +42,15 @@ class Interp {
 			// (a test that hangs is the one that started last: its line out before it runs)
 			Sys.stdout().flush();
 			var negative = t.negative;
+			// (each test a script of its own: a global scope without the last one's lexical names)
+			helder.js.eval.Run.lexicals = new Map();
+			// (onlyStrict: the test strict; raw: as it is, no harness; else sloppy)
+			var prefix = t.flags.indexOf("onlyStrict") >= 0 ? "\"use strict\";\n" : "";
+			var raw = t.flags.indexOf("raw") >= 0;
 			if (negative != null && negative.phase != "runtime") {
 				// (an early error: the source alone does not compile)
 				var threw:Dynamic = null, ok = false;
-				try Eval.compile(t.source) catch (e:Dynamic) {
+				try Eval.compile(prefix + t.source) catch (e:Dynamic) {
 					threw = e;
 					ok = true;
 				}
@@ -54,7 +60,8 @@ class Interp {
 				continue;
 			}
 			var b = new StringBuf();
-			for (inc in ["assert.js", "sta.js"].concat(t.includes)) {
+			b.add(prefix);
+			if (!raw) for (inc in ["assert.js", "sta.js"].concat(t.includes)) {
 				b.add(batch.harness.get(inc));
 				b.add("\n");
 			}
@@ -63,7 +70,7 @@ class Interp {
 			doneError = null;
 			var threw = false, error:Dynamic = null;
 			try {
-				Eval.run(b.toString());
+				Eval.script(b.toString());
 				if (t.async) Promises.runEventLoop();
 			} catch (e:Dynamic) {
 				threw = true;

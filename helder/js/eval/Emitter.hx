@@ -54,6 +54,8 @@ class Emitter extends Lexer {
 	static inline var DEF_FUNCTION_DECL = 3;
 	static inline var DEF_CATCH = 5;
 	static inline var DEF_VAR = 6;
+	// (what defineVar answers for a name of global code: no local)
+	public static inline var GLOBAL = -2;
 
 	static inline var PUT_NOKEEP = 0;
 	// (the same, where the stack's depth matters)
@@ -68,7 +70,9 @@ class Emitter extends Lexer {
 	static inline var NEW_TARGET = "new.target";
 	static inline var HOME_OBJECT = "<home_object>";
 	static inline var THIS_ACTIVE_FUNC = "<this_active_func>";
-	static inline var RET = "<ret>";
+	public static inline var RET = "<ret>";
+	public static inline var WITH = "<with>";
+	public static inline var VAR_OBJECT = "<var>";
 
 	var fd:FunctionDef = null;
 
@@ -264,17 +268,37 @@ class Emitter extends Lexer {
 		return -1;
 	}
 
+	function findGlobalVar(name:String):GlobalVar {
+		for (g in fd.globalVars) if (g.name == name) return g;
+		return null;
+	}
+
 	function defineVar(name:String, type:Int):Int {
 		switch type {
 			case DEF_LET | DEF_CONST | DEF_FUNCTION_DECL:
 				var idx = findLexicalDecl(name, fd.scopeFirst, true);
 				if (idx >= 0) {
 					var vd = fd.vars[idx];
-					if (vd.scopeLevel == fd.scopeLevel || vd.kind == VarKind.CATCH && vd.scopeLevel + 2 == fd.scopeLevel)
+					// (sloppy code may declare a function twice in a block: Annex B.3.3.4)
+					if (vd.scopeLevel == fd.scopeLevel && !(!fd.strict && type == DEF_FUNCTION_DECL && vd.kind == VarKind.FUNCTION_DECL)
+						|| vd.kind == VarKind.CATCH && vd.scopeLevel + 2 == fd.scopeLevel)
 						fail("invalid redefinition of lexical identifier");
 				}
 				if (type != DEF_FUNCTION_DECL && fd.scopeLevel == fd.bodyScope && findArg(fd, name) >= 0) fail("invalid redefinition of parameter name");
 				if (findVarInChildScope(name, fd.scopeLevel) >= 0) fail("invalid redefinition of a variable");
+				if (fd.isGlobalVar) {
+					var g = findGlobalVar(name);
+					if (g != null && (g.isLexical || isChildScope(g.scopeLevel, fd.scopeLevel))) fail("invalid redefinition of global identifier");
+				}
+				if (fd.isScript && fd.scopeLevel == fd.bodyScope) {
+					// (a script's lexical names are the global scope's)
+					var g = new GlobalVar(name);
+					g.isLexical = true;
+					g.isConst = type == DEF_CONST;
+					g.scopeLevel = fd.scopeLevel;
+					fd.globalVars.push(g);
+					return GLOBAL;
+				}
 				idx = addScopeVar(name, type == DEF_FUNCTION_DECL ? VarKind.FUNCTION_DECL : VarKind.NORMAL);
 				var vd = fd.vars[idx];
 				vd.isLexical = true;
@@ -284,6 +308,15 @@ class Emitter extends Lexer {
 				return addScopeVar(name, VarKind.CATCH);
 			case _:
 				if (findLexicalDecl(name, fd.scopeFirst, false) >= 0) fail("invalid redefinition of lexical identifier");
+				if (fd.isGlobalVar) {
+					var g = findGlobalVar(name);
+					if (g == null) {
+						g = new GlobalVar(name);
+						g.scopeLevel = fd.scopeLevel;
+						fd.globalVars.push(g);
+					} else if (g.isLexical) fail("invalid redefinition of lexical identifier");
+					return GLOBAL;
+				}
 				var idx = findVar(fd, name);
 				if (idx >= 0) return idx;
 				idx = addVar(fd, name);
