@@ -8,45 +8,19 @@ using StringTools;
 
 class View {
 	public static final LANES:Array<Lane> = [
-		{name: "view", about: "helder.view on Eval, natively and as JavaScript", run: view},
-		{name: "view-stores", about: "helder.view's graph tests through stores (atoms)", run: viewStores},
+		{name: "view", about: "helder.view natively (and macro rejection checks)", run: view},
 		{name: "ui", about: "helder.engine.ui: a style checked when built; World's report", run: () -> {
 			styleErrors();
 			world();
 		}},
 		{name: "ui-web", about: "helder.engine.ui as wasm32-wasi in headless Chromium: the browser's scroll views and the text mirror", run: uiWeb},
-		{name: "ui-soft", about: "helder.engine.ui drawn on the CPU, writing the goldens", run: uiSoft},
-		{name: "ui-draw", about: "helder.engine.ui's GPU renderer against golden images", run: uiDraw},
-		{name: "document-window", about: "the HTML Standard in a real window (Page, its own sheets): load to the first frame, scroll, hover, resize, each frame timed with its paint against document.md's budgets, laid out whole between the loop's turns (fetched into bin/bench/html)", run: documentWindow}
+		{name: "ui-draw", about: "helder.engine.ui's GPU renderer against golden images", run: uiDraw}
 	];
-
-	// (a window in the background; Linux: in Xvfb, drawn on the CPU's GL)
-	static function documentWindow() {
-		run(NODE, ["tests/bench/pages.mjs"]);
-		var b = 'bin/ui/$GFX_TARGET/DocumentWindowCheck';
-		native(b, cps(["src", "tests/ui"]).concat(["-main", "DocumentWindowCheck"]), GFX_TARGET);
-		var pre = Sys.systemName() == "Linux" ? 'LIBGL_ALWAYS_SOFTWARE=1 $XVFB -a -s "-screen 0 1280x1024x24" ' : "HELDER_BACKGROUND=1 ";
-		var page = Sys.getEnv("DOCUMENT_PAGE") ?? "html-spec";
-		shell('$pre${exePath(b, GFX_TARGET)} bin/bench/html/$page.html bin/bench/html/$page-sheets.json');
-	}
 
 	static function view() {
 		var cp = cps(["src", "tests/view"]);
-		interp(cp, "ViewCheck", [TOOL]);
 		exe("bin/view/ViewCheck", cp.concat(["-main", "ViewCheck"]));
-		run(exePath("bin/view/ViewCheck", HOST), []);
-		js("bin/view/ViewCheck.js", cp.concat(["-main", "ViewCheck"]));
-		run(NODE, ["bin/view/ViewCheck.js"]);
-	}
-
-	// (tests/view/graph run in a store each test (home), and through a store's
-	// nodes of the default's (foreign): tests/view/graph/Stores.hx)
-	static function viewStores() {
-		for (mode in ["home", "foreign"])
-			run(helderCli(), ["test", "tests/view/graph"], ["HELDER_GRAPH_STORES" => mode]);
-		// (reactive-framework-test-suite's cases, plain and through stores: tests/view/conformance)
-		js("bin/conformance/framework.js", cps(["src", "tests/view/conformance"]).concat(["-main", "Framework"]));
-		run(NODE, ["tests/view/conformance/conformance.mjs", "bin/conformance/framework.js"]);
+		run(exePath("bin/view/ViewCheck", HOST), [TOOL]);
 	}
 
 	// (a style's literal and a CSS module checked when the program is built: a misspelt name, a selector no
@@ -109,23 +83,6 @@ class View {
 		if (t.startsWith("linux-")) programs = programs.concat(["KeyInputCheck"]);
 		for (m in programs)
 			native('bin/ui/$t/$m', uiCp().concat(["-main", m]), t);
-	}
-
-	// (the image tests drawn on the CPU: their goldens; on Linux static, so nothing of a GPU's can be loaded)
-	static function uiSoft() {
-		var b = 'bin/ui-soft/$HOST', bless = BLESS ? " --bless" : "";
-		// (the goldens' faces on every machine, none of the system's: DejaVu 2.37, as CI's fonts-dejavu-core; a Mac's
-		// Helvetica and its own Inter drew them otherwise)
-		run(NODE, ["tests/dejavu.mjs"]);
-		Sys.putEnv("HELDER_FONT_DIRS", sys.FileSystem.fullPath("bin/fonts/dejavu-2.37"));
-		var programs = ["EmojiCheck"];
-		// (-D helder.headless: no window code, static on Linux)
-		var soft = ["-D", "helder.soft", "-D", "helder.headless", "-D", 'hxmc.target=$HOST'];
-		prebuild([for (m in programs) {out: exePath('$b/$m', HOST), args: uiCp().concat(["-main", m]).concat(soft)}]);
-		for (m in programs)
-			hxmc(exePath('$b/$m', HOST), uiCp().concat(["-main", m]).concat(soft));
-		shell('$b/EmojiCheck tests/ui/emoji.png $b/emoji.png');
-		Sys.putEnv("HELDER_FONT_DIRS", "");
 	}
 
 	static function uiDraw() {

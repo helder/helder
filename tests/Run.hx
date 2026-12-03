@@ -29,7 +29,7 @@ using StringTools;
 // bunx playwright install chromium); the gfx, ui-draw and 3d lanes Mesa and
 // Xvfb on Linux.
 class Run {
-	static final HEADLESS = ["view", "text", "image", "ui", "gfx-shader", "async", "header-check", "jobs", "parallel", "test", "os", "cli", "asset", "pack", "devtools", "typescript", "canvas", "pdf", "text-quality", "ui-soft", "gfx-soft", "css", "dom", "libraries"];
+	static final HEADLESS = ["view", "text", "image", "ui", "gfx-shader", "async", "header-check", "jobs", "test", "os", "cli", "asset", "pack", "devtools", "typescript", "canvas", "pdf", "text-quality", "gfx-soft", "css", "dom", "libraries"];
 
 	static final LANES:Array<Lane> = [{name: "headless", about: "the lanes that need no GPU, display or browser", run: () -> for (l in HEADLESS) lane(l)}]
 		.concat(View.LANES).concat(Text.LANES).concat(Css.LANES).concat(Flow.LANES).concat(Dom.LANES).concat(Image.LANES).concat(Canvas.LANES).concat(Async.LANES).concat(Os.LANES).concat(Pack.LANES).concat(Cli.LANES).concat(Gfx.LANES).concat(Scene.LANES).concat(Bench.LANES).concat(Size.LANES).concat(Access.LANES).concat(Perf.LANES);
@@ -78,8 +78,8 @@ class Run {
 			}
 			args.splice(i, n == null ? 1 : 2);
 		}
-		// (css-reftests, css-geometry, css-render, box-conformance, test262 and dom-api take what follows them)
-		for (l in ["css-reftests", "css-geometry", "css-render", "box-conformance", "test262", "dom-api"]) {
+		// (unit, css-reftests, css-geometry, css-render, box-conformance, test262 and dom-api take what follows them)
+		for (l in ["unit", "css-reftests", "css-geometry", "css-render", "box-conformance", "test262", "dom-api"]) {
 			var at = args.indexOf(l);
 			if (at >= 0) Css.laneArgs = args.splice(at + 1, args.length);
 		}

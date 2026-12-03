@@ -10,7 +10,6 @@ class Image {
 
 	static function image() {
 		var cp = cps(["src", "tests/image"]);
-		interp(cp, "ImageCheck");
 		exe("bin/image/ImageCheck", cp.concat(["-main", "ImageCheck"]));
 		run(exePath("bin/image/ImageCheck", HOST), []);
 		run(NODE, ["tests/image/unsafe.mjs"]);

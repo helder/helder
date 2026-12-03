@@ -22,13 +22,19 @@
 #   minutes (tests/typescript/fuzz), the failing cases kept as an artifact;
 # - css-reftests: helder.engine.ui.box against WPT's CSS 2.1 reftests and its
 #   noref tests against goldens headless Chromium draws (bin/wpt and the
-#   goldens cached), the same fonts on every machine;
+#   goldens cached), the same fonts on every machine, plus box-conformance;
+# - wpt: WPT DOM API (testharness.js via helder's TypeScript frontend) and
+#   WPT ARIA (accname/, html-aam/, wai-aria/), with step summaries and reports;
+# - test262: TC39 test262 in both modes (--interp through helder.js.eval and
+#   compiled through helder's TypeScript frontend), with step summaries and
+#   reports;
 # - pdf-docs (advisory): tests/pdf-docs through helder pdf against
 #   WeasyPrint, the parity target, page by page (the similarity and the
 #   diffs an artifact);
 # - gfx, gfx-3d, gfx-apps: the native GPU and audio lanes on Mesa's
 #   llvmpipe and Xvfb (gfx: helder.gfx, audio, ui, helder run --headless,
-#   Wayland, helder.web.media on libavcodec; gfx-3d: helder.scene and helder.scene.physics; gfx-apps: the window
+#   Wayland, helder.web.media on libavcodec; gfx-3d: helder.scene,
+#   helder.scene.parallel and helder.scene.physics; gfx-apps: the window
 #   and app lanes);
 # - browser: WebGPU, WebGL2, WebAudio and the DOM in headless Chromium
 #   (touch, jobs and async on the web; 3d-web's scenes a job of their
@@ -174,7 +180,12 @@ jobs:
           export PATH="$PATH:$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           curl -sSL --retry 3 -o "$RUNNER_TEMP/bundletool.jar" https://github.com/google/bundletool/releases/download/1.18.1/bundletool-all-1.18.1.jar
           export BUNDLETOOL="$RUNNER_TEMP/bundletool.jar"
-          bun run test -k ${{ matrix.run }}
+          mkdir -p bin
+          set -o pipefail
+          bun run test -k ${{ matrix.run }} | tee bin/headless.log
+      - name: Conformance summary
+        if: ${{ !cancelled() && matrix.part == 'lanes' }}
+        run: node tests/conformance-summary.mjs headless bin/headless.log
       # (pack's iOS bundles for the signing lane on the iOS job's Mac:
       # Apple's tools check them there, nothing built again)
       - if: ${{ !cancelled() && matrix.part == 'lanes' }}
@@ -275,8 +286,14 @@ jobs:
           key: css-goldens-${{ github.sha }}
           restore-keys: css-goldens-
       - name: The reftests and the noref tests' goldens
-        run: bun run test -k css-reftests
+        run: |
+          mkdir -p bin/css
+          set -o pipefail
+          bun run test -k css-reftests | tee bin/css/reftests.log
         env: {GOLDEN_OUT: bin/css/golden-out}
+      - name: Conformance summary
+        if: ${{ !cancelled() }}
+        run: node tests/conformance-summary.mjs css-reftests bin/css/reftests.log
       - uses: actions/upload-artifact@v7
         if: ${{ failure() }}
         with:
@@ -303,6 +320,112 @@ jobs:
             bin/wpt
             bin/fonts
           key: ${{ steps.wpt.outputs.cache-primary-key }}
+      - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
+        uses: ./.github/actions/save
+
+  # WPT DOM API (testharness.js via helder's TypeScript frontend) and WPT ARIA
+  # (accname/, html-aam/, wai-aria/): shares the bin/wpt cache with css-reftests
+  # and writes a pass-rate summary to the workflow's step summary.
+  wpt:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [dom-api, aria]
+    steps:
+      - uses: actions/checkout@v7
+      - id: setup
+        uses: ./.github/actions/setup
+        with: {node-version: 24}
+      - id: wpt
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            bin/wpt
+            bin/fonts
+          key: css-wpt-${{ hashFiles('tests/css/import-wpt.mjs') }}
+      - name: WPT ARIA (accname/, html-aam/, wai-aria/)
+        if: matrix.suite == 'aria'
+        run: |
+          mkdir -p bin/access
+          set -o pipefail
+          bun run test aria | tee bin/access/aria.log
+      - name: Conformance summary (aria)
+        if: ${{ !cancelled() && matrix.suite == 'aria' }}
+        run: node tests/conformance-summary.mjs aria bin/access/aria.log
+      - name: WPT DOM API (testharness.js)
+        if: matrix.suite == 'dom-api'
+        run: bun run test dom-api
+      - name: Conformance summary (dom-api)
+        if: ${{ !cancelled() && matrix.suite == 'dom-api' }}
+        run: node tests/conformance-summary.mjs dom-api bin/dom-api/report.md
+      - name: Upload DOM API report
+        if: ${{ !cancelled() && matrix.suite == 'dom-api' }}
+        uses: actions/upload-artifact@v7
+        with: {name: wpt-dom-api-report, path: bin/dom-api/report.md, retention-days: 14, if-no-files-found: ignore}
+      - if: ${{ !cancelled() && steps.wpt.outputs.cache-hit != 'true' && matrix.suite == 'aria' }}
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: |
+            bin/wpt
+            bin/fonts
+          key: ${{ steps.wpt.outputs.cache-primary-key }}
+      - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
+        uses: ./.github/actions/save
+
+  # TC39 test262 in both modes: --interp (helder.js.eval interpreter, built-ins +
+  # language) and compiled (helder's TypeScript frontend, built-ins). Both write
+  # a pass-rate summary and upload their full report.md.
+  test262:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [interp, compiled]
+    steps:
+      - uses: actions/checkout@v7
+      - id: setup
+        uses: ./.github/actions/setup
+        with: {node-version: 24}
+      - id: checkout
+        uses: actions/cache/restore@v6
+        with:
+          path: bin/test262/checkout
+          key: test262-full-${{ hashFiles('tests/test262/run.mjs') }}
+      - name: test262 (--interp, helder.js.eval)
+        if: matrix.mode == 'interp'
+        run: bun run test test262 --interp
+      - name: Conformance summary (interp)
+        if: ${{ !cancelled() && matrix.mode == 'interp' }}
+        run: node tests/conformance-summary.mjs test262-interp bin/test262/report-interp.md
+      - name: Upload test262 (--interp) report
+        if: ${{ !cancelled() && matrix.mode == 'interp' }}
+        uses: actions/upload-artifact@v7
+        with: {name: test262-interp-report, path: bin/test262/report-interp.md, retention-days: 14, if-no-files-found: ignore}
+      - name: test262 (compiled, TypeScript frontend)
+        if: matrix.mode == 'compiled'
+        run: bun run test test262
+      - name: Conformance summary (compiled)
+        if: ${{ !cancelled() && matrix.mode == 'compiled' }}
+        run: node tests/conformance-summary.mjs test262 bin/test262/report.md
+      - name: Upload test262 (compiled) report
+        if: ${{ !cancelled() && matrix.mode == 'compiled' }}
+        uses: actions/upload-artifact@v7
+        with: {name: test262-compiled-report, path: bin/test262/report.md, retention-days: 14, if-no-files-found: ignore}
+      # (interp checks out the superset: built-ins + test/language)
+      - if: ${{ !cancelled() && steps.checkout.outputs.cache-hit != 'true' && matrix.mode == 'interp' }}
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: bin/test262/checkout
+          key: ${{ steps.checkout.outputs.cache-primary-key }}
       - if: ${{ !cancelled() && steps.setup.outputs.save == 'true' }}
         uses: ./.github/actions/save
 
@@ -411,6 +534,8 @@ jobs:
         uses: ./.github/actions/setup
       - name: System packages
         run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri libgles2 xvfb xauth fonts-dejavu-core fonts-inter libharfbuzz0b libfreetype6 fontconfig
+      - name: helder.scene.parallel
+        run: bun run test parallel
       - name: helder.scene and helder.scene.physics (Mesa llvmpipe, Xvfb)
         # (3 builds at once: the runner's 4 cores)
         run: bun run test 3d --jobs 3
@@ -544,7 +669,7 @@ jobs:
   # removed), saved as the OS's one entry, the older entries deleted (a run
   # that ends after a newer one's: its merge restored first, still warm).
   cache:
-    needs: [changes, headless, typescript, size, css-reftests, fuzz, gfx, gfx-3d, gfx-apps, browser, desktop-macos, desktop-windows]
+    needs: [changes, headless, typescript, size, css-reftests, wpt, test262, fuzz, gfx, gfx-3d, gfx-apps, browser, desktop-macos, desktop-windows]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.changes.outputs.code == 'true' }}
     strategy:
       fail-fast: false

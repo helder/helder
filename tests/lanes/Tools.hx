@@ -32,12 +32,44 @@ class Tools {
 	public static function shardArgs():Array<String>
 		return ["--shard", '$shardIndex/$shardTotal'];
 
-	// (the CLI's own build, as `bun run helder` makes it)
+	static final CLI_SOURCES = [
+		"helder/tools/cli", "helder/tools/pack", "helder/tools/compiler", "helder/core/async", "helder/core/compiler", "helder/core/css",
+		"helder/core/math", "helder/core/compress", "helder/web/image", "helder/web/crypto", "helder/engine/ui", "helder/engine/css",
+		"helder/engine/dom", "helder/engine/text", "helder/engine/canvas", "helder/app/ui", "helder/app/os", "helder/gfx"
+	];
+
+	static function newestMtime(path:String):Float {
+		if (!FileSystem.exists(path)) return 0;
+		if (!FileSystem.isDirectory(path)) return FileSystem.stat(path).mtime.getTime();
+		var best = 0.0;
+		for (e in FileSystem.readDirectory(path)) {
+			var p = '$path/$e';
+			if (FileSystem.isDirectory(p)) {
+				var t = newestMtime(p);
+				if (t > best) best = t;
+			} else if ((e.endsWith(".hx") && !e.endsWith(".test.hx")) || e.endsWith(".html")) {
+				var t = FileSystem.stat(p).mtime.getTime();
+				if (t > best) best = t;
+			}
+		}
+		return best;
+	}
+
+	// (the CLI's own build, as `bun run helder` makes it: skipped when newer than its sources)
 	public static function helderCli():String {
-		// (built by the run that started this lane: -j's)
-		if (Sys.getEnv("RUN_CLI_BUILT") == "1" && FileSystem.exists(exePath("bin/cli/helder", HOST))) return exePath("bin/cli/helder", HOST);
+		var path = exePath("bin/cli/helder", HOST);
+		if (FileSystem.exists(path)) {
+			if (Sys.getEnv("RUN_CLI_BUILT") == "1") return path;
+			var built = FileSystem.stat(path).mtime.getTime();
+			var src = newestMtime("package.json");
+			for (d in CLI_SOURCES) {
+				var t = newestMtime(d);
+				if (t > src) src = t;
+			}
+			if (built >= src) return path;
+		}
 		exe("bin/cli/helder", cps(["src"]).concat(["-main", "helder.tools.cli.Cli"]));
-		return exePath("bin/cli/helder", HOST);
+		return path;
 	}
 
 	public static function copy(from:String, to:String) {

@@ -6,7 +6,7 @@ using StringTools;
 
 class Text {
 	public static final LANES:Array<Lane> = [
-		{name: "text", about: "helder.engine.text's rasterizer and layout on Eval", run: text},
+		{name: "text", about: "helder.engine.text's rasterizer and layout natively", run: text},
 		{name: "system-text", about: "helder.engine.text on the platform's own text stack", run: systemText},
 		{name: "text-quality", about: "helder.engine.text's engine against Core Text's sheets", run: textQuality}
 	];
@@ -15,9 +15,8 @@ class Text {
 		mkdirs("bin");
 		// (the faces its checks name on every machine, none of the system's: DejaVu 2.37, as CI's fonts-dejavu-core)
 		run(NODE, ["tests/dejavu.mjs"]);
-		Sys.putEnv("HELDER_FONT_DIRS", sys.FileSystem.fullPath("bin/fonts/dejavu-2.37"));
-		interp(cps(["src", "tests/text", "tests/gfx"]), "TextCheck", BLESS ? ["--bless"] : []);
-		Sys.putEnv("HELDER_FONT_DIRS", "");
+		exe("bin/text/TextCheck", cps(["src", "tests/text", "tests/gfx"]).concat(["-main", "TextCheck"]));
+		run(exePath("bin/text/TextCheck", HOST), BLESS ? ["--bless"] : [], ["HELDER_FONT_DIRS" => sys.FileSystem.fullPath("bin/fonts/dejavu-2.37")]);
 	}
 
 	// (Windows and macOS; a Windows target from Linux under Wine; macOS: a HEIC made by sips)

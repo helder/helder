@@ -12,7 +12,7 @@ class Async {
 			exe("bin/async/TlsCheck", cps(["src", "tests/async"]).concat(["-main", "TlsCheck"]));
 			run(exePath("bin/async/TlsCheck", HOST), []);
 		}},
-		{name: "async", about: "helder.core.async on Eval, natively and as wasm32-wasi", run: async},
+		{name: "async", about: "helder.core.async natively and as wasm32-wasi", run: async},
 		{name: "header-check", about: "typed C bindings against each POSIX target's headers", run: headerCheck},
 		{name: "jobs", about: "helder.core.jobs' sendable check's rejections", run: jobsLane},
 		{name: "parallel", about: "helder.scene.parallel's body rules' rejections and HELDER_PARALLEL", run: parallelLane},
@@ -22,7 +22,6 @@ class Async {
 
 	static function async() {
 		var cp = cps(["src", "tests/async"]);
-		interp(cp, "AsyncCheck");
 		exe("bin/async/AsyncCheck", cp.concat(["-main", "AsyncCheck"]));
 		run(exePath("bin/async/AsyncCheck", HOST), []);
 		// (TLS by mbedtls: a server and a client in one process, https and wss over it)

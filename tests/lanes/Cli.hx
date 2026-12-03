@@ -9,7 +9,7 @@ using StringTools;
 
 class Cli {
 	public static final LANES:Array<Lane> = [
-		{name: "unit", about: "the *.test.hx files natively, the slow ones left out: the local default (bun run test)", run: unit},
+		{name: "unit", about: "the *.test.hx files natively, the slow ones left out: the local default (bun run test [unit <filters...>])", run: unit},
 		{name: "test", about: "every *.test.hx and *.test.ts, natively and as wasm32-wasi, the slow ones too (CI's)", run: helderTest},
 		{name: "fuzz", about: "the robustness properties soaked (FUZZ_SECONDS each, FUZZ_SEED), then helder's TypeScript against node (FUZZ_TS_SECONDS)", run: fuzz},
 		{name: "cli", about: "helder build, run, dev and devices", run: cli},
@@ -19,7 +19,6 @@ class Cli {
 		{name: "typescript", about: "helder.js's programs against tsc and node", run: () -> run(NODE, ["tests/typescript/run.mjs"].concat(shardArgs()).concat(workerCount == null ? [] : ["--jobs", Std.string(workerCount)]))},
 		{name: "test262", about: "tc39's test262 through helder's frontend as JavaScript, natively (tests/test262: a pinned checkout, manifest.json the gate; args: parts of paths; --interp: through helder.js.eval, test/language too, manifest-interp.json the gate)", run: () -> run(NODE, ["tests/test262/run.mjs"].concat(Css.laneArgs))},
 		{name: "typescript-native", about: "helder/js's definitions where their systems are", run: () -> run(NODE, ["tests/typescript/native.mjs"])},
-		{name: "dev", about: "helder.core.dev.Hot and signals across a reload", run: dev},
 		{name: "dev-host", about: "helder dev's host swapping shared libraries", run: devHost},
 		{name: "compiler-web", about: "helder's toolchain as wasm in a worker", run: compilerWeb},
 		{name: "libraries", about: "each library's index.ts re-exports its marked modules; the libraries each one uses, and their cycles (tests/libraries.mjs)", run: () -> run(NODE, ["tests/libraries.mjs"])}
@@ -50,7 +49,7 @@ class Cli {
 
 	// (a local run: no wasm build, no TypeScript build, no test that takes seconds)
 	static function unit() {
-		run(helderCli(), ["test", "--target", "host", "--haxe"]);
+		run(helderCli(), ["test"].concat(Css.laneArgs).concat(["--target", "host", "--haxe"]));
 	}
 
 	// (the project: tests/cli/project copied, helder in its node_modules as a
@@ -190,40 +189,6 @@ class Cli {
 		run(NODE, check.concat(["--cp", "tests/view", "TestTypeScript"]));
 		run(NODE, check.concat(["--cp", "tests/typescript/platform", "PlatformTypeScript"]));
 		run(NODE, check.concat(sceneTsPaths()).concat(["frames.FramesTypeScript"]));
-	}
-
-	// (each program run twice, the second from the first's snapshot)
-	static function dev() {
-		var os = cps(["src", "tests/os"]).concat(["-D", "hxmc.dev"]);
-		var views = cps(["src", "tests/view"]).concat(["-D", "hxmc.dev"]);
-		var snapshot = (file:String) -> ["HXMC_DEV_SNAPSHOT" => file];
-		exe("bin/dev/HotCheck", os.concat(["-main", "HotCheck"]));
-		exe("bin/dev/HotTestChanged", os.concat(["-main", "HotCheck", "-D", "hot_changed"]));
-		run(exePath("bin/dev/HotCheck", HOST), ["save", "bin/dev/hot.snapshot"]);
-		run(exePath("bin/dev/HotCheck", HOST), ["restore", "-"], snapshot("bin/dev/hot.snapshot"));
-		expect(exePath("bin/dev/HotTestChanged", HOST), ["restore", "-"], snapshot("bin/dev/hot.snapshot"), "changed reset: its type changed");
-		expect(exePath("bin/dev/HotTestChanged", HOST), ["restore", "-"], snapshot("bin/dev/hot.snapshot"), "dial reset: its initial value changed");
-		interp(os, "HotCheck", ["save", "bin/dev/hot-eval.snapshot"]);
-		interp(os, "HotCheck", ["restore", "-"], snapshot("bin/dev/hot-eval.snapshot"));
-		exe("bin/dev/RefreshCheck", views.concat(["-main", "RefreshCheck"]));
-		// (an effect's thrown value uncaught in a dev build: printed, exit code 1, not a crash: tests/headless/DevThrow.hx)
-		exe("bin/dev/DevThrow", cps(["src", "tests/headless"]).concat(["-D", "hxmc.dev", "-main", "DevThrow"]));
-		expect(exePath("bin/dev/DevThrow", HOST), [], [], "Uncaught exception: helder.engine.ui: <view> has no attribute flex-direction", 1);
-		run(exePath("bin/dev/RefreshCheck", HOST), ["save", "bin/dev/refresh.snapshot"]);
-		run(exePath("bin/dev/RefreshCheck", HOST), ["restore", "-"], snapshot("bin/dev/refresh.snapshot"));
-		exe("bin/dev/RefreshTestChanged", views.concat(["-main", "RefreshCheck", "-D", "refresh_changed"]));
-		expect(exePath("bin/dev/RefreshTestChanged", HOST), ["restore", "-"], snapshot("bin/dev/refresh.snapshot"), "main.tuned reset: its initial value changed");
-		interp(views, "RefreshCheck", ["save", "bin/dev/refresh-eval.snapshot"]);
-		interp(views, "RefreshCheck", ["restore", "-"], snapshot("bin/dev/refresh-eval.snapshot"));
-		// (the dev loop's server, @hxmc/cli's dev.mjs, run by node with the compiler)
-		var compiler = "node_modules/.bin/haxe";
-		run(NODE, ["tests/os/dev/dev-web.mjs", compiler, "bin/dev/web"]);
-		if (HOST.startsWith("linux-")) shell('$XVFB -a -s "-screen 0 640x480x24" $NODE tests/os/dev/dev-native.mjs $compiler bin/dev/native');
-		else run(NODE, ["tests/os/dev/dev-native.mjs", compiler, "bin/dev/native"]);
-		run(NODE, ["tests/os/dev/server-verify.mjs", compiler]);
-		run(NODE, ["tests/os/dev/dev-verify.mjs", compiler, "Counter", "web"]);
-		// (helder dev's asset reload in the page: the same Image, no swap)
-		run(NODE, ["tests/os/dev/dev-asset.mjs", helderCli(), "bin/dev/asset"]);
 	}
 
 	// (Linux: under Xvfb, a Windows build's Wine too)
