@@ -32,11 +32,17 @@ import helder.js.dom.Bind.JsDom;
 class ScriptError extends Event {
 	public final message:String;
 	public final error:Dynamic;
+	public final filename:String;
+	public final lineno:Int;
+	public final colno:Int;
 
-	public function new(message:String, error:Dynamic) {
+	public function new(message:String, error:Dynamic, filename = "", lineno = 0, colno = 0) {
 		super("error", {cancelable: true});
 		this.message = message;
 		this.error = error;
+		this.filename = filename;
+		this.lineno = lineno;
+		this.colno = colno;
 	}
 }
 
@@ -56,6 +62,8 @@ class Dom {
 	public static var document:Document;
 	// (the event being handled: window.event)
 	public static var current:Dynamic = null;
+	// (optional override for unqualified EventTarget calls when running inside a Worker realm)
+	public static var defaultTarget:Null<Void->Null<EventTarget>> = null;
 
 	public static function setup() {
 		global = Builtins.globals.get("globalThis");
@@ -70,7 +78,9 @@ class Dom {
 		var w = iface("Window", "EventTarget");
 		var ee = iface("ErrorEvent", "Event", 1, (a, nt) -> {
 			var d = dict(arg(a, 1));
-			var e = new ScriptError(absent(member(d, "message")) ? "" : str(member(d, "message")), member(d, "error"));
+			var e = new ScriptError(absent(member(d, "message")) ? "" : str(member(d, "message")), member(d, "error"),
+				absent(member(d, "filename")) ? "" : str(member(d, "filename")), absent(member(d, "lineno")) ? 0 : ulong(member(d, "lineno")),
+				absent(member(d, "colno")) ? 0 : ulong(member(d, "colno")));
 			e.type = str(a[0]);
 			e.bubbles = memberBool(d, "bubbles");
 			e.cancelable = memberBool(d, "cancelable");
@@ -80,9 +90,9 @@ class Dom {
 		});
 		attr(ee, "message", t -> self(t, ScriptError).message);
 		attr(ee, "error", t -> self(t, ScriptError).error);
-		attr(ee, "filename", t -> "");
-		attr(ee, "lineno", t -> 0.0);
-		attr(ee, "colno", t -> 0.0);
+		attr(ee, "filename", t -> self(t, ScriptError).filename);
+		attr(ee, "lineno", t -> int(self(t, ScriptError).lineno));
+		attr(ee, "colno", t -> int(self(t, ScriptError).colno));
 		Events.handler(w, "onerror", "error");
 		Events.handler(w, "onload", "load");
 		var parser = iface("DOMParser", null, 0, (_, nt) -> new JsDom(protoFor(nt, "DOMParser"), new Parser()));

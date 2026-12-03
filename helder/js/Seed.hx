@@ -289,6 +289,12 @@ class Seed {
 	public static function libInstallEval():Void helder.js.eval.Eval.install();
 	#end
 
+	// Web Workers: only where the frontend defines helder.worker, so programs
+	// not referencing Worker neither type nor link the worker/eval runtime.
+	#if helder.worker
+	public static function libInstallDomWorker():Void helder.js.dom.Workers.install();
+	#end
+
 	public static function libInstallDom():Void Builtins.installDom();
 
 	public static function libInstallDomFrames():Void Builtins.installDomFrames();
@@ -706,6 +712,9 @@ class Seed {
 		libInstallAll();
 		#if helder.eval
 		libInstallEval();
+		#end
+		#if helder.worker
+		libInstallDomWorker();
 		#end
 		libInstallDom();
 		libInstallDomFrames();

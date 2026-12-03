@@ -25,12 +25,61 @@ class Globals {
 		return a;
 	}
 
-	// structuredClone: plain data, arrays, Map/Set, Date, RegExp and errors; shared and cyclic references kept.
-	static function clone(v:Dynamic, seen:haxe.ds.ObjectMap<Dynamic, Dynamic>):Dynamic {
+	// structuredClone: plain data, arrays, ArrayBuffer/TypedArray/DataView (with transfer), Map/Set, Date, RegExp and errors; shared and cyclic references kept.
+	static function cloneWithTransfer(v:Dynamic, ?transfer:Array<Dynamic>):Dynamic {
+		var transferMap:Null<haxe.ds.ObjectMap<Dynamic, Dynamic>> = null;
+		var buffers:Null<Array<Buffers.JsBuffer>> = null;
+		if (transfer != null && transfer.length > 0) {
+			transferMap = new haxe.ds.ObjectMap();
+			buffers = [];
+			for (item in transfer) {
+				if (!Std.isOfType(item, Buffers.JsBuffer)) error("DataCloneError", "Transferable object is not transferable.");
+				var b:Buffers.JsBuffer = cast item;
+				if (b.data == null) error("DataCloneError", "Cannot transfer a detached ArrayBuffer.");
+				if (transferMap.exists(b)) error("DataCloneError", "Duplicate transferable object.");
+				var moved = new Buffers.JsBuffer(b.proto, b.data, b.maximum, b.resizable);
+				transferMap.set(b, moved);
+				buffers.push(b);
+			}
+		}
+		var out = clone(v, new haxe.ds.ObjectMap(), transferMap);
+		if (buffers != null) for (b in buffers) b.data = null;
+		return out;
+	}
+
+	static function clone(v:Dynamic, seen:haxe.ds.ObjectMap<Dynamic, Dynamic>, ?transferMap:haxe.ds.ObjectMap<Dynamic, Dynamic>):Dynamic {
 		if (Std.isOfType(v, Symbols.JsSymbol)) error("DataCloneError", Symbols.text(v) + " could not be cloned.");
 		if (!isObject(v)) return v;
 		if (seen.exists(v)) return seen.get(v);
 		if (Std.isOfType(v, JsFunction)) error("DataCloneError", Inspect.inspect(v) + " could not be cloned.");
+		if (Std.isOfType(v, Buffers.JsBuffer)) {
+			var b:Buffers.JsBuffer = cast v;
+			if (transferMap != null && transferMap.exists(b)) {
+				var moved = transferMap.get(b);
+				seen.set(v, moved);
+				return moved;
+			}
+			if (b.data == null) error("DataCloneError", "Cannot clone a detached ArrayBuffer.");
+			var copy = haxe.io.Bytes.alloc(b.data.length);
+			if (b.data.length > 0) copy.blit(0, b.data, 0, b.data.length);
+			var c = new Buffers.JsBuffer(b.proto, copy, b.maximum, b.resizable);
+			seen.set(v, c);
+			return c;
+		}
+		if (Std.isOfType(v, TypedArrays.JsTypedArray)) {
+			var t:TypedArrays.JsTypedArray = cast v;
+			var buf:Buffers.JsBuffer = clone(t.buffer, seen, transferMap);
+			var c = new TypedArrays.JsTypedArray(t.proto, t.kind, buf, t.offset, t.count);
+			seen.set(v, c);
+			return c;
+		}
+		if (Std.isOfType(v, Buffers.JsDataView)) {
+			var dv:Buffers.JsDataView = cast v;
+			var buf:Buffers.JsBuffer = clone(dv.buffer, seen, transferMap);
+			var c = new Buffers.JsDataView(dv.proto, buf, dv.offset, dv.size);
+			seen.set(v, c);
+			return c;
+		}
 		if (Std.isOfType(v, Dates.JsDate)) {
 			var d = Dates.make((v : Dates.JsDate).time);
 			seen.set(v, d);
@@ -46,7 +95,7 @@ class Globals {
 			var m:JsMap = cast v;
 			var c = new JsMap(m.isSet ? SetProto : MapProto, m.isSet);
 			seen.set(v, c);
-			for (i in 0...m.keys.length) if (m.active[i]) mapPut(c, clone(m.keys[i], seen), clone(m.values[i], seen));
+			for (i in 0...m.keys.length) if (m.active[i]) mapPut(c, clone(m.keys[i], seen, transferMap), clone(m.values[i], seen, transferMap));
 			return c;
 		}
 		if (Std.isOfType(v, JsArray)) {
@@ -54,14 +103,14 @@ class Globals {
 			var c = new JsArray(ArrayProto);
 			seen.set(v, c);
 			c.length = a.length;
-			for (k in keys(a)) defineOwn(c, k, clone(get(a, k), seen));
+			for (k in keys(a)) defineOwn(c, k, clone(get(a, k), seen, transferMap));
 			return c;
 		}
 		var o:JsObject = v;
 		var c = Std.isOfType(v, JsError) ? new JsError(o.proto) : new JsObject(ObjectProto);
 		seen.set(v, c);
-		if (Std.isOfType(v, JsError)) for (k in ["message", "name", "cause"]) if (o.hasOwn(k)) c.setOwn(k, clone(o.getOwn(k), seen), Attr.HIDDEN);
-		for (k in keys(o)) c.setOwn(k, clone(get(o, k), seen));
+		if (Std.isOfType(v, JsError)) for (k in ["message", "name", "cause"]) if (o.hasOwn(k)) c.setOwn(k, clone(o.getOwn(k), seen, transferMap), Attr.HIDDEN);
+		for (k in keys(o)) c.setOwn(k, clone(get(o, k), seen, transferMap));
 		return c;
 	}
 

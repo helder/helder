@@ -27,6 +27,8 @@ class Port extends EventTarget {
 	public var other:Null<Port> = null;
 	public var enabled = false;
 	public final held:Array<Dynamic> = [];
+	// (optional delivery hook: Worker routes port messages to its Worker / WorkerGlobalScope target)
+	public var onDeliver:Null<MessageEvent->Void> = null;
 
 	public function new()
 		super();
@@ -46,13 +48,7 @@ class Messages {
 		inline function port(t:Dynamic):Port
 			return self(t, Port);
 		op(mp, "postMessage", 1, (t, a) -> {
-			var p = port(t);
-			var data = Globals.clone(a[0], new haxe.ds.ObjectMap());
-			var to = p.other;
-			if (to != null) {
-				to.held.push(data);
-				if (to.enabled) deliver(to);
-			}
+			post(port(t), a[0], arg(a, 1));
 			return undef();
 		});
 		op(mp, "start", 0, (t, _) -> {
@@ -60,9 +56,7 @@ class Messages {
 			return undef();
 		});
 		op(mp, "close", 0, (t, _) -> {
-			var p = port(t);
-			if (p.other != null) p.other.other = null;
-			p.other = null;
+			close(port(t));
 			return undef();
 		});
 		Events.handler(mp, "onmessageerror", "messageerror");
@@ -78,8 +72,6 @@ class Messages {
 
 		var mc = iface("MessageChannel", null, 0, (_, nt) -> {
 			var c = new Channel();
-			c.port1.other = c.port2;
-			c.port2.other = c.port1;
 			return new JsDom(protoFor(nt, "MessageChannel"), c);
 		});
 		attr(mc, "port1", t -> wrap(self(t, Channel).port1));
@@ -106,14 +98,39 @@ class Messages {
 		} else null);
 	}
 
-	static function start(p:Port) {
+	// Parse postMessage's second argument: a sequence of transferables, or { transfer: [...] }.
+	public static function parseTransfer(opt:Dynamic):Null<Array<Dynamic>> {
+		if (opt == null || absent(opt)) return null;
+		if (!isObject(opt)) return error("TypeError", "The provided value is not an object.");
+		if (Std.isOfType(opt, JsArray) || has(opt, Symbols.iterator)) return sequence(opt);
+		var t = member(opt, "transfer");
+		if (t == null || absent(t)) return null;
+		return sequence(t);
+	}
+
+	// Structured-clone `value` (with optional transfer list/options) and queue it on `p`'s entangled port.
+	public static function post(p:Port, value:Dynamic, ?transferOpt:Dynamic) {
+		var data = Globals.cloneWithTransfer(value, parseTransfer(transferOpt));
+		var to = p.other;
+		if (to != null) {
+			to.held.push(data);
+			if (to.enabled) deliver(to);
+		}
+	}
+
+	public static function start(p:Port) {
 		if (p.enabled) return;
 		p.enabled = true;
 		for (_ in 0...p.held.length) deliver(p);
 	}
 
+	public static function close(p:Port) {
+		if (p.other != null) p.other.other = null;
+		p.other = null;
+	}
+
 	// (a task for a message held: the first one's, in order)
-	static function deliver(p:Port) {
+	public static function deliver(p:Port) {
 		var timer = Builtins.globals.get("setImmediate");
 		call(timer, undef(), [Builtins.native("", 0, (_, _, _) -> {
 			if (p.held.length == 0) return undef();
@@ -121,16 +138,19 @@ class Messages {
 			var e = new MessageEvent("message", data);
 			e.isTrusted = true;
 			e.script = Events.object(e, proto("MessageEvent"));
-			@:privateAccess p.dispatch(e);
+			if (p.onDeliver != null) p.onDeliver(e) else @:privateAccess p.dispatch(e);
 			return undef();
 		})]);
 	}
 }
 
-// (a MessageChannel's: its two ports)
+// (a MessageChannel's: its two entangled ports)
 class Channel {
 	public final port1 = new Port();
 	public final port2 = new Port();
 
-	public function new() {}
+	public function new() {
+		port1.other = port2;
+		port2.other = port1;
+	}
 }

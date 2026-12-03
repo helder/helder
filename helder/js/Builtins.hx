@@ -372,7 +372,16 @@ class Builtins {
 	}
 
 	public static function installStructuredClone() if (once("structuredClone")) {
-		globals.set("structuredClone", native("structuredClone", 1, (_, a, _) -> clone(arg(a, 0), new haxe.ds.ObjectMap())));
+		globals.set("structuredClone", native("structuredClone", 1, (_, a, _) -> {
+			var opt = arg(a, 1);
+			var transfer:Null<Array<Dynamic>> = null;
+			if (opt != null && !same(opt, undef())) {
+				if (!isObject(opt)) error("TypeError", "The provided value is not of type 'StructuredSerializeOptions'.");
+				var t = getNamed(opt, "transfer");
+				if (t != null && !same(t, undef())) transfer = toList(t);
+			}
+			return cloneWithTransfer(arg(a, 0), transfer);
+		}));
 		freeze();
 		publish();
 	}

@@ -64,6 +64,23 @@ class Modules {
 		scopes = [];
 	}
 
+	// Evaluate module operations with a worker's own registry and loader.
+	public static function withRegistry<T>(reg:Map<String, Module>, loader:Null<String->Null<String>>, f:() -> T):T {
+		var prevReg = registry, prevFetch = fetch;
+		registry = reg;
+		if (loader != null) fetch = loader;
+		try {
+			var r = f();
+			registry = prevReg;
+			fetch = prevFetch;
+			return r;
+		} catch (e:Dynamic) {
+			registry = prevReg;
+			fetch = prevFetch;
+			throw e;
+		}
+	}
+
 	public static function install() {
 		Eval.install();
 		Run.dynamicImport = (spec, referrer) -> {
@@ -129,7 +146,7 @@ class Modules {
 			var m = mapped(spec, referrer);
 			if (m != null) return m;
 		}
-		if (spec.indexOf("://") > 0) return spec;
+		if (spec.indexOf("://") > 0 || StringTools.startsWith(spec, "data:")) return spec;
 		if (!StringTools.startsWith(spec, "./") && !StringTools.startsWith(spec, "../") && !StringTools.startsWith(spec, "/"))
 			return Lib.error("TypeError", "Failed to resolve module specifier \"" + spec + "\"");
 		var base = referrer == null ? "" : referrer;

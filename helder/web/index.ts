@@ -22,3 +22,5 @@ export * from './Preferences.hx';
 export * from './intl/Plural.hx';
 export * from './storage/Paths.hx';
 export * from './storage/Storage.hx';
+export * from './Worker.hx';
+

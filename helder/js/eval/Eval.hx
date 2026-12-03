@@ -44,7 +44,7 @@ class Eval {
 		};
 	}
 
-	static inline function global():JsObject return Builtins.globals.get("globalThis");
+	static inline function global():JsObject return Run.currentGlobal();
 
 	// source to a function of no arguments that runs it (a SyntaxError where it does not parse)
 	public static function compile(src:String, kind = Parser.SCRIPT, ?url:String):JsFunction {

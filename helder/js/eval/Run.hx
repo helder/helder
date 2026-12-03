@@ -55,15 +55,27 @@ class Uninit {
 	public function new() {}
 }
 
+// An isolated global environment (a Worker's): its global object and its own
+// top-level lexical bindings (let, const, class).
+class Realm {
+	public final global:JsObject;
+	public final lexicals:Map<String, LexRef> = new Map();
+
+	public function new(global:JsObject)
+		this.global = global;
+}
+
 // An interpreted function's own: its code, the variables it captured, the
-// object its methods' super starts from.
+// object its methods' super starts from, and the realm it was created in (null: main).
 class Closure {
 	public var code:Code;
 	public var refs:Array<Ref>;
 	public var home:Dynamic = null;
+	public var realm:Null<Realm> = null;
 	public function new(code:Code, refs:Array<Ref>) {
 		this.code = code;
 		this.refs = refs;
+		this.realm = Run.currentRealm;
 	}
 }
 
@@ -182,6 +194,7 @@ class Run {
 
 	// a call from outside the loop (a built-in's, compiled code's): its arguments as a list
 	public static function call(fn:JsFunction, c:Closure, self:Dynamic, args:Array<Dynamic>, target:Dynamic):Dynamic {
+		if (c.realm != currentRealm) return withRealm(c.realm, () -> call(fn, c, self, args, target));
 		var b = c.code, u = Lib.undef();
 		var constructing = !Lib.same(target, u);
 		if (constructing && !b.isDerivedClassConstructor)
@@ -236,7 +249,9 @@ class Run {
 		return Std.isOfType(v, JsFunction) && (v : JsFunction).code != null && ((v : JsFunction).code : Closure).code.funcKind == FuncKind.NORMAL;
 
 	static function invoke(fn:JsFunction, self:Dynamic, from:Array<Dynamic>, at:Int, argc:Int, target:Dynamic):Dynamic {
-		var c:Closure = fn.code, b = c.code, u = Lib.undef();
+		var c:Closure = fn.code;
+		if (c.realm != currentRealm) return withRealm(c.realm, () -> invoke(fn, self, from, at, argc, target));
+		var b = c.code, u = Lib.undef();
 		var constructing = !Lib.same(target, u);
 		if (constructing && !b.isDerivedClassConstructor)
 			self = b.isClassConstructor ? Lib.allocate(target, Lib.protoFrom(target, Builtins.ObjectProto)) : new JsObject(Lib.protoFrom(target, Builtins.ObjectProto));
@@ -258,6 +273,7 @@ class Run {
 
 	// a generator's next, throw (mode 1) or return (2); an async function's turn after an await
 	static function resume(f:Frame, g:Dynamic, sent:Dynamic, mode:Int):Dynamic {
+		if (f.c.realm != currentRealm) return withRealm(f.c.realm, () -> resume(f, g, sent, mode));
 		var was = current;
 		try {
 			var r = turn(f, g, sent, mode);
@@ -333,14 +349,49 @@ class Run {
 	// ---- the global scope: its lexical names, then the global object's properties
 
 	public static var lexicals:Map<String, LexRef> = new Map();
-	// (moved when a global lexical name is made: GlobalCache's records checked against it)
+	static var mainLexicals:Map<String, LexRef> = lexicals;
+	// (the active worker realm, or null for the main realm)
+	public static var currentRealm:Null<Realm> = null;
+	// (moved when a global lexical name is made or realm changes: GlobalCache's records checked against it)
 	static var lexEpoch = 0;
 
 	// (a fresh global scope's lexical names: a test's, a page's)
 	public static function resetLexicals() {
-		lexicals = new Map();
+		mainLexicals = new Map();
+		if (currentRealm == null) lexicals = mainLexicals;
 		lexEpoch++;
 	}
+
+	// Execute `f` inside `realm` (or the main realm if null), restoring the previous realm afterwards.
+	public static function withRealm<T>(realm:Null<Realm>, f:() -> T):T {
+		if (realm == currentRealm) return f();
+		var prevRealm = currentRealm, prevGlobal = globalObject, prevLex = lexicals;
+		currentRealm = realm;
+		if (realm != null) {
+			globalObject = realm.global;
+			lexicals = realm.lexicals;
+		} else {
+			globalObject = Builtins.globals.get("globalThis");
+			lexicals = mainLexicals;
+		}
+		lexEpoch++;
+		try {
+			var r = f();
+			currentRealm = prevRealm;
+			globalObject = prevGlobal;
+			lexicals = prevLex;
+			lexEpoch++;
+			return r;
+		} catch (e:Dynamic) {
+			currentRealm = prevRealm;
+			globalObject = prevGlobal;
+			lexicals = prevLex;
+			lexEpoch++;
+			throw e;
+		}
+	}
+
+	public static inline function currentGlobal():JsObject return global();
 
 	static function globalGet(gc:GlobalCache, undef:Bool):Dynamic {
 		if (gc.epoch == lexEpoch) {

@@ -27,8 +27,13 @@ import helder.js.dom.Bind.JsDom;
 @:access(helder.engine.dom.AbortSignal)
 @:access(helder.js.Builtins)
 class Events {
-	static function target(t:Dynamic):EventTarget
-		return same(t, undef()) || t == Dom.global ? Dom.window : self(t, EventTarget);
+	static function target(t:Dynamic):EventTarget {
+		if (same(t, undef())) {
+			var cur = Dom.defaultTarget != null ? Dom.defaultTarget() : null;
+			return cur ?? Dom.window;
+		}
+		return t == Dom.global ? Dom.window : self(t, EventTarget);
+	}
 
 	static inline function event(t:Dynamic):Event
 		return self(t, Event);

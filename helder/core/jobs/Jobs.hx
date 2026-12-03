@@ -82,5 +82,9 @@ class Jobs {
 	// (the size the pool will be: workers, else the cores but one)
 	@:allow(helder.core.jobs) static function size():Int
 		return workers >= 0 ? workers : #if (hxmc.target == "wasm32-wasi") -1 #else Pool.Cores.count() > 1 ? Pool.Cores.count() - 1 : 1 #end;
+
+	// (a worker turn on the native pool; false when workers = 0 or on wasm32-wasi)
+	@:allow(helder.web) static function dispatch(f:Void->Void):Bool
+		return #if (hxmc.target == "wasm32-wasi") false #else Pool.dispatch(f) #end;
 	#end
 }

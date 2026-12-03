@@ -1,0 +1,7 @@
+created true classic-one true
+detached 0
+echo 21 classic-one undefined undefined
+buf 4 15
+error true boom
+msg bye
+mod 123 true mod-one

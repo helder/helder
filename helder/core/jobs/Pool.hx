@@ -9,35 +9,67 @@ import sys.thread.Thread;
 // posted to its loop, which a post wakes (helder.core.async.Loop: its wake pipe).
 @:noCompletion
 class Pool {
-	static var queue:Null<Deque<Run>>;
+	static var queue:Null<Deque<Dynamic>>;
 	static var threads = 0;
+	static final lock = new sys.thread.Mutex();
+
+	static function ensure():Null<Deque<Dynamic>> {
+		if (Jobs.workers == 0) return null;
+		var q = queue;
+		if (q == null) {
+			lock.acquire();
+			q = queue;
+			if (q == null) {
+				threads = Jobs.size();
+				if (threads > 0) {
+					var made = new Deque<Dynamic>();
+					queue = q = made;
+					for (_ in 0...threads)
+						Thread.create(() -> work(made));
+				}
+			}
+			lock.release();
+		}
+		return threads <= 0 ? null : q;
+	}
 
 	// r queued: false without threads (Jobs.workers = 0)
 	public static function submit(r:Run):Bool {
-		if (Jobs.workers == 0) return false;
-		var q = queue;
-		if (q == null) {
-			threads = Jobs.size();
-			if (threads <= 0) return false;
-			var made = new Deque<Run>();
-			queue = q = made;
-			for (_ in 0...threads)
-				Thread.create(() -> work(made));
-		}
-		if (threads <= 0) return false;
+		var q = ensure();
+		if (q == null) return false;
 		q.add(r);
 		return true;
 	}
 
-	static function work(q:Deque<Run>) {
+	// f queued on a pool thread: false without threads (Jobs.workers = 0)
+	public static function dispatch(f:Void->Void):Bool {
+		var q = ensure();
+		if (q == null) return false;
+		q.add(new PoolWork(f));
+		return true;
+	}
+
+	static function work(q:Deque<Dynamic>) {
 		while (true) {
-			var r = q.pop(true);
-			if (r == null) continue;
-			r.execute();
-			// (the promise Run.start made: a headless run's frame waits for it, Loop.settle)
-			r.loop.postPromised(r.finish);
+			var item:Dynamic = q.pop(true);
+			if (item == null) continue;
+			if (Std.isOfType(item, Run)) {
+				var r:Run = cast item;
+				r.execute();
+				// (the promise Run.start made: a headless run's frame waits for it, Loop.settle)
+				r.loop.postPromised(r.finish);
+			} else {
+				(cast item : PoolWork).fn();
+			}
 		}
 	}
+}
+
+private class PoolWork {
+	public final fn:Void->Void;
+
+	public function new(fn:Void->Void)
+		this.fn = fn;
 }
 
 // the cores this process may run on (at least one)

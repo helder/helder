@@ -80,6 +80,8 @@ class Frontend implements helder.tools.compiler.Plugin {
 			actx.configMacros.push('haxe.macro.Compiler.define("helder.installs", ${haxe.Json.stringify(installs.length == 0 ? "-" : installs.join(","))})');
 			// (eval or Function of source: the interpreter in the seed, Seed.libInstallEval)
 			if (installs.indexOf("Eval") >= 0) actx.configMacros.push('haxe.macro.Compiler.define("helder.eval")');
+			// (Web Workers: the worker runtime in the seed, Seed.libInstallDomWorker)
+			if (installs.indexOf("DomWorker") >= 0) actx.configMacros.push('haxe.macro.Compiler.define("helder.worker")');
 			// (its assets' files bundled: the executable's resources are the build's before it is typed)
 			helder.tools.tsc.lower.TsAssets.bundle(com, project);
 		} catch (e:Dynamic) {

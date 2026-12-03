@@ -849,7 +849,11 @@ where the system lacks an algorithm; `WebBind` script bindings in the lazy
 `crypto.subtle` group hung off `WebGlobals.crypto` so `getRandomValues`/`randomUUID`
 link none of `SubtleCrypto`; pdf keeps its RC4 and MD5); images and WebCodecs over system decoders
 (ImageIO, WIC, Android's, the browser's), ours the reference for Linux,
-headless, wasm and snapshots; workers over jobs; os's features onto
+headless, wasm and snapshots; workers over jobs (**done**: `helder/web/Worker.hx`
+over `helder/core/jobs` with structured cloning and `hxmc.Buffer` transfer,
+`helder/js/dom/Workers.hx` via `WebBind` reusing `Messages` and `Globals.cloneWithTransfer`
+with isolated `Run.Realm`s, classic/module scripts, `id`/`name`, and lazy `worker` group in `Groups`);
+os's features onto
 `navigator` (Notification, Share, Gamepad, Permissions, Geolocation,
 History, `Intl`, File System Access pickers, `onLine`, `localStorage`,
 Digital Goods for purchases); the web build painting through WebCanvas

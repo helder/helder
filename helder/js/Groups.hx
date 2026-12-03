@@ -78,6 +78,8 @@ class Groups {
 			"clipboardData"]},
 		// (MessageChannel's ports: a task posted, after the microtasks)
 		{name: "messaging", installer: "DomMessaging", names: ["MessageChannel", "MessagePort", "MessageEvent"]},
+		// (Web Workers: dedicated worker script execution over Messages and isolated realms; Seed.libInstallDomWorker where helder.worker is defined)
+		{name: "worker", installer: "DomWorker", names: ["Worker", "WorkerGlobalScope", "DedicatedWorkerGlobalScope"]},
 		// (Canvas 2D: a <canvas>'s context and what it draws with, helder.engine.dom.canvas's through WebBind)
 		{name: "canvas", installer: "DomCanvas", names: ["getContext", "toDataURL", "CanvasRenderingContext2D", "Path2D", "ImageData", "DOMMatrix",
 			"CanvasGradient", "CanvasPattern", "TextMetrics"]},
