@@ -51,9 +51,39 @@ class CssSelector {
 		for (c in compounds)
 			for (p in c)
 				s = s.add(CssSpecificity.of(p));
-		if (pseudo != null) s = s.add(CssSpecificity.make(0, 0, pseudo == BeforeMarker || pseudo == AfterMarker ? 2 : 1));
-		return new CssSelector(compounds, combinators, relative, pseudo, s, ancestorHashes(compounds, combinators), isLocal(compounds, combinators, relative),
+		if (pseudo != null) s = s.add(pseudoSpecificity(pseudo));
+		var local = isLocal(compounds, combinators, relative) && (pseudo == null || !pseudo.match(Slotted(_, _) | Part(_, _, _)));
+		return new CssSelector(compounds, combinators, relative, pseudo, s, ancestorHashes(compounds, combinators), local,
 			bucketOf(compounds[compounds.length - 1]));
+	}
+
+	static function pseudoSpecificity(p:CssPseudoElement):CssSpecificity
+		return switch p {
+			case BeforeMarker | AfterMarker: CssSpecificity.make(0, 0, 2);
+			case Slotted(sel, sub):
+				var s = CssSpecificity.make(0, 0, 1).add(sel.specificity);
+				sub == null ? s : s.add(pseudoSpecificity(sub));
+			case Part(_, pseudos, sub):
+				var s = CssSpecificity.make(0, 0, 1);
+				if (pseudos != null) for (pc in pseudos) s = s.add(CssSpecificity.of(Pseudo(pc)));
+				sub == null ? s : s.add(pseudoSpecificity(sub));
+			case _: CssSpecificity.make(0, 0, 1);
+		}
+
+	// whether this selector's subject compound can match a shadow host (:host, :host(), :host-context(), or :is/:where containing them)
+	public function targetsHost():Bool
+		return compoundHasHost(compounds[compounds.length - 1]);
+
+	static function compoundHasHost(c:CssCompound):Bool {
+		for (s in c)
+			switch s {
+				case Pseudo(Host(_) | HostContext(_)): return true;
+				case Pseudo(Is(l) | Where(l)):
+					for (x in l)
+						if (x.targetsHost()) return true;
+				default:
+			}
+		return false;
 	}
 
 	static function isLocal(compounds:Array<CssCompound>, combinators:Array<CssCombinator>, relative:Null<CssCombinator>):Bool {
@@ -68,7 +98,8 @@ class CssSelector {
 						for (i in l)
 							if (!i.local) return false;
 					case Pseudo(Has(_) | NthChild(_, _) | NthLastChild(_, _) | NthOfType(_) | NthLastOfType(_) | FirstChild | LastChild | OnlyChild | FirstOfType
-						| LastOfType | OnlyOfType | Empty | Root | Scope | Checked | Enabled | Disabled | ReadOnly | ReadWrite | PlaceholderShown | Valid | Invalid):
+						| LastOfType | OnlyOfType | Empty | Root | Scope | Checked | Enabled | Disabled | ReadOnly | ReadWrite | PlaceholderShown | Valid | Invalid
+						| Host(_) | HostContext(_)):
 						return false;
 					default:
 				}
@@ -251,6 +282,9 @@ enum CssPseudoClass {
 	// (:current, :playing...) and those not evaluated (:in-range, :modal...);
 	// name: lowercase
 	Never(name:String);
+	// shadow host selectors (CSS Scoping 1): :host / :host(<compound>) and :host-context(<compound>)
+	Host(selector:Null<CssSelector>);
+	HostContext(selector:CssSelector);
 }
 
 enum CssPseudoElement {
@@ -266,9 +300,9 @@ enum CssPseudoElement {
 	// CSS GCPM's
 	FootnoteCall;
 	FootnoteMarker;
-	// shadow trees': parsed, never matching
-	Slotted(list:Array<CssSelector>);
-	Part(names:Array<String>);
+	// shadow trees': ::slotted(<compound>)[::sub] and ::part(<ident>+)[(:pseudo)*][::sub]
+	Slotted(selector:CssSelector, ?sub:Null<CssPseudoElement>);
+	Part(names:Array<String>, ?pseudos:Null<Array<CssPseudoClass>>, ?sub:Null<CssPseudoElement>);
 	BeforeMarker;
 	AfterMarker;
 }

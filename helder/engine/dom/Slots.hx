@@ -15,7 +15,7 @@ class Slots implements ShadowHooks {
 	static function use()
 		if (Node.shadows == null) Node.shadows = instance = new Slots();
 
-	static inline function isSlot(n:Node):Bool
+	public static inline function isSlot(n:Node):Bool
 		return n.nodeType == Node.ELEMENT_NODE && (cast n : Element).localName == "slot" && (cast n : Element).namespaceURI == Namespaces.HTML;
 
 	static inline function isSlottable(n:Node):Bool
@@ -29,12 +29,104 @@ class Slots implements ShadowHooks {
 	static inline function peek(n:Node):Null<Slotting>
 		return n.rare == null ? null : n.rare.slotting;
 
-	static inline function shadowOf(n:Node):Null<ShadowRoot>
+	public static inline function shadowOf(n:Node):Null<ShadowRoot>
 		return n.nodeType == Node.ELEMENT_NODE && n.rare != null ? n.rare.shadow : null;
 
-	static function rootShadow(n:Node):Null<ShadowRoot> {
+	public static function rootShadow(n:Node):Null<ShadowRoot> {
+		if (Node.shadows == null) return null;
 		var r = n.root();
 		return r.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast r : DocumentFragment).isShadow ? cast r : null;
+	}
+
+	// if n is a ShadowRoot, returns its host Element; else null
+	public static inline function hostOf(n:Node):Null<Element>
+		return n.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast n : DocumentFragment).isShadow ? (cast n : DocumentFragment).host : null;
+
+	// next node in tree order within root
+	public static inline function nextIn(n:Node, root:Node):Null<Node>
+		return Node.following(n, root);
+
+	// the <slot> element n is assigned to (regardless of open/closed shadow mode)
+	public static inline function assignedSlot(n:Node):Null<Element>
+		return Node.shadows == null ? null : peek(n)?.slot;
+
+	// shadow tree nesting depth (0 in light DOM / Document, 1 in top-level shadow root, etc.)
+	public static function treeDepth(n:Node):Int {
+		if (Node.shadows == null) return 0;
+		var depth = 0;
+		var r = n.root();
+		while (r.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast r : DocumentFragment).isShadow) {
+			depth++;
+			var h = (cast r : DocumentFragment).host;
+			if (h == null) break;
+			r = h.root();
+		}
+		return depth;
+	}
+
+	// flat-tree parent of n (fast path: n.parentNode when no shadow roots exist)
+	public static function flatParent(n:Node):Null<Node> {
+		if (Node.shadows == null) return n.parentNode;
+		var p = n.parentNode;
+		if (p == null) {
+			if (n.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast n : DocumentFragment).isShadow) return (cast n : DocumentFragment).host;
+			return null;
+		}
+		if (p.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast p : DocumentFragment).isShadow) return (cast p : DocumentFragment).host;
+		if (shadowOf(p) != null) return peek(n)?.slot;
+		if (isSlot(p) && rootShadow(p) != null) {
+			var a = peek(p)?.assigned;
+			return a != null && a.length > 0 ? null : p;
+		}
+		return p;
+	}
+
+	public static inline function flatParentElement(n:Node):Null<Element> {
+		var p = flatParent(n);
+		return p != null && p.nodeType == Node.ELEMENT_NODE ? cast p : null;
+	}
+
+	// if el is a shadow-tree <slot> with assigned nodes, returns that array (no allocation); else null
+	public static inline function flatSlotNodes(el:Element):Null<Array<Node>> {
+		if (Node.shadows == null || !isSlot(el)) return null;
+		var a = peek(el)?.assigned;
+		return a != null && a.length > 0 && rootShadow(el) != null ? a : null;
+	}
+
+	// first flat child for nodes where flatSlotNodes(n) is null (shadow host -> shadowRoot.firstChild, else n.firstChild)
+	public static inline function flatFirstChild(n:Node):Null<Node> {
+		if (Node.shadows == null) return n.firstChild;
+		var sr = shadowOf(n);
+		return sr != null ? sr.firstChild : n.firstChild;
+	}
+
+	// visit each direct flat child of n without allocating
+	public static inline function eachFlatChild(n:Node, fn:Node->Void) {
+		if (Node.shadows == null) {
+			var c = n.firstChild;
+			while (c != null) {
+				fn(c);
+				c = c.nextSibling;
+			}
+		} else {
+			var slotted = n.nodeType == Node.ELEMENT_NODE ? flatSlotNodes(cast n) : null;
+			if (slotted != null) {
+				for (c in slotted) fn(c);
+			} else {
+				var c = flatFirstChild(n);
+				while (c != null) {
+					fn(c);
+					c = c.nextSibling;
+				}
+			}
+		}
+	}
+
+	// collect direct flat children of n
+	public static function flatChildren(n:Node):Array<Node> {
+		var out:Array<Node> = [];
+		eachFlatChild(n, c -> out.push(c));
+		return out;
 	}
 
 	// (a slot's name, a slottable's: their attribute's value, else "")
@@ -108,6 +200,7 @@ class Slots implements ShadowHooks {
 		d.assigned = list;
 		for (n in was) if (peek(n)?.slot == slot && !list.contains(n)) peek(n).slot = null;
 		for (n in list) data(n).slot = slot;
+		slot.doc.bumpShadow();
 	}
 
 	// every slot of root's tree assigned again
@@ -149,22 +242,47 @@ class Slots implements ShadowHooks {
 		assignTree(slot.root());
 	}
 
+	static function touchesStyle(node:Node, parent:Node):Bool {
+		if (parent.nodeType == Node.ELEMENT_NODE && (cast parent : Element).localName == "style") return true;
+		var n:Null<Node> = node;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE) {
+				var ln = (cast n : Element).localName;
+				if (ln == "style" || ln == "link") return true;
+			}
+			n = Node.following(n, node);
+		}
+		return false;
+	}
+
 	public function inserted(node:Node, parent:Node) {
 		var shadow = shadowOf(parent);
 		if (shadow != null && shadow.slotAssignment == "named" && isSlottable(node)) assignSlot(node);
-		if (isSlot(parent) && assigned(cast parent).length == 0 && rootShadow(parent) != null) MutationObserver.signal(cast parent);
+		if (isSlot(parent) && assigned(cast parent).length == 0 && rootShadow(parent) != null) {
+			MutationObserver.signal(cast parent);
+			parent.doc.bumpShadow();
+		}
 		var root = rootShadow(parent);
-		if (root != null && hasSlot(node)) assignTree(root);
+		if (root != null) {
+			if (hasSlot(node)) assignTree(root);
+			if (touchesStyle(node, parent)) parent.doc.bumpSheets();
+		}
 	}
 
 	public function removed(node:Node, parent:Node) {
+		var f = parent.doc.focused;
+		if (f != null && Node.shadowIncludingAncestor(node, f)) parent.doc.moveFocus(null, false, false);
 		var slot = peek(node)?.slot;
 		if (slot != null) assign(slot);
-		if (isSlot(parent) && assigned(cast parent).length == 0 && rootShadow(parent) != null) MutationObserver.signal(cast parent);
+		if (isSlot(parent) && assigned(cast parent).length == 0 && rootShadow(parent) != null) {
+			MutationObserver.signal(cast parent);
+			parent.doc.bumpShadow();
+		}
 		if (hasSlot(node)) {
 			assignTree(parent.root());
 			assignTree(node);
 		}
+		if (rootShadow(parent) != null && touchesStyle(node, parent)) parent.doc.bumpSheets();
 	}
 
 	public function attributeChanged(el:Element, name:String, namespace:Null<String>, old:Null<String>, value:Null<String>) {
@@ -196,7 +314,7 @@ class Slots implements ShadowHooks {
 	// (a clonable shadow root cloned with its host)
 	public function cloned(from:Element, copy:Element, document:Document) {
 		var shadow = shadowOf(from);
-		if (shadow == null || !shadow.clonable) return;
+		if (shadow == null || !shadow.clonable || shadow.isUserAgent) return;
 		var s = copy.attachShadow({mode: shadow.mode, delegatesFocus: shadow.delegatesFocus, slotAssignment: shadow.slotAssignment, clonable: true,
 			serializable: shadow.serializable});
 		s.declarative = shadow.declarative;

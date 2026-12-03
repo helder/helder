@@ -78,10 +78,14 @@ class DocumentAccess {
 			here = a.children;
 		}
 		var named = inName || role != null && named(aria);
-		var c = el.firstChild;
-		while (c != null) {
-			walk(c, here, out, named);
-			c = c.nextSibling;
+		if (DomNode.shadows == null) {
+			var c = el.firstChild;
+			while (c != null) {
+				walk(c, here, out, named);
+				c = c.nextSibling;
+			}
+		} else {
+			helder.engine.dom.Slots.eachFlatChild(el, c -> walk(c, here, out, named));
 		}
 	}
 

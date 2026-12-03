@@ -78,8 +78,8 @@ class Transitions implements DocumentView.DocumentMotion {
 	function inherit(el:Element, s:BoxStyle):BoxStyle {
 		var css = s.css;
 		if (css == null || s.anonymous) return s;
-		var p = el.parentElement;
-		while (p != null && !passing.exists(p)) p = p.parentElement;
+		var p = helder.engine.dom.Node.shadows == null ? el.parentElement : helder.engine.dom.Slots.flatParentElement(el);
+		while (p != null && !passing.exists(p)) p = helder.engine.dom.Node.shadows == null ? p.parentElement : helder.engine.dom.Slots.flatParentElement(p);
 		if (p == null) return s;
 		var from = passing.get(p), target = running.get(p);
 		if (target == null) return s;

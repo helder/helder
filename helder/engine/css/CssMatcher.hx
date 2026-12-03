@@ -4,10 +4,12 @@ import helder.core.css.Css;
 
 import helder.engine.css.CssSelector;
 import helder.engine.dom.Document;
+import helder.engine.dom.DocumentFragment;
 import helder.engine.dom.Element;
 import helder.engine.dom.ElementState;
 import helder.engine.dom.HTMLOptionElement;
 import helder.engine.dom.Node;
+import helder.engine.dom.Slots;
 
 using StringTools;
 
@@ -23,14 +25,19 @@ class CssMatcher {
 
 	// scope: what :scope is (null: the root element)
 	// cache: :has()'s results kept while the tree does not change (a style pass's)
-	public static function matches(s:CssSelector, el:Element, ?scope:Element, ?cache:CssHasCache):Bool
-		return complex(s, s.compounds.length - 1, el, null, scope, cache);
+	// host: when matching a shadow tree's stylesheet, that shadow root's host (featureless)
+	public static function matches(s:CssSelector, el:Element, ?scope:Element, ?cache:CssHasCache, ?host:Element):Bool
+		return complex(s, s.compounds.length - 1, el, null, scope, cache, host);
 
-	public static function matchesAny(list:Array<CssSelector>, el:Element, ?scope:Element, ?cache:CssHasCache):Bool {
+	public static function matchesAny(list:Array<CssSelector>, el:Element, ?scope:Element, ?cache:CssHasCache, ?host:Element):Bool {
 		for (s in list)
-			if (matches(s, el, scope, cache)) return true;
+			if (matches(s, el, scope, cache, host)) return true;
 		return false;
 	}
+
+	// Match a single pseudo-class against an element (used for ::part() trailing pseudo-classes)
+	public static function matchesPseudo(p:CssPseudoClass, el:Element, ?scope:Element, ?cache:CssHasCache, ?host:Element):Bool
+		return pseudo(p, el, scope, cache, host);
 
 	// the elements under root (itself not) any of list matches, in document order
 	public static function query(list:Array<CssSelector>, root:Node, ?scope:Element, ?cache:CssHasCache):Array<Element> {
@@ -54,34 +61,81 @@ class CssMatcher {
 		return null;
 	}
 
+	// (parent element within the shadow scope: direct shadow-root children reach host; host stops at null)
+	static inline function scopeParent(el:Element, host:Null<Element>):Null<Element> {
+		if (host == null) return el.parentElement;
+		if (el == host) return null;
+		var p = el.parentElement;
+		if (p != null) return p;
+		var pn = el.parentNode;
+		if (pn != null && Slots.hostOf(pn) == host) return host;
+		return null;
+	}
+
 	// (compound k matched on el, then the combinators left of it; anchor:
 	// a relative selector's, :has()'s element, which its lead combinator
 	// relates the leftmost compound to)
-	static function complex(s:CssSelector, k:Int, el:Element, anchor:Null<Element>, scope:Null<Element>, cache:Null<CssHasCache>):Bool {
-		if (!compound(s.compounds[k], el, scope, cache)) return false;
+	static function complex(s:CssSelector, k:Int, el:Element, anchor:Null<Element>, scope:Null<Element>, cache:Null<CssHasCache>,
+			host:Null<Element>):Bool {
+		if (host != null && el == host) {
+			if (!hostCompound(s.compounds[k], el, scope, cache, host)) return false;
+		} else {
+			if (!compound(s.compounds[k], el, scope, cache, host)) return false;
+		}
 		if (k == 0) return anchor == null || related(s.relative ?? Descendant, anchor, el);
+		if (host != null && el == host) return false;
 		switch s.combinators[k - 1] {
 			case Child:
-				var p = el.parentElement;
-				return p != null && complex(s, k - 1, p, anchor, scope, cache);
+				var p = scopeParent(el, host);
+				return p != null && complex(s, k - 1, p, anchor, scope, cache, host);
 			case Descendant:
-				var p = el.parentElement;
+				var p = scopeParent(el, host);
 				while (p != null) {
-					if (complex(s, k - 1, p, anchor, scope, cache)) return true;
-					p = p.parentElement;
+					if (complex(s, k - 1, p, anchor, scope, cache, host)) return true;
+					p = scopeParent(p, host);
 				}
 				return false;
 			case NextSibling:
 				var p = el.previousElementSibling;
-				return p != null && complex(s, k - 1, p, anchor, scope, cache);
+				return p != null && complex(s, k - 1, p, anchor, scope, cache, host);
 			case SubsequentSibling:
 				var p = el.previousElementSibling;
 				while (p != null) {
-					if (complex(s, k - 1, p, anchor, scope, cache)) return true;
+					if (complex(s, k - 1, p, anchor, scope, cache, host)) return true;
 					p = p.previousElementSibling;
 				}
 				return false;
 		}
+	}
+
+	// Featureless shadow host matching (CSS Scoping 1 §3.1.1): only :host, :host(), :host-context(), and :is()/:where() containing them match
+	static function hostCompound(c:CssCompound, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Element):Bool {
+		if (c.length == 0) return false;
+		for (s in c)
+			if (!hostSimple(s, el, scope, cache, host)) return false;
+		return true;
+	}
+
+	static function hostSimple(s:CssSimple, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Element):Bool
+		return switch s {
+			case Pseudo(Host(sel)):
+				sel == null || compound(sel.compounds[0], el, scope, cache, null);
+			case Pseudo(HostContext(sel)):
+				hostContext(sel, el, scope, cache);
+			case Pseudo(Is(l) | Where(l)):
+				for (x in l)
+					if (complex(x, x.compounds.length - 1, el, null, scope, cache, host)) return true;
+				false;
+			default: false;
+		}
+
+	static function hostContext(sel:CssSelector, host:Element, scope:Null<Element>, cache:Null<CssHasCache>):Bool {
+		var n:Null<Node> = host;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE && compound(sel.compounds[0], cast n, scope, cache, null)) return true;
+			n = @:privateAccess n.shadowIncludingParent();
+		}
+		return false;
 	}
 
 	// (b is to a as the combinator says: a child, descendant, next or later sibling)
@@ -101,9 +155,9 @@ class CssMatcher {
 				p == a;
 		}
 
-	static function compound(c:CssCompound, el:Element, scope:Null<Element>, cache:Null<CssHasCache>):Bool {
+	static function compound(c:CssCompound, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Null<Element>):Bool {
 		for (s in c)
-			if (!simple(s, el, scope, cache)) return false;
+			if (!simple(s, el, scope, cache, host)) return false;
 		return true;
 	}
 
@@ -128,7 +182,7 @@ class CssMatcher {
 			case Uri(u): uri == u;
 		}
 
-	static function simple(s:CssSimple, el:Element, scope:Null<Element>, cache:Null<CssHasCache>):Bool
+	static function simple(s:CssSimple, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Null<Element>):Bool
 		return switch s {
 			case Type(name, ns):
 				namespaced(ns, el.namespaceURI) && (htmlNames(el) ? Css.lower(name) == el.localName : name == el.localName);
@@ -143,7 +197,7 @@ class CssMatcher {
 			case Attribute(name, ns, op, value, sensitivity):
 				attribute(el, name, ns, op, value, sensitivity);
 			case Pseudo(p):
-				pseudo(p, el, scope, cache);
+				pseudo(p, el, scope, cache, host);
 		}
 
 	static function attribute(el:Element, name:String, ns:CssNamespace, op:CssAttributeOp, value:String, sensitivity:CssSensitivity):Bool {
@@ -211,13 +265,13 @@ class CssMatcher {
 		return false;
 	}
 
-	static function pseudo(p:CssPseudoClass, el:Element, scope:Null<Element>, cache:Null<CssHasCache>):Bool
+	static function pseudo(p:CssPseudoClass, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Null<Element>):Bool
 		return switch p {
-			case Is(l) | Where(l): matchesAny(l, el, scope, cache);
-			case Not(l): !matchesAny(l, el, scope, cache);
-			case Has(l): has(l, el, scope, cache);
-			case NthChild(anb, of): (of == null || matchesAny(of, el, scope, cache)) && anb.matches(position(el, false, e -> of == null || matchesAny(of, e, scope, cache)));
-			case NthLastChild(anb, of): (of == null || matchesAny(of, el, scope, cache)) && anb.matches(position(el, true, e -> of == null || matchesAny(of, e, scope, cache)));
+			case Is(l) | Where(l): matchesAny(l, el, scope, cache, host);
+			case Not(l): !matchesAny(l, el, scope, cache, host);
+			case Has(l): has(l, el, scope, cache, host);
+			case NthChild(anb, of): (of == null || matchesAny(of, el, scope, cache, host)) && anb.matches(position(el, false, e -> of == null || matchesAny(of, e, scope, cache, host)));
+			case NthLastChild(anb, of): (of == null || matchesAny(of, el, scope, cache, host)) && anb.matches(position(el, true, e -> of == null || matchesAny(of, e, scope, cache, host)));
 			case NthOfType(anb): anb.matches(position(el, false, e -> sameType(e, el)));
 			case NthLastOfType(anb): anb.matches(position(el, true, e -> sameType(e, el)));
 			case FirstChild: el.previousElementSibling == null;
@@ -246,22 +300,22 @@ class CssMatcher {
 			case Valid: requirable(el) && !invalid(el);
 			case Invalid: requirable(el) && invalid(el);
 			case State(bits, _): (el.state & bits) != 0;
-			case Never(_): false;
+			case Never(_) | Host(_) | HostContext(_): false;
 		}
 
 	// (:has(): an element its relative selectors reach from el matches)
-	static function has(list:Array<CssSelector>, el:Element, scope:Null<Element>, cache:Null<CssHasCache>):Bool {
+	static function has(list:Array<CssSelector>, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Null<Element>):Bool {
 		if (cache != null) {
 			var known = cache.get(el, list);
 			if (known != null) return known;
-			var r = hasOf(list, el, scope, cache);
+			var r = hasOf(list, el, scope, cache, host);
 			cache.set(el, list, r);
 			return r;
 		}
-		return hasOf(list, el, scope, cache);
+		return hasOf(list, el, scope, cache, host);
 	}
 
-	static function hasOf(list:Array<CssSelector>, el:Element, scope:Null<Element>, cache:Null<CssHasCache>):Bool {
+	static function hasOf(list:Array<CssSelector>, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Null<Element>):Bool {
 		for (s in list) {
 			var last = s.compounds.length - 1;
 			// (descendants for > and space, later siblings and theirs for + and ~)
@@ -270,7 +324,7 @@ class CssMatcher {
 			if (root == null) continue;
 			var n = sibling ? el.nextSibling : el.firstChild;
 			while (n != null) {
-				if (n.nodeType == Node.ELEMENT_NODE && complex(s, last, cast n, el, scope, cache)) return true;
+				if (n.nodeType == Node.ELEMENT_NODE && complex(s, last, cast n, el, scope, cache, host)) return true;
 				n = next(n, root);
 			}
 		}
@@ -307,13 +361,13 @@ class CssMatcher {
 	static function link(el:Element):Bool
 		return (html(el, "a") || html(el, "area")) && el.getAttributeNS(null, "href") != null;
 
-	// (the element's language: the nearest xml:lang, or an HTML element's lang)
+	// (the element's language: the nearest xml:lang, or an HTML element's lang along the flat tree)
 	static function lang(el:Element, ranges:Array<String>):Bool {
-		var e = el, value:Null<String> = null;
+		var e:Null<Element> = el, value:Null<String> = null;
 		while (e != null && value == null) {
 			value = e.getAttributeNS(XML, "lang");
 			if (value == null && e.namespaceURI == HTML) value = e.getAttributeNS(null, "lang");
-			e = e.parentElement;
+			e = Node.shadows == null ? e.parentElement : Slots.flatParentElement(e);
 		}
 		if (value == null) return false;
 		var tag = Css.lower(value).split("-");
@@ -345,9 +399,9 @@ class CssMatcher {
 		return true;
 	}
 
-	// (true: right to left, by the nearest dir attribute of ltr or rtl; auto and none: left to right)
+	// (true: right to left, by the nearest dir attribute of ltr or rtl along the flat tree; auto and none: left to right)
 	static function direction(el:Element):Bool {
-		var e = el;
+		var e:Null<Element> = el;
 		while (e != null) {
 			var d = e.namespaceURI == HTML ? e.getAttributeNS(null, "dir") : null;
 			if (d != null) {
@@ -355,7 +409,7 @@ class CssMatcher {
 				if (v == "rtl") return true;
 				if (v == "ltr") return false;
 			}
-			e = e.parentElement;
+			e = Node.shadows == null ? e.parentElement : Slots.flatParentElement(e);
 		}
 		return false;
 	}

@@ -2,9 +2,11 @@ package helder.engine.css;
 
 import helder.engine.dom.CharacterData;
 import helder.engine.dom.Document;
+import helder.engine.dom.DocumentFragment;
 import helder.engine.dom.DomObserver;
 import helder.engine.dom.Element;
 import helder.engine.dom.Node;
+import helder.engine.dom.Slots;
 
 using StringTools;
 
@@ -44,22 +46,40 @@ class CssRestyle implements DomObserver {
 	// whether el may need its style made again
 	public function isMarked(el:Element):Bool {
 		if (all || self.exists(el)) return true;
-		var e:Null<Element> = el;
-		while (e != null) {
-			if (subtrees.exists(e)) return true;
-			e = e.parentElement;
+		var n:Null<Node> = el;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE && subtrees.exists(cast n)) return true;
+			n = Node.shadows == null ? n.parentElement : @:privateAccess n.shadowIncludingParent();
 		}
 		return false;
 	}
 
-	// the marked elements in the document, in tree order
+	// the marked elements in the document (including shadow trees), in tree order
 	public function marked():Array<Element> {
-		var out = [], n:Null<Node> = document.documentElement;
-		while (n != null) {
-			if (n.nodeType == Node.ELEMENT_NODE && isMarked(cast n)) out.push(cast n);
-			n = next(n);
+		var out = [];
+		if (Node.shadows == null) {
+			var n:Null<Node> = document.documentElement;
+			while (n != null) {
+				if (n.nodeType == Node.ELEMENT_NODE && isMarked(cast n)) out.push(cast n);
+				n = next(n);
+			}
+		} else if (document.documentElement != null) {
+			collectMarked(document.documentElement, out);
 		}
 		return out;
+	}
+
+	function collectMarked(root:Node, out:Array<Element>) {
+		var n:Null<Node> = root;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE) {
+				var el:Element = cast n;
+				if (isMarked(el)) out.push(el);
+				var sr = Slots.shadowOf(el);
+				if (sr != null && sr.firstChild != null) collectMarked(sr, out);
+			}
+			n = n == root && n.firstChild == null ? null : within(n, root);
+		}
 	}
 
 	// The marked elements as the marks have them, not reading the whole
@@ -73,17 +93,26 @@ class CssRestyle implements DomObserver {
 			seen.set(el, true);
 			out.push(el);
 		}
-		for (root in subtrees.keys()) {
-			var n:Null<Node> = root;
-			while (n != null) {
-				if (n.nodeType == Node.ELEMENT_NODE && !seen.exists(cast n)) {
-					seen.set(cast n, true);
-					out.push(cast n);
-				}
-				n = n == root && n.firstChild == null ? null : within(n, root);
-			}
-		}
+		for (root in subtrees.keys()) collectSubtree(root, seen, out);
 		return out;
+	}
+
+	static function collectSubtree(root:Node, seen:haxe.ds.ObjectMap<Element, Bool>, out:Array<Element>) {
+		var n:Null<Node> = root;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE) {
+				var el:Element = cast n;
+				if (!seen.exists(el)) {
+					seen.set(el, true);
+					out.push(el);
+				}
+				if (Node.shadows != null) {
+					var sr = Slots.shadowOf(el);
+					if (sr != null && sr.firstChild != null) collectSubtree(sr, seen, out);
+				}
+			}
+			n = n == root && n.firstChild == null ? null : within(n, root);
+		}
 	}
 
 	// (the node after n in tree order, inside root; null past it)
@@ -124,6 +153,7 @@ class CssRestyle implements DomObserver {
 			if (value != null) f |= sets.forId(value, el, old);
 		}
 		f |= sets.forAttribute(localName, el);
+		if (Node.shadows != null && namespace == null && (localName == "slot" || localName == "name" || localName == "exportparts")) f |= CssInvalidation.SUBTREE;
 		apply(el, f);
 	}
 

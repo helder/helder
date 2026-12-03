@@ -18,7 +18,12 @@ class ShadowRoot extends DocumentFragment {
 	public var slotAssignment(default, null):String;
 	public var clonable(default, null):Bool;
 	public var serializable(default, null):Bool;
+	// true for internal user-agent shadow roots (closed, never exposed to author JS / serialization / cloning)
+	public var isUserAgent(default, null):Bool = false;
 	public var innerHTML(get, set):String;
+	public var activeElement(get, never):Null<Element>;
+	// Constructable stylesheets adopted by this shadow root (CssSheet or StyleSheetData)
+	public var adoptedStyleSheets(default, set):Array<Dynamic> = [];
 
 	// (the parser's: made by a <template shadowrootmode>, replaced by an attachShadow of its mode)
 	var declarative = false;
@@ -33,6 +38,22 @@ class ShadowRoot extends DocumentFragment {
 		slotAssignment = init.slotAssignment ?? "named";
 		clonable = init.clonable == true;
 		serializable = init.serializable == true;
+	}
+
+	function set_adoptedStyleSheets(v:Array<Dynamic>):Array<Dynamic> {
+		adoptedStyleSheets = v ?? [];
+		doc.bumpSheets();
+		return adoptedStyleSheets;
+	}
+
+	// DocumentOrShadowRoot's activeElement: the focused element retargeted against this shadow root, or null if outside
+	function get_activeElement():Null<Element> {
+		var f = doc.focused;
+		if (f == null || !f.isConnected) return null;
+		var c:Null<EventTarget> = Node.retarget(f, this);
+		if (c == null || !Std.isOfType(c, Node)) return null;
+		var n:Node = cast c;
+		return n.nodeType == Node.ELEMENT_NODE && n.root() == this ? cast n : null;
 	}
 
 	// (the host, unless the event is not composed and started in this tree)
@@ -53,5 +74,41 @@ class ShadowRoot extends DocumentFragment {
 	function set_innerHTML(v:String):String {
 		Node.replaceAll(TreeBuilder.fragment(v, host, null), this);
 		return v;
+	}
+}
+
+// Constructable stylesheet backing shared between DOM, CSS, and JS bindings
+// without coupling helder.engine.dom to helder.engine.css.
+class StyleSheetData {
+	public static var globalVersion:Int = 0;
+
+	public var cssText:String = "";
+	public var version:Int = 0;
+	public var disabled:Bool = false;
+	public var media:String = "";
+	public var ownerDocument:Null<Document> = null;
+	// Cached parsed CssSheet (owned by helder.engine.css)
+	public var parsed:Null<Dynamic> = null;
+	public var parsedVersion:Int = -1;
+
+	public function new(?ownerDocument:Document, ?media:String, disabled = false) {
+		this.ownerDocument = ownerDocument;
+		this.media = media ?? "";
+		this.disabled = disabled;
+	}
+
+	public function replace(text:String) {
+		cssText = text;
+		version++;
+		globalVersion++;
+		if (ownerDocument != null) ownerDocument.bumpSheets();
+	}
+
+	public function setDisabled(v:Bool) {
+		if (disabled == v) return;
+		disabled = v;
+		version++;
+		globalVersion++;
+		if (ownerDocument != null) ownerDocument.bumpSheets();
 	}
 }

@@ -7,6 +7,7 @@ import helder.engine.css.CssTerm;
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
 import helder.engine.dom.Node;
+import helder.engine.dom.Slots;
 import helder.engine.dom.Text;
 import helder.engine.ui.flow.Contexts;
 
@@ -158,11 +159,17 @@ class BoxTree {
 		var e:Null<Node> = n;
 		while (e != null) {
 			if (e.nodeType == Node.ELEMENT_NODE && early.exists(cast e)) return false;
-			e = e.parentNode;
+			e = Node.shadows == null ? e.parentNode : Slots.flatParent(e);
 		}
 		for (p in unbuilt) {
 			var from = rests.get(p).from;
-			if (from != null) return n == from || from.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING != 0;
+			if (from != null) {
+				if (Node.shadows == null) return n == from || from.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING != 0;
+				var cmp:Null<Node> = n;
+				var fromRoot = from.getRootNode();
+				while (cmp != null && cmp.getRootNode() != fromRoot) cmp = Slots.flatParent(cmp);
+				return cmp != null && (cmp == from || from.compareDocumentPosition(cmp) & Node.DOCUMENT_POSITION_FOLLOWING != 0);
+			}
 		}
 		return false;
 	}
@@ -199,14 +206,27 @@ class BoxTree {
 		// first frame (a browser's toolbar, last in a long document), not once the making gets there)
 		if (!scanned.exists(el)) {
 			scanned.set(el, true);
-			var n = from, was = budget;
+			var was = budget;
 			budget = -1;
-			while (n != null) {
-				if (n.nodeType == Node.ELEMENT_NODE && style(cast n).position == "fixed") {
-					early.set(cast n, true);
-					generate(cast n, out);
+			var slotted = Node.shadows == null ? null : Slots.flatSlotNodes(el);
+			if (slotted != null) {
+				var i = from == null ? slotted.length : slotted.indexOf(from);
+				if (i >= 0) while (i < slotted.length) {
+					var n = slotted[i++];
+					if (n.nodeType == Node.ELEMENT_NODE && style(cast n).position == "fixed") {
+						early.set(cast n, true);
+						generate(cast n, out);
+					}
 				}
-				n = n.nextSibling;
+			} else {
+				var n = from;
+				while (n != null) {
+					if (n.nodeType == Node.ELEMENT_NODE && style(cast n).position == "fixed") {
+						early.set(cast n, true);
+						generate(cast n, out);
+					}
+					n = n.nextSibling;
+				}
 			}
 			budget = was;
 		}
@@ -493,8 +513,10 @@ class BoxTree {
 			case _:
 		}
 		// (an svg element in HTML, outermost: a replaced element, SVG 2 §5.1)
-		if (el.namespaceURI == SVG && el.localName == "svg" && (el.parentElement == null || el.parentElement.namespaceURI != SVG))
-			return inlineLevel ? InlineReplaced : BlockReplaced;
+		if (el.namespaceURI == SVG && el.localName == "svg") {
+			var pe = Node.shadows == null ? el.parentElement : Slots.flatParentElement(el);
+			if (pe == null || pe.namespaceURI != SVG) return inlineLevel ? InlineReplaced : BlockReplaced;
+		}
 		return switch s.inner {
 			case BoxStyle.TABLE | BoxStyle.FLEX | BoxStyle.GRID | BoxStyle.TABLE_PART: Container;
 			case BoxStyle.FLOW_ROOT if (inlineLevel): InlineBlock;
@@ -507,32 +529,68 @@ class BoxTree {
 	// can stop past the budget (a placeholder for the rest); resuming: from from on, its ::before made
 	function contents(el:Element, s:BoxStyle, out:Array<Box>, plain = false, ?from:Node, resuming = false) {
 		if (!resuming) pseudo(el, "before", out);
-		var n = resuming ? from : el.firstChild;
-		while (n != null) {
-			if (plain && budget >= 0 && count >= budget && before(n)) {
-				stop(el, s, n, out);
-				return;
+		var slotted = Node.shadows == null ? null : Slots.flatSlotNodes(el);
+		if (slotted != null) {
+			var i = 0;
+			if (resuming) {
+				if (from == null) i = slotted.length else {
+					i = slotted.indexOf(from);
+					if (i < 0) i = slotted.length;
+				}
 			}
-			chain = plain;
-			switch n.nodeType {
-				case Node.ELEMENT_NODE if (early.exists(cast n)):
-				case Node.ELEMENT_NODE:
-					generate(cast n, out);
-					// (stopped in it: the rest of these children too)
-					if (stopped) {
-						stop(el, s, n.nextSibling, out);
-						return;
-					}
-				case Node.TEXT_NODE | Node.CDATA_SECTION_NODE:
-					var t:Text = cast n;
-					if (t.data.length > 0) {
-						var b = make(Text, s, t);
-						b.text = t.data;
-						out.push(b);
-					}
-				case _:
+			while (i < slotted.length) {
+				var n = slotted[i++];
+				if (plain && budget >= 0 && count >= budget && before(n)) {
+					stop(el, s, n, out);
+					return;
+				}
+				chain = plain;
+				switch n.nodeType {
+					case Node.ELEMENT_NODE if (early.exists(cast n)):
+					case Node.ELEMENT_NODE:
+						generate(cast n, out);
+						if (stopped) {
+							stop(el, s, i < slotted.length ? slotted[i] : null, out);
+							return;
+						}
+					case Node.TEXT_NODE | Node.CDATA_SECTION_NODE:
+						var t:Text = cast n;
+						if (t.data.length > 0) {
+							var b = make(Text, s, t);
+							b.text = t.data;
+							out.push(b);
+						}
+					case _:
+				}
 			}
-			n = n.nextSibling;
+		} else {
+			var n = resuming ? from : (Node.shadows == null ? el.firstChild : Slots.flatFirstChild(el));
+			while (n != null) {
+				if (plain && budget >= 0 && count >= budget && before(n)) {
+					stop(el, s, n, out);
+					return;
+				}
+				chain = plain;
+				switch n.nodeType {
+					case Node.ELEMENT_NODE if (early.exists(cast n)):
+					case Node.ELEMENT_NODE:
+						generate(cast n, out);
+						// (stopped in it: the rest of these children too)
+						if (stopped) {
+							stop(el, s, n.nextSibling, out);
+							return;
+						}
+					case Node.TEXT_NODE | Node.CDATA_SECTION_NODE:
+						var t:Text = cast n;
+						if (t.data.length > 0) {
+							var b = make(Text, s, t);
+							b.text = t.data;
+							out.push(b);
+						}
+					case _:
+				}
+				n = n.nextSibling;
+			}
 		}
 		pseudo(el, "after", out);
 	}

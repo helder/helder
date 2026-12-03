@@ -17,7 +17,11 @@ function tests() {
 		test(":where() none, :nth-child(of) and :has() their arguments', pseudo-elements a type's", () -> equals([
 			for (s in [":where(#a) b", ":nth-child(2n of .a, #b)", "a::before", "a:before", ":has(> #a, .b)", "::slotted(.a)"])
 				spec(s)
-		], ["(0, 0, 1)", "(1, 1, 0)", "(0, 0, 2)", "(0, 0, 2)", "(1, 0, 0)", "(0, 0, 1)"]));
+		], ["(0, 0, 1)", "(1, 1, 0)", "(0, 0, 2)", "(0, 0, 2)", "(1, 0, 0)", "(0, 1, 1)"]));
+		test("CSS Scoping: :host, :host(), :host-context(), ::slotted(), ::part()", () -> equals([
+			for (s in [":host", ":host(.a)", ":host(#x.a)", ":host-context(div.theme)", "slot::slotted(span.x)", "my-el::part(btn):hover", "my-el::part(a b)::before"])
+				spec(s)
+		], ["(0, 1, 0)", "(0, 2, 0)", "(1, 2, 0)", "(0, 2, 1)", "(0, 1, 3)", "(0, 1, 2)", "(0, 0, 3)"]));
 		test("compared as Ints", () -> {
 			var a = require(CssSelector.parse("#a"))[0].specificity, b = require(CssSelector.parse(".a.b.c.d"))[0].specificity;
 			assert(a.compare(b) > 0);

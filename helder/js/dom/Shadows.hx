@@ -7,6 +7,7 @@ import helder.engine.dom.MutationObserver;
 import helder.engine.dom.Node;
 import helder.engine.dom.Serializer;
 import helder.engine.dom.ShadowRoot;
+import helder.engine.dom.ShadowRoot.StyleSheetData;
 import helder.engine.dom.Slots;
 import helder.engine.dom.Text;
 import helder.engine.dom.TreeBuilder;
@@ -76,12 +77,7 @@ class Shadows {
 		attr(sr, "serializable", t -> root(t).serializable);
 		attr(sr, "host", t -> wrap(@:privateAccess root(t).host));
 		attr(sr, "innerHTML", t -> root(t).innerHTML, (t, v) -> root(t).innerHTML = v == null ? "" : str(v));
-		attr(sr, "activeElement", t -> {
-			var s = root(t), f = @:privateAccess s.doc.focused;
-			if (f == null) return null;
-			var r:Node = cast @:privateAccess Node.retarget(f, s);
-			return wrap(r.getRootNode() == s ? r : null);
-		});
+		attr(sr, "activeElement", t -> wrap(root(t).activeElement));
 		op(sr, "getHTML", 0, (t, a) -> html(root(t), arg(a, 0)));
 		op(sr, "setHTMLUnsafe", 1, (t, a) -> {
 			var s = root(t);
@@ -89,6 +85,41 @@ class Shadows {
 			return undef();
 		});
 		Events.handler(sr, "onslotchange", "slotchange");
+
+		if (!protos.exists("CSSStyleSheet")) {
+			var css = iface("CSSStyleSheet", null, 0, (a, nt) -> {
+				var d = dict(arg(a, 0));
+				var data = new StyleSheetData();
+				if (d != null) {
+					if (memberBool(d, "disabled")) data.setDisabled(true);
+					var m = member(d, "media");
+					if (!absent(m) && m != null) data.media = str(m);
+				}
+				var obj = new JsDom(protoFor(nt, "CSSStyleSheet"), data);
+				sheetWrappers.set(data, obj);
+				return obj;
+			});
+			op(css, "replaceSync", 1, (t, a) -> {
+				self(t, StyleSheetData).replace(str(a[0]));
+				return undef();
+			});
+			promiseOp(css, "replace", 1, (t, a) -> {
+				self(t, StyleSheetData).replace(str(a[0]));
+				return t;
+			});
+			attr(css, "disabled", t -> self(t, StyleSheetData).disabled, (t, v) -> self(t, StyleSheetData).setDisabled(bool(v)));
+			attr(css, "media", t -> self(t, StyleSheetData).media);
+		}
+		attr(sr, "adoptedStyleSheets", t -> array([for (s in root(t).adoptedStyleSheets) wrapSheet(cast s)]), (t, v) -> {
+			var items = [for (x in sequence(v)) (of(x, StyleSheetData, "CSSStyleSheet") : Dynamic)];
+			root(t).adoptedStyleSheets = items;
+		});
+		var docProto = proto("Document");
+		if (docProto != null) attr(docProto, "adoptedStyleSheets", t -> array([for (s in self(t, Document).adoptedStyleSheets) wrapSheet(cast s)]),
+			(t, v) -> {
+				var items = [for (x in sequence(v)) (of(x, StyleSheetData, "CSSStyleSheet") : Dynamic)];
+				self(t, Document).adoptedStyleSheets = items;
+			});
 
 		var slot = proto("HTMLSlotElement");
 		attr(slot, "name", t -> self(t, Element).getAttribute("name") ?? "", (t, v) -> self(t, Element).setAttribute("name", str(v)));
@@ -103,6 +134,14 @@ class Shadows {
 			Slots.assignManually(self(t, Element), nodes);
 			return undef();
 		});
+	}
+
+	static final sheetWrappers = new haxe.ds.ObjectMap<StyleSheetData, JsDom>();
+
+	static function wrapSheet(data:StyleSheetData):Dynamic {
+		var w = sheetWrappers.get(data);
+		if (w == null) sheetWrappers.set(data, w = new JsDom(proto("CSSStyleSheet"), data));
+		return w;
 	}
 
 	// (assignedNodes' and assignedElements': flatten, its slots' own in their place)

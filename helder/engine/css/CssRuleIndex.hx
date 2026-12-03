@@ -92,8 +92,8 @@ class CssRuleIndex<T> {
 		if (a != null) for (e in a) out.push(e);
 
 	// the entries whose selector matches el, in the order added, into out;
-	// bloom: el's ancestors (null: none checked); scope: :scope's element
-	public function matching(el:Element, out:Array<CssIndexed<T>>, ?bloom:CssBloom, ?scope:Element, ?cache:CssMatcher.CssHasCache) {
+	// bloom: el's ancestors (null: none checked); scope: :scope's element; host: shadow host when matching a shadow tree
+	public function matching(el:Element, out:Array<CssIndexed<T>>, ?bloom:CssBloom, ?scope:Element, ?cache:CssMatcher.CssHasCache, ?host:Element) {
 		scratch.resize(0);
 		candidates(el, scratch);
 		var from = out.length;
@@ -105,7 +105,7 @@ class CssRuleIndex<T> {
 				rejected++;
 				continue;
 			}
-			var yes = CssMatcher.matches(e.selector, el, scope, cache);
+			var yes = CssMatcher.matches(e.selector, el, scope, cache, host);
 			if (!e.selector.local) {
 				revalidate.push(e.selector);
 				revalidated.push(yes);

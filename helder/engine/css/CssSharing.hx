@@ -4,6 +4,8 @@ import helder.core.css.Css;
 
 import haxe.ds.ObjectMap;
 import helder.engine.dom.Element;
+import helder.engine.dom.Node;
+import helder.engine.dom.Slots;
 
 // The style-sharing cache, as Stylo's and WebKit's: recent elements whose
 // style (T: a cascade's CssStyle, a closed world's compiled one) a
@@ -62,8 +64,9 @@ class CssSharing<T> {
 	// the selectors that are not local (CssSelector.local) the recent element
 	// tried match it alike (Stylo's revalidation): every rule then matches
 	// both alike)
-	public function share(el:Element, parent:Null<T>, attribute:Null<String>, hintKey:String, sig:String):Null<CssShared<T>> {
-		var p = el.parentElement, cls = el.getAttributeNS(null, "class"), state = el.state;
+	public function share(el:Element, parent:Null<T>, attribute:Null<String>, hintKey:String, sig:String, ?host:Element):Null<CssShared<T>> {
+		var p = Node.shadows == null ? el.parentElement : Slots.flatParentElement(el);
+		var cls = el.getAttributeNS(null, "class"), state = el.state;
 		var rp = p == null ? null : twins.get(p) ?? p;
 		memo.resize(0);
 		memoed.resize(0);
@@ -71,15 +74,16 @@ class CssSharing<T> {
 			var c = candidates[k];
 			if (c.parent != parent || c.tag != el.localName || c.ns != el.namespaceURI || c.cls != cls || c.attribute != attribute || c.state != state
 				|| c.sig != sig || c.hints != hintKey) continue;
-			var cp = c.el.parentElement;
+			var cp = Node.shadows == null ? c.el.parentElement : Slots.flatParentElement(c.el);
 			if (cp != p && (cp == null ? null : twins.get(cp) ?? cp) != rp) continue;
-			if (!revalidates(c, el)) continue;
+			if (!revalidates(c, el, host)) continue;
 			if (k > 0) {
 				candidates.splice(k, 1);
 				candidates.unshift(c);
 			}
 			// (a twin is for its children's cousins: a leaf needs none; one given children later shares less, never wrongly)
-			if (el.firstElementChild != null) twins.set(el, twins.get(c.el) ?? c.el);
+			if (Node.shadows == null ? el.firstElementChild != null : (Slots.flatFirstChild(el) != null || Slots.flatSlotNodes(el) != null))
+				twins.set(el, twins.get(c.el) ?? c.el);
 			return c;
 		}
 		return null;
@@ -88,14 +92,14 @@ class CssSharing<T> {
 	// (the candidate's selectors that are not local match el as they matched
 	// it; each matched once on el however many candidates ask, those with
 	// :has() last, the costliest)
-	function revalidates(c:CssShared<T>, el:Element):Bool {
+	function revalidates(c:CssShared<T>, el:Element, host:Null<Element>):Bool {
 		for (pass in 0...2)
 			for (k in 0...c.reval.length) {
 				var sel = c.reval[k];
 				if ((pass == 1) != heavy(sel)) continue;
 				var i = memo.indexOf(sel), yes;
 				if (i >= 0) yes = memoed[i] else {
-					yes = CssMatcher.matches(sel, el, null, hasCache);
+					yes = CssMatcher.matches(sel, el, null, hasCache, host);
 					memo.push(sel);
 					memoed.push(yes);
 				}

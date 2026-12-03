@@ -341,6 +341,11 @@ private class Writer extends CssPackedWriter {
 				str(name);
 			case Never(name):
 				str(name);
+			case Host(sel):
+				bool(sel != null);
+				if (sel != null) selector(sel);
+			case HostContext(sel):
+				selector(sel);
 			case _:
 		}
 	}
@@ -348,8 +353,15 @@ private class Writer extends CssPackedWriter {
 	function pseudoElement(p:CssPseudoElement) {
 		uint(p.getIndex());
 		switch p {
-			case Slotted(l): list(l, selector);
-			case Part(names): list(names, str);
+			case Slotted(sel, sub):
+				selector(sel);
+				bool(sub != null);
+				if (sub != null) pseudoElement(sub);
+			case Part(names, pseudos, sub):
+				list(names, str);
+				nlist(pseudos, pseudoClass);
+				bool(sub != null);
+				if (sub != null) pseudoElement(sub);
 			case _:
 		}
 	}
@@ -695,6 +707,10 @@ private class Reader extends CssPacked {
 			case 34:
 				var bits = int();
 				CssPseudoClass.State(bits, str());
+			case 36:
+				CssPseudoClass.Host(bool() ? selector() : null);
+			case 37:
+				CssPseudoClass.HostContext(selector());
 			case _: CssPseudoClass.Never(str());
 		}
 
@@ -711,10 +727,15 @@ private class Reader extends CssPacked {
 			case 8: CssPseudoElement.FileSelectorButton;
 			case 9: CssPseudoElement.FootnoteCall;
 			case 10: CssPseudoElement.FootnoteMarker;
-			case 11: CssPseudoElement.Slotted(list(selector));
+			case 11:
+				var sel = selector();
+				CssPseudoElement.Slotted(sel, bool() ? pseudoElement() : null);
 			case 13: CssPseudoElement.BeforeMarker;
 			case 14: CssPseudoElement.AfterMarker;
-			case _: CssPseudoElement.Part(list(str));
+			case _:
+				var names = list(str);
+				var pseudos = nlist(pseudoClass);
+				CssPseudoElement.Part(names, pseudos, bool() ? pseudoElement() : null);
 		}
 
 	function media():CssMedia

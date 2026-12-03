@@ -42,6 +42,14 @@ class Document extends Node {
 	public var focused(default, null):Null<Element> = null;
 	// the focused element, else the body, else the document element (DocumentOrShadowRoot's activeElement)
 	public var activeElement(get, never):Null<Element>;
+	// Constructable stylesheets adopted by this document (CssSheet or StyleSheetData)
+	public var adoptedStyleSheets(default, set):Array<Dynamic> = [];
+	// Version counters bumped on adoptedStyleSheets / shadow attachment / slot assignment changes
+	public var sheetVersion(default, null):Int = 0;
+	public var shadowVersion(default, null):Int = 0;
+	// Tracked elements with :focus / :focus-within set (clears cleanly even after DOM removal)
+	var focusHosts:Array<Element> = [];
+	var focusWithin:Array<Element> = [];
 	// (its selection, made when first asked for: Selection)
 	var selection:Null<Selection> = null;
 	// (what shows it sets its own selection into the document's (a pointer's drag): Selection's, once made)
@@ -76,6 +84,18 @@ class Document extends Node {
 		contentType = "application/xml";
 	}
 
+	public inline function bumpSheets()
+		sheetVersion++;
+
+	public inline function bumpShadow()
+		shadowVersion++;
+
+	function set_adoptedStyleSheets(v:Array<Dynamic>):Array<Dynamic> {
+		adoptedStyleSheets = v ?? [];
+		sheetVersion++;
+		return adoptedStyleSheets;
+	}
+
 	static function html():Document {
 		var d = new Document();
 		d.isHTML = true;
@@ -107,8 +127,10 @@ class Document extends Node {
 		return selection ?? (selection = new Selection(this));
 
 	// (one in a shadow tree: its host here)
-	function get_activeElement():Null<Element>
-		return cast Node.retarget(focused ?? body ?? documentElement, this);
+	function get_activeElement():Null<Element> {
+		var f = focused != null && focused.isConnected ? focused : null;
+		return cast Node.retarget(f ?? body ?? documentElement, this);
+	}
 
 	// the focus update steps (HTML 6.6.4): the focus moved to el (null: the viewport), :focus,
 	// :focus-visible (visible: a key moved it) and :focus-within moved with it, the host told
@@ -117,36 +139,61 @@ class Document extends Node {
 	public function moveFocus(el:Null<Element>, visible:Bool, events:Bool) {
 		var was = focused;
 		if (was == el) return;
-		if (was != null) focusStates(was, false, false);
+		if (was != null) clearFocusStates();
 		focused = el;
 		if (host != null) host.focusMoved(was, el, visible);
 		if (events && was != null) focusEvents(was, "blur", "focusout", el);
 		// (a listener may have moved it on)
 		if (focused != el || el == null) return;
+		setFocusStates(el, visible);
 		if (events) focusEvents(el, "focus", "focusin", was);
-		if (focused == el) focusStates(el, true, visible);
 	}
 
-	// (a focus event at el, then its bubbling twin)
+	// (a focus event at el, then its bubbling twin; both composed per UI Events)
 	@:access(helder.engine.dom.Event)
 	@:access(helder.engine.dom.FocusEvent)
 	static function focusEvents(el:Element, type:String, twin:String, related:Null<Element>) {
 		var e = new FocusEvent(type);
 		e.relatedTarget = related;
+		e.composed = true;
 		fire(el, e);
 		e = new FocusEvent(twin);
 		e.relatedTarget = related;
 		e.bubbles = true;
+		e.composed = true;
 		fire(el, e);
 	}
 
-	// (:focus and :focus-visible on el, :focus-within on it and its ancestors)
-	static function focusStates(el:Element, on:Bool, visible:Bool) {
-		el.setState(ElementState.FOCUS | (on && !visible ? 0 : ElementState.FOCUS_VISIBLE), on);
-		var n = el;
+	function clearFocusStates() {
+		var bits = ElementState.FOCUS | ElementState.FOCUS_VISIBLE;
+		for (e in focusHosts)
+			e.setState(bits, false);
+		focusHosts.resize(0);
+		for (e in focusWithin)
+			e.setState(ElementState.FOCUS_WITHIN, false);
+		focusWithin.resize(0);
+	}
+
+	// (:focus and :focus-visible on el and its shadow-including ancestor hosts; :focus-within on flat-tree ancestors)
+	function setFocusStates(el:Element, visible:Bool) {
+		var bits = ElementState.FOCUS | (visible ? ElementState.FOCUS_VISIBLE : 0);
+		el.setState(bits, true);
+		focusHosts.push(el);
+		if (Node.shadows != null) {
+			var r = el.root();
+			while (r.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast r : DocumentFragment).isShadow) {
+				var h = (cast r : DocumentFragment).host;
+				if (h == null) break;
+				h.setState(bits, true);
+				focusHosts.push(h);
+				r = h.root();
+			}
+		}
+		var n:Null<Element> = el;
 		while (n != null) {
-			n.setState(ElementState.FOCUS_WITHIN, on);
-			n = n.parentElement;
+			n.setState(ElementState.FOCUS_WITHIN, true);
+			focusWithin.push(n);
+			n = Node.shadows == null ? n.parentElement : Slots.flatParentElement(n);
 		}
 	}
 

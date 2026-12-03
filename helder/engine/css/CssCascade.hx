@@ -8,6 +8,7 @@ import helder.engine.css.CssSheet;
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
 import helder.engine.dom.Node;
+import helder.engine.dom.ShadowRoot;
 
 using StringTools;
 
@@ -60,7 +61,10 @@ class CssCascade {
 			var html = CssHints.declarations(el), svg = CssHints.presentation(el);
 			svg.length == 0 ? html : html.length == 0 ? svg : html.concat(svg);
 		} : CssHints.presentation;
-		var styles = @:privateAccess new CssStyles(doc, sheets, o.media ?? CssMedia.PRINT, CssSheet.attribute, declared, hints ? CssUserAgent.hints() : null);
+		var base = baseUrl(doc, o.url);
+		var sheetOptions:CssSheetOptions = {url: base, load: o.load, loadBytes: o.loadBytes, encoding: doc.characterSet};
+		var styles = @:privateAccess new CssStyles(doc, sheets, o.media ?? CssMedia.PRINT, CssSheet.attribute, declared, hints ? CssUserAgent.hints() : null,
+			sr -> shadowSheets(sr, o), list -> adoptedSheets(list, sheetOptions));
 		@:privateAccess styles.sharing = o.share != false;
 		@:privateAccess styles.viewportSize = o.viewport;
 		@:privateAccess styles.fixedViewport = o.viewport != null;
@@ -84,9 +88,28 @@ class CssCascade {
 	public static function documentSheets(doc:Document, ?options:CssCascadeOptions):Array<{sheet:CssSheet, media:Null<CssMedia>}> {
 		var o = options ?? {};
 		var out = [];
-		var n:Null<Node> = doc.documentElement;
 		var base = baseUrl(doc, o.url);
 		var sheetOptions:CssSheetOptions = {url: base, load: o.load, loadBytes: o.loadBytes, encoding: doc.characterSet};
+		collectTreeSheets(doc.documentElement, doc, doc, base, o, sheetOptions, out);
+		return out;
+	}
+
+	// A shadow root's own sheets (<style>, <link rel=stylesheet>, and adoptedStyleSheets), in tree order.
+	public static function shadowSheets(root:ShadowRoot, ?options:CssCascadeOptions):Array<{sheet:CssSheet, media:Null<CssMedia>}> {
+		var o = options ?? {};
+		var out = [];
+		var doc = root.ownerDocument;
+		if (doc == null) return out;
+		var base = baseUrl(doc, o.url);
+		var sheetOptions:CssSheetOptions = {url: base, load: o.load, loadBytes: o.loadBytes, encoding: doc.characterSet};
+		collectTreeSheets(root.firstChild, root, doc, base, o, sheetOptions, out);
+		for (s in adoptedSheets(root.adoptedStyleSheets, sheetOptions)) out.push(s);
+		return out;
+	}
+
+	static function collectTreeSheets(start:Null<Node>, root:Node, doc:Document, base:Null<String>, o:CssCascadeOptions, sheetOptions:CssSheetOptions,
+			out:Array<{sheet:CssSheet, media:Null<CssMedia>}>) {
+		var n = start;
 		while (n != null) {
 			if (n.nodeType == Node.ELEMENT_NODE) {
 				var el:Element = cast n;
@@ -113,7 +136,25 @@ class CssCascade {
 					}
 				}
 			}
-			n = next(n, doc);
+			n = next(n, root);
+		}
+	}
+
+	static function adoptedSheets(list:Array<Dynamic>, sheetOptions:CssSheetOptions):Array<{sheet:CssSheet, media:Null<CssMedia>}> {
+		var out = [];
+		for (item in list) {
+			if (Std.isOfType(item, CssSheet)) {
+				out.push({sheet: (cast item : CssSheet), media: null});
+			} else if (Std.isOfType(item, StyleSheetData)) {
+				var data:StyleSheetData = cast item;
+				if (data.disabled) continue;
+				if (data.parsed == null || data.parsedVersion != data.version) {
+					data.parsed = CssSheet.parse(data.cssText, Author, sheetOptions);
+					data.parsedVersion = data.version;
+				}
+				var m = data.media != "" ? CssMedia.text(data.media) : null;
+				out.push({sheet: (cast data.parsed : CssSheet), media: m});
+			}
 		}
 		return out;
 	}

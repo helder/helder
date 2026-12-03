@@ -16,10 +16,11 @@ import helder.engine.css.CssTerm;
 
 // A declaration in an element's cascade: what it sets, and where it
 // stands (Cascade 5 §6): rank (origin and importance: UA, user, author
-// normal, then author, user, UA important), attached (a style
-// attribute's), layer (its order, reversed for important ones),
+// normal, then author, user, UA important), context (encapsulation
+// context depth: outer wins normal, inner wins !important), attached
+// (a style attribute's), layer (its order, reversed for important ones),
 // specificity, order (the rule's, then the declaration's).
-typedef CssCandidate = {d:CssDeclared, rank:Int, attached:Bool, layer:Int, specificity:Int, order:Int}
+typedef CssCandidate = {d:CssDeclared, rank:Int, context:Int, attached:Bool, layer:Int, specificity:Int, order:Int}
 
 // One element's computed values worked out from its cascade (Cascade 5
 // §4), as terms, each when first asked: a CSS-wide keyword resolved
@@ -32,17 +33,21 @@ typedef CssCandidate = {d:CssDeclared, rank:Int, attached:Bool, layer:Int, speci
 // works out in the element's groups.
 class CssResolver {
 	// A declaration as a candidate in its element's cascade: its origin and
-	// importance's rank (important: author, user, UA), its layer (reversed
-	// for important ones; unlayered: UNLAYERED, last).
-	public static function candidate(d:CssDeclared, origin:CssOrigin, attached:Bool, layer:Int, specificity:Int, order:Int):CssCandidate {
+	// importance's rank (important: author, user, UA), encapsulation context
+	// depth (outer beats inner for normal; inner beats outer for !important),
+	// and its layer (reversed for important ones; unlayered: UNLAYERED, last).
+	public static function candidate(d:CssDeclared, origin:CssOrigin, attached:Bool, layer:Int, specificity:Int, order:Int,
+			context = 0):CssCandidate {
 		var o = switch origin {
 			case UserAgent: 0;
 			case User: 1;
 			case Author: 2;
 		}
+		var ctx = origin == Author ? (d.important ? context : -context) : 0;
 		return {
 			d: d,
 			rank: d.important ? 5 - o : o,
+			context: ctx,
 			attached: attached,
 			layer: d.important ? -layer : layer,
 			specificity: specificity,
@@ -52,10 +57,11 @@ class CssResolver {
 
 	public static inline var UNLAYERED = 1 << 20;
 
-	// candidates best first: rank, then attached, layer, specificity, order
+	// candidates best first: rank, then context, attached, layer, specificity, order
 	public static function rank(out:Array<CssCandidate>)
 		out.sort((a, b) -> {
 			if (a.rank != b.rank) return b.rank - a.rank;
+			if (a.context != b.context) return b.context - a.context;
 			if (a.attached != b.attached) return a.attached ? -1 : 1;
 			if (a.layer != b.layer) return b.layer - a.layer;
 			if (a.specificity != b.specificity) return b.specificity > a.specificity ? 1 : -1;
@@ -241,7 +247,7 @@ class CssResolver {
 				var next = below(cands, from, x -> x.rank != c.rank && origin(x.rank) != origin(c.rank));
 				next < 0 ? defaulted(p) : value(p, next);
 			case Wide("revert-layer"):
-				var next = below(cands, from, x -> x.rank != c.rank || x.layer != c.layer);
+				var next = below(cands, from, x -> x.rank != c.rank || x.context != c.context || x.layer != c.layer);
 				next < 0 ? defaulted(p) : value(p, next);
 			case _: null;
 		}
@@ -540,7 +546,7 @@ class CssResolver {
 				var next = below(cands, from, x -> origin(x.rank) != origin(c.rank));
 				next < 0 ? unsetCustom(name) : customValue(name, next);
 			case "revert-layer":
-				var next = below(cands, from, x -> x.rank != c.rank || x.layer != c.layer);
+				var next = below(cands, from, x -> x.rank != c.rank || x.context != c.context || x.layer != c.layer);
 				next < 0 ? unsetCustom(name) : customValue(name, next);
 			case _:
 				var v = substitute(values);
@@ -560,7 +566,7 @@ class CssResolver {
 						var next = below(cands, from, x -> origin(x.rank) != origin(c.rank));
 						next < 0 ? unsetCustom(name) : customValue(name, next);
 					case _:
-						var next = below(cands, from, x -> x.rank != c.rank || x.layer != c.layer);
+						var next = below(cands, from, x -> x.rank != c.rank || x.context != c.context || x.layer != c.layer);
 						next < 0 ? unsetCustom(name) : customValue(name, next);
 				}
 		}

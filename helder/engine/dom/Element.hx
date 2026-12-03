@@ -77,15 +77,64 @@ class Element extends Node {
 		return new Element(document, localName, namespace, prefix, id);
 	}
 
-	// HTMLOrSVGElement's focus(): the focusing steps, when it is a focusable area
+	// HTMLOrSVGElement's focus(): the focusing steps, delegating into a delegatesFocus shadow tree when present
 	public function focus() {
+		var sr = shadow();
+		if (sr != null && sr.delegatesFocus) {
+			if (!isConnected || closestInert()) return;
+			if (doc.focused != null && Node.shadowIncludingAncestor(sr, doc.focused)) return;
+			var target = delegateFocusIn(sr);
+			if (target != null && doc.focused != target) doc.moveFocus(target, false, true);
+			return;
+		}
 		if (!focusable() || doc.focused == this) return;
 		doc.moveFocus(this, false, true);
 	}
 
-	// HTMLOrSVGElement's blur(): the viewport focused, when this was
-	public function blur()
-		if (doc.focused == this) doc.moveFocus(null, false, true);
+	static function delegateFocusIn(sr:ShadowRoot):Null<Element> {
+		var n:Null<Node> = sr.firstChild;
+		while (n != null) {
+			if (n.nodeType != Node.ELEMENT_NODE) {
+				n = Node.following(n, sr);
+				continue;
+			}
+			var e:Element = cast n;
+			if (e.hasAttribute("inert")) {
+				n = Node.skip(n, sr);
+				continue;
+			}
+			var sub = e.shadow();
+			if (sub != null) {
+				if (sub.delegatesFocus) {
+					var inner = delegateFocusIn(sub);
+					if (inner != null) return inner;
+				} else if (e.focusable()) {
+					return e;
+				}
+				n = Node.skip(n, sr);
+				continue;
+			}
+			if (Slots.isSlot(e) && Slots.assigned(e).length > 0) {
+				n = Node.skip(n, sr);
+				continue;
+			}
+			if (e.focusable()) return e;
+			n = Node.following(n, sr);
+		}
+		return null;
+	}
+
+	// HTMLOrSVGElement's blur(): the viewport focused, when this (or its shadow tree) was
+	public function blur() {
+		var f = doc.focused;
+		if (f == null) return;
+		if (f == this) {
+			doc.moveFocus(null, false, true);
+			return;
+		}
+		var sr = shadow();
+		if (sr != null && Node.shadowIncludingAncestor(sr, f)) doc.moveFocus(null, false, true);
+	}
 
 	// its tabindex attribute's integer, else its default (0 for what takes the focus by itself, else -1)
 	public var tabIndex(get, set):Int;
@@ -139,10 +188,18 @@ class Element extends Node {
 	}
 
 	function closestInert():Bool {
-		var e:Null<Element> = this;
-		while (e != null) {
-			if (e.hasAttribute("inert")) return true;
-			e = e.parentElement;
+		if (Node.shadows == null) {
+			var e:Null<Element> = this;
+			while (e != null) {
+				if (e.hasAttribute("inert")) return true;
+				e = e.parentElement;
+			}
+			return false;
+		}
+		var n:Null<Node> = this;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE && (cast n : Element).hasAttribute("inert")) return true;
+			n = n.shadowIncludingParent();
 		}
 		return false;
 	}
@@ -323,7 +380,7 @@ class Element extends Node {
 
 	function get_shadowRoot():Null<ShadowRoot> {
 		var s = shadow();
-		return s != null && s.mode == "open" ? s : null;
+		return s != null && s.mode == "open" && !s.isUserAgent ? s : null;
 	}
 
 	function get_assignedSlot():Null<Element>
@@ -338,15 +395,42 @@ class Element extends Node {
 			throw new DOMException("attachShadow is disabled for this custom element", "NotSupportedError");
 		var was = shadow();
 		if (was != null) {
-			if (!was.declarative || was.mode != init.mode) throw new DOMException("This element already hosts a shadow root", "NotSupportedError");
+			if (!was.declarative || was.mode != init.mode || was.isUserAgent)
+				throw new DOMException("This element already hosts a shadow root", "NotSupportedError");
 			Node.replaceAll(null, was);
 			was.declarative = false;
+			doc.bumpShadow();
 			return was;
 		}
 		Slots.use();
 		var s = new ShadowRoot(this, init);
 		(rare ??= new EventTarget.TargetRare()).shadow = s;
+		doc.bumpShadow();
 		return s;
+	}
+
+	// Internal user-agent shadow root for built-in elements (form controls, etc.):
+	// always closed, non-clonable, non-serializable, never exposed via JS shadowRoot or ElementInternals.
+	public function attachUserAgentShadow(delegatesFocus = false, slotAssignment = "named"):ShadowRoot {
+		if (shadow() != null) throw new DOMException("This element already hosts a shadow root", "NotSupportedError");
+		Slots.use();
+		var s = new ShadowRoot(this, {
+			mode: "closed",
+			delegatesFocus: delegatesFocus,
+			slotAssignment: slotAssignment,
+			clonable: false,
+			serializable: false
+		});
+		s.isUserAgent = true;
+		(rare ??= new EventTarget.TargetRare()).shadow = s;
+		doc.bumpShadow();
+		return s;
+	}
+
+	// Returns the internal user-agent shadow root if one is attached, else null.
+	public function userAgentShadow():Null<ShadowRoot> {
+		var s = shadow();
+		return s != null && s.isUserAgent ? s : null;
 	}
 
 	static final SHADOW_HOSTS = ["article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "main", "nav", "p",

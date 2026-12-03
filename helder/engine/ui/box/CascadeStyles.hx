@@ -80,10 +80,14 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 						case _:
 					}
 				}
-			var ch = e.firstElementChild;
-			while (ch != null && !outside) {
-				if (walk(ch)) outside = true;
-				ch = ch.nextElementSibling;
+			if (helder.engine.dom.Node.shadows == null) {
+				var ch = e.firstElementChild;
+				while (ch != null && !outside) {
+					if (walk(ch)) outside = true;
+					ch = ch.nextElementSibling;
+				}
+			} else {
+				helder.engine.dom.Slots.eachFlatChild(e, c -> if (!outside && c.nodeType == helder.engine.dom.Node.ELEMENT_NODE && walk(cast c)) outside = true);
 			}
 			for (n in own) reset.set(n, reset.get(n) - 1);
 			return outside;

@@ -15,6 +15,7 @@ import helder.engine.dom.CharacterData;
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
 import helder.engine.dom.Node;
+import helder.engine.dom.Slots;
 import helder.engine.ui.box.BoxTexts.BoxPosition;
 import helder.engine.ui.flow.Contexts;
 import helder.engine.ui.flow.Lazy;
@@ -633,8 +634,8 @@ class DocumentView {
 	function postponed(el:Element):Bool {
 		var tail = tail();
 		if (tail == null) return false;
-		var e = el, b:Null<Box> = null;
-		while (e != null && (b = tail.get(e)) == null) e = e.parentElement;
+		var e:Null<Element> = el, b:Null<Box> = null;
+		while (e != null && (b = tail.get(e)) == null) e = Node.shadows == null ? e.parentElement : Slots.flatParentElement(e);
 		if (b == null) return false;
 		postpone(b);
 		waiting.push(el);
@@ -664,15 +665,27 @@ class DocumentView {
 			if (old == null) continue;
 			var now = styles.style(el);
 			if (now == old || !styles.passesDown(old, now)) continue;
-			var ch = el.firstElementChild;
-			while (ch != null) {
-				var o = styles.cached(ch);
-				if (o != null && !olds.exists(ch)) {
-					olds.set(ch, o);
-					styles.drop(ch);
-					els.push(ch);
+			if (Node.shadows == null) {
+				var ch = el.firstElementChild;
+				while (ch != null) {
+					var o = styles.cached(ch);
+					if (o != null && !olds.exists(ch)) {
+						olds.set(ch, o);
+						styles.drop(ch);
+						els.push(ch);
+					}
+					ch = ch.nextElementSibling;
 				}
-				ch = ch.nextElementSibling;
+			} else {
+				Slots.eachFlatChild(el, c -> if (c.nodeType == Node.ELEMENT_NODE) {
+					var ch:Element = cast c;
+					var o = styles.cached(ch);
+					if (o != null && !olds.exists(ch)) {
+						olds.set(ch, o);
+						styles.drop(ch);
+						els.push(ch);
+					}
+				});
 			}
 		}
 	}
@@ -685,10 +698,16 @@ class DocumentView {
 			var n = stack.pop();
 			if (n.nodeType != Node.ELEMENT_NODE) continue;
 			out.push(cast n);
-			var c = n.lastChild;
-			while (c != null) {
-				stack.push(c);
-				c = c.previousSibling;
+			if (Node.shadows == null) {
+				var c = n.lastChild;
+				while (c != null) {
+					stack.push(c);
+					c = c.previousSibling;
+				}
+			} else {
+				var kids = Slots.flatChildren(n);
+				var i = kids.length;
+				while (i-- > 0) stack.push(kids[i]);
 			}
 		}
 	}
@@ -865,8 +884,17 @@ class DocumentView {
 		}
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
 		// (the document's sheets changed: its cascade made again, everything styled and laid out again)
-		if (c.sheets) {
+		if (c.sheetsChanged) {
 			recascade(cascade);
+			return TREE;
+		}
+		if (c.shadowChanged) {
+			c.clear();
+			redone(TREE);
+			if (changes != null && styles != null && styles.rules() != tracked) {
+				changes.detach();
+				track();
+			}
 			return TREE;
 		}
 		// (children inserted and removed: their boxes put in and taken out where they can be, else the tree made
@@ -889,6 +917,10 @@ class DocumentView {
 		}
 		c.clear();
 		redone(redo);
+		if (changes != null && styles != null && styles.rules() != tracked) {
+			changes.detach();
+			track();
+		}
 		return redo;
 	}
 
@@ -896,6 +928,13 @@ class DocumentView {
 	// out again: false where one can't be, the tree to be made again)
 	function splice(c:DocumentChanges):Bool {
 		if (c.added == null || c.taken == null || long() || unstyled.length > 0 || lazy != null) return false;
+		if (Node.shadows != null) {
+			for (r in c.taken) if (Slots.shadowOf(r.parent) != null || Slots.isSlot(r.parent) || r.parent.nodeType == Node.DOCUMENT_FRAGMENT_NODE) return false;
+			for (n in c.added) {
+				var p = n.parentNode;
+				if (p != null && (Slots.shadowOf(p) != null || Slots.isSlot(p) || p.nodeType == Node.DOCUMENT_FRAGMENT_NODE)) return false;
+			}
+		}
 		var out:Array<Box> = [], parents:Array<Box> = [];
 		for (r in c.taken) {
 			var boxes = [for (b in boxesOf(r.node)) if (b.parent != null && BoxTree.nodeOf(b.parent) != r.node) b];
@@ -948,12 +987,16 @@ class DocumentView {
 		if (c.added == null || c.taken == null) return TREE;
 		var parents:Array<Element> = [];
 		function parent(p:Null<Node>):Bool {
+			if (p != null && Node.shadows != null) {
+				var h = Slots.hostOf(p);
+				if (h != null) p = h;
+			}
 			if (p == null || p.nodeType != Node.ELEMENT_NODE) return false;
 			if (p.isConnected && parents.indexOf(cast p) < 0) parents.push(cast p);
 			return true;
 		}
 		for (r in c.taken) if (!parent(r.parent)) return TREE;
-		for (n in c.added) if (n.isConnected && !parent(n.parentNode)) return TREE;
+		for (n in c.added) if (n.isConnected && !parent(Node.shadows == null ? n.parentNode : (Slots.flatParent(n) ?? n.parentNode))) return TREE;
 		for (r in c.taken) disown(r.node);
 		return rebuild(parents, NOTHING);
 	}
@@ -986,7 +1029,7 @@ class DocumentView {
 		var e:Null<Node> = n;
 		while (e != null && e.nodeType == Node.ELEMENT_NODE) {
 			if (styles.style(cast e).none) return true;
-			e = e.parentNode;
+			e = Node.shadows == null ? e.parentNode : Slots.flatParent(e);
 		}
 		return false;
 	}
@@ -1020,6 +1063,10 @@ class DocumentView {
 		while (stack.length > 0) {
 			var x = stack.pop();
 			owners.remove(x);
+			if (Node.shadows != null) {
+				var sr = Slots.shadowOf(x);
+				if (sr != null) stack.push(sr);
+			}
 			var c = x.firstChild;
 			while (c != null) {
 				stack.push(c);
@@ -1126,16 +1173,29 @@ class DocumentView {
 			if (now == old) continue;
 			// (what its children inherit, or their blockification, changed: they are styled again too)
 			if (styles.passesDown(old, now)) {
-				var ch = el.firstElementChild;
-				while (ch != null) {
-					var o = styles.cached(ch);
-					if (o != null && !queued.exists(ch) && !postponed(ch)) {
-						olds.set(ch, o);
-						queued.set(ch, true);
-						styles.drop(ch);
-						marked.push(ch);
+				if (Node.shadows == null) {
+					var ch = el.firstElementChild;
+					while (ch != null) {
+						var o = styles.cached(ch);
+						if (o != null && !queued.exists(ch) && !postponed(ch)) {
+							olds.set(ch, o);
+							queued.set(ch, true);
+							styles.drop(ch);
+							marked.push(ch);
+						}
+						ch = ch.nextElementSibling;
 					}
-					ch = ch.nextElementSibling;
+				} else {
+					Slots.eachFlatChild(el, c -> if (c.nodeType == Node.ELEMENT_NODE) {
+						var ch:Element = cast c;
+						var o = styles.cached(ch);
+						if (o != null && !queued.exists(ch) && !postponed(ch)) {
+							olds.set(ch, o);
+							queued.set(ch, true);
+							styles.drop(ch);
+							marked.push(ch);
+						}
+					});
 				}
 			}
 			// (what the change of one style to another takes, worked out once a pair: many elements share both)
@@ -1184,7 +1244,7 @@ class DocumentView {
 			if (tree != null && tree.ahead(el)) continue;
 			// (it, else the nearest block around it that can be: a list item's marker counts on its list, say; one
 			// in what was made again already is)
-			var e = el, done = false;
+			var e:Null<Element> = el, done = false;
 			while (e != null && !done) {
 				var bs = [for (b in boxesOf(e)) if (b.pseudo == null) b];
 				if (bs.length > 0 && !attached(bs[0])) done = true;
@@ -1198,7 +1258,7 @@ class DocumentView {
 						done = true;
 					}
 				}
-				e = e.parentElement;
+				e = Node.shadows == null ? e.parentElement : Slots.flatParentElement(e);
 			}
 			redo = done ? (redo > LAYOUT ? redo : LAYOUT) : TREE;
 		}
@@ -1212,10 +1272,14 @@ class DocumentView {
 		while (stack.length > 0) {
 			var n = stack.pop();
 			owners.remove(n);
-			var c = n.firstChild;
-			while (c != null) {
-				stack.push(c);
-				c = c.nextSibling;
+			if (Node.shadows == null) {
+				var c = n.firstChild;
+				while (c != null) {
+					stack.push(c);
+					c = c.nextSibling;
+				}
+			} else {
+				Slots.eachFlatChild(n, c -> stack.push(c));
 			}
 		}
 		var boxes = made.copy();

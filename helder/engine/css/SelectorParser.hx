@@ -79,22 +79,91 @@ class SelectorParser {
 		}
 		while (!c.end()) {
 			if (pseudo != null) {
-				if ((pseudo == Before || pseudo == After) && c.is(Colon) && c.isAt(1, Colon)) {
-					c.skip(2);
-					if (pseudoElement(c.next()) != Marker) return null;
-					pseudo = pseudo == Before ? BeforeMarker : AfterMarker;
-					continue;
+				switch pseudo {
+					case Slotted(sel, sub):
+						if (sub == null) {
+							if (c.is(Colon) && c.isAt(1, Colon)) {
+								c.skip(2);
+								var nextSub = pseudoElement(c.next());
+								if (nextSub == null || nextSub.match(Slotted(_, _) | Part(_, _, _))) return null;
+								pseudo = Slotted(sel, nextSub);
+								continue;
+							}
+							if (c.is(Colon)) {
+								var legacy = switch c.at(1) {
+									case Token({kind: Ident(n)}): LEGACY.get(Css.lower(n));
+									default: null;
+								}
+								if (legacy == null) return null;
+								c.skip(2);
+								pseudo = Slotted(sel, legacy);
+								continue;
+							}
+							break;
+						}
+						if ((sub == Before || sub == After) && c.is(Colon) && c.isAt(1, Colon)) {
+							c.skip(2);
+							if (pseudoElement(c.next()) != Marker) return null;
+							pseudo = Slotted(sel, sub == Before ? BeforeMarker : AfterMarker);
+							continue;
+						}
+						if (!c.is(Colon) || c.isAt(1, Colon)) break;
+						return null;
+					case Part(names, pseudos, sub):
+						if (sub == null) {
+							if (c.is(Colon) && c.isAt(1, Colon)) {
+								c.skip(2);
+								var nextSub = pseudoElement(c.next());
+								if (nextSub == null || nextSub.match(Slotted(_, _) | Part(_, _, _))) return null;
+								pseudo = Part(names, pseudos, nextSub);
+								continue;
+							}
+							if (c.is(Colon)) {
+								c.skip(1);
+								var v = c.next();
+								var legacy = switch v {
+									case Token({kind: Ident(n)}): LEGACY.get(Css.lower(n));
+									default: null;
+								}
+								if (legacy != null) {
+									pseudo = Part(names, pseudos, legacy);
+									continue;
+								}
+								var p = pseudoClass(v);
+								if (p == null || !partAllowedPseudo(p)) return null;
+								var list = pseudos == null ? [] : pseudos;
+								list.push(p);
+								pseudo = Part(names, list, null);
+								continue;
+							}
+							break;
+						}
+						if ((sub == Before || sub == After) && c.is(Colon) && c.isAt(1, Colon)) {
+							c.skip(2);
+							if (pseudoElement(c.next()) != Marker) return null;
+							pseudo = Part(names, pseudos, sub == Before ? BeforeMarker : AfterMarker);
+							continue;
+						}
+						if (!c.is(Colon) || c.isAt(1, Colon)) break;
+						return null;
+					default:
+						if ((pseudo == Before || pseudo == After) && c.is(Colon) && c.isAt(1, Colon)) {
+							c.skip(2);
+							if (pseudoElement(c.next()) != Marker) return null;
+							pseudo = pseudo == Before ? BeforeMarker : AfterMarker;
+							continue;
+						}
+						// (after a pseudo-element: the user-action pseudo-classes alone)
+						if (!c.is(Colon) || c.isAt(1, Colon)) break;
+						var name = switch c.at(1) {
+							case Token({kind: Ident(n)}): Css.lower(n);
+							default: return null;
+						}
+						if (!STATES.exists(name) || name == "target" || name == "modal" || name == "popover-open") return null;
+						c.skip(2);
+						simple.push(Pseudo(State(STATES.get(name), name)));
+						continue;
 				}
-				// (after a pseudo-element: the user-action pseudo-classes alone)
-				if (!c.is(Colon) || c.isAt(1, Colon)) break;
-				var name = switch c.at(1) {
-					case Token({kind: Ident(n)}): Css.lower(n);
-					default: return null;
-				}
-				if (!STATES.exists(name) || name == "target" || name == "modal" || name == "popover-open") return null;
-				c.skip(2);
-				simple.push(Pseudo(State(STATES.get(name), name)));
-				continue;
 			}
 			switch c.peek() {
 				case Token({kind: Hash(name, id)}):
@@ -245,6 +314,7 @@ class SelectorParser {
 		switch v {
 			case Token({kind: Ident(n)}):
 				var name = Css.lower(n);
+				if (name == "host") return Host(null);
 				var p = PLAIN.get(name);
 				if (p != null) return p;
 				var bits = STATES.get(name);
@@ -263,6 +333,12 @@ class SelectorParser {
 						var p = nested(() -> {var l = list(args, true, false); l == null ? null : Has(l);});
 						inHas = false;
 						p;
+					case "host":
+						var s = nested(() -> singleCompound(args));
+						s == null ? null : Host(s);
+					case "host-context":
+						var s = nested(() -> singleCompound(args));
+						s == null ? null : HostContext(s);
 					case "nth-child" | "nth-last-child":
 						var at = ofAt(args);
 						var anb = CssAnB.parse(at < 0 ? args : args.slice(0, at));
@@ -307,6 +383,24 @@ class SelectorParser {
 		}
 	}
 
+	function singleCompound(args:Array<CssValue>):Null<CssSelector> {
+		var c = new Cursor(args);
+		c.whitespace();
+		var r = compound(c);
+		if (r == null || r.pseudo != null) return null;
+		c.whitespace();
+		if (!c.end()) return null;
+		return CssSelector.of([r.simple], [], null, null);
+	}
+
+	static function partAllowedPseudo(p:CssPseudoClass):Bool
+		return switch p {
+			case FirstChild | LastChild | OnlyChild | FirstOfType | LastOfType | OnlyOfType | NthChild(_, _) | NthLastChild(_, _) | NthOfType(_)
+				| NthLastOfType(_) | Root | Empty | Scope | Has(_) | Host(_) | HostContext(_) | Is(_) | Where(_) | Not(_):
+				false;
+			default: true;
+		}
+
 	function nested<T>(f:() -> Null<T>):Null<T> {
 		inner++;
 		var r = f();
@@ -331,8 +425,8 @@ class SelectorParser {
 			case Function(n, args, _, _):
 				switch Css.lower(n) {
 					case "slotted":
-						var l = nested(() -> list(args, false, false));
-						l == null ? null : Slotted(l);
+						var s = nested(() -> singleCompound(args));
+						s == null ? null : Slotted(s);
 					case "part":
 						var names = [];
 						for (a in args)
@@ -365,7 +459,7 @@ class SelectorParser {
 	static final NEVER = [
 		"visited", "local-link", "target-within", "current", "past", "future", "playing", "paused", "seeking", "buffering", "stalled", "muted",
 		"volume-locked", "autofill", "in-range", "out-of-range", "user-valid", "user-invalid", "blank", "fullscreen",
-		"picture-in-picture", "open", "closed", "host"
+		"picture-in-picture", "open", "closed"
 	];
 
 	static final LEGACY:Map<String, CssPseudoElement> = ["before" => Before, "after" => After, "first-line" => FirstLine, "first-letter" => FirstLetter];

@@ -115,6 +115,8 @@ class SelectorPrinter {
 			case ReadWrite: "read-write";
 			case PlaceholderShown: "placeholder-shown";
 			case Defined: "defined";
+			case Host(sel): sel == null ? "host" : 'host(${selector(sel)})';
+			case HostContext(sel): 'host-context(${selector(sel)})';
 		}
 
 	static function element(e:CssPseudoElement):String
@@ -132,7 +134,12 @@ class SelectorPrinter {
 			case FileSelectorButton: "file-selector-button";
 			case FootnoteCall: "footnote-call";
 			case FootnoteMarker: "footnote-marker";
-			case Slotted(l): 'slotted(${list(l)})';
-			case Part(names): 'part(${names.join(" ")})';
+			case Slotted(sel, sub): 'slotted(${selector(sel)})${sub == null ? "" : "::" + element(sub)}';
+			case Part(names, pseudos, sub):
+				var b = new StringBuf();
+				b.add('part(${names.join(" ")})');
+				if (pseudos != null) for (p in pseudos) b.add(":" + pseudo(p));
+				if (sub != null) b.add("::" + element(sub));
+				b.toString();
 		}
 }

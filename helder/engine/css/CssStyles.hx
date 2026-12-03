@@ -19,6 +19,8 @@ import helder.engine.css.CssTerm;
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
 import helder.engine.dom.Node;
+import helder.engine.dom.ShadowRoot;
+import helder.engine.dom.Slots;
 
 using StringTools;
 
@@ -165,7 +167,8 @@ class CssStyles extends CssComputing {
 
 	@:allow(helder.engine.css.CssCascade)
 	function new(document:Document, sheets:Array<{sheet:CssSheet, media:Null<CssMedia>}>, media:CssMediaContext, declarations:Null<String->Array<CssDeclared>>,
-			hints:Null<Element->Array<CssDeclared>>, ?hintSheet:CssSheet) {
+			hints:Null<Element->Array<CssDeclared>>, ?hintSheet:CssSheet, ?shadowLoader:ShadowRoot->Array<{sheet:CssSheet, media:Null<CssMedia>}>,
+			?adoptedLoader:Array<Dynamic>->Array<{sheet:CssSheet, media:Null<CssMedia>}>) {
 		this.document = document;
 		super(media);
 		// (its sheets' values computed as each element needs them)
@@ -174,25 +177,66 @@ class CssStyles extends CssComputing {
 		this.hints = hints;
 		this.sheets = sheets;
 		this.hintSheet = hintSheet;
+		this.shadowLoader = shadowLoader;
+		this.adoptedLoader = adoptedLoader;
 		for (x in sheets) if (x.sheet == CssUserAgentParts.sheet) {
 			CssUserAgentParts.settle();
 			parts = CssUserAgentParts.version;
 		}
+		lastSheetVersion = document.sheetVersion + ShadowRoot.StyleSheetData.globalVersion;
+		lastShadowVersion = document.shadowVersion;
 		indexRules();
 	}
 
 	// (the user agent's parts' version indexed: -1, none of them styles it; CssUserAgentParts)
 	var parts = -1;
+	var lastSheetVersion = 0;
+	var lastShadowVersion = 0;
+	final shadowLoader:Null<ShadowRoot->Array<{sheet:CssSheet, media:Null<CssMedia>}>>;
+	final adoptedLoader:Null<Array<Dynamic>->Array<{sheet:CssSheet, media:Null<CssMedia>}>>;
+	var docPartRules:Null<Array<Rule>> = null;
+	var docPartPseudos:Null<Map<String, Array<Rule>>> = null;
+	var docPartGenerators:Null<Map<String, Array<Rule>>> = null;
+	var uaScope:Null<UaScope> = null;
+	var shadowScopes:Null<ObjectMap<ShadowRoot, ScopeRules>> = null;
 
-	// (parts installed since: the rules indexed again, what shared a style by the rules it matched let go)
-	inline function current()
+	function clearCaches() {
+		cache.clear();
+		for (m in pseudoCache) m.clear();
+		shared.clear();
+		sharer.clear();
+		bloom.reset();
+		sharer.hasCache.clear();
+		root = null;
+		if (shadowScopes != null) for (sc in shadowScopes) {
+			sc.sharer.clear();
+			sc.bloom.reset();
+			sc.sharer.hasCache.clear();
+		}
+	}
+
+	// (parts installed or adopted/shadow sheets or slot assignments changed since: refresh rules/caches)
+	function current() {
+		var sv = document.sheetVersion + ShadowRoot.StyleSheetData.globalVersion;
+		var shv = document.shadowVersion;
 		if (parts >= 0 && parts != CssUserAgentParts.version) {
 			parts = CssUserAgentParts.version;
 			CssUserAgentParts.settle();
+			lastSheetVersion = sv;
+			lastShadowVersion = shv;
 			reindex();
-			shared.clear();
-			sharer.clear();
+			clearCaches();
+		} else if (sv != lastSheetVersion) {
+			lastSheetVersion = sv;
+			lastShadowVersion = shv;
+			reindex();
+			clearCaches();
+		} else if (shv != lastShadowVersion) {
+			lastShadowVersion = shv;
+			clearCaches();
+			shadowScopes = null;
 		}
+	}
 
 	final sheets:Array<{sheet:CssSheet, media:Null<CssMedia>}>;
 	final hintSheet:Null<CssSheet>;
@@ -207,10 +251,15 @@ class CssStyles extends CssComputing {
 			add(hintSheet.rules, Author, null, true);
 			order = start;
 		}
+		var docSheets = sheets;
+		if (adoptedLoader != null && document.adoptedStyleSheets.length > 0) {
+			var extra = adoptedLoader(document.adoptedStyleSheets);
+			if (extra.length > 0) docSheets = sheets.concat(extra);
+		}
 		// (layers' order first, over every sheet, then the rules)
-		for (s in sheets) if (s.media != null) queries.push(s.media);
-		for (s in sheets) if (s.media == null || s.media.matches(media)) declareLayers(s.sheet.rules, s.sheet.origin);
-		for (s in sheets) if (s.media == null || s.media.matches(media)) add(s.sheet.rules, s.sheet.origin, null);
+		for (s in docSheets) if (s.media != null) queries.push(s.media);
+		for (s in docSheets) if (s.media == null || s.media.matches(media)) declareLayers(s.sheet.rules, s.sheet.origin);
+		for (s in docSheets) if (s.media == null || s.media.matches(media)) add(s.sheet.rules, s.sheet.origin, null);
 	}
 
 	// Whether a rule for the pseudo-element ("first-letter", "first-line",
@@ -218,16 +267,22 @@ class CssStyles extends CssComputing {
 	// rules are indexed by pseudo-element as they are added, so a name no
 	// sheet uses is false without matching anything.
 	public function hasPseudo(el:Element, name:String):Bool {
-		var found = pseudoRules(el, name);
-		return found != null && found.length > 0;
+		if (Node.shadows == null) {
+			var found = pseudoRules(el, name);
+			return found != null && found.length > 0;
+		}
+		return matchShadowPseudo(el, name, false);
 	}
 
 	// Whether the element's ::before or ::after (name) can be generated: a rule for it matches that declares its
 	// content (not inherited: none else gives it one), so that one a reset's rule matches (*::before {...}) is
 	// not styled whole to find it has none.
 	public function generates(el:Element, name:String):Bool {
-		var found = pseudoRules(el, name, generators);
-		return found != null && found.length > 0;
+		if (Node.shadows == null) {
+			var found = pseudoRules(el, name, generators);
+			return found != null && found.length > 0;
+		}
+		return matchShadowPseudo(el, name, true);
 	}
 
 	// (the rules for the element's pseudo-element that match it, of those from, in an array reused; null: none for it)
@@ -240,6 +295,58 @@ class CssStyles extends CssComputing {
 		bloom.moveTo(el);
 		idx.matching(el, found, bloom, null, sharer.hasCache);
 		return found;
+	}
+
+	function matchShadowPseudo(el:Element, name:String, forGenerators:Bool):Bool {
+		current();
+		var found = pseudoFound;
+		found.resize(0);
+		var elShadow = Slots.rootShadow(el);
+		if (elShadow == null) {
+			var idx = (forGenerators ? generators : pseudos).get(name);
+			if (idx != null) {
+				bloom.moveTo(el);
+				idx.matching(el, found, bloom, null, sharer.hasCache);
+				if (found.length > 0) return true;
+			}
+		} else {
+			var elScope = getShadowScope(elShadow);
+			var ua = getUaScope();
+			var uaIdx = (forGenerators ? ua.generators : ua.pseudos).get(name);
+			if (uaIdx != null) {
+				elScope.bloom.moveTo(el);
+				uaIdx.matching(el, found, elScope.bloom, null, elScope.sharer.hasCache);
+				if (found.length > 0) return true;
+			}
+			var scIdx = (forGenerators ? elScope.generators : elScope.pseudos).get(name);
+			if (scIdx != null) {
+				elScope.bloom.moveTo(el);
+				scIdx.matching(el, found, elScope.bloom, null, elScope.sharer.hasCache, Slots.hostOf(elShadow));
+				if (found.length > 0) return true;
+			}
+		}
+		var ownShadow = Slots.shadowOf(el);
+		if (ownShadow != null) {
+			var hostScope = getShadowScope(ownShadow);
+			var hIdx = (forGenerators ? hostScope.hostGenerators : hostScope.hostPseudos).get(name);
+			if (hIdx != null) {
+				hIdx.matching(el, found, null, null, hostScope.sharer.hasCache, el);
+				if (found.length > 0) return true;
+			}
+		}
+		var slot = firstAssignedSlot(el);
+		if (slot != null && (!Slots.isSlot(el) || elShadow == null)) {
+			matchSlotted(el, slot, name, forGenerators, found);
+			if (found.length > 0) return true;
+		}
+		if (elShadow != null) {
+			var partAttr = el.getAttribute("part");
+			if (partAttr != null && partAttr != "") {
+				matchParts(el, elShadow, partAttr, name, forGenerators, found);
+				if (found.length > 0) return true;
+			}
+		}
+		return false;
 	}
 
 	final pseudoFound:Array<CssIndexed<Rule>> = [];
@@ -266,7 +373,7 @@ class CssStyles extends CssComputing {
 		}
 		var s = cache.get(el);
 		if (s != null) return s;
-		var p = el.parentNode;
+		var p = Node.shadows == null ? el.parentNode : Slots.flatParent(el);
 		var parent = p != null && p.nodeType == Node.ELEMENT_NODE ? computed(cast p) : null;
 		s = style(el, null, parent, document.documentElement == el);
 		cache.set(el, s);
@@ -310,6 +417,11 @@ class CssStyles extends CssComputing {
 		sharer.clear();
 		bloom.reset();
 		sharer.hasCache.clear();
+		if (shadowScopes != null) for (sc in shadowScopes) {
+			sc.sharer.clear();
+			sc.bloom.reset();
+			sc.sharer.hasCache.clear();
+		}
 	}
 
 	// An element's style let go, made again when next asked, the sharing
@@ -362,13 +474,41 @@ class CssStyles extends CssComputing {
 			}
 		if (hintSheet != null) within(hintSheet.rules, false);
 		for (s in sheets) within(s.sheet.rules, s.media != null && s.media.matches(other) != s.media.matches(media));
+		if (adoptedLoader != null && document.adoptedStyleSheets.length > 0)
+			for (s in adoptedLoader(document.adoptedStyleSheets))
+				within(s.sheet.rules, s.media != null && s.media.matches(other) != s.media.matches(media));
 		var out = new ObjectMap<Element, Bool>();
 		if (n > 0) changed.walk(document, (el, found) -> if (found.length > 0) out.set(el, true), null, skip);
 		if (n > 0 && skip != null) skipped.push(changed);
+		var shadowFlip = false;
+		if (shadowScopes != null && shadowLoader != null) {
+			for (sr => _ in shadowScopes) {
+				var sn = 0;
+				function checkShadow(rules:Array<CssSheetRule>, flips:Bool)
+					for (r in rules) switch r {
+						case Style(_, _) if (flips): sn++;
+						case Media(m, inner): checkShadow(inner, flips || m.matches(other) != m.matches(media));
+						case Layer(_, inner) if (inner != null): checkShadow(inner, flips);
+						case Import(sheet, m, _, _): checkShadow(sheet.rules, flips || m.matches(other) != m.matches(media));
+						case _:
+					}
+				for (s in shadowLoader(sr)) checkShadow(s.sheet.rules, s.media != null && s.media.matches(other) != s.media.matches(media));
+				if (sn > 0) {
+					shadowFlip = true;
+					var cur:Null<Node> = sr.firstChild;
+					while (cur != null) {
+						if (cur.nodeType == Node.ELEMENT_NODE) out.set(cast cur, true);
+						cur = Slots.nextIn(cur, sr);
+					}
+					var h = Slots.hostOf(sr);
+					if (h != null) out.set(h, true);
+				}
+			}
+		}
 		var r = document.documentElement, was = r == null ? null : cache.get(r);
 		media = other;
 		if (!fixedViewport) viewportSize = null;
-		if (n > 0) reindex();
+		if (n > 0 || shadowFlip) reindex();
 		// (the root styled again: its font size and line height what rem and rlh read everywhere, the same or a
 		// cascade of its own)
 		if (r != null && was != null && (viewported.exists(r) || out.exists(r))) {
@@ -415,6 +555,11 @@ class CssStyles extends CssComputing {
 		index = new CssRuleIndex<Rule>();
 		pseudos.clear();
 		generators.clear();
+		docPartRules = null;
+		docPartPseudos = null;
+		docPartGenerators = null;
+		uaScope = null;
+		shadowScopes = null;
 		order = 0;
 		ruleCount = 0;
 		layers.clear();
@@ -499,10 +644,20 @@ class CssStyles extends CssComputing {
 		var hintKey = hinted == null || hinted.length == 0 ? "" : lists == null ? keyOf(hinted) : Std.string([for (d in hinted) [d.property, Std.string(d.value)]]);
 		// (a document whose rules substitute attr(): no style shared by elements whose attributes differ)
 		if ((attrUses || attribute != null && attribute.indexOf("attr(") >= 0) && el.hasAttributes()) hintKey += "\x01" + [for (n in el.getAttributeNames()) n + "=" + el.getAttribute(n)].join("\x00");
+		var hasShadows = Node.shadows != null;
+		var elShadow:Null<ShadowRoot> = hasShadows ? Slots.rootShadow(el) : null;
+		var elScope:Null<ScopeRules> = elShadow == null ? null : getShadowScope(elShadow);
+		var elContext = elScope == null ? 0 : elScope.depth;
+		var ownShadow:Null<ShadowRoot> = hasShadows ? Slots.shadowOf(el) : null;
+		var slot:Null<Element> = hasShadows ? firstAssignedSlot(el) : null;
+		var partAttr:Null<String> = elShadow != null ? el.getAttribute("part") : null;
+		var activeSharer = elScope == null ? sharer : elScope.sharer;
+		var canShare = sharing && pseudo == null && !isRoot && !foreign
+			&& (!hasShadows || (ownShadow == null && slot == null && (partAttr == null || partAttr == "")));
 		// (a sibling's or cousin's style, before matching)
-		var sig = sharing && pseudo == null && !isRoot && !foreign ? sharer.signature(el) : null;
+		var sig = canShare ? activeSharer.signature(el) : null;
 		if (sig != null) {
-			var c = sharer.share(el, parent, attribute, hintKey, sig);
+			var c = activeSharer.share(el, parent, attribute, hintKey, sig, elShadow == null ? null : Slots.hostOf(elShadow));
 			if (c != null) {
 				shares++;
 				if (c.viewport) viewported.set(el, true);
@@ -510,53 +665,101 @@ class CssStyles extends CssComputing {
 			}
 		}
 		// (before matching: it works out its ancestors' styles, which would use the matches' array)
-		var item = item(pseudo == null ? el.parentNode : el);
-		var idx = pseudo == null ? index : pseudos.get(pseudo);
+		var item = item(pseudo == null ? (hasShadows ? Slots.flatParent(el) : el.parentNode) : el);
 		// (the rules matched in an array reused, but where a style is worked out within another's)
 		var found = depth++ == 0 ? foundScratch : [];
 		found.resize(0);
-		if (idx != null) {
-			bloom.moveTo(el);
-			idx.matching(el, found, bloom, null, sharer.hasCache);
+		var reval = NO_SELECTORS;
+		var results = NO_RESULTS;
+		var local = true;
+		if (!hasShadows) {
+			var idx = pseudo == null ? index : pseudos.get(pseudo);
+			if (idx != null) {
+				bloom.moveTo(el);
+				idx.matching(el, found, bloom, null, sharer.hasCache);
+			}
+			var tried = idx == null ? 0 : idx.revalidate.length;
+			local = tried <= CssSharing.REVALIDATE;
+			if (sig != null && local && tried > 0) {
+				reval = idx.revalidate.copy();
+				results = idx.revalidated.copy();
+			}
+		} else {
+			if (elScope == null) {
+				var idx = pseudo == null ? index : pseudos.get(pseudo);
+				if (idx != null) {
+					bloom.moveTo(el);
+					idx.matching(el, found, bloom, null, sharer.hasCache);
+					var tried = idx.revalidate.length;
+					local = tried <= CssSharing.REVALIDATE;
+					if (sig != null && local && tried > 0) {
+						reval = idx.revalidate.copy();
+						results = idx.revalidated.copy();
+					}
+				}
+			} else {
+				var ua = getUaScope();
+				var uaIdx = pseudo == null ? ua.index : ua.pseudos.get(pseudo);
+				var scIdx = pseudo == null ? elScope.index : elScope.pseudos.get(pseudo);
+				elScope.bloom.moveTo(el);
+				if (uaIdx != null) uaIdx.matching(el, found, elScope.bloom, null, elScope.sharer.hasCache);
+				if (scIdx != null) scIdx.matching(el, found, elScope.bloom, null, elScope.sharer.hasCache, Slots.hostOf(elShadow));
+				var tried = (uaIdx == null ? 0 : uaIdx.revalidate.length) + (scIdx == null ? 0 : scIdx.revalidate.length);
+				local = tried <= CssSharing.REVALIDATE;
+				if (sig != null && local && tried > 0) {
+					reval = [];
+					results = [];
+					if (uaIdx != null) {
+						for (s in uaIdx.revalidate) reval.push(s);
+						for (r in uaIdx.revalidated) results.push(r);
+					}
+					if (scIdx != null) {
+						for (s in scIdx.revalidate) reval.push(s);
+						for (r in scIdx.revalidated) results.push(r);
+					}
+				}
+			}
+			if (ownShadow != null) {
+				var hostScope = getShadowScope(ownShadow);
+				var hIdx = pseudo == null ? hostScope.hostRules : hostScope.hostPseudos.get(pseudo);
+				if (hIdx != null) hIdx.matching(el, found, null, null, hostScope.sharer.hasCache, el);
+			}
+			if (slot != null && (!Slots.isSlot(el) || elShadow == null)) matchSlotted(el, slot, pseudo, false, found);
+			if (elShadow != null && partAttr != null && partAttr != "") matchParts(el, elShadow, partAttr, pseudo, false, found);
 		}
 		depth--;
-		// (what a sharer must match alike: the selectors that are not local this element tried, and their results;
-		// copied where one keeps them)
-		var tried = idx == null ? 0 : idx.revalidate.length, local = tried <= CssSharing.REVALIDATE;
-		var keep = sig != null && local && tried > 0;
-		var reval = keep ? idx.revalidate.copy() : NO_SELECTORS;
-		var results = keep ? idx.revalidated.copy() : NO_RESULTS;
 		// (the same parent style and cascade: the same style)
 		var h = parent == null ? 1 : parent.id;
 		h = h * 31 + (pseudo == null ? 0 : pseudo.length);
-		h = h * 31 + (isRoot ? 1 : 0) + (item ? 2 : 0);
+		h = h * 31 + (isRoot ? 1 : 0) + (item ? 2 : 0) + (elContext << 2);
 		for (m in found) h = h * 31 + m.value.index;
 		if (attribute != null) h = h * 31 + hash(attribute);
 		if (hintKey != "") h = h * 31 + hash(hintKey);
 		var bucket = shared.get(h);
 		if (bucket == null) shared.set(h, bucket = []);
 		for (x in bucket)
-			if (x.parent == parent && x.pseudo == pseudo && x.root == isRoot && x.item == item && x.attribute == attribute && x.hints == hintKey
-				&& same(x.rules, found)) {
+			if (x.parent == parent && x.pseudo == pseudo && x.root == isRoot && x.item == item && x.context == elContext && x.attribute == attribute
+				&& x.hints == hintKey && same(x.rules, found)) {
 				hits++;
 				if (x.viewport) viewported.set(el, true);
-				if (sig != null && local) sharer.remember(el, parent, attribute, hintKey, sig, x.style, reval, results, x.viewport);
+				if (sig != null && local) activeSharer.remember(el, parent, attribute, hintKey, sig, x.style, reval, results, x.viewport);
 				return x.style;
 			}
 		misses++;
 		var matched = [for (m in found) m.value];
-		var s = resolve(el, pseudo, parent, isRoot, item, matched, attribute, hinted);
+		var s = resolve(el, pseudo, parent, isRoot, item, matched, attribute, hinted, elContext);
 		var viewport = attribute != null && viewportText(attribute);
 		for (r in matched) if (r.viewport) viewport = true;
 		if (hinted != null) for (d in hinted) if (viewportRelative(d)) viewport = true;
 		if (viewport) viewported.set(el, true);
-		if (sig != null && local) sharer.remember(el, parent, attribute, hintKey, sig, s, reval, results, viewport);
+		if (sig != null && local) activeSharer.remember(el, parent, attribute, hintKey, sig, s, reval, results, viewport);
 		bucket.push({
 			viewport: viewport,
 			parent: parent,
 			pseudo: pseudo,
 			root: isRoot,
 			item: item,
+			context: elContext,
 			attribute: attribute,
 			hints: hintKey,
 			rules: [for (r in matched) r.index],
@@ -586,27 +789,28 @@ class CssStyles extends CssComputing {
 		while (n != null && n.nodeType == Node.ELEMENT_NODE) {
 			var d = computed(cast n).box.display;
 			if (d.outer != Contents) return d.outer != None && (d.inner == Flex || d.inner == Grid || d.inner == GridLanes);
-			n = n.parentNode;
+			n = Node.shadows == null ? n.parentNode : Slots.flatParent(n);
 		}
 		return false;
 	}
 
 	function resolve(el:Element, pseudo:Null<String>, parent:Null<CssStyle>, isRoot:Bool, item:Bool, matched:Array<Rule>, attribute:Null<String>,
-			hinted:Null<Array<CssDeclared>>):CssStyle {
+			hinted:Null<Array<CssDeclared>>, elContext:Int):CssStyle {
 		var out:Array<CssCandidate> = [];
 		for (rule in matched) {
 			var spec = rule.zero ? 0 : rule.selector.specificity.toInt();
+			var ctx = rule.context < 0 ? elContext : rule.context;
 			var k = 0;
-			for (d in rule.declarations) out.push(candidate(d, rule.origin, false, rule.layer, spec, rule.order * 4096 + k++));
+			for (d in rule.declarations) out.push(candidate(d, rule.origin, false, rule.layer, spec, rule.order * 4096 + k++, ctx));
 		}
 		// (presentational hints: author, specificity zero, before the author's rules)
 		if (hinted != null) {
 			var k = 0;
-			for (d in hinted) out.push(candidate(d, Author, false, UNLAYERED, 0, -1000000 + k++));
+			for (d in hinted) out.push(candidate(d, Author, false, UNLAYERED, 0, -1000000 + k++, elContext));
 		}
 		if (attribute != null) {
 			var k = 0;
-			for (d in declarations(attribute)) out.push(candidate(d, Author, true, UNLAYERED, 0, k++));
+			for (d in declarations(attribute)) out.push(candidate(d, Author, true, UNLAYERED, 0, k++, elContext));
 		}
 		return cascaded(out, parent, pseudo, isRoot, item, el);
 	}
@@ -646,7 +850,7 @@ class CssStyles extends CssComputing {
 				if (viewport) viewportUnits = true;
 				var l = layer == null ? UNLAYERED : layers.get(key(origin, layer));
 				for (s in selectors) {
-					var rule = {
+					var rule:Rule = {
 						selector: s,
 						declarations: declarations,
 						origin: origin,
@@ -654,7 +858,8 @@ class CssStyles extends CssComputing {
 						order: o,
 						zero: zero,
 						index: ruleCount++,
-						viewport: viewport
+						viewport: viewport,
+						context: 0
 					};
 					ruleSelectors.push(s);
 					switch s.pseudo {
@@ -662,6 +867,25 @@ class CssStyles extends CssComputing {
 						case null:
 							index.add(s, rule);
 							sharer.watch(s);
+						case Slotted(_, _):
+						case Part(_, _, sub):
+							if (sub == null) {
+								(docPartRules ??= []).push(rule);
+							} else {
+								var name = pseudoName(sub);
+								if (name != null) {
+									var m = docPartPseudos ??= new Map();
+									var list = m.get(name);
+									if (list == null) m.set(name, list = []);
+									list.push(rule);
+									if (content) {
+										var gm = docPartGenerators ??= new Map();
+										var glist = gm.get(name);
+										if (glist == null) gm.set(name, glist = []);
+										glist.push(rule);
+									}
+								}
+							}
 						case p:
 							var name = pseudoName(p);
 							if (name == null) continue;
@@ -692,6 +916,386 @@ class CssStyles extends CssComputing {
 			case Property(p): if (CssSyntax.registers(p)) registered.set(p.name, p);
 			case Keyframes(k): keyframes.set(k.name, k);
 		}
+	}
+
+	// ---- shadow tree scopes (CSS Scoping 1)
+
+	function getUaScope():UaScope {
+		if (uaScope != null) return uaScope;
+		var ua:UaScope = {
+			index: new CssRuleIndex<Rule>(),
+			pseudos: new Map(),
+			generators: new Map(),
+			layers: new Map(),
+			watched: []
+		};
+		uaScope = ua;
+		function declLayers(rules:Array<CssSheetRule>, origin:CssOrigin)
+			for (r in rules) switch r {
+				case Layer(name, inner):
+					if (name != null && !ua.layers.exists(key(origin, name))) ua.layers.set(key(origin, name), Lambda.count(ua.layers));
+					if (inner != null) declLayers(inner, origin);
+				case Media(m, inner) if (m.matches(media)): declLayers(inner, origin);
+				case Import(sheet, m, layer, _) if (m.matches(media)):
+					if (layer != null && !ua.layers.exists(key(origin, layer))) ua.layers.set(key(origin, layer), Lambda.count(ua.layers));
+					declLayers(sheet.rules, origin);
+				case _:
+			}
+		function addUa(rules:Array<CssSheetRule>, origin:CssOrigin, layer:Null<String>, zero:Bool, ctx:Int)
+			for (r in rules) switch r {
+				case Style(selectors, declarations):
+					var o = order++, viewport = false, content = false;
+					for (d in declarations) if (viewportRelative(d)) viewport = true;
+					for (d in declarations) if (d.property == "content" || d.property == "all") content = true;
+					for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
+					for (d in declarations) if (!targets && targeting(d)) targets = true;
+					if (viewport) viewportUnits = true;
+					var l = layer == null ? UNLAYERED : ua.layers.get(key(origin, layer));
+					for (s in selectors) {
+						var rule:Rule = {
+							selector: s,
+							declarations: declarations,
+							origin: origin,
+							layer: l,
+							order: o,
+							zero: zero,
+							index: ruleCount++,
+							viewport: viewport,
+							context: ctx
+						};
+						switch s.pseudo {
+							case _ if (never(s)):
+							case null:
+								ua.index.add(s, rule);
+								ua.watched.push(s);
+							case Slotted(_, _) | Part(_, _, _):
+							case p:
+								var name = pseudoName(p);
+								if (name == null) continue;
+								var i = ua.pseudos.get(name);
+								if (i == null) ua.pseudos.set(name, i = new CssRuleIndex());
+								i.add(s, rule);
+								if (content) {
+									var g = ua.generators.get(name);
+									if (g == null) ua.generators.set(name, g = new CssRuleIndex());
+									g.add(s, rule);
+								}
+						}
+					}
+				case Media(m, inner): if (m.matches(media)) addUa(inner, origin, layer, zero, ctx) else skip(inner);
+				case Layer(name, inner): if (inner != null) addUa(inner, origin, name, zero, ctx);
+				case Import(sheet, m, l, _): if (m.matches(media)) addUa(sheet.rules, origin, l ?? layer, zero, ctx) else skip(sheet.rules);
+				case _:
+			}
+		if (hintSheet != null) {
+			var start = order;
+			order = -100000;
+			addUa(hintSheet.rules, Author, null, true, -1);
+			order = start;
+		}
+		for (s in sheets) if (s.sheet.origin != Author && (s.media == null || s.media.matches(media))) declLayers(s.sheet.rules, s.sheet.origin);
+		for (s in sheets) if (s.sheet.origin != Author && (s.media == null || s.media.matches(media))) addUa(s.sheet.rules, s.sheet.origin, null, false, 0);
+		return ua;
+	}
+
+	function getShadowScope(sr:ShadowRoot):ScopeRules {
+		if (shadowScopes == null) shadowScopes = new ObjectMap();
+		var existing = shadowScopes.get(sr);
+		if (existing != null) return existing;
+		var ua = getUaScope();
+		var scope:ScopeRules = {
+			root: sr,
+			depth: Slots.treeDepth(sr),
+			index: new CssRuleIndex<Rule>(),
+			pseudos: new Map(),
+			generators: new Map(),
+			hostRules: new CssRuleIndex<Rule>(),
+			hostPseudos: new Map(),
+			hostGenerators: new Map(),
+			slottedRules: [],
+			slottedPseudos: new Map(),
+			slottedGenerators: new Map(),
+			partRules: [],
+			partPseudos: new Map(),
+			partGenerators: new Map(),
+			layers: new Map(),
+			sharer: new CssSharing<CssStyle>(),
+			bloom: new CssBloom()
+		};
+		for (s in ua.watched) scope.sharer.watch(s);
+		shadowScopes.set(sr, scope);
+		var srSheets = shadowLoader == null ? [] : shadowLoader(sr);
+		if (srSheets.length == 0) return scope;
+		var addedSelectors = false;
+		function declLayers(rules:Array<CssSheetRule>, origin:CssOrigin)
+			for (r in rules) switch r {
+				case Layer(name, inner):
+					if (name != null && !scope.layers.exists(key(origin, name))) scope.layers.set(key(origin, name), Lambda.count(scope.layers));
+					if (inner != null) declLayers(inner, origin);
+				case Media(m, inner) if (m.matches(media)): declLayers(inner, origin);
+				case Import(sheet, m, layer, _) if (m.matches(media)):
+					if (layer != null && !scope.layers.exists(key(origin, layer))) scope.layers.set(key(origin, layer), Lambda.count(scope.layers));
+					declLayers(sheet.rules, origin);
+				case _:
+			}
+		function addScope(rules:Array<CssSheetRule>, origin:CssOrigin, layer:Null<String>)
+			for (r in rules) switch r {
+				case Style(selectors, declarations):
+					var o = order++, viewport = false, content = false;
+					for (d in declarations) if (viewportRelative(d)) viewport = true;
+					for (d in declarations) if (d.property == "content" || d.property == "all") content = true;
+					for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
+					for (d in declarations) if (!targets && targeting(d)) targets = true;
+					if (viewport) viewportUnits = true;
+					var l = layer == null ? UNLAYERED : scope.layers.get(key(origin, layer));
+					for (s in selectors) {
+						var rule:Rule = {
+							selector: s,
+							declarations: declarations,
+							origin: origin,
+							layer: l,
+							order: o,
+							zero: false,
+							index: ruleCount++,
+							viewport: viewport,
+							context: scope.depth
+						};
+						ruleSelectors.push(s);
+						addedSelectors = true;
+						switch s.pseudo {
+							case _ if (never(s)):
+							case Slotted(_, sub):
+								if (sub == null) {
+									scope.slottedRules.push(rule);
+								} else {
+									var name = pseudoName(sub);
+									if (name != null) {
+										var list = scope.slottedPseudos.get(name);
+										if (list == null) scope.slottedPseudos.set(name, list = []);
+										list.push(rule);
+										if (content) {
+											var glist = scope.slottedGenerators.get(name);
+											if (glist == null) scope.slottedGenerators.set(name, glist = []);
+											glist.push(rule);
+										}
+									}
+								}
+							case Part(_, _, sub):
+								if (sub == null) {
+									scope.partRules.push(rule);
+								} else {
+									var name = pseudoName(sub);
+									if (name != null) {
+										var list = scope.partPseudos.get(name);
+										if (list == null) scope.partPseudos.set(name, list = []);
+										list.push(rule);
+										if (content) {
+											var glist = scope.partGenerators.get(name);
+											if (glist == null) scope.partGenerators.set(name, glist = []);
+											glist.push(rule);
+										}
+									}
+								}
+							case null:
+								if (s.targetsHost()) {
+									scope.hostRules.add(s, rule);
+									if (!onlyHost(s)) {
+										scope.index.add(s, rule);
+										scope.sharer.watch(s);
+									}
+								} else {
+									scope.index.add(s, rule);
+									scope.sharer.watch(s);
+								}
+							case p:
+								var name = pseudoName(p);
+								if (name == null) continue;
+								if (s.targetsHost()) {
+									var hi = scope.hostPseudos.get(name);
+									if (hi == null) scope.hostPseudos.set(name, hi = new CssRuleIndex());
+									hi.add(s, rule);
+									if (content) {
+										var hg = scope.hostGenerators.get(name);
+										if (hg == null) scope.hostGenerators.set(name, hg = new CssRuleIndex());
+										hg.add(s, rule);
+									}
+								}
+								if (!onlyHost(s)) {
+									var i = scope.pseudos.get(name);
+									if (i == null) scope.pseudos.set(name, i = new CssRuleIndex());
+									i.add(s, rule);
+									if (content) {
+										var g = scope.generators.get(name);
+										if (g == null) scope.generators.set(name, g = new CssRuleIndex());
+										g.add(s, rule);
+									}
+								}
+						}
+					}
+				case Media(m, inner):
+					queries.push(m);
+					if (m.matches(media)) addScope(inner, origin, layer) else skip(inner);
+				case Layer(name, inner): if (inner != null) addScope(inner, origin, name);
+				case Import(sheet, m, l, _):
+					queries.push(m);
+					if (m.matches(media)) addScope(sheet.rules, origin, l ?? layer) else skip(sheet.rules);
+				case FontFace(f): fontFaces.push(f);
+				case CounterStyle(c): counterStyles.push(c);
+				case FontPaletteValues(p): fontPaletteValues.push(p);
+				case FontFeatureValues(v): fontFeatureValues.push(v);
+				case Property(p): if (CssSyntax.registers(p)) registered.set(p.name, p);
+				case Keyframes(k): keyframes.set(k.name, k);
+				case _:
+			}
+		for (s in srSheets) if (s.media != null) queries.push(s.media);
+		for (s in srSheets) if (s.media == null || s.media.matches(media)) declLayers(s.sheet.rules, s.sheet.origin);
+		for (s in srSheets) if (s.media == null || s.media.matches(media)) addScope(s.sheet.rules, s.sheet.origin, null);
+		if (addedSelectors) reindexed++;
+		return scope;
+	}
+
+	static function onlyHost(s:CssSelector):Bool {
+		for (p in s.compounds[s.compounds.length - 1])
+			if (p.match(Pseudo(Host(_) | HostContext(_)))) return true;
+		return false;
+	}
+
+	static function firstAssignedSlot(el:Element):Null<Element> {
+		var slot = Slots.assignedSlot(el);
+		if (slot != null) return slot;
+		var p = el.parentElement;
+		while (p != null && Slots.isSlot(p) && Slots.rootShadow(p) != null && Slots.flatSlotNodes(p) == null) {
+			slot = Slots.assignedSlot(p);
+			if (slot != null) return slot;
+			p = p.parentElement;
+		}
+		return null;
+	}
+
+	function matchSlotted(el:Element, slot:Element, pseudo:Null<String>, forGenerators:Bool, out:Array<CssIndexed<Rule>>) {
+		var s:Null<Element> = slot;
+		while (s != null) {
+			var sr = Slots.rootShadow(s);
+			if (sr != null) {
+				var sc = getShadowScope(sr);
+				var rules = pseudo == null ? sc.slottedRules : (forGenerators ? sc.slottedGenerators : sc.slottedPseudos).get(pseudo);
+				if (rules != null && rules.length > 0) {
+					var srHost = Slots.hostOf(sr);
+					for (rule in rules) {
+						switch rule.selector.pseudo {
+							case Slotted(innerSel, _):
+								if (CssMatcher.matches(rule.selector, s, null, sc.sharer.hasCache, srHost)
+									&& CssMatcher.matches(innerSel, el))
+									out.push(new CssIndexed(rule.selector, rule, rule.index));
+							default:
+						}
+					}
+				}
+			}
+			s = Slots.assignedSlot(s);
+		}
+	}
+
+	function matchParts(el:Element, elShadow:ShadowRoot, partAttr:String, pseudo:Null<String>, forGenerators:Bool, out:Array<CssIndexed<Rule>>) {
+		var exposed = splitTokens(partAttr);
+		if (exposed.length == 0) return;
+		var curSr:Null<ShadowRoot> = elShadow;
+		while (curSr != null && exposed.length > 0) {
+			var host = Slots.hostOf(curSr);
+			if (host == null) break;
+			var outerSr = Slots.rootShadow(host);
+			var rules:Null<Array<Rule>>;
+			var hasCache:CssMatcher.CssHasCache;
+			var outerHost:Null<Element>;
+			if (outerSr == null) {
+				rules = pseudo == null ? docPartRules : (forGenerators ? docPartGenerators : docPartPseudos)?.get(pseudo);
+				hasCache = sharer.hasCache;
+				outerHost = null;
+			} else {
+				var outerScope = getShadowScope(outerSr);
+				rules = pseudo == null ? outerScope.partRules : (forGenerators ? outerScope.partGenerators : outerScope.partPseudos).get(pseudo);
+				hasCache = outerScope.sharer.hasCache;
+				outerHost = Slots.hostOf(outerSr);
+			}
+			if (rules != null && rules.length > 0) {
+				for (rule in rules) {
+					switch rule.selector.pseudo {
+						case Part(names, pseudos, _):
+							var allPresent = true;
+							for (n in names) if (!exposed.contains(n)) {
+								allPresent = false;
+								break;
+							}
+							if (!allPresent) continue;
+							if (!CssMatcher.matches(rule.selector, host, null, hasCache, outerHost)) continue;
+							if (pseudos != null) {
+								var ok = true;
+								for (pc in pseudos) if (!CssMatcher.matchesPseudo(pc, el)) {
+									ok = false;
+									break;
+								}
+								if (!ok) continue;
+							}
+							out.push(new CssIndexed(rule.selector, rule, rule.index));
+						default:
+					}
+				}
+			}
+			if (outerSr == null) break;
+			var ep = host.getAttribute("exportparts");
+			if (ep == null || ep == "") break;
+			exposed = exportParts(ep, exposed);
+			curSr = outerSr;
+		}
+	}
+
+	static inline function isSpace(c:Int):Bool
+		return c == 32 || c == 9 || c == 10 || c == 12 || c == 13;
+
+	static function splitTokens(s:String):Array<String> {
+		var out:Array<String> = [];
+		var i = 0, n = s.length;
+		while (i < n) {
+			while (i < n && isSpace(StringTools.fastCodeAt(s, i))) i++;
+			var start = i;
+			while (i < n && !isSpace(StringTools.fastCodeAt(s, i))) i++;
+			if (i > start) out.push(s.substring(start, i));
+		}
+		return out;
+	}
+
+	static function trimSpace(s:String):String {
+		var a = 0, b = s.length;
+		while (a < b && isSpace(StringTools.fastCodeAt(s, a))) a++;
+		while (b > a && isSpace(StringTools.fastCodeAt(s, b - 1))) b--;
+		return s.substring(a, b);
+	}
+
+	static function hasSpace(s:String):Bool {
+		for (i in 0...s.length) if (isSpace(StringTools.fastCodeAt(s, i))) return true;
+		return false;
+	}
+
+	static function exportParts(attr:String, current:Array<String>):Array<String> {
+		var out:Array<String> = [];
+		for (entry in attr.split(",")) {
+			var t = trimSpace(entry);
+			if (t == "") continue;
+			var colon = t.indexOf(":");
+			var from:String, to:String;
+			if (colon < 0) {
+				if (hasSpace(t)) continue;
+				from = t;
+				to = t;
+			} else {
+				if (t.indexOf(":", colon + 1) >= 0) continue;
+				from = trimSpace(t.substring(0, colon));
+				to = trimSpace(t.substring(colon + 1));
+				if (from == "" || to == "" || hasSpace(from) || hasSpace(to)) continue;
+			}
+			if (current.contains(from) && !out.contains(to)) out.push(to);
+		}
+		return out;
 	}
 
 	// (rules a query leaves out numbered as if they were in: the others' numbers the same at any size, the
@@ -785,11 +1389,40 @@ class CssStyles extends CssComputing {
 		}
 
 	@:allow(helder.engine.css) @:allow(helder.core.css)
-	static inline function candidate(d:CssDeclared, origin:CssOrigin, attached:Bool, layer:Int, specificity:Int, order:Int):CssCandidate
-		return CssResolver.candidate(d, origin, attached, layer, specificity, order);
+	static inline function candidate(d:CssDeclared, origin:CssOrigin, attached:Bool, layer:Int, specificity:Int, order:Int, context = 0):CssCandidate
+		return CssResolver.candidate(d, origin, attached, layer, specificity, order, context);
 }
 
-private typedef Rule = {selector:CssSelector, declarations:Array<CssDeclared>, origin:CssOrigin, layer:Int, order:Int, zero:Bool, index:Int, viewport:Bool}
+private typedef Rule = {selector:CssSelector, declarations:Array<CssDeclared>, origin:CssOrigin, layer:Int, order:Int, zero:Bool, index:Int, viewport:Bool,
+	context:Int}
+
+private typedef UaScope = {
+	index:CssRuleIndex<Rule>,
+	pseudos:Map<String, CssRuleIndex<Rule>>,
+	generators:Map<String, CssRuleIndex<Rule>>,
+	layers:Map<String, Int>,
+	watched:Array<CssSelector>
+}
+
+private typedef ScopeRules = {
+	root:ShadowRoot,
+	depth:Int,
+	index:CssRuleIndex<Rule>,
+	pseudos:Map<String, CssRuleIndex<Rule>>,
+	generators:Map<String, CssRuleIndex<Rule>>,
+	hostRules:CssRuleIndex<Rule>,
+	hostPseudos:Map<String, CssRuleIndex<Rule>>,
+	hostGenerators:Map<String, CssRuleIndex<Rule>>,
+	slottedRules:Array<Rule>,
+	slottedPseudos:Map<String, Array<Rule>>,
+	slottedGenerators:Map<String, Array<Rule>>,
+	partRules:Array<Rule>,
+	partPseudos:Map<String, Array<Rule>>,
+	partGenerators:Map<String, Array<Rule>>,
+	layers:Map<String, Int>,
+	sharer:CssSharing<CssStyle>,
+	bloom:CssBloom
+}
 
 private typedef Shared = {
 	viewport:Bool,
@@ -797,6 +1430,7 @@ private typedef Shared = {
 	pseudo:Null<String>,
 	root:Bool,
 	item:Bool,
+	context:Int,
 	attribute:Null<String>,
 	hints:String,
 	rules:Array<Int>,

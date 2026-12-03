@@ -109,6 +109,15 @@ class CssInvalidation {
 			for (x in s.compounds[k])
 				simple(x, f, !nested ? Guard.of(s.compounds[k], x) : k == last && within != null ? within.and(s.compounds[k], x) : null);
 		}
+		if (s.pseudo != null) switch s.pseudo {
+			case Slotted(sel, _):
+				complex(sel, SELF, true);
+			case Part(_, pseudos, _):
+				put(attributes, "part", SELF, null);
+				put(attributes, "exportparts", SUBTREE, null);
+				if (pseudos != null) for (pc in pseudos) pseudo(pc, SELF, null);
+			default:
+		}
 	}
 
 	// (whether every combinator from k on is a child or descendant one)
@@ -193,6 +202,10 @@ class CssInvalidation {
 				attrs(["disabled", "type"], f | SUBTREE, null);
 			case ReadOnly | ReadWrite:
 				attrs(["readonly", "disabled", "type", "contenteditable"], f | SUBTREE, null);
+			case Host(sel):
+				if (sel != null) complex(sel, f | SUBTREE, true);
+			case HostContext(sel):
+				complex(sel, f | SUBTREE, true);
 			case Root | Scope | Defined | Never(_):
 		}
 
