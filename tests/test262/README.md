@@ -59,11 +59,13 @@ parse tests.
 [part of a path...]`) runs the same built-ins and test/language through
 helder.js.eval instead: one program (Interp.hx, built once) is given a
 batch's sources and runs each test's harness and source as one eval, a
-crash or a hang ending the test that started last. It runs what compiled
-code refuses when built (eval, Function, writes to built-ins' members) and
-parse-phase negatives (the source must not compile). Still out: sloppy
-code (flags noStrict), module code, and what the runtime leaves out as
-above. The gate is manifest-interp.json: the failing tests by directory
+crash or a hang ending the test that started last. Each test is a classic
+script (onlyStrict ones strict, the others and noStrict sloppy, raw ones
+without the harness) or, flagged module, a module whose fixtures are read
+from the checkout; its global names are removed after it. It runs what
+compiled code refuses when built (eval, Function, with, writes to
+built-ins' members, dynamic import) and parse and resolution negatives.
+Still out: what the runtime leaves out as above. The gate is manifest-interp.json: the failing tests by directory
 (BLESS=1 writes it); bin/test262/report-interp.md has the clusters.
 
 <!-- interp-counts -->

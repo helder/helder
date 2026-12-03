@@ -128,6 +128,12 @@ class Parser extends Emitter {
 	// a module's imports, declarations and import.meta as its closure
 	// variables, in that order (Modules gives their cells)
 	function moduleClosure(f:FunctionDef) {
+		// (early errors: an export name once, a local export declared; QuickJS's add_module_variables)
+		var names = [for (e in f.module.exports) e.name].concat([for (e in f.module.indirect) e.name]);
+		for (i in 0...names.length) if (names.indexOf(names[i]) != i) fail("duplicate exported name '" + names[i] + "'");
+		for (e in f.module.exports)
+			if (!Lambda.exists(f.globalVars, g -> g.name == e.local) && !Lambda.exists(f.module.imports, i -> i.local == e.local))
+				fail("exported variable '" + e.local + "' does not exist");
 		for (i in f.module.imports)
 			f.closureVars.push(new ClosureVar(false, false, f.closureVars.length, i.local, true, true, VarKind.NORMAL));
 		for (g in f.globalVars)
@@ -143,6 +149,13 @@ class Parser extends Emitter {
 	function exportName():String {
 		if (tok == Tok.STRING) {
 			var s = str;
+			// (a name of a lone surrogate: no export name)
+			for (i in 0...s.length) {
+				var c = StringTools.fastCodeAt(s, i);
+				if (c >= 0xd800 && c < 0xdc00 && !(i + 1 < s.length && StringTools.fastCodeAt(s, i + 1) >= 0xdc00 && StringTools.fastCodeAt(s, i + 1) < 0xe000)
+					|| c >= 0xdc00 && c < 0xe000 && !(i > 0 && StringTools.fastCodeAt(s, i - 1) >= 0xd800 && StringTools.fastCodeAt(s, i - 1) < 0xdc00))
+					fail("contains unpaired surrogate");
+			}
 			nextToken();
 			return s;
 		}
@@ -167,8 +180,11 @@ class Parser extends Emitter {
 		if (tok != Tok.WITH) return;
 		nextToken();
 		expect(123);
+		var keys = [];
 		while (tok != 125) {
 			if (tok != Tok.STRING && !tokenIsIdent(tok)) fail("identifier or string expected");
+			if (keys.indexOf(str) >= 0) fail("duplicate import attribute");
+			keys.push(str);
 			nextToken();
 			expect(58);
 			if (tok != Tok.STRING) fail("string expected");
@@ -749,6 +765,7 @@ class Parser extends Emitter {
 					nextToken();
 					emitScope(Op.scope_get_var, Emitter.NEW_TARGET, 0);
 				} else {
+					if (tok == Tok.IMPORT) fail("invalid use of 'import'");
 					postfixExpr(0);
 					acceptLparen = true;
 					if (tok != 40) {
@@ -1876,6 +1893,8 @@ class Parser extends Emitter {
 			} else if (defaultFunction) funcName = DEFAULT;
 			else if (funcType != FuncType.EXPR) fail("function name expected");
 		}
+		// (a module's top-level function names are lexical: declared once)
+		if (funcType == FuncType.STATEMENT && fd.module != null && findGlobalVar(funcName) != null) fail("invalid redefinition of lexical identifier");
 		if (funcType == FuncType.VAR) {
 			// (a function declared in a block: a lexical name, made where the block is entered)
 			lexicalFuncIdx = defineVar(funcName, funcKind != FuncKind.NORMAL ? Emitter.DEF_NEW_FUNCTION_DECL : Emitter.DEF_FUNCTION_DECL);

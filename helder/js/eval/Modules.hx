@@ -111,8 +111,9 @@ class Modules {
 		return compile(url, src);
 	}
 
-	// a module from source (an inline module script's: its URL the page's)
-	public static function compile(url:String, src:String):Module {
+	// a module from source (an inline module script's: its URL the page's),
+	// with what it requests unless `deep` is false (requests() loads them)
+	public static function compile(url:String, src:String, deep = true):Module {
 		var m = new Module(url);
 		registry.set(url, m);
 		try {
@@ -124,8 +125,12 @@ class Modules {
 			registry.remove(url);
 			throw e;
 		}
-		for (spec in m.def.requests) m.requested.push(load(resolve(spec, url)));
+		if (deep) requests(m);
 		return m;
+	}
+
+	public static function requests(m:Module) {
+		if (m.requested.length == 0) for (spec in m.def.requests) m.requested.push(load(resolve(spec, m.url)));
 	}
 
 	// ---- linking

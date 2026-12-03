@@ -34,8 +34,10 @@ class Interp {
 		var phase = "parse", error:Dynamic = null, threw = false, rejected:Dynamic = null;
 		try {
 			Eval.script(harness);
-			var m = Modules.compile(path, source);
+			var m = Modules.compile(path, source, false);
+			// (an error in a module it imports is the test's resolution's)
 			phase = "resolution";
+			Modules.requests(m);
 			Modules.link(m);
 			phase = "runtime";
 			var p = Modules.evaluate(m);

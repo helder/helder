@@ -142,7 +142,11 @@ function buildInterp() {
   const target = `${os}-${process.arch === 'arm64' ? 'arm64' : 'x86_64'}`
   const args = ['-D', 'hxmc.markup-braces', '-cp', '.', '-cp', here, '-main', 'Interp', '-dce', 'full', '-D', 'helder.release',
     '-D', `hxmc.target=${target}`, '-D', `helder.os=${os}`, ...(os === 'linux' ? ['-D', 'hxmc.libc=glibc'] : []), '--custom-target', `hxmc=${exe}`]
-  const b = spawnSync(process.execPath, ['node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs', ...args], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']})
+  // (the machine's shared hxmc lane where it has one: lockf, macOS's)
+  const haxe = [process.execPath, 'node_modules/@hxmc/cli/hxmc/bootstrap/haxe.mjs', ...args]
+  const lane = process.platform === 'darwin' ? ['lockf', '-k', '/tmp/hxmc-lane.lock', 'nice', '-n', '15'] : []
+  const cmd = [...lane, ...haxe]
+  const b = spawnSync(cmd[0], cmd.slice(1), {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']})
   if (b.status !== 0) {
     process.stderr.write(b.stdout + b.stderr)
     process.exit(1)

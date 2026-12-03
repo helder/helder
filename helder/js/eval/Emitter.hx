@@ -343,7 +343,7 @@ class Emitter extends Lexer {
 						g = new GlobalVar(name);
 						g.scopeLevel = fd.scopeLevel;
 						fd.globalVars.push(g);
-					} else if (g.isLexical) fail("invalid redefinition of lexical identifier");
+					} else if (g.isLexical || fd.module != null && g.funcPoolIdx >= 0) fail("invalid redefinition of lexical identifier");
 					else if (fd.module != null && exportAs != null) moduleName(name);
 					return GLOBAL;
 				}
