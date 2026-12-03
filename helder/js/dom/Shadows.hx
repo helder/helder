@@ -85,9 +85,11 @@ class Shadows {
 			return undef();
 		});
 		Events.handler(sr, "onslotchange", "slotchange");
+		if (onShadowRootProto != null) onShadowRootProto(sr);
 
 		if (!protos.exists("CSSStyleSheet")) {
 			var css = iface("CSSStyleSheet", null, 0, (a, nt) -> {
+				if (sheetFactory != null) return sheetFactory(a, nt);
 				var d = dict(arg(a, 0));
 				var data = new StyleSheetData();
 				if (d != null) {
@@ -136,9 +138,11 @@ class Shadows {
 		});
 	}
 
-	static final sheetWrappers = new haxe.ds.ObjectMap<StyleSheetData, JsDom>();
+	public static final sheetWrappers = new haxe.ds.ObjectMap<StyleSheetData, JsDom>();
+	public static var sheetFactory:Null<(Array<Dynamic>, Dynamic) -> Dynamic> = null;
+	public static var onShadowRootProto:Null<JsObject->Void> = null;
 
-	static function wrapSheet(data:StyleSheetData):Dynamic {
+	public static function wrapSheet(data:StyleSheetData):Dynamic {
 		var w = sheetWrappers.get(data);
 		if (w == null) sheetWrappers.set(data, w = new JsDom(proto("CSSStyleSheet"), data));
 		return w;

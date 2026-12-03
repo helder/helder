@@ -1,5 +1,6 @@
 package helder.js.dom;
 
+import helder.js.Lib.*;
 import helder.js.dom.Bind.*;
 
 // Canvas 2D as a script sees it: a <canvas> element's width, height,
@@ -13,13 +14,40 @@ class Canvases {
 		WebBind.members(proto("HTMLCanvasElement"), helder.engine.dom.HTMLCanvasElement);
 		// (an element's context's canvas: the element)
 		Dom.register(x -> Std.isOfType(x, helder.engine.dom.canvas.Canvas.PixelCanvas) ? wrap((x : helder.engine.dom.canvas.Canvas.PixelCanvas).element) : null);
-		WebBind.iface("DOMMatrix", null, helder.engine.dom.canvas.DOMMatrix);
-		WebBind.iface("Path2D", null, helder.engine.dom.canvas.Path2D);
+		Geometry.setupMatrix();
+		var path2d = WebBind.iface("Path2D", null, helder.engine.dom.canvas.Path2D);
 		WebBind.iface("ImageData", null, helder.engine.dom.canvas.ImageData);
 		WebBind.iface("CanvasGradient", null, helder.engine.dom.canvas.CanvasGradient);
-		WebBind.iface("CanvasPattern", null, helder.engine.dom.canvas.CanvasPattern);
+		var pattern = WebBind.iface("CanvasPattern", null, helder.engine.dom.canvas.CanvasPattern);
 		WebBind.iface("TextMetrics", null, helder.engine.dom.canvas.TextMetrics);
-		WebBind.iface("CanvasRenderingContext2D", null, helder.engine.dom.canvas.CanvasRenderingContext2D);
+		var ctx2d = WebBind.iface("CanvasRenderingContext2D", null, helder.engine.dom.canvas.CanvasRenderingContext2D);
+		// Geometry §5.1 DOMMatrix2DInit validation for Canvas2D setTransform / addPath / pattern.setTransform
+		op(ctx2d, "setTransform", 0, (t, a) -> {
+			var ctx = self(t, helder.engine.dom.canvas.CanvasRenderingContext2D);
+			if (a.length == 0 || (a.length == 1 && (absent(a[0]) || a[0] == null))) {
+				ctx.setTransform();
+			} else if (a.length >= 6 || (!isObject(a[0]) && a.length > 1)) {
+				if (a.length < 6) return error("TypeError", "Failed to execute 'setTransform' on 'CanvasRenderingContext2D': 6 arguments required, but only " + a.length + " present.");
+				ctx.setTransform(num(a[0]), num(a[1]), num(a[2]), num(a[3]), num(a[4]), num(a[5]));
+			} else {
+				var m = Geometry.validateAndFixup2D(a[0]);
+				ctx.setTransform(m);
+			}
+			return undef();
+		});
+		op(path2d, "addPath", 1, (t, a) -> {
+			var p = self(t, helder.engine.dom.canvas.Path2D);
+			var other = of(a[0], helder.engine.dom.canvas.Path2D, "Path2D");
+			if (a.length < 2 || absent(a[1]) || a[1] == null) p.addPath(other)
+			else p.addPath(other, Geometry.validateAndFixup2D(a[1]));
+			return undef();
+		});
+		op(pattern, "setTransform", 0, (t, a) -> {
+			var p = self(t, helder.engine.dom.canvas.CanvasPattern);
+			if (a.length == 0 || absent(a[0]) || a[0] == null) p.setTransform()
+			else p.setTransform(Geometry.validateAndFixup2D(a[0]));
+			return undef();
+		});
 		Builtins.publish();
 	}
 }

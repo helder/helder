@@ -77,14 +77,17 @@ class Groups {
 			"addEventListener", "removeEventListener", "dispatchEvent", "MutationObserver", "MutationRecord", "NodeFilter", "NodeIterator", "TreeWalker",
 			"Range", "StaticRange"]},
 		{name: "dom.frames", installer: "DomFrames", names: ["requestAnimationFrame", "cancelAnimationFrame", "matchMedia", "ResizeObserver",
-			"IntersectionObserver", "getBoundingClientRect", "getClientRects", "DOMRect", "DOMRectReadOnly", "innerWidth", "innerHeight",
+			"IntersectionObserver", "getBoundingClientRect", "getClientRects", "DOMRect", "DOMRectReadOnly", "DOMRectList", "DOMPoint",
+			"DOMPointReadOnly", "DOMQuad", "DOMMatrixReadOnly", "WebKitCSSMatrix", "innerWidth", "innerHeight",
 			"devicePixelRatio", "MediaQueryList", "getComputedStyle"]},
 		// (a script writing attributes, classes or markup from strings: the open world, the cascade and every tag)
 		{name: "dom.open", installer: "DomOpen", names: ["setAttribute", "setAttributeNS", "toggleAttribute", "className", "classList", "innerHTML",
 			"outerHTML", "createElement", "createElementNS", "DOMParser", "insertAdjacentHTML", "cssText"]},
-		// (an element's inline style, CSSStyleDeclaration's: within the DOM, style and its members' names)
+		// (an element's inline style, CSSStyleDeclaration's and CSSOM: within the DOM, style and its members' names)
 		{name: "dom.style", installer: "DomStyle", names: ["style", "setProperty", "getPropertyValue", "getPropertyPriority",
-			"removeProperty", "cssFloat", "CSSStyleDeclaration"]},
+			"removeProperty", "cssFloat", "CSSStyleDeclaration", "CSS", "CSSStyleSheet", "StyleSheet", "StyleSheetList", "CSSRule", "CSSRuleList",
+			"CSSStyleRule", "CSSGroupingRule", "CSSConditionRule", "CSSMediaRule", "CSSSupportsRule", "CSSImportRule", "CSSNamespaceRule",
+			"CSSKeyframesRule", "CSSKeyframeRule", "CSSFontFaceRule", "CSSPageRule", "MediaList", "styleSheets", "sheet", "adoptedStyleSheets"]},
 		// (form controls' members, a form's and a label's: within the DOM, their names as common as value and type)
 		{name: "dom.forms", installer: "DomForms", names: ["HTMLInputElement", "HTMLSelectElement", "HTMLTextAreaElement",
 			"HTMLOptionElement", "HTMLButtonElement", "HTMLFormElement", "HTMLLabelElement", "HTMLOptionsCollection", "HTMLFormControlsCollection", "Option",

@@ -1,0 +1,185 @@
+package helder.js.dom;
+
+import helder.js.Builtins;
+import helder.js.Promises;
+import helder.js.eval.Eval;
+import helder.tools.test.Test;
+
+function initCssOm() {
+	Builtins.init();
+	Builtins.installPromise();
+	Builtins.installDom();
+	Builtins.installDomFrames();
+	Builtins.installDomStyle();
+	Builtins.installDomShadow();
+}
+
+function tests() {
+	describe("CSSOM (JS/DOM)", () -> {
+		test("CSS.escape and CSS.supports (2-arg and condition forms)", () -> {
+			initCssOm();
+			var res:String = Eval.script("
+				(function() {
+					if (Object.prototype.toString.call(CSS) !== '[object CSS]') return 'tag';
+					var threw = false;
+					try { new CSS(); } catch (e) { threw = e instanceof TypeError; }
+					if (!threw) return 'non-constructible';
+					if (CSS.escape('') !== '') return 'esc-empty';
+					if (CSS.escape('-') !== '\\\\-') return 'esc-dash';
+					if (CSS.escape('--foo') !== '--foo') return 'esc-custom';
+					if (CSS.escape('0a') !== '\\\\30 a') return 'esc-digit';
+					if (CSS.escape('-0a') !== '-\\\\30 a') return 'esc-dash-digit';
+					if (CSS.escape('a:b.c') !== 'a\\\\:b\\\\.c') return 'esc-punct';
+					if (CSS.escape('\\0') !== '\\uFFFD') return 'esc-null';
+					if (CSS.escape('\\x01a') !== '\\\\1 a') return 'esc-ctrl';
+					if (CSS.escape('caf\\u00e9') !== 'caf\\u00e9') return 'esc-nonascii';
+
+					if (!CSS.supports('display', 'flex')) return 'sup-flex';
+					if (CSS.supports('display', 'not-a-display')) return 'sup-bad-val';
+					if (CSS.supports('not-a-prop', '1px')) return 'sup-bad-prop';
+					if (CSS.supports('display', 'flex !important')) return 'sup-imp';
+					if (!CSS.supports('--my-var', '123px')) return 'sup-custom';
+					if (!CSS.supports('(display: grid) and (not (display: bogus))')) return 'sup-cond';
+					if (!CSS.supports('display: block')) return 'sup-cond-bare';
+					if (!CSS.supports('selector(div > span)')) return 'sup-selector';
+					if (CSS.supports('selector(div >> span)')) return 'sup-bad-selector';
+					return 'ok';
+				})()
+			");
+			equals(res, "ok");
+		});
+
+		test("Constructable CSSStyleSheet, rules, MediaList, and adoptedStyleSheets interop", () -> {
+			initCssOm();
+			var res:String = Eval.script("
+				(function() {
+					var s = new CSSStyleSheet({media: 'screen, print', disabled: true});
+					if (!(s instanceof CSSStyleSheet) || !(s instanceof StyleSheet)) return 'proto';
+					if (s.type !== 'text/css' || !s.disabled || s.ownerNode !== null || s.ownerRule !== null || s.title !== null) return 'props';
+					if (!(s.media instanceof MediaList) || s.media.length !== 2 || s.media[0] !== 'screen' || s.media.item(1) !== 'print') return 'media';
+					s.media.appendMedium('speech');
+					if (s.media.length !== 3 || s.media.mediaText !== 'screen, print, speech') return 'media-append';
+					s.media.deleteMedium('print');
+					if (s.media.mediaText !== 'screen, speech') return 'media-delete';
+
+					var idx = s.insertRule('.a { color: red; }', 0);
+					if (idx !== 0 || s.cssRules.length !== 1 || s.rules.length !== 1) return 'insert';
+					var r = s.cssRules[0];
+					if (!(r instanceof CSSStyleRule) || !(r instanceof CSSRule) || r.type !== CSSRule.STYLE_RULE) return 'rule-type';
+					if (r.parentStyleSheet !== s || r.style.parentRule !== r) return 'rule-links';
+					if (r.selectorText !== '.a' || r.style.color !== 'red') return 'rule-vals';
+					r.selectorText = '.b';
+					r.style.setProperty('background-color', 'blue');
+					if (r.cssText !== '.b { color: red; background-color: blue; }') return 'rule-mut:' + r.cssText;
+
+					var threwImport = false;
+					try { s.insertRule('@import url(foo.css);'); } catch (e) { threwImport = e.name === 'SyntaxError'; }
+					if (!threwImport) return 'import-err';
+
+					var threwBase = false;
+					try { new CSSStyleSheet({baseURL: 'https://test:test/'}); } catch (e) { threwBase = e.name === 'NotAllowedError'; }
+					if (!threwBase) return 'base-err';
+
+					s.replaceSync('@media screen { .x { margin: 10px; } }');
+					if (s.cssRules.length !== 1) return 'replaceSync';
+					var mr = s.cssRules[0];
+					if (!(mr instanceof CSSMediaRule) || !(mr instanceof CSSConditionRule) || !(mr instanceof CSSGroupingRule)) return 'mr-proto';
+					var nested = mr.cssRules[0];
+					if (nested.parentRule !== mr || nested.parentStyleSheet !== s) return 'nested-links';
+
+					s.replaceSync('p { color: green; }');
+					if (mr.parentStyleSheet !== null || nested.parentStyleSheet !== null) return 'detach-old';
+
+					document.adoptedStyleSheets = [s];
+					if (document.adoptedStyleSheets.length !== 1 || document.adoptedStyleSheets[0] !== s) return 'doc-adopted';
+					var host = document.createElement('div');
+					var sr = host.attachShadow({mode: 'open'});
+					sr.adoptedStyleSheets = [s];
+					if (sr.adoptedStyleSheets.length !== 1 || sr.adoptedStyleSheets[0] !== s) return 'sr-adopted';
+					document.adoptedStyleSheets = [];
+					return 'ok';
+				})()
+			");
+			equals(res, "ok");
+		});
+
+		test("Live <style> element sheet, document.styleSheets, and CSSRule subclasses", () -> {
+			initCssOm();
+			var res:String = Eval.script("
+				(function() {
+					var style = document.createElement('style');
+					style.title = 'Main';
+					style.textContent = [
+						'@namespace svg url(\"http://www.w3.org/2000/svg\");',
+						'@layer base, theme;',
+						'@supports (display: grid) { div { display: grid; } }',
+						'@keyframes spin { from { opacity: 0; } to { opacity: 1; } }',
+						'@page :first { size: a4 landscape; margin: 10px 20px; }',
+						'@font-face { font-family: \"Inter\"; src: url(https://example.com/inter.woff2); }',
+						'@layer base { span { color: blue; } }',
+						'@counter-style thumbs { system: cyclic; symbols: \"*\"; }',
+						'@container (min-width: 400px) { .card { width: 100%; } }',
+						'@scope (.card) { p { color: green; } }'
+					].join('\\n');
+					if (style.sheet !== null) return 'disconnected-sheet';
+					document.head.appendChild(style);
+					var sh = style.sheet;
+					if (sh === null || sh.ownerNode !== style || sh.title !== 'Main') return 'attached-sheet';
+					if (!(document.styleSheets instanceof StyleSheetList) || document.styleSheets.length < 1) return 'doc-sheets';
+					if (document.styleSheets[document.styleSheets.length - 1] !== sh) return 'doc-sheet-identity';
+
+					var rules = sh.cssRules;
+					if (rules.length !== 10) return 'rule-count:' + rules.length;
+					if (!(rules[0] instanceof CSSNamespaceRule) || rules[0].prefix !== 'svg' || rules[0].type !== CSSRule.NAMESPACE_RULE) return 'ns';
+					if (!(rules[1] instanceof CSSLayerStatementRule) || rules[1].type !== 0 || rules[1].nameList.join(',') !== 'base,theme') return 'layer-stmt';
+					if (!(rules[2] instanceof CSSSupportsRule) || rules[2].type !== CSSRule.SUPPORTS_RULE) return 'supports';
+					if (!(rules[3] instanceof CSSKeyframesRule) || rules[3].name !== 'spin' || rules[3].length !== 2) return 'keyframes';
+					if (rules[3].findRule('0%').keyText !== '0%' || rules[3][1].keyText !== '100%') return 'keyframe-find';
+					if (!(rules[4] instanceof CSSPageRule) || rules[4].selectorText !== ':first' || !(rules[4].style instanceof CSSPageDescriptors)) return 'page';
+					if (rules[4].style.size !== 'a4 landscape' || rules[4].style.marginTop !== '10px' || rules[4].style.marginRight !== '20px') return 'page-desc';
+					if (!(rules[5] instanceof CSSFontFaceRule) || !(rules[5].style instanceof CSSFontFaceDescriptors)) return 'fontface';
+					if (rules[5].style.src !== 'url(\"https://example.com/inter.woff2\")') return 'fontface-src:' + rules[5].style.src;
+					if (!(rules[6] instanceof CSSLayerBlockRule) || rules[6].name !== 'base' || rules[6].type !== 0) return 'layer-block';
+					if (!(rules[7] instanceof CSSCounterStyleRule) || rules[7].type !== CSSRule.COUNTER_STYLE_RULE || rules[7].name !== 'thumbs') return 'counter';
+					if (!(rules[8] instanceof CSSContainerRule) || rules[8].type !== 0) return 'container';
+					if (!(rules[9] instanceof CSSScopeRule) || rules[9].type !== 0) return 'scope';
+
+					style.remove();
+					if (style.sheet !== null || sh.ownerNode !== null) return 'removed-sheet';
+					return 'ok';
+				})()
+			");
+			equals(res, "ok");
+		});
+
+		test("CSSStyleDeclaration serialization (all shorthand, logical groups, custom props, iterator, getComputedStyle pseudo)", () -> {
+			initCssOm();
+			var res:String = Eval.script("
+				(function() {
+					var el = document.createElement('div');
+					el.style.cssText = 'direction: ltr; all: inherit; unicode-bidi: plaintext;';
+					if (el.style.cssText !== 'direction: ltr; all: inherit; unicode-bidi: plaintext;') return 'all-order:' + el.style.cssText;
+
+					el.style.cssText = 'margin: 10px; margin-inline: 10px; margin-block: 10px; margin-inline-end: 10px; margin-bottom: 10px;';
+					if (el.style.cssText.indexOf('margin: 10px') >= 0) return 'logical-interleave:' + el.style.cssText;
+
+					el.style.cssText = '';
+					el.style.setProperty('--a;b', 'hello');
+					if (el.style.getPropertyValue('--a;b') !== 'hello') return 'custom-special';
+
+					el.style.cssText = 'color: red; width: 10px;';
+					var props = [];
+					for (var p of el.style) props.push(p);
+					if (props.join(',') !== 'color,width') return 'iter:' + props.join(',');
+
+					if (getComputedStyle(el, '::invalid-pseudo').length !== 0) return 'pseudo-invalid';
+					if (getComputedStyle(el, '::before(bad)').length !== 0) return 'pseudo-fn-invalid';
+					if (getComputedStyle(el, '::before').length === 0) return 'pseudo-valid';
+					if (getComputedStyle(el, '::highlight(foo)').length === 0) return 'pseudo-highlight';
+					return 'ok';
+				})()
+			");
+			equals(res, "ok");
+		});
+	});
+}

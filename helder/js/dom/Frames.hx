@@ -11,22 +11,8 @@ import helder.js.dom.Bind.*;
 import helder.js.dom.Bind.JsDom;
 import helder.engine.ui.Clock;
 
-// (DOMRect's and DOMRectReadOnly's)
-class Rect {
-	public var x:Float;
-	public var y:Float;
-	public var width:Float;
-	public var height:Float;
-	public final writable:Bool;
-
-	public function new(x, y, width, height, writable) {
-		this.x = x;
-		this.y = y;
-		this.width = width;
-		this.height = height;
-		this.writable = writable;
-	}
-}
+// (Geometry interfaces' DOMRect backed by Geometry.DomRect)
+typedef Rect = Geometry.DomRect;
 
 // (MediaQueryList's: an EventTarget of change events)
 class MediaList extends EventTarget {
@@ -128,34 +114,7 @@ class Frames {
 		attr(change, "media", t -> self(t, MediaChange).media);
 		attr(change, "matches", t -> self(t, MediaChange).matches);
 
-		var ro = iface("DOMRectReadOnly", null, 0, (a, nt) -> rect(a, nt, "DOMRectReadOnly", false));
-		inline function r(t:Dynamic):Rect
-			return self(t, Rect);
-		for (k in ["x", "y", "width", "height"]) attr(ro, k, t -> switch k {
-			case "x": r(t).x;
-			case "y": r(t).y;
-			case "width": r(t).width;
-			case _: r(t).height;
-		});
-		attr(ro, "top", t -> Math.min(r(t).y, r(t).y + r(t).height));
-		attr(ro, "left", t -> Math.min(r(t).x, r(t).x + r(t).width));
-		attr(ro, "bottom", t -> Math.max(r(t).y, r(t).y + r(t).height));
-		attr(ro, "right", t -> Math.max(r(t).x, r(t).x + r(t).width));
-		op(ro, "toJSON", 0, (t, _) -> object(["x", "y", "width", "height", "top", "right", "bottom", "left"], [
-			for (k in ["x", "y", "width", "height", "top", "right", "bottom", "left"]) getNamed(t, k)
-		]));
-		var w = iface("DOMRect", "DOMRectReadOnly", 0, (a, nt) -> rect(a, nt, "DOMRect", true));
-		for (k in ["x", "y", "width", "height"]) attr(w, k, t -> switch k {
-			case "x": r(t).x;
-			case "y": r(t).y;
-			case "width": r(t).width;
-			case _: r(t).height;
-		}, (t, v) -> switch k {
-			case "x": r(t).x = num(v);
-			case "y": r(t).y = num(v);
-			case "width": r(t).width = num(v);
-			case _: r(t).height = num(v);
-		});
+		Geometry.setup();
 
 		var el = proto("Element");
 		op(el, "getBoundingClientRect", 0, (t, _) -> {
@@ -170,7 +129,7 @@ class Frames {
 			}
 			return null;
 		});
-		op(el, "getClientRects", 0, (t, _) -> array([for (b in rects(self(t, Element))) made(new Rect(b[0], b[1], b[2], b[3], false))]));
+		op(el, "getClientRects", 0, (t, _) -> Geometry.makeRectList([for (b in rects(self(t, Element))) new Rect(b[0], b[1], b[2], b[3], true)]));
 		// (CSSOM View's sizes from the element's first box: the root's client size the viewport's;
 		// borders from its computed style; scroll sizes its client size, scroll positions 0, for now)
 		inline function root(e:Element) return e.ownerDocument?.documentElement == e;
@@ -218,7 +177,9 @@ class Frames {
 		Styles.setup();
 		Builtins.globals.set("getComputedStyle", Builtins.native("getComputedStyle", 1, (_, a, _) -> {
 			var el = of(arg(a, 0), Element, "Element");
-			return new JsDom(proto("CSSStyleDeclaration"), new Styles.Computed(el), true);
+			var pe = arg(a, 1);
+			var pseudo = absent(pe) || pe == null ? null : str(pe);
+			return new JsDom(proto("CSSStyleDeclaration"), new Styles.Computed(el, pseudo), true);
 		}));
 
 		var rs = iface("ResizeObserver", null, 1, (a, nt) -> watcher(a, nt, "ResizeObserver", true));
