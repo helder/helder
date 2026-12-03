@@ -36,7 +36,8 @@ class Scripts {
 			if (el.localName != "script" || el.namespaceURI != helder.engine.dom.Namespaces.HTML) continue;
 			var type = StringTools.trim((el.getAttribute("type") ?? "").toLowerCase());
 			var src = el.getAttribute("src");
-			if (type == "module") modules.push(el);
+			if (type == "importmap") guard(() -> Modules.importMap(el.textContent ?? "", url));
+			else if (type == "module") modules.push(el);
 			else if (!classic(type) || el.hasAttribute("nomodule")) continue;
 			else if (src != null && (el.hasAttribute("defer") || el.hasAttribute("async"))) deferred.push(el);
 			else run(el, url, fetch);

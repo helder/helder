@@ -1222,10 +1222,9 @@ class Parser extends Emitter {
 	function assignExpr3(flags:Int) {
 		if (tok == Tok.YIELD) return yieldExpr(flags);
 		if (tok == 40 && skipParens(true) == Tok.ARROW) return functionDecl(FuncType.ARROW, FuncKind.NORMAL, null, tokPos);
-		if (isPseudo("async")) {
+		// (async function ...: a primary expression, postfixExpr's, so a call or member after it is its)
+		if (isPseudo("async") && peekToken(true) != Tok.FUNCTION) {
 			var p = getPos();
-			var t = peekToken(true);
-			if (t == Tok.FUNCTION) return functionDecl(FuncType.EXPR, FuncKind.NORMAL, null, tokPos);
 			var start = tokPos;
 			nextToken();
 			var arrow = false;

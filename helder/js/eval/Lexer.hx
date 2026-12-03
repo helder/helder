@@ -189,9 +189,12 @@ class Lexer {
 	function reserved(k:Int):Bool return k <= Tok.LAST_KEYWORD;
 
 	function fail(message:String, at = -1):Dynamic {
-		var p = at < 0 ? tokPos : at, line = 1;
-		for (i in 0...(p < end ? p : end)) if (StringTools.fastCodeAt(src, i) == 10) line++;
-		return Lib.error("SyntaxError", message + " (line " + line + ")");
+		var p = at < 0 ? tokPos : at, line = 1, start = 0;
+		for (i in 0...(p < end ? p : end)) if (StringTools.fastCodeAt(src, i) == 10) {
+			line++;
+			start = i + 1;
+		}
+		return Lib.error("SyntaxError", message + " (line " + line + ", column " + (p - start + 1) + ")");
 	}
 
 	inline function at(i:Int):Int return i < end ? StringTools.fastCodeAt(src, i) : 0;

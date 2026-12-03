@@ -58,7 +58,11 @@ class Modules {
 	static var registry = new Map<String, Module>();
 
 	// (a fresh module map: a test's, a new page's)
-	public static function reset() registry = new Map();
+	public static function reset() {
+		registry = new Map();
+		imports = new Map();
+		scopes = [];
+	}
 
 	public static function install() {
 		Eval.install();
@@ -76,8 +80,55 @@ class Modules {
 
 	static function promise(how:String, v:Dynamic):Dynamic return Lib.callNamed(Builtins.global("Promise"), how, [v]);
 
-	// a specifier against the module or page it is in: relative ("./", "../", "/") or a URL
-	public static function resolve(spec:String, referrer:Null<String>):String {
+	// a page's import map (<script type="importmap">): specifiers to URLs,
+	// by the whole specifier or a prefix ending in "/", scopes by the
+	// referrer's URL first
+	static var imports:Map<String, String> = new Map();
+	static var scopes:Array<{prefix:String, imports:Map<String, String>}> = [];
+
+	// (the map's JSON, its URLs resolved against the page's)
+	public static function importMap(json:String, base:String) {
+		var m:Dynamic = haxe.Json.parse(json);
+		function table(o:Dynamic):Map<String, String> {
+			var t = new Map<String, String>();
+			if (o != null) for (k in Reflect.fields(o)) {
+				var v = Reflect.field(o, k);
+				if (Std.isOfType(v, String)) t.set(k, url(v, base));
+			}
+			return t;
+		}
+		for (k => v in table(m.imports)) imports.set(k, v);
+		if (m.scopes != null) for (k in Reflect.fields(m.scopes)) scopes.push({prefix: url(k, base), imports: table(Reflect.field(m.scopes, k))});
+		scopes.sort((a, b) -> b.prefix.length - a.prefix.length);
+	}
+
+	// (an address in the page: a bare name is relative to it, unlike a specifier)
+	static function url(s:String, base:String):String
+		return resolve(s.indexOf("://") > 0 || StringTools.startsWith(s, "/") || StringTools.startsWith(s, "./") || StringTools.startsWith(s, "../") ? s : "./" + s, base, false);
+
+	// a specifier's entry in a table: the whole of it, else its longest prefix ending in "/"
+	static function lookup(t:Map<String, String>, spec:String):Null<String> {
+		var exact = t.get(spec);
+		if (exact != null) return exact;
+		var best:String = null;
+		for (k in t.keys()) if (StringTools.endsWith(k, "/") && StringTools.startsWith(spec, k) && (best == null || k.length > best.length)) best = k;
+		return best == null ? null : t.get(best) + spec.substr(best.length);
+	}
+
+	static function mapped(spec:String, referrer:Null<String>):Null<String> {
+		if (referrer != null) for (s in scopes) if (StringTools.startsWith(referrer, s.prefix)) {
+			var r = lookup(s.imports, spec);
+			if (r != null) return r;
+		}
+		return lookup(imports, spec);
+	}
+
+	// a specifier against the module or page it is in: the import map's, else relative ("./", "../", "/") or a URL
+	public static function resolve(spec:String, referrer:Null<String>, map = true):String {
+		if (map) {
+			var m = mapped(spec, referrer);
+			if (m != null) return m;
+		}
 		if (spec.indexOf("://") > 0) return spec;
 		if (!StringTools.startsWith(spec, "./") && !StringTools.startsWith(spec, "../") && !StringTools.startsWith(spec, "/"))
 			return Lib.error("TypeError", "Failed to resolve module specifier \"" + spec + "\"");
@@ -123,6 +174,8 @@ class Modules {
 			m.code = Resolve.create(fd, src);
 		} catch (e:Dynamic) {
 			registry.remove(url);
+			// (which module: its URL with the error's line)
+			if (Lib.isObject(e)) Lib.putNamed(e, "message", Seed.text(Lib.get(e, "message")) + " in " + url);
 			throw e;
 		}
 		if (deep) requests(m);
