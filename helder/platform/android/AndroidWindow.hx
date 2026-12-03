@@ -52,7 +52,7 @@ import hxmc.unsafe.*;
 #if hxmc.dev_host
 @:build(helder.app.dev.HostedMacro.shared(40, 8))
 #end
-@:hxmc.android @:allow(helder.app.os, helder.platform)
+@:hxmc.android @:allow(helder.app.os, helder.platform, helder.web.Preferences)
 @:hxmc.unsafe(gc)
 class AndroidWindow {
 	// what reads the activity's intent again when it is back (a notification's tap)

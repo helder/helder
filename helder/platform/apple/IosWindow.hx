@@ -60,7 +60,7 @@ import hxmc.unsafe.*;
 // keep the display's pace. What UIKit tells meanwhile (touches, read at
 // once; the layout; text typed) is the program's at its next call
 // (OsThread.soon), its events on its thread (OsThread.back).
-@:allow(helder.app.os, helder.platform)
+@:allow(helder.app.os, helder.platform, helder.web.Preferences)
 @:hxmc.unsafe(gc)
 class IosWindow {
 	static var current:Null<IosWindow> = null;

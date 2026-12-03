@@ -110,8 +110,10 @@ export {Aabb} from './math/Aabb.hx';
 export {Scene} from './view/Script.hx';
 export {Device, Encoder} from 'helder/gfx'
 export type {Feature, Texture} from 'helder/gfx'
-export {Surface, Window, App, Event} from 'helder/app'
-export type {EventKind} from 'helder/app'
+export {Surface} from 'helder/gfx'
+export {Window, App} from 'helder/app'
+export {Event} from 'helder/core'
+export type {EventKind} from 'helder/core'
 export type {MaterialShader} from './render/MaterialShader.hx';
 export type {BoxOptions, CapsuleOptions, CircleOptions, ConeOptions, CylinderOptions, LatheOptions, PlaneOptions, RingOptions, SphereOptions, TorusKnotOptions, TorusOptions, TubeOptions} from './render/Geometry.hx';
 export type {ClusteredOptions} from './render/ClusteredLights.hx';
