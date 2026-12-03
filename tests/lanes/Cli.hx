@@ -177,8 +177,9 @@ class Cli {
 
 	// (tests/devtools/Browser.hx with its own endpoint, -D helder.devtools; on Linux in Xvfb)
 	static function devtoolsClients() {
-		exe("bin/devtools/Browser", cps(["src", "tests/devtools"]).concat(["-main", "Browser", "-D", "helder.devtools"]));
-		var browser = exePath("bin/devtools/Browser", HOST);
+		// (a window's program: Linux's glibc build, as the window lane's)
+		native('bin/devtools/$GFX_TARGET/Browser', cps(["src", "tests/devtools"]).concat(["-main", "Browser", "-D", "helder.devtools"]), GFX_TARGET);
+		var browser = exePath('bin/devtools/$GFX_TARGET/Browser', GFX_TARGET);
 		if (Sys.systemName() == "Linux") shell('$XVFB -a ${NODE} tests/devtools/clients.mjs $browser');
 		else run(NODE, ["tests/devtools/clients.mjs", browser]);
 	}
