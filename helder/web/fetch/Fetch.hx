@@ -43,6 +43,13 @@ class Fetch {
 	static function start(req:Request):Task<Response> {
 		var signal = req.signal;
 		if (signal != null && signal.aborted) return Task.rejected(FetchError.abort(signal.reason));
+		var parsed = Url.parse(req.url);
+		if (parsed == null) return Task.rejected(FetchError.typeError('Invalid URL: ${req.url}'));
+		if (parsed.scheme == "data") {
+			try return Task.resolved(fetchData(parsed)) catch (e:Exception) return Task.rejected(e);
+		}
+		if (parsed.scheme != "http" && parsed.scheme != "https")
+			return Task.rejected(FetchError.typeError('Unsupported URL scheme: ${parsed.scheme}:'));
 		return Async.launch(task -> {
 			if (signal != null && signal.aborted) throw FetchError.abort(signal.reason);
 			var unsub:Null<() -> Void> = null;

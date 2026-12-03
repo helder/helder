@@ -185,6 +185,33 @@ function tests() {
 			equals(out, "hello world|123");
 		});
 
+		test("data: URLs and immediate rejections settle without a blocking loop turn (host and wasm)", () -> {
+			var okBody = "";
+			var okStatus = 0;
+			Fetch.fetch("data:text/plain,wasm-data").onCompletion((res, err) -> {
+				assert(err == null);
+				if (res != null) {
+					okStatus = res.status;
+					res.text().onCompletion((t, e2) -> {
+						assert(e2 == null);
+						if (t != null) okBody = t;
+					});
+				}
+			});
+			equals(okStatus, 200);
+			equals(okBody, "wasm-data");
+
+			var badErr:Null<haxe.Exception> = null;
+			Fetch.fetch("ftp://example.com/nope").onCompletion((_, err) -> badErr = err);
+			assert(badErr != null && Std.isOfType(badErr, FetchError));
+
+			var src = new AbortSource();
+			src.abort("sync-abort");
+			var abortErr:Null<haxe.Exception> = null;
+			Fetch.fetch("data:,never", {signal: src}).onCompletion((_, err) -> abortErr = err);
+			assert(abortErr != null && Std.isOfType(abortErr, FetchError) && (cast abortErr : FetchError).kind == Abort);
+		});
+
 		#if (hxmc.target != "wasm32-wasi")
 		test("HTTP GET, POST, custom headers, status codes, multi Set-Cookie, redirects, and AbortSignal", () -> {
 			var summary = Async.run(task -> {

@@ -77,6 +77,8 @@ class WebCheck {
 				helder.web.async.http.WebSocket.open("nowhere");
 				"opened";
 			} catch (e:Exception) "failed", "failed", "a WebSocket refused");
+			var df = helder.web.fetch.Fetch.fetch("data:text/plain,hello-wasm").await();
+			eq(df.status + " " + df.text().await(), "200 hello-wasm", "Fetch API data: URL on wasm");
 			Sys.println(failures == 0 ? 'ok ($checks checks)' : '$failures of $checks checks failed');
 			Sys.exit(failures == 0 ? 0 : 1);
 		});
