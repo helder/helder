@@ -488,7 +488,7 @@ class Hot {
 			restored = new Map();
 		}
 		#if (target.name == "hxmc")
-		if (hxmc.Platform.os() == 3) DevWeb.frame() else if (speaks) helder.core.dev.Agent.event("Dev.ready", {startedAt: startedAt, ms: Math.round((haxe.Timer.stamp() - startStamp) * 10000) / 10}) else send('{"type":"frame"}');
+		if (hxmc.Platform.os() == 3) DevWeb.frame() else if (speaks) send(haxe.Json.stringify({c: 0, method: "Dev.ready", params: {startedAt: startedAt, ms: Math.round((haxe.Timer.stamp() - startStamp) * 10000) / 10}})) else send('{"type":"frame"}');
 		#end
 	}
 

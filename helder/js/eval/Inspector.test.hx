@@ -38,6 +38,8 @@ private class Client2 {
 
 function tests() {
 	describe("Inspector", () -> {
+		// (not on wasm32-wasi: no sockets there)
+		#if (hxmc.target != "wasm32-wasi")
 		test("the devtools protocol over a WebSocket: logs, throws, evaluates, expands", () -> {
 			Seed.libInit();
 			Seed.libInstallAll();
@@ -101,5 +103,6 @@ function tests() {
 			});
 			DevtoolsServer.close();
 		});
+		#end
 	});
 }
