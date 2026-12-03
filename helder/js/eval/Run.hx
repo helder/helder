@@ -830,11 +830,18 @@ class Run {
 							stack[sp - 1] = Lib.isObject(o) ? Lib.prototypeOf(o) : null;
 
 						case Op.get_var:
-							stack[sp++] = globalGet(consts[code[pc++]], false);
+							// (the cache's hit in line: the global object's slot by its shape and key)
+							var gc:GlobalCache = consts[code[pc++]];
+							var g = globalObject, s = g == null ? null : g.shape, i = gc.slot;
+							stack[sp++] = s != null && s == gc.shape && gc.epoch == lexEpoch && i < s.keys.length && s.keys[i] == gc.name && s.attrs[i] == gc.attr ? g.slots[i] : globalGet(gc, false);
 						case Op.get_var_undef:
 							stack[sp++] = globalGet(consts[code[pc++]], true);
 						case Op.put_var:
-							globalPut(consts[code[pc++]], stack[--sp], b.strict, false);
+							var gc:GlobalCache = consts[code[pc++]];
+							var g = globalObject, s = g == null ? null : g.shape, i = gc.slot;
+							if (s != null && s == gc.shape && gc.epoch == lexEpoch && i < s.keys.length && s.keys[i] == gc.name && s.attrs[i] == gc.attr && gc.attr & (Attr.READONLY | Attr.FROZEN) == 0)
+								g.slots[i] = stack[--sp];
+							else globalPut(gc, stack[--sp], b.strict, false);
 						case Op.put_var_init:
 							globalPut(consts[code[pc++]], stack[--sp], b.strict, true);
 						case Op.delete_var:
