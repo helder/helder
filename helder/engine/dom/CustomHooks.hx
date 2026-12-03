@@ -10,4 +10,6 @@ interface CustomHooks {
 	function disconnected(el:Element):Void;
 	function adopted(el:Element, old:Document, now:Document):Void;
 	function attributeChanged(el:Element, name:String, old:Null<String>, value:Null<String>, namespace:Null<String>):Void;
+	// (its definition's disabledFeatures: "shadow", attachShadow refused)
+	function shadowDisabled(el:Element):Bool;
 }

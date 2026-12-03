@@ -21,7 +21,7 @@ import {execute} from '../typescript/fuzz/Runner.mjs'
 
 const SUITES = ['dom', 'uievents', 'pointerevents', 'html/semantics/forms', 'html/interaction/focus', 'selection', 'webmessaging', 'css/cssom', 'url',
   'html/browsers/history/the-location-interface', 'user-timing', 'cookies', 'html/webappapis/scripting/processing-model-2',
-  'custom-elements', 'domxpath', 'html/dom/elements/global-attributes']
+  'custom-elements', 'domxpath', 'html/dom/elements/global-attributes', 'shadow-dom']
 // (css/cssom's inline style alone: CSSStyleDeclaration and the style attribute, not its sheets or getComputedStyle)
 const INLINE = /^css\/cssom\/(cssstyledeclaration|css-?style-|CSSStyleDeclaration|style-|cssom-(setProperty|cssText|getPropertyValue|cssstyledeclaration)|setproperty|inline-style|serialize-(values|custom-props|variable|whitespace)|serialization-CSSDeclaration|[a-z-]*shorthand|overflow-serialization|flex-serialization|property-accessors|variable-names|functional-values|computed-style-set-property)/i
 const BATCH = 30, LIMIT = 1000
@@ -188,11 +188,11 @@ function implicit(list, errors) {
     const m = /unknown binding ([A-Za-z_$][\w$]*)/.exec(e.text)
     if (!m) continue
     const name = m[1].replace(/\$/g, '\\$')
-    const assigns = new RegExp(`(^|[;{}\\n(])\\s*${name}\\s*=(?!=)`)
-    const declares = new RegExp(`\\b(var|let|const|function|class)\\s+${name}\\b`)
+    // (a nested function's own declaration of it no matter: the compiler found none where it is assigned)
+    const assigns = new RegExp(`(^|[;{}\\n(])\\s*${name}\\s*=(?!=)|\\bfor\\s*\\(\\s*${name}\\s+(of|in)\\b`)
     for (const f of list) {
       const text = f.scripts.join('\n')
-      if (f.implicit?.has(m[1]) || !assigns.test(text) || declares.test(text)) continue
+      if (f.implicit?.has(m[1]) || !assigns.test(text)) continue
       f.implicit = new Set([...(f.implicit ?? []), m[1]])
       added = true
     }

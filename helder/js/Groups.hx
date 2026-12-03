@@ -92,6 +92,10 @@ class Groups {
 		// (XPath 1.0: document.evaluate, XPathEvaluator, within the DOM)
 		{name: "dom.xpath", installer: "DomXPath", names: ["evaluate", "XPathEvaluator", "XPathResult", "XPathExpression", "createExpression",
 			"createNSResolver"]},
+		// (shadow trees: attachShadow, ShadowRoot, slots, declarative shadow roots; within the DOM)
+		{name: "dom.shadow", installer: "DomShadow", names: ["attachShadow", "shadowRoot", "ShadowRoot", "HTMLSlotElement", "assignedSlot",
+			"assignedNodes", "assignedElements", "getHTML", "setHTMLUnsafe", "parseHTMLUnsafe", "shadowRootMode", "shadowRootDelegatesFocus",
+			"shadowRootClonable", "shadowRootSerializable"]},
 		// (an element's dataset: its data-* attributes, DOMStringMap's (a Proxy's))
 		{name: "dom.dataset", installer: "DomDataset", names: ["dataset", "DOMStringMap"]},
 		// (document.cookie: a jar of each document's own)
@@ -117,7 +121,7 @@ class Groups {
 
 	// (the groups within another: installed by their names only where that one is)
 	public static final within:Map<String, String> = ["dom.style" => "dom", "dom.forms" => "dom", "dom.cookie" => "dom", "dom.selection" => "dom",
-		"dom.dataset" => "dom", "dom.xpath" => "dom"];
+		"dom.dataset" => "dom", "dom.xpath" => "dom", "dom.shadow" => "dom"];
 
 	// a group by its name (null: none is called that)
 	public static function named(name:String):Null<Group> {

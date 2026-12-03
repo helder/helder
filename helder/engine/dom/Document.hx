@@ -106,8 +106,9 @@ class Document extends Node {
 	public function getSelection():Selection
 		return selection ?? (selection = new Selection(this));
 
+	// (one in a shadow tree: its host here)
 	function get_activeElement():Null<Element>
-		return focused ?? body ?? documentElement;
+		return cast Node.retarget(focused ?? body ?? documentElement, this);
 
 	// the focus update steps (HTML 6.6.4): the focus moved to el (null: the viewport), :focus,
 	// :focus-visible (visible: a key moved it) and :focus-within moved with it, the host told

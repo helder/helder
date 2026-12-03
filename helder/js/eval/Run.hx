@@ -446,6 +446,8 @@ class Run {
 		}
 		var g = global();
 		if (Lib.has(g, name)) return Lib.getKey(g, name, g);
+		var n = Builtins.named == null ? null : Builtins.named(name);
+		if (n != null) return n;
 		return undef ? Lib.undef() : Lib.error("ReferenceError", name + " is not defined");
 	}
 

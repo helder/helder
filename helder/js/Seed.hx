@@ -320,6 +320,8 @@ class Seed {
 
 	public static function libInstallDomDataset():Void Builtins.installDomDataset();
 
+	public static function libInstallDomShadow():Void Builtins.installDomShadow();
+
 	public static function libInstallDomXPath():Void Builtins.installDomXPath();
 
 	public static function libInstallDomCustom():Void Builtins.installDomCustom();
@@ -735,6 +737,7 @@ class Seed {
 		libInstallDomLocation();
 		libInstallDomCookie();
 		libInstallDomDataset();
+		libInstallDomShadow();
 		libInstallDomXPath();
 		libInstallDomCustom();
 		libInstallDomSelection();

@@ -10,6 +10,8 @@ class DocumentFragment extends Node {
 	public var childElementCount(get, never):Int;
 
 	var host:Null<Element> = null;
+	// (a ShadowRoot: its host the shadow-including parent)
+	var isShadow = false;
 
 	function new(doc:Document)
 		super(Node.DOCUMENT_FRAGMENT_NODE, doc);

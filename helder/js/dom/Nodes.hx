@@ -63,7 +63,7 @@ class Nodes {
 		attr(n, "baseURI", t -> node(t).nodeType == Node.DOCUMENT_NODE ? (cast node(t) : Document).url : node(t).ownerDocument?.url ?? "about:blank");
 		attr(n, "isConnected", t -> node(t).isConnected);
 		attr(n, "ownerDocument", t -> wrap(node(t).ownerDocument));
-		op(n, "getRootNode", 0, (t, _) -> wrap(node(t).getRootNode()));
+		op(n, "getRootNode", 0, (t, a) -> wrap(node(t).getRootNode(memberBool(dict(arg(a, 0)), "composed"))));
 		attr(n, "parentNode", t -> wrap(node(t).parentNode));
 		attr(n, "parentElement", t -> wrap(node(t).parentElement));
 		op(n, "hasChildNodes", 0, (t, _) -> node(t).hasChildNodes());
@@ -291,6 +291,7 @@ class Nodes {
 			"ontransitionend"])
 			Events.handler(h, name, name.substr(2));
 		for (name in Dom.HTML_INTERFACES) iface(name, "HTMLElement");
+		attr(proto("HTMLTemplateElement"), "content", t -> wrap(self(t, helder.engine.dom.HTMLTemplateElement).content));
 		var dialog = proto("HTMLDialogElement");
 		inline function dlg(t:Dynamic):helder.engine.dom.HTMLDialogElement
 			return self(t, helder.engine.dom.HTMLDialogElement);

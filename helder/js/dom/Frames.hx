@@ -195,7 +195,6 @@ class Frames {
 		// (set: nothing scrolls an element here, so it stays where a box with no overflow is, 0)
 		attr(el, "scrollTop", t -> 0.0, (t, v) -> {});
 		attr(el, "scrollLeft", t -> 0.0, (t, v) -> {});
-		attr(el, "assignedSlot", t -> null);
 		var he = proto("HTMLElement");
 		attr(he, "offsetWidth", t -> Math.round(bounds(self(t, Element))[2]));
 		attr(he, "offsetHeight", t -> Math.round(bounds(self(t, Element))[3]));
@@ -205,8 +204,6 @@ class Frames {
 			var e = self(t, Element);
 			return rects(e).length == 0 || root(e) ? null : wrap(e.ownerDocument?.body);
 		});
-		// (no shadow DOM yet: the interface, for instanceof)
-		iface("ShadowRoot", "DocumentFragment");
 		// (CSSOM View's: rendered, and with the options asked, not invisible or transparent)
 		op(el, "checkVisibility", 0, (t, a) -> {
 			var e = self(t, Element), host = e.ownerDocument?.host;

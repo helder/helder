@@ -63,6 +63,7 @@ using StringTools;
 						}
 					buf.add(">");
 					if (!isVoid(e)) {
+						if (shadows != null && e.rare != null && e.rare.shadow != null && shadows(e.rare.shadow)) shadow(buf, e.rare.shadow);
 						into = first(e);
 						if (into == null) {
 							buf.add("</");
@@ -114,6 +115,36 @@ using StringTools;
 				n = e;
 			}
 		}
+	}
+
+	// (getHTML's: the shadow roots written as a <template shadowrootmode>, null: none)
+	static var shadows:Null<ShadowRoot->Bool> = null;
+
+	// a node's children with the shadow roots asked for (getHTML: the serializable ones, or those listed)
+	public static function html(node:Node, serializable:Bool, roots:Array<ShadowRoot>):String {
+		var was = shadows;
+		shadows = s -> serializable && s.serializable || roots.contains(s);
+		try {
+			var buf = new StringBuf();
+			if (node.rare != null && node.rare.shadow != null && shadows(node.rare.shadow)) shadow(buf, node.rare.shadow);
+			buf.add(children(node));
+			var out = buf.toString();
+			shadows = was;
+			return out;
+		} catch (e:Dynamic) {
+			shadows = was;
+			throw e;
+		}
+	}
+
+	static function shadow(buf:StringBuf, s:ShadowRoot) {
+		buf.add('<template shadowrootmode="${s.mode}"');
+		if (s.delegatesFocus) buf.add(' shadowrootdelegatesfocus=""');
+		if (s.serializable) buf.add(' shadowrootserializable=""');
+		if (s.clonable) buf.add(' shadowrootclonable=""');
+		buf.add(">");
+		if (s.firstChild != null) write(buf, s.firstChild, false);
+		buf.add("</template>");
 	}
 
 	static function attrName(a:Attr):String
