@@ -12,4 +12,10 @@ class FocusEvent extends UIEvent {
 		super(type, init);
 		relatedTarget = init?.relatedTarget;
 	}
+
+	override function getRelated():Null<EventTarget>
+		return relatedTarget;
+
+	override function setRelated(t:Null<EventTarget>)
+		relatedTarget = t;
 }

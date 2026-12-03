@@ -4,6 +4,7 @@ package helder.engine.dom;
 @:allow(helder.engine.dom)
 class Text extends CharacterData {
 	public var wholeText(get, never):String;
+	public var assignedSlot(get, never):Null<Element>;
 
 	function new(doc:Document, data:String, type = Node.TEXT_NODE)
 		super(type, doc, data);
@@ -18,6 +19,9 @@ class Text extends CharacterData {
 
 	override function get_nodeName():String
 		return "#text";
+
+	function get_assignedSlot():Null<Element>
+		return Slots.find(this, true);
 
 	function get_wholeText():String {
 		var first:Node = this;

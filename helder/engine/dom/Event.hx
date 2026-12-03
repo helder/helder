@@ -72,8 +72,51 @@ class Event {
 		return v;
 	}
 
-	public function composedPath():Array<EventTarget>
-		return [for (p in path) p.at];
+	// the path as the current target may see it: no closed shadow tree's targets but its own (DOM 2.2)
+	public function composedPath():Array<EventTarget> {
+		if (path.length == 0) return [];
+		var current = currentTarget;
+		var out:Array<EventTarget> = [current];
+		var at = 0, hidden = 0, i = path.length - 1;
+		while (i >= 0) {
+			if (path[i].closedRoot) hidden++;
+			if (path[i].at == current) {
+				at = i;
+				break;
+			}
+			if (path[i].closedSlot) hidden--;
+			i--;
+		}
+		var level = hidden, max = hidden;
+		i = at - 1;
+		while (i >= 0) {
+			if (path[i].closedRoot) level++;
+			if (level <= max) out.unshift(path[i].at);
+			if (path[i].closedSlot) {
+				level--;
+				if (level < max) max = level;
+			}
+			i--;
+		}
+		level = max = hidden;
+		i = at + 1;
+		while (i < path.length) {
+			if (path[i].closedSlot) level++;
+			if (level <= max) out.push(path[i].at);
+			if (path[i].closedRoot) {
+				level--;
+				if (level < max) max = level;
+			}
+			i++;
+		}
+		return out;
+	}
+
+	// (a MouseEvent's or FocusEvent's relatedTarget, retargeted along the path)
+	function getRelated():Null<EventTarget>
+		return null;
+
+	function setRelated(t:Null<EventTarget>) {}
 
 	public function stopPropagation()
 		stopped = true;

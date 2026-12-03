@@ -19,7 +19,7 @@ const root = path.resolve(process.argv.slice(2).find(a => !a.startsWith('--')) ?
 const SPARSE = ['/css/', '/dom/', '/uievents/', '/pointerevents/', '/resources/', '/common/', '/LICENSE.md', '/fonts/', '/images/', '/accname/', '/wai-aria/', '/html-aam/',
   '/html/semantics/forms/', '/html/interaction/focus/', '/html/resources/', '/selection/', '/webmessaging/', '/url/',
   '/html/browsers/history/the-location-interface/', '/user-timing/', '/cookies/', '/html/webappapis/scripting/processing-model-2/',
-  '/custom-elements/', '/domxpath/', '/html/dom/elements/global-attributes/']
+  '/custom-elements/', '/domxpath/', '/html/dom/elements/global-attributes/', '/shadow-dom/']
 const out = 'tests/css/fixtures'
 
 if (!fs.existsSync(root)) {

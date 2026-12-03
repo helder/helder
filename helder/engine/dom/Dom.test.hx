@@ -415,6 +415,36 @@ function tests() {
 			equals([for (e in Forms.elements(doc.getElementById("f")).elements()) e.id], ["t", "s", "go", "r"]);
 		});
 	});
+	describe("shadow", () -> {
+		test("slots given the host's children by name; an event retargeted past the shadow root", () -> {
+			var doc = Dom.parse("<div id=h><b slot=x id=b>b</b><i id=i>i</i></div>");
+			var host = doc.getElementById("h");
+			var s = host.attachShadow({mode: "open"});
+			s.innerHTML = "<slot name=x id=sx></slot><p id=p><slot id=sd></slot></p>";
+			var sx = s.getElementById("sx"), sd = s.getElementById("sd"), p = s.getElementById("p");
+			equals([for (n in Slots.assigned(sx)) (cast n : Element).id].join(","), "b");
+			equals(doc.getElementById("i").assignedSlot == sd, true);
+			var seen = [];
+			doc.body.addEventListener("x", e -> seen.push("body:" + (cast e.target : Element).id));
+			p.addEventListener("x", e -> seen.push("p:" + (cast e.target : Element).id));
+			doc.getElementById("i").dispatchEvent(new Event("x", {bubbles: true, composed: true}));
+			p.dispatchEvent(new Event("x", {bubbles: true, composed: true}));
+			p.dispatchEvent(new Event("x", {bubbles: true}));
+			equals(seen.join(" "), "p:i body:i p:p body:h p:p");
+			equals(p.getRootNode() == s && p.getRootNode(true) == doc && p.isConnected, true);
+			doc.getElementById("b").setAttribute("slot", "y");
+			equals(Slots.assigned(sx).length, 0);
+		});
+		test("a declarative shadow root, serialized back", () -> {
+			TreeBuilder.declarative = Slots.declarative;
+			var doc = Dom.parse("<div id=h><template shadowrootmode=open shadowrootserializable><slot></slot></template>x</div>");
+			var host = doc.getElementById("h");
+			equals(host.shadowRoot != null && host.childNodes.length == 1, true);
+			equals(Serializer.html(host, true, []), '<template shadowrootmode="open" shadowrootserializable=""><slot></slot></template>x');
+			equals(Dom.parse("<div><template shadowrootmode=open></template></div>", null, false).body.innerHTML,
+				'<div><template shadowrootmode="open"></template></div>');
+		});
+	});
 	describe("xpath", () -> {
 		function ids(x:String, at:Node):String
 			return switch XPath.parse(x).evaluate(at) {

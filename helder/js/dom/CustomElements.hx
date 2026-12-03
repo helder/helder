@@ -21,6 +21,8 @@ class Definition {
 	public final adopted:Dynamic;
 	public final attributeChanged:Dynamic;
 	public final observed:Array<String>;
+	// (disabledFeatures' "shadow": attachShadow refused)
+	public var disableShadow = false;
 	// (the elements being upgraded: the last the one the constructor's HTMLElement() returns; null once it has)
 	public final stack:Array<Null<Element>> = [];
 
@@ -111,15 +113,8 @@ class CustomElements implements CustomHooks {
 	}
 
 	// a valid custom element name (HTML 4.13.2): a lowercase ASCII letter, a dash, no uppercase, not a reserved name
-	public static function valid(name:String):Bool {
-		if (name.length == 0 || !(name.charCodeAt(0) >= "a".code && name.charCodeAt(0) <= "z".code) || name.indexOf("-") < 0) return false;
-		for (i in 0...name.length) {
-			var c = name.charCodeAt(i);
-			if (c < 0x80 && !(c >= "a".code && c <= "z".code || c >= "0".code && c <= "9".code || c == "-".code || c == ".".code || c == "_".code)) return false;
-		}
-		return !["annotation-xml", "color-profile", "font-face", "font-face-src", "font-face-uri", "font-face-format", "font-face-name", "missing-glyph"]
-			.contains(name);
-	}
+	public static inline function valid(name:String):Bool
+		return Element.validCustomName(name);
 
 	static function define(name:String, ctor:Dynamic, options:Dynamic) {
 		if (!isConstructor(ctor)) error("TypeError", "Failed to execute 'define' on 'CustomElementRegistry': The provided value is not a constructor.");
@@ -143,21 +138,19 @@ class CustomElements implements CustomHooks {
 			var list = getNamed(ctor, "observedAttributes");
 			if (!absent(list)) observed = [for (x in Bind.sequence(list)) str(x)];
 		}
+		var disabled = getNamed(ctor, "disabledFeatures");
+		var features = absent(disabled) ? [] : [for (x in Bind.sequence(disabled)) str(x)];
+		var formAssociated = bool(getNamed(ctor, "formAssociated"));
+		if (formAssociated) for (n in ["formAssociatedCallback", "formResetCallback", "formDisabledCallback", "formStateRestoreCallback"]) callback(n);
 		var d = new Definition(name, ctor, proto, connected, disconnected, adopted, changed, observed);
+		d.disableShadow = features.contains("shadow");
 		byName.set(name, d);
 		byCtor.set(ctor, d);
-		// (the document's elements of this name, in tree order: upgraded)
-		var doc = Dom.document, n:Null<Node> = doc;
-		while (n != null) {
-			if (n.nodeType == Node.ELEMENT_NODE) {
-				var e:Element = cast n;
-				if (e.localName == name && e.namespaceURI == Namespaces.HTML) {
-					final el = e;
-					queue.push({el: el, f: () -> upgrade(el, d)});
-				}
-			}
-			n = @:privateAccess Node.following(n, doc);
-		}
+		// (the document's elements of this name, in shadow-including tree order: upgraded)
+		@:privateAccess Node.eachShadowIncluding(Dom.document, e -> if (e.localName == name && e.namespaceURI == Namespaces.HTML) {
+			final el = e;
+			queue.push({el: el, f: () -> upgrade(el, d)});
+		});
 		var w = waiting.get(name);
 		if (w != null) {
 			waiting.remove(name);
@@ -288,5 +281,10 @@ class CustomElements implements CustomHooks {
 		if (d == null || d.attributeChanged == null || namespace == null && !d.observed.contains(name)) return;
 		if (namespace != null && !d.observed.contains(name)) return;
 		queue.push({el: el, f: () -> call(d.attributeChanged, wrap(el), [name, old, value, namespace])});
+	}
+
+	public function shadowDisabled(el:Element):Bool {
+		var d = el.ownerDocument == Dom.document ? byName.get(el.localName) : null;
+		return d != null && d.disableShadow;
 	}
 }

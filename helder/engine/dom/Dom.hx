@@ -7,9 +7,10 @@ package helder.engine.dom;
 //   doc.body.firstElementChild.className;   // "x"
 //   Dom.serialize(doc);                     // the document as markup
 class Dom {
-	// a document from markup (never throws; errors, when given, collects the parse errors)
-	public static function parse(html:String, ?errors:Array<ParseError>):Document
-		return TreeBuilder.document(html, errors);
+	// a document from markup (never throws; errors, when given, collects the parse errors;
+	// shadowRoots: a <template shadowrootmode> its parent's shadow root, as a page's)
+	public static function parse(html:String, ?errors:Array<ParseError>, shadowRoots = true):Document
+		return TreeBuilder.document(html, errors, shadowRoots);
 
 	// markup parsed as context's children would be (innerHTML's parse), in a fragment of context's document
 	public static function parseFragment(html:String, context:Element, ?errors:Array<ParseError>):DocumentFragment

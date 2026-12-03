@@ -103,7 +103,7 @@ class Dom {
 			self(t, Parser);
 			var text = str(a[0]), type = str(a[1]);
 			var d = switch type {
-				case "text/html": helder.engine.dom.Dom.parse(text);
+				case "text/html": helder.engine.dom.Dom.parse(text, null, false);
 				case "text/xml" | "application/xml" | "application/xhtml+xml" | "image/svg+xml": helder.engine.dom.Dom.parseXml(text);
 				case _: return error("TypeError", "The provided value '" + type + "' is not a valid enum value of type DOMParserSupportedType.");
 			}
@@ -111,6 +111,7 @@ class Dom {
 		});
 
 		Promises.report = report;
+		Builtins.named = named;
 		Interop.host = x -> {
 			var w = object(x);
 			return w == x ? null : w;
@@ -240,7 +241,7 @@ class Dom {
 			case Node.COMMENT_NODE: "Comment";
 			case Node.DOCUMENT_NODE: (cast n : Document).isHTML ? "HTMLDocument" : "XMLDocument";
 			case Node.DOCUMENT_TYPE_NODE: "DocumentType";
-			case Node.DOCUMENT_FRAGMENT_NODE: "DocumentFragment";
+			case Node.DOCUMENT_FRAGMENT_NODE: @:privateAccess (cast n : helder.engine.dom.DocumentFragment).isShadow ? "ShadowRoot" : "DocumentFragment";
 			case _: "Node";
 		});
 
@@ -297,6 +298,29 @@ class Dom {
 	static var clicking:Array<Element> = [];
 
 	// an exception a listener threw: the window's error event, else the console
+	// the window's named properties (HTML 7.2.2.3): the document's elements of that id, or of that name an embed's, a form's,
+	// an img's or an object's; one an element, several a collection (no child navigables' names here)
+	static function named(name:String):Dynamic {
+		var doc = document;
+		if (doc == null || name == "") return null;
+		inline function match(e:Element):Bool
+			return e.id == name || e.namespaceURI == helder.engine.dom.Namespaces.HTML && ["embed", "form", "img", "object"].contains(e.localName)
+				&& e.getAttribute("name") == name;
+		var found:Null<Element> = null, many = false, n:Null<Node> = doc;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE && match(cast n)) {
+				if (found != null) {
+					many = true;
+					break;
+				}
+				found = cast n;
+			}
+			n = @:privateAccess Node.following(n, doc);
+		}
+		if (found == null) return null;
+		return wrap(many ? @:privateAccess new helder.engine.dom.HTMLCollection(doc, false, e -> match(e)) : found);
+	}
+
 	public static function report(e:Dynamic) {
 		helder.js.Inspect.report(e, false);
 		var message = try Seed.text(isObject(e) ? getNamed(e, "message") : e) catch (_:Dynamic) "an exception";

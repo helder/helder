@@ -111,15 +111,33 @@ class MutationObserver {
 		return r;
 	}
 
-	// delivers every observer's records (the spec's "notify mutation observers")
+	// delivers every observer's records, then each signalled slot's slotchange (the spec's "notify mutation observers")
 	public static function notify() {
 		queued = false;
-		var all = pending;
+		var all = pending, slots = signals;
 		pending = [];
+		signals = [];
 		for (mo in all) {
 			for (n in mo.nodes) if (n.registered != null) n.registered = (cast n.registered : Array<Registered>).filter(r -> r.source == null || r.observer != mo);
 			var r = mo.takeRecords();
 			if (r.length > 0) mo.callback(r, mo);
+		}
+		for (slot in slots) {
+			var e = new Event("slotchange", {bubbles: true});
+			e.isTrusted = true;
+			slot.dispatch(e);
+		}
+	}
+
+	// (the slots whose assigned nodes changed: Slots')
+	static var signals:Array<Element> = [];
+
+	// the spec's "signal a slot change"
+	static function signal(slot:Element) {
+		if (!signals.contains(slot)) signals.push(slot);
+		if (!queued && schedule != null) {
+			queued = true;
+			schedule(notify);
 		}
 	}
 

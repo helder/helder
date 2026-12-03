@@ -51,4 +51,10 @@ class MouseEvent extends UIEvent {
 
 	inline function get_y():Float
 		return clientY;
+
+	override function getRelated():Null<EventTarget>
+		return relatedTarget;
+
+	override function setRelated(t:Null<EventTarget>)
+		relatedTarget = t;
 }

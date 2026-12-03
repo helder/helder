@@ -359,6 +359,13 @@ class Builtins {
 		publish();
 	}
 
+	// shadow trees: attachShadow, ShadowRoot, slots (helder.js.dom.Shadows)
+	public static function installDomShadow() if (once("dom shadow")) {
+		installDom();
+		helder.js.dom.Shadows.setup();
+		publish();
+	}
+
 	// document.cookie (helder.js.dom.Cookies)
 	public static function installDomCookie() if (once("dom cookie")) {
 		installDom();
@@ -453,8 +460,13 @@ class Builtins {
 		// (the global object's own properties are globals too: an accessor, a property written later)
 		var g:JsObject = globals.get("globalThis");
 		if (g != null && Lib.has(g, name)) return Lib.get(g, name);
+		var n = named == null ? null : named(name);
+		if (n != null) return n;
 		return error("ReferenceError", name + " is not defined");
 	}
+
+	// (the window's named properties, where a document is the global's: its elements by id or name)
+	public static var named:Null<String->Dynamic> = null;
 
 	// Function
 	static function setupFunction():Void {

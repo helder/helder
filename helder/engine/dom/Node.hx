@@ -64,8 +64,11 @@ class Node extends EventTarget {
 	function get_ownerDocument():Null<Document>
 		return doc;
 
-	override function parentTarget(event:Event):Null<EventTarget>
-		return parentNode;
+	// (a slotted node's: its slot)
+	override function parentTarget(event:Event):Null<EventTarget> {
+		var s = rare == null || rare.slotting == null ? null : rare.slotting.slot;
+		return s ?? parentNode;
+	}
 
 	function get_parentElement():Null<Element>
 		return parentNode != null && parentNode.nodeType == ELEMENT_NODE ? cast parentNode : null;
@@ -86,10 +89,64 @@ class Node extends EventTarget {
 		return v;
 
 	function get_isConnected():Bool
-		return root().nodeType == DOCUMENT_NODE;
+		return shadowIncludingRoot().nodeType == DOCUMENT_NODE;
 
-	public function getRootNode():Node
-		return root();
+	// its root (composed: past each shadow root to its host's)
+	public function getRootNode(composed = false):Node
+		return composed ? shadowIncludingRoot() : root();
+
+	function shadowIncludingRoot():Node {
+		var r = root();
+		while (r.nodeType == DOCUMENT_FRAGMENT_NODE && (cast r : DocumentFragment).isShadow)
+			r = (cast r : DocumentFragment).host.root();
+		return r;
+	}
+
+	// (a shadow root's host, else its parent)
+	inline function shadowIncludingParent():Null<Node>
+		return nodeType == DOCUMENT_FRAGMENT_NODE && (cast this : DocumentFragment).isShadow ? (cast this : DocumentFragment).host : parentNode;
+
+	// a is a shadow-including inclusive ancestor of b
+	static function shadowIncludingAncestor(a:Node, b:Node):Bool {
+		var n:Null<Node> = b;
+		while (n != null) {
+			if (n == a) return true;
+			n = n.shadowIncludingParent();
+		}
+		return false;
+	}
+
+	// the DOM's retarget: a, or the host it hides behind, against b
+	static function retarget(a:Null<EventTarget>, b:EventTarget):Null<EventTarget> {
+		while (true) {
+			if (a == null || !Std.isOfType(a, Node)) return a;
+			var r = (cast a : Node).root();
+			if (r.nodeType != DOCUMENT_FRAGMENT_NODE || !(cast r : DocumentFragment).isShadow) return a;
+			if (Std.isOfType(b, Node) && shadowIncludingAncestor(r, cast b)) return a;
+			a = (cast r : DocumentFragment).host;
+		}
+	}
+
+	// each element of node's shadow-including inclusive descendants, in shadow-including tree order
+	static function eachShadowIncluding(node:Node, f:Element->Void) {
+		var d:Null<Node> = node;
+		while (d != null) {
+			if (d.nodeType == ELEMENT_NODE) {
+				var e:Element = cast d;
+				f(e);
+				var s = e.rare == null ? null : e.rare.shadow;
+				if (s != null) eachShadowIncluding(s, f);
+			}
+			d = following(d, node);
+		}
+	}
+
+	// (a slottable given a slot)
+	inline function assigned():Bool
+		return rare != null && rare.slotting != null && rare.slotting.slot != null;
+
+	// (the slots' hooks, where a shadow root was ever attached: Slots)
+	@:noCompletion public static var shadows:Null<ShadowHooks> = null;
 
 	public function hasChildNodes():Bool
 		return firstChild != null;
@@ -359,6 +416,7 @@ class Node extends EventTarget {
 		if (node.nodeType == DOCUMENT_NODE) document = cast copy;
 		if (node.nodeType == ELEMENT_NODE) (cast node : Element).cloningSteps(cast copy, subtree);
 		if (parent != null) insert(copy, parent, null);
+		if (shadows != null && node.nodeType == ELEMENT_NODE) shadows.cloned(cast node, cast copy, document);
 		if (!subtree) return copy;
 		// (the descendants without recursion: a parser's deep tree)
 		var from = node.firstChild, to = copy;
@@ -366,6 +424,7 @@ class Node extends EventTarget {
 			var c = from.cloneOne(document);
 			if (from.nodeType == ELEMENT_NODE) (cast from : Element).cloningSteps(cast c, true);
 			insert(c, to, null);
+			if (shadows != null && from.nodeType == ELEMENT_NODE) shadows.cloned(cast from, cast c, document);
 			if (from.firstChild != null) {
 				from = from.firstChild;
 				to = c;
@@ -544,17 +603,22 @@ class Node extends EventTarget {
 			if (added != null) record("childList", parent, null, null, null, added, [], prev, child);
 		}
 		document.version++;
+		// (slots: each inserted node given its slot, slots in it theirs)
+		if (shadows != null) {
+			var n = first;
+			while (true) {
+				shadows.inserted(n, parent);
+				if (n == last || n.nextSibling == null) break;
+				n = n.nextSibling;
+			}
+		}
 		if (document.selects > 0) steps(first, last, document);
-		// (custom elements: each inserted element now connected, in tree order)
+		// (custom elements: each inserted element now connected, in shadow-including tree order)
 		var hooks = Element.custom;
 		if (hooks != null && parent.isConnected) {
 			var n = first;
 			while (true) {
-				var d:Null<Node> = n;
-				while (d != null) {
-					if (d.nodeType == ELEMENT_NODE) hooks.connected(cast d);
-					d = following(d, n);
-				}
+				eachShadowIncluding(n, e -> hooks.connected(e));
 				if (n == last || n.nextSibling == null) break;
 				n = n.nextSibling;
 			}
@@ -652,9 +716,10 @@ class Node extends EventTarget {
 		var d = parent.doc;
 		d.version++;
 		if (d.observer != null) d.observer.removed(parent, node, prev, next);
+		if (shadows != null) shadows.removed(node, parent);
 		// (custom elements: each removed element disconnected, where it was connected)
 		var hooks = Element.custom;
-		if (hooks != null && parent.isConnected) eachElement(node, e -> hooks.disconnected(e));
+		if (hooks != null && parent.isConnected) eachShadowIncluding(node, e -> hooks.disconnected(e));
 		// (the focus fixup rule: the focused element gone, the viewport focused, no events)
 		var f = d.focused;
 		if (f != null && node.contains(f)) d.moveFocus(null, false, false);
@@ -682,6 +747,9 @@ class Node extends EventTarget {
 			if (n.nodeType == ELEMENT_NODE) {
 				(cast n : Element).adopted(old);
 				if (Element.custom != null) Element.custom.adopted(cast n, old, document);
+				// (its shadow tree with it: shadow-including descendants)
+				var s = n.rare == null ? null : n.rare.shadow;
+				if (s != null) adoptInto(s, document);
 			}
 			n = following(n, node);
 		}

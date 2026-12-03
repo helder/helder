@@ -98,21 +98,29 @@ using StringTools;
 		locParent = doc;
 	}
 
-	public static function document(html:String, errors:Null<Array<ParseError>>):Document {
+	// (a <template shadowrootmode>'s shadow root attached to its parent, null where it can't be: set where shadow trees are used)
+	@:noCompletion public static var declarative:Null<(Element, Tag) -> Null<ShadowRoot>> = null;
+	// (the parser's allow declarative shadow roots: a document's, setHTMLUnsafe's; not innerHTML's or DOMParser's)
+	var shadowRoots = false;
+
+	public static function document(html:String, errors:Null<Array<ParseError>>, shadowRoots = true):Document {
 		var doc = Document.html();
 		doc.parsing++;
-		new TreeBuilder(doc, html, errors).tokenizer.run();
+		var b = new TreeBuilder(doc, html, errors);
+		b.shadowRoots = shadowRoots;
+		b.tokenizer.run();
 		doc.parsing--;
 		doc.checkpoint();
 		return doc;
 	}
 
 	// the HTML fragment parsing algorithm, context's children's place: a new fragment
-	public static function fragment(html:String, context:Element, errors:Null<Array<ParseError>>):DocumentFragment {
+	public static function fragment(html:String, context:Element, errors:Null<Array<ParseError>>, shadowRoots = false):DocumentFragment {
 		var temp = Document.html();
 		temp.mode = context.doc.mode;
 		var fragment = new DocumentFragment(context.doc);
 		var b = new TreeBuilder(temp, html, errors);
+		b.shadowRoots = shadowRoots;
 		b.context = context;
 		if (context.ns == Element.HTML) b.tokenizer.state = switch context.tag {
 			case TITLE | TEXTAREA: Tokenizer.RCDATA;
@@ -1370,9 +1378,16 @@ using StringTools;
 		var template:HTMLTemplateElement = cast create(t, Namespaces.HTML, locParent);
 		place();
 		var parent = locParent, ref = locRef;
+		var host = stack.length >= 2 ? current() : null;
 		push(template);
 		var shadow = t.attr("shadowrootmode");
-		if (shadow != null && (Names.lower(shadow) == "open" || Names.lower(shadow) == "closed") || t.attr("for") == null) {
+		if (shadow != null && (Names.lower(shadow) == "open" || Names.lower(shadow) == "closed")) {
+			// (a declarative shadow root: the template's contents, the template never inserted)
+			var root = shadowRoots && host != null && declarative != null ? declarative(host, t) : null;
+			if (root != null) template.content = root else insertAt(template);
+			return;
+		}
+		if (t.attr("for") == null) {
 			insertAt(template);
 			return;
 		}

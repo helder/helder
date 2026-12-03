@@ -268,7 +268,8 @@ async function __run(n, html, body, limit) {
 
 // (the page: its doctype and root in the document, as a browser has them before scripts run)
 function __load(html) {
-  const page = new DOMParser().parseFromString(html, 'text/html')
+  // (its declarative shadow roots too, as a navigation's parse makes them: DOMParser's never does)
+  const page = typeof Document.parseHTMLUnsafe === 'function' ? Document.parseHTMLUnsafe(html) : new DOMParser().parseFromString(html, 'text/html')
   document.replaceChildren()
   for (const c of [...page.childNodes]) document.appendChild(document.adoptNode(c))
 }

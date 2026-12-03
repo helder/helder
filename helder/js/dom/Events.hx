@@ -60,11 +60,11 @@ class Events {
 
 	static function options(v:Dynamic):ListenerOptions {
 		if (!isObject(v)) return {capture: bool(v)};
-		var signal = member(v, "signal");
+		var signal = member(v, "signal"), passive = member(v, "passive");
 		return {
 			capture: memberBool(v, "capture"),
 			once: memberBool(v, "once"),
-			passive: memberBool(v, "passive"),
+			passive: absent(passive) ? null : bool(passive),
 			signal: absent(signal) ? null : of(signal, AbortSignal, "AbortSignal")
 		};
 	}

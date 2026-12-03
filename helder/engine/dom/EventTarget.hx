@@ -35,15 +35,23 @@ private class Listener {
 }
 
 // (a step of an event's path: the target listened on, and the event's
-// target there; null where it is not the target)
+// target there (null where it is not the target), its related target
+// there; a closed shadow root, a slot in a closed tree: composedPath hides)
 @:allow(helder.engine.dom)
 @:noCompletion class PathItem {
 	public final at:EventTarget;
 	public final target:Null<EventTarget>;
+	public final related:Null<EventTarget>;
+	public final closedRoot:Bool;
+	public final closedSlot:Bool;
 
-	public function new(at, target) {
+	public function new(at, target, related = null, closedSlot = false) {
 		this.at = at;
 		this.target = target;
+		this.related = related;
+		this.closedSlot = closedSlot;
+		closedRoot = Std.isOfType(at, Node) && (cast at : Node).nodeType == Node.DOCUMENT_FRAGMENT_NODE
+			&& (cast at : DocumentFragment).isShadow && (cast at : ShadowRoot).mode == "closed";
 	}
 }
 
@@ -98,10 +106,22 @@ class EventTarget {
 		var list = listeners ?? (listeners = []);
 		for (l in list)
 			if (l.type == type && l.capture == capture && same(l.key, key)) return;
-		var l = new Listener(type, callback, key, capture, o.once == true, o.passive == true);
+		var passive = o.passive != null ? o.passive : defaultPassive(type);
+		var l = new Listener(type, callback, key, capture, o.once == true, passive);
 		list.push(l);
 		if (type == "wheel" && !l.passive) wheels++;
 		if (signal != null) signal.algorithms.push(() -> drop(l));
+	}
+
+	// (DOM 2.7 default passive value: touch/wheel listeners on the window, document, documentElement or body)
+	function defaultPassive(type:String):Bool {
+		if (type != "touchstart" && type != "touchmove" && type != "wheel" && type != "mousewheel") return false;
+		if (Std.isOfType(this, Window) || Std.isOfType(this, Document)) return true;
+		if (Std.isOfType(this, Node)) {
+			var n:Node = cast this, d = n.ownerDocument;
+			return d != null && (n == d.documentElement || n == d.body);
+		}
+		return false;
 	}
 
 	@:noCompletion public function unlisten(type:String, key:Dynamic, ?options:ListenerOptions) {
@@ -139,31 +159,66 @@ class EventTarget {
 	function activate(event:Event):Bool
 		return false;
 
+	// the DOM's dispatch (2.9): the path up through each parent (a slotted node's slot, a shadow root's host),
+	// the target and related target retargeted at each step, a shadow tree's own left out of what its host's see
 	function dispatch(event:Event):Bool {
 		event.dispatching = true;
-		var path = event.path = [new PathItem(this, this)];
-		var activation = event.type == "click" && Std.isOfType(event, MouseEvent) && hasActivation() ? this : null;
-		var t = parentTarget(event);
-		while (t != null) {
-			if (activation == null && event.type == "click" && event.bubbles && Std.isOfType(event, MouseEvent) && t.hasActivation()) activation = t;
-			path.push(new PathItem(t, null));
-			t = t.parentTarget(event);
-		}
-		// (a checkbox toggled before its listeners see the click: legacy-pre-activation behaviour)
-		if (activation != null) activation.preActivate(event);
-		var i = path.length;
-		while (--i >= 0) {
-			var p = path[i];
-			event.eventPhase = p.target != null ? Event.AT_TARGET : Event.CAPTURING_PHASE;
-			invoke(p, event, true);
-		}
-		for (p in path) {
-			if (p.target != null) event.eventPhase = Event.AT_TARGET;
-			else {
-				if (!event.bubbles) continue;
-				event.eventPhase = Event.BUBBLING_PHASE;
+		var path = event.path = [];
+		var target:EventTarget = this;
+		var original = event.getRelated();
+		var related = Node.retarget(original, target);
+		var activation:Null<EventTarget> = null;
+		var clear = false;
+		if (target != related || target == original) {
+			var click = event.type == "click" && Std.isOfType(event, MouseEvent);
+			if (click && hasActivation()) activation = this;
+			path.push(new PathItem(this, this, related));
+			var slottable = Std.isOfType(target, Node) && (cast target : Node).assigned() ? target : null;
+			var closedSlot = false;
+			var root = Std.isOfType(target, Node) ? (cast target : Node).root() : null;
+			var parent = parentTarget(event);
+			while (parent != null) {
+				if (slottable != null) {
+					slottable = null;
+					var r = (cast parent : Node).root();
+					if (r.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast r : DocumentFragment).isShadow && (cast r : ShadowRoot).mode == "closed")
+						closedSlot = true;
+				}
+				if (Std.isOfType(parent, Node) && (cast parent : Node).assigned()) slottable = parent;
+				related = Node.retarget(original, parent);
+				if (!Std.isOfType(parent, Node) || root != null && Node.shadowIncludingAncestor(root, cast parent)) {
+					if (click && event.bubbles && activation == null && parent.hasActivation()) activation = parent;
+					path.push(new PathItem(parent, null, related, closedSlot));
+				} else if (parent == related) {
+					parent = null;
+				} else {
+					target = parent;
+					root = (cast target : Node).root();
+					if (click && activation == null && target.hasActivation()) activation = target;
+					path.push(new PathItem(parent, target, related, closedSlot));
+				}
+				if (parent != null) parent = parent.parentTarget(event);
+				closedSlot = false;
 			}
-			invoke(p, event, false);
+			var i = path.length;
+			while (--i >= 0) if (path[i].target != null) break;
+			var last = path[i];
+			clear = inShadow(last.target) || inShadow(last.related);
+			// (a checkbox toggled before its listeners see the click: legacy-pre-activation behaviour)
+			if (activation != null) activation.preActivate(event);
+			var i = path.length;
+			while (--i >= 0) {
+				event.eventPhase = path[i].target != null ? Event.AT_TARGET : Event.CAPTURING_PHASE;
+				invoke(i, event, true);
+			}
+			for (i in 0...path.length) {
+				if (path[i].target != null) event.eventPhase = Event.AT_TARGET;
+				else {
+					if (!event.bubbles) continue;
+					event.eventPhase = Event.BUBBLING_PHASE;
+				}
+				invoke(i, event, false);
+			}
 		}
 		event.eventPhase = Event.NONE;
 		event.currentTarget = null;
@@ -171,8 +226,19 @@ class EventTarget {
 		event.dispatching = false;
 		event.stopped = false;
 		event.stoppedNow = false;
+		if (clear) {
+			event.target = null;
+			event.setRelated(null);
+		}
 		if (activation != null) if (event.canceled) activation.cancelActivate(event) else activation.activate(event);
 		return !event.canceled;
+	}
+
+	// (a node in a shadow tree)
+	static function inShadow(t:Null<EventTarget>):Bool {
+		if (t == null || !Std.isOfType(t, Node)) return false;
+		var r = (cast t : Node).root();
+		return r.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast r : DocumentFragment).isShadow;
 	}
 
 	function hasActivation():Bool
@@ -182,8 +248,11 @@ class EventTarget {
 
 	function cancelActivate(event:Event) {}
 
-	static function invoke(p:PathItem, event:Event, capture:Bool) {
-		event.target = event.path[0].target;
+	static function invoke(index:Int, event:Event, capture:Bool) {
+		var p = event.path[index], i = index;
+		while (event.path[i].target == null) i--;
+		event.target = event.path[i].target;
+		event.setRelated(p.related);
 		if (event.stopped) return;
 		var at = p.at;
 		event.currentTarget = at;
@@ -206,6 +275,9 @@ class EventTarget {
 	public var registered:Null<Array<Dynamic>> = null;
 	// (a node's live lists: Node.views)
 	public var views:Null<Views> = null;
+	// (an element's shadow root; a slot's or slottable's assignment: Slots)
+	public var shadow:Null<ShadowRoot> = null;
+	public var slotting:Null<ShadowHooks.Slotting> = null;
 
 	public function new() {}
 }

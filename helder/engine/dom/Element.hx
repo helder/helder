@@ -1,5 +1,7 @@
 package helder.engine.dom;
 
+import helder.engine.dom.ShadowRoot.ShadowRootInit;
+
 // The DOM's Element (4.9) with ParentNode, ChildNode and
 // NonDocumentTypeChildNode's members, and HTML's innerHTML and outerHTML.
 // Every element is made by create (the spec's "create an element"): the one
@@ -23,6 +25,8 @@ class Element extends Node {
 	public var nextElementSibling(get, never):Null<Element>;
 	public var innerHTML(get, set):String;
 	public var outerHTML(get, set):String;
+	public var shadowRoot(get, never):Null<ShadowRoot>;
+	public var assignedSlot(get, never):Null<Element>;
 	// its dynamic state (ElementState's bits): an engine's extra, as source
 	// offsets are, set by setState; 0 (all off) on a printed page
 	public var state(default, null):Int = 0;
@@ -312,6 +316,52 @@ class Element extends Node {
 
 	function get_innerHTML():String
 		return Serializer.children(this);
+
+	// (its shadow root, open or closed)
+	inline function shadow():Null<ShadowRoot>
+		return rare == null ? null : rare.shadow;
+
+	function get_shadowRoot():Null<ShadowRoot> {
+		var s = shadow();
+		return s != null && s.mode == "open" ? s : null;
+	}
+
+	function get_assignedSlot():Null<Element>
+		return Slots.find(this, true);
+
+	// the DOM's "attach a shadow root": an HTML element of a shadow host's name, a declarative root of its mode replaced
+	public function attachShadow(init:ShadowRootInit):ShadowRoot {
+		if (namespaceURI != Namespaces.HTML) throw new DOMException("This element does not support attachShadow", "NotSupportedError");
+		if (!validCustomName(localName) && !SHADOW_HOSTS.contains(localName))
+			throw new DOMException("This element does not support attachShadow", "NotSupportedError");
+		if (custom != null && validCustomName(localName) && custom.shadowDisabled(this))
+			throw new DOMException("attachShadow is disabled for this custom element", "NotSupportedError");
+		var was = shadow();
+		if (was != null) {
+			if (!was.declarative || was.mode != init.mode) throw new DOMException("This element already hosts a shadow root", "NotSupportedError");
+			Node.replaceAll(null, was);
+			was.declarative = false;
+			return was;
+		}
+		Slots.use();
+		var s = new ShadowRoot(this, init);
+		(rare ??= new EventTarget.TargetRare()).shadow = s;
+		return s;
+	}
+
+	static final SHADOW_HOSTS = ["article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "main", "nav", "p",
+		"section", "span"];
+
+	// a valid custom element name (HTML 4.13.2): a lowercase ASCII letter, a dash, no uppercase, not a reserved name
+	public static function validCustomName(name:String):Bool {
+		if (name.length == 0 || !(name.charCodeAt(0) >= "a".code && name.charCodeAt(0) <= "z".code) || name.indexOf("-") < 0) return false;
+		for (i in 0...name.length) {
+			var c = name.charCodeAt(i);
+			if (c < 0x80 && !(c >= "a".code && c <= "z".code || c >= "0".code && c <= "9".code || c == "-".code || c == ".".code || c == "_".code)) return false;
+		}
+		return !["annotation-xml", "color-profile", "font-face", "font-face-src", "font-face-uri", "font-face-format", "font-face-name", "missing-glyph"]
+			.contains(name);
+	}
 
 	function set_innerHTML(v:String):String {
 		var fragment = TreeBuilder.fragment(v, this, null);
@@ -605,6 +655,7 @@ class Element extends Node {
 		attributeChangeSteps(attr.localName, old, value, attr.namespaceURI);
 		d.depth--;
 		d.checkpoint();
+		if (Node.shadows != null) Node.shadows.attributeChanged(this, attr.localName, attr.namespaceURI, old, value);
 		if (custom != null) custom.attributeChanged(this, attr.localName, old, value, attr.namespaceURI);
 	}
 
