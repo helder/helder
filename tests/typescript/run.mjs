@@ -268,6 +268,17 @@ assert.match(said,/helder: linked: /,'the engine\'s features, from hxmc\'s reach
 const bad=run(compiler,[`${dir}/groups.ts`,'-D','helder.exclude=canvass','-o',`${dir}/groups-bad`]);
 assert.notEqual(bad.status,0,'a group no group is called');assert.match(bad.stdout+bad.stderr,/no group is called canvass/,'its name said');
 console.log('PASS groups (the report, include, exclude)');
+// eval links the interpreter only where a program names it (helder.js.eval: the eval group)
+if(!HOST.startsWith('windows')) {
+const none=run(compiler,[`${dir}/groups.ts`,'-D','hxmc.symbols','-o',`${dir}/groups-symbols`]);ok(none,'groups.ts compile (symbols)');
+const nm=run('nm',[`${dir}/groups-symbols`]);ok(nm,'nm');
+assert.doesNotMatch(nm.stdout,/helder_js_eval_/,'a program that never names eval links the interpreter');
+}
+fs.writeFileSync(`${dir}/eval.ts`,'console.log(eval("1 + 2"), new Function("a", "return a * 2")(4));\n');
+const e=run(compiler,[`${dir}/eval.ts`,'-o',`${dir}/eval`]);ok(e,'eval.ts compile');
+assert.match(e.stdout+e.stderr,/helder: script groups: [^\n]*eval \(eval, [^)]*eval\.ts:1\)/,'the eval group and its reason');
+const ran=run(`${dir}/eval`,[]);ok(ran,'eval.ts run');assert.equal(ran.stdout,'3 8\n','eval and Function run');
+console.log('PASS eval (linked by use)');
 }
 // helder/app without helder/scene: helder/scene's declaration class is not typed
 if(mine()) {

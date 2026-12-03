@@ -102,7 +102,7 @@ class Features {
 		groups.sort(Reflect.compare);
 		return {
 			installers: [for (g in groups) Groups.named(g).installer],
-			groups: [for (g in groups) {name: g, why: why.get(g)}],
+			groups: [for (g in groups) {name: g, why: why.get(g) ?? why.get("eval")}],
 			excluded: excluded
 		};
 	}
