@@ -32,6 +32,10 @@ class Groups {
 		{name: "proxy", installer: "Proxy", names: ["Proxy"]},
 		{name: "reflect", installer: "Reflect", names: ["Reflect"]},
 		{name: "web", installer: "WebGlobals", names: ["TextEncoder", "TextDecoder", "crypto", "performance", "atob", "btoa"]},
+		// (navigator's language and languages: helder.web.Navigator)
+		{name: "navigator", installer: "Navigator", names: ["navigator"]},
+		// (localStorage, kept between runs, and sessionStorage: helder.web.storage.Storage)
+		{name: "storage", installer: "Storage", names: ["localStorage", "sessionStorage", "Storage", "getItem", "setItem", "removeItem"]},
 		// (also a TSX handler, onClick: its event a script's Event)
 		{name: "dom", installer: "Dom", names: ["document", "window", "self", "EventTarget", "Event", "CustomEvent", "UIEvent", "MouseEvent",
 			"PointerEvent", "KeyboardEvent", "FocusEvent", "WheelEvent", "InputEvent", "ErrorEvent", "Node", "Element", "HTMLElement", "Document",
@@ -44,7 +48,7 @@ class Groups {
 		// (a script writing attributes, classes or markup from strings: the open world, the cascade and every tag)
 		{name: "dom.open", installer: "DomOpen", names: ["setAttribute", "setAttributeNS", "toggleAttribute", "className", "classList", "innerHTML",
 			"outerHTML", "createElement", "createElementNS", "DOMParser", "insertAdjacentHTML", "cssText"]},
-		{name: "clipboard", installer: "DomClipboard", names: ["navigator", "ClipboardItem", "ClipboardEvent", "DataTransfer", "writeText", "readText",
+		{name: "clipboard", installer: "DomClipboard", names: ["clipboard", "ClipboardItem", "ClipboardEvent", "DataTransfer", "writeText", "readText",
 			"clipboardData"]},
 		// (Canvas 2D: a <canvas>'s context and what it draws with, helder.engine.dom.canvas's through WebBind)
 		{name: "canvas", installer: "DomCanvas", names: ["getContext", "toDataURL", "CanvasRenderingContext2D", "Path2D", "ImageData", "DOMMatrix",

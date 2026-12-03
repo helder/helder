@@ -126,6 +126,21 @@ class Storage {
 
 	static inline var LOCAL = "localStorage";
 
+	// the run's (sessionStorage): in memory, a screen's its own
+	public static var session(get, never):Storage;
+	static var run:Null<Storage> = null;
+
+	static function get_session():Storage {
+		if (scope != null) {
+			var s = scope.get(SESSION);
+			if (s == null) scope.set(SESSION, s = new Storage(SESSION, "", false, true));
+			return s;
+		}
+		return run ??= new Storage(SESSION, "", false, true);
+	}
+
+	static inline var SESSION = "sessionStorage";
+
 	// (the platform's file for the app's data, its directory made when missing)
 	// (Paths' data: the app's own on a phone, the desktop's under the store's name)
 	static function place(name:String):String {

@@ -663,7 +663,12 @@ names `globalThis` or calls a method by a computed name installs them all.
 They are groups, listed in one place (`helder/js/Groups.hx`: a name, its
 installer, the names that need it; a dotted name a part of another's,
 `dom.frames`), the DOM's and the web's too (`dom`, `dom.open`, `canvas`,
-`clipboard`). Each build says which it installs and each one's first
+`clipboard`, `navigator`, `storage`). The web's are helder's own APIs as
+a script sees them: `localStorage` and `sessionStorage` are
+`helder.web.storage.Storage`'s (kept in the app's data folder, the
+browser's localStorage on the web), `navigator.language` and `languages`
+`helder.web.Navigator`'s; a program can import them typed instead
+(`import {Storage, Navigator} from "helder/web"`). Each build says which it installs and each one's first
 reason, and what of the engine it links as hxmc's reach keeps it
 (`Linked.hx`):
 

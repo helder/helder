@@ -260,6 +260,18 @@ class Builtins {
 		publish();
 	}
 
+	// navigator: the user's languages (helder.web.Navigator), userAgent, onLine
+	public static function installNavigator() if (once("navigator")) {
+		helder.js.dom.Navigators.setup();
+		publish();
+	}
+
+	// the Web Storage API: localStorage, sessionStorage (helder.web.storage.Storage)
+	public static function installStorage() if (once("storage")) {
+		helder.js.dom.Storages.setup();
+		publish();
+	}
+
 	// the DOM: the window as the global object, its document (helder.js.dom)
 	public static function installDom() if (once("dom")) {
 		installPromise();
@@ -318,6 +330,8 @@ class Builtins {
 		installProxy();
 		installReflect();
 		installWebGlobals();
+		installNavigator();
+		installStorage();
 	}
 
 	// an installer's new globals, also as globalThis's properties

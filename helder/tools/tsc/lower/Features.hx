@@ -47,7 +47,7 @@ class Features {
 		for (n in include) add(Groups.named(n), "included");
 		for (sf in project.files) {
 			function at(i:Int, what:String):String
-				return what + ", " + relative(sf.path) + ":" + sf.line(sf.node(i).pos);
+				return what + ", " + relative(sf.path) + ":" + sf.line(sf.skipTrivia(sf.node(i).pos));
 			for (i in 1...sf.count) switch sf.kindAt(i) {
 				// (a JSX attribute's name is markup's, set by the renderer: <div className> is no script's className)
 				case KindIdentifier if (sf.node(i).parent.kind != KindJsxAttribute):

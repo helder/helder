@@ -266,6 +266,10 @@ class Seed {
 
 	public static function libInstallWebGlobals():Void Builtins.installWebGlobals();
 
+	public static function libInstallNavigator():Void Builtins.installNavigator();
+
+	public static function libInstallStorage():Void Builtins.installStorage();
+
 	public static function libInstallAll():Void Builtins.installAll();
 
 	public static function libInstallDom():Void Builtins.installDom();
@@ -664,6 +668,8 @@ class Seed {
 		libInstallProxy();
 		libInstallReflect();
 		libInstallWebGlobals();
+		libInstallNavigator();
+		libInstallStorage();
 		libInstallAll();
 		libInstallDom();
 		libInstallDomFrames();
