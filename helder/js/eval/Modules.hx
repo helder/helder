@@ -60,8 +60,7 @@ class Modules {
 	// (a fresh module map: a test's, a new page's)
 	public static function reset() {
 		registry = new Map();
-		imports = new Map();
-		scopes = [];
+		mapState.clear();
 	}
 
 	// Evaluate module operations with a worker's own registry and loader.
@@ -97,77 +96,22 @@ class Modules {
 
 	static function promise(how:String, v:Dynamic):Dynamic return Lib.callNamed(Builtins.global("Promise"), how, [v]);
 
-	// a page's import map (<script type="importmap">): specifiers to URLs,
-	// by the whole specifier or a prefix ending in "/", scopes by the
-	// referrer's URL first
-	static var imports:Map<String, String> = new Map();
-	static var scopes:Array<{prefix:String, imports:Map<String, String>}> = [];
+	// a page's merged import map (<script type="importmap">): WHATWG HTML Import Maps
+	static var mapState:ImportMap = new ImportMap();
 
-	// (the map's JSON, its URLs resolved against the page's)
+	// (the map's JSON, its URLs resolved against the page's and merged with existing maps)
 	public static function importMap(json:String, base:String) {
-		var m:Dynamic = haxe.Json.parse(json);
-		function table(o:Dynamic):Map<String, String> {
-			var t = new Map<String, String>();
-			if (o != null) for (k in Reflect.fields(o)) {
-				var v = Reflect.field(o, k);
-				if (Std.isOfType(v, String)) t.set(k, url(v, base));
-			}
-			return t;
-		}
-		for (k => v in table(m.imports)) imports.set(k, v);
-		if (m.scopes != null) for (k in Reflect.fields(m.scopes)) scopes.push({prefix: url(k, base), imports: table(Reflect.field(m.scopes, k))});
-		scopes.sort((a, b) -> b.prefix.length - a.prefix.length);
+		mapState.merge(ImportMap.parse(json, base));
 	}
 
-	// (an address in the page: a bare name is relative to it, unlike a specifier)
-	static function url(s:String, base:String):String
-		return resolve(s.indexOf("://") > 0 || StringTools.startsWith(s, "/") || StringTools.startsWith(s, "./") || StringTools.startsWith(s, "../") ? s : "./" + s, base, false);
-
-	// a specifier's entry in a table: the whole of it, else its longest prefix ending in "/"
-	static function lookup(t:Map<String, String>, spec:String):Null<String> {
-		var exact = t.get(spec);
-		if (exact != null) return exact;
-		var best:String = null;
-		for (k in t.keys()) if (StringTools.endsWith(k, "/") && StringTools.startsWith(spec, k) && (best == null || k.length > best.length)) best = k;
-		return best == null ? null : t.get(best) + spec.substr(best.length);
-	}
-
-	static function mapped(spec:String, referrer:Null<String>):Null<String> {
-		if (referrer != null) for (s in scopes) if (StringTools.startsWith(referrer, s.prefix)) {
-			var r = lookup(s.imports, spec);
-			if (r != null) return r;
-		}
-		return lookup(imports, spec);
+	// (the integrity metadata string for a resolved module URL, if mapped)
+	public static function integrity(url:String):Null<String> {
+		return mapState.integrityOf(url);
 	}
 
 	// a specifier against the module or page it is in: the import map's, else relative ("./", "../", "/") or a URL
 	public static function resolve(spec:String, referrer:Null<String>, map = true):String {
-		if (map) {
-			var m = mapped(spec, referrer);
-			if (m != null) return m;
-		}
-		if (spec.indexOf("://") > 0 || StringTools.startsWith(spec, "data:")) return spec;
-		if (!StringTools.startsWith(spec, "./") && !StringTools.startsWith(spec, "../") && !StringTools.startsWith(spec, "/"))
-			return Lib.error("TypeError", "Failed to resolve module specifier \"" + spec + "\"");
-		var base = referrer == null ? "" : referrer;
-		var hash = base.indexOf("#");
-		if (hash >= 0) base = base.substr(0, hash);
-		var scheme = "", at = base.indexOf("://");
-		if (at > 0) {
-			var path = base.indexOf("/", at + 3);
-			scheme = path < 0 ? base : base.substr(0, path);
-			base = path < 0 ? "/" : base.substr(path);
-		}
-		var parts = StringTools.startsWith(spec, "/") ? [] : base.split("/");
-		if (!StringTools.startsWith(spec, "/")) parts.pop();
-		for (p in spec.split("/")) switch p {
-			case ".":
-			case "..": if (parts.length > 1 || parts.length == 1 && parts[0] != "") parts.pop();
-			case _: parts.push(p);
-		}
-		var out = parts.join("/");
-		if (StringTools.startsWith(spec, "/") && !StringTools.startsWith(out, "/")) out = "/" + out;
-		return scheme + out;
+		return mapState.resolve(spec, referrer, map);
 	}
 
 	// a module and those it requests, each parsed once by its URL

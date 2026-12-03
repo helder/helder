@@ -3,6 +3,9 @@ package helder.js;
 import haxe.crypto.Base64;
 import haxe.io.Bytes;
 import helder.web.crypto.Entropy;
+import helder.web.encoding.EncodingError;
+import helder.web.encoding.TextDecoder as WebTextDecoder;
+import helder.web.encoding.TextEncoder as WebTextEncoder;
 import helder.js.Buffers.JsBuffer;
 import helder.js.Buffers.JsDataView;
 import helder.js.Lib.*;
@@ -12,20 +15,18 @@ import helder.js.Values;
 private class JsTextEncoder extends JsObject {}
 
 private class JsTextDecoder extends JsObject {
-	public final fatal:Bool;
-	public final ignoreBOM:Bool;
+	public final decoder:WebTextDecoder;
 
-	public function new(proto:JsObject, fatal:Bool, ignoreBOM:Bool) {
+	public function new(proto:JsObject, decoder:WebTextDecoder) {
 		super(proto);
-		this.fatal = fatal;
-		this.ignoreBOM = ignoreBOM;
+		this.decoder = decoder;
 	}
 }
 
 @:access(helder.js.Builtins)
-@:access(helder.js.Strings)
 class WebGlobals {
 	public static var crypto:Null<JsObject> = null;
+	static final webEncoder = new WebTextEncoder();
 
 	public static function setup():Void {
 		var encoder = new JsObject(Builtins.ObjectProto);
@@ -40,7 +41,7 @@ class WebGlobals {
 		});
 		Builtins.fixed(encoder, "encode", 0, (t, source, _, _) -> {
 			checkEncoder(t);
-			return TypedArrays.ofBytes(encode(source == undef() ? "" : Seed.text(source)));
+			return TypedArrays.ofBytes(webEncoder.encode(source == undef() ? "" : Seed.text(source)));
 		});
 		Builtins.method(encoder, "encodeInto", 2, (t, a, _) -> {
 			checkEncoder(t);
@@ -48,7 +49,13 @@ class WebGlobals {
 			var s = Seed.text(a[0]), dest = a[1];
 			if (!Std.isOfType(dest, JsTypedArray) || (dest : JsTypedArray).kind != TypedArrays.UINT8)
 				return error("TypeError", "TextEncoder.encodeInto requires a Uint8Array destination");
-			return encodeInto(s, dest);
+			var arr:JsTypedArray = dest;
+			var cap = arr.length();
+			var res = cap > 0 ? webEncoder.encodeInto(s, arr.bytes(), arr.offset, cap) : {read: 0, written: 0};
+			var result = new JsObject(Builtins.ObjectProto);
+			result.setOwn("read", (res.read : Float), 0);
+			result.setOwn("written", (res.written : Float), 0);
+			return result;
 		});
 
 		var decoder = new JsObject(Builtins.ObjectProto);
@@ -58,34 +65,42 @@ class WebGlobals {
 			var name = label == undef() ? "utf-8" : Seed.text(label);
 			var opts = dictionary(arg(a, 1));
 			var fatal = option(opts, "fatal"), ignoreBOM = option(opts, "ignoreBOM");
-			var lo = 0, hi = name.length;
-			while (lo < hi && asciiSpace(StringTools.fastCodeAt(name, lo))) lo++;
-			while (hi > lo && asciiSpace(StringTools.fastCodeAt(name, hi - 1))) hi--;
-			switch name.substring(lo, hi).toLowerCase() {
-				case "utf-8" | "utf8" | "unicode-1-1-utf-8" | "unicode11utf8" | "unicode20utf8" | "x-unicode20utf8":
-				case _: return error("RangeError", "TextDecoder only supports UTF-8");
-			}
-			return new JsTextDecoder(protoFrom(nt, decoder), fatal, ignoreBOM);
+			var dec = try new WebTextDecoder(name, {fatal: fatal, ignoreBOM: ignoreBOM}) catch (e:EncodingError) return error(e.name, e.message);
+			return new JsTextDecoder(protoFrom(nt, decoder), dec);
 		});
 		decoder.setOwn(Symbols.toStringTag, "TextDecoder", Attr.HIDDEN | Attr.READONLY);
-		Builtins.getter(decoder, "encoding", t -> {
-			checkDecoder(t);
-			return "utf-8";
-		});
-		Builtins.getter(decoder, "fatal", t -> checkDecoder(t).fatal);
-		Builtins.getter(decoder, "ignoreBOM", t -> checkDecoder(t).ignoreBOM);
+		Builtins.getter(decoder, "encoding", t -> checkDecoder(t).decoder.encoding);
+		Builtins.getter(decoder, "fatal", t -> checkDecoder(t).decoder.fatal);
+		Builtins.getter(decoder, "ignoreBOM", t -> checkDecoder(t).decoder.ignoreBOM);
 		Builtins.fixed(decoder, "decode", 0, (t, source:Dynamic, opts, _) -> {
 			var d = checkDecoder(t);
 			if (source != undef() && !Std.isOfType(source, JsTypedArray) && !Std.isOfType(source, JsDataView) && !Std.isOfType(source, JsBuffer))
 				return error("TypeError", "TextDecoder.decode requires an ArrayBuffer or a view");
-			if (option(dictionary(opts), "stream")) return error("TypeError", "TextDecoder.decode does not support streaming");
-			if (Std.isOfType(source, JsTypedArray) && (source : JsTypedArray).length() == 0) return "";
-			if (Std.isOfType(source, JsDataView)) {
-				var v:JsDataView = source;
-				if (v.buffer.data == null || v.offset > v.buffer.length() || v.size >= 0 && v.offset + v.size > v.buffer.length()) return "";
+			var stream = option(dictionary(opts), "stream");
+			var bytes:Null<Bytes> = null, offset = 0, length = 0;
+			if (source != undef()) {
+				if (Std.isOfType(source, JsBuffer)) {
+					var b:JsBuffer = source;
+					bytes = b.data;
+					length = bytes == null ? 0 : bytes.length;
+				} else if (Std.isOfType(source, JsTypedArray)) {
+					var ta:JsTypedArray = source;
+					var count = ta.length();
+					if (count > 0) {
+						bytes = ta.buffer.data;
+						offset = ta.offset;
+						length = count * TypedArrays.WIDTHS[ta.kind];
+					}
+				} else if (Std.isOfType(source, JsDataView)) {
+					var v:JsDataView = source;
+					if (v.buffer.data != null && v.offset <= v.buffer.length() && (v.size < 0 || v.offset + v.size <= v.buffer.length())) {
+						bytes = v.buffer.data;
+						offset = v.offset;
+						length = v.size < 0 ? v.buffer.length() - v.offset : v.size;
+					}
+				}
 			}
-			var bytes = source == undef() ? null : TypedArrays.bytesOf(source);
-			return bytes == null ? "" : decode(bytes, d.fatal, d.ignoreBOM);
+			return try d.decoder.decodeRange(bytes, offset, length, stream) catch (e:EncodingError) error(e.name, e.message);
 		});
 
 		var crypto = new JsObject(Builtins.ObjectProto);
@@ -139,62 +154,6 @@ class WebGlobals {
 	}
 
 	static function option(o:Dynamic, name:String):Bool return o != null && Seed.truth(get(o, name));
-
-	static function encode(s:String):Bytes return Bytes.ofString(Strings.wellFormed(s, false));
-
-	static function encodeInto(s:String, dest:JsTypedArray):JsObject {
-		var read = 0, written = 0, capacity = dest.length();
-		while (read < s.length && written < capacity) {
-			var c = StringTools.fastCodeAt(s, read), units = 1;
-			if (c >= 0xd800 && c <= 0xdbff && read + 1 < s.length) {
-				var next = StringTools.fastCodeAt(s, read + 1);
-				if (next >= 0xdc00 && next <= 0xdfff) units = 2;
-			}
-			var width = units == 2 ? 4 : c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
-			if (width > capacity - written) break;
-			read += units;
-			written += width;
-		}
-		if (written > 0) dest.bytes().blit(dest.offset, encode(s.substr(0, read)), 0, written);
-		var result = new JsObject(Builtins.ObjectProto);
-		result.setOwn("read", (read : Float), 0);
-		result.setOwn("written", (written : Float), 0);
-		return result;
-	}
-
-	// Decode well-formed runs with Bytes. On an error the offending byte, if
-	// any, starts the next sequence (a truncated but valid prefix is one error).
-	static function decode(bytes:Bytes, fatal:Bool, ignoreBOM:Bool):String {
-		var end = bytes.length, start = 0;
-		if (!ignoreBOM && end >= 3 && bytes.get(0) == 0xef && bytes.get(1) == 0xbb && bytes.get(2) == 0xbf) start = 3;
-		var i = start, out:StringBuf = null;
-		while (i < end) {
-			var at = i, b = bytes.get(i++);
-			if (b < 0x80) continue;
-			var needed = b < 0xc2 || b > 0xf4 ? 0 : b < 0xe0 ? 1 : b < 0xf0 ? 2 : 3;
-			var lo = b == 0xe0 ? 0xa0 : b == 0xf0 ? 0x90 : 0x80;
-			var hi = b == 0xed ? 0x9f : b == 0xf4 ? 0x8f : 0xbf;
-			var left = needed;
-			while (left > 0 && i < end) {
-				var c = bytes.get(i);
-				if (c < lo || c > hi) break;
-				i++;
-				left--;
-				lo = 0x80;
-				hi = 0xbf;
-			}
-			if (needed != 0 && left == 0) continue;
-			if (fatal) return error("TypeError", "The encoded data is not valid UTF-8");
-			if (out == null) out = new StringBuf();
-			if (at > start) out.add(bytes.getString(start, at - start));
-			out.addChar(0xfffd);
-			start = i;
-		}
-		var tail = bytes.getString(start, end - start);
-		if (out == null) return tail;
-		out.add(tail);
-		return out.toString();
-	}
 
 	static function randomValues(dest:Dynamic):Dynamic {
 		if (!Std.isOfType(dest, JsTypedArray) || (dest : JsTypedArray).kind > TypedArrays.UINT32)
