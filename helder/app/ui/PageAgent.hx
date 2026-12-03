@@ -94,6 +94,8 @@ class PageAgent {
 	static function install() {
 		if (installed) return;
 		installed = true;
+		// (Network there before the first request: a client enables it on a blank page)
+		helder.web.devtools.NetworkAgent.install();
 		for (m in ["Page.setLifecycleEventsEnabled", "Page.bringToFront", "Page.setBypassCSP", "Page.setInterceptFileChooserDialog", "Page.setAdBlockingEnabled",
 			"Page.stopLoading", "Page.setFontFamilies", "Page.setFontSizes", "Page.setDownloadBehavior", "Page.setPrerenderingAllowed", "Page.setWebLifecycleState",
 			"Emulation.setDeviceMetricsOverride", "Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.setEmulatedMedia",

@@ -21,7 +21,7 @@ class NetworkAgent {
 	static final order:Array<String> = [];
 	static var kept = 0;
 
-	static function install() {
+	public static function install() {
 		if (installed) return;
 		installed = true;
 		Agent.handle("Network.getResponseBody", (p, _) -> {
