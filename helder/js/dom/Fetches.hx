@@ -689,7 +689,7 @@ class Fetches {
 				if (Std.isOfType(href, String) && (href : String) != "" && (href : String) != "about:blank") return cast href;
 			}
 		}
-		return docUrl;
+		return null;
 	}
 
 	static function toArrayBuffer(bytes:Bytes):Dynamic {

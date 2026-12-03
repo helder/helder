@@ -327,7 +327,7 @@ async function runRedirect() {
 	const f = await fetch(BASE + "/go");
 	console.log("redir-follow", f.status, f.redirected, f.url.endsWith("/hello"), await f.text());
 	const m = await fetch(BASE + "/go", { redirect: "manual" });
-	console.log("redir-manual", m.status, m.headers.get("location"));
+	console.log("redir-manual", m.type, m.status, m.headers.get("location"));
 }
 async function runAbort() {
 	const ac = new AbortController();
@@ -363,7 +363,7 @@ assert.equal(fr.stdout,[
 'get 200 true false a=1; Path=/|b=2; Expires=Wed, 21 Oct 2015 07:28:00 GMT hello world',
 'post 200 POST secret 42',
 'redir-follow 200 true true hello world',
-'redir-manual 302 /hello',
+'redir-manual opaqueredirect 0 null',
 'abort AbortError',
 ].join('\n')+'\n','fetch-http stdout');
 console.log('PASS fetch (linked by use, loopback HTTP + AbortSignal)');
