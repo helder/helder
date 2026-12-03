@@ -8,19 +8,19 @@ import helder.tools.tsc.api.dts.DefinitionEmitter;
 import helder.tools.tsc.api.dts.TypeEmitter;
 
 // helder's TypeScript declaration files, generated from its Haxe types
-// (typescript's README): each module's (Modules: helder/app/view, helder/engine/ui,
-// helder/web), beside its declaration class (helder/app/view/index.d.ts...).
+// (typescript's README): each module's (Modules: helder/view, helder/engine/ui,
+// helder/web), beside its declaration class (helder/view/index.d.ts...).
 // An init macro, run by helder's compiler (helder.tools.tsc.Generator: its
 // `--declarations` form, api/declarations.mjs, every TypeScript build):
 //
-//   write(["helder.app.view.TypeScript", ...])        // the files written
+//   write(["helder.view.TypeScript", ...])        // the files written
 //   write([...], true)                            // checked: an error when one differs
 //   write(["frames.FramesTypeScript"], true, [...])  // helder's modules (known) naming what they declare
 //
 // A file declares the module's classes (`declare class`, each the Haxe class
 // `__haxe` names), its functions (`function f`, the static `__haxe` names), its
 // interfaces and type aliases (abstracts: Signal, Read; enum abstracts:
-// Load), and its part of JSX: helder/app/view's namespace (Element, a
+// Load), and its part of JSX: helder/view's namespace (Element, a
 // renderer's elements as any tag), the neutral elements' attributes and
 // events where ui's module says so (jsx(neutral): MarkupMacro.NEUTRAL_EVENTS'
 // handlers typed). What it names from another module is imported.
@@ -339,7 +339,7 @@ class Declarations {
 		final file = try sys.io.File.getContent(d.name) catch (_:Dynamic) "";
 		if (~/^[ \t]*@:typescript\.internal\b/m.match(file)) return null;
 		return switch parts[0] {
-			case "core" | "web" | "gfx" | "engine" | "app" | "pdf" | "js" | "scene": "helder/" + parts[0];
+			case "core" | "web" | "gfx" | "engine" | "view" | "app" | "pdf" | "js" | "scene": "helder/" + parts[0];
 			case "tools" if (parts[1] == "test"): "helder/test";
 			case _: null;
 		}
@@ -365,12 +365,12 @@ class Declarations {
 		return m.internal.indexOf(name) < 0
 			&& !Lambda.exists(m.classes, c -> c.cls.name == name && c.only != null && !m.opaque.contains(c));
 
-	// helder/app/view's JSX: TSX's values are Views, a component any function of
+	// helder/view's JSX: TSX's values are Views, a component any function of
 	// its props, a prop of a type made from other values (Read) taking them at
 	// a TSX site (LibraryManagedAttributes: a constant, a signal, a function),
 	// a renderer's elements any tag (checked when compiled)
 	static function jsxBase(e:DefinitionEmitter, declared:BaseType->Null<String>, from:Array<String>) {
-		var view = switch Context.getType("helder.app.view.View") {
+		var view = switch Context.getType("helder.view.View") {
 			case TInst(c, _): declared(c.get());
 			case _: null;
 		}

@@ -3,7 +3,7 @@ package store;
 import helder.core.dev.Hot;
 
 // A small store, written as a third-party state library would be (it knows
-// nothing of helder.app.view): a state, changed by functions, read by listeners.
+// nothing of helder.view): a state, changed by functions, read by listeners.
 // It is reload-safe under `helder dev` with Hot's public calls only: the three
 // lines in the constructor, and `create`, which keys a store by where it is
 // made and hashes its state's type, so that its users write nothing.

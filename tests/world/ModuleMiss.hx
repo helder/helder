@@ -1,5 +1,5 @@
 import helder.app.ui.UiWindow;
-import helder.app.view.*;
+import helder.view.*;
 
 // World's report: what helder.engine.css supports held; a custom property, which a closed world can't hold, warns at its line in the module
 class ModuleMiss implements Markup {

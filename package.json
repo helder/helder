@@ -30,6 +30,9 @@
     "./app": {
       "types": "./helder/app/index.ts"
     },
+    "./view": {
+      "types": "./helder/view/index.ts"
+    },
     "./pdf": {
       "types": "./helder/pdf/index.ts"
     },

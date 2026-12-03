@@ -1,4 +1,4 @@
-import helder.app.view.*;
+import helder.view.*;
 import helder.app.ui.UiWindow;
 import helder.core.graph.Graph.*;
 

@@ -20,7 +20,7 @@ import helder.core.math.Vec4;
 import helder.app.os.App;
 import helder.core.input.Event as OsEvent;
 import helder.core.graph.Graph;
-import helder.app.view.Render;
+import helder.view.Render;
 import hxmc.Platform;
 import hxmc.unsafe.*;
 

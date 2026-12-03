@@ -26,6 +26,7 @@ using StringTools;
 //   ... @:typescript function run(...)     a member marked: its class too, those members only
 //   @:typescript.jsx(base) ...             on a class or abstract: the module declares JSX's namespace too
 //   @:typescript.renderers(Class, ...)     on a class: renderers its markup reaches its types do not name
+//   @:typescript.markup                    on a class: the default ones (MARKUP: lowercase TSX is HTML)
 //
 // one without it (a program's own, a package a root's index.ts re-exports
 // whole) declares what is public: its types, its module-level functions.
@@ -33,6 +34,9 @@ using StringTools;
 // helder's modules, what a build lays over their files for tsgo and the
 // content mapper answers; a program's own, made when it is imported.
 class Libraries {
+	// the renderers markup reaches when its types name none (@:typescript.markup): the DOM's
+	static final MARKUP:Array<Expr> = [macro helder.engine.ui.HtmlRenderer];
+
 	// (a Haxe module's declaration class: helder.lib.hx.<its path>)
 	public static inline var HX = "helder.lib.hx";
 
@@ -86,6 +90,7 @@ class Libraries {
 				case TInst(_.get() => c, _) if (!c.isPrivate && c.kind.match(KNormal) && !(c.isInterface && !marked)):
 					for (m in c.meta.extract(":typescript.jsx")) for (e in m.params ?? []) jsx.push(e);
 					for (m in c.meta.extract(":typescript.renderers")) for (e in m.params ?? []) renderers.push(e);
+					if (c.meta.has(":typescript.markup")) for (e in MARKUP) renderers.push(e);
 					if (!marked) classes.push(path(Modules.typePath(c)));
 					else if (marker(c.meta) == "opaque") types_.push(path(Modules.typePath(c)));
 					else if (c.meta.has(":typescript") || Lambda.exists(c.fields.get().concat(c.statics.get()), f -> f.meta.has(":typescript")))

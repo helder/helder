@@ -2,9 +2,9 @@ import helder.platform.apple.objc.*;
 import helder.engine.ui.*;
 import helder.app.ui.*;
 import helder.app.ui.UiWindow;
-import helder.app.view.*;
+import helder.view.*;
 import helder.core.graph.Graph.*;
-import helder.app.view.Flow.*;
+import helder.view.Flow.*;
 import hxmc.unsafe.*;
 
 // A window's HTML in macOS's accessibility (MacAccess): a page of an HTML

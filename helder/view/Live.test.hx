@@ -1,4 +1,4 @@
-package helder.app.view;
+package helder.view;
 
 import helder.tools.test.Test;
 

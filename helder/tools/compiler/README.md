@@ -25,10 +25,10 @@ compilation server alike.
   one. A package is listed once it passes Strict on every target, dev and
   headless (the studio, examples/todo and a story host, built with
   `--no-output`).
-- `MarkupHook.hx`: markup in any function ([markup in helder.app.view](../../../helder/app/view/README.md#markup)).
+- `MarkupHook.hx`: markup in any function ([markup in helder.view](../../../helder/view/README.md#markup)).
   Around hxmc's parse (`TypeloadParse.parseHook`, again when a compilation
   server has replaced it), each parsed file's markup literals are wrapped as
-  `implements Markup` wraps them, `helder.app.view.View.literal(@:markup
+  `implements Markup` wraps them, `helder.view.View.literal(@:markup
   "<...>")`, so a module-level function or a class of no interface returns
   markup.
 - `Plugin.hx`: a frontend's plugin point, one per frontend: the compiler's

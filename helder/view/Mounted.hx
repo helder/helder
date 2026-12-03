@@ -1,4 +1,4 @@
-package helder.app.view;
+package helder.view;
 
 // What ViewRuntime keeps of what it mounted (each renderer's runtime, N its
 // nodes).

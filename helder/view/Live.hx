@@ -1,6 +1,6 @@
-package helder.app.view;
+package helder.view;
 
-// Live literals' compile-time half (helder.app.dev.Literals is the program's),
+// Live literals' compile-time half (helder.view.Literals is the program's),
 // shared by Haxe's markup macro and TypeScript's lowering: which literals
 // are live (Plan asks Target.live), their ids, kinds and anchors, and the
 // table of a source's live literals that `helder dev` compares a saved file

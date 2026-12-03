@@ -1,4 +1,4 @@
-package helder.app.view;
+package helder.view;
 
 // A View of renderer R's markup (R: its class): a literal expected as one is
 // compiled for R only, a component returning one is pinned to R (README,

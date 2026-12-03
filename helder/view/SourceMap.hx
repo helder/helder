@@ -1,13 +1,13 @@
-package helder.app.view;
+package helder.view;
 
 #if macro
 import haxe.macro.Context;
 import haxe.macro.Expr;
 
-// The markup macro's half of the source map (helder.app.view.Source): in dev
+// The markup macro's half of the source map (helder.view.Source): in dev
 // builds (-D hxmc.dev) and headless runs (-D helder.headless) the spans of a
 // literal's elements and of its components' calls and functions, as
-// expressions of helder.app.view.Sources.span; in any other build none
+// expressions of helder.view.Sources.span; in any other build none
 // (null), so a release build has no trace of it.
 class SourceMap {
 	public static function enabled():Bool
@@ -31,7 +31,7 @@ class SourceMap {
 	// the statement telling element, of the tag at at of the literal at base of file, where it is (null: none kept)
 	public static function element(element:Expr, file:String, base:Int, at:Int, pos:Position):Null<Expr> {
 		var span = literal(file, base, at);
-		return span == null ? null : macro @:pos(pos) helder.app.view.Sources.element($element, $span);
+		return span == null ? null : macro @:pos(pos) helder.view.Sources.element($element, $span);
 	}
 
 	// a component's factory's body: Sources.enter(its name, its call's span, its function's) first
@@ -64,14 +64,14 @@ class SourceMap {
 					if (p.file != null && p.file != "" && sys.FileSystem.exists(p.file)) def = span(p.file, p.min, p.max);
 				case _:
 			}
-		return macro @:pos(callee.pos) helder.app.view.Sources.enter($v{name}, $call, $def);
+		return macro @:pos(callee.pos) helder.view.Sources.enter($v{name}, $call, $def);
 	}
 
 	// Sources.span(file, start, end, line, col, endLine, endCol) of a range of file's bytes
 	public static function span(file:String, start:Int, end:Int):Expr {
 		var path = full(file);
 		var a = place(path, start), b = place(path, end);
-		return macro helder.app.view.Sources.span($v{path}, $v{start}, $v{end}, $v{a.line}, $v{a.col}, $v{b.line}, $v{b.col});
+		return macro helder.view.Sources.span($v{path}, $v{start}, $v{end}, $v{a.line}, $v{a.col}, $v{b.line}, $v{b.col});
 	}
 
 	static final fulls = new Map<String, String>();

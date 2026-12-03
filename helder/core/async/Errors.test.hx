@@ -29,7 +29,7 @@ function tests() {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		test("a render's null access names its line", () -> {
 			var ui = new helder.engine.ui.Page(100, 100);
-			var e = caught(() -> helder.app.view.Render.render(Views.broken(), ui.document.body));
+			var e = caught(() -> helder.view.Render.render(Views.broken(), ui.document.body));
 			equals(e.message, "Null Access");
 			equals(where(e), Views.at);
 		});
@@ -88,7 +88,7 @@ private class Box {
 	public function new() {}
 }
 
-private class Views implements helder.app.view.Markup {
+private class Views implements helder.view.Markup {
 	// (where fault throws: its file's name and line)
 	public static var at = "";
 

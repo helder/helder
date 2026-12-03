@@ -122,7 +122,7 @@ source.
 
 | method | params | result |
 | --- | --- | --- |
-| `Hot.literals` | `{}` | `{literals: [{id, file, line, column, kind, value, base, patched, live}]}`: the slots read so far (helder.app.dev.Literals) |
+| `Hot.literals` | `{}` | `{literals: [{id, file, line, column, kind, value, base, patched, live}]}`: the slots read so far (helder.view.Literals) |
 | `Hot.literals` | `{set: [{id, value} or {id, source}]}` | `{set, stale, unknown}`: patched; `stale` read once, not bound (a patch cannot reach them: helder dev builds); `unknown` not read yet (kept for when they are) |
 
 | notification | from | params |
@@ -208,7 +208,7 @@ colours `#aarrggbb`, `text` a text node's, `source` where markup wrote it
 `<` to its closing `>`, the file's full path, byte offsets, 1-based lines
 and columns; null for a node made by code) and `component` the innermost
 component mounting it (`{name, call, definition}`, two such spans:
-helder.app.view.Source). `Ui.nodesAt` is the reverse: the nodes made from a
+helder.view.Source). `Ui.nodesAt` is the reverse: the nodes made from a
 place (a file's full path or the end of one, a line and a column): the
 innermost element or component call there, an element's every node (a
 For's rows), a component's top ones. `helder inspect --at file:line[:col]`

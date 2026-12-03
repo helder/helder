@@ -343,7 +343,7 @@ function tests() {
 		flush();
 		equals([local(), a.run(() -> local()), b.run(() -> local())], [2, 2, 1]);
 	}));
-	// (a live literal's slot, helder.app.dev.Literals: code, not state)
+	// (a live literal's slot, helder.view.Literals: code, not state)
 	test("a shared signal: one node every store reads, a write seen by all, a store made later too", () -> two((a, b) -> {
 		var literal:Signal<String> = new Signal(Node.signal("#3b82f6", {shared: true}));
 		var inA = [], inB = [];

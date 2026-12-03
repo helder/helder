@@ -1,6 +1,6 @@
-package helder.app.view;
+package helder.view;
 
-import helder.app.view.Source;
+import helder.view.Source;
 
 // What the planner's code calls (MarkupMacro's, TSX's lowering's): spans
 // made once per place, elements told theirs, components put in the

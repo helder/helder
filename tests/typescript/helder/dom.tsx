@@ -1,6 +1,6 @@
 // TSX's HTML in the window's document: handlers given lib.dom's events (the
 // element their currentTarget), the DOM's API on what they make.
-import {signal, flush, render} from "helder/app";
+import {signal, flush, render} from "helder/view";
 import {Clock} from "helder/engine";
 
 const count = signal(0);

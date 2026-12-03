@@ -49,7 +49,7 @@ class Literal {
 		return switch e.expr {
 			case TConst(TString(s)): s;
 			case TParenthesis(i) | TMeta(_, i) | TCast(i, null) | TBlock([i]): typed(i);
-			case TCall({expr: TField(_, FStatic(_.get() => {pack: ["helder", "app", "dev"], name: "Literals"}, _.get() => {name: "string"}))}, [_, v, _]): typed(v);
+			case TCall({expr: TField(_, FStatic(_.get() => {pack: ["helder", "view"], name: "Literals"}, _.get() => {name: "string"}))}, [_, v, _]): typed(v);
 			case _: null;
 		}
 	}

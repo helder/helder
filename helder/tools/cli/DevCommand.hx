@@ -262,7 +262,7 @@ class DevCommand {
 		return 0;
 	}
 
-	// --- live literals (helder.app.dev.Literals, helder.app.view.Live, LiteralEdit)
+	// --- live literals (helder.view.Literals, helder.view.Live, LiteralEdit)
 
 	// whether a change was only to live literals' values, then patched in the
 	// running program (Hot.literals); else (or when the program cannot take
@@ -376,7 +376,7 @@ class DevCommand {
 	static function depsFile():String
 		return Path.withoutExtension(out) + ".deps";
 
-	// the live literals' tables (helder.app.view.Live: a source's per its content)
+	// the live literals' tables (helder.view.Live: a source's per its content)
 	static function literalDir():String
 		return (FileSystem.fullPath(Path.directory(exeOut) == "" ? "." : Path.directory(exeOut)) + "/" + Path.withoutExtension(Path.withoutDirectory(exeOut)) + ".literals").split("\\").join("/");
 

@@ -17,7 +17,7 @@ import helder.scene.render.Sprites;
 import helder.scene.render.VertexData;
 import helder.scene.view.SceneProps;
 
-// helder.app.view's renderer for helder.scene: markup makes nodes of a World,
+// helder.view's renderer for helder.scene: markup makes nodes of a World,
 // and a property bound to a signal sets the node's value when the signal
 // changes (no reconciliation, no re-render). Its markup is a <Scene>'s
 // children (SceneTags: a box in ui's layout), or mounted into a world's root:
@@ -79,7 +79,7 @@ import helder.scene.view.SceneProps;
 @:events(helder.scene.view.SceneEvents)
 @:props(helder.scene.view.SceneProps)
 @:setters(helder.scene.view.SceneSet)
-class SceneRenderer implements helder.app.view.Renders<SceneNode> {
+class SceneRenderer implements helder.view.Renders<SceneNode> {
 	// the device meshes are made on (a <Scene> sets it when first drawn: the meshes made before it, then)
 	public static var device(default, set):Null<helder.gfx.Device>;
 	// the world elements are made in: a <Scene>'s (WORLD, provided to its children), else root's

@@ -1,13 +1,13 @@
 package markup;
 
 import helder.tools.test.Test;
-import helder.app.view.Render;
+import helder.view.Render;
 import markup.Widgets;
 
-function Badge():helder.app.view.View
+function Badge():helder.view.View
 	return <b>new</b>;
 
-function html(v:helder.app.view.View):String {
+function html(v:helder.view.View):String {
 	var d = new helder.engine.dom.Document().implementation.createHTMLDocument();
 	Render.render(v, d.body);
 	return d.body.innerHTML;

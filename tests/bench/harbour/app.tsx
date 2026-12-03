@@ -1,4 +1,4 @@
-import {Read, signal, effect} from "helder/app";
+import {Read, signal, effect} from "helder/view";
 import {Clock} from "helder/engine";
 import {Scene, Ssao} from "helder/scene";
 import {vec3, vec4} from "helder/gfx";

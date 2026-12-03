@@ -568,7 +568,7 @@ program's.
 
 ## Platform settings and clipboard
 
-`helder.web.Preferences` exposes read-only `helder.app.view` signals. Read them in
+`helder.web.Preferences` exposes read-only `helder.view` signals. Read them in
 markup or an effect as `Settings.textScale()`, `Settings.reducedMotion()`,
 `Settings.reducedTransparency()`, `Settings.contrast()`, `Settings.dark()`,
 and `Settings.orientation()`.
@@ -970,7 +970,7 @@ reload under `helder dev`. TypeScript uses `get` with named parameters.
 Under `helder dev` (`-D hxmc.dev`) a
 reload is a fresh start of the new build with the old one's state carried
 over by key. `helder.core.dev.Hot` is the public layer state libraries use for it
-(helder.app.view's signals included): `onSnapshot` and `onDispose`, `save` and
+(helder.view's signals included): `onSnapshot` and `onDispose`, `save` and
 `load` by key with the type's hash (`typeOf((_ : T))`), `here()` and
 `scope(name, f)` for keys, `keep(key, init)`, `reloading`. The app loop
 reads the dev server's messages (`App.run`'s turns; an idle loop wakes

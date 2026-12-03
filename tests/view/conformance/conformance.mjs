@@ -1,5 +1,5 @@
 // reactive-framework-test-suite (MIT, github.com/johnsoncodehk/reactive-framework-test-suite)
-// against helder.app.view's graph (Framework.hx built to JavaScript), as atly's
+// against helder.view's graph (Framework.hx built to JavaScript), as atly's
 // conformance.test.ts runs it: plain, and through a store (every read, write
 // and computation in a fresh store, the nodes at home in the default one).
 // A store's answer differing from plain's is a failure, and so is a case

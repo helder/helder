@@ -365,7 +365,7 @@ class App {
 			onFrame();
 			if (!helder.platform.headless.Headless.run.framed()) running = false;
 		}
-		#if hxmc.dev helder.core.dev.Hot.framed(); #end return true; // (a dev build's frame: helder.app.dev.Literals' patches)
+		#if hxmc.dev helder.core.dev.Hot.framed(); #end return true; // (a dev build's frame: helder.view.Literals' patches)
 		#end
 		// (the last window closed, and the app said it goes on: told once, the loop turning on without windows, the
 		// system's events read as ever)

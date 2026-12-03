@@ -44,7 +44,7 @@ Each returns a handle at once, its load started: one per kind and path
 once loaded (at once if it is) and throws an `AssetError` if the load
 failed. Without suspending: `ready`, `peek()` (null until loaded), `state`
 (`Loading`, `Ready`, `Failed(error)`). The handle is a node of
-helder.app.view's graph, an async memo (helder.core.graph's `Reader`):
+helder.view's graph, an async memo (helder.core.graph's `Reader`):
 `read()` reads it, tracked in markup, a memo or an effect, and its
 readers run again when a reload replaces it. While it loads it is pending:
 under a `<Loading>` boundary the content waits for it and is shown once it

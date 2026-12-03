@@ -9,7 +9,7 @@ import haxe.macro.Expr;
 // Fast refresh's primitives (hxmc's docs/plans/dev-loop.md): what a
 // state library calls so that its state survives a reload under `helder dev`.
 // A reload is a fresh start: the new build runs its own main, and what it
-// gets from the old one is data, by key. hxmc's signals (helder.app.view) and any
+// gets from the old one is data, by key. hxmc's signals (helder.view) and any
 // other library use the same calls:
 //
 //   Hot.reloading            true while this build starts from a snapshot
@@ -441,7 +441,7 @@ class Hot {
 	// helder.app.os.App, after each frame: the first one tells the dev server
 	// (the reload's time, save to pixels) and ends the start: a value the
 	// last build saved and nothing asked for is dropped (logged)
-	// (each frame's end: helder.app.dev.Literals' patches told their frame)
+	// (each frame's end: helder.view.Literals' patches told their frame)
 	@:noCompletion public static var afterFrame:Null<Void->Void> = null;
 	// (whether the turn presented a frame: a window's loop says, after its
 	// present; null where none does, a program without windows)

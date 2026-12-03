@@ -2,7 +2,7 @@
 // (helder.core.graph.Atoms: Promises' Reaction and Timer keep it): what they
 // write is the store's, the default's untouched; a timer set at the top
 // level runs in the default
-import {signal, flush} from "helder/app";
+import {signal, flush} from "helder/view";
 import { StoreProbe } from "./test-renderer";
 
 const count = signal(0);

@@ -1,4 +1,4 @@
-package helder.app.view;
+package helder.view;
 
 // A markup literal's syntax, the same in Haxe (the literal's source as
 // written) and TypeScript (built from TSX's tree): elements, fragments,
@@ -14,7 +14,7 @@ enum PKind {
 }
 
 // (at, end: a text's raw run, its offsets in the root literal, where a
-// target can say it: live literals, helder.app.view.Live)
+// target can say it: live literals, helder.view.Live)
 typedef PNode = {kind:PKind, ?at:Int, ?end:Int};
 typedef PAttr = {name:String, value:PValue, at:Int};
 
@@ -35,7 +35,7 @@ class Parser {
 	final fail:(message:String, at:Int, length:Int) -> Dynamic;
 	var i = 0;
 	// (each element's end, an offset in s past its closing tag's ">", by its
-	// PElement's at: the source map of dev builds, helder.app.view.Source)
+	// PElement's at: the source map of dev builds, helder.view.Source)
 	public final ends = new Map<Int, Int>();
 
 	public function new(s:String, fail) {

@@ -7,7 +7,7 @@ import haxe.macro.Context;
 // helder.tools.cli.Deps.write("<file>")` writes, once the program is typed, the
 // full path of each module's file, one per line (the types' positions:
 // cached modules too, a compilation server's; called again with the types
-// a callback defined, helder.app.view's late code: all of them written).
+// a callback defined, helder.view's late code: all of them written).
 class Deps {
 	static var seen = new Map<String, Bool>();
 

@@ -6,7 +6,7 @@
 // Then a part's style with its states (PartStyle), the looks' recipes
 // (helder.engine.ui.controls.Recipe), their patches, and the variants a patch adds
 // to its look (Look.with's types).
-import type {View} from 'helder/app';
+import type {View} from 'helder/view';
 import type {Color, Refs, Tokens, ButtonProps, CheckboxProps, SwitchProps} from './index';
 
 // a length: points, or a string as CSS writes one ('50%', 'auto', '12px')

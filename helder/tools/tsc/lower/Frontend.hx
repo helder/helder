@@ -196,8 +196,8 @@ class Frontend extends ApiCalls {
 		});
 		// (its agnostic literals' code for each renderer, set first)
 		if (tsx != null) body = Vector.fromArrayCopy(tsx.install().concat(body.toArray()));
-		// (live literals: the sources' tables, helder.app.view.Live)
-		helder.app.view.Live.flush();
+		// (live literals: the sources' tables, helder.view.Live)
+		helder.view.Live.flush();
 		if (jobs.length > 0) jobCalls();
 		// (generic functions' copies for numbers the program called, and those they call)
 		while (pendingCopies.length > 0) {

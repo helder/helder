@@ -6,8 +6,8 @@ import helder.scene.render.Mesh;
 import helder.scene.render.Material;
 import helder.scene.render.Sprites;
 import helder.scene.view.SceneRenderer;
-import helder.app.view.*;
-import helder.app.view.Flow.*;
+import helder.view.*;
+import helder.view.Flow.*;
 import helder.core.graph.Graph.*;
 import helder.core.graph.Signal;
 

@@ -1,11 +1,11 @@
-package helder.app.view;
+package helder.view;
 
 #if macro
 import haxe.macro.Context;
 import haxe.macro.Expr;
 import haxe.macro.Type;
-import helder.app.view.Plan;
-import helder.app.view.Syntax;
+import helder.view.Plan;
+import helder.view.Syntax;
 
 using haxe.macro.ExprTools;
 
@@ -14,7 +14,7 @@ using haxe.macro.ExprTools;
 // (View.literal) and compiled when it is typed, for the renderer that owns
 // it (MarkupMacro.literal):
 //
-//   {var h0:Any = <hole>; ...; new helder.app.view.View(<renderer>, function(parent, before, out) {...}, ...)}
+//   {var h0:Any = <hole>; ...; new helder.view.View(<renderer>, function(parent, before, out) {...}, ...)}
 //
 // its holes ({expr} children and attribute values, spreads) evaluated in
 // source order where the literal is, and a mount function of direct calls
@@ -45,8 +45,8 @@ using haxe.macro.ExprTools;
 // every renderer (a single-source component: its elements the neutral ones,
 // view, text, button..., each renderer realising them).
 class MarkupMacro {
-	// the root (helder.app.view.Root: RootView), as a literal's renderer: components only, no code to mount
-	public static inline final ROOT = "helder.app.view.Root";
+	// the root (helder.view.Root: RootView), as a literal's renderer: components only, no code to mount
+	public static inline final ROOT = "helder.view.Root";
 	// (the events of a type @:events names: its fields' types by name)
 	static final eventSets = new Map<String, Map<String, Type>>();
 
@@ -66,7 +66,7 @@ class MarkupMacro {
 			case TAnonymous(a):
 				for (f in a.get().fields)
 					set.set(f.name, f.type);
-			case t: Context.error('helder.app.view: @:events($path) is no structure of events (${haxe.macro.TypeTools.toString(t)})', Context.currentPos());
+			case t: Context.error('helder.view: @:events($path) is no structure of events (${haxe.macro.TypeTools.toString(t)})', Context.currentPos());
 		}
 		eventSets.set(path, set);
 		return set;
@@ -89,7 +89,7 @@ class MarkupMacro {
 	public static function transform(e:Expr, ?renderer:String):Expr
 		return switch e.expr {
 			case EMeta({name: ":markup"}, {expr: EConst(CString(_))}):
-				renderer == null ? macro @:pos(e.pos) helder.app.view.View.literal($e) : macro @:pos(e.pos) helder.app.view.View.literalFor($v{renderer}, $e);
+				renderer == null ? macro @:pos(e.pos) helder.view.View.literal($e) : macro @:pos(e.pos) helder.view.View.literalFor($v{renderer}, $e);
 			// (wrapped already)
 			case ECall({expr: EField(_, "literal" | "literalFor")}, args) if (args.length > 0 && args[args.length - 1].expr.match(EMeta({name: ":markup"}, _))): e;
 			// (an interpolated string as what it interpolates, as typing makes it:
@@ -101,8 +101,8 @@ class MarkupMacro {
 	// content placed in renderer's nodes (Render.render): a literal compiled for it
 	public static function place(content:Expr, renderer:String):Expr
 		return switch content.expr {
-			case EMeta({name: ":markup"}, {expr: EConst(CString(_))}): macro @:pos(content.pos) helder.app.view.View.literalFor($v{renderer}, $content);
-			case ECall({expr: EField(_, "literal")}, [m = {expr: EMeta({name: ":markup"}, _)}]): macro @:pos(content.pos) helder.app.view.View.literalFor($v{renderer}, $m);
+			case EMeta({name: ":markup"}, {expr: EConst(CString(_))}): macro @:pos(content.pos) helder.view.View.literalFor($v{renderer}, $content);
+			case ECall({expr: EField(_, "literal")}, [m = {expr: EMeta({name: ":markup"}, _)}]): macro @:pos(content.pos) helder.view.View.literalFor($v{renderer}, $m);
 			case EParenthesis(x): place(x, renderer);
 			case _: content;
 		}
@@ -149,7 +149,7 @@ class MarkupMacro {
 	}
 
 	// (the function being typed is @:neutral: for every renderer, its class's @:renderer aside)
-	@:allow(helder.app.view.HaxeTarget) static function neutralMethod():Bool {
+	@:allow(helder.view.HaxeTarget) static function neutralMethod():Bool {
 		var cls = Context.getLocalClass(), m = Context.getLocalMethod();
 		if (cls == null || m == null) return false;
 		var f = field(cls.get(), m);
@@ -170,7 +170,7 @@ class MarkupMacro {
 	}
 
 	// (the literal being typed's class's limits, unless its function is @:neutral)
-	@:allow(helder.app.view.HaxeTarget) static function ownLimits():Null<{only:Array<String>, other:Map<String, Expr>}> {
+	@:allow(helder.view.HaxeTarget) static function ownLimits():Null<{only:Array<String>, other:Map<String, Expr>}> {
 		var cls = Context.getLocalClass();
 		return cls == null || neutralMethod() ? null : limits(cls.get().meta);
 	}
@@ -178,7 +178,7 @@ class MarkupMacro {
 	// a component, its callee typed: its name, its class's limits (unless
 	// @:neutral), the renderer its return type pins it to, its children's (a
 	// children prop of ViewOf<R>); null when it does not type (the call's error then)
-	@:allow(helder.app.view.HaxeTarget) static function component(callee:Expr):Null<{name:String, field:String, limits:Null<{only:Array<String>, other:Map<String, Expr>}>,
+	@:allow(helder.view.HaxeTarget) static function component(callee:Expr):Null<{name:String, field:String, limits:Null<{only:Array<String>, other:Map<String, Expr>}>,
 		pin:Null<String>, ret:String, children:Null<String>, reads:Array<String>, childFunction:Bool, childAccessor:Bool}> {
 		var t = try Context.typeExpr(callee) catch (_:Dynamic) return null;
 		var name = callee.toString(), fieldName = name.split(".").pop(), l = null;
@@ -249,7 +249,7 @@ class MarkupMacro {
 		if (c == null || c.limits == null || c.limits.only.indexOf(renderer) >= 0) return callee;
 		var o = counterpart(c.limits.other.get(renderer), c.field, callee.pos);
 		if (o != null) return o;
-		return Context.error("helder.app.view: " + c.name + " has no version for " + renderer + " (@:renderer names none)", callee.pos);
+		return Context.error("helder.view: " + c.name + " has no version for " + renderer + " (@:renderer names none)", callee.pos);
 	}
 
 	static function counterpart(cls:Null<Expr>, field:String, pos:Position):Null<Expr> {
@@ -274,7 +274,7 @@ class MarkupMacro {
 			if (o != null) cases.push({values: [macro $v{HostMacro.id(r)}], expr: macro @:pos(callee.pos) ($o($props) : Any)});
 		}
 		return {
-			expr: ESwitch(macro helder.app.view.Render.pass, cases, macro @:pos(callee.pos) (throw $v{"helder.app.view: " + c.name + " has no version for this renderer"} : Any)),
+			expr: ESwitch(macro helder.view.Render.pass, cases, macro @:pos(callee.pos) (throw $v{"helder.view: " + c.name + " has no version for this renderer"} : Any)),
 			pos: callee.pos
 		};
 	}
@@ -291,7 +291,7 @@ class MarkupMacro {
 			return switch e.expr {
 				// (a neutral element: the renderer's neutral functions, else its own)
 				case ECall({expr: EField({expr: EConst(CIdent("__NEUTRAL__"))}, _)}, _) if (!neutral && !native && late):
-					macro @:pos(e.pos) (throw $v{"helder.app.view: " + path + " realises no neutral elements"} : Dynamic);
+					macro @:pos(e.pos) (throw $v{"helder.view: " + path + " realises no neutral elements"} : Dynamic);
 				case ECall({expr: EField({expr: EConst(CIdent("__NEUTRAL__"))}, _)}, _) if (!neutral && !native):
 					Context.error("markup: " + path + " realises no neutral elements (view, text, button...: neutralElement and the rest, or neutralNative)", e.pos);
 				case ECall({expr: EField({expr: EConst(CIdent("__NEUTRAL__"))}, f)}, args):
@@ -362,7 +362,7 @@ class MarkupMacro {
 	// told by typing it (plain): an expression of constants, fields,
 	// operators and conditions (one with a call, a function or markup in it
 	// is left to the runtime to bind or set)
-	@:allow(helder.app.view.HaxeTarget) static function simple(e:Expr):Bool
+	@:allow(helder.view.HaxeTarget) static function simple(e:Expr):Bool
 		return switch e.expr {
 			case EConst(_): true;
 			case EField(o, _) | EParenthesis(o) | EUnop(_, _, o) | ECheckType(o, _) | ECast(o, null): simple(o);
@@ -390,7 +390,7 @@ class MarkupMacro {
 
 	// an embedded expression, parsed at its place in the file and its
 	// literals wrapped, for renderer when given (null: empty, or only comments)
-	@:allow(helder.app.view.HaxeTarget) static function expr(code:String, file:String, at:Int, renderer:Null<String>, required = false):Null<Expr> {
+	@:allow(helder.view.HaxeTarget) static function expr(code:String, file:String, at:Int, renderer:Null<String>, required = false):Null<Expr> {
 		if (StringTools.trim(Plan.stripComments(code)) == "") {
 			if (required) Context.error("markup: an empty expression", position(file, at - 1, code.length + 2));
 			return null;
@@ -404,7 +404,7 @@ class MarkupMacro {
 
 	static final lineCache = new Map<String, Array<Int>>();
 
-	@:allow(helder.app.view.HaxeTarget) static function lineOf(file:String, offset:Int):Int {
+	@:allow(helder.view.HaxeTarget) static function lineOf(file:String, offset:Int):Int {
 		var starts = lineCache.get(file);
 		if (starts == null) {
 			starts = [0];
@@ -571,7 +571,7 @@ class HaxeTarget implements Target<Expr> {
 		// not unboxed and boxed again; a function of none called typed, as a
 		// function returning a struct may not be called as one returning Dynamic)
 		if (of != null && Context.unify(of, want))
-			return isNode(t) ? macro @:pos(p) ((() -> helder.app.view.Render.read($value)) : Void->Dynamic) : macro @:pos(p) ((() -> (($value() : $ct) : Dynamic)) : Void->Dynamic);
+			return isNode(t) ? macro @:pos(p) ((() -> helder.view.Render.read($value)) : Void->Dynamic) : macro @:pos(p) ((() -> (($value() : $ct) : Dynamic)) : Void->Dynamic);
 		var tn = haxe.macro.TypeTools.toString(want);
 		return Context.error("markup: <" + element + ">'s " + name + " is " + article(tn) + ", not " + article(haxe.macro.TypeTools.toString(t))
 			+ (of != null ? " (it reads " + article(haxe.macro.TypeTools.toString(of)) + ")" : ""), at(where));
@@ -701,7 +701,7 @@ class HaxeTarget implements Target<Expr> {
 		var c = MarkupMacro.component(callee);
 		if (renderer == Plan.ROOT) {
 			if (c != null && c.pin != null && c.pin != renderer)
-				Context.error("helder.app.view: <" + name + "> is " + c.pin + "'s markup (it returns " + c.ret
+				Context.error("helder.view: <" + name + "> is " + c.pin + "'s markup (it returns " + c.ret
 					+ "), not a root's: a root (UiWindow.run's, Render.open's) holds roots (<Surface>) and components of no renderer", p);
 		} else if (renderer != null) {
 			var target = MarkupMacro.pick(renderer, callee);
@@ -710,9 +710,9 @@ class HaxeTarget implements Target<Expr> {
 				c = MarkupMacro.component(target);
 			}
 			if (c != null && c.pin == Plan.ROOT)
-				Context.error("helder.app.view: <" + name + "> is a root (it returns " + c.ret + "): UiWindow.run's or Render.open's content, not " + renderer + "'s markup", p);
+				Context.error("helder.view: <" + name + "> is a root (it returns " + c.ret + "): UiWindow.run's or Render.open's content, not " + renderer + "'s markup", p);
 			if (c != null && c.pin != null && c.pin != renderer)
-				Context.error("helder.app.view: <" + name + "> is " + c.pin + "'s markup (it returns " + c.ret + "), not " + renderer + "'s", p);
+				Context.error("helder.view: <" + name + "> is " + c.pin + "'s markup (it returns " + c.ret + "), not " + renderer + "'s", p);
 		}
 		return {callee: callee, children: c != null ? c.children : null, reads: c != null ? c.reads : null, childFunction: c != null && c.childFunction,
 			childAccessor: c != null && c.childAccessor};
@@ -782,7 +782,7 @@ class HaxeTarget implements Target<Expr> {
 		}
 		if (content != null) fields.push({field: "children", expr: content});
 		var props = {expr: EObjectDecl(fields), pos: p};
-		var call = agnostic ? macro @:pos(p) helder.app.view.Pick.call($callee, $props) : {expr: ECall(callee, [props]), pos: p};
+		var call = agnostic ? macro @:pos(p) helder.view.Pick.call($callee, $props) : {expr: ECall(callee, [props]), pos: p};
 		return {expr: EFunction(FAnonymous, {args: [], ret: macro :Any, expr: SourceMap.factory({expr: EReturn(call), pos: p}, callee, file, base, at)}), pos: p};
 	}
 
@@ -809,7 +809,7 @@ class HaxeTarget implements Target<Expr> {
 		var source = haxe.io.Path.withoutDirectory(file) + ":" + line;
 		// (a root's: its parts only, no code to mount)
 		if (renderer == Plan.ROOT)
-			return macro @:pos(pos) $b{holes.concat([macro @:pos(pos) new helder.app.view.View($v{HostMacro.id(Plan.ROOT)}, null, 0, null, $parts, $v{source})])};
+			return macro @:pos(pos) $b{holes.concat([macro @:pos(pos) new helder.view.View($v{HostMacro.id(Plan.ROOT)}, null, 0, null, $parts, $v{source})])};
 		var own = MarkupMacro.ownLimits(), cls = Context.getLocalClass();
 		if (renderer == null) {
 			// (its template in its class, made for each renderer after typing: HostMacro.late)
@@ -825,11 +825,11 @@ class HaxeTarget implements Target<Expr> {
 			var feature = m == null ? "" : c.pack.concat([c.name, m]).join(".");
 			c.meta.add(":helder.late", [macro $v{key}, macro $b{decls}, macro $b{body}, macro $a{only}, macro $v{feature}], pos);
 			var hs = [for (h in v.holeNames) macro $i{h.name}];
-			return macro @:pos(pos) $b{holes.concat([macro @:pos(pos) new helder.app.view.View(0, null, $v{key}, ([$a{hs}] : Array<Null<Any>>), $parts, $v{source})])};
+			return macro @:pos(pos) $b{holes.concat([macro @:pos(pos) new helder.view.View(0, null, $v{key}, ([$a{hs}] : Array<Null<Any>>), $parts, $v{source})])};
 		}
 		var info = HostMacro.reach(renderer);
 		var code = own != null && own.only.indexOf(renderer) < 0 ? [
-			macro @:pos(pos) throw $v{"helder.app.view: " + cls.get().name + " markup is not for " + renderer + " (@:renderer)"}
+			macro @:pos(pos) throw $v{"helder.view: " + cls.get().name + " markup is not for " + renderer + " (@:renderer)"}
 		] : MarkupMacro.forRenderer(body, renderer, false);
 		var n = info.node;
 		var mount = macro function(__p0:Dynamic, __b0:Dynamic, __o0:Dynamic):Void {
@@ -838,10 +838,10 @@ class HaxeTarget implements Target<Expr> {
 			var __o:Null<Array<$n>> = cast __o0;
 			$b{code};
 		};
-		return macro @:pos(pos) $b{holes.concat([macro @:pos(pos) new helder.app.view.View($v{info.id}, $mount, 0, null, $parts, $v{source})])};
+		return macro @:pos(pos) $b{holes.concat([macro @:pos(pos) new helder.view.View($v{info.id}, $mount, 0, null, $parts, $v{source})])};
 	}
 
-	// (dev builds and headless runs: an element told where it is written, helder.app.view.Source;
+	// (dev builds and headless runs: an element told where it is written, helder.view.Source;
 	// last in the file, so that a release build's positions of the code above stay the same)
 	public function located(element:Expr, at:Int):Null<Expr>
 		return SourceMap.element(element, file, base, at, pos);
@@ -850,7 +850,7 @@ class HaxeTarget implements Target<Expr> {
 	public function liveOn():Bool
 		return LiveMacro.on();
 
-	public function live(value:Expr, at:helder.app.view.Plan.LiveAt):Null<Expr>
+	public function live(value:Expr, at:helder.view.Plan.LiveAt):Null<Expr>
 		return LiveMacro.live(value, at, file, base);
 
 	public function liveIn(e:Expr):Expr

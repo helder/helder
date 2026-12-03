@@ -1,5 +1,5 @@
 import helder.app.ui.UiWindow;
-import helder.app.view.*;
+import helder.view.*;
 
 // World's report: a hello world with a CSS module's class links no opener, warns nowhere
 class Hello implements Markup {

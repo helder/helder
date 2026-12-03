@@ -1,4 +1,4 @@
-package helder.app.view;
+package helder.view;
 
 #if macro
 import haxe.macro.Context;
@@ -56,7 +56,7 @@ class Render {
 		var t = Context.typeof(parent);
 		var r = HostMacro.rendererOf(t);
 		if (r == null)
-			Context.error("helder.app.view: " + haxe.macro.TypeTools.toString(t) + " is no renderer's node (its class names its renderer with @:rendered(...); the renderers reached: "
+			Context.error("helder.view: " + haxe.macro.TypeTools.toString(t) + " is no renderer's node (its class names its renderer with @:rendered(...); the renderers reached: "
 				+ @:privateAccess HostMacro.reached.join(", ") + ")", parent.pos);
 		return r;
 	}
@@ -85,7 +85,7 @@ class Render {
 		if (v == null) return;
 		if (Std.isOfType(v, View)) {
 			var parts = (v : View).parts;
-			if (parts == null) throw "helder.app.view: " + Std.string(v) + " has elements or text, which need a parent (Render.render)";
+			if (parts == null) throw "helder.view: " + Std.string(v) + " has elements or text, which need a parent (Render.render)";
 			for (x in parts())
 				values(x);
 		} else if (Std.isOfType(v, Array)) {
@@ -101,7 +101,7 @@ class Render {
 			});
 			helder.core.graph.Graph.onCleanup(() -> if (shown != null) shown.dispose());
 		} else if (Std.isOfType(v, helder.core.graph.Read.Const)) values((v : helder.core.graph.Read.Const<Dynamic>).value);
-		else throw "helder.app.view: content with no parent is components only, not " + Std.string(v);
+		else throw "helder.view: content with no parent is components only, not " + Std.string(v);
 	}
 
 	// whether a value is reactive: a node (a signal, a memo), a Read of one or

@@ -12,7 +12,7 @@ import helder.scene.render.Renderer;
 import helder.scene.view.SceneRenderer.SceneNode;
 import helder.engine.ui.Page;
 import helder.engine.ui.box.ReplacedContent;
-import helder.app.view.Render;
+import helder.view.Render;
 import helder.core.graph.Graph;
 
 // <Scene>: a world drawn in a document, as react-three-fiber's <Canvas>

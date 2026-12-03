@@ -336,14 +336,14 @@ read-only or turned into an accessor (TSHX100 as well).
 
 ### helder's API and TSX (`api/`, `lower/Api.hx`, `lower/Haxe.hx`, `lower/Tsx.hx`)
 
-A program calls helder's Haxe API through declarations: `helder/app/view`,
+A program calls helder's Haxe API through declarations: `helder/view`,
 `helder/engine/ui`, `helder/web`, `helder/core`, `helder/core/async` (helder.core.async's tasks,
 each a promise: a Task<T> is a Promise<T>), `helder/app/dev`,
 `helder/core/jobs` and `helder/app/asset`, generated from the Haxe types (below).
 Other modules use declaration files internally. Each declares its
 classes, each the Haxe class `__haxe` names, its functions and components
 (`function f`, the static `__haxe` names: `f: "pack.Class.f"`, its class
-not declared) and the module's declaration class (`__module`). TSX is helder.app.view's markup.
+not declared) and the module's declaration class (`__module`). TSX is helder.view's markup.
 
 `helder/core/math` and `helder/gfx` are TypeScript themselves
 (`helder/core/math/index.ts` and `helder/gfx/index.ts`, written by their
@@ -483,7 +483,7 @@ Their handlers are Haxe's (`helder.core.dev.KeepDefinition`,
 `helder.app.asset.AssetCheck`).
 
 ```tsx
-import {signal} from 'helder/app';
+import {signal} from 'helder/view';
 import {UiWindow, Surface} from 'helder/app';
 
 const count = signal(0)
@@ -493,8 +493,8 @@ UiWindow.run(<Surface title="Counter">
 ```
 
 **Modules.** A TypeScript module is a Haxe class, its package's
-`TypeScript` (helder/app/view/TypeScript.hx...), whose metadata names what
-it exports (`api/Modules.hx`): `@:typescript("helder/app/view")`, its classes
+`TypeScript` (helder/view/TypeScript.hx...), whose metadata names what
+it exports (`api/Modules.hx`): `@:typescript("helder/view")`, its classes
 (`@:typescript.classes`: their public members, or those marked
 `@:typescript`), its functions (`@:typescript.functions(signal =
 helder.core.graph.Graph.signalValue, ...)`), its types
@@ -575,7 +575,7 @@ whose node parent is (its class's `@:rendered`). The `Interop` functions are
 where values cross.
 
 **TSX** (`lower/Tsx.hx`) goes through helder.markup's planner
-(`helder.app.view.Plan`), its TypeScript target, so a literal
+(`helder.view.Plan`), its TypeScript target, so a literal
 means what the same Haxe markup means: renderer boundaries, components,
 neutral elements, keys, refs and handlers, and holes that read bound
 (3.3): a hole or an attribute whose expression may read, a call or a read
@@ -641,8 +641,8 @@ parameters substituted (`@:typescript.input`/`output` for one side: a
 `ViewOf<R>` taken is `unknown`, any content), an abstract called as a
 function (`@:op(a())`) an interface of its call signatures (Signal, Memo),
 one made from other values (Read) branded, its `ReadFrom<T>` what TSX's
-component props take (`JSX.LibraryManagedAttributes`), and helder/app/view's
-and helder/engine/ui's part of JSX (the neutral elements of helder.app.view.Vocabulary,
+component props take (`JSX.LibraryManagedAttributes`), and helder/view's
+and helder/engine/ui's part of JSX (the neutral elements of helder.view.Vocabulary,
 an interface per element: the style properties typed as StyleProps,
 its own attributes and ref typed by its node, `aria-*` and `data-*` any,
 its handlers typed by ui's events and its own; no other name; helder/web/media's
@@ -827,7 +827,7 @@ function Checkbox(props: {checked: Signal<boolean>, label: string}) {
 **Async:** a program of helder's API with promises or
 timers runs its event loop on helder.core.async's (`Interop.hostLoop`: its
 microtasks a checkpoint on the loop, its timers the loop's), which
-helder.app.os's App turns between its frames and which commits helder.app.view's
+helder.app.os's App turns between its frames and which commits helder.view's
 writes at the end of each turn, so a write after an `await` commits
 without a `flush()`. A promise is an Awaitable to the graph: a
 computation returning one (`memo(async () => ...)`) is async, its value

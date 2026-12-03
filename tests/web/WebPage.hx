@@ -1,5 +1,5 @@
 import helder.app.ui.UiWindow;
-import helder.app.view.*;
+import helder.view.*;
 
 // The web's own scrolling and text input, end to end (web.mjs: wasm32-wasi
 // in headless Chromium): a scroll container the browser's scroll view

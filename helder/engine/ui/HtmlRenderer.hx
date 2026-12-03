@@ -5,7 +5,7 @@ import helder.engine.dom.Document;
 import helder.engine.dom.Element;
 import helder.engine.dom.Node;
 
-// helder.app.view's renderer for helder.engine.dom (helder.engine.dom.Node names it:
+// helder.view's renderer for helder.engine.dom (helder.engine.dom.Node names it:
 // @:rendered): markup's lowercase tags are HTML elements, made in the
 // document of the window that shows them. Attributes follow Html's rules
 // (className is class, a false flag no attribute), a style object is its
@@ -14,7 +14,7 @@ import helder.engine.dom.Node;
 #if !macro
 @:build(helder.engine.ui.HtmlTags.build())
 #end
-class HtmlRenderer #if !macro implements helder.app.view.Renders<Node> #end {
+class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 	// (where elements are made, when first asked for, not when statics are
 	// set: helder.engine.dom's tables may come after; inserted elsewhere, they are adopted)
 	static var made:Null<Document> = null;

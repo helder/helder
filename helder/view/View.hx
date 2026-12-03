@@ -1,4 +1,4 @@
-package helder.app.view;
+package helder.view;
 
 import haxe.macro.Expr;
 
@@ -25,8 +25,9 @@ import haxe.macro.Expr;
 // owner of its own, props an object of its attributes (children: the
 // content, a View), checked against Button's argument.
 @:typescript(opaque)
-// (HtmlRenderer the renderer markup reaches its types do not name)
-@:typescript.renderers(helder.engine.ui.HtmlRenderer)
+// (markup reaches the renderers its types do not name: TypeScript's
+// default ones, helder.tools.tsc.api.Libraries.MARKUP, the DOM's)
+@:typescript.markup
 class View {
 	#if !macro
 	// the renderer its code is for (Render.idOf: a hash of its class), or 0:
@@ -62,14 +63,14 @@ class View {
 
 	// compiles a markup literal: View.view(<view>{x}</view>)
 	public static macro function view(e:Expr):Expr
-		return helder.app.view.MarkupMacro.transform(e);
+		return helder.view.MarkupMacro.transform(e);
 
 	// (a literal, wrapped by Markup's build macro: compiled when typed, for the renderer where it is)
 	@:noCompletion public static macro function literal(e:Expr):Expr
-		return helder.app.view.MarkupMacro.literal(e, null);
+		return helder.view.MarkupMacro.literal(e, null);
 
 	// (a literal for the renderer of the class path given: inside its markup)
 	@:noCompletion public static macro function literalFor(renderer:String, e:Expr):Expr
-		return helder.app.view.MarkupMacro.literal(e, renderer);
+		return helder.view.MarkupMacro.literal(e, renderer);
 }
 

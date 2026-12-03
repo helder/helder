@@ -12,7 +12,7 @@ import helder.core.graph.Graph.*;
 // data; as wasm32-wasi beside the module, fetched): the bundle has what
 // code that runs names and nothing else (Bundle's markers), a handle per
 // path loaded by a coroutine, several at once, a failure, the handle a
-// node of helder.app.view's graph (an async memo)
+// node of helder.view's graph (an async memo)
 function tests() {
 	// (natively the executable's resources; as wasm32-wasi the files are
 	// beside the module, which the asset lane checks: bundled() is null)

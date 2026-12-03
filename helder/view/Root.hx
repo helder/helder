@@ -1,4 +1,4 @@
-package helder.app.view;
+package helder.view;
 
 // The root: content with no parent (a program's: Render.open, UiWindow.run),
 // components only, each making roots of its own (<Surface>: a window, a

@@ -307,11 +307,12 @@ its own classpath and manifest, linked by what a program imports.
 
 | Library | Holds | On |
 |---|---|---|
-| core | async and streams, codecs (Deflate, Inflate, Brotli: one small lib shared by text, image, pack, pdf), math (Vec, Mat, Quat; gfx and ui use it), the one Color and the one Bitmap | nothing |
+| core | async and streams, codecs (Deflate, Inflate, Brotli: one small lib shared by text, image, pack, pdf), math (Vec, Mat, Quat; gfx and ui use it), the one Color and the one Bitmap; the signal graph (core.graph), the dev reload (core.dev), input and geometry values (core.input, core.geom), Now, Random, Seal, Idle | nothing |
 | web | the web's non-DOM APIs: `fetch`, `Request`, `Response`, `Headers`, `AbortController`, `WebSocket`, `URL`, streams, `TextEncoder`, `crypto.subtle`, `Worker` and `MessageChannel` (over jobs), `CompressionStream`, image decoding and WebCodecs, Web Audio | core |
 | gfx | the GPU API shaped as WebGPU (`GPUDevice`…) over Metal, D3D11, GL, WebGPU and soft; WGSL translated per backend, the shaders-in-Haxe path kept | core |
-| engine | dom, css, text (shaping, layout, fonts), layout (box, flow), paint (Painter, with the CPU, GPU and browser-canvas backends; Canvas 2D the web face over it), layers and the compositor, scroll, access, controls, World | core, gfx, web |
-| app | the window and the page host, `navigator`'s features, view (JSX and signals), the hot-reload API, small helder APIs where the web stops (menus, tray, keymaps, gestures, system materials) | engine |
+| view | the framework: markup (JSX) compiled per renderer, control flow, the runtime, the renderer contract (Renders), live literals; knows no DOM | core |
+| engine | dom, css, text (shaping, layout, fonts), layout (box, flow), paint (Painter, with the CPU, GPU and browser-canvas backends; Canvas 2D the web face over it), layers and the compositor, scroll, access, controls, World; HtmlRenderer, view's DOM renderer | core, gfx, web, view |
+| app | the window and the page host, small helder APIs where the web stops (menus, tray, keymaps, gestures, system materials) | engine, view |
 | pdf | reading and writing (the writer a Painter backend: canvas/doc moves here) | engine, web |
 | js | the TypeScript runtime (JavaScript's built-ins), linked by use through World | core, web |
 | platform/\<target\> | every implementation for that target: apple, windows, linux, android, web, headless | the libraries it implements |
@@ -319,6 +320,21 @@ its own classpath and manifest, linked by what a program imports.
 
 Open: dom in engine (layout reads it directly; a non-UI program carries
 no DOM) or in web; the app library's name.
+
+**view (2026-12-03, the user's):** helder's own view is the UI framework;
+React, Solid and Vite are not supported for now (a bundler's output has
+no types for the AOT compiler, and keeping them through each framework's
+compiler is more plumbing than it earns). view sits on core alone, as
+React does on no DOM: engine implements its renderer contract
+(HtmlRenderer, the DOM's `@:rendered`), scene its own (SceneRenderer).
+Renderers mix through boundary components: `<Scene>` in DOM markup makes
+a `<canvas>` and renders its children with the scene's renderer, one
+graph and one owner tree across. Later, the other way: DOM inside a 3D
+world (a scene node hosting a DOM subtree at its projected place, as a
+`<canvas>`'s children are now allowed to be), also a scene component.
+TypeScript's default renderer for markup whose types name none (lowercase
+TSX is HTML) is the compiler's (`@:typescript.markup`,
+helder.tools.tsc.api.Libraries.MARKUP), not view's.
 
 **Platform code:** all of a target's implementations together in
 `platform/<target>` (window and events, http, crypto, text, scroll,
@@ -611,7 +627,7 @@ root only for its targets and scene only when the program names it. The
 rest join every build while the libraries reach each other: today engine
 and app use each other (helder.app.os, view and asset from engine, Page
 from app), gfx uses app's helder.app.os (windows, surfaces), core's Loop app's
-helder.app.view, web's Image engine's canvas and ui; the web shape (os's
+helder.view, web's Image engine's canvas and ui; the web shape (os's
 neutral APIs where the web has them, its bindings in platform) untangles
 them, and the check shows each cycle gone.
 
@@ -759,7 +775,7 @@ in pieces: Roots, TestCommand's project, Page, DevCommand, Libraries, the
 web compiler's bundle, run.mjs's list of the CLI's sources, SoftShaders,
 the test pages' package paths (page-imports.mjs, web.mjs), stamp.mjs, the
 libraries and imports checks, null safety's list, markup's callee
-(`helder.app.view.View.literal`), two reject tests' columns, and the
+(`helder.view.View.literal`), two reject tests' columns, and the
 marker length in `Assets.key`. Two of the three TypeScript reds
 of CI run 46882145818 are fixed with it:
 - The TS test runner is now `helder/tools/test/Script.hx`.

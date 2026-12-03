@@ -1,9 +1,9 @@
-package helder.app.view;
+package helder.view;
 
 import helder.core.graph.*;
-import helder.app.view.Flow;
+import helder.view.Flow;
 
-// helder.app.view's functions for TypeScript programs (helder/app): signals and
+// helder.view's functions for TypeScript programs (helder/app): signals and
 // the flow components, as Graph and Flow have them (render and insert are
 // Render's, macros)
 
@@ -50,28 +50,28 @@ function isPending(fn:Void->Any):Bool
 
 @:typescript
 function For<T>(props:ForProps<T>):Any
-	return helder.app.view.Flow.For(props);
+	return helder.view.Flow.For(props);
 
 @:typescript
 function Repeat(props:{count:Read<Int>, children:Int->Any}):Any
-	return helder.app.view.Flow.Repeat(props);
+	return helder.view.Flow.Repeat(props);
 
 @:typescript
 function Show<T>(props:{when:Read<T>, ?fallback:Any, ?children:haxe.extern.EitherType<Any, Read<T>->Any>}):Any
-	return helder.app.view.Flow.Show(props);
+	return helder.view.Flow.Show(props);
 
 @:typescript
 function Switch(props:{?fallback:Any, ?children:Any}):Any
-	return helder.app.view.Flow.Switch(props);
+	return helder.view.Flow.Switch(props);
 
 @:typescript
 function Match<T>(props:{when:Read<T>, ?children:Any}):Any
-	return helder.app.view.Flow.Match(props);
+	return helder.view.Flow.Match(props);
 
 @:typescript
 function Loading(props:{?fallback:Any, ?children:Any}):Any
-	return helder.app.view.Flow.Loading(props);
+	return helder.view.Flow.Loading(props);
 
 @:typescript
 function Errored(props:{fallback:(error:Dynamic, reset:Void->Void)->Any, ?children:Any}):Any
-	return helder.app.view.Flow.Errored(props);
+	return helder.view.Flow.Errored(props);

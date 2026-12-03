@@ -8,8 +8,8 @@ using StringTools;
 
 class View {
 	public static final LANES:Array<Lane> = [
-		{name: "view", about: "helder.app.view on Eval, natively and as JavaScript", run: view},
-		{name: "view-stores", about: "helder.app.view's graph tests through stores (atoms)", run: viewStores},
+		{name: "view", about: "helder.view on Eval, natively and as JavaScript", run: view},
+		{name: "view-stores", about: "helder.view's graph tests through stores (atoms)", run: viewStores},
 		{name: "ui", about: "helder.engine.ui: a style checked when built; World's report", run: () -> {
 			styleErrors();
 			world();

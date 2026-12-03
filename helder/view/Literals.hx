@@ -1,4 +1,4 @@
-package helder.app.dev;
+package helder.view;
 
 import helder.core.dev.Hot;
 
@@ -7,7 +7,7 @@ import helder.core.dev.Hot;
 // props, text, the values of a ternary's branches in an attribute, a
 // Color.rgb's channel — read from a slot table, so that `helder dev` (or the
 // studio) patches them in the running program without a build. The markup
-// planner (helder.app.view.Plan, Haxe's markup and TSX alike) writes each
+// planner (helder.view.Plan, Haxe's markup and TSX alike) writes each
 // such literal as a read of its slot:
 //
 //   Literals.string(id, "#3b82f6", anchor)     Literals.int(id, 24, anchor)
@@ -213,8 +213,8 @@ private class Slot {
 			return Std.isOfType(base, Int) ? Std.int(n) : n;
 		}
 		// (a text: JSX's whitespace rule, its entities)
-		var c = helder.app.view.Syntax.Whitespace.clean(source);
-		return c == null ? "" : helder.app.view.Syntax.Entities.decode(c);
+		var c = helder.view.Syntax.Whitespace.clean(source);
+		return c == null ? "" : helder.view.Syntax.Entities.decode(c);
 	}
 
 	static function unquote(t:String):String {

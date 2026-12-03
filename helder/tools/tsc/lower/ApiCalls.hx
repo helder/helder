@@ -39,7 +39,7 @@ abstract class ApiCalls extends ClassValues {
 	function apiExpr(n:Node):Null<Ex> {
 		return switch n.kind {
 			case KindJsxElement | KindJsxSelfClosingElement | KindJsxFragment:
-				if (tsx == null) fail(n, "TSX is helder.app.view's markup: the program imports helder/app/view (or another module of helder's)");
+				if (tsx == null) fail(n, "TSX is helder.view's markup: the program imports helder/view (or another module of helder's)");
 				tsx.literal(n);
 			case KindCallExpression: definitions.defines(n) ? null : apiCall(n);
 			case KindNewExpression:
@@ -133,7 +133,7 @@ abstract class ApiCalls extends ClassValues {
 						var m = apiClass(c, n);
 						var member = apiMember(m, name, true, n);
 						if (member.mount) return mount(n, member);
-						var made = (c.path == "helder.app.view.Script.Script_Fields_" && name == "signal" || c.path == "helder.core.graph.Graph" && name == "signalValue")
+						var made = (c.path == "helder.view.Script.Script_Fields_" && name == "signal" || c.path == "helder.core.graph.Graph" && name == "signalValue")
 							&& actual.length == 1 && !hasSpread(actual);
 						// (a signal of the program's value: read back as that value, Interop.signal)
 						var r = made ? bridge.call(bridge.interop("signal"), [any(expr(actual[0]))]) : bridge.callStatic(m, member, apiArguments(actual, member.type), where());
@@ -234,7 +234,7 @@ abstract class ApiCalls extends ClassValues {
 			renderer = r.path;
 			dom = true;
 		}
-		if (renderer == null) fail(actual[1], "helder.app.view: this is no renderer's node (its class names its renderer with @:rendered(...))");
+		if (renderer == null) fail(actual[1], "helder.view: this is no renderer's node (its class names its renderer with @:rendered(...))");
 		var r = manifest(n).renderers.get(renderer);
 		var content = strip(actual[0]);
 		if (content.kind == KindJsxElement || content.kind == KindJsxSelfClosingElement || content.kind == KindJsxFragment) tsx.placed.set(content, renderer);

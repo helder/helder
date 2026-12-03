@@ -1,4 +1,4 @@
-# helder.app.view
+# helder.view
 
 Signals and JSX-like markup for Haxe and TypeScript, on every target:
 a reactive graph based on Solid 2 (helder.core.graph) and markup
@@ -6,8 +6,8 @@ literals compiled to direct calls on a renderer, with no virtual DOM.
 `helder.ui` renders it into its nodes, drawn or native.
 
 ```haxe
-import helder.app.view.*;
-import helder.app.view.Flow.*;
+import helder.view.*;
+import helder.view.Flow.*;
 import helder.core.graph.Graph.*;
 import helder.core.graph.Signal;
 
@@ -71,7 +71,7 @@ compiled (one alone: `View.view(<...>)`). A literal's value is a `View`: its hol
 children and attribute values) are evaluated where the literal is; mounting
 it makes its nodes, each time it is mounted.
 
-- Lowercase names are the renderer's elements (ui's: helder.app.view.Vocabulary,
+- Lowercase names are the renderer's elements (ui's: helder.view.Vocabulary,
   helder's own and HTML's names that mean something, `<button>`, `<h2>`,
   `<nav>`; their attributes camel as React Native writes them, CSS's names
   for the style, ARIA's as HTML writes them; another name or spelling an
@@ -114,7 +114,7 @@ it makes its nodes, each time it is mounted.
   it (plain `haxe`, `-D helder.markup-stock`) Haxe's lexer ends a literal
   at its root's `/>` only while it is in the root's opening tag, which any
   `<` in an attribute leaves: such a root is closed by its closing tag.
-- Control flow (`helder.app.view.Flow`, Solid 2's): `For` (its row a child
+- Control flow (`helder.view.Flow`, Solid 2's): `For` (its row a child
   function given the item as a Read: keyed by the item, rows kept and
   moved; `keyed={false}`, a row per index, its Read what is there),
   `Repeat` (a row per number), `Show`, `Switch` and `Match` (`when`
@@ -237,7 +237,7 @@ compile time. Nothing walks a template at run time.
 ## Renderers in markup
 
 No defines: a literal's renderer comes from where it is, react-three-fiber's
-`<Canvas>` model. helder.app.view knows no renderer by name; a renderer package
+`<Canvas>` model. helder.view knows no renderer by name; a renderer package
 declares its own with types and metadata the macro reads:
 
 - **Nodes**: a node class names its renderer, `@:rendered(helder.app.ui.view.NodeRenderer)`
@@ -246,7 +246,7 @@ declares its own with types and metadata the macro reads:
   with no `@:rendered` is matched against the renderers reached so far,
   else an error naming it. A renderer may give an entry of its own for node
   types it cannot mark (`DomRenderer.render`: `Render.renderAs`).
-- **Pinned views**: `helder.app.view.ViewOf<R>` (an abstract over `View`, `R` the
+- **Pinned views**: `helder.view.ViewOf<R>` (an abstract over `View`, `R` the
   renderer's class) is a View of R's markup; packages name theirs
   (`helder.app.ui.view.UiView`, `helder.scene.view.SceneView`).
 - **Boundary tags** are ordinary components: their `children` prop typed
@@ -295,14 +295,14 @@ the class path (`Render.idOf`), stable across builds.
 
 Errors, at the tag or the literal (tests/view/reject):
 
-- `helder.app.view: <Mark> is OtherRenderer's markup (it returns
-  helder.app.view.ViewOf<OtherRenderer>), not TestRenderer's` (a component
+- `helder.view: <Mark> is OtherRenderer's markup (it returns
+  helder.view.ViewOf<OtherRenderer>), not TestRenderer's` (a component
   pinned to another renderer; `<Scene>` in a page's markup: ui's);
-- `helder.app.view: <Window> is a root (it returns helder.app.view.RootView):
+- `helder.view: <Window> is a root (it returns helder.view.RootView):
   UiWindow.run's or Render.open's content, not TestRenderer's markup`;
 - `markup: <div> needs a renderer's parent: a root (RootView: UiWindow.run's,
   Render.open's) holds components only (<Surface>...)`;
-- `helder.app.view: WebTags.Surface has no version for
+- `helder.view: WebTags.Surface has no version for
   helder.app.ui.view.NodeRenderer (@:renderer names none)` (a component of a
   class limited to other renderers);
 - `markup: <view> is no element of helder.scene.view.SceneRenderer (node,
@@ -312,10 +312,10 @@ Errors, at the tag or the literal (tests/view/reject):
   of a js.html.KeyboardEvent or of none (...)`, from the attribute's name to
   its value's end; `markup: onPres is no event of ... (onBlur, onClick, ...)`
   at its name; `markup: onClick's handler is of no static type (Dynamic): ...`;
-- `helder.app.view: String is no renderer's node (its class names its renderer
+- `helder.view: String is no renderer's node (its class names its renderer
   with @:rendered(...); ...)`;
 - at run time, a View compiled for one renderer mounted into another's
-  node: `helder.app.view: View(File.hx:12) is markup for another renderer than
+  node: `helder.view: View(File.hx:12) is markup for another renderer than
   TestRenderer, whose node it is mounted into`.
 
 Measured against the defines (origin/main 4dc6a10), `helder build` (cold:
@@ -381,12 +381,12 @@ renderer the program lacks a throw too. Its components, in another
 renderer's markup, are the functions of the same name of the class it
 names for that renderer: with `@:renderer(helder.app.ui.view.NodeRenderer,
 helder.web.DomRenderer => DomControls)` on a class of drawn controls,
-`<Button/>` with them imported is `DomControls.Button` in a page's markup (`helder.app.view.Pick`, when the literal is typed); a component
+`<Button/>` with them imported is `DomControls.Button` in a page's markup (`helder.view.Pick`, when the literal is typed); a component
 with none for a renderer is an error naming it and the renderer.
 
 A function of such a class marked `@:neutral` is for every renderer, one
 definition for all (a single-source component): its elements are the neutral
-ones (`helder.app.view.Vocabulary`: `view`, `text`, `scroll`, `icon`, `field`,
+ones (`helder.view.Vocabulary`: `view`, `text`, `scroll`, `icon`, `field`,
 and HTML's names, `button`, `p`, `h2`..., each a page's element of that
 name), which a renderer with
 `neutralElement`, `neutralProperty`, `neutralSetter`, `neutralListen`
@@ -400,7 +400,7 @@ Node, or the page's element wrapped when a ref is given), its `tag` and
 
 In dev builds (`-D hxmc.dev`) and headless runs (`-D helder.headless`)
 the planner tells each element it makes where its tag is written, Haxe
-markup and TSX alike (`helder.app.view.Source`: the file's full path, byte
+markup and TSX alike (`helder.view.Source`: the file's full path, byte
 offsets from `<` to the closing tag's `>`, 1-based lines and columns),
 and each component's factory its call's span and its function's
 definition, a context of the component's owner: a node made later (a

@@ -1,10 +1,10 @@
-package helder.app.view;
+package helder.view;
 
 import helder.core.graph.Graph;
 import helder.core.graph.Read;
 import helder.core.graph.Context;
 
-// Control flow components for markup (import helder.app.view.Flow.*), Solid 2's:
+// Control flow components for markup (import helder.view.Flow.*), Solid 2's:
 //
 //   <For each={todos}>{t -> <Item todo={t}/>}</For>
 //   <For each={names} keyed={false}>{name -> <text>{name()}</text>}</For>
@@ -93,7 +93,7 @@ class Flow {
 				collect(x, out);
 		} else if (Std.isOfType(v, View)) {
 			var parts = (v : View).parts;
-			if (parts == null) throw "helder.app.view: a Switch holds Match cases only";
+			if (parts == null) throw "helder.view: a Switch holds Match cases only";
 			for (x in parts())
 				collect(x, out);
 		}

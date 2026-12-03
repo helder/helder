@@ -46,7 +46,7 @@ class Compiler {
 		var build = locate("helder/tools/compiler/build.mjs") ?? locate("node_modules/helder/tools/helder/compiler/build.mjs");
 		if (build == null) return hxmc;
 		return try own(Path.directory(Path.directory(Path.directory(build)))) catch (err:Dynamic) {
-			Term.err(Style.status("warning", Warn, '$err\nhxmc\'s compiler instead: markup only in classes that implement helder.app.view.Markup'));
+			Term.err(Style.status("warning", Warn, '$err\nhxmc\'s compiler instead: markup only in classes that implement helder.view.Markup'));
 			hxmc;
 		}
 	}

@@ -22,7 +22,7 @@ fs.writeFileSync(main, 'console.log("hello")\n');
 // (helder's libraries and its package.json)
 for (const d of ['helder', 'package.json']) fs.cpSync(d, `${work}/repo/${d}`, {recursive: true});
 
-const doc = 'helder/app/view/Script.hx';
+const doc = 'helder/view/Script.hx';
 function edit(src, from, to) {
 	const f = `${src}/${doc}`;
 	fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(from, to));
@@ -31,9 +31,9 @@ function build(src) {
 	const r = spawnSync(compiler, [main, '-o', `${work}/main`], {encoding: 'utf8', env: {...process.env, HELDER_SRC: src, HELDER_CACHE: cache}});
 	assert.equal(r.status, 0, `build with ${src}\n${r.stdout}\n${r.stderr}`);
 }
-// (the stamps; helder/app/view/Script.hx's declarations, in the cache: the newest written)
+// (the stamps; helder/view/Script.hx's declarations, in the cache: the newest written)
 const stamps = () => fs.existsSync(`${cache}/declarations`) ? fs.readdirSync(`${cache}/declarations`).filter((f) => !f.endsWith('.d')) : [];
-const app = () => fs.readdirSync(`${cache}/declarations`).filter((f) => f.endsWith('.d')).map((d) => `${cache}/declarations/${d}/helder_app_view_Script.d.ts`)
+const app = () => fs.readdirSync(`${cache}/declarations`).filter((f) => f.endsWith('.d')).map((d) => `${cache}/declarations/${d}/helder_view_Script.d.ts`)
 	.filter((f) => fs.existsSync(f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
 const text = () => fs.readFileSync(app(), 'utf8');
 const mtime = () => fs.statSync(app()).mtimeMs;

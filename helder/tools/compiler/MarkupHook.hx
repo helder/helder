@@ -6,7 +6,7 @@ import syntax.Parser.ParseResult;
 
 // Markup in any function (view's README, Markup): each file helder's compiler parses
 // has its markup literals (@:markup "<...>", Haxe's parse of <view/>)
-// wrapped as `implements Markup` wraps them, helder.app.view.View.literal(@:markup
+// wrapped as `implements Markup` wraps them, helder.view.View.literal(@:markup
 // "<...>"), compiled when they are typed (MarkupMacro.literal), so that a
 // module-level function or a class of no interface returns markup. Done on
 // the parsed file in place (a compilation server keeps it: wrapped once).
@@ -79,7 +79,7 @@ class MarkupHook {
 		if (isMarkup(e)) {
 			var p = e.pos;
 			var callee:Expr = {expr: EConst(Ident("helder")), pos: p};
-			for (n in ["app", "view", "View", "literal"])
+			for (n in ["view", "View", "literal"])
 				callee = {expr: EField(callee, n, EFNormal), pos: p};
 			return {expr: ECall(callee, vector(e)), pos: p};
 		}

@@ -1,15 +1,15 @@
-package helder.app.view;
+package helder.view;
 
 #if macro
 import haxe.macro.Context;
 import haxe.macro.Expr;
-import helder.app.view.Live;
-import helder.app.view.Plan.LiveAt;
+import helder.view.Live;
+import helder.view.Plan.LiveAt;
 
-// Live literals in Haxe's markup (helder.app.view.Live, helder.app.dev.Literals):
+// Live literals in Haxe's markup (helder.view.Live, helder.view.Literals):
 // HaxeTarget's live and liveIn. In a dev build (-D hxmc.dev, not
 // helder.release) a literal the planner marks live is read from its slot,
-// helder.app.dev.Literals.string/int/float/bool(id, value, anchor), its place
+// helder.view.Literals.string/int/float/bool(id, value, anchor), its place
 // recorded in -D helder.literals' table when helder dev names one.
 class LiveMacro {
 	public static function on():Bool
@@ -86,7 +86,7 @@ class LiveMacro {
 			Live.record(table, full, c.hash, {id: id, start: start, end: end, form: form});
 		}
 		var p = value.pos;
-		return macro @:pos(p) helder.app.dev.Literals.$fn($v{id}, $value, $v{anchor});
+		return macro @:pos(p) helder.view.Literals.$fn($v{id}, $value, $v{anchor});
 	}
 
 	static inline function isSpace(c:Int):Bool

@@ -1,6 +1,6 @@
-package helder.app.view;
+package helder.view;
 
-// The renderer contract: what markup and helder.app.view's runtime do to a tree
+// The renderer contract: what markup and helder.view's runtime do to a tree
 // of nodes. A renderer is a class of static functions over its node type N
 // that implements Renders<N>, its nodes' class naming it (@:rendered(R));
 // no define names it: a program reaches it when markup is compiled for it or

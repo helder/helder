@@ -1,4 +1,4 @@
-package helder.app.view;
+package helder.view;
 
 #if macro
 import haxe.macro.Context;
@@ -57,7 +57,7 @@ typedef RendererInfo = {
 // (Late_<hash of its code>) holds every such literal's code for it, a switch on its
 // key, which its __init__ hands to the renderer's runtime (ViewRuntime's
 // late); a later callback's new literals another, falling back to it.
-// helder.app.view names no renderer: node types name theirs (@:rendered(R) on a
+// helder.view names no renderer: node types name theirs (@:rendered(R) on a
 // class: it and its subclasses are R's nodes), views pinned to one are
 // ViewOf<R>.
 class HostMacro {
@@ -78,14 +78,14 @@ class HostMacro {
 		if (i != null) return i;
 		var c = switch Context.getType(path) {
 			case TInst(c, _): c.get();
-			case _: Context.fatalError('helder.app.view: the renderer $path is not a class', Context.currentPos());
+			case _: Context.fatalError('helder.view: the renderer $path is not a class', Context.currentPos());
 		}
 		var have = [for (f in c.statics.get()) f.name => true];
 		var missing = [for (r in REQUIRED) if (!have.exists(r)) r];
-		if (missing.length > 0) Context.fatalError('helder.app.view: the renderer $path lacks ' + missing.join(", ") + " (helder.app.view.Renders)", c.pos);
+		if (missing.length > 0) Context.fatalError('helder.view: the renderer $path lacks ' + missing.join(", ") + " (helder.view.Renders)", c.pos);
 		var full = c.pack.concat([c.name]).join(".");
 		for (it in c.interfaces)
-			if (it.t.toString() == "helder.app.view.Renders") {
+			if (it.t.toString() == "helder.view.Renders") {
 				var els = c.meta.extract(":elements");
 				var evs = c.meta.extract(":events");
 				var ps = c.meta.extract(":props");
@@ -101,13 +101,13 @@ class HostMacro {
 					native: have.exists("neutralNative"),
 					elements: els.length == 0 ? null : [for (e in els[0].params) switch e.expr {
 						case EConst(CString(s, _)): s;
-						case _: Context.fatalError("helder.app.view: @:elements lists strings", e.pos);
+						case _: Context.fatalError("helder.view: @:elements lists strings", e.pos);
 					}],
-					events: evs.length == 0 ? null : evs[0].params == null || evs[0].params.length != 1 ? Context.fatalError("helder.app.view: @:events names a type (a structure of the events by attribute)",
+					events: evs.length == 0 ? null : evs[0].params == null || evs[0].params.length != 1 ? Context.fatalError("helder.view: @:events names a type (a structure of the events by attribute)",
 						evs[0].pos) : haxe.macro.ExprTools.toString(evs[0].params[0]),
-					props: ps.length == 0 ? null : ps[0].params == null || ps[0].params.length != 1 ? Context.fatalError("helder.app.view: @:props names a type (a structure of each element's props)",
+					props: ps.length == 0 ? null : ps[0].params == null || ps[0].params.length != 1 ? Context.fatalError("helder.view: @:props names a type (a structure of each element's props)",
 						ps[0].pos) : haxe.macro.ExprTools.toString(ps[0].params[0]),
-					setters: ss.length == 0 ? null : ss[0].params == null || ss[0].params.length != 1 ? Context.fatalError("helder.app.view: @:setters names a class (its props' typed setters)",
+					setters: ss.length == 0 ? null : ss[0].params == null || ss[0].params.length != 1 ? Context.fatalError("helder.view: @:setters names a class (its props' typed setters)",
 						ss[0].pos) : resolve(ss[0].params[0]),
 					id: id(full),
 					markEnds: have.exists("markEnds"),
@@ -119,7 +119,7 @@ class HostMacro {
 				infos.set(full, i);
 				return i;
 			}
-		return Context.fatalError('helder.app.view: the renderer $path does not implement helder.app.view.Renders<Node>', c.pos);
+		return Context.fatalError('helder.view: the renderer $path does not implement helder.view.Renders<Node>', c.pos);
 	}
 
 	// the props an element of a renderer takes (@:props(T): T's field of the
@@ -139,7 +139,7 @@ class HostMacro {
 							case TAnonymous(b): out = [for (g in b.get().fields) g.name];
 							case _:
 						}
-			case _: Context.fatalError('helder.app.view: @:props(${i.props}) is not a structure', Context.currentPos());
+			case _: Context.fatalError('helder.view: @:props(${i.props}) is not a structure', Context.currentPos());
 		}
 		if (out != null) out.sort(Reflect.compare);
 		propsOf.set(key, out);
@@ -225,7 +225,7 @@ class HostMacro {
 		return i;
 	}
 
-	// (every build of a program with helder.app.view: Compiler's init macro; the
+	// (every build of a program with helder.view: Compiler's init macro; the
 	// renderers its cached modules reached are found after typing)
 	public static function init()
 		hook();
@@ -268,7 +268,7 @@ class HostMacro {
 	public static function viewOf(t:Null<Type>):Null<String> {
 		if (t == null) return null;
 		return switch t {
-			case TAbstract(_.get() => {pack: ["helder", "app", "view"], name: "ViewOf"}, [r]): switch Context.follow(r) {
+			case TAbstract(_.get() => {pack: ["helder", "view"], name: "ViewOf"}, [r]): switch Context.follow(r) {
 					case TInst(c, _): c.get().pack.concat([c.get().name]).join(".");
 					case _: null;
 				}
@@ -294,17 +294,17 @@ class HostMacro {
 	public static function runtime(path:String):Array<String> {
 		var i = reach(path);
 		try {
-			Context.getType('helder.app.view.${i.runtime}');
+			Context.getType('helder.view.${i.runtime}');
 		} catch (_:Dynamic) {
 			if (template == null)
 				// (its build macro run: its fields asked for)
-				switch Context.getType("helder.app.view.ViewRuntime") {
+				switch Context.getType("helder.view.ViewRuntime") {
 					case TInst(c, _): c.get().statics.get();
 					case _:
 				}
-			if (template == null) Context.fatalError("helder.app.view: the runtime's fields are not known (a cached build: build again)", Context.currentPos());
+			if (template == null) Context.fatalError("helder.view: the runtime's fields are not known (a cached build: build again)", Context.currentPos());
 			Context.defineType({
-				pack: ["helder", "app", "view"],
+				pack: ["helder", "view"],
 				name: i.runtime,
 				pos: Context.currentPos(),
 				meta: [{name: ":noCompletion", pos: Context.currentPos()}],
@@ -312,7 +312,7 @@ class HostMacro {
 				fields: [for (f in template) subst(f, i)]
 			});
 		}
-		return ["helder", "app", "view", i.runtime];
+		return ["helder", "view", i.runtime];
 	}
 
 	// ViewRuntime's build macro: its fields kept as the template, none of its own
@@ -389,7 +389,7 @@ class HostMacro {
 					case EBlock(es): es;
 					case _: [l.body];
 				}
-				var code = only.length > 0 && only.indexOf(path) < 0 ? [macro @:pos(l.pos) throw $v{"helder.app.view: this markup is not for " + path + " (@:renderer)"}] : MarkupMacro.forRenderer(body,
+				var code = only.length > 0 && only.indexOf(path) < 0 ? [macro @:pos(l.pos) throw $v{"helder.view: this markup is not for " + path + " (@:renderer)"}] : MarkupMacro.forRenderer(body,
 					path, true);
 				var decls = switch l.holes.expr {
 					case EBlock(vs): [
@@ -415,7 +415,7 @@ class HostMacro {
 			if (cases.length == 0) continue;
 			var rt = runtime(path);
 			var sw = {
-				expr: ESwitch(macro __key, cases, macro if (prev != null) prev(__key, __h, __p, __b, __o) else throw "helder.app.view: no code for this markup (" + __key + ")"),
+				expr: ESwitch(macro __key, cases, macro if (prev != null) prev(__key, __h, __p, __b, __o) else throw "helder.view: no code for this markup (" + __key + ")"),
 				pos: Context.currentPos()
 			};
 			// (named by its code: a module of that name, from hxmc's module cache
@@ -423,11 +423,11 @@ class HostMacro {
 			// with our statics anew, is this one)
 			var name = "Late_" + StringTools.hex(id(path + ";" + sig.toString()));
 			if (Lambda.exists(types, t -> switch t {
-				case TClassDecl(c): c.get().pack.join(".") == "helder.app.view" && c.get().name == name;
+				case TClassDecl(c): c.get().pack.join(".") == "helder.view" && c.get().name == name;
 				case _: false;
 			})) continue;
 			try Context.defineType({
-				pack: ["helder", "app", "view"],
+				pack: ["helder", "view"],
 				name: name,
 				pos: Context.currentPos(),
 				// (kept whole but on JavaScript: there its fields are kept by their features, its __init__ always)
@@ -450,7 +450,7 @@ class HostMacro {
 
 					static function mount(__key:Int, __h:Array<Null<Any>>, __p:$n, __b:Null<$n>, __o:Null<Array<$n>>):Void {
 						var f = table == null ? null : table.get(__key);
-						if (f != null) f(__h, __p, __b, __o) else if (prev != null) prev(__key, __h, __p, __b, __o) else throw "helder.app.view: no code for this markup (" + __key + ")";
+						if (f != null) f(__h, __p, __b, __o) else if (prev != null) prev(__key, __h, __p, __b, __o) else throw "helder.view: no code for this markup (" + __key + ")";
 					}
 				}).fields.concat(own) : (macro class {
 					static var prev:Null<(Int, Array<Null<Any>>, $n, Null<$n>, Null<Array<$n>>) -> Void>;

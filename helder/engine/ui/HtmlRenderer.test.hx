@@ -4,7 +4,7 @@ import helder.engine.dom.Document;
 import helder.engine.dom.Dom;
 import helder.engine.dom.Element;
 import helder.tools.test.Test;
-import helder.app.view.Render;
+import helder.view.Render;
 import helder.core.graph.Graph.*;
 
 function tests() {
@@ -36,7 +36,7 @@ function tests() {
 	});
 }
 
-class HtmlFixture implements helder.app.view.Markup {
+class HtmlFixture implements helder.view.Markup {
 	public static function card(title:String)
 		return <div className="card" style={{padding: 8}}><h1 hidden>{title}</h1><p>text</p></div>;
 

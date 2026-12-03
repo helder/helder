@@ -1,6 +1,6 @@
-package helder.app.view;
+package helder.view;
 
-import helder.app.view.Syntax;
+import helder.view.Syntax;
 
 // The markup compiler's middle (typescript's README): one literal's code, decided
 // here for every language, written by a Target in its own (the Haxe macro's
@@ -16,8 +16,8 @@ import helder.app.view.Syntax;
 class Plan<E> {
 	// (every literal planned, in order: its id names its holes and locals)
 	public static var count = 0;
-	// the root (helder.app.view.Root: RootView), as a literal's renderer: components only, no code to mount
-	public static inline final ROOT = "helder.app.view.Root";
+	// the root (helder.view.Root: RootView), as a literal's renderer: components only, no code to mount
+	public static inline final ROOT = "helder.view.Root";
 
 	final target:Target<E>;
 	// the renderer it is compiled for; null: agnostic, for every renderer the program reaches (after typing)
@@ -271,7 +271,7 @@ class Plan<E> {
 	function reactive(x:Null<E>):Null<E>
 		return x != null && target.mayRead(x) ? target.thunk(x) : x;
 
-	// --- live literals (dev builds: helder.app.view.Live, helder.app.dev.Literals)
+	// --- live literals (dev builds: helder.view.Live, helder.view.Literals)
 
 	// a text set as it is: not a live literal (a release build, a text of no place)
 	function fixedText(k:PNode):Bool
@@ -571,12 +571,12 @@ interface Target<E> {
 	function handler(e:E, name:String, renderer:Null<String>, tag:Null<String>, where:Where):E;
 	// whether components are mounted with fast refresh's keys (hxmc.dev)
 	function devKeys():Bool;
-	// the source map of dev builds and headless runs (helder.app.view.Source):
+	// the source map of dev builds and headless runs (helder.view.Source):
 	// the statement telling element, made by the tag at at, where it is
 	// written; null in a build that keeps none (a component's call and
 	// definition: its factory's, the target's own)
 	function located(element:E, at:Int):Null<E>;
-	// live literals (dev builds: helder.app.view.Live): whether they are on;
+	// live literals (dev builds: helder.view.Live): whether they are on;
 	// a literal's read of its slot, its value as the planner has it (a
 	// string, a flag's true, the literal's expression), at where it is
 	// (null: not live there); e with the literals of its branches (a

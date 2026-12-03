@@ -1,6 +1,6 @@
 import helder.scene.World;
 import helder.scene.view.SceneRenderer;
-import helder.app.view.*;
+import helder.view.*;
 
 // A signal bound to a prop is checked by what it reads.
 // expect: PropReads.hx:11: characters

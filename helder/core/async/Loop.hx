@@ -382,7 +382,7 @@ class Loop extends Dispatcher implements IScheduler implements Driven {
 
 	// the due timers' continuations dispatched (each through its own
 	// dispatcher), one at a time: what each sets going (a promise's
-	// reactions, helder.app.view's flush of the writes it made) runs before the
+	// reactions, helder.view's flush of the writes it made) runs before the
 	// next timer, as JavaScript's microtasks run after each timer's callback.
 	// So the order does not depend on how many timers came due in one turn
 	// (a turn late, two timers 5 ms apart would run back to back, the first's
@@ -527,7 +527,7 @@ private class Wake {
 }
 #end
 
-// (helder.app.view's graph on this loop: a write flushes when the task running
+// (helder.view's graph on this loop: a write flushes when the task running
 // ends, Solid 2's microtask; a coroutine computation runs as a task started
 // now, cancelled when its run is superseded). Nothing names it: kept, its
 // __init__ with it, as `-dce std` kept it, but in a release build, whose

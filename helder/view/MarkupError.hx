@@ -1,4 +1,4 @@
-package helder.app.view;
+package helder.view;
 
 // An error about an element markup wrote (an attribute it has no setter
 // for, a value it can't take), thrown where the element is built: where in

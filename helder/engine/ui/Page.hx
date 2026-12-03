@@ -239,7 +239,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 
 	// ---- the frame
 
-	// what changed since the last frame made good: the program's writes (helder.app.view's graph), the
+	// what changed since the last frame made good: the program's writes (helder.view's graph), the
 	// document's changes restyled and laid out, the viewport's scroll kept in it
 	public function update() {
 		helder.core.graph.Graph.flush();

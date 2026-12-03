@@ -134,7 +134,7 @@ class Interop {
 		if (f != null) return f;
 		f = Builtins.nativeFunction("", 0, (_, args, _) -> {
 			if (args.length == 0) return held(r, r.read());
-			if (!Std.isOfType(r, helder.core.graph.Node)) throw "helder.app.view: a memo or a Read is read only";
+			if (!Std.isOfType(r, helder.core.graph.Node)) throw "helder.view: a memo or a Read is read only";
 			var n:helder.core.graph.Node<Dynamic> = cast r, a:Dynamic = args[0];
 			if (Std.isOfType(a, JsFunction) && (a : JsFunction).haxe == null) Seed.diverge("a value (a signal holds no function: update it where its type says so)", a, "a signal written");
 			written(n, a);
@@ -222,7 +222,7 @@ class Interop {
 	public static function signalWrite(f:Dynamic, v:Dynamic, where:String):Dynamic {
 		var r = nodeOf(f);
 		if (r == null) return call(f, [v]);
-		if (!Std.isOfType(r, helder.core.graph.Node)) throw "helder.app.view: a memo or a Read is read only";
+		if (!Std.isOfType(r, helder.core.graph.Node)) throw "helder.view: a memo or a Read is read only";
 		if (Std.isOfType(v, JsFunction) && (v : JsFunction).haxe == null) Seed.diverge("a value (a signal holds no function)", v, where);
 		written(cast r, v);
 		return Seed.undefinedValue;
@@ -232,7 +232,7 @@ class Interop {
 	public static function signalUpdate(f:Dynamic, update:Dynamic):Dynamic {
 		var r = nodeOf(f);
 		if (r == null) return call(f, [update]);
-		if (!Std.isOfType(r, helder.core.graph.Node)) throw "helder.app.view: a memo or a Read is read only";
+		if (!Std.isOfType(r, helder.core.graph.Node)) throw "helder.view: a memo or a Read is read only";
 		var n:helder.core.graph.Node<Dynamic> = cast r;
 		n.update(x -> {
 			var js = call(update, [held(n, x)]);
@@ -355,7 +355,7 @@ class Interop {
 	public static function fail(message:String):Dynamic throw message;
 
 	// (markup whose code no part of the program has: its key)
-	public static function noMarkup(key:Int):Dynamic throw "helder.app.view: no code for this markup (" + key + ")";
+	public static function noMarkup(key:Int):Dynamic throw "helder.view: no code for this markup (" + key + ")";
 
 	// (helder dev) the signal f, its value the last build's signal's of this
 	// key (Hot's, in its scope) when its initial value's source is the same;
@@ -450,17 +450,17 @@ class Interop {
 
 	// (a program of helder's API with promises or timers: its event loop
 	// on helder.core.async's, which helder.app.os's App turns between its frames, and
-	// which commits helder.app.view's writes at the end of each of its turns)
+	// which commits helder.view's writes at the end of each of its turns)
 	public static function hostLoop():Void
 		if (Promises.eventHost == null) Promises.eventHost = new LoopHost();
 
 	#if hxmc.dev
-	// a TSX literal's slot (live literals, dev builds: helder.app.dev.Literals; Tsx's MLive)
-	public static function liveString(id:String, value:String, anchor:String):String return helder.app.dev.Literals.string(id, value, anchor);
+	// a TSX literal's slot (live literals, dev builds: helder.view.Literals; Tsx's MLive)
+	public static function liveString(id:String, value:String, anchor:String):String return helder.view.Literals.string(id, value, anchor);
 
-	public static function liveFloat(id:String, value:Float, anchor:String):Float return helder.app.dev.Literals.float(id, value, anchor);
+	public static function liveFloat(id:String, value:Float, anchor:String):Float return helder.view.Literals.float(id, value, anchor);
 
-	public static function liveBool(id:String, value:Bool, anchor:String):Bool return helder.app.dev.Literals.bool(id, value, anchor);
+	public static function liveBool(id:String, value:Bool, anchor:String):Bool return helder.view.Literals.bool(id, value, anchor);
 	#end
 }
 

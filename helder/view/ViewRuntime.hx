@@ -1,4 +1,4 @@
-package helder.app.view;
+package helder.view;
 
 // Mounting content into one renderer's nodes on helder.core.graph, Solid
 // 2's way: each part is made once, and what it reads is bound by a render
@@ -26,7 +26,7 @@ package helder.app.view;
 // in an element that holds text, its own text, or spans beside its child
 // elements), components (called once, untracked, in an owner of their own;
 // one that reads a value not ready while it is made is made once it is).
-@:build(helder.app.view.HostMacro.build())
+@:build(helder.view.HostMacro.build())
 class ViewRuntime {
 	// renders content into parent (its root: dispose removes it and stops its
 	// effects); at the top (no owner), what it scheduled flushed before it returns
@@ -60,29 +60,29 @@ class ViewRuntime {
 	// (end: v is its parent's last child, nothing put after it: a region of it needs no marker)
 	static function add(v:Dynamic, parent:HostNode, before:Null<HostNode>, out:Null<Array<HostNode>>, end = false) {
 		if (v == null || v == false || v == true) return;
-		if (Std.isOfType(v, helder.app.view.View)) view(v, parent, before, out);
+		if (Std.isOfType(v, helder.view.View)) view(v, parent, before, out);
 		else if (Host.isNode(v)) put(parent, v, before, out);
-		else if (Std.isOfType(v, helder.app.view.Flow.ForList)) mounted(forList(v, parent, before), out);
-		else if (Std.isOfType(v, helder.app.view.Flow.Boundary)) mounted(errored(v, parent, before), out);
-		else if (Std.isOfType(v, helder.app.view.Flow.Waiting)) mounted(loading(v, parent, before), out);
-		else if (Std.isOfType(v, helder.app.view.Flow.Deferred)) component(parent, before, out, (v : helder.app.view.Flow.Deferred).factory);
-		else if (Std.isOfType(v, helder.app.view.Flow.Mountable)) {
-			var m:helder.app.view.Flow.Mountable<HostNode> = cast v;
+		else if (Std.isOfType(v, helder.view.Flow.ForList)) mounted(forList(v, parent, before), out);
+		else if (Std.isOfType(v, helder.view.Flow.Boundary)) mounted(errored(v, parent, before), out);
+		else if (Std.isOfType(v, helder.view.Flow.Waiting)) mounted(loading(v, parent, before), out);
+		else if (Std.isOfType(v, helder.view.Flow.Deferred)) component(parent, before, out, (v : helder.view.Flow.Deferred).factory);
+		else if (Std.isOfType(v, helder.view.Flow.Mountable)) {
+			var m:helder.view.Flow.Mountable<HostNode> = cast v;
 			mounted(m.mount(parent, before), out);
 		} else if (Std.isOfType(v, Array)) {
 			var a:Array<Dynamic> = v;
 			for (k in 0...a.length)
 				add(a[k], parent, before, out, end && k == a.length - 1);
 		} else if (Std.isOfType(v, helder.core.graph.Read.Const)) add((v : helder.core.graph.Read.Const<Dynamic>).value, parent, before, out, end);
-		else if (helder.app.view.Render.isReactive(v)) region(v, parent, before, out, end);
+		else if (helder.view.Render.isReactive(v)) region(v, parent, before, out, end);
 		else put(parent, Host.createText(Std.string(v)), before, out);
 	}
 
 	// a View: its code for this renderer
-	static function view(v:helder.app.view.View, parent:HostNode, before:Null<HostNode>, out:Null<Array<HostNode>>) {
+	static function view(v:helder.view.View, parent:HostNode, before:Null<HostNode>, out:Null<Array<HostNode>>) {
 		if (v.renderer == INDEX) v.mount(parent, before, out);
 		else if (v.renderer == 0 && late != null) late(v.key, v.holes, parent, before, out);
-		else throw 'helder.app.view: $v is markup for another renderer than ' + NAME + ', whose node it is mounted into';
+		else throw 'helder.view: $v is markup for another renderer than ' + NAME + ', whose node it is mounted into';
 	}
 
 	// the agnostic literals' code for this renderer (by key: their holes'
@@ -95,9 +95,9 @@ class ViewRuntime {
 				out.push(n);
 
 	// (the boundaries mounted: the nodes their content keeps in their parents)
-	static final captures:Array<helder.app.view.Mounted.Capture<HostNode>> = [];
+	static final captures:Array<helder.view.Mounted.Capture<HostNode>> = [];
 	// (a boundary's fallback being put before its anchor: not its content)
-	static var fallbackOf:Null<helder.app.view.Mounted.Capture<HostNode>> = null;
+	static var fallbackOf:Null<helder.view.Mounted.Capture<HostNode>> = null;
 
 	// (each element site's template, its fixed attributes set: what its mounts clone, the renderer's cloneNode)
 	static final templates:Map<String, HostNode> = new Map();
@@ -147,7 +147,7 @@ class ViewRuntime {
 	}
 
 	// (content mounted in an owner of its own under home: its nodes; replaced: the old ones removed, their owner disposed)
-	static function mountIn(home:Null<helder.core.graph.Owner>, content:Dynamic, parent:HostNode, anchor:Null<HostNode>):helder.app.view.Mounted.Shown<HostNode> {
+	static function mountIn(home:Null<helder.core.graph.Owner>, content:Dynamic, parent:HostNode, anchor:Null<HostNode>):helder.view.Mounted.Shown<HostNode> {
 		var o = new helder.core.graph.Owner(home);
 		var nodes:Array<HostNode> = [];
 		try helder.core.graph.Graph.runWithOwner(o, () -> insertTo(content, parent, anchor, nodes)) catch (e:haxe.Exception) {
@@ -156,12 +156,12 @@ class ViewRuntime {
 				detach(parent, n);
 			throw helder.core.async.Errors.kept(e);
 		}
-		return new helder.app.view.Mounted.Shown(o, nodes);
+		return new helder.view.Mounted.Shown(o, nodes);
 	}
 
 	// (its nodes taken out first, then its owner disposed: what leaves is taken out as it was, its
 	// contents still in it, ui's leaving nodes drawn so until their exits settle)
-	static function unmount(s:Null<helder.app.view.Mounted.Shown<HostNode>>, parent:HostNode) {
+	static function unmount(s:Null<helder.view.Mounted.Shown<HostNode>>, parent:HostNode) {
 		if (s == null) return;
 		for (n in s.nodes)
 			detach(parent, n);
@@ -175,8 +175,8 @@ class ViewRuntime {
 		var anchor = end && !MARK_ENDS ? null : Host.createMarker("anchor");
 		if (anchor != null) put(parent, anchor, before, out);
 		var home = helder.core.graph.Graph.getOwner();
-		var current:Null<helder.app.view.Mounted.Shown<HostNode>> = null;
-		helder.core.graph.Graph.renderEffect(() -> helder.app.view.Render.read(getter), (v:Dynamic) -> {
+		var current:Null<helder.view.Mounted.Shown<HostNode>> = null;
+		helder.core.graph.Graph.renderEffect(() -> helder.view.Render.read(getter), (v:Dynamic) -> {
 			unmount(current, parent);
 			current = null;
 			current = mountIn(home, v, parent, anchor);
@@ -191,12 +191,12 @@ class ViewRuntime {
 	// for that value (an armed <Loading> above shows its fallback), then makes it
 	public static function component(parent:HostNode, before:Null<HostNode>, out:Null<Array<HostNode>>, factory:Void->Any) {
 		var o = new helder.core.graph.Owner(helder.core.graph.Graph.getOwner());
-		helder.app.view.Render.pass = INDEX;
+		helder.view.Render.pass = INDEX;
 		var result:Any = null;
 		try result = helder.core.graph.Graph.runWithOwner(o, factory) catch (e:helder.core.graph.Awaitable.NotReady) {
 			o.dispose();
 			var source:helder.core.graph.Read.Reader<Dynamic> = @:privateAccess helder.core.graph.Node.notReadyNode;
-			var ready = false, deferred = new helder.app.view.Flow.Deferred(factory);
+			var ready = false, deferred = new helder.view.Flow.Deferred(factory);
 			region(() -> {
 				if (!ready) {
 					source.read();
@@ -233,7 +233,7 @@ class ViewRuntime {
 			var p = once(q), t = p == null ? "" : textPart(p);
 			// (a reactive hole that is not text now: bound anyway)
 			if (t == null) {
-				if (helder.app.view.Render.isReactive(p)) t = p else throw 'helder.app.view: <$tag> holds text only, not ' + describe(p);
+				if (helder.view.Render.isReactive(p)) t = p else throw 'helder.view: <$tag> holds text only, not ' + describe(p);
 			}
 			ps.push(t);
 		}
@@ -288,7 +288,7 @@ class ViewRuntime {
 	// (a function hole read once, tracked, by a memo that what binds it reads
 	// again: telling its text from content does not make what it makes twice)
 	static function once(v:Dynamic):Dynamic
-		return Reflect.isFunction(v) ? helder.core.graph.Graph.memo(_ -> helder.app.view.Render.read(v)) : v;
+		return Reflect.isFunction(v) ? helder.core.graph.Graph.memo(_ -> helder.view.Render.read(v)) : v;
 
 	// the value as a text part (a String, or a reactive one whose value is text now), or null when it is not text
 	static function textPart(v:Dynamic):Null<Dynamic> {
@@ -298,8 +298,8 @@ class ViewRuntime {
 			return isText(c) ? Std.string(c) : null;
 		}
 		// (a value not ready, or one that fails: not known as text, bound as content: its region waits, or fails)
-		if (helder.app.view.Render.isReactive(v)
-			&& isText(try helder.core.graph.Graph.untrack(() -> helder.app.view.Render.read(v)) catch (_:Dynamic) null)) return v;
+		if (helder.view.Render.isReactive(v)
+			&& isText(try helder.core.graph.Graph.untrack(() -> helder.view.Render.read(v)) catch (_:Dynamic) null)) return v;
 		return null;
 	}
 
@@ -322,13 +322,13 @@ class ViewRuntime {
 		}
 		if (parts.length == 1) {
 			var p = parts[0];
-			helder.core.graph.Graph.renderEffect(() -> helder.app.view.Render.read(p), (v:Dynamic) -> Host.setText(n, v == null ? "" : Std.string(v)));
+			helder.core.graph.Graph.renderEffect(() -> helder.view.Render.read(p), (v:Dynamic) -> Host.setText(n, v == null ? "" : Std.string(v)));
 			return;
 		}
 		helder.core.graph.Graph.renderEffect(() -> {
 			var b = new StringBuf();
 			for (p in parts) {
-				var v:Dynamic = Std.isOfType(p, String) ? p : helder.app.view.Render.read(p);
+				var v:Dynamic = Std.isOfType(p, String) ? p : helder.view.Render.read(p);
 				if (v != null) b.add(Std.string(v));
 			}
 			b.toString();
@@ -354,13 +354,13 @@ class ViewRuntime {
 
 	// a property's value, bound when reactive
 	public static function prop(n:HostNode, name:String, v:Null<Dynamic>) {
-		if (helder.app.view.Render.isReactive(v)) helder.core.graph.Graph.renderEffect(() -> helder.app.view.Render.read(v), (x:Dynamic) -> setAt(n, name, x, (n, name, x) -> Host.setProperty(n, name, x)));
+		if (helder.view.Render.isReactive(v)) helder.core.graph.Graph.renderEffect(() -> helder.view.Render.read(v), (x:Dynamic) -> setAt(n, name, x, (n, name, x) -> Host.setProperty(n, name, x)));
 		else setAt(n, name, constant(v), (n, name, x) -> Host.setProperty(n, name, x));
 	}
 
 	// (the same with the renderer's function for the name: Renders' setter)
 	public static function propWith(n:HostNode, name:String, v:Null<Dynamic>, set:(HostNode, String, Null<Dynamic>) -> Void) {
-		if (helder.app.view.Render.isReactive(v)) helder.core.graph.Graph.renderEffect(() -> helder.app.view.Render.read(v), (x:Dynamic) -> setAt(n, name, x, set));
+		if (helder.view.Render.isReactive(v)) helder.core.graph.Graph.renderEffect(() -> helder.view.Render.read(v), (x:Dynamic) -> setAt(n, name, x, set));
 		else setAt(n, name, constant(v), set);
 	}
 
@@ -375,13 +375,13 @@ class ViewRuntime {
 	}
 
 	static function located(n:HostNode, name:String, e:haxe.Exception):haxe.Exception {
-		var at = Std.isOfType(n, helder.app.view.Source.Located) ? (cast n : helder.app.view.Source.Located).source : null;
-		if (at == null || Std.isOfType(e, helder.app.view.MarkupError)) return helder.core.async.Errors.kept(e);
-		return new helder.app.view.MarkupError('$name: ' + ~/^helder\.[a-z.]+: /.replace(e.message, ""), at);
+		var at = Std.isOfType(n, helder.view.Source.Located) ? (cast n : helder.view.Source.Located).source : null;
+		if (at == null || Std.isOfType(e, helder.view.MarkupError)) return helder.core.async.Errors.kept(e);
+		return new helder.view.MarkupError('$name: ' + ~/^helder\.[a-z.]+: /.replace(e.message, ""), at);
 	}
 
 	public static function style(n:HostNode, v:Dynamic) {
-		if (helder.app.view.Render.isReactive(v)) helder.core.graph.Graph.renderEffect(() -> helder.app.view.Render.read(v), (x:Dynamic) -> Host.setStyle(n, x));
+		if (helder.view.Render.isReactive(v)) helder.core.graph.Graph.renderEffect(() -> helder.view.Render.read(v), (x:Dynamic) -> Host.setStyle(n, x));
 		else Host.setStyle(n, constant(v));
 	}
 
@@ -397,26 +397,26 @@ class ViewRuntime {
 		for (f in Reflect.fields(o))
 			attr(n, f, Reflect.field(o, f));
 
-	// --- control flow (helder.app.view.Flow) ---
+	// --- control flow (helder.view.Flow) ---
 
 	// For: rows kept and moved, keyed by item (a row's Read its item), by a
 	// key of it (its Read a signal of its key's item now) or by index (its
 	// Read a signal of what is there)
-	static function forList(list:helder.app.view.Flow.ForList, parent:HostNode, before:Null<HostNode>):Array<HostNode> {
+	static function forList(list:helder.view.Flow.ForList, parent:HostNode, before:Null<HostNode>):Array<HostNode> {
 		var anchor = marker(parent, before, "for");
 		// (the rows belong to the owner the list is mounted in)
 		var home = helder.core.graph.Graph.getOwner();
-		var entries:Array<helder.app.view.Mounted.Row<HostNode>> = [];
+		var entries:Array<helder.view.Mounted.Row<HostNode>> = [];
 		// (rows taken out whose nodes are still leaving (the renderer's leaving): taken back if their key comes back)
-		var leaving:Array<helder.app.view.Mounted.Row<HostNode>> = [];
-		function left(r:helder.app.view.Mounted.Row<HostNode>) {
+		var leaving:Array<helder.view.Mounted.Row<HostNode>> = [];
+		function left(r:helder.view.Mounted.Row<HostNode>) {
 			if (leaving.indexOf(r) < 0) return;
 			for (n in r.shown.nodes)
 				if (LEAVING(n, null)) return;
 			leaving.remove(r);
 			r.shown.owner.dispose();
 		}
-		function drop(r:helder.app.view.Mounted.Row<HostNode>) {
+		function drop(r:helder.view.Mounted.Row<HostNode>) {
 			var kept = false;
 			for (n in r.shown.nodes) {
 				detach(parent, n);
@@ -424,7 +424,7 @@ class ViewRuntime {
 			}
 			if (kept) leaving.push(r) else r.shown.owner.dispose();
 		}
-		function make(item:Dynamic, at:Int):helder.app.view.Mounted.Row<HostNode> {
+		function make(item:Dynamic, at:Int):helder.view.Mounted.Row<HostNode> {
 			var cell = list.keyed && list.key == null ? null : helder.core.graph.Node.signal((item : Dynamic), {ownedWrite: true});
 			var read:helder.core.graph.Read<Dynamic> = cell != null ? (cell : helder.core.graph.Read.Reader<Dynamic>) : (new helder.core.graph.Read.Const<Dynamic>(item) : helder.core.graph.Read.Reader<Dynamic>);
 			#if hxmc.dev
@@ -433,13 +433,13 @@ class ViewRuntime {
 			#else
 			var s = mountIn(home, list.render(read), parent, anchor);
 			#end
-			return new helder.app.view.Mounted.Row(item, s, cell);
+			return new helder.view.Mounted.Row(item, s, cell);
 		}
 		helder.core.graph.Graph.renderEffect(() -> {
 			var items:Null<Array<Dynamic>> = list.each.read();
 			items == null ? [] : items;
 		}, (items:Array<Dynamic>) -> {
-			var next:Array<helder.app.view.Mounted.Row<HostNode>> = [];
+			var next:Array<helder.view.Mounted.Row<HostNode>> = [];
 			if (!list.keyed) {
 				// (by index: the rows kept set to what is at their index, the rest made or removed)
 				for (i in 0...items.length) {
@@ -514,7 +514,7 @@ class ViewRuntime {
 	// a boundary's content made (in its compute: what it reads inside waits
 	// under it) before anchor, its nodes kept by the capture (the last run's
 	// taken out first); what it made before an error taken out
-	static function boundaryContent(content:Any, parent:HostNode, c:helder.app.view.Mounted.Capture<HostNode>) {
+	static function boundaryContent(content:Any, parent:HostNode, c:helder.view.Mounted.Capture<HostNode>) {
 		hide(c);
 		c.nodes.resize(0);
 		c.attached = true;
@@ -528,7 +528,7 @@ class ViewRuntime {
 	}
 
 	// (a boundary's content out of the tree, and back before its anchor)
-	static function hide(c:helder.app.view.Mounted.Capture<HostNode>) {
+	static function hide(c:helder.view.Mounted.Capture<HostNode>) {
 		if (!c.attached) return;
 		c.attached = false;
 		for (n in c.nodes)
@@ -536,7 +536,7 @@ class ViewRuntime {
 	}
 
 	// (those of its nodes an inner boundary showing its fallback keeps out stay out)
-	static function show(c:helder.app.view.Mounted.Capture<HostNode>) {
+	static function show(c:helder.view.Mounted.Capture<HostNode>) {
 		if (c.attached) return;
 		c.attached = true;
 		for (n in c.nodes) {
@@ -548,8 +548,8 @@ class ViewRuntime {
 	}
 
 	// (a boundary's fallback mounted before its anchor)
-	static function fallbackIn(c:helder.app.view.Mounted.Capture<HostNode>, home:Null<helder.core.graph.Owner>, content:Any, parent:HostNode,
-			anchor:HostNode):helder.app.view.Mounted.Shown<HostNode> {
+	static function fallbackIn(c:helder.view.Mounted.Capture<HostNode>, home:Null<helder.core.graph.Owner>, content:Any, parent:HostNode,
+			anchor:HostNode):helder.view.Mounted.Shown<HostNode> {
 		var saved = fallbackOf;
 		fallbackOf = c;
 		var s = try mountIn(home, content, parent, anchor) catch (e:haxe.Exception) {
@@ -561,8 +561,8 @@ class ViewRuntime {
 	}
 
 	// (a boundary's capture, kept while it is mounted)
-	static function captureAt(parent:HostNode, anchor:HostNode):helder.app.view.Mounted.Capture<HostNode> {
-		var c = new helder.app.view.Mounted.Capture(parent, anchor);
+	static function captureAt(parent:HostNode, anchor:HostNode):helder.view.Mounted.Capture<HostNode> {
+		var c = new helder.view.Mounted.Capture(parent, anchor);
 		captures.push(c);
 		helder.core.graph.Graph.onCleanup(() -> {
 			hide(c);
@@ -574,11 +574,11 @@ class ViewRuntime {
 	// Loading: its children, made at once; the fallback instead while what
 	// they read on their first load is pending (Graph.loadingBoundary), their
 	// nodes taken out meanwhile and put back when it lands
-	static function loading(w:helder.app.view.Flow.Waiting, parent:HostNode, before:Null<HostNode>):Array<HostNode> {
+	static function loading(w:helder.view.Flow.Waiting, parent:HostNode, before:Null<HostNode>):Array<HostNode> {
 		var anchor = marker(parent, before, "loading");
 		var home = helder.core.graph.Graph.getOwner();
 		var content = captureAt(parent, anchor);
-		var fallback:Null<helder.app.view.Mounted.Shown<HostNode>> = null;
+		var fallback:Null<helder.view.Mounted.Shown<HostNode>> = null;
 		var shows = helder.core.graph.Graph.loadingBoundary(() -> {
 			boundaryContent(w.children, parent, content);
 			true;
@@ -598,21 +598,21 @@ class ViewRuntime {
 	}
 
 	// Errored: its children, or the fallback for an error (Graph.errorBoundary)
-	static function errored(b:helder.app.view.Flow.Boundary, parent:HostNode, before:Null<HostNode>):Array<HostNode> {
+	static function errored(b:helder.view.Flow.Boundary, parent:HostNode, before:Null<HostNode>):Array<HostNode> {
 		var anchor = marker(parent, before, "boundary");
 		var home = helder.core.graph.Graph.getOwner();
 		var content = captureAt(parent, anchor);
-		var fallback:Null<helder.app.view.Mounted.Shown<HostNode>> = null;
+		var fallback:Null<helder.view.Mounted.Shown<HostNode>> = null;
 		var shows = helder.core.graph.Graph.errorBoundary(() -> {
 			boundaryContent(b.children, parent, content);
 			(null : Dynamic);
-		}, (error, reset) -> (new helder.app.view.Mounted.FallbackOf(b.fallback(error(), reset)) : Dynamic));
+		}, (error, reset) -> (new helder.view.Mounted.FallbackOf(b.fallback(error(), reset)) : Dynamic));
 		helder.core.graph.Graph.renderEffect(() -> shows(), (v:Dynamic) -> {
 			unmount(fallback, parent);
 			fallback = null;
-			if (Std.isOfType(v, helder.app.view.Mounted.FallbackOf)) {
+			if (Std.isOfType(v, helder.view.Mounted.FallbackOf)) {
 				hide(content);
-				fallback = fallbackIn(content, home, (v : helder.app.view.Mounted.FallbackOf).content, parent, anchor);
+				fallback = fallbackIn(content, home, (v : helder.view.Mounted.FallbackOf).content, parent, anchor);
 			} else show(content);
 		});
 		helder.core.graph.Graph.onCleanup(() -> unmount(fallback, parent));

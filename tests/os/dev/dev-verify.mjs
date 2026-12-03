@@ -42,7 +42,7 @@ const helpers = [
 fs.writeFileSync(helper, helpers[0]);
 // a module of markup (the markup macro: components, attributes, bindings), edited
 const card = path.join(work, 'app', 'DevCard.hx');
-const cardHead = 'import helder.app.view.*;\nimport helder.app.view.Flow.*;\nimport helder.core.graph.Graph.*;\n\n';
+const cardHead = 'import helder.view.*;\nimport helder.view.Flow.*;\nimport helder.core.graph.Graph.*;\n\n';
 const cards = [
 	cardHead + 'class DevCard implements Markup {\n\tpublic static function view(title:String):View {\n\t\tvar n = signal(0);\n\t\treturn <view padding={8} rowGap={4}>\n\t\t\t<text fontSize={14}>{title}</text>\n\t\t\t<button onPress={() -> n(c -> c + 1)}>add</button>\n\t\t</view>;\n\t}\n}\n',
 	// (an attribute changed, an element added)

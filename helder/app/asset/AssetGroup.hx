@@ -20,7 +20,7 @@ import helder.core.graph.Node;
 // else, until then, the others' mean), its part the bytes received
 // (decoding after: a loaded asset's part is whole once it is ready). It
 // never goes back (a size learnt late would otherwise move it), and is 1
-// once all are ready. Tracked (progress(), done(), failed(): helder.app.view's
+// once all are ready. Tracked (progress(), done(), failed(): helder.view's
 // graph, read in markup, a memo or an effect) or not (fraction, ready,
 // error: the frame loop). The group is also a Reader of its progress
 // (read(): pending until all are here: a <Loading> boundary above it shows

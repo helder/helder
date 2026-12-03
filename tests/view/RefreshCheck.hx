@@ -1,10 +1,10 @@
-import helder.app.view.*;
-import helder.app.view.Flow.*;
+import helder.view.*;
+import helder.view.Flow.*;
 import helder.core.graph.Graph.*;
 import helder.core.graph.Signal;
 import TestRenderer.TestNode;
 
-// helder.app.view's fast refresh (-D hxmc.dev, helder.core.graph.Refresh) across a
+// helder.view's fast refresh (-D hxmc.dev, helder.core.graph.Refresh) across a
 // reload, as HotCheck does for helder.core.dev.Hot: the program runs twice
 // (bun run test dev), once changing its state and writing the snapshot, then
 // started from it (HXMC_DEV_SNAPSHOT):

@@ -8,7 +8,7 @@ import helder.scene.render.Mesh;
 import helder.scene.render.MeshRenderer;
 import helder.scene.render.VertexData;
 import helder.scene.view.SceneRenderer;
-import helder.app.view.*;
+import helder.view.*;
 import helder.core.graph.Graph;
 import helder.core.graph.Signal;
 
