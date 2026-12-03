@@ -38,7 +38,7 @@ const FEATURES = new Set(['Temporal', 'BigInt', 'Intl', 'SharedArrayBuffer', 'At
   'import-defer', 'source-phase-imports', 'regexp-modifiers', 'decorators', 'Proxy', 'Reflect.setPrototypeOf', '__proto__',
   ...(interp ? [] : ['dynamic-import']), 'tail-call-optimization', 'IsHTMLDDA', 'host-gc-required', 'array-grouping', 'Math.sumPrecise',
   'upsert', 'iterator-sequencing', 'joint-iteration', 'immutable-arraybuffer', 'uint8array-base64', 'canonical-tz',
-  'json-parse-with-source', 'Array.fromAsync'])
+  'json-parse-with-source', 'Array.fromAsync', 'await-dictionary'])
 const BUILTINS = '(?:Array|Object|String|Number|Boolean|Math|JSON|Function|Map|Set|Promise|Symbol|RegExp|Date|Error|Iterator|Reflect)'
 const BUILTIN_WRITE = new RegExp(`(?:\\bdelete\\s+${BUILTINS}\\b[.\\[]|(?<![\\w.$])${BUILTINS}(?:\\.prototype)?(?:\\.[\\w$]+|\\[[^\\]]+\\])\\s*(?:[-+*/%&|^]|<<|>>>?|\\*\\*|&&|\\|\\||\\?\\?)?=(?!=))`)
 const FLAGS = new Set(['noStrict', 'raw', 'CanBlockIsFalse', 'CanBlockIsTrue'])
@@ -473,7 +473,7 @@ function report() {
     for (const t of tests) {
       const r = results.get(t.id)
       if (r && r.status !== 'pass' && r.status !== 'skipped' && r.status !== 'wrapper') next[t.id] = true
-      else if (r && r.status === 'pass') delete next[t.id]
+      else if (r && (r.status === 'pass' || r.status === 'skipped' || r.status === 'wrapper')) delete next[t.id]
     }
     const dirs = new Map()
     for (const id of Object.keys(next).sort()) {
@@ -482,8 +482,8 @@ function report() {
     }
     const entries = [...dirs].map(([d, files]) => `\t\t${JSON.stringify(d)}: ${JSON.stringify(files)}`)
     fs.writeFileSync(manifestPath, `{\n\t"schema": 1,\n\t"revision": "${REVISION}",\n\t"pending": {\n${entries.join(',\n')}\n\t}\n}\n`)
-    readme(table)
-    console.log(`BLESS: ${manifestPath}, ${here}/README.md`)
+    if (!filters.length) readme(table)
+    console.log(`BLESS: ${manifestPath}${filters.length ? '' : `, ${here}/README.md`}`)
     return 0
   }
   if (bless) {
@@ -491,12 +491,12 @@ function report() {
     for (const t of tests) {
       const r = results.get(t.id)
       if (r && r.status !== 'pass' && r.status !== 'skipped' && r.status !== 'wrapper') next[t.id] = {pending: `${r.status}: ${r.why}`.slice(0, 200)}
-      else if (r && r.status === 'pass') delete next[t.id]
+      else if (r && (r.status === 'pass' || r.status === 'skipped' || r.status === 'wrapper')) delete next[t.id]
     }
     const entries = Object.keys(next).sort().map(k => `\t\t${JSON.stringify(k)}: ${JSON.stringify(next[k])}`)
     fs.writeFileSync(manifestPath, `{\n\t"schema": 1,\n\t"revision": "${REVISION}",\n\t"cases": {\n${entries.join(',\n')}\n\t}\n}\n`)
-    readme(table)
-    console.log(`BLESS: ${manifestPath}, ${here}/README.md`)
+    if (!filters.length) readme(table)
+    console.log(`BLESS: ${manifestPath}${filters.length ? '' : `, ${here}/README.md`}`)
     return 0
   }
   for (const f of fixed) console.log(`FIXED ${f} (BLESS=1 to require it)`)

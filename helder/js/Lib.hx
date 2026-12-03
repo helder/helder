@@ -1006,8 +1006,9 @@ class Lib {
 	// break, return or throw; a pattern that took what it needed) told by its
 	// return method; after a throw that error stands, not return's
 	public static function close(it:Dynamic, threw:Bool):Void {
-		// (the built-in iterators have no return)
-		if (it == null || same(it, undef()) || Std.isOfType(it, JsIterator)) return;
+		// (the built-in iterators have no return unless one is put on them)
+		if (it == null || same(it, undef())) return;
+		if (Std.isOfType(it, JsIterator) && !(cast it : JsObject).hasOwn("return")) return;
 		if (!threw) {
 			closeNow(it);
 			return;

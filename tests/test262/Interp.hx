@@ -69,6 +69,8 @@ class Interp {
 		Seed.libInstallAll();
 		Eval.install();
 		Modules.install();
+		// (test262 tests intentionally create unhandled rejected promises; never Sys.exit the batch)
+		Promises.report = _ -> {};
 		var batch:{harness:haxe.DynamicAccess<String>, tests:Array<{source:String, includes:Array<String>, negative:Null<{phase:String, type:String}>, async:Bool, flags:Array<String>, path:String}>} = haxe.Json.parse(sys.io.File.getContent(Sys.args()[0]));
 		var g:helder.js.Values.JsObject = Builtins.globals.get("globalThis");
 		g.setOwn("$DONE", Builtins.nativeFunction("$DONE", 1, (_, a, _) -> {
@@ -79,8 +81,9 @@ class Interp {
 		g.setOwn("print", Builtins.nativeFunction("print", 1, (_, a, _) -> Lib.undef()), helder.js.Values.Attr.HIDDEN);
 		// (the built-ins as they were, put back after each test: propertyHelper's verifyProperty deletes what it checks)
 		var restore = Eval.run(RESTORE);
-		// (the global object's own names before any test: a script's vars are not configurable, the restore can't delete them)
+		// (the global object's and Object.prototype's own names before any test: non-configurable ones can't be deleted by JS restore)
 		var before = [for (k in Objects.ownPropertyKeys(g)) k => true];
+		var beforeObj = [for (k in Objects.ownPropertyKeys(Builtins.ObjectProto)) k => true];
 		for (i in 0...batch.tests.length) {
 			var t = batch.tests[i];
 			Sys.println("# " + i);
@@ -89,7 +92,9 @@ class Interp {
 			var negative = t.negative;
 			if (t.flags.indexOf("module") >= 0) {
 				module(i, t.source, t.path, [for (inc in ["assert.js", "sta.js"].concat(t.includes)) batch.harness.get(inc)].join("\n"), negative, t.async);
+				Promises.clearQueues();
 				for (k in Objects.ownPropertyKeys(g)) if (!before.exists(k)) g.removeOwn(k);
+				for (k in Objects.ownPropertyKeys(Builtins.ObjectProto)) if (!beforeObj.exists(k)) Builtins.ObjectProto.removeOwn(k);
 				try Lib.call(restore, Lib.undef(), []) catch (e:Dynamic) Sys.println("! restore: " + describe(e));
 				continue;
 			}
@@ -135,7 +140,9 @@ class Interp {
 			else if (t.async && done != 1) Sys.println("F " + i + " $DONE called " + done + " times");
 			else if (t.async && doneError != null) Sys.println("F " + i + " " + describe(doneError));
 			else Sys.println("P " + i);
+			Promises.clearQueues();
 			for (k in Objects.ownPropertyKeys(g)) if (!before.exists(k)) g.removeOwn(k);
+			for (k in Objects.ownPropertyKeys(Builtins.ObjectProto)) if (!beforeObj.exists(k)) Builtins.ObjectProto.removeOwn(k);
 			g.extensible = true;
 			try Lib.call(restore, Lib.undef(), []) catch (e:Dynamic) Sys.println("! restore: " + describe(e));
 		}

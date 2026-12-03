@@ -100,6 +100,13 @@ class Promises {
 		if (eventHost != null && !draining) eventHost.checkpoint();
 	}
 
+	public static function clearQueues():Void {
+		jobs = [];
+		timers = [];
+		immediates = [];
+		unhandled = [];
+	}
+
 	// ok or fail p's outcome (helder's graph waiting for it: Awaitable)
 	public static function observe(p:JsPromise, ok:Dynamic->Void, fail:Dynamic->Void):Void
 		then(p, host(v -> ok(v)), host(e -> fail(e)), null);
@@ -110,7 +117,7 @@ class Promises {
 		PromiseProto = new JsObject(Builtins.ObjectProto);
 		PromiseProto.setOwn(Symbols.toStringTag, "Promise", Attr.HIDDEN | Attr.READONLY);
 		PromiseCtor = Builtins.nativeFunction("Promise", 1, (_, a, nt) -> {
-			if (nt == undef()) error("TypeError", "Promise constructor cannot be invoked without 'new'");
+			if (same(nt, undef())) error("TypeError", "Promise constructor cannot be invoked without 'new'");
 			var executor = arg(a, 0);
 			if (!isCallable(executor)) error("TypeError", "Promise resolver " + Inspect.inspect(executor) + " is not a function");
 			var p = create(protoFrom(nt, PromiseProto));
@@ -155,7 +162,7 @@ class Promises {
 			return resolveFor(t, value);
 		});
 		PromiseCtor.setOwn("\x00@@species", new Accessor(Builtins.nativeFunction("get [Symbol.species]", 0, (t, _, _) -> t), null), Attr.HIDDEN);
-		for (name in ["all", "allSettled", "any", "race"]) method(PromiseCtor, name, 1, (_, a, _) -> combinator(name, toList(arg(a, 0))));
+		for (name in ["all", "allSettled", "any", "race"]) method(PromiseCtor, name, 1, (t, a, _) -> combinator(name, t, arg(a, 0)));
 		method(Builtins.globals.get("globalThis"), "queueMicrotask", 1, (_, a, _) -> {
 			var f = arg(a, 0);
 			if (!isCallable(f)) error("TypeError", "The \"callback\" argument must be of type function. Received " + Inspect.inspect(f));
@@ -241,7 +248,7 @@ class Promises {
 		if (!isConstructor(ctor)) return error("TypeError", "Promise constructor is not a constructor");
 		var resolveFn:Dynamic = undef(), rejectFn:Dynamic = undef();
 		var executor = Builtins.nativeFunction("", 2, (_, a, _) -> {
-			if (resolveFn != undef() || rejectFn != undef()) return error("TypeError", "Promise executor called twice");
+			if (!same(resolveFn, undef()) || !same(rejectFn, undef())) return error("TypeError", "Promise executor called twice");
 			resolveFn = arg(a, 0);
 			rejectFn = arg(a, 1);
 			return undef();
@@ -253,17 +260,17 @@ class Promises {
 
 	static function species(o:Dynamic):Dynamic {
 		var ctor = get(o, "constructor");
-		if (ctor == undef()) return PromiseCtor;
+		if (same(ctor, undef())) return PromiseCtor;
 		if (!isObject(ctor)) return error("TypeError", "Promise constructor must be an object");
 		var chosen = get(ctor, "\x00@@species");
-		if (chosen == null || chosen == undef()) return PromiseCtor;
+		if (chosen == null || same(chosen, undef())) return PromiseCtor;
 		if (!isConstructor(chosen)) return error("TypeError", "Promise species is not a constructor");
 		return chosen;
 	}
 
 	static function resolveFor(ctor:Dynamic, v:Dynamic):Dynamic {
 		if (!isObject(ctor)) return error("TypeError", "Promise.resolve receiver must be an object");
-		if (Std.isOfType(v, JsPromise) && get(v, "constructor") == ctor) return v;
+		if (Std.isOfType(v, JsPromise) && same(get(v, "constructor"), ctor)) return v;
 		var cap = capability(ctor);
 		call(cap.resolve, undef(), [v]);
 		return cap.promise;
@@ -420,39 +427,100 @@ class Promises {
 		f(arg(a, 0));
 		return undef();});
 
-	static function combinator(name:String, items:Array<Dynamic>):Dynamic {
-		var p = create(PromiseProto);
-		var results:Array<Dynamic> = [for (_ in items) undef()];
-		var remaining = items.length;
-		if (remaining == 0) {
-			if (name == "any") reject(p, aggregate([])); else if (name != "race") resolve(p, array([]));
-			return p;
+	static function combinator(name:String, ctor:Dynamic, iterable:Dynamic):Dynamic {
+		var cap = capability(ctor);
+		var promiseResolve:Dynamic;
+		try {
+			promiseResolve = get(ctor, "resolve");
+			if (!isCallable(promiseResolve)) error("TypeError", "Promise resolve is not a function");
+		} catch (e:Dynamic) {
+			call(cap.reject, undef(), [e]);
+			return cap.promise;
 		}
-		for (i in 0...items.length) {
-			var item = resolved(items[i]);
-			then(item, host(v -> {
-				switch (name) {
-					case "race" | "any": resolve(p, v);
-					case "allSettled":
-						results[i] = object(["status", "value"], ["fulfilled", v]);
-						if (--remaining == 0) resolve(p, array(results));
-					case _:
-						results[i] = v;
-						if (--remaining == 0) resolve(p, array(results));
-				}
-			}), host(e -> {
-				switch (name) {
-					case "allSettled":
-						results[i] = object(["status", "reason"], ["rejected", e]);
-						if (--remaining == 0) resolve(p, array(results));
-					case "any":
-						results[i] = e;
-						if (--remaining == 0) reject(p, aggregate(results));
-					case _: reject(p, e);
-				}
-			}), null);
+		var it:Dynamic;
+		var nextMethod:Dynamic;
+		try {
+			it = iterator(iterable);
+			nextMethod = get(it, "next");
+		} catch (e:Dynamic) {
+			call(cap.reject, undef(), [e]);
+			return cap.promise;
 		}
-		return p;
+		var values:Array<Dynamic> = [];
+		var remaining = 1;
+		var index = 0;
+		var iteratorDone = false;
+		var emptyAny = false;
+		try {
+			while (true) {
+				iteratorDone = true;
+				var r = call(nextMethod, it, []);
+				if (!isObject(r)) error("TypeError", "Iterator result " + Seed.text(r) + " is not an object");
+				if (Seed.truth(get(r, "done"))) break;
+				var nextValue = get(r, "value");
+				iteratorDone = false;
+				if (name == "race") {
+					var nextPromise = call(promiseResolve, ctor, [nextValue]);
+					callMethod(nextPromise, "then", [cap.resolve, cap.reject]);
+				} else {
+					values.push(undef());
+					var nextPromise = call(promiseResolve, ctor, [nextValue]);
+					var idx = index;
+					var called = false;
+					switch (name) {
+						case "all":
+							var onFulfilled = Builtins.nativeFunction("", 1, (_, a, _) -> {
+								if (called) return undef();
+								called = true;
+								values[idx] = arg(a, 0);
+								if (--remaining == 0) call(cap.resolve, undef(), [array(values)]);
+								return undef();
+							});
+							remaining++;
+							callMethod(nextPromise, "then", [onFulfilled, cap.reject]);
+						case "allSettled":
+							var onFulfilled = Builtins.nativeFunction("", 1, (_, a, _) -> {
+								if (called) return undef();
+								called = true;
+								values[idx] = object(["status", "value"], ["fulfilled", arg(a, 0)]);
+								if (--remaining == 0) call(cap.resolve, undef(), [array(values)]);
+								return undef();
+							});
+							var onRejected = Builtins.nativeFunction("", 1, (_, a, _) -> {
+								if (called) return undef();
+								called = true;
+								values[idx] = object(["status", "reason"], ["rejected", arg(a, 0)]);
+								if (--remaining == 0) call(cap.resolve, undef(), [array(values)]);
+								return undef();
+							});
+							remaining++;
+							callMethod(nextPromise, "then", [onFulfilled, onRejected]);
+						case "any":
+							var onRejected = Builtins.nativeFunction("", 1, (_, a, _) -> {
+								if (called) return undef();
+								called = true;
+								values[idx] = arg(a, 0);
+								if (--remaining == 0) call(cap.reject, undef(), [aggregate(values)]);
+								return undef();
+							});
+							remaining++;
+							callMethod(nextPromise, "then", [cap.resolve, onRejected]);
+						case _:
+					}
+					index++;
+				}
+			}
+			if (name != "race" && --remaining == 0) {
+				if (name == "any") emptyAny = true;
+				else call(cap.resolve, undef(), [array(values)]);
+			}
+		} catch (e:Dynamic) {
+			if (!iteratorDone) close(it, true);
+			call(cap.reject, undef(), [e]);
+			return cap.promise;
+		}
+		if (emptyAny) call(cap.reject, undef(), [aggregate(values)]);
+		return cap.promise;
 	}
 
 	static function aggregate(errors:Array<Dynamic>):Dynamic {

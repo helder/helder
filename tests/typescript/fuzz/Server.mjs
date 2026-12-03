@@ -32,7 +32,7 @@ export class Server {
     const socket = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('no connection')), 60000)
       listener.once('connection', s => {clearTimeout(timer); resolve(s)})
-      child.once('exit', code => reject(new Error(`exited with ${code}`)))
+      child.once('exit', code => reject(new Error(`exited with ${code}${server.output ? ': ' + server.output.trim() : ''}`)))
     }).finally(() => listener.close())
     server.#socket = socket
     socket.on('data', d => {
