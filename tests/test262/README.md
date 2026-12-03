@@ -89,7 +89,7 @@ Still out: what the runtime leaves out as above. The gate is manifest-interp.jso
 | language/directive-prologue | 62 | 62 | 100.0% | 0 | 0 |
 | language/eval-code | 337 | 345 | 97.7% | 0 | 2 |
 | language/export | 3 | 3 | 100.0% | 0 | 0 |
-| language/expressions | 10134 | 10504 | 96.5% | 0 | 652 |
+| language/expressions | 10142 | 10504 | 96.6% | 0 | 652 |
 | language/function-code | 214 | 217 | 98.6% | 0 | 0 |
 | language/future-reserved-words | 55 | 55 | 100.0% | 0 | 0 |
 | language/global-code | 28 | 29 | 96.6% | 0 | 13 |
@@ -108,5 +108,5 @@ Still out: what the runtime leaves out as above. The gate is manifest-interp.jso
 | language/statements | 9011 | 9143 | 98.6% | 0 | 256 |
 | language/types | 109 | 109 | 100.0% | 0 | 4 |
 | language/white-space | 65 | 67 | 97.0% | 0 | 0 |
-| all | 30335 | 32003 | 94.8% | | |
+| all | 30343 | 32003 | 94.8% | | |
 <!-- /interp-counts -->

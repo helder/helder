@@ -133,6 +133,8 @@ class Strings {
 			var count = toIntegerOrInfinity(first);
 			if (count < 0 || !Math.isFinite(count)) error("RangeError", "Invalid count value: " + Seed.text(first));
 			if (count * s.length > 536870888) error("RangeError", "Invalid string length");
+			// (nothing to repeat: not 2^31 empty appends)
+			if (s.length == 0 || count == 0) return "";
 			var b = new StringBuf();
 			var i:Float = 0;
 			while (i < count) {
