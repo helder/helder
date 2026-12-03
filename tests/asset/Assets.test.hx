@@ -3,7 +3,7 @@ package asset;
 import haxe.io.Bytes;
 import helder.core.async.Async;
 import helder.app.asset.Asset;
-import helder.app.asset.Assets;
+import helder.web.assets.Assets;
 import helder.web.image.Image;
 import helder.tools.test.Test;
 import helder.core.graph.Graph.*;

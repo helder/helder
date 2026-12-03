@@ -1,5 +1,8 @@
 package helder.app.asset;
 
+import helder.web.assets.Assets;
+import helder.web.assets.Files;
+
 import helder.engine.text.FontFile;
 import helder.engine.text.SystemFonts;
 
@@ -12,7 +15,7 @@ class FontAsset {
 	static final added = new Map<String, Bool>();
 
 	public static function load(key:String, ?file:String):Asset<FontFile>
-		return Assets.handle("font", key, _ -> {
+		return AssetHandles.handle("font", key, _ -> {
 			helder.engine.text.Woff.use();
 			var bytes = Files.read(key, file);
 			var face = if (added.exists(key)) FontFile.parse(bytes) else {

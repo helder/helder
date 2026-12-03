@@ -33,7 +33,7 @@ class Stages {
 	// one frame of seconds
 	public function frame(seconds:Float) {
 		// (loads in flight advanced first: helder.app.asset's Asset)
-		helder.app.asset.Assets.poll();
+		helder.web.assets.Assets.poll();
 		// (gamepads read once a frame, before the Input stage, when the program
 		// enabled them: InputMap see them)
 		helder.app.os.Gamepads.poll();

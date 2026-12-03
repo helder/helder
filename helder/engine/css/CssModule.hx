@@ -198,13 +198,10 @@ class CssModule {
 			var dev = FileSystem.fullPath(m.file).split("\\").join("/");
 			var text = sys.io.File.getContent(m.file);
 			var lines = CssScope.signature(m);
-			var marker = helder.app.asset.AssetMacro.key(key, false);
+			var marker = helder.web.assets.AssetMacro.key(key, false);
 			installs.push(macro {
 				helder.engine.css.CssModule.remember($v{m.file}, $v{text});
-				helder.app.asset.Assets.handle("css", $marker, _ -> helder.app.asset.Files.read($marker, $v{dev}), (_, fresh) -> {
-					helder.engine.css.CssModule.reload($v{m.key}, $v{m.file}, $v{root}, $v{lines}, fresh.toString());
-					fresh;
-				}, () -> haxe.io.Bytes.ofString($v{text}));
+				helder.web.assets.Assets.reloadable($marker, _ -> helder.web.assets.Files.read($marker, $v{dev}), fresh -> helder.engine.css.CssModule.reload($v{m.key}, $v{m.file}, $v{root}, $v{lines}, fresh.toString()));
 			});
 		}
 		var c = macro class $name {

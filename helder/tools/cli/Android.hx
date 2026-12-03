@@ -76,7 +76,7 @@ class Android {
 		var c = classes(apk);
 		var release = dev ? null : releaseSigner(e.config, e.root);
 		var key = release ?? Apk.debugSigner(debugKey(e));
-		var assets = dev ? [] : [for (a in AssetStep.assets(lib)) {name: helder.app.asset.AssetPath.bundled(a.key), data: File.getBytes(a.file)}];
+		var assets = dev ? [] : [for (a in AssetStep.assets(lib)) {name: helder.web.assets.AssetPath.bundled(a.key), data: File.getBytes(a.file)}];
 		var o = options(e, c, dev, release == null);
 		o.libraries = libraries(c, o.id);
 		File.saveBytes(apk, Apk.write(File.getBytes(lib), e.target, dexOf(c, o), c.views, o, key, assets));
@@ -191,7 +191,7 @@ class Android {
 			last = r;
 		}
 		var c = libs[0].classes;
-		var assets = [for (a in AssetStep.assets(libs[0].lib)) {name: helder.app.asset.AssetPath.bundled(a.key), data: File.getBytes(a.file)}];
+		var assets = [for (a in AssetStep.assets(libs[0].lib)) {name: helder.web.assets.AssetPath.bundled(a.key), data: File.getBytes(a.file)}];
 		var o = options(e, c, false, false);
 		o.libraries = libraries(c, o.id);
 		var r = resources(e.config, e.root, o.id, c.views);

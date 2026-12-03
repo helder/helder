@@ -8,7 +8,7 @@ import haxe.io.Path;
 import helder.core.async.*;
 import helder.web.async.http.Http;
 import helder.web.async.http.WebSocket;
-import helder.app.asset.AssetPath;
+import helder.web.assets.AssetPath;
 import helder.tools.cli.BuildCommand.Lines;
 import helder.tools.cli.Compiler.CompileServer;
 import sys.FileSystem;

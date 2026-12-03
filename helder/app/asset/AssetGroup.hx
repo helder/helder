@@ -1,5 +1,7 @@
 package helder.app.asset;
 
+import helder.web.assets.Assets;
+
 import helder.app.asset.Asset.AssetError;
 import helder.core.graph.Node;
 

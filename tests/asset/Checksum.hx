@@ -21,7 +21,7 @@ class Checksum {
 			var img = Asset.image("files/pixels.png").load();
 			Sys.println('asset: files/pixels.png ${img.width}x${img.height}, pixels crc ${hex(haxe.crypto.Crc32.make(img.pixels))}');
 			// (desktop: the executable's resources, the files it uses only)
-			var built = helder.app.asset.Assets.bundled();
+			var built = helder.web.assets.Assets.bundled();
 			if (built != null) Sys.println("asset: built in " + built.join(","));
 		});
 	}

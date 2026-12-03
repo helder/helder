@@ -1,4 +1,4 @@
-package helder.app.asset;
+package helder.web.assets;
 
 import haxe.io.Bytes;
 #if (target.name == "hxmc")
@@ -34,7 +34,7 @@ class Files {
 		var path = AssetPath.bundled(key);
 		return try sys.io.File.getBytes(path) catch (_:Dynamic) {
 			try sys.io.File.getBytes(haxe.io.Path.join([haxe.io.Path.directory(Sys.programPath()), path]))
-			catch (_:Dynamic) throw 'helder.app.asset: $key not fetched before main (browser.mjs\'s assets option: <module>.assets.json)';
+			catch (_:Dynamic) throw 'helder.web.assets: $key not fetched before main (browser.mjs\'s assets option: <module>.assets.json)';
 		};
 		#else
 		return bundleBytes(key);
@@ -100,7 +100,7 @@ class Files {
 	@:hxmc.unsafe(gc) static function bundleBytes(key:String):Bytes {
 		#if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
 		var dir = haxe.io.Path.directory(Sys.programPath());
-		return try sys.io.File.getBytes(dir + "/" + AssetPath.bundled(key)) catch (e:Dynamic) throw 'helder.app.asset: $key not in the app ($dir)';
+		return try sys.io.File.getBytes(dir + "/" + AssetPath.bundled(key)) catch (e:Dynamic) throw 'helder.web.assets: $key not in the app ($dir)';
 		#elseif (hxmc.target == "wasm32-wasi")
 		return sys.io.File.getBytes(AssetPath.bundled(key));
 		#else
@@ -119,14 +119,14 @@ class Files {
 	@:hxmc.unsafe(gc) static function mapped(key:String, f:(Ptr, Int) -> Void) {
 		var a = helder.platform.android.Activity.activity;
 		var m = a.isNull() ? Ptr.nil() : Mem.getPtr(a, 64); // ANativeActivity.assetManager
-		if (m.isNull()) throw 'helder.app.asset: $key: no activity (Android\'s assets come with it)';
+		if (m.isNull()) throw 'helder.web.assets: $key: no activity (Android\'s assets come with it)';
 		var asset = Arena.scopedValue(ar -> AssetManager.AAssetManager_open(m, ar.cstring(key), 3));
-		if (asset.isNull()) throw 'helder.app.asset: $key not in the APK (assets/$key)';
+		if (asset.isNull()) throw 'helder.web.assets: $key not in the APK (assets/$key)';
 		var n = AssetManager.AAsset_getLength(asset);
 		var p = AssetManager.AAsset_getBuffer(asset);
 		if (p.isNull()) {
 			AssetManager.AAsset_close(asset);
-			throw 'helder.app.asset: $key: not mapped';
+			throw 'helder.web.assets: $key: not mapped';
 		}
 		f(p, n);
 		AssetManager.AAsset_close(asset);
@@ -149,7 +149,7 @@ class Files {
 			index = ix;
 		}
 		var i = ix.get(Bundle.PREFIX + key);
-		if (i == null) throw 'helder.app.asset: $key not in this build (is it named by code that is left after dead code elimination?)';
+		if (i == null) throw 'helder.web.assets: $key not in this build (is it named by code that is left after dead code elimination?)';
 		var t = Mem.sym("hxmc_resources");
 		var p = t.add(Mem.getI32(t, 8 * i)), n = Mem.getI32(t, 8 * i + 4), h = 0;
 		while (h < n && Mem.getU8(p, h) != 1)
@@ -168,7 +168,7 @@ class Files {
 		if (at == null || at.indexOf(":") < 0) return bundleBytes(key);
 		var fd = hxmc.NativeNet.socket();
 		if (fd < 0 || hxmc.NativeNet.connect(fd, new sys.net.Host(at.substr(0, at.lastIndexOf(":"))).ip, Std.parseInt(at.substr(at.lastIndexOf(":") + 1)) ?? 0) < 0)
-			throw 'helder.app.asset: $key: no dev server at $at';
+			throw 'helder.web.assets: $key: no dev server at $at';
 		hxmc.NativeNet.setBlocking(fd, true);
 		var req = Bytes.ofString("asset " + key + "\n");
 		hxmc.NativeNet.send(fd, req, 0, req.length);
@@ -181,12 +181,12 @@ class Files {
 		hxmc.NativeNet.close(fd);
 		// (the reply: "ok\n" then the bytes, or "missing\n")
 		var b = out.getBytes();
-		if (b.length < 3 || b.getString(0, 3) != "ok\n") throw 'helder.app.asset: $key: helder dev has no such file';
+		if (b.length < 3 || b.getString(0, 3) != "ok\n") throw 'helder.web.assets: $key: helder dev has no such file';
 		return b.sub(3, b.length - 3);
 		#elseif (hxmc.target == "wasm32-wasi")
 		return sys.io.File.getBytes(AssetPath.bundled(key));
 		#else
-		return try sys.io.File.getBytes(file) catch (e:Dynamic) throw 'helder.app.asset: $file: $e';
+		return try sys.io.File.getBytes(file) catch (e:Dynamic) throw 'helder.web.assets: $file: $e';
 		#end
 	}
 	#end

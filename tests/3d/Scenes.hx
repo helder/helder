@@ -3,7 +3,7 @@ import helder.gfx.*;
 import helder.core.*;
 import helder.core.math.Vec3;
 import helder.core.Embed;
-import helder.app.asset.Assets;
+import helder.web.assets.Assets;
 import helder.scene.*;
 import helder.scene.gltf.*;
 import helder.scene.render.*;

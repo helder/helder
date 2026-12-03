@@ -1,4 +1,4 @@
-package helder.app.asset;
+package helder.web.assets;
 
 import haxe.io.Bytes;
 

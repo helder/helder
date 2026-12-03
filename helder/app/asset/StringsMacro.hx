@@ -1,5 +1,8 @@
 package helder.app.asset;
 
+import helder.web.assets.Bundle;
+import helder.web.assets.AssetMacro;
+
 #if macro
 import haxe.macro.Context;
 import haxe.macro.Expr;

@@ -1,4 +1,4 @@
-package helder.app.asset;
+package helder.web.assets;
 
 #if macro
 import haxe.io.Path;
@@ -19,18 +19,6 @@ using StringTools;
 // the compiler's is registered, and nothing but files is read: a module
 // naming assets stays in the module cache.
 class AssetMacro {
-	public static function handle(path:String, kind:String):Expr {
-		var f = find(path, kind);
-		bundle(path, f, false);
-		var loader = switch kind {
-			case "image": macro helder.app.asset.ImageAsset.load;
-			case "font": macro helder.app.asset.FontAsset.load;
-			case "sound": macro helder.app.asset.BytesAsset.sound;
-			case _: macro helder.app.asset.BytesAsset.load;
-		}
-		return macro @:pos(Context.currentPos()) $loader(${key(path, false)}, $v{devPath(f)});
-	}
-
 	public static function embed(path:String):Expr
 		return helder.core.Embed.of(find(path, "embed"));
 
@@ -38,7 +26,7 @@ class AssetMacro {
 	// has while the code naming it is there; sync: read before main), the
 	// key taken from it
 	public static function key(path:String, sync:Bool):Expr
-		return macro helder.app.asset.Assets.key($v{Bundle.MARK + (sync ? "now:" : "key:") + path + "\x01"});
+		return macro helder.web.assets.Assets.key($v{Bundle.MARK + (sync ? "now:" : "key:") + path + "\x01"});
 
 	// what the build itself takes of file: on desktop (not in dev builds) its
 	// bytes a resource of the executable, after a header naming it, unless

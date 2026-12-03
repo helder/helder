@@ -1,69 +1,55 @@
-package helder.app.asset;
+package helder.web.assets;
 
 import helder.core.async.Async;
 import helder.core.async.Node.Body;
 
-// The program's assets: one handle per kind and path (Asset.image("a.png")
-// twice is one load), each loaded by a task on the main thread's loop.
-// Each kind's module (ImageAsset, FontAsset, BytesAsset, helder.scene's
-// Model) gives its loader and how a reload's value takes the old one's
-// place (swap: the old object changed in place and kept, or the new one).
-// What else moves on: loads polled by a program (track).
+// The program's files as it loads them (Files: from the bundle, or from
+// disk under helder dev): how far each one's load is, a change helder dev
+// sends (each key's reloads), what follows the loads (watch), and loads
+// polled by a program (track). The handles of each kind are app's
+// (helder.app.asset.AssetHandles: Asset.image("a.png") twice is one load);
+// a CSS module's sheet reloads through reloadable alone.
 class Assets {
-	static final handles = new Map<String, Asset<Dynamic>>();
 	static final reloads = new Map<String, Array<Void->Void>>();
 	static final pending:Array<Void->Bool> = [];
-	// (the handles of each key, of every kind: told how far its file is)
-	static final keyed = new Map<String, Array<Asset<Dynamic>>>();
+	// (what follows each key's load: its handles, told how far its file is)
+	static final progress = new Map<String, Array<(loaded:Int, total:Int) -> Void>>();
 	// (what follows the loads: AssetGroups)
 	static final watchers:Array<Void->Void> = [];
 
-	// the handle of key's asset of a kind, its load started when it is made
-	// (load: the value from the bundle, or from disk under helder dev)
-	@:noCompletion public static function handle<T>(kind:String, key:String, load:Body<T>, swap:(old:T, fresh:T) -> T, ?initial:Void->T):Asset<T> {
-		var id = kind + ":" + key;
-		var h:Null<Asset<T>> = cast handles.get(id);
-		if (h != null) return h;
-		var first = initial == null ? null : initial();
-		var a = new Asset<T>(key);
-		handles.set(id, a);
-		var same = keyed.get(key);
-		if (same == null) keyed.set(key, same = []);
-		same.push(cast a);
-		if (first == null) start(a, load, null) else a.resolve(first);
-		#if hxmc.dev
-		// (a change helder dev sends: loaded again, put behind the same handle)
-		var list = reloads.get(key);
-		if (list == null) reloads.set(key, list = []);
-		list.push(() -> start(a, load, swap));
-		DevAssets.listen();
-		#end
-		return a;
+	// f told how far key's file is, each time it is read (Files.read)
+	@:noCompletion public static function onProgress(key:String, f:(loaded:Int, total:Int) -> Void) {
+		var list = progress.get(key);
+		if (list == null) progress.set(key, list = []);
+		list.push(f);
 	}
 
-	static function start<T>(a:Asset<T>, load:Body<T>, swap:Null<(old:T, fresh:T) -> T>) {
-		if (swap != null) a.refresh(true);
-		Async.launch(load).onCompletion((v, e) -> {
-			if (e != null || v == null) {
-				var why = e?.message ?? "nothing loaded";
-				// (a reload that failed: the last value stays)
-				if (swap != null) {
-					DevAssets.log('${a.key} not reloaded: $why');
-					a.refresh(false);
-				} else a.fail(why);
-				return;
+	// f run when helder dev sends a change of key's file (dev builds only)
+	@:noCompletion public static function onReload(key:String, f:Void->Void) {
+		#if hxmc.dev
+		var list = reloads.get(key);
+		if (list == null) reloads.set(key, list = []);
+		list.push(f);
+		DevAssets.listen();
+		#end
+	}
+
+	// key's file loaded again when helder dev sends a change, given to apply
+	// (a CSS module's sheet); nothing outside dev builds
+	@:noCompletion public static function reloadable(key:String, load:Body<haxe.io.Bytes>, apply:haxe.io.Bytes->Void) {
+		onReload(key, () -> Async.launch(load).onCompletion((v, e) -> {
+			if (e != null || v == null) DevAssets.log('$key not reloaded: ${e?.message ?? "nothing loaded"}') else {
+				apply(v);
+				DevAssets.log('$key reloaded');
 			}
-			var old = a.peek();
-			a.resolve(swap != null && old != null ? swap(old, v) : v);
-			if (swap != null) DevAssets.log('${a.key} reloaded');
-		});
+		}));
 	}
 
 	// how much of key's file is here (Files.read's): its handles told
 	@:noCompletion public static function progressed(key:String, loaded:Int, total:Int) {
-		var same = keyed.get(key);
-		if (same != null) for (a in same)
-			a.progressed(loaded, total);
+		var list = progress.get(key);
+		if (list != null) for (f in list)
+			f(loaded, total);
 	}
 
 	// f run after each change to a load (bytes arrived, a value, a
@@ -128,8 +114,8 @@ class Assets {
 // web the page's, from its WebSocket, which calls the module), in dev
 // builds only
 @:noCompletion class DevAssets {
-	public static function log(s:String)
-		Sys.stderr().writeString("helder.app.asset: " + s + "\n");
+	@:noCompletion public static function log(s:String)
+		Sys.stderr().writeString("helder.web.assets: " + s + "\n");
 
 	#if hxmc.dev
 	static var listening = false;

@@ -101,7 +101,7 @@ class Model<N, M, A, C> {
 	// (Model.of(path, Lazy)'s loader)
 	@:noCompletion public static function asset<N, M, A, C>(key:String, file:Null<String>, nodes:N, meshes:M, materials:A, animations:C,
 			?physical:Map<Int, MaterialShader>):helder.app.asset.Asset<Model<N, M, A, C>>
-		return helder.app.asset.Assets.handle("model", key, _ -> new Model(helder.app.asset.Files.read(key, file), nodes, meshes, materials, animations, physical), (old, fresh) -> {
+		return helder.app.asset.AssetHandles.handle("model", key, _ -> new Model(helder.web.assets.Files.read(key, file), nodes, meshes, materials, animations, physical), (old, fresh) -> {
 			old.replace(fresh);
 			old;
 		});
@@ -124,24 +124,24 @@ class Model<N, M, A, C> {
 			case _: Context.error("Model.of: the mode is Lazy", mode.pos);
 		}
 		if (lazy) {
-			var file = helder.app.asset.AssetMacro.find(path, "model");
-			helder.app.asset.AssetMacro.bundle(path, file, false);
+			var file = helder.web.assets.AssetMacro.find(path, "model");
+			helder.web.assets.AssetMacro.bundle(path, file, false);
 			// (its names typed from the file: a change to it types the module again)
 			Context.registerModuleDependency(Context.getLocalModule(), file);
 			var n = names(sys.io.File.getBytes(file), path, Context.currentPos());
-			var made = macro @:pos(Context.currentPos()) helder.scene.render.Model.asset(${helder.app.asset.AssetMacro.key(path, false)},
-				$v{helder.app.asset.AssetMacro.devPath(file)}, ${n.nodes}, ${n.meshes}, ${n.materials}, ${n.animations}, ${n.physical});
+			var made = macro @:pos(Context.currentPos()) helder.scene.render.Model.asset(${helder.web.assets.AssetMacro.key(path, false)},
+				$v{helder.web.assets.AssetMacro.devPath(file)}, ${n.nodes}, ${n.meshes}, ${n.materials}, ${n.animations}, ${n.physical});
 			// (its extensions read when it has some: GltfExtensions)
 			return n.physical.expr.match(EConst(CIdent("null"))) ? made : macro {
 				helder.scene.gltf.GltfExtensions.install();
 				$made;
 			};
 		}
-		var file = helder.app.asset.AssetMacro.find(path, "model");
-		helder.app.asset.AssetMacro.bundle(path, file, true);
+		var file = helder.web.assets.AssetMacro.find(path, "model");
+		helder.web.assets.AssetMacro.bundle(path, file, true);
 		Context.registerModuleDependency(Context.getLocalModule(), file);
 		var n = names(sys.io.File.getBytes(file), path, Context.currentPos());
-		var read = macro helder.app.asset.Files.readNow(${helder.app.asset.AssetMacro.key(path, true)}, $v{helder.app.asset.AssetMacro.devPath(file)});
+		var read = macro helder.web.assets.Files.readNow(${helder.web.assets.AssetMacro.key(path, true)}, $v{helder.web.assets.AssetMacro.devPath(file)});
 		var made = macro new helder.scene.render.Model($read, ${n.nodes}, ${n.meshes}, ${n.materials}, ${n.animations}, ${n.physical});
 		// (its extensions read when it has some: GltfExtensions)
 		return n.physical.expr.match(EConst(CIdent("null"))) ? made : macro {

@@ -1,6 +1,7 @@
 package helder.app.asset;
 
 #if macro
+import helder.web.assets.AssetMacro;
 import haxe.macro.Expr;
 import helder.core.compiler.HaxeAdapter;
 import helder.core.compiler.Kernel;
@@ -26,8 +27,22 @@ class AssetDefinition implements Definition<HaxeAdapter, Expr> {
 		return switch kind {
 			case "strings": StringsMacro.make(path);
 			case "embed": AssetMacro.embed(path);
-			case k: AssetMacro.handle(path, k);
+			case k: handle(path, k);
 		}
+	}
+
+	// a typed asset's handle (Asset.image, font, sound, bytes): the file found
+	// and bundled, its kind's loader called with its key
+	static function handle(path:String, kind:String):Expr {
+		var f = AssetMacro.find(path, kind);
+		AssetMacro.bundle(path, f, false);
+		var loader = switch kind {
+			case "image": macro helder.app.asset.ImageAsset.load;
+			case "font": macro helder.app.asset.FontAsset.load;
+			case "sound": macro helder.app.asset.BytesAsset.sound;
+			case _: macro helder.app.asset.BytesAsset.load;
+		}
+		return macro @:pos(haxe.macro.Context.currentPos()) $loader(${AssetMacro.key(path, false)}, $v{AssetMacro.devPath(f)});
 	}
 
 	// (the forwarders': Asset's @:definition macros)
