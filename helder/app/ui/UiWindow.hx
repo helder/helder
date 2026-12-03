@@ -18,7 +18,7 @@ import helder.core.Color;
 import helder.gfx.ColorTarget.ClearValue;
 import helder.core.math.Vec4;
 import helder.app.os.App;
-import helder.app.os.Event as OsEvent;
+import helder.core.input.Event as OsEvent;
 import helder.core.graph.Graph;
 import helder.app.view.Render;
 import hxmc.Platform;
@@ -313,7 +313,7 @@ class UiWindow {
 	function syncScroll() {
 		if (scrolls == null && !scrollsMade) {
 			scrollsMade = true;
-			scrolls = helder.engine.ui.scroll.NativeScroll.NativeScrolls.make(window, page);
+			scrolls = NativeScrolls.make(window, page);
 		}
 		if (scrolls != null) scrolls.update();
 	}
@@ -325,7 +325,7 @@ class UiWindow {
 	inline function textInput()
 		texts.send(window, page, scale);
 
-	final texts = new helder.engine.ui.text.TextInput();
+	final texts = new helder.app.ui.TextInput();
 
 	var filled = 0;
 

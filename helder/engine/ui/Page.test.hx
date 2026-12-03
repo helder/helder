@@ -113,7 +113,7 @@ function tests() {
 			// (a scroll past what is laid out: laid out to there, not stopped at the cut)
 			page.scrollTo(0, 20000);
 			equals(page.scrollY, 20000.0);
-			var tasks = helder.app.os.App.tasks, t0 = haxe.Timer.stamp();
+			var tasks = helder.core.async.Idle.tasks, t0 = haxe.Timer.stamp();
 			while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
 				for (f in tasks.copy()) if (!f()) tasks.remove(f);
 			equals(page.view.partial, false);
@@ -158,7 +158,7 @@ function tests() {
 			f.textContent = "b";
 			page.update();
 			equals([page.view.tree == tree, page.view.tree.partial], [true, true]);
-			var tasks = helder.app.os.App.tasks, t0 = haxe.Timer.stamp();
+			var tasks = helder.core.async.Idle.tasks, t0 = haxe.Timer.stamp();
 			while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
 				for (t in tasks.copy()) if (!t()) tasks.remove(t);
 			equals(page.view.boxesOf(f.firstChild)[0].text, "b");
@@ -172,7 +172,7 @@ function tests() {
 			page.document.body.innerHTML = [for (k in 0...8000) '<p>paragraph $k, words enough to wrap at another width</p>'].join("");
 			page.update();
 			function whole() {
-				var tasks = helder.app.os.App.tasks, t0 = haxe.Timer.stamp();
+				var tasks = helder.core.async.Idle.tasks, t0 = haxe.Timer.stamp();
 				while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
 					for (t in tasks.copy()) if (!t()) tasks.remove(t);
 			}
@@ -192,7 +192,7 @@ function tests() {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = [for (k in 0...30000) '<p>paragraph $k</p>'].join("");
 			page.update();
-			var tasks = helder.app.os.App.tasks, t0 = haxe.Timer.stamp();
+			var tasks = helder.core.async.Idle.tasks, t0 = haxe.Timer.stamp();
 			while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
 				for (f in tasks.copy()) if (!f()) tasks.remove(f);
 			equals(page.view.partial, false);
@@ -850,7 +850,7 @@ function tests() {
 			page.textInput("ce");
 			page.replaceText(0, 1, "N");
 			page.selectText(1, 2);
-			var k = helder.engine.ui.text.TextInput.kindOf(input, false);
+			var k = helder.app.ui.TextInput.kindOf(input, false);
 			equals([events.join(" "), input.value, input.selectionStart + "-" + input.selectionEnd, k.keyboard, k.enter, Std.string(k.autocorrect)],
 				["compositionstart: compositionupdate:ni compositionupdate:\u306B compositionend:\u306B", "Nce", "1-2", "email", "send", "false"]);
 		});
@@ -1045,7 +1045,7 @@ function tests() {
 			doc.head.append(style);
 			doc.body.append(doc.createElement("div"));
 			page.update();
-			var e = new helder.app.os.Event();
+			var e = new helder.core.input.Event();
 			e.kind = Scroll;
 			e.x = 50;
 			e.y = 50;
@@ -1146,7 +1146,7 @@ function tests() {
 				seen.push('$y: ${c.ys.indexOf(0) >= 0} ${c.texts.length > 0}');
 			}
 			for (y in [0.0, 1500, 3000, 20000]) at(y);
-			var tasks = helder.app.os.App.tasks, t0 = haxe.Timer.stamp();
+			var tasks = helder.core.async.Idle.tasks, t0 = haxe.Timer.stamp();
 			while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
 				for (t in tasks.copy()) if (!t()) tasks.remove(t);
 			for (y in [3000.0, 200000, 600000, 0]) at(y);

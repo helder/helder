@@ -1,7 +1,7 @@
 package helder.platform.linux.wayland;
 
-import helder.app.os.EventKind;
-import helder.app.os.Event;
+import helder.core.input.EventKind;
+import helder.core.input.Event;
 import helder.platform.linux.wayland.protocol.TextInputUnstableV3Protocol;
 import hxmc.unsafe.*;
 

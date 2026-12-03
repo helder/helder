@@ -9,8 +9,6 @@ export * from './dev/Script.hx';
 export * from './os/App.hx';
 export * from './os/Biometrics.hx';
 export * from './os/DeviceInfo.hx';
-export * from './os/Event.hx';
-export * from './os/EventKind.hx';
 export * from './os/Folders.hx';
 export * from './os/Format.hx';
 export * from './os/Location.hx';

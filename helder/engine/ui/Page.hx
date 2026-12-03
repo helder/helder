@@ -315,7 +315,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	}
 
 	// (a slice more of it between frames, about SLICE ms, until it is whole, before a scroll gets there; between
-	// the loop's turns too (helder.app.os.App.tasks), so that it is laid out to its end whether frames are drawn or not)
+	// the loop's turns too (helder.core.async.Idle.tasks), so that it is laid out to its end whether frames are drawn or not)
 	function slice() {
 		if (!view.partial) return;
 		queue();
@@ -342,7 +342,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	function queue() {
 		if (queued) return;
 		queued = true;
-		helder.app.os.App.tasks.push(() -> {
+		helder.core.async.Idle.tasks.push(() -> {
 			if (!view.partial || pages.indexOf(this) < 0) return queued = false;
 			// (a frame's slice just now: none more in its turn; none while a scroll is in flight, its frames' time: what
 			// it shows laid out as it comes, uncover)
@@ -1632,7 +1632,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		requestFrame();
 	}
 
-	// the focused text field's text input (helder.engine.ui.text.TextInput's): its caret in the window, its text and
+	// the focused text field's text input (helder.app.ui.TextInput's): its caret in the window, its text and
 	// selection, whether it has lines; null when none has the focus
 	public function textField():Null<{element:Element, caret:{x:Float, y:Float, width:Float, height:Float}, text:String, start:Int, end:Int, multiline:Bool}> {
 		var f = field(), s = f == null ? null : f.textState(), r = textCaret();

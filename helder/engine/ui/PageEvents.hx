@@ -1,6 +1,6 @@
 package helder.engine.ui;
 
-import helder.app.os.Event as OsEvent;
+import helder.core.input.Event as OsEvent;
 
 // A window's input events to its Page (UiWindow's, a test's): the pointer,
 // the wheel, the keys and text, in its points (k pixels a point).

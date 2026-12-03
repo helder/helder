@@ -4,7 +4,7 @@ import helder.core.geom.Edges;
 import helder.core.geom.Rect;
 import helder.core.input.TextKind;
 import helder.core.input.Cursor;
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.gfx.Surface;
 
 #if (!helder.os || helder.os == "android")
@@ -43,7 +43,7 @@ import hxmc.Platform;
 // same); on Linux with WAYLAND_DISPLAY set, Wayland's
 // (helder.platform.linux.wayland.WaylandWindow; X11 where it cannot connect, or HELDER_X11=1).
 @:typescript
-class Window {
+class Window implements helder.core.input.Source {
 	@:typescript public final surface:Surface;
 	// its title bar's text (the browser: the page's title)
 	@:typescript public var title(default, set):String;
@@ -261,7 +261,7 @@ class Window {
 
 	// (e routed by its window's compositor, or the program's)
 	@:noCompletion public static function routed(e:Event) {
-		var w = e.window;
+		var w:Null<Window> = cast e.window;
 		if (w != null && w.route != null) w.route(e) else e.routed = e.gesture = 0;
 	}
 
@@ -588,7 +588,7 @@ class Window {
 		{};
 	}
 
-	// The one call a page makes for text typed at it (helder.engine.ui.text.TextInput):
+	// The one call a page makes for text typed at it (helder.app.ui.TextInput):
 	// on, a field focused: its caret (pixels from the top left), the text
 	// around it and its selection (UTF-16 indices), what it takes; off, none.
 	// Each part given only as it changes: textKind, startTextInput,

@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core.input;
 
 // A pointer's last change (Pointer.phase): None before its first, then
 // Down, Move, Up or Cancel (the system took it: a call, a system gesture,

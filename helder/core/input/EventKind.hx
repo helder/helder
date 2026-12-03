@@ -1,4 +1,4 @@
-package helder.app.os;
+package helder.core.input;
 
 @:typescript
 enum abstract EventKind(String) {

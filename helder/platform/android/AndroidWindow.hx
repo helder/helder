@@ -2,15 +2,15 @@ package helder.platform.android;
 
 import helder.app.os.App;
 import helder.app.os.AppAudio;
-import helder.app.os.EventKind;
+import helder.core.input.EventKind;
 import helder.core.input.Mods;
-import helder.app.os.Pointer;
+import helder.core.input.Pointer;
 import helder.core.input.PointerType;
 import helder.app.os.Pointers;
 import helder.gfx.Surface;
 import helder.core.input.TextKind;
 import helder.app.os.Window;
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.platform.android.Native;
 import hxmc.Platform;
 import hxmc.unsafe.*;

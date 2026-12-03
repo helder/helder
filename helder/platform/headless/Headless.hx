@@ -4,7 +4,7 @@ import helder.core.input.Mods;
 import haxe.io.Bytes;
 import helder.platform.headless.Inspector;
 import helder.platform.headless.Script;
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.gfx.Surface;
 import helder.platform.headless.HeadlessWindow;
 

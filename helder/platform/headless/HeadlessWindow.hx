@@ -1,6 +1,6 @@
 package helder.platform.headless;
 
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.gfx.Surface;
 import helder.app.os.Window;
 

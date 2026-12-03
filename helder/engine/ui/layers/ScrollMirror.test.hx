@@ -1,6 +1,6 @@
 package helder.engine.ui.layers;
 
-import helder.app.os.Event as OsEvent;
+import helder.core.input.Event as OsEvent;
 import helder.tools.test.Gen;
 import helder.tools.test.Test;
 

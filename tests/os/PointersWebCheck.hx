@@ -1,5 +1,5 @@
 import helder.app.os.*;
-import helder.app.os.Event;
+import helder.core.input.Event;
 
 // helder.app.os's pointers in a browser (`bun run test touch-web`:
 // pointers-web.mjs, wasm32-wasi in headless Chromium): every event a line

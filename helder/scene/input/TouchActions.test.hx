@@ -1,6 +1,6 @@
 package helder.scene.input;
 
-import helder.app.os.Pointer;
+import helder.core.input.Pointer;
 import helder.app.os.Pointers;
 import helder.tools.test.Test;
 
@@ -95,7 +95,7 @@ function tests() {
 			a.step();
 			assert(!a.held("fire"));
 			// (and the keyboard drives the same action)
-			var e = new helder.app.os.Event();
+			var e = new helder.core.input.Event();
 			e.kind = KeyDown;
 			e.key = 0x20;
 			a.event(e);

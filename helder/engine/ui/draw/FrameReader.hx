@@ -5,7 +5,6 @@ import helder.core.Color;
 import helder.web.image.Image;
 import helder.engine.text.FontFile;
 import helder.engine.ui.*;
-import helder.app.ui.*;
 import helder.engine.ui.Paint.PaintValue;
 import helder.engine.ui.draw.FrameStreams.FrameInput;
 import helder.engine.ui.draw.FrameWriter.FrameOp;

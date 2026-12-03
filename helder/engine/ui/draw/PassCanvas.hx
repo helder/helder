@@ -5,7 +5,6 @@ import helder.core.Color;
 import helder.gfx.Texture;
 import helder.web.image.Image;
 import helder.engine.ui.*;
-import helder.app.ui.*;
 
 // A list read from a frame of data (FrameReader with passes) replayed onto
 // c: its calls c's, but the GPU textures it marks for what passes draw as

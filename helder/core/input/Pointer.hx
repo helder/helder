@@ -1,4 +1,5 @@
-package helder.app.os;
+package helder.core.input;
+
 
 import helder.core.input.PointerType;
 import helder.core.input.PointerOwner;
@@ -18,7 +19,7 @@ class Pointer {
 	public var type(default, null):PointerType = Mouse;
 	// the window it went down in (the mouse: the last one it moved over),
 	// and its pixels per point then (Window.scale)
-	public var window(default, null):Null<Window> = null;
+	public var window(default, null):Null<Source> = null;
 	public var scale(default, null) = 1.0;
 	// its last change
 	public var phase(default, null):PointerPhase = None;
@@ -91,7 +92,7 @@ class Pointer {
 		st[i] = time;
 	}
 
-	@:allow(helder.app.os, helder.platform) function pressAt(window:Window, type:PointerType, x:Float, y:Float, pressure:Float, buttons:Int, time:Float, primary:Bool, press:Int) {
+	@:allow(helder.app.os, helder.platform) function pressAt(window:Source, type:PointerType, x:Float, y:Float, pressure:Float, buttons:Int, time:Float, primary:Bool, press:Int) {
 		this.window = window;
 		scale = window == null ? 1 : window.scale;
 		this.type = type;
@@ -142,7 +143,7 @@ class Pointer {
 		this.pressure = pressure;
 	}
 
-	@:allow(helder.app.os, helder.platform) function setWindow(w:Window)
+	@:allow(helder.app.os, helder.platform) function setWindow(w:Source)
 		window = w;
 
 	@:allow(helder.app.os, helder.platform) inline function frame() {

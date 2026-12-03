@@ -4,7 +4,7 @@ package helder.engine.ui.layers;
 import haxe.io.Bytes;
 import helder.gfx.*;
 import helder.core.*;
-import helder.app.os.Event as OsEvent;
+import helder.core.input.Event as OsEvent;
 import helder.engine.ui.draw.Layer;
 import sys.thread.Mutex;
 

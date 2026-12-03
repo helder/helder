@@ -10,7 +10,6 @@ import helder.web.image.png.PngDecoder;
 import helder.web.image.Resize;
 import helder.engine.text.GlyphAtlas;
 import helder.engine.ui.*;
-import helder.app.ui.*;
 import helder.engine.ui.draw.RunParagraph;
 import helder.engine.ui.draw.Backdrop;
 

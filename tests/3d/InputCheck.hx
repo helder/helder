@@ -1,8 +1,8 @@
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.scene.input.*;
 
 // helder.scene's step 4 so far (bun run test 3d: natively and as wasm32-wasi;
-// not on Eval: helder.app.os.Event names a Window):
+// not on Eval: helder.core.input.Event names a Window):
 // InputMap from synthetic helder.app.os events: keys, mouse buttons, screen
 // regions, key axes, presses within a step, rebinding.
 class InputCheck {
@@ -19,7 +19,7 @@ class InputCheck {
 
 	static final e = new Event();
 
-	static function send(kind:helder.app.os.EventKind, key = 0, button = 0, x = 0, y = 0) {
+	static function send(kind:helder.core.input.EventKind, key = 0, button = 0, x = 0, y = 0) {
 		e.kind = kind;
 		e.key = key;
 		e.button = button;

@@ -5,7 +5,6 @@ import helder.core.Color;
 import helder.gfx.Texture;
 import helder.web.image.Image;
 import helder.engine.ui.*;
-import helder.app.ui.*;
 import helder.engine.ui.Paint;
 import helder.engine.ui.Stroke;
 

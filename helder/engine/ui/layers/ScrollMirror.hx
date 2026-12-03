@@ -1,6 +1,6 @@
 package helder.engine.ui.layers;
 
-import helder.app.os.Event as OsEvent;
+import helder.core.input.Event as OsEvent;
 import helder.engine.ui.draw.Layer;
 
 // The compositor's copy of the page's scrollers (the viewport's and its

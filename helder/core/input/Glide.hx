@@ -5,7 +5,7 @@ package helder.core.input;
 // glide at that speed, slowing 5% a frame (60 a second) until under half a
 // unit a frame. The units are the caller's (gltf-viewer's pixels, ui's
 // TouchScroll's points); times in ms (any clock). It imports nothing (so
-// that ui takes it without the windows: helder.app.os.Event's). A platform's
+// that ui takes it without the windows: helder.core.input.Event's). A platform's
 // own physics override it (helder.platform.android.Fling).
 class Glide {
 	// a glide's frame (ms)

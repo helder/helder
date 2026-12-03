@@ -11,7 +11,7 @@ import helder.app.os.UriList;
 import helder.app.os.Window;
 import helder.app.os.WindowBackdrop;
 import helder.app.os.DragOperation;
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.app.os.TitleBar;
 import helder.platform.linux.x11.Xlib;
 import hxmc.unsafe.*;

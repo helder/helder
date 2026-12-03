@@ -7,7 +7,6 @@ import helder.gfx.Texture;
 import helder.web.image.Image;
 import helder.engine.text.FontFile;
 import helder.engine.ui.*;
-import helder.app.ui.*;
 import helder.engine.ui.Paint.PaintValue;
 
 // A frame written as data (the studio's stills: FrameArchive): a canvas a

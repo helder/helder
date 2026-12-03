@@ -1,4 +1,4 @@
-package helder.engine.ui.text;
+package helder.app.ui;
 
 import helder.engine.dom.Element;
 import helder.core.input.TextKind;

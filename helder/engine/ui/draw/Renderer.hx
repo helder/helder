@@ -9,7 +9,6 @@ import helder.core.*;
 import helder.gfx.ColorTarget.ClearValue;
 import helder.engine.text.GlyphAtlas;
 import helder.engine.ui.*;
-import helder.app.ui.*;
 import helder.engine.ui.Paint;
 import helder.engine.ui.Stroke;
 import helder.web.image.Image;

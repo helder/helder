@@ -57,7 +57,7 @@
 // after each of the page's frames; a touch's question (scrolls_at) is
 // asked at the press, each way.
 
-// EventKind (helder/app/os/Event.hx)
+// EventKind (helder/core/input/Event.hx)
 const RESIZE = 2, KEY_DOWN = 3, KEY_UP = 4, MOUSE_MOVE = 5, MOUSE_DOWN = 6, MOUSE_UP = 7, TEXT_INPUT = 8, REDRAW = 9, TEXT_EDITING = 10, SCROLL = 11,
 	SCALE_CHANGE = 12, POINTER_DOWN = 15, POINTER_MOVE = 16, POINTER_UP = 17, POINTER_CANCEL = 18;
 // (not EventKinds: CanvasWindow hands the text to Clipboard.read's

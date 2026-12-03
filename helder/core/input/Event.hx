@@ -1,4 +1,5 @@
-package helder.app.os;
+package helder.core.input;
+
 
 import helder.core.input.Mods;
 
@@ -8,7 +9,7 @@ import helder.core.input.Mods;
 @:typescript
 class Event {
 	@:typescript public var kind:EventKind = None;
-	@:typescript public var window:Window;
+	@:typescript.type('import("helder/app").Window') @:typescript public var window:Source;
 	// KeyDown, KeyUp: the key (an X11 KeySym for now, also on macOS and
 	// Windows: Latin-1 keys are their unshifted character code, Escape 0xFF1B)
 	@:typescript public var key = 0;

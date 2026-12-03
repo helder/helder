@@ -1,10 +1,10 @@
 package helder.platform.android;
 
-import helder.app.os.EventKind;
+import helder.core.input.EventKind;
 import helder.core.input.Mods;
 import helder.core.input.TextKind.EnterKey;
 import helder.core.input.TextKind.Keyboard;
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.core.input.TextKind;
 import helder.platform.android.Jni;
 import hxmc.unsafe.*;

@@ -1,6 +1,6 @@
 package helder.scene.input;
 
-import helder.app.os.Pointer;
+import helder.core.input.Pointer;
 
 // An on-screen button (Unity's OnScreenButton): a finger pressed in its
 // zone holds it down; it slides off (past the zone, a slop of points

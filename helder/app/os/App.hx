@@ -1,6 +1,6 @@
 package helder.app.os;
 
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.core.async.OsThread;
 
 import helder.core.async.Driven;
@@ -121,11 +121,11 @@ class App {
 	@:noCompletion public static final trims:Array<Void->Void> = [];
 	// run at each turn's start, before its events (helder.app.ui's compositor: the offsets it took drained)
 	@:noCompletion public static final beforeEvents:Array<Void->Void> = [];
-	// work done between turns, frames or none (a hidden window draws none):
-	// each a piece of it at a time, saying whether more is left; a turn whose
-	// frame was long gives it none, at most BUSY_TURNS in a row; while some
-	// is left, the loop doesn't sleep (a long document laid out to its end)
-	public static final tasks:Array<Void->Bool> = [];
+	// work done between turns (helder.core.async.Idle's, at most BUSY_TURNS in a row)
+	public static var tasks(get, never):Array<Void->Bool>;
+
+	static inline function get_tasks():Array<Void->Bool>
+		return helder.core.async.Idle.tasks;
 
 	@:allow(helder.app.os, helder.platform) static function lowMemory() {
 		helder.core.async.Errors.guard(() -> {

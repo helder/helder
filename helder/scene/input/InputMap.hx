@@ -1,9 +1,9 @@
 package helder.scene.input;
 
 import helder.core.math.Vec2;
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.app.os.Gamepads;
-import helder.app.os.Pointer;
+import helder.core.input.Pointer;
 import helder.app.os.Pointers;
 
 // Named actions bound to input (Binding: keys, mouse buttons, screen
@@ -280,7 +280,7 @@ class InputMap {
 			var c = claims[i];
 			if (c == null) continue;
 			if (p.down) @:privateAccess c.follow(p, s) else {
-				@:privateAccess c.lift(p, p.phase == helder.app.os.PointerPhase.Cancel);
+				@:privateAccess c.lift(p, p.phase == helder.core.input.PointerPhase.Cancel);
 				claims[i] = null;
 			}
 		}
