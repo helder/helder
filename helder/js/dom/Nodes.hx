@@ -2,6 +2,7 @@ package helder.js.dom;
 
 import helder.engine.css.CssMatcher;
 import helder.engine.css.CssSelector;
+import helder.core.url.Url;
 import helder.engine.dom.Attr as DomAttr;
 import helder.engine.dom.CDATASection;
 import helder.engine.dom.CharacterData;
@@ -312,6 +313,107 @@ class Nodes {
 			dlg(t).requestClose(absent(arg(a, 0)) ? null : str(a[0]));
 			return undef();
 		});
+		var baseEl = proto("HTMLBaseElement");
+		attr(baseEl, "href", t -> {
+			var el = element(t);
+			if (!el.hasAttribute("href")) return "";
+			var raw = el.getAttribute("href");
+			var d = el.ownerDocument;
+			var u = Url.parse(raw, Url.parse(d != null ? d.url : "about:blank"));
+			return u == null ? raw : u.href();
+		}, (t, v) -> element(t).setAttribute("href", helder.js.Urls.usv(v)));
+		inline function linkUrl(el:Element):Null<Url> {
+			if (!el.hasAttribute("href")) return null;
+			var d = el.ownerDocument;
+			return Url.parse(el.getAttribute("href"), Url.parse(d != null ? Locations.base(d) : "about:blank"));
+		}
+		inline function stripOpaqueSpaces(x:Url) {
+			if (x.opaque == null || x.fragment != null || x.query != null) return;
+			var s = x.opaque;
+			while (StringTools.endsWith(s, " ")) s = s.substr(0, s.length - 1);
+			x.opaque = s;
+		}
+		inline function setLink(el:Element, fn:Url->Void) {
+			var u = linkUrl(el);
+			if (u == null) return;
+			fn(u);
+			el.setAttribute("href", u.href());
+		}
+		for (name in ["HTMLAnchorElement", "HTMLAreaElement"]) {
+			var lp = proto(name);
+			function hrefOf(t:Dynamic):String {
+				var el = element(t);
+				if (!el.hasAttribute("href")) return "";
+				var u = linkUrl(el);
+				return u == null ? el.getAttribute("href") : u.href();
+			}
+			attr(lp, "href", hrefOf, (t, v) -> element(t).setAttribute("href", helder.js.Urls.usv(v)));
+			op(lp, "toString", 0, (t, _) -> hrefOf(t));
+			attr(lp, "origin", t -> {
+				var u = linkUrl(element(t));
+				return u == null ? "" : u.origin();
+			});
+			attr(lp, "protocol", t -> {
+				var u = linkUrl(element(t));
+				return u == null ? ":" : u.scheme + ":";
+			}, (t, v) -> setLink(element(t), u -> u.set(helder.js.Urls.usv(v) + ":", SchemeStart)));
+			attr(lp, "username", t -> {
+				var u = linkUrl(element(t));
+				return u == null ? "" : u.username;
+			}, (t, v) -> setLink(element(t), u -> if (!u.cannotHaveCredentials()) u.setUsername(helder.js.Urls.usv(v))));
+			attr(lp, "password", t -> {
+				var u = linkUrl(element(t));
+				return u == null ? "" : u.password;
+			}, (t, v) -> setLink(element(t), u -> if (!u.cannotHaveCredentials()) u.setPassword(helder.js.Urls.usv(v))));
+			attr(lp, "host", t -> {
+				var u = linkUrl(element(t));
+				return u == null || u.host == null ? "" : u.host + (u.port != null ? ":" + u.port : "");
+			}, (t, v) -> setLink(element(t), u -> if (u.opaque == null) u.set(helder.js.Urls.usv(v), Host)));
+			attr(lp, "hostname", t -> {
+				var u = linkUrl(element(t));
+				return u == null || u.host == null ? "" : u.host;
+			}, (t, v) -> setLink(element(t), u -> if (u.opaque == null) u.set(helder.js.Urls.usv(v), Hostname)));
+			attr(lp, "port", t -> {
+				var u = linkUrl(element(t));
+				return u == null || u.port == null ? "" : Std.string(u.port);
+			}, (t, v) -> setLink(element(t), u -> if (!u.cannotHaveCredentials()) {
+				var s = helder.js.Urls.usv(v);
+				if (s == "") u.port = null else u.set(s, Port);
+			}));
+			attr(lp, "pathname", t -> {
+				var u = linkUrl(element(t));
+				return u == null ? "" : u.pathname();
+			}, (t, v) -> setLink(element(t), u -> if (u.opaque == null) {
+				u.path = [];
+				u.set(helder.js.Urls.usv(v), PathStart);
+			}));
+			attr(lp, "search", t -> {
+				var u = linkUrl(element(t));
+				return u == null || u.query == null || u.query == "" ? "" : "?" + u.query;
+			}, (t, v) -> setLink(element(t), u -> {
+				var s = helder.js.Urls.usv(v);
+				if (s == "") {
+					u.query = null;
+					stripOpaqueSpaces(u);
+					return;
+				}
+				u.query = "";
+				u.set(StringTools.startsWith(s, "?") ? s.substr(1) : s, Query);
+			}));
+			attr(lp, "hash", t -> {
+				var u = linkUrl(element(t));
+				return u == null || u.fragment == null || u.fragment == "" ? "" : "#" + u.fragment;
+			}, (t, v) -> setLink(element(t), u -> {
+				var s = helder.js.Urls.usv(v);
+				if (s == "") {
+					u.fragment = null;
+					stripOpaqueSpaces(u);
+					return;
+				}
+				u.fragment = "";
+				u.set(StringTools.startsWith(s, "#") ? s.substr(1) : s, Fragment);
+			}));
+		}
 		iface("HTMLAudioElement", "HTMLMediaElement");
 		iface("HTMLVideoElement", "HTMLMediaElement");
 		focusing(h);

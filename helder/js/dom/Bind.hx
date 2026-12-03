@@ -32,6 +32,7 @@ class Bind {
 		var c = Builtins.constructor(name, arity, p, (_, a, nt) -> {
 			if (make == null) return error("TypeError", "Illegal constructor");
 			if (same(nt, undef())) return error("TypeError", "Failed to construct '" + name + "': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+			if (a.length < arity) return error("TypeError", "Failed to construct '" + name + "': " + arity + " argument" + (arity > 1 ? "s" : "") + " required, but only " + a.length + " present.");
 			return guard(() -> make(a, nt));
 		});
 		if (parent != null) c.reproto(Builtins.globals.get(parent));

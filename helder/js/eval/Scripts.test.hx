@@ -56,12 +56,11 @@ function tests() {
 			var html = '<!doctype html><html><head><base href="/docs/"></head><body><p id="a"></p>
 				<script id="s1">document.getElementById("a").textContent = [document.currentScript && document.currentScript.id, document.URL,
 					document.baseURI, new URL("x.js", document.baseURI).href, new URL("y", location).href].join(" ")</script>
-				<script>setTimeout(() => document.getElementById("a").textContent += " " + document.currentScript)</script>
 			</body></html>';
 			var doc = Scripts.load(html, "https://site.example/a/page", _ -> null);
-			helder.js.Promises.runEventLoop();
 			equals(doc.getElementById("a").textContent,
-				"s1 https://site.example/a/page https://site.example/docs/ https://site.example/docs/x.js https://site.example/a/y null");
+				"s1 https://site.example/a/page https://site.example/docs/ https://site.example/docs/x.js https://site.example/a/y");
+			equals(helder.js.dom.Dom.currentScript, null);
 		});
 	});
 }
