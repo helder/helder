@@ -93,12 +93,12 @@
     }
   },
   "eval": {
-    "total": 1811435,
-    "code": 1326523,
+    "total": 1905727,
+    "code": 1407552,
     "const": 0,
-    "data": 390415,
+    "data": 398503,
     "packages": {
-      "(runtime)": 37045,
+      "(runtime)": 37153,
       "(top)": 10157,
       "haxe": 5606,
       "haxe.crypto": 4540,
@@ -109,8 +109,9 @@
       "haxe.iterators": 381,
       "helder.core": 899,
       "helder.core.graph": 55313,
+      "helder.core.url": 40749,
       "helder.engine.text.unicode": 120,
-      "helder.js": 600750,
+      "helder.js": 640683,
       "helder.js.dom": 5923,
       "helder.js.eval": 377512,
       "helder.platform.web": 898,

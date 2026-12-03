@@ -53,10 +53,10 @@ class Groups {
 		{name: "dom.open", installer: "DomOpen", names: ["setAttribute", "setAttributeNS", "toggleAttribute", "className", "classList", "innerHTML",
 			"outerHTML", "createElement", "createElementNS", "DOMParser", "insertAdjacentHTML", "cssText"]},
 		// (an element's inline style, CSSStyleDeclaration's: within the DOM, style and its members' names)
-		{name: "dom.style", installer: "DomStyle", within: "dom", names: ["style", "setProperty", "getPropertyValue", "getPropertyPriority",
+		{name: "dom.style", installer: "DomStyle", names: ["style", "setProperty", "getPropertyValue", "getPropertyPriority",
 			"removeProperty", "cssFloat", "CSSStyleDeclaration"]},
 		// (form controls' members, a form's and a label's: within the DOM, their names as common as value and type)
-		{name: "dom.forms", installer: "DomForms", within: "dom", names: ["HTMLInputElement", "HTMLSelectElement", "HTMLTextAreaElement",
+		{name: "dom.forms", installer: "DomForms", names: ["HTMLInputElement", "HTMLSelectElement", "HTMLTextAreaElement",
 			"HTMLOptionElement", "HTMLButtonElement", "HTMLFormElement", "HTMLLabelElement", "HTMLOptionsCollection", "HTMLFormControlsCollection", "Option",
 			"value", "defaultValue", "checked", "defaultChecked", "indeterminate", "selectedIndex", "options", "selectedOptions", "selected",
 			"defaultSelected", "selectionStart", "selectionEnd", "selectionDirection", "setSelectionRange", "setRangeText", "select", "form", "elements",
@@ -65,9 +65,9 @@ class Groups {
 		// (the window's Location: its document's URL, a navigation through what shows it)
 		{name: "dom.location", installer: "DomLocation", names: ["location", "Location"]},
 		// (document.cookie: a jar of each document's own)
-		{name: "dom.cookie", installer: "DomCookie", within: "dom", names: ["cookie"]},
+		{name: "dom.cookie", installer: "DomCookie", names: ["cookie"]},
 		// (the document's selection: within the DOM)
-		{name: "dom.selection", installer: "DomSelection", within: "dom", names: ["getSelection", "Selection", "anchorNode", "anchorOffset",
+		{name: "dom.selection", installer: "DomSelection", names: ["getSelection", "Selection", "anchorNode", "anchorOffset",
 			"focusNode", "focusOffset", "rangeCount", "getRangeAt", "addRange", "removeRange", "removeAllRanges", "extend", "collapseToStart",
 			"collapseToEnd", "setBaseAndExtent", "selectAllChildren", "containsNode", "deleteFromDocument"]},
 		{name: "clipboard", installer: "DomClipboard", names: ["clipboard", "ClipboardItem", "ClipboardEvent", "DataTransfer", "writeText", "readText",
@@ -83,6 +83,9 @@ class Groups {
 		{name: "all", installer: "All", names: ["globalThis"]}
 	];
 
+	// (the groups within another: installed by their names only where that one is)
+	public static final within:Map<String, String> = ["dom.style" => "dom", "dom.forms" => "dom", "dom.cookie" => "dom", "dom.selection" => "dom"];
+
 	// a group by its name (null: none is called that)
 	public static function named(name:String):Null<Group> {
 		for (g in list) if (g.name == name) return g;
@@ -94,5 +97,4 @@ typedef Group = {
 	final name:String;
 	final installer:String;
 	final names:Array<String>;
-	final ?within:String;
 }

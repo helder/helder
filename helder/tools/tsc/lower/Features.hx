@@ -96,7 +96,7 @@ class Features {
 		}
 		// (a group within another only with it, unless included)
 		for (g in order.copy()) {
-			var w = Groups.named(g).within;
+			var w = Groups.within.get(g);
 			if (w != null && !why.exists(w) && !include.contains(g)) {
 				why.remove(g);
 				order.remove(g);
@@ -106,7 +106,7 @@ class Features {
 		// (eval: every group, the interpreter after them)
 		var groups = why.exists("all") || why.exists("eval")
 			? ["all"].concat(why.exists("eval") ? ["eval"] : []).concat([for (g in ["dom", "dom.frames", "dom.open", "dom.location", "clipboard", "canvas", "messaging"]) if (why.exists(g)) g].concat([
-				for (g in order) if (Groups.named(g).within != null) g
+				for (g in order) if (Groups.within.exists(g)) g
 			]))
 			: order.copy();
 		groups.sort(Reflect.compare);
