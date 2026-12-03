@@ -33,6 +33,10 @@ class Shape {
 	// (a lookup table: a shape of many keys, a dictionary's)
 	var index:Null<Map<String, Int>> = null;
 	var deleted = 0;
+	// (a dictionary's: moved when a slot it has changes meaning, a key
+	// deleted, its slots compacted, an attribute changed; adding one keeps
+	// the others: a cache of a slot by this shape checks it)
+	public var version = 0;
 	// (an index among its keys, so its keys' order is not OwnPropertyKeys': 0 not known yet, 1 no, 2 yes)
 	var indexes = 0;
 	// (its children: the first inline, the others by key and attributes)
@@ -119,6 +123,7 @@ class Shape {
 	}
 
 	public function delete(i:Int):Void {
+		version++;
 		if (index != null) index.remove(keys[i]);
 		keys[i] = null;
 		if (attrs[i] & Attr.PRIVATE != 0) secret--;
@@ -128,6 +133,7 @@ class Shape {
 	// (a dictionary's slots, deleted ones dropped, when they are half: the values' order with them)
 	public function compact(values:Array<Dynamic>):Bool {
 		if (deleted < 8 || deleted * 2 < keys.length) return false;
+		version++;
 		var j = 0;
 		for (i in 0...keys.length) if (keys[i] != null) {
 			keys[j] = keys[i];

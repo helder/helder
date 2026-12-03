@@ -226,6 +226,7 @@ class JsObject {
 			shape = shape.dictionary();
 		}
 		shape.attrs[i] = a;
+		shape.version++;
 		changed();
 	}
 

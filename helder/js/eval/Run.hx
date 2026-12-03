@@ -103,7 +103,14 @@ class Frame {
 	public var started = false;
 	// (0 an await, 1 a yield, 2 a yield*)
 	public var stopped = 0;
+	// (a pooled frame's place in Run.frames, -1 a generator's own)
+	public var depth = -1;
 	public function new(fn:JsFunction, c:Closure, S:Array<Dynamic>, base:Int, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
+		set(fn, c, S, base, self, newTarget, args);
+	}
+
+	public inline function set(fn:JsFunction, c:Closure, S:Array<Dynamic>, base:Int, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
+		pc = 0;
 		this.fn = fn;
 		this.c = c;
 		this.S = S;
@@ -150,6 +157,23 @@ class Run {
 
 	static inline function reserve(n:Int) if (values.length < n) values.resize(n + (n >> 1) + 1024);
 
+	// (frames by call depth, reused: no object per call)
+	static var frames:Array<Frame> = [];
+	static var depth = 0;
+
+	static inline function frame(fn:JsFunction, c:Closure, S:Array<Dynamic>, base:Int, self:Dynamic, target:Dynamic, args:Array<Dynamic>):Frame {
+		var f:Frame;
+		if (depth < frames.length) {
+			f = frames[depth];
+			f.set(fn, c, S, base, self, target, args);
+		} else {
+			f = new Frame(fn, c, S, base, self, target, args);
+			frames.push(f);
+		}
+		f.depth = depth++;
+		return f;
+	}
+
 	// (a sloppy function's this: the global object for none, an object for a primitive)
 	static inline function thisOf(b:Code, self:Dynamic):Dynamic
 		return b.strict || b.isArrow ? self : self == null || Lib.same(self, Lib.undef()) ? global() : Lib.isObject(self) ? self : Lib.toObject(self);
@@ -163,15 +187,22 @@ class Run {
 		else self = thisOf(b, self);
 		var n = b.localCount, given = args.length < b.argCount ? args.length : b.argCount;
 		if (b.funcKind == FuncKind.NORMAL) {
-			var base = top, saved = top;
+			var base = top, saved = top, d = depth;
 			reserve(base + n + b.maxStack);
 			var S = values;
 			for (i in 0...given) S[base + i] = args[i];
 			for (i in given...n) S[base + i] = u;
 			top = base + n + b.maxStack;
-			var f = new Frame(fn, c, S, base, self, target, b.needArgs ? args : null);
-			var r = exec(f, false, null);
+			var f = frame(fn, c, S, base, self, target, b.needArgs ? args : null);
+			// (a built-in may catch what this throws: the stack's top and depth put back either way)
+			var r:Dynamic;
+			try r = exec(f, false, null) catch (e:Dynamic) {
+				top = saved;
+				depth = d;
+				throw e;
+			}
 			top = saved;
+			depth = d;
 			return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 		}
 		// (a generator or an async function: a frame of its own, kept between its turns)
@@ -202,15 +233,16 @@ class Run {
 			self = b.isClassConstructor ? Lib.allocate(target, Lib.protoFrom(target, Builtins.ObjectProto)) : new JsObject(Lib.protoFrom(target, Builtins.ObjectProto));
 		else self = thisOf(b, self);
 		var n = b.localCount, given = argc < b.argCount ? argc : b.argCount;
-		var base = top, saved = top;
+		var base = top, saved = top, d = depth;
 		reserve(base + n + b.maxStack);
 		var S = values;
 		for (i in 0...given) S[base + i] = from[at + i];
 		for (i in given...n) S[base + i] = u;
 		top = base + n + b.maxStack;
-		var f = new Frame(fn, c, S, base, self, target, b.needArgs ? [for (i in 0...argc) from[at + i]] : null);
+		var f = frame(fn, c, S, base, self, target, b.needArgs ? [for (i in 0...argc) from[at + i]] : null);
 		var r = exec(f, false, null);
 		top = saved;
+		depth = d;
 		return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 	}
 
@@ -295,8 +327,8 @@ class Run {
 				if (r.v == UNINIT) Lib.error("ReferenceError", "Cannot access '" + gc.name + "' before initialization");
 				return r.v;
 			}
-			var g = global(), s = g.shape, i = gc.slot;
-			if (s == gc.shape && i < s.keys.length && s.keys[i] == gc.name && s.attrs[i] == gc.attr) return g.slots[i];
+			var g = global(), s = g.shape;
+			if (s == gc.shape && s.version == gc.version) return g.slots[gc.slot];
 		}
 		var v = getVar(gc.name, undef);
 		refill(gc);
@@ -305,9 +337,9 @@ class Run {
 
 	static function globalPut(gc:GlobalCache, v:Dynamic, strict:Bool, init:Bool) {
 		if (gc.epoch == lexEpoch && gc.lex == null && !init) {
-			var g = global(), s = g.shape, i = gc.slot;
-			if (s == gc.shape && i < s.keys.length && s.keys[i] == gc.name && s.attrs[i] == gc.attr && gc.attr & (Attr.READONLY | Attr.FROZEN) == 0) {
-				g.slots[i] = v;
+			var g = global(), s = g.shape;
+			if (s == gc.shape && s.version == gc.version && gc.attr & (Attr.READONLY | Attr.FROZEN) == 0) {
+				g.slots[gc.slot] = v;
 				return;
 			}
 		}
@@ -326,6 +358,7 @@ class Run {
 		gc.shape = s;
 		gc.slot = i;
 		gc.attr = s.attrs[i];
+		gc.version = s.version;
 	}
 
 	// (the global object, held: not looked up by name at each global read)
@@ -833,13 +866,13 @@ class Run {
 							// (the cache's hit in line: the global object's slot by its shape and key)
 							var gc:GlobalCache = consts[code[pc++]];
 							var g = globalObject, s = g == null ? null : g.shape, i = gc.slot;
-							stack[sp++] = s != null && s == gc.shape && gc.epoch == lexEpoch && i < s.keys.length && s.keys[i] == gc.name && s.attrs[i] == gc.attr ? g.slots[i] : globalGet(gc, false);
+							stack[sp++] = s == gc.shape && s != null && s.version == gc.version && gc.epoch == lexEpoch ? g.slots[i] : globalGet(gc, false);
 						case Op.get_var_undef:
 							stack[sp++] = globalGet(consts[code[pc++]], true);
 						case Op.put_var:
 							var gc:GlobalCache = consts[code[pc++]];
 							var g = globalObject, s = g == null ? null : g.shape, i = gc.slot;
-							if (s != null && s == gc.shape && gc.epoch == lexEpoch && i < s.keys.length && s.keys[i] == gc.name && s.attrs[i] == gc.attr && gc.attr & (Attr.READONLY | Attr.FROZEN) == 0)
+							if (s == gc.shape && s != null && s.version == gc.version && gc.epoch == lexEpoch && gc.attr & (Attr.READONLY | Attr.FROZEN) == 0)
 								g.slots[i] = stack[--sp];
 							else globalPut(gc, stack[--sp], b.strict, false);
 						case Op.put_var_init:
@@ -1289,6 +1322,7 @@ class Run {
 				// (the catches of this frame only: below its stack are its locals and its callers')
 				var bottom = f.stackBase;
 				if (f.S == values) top = L + b.localCount + b.maxStack;
+				if (f.depth >= 0) depth = f.depth + 1;
 				while (sp > bottom) {
 					var v:Dynamic = stack[--sp];
 					if (!Std.isOfType(v, CatchMark)) continue;

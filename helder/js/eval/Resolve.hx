@@ -51,6 +51,7 @@ class GlobalCache {
 	public var shape:Null<helder.js.Shapes.Shape> = null;
 	public var slot = 0;
 	public var attr = 0;
+	public var version = 0;
 	public function new(name:String) this.name = name;
 }
 
