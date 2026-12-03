@@ -335,6 +335,86 @@ function tests() {
 			equals(t.content.firstElementChild.localName, "tr");
 		});
 	});
+	describe("focus", () -> {
+		test("focus and blur: activeElement, the events in order", () -> {
+			var doc = Dom.parse("<input id=a><button id=b>B</button><div id=c>C</div>");
+			var a:HTMLInputElement = cast doc.getElementById("a"), b = doc.getElementById("b"), c = doc.getElementById("c");
+			var log = [];
+			for (type in ["focus", "blur", "focusin", "focusout", "change"])
+				doc.addEventListener(type, e -> log.push(type + " " + (cast e.target : Element).id + (e.isTrusted ? "" : " untrusted")), true);
+			equals(doc.activeElement == doc.body, true);
+			a.focus();
+			b.focus();
+			c.focus();
+			equals([doc.activeElement.id, Std.string((a.state & ElementState.FOCUS) != 0), Std.string((b.state & ElementState.FOCUS) != 0)], ["b", "false", "true"]);
+			b.blur();
+			equals(log, ["focus a", "focusin a", "blur a", "focusout a", "focus b", "focusin b", "blur b", "focusout b"]);
+			equals(doc.activeElement == doc.body, true);
+		});
+		test("tabIndex: the attribute's, else 0 for what takes the focus by itself; a tabindex makes any element focusable", () -> {
+			var doc = Dom.parse("<a id=a href=#>a</a><span id=s>s</span><input id=i disabled><details><summary id=m>m</summary></details>");
+			equals([for (id in ["a", "s", "i", "m"]) doc.getElementById(id).tabIndex], [0, -1, 0, 0]);
+			var s = doc.getElementById("s");
+			s.focus();
+			equals(doc.focused, null);
+			s.tabIndex = -1;
+			equals(s.getAttribute("tabindex"), "-1");
+			s.focus();
+			equals(doc.focused == s, true);
+			doc.getElementById("i").focus();
+			equals(doc.focused == s, true);
+		});
+		test("the focused element removed: the viewport focused, no events; focused again once back", () -> {
+			var doc = Dom.parse("<div id=p><input id=a></div><div id=q></div>");
+			var a = doc.getElementById("a"), blurs = 0;
+			a.addEventListener("blur", _ -> blurs++);
+			a.focus();
+			doc.getElementById("q").append(doc.getElementById("p"));
+			equals([doc.focused == null, (a.state & ElementState.FOCUS_WITHIN) == 0, blurs == 0], [true, true, true]);
+			a.focus();
+			equals(doc.activeElement == a, true);
+		});
+	});
+	describe("activation", () -> {
+		function click(el:Element):Bool
+			return @:privateAccess el.dispatch(new MouseEvent("click", {bubbles: true, cancelable: true}));
+		test("a checkbox toggled before the click's listeners, back when one cancels it, then input and change", () -> {
+			HtmlActivation.use();
+			var doc = Dom.parse("<input type=checkbox id=c>");
+			var c:HTMLInputElement = cast doc.getElementById("c"), log = [];
+			for (type in ["click", "input", "change"]) c.addEventListener(type, e -> log.push(type + " " + c.checked));
+			click(c);
+			var cancel = (e:Event) -> e.preventDefault();
+			c.addEventListener("click", cancel);
+			click(c);
+			equals(log, ["click true", "input true", "change true", "click false"]);
+			equals(c.checked, true);
+		});
+		test("a radio checked, its group's other unchecked, none when it was", () -> {
+			HtmlActivation.use();
+			var doc = Dom.parse("<input type=radio name=g id=a checked><input type=radio name=g id=b>");
+			var a:HTMLInputElement = cast doc.getElementById("a"), b:HTMLInputElement = cast doc.getElementById("b"), changes = 0;
+			doc.addEventListener("change", _ -> changes++);
+			click(b);
+			click(b);
+			equals([a.checked, b.checked], [false, true]);
+			equals(changes, 1);
+		});
+		test("a form's buttons: submit with its submitter, reset back to the defaults", () -> {
+			HtmlActivation.use();
+			var doc = Dom.parse("<form id=f><input id=t value=v><select id=s><option>1<option selected>2</select><button id=go>Go</button><input type=reset id=r></form>");
+			var t:HTMLInputElement = cast doc.getElementById("t"), s:HTMLSelectElement = cast doc.getElementById("s"), log = [];
+			doc.addEventListener("submit", e -> log.push("submit " + (cast (cast e : SubmitEvent).submitter : Element).id));
+			doc.addEventListener("reset", e -> log.push("reset"));
+			t.value = "changed";
+			s.selectedIndex = 0;
+			click(doc.getElementById("go"));
+			click(doc.getElementById("r"));
+			equals(log, ["submit go", "reset"]);
+			equals([t.value, s.value], ["v", "2"]);
+			equals([for (e in Forms.elements(doc.getElementById("f")).elements()) e.id], ["t", "s", "go", "r"]);
+		});
+	});
 	describe("properties", () -> {
 		test("generated markup parsed, serialized and parsed again: the same tree", () -> property(MARKUP, html -> {
 			var doc = Dom.parse(html);

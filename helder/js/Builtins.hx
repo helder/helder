@@ -292,6 +292,46 @@ class Builtins {
 		helder.engine.css.CssInline.parsing();
 	}
 
+	// an element's inline style: CSSStyleDeclaration (helder.js.dom.Styles), the cascade styling what it sets
+	public static function installDomStyle() if (once("dom style")) {
+		installDomOpen();
+		helder.js.dom.Styles.setupInline();
+		publish();
+	}
+
+	// URL and URLSearchParams (helder.js.Urls)
+	public static function installWebUrl() if (once("URL")) {
+		Urls.setup();
+		publish();
+	}
+
+	// window.location and document.location (helder.js.dom.Locations)
+	public static function installDomLocation() if (once("dom location")) {
+		installDom();
+		helder.js.dom.Locations.setup();
+		publish();
+	}
+
+	// document.cookie (helder.js.dom.Cookies)
+	public static function installDomCookie() if (once("dom cookie")) {
+		installDom();
+		helder.js.dom.Cookies.setup();
+	}
+
+	// form controls, forms and labels (helder.js.dom.Forms)
+	public static function installDomForms() if (once("dom forms")) {
+		installDom();
+		helder.js.dom.Forms.setup();
+		publish();
+	}
+
+	// the document's selection (helder.js.dom.Selections)
+	public static function installDomSelection() if (once("dom selection")) {
+		installDom();
+		helder.js.dom.Selections.setup();
+		publish();
+	}
+
 	// the Clipboard API: navigator.clipboard, ClipboardItem, ClipboardEvent, DataTransfer
 	public static function installDomClipboard() if (once("dom clipboard")) {
 		installDom();
@@ -303,6 +343,13 @@ class Builtins {
 	public static function installDomCanvas() if (once("dom canvas")) {
 		installDom();
 		helder.js.dom.Canvases.setup();
+		publish();
+	}
+
+	// MessageChannel, MessagePort and MessageEvent (helder.js.dom.Messages)
+	public static function installDomMessaging() if (once("dom messaging")) {
+		installDom();
+		helder.js.dom.Messages.setup();
 		publish();
 	}
 
@@ -332,6 +379,7 @@ class Builtins {
 		installWebGlobals();
 		installNavigator();
 		installStorage();
+		installWebUrl();
 	}
 
 	// an installer's new globals, also as globalThis's properties

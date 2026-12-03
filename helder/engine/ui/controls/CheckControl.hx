@@ -7,8 +7,8 @@ import helder.engine.ui.box.ReplacedContent;
 // A checkbox's or a radio button's content, as macOS draws them: a rounded
 // square or a circle, bordered, filled with the accent and marked (a tick,
 // a dot) while checked; dimmed while disabled. Its activation (a click, Space)
-// toggles a checkbox and checks a radio (activate: Page's), an input and a
-// change event at it.
+// toggles a checkbox and checks a radio, an input and a change event at it:
+// the DOM's (helder.engine.dom.HtmlActivation), as a script's click() does.
 class CheckControl extends ReplacedContent {
 	public final input:HTMLInputElement;
 
@@ -23,22 +23,14 @@ class CheckControl extends ReplacedContent {
 
 	@:world.links("checkbox and radio")
 	public static function attach(el:HTMLInputElement) {
-		if (el.type == "checkbox" || el.type == "radio") ReplacedContent.set(el, new CheckControl(el));
+		if (el.type != "checkbox" && el.type != "radio") return;
+		ReplacedContent.set(el, new CheckControl(el));
+		// (its click toggles it: the DOM's activation behaviour)
+		helder.engine.dom.HtmlActivation.use();
 	}
 
 	public static function of(el:Null<helder.engine.dom.Element>):Null<CheckControl>
 		return el == null ? null : Std.downcast(ReplacedContent.of(el), CheckControl);
-
-	// its activation: toggled (a radio: checked), then input and change
-	override public function activate():Bool {
-		if (input.disabled) return true;
-		var radio = input.type == "radio";
-		if (radio && input.checked) return true;
-		input.checked = radio ? true : !input.checked;
-		input.dispatchEvent(new helder.engine.dom.InputEvent("input", {bubbles: true, composed: true}));
-		input.dispatchEvent(new helder.engine.dom.Event("change", {bubbles: true}));
-		return true;
-	}
 
 	public function paint(p:Painter, x:Float, y:Float, w:Float, h:Float) {
 		var up = Std.downcast(p, helder.engine.ui.box.UiPainter);

@@ -1,0 +1,8 @@
+true 0 None null
+1 true 1 true Range "ne tw"
+true 1 0 backward false
+Caret true true
+3 2 backward "e two" false true
+0 null
+IndexSizeError
+one  three 2

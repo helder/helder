@@ -29,6 +29,8 @@ class TextControl extends ReplacedContent {
 	var laidFont:Null<Font> = null;
 	var scroll = 0.0;
 	var writing = false;
+	// (edited by the user since it took the focus: a change event when it loses it)
+	var changed = false;
 	// (where it was last painted: its content box, the document's coordinates)
 	final at = [0.0, 0.0, 0.0, 0.0];
 
@@ -45,7 +47,11 @@ class TextControl extends ReplacedContent {
 		resize(Math.NaN, edit.multiline ? 32 : 17);
 		edit.onChange = edited -> {
 			write();
-			if (edited) element.dispatchEvent(new helder.engine.dom.InputEvent("input", {bubbles: true, composed: true, inputType: "insertText"}));
+			if (edited) {
+				// (the user's edit: trusted, and its change event due when the field loses the focus)
+				changed = true;
+				helder.engine.ui.box.DomInput.fire(element, new helder.engine.dom.InputEvent("input", {bubbles: true, composed: true, inputType: "insertText"}));
+			}
 			repaint();
 		};
 		edit.lineAt = (i, down) -> {
@@ -72,9 +78,14 @@ class TextControl extends ReplacedContent {
 	public static function of(el:Null<Element>):Null<TextControl>
 		return el == null ? null : Std.downcast(ReplacedContent.of(el), TextControl);
 
+	// (the focus leaving after the user's edit: its change event, before blur, HTML's focus update steps)
 	override public function focus(on:Bool) {
 		focused = on;
-		if (!on) compose("");
+		if (on) return;
+		compose("");
+		if (!changed) return;
+		changed = false;
+		helder.engine.ui.box.DomInput.fire(element, new helder.engine.dom.Event("change", {bubbles: true}));
 	}
 
 	override public function keyDown(k:Int, mods:Int):Bool

@@ -36,6 +36,16 @@ class Document extends Node {
 	var ranges:Array<Range> = [];
 	// what shows this document (its window's Page): its layout, viewport and clipboard as a script reads them
 	public var host:Null<DocumentHost> = null;
+	// its URL (DOM's document's URL: what shows it sets it, a page's address; else about:blank)
+	public var url = "about:blank";
+	// its focused area: an element, null the viewport (HTML 6.6.3)
+	public var focused(default, null):Null<Element> = null;
+	// the focused element, else the body, else the document element (DocumentOrShadowRoot's activeElement)
+	public var activeElement(get, never):Null<Element>;
+	// (its selection, made when first asked for: Selection)
+	var selection:Null<Selection> = null;
+	// (what shows it sets its own selection into the document's (a pointer's drag): Selection's, once made)
+	@:noCompletion public var selecting:Null<(Null<Node>, Int, Null<Node>, Int) -> Void> = null;
 	// (a script's document, made before its window: the first window shows it, Page takes it)
 	@:noCompletion public static var pending:Null<Document> = null;
 
@@ -91,6 +101,58 @@ class Document extends Node {
 
 	override function get_ownerDocument():Null<Document>
 		return null;
+
+	// the document's selection (the Selection API's: one range, or none)
+	public function getSelection():Selection
+		return selection ?? (selection = new Selection(this));
+
+	function get_activeElement():Null<Element>
+		return focused ?? body ?? documentElement;
+
+	// the focus update steps (HTML 6.6.4): the focus moved to el (null: the viewport), :focus,
+	// :focus-visible (visible: a key moved it) and :focus-within moved with it, the host told
+	// (what shows a text field fires its change event then); then, events: blur and focusout at
+	// the old, focus and focusin at the new (none for the focus fixup)
+	public function moveFocus(el:Null<Element>, visible:Bool, events:Bool) {
+		var was = focused;
+		if (was == el) return;
+		if (was != null) focusStates(was, false, false);
+		focused = el;
+		if (host != null) host.focusMoved(was, el, visible);
+		if (events && was != null) focusEvents(was, "blur", "focusout", el);
+		// (a listener may have moved it on)
+		if (focused != el || el == null) return;
+		if (events) focusEvents(el, "focus", "focusin", was);
+		if (focused == el) focusStates(el, true, visible);
+	}
+
+	// (a focus event at el, then its bubbling twin)
+	@:access(helder.engine.dom.Event)
+	@:access(helder.engine.dom.FocusEvent)
+	static function focusEvents(el:Element, type:String, twin:String, related:Null<Element>) {
+		var e = new FocusEvent(type);
+		e.relatedTarget = related;
+		fire(el, e);
+		e = new FocusEvent(twin);
+		e.relatedTarget = related;
+		e.bubbles = true;
+		fire(el, e);
+	}
+
+	// (:focus and :focus-visible on el, :focus-within on it and its ancestors)
+	static function focusStates(el:Element, on:Bool, visible:Bool) {
+		el.setState(ElementState.FOCUS | (on && !visible ? 0 : ElementState.FOCUS_VISIBLE), on);
+		var n = el;
+		while (n != null) {
+			n.setState(ElementState.FOCUS_WITHIN, on);
+			n = n.parentElement;
+		}
+	}
+
+	static function fire(target:EventTarget, event:Event) {
+		event.isTrusted = true;
+		target.dispatch(event);
+	}
 
 	function get_compatMode():String
 		return mode == Quirks ? "BackCompat" : "CSS1Compat";

@@ -3,6 +3,7 @@ package helder.engine.ui.box;
 import helder.engine.dom.Event as DomEvent;
 import helder.engine.dom.EventTarget;
 import helder.engine.dom.KeyboardEvent;
+import helder.engine.dom.MouseEvent;
 import helder.engine.dom.PointerEvent;
 import helder.engine.dom.WheelEvent;
 import helder.engine.ui.Key;
@@ -19,12 +20,12 @@ class DomInput {
 	}
 
 	// a pointer event at (x, y) in the window, of a button (ui's: 1 left, 2 middle, 3 right; 0 none), the
-	// mods held, its pointer's id, type and pressure
+	// mods held, its pointer's id, type and pressure; a mouse compatibility event's a MouseEvent
 	public static function pointerAt(type:String, x:Float, y:Float, b:Int, mods:helder.core.input.Mods, id:Int, pointerType:helder.core.input.PointerType, pressure:Float,
-			?related:EventTarget):PointerEvent {
+			?related:EventTarget):MouseEvent {
 		var edge = StringTools.endsWith(type, "enter") || StringTools.endsWith(type, "leave");
 		var pressing = StringTools.endsWith(type, "down") || StringTools.endsWith(type, "up") || type == "click";
-		return new PointerEvent(type, {
+		var init:helder.engine.dom.PointerEvent.PointerEventInit = {
 			bubbles: !edge,
 			cancelable: !edge,
 			composed: true,
@@ -44,7 +45,8 @@ class DomInput {
 			pointerType: cast pointerType,
 			isPrimary: id == 0,
 			detail: type == "click" ? 1 : 0
-		});
+		};
+		return StringTools.startsWith(type, "mouse") ? new MouseEvent(type, init) : new PointerEvent(type, init);
 	}
 
 	public static function wheelAt(x:Float, y:Float, dx:Float, dy:Float, mods:helder.core.input.Mods):WheelEvent

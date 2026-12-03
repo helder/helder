@@ -1,0 +1,3 @@
+true https://site.example/docs/a?x=1#top https://site.example/docs/a?x=1#top https: site.example /docs/a ?x=1 #top https://site.example
+hashchange #next https://site.example/docs/a?x=1#next
+https://site.example/b https://site.example/docs/a?y=2#next https://other.example/ https://site.example/docs/a?x=1#next

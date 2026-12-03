@@ -14,6 +14,8 @@ class HtmlOpen {
 	@:world.links("the cascade, every tag")
 	@:world.opens("the cascade")
 	public static function use() {
+		// (every tag's activation behaviour: a checkbox's, a label's, a summary's, a form's buttons')
+		helder.engine.dom.HtmlActivation.use();
 		// (the cascade's styles ease as their transitions say)
 		helder.engine.ui.box.DocumentView.motions = v -> new helder.engine.ui.box.Transitions(v);
 		// (opened by a module alone before: its documents' sheets read from now on)

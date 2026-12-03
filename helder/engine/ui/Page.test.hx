@@ -652,8 +652,8 @@ function tests() {
 			lb.append(b, doc.createTextNode("B"));
 			doc.body.append(a, la, lb);
 			page.update();
-			@:privateAccess page.activated(la);
-			@:privateAccess page.activated(lb);
+			// (a click's activation: the DOM's, as the page dispatches it)
+			for (l in [la, lb]) helder.engine.ui.box.DomInput.fire(l, new helder.engine.dom.MouseEvent("click", {bubbles: true, cancelable: true}));
 			equals([a.checked, b.checked], [true, true]);
 		});
 

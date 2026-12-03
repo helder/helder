@@ -1,11 +1,13 @@
 import fs from 'node:fs'
+import vm from 'node:vm'
 import path from 'node:path'
 import {spawnSync} from 'node:child_process'
 import {Server} from '../typescript/fuzz/Server.mjs'
 import {execute} from '../typescript/fuzz/Runner.mjs'
 
 // WPT's testharness.js tests of the DOM's API (dom/, uievents/,
-// pointerevents/) against helder.engine.dom, through helder's TypeScript frontend
+// pointerevents/, html's forms and focus, selection/, webmessaging/, css/cssom's
+// inline style, url/, Location, user-timing/, cookies/, error reporting) against helder.engine.dom, through helder's TypeScript frontend
 // as plain JavaScript, natively: the checkout in bin/wpt (tests/css/import-wpt.mjs
 // --checkout); manifest.json the gate (README.md).
 //
@@ -17,9 +19,13 @@ import {execute} from '../typescript/fuzz/Runner.mjs'
 // build is built file by file; a crash or a hang ends the file that started
 // last, and the rest of the batch runs again.
 
-const SUITES = ['dom', 'uievents', 'pointerevents']
+const SUITES = ['dom', 'uievents', 'pointerevents', 'html/semantics/forms', 'html/interaction/focus', 'selection', 'webmessaging', 'css/cssom', 'url',
+  'html/browsers/history/the-location-interface', 'user-timing', 'cookies', 'html/webappapis/scripting/processing-model-2']
+// (css/cssom's inline style alone: CSSStyleDeclaration and the style attribute, not its sheets or getComputedStyle)
+const INLINE = /^css\/cssom\/(cssstyledeclaration|css-?style-|CSSStyleDeclaration|style-|cssom-(setProperty|cssText|getPropertyValue|cssstyledeclaration)|setproperty|inline-style|serialize-(values|custom-props|variable|whitespace)|serialization-CSSDeclaration|[a-z-]*shorthand|overflow-serialization|flex-serialization|property-accessors|variable-names|functional-values|computed-style-set-property)/i
 const BATCH = 30, LIMIT = 1000
-const wpt = path.resolve('bin/wpt'), work = path.resolve('bin/dom-api/work')
+// (a work directory a run's own: runs of other suites at once)
+const wpt = path.resolve('bin/wpt'), work = path.resolve(`bin/dom-api/work-${process.pid}`)
 const here = 'tests/dom-api', manifestPath = `${here}/manifest.json`
 const filters = process.argv.slice(2)
 const bless = process.env.BLESS === '1'
@@ -39,7 +45,10 @@ console.log(`dom-api: ${files.length} test files, ${skipped.size} out of scope, 
 fs.mkdirSync(work, {recursive: true})
 const built = spawnSync(process.execPath, ['helder/tools/compiler/build.mjs', '--quiet'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']})
 if (built.status !== 0) process.exit(1)
-const server = await Server.start(built.stdout.trim(), process.cwd())
+const compiler = built.stdout.trim()
+let server = await Server.start(compiler, process.cwd())
+// (a build's limit: a compile past it stopped, its server started again)
+const BUILD_LIMIT = (files) => (240 + 20 * files) * 1000
 const t0 = Date.now()
 try {
   for (let i = 0; i < runnable.length; i += BATCH) {
@@ -48,11 +57,21 @@ try {
   }
 } finally {
   server.stop()
+  fs.rmSync(work, {recursive: true, force: true})
 }
 process.exit(report())
 
 async function batch(list, name) {
-  let pending = list
+  // (a file whose scripts node cannot parse: refused unbuilt, its syntax error not the batch's)
+  let pending = list.filter(f => {
+    try {
+      new vm.Script(`(function () {\n${f.scripts.join('\n;\n')}\n})`)
+      return true
+    } catch (e) {
+      refused.set(f.id, `syntax: ${firstLine(e.message)}`)
+      return false
+    }
+  })
   while (pending.length) {
     const r = await runHelder(pending, name)
     if (r.refused) {
@@ -60,7 +79,30 @@ async function batch(list, name) {
         refused.set(pending[0].id, r.refused)
         return
       }
-      for (const f of pending) await batch([f], name + '_one')
+      // (the files the errors are in set aside, the rest built again; else halves)
+      // (a syntax error (TS1...) the first only: those after it may be its own)
+      const bad = new Map(), at = e => r.ranges.findIndex(([from, to]) => e.line >= from && e.line <= to)
+      const first = r.errors.findIndex(e => /TS1\d\d\d\b/.test(e.text))
+      const errors = r.errors.filter((e, i) => first < 0 || i <= first || !/TS1\d\d\d\b/.test(e.text))
+      // (an unknown binding placed outside the files: those that name it)
+      const named = e => {
+        const m = /unknown binding ([\w$]+)/.exec(e.text)
+        return m ? pending.filter(f => new RegExp(`(^|[^\\w$.])${m[1].replace(/\$/g, '\\$')}\\b`).test(f.scripts.join('\n'))) : []
+      }
+      let placed = true
+      for (const e of errors) {
+        const f = pending[at(e)], by = f ? [f] : named(e)
+        if (by.length === 0) placed = false
+        for (const x of by) bad.set(x, (bad.get(x) ?? []).concat(e.text))
+      }
+      if (bad.size && bad.size < pending.length && placed) {
+        for (const [f, texts] of bad) refused.set(f.id, firstLine(texts.join(' ')))
+        pending = pending.filter(f => !bad.has(f))
+        continue
+      }
+      const half = Math.ceil(pending.length / 2)
+      await batch(pending.slice(0, half), name + 'a')
+      await batch(pending.slice(half), name + 'b')
       return
     }
     const done = new Set(r.ended)
@@ -75,9 +117,31 @@ async function batch(list, name) {
 
 async function runHelder(list, name) {
   const file = path.join(work, `${name}.mjs`), exe = path.join(work, name)
-  fs.writeFileSync(file, program(list))
-  const b = await server.build(file, exe)
-  if (!b.ok) return {refused: firstLine(b.messages.split('\n').filter(l => /ERROR|error|TS\d|TSHX/.test(l)).join(' ')) || 'the build failed'}
+  const text = program(list)
+  fs.writeFileSync(file, text)
+  const t0 = Date.now()
+  let timer
+  const b = await Promise.race([server.build(file, exe), new Promise(resolve => timer = setTimeout(() => resolve(null), BUILD_LIMIT(list.length)))])
+  clearTimeout(timer)
+  console.log(`  ${name}: ${list.length} files built in ${Math.round((Date.now() - t0) / 1000)} s${b ? '' : ' (stopped at its limit)'}`)
+  if (!b) {
+    server.stop()
+    server = await Server.start(compiler, process.cwd())
+    return {refused: `the compile ran past ${BUILD_LIMIT(list.length) / 1000} s`, errors: [], ranges: []}
+  }
+  if (!b.ok) {
+    // (each error's line in the program: the file whose body it is in, ranges[i] file i's lines)
+    const lines = text.split('\n')
+    const starts = list.map((_, i) => lines.indexOf(`function __body${i}() {`) + 1), tail = lines.findIndex(l => l.startsWith('const __pages = ')) + 1
+    const ranges = starts.map((from, i) => [from, (i + 1 < starts.length ? starts[i + 1] : tail) - 1])
+    fs.writeFileSync(file + '.log', b.messages)
+    const out = b.messages.split('\n'), errors = []
+    for (let i = 0; i < out.length; i++) {
+      const m = new RegExp(`${name}\\.mjs:(\\d+):`).exec(out[i])
+      if (m) errors.push({line: Number(m[1]), text: out.slice(i, i + 4).join(' ')})
+    }
+    return {refused: firstLine(out.filter(l => /ERROR|error|TS\d|TSHX/.test(l)).join(' ')) || 'the build failed', errors, ranges}
+  }
   const r = await execute(exe, [], 30000 + list.length * LIMIT)
   fs.rmSync(exe, {force: true})
   const subtests = new Map(), harness = new Map(), ended = []
@@ -98,7 +162,8 @@ async function runHelder(list, name) {
 }
 
 function program(list) {
-  const bodies = list.map((f, i) => `function __body${i}() {\n${scoped(f.scripts.join('\n;\n'))}\n}`)
+  // (a file's fetch of a resource beside it: its text, inlined, answered by a fetch of its own)
+  const bodies = list.map((f, i) => `function __body${i}() {\n${f.fetched && Object.keys(f.fetched).length ? `const fetch = __fetchFrom(${JSON.stringify(f.fetched)});\n` : ''}${scoped(f.scripts.join('\n;\n'))}\n}`)
   return `${HARNESS}
 ${bodies.join('\n')}
 const __pages = ${JSON.stringify(list.map(f => f.page))}
@@ -135,6 +200,7 @@ function collect() {
   const out = []
   for (const suite of SUITES) for (const file of walk(path.join(wpt, suite))) {
     const id = path.relative(wpt, file)
+    if (suite === 'css/cssom' && !INLINE.test(id)) continue
     const base = path.basename(file)
     if (/\.(html?|xhtml)$/.test(base)) {
       const text = fs.readFileSync(file, 'utf8')
@@ -166,7 +232,17 @@ function page(file, text) {
       scripts.push(s)
     } else scripts.push(m[2])
   }
-  return {page: text, scripts}
+  return {page: text, scripts, fetched: fetched(file, scripts)}
+}
+
+// (the resources a file's scripts fetch by a literal relative path: their text by that path)
+function fetched(file, scripts) {
+  const out = {}
+  for (const m of scripts.join('\n').matchAll(/fetch\(\s*["']([^"':]+)["']\s*\)/g)) {
+    const target = path.resolve(path.dirname(file), m[1])
+    if (fs.existsSync(target)) out[m[1]] = fs.readFileSync(target, 'utf8')
+  }
+  return out
 }
 
 function worker(file, text) {
@@ -182,7 +258,7 @@ function worker(file, text) {
   }
   scripts.push(text)
   const title = /^\/\/ META: title=(.*)$/m.exec(text)?.[1] ?? path.basename(file)
-  return {page: `<!doctype html><title>${title.replace(/</g, '&lt;')}</title><body>`, scripts}
+  return {page: `<!doctype html><title>${title.replace(/</g, '&lt;')}</title><body>`, scripts, fetched: fetched(file, scripts)}
 }
 
 // a script's source by its src (null: the harness's own; undefined: missing)
@@ -218,8 +294,7 @@ function count() {
 function report() {
   const suites = new Map(), passing = []
   for (const [id, r] of results) {
-    const parts = id.split('/')
-    const suite = parts[0] === 'dom' && parts.length > 2 ? parts.slice(0, 2).join('/') : parts[0]
+    const suite = suiteOf(id)
     const s = suites.get(suite) ?? suites.set(suite, {pass: 0, all: 0, files: 0}).get(suite)
     s.files++
     for (const t of r.subtests) {
@@ -250,26 +325,49 @@ function report() {
   console.log(`dom-api: ${pass} of ${all} subtests pass`)
   if (!filters.length) fs.writeFileSync('bin/dom-api/last.json', JSON.stringify(passing))
   const passed = new Set(passing)
-  const lost = [...required].filter(k => !passed.has(k) && (!filters.length || filters.some(x => k.includes(x))))
+  // (a manifest key's file: what a path filter picks, not its test's name)
+  const picked = k => !filters.length || filters.some(x => k.slice(0, k.indexOf(': ')).includes(x))
+  const lost = [...required].filter(k => !passed.has(k) && picked(k))
+  for (const l of lost.slice(0, 50)) console.log(`${bless ? 'LOST' : 'FAIL'} (passed before) ${l}`)
   if (bless) {
-    const next = filters.length ? new Set([...required].filter(k => !filters.some(x => k.includes(x)))) : new Set()
+    // (the manifest as it is now: a run of other suites at once may have written it)
+    const now = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')).pass : []
+    const next = filters.length ? new Set(now.filter(k => !picked(k))) : new Set()
     for (const p of passing) next.add(p)
     fs.writeFileSync(manifestPath, JSON.stringify({pass: [...next].sort()}, null, '\t') + '\n')
-    readme(table)
+    readme(suites)
     console.log(`BLESS: ${manifestPath}`)
     return 0
   }
-  for (const l of lost.slice(0, 50)) console.log(`FAIL (passed before) ${l}`)
   return lost.length ? 1 : 0
 }
 
-function readme(table) {
+// (dom by its parts, the others by their SUITES entry: html's forms and focus apart)
+function suiteOf(id) {
+  const parts = id.split('/')
+  return parts[0] === 'dom' && parts.length > 2 ? parts.slice(0, 2).join('/') : SUITES.find(x => id.startsWith(x + '/')) ?? parts[0]
+}
+
+// (the counts table: this run's suites, a filtered run's merged into the rows it did not run)
+function readme(suites) {
   const file = `${here}/README.md`
   if (!fs.existsSync(file)) return
   const text = fs.readFileSync(file, 'utf8')
   const start = text.indexOf('<!-- counts -->'), end = text.indexOf('<!-- /counts -->')
   if (start < 0 || end < 0) return
-  fs.writeFileSync(file, text.slice(0, start) + '<!-- counts -->\n' + table + '\n' + text.slice(end))
+  const rows = new Map()
+  if (filters.length) for (const m of text.slice(start, end).matchAll(/^\| ([^|]+?) \| (\d+) \| (\d+) \| (\d+) \|$/gm))
+    if (m[1] !== 'all') rows.set(m[1], {pass: Number(m[2]), all: Number(m[3]), files: Number(m[4])})
+  // (a filtered run's suite row only where it ran every file of the suite it could)
+  for (const [suite, r] of suites) if (!filters.length || r.files + [...refused.keys()].filter(id => suiteOf(id) === suite).length >= files.filter(f => !f.skip && suiteOf(f.id) === suite).length) rows.set(suite, r)
+  const lines = ['| suite | subtests pass | subtests | files run |', '| --- | --- | --- | --- |']
+  const total = {pass: 0, all: 0, files: 0}
+  for (const [suite, r] of [...rows].sort()) {
+    lines.push(`| ${suite} | ${r.pass} | ${r.all} | ${r.files} |`)
+    for (const k of ['pass', 'all', 'files']) total[k] += r[k]
+  }
+  lines.push(`| all | ${total.pass} | ${total.all} | ${total.files} |`)
+  fs.writeFileSync(file, text.slice(0, start) + '<!-- counts -->\n' + lines.join('\n') + '\n' + text.slice(end))
 }
 
 function firstLine(s) {

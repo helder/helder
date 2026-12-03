@@ -1,0 +1,8 @@
+true true mark 50 true 10 5
+a,b measure 4
+"mark" 1
+SyntaxError 1
+k=v; other=1
+other=1
+false false false true object 625
+onerror string true 0 0 late

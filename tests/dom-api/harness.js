@@ -232,6 +232,12 @@ async function __run(n, html, body, limit) {
   __single = null
   __allowUncaught = false
   __completions = []
+  // (a file's own page, as a browser's: the timeline's marks and the selection the last file left gone)
+  if (typeof performance.clearMarks === 'function') {
+    performance.clearMarks()
+    performance.clearMeasures()
+  }
+  if (typeof getSelection === 'function') getSelection().removeAllRanges()
   const wait = {done: false, resolve: null}
   const finished = new Promise(r => wait.resolve = r)
   __finished = wait
@@ -535,4 +541,13 @@ function __eval(scope, src) {
   space()
   if (at < src.length) fail()
   return v
+}
+
+// (fetch of a resource beside the test: its text inlined by run.mjs)
+function __fetchFrom(map) {
+  return url => {
+    const text = map[url]
+    if (text === undefined) return Promise.reject(new TypeError('Failed to fetch ' + url))
+    return Promise.resolve({ok: true, status: 200, json: () => Promise.resolve(JSON.parse(text)), text: () => Promise.resolve(text)})
+  }
 }

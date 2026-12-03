@@ -169,8 +169,8 @@ class SelectControl extends ReplacedContent {
 		if (k >= 0) select.selectedIndex = k;
 		hide();
 		if (!changed) return;
-		select.dispatchEvent(new helder.engine.dom.InputEvent("input", {bubbles: true, composed: true}));
-		select.dispatchEvent(new helder.engine.dom.Event("change", {bubbles: true}));
+		helder.engine.ui.box.DomInput.fire(select, new helder.engine.dom.InputEvent("input", {bubbles: true, composed: true}));
+		helder.engine.ui.box.DomInput.fire(select, new helder.engine.dom.Event("change", {bubbles: true}));
 	}
 
 	public function hide()

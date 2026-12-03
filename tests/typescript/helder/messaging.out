@@ -1,0 +1,6 @@
+true [object MessagePort] function
+posted
+microtask
+message {"n":1,"list":[1,2]} true true
+message {"n":2} true true
+held early

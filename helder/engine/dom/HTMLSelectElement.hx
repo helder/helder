@@ -53,6 +53,16 @@ class HTMLSelectElement extends Element {
 		return v;
 	}
 
+	// (each option's selectedness its selected attribute's again: a form's reset)
+	public function reset() {
+		for (o in listOptions()) {
+			o.selectedness = o.hasAttribute("selected");
+			o.dirtiness = false;
+		}
+		resetSelectedness(true);
+		if (shown != null) shown();
+	}
+
 	inline function multiple():Bool
 		return valueByNamespace(null, "multiple") != null;
 

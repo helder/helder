@@ -60,7 +60,7 @@ class Nodes {
 		for (i in 0...positions.length) constant(n, "DOCUMENT_POSITION_" + positions[i], 1 << i);
 		attr(n, "nodeType", t -> int(node(t).nodeType));
 		attr(n, "nodeName", t -> node(t).nodeName);
-		attr(n, "baseURI", t -> "about:blank");
+		attr(n, "baseURI", t -> node(t).nodeType == Node.DOCUMENT_NODE ? (cast node(t) : Document).url : node(t).ownerDocument?.url ?? "about:blank");
 		attr(n, "isConnected", t -> node(t).isConnected);
 		attr(n, "ownerDocument", t -> wrap(node(t).ownerDocument));
 		op(n, "getRootNode", 0, (t, _) -> wrap(node(t).getRootNode()));
@@ -102,8 +102,8 @@ class Nodes {
 		inline function doc(t:Dynamic):Document
 			return self(t, Document);
 		attr(d, "implementation", t -> wrap(doc(t).implementation));
-		attr(d, "URL", t -> "about:blank");
-		attr(d, "documentURI", t -> "about:blank");
+		attr(d, "URL", t -> doc(t).url);
+		attr(d, "documentURI", t -> doc(t).url);
 		attr(d, "compatMode", t -> doc(t).compatMode);
 		attr(d, "characterSet", t -> doc(t).characterSet);
 		attr(d, "charset", t -> doc(t).characterSet);
@@ -145,7 +145,9 @@ class Nodes {
 		attr(d, "title", t -> doc(t).title);
 		attr(d, "defaultView", t -> doc(t).defaultView == null ? null : Dom.global);
 		attr(d, "readyState", t -> "complete");
-		op(d, "hasFocus", 0, (t, _) -> true);
+		attr(d, "activeElement", t -> wrap(doc(t).activeElement));
+		// (a document shown in no window, or in one not focused: false)
+		op(d, "hasFocus", 0, (t, _) -> doc(t).defaultView != null || doc(t).host != null);
 		parentNode(d);
 
 		var dt = iface("DocumentType", "Node");
@@ -238,8 +240,7 @@ class Nodes {
 			Dom.click(element(t));
 			return undef();
 		});
-		op(h, "focus", 0, (t, _) -> undef());
-		op(h, "blur", 0, (t, _) -> undef());
+
 		attr(h, "popover", t -> {
 			var v = helder.engine.dom.TopLayer.popoverState(element(t));
 			return v;
@@ -263,7 +264,8 @@ class Nodes {
 			if (bool(v)) element(t).setAttribute("inert", "") else element(t).removeAttribute("inert");
 		});
 		for (name in ["onbeforetoggle", "ontoggle", "oncancel", "onclose", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onpointerdown",
-			"onpointerup", "onpointermove", "onfocus", "onblur", "onsubmit", "ontransitionend"])
+			"onpointerup", "onpointermove", "onfocus", "onblur", "onfocusin", "onfocusout", "onsubmit", "onreset", "onselect", "onbeforeinput",
+			"ontransitionend"])
 			Events.handler(h, name, name.substr(2));
 		for (name in Dom.HTML_INTERFACES) iface(name, "HTMLElement");
 		var dialog = proto("HTMLDialogElement");
@@ -289,10 +291,11 @@ class Nodes {
 		});
 		iface("HTMLAudioElement", "HTMLMediaElement");
 		iface("HTMLVideoElement", "HTMLMediaElement");
-		iface("SVGElement", "Element");
+		focusing(h);
+		focusing(iface("SVGElement", "Element"));
 		iface("SVGGraphicsElement", "SVGElement");
 		iface("SVGSVGElement", "SVGGraphicsElement");
-		iface("MathMLElement", "Element");
+		focusing(iface("MathMLElement", "Element"));
 
 		var cd = iface("CharacterData", "Node");
 		inline function chars(t:Dynamic):CharacterData
@@ -489,6 +492,21 @@ class Nodes {
 		var list = CssSelector.parse(text);
 		if (list == null) throw new DOMException("'" + text + "' is not a valid selector", "SyntaxError");
 		return list;
+	}
+
+	// HTMLOrSVGElement's focus members: focus() and blur() as the document's focus moves (Document.moveFocus),
+	// tabIndex, autofocus
+	static function focusing(p:JsObject) {
+		op(p, "focus", 0, (t, _) -> {
+			element(t).focus();
+			return undef();
+		});
+		op(p, "blur", 0, (t, _) -> {
+			element(t).blur();
+			return undef();
+		});
+		attr(p, "tabIndex", t -> int(element(t).tabIndex), (t, v) -> element(t).tabIndex = long(v));
+		attr(p, "autofocus", t -> element(t).hasAttribute("autofocus"), (t, v) -> element(t).toggleAttribute("autofocus", bool(v)));
 	}
 
 	static function reflect(p:JsObject, name:String)

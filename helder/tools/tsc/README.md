@@ -665,7 +665,10 @@ names `globalThis` or calls a method by a computed name installs them all.
 They are groups, listed in one place (`helder/js/Groups.hx`: a name, its
 installer, the names that need it; a dotted name a part of another's,
 `dom.frames`), the DOM's and the web's too (`dom`, `dom.open`, `canvas`,
-`clipboard`, `navigator`, `storage`). The web's are helder's own APIs as
+`clipboard`, `messaging`, `navigator`, `storage`). A group within another
+(`dom.forms` within `dom`) is installed by its names only where that one
+is: names as common as `value` or `style` then link no DOM into a program
+that has none. The web's are helder's own APIs as
 a script sees them: `localStorage` and `sessionStorage` are
 `helder.web.storage.Storage`'s (kept in the app's data folder, the
 browser's localStorage on the web), `navigator.language` and `languages`

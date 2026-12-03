@@ -159,6 +159,14 @@ class Events {
 		});
 		attr(focus, "relatedTarget", t -> wrap(self(t, FocusEvent).relatedTarget));
 
+		// (a form's submit: the button that submitted it)
+		var submit = iface("SubmitEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1)), by = member(d, "submitter");
+			return made(new helder.engine.dom.SubmitEvent(str(a[0]), {bubbles: memberBool(d, "bubbles"), cancelable: memberBool(d, "cancelable"),
+				composed: memberBool(d, "composed")}, absent(by) || by == null ? null : of(by, helder.engine.dom.Element, "HTMLElement")), nt, "SubmitEvent");
+		});
+		attr(submit, "submitter", t -> wrap(self(t, helder.engine.dom.SubmitEvent).submitter));
+
 		var mouse = iface("MouseEvent", "UIEvent", 1, (a, nt) -> made(new MouseEvent(str(a[0]), mouseInit(dict(arg(a, 1)))), nt, "MouseEvent"));
 		mouseMembers(mouse);
 
@@ -445,11 +453,27 @@ class Events {
 				var key = new JsObject(Builtins.ObjectProto);
 				h.key = key;
 				var cell = h;
+				// (window.onerror and an ErrorEvent: called with its message, source, line, column and error,
+				// true cancelling it, HTML's special case; else with the event, false cancelling it)
+				var onerror = name == "onerror" && et == Dom.window;
 				et.listen(type, e -> {
 					if (cell.fn == null) return;
-					var v = wrap(e);
-					var r = call1(cell.fn, wrap(e.currentTarget), v);
-					if (r == false && e.cancelable) e.preventDefault();
+					var v = wrap(e), was = Dom.current;
+					Dom.current = v;
+					try {
+						if (onerror && Std.isOfType(e, Dom.ScriptError)) {
+							var x:Dom.ScriptError = cast e;
+							var r = call(cell.fn, wrap(e.currentTarget), [x.message, "", 0.0, 0.0, x.error]);
+							if (r == true && e.cancelable) e.preventDefault();
+						} else {
+							var r = call1(cell.fn, wrap(e.currentTarget), v);
+							if (r == false && e.cancelable) e.preventDefault();
+						}
+					} catch (x:Dynamic) {
+						Dom.current = was;
+						throw x;
+					}
+					Dom.current = was;
 				}, key);
 			} else h.fn = fn;
 		});

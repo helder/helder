@@ -1,0 +1,6 @@
+https://user:pw@example.com/b/c?x=1&y=two%20words#frag https://example.com example.com /b/c ?x=1&y=two%20words #frag user
+?x=9&y=two+words&z=%C3%A9%26%3D two words x,y,z 3
+http://user:pw@xn--bcher-kva.de:8080/b/c?q  true {"u":"http://user:pw@xn--bcher-kva.de:8080/b/c?q"}
+a=1&b=2 1|2 true
+false true http://[::1]/ https://a.org
+TypeError

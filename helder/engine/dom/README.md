@@ -132,6 +132,19 @@ told synchronously of every insert, remove, attribute change, data
 change and state change (helder.engine.css's restyle tracker). With no
 observer, each step pays a null check.
 
+Focus, activation, forms and the selection are HTML's and the Selection
+API's, one model for a script and for what shows the document (its
+Page, through `DocumentHost`): `Document.focused` and `activeElement`,
+`Element.focus()` and `blur()` as HTML's focusing steps (`moveFocus`:
+`:focus` and the like set, then blur, focusout, focus, focusin; none for
+the focus fixup when the focused element is removed); a click's
+activation behaviours run as it is dispatched, however it came
+(`HtmlActivation`, linked by use: a checkbox toggled before the click's
+listeners and set back when one cancels it, a label's control clicked, a
+summary's details toggled, a form's submit and reset buttons); a form's
+owner, elements and reset (`Forms`); and `getSelection()`, the
+document's one live range, or none (`Selection`, made when asked for).
+
 The tree is linked siblings, no arrays per node; the collections are views
 over it, read again after any change to the document's child lists or
 attributes (a counter of its changes: a live collection's cache key).

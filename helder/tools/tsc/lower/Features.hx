@@ -94,10 +94,20 @@ class Features {
 				case _:
 			}
 		}
+		// (a group within another only with it, unless included)
+		for (g in order.copy()) {
+			var w = Groups.named(g).within;
+			if (w != null && !why.exists(w) && !include.contains(g)) {
+				why.remove(g);
+				order.remove(g);
+			}
+		}
 		// (the DOM only where named: a program of globalThis alone links no document)
 		// (eval: every group, the interpreter after them)
 		var groups = why.exists("all") || why.exists("eval")
-			? ["all"].concat(why.exists("eval") ? ["eval"] : []).concat([for (g in ["dom", "dom.frames", "dom.open", "clipboard", "canvas"]) if (why.exists(g)) g])
+			? ["all"].concat(why.exists("eval") ? ["eval"] : []).concat([for (g in ["dom", "dom.frames", "dom.open", "dom.location", "clipboard", "canvas", "messaging"]) if (why.exists(g)) g].concat([
+				for (g in order) if (Groups.named(g).within != null) g
+			]))
 			: order.copy();
 		groups.sort(Reflect.compare);
 		return {

@@ -149,6 +149,8 @@ class EventTarget {
 			path.push(new PathItem(t, null));
 			t = t.parentTarget(event);
 		}
+		// (a checkbox toggled before its listeners see the click: legacy-pre-activation behaviour)
+		if (activation != null) activation.preActivate(event);
 		var i = path.length;
 		while (--i >= 0) {
 			var p = path[i];
@@ -169,12 +171,16 @@ class EventTarget {
 		event.dispatching = false;
 		event.stopped = false;
 		event.stoppedNow = false;
-		if (activation != null && !event.canceled) activation.activate(event);
+		if (activation != null) if (event.canceled) activation.cancelActivate(event) else activation.activate(event);
 		return !event.canceled;
 	}
 
 	function hasActivation():Bool
 		return false;
+
+	function preActivate(event:Event) {}
+
+	function cancelActivate(event:Event) {}
 
 	static function invoke(p:PathItem, event:Event, capture:Bool) {
 		event.target = event.path[0].target;

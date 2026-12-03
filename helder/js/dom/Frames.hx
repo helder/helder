@@ -28,14 +28,6 @@ class Rect {
 	}
 }
 
-// (getComputedStyle's: an element's computed values, read when asked)
-class Computed {
-	public final el:Element;
-
-	public function new(el)
-		this.el = el;
-}
-
 // (MediaQueryList's: an EventTarget of change events)
 class MediaList extends EventTarget {
 	public final media:String;
@@ -180,15 +172,10 @@ class Frames {
 		});
 		op(el, "getClientRects", 0, (t, _) -> array([for (b in rects(self(t, Element))) made(new Rect(b[0], b[1], b[2], b[3], false))]));
 
-		var cs = iface("CSSStyleDeclaration", null);
-		op(cs, "getPropertyValue", 1, (t, a) -> computed(self(t, Computed), str(a[0])));
-		for (i in 0...helder.engine.css.CssProperties.COUNT) {
-			var name = helder.engine.css.CssProperties.name(cast i);
-			attr(cs, camel(name), t -> computed(self(t, Computed), name));
-		}
+		Styles.setup();
 		Builtins.globals.set("getComputedStyle", Builtins.native("getComputedStyle", 1, (_, a, _) -> {
 			var el = of(arg(a, 0), Element, "Element");
-			return new JsDom(proto("CSSStyleDeclaration"), new Computed(el));
+			return new JsDom(proto("CSSStyleDeclaration"), new Styles.Computed(el), true);
 		}));
 
 		var rs = iface("ResizeObserver", null, 1, (a, nt) -> watcher(a, nt, "ResizeObserver", true));
@@ -252,16 +239,6 @@ class Frames {
 		if (!isCallable(a[0])) return error("TypeError", "Failed to construct '" + name + "': parameter 1 is not of type 'Function'.");
 		var w = new Watcher(a[0], resize);
 		return w.self = new JsDom(protoFor(nt, name), w);
-	}
-
-	static function computed(c:Computed, name:String):String {
-		var l = c.el.ownerDocument == null ? null : c.el.ownerDocument.host;
-		return l == null ? "" : l.computed(c.el, name) ?? "";
-	}
-
-	static function camel(name:String):String {
-		var parts = name.split("-");
-		return parts[0] + [for (p in parts.slice(1)) p.charAt(0).toUpperCase() + p.substr(1)].join("");
 	}
 
 	// the media queries' context: the window's viewport, else 800 by 600, light

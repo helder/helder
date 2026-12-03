@@ -290,6 +290,20 @@ class Seed {
 
 	public static function libInstallDomCanvas():Void Builtins.installDomCanvas();
 
+	public static function libInstallDomMessaging():Void Builtins.installDomMessaging();
+
+	public static function libInstallDomStyle():Void Builtins.installDomStyle();
+
+	public static function libInstallDomForms():Void Builtins.installDomForms();
+
+	public static function libInstallWebUrl():Void Builtins.installWebUrl();
+
+	public static function libInstallDomLocation():Void Builtins.installDomLocation();
+
+	public static function libInstallDomCookie():Void Builtins.installDomCookie();
+
+	public static function libInstallDomSelection():Void Builtins.installDomSelection();
+
 	public static function libTypeofGlobal(name:String):String return Builtins.globals.exists(name) ? typeOf(Builtins.globals.get(name)) : "undefined";
 
 	public static function libTypeofNamespace(ns:Dynamic, name:String):String return Lib.hasOwnKey(ns, name) ? typeOf(Lib.get(ns, name)) : libTypeofGlobal(name);
@@ -687,6 +701,13 @@ class Seed {
 		libInstallDomOpen();
 		libInstallDomClipboard();
 		libInstallDomCanvas();
+		libInstallDomMessaging();
+		libInstallDomStyle();
+		libInstallDomForms();
+		libInstallWebUrl();
+		libInstallDomLocation();
+		libInstallDomCookie();
+		libInstallDomSelection();
 		libTypeofGlobal("Object");
 		libTypeofNamespace(libObject([], []), "x");
 		var o = libObject([], []);

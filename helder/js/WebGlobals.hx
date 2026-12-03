@@ -109,6 +109,8 @@ class WebGlobals {
 			if (t != performance) return error("TypeError", "Incompatible Performance receiver");
 			return (hxmc.GcStats.now() - origin) * 1000.0;
 		});
+		// (User Timing: mark, measure and the timeline's entries)
+		Timing.setup(performance, () -> (hxmc.GcStats.now() - origin) * 1000.0);
 		Builtins.globals.set("performance", performance);
 
 		for (name in ["atob", "btoa"]) Builtins.globals.set(name, Builtins.native(name, 1, (_, a, _) -> {

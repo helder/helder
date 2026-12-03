@@ -29,6 +29,19 @@ class PageHost implements DocumentHost {
 	public function canvasDrawn(el:helder.engine.dom.Element)
 		page.canvasDrawn(cast el);
 
+	public function focusMoved(was:Null<helder.engine.dom.Element>, now:Null<helder.engine.dom.Element>, visible:Bool)
+		page.focusMoved(was, now, visible);
+
+	public function navigate(url:String)
+		page.navigate(url);
+
+	// (its boxes; laid out before the document last changed, a change not yet laid out: shown, as it will be)
+	public function rendered(el:helder.engine.dom.Element):Bool
+		return page.view.boxesOf(el).length > 0 || page.view.mutations() != @:privateAccess page.seen;
+
+	public function selectionChanged(anchor:Null<Node>, anchorOffset:Int, focus:Null<Node>, focusOffset:Int)
+		page.showSelection(anchor, anchorOffset, focus, focusOffset);
+
 	public function rects(node:Node):Array<Array<Float>> {
 		var view = page.view;
 		// (made again once a frame, or after a new layout)

@@ -60,6 +60,8 @@ class Dom {
 	public static function setup() {
 		global = Builtins.globals.get("globalThis");
 		wrap = object;
+		// (a click a script dispatches activates as a user's does: HTML's activation behaviours)
+		helder.engine.dom.HtmlActivation.use();
 		Events.setup();
 		Nodes.setup();
 		Observers.setup();
@@ -127,8 +129,15 @@ class Dom {
 		global.setOwn("document", d, Attr.HIDDEN);
 	}
 
+	// (other interfaces' indexed properties: a CSSStyleDeclaration's; null where the object is not theirs)
+	public static final indexed:Array<Dynamic->Null<{length:Int, item:Int->Dynamic}>> = [];
+
 	static function count(o:JsObject):Int {
 		var x = (cast o : JsDom).target;
+		for (f in indexed) {
+			final r = f(x);
+			if (r != null) return r.length;
+		}
 		if (Std.isOfType(x, NodeList)) return (cast x : NodeList).length;
 		if (Std.isOfType(x, HTMLCollection)) return (cast x : HTMLCollection).length;
 		if (Std.isOfType(x, NamedNodeMap)) return (cast x : NamedNodeMap).length;
@@ -138,6 +147,10 @@ class Dom {
 
 	static function item(o:JsObject, i:Int):Dynamic {
 		var x = (cast o : JsDom).target;
+		for (f in indexed) {
+			final r = f(x);
+			if (r != null) return r.item(i);
+		}
 		if (Std.isOfType(x, NodeList)) return wrap((cast x : NodeList).item(i));
 		if (Std.isOfType(x, HTMLCollection)) return wrap((cast x : HTMLCollection).item(i));
 		if (Std.isOfType(x, NamedNodeMap)) return wrap((cast x : NamedNodeMap).item(i));
@@ -159,7 +172,13 @@ class Dom {
 		if (Std.isOfType(x, Window)) return global;
 		if (Std.isOfType(x, EventTarget)) {
 			var t:EventTarget = x;
-			return t.script ?? (t.script = new JsDom(proto(Std.isOfType(x, AbortSignal) ? "AbortSignal" : "EventTarget"), t));
+			if (t.script != null) return t.script;
+			// (a registered interface's target first: a MessagePort, a MediaQueryList)
+			for (r in registered) {
+				final o = r(x);
+				if (o != null) return o;
+			}
+			return t.script = new JsDom(proto(Std.isOfType(x, AbortSignal) ? "AbortSignal" : "EventTarget"), t);
 		}
 		if (Std.isOfType(x, NodeList)) {
 			var l:NodeList = x;
@@ -219,6 +238,7 @@ class Dom {
 			else if (Std.isOfType(e, helder.engine.dom.TransitionEvent)) "TransitionEvent"
 			else if (Std.isOfType(e, helder.engine.dom.ClipboardEvent)) "ClipboardEvent"
 			else if (Std.isOfType(e, helder.engine.dom.TopLayer.ToggleEvent)) "ToggleEvent"
+			else if (Std.isOfType(e, helder.engine.dom.SubmitEvent)) "SubmitEvent"
 			else if (Std.isOfType(e, PointerEvent)) "PointerEvent"
 			else if (Std.isOfType(e, WheelEvent)) "WheelEvent"
 			else if (Std.isOfType(e, MouseEvent)) "MouseEvent"
@@ -251,9 +271,9 @@ class Dom {
 		return wrap(Event.uninitialized(e));
 	}
 
-	// HTMLElement's click(): a synthetic click, not trusted
+	// HTMLElement's click(): a synthetic click, not trusted (none for a disabled form control)
 	public static function click(el:Element) {
-		if (clicking.indexOf(el) >= 0) return;
+		if (clicking.indexOf(el) >= 0 || @:privateAccess el.disabledControl() && helder.engine.dom.Forms.listed(el)) return;
 		clicking.push(el);
 		var e = new PointerEvent("click", {bubbles: true, cancelable: true, composed: true, pointerId: -1, pointerType: ""});
 		try el.dispatch(e) catch (x:Dynamic) {

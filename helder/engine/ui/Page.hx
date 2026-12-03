@@ -4,7 +4,6 @@ import haxe.Timer;
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
 import helder.engine.dom.ElementState;
-import helder.engine.dom.FocusEvent;
 import helder.engine.dom.Node as DomNode;
 import helder.core.input.Mods;
 import helder.core.input.PointerType;
@@ -71,8 +70,9 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	public var focusVisible(default, null) = false;
 	// what copies text out (the window's: UiWindow sets it)
 	public var clipboard:Null<ClipboardHost> = null;
-	// an <a href> followed: its URL resolved against the document's, the element
-	public var onLink:Null<(url:String, a:Element) -> Void> = null;
+	// an <a href> followed: its URL resolved against the document's, the element (null: a script's
+	// navigation, location.href set)
+	public var onLink:Null<(url:String, a:Null<Element>) -> Void> = null;
 	// the text selected, from one DOM position to another (null: none)
 	public var selection(default, null):Null<{from:DomPosition, to:DomPosition}> = null;
 	public final stats = new helder.engine.ui.box.DocumentStats();
@@ -148,6 +148,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		var d = document ?? Document.take() ?? new Document().implementation.createHTMLDocument();
 		view = new DocumentView(d, cascade ?? opener ?? compiled, this.options);
 		d.host = new PageHost(this);
+		if (this.options.url != null) d.url = this.options.url;
 		view.onChange = paint -> {
 			// (a replaced content drawn again: its rectangles, the tiles elsewhere kept)
 			var d = paint ? view.takeDamage() : null;
@@ -197,6 +198,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 
 	inline function get_document():Document
 		return view.document;
+
 
 	// (helder dev: a sheet swapped, every page styled and laid out again)
 	@:noCompletion public static function restyleAll()
@@ -954,56 +956,12 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		return el != null;
 	}
 
-	// (a click's default action, unless a listener prevented it: a control's activation (a checkbox's or a
-	// radio's, a select's options shown), a summary's details opened or closed)
+	// (a click's default action, unless a listener prevented it: a control's own, a select's options shown; a
+	// checkbox's, a radio's, a label's and a summary's are the DOM's, run as it dispatched the click: HtmlActivation)
 	function activated(el:Element) {
 		var c = ReplacedContent.of(el);
-		if (c != null && c.activate()) return;
-		// (a label's: its control focused and clicked, a click there activating it)
-		var target = labelled(el);
-		if (target != null && target != el) {
-			if (takesFocus(target)) focusOn(target, false);
-			if (DomInput.fire(target, new helder.engine.dom.MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1}))) activated(target);
-			return;
-		}
-		var n = el;
-		while (n != null && n.localName != "summary") n = n.parentElement;
-		var d = n == null ? null : n.parentElement;
-		if (d == null || d.localName != "details") return;
-		var first = d.firstElementChild;
-		while (first != null && first.localName != "summary") first = first.nextElementSibling;
-		if (first != n) return;
-		d.toggleAttribute("open");
-		d.dispatchEvent(new helder.engine.dom.Event("toggle", {}));
+		if (c != null) c.activate();
 	}
-
-	// (the control a label around el names: its for's element, else its first labelable descendant; null none)
-	function labelled(el:Element):Null<Element> {
-		var l = el;
-		while (l != null && l.localName != "label") {
-			if (labelable(l)) return null;
-			l = l.parentElement;
-		}
-		if (l == null) return null;
-		var id = l.getAttribute("for");
-		if (id != null) {
-			var t = document.getElementById(id);
-			return t != null && labelable(t) ? t : null;
-		}
-		var n:Null<DomNode> = l.firstChild;
-		while (n != null && n != l) {
-			if (n.nodeType == DomNode.ELEMENT_NODE && labelable(cast n)) return cast n;
-			n = @:privateAccess DomNode.following(n, l);
-		}
-		return null;
-	}
-
-	static function labelable(el:Element):Bool
-		return switch el.localName {
-			case "input": el.getAttribute("type") != "hidden";
-			case "button" | "select" | "textarea" | "meter" | "output" | "progress": true;
-			case _: false;
-		}
 
 	// (the control a press is in, until its release)
 	var editing:Null<ReplacedContent> = null;
@@ -1399,9 +1357,23 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 
 	// ---- the selection
 
-	// (the selection from one position to another, painted again; null: none)
+	// (the selection from one position to another, painted again; null: none; the document's
+	// set to it where a script has one, Document.selecting)
 	function setSelection(from:Null<DomPosition>, to:Null<DomPosition>) {
 		selection = from == null || to == null ? null : {from: from, to: to};
+		recomposite = true;
+		requestFrame();
+		var tell = document.selecting;
+		if (tell != null) tell(from?.node, from?.offset ?? 0, to?.node, to?.offset ?? 0);
+	}
+
+	// (a script's navigation: the host's, as a link followed)
+	@:allow(helder.engine.ui.PageHost) function navigate(url:String)
+		if (onLink != null) onLink(url, null);
+
+	// (the document's selection, a script's, shown: a caret's none)
+	@:allow(helder.engine.ui.PageHost) function showSelection(a:Null<DomNode>, ao:Int, f:Null<DomNode>, fo:Int) {
+		selection = a == null || f == null || a == f && ao == fo ? null : {from: {node: a, offset: ao}, to: {node: f, offset: fo}};
 		recomposite = true;
 		requestFrame();
 	}
@@ -1467,38 +1439,18 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		return el;
 	}
 
-	// (the focus on el, :focus-visible as a key moved it, :focus-within up from it)
-	function focusOn(el:Null<Element>, visible:Bool) {
-		var was = focused;
-		if (was == el) return;
-		if (was != null) {
-			was.setState(ElementState.FOCUS | ElementState.FOCUS_VISIBLE, false);
-			var n = was;
-			while (n != null) {
-				n.setState(ElementState.FOCUS_WITHIN, false);
-				n = n.parentElement;
-			}
-		}
+	// (the focus on el, :focus-visible as a key moved it, :focus-within up from it: the document's, Document.moveFocus)
+	function focusOn(el:Null<Element>, visible:Bool)
+		document.moveFocus(el, visible, true);
+
+	// (the document's focus moved, a script's or the page's: its text fields told, drawn again)
+	@:allow(helder.engine.ui.PageHost) function focusMoved(was:Null<Element>, el:Null<Element>, visible:Bool) {
 		focused = el;
 		focusVisible = visible;
 		var wasField = was == null ? null : ReplacedContent.of(was), nowField = el == null ? null : ReplacedContent.of(el);
 		if (wasField != null) wasField.focus(false);
 		if (nowField != null) nowField.focus(true);
 		Page.accessEpoch++;
-		if (was != null) {
-			DomInput.fire(was, new FocusEvent("blur", {relatedTarget: el}));
-			DomInput.fire(was, new FocusEvent("focusout", {bubbles: true, relatedTarget: el}));
-		}
-		if (el != null) {
-			DomInput.fire(el, new FocusEvent("focus", {relatedTarget: was}));
-			DomInput.fire(el, new FocusEvent("focusin", {bubbles: true, relatedTarget: was}));
-			el.setState(ElementState.FOCUS | (visible ? ElementState.FOCUS_VISIBLE : 0), true);
-			var n = el;
-			while (n != null) {
-				n.setState(ElementState.FOCUS_WITHIN, true);
-				n = n.parentElement;
-			}
-		}
 		requestFrame();
 	}
 

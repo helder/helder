@@ -4,7 +4,8 @@ package helder.js;
 // alone: each group's name (a dotted one a part of another's: dom.frames),
 // its installer (Builtins.install<installer>, Seed.libInstall<installer>)
 // and the names a program spells that need it (a global, or a member called
-// by name on any receiver). The frontend's Features reads it, the build's
+// by name on any receiver); within another group, only when that one is
+// installed (a name as common as value then links no DOM of its own). The frontend's Features reads it, the build's
 // report names the groups, and package.json's "helder": {"include",
 // "exclude"} take their names. What no group's names reach a program has
 // always (Object, Array, Math...).
@@ -31,7 +32,10 @@ class Groups {
 		{name: "structuredclone", installer: "StructuredClone", names: ["structuredClone"]},
 		{name: "proxy", installer: "Proxy", names: ["Proxy"]},
 		{name: "reflect", installer: "Reflect", names: ["Reflect"]},
-		{name: "web", installer: "WebGlobals", names: ["TextEncoder", "TextDecoder", "crypto", "performance", "atob", "btoa"]},
+		// (the WHATWG URL Standard's URL and URLSearchParams: helder.core.url)
+		{name: "url", installer: "WebUrl", names: ["URL", "URLSearchParams"]},
+		{name: "web", installer: "WebGlobals", names: ["TextEncoder", "TextDecoder", "crypto", "performance", "atob", "btoa", "PerformanceEntry",
+			"PerformanceMark", "PerformanceMeasure"]},
 		// (navigator's language and languages: helder.web.Navigator)
 		{name: "navigator", installer: "Navigator", names: ["navigator"]},
 		// (localStorage, kept between runs, and sessionStorage: helder.web.storage.Storage)
@@ -48,8 +52,28 @@ class Groups {
 		// (a script writing attributes, classes or markup from strings: the open world, the cascade and every tag)
 		{name: "dom.open", installer: "DomOpen", names: ["setAttribute", "setAttributeNS", "toggleAttribute", "className", "classList", "innerHTML",
 			"outerHTML", "createElement", "createElementNS", "DOMParser", "insertAdjacentHTML", "cssText"]},
+		// (an element's inline style, CSSStyleDeclaration's: within the DOM, style and its members' names)
+		{name: "dom.style", installer: "DomStyle", within: "dom", names: ["style", "setProperty", "getPropertyValue", "getPropertyPriority",
+			"removeProperty", "cssFloat", "CSSStyleDeclaration"]},
+		// (form controls' members, a form's and a label's: within the DOM, their names as common as value and type)
+		{name: "dom.forms", installer: "DomForms", within: "dom", names: ["HTMLInputElement", "HTMLSelectElement", "HTMLTextAreaElement",
+			"HTMLOptionElement", "HTMLButtonElement", "HTMLFormElement", "HTMLLabelElement", "HTMLOptionsCollection", "HTMLFormControlsCollection", "Option",
+			"value", "defaultValue", "checked", "defaultChecked", "indeterminate", "selectedIndex", "options", "selectedOptions", "selected",
+			"defaultSelected", "selectionStart", "selectionEnd", "selectionDirection", "setSelectionRange", "setRangeText", "select", "form", "elements",
+			"submit", "requestSubmit", "reset", "labels", "htmlFor", "control", "disabled", "readOnly", "required", "placeholder", "multiple", "type",
+			"name", "textLength", "valueAsNumber"]},
+		// (the window's Location: its document's URL, a navigation through what shows it)
+		{name: "dom.location", installer: "DomLocation", names: ["location", "Location"]},
+		// (document.cookie: a jar of each document's own)
+		{name: "dom.cookie", installer: "DomCookie", within: "dom", names: ["cookie"]},
+		// (the document's selection: within the DOM)
+		{name: "dom.selection", installer: "DomSelection", within: "dom", names: ["getSelection", "Selection", "anchorNode", "anchorOffset",
+			"focusNode", "focusOffset", "rangeCount", "getRangeAt", "addRange", "removeRange", "removeAllRanges", "extend", "collapseToStart",
+			"collapseToEnd", "setBaseAndExtent", "selectAllChildren", "containsNode", "deleteFromDocument"]},
 		{name: "clipboard", installer: "DomClipboard", names: ["clipboard", "ClipboardItem", "ClipboardEvent", "DataTransfer", "writeText", "readText",
 			"clipboardData"]},
+		// (MessageChannel's ports: a task posted, after the microtasks)
+		{name: "messaging", installer: "DomMessaging", names: ["MessageChannel", "MessagePort", "MessageEvent"]},
 		// (Canvas 2D: a <canvas>'s context and what it draws with, helder.engine.dom.canvas's through WebBind)
 		{name: "canvas", installer: "DomCanvas", names: ["getContext", "toDataURL", "CanvasRenderingContext2D", "Path2D", "ImageData", "DOMMatrix",
 			"CanvasGradient", "CanvasPattern", "TextMetrics"]},
@@ -70,4 +94,5 @@ typedef Group = {
 	final name:String;
 	final installer:String;
 	final names:Array<String>;
+	final ?within:String;
 }

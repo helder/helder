@@ -18,6 +18,8 @@ class HTMLInputElement extends Element {
 	public var selectionStart(get, set):Int;
 	public var selectionEnd(get, set):Int;
 	public var selectionDirection(default, null) = "none";
+	// (shown neither checked nor not: a script's alone)
+	public var indeterminate = false;
 
 	// (what shows it: told when its value, checkedness or selection change)
 	@:noCompletion public var shown:Null<Void->Void> = null;
@@ -51,11 +53,41 @@ class HTMLInputElement extends Element {
 			case _: false;
 		}
 
+	// its value mode (HTML 4.10.5.4): a value of its own once set (a dirty value), the value
+	// attribute's (submit, reset, button, image, hidden; a checkbox's and a radio's "on" without one),
+	// or a file's name (none here)
+	function mode():Int
+		return switch type {
+			case "hidden" | "submit" | "image" | "reset" | "button": DEFAULT;
+			case "checkbox" | "radio": DEFAULT_ON;
+			case "file": FILENAME;
+			case _: VALUE;
+		}
+
+	static inline var VALUE = 0;
+	static inline var DEFAULT = 1;
+	static inline var DEFAULT_ON = 2;
+	static inline var FILENAME = 3;
+
 	function get_value():String
-		return own ?? (getAttribute("value") ?? "");
+		return switch mode() {
+			case DEFAULT: getAttribute("value") ?? "";
+			case DEFAULT_ON: getAttribute("value") ?? "on";
+			case FILENAME: "";
+			case _: own ?? (getAttribute("value") ?? "");
+		}
 
 	function set_value(v:String):String {
 		v = v ?? "";
+		switch mode() {
+			case DEFAULT | DEFAULT_ON:
+				setAttribute("value", v);
+				return v;
+			case FILENAME:
+				if (v != "") throw new DOMException("This input element accepts a filename, which may only be programmatically set to the empty string.", "InvalidStateError");
+				return v;
+			case _:
+		}
 		// (one line: its line breaks stripped, HTML's value sanitization for text)
 		if (texty()) v = StringTools.replace(StringTools.replace(v, "\r", ""), "\n", "");
 		var was = get_value();

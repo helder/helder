@@ -205,10 +205,12 @@ class Range extends AbstractRange {
 		if (s == e && isText(s)) return (cast s : CharacterData).data.substring(startOffset, endOffset);
 		var buf = new StringBuf();
 		if (isText(s)) buf.add((cast s : CharacterData).data.substr(startOffset));
-		var n:Null<Node> = s;
-		while (n != null && n != e) {
+		// (each Text node it contains, in tree order: under the common ancestor, start and end the same element too)
+		var root = commonAncestorContainer;
+		var n:Null<Node> = root;
+		while (n != null) {
 			if (n.nodeType == Node.TEXT_NODE && contains(n)) buf.add((cast n : CharacterData).data);
-			n = Node.following(n, null);
+			n = Node.following(n, root);
 		}
 		if (isText(e)) buf.add((cast e : CharacterData).data.substring(0, endOffset));
 		return buf.toString();

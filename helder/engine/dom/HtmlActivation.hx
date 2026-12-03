@@ -1,0 +1,179 @@
+package helder.engine.dom;
+
+// HTML's activation behaviours (Element.behaviours), for a click however it
+// came (a pointer's, a key's, a script's click()): a checkbox toggled and a
+// radio checked before the click's listeners, back if one cancels it, then
+// input and change; a label's control focused and clicked; a summary's
+// details opened or closed; a form's submit and reset buttons. Installed by
+// use: the tags whose markup has them (helder.engine.ui's factories), the
+// open world, a script's DOM.
+@:allow(helder.engine.dom)
+class HtmlActivation implements Behaviours {
+	// (a radio's group: the one checked before its click, set back if cancelled)
+	var before:Null<HTMLInputElement> = null;
+	var was = false;
+
+	function new() {}
+
+	public static function use()
+		if (Element.behaviours == null) Element.behaviours = new HtmlActivation();
+
+	public function has(el:Element):Bool {
+		if (el.ns != Element.HTML) return false;
+		return switch el.localName {
+			case "input" | "button" if (el.disabledControl()): false;
+			case "input": switch Forms.type(el) {
+					case "checkbox" | "radio": true;
+					case "submit" | "image" | "reset": Forms.owner(el) != null;
+					case _: false;
+				}
+			case "button": Forms.type(el) != "button" && Forms.owner(el) != null;
+			case "label": true;
+			case "summary": summarises(el) != null;
+			case _: false;
+		}
+	}
+
+	public function pre(el:Element, event:Event) {
+		if (!Std.isOfType(el, HTMLInputElement)) return;
+		var i:HTMLInputElement = cast el;
+		switch i.type {
+			case "checkbox":
+				was = i.checked;
+				i.checked = !was;
+			case "radio":
+				was = i.checked;
+				before = was ? null : checkedOf(i);
+				i.checked = true;
+			case _:
+		}
+	}
+
+	public function cancel(el:Element, event:Event) {
+		if (!Std.isOfType(el, HTMLInputElement)) return;
+		var i:HTMLInputElement = cast el;
+		switch i.type {
+			case "checkbox":
+				i.checked = was;
+			case "radio":
+				if (before != null && before.type == "radio") before.checked = true else i.checked = was;
+				before = null;
+			case _:
+		}
+	}
+
+	public function activate(el:Element, event:Event):Bool {
+		// (a button disabled by a listener of the click: no activation, HTML's; a checkbox's toggle stands)
+		var toggles = el.localName == "input" && (Forms.type(el) == "checkbox" || Forms.type(el) == "radio");
+		if ((el.localName == "input" || el.localName == "button") && !toggles && el.disabledControl()) return true;
+		switch el.localName {
+			case "input" if (Std.isOfType(el, HTMLInputElement)):
+				var i:HTMLInputElement = cast el;
+				switch i.type {
+					case "checkbox" | "radio":
+						// (a radio already checked: no change)
+						if (!el.isConnected || i.type == "radio" && was) return true;
+						fire(el, new InputEvent("input", {bubbles: true, composed: true}));
+						fire(el, new Event("change", {bubbles: true}));
+					case "submit" | "image":
+						var f = Forms.owner(el);
+						if (f != null && el.isConnected) Forms.submit(f, el);
+					case "reset":
+						var f = Forms.owner(el);
+						if (f != null && el.isConnected) Forms.reset(f);
+					case _: return false;
+				}
+				return true;
+			case "button":
+				var f = Forms.owner(el);
+				if (f == null || !el.isConnected || el.hasAttribute("disabled")) return false;
+				if (Forms.type(el) == "submit") Forms.submit(f, el) else if (Forms.type(el) == "reset") Forms.reset(f);
+				return true;
+			case "label":
+				var c = labelled(el);
+				var t = Std.isOfType(event.target, Element) ? (cast event.target : Element) : null;
+				// (a click on the control, or on something interactive in the label: its own)
+				if (c == null || t != null && (c.contains(t) || t != el && interactive(t, el))) return true;
+				c.focus();
+				var click = new MouseEvent("click", {bubbles: true, cancelable: true, composed: true, detail: 1});
+				click.isTrusted = event.isTrusted;
+				c.dispatch(click);
+				return true;
+			case "summary":
+				var d = summarises(el);
+				if (d == null) return false;
+				d.toggleAttribute("open");
+				d.dispatchEvent(new Event("toggle", {}));
+				return true;
+			case _:
+				return false;
+		}
+	}
+
+	// a label's labeled control: its for's element when labelable, else its first labelable descendant
+	public static function labelled(label:Element):Null<Element> {
+		var id = label.getAttribute("for");
+		if (id != null) {
+			var e = label.isConnected ? label.doc.getElementById(id) : null;
+			return e != null && labelable(e) ? e : null;
+		}
+		var n = label.firstChild;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE && labelable(cast n)) return cast n;
+			n = Node.following(n, label);
+		}
+		return null;
+	}
+
+	public static function labelable(el:Element):Bool
+		return el.ns == Element.HTML && switch el.localName {
+			case "button" | "meter" | "output" | "progress" | "select" | "textarea": true;
+			case "input": Forms.type(el) != "hidden";
+			case _: false;
+		}
+
+	// (interactive content between target and the label: its click its own)
+	static function interactive(target:Element, label:Element):Bool {
+		var e:Null<Element> = target;
+		while (e != null && e != label) {
+			if (e.ns == Element.HTML) switch e.localName {
+				case "a" if (e.hasAttribute("href")):
+					return true;
+				case "button" | "select" | "textarea" | "details" | "label" | "iframe":
+					return true;
+				case "input" if (Forms.type(e) != "hidden"):
+					return true;
+				case _:
+			}
+			e = e.parentElement;
+		}
+		return false;
+	}
+
+	// (the details whose summary el is: its parent's first summary child)
+	static function summarises(el:Element):Null<Element> {
+		var d = el.parentElement;
+		return d != null && d.isHTML(Tags.DETAILS) && d.firstSummary() == el ? d : null;
+	}
+
+	// (the radio of el's group that is checked: same name, same form owner, same tree)
+	static function checkedOf(el:HTMLInputElement):Null<HTMLInputElement> {
+		var name = el.getAttribute("name");
+		if (name == null || name == "") return null;
+		var owner = Forms.owner(el), root = el.getRootNode();
+		var n = root.firstChild;
+		while (n != null) {
+			if (n != el && Std.isOfType(n, HTMLInputElement)) {
+				var r:HTMLInputElement = cast n;
+				if (r.type == "radio" && r.checked && r.getAttribute("name") == name && Forms.owner(r) == owner) return r;
+			}
+			n = Node.following(n, root);
+		}
+		return null;
+	}
+
+	static function fire(target:EventTarget, event:Event) {
+		event.isTrusted = true;
+		target.dispatch(event);
+	}
+}

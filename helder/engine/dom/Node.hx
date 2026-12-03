@@ -638,6 +638,9 @@ class Node extends EventTarget {
 		var d = parent.doc;
 		d.version++;
 		if (d.observer != null) d.observer.removed(parent, node, prev, next);
+		// (the focus fixup rule: the focused element gone, the viewport focused, no events)
+		var f = d.focused;
+		if (f != null && node.contains(f)) d.moveFocus(null, false, false);
 		if (node.doc.selects > 0) {
 			d.depth++;
 			eachElement(node, e -> e.removingSteps());

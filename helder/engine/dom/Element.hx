@@ -73,6 +73,116 @@ class Element extends Node {
 		return new Element(document, localName, namespace, prefix, id);
 	}
 
+	// HTMLOrSVGElement's focus(): the focusing steps, when it is a focusable area
+	public function focus() {
+		if (!focusable() || doc.focused == this) return;
+		doc.moveFocus(this, false, true);
+	}
+
+	// HTMLOrSVGElement's blur(): the viewport focused, when this was
+	public function blur()
+		if (doc.focused == this) doc.moveFocus(null, false, true);
+
+	// its tabindex attribute's integer, else its default (0 for what takes the focus by itself, else -1)
+	public var tabIndex(get, set):Int;
+
+	function get_tabIndex():Int {
+		var v = parseInteger(getAttribute("tabindex"));
+		if (v != null) return v;
+		var by = ns == HTML && (switch localName {
+			case "a" | "area" | "button" | "frame" | "iframe" | "input" | "object" | "select" | "textarea": true;
+			case "summary": parentElement != null && parentElement.isHTML(Tags.DETAILS) && parentElement.firstSummary() == this;
+			case _: false;
+		});
+		return by || ns == SVG && localName == "a" ? 0 : -1;
+	}
+
+	function set_tabIndex(v:Int):Int {
+		setAttribute("tabindex", Std.string(v));
+		return v;
+	}
+
+	// a focusable area (HTML 6.6.2): connected, rendered where something shows it, not
+	// inert, and given a tabindex or one of the elements that take the focus by themselves
+	public function focusable():Bool {
+		if (!isConnected || closestInert()) return false;
+		var by = parseInteger(getAttribute("tabindex")) != null || ns == HTML && (switch localName {
+			case "a" | "area": hasAttribute("href");
+			case "button" | "select" | "textarea": !disabledControl();
+			case "input": (getAttribute("type") ?? "").toLowerCase() != "hidden" && !disabledControl();
+			case "iframe" | "frame" | "object": true;
+			case "summary": parentElement != null && parentElement.isHTML(Tags.DETAILS) && parentElement.firstSummary() == this;
+			case _: isEditingHost();
+		}) || ns == SVG && localName == "a" && (hasAttribute("href") || hasAttributeNS(Namespaces.XLINK, "href"));
+		if (!by) return false;
+		// (shown: boxes where something lays the document out)
+		return doc.host == null || doc.host.rendered(this);
+	}
+
+	// (a form control disabled: its own attribute, or a disabled fieldset's outside its first legend)
+	function disabledControl():Bool {
+		if (hasAttribute("disabled")) return true;
+		var child:Element = this, p = parentElement;
+		while (p != null) {
+			if (p.isHTML(Tags.FIELDSET) && p.hasAttribute("disabled")) {
+				var legend = p.firstChildNamed("legend");
+				if (legend == null || child != legend) return true;
+			}
+			child = p;
+			p = p.parentElement;
+		}
+		return false;
+	}
+
+	function closestInert():Bool {
+		var e:Null<Element> = this;
+		while (e != null) {
+			if (e.hasAttribute("inert")) return true;
+			e = e.parentElement;
+		}
+		return false;
+	}
+
+	// (contenteditable true, plaintext-only or empty, its parent's not: an editing host)
+	function isEditingHost():Bool {
+		var v = getAttribute("contenteditable");
+		if (v == null) return false;
+		v = v.toLowerCase();
+		return v == "" || v == "true" || v == "plaintext-only";
+	}
+
+	function firstSummary():Null<Element> {
+		var c = firstChild;
+		while (c != null) {
+			if (c.nodeType == Node.ELEMENT_NODE && (cast c : Element).isHTML(Tags.SUMMARY)) return cast c;
+			c = c.nextSibling;
+		}
+		return null;
+	}
+
+	function firstChildNamed(name:String):Null<Element> {
+		var c = firstChild;
+		while (c != null) {
+			if (c.nodeType == Node.ELEMENT_NODE && (cast c : Element).localName == name && (cast c : Element).ns == HTML) return cast c;
+			c = c.nextSibling;
+		}
+		return null;
+	}
+
+	// (HTML's rules for parsing integers: null when it is none)
+	static function parseInteger(s:Null<String>):Null<Int> {
+		if (s == null) return null;
+		var i = 0, n = s.length;
+		while (i < n && " \t\n\x0C\r".indexOf(s.charAt(i)) >= 0) i++;
+		var neg = false;
+		if (i < n && (s.charAt(i) == "-" || s.charAt(i) == "+")) neg = s.charAt(i++) == "-";
+		var start = i;
+		var v = 0.0;
+		while (i < n && s.charCodeAt(i) >= "0".code && s.charCodeAt(i) <= "9".code) v = v * 10 + (s.charCodeAt(i++) - "0".code);
+		if (i == start || v > 2147483647) return null;
+		return Std.int(neg ? -v : v);
+	}
+
 	// (the HTML standard's steps for its elements, run by the DOM's algorithms:
 	// insertion, post-connection, removing, moving and attribute change steps,
 	// and the parser's children parsed steps; select, option and
@@ -85,10 +195,21 @@ class Element extends Node {
 		if (state & (ElementState.POPOVER_OPEN | ElementState.MODAL) != 0) TopLayer.removed(this);
 
 	// (a button's popovertarget: a click shows, hides or toggles it)
+	// (HTML's activation behaviours beyond a popover button's: a checkbox's, a label's, a summary's,
+	// a form's buttons'; linked by use, HtmlActivation.use)
+	@:noCompletion public static var behaviours:Null<Behaviours> = null;
+
 	override function hasActivation():Bool
-		return localName == "button" && namespaceURI == Namespaces.HTML && hasAttribute("popovertarget");
+		return localName == "button" && namespaceURI == Namespaces.HTML && hasAttribute("popovertarget") || behaviours != null && behaviours.has(this);
+
+	override function preActivate(event:Event)
+		if (behaviours != null) behaviours.pre(this, event);
+
+	override function cancelActivate(event:Event)
+		if (behaviours != null) behaviours.cancel(this, event);
 
 	override function activate(event:Event):Bool {
+		if (behaviours != null && behaviours.activate(this, event)) return true;
 		var target = doc.getElementById(getAttribute("popovertarget"));
 		if (target == null || TopLayer.popoverState(target) == null) return false;
 		switch (getAttribute("popovertargetaction") ?? "toggle").toLowerCase() {

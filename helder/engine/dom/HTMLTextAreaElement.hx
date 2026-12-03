@@ -97,6 +97,7 @@ class HTMLTextAreaElement extends Element {
 	public function select()
 		setSelectionRange(0, value.length);
 
+	// (its default value back: a form's reset)
 	public function reset() {
 		own = null;
 		selStart = selEnd = 0;

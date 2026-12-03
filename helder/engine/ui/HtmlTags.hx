@@ -33,6 +33,8 @@ class HtmlTags {
 			if (tag == "summary" || tag == "details") body.push(macro helder.engine.ui.ListCounters.use());
 			if (IMAGES.contains(tag)) body.push(macro helder.engine.ui.box.DocumentView.useImages());
 			if (OPENS.contains(tag)) body.push(macro helder.engine.ui.HtmlOpen.use());
+			// (a label's, a summary's and a form's buttons' clicks: HTML's activation behaviours)
+			if (tag == "label" || tag == "summary" || tag == "form") body.push(macro helder.engine.dom.HtmlActivation.use());
 			// (HTML's <video>: its content a player's, helder.web.media's)
 			if (tag == "video") body.push(macro return helder.engine.media.ui.Video.attach(cast doc().createElement("video")));
 			// (a text field's: its content an edited text, helder.engine.ui.controls')

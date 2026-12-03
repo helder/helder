@@ -1,0 +1,8 @@
+true true
+focus a -, focusin a -, blur a b, focusout a b, focus b a, focusin b a
+true 0 0 -1
+true
+true -1
+true
+true
+true false true
