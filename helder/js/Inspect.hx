@@ -77,21 +77,26 @@ class Inspect {
 						switch (next) {
 							case "s".code:
 								var v:Dynamic = args[++a];
-								piece = isNumber(v) ? number(v) : Std.isOfType(v, Symbols.JsSymbol) ? Symbols.text(v) : !isObject(v) ? Seed.text(v) : userToString(v) ? Seed.text(v) : inspect(v, 0);
+								piece = try {
+									isNumber(v) ? number(v) : Std.isOfType(v, Symbols.JsSymbol) ? Symbols.text(v) : !isObject(v) ? Seed.text(v) : userToString(v) ? Seed.text(v) : inspect(v, 0);
+								} catch (_:Dynamic) {
+									try inspect(v, 0) catch (_:Dynamic) "[Object]";
+								};
 							case "j".code: try piece = Seed.text(call(get(Builtins.global("JSON"), "stringify"), undef(), [args[++a]])) catch (e:Dynamic) {
 									piece = "[Circular]";
 								}
-							case "d".code:
+							case "d".code | "i".code:
 								var v:Dynamic = args[++a];
-								piece = isObject(v) || Std.isOfType(v, Symbols.JsSymbol) ? "NaN" : number(Seed.numeric(v));
-							case "i".code:
-								var v:Dynamic = args[++a];
-								piece = Std.isOfType(v, Symbols.JsSymbol) ? "NaN" : number(Numbers.parseInteger(Seed.text(v), undef()));
+								piece = Std.isOfType(v, Symbols.JsSymbol) ? "NaN" : try number(Numbers.parseInteger(Seed.text(v), 10)) catch (_:Dynamic) "NaN";
 							case "f".code:
 								var v:Dynamic = args[++a];
-								piece = Std.isOfType(v, Symbols.JsSymbol) ? "NaN" : number(Numbers.parseDecimalPrefix(Seed.text(v)));
-							case "O".code: piece = inspect(args[++a]);
-							case "o".code: piece = inspect(args[++a], 4, true);
+								piece = Std.isOfType(v, Symbols.JsSymbol) ? "NaN" : try number(Numbers.parseDecimalPrefix(Seed.text(v))) catch (_:Dynamic) "NaN";
+							case "O".code:
+								var v:Dynamic = args[++a];
+								piece = try inspect(v) catch (_:Dynamic) "[Object]";
+							case "o".code:
+								var v:Dynamic = args[++a];
+								piece = try inspect(v, 4, true) catch (_:Dynamic) "[Object]";
 							case "c".code:
 								++a;
 								piece = "";
@@ -124,16 +129,85 @@ class Inspect {
 		while (a < args.length) {
 			var v = args[a++];
 			out.add(join);
-			out.add(Std.isOfType(v, String) ? v : inspect(v));
+			out.add(Std.isOfType(v, String) ? v : try inspect(v) catch (_:Dynamic) "[Object]");
 			join = " ";
 		}
 		return out.toString();
 	}
 
+	public static function formatTable(data:Dynamic, properties:Dynamic):String {
+		if (!isObject(data)) return Std.isOfType(data, String) ? (data : String) : try inspect(data) catch (_:Dynamic) "[Object]";
+		var filter:Null<Array<String>> = null;
+		if (!same(properties, undef()) && properties != null && isObject(properties)) {
+			filter = [];
+			try {
+				for (p in Objects.ownPropertyKeys(cast properties)) {
+					if (index(p) >= 0) {
+						var v = get(properties, p);
+						if (!Std.isOfType(v, Symbols.JsSymbol)) filter.push(Seed.text(v));
+					}
+				}
+			} catch (_:Dynamic) {}
+		}
+		var rows:Array<{idx:String, vals:Map<String, String>, direct:Null<String>}> = [];
+		var colSet:Array<String> = [];
+		var hasDirect = false;
+		var rowKeys:Array<String> = [];
+		try {
+			if (Std.isOfType(data, JsArray)) {
+				var arr:JsArray = cast data;
+				var len = Std.int(Math.min(arr.length, maxArrayLength));
+				for (i in 0...len) {
+					var k = Std.string(i);
+					if (hasOwnKey(arr, k)) rowKeys.push(k);
+				}
+			} else {
+				for (k in Objects.ownPropertyKeys(cast data)) {
+					if (!Symbols.isSymbolKey(k) && ((cast data : JsObject).attr(k) & Attr.HIDDEN) == 0) rowKeys.push(k);
+				}
+			}
+		} catch (_:Dynamic) {}
+		if (rowKeys.length == 0) return try inspect(data) catch (_:Dynamic) "[Object]";
+		for (rk in rowKeys) {
+			var entry:Dynamic = try get(data, rk) catch (_:Dynamic) "[Throws]";
+			var vals = new Map<String, String>();
+			var direct:Null<String> = null;
+			if (isObject(entry) && !Std.isOfType(entry, JsFunction)) {
+				try {
+					for (ck in Objects.ownPropertyKeys(cast entry)) {
+						if (Symbols.isSymbolKey(ck)) continue;
+						if (((cast entry : JsObject).attr(ck) & Attr.HIDDEN) != 0) continue;
+						if (filter != null && filter.indexOf(ck) < 0) continue;
+						if (colSet.indexOf(ck) < 0) colSet.push(ck);
+						var cv:Dynamic = try get(entry, ck) catch (_:Dynamic) "[Throws]";
+						vals.set(ck, try inspect(cv, 0) catch (_:Dynamic) "[Object]");
+					}
+				} catch (_:Dynamic) {}
+			} else {
+				hasDirect = true;
+				direct = try inspect(entry, 0) catch (_:Dynamic) "[Object]";
+			}
+			rows.push({idx: rk, vals: vals, direct: direct});
+		}
+		var headers = ["(index)"];
+		for (c in colSet) headers.push(c);
+		if (hasDirect) headers.push("Values");
+		var lines = [headers.join(" | ")];
+		for (r in rows) {
+			var cells = [r.idx];
+			for (c in colSet) cells.push(r.vals.exists(c) ? r.vals.get(c) : "");
+			if (hasDirect) cells.push(r.direct ?? "");
+			lines.push(cells.join(" | "));
+		}
+		return lines.join("\n");
+	}
+
 	// (an object whose toString is not a built-in one prints through it for %s)
 	static function userToString(o:Dynamic):Bool {
-		var f = get(o, "toString");
-		return Std.isOfType(f, JsFunction) && (f : JsFunction).native == null;
+		return try {
+			var f = get(o, "toString");
+			Std.isOfType(f, JsFunction) && (f : JsFunction).native == null;
+		} catch (_:Dynamic) false;
 	}
 
 	static function number(n:Float):String return n == 0 && 1 / n < 0 ? "-0" : Seed.numberText(n);
@@ -226,7 +300,7 @@ class Inspect {
 
 	function formatRaw(value:JsObject, recurseTimes:Int):String {
 		var constructor = constructorName(value);
-		var tagValue = getKey(value, Symbols.toStringTag, value);
+		var tagValue:Dynamic = try getKey(value, Symbols.toStringTag, value) catch (_:Dynamic) null;
 		var tag = Std.isOfType(tagValue, String) && tagValue != "" && tagValue != constructor ? (tagValue : String) : "";
 		var base = "";
 		var braces = ["{", "}"];
@@ -285,7 +359,7 @@ class Inspect {
 				if (keys.length == 0) return base;
 			}
 			else if (Regex.isRegExp(value)) {
-				base = Seed.text(callMethod(value, "toString", []));
+				base = try Seed.text(callMethod(value, "toString", [])) catch (_:Dynamic) "/(?:)/";
 				if (keys.length == 0) return base;
 			}
 			else if (constructor == "Object") {
@@ -340,8 +414,15 @@ class Inspect {
 
 	function formatProperty(o:JsObject, recurseTimes:Int, k:String, type:Int):String {
 		var str:String;
-		var raw:Dynamic = o.hasOwn(k) ? o.getOwn(k) : get(o, k);
-		if (Std.isOfType(raw, Accessor)) {
+		var threw = false;
+		var raw:Dynamic = try (o.hasOwn(k) ? o.getOwn(k) : get(o, k)) catch (_:Dynamic) {
+			threw = true;
+			null;
+		};
+		if (threw) {
+			str = "[Throws]";
+		}
+		else if (Std.isOfType(raw, Accessor)) {
 			var acc:Accessor = raw;
 			str = acc.getter != null ? (acc.setter != null ? "[Getter/Setter]" : "[Getter]") : acc.setter != null ? "[Setter]" : "undefined";
 		}

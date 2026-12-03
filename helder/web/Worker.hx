@@ -166,6 +166,35 @@ class Worker {
 	}
 
 	// Decode a data: URL (plain or ;base64,) into its UTF-8 text; null if not a data: URL.
+	static function hexDigit(c:Int):Int {
+		if (c >= 48 && c <= 57) return c - 48;
+		if (c >= 65 && c <= 70) return c - 55;
+		if (c >= 97 && c <= 102) return c - 87;
+		return -1;
+	}
+
+	static function percentDecodeData(s:String):String {
+		var raw = Bytes.ofString(s);
+		var out = new haxe.io.BytesBuffer();
+		var i = 0;
+		var n = raw.length;
+		while (i < n) {
+			var b = raw.get(i);
+			if (b == 37 && i + 2 < n) {
+				var hi = hexDigit(raw.get(i + 1));
+				var lo = hexDigit(raw.get(i + 2));
+				if (hi >= 0 && lo >= 0) {
+					out.addByte((hi << 4) | lo);
+					i += 3;
+					continue;
+				}
+			}
+			out.addByte(b);
+			i++;
+		}
+		return out.getBytes().toString();
+	}
+
 	@:noCompletion public static function decodeDataUrl(url:String):Null<String> {
 		if (url.length < 5 || url.substr(0, 5).toLowerCase() != "data:") return null;
 		var comma = url.indexOf(",");
@@ -174,7 +203,7 @@ class Worker {
 		var body = url.substr(comma + 1);
 		var base64 = StringTools.endsWith(meta, ";base64") || meta == "base64";
 		if (base64) {
-			var clean = StringTools.urlDecode(body);
+			var clean = percentDecodeData(body);
 			var buf = new StringBuf();
 			for (i in 0...clean.length) {
 				var c = clean.charCodeAt(i);
@@ -184,7 +213,7 @@ class Worker {
 			while (s.length % 4 != 0) s += "=";
 			return try haxe.crypto.Base64.decode(s).toString() catch (_:Dynamic) null;
 		}
-		return try StringTools.urlDecode(body) catch (_:Dynamic) body;
+		return percentDecodeData(body);
 	}
 
 	public final id:Int;

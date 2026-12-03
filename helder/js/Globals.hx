@@ -25,41 +25,67 @@ class Globals {
 		return a;
 	}
 
+	// Pluggable DOM hooks installed by Messages.setup() when the DOM is present.
+	public static var makeDomError:Null<(String, String) -> Dynamic> = null;
+	public static var cloneHost:Null<(Dynamic, haxe.ds.ObjectMap<Dynamic, Dynamic>, Null<haxe.ds.ObjectMap<Dynamic, Dynamic>>) -> Dynamic> = null;
+	public static var prepareTransfer:Null<(Dynamic, haxe.ds.ObjectMap<Dynamic, Dynamic>, Dynamic, Array<Dynamic>) -> Null<() -> Void>> = null;
+
+	static function dataCloneError(msg:String):Dynamic {
+		if (makeDomError != null) throw makeDomError("DataCloneError", msg);
+		return error("DataCloneError", msg);
+	}
+
 	// structuredClone: plain data, arrays, ArrayBuffer/TypedArray/DataView (with transfer), Map/Set, Date, RegExp and errors; shared and cyclic references kept.
-	static function cloneWithTransfer(v:Dynamic, ?transfer:Array<Dynamic>):Dynamic {
+	static function cloneWithTransfer(v:Dynamic, ?transfer:Array<Dynamic>):Dynamic
+		return cloneForMessage(v, transfer, null).value;
+
+	public static var realmBaseUrl:Null<() -> Null<String>> = null;
+
+	public static function cloneForMessage(v:Dynamic, ?transfer:Array<Dynamic>, ?sourcePort:Dynamic):{value:Dynamic, ports:Array<Dynamic>} {
 		var transferMap:Null<haxe.ds.ObjectMap<Dynamic, Dynamic>> = null;
-		var buffers:Null<Array<Buffers.JsBuffer>> = null;
+		var commits:Null<Array<() -> Void>> = null;
+		var ports:Array<Dynamic> = [];
 		if (transfer != null && transfer.length > 0) {
 			transferMap = new haxe.ds.ObjectMap();
-			buffers = [];
+			commits = [];
 			for (item in transfer) {
-				if (!Std.isOfType(item, Buffers.JsBuffer)) error("DataCloneError", "Transferable object is not transferable.");
-				var b:Buffers.JsBuffer = cast item;
-				if (b.data == null) error("DataCloneError", "Cannot transfer a detached ArrayBuffer.");
-				if (transferMap.exists(b)) error("DataCloneError", "Duplicate transferable object.");
-				var moved = new Buffers.JsBuffer(b.proto, b.data, b.maximum, b.resizable);
-				transferMap.set(b, moved);
-				buffers.push(b);
+				if (item == null || !isObject(item)) error("TypeError", "Failed to convert value to 'object'.");
+				if (transferMap.exists(item)) dataCloneError("Duplicate transferable object.");
+				if (Std.isOfType(item, Buffers.JsBuffer)) {
+					var b:Buffers.JsBuffer = cast item;
+					if (b.data == null) dataCloneError("Cannot transfer a detached ArrayBuffer.");
+					var moved = new Buffers.JsBuffer(b.proto, b.data, b.maximum, b.resizable);
+					transferMap.set(b, moved);
+					commits.push(() -> b.data = null);
+				} else if (prepareTransfer != null) {
+					var commit = prepareTransfer(item, transferMap, sourcePort, ports);
+					if (commit == null) dataCloneError("Transferable object is not transferable.");
+					commits.push(commit);
+				} else {
+					dataCloneError("Transferable object is not transferable.");
+				}
 			}
 		}
 		var out = clone(v, new haxe.ds.ObjectMap(), transferMap);
-		if (buffers != null) for (b in buffers) b.data = null;
-		return out;
+		if (commits != null) for (fn in commits) fn();
+		return {value: out, ports: ports};
 	}
 
 	static function clone(v:Dynamic, seen:haxe.ds.ObjectMap<Dynamic, Dynamic>, ?transferMap:haxe.ds.ObjectMap<Dynamic, Dynamic>):Dynamic {
-		if (Std.isOfType(v, Symbols.JsSymbol)) error("DataCloneError", Symbols.text(v) + " could not be cloned.");
+		if (Std.isOfType(v, Symbols.JsSymbol)) dataCloneError(Symbols.text(v) + " could not be cloned.");
 		if (!isObject(v)) return v;
 		if (seen.exists(v)) return seen.get(v);
-		if (Std.isOfType(v, JsFunction)) error("DataCloneError", Inspect.inspect(v) + " could not be cloned.");
+		if (transferMap != null && transferMap.exists(v)) {
+			var moved = transferMap.get(v);
+			seen.set(v, moved);
+			return moved;
+		}
+		if (Exotics.is(v)) dataCloneError("Proxy object could not be cloned.");
+		if (Std.isOfType(v, JsFunction)) dataCloneError(Inspect.inspect(v) + " could not be cloned.");
+		if (Std.isOfType(v, Promises.JsPromise)) dataCloneError("Promise could not be cloned.");
 		if (Std.isOfType(v, Buffers.JsBuffer)) {
 			var b:Buffers.JsBuffer = cast v;
-			if (transferMap != null && transferMap.exists(b)) {
-				var moved = transferMap.get(b);
-				seen.set(v, moved);
-				return moved;
-			}
-			if (b.data == null) error("DataCloneError", "Cannot clone a detached ArrayBuffer.");
+			if (b.data == null) dataCloneError("Cannot clone a detached ArrayBuffer.");
 			var copy = haxe.io.Bytes.alloc(b.data.length);
 			if (b.data.length > 0) copy.blit(0, b.data, 0, b.data.length);
 			var c = new Buffers.JsBuffer(b.proto, copy, b.maximum, b.resizable);
@@ -106,7 +132,23 @@ class Globals {
 			for (k in keys(a)) defineOwn(c, k, clone(get(a, k), seen, transferMap));
 			return c;
 		}
+		if (cloneHost != null) {
+			var hosted = cloneHost(v, seen, transferMap);
+			if (!same(hosted, undef())) return hosted;
+		}
 		var o:JsObject = v;
+		if (o.hasOwn("\x00@primitive")) {
+			var prim = o.getOwn("\x00@primitive");
+			if (Std.isOfType(prim, Symbols.JsSymbol)) dataCloneError("Symbol object could not be cloned.");
+			var boxed = new JsObject(o.proto);
+			boxed.setOwn("\x00@primitive", prim, Attr.HIDDEN);
+			if (Std.isOfType(prim, String)) {
+				var s:String = cast prim;
+				boxed.setOwn("length", s.length, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
+			}
+			seen.set(v, boxed);
+			return boxed;
+		}
 		var c = Std.isOfType(v, JsError) ? new JsError(o.proto) : new JsObject(ObjectProto);
 		seen.set(v, c);
 		if (Std.isOfType(v, JsError)) for (k in ["message", "name", "cause"]) if (o.hasOwn(k)) c.setOwn(k, clone(o.getOwn(k), seen, transferMap), Attr.HIDDEN);
@@ -245,11 +287,150 @@ class Globals {
 		// one is a TypeError rather than a change the code would not see)
 		integrity(math, true);
 		var console = new JsObject(ObjectProto);
+		console.setOwn(Symbols.toStringTag, "console", Attr.HIDDEN | Attr.READONLY);
 		globals.set("console", console);
-		for (name in ["log", "info", "debug", "error", "warn", "trace"]) method(console, name, 0, (_, a, _) -> {
+		var counts = new Map<String, Int>();
+		var timers = new Map<String, Float>();
+		var groupDepth = 0;
+		inline function consoleOp(name:String, fn:(Dynamic, Array<Dynamic>, Dynamic) -> Dynamic):Void
+			console.setOwn(name, native(name, 0, fn), 0);
+		inline function labelOf(a:Array<Dynamic>):String
+			return a.length == 0 || same(a[0], undef()) ? "default" : Seed.text(a[0]);
+		function writeConsole(text:String, toStderr:Bool):Void {
+			var out = text;
+			if (groupDepth > 0) {
+				var pad = StringTools.lpad("", " ", groupDepth * 2);
+				out = pad + StringTools.replace(text, "\n", "\n" + pad);
+			}
+			if (toStderr) Sys.stderr().writeString(out + "\n") else Sys.print(out + "\n");
+		}
+		function formatDuration(ms:Float):String {
+			var rounded = Math.round(ms * 1000.0) / 1000.0;
+			return Seed.numberText(rounded) + " ms";
+		}
+		for (name in ["log", "info", "debug", "error", "warn"]) consoleOp(name, (_, a, _) -> {
 			if (Inspect.console != null) Inspect.console(name == "warn" ? "warning" : name, a);
-			var line = Inspect.format(a);
-			if (name == "error" || name == "warn" || name == "trace") Sys.stderr().writeString(line + "\n"); else Seed.print(line + "\n");
+			writeConsole(Inspect.format(a), name == "error" || name == "warn");
+			return undef();
+		});
+		consoleOp("trace", (_, a, _) -> {
+			if (Inspect.console != null) Inspect.console("trace", a);
+			var body = a.length > 0 ? "Trace: " + Inspect.format(a) : "Trace";
+			writeConsole(body, true);
+			return undef();
+		});
+		consoleOp("assert", (_, a, _) -> {
+			if (a.length > 0 && Seed.truth(a[0])) return undef();
+			var data:Array<Dynamic> = a.length > 1 ? a.slice(1) : [];
+			var message = "Assertion failed";
+			if (data.length == 0) {
+				data.push(message);
+			} else if (!Std.isOfType(data[0], String)) {
+				data.unshift(message);
+			} else {
+				data[0] = message + ": " + (data[0] : String);
+			}
+			if (Inspect.console != null) Inspect.console("assert", data);
+			writeConsole(Inspect.format(data), true);
+			return undef();
+		});
+		consoleOp("clear", (_, _, _) -> {
+			groupDepth = 0;
+			if (Inspect.console != null) Inspect.console("clear", []);
+			return undef();
+		});
+		consoleOp("dir", (_, a, _) -> {
+			if (Inspect.console != null) Inspect.console("dir", a);
+			var item = a.length > 0 ? a[0] : undef();
+			writeConsole(try Inspect.inspect(item, 2, false) catch (_:Dynamic) "[Object]", false);
+			return undef();
+		});
+		consoleOp("dirxml", (_, a, _) -> {
+			if (Inspect.console != null) Inspect.console("dirxml", a);
+			writeConsole(Inspect.format(a), false);
+			return undef();
+		});
+		consoleOp("table", (_, a, _) -> {
+			if (Inspect.console != null) Inspect.console("table", a);
+			writeConsole(Inspect.formatTable(arg(a, 0), arg(a, 1)), false);
+			return undef();
+		});
+		consoleOp("count", (_, a, _) -> {
+			var label = labelOf(a);
+			var n = (counts.exists(label) ? counts.get(label) : 0) + 1;
+			counts.set(label, n);
+			var msg = label + ": " + n;
+			if (Inspect.console != null) Inspect.console("count", [msg]);
+			writeConsole(msg, false);
+			return undef();
+		});
+		consoleOp("countReset", (_, a, _) -> {
+			var label = labelOf(a);
+			if (counts.exists(label)) {
+				counts.remove(label);
+			} else {
+				var msg = 'Count for \'$label\' does not exist';
+				if (Inspect.console != null) Inspect.console("warning", [msg]);
+				writeConsole(msg, true);
+			}
+			return undef();
+		});
+		consoleOp("group", (_, a, _) -> {
+			if (Inspect.console != null) Inspect.console("startGroup", a);
+			if (a.length > 0) writeConsole(Inspect.format(a), false);
+			groupDepth++;
+			return undef();
+		});
+		consoleOp("groupCollapsed", (_, a, _) -> {
+			if (Inspect.console != null) Inspect.console("startGroupCollapsed", a);
+			if (a.length > 0) writeConsole(Inspect.format(a), false);
+			groupDepth++;
+			return undef();
+		});
+		consoleOp("groupEnd", (_, _, _) -> {
+			if (groupDepth > 0) groupDepth--;
+			if (Inspect.console != null) Inspect.console("endGroup", []);
+			return undef();
+		});
+		consoleOp("time", (_, a, _) -> {
+			var label = labelOf(a);
+			if (timers.exists(label)) {
+				var msg = 'Timer \'$label\' already exists';
+				if (Inspect.console != null) Inspect.console("warning", [msg]);
+				writeConsole(msg, true);
+			} else {
+				timers.set(label, Sys.time() * 1000.0);
+			}
+			return undef();
+		});
+		consoleOp("timeLog", (_, a, _) -> {
+			var label = labelOf(a);
+			if (!timers.exists(label)) {
+				var msg = 'Timer \'$label\' does not exist';
+				if (Inspect.console != null) Inspect.console("warning", [msg]);
+				writeConsole(msg, true);
+			} else {
+				var elapsed = Sys.time() * 1000.0 - timers.get(label);
+				var args:Array<Dynamic> = [label + ": " + formatDuration(elapsed)];
+				for (i in 1...a.length) args.push(a[i]);
+				if (Inspect.console != null) Inspect.console("log", args);
+				writeConsole(Inspect.format(args), false);
+			}
+			return undef();
+		});
+		consoleOp("timeEnd", (_, a, _) -> {
+			var label = labelOf(a);
+			if (!timers.exists(label)) {
+				var msg = 'Timer \'$label\' does not exist';
+				if (Inspect.console != null) Inspect.console("warning", [msg]);
+				writeConsole(msg, true);
+			} else {
+				var elapsed = Sys.time() * 1000.0 - timers.get(label);
+				timers.remove(label);
+				var msg = label + ": " + formatDuration(elapsed);
+				if (Inspect.console != null) Inspect.console("timeEnd", [msg]);
+				writeConsole(msg, false);
+			}
 			return undef();
 		});
 		// Test262 harness (assert.js, sta.js, compareArray.js)

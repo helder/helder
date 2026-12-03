@@ -17,6 +17,7 @@ typedef ResponseInit = {
 	?headerMap:Map<String, String>,
 	?headerPairs:Array<Array<String>>,
 	?bodyContentType:String,
+	?hasStreamBody:Bool,
 }
 
 // The Fetch Standard's Response interface (fetch.spec.whatwg.org, 5.5).
@@ -24,6 +25,8 @@ typedef ResponseInit = {
 class Response {
 	@:noCompletion public var script:Dynamic = null;
 	@:noCompletion public var abortSignal:Null<Abortable> = null;
+	@:noCompletion public var bodyStream:Dynamic = null;
+	@:noCompletion public var hasBodyFlag:Bool = false;
 
 	public var type(default, null):String;
 	public var url(default, null):String;
@@ -41,7 +44,8 @@ class Response {
 		if (status < 200 || status > 599) throw FetchError.rangeError('Invalid status code: $status');
 		var statusText = init?.statusText ?? "";
 		validateStatusText(statusText);
-		if (body != null && isNullBodyStatus(status))
+		var hasStream = init?.hasStreamBody == true;
+		if ((body != null || hasStream) && isNullBodyStatus(status))
 			throw FetchError.typeError('Response with null body status ($status) cannot have body');
 		this.type = "default";
 		this.url = "";
@@ -52,6 +56,8 @@ class Response {
 		if (body != null && init?.bodyContentType != null && !this.headers.has("content-type"))
 			this.headers.append("content-type", init.bodyContentType);
 		this.data = body == null ? null : Request.copyBytes(body);
+		this.bodyStream = null;
+		this.hasBodyFlag = this.data != null || hasStream;
 	}
 
 	public static function textResponse(body:String, ?init:ResponseInit):Response {
@@ -106,6 +112,8 @@ class Response {
 		r.statusText = statusText;
 		r.headers = headers;
 		r.data = data;
+		r.bodyStream = null;
+		r.hasBodyFlag = data != null;
 		r.bodyUsed = false;
 		r.abortSignal = abortSignal;
 		r.script = null;
@@ -118,6 +126,10 @@ class Response {
 	public function clone():Response {
 		if (bodyUsed) throw FetchError.typeError("Response body is already used");
 		return make(type, url, redirected, status, statusText, headers.clone(headers.guard), data == null ? null : Request.copyBytes(data), abortSignal);
+	}
+
+	@:noCompletion public function cloneWithoutBody():Response {
+		return make(type, url, redirected, status, statusText, headers.clone(headers.guard), null, abortSignal);
 	}
 
 	public function bytes():Task<Bytes> {
@@ -166,7 +178,7 @@ class Response {
 	}
 
 	@:noCompletion public function hasBody():Bool
-		return data != null;
+		return hasBodyFlag || data != null || bodyStream != null;
 
 	@:noCompletion public function consumeBytes():Bytes {
 		if (bodyUsed) throw FetchError.typeError("Body has already been consumed");
@@ -176,6 +188,16 @@ class Response {
 		var out = Request.copyBytes(data);
 		data = null;
 		return out;
+	}
+
+	@:noCompletion public function takeData():Null<Bytes> {
+		var d = data;
+		data = null;
+		return d;
+	}
+
+	@:noCompletion public function markBodyUsed():Void {
+		bodyUsed = true;
 	}
 
 	@:noCompletion public static inline function isNullBodyStatus(status:Int):Bool

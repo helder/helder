@@ -1870,8 +1870,11 @@ class Streams {
 			return false;
 		}
 
+		var readInFlight = false;
+
 		// Monitor error and close transitions on both endpoints.
 		upon(reader.closedPromise, _ -> {
+			if (readInFlight) return;
 			if (!preventClose) shutdownWithAction(() -> writerCloseWithErrorPropagation(writer), false, undef())
 			else shutdown(false, undef());
 		}, e -> {
@@ -1909,14 +1912,27 @@ class Streams {
 			upon(writer.readyPromise, _ -> {
 				if (shuttingDown) return;
 				if (checkDestClosing()) return;
+				readInFlight = true;
 				upon(defaultReaderRead(reader), res -> {
+					readInFlight = false;
 					if (shuttingDown) return;
-					if (Seed.truth(getNamed(res, "done"))) return;
+					if (Seed.truth(getNamed(res, "done"))) {
+						if (!preventClose) shutdownWithAction(() -> writerCloseWithErrorPropagation(writer), false, undef())
+						else shutdown(false, undef());
+						return;
+					}
 					var chunk = getNamed(res, "value");
 					currentWrite = writerWrite(writer, chunk);
 					markHandled(currentWrite);
+					if (source.state == R_CLOSED) {
+						if (!preventClose) shutdownWithAction(() -> writerCloseWithErrorPropagation(writer), false, undef())
+						else shutdown(false, undef());
+						return;
+					}
 					pump();
-				}, _ -> {});
+				}, _ -> {
+					readInFlight = false;
+				});
 			}, _ -> {});
 		}
 
@@ -2801,5 +2817,219 @@ class Streams {
 			p = p.proto;
 		}
 		return error("TypeError", "Illegal invocation");
+	}
+
+	// ---- Fetch & FileAPI integration helpers ----
+
+	public static function isReadableStream(v:Dynamic):Bool
+		return Std.isOfType(v, JsReadableStream);
+
+	public static function isDisturbed(v:Dynamic):Bool {
+		if (!Std.isOfType(v, JsReadableStream)) return false;
+		return (cast v : JsReadableStream).disturbed;
+	}
+
+	public static function isLocked(v:Dynamic):Bool {
+		if (!Std.isOfType(v, JsReadableStream)) return false;
+		return (cast v : JsReadableStream).reader != null;
+	}
+
+	public static function isUnusable(v:Dynamic):Bool {
+		if (!Std.isOfType(v, JsReadableStream)) return false;
+		var s:JsReadableStream = cast v;
+		return s.disturbed || s.reader != null;
+	}
+
+	public static function createBytesStream(bytes:Bytes, ?signal:Abortable):Dynamic {
+		if (ReadableProto == null) Builtins.installStreams();
+		var s = new JsReadableStream(ReadableProto);
+		var c = new JsReadableByteController(ByteControllerProto);
+		c.stream = s;
+		c.strategyHWM = 0.0;
+		c.started = true;
+		s.byteController = c;
+		var sent = false;
+		var payload:Null<Bytes> = bytes;
+		var unlistenAbort:Null<() -> Void> = null;
+		function cleanupAbort():Void {
+			if (unlistenAbort != null) {
+				unlistenAbort();
+				unlistenAbort = null;
+			}
+		}
+		if (bytes.length == 0 && (signal == null || !signal.aborted)) {
+			sent = true;
+			payload = null;
+			s.state = R_CLOSED;
+		}
+		c.pullAlgorithm = () -> {
+			if (!sent) {
+				sent = true;
+				cleanupAbort();
+				if (payload != null && payload.length > 0) {
+					var buf = cloneBytes(payload, 0, payload.length);
+					payload = null;
+					byteControllerEnqueue(c, makeUint8Array(buf, 0, buf.length()));
+				} else {
+					payload = null;
+				}
+				try {
+					byteControllerClose(c);
+					if (c.pendingPullIntos.length > 0) byteControllerRespondInternal(c, 0);
+				} catch (_:Dynamic) {}
+			}
+			return resolved(undef());
+		};
+		c.cancelAlgorithm = _ -> {
+			sent = true;
+			payload = null;
+			cleanupAbort();
+			return resolved(undef());
+		};
+		if (signal != null) {
+			if (signal.aborted) {
+				sent = true;
+				payload = null;
+				byteControllerError(c, abortReasonOf(signal));
+			} else {
+				unlistenAbort = signal.onAbort(() -> {
+					unlistenAbort = null;
+					sent = true;
+					payload = null;
+					if (s.state == R_READABLE) byteControllerError(c, abortReasonOf(signal));
+				});
+			}
+		}
+		return s;
+	}
+
+	public static function createUsedBytesStream():Dynamic {
+		if (ReadableProto == null) Builtins.installStreams();
+		var s = new JsReadableStream(ReadableProto);
+		var c = new JsReadableByteController(ByteControllerProto);
+		c.stream = s;
+		c.strategyHWM = 0.0;
+		c.started = true;
+		s.byteController = c;
+		s.state = R_CLOSED;
+		s.disturbed = true;
+		acquireDefaultReader(s);
+		return s;
+	}
+
+	public static function teeStream(v:Dynamic):Array<Dynamic> {
+		if (!Std.isOfType(v, JsReadableStream)) return error("TypeError", "Value is not a ReadableStream");
+		var s:JsReadableStream = cast v;
+		if (s.disturbed || s.reader != null) return error("TypeError", "Cannot clone a disturbed or locked body");
+		var branches = readableTee(s);
+		return [branches[0], branches[1]];
+	}
+
+	public static function proxyStream(v:Dynamic):Dynamic {
+		if (!Std.isOfType(v, JsReadableStream)) return error("TypeError", "Value is not a ReadableStream");
+		var src:JsReadableStream = cast v;
+		if (src.disturbed || src.reader != null) return error("TypeError", "Cannot proxy a disturbed or locked ReadableStream");
+		var reader = acquireDefaultReader(src);
+		src.disturbed = true;
+		var ctrl:JsReadableDefaultController = null;
+		var proxied = createReadableDefault(c -> {
+			ctrl = c;
+			return resolved(undef());
+		}, () -> {
+			var p = newPromise();
+			upon(defaultReaderRead(reader), res -> {
+				if (Seed.truth(getNamed(res, "done"))) {
+					if (ctrl.stream.state == R_READABLE) defaultControllerClose(ctrl);
+				} else {
+					if (ctrl.stream.state == R_READABLE) defaultControllerEnqueue(ctrl, getNamed(res, "value"));
+				}
+				Promises.resolve(p, undef());
+			}, e -> {
+				if (ctrl.stream.state == R_READABLE) defaultControllerError(ctrl, e);
+				Promises.resolve(p, undef());
+			});
+			return p;
+		}, reason -> readerCancel(reader, reason), 0.0, _ -> 1.0);
+		upon(reader.closedPromise, _ -> {
+			if (ctrl != null && ctrl.stream.state == R_READABLE && src.state == R_CLOSED)
+				defaultControllerClose(ctrl);
+		}, e -> {
+			if (ctrl != null && ctrl.stream.state == R_READABLE) defaultControllerError(ctrl, e);
+		});
+		return proxied;
+	}
+
+	public static function readAllBytes(v:Dynamic, ?signal:Abortable):JsPromise {
+		if (ReadableProto == null) Builtins.installStreams();
+		if (!Std.isOfType(v, JsReadableStream)) return rejected(typeErr("Body stream is not a ReadableStream"));
+		var s:JsReadableStream = cast v;
+		if (s.disturbed || s.reader != null) return rejected(typeErr("Body has already been used or is locked"));
+		var reader = acquireDefaultReader(s);
+		s.disturbed = true;
+		if (signal != null && signal.aborted) {
+			var reason = abortReasonOf(signal);
+			try readerCancel(reader, reason) catch (_:Dynamic) {}
+			return rejected(reason);
+		}
+		var out = newPromise();
+		var buf = new haxe.io.BytesBuffer();
+		var finished = false;
+		var unlistenAbort:Null<() -> Void> = null;
+		function cleanup():Void {
+			if (unlistenAbort != null) {
+				unlistenAbort();
+				unlistenAbort = null;
+			}
+		}
+		if (signal != null) {
+			unlistenAbort = signal.onAbort(() -> {
+				unlistenAbort = null;
+				if (finished) return;
+				finished = true;
+				var reason = abortReasonOf(signal);
+				try readerCancel(reader, reason) catch (_:Dynamic) {}
+				Promises.reject(out, reason);
+			});
+		}
+		function pump():Void {
+			if (finished) return;
+			upon(defaultReaderRead(reader), res -> {
+				if (finished) return;
+				if (Seed.truth(getNamed(res, "done"))) {
+					finished = true;
+					cleanup();
+					Promises.resolve(out, buf.getBytes());
+					return;
+				}
+				var chunk = getNamed(res, "value");
+				if (!Std.isOfType(chunk, JsTypedArray) || (cast chunk : JsTypedArray).kind != TypedArrays.UINT8) {
+					finished = true;
+					cleanup();
+					var err = typeErr("ReadableStream chunk is not a Uint8Array");
+					try readerCancel(reader, err) catch (_:Dynamic) {}
+					Promises.reject(out, err);
+					return;
+				}
+				var ta:JsTypedArray = cast chunk;
+				if (ta.buffer.data == null) {
+					finished = true;
+					cleanup();
+					var err = typeErr("ReadableStream chunk has a detached ArrayBuffer");
+					try readerCancel(reader, err) catch (_:Dynamic) {}
+					Promises.reject(out, err);
+					return;
+				}
+				var len = ta.length();
+				if (len > 0) buf.addBytes(ta.buffer.data, ta.offset, len);
+				pump();
+			}, e -> {
+				if (finished) return;
+				finished = true;
+				cleanup();
+				Promises.reject(out, e);
+			});
+		}
+		pump();
+		return out;
 	}
 }

@@ -97,6 +97,7 @@ class Files {
 		bp.setOwn("text", Builtins.native("text", 0, (t, _, _) -> runBlobBody(t, b -> new TextDecoder("utf-8").decode(b.data))), 0);
 		bp.setOwn("arrayBuffer", Builtins.native("arrayBuffer", 0, (t, _, _) -> runBlobBody(t, b -> toArrayBuffer(b.copyBytes()))), 0);
 		bp.setOwn("bytes", Builtins.native("bytes", 0, (t, _, _) -> runBlobBody(t, b -> TypedArrays.ofBytes(b.copyBytes()))), 0);
+		op(bp, "stream", 0, (t, _) -> Streams.createBytesStream(self(t, Blob).copyBytes()));
 
 		// File extends Blob
 		var fp = iface("File", "Blob", 2, (a, nt) -> {

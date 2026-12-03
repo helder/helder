@@ -31,6 +31,9 @@ typedef RequestInit = {
 	?duplex:String,
 	?signal:Null<Abortable>,
 	?clearSignal:Bool,
+	?clearBody:Bool,
+	?hasStreamBody:Bool,
+	?streamDuplexOptional:Bool,
 	?isNonEmpty:Bool,
 	?baseUrl:String,
 	?signalFactory:(Null<Abortable>) -> Null<Abortable>,
@@ -42,6 +45,8 @@ typedef RequestInit = {
 @:typescript
 class Request {
 	@:noCompletion public var script:Dynamic = null;
+	@:noCompletion public var bodyStream:Dynamic = null;
+	@:noCompletion public var hasBodyFlag:Bool = false;
 
 	public var url(default, null):String;
 	public var method(default, null):String;
@@ -91,7 +96,18 @@ class Request {
 
 		var guard:HeadersGuard = mode == "no-cors" ? RequestNoCorsGuard : RequestGuard;
 		var headers = buildHeaders(init, guard);
-		var data = resolveBody(method, headers, init);
+		var data:Null<Bytes> = null;
+		var hasStream = init?.hasStreamBody == true;
+		if (hasStream) {
+			if (method == "GET" || method == "HEAD")
+				throw FetchError.typeError("Request with GET/HEAD method cannot have body");
+			if (init?.duplex != "half" && init?.streamDuplexOptional != true)
+				throw FetchError.typeError("RequestInit: duplex option is required when sending a body.");
+			if (keepalive)
+				throw FetchError.typeError("Cannot construct a Request with keepalive and a ReadableStream body.");
+		} else {
+			data = resolveBody(method, headers, init);
+		}
 		var sigFactory = init?.signalFactory;
 		var rawSig = init?.clearSignal == true ? null : init?.signal;
 
@@ -114,6 +130,8 @@ class Request {
 		this.signalFactory = sigFactory;
 		this.ca = init?.ca;
 		this.data = data;
+		this.bodyStream = null;
+		this.hasBodyFlag = data != null || hasStream;
 	}
 
 	// Constructs a new Request from an existing Request, optionally overriding fields via init.
@@ -157,22 +175,50 @@ class Request {
 			headers.fill(input.headers.rawPairs());
 		}
 
-		var hasInitBody = init != null && (init.body != null || init.text != null);
-		var data:Null<Bytes>;
+		var hasInitBody = init != null && (init.body != null || init.text != null || init.hasStreamBody == true || init.clearBody == true);
+		var data:Null<Bytes> = null;
+		var hasBodyFlag = false;
 		if (hasInitBody) {
-			data = resolveBody(method, headers, init);
+			if (init.clearBody == true) {
+				data = null;
+				hasBodyFlag = false;
+			} else if (init.hasStreamBody == true) {
+				if (method == "GET" || method == "HEAD")
+					throw FetchError.typeError("Request with GET/HEAD method cannot have body");
+				if (init.duplex != "half" && init.streamDuplexOptional != true)
+					throw FetchError.typeError("RequestInit: duplex option is required when sending a body.");
+				if (keepalive)
+					throw FetchError.typeError("Cannot construct a Request with keepalive and a ReadableStream body.");
+				data = null;
+				hasBodyFlag = true;
+			} else {
+				data = resolveBody(method, headers, init);
+				hasBodyFlag = data != null;
+			}
 		} else if (input.bodyUsed) {
 			throw FetchError.typeError("Cannot construct a Request with a Request object that has already been used.");
+		} else if (input.bodyStream != null) {
+			if (method == "GET" || method == "HEAD")
+				throw FetchError.typeError("Request with GET/HEAD method cannot have body");
+			if (keepalive)
+				throw FetchError.typeError("Cannot construct a Request with keepalive and a ReadableStream body.");
+			data = null;
+			hasBodyFlag = true;
 		} else if (input.data != null) {
 			if (method == "GET" || method == "HEAD")
 				throw FetchError.typeError("Request with GET/HEAD method cannot have body");
 			input.bodyUsed = true;
 			data = copyBytes(input.data);
+			input.data = null;
+			hasBodyFlag = true;
 		} else {
 			data = null;
+			hasBodyFlag = false;
 		}
-		return makeInternal(input.url, method, headers, data, input.destination, referrer, referrerPolicy, mode, credentials, cache, redirect, integrity,
+		var r = makeInternal(input.url, method, headers, data, input.destination, referrer, referrerPolicy, mode, credentials, cache, redirect, integrity,
 			keepalive, input.isReloadNavigation, input.isHistoryNavigation, signal, baseUrl, sigFactory, ca);
+		r.hasBodyFlag = hasBodyFlag;
+		return r;
 	}
 
 	@:noCompletion static function makeInternal(url:String, method:String, headers:Headers, data:Null<Bytes>, destination:String, referrer:String,
@@ -199,6 +245,8 @@ class Request {
 		r.signalFactory = signalFactory;
 		r.ca = ca;
 		r.data = data;
+		r.bodyStream = null;
+		r.hasBodyFlag = data != null;
 		r.bodyUsed = false;
 		r.script = null;
 		return r;
@@ -209,6 +257,12 @@ class Request {
 		var clonedSignal = signalFactory != null ? signalFactory(signal) : signal;
 		return makeInternal(url, method, headers.clone(headers.guard), data == null ? null : copyBytes(data), destination, referrer, referrerPolicy, mode,
 			credentials, cache, redirect, integrity, keepalive, isReloadNavigation, isHistoryNavigation, clonedSignal, baseUrl, signalFactory, ca);
+	}
+
+	@:noCompletion public function cloneWithoutBody():Request {
+		var clonedSignal = signalFactory != null ? signalFactory(signal) : signal;
+		return makeInternal(url, method, headers.clone(headers.guard), null, destination, referrer, referrerPolicy, mode, credentials, cache, redirect,
+			integrity, keepalive, isReloadNavigation, isHistoryNavigation, clonedSignal, baseUrl, signalFactory, ca);
 	}
 
 	public function bytes():Task<Bytes> {
@@ -252,7 +306,7 @@ class Request {
 	}
 
 	@:noCompletion public function hasBody():Bool
-		return data != null;
+		return hasBodyFlag || data != null || bodyStream != null;
 
 	@:noCompletion public function consumeBytes():Bytes {
 		if (bodyUsed) throw FetchError.typeError("Body has already been consumed");
@@ -261,6 +315,22 @@ class Request {
 		var out = copyBytes(data);
 		data = null;
 		return out;
+	}
+
+	@:noCompletion public function takeData():Null<Bytes> {
+		var d = data;
+		data = null;
+		return d;
+	}
+
+	@:noCompletion public function setResolvedBody(b:Bytes):Void {
+		data = b;
+		bodyStream = null;
+		hasBodyFlag = true;
+	}
+
+	@:noCompletion public function markBodyUsed():Void {
+		bodyUsed = true;
 	}
 
 	@:noCompletion public function peekBody():Null<Bytes>
@@ -336,7 +406,7 @@ class Request {
 		return init.method != null || init.headers != null || init.headerMap != null || init.headerPairs != null || init.body != null || init.text != null
 			|| init.referrer != null || init.referrerPolicy != null || init.mode != null || init.credentials != null || init.cache != null
 			|| init.redirect != null || init.integrity != null || init.keepalive != null || init.duplex != null || init.signal != null
-			|| init.clearSignal == true;
+			|| init.clearSignal == true || init.clearBody == true || init.hasStreamBody == true;
 	}
 
 	static function buildHeaders(init:Null<RequestInit>, guard:HeadersGuard):Headers {

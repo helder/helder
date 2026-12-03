@@ -113,21 +113,19 @@ class Fetches {
 			var req = buildRequest(a[0], arg(a, 1));
 			return req.script = new JsDom(protoFor(nt, "Request"), req);
 		});
-		attr(rp, "body", t -> {
-			self(t, Request);
-			return null;
-		});
-		installBodyMethods(rp, Request, r -> r.consumeBytes(), r -> r.headers);
+		attr(rp, "body", t -> ensureRequestStream(self(t, Request)));
+		attr(rp, "bodyUsed", t -> isRequestBodyUsed(self(t, Request)));
+		op(rp, "clone", 0, (t, _) -> cloneRequest(self(t, Request)));
+		installBodyMethods(rp, Request, ensureRequestStream, r -> r.signal, isRequestBodyUsed, r -> r.markBodyUsed(), r -> r.headers);
 
 		var sp = WebBind.iface("Response", null, Response, 0, (a, nt) -> {
 			var res = buildResponse(arg(a, 0), arg(a, 1));
 			return res.script = new JsDom(protoFor(nt, "Response"), res);
 		});
-		attr(sp, "body", t -> {
-			self(t, Response);
-			return null;
-		});
-		installBodyMethods(sp, Response, r -> r.consumeBytes(), r -> r.headers);
+		attr(sp, "body", t -> ensureResponseStream(self(t, Response)));
+		attr(sp, "bodyUsed", t -> isResponseBodyUsed(self(t, Response)));
+		op(sp, "clone", 0, (t, _) -> cloneResponse(self(t, Response)));
+		installBodyMethods(sp, Response, ensureResponseStream, r -> r.abortSignal, isResponseBodyUsed, r -> r.markBodyUsed(), r -> r.headers);
 
 		var resCtor:JsObject = Builtins.globals.get("Response");
 		resCtor.setOwn("error", Builtins.native("error", 0, (_, _, _) -> guard(() -> wrap(Response.error()))), 0);
@@ -162,10 +160,75 @@ class Fetches {
 			} catch (e:Dynamic) {
 				return rejected(e);
 			}
+			if (req.bodyStream != null) {
+				var out = new Promises.JsPromise(Promises.PromiseProto);
+				var bytesP = Streams.readAllBytes(req.bodyStream, req.signal);
+				Promises.observe(bytesP, rawBytes -> {
+					req.setResolvedBody(cast rawBytes);
+					var task = Fetch.fetchRequest(req);
+					out.canceller = () -> task.cancel();
+					task.onCompletion((res, err) -> {
+						if (err == null) Promises.resolve(out, wrap(res)) else Promises.reject(out, jsError(err));
+					});
+				}, err -> Promises.reject(out, err));
+				return out;
+			}
 			return taskToPromise(Fetch.fetchRequest(req), res -> wrap(res));
 		}));
 
 		Builtins.publish();
+	}
+
+	static function ensureRequestStream(r:Request):Dynamic {
+		if (r.bodyStream != null) return r.bodyStream;
+		if (!r.hasBody()) return null;
+		var d = r.takeData();
+		if (d != null) return r.bodyStream = Streams.createBytesStream(d, r.signal);
+		return r.bodyStream = Streams.createUsedBytesStream();
+	}
+
+	static function ensureResponseStream(r:Response):Dynamic {
+		if (r.bodyStream != null) return r.bodyStream;
+		if (!r.hasBody()) return null;
+		var d = r.takeData();
+		if (d != null) return r.bodyStream = Streams.createBytesStream(d, r.abortSignal);
+		return r.bodyStream = Streams.createUsedBytesStream();
+	}
+
+	static function isRequestBodyUsed(r:Request):Bool
+		return r.bodyUsed || (r.bodyStream != null && Streams.isDisturbed(r.bodyStream));
+
+	static function isResponseBodyUsed(r:Response):Bool
+		return r.bodyUsed || (r.bodyStream != null && Streams.isDisturbed(r.bodyStream));
+
+	static function cloneRequest(r:Request):Dynamic {
+		if (isRequestBodyUsed(r) || (r.bodyStream != null && Streams.isUnusable(r.bodyStream)))
+			return error("TypeError", "Request body is already used");
+		if (r.bodyStream != null) {
+			var branches = Streams.teeStream(r.bodyStream);
+			var cloned = r.cloneWithoutBody();
+			r.bodyStream = branches[0];
+			r.hasBodyFlag = true;
+			cloned.bodyStream = branches[1];
+			cloned.hasBodyFlag = true;
+			return wrap(cloned);
+		}
+		return wrap(r.clone());
+	}
+
+	static function cloneResponse(r:Response):Dynamic {
+		if (isResponseBodyUsed(r) || (r.bodyStream != null && Streams.isUnusable(r.bodyStream)))
+			return error("TypeError", "Response body is already used");
+		if (r.bodyStream != null) {
+			var branches = Streams.teeStream(r.bodyStream);
+			var cloned = r.cloneWithoutBody();
+			r.bodyStream = branches[0];
+			r.hasBodyFlag = true;
+			cloned.bodyStream = branches[1];
+			cloned.hasBodyFlag = true;
+			return wrap(cloned);
+		}
+		return wrap(r.clone());
 	}
 
 	static function makeHeadersIterator(h:Headers, kind:Int):JsObject {
@@ -174,14 +237,37 @@ class Fetches {
 		return it;
 	}
 
-	static function installBodyMethods<T>(proto:JsObject, cls:Class<T>, consume:T->Bytes, getHeaders:T->Headers) {
+	static function installBodyMethods<T>(proto:JsObject, cls:Class<T>, ensureStream:T->Dynamic, getSignal:T->Null<Abortable>, isUsed:T->Bool,
+			markUsed:T->Void, getHeaders:T->Headers) {
 		inline function run(t:Dynamic, f:(Bytes, Headers)->Dynamic):Dynamic {
 			if (!Std.isOfType(t, JsDom) || !Std.isOfType((t : JsDom).target, cls))
 				return rejected(Builtins.makeError("TypeError", "Illegal invocation"));
 			var target:T = cast (t : JsDom).target;
 			try {
-				var bytes = consume(target);
-				return Promises.resolved(f(bytes, getHeaders(target)));
+				if (isUsed(target))
+					return rejected(Builtins.makeError("TypeError", "Body has already been consumed"));
+				var stream = ensureStream(target);
+				var sig = getSignal(target);
+				if (stream == null) {
+					if (sig != null && sig.aborted)
+						return rejected(jsError(FetchError.abort(sig.reason)));
+					return Promises.resolved(f(Bytes.alloc(0), getHeaders(target)));
+				}
+				if (Streams.isUnusable(stream))
+					return rejected(Builtins.makeError("TypeError", "Body has already been used or is locked"));
+				var bytesP = Streams.readAllBytes(stream, sig);
+				markUsed(target);
+				var out = new Promises.JsPromise(Promises.PromiseProto);
+				Promises.observe(bytesP, rawBytes -> {
+					try {
+						Promises.resolve(out, f(cast rawBytes, getHeaders(target)));
+					} catch (e:Exception) {
+						Promises.reject(out, jsError(e));
+					} catch (e:Dynamic) {
+						Promises.reject(out, e);
+					}
+				}, err -> Promises.reject(out, err));
+				return out;
 			} catch (e:Exception) {
 				return rejected(jsError(e));
 			} catch (e:Dynamic) {
@@ -438,25 +524,66 @@ class Fetches {
 				}
 			}
 			var rawBody = member(d, "body");
+			var streamBody:Dynamic = null;
+			var reqInitSource:Null<Request> = null;
 			if (!absent(rawBody)) {
 				hasAny = true;
-				if (rawBody != null) {
+				if (rawBody == null) {
+					init.clearBody = true;
+				} else if (Streams.isReadableStream(rawBody)) {
+					if (Streams.isUnusable(rawBody))
+						return error("TypeError", "Cannot construct a Request with a disturbed or locked ReadableStream.");
+					init.hasStreamBody = true;
+					streamBody = rawBody;
+					if (Std.isOfType(d, JsDom) && Std.isOfType((d : JsDom).target, Request)) {
+						reqInitSource = cast (d : JsDom).target;
+						init.streamDuplexOptional = true;
+					}
+				} else {
 					var ext = extractBody(rawBody);
 					init.body = ext.bytes;
 					init.bodyContentType = ext.contentType;
-				} else if (Std.isOfType(d, JsDom) && Std.isOfType((d : JsDom).target, Request)) {
-					var reqInit:Request = cast (d : JsDom).target;
-					if (!reqInit.bodyUsed && reqInit.hasBody()) {
-						init.body = reqInit.consumeBytes();
-					}
 				}
 			}
 			if (hasAny) init.isNonEmpty = true;
+			init.baseUrl = currentBaseUrl();
+			init.signalFactory = makeDependentSignal;
+			var result:Request;
+			if (Std.isOfType(input, JsDom) && Std.isOfType((input : JsDom).target, Request)) {
+				var inReq:Request = cast (input : JsDom).target;
+				var overridesBody = init.clearBody == true || init.hasStreamBody == true || init.body != null || init.text != null;
+				if (!overridesBody && (isRequestBodyUsed(inReq) || (inReq.bodyStream != null && Streams.isUnusable(inReq.bodyStream))))
+					return error("TypeError", "Cannot construct a Request with a Request object that has already been used.");
+				result = Request.from(inReq, init);
+				if (!overridesBody && inReq.bodyStream != null) {
+					result.bodyStream = Streams.proxyStream(inReq.bodyStream);
+					inReq.markBodyUsed();
+				}
+			} else {
+				result = new Request(usv(input), init);
+			}
+			if (streamBody != null) {
+				if (reqInitSource != null && reqInitSource.bodyStream == streamBody) {
+					result.bodyStream = Streams.proxyStream(streamBody);
+					reqInitSource.markBodyUsed();
+				} else {
+					result.bodyStream = streamBody;
+				}
+			}
+			return result;
 		}
 		init.baseUrl = currentBaseUrl();
 		init.signalFactory = makeDependentSignal;
 		if (Std.isOfType(input, JsDom) && Std.isOfType((input : JsDom).target, Request)) {
-			return Request.from(cast (input : JsDom).target, init);
+			var inReq:Request = cast (input : JsDom).target;
+			if (isRequestBodyUsed(inReq) || (inReq.bodyStream != null && Streams.isUnusable(inReq.bodyStream)))
+				return error("TypeError", "Cannot construct a Request with a Request object that has already been used.");
+			var result = Request.from(inReq, init);
+			if (inReq.bodyStream != null) {
+				result.bodyStream = Streams.proxyStream(inReq.bodyStream);
+				inReq.markBodyUsed();
+			}
+			return result;
 		}
 		return new Request(usv(input), init);
 	}
@@ -484,12 +611,22 @@ class Fetches {
 	static function buildResponse(rawBody:Dynamic, rawInit:Dynamic):Response {
 		var init = parseResponseInit(rawInit);
 		var body:Null<Bytes> = null;
+		var streamBody:Dynamic = null;
 		if (!absent(rawBody) && rawBody != null) {
-			var ext = extractBody(rawBody);
-			body = ext.bytes;
-			init.bodyContentType = ext.contentType;
+			if (Streams.isReadableStream(rawBody)) {
+				if (Streams.isUnusable(rawBody))
+					return error("TypeError", "Cannot construct a Response with a disturbed or locked ReadableStream.");
+				init.hasStreamBody = true;
+				streamBody = rawBody;
+			} else {
+				var ext = extractBody(rawBody);
+				body = ext.bytes;
+				init.bodyContentType = ext.contentType;
+			}
 		}
-		return new Response(body, init);
+		var res = new Response(body, init);
+		if (streamBody != null) res.bodyStream = streamBody;
+		return res;
 	}
 
 	static function extractBody(v:Dynamic):{bytes:Bytes, contentType:Null<String>} {
@@ -525,6 +662,10 @@ class Fetches {
 		return (Strings.wellFormed(str(v), false) : String);
 
 	static function currentBaseUrl():Null<String> {
+		if (Globals.realmBaseUrl != null) {
+			var rb = Globals.realmBaseUrl();
+			if (rb != null) return rb;
+		}
 		var docUrl = Dom.document != null ? Dom.document.url : null;
 		if (docUrl != null && docUrl != "" && docUrl != "about:blank") return docUrl;
 		var g = Builtins.globals.get("globalThis");
