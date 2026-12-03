@@ -52,7 +52,7 @@ function tests() {
 				["do { var i = (i || 0) + 1 } while (i < 5); i", "5"],
 				["void 0 === undefined && !('a' in {}) && delete {}.x", "true"],
 				["function T(strings, ...v) { return strings.raw.join('|') + v.join() } T`a${1}b\\n${2}`", "a|b\\n|1,2"],
-				["new.target", "threw SyntaxError: new.target only allowed within functions (line 1, column 1)"],
+				["new.target", "threw SyntaxError: new.target only allowed within functions (line 1, column 5)"],
 				["function F() { return new.target === F } new F() instanceof F && F() === false", "true"],
 				["var [a, , b = 5, ...r] = [1, 2, undefined, 4, 5]; a + b + r.length", "8"],
 				["var {x, y: {z = 3} = {}, ...rest} = {x: 1, p: 2, q: 3}; x + z + Object.keys(rest).join()", "4p,q"],

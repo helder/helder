@@ -26,7 +26,7 @@ class Interp {
 
 	// a module test: its harness a script, then the test a module, its fixtures read from the checkout
 	static function module(i:Int, source:String, path:String, harness:String, negative:Null<{phase:String, type:String}>, async:Bool) {
-		helder.js.eval.Run.lexicals = new Map();
+		helder.js.eval.Run.resetLexicals();
 		Modules.reset();
 		Modules.fetch = url -> sys.FileSystem.exists(url) ? sys.io.File.getContent(url) : null;
 		done = 0;
@@ -94,7 +94,7 @@ class Interp {
 				continue;
 			}
 			// (each test a script of its own: a global scope without the last one's lexical names)
-			helder.js.eval.Run.lexicals = new Map();
+			helder.js.eval.Run.resetLexicals();
 			// (onlyStrict: the test strict; raw: as it is, no harness; else sloppy)
 			var prefix = t.flags.indexOf("onlyStrict") >= 0 ? "\"use strict\";\n" : "";
 			var raw = t.flags.indexOf("raw") >= 0;
