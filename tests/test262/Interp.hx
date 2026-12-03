@@ -1,5 +1,6 @@
 import helder.js.Builtins;
 import helder.js.Lib;
+import helder.js.Objects;
 import helder.js.Promises;
 import helder.js.Seed;
 import helder.js.eval.Eval;
@@ -36,6 +37,8 @@ class Interp {
 		g.setOwn("print", Builtins.nativeFunction("print", 1, (_, a, _) -> Lib.undef()), helder.js.Values.Attr.HIDDEN);
 		// (the built-ins as they were, put back after each test: propertyHelper's verifyProperty deletes what it checks)
 		var restore = Eval.run(RESTORE);
+		// (the global object's own names before any test: a script's vars are not configurable, the restore can't delete them)
+		var before = [for (k in Objects.ownPropertyKeys(g)) k => true];
 		for (i in 0...batch.tests.length) {
 			var t = batch.tests[i];
 			Sys.println("# " + i);
@@ -84,47 +87,52 @@ class Interp {
 			else if (t.async && done != 1) Sys.println("F " + i + " $DONE called " + done + " times");
 			else if (t.async && doneError != null) Sys.println("F " + i + " " + describe(doneError));
 			else Sys.println("P " + i);
+			for (k in Objects.ownPropertyKeys(g)) if (!before.exists(k)) g.removeOwn(k);
+			g.extensible = true;
 			try Lib.call(restore, Lib.undef(), []) catch (e:Dynamic) Sys.println("! restore: " + describe(e));
 		}
 	}
 
 	static final RESTORE = "(function () {
+  // (what it calls held now: a test may replace the global object's Object or Reflect)
+  var ownKeys = Reflect.ownKeys, describe = Object.getOwnPropertyDescriptor, define = Object.defineProperty, is = Object.is, protoOf = Object.getPrototypeOf;
+  var iterator = Symbol.iterator, map = Array.prototype.map, indexOf = Array.prototype.indexOf, has = Set.prototype.has, addTo = Set.prototype.add;
   var roots = [], seen = new Set();
   function add(o) {
-    if ((typeof o === 'object' || typeof o === 'function') && o !== null && !seen.has(o)) {
-      seen.add(o);
-      roots.push(o);
+    if ((typeof o === 'object' || typeof o === 'function') && o !== null && !has.call(seen, o)) {
+      addTo.call(seen, o);
+      roots[roots.length] = o;
     }
   }
   add(globalThis);
-  var keys = Reflect.ownKeys(globalThis);
+  var keys = ownKeys(globalThis);
   for (var i = 0; i < keys.length; i++) {
-    var d = Object.getOwnPropertyDescriptor(globalThis, keys[i]);
+    var d = describe(globalThis, keys[i]);
     if (d === undefined || !('value' in d)) continue;
     add(d.value);
     if (typeof d.value === 'function') add(d.value.prototype);
   }
-  var arrayIterator = Object.getPrototypeOf([][Symbol.iterator]());
+  var arrayIterator = protoOf([][iterator]());
   add(arrayIterator);
-  add(Object.getPrototypeOf(arrayIterator));
-  add(Object.getPrototypeOf(''[Symbol.iterator]()));
-  add(Object.getPrototypeOf(new Map()[Symbol.iterator]()));
-  add(Object.getPrototypeOf(new Set()[Symbol.iterator]()));
-  var saved = roots.map(function (o) {
-    var ks = Reflect.ownKeys(o);
-    return {keys: ks, descs: ks.map(function (k) { return Object.getOwnPropertyDescriptor(o, k); })};
+  add(protoOf(arrayIterator));
+  add(protoOf(''[iterator]()));
+  add(protoOf(new Map()[iterator]()));
+  add(protoOf(new Set()[iterator]()));
+  var saved = map.call(roots, function (o) {
+    var ks = ownKeys(o);
+    return {keys: ks, descs: map.call(ks, function (k) { return describe(o, k); })};
   });
   function same(a, b) {
     return a.configurable === b.configurable && a.enumerable === b.enumerable && a.writable === b.writable
-      && Object.is(a.value, b.value) && a.get === b.get && a.set === b.set;
+      && is(a.value, b.value) && a.get === b.get && a.set === b.set;
   }
   return function () {
     for (var i = 0; i < roots.length; i++) {
-      var o = roots[i], s = saved[i], now = Reflect.ownKeys(o);
-      for (var j = 0; j < now.length; j++) if (s.keys.indexOf(now[j]) < 0) try { delete o[now[j]]; } catch (_) {}
+      var o = roots[i], s = saved[i], now = ownKeys(o);
+      for (var j = 0; j < now.length; j++) if (indexOf.call(s.keys, now[j]) < 0) try { delete o[now[j]]; } catch (_) {}
       for (var j = 0; j < s.keys.length; j++) {
-        var cur = Object.getOwnPropertyDescriptor(o, s.keys[j]);
-        if (cur === undefined || !same(cur, s.descs[j])) try { Object.defineProperty(o, s.keys[j], s.descs[j]); } catch (_) {}
+        var cur = describe(o, s.keys[j]);
+        if (cur === undefined || !same(cur, s.descs[j])) try { define(o, s.keys[j], s.descs[j]); } catch (_) {}
       }
     }
   };

@@ -116,6 +116,17 @@ class Dom {
 		Indexed.item = item;
 	}
 
+	// a document of the program's as the window's (a page whose scripts run, helder.js.eval.Scripts)
+	public static function adopt(doc:Document) {
+		document = doc;
+		Document.pending = doc;
+		window = new Window(doc);
+		window.script = global;
+		var d = wrap(doc);
+		Builtins.globals.set("document", d);
+		global.setOwn("document", d, Attr.HIDDEN);
+	}
+
 	static function count(o:JsObject):Int {
 		var x = (cast o : JsDom).target;
 		if (Std.isOfType(x, NodeList)) return (cast x : NodeList).length;

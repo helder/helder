@@ -26,8 +26,9 @@ class Eval {
 		g.setOwn("eval", eval, Attr.HIDDEN);
 		// (the global object's own names the global scope reads: compiled code has them as keywords or by name)
 		if (!g.hasOwn("globalThis")) g.setOwn("globalThis", g, Attr.HIDDEN);
-		for (k => v in ["undefined" => Lib.undef(), "NaN" => Math.NaN, "Infinity" => Math.POSITIVE_INFINITY])
-			if (!g.hasOwn(k)) g.setOwn(k, v, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
+		// (undefined, NaN and Infinity: not writable, not configurable)
+		var constants:Map<String, Dynamic> = ["undefined" => Lib.undef(), "NaN" => Math.NaN, "Infinity" => Math.POSITIVE_INFINITY];
+		for (k => v in constants) g.setOwn(k, v, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 		Run.intrinsicEval = eval;
 		Run.direct = direct;
 		var f:JsFunction = Builtins.globals.get("Function");

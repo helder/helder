@@ -62,7 +62,10 @@ class Resolve {
 		if (fd.hasEvalCall) evalVariables(fd);
 
 		// (the functions inside first: what they capture is then known here)
-		for (child in fd.children) fd.consts[child.parentCpoolIdx] = create(child, src);
+		for (child in fd.children) {
+			child.url = fd.url;
+			fd.consts[child.parentCpoolIdx] = create(child, src);
+		}
 
 		// a sloppy function of simple parameters: its arguments object's elements are its parameters (QuickJS's js_build_mapped_arguments)
 		if (!fd.strict && fd.hasSimpleParameterList && fd.hasArgumentsBinding && (fd.argumentsVarIdx >= 0 || namesArguments(fd))) {
@@ -84,6 +87,8 @@ class Resolve {
 		c.name = fd.funcName;
 		c.funcKind = fd.funcKind;
 		c.strict = fd.strict;
+		c.url = fd.url;
+		if (fd.module != null) c.functions = [for (g in fd.globalVars) if (g.funcPoolIdx >= 0) g.name => g.funcPoolIdx];
 		c.hasPrototype = fd.hasPrototype;
 		c.isConstructor = fd.hasPrototype;
 		c.isClassConstructor = fd.funcType == FuncType.CLASS_CONSTRUCTOR || fd.funcType == FuncType.DERIVED_CLASS_CONSTRUCTOR;
@@ -459,9 +464,12 @@ class Resolve {
 				var vd = s.vars[i];
 				if (vd.scopeLevel == 0 && vd.name != Emitter.RET) add(vd.name, vd.isConst, vd.isLexical, vd.kind, slot(s, i));
 			}
-		} else for (i in 0...s.vars.length) {
-			var vd = s.vars[i];
-			if (vd.scopeLevel == 0 && isPseudo(vd.name)) add(vd.name, vd.isConst, vd.isLexical, vd.kind, slot(s, i));
+		} else {
+			e.inParameters = s.hasArgumentsBinding;
+			for (i in 0...s.vars.length) {
+				var vd = s.vars[i];
+				if (vd.scopeLevel == 0 && isPseudo(vd.name)) add(vd.name, vd.isConst, vd.isLexical, vd.kind, slot(s, i));
+			}
 		}
 		for (i in 0...s.closureVars.length) {
 			var cv = s.closureVars[i];
@@ -678,14 +686,15 @@ class Resolve {
 						idx = vd.scopeNext;
 					}
 					if (scope == s.bodyScope) {
-						if (s.globalVars.length > 0) globalDecl(s, out);
+						// (a module's are made by Modules before it runs)
+						if (s.globalVars.length > 0 && s.module == null) globalDecl(s, out);
 						hoisted(s, out);
 					}
 					idx = s.scopes[scope].first;
 					while (idx >= 0) {
 						var vd = s.vars[idx];
 						if (vd.scopeLevel != scope) break;
-						if (vd.kind == VarKind.FUNCTION_DECL) {
+						if (vd.kind == VarKind.FUNCTION_DECL || vd.kind == VarKind.NEW_FUNCTION_DECL) {
 							out.push(Op.fclosure);
 							out.push(vd.funcPoolIdx);
 							putLocal(s, out, idx);

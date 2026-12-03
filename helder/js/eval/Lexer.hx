@@ -179,6 +179,12 @@ class Lexer {
 		}
 	}
 
+	// (a name no binding in module code may have)
+	public static function keywordOf(name:String):Bool {
+		var k = keywords.get(name);
+		return k != null && k <= Tok.LAST_ANY_KEYWORD;
+	}
+
 	// whether a keyword's token is reserved where the parser is (token_is_reserved)
 	function reserved(k:Int):Bool return k <= Tok.LAST_KEYWORD;
 

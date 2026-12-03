@@ -32,6 +32,7 @@ class VarKind {
 	public static inline var NORMAL = 0;
 	// (a function declared in a block: lexical)
 	public static inline var FUNCTION_DECL = 1;
+	public static inline var NEW_FUNCTION_DECL = 9;
 	public static inline var CATCH = 2;
 	// (a function expression's own name)
 	public static inline var FUNCTION_NAME = 3;
@@ -105,7 +106,32 @@ class EvalScope {
 	public var superAllowed:Bool;
 	public var argumentsAllowed:Bool;
 	public var inWith:Bool;
+	// (in a function's parameter expressions: no var arguments there)
+	public var inParameters = false;
 	public function new() {}
+}
+
+// A module's requests, imports and exports, as its source declares them
+// (QuickJS's JSModuleDef entries): Modules links them.
+typedef ImportEntry = {local:String, name:String, request:Int};
+typedef ExportEntry = {local:String, name:String};
+typedef IndirectExport = {name:String, imported:String, request:Int};
+
+class ModuleDef {
+	public var requests:Array<String> = [];
+	// (an import's name "*": the module's namespace)
+	public var imports:Array<ImportEntry> = [];
+	public var exports:Array<ExportEntry> = [];
+	public var indirect:Array<IndirectExport> = [];
+	public var stars:Array<Int> = [];
+	public function new() {}
+
+	public function request(spec:String):Int {
+		var i = requests.indexOf(spec);
+		if (i >= 0) return i;
+		requests.push(spec);
+		return requests.length - 1;
+	}
 }
 
 class Scope {
@@ -218,6 +244,8 @@ class FunctionDef {
 	// eval), a script's lexical names too
 	public var isGlobalVar = false;
 	public var isScript = false;
+	// (a module: its imports, declarations and import.meta its closure variables, Modules gives them)
+	public var module:ModuleDef = null;
 	public var globalVars:Array<GlobalVar> = [];
 	// (a direct eval in it: every variable it sees captured, Resolve.evalVariables)
 	public var hasEvalCall = false;
@@ -266,6 +294,7 @@ class FunctionDef {
 	public var sourceStart = 0;
 	public var sourceEnd = 0;
 	public var result:Code = null;
+	public var url:String = null;
 
 	public function new(parent:FunctionDef, isEval:Bool, isFuncExpr:Bool) {
 		this.parent = parent;
@@ -301,5 +330,9 @@ class Code {
 	// (locals by slot, for errors: a variable read before it is initialized)
 	public var names:Array<String>;
 	public var source:String = null;
+	// (the script's or module's: what import() resolves against)
+	public var url:String = null;
+	// (a module's function declarations: their names' constants, made when it is linked)
+	public var functions:Map<String, Int> = null;
 	public function new() {}
 }

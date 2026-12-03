@@ -52,6 +52,8 @@ class Emitter extends Lexer {
 	static inline var DEF_LET = 1;
 	static inline var DEF_CONST = 2;
 	static inline var DEF_FUNCTION_DECL = 3;
+	// (an async or generator function in a block: never redeclared, sloppy or not)
+	static inline var DEF_NEW_FUNCTION_DECL = 4;
 	static inline var DEF_CATCH = 5;
 	static inline var DEF_VAR = 6;
 	// (what defineVar answers for a name of global code: no local)
@@ -75,6 +77,14 @@ class Emitter extends Lexer {
 	public static inline var VAR_OBJECT = "<var>";
 
 	var fd:FunctionDef = null;
+	// (while an export declaration is parsed: the name its declarations are exported as, "" their own)
+	var exportAs:Null<String> = null;
+
+	function inModule():Bool {
+		var f = fd;
+		while (f != null && f.parent != null) f = f.parent;
+		return f != null && f.module != null;
+	}
 
 	override function strict():Bool return fd == null || fd.strict;
 
@@ -86,7 +96,7 @@ class Emitter extends Lexer {
 			return fd.funcKind & FuncKind.GENERATOR != 0
 				|| fd.funcType == FuncType.ARROW && !fd.inFunctionBody && fd.parent != null && fd.parent.funcKind & FuncKind.GENERATOR != 0;
 		if (k == Tok.AWAIT)
-			return fd.funcKind & FuncKind.ASYNC != 0 || fd.funcType == FuncType.CLASS_STATIC_INIT
+			return fd.funcKind & FuncKind.ASYNC != 0 || inModule() || fd.funcType == FuncType.CLASS_STATIC_INIT
 				|| fd.funcType == FuncType.ARROW && !fd.inFunctionBody && fd.parent != null
 					&& (fd.parent.funcKind & FuncKind.ASYNC != 0 || fd.parent.funcType == FuncType.CLASS_STATIC_INIT);
 		return false;
@@ -273,9 +283,17 @@ class Emitter extends Lexer {
 		return null;
 	}
 
+	// (a module's declaration: no import's name, and an export where one is being parsed)
+	function moduleName(name:String) {
+		var m = fd.module;
+		if (m == null) return;
+		for (i in m.imports) if (i.local == name) fail("invalid redefinition of lexical identifier");
+		if (exportAs != null) m.exports.push({local: name, name: exportAs == "" ? name : exportAs});
+	}
+
 	function defineVar(name:String, type:Int):Int {
 		switch type {
-			case DEF_LET | DEF_CONST | DEF_FUNCTION_DECL:
+			case DEF_LET | DEF_CONST | DEF_FUNCTION_DECL | DEF_NEW_FUNCTION_DECL:
 				var idx = findLexicalDecl(name, fd.scopeFirst, true);
 				if (idx >= 0) {
 					var vd = fd.vars[idx];
@@ -284,14 +302,15 @@ class Emitter extends Lexer {
 						|| vd.kind == VarKind.CATCH && vd.scopeLevel + 2 == fd.scopeLevel)
 						fail("invalid redefinition of lexical identifier");
 				}
-				if (type != DEF_FUNCTION_DECL && fd.scopeLevel == fd.bodyScope && findArg(fd, name) >= 0) fail("invalid redefinition of parameter name");
+				if (type != DEF_FUNCTION_DECL && type != DEF_NEW_FUNCTION_DECL && fd.scopeLevel == fd.bodyScope && findArg(fd, name) >= 0) fail("invalid redefinition of parameter name");
 				if (findVarInChildScope(name, fd.scopeLevel) >= 0) fail("invalid redefinition of a variable");
 				if (fd.isGlobalVar) {
 					var g = findGlobalVar(name);
-					if (g != null && (g.isLexical || isChildScope(g.scopeLevel, fd.scopeLevel))) fail("invalid redefinition of global identifier");
+					if (g != null && isChildScope(g.scopeLevel, fd.scopeLevel)) fail("invalid redefinition of global identifier");
 				}
-				if (fd.isScript && fd.scopeLevel == fd.bodyScope) {
-					// (a script's lexical names are the global scope's)
+				if ((fd.isScript || fd.module != null) && fd.scopeLevel == fd.bodyScope) {
+					// (a script's lexical names are the global scope's, a module's its own: Modules makes them)
+					moduleName(name);
 					var g = new GlobalVar(name);
 					g.isLexical = true;
 					g.isConst = type == DEF_CONST;
@@ -299,7 +318,7 @@ class Emitter extends Lexer {
 					fd.globalVars.push(g);
 					return GLOBAL;
 				}
-				idx = addScopeVar(name, type == DEF_FUNCTION_DECL ? VarKind.FUNCTION_DECL : VarKind.NORMAL);
+				idx = addScopeVar(name, type == DEF_FUNCTION_DECL ? VarKind.FUNCTION_DECL : type == DEF_NEW_FUNCTION_DECL ? VarKind.NEW_FUNCTION_DECL : VarKind.NORMAL);
 				var vd = fd.vars[idx];
 				vd.isLexical = true;
 				vd.isConst = type == DEF_CONST;
@@ -309,12 +328,23 @@ class Emitter extends Lexer {
 			case _:
 				if (findLexicalDecl(name, fd.scopeFirst, false) >= 0) fail("invalid redefinition of lexical identifier");
 				if (fd.isGlobalVar) {
+					var e = fd.evalScope;
+					if (e != null) {
+						// (EvalDeclarationInstantiation: a sloppy direct eval's var may not hide a lexical name of its caller's, up to the caller's variables)
+						if (e.inParameters && name == "arguments") fail("invalid redefinition of 'arguments' in a parameter expression");
+						for (i in 0...e.names.length) {
+							if (e.names[i] == VAR_OBJECT) break;
+							if (e.names[i] == name && e.isLexical[i] && e.kinds[i] != VarKind.CATCH) fail("invalid redefinition of lexical identifier");
+						}
+					}
 					var g = findGlobalVar(name);
 					if (g == null) {
+						moduleName(name);
 						g = new GlobalVar(name);
 						g.scopeLevel = fd.scopeLevel;
 						fd.globalVars.push(g);
 					} else if (g.isLexical) fail("invalid redefinition of lexical identifier");
+					else if (fd.module != null && exportAs != null) moduleName(name);
 					return GLOBAL;
 				}
 				var idx = findVar(fd, name);

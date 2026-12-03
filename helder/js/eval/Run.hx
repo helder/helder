@@ -328,6 +328,11 @@ class Run {
 	// ---- direct eval: eval named so, the intrinsic one, given a string
 
 	public static var intrinsicEval:Dynamic = null;
+	public static var dynamicImport:(Dynamic, String) -> Dynamic = null;
+
+	// a module's function declaration, its closure the module's cells (Modules)
+	public static function moduleFunction(b:Code, module:Closure):JsFunction
+		return closure(b, new Frame(null, module, [], Lib.undef(), Lib.undef(), []));
 	public static var direct:(String, EvalScope, Array<Ref>) -> Dynamic = null;
 
 	static function evalCall(f:Frame, fn:Dynamic, args:Array<Dynamic>, scope:EvalScope):Dynamic {
@@ -373,11 +378,29 @@ class Run {
 		for (k in Objects.ownPropertyKeys(o)) if (!Lib.hasOwnKey(excluded, k) && Lib.enumerableOwn(o, k)) Lib.defineOwn(target, k, Lib.getKey(o, k, o));
 	}
 
-	static function deleteProperty(o:Dynamic, k:Dynamic):Bool {
+	// (strict code throws where sloppy code's delete answers false)
+	static function deleteProperty(o:Dynamic, k:Dynamic, strict:Bool):Bool {
 		if (o == null || Lib.same(o, Lib.undef())) Lib.error("TypeError", "Cannot convert undefined or null to object");
 		if (!Lib.isObject(o)) return true;
-		if (!Lib.remove(o, k)) Lib.error("TypeError", "Cannot delete property '" + Seed.text(Lib.key(k)) + "' of " + Lib.describe(o));
-		return true;
+		var key = Lib.key(k);
+		if (Lib.removeResult(o, key)) return true;
+		return strict ? Lib.error("TypeError", "Cannot delete property '" + key + "' of " + Lib.describe(o)) : false;
+	}
+
+	// a sloppy assignment to a property: nothing where it can't be written,
+	// a primitive's dropped (strict code's is Lib.put's, which throws)
+	static function sloppyPut(o:Dynamic, k:Dynamic, v:Dynamic) {
+		if (o == null || Lib.same(o, Lib.undef())) Lib.put(o, k, v);
+		if (!Lib.isObject(o)) return;
+		var obj:JsObject = o;
+		if (Lib.isNumber(k) && obj.form == Form.ARRAY) {
+			var a:JsArray = cast o, i:Float = k;
+			if (i >= 0 && i < a.length && i == Std.int(i) && obj.extensible && !Lib.same(Lib.get(a, i), Lib.hole) && a.attr(Seed.numberText(i)) == 0) {
+				Lib.put(o, k, v);
+				return;
+			}
+		}
+		Lib.setResult(obj, Lib.key(k), v, obj);
 	}
 
 	static function forInNext(e:ForIn):Dynamic {
@@ -708,7 +731,8 @@ class Run {
 							sp++;
 						case Op.put_field:
 							sp -= 2;
-							Lib.putNamed(stack[sp], consts[code[pc++]], stack[sp + 1]);
+							if (b.strict) Lib.putNamed(stack[sp], consts[code[pc++]], stack[sp + 1]);
+							else sloppyPut(stack[sp], consts[code[pc++]], stack[sp + 1]);
 						case Op.get_array_el:
 							sp--;
 							stack[sp - 1] = Lib.get(stack[sp - 1], stack[sp]);
@@ -723,7 +747,8 @@ class Run {
 							stack[sp++] = Lib.get(o, k);
 						case Op.put_array_el:
 							sp -= 3;
-							Lib.put(stack[sp], stack[sp + 1], stack[sp + 2]);
+							if (b.strict) Lib.put(stack[sp], stack[sp + 1], stack[sp + 2]);
+							else sloppyPut(stack[sp], stack[sp + 1], stack[sp + 2]);
 						case Op.get_super_value:
 							// this proto key -> value
 							sp -= 2;
@@ -993,7 +1018,7 @@ class Run {
 							stack[sp - 1] = Seed.typeOf(stack[sp - 1]);
 						case Op.delete_:
 							sp--;
-							stack[sp - 1] = deleteProperty(stack[sp - 1], stack[sp]);
+							stack[sp - 1] = deleteProperty(stack[sp - 1], stack[sp], b.strict);
 
 						case Op.add:
 							sp--;
@@ -1096,6 +1121,11 @@ class Run {
 							stack[sp - 1] = v == null;
 						case Op.nop:
 
+						case Op.import_:
+							// (import(): Modules' when it is there, a rejection where it is not)
+							var spec = stack[sp - 1];
+							stack[sp - 1] = dynamicImport != null ? dynamicImport(spec, b.url)
+								: Lib.callNamed(Builtins.global("Promise"), "reject", [Builtins.makeError("TypeError", "import() is not supported here")]);
 						case Op.initial_yield:
 							f.pc = pc;
 							f.sp = sp;

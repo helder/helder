@@ -71,6 +71,7 @@ class Parser extends Emitter {
 	public static inline var SCRIPT = 0;
 	public static inline var EVAL = 1;
 	public static inline var STRICT_EVAL = 2;
+	public static inline var MODULE = 3;
 
 	// global code (a script, an indirect eval) or a direct eval's (`scope`:
 	// its caller's variables there): its last statement's value is its result
@@ -83,8 +84,12 @@ class Parser extends Emitter {
 
 	function parseProgram(kind:Int, scope:EvalScope):FunctionDef {
 		var f = fd = new FunctionDef(null, true, false);
-		f.funcName = "<eval>";
-		f.strict = kind == STRICT_EVAL || scope != null && scope.strict;
+		f.funcName = kind == MODULE ? "<module>" : "<eval>";
+		f.strict = kind == STRICT_EVAL || kind == MODULE || scope != null && scope.strict;
+		if (kind == MODULE) {
+			f.module = new ModuleDef();
+			f.inFunctionBody = true;
+		}
 		f.hasThisBinding = scope == null;
 		f.argumentsAllowed = true;
 		if (scope != null) {
@@ -99,21 +104,239 @@ class Parser extends Emitter {
 			for (i in 0...scope.names.length)
 				f.closureVars.push(new ClosureVar(false, false, i, scope.names[i], scope.isConst[i], scope.isLexical[i], scope.kinds[i]));
 		}
-		f.evalRetIdx = Emitter.addVar(f, Emitter.RET);
+		if (kind != MODULE) f.evalRetIdx = Emitter.addVar(f, Emitter.RET);
 		nextToken();
-		directives();
+		if (kind != MODULE) directives();
 		// (global code's vars are the global object's, or the caller's; a script's lexical names too)
 		f.isScript = kind == SCRIPT;
-		f.isGlobalVar = kind == SCRIPT || !f.strict;
+		f.isGlobalVar = kind == SCRIPT || kind == MODULE || !f.strict;
 		pushScope();
 		f.bodyScope = f.scopeLevel;
 		while (tok != Tok.EOF) sourceElement();
+		f.sourceEnd = end;
+		if (kind == MODULE) {
+			emitReturn(false);
+			moduleClosure(f);
+			return f;
+		}
 		emitOp(Op.get_loc);
 		emitInt(f.evalRetIdx);
 		emitOp(Op.return_);
-		f.sourceEnd = end;
 		return f;
 	}
+
+	// a module's imports, declarations and import.meta as its closure
+	// variables, in that order (Modules gives their cells)
+	function moduleClosure(f:FunctionDef) {
+		for (i in f.module.imports)
+			f.closureVars.push(new ClosureVar(false, false, f.closureVars.length, i.local, true, true, VarKind.NORMAL));
+		for (g in f.globalVars)
+			f.closureVars.push(new ClosureVar(false, false, f.closureVars.length, g.name, g.isConst, g.isLexical, VarKind.NORMAL));
+		f.closureVars.push(new ClosureVar(false, false, f.closureVars.length, IMPORT_META, true, false, VarKind.NORMAL));
+		f.evalClosureCount = f.closureVars.length;
+	}
+
+	public static inline var IMPORT_META = "<import.meta>";
+
+	// ---- modules (QuickJS's js_parse_import, js_parse_export)
+
+	function exportName():String {
+		if (tok == Tok.STRING) {
+			var s = str;
+			nextToken();
+			return s;
+		}
+		if (!tokenIsIdent(tok)) fail("identifier or string expected");
+		var s = str;
+		nextToken();
+		return s;
+	}
+
+	// from "specifier", with { type: "json" } ignored
+	function fromClause():Int {
+		if (!isPseudo("from")) fail("from clause expected");
+		nextToken();
+		if (tok != Tok.STRING) fail("string expected");
+		var idx = fd.module.request(str);
+		nextToken();
+		attributes();
+		return idx;
+	}
+
+	function attributes() {
+		if (tok != Tok.WITH) return;
+		nextToken();
+		expect(123);
+		while (tok != 125) {
+			if (tok != Tok.STRING && !tokenIsIdent(tok)) fail("identifier or string expected");
+			nextToken();
+			expect(58);
+			if (tok != Tok.STRING) fail("string expected");
+			nextToken();
+			if (tok != 44) break;
+			nextToken();
+		}
+		expect(125);
+	}
+
+	function addImport(local:String, name:String) {
+		if (local == "arguments" || local == "eval") fail("invalid import binding");
+		var m = fd.module;
+		for (i in m.imports) if (i.local == local) fail("duplicate import binding");
+		for (g in fd.globalVars) if (g.name == local) fail("invalid redefinition of lexical identifier");
+		m.imports.push({local: local, name: name, request: -1});
+	}
+
+	function parseImport() {
+		nextToken();
+		var m = fd.module, first = m.imports.length;
+		if (tok == Tok.STRING) {
+			m.request(str);
+			nextToken();
+			attributes();
+			return expectSemi();
+		}
+		var clause = true;
+		if (tok == Tok.IDENT) {
+			if (reservedIdent) reservedIdentifier();
+			addImport(str, "default");
+			nextToken();
+			if (tok != 44) clause = false;
+			else nextToken();
+		}
+		if (clause) {
+			if (tok == 42) {
+				nextToken();
+				if (!isPseudo("as")) fail("expecting 'as'");
+				nextToken();
+				if (!(tok == Tok.IDENT && !reservedIdent)) fail("identifier expected");
+				addImport(str, "*");
+				nextToken();
+			} else if (tok == 123) {
+				nextToken();
+				while (tok != 125) {
+					var isString = tok == Tok.STRING;
+					var name = exportName(), local = name;
+					if (isPseudo("as")) {
+						nextToken();
+						if (!(tok == Tok.IDENT && !reservedIdent)) fail("identifier expected");
+						local = str;
+						nextToken();
+					} else if (isString || Lexer.keywordOf(name)) fail("expecting 'as'");
+					addImport(local, name);
+					if (tok != 44) break;
+					nextToken();
+				}
+				expect(125);
+			}
+		}
+		var idx = fromClause();
+		for (i in first...m.imports.length) m.imports[i].request = idx;
+		expectSemi();
+	}
+
+	function parseExport() {
+		nextToken();
+		var m = fd.module;
+		if (tok == Tok.CLASS) {
+			exportAs = "";
+			classDecl(false);
+			exportAs = null;
+			return;
+		}
+		if (tok == Tok.FUNCTION || isPseudo("async") && peekToken(true) == Tok.FUNCTION) {
+			exportAs = "";
+			functionDecl(FuncType.STATEMENT, FuncKind.NORMAL, null, tokPos);
+			exportAs = null;
+			return;
+		}
+		var t = tok;
+		switch t {
+			case 123:
+				nextToken();
+				var first = m.exports.length, strings = false, names:Array<{local:String, name:String}> = [];
+				while (tok != 125) {
+					if (tok == Tok.STRING) strings = true;
+					var local = exportName(), name = local;
+					if (isPseudo("as")) {
+						nextToken();
+						name = exportName();
+					}
+					names.push({local: local, name: name});
+					if (tok != 44) break;
+					nextToken();
+				}
+				expect(125);
+				if (isPseudo("from")) {
+					var idx = fromClause();
+					for (n in names) m.indirect.push({name: n.name, imported: n.local, request: idx});
+				} else {
+					if (strings) fail("string export name only allowed with 'from' clause");
+					for (n in names) {
+						if (Lexer.keywordOf(n.local)) fail("invalid export name");
+						m.exports.push(n);
+					}
+				}
+			case 42:
+				nextToken();
+				if (isPseudo("as")) {
+					nextToken();
+					var name = exportName();
+					m.indirect.push({name: name, imported: "*", request: fromClause()});
+				} else m.stars.push(fromClause());
+			case Tok.DEFAULT:
+				nextToken();
+				if (tok == Tok.CLASS && peekToken(false) != Tok.IDENT && peekToken(false) != Tok.EXTENDS) {
+					// (an anonymous class: named default)
+					classDecl(true);
+					setObjectName("default");
+					defaultExport();
+					return;
+				}
+				if (tok == Tok.CLASS) {
+					exportAs = "default";
+					classDecl(false);
+					exportAs = null;
+					return;
+				}
+				if (tok == Tok.FUNCTION || isPseudo("async") && peekToken(true) == Tok.FUNCTION) {
+					exportAs = "default";
+					defaultFunction = true;
+					functionDecl(FuncType.STATEMENT, FuncKind.NORMAL, null, tokPos);
+					defaultFunction = false;
+					exportAs = null;
+					return;
+				}
+				assignExpr();
+				setObjectName("default");
+				defaultExport();
+			case Tok.VAR | Tok.LET | Tok.CONST:
+				nextToken();
+				exportAs = "";
+				varDecl(PF_IN_ACCEPTED, t);
+				exportAs = null;
+			case _:
+				if (isPseudo("let")) {
+					nextToken();
+					exportAs = "";
+					varDecl(PF_IN_ACCEPTED, Tok.LET);
+					exportAs = null;
+				} else fail("invalid export syntax");
+		}
+		expectSemi();
+	}
+
+	// (export default's value, in its binding)
+	function defaultExport() {
+		exportAs = "default";
+		defineVar(DEFAULT, Emitter.DEF_LET);
+		exportAs = null;
+		emitScope(Op.scope_put_var_init, DEFAULT, 0);
+	}
+
+	static inline var DEFAULT = "*default*";
+	// (export default function () {}: its binding *default*, its name default)
+	var defaultFunction = false;
 
 	// ---- tokens
 
@@ -547,7 +770,29 @@ class Parser extends Emitter {
 					emitOp(Op.get_super);
 				} else fail("invalid use of 'super'");
 			case Tok.IMPORT:
-				fail("import is not supported here");
+				nextToken();
+				if (tok == 46) {
+					nextToken();
+					if (!isPseudo("meta")) fail("expecting meta");
+					if (!inModule()) fail("import.meta only valid in module code");
+					nextToken();
+					emitScope(Op.scope_get_var, IMPORT_META, fd.scopeLevel);
+				} else {
+					// import(specifier, options): a promise of its namespace
+					expect(40);
+					if (tok == 41) fail("import() requires a specifier");
+					assignExpr();
+					if (tok == 44) {
+						nextToken();
+						if (tok != 41) {
+							assignExpr();
+							emitOp(Op.drop);
+							if (tok == 44) nextToken();
+						}
+					}
+					expect(41);
+					emitOp(Op.import_);
+				}
 			case _:
 				unexpected();
 		}
@@ -795,6 +1040,8 @@ class Parser extends Emitter {
 				deleteExpr();
 				flags = 0;
 			case Tok.AWAIT:
+				// (a module's top level: it becomes asynchronous)
+				if (fd.module != null) fd.funcKind |= FuncKind.ASYNC;
 				if (fd.funcKind & FuncKind.ASYNC == 0) fail("unexpected 'await' keyword");
 				if (!fd.inFunctionBody) fail("await in default expression");
 				nextToken();
@@ -1343,6 +1590,7 @@ class Parser extends Emitter {
 			skipParens(false);
 			bits = skipBits;
 		} else if (tok == Tok.AWAIT) {
+			if (fd.module != null) fd.funcKind |= FuncKind.ASYNC;
 			if (fd.funcKind & FuncKind.ASYNC == 0) fail("for await is only valid in asynchronous functions");
 			isAsync = true;
 			nextToken();
@@ -1530,6 +1778,11 @@ class Parser extends Emitter {
 	function sourceElement() {
 		if (tok == Tok.FUNCTION || isPseudo("async") && peekToken(true) == Tok.FUNCTION)
 			functionDecl(FuncType.STATEMENT, FuncKind.NORMAL, null, tokPos);
+		else if (tok == Tok.EXPORT && fd.module != null) parseExport();
+		else if (tok == Tok.IMPORT && fd.module != null && {
+			var t = peekToken(false);
+			t != 40 && t != 46;
+		}) parseImport();
 		else statementOrDecl(DECL_MASK_ALL);
 	}
 
@@ -1604,15 +1857,16 @@ class Parser extends Emitter {
 			if (tok == Tok.IDENT) {
 				funcName = str;
 				nextToken();
-			} else if (funcType != FuncType.EXPR) fail("function name expected");
+			} else if (defaultFunction) funcName = DEFAULT;
+			else if (funcType != FuncType.EXPR) fail("function name expected");
 		}
 		if (funcType == FuncType.VAR) {
 			// (a function declared in a block: a lexical name, made where the block is entered)
-			lexicalFuncIdx = defineVar(funcName, Emitter.DEF_FUNCTION_DECL);
+			lexicalFuncIdx = defineVar(funcName, funcKind != FuncKind.NORMAL ? Emitter.DEF_NEW_FUNCTION_DECL : Emitter.DEF_FUNCTION_DECL);
 		}
 		var isExpr = funcType != FuncType.STATEMENT && funcType != FuncType.VAR;
 		var f = fd = new FunctionDef(outer, false, isExpr);
-		f.funcName = funcName == null ? "" : funcName;
+		f.funcName = funcName == null ? "" : funcName == DEFAULT ? "default" : funcName;
 		f.sourceStart = start;
 		f.hasPrototype = (funcType == FuncType.STATEMENT || funcType == FuncType.VAR || funcType == FuncType.EXPR) && funcKind == FuncKind.NORMAL;
 		f.hasHomeObject = funcType == FuncType.METHOD || funcType == FuncType.GETTER || funcType == FuncType.SETTER
