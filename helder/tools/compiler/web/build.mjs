@@ -72,7 +72,7 @@ function hashTree(dir, h) {
 }
 
 // helder's compiler as wasm32-wasi (legacy exception handling: every browser since 2021)
-const key = ['helder/core/compiler', 'helder/tools/compiler', 'helder/tools/tsc', 'helder/js', 'helder/gfx/shader', 'helder/core/math', 'helder/app/dev', 'helder/tools/dev', 'helder/core/jobs', 'helder/app/asset', 'helder/core/css', 'helder/engine/css', 'helder/tools/pack', 'helder/tools/cli', 'helder/app/view']
+const key = ['helder/core/compiler', 'helder/tools/compiler', 'helder/tools/tsc', 'helder/js', 'helder/gfx/shader', 'helder/core/math', 'helder/app/dev', 'helder/tools/dev', 'helder/core/jobs', 'helder/app/asset', 'helder/core/css', 'helder/engine/css', 'helder/tools/pack', 'helder/tools/cli', 'helder/view']
 	.flatMap((pkg) => [[pkg, path.join(repo, pkg)]]).reduce((h, [pkg, d]) => fs.existsSync(d) ? hashTree(d, h.update(pkg)) : h, crypto.createHash('sha256')).update(hxmcVersion).update(hxmc).update('web').digest('hex').slice(0, 16);
 const built = path.join(cache, 'compiler-web', key, 'helder-compiler.wasm');
 if (!fs.existsSync(built)) {

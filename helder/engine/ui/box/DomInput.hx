@@ -20,7 +20,7 @@ class DomInput {
 
 	// a pointer event at (x, y) in the window, of a button (ui's: 1 left, 2 middle, 3 right; 0 none), the
 	// mods held, its pointer's id, type and pressure
-	public static function pointerAt(type:String, x:Float, y:Float, b:Int, mods:helder.app.os.Mods, id:Int, pointerType:helder.app.os.PointerType, pressure:Float,
+	public static function pointerAt(type:String, x:Float, y:Float, b:Int, mods:helder.core.input.Mods, id:Int, pointerType:helder.core.input.PointerType, pressure:Float,
 			?related:EventTarget):PointerEvent {
 		var edge = StringTools.endsWith(type, "enter") || StringTools.endsWith(type, "leave");
 		var pressing = StringTools.endsWith(type, "down") || StringTools.endsWith(type, "up") || type == "click";
@@ -47,7 +47,7 @@ class DomInput {
 		});
 	}
 
-	public static function wheelAt(x:Float, y:Float, dx:Float, dy:Float, mods:helder.app.os.Mods):WheelEvent
+	public static function wheelAt(x:Float, y:Float, dx:Float, dy:Float, mods:helder.core.input.Mods):WheelEvent
 		return new WheelEvent("wheel", {
 			bubbles: true,
 			cancelable: true,
@@ -62,7 +62,7 @@ class DomInput {
 			metaKey: mods.has(Meta)
 		});
 
-	public static function key(type:String, k:Int, mods:helder.app.os.Mods):KeyboardEvent
+	public static function key(type:String, k:Int, mods:helder.core.input.Mods):KeyboardEvent
 		return new KeyboardEvent(type, {
 			bubbles: true,
 			cancelable: true,

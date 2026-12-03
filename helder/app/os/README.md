@@ -108,7 +108,7 @@ the system's, where AppKit and UIKit have to be called and Win32's
 windows live (a window is its maker thread's), and the program's is free of it (Layers'
 compositor reads the input there while the program is busy: the
 README's roadmap). The main thread runs what the program hands it
-(`helder.app.os.OsThread.run`: windows, events polled, the clipboard,
+(`helder.core.async.OsThread.run`: windows, events polled, the clipboard,
 dialogs, menus, native views, accessibility) and waits otherwise; what
 the system calls back into the program comes back to its thread
 (`OsThread.back`: events, a live resize's frames, files opened). One of
@@ -550,7 +550,7 @@ iOS (`Pointers`, below): no mouse events or scrolls are made of it, so one
 touch drives one thing; a program taps, drags, flings and pinches from the
 pointers (helder.app.ui does: a tap clicks, the first finger's drag scrolls and
 glides; the examples drag with any pointer, the mouse's left button too;
-`helder.app.os.Glide` is a fling's glide). In the browser `browser.mjs`'s option
+`helder.core.input.Glide` is a fling's glide). In the browser `browser.mjs`'s option
 `touchAction` is the canvas's CSS `touch-action`: `'none'` by default
 (every drag the program's); with `'pan-y'` a drag that starts vertical asks
 the program first, once, at its first move: `Window.scrollsAt(x, y, dx,
@@ -568,7 +568,7 @@ program's.
 
 ## Platform settings and clipboard
 
-`helder.app.os.Settings` exposes read-only `helder.app.view` signals. Read them in
+`helder.web.Preferences` exposes read-only `helder.view` signals. Read them in
 markup or an effect as `Settings.textScale()`, `Settings.reducedMotion()`,
 `Settings.reducedTransparency()`, `Settings.contrast()`, `Settings.dark()`,
 and `Settings.orientation()`.
@@ -874,7 +874,7 @@ no allocation: natively and as wasm32-wasi, the test lane),
 Chromium: two fingers, a pen and the mouse through the DevTools
 protocol, samples, a cancel, a tap and a drag without mouse events or
 scrolls, a wheel with Control prevented and a plain one not, Safari's
-gesture events made by hand), `helder/app/os/Glide.test.hx` (a fling's glide). Android's and
+gesture events made by hand), `helder/core/input/Glide.test.hx` (a fling's glide). Android's and
 iOS's on CI's emulator and simulator: `tests/gfx/android.sh` and `ios.sh`
 (the cube's Spin on a finger's pointer: a tap's PointerDown and PointerUp,
 a drag held turning the cube and holding it still while it rests, a
@@ -965,12 +965,12 @@ The JSON files use [helder's asset bundling](../asset/README.md), with
 catalogues preloaded on the web and a message's readers updated on
 reload under `helder dev`. TypeScript uses `get` with named parameters.
 
-## Fast refresh: `helder.app.dev.Hot`
+## Fast refresh: `helder.core.dev.Hot`
 
 Under `helder dev` (`-D hxmc.dev`) a
 reload is a fresh start of the new build with the old one's state carried
-over by key. `helder.app.dev.Hot` is the public layer state libraries use for it
-(helder.app.view's signals included): `onSnapshot` and `onDispose`, `save` and
+over by key. `helder.core.dev.Hot` is the public layer state libraries use for it
+(helder.view's signals included): `onSnapshot` and `onDispose`, `save` and
 `load` by key with the type's hash (`typeOf((_ : T))`), `here()` and
 `scope(name, f)` for keys, `keep(key, init)`, `reloading`. The app loop
 reads the dev server's messages (`App.run`'s turns; an idle loop wakes

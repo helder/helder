@@ -31,7 +31,8 @@ typedef CssScopeOptions = {
 typedef CssScoped = {
 	file:String,
 	key:String,
-	names:Array<{name:String, value:String}>,
+	// (each local name, its scoped value, and where it is first written in the file: its index, -1 when nowhere)
+	names:Array<{name:String, value:String, at:Int}>,
 	rules:Array<CssRule>,
 	composes:Array<CssScoped>,
 	diagnostics:Array<CssDiagnostic>,
@@ -50,7 +51,10 @@ typedef CssScopeTypeScript = {
 	declaration:String,
 	haxeType:String,
 	diagnostics:Array<CssDiagnostic>,
-	files:Array<String>
+	files:Array<String>,
+	// each name's key in source and its first place in the file, both indices: an editor's go to definition
+	// from the name to its rule (helder.tools.tsc.Mapper's mappings)
+	marks:Array<{at:Int, name:String, start:Int}>
 }
 
 // CSS modules (as css-loader and Vite have them): a file's class names and
@@ -81,21 +85,33 @@ class CssScope {
 	}
 
 	// the Haxe class CssModule.define makes for it
-	public static function typeName(m:CssScoped):String
-		return "helder.engine.css.modules.Css_" + m.key.replace("-", "_");
+	// (named by its content too, what it composes from included: an edited
+	// module is a class a compilation server has not kept, its old sheet with it)
+	public static function typeName(m:CssScoped):String {
+		var content = signature(m) + CssSheetData.encode(sheet(m), false) + [for (d in m.composes) typeName(d)].join(",");
+		return "helder.engine.css.modules.Css_" + m.key.replace("-", "_") + "_" + haxe.crypto.Md5.encode(content).substr(0, 8);
+	}
 
 	// TypeScript's frontend's entry point: one per module file imported
 	public static function typescript(file:String, ?options:CssScopeOptions):CssScopeTypeScript {
 		var m = compile(file, options);
-		var type = "{" + [for (n in m.names) 'readonly ${key(n.name)}: string'].join("; ") + "}";
+		var name = Path.withoutDirectory(m.file);
+		var prefix = '// $name: its names, scoped by helder.engine.css (CssScope); its sheet is ${typeName(m)}\'s\nconst names: ';
+		// (each name's key where the source has it: its first place in the file, a mark)
+		var type = "{", marks = [];
+		for (i in 0...m.names.length) {
+			var n = m.names[i];
+			if (n.at >= 0 && key(n.name) == n.name) marks.push({at: prefix.length + type.length + "readonly ".length, name: n.name, start: n.at});
+			type += 'readonly ${key(n.name)}: string' + (i < m.names.length - 1 ? "; " : "");
+		}
+		type += "}";
 		var value = "{" + [for (n in m.names) {
 			var name = n.name == "__proto__" ? '["__proto__"]' : key(n.name);
 			'${name}: ${haxe.Json.stringify(n.value)}';
 		}].join(", ") + "}";
-		var name = Path.withoutDirectory(m.file);
 		return {
-			source: '// $name: its names, scoped by helder.engine.css (CssScope); its sheet is ${typeName(m)}\'s\n'
-				+ 'const names: $type = Object.freeze($value);\nexport default names;\n',
+			source: prefix + '$type = Object.freeze($value);\nexport default names;\n',
+			marks: marks,
 			signature: signature(m),
 			declaration: '// $name (helder.engine.css: CssScope)\ndeclare const names: $type;\nexport default names;\n',
 			haxeType: typeName(m),
@@ -209,17 +225,21 @@ private class ModuleBuild {
 	}
 
 	public function run() {
-		m.names = [for (n in locals) {name: n, value: expand(n, []).join(" ")}];
+		m.names = [for (n in locals) {name: n, value: expand(n, []).join(" "), at: firsts.get(n) ?? -1}];
 	}
 
-	function scoped(name:String):String {
+	function scoped(name:String, at:Int):String {
 		var s = '${stem}_${name}_$hash';
 		if (!names.exists(s)) {
 			names.set(s, name);
 			locals.push(name);
+			firsts.set(name, at);
 		}
 		return s;
 	}
+
+	// (each local name's first index in the file)
+	final firsts = new Map<String, Int>();
 
 	function error(start:Int, end:Int, message:String)
 		build.error(m, m.file, lines, start, end, message);
@@ -265,7 +285,7 @@ private class ModuleBuild {
 						case _: throw "unreachable";
 					}
 					out.push(v);
-					out.push(Token(new CssToken(Ident(scoped(ident(t))), t.start, t.end)));
+					out.push(Token(new CssToken(Ident(scoped(ident(t), t.start)), t.start, t.end)));
 					k += 2;
 					continue;
 				case Token(t) if (!global && t.kind.match(Hash(_, true))):
@@ -273,7 +293,7 @@ private class ModuleBuild {
 						case Hash(n, _): n;
 						case _: "";
 					}
-					out.push(Token(new CssToken(Hash(scoped(n), true), t.start, t.end)));
+					out.push(Token(new CssToken(Hash(scoped(n, t.start + 1), true), t.start, t.end)));
 				case Function(f, args, open, close):
 					out.push(Function(f, selector(args, global), open, close));
 				case Block(open, args, close) if (!open.kind.match(OpenSquare)):

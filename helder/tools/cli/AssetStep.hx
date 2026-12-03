@@ -1,8 +1,8 @@
 package helder.tools.cli;
 
 import haxe.io.Path;
-import helder.app.asset.AssetPath;
-import helder.app.asset.Bundle;
+import helder.web.assets.AssetPath;
+import helder.web.assets.Bundle;
 import sys.FileSystem;
 import sys.io.File;
 

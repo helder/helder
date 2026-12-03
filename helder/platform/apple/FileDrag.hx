@@ -2,7 +2,7 @@ package helder.platform.apple;
 
 import helder.web.image.Image;
 import helder.app.os.DragOperation;
-import helder.app.os.OsThread;
+import helder.core.async.OsThread;
 import helder.platform.apple.objc.*;
 import hxmc.unsafe.*;
 

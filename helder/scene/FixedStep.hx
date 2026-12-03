@@ -50,7 +50,7 @@ class FixedStep {
 		return n;
 	}
 
-	// the state to carry over a reload (helder.app.dev.Hot): steps and what is left
+	// the state to carry over a reload (helder.core.dev.Hot): steps and what is left
 	public function save():{steps:Int, accumulator:Float}
 		return {steps: steps, accumulator: accumulator};
 

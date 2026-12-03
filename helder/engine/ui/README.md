@@ -2,13 +2,13 @@
 
 A UI toolkit for hxmc in pure Haxe: a node tree laid out with flexbox,
 drawn with the GPU (`helder.gfx`), written in markup with fine-grained
-signals, Solid's way (`helder.app.view`, which renders into its nodes).
+signals, Solid's way (`helder.view`, which renders into its nodes).
 
 ```haxe
 import helder.app.ui.UiWindow;
 import helder.app.ui.UiWindow.Surface;
-import helder.app.view.*;
-import helder.app.view.graph.Graph.*;
+import helder.view.*;
+import helder.core.graph.Graph.*;
 
 class Counter implements Markup {
 	static function main() {
@@ -157,7 +157,7 @@ mode), both styled by Styles and a Theme of their own. They run natively on Linu
     computes them); `backgroundImage` (markup: `background="linear-gradient(...)"`)
     is a CSS gradient, linear or radial, repeating or not (`Gradient`: within
     two levels of Chromium's pixels on 19 cases), under the border.
-  - `position: Sticky` (Style only for now, markup to come with helder.app.view):
+  - `position: Sticky` (Style only for now, markup to come with helder.view):
     laid out in the flow, then kept its `top`, `left`, `right` or `bottom`
     inside its nearest scroller's content box as it scrolls, within its
     parent's content box, drawn and hit over its siblings, where Chromium
@@ -243,7 +243,7 @@ mode), both styled by Styles and a Theme of their own. They run natively on Linu
     a press released within 8 points on its node clicks. The first
     finger's drag scrolls what is under where it started (Wheel events at
     that point, as the wheel's, then a glide when let go moving:
-    `helder.app.os.Glide`), unless a recogniser inside wins it first
+    `helder.core.input.Glide`), unless a recogniser inside wins it first
     (below). `pointerDown` answers whether the press is the ui's (not the
     root's, the body's, nor a world drawn under the ui: `Node.ownsPointer`,
     a `<Scene>`'s box says no); `UiWindow` marks the pointer `owner = Ui`
@@ -335,7 +335,7 @@ mode), both styled by Styles and a Theme of their own. They run natively on Linu
   largest texture (`Device.maxTextureSize`, at most 4096) and is never
   changed under a frame that drew from it (helder.engine.text's GlyphAtlas). On macOS the app has the usual menu bar (Hide, Quit, the Window
   menu); Quit asks each window to close, as its close button does.
-- **`helder.engine.ui.view`**: `helder.app.view`'s renderer for these nodes
+- **`helder.engine.ui.view`**: `helder.view`'s renderer for these nodes
   (`NodeRenderer`, named by `Node`'s `@:rendered`; `UiView`, its markup:
   a `<Surface>`'s children, a component returning one pinned to ui), the markup's attributes (`StyleAttrs`, generated
   from `Style`'s properties: a property added to `Style` is an
@@ -346,10 +346,10 @@ mode), both styled by Styles and a Theme of their own. They run natively on Linu
   `transition`, `spring` and `color` are signals moving toward a target
   as the `Clock` ticks (a window ticks it each frame and keeps drawing
   while anything moves; `Clock.finish()` ends every animation, for tests). Signals (`signal`,
-  `memo`, `effect`, `flush`, `untrack`, contexts: `helder.app.view.graph`),
+  `memo`, `effect`, `flush`, `untrack`, contexts: `helder.core.graph`),
   `Render` and the control flow components `For`, `Repeat`, `Show`,
-  `Switch`, `Errored`, `Loading` are `helder.app.view`'s ([its
-  README](../../../app/helder/app/view/README.md)). The graph's writes land at the end of each
+  `Switch`, `Errored`, `Loading` are `helder.view`'s ([its
+  README](../../../app/helder/view/README.md)). The graph's writes land at the end of each
   event (`Ui`'s pointer, key and text entry points, a native control's
   callbacks) and frame (`Ui.update`, `Clock.tick`, `App.run`'s turns).
 - **`helder.engine.ui.motion`**: motion as property tracks, declared on nodes
@@ -387,7 +387,7 @@ mode), both styled by Styles and a Theme of their own. They run natively on Linu
     node is inserted into a drawn parent and as it is removed: kept drawn
     where it was, out of the tree and its layout (its old parent's
     `exits`), until its exit settles, revived from where it is if it is
-    inserted again; helder.app.view's keyed `For` keeps such a row and takes
+    inserted again; helder.view's keyed `For` keeps such a row and takes
     it back when its key returns (Renders' `leaving`). Nothing enters on
     the first frame. `blur` is a fade (the renderer has no blur).
   - Matched elements (`matched="id"`): one removed and another of that id
@@ -416,7 +416,7 @@ mode), both styled by Styles and a Theme of their own. They run natively on Linu
   looks (`Look`): "Controls" below. Others (menus, tabs) are still views
   with a role, `focusable` and `onPress`, as in the examples. A
   `UiWindow`'s `Ui.dark` follows the system's appearance
-  (`helder.app.os.Settings.dark`: the browser's colour scheme, macOS's,
+  (`helder.web.Preferences.dark`: the browser's colour scheme, macOS's,
   Windows', GTK's settings), or a `<Surface dark={...}>`'s own; code outside a
   `Ui` reads the screen's (`ScreenContext.dark`).
 - **`helder.engine.ui.code`**: a code editor. `CodeModel` is its document: a
@@ -842,7 +842,7 @@ its look and its tests). Slots: `touch-menu`, `touch-menu-item`,
 
 ## Markup
 
-Elements (`helder.app.view.Vocabulary`, one table for Haxe, TypeScript, the
+Elements (`helder.view.Vocabulary`, one table for Haxe, TypeScript, the
 studio's designs and helder.web): helder's own, `view` (a box), `text` (a
 run of text), `scroll` (a box that scrolls), `image` (an `ImageNode`:
 `src={image}` or `src={svg}`, `objectFit="cover"`,
@@ -890,7 +890,7 @@ Attributes are camel, as React Native writes them:
   of its event or of none (`onPress={() -> ...}`), an untyped parameter
   typed as it (`onPan={g -> x(g.tx)}`, `onInput={e -> name(e.text)}`);
   another type, a Dynamic value or a name not there is a compile error at
-  the attribute (helder.app.view's README);
+  the attribute (helder.view's README);
 - `keyContext="Viewer zoomed"` (what the node is to the keymap),
   `actions={[Actions.handle(ViewerAction, a -> ...)]}` (its action
   handlers), `trackFocus={handle}` (a `FocusHandle` tied to it),
@@ -907,7 +907,7 @@ Attributes are camel, as React Native writes them:
   `Node.find`); `id` (`Semantics.identifier`, a page's element's id).
 
 The elements are also the neutral ones of single-source components
-(`@:neutral`, helder/app/view/README.md): a view and a text here, the
+(`@:neutral`, helder/view/README.md): a view and a text here, the
 element of that name in a page; `<icon name="check"/>` draws lucide's icon
 of that name (`helder.engine.ui.controls.Icons`, an inline SVG in a page;
 `mirrored` flips it right to left, `data-mirrored` in a page); `<field/>`
@@ -918,7 +918,7 @@ and `<textarea/>` are a text field (`TextField`, `TextArea`: native where
 words: a text area's by default, a field's asked; misspelled words
 underlined with a red wave, their corrections and Add to Dictionary in a
 right click's menu; `helder.engine.text.Spell`, off in the deterministic modes),
-its soft keyboard (`helder.app.os.TextKind`, Text input below): `keyboard`
+its soft keyboard (`helder.core.input.TextKind`, Text input below): `keyboard`
 (`text`, `email`, `number`, `decimal`, `phone`, `url`, `search`),
 `enterKeyHint` (`default`, `done`, `next`, `go`, `search`, `send`),
 `autoCapitalize` (`none`, `words`, `sentences`, `characters`),
@@ -1026,7 +1026,7 @@ import helder.engine.ui.controls.Standard;
 
 ```tsx
 import {Button, Checkbox, Themed, Look} from 'helder/ui';
-import {Switch} from 'helder/app';
+import {Switch} from 'helder/view';
 
 <Themed look={Look.base}>
   <Button variant="primary" onPress={save}>Save</Button>
@@ -1738,7 +1738,7 @@ it. A `-D helder.soft` build without `helder.headless` draws its windows on
 it: the frame kept from one to the next (`keep`), only what the UI damaged
 drawn (`damage`, `redraw`: each rectangle's background, then what is in
 it, as the Renderer's kept frame), and those rectangles shown by the
-system's own path (`helder.app.os.Blit`: XImage or MIT-SHM, wl_shm, a layer's
+system's own path (`helder.gfx.Blit`: XImage or MIT-SHM, wl_shm, a layer's
 CGImage, StretchDIBits, putImageData), the system's layers off.
 Its frames are the GPU's within a level (Metal's and llvmpipe's, every
 golden scene, below) and the same bytes on every machine given the same

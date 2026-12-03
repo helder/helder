@@ -1,5 +1,7 @@
 package helder.app.os;
 
+import helder.core.Literal;
+
 import helder.tools.test.Test;
 
 // A string enum's literal (Literal.of), also one Haxe typed before the

@@ -51,9 +51,9 @@ Under `helder dev` the build lists the program's files for the watcher
 (`-D helder.typescript.deps`, also when the check failed), tsgo's errors
 come back as the compiler's, at their file, line and columns, and the
 JavaScript event loop answers the dev server between its timers
-(`helder.app.dev.Hot.poll`, as helder.app.os.App's loop does), so a reload swaps the
+(`helder.core.dev.Hot.poll`, as helder.app.os.App's loop does), so a reload swaps the
 new build in. A reload starts the program afresh and its signals where they were, as
-Haxe's (helder.app.view.Refresh): a signal made by `signal(value)` is kept by
+Haxe's (helder.core.graph.Refresh): a signal made by `signal(value)` is kept by
 where it is made (the module, the function or class, the variable; a
 component instance's scope around it, as the markup's), its value saved
 on each snapshot when it is data (numbers, strings, booleans, null,
@@ -73,15 +73,25 @@ TypeScript checks what the build does. It names helder as tsgo's content
 mapper (`contentMappers`; helder's package.json's
 `typescript.contentMapper`: `helder/tools/tsc/mapper.mjs`, the compiler's
 `--content-mapper`, `Mapper.hx`), which answers for what TypeScript cannot
-read: each library root's `index.helder` (the library's declarations,
-from helder's cache), a `.module.css` (its names, `CssScope.typescript`) and
-a program's own Haxe module (`import {Score} from "./game/Score.hx"`: its
-public types and functions, declared by a compile of its declaration
-class, `helder.lib.hx.<module>`). tsgo runs a content mapper only when
+read: a Haxe module and a `.module.css` (its names, `CssScope.typescript`).
+A library's `index.ts` re-exports its Haxe modules
+(`export * from './os/App.hx'`, one line each); a module's declarations are
+what it marks `@:typescript` (else what it has public), made by a compile
+of its declaration class (`helder.lib.hx.<module>`): helder's own written
+into helder's cache (every marked module, and what an `index.ts` re-exports
+unmarked; `tests/libraries.mjs` checks each marked module is re-exported,
+but one marked `@:typescript.internal` too), a program's own
+(`import {Score} from "./game/Score.hx"`) when imported. Its answers carry
+`mappings` (TypeScript 7's: `[text start, length, file start, length,
+kind]` tuples in UTF-8 bytes), each declaration's name in the text to its
+name in the `.hx` (the declarations record them, beside each module's
+`.d.ts` as `.d.ts.mappings.json`), a CSS module's each class to its first
+rule: an editor's go to definition lands on the `.hx` or `.module.css`
+(the typescript lane's `definition.mjs`, through `tsc --lsp`). tsgo runs a content mapper only when
 given `--runExternalCode` (`tsc -p`, an editor's setting); helder's own
 builds drive tsgo through its API, where no mapper runs: they lay the same
 text over tsgo's files themselves (TypeScript's arbitrary-extension
-declarations: `index.d.helder.ts`, `X.d.hx.ts`; `HaxeModules.hx` adds an
+declarations: `X.d.hx.ts` beside each module, helder's all at once; `HaxeModules.hx` adds an
 imported module's class path to the build). Its options are the defaults
 (read from it, not a second copy), its `files` brings `globals.d.ts` in
 for the editor (the build adds it itself) and its `include` is the
@@ -328,14 +338,14 @@ read-only or turned into an accessor (TSHX100 as well).
 
 ### helder's API and TSX (`api/`, `lower/Api.hx`, `lower/Haxe.hx`, `lower/Tsx.hx`)
 
-A program calls helder's Haxe API through declarations: `helder/app/view`,
+A program calls helder's Haxe API through declarations: `helder/view`,
 `helder/engine/ui`, `helder/web`, `helder/core`, `helder/core/async` (helder.core.async's tasks,
 each a promise: a Task<T> is a Promise<T>), `helder/app/dev`,
 `helder/core/jobs` and `helder/app/asset`, generated from the Haxe types (below).
 Other modules use declaration files internally. Each declares its
 classes, each the Haxe class `__haxe` names, its functions and components
 (`function f`, the static `__haxe` names: `f: "pack.Class.f"`, its class
-not declared) and the module's declaration class (`__module`). TSX is helder.app.view's markup.
+not declared) and the module's declaration class (`__module`). TSX is helder.view's markup.
 
 `helder/core/math` and `helder/gfx` are TypeScript themselves
 (`helder/core/math/index.ts` and `helder/gfx/index.ts`, written by their
@@ -470,12 +480,12 @@ and keymaps").
 its own `runner.d.ts`) is helder.tools.test for `*.test.ts(x)`: its assertions'
 calls are given their file and line as their last argument, as Haxe's
 PosInfos (helder/tools/test/README.md, "TypeScript").
-Their handlers are Haxe's (`helder.app.dev.KeepDefinition`,
+Their handlers are Haxe's (`helder.core.dev.KeepDefinition`,
 `helder.core.jobs.JobDefinition`,
 `helder.app.asset.AssetCheck`).
 
 ```tsx
-import {signal} from 'helder/app';
+import {signal} from 'helder/view';
 import {UiWindow, Surface} from 'helder/app';
 
 const count = signal(0)
@@ -485,11 +495,11 @@ UiWindow.run(<Surface title="Counter">
 ```
 
 **Modules.** A TypeScript module is a Haxe class, its package's
-`TypeScript` (helder/app/view/TypeScript.hx...), whose metadata names what
-it exports (`api/Modules.hx`): `@:typescript("helder/app/view")`, its classes
+`TypeScript` (helder/view/TypeScript.hx...), whose metadata names what
+it exports (`api/Modules.hx`): `@:typescript("helder/view")`, its classes
 (`@:typescript.classes`: their public members, or those marked
 `@:typescript`), its functions (`@:typescript.functions(signal =
-helder.app.view.graph.Graph.signalValue, ...)`), its types
+helder.core.graph.Graph.signalValue, ...)`), its types
 (`@:typescript.types`: Signal, Memo and Read, View, an enum abstract's
 values), the renderers its markup reaches that its types do not name
 (`@:typescript.renderers`), its part of JSX (`@:typescript.jsx`). A
@@ -567,7 +577,7 @@ whose node parent is (its class's `@:rendered`). The `Interop` functions are
 where values cross.
 
 **TSX** (`lower/Tsx.hx`) goes through helder.markup's planner
-(`helder.app.view.Plan`), its TypeScript target, so a literal
+(`helder.view.Plan`), its TypeScript target, so a literal
 means what the same Haxe markup means: renderer boundaries, components,
 neutral elements, keys, refs and handlers, and holes that read bound
 (3.3): a hole or an attribute whose expression may read, a call or a read
@@ -633,8 +643,8 @@ parameters substituted (`@:typescript.input`/`output` for one side: a
 `ViewOf<R>` taken is `unknown`, any content), an abstract called as a
 function (`@:op(a())`) an interface of its call signatures (Signal, Memo),
 one made from other values (Read) branded, its `ReadFrom<T>` what TSX's
-component props take (`JSX.LibraryManagedAttributes`), and helder/app/view's
-and helder/engine/ui's part of JSX (the neutral elements of helder.app.view.Vocabulary,
+component props take (`JSX.LibraryManagedAttributes`), and helder/view's
+and helder/engine/ui's part of JSX (the neutral elements of helder.view.Vocabulary,
 an interface per element: the style properties typed as StyleProps,
 its own attributes and ref typed by its node, `aria-*` and `data-*` any,
 its handlers typed by ui's events and its own; no other name; helder/web/media's
@@ -652,6 +662,26 @@ with the event loop, `Array.fromAsync`, Set's algebra, the URI functions,
 the globals it names, the method names it calls, its syntax); hxmc leaves
 the rest out. A hello world is 538 KB instead of 904 KB. A program that
 names `globalThis` or calls a method by a computed name installs them all.
+They are groups, listed in one place (`helder/js/Groups.hx`: a name, its
+installer, the names that need it; a dotted name a part of another's,
+`dom.frames`), the DOM's and the web's too (`dom`, `dom.open`, `canvas`,
+`clipboard`, `navigator`, `storage`). The web's are helder's own APIs as
+a script sees them: `localStorage` and `sessionStorage` are
+`helder.web.storage.Storage`'s (kept in the app's data folder, the
+browser's localStorage on the web), `navigator.language` and `languages`
+`helder.web.Navigator`'s; a program can import them typed instead
+(`import {Storage, Navigator} from "helder/web"`). Each build says which it installs and each one's first
+reason, and what of the engine it links as hxmc's reach keeps it
+(`Linked.hx`):
+
+    helder: script groups: canvas (getContext, src/main.ts:4), dom (document, src/main.ts:1)
+    helder: linked: canvas
+
+package.json's `"helder": {"include": ["date"], "exclude": ["canvas"]}`
+installs a group the names do not show (a script reaching it by a computed
+name) or keeps one out (a dotted name's parts too); a name a program
+spells of a group kept out is a warning at its line, as the call fails
+when it runs.
 
 `\p{...}` and `\P{...}` (u and v flags) read `js/RegexProperties.hx`,
 generated by `js/properties.mjs` from node's own RegExp (the oracle's
@@ -810,7 +840,7 @@ function Checkbox(props: {checked: Signal<boolean>, label: string}) {
 **Async:** a program of helder's API with promises or
 timers runs its event loop on helder.core.async's (`Interop.hostLoop`: its
 microtasks a checkpoint on the loop, its timers the loop's), which
-helder.app.os's App turns between its frames and which commits helder.app.view's
+helder.app.os's App turns between its frames and which commits helder.view's
 writes at the end of each turn, so a write after an `await` commits
 without a `flush()`. A promise is an Awaitable to the graph: a
 computation returning one (`memo(async () => ...)`) is async, its value

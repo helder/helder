@@ -44,6 +44,13 @@ function tests() {
 			File.saveContent(f, "z");
 			equals(t.w.tick(), f);
 		});
+		slow("a first file (the project's own): its first edit the next tick", () -> {
+			var t = tree(2000);
+			var f = t.files[1234];
+			t.w.watch(t.files, [root, '$root/sub'], null, [f]);
+			File.saveContent(f, "y");
+			equals(t.w.tick(), f);
+		});
 		test("a new file: its directory's listing", () -> {
 			var t = tree(100);
 			File.saveContent('$root/sub/new.txt', "new");

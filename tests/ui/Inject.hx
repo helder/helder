@@ -39,7 +39,7 @@ class Inject {
 		}
 		#if (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64")
 		var view = w.surface.handle;
-		var at = helder.app.os.OsThread.get(() -> {
+		var at = helder.core.async.OsThread.get(() -> {
 			var win = helder.platform.apple.objc.Msg.id(view, helder.platform.apple.objc.ObjC.sel("window"));
 			var r = helder.platform.apple.objc.Msg.rect(win, helder.platform.apple.objc.ObjC.sel("frame"));
 			var screen = helder.platform.apple.objc.Msg.id(win, helder.platform.apple.objc.ObjC.sel("screen"));
@@ -137,7 +137,7 @@ class Inject {
 	public static function at(w:helder.app.os.Window, x:Float, y:Float, click:Bool, pixels = 4):Bool {
 		if (!supported) return false;
 		var view = w.surface.handle;
-		helder.app.os.OsThread.get(() -> {
+		helder.core.async.OsThread.get(() -> {
 			var M = helder.platform.apple.objc.Msg, O = helder.platform.apple.objc.ObjC;
 			var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 			var win = M.id(view, O.sel("window")), app = M.id(O.cls("NSApplication"), O.sel("sharedApplication"));
@@ -219,7 +219,7 @@ class Inject {
 	public static function mouse(w:helder.app.os.Window, x:Float, y:Float, type:Int):Bool {
 		if (!supported) return false;
 		var view = w.surface.handle;
-		helder.app.os.OsThread.get(() -> {
+		helder.core.async.OsThread.get(() -> {
 			var M = helder.platform.apple.objc.Msg, O = helder.platform.apple.objc.ObjC;
 			var pool = helder.platform.apple.objc.Runtime.objc_autoreleasePoolPush();
 			var win = M.id(view, O.sel("window")), app = M.id(O.cls("NSApplication"), O.sel("sharedApplication"));

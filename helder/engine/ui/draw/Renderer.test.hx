@@ -4,7 +4,7 @@ import helder.core.math.Vec4;
 
 import helder.gfx.Device;
 import helder.gfx.PassDesc;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.web.image.Image;
 import helder.tools.test.Choices;
 import helder.tools.test.Gen;

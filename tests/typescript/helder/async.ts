@@ -5,7 +5,7 @@
 // run, the async call it awaits cancelled with it), writes after an await
 // commit at the end of the loop's turn (helder.core.async's loop, which runs the
 // program's timers and promises).
-import {signal, memo, effect, flush} from "helder/app";
+import {signal, memo, effect, flush} from "helder/view";
 
 function wait(ms: number): Promise<void> {
 	return new Promise(resolve => setTimeout(resolve, ms));

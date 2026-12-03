@@ -1,11 +1,11 @@
-import helder.app.view.*;
-import helder.app.view.Flow.*;
-import helder.app.view.graph.Graph.*;
-import helder.app.view.graph.Signal;
+import helder.view.*;
+import helder.view.Flow.*;
+import helder.core.graph.Graph.*;
+import helder.core.graph.Signal;
 import TestRenderer.TestNode;
 
-// helder.app.view's fast refresh (-D hxmc.dev, helder.app.view.Refresh) across a
-// reload, as HotCheck does for helder.app.dev.Hot: the program runs twice
+// helder.view's fast refresh (-D hxmc.dev, helder.core.graph.Refresh) across a
+// reload, as HotCheck does for helder.core.dev.Hot: the program runs twice
 // (bun run test dev), once changing its state and writing the snapshot, then
 // started from it (HXMC_DEV_SNAPSHOT):
 //   <tool> -cp src -cp tests/view -D hxmc.dev --run RefreshCheck save|restore <file>
@@ -59,7 +59,7 @@ class RefreshCheck implements Markup {
 		</div>, root);
 		switch phase {
 			case "save":
-				check("a cold start", !helder.app.dev.Hot.reloading && count() == 0 && made.get("a")() == 0);
+				check("a cold start", !helder.core.dev.Hot.reloading && count() == 0 && made.get("a")() == 0);
 				count(5);
 				tuned(2);
 				fresh(9);
@@ -76,15 +76,15 @@ class RefreshCheck implements Markup {
 				callback({f: () -> 2});
 				flush();
 				// (a screen's store: its own value of count, kept apart)
-				var screen = new helder.app.view.graph.Atoms("screen"), other = new helder.app.view.graph.Atoms("other");
+				var screen = new helder.core.graph.Atoms("screen"), other = new helder.core.graph.Atoms("other");
 				screen.run(() -> count(8));
 				other.run(() -> count(9));
 				flush();
-				sys.io.File.saveContent(file, helder.app.dev.Hot.snapshot());
-				helder.app.dev.Hot.dispose();
+				sys.io.File.saveContent(file, helder.core.dev.Hot.snapshot());
+				helder.core.dev.Hot.dispose();
 				check("disposed: the effects' cleanups ran", cleaned >= 6);
 			case _:
-				check("reloading", helder.app.dev.Hot.reloading);
+				check("reloading", helder.core.dev.Hot.reloading);
 				check("a signal by its variable", count() == 5);
 				check("an array by the type expected", names().join(",") == "x,y");
 				check("instances apart", made.get("a")() == 1 && made.get("b")() == 2);
@@ -99,8 +99,8 @@ class RefreshCheck implements Markup {
 				#end
 				check("@:hot(reset): not kept", fresh() == 0);
 				check("each store's own value, kept by the same key in its scope",
-					new helder.app.view.graph.Atoms("screen").run(() -> count()) == 8 && new helder.app.view.graph.Atoms("other").run(() -> count()) == 9 && count() == 5);
-				helder.app.dev.Hot.framed();
+					new helder.core.graph.Atoms("screen").run(() -> count()) == 8 && new helder.core.graph.Atoms("other").run(() -> count()) == 9 && count() == 5);
+				helder.core.dev.Hot.framed();
 		}
 		Sys.println(failures == 0 ? 'RefreshCheck $phase: ok' : 'RefreshCheck $phase: $failures failed');
 		Sys.exit(failures == 0 ? 0 : 1);

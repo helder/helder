@@ -5,7 +5,7 @@ package helder.gfx.gl;
 // (Loader), which helder/gfx/imports.mjs provides. A context is a handle
 // into the loader's table of JavaScript objects (0: none).
 @:hxmc.c @:hxmc.fast @:hxmc.lib("hxmc_gl") extern class WebGL {
-	// a WebGL2 context on a canvas (its handle: helder.app.os.Surface's) or, canvas
+	// a WebGL2 context on a canvas (its handle: helder.gfx.Surface's) or, canvas
 	// 0, on an offscreen one of width x height; 0: no WebGL2 here; antialias
 	// 1: a canvas's frames multisampled (the page's run option antialias, when set, decides)
 	static function context(canvas:Int, width:Int, height:Int, antialias:Int, alpha:Int):Int;

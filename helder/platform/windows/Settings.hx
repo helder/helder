@@ -1,12 +1,12 @@
 package helder.platform.windows;
 
-import helder.app.os.Settings.SettingsValues;
+import helder.web.Preferences.PreferenceValues;
 import helder.platform.windows.User32;
 import hxmc.unsafe.*;
 
 @:hxmc.unsafe(gc)
 class Settings {
-	public static function read(v:SettingsValues) {
+	public static function read(v:PreferenceValues) {
 		Arena.scoped(a -> {
 			var data:Ptr<Int32> = a.alloc(4), size:Ptr<Int32> = a.alloc(4);
 			size.value = 4;

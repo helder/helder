@@ -198,7 +198,7 @@ function tests() {
 			// (the buffers grown to the largest frame first)
 			for (k in 0...5)
 				frame(k);
-			// (this thread's bytes, as helder.app.view's Alloc.test.hx counts: the
+			// (this thread's bytes, as helder.view's Alloc.test.hx counts: the
 			// process's count takes another thread's new TLAB whole, 64 KB, when
 			// it takes one meanwhile, the canvas's drawing or not)
 			var before = hxmc.GcStats.threadBytesAllocated();

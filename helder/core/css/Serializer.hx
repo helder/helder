@@ -9,8 +9,8 @@ using StringTools;
 // Tokens and component values back to text that tokenizes to the same
 // tokens (§9): whitespace as one space, an empty comment between two
 // tokens that would read as one otherwise (§9's table, and the two
-// pairs it leaves out: "<" "!" before an ident starting with "--" or a
-// CDC, which read as a CDO, and an ident "--" before a ">", a CDC)
+// pairs it leaves out: "<" "!" before an ident or a function starting with
+// "--" or a CDC, which read as a CDO, and an ident "--" before a ">", a CDC)
 class Serializer {
 	public static function tokens(list:Array<CssToken>):String {
 		var b = new StringBuf();
@@ -56,7 +56,7 @@ class Serializer {
 		// (the column: §9's table's heading for b)
 		var col = switch b {
 			case Ident(v): if (a.match(Delim("!")) && before != null && before.match(Delim("<")) && v.startsWith("--")) return true; IDENT;
-			case Function(_): FUNCTION;
+			case Function(v): if (a.match(Delim("!")) && before != null && before.match(Delim("<")) && v.startsWith("--")) return true; FUNCTION;
 			case Url(_) | BadUrl: URL;
 			case Delim("-"): MINUS;
 			case Number(_, _, _): NUMBER;

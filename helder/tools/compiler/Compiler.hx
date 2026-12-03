@@ -225,10 +225,10 @@ class Compiler {
 	// by package), in our lanes' builds only (tests/Run.hx sets
 	// HELDER_NULL_SAFETY=1), not in a user's: an init macro of each build
 	// this compiler makes then; "<package>=<mode>,..." adds others, a measure's
-	// (helder.app.view's renderers found after typing in every build, a cached one's too: HostMacro.init)
+	// (helder.view's renderers found after typing in every build, a cached one's too: HostMacro.init)
 	static function views(com:context.Common.CommonContext, actx:compiler.ParsedArg.ArgContext) {
-		if (Lambda.exists(com.classPaths.asStringList(), p -> FileSystem.exists(Path.join([p, "helder/app/view/HostMacro.hx"]))))
-			actx.configMacros.push("helder.app.view.HostMacro.init()");
+		if (Lambda.exists(com.classPaths.asStringList(), p -> FileSystem.exists(Path.join([p, "helder/view/HostMacro.hx"]))))
+			actx.configMacros.push("helder.view.HostMacro.init()");
 	}
 
 	static function nullSafety(actx:compiler.ParsedArg.ArgContext) {

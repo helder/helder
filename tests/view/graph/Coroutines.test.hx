@@ -2,7 +2,7 @@ package view.graph;
 
 import helder.core.async.Async;
 import helder.tools.test.Test;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 
 // A coroutine computation (view's README, Holds): a task started now, on helder.core.async's loop,
 // which also flushes the writes when its task ends.

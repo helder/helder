@@ -4,7 +4,7 @@ import helder.core.math.Vec4;
 import helder.scene.render.MeshRenderer;
 import helder.scene.view.SceneRenderer.SceneNode;
 import helder.tools.test.Test;
-import helder.app.view.Render;
+import helder.view.Render;
 
 // Markup's geometry and material tags share a value by their props
 // (SceneNode.parts), its upload one a device (SceneRenderer.uploads), held
@@ -67,7 +67,7 @@ private class Fixture {
 
 	public function new() {
 		SceneRenderer.device = null;
-		device = helder.gfx.Device.create(helder.app.os.Surface.headless(16, 16));
+		device = helder.gfx.Device.create(helder.gfx.Surface.headless(16, 16));
 		SceneRenderer.device = device;
 	}
 
@@ -82,7 +82,7 @@ private class Fixture {
 	}
 }
 
-private class Parts implements helder.app.view.Markup {
+private class Parts implements helder.view.Markup {
 	// (n boxes of their own size and colour, n / 2 shapes of their own size)
 	public static function distinct(n:Int)
 		return <node>

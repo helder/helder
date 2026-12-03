@@ -487,8 +487,8 @@ class Haxe {
 	public static inline var NODE = "helder.scene.Node";
 	// helder.core.Color: a number or a CSS string (Interop.color)
 	public static inline var COLOR = "helder.core.Color";
-	// helder.app.os.Mods: the names of the keys (Interop.mods, modsToJs)
-	public static inline var MODS = "helder.app.os.Mods";
+	// helder.core.input.Mods: the names of the keys (Interop.mods, modsToJs)
+	public static inline var MODS = "helder.core.input.Mods";
 
 	static function is(t:HType, abstractPath:String):Bool
 		return switch t {

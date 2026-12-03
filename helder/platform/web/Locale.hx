@@ -1,6 +1,6 @@
 package helder.platform.web;
 
-import helder.app.os.locale.LocaleFallback;
+import helder.web.intl.LocaleFallback;
 import helder.platform.web.CanvasWindow;
 import helder.platform.web.Dom;
 import hxmc.unsafe.*;

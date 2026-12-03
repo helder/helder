@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { statSync, writeFileSync } from "node:fs";
 
 const dir = process.argv[2];
-// (what markup may add over code: helder.app.view's runtime, SceneRenderer, the tags' props; measured 204 KB natively, 177 KB as wasm32)
+// (what markup may add over code: helder.view's runtime, SceneRenderer, the tags' props; measured 204 KB natively, 177 KB as wasm32)
 const BUDGET = { native: 256 * 1024, wasm: 256 * 1024 };
 const symbols = f => execFileSync("nm", [f], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").map(l => l.split(" ").pop());
 // (each a symbol prefix of hxmc's: what Tiny leaves out, All has; not the

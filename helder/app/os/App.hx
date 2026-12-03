@@ -1,5 +1,8 @@
 package helder.app.os;
 
+import helder.core.input.Event;
+import helder.core.async.OsThread;
+
 import helder.core.async.Driven;
 #if (!helder.os || helder.os == "android")
 import helder.platform.android.AndroidWindow;
@@ -103,7 +106,7 @@ class App {
 		helder.core.async.Errors.guard(() -> {
 			var f = away ? onBackground : onForeground;
 			if (f != null) f();
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 		}, "event");
 	}
 
@@ -118,16 +121,16 @@ class App {
 	@:noCompletion public static final trims:Array<Void->Void> = [];
 	// run at each turn's start, before its events (helder.app.ui's compositor: the offsets it took drained)
 	@:noCompletion public static final beforeEvents:Array<Void->Void> = [];
-	// work done between turns, frames or none (a hidden window draws none):
-	// each a piece of it at a time, saying whether more is left; a turn whose
-	// frame was long gives it none, at most BUSY_TURNS in a row; while some
-	// is left, the loop doesn't sleep (a long document laid out to its end)
-	public static final tasks:Array<Void->Bool> = [];
+	// work done between turns (helder.core.async.Idle's, at most BUSY_TURNS in a row)
+	public static var tasks(get, never):Array<Void->Bool>;
+
+	static inline function get_tasks():Array<Void->Bool>
+		return helder.core.async.Idle.tasks;
 
 	@:allow(helder.app.os, helder.platform) static function lowMemory() {
 		helder.core.async.Errors.guard(() -> {
 			if (onLowMemory != null) onLowMemory();
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 			trim();
 		}, "event");
 	}
@@ -145,7 +148,7 @@ class App {
 	// closed, a menu left) and says it did (true); false, or none set, and
 	// the system's own back follows (Android's activity finished or sent to
 	// the back, the browser's page left). Told on the app's thread between
-	// frames, its writes landed (helder.app.view.graph) as an event's. On the
+	// frames, its writes landed (helder.core.graph) as an event's. On the
 	// desktop and in the browser Escape is it too, when onBack is set and
 	// no text is typed (Window.typing: a text field focused keeps its
 	// Escape): taken, its KeyDown goes no further; not taken, the app gets
@@ -204,7 +207,7 @@ class App {
 		var taken = false;
 		helder.core.async.Errors.guard(() -> {
 			taken = f();
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 		}, "event");
 		return taken;
 	}
@@ -220,15 +223,15 @@ class App {
 
 	@:typescript public static function run(onFrame:Void->Void, onEvent:Event->Void) {
 		running = true;
-		// (helder.app.view.graph's writes land at the end of each event and frame)
+		// (helder.core.graph's writes land at the end of each event and frame)
 		var frame = onFrame, event = onEvent;
 		onFrame = () -> helder.core.async.Errors.guard(() -> {
 			frame();
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 		}, "frame");
 		onEvent = e -> helder.core.async.Errors.guard(() -> {
 			event(e);
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 		}, "event");
 		// (Escape as the system's back, on the desktop and in the browser: onBack's)
 		var inner = onEvent;
@@ -338,7 +341,7 @@ class App {
 	static function turnOnce(onFrame:Void->Void, onEvent:Event->Void):Bool {
 		#if hxmc.dev
 		// (hxmc dev: the dev server's messages; a build that handed over ends here)
-		if (!helder.app.dev.Hot.poll()) running = false;
+		if (!helder.core.dev.Hot.poll()) running = false;
 		#end
 		#if helder.headless
 		// (a headless run: the script's events, then a frame at the run's virtual time, its outputs taken)
@@ -362,7 +365,7 @@ class App {
 			onFrame();
 			if (!helder.platform.headless.Headless.run.framed()) running = false;
 		}
-		#if hxmc.dev helder.app.dev.Hot.framed(); #end return true; // (a dev build's frame: helder.app.dev.Literals' patches)
+		#if hxmc.dev helder.core.dev.Hot.framed(); #end return true; // (a dev build's frame: helder.view.Literals' patches)
 		#end
 		// (the last window closed, and the app said it goes on: told once, the loop turning on without windows, the
 		// system's events read as ever)
@@ -448,7 +451,7 @@ class App {
 		if (Platform.os() == 1 && OsThread.program != 0) OsThread.run(popMain);
 		#end
 		#if hxmc.dev
-		helder.app.dev.Hot.framed();
+		helder.core.dev.Hot.framed();
 		#end
 		return true;
 	}
@@ -484,15 +487,14 @@ class App {
 	static var eventNext:Null<Void->Float>;
 	@:ifFeature("haxe.Timer.new") static final events = HaxeLoop.install();
 
-	static var settingsRefresh:Array<Void->Void> = [];
 	static var settingsAt = 0.0;
 
 	static function watchSettings(refresh:Void->Void)
-		settingsRefresh.push(refresh);
+		helder.web.Preferences.polled.push(refresh);
 
 	// Sample settings in a sleeping app, too, once it asks for them.
 	static inline function settingsWait(seconds:Float):Float {
-		if (settingsRefresh.length == 0 || background) return seconds;
+		if (helder.web.Preferences.polled.length == 0 || background) return seconds;
 		var next = Math.max(0, settingsAt - haxe.Timer.stamp());
 		return seconds < 0 ? next : Math.min(seconds, next);
 	}
@@ -502,9 +504,9 @@ class App {
 		var l = MainLoop.main;
 		if (l != null) l.turn(0);
 		if (eventTurn != null) eventTurn();
-		if (settingsRefresh.length != 0 && !background && haxe.Timer.stamp() >= settingsAt) {
+		if (helder.web.Preferences.polled.length != 0 && !background && haxe.Timer.stamp() >= settingsAt) {
 			settingsAt = haxe.Timer.stamp() + 1;
-			for (refresh in settingsRefresh) helder.core.async.Errors.guard(refresh, "settings");
+			for (refresh in helder.web.Preferences.polled) helder.core.async.Errors.guard(refresh, "settings");
 		}
 	}
 
@@ -579,44 +581,10 @@ class App {
 		return false;
 	}
 
-	// (Settings.dark's source: the system's appearance, asked now)
-	@:noCompletion public static function prefersDark():Bool {
-		#if helder.headless
-		return helder.platform.headless.Headless.run.dark;
-		#end
-		#if (!helder.os || helder.os == "web") if (Platform.os() == 3) return helder.platform.web.Dom.prefers_dark() == 1; #end
-		#if (!helder.os || helder.os == "ios") if (Platform.apple() >= 1) return IosWindow.dark(); #end
-		#if (!helder.os || helder.os == "macos")
-		if (Platform.os() == 1) {
-			var key = helder.platform.apple.objc.ObjC.str("AppleInterfaceStyle");
-			var v = helder.platform.apple.objc.Msg.idPtr(helder.platform.apple.objc.Msg.id(helder.platform.apple.objc.ObjC.cls("NSUserDefaults"), helder.platform.apple.objc.ObjC.sel("standardUserDefaults")),
-				helder.platform.apple.objc.ObjC.sel("stringForKey:"), key);
-			helder.platform.apple.objc.ObjC.release(key);
-			var s = v.isNull() ? null : helder.platform.apple.objc.ObjC.string(v);
-			return s != null && s.toLowerCase() == "dark";
-		}
-		#end
-		#if (!helder.os || helder.os == "windows")
-		if (Platform.os() == 2) return Arena.scopedValue(a -> {
-			var data:Ptr<Int32> = a.alloc(4), size:Ptr<Int32> = a.alloc(4);
-			size.value = 4;
-			// (HKEY_CURRENT_USER, RRF_RT_REG_DWORD)
-			var hkcu = Ptr.ofI64(haxe.Int64.make(0xFFFFFFFF, 0x80000001));
-			var r = helder.platform.windows.User32.Advapi32.RegGetValueW(hkcu, a.wstring("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-				a.wstring("AppsUseLightTheme"), 0x10, Ptr.nil(), data, size);
-			r == 0 && data.value == 0;
-		});
-		#end
-		#if (!helder.os || helder.os == "android") if (Platform.target() >= 9) return AndroidWindow.night(); #end
-		var gtk = Sys.getEnv("GTK_THEME");
-		if (gtk != null) return StringTools.endsWith(gtk.toLowerCase(), ":dark") || gtk.toLowerCase().indexOf("dark") >= 0;
-		var home = Sys.getEnv("HOME");
-		var ini = try sys.io.File.getContent((Sys.getEnv("XDG_CONFIG_HOME") ?? home + "/.config") + "/gtk-3.0/settings.ini") catch (e:Dynamic) "";
-		for (line in ini.split("\n")) {
-			var l = StringTools.replace(StringTools.trim(line), " ", "").toLowerCase();
-			if (l == "gtk-application-prefer-dark-theme=1" || l == "gtk-application-prefer-dark-theme=true") return true;
-			if (StringTools.startsWith(l, "gtk-theme-name=") && l.indexOf("dark") >= 0) return true;
-		}
-		return false;
+
+	// (the first window's orientation: helder.web.Preferences' viewport)
+	@:noCompletion public static function orientation():Null<helder.web.Preferences.Orientation> {
+		var w = windows[0];
+		return w == null || w.width <= 0 || w.height <= 0 ? null : w.width > w.height ? Landscape : Portrait;
 	}
 }

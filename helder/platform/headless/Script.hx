@@ -19,7 +19,7 @@ using StringTools;
 //   file-dialog            path: the answer to the next file dialog; file-dialog-cancel
 //   mark                   name: a time to refer to (--at mark:name+0.5), nothing done
 //   literal                a live literal patched (a dev build: helder run --headless --dev;
-//                          helder.app.dev.Literals): the one of id, else of file (its path's end),
+//                          helder.view.Literals): the one of id, else of file (its path's end),
 //                          value (as compiled) and line, set to set
 //
 // A node is aimed at by its tag, or a path of tags ("list/checkbox": a

@@ -24,7 +24,7 @@ npm i -D helder@next typescript@next
 Save this counter as `src/main.tsx`:
 
 ```tsx
-import {signal} from 'helder/app';
+import {signal} from 'helder/view';
 import {UiWindow, Surface} from 'helder/app';
 
 const count = signal(0)
@@ -61,7 +61,7 @@ package with its own README:
 | --- | --- |
 | [os](helder/app/os/README.md) | windows, input, the app loop, audio, on every platform |
 | [gfx](helder/gfx/README.md), [math](helder/core/math/README.md) | a GPU API over GL/GLES, Metal, D3D11, WebGPU, WebGL2 and the CPU; shaders in Haxe and TypeScript; the vectors, matrices and quaternions they share |
-| [view](helder/app/view/README.md) | signals and markup, compiled to direct calls |
+| [view](helder/view/README.md) | signals and markup, compiled to direct calls |
 | [ui](helder/engine/ui/README.md) | CSS layout, text input, accessibility, keymaps, scrolling, drawn on gfx |
 | [text](helder/engine/text/README.md) | fonts, shaping, bidi and layout in Haxe; the platform's text where asked |
 | [image](helder/web/image/README.md), [canvas](helder/engine/canvas/README.md), [pdf](helder/pdf/README.md) | image codecs, 2D drawing, PDF rendering |
@@ -72,7 +72,7 @@ package with its own README:
 | [parallel](helder/scene/parallel/README.md) | one body over many items, as SIMD lanes, across threads (and, next, the GPU) |
 | [cli](helder/tools/cli/README.md), [pack](helder/tools/pack/README.md), [test](helder/tools/test/README.md) | the `helder` command, APKs and app bundles without an SDK, tests |
 | [headless](helder/tools/headless/README.md) | scripted runs and snapshots |
-| [dev](helder/app/dev/README.md) | live reload, preserved state, logs and inspection |
+| [dev](helder/core/dev/README.md) | live reload, preserved state, logs and inspection |
 | [typescript](helder/tools/tsc/README.md), [compiler](helder/tools/compiler/README.md) | TypeScript and Haxe builds |
 | [native](helder/js/README.md) | native calls and compile-time target checks from TypeScript |
 

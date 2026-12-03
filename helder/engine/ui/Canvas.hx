@@ -1,6 +1,6 @@
 package helder.engine.ui;
 
-import helder.app.os.Edges;
+import helder.core.geom.Edges;
 import helder.core.Color;
 import helder.web.image.Image;
 

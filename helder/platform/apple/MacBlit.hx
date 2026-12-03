@@ -1,6 +1,6 @@
 package helder.platform.apple;
 
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.platform.apple.objc.*;
 import hxmc.unsafe.*;
 

@@ -34,7 +34,7 @@ class Share {
 
 	// (UIKit's: the main thread's, OsThread; the answer from there too, which Await takes from any thread)
 	static function ios(items:Ptr, done:Bool->Void)
-		helder.app.os.OsThread.run(() -> iosNow(items, done));
+		helder.core.async.OsThread.run(() -> iosNow(items, done));
 
 	static function iosNow(items:Ptr, done:Bool->Void) {
 		var host = helder.platform.apple.IosWindow.controllerNow();
@@ -80,7 +80,7 @@ class Share {
 	static var chosen:Null<Bool->Void>;
 
 	static function mac(items:Ptr, done:Bool->Void) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			var w = App.windows[0];
 			if (w == null) return done(false);
 			var view = w.surface.handle;

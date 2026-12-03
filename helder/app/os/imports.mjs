@@ -57,7 +57,7 @@
 // after each of the page's frames; a touch's question (scrolls_at) is
 // asked at the press, each way.
 
-// EventKind (helder/app/os/Event.hx)
+// EventKind (helder/core/input/Event.hx)
 const RESIZE = 2, KEY_DOWN = 3, KEY_UP = 4, MOUSE_MOVE = 5, MOUSE_DOWN = 6, MOUSE_UP = 7, TEXT_INPUT = 8, REDRAW = 9, TEXT_EDITING = 10, SCROLL = 11,
 	SCALE_CHANGE = 12, POINTER_DOWN = 15, POINTER_MOVE = 16, POINTER_UP = 17, POINTER_CANCEL = 18;
 // (not EventKinds: CanvasWindow hands the text to Clipboard.read's
@@ -953,7 +953,7 @@ export default function os(host) {
 		},
 		width: (h) => host.handles.get(h).width,
 		height: (h) => host.handles.get(h).height,
-		// a frame drawn on the CPU (helder.app.os.Blit, -D helder.soft: no WebGL context) into the canvas's 2D context
+		// a frame drawn on the CPU (helder.gfx.Blit, -D helder.soft: no WebGL context) into the canvas's 2D context
 		put_pixels(h, p, w, ht) {
 			const c = host.handles.get(h);
 			const x = c.hxmc2d || (c.hxmc2d = c.getContext('2d'));
@@ -1186,7 +1186,7 @@ export default function os(host) {
 			for (let a = 0; a < 4; a++) f[17 + a] = pad.axes[a] ?? 0;
 			return 1;
 		},
-		// helder.app.os.Store's: localStorage (a private window's may throw: none then)
+		// helder.web.storage.Storage's: localStorage (a private window's may throw: none then)
 		store_available() {
 			try {
 				return typeof localStorage === 'object' && localStorage !== null ? 1 : 0;

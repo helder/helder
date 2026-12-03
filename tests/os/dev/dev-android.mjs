@@ -41,8 +41,8 @@ const counter = path.join(work, 'app', 'Counter.hx');
 // (a drawn program without fonts: ui's need a font file on Android; the
 // cube of helder.gfx's examples, the count in keep)
 const v1 = `import helder.app.asset.Asset;
-import helder.app.dev.Hot;
-import helder.app.dev.Keep;
+import helder.core.dev.Hot;
+import helder.core.dev.Keep;
 import helder.gfx.*;
 import helder.core.*;
 import helder.app.os.*;

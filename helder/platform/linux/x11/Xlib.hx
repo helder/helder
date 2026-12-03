@@ -104,7 +104,12 @@ import hxmc.unsafe.*;
 // select(2), to wait on the connection's socket: in a safe region (it
 // blocks), where hxmc.unsafe.Posix's calls are fast ones; setlocale for the
 // input method (its character set: UTF-8)
-@:hxmc.c @:hxmc.lib("libc.so.6") extern class Select {
+// (glibc's by name in its dynamic mode, else the system's C library: a build naming no
+// system types this on macOS too, where libc.so.6 is none and a library asking for it does not load)
+#if (hxmc.libc == "glibc")
+@:hxmc.lib("libc.so.6")
+#end
+@:hxmc.c extern class Select {
 	static function select(n:Int, r:Ptr, w:Ptr, e:Ptr, timeout:Ptr):Int;
 	static function setlocale(category:Int, locale:Ptr):Ptr;
 }

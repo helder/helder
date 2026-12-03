@@ -50,7 +50,7 @@ class History {
 		var f = onPop;
 		if (f != null) helder.core.async.Errors.guard(() -> {
 			f(steps);
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 		}, "event");
 		return 0;
 	}

@@ -1,7 +1,7 @@
 package view.graph;
 
 import helder.tools.test.Test;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 
 // createSignal.test.ts
 function tests() {
@@ -89,7 +89,7 @@ function tests() {
 
 	// (helder's, Solid 2.0.4's answers: a free memo nothing observes lets go
 	// of its sources, each told though one's callback throws, the first error
-	// after; found by Jotai's tests, helder/app/view/graph/AtomsJotai.test.hx)
+	// after; found by Jotai's tests, helder/core/graph/AtomsJotai.test.hx)
 	test("unobserved through a free memo, one callback throwing", () -> {
 		var log = [];
 		var a = signal(0, {unobserved: () -> log.push("a")});

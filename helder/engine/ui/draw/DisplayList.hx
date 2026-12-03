@@ -1,11 +1,10 @@
 package helder.engine.ui.draw;
 
-import helder.app.os.Edges;
+import helder.core.geom.Edges;
 import helder.core.Color;
 import helder.gfx.Texture;
 import helder.web.image.Image;
 import helder.engine.ui.*;
-import helder.app.ui.*;
 import helder.engine.ui.Paint;
 import helder.engine.ui.Stroke;
 

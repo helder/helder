@@ -33,13 +33,13 @@ s.stop();
 `running` is a function sending a devtools request to the program and
 handing its response over (`helder dev`: its relay, `Devtools.request`;
 the studio: its connection to the preview's process), false when none is
-connected. The protocol is `helder/app/dev/README.md`'s.
+connected. The protocol is `helder/core/dev/README.md`'s.
 
 ## Live literals
 
 In a dev build (`-D hxmc.dev`; never `helder.release`) the markup planner
-(`helder.app.view.Plan`, Haxe's markup and TSX alike) writes the literals of
-markup as reads of a slot table (`helder.app.dev.Literals`):
+(`helder.view.Plan`, Haxe's markup and TSX alike) writes the literals of
+markup as reads of a slot table (`helder.view.Literals`):
 
 - elements' and neutral elements' attribute values: numbers, strings
   (colours `#3b82f6`, `rgb(...)`; lengths `4 6`, `50%`), flags; style props
@@ -75,7 +75,7 @@ The web target builds every change (its page has no devtools agent yet).
 The tables: `-D helder.literals=<dir>` (the service's `literals(dir)`) has
 each source's live literals written as `<dir>/<md5 of the source>.json`
 (`{file, entries: [{id, start, end, form}]}`), by Haxe's markup macro
-(`helder.app.view.LiveMacro`) and TypeScript's lowering (`Tsx.live`), content
+(`helder.view.LiveMacro`) and TypeScript's lowering (`Tsx.live`), content
 addressed, so a module the server did not type again keeps its table.
 
 Release builds contain none of it: `helder build examples/todo` and

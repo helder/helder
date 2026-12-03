@@ -2,6 +2,7 @@ import haxe.io.Bytes;
 import helder.gfx.*;
 import helder.core.*;
 import helder.app.os.*;
+import helder.gfx.Surface;
 import Cube.Spin;
 
 // The cube on Android (CI's android job: an x86-64 emulator; android.sh

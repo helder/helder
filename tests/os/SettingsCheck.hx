@@ -1,14 +1,15 @@
 import helder.app.os.*;
-import helder.app.view.graph.Graph;
+import helder.web.Preferences;
+import helder.core.graph.Graph;
 import hxmc.Platform;
 
 class SettingsCheck {
 	static function main() {
 		var w = new Window({title: "SettingsCheck", width: 240, height: 320});
 		var start = haxe.Timer.stamp();
-		var original = Settings.orientation();
+		var original = Preferences.orientation();
 		var ready = false, copied = false;
-		Graph.effect(() -> '${Settings.orientation()} scale=${Settings.textScale()} motion=${Settings.reducedMotion()} contrast=${Settings.contrast()} dark=${Settings.dark()}',
+		Graph.effect(() -> '${Preferences.orientation()} scale=${Preferences.textScale()} motion=${Preferences.reducedMotion()} contrast=${Preferences.contrast()} dark=${Preferences.dark()}',
 			v -> Sys.println('settings: $v'));
 		Graph.flush();
 		App.run(() -> {
@@ -29,11 +30,11 @@ class SettingsCheck {
 				}
 			} else if (Platform.apple() < 1) {
 				if (!ready) {
-					if (original != Portrait || Settings.textScale() <= 0) throw "Invalid initial settings";
+					if (original != Portrait || Preferences.textScale() <= 0) throw "Invalid initial settings";
 					w.resize(320, 240);
 					ready = true;
 				}
-				if (Settings.orientation() == Landscape) App.quit();
+				if (Preferences.orientation() == Landscape) App.quit();
 				if (elapsed > 4) throw "Orientation signal did not update";
 			}
 			App.wait(0.25);

@@ -1,6 +1,9 @@
 package helder.app.os;
 
-import helder.app.os.Event;
+import helder.core.input.EventKind;
+import helder.core.input.Pointer;
+
+import helder.core.input.Event;
 import helder.tools.test.Test;
 
 // helder.app.os.Pointers without a window: the mouse's slot from its events,

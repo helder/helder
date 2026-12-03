@@ -56,7 +56,7 @@ interface Inspector {
 	public var press:Bool = false;
 	public var focus:Bool = false;
 	public var transitioning:Bool = false;
-	// where markup wrote it, and the component mounting it (helder.app.view.Source)
-	public var source:Null<helder.app.view.Source> = null;
-	public var component:Null<helder.app.view.Source.SourceComponent> = null;
+	// where markup wrote it, and the component mounting it (helder.view.Source)
+	public var source:Null<helder.view.Source> = null;
+	public var component:Null<helder.view.Source.SourceComponent> = null;
 }

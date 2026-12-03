@@ -1,5 +1,5 @@
 // Writes helder's TypeScript declaration files from its Haxe types
-// (helder.tools.tsc.api.Declarations): helder/app/view/index.d.ts and the
+// (helder.tools.tsc.api.Declarations): helder/view/index.d.ts and the
 // others its modules' declaration classes name. Every TypeScript build writes
 // helder's when they are stale (helder.tools.tsc.Generator); this writes them
 // at once, or checks them. `--check`: writes nothing, fails when one differs

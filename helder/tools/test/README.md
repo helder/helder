@@ -93,6 +93,10 @@ changes.
   hooks and groups at once); both return the entry, for `.skip()`,
   `.only()` (only those marked, across files, run; a group's mark covers
   its tests) and `.timeout(seconds)` (a group's: its tests').
+- `slow(name, body)`: a test that takes seconds (a soak, a long document,
+  an allocation budget), run only with `HELDER_SLOW=1` (CI's test and fuzz
+  lanes), else reported skipped, so that a local run stays fast; an
+  entry's `.slow()` the same.
 - `beforeEach`, `afterEach` (inner first, also after a failure),
   `beforeAll`, `afterAll`, in a file or a group. A failed beforeAll is
   reported and leaves its group's tests out.

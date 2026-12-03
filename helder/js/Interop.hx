@@ -9,7 +9,7 @@ import helder.js.Buffers;
 // JavaScript value into what Haxe takes untyped (toHaxe: arrays, functions
 // and plain objects made Haxe's), or checked into a type (int, string,
 // instance, reader...); a Haxe value back (toJs). Haxe objects (a View, a
-// node) pass as they are, opaque to the program; helder.app.view.graph's
+// node) pass as they are, opaque to the program; helder.core.graph's
 // readers (a signal, a memo, a Read, an asset) as functions, the same value
 // again when they come back. A call of a signal the program writes is
 // chosen by its static type (signalRead, signalWrite, signalUpdate), never
@@ -34,7 +34,7 @@ class Interop {
 			var o = origins.get(v);
 			if (o != null) return o;
 		}
-		if (Std.isOfType(v, helder.app.view.graph.Read.Reader)) return callable(v);
+		if (Std.isOfType(v, helder.core.graph.Read.Reader)) return callable(v);
 		if (Std.isOfType(v, Int)) {
 			var i:Int = v;
 			return (i : Float);
@@ -46,7 +46,7 @@ class Interop {
 		// (an exception: what the program threw, or Haxe's as an Error)
 		if (Std.isOfType(v, haxe.ValueException)) return toJs((v : haxe.ValueException).value);
 		if (Std.isOfType(v, haxe.Exception)) return Builtins.makeError("Error", (v : haxe.Exception).message);
-		if (Std.isOfType(v, helder.app.view.graph.Awaitable)) return Promises.ofAwaitable(v);
+		if (Std.isOfType(v, helder.core.graph.Awaitable)) return Promises.ofAwaitable(v);
 		// (helder's bytes: a Uint8Array sharing them)
 		if (Std.isOfType(v, haxe.io.Bytes)) return TypedArrays.ofBytes(v);
 		// (helder.engine.dom's objects: their script objects, once the DOM is installed)
@@ -67,7 +67,7 @@ class Interop {
 	// a task of helder.core.async's as a promise: its result, its error as an
 	// Error (a cancellation an AbortError); the promise cancelled, the task
 	static function taskPromise(t:helder.core.async.Task<Dynamic>):Dynamic {
-		var later = new helder.app.view.graph.Awaitable.Later<Dynamic>();
+		var later = new helder.core.graph.Awaitable.Later<Dynamic>();
 		t.onCompletion((r, e) -> if (e == null) later.resolve(r) else if (Std.isOfType(e, haxe.exceptions.CancellationException)) later.reject(Promises.abortError())
 			else later.reject(Builtins.makeError("Error", e.message)));
 		var p:Promises.JsPromise = Promises.ofAwaitable(later);
@@ -129,26 +129,26 @@ class Interop {
 	// a reader as JavaScript's function: read with no argument; a signal
 	// written with one (a dynamic call: a static one is signalWrite or
 	// signalUpdate, by the argument's type), a function a divergence
-	static function callable(r:helder.app.view.graph.Read.Reader<Dynamic>):JsFunction {
+	static function callable(r:helder.core.graph.Read.Reader<Dynamic>):JsFunction {
 		var f = callables.get(r);
 		if (f != null) return f;
 		f = Builtins.nativeFunction("", 0, (_, args, _) -> {
 			if (args.length == 0) return held(r, r.read());
-			if (!Std.isOfType(r, helder.app.view.graph.Node)) throw "helder.app.view: a memo or a Read is read only";
-			var n:helder.app.view.graph.Node<Dynamic> = cast r, a:Dynamic = args[0];
+			if (!Std.isOfType(r, helder.core.graph.Node)) throw "helder.view: a memo or a Read is read only";
+			var n:helder.core.graph.Node<Dynamic> = cast r, a:Dynamic = args[0];
 			if (Std.isOfType(a, JsFunction) && (a : JsFunction).haxe == null) Seed.diverge("a value (a signal holds no function: update it where its type says so)", a, "a signal written");
 			written(n, a);
 			return Seed.undefinedValue;
 		});
 		f.setOwn("peek", Builtins.nativeFunction("peek", 0, (_, _, _) -> held(r, r.peek())));
 		f.haxe = r;
-		if (Std.isOfType(r, helder.app.view.graph.Node)) callables.set(r, f);
+		if (Std.isOfType(r, helder.core.graph.Node)) callables.set(r, f);
 		return f;
 	}
 
 	// (a signal's or a memo's node, when f is one's function)
-	static function nodeOf(f:Dynamic):Null<helder.app.view.graph.Read.Reader<Dynamic>>
-		return Std.isOfType(f, JsFunction) && Std.isOfType((f : JsFunction).haxe, helder.app.view.graph.Read.Reader) ? (f : JsFunction).haxe : null;
+	static function nodeOf(f:Dynamic):Null<helder.core.graph.Read.Reader<Dynamic>>
+		return Std.isOfType(f, JsFunction) && Std.isOfType((f : JsFunction).haxe, helder.core.graph.Read.Reader) ? (f : JsFunction).haxe : null;
 
 	// f() where f's type is a Signal or a Memo: its node read (else f called)
 	public static function signalRead(f:Dynamic):Dynamic {
@@ -167,20 +167,20 @@ class Interop {
 	// signal(v) from the program (Graph.signalValue's): read back as v
 	public static function signal(v:Dynamic):Dynamic {
 		var h = toHaxe(v);
-		var n = helder.app.view.graph.Node.signal(h, null);
+		var n = helder.core.graph.Node.signal(h, null);
 		remember(n, h, v);
 		return toJs(n);
 	}
 
 	// (a value written: converted, and its origins kept)
-	static function written(n:helder.app.view.graph.Node<Dynamic>, v:Dynamic) {
+	static function written(n:helder.core.graph.Node<Dynamic>, v:Dynamic) {
 		var h = toHaxe(v);
 		n.write(h);
 		remember(n, h, v);
 	}
 
 	// (a value read: as it was written, else made JavaScript's once and kept so)
-	static function held(r:helder.app.view.graph.Read.Reader<Dynamic>, h:Dynamic):Dynamic {
+	static function held(r:helder.core.graph.Read.Reader<Dynamic>, h:Dynamic):Dynamic {
 		if (!shaped(h)) return toJs(h);
 		var o = origins.get(h);
 		if (o != null) return o;
@@ -222,7 +222,7 @@ class Interop {
 	public static function signalWrite(f:Dynamic, v:Dynamic, where:String):Dynamic {
 		var r = nodeOf(f);
 		if (r == null) return call(f, [v]);
-		if (!Std.isOfType(r, helder.app.view.graph.Node)) throw "helder.app.view: a memo or a Read is read only";
+		if (!Std.isOfType(r, helder.core.graph.Node)) throw "helder.view: a memo or a Read is read only";
 		if (Std.isOfType(v, JsFunction) && (v : JsFunction).haxe == null) Seed.diverge("a value (a signal holds no function)", v, where);
 		written(cast r, v);
 		return Seed.undefinedValue;
@@ -232,8 +232,8 @@ class Interop {
 	public static function signalUpdate(f:Dynamic, update:Dynamic):Dynamic {
 		var r = nodeOf(f);
 		if (r == null) return call(f, [update]);
-		if (!Std.isOfType(r, helder.app.view.graph.Node)) throw "helder.app.view: a memo or a Read is read only";
-		var n:helder.app.view.graph.Node<Dynamic> = cast r;
+		if (!Std.isOfType(r, helder.core.graph.Node)) throw "helder.view: a memo or a Read is read only";
+		var n:helder.core.graph.Node<Dynamic> = cast r;
 		n.update(x -> {
 			var js = call(update, [held(n, x)]);
 			var h = toHaxe(js);
@@ -245,13 +245,13 @@ class Interop {
 
 	// a Read from the program's value: a reader of helder's as it is, a function read by calling it, else a constant
 	public static function reader(v:Dynamic):Dynamic {
-		if (v == Seed.undefinedValue || v == null) return new helder.app.view.graph.Read.Const<Dynamic>(null);
+		if (v == Seed.undefinedValue || v == null) return new helder.core.graph.Read.Const<Dynamic>(null);
 		if (Std.isOfType(v, JsFunction)) {
 			var f:JsFunction = v;
 			if (f.haxe != null) return f.haxe;
-			return new helder.app.view.graph.Read.Thunk<Dynamic>(() -> toHaxe(call(f, [])));
+			return new helder.core.graph.Read.Thunk<Dynamic>(() -> toHaxe(call(f, [])));
 		}
-		return new helder.app.view.graph.Read.Const<Dynamic>(toHaxe(v));
+		return new helder.core.graph.Read.Const<Dynamic>(toHaxe(v));
 	}
 
 	// a colour: its number, or a CSS string parsed (helder.core.Color)
@@ -262,28 +262,28 @@ class Interop {
 		return c;
 	}
 
-	// the modifier keys: their names (helder.app.os.Mods), or a number of their bits
+	// the modifier keys: their names (helder.core.input.Mods), or a number of their bits
 	public static function mods(v:Dynamic, where:String):Int {
 		if (Std.isOfType(v, Float)) return int(v, where);
 		if (!Std.isOfType(v, JsArray)) Seed.diverge("an array of key names", v, where);
-		return helder.app.os.Mods.ofNames([for (x in (v : JsArray).elements()) string(x, where)]);
+		return helder.core.input.Mods.ofNames([for (x in (v : JsArray).elements()) string(x, where)]);
 	}
 
 	public static function modsToJs(m:Int):Dynamic
-		return toJs((m : helder.app.os.Mods).names());
+		return toJs((m : helder.core.input.Mods).names());
 
 	// a Read of colours (reader's), each value as color takes it
-	public static function colorReader(v:Dynamic, where:String):helder.app.view.graph.Read<helder.core.Color> {
-		if (!Std.isOfType(v, JsFunction)) return new helder.app.view.graph.Read.Const<helder.core.Color>(color(toHaxe(v), where));
-		var r:helder.app.view.graph.Read<Dynamic> = reader(v);
-		return new helder.app.view.graph.Read.Thunk<helder.core.Color>(() -> color(r(), where));
+	public static function colorReader(v:Dynamic, where:String):helder.core.graph.Read<helder.core.Color> {
+		if (!Std.isOfType(v, JsFunction)) return new helder.core.graph.Read.Const<helder.core.Color>(color(toHaxe(v), where));
+		var r:helder.core.graph.Read<Dynamic> = reader(v);
+		return new helder.core.graph.Read.Thunk<helder.core.Color>(() -> color(r(), where));
 	}
 
 	// a Read of values generic code only passes on: a function as reader's,
 	// a constant's arrays Haxe's with their items the program's own
 	public static function readerOf(v:Dynamic):Dynamic {
 		if (Std.isOfType(v, JsFunction)) return reader(v);
-		return new helder.app.view.graph.Read.Const<Dynamic>(shallow(v));
+		return new helder.core.graph.Read.Const<Dynamic>(shallow(v));
 	}
 
 	static function shallow(v:Dynamic):Dynamic {
@@ -355,36 +355,36 @@ class Interop {
 	public static function fail(message:String):Dynamic throw message;
 
 	// (markup whose code no part of the program has: its key)
-	public static function noMarkup(key:Int):Dynamic throw "helder.app.view: no code for this markup (" + key + ")";
+	public static function noMarkup(key:Int):Dynamic throw "helder.view: no code for this markup (" + key + ")";
 
 	// (helder dev) the signal f, its value the last build's signal's of this
 	// key (Hot's, in its scope) when its initial value's source is the same;
-	// saved on each snapshot when it is data (helder.app.view.Refresh's, for a
+	// saved on each snapshot when it is data (helder.core.graph.Refresh's, for a
 	// program's values: undefined, numbers, strings, booleans, null, arrays
 	// and plain objects of them)
 	public static function hotSignal(f:Dynamic, key:String, type:String, init:String):Dynamic {
 		#if hxmc.dev
-		var s:helder.app.view.graph.Signal<Dynamic> = cast unwrap(f);
-		var last:Null<{v:Dynamic, i:String}> = helder.app.dev.Hot.load(key, type);
+		var s:helder.core.graph.Signal<Dynamic> = cast unwrap(f);
+		var last:Null<{v:Dynamic, i:String}> = helder.core.dev.Hot.load(key, type);
 		if (last != null && last.i != init) {
-			Sys.stderr().writeString("helder.app.dev: " + helder.app.dev.Hot.path() + (helder.app.dev.Hot.path() == "" ? "" : "/") + key + " reset: its initial value changed\n");
+			Sys.stderr().writeString("helder.app.dev: " + helder.core.dev.Hot.path() + (helder.core.dev.Hot.path() == "" ? "" : "/") + key + " reset: its initial value changed\n");
 			last = null;
 		}
 		if (last != null) @:privateAccess s.node().value = toHaxe(fromTree(last.v));
-		helder.app.view.graph.Graph.onCleanup(helder.app.dev.Hot.onSnapshot(() -> {
+		helder.core.graph.Graph.onCleanup(helder.core.dev.Hot.onSnapshot(() -> {
 			var tree:Dynamic = try toTree(toJs(s.peek())) catch (e:Dynamic) {
 				Sys.stderr().writeString("helder.app.dev: " + key + " not kept: " + Std.string(e) + "\n");
 				return;
 			}
-			helder.app.dev.Hot.save(key, {v: tree, i: init}, type);
+			helder.core.dev.Hot.save(key, {v: tree, i: init}, type);
 		}));
 		// (its other stores' nodes kept too, under its key in the store's scope)
-		@:privateAccess s.node().copied = (n, store) -> helder.app.dev.Hot.at(store.name, () -> {
-			var last:Null<{v:Dynamic, i:String}> = helder.app.dev.Hot.load(key, type);
+		@:privateAccess s.node().copied = (n, store) -> helder.core.dev.Hot.at(store.name, () -> {
+			var last:Null<{v:Dynamic, i:String}> = helder.core.dev.Hot.load(key, type);
 			if (last != null && last.i == init) n.value = toHaxe(fromTree(last.v));
-			helder.app.dev.Hot.onSnapshot(() -> {
+			helder.core.dev.Hot.onSnapshot(() -> {
 				var tree:Dynamic = try toTree(toJs(n.peek())) catch (_:Dynamic) return;
-				helder.app.dev.Hot.save(key, {v: tree, i: init}, type);
+				helder.core.dev.Hot.save(key, {v: tree, i: init}, type);
 			});
 		});
 		#end
@@ -397,18 +397,18 @@ class Interop {
 	// snapshot when it is data (as hotSignal's). Without -D hxmc.dev, init()'s.
 	public static function hotKeep(init:Dynamic, key:String, type:String, source:String):Dynamic {
 		#if hxmc.dev
-		var last:Null<{v:Dynamic, i:String}> = helder.app.dev.Hot.load(key, type);
+		var last:Null<{v:Dynamic, i:String}> = helder.core.dev.Hot.load(key, type);
 		if (last != null && last.i != source) {
-			Sys.stderr().writeString("helder.app.dev: " + helder.app.dev.Hot.path() + (helder.app.dev.Hot.path() == "" ? "" : "/") + key + " reset: its initial value changed\n");
+			Sys.stderr().writeString("helder.app.dev: " + helder.core.dev.Hot.path() + (helder.core.dev.Hot.path() == "" ? "" : "/") + key + " reset: its initial value changed\n");
 			last = null;
 		}
 		var value:Dynamic = last != null ? fromTree(last.v) : Lib.call(init, Seed.undefinedValue, []);
-		helder.app.dev.Hot.onSnapshot(() -> {
+		helder.core.dev.Hot.onSnapshot(() -> {
 			var tree:Dynamic = try toTree(value) catch (e:Dynamic) {
 				Sys.stderr().writeString("helder.app.dev: " + key + " not kept: " + Std.string(e) + "\n");
 				return;
 			}
-			helder.app.dev.Hot.save(key, {v: tree, i: source}, type);
+			helder.core.dev.Hot.save(key, {v: tree, i: source}, type);
 		});
 		return value;
 		#else
@@ -450,17 +450,17 @@ class Interop {
 
 	// (a program of helder's API with promises or timers: its event loop
 	// on helder.core.async's, which helder.app.os's App turns between its frames, and
-	// which commits helder.app.view's writes at the end of each of its turns)
+	// which commits helder.view's writes at the end of each of its turns)
 	public static function hostLoop():Void
 		if (Promises.eventHost == null) Promises.eventHost = new LoopHost();
 
 	#if hxmc.dev
-	// a TSX literal's slot (live literals, dev builds: helder.app.dev.Literals; Tsx's MLive)
-	public static function liveString(id:String, value:String, anchor:String):String return helder.app.dev.Literals.string(id, value, anchor);
+	// a TSX literal's slot (live literals, dev builds: helder.view.Literals; Tsx's MLive)
+	public static function liveString(id:String, value:String, anchor:String):String return helder.view.Literals.string(id, value, anchor);
 
-	public static function liveFloat(id:String, value:Float, anchor:String):Float return helder.app.dev.Literals.float(id, value, anchor);
+	public static function liveFloat(id:String, value:Float, anchor:String):Float return helder.view.Literals.float(id, value, anchor);
 
-	public static function liveBool(id:String, value:Bool, anchor:String):Bool return helder.app.dev.Literals.bool(id, value, anchor);
+	public static function liveBool(id:String, value:Bool, anchor:String):Bool return helder.view.Literals.bool(id, value, anchor);
 	#end
 }
 

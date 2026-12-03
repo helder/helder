@@ -1,15 +1,15 @@
 package helder.engine.ui;
 
-import helder.app.os.Edges;
-import helder.app.os.Rect;
-import helder.app.view.graph.Graph;
-import helder.app.view.graph.Signal;
+import helder.core.geom.Edges;
+import helder.core.geom.Rect;
+import helder.core.graph.Graph;
+import helder.core.graph.Signal;
 import helder.core.async.Errors;
 
 // What one screen of a program has of its own, instead of the program's
 // globals: the animation clock's steps and its timers (Clock),
 // the safe area markup reads (SafeArea.insets), dark or
-// light, reduced motion, and its settings (helder.app.os.Store's stores, in
+// light, reduced motion, and its settings (helder.web.storage.Storage's stores, in
 // memory). A program has one, main, which is what those globals have
 // always been; a host of previews makes one a screen, so that fifty screens in one program each animate,
 // bind keys, keep settings and wait on timers apart, and a screen
@@ -53,35 +53,35 @@ class ScreenContext {
 	@:allow(helder.engine.ui, helder.platform) var surface:Null<Page> = null;
 	// reduced motion (Clock.reducedMotion while current)
 	public var reducedMotion = false;
-	// its atoms' store (helder.app.view.graph.Atoms: a preview host's screen's; null: the default)
-	public final atoms:Null<helder.app.view.graph.Atoms>;
-	// the wall clock's ms at its clock's 0 (a scenario's time: helder.app.os.Now; null: the system's)
+	// its atoms' store (helder.core.graph.Atoms: a preview host's screen's; null: the default)
+	public final atoms:Null<helder.core.graph.Atoms>;
+	// the wall clock's ms at its clock's 0 (a scenario's time: helder.core.Now; null: the system's)
 	public var epoch:Null<Float> = null;
 	// its time zone (minutes east of UTC), language and settings over the
-	// system's (a scenario's zone, locale and settings: helder.app.os.Now, Locale,
+	// system's (a scenario's zone, locale and settings: helder.core.Now, Locale,
 	// Settings while it is current; null: the system's)
 	public var zone:Null<Int> = null;
 	public var locale:Null<String> = null;
-	public var settings:Null<helder.app.os.Settings.SettingsOverride> = null;
+	public var settings:Null<helder.web.Preferences.PreferencesOverride> = null;
 	// (a screen with a store of its own: TypeScript's timers on its clock
-	// (helder.app.os.Now.after), Math.random a sequence of its own, swapped in
+	// (helder.core.Now.after), Math.random a sequence of its own, swapped in
 	// while it is current: screens side by side draw the same as alone)
 	final after:Null<(Float, Void->Void)->(Void->Void)>;
 	#if (target.name == "hxmc")
-	final random:Null<helder.app.os.Seed.SeedState>;
-	static final outside = new helder.app.os.Seed.SeedState();
+	final random:Null<helder.core.Random.RandomState>;
+	static final outside = new helder.core.Random.RandomState();
 	#end
 	final wall:Void->Float;
 	// suspended: its clock is not ticked, its timers do not run (a host's screen off screen)
 	public var suspended = false;
 	#if (target.name == "hxmc")
-	// its settings: helder.app.os.Store.open's stores while it is current (null:
+	// its settings: helder.web.storage.Storage.open's stores while it is current (null:
 	// the platform's, as the main context's); in memory, kept for the run
-	public final stores:Null<Map<String, helder.app.os.Store>>;
+	public final stores:Null<Map<String, helder.web.storage.Storage>>;
 	#end
-	// sealed off the machine while it is current (helder.app.os.Seal: a
+	// sealed off the machine while it is current (helder.core.Seal: a
 	// scenario's screen, a monkey's case; null: not)
-	public var seal:Null<helder.app.os.Seal> = null;
+	public var seal:Null<helder.core.Seal> = null;
 
 	// its clock's time (its last tick); Clock's steps and timers
 	@:allow(helder.engine.ui.Clock) public var now(default, null) = 0.0;
@@ -92,11 +92,11 @@ class ScreenContext {
 
 	// (isolated: settings of its own, in memory; the main context's are the platform's)
 	// (atoms: its store, its own signals made there)
-	public function new(name:String, isolated = true, ?atoms:helder.app.view.graph.Atoms) {
+	public function new(name:String, isolated = true, ?atoms:helder.core.graph.Atoms) {
 		this.name = name;
 		this.atoms = atoms;
-		var was = helder.app.view.graph.Atoms.current;
-		helder.app.view.graph.Atoms.current = atoms;
+		var was = helder.core.graph.Atoms.current;
+		helder.core.graph.Atoms.current = atoms;
 		safeArea = Graph.signalOf(Edges.ZERO, {ownedWrite: true});
 		titlebarArea = Graph.signalOf((null : Null<Rect>), {ownedWrite: true});
 		dark = Graph.signalOf(true, {ownedWrite: true});
@@ -113,9 +113,9 @@ class ScreenContext {
 			() -> t.cancel();
 		};
 		#if (target.name == "hxmc")
-		random = atoms == null ? null : helder.app.os.Seed.seeded(1);
+		random = atoms == null ? null : helder.core.Random.seeded(1);
 		#end
-		helder.app.view.graph.Atoms.current = was;
+		helder.core.graph.Atoms.current = was;
 		// (a new screen starts where the program's clock is, with its motion setting)
 		if (first != null) {
 			now = first.now;
@@ -149,44 +149,44 @@ class ScreenContext {
 
 	inline function enter(was:Null<ScreenContext>) {
 		cur = this;
-		helder.app.view.graph.Atoms.current = atoms;
-		helder.app.view.graph.Atoms.screen = true;
+		helder.core.graph.Atoms.current = atoms;
+		helder.core.graph.Atoms.screen = true;
 		environ(this);
 		#if (target.name == "hxmc")
 		if (random != null) {
-			helder.app.os.Seed.save(was?.random ?? outside);
-			helder.app.os.Seed.restore(random);
+			helder.core.Random.save(was?.random ?? outside);
+			helder.core.Random.restore(random);
 		}
 		#end
 		#if (target.name == "hxmc")
-		helder.app.os.Store.scope = stores;
+		helder.web.storage.Storage.scope = stores;
 		#end
 	}
 
 	inline function leave(was:Null<ScreenContext>) {
 		cur = was;
-		helder.app.view.graph.Atoms.current = was?.atoms;
-		helder.app.view.graph.Atoms.screen = was != null;
+		helder.core.graph.Atoms.current = was?.atoms;
+		helder.core.graph.Atoms.screen = was != null;
 		environ(was);
 		#if (target.name == "hxmc")
 		if (random != null) {
-			helder.app.os.Seed.save(random);
-			helder.app.os.Seed.restore(was?.random ?? outside);
+			helder.core.Random.save(random);
+			helder.core.Random.restore(was?.random ?? outside);
 		}
 		#end
 		#if (target.name == "hxmc")
-		helder.app.os.Store.scope = was?.stores;
+		helder.web.storage.Storage.scope = was?.stores;
 		#end
 	}
 
 	// (c's clock, zone, language and settings what helder.app.os reads; none: the system's)
 	static function environ(c:Null<ScreenContext>) {
-		helder.app.os.Now.get = c?.epoch == null ? null : c.wall;
-		helder.app.os.Now.zone = c?.zone;
-		helder.app.os.Now.after = c?.after;
-		helder.app.os.Locale.screen = c?.locale;
-		helder.app.os.Settings.screen = c?.settings;
-		helder.app.os.Seal.current = c?.seal;
+		helder.core.Now.get = c?.epoch == null ? null : c.wall;
+		helder.core.Now.zone = c?.zone;
+		helder.core.Now.after = c?.after;
+		helder.web.Navigator.screen = c?.locale;
+		helder.web.Preferences.screen = c?.settings;
+		helder.core.Seal.current = c?.seal;
 	}
 
 	// (a page: its surface's width now)

@@ -1,5 +1,7 @@
 package helder.app.asset;
 
+import helder.web.assets.Assets;
+
 import helder.core.async.Async;
 import helder.core.async.Task;
 

@@ -19,7 +19,7 @@ import hxmc.unsafe.*;
 // background: no GPU work there) and Resume (IosWindow); willResignActive
 // and didBecomeActive hold the frames and give them back. Those the program
 // has to hear before the callback returns (the background: no GPU work
-// after it) wait for it (helder.app.os.OsThread.holdVoid); the others come at
+// after it) wait for it (helder.core.async.OsThread.holdVoid); the others come at
 // its next call (OsThread.soon).
 // (kept, with its export, for iOS only: @:hxmc.ios leaves a class out of
 // other targets only in hxmc's own packages)
@@ -32,7 +32,7 @@ class IosApp {
 	#if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64") @:hxmc.export("hxmc_ui_main") #end
 	static function main():Void {
 		#if hxmc.dev_host
-		helder.app.dev.Hosted.block();
+		helder.core.dev.Hosted.block();
 		#end
 		var cls = Runtime.objc_allocateClassPair(ObjC.cls("UIResponder"), Mem.cstr("HxmcAppDelegate"), 0);
 		Runtime.class_addMethod(cls, ObjC.sel("application:didFinishLaunchingWithOptions:"), Callback.addr(didFinishLaunching), Mem.cstr("B@:@@"));
@@ -60,10 +60,10 @@ class IosApp {
 		Mem.call0(Mem.sym("hx_main_body"));
 		#if hxmc.dev_host
 		// (hxmc dev: handed over: the next build's dylib loaded and run here, on the main thread, inside UIKit's loop)
-		while (Mem.getU8(helder.app.dev.Hosted.block(), helder.app.dev.HostState.NEXT) != 0) {
-			var path = LibC.malloc(helder.app.dev.HostState.NEXT_BYTES);
-			LibC.memcpy(path, helder.app.dev.Hosted.block().add(helder.app.dev.HostState.NEXT), helder.app.dev.HostState.NEXT_BYTES);
-			Mem.setI8(helder.app.dev.Hosted.block(), helder.app.dev.HostState.NEXT, 0);
+		while (Mem.getU8(helder.core.dev.Hosted.block(), helder.core.dev.HostState.NEXT) != 0) {
+			var path = LibC.malloc(helder.core.dev.HostState.NEXT_BYTES);
+			LibC.memcpy(path, helder.core.dev.Hosted.block().add(helder.core.dev.HostState.NEXT), helder.core.dev.HostState.NEXT_BYTES);
+			Mem.setI8(helder.core.dev.Hosted.block(), helder.core.dev.HostState.NEXT, 0);
 			var lib = Posix.dlopen(path, 2); // (RTLD_NOW)
 			LibC.free(path);
 			if (lib.isNull()) {
@@ -72,7 +72,7 @@ class IosApp {
 			}
 			var slot = Posix.dlsym(lib, Mem.cstr("hxmc_dev_state")), run = Posix.dlsym(lib, Mem.cstr("hxmc_dev_run"));
 			if (slot.isNull() || run.isNull()) break;
-			Mem.setPtr(slot, 0, helder.app.dev.Hosted.block());
+			Mem.setPtr(slot, 0, helder.core.dev.Hosted.block());
 			HostedRun.run(run, 1);
 		}
 		#end
@@ -115,7 +115,7 @@ class IosApp {
 	static function link(o:Ptr, activity:Bool) {
 		if (running) {
 			var url = urlOf(o, activity);
-			if (url != null) helder.app.os.OsThread.soon(() -> helder.app.os.App.open([url]));
+			if (url != null) helder.core.async.OsThread.soon(() -> helder.app.os.App.open([url]));
 			return;
 		}
 		if (waitingCount >= 8) return;
@@ -150,7 +150,7 @@ class IosApp {
 
 	@:hxmc.callback static function didEnterBackground(self:Ptr, cmd:Ptr, app:Ptr):Void {
 		if (!running) return;
-		helder.app.os.OsThread.holdVoid(() -> {
+		helder.core.async.OsThread.holdVoid(() -> {
 			IosWindow.suspend(true);
 			// (the system ends the largest background apps first)
 			helder.app.os.App.trim();
@@ -158,10 +158,10 @@ class IosApp {
 	}
 
 	@:hxmc.callback static function memoryWarning(self:Ptr, cmd:Ptr, app:Ptr):Void
-		if (running) helder.app.os.OsThread.soon(helder.app.os.App.lowMemory);
+		if (running) helder.core.async.OsThread.soon(helder.app.os.App.lowMemory);
 
 	@:hxmc.callback static function willEnterForeground(self:Ptr, cmd:Ptr, app:Ptr):Void
-		if (running) helder.app.os.OsThread.soon(() -> IosWindow.suspend(false));
+		if (running) helder.core.async.OsThread.soon(() -> IosWindow.suspend(false));
 
 	@:hxmc.callback static function willResignActive(self:Ptr, cmd:Ptr, app:Ptr):Void
 		if (running) IosWindow.activate(false);

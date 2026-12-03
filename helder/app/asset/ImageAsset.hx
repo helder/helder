@@ -1,5 +1,9 @@
 package helder.app.asset;
 
+import helder.web.assets.AssetPath;
+import helder.web.assets.Assets;
+import helder.web.assets.Files;
+
 import helder.web.image.Image;
 
 // Asset.image's loader: a PNG decoded as a GC-free job (helder.web.image's
@@ -9,7 +13,7 @@ import helder.web.image.Image;
 // (Image.replace: its pixels and size; renderers upload it again).
 class ImageAsset {
 	public static function load(key:String, ?file:String):Asset<Image>
-		return Assets.handle("image", key, _ -> decode(key, file), (old, fresh) -> {
+		return AssetHandles.handle("image", key, _ -> decode(key, file), (old, fresh) -> {
 			old.replace(fresh);
 			old;
 		});

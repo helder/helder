@@ -2,9 +2,9 @@ import helder.platform.apple.objc.*;
 import helder.engine.ui.*;
 import helder.app.ui.*;
 import helder.app.ui.UiWindow;
-import helder.app.view.*;
-import helder.app.view.graph.Graph.*;
-import helder.app.view.Flow.*;
+import helder.view.*;
+import helder.core.graph.Graph.*;
+import helder.view.Flow.*;
 import hxmc.unsafe.*;
 
 // A window's HTML in macOS's accessibility (MacAccess): a page of an HTML
@@ -61,7 +61,7 @@ class MacAccessCheck implements Markup {
 		w.onFrame = () -> {
 			frames++;
 			// (assistive technology and the fields asking AppKit as the system does: on the main thread)
-			helder.app.os.OsThread.run(() -> switch step {
+			helder.core.async.OsThread.run(() -> switch step {
 					case 0:
 						var ma:Null<helder.platform.apple.MacAccess> = cast @:privateAccess w.adapter;
 						check("no tree before a question", ma != null && @:privateAccess ma.tree == null);

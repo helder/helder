@@ -38,8 +38,8 @@ class TsfCheck {
 		App.run(() -> {
 			frames++;
 			if (frames == 3) {
-				// (on the window's thread, the main one, as an input method runs: helder.app.os.OsThread)
-				helder.app.os.OsThread.run(() -> run(window));
+				// (on the window's thread, the main one, as an input method runs: helder.core.async.OsThread)
+				helder.core.async.OsThread.run(() -> run(window));
 				App.quit();
 			}
 			App.wait(0.02);

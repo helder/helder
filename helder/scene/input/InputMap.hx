@@ -1,9 +1,9 @@
 package helder.scene.input;
 
 import helder.core.math.Vec2;
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.app.os.Gamepads;
-import helder.app.os.Pointer;
+import helder.core.input.Pointer;
 import helder.app.os.Pointers;
 
 // Named actions bound to input (Binding: keys, mouse buttons, screen
@@ -251,7 +251,7 @@ class InputMap {
 	function touches() {
 		for (i in 0...Pointers.MAX) {
 			var p = Pointers.get(i);
-			if (p.type == helder.app.os.PointerType.Mouse) continue;
+			if (p.type == helder.core.input.PointerType.Mouse) continue;
 			var w = p.window, ww = w == null ? width : w.width, wh = w == null ? height : w.height, s = p.scale;
 			if (p.press != seen[i]) {
 				// (a new press: the last one's end missed, its control let go)
@@ -260,10 +260,10 @@ class InputMap {
 				claims[i] = null;
 				if (old != null) @:privateAccess old.lift(p, true);
 				if (finger == i) fingerUp(p);
-				if (p.owner == helder.app.os.PointerOwner.None) claims[i] = offer(p, ww, wh, s);
+				if (p.owner == helder.core.input.PointerOwner.None) claims[i] = offer(p, ww, wh, s);
 				// (the first one down that nobody took: the left button and the
 				// regions, as the mouse's while it is down)
-				if (claims[i] == null && finger < 0 && p.primary && p.owner == helder.app.os.PointerOwner.None) {
+				if (claims[i] == null && finger < 0 && p.primary && p.owner == helder.core.input.PointerOwner.None) {
 					finger = i;
 					setSize(ww, wh);
 					if (buttons.indexOf(1) < 0) {
@@ -280,7 +280,7 @@ class InputMap {
 			var c = claims[i];
 			if (c == null) continue;
 			if (p.down) @:privateAccess c.follow(p, s) else {
-				@:privateAccess c.lift(p, p.phase == helder.app.os.PointerPhase.Cancel);
+				@:privateAccess c.lift(p, p.phase == helder.core.input.PointerPhase.Cancel);
 				claims[i] = null;
 			}
 		}
@@ -304,7 +304,7 @@ class InputMap {
 	}
 
 	function take(c:TouchControl, p:Pointer, w:Float, h:Float, s:Float):TouchControl {
-		p.owner = helder.app.os.PointerOwner.Control;
+		p.owner = helder.core.input.PointerOwner.Control;
 		@:privateAccess c.take(p, w, h, s);
 		return c;
 	}

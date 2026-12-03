@@ -1,20 +1,20 @@
-import helder.app.view.*;
-import helder.app.view.Flow.*;
-import helder.app.view.graph.Graph.*;
-import helder.app.view.graph.Signal;
-import helder.app.view.graph.Read;
-import helder.app.view.graph.Owner;
-import helder.app.view.graph.Awaitable.Later;
+import helder.view.*;
+import helder.view.Flow.*;
+import helder.core.graph.Graph.*;
+import helder.core.graph.Signal;
+import helder.core.graph.Read;
+import helder.core.graph.Owner;
+import helder.core.graph.Awaitable.Later;
 import TestRenderer.TestNode;
 import TestRenderer.TestEvent;
 import OtherRenderer.OtherNode;
 
-// helder.app.view's tests, on Eval and natively (bun run test view), on
+// helder.view's tests, on Eval and natively (bun run test view), on
 // TestRenderer:
 //
 //   <tool> -cp src -cp tests/view --run ViewCheck <tool>
 //
-// the graph as markup uses it (helder.app.view.graph: its own tests are
+// the graph as markup uses it (helder.core.graph: its own tests are
 // tests/view/graph's; writes land at a flush); markup (elements, attributes, JSX's whitespace
 // and entities, holes evaluated where the literal is, nesting, components
 // and their props, text runs, reactive text, attributes and regions); the
@@ -161,7 +161,7 @@ class ViewCheck implements Markup {
 			html(<p>{[1, 2]}</p>);
 			"";
 		} catch (e:Dynamic) Std.string(e);
-		check("a text holder holds text only, the error naming what it got", thrown == "helder.app.view: <p> holds text only, not Array", thrown);
+		check("a text holder holds text only, the error naming what it got", thrown == "helder.view: <p> holds text only, not Array", thrown);
 		var none:Null<String> = null;
 		check("a text holder's null hole: no text, as a run's", html(<p>a{none}b</p>) == "<p>ab</p>", html(<p>a{none}b</p>));
 		// nesting through expressions
@@ -355,7 +355,7 @@ class ViewCheck implements Markup {
 		check("Loading: its children once it is", root.toHtml() == "<root><div><p>one</p><!--loading--></div></root>", root.toHtml());
 		// (a reload: a new value on its way, then here; the fallback never again, the content held)
 		var pending = [];
-		var dispose = helder.app.view.graph.Graph.root(d -> {
+		var dispose = helder.core.graph.Graph.root(d -> {
 			renderEffect(() -> isPending(() -> a.value()), v -> pending.push(v));
 			d;
 		});
@@ -550,7 +550,7 @@ class ViewCheck implements Markup {
 			html(<Switch><b/></Switch>);
 			"";
 		} catch (e:Dynamic) Std.string(e);
-		check("Switch: Match cases only", thrown == "helder.app.view: a Switch holds Match cases only", thrown);
+		check("Switch: Match cases only", thrown == "helder.view: a Switch holds Match cases only", thrown);
 		// Provider and onSettled
 		check("Provider", html(<div><Themed/><Provider context={theme} value={"dark"}><Themed/></Provider></div>) == "<div><i>theme light</i><i>theme dark</i></div>");
 		var parentAtMount:Null<TestNode> = null;
@@ -645,7 +645,7 @@ class ViewCheck implements Markup {
 		var pair = new OtherNode("root");
 		Render.render(OtherWidgets.Pair({}), pair);
 		check("renderers: a shared literal of a class for some renderers", pair.toString() == "[root[mark]]", pair.toString());
-		check("renderers: a class's markup not for a renderer, an error when mounted", ~/^helder.app.view: View\(ViewCheck.hx:[0-9]+\) is markup for another renderer than TestRenderer, whose node it is mounted into$/.match(own),
+		check("renderers: a class's markup not for a renderer, an error when mounted", ~/^helder.view: View\(ViewCheck.hx:[0-9]+\) is markup for another renderer than TestRenderer, whose node it is mounted into$/.match(own),
 			own);
 	}
 
@@ -695,7 +695,7 @@ class ViewCheck implements Markup {
 			Render.render(root, new TestNode(Element, "root"));
 			"mounted";
 		} catch (e:Dynamic) Std.string(e);
-		check("roots: a root's content mounted into a node, an error", StringTools.startsWith(e, "helder.app.view: View(ViewCheck.hx:") && e.indexOf("another renderer than TestRenderer") > 0, e);
+		check("roots: a root's content mounted into a node, an error", StringTools.startsWith(e, "helder.view: View(ViewCheck.hx:") && e.indexOf("another renderer than TestRenderer") > 0, e);
 	}
 
 	#if sys
@@ -751,7 +751,7 @@ class TestWidgets implements Markup {
 // memo, pending until set (a Later answered at the next flush); fail: its
 // error; refresh: a new one on its way, the last one kept meanwhile
 class Coming<T> {
-	public final value:helder.app.view.graph.Memo<T>;
+	public final value:helder.core.graph.Memo<T>;
 
 	var next:Later<T>;
 	final asked:Signal<Int>;

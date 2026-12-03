@@ -10,7 +10,7 @@ import helder.engine.ui.flow.InlineValues;
 // static face lacks synthesized as font-synthesis allows, an @font-face
 // weight that claims bold, and unicode-range's composite faces
 function tests() {
-	var interData = helder.app.asset.Embed.bytes("helder/engine/text/fonts/Inter.ttf"), ahemData = sys.io.File.getBytes("tests/flow/fixtures/Ahem.ttf");
+	var interData = helder.core.Embed.bytes("helder/engine/text/fonts/Inter.ttf"), ahemData = sys.io.File.getBytes("tests/flow/fixtures/Ahem.ttf");
 	function made(rules:Array<{family:String, ahem:Bool, ?weight:String, ?ranges:String}>):InlineFonts {
 		var faces = new FontFaces();
 		for (r in rules) {

@@ -2,16 +2,16 @@ package helder.platform.apple;
 
 import helder.app.os.App;
 import helder.app.os.AppAudio;
-import helder.app.os.EventKind;
+import helder.core.input.EventKind;
 import helder.app.os.FrameClock;
-import helder.app.os.OsThread;
-import helder.app.os.Pointer;
-import helder.app.os.PointerType;
+import helder.core.async.OsThread;
+import helder.core.input.Pointer;
+import helder.core.input.PointerType;
 import helder.app.os.Pointers;
-import helder.app.os.Surface;
-import helder.app.os.TextKind;
+import helder.gfx.Surface;
+import helder.core.input.TextKind;
 import helder.app.os.Window;
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.platform.apple.objc.*;
 import helder.platform.apple.IosApp;
 import hxmc.unsafe.*;
@@ -53,14 +53,14 @@ import hxmc.unsafe.*;
 // keyboard's frame (UIKeyboardWillChangeFrameNotification) is
 // Window.keyboard: its overlap with the view, its animation's duration, a
 // Resize.
-// The program runs on a thread of its own (helder.app.os.OsThread), UIKit on
+// The program runs on a thread of its own (helder.core.async.OsThread), UIKit on
 // the main one: every call into UIKit goes there (OsThread.run), and while
 // the program runs on, the main thread turns the run loop itself (pump),
 // so that UIKit's own scrolling (IosScroll), animations and the keyboard
 // keep the display's pace. What UIKit tells meanwhile (touches, read at
 // once; the layout; text typed) is the program's at its next call
 // (OsThread.soon), its events on its thread (OsThread.back).
-@:allow(helder.app.os, helder.platform)
+@:allow(helder.app.os, helder.platform, helder.web.Preferences)
 @:hxmc.unsafe(gc)
 class IosWindow {
 	static var current:Null<IosWindow> = null;
@@ -115,10 +115,10 @@ class IosWindow {
 		size = LibC.malloc(16);
 		#if hxmc.dev_host
 		// (hxmc dev's host: the window, its controller and view as the last build left them)
-		var kept = helder.app.dev.Hosted.hosted() ? helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_VIEW) : Ptr.nil();
+		var kept = helder.core.dev.Hosted.hosted() ? helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_VIEW) : Ptr.nil();
 		if (!kept.isNull()) {
-			window = helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_WINDOW);
-			controller = helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_CONTROLLER);
+			window = helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_WINDOW);
+			controller = helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_CONTROLLER);
 			view = kept;
 			layer = Msg.id(view, ObjC.sel("layer"));
 		} else {
@@ -133,10 +133,10 @@ class IosWindow {
 		Msg.vPtr(controller, ObjC.sel("setView:"), view);
 		Msg.vPtr(window, ObjC.sel("setRootViewController:"), controller);
 		#if hxmc.dev_host
-		if (helder.app.dev.Hosted.hosted()) {
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.UI_WINDOW, window);
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.UI_CONTROLLER, controller);
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.UI_VIEW, view);
+		if (helder.core.dev.Hosted.hosted()) {
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.UI_WINDOW, window);
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.UI_CONTROLLER, controller);
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.UI_VIEW, view);
 		}
 		}
 		#end
@@ -692,7 +692,7 @@ class IosWindow {
 		}
 		#if hxmc.dev_host
 		// (handing over: the window, its controller and view left to the next build)
-		if (helder.app.dev.Hosted.handingOver && helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_VIEW) == view) {
+		if (helder.core.dev.Hosted.handingOver && helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_VIEW) == view) {
 			LibC.free(size);
 			return;
 		}

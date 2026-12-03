@@ -33,7 +33,7 @@ import hxmc.unsafe.*;
 // values, enabled), ElementSelected, a text's TextChanged and
 // TextSelectionChanged, a live region's LiveRegionChanged. Where the
 // program has a thread of its own, all of it is the main thread's, in its
-// apartment, as the window is (helder.app.os.OsThread): UI Automation's calls
+// apartment, as the window is (helder.core.async.OsThread): UI Automation's calls
 // come there while the program waits, at its poll (COM's, and
 // WM_GETOBJECT's at once from the window procedure, OsThread.hold).
 @:hxmc.unsafe(gc)
@@ -89,7 +89,7 @@ class Access {
 		this.window = window;
 		this.ui = ui;
 		hwnd = window.surface.handle;
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			if (!started) start();
 			all.push(this);
 			helder.platform.windows.WinWindow.getObject = getObject;
@@ -165,7 +165,7 @@ class Access {
 	}
 
 	public function dispose()
-		helder.app.os.OsThread.run(disposeNow);
+		helder.core.async.OsThread.run(disposeNow);
 
 	function disposeNow() {
 		Uia.UiaReturnRawElementProvider(hwnd, 0, 0, Ptr.nil());
@@ -177,7 +177,7 @@ class Access {
 	// the tree after a frame: blocks for the nodes new, released for the
 	// gone, the events of what changed
 	public function update()
-		if (active) helder.app.os.OsThread.run(updateNow);
+		if (active) helder.core.async.OsThread.run(updateNow);
 
 	function updateNow() {
 		if (!active) return;
@@ -268,7 +268,7 @@ class Access {
 
 	// the root's provider (IRawElementProviderSimple; tests)
 	public function rootProvider():Ptr
-		return helder.app.os.OsThread.get(() -> {
+		return helder.core.async.OsThread.get(() -> {
 			activate();
 			tree == null ? Ptr.nil() : block(tree.root);
 		});

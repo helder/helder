@@ -206,5 +206,5 @@ class MaterialShader {
 	}
 }
 
-@:typescript.type("Shader<unknown, unknown>")
+@:typescript.type("import('../../gfx/shader/Shader.hx').Shader<unknown, unknown>")
 typedef AnyShader = helder.gfx.shader.Shader<Dynamic, Dynamic>;

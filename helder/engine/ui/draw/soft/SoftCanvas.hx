@@ -1,6 +1,6 @@
 package helder.engine.ui.draw.soft;
 
-import helder.app.os.Edges;
+import helder.core.geom.Edges;
 import helder.core.Color;
 import haxe.io.Bytes;
 import helder.core.Bitmap;
@@ -10,7 +10,6 @@ import helder.web.image.png.PngDecoder;
 import helder.web.image.Resize;
 import helder.engine.text.GlyphAtlas;
 import helder.engine.ui.*;
-import helder.app.ui.*;
 import helder.engine.ui.draw.RunParagraph;
 import helder.engine.ui.draw.Backdrop;
 
@@ -227,10 +226,10 @@ class SoftCanvas implements TextureCanvas implements GpuPlaceholder.Gpuless {
 	}
 
 	#if (helder.soft && !helder.headless)
-	// the frame shown in a window, where it changed (helder.app.os.Blit)
-	@:hxmc.unsafe(gc) public function present(s:helder.app.os.Surface) {
+	// the frame shown in a window, where it changed (helder.gfx.Blit)
+	@:hxmc.unsafe(gc) public function present(s:helder.gfx.Surface) {
 		paint();
-		helder.app.os.Blit.present(s, pixels, width, height, regions);
+		helder.gfx.Blit.present(s, pixels, width, height, regions);
 	}
 	#end
 

@@ -1,6 +1,6 @@
 package helder.scene;
 
-import helder.app.dev.Hot;
+import helder.core.dev.Hot;
 
 // A world's transforms carried across a reload under `helder dev` (fast
 // refresh): the new build makes its world again in main as on

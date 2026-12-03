@@ -1,8 +1,8 @@
 package helder.app.os;
 
-import helder.app.view.graph.Graph;
-import helder.app.view.graph.Read;
-import helder.app.view.graph.Signal;
+import helder.core.graph.Graph;
+import helder.core.graph.Read;
+import helder.core.graph.Signal;
 #if (target.name == "hxmc")
 import hxmc.Platform;
 #end

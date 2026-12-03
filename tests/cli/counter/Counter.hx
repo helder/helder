@@ -1,6 +1,6 @@
-import helder.app.view.*;
+import helder.view.*;
 import helder.app.ui.UiWindow;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 
 // The cli lane's window program: a signal, markup bound to it, a button that changes it
 class Counter implements Markup {

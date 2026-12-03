@@ -11,11 +11,12 @@ import sys.io.File;
 
 using StringTools;
 
-// A library's TypeScript module (`helder/<name>`) made from its root's code,
-// not written by hand: its declaration class (helder.lib.<Name>, what
-// Modules reads and Manifest builds) is defined when it is first looked up,
-// from what is marked @:typescript in the root (helder.tools.compiler.Roots: the
-// one whose library.json names it):
+// A Haxe module's TypeScript module (its `.hx` file: what a root's index.ts
+// re-exports, `export * from './helder/app/os/App.hx'`, or what a program
+// imports of its own) made from its code, not written by hand: its
+// declaration class (helder.lib.hx.<module>, what Modules reads and
+// Manifest builds) is defined when it is first looked up. A module with
+// the marker declares what is marked:
 //
 //   @:typescript class Page ...            a class: its public members, or those marked
 //   @:typescript(opaque) class Svg ...     a class whose values only pass through
@@ -23,20 +24,26 @@ using StringTools;
 //   @:typescript function signal(...)      a module-level function, by its name
 //   @:typescript(functions) class Render   its marked statics as functions (macros: no module-level one)
 //   ... @:typescript function run(...)     a member marked: its class too, those members only
+//   @:typescript.jsx(base) ...             on a class or abstract: the module declares JSX's namespace too
+//   @:typescript.renderers(Class, ...)     on a class: renderers its markup reaches its types do not name
+//   @:typescript.markup                    on a class: the default ones (MARKUP: lowercase TSX is HTML)
 //
-// and its library.json's "typescript" ({jsx, renderers, references,
-// internal, packages}: what the module adds that is no type's). Only the
-// modules whose text has the marker are typed. Its declarations are written
-// into helder's cache (Generator.dir), what a build and the content mapper
-// answer for the root's index.helder.
+// one without it (a program's own, a package a root's index.ts re-exports
+// whole) declares what is public: its types, its module-level functions.
+// Its declarations are written into helder's cache (Generator.dir) for
+// helder's modules, what a build lays over their files for tsgo and the
+// content mapper answers; a program's own, made when it is imported.
 class Libraries {
-	public static inline var PACK = "helder.lib";
-	// (a Haxe module a TypeScript program imports: helder.lib.hx.<its path>)
+	// the renderers markup reaches when its types name none (@:typescript.markup): the DOM's
+	static final MARKUP:Array<Expr> = [macro helder.engine.ui.HtmlRenderer];
+
+	// (a Haxe module's declaration class: helder.lib.hx.<its path>)
 	public static inline var HX = "helder.lib.hx";
 
 	static var installed = false;
-	// (the Haxe modules this build's TypeScript imports: a name looked up
-	// under helder.lib.hx, Array from within it, is no module of these)
+	// (a program's own Haxe modules its TypeScript imports: a name looked
+	// up under helder.lib.hx, Array from within it, is no module of these;
+	// helder's own, helder.*, always are)
 	static final imported:Array<String> = [];
 
 	public static function allow(modules:Array<String>) {
@@ -48,115 +55,63 @@ class Libraries {
 		if (installed) return;
 		installed = true;
 		Context.onTypeNotFound(name -> {
-			if (name.startsWith(HX + ".")) return imported.contains(name.substr(HX.length + 1)) ? user(name.substr(HX.length + 1)) : null;
-			if (!name.startsWith(PACK + ".")) return null;
-			var cls = name.substr(PACK.length + 1);
-			return define(cls.charAt(0).toLowerCase() + cls.substr(1));
+			if (!name.startsWith(HX + ".")) return null;
+			var module = name.substr(HX.length + 1);
+			return module.startsWith("helder.") || imported.contains(module) ? define(module) : null;
 		});
 	}
 
-	// the declaration class of each library helder has a module of (Generator's)
-	public static function all(src:String):Array<String>
-		return [for (r in Roots.libraries(src)) {
-			var m = manifest(r);
-			if (m != null && m.typescript != false) PACK + "." + className(m.name);
-		}];
+	// (a module's text has the marker: what is marked is declared, else what is public)
+	static function markedText(file:Null<String>):Bool
+		return file != null && ~/^[ \t]*@:typescript\b/m.match(try File.getContent(file) catch (_:Dynamic) "");
 
-	public static function className(name:String):String
-		return [for (p in name.split("/")) p.charAt(0).toUpperCase() + p.substr(1)].join("");
-
-	static function manifest(root:String):Null<Dynamic>
-		return try haxe.Json.parse(File.getContent('$root/library.json')) catch (_:Dynamic) null;
-
-	// whether this build's class path has the library's root
-	public static function has(decl:String):Bool {
-		var cls = decl.substr(PACK.length + 1);
-		return root(cls.charAt(0).toLowerCase() + cls.substr(1)) != null;
-	}
-
-	// (the library's folder: helder/<name> under one of the class paths)
-	static function root(name:String):Null<String> {
-		for (cp in Context.getClassPath()) {
-			var d = Path.join([cp == "" ? "." : cp, "helder", name]);
-			if (manifest(d)?.name == name) return d;
-		}
-		return null;
-	}
-
-	static function define(name:String):Null<TypeDefinition> {
-		var root = root(name);
-		if (root == null) return null;
-		var m:Dynamic = manifest(root), ts:Dynamic = m.typescript ?? {};
-		var classes:Array<Expr> = [], types:Array<Expr> = [], functions:Array<Expr> = [];
-		for (module in marked(root))
-			for (t in (try Context.getModule(module) catch (_:Dynamic) []))
-				switch t {
-					case TInst(_.get() => c, _) if (c.kind.match(KModuleFields(_))):
-						for (f in c.statics.get()) if (f.meta.has(":typescript"))
-							functions.push(macro $i{f.name} = $p{(Modules.typePath(c) + "." + f.name).split(".")});
-					case TInst(_.get() => c, _) if (!c.isPrivate && c.kind.match(KNormal) && marker(c.meta) == "functions"):
-						for (f in c.statics.get()) if (f.meta.has(":typescript"))
-							functions.push(macro $i{f.name} = $p{(Modules.typePath(c) + "." + f.name).split(".")});
-					case TInst(_.get() => c, _) if (!c.isPrivate && c.kind.match(KNormal)):
-						if (marker(c.meta) == "opaque") types.push(path(Modules.typePath(c)));
-						else if (c.meta.has(":typescript") || Lambda.exists(c.fields.get().concat(c.statics.get()), f -> f.meta.has(":typescript")))
-							classes.push(path(Modules.typePath(c)));
-					case TAbstract(_.get() => a, _) if (!a.isPrivate && a.meta.has(":typescript")):
-						types.push(path(qualified(a.module, a.pack, a.name)));
-					case TType(_.get() => d, _) if (!d.isPrivate && d.meta.has(":typescript")):
-						types.push(path(qualified(d.module, d.pack, d.name)));
-					case TEnum(_.get() => e, _) if (!e.isPrivate && e.meta.has(":typescript")):
-						types.push(path(qualified(e.module, e.pack, e.name)));
-					case _:
-				}
-		var meta:Metadata = [{name: ":typescript", params: [macro $v{"helder/" + name}], pos: Context.currentPos()}];
-		function add(n:String, es:Array<Expr>)
-			if (es.length > 0) meta.push({name: n, params: es, pos: Context.currentPos()});
-		add(":typescript.classes", classes);
-		add(":typescript.types", types);
-		add(":typescript.functions", functions);
-		add(":typescript.packages", [for (p in strings(ts.packages)) path(p)]);
-		add(":typescript.internal", [for (p in strings(ts.internal)) macro $i{p}]);
-		add(":typescript.references", [for (p in strings(ts.references)) macro $v{p}]);
-		add(":typescript.jsx", [for (p in strings(ts.jsx)) macro $i{p}]);
-		add(":typescript.renderers", [for (p in strings(ts.renderers)) path(p)]);
-		meta.push({name: ":build", params: [macro helder.tools.tsc.api.Manifest.build()], pos: Context.currentPos()});
-		// (placed at the root's library.json: the module's root)
-		var at = Context.makePosition({file: Path.join([FileSystem.fullPath(root), "library.json"]), min: 0, max: 0});
-		return {pack: PACK.split("."), name: className(name), pos: at, meta: meta, kind: TDClass(), fields: []};
-	}
-
-	// A Haxe module's declaration class: what the module has public (its
-	// types; a module-level function, a class's public statics as its
-	// members), its TypeScript module named by its path
-	static function user(module:String):Null<TypeDefinition> {
+	// A Haxe module's declaration class
+	static function define(module:String):Null<TypeDefinition> {
 		var types = try Context.getModule(module) catch (_:Dynamic) null;
-		if (types == null) return null;
-		var classes:Array<Expr> = [], aliases:Array<Expr> = [], functions:Array<Expr> = [];
+		if (types == null || types.length == 0) return null;
 		var file:Null<String> = null;
+		for (t in types) switch t {
+			case TInst(c, _): file ??= Context.getPosInfos(c.get().pos).file;
+			case TAbstract(a, _): file ??= Context.getPosInfos(a.get().pos).file;
+			case TType(d, _): file ??= Context.getPosInfos(d.get().pos).file;
+			case TEnum(e, _): file ??= Context.getPosInfos(e.get().pos).file;
+			case _:
+		}
+		var marked = markedText(file);
+		var classes:Array<Expr> = [], types_:Array<Expr> = [], functions:Array<Expr> = [], jsx:Array<Expr> = [], renderers:Array<Expr> = [];
 		for (t in types)
 			switch t {
 				case TInst(_.get() => c, _) if (c.kind.match(KModuleFields(_))):
-					file ??= Context.getPosInfos(c.pos).file;
-					for (f in c.statics.get()) if (f.isPublic)
+					for (f in c.statics.get()) if (marked ? f.meta.has(":typescript") : f.isPublic)
 						functions.push(macro $i{f.name} = $p{(Modules.typePath(c) + "." + f.name).split(".")});
-				case TInst(_.get() => c, _) if (!c.isPrivate && c.kind.match(KNormal) && !c.isInterface):
-					file ??= Context.getPosInfos(c.pos).file;
-					classes.push(path(Modules.typePath(c)));
-				case TAbstract(_.get() => a, _) if (!a.isPrivate):
-					aliases.push(path(qualified(a.module, a.pack, a.name)));
-				case TType(_.get() => d, _) if (!d.isPrivate):
-					aliases.push(path(qualified(d.module, d.pack, d.name)));
-				case TEnum(_.get() => e, _) if (!e.isPrivate):
-					aliases.push(path(qualified(e.module, e.pack, e.name)));
+				case TInst(_.get() => c, _) if (!c.isPrivate && c.kind.match(KNormal) && marked && marker(c.meta) == "functions"):
+					for (f in c.statics.get()) if (f.meta.has(":typescript"))
+						functions.push(macro $i{f.name} = $p{(Modules.typePath(c) + "." + f.name).split(".")});
+				case TInst(_.get() => c, _) if (!c.isPrivate && c.kind.match(KNormal) && !(c.isInterface && !marked)):
+					for (m in c.meta.extract(":typescript.jsx")) for (e in m.params ?? []) jsx.push(e);
+					for (m in c.meta.extract(":typescript.renderers")) for (e in m.params ?? []) renderers.push(e);
+					if (c.meta.has(":typescript.markup")) for (e in MARKUP) renderers.push(e);
+					if (!marked) classes.push(path(Modules.typePath(c)));
+					else if (marker(c.meta) == "opaque") types_.push(path(Modules.typePath(c)));
+					else if (c.meta.has(":typescript") || Lambda.exists(c.fields.get().concat(c.statics.get()), f -> f.meta.has(":typescript")))
+						classes.push(path(Modules.typePath(c)));
+				case TAbstract(_.get() => a, _) if (!a.isPrivate && (!marked || a.meta.has(":typescript"))):
+					for (m in a.meta.extract(":typescript.jsx")) for (e in m.params ?? []) jsx.push(e);
+					types_.push(path(qualified(a.module, a.pack, a.name)));
+				case TType(_.get() => d, _) if (!d.isPrivate && (!marked || d.meta.has(":typescript"))):
+					types_.push(path(qualified(d.module, d.pack, d.name)));
+				case TEnum(_.get() => e, _) if (!e.isPrivate && (!marked || e.meta.has(":typescript"))):
+					types_.push(path(qualified(e.module, e.pack, e.name)));
 				case _:
 			}
-		var meta:Metadata = [{name: ":typescript", params: [macro $v{module.split(".").join("/")}], pos: Context.currentPos()}];
+		var meta:Metadata = [{name: ":typescript", params: [macro $v{file ?? module.split(".").join("/")}], pos: Context.currentPos()}];
 		function add(n:String, es:Array<Expr>)
 			if (es.length > 0) meta.push({name: n, params: es, pos: Context.currentPos()});
 		add(":typescript.classes", classes);
-		add(":typescript.types", aliases);
+		add(":typescript.types", types_);
 		add(":typescript.functions", functions);
+		add(":typescript.jsx", jsx);
+		add(":typescript.renderers", renderers);
 		meta.push({name: ":build", params: [macro helder.tools.tsc.api.Manifest.build()], pos: Context.currentPos()});
 		var parts = (HX + "." + module).split(".");
 		var name = parts.pop();
@@ -170,30 +125,10 @@ class Libraries {
 		return null;
 	}
 
-	static function strings(v:Dynamic):Array<String>
-		return v == null ? [] : [for (x in (v : Array<Dynamic>)) Std.string(x)];
-
 	static function qualified(module:String, pack:Array<String>, name:String):String
 		return module.split(".").pop() == name ? pack.concat([name]).join(".") : module + "." + name;
 
 	static function path(p:String):Expr
 		return macro $p{p.split(".")};
-
-	// the root's modules whose text has the marker, sorted (their order the declarations')
-	static function marked(root:String):Array<String> {
-		var out = [];
-		function walk(dir:String, pack:String)
-			for (n in (try FileSystem.readDirectory(dir) catch (_:Dynamic) [])) {
-				var p = '$dir/$n';
-				if (FileSystem.isDirectory(p)) walk(p, '$pack.$n')
-				else if (n.endsWith(".hx") && !n.endsWith(".test.hx") && ~/^[ \t]*@:typescript\b/m.match(File.getContent(p)))
-					out.push('$pack.${n.substr(0, n.length - 3)}');
-			}
-		// (its package: its folder's path from helder/ on: helder.app, helder.platform.apple)
-		var parts = Path.normalize(FileSystem.fullPath(root)).split("/");
-		walk(root, parts.slice(parts.lastIndexOf("helder")).join("."));
-		out.sort(Reflect.compare);
-		return out;
-	}
 }
 #end

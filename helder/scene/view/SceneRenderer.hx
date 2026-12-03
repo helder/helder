@@ -17,7 +17,7 @@ import helder.scene.render.Sprites;
 import helder.scene.render.VertexData;
 import helder.scene.view.SceneProps;
 
-// helder.app.view's renderer for helder.scene: markup makes nodes of a World,
+// helder.view's renderer for helder.scene: markup makes nodes of a World,
 // and a property bound to a signal sets the node's value when the signal
 // changes (no reconciliation, no re-render). Its markup is a <Scene>'s
 // children (SceneTags: a box in ui's layout), or mounted into a world's root:
@@ -79,12 +79,12 @@ import helder.scene.view.SceneProps;
 @:events(helder.scene.view.SceneEvents)
 @:props(helder.scene.view.SceneProps)
 @:setters(helder.scene.view.SceneSet)
-class SceneRenderer implements helder.app.view.Renders<SceneNode> {
+class SceneRenderer implements helder.view.Renders<SceneNode> {
 	// the device meshes are made on (a <Scene> sets it when first drawn: the meshes made before it, then)
 	public static var device(default, set):Null<helder.gfx.Device>;
 	// the world elements are made in: a <Scene>'s (WORLD, provided to its children), else root's
 	public static var world:Null<World>;
-	public static final WORLD = new helder.app.view.graph.Context<Null<World>>(null, true);
+	public static final WORLD = new helder.core.graph.Context<Null<World>>(null, true);
 	// (the markup's nodes by their scene nodes' ids: picking's; the meshes waiting for a device)
 	static final nodes = new Map<Int, SceneNode>();
 	static final pending:Array<SceneNode> = [];
@@ -111,7 +111,7 @@ class SceneRenderer implements helder.app.view.Renders<SceneNode> {
 	}
 
 	public static function createElement(tag:String):SceneNode {
-		var w = (helder.app.view.graph.Graph.getOwner() == null ? null : helder.app.view.graph.Graph.use(WORLD)) ?? world;
+		var w = (helder.core.graph.Graph.getOwner() == null ? null : helder.core.graph.Graph.use(WORLD)) ?? world;
 		if (w == null) throw "SceneRenderer: no world (a <Scene>'s children, or rendered into SceneRenderer.root(world))";
 		var n = new SceneNode(w.node(tag), tag);
 		n.node.detach();
@@ -345,24 +345,29 @@ class SceneRenderer implements helder.app.view.Renders<SceneNode> {
 			case "outline": helder.scene.render.Outline.select(n, value);
 			// (a set prop: its component's field, as SceneSet's own function)
 			case _ if (SceneSet.byName(el, name, value)):
+			case _: remake(el, name, value);
+		}
+	}
+
+	// a component's property: the component made again from them (typed
+	// markup's make props, SceneSet.prop: a set prop has its own setter
+	// there, so byName's every setter is not linked for a geometry's size)
+	static function remake(el:SceneNode, name:String, value:Dynamic) {
+		el.props.set(name, value);
+		if (el.refresh != null) {
+			el.refresh(el);
+			return;
+		}
+		switch el.tag {
+			case "mesh": el.remesh();
+			case "instances" | "sprites": el.reinstance();
+			case "light" | "directionalLight" | "pointLight" | "spotLight" | "hemisphereLight": el.relight();
+			case "camera": el.recamera();
+			// (a geometry or a material of a mesh: the mesh made again)
+			case t if (part(t) != None):
+				el.made = null;
+				if (el.parent != null && el.parent.tag == "mesh") el.parent.remesh();
 			case _:
-				// (a component's property: the component made again from them)
-				el.props.set(name, value);
-				if (el.refresh != null) {
-					el.refresh(el);
-					return;
-				}
-				switch el.tag {
-					case "mesh": el.remesh();
-					case "instances" | "sprites": el.reinstance();
-					case "light" | "directionalLight" | "pointLight" | "spotLight" | "hemisphereLight": el.relight();
-					case "camera": el.recamera();
-					// (a geometry or a material of a mesh: the mesh made again)
-					case t if (part(t) != None):
-						el.made = null;
-						if (el.parent != null && el.parent.tag == "mesh") el.parent.remesh();
-					case _:
-				}
 		}
 	}
 

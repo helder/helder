@@ -1,9 +1,9 @@
 package view.graph;
 
 import helder.tools.test.Test;
-import helder.app.view.graph.Atoms;
+import helder.core.graph.Atoms;
 
-// The graph's tests through stores (helder.app.view.graph.Atoms), by
+// The graph's tests through stores (helder.core.graph.Atoms), by
 // HELDER_GRAPH_STORES: "home", each test's body run in a fresh store, its
 // nodes made at home there; "foreign", its signals and unowned memos made
 // at home in the default store (a top level's) and every read, write and

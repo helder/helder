@@ -1,5 +1,5 @@
 import haxe.io.Path;
-import helder.app.os.Paths;
+import helder.web.storage.Paths;
 import helder.app.os.Places;
 import helder.app.os.Trash;
 import sys.FileSystem;

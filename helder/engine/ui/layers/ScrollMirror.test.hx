@@ -1,6 +1,6 @@
 package helder.engine.ui.layers;
 
-import helder.app.os.Event as OsEvent;
+import helder.core.input.Event as OsEvent;
 import helder.tools.test.Gen;
 import helder.tools.test.Test;
 
@@ -27,7 +27,7 @@ function tests() {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		test("the page's own scroll in its painted frame: the mirror takes it", () -> {
 			// (a paint's two walks, its own and the compositor's, read the same: the second once found it taken)
-			var device = helder.gfx.Device.create(helder.app.os.Surface.headless(400, 300)), r = new helder.engine.ui.draw.Renderer(device);
+			var device = helder.gfx.Device.create(helder.gfx.Surface.headless(400, 300)), r = new helder.engine.ui.draw.Renderer(device);
 			var page = new Page(400, 300, null, null, @:privateAccess helder.engine.ui.HtmlOpen.cascade), m = new ScrollMirror();
 			page.document.body.innerHTML = [for (k in 0...300) '<p>paragraph $k</p>'].join("");
 			function paint() {

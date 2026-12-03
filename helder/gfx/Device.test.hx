@@ -2,7 +2,7 @@ package helder.gfx;
 
 import haxe.io.Bytes;
 import helder.core.math.Vec4;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.tools.test.Gen;
 import helder.tools.test.Test;
 

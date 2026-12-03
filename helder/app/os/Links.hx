@@ -1,5 +1,7 @@
 package helder.app.os;
 
+import helder.core.async.OsThread;
+
 #if (!helder.os || helder.os == "android")
 import helder.platform.android.Jni;
 #end

@@ -4,7 +4,7 @@ package helder.engine.ui.layers;
 import haxe.io.Bytes;
 import helder.gfx.*;
 import helder.core.*;
-import helder.app.os.Event as OsEvent;
+import helder.core.input.Event as OsEvent;
 import helder.engine.ui.draw.Layer;
 import sys.thread.Mutex;
 
@@ -18,7 +18,7 @@ import sys.thread.Mutex;
 // the offsets at its next turn (drain) and draws from them. Its state is
 // under one lock, taken by the three threads in turn, each for a short
 // while. Its own frames are drawn whole. Off with HELDER_ASYNC_SCROLL=0,
-// and where the program has no thread of its own (helder.app.os.OsThread),
+// and where the program has no thread of its own (helder.core.async.OsThread),
 // headless and for frames read back. (The system's layers, Core Animation's
 // and the others', are owed: ENGINE.md.)
 @:hxmc.unsafe(gc)
@@ -70,7 +70,7 @@ class Compositor implements RenderIdle {
 		#if helder.headless
 		return false;
 		#else
-		return device.threaded && helder.app.os.OsThread.wanted() && Sys.getEnv("HELDER_ASYNC_SCROLL") != "0";
+		return device.threaded && helder.core.async.OsThread.wanted() && Sys.getEnv("HELDER_ASYNC_SCROLL") != "0";
 		#end
 	}
 

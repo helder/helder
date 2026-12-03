@@ -1,4 +1,7 @@
 import helder.app.os.*;
+import helder.core.input.EventKind;
+import helder.core.input.Mods;
+import helder.core.input.ScrollPhase;
 import helder.engine.ui.*;
 import helder.app.ui.*;
 

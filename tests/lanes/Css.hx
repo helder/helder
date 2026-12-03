@@ -99,7 +99,7 @@ class Css {
 
 	// (tsc on a file, strict: its exit code and what it printed)
 	static function tsc(file:String):{code:Int, out:String} {
-		var args = ["--noEmit", "--strict", "--allowArbitraryExtensions", "--module", "esnext", "--moduleResolution", "bundler", "--target", "es2022", "--types", "", file];
+		var args = ["--ignoreConfig", "--noEmit", "--strict", "--allowArbitraryExtensions", "--module", "esnext", "--moduleResolution", "bundler", "--target", "es2022", "--types", "", file];
 		var p = new sys.io.Process("node_modules/.bin/tsc", args);
 		var out = drain(p);
 		var code = p.exitCode();

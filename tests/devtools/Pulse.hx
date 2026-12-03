@@ -8,13 +8,13 @@ class Pulse {
 	static final sink:Array<Array<Int>> = [for (_ in 0...16) null];
 
 	static function main() {
-		var state = helder.app.dev.Keep.keep("state", () -> {frames: 0});
+		var state = helder.core.dev.Keep.keep("state", () -> {frames: 0});
 		trace("v1 start");
 		#if hxmc.dev
-		while (helder.app.dev.Hot.poll()) {
+		while (helder.core.dev.Hot.poll()) {
 			for (i in 0...ALLOC) sink[i & 15] = [i, i, i, i];
 			if (++state.frames % 60 == 0) trace("v1 frames=" + state.frames);
-			helder.app.dev.Hot.framed();
+			helder.core.dev.Hot.framed();
 			Sys.sleep(1 / 60);
 		}
 		#end

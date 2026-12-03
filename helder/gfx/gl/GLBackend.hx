@@ -3,7 +3,7 @@ package helder.gfx.gl;
 import helder.gfx.egl.Egl;
 import helder.gfx.*;
 import helder.core.*;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import hxmc.Platform;
 import hxmc.unsafe.*;
 
@@ -141,7 +141,7 @@ class GLBackend {
 	var vao = 0;
 	#end
 	#if hxmc.dev_host
-	// the context is the host's (helder.app.dev.Hosted): made by an earlier build
+	// the context is the host's (helder.core.dev.Hosted): made by an earlier build
 	var hostKept = false;
 	#end
 	#if hxmc.dev
@@ -209,7 +209,7 @@ class GLBackend {
 		this.surface = surface;
 		if (!handing && Platform.os() != 3) {
 			handing = true;
-			helder.app.os.OsThread.leaving.push(letGo);
+			helder.core.async.OsThread.leaving.push(letGo);
 		}
 		scratch = LibC.malloc((64 : Int64));
 		if (Platform.os() == 3) {
@@ -232,11 +232,11 @@ class GLBackend {
 		var headless = surface.kind == Headless;
 		#if hxmc.dev_host
 		// (hxmc dev's host: the context and its surface on the host's window, as the last build left them)
-		if (!headless && helder.app.dev.Hosted.hosted() && !helder.app.dev.Hosted.get(helder.app.dev.Hosted.EGL_CONTEXT).isNull()) {
-			display = helder.app.dev.Hosted.get(helder.app.dev.Hosted.EGL_DISPLAY);
-			config = helder.app.dev.Hosted.get(helder.app.dev.Hosted.EGL_CONFIG);
-			context = helder.app.dev.Hosted.get(helder.app.dev.Hosted.EGL_CONTEXT);
-			eglSurface = helder.app.dev.Hosted.get(helder.app.dev.Hosted.EGL_SURFACE);
+		if (!headless && helder.core.dev.Hosted.hosted() && !helder.core.dev.Hosted.get(helder.core.dev.Hosted.EGL_CONTEXT).isNull()) {
+			display = helder.core.dev.Hosted.get(helder.core.dev.Hosted.EGL_DISPLAY);
+			config = helder.core.dev.Hosted.get(helder.core.dev.Hosted.EGL_CONFIG);
+			context = helder.core.dev.Hosted.get(helder.core.dev.Hosted.EGL_CONTEXT);
+			eglSurface = helder.core.dev.Hosted.get(helder.core.dev.Hosted.EGL_SURFACE);
 			window = surface.handle;
 			hostKept = true;
 		}
@@ -295,11 +295,11 @@ class GLBackend {
 			if (context.isNull()) fail("cannot create a GLES 3.0 context");
 		});
 		#if hxmc.dev_host
-		if (!headless && helder.app.dev.Hosted.hosted()) {
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.EGL_DISPLAY, display);
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.EGL_CONFIG, config);
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.EGL_CONTEXT, context);
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.EGL_SURFACE, eglSurface);
+		if (!headless && helder.core.dev.Hosted.hosted()) {
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.EGL_DISPLAY, display);
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.EGL_CONFIG, config);
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.EGL_CONTEXT, context);
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.EGL_SURFACE, eglSurface);
 		}
 		}
 		#end
@@ -790,7 +790,7 @@ class GLBackend {
 		eglSurface = Ptr.nil();
 		window = Ptr.nil();
 		#if hxmc.dev_host
-		if (helder.app.dev.Hosted.hosted() && helder.app.dev.Hosted.get(helder.app.dev.Hosted.EGL_CONTEXT) == context) helder.app.dev.Hosted.set(helder.app.dev.Hosted.EGL_SURFACE, Ptr.nil());
+		if (helder.core.dev.Hosted.hosted() && helder.core.dev.Hosted.get(helder.core.dev.Hosted.EGL_CONTEXT) == context) helder.core.dev.Hosted.set(helder.core.dev.Hosted.EGL_SURFACE, Ptr.nil());
 		#end
 	}
 
@@ -802,7 +802,7 @@ class GLBackend {
 		if (eglSurface.isNull()) fail("cannot create the EGL surface");
 		window = surface.handle;
 		#if hxmc.dev_host
-		if (helder.app.dev.Hosted.hosted() && helder.app.dev.Hosted.get(helder.app.dev.Hosted.EGL_CONTEXT) == context) helder.app.dev.Hosted.set(helder.app.dev.Hosted.EGL_SURFACE, eglSurface);
+		if (helder.core.dev.Hosted.hosted() && helder.core.dev.Hosted.get(helder.core.dev.Hosted.EGL_CONTEXT) == context) helder.core.dev.Hosted.set(helder.core.dev.Hosted.EGL_SURFACE, eglSurface);
 		#end
 	}
 
@@ -1508,14 +1508,14 @@ class GLBackend {
 			}
 		#if hxmc.dev_host
 		// (handing over: the context, its surface and the display left to the next build, not current on this thread)
-		if (Platform.os() != 3 && helder.app.dev.Hosted.hosted() && helder.app.dev.Hosted.get(helder.app.dev.Hosted.EGL_CONTEXT) == context && !context.isNull()) {
-			if (helder.app.dev.Hosted.handingOver) {
+		if (Platform.os() != 3 && helder.core.dev.Hosted.hosted() && helder.core.dev.Hosted.get(helder.core.dev.Hosted.EGL_CONTEXT) == context && !context.isNull()) {
+			if (helder.core.dev.Hosted.handingOver) {
 				Egl.eglMakeCurrent(display, Ptr.nil(), Ptr.nil(), Ptr.nil());
 				LibC.free(pixels);
 				LibC.free(scratch);
 				return;
 			}
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.EGL_CONTEXT, Ptr.nil());
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.EGL_CONTEXT, Ptr.nil());
 		}
 		#end
 		current = null;

@@ -9,8 +9,8 @@ class Closer {
 		for (i in 1...4) {
 			Sys.println('closer $i');
 			#if hxmc.dev
-			helder.app.dev.Hot.framed();
-			helder.app.dev.Hot.poll();
+			helder.core.dev.Hot.framed();
+			helder.core.dev.Hot.poll();
 			#end
 			Sys.sleep(0.05);
 		}

@@ -2,6 +2,7 @@ import haxe.io.Bytes;
 import helder.gfx.*;
 import helder.core.*;
 import helder.app.os.*;
+import helder.gfx.Surface;
 
 // What each of post's effects costs a frame,
 // measured headless on the machine's software rasterizer (Linux: Mesa's

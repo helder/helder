@@ -1,5 +1,9 @@
 package helder.app.os;
 
+import helder.web.storage.Storage;
+import helder.core.Seal;
+import helder.core.Seal.SealError;
+
 import helder.tools.test.Test;
 import helder.engine.ui.ScreenContext;
 
@@ -12,13 +16,13 @@ function tests() {
 		c.seal = seal;
 		var thrown = [];
 		c.run(() -> {
-			var effects:Array<Void->Void> = [() -> Trash.move(NOWHERE), () -> Places.user(), () -> Places.volumes(), () -> Store.open("sealed-test", "bin/test/seal")];
+			var effects:Array<Void->Void> = [() -> Trash.move(NOWHERE), () -> Places.user(), () -> Places.volumes(), () -> Storage.open("sealed-test", "bin/test/seal")];
 			for (f in effects)
-				try f() catch (e:Seal.SealError) thrown.push(e.message.split(" refused")[0]);
+				try f() catch (e:SealError) thrown.push(e.message.split(" refused")[0]);
 			// (its own stores: in memory, not refused)
-			Store.open("sealed-test").set("a", "1");
+			Storage.open("sealed-test").setItem("a", "1");
 		});
-		equals(thrown, ['helder.app.os.Trash.move("$NOWHERE")', "helder.app.os.Places.user()", "helder.app.os.Places.volumes()", 'helder.app.os.Store.open("sealed-test", "bin/test/seal")']);
+		equals(thrown, ['helder.app.os.Trash.move("$NOWHERE")', "helder.app.os.Places.user()", "helder.app.os.Places.volumes()", 'helder.web.storage.Storage.open("sealed-test", "bin/test/seal")']);
 		equals(seal.refused.length, 4);
 		equals(Seal.current, null);
 		equals(sys.FileSystem.exists("bin/test/seal/sealed-test.json"), false);

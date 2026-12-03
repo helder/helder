@@ -1,7 +1,9 @@
 package helder.app.asset;
 
+import helder.web.assets.Assets;
+
 import helder.app.asset.Asset.AssetError;
-import helder.app.view.graph.Node;
+import helder.core.graph.Node;
 
 // Assets loaded together, for a loading screen: what a screen needs before
 // it shows (its models, textures, fonts), the rest after.
@@ -20,12 +22,12 @@ import helder.app.view.graph.Node;
 // else, until then, the others' mean), its part the bytes received
 // (decoding after: a loaded asset's part is whole once it is ready). It
 // never goes back (a size learnt late would otherwise move it), and is 1
-// once all are ready. Tracked (progress(), done(), failed(): helder.app.view's
+// once all are ready. Tracked (progress(), done(), failed(): helder.view's
 // graph, read in markup, a memo or an effect) or not (fraction, ready,
 // error: the frame loop). The group is also a Reader of its progress
 // (read(): pending until all are here: a <Loading> boundary above it shows
 // its fallback meanwhile).
-class AssetGroup implements helder.app.view.graph.Read.Reader<Float> {
+class AssetGroup implements helder.core.graph.Read.Reader<Float> {
 	public final assets:Array<Asset<Dynamic>>;
 	// (untracked) all ready; the share loaded, from 0 to 1; the first failure
 	public var ready(default, null) = false;

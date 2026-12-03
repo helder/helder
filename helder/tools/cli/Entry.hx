@@ -89,33 +89,6 @@ class Entry {
 		return e;
 	}
 
-	// whether a root joins this build, by its library.json: a platform's
-	// for its targets only, one with "when" only when the program names one
-	// of those (scene's: helder.scene...); a root without one always
-	function joins(cp:String, t:String):Bool {
-		var m:Dynamic = try haxe.Json.parse(File.getContent('$cp/library.json')) catch (_:Dynamic) null;
-		if (m == null) return true;
-		var targets:Null<Array<String>> = m.targets, when:Null<Array<String>> = m.when;
-		if (targets != null && !Lambda.exists(targets, p -> t.startsWith(p))) return false;
-		return when == null || Lambda.exists(when, w -> named().contains(w));
-	}
-
-	// (the program's own files' text, helder's roots left out: what "when" looks for)
-	var text:Null<String> = null;
-	function named():String {
-		if (text != null) return text;
-		var own = [for (c in Roots.roots(helder)) FileSystem.fullPath(c)], b = new StringBuf();
-		function walk(d:String)
-			for (n in (try FileSystem.readDirectory(d) catch (_:Dynamic) [])) {
-				var p = '$d/$n';
-				if (n.startsWith(".") || n == "bin" || n == "node_modules" || own.contains(FileSystem.fullPath(p))) continue;
-				if (FileSystem.isDirectory(p)) walk(p) else if (~/\.(hx|tsx?|mts)$/.match(n)) b.add(File.getContent(p));
-			}
-		for (c in classPaths) if (!own.contains(FileSystem.fullPath(c))) walk(c);
-		if (typescript != null) b.add(File.getContent(typescript));
-		return text = b.toString();
-	}
-
 	// (a package.json's app name: its "helder": {"name"}, else its name, its scope left out)
 	static function packageName(pj:String):Null<String> {
 		var json:Dynamic = try haxe.Json.parse(File.getContent(pj)) catch (_:Dynamic) null;
@@ -227,6 +200,11 @@ class Entry {
 			if (own && h.main != null) main = h.main;
 			if (own && h.name != null) name = h.name;
 			if (h.defines != null) for (k in Reflect.fields(h.defines)) defines = defines.concat(["-D", '$k=${Reflect.field(h.defines, k)}']);
+			// (a TypeScript program's runtime groups beyond what it names, or kept out: helder.js.Groups' names)
+			if (own) for (k in ["include", "exclude"]) {
+				var groups:Null<Array<String>> = Reflect.field(h, k);
+				if (groups != null && groups.length > 0) defines = defines.concat(["-D", 'helder.$k=${groups.join(",")}']);
+			}
 		}
 		if (own) name ??= Path.withoutDirectory(Std.string(json.name ?? Path.withoutDirectory(FileSystem.fullPath(dir))));
 		if (FileSystem.exists('$dir/helder.hxml')) hxml = '$dir/helder.hxml';
@@ -251,13 +229,13 @@ class Entry {
 	function finish() {
 		manifest = Manifest.find(root);
 		if (manifest != null) config = Manifest.load(manifest) else deprecated = Manifest.legacy(config);
-		helder = Lambda.find(classPaths, c -> FileSystem.exists('$c/helder/app/dev/Hot.hx'));
+		helder = Lambda.find(classPaths, c -> FileSystem.exists('$c/helder/core/dev/Hot.hx'));
 		if (helder == null) {
 			// (the CLI's own checkout: bin/cli/helder; else HELDER_SRC, helder's
 			// own directory or a root of it, as a program built from it says)
 			var env = Sys.getEnv("HELDER_SRC");
-			var found = Roots.find(Path.directory(Sys.programPath()) + "/../..", "helder/app/dev/Hot.hx")
-				?? (env == null || env == "" ? null : Roots.find(Roots.home(env) ?? env, "helder/app/dev/Hot.hx"));
+			var found = Roots.find(Path.directory(Sys.programPath()) + "/../..", "helder/core/dev/Hot.hx")
+				?? (env == null || env == "" ? null : Roots.find(Roots.home(env) ?? env, "helder/core/dev/Hot.hx"));
 			if (found == null) throw "no helder library: add helder to package.json's dependencies";
 			helder = found;
 			for (c in Roots.roots(helder)) add(c);
@@ -289,7 +267,7 @@ class Entry {
 	public function args():Array<String> {
 		var out = [];
 		var t = target == "web" ? "wasm32-wasi" : target;
-		for (c in classPaths) if (joins(c, t)) out = out.concat(["-cp", c]);
+		for (c in classPaths) out = out.concat(["-cp", c]);
 		out = out.concat(["-main", main, "-D", 'hxmc.target=$t']).concat(Os.define(t));
 		if (target.startsWith("linux-")) out = out.concat(["-D", "hxmc.libc=glibc"]);
 		// (legacy exception handling: every browser with WebGPU has it, those with WebGL2 since 2021)

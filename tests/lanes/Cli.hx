@@ -9,7 +9,8 @@ using StringTools;
 
 class Cli {
 	public static final LANES:Array<Lane> = [
-		{name: "test", about: "every *.test.hx and *.test.ts, natively and as wasm32-wasi", run: helderTest},
+		{name: "unit", about: "the *.test.hx files natively, the slow ones left out: the local default (bun run test)", run: unit},
+		{name: "test", about: "every *.test.hx and *.test.ts, natively and as wasm32-wasi, the slow ones too (CI's)", run: helderTest},
 		{name: "fuzz", about: "the robustness properties soaked (FUZZ_SECONDS each, FUZZ_SEED), then helder's TypeScript against node (FUZZ_TS_SECONDS)", run: fuzz},
 		{name: "cli", about: "helder build, run, dev and devices", run: cli},
 		{name: "devtools", about: "the devtools protocol without a window", run: devtools},
@@ -17,31 +18,38 @@ class Cli {
 		{name: "typescript", about: "helder.js's programs against tsc and node", run: () -> run(NODE, ["tests/typescript/run.mjs"].concat(shardArgs()).concat(workerCount == null ? [] : ["--jobs", Std.string(workerCount)]))},
 		{name: "test262", about: "tc39's test262 through helder's frontend as JavaScript, natively (tests/test262: a pinned checkout, manifest.json the gate; args: parts of paths; --interp: through helder.js.eval, test/language too, manifest-interp.json the gate)", run: () -> run(NODE, ["tests/test262/run.mjs"].concat(Css.laneArgs))},
 		{name: "typescript-native", about: "helder/js's definitions where their systems are", run: () -> run(NODE, ["tests/typescript/native.mjs"])},
-		{name: "dev", about: "helder.app.dev.Hot and signals across a reload", run: dev},
+		{name: "dev", about: "helder.core.dev.Hot and signals across a reload", run: dev},
 		{name: "dev-host", about: "helder dev's host swapping shared libraries", run: devHost},
 		{name: "compiler-web", about: "helder's toolchain as wasm in a worker", run: compilerWeb},
-		{name: "libraries", about: "each library root's library.json against its code: the roots it uses (tests/libraries.mjs)", run: () -> run(NODE, ["tests/libraries.mjs"])}
+		{name: "libraries", about: "each library's index.ts re-exports its marked modules; the libraries each one uses, and their cycles (tests/libraries.mjs)", run: () -> run(NODE, ["tests/libraries.mjs"])}
 	];
 
 	// (the properties with a limit, each run FUZZ_SECONDS (20) natively from
 	// FUZZ_SEED (random: a failure says its seed); a case that hangs,
 	// crashes or blows up is left in bin/fuzz/properties)
 	static final FUZZ = ["tests/image/Fuzz.test.hx", "tests/pdf/Fuzz.test.hx", "tests/media/Fuzz.test.hx", "tests/text/Fuzz.test.hx",
-		"helder/engine/css/Css.test.hx", "helder/app/view/graph/AtomsModel.test.hx", "helder/engine/dom/Dom.test.hx",
+		"helder/engine/css/Css.test.hx", "helder/core/graph/AtomsModel.test.hx", "helder/engine/dom/Dom.test.hx",
 		"helder/engine/dom/XmlParser.test.hx", "helder/core/compress/Brotli.test.hx", "helder/engine/text/Woff.test.hx", "helder/engine/text/Colr.test.hx"];
 
 	static function fuzz() {
 		// (its own bin/fuzz: beside the test lane under -j, the two wrote one bin/test/src)
 		run(helderCli(), ["test"].concat(FUZZ).concat(["--target", "host", "--out", "bin/fuzz"]),
-			["HELDER_PROPERTY_SOAK" => Sys.getEnv("FUZZ_SECONDS") ?? "20", "HELDER_PROPERTY_SEED" => Sys.getEnv("FUZZ_SEED") ?? "random"]);
+			["HELDER_PROPERTY_SOAK" => Sys.getEnv("FUZZ_SECONDS") ?? "20", "HELDER_PROPERTY_SEED" => Sys.getEnv("FUZZ_SEED") ?? "random", "HELDER_SLOW" => "1"]);
 		// (helder's TypeScript against node: FUZZ_TS_SECONDS (300) of random
-		// programs, its findings shrunk and kept with the properties')
-		run(NODE, ["tests/typescript/fuzz/fuzz.mjs", "--seconds", Sys.getEnv("FUZZ_TS_SECONDS") ?? "300", "--out", "bin/fuzz/typescript",
+		// programs, its findings shrunk and kept with the properties'. One
+		// server: two grew to 7 and 9 GB in their cold builds and the CI
+		// runner's 16 GB ran out, the runner stopped (run 46958955663))
+		run(NODE, ["tests/typescript/fuzz/fuzz.mjs", "--seconds", Sys.getEnv("FUZZ_TS_SECONDS") ?? "300", "--jobs", "1", "--out", "bin/fuzz/typescript",
 			"--store", "bin/fuzz/properties"], ["HELDER_PROPERTY_SEED" => Sys.getEnv("FUZZ_SEED") ?? "random"]);
 	}
 
 	static function helderTest() {
-		run(helderCli(), ["test", "--target", "all"]);
+		run(helderCli(), ["test", "--target", "all"], ["HELDER_SLOW" => "1"]);
+	}
+
+	// (a local run: no wasm build, no TypeScript build, no test that takes seconds)
+	static function unit() {
+		run(helderCli(), ["test", "--target", "host", "--haxe"]);
 	}
 
 	// (the project: tests/cli/project copied, helder in its node_modules as a
@@ -216,6 +224,8 @@ class Cli {
 			var args = 'tests/os/dev/dev-host.mjs node_modules/.bin/haxe bin/dev-host/$t $t';
 			if (HOST.startsWith("linux-")) shell('$XVFB -a -s "-screen 0 640x480x24" $NODE $args') else run(NODE, args.split(" "));
 		}
+		// (macOS: helder dev's hello world in a window, each edit timed to the frame presented)
+		if (HOST.startsWith("macos-")) run(NODE, ["tests/cli/window.mjs", helderCli(), "bin/cli/dev-window"]);
 	}
 
 	static function compilerWeb() {

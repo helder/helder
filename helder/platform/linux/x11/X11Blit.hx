@@ -1,6 +1,6 @@
 package helder.platform.linux.x11;
 
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.app.os.Swizzle;
 import helder.platform.linux.x11.Xlib;
 import hxmc.unsafe.*;
@@ -124,7 +124,12 @@ class X11Blit {
 }
 
 // System V shared memory (IPC_PRIVATE, IPC_CREAT | 0600; IPC_RMID)
-@:hxmc.c @:hxmc.lib("libc.so.6") extern class Shm {
+// (glibc's by name in its dynamic mode, else the system's C library: a build naming no
+// system types this on macOS too, where libc.so.6 is none and a library asking for it does not load)
+#if (hxmc.libc == "glibc")
+@:hxmc.lib("libc.so.6")
+#end
+@:hxmc.c extern class Shm {
 	static function shmget(key:Int, size:Int64, flags:Int):Int;
 	static function shmat(id:Int, addr:Ptr, flags:Int):Ptr;
 	static function shmdt(addr:Ptr):Int;

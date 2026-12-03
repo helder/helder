@@ -1,6 +1,6 @@
 import helder.scene.view.Scene.*;
 import helder.app.ui.UiWindow;
-import helder.app.view.*;
+import helder.view.*;
 
 // A <Scene> in a window's document (the 3d lane's, headless): a lit box
 // drawn in its <canvas>, the frame read back, the box's pixel lit, the

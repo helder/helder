@@ -31,6 +31,7 @@ import helder.platform.android.Http.AndroidSocket;
 //     var m; while ((m = ws.receive()) != null) ws.send("echo " + m);
 //     null;
 //   });
+@:typescript
 class WebSocket {
 	public var closed(default, null) = false;
 

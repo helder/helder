@@ -69,7 +69,12 @@ class Xkb {
 }
 
 // the C library's calls for shared memory and waiting
-@:hxmc.c @:hxmc.lib("libc.so.6") extern class WlLibc {
+// (glibc's by name in its dynamic mode, else the system's C library: a build naming no
+// system types this on macOS too, where libc.so.6 is none and a library asking for it does not load)
+#if (hxmc.libc == "glibc")
+@:hxmc.lib("libc.so.6")
+#end
+@:hxmc.c extern class WlLibc {
 	static function memfd_create(name:Ptr, flags:Int):Int;
 	static function ftruncate(fd:Int, size:Int64):Int;
 	@:hxmc.fast static function mmap(addr:Ptr, size:Int64, prot:Int, flags:Int, fd:Int, offset:Int64):Ptr;

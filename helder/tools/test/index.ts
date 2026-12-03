@@ -21,7 +21,11 @@
 // `snapshot` checks a string, or a value shown, against the file's
 // `.snap` beside it (Foo.test.ts's Foo.test.snap; `helder test -u`
 // rewrites it).
-import {Script, Entry, UiScript, PropertyScript, Choices as Draws} from '../index.helder'
+import {Script} from './Script.hx';
+import {Entry} from './Runner.hx';
+import {UiScript} from './UiScript.hx';
+import {PropertyScript} from './PropertyScript.hx';
+import {Choices as Draws} from './Choices.hx';
 import type {Page} from 'helder/engine';
 
 export type { Entry };

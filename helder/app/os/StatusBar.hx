@@ -1,5 +1,6 @@
 package helder.app.os;
 
+import helder.web.Preferences;
 #if (target.name == "hxmc")
 import hxmc.Platform;
 #end
@@ -45,9 +46,9 @@ class StatusBar {
 		if (Platform.target() >= 9) {
 			if (current == Auto && !following) {
 				following = true;
-				helder.app.view.graph.Graph.root(_ -> helder.app.view.graph.Graph.effect(() -> Settings.dark(), _ -> if (current == Auto) apply()));
+				helder.core.graph.Graph.root(_ -> helder.core.graph.Graph.effect(() -> Preferences.dark(), _ -> if (current == Auto) apply()));
 			}
-			helder.platform.android.AndroidStatusBar.set(current == Light || (current == Auto && Settings.dark.peek()), hide);
+			helder.platform.android.AndroidStatusBar.set(current == Light || (current == Auto && Preferences.dark.peek()), hide);
 		}
 		#end
 		#end

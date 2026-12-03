@@ -1,6 +1,6 @@
 import helder.scene.World;
 import helder.scene.view.SceneRenderer;
-import helder.app.view.*;
+import helder.view.*;
 
 // SceneRenderer's tags take their factories' options by name (@:props:
 // SceneProps): a prop an element does not take must not compile.

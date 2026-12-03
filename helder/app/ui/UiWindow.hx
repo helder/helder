@@ -18,9 +18,9 @@ import helder.core.Color;
 import helder.gfx.ColorTarget.ClearValue;
 import helder.core.math.Vec4;
 import helder.app.os.App;
-import helder.app.os.Event as OsEvent;
-import helder.app.view.graph.Graph;
-import helder.app.view.Render;
+import helder.core.input.Event as OsEvent;
+import helder.core.graph.Graph;
+import helder.view.Render;
 import hxmc.Platform;
 import hxmc.unsafe.*;
 
@@ -93,7 +93,7 @@ class UiWindow {
 	// desktop's a mouse or trackpad; the system's accessibility settings)
 	static function prefs():helder.engine.css.CssMedia.CssMediaPrefs {
 		var touch = Platform.os() == 1 && Platform.apple() >= 1 || Platform.target() >= 9;
-		var s = helder.app.os.Settings;
+		var s = helder.web.Preferences;
 		return {
 			pointer: touch ? "coarse" : "fine",
 			anyPointer: touch ? "coarse" : "fine",
@@ -171,14 +171,30 @@ class UiWindow {
 		}
 		#end
 		page.clipboard = new SystemClipboard(window);
-		window.dark = page.dark = helder.app.os.Settings.dark.peek();
+		window.dark = page.dark = helder.web.Preferences.dark.peek();
 		page.prefs = prefs();
 		// (the settings followed: each window's media queries asked again when they change)
 		if (windows.length == 0 && !following) {
 			following = true;
-			helder.app.os.Settings.changed.push(() -> for (w in windows) w.page.prefs = prefs());
+			helder.web.Preferences.changed.push(() -> for (w in windows) w.page.prefs = prefs());
 		}
 		windows.push(this);
+		#if (hxmc.dev && !helder.headless)
+		// (the devtools' Ui.capture {file}: the first window's pixels as shown, RGBA8 after its width and height, u32 LE each)
+		if (windows.length == 1) helder.core.dev.Agent.method("Ui.capture", p -> {
+			var w = windows.length == 0 ? null : windows[0];
+			var c = w == null ? null : #if !helder.soft w.device != null ? w.device.readShown() : #end null;
+			if (c == null) return null;
+			var head = haxe.io.Bytes.alloc(8);
+			head.setInt32(0, c.width);
+			head.setInt32(4, c.height);
+			var b = new haxe.io.BytesBuffer();
+			b.add(head);
+			b.add(c.pixels);
+			sys.io.File.saveBytes(p.file, b.getBytes());
+			return {width: c.width, height: c.height};
+		});
+		#end
 		#if helder.headless
 		// (a headless run: the events and clock the run's virtual time)
 		Page.now = () -> helder.core.async.Time.now;
@@ -219,7 +235,7 @@ class UiWindow {
 	// there is something new to draw
 	public function needsFrame():Bool {
 		var now = #if helder.headless helder.core.async.Time.now #else haxe.Timer.stamp() #end;
-		return redraw || page.needsFrame || Clock.active || ScreenContext.main.nextTimer() <= now || capture != null || window.width != drawnW
+		return redraw || page.needsFrame || page.mutated() || Clock.active || ScreenContext.main.nextTimer() <= now || capture != null || window.width != drawnW
 			|| window.height != drawnH || window.scale != drawnScale || (Page.accessEpoch != accessSent && accessListening()) #if (!helder.headless && !helder.soft && hxmc.target != "wasm32-wasi") || compositor != null && compositor.moving() #end;
 	}
 
@@ -297,7 +313,7 @@ class UiWindow {
 	function syncScroll() {
 		if (scrolls == null && !scrollsMade) {
 			scrollsMade = true;
-			scrolls = helder.engine.ui.scroll.NativeScroll.NativeScrolls.make(window, page);
+			scrolls = NativeScrolls.make(window, page);
 		}
 		if (scrolls != null) scrolls.update();
 	}
@@ -309,7 +325,7 @@ class UiWindow {
 	inline function textInput()
 		texts.send(window, page, scale);
 
-	final texts = new helder.engine.ui.text.TextInput();
+	final texts = new helder.app.ui.TextInput();
 
 	var filled = 0;
 
@@ -318,7 +334,7 @@ class UiWindow {
 
 	#if (helder.headless || helder.soft)
 	#if !helder.soft
-	static function gpu(surface:helder.app.os.Surface, antialias:Bool):Null<Device>
+	static function gpu(surface:helder.gfx.Surface, antialias:Bool):Null<Device>
 		return try Device.create(surface, {antialias: antialias, thread: true}) catch (e:Dynamic) {
 			Sys.println('helder: no GPU device ($e): drawn on the CPU');
 			null;
@@ -507,6 +523,8 @@ class UiWindow {
 			for (w in windows)
 				if (w.device != null) w.device.settle();
 			#end
+			// (dev builds: whether this turn presented a frame, settled above: a patch is shown at one, Literals)
+			#if hxmc.dev helder.core.dev.Hot.drawn = drew; #end
 			if (!drew) App.wait(idleWait);
 		}, e -> for (w in windows.copy()) if (w.window == e.window) w.handle(e));
 	}

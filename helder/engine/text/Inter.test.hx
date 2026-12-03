@@ -6,7 +6,7 @@ import helder.tools.test.Test;
 // adds): one variable face whose weights are instances
 function tests() {
 	describe("Inter", () -> {
-		var f = FontFile.parse(helder.app.asset.Embed.bytes("helder/engine/text/fonts/Inter.ttf"));
+		var f = FontFile.parse(helder.core.Embed.bytes("helder/engine/text/fonts/Inter.ttf"));
 		test("one family, its weight an axis", () -> {
 			equals(f.family, "Inter");
 			equals([for (a in f.axes) a.tag], ["wght"]);

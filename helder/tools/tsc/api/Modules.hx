@@ -8,20 +8,20 @@ import haxe.macro.Type;
 // helder's TypeScript modules as Haxe declares them: a module is a class
 // (its package's `TypeScript`) whose metadata names what it exports:
 //
-//   @:typescript("helder/app/view", "index.d.ts")          // the module, its declarations' file (beside the class)
-//   @:typescript.classes(helder.app.view.Render, ...)        // classes: their public members (those marked
+//   @:typescript("helder/view", "index.d.ts")          // the module, its declarations' file (beside the class)
+//   @:typescript.classes(helder.view.Render, ...)        // classes: their public members (those marked
 //                                                        // @:typescript when some are), @:noCompletion ones aside
 //   @:typescript.packages(helder.engine.ui.nav, ...)            // every public class of a package (its directory's
 //                                                        // modules, tests and stories aside): what is added to
 //                                                        // it is the program's too; @:typescript.hide on a
 //                                                        // class, or @:noCompletion, leaves it out
-//   @:typescript.functions(signal = helder.app.view.graph.Graph.signalValue, ...)
+//   @:typescript.functions(signal = helder.core.graph.Graph.signalValue, ...)
 //                                                        // a class's static as a function of the module
 //                                                        // (a declared class's capitalised statics, its
 //                                                        // components, are its module's by their names)
 //   @:typescript.internal(Name, ...)                  // local classes retained for aliases and signatures
-//   @:typescript.types(helder.app.view.graph.Signal, ...)   // abstracts (interfaces, unions) and opaque classes
-//   @:typescript.imports("helder/app/view")                  // modules whose types it names
+//   @:typescript.types(helder.core.graph.Signal, ...)   // abstracts (interfaces, unions) and opaque classes
+//   @:typescript.imports("helder/view")                  // modules whose types it names
 //   @:typescript.references("imports.d.ts")              // files beside it it references (ambient modules)
 //   @:typescript.jsx(neutral)                            // its part of JSX: the neutral elements (ui's events)
 //   @:typescript.renderers(helder.web.StaticRenderer)    // renderers its markup reaches its types do not name
@@ -100,7 +100,7 @@ class Modules {
 		for (e in metaParams(c, ":typescript.jsx"))
 			mod.jsx.push(haxe.macro.ExprTools.toString(e));
 		for (e in metaParams(c, ":typescript.renderers"))
-			mod.renderers.push(helder.app.view.HostMacro.resolve(e));
+			mod.renderers.push(helder.view.HostMacro.resolve(e));
 		api.modules.push(mod);
 		return mod;
 	}
@@ -212,10 +212,10 @@ class Api {
 	public function renderers(?more:Array<String>):Array<String> {
 		var out:Array<String> = [];
 		function add(r:Null<String>)
-			if (r != null && r != helder.app.view.MarkupMacro.ROOT && out.indexOf(r) < 0) out.push(r);
+			if (r != null && r != helder.view.MarkupMacro.ROOT && out.indexOf(r) < 0) out.push(r);
 		var t = new Manifest.Types();
 		for (c in classes) {
-			add(helder.app.view.HostMacro.rendered(TInst(c.ref, [])));
+			add(helder.view.HostMacro.rendered(TInst(c.ref, [])));
 			for (f in c.statics.concat(c.members))
 				t.of(f.type);
 			if (c.ctor != null) t.of(c.ctor.type);
@@ -230,7 +230,7 @@ class Api {
 }
 
 class ApiModule {
-	// its specifier ("helder/app/view"), its declarations' file name and directory, its declaration class
+	// its specifier ("helder/view"), its declarations' file name and directory, its declaration class
 	public final name:String;
 	public final file:String;
 	public final decl:String;

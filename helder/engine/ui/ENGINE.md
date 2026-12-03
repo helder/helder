@@ -57,13 +57,12 @@ ones (gestures over Pointer Events).
 directly, no PRs, no waiting on CI; local lanes are the gate. Tests are
 WPT, unit tests and property tests. Cleanup is part of every step: what
 the new shape makes redundant is deleted, not kept beside it. **The local gate**
-(2026-12-01): before every push the build of what changed, unit tests
-(host and wasm), ui, ui-web and size; the css lane when helder.engine.css or
-tests/css change or move; css-reftests when engine code changes (css,
-dom, layout, text), not for a move; the typescript lane is CI's (locally
-the frontend built and the declarations lane), except for a change to the
-TypeScript mapping itself. No second run after a rebase that conflicts
-with nothing and brings no change to the files pushed. A CI failure
+(2026-12-03, the user's): `bun run test` alone, the unit lane: every
+*.test.hx natively, no wasm, no TypeScript test build, the tests marked
+slow left out (about 30 s warm). Everything else is CI's: the wasm and
+TypeScript unit tests and the slow ones (the test lane, HELDER_SLOW=1),
+the typescript, ui, css, css-reftests, size, platform and browser lanes;
+WPT and test262 join the lanes later. A CI failure
 found later is fixed in a follow-up commit. **macOS
 first:** Windows, Linux, the web (wasm) and mobile are finished on those
 platforms later. **Examples, the site and the docs are the user's**, built
@@ -307,11 +306,12 @@ its own classpath and manifest, linked by what a program imports.
 
 | Library | Holds | On |
 |---|---|---|
-| core | async and streams, codecs (Deflate, Inflate, Brotli: one small lib shared by text, image, pack, pdf), math (Vec, Mat, Quat; gfx and ui use it), the one Color and the one Bitmap | nothing |
+| core | async and streams, codecs (Deflate, Inflate, Brotli: one small lib shared by text, image, pack, pdf), math (Vec, Mat, Quat; gfx and ui use it), the one Color and the one Bitmap; the signal graph (core.graph), the dev reload (core.dev), input and geometry values (core.input, core.geom), Now, Random, Seal, Idle | nothing |
 | web | the web's non-DOM APIs: `fetch`, `Request`, `Response`, `Headers`, `AbortController`, `WebSocket`, `URL`, streams, `TextEncoder`, `crypto.subtle`, `Worker` and `MessageChannel` (over jobs), `CompressionStream`, image decoding and WebCodecs, Web Audio | core |
 | gfx | the GPU API shaped as WebGPU (`GPUDevice`…) over Metal, D3D11, GL, WebGPU and soft; WGSL translated per backend, the shaders-in-Haxe path kept | core |
-| engine | dom, css, text (shaping, layout, fonts), layout (box, flow), paint (Painter, with the CPU, GPU and browser-canvas backends; Canvas 2D the web face over it), layers and the compositor, scroll, access, controls, World | core, gfx, web |
-| app | the window and the page host, `navigator`'s features, view (JSX and signals), the hot-reload API, small helder APIs where the web stops (menus, tray, keymaps, gestures, system materials) | engine |
+| view | the framework: markup (JSX) compiled per renderer, control flow, the runtime, the renderer contract (Renders), live literals; knows no DOM | core |
+| engine | dom, css, text (shaping, layout, fonts), layout (box, flow), paint (Painter, with the CPU, GPU and browser-canvas backends; Canvas 2D the web face over it), layers and the compositor, scroll, access, controls, World; HtmlRenderer, view's DOM renderer | core, gfx, web, view |
+| app | the window and the page host, small helder APIs where the web stops (menus, tray, keymaps, gestures, system materials) | engine, view |
 | pdf | reading and writing (the writer a Painter backend: canvas/doc moves here) | engine, web |
 | js | the TypeScript runtime (JavaScript's built-ins), linked by use through World | core, web |
 | platform/\<target\> | every implementation for that target: apple, windows, linux, android, web, headless | the libraries it implements |
@@ -319,6 +319,21 @@ its own classpath and manifest, linked by what a program imports.
 
 Open: dom in engine (layout reads it directly; a non-UI program carries
 no DOM) or in web; the app library's name.
+
+**view (2026-12-03, the user's):** helder's own view is the UI framework;
+React, Solid and Vite are not supported for now (a bundler's output has
+no types for the AOT compiler, and keeping them through each framework's
+compiler is more plumbing than it earns). view sits on core alone, as
+React does on no DOM: engine implements its renderer contract
+(HtmlRenderer, the DOM's `@:rendered`), scene its own (SceneRenderer).
+Renderers mix through boundary components: `<Scene>` in DOM markup makes
+a `<canvas>` and renders its children with the scene's renderer, one
+graph and one owner tree across. Later, the other way: DOM inside a 3D
+world (a scene node hosting a DOM subtree at its projected place, as a
+`<canvas>`'s children are now allowed to be), also a scene component.
+TypeScript's default renderer for markup whose types name none (lowercase
+TSX is HTML) is the compiler's (`@:typescript.markup`,
+helder.tools.tsc.api.Libraries.MARKUP), not view's.
 
 **Platform code:** all of a target's implementations together in
 `platform/<target>` (window and events, http, crypto, text, scroll,
@@ -578,10 +593,15 @@ Entropy to helder.web.crypto, Android's permission names to
 helder.app.os.Permissions. Null safety runs where HELDER_NULL_SAFETY is set
 (tests/Run.hx sets it), not in users' builds. Red already at d835bdc58,
 before the restructure: the 3d lane's khrclearcoat, pack's Counter dex
-(classes.json without dex), dev-host's dylib (it asks for libc.so.6 on
-macOS), dev's web build, cli's "an edit while building" (timing);
-compiler-web, red since examples/ went, builds fixtures of its own now
-(tests/compiler-web: todo, ts-todo). Found by a property since, not the
+(classes.json without dex); compiler-web, red since examples/ went, builds fixtures of its own now
+(tests/compiler-web: todo, ts-todo). Green since 2026-12-02: dev-host's
+dylib (it asked for libc.so.6 on macOS: Linux's externs named it outside
+glibc's mode, a36cfea9d); cli's "an edit while building" and native-nohost's
+"broken: the last good build keeps running" (not timing: macOS killed a
+program whose executable a build renamed away as it started, b49c99b7e; a
+second hand-over asked during the first, 2c854ac3b; a reload's time taken
+by the next build's, 1bd90779b); dev's web build (green in the cli lane at
+1bd90779b, no commit of these aimed at it). Found by a property since, not the
 restructure's (the files byte for byte as they were): Encoders.test.hx's
 "jpeg: a smooth image decoded back within a tolerance" fails for a 1x2
 image at quality 65 (rgba 000000ff000016ff), 4.33 off on average where 4
@@ -606,7 +626,7 @@ root only for its targets and scene only when the program names it. The
 rest join every build while the libraries reach each other: today engine
 and app use each other (helder.app.os, view and asset from engine, Page
 from app), gfx uses app's helder.app.os (windows, surfaces), core's Loop app's
-helder.app.view, web's Image engine's canvas and ui; the web shape (os's
+helder.view, web's Image engine's canvas and ui; the web shape (os's
 neutral APIs where the web has them, its bindings in platform) untangles
 them, and the check shows each cycle gone.
 
@@ -697,17 +717,26 @@ script object an object, kept on it), not written member by member as
 `@:world.links("<group>")`, installed where needed (compiled TypeScript:
 by the names a program spells, `Features`; an interpreter: all, or a
 build's `include`). Groups nest and split by size (`canvas`, `css`,
-`css.tables`, `navigator.geolocation`), listed in one place. Still to
-come: a typed path (a lib.dom interface's symbol mapped to the helder
-class implementing it: direct calls, an unchecked cast checked at the
-boundary), World's report on every build following hxmc's reach (a
-TypeScript program's report today counts Seed.main's keep-everything
-list: `canvas` listed where hxmc links none) with each group's why,
-`include`/`exclude` overrides, a runtime error naming a group not linked,
-then `Nodes.hx`'s bindings generated one interface at a time. First
+`css.tables`, `navigator.geolocation`), listed in one place. First
 group: `canvas` (the element's width, height, getContext, toDataURL;
 CanvasRenderingContext2D, Path2D, ImageData, DOMMatrix, CanvasGradient,
 CanvasPattern, TextMetrics).
+
+**Groups, done (2026-12-02).** One list, `helder/js/Groups.hx`: each
+group's dotted name (`dom`, `dom.frames`, `dom.open`, `clipboard`,
+`canvas`, `regexp`, `promise`...), its installer and the names that need
+it; the frontend's Features reads it. Every TypeScript build reports the
+groups it installs with each one's first reason (`canvas (getContext,
+src/main.ts:4)`), and what of the engine it links as hxmc's reach keeps
+it (`helder.tools.tsc.Linked`: the reach run once more after the
+lowering, about 35 ms; World's line counted Seed.main's every installer).
+package.json's `"helder": {"include", "exclude"}` adds a group or keeps
+one out (its dotted parts too); a name a program spells of a group kept
+out is a warning at its line. Still to come: a typed path (a lib.dom
+interface's symbol mapped to the helder class implementing it: direct
+calls, an unchecked cast checked at the boundary); a runtime error naming
+the group of a name a script reaches by a computed name when it is not
+installed; then `Nodes.hx`'s bindings generated one interface at a time.
 
 **One tree, helder/ (2026-12-02, the user's).** Every library is a folder
 of one top-level `helder/`: `helder/core`, `web`, `gfx`, `engine`, `app`,
@@ -745,14 +774,51 @@ in pieces: Roots, TestCommand's project, Page, DevCommand, Libraries, the
 web compiler's bundle, run.mjs's list of the CLI's sources, SoftShaders,
 the test pages' package paths (page-imports.mjs, web.mjs), stamp.mjs, the
 libraries and imports checks, null safety's list, markup's callee
-(`helder.app.view.View.literal`), two reject tests' columns, and the
+(`helder.view.View.literal`), two reject tests' columns, and the
 marker length in `Assets.key`. Two of the three TypeScript reds
 of CI run 46882145818 are fixed with it:
 - The TS test runner is now `helder/tools/test/Script.hx`.
 - `property.test.ts`'s `bool` comes from helder/test again.
 
-Still to come: step 1 (an `index.ts` per library, no `library.json` or
-`index.helder`).
+**Step 1, an `index.ts` per library: done (2026-12-02).** There is no
+`library.json` and no `index.helder` any more. Each library's `index.ts`
+re-exports its Haxe modules one line each (`export * from './os/App.hx';`;
+core, gfx, js, scene and the test library name what they take from each
+module), and package.json's exports all point at an `index.ts`.
+
+- **Declarations are per module.** Each module's declaration class is
+  `helder.lib.hx.<module>` (helder.tools.tsc.api.Libraries), written into
+  helder's cache as `helder_<path>.d.ts`. Generator makes them for every
+  module with a `@:typescript` line and for what an `index.ts` re-exports
+  unmarked (web's http package). A build lays all of helder's over their
+  `.hx` files at once (HaxeModules), and the content mapper answers from
+  the same files. A program's own declarations name helder's types through
+  the library's package (`helder/gfx`).
+- **The checkout's own `tsconfig.json`** (it extends `helder/js/tsconfig.json`)
+  includes every library's `index.ts` and `examples/`. An editor, or
+  `tsc -p . --runExternalCode`, checks all of helder's declarations through
+  the content mapper, the `.hx` modules as TypeScript source, so an error
+  in one points at its `.hx`. The typescript lane's editor check runs it
+  (it found `strings`, `render` and `MaterialShader`'s hand-written types
+  naming another module's type without importing it).
+- **`@:typescript.internal`:** a module declared for the signatures that
+  name it, re-exported by no library (core's `Job`, gfx's Haxe `Shader`).
+- **Known gap:** web's http package, exported as unmarked modules (all
+  that is public), failed compiler-web's check after a failed one in the
+  same warm compiler (`Type not found : helder.web.async.http._Http.Http`,
+  a private pack the module does not have); its types are marked
+  `@:typescript` now, as the rest of helder's are. A program's own unmarked
+  `.hx` module may meet the same in a warm compiler; the cause is not found.
+- **What `library.json` held:**
+  - `targets` and `when` did nothing after the rename (one class path,
+    platform code under `#if`, scene linked by use), so Entry's check is
+    gone;
+  - JSX's namespace is declared beside `Read` (`@:typescript.jsx(base)`,
+    with `ReadFrom`), and the renderers sit on `View`;
+  - app's asset import types are a reference in its `index.ts`;
+  - `uses` is a report: the libraries lane prints each library's uses and
+    the cycles, and fails when a marked module is not re-exported by its
+    library's `index.ts` (tests/libraries.mjs).
 
 **Moving work from before the rename.** The script reads the old tree's
 folders, so it runs in a checkout from before the rename. It is
@@ -821,7 +887,7 @@ Then gfx as WebGPU, after a research pass; WebGL left open.
   menus, tray and dock, global shortcuts, native backdrops, gestures over
   Pointer Events, actions and keymaps over keyboard events.
 - **Devtools as the Chrome DevTools Protocol (CDP)**, replacing helder's
-  own devtools protocol (helder.app.dev.Agent, cli/Devtools.hx: JSON-RPC in
+  own devtools protocol (helder.core.dev.Agent, cli/Devtools.hx: JSON-RPC in
   its own domains, Runtime, Log, Frame and Ui), so Chrome's DevTools
   inspect and debug a helder app. The relay and the domain model stay;
   the methods become CDP's: `Target` and `Page` lifecycle (windows as

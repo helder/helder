@@ -7,7 +7,7 @@ import helder.gfx.d3d11.D3D11;
 import helder.gfx.d3d11.DComp;
 import helder.platform.windows.Com;
 import helder.platform.windows.Com.IUnknown;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import hxmc.unsafe.*;
 
 // The Direct3D 11 back end (Windows): a device and its immediate context,
@@ -265,13 +265,13 @@ class D3D11Backend {
 		compose = false;
 		#if hxmc.dev_host
 		// (the host keeps the swap chain, not a composition of this build's)
-		if (helder.app.dev.Hosted.hosted()) composed = false;
+		if (helder.core.dev.Hosted.hosted()) composed = false;
 		// (hxmc dev's host: the device, its context and the window's swap chain as the last build left them)
-		var keptDevice = surface.kind == Win32 && helder.app.dev.Hosted.hosted() ? helder.app.dev.Hosted.get(helder.app.dev.Hosted.D3D_DEVICE) : Ptr.nil();
+		var keptDevice = surface.kind == Win32 && helder.core.dev.Hosted.hosted() ? helder.core.dev.Hosted.get(helder.core.dev.Hosted.D3D_DEVICE) : Ptr.nil();
 		if (!keptDevice.isNull()) {
 			device = keptDevice;
-			context = helder.app.dev.Hosted.get(helder.app.dev.Hosted.D3D_CONTEXT);
-			swapChain = helder.app.dev.Hosted.get(helder.app.dev.Hosted.D3D_SWAP_CHAIN);
+			context = helder.core.dev.Hosted.get(helder.core.dev.Hosted.D3D_CONTEXT);
+			swapChain = helder.core.dev.Hosted.get(helder.core.dev.Hosted.D3D_SWAP_CHAIN);
 			paced();
 			shaderModel = ID3D11Device.GetFeatureLevel(device) >= D3D.FEATURE_LEVEL_11_0 ? "_5_0" : "_4_0";
 			if (Sys.getEnv("HXMC_GFX_D3D11_NO_OFFSETS") != "1") offsetting();
@@ -299,10 +299,10 @@ class D3D11Backend {
 		if (surface.kind == Win32) {
 			createSwapChain(composed);
 			#if hxmc.dev_host
-			if (helder.app.dev.Hosted.hosted()) {
-				helder.app.dev.Hosted.set(helder.app.dev.Hosted.D3D_DEVICE, device);
-				helder.app.dev.Hosted.set(helder.app.dev.Hosted.D3D_CONTEXT, context);
-				helder.app.dev.Hosted.set(helder.app.dev.Hosted.D3D_SWAP_CHAIN, swapChain);
+			if (helder.core.dev.Hosted.hosted()) {
+				helder.core.dev.Hosted.set(helder.core.dev.Hosted.D3D_DEVICE, device);
+				helder.core.dev.Hosted.set(helder.core.dev.Hosted.D3D_CONTEXT, context);
+				helder.core.dev.Hosted.set(helder.core.dev.Hosted.D3D_SWAP_CHAIN, swapChain);
 			}
 			#end
 		} else {
@@ -554,8 +554,8 @@ class D3D11Backend {
 		var factory = scratch.value;
 		// (made on the window's thread, the main one where the program has its
 		// own: DXGI may send the window messages as it hooks it, which a
-		// thread waiting for the program would not serve: helder.app.os.OsThread)
-		hr = helder.app.os.OsThread.get(() -> Arena.scopedValue(a -> {
+		// thread waiting for the program would not serve: helder.core.async.OsThread)
+		hr = helder.core.async.OsThread.get(() -> Arena.scopedValue(a -> {
 			var d = a.make(DXGI_SWAP_CHAIN_DESC1);
 			d.value.Width = width;
 			d.value.Height = height;
@@ -1647,7 +1647,7 @@ class D3D11Backend {
 		Com.release(target);
 		#if hxmc.dev_host
 		// (handing over: the swap chain, the context and the device left to the next build)
-		var keep = helder.app.dev.Hosted.handingOver && helder.app.dev.Hosted.get(helder.app.dev.Hosted.D3D_DEVICE) == device;
+		var keep = helder.core.dev.Hosted.handingOver && helder.core.dev.Hosted.get(helder.core.dev.Hosted.D3D_DEVICE) == device;
 		if (!latency.isNull()) hxmc.unsafe.Win32.CloseHandle(latency);
 		if (!keep) {
 			if (composition != null) composition.dispose();

@@ -21,11 +21,11 @@ function tests() {
 			}, {limit: 30, memory: 32}));
 		case _:
 			#if (helder.os == "macos" || helder.os == "linux")
-			test("cases that allocate and drop pass a small budget", () -> {
+			slow("cases that allocate and drop pass a small budget", () -> {
 				var r = rerun("churn");
 				equals(r.code, 0, r.out);
 			}).timeout(60);
-			test("a case that keeps memory ends the process, saying so", () -> {
+			slow("a case that keeps memory ends the process, saying so", () -> {
 				var r = rerun("grow");
 				equals(r.code, 3, r.out);
 				assert(~/(kept|rose) \d+ MB/.match(r.out), r.out);

@@ -3,8 +3,8 @@ package helder.gfx.soft;
 import helder.core.math.Vec4;
 
 import haxe.io.Bytes;
-import helder.app.os.Blit;
-import helder.app.os.Surface;
+import helder.gfx.Blit;
+import helder.gfx.Surface;
 import hxmc.I64;
 import hxmc.unsafe.BytesPtr;
 import hxmc.unsafe.LibC;
@@ -24,7 +24,7 @@ import hxmc.unsafe.Ptr;
 // (Raster), then resolves a multisampled target. Uniform blocks are copied
 // when set and textures bound by their records, so later changes do not
 // reach draws already made. A window's frame is shown by the system's own
-// path (helder.app.os.Blit), where it changed. Compute stages run 4
+// path (helder.gfx.Blit), where it changed. Compute stages run 4
 // invocations a call (their CPU form's lanes), their workgroups in chunks
 // on the same threads (those with atomics on the calling thread). No
 // shared textures.
@@ -823,7 +823,7 @@ class SoftBackend {
 
 	public function endFrame() {
 		if (inPass) endPass();
-		// (a window's frame shown by the system's own path: helder.app.os.Blit;
+		// (a window's frame shown by the system's own path: helder.gfx.Blit;
 		// none headless, nor in a static Linux build, which has no windows)
 		#if !(helder.headless || (helder.os == "linux" && hxmc.libc != "glibc"))
 		if (frameTarget == 0 && surface.kind != Headless) Blit.present(surface, SoftTexture.at(frameColor, 0, 0), width, height, damage);

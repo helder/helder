@@ -266,6 +266,10 @@ class Seed {
 
 	public static function libInstallWebGlobals():Void Builtins.installWebGlobals();
 
+	public static function libInstallNavigator():Void Builtins.installNavigator();
+
+	public static function libInstallStorage():Void Builtins.installStorage();
+
 	public static function libInstallAll():Void Builtins.installAll();
 
 	// eval and Function: source compiled and run when the program runs
@@ -672,6 +676,8 @@ class Seed {
 		libInstallProxy();
 		libInstallReflect();
 		libInstallWebGlobals();
+		libInstallNavigator();
+		libInstallStorage();
 		libInstallAll();
 		#if helder.eval
 		libInstallEval();

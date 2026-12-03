@@ -4,7 +4,6 @@ import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import { takeShard } from '../shard.mjs';
-import { take, jobs as slots, HELD } from '../../helder/tools/cli/slots.mjs';
 import { cps } from '../../helder/tools/cli/roots.mjs';
 const helderCps = cps(process.cwd());
 // The TypeScript frontend's checks (bun run test typescript): every program
@@ -12,8 +11,7 @@ const helderCps = cps(process.cwd());
 // helder's compiler natively and as wasm32-wasi, their outputs compared; standards/
 // throw on a mismatch themselves; reject/ must fail with a diagnostic.
 // --shard i/n selects this machine's work. --jobs sets its local worker count
-// (by default the machine's job slots', at most 4: helder/tools/cli/slots.mjs);
-// each build and run takes a slot.
+// (by default the cores', at most 4).
 // (UTC, as CI's machines: node, the oracle, writes local times in the
 // machine's zone, a WASI program in UTC)
 process.env.TZ='UTC';
@@ -22,7 +20,7 @@ const args=process.argv.slice(2);
 const cssOnly = args[0] === '--css-modules'
 if (cssOnly) args.shift()
 const [partI,partN]=takeShard(args);
-const jobs=args[0]==='--jobs' ? Number(args[1]) : Math.max(1,Math.min(4,slots()||os.availableParallelism()));
+const jobs=args[0]==='--jobs' ? Number(args[1]) : Math.max(1,Math.min(4,os.availableParallelism()));
 if((args.length && (args[0]!=='--jobs' || args.length!==2)) || !Number.isSafeInteger(jobs) || jobs<1) {
     throw new Error('usage: run.mjs [--css-modules] [--shard i/n] [--jobs n]')
 }
@@ -54,10 +52,10 @@ if(!cssOnly && mine()) {
 ok(run(process.execPath,[launcher,'-D','hxmc.markup-braces',...helderCps,'-cp',T,'-cp',`${hxmc}/haxe/src`,'-cp',`${hxmc}/hxmc/src`,'-main','IrTests','-D','hih_no_generators','-D','disable-parallelism','--custom-target',`hxmc=${dir}/ir-tests`]),'IR checks build');
 const ir=run(`${dir}/ir-tests`,process.env.BLESS?['--write-golden']:[]);ok(ir,'IR checks');process.stdout.write(ir.stdout);
 }
-const tsc=['node_modules/typescript/bin/tsc','--target','esnext','--strict','--skipLibCheck'];
+const tsc=['node_modules/typescript/bin/tsc','--ignoreConfig','--target','esnext','--strict','--skipLibCheck'];
 // (maxBuffer: definitions/pbr.ts prints every variant's shader text in four languages, past spawnSync's 1 MB)
 // (under a slot, its children under it too)
-function run(cmd,args,env) {const release=take();try {const r=spawnSync(cmd,args,{encoding:'utf8',timeout:120000,maxBuffer:64*1024*1024,env:{...process.env,...env,[HELD]:'1'}});if(r.error)throw r.error;return r;} finally {release?.();}}
+function run(cmd,args,env) {const r=spawnSync(cmd,args,{encoding:'utf8',timeout:120000,maxBuffer:64*1024*1024,env:{...process.env,...env}});if(r.error)throw r.error;return r;}
 // (util.inspect's symbol keys: Node 24 writes Symbol(k): v, earlier ones
 // [Symbol(k)]: v; helder's one way: both outputs written one way, so the
 // oracle's version does not matter)
@@ -250,16 +248,33 @@ if(mine()) {
 ok(run(process.execPath,[`${T}/native.mjs`]),'helder/js\'s checks (native.mjs)');
 console.log('PASS native (native.mjs)');
 }
+// go to definition into Haxe through tsgo's language server: helder's App and a member, a program's own .hx (definition.mjs)
+if(mine()) {
+const r=run(process.execPath,[`${T}/definition.mjs`]);ok(r,'go to definition (definition.mjs)');process.stdout.write(r.stdout);
+}
 // helder's declaration files written by a build when stale (stamp.mjs)
 if(mine()) {
 const r=run(process.execPath,[`${T}/stamp.mjs`]);ok(r,'the declarations\' stamp (stamp.mjs)');process.stdout.write(r.stdout);
+}
+// the runtime's groups (helder.js.Groups): the build's report says each one's first reason, package.json's
+// helder.include and helder.exclude (the CLI's -D helder.include, helder.exclude) add one or keep one out
+if(mine()) {
+fs.writeFileSync(`${dir}/groups.ts`,'const c = document.createElement("canvas");\nconsole.log((c as HTMLCanvasElement).getContext("2d") === null, JSON.stringify([1]));\n');
+const r=run(compiler,[`${dir}/groups.ts`,'-D','helder.include=date','-D','helder.exclude=canvas','-o',`${dir}/groups`]);ok(r,'groups.ts compile');
+const said=r.stdout+r.stderr;
+assert.match(said,/helder: script groups: date \(included\), dom \(document, [^)]*groups\.ts:1\), dom\.open \(createElement, [^)]*\), json \(JSON, [^)]*groups\.ts:2\)/,'the groups and their reasons');
+assert.match(said,/groups\.ts:2: Warning : getContext is helder's canvas, which package\.json's helder\.exclude keeps out/,'an excluded group named: a warning');
+assert.match(said,/helder: linked: /,'the engine\'s features, from hxmc\'s reach');
+const bad=run(compiler,[`${dir}/groups.ts`,'-D','helder.exclude=canvass','-o',`${dir}/groups-bad`]);
+assert.notEqual(bad.status,0,'a group no group is called');assert.match(bad.stdout+bad.stderr,/no group is called canvass/,'its name said');
+console.log('PASS groups (the report, include, exclude)');
 }
 // helder/app without helder/scene: helder/scene's declaration class is not typed
 if(mine()) {
 fs.writeFileSync(`${dir}/asset-only.ts`,'import {image} from "helder/app";\nconsole.log("ok");\n');
 const r=run(compiler,[`${dir}/asset-only.ts`,'-o',`${dir}/asset-only`],{HELDER_TS_TIMES:'1'});ok(r,'asset-only.ts compile');
-assert.match(r.stderr,/manifest helder\/app:/,'helder/app typed');
-assert.doesNotMatch(r.stderr,/manifest helder\/scene:/,'helder/scene typed for a program of helder/app alone');
+assert.match(r.stderr,/manifest \S*\/helder\/app\//,'helder/app typed');
+assert.doesNotMatch(r.stderr,/manifest \S*\/helder\/scene\//,'helder/scene typed for a program of helder/app alone');
 console.log('PASS helder/app alone: helder/scene not typed');
 }
 // Programs whose values their types do not describe: compiled, then stopped
@@ -393,7 +408,8 @@ for(const entry of ['tests/typescript/hello/main.ts','tests/typescript/hello']) 
     ok(run(process.execPath,['helder/tools/cli/run.mjs','new',fresh]),'helder new');
     assert.notEqual(run(process.execPath,['helder/tools/cli/run.mjs','new',fresh]).status,0,'helder new: a directory not empty is refused');
     fs.rmSync(`${fresh}/package.json`);
-    const projects=['tests/typescript/hello','tests/typescript/ticker',`${T}/editor/ok`,`${T}/editor/dom`,`${T}/helder/css-modules`,`${T}/helder/haxe-modules`,fresh];
+    // (the checkout's own: every library's index.ts, each Haxe module's declarations through the mapper; examples/)
+    const projects=['.','tests/typescript/hello','tests/typescript/ticker',`${T}/editor/ok`,`${T}/editor/dom`,`${T}/helder/css-modules`,`${T}/helder/haxe-modules`,fresh];
     for(const p of projects) {
         const r=tsc(p);assert.equal(r.status,0,`tsc -p ${p}: the editor finds errors\n${r.stdout}${r.stderr}`);
     }

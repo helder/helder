@@ -1,6 +1,6 @@
 package helder.engine.ui.controls;
 
-import helder.app.os.Mods;
+import helder.core.input.Mods;
 import helder.engine.ui.Key;
 
 // Text edited in place, the model a text control shows (TextControl): its

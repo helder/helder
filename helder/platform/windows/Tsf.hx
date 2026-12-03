@@ -1,7 +1,7 @@
 package helder.platform.windows;
 
-import helder.app.os.EventKind;
-import helder.app.os.Event;
+import helder.core.input.EventKind;
+import helder.core.input.Event;
 import helder.platform.windows.User32;
 import helder.platform.windows.FileOpenDialog.Shell32Com;
 import helder.platform.windows.Com.IUnknown;

@@ -7,7 +7,7 @@ import helder.gfx.Device;
 import helder.gfx.Encoder;
 import helder.gfx.Texture;
 import helder.engine.ui.box.ReplacedContent;
-import helder.app.view.graph.Graph;
+import helder.core.graph.Graph;
 
 // <Sprites>: sprites drawn in a document, a <canvas> element whose
 // content is a SpriteBatch: each frame it is drawn, onDraw fills the batch

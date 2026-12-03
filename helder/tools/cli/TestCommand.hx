@@ -39,6 +39,7 @@ class TestCommand {
 
 	@:coroutine public static function run(task:Node, o:Options):Int {
 		var filters = o.positionals, targets = o.targets, watch = o.has("watch"), runner = [];
+		haxeOnly = o.has("haxe");
 		for (x in o.own) switch x.key {
 			case "test-name-pattern": runner = runner.concat(["-t", x.value]);
 			case "update-snapshots": runner.push("-u");
@@ -58,7 +59,7 @@ class TestCommand {
 		Term.out(Style.header("test", [targets.join(", ")]));
 		var p = new Project(o.positionals);
 		// (TypeScript test files: helder's compiler, built first if needed)
-		if (Lambda.exists(try p.testFiles() catch (_:Dynamic) [], f -> f.ts == true)) try Compiler.typescript(p.helder) catch (err:Dynamic) {
+		if (!haxeOnly && Lambda.exists(try p.testFiles() catch (_:Dynamic) [], f -> f.ts == true)) try Compiler.typescript(p.helder) catch (err:Dynamic) {
 			Term.err(Style.usage('helder test: $err'));
 			return 1;
 		}
@@ -110,7 +111,7 @@ class TestCommand {
 		var regex = false;
 		for (i in 0...runner.length - 1)
 			if (runner[i] == "-t" && runner[i + 1].length > 2 && runner[i + 1].startsWith("/") && runner[i + 1].endsWith("/")) regex = true;
-		var ts = files.filter(f -> f.ts == true);
+		var ts = haxeOnly ? [] : files.filter(f -> f.ts == true);
 		files = files.filter(f -> f.ts != true);
 		generate(files, regex, p.helder);
 		writeTypescriptMain(ts, p.helder);
@@ -263,6 +264,9 @@ class TestCommand {
 	}
 
 	public static var TS_MAIN = "bin/test/ts/main.ts";
+
+	// (--haxe: the TypeScript test files left out)
+	static var haxeOnly = false;
 
 	// the TypeScript tests' main: for each file, a module telling the runner
 	// its name (bin/test/ts/file<i>.ts), then the file itself, imported (ES
@@ -434,7 +438,7 @@ class Project {
 			if (d != "" && d != "." && FileSystem.exists(d) && FileSystem.isDirectory(d) && root(d + "/x") == null && !roots.contains(d)) roots.push(d);
 		}
 		var beside = Path.directory(Sys.programPath()) + "/../..";
-		helder = [for (h in [".", "node_modules/helder", beside]) Roots.find(h, "helder/app/dev/Hot.hx")].filter(r -> r != null)[0] ?? "src";
+		helder = [for (h in [".", "node_modules/helder", beside]) Roots.find(h, "helder/core/dev/Hot.hx")].filter(r -> r != null)[0] ?? "src";
 	}
 
 	static function clean(p:String):String {
@@ -545,20 +549,9 @@ class Output {
 
 	// (spin: the spinner's text while it runs, the compiler's messages
 	// readable; hold: nothing printed, the lines kept for replay)
-	// (a build or a tests' run: under a slot of the machine's job limit, Slots)
 	@:coroutine public static function of(cmd:String, args:Array<String>, map:Mapper, ?spin:String, hold = false):Output {
-		var slot = Compiler.slot();
-		var o = try run(cmd, args, map, spin, hold, slot != null) catch (e:haxe.Exception) {
-			slot?.release();
-			throw e;
-		}
-		slot?.release();
-		return o;
-	}
-
-	@:coroutine static function run(cmd:String, args:Array<String>, map:Mapper, spin:Null<String>, hold:Bool, held:Bool):Output {
 		var o = new Output();
-		var p = try new Process(cmd, args, held ? {env: Compiler.held()} : null) catch (e:haxe.Exception) {
+		var p = try new Process(cmd, args) catch (e:haxe.Exception) {
 			Term.err(Style.usage('helder test: $cmd: ${e.message}'));
 			o.code = 127;
 			return o;

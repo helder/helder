@@ -1,6 +1,6 @@
 package helder.engine.ui.controls;
 
-import helder.app.os.Mods;
+import helder.core.input.Mods;
 import helder.tools.test.Test;
 
 // A text field's editing: typing, moves by clusters and words, the

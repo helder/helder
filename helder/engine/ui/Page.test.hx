@@ -97,7 +97,7 @@ function tests() {
 			equals([none, mouse, colour()], ["FFFF0000", "FF0000FF", "FF008000"]);
 		});
 
-		test("a long document: laid out where it is seen, the rest between the loop's turns; what is at the top kept there", () -> {
+		slow("a long document: laid out where it is seen, the rest between the loop's turns; what is at the top kept there", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;
 			doc.body.innerHTML = [for (k in 0...30000) '<p id=p$k>paragraph $k, words enough to wrap at another width</p>'].join("");
@@ -113,7 +113,7 @@ function tests() {
 			// (a scroll past what is laid out: laid out to there, not stopped at the cut)
 			page.scrollTo(0, 20000);
 			equals(page.scrollY, 20000.0);
-			var tasks = helder.app.os.App.tasks, t0 = haxe.Timer.stamp();
+			var tasks = helder.core.async.Idle.tasks, t0 = haxe.Timer.stamp();
 			while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
 				for (f in tasks.copy()) if (!f()) tasks.remove(f);
 			equals(page.view.partial, false);
@@ -148,7 +148,7 @@ function tests() {
 			assert(settled > 0);
 			equals(held(), settled);
 		});
-		test("a text set on an element of a long document (textContent): its boxes made again, not the whole tree, laid out in part or whole", () -> {
+		slow("a text set on an element of a long document (textContent): its boxes made again, not the whole tree, laid out in part or whole", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;
 			doc.body.innerHTML = [for (k in 0...30000) '<p>paragraph $k</p>'].join("") + '<div id=f style="position: fixed; bottom: 0">a</div>';
@@ -158,7 +158,7 @@ function tests() {
 			f.textContent = "b";
 			page.update();
 			equals([page.view.tree == tree, page.view.tree.partial], [true, true]);
-			var tasks = helder.app.os.App.tasks, t0 = haxe.Timer.stamp();
+			var tasks = helder.core.async.Idle.tasks, t0 = haxe.Timer.stamp();
 			while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
 				for (t in tasks.copy()) if (!t()) tasks.remove(t);
 			equals(page.view.boxesOf(f.firstChild)[0].text, "b");
@@ -167,12 +167,12 @@ function tests() {
 			equals(page.view.tree == tree, true);
 			equals(page.view.boxesOf(f.firstChild)[0].text, "cc");
 		});
-		test("a resize of a long document: its extent the one last measured whole while laid out in part again, then the new one", () -> {
+		slow("a resize of a long document: its extent the one last measured whole while laid out in part again, then the new one", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = [for (k in 0...8000) '<p>paragraph $k, words enough to wrap at another width</p>'].join("");
 			page.update();
 			function whole() {
-				var tasks = helder.app.os.App.tasks, t0 = haxe.Timer.stamp();
+				var tasks = helder.core.async.Idle.tasks, t0 = haxe.Timer.stamp();
 				while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
 					for (t in tasks.copy()) if (!t()) tasks.remove(t);
 			}
@@ -188,11 +188,11 @@ function tests() {
 			var after = @:privateAccess page.docHeight;
 			equals([partial, during == before, after > before], [true, true, true]);
 		});
-		test("a long document's paint order: what is seen and around it, not the whole document's, however it is asked for", () -> {
+		slow("a long document's paint order: what is seen and around it, not the whole document's, however it is asked for", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = [for (k in 0...30000) '<p>paragraph $k</p>'].join("");
 			page.update();
-			var tasks = helder.app.os.App.tasks, t0 = haxe.Timer.stamp();
+			var tasks = helder.core.async.Idle.tasks, t0 = haxe.Timer.stamp();
 			while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
 				for (f in tasks.copy()) if (!f()) tasks.remove(f);
 			equals(page.view.partial, false);
@@ -548,11 +548,11 @@ function tests() {
 			page.keyDown(Key.LEFT, 0);
 			page.textInput("X");
 			var typed = input.value;
-			page.keyDown("a".code, helder.app.os.Mods.META);
-			page.keyDown("x".code, helder.app.os.Mods.META);
+			page.keyDown("a".code, helder.core.input.Mods.META);
+			page.keyDown("x".code, helder.core.input.Mods.META);
 			var cut = [input.value, clip.text];
-			page.keyDown("v".code, helder.app.os.Mods.META);
-			page.keyDown("v".code, helder.app.os.Mods.META);
+			page.keyDown("v".code, helder.core.input.Mods.META);
+			page.keyDown("v".code, helder.core.input.Mods.META);
 			equals([typed, cut[0], cut[1], input.value, Std.string(inputs)], ["hXi", "", "hXi", "hXihXi", "5"]);
 		});
 
@@ -850,7 +850,7 @@ function tests() {
 			page.textInput("ce");
 			page.replaceText(0, 1, "N");
 			page.selectText(1, 2);
-			var k = helder.engine.ui.text.TextInput.kindOf(input, false);
+			var k = helder.app.ui.TextInput.kindOf(input, false);
 			equals([events.join(" "), input.value, input.selectionStart + "-" + input.selectionEnd, k.keyboard, k.enter, Std.string(k.autocorrect)],
 				["compositionstart: compositionupdate:ni compositionupdate:\u306B compositionend:\u306B", "Nce", "1-2", "email", "send", "false"]);
 		});
@@ -1045,7 +1045,7 @@ function tests() {
 			doc.head.append(style);
 			doc.body.append(doc.createElement("div"));
 			page.update();
-			var e = new helder.app.os.Event();
+			var e = new helder.core.input.Event();
 			e.kind = Scroll;
 			e.x = 50;
 			e.y = 50;
@@ -1096,7 +1096,7 @@ function tests() {
 		});
 		test("Option and a press on the track: the thumb's middle there, dragged on from it", () -> {
 			var page = bars();
-			page.pointerDown(95, 50, 1, 0, Mouse, 1.0, -1.0, helder.app.os.Mods.ALT);
+			page.pointerDown(95, 50, 1, 0, Mouse, 1.0, -1.0, helder.core.input.Mods.ALT);
 			var jumped = page.scrollY;
 			page.pointerMove(95, 58);
 			page.pointerUp(95, 58, 1);
@@ -1129,7 +1129,7 @@ function tests() {
 			var hit = @:privateAccess page.at(50, 15);
 			equals([before, c.ys.join(","), (cast hit.node : helder.engine.dom.Element).id], ["10", "10", "bar"]);
 		});
-		test("position: fixed at the top of a long document, its element last in it (a browser's toolbar): painted with its text however far down", () -> {
+		slow("position: fixed at the top of a long document, its element last in it (a browser's toolbar): painted with its text however far down", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;
 			doc.body.setAttribute("style", "margin:0");
@@ -1146,7 +1146,7 @@ function tests() {
 				seen.push('$y: ${c.ys.indexOf(0) >= 0} ${c.texts.length > 0}');
 			}
 			for (y in [0.0, 1500, 3000, 20000]) at(y);
-			var tasks = helder.app.os.App.tasks, t0 = haxe.Timer.stamp();
+			var tasks = helder.core.async.Idle.tasks, t0 = haxe.Timer.stamp();
 			while (page.view.partial && haxe.Timer.stamp() - t0 < 20)
 				for (t in tasks.copy()) if (!t()) tasks.remove(t);
 			for (y in [3000.0, 200000, 600000, 0]) at(y);
@@ -1250,7 +1250,7 @@ private class Reds implements helder.engine.ui.Canvas {
 	public function popTransform() {}
 
 	public function rect(x:Float, y:Float, w:Float, h:Float, radius:Float, fill:helder.core.Color, borderWidth:Float, border:helder.core.Color,
-			?corners:helder.engine.ui.Corners, ?sides:helder.app.os.Edges, style:helder.engine.ui.BorderStyle = Solid)
+			?corners:helder.engine.ui.Corners, ?sides:helder.core.geom.Edges, style:helder.engine.ui.BorderStyle = Solid)
 		if (fill == 0xFFFF0000) ys.push(y + dy) else if (fill == 0x59000000) thumbs.push(y + dy);
 
 	public function shadow(x:Float, y:Float, w:Float, h:Float, radius:Float, color:helder.core.Color, blur:Float, ?corners:helder.engine.ui.Corners,

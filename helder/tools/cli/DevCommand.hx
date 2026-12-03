@@ -8,7 +8,7 @@ import haxe.io.Path;
 import helder.core.async.*;
 import helder.web.async.http.Http;
 import helder.web.async.http.WebSocket;
-import helder.app.asset.AssetPath;
+import helder.web.assets.AssetPath;
 import helder.tools.cli.BuildCommand.Lines;
 import helder.tools.cli.Compiler.CompileServer;
 import sys.FileSystem;
@@ -30,7 +30,7 @@ using StringTools;
 // {"type":"asset","key"}, the file at /__hxmc/assets/<key>). A build with errors changes
 // nothing: the last good build keeps running, the errors show here (and in
 // the page's overlay). A build that compiles reloads the program, its state
-// carried over by key (helder.app.dev.Hot's snapshot):
+// carried over by key (helder.core.dev.Hot's snapshot):
 // - natively, the program started with HXMC_DEV=<host:port> (our socket for
 //   it, JSON lines) and HXMC_DEV_SNAPSHOT=<file>. On Linux (glibc), Windows
 //   and macOS it runs in the dev host (helder.tools.dev.DevHost, built once and
@@ -61,7 +61,7 @@ using StringTools;
 // The program answers {"type":"saved"} and {"type":"frame"} (its first
 // frame: the reload's time, from the change seen). Natively a program with
 // helder.tools.dev's agent (HXMC_DEV_PROTOCOL=1) speaks JSON-RPC instead
-// (helder/app/dev/README.md): Runtime.hello, Runtime.reload answered
+// (helder/core/dev/README.md): Runtime.hello, Runtime.reload answered
 // once saved, Runtime.ready; Devtools relays it to the tools connected at
 // /__helder/devtools on the HTTP port (natively too: bin/dev/devtools.json
 // names it). When the program ends by itself, ExitPolicy decides: closed
@@ -109,6 +109,8 @@ class DevCommand {
 	static var phoneLog:Null<Process> = null;
 	static var socket:Null<Socket> = null;
 	static var saved = false;
+	// (the dev host handing over: asked, saved, the new build not connected yet; one hand-over at a time)
+	static var handing = false;
 	static var appPort = 0;
 	static var programArgs:Array<String> = [];
 	static var hostExe:Null<String> = null;
@@ -260,7 +262,7 @@ class DevCommand {
 		return 0;
 	}
 
-	// --- live literals (helder.app.dev.Literals, helder.app.view.Live, LiteralEdit)
+	// --- live literals (helder.view.Literals, helder.view.Live, LiteralEdit)
 
 	// whether a change was only to live literals' values, then patched in the
 	// running program (Hot.literals); else (or when the program cannot take
@@ -346,7 +348,11 @@ class DevCommand {
 		// asset's change is its file's, and an editor's temporary file beside
 		// it, written then renamed over it, is no change of the directory's.
 		// After a failed build every name: the file it lacked may come)
-		w.watch(files, dirs, lastError == null ? sourceNames : null);
+		// (the project's own files checked every tick: helder's sources, when the project is in its checkout, and
+		// a package's are many, their slices 2 s around; an edit to the program's first seen within the tick)
+		var helder = Path.addTrailingSlash(FileSystem.fullPath(e.helder)) + "helder/";
+		var own = [for (f in files) if (!f.startsWith(helder) && f.indexOf("/node_modules/") < 0) f];
+		w.watch(files, dirs, lastError == null ? sourceNames : null, own.length <= 256 ? own : own.slice(0, 256));
 	}
 
 	// (SampledWatcher's filter: the names a directory's listing counts)
@@ -370,7 +376,7 @@ class DevCommand {
 	static function depsFile():String
 		return Path.withoutExtension(out) + ".deps";
 
-	// the live literals' tables (helder.app.view.Live: a source's per its content)
+	// the live literals' tables (helder.view.Live: a source's per its content)
 	static function literalDir():String
 		return (FileSystem.fullPath(Path.directory(exeOut) == "" ? "." : Path.directory(exeOut)) + "/" + Path.withoutExtension(Path.withoutDirectory(exeOut)) + ".literals").split("\\").join("/");
 
@@ -428,9 +434,11 @@ class DevCommand {
 	// a build, then the program reloaded (or the errors shown)
 	@:coroutine static function rebuild(task:Node, seen:Null<Float>) {
 		building = true;
-		// (natively: the running executable moved aside, it cannot be written over)
+		// (Windows: the running executable moved aside, it cannot be written over. Not elsewhere:
+		// hxmc writes beside it and renames over it, and macOS kills a program whose executable is
+		// renamed away while it starts (SIGKILL, exit 137): an edit right after a reload did)
 		var aside = out + ".running";
-		var moved = !web && !hosted && mobile == null && child != null && FileSystem.exists(out) && (try {
+		var moved = !web && !hosted && mobile == null && Sys.systemName() == "Windows" && child != null && FileSystem.exists(out) && (try {
 			FileSystem.rename(out, aside);
 			true;
 		} catch (_:Dynamic) false);
@@ -441,7 +449,7 @@ class DevCommand {
 		var startedAt = Sys.time();
 		// (a TypeScript program's files, which no Haxe module names: the compiler adds them)
 		if (e.typescript != null) extra = extra.concat(["-D", 'helder.typescript.deps=$deps']);
-		if (hosted) extra = extra.concat(["-D", "hxmc.shared", "-D", "hxmc.dev-host", "-D", "hxmc.exports=hxmc_dev_run,hxmc_dev_state", "helder.app.dev.Hosted"]);
+		if (hosted) extra = extra.concat(["-D", "hxmc.shared", "-D", "hxmc.dev-host", "-D", "hxmc.exports=hxmc_dev_run,hxmc_dev_state", "helder.core.dev.Hosted"]);
 		// (Windows: a DLL at a base of its own, not the one the running build's DLL has, nor the build's before)
 		if (hosted && e.target.startsWith("windows-")) extra = extra.concat(["-D", "hxmc.dll-base=" + ["0x10000000", "0x30000000", "0x50000000"][(libCount + 1) % 3]]);
 		// (a phone: the dev host's app, built for this server; once it runs
@@ -503,11 +511,15 @@ class DevCommand {
 	}
 
 	// the first frame of a reloaded build
-	@:coroutine public static function measured() {
-		if (timing == null) return;
-		var ms = Math.round((haxe.Timer.stamp() - timing.seen) * 1000), build = timing.build;
+	// (natively: the build's own, which its program's connection took; the web's: the last build's)
+	@:coroutine public static function measured(?t:{seen:Float, build:Int}) {
+		if (t == null) {
+			t = timing;
+			timing = null;
+		}
+		if (t == null) return;
+		var ms = Math.round((haxe.Timer.stamp() - t.seen) * 1000), build = t.build;
 		log(Style.status("reloaded", Ok, 'in ${Style.time(ms)}' + Style.dim(Style.sep() + 'build $build ms')));
-		timing = null;
 		Devtools.reloaded(ms, build);
 	}
 
@@ -515,13 +527,21 @@ class DevCommand {
 
 	// the program's connection (JSON lines: @hxmc/cli's {"type"}, or the devtools' protocol)
 	@:coroutine static function connection(s:Socket) {
-		var before = socket;
+		var before = socket, wasHanding = handing;
 		socket = s;
+		handing = false;
+		// (the build this program runs: its first frame says its reload's time; taken now, a build
+		// after it may end before that frame, two edits close together)
+		var mine = timing;
+		timing = null;
 		var r = new Reader(s), line;
 		try while ((line = r.readLine()) != null) {
 			// (Android: an asset's file asked for on a connection of its own: "ok" and the bytes, then the end)
 			if (line.startsWith("asset ")) {
 				if (socket == s) socket = before;
+				// (not the program's connection: its build's time and hand-over left as they were)
+				timing ??= mine;
+				handing = wasHanding;
 				var f = assetFiles.get(line.substr(6).trim());
 				var b = f != null && FileSystem.exists(f) ? File.getBytes(f) : null;
 				if (b == null) s.writeString("missing\n") else {
@@ -534,6 +554,9 @@ class DevCommand {
 			// (Android: a build's library asked for on a connection of its own, the bytes then the end)
 			if (line.startsWith("lib ")) {
 				if (socket == s) socket = before;
+				// (not the program's connection: its build's time and hand-over left as they were)
+				timing ??= mine;
+				handing = wasHanding;
 				var f = fetchable;
 				if (f != null && f.n == line.substr(4).trim()) s.write(f.bytes, 0, f.bytes.length);
 				s.close();
@@ -542,10 +565,17 @@ class DevCommand {
 			var m:Dynamic = try haxe.Json.parse(line) catch (_:Dynamic) null;
 			if (m == null) continue;
 			if (m.jsonrpc != null) {
+				if (m.method == "Runtime.ready") {
+					measured(mine);
+					mine = null;
+				}
 				if (socket == s) Devtools.fromProgram(m, line);
 				continue;
 			}
-			if (m.type == "frame") measured();
+			if (m.type == "frame") {
+				measured(mine);
+				mine = null;
+			}
 			if (m.type == "saved" && socket == s) saved = true;
 		} catch (_:haxe.Exception) {}
 		if (socket == s) {
@@ -586,6 +616,7 @@ class DevCommand {
 		p.closeStdin();
 		var c = new Child(p);
 		child = c;
+		handing = false;
 		saved = false;
 		var drained = relay(task, p);
 		task.async(_ -> {
@@ -682,11 +713,16 @@ class DevCommand {
 				true;
 			} catch (_:Dynamic) false)) stale.remove(f);
 		var c = child;
-		if (c != null && socket != null) {
+		// (the last hand-over done first: a reload asked while the build handed to has not connected
+		// reached the one handing over, and the host ended, a new process started without the state)
+		if (c != null && handing) until(() -> !handing || c.exited, 10);
+		if (c != null && socket != null && !c.exited) {
 			try FileSystem.deleteFile(snapshot) catch (_:Dynamic) {};
 			saved = false;
 			// (the host hands over to the new build; if it ends meanwhile, that was the reload's)
 			c.replaced = true;
+			// (until the new build connects: connection; set first, it may connect before this resumes)
+			handing = true;
 			askReload(snapshot, native(FileSystem.fullPath(lib)));
 			until(() -> saved || c.exited, 10);
 			if (!c.exited) {
@@ -856,7 +892,7 @@ class DevCommand {
 	// the dev host's executable, built once (by its sources' hash and the compiler's)
 	@:coroutine static function buildHost() {
 		var tool = Compiler.tool();
-		var key = File.getContent(Roots.tools(e.helder) + "/helder/tools/dev/DevHost.hx") + File.getContent(e.helder + "/helder/app/dev/HostState.hx") + (FileSystem.exists(tool) ? Std.string(FileSystem.stat(tool).mtime.getTime()) : tool);
+		var key = File.getContent(Roots.tools(e.helder) + "/helder/tools/dev/DevHost.hx") + File.getContent(e.helder + "/helder/core/dev/HostState.hx") + (FileSystem.exists(tool) ? Std.string(FileSystem.stat(tool).mtime.getTime()) : tool);
 		var dir = cache() + "/dev-host";
 		var win = e.target.startsWith("windows-");
 		var exe = '$dir/host-' + haxe.crypto.Md5.encode(key).substr(0, 16) + (win ? ".exe" : "");
@@ -864,7 +900,6 @@ class DevCommand {
 			// (a cache not writable: the build fails, the program runs without the host)
 			try TestCommand.mkdirs(dir) catch (_:Dynamic) {};
 			var tmp = Path.withoutExtension(exe) + "." + Std.random(1 << 30) + (win ? ".exe" : "");
-			var slot = Compiler.slot();
 			var p = new Process(tool, Roots.cps(e.helder).concat(["-main", "helder.tools.dev.DevHost"]).concat(Compiler.markup(e.defines)).concat(Os.define(Compiler.hostTarget())).concat(e.target.startsWith("linux-") ? ["-D", "hxmc.libc=glibc"] : [])
 				.concat(["--custom-target", 'hxmc=$tmp']));
 			p.closeStdin();
@@ -876,7 +911,6 @@ class DevCommand {
 			});
 			var code = p.wait();
 			p.close();
-			slot?.release();
 			if (code != 0 || !FileSystem.exists(tmp)) {
 				Term.err(Style.status("warning", Warn, "the dev host does not build:"));
 				Term.write(Diagnostics.format(lines.join("\n")), true);

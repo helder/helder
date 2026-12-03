@@ -1,7 +1,7 @@
 package helder.app.asset;
 
 import helder.app.os.Format;
-import helder.app.os.Plural;
+import helder.web.intl.Plural;
 
 enum StringPart {
 	Text(value:String);
@@ -34,7 +34,7 @@ class StringMessage {
 			case Count: out.add(Format.number(count, {locale: locale}));
 			case Choice(name, forms):
 				var n:Float = argument(values, name, true);
-				var exact = Math.isFinite(n) && n == Math.ffloor(n) ? forms.get("=" + helder.app.os.locale.Decimal.plain(n == 0 ? 0 : n)) : null;
+				var exact = Math.isFinite(n) && n == Math.ffloor(n) ? forms.get("=" + helder.web.intl.Decimal.plain(n == 0 ? 0 : n)) : null;
 				write(exact ?? forms.get(Plural.category(locale, n)) ?? forms.get("other") ?? throw "Plural needs an other case", locale, values, out, n);
 		}
 	}

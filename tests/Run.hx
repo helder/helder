@@ -10,12 +10,14 @@ using StringTools;
 // The checks, from the repository's root, with @hxmc/cli's compiler (`haxe`,
 // node_modules/.bin on the PATH):
 //
-//   bun run test                   the headless lanes (no GPU, display or browser)
+//   bun run test                   the unit tests: natively, no wasm, no TypeScript build,
+//                                  no slow test (the unit lane); the rest is CI's
+//   bun run test headless          the headless lanes (no GPU, display or browser)
 //   bun run test <lane> ...        those lanes (-k: the next one after a failure,
 //                                  headless's too; every failure listed at the end;
 //                                  -x <lane>: not that one, as headless -x typescript;
 //                                  -j <n>: n lanes at once, each its own process;
-//                                  -j alone: the machine's job slots)
+//                                  -j alone: as many as the cores)
 //   bun run test help              the lanes
 //
 // The lanes are in tests/lanes, a file per group; tests/README.md says what
@@ -68,9 +70,8 @@ class Run {
 		var i = args.indexOf("--jobs");
 		if (i < 0) i = args.indexOf("-j");
 		if (i >= 0) {
-			// (-j alone: the machine's job slots, helder.tools.cli.Slots; the cores' with no limit)
 			var n = Std.parseInt(args[i + 1] ?? "");
-			workerCount = jobs = n ?? (slots.count > 0 ? slots.count : cpus());
+			workerCount = jobs = n ?? cpus();
 			if (jobs < 1) {
 				Sys.stderr().writeString("--jobs must be positive\n");
 				Sys.exit(2);
@@ -84,7 +85,7 @@ class Run {
 		}
 		var size = args.indexOf("size");
 		if (size >= 0) Size.laneArgs = args.splice(size + 1, args.length);
-		if (args.length == 0) args = ["headless"];
+		if (args.length == 0) args = ["unit"];
 		args = benches(args);
 		if (args.contains("help")) {
 			Sys.println("bun run test [-k] [--jobs n] [--shard i/n] <lane> ...\n");

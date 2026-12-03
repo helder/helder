@@ -65,7 +65,7 @@
 // descriptor from its annotations, its ID found once; a Java exception
 // thrown after a call as an error with its text; `class` the class (a
 // global reference). Names are the class's binary name: android.os.Build$VERSION.
-import { Script } from './index.helder';
+import {Script} from './Script.hx';
 
 export type i8 = number;
 export type u8 = number;
@@ -138,4 +138,4 @@ export const native = {
 
 // (the library's root's own index, merged by the rename)
 // helder/js: its Haxe types' declarations and helder/js's calls
-export * from './index.helder';
+export * from './Script.hx';

@@ -14,7 +14,9 @@ import helder.core.async.Task;
 //   import {job} from "helder/jobs";
 //   function count(text: string): number { return text.split(" ").length; }
 //   const n = await job(count).run("one two three");
+// (declared for job's signature, re-exported by no library)
 @:typescript
+@:typescript.internal
 class Job<In, Out> {
 	// (the program's job: its function's case in Entry.call, as the lowering numbered them)
 	final index:Int;

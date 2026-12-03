@@ -13,8 +13,8 @@ class UiScript {
 	}
 
 	// content rendered into its document's body and laid out (dispose removes it)
-	public static function mount(page:Page, content:helder.app.view.View):Void->Void {
-		var dispose = helder.app.view.Render.render(content, page.document.body);
+	public static function mount(page:Page, content:helder.view.View):Void->Void {
+		var dispose = helder.view.Render.render(content, page.document.body);
 		page.update();
 		return dispose;
 	}

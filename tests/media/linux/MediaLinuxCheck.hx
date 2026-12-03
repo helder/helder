@@ -1,6 +1,6 @@
 import haxe.DynamicAccess;
 import haxe.crypto.Crc32;
-import helder.app.asset.Embed;
+import helder.core.Embed;
 import helder.core.async.Async;
 import helder.web.media.*;
 import helder.web.media.audio.AudioBuffer;
@@ -62,7 +62,7 @@ class MediaLinuxCheck {
 			Sys.exit(1);
 		}
 		say('libavcodec ${Av.major}');
-		var device = helder.gfx.Device.create(helder.app.os.Surface.headless(64, 64));
+		var device = helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64));
 		Async.run(_ -> {
 			try {
 				var videos:DynamicAccess<Dynamic> = expected.video, rgbs:DynamicAccess<Dynamic> = expected.rgb;

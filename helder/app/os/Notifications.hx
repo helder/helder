@@ -57,7 +57,7 @@ class Notifications {
 		}
 		helder.core.async.Errors.guard(() -> {
 			f(id);
-			helder.app.view.graph.Graph.flush();
+			helder.core.graph.Graph.flush();
 		}, "event");
 	}
 }

@@ -1,6 +1,6 @@
 package helder.engine.ui;
 
-import helder.app.os.Rect;
+import helder.core.geom.Rect;
 import helder.engine.canvas.SvgPath;
 import helder.engine.ui.svg.SvgCanvas;
 import helder.engine.ui.Paint;

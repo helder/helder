@@ -4,7 +4,7 @@ import helder.gfx.*;
 
 import helder.core.*;
 import helder.gfx.metal.Metal;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.platform.apple.objc.*;
 import hxmc.unsafe.*;
 
@@ -914,7 +914,7 @@ class MetalBackend {
 			Runtime.objc_release(d);
 		}
 		if (!main) return run(true);
-		helder.app.os.OsThread.post(() -> {
+		helder.core.async.OsThread.post(() -> {
 			run(false);
 			postLock.acquire();
 			posted--;
@@ -952,6 +952,12 @@ class MetalBackend {
 			return;
 		}
 		var presented = !drawable.isNull() && frameTarget == 0;
+		#if hxmc.dev
+		if (presented) {
+			if (!lastShown.isNull()) Runtime.objc_release(lastShown);
+			lastShown = Runtime.objc_retain(texture);
+		}
+		#end
 		// (a live resize's frames presented in the transaction that gives the
 		// window its size: in transactions from then on, never presented at
 		// once again, as by two ways they would reach the screen in no order;
@@ -992,6 +998,44 @@ class MetalBackend {
 
 	// the frame's passes so far, then a copy of the target into a shared
 	// buffer, waited for; the frame goes on in a new command buffer
+	#if hxmc.dev
+	// (the texture of the drawable presented last: readShown)
+	var lastShown = Ptr.nil();
+
+	// the pixels of the drawable presented last, RGBA8, rows top to bottom
+	// (the devtools' Ui.capture: what the window shows, not the frame being
+	// drawn); null before one is
+	public function readShown():Null<{width:Int, height:Int, pixels:haxe.io.Bytes}> {
+		if (lastShown.isNull()) return null;
+		var w = Msg.i(lastShown, S.width).toInt(), h = Msg.i(lastShown, S.height).toInt(), row = w * 4, n = row * h;
+		var buf = Msg.idIntInt(device, ObjC.sel("newBufferWithLength:options:"), n, MTL.ResourceStorageModeShared);
+		var c = Msg.id(queue, S.commandBuffer);
+		var blit = Msg.id(c, ObjC.sel("blitCommandEncoder"));
+		origin.value.x = 0;
+		origin.value.y = 0;
+		origin.value.z = 0;
+		size.value.width = w;
+		size.value.height = h;
+		size.value.depth = 1;
+		Msg.vCopy(blit, ObjC.sel("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:"),
+			lastShown, 0, 0, origin.value, size.value, buf, 0, row, n);
+		Msg.v(blit, S.endEncoding);
+		Msg.v(c, S.commit);
+		Msg.v(c, ObjC.sel("waitUntilCompleted"));
+		var src:Ptr<UInt8> = Msg.id(buf, ObjC.sel("contents"));
+		var bgra = Msg.i(lastShown, ObjC.sel("pixelFormat")).toInt() != MTL.PixelFormatRGBA8Unorm;
+		var out = haxe.io.Bytes.alloc(n);
+		for (i in 0...w * h) {
+			out.set(4 * i, src[4 * i + (bgra ? 2 : 0)]);
+			out.set(4 * i + 1, src[4 * i + 1]);
+			out.set(4 * i + 2, src[4 * i + (bgra ? 0 : 2)]);
+			out.set(4 * i + 3, src[4 * i + 3]);
+		}
+		ObjC.release(buf);
+		return {width: w, height: h, pixels: out};
+	}
+	#end
+
 	public function readPixels(dst:haxe.io.Bytes) {
 		var row = width * 4, n = row * height;
 		if (dst.length < n) throw "helder.gfx: readPixels: " + n + " bytes needed";
@@ -1051,7 +1095,7 @@ class MetalBackend {
 		Runtime.objc_release(queue);
 		#if hxmc.dev_host
 		// (handing over: the layer keeps its device and its last frame for the next build)
-		if (!layer.isNull() && !helder.app.dev.Hosted.handingOver) Msg.vPtr(layer, ObjC.sel("setDevice:"), Ptr.nil());
+		if (!layer.isNull() && !helder.core.dev.Hosted.handingOver) Msg.vPtr(layer, ObjC.sel("setDevice:"), Ptr.nil());
 		#else
 		if (!layer.isNull()) Msg.vPtr(layer, ObjC.sel("setDevice:"), Ptr.nil());
 		#end

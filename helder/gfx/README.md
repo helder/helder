@@ -614,7 +614,7 @@ Haxe for the macro to emit them from; they draw nothing); lines and points
 are a pixel-wide quad.
 
 A window's frame is shown by the system's own path, no GPU API
-(`helder.app.os.Blit`, at `endFrame`, where `damaged` said it changed): X11 an
+(`helder.gfx.Blit`, at `endFrame`, where `damaged` said it changed): X11 an
 XImage, through MIT-SHM where the server is this machine's (else
 XPutImage); Wayland two wl_shm buffers on the window's wl_surface (no
 wl_egl_window in a `-D helder.soft` build); macOS a CGImage as the

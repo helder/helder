@@ -11,7 +11,7 @@ function tests() {
 		sys.FileSystem.createDirectory(dir);
 		test("a font's family, weight and axis", () -> {
 			var p = dir + "/helder-faceinfo-" + Std.random(1 << 30) + ".ttf";
-			sys.io.File.saveBytes(p, helder.app.asset.Embed.bytes("helder/engine/text/fonts/Inter.ttf"));
+			sys.io.File.saveBytes(p, helder.core.Embed.bytes("helder/engine/text/fonts/Inter.ttf"));
 			var f = FaceInfo.read(p);
 			sys.FileSystem.deleteFile(p);
 			equals(f.length, 1);

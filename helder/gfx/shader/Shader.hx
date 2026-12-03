@@ -67,7 +67,9 @@ import helder.gfx.VertexBufferLayout;
 // z; a texture's v = 0 is its first row, the top (TextureDesc), and
 // readPixels returns rows top to bottom. Mat4's perspective and
 // orthographic projections map to this clip space.
+// (declared for the signatures naming it; helder/gfx's own Shader type is TypeScript's)
 @:typescript(opaque)
+@:typescript.internal
 class Shader<V, P> {
 	public final vertexCode:ShaderCode;
 	public final fragmentCode:ShaderCode;

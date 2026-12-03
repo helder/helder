@@ -1,6 +1,11 @@
 package helder.app.os;
 
-import helder.app.os.Event;
+import helder.core.input.EventKind;
+import helder.core.input.Pointer;
+
+import helder.core.input.PointerType;
+
+import helder.core.input.Event;
 
 // Every pointer, one stream for the mouse, fingers and pens (the DOM's
 // Pointer Events): a Pointer per slot, preallocated (MAX), events that

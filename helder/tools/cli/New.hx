@@ -48,13 +48,14 @@ class New {
 	// (the helder this CLI is, as Entry finds it: its package.json's version and TypeScript's range)
 	static function own():{version:String, typescript:String} {
 		var home = Path.directory(Sys.programPath()) + "/../..", env = Sys.getEnv("HELDER_SRC");
-		if (helder.tools.compiler.Roots.find(home, "helder/app/dev/Hot.hx") == null && env != null && env != "") home = helder.tools.compiler.Roots.home(env) ?? env;
+		if (helder.tools.compiler.Roots.find(home, "helder/core/dev/Hot.hx") == null && env != null && env != "") home = helder.tools.compiler.Roots.home(env) ?? env;
 		var json:Dynamic = try haxe.Json.parse(File.getContent('$home/package.json')) catch (_:Dynamic) null;
 		var range:Null<String> = json?.peerDependencies?.typescript;
 		return {version: json?.version ?? "latest", typescript: range ?? ">=7.1.0-0"};
 	}
 
-	static inline var MAIN = "import {signal, UiWindow} from 'helder/app'
+	static inline var MAIN = "import {UiWindow} from 'helder/app'
+import {signal} from 'helder/view'
 
 const count = signal(0)
 

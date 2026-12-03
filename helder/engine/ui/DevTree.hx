@@ -3,9 +3,9 @@ package helder.engine.ui;
 import helder.core.Color;
 
 #if (hxmc.dev && !macro)
-// The devtools' Ui domain (helder/app/dev/README.md), in dev builds: each
+// The devtools' Ui domain (helder/core/dev/README.md), in dev builds: each
 // window's document (Page) registers here, the first one the methods
-// Ui.getTree and Ui.nodesAt with helder.app.dev.Agent. A snapshot is each
+// Ui.getTree and Ui.nodesAt with helder.core.dev.Agent. A snapshot is each
 // document's elements as plain data: an id (kept while the element lives;
 // not across a reload), tag, box (window pixels, after the last update), a
 // few style fields and a text's text. Where markup wrote an element is not
@@ -18,8 +18,8 @@ class DevTree {
 
 	public static function add(page:Page) {
 		if (pages.length == 0) {
-			helder.app.dev.Agent.method("Ui.getTree", _ -> pageTreeOf(pages));
-			helder.app.dev.Agent.method("Ui.nodesAt", _ -> ({nodes: []} : Dynamic));
+			helder.core.dev.Agent.method("Ui.getTree", _ -> pageTreeOf(pages));
+			helder.core.dev.Agent.method("Ui.nodesAt", _ -> ({nodes: []} : Dynamic));
 		}
 		pages.push(page);
 		if (pages.length > KEPT) pages.shift();

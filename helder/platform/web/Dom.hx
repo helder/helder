@@ -15,7 +15,7 @@ import hxmc.unsafe.*;
 	static function canvas(id:CString):Int;
 	static function width(canvas:Int):Int;
 	static function height(canvas:Int):Int;
-	// (a frame drawn on the CPU: helder.app.os.Blit)
+	// (a frame drawn on the CPU: helder.gfx.Blit)
 	static function put_pixels(canvas:Int, px:Ptr, width:Int, height:Int):Void;
 	// device pixels per CSS pixel
 	static function scale():Float;
@@ -89,7 +89,7 @@ import hxmc.unsafe.*;
 	// gamepad i's buttons (17 Float32: their values, 0 to 1) then axes (4
 	// Float32) into p, the standard mapping's; 1 when it is there, else 0
 	static function gamepad_state(i:Int, p:Ptr):Int;
-	// helder.app.os.Store's: 1 when the page has localStorage (0: none, as under
+	// helder.web.storage.Storage's: 1 when the page has localStorage (0: none, as under
 	// node's WASI); the text under key (a string handle, 0: none); written,
 	// removed (value null: 0)
 	static function store_available():Int;

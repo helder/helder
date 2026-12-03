@@ -1,6 +1,6 @@
 # helder.scene.view
 
-`helder.app.view`'s markup and signals on `helder.scene`'s scene graph (Haxe
+`helder.view`'s markup and signals on `helder.scene`'s scene graph (Haxe
 package `helder.scene.view`; a prototype, see the [roadmap](/README.md)). An
 optional package: the 3D core knows nothing of it.
 

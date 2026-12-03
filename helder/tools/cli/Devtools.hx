@@ -3,8 +3,8 @@ package helder.tools.cli;
 import haxe.Json;
 import helder.web.async.http.WebSocket;
 
-// `helder dev` as the devtools' relay (helder/app/dev/README.md): the
-// program speaks JSON-RPC on its connection (helder.app.dev.Agent), the
+// `helder dev` as the devtools' relay (helder/core/dev/README.md): the
+// program speaks JSON-RPC on its connection (helder.core.dev.Agent), the
 // tools on WebSockets at /__helder/devtools. A tool's request goes to the
 // program under an id of ours and its response back to that tool by it;
 // the program's notifications go to the tools that enabled their domain (a
@@ -66,7 +66,6 @@ class Devtools {
 			broadcast("Log", notification("Log.entry", m.params));
 			return;
 		}
-		if (method == "Runtime.ready") DevCommand.measured();
 		if (method == "Hot.patched") DevCommand.patchFramed(m.params);
 		broadcast(method.substr(0, method.indexOf(".")), line);
 	}

@@ -8,7 +8,7 @@ package helder.engine.ui.scroll;
 // slop (10 points) the content follows the finger (ScrollHost.dragScroll at
 // where it started: the nearest scroller that can move that way), and the
 // press is cancelled (the page's pointercancel: no click); let go moving
-// (its last move within 100 ms) it glides on at its speed (helder.app.os.Glide:
+// (its last move within 100 ms) it glides on at its speed (helder.core.input.Glide:
 // 5% slower a frame; Android's Fling there), until it stops. A new touch
 // stops a glide. Where the platform stretches past an end (Android 12's:
 // android.Stretch) the drag and the glide go through it. Times in ms here,
@@ -17,7 +17,7 @@ class TouchScroll {
 	static inline var SLOP = 10.0;
 
 	final host:ScrollHost;
-	final g:helder.app.os.Glide;
+	final g:helder.core.input.Glide;
 	// (Android's stretch past an end: none elsewhere)
 	public final stretch:Null<Stretcher>;
 	var id = -1;
@@ -30,7 +30,7 @@ class TouchScroll {
 	// (the axes it may pan: touch-action's, 1 x, 2 y)
 	var axes = 3;
 
-	public function new(host:ScrollHost, g:helder.app.os.Glide, ?stretch:Stretcher) {
+	public function new(host:ScrollHost, g:helder.core.input.Glide, ?stretch:Stretcher) {
 		this.host = host;
 		this.g = g;
 		this.stretch = stretch;
@@ -113,9 +113,9 @@ interface Stretcher {
 	function drag(x:Float, y:Float, dx:Float, dy:Float):Void;
 	function held():Bool;
 	// the drag's speed along the stretch's axis at its release (points a second)
-	function speedOf(g:helder.app.os.Glide, time:Float):Float;
+	function speedOf(g:helder.core.input.Glide, time:Float):Float;
 	function release(v:Float):Void;
-	function glide(x:Float, y:Float, dx:Float, dy:Float, g:helder.app.os.Glide):Bool;
+	function glide(x:Float, y:Float, dx:Float, dy:Float, g:helder.core.input.Glide):Bool;
 	// how far s is stretched on an axis (a scale's part, signed: past its start negative)
 	function of(s:Scroller, x:Bool):Float;
 }

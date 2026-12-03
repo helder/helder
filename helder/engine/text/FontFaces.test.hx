@@ -7,7 +7,7 @@ import helder.engine.text.FontFaces;
 // then font-style, then font-weight, each the nearest in the spec's order;
 // the descriptors as @font-face writes them; unicode-range's composite faces
 function tests() {
-	var inter = FontFile.parse(helder.app.asset.Embed.bytes("helder/engine/text/fonts/Inter.ttf"));
+	var inter = FontFile.parse(helder.core.Embed.bytes("helder/engine/text/fonts/Inter.ttf"));
 	// (a face of its own for each rule: the same font, its descriptors told apart by name)
 	function set(rules:Array<{name:String, ?weight:String, ?stretch:String, ?style:String, ?ranges:String}>):FontFaces {
 		var s = new FontFaces();

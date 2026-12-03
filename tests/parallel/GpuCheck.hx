@@ -4,7 +4,7 @@ import helder.core.math.Vec2;
 import helder.core.math.Vec3;
 import helder.gfx.shader.ShaderMath.*;
 import helder.core.math.Vec4;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.scene.parallel.GpuRunner;
 import helder.scene.parallel.Items;
 import helder.scene.parallel.ItemsData;

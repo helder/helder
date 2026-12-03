@@ -185,7 +185,7 @@ private class Recording implements helder.engine.ui.Canvas {
 	public function popTransform() {}
 
 	public function rect(x:Float, y:Float, w:Float, h:Float, radius:Float, fill:helder.core.Color, borderWidth:Float, border:helder.core.Color,
-			?corners:helder.engine.ui.Corners, ?sides:helder.app.os.Edges, style:helder.engine.ui.BorderStyle = Solid) {
+			?corners:helder.engine.ui.Corners, ?sides:helder.core.geom.Edges, style:helder.engine.ui.BorderStyle = Solid) {
 		if (sides != null) calls.push('ring $x $y $w $h ${sides.top},${sides.right},${sides.bottom},${sides.left}');
 		else if (borderWidth > 0) calls.push('border $x $y $w $h r$radius w$borderWidth');
 		else calls.push('rect $x $y $w $h r$radius');

@@ -1,7 +1,7 @@
 package helder.platform.headless;
 
-import helder.app.os.Event;
-import helder.app.os.Surface;
+import helder.core.input.Event;
+import helder.gfx.Surface;
 import helder.app.os.Window;
 
 // A window of a headless run (a build with -D helder.headless,

@@ -1,6 +1,6 @@
 package helder.scene.input;
 
-import helder.app.os.Pointer;
+import helder.core.input.Pointer;
 
 // An on-screen stick (Unity's OnScreenStick; a mobile game's floating
 // stick): a finger pressed in its zone holds it, its offset from the

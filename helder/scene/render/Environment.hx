@@ -15,7 +15,7 @@ import helder.scene.render.EnvironmentShader;
 // along the reflection from a level by roughness (mip levels standing in
 // for a filtered map: a cheap image-based light). A program without one
 // keeps the sky-and-ground ambient and links none of this.
-//   var env = Environment.fromImage(device, "image/png", helder.app.asset.Embed.bytes("sky.png")); // with Images.decode set (Images.png)
+//   var env = Environment.fromImage(device, "image/png", helder.core.Embed.bytes("sky.png")); // with Images.decode set (Images.png)
 //
 // Prefiltered (Environment.prefiltered): the light filtered once ahead,
 // image-based lighting proper. An atlas of levels + 1 rows, each the whole

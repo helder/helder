@@ -171,13 +171,13 @@ export class Toolchain {
 	}
 
 	// a compilation (check's, build's). Once another program was built in the
-	// server and one of them failed, helder.app.view's ViewRuntime may be cached
+	// server and one of them failed, helder.view's ViewRuntime may be cached
 	// without the fields its build macro keeps (HostMacro: "the runtime's
 	// fields are not known"): it is invalidated and the request made again
 	compile(cwd, words) {
 		const r = this.request({ kind: 'compile', cwd, words });
 		if (r.ok || !r.messages.includes("the runtime's fields are not known")) return r;
-		this.invalidate([HELDER + '/helder/app/view/ViewRuntime.hx']);
+		this.invalidate([HELDER + '/helder/view/ViewRuntime.hx']);
 		return this.request({ kind: 'compile', cwd, words });
 	}
 

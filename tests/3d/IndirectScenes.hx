@@ -1,4 +1,4 @@
-import helder.app.asset.Embed;
+import helder.core.Embed;
 import helder.gfx.*;
 import helder.core.*;
 import helder.core.math.Vec3;

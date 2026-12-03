@@ -1,0 +1,4 @@
+{
+	"extends": "./helder/js/tsconfig.json",
+	"include": ["helder/*/index.ts", "helder/tools/test/index.ts", "examples"]
+}

@@ -2,7 +2,8 @@ package helder.engine.ui;
 
 import helder.core.Color;
 
-#if macro
+// (dev builds too: a CSS module's edit compiled as it runs, CompiledStyles.swap)
+#if (macro || hxmc.dev)
 import helder.engine.css.CssProperty;
 import helder.engine.css.CssResolver;
 import helder.engine.css.CssSheet;
@@ -95,9 +96,10 @@ class CompiledSheet {
 	static function srgb(t:Array<CssTerm>):Array<CssTerm>
 		return [for (x in t) switch x {
 			case Color(c) if (c.keyword == "currentcolor" || c.keyword == "transparent"): x;
-			case Color(c) if (c.keyword != null):
+			case Color(c) if (c.keyword != null && helder.core.css.CssColors.system(c.keyword) != null):
 				var s = helder.core.css.CssColors.system(c.keyword);
-				s == null ? x : Color({space: "srgb", c: [s[0] / 255, s[1] / 255, s[2] / 255], alpha: s[3] * c.alpha});
+				Color({space: "srgb", c: [s[0] / 255, s[1] / 255, s[2] / 255], alpha: s[3] * c.alpha});
+			// (a named colour, red: as its sRGB, as any other; kept by name it read as a system colour none is, black)
 			case Color(c):
 				var r = @:privateAccess helder.engine.css.CssRgba.of([x]);
 				r == null || r.keyword != null ? x : Color({space: "srgb", c: [r.r, r.g, r.b], alpha: r.a});

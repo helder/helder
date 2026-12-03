@@ -1,18 +1,18 @@
 package helder.platform.apple;
 
 import helder.app.os.App;
-import helder.app.os.Blit;
-import helder.app.os.Cursor;
-import helder.app.os.Mods;
-import helder.app.os.OsThread;
-import helder.app.os.Pointer;
-import helder.app.os.Rect;
-import helder.app.os.ScrollPhase;
-import helder.app.os.Surface;
+import helder.gfx.Blit;
+import helder.core.input.Cursor;
+import helder.core.input.Mods;
+import helder.core.async.OsThread;
+import helder.core.input.Pointer;
+import helder.core.geom.Rect;
+import helder.core.input.ScrollPhase;
+import helder.gfx.Surface;
 import helder.app.os.Window;
 import helder.app.os.WindowBackdrop;
 import helder.app.os.DragOperation;
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.app.os.TitleBar;
 import helder.platform.apple.objc.*;
 import hxmc.unsafe.*;
@@ -89,13 +89,13 @@ class MacWindow {
 		rect.value.size.height = height;
 		#if hxmc.dev_host
 		// (hxmc dev's host: the first window, its views and layer as the last build left them)
-		var kept = helder.app.dev.Hosted.hosted() && open.length == 0 ? helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_WINDOW) : Ptr.nil();
+		var kept = helder.core.dev.Hosted.hosted() && open.length == 0 ? helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_WINDOW) : Ptr.nil();
 		if (!kept.isNull()) {
 			window = kept;
-			textView = helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_CONTROLLER);
-			view = helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_VIEW);
+			textView = helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_CONTROLLER);
+			view = helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_VIEW);
 			Msg.vBool(textView, ObjC.sel("setHidden:"), true);
-			layer = helder.app.dev.Hosted.get(helder.app.dev.Hosted.MAC_LAYER);
+			layer = helder.core.dev.Hosted.get(helder.core.dev.Hosted.MAC_LAYER);
 			var t = ObjC.str(title);
 			Msg.vPtr(window, ObjC.sel("setTitle:"), t);
 			ObjC.release(t);
@@ -142,7 +142,7 @@ class MacWindow {
 		Msg.vInt(view, ObjC.sel("setAutoresizingMask:"), 18); // (width and height sizable)
 		Msg.vPtr(content, ObjC.sel("addSubview:"), view);
 		// a layer-hosting view: the layer first, then wantsLayer
-		// (-D helder.soft: a plain layer, the CPU's frames its contents: helder.app.os.Blit)
+		// (-D helder.soft: a plain layer, the CPU's frames its contents: helder.gfx.Blit)
 		layer = Runtime.objc_retain(Msg.id(ObjC.cls(#if helder.soft "CALayer" #else "CAMetalLayer" #end), ObjC.sel("layer")));
 		// (a drawable of another size than the view's, between a resize and its
 		// frame: shown as it is, not stretched)
@@ -161,11 +161,11 @@ class MacWindow {
 		}
 		open.push(this);
 		#if hxmc.dev_host
-		if (helder.app.dev.Hosted.hosted() && open.length == 1) {
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.UI_WINDOW, window);
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.UI_CONTROLLER, textView);
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.UI_VIEW, view);
-			helder.app.dev.Hosted.set(helder.app.dev.Hosted.MAC_LAYER, layer);
+		if (helder.core.dev.Hosted.hosted() && open.length == 1) {
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.UI_WINDOW, window);
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.UI_CONTROLLER, textView);
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.UI_VIEW, view);
+			helder.core.dev.Hosted.set(helder.core.dev.Hosted.MAC_LAYER, layer);
 		}
 		#end
 		measure();
@@ -229,7 +229,7 @@ class MacWindow {
 		#if hxmc.dev_host
 		// (hxmc dev: the classes an earlier build made, their methods this build's; its delegate)
 		var made = Runtime.objc_getClass(Mem.cstr("HxmcWindowDelegate"));
-		if (!made.isNull() && helder.app.dev.Hosted.hosted()) {
+		if (!made.isNull() && helder.core.dev.Hosted.hosted()) {
 			mode = ObjC.str("kCFRunLoopDefaultMode");
 			Runtime.class_replaceMethod(made, ObjC.sel("windowShouldClose:"), Callback.addr(shouldClose), Mem.cstr("c@:@"));
 			Runtime.class_replaceMethod(made, ObjC.sel("windowDidResize:"), Callback.addr(didResize), Mem.cstr("v@:@"));
@@ -247,7 +247,7 @@ class MacWindow {
 		Runtime.class_replaceMethod(made, ObjC.sel("performDragOperation:"), Callback.addr(performDrag), Mem.cstr("c@:@"));
 			Runtime.class_replaceMethod(made, ObjC.sel("application:openURLs:"), Callback.addr(openURLs), Mem.cstr("v@:@@"));
 			Runtime.class_replaceMethod(made, ObjC.sel("getURL:withReply:"), Callback.addr(getURL), Mem.cstr("v@:@@"));
-			delegate = helder.app.dev.Hosted.get(helder.app.dev.Hosted.MAC_DELEGATE);
+			delegate = helder.core.dev.Hosted.get(helder.core.dev.Hosted.MAC_DELEGATE);
 			var t = Runtime.objc_getClass(Mem.cstr("HxmcTextView"));
 			Runtime.class_replaceMethod(t, ObjC.sel("insertText:replacementRange:"), Callback.addr(insertText), Mem.cstr("v@:@{_NSRange=QQ}"));
 			Runtime.class_replaceMethod(t, ObjC.sel("insertText:"), Callback.addr(insertText), Mem.cstr("v@:@"));
@@ -289,7 +289,7 @@ class MacWindow {
 		Msg.vPtrPtrIntInt(Msg.id(ObjC.cls("NSAppleEventManager"), ObjC.sel("sharedAppleEventManager")), ObjC.sel("setEventHandler:andSelector:forEventClass:andEventID:"),
 			delegate, ObjC.sel("getURL:withReply:"), 0x4755524C, 0x4755524C);
 		#if hxmc.dev_host
-		if (helder.app.dev.Hosted.hosted()) helder.app.dev.Hosted.set(helder.app.dev.Hosted.MAC_DELEGATE, delegate);
+		if (helder.core.dev.Hosted.hosted()) helder.core.dev.Hosted.set(helder.core.dev.Hosted.MAC_DELEGATE, delegate);
 		#end
 		menus();
 		// (an NSRange by value after the text: not read)
@@ -381,12 +381,12 @@ class MacWindow {
 	}
 
 	function destroy() {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			open.remove(this);
 			rememberDragEvent(Ptr.nil());
 			#if hxmc.dev_host
 			// (handing over: the window, its views and layer left to the next build)
-			if (helder.app.dev.Hosted.handingOver && helder.app.dev.Hosted.get(helder.app.dev.Hosted.UI_WINDOW) == window) {
+			if (helder.core.dev.Hosted.handingOver && helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_WINDOW) == window) {
 				LibC.free(rect);
 				LibC.free(size);
 				return;
@@ -407,7 +407,7 @@ class MacWindow {
 	}
 
 	function setTitle(t:String) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			var s = ObjC.str(t);
 			Msg.vPtr(window, ObjC.sel("setTitle:"), s);
 			ObjC.release(s);
@@ -416,7 +416,7 @@ class MacWindow {
 	}
 
 	function resize(w:Int, h:Int) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			size.value.width = w;
 			size.value.height = h;
 			Msg.vSize(window, ObjC.sel("setContentSize:"), size.value);
@@ -447,7 +447,7 @@ class MacWindow {
 	}
 
 	function moveTo(x:Int, y:Int) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			var f = Msg.rect(window, ObjC.sel("frame"));
 			var c = Msg.rectRect(window, ObjC.sel("contentRectForFrameRect:"), f);
 			rect.value.origin.x = x - (c.origin.x - f.origin.x);
@@ -551,7 +551,7 @@ class MacWindow {
 		OsThread.run(() -> Msg.vBool(window, ObjC.sel("setHasShadow:"), on));
 
 	function raise() {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			// (in the background: on screen, so that its frames present, but never key nor the app active)
 			if (background) {
 				if (passive) Msg.vBool(window, ObjC.sel("setIgnoresMouseEvents:"), true);
@@ -632,7 +632,7 @@ class MacWindow {
 	// (behind its frames: what shows where none is drawn yet, a live resize's
 	// frame late at the window's new size, its last one at the top left)
 	function fill(argb:Int) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			var c = CoreText.CG.CGColorCreateSRGB((argb >> 16 & 0xFF) / 255, (argb >> 8 & 0xFF) / 255, (argb & 0xFF) / 255, 1);
 			Msg.vPtr(layer, ObjC.sel("setBackgroundColor:"), c);
 			CoreText.CG.CGColorRelease(c);
@@ -640,7 +640,7 @@ class MacWindow {
 	}
 
 	function setMinSize(w:Int, h:Int) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			size.value.width = w;
 			size.value.height = h;
 			Msg.vSize(window, ObjC.sel("setContentMinSize:"), size.value);
@@ -693,7 +693,7 @@ class MacWindow {
 	}
 
 	function setCursor(c:Cursor) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			cursor = c;
 			applyCursor();
 		});
@@ -729,7 +729,7 @@ class MacWindow {
 	// text input on: the text view at that area (pixels from the top left)
 	// and the first responder; off: neither, its composition dropped
 	function textInput(on:Bool, x:Int, y:Int, width:Int, height:Int) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			if (!on) {
 				if (!typing) return;
 				typing = false;
@@ -809,7 +809,7 @@ class MacWindow {
 
 	// the general pasteboard's string (NSPasteboardTypeString: public.utf8-plain-text)
 	static function writeClipboard(text:String) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			var pb = Msg.id(ObjC.cls("NSPasteboard"), ObjC.sel("generalPasteboard"));
 			Msg.i(pb, ObjC.sel("clearContents"));
 			var s = ObjC.str(text), type = ObjC.str("public.utf8-plain-text");
@@ -820,7 +820,7 @@ class MacWindow {
 	}
 
 	static function readClipboard():Null<String> {
-		return helder.app.os.OsThread.get(() -> {
+		return helder.core.async.OsThread.get(() -> {
 			var pool = Runtime.objc_autoreleasePoolPush();
 			var pb = Msg.id(ObjC.cls("NSPasteboard"), ObjC.sel("generalPasteboard"));
 			var type = ObjC.str("public.utf8-plain-text");
@@ -990,7 +990,7 @@ class MacWindow {
 
 	// waits for an event (left in the queue for poll), or seconds
 	static function wait(seconds:Float) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			if (app.isNull() || pumped.length > 0) return;
 			var pool = Runtime.objc_autoreleasePoolPush();
 			var until = Msg.idFloat(ObjC.cls("NSDate"), ObjC.sel("dateWithTimeIntervalSinceNow:"), seconds);
@@ -1002,7 +1002,7 @@ class MacWindow {
 	// dispatches the pending events
 	static function poll(onFrame:Void->Void, onEvent:Event->Void) {
 		deliver(onEvent);
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			MacWindow.onFrame = onFrame;
 			MacWindow.onEvent = onEvent;
 			for (w in open.copy()) {
@@ -1208,7 +1208,7 @@ class MacWindow {
 	// (asked at each frame: placed again when the place changed, or when
 	// AppKit laid its title bar out again and put them back where it keeps them)
 	function placeControls(x:Int, y:Int) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			var px = x / scale, py = y / scale;
 			if (px == controlsX && py == controlsY && placed()) return;
 			controlsX = px;

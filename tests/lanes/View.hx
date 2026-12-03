@@ -8,8 +8,8 @@ using StringTools;
 
 class View {
 	public static final LANES:Array<Lane> = [
-		{name: "view", about: "helder.app.view on Eval, natively and as JavaScript", run: view},
-		{name: "view-stores", about: "helder.app.view's graph tests through stores (atoms)", run: viewStores},
+		{name: "view", about: "helder.view on Eval, natively and as JavaScript", run: view},
+		{name: "view-stores", about: "helder.view's graph tests through stores (atoms)", run: viewStores},
 		{name: "ui", about: "helder.engine.ui: a style checked when built; World's report", run: () -> {
 			styleErrors();
 			world();
@@ -78,6 +78,21 @@ class View {
 			for (s in f.says) if (r.log.indexOf(s) < 0) throw new Failed('${f.main}: no "$s" in its report:\n${r.log}');
 			for (s in f.not) if (r.log.indexOf(s) >= 0) throw new Failed('${f.main}: "$s" in its report:\n${r.log}');
 			Sys.println('${f.main}: ${f.says.join("; ")}');
+		}
+		// (built as a user builds them, `helder build`: a hello world with a CSS module's class, in TypeScript and
+		// in Haxe, links no opener and warns nowhere; a TypeScript program's innerHTML warns at its own line)
+		final quiet = ["WARNING", "cascade", "every tag", "MacroStringTools", "Notifications.hx"];
+		for (f in [
+			{file: "hello.tsx", says: ["helder: linked: "], not: quiet},
+			{file: "Hello.hx", says: ["helder: linked: "], not: quiet},
+			{file: "inner.ts", says: ["inner.ts:3: characters 15-24", "innerHTML of a run-time string links the whole DOM and cascade"], not: ["Builtins.hx", "MacroStringTools"]}
+		]) {
+			var out = 'bin/ui/world/${f.file.replace(".", "-")}';
+			var r = build(["build", 'tests/world/${f.file}', "-o", out], '$out.log', helderCli());
+			if (r.code != 0) throw new Failed('${f.file}: did not build:\n${r.log}');
+			for (s in f.says) if (r.log.indexOf(s) < 0) throw new Failed('${f.file}: no "$s" in its report:\n${r.log}');
+			for (s in f.not) if (r.log.indexOf(s) >= 0) throw new Failed('${f.file}: "$s" in its report:\n${r.log}');
+			Sys.println('${f.file}: ${f.says.join("; ")}');
 		}
 	}
 

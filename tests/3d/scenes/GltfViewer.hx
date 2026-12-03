@@ -3,6 +3,7 @@ import helder.gfx.*;
 import helder.core.*;
 import helder.core.math.Vec3;
 import helder.app.os.*;
+import helder.core.input.Glide;
 import helder.scene.*;
 import helder.scene.anim.*;
 import helder.scene.gltf.*;

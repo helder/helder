@@ -17,7 +17,7 @@ These pages go from the scene graph to what draws it:
 - [Lines](#lines), [Text in the world](#text-in-the-world) and
   [Picking](#picking): lines with a width, text as geometry, rays cast
   at triangles;
-- [`<Scene>` markup](/helder/scene/view/README.md): the scene in helder.app.view's markup, inside a
+- [`<Scene>` markup](/helder/scene/view/README.md): the scene in helder.view's markup, inside a
   ui;
 - [Input](#input), [Debugging](#debugging) and
   [TypeScript](#typescript).

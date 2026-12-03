@@ -5,4 +5,4 @@ package helder.app.dev;
 
 @:typescript
 function keep<T>(key:String, init:() -> T):T
-	return helder.app.dev.Slot.keep(key, init);
+	return helder.core.dev.Slot.keep(key, init);

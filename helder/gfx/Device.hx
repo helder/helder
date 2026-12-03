@@ -1,17 +1,17 @@
 package helder.gfx;
 
 import helder.core.async.Errors;
-import helder.app.os.Rect;
-import helder.app.os.Surface;
+import helder.core.geom.Rect;
+import helder.gfx.Surface;
 #if hxmc.dev
-import helder.app.dev.Hot;
+import helder.core.dev.Hot;
 #end
 
 // A GPU device rendering to one Surface (a window, or headless), with a
 // depth buffer of the colour target's size. Resources are created up front;
 // a frame is beginFrame, passes recorded through the Encoder, endFrame
 // (present). Main thread only. Under hxmc dev a device is disposed with the
-// build (helder.app.dev.Hot.onDispose) when the next one is swapped in.
+// build (helder.core.dev.Hot.onDispose) when the next one is swapped in.
 // Every call is recorded (Commands) and run in order (Replay): here, at
 // each call that may throw and each pass's end (synchronous: headless
 // surfaces, tests, games by default), or on the render thread (the thread
@@ -700,6 +700,15 @@ final class Device {
 	// the GPU (tests and screenshots)
 	@:typescript public function readPixels(dst:haxe.io.Bytes)
 		answer(r -> r.impl.readPixels(dst));
+
+	// (dev builds: the pixels of the frame presented last, RGBA8, rows top to
+	// bottom: what the window shows, the devtools' Ui.capture; null where the
+	// back end cannot tell)
+	@:noCompletion public function readShown():Null<{width:Int, height:Int, pixels:haxe.io.Bytes}> {
+		var r = null;
+		answer(x -> r = x.impl.readShown());
+		return r;
+	}
 
 	// the size of the colour target in pixels
 	@:typescript public var width(get, never):Int;

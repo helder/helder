@@ -58,7 +58,7 @@ class Frontend implements helder.tools.compiler.Plugin {
 		try {
 			// (helder's declaration files as its Haxe types make them, before tsgo reads them)
 			Generator.ensure(source());
-			Project.libraries = Generator.dir(source());
+			helder.tools.tsc.check.HaxeModules.source = source();
 			phase("declarations");
 			var root = core.Define.rawDefinedValueSafe(com.defines, "helder.root", "");
 			project = Project.check(entry, Path.join([source(), "helder/js/globals.d.ts"]), root == "" ? Sys.getCwd() : root, p -> api = new Api(p));
@@ -70,16 +70,23 @@ class Frontend implements helder.tools.compiler.Plugin {
 				actx.configMacros.push('helder.engine.css.CssModule.defineTypeScript(${haxe.Json.stringify(css)})');
 				actx.classes.push(new core.Globals.GlobalTypePath(["helder", "js"], "CssModuleKeep"));
 			}
-			// (eval or Function of source: the interpreter in the seed, Seed.libInstallEval)
-			if (helder.tools.tsc.lower.Features.of(project).indexOf("Eval") >= 0) actx.configMacros.push('haxe.macro.Compiler.define("helder.eval")');
 			phase("check (tsgo)");
+			// (the runtime's groups it installs: World's report follows them, not Seed.main's every installer)
+			function given(d:String):Array<String> {
+				var v = core.Define.rawDefinedValueSafe(com.defines, d, "");
+				return v == "" || v == "1" ? [] : [for (g in v.split(",")) if (StringTools.trim(g) != "") StringTools.trim(g)];
+			}
+			var installs = helder.tools.tsc.lower.Features.of(project, given("helder.include"), given("helder.exclude"));
+			actx.configMacros.push('haxe.macro.Compiler.define("helder.installs", ${haxe.Json.stringify(installs.length == 0 ? "-" : installs.join(","))})');
+			// (eval or Function of source: the interpreter in the seed, Seed.libInstallEval)
+			if (installs.indexOf("Eval") >= 0) actx.configMacros.push('haxe.macro.Compiler.define("helder.eval")');
 			// (its assets' files bundled: the executable's resources are the build's before it is typed)
 			helder.tools.tsc.lower.TsAssets.bundle(com, project);
 		} catch (e:Dynamic) {
 			if (Sys.getEnv("HELDER_TS_DEBUG") == "1") Sys.stderr().writeString(haxe.CallStack.toString(haxe.CallStack.exceptionStack()) + "\n");
 			error = Std.string(e);
 		}
-		// (the libraries' declaration classes, made when looked up: helder.tools.tsc.api.Libraries)
+		// (the modules' declaration classes, made when looked up: helder.tools.tsc.api.Libraries)
 		actx.configMacros.unshift("helder.tools.tsc.api.Libraries.install()");
 		if (api != null) for (m in api.modules) {
 			var parts = m.split(".");
@@ -139,6 +146,8 @@ class Frontend implements helder.tools.compiler.Plugin {
 				if (why == m) throw e;
 				throw why;
 			}
+			// (the build's report of its groups, through the compiler's output: a compilation server's client sees it)
+			for (l in frontend.report) compiler.io.CompilerIo.writeOut(com.requestScope.io, l + "\n");
 			// (what the program links of helder's API: its package's classes and permissions)
 			final own = Roots.roots(source());
 			Uses.record(com, [for (f in p.funcs) f.name], [
@@ -167,6 +176,14 @@ class Frontend implements helder.tools.compiler.Plugin {
 				Sys.println(haxe.Json.stringify(frontend.coverage()));
 				Sys.exit(0);
 			}
+			// (the engine's features it links, as hxmc's reach keeps them: World's line for a Haxe program)
+			final linked = Linked.of(com, p);
+			compiler.io.CompilerIo.writeOut(com.requestScope.io, "helder: linked: " + (linked.length == 0 ? "no features" : linked.join(", ")) + "\n");
+			// (an opener kept: a warning at each of the program's own names that install it, else none)
+			if (Linked.opens(com, p))
+				for (o in helder.tools.tsc.lower.Features.openers(ready.project, [for (r in Roots.roots(source())) haxe.io.Path.addTrailingSlash(r) + "helder/"]))
+					compiler.io.CompilerIo.writeOut(com.requestScope.io, '${o.at} : Warning : ${o.why} links the whole DOM and cascade\n');
+			phase("reach (the report's)");
 		});
 		phase("generate");
 	}

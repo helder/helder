@@ -8,9 +8,9 @@ import helder.scene.render.Mesh;
 import helder.scene.render.MeshRenderer;
 import helder.scene.render.VertexData;
 import helder.scene.view.SceneRenderer;
-import helder.app.view.*;
-import helder.app.view.graph.Graph;
-import helder.app.view.graph.Signal;
+import helder.view.*;
+import helder.core.graph.Graph;
+import helder.core.graph.Signal;
 
 // The same scene built in code and in markup (DESIGN-MARKUP.md 9.1), at n
 // nodes: each a mesh of one shared geometry and material (one instanced
@@ -64,7 +64,7 @@ class SceneMarkupBench implements Markup {
 		geometry = helder.scene.render.Geometry.box({width: 0.5, height: 0.5, depth: 0.5});
 		material = Material.standard({});
 		#if (hxmc.target != "wasm32-wasi")
-		device = helder.gfx.Device.create(helder.app.os.Surface.headless(64, 64));
+		device = helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64));
 		renderer = new helder.scene.render.Renderer(device);
 		SceneRenderer.device = device;
 		mesh = helder.scene.render.Shapes.of(device, geometry, material);
@@ -75,7 +75,7 @@ class SceneMarkupBench implements Markup {
 
 		// --- mount
 		var nodes:Array<Node> = [];
-		var signals:Array<Signal<Vec3>> = [for (k in 0...n) helder.app.view.graph.Graph.signal(start(k, n))];
+		var signals:Array<Signal<Vec3>> = [for (k in 0...n) helder.core.graph.Graph.signal(start(k, n))];
 		var dispose:Void->Void = () -> {};
 		Graph.flush();
 		var b0 = GcStats.bytes(), t0 = Timer.stamp();

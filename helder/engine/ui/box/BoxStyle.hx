@@ -520,17 +520,17 @@ class BoxStyle {
 	}
 
 	// its border's widths and its padding as edges (top, right, bottom, left; horizontal, vertical), made once
-	public var borderEdges(get, never):helder.app.os.Edges;
-	public var paddingEdges(get, never):helder.app.os.Edges;
+	public var borderEdges(get, never):helder.core.geom.Edges;
+	public var paddingEdges(get, never):helder.core.geom.Edges;
 
-	var bordersKept:Null<helder.app.os.Edges> = null;
-	var paddingsKept:Null<helder.app.os.Edges> = null;
+	var bordersKept:Null<helder.core.geom.Edges> = null;
+	var paddingsKept:Null<helder.core.geom.Edges> = null;
 
-	function get_borderEdges():helder.app.os.Edges
-		return bordersKept ??= new helder.app.os.Edges(borderPx(0), borderPx(1), borderPx(2), borderPx(3));
+	function get_borderEdges():helder.core.geom.Edges
+		return bordersKept ??= new helder.core.geom.Edges(borderPx(0), borderPx(1), borderPx(2), borderPx(3));
 
-	function get_paddingEdges():helder.app.os.Edges
-		return paddingsKept ??= new helder.app.os.Edges(paddingPx(0), paddingPx(1), paddingPx(2), paddingPx(3));
+	function get_paddingEdges():helder.core.geom.Edges
+		return paddingsKept ??= new helder.core.geom.Edges(paddingPx(0), paddingPx(1), paddingPx(2), paddingPx(3));
 
 	// its border and padding across the axis: horizontal (left and right) or vertical
 	public function edgesAcross(x:Bool):Float

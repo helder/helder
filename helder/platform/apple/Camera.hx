@@ -1,6 +1,6 @@
 package helder.platform.apple;
 
-import helder.app.os.OsThread;
+import helder.core.async.OsThread;
 import helder.app.os.Await;
 #if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
 import haxe.io.Bytes;

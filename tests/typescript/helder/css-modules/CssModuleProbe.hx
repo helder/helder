@@ -6,7 +6,7 @@ class CssModuleProbe {
 	// markup rendered into a document's body: its HTML
 	@:typescript public static function html(v:helder.engine.ui.HtmlView):String {
 		var doc = new helder.engine.dom.Document().implementation.createHTMLDocument();
-		helder.app.view.Render.render(v, doc.body);
+		helder.view.Render.render(v, doc.body);
 		return doc.body.innerHTML;
 	}
 

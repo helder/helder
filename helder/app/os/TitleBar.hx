@@ -1,5 +1,7 @@
 package helder.app.os;
 
+import helder.core.input.Cursor;
+
 // A window's title bar (Window's titlebar option): the system's
 // ("standard"), none at all ("none": no title bar, frame nor buttons, a
 // borderless window; its drag regions still the app's: titlebarAt), or the
@@ -15,7 +17,7 @@ enum abstract TitleBar(String) to String {
 	var None = "none";
 
 	@:noCompletion @:from static macro function ofString(e:haxe.macro.Expr.ExprOf<String>):haxe.macro.Expr
-		return helder.app.os.Literal.of(e);
+		return helder.core.Literal.of(e);
 }
 
 // what a point of an inset window is
@@ -36,7 +38,7 @@ enum abstract TitleHit(String) {
 	var BottomRight = "bottom-right";
 
 	@:noCompletion @:from static macro function ofString(e:haxe.macro.Expr.ExprOf<String>):haxe.macro.Expr
-		return helder.app.os.Literal.of(e);
+		return helder.core.Literal.of(e);
 }
 
 @:noCompletion

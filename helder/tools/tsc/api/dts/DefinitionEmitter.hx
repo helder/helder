@@ -3,6 +3,7 @@ package helder.tools.tsc.api.dts;
 #if macro
 import haxe.macro.Context;
 import haxe.macro.Type;
+import haxe.macro.Expr.Position;
 import helder.tools.tsc.api.dts.TypeEmitter;
 
 using haxe.macro.TypeTools;
@@ -37,6 +38,29 @@ class DefinitionEmitter {
 		out.add(s == "" ? "\n" : indent + s + "\n");
 	}
 
+	// each declaration's name where this text has it (an index into it) and
+	// where its Haxe source has it (pos, its Haxe name looked for in it): an
+	// editor's go to definition from the text to the .hx (helder.tools.tsc.Mapper)
+	public final marks:Array<{at:Int, name:String, haxe:String, pos:Position}> = [];
+
+	// (a line declaring name: marked at name's first whole word in it; haxe its name in the .hx, name's else)
+	function declares(s:String, name:String, pos:Position, ?haxe:String) {
+		var at = word(s, name);
+		if (at >= 0) marks.push({at: out.length + indent.length + at, name: name, haxe: haxe ?? name, pos: pos});
+		line(s);
+	}
+
+	// (name's first index in s as a whole word, -1 when none)
+	static function word(s:String, name:String):Int {
+		var from = 0;
+		while ((from = s.indexOf(name, from)) >= 0) {
+			var before = from == 0 ? "" : s.charAt(from - 1), after = s.charAt(from + name.length);
+			if (!~/[A-Za-z0-9_$]/.match(before) && !~/[A-Za-z0-9_$]/.match(after)) return from;
+			from += name.length;
+		}
+		return -1;
+	}
+
 	public function comment(lines:Array<String>) {
 		for (l in lines)
 			line("//" + (l == "" ? "" : " " + l));
@@ -69,14 +93,14 @@ class DefinitionEmitter {
 
 			s = s.t.get().superClass;
 		}
-		line((exported ? 'export ' : '') + 'declare ' + (cl.isInterface ? 'interface' : 'class') + ' ' + name + params(cl.params) + (sup == null ? '' : ' extends ' + sup) + ' {');
+		declares((exported ? 'export ' : '') + 'declare ' + (cl.isInterface ? 'interface' : 'class') + ' ' + name + params(cl.params) + (sup == null ? '' : ' extends ' + sup) + ' {', name, cl.pos);
 		indent = "\t";
 		// (its type typed when asked for: a constructor's whose arguments' defaults give their types)
 		if (ctor != null)
 			switch unlazy(ctor.type) {
 				case TFun(args, _):
 					comment(Docs.of(ctor.pos));
-					line('constructor(' + args_(args, argMetas(ctor)) + ');');
+					declares('constructor(' + args_(args, argMetas(ctor)) + ');', 'constructor', ctor.pos, 'new');
 				case _:
 			}
 		else if (cl.constructor != null && cl.constructor.get().meta.has(":noCompletion"))
@@ -93,8 +117,8 @@ class DefinitionEmitter {
 		var s = isStatic ? 'static ' : '';
 		comment(Docs.of(f.pos));
 		switch signature(f) {
-			case Left(sig): line(s + f.name + sig + ';');
-			case Right(t): line(s + (readonly(f) ? 'readonly ' : '') + f.name + ': ' + t + ';');
+			case Left(sig): declares(s + f.name + sig + ';', f.name, f.pos);
+			case Right(t): declares(s + (readonly(f) ? 'readonly ' : '') + f.name + ': ' + t + ';', f.name, f.pos);
 		}
 	}
 
@@ -186,7 +210,7 @@ class DefinitionEmitter {
 		var t = TypeEmitter.typeMeta(ab.meta);
 		var casts = Lambda.exists(ab.from, f -> f.field != null);
 		if (t != null || calls.length == 0) {
-			line('export type ' + name + params(ab.params) + ' = ' + (t != null ? t : alias(ab)) + ';');
+			declares('export type ' + name + params(ab.params) + ' = ' + (t != null ? t : alias(ab)) + ';', name, ab.pos);
 			return;
 		}
 		var brand = name.charAt(0).toLowerCase() + name.substr(1) + "Brand";
@@ -194,7 +218,7 @@ class DefinitionEmitter {
 			line('declare const ' + brand + ': unique symbol;');
 			methods = [];
 		}
-		line('export interface ' + name + params(ab.params) + ' {');
+		declares('export interface ' + name + params(ab.params) + ' {', name, ab.pos);
 		indent = "\t";
 		if (casts) line('readonly [' + brand + ']: ' + (ab.params.length > 0 ? ab.params[0].name : 'unknown') + ';');
 		for (f in calls.concat(methods))
@@ -203,7 +227,8 @@ class DefinitionEmitter {
 					comment(Docs.of(f.pos));
 					// (the abstract's value, this, first)
 					var own = args.slice(1);
-					line((calls.indexOf(f) >= 0 ? '' : f.name) + '(' + args_(own, argMetas(f).slice(1)) + '): ' + given(ret) + ';');
+					if (calls.indexOf(f) >= 0) line('(' + args_(own, argMetas(f).slice(1)) + '): ' + given(ret) + ';');
+					else declares(f.name + '(' + args_(own, argMetas(f).slice(1)) + '): ' + given(ret) + ';', f.name, f.pos);
 				case _:
 			}
 		indent = "";
@@ -241,7 +266,7 @@ class DefinitionEmitter {
 	// a class given as a type: opaque, made by helder only
 	public function emitOpaque(name:String, cl:BaseType) {
 		comment(Docs.of(cl.pos));
-		line('export declare class ' + name + params(cl.params) + ' {');
+		declares('export declare class ' + name + params(cl.params) + ' {', name, cl.pos);
 		line('\tprivate readonly ' + name.charAt(0).toLowerCase() + name.substr(1) + ': never;');
 		line('}');
 	}
@@ -252,15 +277,15 @@ class DefinitionEmitter {
 		var t = TypeEmitter.typeMeta(dt.meta) ?? type(dt.type);
 		// (another module's type of its name: the import given on, not an alias of itself)
 		if (t == name && dt.params.length == 0) line('export type {' + name + '};');
-		else line('export type ' + name + params(dt.params) + ' = ' + t + ';');
+		else declares('export type ' + name + params(dt.params) + ' = ' + t + ';', name, dt.pos);
 	}
 
 	// a function of the module: a class's static, its host not declared
 	public function emitFunction(alias:String, f:ClassField) {
 		comment(Docs.of(f.pos));
 		switch signature(f) {
-			case Left(sig): line('export declare function ' + alias + sig + ';');
-			case Right(t): line('export declare const ' + alias + ': ' + t + ';');
+			case Left(sig): declares('export declare function ' + alias + sig + ';', alias, f.pos, f.name);
+			case Right(t): declares('export declare const ' + alias + ': ' + t + ';', alias, f.pos, f.name);
 		}
 	}
 }

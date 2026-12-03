@@ -2,7 +2,7 @@ import helder.core.math.Vec4;
 import haxe.io.Bytes;
 import helder.gfx.*;
 import helder.core.*;
-import helder.app.os.Surface;
+import helder.gfx.Surface;
 import helder.core.Color;
 import helder.engine.ui.draw.Renderer;
 

@@ -1,6 +1,6 @@
 import haxe.DynamicAccess;
 import haxe.crypto.Crc32;
-import helder.app.asset.Embed;
+import helder.core.Embed;
 import helder.core.async.Async;
 import helder.web.media.*;
 import helder.web.media.audio.AudioBuffer;
@@ -192,7 +192,7 @@ class MediaAndroidCheck {
 	// ffmpeg's, upright, where the picture is flat
 	@:coroutine static function colours(rgbs:DynamicAccess<Dynamic>) {
 		McVideo.readable = false;
-		var device = helder.gfx.Device.create(helder.app.os.Surface.headless(64, 64));
+		var device = helder.gfx.Device.create(helder.gfx.Surface.headless(64, 64));
 		var vt = new VideoTexture(device);
 		for (f => e in rgbs) {
 			var r = colour(f, e, device, vt);

@@ -2,15 +2,15 @@ package helder.platform.android;
 
 import helder.app.os.App;
 import helder.app.os.AppAudio;
-import helder.app.os.EventKind;
-import helder.app.os.Mods;
-import helder.app.os.Pointer;
-import helder.app.os.PointerType;
+import helder.core.input.EventKind;
+import helder.core.input.Mods;
+import helder.core.input.Pointer;
+import helder.core.input.PointerType;
 import helder.app.os.Pointers;
-import helder.app.os.Surface;
-import helder.app.os.TextKind;
+import helder.gfx.Surface;
+import helder.core.input.TextKind;
 import helder.app.os.Window;
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.platform.android.Native;
 import hxmc.Platform;
 import hxmc.unsafe.*;
@@ -52,7 +52,7 @@ import hxmc.unsafe.*;
 #if hxmc.dev_host
 @:build(helder.app.dev.HostedMacro.shared(40, 8))
 #end
-@:hxmc.android @:allow(helder.app.os, helder.platform)
+@:hxmc.android @:allow(helder.app.os, helder.platform, helder.web.Preferences)
 @:hxmc.unsafe(gc)
 class AndroidWindow {
 	// what reads the activity's intent again when it is back (a notification's tap)
@@ -180,7 +180,7 @@ class AndroidWindow {
 		Activity.router = Ptr.nil();
 		#if hxmc.dev_host
 		// (handing over to the next build: the activity goes on)
-		if (helder.app.dev.Hosted.handingOver) return;
+		if (helder.core.dev.Hosted.handingOver) return;
 		#end
 		// (a constant test: kept by reflection, a method of this class is lowered
 		// on the other targets too, and libandroid stays out of their links)

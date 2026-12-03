@@ -2,15 +2,15 @@ package helder.tools.tsc.lower;
 
 import haxe.ds.Vector;
 import hxmc.ir.Ir;
-import helder.app.view.Plan;
-import helder.app.view.Syntax;
+import helder.view.Plan;
+import helder.view.Syntax;
 import helder.tools.tsc.check.Ast;
 import helder.tools.tsc.check.Kind;
 import helder.tools.tsc.check.Kind.*;
 import helder.tools.tsc.ir.Builder;
 import helder.tools.tsc.lower.Api;
 
-// A TSX literal's code as the planner writes it (helder.app.view.Plan's
+// A TSX literal's code as the planner writes it (helder.view.Plan's
 // Target<TsMarkup>), lowered by Tsx: the program's expressions where the
 // literal is, the mount's calls to its renderer (pure IR, on Haxe values).
 enum TsMarkup {
@@ -38,7 +38,7 @@ enum TsMarkup {
 	// a component's function: one of helder's statics, or the program's value (its tag)
 	MHaxeComponent(c:MClass, m:MMember);
 	MScriptComponent(tag:Node);
-	// (dev builds, headless runs: the element made by the tag at at told where it is written, helder.app.view.Sources)
+	// (dev builds, headless runs: the element made by the tag at at told where it is written, helder.view.Sources)
 	MLocated(el:TsMarkup, at:Int);
 	// a live literal (dev builds): its slot's read, helder.js.Interop's liveString, liveFloat or liveBool
 	MLive(fn:String, id:String, value:TsMarkup, anchor:String);
@@ -69,10 +69,10 @@ class Tsx {
 	// (the get accessors of the program's classes, by their names' symbols: a read through one may read, 3.3)
 	final getters:Map<String, Bool> = [];
 	public final dev:Bool;
-	// (dev builds and headless runs: elements and components told where they are written, helder.app.view.Source)
+	// (dev builds and headless runs: elements and components told where they are written, helder.view.Source)
 	public final sources:Bool;
 	var serial = 0;
-	// live literals (dev builds, helder.app.view.Live): the literals of
+	// live literals (dev builds, helder.view.Live): the literals of
 	// attributes' branches read from their slots (by node: file#index), the
 	// expressions holding them (bound: they read), and the table's directory
 	// (-D helder.literals)
@@ -86,7 +86,7 @@ class Tsx {
 		this.manifest = bridge.manifest;
 		this.api = api;
 		this.dev = dev;
-		this.sources = sources && bridge.hasFn("helder_app_view_Sources_element");
+		this.sources = sources && bridge.hasFn("helder_view_Sources_element");
 		for (sf in f.src.files) for (i in 1...sf.count) if (sf.kindAt(i) == KindGetAccessor) {
 			var name = sf.node(i).name();
 			if (name != null && name.symbol != null) getters.set(name.symbol, true);
@@ -256,15 +256,15 @@ class Tsx {
 		var pin = pinOf(c, m);
 		if (renderer == Plan.ROOT) {
 			if (pin != null && pin != renderer)
-				fail("helder.app.view: <" + name + "> is " + pin + "'s markup, not a root's: a root (UiWindow.run's, Render.open's) holds roots (<Surface>) and components of no renderer");
+				fail("helder.view: <" + name + "> is " + pin + "'s markup, not a root's: a root (UiWindow.run's, Render.open's) holds roots (<Surface>) and components of no renderer");
 		} else if (renderer != null) {
 			var picked = pick(c, m, renderer, fail);
 			c = picked.c;
 			m = picked.m;
 			props = propsOf(m.type);
 			pin = pinOf(c, m);
-			if (pin == Plan.ROOT) fail("helder.app.view: <" + name + "> is a root: UiWindow.run's or Render.open's content, not " + renderer + "'s markup");
-			if (pin != null && pin != renderer) fail("helder.app.view: <" + name + "> is " + pin + "'s markup, not " + renderer + "'s");
+			if (pin == Plan.ROOT) fail("helder.view: <" + name + "> is a root: UiWindow.run's or Render.open's content, not " + renderer + "'s markup");
+			if (pin != null && pin != renderer) fail("helder.view: <" + name + "> is " + pin + "'s markup, not " + renderer + "'s");
 		}
 		var reads = [], children:Null<String> = null, childFunction = false, childAccessor = false;
 		for (p in props) {
@@ -304,7 +304,7 @@ class Tsx {
 		var oc = other == null ? null : manifest.cls(other);
 		var om = oc == null ? null : oc.statics.get(m.name);
 		if (om != null) return {c: oc, m: om};
-		return fail("helder.app.view: " + c.path + "." + m.name + " has no version for " + renderer + " (@:renderer names none)");
+		return fail("helder.view: " + c.path + "." + m.name + " has no version for " + renderer + " (@:renderer names none)");
 	}
 
 	static function propsOf(t:HType):Array<HArg> return switch t {
@@ -390,8 +390,8 @@ class Tsx {
 
 	// new View(renderer, mount, key, holes, parts, source)
 	function make(renderer:Null<String>, mount:Null<Ex>, key:Int, holes:Null<Ex>, parts:Ex, source:String):Ex {
-		var ci = bridge.classInfo("helder.app.view.View");
-		var ctor = bridge.fn("helder_app_view_View_new");
+		var ci = bridge.classInfo("helder.view.View");
+		var ctor = bridge.fn("helder_view_View_new");
 		var o = b.temp(ENewObj(ci));
 		var id = renderer == null ? 0 : HostId.of(renderer);
 		var args = [o, EInt(id), mount ?? ENull(ctor.args[2].ty), EInt(key), holes ?? ENull(ctor.args[4].ty), parts, EStr(source)];
@@ -399,12 +399,12 @@ class Tsx {
 		return any(o);
 	}
 
-	function mountSig():SigInfo return switch bridge.fn("helder_app_view_View_new").args[2].ty {
+	function mountSig():SigInfo return switch bridge.fn("helder_view_View_new").args[2].ty {
 		case TRef(RClos(s)): s;
 		case t: throw "TSHX004: View's mount is no function: " + t;
 	}
 
-	function partsSig():SigInfo return switch bridge.fn("helder_app_view_View_new").args[5].ty {
+	function partsSig():SigInfo return switch bridge.fn("helder_view_View_new").args[5].ty {
 		case TRef(RClos(s)): s;
 		case t: throw "TSHX004: View's parts is no function: " + t;
 	}
@@ -492,7 +492,7 @@ class Tsx {
 		return b.runtime("libFunction", [r.clos, EInt(r.arity), ECast(TBool, EInt(0)), EInt(1), EStr("")]);
 	}
 
-	// ---- live literals (dev builds: helder.app.view.Live, helder.app.dev.Literals)
+	// ---- live literals (dev builds: helder.view.Live, helder.view.Literals)
 
 	public static function key(n:Node):String return n.file.path + "#" + n.index;
 
@@ -500,25 +500,25 @@ class Tsx {
 	public function live(value:TsMarkup, n:Null<Node>, form:String):Null<TsMarkup> {
 		if (!dev || n == null) return null;
 		var file = try sys.FileSystem.fullPath(n.file.path) catch (_:Dynamic) n.file.path;
-		var c = helder.app.view.Live.content(file);
+		var c = helder.view.Live.content(file);
 		if (c == null) return null;
 		var start = n.file.offset(n.file.skipTrivia(n.pos)), end = n.file.offset(n.end);
 		if (form == "text") start = n.file.offset(n.pos);
 		var kind = "string", fn = "liveString";
 		switch value {
-			case MString(v): kind = form == "text" ? "text" : helder.app.view.Live.stringKind(v);
+			case MString(v): kind = form == "text" ? "text" : helder.view.Live.stringKind(v);
 			case MBool(_):
 				kind = "boolean";
 				fn = "liveBool";
 			case MCode(x, _) if (x.kind == KindNumericLiteral):
 				kind = "number";
 				fn = "liveFloat";
-			case MCode(x, _) if (x.kind == KindStringLiteral): kind = helder.app.view.Live.stringKind(x.text);
+			case MCode(x, _) if (x.kind == KindStringLiteral): kind = helder.view.Live.stringKind(x.text);
 			case _: return null;
 		}
-		var id = helder.app.view.Live.id(file, c.content, start, kind);
-		if (liveTable != null && liveTable != "" && liveTable != "1") helder.app.view.Live.record(liveTable, file, c.hash, {id: id, start: start, end: end, form: form});
-		return MLive(fn, id, value, helder.app.view.Live.anchor(c.content, start, end));
+		var id = helder.view.Live.id(file, c.content, start, kind);
+		if (liveTable != null && liveTable != "" && liveTable != "1") helder.view.Live.record(liveTable, file, c.hash, {id: id, start: start, end: end, form: form});
+		return MLive(fn, id, value, helder.view.Live.anchor(c.content, start, end));
 	}
 
 	// an attribute's expression: the literals of its branches (a ternary's, ??'s) live, read by Expressions
@@ -582,14 +582,14 @@ class Tsx {
 				}
 				if (!agnostic || cls.only == null) callOf(cls, m) else {
 					// (Pick.call: the function for the renderer mounting it, Render.pass)
-					var pass = b.temp(EGlobal(bridge.global("helder_app_view_Render_pass"), TI32));
+					var pass = b.temp(EGlobal(bridge.global("helder_view_Render_pass"), TI32));
 					var l = b.local("component", TRef(RAny));
 					var cases:Array<{id:Int, cls:MClass, m:MMember}> = [for (r in cls.only) {id: HostId.of(r), cls: cls, m: m}];
 					for (r => other in cls.other) {
 						var oc = manifest.cls(other);
 						if (oc != null && oc.statics.exists(m.name)) cases.push({id: HostId.of(r), cls: oc, m: oc.statics.get(m.name)});
 					}
-					var otherwise = b.block(() -> b.out.push(SSet(l, any(bridge.call(bridge.interop("fail"), [EStr("helder.app.view: " + cls.path + "." + m.name + " has no version for this renderer")])))));
+					var otherwise = b.block(() -> b.out.push(SSet(l, any(bridge.call(bridge.interop("fail"), [EStr("helder.view: " + cls.path + "." + m.name + " has no version for this renderer")])))));
 					var chain = otherwise;
 					var k = cases.length;
 					while (k-- > 0) {
@@ -610,7 +610,7 @@ class Tsx {
 		}
 	}
 
-	// ---- the source map (dev builds, headless runs: helder.app.view.Source)
+	// ---- the source map (dev builds, headless runs: helder.view.Source)
 
 	// (a file's full path, "/" between its directories)
 	final fullPaths = new Map<String, String>();
@@ -623,7 +623,7 @@ class Tsx {
 			fullPaths.set(file.path, path);
 		}
 		var start = file.skipTrivia(n.pos), end = n.end;
-		return bridge.call(bridge.fn("helder_app_view_Sources_span"), [
+		return bridge.call(bridge.fn("helder_view_Sources_span"), [
 			EStr(path), EInt(file.offset(start)), EInt(file.offset(end)), EInt(file.line(start)), EInt(file.column(start)), EInt(file.line(end)), EInt(file.column(end))
 		]);
 	}
@@ -637,7 +637,7 @@ class Tsx {
 			case _: null;
 		}
 		var name = try tagOf(tag) catch (_:Dynamic) "component";
-		bridge.call(bridge.fn("helder_app_view_Sources_enter"), [EStr(name), span(at), decl == null ? ENull(TRef(RAny)) : span(decl)]);
+		bridge.call(bridge.fn("helder_view_Sources_enter"), [EStr(name), span(at), decl == null ? ENull(TRef(RAny)) : span(decl)]);
 	}
 
 	// ---- lowering: the mount, on Haxe values
@@ -693,7 +693,7 @@ class Tsx {
 			var s = f.p.sig([], TRef(RAny));
 			b.temp(ECallClos(s, b.coerce(mountExpr(fh, ctx, refs), TRef(RClos(s))), new Vector(0)));
 		case MLocated(el, at):
-			bridge.call(bridge.fn("helder_app_view_Sources_element"), [any(mountExpr(el, ctx, refs)), span(nodes[at])]);
+			bridge.call(bridge.fn("helder_view_Sources_element"), [any(mountExpr(el, ctx, refs)), span(nodes[at])]);
 		case _: throw "TSHX004: unexpected markup in a mount: " + e;
 	}
 

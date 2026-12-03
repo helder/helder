@@ -1,6 +1,6 @@
 package helder.engine.ui;
 
-// Key codes: X11 KeySyms, as helder.app.os.Event.key gives them on every
+// Key codes: X11 KeySyms, as helder.core.input.Event.key gives them on every
 // platform (Latin-1 keys are their unshifted character code: 'a' is 0x61)
 @:typescript
 class Key {

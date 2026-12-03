@@ -1,7 +1,7 @@
 package view.graph;
 
 import helder.tools.test.Test;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 
 // getOwner.test.ts
 function tests() {

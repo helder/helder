@@ -1,19 +1,19 @@
 package helder.platform.linux.wayland;
 
-import helder.app.os.Blit;
-import helder.app.os.Cursor;
-import helder.app.os.EventKind;
-import helder.app.os.Mods;
-import helder.app.os.OsThread;
-import helder.app.os.Pointer;
+import helder.gfx.Blit;
+import helder.core.input.Cursor;
+import helder.core.input.EventKind;
+import helder.core.input.Mods;
+import helder.core.async.OsThread;
+import helder.core.input.Pointer;
 import helder.app.os.Pointers;
-import helder.app.os.ScrollPhase;
-import helder.app.os.Surface;
+import helder.core.input.ScrollPhase;
+import helder.gfx.Surface;
 import helder.app.os.TitleBar.TitleBars;
 import helder.app.os.UriList;
 import helder.app.os.Window;
 import helder.app.os.WindowBackdrop;
-import helder.app.os.Event;
+import helder.core.input.Event;
 import helder.app.os.TitleBar;
 import helder.platform.linux.wayland.WaylandClient;
 import helder.platform.linux.wayland.protocol.WaylandProtocol;
@@ -437,7 +437,7 @@ class WaylandWindow {
 					rawTouch(w, PointerDown, id, x * k, y * k, time);
 					return;
 				}
-				var p = Pointers.press(w.owner, id, helder.app.os.PointerType.Touch, x * k, y * k, 1, time);
+				var p = Pointers.press(w.owner, id, helder.core.input.PointerType.Touch, x * k, y * k, 1, time);
 				if (p != null) Pointers.fill(take(w, PointerDown), PointerDown, p, 1, mods);
 			};
 			e.motion = (time, id, x, y) -> {
@@ -446,7 +446,7 @@ class WaylandWindow {
 					if (t != null) rawTouch(t.window, PointerMove, id, x * t.window.scale(), y * t.window.scale(), time);
 					return;
 				}
-				var p = Pointers.find(id, helder.app.os.PointerType.Touch);
+				var p = Pointers.find(id, helder.core.input.PointerType.Touch);
 				if (p == null) return;
 				var w = byWindow(p.window);
 				var k = w == null ? 1.0 : w.scale();
@@ -459,7 +459,7 @@ class WaylandWindow {
 					if (t != null) rawTouch(t.window, PointerUp, id, t.x, t.y, time);
 					return;
 				}
-				var p = Pointers.find(id, helder.app.os.PointerType.Touch);
+				var p = Pointers.find(id, helder.core.input.PointerType.Touch);
 				if (p == null) return;
 				Pointers.lift(p, false, time);
 				var w = byWindow(p.window);
@@ -477,7 +477,7 @@ class WaylandWindow {
 				for (w in open) {
 					var t = haxe.Timer.stamp() * 1000;
 					for (i in 1...16) {
-						var p = Pointers.find(i, helder.app.os.PointerType.Touch);
+						var p = Pointers.find(i, helder.core.input.PointerType.Touch);
 						if (p == null) continue;
 						Pointers.lift(p, true, t);
 						Pointers.fill(take(w, PointerCancel), PointerCancel, p, 0, mods);
@@ -514,7 +514,7 @@ class WaylandWindow {
 		t.x = x;
 		t.y = y;
 		var p = @:privateAccess new Pointer(t.slot);
-		@:privateAccess p.pressAt(w.owner, helder.app.os.PointerType.Touch, x, y, 1, 1, time, false, 0);
+		@:privateAccess p.pressAt(w.owner, helder.core.input.PointerType.Touch, x, y, 1, 1, time, false, 0);
 		if (kind == PointerUp || kind == PointerCancel) mainTouches.remove(id);
 		var e = take(w, kind);
 		e.button = -1;
@@ -532,8 +532,8 @@ class WaylandWindow {
 		var w = byWindow(e.window);
 		if (w == null) return false;
 		var p = switch kind {
-			case PointerDown: Pointers.press(w.owner, id, helder.app.os.PointerType.Touch, x, y, 1, time);
-			case _: Pointers.find(id, helder.app.os.PointerType.Touch);
+			case PointerDown: Pointers.press(w.owner, id, helder.core.input.PointerType.Touch, x, y, 1, time);
+			case _: Pointers.find(id, helder.core.input.PointerType.Touch);
 		}
 		if (p == null) return false;
 		switch kind {
@@ -845,7 +845,7 @@ class WaylandWindow {
 		while (!configured && tries++ < 50 && WaylandClient.wl_display_roundtrip(display) >= 0) {}
 		var bw = bufferW(), bh = bufferH();
 		#if helder.soft
-		// (frames from the CPU: wl_shm buffers on the wl_surface itself, helder.app.os.Blit)
+		// (frames from the CPU: wl_shm buffers on the wl_surface itself, helder.gfx.Blit)
 		surface = new Surface(Wayland, display, wlSurface, bw, bh);
 		#else
 		egl = WaylandEgl.wl_egl_window_create(wlSurface, bw, bh);
@@ -1271,7 +1271,7 @@ class WaylandWindow {
 		return null;
 	}
 
-	static function byWindow(win:Null<Window>):Null<WaylandWindow> {
+	static function byWindow(win:Null<helder.core.input.Source>):Null<WaylandWindow> {
 		for (w in open)
 			if (w.owner == win) return w;
 		return null;

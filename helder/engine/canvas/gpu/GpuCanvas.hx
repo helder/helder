@@ -89,7 +89,7 @@ class GpuCanvas implements Painter {
 		if (height < 1) height = 1;
 		this.width = width;
 		this.height = height;
-		this.device = device ?? Device.create(helder.app.os.Surface.headless(width, height));
+		this.device = device ?? Device.create(helder.gfx.Surface.headless(width, height));
 		var d = this.device;
 		target = d.createTexture({width: width, height: height, renderTarget: true});
 		dstCopy = d.createTexture({width: width, height: height, renderTarget: true});

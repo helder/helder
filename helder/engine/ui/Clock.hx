@@ -57,7 +57,7 @@ class Clock {
 			c.timers.remove(x);
 		for (x in due)
 			if (!@:privateAccess x.cancelled) @:privateAccess x.f();
-		helder.app.view.graph.Graph.flush();
+		helder.core.graph.Graph.flush();
 	}
 
 	// runs the steps to their ends (tests, a screenshot): ticks a tenth of a
@@ -80,8 +80,8 @@ class Clock {
 		while (i < steps.length) {
 			if (steps[i](t)) i++ else steps.splice(i, 1);
 		}
-		// (what the steps wrote lands now, helder.app.view.graph)
-		if (ran) helder.app.view.graph.Graph.flush();
+		// (what the steps wrote lands now, helder.core.graph)
+		if (ran) helder.core.graph.Graph.flush();
 		return steps.length > 0;
 	}
 }

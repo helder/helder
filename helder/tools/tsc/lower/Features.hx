@@ -3,55 +3,36 @@ package helder.tools.tsc.lower;
 import helder.tools.tsc.check.Ast;
 import helder.tools.tsc.check.Kind;
 import helder.tools.tsc.check.Project;
+import helder.js.Groups;
 
-// Which of the runtime's optional built-ins a program installs
-// (helder.js.Builtins.install*): those whose global it names,
-// whose methods it may call (by name: any receiver), whose syntax it has.
+// Which of the runtime's optional parts a program installs (its groups,
+// helder.js.Groups: helder.js.Builtins.install<installer>): those whose
+// global it names, whose methods it may call (by name: any receiver), whose
+// syntax it has; package.json's "helder": {"include", "exclude"} add groups
+// or keep them out (a dotted one's parts too: dom keeps dom.frames out).
 // What it does not install, nothing reaches, and hxmc leaves the code out.
 // A program the names do not describe (globalThis, a method called by a
 // computed name) installs them all; so does one that names eval or calls
-// Function with source (helder.js.eval: what the source names is known only
-// when it runs).
+// Function with source (eval: what the source names is known only when it
+// runs, helder.js.eval). Each group's first reason is kept for the build's
+// report.
 class Features {
-	// the installers' names (Seed.libInstall<name>), by what makes a program need them
-	static final byName:Map<String, Array<String>> = {
-		var m = new Map<String, Array<String>>();
-		function add(group:String, names:Array<String>) for (n in names) m.set(n, (m.get(n) ?? []).concat([group]));
-		add("RegExp", ["RegExp", "match", "matchAll", "search"]);
-		add("Normalize", ["normalize"]);
-		add("Date", ["Date"]);
-		add("Buffers", ["ArrayBuffer", "DataView", "SharedArrayBuffer"]);
-		add("TypedArrays", ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array"]);
-		add("Json", ["JSON", "rawJSON", "isRawJSON"]);
-		add("IteratorHelpers", ["Iterator", "take", "drop", "toArray", "flatMap", "map", "filter", "reduce", "forEach", "some", "every", "find"]);
-		add("Promise", ["Promise", "then", "setTimeout", "setInterval", "setImmediate", "clearTimeout", "clearInterval", "clearImmediate", "queueMicrotask"]);
-		add("FromAsync", ["fromAsync"]);
-		add("SetMethods", ["union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"]);
-		add("Uri", ["encodeURI", "decodeURI", "encodeURIComponent", "decodeURIComponent"]);
-		add("StructuredClone", ["structuredClone"]);
-		add("Proxy", ["Proxy"]);
-		add("Reflect", ["Reflect"]);
-		add("WebGlobals", ["TextEncoder", "TextDecoder", "crypto", "performance", "atob", "btoa"]);
-		add("Dom", ["document", "window", "self", "EventTarget", "Event", "CustomEvent", "UIEvent", "MouseEvent", "PointerEvent", "KeyboardEvent",
-			"FocusEvent", "WheelEvent", "InputEvent", "ErrorEvent", "Node", "Element", "HTMLElement", "Document", "DocumentFragment", "Text", "Comment",
-			"DOMException", "DOMParser", "AbortController", "AbortSignal", "NodeList", "HTMLCollection", "addEventListener", "removeEventListener",
-			"dispatchEvent", "MutationObserver", "MutationRecord", "NodeFilter", "NodeIterator", "TreeWalker", "Range", "StaticRange"]);
-		add("DomFrames", ["requestAnimationFrame", "cancelAnimationFrame", "matchMedia", "ResizeObserver", "IntersectionObserver", "getBoundingClientRect",
-			"getClientRects", "DOMRect", "DOMRectReadOnly", "innerWidth", "innerHeight", "devicePixelRatio", "MediaQueryList", "getComputedStyle"]);
-		add("DomOpen", ["setAttribute", "setAttributeNS", "toggleAttribute", "className", "classList", "innerHTML", "outerHTML", "createElement",
-			"createElementNS", "DOMParser", "insertAdjacentHTML", "cssText"]);
-		add("DomClipboard", ["navigator", "ClipboardItem", "ClipboardEvent", "DataTransfer", "writeText", "readText", "clipboardData"]);
-		// (Canvas 2D: a <canvas>'s context and what it draws with, helder.engine.dom.canvas's through WebBind)
-		add("DomCanvas", ["getContext", "toDataURL", "CanvasRenderingContext2D", "Path2D", "ImageData", "DOMMatrix", "CanvasGradient", "CanvasPattern",
-			"TextMetrics"]);
-		add("All", ["globalThis"]);
+	// (the groups a name needs)
+	static final byName:Map<String, Array<Group>> = {
+		var m = new Map<String, Array<Group>>();
+		for (g in Groups.list) for (n in g.names) m.set(n, (m.get(n) ?? []).concat([g]));
 		m;
 	};
 
-	// (a property escape, \p{...} or \P{...}: its tables)
+	// (a property escape, \\p{...} or \\P{...}: its tables)
 	static final properties = ~/\\[pP]\{/;
 
+	// the installers a program calls (Seed.libInstall<installer>), in order
+	public static function of(project:Project, include:Array<String>, exclude:Array<String>):Array<String>
+		return select(project, include, exclude).installers;
+
 	// a call or a new of the global Function with source to compile
+	// (Function("return this") alone is how libraries find the global object: Builtins')
 	static function source(n:Node):Bool {
 		var callee = n.expression();
 		if (callee == null || callee.kind != KindIdentifier || callee.text != "Function") return false;
@@ -59,47 +40,114 @@ class Features {
 		return !(args.length == 1 && (args[0].kind == KindStringLiteral || args[0].kind == KindNoSubstitutionTemplateLiteral) && StringTools.trim(args[0].text) == "return this");
 	}
 
-	public static function of(project:Project):Array<String> {
-		var groups = new Map<String, Bool>();
-		for (sf in project.files) for (i in 1...sf.count) switch sf.kindAt(i) {
-			case KindIdentifier:
-				var n = sf.node(i);
-				var g = byName.get(n.text);
-				if (g != null) for (x in g) groups.set(x, true);
-				// (eval the global: not a property named so)
-				if (n.text == "eval" && !(n.parent != null && n.parent.kind == KindPropertyAccessExpression && n.parent.name() == n)) groups.set("Eval", true);
-			// (Function(...) and new Function(...) of source; Function("return this") alone is how libraries find the global object: Builtins')
-			case KindNewExpression if (source(sf.node(i))):
-				groups.set("Eval", true);
-			case KindRegularExpressionLiteral:
-				groups.set("RegExp", true);
-				if (properties.match(sf.node(i).text)) groups.set("RegExpProperties", true);
-			// (a pattern made from a string: new RegExp("\\p{L}", "u"))
-			case KindStringLiteral | KindNoSubstitutionTemplateLiteral | KindTemplateHead | KindTemplateMiddle | KindTemplateTail:
-				if (properties.match(sf.node(i).text)) groups.set("RegExpProperties", true);
-			// (a TSX handler: its event a script's Event)
-			case KindJsxAttribute:
-				var name = sf.node(i).name();
-				if (name != null && StringTools.startsWith(name.text, "on")) groups.set("Dom", true);
-			case KindAwaitExpression | KindAsyncKeyword | KindAwaitKeyword:
-				groups.set("Promise", true);
-			case KindCallExpression:
-				if (source(sf.node(i))) groups.set("Eval", true);
-				var callee = sf.node(i).expression();
-				if (callee != null && callee.kind == KindElementAccessExpression) {
-					var key = callee.argumentExpression();
-					if (key != null && key.kind == KindStringLiteral) {
-						var g = byName.get(key.text);
-						if (g != null) for (x in g) groups.set(x, true);
-					} else if (key != null && key.kind != KindNumericLiteral) groups.set("All", true);
-				}
-			case _:
+	public static function select(project:Project, include:Array<String>, exclude:Array<String>):Selection {
+		for (n in include.concat(exclude)) if (Groups.named(n) == null)
+			throw 'TSHX004: package.json\'s helder.include or helder.exclude: no group is called $n (${[for (g in Groups.list) g.name].join(", ")})';
+		var why = new Map<String, String>(), order:Array<String> = [], excluded:Array<{group:String, why:String}> = [];
+		function out(g:String):Bool
+			return Lambda.exists(exclude, x -> g == x || StringTools.startsWith(g, x + "."));
+		function add(g:Null<Group>, reason:String) {
+			if (g == null || why.exists(g.name)) return;
+			if (out(g.name)) {
+				if (!Lambda.exists(excluded, x -> x.group == g.name)) excluded.push({group: g.name, why: reason});
+				return;
+			}
+			why.set(g.name, reason);
+			order.push(g.name);
+		}
+		for (n in include) add(Groups.named(n), "included");
+		for (sf in project.files) {
+			function at(i:Int, what:String):String
+				return what + ", " + relative(sf.path) + ":" + sf.line(sf.skipTrivia(sf.node(i).pos));
+			for (i in 1...sf.count) switch sf.kindAt(i) {
+				// (a JSX attribute's name is markup's, set by the renderer: <div className> is no script's className)
+				case KindIdentifier if (sf.node(i).parent.kind != KindJsxAttribute):
+					var n = sf.node(i);
+					var gs = byName.get(n.text);
+					if (gs != null) for (g in gs) add(g, at(i, n.text));
+					// (eval the global: not a property named so)
+					if (n.text == "eval" && !(n.parent.kind == KindPropertyAccessExpression && n.parent.name() == n)) add(Groups.named("eval"), at(i, "eval"));
+				case KindNewExpression if (source(sf.node(i))):
+					add(Groups.named("eval"), at(i, "Function of source"));
+				case KindRegularExpressionLiteral:
+					add(Groups.named("regexp"), at(i, "a pattern"));
+					if (properties.match(sf.node(i).text)) add(Groups.named("regexp.properties"), at(i, "a property escape"));
+				// (a pattern made from a string: new RegExp("\\p{L}", "u"))
+				case KindStringLiteral | KindNoSubstitutionTemplateLiteral | KindTemplateHead | KindTemplateMiddle | KindTemplateTail:
+					if (properties.match(sf.node(i).text)) add(Groups.named("regexp.properties"), at(i, "a property escape"));
+				// (a TSX handler: its event a script's Event)
+				case KindJsxAttribute:
+					var name = sf.node(i).name();
+					if (name != null && StringTools.startsWith(name.text, "on")) add(Groups.named("dom"), at(i, name.text));
+				case KindAwaitExpression | KindAsyncKeyword | KindAwaitKeyword:
+					add(Groups.named("promise"), at(i, "async"));
+				case KindCallExpression:
+					if (source(sf.node(i))) add(Groups.named("eval"), at(i, "Function of source"));
+					var callee = sf.node(i).expression();
+					if (callee != null && callee.kind == KindElementAccessExpression) {
+						var key = callee.argumentExpression();
+						if (key != null && key.kind == KindStringLiteral) {
+							var gs = byName.get(key.text);
+							if (gs != null) for (g in gs) add(g, at(i, key.text));
+						} else if (key != null && key.kind != KindNumericLiteral) add(Groups.named("all"), at(i, "a method called by a computed name"));
+					}
+				case _:
+			}
 		}
 		// (the DOM only where named: a program of globalThis alone links no document)
-		if (groups.exists("Eval")) return ["All", "Eval"].concat([for (g in ["Dom", "DomFrames", "DomOpen", "DomClipboard", "DomCanvas"]) if (groups.exists(g)) g]);
-		if (groups.exists("All")) return ["All"].concat([for (g in ["Dom", "DomFrames", "DomOpen", "DomClipboard", "DomCanvas"]) if (groups.exists(g)) g]);
-		var out = [for (g in groups.keys()) g];
-		out.sort(Reflect.compare);
+		// (eval: every group, the interpreter after them)
+		var groups = why.exists("all") || why.exists("eval")
+			? ["all"].concat(why.exists("eval") ? ["eval"] : []).concat([for (g in ["dom", "dom.frames", "dom.open", "clipboard", "canvas"]) if (why.exists(g)) g])
+			: order.copy();
+		groups.sort(Reflect.compare);
+		return {
+			installers: [for (g in groups) Groups.named(g).installer],
+			groups: [for (g in groups) {name: g, why: why.get(g)}],
+			excluded: excluded
+		};
+	}
+
+	// the places in a program's own files that install the open world (dom.open), once each:
+	// what Linked warns at when its opener is kept
+	public static function openers(project:Project, helder:Array<String>):Array<{at:String, why:String}> {
+		var g = Groups.named("dom.open"), out = [], seen = new Map<String, Bool>();
+		for (sf in project.files) {
+			var path = sf.path.split("\\").join("/");
+			if (StringTools.endsWith(path, ".d.ts") || path.indexOf("/node_modules/") >= 0 || Lambda.exists(helder, r -> StringTools.startsWith(path, r))) continue;
+			for (i in 1...sf.count) if (sf.kindAt(i) == KindIdentifier) {
+				var n = sf.node(i);
+				if (n.parent.kind == KindJsxAttribute || !g.names.contains(n.text)) continue;
+				var start = sf.skipTrivia(n.pos), col = sf.column(start);
+				var at = '${relative(sf.path)}:${sf.line(start)}: characters $col-${col + n.text.length}';
+				if (seen.exists(at)) continue;
+				seen.set(at, true);
+				out.push({at: at, why: why(n.text)});
+			}
+		}
 		return out;
 	}
+
+	// (an opener's name: what it opens the world for)
+	static function why(name:String):String
+		return switch name {
+			case "innerHTML" | "outerHTML" | "insertAdjacentHTML" | "DOMParser": '$name of a run-time string';
+			case "createElement" | "createElementNS": "an element by a name made when the program runs";
+			case "cssText": "a style made when the program runs";
+			case _: '$name set when the program runs';
+		}
+
+	// (a file as the report names it: from the working directory)
+	static function relative(path:String):String {
+		var cwd = haxe.io.Path.addTrailingSlash(Sys.getCwd().split("\\").join("/"));
+		return StringTools.startsWith(path, cwd) ? path.substr(cwd.length) : path;
+	}
+}
+
+typedef Selection = {
+	// the installers, in the groups' order
+	final installers:Array<String>;
+	// each group, the first reason it is installed for
+	final groups:Array<{name:String, why:String}>;
+	// a group package.json keeps out though the program names it, and where
+	final excluded:Array<{group:String, why:String}>;
 }

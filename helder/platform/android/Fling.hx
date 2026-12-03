@@ -1,6 +1,6 @@
 package helder.platform.android;
 
-import helder.app.os.Glide;
+import helder.core.input.Glide;
 // A drag's glide as Android's views fling (helder.engine.ui's TouchScroll on
 // Android, UiWindow's native scrolling), its physics ported as Chromium
 // (ui/events/mobile_scroller.cc, Android's OverScroller) and Flutter

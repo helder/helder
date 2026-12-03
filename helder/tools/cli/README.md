@@ -789,7 +789,7 @@ build time.
   and a later build sends its library alone: `{"type":"reload",
   "snapshot":"-","fetch":"<n>"}`, the app asks for `lib <n>` on a
   connection of its own, writes it into its files and hands over to it in
-  the same process (`helder.app.dev.Hot`, `helder.platform.android.Activity`); its
+  the same process (`helder.core.dev.Hot`, `helder.platform.android.Activity`); its
   output is logcat's. The simulator's app gets `HXMC_DEV` and
   `HXMC_DEV_SNAPSHOT` (simctl's `SIMCTL_CHILD_`), a later build is a dylib
   (`-D hxmc.shared`) it loads from this machine's files; its output is
@@ -801,7 +801,7 @@ build time.
 ## The dev loop
 
 Ported from @hxmc/cli's `dev.mjs`, and speaking the same protocol to the
-program (`helder.app.dev.Hot`, `helder.app.os.App`'s client, the page):
+program (`helder.core.dev.Hot`, `helder.app.os.App`'s client, the page):
 
 - the compiler is a resident compilation server (`--server-connect`, a
   request at a time on one connection), each change's files invalidated
@@ -1072,7 +1072,7 @@ console (`TERM=linux`) gets ASCII too.
 
 ## The devtools' relay
 
-`helder dev` speaks the devtools protocol (helder/app/dev/README.md)
+`helder dev` speaks the devtools protocol (helder/core/dev/README.md)
 with a program built with its agent: the program is started with
 `HXMC_DEV_PROTOCOL=1` and says `Runtime.hello`, a reload is a
 `Runtime.reload` request answered once the snapshot is saved
@@ -1119,8 +1119,7 @@ own left alone.
   it ends after `HELDER_BUILD_SERVER_IDLE` seconds without one (300). One
   at a time: one started asks the others (other projects', a GB or more
   each) to end. Its key is the CLI, the compiler, the project's root and
-  the environment the compiler reads (`HAXE*`, `HXMC*`, `HELDER*` but
-  `HELDER_JOBS` and `HELDER_SLOT`, `RT_*`); the project's `.hx` files changed since the last build are
+  the environment the compiler reads (`HAXE*`, `HXMC*`, `HELDER*`, `RT_*`); the project's `.hx` files changed since the last build are
   invalidated first (the server compares a file's time, which two saves in
   one second share). Off with `HELDER_BUILD_SERVER=0`, and in CI (`CI` set)
   unless it is `1`; when it does not start or answer, the build is made
@@ -1141,20 +1140,6 @@ own left alone.
   16 s at once). With
   `--watch` they share its compilation server, a request at a time: one
   after the other.
-- **The machine's job limit** (`Slots.hx`): every compile (`helder build`,
-  `run`, `dev`, `test`'s builds, helder's compiler built by
-  helder/tools/compiler/build.mjs) and every test program's run takes one of
-  `HELDER_JOBS` slots shared by every checkout and session on the machine
-  (`<helder's cache>/slots`), or waits for one, saying once `waiting for a
-  build slot (n busy)`. By default a quarter of the cores, at least one (2
-  on a 10-core Mac); `HELDER_JOBS=0` is no limit, as CI sets it (its
-  runners are single-tenant). A slot is a directory holding its holder's
-  pid, made by renaming one's own onto it (atomic on macOS, Linux and
-  Windows); one whose process is gone, or whose pid now names a later
-  process, is free again. A holder's children (`HELDER_SLOT=1` in their
-  environment) run under its slot: a test that runs `helder build` does
-  not wait on its own test run. Free when nothing else builds: a rename
-  and a file. node's scripts share it through `slots.mjs`.
 
 ## hxmc
 

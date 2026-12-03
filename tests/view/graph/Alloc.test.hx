@@ -1,7 +1,7 @@
 package view.graph;
 
 import helder.tools.test.Test;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 
 // view's README, Signals: a steady write and its flush, through a memo to
 // a render effect and an effect, allocate nothing (hxmc.GcStats, this

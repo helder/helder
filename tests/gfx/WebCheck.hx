@@ -1,6 +1,7 @@
 import helder.gfx.*;
 import helder.core.*;
 import helder.app.os.*;
+import helder.gfx.Surface;
 import BuiltinShader;
 import LitShader;
 import TexturedShader;

@@ -2,7 +2,7 @@ package helder.tools.cli;
 
 import helder.tools.compiler.Roots;
 import haxe.io.Bytes;
-import helder.app.asset.AssetPath;
+import helder.web.assets.AssetPath;
 import sys.FileSystem;
 import sys.io.File;
 

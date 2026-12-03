@@ -19,7 +19,7 @@ class Spell implements SpellChecker {
 	final checker:Ptr;
 
 	public static function create(lang:String):Null<SpellChecker> {
-		return helder.app.os.OsThread.get(() -> {
+		return helder.core.async.OsThread.get(() -> {
 			// (AppKit loaded: a program without a window has not yet)
 			helder.platform.apple.MacWindow.AppKit.NSApplicationLoad();
 			var c = Msg.id(ObjC.cls("NSSpellChecker"), ObjC.sel("sharedSpellChecker"));
@@ -45,7 +45,7 @@ class Spell implements SpellChecker {
 	}
 
 	public function check(word:String):Bool {
-		return helder.app.os.OsThread.get(() -> {
+		return helder.core.async.OsThread.get(() -> {
 			var s = ObjC.str(word);
 			// (NSTextCheckingTypeSpelling 2; no options, tag 0, no orthography or word count)
 			var results = Msg.idPtrIntIntIntPtrIntPtrPtr(checker, ObjC.sel("checkString:range:types:options:inSpellDocumentWithTag:orthography:wordCount:"), s, 0,
@@ -57,7 +57,7 @@ class Spell implements SpellChecker {
 	}
 
 	public function suggest(word:String):Array<String> {
-		return helder.app.os.OsThread.get(() -> {
+		return helder.core.async.OsThread.get(() -> {
 			var s = ObjC.str(word), l = ObjC.str(language);
 			var a = Msg.idIntIntPtrPtrInt(checker, ObjC.sel("guessesForWordRange:inString:language:inSpellDocumentWithTag:"), 0, word.length, s, l, 0);
 			var out = [];
@@ -75,7 +75,7 @@ class Spell implements SpellChecker {
 	}
 
 	public function add(word:String) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			var s = ObjC.str(word);
 			Msg.vPtr(checker, ObjC.sel("learnWord:"), s);
 			ObjC.release(s);
@@ -83,7 +83,7 @@ class Spell implements SpellChecker {
 	}
 
 	public function remove(word:String) {
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			var s = ObjC.str(word);
 			Msg.vPtr(checker, ObjC.sel("unlearnWord:"), s);
 			ObjC.release(s);

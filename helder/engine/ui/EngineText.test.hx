@@ -93,7 +93,7 @@ function tests() {
 		test("hyphens: auto by the font's language", () -> {
 			helder.engine.text.Hyphenation.add(helder.engine.text.hyphenation.Nl.patterns());
 			var fonts = new SystemFonts();
-			fonts.add(helder.app.asset.Embed.bytes("helder/engine/text/fonts/Inter.ttf"));
+			fonts.add(helder.core.Embed.bytes("helder/engine/text/fonts/Inter.ttf"));
 			var text = new EngineText(fonts);
 			function lines(t:String, hyphens:Hyphens, ?lang:String)
 				return text.layout(t, new Font("Inter", 16, 400, false, 1.25, 0, 0, Normal, null, "", hyphens, lang), 50).lineCount;

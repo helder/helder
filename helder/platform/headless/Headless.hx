@@ -1,11 +1,11 @@
 package helder.platform.headless;
 
-import helder.app.os.Mods;
+import helder.core.input.Mods;
 import haxe.io.Bytes;
 import helder.platform.headless.Inspector;
 import helder.platform.headless.Script;
-import helder.app.os.Event;
-import helder.app.os.Surface;
+import helder.core.input.Event;
+import helder.gfx.Surface;
 import helder.platform.headless.HeadlessWindow;
 
 using StringTools;
@@ -414,10 +414,10 @@ class Headless {
 				#if hxmc.dev
 				// (a live literal: by id, else by file, value and line; patched now, the next frame shows it)
 				var id = s.str("id"), file = s.str("file"), value:Dynamic = s.data.value, line:Dynamic = s.data.line;
-				var found = Lambda.find(helder.app.dev.Literals.list(), l -> id != null ? l.id == id : (file == null || StringTools.endsWith(l.file, file))
+				var found = Lambda.find(helder.view.Literals.list(), l -> id != null ? l.id == id : (file == null || StringTools.endsWith(l.file, file))
 					&& (value == null || l.base == value) && (line == null || l.line == line));
 				if (found == null) failStep(s, 'no live literal ${id ?? (file ?? "") + (value == null ? "" : " of " + Std.string(value))} read by this time');
-				helder.app.dev.Literals.patch([{id: found.id, value: s.data.set}]);
+				helder.view.Literals.patch([{id: found.id, value: s.data.set}]);
 				#else
 				fail('$s: a literal step patches a dev build\'s live literals: helder run --headless --dev');
 				#end
@@ -622,7 +622,7 @@ class Headless {
 		f.close();
 		sys.FileSystem.rename(tmp, serve);
 		#if hxmc.dev
-		helder.app.dev.Agent.notify("Headless.frame", {version: served, width: pixelsWidth, height: pixelsHeight, path: serve});
+		helder.core.dev.Agent.notify("Headless.frame", {version: served, width: pixelsWidth, height: pixelsHeight, path: serve});
 		#end
 	}
 
@@ -866,7 +866,7 @@ class Headless {
 	}
 
 	// {"file", "line", "col", "end": {"line", "col"}, "offsets": [start, end]}
-	static function sourceJson(s:helder.app.view.Source):String
+	static function sourceJson(s:helder.view.Source):String
 		return '{"file": ${str(s.file)}, "line": ${s.line}, "col": ${s.col}, "end": {"line": ${s.endLine}, "col": ${s.endCol}}, "offsets": [${s.start}, ${s.end}]}';
 
 	function traceFrame(t:Float, nodes:Null<Array<InspectedNode>>) {
@@ -919,9 +919,9 @@ class Headless {
 		return null;
 	}
 
-	// Math.random's (and Std.random's) sequence from n (helder.app.os.Seed)
+	// Math.random's (and Std.random's) sequence from n (helder.core.Random)
 	static inline function seed(n:Int)
-		helder.app.os.Seed.random(n);
+		helder.core.Random.random(n);
 }
 
 enum ActKind {

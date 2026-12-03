@@ -6,8 +6,8 @@ import helder.engine.dom.Element;
 import helder.engine.dom.ElementState;
 import helder.engine.dom.FocusEvent;
 import helder.engine.dom.Node as DomNode;
-import helder.app.os.Mods;
-import helder.app.os.PointerType;
+import helder.core.input.Mods;
+import helder.core.input.PointerType;
 import helder.engine.ui.access.AccessNode;
 import helder.engine.ui.access.AccessTree;
 import helder.engine.ui.box.DocumentAccess;
@@ -198,6 +198,16 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	inline function get_document():Document
 		return view.document;
 
+	// (helder dev: a sheet swapped, every page styled and laid out again)
+	@:noCompletion public static function restyleAll()
+		for (p in pages) {
+			p.view.recascade(@:privateAccess p.view.cascade);
+			p.laidWidth = Math.NaN;
+			p.stale = true;
+			p.pending = null;
+			p.requestFrame();
+		}
+
 	// the page showing a document (null: none)
 	public static function of(document:Null<Document>):Null<Page> {
 		for (p in pages)
@@ -208,6 +218,10 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	// let go: no longer opened by the world's cascade
 	public function dispose()
 		pages.remove(this);
+
+	// the document changed since the last update (a patch, a script between frames): a frame to show it
+	public function mutated():Bool
+		return view.styles != null && view.mutations() != seen;
 
 	public function requestFrame()
 		needsFrame = true;
@@ -225,10 +239,10 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 
 	// ---- the frame
 
-	// what changed since the last frame made good: the program's writes (helder.app.view's graph), the
+	// what changed since the last frame made good: the program's writes (helder.view's graph), the
 	// document's changes restyled and laid out, the viewport's scroll kept in it
 	public function update() {
-		helder.app.view.graph.Graph.flush();
+		helder.core.graph.Graph.flush();
 		// (a scroll come to rest: the tree's places moved, told once; while it moves, nothing)
 		if (scrolledAt >= 0) {
 			if (Page.now() - scrolledAt >= SCROLL_REST) {
@@ -301,7 +315,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	}
 
 	// (a slice more of it between frames, about SLICE ms, until it is whole, before a scroll gets there; between
-	// the loop's turns too (helder.app.os.App.tasks), so that it is laid out to its end whether frames are drawn or not)
+	// the loop's turns too (helder.core.async.Idle.tasks), so that it is laid out to its end whether frames are drawn or not)
 	function slice() {
 		if (!view.partial) return;
 		queue();
@@ -328,7 +342,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	function queue() {
 		if (queued) return;
 		queued = true;
-		helder.app.os.App.tasks.push(() -> {
+		helder.core.async.Idle.tasks.push(() -> {
 			if (!view.partial || pages.indexOf(this) < 0) return queued = false;
 			// (a frame's slice just now: none more in its turn; none while a scroll is in flight, its frames' time: what
 			// it shows laid out as it comes, uncover)
@@ -1089,7 +1103,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		return b == null ? null : n;
 	}
 
-	// A wheel or a trackpad's scroll at (x, y) (its phases, helder.app.os.ScrollPhase; time on Page.now's clock): a
+	// A wheel or a trackpad's scroll at (x, y) (its phases, helder.core.input.ScrollPhase; time on Page.now's clock): a
 	// trackpad's gesture as macOS's views take it where the window says (elastic: Trackpad, ported from main),
 	// GTK's kinetic scrolling (kinetic); else a scroll container in the document under it, else the viewport,
 	// a wheel's notches glided where the platform glides them (eased).
@@ -1200,7 +1214,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	// a platform's scroll view moved its scroller to x, y (an event: what the graph was written lands at its end)
 	public function nativeScrolled(s:helder.engine.ui.scroll.Scroller, x:Float, y:Float) {
 		s.moved(x, y);
-		helder.app.view.graph.Graph.flush();
+		helder.core.graph.Graph.flush();
 	}
 
 	// a trackpad's gestures as macOS's views take them (Trackpad: latched, stretched, sprung back, its momentum
@@ -1618,7 +1632,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		requestFrame();
 	}
 
-	// the focused text field's text input (helder.engine.ui.text.TextInput's): its caret in the window, its text and
+	// the focused text field's text input (helder.app.ui.TextInput's): its caret in the window, its text and
 	// selection, whether it has lines; null when none has the focus
 	public function textField():Null<{element:Element, caret:{x:Float, y:Float, width:Float, height:Float}, text:String, start:Int, end:Int, multiline:Bool}> {
 		var f = field(), s = f == null ? null : f.textState(), r = textCaret();

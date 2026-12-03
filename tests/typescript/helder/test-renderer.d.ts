@@ -48,7 +48,7 @@ export declare class MathProbe {
 	moved(d: Vec3): Vec3;
 }
 
-// A store (helder.app.view.graph.Atoms) for the TypeScript tests
+// A store (helder.core.graph.Atoms) for the TypeScript tests
 // (tests/typescript/helder/stores.ts): what runs in it, and what it sets
 // running later (a timer, a promise's continuation), reads its nodes
 export declare class StoreProbe {

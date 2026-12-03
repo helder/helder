@@ -1,7 +1,11 @@
 package helder.app.asset;
 
-import helder.app.os.Locale;
-import helder.app.os.locale.LocaleTag;
+import helder.web.assets.Bundle;
+import helder.web.assets.Assets;
+import helder.web.assets.Files;
+
+import helder.web.Navigator;
+import helder.web.intl.LocaleTag;
 
 typedef StringSource = {
 	var tag:String;
@@ -18,14 +22,14 @@ class Strings {
 		this.fallback = fallback;
 		for (source in sources) {
 			var key = StringTools.startsWith(source.key, Bundle.MARK) ? Assets.key(source.key) : source.key, file = source.file;
-			files.set(source.tag, Assets.handle("strings", key, _ -> StringMessage.catalogue(Files.read(key, file).toString()), (_, fresh) -> fresh,
+			files.set(source.tag, AssetHandles.handle("strings", key, _ -> StringMessage.catalogue(Files.read(key, file).toString()), (_, fresh) -> fresh,
 				() -> StringMessage.catalogue(Files.readNow(key, file).toString())));
 		}
 	}
 
 	// Read a message with named string and number arguments.
 	@:typescript public function get(key:String, ?params:Dynamic):String {
-		for (tag in candidates(Locale.current(), fallback)) {
+		for (tag in candidates(Navigator.language(), fallback)) {
 			var file = files.get(tag);
 			if (file == null) continue;
 			var message = file.read().get(key);

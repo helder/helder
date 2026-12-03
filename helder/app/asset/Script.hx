@@ -31,7 +31,7 @@ function ready<T>(asset:Asset<T>):Bool
 	return helder.app.asset.ScriptAssets.ready(asset);
 
 @:definition
-@:typescript.type("(path: string) => Strings")
+@:typescript.type("(path: string) => import('./Strings.hx').Strings")
 @:typescript
 function strings(path:String, ?compiled:String):Strings
 	return helder.app.asset.ScriptAssets.strings(path, compiled);

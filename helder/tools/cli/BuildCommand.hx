@@ -187,18 +187,22 @@ class BuildCommand {
 		Term.spin("building " + e.name);
 		var target = e.isWeb() ? "wasm32-wasi" : e.target, roots = e.classPaths.concat([e.root]);
 		var copied = prepare != null ? prepare() : null;
-		// (macOS kills a signed executable rewritten in place: its inode's
-		// signature is cached, so the build writes a new file; the last one
-		// moved aside, and back when the build fails: the last good build
-		// is still there to run and serve, helder dev's)
+		// (Windows, where hxmc writes in place and a running .exe cannot be
+		// written: the last one moved aside, and back when the build fails, the
+		// last good build still there to run and serve, helder dev's. Elsewhere
+		// hxmc writes the new file beside it and renames it over, the last one
+		// left until then: macOS kills a program whose executable is renamed
+		// away while it starts, SIGKILL, as an edit right after a reload did)
 		var prev = exe + ".prev";
-		try FileSystem.deleteFile(prev) catch (_:Dynamic) {}
 		var moved = false;
-		if (FileSystem.exists(exe) && !FileSystem.isDirectory(exe) && !FileSystem.exists(prev)) moved = try {
-			FileSystem.rename(exe, prev);
-			true;
-		} catch (_:Dynamic) false;
-		if (!moved) try FileSystem.deleteFile(exe) catch (_:Dynamic) {}
+		if (Sys.systemName() == "Windows") {
+			try FileSystem.deleteFile(prev) catch (_:Dynamic) {}
+			if (FileSystem.exists(exe) && !FileSystem.isDirectory(exe) && !FileSystem.exists(prev)) moved = try {
+				FileSystem.rename(exe, prev);
+				true;
+			} catch (_:Dynamic) false;
+			if (!moved) try FileSystem.deleteFile(exe) catch (_:Dynamic) {}
+		}
 		var r = compile(words, server);
 		// (the files built in were not those the program uses: a reference
 		// added, or one left in dead code only; built again with them)
@@ -233,16 +237,7 @@ class BuildCommand {
 	static var warm:Null<BuildServer> = null;
 
 	@:coroutine public static function compile(words:Array<String>, server:Null<Compiler.CompileServer>):{ok:Bool, messages:String} {
-		var tool = Compiler.tool(), slot = Compiler.slot();
-		var r = try compileHeld(tool, words, server) catch (e:haxe.Exception) {
-			slot?.release();
-			throw e;
-		}
-		slot?.release();
-		return r;
-	}
-
-	@:coroutine static function compileHeld(tool:String, words:Array<String>, server:Null<Compiler.CompileServer>):{ok:Bool, messages:String} {
+		var tool = Compiler.tool();
 		if (server != null) return server.request(words, Sys.getCwd());
 		var w = warm;
 		if (w != null) {

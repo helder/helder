@@ -1,5 +1,7 @@
 package helder.app.os;
 
+import helder.core.Seal;
+
 // The system's trash (desktop only).
 @:typescript
 class Trash {

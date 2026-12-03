@@ -8,7 +8,7 @@ import helder.js.Async.JsGenerator;
 // computation returning one is async, its answer the promise's value; an
 // async function's promise, cancelled when the run that asked is
 // superseded, stops the function at its pending await (Promises.async).
-class JsPromise extends JsObject implements helder.app.view.graph.Awaitable<Dynamic> {
+class JsPromise extends JsObject implements helder.core.graph.Awaitable<Dynamic> {
 	public var state = 0; // 0 pending, 1 fulfilled, 2 rejected
 	public var value:Dynamic = null;
 	public var reactions:Array<Reaction> = [];
@@ -43,10 +43,10 @@ class Reaction {
 	public var onFulfilled:Dynamic;
 	public var onRejected:Dynamic;
 	public var child:JsPromise;
-	// (the store then() was called in: its callbacks run there, helder.app.view.graph.Atoms;
+	// (the store then() was called in: its callbacks run there, helder.core.graph.Atoms;
 	// dropped once it is cleared or let go)
-	public final store = helder.app.view.graph.Atoms.current;
-	public final generation = helder.app.view.graph.Atoms.current?.generation ?? 0;
+	public final store = helder.core.graph.Atoms.current;
+	public final generation = helder.core.graph.Atoms.current?.generation ?? 0;
 	public function new(f:Dynamic, r:Dynamic, child:JsPromise) {
 		onFulfilled = f;
 		onRejected = r;
@@ -67,12 +67,12 @@ class Timer {
 	public var callback:Dynamic;
 	public var args:Array<Dynamic>;
 	public var interval:Float;
-	public final store = helder.app.view.graph.Atoms.current;
-	public final generation = helder.app.view.graph.Atoms.current?.generation ?? 0;
+	public final store = helder.core.graph.Atoms.current;
+	public final generation = helder.core.graph.Atoms.current?.generation ?? 0;
 
 	// (its store still the one it was set in: else it is let go)
 	public inline function live():Bool
-		return helder.app.view.graph.Atoms.live(store, generation);
+		return helder.core.graph.Atoms.live(store, generation);
 	public function new() {}
 }
 
@@ -176,7 +176,7 @@ class Promises {
 				if (!(delay >= 1 && delay <= 2147483647)) delay = 1;
 				t.interval = repeat ? delay : -1;
 				t.due = now() + delay;
-				var at = helder.app.os.Now.after;
+				var at = helder.core.Now.after;
 				if (at != null) screenTimer(t, at, delay);
 				else if (eventHost != null) hostTimer(t);
 				else if (immediate) immediates.push(t); else timers.push(t);
@@ -377,23 +377,23 @@ class Promises {
 
 	static function inStore(t:Timer):Void {
 		if (!t.live()) return;
-		var was = helder.app.view.graph.Atoms.current;
-		helder.app.view.graph.Atoms.current = t.store;
+		var was = helder.core.graph.Atoms.current;
+		helder.core.graph.Atoms.current = t.store;
 		try call(t.callback, undef(), t.args) catch (e:haxe.Exception) {
-			helder.app.view.graph.Atoms.current = was;
+			helder.core.graph.Atoms.current = was;
 			if (report != null) {
 				report(Std.isOfType(e, haxe.ValueException) ? (cast e : haxe.ValueException).value : e);
 				return;
 			}
 			throw helder.core.async.Errors.kept(e);
 		}
-		helder.app.view.graph.Atoms.current = was;
+		helder.core.graph.Atoms.current = was;
 	}
 
 	static function schedule(p:JsPromise, r:Reaction):Void {
 		var state = p.state, value = p.value;
 		enqueue(() -> {
-			if (!helder.app.view.graph.Atoms.live(r.store, r.generation)) return;
+			if (!helder.core.graph.Atoms.live(r.store, r.generation)) return;
 			var handler = state == 1 ? r.onFulfilled : r.onRejected;
 			if (handler == null) {
 				if (r.child != null) {
@@ -401,15 +401,15 @@ class Promises {
 				}
 				return;
 			}
-			var was = helder.app.view.graph.Atoms.current;
-			helder.app.view.graph.Atoms.current = r.store;
+			var was = helder.core.graph.Atoms.current;
+			helder.core.graph.Atoms.current = r.store;
 			try {
 				var result = call(handler, undef(), [value]);
-				helder.app.view.graph.Atoms.current = was;
+				helder.core.graph.Atoms.current = was;
 				if (r.child != null) resolve(r.child, result);
 			}
 			catch (e:haxe.Exception) {
-				helder.app.view.graph.Atoms.current = was;
+				helder.core.graph.Atoms.current = was;
 				if (r.child == null) throw helder.core.async.Errors.kept(e);
 				reject(r.child, Frames.value(e));
 			}
@@ -584,7 +584,7 @@ class Promises {
 	}
 
 	// a promise of an Awaitable's answer (how the program sees helder's async work)
-	public static function ofAwaitable(a:helder.app.view.graph.Awaitable<Dynamic>):Dynamic {
+	public static function ofAwaitable(a:helder.core.graph.Awaitable<Dynamic>):Dynamic {
 		Builtins.installPromise();
 		var p = create(PromiseProto);
 		a.onAnswer(v -> resolve(p, Interop.toJs(v)), e -> reject(p, e));
@@ -682,9 +682,9 @@ class Promises {
 		}
 	}
 
-	// A turn's word with helder dev (helder.app.dev.Hot, as helder.app.os.App's loop
+	// A turn's word with helder dev (helder.core.dev.Hot, as helder.app.os.App's loop
 	// has it): false once a reload asked this build to end.
 	public static inline function devTurn():Bool {
-		#if (hxmc.dev && target.name == "hxmc") return helder.app.dev.Hot.poll(); #else return true; #end
+		#if (hxmc.dev && target.name == "hxmc") return helder.core.dev.Hot.poll(); #else return true; #end
 	}
 }

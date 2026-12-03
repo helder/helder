@@ -10,7 +10,7 @@ using haxe.macro.TypeTools;
 
 // The manifest of helder's API for TypeScript programs (typescript's README),
 // made from the Haxe types while the build is typed: for each module (a
-// declaration class, Modules: helder.app.view.TypeScript...), its classes'
+// declaration class, Modules: helder.view.TypeScript...), its classes'
 // members and their types, and the contracts of the renderers it reaches
 // (@:rendered nodes and ViewOf<R> in its types, those it names in
 // @:typescript.renderers). The lowering reads it, calling helder's Haxe
@@ -93,13 +93,13 @@ class Manifest {
 		for (r in api.renderers(t.views.concat(m.renderers)))
 			Reflect.setField(renderers, r, renderer(r, t, keep));
 		// (what the TypeScript lowering builds itself: Views, its runtime's helpers)
-		keep.push(macro keep.push(helder.app.view.View.new));
-		keep.push(macro keep.push(helder.app.view.Render.pass));
-		// (dev builds and headless runs: the source map's, helder.app.view.Source)
+		keep.push(macro keep.push(helder.view.View.new));
+		keep.push(macro keep.push(helder.view.Render.pass));
+		// (dev builds and headless runs: the source map's, helder.view.Source)
 		if (Context.defined("hxmc.dev") || Context.defined("helder.headless")) {
-			keep.push(macro keep.push(helder.app.view.Sources.span));
-			keep.push(macro keep.push(helder.app.view.Sources.element));
-			keep.push(macro keep.push(helder.app.view.Sources.enter));
+			keep.push(macro keep.push(helder.view.Sources.span));
+			keep.push(macro keep.push(helder.view.Sources.element));
+			keep.push(macro keep.push(helder.view.Sources.enter));
 		}
 		switch Context.getType("helder.js.Interop") {
 			case TInst(c, _):
@@ -266,9 +266,9 @@ class Manifest {
 				macro @:privateAccess new $tp($a{args});
 			} : macro keep.push(@:privateAccess $p{tpath}.new));
 		}
-		var rendered = helder.app.view.HostMacro.rendered(TInst(c.ref, []));
+		var rendered = helder.view.HostMacro.rendered(TInst(c.ref, []));
 		if (rendered != null) t.views.push(rendered);
-		var limits = helder.app.view.MarkupMacro.limits(cls.meta);
+		var limits = helder.view.MarkupMacro.limits(cls.meta);
 		return {
 			ident: cls.pack.concat([cls.name]).join("_"),
 			type: c.type,
@@ -279,7 +279,7 @@ class Manifest {
 				other: {
 					var o:Dynamic = {};
 					for (r => e in limits.other)
-						Reflect.setField(o, r, helder.app.view.HostMacro.resolve(e));
+						Reflect.setField(o, r, helder.view.HostMacro.resolve(e));
 					o;
 				}
 			},
@@ -453,8 +453,8 @@ class Manifest {
 
 	// a renderer's contract, and the keep's expressions naming its functions and its runtime's
 	static function renderer(path:String, t:Types, keep:Array<Expr>):Dynamic {
-		var info = helder.app.view.HostMacro.reach(path);
-		var rt = helder.app.view.HostMacro.runtime(path);
+		var info = helder.view.HostMacro.reach(path);
+		var rt = helder.view.HostMacro.runtime(path);
 		var cls = switch Context.getType(path) {
 			case TInst(c, _): c.get();
 			case _: throw "unreachable";
@@ -579,7 +579,7 @@ class Types {
 	}
 
 	function type(t:Type):Dynamic {
-		var v = helder.app.view.HostMacro.viewOf(t);
+		var v = helder.view.HostMacro.viewOf(t);
 		if (v != null) {
 			if (views.indexOf(v) < 0) views.push(v);
 			return {view: v};
@@ -599,7 +599,7 @@ class Types {
 					case ["", "Void"]: "Void";
 					case ["", "Any"]: "Dynamic";
 					case ["", "Null"]: {"null": of(ps[0])};
-					case ["helder.app.view.graph", "Read"]: {read: of(ps[0])};
+					case ["helder.core.graph", "Read"]: {read: of(ps[0])};
 					case _ if (a.meta.has(":coreType")): "Dynamic";
 					case _:
 						{
@@ -617,7 +617,7 @@ class Types {
 					// (helder's bytes: a typed array sharing them, a Uint8Array unless the member's @:typescript.type names another)
 					case _ if (c.pack.join(".") == "haxe.io" && c.name == "Bytes"): {bytes: "Uint8Array"};
 					case _:
-						var r = helder.app.view.HostMacro.rendered(t);
+						var r = helder.view.HostMacro.rendered(t);
 						if (r != null && views.indexOf(r) < 0) views.push(r);
 						{"class": Modules.typePath(c), params: [for (p in ps) of(p)]};
 				}

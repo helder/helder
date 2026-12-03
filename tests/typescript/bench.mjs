@@ -33,7 +33,7 @@ const ms=v=>v===undefined?'':v.toFixed(0),ratio=(a,b)=>a===undefined||b===undefi
 for(const file of fs.readdirSync(`${T}/bench`).filter(f=>f.endsWith('.ts')).sort()){
     const name=file.slice(0,-3);
     if(only.length&&!only.includes(name))continue;
-    run(process.execPath,['node_modules/typescript/bin/tsc','--target','esnext','--strict','--skipLibCheck','--module','commonjs','--outDir',`${dir}/js`,`${T}/bench/${file}`]);
+    run(process.execPath,['node_modules/typescript/bin/tsc','--ignoreConfig','--target','esnext','--strict','--skipLibCheck','--module','commonjs','--outDir',`${dir}/js`,`${T}/bench/${file}`]);
     run(compiler,[`${T}/bench/${file}`,'-o',`${dir}/${name}`]);
     if(save)fs.copyFileSync(`${dir}/${name}`,`${save}/${name}`);
     const oracle=run(process.execPath,[`${dir}/js/${name}.js`]);

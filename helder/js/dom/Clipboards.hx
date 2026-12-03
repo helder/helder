@@ -31,16 +31,10 @@ class Clipboards {
 	static var own:Null<String> = null;
 
 	public static function setup() {
-		var nav = iface("Navigator", null);
+		Builtins.installNavigator();
 		var clip = iface("Clipboard", "EventTarget");
 		var clipboard = new JsDom(clip, new EventTarget());
-		attr(nav, "clipboard", t -> clipboard);
-		attr(nav, "userAgent", t -> "Mozilla/5.0 (helder)");
-		attr(nav, "language", t -> "en-US");
-		attr(nav, "languages", t -> array(["en-US"]));
-		attr(nav, "platform", t -> "");
-		attr(nav, "onLine", t -> true);
-		Builtins.globals.set("navigator", new JsDom(nav, new Navigator()));
+		attr(proto("Navigator"), "clipboard", t -> clipboard);
 
 		op(clip, "readText", 0, (t, _) -> {
 			var p = made();
@@ -147,11 +141,6 @@ class Clipboards {
 		var h = Dom.document.host;
 		if (h == null) answer(own) else h.readText(answer);
 	}
-}
-
-// (navigator's: no state)
-class Navigator {
-	public function new() {}
 }
 
 // (a ClipboardItem's representation: its type and text)

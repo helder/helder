@@ -1,6 +1,6 @@
 package helder.scene.input;
 
-import helder.app.os.Pointer;
+import helder.core.input.Pointer;
 
 // An on-screen control a finger drives (Unity's on-screen controls, as
 // virtual devices: gameplay reads the actions bound to it as it reads a

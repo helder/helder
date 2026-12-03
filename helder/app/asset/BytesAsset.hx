@@ -1,5 +1,8 @@
 package helder.app.asset;
 
+import helder.web.assets.Assets;
+import helder.web.assets.Files;
+
 import haxe.io.Bytes;
 
 // Asset.bytes's and Asset.sound's loader: the file's bytes (a sound's not
@@ -7,8 +10,8 @@ import haxe.io.Bytes;
 // told), since a Bytes cannot change its length
 class BytesAsset {
 	public static function load(key:String, ?file:String):Asset<Bytes>
-		return Assets.handle("bytes", key, _ -> Files.read(key, file), (_, fresh) -> fresh);
+		return AssetHandles.handle("bytes", key, _ -> Files.read(key, file), (_, fresh) -> fresh);
 
 	public static function sound(key:String, ?file:String):Asset<Bytes>
-		return Assets.handle("sound", key, _ -> Files.read(key, file), (_, fresh) -> fresh);
+		return AssetHandles.handle("sound", key, _ -> Files.read(key, file), (_, fresh) -> fresh);
 }

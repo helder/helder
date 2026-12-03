@@ -1,7 +1,7 @@
 import helder.scene.sprite.SpriteBatch;
 import helder.scene.sprite.Sprites.*;
 import helder.app.ui.UiWindow;
-import helder.app.view.*;
+import helder.view.*;
 
 // <Sprites> in a window's document (the 3d lane's, headless): its batch
 // filled each frame, drawn in its <canvas>, the frame read back

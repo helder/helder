@@ -35,7 +35,7 @@ const libs = [1, 2].map((v) => {
 	haxe([...cps(repoRoot), '-cp', 'tests/os/dev', '-main', 'DevArgsCheck', '-D', 'devargs_version=' + v, '-D', 'hxmc.dev',
 		'-D', 'hxmc.shared', '-D', 'hxmc.dev-host', '-D', 'hxmc.exports=hxmc_dev_run,hxmc_dev_state',
 		...(win ? ['-D', 'hxmc.dll-base=0x' + (0x10000000 + v * 0x20000000).toString(16)] : []),
-		'helder.app.dev.Hosted', '--custom-target', 'hxmc=' + lib]);
+		'helder.core.dev.Hosted', '--custom-target', 'hxmc=' + lib]);
 	return lib;
 });
 

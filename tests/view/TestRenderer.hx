@@ -1,11 +1,11 @@
-// A renderer for helder.app.view's tests (its nodes @:rendered(TestRenderer): the
+// A renderer for helder.view's tests (its nodes @:rendered(TestRenderer): the
 // contract tested through an explicit mark, as a package's renderer has it):
 // elements, texts and markers in a plain tree, written out as HTML
 // (markers as comments); a "p" element holds text, as ui's text nodes do,
 // so that both content models are tested; its events declared (@:events:
 // TestEvents), OtherRenderer's not
 @:events(TestRenderer.TestEvents)
-class TestRenderer implements helder.app.view.Renders<TestNode> {
+class TestRenderer implements helder.view.Renders<TestNode> {
 	// the operations, in order (insert, remove, arrange), for checks
 	public static final log:Array<String> = [];
 

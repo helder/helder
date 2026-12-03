@@ -18,7 +18,7 @@ import helder.core.math.Quat;
 // lights, skins; made: the nodes in the file's order, for an Animator of
 // its clips):
 //
-//   var level = PackedModel.read(helder.app.asset.Embed.bytes("level.hxm3d"), device);
+//   var level = PackedModel.read(helder.core.Embed.bytes("level.hxm3d"), device);
 //   var made = [];
 //   level.instantiate(world, null, made);
 //   new Animator(made).play(level.clip("walk"));

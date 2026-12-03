@@ -24,7 +24,7 @@ class Packages {
 			rootsOf = globals;
 			roots = [for (r in helder.tools.compiler.Roots.roots(Path.directory(Path.directory(Path.directory(globals))))) Path.addTrailingSlash(FileSystem.fullPath(r).split("\\").join("/") + "/helder")];
 		}
-		// (by its directory: a library's index.d.helder.ts is only in the overlay)
+		// (by its directory: a module's X.d.hx.ts is only in the overlay)
 		var full = Path.join([FileSystem.fullPath(Path.directory(file)), Path.withoutDirectory(file)]).split("\\").join("/");
 		var yes = Lambda.exists(roots, r -> full.startsWith(r)) || {
 			var text = sys.io.File.getContent(file);

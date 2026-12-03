@@ -1,8 +1,8 @@
 // A timer and a promise's continuation set in a store run in that store
-// (helder.app.view.graph.Atoms: Promises' Reaction and Timer keep it): what they
+// (helder.core.graph.Atoms: Promises' Reaction and Timer keep it): what they
 // write is the store's, the default's untouched; a timer set at the top
 // level runs in the default
-import {signal, flush} from "helder/app";
+import {signal, flush} from "helder/view";
 import { StoreProbe } from "./test-renderer";
 
 const count = signal(0);

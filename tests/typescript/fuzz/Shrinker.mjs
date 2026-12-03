@@ -115,7 +115,7 @@ export class Shrinker {
     const {text, ranges} = emit(cases)
     const file = path.join(this.runner.dir, `typed-${process.pid}.ts`)
     fs.writeFileSync(file, text)
-    const r = spawnSync(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit', '--strict', '--target', 'esnext',
+    const r = spawnSync(process.execPath, ['node_modules/typescript/bin/tsc', '--ignoreConfig', '--noEmit', '--strict', '--target', 'esnext',
       '--module', 'esnext', '--moduleResolution', 'bundler', '--lib', 'esnext', '--types', '', '--skipLibCheck',
       'helder/js/globals.d.ts', file], {encoding: 'utf8'})
     fs.rmSync(file, {force: true})

@@ -87,7 +87,7 @@ class Loop extends Dispatcher implements IScheduler implements Driven {
 	}
 
 	#if (target.threaded && target.name == "hxmc")
-	// (the main thread's loop on the program's thread too, and the other way round: helder.app.os.OsThread)
+	// (the main thread's loop on the program's thread too, and the other way round: helder.core.async.OsThread)
 	static function shared():Null<Loop> {
 		var m = Driven.MainLoop.main, id = hxmc.NativeThread.current();
 		return m != null && Driven.MainLoop.program != 0 && (id == 1 || id == Driven.MainLoop.program) ? cast m : null;
@@ -382,7 +382,7 @@ class Loop extends Dispatcher implements IScheduler implements Driven {
 
 	// the due timers' continuations dispatched (each through its own
 	// dispatcher), one at a time: what each sets going (a promise's
-	// reactions, helder.app.view's flush of the writes it made) runs before the
+	// reactions, helder.view's flush of the writes it made) runs before the
 	// next timer, as JavaScript's microtasks run after each timer's callback.
 	// So the order does not depend on how many timers came due in one turn
 	// (a turn late, two timers 5 ms apart would run back to back, the first's
@@ -527,7 +527,7 @@ private class Wake {
 }
 #end
 
-// (helder.app.view's graph on this loop: a write flushes when the task running
+// (helder.view's graph on this loop: a write flushes when the task running
 // ends, Solid 2's microtask; a coroutine computation runs as a task started
 // now, cancelled when its run is superseded). Nothing names it: kept, its
 // __init__ with it, as `-dce std` kept it, but in a release build, whose
@@ -550,13 +550,13 @@ private class GraphHooks implements IDispatchObject {
 	var queued = false;
 
 	static function __init__() {
-		helder.app.view.graph.Scheduler.later = f -> {
+		helder.core.graph.Scheduler.later = f -> {
 			if (flushes == null) flushes = new GraphHooks(f);
 			if (flushes.queued) return;
 			flushes.queued = true;
 			Loop.current().dispatch(flushes);
 		};
-		helder.app.view.graph.Coroutines.start = (body, ok, fail) -> {
+		helder.core.graph.Coroutines.start = (body, ok, fail) -> {
 			var t = new Task<Dynamic>(null, Loop.current().context(), @:coroutine function(_) return body(), false);
 			t.onCompletion((r, e) -> if (e != null) fail(e) else ok(r));
 			t.onDispatch();

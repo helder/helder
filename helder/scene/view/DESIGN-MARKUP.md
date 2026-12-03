@@ -18,7 +18,7 @@ other systems cite the sources at the end, as [n].
 The aim is the best model for helder, not a port of react-three-fiber.
 helder's markup already differs from React's in the way that matters most:
 it is compiled to direct calls, and signals update only what reads them
-(helder/app/view/README.md). So most of r3f's documented pitfalls, which
+(helder/view/README.md). So most of r3f's documented pitfalls, which
 come from React's re-rendering, do not apply. What helder must take from
 r3f and drei is their vocabulary and their ecosystem's choices of what is
 worth a tag. What it must avoid are the costs those choices hide.
@@ -30,7 +30,7 @@ worth a tag. What it must avoid are the costs those choices hide.
 - **`<Scene>`** (`SceneTags.Scene`) is a ui node: a box in ui's layout
   drawing a `World` into a texture of its size. Its children are scene
   markup (`SceneView`, a `ViewOf<SceneRenderer>`).
-- **`SceneRenderer`** is helder.app.view's renderer for scenes
+- **`SceneRenderer`** is helder.view's renderer for scenes
   (`implements Renders<SceneNode>`). Its elements are a closed list
   (`@:elements`): `node`, `mesh`, `instances`, `sprites`, the lights,
   `camera`, the geometry and material tags, `lines`, `text3d` and the
@@ -53,7 +53,7 @@ worth a tag. What it must avoid are the costs those choices hide.
   made when first picked at). A box picking by bounds links no raycaster.
 - **TypeScript.** The same markup is written in TSX (helder.js),
   through the same planner (helder.markup). The declarations come from
-  the manifest each renderer's metadata makes (helder/app/view/README.md).
+  the manifest each renderer's metadata makes (helder/view/README.md).
 
 **What the prototype does that the foundations must change.** These were
 read from `SceneRenderer.hx`, `SceneBox.hx`, `SceneTags.hx` and the
@@ -448,7 +448,7 @@ registries.
 
 helder's lowercase tags are the renderer's closed set (`@:elements`), and
 its capitalized tags are components, functions in scope by Haxe's (or
-TypeScript's) imports (helder/app/view/README.md, Markup). A user's class
+TypeScript's) imports (helder/view/README.md, Markup). A user's class
 marked `@:tag` gets a capitalized component generated beside it, with the
 same typed props and setters:
 
@@ -471,8 +471,8 @@ as a component of a node, configured by its fields [66]
 
 ### 3.1 Bindings write the flat stores, typed
 
-A prop's value is one of three things, as helder.app.view's markup already
-distinguishes (helder/app/view/README.md):
+A prop's value is one of three things, as helder.view's markup already
+distinguishes (helder/view/README.md):
 
 - **a constant** (a literal, a local, a plain field): set once when the
   element is made, no effect;
@@ -516,7 +516,7 @@ The graph's guarantees carry over unchanged:
   struct values.
 
 What helder does not do: re-run a component. A component's body runs once
-when mounted (helder.app.view's rule). solid-three's model is the same, and
+when mounted (helder.view's rule). solid-three's model is the same, and
 for the same reason: its component body "runs once" and only the
 expression reading a signal runs again [51]. r3f re-renders
 a component when its state changes, then reconciles the elements' props
@@ -546,7 +546,7 @@ both.** If `onFrame` writes a node's `rotation` and the markup binds
 `rotation={sig}`, the next change of `sig` overwrites the motion. A dev
 build checks it: each binding keeps the value it last wrote, and before it
 writes again, a value changed behind it is reported once, with the tag's
-place in the source (helder.app.view.Source). r3f has no such check: a
+place in the source (helder.view.Source). r3f has no such check: a
 `useFrame` mutation and a prop silently fight [3].
 
 ### 3.3 `onFrame` and refs
@@ -746,10 +746,10 @@ var car = Model.of("models/car.glb");
 ### 5.2 Loading and placeholders
 
 A model loaded in the background is an `Asset` (`Asset.model(path)`, or
-`Model.of(path, Lazy)`), an async memo of helder.app.view's graph. helder.app.view
+`Model.of(path, Lazy)`), an async memo of helder.view's graph. helder.view
 already has Solid 2's `<Loading>`: its fallback shows while what its
 children read on their first load is pending, and a later reload is held,
-with no fallback between (no torn frames) (helder/app/view/README.md,
+with no fallback between (no torn frames) (helder/view/README.md,
 "Values not ready yet"). It works across the scene boundary because the
 scene renderer has markers:
 
@@ -1029,7 +1029,7 @@ that edits the literal, README.md phase 6) [30].
 store outside React so that a value changing each frame skips React's
 render [29]. helder needs no library for this: signals live in any
 object graph, belong to no owner, and an `onFrame` reads them with `peek`
-(helder/app/view/README.md, Signals). A game's state is plain objects
+(helder/view/README.md, Signals). A game's state is plain objects
 with signals where markup reads them.
 
 ## 8. One model in Haxe and TSX

@@ -402,6 +402,16 @@ class Entry {
 		return this;
 	}
 
+	// a test that takes seconds (a soak, a long document, an allocation
+	// budget): left out (reported as skipped) unless HELDER_SLOW=1, as CI's
+	// test lane sets it; a local run keeps to the fast ones
+	public function slow():Entry {
+		if (!slowRuns) mode = 1;
+		return this;
+	}
+
+	static final slowRuns = #if sys Sys.getEnv("HELDER_SLOW") == "1" #else false #end;
+
 	// run with the others marked only, the rest left out
 	public function only():Entry {
 		mode = 2;

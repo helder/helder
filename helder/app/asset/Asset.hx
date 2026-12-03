@@ -1,14 +1,16 @@
 package helder.app.asset;
 
+import helder.web.assets.Assets;
+
 #if macro
 import haxe.macro.Expr;
 #else
 import haxe.Exception;
 import haxe.coro.IContinuation;
 import helder.core.async.Async;
-import helder.app.view.graph.Awaitable.Later;
-import helder.app.view.graph.Graph;
-import helder.app.view.graph.Node;
+import helder.core.graph.Awaitable.Later;
+import helder.core.graph.Graph;
+import helder.core.graph.Node;
 #end
 
 // A file of the program, by its path (AssetPath): an image, a font,
@@ -27,7 +29,7 @@ import helder.app.view.graph.Node;
 // with tasks: task.async(_ -> a.load()), then Async.all. Without
 // suspending (the frame loop): ready, peek() (null until then), state.
 //
-// The handle is an async memo in helder.app.view's graph. read() tracks it,
+// The handle is an async memo in helder.view's graph. read() tracks it,
 // as markup does with the handle itself
 // (<image src={icon}/>, a Read prop): pending while it loads (a <Loading>
 // boundary above shows its fallback on its first load), the AssetError
@@ -43,7 +45,7 @@ import helder.app.view.graph.Node;
 // Loads advance on the main thread's loop (helder.core.async: App.run turns it;
 // Assets.poll turns it for a program with a loop of its own).
 @:typescript(opaque)
-class Asset<T> #if !macro implements helder.app.view.graph.Read.Reader<T> #end {
+class Asset<T> #if !macro implements helder.core.graph.Read.Reader<T> #end {
 	#if !macro
 	public final key:String;
 	public var state(default, null):AssetState = Loading;

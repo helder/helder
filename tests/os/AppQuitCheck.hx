@@ -51,7 +51,7 @@ class AppQuitCheck {
 	// (the system's message to the app's delegate: [delegate applicationShouldHandleReopen:NSApp hasVisibleWindows:NO])
 	static function dock() {
 		#if (helder.os == "macos")
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			var app = helder.platform.apple.objc.Msg.id(helder.platform.apple.objc.ObjC.cls("NSApplication"), helder.platform.apple.objc.ObjC.sel("sharedApplication"));
 			var delegate = helder.platform.apple.objc.Msg.id(app, helder.platform.apple.objc.ObjC.sel("delegate"));
 			helder.platform.apple.objc.Msg.idPtrBool(delegate, helder.platform.apple.objc.ObjC.sel("applicationShouldHandleReopen:hasVisibleWindows:"), app, false);
@@ -64,7 +64,7 @@ class AppQuitCheck {
 	// ([NSApp terminate:nil]: what Cmd-Q and the Dock's Quit send)
 	static function quit() {
 		#if (helder.os == "macos")
-		helder.app.os.OsThread.run(() -> {
+		helder.core.async.OsThread.run(() -> {
 			var app = helder.platform.apple.objc.Msg.id(helder.platform.apple.objc.ObjC.cls("NSApplication"), helder.platform.apple.objc.ObjC.sel("sharedApplication"));
 			helder.platform.apple.objc.Msg.vPtr(app, helder.platform.apple.objc.ObjC.sel("terminate:"), hxmc.unsafe.Ptr.nil());
 		});

@@ -1,6 +1,6 @@
 import helder.app.asset.Asset;
 import helder.core.async.Async;
-import helder.app.view.graph.Graph.*;
+import helder.core.graph.Graph.*;
 
 // A console program for the dev loop with assets (the cli lane natively,
 // the asset-web lane in Chromium): an image and a text, loaded by path
@@ -25,7 +25,7 @@ class Swatch {
 				Sys.println('swatch: ${img.width}x${img.height} px $px version $version' + (img == first ? " same image" : " another image"));
 			}
 			#if hxmc.dev
-			helder.app.dev.Hot.framed();
+			helder.core.dev.Hot.framed();
 			#end
 			Async.delay(0.1);
 		});
@@ -34,7 +34,7 @@ class Swatch {
 	// (the dev server's messages: false once this build handed over)
 	static function alive():Bool {
 		#if hxmc.dev
-		return helder.app.dev.Hot.poll();
+		return helder.core.dev.Hot.poll();
 		#else
 		return true;
 		#end

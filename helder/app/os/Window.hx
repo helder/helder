@@ -1,5 +1,12 @@
 package helder.app.os;
 
+import helder.core.geom.Edges;
+import helder.core.geom.Rect;
+import helder.core.input.TextKind;
+import helder.core.input.Cursor;
+import helder.core.input.Event;
+import helder.gfx.Surface;
+
 #if (!helder.os || helder.os == "android")
 import helder.platform.android.AndroidWindow;
 #end
@@ -20,9 +27,9 @@ import helder.platform.linux.x11.X11Window;
 import helder.platform.linux.wayland.WaylandWindow;
 #end
 import helder.app.os.TitleBar;
-import helder.app.view.graph.Graph;
-import helder.app.view.graph.Read;
-import helder.app.view.graph.Signal;
+import helder.core.graph.Graph;
+import helder.core.graph.Read;
+import helder.core.graph.Signal;
 import hxmc.Platform;
 
 // A top-level window, its size in points (pixels on X11). Its Surface
@@ -36,7 +43,7 @@ import hxmc.Platform;
 // same); on Linux with WAYLAND_DISPLAY set, Wayland's
 // (helder.platform.linux.wayland.WaylandWindow; X11 where it cannot connect, or HELDER_X11=1).
 @:typescript
-class Window {
+class Window implements helder.core.input.Source {
 	@:typescript public final surface:Surface;
 	// its title bar's text (the browser: the page's title)
 	@:typescript public var title(default, set):String;
@@ -87,6 +94,7 @@ class Window {
 			native = new helder.platform.headless.HeadlessWindow(this, width, height);
 			surface = headless().surface;
 			App.windows.push(this);
+		helder.web.Preferences.viewport = App.orientation;
 			return;
 		}
 		#end
@@ -105,6 +113,7 @@ class Window {
 			#if (!helder.os || helder.os == "android") Platform.target() >= 9 ? android().surface : #end
 			#if ((!helder.os || helder.os == "linux") && !helder.headless) (Std.isOfType(native, WaylandWindow) ? wayland().surface : x11().surface) #else throw "unreachable" #end;
 		App.windows.push(this);
+		helder.web.Preferences.viewport = App.orientation;
 	}
 
 	// whether what is behind it shows through its clear pixels: asked for
@@ -252,7 +261,7 @@ class Window {
 
 	// (e routed by its window's compositor, or the program's)
 	@:noCompletion public static function routed(e:Event) {
-		var w = e.window;
+		var w:Null<Window> = cast e.window;
 		if (w != null && w.route != null) w.route(e) else e.routed = e.gesture = 0;
 	}
 
@@ -579,7 +588,7 @@ class Window {
 		{};
 	}
 
-	// The one call a page makes for text typed at it (helder.engine.ui.text.TextInput):
+	// The one call a page makes for text typed at it (helder.app.ui.TextInput):
 	// on, a field focused: its caret (pixels from the top left), the text
 	// around it and its selection (UTF-16 indices), what it takes; off, none.
 	// Each part given only as it changes: textKind, startTextInput,
