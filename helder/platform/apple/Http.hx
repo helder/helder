@@ -211,7 +211,7 @@ class Http {
 }
 
 private extern class BlockCall {
-	@:hxmc.indirect static function ptr(f:Ptr, block:Ptr, arg:Ptr):Void;
+	@:hxmc.indirect @:hxmc.fast static function ptr(f:Ptr, block:Ptr, arg:Ptr):Void;
 }
 
 // WebSocket.open's ws and wss on macOS and iOS: NSURLSession's

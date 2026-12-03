@@ -9,6 +9,8 @@ import helder.tools.test.Test;
 function tests() {
 	describe("Workers (JS/WebBind)", () -> {
 		test("runs classic & module workers over Messages with isolated realms, transfer, importScripts, errors, and id/name", () -> {
+			var prevHost = Promises.eventHost;
+			Promises.eventHost = null;
 			Workers.install();
 			var prevFetch = Workers.fetch;
 			Workers.fetch = url -> switch url {
@@ -78,9 +80,11 @@ function tests() {
 				equals(Workers.active().length, 0);
 			} catch (e:Dynamic) {
 				Workers.fetch = prevFetch;
+				Promises.eventHost = prevHost;
 				throw e;
 			}
 			Workers.fetch = prevFetch;
+			Promises.eventHost = prevHost;
 		});
 
 		test("Fetch & FileAPI integrate with ReadableStream (Blob.stream, Response.body, Request.body, clone, disturbed/locked)", () -> {
@@ -201,7 +205,7 @@ function tests() {
 						typeof console.timeLog,
 						typeof console.timeEnd
 					].join(',');
-					console.log('hi %s %d %i %f %%', 'world', '42px', 3.9, '1.5');
+					console.log('hi %s %d %i %f %%', 'world', '42', '3.9px', '1.5');
 					console.log('sym %s %d %f', Symbol('s'), Symbol('n'), Symbol('f'));
 					var tricky = { get x() { throw new Error('boom'); } };
 					console.log('obj %o', tricky);
@@ -244,11 +248,14 @@ function tests() {
 		});
 
 		test("Workers (blob:, data:, WorkerLocation, WorkerNavigator, onerror cancellation, parse error) & Web Messaging (MessagePort, BroadcastChannel)", () -> {
-			Workers.install();
-			Builtins.installFile();
-			Builtins.installWebUrl();
-			@:privateAccess Builtins.publish();
-			Eval.script("
+			var prevHost = Promises.eventHost;
+			Promises.eventHost = null;
+			try {
+				Workers.install();
+				Builtins.installFile();
+				Builtins.installWebUrl();
+				@:privateAccess Builtins.publish();
+				Eval.script("
 				var __wmLog = [];
 				// 1. data: URL worker with '+' preserved and WorkerLocation/WorkerNavigator checks
 				var dw = new Worker('data:text/javascript,var x=\"a\";x+=\"b\";postMessage([x,location.protocol,typeof navigator.userAgent,navigator.onLine,navigator.hardwareConcurrency>0]);');
@@ -307,10 +314,15 @@ function tests() {
 				try { bc1.postMessage(Symbol('uncloneable')); } catch (e) { bcClosedErr = e.name; }
 				__wmLog.push('bcClosed:' + bcClosedErr);
 			");
-			Promises.runEventLoop();
-			var items:Array<String> = cast Eval.run("__wmLog.slice().sort().join('|')").split("|");
-			equals(items.join("|"),
-				"bc:ping:room-1|bcClosed:InvalidStateError|blob:handled:true|closedTransfer:DataCloneError|data:ab,data:,string,true,true|parse:true:false|port:true:true:via-transferred");
+				Promises.runEventLoop();
+				var items:Array<String> = cast Eval.run("__wmLog.slice().sort().join('|')").split("|");
+				equals(items.join("|"),
+					"bc:ping:room-1|bcClosed:InvalidStateError|blob:handled:true|closedTransfer:DataCloneError|data:ab,data:,string,true,true|parse:true:false|port:true:true:via-transferred");
+			} catch (e:Dynamic) {
+				Promises.eventHost = prevHost;
+				throw e;
+			}
+			Promises.eventHost = prevHost;
 		});
 	});
 }

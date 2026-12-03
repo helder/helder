@@ -76,19 +76,9 @@ class Dom {
 		global = Builtins.globals.get("globalThis");
 		Bind.domActive = true;
 		wrap = object;
-		var perf:Dynamic = null;
-		var perfNow:Dynamic = null;
-		var origin = haxe.Timer.stamp() * 1000;
-		Event.now = () -> {
-			if (perfNow == null) {
-				perf = Builtins.globals.get("performance");
-				if (perf != null) perfNow = getNamed(perf, "now");
-			}
-			return isCallable(perfNow) ? num(call0(perfNow, perf)) : haxe.Timer.stamp() * 1000 - origin;
-		};
 		// (a click a script dispatches activates as a user's does: HTML's activation behaviours)
 		helder.engine.dom.HtmlActivation.use();
-		Events.setup();
+		Builtins.installEvents();
 		Nodes.setup();
 		Observers.setup();
 		Ranges.setup();
@@ -110,6 +100,7 @@ class Dom {
 		attr(ee, "filename", t -> self(t, ScriptError).filename);
 		attr(ee, "lineno", t -> int(self(t, ScriptError).lineno));
 		attr(ee, "colno", t -> int(self(t, ScriptError).colno));
+		for (name in Events.GLOBAL_HANDLERS) Events.handler(w, name, name.substr(2));
 		for (name in Events.WINDOW_FORWARDED) Events.handler(w, name, name.substr(2));
 		for (name in Events.POINTER_HANDLERS) Events.handler(w, name, name.substr(2));
 		var parser = iface("DOMParser", null, 0, (_, nt) -> new JsDom(protoFor(nt, "DOMParser"), new Parser()));
@@ -281,32 +272,8 @@ class Dom {
 		});
 	}
 
-	static function eventProto(e:Event):JsObject
-		return proto(if (Std.isOfType(e, ScriptError)) "ErrorEvent"
-			else if (Std.isOfType(e, helder.engine.dom.TransitionEvent)) "TransitionEvent"
-			else if (Std.isOfType(e, helder.engine.dom.ClipboardEvent)) "ClipboardEvent"
-			else if (Std.isOfType(e, helder.engine.dom.TopLayer.ToggleEvent)) "ToggleEvent"
-			else if (Std.isOfType(e, helder.engine.dom.SubmitEvent)) "SubmitEvent"
-			else if (Std.isOfType(e, Events.HashChangeEvent)) "HashChangeEvent"
-			else if (Std.isOfType(e, Events.BeforeUnloadEvent)) "BeforeUnloadEvent"
-			else if (Std.isOfType(e, Events.PopStateEvent)) "PopStateEvent"
-			else if (Std.isOfType(e, Events.PageTransitionEvent)) "PageTransitionEvent"
-			else if (Std.isOfType(e, Events.StorageEvent)) "StorageEvent"
-			else if (Std.isOfType(e, Events.DeviceMotionEvent)) "DeviceMotionEvent"
-			else if (Std.isOfType(e, Events.DeviceOrientationEvent)) "DeviceOrientationEvent"
-			else if (Std.isOfType(e, PointerEvent)) "PointerEvent"
-			else if (Std.isOfType(e, WheelEvent)) "WheelEvent"
-			else if (Std.isOfType(e, Events.DragEvent)) "DragEvent"
-			else if (Std.isOfType(e, MouseEvent)) "MouseEvent"
-			else if (Std.isOfType(e, KeyboardEvent)) "KeyboardEvent"
-			else if (Std.isOfType(e, FocusEvent)) "FocusEvent"
-			else if (Std.isOfType(e, InputEvent)) "InputEvent"
-			else if (Std.isOfType(e, helder.engine.dom.CompositionEvent)) "CompositionEvent"
-			else if (Std.isOfType(e, Events.TextEvent)) "TextEvent"
-			else if (Std.isOfType(e, Events.TouchEvent)) "TouchEvent"
-			else if (Std.isOfType(e, UIEvent)) "UIEvent"
-			else if (Std.isOfType(e, CustomEvent)) "CustomEvent"
-			else "Event");
+	static inline function eventProto(e:Event):JsObject
+		return Events.eventProto(e);
 
 	static function elementInterface(e:Element):String {
 		if (e.namespaceURI == Namespaces.SVG) return e.localName == "svg" ? "SVGSVGElement" : "SVGElement";
@@ -391,7 +358,7 @@ class Dom {
 		var message = try Seed.text(isObject(e) ? getNamed(e, "message") : e) catch (_:Dynamic) "an exception";
 		var ev = new ScriptError("Uncaught " + message, e);
 		ev.isTrusted = true;
-		if (window.dispatch(ev)) Sys.stderr().writeString("Uncaught " + (try Seed.text(e) catch (_:Dynamic) message) + "\n");
+		if (window == null || window.dispatch(ev)) Sys.stderr().writeString("Uncaught " + (try Seed.text(e) catch (_:Dynamic) message) + "\n");
 	}
 
 	static final globalHandlers = new Map<String, Handler>();

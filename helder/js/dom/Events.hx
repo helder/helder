@@ -181,6 +181,31 @@ class Events {
 	}
 
 	public static function setup() {
+		var perf:Dynamic = null;
+		var perfNow:Dynamic = null;
+		var origin = haxe.Timer.stamp() * 1000;
+		Event.now = () -> {
+			if (perfNow == null) {
+				perf = Builtins.globals.get("performance");
+				if (perf != null) perfNow = getNamed(perf, "now");
+			}
+			return isCallable(perfNow) ? num(call0(perfNow, perf)) : haxe.Timer.stamp() * 1000 - origin;
+		};
+		Bind.register((x:Dynamic) -> {
+			if (Std.isOfType(x, Event)) {
+				var e:Event = cast x;
+				return e.script ?? (e.script = object(e, eventProto(e)));
+			}
+			if (Std.isOfType(x, EventTarget)) {
+				var t:EventTarget = cast x;
+				if (t.script != null) return t.script;
+				if (Std.isOfType(x, AbortSignal)) return t.script = new JsDom(proto("AbortSignal"), t);
+				return null;
+			}
+			if (Std.isOfType(x, DOMException)) return new JsDom(proto("DOMException"), x);
+			if (Std.isOfType(x, AbortController)) return new JsDom(proto("AbortController"), x);
+			return null;
+		});
 		var et = iface("EventTarget", null, 0, (_, nt) -> new JsDom(protoFor(nt, "EventTarget"), new EventTarget()));
 		op(et, "addEventListener", 2, (t, a) -> {
 			var cb = a[1];
@@ -734,10 +759,49 @@ class Events {
 		});
 	}
 
+	public static function eventProto(e:Event):JsObject
+		return proto(if (Std.isOfType(e, Dom.ScriptError)) "ErrorEvent"
+			else if (Std.isOfType(e, helder.engine.dom.TransitionEvent)) "TransitionEvent"
+			else if (Std.isOfType(e, helder.engine.dom.ClipboardEvent)) "ClipboardEvent"
+			else if (Std.isOfType(e, helder.engine.dom.TopLayer.ToggleEvent)) "ToggleEvent"
+			else if (Std.isOfType(e, helder.engine.dom.SubmitEvent)) "SubmitEvent"
+			else if (Std.isOfType(e, HashChangeEvent)) "HashChangeEvent"
+			else if (Std.isOfType(e, BeforeUnloadEvent)) "BeforeUnloadEvent"
+			else if (Std.isOfType(e, PopStateEvent)) "PopStateEvent"
+			else if (Std.isOfType(e, PageTransitionEvent)) "PageTransitionEvent"
+			else if (Std.isOfType(e, StorageEvent)) "StorageEvent"
+			else if (Std.isOfType(e, DeviceMotionEvent)) "DeviceMotionEvent"
+			else if (Std.isOfType(e, DeviceOrientationEvent)) "DeviceOrientationEvent"
+			else if (Std.isOfType(e, PointerEvent)) "PointerEvent"
+			else if (Std.isOfType(e, WheelEvent)) "WheelEvent"
+			else if (Std.isOfType(e, DragEvent)) "DragEvent"
+			else if (Std.isOfType(e, MouseEvent)) "MouseEvent"
+			else if (Std.isOfType(e, KeyboardEvent)) "KeyboardEvent"
+			else if (Std.isOfType(e, FocusEvent)) "FocusEvent"
+			else if (Std.isOfType(e, InputEvent)) "InputEvent"
+			else if (Std.isOfType(e, CompositionEvent)) "CompositionEvent"
+			else if (Std.isOfType(e, TextEvent)) "TextEvent"
+			else if (Std.isOfType(e, TouchEvent)) "TouchEvent"
+			else if (Std.isOfType(e, UIEvent)) "UIEvent"
+			else if (Std.isOfType(e, CustomEvent)) "CustomEvent"
+			else "Event");
+
 	public static final WINDOW_FORWARDED = [
 		"onblur", "onerror", "onfocus", "onload", "onresize", "onscroll", "onafterprint", "onbeforeprint", "onbeforeunload", "onhashchange", "onlanguagechange",
 		"onmessage", "onmessageerror", "onoffline", "ononline", "onpagehide", "onpageshow", "onpopstate", "onrejectionhandled", "onstorage",
 		"onunhandledrejection", "onunload"
+	];
+
+	public static final GLOBAL_HANDLERS = [
+		"onabort", "onauxclick", "onbeforeinput", "onbeforematch", "onbeforetoggle", "onblur", "oncancel", "oncanplay", "oncanplaythrough", "onchange",
+		"onclick", "onclose", "oncontextlost", "oncontextmenu", "oncontextrestored", "oncopy", "oncuechange", "oncut", "ondblclick", "ondrag", "ondragend",
+		"ondragenter", "ondragleave", "ondragover", "ondragstart", "ondrop", "ondurationchange", "onemptied", "onended", "onerror", "onfocus", "onfocusin",
+		"onfocusout", "onformdata", "oninput", "oninvalid", "onkeydown", "onkeypress", "onkeyup", "onload", "onloadeddata", "onloadedmetadata", "onloadstart",
+		"onmousedown", "onmouseenter", "onmouseleave", "onmousemove", "onmouseout", "onmouseover", "onmouseup", "onpaste", "onpause", "onplay", "onplaying",
+		"onprogress", "onratechange", "onreset", "onresize", "onscroll", "onscrollend", "onsecuritypolicyviolation", "onseeked", "onseeking", "onselect",
+		"onselectionchange", "onselectstart", "onslotchange", "onstalled", "onsubmit", "onsuspend", "ontimeupdate", "ontoggle", "onvolumechange", "onwaiting",
+		"onwheel", "onanimationcancel", "onanimationend", "onanimationiteration", "onanimationstart", "ontransitioncancel", "ontransitionend",
+		"ontransitionrun", "ontransitionstart"
 	];
 
 	public static final POINTER_HANDLERS = [

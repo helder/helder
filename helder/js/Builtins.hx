@@ -293,15 +293,14 @@ class Builtins {
 
 	// the W3C File API: Blob, File, FileReader, URL.createObjectURL / revokeObjectURL
 	public static function installFile() if (once("file")) {
-		installDom();
-		Interop.hostLoop();
+		installEvents();
 		helder.js.dom.Files.setup();
 		publish();
 	}
 
 	// the XMLHttpRequest Standard: XMLHttpRequest, XMLHttpRequestUpload, ProgressEvent, FormData
 	public static function installXhr() if (once("xhr")) {
-		installDom();
+		installEvents();
 		Interop.hostLoop();
 		helder.js.dom.Xhrs.setup();
 		publish();
@@ -314,9 +313,16 @@ class Builtins {
 		publish();
 	}
 
+	// DOM Events, EventTarget, AbortController/AbortSignal, DOMException (without Nodes/CssSelector)
+	public static function installEvents() if (once("events")) {
+		installPromise();
+		helder.js.dom.Events.setup();
+		publish();
+	}
+
 	// the DOM: the window as the global object, its document (helder.js.dom)
 	public static function installDom() if (once("dom")) {
-		installPromise();
+		installEvents();
 		helder.js.dom.Dom.setup();
 	}
 

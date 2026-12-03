@@ -85,7 +85,10 @@ class Inspect {
 							case "j".code: try piece = Seed.text(call(get(Builtins.global("JSON"), "stringify"), undef(), [args[++a]])) catch (e:Dynamic) {
 									piece = "[Circular]";
 								}
-							case "d".code | "i".code:
+							case "d".code:
+								var v:Dynamic = args[++a];
+								piece = Std.isOfType(v, Symbols.JsSymbol) ? "NaN" : try number(Seed.numeric(v)) catch (_:Dynamic) "NaN";
+							case "i".code:
 								var v:Dynamic = args[++a];
 								piece = Std.isOfType(v, Symbols.JsSymbol) ? "NaN" : try number(Numbers.parseInteger(Seed.text(v), 10)) catch (_:Dynamic) "NaN";
 							case "f".code:

@@ -99,8 +99,8 @@ class Nodes {
 			doc.script = o;
 			return o;
 		});
+		for (name in Events.GLOBAL_HANDLERS) Events.handler(d, name, name.substr(2));
 		for (name in Events.POINTER_HANDLERS) Events.handler(d, name, name.substr(2));
-		for (name in ["onblur", "onerror", "onfocus", "onload", "onresize", "onscroll"]) Events.handler(d, name, name.substr(2));
 		iface("HTMLDocument", "Document");
 		iface("XMLDocument", "Document");
 		inline function doc(t:Dynamic):Document
@@ -317,9 +317,7 @@ class Nodes {
 		attr(h, "inert", t -> element(t).hasAttribute("inert"), (t, v) -> {
 			if (bool(v)) element(t).setAttribute("inert", "") else element(t).removeAttribute("inert");
 		});
-		for (name in ["onbeforetoggle", "ontoggle", "oncancel", "onclose", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onfocus", "onblur",
-			"onfocusin", "onfocusout", "onsubmit", "onreset", "onselect", "onbeforeinput", "ontransitionend", "onerror", "onload", "onresize", "onscroll"])
-			Events.handler(h, name, name.substr(2));
+		for (name in Events.GLOBAL_HANDLERS) Events.handler(h, name, name.substr(2));
 		for (name in Events.POINTER_HANDLERS) Events.handler(h, name, name.substr(2));
 		for (name in Dom.HTML_INTERFACES) iface(name, "HTMLElement");
 		for (ifaceName in ["HTMLBodyElement", "HTMLFrameSetElement"]) {
@@ -454,11 +452,14 @@ class Nodes {
 		focusing(h);
 		var svg = iface("SVGElement", "Element");
 		focusing(svg);
+		for (name in Events.GLOBAL_HANDLERS) Events.handler(svg, name, name.substr(2));
 		for (name in Events.POINTER_HANDLERS) Events.handler(svg, name, name.substr(2));
-		for (name in ["onblur", "onerror", "onfocus", "onload", "onresize", "onscroll"]) Events.handler(svg, name, name.substr(2));
 		iface("SVGGraphicsElement", "SVGElement");
 		iface("SVGSVGElement", "SVGGraphicsElement");
-		focusing(iface("MathMLElement", "Element"));
+		var math = iface("MathMLElement", "Element");
+		focusing(math);
+		for (name in Events.GLOBAL_HANDLERS) Events.handler(math, name, name.substr(2));
+		for (name in Events.POINTER_HANDLERS) Events.handler(math, name, name.substr(2));
 
 		var cd = iface("CharacterData", "Node");
 		inline function chars(t:Dynamic):CharacterData
