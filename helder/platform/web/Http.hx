@@ -8,6 +8,7 @@ import helder.web.async.http.WebSocket;
 import haxe.Exception;
 import haxe.io.Bytes;
 import helder.core.async.*;
+import helder.web.async.http.Client;
 import helder.web.async.http.Client.Reply;
 import helder.web.async.http.Client.RequestOptions;
 
@@ -18,10 +19,20 @@ import helder.web.async.http.Client.RequestOptions;
 class Http {
 	@:coroutine public static function request(url:String, options:Null<RequestOptions>):Reply {
 		var headers = new StringBuf();
-		var given = options?.headers ?? new Map();
-		for (k => v in given)
-			headers.add('$k: $v\n');
-		if (options?.contentType != null && !given.exists("content-type")) headers.add('content-type: ${options.contentType}\n');
+		var hasContentType = false;
+		if (options?.headerList != null) {
+			for (pair in options.headerList) {
+				if (pair[0].toLowerCase() == "content-type") hasContentType = true;
+				headers.add('${pair[0]}: ${pair[1]}\n');
+			}
+		} else {
+			var given = options?.headers ?? new Map();
+			for (k => v in given) {
+				if (k.toLowerCase() == "content-type") hasContentType = true;
+				headers.add('$k: $v\n');
+			}
+		}
+		if (options?.contentType != null && !hasContentType) headers.add('content-type: ${options.contentType}\n');
 		var body = options?.body ?? (options?.text != null ? Bytes.ofString(options.text) : Bytes.alloc(0));
 		var h = Web.http_start(url, options?.method ?? "GET", headers.toString(), hxmc.Span.ofBytes(body));
 		var ok = until(() -> Web.fetch_state(h) != 0, () -> Web.fetch_free(h));
@@ -32,14 +43,20 @@ class Http {
 		var head = Bytes.alloc(Web.http_headers_length(h));
 		Web.http_headers(h, hxmc.Span.ofBytes(head));
 		var map = new Map<String, String>();
+		var headerList:Array<Array<String>> = [];
 		for (line in head.toString().split("\n")) {
 			var colon = line.indexOf(":");
-			if (colon > 0) map.set(StringTools.trim(line.substr(0, colon)).toLowerCase(), StringTools.trim(line.substr(colon + 1)));
+			if (colon > 0) {
+				var k = StringTools.trim(line.substr(0, colon)).toLowerCase();
+				var v = StringTools.trim(line.substr(colon + 1));
+				headerList.push([k, v]);
+				map.set(k, map.exists(k) ? map.get(k) + ", " + v : v);
+			}
 		}
 		var status = Web.http_status(h);
 		var b = Bytes.alloc(Web.fetch_length(h));
 		Web.fetch_take(h, hxmc.Span.ofBytes(b));
-		return new Reply(status, map, b);
+		return new Reply(status, map, b, Client.reasonPhrase(status), headerList, url, false);
 	}
 
 	// (waits for ready on the loop's turns: whether it came; cancelled: cancel())

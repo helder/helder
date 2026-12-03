@@ -276,6 +276,14 @@ class Builtins {
 		publish();
 	}
 
+	// the Fetch Standard: fetch, Headers, Request, Response (helder.web.fetch through WebBind)
+	public static function installFetch() if (once("fetch")) {
+		installPromise();
+		Interop.hostLoop();
+		helder.js.dom.Fetches.setup();
+		publish();
+	}
+
 	// the DOM: the window as the global object, its document (helder.js.dom)
 	public static function installDom() if (once("dom")) {
 		installPromise();

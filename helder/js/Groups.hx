@@ -40,6 +40,8 @@ class Groups {
 		{name: "navigator", installer: "Navigator", names: ["navigator"]},
 		// (localStorage, kept between runs, and sessionStorage: helder.web.storage.Storage)
 		{name: "storage", installer: "Storage", names: ["localStorage", "sessionStorage", "Storage", "getItem", "setItem", "removeItem"]},
+		// (the Fetch Standard: fetch, Headers, Request, Response; helder.web.fetch through WebBind)
+		{name: "fetch", installer: "Fetch", names: ["fetch", "Headers", "Request", "Response"]},
 		// (also a TSX handler, onClick: its event a script's Event)
 		{name: "dom", installer: "Dom", names: ["document", "window", "self", "EventTarget", "Event", "CustomEvent", "UIEvent", "MouseEvent",
 			"PointerEvent", "KeyboardEvent", "FocusEvent", "WheelEvent", "InputEvent", "ErrorEvent", "Node", "Element", "HTMLElement", "Document",

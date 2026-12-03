@@ -3,7 +3,7 @@ package helder.engine.dom;
 // The DOM's AbortSignal (dom.spec.whatwg.org, 3.2): aborted once, its
 // algorithms run, then its abort event.
 @:allow(helder.engine.dom)
-class AbortSignal extends EventTarget {
+class AbortSignal extends EventTarget implements helder.web.fetch.Abortable {
 	public var aborted(get, never):Bool;
 	public var reason(default, null):Dynamic = null;
 
@@ -63,6 +63,15 @@ class AbortSignal extends EventTarget {
 		}
 		runAbort();
 		for (d in follow) d.runAbort();
+	}
+
+	@:noCompletion public function onAbort(step:() -> Void):() -> Void {
+		if (done) {
+			step();
+			return () -> {};
+		}
+		algorithms.push(step);
+		return () -> algorithms.remove(step);
 	}
 
 	function runAbort() {

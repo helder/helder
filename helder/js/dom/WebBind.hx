@@ -50,13 +50,14 @@ class WebBind {
 	}
 
 	// An interface's prototype under parent's (null: Object's), c's members
-	// on it, c's objects shown through it (register); constructed by c's
-	// constructor where it is public and not @:noCompletion
-	public static macro function iface(name:String, parent:Expr, c:Expr):Expr {
+	// on it, c's objects shown through it (register); constructed by customMake
+	// if given, else c's constructor where it is public and not @:noCompletion
+	public static macro function iface(name:String, parent:Expr, c:Expr, ?customArity:Expr, ?customMake:Expr):Expr {
 		final cls = classOf(c), t = typePath(cls), tp = newPath(cls);
+		final hasCustom = customMake != null && !customMake.expr.match(EConst(CIdent("null")));
 		final ctor = cls.constructor?.get();
-		var make = macro null;
-		if (ctor != null && ctor.isPublic && !ctor.meta.has(":noCompletion")) switch ctor.type.follow() {
+		var make = hasCustom ? customMake : macro null;
+		if (!hasCustom && ctor != null && ctor.isPublic && !ctor.meta.has(":noCompletion")) switch ctor.type.follow() {
 			case TFun(args, _):
 				final values = [for (i in 0...args.length) input(macro helder.js.Lib.arg(a, $v{i}), args[i].t, args[i].opt, name)];
 				make = macro (a, nt) -> {
@@ -65,15 +66,18 @@ class WebBind {
 				};
 			case _:
 		}
-		var arity = 0;
-		if (ctor != null) switch ctor.type.follow() {
-			case TFun(args, _): for (a in args) if (!a.opt) arity++;
-			case _:
-		}
+		var arityExpr = customArity != null && !customArity.expr.match(EConst(CIdent("null"))) ? customArity : {
+			var arity = 0;
+			if (ctor != null) switch ctor.type.follow() {
+				case TFun(args, _): for (a in args) if (!a.opt) arity++;
+				case _:
+			}
+			macro $v{arity};
+		};
 		return macro {
-			final p = helder.js.dom.Bind.iface($v{name}, $parent, $v{arity}, $make);
+			final p = helder.js.dom.Bind.iface($v{name}, $parent, $arityExpr, $make);
 			helder.js.dom.WebBind.members(p, $c);
-			helder.js.dom.Dom.register(x -> if (!Std.isOfType(x, $c)) null else {
+			helder.js.dom.Bind.register(x -> if (!Std.isOfType(x, $c)) null else {
 				final o:$t = cast x;
 				o.script ?? (o.script = new helder.js.dom.Bind.JsDom(p, o));
 			});

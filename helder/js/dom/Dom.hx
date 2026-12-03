@@ -59,6 +59,7 @@ class Dom {
 
 	public static function setup() {
 		global = Builtins.globals.get("globalThis");
+		Bind.domActive = true;
 		wrap = object;
 		// (a click a script dispatches activates as a user's does: HTML's activation behaviours)
 		helder.engine.dom.HtmlActivation.use();
@@ -178,7 +179,7 @@ class Dom {
 			var t:EventTarget = x;
 			if (t.script != null) return t.script;
 			// (a registered interface's target first: a MessagePort, a MediaQueryList)
-			for (r in registered) {
+			for (r in Bind.registered) {
 				final o = r(x);
 				if (o != null) return o;
 			}
@@ -207,18 +208,15 @@ class Dom {
 		if (Std.isOfType(x, helder.engine.dom.Range.AbstractRange)) return Ranges.object(x);
 		if (Std.isOfType(x, DOMException)) return new JsDom(proto("DOMException"), x);
 		if (Std.isOfType(x, AbortController)) return new JsDom(proto("AbortController"), x);
-		for (r in registered) {
+		for (r in Bind.registered) {
 			final o = r(x);
 			if (o != null) return o;
 		}
 		return x;
 	}
 
-	// (the web interfaces installed by group, WebBind.iface's: an object's script object, null where it is not theirs)
-	static final registered:Array<Dynamic->Null<Dynamic>> = [];
-
 	public static function register(object:Dynamic->Null<Dynamic>)
-		registered.push(object);
+		Bind.register(object);
 
 	public static function staticList(items:Array<Node>):Dynamic
 		return wrap(@:privateAccess new NodeList(null, items));

@@ -74,18 +74,50 @@ class Bind {
 		c.setOwn(name, (v : Float), Attr.READONLY | Attr.LOCKED);
 	}
 
-	// helder.engine.dom's exceptions as a script's DOMException
+	// helder.engine.dom's exceptions as a script's DOMException; non-DOM web
+	// interfaces (such as Fetch) register their own error mappers in guards
+	public static final guards:Array<haxe.Exception->Bool> = [];
+
 	public static function guard(f:() -> Dynamic):Dynamic {
 		try {
 			return f();
 		} catch (e:DOMException) {
 			if (e.name == "TypeError") return error("TypeError", e.message);
 			return throw wrap(e);
+		} catch (e:haxe.Exception) {
+			for (g in guards)
+				if (g(e)) return undef();
+			throw e;
 		}
 	}
 
-	// the object a script sees for a helder.engine.dom value (made once, then the same)
+	// the object a script sees for a host value (made once, then the same)
 	public static var wrap:Dynamic->Dynamic = x -> x;
+
+	// (the web interfaces installed by group, WebBind.iface's: an object's script object, null where it is not theirs)
+	public static final registered:Array<Dynamic->Null<Dynamic>> = [];
+	@:allow(helder.js.dom.Dom) static var domActive = false;
+
+	public static function register(object:Dynamic->Null<Dynamic>) {
+		registered.push(object);
+		if (!domActive) {
+			wrap = registeredObject;
+			Interop.host = x -> {
+				var w = registeredObject(x);
+				return w == x ? null : w;
+			};
+			Interop.unhost = o -> Std.isOfType(o, JsDom) ? (o : JsDom).target : null;
+		}
+	}
+
+	public static function registeredObject(x:Dynamic):Dynamic {
+		if (x == null) return null;
+		for (r in registered) {
+			final o = r(x);
+			if (o != null) return o;
+		}
+		return x;
+	}
 
 	// `this` as the class an attribute or operation is on
 	public static function self<T>(t:Dynamic, c:Class<T>):T {

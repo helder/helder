@@ -23,6 +23,26 @@ class Task<T> extends Node implements IContinuation<T> implements IDispatchObjec
 		this.body = body;
 	}
 
+	// an already-completed task with value
+	public static function resolved<T>(value:T):Task<T> {
+		var t = new Task<T>(null, Loop.current().context(), null, false);
+		t.started = true;
+		t.finished = true;
+		t.done = true;
+		t.result = value;
+		return t;
+	}
+
+	// an already-failed task with error
+	public static function rejected<T>(error:Exception):Task<T> {
+		var t = new Task<T>(null, Loop.current().context(), null, false);
+		t.started = true;
+		t.finished = true;
+		t.done = true;
+		t.error = error;
+		return t;
+	}
+
 	// its result, or its error thrown (a CancellationException when it was cancelled)
 	@:coroutine public function await():T {
 		if (done) {

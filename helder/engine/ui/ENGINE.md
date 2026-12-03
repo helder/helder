@@ -841,8 +841,7 @@ rewrites that file's names and leaves the tree alone.
 
 **After it, the web shape one library at a time** (each its own item, its
 script interfaces made by WebBind from the start):
-`fetch` over the platform HTTP stacks (NSURLSession, WinHTTP, Android's,
-the browser's; TlsSocket where there is none); `crypto.subtle` over the
+`fetch` over the platform HTTP stacks (`helder.web.fetch`: `fetch`, `Headers`, `Request`, `Response` over `Client.request`, bound by `WebBind` in the `"fetch"` group — done); `crypto.subtle` over the
 system's (CommonCrypto and Security.framework, CNG, libcrypto, Android's,
 the browser's; `NotSupportedError` where the system lacks an algorithm;
 pdf keeps its RC4 and MD5); images and WebCodecs over system decoders

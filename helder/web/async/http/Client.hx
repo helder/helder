@@ -8,11 +8,11 @@ import helder.core.async.Errors;
 
 // An HTTP/1.1 client on helder.core.async's TCP (one connection a request): the
 // body read by Content-Length, chunked or until the server closes. No
-// redirects, no compression asked for. An https URL goes to the system's
-// stack where there is one: NSURLSession on macOS and iOS (helder.platform.apple.Http: its
-// TLS, redirects, HTTP/2 and cache); elsewhere natively this client over
-// mbedtls's TLS (TlsSocket: the system's roots, or the ca given); in the
-// browser the page's fetch for every url (helder.platform.web.Http).
+// redirects, no compression asked for. Where the target has a platform HTTP
+// stack, requests go to it (NSURLSession on macOS and iOS, WinHTTP on
+// Windows, HttpURLConnection on Android, the page's fetch in the browser);
+// elsewhere natively (or when a custom ca is given) this client runs over
+// Socket / mbedtls's TlsSocket.
 //
 //   var res = Client.request("http://127.0.0.1:4983/", {method: "POST", body: '{"type":"init"}',
 //     headers: ["content-type" => "application/json"]});
@@ -41,24 +41,39 @@ class Client {
 		#if (target.name == "hxmc" && (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64"))
 		if (options?.ca == null) return helder.platform.android.Http.request(url, options);
 		#end
-		// (https: the system's stack where there is one; macOS and iOS: helder.platform.apple.Http)
-		if (StringTools.startsWith(url, "https://")) {
-			#if (target.name == "hxmc" && (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64"))
-			if (options?.ca == null) return helder.platform.apple.Http.request(url, options);
-			#elseif (target.name != "hxmc" || hxmc.target == "wasm32-wasi")
-			throw new Exception('https needs a native target here: $url');
-			#end
-		}
+		// (macOS and iOS: NSURLSession, http and https, the system's TLS, proxies and HTTP/2; a ca given: helder's own TLS)
+		#if (target.name == "hxmc" && (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64"))
+		if (options?.ca == null) return helder.platform.apple.Http.request(url, options);
+		#elseif (target.name != "hxmc" || hxmc.target == "wasm32-wasi")
+		if (StringTools.startsWith(url, "https://")) throw new Exception('https needs a native target here: $url');
+		#end
 		var u = Url.parse(url);
 		var method = options?.method ?? "GET";
 		var body = options?.body ?? (options?.text != null ? Bytes.ofString(options.text) : Bytes.alloc(0));
 		var head = new StringBuf();
-		head.add('$method ${u.path} HTTP/1.1\r\nhost: ${u.host}${u.port == (u.secure ? 443 : 80) ? "" : ":" + u.port}\r\nconnection: close\r\n');
-		final given = options?.headers ?? new Map();
-		for (k => v in given)
-			head.add('$k: $v\r\n');
-		if (options?.contentType != null && !given.exists("content-type")) head.add('content-type: ${options.contentType}\r\n');
-		if (body.length > 0 || method != "GET") head.add('content-length: ${body.length}\r\n');
+		var hostHeader = u.host.indexOf(":") >= 0 ? '[${u.host}]' : u.host;
+		head.add('$method ${u.path} HTTP/1.1\r\nhost: $hostHeader${u.port == (u.secure ? 443 : 80) ? "" : ":" + u.port}\r\nconnection: close\r\n');
+		var hasContentType = false;
+		var hasContentLength = false;
+		if (options?.headerList != null) {
+			for (pair in options.headerList) {
+				var k = pair[0], v = pair[1];
+				var kl = k.toLowerCase();
+				if (kl == "content-type") hasContentType = true;
+				if (kl == "content-length") hasContentLength = true;
+				head.add('$k: $v\r\n');
+			}
+		} else {
+			final given = options?.headers ?? new Map();
+			for (k => v in given) {
+				var kl = k.toLowerCase();
+				if (kl == "content-type") hasContentType = true;
+				if (kl == "content-length") hasContentLength = true;
+				head.add('$k: $v\r\n');
+			}
+		}
+		if (options?.contentType != null && !hasContentType) head.add('content-type: ${options.contentType}\r\n');
+		if (!hasContentLength && (body.length > 0 || (method != "GET" && method != "HEAD"))) head.add('content-length: ${body.length}\r\n');
 		head.add("\r\n");
 		var s = Socket.connect(u.host, u.port);
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
@@ -82,7 +97,7 @@ class Client {
 			all.blit(0, h, 0, h.length);
 			all.blit(h.length, body, 0, body.length);
 			out.write(all, 0, all.length);
-			var reply = read(new Reader(io), method == "HEAD");
+			var reply = read(new Reader(io), method == "HEAD", url);
 			close(s #if (target.name == "hxmc" && hxmc.target != "wasm32-wasi"), tls #end);
 			return reply;
 		} catch (e:Exception) {
@@ -101,13 +116,18 @@ class Client {
 		s.close();
 	}
 
-	@:coroutine static function read(r:Reader, head:Bool):Reply {
+	@:coroutine static function read(r:Reader, head:Bool, url:String):Reply {
 		var line = r.readLine();
 		if (line == null) throw new Exception("no response");
-		var parts = line.split(" ");
-		var status = Std.parseInt(parts[1] ?? "");
+		var sp1 = line.indexOf(" ");
+		if (sp1 < 0) throw new Exception("bad status line");
+		var after = line.substr(sp1 + 1);
+		var sp2 = after.indexOf(" ");
+		var status = Std.parseInt(sp2 < 0 ? after : after.substr(0, sp2));
 		if (status == null) throw new Exception("bad status line");
+		var statusText = sp2 < 0 ? "" : StringTools.trim(after.substr(sp2 + 1));
 		var headers = new Map<String, String>();
+		var headerList:Array<Array<String>> = [];
 		while (true) {
 			var h = r.readLine();
 			if (h == null) throw new Exception("end of headers missing");
@@ -115,13 +135,14 @@ class Client {
 			var i = h.indexOf(":");
 			if (i <= 0) continue;
 			var k = h.substr(0, i).toLowerCase(), v = StringTools.trim(h.substr(i + 1));
+			headerList.push([k, v]);
 			headers.set(k, headers.exists(k) ? headers.get(k) + ", " + v : v);
 		}
-		if (head || status == 204 || status == 304) return new Reply(status, headers, Bytes.alloc(0));
+		if (head || status == 204 || status == 205 || status == 304) return new Reply(status, headers, Bytes.alloc(0), statusText, headerList, url, false);
 		var length = headers.get("content-length");
-		if (length != null) return new Reply(status, headers, r.readBytes(Std.parseInt(length) ?? 0));
-		if ((headers.get("transfer-encoding") ?? "").toLowerCase().indexOf("chunked") >= 0) return new Reply(status, headers, chunked(r));
-		return new Reply(status, headers, r.readAll());
+		if (length != null) return new Reply(status, headers, r.readBytes(Std.parseInt(length) ?? 0), statusText, headerList, url, false);
+		if ((headers.get("transfer-encoding") ?? "").toLowerCase().indexOf("chunked") >= 0) return new Reply(status, headers, chunked(r), statusText, headerList, url, false);
+		return new Reply(status, headers, r.readAll(), statusText, headerList, url, false);
 	}
 
 	@:coroutine static function chunked(r:Reader):Bytes {
@@ -144,6 +165,43 @@ class Client {
 			r.readLine();
 		}
 	}
+
+	// standard HTTP reason phrase when a platform stack does not expose the wire status line
+	@:noCompletion public static function reasonPhrase(status:Int):String
+		return switch status {
+			case 100: "Continue";
+			case 101: "Switching Protocols";
+			case 200: "OK";
+			case 201: "Created";
+			case 202: "Accepted";
+			case 204: "No Content";
+			case 205: "Reset Content";
+			case 206: "Partial Content";
+			case 301: "Moved Permanently";
+			case 302: "Found";
+			case 303: "See Other";
+			case 304: "Not Modified";
+			case 307: "Temporary Redirect";
+			case 308: "Permanent Redirect";
+			case 400: "Bad Request";
+			case 401: "Unauthorized";
+			case 403: "Forbidden";
+			case 404: "Not Found";
+			case 405: "Method Not Allowed";
+			case 408: "Request Timeout";
+			case 409: "Conflict";
+			case 410: "Gone";
+			case 413: "Content Too Large";
+			case 415: "Unsupported Media Type";
+			case 422: "Unprocessable Content";
+			case 429: "Too Many Requests";
+			case 500: "Internal Server Error";
+			case 501: "Not Implemented";
+			case 502: "Bad Gateway";
+			case 503: "Service Unavailable";
+			case 504: "Gateway Timeout";
+			case _: "";
+		}
 }
 
 @:typescript
@@ -151,11 +209,15 @@ typedef RequestOptions = {
 	?method:String,
 	// names as given, sent as they are
 	?headers:Map<String, String>,
+	// ordered [name, value] header pairs (preserves repeated headers; takes precedence over headers)
+	?headerList:Array<Array<String>>,
 	?body:Bytes,
 	// the body as text (UTF-8), when body is not given
 	?text:String,
 	// its content-type header ("application/json")
 	?contentType:String,
+	// whether the platform stack follows redirects automatically (default true; false for Fetch's redirect loop)
+	?followRedirects:Bool,
 	// https: the roots trusted instead of the system's (PEM): a test's own
 	// certificate; helder's own TLS then, also where the system has a stack
 	?ca:String,
@@ -167,14 +229,24 @@ typedef RequestOptions = {
 @:typescript
 class Reply {
 	public final status:Int;
+	public final statusText:String;
 	// names in lower case
 	public final headers:Map<String, String>;
+	// raw [name, value] pairs in order (preserves repeated headers such as set-cookie)
+	public final headerList:Array<Array<String>>;
 	public final body:Bytes;
+	// final URL when known by the platform stack
+	public final url:String;
+	public final redirected:Bool;
 
-	public function new(status, headers, body) {
+	public function new(status:Int, headers:Map<String, String>, body:Bytes, statusText = "", ?headerList:Array<Array<String>>, url = "", redirected = false) {
 		this.status = status;
+		this.statusText = statusText;
 		this.headers = headers;
+		this.headerList = headerList ?? [for (k => v in headers) [k, v]];
 		this.body = body;
+		this.url = url;
+		this.redirected = redirected;
 	}
 
 	public inline function header(name:String):Null<String>
@@ -200,16 +272,31 @@ class Url {
 
 	// an http, https, ws or wss url (ws: http's, wss: https's)
 	public static function parse(url:String):Url {
-		var scheme = url.indexOf("://");
-		var secure = switch scheme < 0 ? "" : url.substr(0, scheme).toLowerCase() {
+		var hash = url.indexOf("#");
+		var clean = hash < 0 ? url : url.substr(0, hash);
+		var scheme = clean.indexOf("://");
+		var secure = switch scheme < 0 ? "" : clean.substr(0, scheme).toLowerCase() {
 			case "http" | "ws": false;
 			case "https" | "wss": true;
 			case _: throw new Exception('only http, https, ws and wss urls: $url');
 		}
-		var rest = url.substr(scheme + 3);
+		var rest = clean.substr(scheme + 3);
 		var slash = rest.indexOf("/");
-		var authority = slash < 0 ? rest : rest.substr(0, slash);
-		var path = slash < 0 ? "/" : rest.substr(slash);
+		var q = rest.indexOf("?");
+		var cut = slash < 0 ? q : (q >= 0 && q < slash ? q : slash);
+		var authority = cut < 0 ? rest : rest.substr(0, cut);
+		var path = cut < 0 ? "/" : (rest.charAt(cut) == "?" ? "/" + rest.substr(cut) : rest.substr(cut));
+		if (StringTools.startsWith(authority, "[")) {
+			var close = authority.indexOf("]");
+			if (close < 0) throw new Exception('bad host: $url');
+			var host = authority.substr(1, close - 1);
+			var tail = authority.substr(close + 1);
+			if (tail == "") return new Url(host, secure ? 443 : 80, path, secure);
+			if (!StringTools.startsWith(tail, ":")) throw new Exception('bad port: $url');
+			var port = Std.parseInt(tail.substr(1));
+			if (port == null) throw new Exception('bad port: $url');
+			return new Url(host, port, path, secure);
+		}
 		var colon = authority.lastIndexOf(":");
 		if (colon < 0) return new Url(authority, secure ? 443 : 80, path, secure);
 		var port = Std.parseInt(authority.substr(colon + 1));

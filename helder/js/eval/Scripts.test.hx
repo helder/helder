@@ -26,5 +26,23 @@ function tests() {
 			helder.js.dom.Dom.click(cast b);
 			equals(b.textContent, "clicked click src number");
 		});
+
+		test("a page's scripts can use fetch, Headers, Request, and Response", () -> {
+			var html = '<!doctype html><html><body>
+				<p id="out"></p>
+				<script type="module">
+					const h = new Headers({ "X-A": "1" });
+					h.append("x-a", "2");
+					const req = new Request("data:text/plain,hello-eval", { headers: h });
+					const res = await fetch(req);
+					const local = Response.json({ ok: res.ok, body: await res.text(), hdr: h.get("x-a") });
+					const data = await local.json();
+					document.getElementById("out").textContent = data.ok + ":" + data.body + ":" + data.hdr;
+				</script>
+			</body></html>';
+			var doc = Scripts.load(html, "/site/index.html", _ -> null);
+			helder.js.Promises.runEventLoop();
+			equals(doc.getElementById("out").textContent, "true:hello-eval:1, 2");
+		});
 	});
 }

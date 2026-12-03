@@ -24,18 +24,28 @@ import helder.core.async.Errors;
 class Http {
 	@:coroutine public static function request(url:String, options:Null<RequestOptions>):Reply {
 		var headers = new StringBuf();
-		var given = options?.headers ?? new Map();
-		for (k => v in given)
-			headers.add('$k\n$v\n');
-		if (options?.contentType != null && !given.exists("content-type")) headers.add('content-type\n${options.contentType}\n');
+		var hasContentType = false;
+		if (options?.headerList != null) {
+			for (pair in options.headerList) {
+				if (pair[0].toLowerCase() == "content-type") hasContentType = true;
+				headers.add('${pair[0]}\n${pair[1]}\n');
+			}
+		} else {
+			var given = options?.headers ?? new Map();
+			for (k => v in given) {
+				if (k.toLowerCase() == "content-type") hasContentType = true;
+				headers.add('$k\n$v\n');
+			}
+		}
+		if (options?.contentType != null && !hasContentType) headers.add('content-type\n${options.contentType}\n');
 		var body = options?.body ?? (options?.text != null ? Bytes.ofString(options.text) : null);
-		var method = options?.method ?? "GET", head = headers.toString();
+		var method = options?.method ?? "GET", head = headers.toString(), follow = options?.followRedirects != false;
 		var loop = Loop.current();
 		var out:{reply:Null<Reply>, error:Null<String>} = Async.suspendCancellable(cont -> {
 			var done = false;
 			loop.hold();
 			sys.thread.Thread.create(() -> {
-				var r:{reply:Null<Reply>, error:Null<String>} = try {reply: fetch(url, method, head, body), error: null} catch (e:Exception) {reply: null, error: e.message};
+				var r:{reply:Null<Reply>, error:Null<String>} = try {reply: fetch(url, method, head, body, follow), error: null} catch (e:Exception) {reply: null, error: e.message};
 				loop.post(() -> {
 					loop.release();
 					if (done) return;
@@ -50,11 +60,11 @@ class Http {
 	}
 
 	// (the request's thread: attached to the VM, the calls made, detached)
-	static function fetch(url:String, method:String, headers:String, body:Null<Bytes>):Reply
+	static function fetch(url:String, method:String, headers:String, body:Null<Bytes>, follow:Bool):Reply
 		return Java.attached(env -> {
 			var args:Ptr = LibC.malloc(64);
 			try {
-				var r = calls(env, args, url, method, headers, body);
+				var r = calls(env, args, url, method, headers, body, follow);
 				LibC.free(args);
 				r;
 			} catch (e:Exception) {
@@ -63,7 +73,7 @@ class Http {
 			}
 		});
 
-	static function calls(env:Ptr, args:Ptr, url:String, verb:String, headers:String, body:Null<Bytes>):Reply {
+	static function calls(env:Ptr, args:Ptr, url:String, verb:String, headers:String, body:Null<Bytes>, follow:Bool):Reply {
 		JniEnv.PushLocalFrame(env, 64);
 		try {
 			function cls(name:String):Ptr
@@ -84,11 +94,15 @@ class Http {
 			check();
 			var conn = JniEnv.CallObjectMethodA(env, u, method(urlCls, "openConnection", "()Ljava/net/URLConnection;"), args);
 			check();
+			if (!follow) {
+				JniEnv.CallVoidMethodA(env, conn, method(connCls, "setInstanceFollowRedirects", "(Z)V"), set(0));
+				check();
+			}
 			JniEnv.CallVoidMethodA(env, conn, method(connCls, "setRequestMethod", "(Ljava/lang/String;)V"), set(str(verb).toI64()));
 			check();
 			JniEnv.CallVoidMethodA(env, conn, method(connCls, "setConnectTimeout", "(I)V"), set(30000));
 			JniEnv.CallVoidMethodA(env, conn, method(connCls, "setReadTimeout", "(I)V"), set(30000));
-			var lines = headers.split("\n"), property = method(connCls, "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V");
+			var lines = headers.split("\n"), property = method(connCls, "addRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V");
 			var i = 0;
 			while (i + 1 < lines.length) {
 				JniEnv.CallVoidMethodA(env, conn, property, set(str(lines[i]).toI64(), str(lines[i + 1]).toI64()));
@@ -113,7 +127,8 @@ class Http {
 			var status = JniEnv.CallIntMethodA(env, conn, method(connCls, "getResponseCode", "()I"), args);
 			check();
 			// (the headers: index 0 the status line, its key null)
-			var map = new Map<String, String>(), keyAt = method(connCls, "getHeaderFieldKey", "(I)Ljava/lang/String;"),
+			var map = new Map<String, String>(), headerList:Array<Array<String>> = [], statusText = "",
+				keyAt = method(connCls, "getHeaderFieldKey", "(I)Ljava/lang/String;"),
 				fieldAt = method(connCls, "getHeaderField", "(I)Ljava/lang/String;");
 			var n = 0;
 			while (n < 200) {
@@ -121,7 +136,21 @@ class Http {
 				check();
 				if (v.isNull()) break;
 				var k = JniEnv.CallObjectMethodA(env, conn, keyAt, set(n));
-				if (!k.isNull()) map.set(Java.text(env, k).toLowerCase(), Java.text(env, v));
+				var val = Java.text(env, v);
+				if (k.isNull()) {
+					if (n == 0) {
+						var sp1 = val.indexOf(" ");
+						if (sp1 >= 0) {
+							var after = val.substr(sp1 + 1);
+							var sp2 = after.indexOf(" ");
+							if (sp2 >= 0) statusText = StringTools.trim(after.substr(sp2 + 1));
+						}
+					}
+				} else {
+					var kl = Java.text(env, k).toLowerCase();
+					headerList.push([kl, val]);
+					map.set(kl, map.exists(kl) ? map.get(kl) + ", " + val : val);
+				}
 				JniEnv.DeleteLocalRef(env, v);
 				if (!k.isNull()) JniEnv.DeleteLocalRef(env, k);
 				n++;
@@ -152,7 +181,7 @@ class Http {
 			JniEnv.CallVoidMethodA(env, conn, method(connCls, "disconnect", "()V"), args);
 			JniEnv.ExceptionClear(env);
 			JniEnv.PopLocalFrame(env, Ptr.nil());
-			return new Reply(status, map, all.getBytes());
+			return new Reply(status, map, all.getBytes(), statusText, headerList, url, false);
 		} catch (e:Exception) {
 			JniEnv.PopLocalFrame(env, Ptr.nil());
 			throw Errors.kept(e);

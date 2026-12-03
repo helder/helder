@@ -53,16 +53,33 @@ class Http {
 		LibC.memset(ctx, 0, SIZE);
 		// (the completions only: no handle's closing after the context is gone)
 		WinHttpApi.WinHttpSetStatusCallback(req, Callback.addr(callback), SENT | HEADERS | DATA | READ | FAILED, 0);
+		if (options?.followRedirects == false) {
+			// (WINHTTP_OPTION_DISABLE_FEATURE = 63, WINHTTP_DISABLE_REDIRECTS = 2)
+			var opt = LibC.malloc(4);
+			Mem.setI32(opt, 0, 2);
+			WinHttpApi.WinHttpSetOption(req, 63, opt, 4);
+			LibC.free(opt);
+		}
 		var headers = new StringBuf();
-		var given = options?.headers ?? new Map();
-		for (k => v in given)
-			headers.add('$k: $v\r\n');
-		if (options?.contentType != null && !given.exists("content-type")) headers.add('content-type: ${options.contentType}\r\n');
+		var hasContentType = false;
+		if (options?.headerList != null) {
+			for (pair in options.headerList) {
+				if (pair[0].toLowerCase() == "content-type") hasContentType = true;
+				headers.add('${pair[0]}: ${pair[1]}\r\n');
+			}
+		} else {
+			var given = options?.headers ?? new Map();
+			for (k => v in given) {
+				if (k.toLowerCase() == "content-type") hasContentType = true;
+				headers.add('$k: $v\r\n');
+			}
+		}
+		if (options?.contentType != null && !hasContentType) headers.add('content-type: ${options.contentType}\r\n');
 		var body = options?.body ?? (options?.text != null ? Bytes.ofString(options.text) : Bytes.alloc(0));
 		// (the body WinHTTP's until the request ends: malloc'ed)
 		var data = body.length > 0 ? LibC.malloc(body.length) : Ptr.nil();
 		if (body.length > 0) LibC.memcpy(data, BytesPtr.of(body, 0, body.length), body.length);
-		var chunks = new haxe.io.BytesBuffer(), status = 0, map = new Map<String, String>();
+		var chunks = new haxe.io.BytesBuffer(), status = 0, statusText = "", map = new Map<String, String>(), list:Array<Array<String>> = [];
 		inline function close() {
 			WinHttpApi.WinHttpSetStatusCallback(req, Ptr.nil(), 0, 0);
 			WinHttpApi.WinHttpCloseHandle(req);
@@ -78,7 +95,10 @@ class Http {
 			if (!WinHttpApi.WinHttpReceiveResponse(req, Ptr.nil())) throw new Exception('$url: WinHTTP did not receive (${Win32.GetLastError()})');
 			await(ctx, HEADERS, url);
 			status = statusOf(req);
-			map = headersOf(req);
+			var parsed = headersOf(req);
+			statusText = parsed.statusText;
+			map = parsed.map;
+			list = parsed.list;
 			while (true) {
 				if (!WinHttpApi.WinHttpQueryDataAvailable(req, Ptr.nil())) throw new Exception('$url: WinHTTP did not read (${Win32.GetLastError()})');
 				await(ctx, DATA, url);
@@ -101,7 +121,7 @@ class Http {
 			throw Errors.kept(e);
 		}
 		close();
-		return new Reply(status, map, chunks.getBytes());
+		return new Reply(status, map, chunks.getBytes(), statusText, list, url, false);
 	}
 
 	static function open(url:String):Ptr {
@@ -146,9 +166,9 @@ class Http {
 		return s;
 	}
 
-	// (WINHTTP_QUERY_RAW_HEADERS_CRLF: its length asked first; the status line skipped)
-	static function headersOf(req:Ptr):Map<String, String> {
-		var map = new Map<String, String>(), len = LibC.malloc(4);
+	// (WINHTTP_QUERY_RAW_HEADERS_CRLF: its length asked first; line 0 is the status line)
+	static function headersOf(req:Ptr):{statusText:String, map:Map<String, String>, list:Array<Array<String>>} {
+		var map = new Map<String, String>(), list:Array<Array<String>> = [], statusText = "", len = LibC.malloc(4);
 		Mem.setI32(len, 0, 0);
 		WinHttpApi.WinHttpQueryHeaders(req, 22, Ptr.nil(), Ptr.nil(), len, Ptr.nil());
 		var n = Mem.getI32(len, 0);
@@ -159,15 +179,28 @@ class Http {
 				for (i in 0...chars)
 					text.addChar(buf[i]);
 				var lines = text.toString().split("\r\n");
+				if (lines.length > 0) {
+					var sp1 = lines[0].indexOf(" ");
+					if (sp1 >= 0) {
+						var after = lines[0].substr(sp1 + 1);
+						var sp2 = after.indexOf(" ");
+						if (sp2 >= 0) statusText = StringTools.trim(after.substr(sp2 + 1));
+					}
+				}
 				for (i in 1...lines.length) {
 					var colon = lines[i].indexOf(":");
-					if (colon > 0) map.set(StringTools.trim(lines[i].substr(0, colon)).toLowerCase(), StringTools.trim(lines[i].substr(colon + 1)));
+					if (colon > 0) {
+						var k = StringTools.trim(lines[i].substr(0, colon)).toLowerCase();
+						var v = StringTools.trim(lines[i].substr(colon + 1));
+						list.push([k, v]);
+						map.set(k, map.exists(k) ? map.get(k) + ", " + v : v);
+					}
 				}
 			}
 			LibC.free(buf);
 		}
 		LibC.free(len);
-		return map;
+		return {statusText: statusText, map: map, list: list};
 	}
 
 	// (the system's threads, no GC: the step's end noted, the event last)

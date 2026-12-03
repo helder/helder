@@ -268,17 +268,110 @@ assert.match(said,/helder: linked: /,'the engine\'s features, from hxmc\'s reach
 const bad=run(compiler,[`${dir}/groups.ts`,'-D','helder.exclude=canvass','-o',`${dir}/groups-bad`]);
 assert.notEqual(bad.status,0,'a group no group is called');assert.match(bad.stdout+bad.stderr,/no group is called canvass/,'its name said');
 console.log('PASS groups (the report, include, exclude)');
-// eval links the interpreter only where a program names it (helder.js.eval: the eval group)
+// eval and fetch link only where a program names them (helder.js.Groups)
 if(!HOST.startsWith('windows')) {
 const none=run(compiler,[`${dir}/groups.ts`,'-D','hxmc.symbols','-o',`${dir}/groups-symbols`]);ok(none,'groups.ts compile (symbols)');
 const nm=run('nm',[`${dir}/groups-symbols`]);ok(nm,'nm');
 assert.doesNotMatch(nm.stdout,/helder_js_eval_/,'a program that never names eval links the interpreter');
+assert.doesNotMatch(nm.stdout,/helder_web_fetch_|helder_js_dom_Fetches/,'a program that never names fetch links fetch');
 }
 fs.writeFileSync(`${dir}/eval.ts`,'console.log(eval("1 + 2"), new Function("a", "return a * 2")(4));\n');
 const e=run(compiler,[`${dir}/eval.ts`,'-o',`${dir}/eval`]);ok(e,'eval.ts compile');
 assert.match(e.stdout+e.stderr,/helder: script groups: [^\n]*eval \(eval, [^)]*eval\.ts:1\)/,'the eval group and its reason');
 const ran=run(`${dir}/eval`,[]);ok(ran,'eval.ts run');assert.equal(ran.stdout,'3 8\n','eval and Function run');
 console.log('PASS eval (linked by use)');
+// fetch over loopback HTTP: GET, POST + JSON + headers, redirects, in-flight AbortSignal
+{
+const http=await import('node:http');
+const {spawn}=await import('node:child_process');
+const slowTimers=[];
+const server=http.createServer((req,res)=>{
+if(req.url==='/hello'){
+res.writeHead(200,{'Content-Type':'text/plain','Set-Cookie':['a=1; Path=/','b=2; Expires=Wed, 21 Oct 2015 07:28:00 GMT']});
+res.end('hello world');
+}else if(req.url==='/echo'){
+let body='';req.on('data',c=>body+=c);
+req.on('end',()=>{
+res.writeHead(200,{'Content-Type':'application/json'});
+res.end(JSON.stringify({method:req.method,token:req.headers['x-token']||'',body:JSON.parse(body)}));
+});
+}else if(req.url==='/go'){
+res.writeHead(302,{Location:'/hello'});res.end();
+}else if(req.url==='/slow'){
+const t=setTimeout(()=>{if(!res.writableEnded){res.writeHead(200);res.end('late');}},3000);
+slowTimers.push(t);
+req.on('close',()=>clearTimeout(t));
+}else{
+res.writeHead(404);res.end('missing');
+}
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const {port}=server.address();
+try{
+const src=`const BASE = "http://127.0.0.1:${port}";
+async function runGet() {
+	const r = await fetch(BASE + "/hello");
+	console.log("get", r.status, r.ok, r.redirected, r.headers.getSetCookie().join("|"), await r.text());
+}
+async function runPost() {
+	const r = await fetch(BASE + "/echo", {
+		method: "POST",
+		headers: { "Content-Type": "application/json", "X-Token": "secret" },
+		body: JSON.stringify({ n: 42 }),
+	});
+	const j = await r.json() as { method: string; token: string; body: { n: number } };
+	console.log("post", r.status, j.method, j.token, j.body.n);
+}
+async function runRedirect() {
+	const f = await fetch(BASE + "/go");
+	console.log("redir-follow", f.status, f.redirected, f.url.endsWith("/hello"), await f.text());
+	const m = await fetch(BASE + "/go", { redirect: "manual" });
+	console.log("redir-manual", m.status, m.headers.get("location"));
+}
+async function runAbort() {
+	const ac = new AbortController();
+	setTimeout(() => ac.abort(), 40);
+	try {
+		await fetch(BASE + "/slow", { signal: ac.signal });
+		console.log("abort", "unexpected");
+	} catch (e) {
+		console.log("abort", (e as Error).name);
+	}
+}
+async function main() {
+	await runGet();
+	await runPost();
+	await runRedirect();
+	await runAbort();
+}
+main();
+`;
+fs.writeFileSync(`${dir}/fetch-http.ts`,src);
+const fc=run(compiler,[`${dir}/fetch-http.ts`,'-o',`${dir}/fetch-http`]);ok(fc,'fetch-http.ts compile');
+assert.match(fc.stdout+fc.stderr,/helder: script groups: [^\n]*fetch \(fetch, [^)]*fetch-http\.ts:\d+\)/,'the fetch group and its reason');
+const fr=await new Promise((resolve,reject)=>{
+const p=spawn(`${dir}/fetch-http`,[],{stdio:['ignore','pipe','pipe']});
+let stdout='',stderr='';
+p.stdout.on('data',d=>stdout+=d);p.stderr.on('data',d=>stderr+=d);
+const kill=setTimeout(()=>{try{p.kill('SIGKILL');}catch{}},30000);
+p.on('error',e=>{clearTimeout(kill);reject(e);});
+p.on('close',status=>{clearTimeout(kill);resolve({status,stdout,stderr});});
+});
+ok(fr,'fetch-http.ts run');
+assert.equal(fr.stdout,[
+'get 200 true false a=1; Path=/|b=2; Expires=Wed, 21 Oct 2015 07:28:00 GMT hello world',
+'post 200 POST secret 42',
+'redir-follow 200 true true hello world',
+'redir-manual 302 /hello',
+'abort AbortError',
+].join('\n')+'\n','fetch-http stdout');
+console.log('PASS fetch (linked by use, loopback HTTP + AbortSignal)');
+}finally{
+for(const t of slowTimers)clearTimeout(t);
+server.closeAllConnections?.();
+await new Promise(resolve=>server.close(resolve));
+}
+}
 }
 // helder/app without helder/scene: helder/scene's declaration class is not typed
 if(mine()) {

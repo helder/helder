@@ -22,6 +22,7 @@ function tests() {
 		test("named: a group by its name, null for none", () -> {
 			equals(Groups.named("storage")?.installer, "Storage");
 			equals(Groups.named("navigator")?.installer, "Navigator");
+			equals(Groups.named("fetch")?.installer, "Fetch");
 			equals(Groups.named("nothing"), null);
 		});
 	});

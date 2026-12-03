@@ -23,6 +23,7 @@ class Scripts {
 		Seed.libInstallDomOpen();
 		Seed.libInstallDomClipboard();
 		Seed.libInstallDomCanvas();
+		Seed.libInstallFetch();
 		Eval.install();
 		Modules.install();
 		Modules.fetch = fetch;
