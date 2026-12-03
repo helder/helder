@@ -513,7 +513,7 @@ class Emitter extends Lexer {
 			case Op.scope_get_var:
 				var name = atomName(code[p + 1]);
 				if ((name == "arguments" || name == "eval") && fd.strict) fail("invalid lvalue in strict mode");
-				if (name == THIS || name == NEW_TARGET) return invalidLValue(tok);
+				if (name == THIS || name == NEW_TARGET || name == "<import.meta>") return invalidLValue(tok);
 				lv = new LValue(Op.scope_get_var, code[p + 2], code[p + 1], 0);
 			case Op.get_field:
 				lv = new LValue(Op.get_field, 0, code[p + 1], 1);

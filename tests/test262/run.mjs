@@ -36,7 +36,7 @@ const bless = process.env.BLESS === '1'
 const FEATURES = new Set(['Temporal', 'BigInt', 'Intl', 'SharedArrayBuffer', 'Atomics', 'Atomics.waitAsync', 'Atomics.pause',
   'ShadowRealm', 'WeakRef', 'FinalizationRegistry', 'cross-realm', 'explicit-resource-management', 'resizable-arraybuffer',
   'import-defer', 'source-phase-imports', 'regexp-modifiers', 'decorators', 'Proxy', 'Reflect.setPrototypeOf', '__proto__',
-  'dynamic-import', 'tail-call-optimization', 'IsHTMLDDA', 'host-gc-required', 'array-grouping', 'Math.sumPrecise',
+  ...(interp ? [] : ['dynamic-import']), 'tail-call-optimization', 'IsHTMLDDA', 'host-gc-required', 'array-grouping', 'Math.sumPrecise',
   'upsert', 'iterator-sequencing', 'joint-iteration', 'immutable-arraybuffer', 'uint8array-base64', 'canonical-tz',
   'json-parse-with-source', 'Array.fromAsync'])
 const BUILTINS = '(?:Array|Object|String|Number|Boolean|Math|JSON|Function|Map|Set|Promise|Symbol|RegExp|Date|Error|Iterator|Reflect)'
@@ -158,7 +158,8 @@ async function batchInterp(list, runner) {
     const harness = {}
     for (const t of pending) for (const i of ['assert.js', 'sta.js', ...t.includes])
       harness[i] ??= SHIMS[i] ?? fs.readFileSync(path.join(root, 'harness', i), 'utf8')
-    fs.writeFileSync(file, JSON.stringify({harness, tests: pending.map(t => ({source: t.source, includes: t.includes, negative: t.negative, async: t.async, flags: t.flags}))}))
+    fs.writeFileSync(file, JSON.stringify({harness, tests: pending.map(t => ({source: t.source, includes: t.includes, negative: t.negative, async: t.async, flags: t.flags,
+      path: path.join(root, t.id)}))}))
     const r = await execute(runner, [file], 20000)
     const got = verdicts(pending, r)
     if (!got.size) {
@@ -376,8 +377,9 @@ function skipped(m, source) {
   // (the interpreter runs sloppy code and raw tests)
   const flag = m.flags.find(f => FLAGS.has(f) && !(interp && (f === 'noStrict' || f === 'raw')))
   if (flag) return `flag ${flag}`
-  if (m.flags.includes('module')) return 'module code (a program of its own: not yet)'
-  if (m.negative && m.negative.phase !== 'runtime' && !(interp && m.negative.phase === 'parse')) return `negative, ${m.negative.phase} phase (not yet)`
+  if (m.flags.includes('module') && !interp) return 'module code (a program of its own: not yet)'
+  if (m.negative && m.negative.phase !== 'runtime' && !(interp && (m.negative.phase === 'parse' || m.negative.phase === 'resolution')))
+    return `negative, ${m.negative.phase} phase (not yet)`
   const feature = m.features.find(f => FEATURES.has(f) || f.startsWith('Intl') || f.startsWith('Temporal'))
   if (feature) return `feature ${feature}`
   const harness = m.includes.find(i => HARNESS_OUT.has(i))

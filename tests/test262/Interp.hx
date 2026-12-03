@@ -4,6 +4,7 @@ import helder.js.Objects;
 import helder.js.Promises;
 import helder.js.Seed;
 import helder.js.eval.Eval;
+import helder.js.eval.Modules;
 
 // test262 through the interpreter (helder.js.eval): a batch of tests, each
 // one's harness and source one eval of its own, a line a test as run.mjs
@@ -23,11 +24,50 @@ class Interp {
 	static function name(e:Dynamic):String
 		return try (Lib.isObject(e) ? Seed.text(Lib.get(Lib.get(e, "constructor"), "name")) : Seed.typeOf(e)) catch (_:Dynamic) "?";
 
+	// a module test: its harness a script, then the test a module, its fixtures read from the checkout
+	static function module(i:Int, source:String, path:String, harness:String, negative:Null<{phase:String, type:String}>, async:Bool) {
+		helder.js.eval.Run.lexicals = new Map();
+		Modules.reset();
+		Modules.fetch = url -> sys.FileSystem.exists(url) ? sys.io.File.getContent(url) : null;
+		done = 0;
+		doneError = null;
+		var phase = "parse", error:Dynamic = null, threw = false, rejected:Dynamic = null;
+		try {
+			Eval.script(harness);
+			var m = Modules.compile(path, source);
+			phase = "resolution";
+			Modules.link(m);
+			phase = "runtime";
+			var p = Modules.evaluate(m);
+			if (p != null) Lib.callNamed(p, "catch", [Builtins.nativeFunction("", 1, (_, a, _) -> {
+				rejected = Lib.arg(a, 0);
+				return Lib.undef();
+			})]);
+			Promises.runEventLoop();
+		} catch (e:Dynamic) {
+			threw = true;
+			error = e;
+		}
+		if (!threw && rejected != null) {
+			threw = true;
+			error = rejected;
+		}
+		if (negative != null) {
+			if (!threw) Sys.println("F " + i + " expected a " + negative.type + " (" + negative.phase + ")");
+			else if (name(error) == negative.type && (negative.phase == "runtime" || negative.phase == phase)) Sys.println("P " + i);
+			else Sys.println("F " + i + " expected a " + negative.type + " (" + negative.phase + "), threw in " + phase + ": " + describe(error));
+		} else if (threw) Sys.println("F " + i + " " + describe(error));
+		else if (async && done != 1) Sys.println("F " + i + " $DONE called " + done + " times");
+		else if (async && doneError != null) Sys.println("F " + i + " " + describe(doneError));
+		else Sys.println("P " + i);
+	}
+
 	static function main() {
 		Seed.libInit();
 		Seed.libInstallAll();
 		Eval.install();
-		var batch:{harness:haxe.DynamicAccess<String>, tests:Array<{source:String, includes:Array<String>, negative:Null<{phase:String, type:String}>, async:Bool, flags:Array<String>}>} = haxe.Json.parse(sys.io.File.getContent(Sys.args()[0]));
+		Modules.install();
+		var batch:{harness:haxe.DynamicAccess<String>, tests:Array<{source:String, includes:Array<String>, negative:Null<{phase:String, type:String}>, async:Bool, flags:Array<String>, path:String}>} = haxe.Json.parse(sys.io.File.getContent(Sys.args()[0]));
 		var g:helder.js.Values.JsObject = Builtins.globals.get("globalThis");
 		g.setOwn("$DONE", Builtins.nativeFunction("$DONE", 1, (_, a, _) -> {
 			done++;
@@ -45,6 +85,12 @@ class Interp {
 			// (a test that hangs is the one that started last: its line out before it runs)
 			Sys.stdout().flush();
 			var negative = t.negative;
+			if (t.flags.indexOf("module") >= 0) {
+				module(i, t.source, t.path, [for (inc in ["assert.js", "sta.js"].concat(t.includes)) batch.harness.get(inc)].join("\n"), negative, t.async);
+				for (k in Objects.ownPropertyKeys(g)) if (!before.exists(k)) g.removeOwn(k);
+				try Lib.call(restore, Lib.undef(), []) catch (e:Dynamic) Sys.println("! restore: " + describe(e));
+				continue;
+			}
 			// (each test a script of its own: a global scope without the last one's lexical names)
 			helder.js.eval.Run.lexicals = new Map();
 			// (onlyStrict: the test strict; raw: as it is, no harness; else sloppy)
@@ -53,7 +99,7 @@ class Interp {
 			if (negative != null && negative.phase != "runtime") {
 				// (an early error: the source alone does not compile)
 				var threw:Dynamic = null, ok = false;
-				try Eval.compile(prefix + t.source) catch (e:Dynamic) {
+				try Eval.compile(prefix + t.source, helder.js.eval.Parser.SCRIPT, t.path) catch (e:Dynamic) {
 					threw = e;
 					ok = true;
 				}
@@ -73,7 +119,7 @@ class Interp {
 			doneError = null;
 			var threw = false, error:Dynamic = null;
 			try {
-				Eval.script(b.toString());
+				Eval.script(b.toString(), t.path);
 				if (t.async) Promises.runEventLoop();
 			} catch (e:Dynamic) {
 				threw = true;

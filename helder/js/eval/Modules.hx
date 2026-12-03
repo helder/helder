@@ -57,6 +57,9 @@ class Modules {
 	public static var fetch:String->Null<String> = null;
 	static var registry = new Map<String, Module>();
 
+	// (a fresh module map: a test's, a new page's)
+	public static function reset() registry = new Map();
+
 	public static function install() {
 		Eval.install();
 		Run.dynamicImport = (spec, referrer) -> {
@@ -195,6 +198,11 @@ class Modules {
 		var graph = [];
 		cells(m, graph);
 		for (g in graph) if (g.status == 0) for (i in 0...g.def.imports.length) if (g.refs[i] == null || g.refs[i] == ambiguous) importCell(g, i);
+		// (an indirect export must resolve, used or not)
+		for (g in graph) if (g.status == 0) for (e in g.def.indirect) if (e.imported != "*") {
+			var r = resolveExport(g.requested[e.request], e.imported, []);
+			if (r == null || r == ambiguous) Lib.error("SyntaxError", "The requested module '" + g.requested[e.request].url + "' does not provide an export named '" + e.imported + "'");
+		}
 		// (its function declarations made before any module runs: cycles see them)
 		for (g in graph) if (g.status == 0) {
 			var cvs = g.code.closureVars, n = g.def.imports.length;

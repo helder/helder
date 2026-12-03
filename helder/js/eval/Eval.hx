@@ -45,8 +45,9 @@ class Eval {
 	static inline function global():JsObject return Builtins.globals.get("globalThis");
 
 	// source to a function of no arguments that runs it (a SyntaxError where it does not parse)
-	public static function compile(src:String, kind = Parser.SCRIPT):JsFunction {
+	public static function compile(src:String, kind = Parser.SCRIPT, ?url:String):JsFunction {
 		var fd = Parser.program(src, kind);
+		fd.url = url;
 		return Run.make(Resolve.create(fd, src), []);
 	}
 
@@ -58,8 +59,9 @@ class Eval {
 
 	// a classic script: its vars and functions the global object's, its
 	// lexical names the global scope's
-	public static function script(src:String):Dynamic {
-		var fn = compile(src, Parser.SCRIPT);
+	// (its URL: what its import() calls resolve against)
+	public static function script(src:String, ?url:String):Dynamic {
+		var fn = compile(src, Parser.SCRIPT, url);
 		return Run.call(fn, fn.code, global(), [], Lib.undef());
 	}
 

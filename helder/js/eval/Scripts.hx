@@ -86,7 +86,7 @@ class Scripts {
 			el.dispatchEvent(new Event("error"));
 			return;
 		}
-		guard(() -> Eval.script(code));
+		guard(() -> Eval.script(code, src == null ? url : resolve(src, url)));
 		if (src != null) el.dispatchEvent(new Event("load"));
 	}
 

@@ -286,7 +286,7 @@ class Parser extends Emitter {
 				} else m.stars.push(fromClause());
 			case Tok.DEFAULT:
 				nextToken();
-				if (tok == Tok.CLASS && peekToken(false) != Tok.IDENT && peekToken(false) != Tok.EXTENDS) {
+				if (tok == Tok.CLASS && peekToken(false) != Tok.IDENT) {
 					// (an anonymous class: named default)
 					classDecl(true);
 					setObjectName("default");
@@ -737,7 +737,7 @@ class Parser extends Emitter {
 					emitScope(Op.scope_get_var, name, fd.scopeLevel);
 				}
 			case 123 | 91:
-				if (skipParens(false) == 61) destructuringElement(0, false, false, skipBits & SKIP_HAS_ELLIPSIS, true);
+				if (patternAllowed && skipParens(false) == 61) destructuringElement(0, false, false, skipBits & SKIP_HAS_ELLIPSIS, true);
 				else if (tok == 123) objectLiteral();
 				else arrayLiteral();
 			case Tok.NEW:
@@ -1074,7 +1074,10 @@ class Parser extends Emitter {
 			var name = str;
 			nextToken();
 			nextToken();
+			var saved = patternAllowed;
+			patternAllowed = false;
 			binary(level - 1, flags);
+			patternAllowed = saved;
 			emitScope(Op.scope_in_private_field, name, fd.scopeLevel);
 		} else binary(level - 1, flags);
 		while (true) {
@@ -1131,7 +1134,10 @@ class Parser extends Emitter {
 					opcode = Op.or;
 			}
 			nextToken();
+			var saved = patternAllowed;
+			patternAllowed = false;
 			binary(level - 1, flags);
+			patternAllowed = saved;
 			emitOp(opcode);
 		}
 	}
@@ -1186,7 +1192,17 @@ class Parser extends Emitter {
 
 	inline function assignExpr() assignExpr2(PF_IN_ACCEPTED);
 
+	// (a pattern = value only where an assignment can start: not an operator's operand, `a + {} = 1`)
+	var patternAllowed = true;
+
 	function assignExpr2(flags:Int) {
+		var saved = patternAllowed;
+		patternAllowed = true;
+		assignExpr3(flags);
+		patternAllowed = saved;
+	}
+
+	function assignExpr3(flags:Int) {
 		if (tok == Tok.YIELD) return yieldExpr(flags);
 		if (tok == 40 && skipParens(true) == Tok.ARROW) return functionDecl(FuncType.ARROW, FuncKind.NORMAL, null, tokPos);
 		if (isPseudo("async")) {
