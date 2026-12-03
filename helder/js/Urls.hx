@@ -24,6 +24,19 @@ private class JsParams extends JsObject {
 		super(proto);
 }
 
+private class JsParamsIterator extends JsObject {
+	public final target:JsParams;
+	// (0: entries, 1: keys, 2: values)
+	public final kind:Int;
+	public var index:Int = 0;
+
+	public function new(proto:JsObject, target:JsParams, kind:Int) {
+		super(proto);
+		this.target = target;
+		this.kind = kind;
+	}
+}
+
 // URL and URLSearchParams as a script sees them (the WHATWG URL Standard's
 // API, 6): helder.core.url's parser behind each attribute (a setter its
 // state override), a URL's searchParams the same object, its query kept
@@ -36,9 +49,16 @@ class Urls {
 	public static function setup():Void {
 		var u = urlProto = new JsObject(Builtins.ObjectProto);
 		var ctor = Builtins.constructor("URL", 1, u, (_, a, nt) -> {
-			if (nt == undef()) return error("TypeError", "Failed to construct 'URL': Please use the 'new' operator.");
+			if (same(nt, undef())) return error("TypeError", "Failed to construct 'URL': Please use the 'new' operator.");
 			if (a.length < 1) return error("TypeError", "Failed to construct 'URL': 1 argument required, but only 0 present.");
-			var parsed = parse(a[0], arg(a, 1));
+			var raw = usv(a[0]);
+			var b:Null<Url> = null;
+			var baseArg = arg(a, 1);
+			if (!same(baseArg, undef())) {
+				b = Url.parse(usv(baseArg));
+				if (b == null) return error("TypeError", "Failed to construct 'URL': Invalid base URL");
+			}
+			var parsed = Url.parse(raw, b);
 			if (parsed == null) return error("TypeError", "Failed to construct 'URL': Invalid URL");
 			return make(protoFrom(nt, u), parsed);
 		});
@@ -141,18 +161,29 @@ class Urls {
 
 		var p = paramsProto = new JsObject(Builtins.ObjectProto);
 		Builtins.constructor("URLSearchParams", 0, p, (_, a, nt) -> {
-			if (nt == undef()) return error("TypeError", "Failed to construct 'URLSearchParams': Please use the 'new' operator.");
+			if (same(nt, undef())) return error("TypeError", "Failed to construct 'URLSearchParams': Please use the 'new' operator.");
 			var o = new JsParams(protoFrom(nt, p)), init = arg(a, 0);
-			if (init == undef() || init == null) return o;
+			if (same(init, undef()) || init == null) return o;
 			if (isObject(init)) {
 				var it = getNamed(init, Symbols.iterator);
-				if (it != undef() && it != null) {
+				if (!same(it, undef()) && it != null) {
 					for (pair in sequence(init)) {
 						var items = sequence(pair);
 						if (items.length != 2) return error("TypeError", "Failed to construct 'URLSearchParams': The provided value cannot be converted to a sequence of pairs.");
 						o.list.push([usv(items[0]), usv(items[1])]);
 					}
-				} else for (k in keys(init)) o.list.push([usv(k), usv(get(init, k))]);
+				} else {
+					var seen = new Map<String, Int>();
+					for (k in keys(init)) {
+						var nk = usv(k), nv = usv(get(init, k));
+						var existing = seen.get(nk);
+						if (existing != null) o.list[existing][1] = nv;
+						else {
+							seen.set(nk, o.list.length);
+							o.list.push([nk, nv]);
+						}
+					}
+				}
 				return o;
 			}
 			var s = usv(init);
@@ -174,7 +205,7 @@ class Urls {
 		});
 		Builtins.method(p, "delete", 1, (t, a, _) -> {
 			needs(a, 1, "delete");
-			var o = params(t), name = usv(a[0]), value = arg(a, 1) == undef() ? null : usv(a[1]);
+			var o = params(t), name = usv(a[0]), value = same(arg(a, 1), undef()) ? null : usv(a[1]);
 			o.list = o.list.filter(e -> !(e[0] == name && (value == null || e[1] == value)));
 			update(o);
 			return undef();
@@ -192,7 +223,7 @@ class Urls {
 		});
 		Builtins.method(p, "has", 1, (t, a, _) -> {
 			needs(a, 1, "has");
-			var name = usv(a[0]), value = arg(a, 1) == undef() ? null : usv(a[1]);
+			var name = usv(a[0]), value = same(arg(a, 1), undef()) ? null : usv(a[1]);
 			for (e in params(t).list) if (e[0] == name && (value == null || e[1] == value)) return true;
 			return false;
 		});
@@ -217,6 +248,7 @@ class Urls {
 		});
 		Builtins.method(p, "toString", 0, (t, _, _) -> serialize(params(t).list));
 		Builtins.method(p, "forEach", 1, (t, a, _) -> {
+			needs(a, 1, "forEach");
 			var o = params(t), f = a[0];
 			if (!isCallable(f)) return error("TypeError", "Failed to execute 'forEach' on 'URLSearchParams': parameter 1 is not of type 'Function'.");
 			var i = 0;
@@ -226,25 +258,37 @@ class Urls {
 			}
 			return undef();
 		});
-		// (the iterators: a list's snapshot, through Array's)
-		var values = getNamed(Builtins.ArrayProto, "values");
-		Builtins.method(p, "entries", 0, (t, _, _) -> call(values, array([for (e in params(t).list) array([e[0], e[1]])]), []));
-		Builtins.method(p, "keys", 0, (t, _, _) -> call(values, array([for (e in params(t).list) (e[0] : Dynamic)]), []));
-		Builtins.method(p, "values", 0, (t, _, _) -> call(values, array([for (e in params(t).list) (e[1] : Dynamic)]), []));
+		// (live WebIDL pair iterators: advance an index against the live list)
+		var iterProto = new JsObject(Builtins.IteratorProto);
+		iterProto.setOwn(Symbols.toStringTag, "URLSearchParams Iterator", Attr.HIDDEN | Attr.READONLY);
+		Builtins.method(iterProto, "next", 0, (t, _, _) -> {
+			if (!Std.isOfType(t, JsParamsIterator)) return error("TypeError", "Illegal invocation");
+			var it:JsParamsIterator = t;
+			if (it.index >= it.target.list.length) return iterResult(undef(), true);
+			var e = it.target.list[it.index++];
+			var val:Dynamic = it.kind == 1 ? e[0] : it.kind == 2 ? e[1] : array([e[0], e[1]]);
+			return iterResult(val, false);
+		});
+		Builtins.method(p, "entries", 0, (t, _, _) -> new JsParamsIterator(iterProto, params(t), 0));
+		Builtins.method(p, "keys", 0, (t, _, _) -> new JsParamsIterator(iterProto, params(t), 1));
+		Builtins.method(p, "values", 0, (t, _, _) -> new JsParamsIterator(iterProto, params(t), 2));
 		p.setOwn(Symbols.iterator, p.getOwn("entries"), Attr.HIDDEN);
+
+		UrlPatterns.setup();
 	}
 
 	static function make(proto:JsObject, url:Url):JsUrl
 		return new JsUrl(proto, url);
 
-	// (a URL from a script's arguments: its base parsed first; null either fails)
+	// (a URL from a script's arguments: input coerced first, base parsed if given; null either fails)
 	static function parse(input:Dynamic, base:Dynamic):Null<Url> {
+		var raw = usv(input);
 		var b:Null<Url> = null;
-		if (base != undef()) {
+		if (!same(base, undef())) {
 			b = Url.parse(usv(base));
 			if (b == null) return null;
 		}
-		return Url.parse(usv(input), b);
+		return Url.parse(raw, b);
 	}
 
 	static function property(p:JsObject, name:String, get:Dynamic->Dynamic, set:(Dynamic, String) -> Void)
@@ -254,7 +298,7 @@ class Urls {
 		})), Attr.HIDDEN);
 
 	// (a USVString: a string, its lone surrogates U+FFFD)
-	static function usv(v:Dynamic):String {
+	public static function usv(v:Dynamic):String {
 		var s = Seed.text(v), b = null;
 		for (i in 0...s.length) {
 			var c = StringTools.fastCodeAt(s, i);

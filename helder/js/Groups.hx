@@ -51,8 +51,8 @@ class Groups {
 		{name: "structuredclone", installer: "StructuredClone", names: ["structuredClone"]},
 		{name: "proxy", installer: "Proxy", names: ["Proxy"]},
 		{name: "reflect", installer: "Reflect", names: ["Reflect"]},
-		// (the WHATWG URL Standard's URL and URLSearchParams: helder.core.url)
-		{name: "url", installer: "WebUrl", names: ["URL", "URLSearchParams"]},
+		// (the WHATWG URL and URLPattern Standards: URL, URLSearchParams, URLPattern: helder.core.url)
+		{name: "url", installer: "WebUrl", names: ["URL", "URLSearchParams", "URLPattern"]},
 		{name: "web", installer: "WebGlobals", names: ["TextEncoder", "TextDecoder", "crypto", "performance", "atob", "btoa", "PerformanceEntry",
 			"PerformanceMark", "PerformanceMeasure"]},
 		// (Web Cryptography API's crypto.subtle, SubtleCrypto and CryptoKey: helder.web.crypto through WebBind)

@@ -38,32 +38,8 @@ class Hosts {
 		}
 
 	// (domain to ASCII: null on failure)
-	public static function toAscii(domain:String):Null<String> {
-		var b = new StringBuf();
-		for (c in Encode.codePoints(domain)) b.addChar(c == 0x3002 || c == 0xFF0E || c == 0xFF61 ? ".".code : c);
-		var labels = b.toString().toLowerCase().split(".");
-		var out = [];
-		for (label in labels) {
-			var cps = Encode.codePoints(label), ascii = true;
-			for (c in cps) if (c > 0x7F) ascii = false;
-			if (ascii) {
-				if (label.startsWith("xn--")) {
-					var d = Punycode.decode(label.substr(4));
-					if (d == null || d == "" || d.toLowerCase() != d) return null;
-					for (c in Encode.codePoints(d)) if (c < 0x80) {
-						var ok = c >= "a".code && c <= "z".code || c >= "0".code && c <= "9".code || c == "-".code;
-						if (!ok) return null;
-					}
-				}
-				out.push(label);
-			} else {
-				var e = Punycode.encode(cps);
-				if (e == null) return null;
-				out.push("xn--" + e);
-			}
-		}
-		return out.join(".");
-	}
+	public static function toAscii(domain:String):Null<String>
+		return Idna.toAscii(domain);
 
 	static function endsInNumber(s:String):Bool {
 		var parts = s.split(".");
@@ -266,7 +242,10 @@ class Punycode {
 			delta += (m - n) * (h + 1);
 			n = m;
 			for (c in input) {
-				if (c < n) delta++;
+				if (c < n) {
+					if (delta == 0x7FFFFFFF) return null;
+					delta++;
+				}
 				if (c == n) {
 					var q = delta, k = BASE;
 					while (true) {
@@ -289,15 +268,20 @@ class Punycode {
 	}
 
 	public static function decode(input:String):Null<String> {
+		var pts = decodePoints(input);
+		return pts == null ? null : Encode.fromCodePoints(pts);
+	}
+
+	public static function decodePoints(input:String):Null<Array<Int>> {
 		var out:Array<Int> = [];
 		var n = 128, i = 0, bias = 72;
 		var b = input.lastIndexOf("-");
-		if (b > 0) for (j in 0...b) {
+		if (b >= 0) for (j in 0...b) {
 			var c = input.charCodeAt(j);
 			if (c >= 0x80) return null;
 			out.push(c);
 		}
-		var p = b > 0 ? b + 1 : 0;
+		var p = b >= 0 ? b + 1 : 0;
 		while (p < input.length) {
 			var old = i, w = 1, k = BASE;
 			while (true) {
@@ -320,6 +304,6 @@ class Punycode {
 			out.insert(i, n);
 			i++;
 		}
-		return Encode.fromCodePoints(out);
+		return out;
 	}
 }
