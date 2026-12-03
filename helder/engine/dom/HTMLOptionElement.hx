@@ -15,8 +15,22 @@ class HTMLOptionElement extends Element {
 	public var value(get, never):String;
 
 	function get_text():String {
-		// (its runs between white space, one space between them)
-		var t = textContent ?? "", words = [], start = -1;
+		// HTML 4.10.10: descendant text excluding HTML/SVG script elements, ASCII whitespace stripped & collapsed
+		var sb = new StringBuf();
+		var n = firstChild;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE) {
+				var e:Element = cast n;
+				if ((e.ns == Element.HTML || e.ns == Element.SVG) && e.localName == "script") {
+					n = Node.skip(n, this);
+					continue;
+				}
+			} else if (n.nodeType == Node.TEXT_NODE) {
+				sb.add((cast n : CharacterData).data);
+			}
+			n = Node.following(n, this);
+		}
+		var t = sb.toString(), words = [], start = -1;
 		for (i in 0...t.length + 1) {
 			var c = i < t.length ? StringTools.fastCodeAt(t, i) : " ".code;
 			var space = c == " ".code || c == "\t".code || c == "\n".code || c == "\r".code || c == 0x0C;

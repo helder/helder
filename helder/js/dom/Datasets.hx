@@ -11,6 +11,8 @@ import helder.js.dom.Bind.JsDom;
 // its data-* attributes as camel-cased properties, read, set, deleted and
 // listed through a Proxy over a DOMStringMap (named properties: what a
 // legacy platform object's are), one object an element's.
+@:access(helder.engine.dom.Element)
+@:access(helder.engine.dom.Names)
 @:access(helder.js.Builtins)
 class Datasets {
 	static inline var KEY = "\x00dataset";
@@ -33,8 +35,8 @@ class Datasets {
 			handler.setOwn(name, Builtins.native(name, arity, (_, a, _) -> guard(() -> f(a))));
 		trap("get", 3, a -> {
 			var k = a[1];
-			if (Std.isOfType(k, String) && !Symbols.isSymbolKey(k)) {
-				var v = el.getAttribute(attribute(k));
+			if (Std.isOfType(k, String) && !Symbols.isSymbolKey(k) && isValidKey(k)) {
+				var v = el.getAttributeNS(null, attribute(k));
 				if (v != null) return v;
 			}
 			return get(target, k);
@@ -53,17 +55,17 @@ class Datasets {
 		});
 		trap("has", 2, a -> {
 			var k = a[1];
-			return Std.isOfType(k, String) && !Symbols.isSymbolKey(k) && el.hasAttribute(attribute(k)) || has(target, k);
+			return Std.isOfType(k, String) && !Symbols.isSymbolKey(k) && isValidKey(k) && el.hasAttributeNS(null, attribute(k)) || has(target, k);
 		});
 		trap("deleteProperty", 2, a -> {
 			var k = a[1];
-			if (Std.isOfType(k, String) && !Symbols.isSymbolKey(k)) el.removeAttribute(attribute(k));
+			if (Std.isOfType(k, String) && !Symbols.isSymbolKey(k) && isValidKey(k)) el.removeAttributeNS(null, attribute(k));
 			return true;
 		});
 		trap("ownKeys", 1, _ -> array([for (n in names(el)) (n : Dynamic)]));
 		trap("getOwnPropertyDescriptor", 2, a -> {
 			var k = a[1];
-			var v = Std.isOfType(k, String) && !Symbols.isSymbolKey(k) ? el.getAttribute(attribute(k)) : null;
+			var v = Std.isOfType(k, String) && !Symbols.isSymbolKey(k) && isValidKey(k) ? el.getAttributeNS(null, attribute(k)) : null;
 			return v == null ? undef() : object(["value", "writable", "enumerable", "configurable"], [v, true, true, true]);
 		});
 		var p = construct(proxy, [target, handler], proxy);
@@ -71,11 +73,18 @@ class Datasets {
 		return p;
 	}
 
-	// (a name set: a dash before a lowercase letter a SyntaxError, else its attribute set)
-	static function set(el:Element, name:String, value:String) {
+	static function isValidKey(name:String):Bool {
 		for (i in 0...name.length - 1)
-			if (name.charAt(i) == "-" && isLower(name.charCodeAt(i + 1))) throw new DOMException("'" + name + "' is not a valid property name.", "SyntaxError");
-		el.setAttribute(attribute(name), value);
+			if (name.charAt(i) == "-" && isLower(name.charCodeAt(i + 1))) return false;
+		return true;
+	}
+
+	// (a name set: a dash before a lowercase letter a SyntaxError, else its null-namespace attribute set)
+	static function set(el:Element, name:String, value:String) {
+		if (!isValidKey(name)) throw new DOMException("'" + name + "' is not a valid property name.", "SyntaxError");
+		var attrName = attribute(name);
+		if (!helder.engine.dom.Names.validAttributeLocalName(attrName)) throw new DOMException("invalid name", "InvalidCharacterError");
+		el.setAttrValue(attrName, value);
 	}
 
 	// (a property's attribute: an uppercase ASCII letter a dash and itself lowercased)
@@ -92,10 +101,12 @@ class Datasets {
 		return b.toString();
 	}
 
-	// (the data-* attributes' properties, in order: those of no uppercase ASCII, a dash before a lowercase letter dropped and it uppercased)
+	// (the null-namespace data-* attributes' properties, in order: those of no uppercase ASCII, a dash before a lowercase letter dropped and it uppercased)
 	static function names(el:Element):Array<String> {
 		var out = [];
-		for (a in el.getAttributeNames()) {
+		for (attrNode in el.attrList()) {
+			if (attrNode.namespaceURI != null) continue;
+			var a = attrNode.localName;
 			if (!StringTools.startsWith(a, "data-") || ~/[A-Z]/.match(a)) continue;
 			var b = new StringBuf(), s = a.substr(5), i = 0;
 			while (i < s.length) {

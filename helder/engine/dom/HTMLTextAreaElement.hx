@@ -18,22 +18,37 @@ class HTMLTextAreaElement extends Element {
 	@:noCompletion public var onAttrChange:Null<(localName:String, old:Null<String>, value:Null<String>) -> Void> = null;
 
 	var own:Null<String> = null;
+	var dirtyValue = false;
+	var userEdited = false;
 	var selStart = 0;
 	var selEnd = 0;
 
 	function new(doc:Document, prefix:Null<String>)
 		super(doc, "textarea", Namespaces.HTML, prefix);
 
+	static function normalizeNewlines(s:String):String
+		return StringTools.replace(StringTools.replace(s, "\r\n", "\n"), "\r", "\n");
+
 	function get_value():String
-		return own ?? defaultValue;
+		return normalizeNewlines(dirtyValue ? (own ?? "") : defaultValue);
 
 	function set_value(v:String):String {
 		v = v ?? "";
 		var was = get_value();
-		own = StringTools.replace(v, "\r\n", "\n");
-		if (own != was) selStart = selEnd = own.length;
+		dirtyValue = true;
+		userEdited = false;
+		own = normalizeNewlines(v);
+		if (own != was) {
+			selStart = selEnd = own.length;
+			selectionDirection = "none";
+		}
 		changed();
 		return v;
+	}
+
+	public function setUserValue(v:String) {
+		value = v;
+		userEdited = true;
 	}
 
 	function get_defaultValue():String
@@ -72,7 +87,7 @@ class HTMLTextAreaElement extends Element {
 		return clamp(selStart);
 
 	function set_selectionStart(v:Int):Int {
-		setSelectionRange(v, Std.int(Math.max(v, selEnd)));
+		setSelectionRange(v, Std.int(Math.max(v, selEnd)), selectionDirection);
 		return v;
 	}
 
@@ -80,7 +95,7 @@ class HTMLTextAreaElement extends Element {
 		return clamp(selEnd);
 
 	function set_selectionEnd(v:Int):Int {
-		setSelectionRange(Std.int(Math.min(selStart, v)), v);
+		setSelectionRange(Std.int(Math.min(selStart, v)), v, selectionDirection);
 		return v;
 	}
 
@@ -89,9 +104,49 @@ class HTMLTextAreaElement extends Element {
 
 	public function setSelectionRange(start:Int, end:Int, ?direction:String) {
 		var n = value.length;
-		this.selEnd = Std.int(Math.max(0, Math.min(end, n)));
-		this.selStart = Std.int(Math.max(0, Math.min(start, this.selEnd)));
-		selectionDirection = direction ?? "none";
+		var oldStart = clamp(selStart), oldEnd = clamp(selEnd), oldDir = selectionDirection;
+		var newEnd = Std.int(Math.max(0, Math.min(end, n)));
+		var newStart = Std.int(Math.max(0, Math.min(start, newEnd)));
+		var newDir = direction ?? "none";
+		this.selStart = newStart;
+		this.selEnd = newEnd;
+		selectionDirection = newDir;
+		if (newStart != oldStart || newEnd != oldEnd || newDir != oldDir) enqueueSelect();
+		changed();
+	}
+
+	public function setRangeText(replacement:String, start:Int, end:Int, mode = "preserve") {
+		if (start > end) throw new DOMException("The provided start value is larger than the end value.", "IndexSizeError");
+		var v = value;
+		var oldStart = clamp(selStart), oldEnd = clamp(selEnd), oldDir = selectionDirection;
+		if (start > v.length) start = v.length;
+		if (end > v.length) end = v.length;
+		dirtyValue = true;
+		userEdited = false;
+		own = normalizeNewlines(v.substring(0, start) + replacement + v.substring(end));
+		var newEnd = start + replacement.length, delta = replacement.length - (end - start);
+		var ns = oldStart, ne = oldEnd;
+		switch mode {
+			case "select":
+				ns = start;
+				ne = newEnd;
+			case "start":
+				ns = start;
+				ne = start;
+			case "end":
+				ns = newEnd;
+				ne = newEnd;
+			case _:
+				ns = oldStart > end ? oldStart + delta : oldStart > start ? start : oldStart;
+				ne = oldEnd > end ? oldEnd + delta : oldEnd > start ? newEnd : oldEnd;
+		}
+		var len = own.length;
+		ne = Std.int(Math.max(0, Math.min(ne, len)));
+		ns = Std.int(Math.max(0, Math.min(ns, ne)));
+		this.selStart = ns;
+		this.selEnd = ne;
+		selectionDirection = "none";
+		if (ns != oldStart || ne != oldEnd || selectionDirection != oldDir) enqueueSelect();
 		changed();
 	}
 
@@ -101,12 +156,22 @@ class HTMLTextAreaElement extends Element {
 	// (its default value back: a form's reset)
 	public function reset() {
 		own = null;
+		dirtyValue = false;
+		userEdited = false;
 		selStart = selEnd = 0;
+		selectionDirection = "none";
 		changed();
 	}
 
 	function changed()
 		if (shown != null) shown();
+
+	override function cloningSteps(copy:Element, subtree:Bool) {
+		var c:HTMLTextAreaElement = cast copy;
+		c.own = own;
+		c.dirtyValue = dirtyValue;
+		c.userEdited = userEdited;
+	}
 
 	override function attributeChangeSteps(localName:String, old:Null<String>, v:Null<String>, namespace:Null<String>) {
 		if (namespace != null) return;

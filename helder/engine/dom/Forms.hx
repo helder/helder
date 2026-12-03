@@ -7,10 +7,19 @@ package helder.engine.dom;
 // activation: submit, cancelable; no navigation, a page has none).
 @:allow(helder.engine.dom)
 class Forms {
+	static final submitting:Array<Element> = [];
+
 	// the listed elements' local names: what a form owns
 	public static function listed(el:Element):Bool
 		return el.ns == Element.HTML && switch el.localName {
 			case "button" | "fieldset" | "input" | "object" | "output" | "select" | "textarea": true;
+			case _: false;
+		}
+
+	// HTML 4.10.2: submittable elements
+	public static function submittable(el:Element):Bool
+		return el.ns == Element.HTML && switch el.localName {
+			case "button" | "input" | "object" | "select" | "textarea": true;
 			case _: false;
 		}
 
@@ -19,8 +28,10 @@ class Forms {
 		if (!listed(el) && !(el.ns == Element.HTML && (el.localName == "label" || el.localName == "option" || el.localName == "legend"))) return null;
 		var id = el.getAttribute("form");
 		if (id != null && listed(el)) {
-			if (!el.isConnected) return null;
-			var f = el.doc.getElementById(id);
+			if (!el.isConnected || id == "") return null;
+			var root = el.getRootNode();
+			var f:Null<Element> = root == el.doc ? el.doc.getElementById(id) : root.nodeType == Node.DOCUMENT_FRAGMENT_NODE ? (cast root : DocumentFragment)
+				.getElementById(id) : null;
 			return f != null && f.isHTML(Tags.FORM) ? f : null;
 		}
 		var p = el.parentElement;
@@ -37,12 +48,56 @@ class Forms {
 
 	// (an input's or a button's type, lowercased: a button's submit unless reset or button)
 	public static function type(el:Element):String {
-		var t = (el.getAttribute("type") ?? "").toLowerCase();
+		if (Std.isOfType(el, HTMLInputElement)) return (cast el : HTMLInputElement).type;
+		var t = Names.lower(el.getAttribute("type") ?? "");
 		return el.localName == "button" ? (t == "reset" || t == "button" ? t : "submit") : t == "" ? "text" : t;
 	}
 
 	public static function isSubmitButton(el:Element):Bool
 		return el.ns == Element.HTML && (el.localName == "button" && type(el) == "submit" || el.localName == "input" && (type(el) == "submit" || type(el) == "image"));
+
+	// HTML 4.10.5.1.17: radio button group (same root, same form owner, type=radio, same non-empty name)
+	public static function radioGroup(inp:HTMLInputElement):Array<HTMLInputElement> {
+		var name = inp.getAttribute("name");
+		if (name == null || name == "") return [];
+		var own = owner(inp);
+		var root = inp.getRootNode();
+		var out:Array<HTMLInputElement> = [];
+		var n:Null<Node> = root;
+		while (n != null) {
+			if (Std.isOfType(n, HTMLInputElement)) {
+				var r:HTMLInputElement = cast n;
+				if (r.type == "radio" && r.getAttribute("name") == name && owner(r) == own) out.push(r);
+			}
+			n = Node.following(n, root);
+		}
+		return out;
+	}
+
+	// HTML 4.10.21.3: statically validate constraints of a form
+	public static function checkValidity(form:Element):Bool {
+		var root = form.getRootNode();
+		var invalid:Array<Element> = [];
+		var n:Null<Node> = root.firstChild;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE) {
+				var el:Element = cast n;
+				if (submittable(el) && owner(el) == form && ValidityState.willValidate(el) && !el.validity.valid)
+					invalid.push(el);
+			}
+			n = Node.following(n, root);
+		}
+		if (invalid.length == 0) return true;
+		for (el in invalid) {
+			var ev = new Event("invalid", {bubbles: false, cancelable: true});
+			ev.isTrusted = true;
+			el.dispatch(ev);
+		}
+		return false;
+	}
+
+	public static function reportValidity(form:Element):Bool
+		return checkValidity(form);
 
 	// reset: a reset event, then, unless cancelled, each resettable element's reset algorithm
 	public static function reset(form:Element) {
@@ -53,13 +108,30 @@ class Forms {
 			if (Std.isOfType(el, HTMLInputElement)) (cast el : HTMLInputElement).reset();
 			else if (Std.isOfType(el, HTMLTextAreaElement)) (cast el : HTMLTextAreaElement).reset();
 			else if (Std.isOfType(el, HTMLSelectElement)) (cast el : HTMLSelectElement).reset();
+			else if (el.ns == Element.HTML && el.localName == "output" && el.outputDefault != null) {
+				var def = el.outputDefault;
+				el.outputDefault = null;
+				el.textContent = def;
+			}
 		}
 	}
 
-	// the submission's events: a submit event at the form, its submitter given (false: cancelled)
-	public static function submit(form:Element, submitter:Null<Element>):Bool {
+	// the submission's events: interactive validation (unless novalidate), then submit event at the form (false: cancelled)
+	public static function submit(form:Element, submitter:Null<Element>, validate = true):Bool {
+		if (submitting.indexOf(form) >= 0) return false;
+		if (!form.isConnected) return false;
+		if (validate) {
+			var skip = form.hasAttribute("novalidate") || (submitter != null && submitter.hasAttribute("formnovalidate"));
+			if (!skip && !reportValidity(form)) return false;
+		}
+		submitting.push(form);
 		var e = new SubmitEvent("submit", {bubbles: true, cancelable: true}, submitter);
 		e.isTrusted = true;
-		return form.dispatch(e);
+		var ok = try form.dispatch(e) catch (err:Dynamic) {
+			submitting.remove(form);
+			throw err;
+		}
+		submitting.remove(form);
+		return ok;
 	}
 }

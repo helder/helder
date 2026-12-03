@@ -30,6 +30,9 @@ class Element extends Node {
 	// its dynamic state (ElementState's bits): an engine's extra, as source
 	// offsets are, set by setState; 0 (all off) on a printed page
 	public var state(default, null):Int = 0;
+	public var validity(get, never):ValidityState;
+	public var willValidate(get, never):Bool;
+	public var validationMessage(get, never):String;
 
 	// the namespace as a number (HTML, SVG, MATHML, OTHER) and the local name's Tags id
 	var ns:Int;
@@ -38,6 +41,12 @@ class Element extends Node {
 	// the parser's attributes, not yet Attr nodes (Attrs' spans of src; null: none, or made)
 	var raw:Null<Array<Int>> = null;
 	var src:Null<String> = null;
+	var _validity:Null<ValidityState> = null;
+	var customValidity:String = "";
+	var outputDefault:Null<String> = null;
+	var selectQueued = false;
+
+	@:noCompletion public static var queueSelect:Null<Element->Void> = null;
 
 	static inline var HTML = 0;
 	static inline var SVG = 1;
@@ -77,6 +86,37 @@ class Element extends Node {
 		return new Element(document, localName, namespace, prefix, id);
 	}
 
+	function get_validity():ValidityState
+		return _validity ?? (_validity = new ValidityState(this));
+
+	function get_willValidate():Bool
+		return ValidityState.willValidate(this);
+
+	function get_validationMessage():String
+		return ValidityState.validationMessage(this);
+
+	public function checkValidity():Bool
+		return ValidityState.checkValidity(this);
+
+	public function reportValidity():Bool
+		return ValidityState.reportValidity(this);
+
+	public function setCustomValidity(error:String)
+		customValidity = error == null ? "" : StringTools.replace(StringTools.replace(error, "\r\n", "\n"), "\r", "\n");
+
+	function enqueueSelect() {
+		if (selectQueued || queueSelect == null) return;
+		selectQueued = true;
+		queueSelect(this);
+	}
+
+	public function fireSelect() {
+		selectQueued = false;
+		var ev = new Event("select", {bubbles: true, cancelable: false});
+		ev.isTrusted = true;
+		dispatch(ev);
+	}
+
 	// HTMLOrSVGElement's focus(): the focusing steps, delegating into a delegatesFocus shadow tree when present
 	public function focus() {
 		var sr = shadow();
@@ -84,11 +124,29 @@ class Element extends Node {
 			if (!isConnected || closestInert()) return;
 			if (doc.focused != null && Node.shadowIncludingAncestor(sr, doc.focused)) return;
 			var target = delegateFocusIn(sr);
-			if (target != null && doc.focused != target) doc.moveFocus(target, false, true);
+			if (target != null && doc.focused != target) focusTarget(target);
 			return;
 		}
 		if (!focusable() || doc.focused == this) return;
-		doc.moveFocus(this, false, true);
+		focusTarget(this);
+	}
+
+	function focusTarget(target:Element) {
+		var was = doc.focused;
+		if (was == target) return;
+		if (was == null) {
+			doc.moveFocus(target, false, true);
+			return;
+		}
+		doc.clearFocusStates();
+		doc.focused = null;
+		if (doc.host != null) doc.host.focusMoved(was, null, false);
+		Document.focusEvents(was, "blur", "focusout", target);
+		if (doc.focused != null || !target.isConnected) return;
+		doc.focused = target;
+		if (doc.host != null) doc.host.focusMoved(null, target, false);
+		doc.setFocusStates(target, false);
+		Document.focusEvents(target, "focus", "focusin", was);
 	}
 
 	static function delegateFocusIn(sr:ShadowRoot):Null<Element> {
@@ -162,7 +220,7 @@ class Element extends Node {
 		var by = parseInteger(getAttribute("tabindex")) != null || ns == HTML && (switch localName {
 			case "a" | "area": hasAttribute("href");
 			case "button" | "select" | "textarea": !disabledControl();
-			case "input": (getAttribute("type") ?? "").toLowerCase() != "hidden" && !disabledControl();
+			case "input": Names.lower(getAttribute("type") ?? "") != "hidden" && !disabledControl();
 			case "iframe" | "frame" | "object": true;
 			case "summary": parentElement != null && parentElement.isHTML(Tags.DETAILS) && parentElement.firstSummary() == this;
 			case _: isEditingHost();
@@ -208,7 +266,7 @@ class Element extends Node {
 	function isEditingHost():Bool {
 		var v = getAttribute("contenteditable");
 		if (v == null) return false;
-		v = v.toLowerCase();
+		v = Names.lower(v);
 		return v == "" || v == "true" || v == "plaintext-only";
 	}
 
@@ -244,6 +302,11 @@ class Element extends Node {
 		return Std.int(neg ? -v : v);
 	}
 
+	static function parseNonNegativeInteger(s:Null<String>):Null<Int> {
+		var v = parseInteger(s);
+		return v != null && v >= 0 ? v : null;
+	}
+
 	// (the HTML standard's steps for its elements, run by the DOM's algorithms:
 	// insertion, post-connection, removing, moving and attribute change steps,
 	// and the parser's children parsed steps; select, option and
@@ -275,7 +338,7 @@ class Element extends Node {
 		if (behaviours != null && behaviours.activate(this, event)) return true;
 		var target = doc.getElementById(getAttribute("popovertarget"));
 		if (target == null || TopLayer.popoverState(target) == null) return false;
-		switch (getAttribute("popovertargetaction") ?? "toggle").toLowerCase() {
+		switch Names.lower(getAttribute("popovertargetaction") ?? "toggle") {
 			case "show": if (!TopLayer.popoverOpen(target)) TopLayer.showPopover(target, this);
 			case "hide": if (TopLayer.popoverOpen(target)) TopLayer.hidePopover(target);
 			case _: if (TopLayer.popoverOpen(target)) TopLayer.hidePopover(target) else TopLayer.showPopover(target, this);
@@ -647,6 +710,27 @@ class Element extends Node {
 
 	public function insertAdjacentText(where:String, data:String)
 		insertAdjacent(where, doc.createTextNode(data));
+
+	public function insertAdjacentHTML(where:String, html:String) {
+		var pos = Names.lower(where);
+		var context:Null<Node> = switch pos {
+			case "beforebegin" | "afterend": parentNode;
+			case "afterbegin" | "beforeend": this;
+			case _: throw new DOMException("not a position: " + where, "SyntaxError");
+		}
+		if (context == null || context.nodeType == Node.DOCUMENT_NODE)
+			throw new DOMException("The element has no parent.", "NoModificationAllowedError");
+		var el:Element = context.nodeType == Node.ELEMENT_NODE ? cast context : create(doc, "body", Namespaces.HTML);
+		if (doc.isHTML && el.isHTML(Tags.HTML)) el = create(doc, "body", Namespaces.HTML);
+		var frag = TreeBuilder.fragment(html, el, null);
+		switch pos {
+			case "beforebegin": Node.preInsert(frag, parentNode, this);
+			case "afterbegin": Node.preInsert(frag, this, firstChild);
+			case "beforeend": Node.preInsert(frag, this, null);
+			case "afterend": Node.preInsert(frag, parentNode, nextSibling);
+			case _:
+		}
+	}
 
 	function insertAdjacent(where:String, node:Node):Null<Node> {
 		return switch Names.lower(where) {
