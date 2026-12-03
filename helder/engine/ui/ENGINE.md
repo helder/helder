@@ -1146,30 +1146,39 @@ built-ins' members, descriptors, Promise's combinators). Not done:
   reaches them: no document.write, no parser-blocking order with the
   tree half built.
 
-Step 4 (the interpreter's side, in progress): frames in one values stack
-(each function's deepest operand stack computed, after QuickJS's
-compute_stack_size; no locals, stack or argument arrays per call),
-interpreted functions called from the loop without lists, built-ins
-through Lib's fixed entries, Sites' records at property reads and writes,
-a per-place cache for global names (a script's top-level vars are the
-global object's properties now, a dictionary no site caches: its slot
-checked by shape, key and attributes), get_length. Seconds, best of
-three, with the machine shared:
+Step 4, the interpreter's side (done; hxmc's part re-measured when its
+#248 and #249 land):
+
+- frames in one values stack, each function's deepest operand stack
+  computed (after QuickJS's compute_stack_size), frames pooled by call
+  depth: no locals, stack, argument arrays or frame object per call;
+- interpreted functions called from the loop without lists, built-ins
+  through Lib's fixed entries;
+- Sites' records at property reads and writes (proxy-backed objects left
+  to the runtime);
+- global names cached per place: a script's top-level vars are the global
+  object's properties, a dictionary no site caches, so its slot is checked
+  by the shape and the shape's version (Shape.version, moved when a
+  dictionary changes a slot in place), as QuickJS's global variables are
+  cells;
+- get_length, an integer remainder, a comparison fused with its branch.
+
+Seconds, best of five, the machine shared (load 6):
 
 | | fib(30) | loop | new + methods | arrays | strings | closures |
 | --- | --- | --- | --- | --- | --- | --- |
 | before step 4 (sloppy globals) | 0.63 | 5.65 | 3.70 | 2.90 | 0.57 | 2.05 |
-| now | 0.34 | 1.34 | 1.46 | 1.19 | 0.18 | 0.60 |
-| QuickJS | 0.06 | 0.16 | 0.59 | 0.31 | 0.06 | 0.09 |
-| JavaScriptCore without its JIT | 0.07 | 0.71 | 0.48 | 0.44 | 0.09 | 0.17 |
+| after step 4 | 0.23 | 0.99 | 1.18 | 0.98 | 0.14 | 0.44 |
+| QuickJS | 0.06 | 0.14 | 0.51 | 0.27 | 0.05 | 0.08 |
+| JavaScriptCore without its JIT | 0.07 | 0.65 | 0.44 | 0.39 | 0.07 | 0.17 |
 
-That is 2.5 to 8 times QuickJS. What `sample` shows left is mostly the
-value model below: the loop's own dispatch over an `Array<Dynamic>`
-(each store a write barrier, `hxmc_barrier_slow`), `Dyn.isOf`, boxed
-floats and the collector's work on them, then a Frame object per call.
-hxmc's tagged words (Values of type parameters) cannot hold the frames
-today: an `Array<T>`'s elements are always Dynamic, and every call into
-helder.js's runtime takes Dynamic.
+That is 2.3 to 7 times QuickJS. What `sample` shows left is hxmc's: the
+loop's stores into an `Array<Dynamic>` (each a write barrier,
+`hxmc_barrier_slow`), `Dyn.isOf` behind every type test, boxed floats and
+the collector's copying of them, `fmod` in hxmc's libm; the loop's own
+dispatch is the rest. hxmc's tagged words (Values of type parameters)
+cannot hold the frames today: an `Array<T>`'s elements are always
+Dynamic, and every call into helder.js's runtime takes Dynamic.
 
 **For hxmc, the value model where it shows** (`sample` of the
 bytecode loop, macOS arm64; the lead deferred it to after the
