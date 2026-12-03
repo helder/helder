@@ -102,6 +102,9 @@ class BroadcastChannelTarget extends EventTarget {
 class Messages {
 	// Optional hook installed by Workers.setup() to report current worker realm/lifecycle/origin.
 	public static var currentOwner:Null<() -> Null<OwnerContext>> = null;
+	// Extensible hooks for host objects (e.g. Streams transferable objects) to participate in structuredClone/postMessage.
+	public static final hostCloneHooks:Array<(Dynamic, haxe.ds.ObjectMap<Dynamic, Dynamic>, Null<haxe.ds.ObjectMap<Dynamic, Dynamic>>) -> Dynamic> = [];
+	public static final hostTransferHooks:Array<(Dynamic, haxe.ds.ObjectMap<Dynamic, Dynamic>, Dynamic, Array<Dynamic>) -> Null<() -> Void>> = [];
 
 	static final activeBroadcasts:Array<BroadcastChannelTarget> = [];
 
@@ -111,6 +114,12 @@ class Messages {
 		Globals.cloneHost = (v:Dynamic, seen:haxe.ds.ObjectMap<Dynamic, Dynamic>, transferMap:Null<haxe.ds.ObjectMap<Dynamic, Dynamic>>) -> {
 			if (v == Builtins.global || v == Dom.global)
 				throw wrap(new DOMException("The object could not be cloned.", "DataCloneError"));
+			if (helder.js.Urls.isUrlObject(v) || helder.js.UrlPatterns.isUrlPattern(v))
+				throw wrap(new DOMException("The object could not be cloned.", "DataCloneError"));
+			for (hook in hostCloneHooks) {
+				var r = hook(v, seen, transferMap);
+				if (!same(r, undef())) return r;
+			}
 			if (!Std.isOfType(v, JsDom)) return undef();
 			var target = (cast v : JsDom).target;
 			if (Std.isOfType(target, File)) {
@@ -137,6 +146,10 @@ class Messages {
 			throw wrap(new DOMException("The object could not be cloned.", "DataCloneError"));
 		};
 		Globals.prepareTransfer = (item:Dynamic, transferMap:haxe.ds.ObjectMap<Dynamic, Dynamic>, sourcePort:Dynamic, portsOut:Array<Dynamic>) -> {
+			for (hook in hostTransferHooks) {
+				var commit = hook(item, transferMap, sourcePort, portsOut);
+				if (commit != null) return commit;
+			}
 			if (!Std.isOfType(item, JsDom)) return null;
 			var target = (cast item : JsDom).target;
 			if (!Std.isOfType(target, Port)) return null;

@@ -11,14 +11,16 @@ class FormDataEntry {
 	public final filename:Null<String>;
 	public final contentType:Null<String>;
 	public final isFile:Bool;
+	@:noCompletion public var jsFile:Dynamic = null;
 
-	public function new(name:String, ?value:String, ?bytes:Bytes, ?filename:String, ?contentType:String, isFile = false) {
+	public function new(name:String, ?value:String, ?bytes:Bytes, ?filename:String, ?contentType:String, isFile = false, ?jsFile:Dynamic) {
 		this.name = name;
 		this.value = value;
 		this.bytes = bytes;
 		this.filename = filename;
 		this.contentType = contentType;
 		this.isFile = isFile;
+		this.jsFile = jsFile;
 	}
 }
 
@@ -39,10 +41,10 @@ class FormData {
 		list.push(new FormDataEntry(name, value));
 	}
 
-	@:noCompletion public function appendBytes(name:String, bytes:Bytes, filename = "blob", contentType = "application/octet-stream"):Void {
+	@:noCompletion public function appendBytes(name:String, bytes:Bytes, filename = "blob", contentType = "", ?jsFile:Dynamic):Void {
 		var copy = Bytes.alloc(bytes.length);
 		if (bytes.length > 0) copy.blit(0, bytes, 0, bytes.length);
-		list.push(new FormDataEntry(name, null, copy, filename, contentType == "" ? "application/octet-stream" : contentType, true));
+		list.push(new FormDataEntry(name, null, copy, filename, contentType, true, jsFile));
 	}
 
 	public function delete(name:String):Void {
@@ -88,10 +90,10 @@ class FormData {
 		setEntry(new FormDataEntry(name, value));
 	}
 
-	@:noCompletion public function setBytes(name:String, bytes:Bytes, filename = "blob", contentType = "application/octet-stream"):Void {
+	@:noCompletion public function setBytes(name:String, bytes:Bytes, filename = "blob", contentType = "", ?jsFile:Dynamic):Void {
 		var copy = Bytes.alloc(bytes.length);
 		if (bytes.length > 0) copy.blit(0, bytes, 0, bytes.length);
-		setEntry(new FormDataEntry(name, null, copy, filename, contentType == "" ? "application/octet-stream" : contentType, true));
+		setEntry(new FormDataEntry(name, null, copy, filename, contentType, true, jsFile));
 	}
 
 	function setEntry(entry:FormDataEntry):Void {
@@ -135,7 +137,8 @@ class FormData {
 			if (e.isFile) {
 				var safeFile = escapeParam(e.filename ?? "blob");
 				out.addString('Content-Disposition: form-data; name="$safeName"; filename="$safeFile"\r\n');
-				out.addString('Content-Type: ${e.contentType ?? "application/octet-stream"}\r\n\r\n');
+				var ct = (e.contentType != null && e.contentType != "") ? e.contentType : "application/octet-stream";
+				out.addString('Content-Type: $ct\r\n\r\n');
 				if (e.bytes != null && e.bytes.length > 0) out.add(e.bytes);
 			} else {
 				out.addString('Content-Disposition: form-data; name="$safeName"\r\n\r\n');

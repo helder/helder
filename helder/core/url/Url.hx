@@ -384,8 +384,8 @@ private class Parser {
 						if (n > 65535) return FAIL;
 						var port = Std.int(n);
 						url.port = Url.SPECIAL.exists(url.scheme) && Url.SPECIAL.get(url.scheme) == port ? null : port;
-					}
-					if (over != null) return DONE;
+						if (over != null) return DONE;
+					} else if (over != null) return FAIL;
 					state = PathStart;
 					p--;
 				} else return FAIL;

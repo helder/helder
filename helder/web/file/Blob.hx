@@ -64,7 +64,7 @@ class Blob {
 	}
 
 	// Internal / fast factory taking already-assembled bytes (makes a defensive copy).
-	@:noCompletion public static function fromBytes(bytes:Bytes, type:String = "", copy:Bool = true):Blob {
+	@:noCompletion public static function fromBytes(bytes:Bytes, type:String = "", copy:Bool = true, normalize:Bool = true):Blob {
 		var b:Blob = Type.createEmptyInstance(Blob);
 		var buf = if (!copy) bytes else {
 			var dst = Bytes.alloc(bytes.length);
@@ -72,7 +72,7 @@ class Blob {
 			dst;
 		};
 		b.data = buf;
-		b.type = MimeType.normalizeBlobType(type);
+		b.type = normalize ? MimeType.normalizeBlobType(type) : type;
 		b.script = null;
 		return b;
 	}

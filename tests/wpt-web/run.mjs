@@ -58,7 +58,7 @@ const MIME_TYPES = {
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.json': 'application/json',
-  '.txt': 'text/plain; charset=utf-8',
+  '.txt': 'text/plain',
   '.css': 'text/css; charset=utf-8',
   '.png': 'image/png',
   '.gif': 'image/gif',
@@ -118,7 +118,7 @@ const selectedSuites = filters.length
   : SUITES
 const suitesToWalk = selectedSuites.length ? selectedSuites : SUITES
 
-const files = collect(suitesToWalk, httpServer.port)
+const files = collect(suitesToWalk, httpServer.port, httpServer.port2)
 const results = new Map(), skipped = new Map(), refused = new Map()
 for (const f of files) if (f.skip) skipped.set(f.id, f.skip)
 const runnable = files.filter(f => !f.skip && (!filters.length || filters.some(x => x === f.suite || x.toLowerCase() === f.suite.toLowerCase() || f.id.includes(x))))
@@ -552,7 +552,7 @@ export {}
 
 // ---- test discovery & parsing
 
-function collect(suites, port) {
+function collect(suites, port, port2) {
   const out = []
   for (const suite of suites) {
     const dir = path.join(wpt, suite)
@@ -563,18 +563,19 @@ function collect(suites, port) {
       if (/\.(html?|xhtml)$/.test(base)) {
         const text = fs.readFileSync(file, 'utf8')
         if (!/testharness\.js/.test(text)) continue
-        out.push({id, suite, ...parseHtml(file, text, port)})
+        out.push({id, suite, ...parseHtml(file, text, port, port2)})
       } else if (/\.(any|window)\.js$/.test(base)) {
         const text = fs.readFileSync(file, 'utf8')
-        out.push({id, suite, ...parseJsTest(file, text, port)})
+        out.push({id, suite, ...parseJsTest(file, text, port, port2)})
       }
     }
   }
   return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 
-function substitute(text, port) {
+function substitute(text, port, port2 = port) {
   const p = String(port)
+  const p2 = String(port2)
   return text
     .replace(/\{\{host\}\}/g, 'localhost')
     .replace(/\{\{hosts\[\]\[\]\}\}/g, 'localhost')
@@ -583,9 +584,13 @@ function substitute(text, port) {
     .replace(/\{\{hosts\[alt\]\[\]\}\}/g, '127.0.0.1')
     .replace(/\{\{hosts\[alt\]\[www\d*\]\}\}/g, '127.0.0.1')
     .replace(/\{\{domains\[[^\]]*\]\}\}/g, '127.0.0.1')
+    .replace(/\{\{ports\[http\]\[1\]\}\}/g, p2)
     .replace(/\{\{ports\[http\]\[\d+\]\}\}/g, p)
+    .replace(/\{\{ports\[https[^\]]*\]\[1\]\}\}/g, p2)
     .replace(/\{\{ports\[https[^\]]*\]\[\d+\]\}\}/g, p)
+    .replace(/\{\{ports\[ws\]\[1\]\}\}/g, p2)
     .replace(/\{\{ports\[ws\]\[\d+\]\}\}/g, p)
+    .replace(/\{\{ports\[wss\]\[1\]\}\}/g, p2)
     .replace(/\{\{ports\[wss\]\[\d+\]\}\}/g, p)
     .replace(/\{\{location\[scheme\]\}\}/g, 'http')
     .replace(/\{\{location\[host\]\}\}/g, `localhost:${p}`)
@@ -598,12 +603,12 @@ function resolveScriptUrl(file, src, port) {
   try { return new URL(src, pageUrl).href } catch (_) { return pageUrl }
 }
 
-function parseHtml(file, rawText, port) {
+function parseHtml(file, rawText, port, port2) {
   if (/-manual\./.test(file)) return {skip: 'manual'}
   if (/\.xhtml$/.test(file)) return {skip: 'XHTML'}
   let text = rawText
   if (/\.sub\./.test(file)) {
-    text = substitute(rawText, port)
+    text = substitute(rawText, port, port2)
     if (/\{\{[^}]+\}\}/.test(text)) return {skip: 'unsupported server substitution'}
   }
   if (/<iframe|window\.open\(|\.contentDocument|\.contentWindow/.test(text)) return {skip: 'frames or multiple windows'}
@@ -619,7 +624,7 @@ function parseHtml(file, rawText, port) {
     const kind = type === 'module' ? 'module' : 'classic'
     const src = /\bsrc\s*=\s*["']?([^"'\s>]+)/i.exec(attrs)?.[1]
     if (src) {
-      const s = includeScript(file, src, port)
+      const s = includeScript(file, src, port, port2)
       if (s === null) continue
       if (s === undefined) return {skip: `missing script ${src}`}
       scripts.push({kind, code: s, url: resolveScriptUrl(file, src, port)})
@@ -631,10 +636,10 @@ function parseHtml(file, rawText, port) {
   return {page: text, scripts}
 }
 
-function parseJsTest(file, rawText, port) {
+function parseJsTest(file, rawText, port, port2) {
   let text = rawText
   if (/\.sub\./.test(file)) {
-    text = substitute(rawText, port)
+    text = substitute(rawText, port, port2)
     if (/\{\{[^}]+\}\}/.test(text)) return {skip: 'unsupported server substitution'}
   }
   const globals = /^\/\/ META: global=(.*)$/m.exec(text)?.[1]
@@ -642,7 +647,7 @@ function parseJsTest(file, rawText, port) {
   const scripts = []
   for (const m of text.matchAll(/^\/\/ META: script=(.*)$/gm)) {
     const src = m[1].trim()
-    const s = includeScript(file, src, port)
+    const s = includeScript(file, src, port, port2)
     if (s === null) continue
     if (s === undefined) return {skip: `missing script ${src}`}
     scripts.push({kind: 'classic', code: s, url: resolveScriptUrl(file, src, port)})
@@ -652,7 +657,7 @@ function parseJsTest(file, rawText, port) {
   return {page: `<!doctype html><title>${title.replace(/</g, '&lt;')}</title><body>`, scripts}
 }
 
-function includeScript(file, src, port) {
+function includeScript(file, src, port, port2) {
   const cleanSrc = src.split('?')[0].split('#')[0]
   if (/^https?:\/\//i.test(cleanSrc)) return undefined
   const target = cleanSrc.startsWith('/') ? path.join(wpt, cleanSrc) : path.resolve(path.dirname(file), cleanSrc)
@@ -661,7 +666,7 @@ function includeScript(file, src, port) {
   if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return undefined
   let code = fs.readFileSync(target, 'utf8')
   if (/\.sub\.js$/.test(cleanSrc)) {
-    code = substitute(code, port)
+    code = substitute(code, port, port2)
   }
   return code
 }
@@ -675,29 +680,38 @@ function* walk(dir) {
   }
 }
 
-// ---- lightweight raw HTTP/1.1 test server (arbitrary methods, raw .asis, .headers, emulated .py)
+// ---- lightweight raw HTTP/1.1 test server (arbitrary methods, raw .asis, .headers, ?pipe=, emulated .py)
 
 async function startHttpServer(rootDir) {
   const stash = new Map()
   const sockets = new Set()
-  const srv = net.createServer(socket => {
+  let port = 0, port2 = 0
+  const onSocket = (socket, getLocalPort) => {
     sockets.add(socket)
     socket.on('close', () => sockets.delete(socket))
     socket.on('error', () => {})
-    handleSocket(socket, rootDir, stash, () => srv.address().port)
-  })
+    handleSocket(socket, rootDir, stash, getLocalPort, () => port, () => port2)
+  }
+  const srv = net.createServer(socket => onSocket(socket, () => port))
+  const srv2 = net.createServer(socket => onSocket(socket, () => port2))
   await new Promise(resolve => srv.listen(0, resolve))
-  const {port} = srv.address()
+  await new Promise(resolve => srv2.listen(0, resolve))
+  port = srv.address().port
+  port2 = srv2.address().port
   return {
     port,
+    port2,
     close: () => {
       for (const s of sockets) s.destroy()
-      return new Promise(resolve => srv.close(resolve))
+      return Promise.all([
+        new Promise(resolve => srv.close(resolve)),
+        new Promise(resolve => srv2.close(resolve)),
+      ])
     },
   }
 }
 
-function handleSocket(socket, rootDir, stash, getPort) {
+function handleSocket(socket, rootDir, stash, getPort, getPort1, getPort2) {
   let buf = Buffer.alloc(0)
   let handled = false
 
@@ -746,7 +760,7 @@ function handleSocket(socket, rootDir, stash, getPort) {
     handled = true
     const req = {method, url: rawUrl, headers, rawPairs}
     const res = makeRawResponse(socket)
-    dispatchRequest(req, res, body, rootDir, stash, getPort()).catch(e => {
+    dispatchRequest(req, res, body, rootDir, stash, getPort(), getPort1(), getPort2()).catch(e => {
       if (!res.headersSent && !socket.destroyed) {
         res.send(500, 'Internal Server Error', [['Content-Type', 'text/plain']], Buffer.from(String(e)))
       } else if (!socket.destroyed) {
@@ -831,13 +845,110 @@ function makeRawResponse(socket) {
   }
 }
 
-async function dispatchRequest(req, res, body, rootDir, stash, port) {
+function splitEscaped(str, sep) {
+  const out = []
+  let cur = ''
+  for (let i = 0; i < str.length; i++) {
+    if (str[i] === '\\' && i + 1 < str.length) {
+      cur += str[i] + str[i + 1]
+      i++
+    } else if (str[i] === sep) {
+      out.push(cur)
+      cur = ''
+    } else {
+      cur += str[i]
+    }
+  }
+  out.push(cur)
+  return out
+}
+
+function unescapePipeArg(s) {
+  let out = ''
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && i + 1 < s.length) {
+      out += s[i + 1]
+      i++
+    } else {
+      out += s[i]
+    }
+  }
+  return out
+}
+
+function parsePipeDirectives(pipeStr) {
+  const dirs = []
+  let i = 0
+  const n = pipeStr.length
+  while (i < n) {
+    while (i < n && (pipeStr[i] === '|' || pipeStr[i] === ' ' || pipeStr[i] === '\t')) i++
+    if (i >= n) break
+    const start = i
+    while (i < n && /[a-zA-Z0-9_-]/.test(pipeStr[i])) i++
+    const fn = pipeStr.slice(start, i)
+    if (!fn) { i++; continue }
+    if (i < n && pipeStr[i] === '(') {
+      i++
+      let argStr = ''
+      while (i < n) {
+        if (pipeStr[i] === '\\' && i + 1 < n) {
+          argStr += pipeStr[i] + pipeStr[i + 1]
+          i += 2
+        } else if (pipeStr[i] === ')') {
+          i++
+          break
+        } else {
+          argStr += pipeStr[i]
+          i++
+        }
+      }
+      dirs.push({fn, args: splitEscaped(argStr, ',').map(unescapePipeArg)})
+    } else {
+      dirs.push({fn, args: []})
+    }
+  }
+  return dirs
+}
+
+function applyPipeDirectives(pipeStr, hdrs, statusRef, dataRef, parsed, req, port1, port2) {
+  if (!pipeStr) return
+  for (const {fn, args} of parsePipeDirectives(pipeStr)) {
+    if (fn === 'sub') {
+      let text = substitute(dataRef.data.toString('utf8'), port1, port2)
+      text = text.replace(/\{\{GET\[([^\]]+)\]\}\}/g, (_, k) => parsed.searchParams.get(k) ?? '')
+      text = text.replace(/\{\{headers\[([^\]]+)\]\}\}/g, (_, k) => req.headers[k.toLowerCase()] ?? '')
+      dataRef.data = Buffer.from(text, 'utf8')
+      continue
+    }
+    if (fn === 'header' && args.length >= 2) {
+      const k = args[0].trim()
+      const v = args[1].trim()
+      const append = args.length >= 3 && args[2].trim().toLowerCase() === 'true'
+      if (!append) {
+        const kl = k.toLowerCase()
+        for (let i = hdrs.length - 1; i >= 0; i--) {
+          if (hdrs[i][0].toLowerCase() === kl) hdrs.splice(i, 1)
+        }
+      }
+      hdrs.push([k, v])
+    } else if (fn === 'status' && args.length >= 1) {
+      const code = Number(args[0].trim())
+      if (!Number.isNaN(code) && code >= 100 && code <= 599) statusRef.code = code
+    } else if (fn === 'slice' && args.length >= 1) {
+      const start = args[0].trim() === '' ? 0 : Number(args[0].trim())
+      const end = args.length >= 2 && args[1].trim() !== '' ? Number(args[1].trim()) : undefined
+      dataRef.data = dataRef.data.subarray(Number.isNaN(start) ? 0 : start, end)
+    }
+  }
+}
+
+async function dispatchRequest(req, res, body, rootDir, stash, port, port1 = port, port2 = port) {
   const parsed = new URL(req.url || '/', `http://localhost:${port}`)
   const pathname = decodeURIComponent(parsed.pathname)
   const isHead = req.method === 'HEAD'
 
   if (pathname.endsWith('.py')) {
-    if (await handlePyEndpoint(pathname, parsed, req, res, body, stash, port)) return
+    if (await handlePyEndpoint(pathname, parsed, req, res, body, stash, port, port1, port2)) return
   }
 
   const safePath = path.normalize(pathname).replace(/^(\.\.(\/|\\|$))+/, '')
@@ -864,14 +975,19 @@ async function dispatchRequest(req, res, body, rootDir, stash, port) {
   applyHeadersSidecar(path.join(path.dirname(fullPath), '__dir__.headers'), hdrs)
   applyHeadersSidecar(fullPath + '.headers', hdrs)
 
-  let data = fs.readFileSync(fullPath)
+  const dataRef = {data: fs.readFileSync(fullPath)}
+  const statusRef = {code: 200}
   const pipe = parsed.searchParams.get('pipe') ?? ''
-  if (/\.sub\./.test(fullPath) || pipe.split('|').includes('sub')) {
-    let text = substitute(data.toString('utf8'), port)
+  if (/\.sub\./.test(fullPath)) {
+    let text = substitute(dataRef.data.toString('utf8'), port1, port2)
     text = text.replace(/\{\{GET\[([^\]]+)\]\}\}/g, (_, k) => parsed.searchParams.get(k) ?? '')
-    data = Buffer.from(text, 'utf8')
+    text = text.replace(/\{\{headers\[([^\]]+)\]\}\}/g, (_, k) => req.headers[k.toLowerCase()] ?? '')
+    dataRef.data = Buffer.from(text, 'utf8')
   }
-  res.send(200, 'OK', hdrs, data, isHead)
+  if (pipe) {
+    applyPipeDirectives(pipe, hdrs, statusRef, dataRef, parsed, req, port1, port2)
+  }
+  res.send(statusRef.code, STATUS_REASONS[statusRef.code] ?? 'OK', hdrs, dataRef.data, isHead)
 }
 
 function applyHeadersSidecar(filePath, hdrs) {
@@ -923,7 +1039,7 @@ function percentDecodeRaw(str) {
   return Buffer.from(bytes)
 }
 
-async function handlePyEndpoint(pathname, parsed, req, res, body, stash, port) {
+async function handlePyEndpoint(pathname, parsed, req, res, body, stash, port, port1 = port, port2 = port) {
   const q = parsed.searchParams
   const base = path.basename(pathname)
   const isHead = req.method === 'HEAD'
@@ -952,8 +1068,10 @@ async function handlePyEndpoint(pathname, parsed, req, res, body, stash, port) {
     const rawContent = rawQueryParamBytes(parsed.search, 'content')
     const content = rawContent !== null ? rawContent : Buffer.alloc(0)
     const type = q.get('type') ?? ''
-    const hdrs = [['X-Request-Method', req.method]]
-    if (type !== '') hdrs.push(['Content-Type', type])
+    const hdrs = [
+      ['Content-Type', type],
+      ['X-Request-Method', req.method],
+    ]
     res.send(code, text, hdrs, content, isHead)
     return true
   }
@@ -1040,7 +1158,13 @@ async function handlePyEndpoint(pathname, parsed, req, res, body, stash, port) {
         return true
       }
     }
-    const status = Number(q.get('redirect_status') ?? 302)
+    let status = 302
+    if (q.has('redirect_status')) {
+      status = Number(q.get('redirect_status'))
+    } else if (body && body.length > 0 && (req.headers['content-type'] ?? '').includes('application/x-www-form-urlencoded')) {
+      const postParams = new URLSearchParams(body.toString('utf8'))
+      if (postParams.has('redirect_status')) status = Number(postParams.get('redirect_status'))
+    }
     stashed.count++
     if (q.has('location')) {
       let url = q.get('location')
@@ -1049,6 +1173,9 @@ async function handlePyEndpoint(pathname, parsed, req, res, body, stash, port) {
         url += sep + parsed.search.slice(1) + `&count=${stashed.count}`
       }
       hdrs.push(['Location', url])
+    }
+    if (q.has('redirect_referrerpolicy')) {
+      hdrs.push(['Referrer-Policy', q.get('redirect_referrerpolicy')])
     }
     if (q.has('delay')) await sleep(Number(q.get('delay')) || 0)
     if (token) {
@@ -1305,12 +1432,806 @@ async function handlePyEndpoint(pathname, parsed, req, res, body, stash, port) {
     return true
   }
 
+  // xhr/resources/corsenabled.py
+  if (pathname.endsWith('/xhr/resources/corsenabled.py') || base === 'corsenabled.py') {
+    const hdrs = [
+      ['Access-Control-Allow-Origin', '*'],
+      ['Access-Control-Allow-Credentials', 'true'],
+      ['Access-Control-Allow-Methods', 'GET, POST, PUT, FOO'],
+      ['Access-Control-Allow-Headers', 'x-test, x-foo'],
+      ['Access-Control-Expose-Headers', 'x-request-method, x-request-content-type, x-request-query, x-request-content-length, x-request-data'],
+    ]
+    if (q.has('delay')) await sleep(Math.min(Number(q.get('delay')) || 0, 5) * 1000)
+    if (q.has('safelist_content_type')) hdrs.push(['Access-Control-Allow-Headers', 'content-type'])
+    const queryStr = parsed.search ? parsed.search.slice(1) : ''
+    hdrs.push(['X-Request-Method', req.method])
+    hdrs.push(['X-Request-Query', queryStr || 'NO'])
+    hdrs.push(['X-Request-Content-Length', req.headers['content-length'] ?? 'NO'])
+    hdrs.push(['X-Request-Content-Type', req.headers['content-type'] ?? 'NO'])
+    hdrs.push(['X-Request-Data', body.toString('latin1')])
+    res.send(200, 'OK', hdrs, Buffer.from('Test'), isHead)
+    return true
+  }
+
+  // xhr/resources/redirect-cors.py
+  if (base === 'redirect-cors.py') {
+    const loc = q.get('location') ?? ''
+    const hdrs = []
+    let code = 200
+    if (req.method === 'OPTIONS') {
+      if (q.has('redirect_preflight')) {
+        code = 302
+        hdrs.push(['Location', loc])
+      }
+      hdrs.push(['Access-Control-Allow-Methods', 'GET'])
+      hdrs.push(['Access-Control-Max-Age', '1'])
+    } else if (req.method === 'GET') {
+      code = 302
+      hdrs.push(['Location', loc])
+    }
+    if (q.has('allow_origin') && req.headers.origin) hdrs.push(['Access-Control-Allow-Origin', req.headers.origin])
+    if (q.has('allow_header')) hdrs.push(['Access-Control-Allow-Headers', q.get('allow_header')])
+    res.send(code, STATUS_REASONS[code] ?? 'OK', hdrs, Buffer.alloc(0), isHead)
+    return true
+  }
+
+  // xhr/resources/cors-upload-listener-timing.py
+  if (base === 'cors-upload-listener-timing.py') {
+    const key = 'cult:' + (q.get('id') ?? '')
+    const hdrs = [['Cache-Control', 'no-store']]
+    if (q.has('read')) {
+      const methods = stash.get(key) ?? []
+      stash.delete(key)
+      hdrs.push(['Access-Control-Allow-Origin', '*'])
+      hdrs.push(['Content-Type', 'application/json'])
+      res.send(200, 'OK', hdrs, Buffer.from(JSON.stringify(methods)), isHead)
+      return true
+    }
+    const methods = stash.get(key) ?? []
+    methods.push(req.method)
+    stash.set(key, methods)
+    if (q.get('cors') === 'allow') {
+      hdrs.push(['Access-Control-Allow-Origin', '*'])
+      hdrs.push(['Access-Control-Allow-Methods', 'POST'])
+      hdrs.push(['Access-Control-Max-Age', '0'])
+    }
+    hdrs.push(['Content-Type', 'text/plain'])
+    res.send(200, 'OK', hdrs, req.method === 'OPTIONS' ? Buffer.alloc(0) : body, isHead)
+    return true
+  }
+
+  // xhr/resources/echo-content-cors.py
+  if (base === 'echo-content-cors.py') {
+    const hdrs = [
+      ['X-Request-Method', req.method],
+      ['X-Request-Content-Length', req.headers['content-length'] ?? 'NO'],
+      ['X-Request-Content-Type', req.headers['content-type'] ?? 'NO'],
+      ['Access-Control-Allow-Credentials', 'true'],
+      ['Content-Type', 'text/plain'],
+    ]
+    const origin = q.get('origin') ?? req.headers.origin
+    if (origin != null) hdrs.push(['Access-Control-Allow-Origin', origin])
+    const reqHdrs = q.get('origin') ?? req.headers['access-control-request-headers']
+    if (reqHdrs != null) hdrs.push(['Access-Control-Allow-Headers', reqHdrs])
+    const reqMethod = q.get('origin') ?? req.headers['access-control-request-method']
+    if (reqMethod != null) hdrs.push(['Access-Control-Allow-Methods', 'OPTIONS, ' + reqMethod])
+    res.send(200, 'OK', hdrs, body, isHead)
+    return true
+  }
+
+  // xhr/resources/form.py
+  if (base === 'form.py') {
+    const ct = req.headers['content-type'] ?? ''
+    const vals = {}
+    const m = /boundary=([^;\s]+)/i.exec(ct)
+    if (m) {
+      const boundary = '--' + m[1].replace(/^"|"$/g, '')
+      const parts = body.toString('utf8').split(boundary).slice(1, -1)
+      for (const p of parts) {
+        const sep = p.indexOf('\r\n\r\n')
+        if (sep < 0) continue
+        const nameM = /name="([^"]*)"/.exec(p.slice(0, sep))
+        if (nameM && vals[nameM[1]] === undefined) vals[nameM[1]] = p.slice(sep + 4).replace(/\r\n$/, '')
+      }
+    } else {
+      for (const [k, v] of new URLSearchParams(body.toString('utf8'))) {
+        if (vals[k] === undefined) vals[k] = v
+      }
+    }
+    res.send(200, 'OK', [['Content-Type', 'text/plain']], Buffer.from(`id:${vals.id ?? ''};value:${vals.value ?? ''};`), isHead)
+    return true
+  }
+
+  // xhr/resources/conditional.py
+  if (base === 'conditional.py') {
+    const tag = q.get('tag')
+    const match = req.headers['if-none-match']
+    const date = q.get('date') ?? ''
+    const modified = req.headers['if-modified-since']
+    const cors = q.get('cors')
+    if (req.method === 'OPTIONS') {
+      res.send(200, 'OK', [['Access-Control-Allow-Origin', '*'], ['Access-Control-Allow-Headers', 'IF-NONE-MATCH']], Buffer.alloc(0), isHead)
+      return true
+    }
+    const hdrs = []
+    if (tag) hdrs.push(['ETag', `"${tag}"`])
+    else if (date) hdrs.push(['Last-Modified', date])
+    if (cors) hdrs.push(['Access-Control-Allow-Origin', '*'])
+    if ((match !== undefined && match === tag) || (modified !== undefined && modified === date)) {
+      res.send(304, 'SUPERCOOL', hdrs, Buffer.alloc(0), isHead)
+    } else {
+      if (!cors) hdrs.push(['Access-Control-Allow-Origin', '*'])
+      hdrs.push(['Content-Type', 'text/plain'])
+      res.send(200, 'OK', hdrs, Buffer.from('MAYBE NOT'), isHead)
+    }
+    return true
+  }
+
+  // xhr/resources/invalid-utf8.py
+  if (base === 'invalid-utf8.py') {
+    const out = Buffer.concat([Buffer.from('{"key":"'), Buffer.from([0xff]), Buffer.from('"}')])
+    res.send(200, 'OK', [['Content-Type', 'application/json']], out, isHead)
+    return true
+  }
+
+  // xhr/resources/content-in-chunks.py
+  if (base === 'content-in-chunks.py') {
+    const ct = q.get('type') ?? 'text/plain'
+    const delayMs = Math.min(Number(q.get('ms') ?? 100), 1000)
+    const chunks = q.getAll('chunk').map(h => Buffer.from(h, 'hex'))
+    res.writeHeadStream(200, 'OK', [['Content-Type', ct], ['Transfer-Encoding', 'chunked']])
+    if (isHead) { res.end(); return true }
+    for (const c of chunks) {
+      if (res.destroyed) return true
+      if (delayMs > 0) await sleep(delayMs)
+      if (res.destroyed) return true
+      res.write(Buffer.concat([Buffer.from(c.length.toString(16) + '\r\n', 'ascii'), c, Buffer.from('\r\n', 'ascii')]))
+    }
+    res.write(Buffer.from('0\r\n\r\n', 'ascii'))
+    res.end()
+    return true
+  }
+
+  // xhr/resources/header-user-agent.py
+  if (base === 'header-user-agent.py') {
+    const hdrs = [
+      ['Access-Control-Allow-Origin', '*'],
+      ['Access-Control-Max-Age', '0'],
+      ['Access-Control-Allow-Headers', 'x-test'],
+      ['Content-Type', 'text/plain'],
+    ]
+    if (req.method === 'OPTIONS') {
+      if (!req.headers['user-agent']) {
+        res.send(400, 'Bad Request', hdrs, Buffer.from('FAIL: User-Agent header missing in preflight request.'), isHead)
+      } else {
+        res.send(200, 'OK', hdrs, Buffer.alloc(0), isHead)
+      }
+    } else if (req.headers['user-agent']) {
+      res.send(200, 'OK', hdrs, Buffer.from('PASS'), isHead)
+    } else {
+      res.send(400, 'Bad Request', hdrs, Buffer.from('FAIL: User-Agent header missing in request'), isHead)
+    }
+    return true
+  }
+
+  // xhr/resources/access-control-allow-lists.py
+  if (base === 'access-control-allow-lists.py') {
+    const hdrs = [['Content-Type', 'application/json']]
+    if (q.has('origin')) hdrs.push(['Access-Control-Allow-Origin', q.get('origin')])
+    if (q.has('headers')) hdrs.push(['Access-Control-Allow-Headers', q.get('headers')])
+    if (q.has('methods')) hdrs.push(['Access-Control-Allow-Methods', q.get('methods')])
+    const map = {}
+    for (const [k, v] of req.rawPairs) {
+      const kl = k.toLowerCase()
+      if (map[kl] === undefined) map[kl] = v
+    }
+    res.send(200, 'OK', hdrs, Buffer.from(JSON.stringify(map)), isHead)
+    return true
+  }
+
+  // xhr/resources/access-control-allow-with-body.py
+  if (base === 'access-control-allow-with-body.py') {
+    res.send(200, 'OK', [
+      ['Cache-Control', 'no-store'],
+      ['Access-Control-Allow-Headers', 'X-Requested-With'],
+      ['Access-Control-Max-Age', '0'],
+      ['Access-Control-Allow-Origin', '*'],
+      ['Access-Control-Allow-Methods', '*'],
+      ['Vary', 'Accept-Encoding'],
+      ['Content-Type', 'text/plain'],
+    ], Buffer.from('PASS'), isHead)
+    return true
+  }
+
+  // xhr/resources/access-control-basic-allow-no-credentials.py
+  if (base === 'access-control-basic-allow-no-credentials.py') {
+    const hdrs = [['Content-Type', 'text/plain']]
+    if (req.headers.origin) hdrs.push(['Access-Control-Allow-Origin', req.headers.origin])
+    res.send(200, 'OK', hdrs, Buffer.from('PASS: Cross-domain access allowed.'), isHead)
+    return true
+  }
+
+  // xhr/resources/access-control-basic-cors-safelisted-request-headers.py
+  if (base === 'access-control-basic-cors-safelisted-request-headers.py') {
+    if (req.method !== 'POST') {
+      res.send(400, 'Bad Request', [['Cache-Control', 'no-store']], Buffer.alloc(0), isHead)
+      return true
+    }
+    const hdrs = [
+      ['Cache-Control', 'no-store'],
+      ['Access-Control-Allow-Credentials', 'true'],
+      ['Access-Control-Allow-Origin', req.headers.origin ?? '*'],
+      ['Content-Type', 'text/plain'],
+    ]
+    let out = ''
+    for (const h of ['Accept', 'Accept-Language', 'Content-Language', 'Content-Type']) {
+      const v = req.headers[h.toLowerCase()]
+      out += `${h}: ${v ?? '<None>'}\n`
+    }
+    res.send(200, 'OK', hdrs, Buffer.from(out), isHead)
+    return true
+  }
+
+  // xhr/resources/access-control-basic-cors-safelisted-response-headers.py
+  if (base === 'access-control-basic-cors-safelisted-response-headers.py') {
+    res.send(200, 'OK', [
+      ['content-type', 'text/plain'],
+      ['cache-control', 'no cache'],
+      ['content-language', 'en'],
+      ['expires', 'Fri, 30 Oct 1998 14:19:41 GMT'],
+      ['last-modified', 'Tue, 15 Nov 1994 12:45:26 GMT'],
+      ['pragma', 'no-cache'],
+      ['x-test', 'foobar'],
+      ['Access-Control-Allow-Origin', '*'],
+    ], Buffer.from('PASS: Cross-domain access allowed.'), isHead)
+    return true
+  }
+
+  // xhr/resources/access-control-basic-denied.py
+  if (base === 'access-control-basic-denied.py') {
+    res.send(200, 'OK', [['Cache-Control', 'no-store'], ['Content-Type', 'text/plain']], Buffer.from('FAIL: Cross-domain access allowed.'), isHead)
+    return true
+  }
+
+  // xhr/resources/access-control-basic-options-not-supported.py
+  if (base === 'access-control-basic-options-not-supported.py') {
+    const hdrs = [['Cache-Control', 'no-store']]
+    if (req.method === 'OPTIONS') {
+      res.send(400, 'Bad Request', hdrs, Buffer.alloc(0), isHead)
+    } else if (req.headers.origin) {
+      hdrs.push(['Access-Control-Allow-Credentials', 'true'])
+      hdrs.push(['Access-Control-Allow-Origin', req.headers.origin])
+      res.send(200, 'OK', hdrs, Buffer.alloc(0), isHead)
+    } else {
+      res.send(500, 'Internal Server Error', hdrs, Buffer.alloc(0), isHead)
+    }
+    return true
+  }
+
+  // xhr/resources/access-control-basic-put-allow.py
+  if (base === 'access-control-basic-put-allow.py') {
+    const origin = req.headers.origin ?? '*'
+    if (req.method === 'OPTIONS') {
+      res.send(200, 'OK', [
+        ['Content-Type', 'text/plain'],
+        ['Access-Control-Allow-Credentials', 'true'],
+        ['Access-Control-Allow-Methods', 'PUT'],
+        ['Access-Control-Allow-Origin', origin],
+      ], Buffer.alloc(0), isHead)
+    } else if (req.method === 'PUT') {
+      res.send(200, 'OK', [
+        ['Content-Type', 'text/plain'],
+        ['Access-Control-Allow-Credentials', 'true'],
+        ['Access-Control-Allow-Origin', origin],
+      ], Buffer.concat([Buffer.from('PASS: Cross-domain access allowed.\n'), body]), isHead)
+    } else {
+      res.send(200, 'OK', [['Content-Type', 'text/plain']], Buffer.from('Wrong method: ' + req.method), isHead)
+    }
+    return true
+  }
+
+  // xhr/resources/access-control-origin-header.py
+  if (base === 'access-control-origin-header.py') {
+    res.send(200, 'OK', [
+      ['Content-Type', 'text/plain'],
+      ['Cache-Control', 'no-cache, no-store'],
+      ['Access-Control-Allow-External', 'true'],
+      ['Access-Control-Allow-Origin', '*'],
+    ], Buffer.from('PASS: Cross-domain access allowed.\nHTTP_ORIGIN: ' + (req.headers.origin ?? '')), isHead)
+    return true
+  }
+
+  // xhr/resources/access-control-preflight-denied.py
+  if (base === 'access-control-preflight-denied.py') {
+    const token = q.get('token') ?? ''
+    const command = q.get('command')
+    const key = 'acpd:' + token
+    const state = stash.get(key) || 'Uninitialized'
+    stash.delete(key)
+    const hdrs = [
+      ['Cache-Control', 'no-store'],
+      ['Access-Control-Allow-Origin', req.headers.origin ?? '*'],
+      ['Access-Control-Max-Age', '1'],
+      ['Content-Type', 'text/plain'],
+    ]
+    if (command === 'reset') {
+      if (req.method === 'GET') {
+        stash.delete(key)
+        res.send(200, 'OK', hdrs, Buffer.from('Server state reset'), isHead)
+      } else {
+        res.send(400, 'Bad Request', hdrs, Buffer.from('FAIL: Invalid Method.'), isHead)
+      }
+    } else if (state === 'Uninitialized') {
+      if (req.method === 'OPTIONS') {
+        stash.set(key, 'Denied')
+        res.send(200, 'OK', hdrs, Buffer.from('This request should not be displayed.'), isHead)
+      } else {
+        res.send(400, 'Bad Request', hdrs, Buffer.from('FAIL: ' + state), isHead)
+      }
+    } else if (state === 'Denied') {
+      if (req.method === 'GET' && command === 'complete') {
+        res.send(200, 'OK', hdrs, Buffer.from('Request successfully blocked.'), isHead)
+      } else {
+        stash.set(key, 'Deny Ignored')
+        res.send(400, 'Bad Request', hdrs, Buffer.from('FAIL: The request was not denied.'), isHead)
+      }
+    } else {
+      res.send(400, 'Bad Request', hdrs, Buffer.from('FAIL: ' + state), isHead)
+    }
+    return true
+  }
+
+  // xhr/resources/access-control-preflight-request-header-lowercase.py
+  if (base === 'access-control-preflight-request-header-lowercase.py') {
+    const hdrs = [['Cache-Control', 'no-store'], ['Access-Control-Allow-Origin', '*'], ['Access-Control-Max-Age', '0']]
+    if (req.method === 'OPTIONS') {
+      const acrh = (req.headers['access-control-request-headers'] ?? '').split(',').map(s => s.trim())
+      if (acrh.includes('x-test')) {
+        hdrs.push(['Access-Control-Allow-Headers', 'X-Test'])
+        res.send(200, 'OK', hdrs, Buffer.alloc(0), isHead)
+      } else {
+        res.send(400, 'Bad Request', hdrs, Buffer.alloc(0), isHead)
+      }
+    } else if (req.method === 'GET' && req.headers['x-test']) {
+      res.send(200, 'OK', hdrs, Buffer.from('PASS'), isHead)
+    } else {
+      res.send(400, 'Bad Request', hdrs, Buffer.alloc(0), isHead)
+    }
+    return true
+  }
+
+  // xhr/resources/access-control-preflight-request-header-sorted.py
+  if (base === 'access-control-preflight-request-header-sorted.py') {
+    const hdrs = [['Cache-Control', 'no-store'], ['Access-Control-Allow-Origin', req.headers.origin ?? '*']]
+    const expected = 'x-custom-s,x-custom-test,x-custom-u,x-custom-ua,x-custom-v'
+    if (req.method === 'OPTIONS') {
+      hdrs.push(['Access-Control-Max-Age', '0'], ['Access-Control-Allow-Headers', expected])
+      const ok = req.headers['access-control-request-headers'] === expected
+      res.send(ok ? 200 : 400, ok ? 'OK' : 'Bad Request', hdrs, Buffer.alloc(0), isHead)
+    } else if (req.headers['x-custom-s']) {
+      res.send(200, 'OK', hdrs, Buffer.from('PASS'), isHead)
+    } else {
+      res.send(400, 'Bad Request', hdrs, Buffer.from('FAIL'), isHead)
+    }
+    return true
+  }
+
+  // xhr/resources/access-control-preflight-request-headers-origin.py
+  if (base === 'access-control-preflight-request-headers-origin.py') {
+    const hdrs = [['Cache-Control', 'no-store'], ['Access-Control-Allow-Origin', '*']]
+    if (req.method === 'OPTIONS') {
+      if ((req.headers['access-control-request-headers'] ?? '').toLowerCase().includes('origin')) {
+        res.send(400, 'Bad Request', hdrs, Buffer.from("Error: 'origin' included in Access-Control-Request-Headers"), isHead)
+      } else {
+        hdrs.push(['Access-Control-Allow-Headers', 'x-pass'])
+        res.send(200, 'OK', hdrs, Buffer.alloc(0), isHead)
+      }
+    } else {
+      res.send(200, 'OK', hdrs, Buffer.from(req.headers['x-pass'] ?? ''), isHead)
+    }
+    return true
+  }
+
+  // xhr/resources/access-control-preflight-request-invalid-status.py
+  if (base === 'access-control-preflight-request-invalid-status.py') {
+    const code = Number(q.get('code'))
+    const hdrs = [['Cache-Control', 'no-store'], ['Access-Control-Allow-Origin', req.headers.origin ?? '*']]
+    if (req.method === 'OPTIONS') {
+      hdrs.push(['Access-Control-Max-Age', '1'], ['Access-Control-Allow-Headers', 'x-pass'])
+      const st = !Number.isNaN(code) && code > 0 ? code : 200
+      res.send(st, STATUS_REASONS[st] ?? 'Status', hdrs, Buffer.alloc(0), isHead)
+    } else {
+      res.send(200, 'OK', hdrs, Buffer.alloc(0), isHead)
+    }
+    return true
+  }
+
+  // xhr/resources/access-control-preflight-request-allow-headers-returns-star.py
+  if (base === 'access-control-preflight-request-allow-headers-returns-star.py') {
+    if (req.method === 'OPTIONS') {
+      res.send(200, 'OK', [['Access-Control-Allow-Origin', '*'], ['Access-Control-Allow-Headers', '*']], Buffer.alloc(0), isHead)
+    } else if (req.method === 'GET' && req.headers['x-test']) {
+      res.send(200, 'OK', [['Access-Control-Allow-Origin', '*'], ['Content-Type', 'text/plain']], Buffer.from('PASS'), isHead)
+    } else {
+      res.send(400, 'Bad Request', [['Access-Control-Allow-Origin', '*']], Buffer.alloc(0), isHead)
+    }
+    return true
+  }
+
+  // xhr/resources/access-control-preflight-request-header-returns-origin.py
+  if (base === 'access-control-preflight-request-header-returns-origin.py') {
+    if (req.method === 'OPTIONS') {
+      res.send(200, 'OK', [
+        ['Access-Control-Allow-Origin', req.headers.origin ?? '*'],
+        ['Access-Control-Allow-Headers', 'X-Test'],
+      ], Buffer.alloc(0), isHead)
+    } else if (req.method === 'GET' && req.headers['x-test']) {
+      res.send(200, 'OK', [['Access-Control-Allow-Origin', '*'], ['Content-Type', 'text/plain']], Buffer.from('PASS'), isHead)
+    } else {
+      res.send(400, 'Bad Request', [['Access-Control-Allow-Origin', '*']], Buffer.alloc(0), isHead)
+    }
+    return true
+  }
+
+  // xhr/resources/no-custom-header-on-preflight.py
+  if (base === 'no-custom-header-on-preflight.py') {
+    const token = q.get('token') ?? ''
+    const key = 'nchop:' + token
+    const hdrs = [
+      ['Access-Control-Allow-Origin', '*'],
+      ['Access-Control-Allow-Headers', 'x-test'],
+      ['Access-Control-Max-Age', '0'],
+    ]
+    if (req.method === 'OPTIONS') {
+      if (req.headers['x-test']) {
+        res.send(400, 'Bad Request', hdrs, Buffer.from('FAIL: Invalid header in preflight request.'), isHead)
+      } else {
+        stash.set(key, 'PASS')
+        res.send(200, 'OK', hdrs, Buffer.alloc(0), isHead)
+      }
+    } else if (req.headers['x-test']) {
+      const val = stash.get(key) || 'Uninitialized'
+      stash.delete(key)
+      res.send(200, 'OK', hdrs, Buffer.from(val), isHead)
+    } else {
+      res.send(400, 'Bad Request', hdrs, Buffer.from('FAIL: X-Test header missing in request'), isHead)
+    }
+    return true
+  }
+
+  // xhr/resources/reset-token.py
+  if (base === 'reset-token.py') {
+    const token = q.get('token') ?? ''
+    for (const pfx of ['acpd:', 'nchop:', 'pc:', 'pci:', 'pct:']) stash.delete(pfx + token)
+    res.send(200, 'OK', [['Access-Control-Allow-Origin', req.headers.origin ?? '*']], Buffer.from('PASS'), isHead)
+    return true
+  }
+
+  // xhr/resources/access-control-basic-preflight-cache*.py
+  if (base === 'access-control-basic-preflight-cache.py'
+    || base === 'access-control-basic-preflight-cache-invalidation.py'
+    || base === 'access-control-basic-preflight-cache-timeout.py') {
+    const pfx = base === 'access-control-basic-preflight-cache.py' ? 'pc:'
+      : base === 'access-control-basic-preflight-cache-invalidation.py' ? 'pci:' : 'pct:'
+    const key = pfx + (q.get('token') ?? '')
+    const state = stash.get(key) || 'Uninitialized'
+    stash.delete(key)
+    const hdrs = [
+      ['Access-Control-Allow-Origin', req.headers.origin ?? '*'],
+      ['Access-Control-Allow-Credentials', 'true'],
+      ['Content-Type', 'text/plain'],
+    ]
+    if (state === 'Uninitialized') {
+      if (req.method === 'OPTIONS') {
+        hdrs.push(['Access-Control-Allow-Methods', 'PUT'])
+        if (pfx === 'pct:') {
+          hdrs.push(['Access-Control-Allow-Headers', 'x-test'])
+          hdrs.push(['Access-Control-Max-Age', '1'])
+        } else {
+          hdrs.push(['Access-Control-Max-Age', '10'])
+        }
+        stash.set(key, 'OPTIONSSent')
+        res.send(200, 'OK', hdrs, Buffer.alloc(0), isHead)
+      } else {
+        res.send(pfx === 'pc:' ? 400 : 200, 'OK', hdrs, Buffer.from(`FAIL ${req.method}: ${state}`), isHead)
+      }
+    } else if (state === 'OPTIONSSent') {
+      if (req.method === 'PUT') {
+        stash.set(key, 'FirstPUTSent')
+        res.send(200, 'OK', hdrs, Buffer.from('PASS: First PUT request.'), isHead)
+      } else {
+        res.send(pfx === 'pc:' ? 400 : 200, 'OK', hdrs, Buffer.from(`FAIL ${req.method}: ${state}`), isHead)
+      }
+    } else if (state === 'FirstPUTSent') {
+      if (pfx === 'pc:') {
+        if (req.method === 'PUT') {
+          res.send(200, 'OK', hdrs, Buffer.from('PASS: Second PUT request. Preflight worked.'), isHead)
+        } else if (req.method === 'OPTIONS') {
+          hdrs.push(['Access-Control-Allow-Methods', 'PUT'])
+          stash.set(key, 'FAILSecondOPTIONSSent')
+          res.send(200, 'OK', hdrs, Buffer.alloc(0), isHead)
+        } else {
+          res.send(400, 'Bad Request', hdrs, Buffer.from(`FAIL ${req.method}: ${state}`), isHead)
+        }
+      } else {
+        if (req.method === 'OPTIONS') {
+          hdrs.push(['Access-Control-Allow-Methods', pfx === 'pci:' ? 'PUT, XMETHOD' : 'PUT'])
+          hdrs.push(['Access-Control-Allow-Headers', 'x-test'])
+          stash.set(key, 'SecondOPTIONSSent')
+          res.send(200, 'OK', hdrs, Buffer.alloc(0), isHead)
+        } else if (req.method === 'PUT') {
+          res.send(200, 'OK', hdrs, Buffer.from(`FAIL ${req.method}: Second PUT request sent without preflight`), isHead)
+        } else {
+          res.send(200, 'OK', hdrs, Buffer.from(`FAIL ${req.method}: ${state}`), isHead)
+        }
+      }
+    } else if (state === 'SecondOPTIONSSent') {
+      if (req.method === 'PUT' || (pfx === 'pci:' && req.method === 'XMETHOD')) {
+        res.send(200, 'OK', hdrs, Buffer.from('PASS: Second OPTIONS request was sent.'), isHead)
+      } else {
+        res.send(200, 'OK', hdrs, Buffer.from(`FAIL ${req.method}: ${state}`), isHead)
+      }
+    } else {
+      res.send(400, 'Bad Request', hdrs, Buffer.from(`FAIL ${req.method}: ${state}`), isHead)
+    }
+    return true
+  }
+
   // encoding/resources/single-byte-raw.py
   if (base === 'single-byte-raw.py') {
     const label = q.get('label') ?? ''
     const out = Buffer.alloc(255)
     for (let i = 0; i < 255; i++) out[i] = i
     res.send(200, 'OK', [['Content-Type', `text/plain;charset=${label}`]], out, isHead)
+    return true
+  }
+
+  // fetch/api/resources/preflight.py
+  if (pathname.endsWith('/fetch/api/resources/preflight.py')) {
+    const hdrs = [['Content-Type', 'text/plain']]
+    let stashed = {
+      control_request_headers: '',
+      preflight: '0',
+      preflight_referrer: '',
+      preflight_user_agent: '',
+      options_count: 0,
+      fail_next: false,
+    }
+    const token = q.get('token')
+    const key = token ? 'pf:' + token : null
+    if (key && stash.has(key)) {
+      stashed = stash.get(key)
+      stash.delete(key)
+    }
+    const shouldFail = req.method !== 'OPTIONS' && stashed.fail_next
+    if (shouldFail) {
+      stashed.fail_next = false
+    } else if (q.has('origin')) {
+      for (const orig of q.get('origin').split(', ')) {
+        hdrs.push(['Access-Control-Allow-Origin', orig])
+      }
+    } else {
+      hdrs.push(['Access-Control-Allow-Origin', '*'])
+    }
+
+    if (q.has('clear-stash')) {
+      res.send(200, 'OK', hdrs, Buffer.from(stashed.preflight === '1' ? '1' : '0'), isHead)
+      return true
+    }
+    if (q.has('options-count')) {
+      if (key) stash.set(key, stashed)
+      res.send(200, 'OK', hdrs, Buffer.from(String(stashed.options_count)), isHead)
+      return true
+    }
+    if (q.has('fail-next')) {
+      stashed.fail_next = true
+      if (key) stash.set(key, stashed)
+      res.send(200, 'OK', hdrs, Buffer.from('1'), isHead)
+      return true
+    }
+    if (q.has('credentials')) {
+      hdrs.push(['Access-Control-Allow-Credentials', 'true'])
+    }
+    if (req.method === 'OPTIONS') {
+      if (!req.headers['access-control-request-method']) {
+        res.send(400, 'No Access-Control-Request-Method header', hdrs, Buffer.from('ERROR: No access-control-request-method in preflight!'), isHead)
+        return true
+      }
+      if ((req.headers['accept'] ?? '') !== '*/*') {
+        res.send(400, "Request does not have 'Accept: */*' header", hdrs, Buffer.from('ERROR: Invalid access in preflight!'), isHead)
+        return true
+      }
+      if (q.has('control_request_headers')) {
+        stashed.control_request_headers = req.headers['access-control-request-headers'] ?? null
+      }
+      if (q.has('max_age')) hdrs.push(['Access-Control-Max-Age', q.get('max_age')])
+      if (q.has('allow_headers')) hdrs.push(['Access-Control-Allow-Headers', q.get('allow_headers')])
+      if (q.has('allow_methods')) hdrs.push(['Access-Control-Allow-Methods', q.get('allow_methods')])
+      const pfStatus = q.has('preflight_status') ? Number(q.get('preflight_status')) : 200
+      stashed.preflight = '1'
+      stashed.preflight_referrer = req.headers['referer'] ?? ''
+      stashed.preflight_user_agent = req.headers['user-agent'] ?? ''
+      stashed.options_count += 1
+      if (key) stash.set(key, stashed)
+      res.send(pfStatus, STATUS_REASONS[pfStatus] ?? 'Status', hdrs, Buffer.alloc(0), isHead)
+      return true
+    }
+
+    if (q.has('checkUserAgentHeaderInPreflight') && (req.headers['user-agent'] ?? '') !== stashed.preflight_user_agent) {
+      res.send(400, 'Bad Request', hdrs, Buffer.from('ERROR: No user-agent header in preflight'), isHead)
+      return true
+    }
+
+    hdrs.push(['Access-Control-Expose-Headers', 'x-did-preflight, x-control-request-headers, x-referrer, x-preflight-referrer, x-origin'])
+    hdrs.push(['x-did-preflight', stashed.preflight])
+    if (stashed.control_request_headers !== null) {
+      hdrs.push(['x-control-request-headers', stashed.control_request_headers])
+    }
+    hdrs.push(['x-preflight-referrer', stashed.preflight_referrer])
+    hdrs.push(['x-referrer', req.headers['referer'] ?? ''])
+    hdrs.push(['x-origin', req.headers['origin'] ?? ''])
+    if (key) stash.set(key, stashed)
+    res.send(200, 'OK', hdrs, Buffer.alloc(0), isHead)
+    return true
+  }
+
+  // fetch/api/resources/redirect-empty-location.py
+  if (pathname.endsWith('/fetch/api/resources/redirect-empty-location.py')) {
+    const status = Number(q.get('status') ?? 302)
+    res.send(status, STATUS_REASONS[status] ?? 'Found', [['Location', '']], Buffer.alloc(0), isHead)
+    return true
+  }
+
+  // fetch/api/resources/stash-put.py
+  if (base === 'stash-put.py') {
+    if (req.method === 'OPTIONS') {
+      res.send(200, 'OK', [
+        ['Access-Control-Allow-Origin', '*'],
+        ['Access-Control-Allow-Methods', '*'],
+        ['Access-Control-Allow-Headers', '*'],
+      ], Buffer.from('done'), isHead)
+      return true
+    }
+    const hdrs = []
+    if (!q.has('disallow_cross_origin')) {
+      hdrs.push(['Access-Control-Allow-Origin', '*'])
+    } else if (q.get('mode') !== 'no-cors') {
+      const frameOrigin = q.get('frame_origin') ?? ''
+      const hostOrigin = `http://${req.headers.host ?? `localhost:${port}`}`
+      if (frameOrigin !== hostOrigin) {
+        res.send(200, 'OK', hdrs, Buffer.from('not stashing for cors request'), isHead)
+        return true
+      }
+    }
+    const urlDir = pathname.slice(0, pathname.lastIndexOf('/') + 1)
+    const key = q.get('key') ?? ''
+    const value = q.get('value') ?? ''
+    stash.set('fstash:' + urlDir + ':' + key, value)
+    res.send(200, 'OK', hdrs, Buffer.from('done'), isHead)
+    return true
+  }
+
+  // fetch/api/resources/stash-take.py
+  if (base === 'stash-take.py') {
+    const urlDir = pathname.slice(0, pathname.lastIndexOf('/') + 1)
+    const key = q.get('key') ?? ''
+    const fullKey = 'fstash:' + urlDir + ':' + key
+    const val = stash.has(fullKey) ? stash.get(fullKey) : null
+    stash.delete(fullKey)
+    res.send(200, 'OK', [
+      ['Content-Type', 'application/json'],
+      ['Access-Control-Allow-Origin', '*'],
+    ], Buffer.from(JSON.stringify(val)), isHead)
+    return true
+  }
+
+  // fetch/api/resources/infinite-slow-response.py
+  if (base === 'infinite-slow-response.py') {
+    const urlDir = pathname.slice(0, pathname.lastIndexOf('/') + 1)
+    const stateKey = q.get('stateKey') ?? ''
+    const abortKey = q.get('abortKey') ?? ''
+    if (stateKey) stash.set('fstash:' + urlDir + ':' + stateKey, 'open')
+    res.writeHeadStream(200, 'OK', [['Content-Type', 'text/plain']])
+    if (isHead) { res.end(); return true }
+    res.write(Buffer.alloc(2048, 0x2e))
+    const maxLoops = 800 // safety cap (~8s)
+    for (let i = 0; i < maxLoops; i++) {
+      if (res.destroyed) break
+      if (abortKey) {
+        const ak = 'fstash:' + urlDir + ':' + abortKey
+        if (stash.has(ak)) { stash.delete(ak); break }
+      }
+      if (!res.write(Buffer.from('.'))) break
+      await sleep(10)
+    }
+    if (stateKey) stash.set('fstash:' + urlDir + ':' + stateKey, 'closed')
+    res.end()
+    return true
+  }
+
+  // fetch/content-type/resources/content-type.py
+  if (pathname.endsWith('/fetch/content-type/resources/content-type.py')) {
+    const values = []
+    if (parsed.search && parsed.search.length > 1) {
+      for (const p of parsed.search.slice(1).split('&')) {
+        const eq = p.indexOf('=')
+        const k = eq >= 0 ? p.slice(0, eq) : p
+        if (k === 'value') values.push(percentDecodeRaw((eq >= 0 ? p.slice(eq + 1) : '').replace(/\+/g, ' ')))
+      }
+    }
+    const content = rawQueryParamBytes(parsed.search, 'content') ?? Buffer.from('<b>hi</b>\n')
+    const chunks = [
+      Buffer.from('HTTP/1.1 200 OK\r\nX-Content-Type-Options: nosniff\r\n', 'ascii'),
+    ]
+    if (q.has('single_header')) {
+      chunks.push(Buffer.from('Content-Type: ', 'ascii'))
+      for (let i = 0; i < values.length; i++) {
+        if (i > 0) chunks.push(Buffer.from(',', 'ascii'))
+        chunks.push(values[i])
+      }
+      chunks.push(Buffer.from('\r\n', 'ascii'))
+    } else {
+      for (const v of values) {
+        chunks.push(Buffer.from('Content-Type: ', 'ascii'), v, Buffer.from('\r\n', 'ascii'))
+      }
+    }
+    chunks.push(Buffer.from(`Content-Length: ${content.length}\r\nConnection: close\r\n\r\n`, 'ascii'))
+    if (!isHead) chunks.push(content)
+    res.rawEnd(Buffer.concat(chunks))
+    return true
+  }
+
+  // fetch/content-length/resources/content-length.py
+  if (pathname.endsWith('/fetch/content-length/resources/content-length.py')) {
+    const lenLine = rawQueryParamBytes(parsed.search, 'length') ?? Buffer.alloc(0)
+    const bodyBuf = Buffer.from('Fact: this is really forty-two bytes long.', 'ascii')
+    const chunks = [
+      Buffer.from('HTTP/1.1 200 OK\r\nContent-Type: text/plain;charset=UTF-8\r\nConnection: close\r\n', 'ascii'),
+      lenLine,
+      Buffer.from('\r\n\r\n', 'ascii'),
+    ]
+    if (!isHead) chunks.push(bodyBuf)
+    res.rawEnd(Buffer.concat(chunks))
+    return true
+  }
+
+  // fetch/cross-origin-resource-policy/resources/hello.py & redirect.py
+  if (pathname.endsWith('/fetch/cross-origin-resource-policy/resources/hello.py')) {
+    const hdrs = [['Cross-Origin-Resource-Policy', q.get('corp') ?? '']]
+    if (req.headers.origin) hdrs.push(['Access-Control-Allow-Origin', req.headers.origin])
+    res.send(200, 'OK', hdrs, Buffer.from('hello'), isHead)
+    return true
+  }
+  if (pathname.endsWith('/fetch/cross-origin-resource-policy/resources/redirect.py')) {
+    const hdrs = [['Location', q.get('redirectTo') ?? '']]
+    if (q.has('corp')) hdrs.push(['Cross-Origin-Resource-Policy', q.get('corp')])
+    res.send(302, 'Found', hdrs, Buffer.alloc(0), isHead)
+    return true
+  }
+
+  // fetch/origin/resources/redirect-and-stash.py
+  if (pathname.endsWith('/fetch/origin/resources/redirect-and-stash.py')) {
+    const key = 'orig:' + (q.get('stash') ?? '')
+    const originVal = req.headers.origin ?? 'no Origin header'
+    const existing = stash.get(key)
+    stash.delete(key)
+    if (q.has('dump')) {
+      res.send(200, 'OK', [['Content-Type', 'application/json']], Buffer.from(JSON.stringify(existing ?? null)), isHead)
+      return true
+    }
+    const list = existing ? [...existing, originVal] : [originVal]
+    stash.set(key, list)
+    if (q.has('location')) {
+      let loc = q.get('location')
+      if (q.has('dummyJS')) loc += '&dummyJS'
+      res.send(308, 'Permanent Redirect', [['Location', loc]], Buffer.alloc(0), isHead)
+      return true
+    }
+    const hdrs = [['Content-Type', 'text/html'], ['Access-Control-Allow-Origin', '*']]
+    const out = q.has('dummyJS')
+      ? "console.log('dummy JS')"
+      : "<meta charset=utf-8>\n<body><script>parent.postMessage('loaded','*')</script></body>"
+    res.send(200, 'OK', hdrs, Buffer.from(out), isHead)
     return true
   }
 

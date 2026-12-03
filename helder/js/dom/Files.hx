@@ -98,6 +98,11 @@ class Files {
 		bp.setOwn("arrayBuffer", Builtins.native("arrayBuffer", 0, (t, _, _) -> runBlobBody(t, b -> toArrayBuffer(b.copyBytes()))), 0);
 		bp.setOwn("bytes", Builtins.native("bytes", 0, (t, _, _) -> runBlobBody(t, b -> TypedArrays.ofBytes(b.copyBytes()))), 0);
 		op(bp, "stream", 0, (t, _) -> Streams.createBytesStream(self(t, Blob).copyBytes()));
+		op(bp, "textStream", 0, (t, _) -> {
+			var b = self(t, Blob);
+			var text = b.data.length == 0 ? "" : new TextDecoder("utf-8").decode(b.data);
+			return Streams.createTextStream(text);
+		});
 
 		// File extends Blob
 		var fp = iface("File", "Blob", 2, (a, nt) -> {
@@ -145,7 +150,18 @@ class Files {
 				if (Std.isOfType(e, ProgressEvent) && e.script == null)
 					e.script = Events.object(e, proto("ProgressEvent"));
 			};
-			fr.scheduleTask = step -> Promises.enqueue(step);
+			fr.microtaskCheckpoint = Promises.drain;
+			fr.scheduleTask = step -> {
+				var setImm = Builtins.globals.get("setImmediate");
+				if (isCallable(setImm)) {
+					call(setImm, undef(), [Builtins.native("", 0, (_, _, _) -> {
+						step();
+						return undef();
+					})]);
+				} else {
+					Promises.enqueue(step);
+				}
+			};
 			return fr.script = new JsDom(protoFor(nt, "FileReader"), fr);
 		});
 		Bind.register(x -> if (Std.isOfType(x, FileReader)) {
@@ -215,11 +231,16 @@ class Files {
 				if (a.length < 1)
 					return error("TypeError", "Failed to execute 'createObjectURL' on 'URL': 1 argument required, but only 0 present.");
 				var blob = extractBlobArg(a[0], "createObjectURL");
-				var urlStr = currentBaseUrl();
+				var owner = Messages.currentOwner != null ? Messages.currentOwner() : null;
 				var origin = "null";
-				if (urlStr != null && urlStr != "") {
-					var parsed = Url.parse(urlStr);
-					if (parsed != null) origin = parsed.origin();
+				if (owner != null) {
+					origin = owner.origin();
+				} else {
+					var urlStr = currentBaseUrl();
+					if (urlStr != null && urlStr != "") {
+						var parsed = Url.parse(urlStr);
+						if (parsed != null) origin = parsed.origin();
+					}
 				}
 				return ObjectUrl.create(blob, origin);
 			}), 0);
@@ -272,11 +293,18 @@ class Files {
 
 	static function clampLongLong(v:Dynamic, len:Int):Int {
 		var n = num(v);
-		if (!Math.isFinite(n) || n == 0) return 0;
-		var t = n < 0 ? Math.fceil(n) : Math.ffloor(n);
-		if (t < -len - 1) return -len - 1;
-		if (t > len + 1) return len + 1;
-		return Std.int(t);
+		if (Math.isNaN(n)) return 0;
+		var lo:Float = -len - 1;
+		var hi:Float = len + 1;
+		if (n <= lo) return -len - 1;
+		if (n >= hi) return len + 1;
+		// WebIDL [Clamp] round half to even.
+		var f = Math.ffloor(n);
+		var diff = n - f;
+		var r = if (diff < 0.5) f else if (diff > 0.5) f + 1 else (f % 2 == 0 ? f : f + 1);
+		if (r <= lo) return -len - 1;
+		if (r >= hi) return len + 1;
+		return Std.int(r);
 	}
 
 	static function runBlobBody(t:Dynamic, f:Blob->Dynamic):Dynamic {

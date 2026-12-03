@@ -13,8 +13,12 @@ import helder.js.Symbols;
 import helder.js.TypedArrays;
 import helder.js.TypedArrays.JsTypedArray;
 import helder.js.Values;
+import helder.engine.dom.DOMException;
 import helder.js.dom.Bind;
 import helder.js.dom.Bind.JsDom;
+import helder.js.dom.Messages;
+import helder.js.dom.Messages.Channel;
+import helder.js.dom.Messages.Port;
 import helder.web.encoding.EncodingError;
 import helder.web.fetch.Abortable;
 import helder.web.streams.Compression;
@@ -113,10 +117,16 @@ private class JsReadableBYOBReader extends JsReaderBase {
 }
 
 private class ReadRequest {
-	public final promise:JsPromise;
+	public final promise:Null<JsPromise>;
+	public final onChunk:Null<Dynamic->Void>;
+	public final onClose:Null<Void->Void>;
+	public final onError:Null<Dynamic->Void>;
 
-	public function new(p:JsPromise) {
+	public function new(?p:JsPromise, ?onChunk:Dynamic->Void, ?onClose:Void->Void, ?onError:Dynamic->Void) {
 		this.promise = p;
+		this.onChunk = onChunk;
+		this.onClose = onClose;
+		this.onError = onError;
 	}
 }
 
@@ -255,6 +265,7 @@ private class JsAsyncStreamIterator extends JsObject {
 	public final reader:JsReadableDefaultReader;
 	public final preventCancel:Bool;
 	public var finished:Bool = false;
+	public var ongoingPromise:Null<JsPromise> = null;
 
 	public function new(proto:JsObject, reader:JsReadableDefaultReader, preventCancel:Bool) {
 		super(proto);
@@ -282,6 +293,7 @@ class Streams {
 	static inline var READER_NONE = 2;
 
 	static var closeSentinel:Dynamic = new Hole();
+	static var transferHooksInstalled = false;
 
 	static var ReadableProto:JsObject;
 	static var DefaultReaderProto:JsObject;
@@ -316,6 +328,7 @@ class Streams {
 		setupTransformStream();
 		setupCompressionStreams();
 		setupEncodingStreams();
+		setupTransferableStreams();
 	}
 
 	// ---- Promise & WebIDL helpers ----
@@ -368,15 +381,20 @@ class Streams {
 		if (promises.length == 0) return resolved(undef());
 		var out = newPromise();
 		var remaining = promises.length;
-		var failed = false;
-		for (p in promises) {
-			upon(p, _ -> {
-				if (--remaining == 0 && !failed) Promises.resolve(out, undef());
-			}, e -> {
-				if (!failed) {
-					failed = true;
-					Promises.reject(out, e);
+		var firstErrIdx = -1;
+		var firstErr:Dynamic = null;
+		for (i in 0...promises.length) {
+			var idx = i;
+			upon(promises[idx], _ -> {
+				if (--remaining == 0) {
+					if (firstErrIdx >= 0) Promises.reject(out, firstErr) else Promises.resolve(out, undef());
 				}
+			}, e -> {
+				if (firstErrIdx < 0 || idx < firstErrIdx) {
+					firstErrIdx = idx;
+					firstErr = e;
+				}
+				if (--remaining == 0) Promises.reject(out, firstErr);
 			});
 		}
 		return out;
@@ -676,36 +694,66 @@ class Streams {
 
 		var asyncIterBase = Promises.AsyncGeneratorProto != null ? Promises.AsyncGeneratorProto.proto : Builtins.ObjectProto;
 		AsyncStreamIteratorProto = new JsObject(asyncIterBase);
-		Builtins.method(AsyncStreamIteratorProto, "next", 0, (t, _, _) -> {
+		AsyncStreamIteratorProto.setOwn("next", Builtins.native("next", 0, (t, _, _) -> {
 			if (!Std.isOfType(t, JsAsyncStreamIterator)) return rejected(typeErr("Illegal invocation"));
 			var it:JsAsyncStreamIterator = t;
-			if (it.finished) return resolved(iterResult(undef(), true));
-			return transformP(defaultReaderRead(it.reader), r -> {
-				if (Seed.truth(getNamed(r, "done"))) {
+			function nextSteps():JsPromise {
+				if (it.finished) return resolved(iterResult(undef(), true));
+				return transformP(defaultReaderRead(it.reader), r -> {
+					if (Seed.truth(getNamed(r, "done"))) {
+						it.finished = true;
+						defaultReaderReleaseLock(it.reader);
+					}
+					return r;
+				}, e -> {
 					it.finished = true;
 					defaultReaderReleaseLock(it.reader);
-				}
-				return r;
-			}, e -> {
-				it.finished = true;
-				defaultReaderReleaseLock(it.reader);
-				throw e;
+					throw e;
+				});
+			}
+			var p:JsPromise;
+			if (it.ongoingPromise != null) {
+				p = transformP(it.ongoingPromise, _ -> nextSteps(), _ -> nextSteps());
+			} else {
+				p = nextSteps();
+			}
+			it.ongoingPromise = p;
+			upon(p, _ -> {
+				if (it.ongoingPromise == p) it.ongoingPromise = null;
+			}, _ -> {
+				if (it.ongoingPromise == p) it.ongoingPromise = null;
 			});
-		});
-		Builtins.method(AsyncStreamIteratorProto, "return", 1, (t, a, _) -> {
+			return p;
+		}), 0);
+		AsyncStreamIteratorProto.setOwn("return", Builtins.native("return", 1, (t, a, _) -> {
 			if (!Std.isOfType(t, JsAsyncStreamIterator)) return rejected(typeErr("Illegal invocation"));
 			var it:JsAsyncStreamIterator = t;
 			var val = arg(a, 0);
-			if (it.finished) return resolved(iterResult(val, true));
-			it.finished = true;
-			if (!it.preventCancel) {
-				var p = readerCancel(it.reader, val);
+			function returnSteps():JsPromise {
+				if (it.finished) return resolved(iterResult(val, true));
+				it.finished = true;
+				if (!it.preventCancel) {
+					var cp = readerCancel(it.reader, val);
+					defaultReaderReleaseLock(it.reader);
+					return transformP(cp, _ -> iterResult(val, true), null);
+				}
 				defaultReaderReleaseLock(it.reader);
-				return transformP(p, _ -> iterResult(val, true), null);
+				return resolved(iterResult(val, true));
 			}
-			defaultReaderReleaseLock(it.reader);
-			return resolved(iterResult(val, true));
-		});
+			var p:JsPromise;
+			if (it.ongoingPromise != null) {
+				p = transformP(it.ongoingPromise, _ -> returnSteps(), _ -> returnSteps());
+			} else {
+				p = returnSteps();
+			}
+			it.ongoingPromise = p;
+			upon(p, _ -> {
+				if (it.ongoingPromise == p) it.ongoingPromise = null;
+			}, _ -> {
+				if (it.ongoingPromise == p) it.ongoingPromise = null;
+			});
+			return p;
+		}), 0);
 
 		// ReadableStream constructor
 		var rCtor = Builtins.constructor("ReadableStream", 0, ReadableProto, (_, a, nt) -> {
@@ -726,7 +774,7 @@ class Streams {
 				var hwm = extractHighWaterMark(strat, 0.0);
 				setupByteControllerFromSource(stream, src, hwm);
 			} else {
-				return error("RangeError", "Invalid ReadableStream type: " + Seed.text(typeVal));
+				return error("TypeError", "Invalid ReadableStream type: " + Seed.text(typeVal));
 			}
 			return stream;
 		});
@@ -763,13 +811,13 @@ class Streams {
 			var transform = arg(a, 0);
 			if (!isObject(transform)) return error("TypeError", "pipeThrough requires a transform object");
 			var readable = getNamed(transform, "readable");
-			var writable = getNamed(transform, "writable");
 			if (!Std.isOfType(readable, JsReadableStream)) return error("TypeError", "transform.readable must be a ReadableStream");
+			var writable = getNamed(transform, "writable");
 			if (!Std.isOfType(writable, JsWritableStream)) return error("TypeError", "transform.writable must be a WritableStream");
 			var opts = optionalDict(arg(a, 1), "options");
-			var preventClose = opts != null && Seed.truth(getNamed(opts, "preventClose"));
 			var preventAbort = opts != null && Seed.truth(getNamed(opts, "preventAbort"));
 			var preventCancel = opts != null && Seed.truth(getNamed(opts, "preventCancel"));
+			var preventClose = opts != null && Seed.truth(getNamed(opts, "preventClose"));
 			var signalVal = opts != null ? getNamed(opts, "signal") : undef();
 			var sig:Null<Abortable> = null;
 			if (!same(signalVal, undef())) {
@@ -794,9 +842,9 @@ class Streams {
 			try {
 				var opts = optionalDict(arg(a, 1), "options");
 				if (opts != null) {
-					preventClose = Seed.truth(getNamed(opts, "preventClose"));
 					preventAbort = Seed.truth(getNamed(opts, "preventAbort"));
 					preventCancel = Seed.truth(getNamed(opts, "preventCancel"));
+					preventClose = Seed.truth(getNamed(opts, "preventClose"));
 					var signalVal = getNamed(opts, "signal");
 					if (!same(signalVal, undef())) {
 						sig = extractAbortable(signalVal);
@@ -871,7 +919,7 @@ class Streams {
 					if (!same(mVal, undef())) {
 						var mf = Seed.numeric(mVal);
 						if (!Math.isFinite(mf) || mf < 1 || Math.ffloor(mf) != mf)
-							return rejected(rangeErr("options.min must be a positive integer"));
+							return rejected(typeErr("options.min must be a positive integer"));
 						if (mf > byteLen / elemSize)
 							return rejected(rangeErr("options.min exceeds view element count"));
 						min = Std.int(mf);
@@ -974,17 +1022,17 @@ class Streams {
 			var first = c.pendingPullIntos[0];
 			var vOffset = viewByteOffset(view);
 			var vLen = viewByteLength(view);
+			if (c.stream.state == R_CLOSED) {
+				if (vLen != 0) return error("TypeError", "view's byteLength must be 0 when stream is closed");
+			} else {
+				if (vLen == 0) return error("TypeError", "view's byteLength must be greater than 0");
+			}
 			if (first.byteOffset + first.bytesFilled != vOffset)
 				return error("RangeError", "The region specified by view does not match byobRequest");
 			if (first.bufferByteLength != buf.length())
 				return error("RangeError", "The buffer of view has different capacity than byobRequest");
 			if (first.bytesFilled + vLen > first.byteLength)
 				return error("RangeError", "The region specified by view is larger than byobRequest");
-			if (c.stream.state == R_CLOSED) {
-				if (vLen != 0) return error("TypeError", "view's byteLength must be 0 when stream is closed");
-			} else {
-				if (vLen == 0) return error("TypeError", "view's byteLength must be greater than 0");
-			}
 			first.buffer = transferBuffer(buf);
 			byteControllerRespondInternal(c, vLen);
 			return undef();
@@ -1050,7 +1098,7 @@ class Streams {
 			var r:JsReadableDefaultReader = cast s.reader;
 			if (r.readHead < r.readRequests.length) {
 				var req = shiftDefaultReadRequest(r);
-				Promises.resolve(req.promise, iterResult(chunk, false));
+				fulfillReadChunk(req, chunk);
 				defaultCallPullIfNeeded(c);
 				return;
 			}
@@ -1122,7 +1170,7 @@ class Streams {
 		if (!same(aaVal, undef())) {
 			var n = Seed.numeric(aaVal);
 			if (!Math.isFinite(n) || n <= 0 || Math.ffloor(n) != n)
-				error("RangeError", "autoAllocateChunkSize must be a positive integer");
+				error("TypeError", "autoAllocateChunkSize must be a positive integer");
 			autoAlloc = Std.int(n);
 		}
 		var ctrl = new JsReadableByteController(ByteControllerProto);
@@ -1155,6 +1203,16 @@ class Streams {
 	}
 
 	static function byteControllerGetBYOBRequest(c:JsReadableByteController):Dynamic {
+		if (c.byobRequest == null && c.pendingPullIntos.length == 0 && c.autoAllocateChunkSize > 0 && c.stream.state == R_READABLE && !c.closeRequested) {
+			var s = c.stream;
+			var hasDefaultRead = s.reader != null && Std.isOfType(s.reader, JsReadableDefaultReader)
+				&& (cast s.reader : JsReadableDefaultReader).readHead < (cast s.reader : JsReadableDefaultReader).readRequests.length;
+			if (hasDefaultRead) {
+				if (Buffers.BufferProto == null) Builtins.installBuffers();
+				var ab = new JsBuffer(Buffers.BufferProto, Bytes.alloc(c.autoAllocateChunkSize), c.autoAllocateChunkSize, false);
+				c.pendingPullIntos.push(new PullIntoDescriptor(ab, c.autoAllocateChunkSize, 0, c.autoAllocateChunkSize, 1, 1, TypedArrays.UINT8, READER_DEFAULT));
+			}
+		}
 		if (c.byobRequest == null && c.pendingPullIntos.length > 0) {
 			var first = c.pendingPullIntos[0];
 			var view = makeUint8Array(first.buffer, first.byteOffset + first.bytesFilled, first.byteLength - first.bytesFilled);
@@ -1189,15 +1247,22 @@ class Streams {
 			if (first.buffer.data == null) error("TypeError", "The BYOB request's buffer has been detached");
 			byteInvalidateBYOBRequest(c);
 			first.buffer = transferBuffer(first.buffer);
-			if (first.readerType == READER_NONE) c.pendingPullIntos.shift();
+			if (first.readerType == READER_NONE) {
+				c.pendingPullIntos.shift();
+				if (first.bytesFilled > 0) {
+					byteEnqueueClonedToQueueFront(c, first.buffer, first.byteOffset, first.bytesFilled);
+				}
+			}
 		}
 
 		if (s.reader != null && Std.isOfType(s.reader, JsReadableDefaultReader)) {
 			var r:JsReadableDefaultReader = cast s.reader;
+			byteInvalidateBYOBRequest(c);
+			c.pendingPullIntos = [];
 			byteProcessReadRequestsUsingQueue(c, r);
 			if (r.readHead < r.readRequests.length) {
 				var req = shiftDefaultReadRequest(r);
-				Promises.resolve(req.promise, iterResult(makeUint8Array(transferred, offset, len), false));
+				fulfillReadChunk(req, makeUint8Array(transferred, offset, len));
 			} else {
 				byteEnqueueChunkToQueue(c, transferred, offset, len);
 			}
@@ -1216,7 +1281,7 @@ class Streams {
 			c.queueTotalSize -= entry.byteLength;
 			if (c.queue.length == 0) c.queueTotalSize = 0.0;
 			var req = shiftDefaultReadRequest(r);
-			Promises.resolve(req.promise, iterResult(makeUint8Array(entry.buffer, entry.byteOffset, entry.byteLength), false));
+			fulfillReadChunk(req, makeUint8Array(entry.buffer, entry.byteOffset, entry.byteLength));
 			if (c.closeRequested && c.queue.length == 0) {
 				c.pullAlgorithm = null;
 				c.cancelAlgorithm = null;
@@ -1262,7 +1327,7 @@ class Streams {
 		if (desc.readerType == READER_DEFAULT) {
 			var r:JsReadableDefaultReader = cast s.reader;
 			var req = shiftDefaultReadRequest(r);
-			Promises.resolve(req.promise, iterResult(filledView, done));
+			if (done) fulfillReadClose(req) else fulfillReadChunk(req, filledView);
 		} else if (desc.readerType == READER_BYOB) {
 			var r:JsReadableBYOBReader = cast s.reader;
 			var req = shiftBYOBReadIntoRequest(r);
@@ -1296,34 +1361,43 @@ class Streams {
 		if (s.state == R_CLOSED) {
 			if (first.readerType == READER_NONE) {
 				c.pendingPullIntos.shift();
-			} else {
-				while (s.reader != null && Std.isOfType(s.reader, JsReadableBYOBReader)) {
+			}
+			while (c.pendingPullIntos.length > 0) {
+				var d = c.pendingPullIntos.shift();
+				if (d.readerType == READER_BYOB && s.reader != null && Std.isOfType(s.reader, JsReadableBYOBReader)) {
 					var r:JsReadableBYOBReader = cast s.reader;
-					if (r.readIntoHead >= r.readIntoRequests.length || c.pendingPullIntos.length == 0) break;
-					var d = c.pendingPullIntos.shift();
-					byteCommitPullInto(s, d);
+					if (r.readIntoHead < r.readIntoRequests.length) byteCommitPullInto(s, d);
 				}
 			}
 			return;
 		}
+		first.buffer = transferBuffer(first.buffer);
 		first.bytesFilled += bytesWritten;
 		if (first.readerType == READER_NONE) {
 			c.pendingPullIntos.shift();
-			byteEnqueueClonedToQueueFront(c, first.buffer, first.byteOffset, first.bytesFilled);
-			byteProcessPullIntoDescriptorsUsingQueue(c);
+			c.queue.unshift(new ByteQueueEntry(first.buffer, first.byteOffset, first.bytesFilled));
+			c.queueTotalSize += first.bytesFilled;
+			if (s.reader != null && Std.isOfType(s.reader, JsReadableDefaultReader)) {
+				var r:JsReadableDefaultReader = cast s.reader;
+				byteProcessReadRequestsUsingQueue(c, r);
+				if (r.readHead >= r.readRequests.length) c.pendingPullIntos = [];
+			} else {
+				byteProcessPullIntoDescriptorsUsingQueue(c);
+			}
 			byteCallPullIfNeeded(c);
 			return;
 		}
-		if (first.bytesFilled < first.minimumFill) return;
-		c.pendingPullIntos.shift();
-		var remainderSize = first.bytesFilled % first.elementSize;
-		if (remainderSize > 0) {
-			var end = first.byteOffset + first.bytesFilled;
-			byteEnqueueClonedToQueueFront(c, first.buffer, end - remainderSize, remainderSize);
+		if (first.bytesFilled >= first.minimumFill) {
+			c.pendingPullIntos.shift();
+			var remainderSize = first.bytesFilled % first.elementSize;
+			if (remainderSize > 0) {
+				var end = first.byteOffset + first.bytesFilled;
+				byteEnqueueClonedToQueueFront(c, first.buffer, end - remainderSize, remainderSize);
+			}
+			first.bytesFilled -= remainderSize;
+			byteCommitPullInto(s, first);
+			byteProcessPullIntoDescriptorsUsingQueue(c);
 		}
-		first.bytesFilled -= remainderSize;
-		byteCommitPullInto(s, first);
-		byteProcessPullIntoDescriptorsUsingQueue(c);
 		byteCallPullIfNeeded(c);
 	}
 
@@ -1378,6 +1452,15 @@ class Streams {
 			return;
 		}
 		c.pulling = true;
+		if (c.autoAllocateChunkSize > 0 && c.pendingPullIntos.length == 0) {
+			if (Buffers.BufferProto == null) Builtins.installBuffers();
+			var ab = new JsBuffer(Buffers.BufferProto, Bytes.alloc(c.autoAllocateChunkSize), c.autoAllocateChunkSize, false);
+			var s = c.stream;
+			var hasDefaultRead = s.reader != null && Std.isOfType(s.reader, JsReadableDefaultReader)
+				&& (cast s.reader : JsReadableDefaultReader).readHead < (cast s.reader : JsReadableDefaultReader).readRequests.length;
+			c.pendingPullIntos.push(new PullIntoDescriptor(ab, c.autoAllocateChunkSize, 0, c.autoAllocateChunkSize, 1, 1, TypedArrays.UINT8,
+				hasDefaultRead ? READER_DEFAULT : READER_NONE));
+		}
 		var p = c.pullAlgorithm != null ? c.pullAlgorithm() : resolved(undef());
 		upon(p, _ -> {
 			c.pulling = false;
@@ -1400,7 +1483,7 @@ class Streams {
 			var r:JsReadableDefaultReader = cast reader;
 			while (r.readHead < r.readRequests.length) {
 				var req = shiftDefaultReadRequest(r);
-				Promises.resolve(req.promise, iterResult(undef(), true));
+				fulfillReadClose(req);
 			}
 		}
 	}
@@ -1417,7 +1500,7 @@ class Streams {
 			var r:JsReadableDefaultReader = cast reader;
 			while (r.readHead < r.readRequests.length) {
 				var req = shiftDefaultReadRequest(r);
-				Promises.reject(req.promise, e);
+				fulfillReadError(req, e);
 			}
 		} else if (Std.isOfType(reader, JsReadableBYOBReader)) {
 			var r:JsReadableBYOBReader = cast reader;
@@ -1433,6 +1516,13 @@ class Streams {
 		if (s.state == R_CLOSED) return resolved(undef());
 		if (s.state == R_ERRORED) return rejected(s.storedError);
 		readableClose(s);
+		if (s.reader != null && Std.isOfType(s.reader, JsReadableBYOBReader)) {
+			var r:JsReadableBYOBReader = cast s.reader;
+			while (r.readIntoHead < r.readIntoRequests.length) {
+				var req = shiftBYOBReadIntoRequest(r);
+				Promises.resolve(req.promise, iterResult(undef(), true));
+			}
+		}
 		var cancelP:JsPromise;
 		if (s.defaultController != null) {
 			var c = s.defaultController;
@@ -1501,6 +1591,74 @@ class Streams {
 		return req;
 	}
 
+	static function fulfillReadChunk(req:ReadRequest, chunk:Dynamic):Void {
+		if (req.promise != null) Promises.resolve(req.promise, iterResult(chunk, false))
+		else if (req.onChunk != null) req.onChunk(chunk);
+	}
+
+	static function fulfillReadClose(req:ReadRequest):Void {
+		if (req.promise != null) Promises.resolve(req.promise, iterResult(undef(), true))
+		else if (req.onClose != null) req.onClose();
+	}
+
+	static function fulfillReadError(req:ReadRequest, e:Dynamic):Void {
+		if (req.promise != null) Promises.reject(req.promise, e)
+		else if (req.onError != null) req.onError(e);
+	}
+
+	static function defaultReaderReadInternal(
+		r:JsReadableDefaultReader,
+		onChunk:Dynamic->Void,
+		onClose:Void->Void,
+		onError:Dynamic->Void
+	):Void {
+		var s = r.stream;
+		s.disturbed = true;
+		if (s.state == R_CLOSED) {
+			onClose();
+			return;
+		}
+		if (s.state == R_ERRORED) {
+			onError(s.storedError);
+			return;
+		}
+		if (s.defaultController != null) {
+			var c = s.defaultController;
+			if (!c.queue.isEmpty()) {
+				var chunk = c.queue.dequeue();
+				if (c.closeRequested && c.queue.isEmpty()) {
+					c.pullAlgorithm = null;
+					c.cancelAlgorithm = null;
+					readableClose(s);
+				} else {
+					defaultCallPullIfNeeded(c);
+				}
+				onChunk(chunk);
+			} else {
+				r.readRequests.push(new ReadRequest(null, onChunk, onClose, onError));
+				defaultCallPullIfNeeded(c);
+			}
+		} else {
+			var c = s.byteController;
+			if (c.queueTotalSize > 0) {
+				var entry = c.queue.shift();
+				c.queueTotalSize -= entry.byteLength;
+				if (c.queue.length == 0) c.queueTotalSize = 0.0;
+				if (c.closeRequested && c.queue.length == 0) {
+					c.pullAlgorithm = null;
+					c.cancelAlgorithm = null;
+					readableClose(s);
+				} else {
+					byteCallPullIfNeeded(c);
+				}
+				onChunk(makeUint8Array(entry.buffer, entry.byteOffset, entry.byteLength));
+			} else {
+				r.readRequests.push(new ReadRequest(null, onChunk, onClose, onError));
+				byteCallPullIfNeeded(c);
+			}
+		}
+	}
+
 	static function defaultReaderRead(r:JsReadableDefaultReader):JsPromise {
 		var s = r.stream;
 		s.disturbed = true;
@@ -1538,11 +1696,6 @@ class Streams {
 				}
 				Promises.resolve(p, iterResult(makeUint8Array(entry.buffer, entry.byteOffset, entry.byteLength), false));
 			} else {
-				if (c.autoAllocateChunkSize > 0) {
-					if (Buffers.BufferProto == null) Builtins.installBuffers();
-					var ab = new JsBuffer(Buffers.BufferProto, Bytes.alloc(c.autoAllocateChunkSize), c.autoAllocateChunkSize, false);
-					c.pendingPullIntos.push(new PullIntoDescriptor(ab, c.autoAllocateChunkSize, 0, c.autoAllocateChunkSize, 1, 1, TypedArrays.UINT8, READER_DEFAULT));
-				}
 				r.readRequests.push(new ReadRequest(p));
 				byteCallPullIfNeeded(c);
 			}
@@ -1625,10 +1778,14 @@ class Streams {
 
 	static function defaultReaderReleaseLock(r:JsReadableDefaultReader):Void {
 		if (r.stream == null) return;
+		var s = r.stream;
 		var e = typeErr("Reader lock was released");
 		while (r.readHead < r.readRequests.length) {
 			var req = shiftDefaultReadRequest(r);
-			Promises.reject(req.promise, e);
+			fulfillReadError(req, e);
+		}
+		if (s.byteController != null) {
+			for (d in s.byteController.pendingPullIntos) d.readerType = READER_NONE;
 		}
 		releaseReaderGeneric(r);
 	}
@@ -1650,14 +1807,20 @@ class Streams {
 	// ---- ReadableStream.from(iterable) ----
 
 	static function readableStreamFromIterable(asyncIterable:Dynamic):JsReadableStream {
+		if (!isObject(asyncIterable)) return error("TypeError", "ReadableStream.from requires an object");
 		var iter:Dynamic;
-		var asyncMethod = asyncIterable == null || same(asyncIterable, undef()) ? undef() : getKey(asyncIterable, Symbols.asyncIterator, asyncIterable);
+		var isSync = false;
+		var asyncMethod = getKey(asyncIterable, Symbols.asyncIterator, asyncIterable);
 		if (!same(asyncMethod, undef()) && asyncMethod != null) {
 			if (!isCallable(asyncMethod)) return error("TypeError", "Symbol.asyncIterator is not a function");
 			iter = call(asyncMethod, asyncIterable, []);
 			if (!isObject(iter)) return error("TypeError", "Async iterator is not an object");
 		} else {
-			iter = iterator(asyncIterable);
+			isSync = true;
+			var syncMethod = getKey(asyncIterable, Symbols.iterator, asyncIterable);
+			if (!isCallable(syncMethod)) return error("TypeError", "Symbol.iterator is not a function");
+			iter = call(syncMethod, asyncIterable, []);
+			if (!isObject(iter)) return error("TypeError", "Iterator is not an object");
 		}
 		var nextMethod = getNamed(iter, "next");
 		if (!isCallable(nextMethod)) return error("TypeError", "Iterator next is not a function");
@@ -1670,15 +1833,53 @@ class Streams {
 			},
 			() -> {
 				var nextP = promiseCall(nextMethod, iter, []);
-				return transformP(nextP, res -> {
-					if (!isObject(res)) throw typeErr("Iterator result is not an object");
-					if (Seed.truth(getNamed(res, "done"))) {
-						defaultControllerClose(ctrl);
-					} else {
-						defaultControllerEnqueue(ctrl, getNamed(res, "value"));
+				var p = newPromise();
+				upon(nextP, res -> {
+					if (!isObject(res)) {
+						Promises.reject(p, typeErr("Iterator result is not an object"));
+						return;
 					}
-					return undef();
-				}, null);
+					var done:Bool;
+					try done = Seed.truth(getNamed(res, "done")) catch (e:Dynamic) {
+						Promises.reject(p, e);
+						return;
+					}
+					if (done) {
+						defaultControllerClose(ctrl);
+						Promises.resolve(p, undef());
+						return;
+					}
+					var val:Dynamic;
+					try val = getNamed(res, "value") catch (e:Dynamic) {
+						Promises.reject(p, e);
+						return;
+					}
+					if (isSync) {
+						upon(resolved(val), awaited -> {
+							try {
+								defaultControllerEnqueue(ctrl, awaited);
+								Promises.resolve(p, undef());
+							} catch (e:Dynamic) {
+								Promises.reject(p, e);
+							}
+						}, e -> {
+							// Async-from-sync iterator closes the underlying sync iterator on rejected value.
+							try {
+								var retFn = getNamed(iter, "return");
+								if (isCallable(retFn)) call(retFn, iter, []);
+							} catch (_:Dynamic) {}
+							Promises.reject(p, e);
+						});
+					} else {
+						try {
+							defaultControllerEnqueue(ctrl, val);
+							Promises.resolve(p, undef());
+						} catch (e:Dynamic) {
+							Promises.reject(p, e);
+						}
+					}
+				}, e -> Promises.reject(p, e));
+				return p;
 			},
 			reason -> {
 				var retMethod:Dynamic;
@@ -1698,8 +1899,8 @@ class Streams {
 	// ---- ReadableStream.prototype.tee() ----
 
 	static function readableTee(s:JsReadableStream):Array<JsReadableStream> {
+		if (s.byteController != null) return readableByteTee(s);
 		var reader = acquireDefaultReader(s);
-		var isByte = s.byteController != null;
 		var reading = false;
 		var readAgain = false;
 		var canceled1 = false;
@@ -1710,38 +1911,30 @@ class Streams {
 		var ctrl1:JsReadableDefaultController = null;
 		var ctrl2:JsReadableDefaultController = null;
 
-		function cloneChunk(chunk:Dynamic):Dynamic {
-			if (!isByte || !Std.isOfType(chunk, JsTypedArray)) return chunk;
-			var ta:JsTypedArray = chunk;
-			var byteLen = ta.length() * TypedArrays.WIDTHS[ta.kind];
-			var buf = cloneBytes(ta.buffer.data, ta.offset, byteLen);
-			return makeUint8Array(buf, 0, byteLen);
-		}
-
 		function pullAlgorithm():JsPromise {
 			if (reading) {
 				readAgain = true;
 				return resolved(undef());
 			}
 			reading = true;
-			upon(defaultReaderRead(reader), res -> {
-				reading = false;
-				var done = Seed.truth(getNamed(res, "done"));
-				if (done) {
+			defaultReaderReadInternal(reader, value -> {
+				upon(resolved(undef()), _ -> {
+					reading = false;
+					readAgain = false;
+					if (!canceled1) defaultControllerEnqueue(ctrl1, value);
+					if (!canceled2) defaultControllerEnqueue(ctrl2, value);
+					if (readAgain) {
+						pullAlgorithm();
+					}
+				}, null);
+			}, () -> {
+				upon(resolved(undef()), _ -> {
+					reading = false;
+					readAgain = false;
 					if (!canceled1) defaultControllerClose(ctrl1);
 					if (!canceled2) defaultControllerClose(ctrl2);
 					if (!canceled1 || !canceled2) Promises.resolve(cancelPromise, undef());
-					return;
-				}
-				var value = getNamed(res, "value");
-				var value1 = value;
-				var value2 = (!canceled1 && !canceled2) ? cloneChunk(value) : value;
-				if (!canceled1) defaultControllerEnqueue(ctrl1, value1);
-				if (!canceled2) defaultControllerEnqueue(ctrl2, value2);
-				if (readAgain) {
-					readAgain = false;
-					pullAlgorithm();
-				}
+				}, null);
 			}, e -> {
 				reading = false;
 				if (!canceled1) defaultControllerError(ctrl1, e);
@@ -1786,6 +1979,216 @@ class Streams {
 			if (!canceled1 || !canceled2) Promises.resolve(cancelPromise, undef());
 		});
 
+		return [branch1, branch2];
+	}
+
+	static function createReadableByte(pullAlgo:Void->JsPromise, cancelAlgo:Dynamic->JsPromise):JsReadableStream {
+		var s = new JsReadableStream(ReadableProto);
+		var c = new JsReadableByteController(ByteControllerProto);
+		c.stream = s;
+		c.strategyHWM = 0.0;
+		c.started = true;
+		c.pullAlgorithm = pullAlgo;
+		c.cancelAlgorithm = cancelAlgo;
+		s.byteController = c;
+		return s;
+	}
+
+	static function readableByteTee(s:JsReadableStream):Array<JsReadableStream> {
+		var reader:JsReaderBase = acquireDefaultReader(s);
+		var reading = false;
+		var readAgainForBranch1 = false;
+		var readAgainForBranch2 = false;
+		var canceled1 = false;
+		var canceled2 = false;
+		var reason1:Dynamic = undef();
+		var reason2:Dynamic = undef();
+		var cancelPromise = newPromise();
+		var branch1:JsReadableStream = null;
+		var branch2:JsReadableStream = null;
+		var ctrl1:JsReadableByteController = null;
+		var ctrl2:JsReadableByteController = null;
+
+		function cloneChunkView(v:Dynamic):JsTypedArray {
+			var buf = viewBuffer(v);
+			var off = viewByteOffset(v);
+			var len = viewByteLength(v);
+			return makeUint8Array(cloneBytes(buf.data, off, len), 0, len);
+		}
+
+		function forwardReaderError(thisReader:JsReaderBase):Void {
+			upon(thisReader.closedPromise, null, e -> {
+				if (thisReader != reader) return;
+				byteControllerError(ctrl1, e);
+				byteControllerError(ctrl2, e);
+				if (!canceled1 || !canceled2) Promises.resolve(cancelPromise, undef());
+			});
+		}
+
+		var pull1Algorithm:Void->JsPromise = null;
+		var pull2Algorithm:Void->JsPromise = null;
+
+		function pullWithDefaultReader():Void {
+			if (Std.isOfType(reader, JsReadableBYOBReader)) {
+				byobReaderReleaseLock(cast reader);
+				reader = acquireDefaultReader(s);
+				forwardReaderError(reader);
+			}
+			upon(defaultReaderRead(cast reader), res -> {
+				readAgainForBranch1 = false;
+				readAgainForBranch2 = false;
+				var done = Seed.truth(getNamed(res, "done"));
+				if (done) {
+					if (!canceled1) {
+						try byteControllerClose(ctrl1) catch (_:Dynamic) {}
+						if (ctrl1.pendingPullIntos.length > 0) byteControllerRespondInternal(ctrl1, 0);
+					}
+					if (!canceled2) {
+						try byteControllerClose(ctrl2) catch (_:Dynamic) {}
+						if (ctrl2.pendingPullIntos.length > 0) byteControllerRespondInternal(ctrl2, 0);
+					}
+					if (!canceled1 || !canceled2) Promises.resolve(cancelPromise, undef());
+					reading = false;
+					return;
+				}
+				var value = getNamed(res, "value");
+				var value1:Dynamic = value;
+				var value2:Dynamic = value;
+				if (!canceled1 && !canceled2) {
+					try {
+						value2 = cloneChunkView(value);
+					} catch (e:Dynamic) {
+						byteControllerError(ctrl1, e);
+						byteControllerError(ctrl2, e);
+						upon(readableCancel(s, e), _ -> Promises.resolve(cancelPromise, undef()), err -> Promises.reject(cancelPromise, err));
+						reading = false;
+						return;
+					}
+				}
+				if (!canceled1) byteControllerEnqueue(ctrl1, value1);
+				if (!canceled2) byteControllerEnqueue(ctrl2, value2);
+				reading = false;
+				if (readAgainForBranch1) pull1Algorithm()
+				else if (readAgainForBranch2) pull2Algorithm();
+			}, _ -> {
+				reading = false;
+			});
+		}
+
+		function pullWithBYOBReader(view:JsTypedArray, forBranch2:Bool):Void {
+			if (Std.isOfType(reader, JsReadableDefaultReader)) {
+				defaultReaderReleaseLock(cast reader);
+				reader = acquireBYOBReader(s);
+				forwardReaderError(reader);
+			}
+			var byobCtrl = forBranch2 ? ctrl2 : ctrl1;
+			var otherCtrl = forBranch2 ? ctrl1 : ctrl2;
+			upon(byobReaderRead(cast reader, view, 1), res -> {
+				readAgainForBranch1 = false;
+				readAgainForBranch2 = false;
+				var byobCanceled = forBranch2 ? canceled2 : canceled1;
+				var otherCanceled = forBranch2 ? canceled1 : canceled2;
+				var done = Seed.truth(getNamed(res, "done"));
+				var value = getNamed(res, "value");
+				if (done) {
+					if (!byobCanceled) {
+						try byteControllerClose(byobCtrl) catch (_:Dynamic) {}
+					}
+					if (!otherCanceled) {
+						try byteControllerClose(otherCtrl) catch (_:Dynamic) {}
+					}
+					if (value != null && !same(value, undef())) {
+						if (!byobCanceled && byobCtrl.pendingPullIntos.length > 0) {
+							byobCtrl.pendingPullIntos[0].buffer = transferBuffer(viewBuffer(value));
+							byteControllerRespondInternal(byobCtrl, 0);
+						}
+						if (!otherCanceled && otherCtrl.pendingPullIntos.length > 0) {
+							byteControllerRespondInternal(otherCtrl, 0);
+						}
+					}
+					if (!byobCanceled || !otherCanceled) Promises.resolve(cancelPromise, undef());
+					reading = false;
+					return;
+				}
+				var clonedChunk:Dynamic = null;
+				if (!otherCanceled) {
+					try {
+						clonedChunk = cloneChunkView(value);
+					} catch (e:Dynamic) {
+						byteControllerError(ctrl1, e);
+						byteControllerError(ctrl2, e);
+						upon(readableCancel(s, e), _ -> Promises.resolve(cancelPromise, undef()), err -> Promises.reject(cancelPromise, err));
+						reading = false;
+						return;
+					}
+				}
+				if (!byobCanceled) {
+					if (byobCtrl.pendingPullIntos.length > 0) {
+						var vLen = viewByteLength(value);
+						var first = byobCtrl.pendingPullIntos[0];
+						first.buffer = transferBuffer(viewBuffer(value));
+						byteControllerRespondInternal(byobCtrl, vLen);
+					} else {
+						byteControllerEnqueue(byobCtrl, value);
+					}
+				}
+				if (!otherCanceled) byteControllerEnqueue(otherCtrl, clonedChunk);
+				reading = false;
+				if (readAgainForBranch1) pull1Algorithm()
+				else if (readAgainForBranch2) pull2Algorithm();
+			}, _ -> {
+				reading = false;
+			});
+		}
+
+		pull1Algorithm = () -> {
+			if (reading) {
+				readAgainForBranch1 = true;
+				return resolved(undef());
+			}
+			reading = true;
+			var req = byteControllerGetBYOBRequest(ctrl1);
+			if (req == null) pullWithDefaultReader() else pullWithBYOBReader((cast req : JsBYOBRequest).view, false);
+			return resolved(undef());
+		};
+
+		pull2Algorithm = () -> {
+			if (reading) {
+				readAgainForBranch2 = true;
+				return resolved(undef());
+			}
+			reading = true;
+			var req = byteControllerGetBYOBRequest(ctrl2);
+			if (req == null) pullWithDefaultReader() else pullWithBYOBReader((cast req : JsBYOBRequest).view, true);
+			return resolved(undef());
+		};
+
+		function cancel1(reason:Dynamic):JsPromise {
+			canceled1 = true;
+			reason1 = reason;
+			if (canceled2) {
+				var p = readableCancel(s, array([reason1, reason2]));
+				upon(p, _ -> Promises.resolve(cancelPromise, undef()), e -> Promises.reject(cancelPromise, e));
+			}
+			return cancelPromise;
+		}
+
+		function cancel2(reason:Dynamic):JsPromise {
+			canceled2 = true;
+			reason2 = reason;
+			if (canceled1) {
+				var p = readableCancel(s, array([reason1, reason2]));
+				upon(p, _ -> Promises.resolve(cancelPromise, undef()), e -> Promises.reject(cancelPromise, e));
+			}
+			return cancelPromise;
+		}
+
+		branch1 = createReadableByte(pull1Algorithm, cancel1);
+		ctrl1 = branch1.byteController;
+		branch2 = createReadableByte(pull2Algorithm, cancel2);
+		ctrl2 = branch2.byteController;
+
+		forwardReaderError(reader);
 		return [branch1, branch2];
 	}
 
@@ -1844,14 +2247,21 @@ class Streams {
 		if (signal != null) {
 			function onAbort():Void {
 				var err = abortReasonOf(signal);
-				var actions:Array<Void->JsPromise> = [];
-				if (!preventAbort) {
-					actions.push(() -> dest.state == W_WRITABLE ? writableAbort(dest, err) : resolved(undef()));
+				function runAbort():Void {
+					var actions:Array<Void->JsPromise> = [];
+					if (!preventAbort) {
+						actions.push(() -> dest.state == W_WRITABLE ? writableAbort(dest, err) : resolved(undef()));
+					}
+					if (!preventCancel) {
+						actions.push(() -> source.state == R_READABLE ? readableCancel(source, err) : resolved(undef()));
+					}
+					shutdownWithAction(() -> waitAll([for (a in actions) a()]), true, err);
 				}
-				if (!preventCancel) {
-					actions.push(() -> source.state == R_READABLE ? readableCancel(source, err) : resolved(undef()));
+				if (!preventAbort && !dest.controller.started) {
+					upon(resolved(undef()), _ -> runAbort(), null);
+				} else {
+					runAbort();
 				}
-				shutdownWithAction(() -> waitAll([for (a in actions) a()]), true, err);
 			}
 			if (signal.aborted) {
 				onAbort();
@@ -1909,19 +2319,18 @@ class Streams {
 		function pump():Void {
 			if (shuttingDown) return;
 			if (checkDestClosing()) return;
-			upon(writer.readyPromise, _ -> {
+			function doRead():Void {
 				if (shuttingDown) return;
 				if (checkDestClosing()) return;
+				if (source.state == R_CLOSED) {
+					if (!preventClose) shutdownWithAction(() -> writerCloseWithErrorPropagation(writer), false, undef())
+					else shutdown(false, undef());
+					return;
+				}
 				readInFlight = true;
-				upon(defaultReaderRead(reader), res -> {
+				defaultReaderReadInternal(reader, chunk -> {
 					readInFlight = false;
 					if (shuttingDown) return;
-					if (Seed.truth(getNamed(res, "done"))) {
-						if (!preventClose) shutdownWithAction(() -> writerCloseWithErrorPropagation(writer), false, undef())
-						else shutdown(false, undef());
-						return;
-					}
-					var chunk = getNamed(res, "value");
 					currentWrite = writerWrite(writer, chunk);
 					markHandled(currentWrite);
 					if (source.state == R_CLOSED) {
@@ -1929,11 +2338,17 @@ class Streams {
 						else shutdown(false, undef());
 						return;
 					}
-					pump();
+					upon(resolved(undef()), _ -> pump(), null);
+				}, () -> {
+					readInFlight = false;
+					if (shuttingDown) return;
+					if (!preventClose) shutdownWithAction(() -> writerCloseWithErrorPropagation(writer), false, undef())
+					else shutdown(false, undef());
 				}, _ -> {
 					readInFlight = false;
 				});
-			}, _ -> {});
+			}
+			if (writer.readyPromise.state == 1) doRead() else upon(writer.readyPromise, _ -> doRead(), _ -> {});
 		}
 
 		pump();
@@ -2102,7 +2517,13 @@ class Streams {
 		ctrl.abortAlgorithm = abortFn;
 		stream.controller = ctrl;
 		writableUpdateBackpressure(stream, (hwm - ctrl.queue.totalSize) <= 0);
-		var startP = startFn != null ? startFn(ctrl) : resolved(undef());
+		var startP:JsPromise;
+		if (startFn != null) {
+			startP = newPromise();
+			Promises.resolve(startP, startFn(ctrl));
+		} else {
+			startP = resolved(undef());
+		}
 		upon(startP, _ -> {
 			ctrl.started = true;
 			writableAdvanceQueueIfNeeded(ctrl);
@@ -2336,6 +2757,7 @@ class Streams {
 			upon(p, _ -> {
 				var req = s.inFlightCloseRequest;
 				s.inFlightCloseRequest = null;
+				if (req != null) Promises.resolve(req, undef());
 				if (s.state == W_ERRORING) {
 					s.storedError = undef();
 					if (s.pendingAbortRequest != null) {
@@ -2344,7 +2766,6 @@ class Streams {
 					}
 				}
 				s.state = W_CLOSED;
-				if (req != null) Promises.resolve(req, undef());
 				if (s.writer != null) Promises.resolve(s.writer.closedPromise, undef());
 			}, e -> {
 				var req = s.inFlightCloseRequest;
@@ -2488,7 +2909,7 @@ class Streams {
 			}
 		};
 		ctrl.flushAlgorithm = flushFn != null ? () -> flushFn(ctrl) : () -> resolved(undef());
-		ctrl.cancelAlgorithm = cancelFn != null ? reason -> cancelFn(reason) : _ -> resolved(undef());
+		ctrl.cancelAlgorithm = cancelFn != null ? reason -> cancelFn(reason) : null;
 
 		ts.writable = createWritable(
 			_ -> startPromise,
@@ -2636,7 +3057,13 @@ class Streams {
 		c.transformAlgorithm = null;
 		c.flushAlgorithm = null;
 		c.cancelAlgorithm = null;
-		var p = cancelFn != null ? cancelFn(reason) : resolved(undef());
+		var p:JsPromise;
+		if (cancelFn != null) {
+			p = newPromise();
+			Promises.resolve(p, cancelFn(reason));
+		} else {
+			p = resolved(undef());
+		}
 		upon(p, _ -> {
 			if (ts.writable.state == W_ERRORED) {
 				Promises.reject(c.finishPromise, ts.writable.storedError);
@@ -2706,6 +3133,11 @@ class Streams {
 					}
 					return resolved(undef());
 				} catch (e:CompressionError) {
+					if (decomp.pendingOutput != null && decomp.pendingOutput.length > 0) {
+						var po = decomp.pendingOutput;
+						decomp.pendingOutput = null;
+						transformEnqueue(ctrl, TypedArrays.ofBytes(po));
+					}
 					return rejected(typeErr(e.message));
 				} catch (e:Dynamic) {
 					return rejected(e);
@@ -2809,6 +3241,192 @@ class Streams {
 		Builtins.getter(TextDecoderStreamProto, "writable", t -> checkGenericTransform(t, TextDecoderStreamProto).transform.writable);
 	}
 
+	// ---- Transferable Streams (WHATWG Streams §8.4 Cross-Realm Transform) ----
+
+	static function packAndPostMessage(port:Port, type:String, value:Dynamic):Void {
+		var msg = new JsObject(Builtins.ObjectProto);
+		msg.setOwn("type", type, 0);
+		msg.setOwn("value", value, 0);
+		Messages.post(port, msg);
+	}
+
+	static function packAndPostMessageHandlingError(port:Port, type:String, value:Dynamic):Void {
+		try {
+			packAndPostMessage(port, type, value);
+		} catch (e:Dynamic) {
+			try packAndPostMessage(port, "error", e) catch (_:Dynamic) {}
+			throw e;
+		}
+	}
+
+	static function setupCrossRealmTransformReadable(port:Port):JsReadableStream {
+		var controller:JsReadableDefaultController = null;
+		port.onDeliver = (ev) -> {
+			var data = ev.data;
+			var type:String = getNamed(data, "type");
+			var value = getNamed(data, "value");
+			if (type == "chunk") {
+				if (controller != null && defaultCanCloseOrEnqueue(controller))
+					defaultControllerEnqueue(controller, value);
+			} else if (type == "close") {
+				if (controller != null && defaultCanCloseOrEnqueue(controller))
+					defaultControllerClose(controller);
+				Messages.close(port);
+			} else if (type == "error") {
+				if (controller != null) defaultControllerError(controller, value);
+				Messages.close(port);
+			}
+		};
+		Messages.start(port);
+		return createReadableDefault(c -> {
+			controller = c;
+			return resolved(undef());
+		}, () -> {
+			packAndPostMessage(port, "pull", undef());
+			return resolved(undef());
+		}, reason -> {
+			try {
+				packAndPostMessageHandlingError(port, "error", reason);
+			} catch (e:Dynamic) {
+				Messages.close(port);
+				return rejected(e);
+			}
+			Messages.close(port);
+			return resolved(undef());
+		}, 0.0, _ -> 1.0);
+	}
+
+	static function setupCrossRealmTransformWritable(port:Port):JsWritableStream {
+		var backpressurePromise:Null<JsPromise> = newPromise();
+		var controller:JsWritableController = null;
+		port.onDeliver = (ev) -> {
+			var data = ev.data;
+			var type:String = getNamed(data, "type");
+			var value = getNamed(data, "value");
+			if (type == "pull") {
+				if (backpressurePromise != null) {
+					Promises.resolve(backpressurePromise, undef());
+					backpressurePromise = null;
+				}
+			} else if (type == "error") {
+				if (controller != null) writableControllerErrorIfNeeded(controller, value);
+				if (backpressurePromise != null) {
+					Promises.resolve(backpressurePromise, undef());
+					backpressurePromise = null;
+				}
+				Messages.close(port);
+			}
+		};
+		Messages.start(port);
+		return createWritable(c -> {
+			controller = c;
+			return resolved(undef());
+		}, chunk -> {
+			if (backpressurePromise == null) backpressurePromise = resolved(undef());
+			var bp = backpressurePromise;
+			return transformP(bp, _ -> {
+				backpressurePromise = newPromise();
+				try {
+					packAndPostMessageHandlingError(port, "chunk", chunk);
+					return undef();
+				} catch (e:Dynamic) {
+					Messages.close(port);
+					throw e;
+				}
+			}, null);
+		}, () -> {
+			packAndPostMessage(port, "close", undef());
+			Messages.close(port);
+			return resolved(undef());
+		}, reason -> {
+			try {
+				packAndPostMessageHandlingError(port, "error", reason);
+			} catch (e:Dynamic) {
+				Messages.close(port);
+				return rejected(e);
+			}
+			Messages.close(port);
+			return resolved(undef());
+		}, 1.0, _ -> 1.0);
+	}
+
+	static function setupTransferableStreams():Void {
+		if (transferHooksInstalled) return;
+		transferHooksInstalled = true;
+
+		Messages.hostCloneHooks.push((v, seen, transferMap) -> {
+			if (Std.isOfType(v, JsReadableStream) || Std.isOfType(v, JsWritableStream) || Std.isOfType(v, JsTransformStream)) {
+				if (transferMap != null && transferMap.exists(v)) return transferMap.get(v);
+				throw Bind.wrap(new DOMException("The object could not be cloned.", "DataCloneError"));
+			}
+			return undef();
+		});
+
+		Messages.hostTransferHooks.push((item, transferMap, sourcePort, portsOut) -> {
+			var owner = Messages.currentOwner != null ? Messages.currentOwner() : null;
+			if (Std.isOfType(item, JsReadableStream)) {
+				var rs:JsReadableStream = cast item;
+				if (rs.reader != null)
+					throw Bind.wrap(new DOMException("Cannot transfer a locked ReadableStream.", "DataCloneError"));
+				for (k in transferMap.keys()) {
+					if (Std.isOfType(k, JsTransformStream) && (cast k : JsTransformStream).readable == rs)
+						throw Bind.wrap(new DOMException("Cannot transfer a ReadableStream that is already being transferred with its TransformStream.", "DataCloneError"));
+				}
+				var ch = new Channel();
+				if (owner != null) ch.port1.isOwnerClosed = owner.isClosed;
+				var newReadable = setupCrossRealmTransformReadable(ch.port2);
+				transferMap.set(item, newReadable);
+				return () -> {
+					var w = setupCrossRealmTransformWritable(ch.port1);
+					var p = readablePipeTo(rs, w, false, false, false, null);
+					markHandled(p);
+				};
+			}
+			if (Std.isOfType(item, JsWritableStream)) {
+				var ws:JsWritableStream = cast item;
+				if (ws.writer != null)
+					throw Bind.wrap(new DOMException("Cannot transfer a locked WritableStream.", "DataCloneError"));
+				for (k in transferMap.keys()) {
+					if (Std.isOfType(k, JsTransformStream) && (cast k : JsTransformStream).writable == ws)
+						throw Bind.wrap(new DOMException("Cannot transfer a WritableStream that is already being transferred with its TransformStream.", "DataCloneError"));
+				}
+				var ch = new Channel();
+				if (owner != null) ch.port1.isOwnerClosed = owner.isClosed;
+				var newWritable = setupCrossRealmTransformWritable(ch.port2);
+				transferMap.set(item, newWritable);
+				return () -> {
+					var r = setupCrossRealmTransformReadable(ch.port1);
+					var p = readablePipeTo(r, ws, false, false, false, null);
+					markHandled(p);
+				};
+			}
+			if (Std.isOfType(item, JsTransformStream)) {
+				var ts:JsTransformStream = cast item;
+				if (ts.readable.reader != null || ts.writable.writer != null || transferMap.exists(ts.readable) || transferMap.exists(ts.writable))
+					throw Bind.wrap(new DOMException("Cannot transfer a locked TransformStream.", "DataCloneError"));
+				var chR = new Channel();
+				var chW = new Channel();
+				if (owner != null) {
+					chR.port1.isOwnerClosed = owner.isClosed;
+					chW.port1.isOwnerClosed = owner.isClosed;
+				}
+				var newTs = new JsTransformStream(TransformProto);
+				newTs.readable = setupCrossRealmTransformReadable(chR.port2);
+				newTs.writable = setupCrossRealmTransformWritable(chW.port2);
+				transferMap.set(item, newTs);
+				return () -> {
+					var wForR = setupCrossRealmTransformWritable(chR.port1);
+					var p1 = readablePipeTo(ts.readable, wForR, false, false, false, null);
+					markHandled(p1);
+					var rForW = setupCrossRealmTransformReadable(chW.port1);
+					var p2 = readablePipeTo(rForW, ts.writable, false, false, false, null);
+					markHandled(p2);
+				};
+			}
+			return null;
+		});
+	}
+
 	static function checkGenericTransform(t:Dynamic, expectedProto:JsObject):JsGenericTransform {
 		if (!Std.isOfType(t, JsGenericTransform)) return error("TypeError", "Illegal invocation");
 		var p = (t : JsObject).proto;
@@ -2901,6 +3519,26 @@ class Streams {
 			}
 		}
 		return s;
+	}
+
+	public static function createTextStream(text:String):Dynamic {
+		if (ReadableProto == null) Builtins.installStreams();
+		var sent = false;
+		var ctrl:JsReadableDefaultController = null;
+		return createReadableDefault(c -> {
+			ctrl = c;
+			return resolved(undef());
+		}, () -> {
+			if (!sent) {
+				sent = true;
+				if (text.length > 0 && ctrl.stream.state == R_READABLE) defaultControllerEnqueue(ctrl, text);
+				if (ctrl.stream.state == R_READABLE) defaultControllerClose(ctrl);
+			}
+			return resolved(undef());
+		}, _ -> {
+			sent = true;
+			return resolved(undef());
+		}, 1.0, _ -> 1.0);
 	}
 
 	public static function createUsedBytesStream():Dynamic {

@@ -15,12 +15,64 @@ class ObjectUrl {
 
 	public static function revoke(url:String):Void {
 		if (url == null || url == "") return;
-		store.remove(stripFragment(url));
+		store.remove(url);
 	}
 
 	public static function resolve(url:String):Null<Blob> {
 		if (url == null || url == "") return null;
 		return store.get(stripFragment(url));
+	}
+
+	// WHATWG Fetch §2.2: parse a single range header value (allowWhitespace = true).
+	// Returns inclusive {start, end} byte offsets, or null if invalid/unsatisfiable.
+	public static function parseSingleRange(headerValue:String, fullLength:Int):Null<{start:Int, end:Int}> {
+		if (headerValue == null || !StringTools.startsWith(headerValue, "bytes")) return null;
+		var len = headerValue.length;
+		var pos = 5;
+		while (pos < len && isHttpTabOrSpace(StringTools.fastCodeAt(headerValue, pos))) pos++;
+		if (pos >= len || StringTools.fastCodeAt(headerValue, pos) != '='.code) return null;
+		pos++;
+		while (pos < len && isHttpTabOrSpace(StringTools.fastCodeAt(headerValue, pos))) pos++;
+		var startBegin = pos;
+		while (pos < len && isAsciiDigit(StringTools.fastCodeAt(headerValue, pos))) pos++;
+		var startStr = headerValue.substr(startBegin, pos - startBegin);
+		while (pos < len && isHttpTabOrSpace(StringTools.fastCodeAt(headerValue, pos))) pos++;
+		if (pos >= len || StringTools.fastCodeAt(headerValue, pos) != '-'.code) return null;
+		pos++;
+		while (pos < len && isHttpTabOrSpace(StringTools.fastCodeAt(headerValue, pos))) pos++;
+		var endBegin = pos;
+		while (pos < len && isAsciiDigit(StringTools.fastCodeAt(headerValue, pos))) pos++;
+		var endStr = headerValue.substr(endBegin, pos - endBegin);
+		if (pos != len) return null;
+		if (startStr.length == 0 && endStr.length == 0) return null;
+
+		var fullF:Float = fullLength;
+		if (startStr.length == 0) {
+			var suffix = parseDigitsFloat(endStr);
+			if (suffix <= 0 || fullLength <= 0) return null;
+			var s = fullF > suffix ? Std.int(fullF - suffix) : 0;
+			return {start: s, end: fullLength - 1};
+		}
+		var sF = parseDigitsFloat(startStr);
+		if (sF >= fullF) return null;
+		var s = Std.int(sF);
+		if (endStr.length == 0) return {start: s, end: fullLength - 1};
+		var eF = parseDigitsFloat(endStr);
+		if (eF < sF) return null;
+		var e = eF >= fullF ? fullLength - 1 : Std.int(eF);
+		return {start: s, end: e};
+	}
+
+	static inline function isHttpTabOrSpace(c:Int):Bool
+		return c == 0x09 || c == 0x20;
+
+	static inline function isAsciiDigit(c:Int):Bool
+		return c >= '0'.code && c <= '9'.code;
+
+	static function parseDigitsFloat(s:String):Float {
+		var n = 0.0;
+		for (i in 0...s.length) n = n * 10.0 + (StringTools.fastCodeAt(s, i) - '0'.code);
+		return n;
 	}
 
 	@:noCompletion public static function clear():Void

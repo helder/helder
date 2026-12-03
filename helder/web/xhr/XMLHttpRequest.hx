@@ -15,9 +15,16 @@ import helder.engine.dom.EventTarget;
 import helder.engine.dom.ParseError;
 import helder.web.async.http.Client;
 import helder.core.url.Url;
+import helder.web.encoding.Encodings;
+import helder.web.encoding.TextDecoder;
+import helder.web.fetch.BodyCodec;
+import helder.web.fetch.Fetch;
 import helder.web.fetch.Headers;
 import helder.web.fetch.Request;
 import helder.web.fetch.Response;
+import helder.web.file.Blob;
+import helder.web.file.MimeType;
+import helder.web.file.ObjectUrl;
 
 private typedef HttpResult = {
 	final status:Int;
@@ -26,6 +33,13 @@ private typedef HttpResult = {
 	final headers:Headers;
 	final body:Bytes;
 	final contentLength:Null<Int>;
+}
+
+private typedef BuiltReqHeaders = {
+	final wire:Array<Array<String>>;
+	final corsCheck:Headers;
+	final userAgent:String;
+	final referer:Null<String>;
 }
 
 // The XMLHttpRequest Standard (xhr.spec.whatwg.org, 4), routed through
@@ -73,10 +87,10 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 	var timedOutFlag:Bool = false;
 	var requestMethod:String = "GET";
 	var requestUrl:Null<Url> = null;
+	var requestBlobEntry:Null<Blob> = null;
 	var authorHeaders:Array<Array<String>> = [];
 	var responseHeaders:Null<Headers> = null;
-	var overrideMime:Null<String> = null;
-	var overrideCharset:Null<String> = null;
+	var overrideMimeObj:Null<MimeType> = null;
 	var parsedDocument:Null<Document> = null;
 	var documentAttempted:Bool = false;
 	var generation:Int = 0;
@@ -154,6 +168,7 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		synchronousFlag = !async;
 		requestMethod = normalizedMethod;
 		requestUrl = parsed;
+		requestBlobEntry = parsed.scheme == "blob" ? ObjectUrl.resolve(parsed.href(true)) : null;
 		authorHeaders = [];
 		resetResponse();
 
@@ -190,14 +205,8 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 	public function overrideMimeType(mime:String):Void {
 		if (readyState == LOADING || readyState == DONE)
 			throw XhrError.invalidState("Failed to execute 'overrideMimeType' on 'XMLHttpRequest': XMLHttpRequest cannot be in LOADING or DONE state.");
-		var parsed = parseMimeType(mime);
-		if (parsed == null) {
-			overrideMime = "application/octet-stream";
-			overrideCharset = null;
-		} else {
-			overrideMime = parsed.essence;
-			overrideCharset = parsed.charset;
-		}
+		var parsed = MimeType.parse(mime);
+		overrideMimeObj = parsed != null ? parsed : MimeType.parse("application/octet-stream");
 	}
 
 	public function getResponseHeader(name:String):Null<String> {
@@ -220,7 +229,7 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			combined.set(k, cur == null ? pair[1] : cur + ", " + pair[1]);
 		}
 		var names = [for (k in combined.keys()) k];
-		names.sort(Reflect.compare);
+		names.sort(compareAsciiUpper);
 		var buf = new StringBuf();
 		for (n in names) {
 			buf.add(n);
@@ -229,6 +238,18 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			buf.add("\r\n");
 		}
 		return buf.toString();
+	}
+
+	static function compareAsciiUpper(a:String, b:String):Int {
+		var n = a.length < b.length ? a.length : b.length;
+		for (i in 0...n) {
+			var ca = a.charCodeAt(i);
+			var cb = b.charCodeAt(i);
+			if (ca >= 0x61 && ca <= 0x7A) ca -= 32;
+			if (cb >= 0x61 && cb <= 0x7A) cb -= 32;
+			if (ca != cb) return ca < cb ? -1 : 1;
+		}
+		return a.length - b.length;
 	}
 
 	public function send(?body:Bytes, ?bodyContentType:String, isStringBody = false):Void {
@@ -240,18 +261,24 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			throw XhrError.invalidState("Failed to execute 'send' on 'XMLHttpRequest': Request URL is not set.");
 
 		var reqBody:Null<Bytes> = (requestMethod == "GET" || requestMethod == "HEAD") ? null : (body == null ? null : Request.copyBytes(body));
-		var reqHeaders = buildRequestHeaders(url, reqBody, bodyContentType, isStringBody);
+		var built = buildRequestHeaders(url, reqBody, bodyContentType, isStringBody);
+
+		var baseStr = baseUrl ?? ((windowContext || script != null) && resolveBaseUrl != null ? resolveBaseUrl() : null);
+		var baseParsed = baseStr != null && baseStr != "" ? Url.parse(baseStr) : null;
+		var clientOrigin = (baseParsed != null && (baseParsed.scheme == "http" || baseParsed.scheme == "https")) ? baseParsed.origin() : null;
 
 		var hasBody = reqBody != null;
 		var uploadTotal:Float = reqBody != null ? reqBody.length : 0.0;
 		uploadCompleteFlag = !hasBody;
 		uploadListenerFlag = upload.hasAnyListeners();
+		var forcePreflight = hasBody && uploadListenerFlag;
+		var creds = withCredentials;
 		timedOutFlag = false;
 		sendFlag = true;
 		var gen = ++generation;
 
 		if (synchronousFlag) {
-			sendSync(gen, requestMethod, url, reqHeaders, reqBody);
+			sendSync(gen, requestMethod, url, built, reqBody, clientOrigin, creds, forcePreflight);
 			return;
 		}
 
@@ -272,11 +299,14 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 
 		var method = requestMethod;
 		var customCa = ca;
+		var blobSnap = requestBlobEntry;
 		var task = Async.launch(_ -> {
 			if (url.scheme == "data") {
 				fetchData(method, url);
+			} else if (url.scheme == "blob") {
+				fetchBlob(method, url, blobSnap, built.wire);
 			} else if (url.scheme == "http" || url.scheme == "https") {
-				runHttp(method, url, reqHeaders, reqBody, customCa);
+				runHttp(method, url, built, reqBody, customCa, clientOrigin, creds, forcePreflight);
 			} else {
 				throw XhrError.network('Unsupported URL scheme: ${url.scheme}:');
 			}
@@ -349,13 +379,13 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		var mime = finalMimeEssence();
 		if (mime == "text/html") {
 			if (responseType == "") return null;
-			var doc = DomParser.parse(decodeResponseText(bytes));
+			var doc = DomParser.parse(decodeResponseText(bytes, true));
 			if (responseURL != "") doc.url = responseURL;
 			return parsedDocument = doc;
 		}
 		if (mime == "" || mime == "text/xml" || mime == "application/xml" || StringTools.endsWith(mime, "+xml")) {
 			var errors:Array<ParseError> = [];
-			var doc = DomParser.parseXml(decodeResponseText(bytes), errors);
+			var doc = DomParser.parseXml(decodeResponseText(bytes, true), errors);
 			if (errors.length > 0 || doc.documentElement == null) return null;
 			if (responseURL != "") doc.url = responseURL;
 			return parsedDocument = doc;
@@ -376,53 +406,50 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		return try Json.parse(raw) catch (_:Dynamic) null;
 	}
 
-	// Returns the final MIME type essence (for Blob / Document handling).
+	// Returns the serialized final MIME type (WHATWG XHR §4.7.7).
 	@:noCompletion public function finalMimeType():String {
-		if (overrideMime != null) return overrideMime;
+		if (overrideMimeObj != null) return overrideMimeObj.serialize();
 		if (responseHeaders != null) {
-			var ct = responseHeaders.get("content-type");
-			if (ct != null) {
-				var parsed = parseMimeType(ct);
-				if (parsed != null) return parsed.essence;
-			}
+			var extracted = BodyCodec.extractMimeType(responseHeaders);
+			if (extracted != null) return extracted.serialize();
 		}
-		return "";
+		return "text/xml";
 	}
 
 	function finalMimeEssence():String {
-		if (overrideMime != null) return overrideMime;
+		if (overrideMimeObj != null) return overrideMimeObj.essence;
 		if (responseHeaders != null) {
-			var ct = responseHeaders.get("content-type");
-			if (ct != null) {
-				var parsed = parseMimeType(ct);
-				if (parsed != null) return parsed.essence;
-			}
+			var extracted = BodyCodec.extractMimeType(responseHeaders);
+			if (extracted != null) return extracted.essence;
 		}
 		return "text/xml";
 	}
 
 	function finalCharset():Null<String> {
-		if (overrideCharset != null) return overrideCharset;
+		if (overrideMimeObj != null) {
+			var cs = overrideMimeObj.parameters.get("charset");
+			if (cs != null) return cs;
+		}
 		if (responseHeaders != null) {
-			var ct = responseHeaders.get("content-type");
-			if (ct != null) {
-				var parsed = parseMimeType(ct);
-				if (parsed != null && parsed.charset != null) return parsed.charset;
-			}
+			var extracted = BodyCodec.extractMimeType(responseHeaders);
+			if (extracted != null) return extracted.parameters.get("charset");
 		}
 		return null;
 	}
 
-	function sendSync(gen:Int, method:String, url:Url, reqHeaders:Array<Array<String>>, reqBody:Null<Bytes>):Void {
+	function sendSync(gen:Int, method:String, url:Url, built:BuiltReqHeaders, reqBody:Null<Bytes>, clientOrigin:Null<String>, creds:Bool,
+			forcePreflight:Bool):Void {
 		var result:Null<HttpResult> = null;
 		var failed = false;
 		try {
 			if (url.scheme == "data") {
 				result = fetchData(method, url);
+			} else if (url.scheme == "blob") {
+				result = fetchBlob(method, url, requestBlobEntry, built.wire);
 			} else if (url.scheme == "http" || url.scheme == "https") {
 				#if (hxmc.target != "wasm32-wasi")
 				var customCa = ca;
-				result = Async.run(_ -> runHttp(method, url, reqHeaders, reqBody, customCa));
+				result = Async.run(_ -> runHttp(method, url, built, reqBody, customCa, clientOrigin, creds, forcePreflight));
 				#else
 				failed = true;
 				#end
@@ -592,13 +619,16 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		target.dispatch(e);
 	}
 
-	function buildRequestHeaders(url:Url, body:Null<Bytes>, bodyContentType:Null<String>, isStringBody:Bool):Array<Array<String>> {
+	function buildRequestHeaders(url:Url, body:Null<Bytes>, bodyContentType:Null<String>, isStringBody:Bool):BuiltReqHeaders {
 		var out:Array<Array<String>> = [];
+		var corsCheck = new Headers();
 		var hasContentType = false;
 		var hasAuthorization = false;
 		var hasAccept = false;
 		var hasAcceptLanguage = false;
 		var hasReferer = false;
+		var userAgent:Null<String> = null;
+		var referer:Null<String> = null;
 		for (pair in authorHeaders) {
 			var k = pair[0];
 			var v = pair[1];
@@ -614,41 +644,92 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 				hasAcceptLanguage = true;
 			} else if (kl == "referer") {
 				hasReferer = true;
+				referer = v;
+			} else if (kl == "user-agent") {
+				userAgent = v;
 			}
 			out.push([k, v]);
+			corsCheck.appendUnchecked(k, v);
 		}
-		if (body != null && bodyContentType != null && !hasContentType)
+		if (body != null && bodyContentType != null && !hasContentType) {
 			out.push(["Content-Type", bodyContentType]);
+			corsCheck.appendUnchecked("Content-Type", bodyContentType);
+		}
 		if (!hasAccept)
 			out.push(["Accept", "*/*"]);
 		if (!hasAcceptLanguage)
 			out.push(["Accept-Language", "en-US,en;q=0.9"]);
+		if (userAgent == null) {
+			userAgent = "Mozilla/5.0 (helder)";
+			out.push(["User-Agent", userAgent]);
+		}
 		if (!hasReferer) {
 			var baseStr = baseUrl ?? (resolveBaseUrl != null ? resolveBaseUrl() : null);
-			if (baseStr != null && (StringTools.startsWith(baseStr, "http://") || StringTools.startsWith(baseStr, "https://")))
-				out.push(["Referer", stripFragment(baseStr)]);
+			if (baseStr != null && (StringTools.startsWith(baseStr, "http://") || StringTools.startsWith(baseStr, "https://"))) {
+				referer = stripFragment(baseStr);
+				out.push(["Referer", referer]);
+			}
 		}
 		if (!hasAuthorization && url.hasCredentials()) {
 			var creds = percentDecodeString(url.username) + ":" + percentDecodeString(url.password);
 			out.push(["Authorization", "Basic " + Base64.encode(Bytes.ofString(creds))]);
 		}
-		return out;
+		return {
+			wire: out,
+			corsCheck: corsCheck,
+			userAgent: userAgent,
+			referer: referer,
+		};
 	}
 
-	@:coroutine static function runHttp(method:String, initialUrl:Url, reqHeaders:Array<Array<String>>, body:Null<Bytes>, ca:Null<String>):HttpResult {
+	@:coroutine static function runHttp(method:String, initialUrl:Url, built:BuiltReqHeaders, body:Null<Bytes>, ca:Null<String>,
+			clientOrigin:Null<String>, withCredentials:Bool, forcePreflight:Bool):HttpResult {
 		var curMethod = method;
 		var curBody = body;
-		var headers = [for (p in reqHeaders) [p[0], p[1]]];
+		var headers = [for (p in built.wire) [p[0], p[1]]];
+		var corsCheck = built.corsCheck.clone(None);
 		var current = initialUrl;
-		var currentUrl = current.href(true);
 		var redirectCount = 0;
+		var taintedOrigin = false;
+		var corsMode = false;
+		var credsMode = withCredentials ? "include" : "same-origin";
 
 		while (true) {
+			var isCrossOrigin = clientOrigin != null && current.origin() != clientOrigin;
+			if (isCrossOrigin) corsMode = true;
+
+			var effectiveOrigin = taintedOrigin ? "null" : (clientOrigin ?? "null");
+			var hopHeaders = [for (p in headers) [p[0], p[1]]];
+			if (clientOrigin != null && (isCrossOrigin || corsMode || (curMethod != "GET" && curMethod != "HEAD"))) {
+				var setOrig = false;
+				for (p in hopHeaders) {
+					if (p[0].toLowerCase() == "origin") {
+						p[1] = effectiveOrigin;
+						setOrig = true;
+						break;
+					}
+				}
+				if (!setOrig) hopHeaders.push(["Origin", effectiveOrigin]);
+			}
+
 			// Strip userinfo from the wire URL (already placed in Authorization header if any).
 			var wireUrl = stripCredentials(current).href(true);
+
+			// WHATWG Fetch §4.9 / XHR §4.7.5: CORS preflight on cross-origin requests.
+			if (isCrossOrigin) {
+				var unsafeHeaders = Fetch.collectCorsUnsafeHeaderNames(corsCheck);
+				var needsPreflight = forcePreflight
+					|| !Fetch.isCorsSafelistedMethod(curMethod)
+					|| unsafeHeaders.length > 0
+					|| Fetch.exceedsCorsSafelistValueLimit(corsCheck);
+				if (needsPreflight) {
+					Fetch.runCorsPreflight(wireUrl, curMethod, unsafeHeaders, effectiveOrigin, built.referer, credsMode, ca, built.userAgent, "XHR");
+				}
+			}
+
 			var reply = Client.request(wireUrl, {
 				method: curMethod,
-				headerList: headers,
+				headerList: hopHeaders,
 				body: curBody,
 				followRedirects: false,
 				ca: ca,
@@ -663,6 +744,11 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 				}
 			}
 
+			// CORS check on cross-origin responses before redirect processing.
+			if (corsMode && isCrossOrigin) {
+				Fetch.checkCorsResponse(reply, effectiveOrigin, credsMode);
+			}
+
 			if (Response.isRedirectStatus(reply.status)) {
 				var location = reply.header("location");
 				if (location != null) {
@@ -672,11 +758,17 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 					var next = Url.parse(location, current);
 					if (next == null || (next.scheme != "http" && next.scheme != "https"))
 						throw XhrError.network('Invalid redirect location: $location');
+					if (corsMode && next.hasCredentials())
+						throw XhrError.network('Cross-origin redirect to URL with credentials is forbidden');
 					if (next.origin() != current.origin()) {
+						if (isCrossOrigin) taintedOrigin = true;
 						headers = headers.filter(p -> {
 							var k = p[0].toLowerCase();
 							k != "authorization" && k != "proxy-authorization" && k != "cookie";
 						});
+						corsCheck.deleteUnchecked("authorization");
+						corsCheck.deleteUnchecked("proxy-authorization");
+						corsCheck.deleteUnchecked("cookie");
 					}
 					if (((reply.status == 301 || reply.status == 302) && curMethod == "POST")
 						|| (reply.status == 303 && curMethod != "GET" && curMethod != "HEAD")) {
@@ -686,14 +778,18 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 							var k = p[0].toLowerCase();
 							k != "content-encoding" && k != "content-language" && k != "content-location" && k != "content-type" && k != "content-length";
 						});
+						corsCheck.deleteUnchecked("content-encoding");
+						corsCheck.deleteUnchecked("content-language");
+						corsCheck.deleteUnchecked("content-location");
+						corsCheck.deleteUnchecked("content-type");
+						corsCheck.deleteUnchecked("content-length");
 					}
 					current = next;
-					currentUrl = current.href(true);
 					continue;
 				}
 			}
 
-			var resHeaders = Headers.fromPairs(reply.headerList, Immutable);
+			var resHeaders = corsMode ? Fetch.filterCorsResponseHeaders(reply.headerList, credsMode) : Headers.fromPairs(reply.headerList, Immutable);
 			var finalUrl = reply.url != "" ? stripFragment(reply.url) : stripCredentials(current).href(true);
 			var resBody = (curMethod == "HEAD" || Response.isNullBodyStatus(reply.status)) ? Bytes.alloc(0) : reply.body;
 			var clHeader = resHeaders.get("content-length");
@@ -765,7 +861,59 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 		};
 	}
 
-	function decodeResponseText(bytes:Bytes):String {
+	static function fetchBlob(method:String, parsed:Url, blobSnap:Null<Blob>, reqHeaders:Array<Array<String>>):HttpResult {
+		if (method != "GET")
+			throw XhrError.network('Blob URL fetch only supports GET, got $method');
+		var full = parsed.href(true);
+		var blob = blobSnap != null ? blobSnap : ObjectUrl.resolve(full);
+		if (blob == null) throw XhrError.network('Blob URL not found: $full');
+
+		var ct = MimeType.parse(blob.type) != null ? blob.type : "";
+		var fullLength = blob.size;
+		var rangeVal:Null<String> = null;
+		for (pair in reqHeaders) {
+			if (pair[0].toLowerCase() == "range") {
+				rangeVal = rangeVal == null ? pair[1] : rangeVal + ", " + pair[1];
+			}
+		}
+		if (rangeVal != null) {
+			var parsedRange = ObjectUrl.parseSingleRange(rangeVal, fullLength);
+			if (parsedRange == null)
+				throw XhrError.network('Invalid or unsatisfiable Range header: $rangeVal');
+			var sliceLen = parsedRange.end - parsedRange.start + 1;
+			var sliced = Bytes.alloc(sliceLen);
+			if (sliceLen > 0) sliced.blit(0, blob.data, parsedRange.start, sliceLen);
+			var headers = Headers.fromPairs([
+				["content-length", Std.string(sliceLen)],
+				["content-type", ct],
+				["content-range", 'bytes ${parsedRange.start}-${parsedRange.end}/$fullLength'],
+			], Immutable);
+			return {
+				status: 206,
+				statusText: "Partial Content",
+				url: full,
+				headers: headers,
+				body: sliced,
+				contentLength: sliceLen,
+			};
+		}
+
+		var bytes = blob.copyBytes();
+		var headers = Headers.fromPairs([
+			["content-length", Std.string(fullLength)],
+			["content-type", ct],
+		], Immutable);
+		return {
+			status: 200,
+			statusText: "OK",
+			url: full,
+			headers: headers,
+			body: bytes,
+			contentLength: fullLength,
+		};
+	}
+
+	function decodeResponseText(bytes:Bytes, forDocument = false):String {
 		// BOM sniffing takes precedence per WHATWG Encoding / XHR spec.
 		if (bytes.length >= 3 && bytes.get(0) == 0xEF && bytes.get(1) == 0xBB && bytes.get(2) == 0xBF)
 			return decodeUtf8Lossy(bytes, 3);
@@ -775,17 +923,67 @@ class XMLHttpRequest extends XMLHttpRequestEventTarget {
 			return decodeUtf16(bytes, 2, false);
 		var cs = finalCharset();
 		if (cs != null) {
-			switch cs.toLowerCase() {
-				case "utf-16" | "utf-16le" | "ucs-2" | "iso-10646-ucs-2":
-					return decodeUtf16(bytes, 0, true);
-				case "utf-16be":
-					return decodeUtf16(bytes, 0, false);
-				case "windows-1252" | "iso-8859-1" | "latin1" | "l1" | "cp819" | "ibm819" | "ascii" | "us-ascii":
-					return decodeWin1252(bytes);
-				case _:
+			var enc = Encodings.fromLabel(cs);
+			if (enc != null)
+				return TextDecoder.forEncoding(enc, false, true).decode(bytes);
+		}
+		var mime = finalMimeEssence();
+		if (forDocument && (mime == "text/xml" || mime == "application/xml" || StringTools.endsWith(mime, "+xml"))) {
+			var xmlLabel = sniffXmlEncoding(bytes);
+			if (xmlLabel != null) {
+				var enc = Encodings.fromLabel(xmlLabel);
+				if (enc != null)
+					return TextDecoder.forEncoding(enc, false, true).decode(bytes);
+			}
+		} else if (forDocument && mime == "text/html") {
+			var htmlLabel = sniffHtmlMetaCharset(bytes);
+			if (htmlLabel != null) {
+				var enc = Encodings.fromLabel(htmlLabel);
+				if (enc != null)
+					return TextDecoder.forEncoding(enc, false, true).decode(bytes);
 			}
 		}
 		return decodeUtf8Lossy(bytes, 0);
+	}
+
+	static function sniffXmlEncoding(bytes:Bytes):Null<String> {
+		var limit = bytes.length < 512 ? bytes.length : 512;
+		if (limit < 6) return null;
+		var buf = new StringBuf();
+		for (i in 0...limit) {
+			var b = bytes.get(i);
+			buf.addChar(b < 0x80 ? b : 0x20);
+		}
+		var head = buf.toString();
+		if (!StringTools.startsWith(head, "<?xml")) return null;
+		var end = head.indexOf("?>");
+		if (end < 0) return null;
+		var decl = head.substr(5, end - 5);
+		var re = ~/\bencoding\s*=\s*(?:"([^"]+)"|'([^']+)')/;
+		if (re.match(decl)) {
+			var g1 = re.matched(1);
+			return g1 != null && g1.length > 0 ? g1 : re.matched(2);
+		}
+		return null;
+	}
+
+	static function sniffHtmlMetaCharset(bytes:Bytes):Null<String> {
+		var limit = bytes.length < 1024 ? bytes.length : 1024;
+		var buf = new StringBuf();
+		for (i in 0...limit) {
+			var b = bytes.get(i);
+			buf.addChar(b < 0x80 ? b : 0x20);
+		}
+		var head = buf.toString();
+		var re1 = ~/<meta\b[^>]*\bcharset\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>;]+))/i;
+		if (re1.match(head)) {
+			var g1 = re1.matched(1);
+			if (g1 != null && g1.length > 0) return g1;
+			var g2 = re1.matched(2);
+			if (g2 != null && g2.length > 0) return g2;
+			return re1.matched(3);
+		}
+		return null;
 	}
 
 	static function decodeUtf8Lossy(bytes:Bytes, start:Int):String {

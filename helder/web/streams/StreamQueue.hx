@@ -31,13 +31,12 @@ class StreamQueue<T> {
 		var s = sizes[i];
 		items[i] = null;
 		totalSize -= s;
+		if (totalSize < 0.0) totalSize = 0.0;
 		if (head >= items.length) {
 			head = 0;
 			items.resize(0);
 			sizes.resize(0);
-			totalSize = 0.0;
 		} else {
-			if (totalSize < 0.0) totalSize = 0.0;
 			if (head > 64 && (head << 1) >= items.length) compact();
 		}
 		return v;

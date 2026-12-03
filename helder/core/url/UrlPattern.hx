@@ -115,7 +115,7 @@ class UrlPattern {
 		var hostIsIpv6 = hostnamePatternIsIpv6(processed.hostname ?? "*");
 		var hostnameComp = Component.compile(processed.hostname ?? "*", hostIsIpv6 ? canonicalizeIpv6Hostname : canonicalizeHostname, ".", ".", false);
 
-		var portComp = Component.compile(processed.port ?? "*", (s) -> canonicalizePort(s, processed.protocol), "", "", false);
+		var portComp = Component.compile(processed.port ?? "*", (s) -> canonicalizePort(s, null), "", "", false);
 
 		var pathnameComp = special
 			? Component.compile(processed.pathname ?? "*", canonicalizePathname, "/", "/", ignoreCase)
@@ -132,6 +132,26 @@ class UrlPattern {
 
 	public function testInit(init:UrlPatternInit):Bool
 		return execInit(init) != null;
+
+	function getComponent(name:String):Component {
+		return switch name {
+			case "protocol": protocolComp;
+			case "username": usernameComp;
+			case "password": passwordComp;
+			case "hostname": hostnameComp;
+			case "port": portComp;
+			case "pathname": pathnameComp;
+			case "search": searchComp;
+			case "hash": hashComp;
+			case _: throw new UrlPatternError("Invalid component name: '" + name + "'");
+		};
+	}
+
+	public static function compareComponent(component:String, left:UrlPattern, right:UrlPattern):Int
+		return Component.compare(left.getComponent(component), right.getComponent(component));
+
+	public function generate(component:String, groups:Map<String, String>):String
+		return getComponent(component).generate(groups);
 
 	public function execString(input:String, ?baseURL:String):Null<UrlPatternResult> {
 		var base:Null<Url> = null;
@@ -291,7 +311,7 @@ class UrlPattern {
 			}
 			if (isPattern) res.pathname = p;
 			else {
-				var special = res.protocol != null && Url.SPECIAL.exists(res.protocol.toLowerCase());
+				var special = res.protocol == null || res.protocol == "" || Url.SPECIAL.exists(res.protocol.toLowerCase());
 				res.pathname = special ? canonicalizePathname(p) : canonicalizeOpaquePathname(p);
 			}
 		}
@@ -332,9 +352,11 @@ class UrlPattern {
 
 	static function canonicalizeHostname(value:String):String {
 		if (value == "") return "";
-		var h = Hosts.parse(value, false);
-		if (h == null) throw new UrlPatternError("Invalid hostname: '" + value + "'");
-		return h;
+		var dummy = Url.parse("http://dummy.invalid/");
+		if (dummy == null) return value;
+		dummy.host = null;
+		if (!dummy.set(value, Hostname) || dummy.host == null) throw new UrlPatternError("Invalid hostname: '" + value + "'");
+		return dummy.host;
 	}
 
 	static function canonicalizeIpv6Hostname(value:String):String {
@@ -350,18 +372,12 @@ class UrlPattern {
 
 	static function canonicalizePort(value:String, protocol:Null<String>):String {
 		if (value == "") return "";
-		var n = 0;
-		for (i in 0...value.length) {
-			var c = value.charCodeAt(i);
-			if (c < "0".code || c > "9".code) throw new UrlPatternError("Invalid port: '" + value + "'");
-			n = n * 10 + (c - "0".code);
-			if (n > 65535) throw new UrlPatternError("Invalid port: '" + value + "'");
-		}
-		if (protocol != null) {
-			var defPort = defaultPortForProtocol(protocol);
-			if (defPort != null && defPort == n) return "";
-		}
-		return Std.string(n);
+		var dummy = Url.parse("http://dummy.invalid/");
+		if (dummy == null) return value;
+		dummy.scheme = (protocol != null && protocol != "") ? protocol.toLowerCase() : "dummy";
+		dummy.port = null;
+		if (!dummy.set(value, Port)) throw new UrlPatternError("Invalid port: '" + value + "'");
+		return dummy.port == null ? "" : Std.string(dummy.port);
 	}
 
 	static function canonicalizePathname(value:String):String {
@@ -424,11 +440,38 @@ private typedef Token = {
 }
 
 private class Tokenizer {
-	static inline function isIdentStart(c:Int):Bool
-		return c >= "a".code && c <= "z".code || c >= "A".code && c <= "Z".code || c == "_".code || c == "$".code || c >= 0x80;
+	static function isIdentStart(cp:Int):Bool {
+		if (cp >= "a".code && cp <= "z".code || cp >= "A".code && cp <= "Z".code || cp == "_".code || cp == "$".code) return true;
+		if (cp < 0x80) return false;
+		// Reject surrogates, C1 controls, whitespace/punctuation, emojis/symbols
+		if (cp >= 0xD800 && cp <= 0xDFFF) return false;
+		if (cp <= 0xA9 || cp == 0xAB || cp == 0xAC || cp == 0xAD || cp == 0xAE || cp == 0xAF) return false;
+		if (cp >= 0xB0 && cp <= 0xB4 || cp >= 0xB6 && cp <= 0xB9 || cp >= 0xBB && cp <= 0xBF || cp == 0xD7 || cp == 0xF7) return false;
+		if (cp >= 0x2000 && cp <= 0x2BFF) return cp == 0x2102 || cp == 0x2107 || (cp >= 0x210A && cp <= 0x2113) || cp == 0x2115 || (cp >= 0x2118 && cp <= 0x211D) || cp == 0x2124 || cp == 0x2126 || cp == 0x2128 || (cp >= 0x212A && cp <= 0x2139) || (cp >= 0x213C && cp <= 0x213F) || (cp >= 0x2145 && cp <= 0x2149) || cp == 0x214E || (cp >= 0x2160 && cp <= 0x2188);
+		if (cp >= 0x1F000 && cp <= 0x1FFFF) return false;
+		if (cp >= 0x2E00 && cp <= 0x2E7F) return false;
+		if (cp >= 0x3000 && cp <= 0x3004) return false;
+		if (cp >= 0xFE00 && cp <= 0xFEFF) return false;
+		if (cp >= 0xFFF0 && cp <= 0xFFFF) return false;
+		return true;
+	}
 
-	static inline function isIdentPart(c:Int):Bool
-		return isIdentStart(c) || c >= "0".code && c <= "9".code;
+	public static function isIdentPart(cp:Int):Bool {
+		if (isIdentStart(cp)) return true;
+		if (cp >= "0".code && cp <= "9".code) return true;
+		if (cp == 0x200C || cp == 0x200D) return true;
+		if (cp >= 0x0300 && cp <= 0x036F) return true;
+		return false;
+	}
+
+	static function readCp(s:String, i:Int, n:Int):{cp:Int, len:Int} {
+		var c = StringTools.fastCodeAt(s, i);
+		if (c >= 0xD800 && c <= 0xDBFF && i + 1 < n) {
+			var lo = StringTools.fastCodeAt(s, i + 1);
+			if (lo >= 0xDC00 && lo <= 0xDFFF) return {cp: 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00), len: 2};
+		}
+		return {cp: c, len: 1};
+	}
 
 	public static function tokenize(input:String, strict:Bool):Array<Token> {
 		var tokens:Array<Token> = [];
@@ -450,9 +493,10 @@ private class Tokenizer {
 					failOrInvalid(i, "\\", "Trailing escape character in pattern");
 					i++;
 				} else {
-					var escaped = input.charAt(i + 1);
+					var nextCp = readCp(input, i + 1, n);
+					var escaped = input.substr(i + 1, nextCp.len);
 					tokens.push({kind: EscapedChar, index: i, value: escaped});
-					i += 2;
+					i += 1 + nextCp.len;
 				}
 			} else if (c == "{".code) {
 				tokens.push({kind: Open, index: i, value: "{"});
@@ -463,11 +507,21 @@ private class Tokenizer {
 			} else if (c == ":".code) {
 				var start = i;
 				var j = i + 1;
-				if (j < n && isIdentStart(StringTools.fastCodeAt(input, j))) {
-					j++;
-					while (j < n && isIdentPart(StringTools.fastCodeAt(input, j))) j++;
-					tokens.push({kind: Name, index: start, value: input.substring(start + 1, j)});
-					i = j;
+				if (j < n) {
+					var first = readCp(input, j, n);
+					if (isIdentStart(first.cp)) {
+						j += first.len;
+						while (j < n) {
+							var next = readCp(input, j, n);
+							if (!isIdentPart(next.cp)) break;
+							j += next.len;
+						}
+						tokens.push({kind: Name, index: start, value: input.substring(start + 1, j)});
+						i = j;
+					} else {
+						failOrInvalid(start, ":", "Invalid named group in pattern");
+						i++;
+					}
 				} else {
 					failOrInvalid(start, ":", "Invalid named group in pattern");
 					i++;
@@ -800,14 +854,85 @@ private typedef Part = {
 private class Component {
 	public final patternString:String;
 	public final hasRegExpGroups:Bool;
+	public final parts:Array<Part>;
+	final encode:String->String;
+	final delimiter:String;
 	final groupNames:Array<String>;
 	final matcher:MiniRegex;
 
-	function new(patternString:String, hasRegExpGroups:Bool, groupNames:Array<String>, matcher:MiniRegex) {
+	function new(patternString:String, hasRegExpGroups:Bool, parts:Array<Part>, encode:String->String, delimiter:String, groupNames:Array<String>, matcher:MiniRegex) {
 		this.patternString = patternString;
 		this.hasRegExpGroups = hasRegExpGroups;
+		this.parts = parts;
+		this.encode = encode;
+		this.delimiter = delimiter;
 		this.groupNames = groupNames;
 		this.matcher = matcher;
+	}
+
+	public function generate(groups:Map<String, String>):String {
+		var out = new StringBuf();
+		for (p in parts) {
+			if (p.modifier != None) throw new UrlPatternError("Cannot generate pattern with modifiers");
+			switch p.kind {
+				case FixedText:
+					out.add(p.value);
+				case SegmentWildcard:
+					var customName = p.name.length > 0 && !(p.name.charCodeAt(0) >= "0".code && p.name.charCodeAt(0) <= "9".code);
+					if (!customName) throw new UrlPatternError("Cannot generate unnamed group");
+					if (!groups.exists(p.name)) throw new UrlPatternError("Missing group '" + p.name + "'");
+					var raw = groups.get(p.name);
+					var encoded = encode(raw);
+					if (encoded.length == 0) throw new UrlPatternError("Empty value for group '" + p.name + "'");
+					if (delimiter != "" && encoded.indexOf(delimiter) >= 0) throw new UrlPatternError("Group value contains delimiter");
+					out.add(p.prefix);
+					out.add(encoded);
+					out.add(p.suffix);
+				case Regexp | FullWildcard:
+					throw new UrlPatternError("Cannot generate regexp or wildcard group");
+			}
+		}
+		var result = out.toString();
+		if (exec(result) == null) throw new UrlPatternError("Generated string does not match component pattern");
+		return result;
+	}
+
+	static inline function kindRank(k:PartKind):Int
+		return switch k {
+			case FixedText: 3;
+			case Regexp: 2;
+			case SegmentWildcard: 1;
+			case FullWildcard: 0;
+		};
+
+	static inline function modRank(m:Modifier):Int
+		return switch m {
+			case None: 3;
+			case OneOrMore: 2;
+			case Optional: 1;
+			case ZeroOrMore: 0;
+		};
+
+	static function cmpStr(a:String, b:String):Int
+		return a < b ? -1 : a > b ? 1 : 0;
+
+	public static function compare(a:Component, b:Component):Int {
+		var n = a.parts.length < b.parts.length ? a.parts.length : b.parts.length;
+		for (i in 0...n) {
+			var pa = a.parts[i], pb = b.parts[i];
+			var kr = kindRank(pa.kind) - kindRank(pb.kind);
+			if (kr != 0) return kr > 0 ? 1 : -1;
+			var mr = modRank(pa.modifier) - modRank(pb.modifier);
+			if (mr != 0) return mr > 0 ? 1 : -1;
+			var pr = cmpStr(pa.prefix, pb.prefix);
+			if (pr != 0) return pr;
+			var vr = cmpStr(pa.value, pb.value);
+			if (vr != 0) return vr;
+			var sr = cmpStr(pa.suffix, pb.suffix);
+			if (sr != 0) return sr;
+		}
+		if (a.parts.length != b.parts.length) return a.parts.length > b.parts.length ? 1 : -1;
+		return 0;
 	}
 
 	public function exec(input:String):Null<UrlPatternComponentResult> {
@@ -929,7 +1054,7 @@ private class Component {
 
 		var matcher = MiniRegex.compile(rx.toString(), ignoreCase);
 		var patStr = generatePatternString(parts, prefix);
-		return new Component(patStr, hasRx, names, matcher);
+		return new Component(patStr, hasRx, parts, encode, delimiter, names, matcher);
 	}
 
 	// WHATWG URLPattern §3.3: parse a pattern string
@@ -1093,11 +1218,13 @@ private class Component {
 			}
 			var customName = p.name.length > 0 && !(p.name.charCodeAt(0) >= "0".code && p.name.charCodeAt(0) <= "9".code);
 			var needsGrouping = p.suffix != "" || (p.prefix != "" && p.prefix != defaultPrefix);
-			if (!needsGrouping && customName && p.kind == SegmentWildcard && p.modifier == None && next != null && next.kind == FixedText
-				&& next.value.length > 0) {
-				var c = next.value.charCodeAt(0);
-				if (c >= "a".code && c <= "z".code || c >= "A".code && c <= "Z".code || c >= "0".code && c <= "9".code || c == "_".code || c == "$".code) {
-					needsGrouping = true;
+			if (!needsGrouping && customName && p.kind == SegmentWildcard && p.modifier == None && next != null) {
+				if (next.kind == FixedText && next.value.length > 0) {
+					var c = next.value.charCodeAt(0);
+					if (Tokenizer.isIdentPart(c)) needsGrouping = true;
+				} else if (next.kind != FixedText && next.prefix == "" && next.suffix == "") {
+					var nextCustom = next.name.length > 0 && !(next.name.charCodeAt(0) >= "0".code && next.name.charCodeAt(0) <= "9".code);
+					if (!nextCustom) needsGrouping = true;
 				}
 			}
 			if (!needsGrouping && p.prefix == "" && prev != null && prev.kind == FixedText && defaultPrefix != "" && prev.value.endsWith(defaultPrefix)) {
@@ -1121,10 +1248,18 @@ private class Component {
 					else b.add("(.*)");
 				case FixedText:
 			}
-			if (p.kind == SegmentWildcard && customName && p.suffix != "" && p.suffix.charCodeAt(0) >= "0".code && p.suffix.charCodeAt(0) <= "9".code) {
-				// handled by grouping
+			if (p.kind == SegmentWildcard && customName && p.suffix != "") {
+				var first = p.suffix.charCodeAt(0);
+				if (Tokenizer.isIdentPart(first)) {
+					b.add("\\");
+					b.add(p.suffix.charAt(0));
+					b.add(escapePattern(p.suffix.substr(1)));
+				} else {
+					b.add(escapePattern(p.suffix));
+				}
+			} else {
+				b.add(escapePattern(p.suffix));
 			}
-			b.add(escapePattern(p.suffix));
 			if (needsGrouping) b.add("}");
 			b.add(modStr(p.modifier));
 		}
@@ -1474,6 +1609,19 @@ private class RxParser {
 					var inner = parseAlt();
 					if (next() != ")".code) throw new UrlPatternError("Unclosed lookahead in pattern regexp");
 					return RLook(kind == "!".code, inner);
+				} else if (kind == "<".code) {
+					if (peek() == "=".code || peek() == "!".code) {
+						throw new UrlPatternError("Lookbehind unsupported in pattern regexp");
+					}
+					var nameLen = 0;
+					while (pos < src.length && peek() != ">".code) {
+						next();
+						nameLen++;
+					}
+					if (nameLen == 0 || next() != ">".code) throw new UrlPatternError("Invalid named group in pattern regexp");
+					var inner = parseAlt();
+					if (next() != ")".code) throw new UrlPatternError("Unclosed named group in pattern regexp");
+					return inner;
 				} else throw new UrlPatternError("Unsupported group syntax in pattern regexp");
 			}
 			var idx = groups++;
@@ -1503,18 +1651,24 @@ private class RxParser {
 			case "S".code: RClass(SPACE_RANGES, true);
 			case "b".code: RBoundary(false);
 			case "B".code: RBoundary(true);
-			case _: RChar(escapeCode(c));
+			case _: RChar(escapeCode(c, false));
 		};
 	}
 
-	function escapeCode(c:Int):Int {
+	function escapeCode(c:Int, inClass:Bool):Int {
 		return switch c {
 			case "n".code: 0x0A;
 			case "r".code: 0x0D;
 			case "t".code: 0x09;
 			case "f".code: 0x0C;
 			case "v".code: 0x0B;
-			case "0".code: 0;
+			case "0".code:
+				if (peek() >= "0".code && peek() <= "9".code) throw new UrlPatternError("Invalid octal escape in pattern regexp");
+				0;
+			case "c".code:
+				var ch = next();
+				if (ch >= "a".code && ch <= "z".code || ch >= "A".code && ch <= "Z".code) ch & 31
+				else throw new UrlPatternError("Invalid control escape in pattern regexp");
 			case "x".code: readHex(2);
 			case "u".code:
 				if (peek() == "{".code) {
@@ -1530,7 +1684,14 @@ private class RxParser {
 					if (cnt == 0 || next() != "}".code) throw new UrlPatternError("Invalid unicode escape");
 					v;
 				} else readHex(4);
-			case _: c;
+			case "^".code | "$".code | "\\".code | ".".code | "*".code | "+".code | "?".code | "(".code | ")".code | "[".code | "]".code | "{".code | "}".code
+				| "|".code | "/".code:
+				c;
+			case "-".code | "&".code | "!".code | "#".code | "%".code | ",".code | ":".code | ";".code | "<".code | "=".code | ">".code | "@".code | "`".code
+				| "~".code if (inClass):
+				c;
+			case _:
+				throw new UrlPatternError("Invalid escape '\\" + String.fromCharCode(c) + "' in pattern regexp");
 		};
 	}
 
@@ -1547,28 +1708,129 @@ private class RxParser {
 	static inline function hexVal(c:Int):Int
 		return c >= "0".code && c <= "9".code ? c - "0".code : c >= "a".code && c <= "f".code ? c - "a".code + 10 : c >= "A".code && c <= "F".code ? c - "A".code + 10 : -1;
 
-	function parseClass():RxOp {
+	static function normalizeRanges(ranges:Array<Int>):Array<Int> {
+		if (ranges.length <= 2) return ranges.copy();
+		var pairs:Array<Array<Int>> = [];
+		var i = 0;
+		while (i < ranges.length) {
+			pairs.push([ranges[i], ranges[i + 1]]);
+			i += 2;
+		}
+		pairs.sort((a, b) -> a[0] != b[0] ? (a[0] - b[0]) : (a[1] - b[1]));
+		var out:Array<Int> = [];
+		for (p in pairs) {
+			if (out.length > 0 && p[0] <= out[out.length - 1] + 1) {
+				if (p[1] > out[out.length - 1]) out[out.length - 1] = p[1];
+			} else {
+				out.push(p[0]);
+				out.push(p[1]);
+			}
+		}
+		return out;
+	}
+
+	static function invertRanges(ranges:Array<Int>):Array<Int> {
+		var norm = normalizeRanges(ranges);
+		var out:Array<Int> = [];
+		var cur = 0;
+		var i = 0;
+		while (i < norm.length) {
+			if (cur < norm[i]) {
+				out.push(cur);
+				out.push(norm[i] - 1);
+			}
+			cur = norm[i + 1] + 1;
+			i += 2;
+		}
+		if (cur <= 0x10FFFF) {
+			out.push(cur);
+			out.push(0x10FFFF);
+		}
+		return out;
+	}
+
+	static function intersectRanges(a:Array<Int>, b:Array<Int>):Array<Int> {
+		var na = normalizeRanges(a);
+		var nb = normalizeRanges(b);
+		var out:Array<Int> = [];
+		var i = 0, j = 0;
+		while (i < na.length && j < nb.length) {
+			var lo = na[i] > nb[j] ? na[i] : nb[j];
+			var hi = na[i + 1] < nb[j + 1] ? na[i + 1] : nb[j + 1];
+			if (lo <= hi) {
+				out.push(lo);
+				out.push(hi);
+			}
+			if (na[i + 1] < nb[j + 1]) i += 2 else j += 2;
+		}
+		return out;
+	}
+
+	static function subtractRanges(a:Array<Int>, b:Array<Int>):Array<Int>
+		return intersectRanges(a, invertRanges(b));
+
+	function parseClassRanges():Array<Int> {
 		var neg = false;
 		if (peek() == "^".code) {
 			neg = true;
 			pos++;
 		}
 		var ranges:Array<Int> = [];
+		var setOp = 0; // 0: union, 1: subtract (--), 2: intersect (&&)
+		var firstOperand = true;
 		while (pos < src.length && peek() != "]".code) {
-			var first = readClassAtom(ranges);
-			if (first >= 0 && peek() == "-".code && pos + 1 < src.length && src[pos + 1] != "]".code) {
+			var operand:Array<Int> = [];
+			if (peek() == "[".code) {
 				pos++;
-				var second = readClassAtom(ranges);
-				if (second < 0 || second < first) throw new UrlPatternError("Invalid character range in pattern regexp");
-				ranges.push(first);
-				ranges.push(second);
-			} else if (first >= 0) {
-				ranges.push(first);
-				ranges.push(first);
+				operand = parseClassRanges();
+			} else {
+				var first = readClassAtom(operand);
+				if (first >= 0 && peek() == "-".code && pos + 1 < src.length && src[pos + 1] != "]".code && src[pos + 1] != "-".code) {
+					pos++;
+					var second = readClassAtom(operand);
+					if (second < 0 || second < first) throw new UrlPatternError("Invalid character range in pattern regexp");
+					operand.push(first);
+					operand.push(second);
+				} else if (first >= 0) {
+					operand.push(first);
+					operand.push(first);
+				}
+			}
+			if (firstOperand) {
+				ranges = operand;
+				firstOperand = false;
+			} else if (setOp == 1) {
+				ranges = subtractRanges(ranges, operand);
+			} else if (setOp == 2) {
+				ranges = intersectRanges(ranges, operand);
+			} else {
+				for (x in operand) ranges.push(x);
+			}
+			// Check for v-flag binary set operators -- or &&
+			if (pos + 1 < src.length && src[pos] == "-".code && src[pos + 1] == "-".code) {
+				if (setOp == 2) throw new UrlPatternError("Cannot mix && and -- in character class");
+				setOp = 1;
+				pos += 2;
+			} else if (pos + 1 < src.length && src[pos] == "&".code && src[pos + 1] == "&".code) {
+				if (setOp == 1) throw new UrlPatternError("Cannot mix && and -- in character class");
+				setOp = 2;
+				pos += 2;
 			}
 		}
 		if (next() != "]".code) throw new UrlPatternError("Unclosed character class in pattern regexp");
-		return RClass(ranges, neg);
+		return neg ? invertRanges(ranges) : normalizeRanges(ranges);
+	}
+
+	function parseClass():RxOp {
+		var neg = false;
+		if (peek() == "^".code) {
+			neg = true;
+			pos++;
+		}
+		// Rewind so parseClassRanges handles negation uniformly (preserving negated flag only when outer is simple)
+		if (neg) pos--;
+		var ranges = parseClassRanges();
+		return RClass(ranges, false);
 	}
 
 	// Returns single code point, or -1 if a multi-range class (\d, \w, \s) was appended directly
@@ -1608,7 +1870,7 @@ private class RxParser {
 				case "b".code:
 					return 0x08;
 				case _:
-					return escapeCode(e);
+					return escapeCode(e, true);
 			}
 		}
 		return c;

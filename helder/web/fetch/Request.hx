@@ -8,6 +8,7 @@ import helder.web.encoding.TextDecoder;
 import helder.web.fetch.Abortable.FetchError;
 import helder.web.fetch.Headers.HeadersGuard;
 import helder.web.file.Blob;
+import helder.web.file.ObjectUrl;
 import helder.web.xhr.FormData;
 
 // Options for constructing a Request or calling Fetch.fetch.
@@ -68,6 +69,7 @@ class Request {
 	@:noCompletion public var baseUrl(default, null):Null<String>;
 	@:noCompletion var signalFactory:Null<(Null<Abortable>) -> Null<Abortable>>;
 	@:noCompletion public var ca(default, null):Null<String>;
+	@:noCompletion public var blobEntry(default, null):Null<Blob> = null;
 	@:noCompletion var data:Null<Bytes>;
 
 	public function new(input:String, ?init:RequestInit) {
@@ -129,6 +131,7 @@ class Request {
 		this.baseUrl = baseUrl;
 		this.signalFactory = sigFactory;
 		this.ca = init?.ca;
+		this.blobEntry = parsed.scheme == "blob" ? ObjectUrl.resolve(parsed.href(true)) : null;
 		this.data = data;
 		this.bodyStream = null;
 		this.hasBodyFlag = data != null || hasStream;
@@ -216,7 +219,7 @@ class Request {
 			hasBodyFlag = false;
 		}
 		var r = makeInternal(input.url, method, headers, data, input.destination, referrer, referrerPolicy, mode, credentials, cache, redirect, integrity,
-			keepalive, input.isReloadNavigation, input.isHistoryNavigation, signal, baseUrl, sigFactory, ca);
+			keepalive, input.isReloadNavigation, input.isHistoryNavigation, signal, baseUrl, sigFactory, ca, input.blobEntry);
 		r.hasBodyFlag = hasBodyFlag;
 		return r;
 	}
@@ -224,7 +227,7 @@ class Request {
 	@:noCompletion static function makeInternal(url:String, method:String, headers:Headers, data:Null<Bytes>, destination:String, referrer:String,
 			referrerPolicy:String, mode:String, credentials:String, cache:String, redirect:String, integrity:String, keepalive:Bool,
 			isReloadNavigation:Bool, isHistoryNavigation:Bool, signal:Null<Abortable>, baseUrl:Null<String>,
-			signalFactory:Null<(Null<Abortable>) -> Null<Abortable>>, ca:Null<String>):Request {
+			signalFactory:Null<(Null<Abortable>) -> Null<Abortable>>, ca:Null<String>, ?blobEntry:Null<Blob>):Request {
 		var r:Request = Type.createEmptyInstance(Request);
 		r.url = url;
 		r.method = method;
@@ -244,6 +247,7 @@ class Request {
 		r.baseUrl = baseUrl;
 		r.signalFactory = signalFactory;
 		r.ca = ca;
+		r.blobEntry = blobEntry;
 		r.data = data;
 		r.bodyStream = null;
 		r.hasBodyFlag = data != null;
@@ -256,13 +260,13 @@ class Request {
 		if (bodyUsed) throw FetchError.typeError("Request body is already used");
 		var clonedSignal = signalFactory != null ? signalFactory(signal) : signal;
 		return makeInternal(url, method, headers.clone(headers.guard), data == null ? null : copyBytes(data), destination, referrer, referrerPolicy, mode,
-			credentials, cache, redirect, integrity, keepalive, isReloadNavigation, isHistoryNavigation, clonedSignal, baseUrl, signalFactory, ca);
+			credentials, cache, redirect, integrity, keepalive, isReloadNavigation, isHistoryNavigation, clonedSignal, baseUrl, signalFactory, ca, blobEntry);
 	}
 
 	@:noCompletion public function cloneWithoutBody():Request {
 		var clonedSignal = signalFactory != null ? signalFactory(signal) : signal;
 		return makeInternal(url, method, headers.clone(headers.guard), null, destination, referrer, referrerPolicy, mode, credentials, cache, redirect,
-			integrity, keepalive, isReloadNavigation, isHistoryNavigation, clonedSignal, baseUrl, signalFactory, ca);
+			integrity, keepalive, isReloadNavigation, isHistoryNavigation, clonedSignal, baseUrl, signalFactory, ca, blobEntry);
 	}
 
 	public function bytes():Task<Bytes> {

@@ -29,6 +29,7 @@ class FileReader extends EventTarget {
 	// Hooked per-instance by helder.js.dom.Files to attach ProgressEvent prototype and schedule tasks.
 	@:noCompletion public var prepareEvent:Null<Event->Void> = null;
 	@:noCompletion public var scheduleTask:Null<(Void->Void)->Void> = null;
+	@:noCompletion public var microtaskCheckpoint:Null<Void->Void> = null;
 
 	public var readyState(default, null):Int = EMPTY;
 	public var result(default, null):Dynamic = null;
@@ -59,12 +60,18 @@ class FileReader extends EventTarget {
 			resultIsArrayBuffer = false;
 			return;
 		}
-		generation++;
+		var abortGen = ++generation;
 		readyState = DONE;
 		result = null;
 		resultIsArrayBuffer = false;
 		fireProgress("abort", false, 0, 0);
+		if (generation != abortGen) return;
 		fireProgress("loadend", false, 0, 0);
+	}
+
+	function enqueueStep(fn:Void->Void):Void {
+		if (scheduleTask != null) scheduleTask(fn);
+		else Async.launch(_ -> fn());
 	}
 
 	function startRead(blob:Blob, mode:ReadMode):Void {
@@ -81,13 +88,8 @@ class FileReader extends EventTarget {
 		var total:Float = bytes.length;
 		var blobType = blob.type;
 
-		var step = () -> {
+		var finishStep = () -> {
 			if (generation != gen) return;
-			fireProgress("loadstart", true, 0, total);
-			if (generation != gen) return;
-			fireProgress("progress", true, total, total);
-			if (generation != gen) return;
-
 			switch mode {
 				case ArrayBufferMode:
 					result = bytes;
@@ -109,15 +111,27 @@ class FileReader extends EventTarget {
 
 			readyState = DONE;
 			fireProgress("load", true, total, total);
+			if (microtaskCheckpoint != null) microtaskCheckpoint();
 			if (generation != gen) return;
 			fireProgress("loadend", true, total, total);
 		};
 
-		if (scheduleTask != null) {
-			scheduleTask(step);
-		} else {
-			Async.launch(_ -> step());
-		}
+		var progressStep = () -> {
+			if (generation != gen) return;
+			fireProgress("progress", true, total, total);
+			if (generation != gen) return;
+			enqueueStep(finishStep);
+		};
+
+		var startStep = () -> {
+			if (generation != gen) return;
+			fireProgress("loadstart", false, 0, 0);
+			if (generation != gen) return;
+			if (bytes.length > 0) enqueueStep(progressStep);
+			else enqueueStep(finishStep);
+		};
+
+		enqueueStep(startStep);
 	}
 
 	function fireProgress(type:String, lengthComputable:Bool, loaded:Float, total:Float):Void {

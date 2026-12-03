@@ -116,7 +116,7 @@ class Fetches {
 		attr(rp, "body", t -> ensureRequestStream(self(t, Request)));
 		attr(rp, "bodyUsed", t -> isRequestBodyUsed(self(t, Request)));
 		op(rp, "clone", 0, (t, _) -> cloneRequest(self(t, Request)));
-		installBodyMethods(rp, Request, ensureRequestStream, r -> r.signal, isRequestBodyUsed, r -> r.markBodyUsed(), r -> r.headers);
+		installBodyMethods(rp, Request, ensureRequestStream, _ -> null, isRequestBodyUsed, r -> r.markBodyUsed(), r -> r.headers);
 
 		var sp = WebBind.iface("Response", null, Response, 0, (a, nt) -> {
 			var res = buildResponse(arg(a, 0), arg(a, 1));
@@ -183,7 +183,7 @@ class Fetches {
 		if (r.bodyStream != null) return r.bodyStream;
 		if (!r.hasBody()) return null;
 		var d = r.takeData();
-		if (d != null) return r.bodyStream = Streams.createBytesStream(d, r.signal);
+		if (d != null) return r.bodyStream = Streams.createBytesStream(d, null);
 		return r.bodyStream = Streams.createUsedBytesStream();
 	}
 
@@ -246,13 +246,12 @@ class Fetches {
 			try {
 				if (isUsed(target))
 					return rejected(Builtins.makeError("TypeError", "Body has already been consumed"));
-				var stream = ensureStream(target);
 				var sig = getSignal(target);
-				if (stream == null) {
-					if (sig != null && sig.aborted)
-						return rejected(jsError(FetchError.abort(sig.reason)));
+				if (sig != null && sig.aborted)
+					return rejected(jsError(FetchError.abort(sig.reason)));
+				var stream = ensureStream(target);
+				if (stream == null)
 					return Promises.resolved(f(Bytes.alloc(0), getHeaders(target)));
-				}
 				if (Streams.isUnusable(stream))
 					return rejected(Builtins.makeError("TypeError", "Body has already been used or is locked"));
 				var bytesP = Streams.readAllBytes(stream, sig);
@@ -280,7 +279,7 @@ class Fetches {
 		proto.setOwn("json", Builtins.native("json", 0, (t, _, _) -> run(t, (b, _) -> new Json(Request.decodeUtf8(b)).document())), 0);
 		proto.setOwn("blob", Builtins.native("blob", 0, (t, _, _) -> run(t, (b, h) -> {
 			var mime = BodyCodec.extractMimeType(h);
-			return wrap(Blob.fromBytes(b, mime != null ? mime.serialize() : "", false));
+			return wrap(Blob.fromBytes(b, mime != null ? mime.serialize() : "", false, false));
 		})), 0);
 		proto.setOwn("formData", Builtins.native("formData", 0, (t, _, _) -> run(t, (b, h) -> {
 			return wrap(BodyCodec.parseFormData(b, h));
@@ -300,9 +299,15 @@ class Fetches {
 			var blob = Files.extractBlob(a[1]);
 			if (blob != null) {
 				var name = str(a[0]);
-				var defaultName = Std.isOfType(blob, File) ? (cast blob : File).name : "blob";
-				var fn = absent(arg(a, 2)) ? defaultName : str(a[2]);
-				fd.appendBytes(name, blob.data, fn, blob.type);
+				var isFile = Std.isOfType(blob, File);
+				var hasFilename = !absent(arg(a, 2));
+				var defaultName = isFile ? (cast blob : File).name : "blob";
+				var fn = hasFilename ? str(a[2]) : defaultName;
+				var jsFile:Dynamic = if (!hasFilename && isFile) a[1] else if (hasFilename && isFile) {
+					var origFile:File = cast blob;
+					wrap(File.fromFileBytes(blob.data, fn, blob.type, origFile.lastModified, false));
+				} else null;
+				fd.appendBytes(name, blob.data, fn, blob.type, jsFile);
 				return undef();
 			}
 			return call(origAppend, t, a);
@@ -312,9 +317,15 @@ class Fetches {
 			var blob = Files.extractBlob(a[1]);
 			if (blob != null) {
 				var name = str(a[0]);
-				var defaultName = Std.isOfType(blob, File) ? (cast blob : File).name : "blob";
-				var fn = absent(arg(a, 2)) ? defaultName : str(a[2]);
-				fd.setBytes(name, blob.data, fn, blob.type);
+				var isFile = Std.isOfType(blob, File);
+				var hasFilename = !absent(arg(a, 2));
+				var defaultName = isFile ? (cast blob : File).name : "blob";
+				var fn = hasFilename ? str(a[2]) : defaultName;
+				var jsFile:Dynamic = if (!hasFilename && isFile) a[1] else if (hasFilename && isFile) {
+					var origFile:File = cast blob;
+					wrap(File.fromFileBytes(blob.data, fn, blob.type, origFile.lastModified, false));
+				} else null;
+				fd.setBytes(name, blob.data, fn, blob.type, jsFile);
 				return undef();
 			}
 			return call(origSet, t, a);
@@ -345,9 +356,10 @@ class Fetches {
 
 	static function wrapFormEntry(e:FormDataEntry):Dynamic {
 		if (!e.isFile) return e.value ?? "";
+		if (e.jsFile != null) return e.jsFile;
 		var bytes = e.bytes ?? Bytes.alloc(0);
 		var f = File.fromFileBytes(bytes, e.filename ?? "blob", e.contentType ?? "", null, true);
-		return wrap(f);
+		return e.jsFile = wrap(f);
 	}
 
 	static function makeFormFileIterator(fd:FormData, kind:Int):JsObject {
@@ -637,8 +649,7 @@ class Fetches {
 		if (Std.isOfType(v, JsDom) && Std.isOfType((v : JsDom).target, FormData)) {
 			var fd:FormData = cast (v : JsDom).target;
 			var enc = fd.encodeMultipart();
-			var ct = StringTools.replace(enc.contentType, "; boundary=", ";boundary=");
-			return {bytes: enc.bytes, contentType: ct};
+			return {bytes: enc.bytes, contentType: enc.contentType};
 		}
 		if (Std.isOfType(v, Buffers.JsBuffer) || Std.isOfType(v, TypedArrays.JsTypedArray) || Std.isOfType(v, Buffers.JsDataView)) {
 			var b = TypedArrays.bytesOf(v);

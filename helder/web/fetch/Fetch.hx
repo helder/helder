@@ -95,8 +95,6 @@ class Fetch {
 
 		var method = request.method;
 		var headers = request.headers.clone(None);
-		if (!headers.has("accept")) headers.appendUnchecked("Accept", "*/*");
-		if (!headers.has("accept-language")) headers.appendUnchecked("Accept-Language", "*");
 
 		var body:Null<Bytes> = request.hasBody() ? request.consumeBytes() : null;
 		var current = parsed;
@@ -123,23 +121,31 @@ class Fetch {
 				if (request.mode == "cors") corsMode = true;
 			}
 
-			// Compute Origin and Referer headers per current hop.
+			// Compute default Accept/Accept-Language/User-Agent, Origin, and Referer per current hop.
 			var sendHeaders = headers.clone(None);
-			var effectiveOrigin = taintedOrigin ? "null" : (clientOrigin ?? "null");
-			if (clientOrigin != null && (isCrossOrigin || corsMode)) {
-				sendHeaders.setUnchecked("Origin", effectiveOrigin);
+			if (!sendHeaders.has("accept")) sendHeaders.appendUnchecked("Accept", "*/*");
+			if (!sendHeaders.has("accept-language")) sendHeaders.appendUnchecked("Accept-Language", "*");
+			var userAgent = sendHeaders.get("user-agent");
+			if (userAgent == null) {
+				userAgent = "Mozilla/5.0 (helder)";
+				sendHeaders.setUnchecked("User-Agent", userAgent);
 			}
 			var referer = computeReferer(currentReferrer, currentPolicy, baseParsed, current);
 			currentReferrer = referer ?? "";
 			if (referer != null) sendHeaders.setUnchecked("Referer", referer);
+			var effectiveOrigin = taintedOrigin ? "null" : (clientOrigin ?? "null");
+			var sendOrigin = (request.mode != "cors" && referer == null) ? "null" : effectiveOrigin;
+			if (clientOrigin != null && (isCrossOrigin || corsMode || (method != "GET" && method != "HEAD"))) {
+				sendHeaders.setUnchecked("Origin", sendOrigin);
+			}
 
 			// CORS preflight (WHATWG Fetch §4.9) for cross-origin cors requests with
-			// non-safelisted method or headers.
-			if (isCrossOrigin && request.mode == "cors") {
+			// non-safelisted method or headers (including after cross-origin redirects).
+			if ((isCrossOrigin || corsMode) && request.mode == "cors") {
 				var unsafeHeaders = collectCorsUnsafeHeaderNames(headers);
-				var needsPreflight = !isCorsSafelistedMethod(method) || unsafeHeaders.length > 0 || exceedsCorsSafelistValueLimit(headers);
+				var needsPreflight = !isCorsSafelistedMethod(method) || unsafeHeaders.length > 0;
 				if (needsPreflight) {
-					runCorsPreflight(currentUrl, method, unsafeHeaders, effectiveOrigin, referer, request.credentials, request.ca);
+					runCorsPreflight(currentUrl, method, unsafeHeaders, effectiveOrigin, referer, request.credentials, request.ca, userAgent, "Fetch");
 				}
 			}
 
@@ -167,9 +173,22 @@ class Fetch {
 					throw FetchError.typeError("Response header value contains NUL byte");
 			}
 
-			// CORS check on cross-origin responses before redirect processing.
-			if (corsMode && isCrossOrigin && request.mode == "cors") {
-				checkCorsResponse(reply, taintedOrigin ? "null" : (clientOrigin ?? "null"), request.credentials);
+			// RFC 9112 §6.3: validate multiple / comma-separated Content-Length headers.
+			var validContentLength = validateContentLength(reply.headerList);
+
+			// CORS check on cross-origin / CORS-mode responses before redirect processing.
+			if (corsMode && request.mode == "cors") {
+				try {
+					checkCorsResponse(reply, effectiveOrigin, request.credentials);
+				} catch (e:Exception) {
+					preflightCacheClear(effectiveOrigin, request.credentials == "include", currentUrl);
+					throw e;
+				}
+			}
+
+			// Cross-Origin-Resource-Policy check (WHATWG Fetch §3.3) on no-cors responses (including redirects).
+			if (request.mode == "no-cors" && baseParsed != null) {
+				checkCorp(reply, baseParsed, current);
 			}
 
 			if (Response.isRedirectStatus(reply.status)) {
@@ -217,6 +236,11 @@ class Fetch {
 			var finalUrl = reply.url != "" ? reply.url : currentUrl;
 			var wasRedirected = redirected || reply.redirected;
 			var resBody = (method == "HEAD" || Response.isNullBodyStatus(reply.status)) ? null : reply.body;
+			if (resBody != null && validContentLength != null && resBody.length > validContentLength) {
+				var sliced = Bytes.alloc(validContentLength);
+				if (validContentLength > 0) sliced.blit(0, resBody, 0, validContentLength);
+				resBody = sliced;
+			}
 
 			// Handle opaque (no-cors cross-origin) responses.
 			if (everCrossOrigin && request.mode == "no-cors") {
@@ -247,12 +271,31 @@ class Fetch {
 		if (request.method != "GET")
 			throw FetchError.typeError('Blob URL fetch only supports GET, got ${request.method}');
 		var full = parsed.href(true);
-		var blob = ObjectUrl.resolve(full);
+		var blob = request.blobEntry != null ? request.blobEntry : ObjectUrl.resolve(full);
 		if (blob == null) throw FetchError.typeError('Blob URL not found: $full');
 
 		var ct = MimeType.parse(blob.type) != null ? blob.type : "";
+		var fullLength = blob.size;
+		var rangeHeader = request.headers.get("range");
+		if (rangeHeader != null) {
+			var parsedRange = ObjectUrl.parseSingleRange(rangeHeader, fullLength);
+			if (parsedRange == null)
+				throw FetchError.typeError('Invalid or unsatisfiable Range header for blob URL: $rangeHeader');
+			var sliceLen = parsedRange.end - parsedRange.start + 1;
+			var sliced = Bytes.alloc(sliceLen);
+			if (sliceLen > 0) sliced.blit(0, blob.data, parsedRange.start, sliceLen);
+			if (request.integrity != "" && !verifyIntegrity(request.integrity, sliced))
+				throw FetchError.typeError("Subresource Integrity check failed");
+			var headers = new Headers();
+			headers.appendUnchecked("content-length", Std.string(sliceLen));
+			headers.appendUnchecked("content-type", ct);
+			headers.appendUnchecked("content-range", 'bytes ${parsedRange.start}-${parsedRange.end}/$fullLength');
+			headers.guard = Immutable;
+			return Response.make("basic", full, false, 206, "Partial Content", headers, sliced, request.signal);
+		}
+
 		var headers = new Headers();
-		headers.appendUnchecked("content-length", Std.string(blob.size));
+		headers.appendUnchecked("content-length", Std.string(fullLength));
 		headers.appendUnchecked("content-type", ct);
 		headers.guard = Immutable;
 
@@ -358,7 +401,128 @@ class Fetch {
 		return copy.href(true);
 	}
 
-	static function checkCorsResponse(reply:Reply, origin:String, credentials:String):Void {
+	static final preflightMethodCache = new Map<String, Float>();
+	static final preflightHeaderCache = new Map<String, Float>();
+
+	static function preflightCacheMatch(origin:String, creds:Bool, url:String, method:String, unsafeHeaders:Array<String>):Bool {
+		var now = haxe.Timer.stamp();
+		var prefix = origin + "\n" + (creds ? "1" : "0") + "\n" + url + "\n";
+		var methodOk = unsafeHeaders.length > 0 && isCorsSafelistedMethod(method);
+		if (!methodOk) {
+			var exp = preflightMethodCache.get(prefix + method);
+			if (exp != null && exp > now) {
+				methodOk = true;
+			} else if (!creds) {
+				var starExp = preflightMethodCache.get(prefix + "*");
+				if (starExp != null && starExp > now) methodOk = true;
+			}
+		}
+		if (!methodOk) return false;
+		for (h in unsafeHeaders) {
+			var exp = preflightHeaderCache.get(prefix + h);
+			if (exp != null && exp > now) continue;
+			if (!creds && h != "authorization") {
+				var starExp = preflightHeaderCache.get(prefix + "*");
+				if (starExp != null && starExp > now) continue;
+			}
+			return false;
+		}
+		return true;
+	}
+
+	static function preflightCacheClear(origin:String, creds:Bool, url:String):Void {
+		var prefix = origin + "\n" + (creds ? "1" : "0") + "\n" + url + "\n";
+		for (k in [for (key in preflightMethodCache.keys()) if (StringTools.startsWith(key, prefix)) key])
+			preflightMethodCache.remove(k);
+		for (k in [for (key in preflightHeaderCache.keys()) if (StringTools.startsWith(key, prefix)) key])
+			preflightHeaderCache.remove(k);
+	}
+
+	static function preflightCacheStore(origin:String, creds:Bool, url:String, maxAgeSec:Float, methods:Map<String, Bool>, allowAllMethods:Bool,
+			headers:Map<String, Bool>, allowAllHeaders:Bool):Void {
+		var prefix = origin + "\n" + (creds ? "1" : "0") + "\n" + url + "\n";
+		if (maxAgeSec <= 0) {
+			preflightCacheClear(origin, creds, url);
+			return;
+		}
+		var capped = maxAgeSec > 600 ? 600.0 : maxAgeSec;
+		var exp = haxe.Timer.stamp() + capped;
+		for (m in methods.keys()) preflightMethodCache.set(prefix + m, exp);
+		if (allowAllMethods && !creds) preflightMethodCache.set(prefix + "*", exp);
+		for (h in headers.keys()) preflightHeaderCache.set(prefix + h, exp);
+		if (allowAllHeaders && !creds) preflightHeaderCache.set(prefix + "*", exp);
+	}
+
+	// RFC 9112 §6.3: reject conflicting Content-Length values; return parsed integer length if valid.
+	static function validateContentLength(pairs:Array<Array<String>>):Null<Int> {
+		var first:Null<String> = null;
+		var count = 0;
+		for (pair in pairs) {
+			if (pair.length < 2) continue;
+			if (MimeType.asciiLower(pair[0]) != "content-length") continue;
+			for (rawPart in pair[1].split(",")) {
+				var v = BodyCodec.trimHttpWhitespace(rawPart);
+				if (count == 0) {
+					first = v;
+				} else if (v != first) {
+					throw FetchError.typeError('Conflicting Content-Length header values: "$first" vs "$v"');
+				}
+				count++;
+			}
+		}
+		if (first == null || first.length == 0) return null;
+		for (i in 0...first.length) {
+			var c = StringTools.fastCodeAt(first, i);
+			if (c < '0'.code || c > '9'.code) return null;
+		}
+		return Std.parseInt(first);
+	}
+
+	// WHATWG Fetch §3.3: cross-origin resource policy check.
+	static function checkCorp(reply:Reply, base:Url, target:Url):Void {
+		var raw:Null<String> = null;
+		var count = 0;
+		for (pair in reply.headerList) {
+			if (pair.length < 2) continue;
+			if (MimeType.asciiLower(pair[0]) == "cross-origin-resource-policy") {
+				raw = BodyCodec.trimHttpWhitespace(pair[1]);
+				count++;
+			}
+		}
+		if (count != 1 || raw == null) return;
+		if (raw == "same-origin") {
+			if (base.origin() != target.origin())
+				throw FetchError.typeError("Blocked by Cross-Origin-Resource-Policy: same-origin");
+		} else if (raw == "same-site") {
+			if (base.scheme != target.scheme || !isSameSiteHost(base.host, target.host))
+				throw FetchError.typeError("Blocked by Cross-Origin-Resource-Policy: same-site");
+		}
+	}
+
+	static function isSameSiteHost(a:String, b:String):Bool {
+		var la = MimeType.asciiLower(a);
+		var lb = MimeType.asciiLower(b);
+		if (la == lb) return true;
+		if (la == "" || lb == "") return false;
+		// IP addresses / localhost are never same-site with different hosts.
+		if (isIpOrLocalhost(la) || isIpOrLocalhost(lb)) return false;
+		var pa = la.split(".");
+		var pb = lb.split(".");
+		if (pa.length < 2 || pb.length < 2) return false;
+		return pa[pa.length - 1] == pb[pb.length - 1] && pa[pa.length - 2] == pb[pb.length - 2];
+	}
+
+	static function isIpOrLocalhost(h:String):Bool {
+		if (h == "localhost" || StringTools.startsWith(h, "[")) return true;
+		var allIp = true;
+		for (i in 0...h.length) {
+			var c = StringTools.fastCodeAt(h, i);
+			if (!((c >= '0'.code && c <= '9'.code) || c == '.'.code)) { allIp = false; break; }
+		}
+		return allIp;
+	}
+
+	@:noCompletion public static function checkCorsResponse(reply:Reply, origin:String, credentials:String):Void {
 		var acao = findHeaderValue(reply.headerList, "access-control-allow-origin");
 		if (acao == null) throw FetchError.typeError("CORS error: missing Access-Control-Allow-Origin");
 		if (credentials == "include") {
@@ -371,25 +535,38 @@ class Fetch {
 		}
 	}
 
-	static inline function isCorsSafelistedMethod(method:String):Bool
+	@:noCompletion public static inline function isCorsSafelistedMethod(method:String):Bool
 		return method == "GET" || method == "HEAD" || method == "POST";
 
-	static function collectCorsUnsafeHeaderNames(headers:Headers):Array<String> {
+	// WHATWG Fetch §2.2.2: CORS-unsafe request-header names (including 1024-byte total safelist value limit).
+	@:noCompletion public static function collectCorsUnsafeHeaderNames(headers:Headers):Array<String> {
 		var out:Array<String> = [];
 		var seen = new Map<String, Bool>();
+		var potentiallyUnsafe:Array<String> = [];
+		var safelistTotal = 0;
 		for (pair in headers.wirePairs()) {
 			var lower = MimeType.asciiLower(pair[0]);
-			if (Headers.isNoCorsSafelistedRequestHeader(lower, pair[1])) continue;
-			if (!seen.exists(lower)) {
+			if (Headers.isNoCorsSafelistedRequestHeader(lower, pair[1])) {
+				potentiallyUnsafe.push(lower);
+				safelistTotal += pair[1].length;
+			} else if (!seen.exists(lower)) {
 				seen.set(lower, true);
 				out.push(lower);
+			}
+		}
+		if (safelistTotal > 1024) {
+			for (h in potentiallyUnsafe) {
+				if (!seen.exists(h)) {
+					seen.set(h, true);
+					out.push(h);
+				}
 			}
 		}
 		out.sort(Reflect.compare);
 		return out;
 	}
 
-	static function exceedsCorsSafelistValueLimit(headers:Headers):Bool {
+	@:noCompletion public static function exceedsCorsSafelistValueLimit(headers:Headers):Bool {
 		var total = 0;
 		for (pair in headers.wirePairs()) {
 			var lower = MimeType.asciiLower(pair[0]);
@@ -401,12 +578,16 @@ class Fetch {
 		return false;
 	}
 
-	@:coroutine static function runCorsPreflight(url:String, method:String, unsafeHeaders:Array<String>, origin:String, referer:Null<String>,
-			credentials:String, ca:Null<String>):Void {
+	@:noCompletion @:coroutine public static function runCorsPreflight(url:String, method:String, unsafeHeaders:Array<String>, origin:String,
+			referer:Null<String>, credentials:String, ca:Null<String>, ?userAgent:Null<String>, kind:String = "Fetch"):Void {
+		var creds = credentials == "include";
+		if (preflightCacheMatch(origin, creds, url, method, unsafeHeaders)) return;
+
 		var preHeaders:Array<Array<String>> = [
 			["Accept", "*/*"],
 			["Origin", origin],
 			["Access-Control-Request-Method", method],
+			["User-Agent", userAgent ?? "Mozilla/5.0 (helder)"],
 		];
 		if (unsafeHeaders.length > 0) {
 			preHeaders.push(["Access-Control-Request-Headers", unsafeHeaders.join(",")]);
@@ -421,7 +602,7 @@ class Fetch {
 				body: null,
 				followRedirects: false,
 				ca: ca,
-				kind: "Fetch",
+				kind: kind,
 			});
 		} catch (e:CancellationException) {
 			throw e;
@@ -445,7 +626,7 @@ class Fetch {
 				if (tok.length == 0) continue;
 				if (!Headers.isValidName(tok))
 					throw FetchError.typeError('Invalid Access-Control-Allow-Methods token: $tok');
-				if (tok == "*" && credentials != "include") allowAllMethods = true;
+				if (tok == "*" && !creds) allowAllMethods = true;
 				methodsAllowed.set(tok, true);
 			}
 		}
@@ -453,26 +634,43 @@ class Fetch {
 			throw FetchError.typeError('Method $method not allowed by CORS preflight');
 
 		// Validate Access-Control-Allow-Headers.
-		if (unsafeHeaders.length > 0) {
-			var acahRaw = findHeaderValue(pre.headerList, "access-control-allow-headers");
-			var headersAllowed = new Map<String, Bool>();
-			var allowAllHeaders = false;
-			if (acahRaw != null && acahRaw.length > 0) {
-				for (rawTok in acahRaw.split(",")) {
-					var tok = MimeType.asciiLower(BodyCodec.trimHttpWhitespace(rawTok));
-					if (tok.length == 0) continue;
-					if (!Headers.isValidName(tok))
-						throw FetchError.typeError('Invalid Access-Control-Allow-Headers token: $tok');
-					if (tok == "*" && credentials != "include") allowAllHeaders = true;
-					headersAllowed.set(tok, true);
-				}
+		var headersAllowed = new Map<String, Bool>();
+		var allowAllHeaders = false;
+		var acahRaw = findHeaderValue(pre.headerList, "access-control-allow-headers");
+		if (acahRaw != null && acahRaw.length > 0) {
+			for (rawTok in acahRaw.split(",")) {
+				var tok = MimeType.asciiLower(BodyCodec.trimHttpWhitespace(rawTok));
+				if (tok.length == 0) continue;
+				if (!Headers.isValidName(tok))
+					throw FetchError.typeError('Invalid Access-Control-Allow-Headers token: $tok');
+				if (tok == "*" && !creds) allowAllHeaders = true;
+				headersAllowed.set(tok, true);
 			}
+		}
+		if (unsafeHeaders.length > 0) {
 			for (h in unsafeHeaders) {
 				if (headersAllowed.exists(h)) continue;
 				if (allowAllHeaders && h != "authorization") continue;
 				throw FetchError.typeError('Header $h not allowed by CORS preflight');
 			}
 		}
+
+		// Store in CORS-preflight cache per Access-Control-Max-Age.
+		var maxAgeRaw = findHeaderValue(pre.headerList, "access-control-max-age");
+		var maxAgeSec = 5.0; // Default cache duration per Fetch §4.9 (5 seconds)
+		if (maxAgeRaw != null) {
+			var trimmed = BodyCodec.trimHttpWhitespace(maxAgeRaw);
+			var allDigits = trimmed.length > 0;
+			for (i in 0...trimmed.length) {
+				var c = StringTools.fastCodeAt(trimmed, i);
+				if (c < '0'.code || c > '9'.code) { allDigits = false; break; }
+			}
+			if (allDigits) {
+				var parsed = Std.parseFloat(trimmed);
+				if (!Math.isNaN(parsed)) maxAgeSec = parsed;
+			}
+		}
+		preflightCacheStore(origin, creds, url, maxAgeSec, methodsAllowed, allowAllMethods, headersAllowed, allowAllHeaders);
 	}
 
 	static function filterBasicResponseHeaders(pairs:Array<Array<String>>):Headers {
@@ -486,7 +684,7 @@ class Fetch {
 		return Headers.fromPairs(filtered, Immutable);
 	}
 
-	static function filterCorsResponseHeaders(pairs:Array<Array<String>>, credentials:String):Headers {
+	@:noCompletion public static function filterCorsResponseHeaders(pairs:Array<Array<String>>, credentials:String):Headers {
 		var exposeAll = false;
 		var exposed = new Map<String, Bool>();
 		for (pair in pairs) {

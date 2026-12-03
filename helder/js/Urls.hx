@@ -277,6 +277,9 @@ class Urls {
 		UrlPatterns.setup();
 	}
 
+	public static function isUrlObject(v:Dynamic):Bool
+		return Std.isOfType(v, JsUrl) || Std.isOfType(v, JsParams);
+
 	static function make(proto:JsObject, url:Url):JsUrl
 		return new JsUrl(proto, url);
 

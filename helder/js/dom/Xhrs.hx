@@ -242,8 +242,13 @@ class Xhrs {
 			var name = str(a[0]);
 			var blob = extractBlob(a[1]);
 			if (blob != null) {
-				var fn = absent(arg(a, 2)) ? (blob.filename ?? "blob") : str(a[2]);
-				fd.appendBytes(name, blob.bytes, fn, blob.type);
+				var hasFilename = !absent(arg(a, 2));
+				var fn = hasFilename ? str(a[2]) : (blob.filename ?? "blob");
+				var jsFile:Dynamic = if (!hasFilename && blob.isFile) a[1] else if (hasFilename && blob.isFile && protos.exists("File")) {
+					var f = helder.web.file.File.fromFileBytes(blob.bytes, fn, blob.type, blob.lastModified, false);
+					f.script = new JsDom(proto("File"), f);
+				} else null;
+				fd.appendBytes(name, blob.bytes, fn, blob.type, jsFile);
 			} else {
 				if (!absent(arg(a, 2)))
 					return error("TypeError", "Failed to execute 'append' on 'FormData': parameter 2 is not of type 'Blob'.");
@@ -256,8 +261,13 @@ class Xhrs {
 			var name = str(a[0]);
 			var blob = extractBlob(a[1]);
 			if (blob != null) {
-				var fn = absent(arg(a, 2)) ? (blob.filename ?? "blob") : str(a[2]);
-				fd.setBytes(name, blob.bytes, fn, blob.type);
+				var hasFilename = !absent(arg(a, 2));
+				var fn = hasFilename ? str(a[2]) : (blob.filename ?? "blob");
+				var jsFile:Dynamic = if (!hasFilename && blob.isFile) a[1] else if (hasFilename && blob.isFile && protos.exists("File")) {
+					var f = helder.web.file.File.fromFileBytes(blob.bytes, fn, blob.type, blob.lastModified, false);
+					f.script = new JsDom(proto("File"), f);
+				} else null;
+				fd.setBytes(name, blob.bytes, fn, blob.type, jsFile);
 			} else {
 				if (!absent(arg(a, 2)))
 					return error("TypeError", "Failed to execute 'set' on 'FormData': parameter 2 is not of type 'Blob'.");
@@ -470,7 +480,7 @@ class Xhrs {
 					null;
 				}
 			case "blob":
-				makeBlobObject(Request.copyBytes(bytes), x.finalMimeType());
+				makeBlobObject(Request.copyBytes(bytes), x.finalMimeType(), null, false);
 			case _:
 				null;
 		}
@@ -480,16 +490,17 @@ class Xhrs {
 
 	static function formEntryValue(e:FormDataEntry):Dynamic {
 		if (!e.isFile) return e.value ?? "";
-		return makeBlobObject(e.bytes ?? Bytes.alloc(0), e.contentType ?? "application/octet-stream", e.filename ?? "blob");
+		if (e.jsFile != null) return e.jsFile;
+		return e.jsFile = makeBlobObject(e.bytes ?? Bytes.alloc(0), e.contentType ?? "", e.filename ?? "blob");
 	}
 
-	static function makeBlobObject(bytes:Bytes, type:String, ?filename:String):JsObject {
+	static function makeBlobObject(bytes:Bytes, type:String, ?filename:String, normalizeType:Bool = true):JsObject {
 		if (protos.exists("Blob")) {
 			if (filename != null && protos.exists("File")) {
 				var f = helder.web.file.File.fromFileBytes(bytes, filename, type, null, false);
 				return f.script = new JsDom(proto("File"), f);
 			}
-			var b = helder.web.file.Blob.fromBytes(bytes, type, false);
+			var b = helder.web.file.Blob.fromBytes(bytes, type, false, normalizeType);
 			return b.script = new JsDom(proto("Blob"), b);
 		}
 		var blob = new XhrBlob(bytes, type);
@@ -518,22 +529,23 @@ class Xhrs {
 		return o;
 	}
 
-	static function extractBlob(v:Dynamic):Null<{bytes:Bytes, type:String, filename:Null<String>}> {
+	static function extractBlob(v:Dynamic):Null<{bytes:Bytes, type:String, filename:Null<String>, isFile:Bool, lastModified:Null<Float>}> {
 		if (!isObject(v)) return null;
 		if (Std.isOfType(v, JsDom)) {
 			var target = (v : JsDom).target;
 			if (Std.isOfType(target, helder.web.file.File)) {
 				var f:helder.web.file.File = cast target;
-				return {bytes: f.data, type: f.type, filename: f.name};
+				return {bytes: f.data, type: f.type, filename: f.name, isFile: true, lastModified: f.lastModified};
 			}
 			if (Std.isOfType(target, helder.web.file.Blob)) {
 				var b:helder.web.file.Blob = cast target;
-				return {bytes: b.data, type: b.type, filename: null};
+				return {bytes: b.data, type: b.type, filename: null, isFile: false, lastModified: null};
 			}
 			if (Std.isOfType(target, XhrBlob)) {
 				var xb:XhrBlob = cast target;
 				var n = getNamed(v, "name");
-				return {bytes: xb.bytes, type: xb.type, filename: Std.isOfType(n, String) ? (n : String) : null};
+				var isF = Std.isOfType(n, String);
+				return {bytes: xb.bytes, type: xb.type, filename: isF ? (n : String) : null, isFile: isF, lastModified: null};
 			}
 		}
 		return null;

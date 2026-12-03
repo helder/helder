@@ -26,7 +26,7 @@ class UrlPatterns {
 
 	public static function setup():Void {
 		var p = patternProto = new JsObject(Builtins.ObjectProto);
-		Builtins.constructor("URLPattern", 0, p, (_, a, nt) -> {
+		var ctor = Builtins.constructor("URLPattern", 0, p, (_, a, nt) -> {
 			if (same(nt, undef())) return error("TypeError", "Failed to construct 'URLPattern': Please use the 'new' operator.");
 			var inputArg = arg(a, 0);
 			var hasBase = false;
@@ -68,6 +68,18 @@ class UrlPatterns {
 			return (cast t : JsUrlPattern).pattern;
 		}
 
+		Builtins.method(ctor, "compareComponent", 3, (_, a, _) -> {
+			if (a.length < 3) return error("TypeError", "Failed to execute 'compareComponent' on 'URLPattern': 3 arguments required.");
+			var comp = Urls.usv(a[0]);
+			var left = pat(a[1]);
+			var right = pat(a[2]);
+			try {
+				return (UrlPattern.compareComponent(comp, left, right) : Float);
+			} catch (e:UrlPatternError) {
+				return error("TypeError", e.message);
+			}
+		});
+
 		Builtins.getter(p, "protocol", t -> pat(t).protocol);
 		Builtins.getter(p, "username", t -> pat(t).username);
 		Builtins.getter(p, "password", t -> pat(t).password);
@@ -87,7 +99,31 @@ class UrlPatterns {
 			var up = pat(t);
 			return matchInput(up, a, true);
 		});
+
+		Builtins.method(p, "generate", 2, (t, a, _) -> {
+			var up = pat(t);
+			if (a.length < 2) return error("TypeError", "Failed to execute 'generate' on 'URLPattern': 2 arguments required.");
+			var comp = Urls.usv(a[0]);
+			var rawGroups = a[1];
+			var groups = new Map<String, String>();
+			if (isObject(rawGroups)) {
+				for (k in keys(rawGroups)) {
+					var v = get(rawGroups, k);
+					if (!same(v, undef())) groups.set(Urls.usv(k), Urls.usv(v));
+				}
+			} else if (!same(rawGroups, undef()) && rawGroups != null) {
+				return error("TypeError", "Failed to execute 'generate' on 'URLPattern': parameter 2 is not an object.");
+			}
+			try {
+				return up.generate(comp, groups);
+			} catch (e:UrlPatternError) {
+				return error("TypeError", e.message);
+			}
+		});
 	}
+
+	public static function isUrlPattern(v:Dynamic):Bool
+		return Std.isOfType(v, JsUrlPattern);
 
 	static function matchInput(up:UrlPattern, a:Array<Dynamic>, buildResult:Bool):Dynamic {
 		var inputArg = arg(a, 0);

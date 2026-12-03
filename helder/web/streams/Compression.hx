@@ -537,6 +537,7 @@ class Decompressor {
 
 	final format:CompressionFormat;
 	var state:Int;
+	public var pendingOutput:Null<Bytes> = null;
 
 	// Bit buffer
 	var bitBuf:Int = 0;
@@ -988,6 +989,8 @@ class Decompressor {
 
 				case S_DONE:
 					if (bitCount >= 8 || pos < end) {
+						var partial = out.getBytes();
+						if (partial.length > 0) pendingOutput = partial;
 						fail("Trailing data after end of compressed stream");
 					}
 					break;
