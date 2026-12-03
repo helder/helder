@@ -1094,18 +1094,57 @@ caught by interpreted code.
    Dynamic and the type test inline. Bench against QuickJS on the six
    programs above; the aim is within 2×.
 
-### Where it stands (2026-12-02, branch js-interp)
+### Where it stands (2026-12-03, branch js-interp)
 
-Steps 1 and 2 are on branch js-interp (not dom): helder/js/eval
-(Lexer, Emitter, Parser, Resolve, Run, Eval; QuickJS's MIT notice in
-each ported file). The size lane's eval program holds it under 512 KB:
-253 KB of code native (Run 86, Parser 78, Resolve 27, Emitter 25, Lexer
-22), 272 KB wasm; the counter is unchanged. test262 --interp: 27,640 of
-29,220 (94.6%) of the built-ins in scope and test/language; what fails is
-mostly the runtime's (frozen built-ins' members, descriptors, Promise's
-combinators), direct eval's scopes (eval inside interpreted code is still
-the global one) and early errors not yet ported. Not there: sloppy code,
-`with`, modules (step 3).
+Steps 1 to 3 are on branch js-interp (not dom): helder/js/eval (Lexer,
+Emitter, Parser, Resolve, Run, Eval, MappedArguments, Modules, Scripts;
+QuickJS's MIT notice in each ported file). The size lane's eval program
+holds it under 512 KB: 334 KB of code native (Run 98, Parser 96,
+Resolve 44, Emitter 28, Lexer 22, Modules 21, MappedArguments 6), 353 KB
+wasm; the counter is unchanged.
+
+Step 3, as ported from QuickJS:
+
+- **Sloppy code**: code is sloppy unless "use strict", a class or a
+  module; a sloppy function's `this` is the global object or an object,
+  its arguments object aliases its simple parameters (an exotic on the
+  runtime's proxy hooks), `with`, undeclared assignment, `delete` of a
+  name, sloppy writes and deletes that fail answer false.
+- **Global code**: a script's vars and functions are the global object's
+  properties, its lexical names the global scope's (Run.lexicals), after
+  GlobalDeclarationInstantiation's checks; an indirect sloppy eval's vars
+  are the global object's.
+- **Direct eval sees its caller's scopes**: a function with one has every
+  variable it sees in cells (add_eval_variables), each call site its
+  scope list (add_closure_variables); a sloppy eval's vars go to the
+  caller's variables object, with EvalDeclarationInstantiation's checks.
+- **Modules**: import and export, live bindings (the module function's
+  closure cells, shared), namespaces, import.meta, top-level await,
+  dynamic import(), their early errors.
+- **A page's scripts** (Scripts.load): classic inline and src scripts in
+  document order, deferred and module scripts after, on* attributes as
+  handlers in the element, form and document's scope (with statements),
+  DOMContentLoaded and load, through helder.js.dom's bindings (which adopt
+  the parsed document). Scripts.test.hx checks a page of all four.
+
+test262 --interp now runs every test as a script, sloppy unless
+onlyStrict, noStrict and raw included, and module tests as modules:
+30,335 of 32,003 (94.8%); before step 3 it was 27,640 of 29,220 (94.6%),
+strict only, no modules. What fails is mostly the runtime's (frozen
+built-ins' members, descriptors, Promise's combinators). Not done:
+
+- references for `with`: an assignment resolves its name again after its
+  value (`with (o) x = (delete o.x, 2)`), QuickJS's scope_make_ref is not
+  ported (about 60 tests);
+- a module namespace's properties are accessors, not its exotic object's
+  data properties (an uninitialized binding read through
+  hasOwnProperty, defineProperty);
+- yield* in an async generator over a sync iterator (about 25 tests);
+- Annex B: functions in blocks as vars (QuickJS leaves them out too) and
+  HTML-like comments in scripts (QuickJS has them; not ported yet);
+- scripts run after the whole document is parsed, not as the parser
+  reaches them: no document.write, no parser-blocking order with the
+  tree half built.
 
 **For hxmc, the value model where it shows** (`sample` of the
 bytecode loop, macOS arm64; the lead deferred it to after the
