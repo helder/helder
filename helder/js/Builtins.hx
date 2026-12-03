@@ -290,6 +290,14 @@ class Builtins {
 		publish();
 	}
 
+	// the XMLHttpRequest Standard: XMLHttpRequest, XMLHttpRequestUpload, ProgressEvent, FormData
+	public static function installXhr() if (once("xhr")) {
+		installDom();
+		Interop.hostLoop();
+		helder.js.dom.Xhrs.setup();
+		publish();
+	}
+
 	// the DOM: the window as the global object, its document (helder.js.dom)
 	public static function installDom() if (once("dom")) {
 		installPromise();

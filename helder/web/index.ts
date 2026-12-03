@@ -23,4 +23,9 @@ export * from './intl/Plural.hx';
 export * from './storage/Paths.hx';
 export * from './storage/Storage.hx';
 export * from './Worker.hx';
-
+export * from './xhr/FormData.hx';
+export * from './xhr/ProgressEvent.hx';
+export * from './xhr/XMLHttpRequest.hx';
+export * from './xhr/XMLHttpRequestEventTarget.hx';
+export * from './xhr/XMLHttpRequestUpload.hx';
+export * from './xhr/XhrError.hx';

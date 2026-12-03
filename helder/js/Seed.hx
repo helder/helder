@@ -279,6 +279,8 @@ class Seed {
 
 	public static function libInstallFetch():Void Builtins.installFetch();
 
+	public static function libInstallXhr():Void Builtins.installXhr();
+
 	public static function libInstallAll():Void Builtins.installAll();
 
 	// eval and Function: source compiled and run when the program runs
@@ -715,6 +717,7 @@ class Seed {
 		libInstallNavigator();
 		libInstallStorage();
 		libInstallFetch();
+		libInstallXhr();
 		libInstallAll();
 		#if helder.eval
 		libInstallEval();

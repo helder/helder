@@ -63,6 +63,8 @@ class Groups {
 		{name: "storage", installer: "Storage", names: ["localStorage", "sessionStorage", "Storage", "getItem", "setItem", "removeItem"]},
 		// (the Fetch Standard: fetch, Headers, Request, Response; helder.web.fetch through WebBind)
 		{name: "fetch", installer: "Fetch", names: ["fetch", "Headers", "Request", "Response"]},
+		// (the XMLHttpRequest Standard: XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, ProgressEvent, FormData)
+		{name: "xhr", installer: "Xhr", names: ["XMLHttpRequest", "XMLHttpRequestEventTarget", "XMLHttpRequestUpload", "ProgressEvent", "FormData"]},
 		// (also a TSX handler, onClick: its event a script's Event)
 		{name: "dom", installer: "Dom", names: ["document", "window", "self", "EventTarget", "Event", "CustomEvent", "UIEvent", "MouseEvent",
 			"PointerEvent", "KeyboardEvent", "FocusEvent", "WheelEvent", "InputEvent", "ErrorEvent", "Node", "Element", "HTMLElement", "Document",
