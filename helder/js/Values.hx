@@ -468,6 +468,8 @@ class JsError extends JsObject {
 	public var frames:Null<haxe.io.Bytes> = null;
 	public var site:Null<String> = null;
 	public var awaits:Null<Array<String>> = null;
+	// (the interpreter's frames where it was made: Frames.script)
+	public var script:Null<Array<Dynamic>> = null;
 	public var stack:Null<String> = null;
 	override public function tag():String return "Error";
 }

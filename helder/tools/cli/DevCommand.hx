@@ -60,11 +60,11 @@ using StringTools;
 //   and starts it again.
 // The program answers {"type":"saved"} and {"type":"frame"} (its first
 // frame: the reload's time, from the change seen). Natively a program with
-// helder.tools.dev's agent (HXMC_DEV_PROTOCOL=1) speaks JSON-RPC instead
-// (helder/core/dev/README.md): Runtime.hello, Runtime.reload answered
-// once saved, Runtime.ready; Devtools relays it to the tools connected at
-// /__helder/devtools on the HTTP port (natively too: bin/dev/devtools.json
-// names it). When the program ends by itself, ExitPolicy decides: closed
+// helder.core.dev's agent (HXMC_DEV_PROTOCOL=cdp) speaks the devtools
+// protocol instead (helder/core/dev/README.md): Dev.hello, Dev.reload
+// answered once saved, Dev.ready; Devtools relays it to the clients
+// connected as to Chrome's --remote-debugging-port on the HTTP port
+// (/json/version; natively too: bin/dev/devtools.json names it). When the program ends by itself, ExitPolicy decides: closed
 // (exit code 0) ends the session, a crash waits for a change.
 class DevCommand {
 	static var e:Entry;
@@ -207,7 +207,7 @@ class DevCommand {
 		Devtools.target = e.target;
 		var at = address == "0.0.0.0" ? "localhost" : address;
 		try File.saveContent('${e.root}/bin/dev/devtools.json',
-			haxe.Json.stringify({port: http.port, host: at, path: "/__helder/devtools", protocol: Devtools.PROTOCOL, entry: e.main, target: e.target}))
+			haxe.Json.stringify({port: http.port, host: at, path: helder.web.devtools.Endpoints.BROWSER, protocol: "cdp", entry: e.main, target: e.target}))
 		catch (_:Dynamic) {};
 		if (web) {
 			log(Style.status("serving", Info, Style.url('http://$at:${http.port}/')));
@@ -232,7 +232,7 @@ class DevCommand {
 				task.async(_ -> buildHost());
 			}
 			log(Style.status("watching", Info, Style.path(e.sources.join(", "))));
-			log(Style.status("devtools", Quiet, Style.path('ws://$at:${http.port}/__helder/devtools')));
+			log(Style.status("devtools", Quiet, Style.path('ws://$at:${http.port}${helder.web.devtools.Endpoints.BROWSER}')));
 		}
 		// (the file being edited seen within 25 ms: the recent ones checked each tick)
 		var w = new SampledWatcher(0.025, 0.01);
@@ -408,7 +408,7 @@ class DevCommand {
 	@:coroutine static function assetChanged(key:String) {
 		log(Style.status("asset", Info, Style.path(key) + Style.dim(Style.sep() + "sent, nothing built")));
 		if (web) broadcast(haxe.Json.stringify({type: "asset", key: key}));
-		else sendLine(haxe.Json.stringify({jsonrpc: "2.0", method: "Assets.changed", params: {key: key}}));
+		else sendLine(haxe.Json.stringify({c: 0, method: "Assets.changed", params: {key: key}}));
 	}
 
 	// a status line (a terminal gone, its pipe closed: nothing printed, the rest goes on)
@@ -564,8 +564,8 @@ class DevCommand {
 			}
 			var m:Dynamic = try haxe.Json.parse(line) catch (_:Dynamic) null;
 			if (m == null) continue;
-			if (m.jsonrpc != null) {
-				if (m.method == "Runtime.ready") {
+			if (m.c != null || m.method == "Dev.hello") {
+				if (m.method == "Dev.ready") {
 					measured(mine);
 					mine = null;
 				}
@@ -592,7 +592,7 @@ class DevCommand {
 		var params:Dynamic = {snapshot: snapshot};
 		if (library != null) params.library = library;
 		if (fetch != null) params.fetch = fetch;
-		if (!Devtools.request("Runtime.reload", params, r -> if (r.error == null) saved = true)) {
+		if (!Devtools.request("Dev.reload", params, r -> if (r.error == null) saved = true)) {
 			params.type = "reload";
 			send(params);
 		}
@@ -603,7 +603,7 @@ class DevCommand {
 		if (stopping) return;
 		var env = Process.environment();
 		env.set("HXMC_DEV", '127.0.0.1:$appPort');
-		env.set("HXMC_DEV_PROTOCOL", Std.string(Devtools.PROTOCOL));
+		env.set("HXMC_DEV_PROTOCOL", "cdp");
 		if (withSnapshot || hosted) env.set("HXMC_DEV_SNAPSHOT", snapshot) else env.remove("HXMC_DEV_SNAPSHOT");
 		var icon = appIcon();
 		if (icon != null) env.set("HELDER_APP_ICON", icon);
@@ -808,7 +808,7 @@ class DevCommand {
 			// (the app before: ended by --terminate-running-process, not the user)
 			var old = phoneLog;
 			if (old != null) replacedLaunch = old;
-			var p = Ios.launch(device.id, id, ["HXMC_DEV" => '127.0.0.1:$appPort', "HXMC_DEV_PROTOCOL" => Std.string(Devtools.PROTOCOL), "HXMC_DEV_SNAPSHOT" => snapshot]);
+			var p = Ios.launch(device.id, id, ["HXMC_DEV" => '127.0.0.1:$appPort', "HXMC_DEV_PROTOCOL" => "cdp", "HXMC_DEV_SNAPSHOT" => snapshot]);
 			p.closeStdin();
 			phoneLog = p;
 			installed = true;
@@ -974,11 +974,11 @@ class DevCommand {
 
 	@:coroutine static function serve(req:Request):Null<Response> {
 		var p = req.path;
-		if (p == "/__helder/devtools" && WebSocket.wants(req)) {
-			Devtools.serve(WebSocket.upgrade(req));
-			return null;
+		if (StringTools.startsWith(p, "/json") || StringTools.startsWith(p, "/devtools/")) {
+			var r = Devtools.serve(req);
+			if (r != null || WebSocket.wants(req)) return r;
 		}
-		if (!web) return Response.text("helder dev: the devtools' WebSocket is at /__helder/devtools\n", 404);
+		if (!web) return Response.text('helder dev: the devtools are at /json/version and ${helder.web.devtools.Endpoints.BROWSER}\n', 404);
 		if (p == "/__hxmc/ws" && WebSocket.wants(req)) {
 			var ws = WebSocket.upgrade(req);
 			clients.push(ws);

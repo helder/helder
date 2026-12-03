@@ -20,6 +20,15 @@ import helder.core.async.Errors;
 @:typescript
 class Client {
 	@:coroutine public static function request(url:String, ?options:RequestOptions):Reply {
+		// (devtools: each request seen by the Network domain, a failure logged)
+		#if (hxmc.dev || helder.devtools)
+		return helder.web.devtools.NetworkAgent.observe(url, options);
+		#else
+		return send(url, options);
+		#end
+	}
+
+	@:noCompletion @:coroutine public static function send(url:String, ?options:RequestOptions):Reply {
 		// (the browser: its fetch, for every url: no sockets there)
 		#if (hxmc.target == "wasm32-wasi")
 		return helder.platform.web.Http.request(url, options);
@@ -149,7 +158,10 @@ typedef RequestOptions = {
 	?contentType:String,
 	// https: the roots trusted instead of the system's (PEM): a test's own
 	// certificate; helder's own TLS then, also where the system has a stack
-	?ca:String
+	?ca:String,
+	// what it is for, as devtools' Network.ResourceType names it (Document,
+	// Stylesheet, Script, Image, Font, Fetch...): else guessed from the reply
+	?kind:String
 }
 
 @:typescript

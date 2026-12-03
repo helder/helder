@@ -142,6 +142,11 @@ class Nodes {
 		op(d, "getElementById", 1, (t, a) -> wrap(doc(t).getElementById(str(a[0]))));
 		attr(d, "head", t -> wrap(doc(t).head));
 		attr(d, "body", t -> wrap(doc(t).body));
+		op(d, "elementFromPoint", 2, (t, a) -> {
+			var all = doc(t).host?.elementsAt(helder.js.Seed.numeric(a[0]), helder.js.Seed.numeric(a[1])) ?? [];
+			return all.length > 0 ? wrap(all[0]) : null;
+		});
+		op(d, "elementsFromPoint", 2, (t, a) -> array([for (e in doc(t).host?.elementsAt(helder.js.Seed.numeric(a[0]), helder.js.Seed.numeric(a[1])) ?? []) wrap(e)]));
 		attr(d, "title", t -> doc(t).title);
 		attr(d, "defaultView", t -> doc(t).defaultView == null ? null : Dom.global);
 		attr(d, "readyState", t -> "complete");
@@ -241,6 +246,15 @@ class Nodes {
 			return undef();
 		});
 
+		attr(h, "isContentEditable", t -> {
+			var e:Null<Element> = element(t);
+			while (e != null) {
+				var v = e.getAttribute("contenteditable");
+				if (v != null) return v == "" || v.toLowerCase() == "true" || v.toLowerCase() == "plaintext-only";
+				e = e.parentElement;
+			}
+			return false;
+		});
 		attr(h, "popover", t -> {
 			var v = helder.engine.dom.TopLayer.popoverState(element(t));
 			return v;

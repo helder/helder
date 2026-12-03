@@ -14,6 +14,7 @@ class Cli {
 		{name: "fuzz", about: "the robustness properties soaked (FUZZ_SECONDS each, FUZZ_SEED), then helder's TypeScript against node (FUZZ_TS_SECONDS)", run: fuzz},
 		{name: "cli", about: "helder build, run, dev and devices", run: cli},
 		{name: "devtools", about: "the devtools protocol without a window", run: devtools},
+		{name: "devtools-clients", about: "Puppeteer, Playwright and chrome-devtools-mcp driving the helder browser (a window; npm installs the clients)", run: devtoolsClients},
 		{name: "declarations", about: "the generated TypeScript declarations", run: declarations},
 		{name: "typescript", about: "helder.js's programs against tsc and node", run: () -> run(NODE, ["tests/typescript/run.mjs"].concat(shardArgs()).concat(workerCount == null ? [] : ["--jobs", Std.string(workerCount)]))},
 		{name: "test262", about: "tc39's test262 through helder's frontend as JavaScript, natively (tests/test262: a pinned checkout, manifest.json the gate; args: parts of paths; --interp: through helder.js.eval, test/language too, manifest-interp.json the gate)", run: () -> run(NODE, ["tests/test262/run.mjs"].concat(Css.laneArgs))},
@@ -172,6 +173,14 @@ class Cli {
 		rmrf("bin/devtools/hxmc-cache");
 		mkdirs("bin/devtools/hxmc-cache");
 		run(NODE, ["tests/devtools/devtools.mjs", h, "bin/devtools/console", "console"], ["HXMC_CACHE" => FileSystem.fullPath("bin/devtools/hxmc-cache")]);
+	}
+
+	// (tests/devtools/Browser.hx with its own endpoint, -D helder.devtools; on Linux in Xvfb)
+	static function devtoolsClients() {
+		exe("bin/devtools/Browser", cps(["src", "tests/devtools"]).concat(["-main", "Browser", "-D", "helder.devtools"]));
+		var browser = exePath("bin/devtools/Browser", HOST);
+		if (Sys.systemName() == "Linux") shell('$XVFB -a ${NODE} tests/devtools/clients.mjs $browser');
+		else run(NODE, ["tests/devtools/clients.mjs", browser]);
 	}
 
 	static function declarations() {

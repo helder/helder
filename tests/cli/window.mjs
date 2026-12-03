@@ -54,7 +54,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ws = null, serial = 0;
 const waiting = new Map();
 const connect = async (port) => {
-	ws = new WebSocket(`ws://127.0.0.1:${port}/__helder/devtools`);
+	ws = new WebSocket(`ws://127.0.0.1:${port}/devtools/browser/helder`);
 	ws.onmessage = (e) => {
 		const m = JSON.parse(e.data);
 		if (m.id != null && waiting.has(m.id)) {
@@ -62,16 +62,17 @@ const connect = async (port) => {
 			waiting.delete(m.id);
 		}
 		// (HELDER_DEV_PHASES=1: where a build's time went)
-		if (m.method === 'Runtime.built' && m.params?.phases) console.log('  build phases: ' + JSON.stringify(m.params.phases));
+		if (m.method === 'Dev.built' && m.params?.phases) console.log('  build phases: ' + JSON.stringify(m.params.phases));
 	};
 	await new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('the WebSocket failed')); });
-	await call('Runtime.hello', { protocol: 1, client: 'window.mjs' });
+	await call('Dev.hello', { client: 'window.mjs' });
+	await call('Dev.enable');
 };
 const call = (method, params = {}) => new Promise((r, j) => {
 	const n = ++serial;
 	const timer = setTimeout(() => j(new Error(`no answer to ${method}`)), 20000);
 	waiting.set(n, (m) => { clearTimeout(timer); r(m); });
-	ws.send(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }));
+	ws.send(JSON.stringify({ id: n, method, params }));
 });
 
 // the window as shown (Ui.capture: the window server's pixels of it), counted by kind (red, blue, dark: text)

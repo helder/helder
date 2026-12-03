@@ -179,6 +179,11 @@ class UiWindow {
 			helder.web.Preferences.changed.push(() -> for (w in windows) w.page.prefs = prefs());
 		}
 		windows.push(this);
+		#if (hxmc.dev || helder.devtools)
+		// (devtools: the window a target; a release build's own endpoint where asked, DevtoolsServer)
+		PageAgent.add(this);
+		#if helder.devtools helder.web.devtools.DevtoolsServer.start(); #end
+		#end
 		#if (hxmc.dev && !helder.headless)
 		// (the devtools' Ui.capture {file}: the first window's pixels as shown, RGBA8 after its width and height, u32 LE each)
 		if (windows.length == 1) helder.core.dev.Agent.method("Ui.capture", p -> {
@@ -462,6 +467,7 @@ class UiWindow {
 
 	@:typescript public function close() {
 		if (windows.indexOf(this) < 0) return;
+		#if (hxmc.dev || helder.devtools) PageAgent.remove(this); #end
 		#if (!helder.os || helder.os == "ios") if (Platform.apple() >= 1 && adapter != null) (cast adapter : helder.platform.apple.IosAccess).dispose(); #end
 		#if (!helder.os || helder.os == "macos") if (Platform.os() == 1 && Platform.apple() < 1 && adapter != null) (cast adapter : helder.platform.apple.MacAccess).dispose(); #end
 		#if (!helder.os || helder.os == "windows") if (Platform.os() == 2 && adapter != null) (cast adapter : helder.platform.windows.Access).dispose(); #end

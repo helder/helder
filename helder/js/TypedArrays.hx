@@ -291,6 +291,12 @@ class TypedArrays {
 			ctors[k] = c;
 			if (global != null) global.setOwn(NAMES[k], c, Attr.HIDDEN);
 		}
+		// (BigInt's arrays named, as scripts list them beside the others: helder has no BigInt yet, so making one throws)
+		for (name in ["BigInt64Array", "BigUint64Array"]) {
+			var c = Builtins.constructor(name, 3, new JsObject(Proto), (_, _, _) -> error("TypeError", '$name is not supported (no BigInt)'));
+			c.proto = abstractCtor;
+			if (global != null) global.setOwn(name, c, Attr.HIDDEN);
+		}
 	}
 
 	static function methods() {

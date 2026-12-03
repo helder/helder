@@ -39,6 +39,8 @@ function tests() {
 				["x; let x = 1", "threw ReferenceError: Cannot access 'x' before initialization"],
 				["const c = 1; c = 2", "threw TypeError: Assignment to constant variable 'c'"],
 				["typeof nope + typeof undefined", "undefinedundefined"],
+				["var o = {}; o.missing(1)", "threw TypeError: o.missing is not a function"],
+				["var notCalled; notCalled()", "threw TypeError: notCalled is not a function"],
 				["function f(a, b = a + 1, ...r) { return a + b + r.length } f(1) + f(1, 1, 1, 1)", "7"],
 				["Math.max(...[1, 5, 3]) + [0, ...[1, 2]].length + Object.keys({...{a: 1}, b: 2}).length", "10"],
 				["function f() { return arguments.length + arguments[1] } f(1, 2, 3)", "5"],
@@ -76,6 +78,17 @@ function tests() {
 				["var {length} = \"abc\"; length", "3"],
 			];
 			for (c in cases) equals(value(c[0]), c[1]);
+		});
+		test("a script of many global vars", () -> {
+			value("1");
+			var src = [for (i in 0...200) 'var many$i = $i;'].join("\n") + "\nmany199";
+			equals(Seed.consoleText(Eval.script(src, "many.js")), "199");
+		});
+		test("an error's stack names the script's frames", () -> {
+			value("1");
+			var src = "function f() {\n  throw new Error('x')\n}\nfunction g() { return [1].map(() => f()) }\ntry { g() } catch (e) { e.stack }";
+			equals(Seed.consoleText(Eval.script(src, "https://a.test/s.js")), "Error: x\n    at f (https://a.test/s.js:2:9)\n    at https://a.test/s.js:4:37\n    at g (https://a.test/s.js:4:27)\n    at https://a.test/s.js:5:7");
+			equals(value("try { null.x } catch (e) { e.stack.split('\\n').length > 1 }"), "true");
 		});
 	});
 }

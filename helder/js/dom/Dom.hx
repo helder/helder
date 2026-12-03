@@ -127,6 +127,10 @@ class Dom {
 		var d = wrap(doc);
 		Builtins.globals.set("document", d);
 		global.setOwn("document", d, Attr.HIDDEN);
+		#if (hxmc.dev || helder.devtools)
+		DomAgent.install();
+		helder.js.eval.Inspector.newDocument(doc);
+		#end
 	}
 
 	// (other interfaces' indexed properties: a CSSStyleDeclaration's; null where the object is not theirs)
@@ -287,6 +291,7 @@ class Dom {
 
 	// an exception a listener threw: the window's error event, else the console
 	public static function report(e:Dynamic) {
+		helder.js.Inspect.report(e, false);
 		var message = try Seed.text(isObject(e) ? getNamed(e, "message") : e) catch (_:Dynamic) "an exception";
 		var ev = new ScriptError("Uncaught " + message, e);
 		ev.isTrusted = true;

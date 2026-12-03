@@ -14,109 +14,104 @@ See [the dev command](../../../helder/tools/cli/README.md) and [the protocol](#t
 
 ## The devtools protocol
 
-The devtools protocol, and the agent that speaks it in the program: one
-message format on the dev connection, for reloads, logs and the tools.
-JSON-RPC 2.0 as the Chrome DevTools Protocol and Dart's VM service have
-it: methods in domains (`Runtime`, `Log`, `Frame`, `Ui`; libraries add
-their own) that cost nothing until a tool enables them.
-`helder dev` (helder/tools/cli) is the relay and `helder inspect` its
-command-line client.
+The devtools protocol is the Chrome DevTools Protocol (CDP): Chrome's
+DevTools, Puppeteer, Playwright (`connectOverCDP`) and Google's
+chrome-devtools-mcp drive a helder program as they drive Chrome, to find
+out why a page fails (its console, its uncaught errors, its requests, its
+scripts) and to run it (evaluate, click, type, see). helder's own domains
+(`Dev`, `Hot`, `Frame`, `Ui`, `Assets`, `Headless`) are domains beside
+CDP's, on the same connections: there is one protocol.
 
 ```
-program (agent) ──JSON lines──▶ helder dev ◀──WebSocket── tools (helder inspect, ...)
-      HXMC_DEV's TCP connection        /__helder/devtools on its HTTP port
+program (Agent) ──JSON lines, each a client's (c)──▶ helder dev ◀──WebSocket── clients
+program (Agent, DevtoolsServer) ◀────────────── WebSocket ───────────────── clients
 ```
 
-The agent is compiled in dev builds only (`-D hxmc.dev`, which `helder
-dev` adds, as `helder.core.dev.Hot`): a release build has none of it, byte for
-byte.
+A program `helder dev` runs speaks it on its dev connection, and `helder
+dev` relays it (`helder.tools.cli.Devtools`). A program it does not run
+(a release build of the browser) serves it itself where it is built with
+`-D helder.devtools` and asked to (`--remote-debugging-port=<port>` or
+`HELDER_REMOTE_DEBUGGING_PORT`; helder.web.devtools.DevtoolsServer). The
+agent is linked only there: a release build without `helder.devtools` has
+none of it.
 
-```sh
-bun run helder dev tests/devtools/Pulse.hx       # writes bin/dev/devtools.json
-bun run helder inspect --frames                  # in another terminal
-bun run helder inspect --tree --port 4321
-```
+### Connecting
+
+Chrome's DevTools, to `helder dev` (its HTTP port, 4321 or the next free
+one, as its `devtools` line says):
+
+1. `bun run helder dev app/Main.hx` (or a TypeScript entry);
+2. in Chrome, `chrome://inspect`, *Configure…*, add `localhost:4321`;
+3. the program's windows are listed under *Remote Target*: *inspect*.
+   Or open `devtools://devtools/bundled/inspector.html?ws=localhost:4321/devtools/page/<id>`
+   with an id from `http://localhost:4321/json/list`.
+
+The Console shows the page's and the program's `console.*` and uncaught
+errors (with their scripts' stacks, kept from before DevTools opened), and
+evaluates in the page; Network shows each request the engine made (the
+document, scripts, modules, style sheets, images, fonts) and its body;
+Sources lists the scripts that ran.
+
+To the helder browser (a release build): build it with `-D helder.devtools`
+and start it with `--remote-debugging-port=9222` (0: a free port); it says
+`DevTools listening on ws://127.0.0.1:9222/devtools/browser/helder`, then
+`chrome://inspect` with `localhost:9222` as above. Puppeteer and
+Playwright: `puppeteer.connect({browserURL: "http://127.0.0.1:9222"})`,
+`chromium.connectOverCDP("http://127.0.0.1:9222")`; chrome-devtools-mcp:
+`npx chrome-devtools-mcp --browserUrl http://127.0.0.1:9222`.
+tests/devtools/clients.mjs (the devtools-clients lane) drives all three.
 
 ### Framing
 
-- **Messages** are JSON-RPC 2.0 objects, each with `"jsonrpc": "2.0"`: a
-  request `{id, method, params}`, its response `{id, result}` or `{id,
-  error: {code, message}}`, a notification `{method, params}` (no id).
-  Either side may send requests. Ids are the sender's (integers here);
-  `params` and `result` are objects.
-- **Program and CLI**: the TCP connection the program opens to `HXMC_DEV`
-  (`host:port`), one message per line (UTF-8, `\n`; JSON escapes its
-  newlines). A program speaks the protocol only when `helder dev` starts it
-  with `HXMC_DEV_PROTOCOL=1`; otherwise (@hxmc/cli's `dev.mjs`) it speaks the
-  older `{"type"}` lines: `reload` to it, `saved` and `frame` from it. On
-  one connection a line with `jsonrpc` is the protocol's, one with `type`
-  the older one's. When the connection closes the program goes on, unless
-  it was started with `HXMC_DEV_EXIT_WITH_SERVER=1` (the studio's screens:
-  apps/studio), which ends it.
-- **Tools and CLI**: a WebSocket at `ws://<host>:<port>/__helder/devtools`,
-  the dev server's HTTP port (natively too), one message per text message.
-  Several tools at once. `helder dev` writes `bin/dev/devtools.json`
-  (`{port, host, path, protocol, entry, target}`) under the project for
-  tools to find it.
-- **The relay**: a tool's request goes to the program under the CLI's own
-  id, its response back to that tool under the tool's id. The program's
-  notifications go to each tool that enabled their domain; `Runtime`'s go
-  to every tool. Methods marked *CLI* below are answered by `helder dev`
-  itself.
-
-### Versioning
-
-`protocol` is one integer, now `1`, exchanged by `Runtime.hello`. Adding a
-method, a notification, an optional param or a result field does not change
-it; a peer ignores fields and notifications it does not know, and answers
-a method it does not know with -32601. Removing or renaming anything, or
-changing what a field means, makes the next integer. A hello with another
-integer is refused (-32010): the tool closes, the program stays on the
-older lines.
-
-### Errors
-
-| code | |
-| --- | --- |
-| -32601 | no such method (a domain the program does not have: `Ui.getTree` without helder.app.ui) |
-| -32603 | the method threw (its message) |
-| -32001 | no program connected (a build that failed first, a reload in progress, the web for now) |
-| -32002 | the program's connection closed before it answered (a reload, or it ended) |
-| -32010 | another protocol version |
+- **Messages** are CDP's: a request `{id, method, params, sessionId?}`, its
+  answer `{id, result}` or `{id, error: {code, message}}`, an event
+  `{method, params, sessionId?}`.
+- **Endpoints**, as Chrome's: `GET /json/version` (`webSocketDebuggerUrl`:
+  the browser's WebSocket, `/devtools/browser/helder`), `GET /json/list`
+  (each target: its `webSocketDebuggerUrl`, `/devtools/page/<id>`). A
+  connection's messages without a sessionId are its own session's: the
+  browser's, or its target's. `Target.attachToTarget` and `setAutoAttach`
+  (flat sessions) make sessions of a target on a connection.
+- **Targets** are the program's windows (helder.app.ui.UiWindow: type
+  `page`, the frame's id the target's); a program of no window is one
+  target of its own.
+- **Program and `helder dev`**: the TCP connection the program opens to
+  `HXMC_DEV`, one message a line, each with `c`, the client's number in
+  `helder dev` (0: helder dev itself). The program speaks the protocol
+  when started with `HXMC_DEV_PROTOCOL=cdp` and says `Dev.hello
+  {program}` first; otherwise (@hxmc/cli's `dev.mjs`) it speaks the older
+  `{"type"}` lines (`reload` to it, `saved` and `frame` from it). When the
+  connection closes the program goes on, unless it was started with
+  `HXMC_DEV_EXIT_WITH_SERVER=1` (the studio's screens), which ends it.
+- **The relay**: a client's setup (each `enable`, `Target.setDiscoverTargets`,
+  `setAutoAttach`, `attachToTarget`) is sent again to each new build; a
+  request in flight when a build ends is answered (-32002); between builds
+  a request is answered -32001, a setup `{}`.
+- **Unknown methods** are answered `{code: -32601, message: "'X.y' wasn't
+  found"}`, as Chrome's, never left waiting, and the program says each one
+  once on stderr (`devtools: X.y is not implemented`).
+  `HELDER_DEVTOOLS_LOG=1` prints every method asked for.
 
 ### Domains
 
-A domain's notifications flow only while it is enabled: `<Domain>.enable`
-(params per domain) and `<Domain>.disable`, both answered `{}` or the
-domain's result. The CLI counts the tools: it enables a domain in the
-program when the first tool enables it, disables it when the last one
-disables it or disconnects, and enables it again in each new build. A
-domain's requests (`Ui.getTree`) need no enable.
+A domain's events flow to the sessions that enabled it (`X.enable`). A
+library adds its methods (`Agent.handle("X.y", (params, session) ->
+result)`, `Agent.later()` for an answer to come) and asks `Agent.enabled`
+before it makes an event: a domain costs nothing until enabled.
 
-#### Runtime
-
-| method | from | params | result |
-| --- | --- | --- | --- |
-| `Runtime.hello` | program to CLI, on connecting | `{protocol, program: {name, target, hosted, reloaded}, domains: [names]}` | `{protocol, server}` |
-| `Runtime.hello` | tool to CLI (*CLI*) | `{protocol, client?}` | `{protocol, server, program (the last hello's, null if none), entry, target, build}` |
-| `Runtime.reload` | CLI to program | `{snapshot, library?}`: the snapshot's file; a dev host's next library | `{saved: true}` once the snapshot is written, then the build exits or hands over |
-| `Runtime.state` | tool to program | `{}` | `{kept: [{key, type, bytes}], notKept: [keys], dropped: [keys], reloading}`: the keys `Hot` keeps (each onSnapshot function run, as before a reload), those it cannot (not data), those the last reload restored and nothing asked for |
-
-`name` is the build's (`-D helder.name`), `target` hxmc's, `hosted`
-whether a dev host runs it, `reloaded` whether it started from a snapshot,
-`domains` those it has when it connects (a library may add one later).
-`build` is the last build's `{ok, ms, size}` or `{ok: false, ms, message}`.
-A tool's `Runtime.reload` is refused (-32601): a reload is a change to a
-source.
-
-| notification | from | params |
+| domain | where | what |
 | --- | --- | --- |
-| `Runtime.ready` | program | `{startedAt, ms}`: its first frame (the reload's time); when the build started (wall clock seconds) and the ms from there to the frame |
-| `Runtime.connected` | CLI | `{program, protocol}`: a build said hello |
-| `Runtime.built` | CLI | `{ok: true, ms, size, phases?}`; `phases` with HELDER_DEV_PHASES=1 (the edit-loop lane): `{phases: [{name, ms}], ms, hxmc: {prepare, codegen, data, link, modules, compiled, ...}, changedAt, startedAt, endedAt}` (helder.tools.compiler.Phases, helder.tools.cli.BuildPhases) |
-| `Runtime.buildError` | CLI | `{ms, message}`: the errors; the last good build keeps running |
-| `Runtime.reloaded` | CLI | `{ms, build}`: from the change seen to the new build's first frame, and the build's part |
-| `Runtime.exited` | CLI | `{code}`: the program ended by itself |
+| `Browser`, `Target` | Agent | `Browser.getVersion`; targets listed, discovered (`targetCreated`, `targetInfoChanged`, `targetDestroyed`), attached (`attachedToTarget`, sessions) |
+| `Runtime` | helder.js.eval.Inspector | contexts (`executionContextCreated` per document, a world each `Page.createIsolatedWorld`), `consoleAPICalled` (page scripts' and compiled TypeScript's `console.*`), `exceptionThrown` (uncaught, and rejections nothing handled, with the interpreter's stack frames), `evaluate`, `callFunctionOn` (through the interpreter), `getProperties`, `releaseObject`, `compileScript`, `addBinding`; what was logged and thrown before `enable` sent then |
+| `Debugger` | Inspector | `scriptParsed` for every script, module and eval compiled (its `sourceMapURL`), `getScriptSource`. Breakpoints and stepping are later: each Code keeps its statements' places (`positions`, from `line_num`) for them |
+| `Log` | Agent | `entryAdded`: helder's warnings (a failed fetch or a 4xx/5xx, `Failed to load resource`), the program's traces, and from `helder dev` the program's output and the builds' errors |
+| `Network` | helder.web.devtools.NetworkAgent | each request helder.web's client makes: `requestWillBeSent`, `responseReceived`, `dataReceived`, `loadingFinished`, `loadingFailed`, `getResponseBody` (64 MB kept while enabled) |
+| `Page` | helder.app.ui.PageAgent | `getFrameTree`, `navigate` and `reload` (a window that loads pages says how: `PageAgent.hosts`), `frameNavigated`, `domContentEventFired`, `loadEventFired`, `lifecycleEvent`, `captureScreenshot` (the window's next frame, PNG), `getLayoutMetrics`, `createIsolatedWorld`, `addScriptToEvaluateOnNewDocument` |
+| `DOM` | helder.js.dom.DomAgent | `getDocument`, `querySelector(All)`, `describeNode`, `resolveNode`, `requestNode`, `getBoxModel`, `getContentQuads`, `scrollIntoViewIfNeeded`, `focus`, `getOuterHTML` (a node's id its backendNodeId too) |
+| `Input` | PageAgent | `dispatchMouseEvent`, `dispatchKeyEvent`, `insertText`, through the page's pointer, key and text entry points |
+| `Accessibility` | PageAgent | `getFullAXTree`, `getPartialAXTree`: the window's tree (Page.accessTree) by ARIA's roles |
+| `Emulation` | PageAgent | answered, not applied yet |
+| `Dev` | helder dev, Hot | `Dev.hello` (client to helder dev: `{server, program, entry, target, build}`), `Dev.state` (the keys Hot keeps), `Dev.reload` (helder dev's alone); events to the clients that enable Dev: `connected`, `built`, `buildError`, `reloaded`, `patched`, `exited`, the program's `ready` |
 
 #### Hot (live literals)
 
@@ -128,36 +123,13 @@ source.
 | notification | from | params |
 | --- | --- | --- |
 | `Hot.patched` | program | `{ms, ids}`: the first frame presented after a patch (a window's, after its present), ms from the patch |
-| `Runtime.patched` | CLI | `{ms, frameMs, changedAt, ids}`: a save's literals patched, nothing built; ms from the change seen to that frame |
+| `Dev.patched` | CLI | `{ms, frameMs, changedAt, ids}`: a save's literals patched, nothing built; ms from the change seen to that frame |
 
 A literal's id is `<file>:<line>:<column>:<kind>` (kind: color, length,
 number, string, text, boolean); `value` is JSON of the slot's type,
 `source` the literal as written (quotes and all, or a text's raw run).
 Dev builds only (`-D hxmc.dev`): the method exists once a slot is read
 (helder/tools/compiler/service/README.md, "Live literals").
-
-#### Log
-
-| method | params | result |
-| --- | --- | --- |
-| `Log.enable` | `{}` | *CLI*: `{entries: [entry]}`, the last 500 kept |
-| `Log.disable` | `{}` | `{}` |
-
-| notification | params |
-| --- | --- |
-| `Log.entry` | `{level, source, message, position?, time}` |
-
-`level` is `info` or `error`; `source` is `trace` (the program's
-`trace`, with `position: {file, line, className, method}`), `stdout` and
-`stderr` (its output, line by line), `build` (a build's errors) or
-`helder` (the program ended). `time` is when the CLI got it (seconds,
-wall clock). The CLI enables `Log` in every build, whether a tool has it or
-not, and keeps the last 500 entries, so a tool that connects late, or after
-a crash, still reads them. With `Log` on, the agent replaces
-`haxe.Log.trace`: a trace is sent, not printed, and the CLI prints it as
-Haxe does (`file:line: message`); a trace before the hook is printed and
-comes as `stdout`. Output and traces come on two streams, so their order
-across the two may differ.
 
 #### Frame
 
@@ -219,14 +191,15 @@ last 8 kept; helder.app.dev does not depend on ui.
 
 ### The agent
 
-`Agent` (the dispatch, Runtime and Log), `Frames` (the Frame domain) and
-`GcCounters` (the collector's counters, the one place they are read:
-`hxmc.GcStats`). `helder.core.dev.Hot` holds the
-connection: it hands the agent each message but `Runtime.reload`, calls
-`Agent.turn` and `Agent.frame` at each turn's start and end, and
-`Agent.dispose` before a reload. A library adds a method with
-`Agent.method("Domain.name", params -> result)` (throw an `RpcError` for a
-code of its own), under `#if hxmc.dev`.
+`Agent` (sessions, targets, dispatch, Browser, Target and Log), `Frames`
+(the Frame domain) and `GcCounters` (the collector's counters).
+`helder.core.dev.Hot` holds the dev connection: it hands the agent each
+message but `Dev.reload`, calls `Agent.turn` and `Agent.frame` at each
+turn's start and end, and `Agent.dispose` before a reload. Libraries add
+their domains under `#if (hxmc.dev || helder.devtools)`: helder.js the
+Runtime and Debugger (Builtins.init) and DOM (Dom.adopt), helder.web
+Network (Client.request), helder.app Page, Input and Accessibility (each
+UiWindow).
 
 ### Cost
 
@@ -244,10 +217,8 @@ code of its own), under `#if hxmc.dev`.
 
 ### Not yet
 
-The agent on the web (the page relaying between the module and the
-WebSocket; the log comes from the page's output today), node ids kept
-across reloads, get, query and set on properties (as Bevy's BRP),
-profiler samples as a binary stream, the other domains (`Scene`,
-`Signals`, `Profiler`, `Stories`; `Assets` has its notification only), spans and counters, levels
-of the program's own (`Log` takes traces), `Runtime.evaluate`, pick and
-highlight, and the VS Code extension.
+The Elements panel (the tree's changes, styles: `DOM`'s and `CSS`'s
+rest), `Overlay`, the screencast, breakpoints and stepping, `Profiler`,
+`fetch` and `XMLHttpRequest` for page scripts (helder.js has neither yet:
+Network shows what the engine and the host fetch), `Emulation` applied,
+the agent on the web, node ids kept across reloads.

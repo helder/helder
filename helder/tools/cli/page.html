@@ -160,7 +160,7 @@ function patch(list) {
 	swaps = swaps.then(() => {
 		const s = current;
 		if (!s?.devtoolsFn || !list.length) return;
-		s.inbox = enc.encode(JSON.stringify({ jsonrpc: '2.0', id: 'live' + ++asked, method: 'Hot.literals', params: { set: list } }));
+		s.inbox = enc.encode(JSON.stringify({ id: 'live' + ++asked, method: 'Hot.literals', params: { set: list } }));
 		s.host.call(s.devtoolsFn, s.inbox.length);
 		window.hxmcDev.live.patched += list.length;
 	}).catch(failed);

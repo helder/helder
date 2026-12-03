@@ -58,7 +58,17 @@ class GlobalCache {
 class Resolve {
 	static inline var ARG = FunctionDef.ARG_OFFSET;
 
+	// each script compiled (devtools: Debugger.scriptParsed)
+	public static var parsed:Null<Source->Void> = null;
+
 	public static function create(fd:FunctionDef, src:String):Code {
+		var text = new Source(src, fd.url);
+		var c = build(fd, src, text);
+		if (parsed != null) parsed(text);
+		return c;
+	}
+
+	static function build(fd:FunctionDef, src:String, text:Source):Code {
 		// the scopes' chains again, with every variable now known
 		for (s in fd.scopes) s.first = -1;
 		if (fd.hasParameterExpressions) fd.scopes[FunctionDef.ARG_SCOPE_INDEX].first = FunctionDef.ARG_SCOPE_END;
@@ -79,7 +89,7 @@ class Resolve {
 		// (the functions inside first: what they capture is then known here)
 		for (child in fd.children) {
 			child.url = fd.url;
-			fd.consts[child.parentCpoolIdx] = create(child, src);
+			fd.consts[child.parentCpoolIdx] = build(child, src, text);
 		}
 
 		// a sloppy function of simple parameters: its arguments object's elements are its parameters (QuickJS's js_build_mapped_arguments)
@@ -106,6 +116,9 @@ class Resolve {
 		c.needArgs = fd.argumentsVarIdx >= 0 || fd.code.indexOf(Op.rest) >= 0 || fd.code.indexOf(Op.init_ctor) >= 0;
 		c.strict = fd.strict;
 		c.url = fd.url;
+		c.positions = fd.positions;
+		c.callees = fd.callees;
+		c.text = text;
 		if (fd.module != null) c.functions = [for (g in fd.globalVars) if (g.funcPoolIdx >= 0) g.name => g.funcPoolIdx];
 		c.hasPrototype = fd.hasPrototype;
 		c.isConstructor = fd.hasPrototype;
@@ -731,7 +744,6 @@ class Resolve {
 						}
 						idx = vd.scopeNext;
 					}
-				case Op.line_num:
 				case _:
 					for (i in pos...next) out.push(code[i]);
 			}
@@ -795,6 +807,18 @@ class Resolve {
 			switch op {
 				case Op.label:
 					addr[code[pos + 1]] = out.length;
+				case Op.line_num if (code[pos + 1] < 0):
+					// (a call's callee's text, kept apart)
+					if (s.callees == null) s.callees = new Map();
+					s.callees.set(out.length, s.consts[-code[pos + 1] - 1]);
+				case Op.line_num:
+					// (the operations' places, kept apart: nothing to run)
+					var p = s.positions, n = p.length;
+					if (n > 0 && p[n - 2] == out.length) p[n - 1] = code[pos + 1];
+					else {
+						p.push(out.length);
+						p.push(code[pos + 1]);
+					}
 				case Op.nop:
 				case Op.if_false | Op.if_true | Op.goto_ | Op.catch_ | Op.gosub:
 					out.push(op);

@@ -621,10 +621,14 @@ class Promises {
 		if (unhandled.length > 0 && report != null) {
 			var all = unhandled;
 			unhandled = [];
-			for (p in all) report(p.value);
+			for (p in all) {
+				Inspect.report(p.value, true);
+				report(p.value);
+			}
 		}
 		if (unhandled.length > 0) {
 			var e = unhandled[0].value;
+			Inspect.report(e, true);
 			var text = Std.isOfType(e, JsError) ? Builtins.uncaughtText(e) : "[UnhandledPromiseRejection: This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason \"" + Inspect.inspect(e) + "\".] {\n  code: 'ERR_UNHANDLED_REJECTION'\n}";
 			Sys.stderr().writeString("Uncaught " + text + "\n");
 			Sys.exit(1);

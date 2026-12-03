@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devtools page</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1>Devtools page</h1>
+<button id="b" onclick="document.getElementById('out').textContent = 'clicked ' + (++window.clicks)">Click me</button>
+<input id="i" aria-label="Name">
+<p id="out">none</p>
+<script>
+window.clicks = 0;
+console.log('page loaded', {answer: 42});
+document.getElementById('i').addEventListener('input', function (e) { console.info('typed ' + e.target.value) });
+</script>
+<script src="app.js"></script>
+</body>
+</html>

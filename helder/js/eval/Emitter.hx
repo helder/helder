@@ -111,6 +111,26 @@ class Emitter extends Lexer {
 
 	inline function emitInt(v:Int) fd.code.push(v);
 
+	// the callee of the next operation, a call, as its source says it (a TypeError's "x.f is not a function")
+	function callee(text:String) {
+		text = StringTools.trim(text);
+		if (text == "" || text.length > 80) return;
+		fd.consts.push(text);
+		fd.code.push(Op.line_num);
+		fd.code.push(-fd.consts.length);
+	}
+
+	// where the next operation comes from in the source (not an operation: prevOpcode skips it)
+	function emitPos(at:Int) {
+		var c = fd.code, n = c.length;
+		if (fd.lastPosAt == n - 2 && n >= 2) c[n - 1] = at;
+		else {
+			fd.lastPosAt = n;
+			c.push(Op.line_num);
+			c.push(at);
+		}
+	}
+
 	function atom(s:String):Int {
 		var i = fd.atoms.get(s);
 		if (i == null) {

@@ -707,6 +707,8 @@ class Parser extends Emitter {
 
 	function postfixExpr(flags:Int) {
 		var callType = CALL_NORMAL, acceptLparen = flags & PF_POSTFIX_CALL != 0, chainLabel = -1;
+		// (where a call is, as V8 says it: its callee's start, a method's name)
+		var calleeAt = tokPos, exprAt = tokPos;
 		switch tok {
 			case Tok.NUMBER:
 				pushNumber(num);
@@ -833,6 +835,7 @@ class Parser extends Emitter {
 			else break;
 
 			if (toCall) {
+				var callAt = calleeAt, parenAt = tokPos;
 				if (callType != CALL_TEMPLATE) nextToken();
 				var opcode = Op.invalid, dropCount = 1;
 				if (callType == CALL_NORMAL || callType == CALL_TEMPLATE) {
@@ -906,6 +909,8 @@ class Parser extends Emitter {
 						emitOp(Op.drop);
 					} else nextToken();
 				}
+				emitPos(callAt);
+				callee(src.substring(exprAt, parenAt));
 				if (spread) switch opcode {
 					case Op.get_field | Op.scope_get_private_field | Op.get_array_el | Op.scope_get_ref:
 						// obj func array -> func obj array
@@ -954,6 +959,7 @@ class Parser extends Emitter {
 				}
 				callType = CALL_NORMAL;
 			} else if (toProp) {
+				calleeAt = tokPos;
 				if (tok == Tok.PRIVATE_NAME) {
 					if (prevOpcode() == Op.get_super) fail("private class field forbidden after super");
 					if (optional) chainLabel = optionalChainTest(chainLabel, 1);
@@ -1484,6 +1490,7 @@ class Parser extends Emitter {
 			}
 		}
 		var t = tok;
+		emitPos(tokPos);
 		if (t == Tok.IDENT) {
 			if (reservedIdent) reservedIdentifier();
 			if (isLet(declMask)) t = Tok.LET;

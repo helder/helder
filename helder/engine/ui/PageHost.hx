@@ -26,6 +26,15 @@ class PageHost implements DocumentHost {
 	public function new(page:Page)
 		this.page = page;
 
+	public function elementsAt(x:Float, y:Float):Array<helder.engine.dom.Element> {
+		var e = @:privateAccess Page.elementOf(@:privateAccess page.at(x, y)?.node), out = [];
+		while (e != null) {
+			out.push(e);
+			e = e.parentElement;
+		}
+		return out;
+	}
+
 	public function canvasDrawn(el:helder.engine.dom.Element)
 		page.canvasDrawn(cast el);
 

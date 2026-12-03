@@ -105,6 +105,8 @@ class Frame {
 	public var stopped = 0;
 	// (a pooled frame's place in Run.frames, -1 a generator's own)
 	public var depth = -1;
+	// (the frame running when this one was entered: an error's frames, Run.trace)
+	public var caller:Null<Frame> = null;
 	public function new(fn:JsFunction, c:Closure, S:Array<Dynamic>, base:Int, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
 		set(fn, c, S, base, self, newTarget, args);
 	}
@@ -195,14 +197,16 @@ class Run {
 			top = base + n + b.maxStack;
 			var f = frame(fn, c, S, base, self, target, b.needArgs ? args : null);
 			// (a built-in may catch what this throws: the stack's top and depth put back either way)
-			var r:Dynamic;
+			var r:Dynamic, was = current;
 			try r = exec(f, false, null) catch (e:Dynamic) {
 				top = saved;
 				depth = d;
+				current = was;
 				throw e;
 			}
 			top = saved;
 			depth = d;
+			current = was;
 			return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 		}
 		// (a generator or an async function: a frame of its own, kept between its turns)
@@ -214,7 +218,12 @@ class Run {
 		var step = Builtins.nativeFunction("", 3, (_, a, _) -> resume(f, a[0], a[1], Std.int(Seed.numeric(a[2]))));
 		if (b.funcKind == FuncKind.ASYNC) return Promises.async(step);
 		// (a generator's parameters are evaluated by the call)
-		exec(f, false, null);
+		var was = current;
+		try exec(f, false, null) catch (e:Dynamic) {
+			current = was;
+			throw e;
+		}
+		current = was;
 		var g:JsObject = b.funcKind == FuncKind.GENERATOR ? Async.generator(step) : Promises.asyncGenerator(step);
 		var p = Lib.get(fn, "prototype");
 		if (Lib.isObject(p)) g.proto = p;
@@ -243,11 +252,24 @@ class Run {
 		var r = exec(f, false, null);
 		top = saved;
 		depth = d;
+		current = f.caller;
 		return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 	}
 
 	// a generator's next, throw (mode 1) or return (2); an async function's turn after an await
 	static function resume(f:Frame, g:Dynamic, sent:Dynamic, mode:Int):Dynamic {
+		var was = current;
+		try {
+			var r = turn(f, g, sent, mode);
+			current = was;
+			return r;
+		} catch (e:Dynamic) {
+			current = was;
+			throw e;
+		}
+	}
+
+	static function turn(f:Frame, g:Dynamic, sent:Dynamic, mode:Int):Dynamic {
 		f.gen = g;
 		if (!f.started) {
 			f.started = true;
@@ -631,7 +653,37 @@ class Run {
 
 	static function slice(stack:Array<Dynamic>, from:Int, n:Int):Array<Dynamic> return [for (i in from...from + n) stack[i]];
 
+	// the frame running (its callers by caller): what an error made now was made in
+	static var current:Null<Frame> = null;
+
+	// the frames running, innermost first: each one's code and where it is (its pc), pairs
+	public static function trace(limit:Int):Array<Dynamic> {
+		var out:Array<Dynamic> = [], f = current;
+		while (f != null && limit-- > 0) {
+			out.push(f.c.code);
+			out.push(f.pc);
+			f = f.caller;
+		}
+		return out;
+	}
+
+	// a trace's frames as V8 writes them (`f (url:line:column)`, 1-based)
+	public static function traceText(t:Array<Dynamic>):Array<String> {
+		var out = [], i = 0;
+		while (i < t.length) {
+			var b:Code = t[i], pc:Int = t[i + 1];
+			i += 2;
+			var at = b.offset(pc), x = b.text;
+			if (x == null) continue;
+			var place = (x.url ?? "<anonymous>") + (at < 0 ? "" : ":" + (x.line(at) + 1) + ":" + (x.column(at) + 1));
+			out.push(b.name == null || b.name == "" || b.name.charAt(0) == "<" ? place : b.name + " (" + place + ")");
+		}
+		return out;
+	}
+
 	static function exec(f:Frame, thrown:Bool, error:Dynamic):Dynamic {
+		f.caller = current;
+		current = f;
 		var c = f.c, b = c.code, code = b.code, consts = b.consts, stack = f.S, L = f.base, refs = c.refs;
 		var pc = f.pc, sp = f.sp;
 		var u:Dynamic = Lib.undef();
@@ -771,18 +823,21 @@ class Run {
 							stack[sp - 1] = t;
 
 						case Op.call:
+							f.pc = pc;
 							var n = code[pc++];
 							var fn:Dynamic = stack[sp - n - 1];
-							var r = interpreted(fn) ? invoke(fn, u, stack, sp - n, n, u) : callOut(fn, u, stack, sp - n, n);
+							var r = interpreted(fn) ? invoke(fn, u, stack, sp - n, n, u) : callable(fn) ? callOut(fn, u, stack, sp - n, n) : notFunction(b, pc - 2, fn);
 							sp -= n + 1;
 							stack[sp++] = r;
 						case Op.call_method:
+							f.pc = pc;
 							var n = code[pc++];
 							var fn:Dynamic = stack[sp - n - 1];
-							var r = interpreted(fn) ? invoke(fn, stack[sp - n - 2], stack, sp - n, n, u) : callOut(fn, stack[sp - n - 2], stack, sp - n, n);
+							var r = interpreted(fn) ? invoke(fn, stack[sp - n - 2], stack, sp - n, n, u) : callable(fn) ? callOut(fn, stack[sp - n - 2], stack, sp - n, n) : notFunction(b, pc - 2, fn);
 							sp -= n + 2;
 							stack[sp++] = r;
 						case Op.call_constructor:
+							f.pc = pc;
 							var n = code[pc++];
 							var fn:Dynamic = stack[sp - n - 2], target:Dynamic = stack[sp - n - 1];
 							var r = interpreted(fn) && fn == target && (fn : JsFunction).kind == JsFunction.PLAIN ? invoke(fn, u, stack, sp - n, n, target)
@@ -795,12 +850,14 @@ class Run {
 							stack[sp] = Lib.array(slice(stack, sp, n));
 							sp++;
 						case Op.apply:
+							f.pc = pc;
 							var magic = code[pc++];
 							sp -= 3;
 							var args = Lib.toList(stack[sp + 2]);
 							var r = magic == 0 ? Lib.call(stack[sp], stack[sp + 1], args) : Lib.construct(stack[sp], args, stack[sp + 1]);
 							stack[sp++] = r;
 						case Op.eval:
+							f.pc = pc;
 							var n = code[pc++];
 							var scope:EvalScope = consts[code[pc++]];
 							var args = slice(stack, sp - n, n);
@@ -808,6 +865,7 @@ class Run {
 							var r = evalCall(f, stack[sp], args, scope);
 							stack[sp++] = r;
 						case Op.apply_eval:
+							f.pc = pc;
 							var scope:EvalScope = consts[code[pc++]];
 							sp -= 2;
 							var r = evalCall(f, stack[sp], Lib.toList(stack[sp + 1]), scope);
@@ -1342,6 +1400,7 @@ class Run {
 			} catch (e:Dynamic) {
 				// the nearest catch on the stack; a for-of's iterator on the way is closed
 				var handled = false;
+				current = f;
 				// (the catches of this frame only: below its stack are its locals and its callers')
 				var bottom = f.stackBase;
 				if (f.S == values) top = L + b.localCount + b.maxStack;
@@ -1363,6 +1422,16 @@ class Run {
 				if (!handled) throw e;
 			}
 		}
+	}
+
+	// (no function for sure: undefined, null, an object that is none; the rest Lib's call judges)
+	static inline function callable(fn:Dynamic):Bool
+		return !(fn == null || Lib.same(fn, Lib.undef()) || Std.isOfType(fn, JsObject) && !Std.isOfType(fn, JsFunction));
+
+	// (a call of what is no function: its callee named as its source says it, as V8's message)
+	static function notFunction(b:Code, at:Int, fn:Dynamic):Dynamic {
+		var name = b.callees?.get(at);
+		return Lib.error("TypeError", (name ?? (Lib.same(fn, Lib.undef()) ? "undefined" : Seed.typeOf(fn) == "object" && fn != null ? "object" : Inspect.inspect(fn))) + " is not a function");
 	}
 
 	// (the operations that come with the rest of the syntax)

@@ -216,12 +216,19 @@ class Seed {
 
 	public static function stringLength(a:String):Float return a.length;
 
-	public static function print(s:String):Void Sys.print(s);
+	public static function print(s:String):Void {
+		if (Inspect.console != null) Inspect.printed(s);
+		Sys.print(s);
+	}
 
-	public static function consoleLine(values:Array<Dynamic>):String return Inspect.format(values);
+	public static function consoleLine(values:Array<Dynamic>):String {
+		if (Inspect.console != null) Inspect.logged(values);
+		return Inspect.format(values);
+	}
 
 	public static function uncaught(e:Dynamic):Void {
 		var thrown = Frames.thrown(e);
+		Inspect.report(e, false);
 		var text = try "Uncaught " + Builtins.uncaughtText(e, thrown) catch (_:Dynamic) "Uncaught exception";
 		Sys.stderr().writeString(text + "\n");
 		Sys.exit(1);

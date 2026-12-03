@@ -91,6 +91,10 @@ class Builtins {
 	public static function init():Void {
 		if (ready) return;
 		ready = true;
+		#if (hxmc.dev || helder.devtools)
+		// (devtools: the Runtime and Debugger domains)
+		helder.js.eval.Inspector.install();
+		#end
 		globals = [];
 		ObjectProto = new JsObject(null);
 		FunctionProto = new JsFunction(ObjectProto, JsFunction.METHOD, "", 0);
@@ -523,6 +527,7 @@ class Builtins {
 			c = constructor(name, aggregate ? 2 : 1, p, (_, a, nt) -> {
 				var o = new JsError(protoFrom(nt == undef() ? c : nt, p));
 				o.frames = Frames.capture();
+				o.script = Frames.script();
 				o.site = Frames.site;
 				o.awaits = Async.awaits();
 				var message = arg(a, aggregate ? 1 : 0);
@@ -541,7 +546,7 @@ class Builtins {
 				fixed(c, "captureStackTrace", 1, (_, a0:Dynamic, _, _) -> {
 					var o = a0;
 					if (!isObject(o)) error("TypeError", "Invalid argument");
-					put(o, "stack", errorText(o) + Frames.text(Frames.capture(), Frames.site, Async.awaits(), stackTraceLimit()));
+					put(o, "stack", errorText(o) + Frames.text(Frames.capture(), Frames.site, Async.awaits(), stackTraceLimit(), Frames.script()));
 					return undef();});
 				fixed(p, "toString", 0, (t, _, _, _) -> {
 					if (!isObject(t)) error("TypeError", "Error.prototype.toString called on non-object");
@@ -557,7 +562,7 @@ class Builtins {
 		if (!Std.isOfType(t, JsError)) return undef();
 		var e:JsError = t;
 		if (e.stack == null) {
-			e.stack = errorText(e) + Frames.text(e.frames, e.site, e.awaits, stackTraceLimit());
+			e.stack = errorText(e) + Frames.text(e.frames, e.site, e.awaits, stackTraceLimit(), e.script);
 			e.frames = null;
 			e.awaits = null;
 		}

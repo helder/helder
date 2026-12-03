@@ -7,6 +7,38 @@ import helder.js.Lib.*;
 // console.log formatting: Node's util.formatWithOptions and util.inspect with
 // default options (depth 2, breakLength 80, compact 3), without colors.
 class Inspect {
+	// devtools' (helder.js.eval.Inspector, where a program has them): each
+	// console call (its type and values) and each exception nothing caught
+	// (in a promise: a rejection nothing handled)
+	public static var console:Null<(String, Array<Dynamic>) -> Void> = null;
+	public static var thrown:Null<(Dynamic, Bool) -> Void> = null;
+	static var reported:Dynamic = null;
+	// (compiled console.log: its values, then its text printed piece by piece, Seed.print)
+	static var values:Null<Array<Dynamic>> = null;
+	static var line = "";
+
+	// an exception nothing caught, told once (the DOM reports what a promise's report reported)
+	public static function report(e:Dynamic, promise:Bool) {
+		if (thrown == null || e != null && e == reported) return;
+		reported = e;
+		thrown(e, promise);
+	}
+
+	@:allow(helder.js.Seed) static function logged(v:Array<Dynamic>)
+		values = v;
+
+	@:allow(helder.js.Seed) static function printed(s:String) {
+		var nl = s.indexOf("\n");
+		if (nl < 0) {
+			line += s;
+			return;
+		}
+		var v = values ?? [line + s.substr(0, nl)];
+		values = null;
+		line = "";
+		console("log", v);
+	}
+
 	static inline var breakLength = 80;
 	static inline var compact = 3;
 	static inline var maxArrayLength = 100;

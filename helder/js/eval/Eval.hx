@@ -31,6 +31,8 @@ class Eval {
 		for (k => v in constants) g.setOwn(k, v, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 		Run.intrinsicEval = eval;
 		Run.direct = direct;
+		Frames.scripts = Run.trace;
+		Frames.scriptText = Run.traceText;
 		var f:JsFunction = Builtins.globals.get("Function");
 		f.native = (_, a, _) -> {
 			var n = a.length;
@@ -61,8 +63,14 @@ class Eval {
 	// lexical names the global scope's
 	// (its URL: what its import() calls resolve against)
 	public static function script(src:String, ?url:String):Dynamic {
-		var fn = compile(src, Parser.SCRIPT, url);
-		return Run.call(fn, fn.code, global(), [], Lib.undef());
+		try {
+			var fn = compile(src, Parser.SCRIPT, url);
+			return Run.call(fn, fn.code, global(), [], Lib.undef());
+		} catch (e:Dynamic) {
+			// (a script's exception nothing in it caught: devtools told, whoever ran it decides)
+			Inspect.report(e, false);
+			throw e;
+		}
 	}
 
 	// a direct eval: its caller's variables in `refs`, in `scope`'s order

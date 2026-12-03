@@ -1038,7 +1038,7 @@ after cargo's, bun's and vite's look:
 ```
 helder dev v0.1.0  linux-x86_64 · app.Main
  watching src
- devtools ws://127.0.0.1:4321/__helder/devtools
+ devtools ws://127.0.0.1:4321/devtools/browser/helder
     built in 812 ms · 2.1 MB
   rebuilt in 167 ms · 2.1 MB
  reloaded in 242 ms · build 167 ms
@@ -1072,17 +1072,22 @@ console (`TERM=linux`) gets ASCII too.
 
 ## The devtools' relay
 
-`helder dev` speaks the devtools protocol (helder/core/dev/README.md)
-with a program built with its agent: the program is started with
-`HXMC_DEV_PROTOCOL=1` and says `Runtime.hello`, a reload is a
-`Runtime.reload` request answered once the snapshot is saved
+`helder dev` speaks the devtools protocol, the Chrome DevTools Protocol
+(helder/core/dev/README.md), with a program built with its agent: the
+program is started with `HXMC_DEV_PROTOCOL=cdp` and says `Dev.hello`, a
+reload is a `Dev.reload` request answered once the snapshot is saved
 (`Devtools.hx`; @hxmc/cli's `{"type"}` lines to a program that does not
-say hello). Tools connect to a WebSocket at `/__helder/devtools` on the
-dev server's HTTP port, which runs natively too (`--port`, 4321 or the
-next free one), named by `bin/dev/devtools.json`. Their requests go to the
-program, the responses back by id, the notifications to the tools that
-enabled their domain; the program's log is always on, its output and the
-builds' errors with it, the last 500 entries kept for a tool that comes
+say hello). Clients connect to the dev server's HTTP port as to Chrome's
+`--remote-debugging-port` (natively too: `--port`, 4321 or the next free
+one, named by `bin/dev/devtools.json`): `/json/version`, `/json/list`, a
+WebSocket at `/devtools/browser/helder` or `/devtools/page/<target>`.
+Chrome's DevTools (`chrome://inspect`, Configure… `localhost:4321`),
+Puppeteer and Playwright (`connectOverCDP`) connect there. Each client's
+messages go to the program tagged with its number, the program's back to
+it; a client's setup (the domains it enabled, the targets it attached) is
+sent again to each new build, and what it waits for when a build ends is
+answered with an error. The program's log is always kept, its output and
+the builds' errors with it, the last 500 entries for a client that comes
 late or after a crash.
 
 `helder inspect [--tree] [--state] [--log] [--frames] [--port <n>] [dir]`

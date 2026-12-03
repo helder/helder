@@ -171,6 +171,51 @@ class Frames {
 			return null;
 		});
 		op(el, "getClientRects", 0, (t, _) -> array([for (b in rects(self(t, Element))) made(new Rect(b[0], b[1], b[2], b[3], false))]));
+		// (CSSOM View's sizes from the element's first box: the root's client size the viewport's;
+		// borders from its computed style; scroll sizes its client size, scroll positions 0, for now)
+		inline function root(e:Element) return e.ownerDocument?.documentElement == e;
+		attr(el, "clientWidth", t -> {
+			var e = self(t, Element);
+			return root(e) ? viewportSize(true) : rects(e).length == 0 ? 0.0 : Math.round(bounds(e)[2] - border(e, "left") - border(e, "right"));
+		});
+		attr(el, "clientHeight", t -> {
+			var e = self(t, Element);
+			return root(e) ? viewportSize(false) : rects(e).length == 0 ? 0.0 : Math.round(bounds(e)[3] - border(e, "top") - border(e, "bottom"));
+		});
+		attr(el, "clientLeft", t -> Math.round(border(self(t, Element), "left")));
+		attr(el, "clientTop", t -> Math.round(border(self(t, Element), "top")));
+		attr(el, "scrollWidth", t -> {
+			var e = self(t, Element);
+			return root(e) ? viewportSize(true) : rects(e).length == 0 ? 0.0 : Math.round(bounds(e)[2] - border(e, "left") - border(e, "right"));
+		});
+		attr(el, "scrollHeight", t -> {
+			var e = self(t, Element);
+			return root(e) ? viewportSize(false) : rects(e).length == 0 ? 0.0 : Math.round(bounds(e)[3] - border(e, "top") - border(e, "bottom"));
+		});
+		attr(el, "scrollTop", t -> 0.0);
+		attr(el, "scrollLeft", t -> 0.0);
+		attr(el, "assignedSlot", t -> null);
+		var he = proto("HTMLElement");
+		attr(he, "offsetWidth", t -> Math.round(bounds(self(t, Element))[2]));
+		attr(he, "offsetHeight", t -> Math.round(bounds(self(t, Element))[3]));
+		attr(he, "offsetLeft", t -> Math.round(bounds(self(t, Element))[0]));
+		attr(he, "offsetTop", t -> Math.round(bounds(self(t, Element))[1]));
+		attr(he, "offsetParent", t -> {
+			var e = self(t, Element);
+			return rects(e).length == 0 || root(e) ? null : wrap(e.ownerDocument?.body);
+		});
+		// (no shadow DOM yet: the interface, for instanceof)
+		iface("ShadowRoot", "DocumentFragment");
+		// (CSSOM View's: rendered, and with the options asked, not invisible or transparent)
+		op(el, "checkVisibility", 0, (t, a) -> {
+			var e = self(t, Element), host = e.ownerDocument?.host;
+			if (host == null || rects(e).length == 0) return false;
+			var d = absent(arg(a, 0)) ? null : dict(arg(a, 0));
+			inline function asked(k:String) return d != null && bool(member(d, k));
+			if ((asked("checkVisibilityCSS") || asked("visibilityProperty")) && host.computed(e, "visibility") != "visible") return false;
+			if ((asked("checkOpacity") || asked("opacityProperty")) && host.computed(e, "opacity") == "0") return false;
+			return true;
+		});
 
 		Styles.setup();
 		Builtins.globals.set("getComputedStyle", Builtins.native("getComputedStyle", 1, (_, a, _) -> {
@@ -247,6 +292,18 @@ class Frames {
 		if (l == null) return {type: "screen", width: 800, height: 600, resolution: 1, color: 8, scheme: "light"};
 		var v = l.viewport();
 		return {type: "screen", width: v.width, height: v.height, resolution: v.scale, color: 8, scheme: v.dark ? "dark" : "light", prefs: v.prefs};
+	}
+
+	// (a border's width in CSS pixels, its computed value's)
+	static function border(e:Element, side:String):Float {
+		var v = Dom.document.host?.computed(e, 'border-$side-width');
+		var n = v == null ? Math.NaN : Std.parseFloat(v);
+		return Math.isNaN(n) ? 0 : n;
+	}
+
+	static function viewportSize(across:Bool):Float {
+		var h = Dom.document.host;
+		return h == null ? 0 : Math.round(across ? h.viewport().width : h.viewport().height);
 	}
 
 	static function rects(n:Node):Array<Array<Float>> {

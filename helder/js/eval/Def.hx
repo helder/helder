@@ -293,6 +293,11 @@ class FunctionDef {
 	// (the source, for Function.prototype.toString)
 	public var sourceStart = 0;
 	public var sourceEnd = 0;
+	// (where its operations came from: pc, offset in the source, pairs, Resolve.labels)
+	public var positions:Array<Int> = [];
+	public var callees:Map<Int, String> = null;
+	// (where the last line_num was emitted: a place right after it replaces it)
+	public var lastPosAt = -1;
 	public var result:Code = null;
 	public var url:String = null;
 
@@ -337,5 +342,58 @@ class Code {
 	public var url:String = null;
 	// (a module's function declarations: their names' constants, made when it is linked)
 	public var functions:Map<String, Int> = null;
+	// (its operations' places: pc, offset in text's source, pairs in pc order)
+	public var positions:Array<Int> = null;
+	public var text:Source = null;
+	// (each call's callee as its source says it, by the call's pc: its TypeError's message)
+	public var callees:Map<Int, String> = null;
 	public function new() {}
+
+	// the source offset of the operation before pc (-1: none known)
+	public function offset(pc:Int):Int {
+		var p = positions, lo = 0, hi = p == null ? 0 : p.length >> 1, at = -1;
+		while (lo < hi) {
+			var mid = (lo + hi) >> 1;
+			if (p[mid << 1] < pc) {
+				at = p[(mid << 1) + 1];
+				lo = mid + 1;
+			} else hi = mid;
+		}
+		return at;
+	}
+}
+
+// A script's, module's or eval's source as compiled: what devtools name it by
+// (its id, Debugger.scriptParsed's) and its offsets' lines and columns (0-based)
+class Source {
+	static var count = 0;
+
+	public final id = Std.string(++count);
+	public final src:String;
+	public final url:Null<String>;
+	var starts:Array<Int> = null;
+
+	public function new(src, url) {
+		this.src = src;
+		this.url = url;
+	}
+
+	public function line(offset:Int):Int {
+		var s = lines(), lo = 0, hi = s.length;
+		while (lo + 1 < hi) {
+			var mid = (lo + hi) >> 1;
+			if (s[mid] <= offset) lo = mid else hi = mid;
+		}
+		return lo;
+	}
+
+	public inline function column(offset:Int):Int
+		return offset - lines()[line(offset)];
+
+	public function lines():Array<Int> {
+		if (starts != null) return starts;
+		starts = [0];
+		for (i in 0...src.length) if (src.charCodeAt(i) == 10) starts.push(i + 1);
+		return starts;
+	}
 }

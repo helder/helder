@@ -80,7 +80,7 @@ class Frames {
 		if (n == 0) return;
 		var b0 = GcCounters.bytes();
 		var s = new StringBuf();
-		s.add('{"jsonrpc":"2.0","method":"Frame.stats","params":{"first":');
+		s.add('{"first":');
 		s.add(count - n);
 		column(s, "dt", dt, 1000);
 		column(s, "work", work, 1000);
@@ -89,9 +89,9 @@ class Frames {
 		column(s, "gcPauseMs", gcMs, 1000);
 		s.add(',"agentBytes":');
 		s.add(Math.round(Agent.own - ownSent));
-		s.add("}}");
+		s.add("}");
 		n = 0;
-		helder.core.dev.Hot.sendLine(s.toString());
+		Agent.raw("Frame.stats", s.toString());
 		ownSent = Agent.own;
 		Agent.own += GcCounters.bytes() - b0;
 		// (the frame being recorded: its bytes from here)

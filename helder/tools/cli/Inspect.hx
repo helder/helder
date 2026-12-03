@@ -8,7 +8,7 @@ import sys.io.File;
 
 using StringTools;
 
-// `helder inspect [--tree] [--log] [--frames] [--state]`: a small tool on
+// `helder inspect [--tree] [--log] [--frames] [--state]`: a small client of
 // the devtools protocol (helder/core/dev/README.md), connected to a
 // running `helder dev` (bin/dev/devtools.json, from here up, or --port):
 // the ui tree and the state Hot keeps printed once, the log (from what
@@ -23,7 +23,7 @@ class Inspect {
 		var tree = o.has("tree"), state = o.has("state"), log = o.has("log"), frames = o.has("frames"), at = o.value("at");
 		var port = Std.parseInt(o.value("port") ?? "") ?? -1, dir = o.positionals[0] ?? ".";
 		if (!tree && !state && !frames && at == null) log = true;
-		var host = "127.0.0.1", path = "/__helder/devtools";
+		var host = "127.0.0.1", path = helder.web.devtools.Endpoints.BROWSER;
 		if (port < 0) {
 			var f = find(dir);
 			if (f == null) {
@@ -40,7 +40,8 @@ class Inspect {
 			return 1;
 		}
 		var reading = task.async(_ -> read(log, frames));
-		var hello = call("Runtime.hello", {protocol: Devtools.PROTOCOL, client: "helder inspect"});
+		var hello = call("Dev.hello", {client: "helder inspect"});
+		call("Dev.enable", {});
 		if (hello.error != null) {
 			Sys.println('helder inspect: ${hello.error.message}');
 			return 1;
@@ -73,7 +74,7 @@ class Inspect {
 			}
 		}
 		if (state) {
-			var r = call("Runtime.state", {});
+			var r = call("Dev.state", {});
 			if (r.error != null) Sys.println('helder inspect: ${r.error.message}') else {
 				for (k in (r.result.kept : Array<Dynamic>)) Sys.println('kept ${k.key} (${k.bytes} bytes)');
 				for (k in (r.result.notKept : Array<String>)) Sys.println('not kept $k (not data)');
@@ -84,7 +85,7 @@ class Inspect {
 			ws.close();
 			return 0;
 		}
-		if (log) for (e in (call("Log.enable", {}).result.entries : Array<Dynamic>)) entry(e);
+		if (log) call("Log.enable", {});
 		if (frames) call("Frame.enable", {interval: 1000});
 		reading.await();
 		return 0;
@@ -105,7 +106,7 @@ class Inspect {
 
 	@:coroutine static function call(method:String, params:Dynamic):Dynamic {
 		var id = nextId++;
-		ws.send(Json.stringify({jsonrpc: "2.0", id: id, method: method, params: params}));
+		ws.send(Json.stringify({id: id, method: method, params: params}));
 		while (!waiting.exists(id)) {
 			if (ws.closed) return {error: {message: "helder dev closed the connection"}};
 			Async.delay(0.01);
@@ -125,10 +126,10 @@ class Inspect {
 				continue;
 			}
 			switch (m.method : String) {
-				case "Log.entry" if (log): entry(m.params);
+				case "Log.entryAdded" if (log): entry(m.params.entry);
 				case "Frame.stats" if (frames): stats(m.params);
-				case "Runtime.reloaded": Sys.println('-- reloaded in ${m.params.ms} ms');
-				case "Runtime.exited": Sys.println('-- the program ended (${m.params.code})');
+				case "Dev.reloaded": Sys.println('-- reloaded in ${m.params.ms} ms');
+				case "Dev.exited": Sys.println('-- the program ended (${m.params.code})');
 				case _:
 			}
 		}
@@ -136,9 +137,8 @@ class Inspect {
 	}
 
 	static function entry(e:Dynamic) {
-		var at = e.position;
-		var text = at == null ? e.message : '${at.file}:${at.line}: ${e.message}';
-		Sys.println(e.level == "error" && e.source != "build" ? '[${e.source}] $text' : text);
+		var text = e.url == null ? e.text : '${e.url}:${e.lineNumber + 1}: ${e.text}';
+		Sys.println(e.level == "error" && e.source != "other" ? '[${e.source}] $text' : text);
 	}
 
 	// a batch: its frames' times (mean, longest), work, GC bytes, collections, pauses

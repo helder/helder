@@ -25,6 +25,13 @@ class Frames {
 	public static function capture():Bytes
 		return haxe.NativeStackTrace.callStack();
 
+	// the interpreter's frames running (helder.js.eval's, where installed: Run.trace) and their text
+	public static var scripts:Null<Int->Array<Dynamic>> = null;
+	public static var scriptText:Null<Array<Dynamic>->Array<String>> = null;
+
+	public static inline function script():Null<Array<Dynamic>>
+		return scripts == null ? null : scripts(MAX);
+
 	// (a TypeScript throw: v)
 	public static function throwing(v:Dynamic):Dynamic {
 		if (!Std.isOfType(v, JsError)) {
@@ -43,13 +50,16 @@ class Frames {
 	public static function value(e:haxe.Exception):Dynamic
 		return Std.isOfType(e, haxe.ValueException) ? (cast e : haxe.ValueException).value : e;
 
-	public static function text(raw:Null<Bytes>, at:Null<String>, awaits:Null<Array<String>>, limit:Int):String {
+	public static function text(raw:Null<Bytes>, at:Null<String>, awaits:Null<Array<String>>, limit:Int, ?script:Array<Dynamic>):String {
 		var b = new StringBuf(), n = 0;
 		function frame(s:String) {
 			if (n++ >= limit) return;
 			b.add("\n    at ");
 			b.add(s);
 		}
+		// (an interpreted script's frames first: they are inside whatever native frames ran them)
+		if (script != null && scriptText != null) for (s in scriptText(script)) frame(s);
+		if (n > 0) at = null;
 		var api = false, k = 0;
 		if (raw != null) while (k < raw.length >> 3 && n < limit) {
 			var d = Stacks.frame(raw, k);

@@ -218,13 +218,13 @@ class Hot {
 	static var inbuf:Null<haxe.io.Bytes> = null;
 	// the keys the last reload restored and nothing asked for (Runtime.state)
 	static var dropped:Array<String> = [];
-	// a Runtime.reload's id (helder dev's protocol), its answer the saved one
+	// a Dev.reload's id (helder dev's protocol), its answer the saved one
 	static var reloadId:Dynamic = null;
 
 	static function log(s:String)
 		Sys.stderr().writeString("helder.app.dev: " + s + "\n");
 
-	// (this build's start: Runtime.ready's startedAt, wall clock seconds, and ms to its first frame)
+	// (this build's start: Dev.ready's startedAt, wall clock seconds, and ms to its first frame)
 	static var startedAt = 0.0;
 	static var startStamp = 0.0;
 
@@ -245,6 +245,8 @@ class Hot {
 			var n = DevWeb.restore_length();
 			if (n >= 0) data = fromPage(n, false).toString();
 			webCallbacks();
+			// (the page's devtools messages: Hot.literals' answers to it)
+			helder.core.dev.Agent.relayOut = sendLine;
 		} else {
 			var file = Sys.getEnv("HXMC_DEV_SNAPSHOT");
 			if (file != null && file != "" && sys.FileSystem.exists(file)) data = sys.io.File.getContent(file);
@@ -258,7 +260,7 @@ class Hot {
 				if (fd >= 0 && hxmc.NativeNet.connect(fd, new sys.net.Host(at.substr(0, at.lastIndexOf(":"))).ip, Std.parseInt(at.substr(at.lastIndexOf(":") + 1)) ?? 0) >= 0) {
 					hxmc.NativeNet.setBlocking(fd, false);
 					socket = fd;
-					helder.core.dev.Agent.start();
+					hello();
 				} else log("no dev server at " + at);
 			}
 		}
@@ -381,10 +383,10 @@ class Hot {
 			var line = input.substr(0, nl);
 			input = input.substr(nl + 1);
 			var m:Dynamic = try haxe.Json.parse(line) catch (_:Dynamic) null;
-			// (helder dev's protocol: a reload is Runtime.reload, the rest the agent's)
-			if (m != null && m.jsonrpc != null) {
-				if (m.method != "Runtime.reload") {
-					helder.core.dev.Agent.receive(m);
+			// (helder dev's protocol: a reload is Dev.reload, the rest its clients' for the agent)
+			if (m != null && m.c != null) {
+				if (m.method != "Dev.reload") {
+					helder.core.dev.Agent.relay(m);
 					continue;
 				}
 				reloadId = m.id;
@@ -422,14 +424,36 @@ class Hot {
 	}
 
 	#if (target.name == "hxmc")
+	// speaking the devtools protocol: helder dev asked for it (HXMC_DEV_PROTOCOL=cdp), else @hxmc/cli's {"type"} lines
+	static var speaks = false;
+
+	// (connected) the hello: the program, for helder dev and its clients
+	static function hello() {
+		if (Sys.getEnv("HXMC_DEV_PROTOCOL") != "cdp") return;
+		speaks = true;
+		helder.core.dev.Agent.relayOut = sendLine;
+		send(haxe.Json.stringify({method: "Dev.hello", params: {
+			program: {
+				name: haxe.macro.Compiler.getDefine("helder.name"),
+				target: haxe.macro.Compiler.getDefine("hxmc.target"),
+				#if hxmc.dev_host
+				hosted: helder.core.dev.Hosted.hosted(),
+				#else
+				hosted: false,
+				#end
+				reloaded: reloading,
+			}
+		}}));
+	}
+
 	// the snapshot written: the dev server told
 	static function answerSaved()
-		send(reloadId == null ? '{"type":"saved"}' : haxe.Json.stringify({jsonrpc: "2.0", id: reloadId, result: {saved: true}}));
+		send(reloadId == null ? '{"type":"saved"}' : haxe.Json.stringify({c: 0, id: reloadId, result: {saved: true}}));
 	#else
 	@:noCompletion public static function sendLine(line:String) {}
 	#end
 
-	// Runtime.state: the keys kept (each onSnapshot function run, as before a
+	// Dev.state: the keys kept (each onSnapshot function run, as before a
 	// reload), those not kept (not data), those the last reload dropped
 	@:noCompletion public static function state():Dynamic {
 		snapshot();
@@ -464,7 +488,7 @@ class Hot {
 			restored = new Map();
 		}
 		#if (target.name == "hxmc")
-		if (hxmc.Platform.os() == 3) DevWeb.frame() else if (helder.core.dev.Agent.on) helder.core.dev.Agent.notify("Runtime.ready", {startedAt: startedAt, ms: Math.round((haxe.Timer.stamp() - startStamp) * 10000) / 10}) else send('{"type":"frame"}');
+		if (hxmc.Platform.os() == 3) DevWeb.frame() else if (speaks) helder.core.dev.Agent.event("Dev.ready", {startedAt: startedAt, ms: Math.round((haxe.Timer.stamp() - startStamp) * 10000) / 10}) else send('{"type":"frame"}');
 		#end
 	}
 
@@ -502,7 +526,7 @@ class Hot {
 	// the agent's, its answer through DevWeb.devtools_send
 	@:hxmc.callback static function webDevtools(n:Int):Int {
 		var m:Dynamic = try haxe.Json.parse(fromPage(n, true).toString()) catch (_:Dynamic) null;
-		if (m != null) helder.core.dev.Agent.receive(m);
+		if (m != null) helder.core.dev.Agent.relay(m);
 		return 0;
 	}
 

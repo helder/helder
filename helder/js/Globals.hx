@@ -198,6 +198,7 @@ class Globals {
 		var console = new JsObject(ObjectProto);
 		globals.set("console", console);
 		for (name in ["log", "info", "debug", "error", "warn", "trace"]) method(console, name, 0, (_, a, _) -> {
+			if (Inspect.console != null) Inspect.console(name == "warn" ? "warning" : name, a);
 			var line = Inspect.format(a);
 			if (name == "error" || name == "warn" || name == "trace") Sys.stderr().writeString(line + "\n"); else Seed.print(line + "\n");
 			return undef();

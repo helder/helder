@@ -435,8 +435,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -qqy --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri libgles2 xvfb xauth libasound2t64 fonts-dejavu-core fonts-inter libgtk-3-0t64 dbus at-spi2-core fonts-noto-color-emoji fonts-freefont-ttf libharfbuzz0b libfreetype6 fontconfig libtiff6 libheif1 libheif-plugin-aomdec libraw23t64 osslsigncode desktop-file-utils appstream libenchant-2-2 hunspell-en-us
-      - name: a window, the app lane (Mesa llvmpipe, Xvfb)
-        run: bun run test -k window app
+      - name: a window, the app lane, the devtools' clients (Mesa llvmpipe, Xvfb)
+        run: bun run test -k window app devtools-clients
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: 'images-apps', path: "bin/os/*.png", retention-days: 7, if-no-files-found: ignore}

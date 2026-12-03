@@ -26,6 +26,8 @@ interface DocumentHost {
 	function focusMoved(was:Null<Element>, now:Null<Element>, visible:Bool):Void;
 	// the document's selection set (Selection's): what shows it shows it (none: anchor null)
 	function selectionChanged(anchor:Null<Node>, anchorOffset:Int, focus:Null<Node>, focusOffset:Int):Void;
+	// the elements at a point of the viewport, topmost first (elementsFromPoint: the one hit, then its ancestors)
+	function elementsAt(x:Float, y:Float):Array<Element>;
 	// a canvas element drawn on (once until it is shown again: its drawn flag cleared then)
 	function canvasDrawn(el:Element):Void;
 	// (called after each layout or restyle: what reads the layout, ResizeObserver's observations)
