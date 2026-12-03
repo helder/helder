@@ -179,10 +179,8 @@ class Dom {
 			var t:EventTarget = x;
 			if (t.script != null) return t.script;
 			// (a registered interface's target first: a MessagePort, a MediaQueryList)
-			for (r in Bind.registered) {
-				final o = r(x);
-				if (o != null) return o;
-			}
+			final reg = Bind.wrapRegistered(x);
+			if (reg != null) return reg;
 			return t.script = new JsDom(proto(Std.isOfType(x, AbortSignal) ? "AbortSignal" : "EventTarget"), t);
 		}
 		if (Std.isOfType(x, NodeList)) {
@@ -208,10 +206,8 @@ class Dom {
 		if (Std.isOfType(x, helder.engine.dom.Range.AbstractRange)) return Ranges.object(x);
 		if (Std.isOfType(x, DOMException)) return new JsDom(proto("DOMException"), x);
 		if (Std.isOfType(x, AbortController)) return new JsDom(proto("AbortController"), x);
-		for (r in Bind.registered) {
-			final o = r(x);
-			if (o != null) return o;
-		}
+		final reg = Bind.wrapRegistered(x);
+		if (reg != null) return reg;
 		return x;
 	}
 

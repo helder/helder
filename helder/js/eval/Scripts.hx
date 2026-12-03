@@ -24,6 +24,7 @@ class Scripts {
 		Seed.libInstallDomClipboard();
 		Seed.libInstallDomCanvas();
 		Seed.libInstallFetch();
+		Seed.libInstallWebCrypto();
 		Eval.install();
 		Modules.install();
 		Modules.fetch = fetch;

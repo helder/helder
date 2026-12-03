@@ -25,6 +25,8 @@ private class JsTextDecoder extends JsObject {
 @:access(helder.js.Builtins)
 @:access(helder.js.Strings)
 class WebGlobals {
+	public static var crypto:Null<JsObject> = null;
+
 	public static function setup():Void {
 		var encoder = new JsObject(Builtins.ObjectProto);
 		Builtins.constructor("TextEncoder", 0, encoder, (_, _, nt) -> {
@@ -100,6 +102,7 @@ class WebGlobals {
 			var h = b.toHex();
 			return h.substr(0, 8) + "-" + h.substr(8, 4) + "-" + h.substr(12, 4) + "-" + h.substr(16, 4) + "-" + h.substr(20);
 		});
+		WebGlobals.crypto = crypto;
 		Builtins.globals.set("crypto", crypto);
 
 		// hxmc exposes its monotonic clock in seconds on native and WASI.

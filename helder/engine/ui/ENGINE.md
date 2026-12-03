@@ -841,10 +841,13 @@ rewrites that file's names and leaves the tree alone.
 
 **After it, the web shape one library at a time** (each its own item, its
 script interfaces made by WebBind from the start):
-`fetch` over the platform HTTP stacks (`helder.web.fetch`: `fetch`, `Headers`, `Request`, `Response` over `Client.request`, bound by `WebBind` in the `"fetch"` group — done); `crypto.subtle` over the
-system's (CommonCrypto and Security.framework, CNG, libcrypto, Android's,
-the browser's; `NotSupportedError` where the system lacks an algorithm;
-pdf keeps its RC4 and MD5); images and WebCodecs over system decoders
+`fetch` over the platform HTTP stacks (`helder.web.fetch`: `fetch`, `Headers`, `Request`, `Response` over `Client.request`, bound by `WebBind` in the `"fetch"` group — done); `crypto.subtle` **done on macOS**
+(2026-12-03: neutral `helder.web.crypto.{Crypto,SubtleCrypto,CryptoKey,CryptoError}`
+over `helder.platform.apple.Crypto` via CommonCrypto + `Security.framework`, with
+`libcrypto` Linux, CNG Windows, Android, web, and headless backends; `NotSupportedError`
+where the system lacks an algorithm; `WebBind` script bindings in the lazy
+`crypto.subtle` group hung off `WebGlobals.crypto` so `getRandomValues`/`randomUUID`
+link none of `SubtleCrypto`; pdf keeps its RC4 and MD5); images and WebCodecs over system decoders
 (ImageIO, WIC, Android's, the browser's), ours the reference for Linux,
 headless, wasm and snapshots; workers over jobs; os's features onto
 `navigator` (Notification, Share, Gamepad, Permissions, Geolocation,

@@ -105,7 +105,7 @@ class Features {
 		// (the DOM only where named: a program of globalThis alone links no document)
 		// (eval: every group, the interpreter after them)
 		var groups = why.exists("all") || why.exists("eval")
-			? ["all"].concat(why.exists("eval") ? ["eval"] : []).concat([for (g in ["dom", "dom.frames", "dom.open", "dom.location", "clipboard", "canvas", "messaging", "fetch"]) if (why.exists(g)) g].concat([
+			? ["all"].concat(why.exists("eval") ? ["eval"] : []).concat([for (g in ["dom", "dom.frames", "dom.open", "dom.location", "clipboard", "canvas", "messaging", "fetch", "crypto.subtle"]) if (why.exists(g)) g].concat([
 				for (g in order) if (Groups.within.exists(g)) g
 			]))
 			: order.copy();

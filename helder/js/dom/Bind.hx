@@ -68,6 +68,27 @@ class Bind {
 		}), 0);
 	}
 
+	// a Promise-returning WebIDL operation: every failure rejects the returned Promise
+	public static function promiseOp(p:JsObject, name:String, required:Int, f:(Dynamic, Array<Dynamic>) -> Dynamic) {
+		var iface:String = p.getOwn(Symbols.toStringTag);
+		p.setOwn(name, Builtins.native(name, required, (t, a, _) -> {
+			Builtins.installPromise();
+			var promise = new helder.js.Promises.JsPromise(helder.js.Promises.PromiseProto);
+			if (a.length < required) {
+				helder.js.Promises.reject(promise,
+					Builtins.makeError("TypeError", "Failed to execute '" + name + "' on '" + iface + "': " + required + " argument"
+						+ (required > 1 ? "s" : "") + " required, but only " + a.length + " present."));
+				return promise;
+			}
+			try {
+				helder.js.Promises.resolve(promise, f(t, a));
+			} catch (e:Dynamic) {
+				helder.js.Promises.reject(promise, toError(e));
+			}
+			return promise;
+		}), 0);
+	}
+
 	public static function constant(p:JsObject, name:String, v:Int) {
 		p.setOwn(name, (v : Float), Attr.READONLY | Attr.LOCKED);
 		var c:JsObject = p.getOwn("constructor");
@@ -75,18 +96,55 @@ class Bind {
 	}
 
 	// helder.engine.dom's exceptions as a script's DOMException; non-DOM web
-	// interfaces (such as Fetch) register their own error mappers in guards
+	// interfaces (such as Fetch, WebCrypto) register their own mappers in guards / errorMappers
 	public static final guards:Array<haxe.Exception->Bool> = [];
+	public static final errorMappers:Array<Dynamic->Null<Dynamic>> = [];
 
+	// Convert a caught Haxe/DOM/JS exception into a JS error object.
+	public static function toError(e:Dynamic):Dynamic {
+		if (Std.isOfType(e, DOMException)) {
+			var d:DOMException = cast e;
+			if (d.name == "TypeError") return Builtins.makeError("TypeError", d.message);
+			if (protos.exists("DOMException")) return wrap(d);
+			var err = Builtins.makeError("Error", d.message);
+			put(err, "name", d.name);
+			put(err, "code", (d.code : Float));
+			return err;
+		}
+		for (m in errorMappers) {
+			final err = m(e);
+			if (err != null) return err;
+		}
+		if (Std.isOfType(e, JsObject)) return e;
+		if (Std.isOfType(e, haxe.ValueException)) return toError((e : haxe.ValueException).value);
+		if (Std.isOfType(e, haxe.Exception)) return Builtins.makeError("Error", (e : haxe.Exception).message);
+		return Builtins.makeError("Error", Std.string(e));
+	}
+
+	// Wrap Bytes as an ArrayBuffer (WebCrypto / WebIDL ArrayBuffer return values),
+	// falling back to Interop.toJs for non-Bytes values (e.g. exportKey("jwk")).
+	public static function toArrayBuffer(v:Dynamic):Dynamic {
+		if (Std.isOfType(v, haxe.io.Bytes)) {
+			Builtins.installBuffers();
+			var b:haxe.io.Bytes = cast v;
+			return new helder.js.Buffers.JsBuffer(helder.js.Buffers.BufferProto, b, b.length, false);
+		}
+		return helder.js.Interop.toJs(v);
+	}
+
+	// helder.engine.dom's and web interfaces' exceptions as a script's error
 	public static function guard(f:() -> Dynamic):Dynamic {
 		try {
 			return f();
 		} catch (e:DOMException) {
-			if (e.name == "TypeError") return error("TypeError", e.message);
-			return throw wrap(e);
+			return throw toError(e);
 		} catch (e:haxe.Exception) {
 			for (g in guards)
 				if (g(e)) return undef();
+			for (m in errorMappers) {
+				final err = m(e);
+				if (err != null) return throw err;
+			}
 			throw e;
 		}
 	}
@@ -102,22 +160,22 @@ class Bind {
 		registered.push(object);
 		if (!domActive) {
 			wrap = registeredObject;
-			Interop.host = x -> {
-				var w = registeredObject(x);
-				return w == x ? null : w;
-			};
-			Interop.unhost = o -> Std.isOfType(o, JsDom) ? (o : JsDom).target : null;
+			if (Interop.host == null) Interop.host = wrapRegistered;
+			if (Interop.unhost == null) Interop.unhost = o -> Std.isOfType(o, JsDom) ? (o : JsDom).target : null;
 		}
 	}
 
-	public static function registeredObject(x:Dynamic):Dynamic {
+	public static function wrapRegistered(x:Dynamic):Null<Dynamic> {
 		if (x == null) return null;
 		for (r in registered) {
 			final o = r(x);
 			if (o != null) return o;
 		}
-		return x;
+		return null;
 	}
+
+	public static function registeredObject(x:Dynamic):Dynamic
+		return wrapRegistered(x) ?? x;
 
 	// `this` as the class an attribute or operation is on
 	public static function self<T>(t:Dynamic, c:Class<T>):T {

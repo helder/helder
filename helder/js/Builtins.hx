@@ -264,6 +264,12 @@ class Builtins {
 		publish();
 	}
 
+	// Web Cryptography API's crypto.subtle, SubtleCrypto and CryptoKey (WebBind's, from helder.web.crypto)
+	public static function installWebCrypto() if (once("web crypto")) {
+		helder.js.dom.Cryptos.setup();
+		publish();
+	}
+
 	// navigator: the user's languages (helder.web.Navigator), userAgent, onLine
 	public static function installNavigator() if (once("navigator")) {
 		helder.js.dom.Navigators.setup();

@@ -36,6 +36,8 @@ class Groups {
 		{name: "url", installer: "WebUrl", names: ["URL", "URLSearchParams"]},
 		{name: "web", installer: "WebGlobals", names: ["TextEncoder", "TextDecoder", "crypto", "performance", "atob", "btoa", "PerformanceEntry",
 			"PerformanceMark", "PerformanceMeasure"]},
+		// (Web Cryptography API's crypto.subtle, SubtleCrypto and CryptoKey: helder.web.crypto through WebBind)
+		{name: "crypto.subtle", installer: "WebCrypto", names: ["subtle", "SubtleCrypto", "CryptoKey"]},
 		// (navigator's language and languages: helder.web.Navigator)
 		{name: "navigator", installer: "Navigator", names: ["navigator"]},
 		// (localStorage, kept between runs, and sessionStorage: helder.web.storage.Storage)

@@ -41,7 +41,9 @@ class WebBind {
 						$call;
 						return helder.js.Lib.undef();
 					} : macro return ${output(call, ret, f)};
-					out.push(macro helder.js.dom.Bind.op(__p, $v{name}, $v{required}, (t, a) -> $body));
+					final opCall = f.meta.has(":webbind.promise") ? macro helder.js.dom.Bind.promiseOp(__p, $v{name}, $v{required},
+						(t, a) -> $body) : macro helder.js.dom.Bind.op(__p, $v{name}, $v{required}, (t, a) -> $body);
+					out.push(opCall);
 				case _:
 			}
 		}
@@ -151,11 +153,14 @@ class WebBind {
 	}
 
 	// (a Haxe value as a script's: numbers as doubles, bytes a typed array
-	// sharing them (Uint8ClampedArray where the member says so), objects
-	// their script objects)
+	// sharing them (Uint8ClampedArray or ArrayBuffer where the member says so),
+	// objects their script objects)
 	static function output(v:Expr, type:Type, f:ClassField):Expr {
 		final typed = f.meta.extract(":typescript.type");
-		final clamped = typed.length > 0 && typed[0].params.length > 0 && typed[0].params[0].getValue() == "Uint8ClampedArray";
+		final tsType:Null<String> = typed.length > 0 && typed[0].params.length > 0 ? typed[0].params[0].getValue() : null;
+		final clamped = tsType == "Uint8ClampedArray";
+		final arrayBuf = f.meta.has(":webbind.arrayBuffer") || tsType == "ArrayBuffer";
+		if (arrayBuf) return macro helder.js.dom.Bind.toArrayBuffer($v);
 		return switch type.follow() {
 			case TAbstract(_.get() => {name: "Int"}, _): macro ($v : Float);
 			case TAbstract(_.get() => {name: "Float" | "Bool"}, _): v;

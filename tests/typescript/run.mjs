@@ -182,6 +182,7 @@ for(const file of fs.readdirSync(`${T}/helder`).filter(f=>/\.tsx?$/.test(f)&&!f.
     // (helder.app.os formats with the system's formatters natively on a Mac: locale.out is Linux's, ICU-less)
     // (frames.ts lays a page out: wasm32-wasi has no system fonts to measure with)
     if(['frames','transitions','toplayer','press','location'].includes(stem)&&target!==HOST) {console.log(`SKIP helder ${file} ${target}: a page's layout needs the system's fonts`);continue;}
+    if(stem==='crypto'&&(target!==HOST||!HOST.startsWith('macos'))) {console.log(`SKIP helder ${file} ${target}: WebCrypto asymmetric backend is macOS first`);continue;}
     if(stem==='locale'&&target===HOST&&!HOST.startsWith('linux')) {console.log(`SKIP helder ${file} ${target}: its output is Linux's (helder.app.os's formats are the system's here)`);continue;}
     ok(run(compiler,[`${T}/helder/${file}`,'--cp','tests/view','--cp','tests/ui','--roundtrip-ir','--target',target,'-o',out]),`${file} compile ${target}`);
     const r=target===HOST?run(out,[]):run(process.execPath,[`${T}/run-wasi.cjs`,out]);ok(r,`${file} ${target}`);
@@ -372,6 +373,18 @@ server.closeAllConnections?.();
 await new Promise(resolve=>server.close(resolve));
 }
 }
+// crypto.randomUUID / getRandomValues sit in web and link none of crypto.subtle (SubtleCrypto)
+fs.writeFileSync(`${dir}/uuid-only.ts`,'console.log(crypto.randomUUID().length, crypto.getRandomValues(new Uint8Array(4)).length);\n');
+const cu=run(compiler,[`${dir}/uuid-only.ts`,...(HOST.startsWith('windows')?[]:['-D','hxmc.symbols']),'-o',`${dir}/uuid-only`]);ok(cu,'uuid-only.ts compile');
+const cuSaid=cu.stdout+cu.stderr;
+assert.match(cuSaid,/helder: script groups: [^\n]*web \(crypto, [^)]*uuid-only\.ts:1\)/,'crypto.randomUUID links web');
+assert.doesNotMatch(cuSaid,/crypto\.subtle/,'crypto.randomUUID does not link crypto.subtle');
+if(!HOST.startsWith('windows')) {
+const cuNm=run('nm',[`${dir}/uuid-only`]);ok(cuNm,'nm uuid-only');
+assert.doesNotMatch(cuNm.stdout,/helder_web_crypto_SubtleCrypto|helder_js_dom_Cryptos/,'crypto.randomUUID links no SubtleCrypto symbols');
+}
+const cuRan=run(`${dir}/uuid-only`,[]);ok(cuRan,'uuid-only.ts run');assert.equal(cuRan.stdout,'36 4\n','crypto.randomUUID and getRandomValues run');
+console.log('PASS crypto.subtle lazy group (uuid-only links no SubtleCrypto)');
 }
 // helder/app without helder/scene: helder/scene's declaration class is not typed
 if(mine()) {

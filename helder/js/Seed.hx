@@ -298,6 +298,7 @@ class Seed {
 	public static function libInstallDomClipboard():Void Builtins.installDomClipboard();
 
 	public static function libInstallDomCanvas():Void Builtins.installDomCanvas();
+	public static function libInstallWebCrypto():Void Builtins.installWebCrypto();
 
 	public static function libInstallDomMessaging():Void Builtins.installDomMessaging();
 
@@ -711,6 +712,7 @@ class Seed {
 		libInstallDomOpen();
 		libInstallDomClipboard();
 		libInstallDomCanvas();
+		libInstallWebCrypto();
 		libInstallDomMessaging();
 		libInstallDomStyle();
 		libInstallDomForms();
