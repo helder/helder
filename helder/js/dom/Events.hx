@@ -2,17 +2,21 @@ package helder.js.dom;
 
 import helder.engine.dom.AbortController;
 import helder.engine.dom.AbortSignal;
+import helder.engine.dom.CompositionEvent;
 import helder.engine.dom.CustomEvent;
 import helder.engine.dom.DOMException;
 import helder.engine.dom.Event;
+import helder.engine.dom.Event.EventInit;
 import helder.engine.dom.EventTarget;
 import helder.engine.dom.EventTarget.ListenerOptions;
 import helder.engine.dom.FocusEvent;
 import helder.engine.dom.InputEvent;
 import helder.engine.dom.KeyboardEvent;
 import helder.engine.dom.MouseEvent;
+import helder.engine.dom.MouseEvent.MouseEventInit;
 import helder.engine.dom.PointerEvent;
 import helder.engine.dom.UIEvent;
+import helder.engine.dom.UIEvent.UIEventInit;
 import helder.engine.dom.WheelEvent;
 import helder.engine.dom.Window;
 import helder.js.Lib.*;
@@ -20,19 +24,126 @@ import helder.js.Values;
 import helder.js.dom.Bind.*;
 import helder.js.dom.Bind.JsDom;
 
+// (extra DOM/HTML event subclasses bound in Events.hx)
+class DragEvent extends MouseEvent {
+	public var dataTransfer(default, null):Dynamic;
+
+	public function new(type:String, ?init:MouseEventInit, ?dataTransfer:Dynamic) {
+		super(type, init);
+		this.dataTransfer = dataTransfer;
+	}
+}
+
+class TextEvent extends UIEvent {
+	public var data:String = "";
+
+	public function new(type:String, ?init:UIEventInit) {
+		super(type, init);
+	}
+}
+
+class TouchEvent extends UIEvent {
+	public var altKey(default, null):Bool;
+	public var metaKey(default, null):Bool;
+	public var ctrlKey(default, null):Bool;
+	public var shiftKey(default, null):Bool;
+
+	public function new(type:String, ?init:UIEventInit, altKey = false, metaKey = false, ctrlKey = false, shiftKey = false) {
+		super(type, init);
+		this.altKey = altKey;
+		this.metaKey = metaKey;
+		this.ctrlKey = ctrlKey;
+		this.shiftKey = shiftKey;
+	}
+}
+
+class HashChangeEvent extends Event {
+	public var oldURL(default, null):String;
+	public var newURL(default, null):String;
+
+	public function new(type:String, ?init:EventInit, oldURL = "", newURL = "") {
+		super(type, init);
+		this.oldURL = oldURL;
+		this.newURL = newURL;
+	}
+}
+
+class BeforeUnloadEvent extends Event {
+	public var beforeUnloadReturnValue:String = "";
+
+	public function new(type:String, ?init:EventInit)
+		super(type, init);
+}
+
+class PopStateEvent extends Event {
+	public var state(default, null):Dynamic;
+
+	public function new(type:String, ?init:EventInit, ?state:Dynamic) {
+		super(type, init);
+		this.state = state;
+	}
+}
+
+class PageTransitionEvent extends Event {
+	public var persisted(default, null):Bool;
+
+	public function new(type:String, ?init:EventInit, persisted = false) {
+		super(type, init);
+		this.persisted = persisted;
+	}
+}
+
+class StorageEvent extends Event {
+	public var key(default, null):Null<String>;
+	public var oldValue(default, null):Null<String>;
+	public var newValue(default, null):Null<String>;
+	public var url(default, null):String;
+	public var storageArea(default, null):Dynamic;
+
+	public function new(type:String, ?init:EventInit, ?key:String, ?oldValue:String, ?newValue:String, url = "", ?storageArea:Dynamic) {
+		super(type, init);
+		this.key = key;
+		this.oldValue = oldValue;
+		this.newValue = newValue;
+		this.url = url;
+		this.storageArea = storageArea;
+	}
+}
+
+class DeviceMotionEvent extends Event {
+	public function new(type:String, ?init:EventInit)
+		super(type, init);
+}
+
+class DeviceOrientationEvent extends Event {
+	public function new(type:String, ?init:EventInit)
+		super(type, init);
+}
+
 // EventTarget, Event and its kinds, AbortController and AbortSignal,
 // DOMException as a script sees them (DOM 2–3, UI Events, Pointer Events)
 @:access(helder.engine.dom.Event)
 @:access(helder.engine.dom.EventTarget)
 @:access(helder.engine.dom.AbortSignal)
+@:access(helder.engine.dom.CompositionEvent)
 @:access(helder.js.Builtins)
 class Events {
+	static var perfTarget:Null<EventTarget> = null;
+
 	static function target(t:Dynamic):EventTarget {
 		if (same(t, undef())) {
 			var cur = Dom.defaultTarget != null ? Dom.defaultTarget() : null;
 			return cur ?? Dom.window;
 		}
-		return t == Dom.global ? Dom.window : self(t, EventTarget);
+		if (t == Dom.global) return Dom.window;
+		if (t != null && t == Builtins.globals.get("performance")) {
+			if (perfTarget == null) {
+				perfTarget = new EventTarget();
+				perfTarget.script = t;
+			}
+			return perfTarget;
+		}
+		return self(t, EventTarget);
 	}
 
 	static inline function event(t:Dynamic):Event
@@ -43,7 +154,7 @@ class Events {
 		return e -> {
 			var v = wrap(e);
 			var was = Dom.current;
-			Dom.current = v;
+			Dom.current = EventTarget.inShadow(e.target) ? null : v;
 			try {
 				if (isCallable(cb)) call1(cb, wrap(e.currentTarget), v);
 				else {
@@ -148,9 +259,13 @@ class Events {
 			return v == null ? null : Dom.global;
 		});
 		attr(ui, "detail", t -> int(self(t, UIEvent).detail));
+		attr(ui, "pseudoTarget", t -> {
+			self(t, UIEvent);
+			return null;
+		});
 		attr(ui, "which", t -> {
 			var e = event(t);
-			return Std.isOfType(e, KeyboardEvent) ? 0.0 : Std.isOfType(e, MouseEvent) ? (cast e : MouseEvent).button + 1.0 : 0.0;
+			return Std.isOfType(e, KeyboardEvent) ? int((cast e : KeyboardEvent).which) : Std.isOfType(e, MouseEvent) ? (cast e : MouseEvent).button + 1.0 : 0.0;
 		});
 		op(ui, "initUIEvent", 1, (t, a) -> {
 			self(t, UIEvent).initUIEvent(str(a[0]), bool(arg(a, 1)), bool(arg(a, 2)), view(arg(a, 3)), long(arg(a, 4)));
@@ -164,6 +279,124 @@ class Events {
 		});
 		attr(focus, "relatedTarget", t -> wrap(self(t, FocusEvent).relatedTarget));
 
+		var comp = iface("CompositionEvent", "UIEvent", 1, (a, nt) -> {
+			var d = dict(arg(a, 1)), i:Dynamic = uiInit(d);
+			i.data = absent(member(d, "data")) ? "" : str(member(d, "data"));
+			return made(new CompositionEvent(str(a[0]), i), nt, "CompositionEvent");
+		});
+		attr(comp, "data", t -> self(t, CompositionEvent).data);
+		op(comp, "initCompositionEvent", 1, (t, a) -> {
+			var e = self(t, CompositionEvent);
+			if (e.dispatching) return undef();
+			e.initUIEvent(str(a[0]), bool(arg(a, 1)), bool(arg(a, 2)), view(arg(a, 3)), 0);
+			e.data = absent(arg(a, 4)) ? "" : str(a[4]);
+			return undef();
+		});
+
+		var textEv = iface("TextEvent", "UIEvent");
+		attr(textEv, "data", t -> self(t, TextEvent).data);
+		op(textEv, "initTextEvent", 1, (t, a) -> {
+			var e = self(t, TextEvent);
+			if (e.dispatching) return undef();
+			e.initUIEvent(str(a[0]), bool(arg(a, 1)), bool(arg(a, 2)), view(arg(a, 3)), 0);
+			e.data = str(arg(a, 4));
+			return undef();
+		});
+
+		var touchEv = iface("TouchEvent", "UIEvent", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			return made(new TouchEvent(str(a[0]), uiInit(d), memberBool(d, "altKey"), memberBool(d, "metaKey"), memberBool(d, "ctrlKey"),
+				memberBool(d, "shiftKey")), nt, "TouchEvent");
+		});
+		attr(touchEv, "touches", t -> {
+			self(t, TouchEvent);
+			return array([]);
+		});
+		attr(touchEv, "targetTouches", t -> {
+			self(t, TouchEvent);
+			return array([]);
+		});
+		attr(touchEv, "changedTouches", t -> {
+			self(t, TouchEvent);
+			return array([]);
+		});
+		attr(touchEv, "altKey", t -> self(t, TouchEvent).altKey);
+		attr(touchEv, "metaKey", t -> self(t, TouchEvent).metaKey);
+		attr(touchEv, "ctrlKey", t -> self(t, TouchEvent).ctrlKey);
+		attr(touchEv, "shiftKey", t -> self(t, TouchEvent).shiftKey);
+
+		var hashEv = iface("HashChangeEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			return made(new HashChangeEvent(str(a[0]), {
+				bubbles: memberBool(d, "bubbles"),
+				cancelable: memberBool(d, "cancelable"),
+				composed: memberBool(d, "composed")
+			}, absent(member(d, "oldURL")) ? "" : str(member(d, "oldURL")), absent(member(d, "newURL")) ? "" : str(member(d, "newURL"))), nt,
+				"HashChangeEvent");
+		});
+		attr(hashEv, "oldURL", t -> self(t, HashChangeEvent).oldURL);
+		attr(hashEv, "newURL", t -> self(t, HashChangeEvent).newURL);
+
+		var buEv = iface("BeforeUnloadEvent", "Event");
+		attr(buEv, "returnValue", t -> self(t, BeforeUnloadEvent).beforeUnloadReturnValue,
+			(t, v) -> self(t, BeforeUnloadEvent).beforeUnloadReturnValue = str(v));
+
+		var popEv = iface("PopStateEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			var s = member(d, "state");
+			return made(new PopStateEvent(str(a[0]), {
+				bubbles: memberBool(d, "bubbles"),
+				cancelable: memberBool(d, "cancelable"),
+				composed: memberBool(d, "composed")
+			}, absent(s) ? null : s), nt, "PopStateEvent");
+		});
+		attr(popEv, "state", t -> self(t, PopStateEvent).state);
+
+		var ptEv = iface("PageTransitionEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			return made(new PageTransitionEvent(str(a[0]), {
+				bubbles: memberBool(d, "bubbles"),
+				cancelable: memberBool(d, "cancelable"),
+				composed: memberBool(d, "composed")
+			}, memberBool(d, "persisted")), nt, "PageTransitionEvent");
+		});
+		attr(ptEv, "persisted", t -> self(t, PageTransitionEvent).persisted);
+
+		var stEv = iface("StorageEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			return made(new StorageEvent(str(a[0]), {
+				bubbles: memberBool(d, "bubbles"),
+				cancelable: memberBool(d, "cancelable"),
+				composed: memberBool(d, "composed")
+			}, absent(member(d, "key")) ? null : strOrNull(member(d, "key")),
+				absent(member(d, "oldValue")) ? null : strOrNull(member(d, "oldValue")),
+				absent(member(d, "newValue")) ? null : strOrNull(member(d, "newValue")),
+				absent(member(d, "url")) ? "" : str(member(d, "url")),
+				absent(member(d, "storageArea")) ? null : member(d, "storageArea")), nt, "StorageEvent");
+		});
+		attr(stEv, "key", t -> self(t, StorageEvent).key);
+		attr(stEv, "oldValue", t -> self(t, StorageEvent).oldValue);
+		attr(stEv, "newValue", t -> self(t, StorageEvent).newValue);
+		attr(stEv, "url", t -> self(t, StorageEvent).url);
+		attr(stEv, "storageArea", t -> self(t, StorageEvent).storageArea);
+
+		iface("DeviceMotionEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			return made(new DeviceMotionEvent(str(a[0]), {
+				bubbles: memberBool(d, "bubbles"),
+				cancelable: memberBool(d, "cancelable"),
+				composed: memberBool(d, "composed")
+			}), nt, "DeviceMotionEvent");
+		});
+		iface("DeviceOrientationEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			return made(new DeviceOrientationEvent(str(a[0]), {
+				bubbles: memberBool(d, "bubbles"),
+				cancelable: memberBool(d, "cancelable"),
+				composed: memberBool(d, "composed")
+			}), nt, "DeviceOrientationEvent");
+		});
+
 		// (a form's submit: the button that submitted it)
 		var submit = iface("SubmitEvent", "Event", 1, (a, nt) -> {
 			var d = dict(arg(a, 1)), by = member(d, "submitter");
@@ -174,6 +407,13 @@ class Events {
 
 		var mouse = iface("MouseEvent", "UIEvent", 1, (a, nt) -> made(new MouseEvent(str(a[0]), mouseInit(dict(arg(a, 1)))), nt, "MouseEvent"));
 		mouseMembers(mouse);
+
+		var drag = iface("DragEvent", "MouseEvent", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			var dt = member(d, "dataTransfer");
+			return made(new DragEvent(str(a[0]), mouseInit(d), absent(dt) ? null : dt), nt, "DragEvent");
+		});
+		attr(drag, "dataTransfer", t -> self(t, DragEvent).dataTransfer);
 
 		var wheel = iface("WheelEvent", "MouseEvent", 1, (a, nt) -> {
 			var d = dict(arg(a, 1)), i:Dynamic = mouseInit(d);
@@ -197,25 +437,64 @@ class Events {
 			i.width = absent(member(d, "width")) ? 1.0 : num(member(d, "width"));
 			i.height = absent(member(d, "height")) ? 1.0 : num(member(d, "height"));
 			i.pressure = number(d, "pressure");
+			i.tangentialPressure = number(d, "tangentialPressure");
+			var hasTiltX = !absent(member(d, "tiltX")), hasTiltY = !absent(member(d, "tiltY"));
+			var hasAlt = !absent(member(d, "altitudeAngle")), hasAz = !absent(member(d, "azimuthAngle"));
+			var tiltX = hasTiltX ? long(member(d, "tiltX")) : 0;
+			var tiltY = hasTiltY ? long(member(d, "tiltY")) : 0;
+			var altitude = hasAlt ? num(member(d, "altitudeAngle")) : Math.PI / 2;
+			var azimuth = hasAz ? num(member(d, "azimuthAngle")) : 0.0;
+			if ((hasTiltX || hasTiltY) && !hasAlt && !hasAz) {
+				var radX = tiltX * Math.PI / 180;
+				var radY = tiltY * Math.PI / 180;
+				if (tiltX == 0 && tiltY == 0) {
+					altitude = Math.PI / 2;
+					azimuth = 0.0;
+				} else {
+					var tx = Math.tan(radX), ty = Math.tan(radY);
+					azimuth = Math.atan2(ty, tx);
+					if (azimuth < 0) azimuth += 2 * Math.PI;
+					altitude = Math.atan(1 / Math.sqrt(tx * tx + ty * ty));
+				}
+			} else if ((hasAlt || hasAz) && !hasTiltX && !hasTiltY) {
+				var tanAlt = Math.tan(altitude);
+				if (altitude == 0) {
+					tiltX = Math.cos(azimuth) > 0 ? 90 : (Math.cos(azimuth) < 0 ? -90 : 0);
+					tiltY = Math.sin(azimuth) > 0 ? 90 : (Math.sin(azimuth) < 0 ? -90 : 0);
+				} else {
+					tiltX = Math.round(Math.atan(Math.cos(azimuth) / tanAlt) * 180 / Math.PI);
+					tiltY = Math.round(Math.atan(Math.sin(azimuth) / tanAlt) * 180 / Math.PI);
+				}
+			}
+			i.tiltX = tiltX;
+			i.tiltY = tiltY;
+			i.twist = absent(member(d, "twist")) ? 0 : ulong(member(d, "twist"));
+			i.altitudeAngle = altitude;
+			i.azimuthAngle = azimuth;
 			i.pointerType = absent(member(d, "pointerType")) ? "" : str(member(d, "pointerType"));
 			i.isPrimary = memberBool(d, "isPrimary");
+			i.persistentDeviceId = absent(member(d, "persistentDeviceId")) ? 0 : long(member(d, "persistentDeviceId"));
+			var ce = member(d, "coalescedEvents");
+			if (!absent(ce)) i.coalescedEvents = [for (x in sequence(ce)) of(x, PointerEvent, "PointerEvent")];
+			var pe = member(d, "predictedEvents");
+			if (!absent(pe)) i.predictedEvents = [for (x in sequence(pe)) of(x, PointerEvent, "PointerEvent")];
 			return made(new PointerEvent(str(a[0]), i), nt, "PointerEvent");
 		});
 		attr(pointer, "pointerId", t -> int(self(t, PointerEvent).pointerId));
 		attr(pointer, "width", t -> self(t, PointerEvent).width);
 		attr(pointer, "height", t -> self(t, PointerEvent).height);
 		attr(pointer, "pressure", t -> self(t, PointerEvent).pressure);
-		attr(pointer, "tangentialPressure", t -> 0.0);
-		attr(pointer, "tiltX", t -> 0.0);
-		attr(pointer, "tiltY", t -> 0.0);
-		attr(pointer, "twist", t -> 0.0);
-		attr(pointer, "altitudeAngle", t -> Math.PI / 2);
-		attr(pointer, "azimuthAngle", t -> 0.0);
+		attr(pointer, "tangentialPressure", t -> self(t, PointerEvent).tangentialPressure);
+		attr(pointer, "tiltX", t -> int(self(t, PointerEvent).tiltX));
+		attr(pointer, "tiltY", t -> int(self(t, PointerEvent).tiltY));
+		attr(pointer, "twist", t -> int(self(t, PointerEvent).twist));
+		attr(pointer, "altitudeAngle", t -> self(t, PointerEvent).altitudeAngle);
+		attr(pointer, "azimuthAngle", t -> self(t, PointerEvent).azimuthAngle);
 		attr(pointer, "pointerType", t -> self(t, PointerEvent).pointerType);
 		attr(pointer, "isPrimary", t -> self(t, PointerEvent).isPrimary);
-		attr(pointer, "persistentDeviceId", t -> 0.0);
-		op(pointer, "getCoalescedEvents", 0, (t, _) -> array([]));
-		op(pointer, "getPredictedEvents", 0, (t, _) -> array([]));
+		attr(pointer, "persistentDeviceId", t -> int(self(t, PointerEvent).persistentDeviceId));
+		op(pointer, "getCoalescedEvents", 0, (t, _) -> list(cast self(t, PointerEvent).coalescedEvents));
+		op(pointer, "getPredictedEvents", 0, (t, _) -> list(cast self(t, PointerEvent).predictedEvents));
 
 		var key = iface("KeyboardEvent", "UIEvent", 1, (a, nt) -> {
 			var d = dict(arg(a, 1)), i:Dynamic = uiInit(d);
@@ -224,10 +503,10 @@ class Events {
 			i.location = absent(member(d, "location")) ? 0 : ulong(member(d, "location"));
 			i.repeat = memberBool(d, "repeat");
 			i.isComposing = memberBool(d, "isComposing");
-			i.ctrlKey = memberBool(d, "ctrlKey");
-			i.shiftKey = memberBool(d, "shiftKey");
-			i.altKey = memberBool(d, "altKey");
-			i.metaKey = memberBool(d, "metaKey");
+			modifiersInit(d, i);
+			i.charCode = absent(member(d, "charCode")) ? 0 : ulong(member(d, "charCode"));
+			i.keyCode = absent(member(d, "keyCode")) ? 0 : ulong(member(d, "keyCode"));
+			i.which = absent(member(d, "which")) ? 0 : ulong(member(d, "which"));
 			return made(new KeyboardEvent(str(a[0]), i), nt, "KeyboardEvent");
 		});
 		constant(key, "DOM_KEY_LOCATION_STANDARD", 0);
@@ -243,9 +522,15 @@ class Events {
 		attr(key, "metaKey", t -> self(t, KeyboardEvent).metaKey);
 		attr(key, "repeat", t -> self(t, KeyboardEvent).repeat);
 		attr(key, "isComposing", t -> self(t, KeyboardEvent).isComposing);
-		attr(key, "charCode", t -> 0.0);
-		attr(key, "keyCode", t -> 0.0);
+		attr(key, "charCode", t -> int(self(t, KeyboardEvent).charCode));
+		attr(key, "keyCode", t -> int(self(t, KeyboardEvent).keyCode));
 		op(key, "getModifierState", 1, (t, a) -> self(t, KeyboardEvent).getModifierState(str(a[0])));
+		op(key, "initKeyboardEvent", 1, (t, a) -> {
+			self(t, KeyboardEvent).initKeyboardEvent(str(a[0]), bool(arg(a, 1)), bool(arg(a, 2)), view(arg(a, 3)),
+				absent(arg(a, 4)) ? "" : str(a[4]), absent(arg(a, 5)) ? 0 : ulong(a[5]), bool(arg(a, 6)), bool(arg(a, 7)), bool(arg(a, 8)),
+				bool(arg(a, 9)));
+			return undef();
+		});
 
 		var input = iface("InputEvent", "UIEvent", 1, (a, nt) -> {
 			var d = dict(arg(a, 1)), i:Dynamic = uiInit(d);
@@ -376,18 +661,34 @@ class Events {
 			detail: absent(member(d, "detail")) ? 0 : long(member(d, "detail"))
 		};
 
+	static function modifiersInit(d:Dynamic, i:Dynamic) {
+		i.ctrlKey = memberBool(d, "ctrlKey");
+		i.shiftKey = memberBool(d, "shiftKey");
+		i.altKey = memberBool(d, "altKey");
+		i.metaKey = memberBool(d, "metaKey");
+		i.modifierAltGraph = memberBool(d, "modifierAltGraph");
+		i.modifierCapsLock = memberBool(d, "modifierCapsLock");
+		i.modifierFn = memberBool(d, "modifierFn");
+		i.modifierFnLock = memberBool(d, "modifierFnLock");
+		i.modifierHyper = memberBool(d, "modifierHyper");
+		i.modifierNumLock = memberBool(d, "modifierNumLock");
+		i.modifierScrollLock = memberBool(d, "modifierScrollLock");
+		i.modifierSuper = memberBool(d, "modifierSuper");
+		i.modifierSymbol = memberBool(d, "modifierSymbol");
+		i.modifierSymbolLock = memberBool(d, "modifierSymbolLock");
+	}
+
 	static function mouseInit(d:Dynamic):Dynamic {
 		var i:Dynamic = uiInit(d);
 		i.screenX = number(d, "screenX");
 		i.screenY = number(d, "screenY");
 		i.clientX = number(d, "clientX");
 		i.clientY = number(d, "clientY");
+		i.movementX = number(d, "movementX");
+		i.movementY = number(d, "movementY");
 		i.button = absent(member(d, "button")) ? 0 : long(member(d, "button"));
 		i.buttons = absent(member(d, "buttons")) ? 0 : ulong(member(d, "buttons"));
-		i.ctrlKey = memberBool(d, "ctrlKey");
-		i.shiftKey = memberBool(d, "shiftKey");
-		i.altKey = memberBool(d, "altKey");
-		i.metaKey = memberBool(d, "metaKey");
+		modifiersInit(d, i);
 		i.relatedTarget = related(member(d, "relatedTarget"));
 		return i;
 	}
@@ -405,8 +706,8 @@ class Events {
 		attr(p, "pageY", t -> m(t).clientY);
 		attr(p, "offsetX", t -> m(t).clientX);
 		attr(p, "offsetY", t -> m(t).clientY);
-		attr(p, "movementX", t -> 0.0);
-		attr(p, "movementY", t -> 0.0);
+		attr(p, "movementX", t -> m(t).movementX);
+		attr(p, "movementY", t -> m(t).movementY);
 		attr(p, "ctrlKey", t -> m(t).ctrlKey);
 		attr(p, "shiftKey", t -> m(t).shiftKey);
 		attr(p, "altKey", t -> m(t).altKey);
@@ -414,16 +715,7 @@ class Events {
 		attr(p, "button", t -> int(m(t).button));
 		attr(p, "buttons", t -> int(m(t).buttons));
 		attr(p, "relatedTarget", t -> wrap(m(t).relatedTarget));
-		op(p, "getModifierState", 1, (t, a) -> {
-			var e = m(t);
-			return switch str(a[0]) {
-				case "Control": e.ctrlKey;
-				case "Shift": e.shiftKey;
-				case "Alt": e.altKey;
-				case "Meta": e.metaKey;
-				case _: false;
-			}
-		});
+		op(p, "getModifierState", 1, (t, a) -> m(t).getModifierState(str(a[0])));
 		op(p, "initMouseEvent", 1, (t, a) -> {
 			var e = m(t);
 			if (e.dispatching) return undef();
@@ -442,45 +734,108 @@ class Events {
 		});
 	}
 
+	public static final WINDOW_FORWARDED = [
+		"onblur", "onerror", "onfocus", "onload", "onresize", "onscroll", "onafterprint", "onbeforeprint", "onbeforeunload", "onhashchange", "onlanguagechange",
+		"onmessage", "onmessageerror", "onoffline", "ononline", "onpagehide", "onpageshow", "onpopstate", "onrejectionhandled", "onstorage",
+		"onunhandledrejection", "onunload"
+	];
+
+	public static final POINTER_HANDLERS = [
+		"onpointerdown", "onpointerup", "onpointercancel", "onpointermove", "onpointerover", "onpointerout", "onpointerenter", "onpointerleave",
+		"ongotpointercapture", "onlostpointercapture"
+	];
+
+	// (compile an HTML event handler content attribute via Function when Eval is installed)
+	static function compileAttribute(src:String, onerror:Bool):Dynamic {
+		var fnCtor = Builtins.globals.get("Function");
+		if (fnCtor == null) return null;
+		return try {
+			var args:Array<Dynamic> = onerror ? ["event", "source", "lineno", "colno", "error", src] : ["event", src];
+			construct(fnCtor, args, fnCtor);
+		} catch (_:Dynamic) null;
+	}
+
+	static function setHandler(t:Dynamic, name:String, type:String, v:Dynamic) {
+		var et = target(t), all = Dom.handlers(t);
+		var h = all.get(name);
+		var fn = isCallable(v) ? v : null;
+		if (h == null) {
+			if (fn == null) return;
+			h = {fn: fn, key: null};
+			all.set(name, h);
+			var key = new JsObject(Builtins.ObjectProto);
+			h.key = key;
+			var cell = h;
+			// (window.onerror and an ErrorEvent: called with its message, source, line, column and error,
+			// true cancelling it, HTML's special case; else with the event, false cancelling it)
+			var onerror = name == "onerror" && et == Dom.window;
+			et.listen(type, e -> {
+				if (cell.fn == null) return;
+				var v = wrap(e), was = Dom.current;
+				Dom.current = EventTarget.inShadow(e.target) ? null : v;
+				try {
+					if (onerror && Std.isOfType(e, Dom.ScriptError)) {
+						var x:Dom.ScriptError = cast e;
+						var r = call(cell.fn, wrap(e.currentTarget), [x.message, x.filename, int(x.lineno), int(x.colno), x.error]);
+						if (r == true && e.cancelable) e.preventDefault();
+					} else {
+						var r = call1(cell.fn, wrap(e.currentTarget), v);
+						if (r == false && e.cancelable) e.preventDefault();
+					}
+				} catch (x:Dynamic) {
+					Dom.current = was;
+					throw x;
+				}
+				Dom.current = was;
+			}, key);
+		} else h.fn = fn;
+	}
+
+	public static function attrChanged(el:helder.engine.dom.Element, name:String, value:Null<String>) {
+		if (!StringTools.startsWith(name, "on")) return;
+		var isWindowHost = el.namespaceURI == helder.engine.dom.Namespaces.HTML && (el.localName == "body" || el.localName == "frameset");
+		var forwarded = isWindowHost && WINDOW_FORWARDED.contains(name);
+		var targetObj:Dynamic = forwarded ? Dom.global : wrap(el);
+		if (value == null) {
+			setHandler(targetObj, name, name.substr(2), null);
+		} else {
+			var fn = compileAttribute(value, forwarded && name == "onerror");
+			if (fn != null) setHandler(targetObj, name, name.substr(2), fn);
+		}
+	}
+
 	// an event handler IDL attribute (onabort): the function listening, or null
 	public static function handler(p:JsObject, name:String, type:String) {
 		attr(p, name, t -> {
-			var h = Dom.handlers(t).get(name);
+			var all = Dom.handlers(t);
+			var h = all.get(name);
+			if (h != null) return h.fn;
+			if (Std.isOfType(t, JsDom)) {
+				var raw = (cast t : JsDom).target;
+				if (Std.isOfType(raw, helder.engine.dom.Element)) {
+					var src = (cast raw : helder.engine.dom.Element).getAttribute(name);
+					if (src != null) {
+						var fn = compileAttribute(src, false);
+						if (fn != null) {
+							setHandler(t, name, type, fn);
+							return fn;
+						}
+					}
+				}
+			}
+			return null;
+		}, (t, v) -> setHandler(t, name, type, v));
+	}
+
+	// (HTMLBodyElement / HTMLFrameSetElement window-forwarding event handler IDL attribute)
+	public static function forwardHandler(p:JsObject, name:String, type:String) {
+		attr(p, name, t -> {
+			self(t, helder.engine.dom.Element);
+			var h = Dom.handlers(Dom.global).get(name);
 			return h == null ? null : h.fn;
 		}, (t, v) -> {
-			var et = target(t), all = Dom.handlers(t);
-			var h = all.get(name);
-			var fn = isCallable(v) ? v : null;
-			if (h == null) {
-				if (fn == null) return;
-				h = {fn: fn, key: null};
-				all.set(name, h);
-				var key = new JsObject(Builtins.ObjectProto);
-				h.key = key;
-				var cell = h;
-				// (window.onerror and an ErrorEvent: called with its message, source, line, column and error,
-				// true cancelling it, HTML's special case; else with the event, false cancelling it)
-				var onerror = name == "onerror" && et == Dom.window;
-				et.listen(type, e -> {
-					if (cell.fn == null) return;
-					var v = wrap(e), was = Dom.current;
-					Dom.current = v;
-					try {
-						if (onerror && Std.isOfType(e, Dom.ScriptError)) {
-							var x:Dom.ScriptError = cast e;
-							var r = call(cell.fn, wrap(e.currentTarget), [x.message, "", 0.0, 0.0, x.error]);
-							if (r == true && e.cancelable) e.preventDefault();
-						} else {
-							var r = call1(cell.fn, wrap(e.currentTarget), v);
-							if (r == false && e.cancelable) e.preventDefault();
-						}
-					} catch (x:Dynamic) {
-						Dom.current = was;
-						throw x;
-					}
-					Dom.current = was;
-				}, key);
-			} else h.fn = fn;
+			self(t, helder.engine.dom.Element);
+			setHandler(Dom.global, name, type, v);
 		});
 	}
 }

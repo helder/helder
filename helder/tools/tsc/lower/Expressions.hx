@@ -274,7 +274,20 @@ abstract class Expressions extends Statements {
 		var member = api == null ? null : apiTarget(n);
 		if (member != null) return member;
 		if (n.kind == KindIdentifier) {
-			var v = get(n.text, n);
+			var name = n.text;
+			if (!env.exists(name)) {
+				if (functions.exists(name)) {
+					var v = functionValues.get(name);
+					return {read: () -> b.temp(read(v)), write: (e) -> set(v, e)};
+				}
+				return {
+					read: () -> b.runtime("libGlobal", [EStr(name)]),
+					write: (e) -> {
+						b.runtime("libPutNamed", [b.runtime("libGlobal", [EStr("globalThis")]), EStr(name), any(e)]);
+					}
+				};
+			}
+			var v = get(name, n);
 			return {read: () -> b.temp(read(v)), write: (e) -> set(v, e)};
 		}
 		if ((n.kind == KindPropertyAccessExpression || n.kind == KindElementAccessExpression) && n.expression().kind == KindSuperKeyword) {

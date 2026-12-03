@@ -67,11 +67,25 @@ class Dom {
 
 	// (the classic script running: document.currentScript, its runner's (helder.js.eval.Scripts))
 	public static var currentScript:Null<Element> = null;
+	// ([LegacyUnforgeable] own location accessor on every Document instance, set by Locations.setup)
+	public static var docLocation:Null<Accessor> = null;
+	// (one-shot hook invoked once ShadowRoot.prototype is available, set by CustomElements.setup)
+	public static var onShadowProto:Null<JsObject->Void> = null;
 
 	public static function setup() {
 		global = Builtins.globals.get("globalThis");
 		Bind.domActive = true;
 		wrap = object;
+		var perf:Dynamic = null;
+		var perfNow:Dynamic = null;
+		var origin = haxe.Timer.stamp() * 1000;
+		Event.now = () -> {
+			if (perfNow == null) {
+				perf = Builtins.globals.get("performance");
+				if (perf != null) perfNow = getNamed(perf, "now");
+			}
+			return isCallable(perfNow) ? num(call0(perfNow, perf)) : haxe.Timer.stamp() * 1000 - origin;
+		};
 		// (a click a script dispatches activates as a user's does: HTML's activation behaviours)
 		helder.engine.dom.HtmlActivation.use();
 		Events.setup();
@@ -96,8 +110,8 @@ class Dom {
 		attr(ee, "filename", t -> self(t, ScriptError).filename);
 		attr(ee, "lineno", t -> int(self(t, ScriptError).lineno));
 		attr(ee, "colno", t -> int(self(t, ScriptError).colno));
-		Events.handler(w, "onerror", "error");
-		Events.handler(w, "onload", "load");
+		for (name in Events.WINDOW_FORWARDED) Events.handler(w, name, name.substr(2));
+		for (name in Events.POINTER_HANDLERS) Events.handler(w, name, name.substr(2));
 		var parser = iface("DOMParser", null, 0, (_, nt) -> new JsDom(protoFor(nt, "DOMParser"), new Parser()));
 		op(parser, "parseFromString", 2, (t, a) -> {
 			self(t, Parser);
@@ -127,8 +141,17 @@ class Dom {
 		Builtins.globals.set("self", global);
 		Builtins.globals.set("document", wrap(document));
 		Builtins.publish();
-		global.setOwn("event", new Accessor(Builtins.native("get event", 0, (_, _, _) -> current == null ? undef() : current), null), Attr.HIDDEN);
+		global.setOwn("event", new Accessor(Builtins.native("get event", 0, (_, _, _) -> current == null ? undef() : current),
+			Builtins.native("set event", 1, (t, a, _) -> {
+				if (Std.isOfType(t, JsObject)) (cast t : JsObject).setOwn("event", arg(a, 0), 0);
+				return undef();
+			})), 0);
 
+		var perfObj = Builtins.globals.get("performance");
+		if (Std.isOfType(perfObj, JsObject)) {
+			var perfProto = iface("Performance", "EventTarget");
+			(cast perfObj : JsObject).reproto(perfProto);
+		}
 		Indexed.length = count;
 		Indexed.item = item;
 	}
@@ -182,7 +205,10 @@ class Dom {
 		if (x == null) return null;
 		if (Std.isOfType(x, Node)) {
 			var n:Node = x;
-			return n.script ?? (n.script = new JsDom(nodeProto(n), n));
+			if (n.script != null) return n.script;
+			var o = new JsDom(nodeProto(n), n);
+			if (n.nodeType == Node.DOCUMENT_NODE && docLocation != null) o.setOwn("location", docLocation, Attr.LOCKED);
+			return n.script = o;
 		}
 		if (Std.isOfType(x, Event)) {
 			var e:Event = x;
@@ -231,7 +257,16 @@ class Dom {
 	public static function staticList(items:Array<Node>):Dynamic
 		return wrap(@:privateAccess new NodeList(null, items));
 
-	static function nodeProto(n:Node):JsObject
+	static function nodeProto(n:Node):JsObject {
+		if (n.nodeType == Node.DOCUMENT_FRAGMENT_NODE && @:privateAccess (cast n : helder.engine.dom.DocumentFragment).isShadow) {
+			var sp = proto("ShadowRoot");
+			if (onShadowProto != null && sp != null) {
+				var f = onShadowProto;
+				onShadowProto = null;
+				f(sp);
+			}
+			return sp;
+		}
 		return proto(switch n.nodeType {
 			case Node.ELEMENT_NODE: elementInterface(cast n);
 			case Node.ATTRIBUTE_NODE: "Attr";
@@ -241,9 +276,10 @@ class Dom {
 			case Node.COMMENT_NODE: "Comment";
 			case Node.DOCUMENT_NODE: (cast n : Document).isHTML ? "HTMLDocument" : "XMLDocument";
 			case Node.DOCUMENT_TYPE_NODE: "DocumentType";
-			case Node.DOCUMENT_FRAGMENT_NODE: @:privateAccess (cast n : helder.engine.dom.DocumentFragment).isShadow ? "ShadowRoot" : "DocumentFragment";
+			case Node.DOCUMENT_FRAGMENT_NODE: "DocumentFragment";
 			case _: "Node";
 		});
+	}
 
 	static function eventProto(e:Event):JsObject
 		return proto(if (Std.isOfType(e, ScriptError)) "ErrorEvent"
@@ -251,12 +287,23 @@ class Dom {
 			else if (Std.isOfType(e, helder.engine.dom.ClipboardEvent)) "ClipboardEvent"
 			else if (Std.isOfType(e, helder.engine.dom.TopLayer.ToggleEvent)) "ToggleEvent"
 			else if (Std.isOfType(e, helder.engine.dom.SubmitEvent)) "SubmitEvent"
+			else if (Std.isOfType(e, Events.HashChangeEvent)) "HashChangeEvent"
+			else if (Std.isOfType(e, Events.BeforeUnloadEvent)) "BeforeUnloadEvent"
+			else if (Std.isOfType(e, Events.PopStateEvent)) "PopStateEvent"
+			else if (Std.isOfType(e, Events.PageTransitionEvent)) "PageTransitionEvent"
+			else if (Std.isOfType(e, Events.StorageEvent)) "StorageEvent"
+			else if (Std.isOfType(e, Events.DeviceMotionEvent)) "DeviceMotionEvent"
+			else if (Std.isOfType(e, Events.DeviceOrientationEvent)) "DeviceOrientationEvent"
 			else if (Std.isOfType(e, PointerEvent)) "PointerEvent"
 			else if (Std.isOfType(e, WheelEvent)) "WheelEvent"
+			else if (Std.isOfType(e, Events.DragEvent)) "DragEvent"
 			else if (Std.isOfType(e, MouseEvent)) "MouseEvent"
 			else if (Std.isOfType(e, KeyboardEvent)) "KeyboardEvent"
 			else if (Std.isOfType(e, FocusEvent)) "FocusEvent"
 			else if (Std.isOfType(e, InputEvent)) "InputEvent"
+			else if (Std.isOfType(e, helder.engine.dom.CompositionEvent)) "CompositionEvent"
+			else if (Std.isOfType(e, Events.TextEvent)) "TextEvent"
+			else if (Std.isOfType(e, Events.TouchEvent)) "TouchEvent"
 			else if (Std.isOfType(e, UIEvent)) "UIEvent"
 			else if (Std.isOfType(e, CustomEvent)) "CustomEvent"
 			else "Event");
@@ -271,13 +318,31 @@ class Dom {
 	}
 
 	public static function createEvent(name:String):Dynamic {
-		var e:Event = switch name.toLowerCase() {
+		var low = name.toLowerCase();
+		if (low == "messageevent") {
+			var mc = Builtins.globals.get("MessageEvent");
+			if (mc != null) {
+				var o = construct(mc, [""], mc);
+				Event.uninitialized(self(o, Event));
+				return o;
+			}
+		}
+		var e:Event = switch low {
 			case "event" | "events" | "htmlevents" | "svgevents": new Event("");
 			case "customevent": new CustomEvent("");
 			case "uievent" | "uievents": new UIEvent("");
 			case "mouseevent" | "mouseevents": new MouseEvent("");
+			case "dragevent": new Events.DragEvent("");
 			case "keyboardevent": new KeyboardEvent("");
 			case "focusevent": new FocusEvent("");
+			case "compositionevent": new helder.engine.dom.CompositionEvent("");
+			case "textevent": new Events.TextEvent("");
+			case "hashchangeevent": new Events.HashChangeEvent("");
+			case "beforeunloadevent": new Events.BeforeUnloadEvent("");
+			case "storageevent": new Events.StorageEvent("");
+			case "devicemotionevent": new Events.DeviceMotionEvent("");
+			case "deviceorientationevent": new Events.DeviceOrientationEvent("");
+			case "messageevent": new Event("");
 			case _: throw new DOMException("The provided event type ('" + name + "') is invalid.", "NotSupportedError");
 		}
 		return wrap(Event.uninitialized(e));

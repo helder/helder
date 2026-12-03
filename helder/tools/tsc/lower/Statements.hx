@@ -101,11 +101,11 @@ abstract class Statements extends Functions {
 					// (a fresh binding per iteration for closures that captured it; a
 					// var's is the function's one binding)
 					if (counter == null && f.initializer() != null && f.initializer().kind == KindVariableDeclarationList && f.initializer().flags & NodeFlags.BlockScoped != 0)
-						for (d in f.initializer().declarations()) {
-							var binding = get(d.name().text, d);
+						for (d in f.initializer().declarations()) for (id in bindingNames(d.name())) {
+							var binding = get(id.text, id);
 							if (binding.local == null) switch (binding.cell) {
 								case ELocal(cell): if (capturedCells.exists(cell)) b.out.push(SSet(cell, ENewBox(binding.ty, read(binding))));
-								case _: fail(d, "loop binding must be local");
+								case _: fail(id, "loop binding must be local");
 							}
 						}
 					if (counter != null) b.out.push(SSet(count, EBin(LAdd, ELocal(count), EConv(I2L, EInt(counter.step)))));

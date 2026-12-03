@@ -38,12 +38,15 @@ class Event {
 	var initialized = true;
 	var path:Array<EventTarget.PathItem> = [];
 
+	// (the clock for Event.timeStamp: hooked to performance.now() by the JS DOM)
+	@:noCompletion public static var now:Void->Float = () -> haxe.Timer.stamp() * 1000;
+
 	public function new(type:String, ?init:EventInit) {
 		this.type = type;
 		bubbles = init?.bubbles ?? false;
 		cancelable = init?.cancelable ?? false;
 		composed = init?.composed ?? false;
-		timeStamp = haxe.Timer.stamp() * 1000;
+		timeStamp = now();
 	}
 
 	// (document.createEvent's: not initialized until initEvent)

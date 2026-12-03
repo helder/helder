@@ -795,7 +795,7 @@ class Node extends EventTarget {
 
 	// the spec's move (moveBefore): state kept, no removal and insertion
 	static function move(node:Node, parent:Node, child:Null<Node>) {
-		if (parent.root() != node.root()) hierarchy("another tree");
+		if (parent.shadowIncludingRoot() != node.shadowIncludingRoot()) hierarchy("another tree");
 		if (hostIncludingAncestor(node, parent)) hierarchy("the node contains the parent");
 		if (child != null && child.parentNode != parent) throw new DOMException("not a child of the parent", "NotFoundError");
 		if (node.nodeType != ELEMENT_NODE && !isCharacterData(node)) hierarchy("only elements and character data move");
@@ -806,17 +806,30 @@ class Node extends EventTarget {
 				if (n.nodeType == DOCUMENT_TYPE_NODE) after = true;
 				n = n.nextSibling;
 			}
-			if (firstElement(parent.firstChild, true) != null || child != null && child.nodeType == DOCUMENT_TYPE_NODE || after)
+			var existing = firstElement(parent.firstChild, true);
+			if ((existing != null && existing != node) || child != null && child.nodeType == DOCUMENT_TYPE_NODE || after)
 				hierarchy("a second document element, or one before the doctype");
 		}
 		var old = node.parentNode;
-		var prev = node.previousSibling, next = node.nextSibling;
-		if (prev == null) old.firstChild = next else prev.nextSibling = next;
-		if (next == null) old.lastChild = prev else next.previousSibling = prev;
-		node.parentNode = node.previousSibling = node.nextSibling = null;
-		link(node, parent, child);
+		if (old == null) hierarchy("cannot move a root node");
 		var d = parent.doc;
+		var oldPrev = node.previousSibling, oldNext = node.nextSibling;
+		var newPrev = child == null ? parent.lastChild : child.previousSibling;
+		if (newPrev == node) newPrev = oldPrev;
+		if (d.iterators.length > 0) for (it in d.iterators) it.removing(node);
+		if (d.ranges.length > 0) Range.removing(node, old);
+		if (record != null) record("childList", old, null, null, null, [], [node], oldPrev, oldNext);
+		if (oldPrev == null) old.firstChild = oldNext else oldPrev.nextSibling = oldNext;
+		if (oldNext == null) old.lastChild = oldPrev else oldNext.previousSibling = oldPrev;
+		node.parentNode = node.previousSibling = node.nextSibling = null;
+		if (d.observer != null) d.observer.removed(old, node, oldPrev, oldNext);
+		if (shadows != null) shadows.removed(node, old);
+		if (d.ranges.length > 0) Range.inserted(parent, child, 1);
+		link(node, parent, child);
+		if (d.observer != null) d.observer.inserted(parent, node);
+		if (record != null) record("childList", parent, null, null, null, [node], [], newPrev, child);
 		d.version++;
+		if (shadows != null) shadows.inserted(node, parent);
 		if (d.selects > 0) {
 			d.depth++;
 			eachElement(node, e -> e.movingSteps());

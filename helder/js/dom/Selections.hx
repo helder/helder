@@ -1,9 +1,11 @@
 package helder.js.dom;
 
 import helder.engine.dom.Document;
+import helder.engine.dom.Event;
 import helder.engine.dom.Node;
 import helder.engine.dom.Range;
 import helder.engine.dom.Selection;
+import helder.engine.dom.ShadowRoot;
 import helder.js.Lib.*;
 import helder.js.Values;
 import helder.js.dom.Bind.*;
@@ -15,6 +17,8 @@ import helder.js.dom.Bind.JsDom;
 // its range, collapse, extend, setBaseAndExtent and the rest.
 @:access(helder.js.Builtins)
 class Selections {
+	static final pendingChange = new haxe.ds.ObjectMap<Document, Bool>();
+
 	static inline function sel(t:Dynamic):Selection
 		return self(t, Selection);
 
@@ -22,6 +26,7 @@ class Selections {
 		return of(v, Node, "Node");
 
 	public static function setup() {
+		Selection.onChange = scheduleChange;
 		var s = iface("Selection", null);
 		attr(s, "anchorNode", t -> wrap(sel(t).anchorNode));
 		attr(s, "anchorOffset", t -> int(sel(t).anchorOffset));
@@ -32,6 +37,12 @@ class Selections {
 		attr(s, "type", t -> sel(t).type);
 		attr(s, "direction", t -> sel(t).direction);
 		op(s, "getRangeAt", 1, (t, a) -> wrap(sel(t).getRangeAt(ulong(a[0]))));
+		op(s, "getComposedRanges", 0, (t, a) -> {
+			var opts = dict(arg(a, 0));
+			var srOpt = member(opts, "shadowRoots");
+			var roots:Array<ShadowRoot> = absent(srOpt) ? [] : [for (x in sequence(srOpt)) of(x, ShadowRoot, "ShadowRoot")];
+			return list(cast sel(t).getComposedRanges(roots));
+		});
 		op(s, "addRange", 1, (t, a) -> run(() -> sel(t).addRange(of(a[0], Range, "Range"))));
 		op(s, "removeRange", 1, (t, a) -> run(() -> sel(t).removeRange(of(a[0], Range, "Range"))));
 		op(s, "removeAllRanges", 0, (t, _) -> run(() -> sel(t).removeAllRanges()));
@@ -48,6 +59,21 @@ class Selections {
 		var get = Builtins.native("getSelection", 0, (_, _, _) -> object(Dom.document.getSelection()));
 		Builtins.globals.set("getSelection", get);
 		op(proto("Document"), "getSelection", 0, (t, _) -> object(self(t, Document).getSelection()));
+		Events.handler(proto("Document"), "onselectionchange", "selectionchange");
+		Events.handler(proto("HTMLElement"), "onselectionchange", "selectionchange");
+		Events.handler(Dom.global, "onselectionchange", "selectionchange");
+	}
+
+	static function scheduleChange(doc:Document) {
+		if (pendingChange.exists(doc)) return;
+		var st = Builtins.globals.get("setTimeout");
+		if (!isCallable(st)) return;
+		pendingChange.set(doc, true);
+		call(st, undef(), [Builtins.native("", 0, (_, _, _) -> {
+			pendingChange.remove(doc);
+			doc.dispatchEvent(new Event("selectionchange"));
+			return undef();
+		}), (0 : Float)]);
 	}
 
 	static function object(s:Selection):Dynamic

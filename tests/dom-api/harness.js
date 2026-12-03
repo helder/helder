@@ -221,6 +221,8 @@ function __finish() {
   __finished.resolve()
 }
 
+const __initialURL = typeof location !== 'undefined' ? location.href : ''
+
 // a file's tests run: its scripts, its load events, then until every test is done or it times out
 async function __run(n, html, body, limit) {
   __file = n
@@ -233,7 +235,10 @@ async function __run(n, html, body, limit) {
   __allowUncaught = false
   __completions = []
   __isolate()
-  // (a file's own page, as a browser's: the timeline's marks and the selection the last file left gone)
+  // (a file's own page, as a browser's: the URL, the timeline's marks and the selection the last file left gone)
+  if (__initialURL && typeof history !== 'undefined' && typeof location !== 'undefined' && location.href !== __initialURL) {
+    try { history.replaceState(null, '', __initialURL) } catch (_) {}
+  }
   if (typeof performance.clearMarks === 'function') {
     performance.clearMarks()
     performance.clearMeasures()
@@ -560,8 +565,8 @@ const __globals = new Map(Object.getOwnPropertyNames(globalThis).map(k => [k, Ob
 const __listening = []
 const __add = EventTarget.prototype.addEventListener
 EventTarget.prototype.addEventListener = function (type, listener, options) {
-  if (this === globalThis || this === document || this === document.documentElement || this === document.body)
-    __listening.push([this, type, listener, typeof options === 'boolean' ? options : !!(options && options.capture)])
+  if (this === undefined || this === globalThis || this === document || this === document.documentElement || this === document.body)
+    __listening.push([this === undefined ? globalThis : this, type, listener, typeof options === 'boolean' ? options : !!(options && options.capture)])
   return __add.call(this, type, listener, options)
 }
 // (and every interface's constructor and prototype as they were: a file that tampers with NodeList.prototype's length)

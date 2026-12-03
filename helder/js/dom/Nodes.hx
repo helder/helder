@@ -73,8 +73,8 @@ class Nodes {
 		attr(n, "lastChild", t -> wrap(node(t).lastChild));
 		attr(n, "previousSibling", t -> wrap(node(t).previousSibling));
 		attr(n, "nextSibling", t -> wrap(node(t).nextSibling));
-		attr(n, "nodeValue", t -> node(t).nodeValue, (t, v) -> node(t).nodeValue = v == null ? "" : str(v));
-		attr(n, "textContent", t -> node(t).textContent, (t, v) -> node(t).textContent = v == null ? "" : str(v));
+		attr(n, "nodeValue", t -> node(t).nodeValue, (t, v) -> node(t).nodeValue = v == null || absent(v) ? "" : str(v));
+		attr(n, "textContent", t -> node(t).textContent, (t, v) -> node(t).textContent = v == null || absent(v) ? "" : str(v));
 		op(n, "normalize", 0, (t, _) -> {
 			node(t).normalize();
 			return undef();
@@ -95,9 +95,12 @@ class Nodes {
 		var d = iface("Document", "Node", 0, (_, nt) -> {
 			var doc = new Document();
 			var o = new JsDom(protoFor(nt, "Document"), doc);
+			if (Dom.docLocation != null) o.setOwn("location", Dom.docLocation, Attr.LOCKED);
 			doc.script = o;
 			return o;
 		});
+		for (name in Events.POINTER_HANDLERS) Events.handler(d, name, name.substr(2));
+		for (name in ["onblur", "onerror", "onfocus", "onload", "onresize", "onscroll"]) Events.handler(d, name, name.substr(2));
 		iface("HTMLDocument", "Document");
 		iface("XMLDocument", "Document");
 		inline function doc(t:Dynamic):Document
@@ -117,20 +120,37 @@ class Nodes {
 		op(d, "getElementsByClassName", 1, (t, a) -> wrap(doc(t).getElementsByClassName(str(a[0]))));
 		op(d, "createElement", 1, (t, a) -> {
 			var name = str(a[0]);
-			// (a defined custom element's name: its constructor's element, synchronously)
+			var opts = arg(a, 1);
+			// (a defined custom element's name or explicit customElementRegistry: handled by CustomElements)
 			if (creating != null) {
-				var made = creating(doc(t), name);
+				var made = creating(doc(t), name, null, opts, false);
 				if (made != null) return made;
 			}
 			return wrap(doc(t).createElement(name));
 		});
-		op(d, "createElementNS", 2, (t, a) -> wrap(doc(t).createElementNS(ns(a[0]), str(a[1]))));
+		op(d, "createElementNS", 2, (t, a) -> {
+			var n = ns(a[0]);
+			var qname = str(a[1]);
+			var opts = arg(a, 2);
+			if (creating != null && n == helder.engine.dom.Namespaces.HTML) {
+				var parts = helder.engine.dom.Names.extract(n, qname, true);
+				var made = creating(doc(t), parts[2], parts[1], opts, true);
+				if (made != null) return made;
+			}
+			return wrap(doc(t).createElementNS(n, qname));
+		});
 		op(d, "createDocumentFragment", 0, (t, _) -> wrap(doc(t).createDocumentFragment()));
 		op(d, "createTextNode", 1, (t, a) -> wrap(doc(t).createTextNode(str(a[0]))));
 		op(d, "createCDATASection", 1, (t, a) -> wrap(doc(t).createCDATASection(str(a[0]))));
 		op(d, "createComment", 1, (t, a) -> wrap(doc(t).createComment(str(a[0]))));
 		op(d, "createProcessingInstruction", 2, (t, a) -> wrap(doc(t).createProcessingInstruction(str(a[0]), str(a[1]))));
-		op(d, "importNode", 1, (t, a) -> wrap(doc(t).importNode(nodeArg(a[0]), bool(arg(a, 1)))));
+		op(d, "importNode", 1, (t, a) -> {
+			var src = nodeArg(a[0]);
+			var opts = arg(a, 1);
+			if (importing != null) return importing(doc(t), src, opts);
+			var deep = isObject(opts) ? !memberBool(opts, "selfOnly") : bool(opts);
+			return wrap(doc(t).importNode(src, deep));
+		});
 		op(d, "adoptNode", 1, (t, a) -> wrap(doc(t).adoptNode(nodeArg(a[0]))));
 		op(d, "createAttribute", 1, (t, a) -> wrap(doc(t).createAttribute(str(a[0]))));
 		op(d, "createAttributeNS", 2, (t, a) -> wrap(doc(t).createAttributeNS(ns(a[0]), str(a[1]))));
@@ -195,7 +215,9 @@ class Nodes {
 		op(e, "getAttribute", 1, (t, a) -> element(t).getAttribute(str(a[0])));
 		op(e, "getAttributeNS", 2, (t, a) -> element(t).getAttributeNS(ns(a[0]), str(a[1])));
 		op(e, "setAttribute", 2, (t, a) -> {
-			element(t).setAttribute(str(a[0]), str(a[1]));
+			var el = element(t), k = str(a[0]), v = str(a[1]);
+			el.setAttribute(k, v);
+			Events.attrChanged(el, k.toLowerCase(), v);
 			return undef();
 		});
 		op(e, "setAttributeNS", 3, (t, a) -> {
@@ -203,7 +225,9 @@ class Nodes {
 			return undef();
 		});
 		op(e, "removeAttribute", 1, (t, a) -> {
-			element(t).removeAttribute(str(a[0]));
+			var el = element(t), k = str(a[0]);
+			el.removeAttribute(k);
+			Events.attrChanged(el, k.toLowerCase(), null);
 			return undef();
 		});
 		op(e, "removeAttributeNS", 2, (t, a) -> {
@@ -240,6 +264,12 @@ class Nodes {
 		});
 		attr(e, "innerHTML", t -> element(t).innerHTML, (t, v) -> element(t).innerHTML = v == null ? "" : str(v));
 		attr(e, "outerHTML", t -> element(t).outerHTML, (t, v) -> element(t).outerHTML = v == null ? "" : str(v));
+		for (p in ARIA_STRINGS) {
+			final attrName = p == "role" ? "role" : "aria-" + p.substr(4).toLowerCase();
+			attr(e, p, t -> element(t).getAttribute(attrName), (t, v) -> {
+				if (v == null || absent(v)) element(t).removeAttribute(attrName) else element(t).setAttribute(attrName, str(v));
+			});
+		}
 		parentNode(e);
 		childNode(e);
 		siblings(e);
@@ -287,11 +317,15 @@ class Nodes {
 		attr(h, "inert", t -> element(t).hasAttribute("inert"), (t, v) -> {
 			if (bool(v)) element(t).setAttribute("inert", "") else element(t).removeAttribute("inert");
 		});
-		for (name in ["onbeforetoggle", "ontoggle", "oncancel", "onclose", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onpointerdown",
-			"onpointerup", "onpointermove", "onfocus", "onblur", "onfocusin", "onfocusout", "onsubmit", "onreset", "onselect", "onbeforeinput",
-			"ontransitionend"])
+		for (name in ["onbeforetoggle", "ontoggle", "oncancel", "onclose", "onclick", "oninput", "onchange", "onkeydown", "onkeyup", "onfocus", "onblur",
+			"onfocusin", "onfocusout", "onsubmit", "onreset", "onselect", "onbeforeinput", "ontransitionend", "onerror", "onload", "onresize", "onscroll"])
 			Events.handler(h, name, name.substr(2));
+		for (name in Events.POINTER_HANDLERS) Events.handler(h, name, name.substr(2));
 		for (name in Dom.HTML_INTERFACES) iface(name, "HTMLElement");
+		for (ifaceName in ["HTMLBodyElement", "HTMLFrameSetElement"]) {
+			var p = proto(ifaceName);
+			for (name in Events.WINDOW_FORWARDED) Events.forwardHandler(p, name, name.substr(2));
+		}
 		attr(proto("HTMLTemplateElement"), "content", t -> wrap(self(t, helder.engine.dom.HTMLTemplateElement).content));
 		var dialog = proto("HTMLDialogElement");
 		inline function dlg(t:Dynamic):helder.engine.dom.HTMLDialogElement
@@ -418,7 +452,10 @@ class Nodes {
 		iface("HTMLAudioElement", "HTMLMediaElement");
 		iface("HTMLVideoElement", "HTMLMediaElement");
 		focusing(h);
-		focusing(iface("SVGElement", "Element"));
+		var svg = iface("SVGElement", "Element");
+		focusing(svg);
+		for (name in Events.POINTER_HANDLERS) Events.handler(svg, name, name.substr(2));
+		for (name in ["onblur", "onerror", "onfocus", "onload", "onresize", "onscroll"]) Events.handler(svg, name, name.substr(2));
 		iface("SVGGraphicsElement", "SVGElement");
 		iface("SVGSVGElement", "SVGGraphicsElement");
 		focusing(iface("MathMLElement", "Element"));
@@ -588,9 +625,21 @@ class Nodes {
 		op(impl, "hasFeature", 0, (t, _) -> true);
 	}
 
-	// (custom elements': HTMLElement's constructor for a defined one, createElement of a defined name)
+	public static final ARIA_STRINGS = [
+		"role", "ariaAtomic", "ariaAutoComplete", "ariaBrailleLabel", "ariaBrailleRoleDescription", "ariaBusy",
+		"ariaChecked", "ariaColCount", "ariaColIndex", "ariaColIndexText", "ariaColSpan", "ariaCurrent",
+		"ariaDescription", "ariaDisabled", "ariaExpanded", "ariaHasPopup", "ariaHidden", "ariaInvalid",
+		"ariaKeyShortcuts", "ariaLabel", "ariaLevel", "ariaLive", "ariaModal", "ariaMultiLine",
+		"ariaMultiSelectable", "ariaOrientation", "ariaPlaceholder", "ariaPosInSet", "ariaPressed",
+		"ariaReadOnly", "ariaRelevant", "ariaRequired", "ariaRoleDescription", "ariaRowCount", "ariaRowIndex",
+		"ariaRowIndexText", "ariaRowSpan", "ariaSelected", "ariaSetSize", "ariaSort", "ariaValueMax",
+		"ariaValueMin", "ariaValueNow", "ariaValueText"
+	];
+
+	// (custom elements': HTMLElement's constructor for a defined one, createElement/createElementNS/importNode hooks)
 	public static var constructing:Null<Dynamic->Dynamic> = null;
-	public static var creating:Null<(Document, String) -> Null<Dynamic>> = null;
+	public static var creating:Null<(Document, String, Null<String>, Dynamic, Bool) -> Null<Dynamic>> = null;
+	public static var importing:Null<(Document, Node, Dynamic) -> Dynamic> = null;
 
 	// (a traversal's filter: a function, or an object's acceptNode, its answer an unsigned short)
 	static function filter(f:Dynamic):Null<Node->Int> {
@@ -665,11 +714,25 @@ class Nodes {
 			Node.replaceChildrenOf(node(t), nodes(a));
 			return undef();
 		});
+		op(p, "moveBefore", 2, (t, a) -> {
+			Node.moveBeforeIn(node(t), nodeArg(a[0]), of(a[1], Node, "Node", true));
+			return undef();
+		});
 		op(p, "querySelector", 1, (t, a) -> {
 			var found = CssMatcher.query(selectors(str(a[0])), node(t), scope(node(t)));
 			return found.length > 0 ? wrap(found[0]) : null;
 		});
 		op(p, "querySelectorAll", 1, (t, a) -> Dom.staticList(cast CssMatcher.query(selectors(str(a[0])), node(t), scope(node(t)))));
+		addUnscopables(p, ["prepend", "append", "replaceChildren"]);
+	}
+
+	static function addUnscopables(p:JsObject, names:Array<String>) {
+		var u:JsObject = p.getOwn("\x00@@unscopables");
+		if (u == null) {
+			u = new JsObject(null);
+			p.setOwn("\x00@@unscopables", u, Attr.HIDDEN | Attr.READONLY);
+		}
+		for (name in names) u.setOwn(name, true);
 	}
 
 	static function scope(n:Node):Null<Element>
@@ -692,6 +755,7 @@ class Nodes {
 			Node.removeSelf(node(t));
 			return undef();
 		});
+		addUnscopables(p, ["before", "after", "replaceWith", "remove"]);
 	}
 
 	static function siblings(p:JsObject) {

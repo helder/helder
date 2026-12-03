@@ -7,14 +7,14 @@ import helder.js.dom.Bind.*;
 
 using StringTools;
 
-private typedef Cookie = {name:String, value:String, domain:String, hostOnly:Bool, path:String, expires:Float, secure:Bool, made:Float};
+private typedef Cookie = {name:String, value:String, domain:String, hostOnly:Bool, path:String, expires:Float, secure:Bool, sameSite:String, made:Float};
 
 // document.cookie (HTML 3.1.3): a jar of each document's own (no
 // network: none from a response, none shared), set and read as RFC 6265bis
 // has a script do (a cookie string's name and value, its Expires, Max-Age,
-// Domain, Path and Secure; HttpOnly's never set from a script), read back
-// as name=value pairs, the longest paths first, of the cookies that match
-// the document's URL and have not expired.
+// Domain, Path, Secure and SameSite; HttpOnly's never set from a script),
+// read back as name=value pairs, the longest paths first, of the cookies
+// that match the document's URL and have not expired.
 class Cookies {
 	static final jars = new haxe.ds.ObjectMap<Document, Array<Cookie>>();
 	static var made = 0.0;
@@ -33,23 +33,27 @@ class Cookies {
 	}
 
 	static function read(doc:Document):String {
-		var u = url(doc), host = u.host ?? "", now = Date.now().getTime(), path = u.pathname();
+		var u = url(doc), host = (u.host ?? "").toLowerCase(), now = Date.now().getTime(), path = u.pathname();
 		if (!path.startsWith("/")) path = "/";
 		var list = jar(doc).filter(c -> c.expires > now && (c.hostOnly ? c.domain == host : domainMatch(host, c.domain)) && pathMatch(path, c.path)
 			&& (!c.secure || u.scheme == "https"));
-		haxe.ds.ArraySort.sort(list, (a, b) -> a.path.length != b.path.length ? b.path.length - a.path.length : a.made < b.made ? -1 : 1);
+		haxe.ds.ArraySort.sort(list, (a, b) -> a.path.length != b.path.length ? b.path.length - a.path.length : a.made < b.made ? -1 : a.made > b.made ? 1 : 0);
 		return [for (c in list) c.name == "" ? c.value : c.name + "=" + c.value].join("; ");
 	}
 
 	static function write(doc:Document, text:String) {
-		var u = url(doc), host = u.host ?? "";
+		if (hasControl(text)) return;
+		var u = url(doc), host = (u.host ?? "").toLowerCase();
 		var parts = text.split(";");
 		var pair = parts.shift(), eq = pair.indexOf("=");
-		var name = (eq < 0 ? "" : pair.substr(0, eq)).trim(), value = (eq < 0 ? pair : pair.substr(eq + 1)).trim();
-		if (name == "" && value == "" || hasControl(name + value)) return;
-		var expires = Math.POSITIVE_INFINITY, maxAge:Null<Float> = null, domain = "", path:Null<String> = null, secure = false;
+		var name = eq < 0 ? "" : trimWsp(pair.substr(0, eq));
+		var value = eq < 0 ? trimWsp(pair) : trimWsp(pair.substr(eq + 1));
+		if (name == "" && value == "") return;
+		if (haxe.io.Bytes.ofString(name).length + haxe.io.Bytes.ofString(value).length > 4096) return;
+		var expires = Math.POSITIVE_INFINITY, maxAge:Null<Float> = null, domain = "", path:Null<String> = null, secure = false, sameSite = "lax";
 		for (a in parts) {
-			var i = a.indexOf("="), key = (i < 0 ? a : a.substr(0, i)).trim().toLowerCase(), v = i < 0 ? "" : a.substr(i + 1).trim();
+			var i = a.indexOf("="), key = trimWsp(i < 0 ? a : a.substr(0, i)).toLowerCase(), v = i < 0 ? "" : trimWsp(a.substr(i + 1));
+			if (haxe.io.Bytes.ofString(v).length > 1024) continue;
 			switch key {
 				case "expires":
 					var t = date(v);
@@ -57,7 +61,10 @@ class Cookies {
 				case "max-age":
 					if (~/^-?[0-9]+$/.match(v)) maxAge = Std.parseFloat(v);
 				case "domain":
-					domain = (v.startsWith(".") ? v.substr(1) : v).toLowerCase();
+					if (v != "") {
+						var d = (v.startsWith(".") ? v.substr(1) : v).toLowerCase();
+						if (d != "") domain = d;
+					}
 				case "path":
 					path = v.startsWith("/") ? v : null;
 				case "secure":
@@ -65,23 +72,51 @@ class Cookies {
 				case "httponly":
 					// (a script's cookie is never HttpOnly: dropped, as a browser drops it)
 					return;
+				case "samesite":
+					var lv = v.toLowerCase();
+					if (lv == "none" || lv == "lax" || lv == "strict") sameSite = lv;
 				case _:
 			}
 		}
-		if (maxAge != null) expires = maxAge <= 0 ? Math.NEGATIVE_INFINITY : Date.now().getTime() + maxAge * 1000;
+		var now = Date.now().getTime();
+		if (maxAge != null) expires = maxAge <= 0 ? Math.NEGATIVE_INFINITY : now + maxAge * 1000;
+		if (sameSite == "none" && !secure) return;
 		if (secure && u.scheme != "https") return;
 		var hostOnly = domain == "";
 		if (hostOnly) domain = host else if (!domainMatch(host, domain)) return;
 		if (path == null) path = defaultPath(u);
-		if (name.startsWith("__Secure-") && !secure) return;
-		if (name.startsWith("__Host-") && (!secure || !hostOnly || path != "/")) return;
+		var lowerName = name.toLowerCase();
+		if (lowerName.startsWith("__http-") || lowerName.startsWith("__host-http-")) return;
+		if (lowerName.startsWith("__secure-") && !secure) return;
+		if (lowerName.startsWith("__host-") && (!secure || !hostOnly || path != "/")) return;
+		if (name == "") {
+			var lowerVal = value.toLowerCase();
+			if (lowerVal.startsWith("__secure-") || lowerVal.startsWith("__host-") || lowerVal.startsWith("__http-") || lowerVal.startsWith("__host-http-"))
+				return;
+		}
 		var j = jar(doc), made = Cookies.made++;
 		for (c in j.copy()) if (c.name == name && c.domain == domain && c.path == path) {
 			made = c.made;
 			j.remove(c);
 		}
-		if (expires <= Date.now().getTime()) return;
-		j.push({name: name, value: value, domain: domain, hostOnly: hostOnly, path: path, expires: expires, secure: secure, made: made});
+		if (expires <= now) return;
+		j.push({name: name, value: value, domain: domain, hostOnly: hostOnly, path: path, expires: expires, secure: secure, sameSite: sameSite, made: made});
+	}
+
+	// RFC 6265bis: trim SP (0x20) and HTAB (0x09) only
+	static function trimWsp(s:String):String {
+		var start = 0, end = s.length;
+		while (start < end) {
+			var c = s.charCodeAt(start);
+			if (c != 0x20 && c != 0x09) break;
+			start++;
+		}
+		while (end > start) {
+			var c = s.charCodeAt(end - 1);
+			if (c != 0x20 && c != 0x09) break;
+			end--;
+		}
+		return s.substring(start, end);
 	}
 
 	static function hasControl(s:String):Bool {
@@ -93,7 +128,7 @@ class Cookies {
 	}
 
 	static function domainMatch(host:String, domain:String):Bool
-		return host == domain || host.endsWith("." + domain) && !~/^[0-9.]+$/.match(host);
+		return host == domain || host.endsWith("." + domain) && !~/^[0-9.]+$/.match(host) && host.indexOf(":") < 0;
 
 	static function pathMatch(path:String, cookie:String):Bool
 		return path == cookie || path.startsWith(cookie) && (cookie.endsWith("/") || path.charAt(cookie.length) == "/");
@@ -133,6 +168,12 @@ class Cookies {
 		}
 		if (time == null || day == null || month == null || year == null || day < 1 || day > 31 || year < 1601 || time[0] > 23 || time[1] > 59 || time[2] > 59)
 			return null;
+		var maxDay = switch month {
+			case 3 | 5 | 8 | 10: 30;
+			case 1: (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) ? 29 : 28;
+			case _: 31;
+		};
+		if (day > maxDay) return null;
 		return days(year, month + 1, day) * 86400000.0 + ((time[0] * 60 + time[1]) * 60 + time[2]) * 1000.0;
 	}
 

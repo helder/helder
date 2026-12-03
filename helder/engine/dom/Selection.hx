@@ -115,7 +115,11 @@ class Selection {
 		Range.check(node, offset);
 		var a = anchorNode, ao = anchorOffset;
 		var r = new Range(doc);
-		if (a.root() != node.root() || Range.compare(a, ao, node, offset) <= 0) {
+		if (a.root() != node.root()) {
+			r.setStart(node, offset);
+			r.setEnd(node, offset);
+			set(r, 1);
+		} else if (Range.compare(a, ao, node, offset) <= 0) {
 			r.setStart(a, ao);
 			r.setEnd(node, offset);
 			set(r, 1);
@@ -145,8 +149,15 @@ class Selection {
 	public function selectAllChildren(node:Node) {
 		if (node.nodeType == Node.DOCUMENT_TYPE_NODE) throw new DOMException("a doctype", "InvalidNodeTypeError");
 		if (node.root() != doc) return;
+		var count = 0;
+		var c = node.firstChild;
+		while (c != null) {
+			count++;
+			c = c.nextSibling;
+		}
 		var r = new Range(doc);
-		r.selectNodeContents(node);
+		r.setStart(node, 0);
+		r.setEnd(node, count);
 		set(r, 1);
 	}
 
@@ -162,13 +173,49 @@ class Selection {
 			&& Range.compare(range.endContainer, range.endOffset, node, n) >= 0;
 	}
 
+	public function getComposedRanges(shadowRoots:Array<ShadowRoot>):Array<Range.StaticRange> {
+		if (range == null) return [];
+		var sn = range.startContainer, so = range.startOffset;
+		var en = range.endContainer, eo = range.endOffset;
+		while (true) {
+			var r = sn.root();
+			if (r.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast r : DocumentFragment).isShadow) {
+				var sr:ShadowRoot = cast r;
+				if (shadowRoots.contains(sr)) break;
+				var host = sr.host;
+				if (host == null || host.parentNode == null) break;
+				so = Node.index(host);
+				sn = host.parentNode;
+			} else break;
+		}
+		while (true) {
+			var r = en.root();
+			if (r.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast r : DocumentFragment).isShadow) {
+				var sr:ShadowRoot = cast r;
+				if (shadowRoots.contains(sr)) break;
+				var host = sr.host;
+				if (host == null || host.parentNode == null) break;
+				eo = Node.index(host) + 1;
+				en = host.parentNode;
+			} else break;
+		}
+		return [new Range.StaticRange(sn, so, en, eo)];
+	}
+
 	public function toString():String
 		return range == null ? "" : range.toString();
 
+	// (hook for scheduling document selectionchange task)
+	public static var onChange:Null<Document->Void> = null;
+
 	// (its range and direction set, what shows the document told)
 	function set(r:Null<Range>, direction:Int) {
+		var changed = (range == null) != (r == null)
+			|| (r != null && (range.startContainer != r.startContainer || range.startOffset != r.startOffset
+				|| range.endContainer != r.endContainer || range.endOffset != r.endOffset));
 		range = r;
 		forwards = direction;
+		if (changed && onChange != null) onChange(doc);
 		if (doc.host == null) return;
 		telling = true;
 		doc.host.selectionChanged(anchorNode, anchorOffset, focusNode, focusOffset);

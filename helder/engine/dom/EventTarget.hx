@@ -219,6 +219,8 @@ class EventTarget {
 				}
 				invoke(i, event, false);
 			}
+		} else {
+			clear = true;
 		}
 		event.eventPhase = Event.NONE;
 		event.currentTarget = null;
