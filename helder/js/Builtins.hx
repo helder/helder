@@ -298,6 +298,13 @@ class Builtins {
 		publish();
 	}
 
+	// the WHATWG Streams, Compression Streams, and Encoding Streams Standards
+	public static function installStreams() if (once("streams")) {
+		installPromise();
+		helder.js.dom.Streams.setup();
+		publish();
+	}
+
 	// the DOM: the window as the global object, its document (helder.js.dom)
 	public static function installDom() if (once("dom")) {
 		installPromise();

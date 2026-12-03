@@ -65,6 +65,11 @@ class Groups {
 		{name: "fetch", installer: "Fetch", names: ["fetch", "Headers", "Request", "Response"]},
 		// (the XMLHttpRequest Standard: XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, ProgressEvent, FormData)
 		{name: "xhr", installer: "Xhr", names: ["XMLHttpRequest", "XMLHttpRequestEventTarget", "XMLHttpRequestUpload", "ProgressEvent", "FormData"]},
+		// (the WHATWG Streams, Compression Streams, and Encoding Streams Standards)
+		{name: "streams", installer: "Streams", names: ["ReadableStream", "ReadableStreamDefaultReader", "ReadableStreamBYOBReader",
+			"ReadableStreamDefaultController", "ReadableByteStreamController", "ReadableStreamBYOBRequest", "WritableStream",
+			"WritableStreamDefaultWriter", "WritableStreamDefaultController", "TransformStream", "TransformStreamDefaultController",
+			"ByteLengthQueuingStrategy", "CountQueuingStrategy", "CompressionStream", "DecompressionStream", "TextEncoderStream", "TextDecoderStream"]},
 		// (also a TSX handler, onClick: its event a script's Event)
 		{name: "dom", installer: "Dom", names: ["document", "window", "self", "EventTarget", "Event", "CustomEvent", "UIEvent", "MouseEvent",
 			"PointerEvent", "KeyboardEvent", "FocusEvent", "WheelEvent", "InputEvent", "ErrorEvent", "Node", "Element", "HTMLElement", "Document",
