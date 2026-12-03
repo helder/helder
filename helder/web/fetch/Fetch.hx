@@ -2,6 +2,7 @@ package helder.web.fetch;
 
 import haxe.Exception;
 import haxe.crypto.Base64;
+import haxe.crypto.Sha256;
 import haxe.exceptions.CancellationException;
 import haxe.io.Bytes;
 import haxe.io.BytesBuffer;
@@ -9,9 +10,11 @@ import helder.core.async.Async;
 import helder.core.async.Task;
 import helder.web.async.http.Client;
 import helder.core.url.Url;
+import helder.web.crypto.CryptoBackend.CryptoBackends;
 import helder.web.fetch.Abortable.FetchError;
-import helder.web.fetch.Headers.HeadersGuard;
 import helder.web.fetch.Request.RequestInit;
+import helder.web.file.MimeType;
+import helder.web.file.ObjectUrl;
 
 // The Fetch Standard's fetch() algorithm (fetch.spec.whatwg.org, 5.6), routed
 // through helder.web.async.http.Client.request (so CDP Network observation and
@@ -19,6 +22,7 @@ import helder.web.fetch.Request.RequestInit;
 @:typescript
 class Fetch {
 	static inline var MAX_REDIRECTS = 20;
+	static inline var MAX_KEEPALIVE_BYTES = 65536;
 
 	public static function fetch(input:String, ?init:RequestInit):Task<Response> {
 		var req:Request;
@@ -43,10 +47,16 @@ class Fetch {
 	static function start(req:Request):Task<Response> {
 		var signal = req.signal;
 		if (signal != null && signal.aborted) return Task.rejected(FetchError.abort(signal.reason));
+		var peek = req.peekBody();
+		if (req.keepalive && peek != null && peek.length > MAX_KEEPALIVE_BYTES)
+			return Task.rejected(FetchError.typeError("Request body exceeds keepalive 64 KiB limit"));
 		var parsed = Url.parse(req.url);
 		if (parsed == null) return Task.rejected(FetchError.typeError('Invalid URL: ${req.url}'));
 		if (parsed.scheme == "data") {
-			try return Task.resolved(fetchData(parsed)) catch (e:Exception) return Task.rejected(e);
+			try return Task.resolved(fetchData(parsed, req)) catch (e:Exception) return Task.rejected(e);
+		}
+		if (parsed.scheme == "blob") {
+			try return Task.resolved(fetchBlob(parsed, req)) catch (e:Exception) return Task.rejected(e);
 		}
 		if (parsed.scheme != "http" && parsed.scheme != "https")
 			return Task.rejected(FetchError.typeError('Unsupported URL scheme: ${parsed.scheme}:'));
@@ -71,27 +81,73 @@ class Fetch {
 	@:coroutine public static function run(request:Request):Response {
 		var parsed = Url.parse(request.url);
 		if (parsed == null) throw FetchError.typeError('Invalid URL: ${request.url}');
-		if (parsed.scheme == "data") return fetchData(parsed);
+		var peek = request.peekBody();
+		if (request.keepalive && peek != null && peek.length > MAX_KEEPALIVE_BYTES)
+			throw FetchError.typeError("Request body exceeds keepalive 64 KiB limit");
+		if (parsed.scheme == "data") return fetchData(parsed, request);
+		if (parsed.scheme == "blob") return fetchBlob(parsed, request);
 		if (parsed.scheme != "http" && parsed.scheme != "https")
 			throw FetchError.typeError('Unsupported URL scheme: ${parsed.scheme}:');
 
+		var baseUrl = request.baseUrl;
+		var baseParsed = baseUrl != null && baseUrl != "" ? Url.parse(baseUrl) : null;
+		var clientOrigin = baseParsed != null ? baseParsed.origin() : null;
+
 		var method = request.method;
-		var headers = request.headers.clone();
+		var headers = request.headers.clone(None);
+		if (!headers.has("accept")) headers.appendUnchecked("Accept", "*/*");
+		if (!headers.has("accept-language")) headers.appendUnchecked("Accept-Language", "*");
+
 		var body:Null<Bytes> = request.hasBody() ? request.consumeBytes() : null;
 		var current = parsed;
 		var currentUrl = current.href(true);
+		var currentReferrer = request.referrer;
+		var currentPolicy = request.referrerPolicy;
 		var redirected = false;
 		var redirectCount = 0;
+		var taintedOrigin = false;
+		var everCrossOrigin = false;
+		var corsMode = false;
 
 		while (true) {
 			if (request.signal != null && request.signal.aborted)
 				throw FetchError.abort(request.signal.reason);
 
+			var isCrossOrigin = clientOrigin != null && current.origin() != clientOrigin;
+			if (isCrossOrigin) {
+				everCrossOrigin = true;
+				if (request.mode == "same-origin")
+					throw FetchError.typeError('Cross-origin request blocked by same-origin mode: $currentUrl');
+				if (request.mode == "no-cors" && request.redirect != "follow")
+					throw FetchError.typeError('Cross-origin no-cors request requires redirect: "follow"');
+				if (request.mode == "cors") corsMode = true;
+			}
+
+			// Compute Origin and Referer headers per current hop.
+			var sendHeaders = headers.clone(None);
+			var effectiveOrigin = taintedOrigin ? "null" : (clientOrigin ?? "null");
+			if (clientOrigin != null && (isCrossOrigin || corsMode)) {
+				sendHeaders.setUnchecked("Origin", effectiveOrigin);
+			}
+			var referer = computeReferer(currentReferrer, currentPolicy, baseParsed, current);
+			currentReferrer = referer ?? "";
+			if (referer != null) sendHeaders.setUnchecked("Referer", referer);
+
+			// CORS preflight (WHATWG Fetch §4.9) for cross-origin cors requests with
+			// non-safelisted method or headers.
+			if (isCrossOrigin && request.mode == "cors") {
+				var unsafeHeaders = collectCorsUnsafeHeaderNames(headers);
+				var needsPreflight = !isCorsSafelistedMethod(method) || unsafeHeaders.length > 0 || exceedsCorsSafelistValueLimit(headers);
+				if (needsPreflight) {
+					runCorsPreflight(currentUrl, method, unsafeHeaders, effectiveOrigin, referer, request.credentials, request.ca);
+				}
+			}
+
 			var reply:Reply;
 			try {
 				reply = Client.request(currentUrl, {
 					method: method,
-					headerList: headers.rawPairs(),
+					headerList: sendHeaders.wirePairs(),
 					body: body,
 					followRedirects: false,
 					ca: request.ca,
@@ -105,36 +161,51 @@ class Fetch {
 				throw FetchError.typeError('fetch failed: ${e.message}');
 			}
 
+			// Reject responses containing NUL bytes in header values.
+			for (pair in reply.headerList) {
+				if (pair.length >= 2 && hasNulByte(pair[1]))
+					throw FetchError.typeError("Response header value contains NUL byte");
+			}
+
+			// CORS check on cross-origin responses before redirect processing.
+			if (corsMode && isCrossOrigin && request.mode == "cors") {
+				checkCorsResponse(reply, taintedOrigin ? "null" : (clientOrigin ?? "null"), request.credentials);
+			}
+
 			if (Response.isRedirectStatus(reply.status)) {
-				var location = reply.header("location");
+				if (request.redirect == "error")
+					throw FetchError.typeError('Redirect not allowed for $currentUrl');
+				if (request.redirect == "manual")
+					return Response.opaqueRedirect(currentUrl);
+				var location = findHeaderValue(reply.headerList, "location");
 				if (location != null) {
-					if (request.redirect == "error")
-						throw FetchError.typeError('Redirect not allowed for $currentUrl');
-					if (request.redirect == "manual") {
-						var resHeaders = Headers.fromPairs(reply.headerList, Immutable);
-						var resBody = Response.isNullBodyStatus(reply.status) ? null : reply.body;
-						return Response.make("default", currentUrl, redirected, reply.status, reply.statusText, resHeaders, resBody);
-					}
+					if (location == "")
+						throw FetchError.typeError('Empty redirect location for $currentUrl');
 					redirectCount++;
 					if (redirectCount > MAX_REDIRECTS)
 						throw FetchError.typeError('Too many redirects for ${request.url}');
 					var next = Url.parse(location, current);
 					if (next == null || (next.scheme != "http" && next.scheme != "https"))
 						throw FetchError.typeError('Invalid redirect location: $location');
+					if (corsMode && next.hasCredentials())
+						throw FetchError.typeError('Cross-origin redirect to URL with credentials is forbidden');
+					var respPolicy = parseReferrerPolicyHeader(reply.headerList);
+					if (respPolicy != null) currentPolicy = respPolicy;
 					if (next.origin() != current.origin()) {
-						headers.delete("authorization");
-						headers.delete("proxy-authorization");
-						headers.delete("cookie");
+						if (isCrossOrigin) taintedOrigin = true;
+						headers.deleteUnchecked("authorization");
+						headers.deleteUnchecked("proxy-authorization");
+						headers.deleteUnchecked("cookie");
 					}
 					if (((reply.status == 301 || reply.status == 302) && method == "POST")
 						|| (reply.status == 303 && method != "GET" && method != "HEAD")) {
 						method = "GET";
 						body = null;
-						headers.delete("content-encoding");
-						headers.delete("content-language");
-						headers.delete("content-location");
-						headers.delete("content-type");
-						headers.delete("content-length");
+						headers.deleteUnchecked("content-encoding");
+						headers.deleteUnchecked("content-language");
+						headers.deleteUnchecked("content-location");
+						headers.deleteUnchecked("content-type");
+						headers.deleteUnchecked("content-length");
 					}
 					current = next;
 					currentUrl = current.href(true);
@@ -143,16 +214,56 @@ class Fetch {
 				}
 			}
 
-			var resHeaders = Headers.fromPairs(reply.headerList, Immutable);
 			var finalUrl = reply.url != "" ? reply.url : currentUrl;
 			var wasRedirected = redirected || reply.redirected;
 			var resBody = (method == "HEAD" || Response.isNullBodyStatus(reply.status)) ? null : reply.body;
-			return Response.make("basic", finalUrl, wasRedirected, reply.status, reply.statusText, resHeaders, resBody);
+
+			// Handle opaque (no-cors cross-origin) responses.
+			if (everCrossOrigin && request.mode == "no-cors") {
+				if (request.integrity != "")
+					throw FetchError.typeError("Subresource Integrity check failed for opaque response");
+				return Response.opaque();
+			}
+
+			// Verify Subresource Integrity metadata if specified.
+			if (request.integrity != "") {
+				if (!verifyIntegrity(request.integrity, resBody ?? Bytes.alloc(0)))
+					throw FetchError.typeError("Subresource Integrity check failed");
+			}
+
+			// Build filtered response headers & type.
+			if (corsMode && request.mode == "cors") {
+				var corsHeaders = filterCorsResponseHeaders(reply.headerList, request.credentials);
+				return Response.make("cors", finalUrl, wasRedirected, reply.status, reply.statusText, corsHeaders, resBody, request.signal);
+			}
+
+			var basicHeaders = clientOrigin != null ? filterBasicResponseHeaders(reply.headerList) : Headers.fromPairs(reply.headerList, Immutable);
+			return Response.make("basic", finalUrl, wasRedirected, reply.status, reply.statusText, basicHeaders, resBody, request.signal);
 		}
 	}
 
-	// WHATWG Fetch data: URL processor (fetch.spec.whatwg.org, 6).
-	static function fetchData(parsed:Url):Response {
+	// WHATWG Fetch §4.5: scheme fetch for blob: URLs.
+	static function fetchBlob(parsed:Url, request:Request):Response {
+		if (request.method != "GET")
+			throw FetchError.typeError('Blob URL fetch only supports GET, got ${request.method}');
+		var full = parsed.href(true);
+		var blob = ObjectUrl.resolve(full);
+		if (blob == null) throw FetchError.typeError('Blob URL not found: $full');
+
+		var ct = MimeType.parse(blob.type) != null ? blob.type : "";
+		var headers = new Headers();
+		headers.appendUnchecked("content-length", Std.string(blob.size));
+		headers.appendUnchecked("content-type", ct);
+		headers.guard = Immutable;
+
+		var bytes = blob.copyBytes();
+		if (request.integrity != "" && !verifyIntegrity(request.integrity, bytes))
+			throw FetchError.typeError("Subresource Integrity check failed");
+		return Response.make("basic", full, false, 200, "OK", headers, bytes, request.signal);
+	}
+
+	// WHATWG Fetch §6: data: URL processor.
+	static function fetchData(parsed:Url, request:Request):Response {
 		var full = parsed.href(true);
 		var rest = full.substr(5); // strip "data:"
 		var comma = rest.indexOf(",");
@@ -160,41 +271,379 @@ class Fetch {
 		var meta = rest.substr(0, comma);
 		var encoded = rest.substr(comma + 1);
 
+		// Remove leading and trailing HTTP whitespace from mimeType.
+		meta = BodyCodec.trimHttpWhitespace(meta);
+
 		var isBase64 = false;
-		var trimmedMeta = StringTools.rtrim(meta);
-		if (trimmedMeta.length >= 7 && trimmedMeta.substr(trimmedMeta.length - 7).toLowerCase() == ";base64") {
-			isBase64 = true;
-			meta = trimmedMeta.substr(0, trimmedMeta.length - 7);
+		// Check for ";" followed by zero or more 0x20 SPACE followed by ASCII case-insensitive "base64".
+		if (meta.length >= 7) {
+			var suffix = MimeType.asciiLower(meta.substr(meta.length - 6));
+			if (suffix == "base64") {
+				var idx = meta.length - 7;
+				while (idx >= 0 && StringTools.fastCodeAt(meta, idx) == 0x20)
+					idx--;
+				if (idx >= 0 && StringTools.fastCodeAt(meta, idx) == ';'.code) {
+					isBase64 = true;
+					meta = meta.substr(0, idx);
+				}
+			}
 		}
-		meta = StringTools.trim(meta);
-		var mime = if (meta == "") "text/plain;charset=US-ASCII" else if (StringTools.startsWith(meta, ";")) "text/plain" + meta else meta;
 
-		var bytes:Bytes;
+		if (StringTools.startsWith(meta, ";")) meta = "text/plain" + meta;
+		var mimeRecord = MimeType.parse(meta);
+		var contentType = mimeRecord != null ? mimeRecord.serialize() : "text/plain;charset=US-ASCII";
+
+		var bytes = percentDecode(encoded);
 		if (isBase64) {
-			var decodedStr = percentDecode(encoded).toString();
-			var cleaned = new StringBuf();
-			for (i in 0...decodedStr.length) {
-				var c = decodedStr.charCodeAt(i);
-				if (c != 0x09 && c != 0x0A && c != 0x0C && c != 0x0D && c != 0x20)
-					cleaned.addChar(c);
-			}
-			var b64 = cleaned.toString();
-			var rem = b64.length % 4;
-			if (rem == 1) throw FetchError.typeError("Invalid base64 in data URL");
-			if (rem == 2) b64 += "==";
-			else if (rem == 3) b64 += "=";
-			try {
-				bytes = Base64.decode(b64);
-			} catch (_:Dynamic) {
-				throw FetchError.typeError("Invalid base64 in data URL");
-			}
-		} else {
-			bytes = percentDecode(encoded);
+			var decoded = BodyCodec.decodeForgivingBase64(bytes);
+			if (decoded == null) throw FetchError.typeError("Invalid base64 in data URL");
+			bytes = decoded;
 		}
 
-		var headers = Headers.fromPairs([["content-type", mime]], Immutable);
-		return Response.make("basic", full, false, 200, "OK", headers, bytes);
+		if (request.integrity != "" && !verifyIntegrity(request.integrity, bytes))
+			throw FetchError.typeError("Subresource Integrity check failed");
+
+		var headers = new Headers();
+		headers.appendUnchecked("content-type", contentType);
+		headers.guard = Immutable;
+		var resBody:Null<Bytes> = request.method == "HEAD" ? null : bytes;
+		return Response.make("basic", full, false, 200, "OK", headers, resBody, request.signal);
 	}
+
+	static function computeReferer(referrer:String, policy:String, baseParsed:Null<Url>, target:Url):Null<String> {
+		if (referrer == "") return null;
+		var refUrl:Null<Url> = null;
+		if (referrer == "about:client") {
+			refUrl = baseParsed;
+		} else {
+			refUrl = Url.parse(referrer, baseParsed);
+		}
+		if (refUrl == null) return null;
+		if (refUrl.scheme != "http" && refUrl.scheme != "https") return null;
+
+		var effectivePolicy = policy == "" ? "strict-origin-when-cross-origin" : policy;
+		var sameOrigin = refUrl.origin() == target.origin();
+		var downgrade = refUrl.scheme == "https" && target.scheme == "http";
+
+		var fullUrl = stripUrlForReferer(refUrl, false);
+		var originUrl = stripUrlForReferer(refUrl, true);
+
+		return switch effectivePolicy {
+			case "no-referrer":
+				null;
+			case "no-referrer-when-downgrade":
+				downgrade ? null : fullUrl;
+			case "same-origin":
+				sameOrigin ? fullUrl : null;
+			case "origin":
+				originUrl;
+			case "strict-origin":
+				downgrade ? null : originUrl;
+			case "origin-when-cross-origin":
+				sameOrigin ? fullUrl : originUrl;
+			case "strict-origin-when-cross-origin":
+				sameOrigin ? fullUrl : (downgrade ? null : originUrl);
+			case "unsafe-url":
+				fullUrl;
+			case _:
+				null;
+		}
+	}
+
+	static function stripUrlForReferer(u:Url, originOnly:Bool):String {
+		if (originOnly) return u.origin() + "/";
+		var copy = u.copy();
+		copy.setUsername("");
+		copy.setPassword("");
+		return copy.href(true);
+	}
+
+	static function checkCorsResponse(reply:Reply, origin:String, credentials:String):Void {
+		var acao = findHeaderValue(reply.headerList, "access-control-allow-origin");
+		if (acao == null) throw FetchError.typeError("CORS error: missing Access-Control-Allow-Origin");
+		if (credentials == "include") {
+			if (acao != origin) throw FetchError.typeError("CORS error: Access-Control-Allow-Origin mismatch with credentials");
+			var acac = findHeaderValue(reply.headerList, "access-control-allow-credentials");
+			if (acac != "true") throw FetchError.typeError("CORS error: missing Access-Control-Allow-Credentials: true");
+		} else {
+			if (acao != "*" && acao != origin)
+				throw FetchError.typeError("CORS error: Access-Control-Allow-Origin mismatch");
+		}
+	}
+
+	static inline function isCorsSafelistedMethod(method:String):Bool
+		return method == "GET" || method == "HEAD" || method == "POST";
+
+	static function collectCorsUnsafeHeaderNames(headers:Headers):Array<String> {
+		var out:Array<String> = [];
+		var seen = new Map<String, Bool>();
+		for (pair in headers.wirePairs()) {
+			var lower = MimeType.asciiLower(pair[0]);
+			if (Headers.isNoCorsSafelistedRequestHeader(lower, pair[1])) continue;
+			if (!seen.exists(lower)) {
+				seen.set(lower, true);
+				out.push(lower);
+			}
+		}
+		out.sort(Reflect.compare);
+		return out;
+	}
+
+	static function exceedsCorsSafelistValueLimit(headers:Headers):Bool {
+		var total = 0;
+		for (pair in headers.wirePairs()) {
+			var lower = MimeType.asciiLower(pair[0]);
+			if (Headers.isNoCorsSafelistedRequestHeader(lower, pair[1])) {
+				total += pair[1].length;
+				if (total > 1024) return true;
+			}
+		}
+		return false;
+	}
+
+	@:coroutine static function runCorsPreflight(url:String, method:String, unsafeHeaders:Array<String>, origin:String, referer:Null<String>,
+			credentials:String, ca:Null<String>):Void {
+		var preHeaders:Array<Array<String>> = [
+			["Accept", "*/*"],
+			["Origin", origin],
+			["Access-Control-Request-Method", method],
+		];
+		if (unsafeHeaders.length > 0) {
+			preHeaders.push(["Access-Control-Request-Headers", unsafeHeaders.join(",")]);
+		}
+		if (referer != null) preHeaders.push(["Referer", referer]);
+
+		var pre:Reply;
+		try {
+			pre = Client.request(url, {
+				method: "OPTIONS",
+				headerList: preHeaders,
+				body: null,
+				followRedirects: false,
+				ca: ca,
+				kind: "Fetch",
+			});
+		} catch (e:CancellationException) {
+			throw e;
+		} catch (e:FetchError) {
+			throw e;
+		} catch (e:Exception) {
+			throw FetchError.typeError('CORS preflight failed: ${e.message}');
+		}
+
+		if (pre.status < 200 || pre.status > 299)
+			throw FetchError.typeError('CORS preflight failed with status ${pre.status}');
+		checkCorsResponse(pre, origin, credentials);
+
+		// Validate Access-Control-Allow-Methods.
+		var acamRaw = findHeaderValue(pre.headerList, "access-control-allow-methods");
+		var methodsAllowed = new Map<String, Bool>();
+		var allowAllMethods = false;
+		if (acamRaw != null && acamRaw.length > 0) {
+			for (rawTok in acamRaw.split(",")) {
+				var tok = BodyCodec.trimHttpWhitespace(rawTok);
+				if (tok.length == 0) continue;
+				if (!Headers.isValidName(tok))
+					throw FetchError.typeError('Invalid Access-Control-Allow-Methods token: $tok');
+				if (tok == "*" && credentials != "include") allowAllMethods = true;
+				methodsAllowed.set(tok, true);
+			}
+		}
+		if (!allowAllMethods && !methodsAllowed.exists(method) && !isCorsSafelistedMethod(method))
+			throw FetchError.typeError('Method $method not allowed by CORS preflight');
+
+		// Validate Access-Control-Allow-Headers.
+		if (unsafeHeaders.length > 0) {
+			var acahRaw = findHeaderValue(pre.headerList, "access-control-allow-headers");
+			var headersAllowed = new Map<String, Bool>();
+			var allowAllHeaders = false;
+			if (acahRaw != null && acahRaw.length > 0) {
+				for (rawTok in acahRaw.split(",")) {
+					var tok = MimeType.asciiLower(BodyCodec.trimHttpWhitespace(rawTok));
+					if (tok.length == 0) continue;
+					if (!Headers.isValidName(tok))
+						throw FetchError.typeError('Invalid Access-Control-Allow-Headers token: $tok');
+					if (tok == "*" && credentials != "include") allowAllHeaders = true;
+					headersAllowed.set(tok, true);
+				}
+			}
+			for (h in unsafeHeaders) {
+				if (headersAllowed.exists(h)) continue;
+				if (allowAllHeaders && h != "authorization") continue;
+				throw FetchError.typeError('Header $h not allowed by CORS preflight');
+			}
+		}
+	}
+
+	static function filterBasicResponseHeaders(pairs:Array<Array<String>>):Headers {
+		var filtered:Array<Array<String>> = [];
+		for (pair in pairs) {
+			if (pair.length < 2) continue;
+			var lower = MimeType.asciiLower(pair[0]);
+			if (Headers.isForbiddenResponseHeader(lower)) continue;
+			filtered.push(pair);
+		}
+		return Headers.fromPairs(filtered, Immutable);
+	}
+
+	static function filterCorsResponseHeaders(pairs:Array<Array<String>>, credentials:String):Headers {
+		var exposeAll = false;
+		var exposed = new Map<String, Bool>();
+		for (pair in pairs) {
+			if (pair.length < 2) continue;
+			if (MimeType.asciiLower(pair[0]) == "access-control-expose-headers") {
+				for (item in BodyCodec.splitHeaderValue(pair[1])) {
+					var name = MimeType.asciiLower(item);
+					if (name == "*" && credentials != "include") exposeAll = true;
+					else if (name.length > 0) exposed.set(name, true);
+				}
+			}
+		}
+		var filtered:Array<Array<String>> = [];
+		for (pair in pairs) {
+			if (pair.length < 2) continue;
+			var lower = MimeType.asciiLower(pair[0]);
+			if (Headers.isForbiddenResponseHeader(lower)) continue;
+			if (exposeAll || Headers.isCorsSafelistedResponseHeader(lower) || exposed.exists(lower))
+				filtered.push(pair);
+		}
+		return Headers.fromPairs(filtered, Immutable);
+	}
+
+	static function findHeaderValue(pairs:Array<Array<String>>, lowerName:String):Null<String> {
+		var first:Null<String> = null;
+		var buf:Null<StringBuf> = null;
+		for (pair in pairs) {
+			if (pair.length < 2) continue;
+			if (MimeType.asciiLower(pair[0]) != lowerName) continue;
+			var v = BodyCodec.trimHttpWhitespace(pair[1]);
+			if (first == null) {
+				first = v;
+			} else {
+				if (buf == null) {
+					buf = new StringBuf();
+					buf.add(first);
+				}
+				buf.add(", ");
+				buf.add(v);
+			}
+		}
+		return buf != null ? buf.toString() : first;
+	}
+
+	// W3C Subresource Integrity §3.3 metadata matching.
+	static function verifyIntegrity(metadata:String, body:Bytes):Bool {
+		var tokens:Array<{alg:String, strength:Int, digest:String}> = [];
+		var pos = 0;
+		var len = metadata.length;
+		while (pos < len) {
+			while (pos < len && isAsciiWhitespace(StringTools.fastCodeAt(metadata, pos)))
+				pos++;
+			if (pos >= len) break;
+			var start = pos;
+			while (pos < len && !isAsciiWhitespace(StringTools.fastCodeAt(metadata, pos)))
+				pos++;
+			var tok = metadata.substr(start, pos - start);
+			var dash = tok.indexOf("-");
+			if (dash <= 0) continue;
+			var alg = MimeType.asciiLower(tok.substr(0, dash));
+			var rest = tok.substr(dash + 1);
+			var q = rest.indexOf("?");
+			if (q >= 0) rest = rest.substr(0, q);
+			var strength = switch alg {
+				case "sha256": 1;
+				case "sha384": 2;
+				case "sha512": 3;
+				case _: 0;
+			};
+			if (strength > 0 && rest.length > 0) {
+				tokens.push({alg: alg, strength: strength, digest: rest});
+			}
+		}
+		if (tokens.length == 0) return true;
+
+		var maxStrength = 0;
+		for (t in tokens)
+			if (t.strength > maxStrength) maxStrength = t.strength;
+
+		var cache = new Map<String, Null<String>>();
+		for (t in tokens) {
+			if (t.strength != maxStrength) continue;
+			var actual:Null<String>;
+			if (cache.exists(t.alg)) {
+				actual = cache.get(t.alg);
+			} else {
+				actual = computeSriDigest(t.alg, body);
+				cache.set(t.alg, actual);
+			}
+			if (actual == null) continue;
+			if (stripBase64Padding(actual) == stripBase64Padding(normalizeBase64(t.digest))) return true;
+		}
+		return false;
+	}
+
+	static function parseReferrerPolicyHeader(pairs:Array<Array<String>>):Null<String> {
+		var result:Null<String> = null;
+		for (pair in pairs) {
+			if (pair.length < 2) continue;
+			if (MimeType.asciiLower(pair[0]) != "referrer-policy") continue;
+			for (rawTok in pair[1].split(",")) {
+				var tok = MimeType.asciiLower(BodyCodec.trimHttpWhitespace(rawTok));
+				switch tok {
+					case "no-referrer" | "no-referrer-when-downgrade" | "same-origin" | "origin" | "strict-origin" | "origin-when-cross-origin" |
+						"strict-origin-when-cross-origin" | "unsafe-url":
+						result = tok;
+					case _:
+				}
+			}
+		}
+		return result;
+	}
+
+	static function hasNulByte(s:String):Bool {
+		for (i in 0...s.length) {
+			if (StringTools.fastCodeAt(s, i) == 0) return true;
+		}
+		return false;
+	}
+
+	static function computeSriDigest(alg:String, body:Bytes):Null<String> {
+		var hashName = switch alg {
+			case "sha256": "SHA-256";
+			case "sha384": "SHA-384";
+			case "sha512": "SHA-512";
+			case _: return null;
+		};
+		var backend = CryptoBackends.current();
+		if (backend.available()) {
+			try {
+				return Base64.encode(backend.digest(hashName, body));
+			} catch (_:Dynamic) {}
+		}
+		if (alg == "sha256") return Base64.encode(Sha256.make(body));
+		return null;
+	}
+
+	static function normalizeBase64(s:String):String {
+		var buf = new StringBuf();
+		for (i in 0...s.length) {
+			var c = StringTools.fastCodeAt(s, i);
+			if (c == '-'.code) buf.addChar('+'.code);
+			else if (c == '_'.code) buf.addChar('/'.code);
+			else buf.addChar(c);
+		}
+		return buf.toString();
+	}
+
+	static function stripBase64Padding(s:String):String {
+		var end = s.length;
+		while (end > 0 && StringTools.fastCodeAt(s, end - 1) == '='.code)
+			end--;
+		return end == s.length ? s : s.substr(0, end);
+	}
+
+	static inline function isAsciiWhitespace(c:Int):Bool
+		return c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D || c == 0x20;
 
 	static function percentDecode(s:String):Bytes {
 		var raw = Bytes.ofString(s);

@@ -120,6 +120,8 @@ class Groups {
 		// (Canvas 2D: a <canvas>'s context and what it draws with, helder.engine.dom.canvas's through WebBind)
 		{name: "canvas", installer: "DomCanvas", names: ["getContext", "toDataURL", "CanvasRenderingContext2D", "Path2D", "ImageData", "DOMMatrix",
 			"CanvasGradient", "CanvasPattern", "TextMetrics"]},
+		// (W3C File API: Blob, File, FileReader, URL.createObjectURL / revokeObjectURL)
+		{name: "file", installer: "File", names: ["Blob", "File", "FileReader", "createObjectURL", "revokeObjectURL"]},
 		// (eval, Function of source: the interpreter, with every group; Features finds them, Seed.libInstallEval where helder.eval is defined)
 		{name: "eval", installer: "Eval", names: []},
 		// (every group, for a program the names do not describe: globalThis, a method called by a computed name)

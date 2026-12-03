@@ -32,6 +32,7 @@ class Clipboards {
 
 	public static function setup() {
 		Builtins.installNavigator();
+		Builtins.installFile();
 		var clip = iface("Clipboard", "EventTarget");
 		var clipboard = new JsDom(clip, new EventTarget());
 		attr(proto("Navigator"), "clipboard", t -> clipboard);
@@ -63,7 +64,8 @@ class Clipboards {
 			}
 			if (text == null) Promises.resolve(p, undef());
 			else Promises.observe(Promises.resolved(text), v -> {
-				write(isObject(v) && Std.isOfType(v, JsDom) && Std.isOfType((v : JsDom).target, Blob) ? (cast (v : JsDom).target : Blob).text : str(v));
+				write(isObject(v) && Std.isOfType(v, JsDom) && Std.isOfType((v : JsDom).target, helder.web.file.Blob)
+					? (cast (v : JsDom).target : helder.web.file.Blob).data.toString() : str(v));
 				Promises.resolve(p, undef());
 			}, e -> Promises.reject(p, e));
 			return p;
@@ -80,17 +82,14 @@ class Clipboards {
 			var k = x.types.indexOf(type);
 			var p = made();
 			if (k < 0) Promises.reject(p, wrap(new helder.engine.dom.DOMException("The type '" + type + "' was not found", "NotFoundError")));
-			else Promises.observe(Promises.resolved(x.values[k]), v -> Promises.resolve(p, new JsDom(proto("Blob"), new Blob(type, str(v)))),
-				e -> Promises.reject(p, e));
-			return p;
-		});
-
-		var blob = iface("Blob", null);
-		attr(blob, "type", t -> self(t, Blob).type);
-		attr(blob, "size", t -> (haxe.io.Bytes.ofString(self(t, Blob).text).length : Float));
-		op(blob, "text", 0, (t, _) -> {
-			var p = made();
-			Promises.resolve(p, self(t, Blob).text);
+			else Promises.observe(Promises.resolved(x.values[k]), v -> {
+				if (isObject(v) && Std.isOfType(v, JsDom) && Std.isOfType((v : JsDom).target, helder.web.file.Blob))
+					Promises.resolve(p, v);
+				else {
+					var b = helder.web.file.Blob.fromBytes(haxe.io.Bytes.ofString(str(v)), type, false);
+					Promises.resolve(p, b.script = new JsDom(proto("Blob"), b));
+				}
+			}, e -> Promises.reject(p, e));
 			return p;
 		});
 
@@ -140,16 +139,5 @@ class Clipboards {
 	static function read(answer:Null<String>->Void) {
 		var h = Dom.document.host;
 		if (h == null) answer(own) else h.readText(answer);
-	}
-}
-
-// (a ClipboardItem's representation: its type and text)
-class Blob {
-	public final type:String;
-	public final text:String;
-
-	public function new(type, text) {
-		this.type = type;
-		this.text = text;
 	}
 }

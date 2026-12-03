@@ -308,11 +308,12 @@ function tests() {
 				equals(j307.method, "POST");
 				equals(j307.body, "keepme");
 
-				// Redirect manual returns 302 with Location
+				// Redirect manual returns opaqueredirect per WHATWG Fetch
 				var rMan = Fetch.fetch('$base/redir-302', {redirect: "manual"}).await();
-				equals(rMan.status, 302);
+				equals(rMan.type, "opaqueredirect");
+				equals(rMan.status, 0);
 				assert(!rMan.redirected);
-				equals(rMan.headers.get("location"), "/echo?from=302");
+				equals(rMan.headers.get("location"), null);
 
 				// Redirect error rejects with FetchError(Type)
 				var redirErr = false;
@@ -337,5 +338,72 @@ function tests() {
 			equals(summary, "ok");
 		});
 		#end
+
+		test("header guards, blob: URLs, data: URLs, blob(), and formData()", () -> {
+			// Request & RequestNoCors & Response guards
+			var req = new Request("http://example.com/", {
+				headers: new Headers([["Host", "evil.com"], ["Sec-Fetch-Mode", "cors"], ["X-Ok", "1"]]),
+			});
+			assert(!req.headers.has("host"));
+			assert(!req.headers.has("sec-fetch-mode"));
+			equals(req.headers.get("x-ok"), "1");
+
+			var nc = new Request("http://example.com/", {
+				mode: "no-cors",
+				headers: new Headers([["X-Custom", "1"], ["Accept", "text/plain"]]),
+			});
+			assert(!nc.headers.has("x-custom"));
+			equals(nc.headers.get("accept"), "text/plain");
+
+			var resG = new Response(null, {headers: new Headers([["Set-Cookie", "a=1"], ["X-Ok", "2"]])});
+			assert(!resG.headers.has("set-cookie"));
+			equals(resG.headers.get("x-ok"), "2");
+
+			// Null-body response does not become bodyUsed
+			var emptyRes = new Response();
+			var resOut = Async.run(_ -> {
+				var t1 = emptyRes.text().await();
+				assert(!emptyRes.bodyUsed);
+				var t2 = emptyRes.text().await();
+				assert(!emptyRes.bodyUsed);
+
+				// blob: URL fetch
+				var srcBlob = new helder.web.file.Blob(["hello blob"], {type: "Text/Plain"});
+				var blobUrl = helder.web.file.ObjectUrl.create(srcBlob);
+				var br = Fetch.fetch(blobUrl).await();
+				equals(br.status, 200);
+				equals(br.headers.get("content-type"), "text/plain");
+				equals(br.headers.get("content-length"), "10");
+				var b2 = br.blob().await();
+				equals(b2.type, "text/plain");
+				var bt = b2.text().await();
+				helder.web.file.ObjectUrl.revoke(blobUrl);
+
+				// data: URL forgiving base64 + space before base64
+				var dr = Fetch.fetch("data:text/plain;  BASE64,SGVsbG8=").await();
+				equals(dr.headers.get("content-type"), "text/plain");
+				var dt = dr.text().await();
+
+				// formData() urlencoded & multipart
+				var uRes = new Response(Bytes.ofString("a=1&b=hello+world"), {
+					headerMap: ["Content-Type" => "application/x-www-form-urlencoded"],
+				});
+				var ufd = uRes.formData().await();
+				equals(ufd.get("a"), "1");
+				equals(ufd.get("b"), "hello world");
+
+				var mfd = new helder.web.xhr.FormData();
+				mfd.append("field", "val");
+				mfd.appendBytes("file", Bytes.ofString("abc"), "f.txt", "text/plain");
+				var enc = mfd.encodeMultipart();
+				var mRes = new Response(enc.bytes, {headerMap: ["Content-Type" => enc.contentType]});
+				var parsedFd = mRes.formData().await();
+				equals(parsedFd.get("field"), "val");
+				equals(parsedFd.get("file"), "abc");
+
+				t1 + t2 + "|" + bt + "|" + dt;
+			});
+			equals(resOut, "|hello blob|Hello");
+		});
 	});
 }

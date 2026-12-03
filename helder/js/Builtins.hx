@@ -285,8 +285,17 @@ class Builtins {
 	// the Fetch Standard: fetch, Headers, Request, Response (helder.web.fetch through WebBind)
 	public static function installFetch() if (once("fetch")) {
 		installPromise();
+		installFile();
 		Interop.hostLoop();
 		helder.js.dom.Fetches.setup();
+		publish();
+	}
+
+	// the W3C File API: Blob, File, FileReader, URL.createObjectURL / revokeObjectURL
+	public static function installFile() if (once("file")) {
+		installDom();
+		Interop.hostLoop();
+		helder.js.dom.Files.setup();
 		publish();
 	}
 

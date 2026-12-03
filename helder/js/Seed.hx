@@ -279,6 +279,8 @@ class Seed {
 
 	public static function libInstallFetch():Void Builtins.installFetch();
 
+	public static function libInstallFile():Void Builtins.installFile();
+
 	public static function libInstallXhr():Void Builtins.installXhr();
 
 	public static function libInstallStreams():Void Builtins.installStreams();
@@ -721,6 +723,7 @@ class Seed {
 		libInstallNavigator();
 		libInstallStorage();
 		libInstallFetch();
+		libInstallFile();
 		libInstallXhr();
 		libInstallStreams();
 		libInstallAll();

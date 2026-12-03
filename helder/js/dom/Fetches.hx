@@ -1,27 +1,41 @@
 package helder.js.dom;
 
 import haxe.Exception;
+import haxe.ds.ObjectMap;
 import haxe.exceptions.CancellationException;
 import haxe.io.Bytes;
 import helder.core.async.Task;
+import helder.engine.dom.AbortSignal;
 import helder.js.Buffers;
 import helder.js.Builtins;
+import helder.js.Exotics;
 import helder.js.Interop;
 import helder.js.Json;
 import helder.js.Lib.*;
 import helder.js.Promises;
+import helder.js.Strings;
 import helder.js.TypedArrays;
 import helder.js.Values;
 import helder.js.dom.Bind.*;
 import helder.js.dom.Bind.JsDom;
 import helder.web.fetch.Abortable;
 import helder.web.fetch.Abortable.FetchError;
+import helder.web.fetch.BodyCodec;
 import helder.web.fetch.Fetch;
 import helder.web.fetch.Headers;
 import helder.web.fetch.Request;
 import helder.web.fetch.Request.RequestInit;
 import helder.web.fetch.Response;
 import helder.web.fetch.Response.ResponseInit;
+import helder.web.file.Blob;
+import helder.web.file.File;
+import helder.web.xhr.FormData;
+
+private typedef HeadersIterState = {
+	var headers:Headers;
+	var kind:Int; // 0 = entries, 1 = keys, 2 = values
+	var index:Int;
+}
 
 // The Fetch Standard as a script sees it: fetch(), Headers, Request, Response,
 // bound from helder.web.fetch through WebBind and installed lazily by the
@@ -29,7 +43,11 @@ import helder.web.fetch.Response.ResponseInit;
 @:access(helder.js.Builtins)
 @:access(helder.js.Json)
 @:access(helder.js.Promises)
+@:access(helder.js.Strings)
 class Fetches {
+	static var HeadersIteratorProto:Null<JsObject> = null;
+	static final headerIters = new ObjectMap<JsObject, HeadersIterState>();
+
 	@:world.links("fetch")
 	public static function setup() {
 		Bind.guards.push(e -> {
@@ -37,21 +55,56 @@ class Fetches {
 			throw jsError(e);
 		});
 
+		// Ensure FormData is installed and upgraded to work with helder.web.file.Blob / File.
+		Builtins.installXhr();
+		upgradeFormDataForFileApi();
+
 		var hp = WebBind.iface("Headers", null, Headers, 0, (a, nt) -> {
 			var h = parseHeaders(arg(a, 0));
 			return h.script = new JsDom(protoFor(nt, "Headers"), h);
 		});
-		var arrValues = getNamed(Builtins.ArrayProto, "values");
-		op(hp, "entries", 0, (t, _) -> call(arrValues, array([for (e in self(t, Headers).sortedEntries()) array([(e[0] : Dynamic), (e[1] : Dynamic)])]), []));
-		op(hp, "keys", 0, (t, _) -> call(arrValues, array([for (e in self(t, Headers).sortedEntries()) (e[0] : Dynamic)]), []));
-		op(hp, "values", 0, (t, _) -> call(arrValues, array([for (e in self(t, Headers).sortedEntries()) (e[1] : Dynamic)]), []));
+
+		// Live Headers Iterator prototype (WHATWG WebIDL pair iterator).
+		var iterProto = new JsObject(Builtins.IteratorProto ?? Builtins.ObjectProto);
+		iterProto.setOwn(Symbols.toStringTag, "Headers Iterator", Attr.HIDDEN | Attr.READONLY);
+		iterProto.setOwn("next", Builtins.native("next", 0, (t, _, _) -> {
+			if (!isObject(t)) return error("TypeError", "Illegal invocation");
+			var state = headerIters.get(cast t);
+			if (state == null) return error("TypeError", "Illegal invocation");
+			var entries = state.headers.sortedEntries();
+			var res = new JsObject(Builtins.ObjectProto);
+			if (state.index >= entries.length) {
+				res.setOwn("value", undef(), 0);
+				res.setOwn("done", true, 0);
+				return res;
+			}
+			var e = entries[state.index++];
+			var val:Dynamic = switch state.kind {
+				case 1: (e[0] : Dynamic);
+				case 2: (e[1] : Dynamic);
+				case _: array([(e[0] : Dynamic), (e[1] : Dynamic)]);
+			};
+			res.setOwn("value", val, 0);
+			res.setOwn("done", false, 0);
+			return res;
+		}), 0);
+		HeadersIteratorProto = iterProto;
+
+		op(hp, "entries", 0, (t, _) -> makeHeadersIterator(self(t, Headers), 0));
+		op(hp, "keys", 0, (t, _) -> makeHeadersIterator(self(t, Headers), 1));
+		op(hp, "values", 0, (t, _) -> makeHeadersIterator(self(t, Headers), 2));
 		hp.setOwn(Symbols.iterator, hp.getOwn("entries"), Attr.HIDDEN);
 		op(hp, "forEach", 1, (t, a) -> {
 			var h = self(t, Headers), fn = a[0];
 			if (!isCallable(fn)) return error("TypeError", "Failed to execute 'forEach' on 'Headers': parameter 1 is not of type 'Function'.");
 			var thisArg = arg(a, 1);
-			for (e in h.sortedEntries())
+			var i = 0;
+			while (true) {
+				var entries = h.sortedEntries();
+				if (i >= entries.length) break;
+				var e = entries[i++];
 				call(fn, thisArg, [e[1], e[0], t]);
+			}
 			return undef();
 		});
 
@@ -64,7 +117,7 @@ class Fetches {
 			self(t, Request);
 			return null;
 		});
-		installBodyMethods(rp, Request, r -> r.consumeBytes());
+		installBodyMethods(rp, Request, r -> r.consumeBytes(), r -> r.headers);
 
 		var sp = WebBind.iface("Response", null, Response, 0, (a, nt) -> {
 			var res = buildResponse(arg(a, 0), arg(a, 1));
@@ -74,7 +127,7 @@ class Fetches {
 			self(t, Response);
 			return null;
 		});
-		installBodyMethods(sp, Response, r -> r.consumeBytes());
+		installBodyMethods(sp, Response, r -> r.consumeBytes(), r -> r.headers);
 
 		var resCtor:JsObject = Builtins.globals.get("Response");
 		resCtor.setOwn("error", Builtins.native("error", 0, (_, _, _) -> guard(() -> wrap(Response.error()))), 0);
@@ -82,7 +135,7 @@ class Fetches {
 			if (a.length < 1) return error("TypeError", "Failed to execute 'redirect' on 'Response': 1 argument required, but only 0 present.");
 			return guard(() -> {
 				var status = absent(arg(a, 1)) ? 302 : long(a[1]);
-				wrap(Response.redirect(str(a[0]), status));
+				wrap(Response.redirect(str(a[0]), status, currentBaseUrl()));
 			});
 		}), 0);
 		resCtor.setOwn("json", Builtins.native("json", 1, (_, a, _) -> {
@@ -92,8 +145,8 @@ class Fetches {
 				if (absent(encoded) || !Std.isOfType(encoded, String))
 					return error("TypeError", "Value is not JSON serializable");
 				var init = parseResponseInit(arg(a, 1));
+				init.bodyContentType = "application/json";
 				var res = new Response(Bytes.ofString(cast encoded), init);
-				if (!res.headers.has("content-type")) res.headers.set("content-type", "application/json");
 				wrap(res);
 			});
 		}), 0);
@@ -115,38 +168,137 @@ class Fetches {
 		Builtins.publish();
 	}
 
-	static function installBodyMethods<T>(proto:JsObject, cls:Class<T>, consume:T->Bytes) {
-		inline function run(t:Dynamic, f:Bytes->Dynamic):Dynamic {
+	static function makeHeadersIterator(h:Headers, kind:Int):JsObject {
+		var it = new JsObject(HeadersIteratorProto ?? Builtins.ObjectProto);
+		headerIters.set(it, {headers: h, kind: kind, index: 0});
+		return it;
+	}
+
+	static function installBodyMethods<T>(proto:JsObject, cls:Class<T>, consume:T->Bytes, getHeaders:T->Headers) {
+		inline function run(t:Dynamic, f:(Bytes, Headers)->Dynamic):Dynamic {
 			if (!Std.isOfType(t, JsDom) || !Std.isOfType((t : JsDom).target, cls))
 				return rejected(Builtins.makeError("TypeError", "Illegal invocation"));
 			var target:T = cast (t : JsDom).target;
 			try {
 				var bytes = consume(target);
-				return Promises.resolved(f(bytes));
+				return Promises.resolved(f(bytes, getHeaders(target)));
 			} catch (e:Exception) {
 				return rejected(jsError(e));
 			} catch (e:Dynamic) {
 				return rejected(e);
 			}
 		}
-		proto.setOwn("text", Builtins.native("text", 0, (t, _, _) -> run(t, b -> Request.decodeUtf8(b))), 0);
-		proto.setOwn("bytes", Builtins.native("bytes", 0, (t, _, _) -> run(t, b -> TypedArrays.ofBytes(b))), 0);
-		proto.setOwn("arrayBuffer", Builtins.native("arrayBuffer", 0, (t, _, _) -> run(t, b -> toArrayBuffer(b))), 0);
-		proto.setOwn("json", Builtins.native("json", 0, (t, _, _) -> run(t, b -> new Json(Request.decodeUtf8(b)).document())), 0);
+		proto.setOwn("text", Builtins.native("text", 0, (t, _, _) -> run(t, (b, _) -> Request.decodeUtf8(b))), 0);
+		proto.setOwn("bytes", Builtins.native("bytes", 0, (t, _, _) -> run(t, (b, _) -> TypedArrays.ofBytes(b))), 0);
+		proto.setOwn("arrayBuffer", Builtins.native("arrayBuffer", 0, (t, _, _) -> run(t, (b, _) -> toArrayBuffer(b))), 0);
+		proto.setOwn("json", Builtins.native("json", 0, (t, _, _) -> run(t, (b, _) -> new Json(Request.decodeUtf8(b)).document())), 0);
+		proto.setOwn("blob", Builtins.native("blob", 0, (t, _, _) -> run(t, (b, h) -> {
+			var mime = BodyCodec.extractMimeType(h);
+			return wrap(Blob.fromBytes(b, mime != null ? mime.serialize() : "", false));
+		})), 0);
+		proto.setOwn("formData", Builtins.native("formData", 0, (t, _, _) -> run(t, (b, h) -> {
+			return wrap(BodyCodec.parseFormData(b, h));
+		})), 0);
+	}
+
+	// Upgrades Xhrs's FormData prototype so FormData accepts helder.web.file.Blob / File
+	// and returns real File instances (extending Blob) from get/getAll/entries/values/forEach.
+	static function upgradeFormDataForFileApi():Void {
+		if (!protos.exists("FormData")) return;
+		var fp = proto("FormData");
+		var origAppend = fp.getOwn("append");
+		var origSet = fp.getOwn("set");
+
+		op(fp, "append", 2, (t, a) -> {
+			var fd = self(t, FormData);
+			var blob = Files.extractBlob(a[1]);
+			if (blob != null) {
+				var name = str(a[0]);
+				var defaultName = Std.isOfType(blob, File) ? (cast blob : File).name : "blob";
+				var fn = absent(arg(a, 2)) ? defaultName : str(a[2]);
+				fd.appendBytes(name, blob.data, fn, blob.type);
+				return undef();
+			}
+			return call(origAppend, t, a);
+		});
+		op(fp, "set", 2, (t, a) -> {
+			var fd = self(t, FormData);
+			var blob = Files.extractBlob(a[1]);
+			if (blob != null) {
+				var name = str(a[0]);
+				var defaultName = Std.isOfType(blob, File) ? (cast blob : File).name : "blob";
+				var fn = absent(arg(a, 2)) ? defaultName : str(a[2]);
+				fd.setBytes(name, blob.data, fn, blob.type);
+				return undef();
+			}
+			return call(origSet, t, a);
+		});
+		op(fp, "get", 1, (t, a) -> {
+			var e = self(t, FormData).getEntry(str(a[0]));
+			return e == null ? null : wrapFormEntry(e);
+		});
+		op(fp, "getAll", 1, (t, a) -> array([for (e in self(t, FormData).getAllEntries(str(a[0]))) wrapFormEntry(e)]));
+		op(fp, "entries", 0, (t, _) -> makeFormFileIterator(self(t, FormData), 0));
+		op(fp, "keys", 0, (t, _) -> makeFormFileIterator(self(t, FormData), 1));
+		op(fp, "values", 0, (t, _) -> makeFormFileIterator(self(t, FormData), 2));
+		fp.setOwn(Symbols.iterator, fp.getOwn("entries"), Attr.HIDDEN);
+		op(fp, "forEach", 1, (t, a) -> {
+			var fd = self(t, FormData), fn = a[0];
+			if (!isCallable(fn)) return error("TypeError", "Failed to execute 'forEach' on 'FormData': parameter 1 is not of type 'Function'.");
+			var thisArg = arg(a, 1);
+			var i = 0;
+			var list = fd.liveEntries();
+			while (i < list.length) {
+				var e = list[i];
+				i++;
+				call(fn, thisArg, [wrapFormEntry(e), e.name, t]);
+			}
+			return undef();
+		});
+	}
+
+	static function wrapFormEntry(e:FormDataEntry):Dynamic {
+		if (!e.isFile) return e.value ?? "";
+		var bytes = e.bytes ?? Bytes.alloc(0);
+		var f = File.fromFileBytes(bytes, e.filename ?? "blob", e.contentType ?? "", null, true);
+		return wrap(f);
+	}
+
+	static function makeFormFileIterator(fd:FormData, kind:Int):JsObject {
+		var index = 0;
+		var it = new JsObject(Builtins.IteratorProto ?? Builtins.ObjectProto);
+		it.setOwn("next", Builtins.native("next", 0, (_, _, _) -> {
+			var list = fd.liveEntries();
+			var res = new JsObject(Builtins.ObjectProto);
+			if (index >= list.length) {
+				res.setOwn("value", undef(), 0);
+				res.setOwn("done", true, 0);
+				return res;
+			}
+			var e = list[index++];
+			var val:Dynamic = switch kind {
+				case 1: (e.name : Dynamic);
+				case 2: wrapFormEntry(e);
+				case _: array([(e.name : Dynamic), wrapFormEntry(e)]);
+			};
+			res.setOwn("value", val, 0);
+			res.setOwn("done", false, 0);
+			return res;
+		}), 0);
+		return it;
 	}
 
 	static function parseHeaders(init:Dynamic):Headers {
 		var h = new Headers();
-		if (absent(init) || init == null) return h;
-		if (!isObject(init)) return error("TypeError", "Failed to construct 'Headers': The provided value is not of type '(record<ByteString, ByteString> or sequence<sequence<ByteString>>)'.");
-		if (Std.isOfType(init, JsDom) && Std.isOfType((init : JsDom).target, Headers)) {
-			var src:Headers = cast (init : JsDom).target;
-			for (pair in src.rawPairs())
-				h.append(pair[0], pair[1]);
-			return h;
-		}
+		if (absent(init)) return h;
+		if (init == null || !isObject(init))
+			return error("TypeError", "Failed to construct 'Headers': The provided value is not of type '(record<ByteString, ByteString> or sequence<sequence<ByteString>>)'.");
+
+		// Check [Symbol.iterator] BEFORE fast-pathing Headers so overridden iterators work.
 		var it = getNamed(init, Symbols.iterator);
 		if (!absent(it) && it != null) {
+			if (!isCallable(it))
+				return error("TypeError", "Failed to construct 'Headers': Iterator is not callable.");
 			for (entry in sequence(init)) {
 				var pair = sequence(entry);
 				if (pair.length != 2)
@@ -155,24 +307,127 @@ class Fetches {
 			}
 			return h;
 		}
-		for (k in keys(init))
-			h.append(str(k), str(get(init, k)));
+
+		// WebIDL record<ByteString, ByteString> conversion: preserves Proxy trap
+		// order (ownKeys -> getOwnPropertyDescriptor -> key ByteString check -> get -> value ByteString check)
+		// and fills Headers only after converting the record.
+		var obj:JsObject = cast init;
+		var pairs:Array<Array<String>> = [];
+		if (obj.bits & JsObject.PROXY != 0) {
+			for (k in Exotics.keys(obj)) {
+				var desc = Exotics.own(obj, k);
+				if (absent(desc) || desc == null) continue;
+				if (!bool(getNamed(desc, "enumerable"))) continue;
+				if (Symbols.isSymbolKey(k))
+					return error("TypeError", "Cannot convert a Symbol value to a string");
+				if (!isByteString(k))
+					return error("TypeError", "Cannot convert header name to ByteString");
+				var val = getNamed(obj, k);
+				var valStr = str(val);
+				if (!isByteString(valStr))
+					return error("TypeError", "Cannot convert header value to ByteString");
+				pairs.push([k, valStr]);
+			}
+			h.fill(pairs);
+			return h;
+		}
+
+		for (k in ownKeys(obj, true)) {
+			if (!isByteString(k))
+				return error("TypeError", "Cannot convert header name to ByteString");
+			var val = getNamed(obj, k);
+			var valStr = str(val);
+			if (!isByteString(valStr))
+				return error("TypeError", "Cannot convert header value to ByteString");
+			pairs.push([k, valStr]);
+		}
+		var own = obj.ownNames();
+		if (own != null) {
+			for (n in own) {
+				if (Symbols.isSymbolKey(n) && (obj.attr(n) & Attr.HIDDEN) == 0)
+					return error("TypeError", "Cannot convert a Symbol value to a string");
+			}
+		}
+		h.fill(pairs);
 		return h;
+	}
+
+	static function isByteString(s:String):Bool {
+		for (i in 0...s.length) {
+			if (StringTools.fastCodeAt(s, i) > 0xFF) return false;
+		}
+		return true;
 	}
 
 	static function buildRequest(input:Dynamic, rawInit:Dynamic):Request {
 		var d = dict(rawInit);
 		var init:RequestInit = {};
-		var extractedContentType:Null<String> = null;
+		var hasAny = false;
 		if (d != null) {
+			var win = member(d, "window");
+			if (!absent(win)) {
+				hasAny = true;
+				if (win != null)
+					return error("TypeError", "Failed to construct 'Request': 'window' option must be null.");
+			}
 			var m = member(d, "method");
-			if (!absent(m)) init.method = str(m);
-			var redir = member(d, "redirect");
-			if (!absent(redir)) init.redirect = str(redir);
+			if (!absent(m)) {
+				hasAny = true;
+				init.method = str(m);
+			}
 			var h = member(d, "headers");
-			if (!absent(h)) init.headers = parseHeaders(h);
+			if (!absent(h)) {
+				hasAny = true;
+				init.headers = parseHeaders(h);
+			}
+			var ref = member(d, "referrer");
+			if (!absent(ref)) {
+				hasAny = true;
+				init.referrer = usv(ref);
+			}
+			var refPol = member(d, "referrerPolicy");
+			if (!absent(refPol)) {
+				hasAny = true;
+				init.referrerPolicy = str(refPol);
+			}
+			var mode = member(d, "mode");
+			if (!absent(mode)) {
+				hasAny = true;
+				init.mode = str(mode);
+			}
+			var creds = member(d, "credentials");
+			if (!absent(creds)) {
+				hasAny = true;
+				init.credentials = str(creds);
+			}
+			var cache = member(d, "cache");
+			if (!absent(cache)) {
+				hasAny = true;
+				init.cache = str(cache);
+			}
+			var redir = member(d, "redirect");
+			if (!absent(redir)) {
+				hasAny = true;
+				init.redirect = str(redir);
+			}
+			var integ = member(d, "integrity");
+			if (!absent(integ)) {
+				hasAny = true;
+				init.integrity = str(integ);
+			}
+			var ka = member(d, "keepalive");
+			if (!absent(ka)) {
+				hasAny = true;
+				init.keepalive = bool(ka);
+			}
+			var dup = member(d, "duplex");
+			if (!absent(dup)) {
+				hasAny = true;
+				init.duplex = str(dup);
+			}
 			var sig = member(d, "signal");
 			if (!absent(sig)) {
+				hasAny = true;
 				if (sig == null) {
 					init.signal = null;
 					init.clearSignal = true;
@@ -183,21 +438,33 @@ class Fetches {
 				}
 			}
 			var rawBody = member(d, "body");
-			if (!absent(rawBody) && rawBody != null) {
-				var ext = extractBody(rawBody);
-				init.body = ext.bytes;
-				extractedContentType = ext.contentType;
+			if (!absent(rawBody)) {
+				hasAny = true;
+				if (rawBody != null) {
+					var ext = extractBody(rawBody);
+					init.body = ext.bytes;
+					init.bodyContentType = ext.contentType;
+				} else if (Std.isOfType(d, JsDom) && Std.isOfType((d : JsDom).target, Request)) {
+					var reqInit:Request = cast (d : JsDom).target;
+					if (!reqInit.bodyUsed && reqInit.hasBody()) {
+						init.body = reqInit.consumeBytes();
+					}
+				}
 			}
+			if (hasAny) init.isNonEmpty = true;
 		}
-		var req:Request;
+		init.baseUrl = currentBaseUrl();
+		init.signalFactory = makeDependentSignal;
 		if (Std.isOfType(input, JsDom) && Std.isOfType((input : JsDom).target, Request)) {
-			req = Request.from(cast (input : JsDom).target, d == null ? null : init);
-		} else {
-			req = new Request(str(input), d == null ? null : init);
+			return Request.from(cast (input : JsDom).target, init);
 		}
-		if (extractedContentType != null && !req.headers.has("content-type"))
-			req.headers.set("content-type", extractedContentType);
-		return req;
+		return new Request(usv(input), init);
+	}
+
+	static function makeDependentSignal(sig:Null<Abortable>):Null<Abortable> {
+		if (sig != null && Std.isOfType(sig, AbortSignal))
+			return AbortSignal.any([(cast sig : AbortSignal)]);
+		return AbortSignal.any([]);
 	}
 
 	static function parseResponseInit(rawInit:Dynamic):ResponseInit {
@@ -205,7 +472,7 @@ class Fetches {
 		var init:ResponseInit = {};
 		if (d != null) {
 			var st = member(d, "status");
-			if (!absent(st)) init.status = long(st);
+			if (!absent(st)) init.status = ushort(st);
 			var stText = member(d, "statusText");
 			if (!absent(stText)) init.statusText = str(stText);
 			var h = member(d, "headers");
@@ -217,24 +484,60 @@ class Fetches {
 	static function buildResponse(rawBody:Dynamic, rawInit:Dynamic):Response {
 		var init = parseResponseInit(rawInit);
 		var body:Null<Bytes> = null;
-		var contentType:Null<String> = null;
 		if (!absent(rawBody) && rawBody != null) {
 			var ext = extractBody(rawBody);
 			body = ext.bytes;
-			contentType = ext.contentType;
+			init.bodyContentType = ext.contentType;
 		}
-		var res = new Response(body, init);
-		if (contentType != null && !res.headers.has("content-type"))
-			res.headers.set("content-type", contentType);
-		return res;
+		return new Response(body, init);
 	}
 
 	static function extractBody(v:Dynamic):{bytes:Bytes, contentType:Null<String>} {
-		var b = TypedArrays.bytesOf(v);
-		if (b != null) return {bytes: b, contentType: null};
+		var blob = Files.extractBlob(v);
+		if (blob != null) {
+			return {bytes: blob.copyBytes(), contentType: blob.type != "" ? blob.type : null};
+		}
+		if (Std.isOfType(v, JsDom) && Std.isOfType((v : JsDom).target, FormData)) {
+			var fd:FormData = cast (v : JsDom).target;
+			var enc = fd.encodeMultipart();
+			var ct = StringTools.replace(enc.contentType, "; boundary=", ";boundary=");
+			return {bytes: enc.bytes, contentType: ct};
+		}
+		if (Std.isOfType(v, Buffers.JsBuffer) || Std.isOfType(v, TypedArrays.JsTypedArray) || Std.isOfType(v, Buffers.JsDataView)) {
+			var b = TypedArrays.bytesOf(v);
+			return {bytes: b != null ? b : Bytes.alloc(0), contentType: null};
+		}
 		if (isObject(v) && getNamed(v, Symbols.toStringTag) == "URLSearchParams")
 			return {bytes: Bytes.ofString(str(v)), contentType: "application/x-www-form-urlencoded;charset=UTF-8"};
-		return {bytes: Bytes.ofString(str(v)), contentType: "text/plain;charset=UTF-8"};
+		return {bytes: Bytes.ofString(usv(v)), contentType: "text/plain;charset=UTF-8"};
+	}
+
+	static function ushort(v:Dynamic):Int {
+		var n = num(v);
+		if (!Math.isFinite(n) || n == 0) return 0;
+		var i = Math.ffloor(Math.abs(n)) * (n < 0 ? -1 : 1);
+		var mod = i % 65536.0;
+		if (mod < 0) mod += 65536.0;
+		return Std.int(mod);
+	}
+
+	static function usv(v:Dynamic):String
+		return (Strings.wellFormed(str(v), false) : String);
+
+	static function currentBaseUrl():Null<String> {
+		var docUrl = Dom.document != null ? Dom.document.url : null;
+		if (docUrl != null && docUrl != "" && docUrl != "about:blank") return docUrl;
+		var g = Builtins.globals.get("globalThis");
+		if (g != null) {
+			var overrideBase = getNamed(g, "__baseURI");
+			if (Std.isOfType(overrideBase, String) && (overrideBase : String) != "") return cast overrideBase;
+			var loc = getNamed(g, "location");
+			if (isObject(loc)) {
+				var href = getNamed(loc, "href");
+				if (Std.isOfType(href, String) && (href : String) != "" && (href : String) != "about:blank") return cast href;
+			}
+		}
+		return docUrl;
 	}
 
 	static function toArrayBuffer(bytes:Bytes):Dynamic {
@@ -258,6 +561,7 @@ class Fetches {
 	}
 
 	static function jsError(e:Exception):Dynamic {
+		if (Std.isOfType(e, haxe.ValueException)) return (cast e : haxe.ValueException).value;
 		if (Std.isOfType(e, FetchError)) {
 			var fe:FetchError = cast e;
 			return switch fe.kind {

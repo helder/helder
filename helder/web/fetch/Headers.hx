@@ -1,23 +1,33 @@
 package helder.web.fetch;
 
 import helder.web.fetch.Abortable.FetchError;
+import helder.web.file.MimeType;
 
 // Guard on a Headers instance (WHATWG Fetch 2.2.1).
 enum abstract HeadersGuard(String) to String {
 	var None = "none";
 	var Immutable = "immutable";
+	var RequestGuard = "request";
+	var RequestNoCorsGuard = "request-no-cors";
+	var ResponseGuard = "response";
+}
+
+private typedef HeaderPair = {
+	var lower:String;
+	var orig:String;
+	var value:String;
 }
 
 // The Fetch Standard's Headers interface (fetch.spec.whatwg.org, 5.1): a
 // case-insensitive multimap of HTTP header names and values with validation,
-// comma-joining on get(), separate preservation of Set-Cookie values for
-// getSetCookie(), and sorted-and-combined iteration.
+// guards, comma-joining on get(), separate preservation of Set-Cookie values
+// for getSetCookie(), and sorted-and-combined iteration.
 @:typescript
 class Headers {
 	@:noCompletion public var script:Dynamic = null;
 	@:noCompletion public var guard:HeadersGuard = None;
 
-	var list:Array<Array<String>> = [];
+	var list:Array<HeaderPair> = [];
 
 	public function new(?init:Array<Array<String>>) {
 		if (init != null) {
@@ -40,7 +50,7 @@ class Headers {
 		for (pair in pairs) {
 			if (pair.length >= 2 && isValidName(pair[0])) {
 				var v = normalizeOrNull(pair[1]);
-				if (v != null) h.list.push([pair[0].toLowerCase(), v]);
+				if (v != null) h.list.push({lower: asciiLower(pair[0]), orig: pair[0], value: v});
 			}
 		}
 		h.guard = guard;
@@ -50,16 +60,20 @@ class Headers {
 	public function append(name:String, value:String):Void {
 		var n = validateName(name);
 		var v = normalizeValue(value);
-		if (guard == Immutable) throw FetchError.typeError("Headers are immutable");
-		list.push([n, v]);
+		if (!validateGuard(n, v, true)) return;
+		list.push({lower: n, orig: name, value: v});
+		if (guard == RequestNoCorsGuard) removePrivilegedNoCorsHeaders();
 	}
 
 	public function delete(name:String):Void {
 		var n = validateName(name);
 		if (guard == Immutable) throw FetchError.typeError("Headers are immutable");
+		if (guard == RequestGuard && isForbiddenRequestHeader(n, "")) return;
+		if (guard == RequestNoCorsGuard && !isNoCorsSafelistedName(n) && n != "range") return;
+		if (guard == ResponseGuard && isForbiddenResponseHeader(n)) return;
 		var i = 0;
 		while (i < list.length) {
-			if (list[i][0] == n) list.splice(i, 1) else i++;
+			if (list[i].lower == n) list.splice(i, 1) else i++;
 		}
 	}
 
@@ -68,16 +82,16 @@ class Headers {
 		var first:Null<String> = null;
 		var buf:Null<StringBuf> = null;
 		for (pair in list) {
-			if (pair[0] != n) continue;
+			if (pair.lower != n) continue;
 			if (first == null) {
-				first = pair[1];
+				first = pair.value;
 			} else {
 				if (buf == null) {
 					buf = new StringBuf();
 					buf.add(first);
 				}
 				buf.add(", ");
-				buf.add(pair[1]);
+				buf.add(pair.value);
 			}
 		}
 		return buf != null ? buf.toString() : first;
@@ -86,27 +100,27 @@ class Headers {
 	public function getSetCookie():Array<String> {
 		var out:Array<String> = [];
 		for (pair in list)
-			if (pair[0] == "set-cookie") out.push(pair[1]);
+			if (pair.lower == "set-cookie") out.push(pair.value);
 		return out;
 	}
 
 	public function has(name:String):Bool {
 		var n = validateName(name);
 		for (pair in list)
-			if (pair[0] == n) return true;
+			if (pair.lower == n) return true;
 		return false;
 	}
 
 	public function set(name:String, value:String):Void {
 		var n = validateName(name);
 		var v = normalizeValue(value);
-		if (guard == Immutable) throw FetchError.typeError("Headers are immutable");
+		if (!validateGuard(n, v, false)) return;
 		var replaced = false;
 		var i = 0;
 		while (i < list.length) {
-			if (list[i][0] == n) {
+			if (list[i].lower == n) {
 				if (!replaced) {
-					list[i][1] = v;
+					list[i].value = v;
 					replaced = true;
 					i++;
 				} else {
@@ -116,7 +130,50 @@ class Headers {
 				i++;
 			}
 		}
-		if (!replaced) list.push([n, v]);
+		if (!replaced) list.push({lower: n, orig: name, value: v});
+		if (guard == RequestNoCorsGuard) removePrivilegedNoCorsHeaders();
+	}
+
+	@:noCompletion public function appendUnchecked(name:String, value:String):Void {
+		var n = validateName(name);
+		var v = normalizeValue(value);
+		list.push({lower: n, orig: name, value: v});
+	}
+
+	@:noCompletion public function setUnchecked(name:String, value:String):Void {
+		var n = validateName(name);
+		var v = normalizeValue(value);
+		var replaced = false;
+		var i = 0;
+		while (i < list.length) {
+			if (list[i].lower == n) {
+				if (!replaced) {
+					list[i].value = v;
+					replaced = true;
+					i++;
+				} else {
+					list.splice(i, 1);
+				}
+			} else {
+				i++;
+			}
+		}
+		if (!replaced) list.push({lower: n, orig: name, value: v});
+	}
+
+	@:noCompletion public function deleteUnchecked(name:String):Void {
+		var n = asciiLower(name);
+		var i = 0;
+		while (i < list.length) {
+			if (list[i].lower == n) list.splice(i, 1) else i++;
+		}
+	}
+
+	@:noCompletion public function fill(pairs:Array<Array<String>>):Void {
+		for (pair in pairs) {
+			if (pair.length != 2) throw FetchError.typeError("Headers init pair must have 2 elements");
+			append(pair[0], pair[1]);
+		}
 	}
 
 	// WHATWG Fetch "sort and combine": sorted ascending by byte-lowercased name;
@@ -139,7 +196,7 @@ class Headers {
 		var combined = new Map<String, String>();
 		var cookies:Array<String> = [];
 		for (pair in list) {
-			var k = pair[0], v = pair[1];
+			var k = pair.lower, v = pair.value;
 			if (k == "set-cookie") {
 				cookies.push(v);
 			} else {
@@ -156,28 +213,196 @@ class Headers {
 				for (c in cookies)
 					out.push(["set-cookie", c]);
 			} else {
-				out.push([name, combined.get(name)]);
+				var val = combined.get(name);
+				out.push([name, val ?? ""]);
 			}
 		}
 		return out;
 	}
 
+	// Preserves original header-name casing and order (used for copying Headers).
 	@:noCompletion public function rawPairs():Array<Array<String>>
-		return [for (pair in list) [pair[0], pair[1]]];
+		return [for (pair in list) [pair.orig, pair.value]];
+
+	// Combined pairs preserving first-seen original casing for HTTP wire transmission.
+	@:noCompletion public function wirePairs():Array<Array<String>> {
+		var order:Array<String> = [];
+		var origName = new Map<String, String>();
+		var combined = new Map<String, String>();
+		var cookies:Array<Array<String>> = [];
+		for (pair in list) {
+			var k = pair.lower;
+			if (k == "set-cookie") {
+				cookies.push([pair.orig, pair.value]);
+			} else {
+				var cur = combined.get(k);
+				if (cur == null) {
+					order.push(k);
+					origName.set(k, pair.orig);
+					combined.set(k, pair.value);
+				} else {
+					combined.set(k, cur + ", " + pair.value);
+				}
+			}
+		}
+		var out:Array<Array<String>> = [];
+		for (k in order) {
+			var orig = origName.get(k) ?? k;
+			var val = combined.get(k) ?? "";
+			out.push([orig, val]);
+		}
+		for (c in cookies)
+			out.push(c);
+		return out;
+	}
 
 	@:noCompletion public function clone(newGuard:HeadersGuard = None):Headers {
 		var h = new Headers();
 		for (pair in list)
-			h.list.push([pair[0], pair[1]]);
+			h.list.push({lower: pair.lower, orig: pair.orig, value: pair.value});
 		h.guard = newGuard;
 		return h;
+	}
+
+	function validateGuard(lowerName:String, value:String, isAppend:Bool):Bool {
+		return switch guard {
+			case None:
+				true;
+			case Immutable:
+				throw FetchError.typeError("Headers are immutable");
+			case RequestGuard:
+				!isForbiddenRequestHeader(lowerName, value);
+			case RequestNoCorsGuard:
+				var tempVal = value;
+				if (isAppend) {
+					var existing = getLower(lowerName);
+					if (existing != null) tempVal = existing + ", " + value;
+				}
+				isNoCorsSafelistedRequestHeader(lowerName, tempVal);
+			case ResponseGuard:
+				!isForbiddenResponseHeader(lowerName);
+		}
+	}
+
+	function getLower(lowerName:String):Null<String> {
+		var first:Null<String> = null;
+		var buf:Null<StringBuf> = null;
+		for (pair in list) {
+			if (pair.lower != lowerName) continue;
+			if (first == null) {
+				first = pair.value;
+			} else {
+				if (buf == null) {
+					buf = new StringBuf();
+					buf.add(first);
+				}
+				buf.add(", ");
+				buf.add(pair.value);
+			}
+		}
+		return buf != null ? buf.toString() : first;
+	}
+
+	function removePrivilegedNoCorsHeaders():Void {
+		var i = 0;
+		while (i < list.length) {
+			if (list[i].lower == "range") list.splice(i, 1) else i++;
+		}
+	}
+
+	// WHATWG Fetch §2.2.4: forbidden request-header.
+	@:noCompletion public static function isForbiddenRequestHeader(lowerName:String, value:String):Bool {
+		if (StringTools.startsWith(lowerName, "proxy-") || StringTools.startsWith(lowerName, "sec-")) return true;
+		switch lowerName {
+			case "accept-charset" | "accept-encoding" | "access-control-request-headers" | "access-control-request-method" | "available-dictionary" |
+				"connection" | "content-length" | "cookie" | "cookie2" | "date" | "dictionary-id" | "dnt" | "expect" | "host" | "keep-alive" | "origin" |
+				"referer" | "set-cookie" | "te" | "trailer" | "transfer-encoding" | "upgrade" | "via":
+				return true;
+			case "x-http-method" | "x-http-method-override" | "x-method-override":
+				if (value.length > 0) {
+					for (part in BodyCodec.splitHeaderValue(value)) {
+						var upper = asciiUpper(part);
+						if (upper == "CONNECT" || upper == "TRACE" || upper == "TRACK") return true;
+					}
+				}
+				return false;
+			case _:
+				return false;
+		}
+	}
+
+	// WHATWG Fetch §2.2.4: forbidden response-header name.
+	@:noCompletion public static inline function isForbiddenResponseHeader(lowerName:String):Bool
+		return lowerName == "set-cookie" || lowerName == "set-cookie2";
+
+	// WHATWG Fetch §2.2.4: no-CORS-safelisted request-header name.
+	@:noCompletion public static inline function isNoCorsSafelistedName(lowerName:String):Bool
+		return lowerName == "accept" || lowerName == "accept-language" || lowerName == "content-language" || lowerName == "content-type";
+
+	// WHATWG Fetch §2.2.4: CORS-safelisted request-header (subset used by no-CORS).
+	@:noCompletion public static function isNoCorsSafelistedRequestHeader(lowerName:String, value:String):Bool {
+		if (!isNoCorsSafelistedName(lowerName)) return false;
+		if (value.length > 128) return false;
+		return switch lowerName {
+			case "accept":
+				!hasCorsUnsafeRequestByte(value);
+			case "accept-language" | "content-language":
+				isValidLanguageHeaderValue(value);
+			case "content-type":
+				if (hasCorsUnsafeRequestByte(value)) return false;
+				var mime = MimeType.parse(value);
+				if (mime == null) return false;
+				var ess = mime.essence;
+				ess == "application/x-www-form-urlencoded" || ess == "multipart/form-data" || ess == "text/plain";
+			case _:
+				false;
+		}
+	}
+
+	static function hasCorsUnsafeRequestByte(s:String):Bool {
+		for (i in 0...s.length) {
+			var c = StringTools.fastCodeAt(s, i);
+			if (c < 0x20 && c != 0x09) return true;
+			if (c == 0x22 || c == 0x28 || c == 0x29 || c == 0x3A || c == 0x3C || c == 0x3E || c == 0x3F || c == 0x40 || c == 0x5B || c == 0x5C
+				|| c == 0x5D || c == 0x7B || c == 0x7D || c == 0x7F)
+				return true;
+		}
+		return false;
+	}
+
+	static function isValidLanguageHeaderValue(s:String):Bool {
+		for (i in 0...s.length) {
+			var c = StringTools.fastCodeAt(s, i);
+			var ok = (c >= 0x30 && c <= 0x39)
+				|| (c >= 0x41 && c <= 0x5A)
+				|| (c >= 0x61 && c <= 0x7A)
+				|| c == 0x20
+				|| c == 0x2A
+				|| c == 0x2C
+				|| c == 0x2D
+				|| c == 0x2E
+				|| c == 0x3B
+				|| c == 0x3D;
+			if (!ok) return false;
+		}
+		return true;
+	}
+
+	// WHATWG Fetch §2.2.4: CORS-safelisted response-header name.
+	@:noCompletion public static function isCorsSafelistedResponseHeader(lowerName:String):Bool {
+		return switch lowerName {
+			case "cache-control" | "content-language" | "content-length" | "content-type" | "expires" | "last-modified" | "pragma":
+				true;
+			case _:
+				false;
+		}
 	}
 
 	// HTTP token characters (RFC 9110 section 5.6.2)
 	@:noCompletion public static function isValidName(name:String):Bool {
 		if (name == null || name.length == 0) return false;
 		for (i in 0...name.length) {
-			var c = name.charCodeAt(i);
+			var c = StringTools.fastCodeAt(name, i);
 			if (!isTokenChar(c)) return false;
 		}
 		return true;
@@ -198,11 +423,12 @@ class Headers {
 
 	@:noCompletion public static function validateName(name:String):String {
 		if (!isValidName(name)) throw FetchError.typeError('Invalid header name: "$name"');
-		return name.toLowerCase();
+		return asciiLower(name);
 	}
 
-	// WHATWG Fetch "normalize" + ByteString validation: trim leading/trailing
-	// HTTP tab/space; reject NUL, CR, LF, and non-ByteString (> 0xFF) code units.
+	// WHATWG Fetch "normalize" + ByteString validation:
+	// Reject non-ByteString (> 0xFF) anywhere; trim leading/trailing HTTP whitespace
+	// (0x09, 0x0A, 0x0D, 0x20); reject NUL, CR, LF inside trimmed value.
 	@:noCompletion public static function normalizeValue(value:String):String {
 		var v = normalizeOrNull(value);
 		if (v == null) throw FetchError.typeError("Invalid header value");
@@ -211,28 +437,35 @@ class Headers {
 
 	static function normalizeOrNull(value:String):Null<String> {
 		if (value == null) return "";
+		var len = value.length;
+		for (i in 0...len) {
+			if (StringTools.fastCodeAt(value, i) > 0xFF) return null;
+		}
 		var start = 0;
-		var end = value.length;
-		while (start < end && isHttpWhitespace(value.charCodeAt(start)))
+		var end = len;
+		while (start < end && isHttpWhitespace(StringTools.fastCodeAt(value, start)))
 			start++;
-		while (end > start && isHttpWhitespace(value.charCodeAt(end - 1)))
+		while (end > start && isHttpWhitespace(StringTools.fastCodeAt(value, end - 1)))
 			end--;
 		for (i in start...end) {
-			var c = value.charCodeAt(i);
-			if (c == 0 || c == 0x0A || c == 0x0D || c > 0xFF) return null;
-		}
-		// (also check trimmed edges for NUL/CR/LF/non-ByteString)
-		for (i in 0...start) {
-			var c = value.charCodeAt(i);
-			if (c == 0 || c == 0x0A || c == 0x0D || c > 0xFF) return null;
-		}
-		for (i in end...value.length) {
-			var c = value.charCodeAt(i);
-			if (c == 0 || c == 0x0A || c == 0x0D || c > 0xFF) return null;
+			var c = StringTools.fastCodeAt(value, i);
+			if (c == 0 || c == 0x0A || c == 0x0D) return null;
 		}
 		return value.substr(start, end - start);
 	}
 
 	static inline function isHttpWhitespace(c:Int):Bool
 		return c == 0x09 || c == 0x20 || c == 0x0A || c == 0x0D;
+
+	static function asciiLower(s:String):String
+		return MimeType.asciiLower(s);
+
+	static function asciiUpper(s:String):String {
+		var buf = new StringBuf();
+		for (i in 0...s.length) {
+			var c = StringTools.fastCodeAt(s, i);
+			buf.addChar(c >= 0x61 && c <= 0x7A ? c - 32 : c);
+		}
+		return buf.toString();
+	}
 }

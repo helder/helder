@@ -99,25 +99,27 @@ class Xhrs {
 		};
 
 		// ProgressEvent
-		var pe = iface("ProgressEvent", "Event", 1, (a, nt) -> {
-			var d = dict(arg(a, 1));
-			var loadedVal = member(d, "loaded");
-			var totalVal = member(d, "total");
-			var e = new ProgressEvent(str(a[0]), {
-				bubbles: memberBool(d, "bubbles"),
-				cancelable: memberBool(d, "cancelable"),
-				composed: memberBool(d, "composed"),
-				lengthComputable: memberBool(d, "lengthComputable"),
-				loaded: absent(loadedVal) ? 0.0 : num(loadedVal),
-				total: absent(totalVal) ? 0.0 : num(totalVal),
+		if (!protos.exists("ProgressEvent")) {
+			var pe = iface("ProgressEvent", "Event", 1, (a, nt) -> {
+				var d = dict(arg(a, 1));
+				var loadedVal = member(d, "loaded");
+				var totalVal = member(d, "total");
+				var e = new ProgressEvent(str(a[0]), {
+					bubbles: memberBool(d, "bubbles"),
+					cancelable: memberBool(d, "cancelable"),
+					composed: memberBool(d, "composed"),
+					lengthComputable: memberBool(d, "lengthComputable"),
+					loaded: absent(loadedVal) ? 0.0 : num(loadedVal),
+					total: absent(totalVal) ? 0.0 : num(totalVal),
+				});
+				var o = Events.object(e, protoFor(nt, "ProgressEvent"));
+				e.script = o;
+				return o;
 			});
-			var o = Events.object(e, protoFor(nt, "ProgressEvent"));
-			e.script = o;
-			return o;
-		});
-		attr(pe, "lengthComputable", t -> self(t, ProgressEvent).lengthComputable);
-		attr(pe, "loaded", t -> self(t, ProgressEvent).loaded);
-		attr(pe, "total", t -> self(t, ProgressEvent).total);
+			attr(pe, "lengthComputable", t -> self(t, ProgressEvent).lengthComputable);
+			attr(pe, "loaded", t -> self(t, ProgressEvent).loaded);
+			attr(pe, "total", t -> self(t, ProgressEvent).total);
+		}
 
 		// XMLHttpRequestEventTarget
 		var xet = iface("XMLHttpRequestEventTarget", "EventTarget");
@@ -482,6 +484,14 @@ class Xhrs {
 	}
 
 	static function makeBlobObject(bytes:Bytes, type:String, ?filename:String):JsObject {
+		if (protos.exists("Blob")) {
+			if (filename != null && protos.exists("File")) {
+				var f = helder.web.file.File.fromFileBytes(bytes, filename, type, null, false);
+				return f.script = new JsDom(proto("File"), f);
+			}
+			var b = helder.web.file.Blob.fromBytes(bytes, type, false);
+			return b.script = new JsDom(proto("Blob"), b);
+		}
 		var blob = new XhrBlob(bytes, type);
 		var o = new JsDom(Builtins.ObjectProto, blob);
 		o.setOwn(Symbols.toStringTag, filename != null ? "File" : "Blob", Attr.HIDDEN | Attr.READONLY);
@@ -512,14 +522,18 @@ class Xhrs {
 		if (!isObject(v)) return null;
 		if (Std.isOfType(v, JsDom)) {
 			var target = (v : JsDom).target;
+			if (Std.isOfType(target, helder.web.file.File)) {
+				var f:helder.web.file.File = cast target;
+				return {bytes: f.data, type: f.type, filename: f.name};
+			}
+			if (Std.isOfType(target, helder.web.file.Blob)) {
+				var b:helder.web.file.Blob = cast target;
+				return {bytes: b.data, type: b.type, filename: null};
+			}
 			if (Std.isOfType(target, XhrBlob)) {
 				var xb:XhrBlob = cast target;
 				var n = getNamed(v, "name");
 				return {bytes: xb.bytes, type: xb.type, filename: Std.isOfType(n, String) ? (n : String) : null};
-			}
-			if (Std.isOfType(target, helder.js.dom.Clipboards.Blob)) {
-				var cb:helder.js.dom.Clipboards.Blob = cast target;
-				return {bytes: Bytes.ofString(cb.text), type: cb.type, filename: null};
 			}
 		}
 		return null;
