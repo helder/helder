@@ -57,10 +57,10 @@ function tests() {
 			ops: [Make(4), Write(4, 3, 0), Flush]
 		});
 	});
-	test("stores against fresh copies of the graph", () -> property(modelGen(), s -> model(s), {cases: 120, limit: 20, memory: 10}));
+	slow("stores against fresh copies of the graph", () -> property(modelGen(), s -> model(s), {cases: 120, limit: 20, memory: 10}));
 	// (memory 64: a settle reads every node, again while reading asks, at each
 	// Read op; a 283-op case rose 26 MB, its garbage included)
-	test("stores with async memos against fresh copies, settled", () -> property(modelGen(true, true), settledModel, {cases: 120, limit: 20, memory: 64}));
+	slow("stores with async memos against fresh copies, settled", () -> property(modelGen(true, true), settledModel, {cases: 120, limit: 20, memory: 64}));
 }
 
 final FOUND = [

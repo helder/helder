@@ -57,13 +57,12 @@ ones (gestures over Pointer Events).
 directly, no PRs, no waiting on CI; local lanes are the gate. Tests are
 WPT, unit tests and property tests. Cleanup is part of every step: what
 the new shape makes redundant is deleted, not kept beside it. **The local gate**
-(2026-12-01): before every push the build of what changed, unit tests
-(host and wasm), ui, ui-web and size; the css lane when helder.engine.css or
-tests/css change or move; css-reftests when engine code changes (css,
-dom, layout, text), not for a move; the typescript lane is CI's (locally
-the frontend built and the declarations lane), except for a change to the
-TypeScript mapping itself. No second run after a rebase that conflicts
-with nothing and brings no change to the files pushed. A CI failure
+(2026-12-03, the user's): `bun run test` alone, the unit lane: every
+*.test.hx natively, no wasm, no TypeScript test build, the tests marked
+slow left out (about 30 s warm). Everything else is CI's: the wasm and
+TypeScript unit tests and the slow ones (the test lane, HELDER_SLOW=1),
+the typescript, ui, css, css-reftests, size, platform and browser lanes;
+WPT and test262 join the lanes later. A CI failure
 found later is fixed in a follow-up commit. **macOS
 first:** Windows, Linux, the web (wasm) and mobile are finished on those
 platforms later. **Examples, the site and the docs are the user's**, built

@@ -10,7 +10,9 @@ using StringTools;
 // The checks, from the repository's root, with @hxmc/cli's compiler (`haxe`,
 // node_modules/.bin on the PATH):
 //
-//   bun run test                   the headless lanes (no GPU, display or browser)
+//   bun run test                   the unit tests: natively, no wasm, no TypeScript build,
+//                                  no slow test (the unit lane); the rest is CI's
+//   bun run test headless          the headless lanes (no GPU, display or browser)
 //   bun run test <lane> ...        those lanes (-k: the next one after a failure,
 //                                  headless's too; every failure listed at the end;
 //                                  -x <lane>: not that one, as headless -x typescript;
@@ -83,7 +85,7 @@ class Run {
 		}
 		var size = args.indexOf("size");
 		if (size >= 0) Size.laneArgs = args.splice(size + 1, args.length);
-		if (args.length == 0) args = ["headless"];
+		if (args.length == 0) args = ["unit"];
 		args = benches(args);
 		if (args.contains("help")) {
 			Sys.println("bun run test [-k] [--jobs n] [--shard i/n] <lane> ...\n");

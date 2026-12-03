@@ -39,6 +39,7 @@ class TestCommand {
 
 	@:coroutine public static function run(task:Node, o:Options):Int {
 		var filters = o.positionals, targets = o.targets, watch = o.has("watch"), runner = [];
+		haxeOnly = o.has("haxe");
 		for (x in o.own) switch x.key {
 			case "test-name-pattern": runner = runner.concat(["-t", x.value]);
 			case "update-snapshots": runner.push("-u");
@@ -58,7 +59,7 @@ class TestCommand {
 		Term.out(Style.header("test", [targets.join(", ")]));
 		var p = new Project(o.positionals);
 		// (TypeScript test files: helder's compiler, built first if needed)
-		if (Lambda.exists(try p.testFiles() catch (_:Dynamic) [], f -> f.ts == true)) try Compiler.typescript(p.helder) catch (err:Dynamic) {
+		if (!haxeOnly && Lambda.exists(try p.testFiles() catch (_:Dynamic) [], f -> f.ts == true)) try Compiler.typescript(p.helder) catch (err:Dynamic) {
 			Term.err(Style.usage('helder test: $err'));
 			return 1;
 		}
@@ -110,7 +111,7 @@ class TestCommand {
 		var regex = false;
 		for (i in 0...runner.length - 1)
 			if (runner[i] == "-t" && runner[i + 1].length > 2 && runner[i + 1].startsWith("/") && runner[i + 1].endsWith("/")) regex = true;
-		var ts = files.filter(f -> f.ts == true);
+		var ts = haxeOnly ? [] : files.filter(f -> f.ts == true);
 		files = files.filter(f -> f.ts != true);
 		generate(files, regex, p.helder);
 		writeTypescriptMain(ts, p.helder);
@@ -263,6 +264,9 @@ class TestCommand {
 	}
 
 	public static var TS_MAIN = "bin/test/ts/main.ts";
+
+	// (--haxe: the TypeScript test files left out)
+	static var haxeOnly = false;
 
 	// the TypeScript tests' main: for each file, a module telling the runner
 	// its name (bin/test/ts/file<i>.ts), then the file itself, imported (ES

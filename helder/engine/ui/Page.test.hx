@@ -97,7 +97,7 @@ function tests() {
 			equals([none, mouse, colour()], ["FFFF0000", "FF0000FF", "FF008000"]);
 		});
 
-		test("a long document: laid out where it is seen, the rest between the loop's turns; what is at the top kept there", () -> {
+		slow("a long document: laid out where it is seen, the rest between the loop's turns; what is at the top kept there", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;
 			doc.body.innerHTML = [for (k in 0...30000) '<p id=p$k>paragraph $k, words enough to wrap at another width</p>'].join("");
@@ -148,7 +148,7 @@ function tests() {
 			assert(settled > 0);
 			equals(held(), settled);
 		});
-		test("a text set on an element of a long document (textContent): its boxes made again, not the whole tree, laid out in part or whole", () -> {
+		slow("a text set on an element of a long document (textContent): its boxes made again, not the whole tree, laid out in part or whole", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;
 			doc.body.innerHTML = [for (k in 0...30000) '<p>paragraph $k</p>'].join("") + '<div id=f style="position: fixed; bottom: 0">a</div>';
@@ -167,7 +167,7 @@ function tests() {
 			equals(page.view.tree == tree, true);
 			equals(page.view.boxesOf(f.firstChild)[0].text, "cc");
 		});
-		test("a resize of a long document: its extent the one last measured whole while laid out in part again, then the new one", () -> {
+		slow("a resize of a long document: its extent the one last measured whole while laid out in part again, then the new one", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = [for (k in 0...8000) '<p>paragraph $k, words enough to wrap at another width</p>'].join("");
 			page.update();
@@ -188,7 +188,7 @@ function tests() {
 			var after = @:privateAccess page.docHeight;
 			equals([partial, during == before, after > before], [true, true, true]);
 		});
-		test("a long document's paint order: what is seen and around it, not the whole document's, however it is asked for", () -> {
+		slow("a long document's paint order: what is seen and around it, not the whole document's, however it is asked for", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			page.document.body.innerHTML = [for (k in 0...30000) '<p>paragraph $k</p>'].join("");
 			page.update();
@@ -1129,7 +1129,7 @@ function tests() {
 			var hit = @:privateAccess page.at(50, 15);
 			equals([before, c.ys.join(","), (cast hit.node : helder.engine.dom.Element).id], ["10", "10", "bar"]);
 		});
-		test("position: fixed at the top of a long document, its element last in it (a browser's toolbar): painted with its text however far down", () -> {
+		slow("position: fixed at the top of a long document, its element last in it (a browser's toolbar): painted with its text however far down", () -> {
 			var page = new Page(400, 300, null, null, @:privateAccess HtmlOpen.cascade);
 			var doc = page.document;
 			doc.body.setAttribute("style", "margin:0");

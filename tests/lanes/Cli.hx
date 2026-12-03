@@ -9,7 +9,8 @@ using StringTools;
 
 class Cli {
 	public static final LANES:Array<Lane> = [
-		{name: "test", about: "every *.test.hx and *.test.ts, natively and as wasm32-wasi", run: helderTest},
+		{name: "unit", about: "the *.test.hx files natively, the slow ones left out: the local default (bun run test)", run: unit},
+		{name: "test", about: "every *.test.hx and *.test.ts, natively and as wasm32-wasi, the slow ones too (CI's)", run: helderTest},
 		{name: "fuzz", about: "the robustness properties soaked (FUZZ_SECONDS each, FUZZ_SEED), then helder's TypeScript against node (FUZZ_TS_SECONDS)", run: fuzz},
 		{name: "cli", about: "helder build, run, dev and devices", run: cli},
 		{name: "devtools", about: "the devtools protocol without a window", run: devtools},
@@ -33,7 +34,7 @@ class Cli {
 	static function fuzz() {
 		// (its own bin/fuzz: beside the test lane under -j, the two wrote one bin/test/src)
 		run(helderCli(), ["test"].concat(FUZZ).concat(["--target", "host", "--out", "bin/fuzz"]),
-			["HELDER_PROPERTY_SOAK" => Sys.getEnv("FUZZ_SECONDS") ?? "20", "HELDER_PROPERTY_SEED" => Sys.getEnv("FUZZ_SEED") ?? "random"]);
+			["HELDER_PROPERTY_SOAK" => Sys.getEnv("FUZZ_SECONDS") ?? "20", "HELDER_PROPERTY_SEED" => Sys.getEnv("FUZZ_SEED") ?? "random", "HELDER_SLOW" => "1"]);
 		// (helder's TypeScript against node: FUZZ_TS_SECONDS (300) of random
 		// programs, its findings shrunk and kept with the properties'. One
 		// server: two grew to 7 and 9 GB in their cold builds and the CI
@@ -43,7 +44,12 @@ class Cli {
 	}
 
 	static function helderTest() {
-		run(helderCli(), ["test", "--target", "all"]);
+		run(helderCli(), ["test", "--target", "all"], ["HELDER_SLOW" => "1"]);
+	}
+
+	// (a local run: no wasm build, no TypeScript build, no test that takes seconds)
+	static function unit() {
+		run(helderCli(), ["test", "--target", "host", "--haxe"]);
 	}
 
 	// (the project: tests/cli/project copied, helder in its node_modules as a

@@ -20,6 +20,12 @@ import helder.tools.test.Runner;
 function test(name:String, body:Body):Entry
 	return Runner.test(name, body);
 
+// a test that takes seconds (a soak, a long document, an allocation
+// budget): run when HELDER_SLOW=1 (CI's test and fuzz lanes), else skipped,
+// so that a local run keeps to the fast ones
+function slow(name:String, body:Body):Entry
+	return Runner.test(name, body).slow();
+
 // a coroutine as a body (helder.core.async linked only where one is)
 extern inline function async(body:Coroutine<() -> Void>):Body
 	return AsyncBody.of(body);

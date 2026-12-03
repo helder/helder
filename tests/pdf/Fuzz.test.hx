@@ -22,7 +22,7 @@ function tests() {
 	limits.maxOperators = 200000;
 	limits.maxImagePixels = 4000000;
 
-	test("a mutated PDF: drawn, or a PdfError", () -> property(mutated(seeds), b -> {
+	slow("a mutated PDF: drawn, or a PdfError", () -> property(mutated(seeds), b -> {
 		try {
 			var doc = Pdf.open(b, "", limits);
 			if (doc.pages.length > 0) {

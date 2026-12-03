@@ -45,7 +45,7 @@ function tests() {
 			equals([s.computed(cast ps.item(0)).text("color"), s.computed(cast ps.item(1)).text("color")], ["rgb(255, 0, 0)", "rgb(0, 0, 0)"]);
 		});
 	});
-	test("every value the same with the cache and without it (random documents and sheets)", () -> property(CASE, c -> {
+	slow("every value the same with the cache and without it (random documents and sheets)", () -> property(CASE, c -> {
 		var a = Dom.parse(c), b = Dom.parse(c);
 		var shared = CssCascade.styles(a), plain = CssCascade.styles(b, {share: false});
 		var ea = all(a), eb = all(b);

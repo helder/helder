@@ -65,6 +65,23 @@ function tests() {
 			equals(b.safeArea.peek().top, 0);
 			equals(SafeArea.insets.peek().top, ScreenContext.main.safeArea.peek().top);
 		});
+		test("a screen's language, preferences and session storage over the system's", () -> {
+			var a = new ScreenContext("a"), b = new ScreenContext("b");
+			a.locale = "nl-BE";
+			a.settings = {reducedMotion: true, textScale: 1.5, contrast: More};
+			equals(a.run(() -> helder.web.Navigator.language.peek()), "nl-BE");
+			equals(a.run(() -> helder.web.Navigator.languages()), ["nl-BE"]);
+			equals(b.run(() -> helder.web.Navigator.language.peek()), helder.web.Navigator.language.peek());
+			equals(a.run(() -> helder.web.Preferences.reducedMotion.peek()), true);
+			equals(a.run(() -> helder.web.Preferences.textScale.peek()), 1.5);
+			equals(a.run(() -> (helder.web.Preferences.contrast.peek() : String)), "more");
+			equals(b.run(() -> helder.web.Preferences.textScale.peek()), helder.web.Preferences.textScale.peek());
+			equals(helder.web.Navigator.screen, null);
+			equals(helder.web.Preferences.screen, null);
+			a.run(() -> helder.web.storage.Storage.session.setItem("tab", "2"));
+			equals(b.run(() -> helder.web.storage.Storage.session.getItem("tab")), null);
+			equals(a.run(() -> helder.web.storage.Storage.session.getItem("tab")), "2");
+		});
 		test("run puts the last one back when its function throws", () -> {
 			var a = new ScreenContext("a");
 			var caught = try {

@@ -21,7 +21,7 @@ function tests() {
 			if (b.length <= 16384) seeds.set('$dir/$f', b);
 		}
 
-	test("a mutated image: decoded, or an ImageError", () -> {
+	slow("a mutated image: decoded, or an ImageError", () -> {
 		var limits = [ImageLimits.maxPixels, ImageLimits.maxSide, ImageLimits.maxMemory];
 		ImageLimits.maxPixels = 4194304;
 		ImageLimits.maxSide = 8192;

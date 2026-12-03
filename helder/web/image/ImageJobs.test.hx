@@ -59,7 +59,7 @@ function tests() {
 			equals({w: image.width, h: image.height}, {w: 13, h: 11});
 			equals(image.pixels.toHex(), Image.decode(file).pixels.toHex());
 		}));
-		test("images never uploaded: their held pixels freed when collected", async(() -> {
+		slow("images never uploaded: their held pixels freed when collected", async(() -> {
 			var file = sys.io.File.getBytes('$dir/${names[names.length - 1]}.png');
 			for (i in 0...50)
 				assert(ImageJobs.decode(file).hasPixels);

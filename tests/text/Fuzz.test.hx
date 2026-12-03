@@ -46,7 +46,7 @@ function tests() {
 		FontFile.parse(b).outline(6, out);
 		assert(out.n > 0 && out.n <= whole.n, '${out.n} segments, ${whole.n} in the glyph');
 	});
-	test("a mutated font: an error at parse, or its glyphs read", () -> property(mutated(seeds), b -> {
+	slow("a mutated font: an error at parse, or its glyphs read", () -> property(mutated(seeds), b -> {
 		var font = try FontFile.parse(b) catch (e:Dynamic) null;
 		if (font == null) return;
 		var out = new Count(), last = 0;

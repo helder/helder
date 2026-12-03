@@ -132,6 +132,7 @@ class Options {
 				{key: "watch", names: ["-w", "--watch"], about: "run again on every change (a compilation server's builds)"},
 				{key: "update-snapshots", names: ["-u", "--update-snapshots"], about: "rewrite the snapshots that differ"},
 				{key: "timeout", names: ["--timeout"], value: "<s>", number: true, about: "seconds an async test may take (5)"},
+				{key: "haxe", names: ["--haxe"], about: "the *.test.hx files alone (no TypeScript tests' build)"},
 			],
 			notes: [
 				"a filter that is part of a test file's path picks those files, any other",
