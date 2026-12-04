@@ -78,7 +78,7 @@ typedef CmdQuit = {t:String}
 
 typedef EvtHb = {t:String, stage:String, pages:Int}
 typedef EvtDevtools = {t:String, pid:Int, port:Int, targetId:String}
-typedef EvtFrame = {t:String, pid:Int, seq:Int, w:Int, h:Int, s:Float, ?handle:Null<String>, ?file:Null<String>, bg:Int, cursor:String}
+typedef EvtFrame = {t:String, pid:Int, seq:Int, w:Int, h:Int, s:Float, ?handle:Null<String>, ?file:Null<String>, bg:Int, cursor:String, ?sy:Int, ?dh:Int}
 typedef EvtState = {
 	t:String,
 	pid:Int,
@@ -247,7 +247,7 @@ class Protocol {
 		return {t: "devtools", pid: pid, port: port, targetId: targetId};
 	}
 
-	public static function evtFrame(pid:Int, seq:Int, w:Int, h:Int, s:Float, handle:Null<String>, bg:Int, cursor:String, ?file:String):EvtFrame {
+	public static function evtFrame(pid:Int, seq:Int, w:Int, h:Int, s:Float, handle:Null<String>, bg:Int, cursor:String, ?file:String, sy:Int = 0, dh:Int = 0):EvtFrame {
 		var msg:EvtFrame = {
 			t: "frame",
 			pid: pid,
@@ -256,7 +256,9 @@ class Protocol {
 			h: h,
 			s: s,
 			bg: bg,
-			cursor: cursor
+			cursor: cursor,
+			sy: sy,
+			dh: dh
 		};
 		if (handle != null) msg.handle = handle;
 		if (file != null) msg.file = file;

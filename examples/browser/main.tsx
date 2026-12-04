@@ -354,6 +354,7 @@ function startBrowser() {
 	dragSpacerEl = document.querySelector("#drag-space") as HTMLElement | null;
 
 	openTab(initialUrl, initialJs);
+	TabSession.warmSpare();
 
 	UiWindow.loop();
 }

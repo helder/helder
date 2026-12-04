@@ -723,6 +723,10 @@ class TabSession {
 		SitePool.shared.sandboxEnabled = on;
 	}
 
+	@:typescript public static function warmSpare():Void {
+		SitePool.shared.warmSpare();
+	}
+
 	@:typescript public static function shutdownAll():Void {
 		SitePool.shared.shutdownAll();
 	}

@@ -1,9 +1,11 @@
 package engine;
 
+import helder.core.async.Async;
+
 // Pool of site-isolated child processes (SiteKey -> SiteProcess) sharing a single
 // browser-process NetworkService (shared HTTP cache, cookies, connection pool).
-// Same-site tabs share one SiteProcess (one GPU Device + font/tile atlas);
-// cross-site navigations swap to the target site's process.
+// Keeps 1 pre-warmed spare SiteProcess ready (Metal device + font catalog already
+// initialized, like Chrome's spare renderer) so cross-site navigations skip cold boot.
 class SitePool {
 	public static final shared = new SitePool();
 
@@ -11,18 +13,31 @@ class SitePool {
 	public var sandboxEnabled:Bool = true;
 	final bySite = new Map<String, SiteProcess>();
 	final all:Array<SiteProcess> = [];
+	var spare:Null<SiteProcess> = null;
 	var maxProcesses:Int = 12;
 
 	public function new(maxProcesses:Int = 12) {
-		this.network = new NetworkService();
+		this.network = new NetworkService(67108864, 512, 12);
 		this.maxProcesses = maxProcesses > 1 ? maxProcesses : 12;
+	}
+
+	// Pre-spawn 1 spare SiteProcess in the background so its headless GPU device
+	// and font catalog are warm before the user navigates to a new site.
+	public function warmSpare(hangMs:Int = 15000) {
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		if (spare != null && !spare.dead) return;
+		var sp = new SiteProcess("__spare__", network, hangMs, sandboxEnabled);
+		sp.onDead = p -> {
+			if (spare == p) spare = null;
+		};
+		spare = sp;
+		#end
 	}
 
 	public function acquire(siteKey:String, hangMs:Int = 15000):SiteProcess {
 		var existing = bySite.get(siteKey);
 		if (existing != null && !existing.dead) return existing;
 
-		// Evict any empty idle processes before spawning a new one
 		pruneEmpty();
 		if (all.length >= maxProcesses) {
 			for (p in all.copy()) {
@@ -34,8 +49,23 @@ class SitePool {
 			}
 		}
 
-		var sp = new SiteProcess(siteKey, network, hangMs, sandboxEnabled);
-		sp.onDead = p -> remove(p);
+		// Adopt pre-warmed spare process if available (0 ms cold-start!)
+		var sp:SiteProcess;
+		if (spare != null && !spare.dead && spare.sandboxEnabled == sandboxEnabled) {
+			sp = spare;
+			spare = null;
+			sp.siteKey = siteKey;
+			sp.hangMs = hangMs > 0 ? hangMs : 15000;
+			sp.onDead = p -> remove(p);
+			// Pre-warm the next spare asynchronously so subsequent navigations stay instant
+			Async.launch(_ -> {
+				Async.delay(0.15);
+				warmSpare(hangMs);
+			});
+		} else {
+			sp = new SiteProcess(siteKey, network, hangMs, sandboxEnabled);
+			sp.onDead = p -> remove(p);
+		}
 		bySite.set(siteKey, sp);
 		all.push(sp);
 		return sp;
@@ -43,8 +73,6 @@ class SitePool {
 
 	public function release(sp:SiteProcess, pageId:Int) {
 		sp.releasePage(pageId);
-		// Keep a single warm about:blank process around for instant new tabs,
-		// and destroy other site processes once their last page closes.
 		if (sp.pageCount == 0 && sp.siteKey != "about:blank") {
 			remove(sp);
 			sp.destroy();
@@ -61,6 +89,10 @@ class SitePool {
 	}
 
 	public function shutdownAll() {
+		if (spare != null) {
+			spare.destroy();
+			spare = null;
+		}
 		for (p in all.copy()) {
 			p.destroy();
 		}

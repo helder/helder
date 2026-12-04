@@ -182,7 +182,7 @@ class ContentProcess {
 	}
 
 	@:coroutine function waitWake(seconds:Float):Void {
-		if (wakePending) {
+		if (wakePending || pendingCmds.length > 0) {
 			wakePending = false;
 			Async.yield();
 			return;
@@ -460,6 +460,7 @@ class ContentProcess {
 			case "wheel":
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
+					ps.page.update();
 					ps.page.wheel(
 						cmd.x ?? 0.0,
 						cmd.y ?? 0.0,
@@ -470,6 +471,7 @@ class ContentProcess {
 						cmd.phase ?? 0,
 						cmd.momentum ?? 0
 					);
+					if (ps.page.needsFrame) wake();
 				}
 			case "kdown":
 				var ps = pages.get(cmd.pid ?? 0);
@@ -681,7 +683,7 @@ class ContentProcess {
 				var seq = ++ps.frameSeq;
 				ps.lastSentSeq = seq;
 				ps.lastSentAt = t;
-				emit(Protocol.evtFrame(ps.id, seq, pw, ph, ps.scale, slot.handle, (bg : Int), Std.string(ps.page.cursor)));
+				emit(Protocol.evtFrame(ps.id, seq, pw, ph, ps.scale, slot.handle, (bg : Int), Std.string(ps.page.cursor), null, Math.round(ps.page.scrollY), Math.round(@:privateAccess ps.page.docHeight)));
 				syncIframes(ps);
 				return true;
 			}
@@ -838,7 +840,7 @@ class ContentProcess {
 		setStage(ps, "parse", 0.65);
 		var o:Dynamic = @:privateAccess ps.page.view.options;
 		o.url = base;
-		o.load = (u:String) -> textSync(ps, u, "Stylesheet");
+		o.load = (u:String) -> textCachedOrAsync(ps, u, "Stylesheet", gen);
 		o.image = (u:String) -> {
 			var bytes = ps.cache.exists(u) ? ps.cache.get(u) : null;
 			bytes == null ? null : try helder.web.image.Image.decode(bytes).toBitmap() catch (_:Dynamic) null;
@@ -875,7 +877,7 @@ class ContentProcess {
 			ps.pendingImages.push(t);
 			return holder;
 		};
-		o.font = (u:String) -> getSync(ps, u, "Font");
+		o.font = (u:String) -> getCachedOrAsync(ps, u, "Font", gen);
 
 		var doc = ps.page.document;
 		var parsed = helder.engine.dom.Dom.parse(html);
@@ -883,6 +885,13 @@ class ContentProcess {
 		@:privateAccess doc.mode = parsed.mode;
 		@:privateAccess doc.url = url;
 		doc.documentElement.replaceWith(doc.adoptNode(parsed.documentElement));
+		@:privateAccess {
+			ps.page.view.recascade(ps.page.view.cascade);
+			ps.page.laidWidth = Math.NaN;
+			ps.page.laidHeight = Math.NaN;
+			ps.page.stale = true;
+			ps.page.pending = null;
+		}
 		var title = parsed.title;
 		ps.currentTitle = title != null && title != "" ? title : (pageUrl == "about:blank" ? "New Tab" : pageUrl);
 		ps.page.scrollTo(0, 0);
@@ -943,6 +952,14 @@ class ContentProcess {
 		ps.loadMs = Math.round((haxe.Timer.stamp() - t0) * 1000);
 		ps.resources = [for (k => v in ps.cache) if (v != null) k].length;
 		ps.missing = [for (k => v in ps.cache) if (v == null) k].length;
+		// NetworkService already caches resources in the browser process; drop raw
+		// script/HTML/image bytes from the content process after load to cut RAM usage.
+		for (k in [for (k in ps.cache.keys()) k]) {
+			var low = k.toLowerCase();
+			if (low.indexOf(".woff") < 0 && low.indexOf(".ttf") < 0 && low.indexOf(".otf") < 0 && low.indexOf(".css") < 0) {
+				ps.cache.remove(k);
+			}
+		}
 		ps.dirty = true;
 		if (ps.visible) renderPage(ps, true);
 		wake();
@@ -1265,6 +1282,29 @@ class ContentProcess {
 		return b;
 	}
 
+	// Non-blocking cache lookup used by layout/paint callbacks (o.load / o.font):
+	// never nests Async.run() during renderPage(), avoiding multi-second stalls.
+	function textCachedOrAsync(ps:PageSlot, url:String, kind:String, gen:Int):Null<String> {
+		var b = getCachedOrAsync(ps, url, kind, gen);
+		return b == null ? null : b.toString();
+	}
+
+	function getCachedOrAsync(ps:PageSlot, url:String, kind:String, gen:Int):Null<Bytes> {
+		if (url.startsWith("data:")) return null;
+		if (ps.cache.exists(url)) return ps.cache.get(url);
+		// Mark in-flight with null so we don't fire duplicate fetches during the same paint
+		ps.cache.set(url, null);
+		Async.launch(_ -> {
+			var b = try getAsync(ps, url, kind, false) catch (_:Dynamic) null;
+			if (gen == ps.loadGen && b != null) {
+				ps.cache.set(url, b);
+				ps.dirty = true;
+				wake();
+			}
+		});
+		return null;
+	}
+
 	function textSync(ps:PageSlot, url:String, kind:String):Null<String> {
 		var b = getSync(ps, url, kind);
 		return b == null ? null : b.toString();
@@ -1273,7 +1313,7 @@ class ContentProcess {
 	function getSync(ps:PageSlot, url:String, kind:String):Null<Bytes> {
 		if (url.startsWith("data:")) return null;
 		if (ps.cache.exists(url)) return ps.cache.get(url);
-		var b = try Async.run(_ -> fetchWithTimeout(ps.id, url, kind, false, 6.0)) catch (_:Dynamic) null;
+		var b = try Async.run(_ -> fetchWithTimeout(ps.id, url, kind, false, 2.0)) catch (_:Dynamic) null;
 		ps.cache.set(url, b);
 		return b;
 	}

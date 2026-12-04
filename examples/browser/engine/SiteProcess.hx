@@ -32,7 +32,7 @@ class SiteProcess {
 	static var nextPageId = 1;
 
 	public final id:Int;
-	public final siteKey:String;
+	public var siteKey:String;
 	public final network:NetworkService;
 	public var hangMs:Int = 15000;
 	public var sandboxEnabled:Bool = true;
