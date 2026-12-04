@@ -230,6 +230,22 @@ class Run {
 		return Seed.truth(v);
 	}
 
+	static var arrProtoCached:JsObject = null;
+	static var arrPush:JsFunction = null;
+	static var arrPop:JsFunction = null;
+
+	static function initArrayFast():Void {
+		var ap = Builtins.ArrayProto;
+		arrProtoCached = ap;
+		arrPush = null;
+		arrPop = null;
+		if (ap == null) return;
+		var p = ap.lookup("push", null);
+		if (Std.isOfType(p, JsFunction)) arrPush = cast p;
+		var q = ap.lookup("pop", null);
+		if (Std.isOfType(q, JsFunction)) arrPop = cast q;
+	}
+
 	static var cleanArrayEpoch = -1;
 	static function checkCleanArrayProto():Bool {
 		if (Builtins.arrayMethodsChanged) return false;
@@ -242,12 +258,57 @@ class Run {
 		return true;
 	}
 
+	static function callFromLib(fn:JsFunction, self:Dynamic, args:Array<Dynamic>, target:Dynamic):Dynamic
+		return call(fn, fn.code, self, args, target);
+
+	static function callFixedFromLib(fn:JsFunction, self:Dynamic, argc:Int, a0:Dynamic, a1:Dynamic, a2:Dynamic):Dynamic {
+		var c:Closure = fn.code;
+		var b = c.code;
+		if (c.realm != currentRealm || b.funcKind != FuncKind.NORMAL || b.needArgs) {
+			var args = argc == 0 ? [] : argc == 1 ? [a0] : argc == 2 ? [a0, a1] : [a0, a1, a2];
+			return call(fn, c, self, args, Lib.undef());
+		}
+		if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
+		var u = Lib.undef();
+		self = thisOf(b, self);
+		var n = b.localCount, given = argc < b.argCount ? argc : b.argCount;
+		var base = top, saved = top, d = depth;
+		reserve(base + n + b.maxStack);
+		var S = values, N = numValues, T = tagValues;
+		if (given > 0) storeVal(S, N, T, base, a0);
+		if (given > 1) storeVal(S, N, T, base + 1, a1);
+		if (given > 2) storeVal(S, N, T, base + 2, a2);
+		for (i in given...n) {
+			T[base + i] = false;
+			if (!Lib.same(S[base + i], u)) S[base + i] = u;
+		}
+		top = base + n + b.maxStack;
+		if (top > highTop) highTop = top;
+		var f = frame(fn, c, S, N, T, base, self, u, null);
+		f.savedTop = saved;
+		var r:Dynamic, was = current;
+		try r = exec(f, false, null) catch (e:Dynamic) {
+			top = saved;
+			depth = d;
+			current = was;
+			if (d == 0) clearStack();
+			throw e;
+		}
+		top = saved;
+		depth = d;
+		current = was;
+		if (d == 0) clearStack();
+		return r;
+	}
+
 	public static function make(b:Code, refs:Vector<Ref>):JsFunction {
+		if (Lib.runCode == null) {
+			Lib.runCode = callFromLib;
+			Lib.runCodeFixed = callFixedFromLib;
+		}
 		var kind = b.isClassConstructor ? (b.isDerivedClassConstructor ? JsFunction.DERIVED : JsFunction.BASE) : b.isConstructor ? JsFunction.PLAIN : JsFunction.METHOD;
 		var fn = new JsFunction(Builtins.FunctionProto, kind, b.name, b.definedArgCount);
-		var c = new Closure(b, refs);
-		fn.code = c;
-		fn.native = (self, args, target) -> call(fn, c, self, args, target);
+		fn.code = new Closure(b, refs);
 		return fn;
 	}
 
@@ -911,8 +972,16 @@ class Run {
 		case _: Lib.call(fn, self, slice(S, N, T, at, n));
 	}
 
-	static function slice(stack:Vector<Dynamic>, nums:Vector<Float>, tags:Vector<Bool>, from:Int, n:Int):Array<Dynamic>
-		return [for (i in from...from + n) boxAt(stack, nums, tags, i)];
+	static function slice(stack:Vector<Dynamic>, nums:Vector<Float>, tags:Vector<Bool>, from:Int, n:Int):Array<Dynamic> {
+		if (n == 0) return [];
+		if (n == 1) return [boxAt(stack, nums, tags, from)];
+		if (n == 2) return [boxAt(stack, nums, tags, from), boxAt(stack, nums, tags, from + 1)];
+		if (n == 3) return [boxAt(stack, nums, tags, from), boxAt(stack, nums, tags, from + 1), boxAt(stack, nums, tags, from + 2)];
+		var out = new Array<Dynamic>();
+		out.resize(n);
+		for (i in 0...n) out[i] = boxAt(stack, nums, tags, from + i);
+		return out;
+	}
 
 	// the frame running (its callers by caller): what an error made now was made in
 	// (when activeDepth >= 0, frames[activeDepth] is the active pooled frame — avoids
@@ -1007,6 +1076,31 @@ class Run {
 	static function slowPutArrayElLocNum(f:Frame, al:Int, il:Int, nv:Float, strict:Bool):Void {
 		if (strict) Lib.put(boxAt(f.S, f.N, f.T, al), boxAt(f.S, f.N, f.T, il), nv);
 		else sloppyPut(boxAt(f.S, f.N, f.T, al), boxAt(f.S, f.N, f.T, il), nv);
+	}
+
+	static function icGetFound(site:Sites.Site, obj:JsObject, s:Shapes.Shape, stack:Vector<Dynamic>, nums:Vector<Float>, tags:Vector<Bool>, dst:Int, u:Dynamic):Bool {
+		var fs = site.found;
+		var fi = 0, fl = fs.length;
+		var hit = false;
+		while (fi < fl) {
+			var fd = fs[fi++];
+			if (fd.shape == s) {
+				var fk = fd.kind;
+				if (fk == Sites.Found.OWN) {
+					storeVal(stack, nums, tags, dst, obj.slots[fd.slot]);
+					hit = true;
+				} else if (fk == Sites.Found.ABSENT && fd.epoch == Shapes.epoch && fd.proto == obj.proto) {
+					tags[dst] = false;
+					if (!Lib.same(stack[dst], u)) stack[dst] = u;
+					hit = true;
+				} else if (fk == Sites.Found.PROTO && fd.epoch == Shapes.epoch && fd.proto == obj.proto) {
+					storeVal(stack, nums, tags, dst, fd.holder.slots[fd.slot]);
+					hit = true;
+				}
+				break;
+			}
+		}
+		return hit;
 	}
 
 	static inline function ensureSite(consts:Vector<Dynamic>, ci:Int):Sites.Site {
@@ -1360,6 +1454,18 @@ class Run {
 							sp = pushVal(stack, nums, tags, argStart - 1, r);
 							continue;
 						}
+						if (cc == null && jfn.native != null) {
+							f.pc = pc;
+							f.sp = sp;
+							var r = jfn.native(u, n == 0 ? [] : slice(stack, nums, tags, argStart, n), u);
+							if (stack != f.S) {
+								stack = f.S;
+								nums = f.N;
+								tags = f.T;
+							}
+							sp = pushVal(stack, nums, tags, argStart - 1, r);
+							continue;
+						}
 					}
 					f.pc = pc;
 					f.sp = sp;
@@ -1481,6 +1587,82 @@ class Run {
 							sp = pushVal(stack, nums, tags, argStart - 2, r);
 							continue;
 						}
+						if (cc == null && jfn.native != null) {
+							if (arrProtoCached != Builtins.ArrayProto) initArrayFast();
+							if (jfn == arrPush && n == 1 && !tags[argStart - 2] && Std.isOfType(stack[argStart - 2], JsArray)) {
+								var a:JsArray = cast stack[argStart - 2];
+								if (a.bits == 0 && a.shape == Shapes.array && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+									if (a.nums != null) {
+										if (tags[argStart]) {
+											a.nums.push(nums[argStart]);
+											a.length = a.nums.length;
+											tags[argStart - 2] = true;
+											nums[argStart - 2] = a.length;
+											sp = argStart - 1;
+											continue;
+										} else if (a.nums.length == 0 && a.length == 0) {
+											a.items = [stack[argStart]];
+											a.length = 1;
+											tags[argStart - 2] = true;
+											nums[argStart - 2] = 1;
+											sp = argStart - 1;
+											continue;
+										}
+									} else if (a.items.length == a.length) {
+										a.items.push(boxAt(stack, nums, tags, argStart));
+										a.length = a.items.length;
+										tags[argStart - 2] = true;
+										nums[argStart - 2] = a.length;
+										sp = argStart - 1;
+										continue;
+									}
+								}
+							} else if (jfn == arrPop && n == 0 && !tags[argStart - 2] && Std.isOfType(stack[argStart - 2], JsArray)) {
+								var a:JsArray = cast stack[argStart - 2];
+								if (a.bits == 0 && a.shape == Shapes.array && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+									if (a.nums != null) {
+										if (a.nums.length > 0) {
+											var pv = a.nums.pop();
+											a.length = a.nums.length;
+											tags[argStart - 2] = true;
+											nums[argStart - 2] = pv;
+											sp = argStart - 1;
+											continue;
+										} else {
+											tags[argStart - 2] = false;
+											stack[argStart - 2] = u;
+											sp = argStart - 1;
+											continue;
+										}
+									} else if (a.items.length == a.length) {
+										if (a.items.length == 0) {
+											tags[argStart - 2] = false;
+											stack[argStart - 2] = u;
+											sp = argStart - 1;
+											continue;
+										}
+										var pv = a.items[a.items.length - 1];
+										if (!Lib.same(pv, Lib.hole)) {
+											a.items.pop();
+											a.length = a.items.length;
+											sp = pushVal(stack, nums, tags, argStart - 2, pv);
+											continue;
+										}
+									}
+								}
+							}
+							f.pc = pc;
+							f.sp = sp;
+							var mself = boxAt(stack, nums, tags, argStart - 2);
+							var r = jfn.native(mself, n == 0 ? [] : slice(stack, nums, tags, argStart, n), u);
+							if (stack != f.S) {
+								stack = f.S;
+								nums = f.N;
+								tags = f.T;
+							}
+							sp = pushVal(stack, nums, tags, argStart - 2, r);
+							continue;
+						}
 					}
 					f.pc = pc;
 					f.sp = sp;
@@ -1493,25 +1675,102 @@ class Run {
 					}
 					sp = pushVal(stack, nums, tags, argStart - 2, r);
 				case Op.call_constructor:
+					var n = code[pc++];
+					var argStart = sp - n;
+					if (!tags[argStart - 2] && !tags[argStart - 1] && Std.isOfType(stack[argStart - 2], JsFunction)) {
+						var jfn:JsFunction = cast stack[argStart - 2];
+						var target:Dynamic = stack[argStart - 1];
+						var cc:Closure = jfn.code;
+						if (cc != null && jfn == target && jfn.kind >= JsFunction.PLAIN && jfn.bits & JsObject.PROXY == 0 && cc.code.funcKind == FuncKind.NORMAL && cc.realm == currentRealm) {
+							if (depth >= MAX_DEPTH) {
+								f.pc = pc;
+								f.sp = sp;
+								Lib.error("RangeError", "Maximum call stack size exceeded");
+							}
+							var cb = cc.code;
+							f.pc = pc;
+							f.sp = argStart - 2;
+							var cself:Dynamic = !cb.isDerivedClassConstructor
+								? (cb.isClassConstructor ? Lib.allocate(target, Lib.protoFrom(target, Builtins.ObjectProto)) : new JsObject(Lib.protoFrom(target, Builtins.ObjectProto)))
+								: thisOf(cb, u);
+							var cn = cb.localCount, given = n < cb.argCount ? n : cb.argCount;
+							var saved = top;
+							var cbase:Int, cargs:Array<Dynamic>;
+							if (stack == values) {
+								cbase = argStart;
+								var need = cbase + cn + cb.maxStack;
+								if (values.length < need) {
+									growStack(need);
+									stack = values;
+									nums = numValues;
+									tags = tagValues;
+								}
+								cargs = cb.needArgs ? slice(stack, nums, tags, argStart, n) : null;
+								for (i in given...cn) {
+									tags[cbase + i] = false;
+									if (!Lib.same(stack[cbase + i], u)) stack[cbase + i] = u;
+								}
+								top = need;
+								if (need > highTop) highTop = need;
+							} else {
+								cbase = saved;
+								var need = cbase + cn + cb.maxStack;
+								reserve(need);
+								var cs = values, cnums = numValues, ctags = tagValues;
+								cargs = cb.needArgs ? slice(stack, nums, tags, argStart, n) : null;
+								for (i in 0...given) {
+									if (tags[argStart + i]) {
+										ctags[cbase + i] = true;
+										cnums[cbase + i] = nums[argStart + i];
+									} else {
+										ctags[cbase + i] = false;
+										var av = stack[argStart + i];
+										if (!Lib.same(cs[cbase + i], av)) cs[cbase + i] = av;
+									}
+								}
+								for (i in given...cn) {
+									ctags[cbase + i] = false;
+									if (!Lib.same(cs[cbase + i], u)) cs[cbase + i] = u;
+								}
+								stack = cs;
+								nums = cnums;
+								tags = ctags;
+								top = need;
+								if (need > highTop) highTop = need;
+							}
+							var nf = frame(jfn, cc, stack, nums, tags, cbase, cself, target, cargs);
+							nf.savedTop = saved;
+							if (nf.caller != f) nf.caller = f;
+							f = nf;
+							activeDepth = f.depth;
+							c = cc;
+							b = cb;
+							code = cb.code;
+							consts = cb.consts;
+							numConsts = cb.numConsts;
+							L = cbase;
+							refs = cc.refs;
+							pc = 0;
+							sp = cbase + cn;
+							continue;
+						}
+					}
 					f.pc = pc;
 					f.sp = sp;
-					var n = code[pc++];
-					var fn:Dynamic = boxAt(stack, nums, tags, sp - n - 2), target:Dynamic = boxAt(stack, nums, tags, sp - n - 1);
-					var r = interpreted(fn) && fn == target && (fn : JsFunction).kind >= JsFunction.PLAIN && (fn : JsFunction).bits & JsObject.PROXY == 0 ? invoke(fn, u, stack, nums, tags, sp - n, n, target)
-						: Lib.construct(fn, slice(stack, nums, tags, sp - n, n), target);
+					var fn:Dynamic = boxAt(stack, nums, tags, argStart - 2), target:Dynamic = boxAt(stack, nums, tags, argStart - 1);
+					var r = interpreted(fn) && fn == target && (fn : JsFunction).kind >= JsFunction.PLAIN && (fn : JsFunction).bits & JsObject.PROXY == 0 ? invoke(fn, u, stack, nums, tags, argStart, n, target)
+						: Lib.construct(fn, slice(stack, nums, tags, argStart, n), target);
 					if (stack != f.S) {
 						stack = f.S;
 						nums = f.N;
 						tags = f.T;
 					}
-					sp = pushVal(stack, nums, tags, sp - n - 2, r);
+					sp = pushVal(stack, nums, tags, argStart - 2, r);
 				case Op.array_from:
 					var n = code[pc++];
 					sp -= n;
 					if (n == 0) {
-						var a = new JsArray(Builtins.ArrayProto);
-						a.nums = [];
-						stack[sp] = a;
+						stack[sp] = new JsArray(Builtins.ArrayProto, null, []);
 						tags[sp++] = false;
 					} else {
 						var allNum = true;
@@ -1520,11 +1779,10 @@ class Run {
 							break;
 						}
 						if (allNum) {
-							var a = new JsArray(Builtins.ArrayProto);
 							var an = new Array<Float>();
 							an.resize(n);
 							for (i in 0...n) an[i] = nums[sp + i];
-							a.nums = an;
+							var a = new JsArray(Builtins.ArrayProto, null, an);
 							a.length = n;
 							stack[sp] = a;
 							tags[sp++] = false;
@@ -1627,6 +1885,10 @@ class Run {
 				case Op.return_:
 					if (f == root) return boxAt(stack, nums, tags, sp - 1);
 					var rt = tags[sp - 1], rv = rt ? null : stack[sp - 1], rn = rt ? nums[sp - 1] : 0;
+					if (!Lib.same(f.newTarget, u) && !b.isDerivedClassConstructor && (rt || !Lib.isObject(rv))) {
+						rt = false;
+						rv = f.self;
+					}
 					top = f.savedTop;
 					depth = f.depth;
 					f = f.caller;
@@ -1652,6 +1914,7 @@ class Run {
 					return boxAt(stack, nums, tags, sp - 1);
 				case Op.return_undef:
 					if (f == root) return u;
+					var retVal:Dynamic = !Lib.same(f.newTarget, u) && !b.isDerivedClassConstructor ? f.self : u;
 					top = f.savedTop;
 					depth = f.depth;
 					f = f.caller;
@@ -1669,7 +1932,7 @@ class Run {
 					pc = f.pc;
 					sp = f.sp;
 					tags[sp] = false;
-					if (!Lib.same(stack[sp], u)) stack[sp] = u;
+					if (!Lib.same(stack[sp], retVal)) stack[sp] = retVal;
 					sp++;
 				case Op.check_ctor_return:
 					var isObj = !tags[sp - 1] && Lib.isObject(stack[sp - 1]);
@@ -1833,14 +2096,16 @@ class Run {
 						if (Std.isOfType(o, JsObject)) {
 							var obj:JsObject = cast o;
 							if (obj.bits & JsObject.PROXY == 0) {
-								if (obj.shape == site.shape) {
+								var s = obj.shape;
+								if (s == site.shape) {
 									storeVal(stack, nums, tags, sp - 1, obj.slots[site.slot]);
 									continue;
 								}
-								if (obj.shape == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
+								if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
 									storeVal(stack, nums, tags, sp - 1, site.protoHolder.slots[site.protoSlot]);
 									continue;
 								}
+								if (icGetFound(site, obj, s, stack, nums, tags, sp - 1, u)) continue;
 							}
 						}
 					}
@@ -1887,12 +2152,17 @@ class Run {
 						if (Std.isOfType(o, JsObject)) {
 							var obj:JsObject = cast o;
 							if (obj.bits & JsObject.PROXY == 0) {
-								if (obj.shape == site.shape) {
+								var s = obj.shape;
+								if (s == site.shape) {
 									sp = pushVal(stack, nums, tags, sp, obj.slots[site.slot]);
 									continue;
 								}
-								if (obj.shape == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
+								if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
 									sp = pushVal(stack, nums, tags, sp, site.protoHolder.slots[site.protoSlot]);
+									continue;
+								}
+								if (icGetFound(site, obj, s, stack, nums, tags, sp, u)) {
+									sp++;
 									continue;
 								}
 							}
@@ -1916,9 +2186,33 @@ class Run {
 						var o:Dynamic = stack[sp];
 						if (Std.isOfType(o, JsObject)) {
 							var obj:JsObject = cast o;
-							if (obj.shape == site.shape && obj.bits & JsObject.PROXY == 0) {
-								obj.slots[site.slot] = boxAt(stack, nums, tags, sp + 1);
-								continue;
+							if (obj.bits & JsObject.PROXY == 0) {
+								var s = obj.shape;
+								if (s == site.shape) {
+									obj.slots[site.slot] = boxAt(stack, nums, tags, sp + 1);
+									continue;
+								}
+								var fs = site.found;
+								var fi = 0, fl = fs.length, hit = false;
+								while (fi < fl) {
+									var fd = fs[fi++];
+									if (fd.shape == s) {
+										var fk = fd.kind;
+										if (fk == Sites.Found.SET) {
+											obj.slots[fd.slot] = boxAt(stack, nums, tags, sp + 1);
+											hit = true;
+										} else if (fk == Sites.Found.ADD && fd.epoch == Shapes.epoch && fd.proto == obj.proto && obj.bits & JsObject.NOT_EXTENSIBLE == 0) {
+											var pv = boxAt(stack, nums, tags, sp + 1);
+											if (obj.slots == null) obj.slots = [pv];
+											else obj.slots.push(pv);
+											obj.shape = fd.next;
+											if (obj.bits & JsObject.WATCHED != 0) Shapes.epoch++;
+											hit = true;
+										}
+										break;
+									}
+								}
+								if (hit) continue;
 							}
 						}
 					}
@@ -1932,20 +2226,32 @@ class Run {
 					}
 				case Op.get_array_el:
 					sp--;
-					if (tags[sp] && !tags[sp - 1] && Std.isOfType(stack[sp - 1], JsArray)) {
-						var a:JsArray = cast stack[sp - 1];
-						var fi = nums[sp];
-						var idx = Std.int(fi);
-						if (idx >= 0 && fi == idx) {
-							if (a.nums != null && idx < a.nums.length) {
-								tags[sp - 1] = true;
-								nums[sp - 1] = a.nums[idx];
-								continue;
+					if (!tags[sp - 1]) {
+						if (tags[sp] && Std.isOfType(stack[sp - 1], JsArray)) {
+							var a:JsArray = cast stack[sp - 1];
+							var fi = nums[sp];
+							var idx = Std.int(fi);
+							if (idx >= 0 && fi == idx) {
+								if (a.nums != null && idx < a.nums.length) {
+									tags[sp - 1] = true;
+									nums[sp - 1] = a.nums[idx];
+									continue;
+								}
+								if (a.nums == null && idx < a.items.length) {
+									var el = a.items[idx];
+									if (!Lib.same(el, Lib.hole)) {
+										storeVal(stack, nums, tags, sp - 1, el);
+										continue;
+									}
+								}
 							}
-							if (a.nums == null && idx < a.items.length) {
-								var el = a.items[idx];
-								if (!Lib.same(el, Lib.hole)) {
-									storeVal(stack, nums, tags, sp - 1, el);
+						} else if (!tags[sp] && Std.isOfType(stack[sp - 1], JsObject) && Std.isOfType(stack[sp], String)) {
+							var obj:JsObject = cast stack[sp - 1];
+							if (obj.bits & JsObject.PROXY == 0) {
+								var s = obj.shape;
+								var slot = s.slotOf(cast stack[sp]);
+								if (slot >= 0 && s.attrs[slot] & Attr.ACCESSOR == 0) {
+									storeVal(stack, nums, tags, sp - 1, obj.slots[slot]);
 									continue;
 								}
 							}
@@ -2007,25 +2313,50 @@ class Run {
 					sp = pushVal(stack, nums, tags, sp, av);
 				case Op.put_array_el:
 					sp -= 3;
-					if (tags[sp + 1] && !tags[sp] && Std.isOfType(stack[sp], JsArray)) {
-						var a:JsArray = cast stack[sp];
-						var fi = nums[sp + 1];
-						var idx = Std.int(fi);
-						if (idx >= 0 && fi == idx && a.shape == Shapes.array && a.extensible) {
-							if (a.nums != null && tags[sp + 2]) {
-								var nv = nums[sp + 2];
-								if (idx < a.nums.length) {
-									a.nums[idx] = nv;
+					if (!tags[sp]) {
+						if (tags[sp + 1] && Std.isOfType(stack[sp], JsArray)) {
+							var a:JsArray = cast stack[sp];
+							var fi = nums[sp + 1];
+							var idx = Std.int(fi);
+							if (idx >= 0 && fi == idx && a.shape == Shapes.array && a.extensible) {
+								if (a.nums != null) {
+									if (tags[sp + 2]) {
+										var nv = nums[sp + 2];
+										if (idx < a.nums.length) {
+											a.nums[idx] = nv;
+											continue;
+										}
+										if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+											a.nums.push(nv);
+											a.length = a.nums.length;
+											continue;
+										}
+									} else if (idx == 0 && a.nums.length == 0 && a.length == 0 && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+										a.items = [stack[sp + 2]];
+										a.length = 1;
+										continue;
+									}
+								} else {
+									if (idx < a.items.length && !Lib.same(a.items[idx], Lib.hole)) {
+										a.items[idx] = boxAt(stack, nums, tags, sp + 2);
+										continue;
+									}
+									if (idx == a.items.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+										a.items.push(boxAt(stack, nums, tags, sp + 2));
+										if (idx >= a.length) a.length = idx + 1;
+										continue;
+									}
+								}
+							}
+						} else if (!tags[sp + 1] && Std.isOfType(stack[sp], JsObject) && Std.isOfType(stack[sp + 1], String)) {
+							var obj:JsObject = cast stack[sp];
+							if (obj.form == Form.PLAIN && obj.bits & (JsObject.PROXY | JsObject.LOCKED) == 0) {
+								var s = obj.shape;
+								var slot = s.slotOf(cast stack[sp + 1]);
+								if (slot >= 0 && s.attrs[slot] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) == 0) {
+									obj.slots[slot] = boxAt(stack, nums, tags, sp + 2);
 									continue;
 								}
-								if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
-									a.nums.push(nv);
-									a.length = a.nums.length;
-									continue;
-								}
-							} else if (a.nums == null && idx < a.items.length && !Lib.same(a.items[idx], Lib.hole)) {
-								a.items[idx] = boxAt(stack, nums, tags, sp + 2);
-								continue;
 							}
 						}
 					}
@@ -2065,10 +2396,31 @@ class Run {
 						tags = f.T;
 					}
 				case Op.define_field:
-					f.pc = pc;
-					f.sp = sp;
+					var name:String = consts[code[pc++]];
 					sp--;
-					Lib.defineOwn(boxAt(stack, nums, tags, sp - 1), consts[code[pc++]], boxAt(stack, nums, tags, sp));
+					if (!tags[sp - 1] && Std.isOfType(stack[sp - 1], JsObject)) {
+						var obj:JsObject = cast stack[sp - 1];
+						if (obj.form == Form.PLAIN && obj.bits == 0 && !obj.shape.dict && obj.layout == null) {
+							var s = obj.shape;
+							var slot = s.keys.length == 0 ? -1 : s.slotOf(name);
+							if (slot < 0) {
+								var next = s.with(name, 0, Shapes.KEYS, false);
+								if (next != null) {
+									var dv = boxAt(stack, nums, tags, sp);
+									if (obj.slots == null) obj.slots = [dv];
+									else obj.slots.push(dv);
+									obj.shape = next;
+									continue;
+								}
+							} else if (s.attrs[slot] == 0) {
+								obj.slots[slot] = boxAt(stack, nums, tags, sp);
+								continue;
+							}
+						}
+					}
+					f.pc = pc;
+					f.sp = sp + 1;
+					Lib.defineOwn(boxAt(stack, nums, tags, sp - 1), name, boxAt(stack, nums, tags, sp));
 				case Op.set_name:
 					setName(boxAt(stack, nums, tags, sp - 1), consts[code[pc++]]);
 				case Op.set_name_computed:
@@ -3292,20 +3644,32 @@ class Run {
 				case Op.get_loc_array_el:
 					var al = L + code[pc], il = L + code[pc + 1];
 					pc += 2;
-					if (tags[il] && !tags[al] && Std.isOfType(stack[al], JsArray)) {
-						var a:JsArray = cast stack[al];
-						var fi = nums[il];
-						var idx = Std.int(fi);
-						if (idx >= 0 && fi == idx) {
-							if (a.nums != null && idx < a.nums.length) {
-								nums[sp] = a.nums[idx];
-								tags[sp++] = true;
-								continue;
+					if (!tags[al]) {
+						if (tags[il] && Std.isOfType(stack[al], JsArray)) {
+							var a:JsArray = cast stack[al];
+							var fi = nums[il];
+							var idx = Std.int(fi);
+							if (idx >= 0 && fi == idx) {
+								if (a.nums != null && idx < a.nums.length) {
+									nums[sp] = a.nums[idx];
+									tags[sp++] = true;
+									continue;
+								}
+								if (a.nums == null && idx < a.items.length) {
+									var el = a.items[idx];
+									if (!Lib.same(el, Lib.hole)) {
+										sp = pushVal(stack, nums, tags, sp, el);
+										continue;
+									}
+								}
 							}
-							if (a.nums == null && idx < a.items.length) {
-								var el = a.items[idx];
-								if (!Lib.same(el, Lib.hole)) {
-									sp = pushVal(stack, nums, tags, sp, el);
+						} else if (!tags[il] && Std.isOfType(stack[al], JsObject) && Std.isOfType(stack[il], String)) {
+							var obj:JsObject = cast stack[al];
+							if (obj.bits & JsObject.PROXY == 0) {
+								var s = obj.shape;
+								var slot = s.slotOf(cast stack[il]);
+								if (slot >= 0 && s.attrs[slot] & Attr.ACCESSOR == 0) {
+									sp = pushVal(stack, nums, tags, sp, obj.slots[slot]);
 									continue;
 								}
 							}
@@ -3362,12 +3726,17 @@ class Run {
 						if (Std.isOfType(o, JsObject)) {
 							var obj:JsObject = cast o;
 							if (obj.bits & JsObject.PROXY == 0) {
-								if (obj.shape == site.shape) {
+								var s = obj.shape;
+								if (s == site.shape) {
 									sp = pushVal(stack, nums, tags, sp, obj.slots[site.slot]);
 									continue;
 								}
-								if (obj.shape == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
+								if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
 									sp = pushVal(stack, nums, tags, sp, site.protoHolder.slots[site.protoSlot]);
+									continue;
+								}
+								if (icGetFound(site, obj, s, stack, nums, tags, sp, u)) {
+									sp++;
 									continue;
 								}
 							}
@@ -3415,12 +3784,17 @@ class Run {
 						var site:Sites.Site = cast raw;
 						var obj:JsObject = cast o;
 						if (obj.bits & JsObject.PROXY == 0) {
-							if (obj.shape == site.shape) {
+							var s = obj.shape;
+							if (s == site.shape) {
 								sp = pushVal(stack, nums, tags, sp, obj.slots[site.slot]);
 								continue;
 							}
-							if (obj.shape == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
+							if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
 								sp = pushVal(stack, nums, tags, sp, site.protoHolder.slots[site.protoSlot]);
+								continue;
+							}
+							if (icGetFound(site, obj, s, stack, nums, tags, sp, u)) {
+								sp++;
 								continue;
 							}
 						}

@@ -57,12 +57,12 @@ class JsObject {
 	// (a Form: zero, plain, for compiled code's typed instances too)
 	public var form = Form.PLAIN;
 
-	static inline var NOT_EXTENSIBLE = 1;
+	public static inline var NOT_EXTENSIBLE = 1;
 	// a typed class's prototype (helder.tools.tsc.lower): compiled code
 	// calls its methods directly, so changing it diverges
-	static inline var LOCKED = 2;
+	public static inline var LOCKED = 2;
 	// (a site's record found a property through it: Shapes.epoch)
-	static inline var WATCHED = 4;
+	public static inline var WATCHED = 4;
 	// (a proxy: Proxies, its traps)
 	public static inline var PROXY = 8;
 	// (an object type's instance whose layout no longer holds its properties: deopt)
@@ -155,15 +155,16 @@ class JsObject {
 
 	public function setOwn(k:String, v:Dynamic, attribute:Int = 0):Void {
 		if (locked) Seed.diverge("changeable", this, "a typed class's prototype (" + k + ")");
-		if (layout != null && layout.plain && layout.index.exists(k) && (attribute != 0 || Std.isOfType(v, Accessor))) {
-			Layout.deopt(this);
-			setOwn(k, v, attribute);
-			return;
-		}
-		if (layout != null && layout.index.exists(k)) {
+		var l = layout;
+		if (l != null && l.index.exists(k)) {
+			if (l.plain && (attribute != 0 || Std.isOfType(v, Accessor))) {
+				Layout.deopt(this);
+				setOwn(k, v, attribute);
+				return;
+			}
 			// (a typed class's field is a plain writable value: what its slot holds)
 			if (attribute & Attr.READONLY != 0 || Std.isOfType(v, Accessor)) Seed.diverge("a writable field", v, "property " + k);
-			layout.set(this, layout.index.get(k), v);
+			l.set(this, l.index.get(k), v);
 			var i = shape.slotOf(fieldAttr(k));
 			if (i >= 0) slots[i] = attribute;
 			else if (attribute != 0) add(fieldAttr(k), attribute, Attr.PRIVATE, Shapes.KEYS, true);
@@ -198,7 +199,6 @@ class JsObject {
 	// name not in the program's text, Shape.with)
 	public function add(k:String, v:Dynamic, a:Int, limit:Int, bounded:Bool):Void {
 		if (layout != null && shadowsMethod(k)) Seed.diverge("a field", v, "method " + k + " of a typed class's instance");
-		if (slots == null) slots = [];
 		if (shape.dict) shape.add(k, a);
 		else {
 			var next = shape.with(k, a, limit, bounded);
@@ -208,7 +208,8 @@ class JsObject {
 			}
 			else shape = next;
 		}
-		slots.push(v);
+		if (slots == null) slots = [v];
+		else slots.push(v);
 		changed();
 	}
 
@@ -353,14 +354,16 @@ class Layout {
 // get and put, push, pop, the iteration) read and write nums in place.
 class JsArray extends JsObject {
 	public var nums:Array<Float> = null;
-	@:isVar public var items(get, set):Array<Dynamic> = [];
+	@:isVar public var items(get, set):Array<Dynamic> = null;
 	public var length:Float = 0;
 	public var lengthWritable(default, null) = true;
 
-	public function new(proto:JsObject) {
+	public function new(proto:JsObject, ?initItems:Array<Dynamic>, ?initNums:Array<Float>) {
 		super(proto);
 		form = Form.ARRAY;
 		shape = Shapes.array;
+		if (initNums != null) this.nums = initNums;
+		else this.items = initItems != null ? initItems : [];
 	}
 
 	override public function tag():String return "Array";

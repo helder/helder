@@ -908,29 +908,19 @@ class ContentProcess {
 		var b = ~/<base\s[^>]*href=["']?([^"' >]+)/i;
 		if (b.match(html)) base = CssUrl.resolve(pageUrl, b.matched(1));
 
-		// Phase 1 (FCP critical path): fetch stylesheets in parallel (and discover @imports/fonts)
+		// Phase 1 (FCP critical path): fetch stylesheets in parallel while immediately
+		// starting script + modulepreload downloads so they overlap with CSS, parse, and FCP.
 		var scriptUrls:Array<String> = [];
 		var fontUrls:Array<String> = [];
+		var scriptPrefetchTask:Null<Task<Void>> = null;
 		ps.fontFallbackOf.clear();
 		ps.queuedFonts.clear();
 		if (pageUrl != "about:blank") {
 			setStage(ps, "prefetch", 0.35);
-			prefetchCriticalAsync(ps, html, base, gen, nocache, scriptUrls, fontUrls);
+			scriptPrefetchTask = prefetchCriticalAsync(ps, html, base, gen, nocache, scriptUrls, fontUrls);
 			if (gen != ps.loadGen) return;
-		}
-
-		// Start external script prefetch immediately so it overlaps with DOM parsing & FCP
-		// and enters NetworkService before first paint queues images/fonts.
-		var scriptPrefetchTask:Null<Task<Void>> = null;
-		if (pageUrl != "about:blank") {
 			for (u in fontUrls) {
 				if (!ps.cache.exists(u)) ps.queuedFonts.set(u, true);
-			}
-			if (ps.jsEnabled && scriptUrls.length > 0) {
-				scriptPrefetchTask = Async.launch(_ -> {
-					try prefetchBatchAsync(ps, scriptUrls, "Script", gen, nocache) catch (_:Dynamic) {}
-				});
-				ps.pendingImages.push(scriptPrefetchTask);
 			}
 		}
 
@@ -1109,8 +1099,9 @@ class ContentProcess {
 		}
 	}
 
-	// Parallel stylesheet + @import wave fetcher; collects font & script URLs without blocking FCP on images.
-	@:coroutine function prefetchCriticalAsync(ps:PageSlot, html:String, base:String, gen:Int, nocache:Bool, scriptUrls:Array<String>, fontUrls:Array<String>):Void {
+	// Parallel stylesheet + @import wave fetcher; starts script/modulepreload downloads immediately
+	// in parallel with CSS waves so they overlap with stylesheets, DOM parsing, and FCP.
+	@:coroutine function prefetchCriticalAsync(ps:PageSlot, html:String, base:String, gen:Int, nocache:Bool, scriptUrls:Array<String>, fontUrls:Array<String>):Null<Task<Void>> {
 		var seenSheets = new Map<String, Bool>();
 		var seenScripts = new Map<String, Bool>();
 		var seenFonts = new Map<String, Bool>();
@@ -1151,6 +1142,14 @@ class ContentProcess {
 			});
 		}
 
+		var scriptPrefetchTask:Null<Task<Void>> = null;
+		if (ps.jsEnabled && scriptUrls.length > 0) {
+			scriptPrefetchTask = Async.launch(_ -> {
+				try prefetchBatchAsync(ps, scriptUrls, "Script", gen, nocache) catch (_:Dynamic) {}
+			});
+			ps.pendingImages.push(scriptPrefetchTask);
+		}
+
 		// Scan inline <style> blocks for @font-face rules so fallback formats are suppressed
 		var styleRe = ~/<style\b[^>]*>([\s\S]*?)<\/style>/gi;
 		var spos = 0;
@@ -1170,7 +1169,7 @@ class ContentProcess {
 			var batch = wave.length > 16 ? wave.splice(0, 16) : wave.splice(0, wave.length);
 			totalSheets += batch.length;
 			var results = Async.all([for (u in batch) Async.launch(_ -> textAsync(ps, u, "Stylesheet", nocache))]);
-			if (gen != ps.loadGen) return;
+			if (gen != ps.loadGen) return scriptPrefetchTask;
 
 			for (i in 0...batch.length) {
 				var u = batch[i];
@@ -1188,6 +1187,7 @@ class ContentProcess {
 			}
 			if (wave.length > 0) yieldToUi();
 		}
+		return scriptPrefetchTask;
 	}
 
 	static function stripCssComments(css:String):String {

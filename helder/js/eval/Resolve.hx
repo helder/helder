@@ -55,12 +55,55 @@ class GlobalCache {
 	public function new(name:String) this.name = name;
 }
 
+private class ResolveScope {
+	public var fd:FunctionDef;
+	public var varMap:Map<String, Int>;
+	public var bodyLexMap:Map<String, Int>;
+	public var hasWith:Bool;
+	public function new(fd:FunctionDef, varMap:Map<String, Int>, bodyLexMap:Map<String, Int>, hasWith:Bool) {
+		this.fd = fd;
+		this.varMap = varMap;
+		this.bodyLexMap = bodyLexMap;
+		this.hasWith = hasWith;
+	}
+}
+
 class Resolve {
 	static inline var ARG = FunctionDef.ARG_OFFSET;
 	static final EMPTY_CONSTS = new haxe.ds.Vector<Dynamic>(0);
 	static final EMPTY_NUMS = new haxe.ds.Vector<Float>(0);
 	static final EMPTY_CLOSURE_VARS:Array<ClosureVar> = [];
 	static final globalCaches = new Map<String, GlobalCache>();
+
+	// Reusable scratch buffers (cleared/trimmed after Resolve.create)
+	static var bufA:Array<Int> = [];
+	static var bufB:Array<Int> = [];
+	static var constsBuf:Array<Dynamic> = [];
+	static var remapBuf:Array<Int> = [];
+	static var addrBuf:Array<Int> = [];
+	static var patchesBuf:Array<Int> = [];
+	static var atBuf:Array<Int> = [];
+	static var workBuf:Array<Int> = [];
+	static var gcMap:Map<String, Int> = new Map();
+	static var activeScopes:Array<ResolveScope> = [];
+	static var activeDepth = 0;
+
+	static function cleanupBuffers() {
+		for (i in 0...activeDepth) activeScopes[i] = null;
+		activeDepth = 0;
+		if (bufA.length > 8192) bufA = [] else bufA.resize(0);
+		if (bufB.length > 8192) bufB = [] else bufB.resize(0);
+		if (constsBuf.length > 2048) constsBuf = [] else {
+			for (i in 0...constsBuf.length) constsBuf[i] = null;
+			constsBuf.resize(0);
+		}
+		if (remapBuf.length > 2048) remapBuf = [] else remapBuf.resize(0);
+		if (addrBuf.length > 2048) addrBuf = [] else addrBuf.resize(0);
+		if (patchesBuf.length > 2048) patchesBuf = [] else patchesBuf.resize(0);
+		if (atBuf.length > 8192) atBuf = [] else atBuf.resize(0);
+		if (workBuf.length > 2048) workBuf = [] else workBuf.resize(0);
+		gcMap.clear();
+	}
 
 	static function globalCache(name:String):GlobalCache {
 		var gc = globalCaches.get(name);
@@ -90,8 +133,13 @@ class Resolve {
 	public static var parsed:Null<Source->Void> = null;
 
 	public static function create(fd:FunctionDef, src:String):Code {
+		activeDepth = 0;
 		var text = new Source(src, fd.url);
-		var c = build(fd, src, text);
+		var c = try build(fd, src, text) catch (e:Dynamic) {
+			cleanupBuffers();
+			throw e;
+		}
+		cleanupBuffers();
 		if (parsed != null) parsed(text);
 		return c;
 	}
@@ -100,8 +148,13 @@ class Resolve {
 		// the scopes' chains again, with every variable now known
 		for (s in fd.scopes) s.first = -1;
 		if (fd.hasParameterExpressions) fd.scopes[FunctionDef.ARG_SCOPE_INDEX].first = FunctionDef.ARG_SCOPE_END;
+		var hasWith = false;
+		var bodySc = fd.bodyScope;
+		var bodyCount = 0;
 		for (idx in 0...fd.vars.length) {
 			var vd = fd.vars[idx];
+			if (vd.name == Emitter.WITH) hasWith = true;
+			if (vd.scopeLevel == bodySc) bodyCount++;
 			vd.scopeNext = fd.scopes[vd.scopeLevel].first;
 			fd.scopes[vd.scopeLevel].first = idx;
 		}
@@ -110,6 +163,26 @@ class Resolve {
 			if (sd.first < 0) sd.first = fd.scopes[sd.parent].first;
 		}
 		for (vd in fd.vars) if (vd.scopeNext < 0 && vd.scopeLevel > 1) vd.scopeNext = fd.scopes[fd.scopes[vd.scopeLevel].parent].first;
+
+		var rs:ResolveScope = null;
+		if (fd.vars.length + fd.args.length >= 16) {
+			var varMap = new Map<String, Int>();
+			for (i in 0...fd.args.length) {
+				var an = fd.args[i].name;
+				if (an != null) varMap.set(an, i | ARG);
+			}
+			var bodyLexMap:Map<String, Int> = null;
+			var useBodyMap = !hasWith && bodySc > 0 && bodyCount >= 8 && fd.scopes[bodySc].parent == 0;
+			if (useBodyMap) bodyLexMap = new Map<String, Int>();
+			for (i in 0...fd.vars.length) {
+				var vd = fd.vars[i];
+				if (vd.scopeLevel == 0) varMap.set(vd.name, i);
+				else if (useBodyMap && vd.scopeLevel == bodySc) bodyLexMap.set(vd.name, i);
+			}
+			rs = new ResolveScope(fd, varMap, bodyLexMap, hasWith);
+		}
+		if (activeDepth == activeScopes.length) activeScopes.push(rs) else activeScopes[activeDepth] = rs;
+		activeDepth++;
 
 		// (a direct eval: its closure variables first, ordered by scope, before any other lookup)
 		if (fd.hasEvalCall) evalVariables(fd);
@@ -145,8 +218,8 @@ class Resolve {
 		var hasRestOrInit = labels(fd);
 
 		var c = new Code();
-		c.code = haxe.ds.Vector.fromArrayCopy(fd.code);
-		c.consts = fd.consts.length == 0 ? EMPTY_CONSTS : haxe.ds.Vector.fromArrayCopy(fd.consts);
+		c.code = haxe.ds.Vector.fromArrayCopy(bufB);
+		c.consts = constsBuf.length == 0 ? EMPTY_CONSTS : haxe.ds.Vector.fromArrayCopy(constsBuf);
 		c.numConsts = fd.numConsts.length == 0 ? EMPTY_NUMS : haxe.ds.Vector.fromArrayCopy(fd.numConsts);
 		c.argCount = fd.args.length;
 		c.localCount = fd.args.length + fd.vars.length;
@@ -154,7 +227,7 @@ class Resolve {
 		c.closureVars = fd.closureVars.length == 0 ? EMPTY_CLOSURE_VARS : fd.closureVars;
 		c.name = fd.funcName;
 		c.funcKind = fd.funcKind;
-		c.maxStack = depth(fd.code, fd.consts);
+		c.maxStack = depth(bufB, constsBuf);
 		// (an arguments object, a rest parameter, a derived default constructor: the arguments as given)
 		c.needArgs = fd.argumentsVarIdx >= 0 || hasRestOrInit;
 		c.strict = fd.strict;
@@ -185,14 +258,32 @@ class Resolve {
 			c.sourceStart = fd.sourceStart;
 			c.sourceEnd = fd.sourceEnd;
 		}
+		activeScopes[--activeDepth] = null;
 		return c;
 	}
 
 	// ---- variables
 
 	static function addVar(fd:FunctionDef, name:String):Int {
+		var idx = fd.vars.length;
 		fd.vars.push(new VarDef(name));
-		return fd.vars.length - 1;
+		var d = activeDepth;
+		while (d-- > 0) {
+			var rs = activeScopes[d];
+			if (rs != null && rs.fd == fd) {
+				if (rs.varMap != null) rs.varMap.set(name, idx);
+				break;
+			}
+		}
+		return idx;
+	}
+
+	static inline function findVarFast(fd:FunctionDef, rs:ResolveScope, name:String):Int {
+		if (rs != null && rs.varMap != null) {
+			var r = rs.varMap.get(name);
+			return r != null ? r : -1;
+		}
+		return findVar(fd, name);
 	}
 
 	static function findVar(fd:FunctionDef, name:String):Int {
@@ -336,9 +427,29 @@ class Resolve {
 		inline function test(isWith:Bool) objectTest(s, out, isRef ? Op.scope_get_ref : op, nameIdx, isWith);
 		inline function undefThis() if (isRef) out.push(Op.undefined);
 		// this function's scopes, from the one the name is used in
+		var curDepth = activeDepth - 1;
+		var srs = activeScopes[curDepth];
+		var sBodyMap = srs != null ? srs.bodyLexMap : null;
+		var sBodySc = s.bodyScope;
 		var varIdx = -1, idx = s.scopes[scopeLevel].first;
 		while (idx >= 0) {
 			var vd = s.vars[idx];
+			if (srs != null && !srs.hasWith) {
+				if (vd.scopeLevel == 0) {
+					idx = -1;
+					break;
+				}
+				if (sBodyMap != null && vd.scopeLevel == sBodySc) {
+					var bi = sBodyMap.get(name);
+					if (bi != null) {
+						vd = s.vars[bi];
+						if (op == Op.scope_put_var && vd.isConst) return readOnly();
+						varIdx = bi;
+					}
+					idx = -1;
+					break;
+				}
+			}
 			if (vd.name == name) {
 				if (op == Op.scope_put_var && vd.isConst) return readOnly();
 				varIdx = idx;
@@ -353,7 +464,7 @@ class Resolve {
 		var argScope = idx == FunctionDef.ARG_SCOPE_END;
 		if (varIdx < 0) {
 			// (from the parameters' scope the body's variables are not seen)
-			if (!argScope) varIdx = findVar(s, name);
+			if (!argScope) varIdx = findVarFast(s, srs, name);
 			if (varIdx < 0 && pseudo) varIdx = pseudoVar(s, name);
 			if (varIdx < 0 && name == "arguments" && s.hasArgumentsBinding) varIdx = argumentsVar(s);
 			if (varIdx < 0 && s.isFuncExpr && name == s.funcName) varIdx = funcVar(s, name);
@@ -395,9 +506,29 @@ class Resolve {
 		while (fd.parent != null) {
 			scopeLevel = fd.parentScopeLevel;
 			fd = fd.parent;
+			curDepth--;
+			var frs = curDepth >= 0 ? activeScopes[curDepth] : null;
+			var fBodyMap = frs != null ? frs.bodyLexMap : null;
+			var fBodySc = fd.bodyScope;
 			idx = fd.scopes[scopeLevel].first;
 			while (idx >= 0) {
 				var vd = fd.vars[idx];
+				if (frs != null && !frs.hasWith) {
+					if (vd.scopeLevel == 0) {
+						idx = -1;
+						break;
+					}
+					if (fBodyMap != null && vd.scopeLevel == fBodySc) {
+						var bi = fBodyMap.get(name);
+						if (bi != null) {
+							vd = fd.vars[bi];
+							if (op == Op.scope_put_var && vd.isConst) return readOnly();
+							varIdx = bi;
+						}
+						idx = -1;
+						break;
+					}
+				}
 				if (vd.name == name) {
 					if (op == Op.scope_put_var && vd.isConst) return readOnly();
 					varIdx = idx;
@@ -411,7 +542,7 @@ class Resolve {
 				idx = vd.scopeNext;
 			}
 			argScope = idx == FunctionDef.ARG_SCOPE_END;
-			if (varIdx < 0 && !argScope) varIdx = findVar(fd, name);
+			if (varIdx < 0 && !argScope) varIdx = findVarFast(fd, frs, name);
 			if (varIdx < 0 && pseudo) varIdx = pseudoVar(fd, name);
 			if (varIdx < 0 && name == "arguments" && fd.hasArgumentsBinding) varIdx = argumentsVar(fd);
 			if (varIdx < 0 && fd.isFuncExpr && fd.funcName == name) varIdx = funcVar(fd, name);
@@ -743,7 +874,8 @@ class Resolve {
 	}
 
 	static function variables(s:FunctionDef) {
-		var code = s.code, out:Array<Int> = [];
+		var code = s.code, out = bufA;
+		out.resize(0);
 		var pos = 0, n = code.length;
 		while (pos < n) {
 			var op = code[pos], next = pos + 1 + Op.SIZE[op];
@@ -814,14 +946,16 @@ class Resolve {
 			}
 			pos = next;
 		}
-		s.code = out;
+		s.code = null;
 	}
 
 	// ---- labels, and what a function starts with
 
 	static function labels(s:FunctionDef):Bool {
-		var code = s.code, out:Array<Int> = [];
-		var newConsts:Array<Dynamic> = [];
+		var out = bufB;
+		out.resize(0);
+		var newConsts = constsBuf;
+		newConsts.resize(0);
 		// a function's own variables and arguments that closures capture: in cells from the start
 		for (i in 0...s.args.length) if (s.args[i].isCaptured) {
 			out.push(Op.new_cell);
@@ -863,10 +997,13 @@ class Resolve {
 		special(s.varObjectIdx, Special.VAR_OBJECT);
 
 		fuse(s);
-		code = s.code;
+		var code = bufA;
 		var oldConsts = s.consts;
-		var remap:Array<Int> = [for (_ in 0...oldConsts.length) -1];
-		var gcMap:Map<String, Int> = null;
+		var ocLen = oldConsts.length;
+		if (remapBuf.length < ocLen) remapBuf.resize(ocLen);
+		for (i in 0...ocLen) remapBuf[i] = -1;
+		var remap = remapBuf;
+		var gcMapUsed = false;
 		inline function keepConst(oi:Int):Int {
 			var ni = remap[oi];
 			if (ni < 0) {
@@ -877,18 +1014,22 @@ class Resolve {
 			return ni;
 		}
 		inline function addGlobalCache(name:String):Int {
-			if (gcMap == null) gcMap = new Map();
-			var ni = gcMap.get(name);
+			var ni = gcMapUsed ? gcMap.get(name) : null;
 			if (ni == null) {
 				ni = newConsts.length;
 				newConsts.push(globalCache(name));
 				gcMap.set(name, ni);
+				gcMapUsed = true;
 			}
 			return ni;
 		}
-		var addr:Array<Int> = [for (_ in 0...s.labels.length) -1];
+		var labLen = s.labels.length;
+		if (addrBuf.length < labLen) addrBuf.resize(labLen);
+		for (i in 0...labLen) addrBuf[i] = -1;
+		var addr = addrBuf;
 		// (where a jump's operand is, and the label it names)
-		var patches:Array<Int> = [];
+		var patches = patchesBuf;
+		patches.resize(0);
 		var hasRestOrInit = false;
 		var pos = 0, n = code.length;
 		while (pos < n) {
@@ -1007,18 +1148,19 @@ class Resolve {
 			}
 		}
 		if (s.module != null) for (g in s.globalVars) if (g.funcPoolIdx >= 0) g.funcPoolIdx = keepConst(g.funcPoolIdx);
-		s.consts = newConsts;
-		s.code = out;
+		if (gcMapUsed) gcMap.clear();
+		s.consts = null;
 		return hasRestOrInit;
 	}
 
 	// Peephole fusion: strip dead keep-then-drop around assignments, unbox numeric
 	// constants to push_num, fuse compare+branch, and combine common local/field/array idioms.
-	static final COMPARE = [Op.lt, Op.lte, Op.gt, Op.gte, Op.strict_eq, Op.strict_neq];
-
 	static function fuse(s:FunctionDef) {
 		// Pass 1: push_const(Float) -> push_num, strip dup/insert2/insert3 + put + drop, fuse compare + branch
-		var code = s.code, p1:Array<Int> = [], pos = 0, n = code.length;
+		// (uses patchesBuf for p1 since bufB already holds the prologue written by labels())
+		var code = bufA, p1 = patchesBuf;
+		p1.resize(0);
+		var pos = 0, n = code.length;
 		while (pos < n) {
 			var op = code[pos], next = pos + 1 + Op.SIZE[op];
 			if (op == Op.push_const) {
@@ -1047,7 +1189,15 @@ class Resolve {
 				pos += 3;
 				continue;
 			}
-			var kind = COMPARE.indexOf(op);
+			var kind = switch op {
+				case Op.lt: 0;
+				case Op.lte: 1;
+				case Op.gt: 2;
+				case Op.gte: 3;
+				case Op.strict_eq: 4;
+				case Op.strict_neq: 5;
+				case _: -1;
+			};
 			if (kind >= 0 && next < n && (code[next] == Op.if_false || code[next] == Op.if_true)) {
 				p1.push(Op.cmp_jump);
 				p1.push(kind);
@@ -1060,7 +1210,8 @@ class Resolve {
 			pos = next;
 		}
 		// Pass 2: fuse local, closure-ref, field, and array superinstructions
-		var out:Array<Int> = [];
+		var out = bufA;
+		out.resize(0);
 		pos = 0;
 		n = p1.length;
 		while (pos < n) {
@@ -1177,16 +1328,21 @@ class Resolve {
 			for (i in pos...next) out.push(p1[i]);
 			pos = next;
 		}
-		s.code = out;
 	}
 
 	// ---- the stack a frame needs, after QuickJS's compute_stack_size: the
 	// deepest its operand stack gets on any path (a frame's room is reserved
 	// when it is entered, so a call it makes starts past it)
 	public static function depth(code:Array<Int>, consts:Array<Dynamic>):Int {
-		var at:Array<Int> = [for (_ in 0...code.length + 1) -1], work = [0], max = 0;
+		var need = code.length + 1;
+		if (atBuf.length < need) atBuf.resize(need);
+		for (i in 0...need) atBuf[i] = -1;
+		var at = atBuf, work = workBuf;
+		work.resize(0);
+		work.push(0);
+		var max = 0;
 		at[0] = 0;
-		inline function reach(pc:Int, d:Int) if (pc < at.length && at[pc] < d) {
+		inline function reach(pc:Int, d:Int) if (pc < need && at[pc] < d) {
 			at[pc] = d;
 			work.push(pc);
 		}

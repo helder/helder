@@ -25,13 +25,23 @@ class Arm64 {
 	public static inline var SP = 31;
 	public static inline var XZR = 31;
 
-	// SIMD/FP double registers (D0..D7 caller-saved)
+	// SIMD/FP double registers (D0..D7 caller-saved, D8..D15 callee-saved per AAPCS64)
 	public static inline var D0 = 0;
 	public static inline var D1 = 1;
 	public static inline var D2 = 2;
 	public static inline var D3 = 3;
 	public static inline var D4 = 4;
 	public static inline var D5 = 5;
+	public static inline var D6 = 6;
+	public static inline var D7 = 7;
+	public static inline var D8 = 8;
+	public static inline var D9 = 9;
+	public static inline var D10 = 10;
+	public static inline var D11 = 11;
+	public static inline var D12 = 12;
+	public static inline var D13 = 13;
+	public static inline var D14 = 14;
+	public static inline var D15 = 15;
 
 	// ARM64 condition codes (for IEEE-754 fcmp, MI=<, LS=<=, GT=>, GE=>=, EQ===, NE=!= are NaN-exact!)
 	public static inline var COND_EQ = 0x0;
@@ -54,7 +64,7 @@ class Arm64 {
 	public var failed = false;
 
 	final labelPos:Array<Int> = [];
-	final fixups:Array<{at:Int, label:Int, kind:Int}> = []; // kind: 0 = B (imm26), 1 = B.cond/CBZ/CBNZ (imm19)
+	final fixups:Array<{at:Int, label:Int, kind:Int}> = []; // kind: 0 = B (imm26), 1 = B.cond/CBZ/CBNZ (imm19), 2 = TBZ/TBNZ (imm14)
 
 	public function new() {}
 
@@ -88,13 +98,20 @@ class Arm64 {
 					return null;
 				}
 				code[f.at] = (code[f.at] & 0xFC000000) | (delta & 0x03FFFFFF);
-			} else {
+			} else if (f.kind == 1) {
 				// B.cond / CBZ / CBNZ imm19: signed 19-bit instruction offset at bits [23:5]
 				if (delta < -(1 << 18) || delta >= (1 << 18)) {
 					failed = true;
 					return null;
 				}
 				code[f.at] = (code[f.at] & 0xFF00001F) | ((delta & 0x7FFFF) << 5);
+			} else {
+				// TBZ / TBNZ imm14: signed 14-bit instruction offset at bits [18:5]
+				if (delta < -(1 << 13) || delta >= (1 << 13)) {
+					failed = true;
+					return null;
+				}
+				code[f.at] = (code[f.at] & 0xFFF8001F) | ((delta & 0x3FFF) << 5);
 			}
 		}
 		return failed ? null : code;
@@ -140,6 +157,26 @@ class Arm64 {
 		}
 		var imm7 = (imm >> 3) & 0x7F;
 		emit(0xA8C00000 | (imm7 << 15) | ((rt2 & 31) << 10) | (SP << 5) | (rt1 & 31));
+	}
+
+	// STP Dt1, Dt2, [SP, #imm] (64-bit FP pair signed offset)
+	public function stpDOff(dt1:Int, dt2:Int, imm:Int):Void {
+		if ((imm & 7) != 0 || imm < -512 || imm > 504) {
+			failed = true;
+			return;
+		}
+		var imm7 = (imm >> 3) & 0x7F;
+		emit(0x6D000000 | (imm7 << 15) | ((dt2 & 31) << 10) | (SP << 5) | (dt1 & 31));
+	}
+
+	// LDP Dt1, Dt2, [SP, #imm] (64-bit FP pair signed offset)
+	public function ldpDOff(dt1:Int, dt2:Int, imm:Int):Void {
+		if ((imm & 7) != 0 || imm < -512 || imm > 504) {
+			failed = true;
+			return;
+		}
+		var imm7 = (imm >> 3) & 0x7F;
+		emit(0x6D400000 | (imm7 << 15) | ((dt2 & 31) << 10) | (SP << 5) | (dt1 & 31));
 	}
 
 	// RET (x30)
@@ -211,6 +248,40 @@ class Arm64 {
 			return;
 		}
 		emit(0xF100001F | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5));
+	}
+
+	// EOR Xd, Xn, Xm (64-bit bitwise XOR)
+	public function eorX(rd:Int, rn:Int, rm:Int):Void {
+		emit(0xCA000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// ORR Xd, Xn, Xm, LSL #lsl (64-bit bitwise OR with shifted register)
+	public function orrXShift(rd:Int, rn:Int, rm:Int, lsl:Int):Void {
+		if (lsl < 0 || lsl > 63) {
+			failed = true;
+			return;
+		}
+		emit(0xAA000000 | ((rm & 31) << 16) | ((lsl & 63) << 10) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// ORR Xd, Xn, #(1 << bit) (64-bit logical immediate setting a single bit)
+	public function orrXBit(rd:Int, rn:Int, bit:Int):Void {
+		if (bit < 0 || bit > 63) {
+			failed = true;
+			return;
+		}
+		var immr = (64 - bit) & 63;
+		emit(0xB2400000 | (immr << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// AND Xd, Xn, #~(1 << bit) (64-bit logical immediate clearing a single bit)
+	public function andXClearBit(rd:Int, rn:Int, bit:Int):Void {
+		if (bit < 0 || bit > 63) {
+			failed = true;
+			return;
+		}
+		var immr = 63 - bit;
+		emit(0x9240F800 | (immr << 16) | ((rn & 31) << 5) | (rd & 31));
 	}
 
 	// 32-bit bitwise ops on W registers (for JS ToInt32 / ToUint32!)
@@ -329,6 +400,26 @@ class Arm64 {
 		emit(0x1E60C000 | ((dn & 31) << 5) | (dd & 31));
 	}
 
+	// FMOV Dd, Dn
+	public function fmovD(dd:Int, dn:Int):Void {
+		emit(0x1E604000 | ((dn & 31) << 5) | (dd & 31));
+	}
+
+	// FMOV Xd, Dn (copy raw 64-bit IEEE-754 bits to GP register)
+	public function fmovXFromD(rd:Int, dn:Int):Void {
+		emit(0x9E660000 | ((dn & 31) << 5) | (rd & 31));
+	}
+
+	// FRINTZ Dd, Dn (round toward zero)
+	public function frintz(dd:Int, dn:Int):Void {
+		emit(0x1E65C000 | ((dn & 31) << 5) | (dd & 31));
+	}
+
+	// FMSUB Dd, Dn, Dm, Da (Dd = Da - Dn * Dm, single rounding)
+	public function fmsub(dd:Int, dn:Int, dm:Int, da:Int):Void {
+		emit(0x1F408000 | ((dm & 31) << 16) | ((da & 31) << 10) | ((dn & 31) << 5) | (dd & 31));
+	}
+
 	// FCMP Dn, Dm
 	public function fcmp(dn:Int, dm:Int):Void {
 		emit(0x1E602000 | ((dm & 31) << 16) | ((dn & 31) << 5));
@@ -392,5 +483,25 @@ class Arm64 {
 	public function cbnzW(rt:Int, label:Int):Void {
 		fixups.push({at: code.length, label: label, kind: 1});
 		emit(0x35000000 | (rt & 31));
+	}
+
+	// TBZ Xt, #bit, label
+	public function tbzX(rt:Int, bit:Int, label:Int):Void {
+		if (bit < 0 || bit > 63) {
+			failed = true;
+			return;
+		}
+		fixups.push({at: code.length, label: label, kind: 2});
+		emit(0x36000000 | (((bit >> 5) & 1) << 31) | ((bit & 31) << 19) | (rt & 31));
+	}
+
+	// TBNZ Xt, #bit, label
+	public function tbnzX(rt:Int, bit:Int, label:Int):Void {
+		if (bit < 0 || bit > 63) {
+			failed = true;
+			return;
+		}
+		fixups.push({at: code.length, label: label, kind: 2});
+		emit(0x37000000 | (((bit >> 5) & 1) << 31) | ((bit & 31) << 19) | (rt & 31));
 	}
 }

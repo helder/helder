@@ -90,9 +90,26 @@ class Lib {
 		return null;
 	}
 
+	// (hooks set by helder.js.eval.Run when the interpreter is linked: keeps eval tree-shakeable)
+	public static var runCode:(JsFunction, Dynamic, Array<Dynamic>, Dynamic) -> Dynamic = null;
+	public static var runCodeFixed:(JsFunction, Dynamic, Int, Dynamic, Dynamic, Dynamic) -> Dynamic = null;
+
 	public static function protoFrom(newTarget:Dynamic, fallback:JsObject):JsObject {
 		if (!isObject(newTarget)) return fallback;
-		var p = get(newTarget, "prototype");
+		var obj:JsObject = cast newTarget;
+		if (obj.bits & JsObject.PROXY == 0) {
+			var s = obj.shape;
+			if (s.keys.length > 0 && s.keys[0] == "prototype" && s.attrs[0] & Attr.ACCESSOR == 0) {
+				var p = obj.slots[0];
+				return isObject(p) ? p : fallback;
+			}
+			var i = s.slotOf("prototype");
+			if (i >= 0 && s.attrs[i] & Attr.ACCESSOR == 0) {
+				var p = obj.slots[i];
+				return isObject(p) ? p : fallback;
+			}
+		}
+		var p = getKey(newTarget, "prototype", newTarget);
 		return isObject(p) ? p : fallback;
 	}
 
@@ -328,14 +345,23 @@ class Lib {
 			var i = index(name);
 			if (i >= 0 && i < Indexed.length(obj)) return refuse(strict, "Index property setter is not supported");
 		}
-		if (obj.hasOwn(name)) {
-			var current = obj.getOwn(name);
-			if (Std.isOfType(current, Accessor)) {
-				var acc:Accessor = current;
+		var slot = obj.shape.slotOf(name);
+		if (slot >= 0) {
+			var a = obj.shape.attrs[slot];
+			if (a & Attr.ACCESSOR != 0) {
+				var acc:Accessor = obj.slots[slot];
 				if (acc.setter == null) return refuse(strict, readOnlyText(name, obj));
 				call(acc.setter, receiver, [v]);
 				return true;
 			}
+			if (a & (Attr.READONLY | Attr.FROZEN) != 0) return refuse(strict, readOnlyText(name, obj));
+			if (!same(receiver, obj)) return setOn(receiver, name, v, strict);
+			if (obj.locked) Seed.diverge("changeable", obj, "a typed class's prototype (" + name + ")");
+			if (obj == Builtins.ArrayProto) Builtins.arrayProtoChanged(name);
+			obj.slots[slot] = v;
+			return true;
+		}
+		if (obj.layout != null && obj.layout.index.exists(name)) {
 			if (obj.attr(name) & (Attr.READONLY | Attr.FROZEN) != 0) return refuse(strict, readOnlyText(name, obj));
 			if (!same(receiver, obj)) return setOn(receiver, name, v, strict);
 			obj.writeOwn(name, v);
@@ -406,10 +432,15 @@ class Lib {
 	// (an inherited accessor or read-only data property that governs a write; null when a plain write may proceed)
 	public static function inherited(obj:JsObject, name:String):Dynamic {
 		while (obj != null) {
-			if (obj.hasOwn(name)) {
-				var v = obj.getOwn(name);
-				if (Std.isOfType(v, Accessor)) return v;
-				return obj.attr(name) & Attr.READONLY != 0 ? v : null;
+			var slot = obj.shape.slotOf(name);
+			if (slot >= 0) {
+				var a = obj.shape.attrs[slot];
+				if (a & Attr.ACCESSOR != 0) return obj.slots[slot];
+				return a & Attr.READONLY != 0 ? obj.slots[slot] : null;
+			}
+			if (obj.layout != null) {
+				var i = obj.layout.index.get(name);
+				if (i != null) return obj.attr(name) & Attr.READONLY != 0 ? obj.layout.get(obj, i) : null;
 			}
 			obj = obj.proto;
 		}
@@ -585,6 +616,7 @@ class Lib {
 	public static function call(f:Dynamic, thisArg:Dynamic, args:Array<Dynamic>):Dynamic {
 		if (!Std.isOfType(f, JsFunction)) return error("TypeError", describe(f) + " is not a function");
 		var fn:JsFunction = f;
+		if (fn.code != null) return runCode(fn, thisArg, args, undef());
 		if (fn.native != null) return fn.native(thisArg, args, undef());
 		if (fn.kind >= JsFunction.BASE) return error("TypeError", "Class constructor " + fn.name + " cannot be invoked without 'new'");
 		if (!fn.rest) switch fn.arity {
@@ -600,10 +632,13 @@ class Lib {
 		return Reflect.callMethod(null, fn.impl, passed);
 	}
 
-	// a call of up to three arguments: no list where the function is compiled code or a fixed built-in
+	// a call of up to three arguments: no list where the function is compiled code, interpreted or a fixed built-in
 	public static function call0(f:Dynamic, thisArg:Dynamic):Dynamic {
 		var fn:JsFunction = Std.isOfType(f, JsFunction) ? f : null;
-		if (fn != null && fn.fixed != null) return fn.fixed(thisArg, undef(), undef(), undef());
+		if (fn != null) {
+			if (fn.code != null) return runCodeFixed(fn, thisArg, 0, undef(), undef(), undef());
+			if (fn.fixed != null) return fn.fixed(thisArg, undef(), undef(), undef());
+		}
 		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4) return call(f, thisArg, []);
 		return switch fn.arity {
 			case 0: fn.impl0(thisArg);
@@ -616,7 +651,10 @@ class Lib {
 
 	public static function call1(f:Dynamic, thisArg:Dynamic, a:Dynamic):Dynamic {
 		var fn:JsFunction = Std.isOfType(f, JsFunction) ? f : null;
-		if (fn != null && fn.fixed != null) return fn.fixed(thisArg, a, undef(), undef());
+		if (fn != null) {
+			if (fn.code != null) return runCodeFixed(fn, thisArg, 1, a, undef(), undef());
+			if (fn.fixed != null) return fn.fixed(thisArg, a, undef(), undef());
+		}
 		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4) return call(f, thisArg, [a]);
 		return switch fn.arity {
 			case 0: fn.impl0(thisArg);
@@ -629,7 +667,10 @@ class Lib {
 
 	public static function call2(f:Dynamic, thisArg:Dynamic, a:Dynamic, b:Dynamic):Dynamic {
 		var fn:JsFunction = Std.isOfType(f, JsFunction) ? f : null;
-		if (fn != null && fn.fixed != null) return fn.fixed(thisArg, a, b, undef());
+		if (fn != null) {
+			if (fn.code != null) return runCodeFixed(fn, thisArg, 2, a, b, undef());
+			if (fn.fixed != null) return fn.fixed(thisArg, a, b, undef());
+		}
 		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4) return call(f, thisArg, [a, b]);
 		return switch fn.arity {
 			case 0: fn.impl0(thisArg);
@@ -642,7 +683,10 @@ class Lib {
 
 	public static function call3(f:Dynamic, thisArg:Dynamic, a:Dynamic, b:Dynamic, c:Dynamic):Dynamic {
 		var fn:JsFunction = Std.isOfType(f, JsFunction) ? f : null;
-		if (fn != null && fn.fixed != null) return fn.fixed(thisArg, a, b, c);
+		if (fn != null) {
+			if (fn.code != null) return runCodeFixed(fn, thisArg, 3, a, b, c);
+			if (fn.fixed != null) return fn.fixed(thisArg, a, b, c);
+		}
 		if (fn == null || fn.native != null || fn.kind >= JsFunction.BASE || fn.rest || fn.arity > 4) return call(f, thisArg, [a, b, c]);
 		return switch fn.arity {
 			case 0: fn.impl0(thisArg);
@@ -669,6 +713,7 @@ class Lib {
 		if (!isConstructor(f)) return error("TypeError", describe(f) + " is not a constructor");
 		if (!isConstructor(newTarget)) return error("TypeError", "newTarget is not a constructor");
 		var fn:JsFunction = f;
+		if (fn.code != null) return runCode(fn, undef(), args, newTarget);
 		if (fn.native != null) return fn.native(undef(), args, newTarget);
 		var passed = positional(fn, args, fn.kind == JsFunction.PLAIN ? 1 : 2);
 		switch (fn.kind) {
@@ -945,8 +990,7 @@ class Lib {
 
 	// Arrays, objects and iteration.
 	public static function array(items:Array<Dynamic>):Dynamic {
-		var a = new JsArray(Builtins.ArrayProto);
-		a.items = items;
+		var a = new JsArray(Builtins.ArrayProto, items);
 		a.length = items.length;
 		return a;
 	}

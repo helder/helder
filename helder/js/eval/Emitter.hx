@@ -48,6 +48,12 @@ class LValue {
 	}
 }
 
+private class EmitterVarCache {
+	public var var0Map:Map<String, Int> = new Map();
+	public var bodyLexMap:Map<String, Int> = new Map();
+	public function new() {}
+}
+
 class Emitter extends Lexer {
 	static inline var DEF_LET = 1;
 	static inline var DEF_CONST = 2;
@@ -79,6 +85,8 @@ class Emitter extends Lexer {
 	var fd:FunctionDef = null;
 	// (while an export declaration is parsed: the name its declarations are exported as, "" their own)
 	var exportAs:Null<String> = null;
+	var varCaches:haxe.ds.ObjectMap<FunctionDef, EmitterVarCache> = null;
+	var importSet:Map<String, Bool> = null;
 
 	function inModule():Bool {
 		var f = fd;
@@ -173,8 +181,25 @@ class Emitter extends Lexer {
 	function pushString(s:String) emitAtom(Op.push_const, s);
 
 	function pushNumber(v:Float) {
-		emitOp(Op.push_const);
-		emitInt(cpoolAdd(v));
+		var nc = fd.numConsts;
+		var ni = -1;
+		if (v == v) {
+			var negZero = v == 0 && 1 / v < 0;
+			var lim = nc.length < 32 ? nc.length : 32;
+			for (i in 0...lim) {
+				var c = nc[i];
+				if (c == v && (v != 0 || (1 / c < 0) == negZero)) {
+					ni = i;
+					break;
+				}
+			}
+		}
+		if (ni < 0) {
+			ni = nc.length;
+			nc.push(v);
+		}
+		emitOp(Op.push_num);
+		emitInt(ni);
 	}
 
 	inline function prevOpcode():Int return fd.lastOpcodePos < 0 ? Op.invalid : fd.code[fd.lastOpcodePos];
@@ -246,14 +271,43 @@ class Emitter extends Lexer {
 		}
 	}
 
+	function getVarCache(f:FunctionDef):EmitterVarCache {
+		if (varCaches != null) {
+			var c = varCaches.get(f);
+			if (c != null) return c;
+		}
+		if (f.vars.length < 16) return null;
+		if (varCaches == null) varCaches = new haxe.ds.ObjectMap();
+		var c = new EmitterVarCache();
+		var bodySc = f.bodyScope;
+		for (i in 0...f.vars.length) {
+			var vd = f.vars[i];
+			if (vd.scopeLevel == 0) c.var0Map.set(vd.name, i);
+			else if (bodySc > 0 && vd.scopeLevel == bodySc && vd.isLexical) c.bodyLexMap.set(vd.name, i);
+		}
+		varCaches.set(f, c);
+		return c;
+	}
+
+	function addFuncVar(f:FunctionDef, name:String):Int {
+		var idx = f.vars.length;
+		f.vars.push(new VarDef(name));
+		if (varCaches != null) {
+			var c = varCaches.get(f);
+			if (c != null) c.var0Map.set(name, idx);
+		}
+		return idx;
+	}
+
 	static function addVar(f:FunctionDef, name:String):Int {
 		f.vars.push(new VarDef(name));
 		return f.vars.length - 1;
 	}
 
 	function addScopeVar(name:String, kind:Int):Int {
-		var idx = addVar(fd, name);
-		var vd = fd.vars[idx];
+		var idx = fd.vars.length;
+		var vd = new VarDef(name);
+		fd.vars.push(vd);
 		vd.kind = kind;
 		vd.scopeLevel = fd.scopeLevel;
 		vd.scopeNext = fd.scopeFirst;
@@ -274,6 +328,16 @@ class Emitter extends Lexer {
 	}
 
 	// (a function's own variable, then an argument)
+	function findFuncVar(f:FunctionDef, name:String):Int {
+		var c = getVarCache(f);
+		if (c != null) {
+			var idx = c.var0Map.get(name);
+			if (idx != null) return idx;
+			return findArg(f, name);
+		}
+		return findVar(f, name);
+	}
+
 	static function findVar(f:FunctionDef, name:String):Int {
 		var i = f.vars.length;
 		while (i-- > 0) {
@@ -284,8 +348,14 @@ class Emitter extends Lexer {
 	}
 
 	function findLexicalDecl(name:String, scopeIdx:Int, checkCatch:Bool):Int {
+		var c = getVarCache(fd);
+		var bodySc = fd.bodyScope;
 		while (scopeIdx >= 0) {
 			var vd = fd.vars[scopeIdx];
+			if (c != null && bodySc > 0 && vd.scopeLevel == bodySc) {
+				var bi = c.bodyLexMap.get(name);
+				return bi != null ? bi : -1;
+			}
 			if (vd.name == name && (vd.isLexical || vd.kind == VarKind.CATCH && checkCatch)) return scopeIdx;
 			scopeIdx = vd.scopeNext;
 		}
@@ -302,6 +372,12 @@ class Emitter extends Lexer {
 
 	// (a `var` of that name declared in this scope or one inside it)
 	function findVarInChildScope(name:String, scope:Int):Int {
+		var c = getVarCache(fd);
+		if (c != null) {
+			var i = c.var0Map.get(name);
+			if (i == null) return -1;
+			return isChildScope(fd.vars[i].scopeNext, scope) ? i : -1;
+		}
 		for (i in 0...fd.vars.length) {
 			var vd = fd.vars[i];
 			if (vd.name == name && vd.scopeLevel == 0 && isChildScope(vd.scopeNext, scope)) return i;
@@ -323,7 +399,7 @@ class Emitter extends Lexer {
 	function moduleName(name:String) {
 		var m = fd.module;
 		if (m == null) return;
-		for (i in m.imports) if (i.local == name) fail("invalid redefinition of lexical identifier");
+		if (importSet != null && importSet.exists(name)) fail("invalid redefinition of lexical identifier");
 		if (exportAs != null) m.exports.push({local: name, name: exportAs == "" ? name : exportAs});
 	}
 
@@ -358,6 +434,10 @@ class Emitter extends Lexer {
 				var vd = fd.vars[idx];
 				vd.isLexical = true;
 				vd.isConst = type == DEF_CONST;
+				if (varCaches != null && fd.bodyScope > 0 && vd.scopeLevel == fd.bodyScope) {
+					var c = varCaches.get(fd);
+					if (c != null) c.bodyLexMap.set(name, idx);
+				}
 				return idx;
 			case DEF_CATCH:
 				return addScopeVar(name, VarKind.CATCH);
@@ -383,9 +463,9 @@ class Emitter extends Lexer {
 					else if (fd.module != null && exportAs != null) moduleName(name);
 					return GLOBAL;
 				}
-				var idx = findVar(fd, name);
+				var idx = findFuncVar(fd, name);
 				if (idx >= 0) return idx;
-				idx = addVar(fd, name);
+				idx = addFuncVar(fd, name);
 				if (name == "arguments" && fd.hasArgumentsBinding) fd.argumentsVarIdx = idx;
 				fd.vars[idx].scopeNext = fd.scopeLevel;
 				return idx;

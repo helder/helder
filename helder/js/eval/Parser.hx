@@ -215,8 +215,10 @@ class Parser extends Emitter {
 	function addImport(local:String, name:String) {
 		if (local == "arguments" || local == "eval") fail("invalid import binding");
 		var m = fd.module;
-		for (i in m.imports) if (i.local == local) fail("duplicate import binding");
+		if (importSet == null) importSet = new Map();
+		if (importSet.exists(local)) fail("duplicate import binding");
 		if (findGlobalVar(local) != null) fail("invalid redefinition of lexical identifier");
+		importSet.set(local, true);
 		m.imports.push({local: local, name: name, request: -1});
 	}
 
@@ -431,8 +433,12 @@ class Parser extends Emitter {
 	// what follows the brackets this token opens, without parsing them
 	// (js_parse_skip_parens_token); `skipBits` says what they hold
 	var skipBits = 0;
+	var skipState:Array<Int> = [];
 	function skipParens(noLineTerminator:Bool):Int {
-		var state = [0], p = getPos(), last = 0, out = Tok.EOF, bits = 0;
+		var state = skipState;
+		state.resize(0);
+		state.push(0);
+		var tp = tokPos, lp = lastPos, lf = gotLf, last = 0, out = Tok.EOF, bits = 0;
 		try {
 			while (true) {
 				var template = false;
@@ -477,7 +483,7 @@ class Parser extends Emitter {
 			}
 		} catch (e:Dynamic) {}
 		skipBits = bits;
-		seek(p);
+		seekPos(tp, lp, lf);
 		return out;
 	}
 
@@ -1247,7 +1253,7 @@ class Parser extends Emitter {
 		if (tok == 40 && skipParens(true) == Tok.ARROW) return functionDecl(FuncType.ARROW, FuncKind.NORMAL, null, tokPos);
 		// (async function ...: a primary expression, postfixExpr's, so a call or member after it is its)
 		if (isPseudo("async") && peekToken(true) != Tok.FUNCTION) {
-			var p = getPos();
+			var tp = tokPos, lp = lastPos, lf = gotLf;
 			var start = tokPos;
 			nextToken();
 			var arrow = false;
@@ -1260,7 +1266,7 @@ class Parser extends Emitter {
 			}
 			if (arrow) return functionDecl(FuncType.ARROW, FuncKind.ASYNC, null, start);
 			// (`async` the identifier)
-			seek(p);
+			seekPos(tp, lp, lf);
 		} else if (tok == Tok.IDENT && peekToken(true) == Tok.ARROW) {
 			return functionDecl(FuncType.ARROW, FuncKind.NORMAL, null, tokPos);
 		} else if ((tok == 123 || tok == 91) && skipParens(false) == 61) {
@@ -1378,13 +1384,12 @@ class Parser extends Emitter {
 	// whether `let` here starts a declaration (sloppy code: in strict code it is a keyword)
 	function isLet(declMask:Int):Bool {
 		if (!isPseudo("let")) return false;
-		var p = getPos(), res = false;
-		var line = gotLf;
+		var tp = tokPos, lp = lastPos, lf = gotLf, res = false;
 		nextToken();
 		if (tok == 91) res = true;
 		else if (tok == 123 || tok == Tok.IDENT && !reservedIdent || tok == Tok.LET || tok == Tok.YIELD || tok == Tok.AWAIT)
 			res = !gotLf || declMask & DECL_MASK_OTHER != 0;
-		seek(p);
+		seekPos(tp, lp, lf);
 		return res;
 	}
 
@@ -1413,10 +1418,10 @@ class Parser extends Emitter {
 				emitScope(kind == Tok.VAR ? Op.scope_put_var : Op.scope_put_var_init, varName, fd.scopeLevel);
 			}
 		} else if (!isAsync && isPseudo("async") && peekToken(false) == Tok.IDENT && {
-			var p = getPos();
+			var tp = tokPos, lp = lastPos, lf = gotLf;
 			nextToken();
 			var of = isPseudo("of");
-			seek(p);
+			seekPos(tp, lp, lf);
 			of;
 		}) fail("'for of' expression cannot start with 'async'");
 		else {
@@ -1859,9 +1864,9 @@ class Parser extends Emitter {
 	// the directives a body starts with ("use strict"); the body is parsed from its start again after
 	function directives() {
 		if (tok != Tok.STRING) return;
-		var p = getPos();
+		var tp = tokPos, lp = lastPos, lf = gotLf;
 		while (tok == Tok.STRING) {
-			var text = src.substring(tokPos + 1, pos - 1);
+			var isUseStrict = (pos - tokPos == 12) && src.substring(tokPos + 1, pos - 1) == "use strict";
 			nextToken();
 			var over = false;
 			switch tok {
@@ -1878,12 +1883,12 @@ class Parser extends Emitter {
 					over = true;
 			}
 			if (over) break;
-			if (text == "use strict") {
+			if (isUseStrict) {
 				fd.hasUseStrict = true;
 				fd.strict = true;
 			}
 		}
-		seek(p);
+		seekPos(tp, lp, lf);
 	}
 
 	function checkFunctionNames(f:FunctionDef, funcName:String) {
@@ -2060,8 +2065,8 @@ class Parser extends Emitter {
 			while (idx >= 0) {
 				var vd = f.vars[idx];
 				if (vd.scopeLevel != f.scopeLevel) break;
-				if (Emitter.findVar(f, vd.name) < 0) {
-					Emitter.addVar(f, vd.name);
+				if (findFuncVar(f, vd.name) < 0) {
+					addFuncVar(f, vd.name);
 					emitScope(Op.scope_get_var, vd.name, f.scopeLevel);
 					emitScope(Op.scope_put_var, vd.name, 0);
 				}

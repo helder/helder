@@ -150,6 +150,10 @@ class LexPos {
 
 class Lexer {
 	static var keywords:Map<String, Int> = null;
+	static var ascii1:haxe.ds.Vector<String> = null;
+	static inline var INTERN_MASK = 4095;
+	static var internHash:haxe.ds.Vector<Int> = null;
+	static var internStr:haxe.ds.Vector<String> = null;
 
 	var src:String;
 	var end:Int;
@@ -176,6 +180,10 @@ class Lexer {
 		if (keywords == null) {
 			keywords = new Map();
 			for (i in 0...Tok.KEYWORDS.length) keywords.set(Tok.KEYWORDS[i], Tok.FIRST_KEYWORD + i);
+			ascii1 = new haxe.ds.Vector(128);
+			for (i in 0...128) ascii1[i] = String.fromCharCode(i);
+			internHash = new haxe.ds.Vector(INTERN_MASK + 1);
+			internStr = new haxe.ds.Vector(INTERN_MASK + 1);
 		}
 	}
 
@@ -205,6 +213,13 @@ class Lexer {
 		pos = p.pos;
 		lastPos = p.lastPos;
 		gotLf = p.gotLf;
+		nextToken();
+	}
+
+	inline function seekPos(tp:Int, lp:Int, lf:Bool) {
+		pos = tp;
+		lastPos = lp;
+		gotLf = lf;
 		nextToken();
 	}
 
@@ -281,6 +296,178 @@ class Lexer {
 		return v;
 	}
 
+	function eqSub(start:Int, word:String):Bool {
+		var n = word.length;
+		var i = 1;
+		while (i < n) {
+			if (StringTools.fastCodeAt(src, start + i) != StringTools.fastCodeAt(word, i)) return false;
+			i++;
+		}
+		return true;
+	}
+
+	function matchKeyword(start:Int, len:Int, first:Int):Int {
+		switch len {
+			case 2:
+				if (first == 105) { // i
+					var c1 = StringTools.fastCodeAt(src, start + 1);
+					if (c1 == 102) return Tok.IF;
+					if (c1 == 110) return Tok.IN;
+				} else if (first == 100 && StringTools.fastCodeAt(src, start + 1) == 111) return Tok.DO;
+			case 3:
+				switch first {
+					case 118: if (eqSub(start, "var")) return Tok.VAR;
+					case 110: if (eqSub(start, "new")) return Tok.NEW;
+					case 102: if (eqSub(start, "for")) return Tok.FOR;
+					case 116: if (eqSub(start, "try")) return Tok.TRY;
+					case 108: if (eqSub(start, "let")) return Tok.LET;
+					case _:
+				}
+			case 4:
+				switch first {
+					case 110: if (eqSub(start, "null")) return Tok.NULL;
+					case 116:
+						if (eqSub(start, "this")) return Tok.THIS;
+						if (eqSub(start, "true")) return Tok.TRUE;
+					case 101:
+						if (eqSub(start, "else")) return Tok.ELSE;
+						if (eqSub(start, "enum")) return Tok.ENUM;
+					case 118: if (eqSub(start, "void")) return Tok.VOID;
+					case 99: if (eqSub(start, "case")) return Tok.CASE;
+					case 119: if (eqSub(start, "with")) return Tok.WITH;
+					case _:
+				}
+			case 5:
+				switch first {
+					case 99:
+						if (eqSub(start, "const")) return Tok.CONST;
+						if (eqSub(start, "class")) return Tok.CLASS;
+						if (eqSub(start, "catch")) return Tok.CATCH;
+					case 102: if (eqSub(start, "false")) return Tok.FALSE;
+					case 119: if (eqSub(start, "while")) return Tok.WHILE;
+					case 98: if (eqSub(start, "break")) return Tok.BREAK;
+					case 116: if (eqSub(start, "throw")) return Tok.THROW;
+					case 115: if (eqSub(start, "super")) return Tok.SUPER;
+					case 121: if (eqSub(start, "yield")) return Tok.YIELD;
+					case 97: if (eqSub(start, "await")) return Tok.AWAIT;
+					case _:
+				}
+			case 6:
+				switch first {
+					case 114: if (eqSub(start, "return")) return Tok.RETURN;
+					case 116: if (eqSub(start, "typeof")) return Tok.TYPEOF;
+					case 100: if (eqSub(start, "delete")) return Tok.DELETE;
+					case 115:
+						if (eqSub(start, "switch")) return Tok.SWITCH;
+						if (eqSub(start, "static")) return Tok.STATIC;
+					case 101: if (eqSub(start, "export")) return Tok.EXPORT;
+					case 105: if (eqSub(start, "import")) return Tok.IMPORT;
+					case 112: if (eqSub(start, "public")) return Tok.PUBLIC;
+					case _:
+				}
+			case 7:
+				switch first {
+					case 100: if (eqSub(start, "default")) return Tok.DEFAULT;
+					case 102: if (eqSub(start, "finally")) return Tok.FINALLY;
+					case 101: if (eqSub(start, "extends")) return Tok.EXTENDS;
+					case 112:
+						if (eqSub(start, "private")) return Tok.PRIVATE;
+						if (eqSub(start, "package")) return Tok.PACKAGE;
+					case _:
+				}
+			case 8:
+				switch first {
+					case 102: if (eqSub(start, "function")) return Tok.FUNCTION;
+					case 99: if (eqSub(start, "continue")) return Tok.CONTINUE;
+					case 100: if (eqSub(start, "debugger")) return Tok.DEBUGGER;
+					case _:
+				}
+			case 9:
+				switch first {
+					case 105: if (eqSub(start, "interface")) return Tok.INTERFACE;
+					case 112: if (eqSub(start, "protected")) return Tok.PROTECTED;
+					case _:
+				}
+			case 10:
+				if (first == 105) {
+					if (eqSub(start, "instanceof")) return Tok.INSTANCEOF;
+					if (eqSub(start, "implements")) return Tok.IMPLEMENTS;
+				}
+			case _:
+		}
+		return -1;
+	}
+
+	function internIdent(start:Int, len:Int):String {
+		if (len == 1) {
+			var fc = StringTools.fastCodeAt(src, start);
+			return fc < 128 ? ascii1[fc] : src.substring(start, start + 1);
+		}
+		var endP = start + len;
+		if (len > 32) return src.substring(start, endP);
+		var h = -2128831035;
+		var i = start;
+		while (i < endP) {
+			h = (h ^ StringTools.fastCodeAt(src, i)) * 16777619;
+			i++;
+		}
+		var slot = h & INTERN_MASK;
+		var cached = internStr[slot];
+		if (cached != null && internHash[slot] == h && cached.length == len) {
+			var eq = true;
+			var j = 0;
+			while (j < len) {
+				if (StringTools.fastCodeAt(cached, j) != StringTools.fastCodeAt(src, start + j)) {
+					eq = false;
+					break;
+				}
+				j++;
+			}
+			if (eq) return cached;
+		}
+		var s = src.substring(start, endP);
+		internHash[slot] = h;
+		internStr[slot] = s;
+		return s;
+	}
+
+	// fast ASCII identifier or keyword starting at pos with first char `first`
+	function asciiIdentToken(first:Int) {
+		var start = pos;
+		var p = start + 1;
+		while (p < end) {
+			var c = StringTools.fastCodeAt(src, p);
+			if (c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 95 || c == 36) {
+				p++;
+				continue;
+			}
+			if (c >= 0x80 || c == 92) {
+				identToken(ident(first, false));
+				return;
+			}
+			break;
+		}
+		pos = p;
+		hasEscape = false;
+		reservedIdent = false;
+		var len = p - start;
+		if (len == 1) {
+			str = ascii1[first];
+			tok = Tok.IDENT;
+			return;
+		}
+		if (first >= 97 && first <= 122 && len <= 10) {
+			var k = matchKeyword(start, len, first);
+			if (k >= 0) {
+				str = Tok.KEYWORDS[k - Tok.FIRST_KEYWORD];
+				tok = reserved(k) ? k : Tok.IDENT;
+				return;
+			}
+		}
+		str = internIdent(start, len);
+		tok = Tok.IDENT;
+	}
+
 	// an identifier from pos (its first character read as c already): parse_ident
 	function ident(first:Int, isPrivate:Bool):String {
 		var b:StringBuf = null, start = pos, c = first;
@@ -292,7 +479,7 @@ class Lexer {
 			if (c >= 0x80 || c == 92) break;
 			if (!(c >= 97 && c <= 122 || c >= 65 && c <= 90 || c == 36 || c == 95 || digit(c))) {
 				pos = p;
-				return src.substring(start, p);
+				return internIdent(start, p - start);
 			}
 			p++;
 		}
@@ -335,11 +522,14 @@ class Lexer {
 		}
 	}
 
+	var plainString = false;
+
 	// a string's contents from pos to its quote (js_parse_string), or a
 	// template part's cooked text (strict: no octal); null where a template
 	// has an escape that is none
 	function string(quote:Int, template:Bool):String {
 		var p = pos, start = p;
+		plainString = false;
 		// fast path: plain string/template part with no escapes (or CR in template)
 		while (true) {
 			if (p >= end) {
@@ -349,12 +539,27 @@ class Lexer {
 			if (template) {
 				if (c == 96 || c == 36 && at(p + 1) == 123) {
 					pos = p;
+					plainString = true;
+					var len = p - start;
+					if (len == 0) return "";
+					if (len == 1) {
+						var fc = StringTools.fastCodeAt(src, start);
+						if (fc < 128) return ascii1[fc];
+					}
 					return src.substring(start, p);
 				}
 				if (c == 13 || c == 92) break;
 			} else {
 				if (c == quote) {
 					pos = p;
+					plainString = true;
+					var len = p - start;
+					if (len == 0) return "";
+					if (len == 1) {
+						var fc = StringTools.fastCodeAt(src, start);
+						return fc < 128 ? ascii1[fc] : src.substring(start, p);
+					}
+					if (len <= 24) return internIdent(start, len);
 					return src.substring(start, p);
 				}
 				if (c == 10 || c == 13) fail("unexpected end of string", p);
@@ -462,8 +667,11 @@ class Lexer {
 	function templatePart() {
 		var start = pos;
 		str = string(96, true);
-		var r = src.substring(start, pos);
-		raw = r.indexOf("\r") < 0 ? r : StringTools.replace(StringTools.replace(r, "\r\n", "\n"), "\r", "\n");
+		if (plainString) raw = str;
+		else {
+			var r = src.substring(start, pos);
+			raw = r.indexOf("\r") < 0 ? r : StringTools.replace(StringTools.replace(r, "\r\n", "\n"), "\r", "\n");
+		}
 		if (at(pos) == 96) {
 			sep = 96;
 			pos++;
@@ -740,7 +948,7 @@ class Lexer {
 					}
 					if (c >= 97 && c <= 122 || c >= 65 && c <= 90 || c == 36 || c == 95) {
 						pos = p;
-						identToken(ident(c, false));
+						asciiIdentToken(c);
 						return;
 					}
 					if (c < 32 || c == 64 || c == 127) fail("unexpected character", p);
