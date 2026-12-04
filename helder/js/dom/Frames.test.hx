@@ -187,5 +187,73 @@ function tests() {
 			");
 			equals(res, "ok");
 		});
+
+		test("Scroll promises, table wrapper metrics, flex reverse scrollWidth/Height, auto-margin getBoxQuads, z-index hit testing, and dynamic zoom", () -> {
+			initFrames();
+			var res:String = Eval.script("
+				(function() {
+					var style = document.createElement('style');
+					style.textContent = [
+						'body { margin: 0; }',
+						'#sc { width: 100px; height: 100px; overflow: scroll; }',
+						'#sc > div { width: 500px; height: 500px; }',
+						'#fl { display: flex; flex-direction: row-reverse; flex-wrap: wrap-reverse; width: 80px; height: 80px; padding: 1px 4px 8px 16px; border-width: 1px 50px 40px 4px; border-style: solid; overflow: hidden; }',
+						'#fl > div { margin: -100px; width: 300px; height: 300px; }',
+						'#mc { width: 100px; height: 50px; }',
+						'#mi { display: block; width: 14px; height: 4px; border: 3px solid blue; margin: auto; }',
+						'#zback { position: absolute; left: 0; top: 0; width: 50px; height: 50px; z-index: -1; }',
+						'#zfront { position: absolute; left: 0; top: 0; width: 50px; height: 50px; z-index: 10; }',
+						'#znorm { position: absolute; left: 0; top: 0; width: 50px; height: 50px; }'
+					].join('\\n');
+					document.head.appendChild(style);
+					document.body.innerHTML = [
+						'<div id=\"sc\"><div></div></div>',
+						'<div id=\"fl\"><div></div></div>',
+						'<table id=\"tbl\" style=\"width:20px;height:30px\"><caption style=\"width:40px;height:20px\"></caption></table>',
+						'<div id=\"mc\"><span id=\"mi\"></span></div>',
+						'<div id=\"zfront\"></div><div id=\"znorm\"></div><div id=\"zback\"></div>',
+						'<div id=\"zp\" style=\"zoom:2\"><div id=\"zh\" style=\"display:none\"></div></div>',
+						'<div id=\"zd\"></div>'
+					].join('');
+
+					var sc = document.getElementById('sc');
+					var p1 = sc.scrollTo({top: 50, behavior: 'instant'});
+					if (!(p1 instanceof Promise)) return 'scroll-promise';
+					if (sc.scrollTop !== 50) return 'scroll-instant:' + sc.scrollTop;
+					var pSmooth = sc.scrollTo({top: 200, behavior: 'smooth'});
+					if (!(pSmooth instanceof Promise)) return 'smooth-promise';
+					if (sc.scrollTop >= 200) return 'smooth-not-immediate:' + sc.scrollTop;
+					sc.scrollTo({top: 0, behavior: 'instant'});
+					if (typeof document.body.animate !== 'function') return 'animate-missing';
+					var anim = document.body.animate({opacity: [0, 1]}, {duration: 1});
+					if (!(anim.finished instanceof Promise)) return 'animate-finished';
+					anim.finish();
+
+					var fl = document.getElementById('fl');
+					if (fl.scrollWidth !== 184 || fl.scrollHeight !== 208) return 'flex-scroll:' + fl.scrollWidth + 'x' + fl.scrollHeight;
+
+					var tbl = document.getElementById('tbl');
+					if (tbl.clientLeft !== 0 || tbl.clientTop !== 0 || tbl.clientWidth !== 40 || tbl.clientHeight !== 50)
+						return 'table-client:' + tbl.clientLeft + ',' + tbl.clientTop + ',' + tbl.clientWidth + 'x' + tbl.clientHeight;
+
+					var mi = document.getElementById('mi');
+					if (mi.getBoxQuads({box: 'margin'})[0].getBounds().width !== 100) return 'auto-margin-quad';
+
+					var topHit = document.elementFromPoint(10, 10);
+					if (topHit.id !== 'zfront') return 'z-hit:' + (topHit ? topHit.id : 'null');
+
+					var zh = document.getElementById('zh');
+					if (zh.currentCSSZoom !== 1) return 'zoom-hidden:' + zh.currentCSSZoom;
+					var zd = document.getElementById('zd');
+					zd.style.zoom = 2;
+					if (zd.currentCSSZoom !== 2) return 'zoom-dyn:' + zd.currentCSSZoom;
+
+					style.remove();
+					document.body.innerHTML = '';
+					return 'ok';
+				})()
+			");
+			equals(res, "ok");
+		});
 	});
 }

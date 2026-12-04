@@ -88,6 +88,7 @@ class Styles {
 	public static var block:Null<Block> = null;
 	public static var ruleBlock:Null<RuleBlock> = null;
 	public static var customNamesHook:Null<(Element, Null<String>) -> Array<String>> = null;
+	public static final extraInlineZoom = new haxe.ds.ObjectMap<Element, String>();
 	static var computedPropNames:Null<Array<String>> = null;
 
 	static function computedProps():Array<String> {
@@ -153,7 +154,7 @@ class Styles {
 			if (StringTools.startsWith(name, "-webkit-")) property(cs, camel(name.substr(1)), name);
 		}
 		for (alias in [
-			"scroll-behavior",
+			"scroll-behavior", "zoom",
 			"page-break-before", "page-break-after", "page-break-inside",
 			"-webkit-transition", "-webkit-transition-property", "-webkit-transition-duration",
 			"-webkit-transition-timing-function", "-webkit-transition-delay",
@@ -181,12 +182,44 @@ class Styles {
 		if (inlineMade) return;
 		inlineMade = true;
 		block = {
-			get: CssInlineStyle.getPropertyValue,
+			get: (el, p) -> {
+				var lp = helder.core.css.Css.lower(p);
+				if (lp == "zoom") {
+					var z = extraInlineZoom.get(el);
+					if (z != null) return z;
+				}
+				return CssInlineStyle.getPropertyValue(el, p);
+			},
 			priority: CssInlineStyle.getPropertyPriority,
-			set: CssInlineStyle.setProperty,
-			remove: CssInlineStyle.removeProperty,
+			set: (el, p, v, pr) -> {
+				var lp = helder.core.css.Css.lower(p);
+				if (lp == "zoom") {
+					var t = StringTools.trim(v);
+					if (t == "") {
+						extraInlineZoom.remove(el);
+					} else {
+						extraInlineZoom.set(el, t);
+					}
+					if (el.ownerDocument != null) @:privateAccess el.ownerDocument.version++;
+					return;
+				}
+				CssInlineStyle.setProperty(el, p, v, pr);
+			},
+			remove: (el, p) -> {
+				var lp = helder.core.css.Css.lower(p);
+				if (lp == "zoom") {
+					var old = extraInlineZoom.get(el) ?? "";
+					extraInlineZoom.remove(el);
+					if (el.ownerDocument != null) @:privateAccess el.ownerDocument.version++;
+					return old;
+				}
+				return CssInlineStyle.removeProperty(el, p);
+			},
 			text: CssInlineStyle.cssText,
-			setText: CssInlineStyle.setCssText,
+			setText: (el, t) -> {
+				extraInlineZoom.remove(el);
+				CssInlineStyle.setCssText(el, t);
+			},
 			length: CssInlineStyle.length,
 			item: CssInlineStyle.item
 		};
@@ -1109,7 +1142,8 @@ private class HeadlessLayout {
 			elementsAt: elementsAt,
 			caretAt: caretAt,
 			rootScrollSize: rootScrollSize,
-			serializeMedia: serializeMedia
+			serializeMedia: serializeMedia,
+			scrollBehavior: (el:Element) -> el.ownerDocument != null ? extraScrollBehavior(el, el.ownerDocument) : "auto"
 		};
 	}
 
@@ -1323,6 +1357,8 @@ private class HeadlessLayout {
 				if (isExtraProp(pn)) applyDecl(pn, StringTools.trim(helder.core.css.Css.serialize(d.value)));
 			}
 		}
+		var dynZoom = Styles.extraInlineZoom.get(el);
+		if (dynZoom != null) zoom = parseZoom(dynZoom);
 		return {sm: sm, sp: sp, sb: sb, zoom: zoom, wm: wm};
 	}
 
@@ -1426,14 +1462,48 @@ private class HeadlessLayout {
 		cachedRootW = ctx.width;
 		cachedRootH = ctx.height;
 		if (v.root >= 0) {
-			var rootBounds = walkFragments(v.fragments, v.root, 0.0, 0.0, ctx.width, v, doc, "horizontal-tb");
+			var rootBounds = walkFragments(v.fragments, v.root, 0.0, 0.0, ctx.width, 0.0, 0.0, ctx.width, ctx.height, false, v, doc, "horizontal-tb");
 			cachedRootW = Math.max(ctx.width, rootBounds.maxX);
 			cachedRootH = Math.max(ctx.height, rootBounds.maxY);
+			// CSSOM View: <table> box metrics reflect the table wrapper box (table grid + <caption> margin boxes)
+			for (el => bm in cachedBoxes) {
+				if (el.localName == "table" && bm.rects.length > 0) {
+					var r = bm.rects[0];
+					var minX = r[0], minY = r[1], maxX = r[0] + r[2], maxY = r[1] + r[3];
+					var hasZeroTable = r[2] == 0 && r[3] == 0;
+					var hasCap = false;
+					var ch = el.firstChild;
+					while (ch != null) {
+						if (ch.nodeType == Node.ELEMENT_NODE && (cast ch : Element).localName == "caption") {
+							var cm = cachedBoxes.get(cast ch);
+							if (cm != null && cm.rects.length > 0) {
+								var cr = cm.rects[0];
+								var cx0 = cr[0] - cm.margin[3], cy0 = cr[1] - cm.margin[0];
+								var cx1 = cr[0] + cr[2] + cm.margin[1], cy1 = cr[1] + cr[3] + cm.margin[2];
+								if (!hasCap && hasZeroTable) {
+									minX = cx0; minY = cy0; maxX = cx1; maxY = cy1;
+								} else {
+									if (cx0 < minX) minX = cx0;
+									if (cy0 < minY) minY = cy0;
+									if (cx1 > maxX) maxX = cx1;
+									if (cy1 > maxY) maxY = cy1;
+								}
+								hasCap = true;
+							}
+						}
+						ch = ch.nextSibling;
+					}
+					if (hasCap) {
+						bm.rects[0] = [minX, minY, Math.max(0.0, maxX - minX), Math.max(0.0, maxY - minY)];
+					}
+				}
+			}
 		}
 		return v;
 	}
 
 	static function walkFragments(f:helder.engine.ui.box.Fragments, id:Int, ox:Float, oy:Float, cbW:Float,
+			pContL:Float, pContT:Float, pContW:Float, pContH:Float, pIsFlex:Bool,
 			v:helder.engine.ui.box.DocumentView, doc:Document, parentWm:String):{minX:Float, minY:Float, maxX:Float, maxY:Float} {
 		var fx = ox + f.x(id);
 		var fy = oy + f.y(id);
@@ -1471,6 +1541,12 @@ private class HeadlessLayout {
 			mLeft = st.margin.length > 3 ? helder.engine.ui.box.Len.Lens.resolve(st.margin[3], cbW, 0.0) : 0.0;
 			var css = st.css;
 			if (css != null) {
+				if (css.text("margin-left") == "auto") mLeft = Math.max(0.0, fx - pContL);
+				if (css.text("margin-right") == "auto") mRight = Math.max(0.0, (pContL + pContW) - (fx + fw));
+				if (pIsFlex) {
+					if (css.text("margin-top") == "auto") mTop = Math.max(0.0, fy - pContT);
+					if (css.text("margin-bottom") == "auto") mBottom = Math.max(0.0, (pContT + pContH) - (fy + fh));
+				}
 				ovX = css.text("overflow-x");
 				ovY = css.text("overflow-y");
 				var wmVal = css.text("writing-mode");
@@ -1494,6 +1570,10 @@ private class HeadlessLayout {
 		var padW = Math.max(0.0, fw - bLeft - bRight);
 		var padH = Math.max(0.0, fh - bTop - bBottom);
 		var childCbW = Math.max(0.0, padW - pLeft - pRight);
+		var childCbH = Math.max(0.0, padH - pTop - pBottom);
+		var contL = padL + pLeft;
+		var contT = padT + pTop;
+		var curIsFlex = box != null && box.style != null && box.style.inner == helder.engine.ui.box.BoxStyle.FLEX;
 
 		var extra = isEl ? extraPropsFor(cast node, doc, padW, padH) : null;
 		if (extra != null && extra.wm != null) wm = extra.wm;
@@ -1505,7 +1585,7 @@ private class HeadlessLayout {
 
 		var c = f.first(id);
 		while (c >= 0) {
-			var cb = walkFragments(f, c, fx, fy, childCbW, v, doc, wm);
+			var cb = walkFragments(f, c, fx, fy, childCbW, contL, contT, childCbW, childCbH, curIsFlex, v, doc, wm);
 			if (cb.minX < childMinX) childMinX = cb.minX;
 			if (cb.minY < childMinY) childMinY = cb.minY;
 			if (cb.maxX > childMaxX) childMaxX = cb.maxX;
@@ -1530,14 +1610,28 @@ private class HeadlessLayout {
 			var tag = el.localName;
 			var isTableOrCell = tag == "table" || tag == "td" || tag == "th";
 			var rtl = dir == "rtl";
-			var sw = rtl ? Math.max(padW, (padL + padW) - childMinX) : Math.max(padW, childMaxX - padL);
-			var sh = Math.max(padH, childMaxY - padT);
-			var cMinX = rtl ? Math.min(padL, childMinX) : padL;
 			var isVert = wm == "vertical-lr" || wm == "vertical-rl" || wm == "sideways-lr" || wm == "sideways-rl";
-			var negX = (!isVert && rtl) || wm == "vertical-rl" || wm == "sideways-rl";
-			var negY = isVert && ((wm == "sideways-lr" && !rtl) || (wm != "sideways-lr" && rtl));
-			var sOrigX = negX ? -Math.max(0.0, sw - padW) : 0.0;
-			var sOrigY = negY ? -Math.max(0.0, sh - padH) : 0.0;
+			var scrollToLeft = (!isVert && rtl) || wm == "vertical-rl" || wm == "sideways-rl";
+			var scrollToTop = isVert && ((wm == "sideways-lr" && !rtl) || (wm != "sideways-lr" && rtl));
+			if (st != null && st.inner == helder.engine.ui.box.BoxStyle.FLEX && css != null) {
+				var fd = css.text("flex-direction");
+				var fwProp = css.text("flex-wrap");
+				var mainIsVert = (fd == "row" || fd == "row-reverse" || fd == "") == isVert;
+				if (fd == "row-reverse" || fd == "column-reverse") {
+					if (mainIsVert) scrollToTop = !scrollToTop else scrollToLeft = !scrollToLeft;
+				}
+				if (fwProp == "wrap-reverse") {
+					if (mainIsVert) scrollToLeft = !scrollToLeft else scrollToTop = !scrollToTop;
+				}
+			}
+			var useLeftOverflow = scrollToLeft && (!isVert || childMinX < padL);
+			var useTopOverflow = scrollToTop && (!isVert || childMinY < padT);
+			var sw = useLeftOverflow ? Math.max(padW, (padL + padW) - childMinX) : Math.max(padW, childMaxX - padL);
+			var sh = useTopOverflow ? Math.max(padH, (padT + padH) - childMinY) : Math.max(padH, childMaxY - padT);
+			var cMinX = useLeftOverflow ? Math.min(padL, childMinX) : padL;
+			var cMinY = useTopOverflow ? Math.min(padT, childMinY) : padT;
+			var sOrigX = scrollToLeft ? -Math.max(0.0, sw - padW) : 0.0;
+			var sOrigY = scrollToTop ? -Math.max(0.0, sh - padH) : 0.0;
 
 			var existing = cachedBoxes.get(el);
 			if (existing == null) {
@@ -1553,7 +1647,7 @@ private class HeadlessLayout {
 					scrollOriginX: sOrigX,
 					scrollOriginY: sOrigY,
 					contentMinX: cMinX,
-					contentMinY: padT,
+					contentMinY: cMinY,
 					writingMode: wm,
 					direction: dir,
 					isInline: isInline,
@@ -1648,47 +1742,111 @@ private class HeadlessLayout {
 		var py = y + ws.y;
 		var out:Array<Element> = [];
 		var seen = new haxe.ds.ObjectMap<Element, Bool>();
+		var f = v.fragments;
 
-		function hitWalk(f:helder.engine.ui.box.Fragments, id:Int, ox:Float, oy:Float) {
-			var fx = ox + f.x(id);
-			var fy = oy + f.y(id);
-			var fw = f.width(id);
-			var fh = f.height(id);
+		inline function parseZ(css:Null<helder.engine.css.CssStyle>):{has:Bool, val:Int} {
+			if (css == null) return {has: false, val: 0};
+			var zt = css.text("z-index");
+			if (zt == "" || zt == "auto") return {has: false, val: 0};
+			var zi = Std.parseInt(zt);
+			return zi == null ? {has: false, val: 0} : {has: true, val: zi};
+		}
 
-			// Collect children so we can traverse in reverse paint order (topmost first)
-			var kids:Array<Int> = [];
-			var c = f.first(id);
-			while (c >= 0) {
-				kids.push(c);
-				c = f.next(c);
-			}
-			var i = kids.length - 1;
-			while (i >= 0) {
-				hitWalk(f, kids[i], fx, fy);
-				i--;
-			}
+		inline function createsStackingContext(box:Null<helder.engine.ui.box.Box>, isRoot:Bool):{sc:Bool, z:Int, pos:Bool} {
+			if (isRoot) return {sc: true, z: 0, pos: false};
+			if (box == null || box.style == null || box.style.css == null) return {sc: false, z: 0, pos: false};
+			var css = box.style.css;
+			var posStr = css.text("position");
+			var isPos = posStr != "" && posStr != "static";
+			var z = parseZ(css);
+			if (isPos && z.has) return {sc: true, z: z.val, pos: true};
+			var tf = css.text("transform");
+			var op = css.text("opacity");
+			var iso = css.text("isolation");
+			var fl = css.text("filter");
+			var isSc = (tf != "" && tf != "none") || (op != "" && op != "1") || iso == "isolate" || (fl != "" && fl != "none");
+			return {sc: isSc, z: z.has ? z.val : 0, pos: isPos};
+		}
 
-			if (f.kind(id) != helder.engine.ui.box.Fragments.LINE) {
-				var box = f.box(id);
-				var node = box != null ? helder.engine.ui.box.BoxTree.nodeOf(box) : null;
-				if (node != null && node.nodeType == Node.ELEMENT_NODE) {
-					var el:Element = cast node;
-					var tag = el.localName;
-					if (tag == "tr" || tag == "tbody" || tag == "thead" || tag == "tfoot") return;
-					if (!seen.exists(el) && px >= fx && px < fx + fw && py >= fy && py < fy + fh) {
-						var css = box.style != null ? box.style.css : null;
-						var pe = css != null ? css.text("pointer-events") : "";
-						var vis = css != null ? css.text("visibility") : "";
-						if (pe != "none" && vis != "hidden" && vis != "collapse") {
-							seen.set(el, true);
-							out.push(el);
-						}
+		// Collect hit elements in CSS 2.1 Appendix E paint order, then reverse for topmost-first
+		var paintOrder:Array<Element> = [];
+
+		function emitSelf(id:Int, fx:Float, fy:Float) {
+			if (f.kind(id) == helder.engine.ui.box.Fragments.LINE) return;
+			var box = f.box(id);
+			var node = box != null ? helder.engine.ui.box.BoxTree.nodeOf(box) : null;
+			if (node != null && node.nodeType == Node.ELEMENT_NODE) {
+				var el:Element = cast node;
+				var tag = el.localName;
+				if (tag == "tr" || tag == "tbody" || tag == "thead" || tag == "tfoot") return;
+				var fw = f.width(id), fh = f.height(id);
+				if (px >= fx && px < fx + fw && py >= fy && py < fy + fh) {
+					var css = box.style != null ? box.style.css : null;
+					var pe = css != null ? css.text("pointer-events") : "";
+					var vis = css != null ? css.text("visibility") : "";
+					if (pe != "none" && vis != "hidden" && vis != "collapse") {
+						paintOrder.push(el);
 					}
 				}
 			}
 		}
 
-		if (v.root >= 0) hitWalk(v.fragments, v.root, 0.0, 0.0);
+		function paintStackingContext(scId:Int, ox:Float, oy:Float) {
+			var fx = ox + f.x(scId);
+			var fy = oy + f.y(scId);
+			var negSc:Array<{id:Int, ox:Float, oy:Float, z:Int, ord:Int}> = [];
+			var posSc:Array<{id:Int, ox:Float, oy:Float, z:Int, ord:Int}> = [];
+			var posAuto:Array<{id:Int, ox:Float, oy:Float}> = [];
+			var normalFlow:Array<{id:Int, fx:Float, fy:Float}> = [];
+			var seq = 0;
+
+			function collectDesc(id:Int, pox:Float, poy:Float) {
+				var c = f.first(id);
+				while (c >= 0) {
+					var cbox = f.kind(c) != helder.engine.ui.box.Fragments.LINE ? f.box(c) : null;
+					var info = createsStackingContext(cbox, false);
+					if (info.sc) {
+						if (info.z < 0) negSc.push({id: c, ox: pox, oy: poy, z: info.z, ord: seq++});
+						else if (info.z > 0) posSc.push({id: c, ox: pox, oy: poy, z: info.z, ord: seq++});
+						else posAuto.push({id: c, ox: pox, oy: poy});
+					} else if (info.pos) {
+						posAuto.push({id: c, ox: pox, oy: poy});
+					} else {
+						var cfx = pox + f.x(c);
+						var cfy = poy + f.y(c);
+						normalFlow.push({id: c, fx: cfx, fy: cfy});
+						collectDesc(c, cfx, cfy);
+					}
+					c = f.next(c);
+				}
+			}
+
+			collectDesc(scId, fx, fy);
+
+			// 1. Background/border of this stacking context
+			emitSelf(scId, fx, fy);
+			// 2. Negative z-index child stacking contexts (ascending)
+			negSc.sort((a, b) -> a.z != b.z ? a.z - b.z : a.ord - b.ord);
+			for (item in negSc) paintStackingContext(item.id, item.ox, item.oy);
+			// 3. Normal flow descendants
+			for (item in normalFlow) emitSelf(item.id, item.fx, item.fy);
+			// 4. Positioned z-index: auto / 0 descendants & stacking contexts
+			for (item in posAuto) paintStackingContext(item.id, item.ox, item.oy);
+			// 5. Positive z-index child stacking contexts (ascending)
+			posSc.sort((a, b) -> a.z != b.z ? a.z - b.z : a.ord - b.ord);
+			for (item in posSc) paintStackingContext(item.id, item.ox, item.oy);
+		}
+
+		if (v.root >= 0) paintStackingContext(v.root, 0.0, 0.0);
+		var i = paintOrder.length - 1;
+		while (i >= 0) {
+			var el = paintOrder[i];
+			if (!seen.exists(el)) {
+				seen.set(el, true);
+				out.push(el);
+			}
+			i--;
+		}
 		// Ensure documentElement is at the bottom of the stack when inside the viewport
 		var rootEl = doc.documentElement;
 		if (rootEl != null && !seen.exists(rootEl)) {

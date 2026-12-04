@@ -63,7 +63,8 @@ typedef HeadlessEngine = {
 	elementsAt:(doc:Document, x:Float, y:Float) -> Array<Element>,
 	caretAt:(doc:Document, x:Float, y:Float) -> Null<{node:Node, offset:Int, rect:Array<Float>}>,
 	rootScrollSize:(doc:Document) -> {w:Float, h:Float},
-	serializeMedia:(q:String) -> String
+	serializeMedia:(q:String) -> String,
+	scrollBehavior:(el:Element) -> String
 }
 
 // (MediaQueryList's: an EventTarget of change events)
@@ -109,6 +110,18 @@ class CaretPos {
 
 private typedef Observed = {target:Element, last:Array<Float>, state:Int};
 
+private typedef SmoothAnim = {
+	doc:Null<Document>,
+	el:Null<Element>,
+	startX:Float,
+	startY:Float,
+	targetX:Float,
+	targetY:Float,
+	step:Int,
+	totalSteps:Int,
+	onDone:Bool->Void
+};
+
 // (a ResizeObserver's or an IntersectionObserver's: its targets and callback)
 class Watcher {
 	public final callback:Dynamic;
@@ -146,6 +159,10 @@ class Frames {
 	static final docScroll = new ObjectMap<Document, {x:Float, y:Float}>();
 	static final elScroll = new ObjectMap<Element, {x:Float, y:Float}>();
 	static final docWinPos = new ObjectMap<Document, {x:Float, y:Float, w:Float, h:Float}>();
+	static final activeDocAnim = new ObjectMap<Document, SmoothAnim>();
+	static final activeElAnim = new ObjectMap<Element, SmoothAnim>();
+	static final smoothAnims:Array<SmoothAnim> = [];
+	static final pendingScrollEnds:Array<{target:EventTarget, bubbles:Bool}> = [];
 	static var screenObj:Null<Dynamic> = null;
 	static var orientationObj:Null<Dynamic> = null;
 
@@ -222,24 +239,17 @@ class Frames {
 		global.setOwn("devicePixelRatio", new Accessor(Builtins.native("get devicePixelRatio", 0, (_, _, _) -> context().resolution), null), 0);
 		global.setOwn("screen", new Accessor(Builtins.native("get screen", 0, (_, _, _) -> screenObj), null), 0);
 
-		var winScrollFn = Builtins.native("scroll", 0, (_, a, _) -> guard(() -> {
-			windowScrollTo(a, false);
-			return undef();
-		}));
-		var winScrollToFn = Builtins.native("scrollTo", 0, (_, a, _) -> guard(() -> {
-			windowScrollTo(a, false);
-			return undef();
-		}));
-		var winScrollByFn = Builtins.native("scrollBy", 0, (_, a, _) -> guard(() -> {
-			windowScrollTo(a, true);
-			return undef();
-		}));
+		var winScrollFn = Builtins.native("scroll", 0, (_, a, _) -> scrollPromiseOp(() -> windowScrollTo(a, false)));
+		var winScrollToFn = Builtins.native("scrollTo", 0, (_, a, _) -> scrollPromiseOp(() -> windowScrollTo(a, false)));
+		var winScrollByFn = Builtins.native("scrollBy", 0, (_, a, _) -> scrollPromiseOp(() -> windowScrollTo(a, true)));
 		Builtins.globals.set("scroll", winScrollFn);
 		Builtins.globals.set("scrollTo", winScrollToFn);
 		Builtins.globals.set("scrollBy", winScrollByFn);
 		global.setOwn("scroll", winScrollFn, 0);
 		global.setOwn("scrollTo", winScrollToFn, 0);
 		global.setOwn("scrollBy", winScrollByFn, 0);
+		var winProto = proto("Window");
+		if (winProto != null) Events.handler(winProto, "onscrollend", "scrollend");
 
 		var moveToFn = Builtins.native("moveTo", 2, (_, a, _) -> {
 			if (a.length < 2) return error("TypeError", "Failed to execute 'moveTo' on 'Window': 2 arguments required.");
@@ -311,6 +321,7 @@ class Frames {
 		// Document CSSOM-View extensions (CSSOM View §5)
 		var docProto = proto("Document");
 		if (docProto != null) {
+			Events.handler(docProto, "onscrollend", "scrollend");
 			attr(docProto, "scrollingElement", t -> wrap(scrollingElementOf(self(t, Document))));
 			op(docProto, "elementFromPoint", 2, (t, a) -> {
 				var doc = self(t, Document);
@@ -378,12 +389,53 @@ class Frames {
 
 		// Element CSSOM-View extensions (CSSOM View §6)
 		var el = proto("Element");
+		Events.handler(el, "onscrollend", "scrollend");
+		var animProto = iface("Animation", "EventTarget");
+		op(el, "animate", 1, (t, a) -> {
+			self(t, Element);
+			var readyP = makePromise();
+			var finishedP = makePromise();
+			var animTarget = new EventTarget();
+			var animObj = new JsDom(animProto, animTarget);
+			animTarget.script = animObj;
+			animObj.setOwn("playState", "running", 0);
+			animObj.setOwn("ready", readyP, 0);
+			animObj.setOwn("finished", finishedP, 0);
+			var settled = false;
+			function finishAnim() {
+				if (settled) return;
+				settled = true;
+				animObj.setOwn("playState", "finished", 0);
+				helder.js.Promises.resolve(finishedP, animObj);
+			}
+			animObj.setOwn("finish", Builtins.native("finish", 0, (_, _, _) -> {
+				finishAnim();
+				return undef();
+			}), 0);
+			animObj.setOwn("cancel", Builtins.native("cancel", 0, (_, _, _) -> {
+				if (!settled) {
+					settled = true;
+					animObj.setOwn("playState", "idle", 0);
+					helder.js.Promises.reject(finishedP, Bind.toError(new helder.engine.dom.DOMException("The user aborted a request.", "AbortError")));
+				}
+				return undef();
+			}), 0);
+			animObj.setOwn("play", Builtins.native("play", 0, (_, _, _) -> undef()), 0);
+			animObj.setOwn("pause", Builtins.native("pause", 0, (_, _, _) -> undef()), 0);
+			helder.js.Promises.resolve(readyP, animObj);
+			callbacks.push({id: next++, fn: Builtins.native("", 1, (_, _, _) -> {
+				finishAnim();
+				return undef();
+			})});
+			schedule();
+			return animObj;
+		});
 		op(el, "getBoundingClientRect", 0, (t, _) -> {
 			var b = bounds(self(t, Element));
 			return made(new Rect(b[0], b[1], b[2], b[3], true));
 		});
 		op(el, "getClientRects", 0, (t, _) -> Geometry.makeRectList([for (b in rects(self(t, Element))) new Rect(b[0], b[1], b[2], b[3], true)]));
-		op(el, "scrollIntoView", 0, (t, a) -> {
+		op(el, "scrollIntoView", 0, (t, a) -> scrollPromiseOp(() -> {
 			var v = arg(a, 0), e = self(t, Element);
 			var block = "start", inl = "nearest", behavior = "auto";
 			if (absent(v) || v == null) {
@@ -421,23 +473,13 @@ class Frames {
 			var host = e.ownerDocument?.host;
 			if (host != null) {
 				e.scrollIntoView({block: block, "inline": inl, behavior: behavior});
-			} else {
-				headlessScrollIntoView(e, block, inl);
+				return resolvedScroll(false);
 			}
-			return undef();
-		});
-		op(el, "scroll", 0, (t, a) -> {
-			elementScrollTo(self(t, Element), a, false);
-			return undef();
-		});
-		op(el, "scrollTo", 0, (t, a) -> {
-			elementScrollTo(self(t, Element), a, false);
-			return undef();
-		});
-		op(el, "scrollBy", 0, (t, a) -> {
-			elementScrollTo(self(t, Element), a, true);
-			return undef();
-		});
+			return headlessScrollIntoView(e, block, inl, behavior);
+		}));
+		op(el, "scroll", 0, (t, a) -> scrollPromiseOp(() -> elementScrollTo(self(t, Element), a, false)));
+		op(el, "scrollTo", 0, (t, a) -> scrollPromiseOp(() -> elementScrollTo(self(t, Element), a, false)));
+		op(el, "scrollBy", 0, (t, a) -> scrollPromiseOp(() -> elementScrollTo(self(t, Element), a, true)));
 		attr(el, "clientWidth", t -> clientSize(self(t, Element), true));
 		attr(el, "clientHeight", t -> clientSize(self(t, Element), false));
 		attr(el, "clientLeft", t -> clientEdge(self(t, Element), true));
@@ -598,18 +640,93 @@ class Frames {
 		};
 	}
 
-	static function windowScrollTo(a:Array<Dynamic>, relative:Bool) {
+	static function makePromise():helder.js.Promises.JsPromise {
+		Builtins.installPromise();
+		return new helder.js.Promises.JsPromise(helder.js.Promises.PromiseProto);
+	}
+
+	static function resolvedScroll(interrupted = false):helder.js.Promises.JsPromise {
+		var p = makePromise();
+		helder.js.Promises.resolve(p, object(["interrupted"], [interrupted]));
+		return p;
+	}
+
+	static function scrollPromiseOp(fn:() -> helder.js.Promises.JsPromise):helder.js.Promises.JsPromise {
+		try {
+			return fn();
+		} catch (e:Dynamic) {
+			var p = makePromise();
+			helder.js.Promises.reject(p, Bind.toError(e));
+			return p;
+		}
+	}
+
+	static function isSmoothForDoc(doc:Document, behavior:String):Bool {
+		if (behavior == "smooth") return true;
+		if (behavior == "instant") return false;
+		var root = doc.documentElement;
+		return root != null && headless != null && headless.scrollBehavior(root) == "smooth";
+	}
+
+	static function isSmoothForEl(e:Element, behavior:String):Bool {
+		if (behavior == "smooth") return true;
+		if (behavior == "instant") return false;
+		return headless != null && headless.scrollBehavior(e) == "smooth";
+	}
+
+	static function cancelDocAnim(doc:Document) {
+		var anim = activeDocAnim.get(doc);
+		if (anim != null) {
+			activeDocAnim.remove(doc);
+			smoothAnims.remove(anim);
+			anim.onDone(true);
+		}
+	}
+
+	static function cancelElAnim(e:Element) {
+		var anim = activeElAnim.get(e);
+		if (anim != null) {
+			activeElAnim.remove(e);
+			smoothAnims.remove(anim);
+			anim.onDone(true);
+		}
+	}
+
+	static function dispatchScrollEvent(target:EventTarget, type:String, bubbles:Bool) {
+		var ev = new Event(type, {bubbles: bubbles, cancelable: false});
+		ev.isTrusted = true;
+		target.dispatch(ev);
+	}
+
+	static function queueScrollEnd(target:EventTarget, bubbles:Bool) {
+		for (p in pendingScrollEnds) if (p.target == target) return;
+		pendingScrollEnds.push({target: target, bubbles: bubbles});
+		schedule();
+	}
+
+	static function flushScrollEnds() {
+		if (pendingScrollEnds.length == 0) return;
+		var list = pendingScrollEnds.copy();
+		pendingScrollEnds.resize(0);
+		for (p in list) dispatchScrollEvent(p.target, "scrollend", p.bubbles);
+	}
+
+	static function windowScrollTo(a:Array<Dynamic>, relative:Bool):helder.js.Promises.JsPromise {
 		var parsed = parseScrollArgs(a, relative);
-		if (parsed == null) return;
+		if (parsed == null) return resolvedScroll(false);
 		var doc = Dom.document;
-		if (doc == null) return;
+		if (doc == null) return resolvedScroll(false);
 		var s = getWinScroll(doc);
 		var nx = parsed.hasX ? (relative ? s.x + parsed.x : parsed.x) : s.x;
 		var ny = parsed.hasY ? (relative ? s.y + parsed.y : parsed.y) : s.y;
-		applyWinScroll(doc, nx, ny);
+		var p = makePromise();
+		applyWinScroll(doc, nx, ny, parsed.behavior, interrupted -> {
+			helder.js.Promises.resolve(p, object(["interrupted"], [interrupted]));
+		});
+		return p;
 	}
 
-	static function applyWinScroll(doc:Document, nx:Float, ny:Float) {
+	static function applyWinScroll(doc:Document, nx:Float, ny:Float, behavior = "instant", ?onDone:Bool->Void):{dx:Float, dy:Float} {
 		var s = getWinScroll(doc);
 		var view = context();
 		var rootSize = headless != null ? headless.rootScrollSize(doc) : {w: view.width, h: view.height};
@@ -617,38 +734,66 @@ class Frames {
 		var maxY = Math.max(0.0, rootSize.h - view.height);
 		var cx = clamp(normalizeScrollNum(nx), 0.0, maxX);
 		var cy = clamp(normalizeScrollNum(ny), 0.0, maxY);
-		var changed = cx != s.x || cy != s.y;
+		var dx = cx - s.x, dy = cy - s.y;
+		cancelDocAnim(doc);
+		if (cx == s.x && cy == s.y) {
+			if (onDone != null) onDone(false);
+			return {dx: 0.0, dy: 0.0};
+		}
+		if (isSmoothForDoc(doc, behavior)) {
+			var anim:SmoothAnim = {
+				doc: doc,
+				el: null,
+				startX: s.x,
+				startY: s.y,
+				targetX: cx,
+				targetY: cy,
+				step: 0,
+				totalSteps: 2,
+				onDone: onDone != null ? onDone : _ -> {}
+			};
+			activeDocAnim.set(doc, anim);
+			smoothAnims.push(anim);
+			schedule();
+			return {dx: dx, dy: dy};
+		}
 		s.x = cx;
 		s.y = cy;
-		if (changed) {
-			var ev = new Event("scroll", {bubbles: true, cancelable: false});
-			ev.isTrusted = true;
-			doc.dispatch(ev);
-		}
+		dispatchScrollEvent(doc, "scroll", true);
+		queueScrollEnd(doc, true);
+		if (onDone != null) onDone(false);
+		return {dx: dx, dy: dy};
 	}
 
-	static function elementScrollTo(e:Element, a:Array<Dynamic>, relative:Bool) {
+	static function elementScrollTo(e:Element, a:Array<Dynamic>, relative:Bool):helder.js.Promises.JsPromise {
 		var parsed = parseScrollArgs(a, relative);
-		if (parsed == null) return;
+		if (parsed == null) return resolvedScroll(false);
 		var doc = e.ownerDocument;
 		if (doc != null && isViewportScroller(e, doc)) {
 			var s = getWinScroll(doc);
 			var nx = parsed.hasX ? (relative ? s.x + parsed.x : parsed.x) : s.x;
 			var ny = parsed.hasY ? (relative ? s.y + parsed.y : parsed.y) : s.y;
-			applyWinScroll(doc, nx, ny);
-			return;
+			var p = makePromise();
+			applyWinScroll(doc, nx, ny, parsed.behavior, interrupted -> {
+				helder.js.Promises.resolve(p, object(["interrupted"], [interrupted]));
+			});
+			return p;
 		}
 		var m = metricsOf(e);
-		if (m == null || !m.isScrollContainer) return;
+		if (m == null || !m.isScrollContainer) return resolvedScroll(false);
 		var cur = elScroll.get(e);
 		var curX = cur == null ? 0.0 : cur.x;
 		var curY = cur == null ? 0.0 : cur.y;
 		var nx = parsed.hasX ? (relative ? curX + parsed.x : parsed.x) : curX;
 		var ny = parsed.hasY ? (relative ? curY + parsed.y : parsed.y) : curY;
-		applyElScroll(e, m, nx, ny);
+		var p = makePromise();
+		applyElScroll(e, m, nx, ny, parsed.behavior, interrupted -> {
+			helder.js.Promises.resolve(p, object(["interrupted"], [interrupted]));
+		});
+		return p;
 	}
 
-	static function applyElScroll(e:Element, m:BoxMetrics, nx:Float, ny:Float) {
+	static function applyElScroll(e:Element, m:BoxMetrics, nx:Float, ny:Float, behavior = "instant", ?onDone:Bool->Void):{dx:Float, dy:Float} {
 		var cw = clientSizeFromMetrics(e, m, true);
 		var ch = clientSizeFromMetrics(e, m, false);
 		var maxSpanX = Math.max(0.0, m.scrollWidth - cw);
@@ -664,6 +809,29 @@ class Frames {
 		var cur = elScroll.get(e);
 		var prevX = cur == null ? 0.0 : cur.x;
 		var prevY = cur == null ? 0.0 : cur.y;
+		var dx = cx - prevX, dy = cy - prevY;
+		cancelElAnim(e);
+		if (cx == prevX && cy == prevY) {
+			if (onDone != null) onDone(false);
+			return {dx: 0.0, dy: 0.0};
+		}
+		if (isSmoothForEl(e, behavior)) {
+			var anim:SmoothAnim = {
+				doc: null,
+				el: e,
+				startX: prevX,
+				startY: prevY,
+				targetX: cx,
+				targetY: cy,
+				step: 0,
+				totalSteps: 2,
+				onDone: onDone != null ? onDone : _ -> {}
+			};
+			activeElAnim.set(e, anim);
+			smoothAnims.push(anim);
+			schedule();
+			return {dx: dx, dy: dy};
+		}
 		if (cur == null) {
 			cur = {x: cx, y: cy};
 			elScroll.set(e, cur);
@@ -671,10 +839,61 @@ class Frames {
 			cur.x = cx;
 			cur.y = cy;
 		}
-		if (cx != prevX || cy != prevY) {
-			var ev = new Event("scroll", {bubbles: false, cancelable: false});
-			ev.isTrusted = true;
-			e.dispatch(ev);
+		dispatchScrollEvent(e, "scroll", false);
+		queueScrollEnd(e, false);
+		if (onDone != null) onDone(false);
+		return {dx: dx, dy: dy};
+	}
+
+	static function tickSmoothAnims() {
+		var list = smoothAnims.copy();
+		for (anim in list) {
+			if (smoothAnims.indexOf(anim) < 0) continue;
+			anim.step++;
+			var done = anim.step >= anim.totalSteps;
+			var frac = anim.step / anim.totalSteps;
+			var nx = done ? anim.targetX : Math.round(anim.startX + (anim.targetX - anim.startX) * frac);
+			var ny = done ? anim.targetY : Math.round(anim.startY + (anim.targetY - anim.startY) * frac);
+			if (anim.doc != null) {
+				var doc = anim.doc;
+				var s = getWinScroll(doc);
+				var changed = nx != s.x || ny != s.y;
+				s.x = nx;
+				s.y = ny;
+				if (changed) dispatchScrollEvent(doc, "scroll", true);
+				if (done) {
+					activeDocAnim.remove(doc);
+					smoothAnims.remove(anim);
+					dispatchScrollEvent(doc, "scrollend", true);
+					anim.onDone(false);
+				}
+			} else if (anim.el != null) {
+				var e = anim.el;
+				var m = metricsOf(e);
+				if (m == null || m.displayNone || m.rects.length == 0) {
+					activeElAnim.remove(e);
+					smoothAnims.remove(anim);
+					anim.onDone(true);
+					continue;
+				}
+				var cur = elScroll.get(e);
+				var prevX = cur == null ? 0.0 : cur.x;
+				var prevY = cur == null ? 0.0 : cur.y;
+				if (cur == null) {
+					cur = {x: nx, y: ny};
+					elScroll.set(e, cur);
+				} else {
+					cur.x = nx;
+					cur.y = ny;
+				}
+				if (nx != prevX || ny != prevY) dispatchScrollEvent(e, "scroll", false);
+				if (done) {
+					activeElAnim.remove(e);
+					smoothAnims.remove(anim);
+					dispatchScrollEvent(e, "scrollend", false);
+					anim.onDone(false);
+				}
+			}
 		}
 	}
 
@@ -723,7 +942,7 @@ class Frames {
 		if (doc == null) return;
 		if (isViewportScroller(e, doc)) {
 			var s = getWinScroll(doc);
-			if (across) applyWinScroll(doc, val, s.y) else applyWinScroll(doc, s.x, val);
+			if (across) applyWinScroll(doc, val, s.y, "auto") else applyWinScroll(doc, s.x, val, "auto");
 			return;
 		}
 		if (doc.mode == Quirks && e == doc.documentElement && scrollingElementOf(doc) == doc.body) return;
@@ -732,7 +951,7 @@ class Frames {
 		var cur = elScroll.get(e);
 		var cx = cur == null ? 0.0 : cur.x;
 		var cy = cur == null ? 0.0 : cur.y;
-		if (across) applyElScroll(e, m, val, cy) else applyElScroll(e, m, cx, val);
+		if (across) applyElScroll(e, m, val, cy, "auto") else applyElScroll(e, m, cx, val, "auto");
 	}
 
 	static function composedParentEl(n:Node):Null<Element> {
@@ -786,17 +1005,26 @@ class Frames {
 		};
 	}
 
-	static function headlessScrollIntoView(e:Element, block:String, inl:String) {
+	static function headlessScrollIntoView(e:Element, block:String, inl:String, behavior = "auto"):helder.js.Promises.JsPromise {
 		var doc = e.ownerDocument;
-		if (doc == null || doc != Dom.document || !e.isConnected) return;
+		if (doc == null || doc != Dom.document || !e.isConnected) return resolvedScroll(false);
 		var m = metricsOf(e);
-		if (m == null || m.rects.length == 0) return;
+		if (m == null || m.rects.length == 0) return resolvedScroll(false);
 		var eb = unionRects(m.rects); // document coordinates
 		var sm = m.scrollMargin;
 		var tL = eb[0] - sm[3];
 		var tT = eb[1] - sm[0];
 		var tR = eb[0] + eb[2] + sm[1];
 		var tB = eb[1] + eb[3] + sm[2];
+
+		var p = makePromise();
+		var pending = 1; // +1 for synchronous walk completion
+		var anyInterrupted = false;
+		function oneDone(interrupted:Bool) {
+			if (interrupted) anyInterrupted = true;
+			pending--;
+			if (pending == 0) helder.js.Promises.resolve(p, object(["interrupted"], [anyInterrupted]));
+		}
 
 		// Walk containing-block ancestor chain inner-to-outer
 		var fixedToViewport = false;
@@ -835,29 +1063,31 @@ class Frames {
 				var sp = curM.scrollPadding;
 				var nx = computeAlignAxis(sx, tL, tR, port0X, cw, sp[3], sp[1], xAlign);
 				var ny = computeAlignAxis(sy, tT, tB, port0Y, ch, sp[0], sp[2], yAlign);
-				applyElScroll(curEl, curM, nx, ny);
-				var after = elScroll.get(curEl);
-				var dx = (after == null ? 0.0 : after.x) - sx;
-				var dy = (after == null ? 0.0 : after.y) - sy;
-				tL -= dx;
-				tR -= dx;
-				tT -= dy;
-				tB -= dy;
+				pending++;
+				var delta = applyElScroll(curEl, curM, nx, ny, behavior, oneDone);
+				tL -= delta.dx;
+				tR -= delta.dx;
+				tT -= delta.dy;
+				tB -= delta.dy;
 			}
 		}
-		if (fixedToViewport) return;
-		// Finally scroll the viewport
-		var view = context();
-		var ws = getWinScroll(doc);
-		var rootEl = doc.documentElement;
-		var rm = rootEl != null ? metricsOf(rootEl) : null;
-		var rSp = rm != null ? rm.scrollPadding : [0.0, 0.0, 0.0, 0.0];
-		var vert = rm != null && isVerticalMode(rm.writingMode);
-		var xAlign = vert ? block : inl;
-		var yAlign = vert ? inl : block;
-		var ny = computeAlignAxis(ws.y, tT, tB, 0.0, view.height, rSp[0], rSp[2], yAlign);
-		var nx = computeAlignAxis(ws.x, tL, tR, 0.0, view.width, rSp[3], rSp[1], xAlign);
-		applyWinScroll(doc, nx, ny);
+		if (!fixedToViewport) {
+			// Finally scroll the viewport
+			var view = context();
+			var ws = getWinScroll(doc);
+			var rootEl = doc.documentElement;
+			var rm = rootEl != null ? metricsOf(rootEl) : null;
+			var rSp = rm != null ? rm.scrollPadding : [0.0, 0.0, 0.0, 0.0];
+			var vert = rm != null && isVerticalMode(rm.writingMode);
+			var xAlign = vert ? block : inl;
+			var yAlign = vert ? inl : block;
+			var ny = computeAlignAxis(ws.y, tT, tB, 0.0, view.height, rSp[0], rSp[2], yAlign);
+			var nx = computeAlignAxis(ws.x, tL, tR, 0.0, view.width, rSp[3], rSp[1], xAlign);
+			pending++;
+			applyWinScroll(doc, nx, ny, behavior, oneDone);
+		}
+		oneDone(false);
+		return p;
 	}
 
 	static function computeAlignAxis(curScroll:Float, tStart:Float, tEnd:Float, portOrigin0:Float, portSize:Float, padStart:Float, padEnd:Float, align:String):Float {
@@ -928,6 +1158,9 @@ class Frames {
 	static function clientSizeFromMetrics(e:Element, m:BoxMetrics, across:Bool):Float {
 		if (m.rects.length == 0 || m.isInline) return 0.0;
 		var b = m.rects[0];
+		if (e.localName == "table" && (e.namespaceURI == null || e.namespaceURI == "http://www.w3.org/1999/xhtml")) {
+			return across ? b[2] : b[3];
+		}
 		return across
 			? Math.max(0.0, b[2] - m.border[3] - m.border[1])
 			: Math.max(0.0, b[3] - m.border[0] - m.border[2]);
@@ -952,6 +1185,7 @@ class Frames {
 	static function clientEdge(e:Element, left:Bool):Float {
 		var doc = e.ownerDocument;
 		if (doc == null || doc != Dom.document || !e.isConnected) return 0.0;
+		if (e.localName == "table" && (e.namespaceURI == null || e.namespaceURI == "http://www.w3.org/1999/xhtml")) return 0.0;
 		if (doc.host != null) return Math.round(border(e, left ? "left" : "top"));
 		var m = metricsOf(e);
 		if (m == null || m.rects.length == 0 || m.isInline) return 0.0;
@@ -1066,6 +1300,8 @@ class Frames {
 	static function currentZoomOf(e:Element):Float {
 		var doc = e.ownerDocument;
 		if (doc == null || doc != Dom.document || !e.isConnected) return 1.0;
+		var em = metricsOf(e);
+		if (em == null || em.displayNone || em.rects.length == 0) return 1.0;
 		var z = 1.0;
 		var cur:Null<Element> = e;
 		while (cur != null) {
@@ -1538,10 +1774,11 @@ class Frames {
 			frame(t);
 			return false;
 		});
+		var delay = Dom.document.host == null ? 0.0 : 16.0;
 		call2(Builtins.globals.get("setTimeout"), undef(), Builtins.native("", 0, (_, _, _) -> {
 			if (!ran) Clock.tick(Clock.now + 1 / 60);
 			return undef();
-		}), 16.0);
+		}), delay);
 	}
 
 	static function frame(t:Float) {
@@ -1552,14 +1789,13 @@ class Frames {
 			throw e;
 		}
 		running = false;
-		if (callbacks.length > 0) call2(Builtins.globals.get("setTimeout"), undef(), Builtins.native("", 0, (_, _, _) -> {
-			if (callbacks.length > 0) schedule();
-			return undef();
-		}), 0.0);
+		if (callbacks.length > 0 || smoothAnims.length > 0 || pendingScrollEnds.length > 0) schedule();
 	}
 
 	static function run(t:Float) {
 		var ms = t * 1000;
+		if (smoothAnims.length > 0) tickSmoothAnims();
+		flushScrollEnds();
 		var now = callbacks;
 		callbacks = [];
 		for (c in now) try call1(c.fn, undef(), ms) catch (e:Dynamic) Dom.report(e);
