@@ -55,6 +55,11 @@ class Selections {
 		op(s, "selectAllChildren", 1, (t, a) -> run(() -> sel(t).selectAllChildren(nodeArg(a[0]))));
 		op(s, "deleteFromDocument", 0, (t, _) -> run(() -> sel(t).deleteFromDocument()));
 		op(s, "containsNode", 1, (t, a) -> sel(t).containsNode(nodeArg(a[0]), bool(arg(a, 1))));
+		op(s, "modify", 0, (t, a) -> run(() -> sel(t).modify(
+			absent(arg(a, 0)) ? "" : str(a[0]),
+			absent(arg(a, 1)) ? "" : str(a[1]),
+			absent(arg(a, 2)) ? "" : str(a[2])
+		)));
 		op(s, "toString", 0, (t, _) -> sel(t).toString());
 		var get = Builtins.native("getSelection", 0, (_, _, _) -> object(Dom.document.getSelection()));
 		Builtins.globals.set("getSelection", get);

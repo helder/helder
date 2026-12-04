@@ -624,6 +624,94 @@ function tests() {
 			equals(XPath.str(XPath.parse("substring('abc', -1 div 0, 1 div 0)").evaluate(doc)), "");
 			equals(XPath.str(XPath.parse("substring('abc', 0, 3)").evaluate(doc)), "ab");
 		});
+		test("manual slot assignment across shadow roots and re-insertion", () -> {
+			var doc = Dom.parse("<div id=h1><span id=a></span></div><div id=h2></div>");
+			var h1 = doc.getElementById("h1"), h2 = doc.getElementById("h2");
+			var a = doc.getElementById("a");
+			var b = doc.createElement("span");
+			var sr1 = h1.attachShadow({mode: "open", slotAssignment: "manual"});
+			var sr2 = h2.attachShadow({mode: "open", slotAssignment: "manual"});
+			var s1 = doc.createElement("slot"), s2 = doc.createElement("slot");
+			sr1.appendChild(s1);
+			sr2.appendChild(s2);
+			// Assign b before it is a child of h1; inserting b later reveals the assignment
+			Slots.assignManually(s1, [a, b]);
+			equals(Slots.assigned(s1).length, 1);
+			h1.appendChild(b);
+			equals(Slots.assigned(s1).length, 2);
+			equals(Slots.assignedSlot(b), s1);
+			// Reassigning a to a slot in another shadow root removes it from s1
+			Slots.assignManually(s2, [a]);
+			equals(Slots.assigned(s1).length, 1);
+			equals(Slots.assignedSlot(a), null);
+			// Re-inserting b after temporary removal preserves manual assignment
+			h2.appendChild(b);
+			equals(Slots.assigned(s1).length, 0);
+			h1.appendChild(b);
+			equals(Slots.assigned(s1).length, 1);
+			equals(Slots.assignedSlot(b), s1);
+		});
+		test("declarative shadow root shadowrootslotassignment", () -> {
+			TreeBuilder.declarative = Slots.declarative;
+			var doc = Dom.parse('<div id=m><template shadowrootmode="open" shadowrootslotassignment="manual"><slot></slot></template></div>');
+			var m = doc.getElementById("m");
+			var sr = m.shadowRoot;
+			equals(sr != null, true);
+			equals(sr.slotAssignment, "manual");
+		});
+		test("Selection in shadow DOM, getComposedRanges, and flat-tree containsNode", () -> {
+			var doc = Dom.parse('<div id=c>a<div id=host><span id=unassigned>x</span></div>b</div>');
+			var c = doc.getElementById("c"), host = doc.getElementById("host"), unassigned = doc.getElementById("unassigned");
+			var sr = host.attachShadow({mode: "closed"});
+			sr.innerHTML = "<p>hello</p>";
+			var shadowText = sr.firstChild.firstChild;
+			var sel = doc.getSelection();
+			// Selection inside shadow tree + getComposedRanges rescoping
+			sel.setBaseAndExtent(shadowText, 1, shadowText, 4);
+			equals(sel.direction, "forward");
+			equals(sel.isCollapsed, false);
+			var composed = sel.getComposedRanges([sr]);
+			equals(composed.length, 1);
+			equals(composed[0].startContainer, shadowText);
+			equals(composed[0].startOffset, 1);
+			equals(composed[0].endOffset, 4);
+			var rescoped = sel.getComposedRanges([]);
+			equals(rescoped[0].startContainer, c);
+			equals(rescoped[0].startOffset, 1);
+			equals(rescoped[0].endContainer, c);
+			equals(rescoped[0].endOffset, 2);
+			// Cross-shadow selection collapses ordinary range, preserves composed range and direction
+			sel.setBaseAndExtent(shadowText, 2, c, 2);
+			equals(sel.direction, "forward");
+			equals(sel.isCollapsed, true);
+			var cross = sel.getComposedRanges([sr]);
+			equals(cross[0].startContainer, shadowText);
+			equals(cross[0].startOffset, 2);
+			equals(cross[0].endContainer, c);
+			equals(cross[0].endOffset, 2);
+			// containsNode excludes unassigned light-DOM children of a shadow host
+			sel.selectAllChildren(host);
+			equals(sel.containsNode(unassigned), false);
+		});
+		test("Selection.modify logical, bidi visual, word, and editing boundaries", () -> {
+			var doc = Dom.parse('<div id=ltr dir=ltr>Hello \u05D0\u05D1\u05D2\u05D3\u05D4\u05D5 World</div><div id=ed contenteditable>one two</div>');
+			var sel = doc.getSelection();
+			var text = doc.getElementById("ltr").firstChild;
+			sel.collapse(text, 7);
+			for (_ in 0...3) sel.modify("move", "right", "character");
+			equals(sel.focusOffset, 14);
+			for (_ in 0...3) sel.modify("extend", "left", "character");
+			equals(sel.anchorOffset, 14);
+			equals(sel.focusOffset, 7);
+			// Editing host boundary clamping
+			var ed = doc.getElementById("ed");
+			sel.collapse(ed.firstChild, 1);
+			sel.modify("move", "forward", "lineboundary");
+			equals(sel.focusNode, ed.firstChild);
+			equals(sel.focusOffset, 7);
+			sel.modify("extend", "backward", "word");
+			equals(sel.focusOffset, 4);
+		});
 	});
 }
 

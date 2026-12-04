@@ -231,15 +231,21 @@ class Slots implements ShadowHooks {
 		var d = data(slot);
 		for (n in d.manual) if (peek(n) != null) peek(n).manualSlot = null;
 		var set:Array<Node> = [];
+		var prevSlots:Array<Element> = [];
 		for (n in nodes) {
 			if (set.contains(n)) continue;
 			var was = peek(n)?.manualSlot;
-			if (was != null && was != slot) peek(was).manual.remove(n);
+			if (was != null && was != slot) {
+				peek(was).manual.remove(n);
+				if (!prevSlots.contains(was)) prevSlots.push(was);
+			}
 			data(n).manualSlot = slot;
 			set.push(n);
 		}
 		d.manual = set;
-		assignTree(slot.root());
+		var myRoot = slot.root();
+		for (was in prevSlots) if (was.root() != myRoot) assign(was);
+		assignTree(myRoot);
 	}
 
 	static function touchesStyle(node:Node, parent:Node):Bool {
@@ -257,7 +263,7 @@ class Slots implements ShadowHooks {
 
 	public function inserted(node:Node, parent:Node) {
 		var shadow = shadowOf(parent);
-		if (shadow != null && shadow.slotAssignment == "named" && isSlottable(node)) assignSlot(node);
+		if (shadow != null && isSlottable(node)) assignSlot(node);
 		if (isSlot(parent) && assigned(cast parent).length == 0 && rootShadow(parent) != null) {
 			MutationObserver.signal(cast parent);
 			parent.doc.bumpShadow();
@@ -300,8 +306,11 @@ class Slots implements ShadowHooks {
 	public static function declarative(host:Element, t:Tokenizer.Tag):Null<ShadowRoot> {
 		if (host.shadow() != null) return null;
 		try {
+			var sa = t.attr("shadowrootslotassignment");
+			var slotAssignment = sa != null && Names.lower(sa) == "manual" ? "manual" : "named";
 			var s = host.attachShadow({mode: Names.lower(t.attr("shadowrootmode")), clonable: t.attr("shadowrootclonable") != null,
-				serializable: t.attr("shadowrootserializable") != null, delegatesFocus: t.attr("shadowrootdelegatesfocus") != null});
+				serializable: t.attr("shadowrootserializable") != null, delegatesFocus: t.attr("shadowrootdelegatesfocus") != null,
+				slotAssignment: slotAssignment});
 			s.declarative = true;
 			s.availableToElementInternals = true;
 			return s;
