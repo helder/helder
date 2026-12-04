@@ -420,6 +420,11 @@ class Run {
 		if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 		var b = c.code, u = Lib.undef();
 		var constructing = !Lib.same(target, u);
+		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+		if (!constructing && helder.js.eval.jit.Jit.tryRun(b, fromN, fromT, at, argc)) {
+			return helder.js.eval.jit.Jit.outUndef ? u : (helder.js.eval.jit.Jit.outNum : Dynamic);
+		}
+		#end
 		if (constructing && !b.isDerivedClassConstructor)
 			self = b.isClassConstructor ? Lib.allocate(target, Lib.protoFrom(target, Builtins.ObjectProto)) : new JsObject(Lib.protoFrom(target, Builtins.ObjectProto));
 		else self = thisOf(b, self);
@@ -1261,6 +1266,19 @@ class Run {
 								Lib.error("RangeError", "Maximum call stack size exceeded");
 							}
 							var cb = cc.code;
+							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+							if (cb.jitState >= 0 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n)) {
+								if (helder.js.eval.jit.Jit.outUndef) {
+									tags[argStart - 1] = false;
+									stack[argStart - 1] = u;
+								} else {
+									tags[argStart - 1] = true;
+									nums[argStart - 1] = helder.js.eval.jit.Jit.outNum;
+								}
+								sp = argStart;
+								continue;
+							}
+							#end
 							f.pc = pc;
 							f.sp = argStart - 1;
 							var cn = cb.localCount, given = n < cb.argCount ? n : cb.argCount;
@@ -1367,6 +1385,19 @@ class Run {
 								Lib.error("RangeError", "Maximum call stack size exceeded");
 							}
 							var cb = cc.code;
+							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+							if (cb.jitState >= 0 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n)) {
+								if (helder.js.eval.jit.Jit.outUndef) {
+									tags[argStart - 1] = false;
+									stack[argStart - 1] = u;
+								} else {
+									tags[argStart - 1] = true;
+									nums[argStart - 1] = helder.js.eval.jit.Jit.outNum;
+								}
+								sp = argStart;
+								continue;
+							}
+							#end
 							f.pc = pc;
 							f.sp = argStart - 2;
 							var rawSelf = boxAt(stack, nums, tags, argStart - 2);

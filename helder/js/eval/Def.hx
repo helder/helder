@@ -353,6 +353,10 @@ class Code {
 	public var text:Source = null;
 	// (each call's callee span in text.src: [pc, start, end, ...] triples in pc order, for TypeError messages)
 	public var callees:Array<Int> = null;
+	// Baseline JIT state: 0 = uncompiled, 1 = compiled, -1 = ineligible/failed
+	public var jitState = 0;
+	public var jitHits = 0;
+	public var jitEntry:Dynamic = null;
 	public function new() {}
 
 	public function sourceText():Null<String>

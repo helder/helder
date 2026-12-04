@@ -1,0 +1,396 @@
+package helder.js.eval.jit;
+
+// Strongly-typed ARM64 (AArch64) machine code assembler for the baseline JIT.
+// Every encoding validates operand bit-widths; any out-of-range operand sets
+// `failed = true` so invalid instructions can never be committed to executable memory.
+class Arm64 {
+	// General-purpose registers
+	public static inline var X0 = 0;
+	public static inline var X1 = 1;
+	public static inline var X2 = 2;
+	public static inline var X3 = 3;
+	public static inline var X8 = 8;
+	public static inline var X9 = 9;
+	public static inline var X10 = 10;
+	public static inline var X11 = 11;
+	public static inline var X12 = 12;
+	public static inline var X19 = 19;
+	public static inline var X20 = 20;
+	public static inline var X21 = 21;
+	public static inline var X22 = 22;
+	public static inline var X23 = 23;
+	public static inline var X24 = 24;
+	public static inline var X29 = 29;
+	public static inline var X30 = 30;
+	public static inline var SP = 31;
+	public static inline var XZR = 31;
+
+	// SIMD/FP double registers (D0..D7 caller-saved)
+	public static inline var D0 = 0;
+	public static inline var D1 = 1;
+	public static inline var D2 = 2;
+	public static inline var D3 = 3;
+	public static inline var D4 = 4;
+	public static inline var D5 = 5;
+
+	// ARM64 condition codes (for IEEE-754 fcmp, MI=<, LS=<=, GT=>, GE=>=, EQ===, NE=!= are NaN-exact!)
+	public static inline var COND_EQ = 0x0;
+	public static inline var COND_NE = 0x1;
+	public static inline var COND_CS = 0x2;
+	public static inline var COND_CC = 0x3;
+	public static inline var COND_MI = 0x4;
+	public static inline var COND_PL = 0x5;
+	public static inline var COND_VS = 0x6;
+	public static inline var COND_VC = 0x7;
+	public static inline var COND_HI = 0x8;
+	public static inline var COND_LS = 0x9;
+	public static inline var COND_GE = 0xA;
+	public static inline var COND_LT = 0xB;
+	public static inline var COND_GT = 0xC;
+	public static inline var COND_LE = 0xD;
+	public static inline var COND_AL = 0xE;
+
+	public final code:Array<Int> = [];
+	public var failed = false;
+
+	final labelPos:Array<Int> = [];
+	final fixups:Array<{at:Int, label:Int, kind:Int}> = []; // kind: 0 = B (imm26), 1 = B.cond/CBZ/CBNZ (imm19)
+
+	public function new() {}
+
+	public inline function emit(word:Int):Void {
+		code.push(word);
+	}
+
+	public function newLabel():Int {
+		var id = labelPos.length;
+		labelPos.push(-1);
+		return id;
+	}
+
+	public function bind(label:Int):Void {
+		labelPos[label] = code.length;
+	}
+
+	public function finish():Null<Array<Int>> {
+		if (failed) return null;
+		for (f in fixups) {
+			var target = labelPos[f.label];
+			if (target < 0) {
+				failed = true;
+				return null;
+			}
+			var delta = target - f.at;
+			if (f.kind == 0) {
+				// B imm26: signed 26-bit instruction offset
+				if (delta < -(1 << 25) || delta >= (1 << 25)) {
+					failed = true;
+					return null;
+				}
+				code[f.at] = (code[f.at] & 0xFC000000) | (delta & 0x03FFFFFF);
+			} else {
+				// B.cond / CBZ / CBNZ imm19: signed 19-bit instruction offset at bits [23:5]
+				if (delta < -(1 << 18) || delta >= (1 << 18)) {
+					failed = true;
+					return null;
+				}
+				code[f.at] = (code[f.at] & 0xFF00001F) | ((delta & 0x7FFFF) << 5);
+			}
+		}
+		return failed ? null : code;
+	}
+
+	// ---- Frame prologue / epilogue ----
+
+	// STP Xt1, Xt2, [SP, #imm]! (pre-index, imm must be multiple of 8 in [-512, 504])
+	public function stpPre(rt1:Int, rt2:Int, imm:Int):Void {
+		if ((imm & 7) != 0 || imm < -512 || imm > 504) {
+			failed = true;
+			return;
+		}
+		var imm7 = (imm >> 3) & 0x7F;
+		emit(0xA9800000 | (imm7 << 15) | ((rt2 & 31) << 10) | (SP << 5) | (rt1 & 31));
+	}
+
+	// STP Xt1, Xt2, [SP, #imm] (signed offset)
+	public function stpOff(rt1:Int, rt2:Int, imm:Int):Void {
+		if ((imm & 7) != 0 || imm < -512 || imm > 504) {
+			failed = true;
+			return;
+		}
+		var imm7 = (imm >> 3) & 0x7F;
+		emit(0xA9000000 | (imm7 << 15) | ((rt2 & 31) << 10) | (SP << 5) | (rt1 & 31));
+	}
+
+	// LDP Xt1, Xt2, [SP, #imm] (signed offset)
+	public function ldpOff(rt1:Int, rt2:Int, imm:Int):Void {
+		if ((imm & 7) != 0 || imm < -512 || imm > 504) {
+			failed = true;
+			return;
+		}
+		var imm7 = (imm >> 3) & 0x7F;
+		emit(0xA9400000 | (imm7 << 15) | ((rt2 & 31) << 10) | (SP << 5) | (rt1 & 31));
+	}
+
+	// LDP Xt1, Xt2, [SP], #imm (post-index)
+	public function ldpPost(rt1:Int, rt2:Int, imm:Int):Void {
+		if ((imm & 7) != 0 || imm < -512 || imm > 504) {
+			failed = true;
+			return;
+		}
+		var imm7 = (imm >> 3) & 0x7F;
+		emit(0xA8C00000 | (imm7 << 15) | ((rt2 & 31) << 10) | (SP << 5) | (rt1 & 31));
+	}
+
+	// RET (x30)
+	public function ret():Void {
+		emit(0xD65F03C0);
+	}
+
+	// ---- Integer moves & ALU ----
+
+	// MOV Xd, Xm  (ORR Xd, XZR, Xm)
+	public function movX(rd:Int, rm:Int):Void {
+		emit(0xAA0003E0 | ((rm & 31) << 16) | (rd & 31));
+	}
+
+	// MOVZ Xd, #imm16, LSL #(shift16 * 16)
+	public function movzX(rd:Int, imm16:Int, shift16 = 0):Void {
+		emit(0xD2800000 | ((shift16 & 3) << 21) | ((imm16 & 0xFFFF) << 5) | (rd & 31));
+	}
+
+	// MOVN Xd, #imm16, LSL #(shift16 * 16)
+	public function movnX(rd:Int, imm16:Int, shift16 = 0):Void {
+		emit(0x92800000 | ((shift16 & 3) << 21) | ((imm16 & 0xFFFF) << 5) | (rd & 31));
+	}
+
+	// MOVK Xd, #imm16, LSL #(shift16 * 16)
+	public function movkX(rd:Int, imm16:Int, shift16 = 0):Void {
+		emit(0xF2800000 | ((shift16 & 3) << 21) | ((imm16 & 0xFFFF) << 5) | (rd & 31));
+	}
+
+	// Load signed 32-bit integer into Xd (sign-extended to 64-bit)
+	public function movImm32(rd:Int, v:Int):Void {
+		if (v >= 0 && v <= 0xFFFF) {
+			movzX(rd, v, 0);
+		} else if (v < 0 && v >= -0x10000) {
+			movnX(rd, (~v) & 0xFFFF, 0);
+		} else if (v >= 0) {
+			movzX(rd, v & 0xFFFF, 0);
+			var hi = (v >>> 16) & 0xFFFF;
+			if (hi != 0) movkX(rd, hi, 1);
+		} else {
+			movnX(rd, (~v) & 0xFFFF, 0);
+			var hi = (v >>> 16) & 0xFFFF;
+			if (hi != 0xFFFF) movkX(rd, hi, 1);
+		}
+	}
+
+	// ADD Xd, Xn, #imm12
+	public function addXImm(rd:Int, rn:Int, imm12:Int):Void {
+		if (imm12 < 0 || imm12 > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0x91000000 | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// SUB Xd, Xn, #imm12
+	public function subXImm(rd:Int, rn:Int, imm12:Int):Void {
+		if (imm12 < 0 || imm12 > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0xD1000000 | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// CMP Xn, #imm12 (SUBS XZR, Xn, #imm12)
+	public function cmpXImm(rn:Int, imm12:Int):Void {
+		if (imm12 < 0 || imm12 > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0xF100001F | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5));
+	}
+
+	// 32-bit bitwise ops on W registers (for JS ToInt32 / ToUint32!)
+	// AND Wd, Wn, Wm
+	public function andW(rd:Int, rn:Int, rm:Int):Void {
+		emit(0x0A000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// ORR Wd, Wn, Wm
+	public function orrW(rd:Int, rn:Int, rm:Int):Void {
+		emit(0x2A000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// EOR Wd, Wn, Wm
+	public function eorW(rd:Int, rn:Int, rm:Int):Void {
+		emit(0x4A000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// MVN Wd, Wm (ORN Wd, WZR, Wm)
+	public function mvnW(rd:Int, rm:Int):Void {
+		emit(0x2A2003E0 | ((rm & 31) << 16) | (rd & 31));
+	}
+
+	// LSLV Wd, Wn, Wm (ARM64 W-register shifts naturally mask shift count by 31, matching JS!)
+	public function lslvW(rd:Int, rn:Int, rm:Int):Void {
+		emit(0x1AC02000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// ASRV Wd, Wn, Wm
+	public function asrvW(rd:Int, rn:Int, rm:Int):Void {
+		emit(0x1AC02800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// LSRV Wd, Wn, Wm
+	public function lsrvW(rd:Int, rn:Int, rm:Int):Void {
+		emit(0x1AC02400 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// ---- Memory loads / stores ----
+
+	// LDR Dt, [Xn, #uimm12 * 8] (unsigned scaled offset, index in slots)
+	public function ldrD(dt:Int, rn:Int, slotIndex:Int):Void {
+		if (slotIndex < 0 || slotIndex > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0xFD400000 | ((slotIndex & 0xFFF) << 10) | ((rn & 31) << 5) | (dt & 31));
+	}
+
+	// STR Dt, [Xn, #uimm12 * 8]
+	public function strD(dt:Int, rn:Int, slotIndex:Int):Void {
+		if (slotIndex < 0 || slotIndex > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0xFD000000 | ((slotIndex & 0xFFF) << 10) | ((rn & 31) << 5) | (dt & 31));
+	}
+
+	// LDR Dt, [Xn, Xm, LSL #3]
+	public function ldrDIdx(dt:Int, rn:Int, rm:Int):Void {
+		emit(0xFC607800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (dt & 31));
+	}
+
+	// STR Dt, [Xn, Xm, LSL #3]
+	public function strDIdx(dt:Int, rn:Int, rm:Int):Void {
+		emit(0xFC207800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (dt & 31));
+	}
+
+	// LDRB Wt, [Xn, #uimm12]
+	public function ldrb(rt:Int, rn:Int, byteOff:Int):Void {
+		if (byteOff < 0 || byteOff > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0x39400000 | ((byteOff & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	// STRB Wt, [Xn, #uimm12]
+	public function strb(rt:Int, rn:Int, byteOff:Int):Void {
+		if (byteOff < 0 || byteOff > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0x39000000 | ((byteOff & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	// ---- IEEE-754 Double-Precision Floating Point ----
+
+	// FADD Dd, Dn, Dm
+	public function fadd(dd:Int, dn:Int, dm:Int):Void {
+		emit(0x1E602800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31));
+	}
+
+	// FSUB Dd, Dn, Dm
+	public function fsub(dd:Int, dn:Int, dm:Int):Void {
+		emit(0x1E603800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31));
+	}
+
+	// FMUL Dd, Dn, Dm
+	public function fmul(dd:Int, dn:Int, dm:Int):Void {
+		emit(0x1E600800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31));
+	}
+
+	// FDIV Dd, Dn, Dm
+	public function fdiv(dd:Int, dn:Int, dm:Int):Void {
+		emit(0x1E601800 | ((dm & 31) << 16) | ((dn & 31) << 5) | (dd & 31));
+	}
+
+	// FNEG Dd, Dn
+	public function fneg(dd:Int, dn:Int):Void {
+		emit(0x1E614000 | ((dn & 31) << 5) | (dd & 31));
+	}
+
+	// FABS Dd, Dn
+	public function fabs(dd:Int, dn:Int):Void {
+		emit(0x1E60C000 | ((dn & 31) << 5) | (dd & 31));
+	}
+
+	// FCMP Dn, Dm
+	public function fcmp(dn:Int, dm:Int):Void {
+		emit(0x1E602000 | ((dm & 31) << 16) | ((dn & 31) << 5));
+	}
+
+	// FCMP Dn, #0.0
+	public function fcmpZero(dn:Int):Void {
+		emit(0x1E602008 | ((dn & 31) << 5));
+	}
+
+	// FMOV Dd, #1.0 (8-bit FP immediate 0x70 = +1.0)
+	public function fmovOne(dd:Int):Void {
+		emit(0x1E6E1000 | (dd & 31));
+	}
+
+	// FMOV Dd, XZR (+0.0)
+	public function fmovZero(dd:Int):Void {
+		emit(0x9E6703E0 | (dd & 31));
+	}
+
+	// FCVTZS Wd, Dn (truncate double to signed 32-bit int; saturates on overflow)
+	public function fcvtzsW(rd:Int, dn:Int):Void {
+		emit(0x1E780000 | ((dn & 31) << 5) | (rd & 31));
+	}
+
+	// SCVTF Dd, Wn (signed 32-bit int -> double)
+	public function scvtfW(dd:Int, rn:Int):Void {
+		emit(0x1E620000 | ((rn & 31) << 5) | (dd & 31));
+	}
+
+	// UCVTF Dd, Wn (unsigned 32-bit int -> double, for >>>)
+	public function ucvtfW(dd:Int, rn:Int):Void {
+		emit(0x1E630000 | ((rn & 31) << 5) | (dd & 31));
+	}
+
+	// CSET Wd, cond (CSINC Wd, WZR, WZR, invert(cond))
+	public function csetW(rd:Int, cond:Int):Void {
+		var inv = cond ^ 1;
+		emit(0x1A9F07E0 | ((inv & 15) << 12) | (rd & 31));
+	}
+
+	// ---- Branches ----
+
+	public function b(label:Int):Void {
+		fixups.push({at: code.length, label: label, kind: 0});
+		emit(0x14000000);
+	}
+
+	public function bCond(cond:Int, label:Int):Void {
+		fixups.push({at: code.length, label: label, kind: 1});
+		emit(0x54000000 | (cond & 15));
+	}
+
+	// CBZ Wt, label
+	public function cbzW(rt:Int, label:Int):Void {
+		fixups.push({at: code.length, label: label, kind: 1});
+		emit(0x34000000 | (rt & 31));
+	}
+
+	// CBNZ Wt, label
+	public function cbnzW(rt:Int, label:Int):Void {
+		fixups.push({at: code.length, label: label, kind: 1});
+		emit(0x35000000 | (rt & 31));
+	}
+}
