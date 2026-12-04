@@ -57,6 +57,29 @@ class RadioNodes {
 		return [for (e in list.elements()) if (e.id == name || e.getAttribute("name") == name) e];
 }
 
+// (a form control's live labels NodeList: recomputed on read so attribute/tree changes reflect immediately)
+@:access(helder.engine.dom.Node)
+class LabelsNodeList extends helder.engine.dom.NodeList {
+	final control:Element;
+
+	public function new(control:Element) {
+		super(null);
+		this.control = control;
+	}
+
+	override function nodes():Array<Node> {
+		if (Std.isOfType(control, HTMLInputElement) && (cast control : HTMLInputElement).type == "hidden") return [];
+		var root = control.getRootNode(), out:Array<Node> = [];
+		var n = root.firstChild;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE && (cast n : Element).ns == Element.HTML && (cast n : Element).localName == "label"
+				&& HtmlActivation.labelled(cast n) == control) out.push(n);
+			n = Node.following(n, root);
+		}
+		return out;
+	}
+}
+
 // HTML's form controls as a script sees them (4.10): input, select,
 // textarea, option, button, form, label, fieldset, optgroup, legend,
 // output, datalist, progress, meter, object, ValidityState, RadioNodeList,
@@ -165,12 +188,14 @@ class Forms {
 		attr(input, "checked", t -> inp(t).checked, (t, v) -> inp(t).checked = bool(v));
 		attr(input, "defaultChecked", t -> inp(t).defaultChecked, (t, v) -> inp(t).defaultChecked = bool(v));
 		attr(input, "indeterminate", t -> inp(t).indeterminate, (t, v) -> inp(t).indeterminate = bool(v));
+		attr(input, "defaultIndeterminate", t -> inp(t).defaultIndeterminate, (t, v) -> inp(t).defaultIndeterminate = bool(v));
 		attr(input, "type", t -> inp(t).type, (t, v) -> inp(t).type = str(v));
 		for (n in ["name", "placeholder", "min", "max", "step", "pattern", "alt", "src", "accept", "dirName", "formTarget", "align",
 			"useMap"])
 			string(input, n, n == "dirName" ? "dirname" : n.toLowerCase());
 		autocompleteAttr(input);
-		for (n in ["disabled", "readOnly", "required", "multiple", "autofocus", "formNoValidate"]) boolean(input, n, n.toLowerCase());
+		for (n in ["disabled", "readOnly", "required", "multiple", "autofocus", "formNoValidate", "alpha"]) boolean(input, n, n.toLowerCase());
+		enumerated(input, "colorSpace", "colorspace", ["limited-srgb", "display-p3"], "limited-srgb");
 		unsigned(input, "size", "size", 20, true);
 		unsigned(input, "width", "width", 0, false);
 		unsigned(input, "height", "height", 0, false);
@@ -205,14 +230,47 @@ class Forms {
 			inp(t).stepDown(absent(arg(a, 0)) ? 1 : long(a[0]));
 			return undef();
 		});
-		attr(input, "files", t -> null);
+		if (input.getOwn("files") == null) {
+			var filesStub:Dynamic = null;
+			attr(input, "files", t -> {
+				Builtins.installFile();
+				Files.attachDomControls();
+				var cur = input.getOwn("files");
+				if (cur != filesStub && Std.isOfType(cur, Accessor)) {
+					var g = (cast cur : Accessor).getter;
+					if (g != null) return call(g, t, []);
+				}
+				return null;
+			}, (t, v) -> {
+				Builtins.installFile();
+				Files.attachDomControls();
+				var cur = input.getOwn("files");
+				if (cur != filesStub && Std.isOfType(cur, Accessor)) {
+					var s = (cast cur : Accessor).setter;
+					if (s != null) call(s, t, [v]);
+				}
+			});
+			filesStub = input.getOwn("files");
+		}
 		attr(input, "list", t -> {
 			var el = element(t);
 			var id = el.getAttribute("list");
-			if (id == null || id == "" || !el.isConnected) return null;
+			if (id == null || id == "") return null;
 			var root = el.getRootNode();
-			var e:Null<Element> = root == el.doc ? el.doc.getElementById(id) : root.nodeType == Node.DOCUMENT_FRAGMENT_NODE ? (cast root : helder.engine.dom.DocumentFragment)
-				.getElementById(id) : null;
+			var e:Null<Element> = if (root == el.doc) el.doc.getElementById(id)
+			else if (root.nodeType == Node.DOCUMENT_FRAGMENT_NODE) (cast root : helder.engine.dom.DocumentFragment).getElementById(id)
+			else {
+				var found:Null<Element> = null;
+				var n:Null<Node> = root;
+				while (n != null) {
+					if (n.nodeType == Node.ELEMENT_NODE && (cast n : Element).id == id) {
+						found = cast n;
+						break;
+					}
+					n = Node.following(n, root);
+				}
+				found;
+			};
 			return e != null && e.ns == Element.HTML && e.localName == "datalist" ? wrap(e) : null;
 		});
 		texts(input);
@@ -243,8 +301,16 @@ class Forms {
 		attr(select, "type", t -> sel(t).multiple() ? "select-multiple" : "select-one");
 		attr(select, "options", t -> options(sel(t)));
 		attr(select, "length", t -> int(sel(t).listOptions().length), (t, v) -> setLength(sel(t), u32(v)));
-		attr(select, "selectedOptions", t -> wrap(@:privateAccess new HTMLCollection(sel(t), false, e -> Std.isOfType(e, HTMLOptionElement) && (cast e : HTMLOptionElement).selected
-			&& sel(t).listOptions().indexOf(cast e) >= 0)));
+		attr(select, "selectedOptions", t -> {
+			var s = sel(t);
+			var o:JsObject = wrap(s);
+			var c = o.getOwn("\x00selectedOptions");
+			if (c != null) return c;
+			var x = wrap(@:privateAccess new HTMLCollection(s, false, e -> Std.isOfType(e, HTMLOptionElement) && (cast e : HTMLOptionElement).selected
+				&& s.listOptions().indexOf(cast e) >= 0));
+			o.setOwn("\x00selectedOptions", x, Attr.HIDDEN);
+			return x;
+		});
 		op(select, "item", 1, (t, a) -> wrap(sel(t).listOptions()[u32(a[0])]));
 		op(select, "namedItem", 1, (t, a) -> wrap((self(options(sel(t)), Options)).list.namedItem(str(a[0]))));
 		op(select, "add", 1, (t, a) -> {
@@ -308,7 +374,7 @@ class Forms {
 			if (!absent(arg(a, 0)) && str(a[0]) != "") o.append(Dom.document.createTextNode(str(a[0])));
 			if (!absent(arg(a, 1))) o.setAttribute("value", str(a[1]));
 			if (bool(arg(a, 2))) o.setAttribute("selected", "");
-			o.selected = bool(arg(a, 3));
+			o.selectedness = bool(arg(a, 3));
 			return wrap(o);
 		});
 		Builtins.globals.set("Option", make);
@@ -316,8 +382,15 @@ class Forms {
 
 		// ---- HTMLButtonElement ----
 		var button = proto("HTMLButtonElement");
-		attr(button, "type", t -> DomForms.type(element(t)), (t, v) -> element(t).setAttribute("type", str(v)));
-		for (n in ["name", "value", "formTarget"]) string(button, n, n.toLowerCase());
+		attr(button, "type", t -> {
+			var el = element(t);
+			var raw = Names.lower(el.getAttribute("type") ?? "");
+			if (raw == "submit" || raw == "reset" || raw == "button") return raw;
+			if (el.hasAttribute("command") || el.hasAttribute("commandfor")) return "button";
+			if (el.parentElement != null && el.parentElement.ns == Element.HTML && el.parentElement.localName == "select") return "button";
+			return "submit";
+		}, (t, v) -> element(t).setAttribute("type", str(v)));
+		for (n in ["name", "value", "formTarget", "command", "commandfor"]) string(button, n, n.toLowerCase());
 		for (n in ["disabled", "autofocus", "formNoValidate"]) boolean(button, n, n.toLowerCase());
 		formActionAttr(button);
 		formEnctypeAttr(button);
@@ -1022,15 +1095,14 @@ class Forms {
 		else for (o in list.slice(n)) Node.removeSelf(o);
 	}
 
-	// (the labels whose labeled control el is, in tree order)
+	// (the live NodeList of labels whose labeled control el is, in tree order)
 	static function labels(el:Element):Dynamic {
-		var root = el.getRootNode(), out:Array<Node> = [];
-		var n = root.firstChild;
-		while (n != null) {
-			if (n.nodeType == Node.ELEMENT_NODE && (cast n : Element).localName == "label" && HtmlActivation.labelled(cast n) == el) out.push(n);
-			n = Node.following(n, root);
-		}
-		return Dom.staticList(cast out);
+		var o:JsObject = wrap(el);
+		var c = o.getOwn("\x00labels");
+		if (c != null) return c;
+		var x = wrap(new LabelsNodeList(el));
+		o.setOwn("\x00labels", x, Attr.HIDDEN);
+		return x;
 	}
 
 	static function text(v:Dynamic):String

@@ -34,10 +34,14 @@ class HTMLSelectElement extends Element {
 	function set_selectedIndex(i:Int):Int {
 		var all = listOptions();
 		for (k in 0...all.length) {
-			all[k].selectedness = k == i;
-			all[k].dirtiness = true;
+			all[k].selectedness = false;
 		}
-		resetSelectedness(true);
+		if (i >= 0 && i < all.length) {
+			all[i].selectedness = true;
+			all[i].dirtiness = true;
+		}
+		doc.version++;
+		updateSelectedContent();
 		if (shown != null) shown();
 		return i;
 	}
@@ -60,6 +64,7 @@ class HTMLSelectElement extends Element {
 			o.selectedness = o.hasAttribute("selected");
 			o.dirtiness = false;
 		}
+		doc.version++;
 		resetSelectedness(true);
 		if (shown != null) shown();
 	}
@@ -125,6 +130,7 @@ class HTMLSelectElement extends Element {
 			firstEnabled.selectedness = true;
 			changed = true;
 		}
+		if (changed) doc.version++;
 		return changed;
 	}
 

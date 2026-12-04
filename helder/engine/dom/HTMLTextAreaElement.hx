@@ -51,8 +51,15 @@ class HTMLTextAreaElement extends Element {
 		userEdited = true;
 	}
 
-	function get_defaultValue():String
-		return textContent ?? "";
+	function get_defaultValue():String {
+		var sb = new StringBuf();
+		var c = firstChild;
+		while (c != null) {
+			if (c.nodeType == Node.TEXT_NODE) sb.add((cast c : CharacterData).data);
+			c = c.nextSibling;
+		}
+		return sb.toString();
+	}
 
 	function set_defaultValue(v:String):String {
 		textContent = v;

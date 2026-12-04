@@ -43,10 +43,10 @@ class HTMLOptionElement extends Element {
 	}
 
 	function get_label():String
-		return getAttribute("label") ?? text;
+		return getAttributeNS(null, "label") ?? text;
 
 	function get_value():String
-		return getAttribute("value") ?? text;
+		return getAttributeNS(null, "value") ?? text;
 
 	var selectedness = false;
 	var dirtiness = false;
@@ -63,6 +63,7 @@ class HTMLOptionElement extends Element {
 	function set_selected(v:Bool):Bool {
 		selectedness = v;
 		dirtiness = true;
+		doc.version++;
 		var s = cachedSelect;
 		if (s == null) return v;
 		if (v) deselectOthers(s);
@@ -121,7 +122,10 @@ class HTMLOptionElement extends Element {
 		var old = cachedSelect, now = nearestSelect();
 		cachedSelect = now;
 		if (old == now) return [];
-		if (now != null && selectedness) deselectOthers(now);
+		if (now != null && selectedness && !now.multiple()) {
+			for (o in now.listOptions())
+				if (o != this && o.cachedSelect == now) o.selectedness = false;
+		}
 		var out = [];
 		for (s in [old, now])
 			if (s != null && (s.selectednessSetting() || selectedness)) out.push(s);
@@ -162,6 +166,7 @@ class HTMLOptionElement extends Element {
 				changed = true;
 			}
 		}
+		if (changed) doc.version++;
 		if (cachedSelect != null) cachedSelect.resetSelectedness(changed);
 	}
 

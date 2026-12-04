@@ -1106,7 +1106,7 @@ class ValidityState {
 			case "range":
 				sanitizeRange(inp, raw);
 			case "color":
-				sanitizeColor(raw);
+				sanitizeColorForInput(inp, raw);
 			case "date":
 				parseDate(raw) != null ? raw : "";
 			case "month":
@@ -1154,45 +1154,146 @@ class ValidityState {
 
 	static function cleanFloat(v:Float):Float {
 		if (!Math.isFinite(v) || v == 0) return 0.0;
-		// Snap tiny float drift (e.g. 5.3 + 1.0 = 6.300000000000001 -> 6.3)
-		var rounded = Math.fround(v * 1e12) / 1e12;
-		return Math.abs(v - rounded) < 1e-11 * Math.max(1.0, Math.abs(v)) ? rounded : v;
+		var av = Math.abs(v);
+		if (av < 1e3) {
+			// Snap tiny float drift (e.g. 5.3 + 1.0 = 6.300000000000001 -> 6.3)
+			var rounded = Math.fround(v * 1e12) / 1e12;
+			return Math.abs(v - rounded) < 1e-11 * Math.max(1.0, av) ? rounded : v;
+		}
+		var nearest = Math.fround(v);
+		return Math.abs(v - nearest) < 1e-9 * av ? nearest : v;
 	}
 
-	// HTML 4.10.5.1.15 Color state value sanitization (simple #rrggbb + CSS Color keywords/hex/rgb/hsl)
-	public static function sanitizeColor(raw:String):String {
+	// HTML 4.10.5.1.15 Color state value sanitization (supports alpha & colorspace: limited-srgb / display-p3)
+	public static function sanitizeColor(raw:String):String
+		return sanitizeColorEx(raw, false, false);
+
+	public static function sanitizeColorForInput(inp:HTMLInputElement, raw:String):String {
+		var allowAlpha = inp.hasAttribute("alpha");
+		var isP3 = Names.lower(inp.getAttribute("colorspace") ?? "") == "display-p3";
+		return sanitizeColorEx(raw, isP3, allowAlpha);
+	}
+
+	static function sanitizeColorEx(raw:String, targetP3:Bool, allowAlpha:Bool):String {
+		var parsed = parseCssColor(raw);
+		var isP3 = parsed.isP3;
+		var r = parsed.r, g = parsed.g, b = parsed.b;
+		var a = allowAlpha ? Math.max(0.0, Math.min(1.0, parsed.a)) : 1.0;
+
+		if (isP3 != targetP3) {
+			var lr = toLinearSrgb(r), lg = toLinearSrgb(g), lb = toLinearSrgb(b);
+			if (targetP3) {
+				// linear sRGB -> linear Display-P3
+				r = fromLinearSrgb(0.8224619687143625 * lr + 0.17753803128563772 * lg);
+				g = fromLinearSrgb(0.033194198850961525 * lr + 0.9668058011490378 * lg);
+				b = fromLinearSrgb(0.017082630721120026 * lr + 0.0723974406639634 * lg + 0.9105199286149165 * lb);
+			} else {
+				// linear Display-P3 -> linear sRGB
+				r = fromLinearSrgb(1.2249401762805594 * lr - 0.22494017628055993 * lg);
+				g = fromLinearSrgb(-0.042056954709688045 * lr + 1.0420569547096885 * lg);
+				b = fromLinearSrgb(-0.019637554590334425 * lr - 0.07863604555063185 * lg + 1.098273600140966 * lb);
+			}
+		}
+
+		if (!targetP3) {
+			r = Math.max(0.0, Math.min(1.0, r));
+			g = Math.max(0.0, Math.min(1.0, g));
+			b = Math.max(0.0, Math.min(1.0, b));
+			if (!allowAlpha) {
+				return hexRgb(Math.round(r * 255.0), Math.round(g * 255.0), Math.round(b * 255.0));
+			}
+		}
+		var space = targetP3 ? "display-p3" : "srgb";
+		var fr = formatColorChannel(r), fg = formatColorChannel(g), fb = formatColorChannel(b);
+		if (!allowAlpha || a >= 1.0 - 1e-7) {
+			return "color(" + space + " " + fr + " " + fg + " " + fb + ")";
+		}
+		return "color(" + space + " " + fr + " " + fg + " " + fb + " / " + formatColorChannel(a) + ")";
+	}
+
+	static function toLinearSrgb(c:Float):Float {
+		var sign = c < 0 ? -1.0 : 1.0;
+		var abs = Math.abs(c);
+		return abs <= 0.04045 ? c / 12.92 : sign * Math.pow((abs + 0.055) / 1.055, 2.4);
+	}
+
+	static function fromLinearSrgb(c:Float):Float {
+		var sign = c < 0 ? -1.0 : 1.0;
+		var abs = Math.abs(c);
+		return abs <= 0.0031308 ? 12.92 * c : sign * (1.055 * Math.pow(abs, 1.0 / 2.4) - 0.055);
+	}
+
+	static function formatColorChannel(v:Float):String {
+		if (!Math.isFinite(v) || Math.abs(v) < 1e-7) return "0";
+		var r6 = Math.fround(v * 1e6) / 1e6;
+		if (Math.abs(r6) < 1e-7) return "0";
+		if (Math.abs(r6 - Math.fround(r6)) < 1e-7) return Std.string(Std.int(Math.fround(r6)));
+		var s = Std.string(r6);
+		if (s.indexOf(".") >= 0 && s.indexOf("e") < 0 && s.indexOf("E") < 0) {
+			while (s.endsWith("0")) s = s.substr(0, s.length - 1);
+			if (s.endsWith(".")) s = s.substr(0, s.length - 1);
+		}
+		return s;
+	}
+
+	static function parseCssColor(raw:String):{isP3:Bool, r:Float, g:Float, b:Float, a:Float} {
+		var fallback = {isP3: false, r: 0.0, g: 0.0, b: 0.0, a: 1.0};
 		var s = Names.lower(stripAsciiWhitespace(raw));
-		if (s.length == 0) return "#000000";
-		// Fast path: #rrggbb
-		if (s.length == 7 && s.fastCodeAt(0) == "#".code) {
-			for (i in 1...7) if (!isHex(s.fastCodeAt(i))) return "#000000";
-			return s;
+		if (s.length == 0) return fallback;
+		// Hex formats: #rrggbb, #rgb, #rrggbbaa, #rgba
+		if (s.fastCodeAt(0) == "#".code) {
+			if (s.length == 7 || s.length == 9) {
+				for (i in 1...s.length) if (!isHex(s.fastCodeAt(i))) return fallback;
+				var r = hexByte(s, 1) / 255.0;
+				var g = hexByte(s, 3) / 255.0;
+				var b = hexByte(s, 5) / 255.0;
+				var a = s.length == 9 ? hexByte(s, 7) / 255.0 : 1.0;
+				return {isP3: false, r: r, g: g, b: b, a: a};
+			}
+			if (s.length == 4 || s.length == 5) {
+				for (i in 1...s.length) if (!isHex(s.fastCodeAt(i))) return fallback;
+				var r = (hexVal(s.fastCodeAt(1)) * 17) / 255.0;
+				var g = (hexVal(s.fastCodeAt(2)) * 17) / 255.0;
+				var b = (hexVal(s.fastCodeAt(3)) * 17) / 255.0;
+				var a = s.length == 5 ? (hexVal(s.fastCodeAt(4)) * 17) / 255.0 : 1.0;
+				return {isP3: false, r: r, g: g, b: b, a: a};
+			}
+			return fallback;
 		}
-		// Short #rgb
-		if (s.length == 4 && s.fastCodeAt(0) == "#".code) {
-			for (i in 1...4) if (!isHex(s.fastCodeAt(i))) return "#000000";
-			return "#" + s.charAt(1) + s.charAt(1) + s.charAt(2) + s.charAt(2) + s.charAt(3) + s.charAt(3);
-		}
-		// #rrggbbaa or #rgba
-		if (s.length == 9 && s.fastCodeAt(0) == "#".code) {
-			for (i in 1...9) if (!isHex(s.fastCodeAt(i))) return "#000000";
-			return s.substr(0, 7);
-		}
-		if (s.length == 5 && s.fastCodeAt(0) == "#".code) {
-			for (i in 1...5) if (!isHex(s.fastCodeAt(i))) return "#000000";
-			return "#" + s.charAt(1) + s.charAt(1) + s.charAt(2) + s.charAt(2) + s.charAt(3) + s.charAt(3);
-		}
+		if (s == "transparent") return {isP3: false, r: 0.0, g: 0.0, b: 0.0, a: 0.0};
 		// Named CSS colors
 		var named = NAMED_COLORS.get(s);
-		if (named != null) return named;
+		if (named != null) {
+			return {isP3: false, r: hexByte(named, 1) / 255.0, g: hexByte(named, 3) / 255.0, b: hexByte(named, 5) / 255.0, a: 1.0};
+		}
+		// color(srgb|display-p3 r g b [/ a])
+		if (s.startsWith("color(") && s.endsWith(")")) {
+			var inner = s.substring(6, s.length - 1).replace("/", " / ");
+			var parts = [for (p in inner.split(" ")) if (p != "") p];
+			if (parts.length >= 4 && (parts[0] == "srgb" || parts[0] == "display-p3")) {
+				var c1 = parseColorComp(parts[1]), c2 = parseColorComp(parts[2]), c3 = parseColorComp(parts[3]);
+				if (c1 != null && c2 != null && c3 != null) {
+					var a = 1.0;
+					if (parts.length == 4) {
+						return {isP3: parts[0] == "display-p3", r: c1, g: c2, b: c3, a: a};
+					} else if (parts.length == 6 && parts[4] == "/") {
+						var pa = parseAlphaComp(parts[5]);
+						if (pa != null) return {isP3: parts[0] == "display-p3", r: c1, g: c2, b: c3, a: pa};
+					}
+				}
+			}
+			return fallback;
+		}
 		// rgb(...) / rgba(...)
 		if ((s.startsWith("rgb(") || s.startsWith("rgba(")) && s.endsWith(")")) {
 			var inner = s.substring(s.indexOf("(") + 1, s.length - 1).replace("/", " ").replace(",", " ");
 			var parts = [for (p in inner.split(" ")) if (p != "") p];
 			if (parts.length == 3 || parts.length == 4) {
-				var r = parseRgbComp(parts[0]), g = parseRgbComp(parts[1]), b = parseRgbComp(parts[2]);
-				if (r != null && g != null && b != null) return hexRgb(r, g, b);
+				var r = parseRgbFloat(parts[0]), g = parseRgbFloat(parts[1]), b = parseRgbFloat(parts[2]);
+				var a = parts.length == 4 ? parseAlphaComp(parts[3]) : 1.0;
+				if (r != null && g != null && b != null && a != null) return {isP3: false, r: r, g: g, b: b, a: a};
 			}
+			return fallback;
 		}
 		// hsl(...) / hsla(...)
 		if ((s.startsWith("hsl(") || s.startsWith("hsla(")) && s.endsWith(")")) {
@@ -1200,43 +1301,97 @@ class ValidityState {
 			var parts = [for (p in inner.split(" ")) if (p != "") p];
 			if (parts.length == 3 || parts.length == 4) {
 				var h = parseHue(parts[0]), sat = parsePercentOrNum(parts[1]), l = parsePercentOrNum(parts[2]);
-				if (h != null && sat != null && l != null) return hslToHex(h, sat, l);
+				var a = parts.length == 4 ? parseAlphaComp(parts[3]) : 1.0;
+				if (h != null && sat != null && l != null && a != null) {
+					var rgb = hslToRgbFloat(h, sat, l);
+					return {isP3: false, r: rgb.r, g: rgb.g, b: rgb.b, a: a};
+				}
 			}
+			return fallback;
 		}
-		return "#000000";
+		return fallback;
 	}
 
 	static inline function isHex(c:Int):Bool
 		return (c >= "0".code && c <= "9".code) || (c >= "a".code && c <= "f".code) || (c >= "A".code && c <= "F".code);
 
-	static function parseRgbComp(s:String):Null<Int> {
+	static inline function hexVal(c:Int):Int
+		return c >= "0".code && c <= "9".code ? c - "0".code : c >= "a".code && c <= "f".code ? c - "a".code + 10 : c - "A".code + 10;
+
+	static inline function hexByte(s:String, i:Int):Int
+		return hexVal(s.fastCodeAt(i)) * 16 + hexVal(s.fastCodeAt(i + 1));
+
+	static function parseStrictCssFloat(s:String):Null<Float> {
+		if (s.length == 0) return null;
+		var i = 0, n = s.length;
+		if (s.fastCodeAt(i) == "+".code || s.fastCodeAt(i) == "-".code) i++;
+		var d1 = i;
+		while (i < n && isDigit(s.fastCodeAt(i))) i++;
+		var hasInt = i > d1;
+		var hasFrac = false;
+		if (i < n && s.fastCodeAt(i) == ".".code) {
+			i++;
+			var d2 = i;
+			while (i < n && isDigit(s.fastCodeAt(i))) i++;
+			hasFrac = i > d2;
+		}
+		if (!hasInt && !hasFrac) return null;
+		if (i < n && (s.fastCodeAt(i) == "e".code || s.fastCodeAt(i) == "E".code)) {
+			i++;
+			if (i < n && (s.fastCodeAt(i) == "+".code || s.fastCodeAt(i) == "-".code)) i++;
+			var d3 = i;
+			while (i < n && isDigit(s.fastCodeAt(i))) i++;
+			if (i == d3) return null;
+		}
+		if (i != n) return null;
+		var f = Std.parseFloat(s);
+		return Math.isFinite(f) ? f : null;
+	}
+
+	static function parseColorComp(s:String):Null<Float> {
+		if (s == "none") return 0.0;
 		var pct = s.endsWith("%");
-		var f = parseFloatingPoint(pct ? s.substr(0, s.length - 1) : s);
+		var f = parseStrictCssFloat(pct ? s.substr(0, s.length - 1) : s);
 		if (f == null) return null;
-		var v = pct ? f * 2.55 : f;
-		return Std.int(Math.max(0, Math.min(255, Math.round(v))));
+		return pct ? f / 100.0 : f;
+	}
+
+	static function parseAlphaComp(s:String):Null<Float> {
+		var f = parseColorComp(s);
+		return f == null ? null : Math.max(0.0, Math.min(1.0, f));
+	}
+
+	static function parseRgbFloat(s:String):Null<Float> {
+		if (s == "none") return 0.0;
+		var pct = s.endsWith("%");
+		var f = parseStrictCssFloat(pct ? s.substr(0, s.length - 1) : s);
+		if (f == null) return null;
+		var v = pct ? f / 100.0 : f / 255.0;
+		return Math.max(0.0, Math.min(1.0, v));
 	}
 
 	static function parseHue(s:String):Null<Float> {
+		if (s == "none") return 0.0;
 		var scale = 1.0;
 		if (s.endsWith("deg")) s = s.substr(0, s.length - 3)
 		else if (s.endsWith("grad")) { s = s.substr(0, s.length - 4); scale = 0.9; }
 		else if (s.endsWith("rad")) { s = s.substr(0, s.length - 3); scale = 180.0 / Math.PI; }
 		else if (s.endsWith("turn")) { s = s.substr(0, s.length - 4); scale = 360.0; }
-		var f = parseFloatingPoint(s);
+		var f = parseStrictCssFloat(s);
 		if (f == null) return null;
 		var deg = (f * scale) % 360.0;
 		return deg < 0 ? deg + 360.0 : deg;
 	}
 
 	static function parsePercentOrNum(s:String):Null<Float> {
+		if (s == "none") return 0.0;
 		if (s.endsWith("%")) s = s.substr(0, s.length - 1);
-		var f = parseFloatingPoint(s);
+		var f = parseStrictCssFloat(s);
 		if (f == null) return null;
 		return Math.max(0.0, Math.min(100.0, f)) / 100.0;
 	}
 
-	static function hslToHex(h:Float, s:Float, l:Float):String {
+	static function hslToRgbFloat(h:Float, s:Float, l:Float):{r:Float, g:Float, b:Float} {
 		var c = (1.0 - Math.abs(2.0 * l - 1.0)) * s;
 		var x = c * (1.0 - Math.abs(((h / 60.0) % 2.0) - 1.0));
 		var m = l - c / 2.0;
@@ -1247,7 +1402,7 @@ class ValidityState {
 		else if (h < 240) { g = x; b = c; }
 		else if (h < 300) { r = x; b = c; }
 		else { r = c; b = x; }
-		return hexRgb(Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255));
+		return {r: Math.max(0.0, Math.min(1.0, r + m)), g: Math.max(0.0, Math.min(1.0, g + m)), b: Math.max(0.0, Math.min(1.0, b + m))};
 	}
 
 	static function hexRgb(r:Int, g:Int, b:Int):String {
@@ -1295,7 +1450,22 @@ class ValidityState {
 		"slategray" => "#708090", "slategrey" => "#708090", "snow" => "#fffafa", "springgreen" => "#00ff7f",
 		"steelblue" => "#4682b4", "tan" => "#d2b48c", "teal" => "#008080", "thistle" => "#d8bfd8",
 		"tomato" => "#ff6347", "turquoise" => "#40e0d0", "violet" => "#ee82ee", "wheat" => "#f5deb3",
-		"white" => "#ffffff", "whitesmoke" => "#f5f5f5", "yellow" => "#ffff00", "yellowgreen" => "#9acd32"
+		"white" => "#ffffff", "whitesmoke" => "#f5f5f5", "yellow" => "#ffff00", "yellowgreen" => "#9acd32",
+		// CSS Color 4 system colors (and deprecated system colors)
+		"accentcolor" => "#007aff", "accentcolortext" => "#ffffff", "activetext" => "#ff0000",
+		"buttonborder" => "#767676", "buttonface" => "#efefef", "buttontext" => "#000000",
+		"canvas" => "#ffffff", "canvastext" => "#000000", "field" => "#ffffff", "fieldtext" => "#000000",
+		"graytext" => "#6d6d6d", "highlight" => "#3390ff", "highlighttext" => "#ffffff",
+		"linktext" => "#0000ee", "mark" => "#ffff00", "marktext" => "#000000",
+		"selecteditem" => "#3390ff", "selecteditemtext" => "#ffffff", "visitedtext" => "#551a8b",
+		"activeborder" => "#b4b4b4", "activecaption" => "#99b4d1", "appworkspace" => "#ababab",
+		"background" => "#000000", "buttonhighlight" => "#ffffff", "buttonshadow" => "#a0a0a0",
+		"captiontext" => "#000000", "inactiveborder" => "#f4f7fc", "inactivecaption" => "#bfcddb",
+		"inactivecaptiontext" => "#000000", "infobackground" => "#ffffe1", "infotext" => "#000000",
+		"menu" => "#f0f0f0", "menutext" => "#000000", "scrollbar" => "#c8c8c8",
+		"threeddarkshadow" => "#696969", "threedface" => "#f0f0f0", "threedhighlight" => "#ffffff",
+		"threedlightshadow" => "#e3e3e3", "threedshadow" => "#a0a0a0",
+		"window" => "#ffffff", "windowframe" => "#646464", "windowtext" => "#000000"
 	];
 
 	// ---- Stepping algorithm (HTML 4.10.5.4 stepUp / stepDown) ----

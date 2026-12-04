@@ -19,8 +19,9 @@ class HTMLInputElement extends Element {
 	public var selectionEnd(get, set):Int;
 	public var selectionDirection(default, null) = "none";
 	public var valueAsNumber(get, set):Float;
-	// (shown neither checked nor not: a script's alone)
-	public var indeterminate(default, set) = false;
+	// (shown neither checked nor not: a script's alone unless defaultindeterminate is present)
+	public var indeterminate(get, set):Bool;
+	public var defaultIndeterminate(get, set):Bool;
 
 	// (what shows it: told when its value, checkedness, indeterminate or selection change)
 	@:noCompletion public var shown:Null<Void->Void> = null;
@@ -32,6 +33,9 @@ class HTMLInputElement extends Element {
 	var userEdited = false;
 	var hasBadInput = false;
 	var ownChecked:Null<Bool> = null;
+	var ownIndeterminate:Null<Bool> = null;
+	var countedRadio = false;
+	var radioInserted = false;
 	var selStart = 0;
 	var selEnd = 0;
 
@@ -181,11 +185,21 @@ class HTMLInputElement extends Element {
 	function get_checked():Bool
 		return ownChecked ?? hasAttribute("checked");
 
+	function get_indeterminate():Bool
+		return ownIndeterminate ?? hasAttribute("defaultindeterminate");
+
 	function set_indeterminate(v:Bool):Bool {
-		if (indeterminate == v) return v;
-		indeterminate = v;
+		ownIndeterminate = v;
 		setState(ElementState.INDETERMINATE, v);
 		changed();
+		return v;
+	}
+
+	function get_defaultIndeterminate():Bool
+		return hasAttribute("defaultindeterminate");
+
+	function set_defaultIndeterminate(v:Bool):Bool {
+		toggleAttribute("defaultindeterminate", v);
 		return v;
 	}
 
@@ -321,11 +335,48 @@ class HTMLInputElement extends Element {
 		userEdited = false;
 		hasBadInput = false;
 		ownChecked = null;
+		ownIndeterminate = null;
 		setState(ElementState.CHECKED_DIRTY | ElementState.CHECKED, false);
+		setState(ElementState.INDETERMINATE, hasAttribute("defaultindeterminate"));
 		if (type == "radio" && checked) uncheckRadioSiblings();
-		selStart = selEnd = 0;
+		var len = value.length;
+		if (selEnd > len) selEnd = len;
+		if (selStart > selEnd) selStart = selEnd;
 		selectionDirection = "none";
 		changed();
+	}
+
+	inline function ensureRadioTracked() {
+		if (!countedRadio) {
+			countedRadio = true;
+			doc.selects++;
+		}
+	}
+
+	override function insertionSteps() {
+		radioInserted = true;
+		if (type == "radio" && checked && (isConnected || Forms.owner(this) != null)) {
+			for (o in Forms.radioGroup(this)) {
+				if (o != this && o.checked && o.radioInserted) {
+					o.ownChecked = false;
+					o.setState(ElementState.CHECKED_DIRTY, true);
+					o.setState(ElementState.CHECKED, false);
+					o.changed();
+				}
+			}
+		}
+	}
+
+	override function removingSteps() {
+		radioInserted = false;
+	}
+
+	override function attributesSet() {
+		if (ownIndeterminate == null && hasAttribute("defaultindeterminate")) setState(ElementState.INDETERMINATE, true);
+		if (type == "radio") {
+			ensureRadioTracked();
+			if (checked && (isConnected || Forms.owner(this) != null)) uncheckRadioSiblings();
+		}
 	}
 
 	function changed()
@@ -337,9 +388,15 @@ class HTMLInputElement extends Element {
 		c.dirtyValue = dirtyValue;
 		c.userEdited = userEdited;
 		c.ownChecked = ownChecked;
+		c.ownIndeterminate = ownIndeterminate;
 		if (ownChecked != null) {
 			c.setState(ElementState.CHECKED_DIRTY, true);
 			c.setState(ElementState.CHECKED, ownChecked);
+		}
+		if (ownIndeterminate != null) {
+			c.setState(ElementState.INDETERMINATE, ownIndeterminate);
+		} else if (c.hasAttribute("defaultindeterminate")) {
+			c.setState(ElementState.INDETERMINATE, true);
 		}
 	}
 
@@ -352,7 +409,7 @@ class HTMLInputElement extends Element {
 				var oldMode = modeOf(oldType);
 				var newMode = modeOf(newType);
 				if (oldMode == VALUE && (newMode == DEFAULT || newMode == DEFAULT_ON)) {
-					var prev = dirtyValue ? (own ?? "") : (oldType == "color" ? ValidityState.sanitizeColor(getAttribute("value") ?? "") : oldType == "range" ? ValidityState.sanitizeRange(this, getAttribute("value") ?? "") : getAttribute("value") ?? "");
+					var prev = dirtyValue ? (own ?? "") : (oldType == "color" ? ValidityState.sanitizeColorForInput(this, getAttribute("value") ?? "") : oldType == "range" ? ValidityState.sanitizeRange(this, getAttribute("value") ?? "") : getAttribute("value") ?? "");
 					own = null;
 					dirtyValue = false;
 					userEdited = false;
@@ -373,13 +430,23 @@ class HTMLInputElement extends Element {
 					selStart = selEnd = 0;
 					selectionDirection = "none";
 				}
-				if (newType == "radio" && checked) uncheckRadioSiblings();
+				if (newType == "radio") {
+					ensureRadioTracked();
+					if (checked && (isConnected || Forms.owner(this) != null)) uncheckRadioSiblings();
+				}
 			}
 		} else if (localName == "multiple" && type == "email" && dirtyValue) {
 			own = ValidityState.sanitizeInputValue(this, own ?? "");
 		} else if ((localName == "min" || localName == "max" || localName == "step") && type == "range" && dirtyValue) {
 			own = ValidityState.sanitizeInputValue(this, own ?? "");
+		} else if ((localName == "alpha" || localName == "colorspace") && type == "color" && dirtyValue) {
+			own = ValidityState.sanitizeInputValue(this, own ?? "");
+		} else if (localName == "defaultindeterminate" && ownIndeterminate == null) {
+			setState(ElementState.INDETERMINATE, v != null);
+			changed();
 		} else if (localName == "checked" && ownChecked == null && v != null && type == "radio") {
+			if (isConnected || Forms.owner(this) != null) uncheckRadioSiblings();
+		} else if ((localName == "name" || localName == "form") && type == "radio" && checked && (isConnected || Forms.owner(this) != null)) {
 			uncheckRadioSiblings();
 		}
 		if (onAttrChange != null) onAttrChange(localName, old, v);

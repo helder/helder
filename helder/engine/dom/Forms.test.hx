@@ -302,4 +302,73 @@ function tests() {
 		equals(focusedDuringBlur, null);
 		equals(doc.focused, b);
 	});
+
+	test("color alpha/colorspace, defaultIndeterminate, time fractional step, select/option/textarea fixes", () -> {
+		var doc = Dom.parse("");
+
+		// <input type=color> alpha & colorspace
+		var col:HTMLInputElement = cast doc.createElement("input");
+		col.type = "color";
+		col.setAttribute("value", "#ffffff08");
+		equals(col.value, "#ffffff");
+		col.setAttribute("alpha", "");
+		equals(col.value, "color(srgb 1 1 1 / 0.031373)");
+		col.setAttribute("colorspace", "display-p3");
+		equals(col.value, "color(display-p3 1 1 1 / 0.031373)");
+		col.value = "color(display-p3 3 none .2 / .6)";
+		equals(col.value, "color(display-p3 3 0 0.2 / 0.6)");
+		col.removeAttribute("alpha");
+		col.removeAttribute("colorspace");
+		col.value = "color(display-p3 .5 0 0)";
+		equals(col.value, "#8c0000");
+		col.value = "ActiveBorder";
+		equals(col.value != "#000000", true);
+
+		// <input type=checkbox> defaultIndeterminate
+		var cb:HTMLInputElement = cast doc.createElement("input");
+		cb.type = "checkbox";
+		cb.defaultIndeterminate = true;
+		equals(cb.indeterminate, true);
+		cb.indeterminate = true; // marks dirty even without value change
+		cb.defaultIndeterminate = false;
+		equals(cb.indeterminate, true);
+		var cbClone:HTMLInputElement = cast cb.cloneNode(false);
+		equals(cbClone.indeterminate, true);
+		cb.reset();
+		equals(cb.indeterminate, false);
+
+		// <input type=time> fractional second stepUp
+		var tm:HTMLInputElement = cast doc.createElement("input");
+		tm.type = "time";
+		tm.value = "12:00";
+		tm.setAttribute("step", "0.001");
+		tm.stepUp();
+		equals(tm.value, "12:00:00.001");
+
+		// <select> selectedIndex = -1 stays -1 & option non-namespaced label/value
+		var sel:HTMLSelectElement = cast doc.createElement("select");
+		var o1:HTMLOptionElement = cast doc.createElement("option");
+		o1.textContent = "A";
+		var o2:HTMLOptionElement = cast doc.createElement("option");
+		o2.setAttributeNS("http://example.com", "ex:label", "nslabel");
+		o2.setAttributeNS("http://example.com", "ex:value", "nsval");
+		sel.append(o1);
+		sel.append(o2);
+		equals(sel.selectedIndex, 0);
+		sel.selectedIndex = -1;
+		equals(sel.selectedIndex, -1);
+		equals(sel.value, "");
+		equals(o2.label, "");
+		equals(o2.value, "");
+
+		// <textarea> defaultValue excludes child element text
+		var ta:HTMLTextAreaElement = cast doc.createElement("textarea");
+		ta.append(doc.createTextNode("direct "));
+		var sp = doc.createElement("span");
+		sp.textContent = "nested";
+		ta.append(sp);
+		ta.append(doc.createTextNode("text"));
+		equals(ta.defaultValue, "direct text");
+		equals(ta.value, "direct text");
+	});
 }
