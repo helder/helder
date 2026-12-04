@@ -86,6 +86,9 @@ private class PageSlot {
 
 	public final cache = new Map<String, Null<Bytes>>();
 	public final inflight = new Map<String, Bool>();
+	public final inflightWaiters = new Map<String, Array<IContinuation<Null<Bytes>>>>();
+	public final fontFallbackOf = new Map<String, String>();
+	public final queuedFonts = new Map<String, Bool>();
 	public var loadGen = 0;
 	public var loadTask:Null<Task<Void>> = null;
 	public final pendingImages:Array<Task<Void>> = [];
@@ -843,6 +846,8 @@ class ContentProcess {
 	function cancelLoad(ps:PageSlot):Void {
 		ps.loadGen++;
 		ps.inflight.clear();
+		ps.fontFallbackOf.clear();
+		ps.queuedFonts.clear();
 		if (ps.loadTask != null) {
 			var t = ps.loadTask;
 			ps.loadTask = null;
@@ -852,6 +857,10 @@ class ContentProcess {
 			var t = ps.pendingImages.pop();
 			try t.cancel() catch (_:Dynamic) {}
 		}
+		for (_ => waiters in ps.inflightWaiters) {
+			for (w in waiters) Async.resumeLater(w, null, null);
+		}
+		ps.inflightWaiters.clear();
 	}
 
 	function startLoad(ps:PageSlot, url:String, nocache:Bool):Void {
@@ -901,10 +910,27 @@ class ContentProcess {
 		// Phase 1 (FCP critical path): fetch stylesheets in parallel (and discover @imports/fonts)
 		var scriptUrls:Array<String> = [];
 		var fontUrls:Array<String> = [];
+		ps.fontFallbackOf.clear();
+		ps.queuedFonts.clear();
 		if (pageUrl != "about:blank") {
 			setStage(ps, "prefetch", 0.35);
 			prefetchCriticalAsync(ps, html, base, gen, nocache, scriptUrls, fontUrls);
 			if (gen != ps.loadGen) return;
+		}
+
+		// Start external script prefetch immediately so it overlaps with DOM parsing & FCP
+		// and enters NetworkService before first paint queues images/fonts.
+		var scriptPrefetchTask:Null<Task<Void>> = null;
+		if (pageUrl != "about:blank") {
+			for (u in fontUrls) {
+				if (!ps.cache.exists(u)) ps.queuedFonts.set(u, true);
+			}
+			if (ps.jsEnabled && scriptUrls.length > 0) {
+				scriptPrefetchTask = Async.launch(_ -> {
+					try prefetchBatchAsync(ps, scriptUrls, "Script", gen, nocache) catch (_:Dynamic) {}
+				});
+				ps.pendingImages.push(scriptPrefetchTask);
+			}
 		}
 
 		// Phase 2: Parse & mount DOM, then trigger IMMEDIATE first paint before scripts/images!
@@ -948,7 +974,16 @@ class ContentProcess {
 			ps.pendingImages.push(t);
 			return holder;
 		};
-		o.font = (u:String) -> getCachedOrAsync(ps, u, "Font", gen);
+		o.font = (u:String) -> {
+			if (isSkippedFontUrl(u)) return null;
+			if (ps.cache.exists(u)) return ps.cache.get(u);
+			var preferred = ps.fontFallbackOf.get(u);
+			if (preferred != null && !(ps.cache.exists(preferred) && ps.cache.get(preferred) == null)) {
+				return null;
+			}
+			if (ps.queuedFonts.exists(u)) return null;
+			return getCachedOrAsync(ps, u, "Font", gen);
+		};
 
 		var doc = ps.page.document;
 		var parsed = helder.engine.dom.Dom.parse(html);
@@ -980,33 +1015,38 @@ class ContentProcess {
 		Async.yield();
 		if (gen != ps.loadGen) return;
 
-		// Phase 3: Prefetch fonts in the background (non-blocking) and external scripts in parallel
-		if (pageUrl != "about:blank") {
-			if (fontUrls.length > 0) {
-				var fontGen = gen;
-				var ft:Task<Void> = null;
-				ft = Async.launch(_ -> {
-					try {
-						prefetchBatchAsync(ps, fontUrls, "Font", fontGen, nocache);
-						if (fontGen == ps.loadGen) {
-							@:privateAccess {
-								ps.page.view.recascade(ps.page.view.cascade);
-								ps.page.laidWidth = Math.NaN;
-								ps.page.laidHeight = Math.NaN;
-								ps.page.stale = true;
-							}
-							ps.dirty = true;
-							wake();
+		// Phase 3: Finish script prefetch first, then kick off fonts in the background (non-blocking)
+		if (scriptPrefetchTask != null) {
+			try scriptPrefetchTask.await() catch (e:CancellationException) {
+				ps.pendingImages.remove(scriptPrefetchTask);
+				throw e;
+			} catch (_:Dynamic) {}
+			ps.pendingImages.remove(scriptPrefetchTask);
+			if (gen != ps.loadGen) return;
+		}
+		if (pageUrl != "about:blank" && fontUrls.length > 0) {
+			var fontGen = gen;
+			var ft:Task<Void> = null;
+			ft = Async.launch(_ -> {
+				try {
+					prefetchBatchAsync(ps, fontUrls, "Font", fontGen, nocache);
+					if (fontGen == ps.loadGen) {
+						ps.queuedFonts.clear();
+						@:privateAccess {
+							ps.page.view.recascade(ps.page.view.cascade);
+							ps.page.laidWidth = Math.NaN;
+							ps.page.laidHeight = Math.NaN;
+							ps.page.stale = true;
 						}
-					} catch (_:Dynamic) {}
-					if (ft != null) ps.pendingImages.remove(ft);
-				});
-				ps.pendingImages.push(ft);
-			}
-			if (ps.jsEnabled && scriptUrls.length > 0) {
-				prefetchBatchAsync(ps, scriptUrls, "Script", gen, nocache);
-				if (gen != ps.loadGen) return;
-			}
+						ps.dirty = true;
+						wake();
+					}
+				} catch (_:Dynamic) {
+					if (fontGen == ps.loadGen) ps.queuedFonts.clear();
+				}
+				if (ft != null) ps.pendingImages.remove(ft);
+			});
+			ps.pendingImages.push(ft);
 		}
 
 		#if helder.eval
@@ -1064,6 +1104,8 @@ class ContentProcess {
 	// Parallel stylesheet + @import wave fetcher; collects font & script URLs without blocking FCP on images.
 	@:coroutine function prefetchCriticalAsync(ps:PageSlot, html:String, base:String, gen:Int, nocache:Bool, scriptUrls:Array<String>, fontUrls:Array<String>):Void {
 		var seenSheets = new Map<String, Bool>();
+		var seenScripts = new Map<String, Bool>();
+		var seenFonts = new Map<String, Bool>();
 		var wave:Array<String> = [];
 
 		var link = ~/<link\b[^>]*>/gi;
@@ -1079,7 +1121,10 @@ class ContentProcess {
 							wave.push(u);
 						}
 					} else if (ps.jsEnabled && ~/rel=["']?[^"'>]*modulepreload/i.match(tag)) {
-						scriptUrls.push(u);
+						if (!seenScripts.exists(u)) {
+							seenScripts.set(u, true);
+							scriptUrls.push(u);
+						}
 					}
 				}
 			}
@@ -1090,9 +1135,24 @@ class ContentProcess {
 			var scriptSrc = ~/<script\b[^>]*\bsrc=["']?([^"' >]+)/gi;
 			scriptSrc.map(html, m -> {
 				var u = CssUrl.resolve(base, StringTools.htmlUnescape(m.matched(1)));
-				if (!u.startsWith("data:")) scriptUrls.push(u);
+				if (!u.startsWith("data:") && !seenScripts.exists(u)) {
+					seenScripts.set(u, true);
+					scriptUrls.push(u);
+				}
 				return "";
 			});
+		}
+
+		// Scan inline <style> blocks for @font-face rules so fallback formats are suppressed
+		var styleRe = ~/<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+		var spos = 0;
+		while (styleRe.matchSub(html, spos)) {
+			var sp = styleRe.matchedPos();
+			spos = sp.pos + sp.len;
+			var inlineCss = styleRe.matched(1);
+			if (inlineCss != null && inlineCss != "") {
+				extractFontFaceUrls(inlineCss, base, seenFonts, fontUrls, ps.fontFallbackOf);
+			}
 		}
 
 		// Fetch stylesheet waves in parallel (up to 4 nested @import levels, max 64 sheets)
@@ -1116,19 +1176,110 @@ class ContentProcess {
 					}
 					return "";
 				});
-				~/url\(\s*["']?([^"')]+)["']?\s*\)/gi.map(css, m -> {
-					var raw = m.matched(1);
-					if (!raw.startsWith("data:")) {
-						var resolved = CssUrl.resolve(u, raw);
-						var low = resolved.toLowerCase();
-						if (low.indexOf(".woff") >= 0 || low.indexOf(".ttf") >= 0 || low.indexOf(".otf") >= 0) {
-							fontUrls.push(resolved);
-						}
-					}
-					return "";
-				});
+				extractFontFaceUrls(css, u, seenFonts, fontUrls, ps.fontFallbackOf);
 			}
 			if (wave.length > 0) yieldToUi();
+		}
+	}
+
+	static function stripCssComments(css:String):String {
+		var start = css.indexOf("/*");
+		if (start < 0) return css;
+		var out = new StringBuf();
+		var pos = 0;
+		while (start >= 0) {
+			out.addSub(css, pos, start - pos);
+			var end = css.indexOf("*/", start + 2);
+			if (end < 0) {
+				pos = css.length;
+				break;
+			}
+			pos = end + 2;
+			start = css.indexOf("/*", pos);
+		}
+		if (pos < css.length) out.addSub(css, pos, css.length - pos);
+		return out.toString();
+	}
+
+	static function isSkippedFontUrl(url:String):Bool {
+		var low = url.trim().toLowerCase();
+		if (low.indexOf("#iefix") >= 0) return true;
+		var h = low.indexOf("#");
+		if (h >= 0) low = low.substr(0, h);
+		var q = low.indexOf("?");
+		if (q >= 0) low = low.substr(0, q);
+		return low.endsWith(".eot") || low.endsWith(".svg") || low.endsWith(".svgz");
+	}
+
+	static function fontFormatPriority(rawUrl:String):Int {
+		var low = rawUrl.trim().toLowerCase();
+		if (low == "" || low.startsWith("data:") || low.startsWith("blob:")) return 0;
+		if (low.indexOf("#iefix") >= 0) return 0;
+		var h = low.indexOf("#");
+		if (h >= 0) low = low.substr(0, h);
+		var q = low.indexOf("?");
+		if (q >= 0) low = low.substr(0, q);
+		if (low.endsWith(".eot") || low.endsWith(".svg") || low.endsWith(".svgz")) return 0;
+		if (low.endsWith(".woff2")) return 4;
+		if (low.endsWith(".woff")) return 3;
+		if (low.endsWith(".ttf")) return 2;
+		if (low.endsWith(".otf")) return 1;
+		return 0;
+	}
+
+	// Parse @font-face blocks and pick ONLY the single best font URL per block
+	// (.woff2 > .woff > .ttf > .otf, skipping .eot / #iefix / .svg), deduplicated.
+	static function extractFontFaceUrls(
+		css:String,
+		baseUrl:String,
+		seenFonts:Map<String, Bool>,
+		fontUrls:Array<String>,
+		fontFallbackOf:Map<String, String>
+	):Void {
+		if (css.indexOf("@font-face") < 0 && css.toLowerCase().indexOf("@font-face") < 0) return;
+		var cleaned = stripCssComments(css);
+		var ffRe = ~/@font-face\s*\{([^}]*)\}/gi;
+		var urlRe = ~/url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s'"]+))\s*\)/gi;
+		var pos = 0;
+		while (ffRe.matchSub(cleaned, pos)) {
+			var block = ffRe.matched(1);
+			var p = ffRe.matchedPos();
+			pos = p.pos + p.len;
+			if (block == null || block == "") continue;
+
+			var bestUrl:Null<String> = null;
+			var bestPrio = 0;
+			var blockUrls:Array<String> = [];
+			var upos = 0;
+			while (urlRe.matchSub(block, upos)) {
+				var up = urlRe.matchedPos();
+				upos = up.pos + up.len;
+				var raw = urlRe.matched(1);
+				if (raw == null || raw == "") raw = urlRe.matched(2);
+				if (raw == null || raw == "") raw = urlRe.matched(3);
+				if (raw == null) continue;
+				var prio = fontFormatPriority(raw);
+				if (prio == 0) continue;
+				var resolved = CssUrl.resolve(baseUrl, raw.trim());
+				blockUrls.push(resolved);
+				if (prio > bestPrio) {
+					bestPrio = prio;
+					bestUrl = resolved;
+				}
+			}
+
+			if (bestUrl != null) {
+				fontFallbackOf.remove(bestUrl);
+				if (!seenFonts.exists(bestUrl)) {
+					seenFonts.set(bestUrl, true);
+					fontUrls.push(bestUrl);
+				}
+				for (other in blockUrls) {
+					if (other != bestUrl && !seenFonts.exists(other) && !fontFallbackOf.exists(other)) {
+						fontFallbackOf.set(other, bestUrl);
+					}
+				}
+			}
 		}
 	}
 
@@ -1143,7 +1294,7 @@ class ContentProcess {
 		var todo:Array<String> = [];
 		for (u in urls) {
 			var low = u.toLowerCase();
-			if (!ps.cache.exists(u) && !ps.inflight.exists(u) && !seen.exists(u) && !low.startsWith("data:") && !low.startsWith("blob:")) {
+			if ((nocache || !ps.cache.exists(u)) && !seen.exists(u) && !low.startsWith("data:") && !low.startsWith("blob:")) {
 				seen.set(u, true);
 				todo.push(u);
 			}
@@ -1490,11 +1641,39 @@ class ContentProcess {
 	@:coroutine function getAsync(ps:PageSlot, url:String, kind:String, nocache:Bool):Null<Bytes> {
 		var low = url.toLowerCase();
 		if (low.startsWith("data:") || low.startsWith("blob:")) return null;
-		if (!nocache && ps.cache.exists(url)) return ps.cache.get(url);
+		if (!nocache) {
+			if (ps.cache.exists(url)) return ps.cache.get(url);
+			var waiters = ps.inflightWaiters.get(url);
+			if (waiters != null) {
+				return Async.suspendCancellable(cont -> {
+					waiters.push(cont);
+					return _ -> waiters.remove(cont);
+				});
+			}
+			ps.inflightWaiters.set(url, []);
+		}
 		var timeoutSecs = kind == "Document" ? 15.0 : 10.0;
-		var b = fetchWithTimeout(ps.id, url, kind, nocache, timeoutSecs);
+		var b:Null<Bytes> = null;
+		try {
+			b = fetchWithTimeout(ps.id, url, kind, nocache, timeoutSecs);
+		} catch (e:CancellationException) {
+			if (!nocache) finishInflight(ps, url, null);
+			throw e;
+		} catch (_:Dynamic) {
+			b = null;
+		}
 		ps.cache.set(url, b);
+		if (!nocache) finishInflight(ps, url, b);
 		return b;
+	}
+
+	function finishInflight(ps:PageSlot, url:String, b:Null<Bytes>):Void {
+		var waiters = ps.inflightWaiters.get(url);
+		if (waiters == null) return;
+		ps.inflightWaiters.remove(url);
+		for (w in waiters) {
+			Async.resumeLater(w, b, null);
+		}
 	}
 
 	// Non-blocking cache lookup used by layout/paint callbacks (o.load / o.font):
@@ -1508,7 +1687,7 @@ class ContentProcess {
 		var low = url.toLowerCase();
 		if (low.startsWith("data:") || low.startsWith("blob:")) return null;
 		if (ps.cache.exists(url)) return ps.cache.get(url);
-		if (ps.inflight.exists(url)) return null;
+		if (ps.inflight.exists(url) || ps.inflightWaiters.exists(url)) return null;
 		ps.inflight.set(url, true);
 		var t:Task<Void> = null;
 		t = Async.launch(_ -> {

@@ -106,8 +106,9 @@ class NetworkService {
 	// In-flight deduplication: normalized URL -> awaiting continuations
 	final inflight = new Map<String, Array<IContinuation<NetResponse>>>();
 
-	// Concurrency semaphore
+	// Concurrency semaphore (high-priority queue for Document/Stylesheet/Script)
 	var activeRequests = 0;
+	final highSemWaiters:Array<IContinuation<Any>> = [];
 	final semWaiters:Array<IContinuation<Any>> = [];
 
 	public function new(maxCacheBytes:Int = 67108864, maxCacheEntries:Int = 512, maxConcurrent:Int = 12) {
@@ -154,6 +155,9 @@ class NetworkService {
 		if (key == "") {
 			return fail(url, "empty url");
 		}
+		if (kind == "Font" && isSkippedFontUrl(url)) {
+			return fail(key, "unsupported font format");
+		}
 
 		// 1. Cache lookup (bypassed on nocache / reload): RAM LRU -> persistent disk cache
 		if (!nocache) {
@@ -181,7 +185,7 @@ class NetworkService {
 		var outcome:FetchOutcome = null;
 		var acquired = false;
 		try {
-			acquireSlot();
+			acquireSlot(isHighPriorityKind(kind));
 			acquired = true;
 			var timeoutSecs = kind == "Document" ? 15.0 : 10.0;
 			outcome = try Async.timeout(timeoutSecs, _ -> doFetch(key, kind, initiatorSite)) catch (e:CancellationException) {
@@ -404,7 +408,7 @@ class NetworkService {
 			}
 		}
 
-		// 2. @font-face { ... } url(...) for .woff2 / .woff / .ttf
+		// 2. @font-face { ... } — pick ONLY the single best font URL per block (.woff2 > .woff > .ttf > .otf)
 		var ffRe = ~/@font-face\s*\{([^}]*)\}/gi;
 		var urlRe = ~/url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s'"]+))\s*\)/gi;
 		pos = 0;
@@ -415,9 +419,8 @@ class NetworkService {
 			pos = p.pos + p.len;
 			if (block == null || block == "") continue;
 
-			var woff2s:Array<String> = [];
-			var woffs:Array<String> = [];
-			var ttfs:Array<String> = [];
+			var bestUrl:Null<String> = null;
+			var bestPrio = 0;
 			var upos = 0;
 			while (urlRe.matchSub(block, upos)) {
 				var up = urlRe.matchedPos();
@@ -426,26 +429,16 @@ class NetworkService {
 				if (raw == null || raw == "") raw = urlRe.matched(2);
 				if (raw == null || raw == "") raw = urlRe.matched(3);
 				if (raw == null) continue;
-				var extPath = raw.trim().toLowerCase();
-				var h = extPath.indexOf("#");
-				if (h >= 0) extPath = extPath.substr(0, h);
-				var q = extPath.indexOf("?");
-				if (q >= 0) extPath = extPath.substr(0, q);
-				if (extPath.endsWith(".woff2")) {
-					woff2s.push(raw);
-				} else if (extPath.endsWith(".woff")) {
-					woffs.push(raw);
-				} else if (extPath.endsWith(".ttf")) {
-					ttfs.push(raw);
+				var prio = fontFormatPriority(raw);
+				if (prio > bestPrio) {
+					bestPrio = prio;
+					bestUrl = raw;
+					if (bestPrio == 4) break;
 				}
 			}
 
-			var chosen = woff2s.length > 0 ? woff2s : (woffs.length > 0 ? woffs : ttfs);
-			for (fontUrl in chosen) {
-				if (fontCount >= MAX_PRELOAD_FONTS) break;
-				if (enqueue(fontUrl, "Font")) {
-					fontCount++;
-				}
+			if (bestUrl != null && enqueue(bestUrl, "Font")) {
+				fontCount++;
 			}
 		}
 
@@ -537,12 +530,42 @@ class NetworkService {
 		}
 	}
 
-	@:coroutine function acquireSlot():Void {
+	static function isSkippedFontUrl(rawUrl:String):Bool {
+		var low = rawUrl.trim().toLowerCase();
+		if (low.indexOf("#iefix") >= 0) return true;
+		var h = low.indexOf("#");
+		if (h >= 0) low = low.substr(0, h);
+		var q = low.indexOf("?");
+		if (q >= 0) low = low.substr(0, q);
+		return low.endsWith(".eot") || low.endsWith(".svg") || low.endsWith(".svgz");
+	}
+
+	static function fontFormatPriority(rawUrl:String):Int {
+		var low = rawUrl.trim().toLowerCase();
+		if (low == "" || low.startsWith("data:") || low.startsWith("blob:")) return 0;
+		if (low.indexOf("#iefix") >= 0) return 0;
+		var h = low.indexOf("#");
+		if (h >= 0) low = low.substr(0, h);
+		var q = low.indexOf("?");
+		if (q >= 0) low = low.substr(0, q);
+		if (low.endsWith(".eot") || low.endsWith(".svg") || low.endsWith(".svgz")) return 0;
+		if (low.endsWith(".woff2")) return 4;
+		if (low.endsWith(".woff")) return 3;
+		if (low.endsWith(".ttf")) return 2;
+		if (low.endsWith(".otf")) return 1;
+		return 0;
+	}
+
+	static inline function isHighPriorityKind(kind:String):Bool {
+		return kind == "Document" || kind == "Stylesheet" || kind == "Script";
+	}
+
+	@:coroutine function acquireSlot(highPriority:Bool = false):Void {
 		if (activeRequests < maxConcurrent) {
 			activeRequests++;
 			return;
 		}
-		var waiters = semWaiters;
+		var waiters = highPriority ? highSemWaiters : semWaiters;
 		Async.suspendCancellable(cont -> {
 			waiters.push(cont);
 			return _ -> waiters.remove(cont);
@@ -550,7 +573,7 @@ class NetworkService {
 	}
 
 	function releaseSlot():Void {
-		var next = semWaiters.shift();
+		var next = highSemWaiters.length > 0 ? highSemWaiters.shift() : semWaiters.shift();
 		if (next != null) {
 			next.resume(null, null);
 		} else if (activeRequests > 0) {
