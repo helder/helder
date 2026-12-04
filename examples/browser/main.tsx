@@ -172,6 +172,9 @@ function startBrowser() {
 			cr(info);
 			syncSpinner();
 		};
+		view.onNewTab = linkUrl => {
+			openTab(linkUrl, initialJs);
+		};
 
 		tabs([...tabs(), tab]);
 		activateTab(tab);
@@ -267,6 +270,15 @@ function startBrowser() {
 		} else if (key === "." && cur) {
 			e.preventDefault();
 			cur.view.stop();
+		} else if ((key === "=" || key === "+" || e.code === "Equal") && cur) {
+			e.preventDefault();
+			cur.view.setZoom(Math.round((cur.view.getZoom() + 0.1) * 100) / 100);
+		} else if ((key === "-" || key === "_" || e.code === "Minus") && cur) {
+			e.preventDefault();
+			cur.view.setZoom(Math.round((cur.view.getZoom() - 0.1) * 100) / 100);
+		} else if ((key === "0" || e.code === "Digit0") && cur) {
+			e.preventDefault();
+			cur.view.setZoom(1.0);
 		} else if (key === "i" && (hasMacControls ? e.altKey : e.shiftKey) && cur) {
 			e.preventDefault();
 			cur.view.openDevtools();

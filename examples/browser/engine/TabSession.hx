@@ -52,6 +52,7 @@ typedef TabState = {
 	var heapMb:Float;
 	var activeScript:String;
 	var pid:Int;
+	var zoom:Float;
 }
 
 // TypeScript-facing controller for a single browser tab backed by site-isolated
@@ -62,6 +63,7 @@ class TabSession {
 
 	@:typescript public var onUpdate:Null<TabState->Void> = null;
 	@:typescript public var onCrash:Null<TabCrash->Void> = null;
+	@:typescript public var onNewTab:Null<String->Void> = null;
 
 	final id:Int;
 	final surface:SurfaceView;
@@ -83,6 +85,7 @@ class TabSession {
 	var viewW:Float = 1000;
 	var viewH:Float = 700;
 	var viewScale:Float = 1.0;
+	var zoom:Float = 1.0;
 	var jsEnabled:Bool = true;
 	var dark:Bool = false;
 	var hangMs:Int = 15000;
@@ -150,12 +153,12 @@ class TabSession {
 			if (hit != null) {
 				var f = iframes.get(hit.fid);
 				if (f != null && !f.proc.dead) {
-					f.proc.send(Protocol.cmdWheel(f.pageId, hit.x, hit.y, dx, dy, mods, eased, phase, momentum));
+					f.proc.send(Protocol.cmdWheel(f.pageId, hit.x / zoom, hit.y / zoom, dx / zoom, dy / zoom, mods, eased, phase, momentum));
 					return true;
 				}
 			}
 			if (activeProc == null || activePageId <= 0) return false;
-			activeProc.send(Protocol.cmdWheel(activePageId, x, y, dx, dy, mods, eased, phase, momentum));
+			activeProc.send(Protocol.cmdWheel(activePageId, x / zoom, y / zoom, dx / zoom, dy / zoom, mods, eased, phase, momentum));
 			return true;
 		};
 	}
@@ -181,7 +184,8 @@ class TabSession {
 			elements: elements,
 			heapMb: heapMb,
 			activeScript: activeScript,
-			pid: activeProc != null ? activeProc.pid : 0
+			pid: activeProc != null ? activeProc.pid : 0,
+			zoom: zoom
 		};
 	}
 
@@ -224,6 +228,37 @@ class TabSession {
 		}
 	}
 
+	inline function pageWidth():Float
+		return Math.max(64, viewW / zoom);
+
+	inline function pageHeight():Float
+		return Math.max(64, viewH / zoom);
+
+	inline function pageScale():Float
+		return viewScale * zoom;
+
+	@:typescript public function getZoom():Float
+		return zoom;
+
+	@:typescript public function setZoom(z:Float):Void {
+		var clamped = Math.max(0.25, Math.min(4.0, z));
+		if (Math.abs(clamped - zoom) < 0.001) return;
+		zoom = clamped;
+		var pw = pageWidth();
+		var ph = pageHeight();
+		var ps = pageScale();
+		if (activeProc != null && activePageId > 0) {
+			activeProc.send(Protocol.cmdResize(activePageId, pw, ph, ps));
+		}
+		if (pendingProc != null && pendingPageId > 0) {
+			pendingProc.send(Protocol.cmdResize(pendingPageId, pw, ph, ps));
+		}
+		for (f in iframes) {
+			f.proc.send(Protocol.cmdResize(f.pageId, Math.max(64, f.w), Math.max(64, f.h), ps));
+		}
+		notifyUpdate();
+	}
+
 	@:typescript public function syncSize(width:Float, height:Float, scale:Float):Void {
 		var w = Math.max(64, Math.floor(width));
 		var h = Math.max(64, Math.floor(height));
@@ -232,11 +267,14 @@ class TabSession {
 		viewW = w;
 		viewH = h;
 		viewScale = s;
+		var pw = pageWidth();
+		var ph = pageHeight();
+		var ps = pageScale();
 		if (activeProc != null && activePageId > 0) {
-			activeProc.send(Protocol.cmdResize(activePageId, w, h, s));
+			activeProc.send(Protocol.cmdResize(activePageId, pw, ph, ps));
 		}
 		if (pendingProc != null && pendingPageId > 0) {
-			pendingProc.send(Protocol.cmdResize(pendingPageId, w, h, s));
+			pendingProc.send(Protocol.cmdResize(pendingPageId, pw, ph, ps));
 		}
 	}
 
@@ -397,9 +435,11 @@ class TabSession {
 					notifyUpdate();
 				}
 			},
-			onLink: linkUrl -> {
+			onLink: (linkUrl, newTab) -> {
 				if (destroying || linkUrl == "") return;
-				if (activeProc == proc && activePageId == pageId) navigate(linkUrl);
+				if (activeProc == proc && activePageId == pageId) {
+					if (newTab && onNewTab != null) onNewTab(linkUrl) else navigate(linkUrl);
+				}
 			},
 			onIframes: frames -> {
 				if (destroying) return;
@@ -428,7 +468,7 @@ class TabSession {
 			getUrl: () -> curUrl
 		};
 
-		pageId = proc.allocPage(cb, viewW, viewH, viewScale, jsEnabled, dark, visible);
+		pageId = proc.allocPage(cb, pageWidth(), pageHeight(), pageScale(), jsEnabled, dark, visible);
 		if (isFirst) {
 			activeProc = proc;
 			activePageId = pageId;
@@ -486,14 +526,14 @@ class TabSession {
 		for (info in frames) {
 			if (info == null || info.fid <= 0 || info.url == "") continue;
 			seen.set(info.fid, true);
-			surface.upsertSubSurface(info.fid, info.x, info.y, info.w, info.h);
+			surface.upsertSubSurface(info.fid, info.x * zoom, info.y * zoom, info.w * zoom, info.h * zoom);
 			var existing = iframes.get(info.fid);
 			var targetSite = SiteKey.ofUrl(info.url);
 			if (existing != null && !existing.proc.dead && existing.proc.siteKey == targetSite) {
 				if (Math.abs(existing.w - info.w) >= 1 || Math.abs(existing.h - info.h) >= 1) {
 					existing.w = info.w;
 					existing.h = info.h;
-					existing.proc.send(Protocol.cmdResize(existing.pageId, Math.max(64, info.w), Math.max(64, info.h), viewScale));
+					existing.proc.send(Protocol.cmdResize(existing.pageId, Math.max(64, info.w), Math.max(64, info.h), pageScale()));
 				}
 				if (existing.url != info.url) {
 					existing.url = info.url;
@@ -515,19 +555,21 @@ class TabSession {
 					if (entry == null || entry.proc != fProc || entry.pageId != fPageId) return;
 					entry.lastSeq = seq;
 					if (handle != null && handle != "" && w > 0 && h > 0) {
-						surface.presentSubShared(fid, handle, w, h, s, bg);
+						surface.presentSubShared(fid, handle, w, h, viewScale, bg);
 					} else if (file != null && file != "" && w > 0 && h > 0 && sys.FileSystem.exists(file)) {
 						try {
 							var bytes = sys.io.File.getBytes(file);
 							try sys.FileSystem.deleteFile(file) catch (_:Dynamic) {}
-							if (bytes.length == w * h * 4) surface.presentSubBitmap(fid, new Bitmap(w, h, bytes), s, bg);
+							if (bytes.length == w * h * 4) surface.presentSubBitmap(fid, new Bitmap(w, h, bytes), viewScale, bg);
 						} catch (_:Dynamic) {}
 					}
 				},
 				onState: _ -> {},
 				onDevtools: (_, _) -> {},
-				onLink: linkUrl -> {
-					if (!destroying && linkUrl != "") navigate(linkUrl);
+				onLink: (linkUrl, newTab) -> {
+					if (!destroying && linkUrl != "") {
+						if (newTab && onNewTab != null) onNewTab(linkUrl) else navigate(linkUrl);
+					}
 				},
 				onIframes: _ -> {},
 				onErr: _ -> {},
@@ -537,7 +579,7 @@ class TabSession {
 				},
 				getUrl: () -> info.url
 			};
-			fPageId = fProc.allocPage(fCb, Math.max(64, info.w), Math.max(64, info.h), viewScale, jsEnabled, dark, visible);
+			fPageId = fProc.allocPage(fCb, Math.max(64, info.w), Math.max(64, info.h), pageScale(), jsEnabled, dark, visible);
 			iframes.set(fid, {proc: fProc, pageId: fPageId, url: info.url, w: info.w, h: info.h, lastSeq: 0, ackedSeq: 0});
 			fProc.send(Protocol.cmdNav(fPageId, info.url));
 		}
@@ -554,14 +596,15 @@ class TabSession {
 
 	function handleFrame(seq:Int, w:Int, h:Int, s:Float, handle:Null<String>, bg:Int, cursor:String, file:Null<String>) {
 		lastFrameSeq = seq;
+		var presentScale = viewScale > 0 ? viewScale : (s > 0 ? s : 1.0);
 		if (handle != null && handle != "" && w > 0 && h > 0) {
-			surface.presentShared(handle, w, h, s, bg);
+			surface.presentShared(handle, w, h, presentScale, bg);
 		} else if (file != null && file != "" && w > 0 && h > 0 && sys.FileSystem.exists(file)) {
 			try {
 				var bytes = sys.io.File.getBytes(file);
 				try sys.FileSystem.deleteFile(file) catch (_:Dynamic) {}
 				if (bytes.length == w * h * 4) {
-					surface.presentBitmap(new Bitmap(w, h, bytes), s, bg);
+					surface.presentBitmap(new Bitmap(w, h, bytes), presentScale, bg);
 				}
 			} catch (_:Dynamic) {}
 		}
@@ -633,12 +676,12 @@ class TabSession {
 			if (hit != null) {
 				var f = iframes.get(hit.fid);
 				if (f != null && !f.proc.dead) {
-					f.proc.send(Protocol.cmdPointerMove(f.pageId, hit.x, hit.y));
+					f.proc.send(Protocol.cmdPointerMove(f.pageId, hit.x / zoom, hit.y / zoom));
 					return;
 				}
 			}
 			if (activeProc == null || activePageId <= 0) return;
-			activeProc.send(Protocol.cmdPointerMove(activePageId, lx, ly));
+			activeProc.send(Protocol.cmdPointerMove(activePageId, lx / zoom, ly / zoom));
 		};
 		onDown = e -> {
 			var m:MouseEvent = cast e;
@@ -653,13 +696,13 @@ class TabSession {
 				var f = iframes.get(hit.fid);
 				if (f != null && !f.proc.dead) {
 					focusedIframe = hit.fid;
-					f.proc.send(Protocol.cmdPointerDown(f.pageId, hit.x, hit.y, btn, mods));
+					f.proc.send(Protocol.cmdPointerDown(f.pageId, hit.x / zoom, hit.y / zoom, btn, mods));
 					return;
 				}
 			}
 			focusedIframe = 0;
 			if (activeProc == null || activePageId <= 0) return;
-			activeProc.send(Protocol.cmdPointerDown(activePageId, lx, ly, btn, mods));
+			activeProc.send(Protocol.cmdPointerDown(activePageId, lx / zoom, ly / zoom, btn, mods));
 		};
 		onUp = e -> {
 			var m:MouseEvent = cast e;
@@ -671,12 +714,12 @@ class TabSession {
 			if (hit != null) {
 				var f = iframes.get(hit.fid);
 				if (f != null && !f.proc.dead) {
-					f.proc.send(Protocol.cmdPointerUp(f.pageId, hit.x, hit.y, btn));
+					f.proc.send(Protocol.cmdPointerUp(f.pageId, hit.x / zoom, hit.y / zoom, btn));
 					return;
 				}
 			}
 			if (activeProc == null || activePageId <= 0) return;
-			activeProc.send(Protocol.cmdPointerUp(activePageId, lx, ly, btn));
+			activeProc.send(Protocol.cmdPointerUp(activePageId, lx / zoom, ly / zoom, btn));
 		};
 		onKeyDown = e -> {
 			var k:KeyboardEvent = cast e;

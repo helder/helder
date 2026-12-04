@@ -38,5 +38,6 @@ export function formatStatus(st: TabState | null, cr: TabCrash | null): string {
 	}
 	if (st.elements > 0) parts.push(`${st.elements} els`);
 	if (st.heapMb > 0) parts.push(`${st.heapMb} MB`);
+	if (st.zoom && Math.round(st.zoom * 100) !== 100) parts.push(`${Math.round(st.zoom * 100)}%`);
 	return parts.join(" · ");
 }

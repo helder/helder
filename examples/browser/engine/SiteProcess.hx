@@ -16,7 +16,7 @@ typedef PageCallbacks = {
 	var onFrame:(seq:Int, w:Int, h:Int, s:Float, handle:Null<String>, bg:Int, cursor:String, file:Null<String>) -> Void;
 	var onState:(msg:Dynamic) -> Void;
 	var onDevtools:(port:Int, targetId:String) -> Void;
-	var onLink:(url:String) -> Void;
+	var onLink:(url:String, newTab:Bool) -> Void;
 	var onIframes:(frames:Array<IframeInfo>) -> Void;
 	var onErr:(msg:String) -> Void;
 	var onCrash:(crash:TabCrash) -> Void;
@@ -300,7 +300,7 @@ class SiteProcess {
 			case "link":
 				var pageId:Int = msg.pid ?? 0;
 				var cb = pages.get(pageId);
-				if (cb != null) cb.onLink(msg.url ?? "");
+				if (cb != null) cb.onLink(msg.url ?? "", msg.newTab == true);
 			case "iframes":
 				var pageId:Int = msg.pid ?? 0;
 				var cb = pages.get(pageId);
@@ -324,6 +324,7 @@ class SiteProcess {
 
 	function handleNetReq(msg:Dynamic) {
 		var rid:Int = msg.rid ?? 0;
+		var pid:Int = msg.pid ?? 0;
 		var url:String = msg.url ?? "";
 		var kind:String = msg.kind ?? "Other";
 		var nocache:Bool = msg.nocache == true;
@@ -331,6 +332,9 @@ class SiteProcess {
 		Async.launch(_ -> {
 			var res = network.fetchAsync(url, kind, nocache);
 			if (!dead && !destroying) {
+				if (res.ok && kind == "Document" && pid > 0) {
+					send(Protocol.cmdCookieSync(pid, network.cookieHeaderFor(res.finalUrl, false)));
+				}
 				var header:Dynamic = {
 					t: "net_res",
 					rid: rid,

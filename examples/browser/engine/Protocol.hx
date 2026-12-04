@@ -97,7 +97,7 @@ typedef EvtState = {
 	script:String,
 	?loadMs:Int
 }
-typedef EvtLink = {t:String, pid:Int, url:String}
+typedef EvtLink = {t:String, pid:Int, url:String, ?newTab:Bool}
 typedef EvtErr = {t:String, pid:Int, msg:String}
 typedef EvtNetReq = {t:String, rid:Int, pid:Int, url:String, kind:String, nocache:Bool}
 typedef IframeInfo = {fid:Int, url:String, x:Float, y:Float, w:Float, h:Float}
@@ -287,8 +287,8 @@ class Protocol {
 		};
 	}
 
-	public static inline function evtLink(pid:Int, url:String):EvtLink {
-		return {t: "link", pid: pid, url: url};
+	public static inline function evtLink(pid:Int, url:String, newTab:Bool = false):EvtLink {
+		return {t: "link", pid: pid, url: url, newTab: newTab};
 	}
 
 	public static inline function evtErr(pid:Int, msg:String):EvtErr {

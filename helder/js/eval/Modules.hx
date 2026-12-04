@@ -46,6 +46,7 @@ class Module {
 	// (0 new, 1 linked, 2 evaluating, 3 evaluated)
 	public var status = 0;
 	public var namespace:JsObject = null;
+	public var namespaceRef:Ref = null;
 	// (its evaluation's promise where it or a dependency awaits at its top level, else null)
 	public var promise:Dynamic = null;
 	public var error:Dynamic = null;
@@ -145,7 +146,7 @@ class Modules {
 	}
 
 	public static function requests(m:Module) {
-		if (m.requested.length == 0) for (spec in m.def.requests) m.requested.push(load(resolve(spec, m.url)));
+		if (m.requested.length == 0 && m.def.requests != null) for (spec in m.def.requests) m.requested.push(load(resolve(spec, m.url)));
 	}
 
 	// ---- linking
@@ -176,7 +177,7 @@ class Modules {
 		for (e in m.def.exports) if (e.name == name) return local(m, e.local);
 		for (e in m.def.indirect) if (e.name == name) {
 			var from = m.requested[e.request];
-			if (e.imported == "*") return new Ref(namespace(from));
+			if (e.imported == "*") return namespaceCell(from);
 			return resolveExport(from, e.imported, seen);
 		}
 		if (name == "default") return null;
@@ -202,10 +203,15 @@ class Modules {
 		return null;
 	}
 
+	static function namespaceCell(m:Module):Ref {
+		if (m.namespaceRef == null) m.namespaceRef = new Ref(namespace(m));
+		return m.namespaceRef;
+	}
+
 	static function importCell(m:Module, i:Int) {
 		var imp = m.def.imports[i], from = m.requested[imp.request];
 		if (imp.name == "*") {
-			m.refs[i] = new Ref(namespace(from));
+			m.refs[i] = namespaceCell(from);
 			return;
 		}
 		m.refs[i] = ambiguous;
@@ -234,6 +240,8 @@ class Modules {
 				if (pool != null) g.refs[i].v = Run.moduleFunction(fd[pool], g.closure);
 			}
 			g.closure = null;
+			g.def.imports = null;
+			g.def.requests = null;
 			g.status = 1;
 		}
 	}
@@ -301,13 +309,19 @@ class Modules {
 				throw e;
 			}
 			if (m.promise == null && m.code != null) {
-				// (synchronous module body finished: drop one-shot top-level bytecode & const pool; keep closureVars, text & positions)
-				m.code.code = null;
-				m.code.consts = null;
-				m.code.numConsts = null;
-				m.code.functions = null;
-				m.code.callees = null;
-				m.code.names = null;
+				// (synchronous module body finished: drop one-shot top-level bytecode & metadata; keep closureVars only if local exports exist)
+				if (m.def.exports.length == 0) {
+					m.code = null;
+				} else {
+					m.code.code = null;
+					m.code.consts = null;
+					m.code.numConsts = null;
+					m.code.functions = null;
+					m.code.callees = null;
+					m.code.names = null;
+					m.code.positions = null;
+					m.code.text = null;
+				}
 			}
 		} else {
 			var all = Lib.callNamed(Builtins.global("Promise"), "all", [Lib.array(pending)]);

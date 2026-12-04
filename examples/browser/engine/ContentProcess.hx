@@ -85,9 +85,13 @@ private class PageSlot {
 	public var scriptErrors = 0;
 
 	public final cache = new Map<String, Null<Bytes>>();
+	public final inflight = new Map<String, Bool>();
 	public var loadGen = 0;
 	public var loadTask:Null<Task<Void>> = null;
 	public final pendingImages:Array<Task<Void>> = [];
+	public var syncedCookies:String = "";
+	public var lastDownMods:Int = 0;
+	public var auxPressedLink:Null<Element> = null;
 
 	#if !helder.soft
 	public final targets:Array<Null<SharedTarget>> = [null, null];
@@ -281,6 +285,10 @@ class ContentProcess {
 				handleNetRes(cmd, binBody);
 				continue;
 			}
+			if (t == "cookie_sync") {
+				handleCookieSync(cmd);
+				continue;
+			}
 			if (t == "ack") {
 				var ps = pages.get(cmd.pid);
 				if (ps != null) {
@@ -453,10 +461,36 @@ class ContentProcess {
 				if (ps != null) ps.page.pointerMove(cmd.x ?? 0.0, cmd.y ?? 0.0);
 			case "pdown":
 				var ps = pages.get(cmd.pid ?? 0);
-				if (ps != null) ps.page.pointerDown(cmd.x ?? 0.0, cmd.y ?? 0.0, cmd.b ?? 1, 0, Mouse, 1.0, -1.0, cmd.m ?? 0);
+				if (ps != null) {
+					var px:Float = cmd.x ?? 0.0;
+					var py:Float = cmd.y ?? 0.0;
+					var btn:Int = cmd.b ?? 1;
+					var mods:Int = cmd.m ?? 0;
+					ps.lastDownMods = mods;
+					ps.auxPressedLink = btn == 2 ? findLinkAt(ps, px, py) : null;
+					ps.page.pointerDown(px, py, btn, 0, Mouse, 1.0, -1.0, mods);
+				}
 			case "pup":
 				var ps = pages.get(cmd.pid ?? 0);
-				if (ps != null) ps.page.pointerUp(cmd.x ?? 0.0, cmd.y ?? 0.0, cmd.b ?? 1);
+				if (ps != null) {
+					var px:Float = cmd.x ?? 0.0;
+					var py:Float = cmd.y ?? 0.0;
+					var btn:Int = cmd.b ?? 1;
+					ps.page.pointerUp(px, py, btn);
+					if (btn == 2 && ps.auxPressedLink != null) {
+						var upLink = findLinkAt(ps, px, py);
+						if (upLink == ps.auxPressedLink) {
+							var href = upLink.getAttribute("href");
+							if (href != null && href != "") {
+								var baseUrl:String = @:privateAccess ps.page.view.options.url ?? ps.currentUrl;
+								var resolved = CssUrl.resolve(baseUrl, href);
+								emit(Protocol.evtLink(ps.id, resolved, true));
+							}
+						}
+					}
+					ps.auxPressedLink = null;
+					ps.lastDownMods = 0;
+				}
 			case "wheel":
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
@@ -476,8 +510,38 @@ class ContentProcess {
 			case "kdown":
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
+					var mods:Int = cmd.m ?? 0;
 					var k = @:privateAccess helder.app.ui.PageAgent.keyOf(cmd.key, cmd.code, null);
-					if (k != 0) ps.page.keyDown(k, cmd.m ?? 0);
+					if (k != 0) ps.page.keyDown(k, mods);
+					if ((mods & 14) == 0 && !isEditableFocused(ps)) {
+						var keyStr:String = cmd.key ?? "";
+						var codeStr:String = cmd.code ?? "";
+						var shift = (mods & 1) != 0;
+						var scrolled = false;
+						if (keyStr == "PageDown" || codeStr == "PageDown" || ((keyStr == " " || keyStr == "Space" || codeStr == "Space") && !shift)) {
+							ps.page.scrollTo(ps.page.scrollX, ps.page.scrollY + Math.round(ps.height * 0.85));
+							scrolled = true;
+						} else if (keyStr == "PageUp" || codeStr == "PageUp" || ((keyStr == " " || keyStr == "Space" || codeStr == "Space") && shift)) {
+							ps.page.scrollTo(ps.page.scrollX, ps.page.scrollY - Math.round(ps.height * 0.85));
+							scrolled = true;
+						} else if (keyStr == "ArrowDown" || codeStr == "ArrowDown") {
+							ps.page.scrollTo(ps.page.scrollX, ps.page.scrollY + 60);
+							scrolled = true;
+						} else if (keyStr == "ArrowUp" || codeStr == "ArrowUp") {
+							ps.page.scrollTo(ps.page.scrollX, ps.page.scrollY - 60);
+							scrolled = true;
+						} else if (keyStr == "Home" || codeStr == "Home") {
+							ps.page.scrollTo(ps.page.scrollX, 0);
+							scrolled = true;
+						} else if (keyStr == "End" || codeStr == "End") {
+							ps.page.scrollTo(ps.page.scrollX, @:privateAccess ps.page.docHeight);
+							scrolled = true;
+						}
+						if (scrolled) {
+							ps.dirty = true;
+							wake();
+						}
+					}
 				}
 			case "kup":
 				var ps = pages.get(cmd.pid ?? 0);
@@ -489,6 +553,8 @@ class ContentProcess {
 				var ps = pages.get(cmd.pid ?? 0);
 				var txt:String = cmd.text ?? "";
 				if (ps != null && txt != "") ps.page.textInput(txt);
+			case "cookie_sync":
+				handleCookieSync(cmd);
 			case "quit":
 				running = false;
 			case _:
@@ -520,7 +586,10 @@ class ContentProcess {
 		page.prefs = platformPrefs();
 
 		var ps = new PageSlot(pid, page, w, h, s, js, dark, visible);
-		page.onLink = (url, _) -> emit(Protocol.evtLink(ps.id, url));
+		page.onLink = (url, a) -> {
+			var newTab = a != null && ((ps.lastDownMods & 10) != 0 || a.getAttribute("target") == "_blank");
+			emit(Protocol.evtLink(ps.id, url, newTab));
+		};
 		pages.set(pid, ps);
 
 		#if helder.devtools
@@ -773,6 +842,7 @@ class ContentProcess {
 
 	function cancelLoad(ps:PageSlot):Void {
 		ps.loadGen++;
+		ps.inflight.clear();
 		if (ps.loadTask != null) {
 			var t = ps.loadTask;
 			ps.loadTask = null;
@@ -791,6 +861,7 @@ class ContentProcess {
 		#end
 		var gen = ++ps.loadGen;
 		ps.currentUrl = url;
+		ps.syncedCookies = "";
 		ps.loadMs = 0;
 		ps.resources = 0;
 		ps.missing = 0;
@@ -884,6 +955,7 @@ class ContentProcess {
 		if (gen != ps.loadGen) return;
 		@:privateAccess doc.mode = parsed.mode;
 		@:privateAccess doc.url = url;
+		seedCookies(ps);
 		doc.documentElement.replaceWith(doc.adoptNode(parsed.documentElement));
 		@:privateAccess {
 			ps.page.view.recascade(ps.page.view.cascade);
@@ -917,6 +989,12 @@ class ContentProcess {
 					try {
 						prefetchBatchAsync(ps, fontUrls, "Font", fontGen, nocache);
 						if (fontGen == ps.loadGen) {
+							@:privateAccess {
+								ps.page.view.recascade(ps.page.view.cascade);
+								ps.page.laidWidth = Math.NaN;
+								ps.page.laidHeight = Math.NaN;
+								ps.page.stale = true;
+							}
 							ps.dirty = true;
 							wake();
 						}
@@ -1064,7 +1142,8 @@ class ContentProcess {
 		var seen = new Map<String, Bool>();
 		var todo:Array<String> = [];
 		for (u in urls) {
-			if (!ps.cache.exists(u) && !seen.exists(u) && !u.startsWith("data:")) {
+			var low = u.toLowerCase();
+			if (!ps.cache.exists(u) && !ps.inflight.exists(u) && !seen.exists(u) && !low.startsWith("data:") && !low.startsWith("blob:")) {
 				seen.set(u, true);
 				todo.push(u);
 			}
@@ -1122,6 +1201,19 @@ class ContentProcess {
 			helder.js.Seed.libInit();
 			helder.js.Interop.hostLoop();
 			helder.js.Groups.installEvery();
+			helder.js.dom.Bind.attr(
+				helder.js.dom.Bind.proto("Document"),
+				"cookie",
+				t -> @:privateAccess helder.js.dom.Cookies.read(helder.js.dom.Bind.self(t, helder.engine.dom.Document)),
+				(t, v) -> {
+					var doc = helder.js.dom.Bind.self(t, helder.engine.dom.Document);
+					var raw = helder.js.dom.Bind.str(v);
+					@:privateAccess helder.js.dom.Cookies.write(doc, raw);
+					if (activeJsPage != null && activeJsPage.page.document == doc) {
+						emit(Protocol.evtCookieSet(activeJsPage.id, activeJsPage.currentUrl, raw));
+					}
+				}
+			);
 			helder.js.eval.Eval.install();
 			helder.js.eval.Modules.install();
 			@:privateAccess helder.engine.dom.Document.pending = null;
@@ -1396,7 +1488,8 @@ class ContentProcess {
 	}
 
 	@:coroutine function getAsync(ps:PageSlot, url:String, kind:String, nocache:Bool):Null<Bytes> {
-		if (url.startsWith("data:")) return null;
+		var low = url.toLowerCase();
+		if (low.startsWith("data:") || low.startsWith("blob:")) return null;
 		if (!nocache && ps.cache.exists(url)) return ps.cache.get(url);
 		var timeoutSecs = kind == "Document" ? 15.0 : 10.0;
 		var b = fetchWithTimeout(ps.id, url, kind, nocache, timeoutSecs);
@@ -1412,18 +1505,30 @@ class ContentProcess {
 	}
 
 	function getCachedOrAsync(ps:PageSlot, url:String, kind:String, gen:Int):Null<Bytes> {
-		if (url.startsWith("data:")) return null;
+		var low = url.toLowerCase();
+		if (low.startsWith("data:") || low.startsWith("blob:")) return null;
 		if (ps.cache.exists(url)) return ps.cache.get(url);
-		// Mark in-flight with null so we don't fire duplicate fetches during the same paint
-		ps.cache.set(url, null);
-		Async.launch(_ -> {
+		if (ps.inflight.exists(url)) return null;
+		ps.inflight.set(url, true);
+		var t:Task<Void> = null;
+		t = Async.launch(_ -> {
 			var b = try getAsync(ps, url, kind, false) catch (_:Dynamic) null;
+			ps.inflight.remove(url);
+			if (t != null) ps.pendingImages.remove(t);
 			if (gen == ps.loadGen && b != null) {
-				ps.cache.set(url, b);
+				if (kind == "Font" || kind == "Stylesheet") {
+					@:privateAccess {
+						ps.page.view.recascade(ps.page.view.cascade);
+						ps.page.laidWidth = Math.NaN;
+						ps.page.laidHeight = Math.NaN;
+						ps.page.stale = true;
+					}
+				}
 				ps.dirty = true;
 				wake();
 			}
 		});
+		ps.pendingImages.push(t);
 		return null;
 	}
 
@@ -1433,11 +1538,68 @@ class ContentProcess {
 	}
 
 	function getSync(ps:PageSlot, url:String, kind:String):Null<Bytes> {
-		if (url.startsWith("data:")) return null;
+		var low = url.toLowerCase();
+		if (low.startsWith("data:") || low.startsWith("blob:")) return null;
 		if (ps.cache.exists(url)) return ps.cache.get(url);
 		var b = try Async.run(_ -> fetchWithTimeout(ps.id, url, kind, false, 2.0)) catch (_:Dynamic) null;
 		ps.cache.set(url, b);
 		return b;
+	}
+
+	function handleCookieSync(cmd:Dynamic):Void {
+		var ps = pages.get(cmd.pid ?? 0);
+		if (ps == null) return;
+		ps.syncedCookies = cmd.cookie ?? "";
+		if (ps.hasDocument && ps.currentUrl != "about:blank") {
+			seedCookies(ps);
+		}
+	}
+
+	function seedCookies(ps:PageSlot):Void {
+		#if helder.eval
+		var raw = ps.syncedCookies;
+		if (raw == null || raw == "") return;
+		var doc = ps.page.document;
+		var isHttps = ps.currentUrl.toLowerCase().startsWith("https://");
+		@:privateAccess {
+			var j = helder.js.dom.Cookies.jar(doc);
+			j.resize(0);
+			for (pair in raw.split(";")) {
+				var p = pair.trim();
+				if (p == "") continue;
+				var low = p.toLowerCase();
+				if (isHttps && (low.startsWith("__host-") || low.startsWith("__secure-"))) {
+					helder.js.dom.Cookies.write(doc, p + "; Path=/; Secure");
+				} else {
+					helder.js.dom.Cookies.write(doc, p);
+				}
+			}
+		}
+		#end
+	}
+
+	static function isEditableFocused(ps:PageSlot):Bool {
+		var ae = ps.page.document.activeElement;
+		if (ae == null) return false;
+		if (ae.localName != "body" && ae.localName != "html") return true;
+		var ce = ae.getAttribute("contenteditable");
+		if (ce != null) {
+			var low = ce.toLowerCase();
+			if (low == "" || low == "true" || low == "plaintext-only") return true;
+		}
+		return false;
+	}
+
+	static function findLinkAt(ps:PageSlot, x:Float, y:Float):Null<Element> {
+		var hit = @:privateAccess ps.page.at(x, y);
+		if (hit == null || hit.node == null) return null;
+		var n:Null<helder.engine.dom.Node> = hit.node;
+		var el:Null<Element> = n.nodeType == helder.engine.dom.Node.ELEMENT_NODE ? cast n : n.parentElement;
+		while (el != null) {
+			if (el.localName == "a" && el.hasAttribute("href")) return el;
+			el = el.parentElement;
+		}
+		return null;
 	}
 
 	@:coroutine function fetchWithTimeout(pid:Int, url:String, kind:String, nocache:Bool, secs:Float):Null<Bytes> {
