@@ -1669,6 +1669,7 @@ class DocumentView {
 				k.image = b;
 				damaged(k);
 			}
+		spans.fresh = true;
 		if (onChange != null) onChange(true);
 	}
 

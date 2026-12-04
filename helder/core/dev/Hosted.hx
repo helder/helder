@@ -50,6 +50,7 @@ class Hosted {
 	// the program's argv (the host's, its library's path left out) and its count
 	public static inline var ARGV = HostState.ARGV;
 	public static inline var ARGC = HostState.ARGC;
+	public static inline var LIBRARY = HostState.LIBRARY;
 	// the next build's library (HostState's)
 	static inline var NEXT = HostState.NEXT;
 	static inline var NEXT_BYTES = HostState.NEXT_BYTES;
@@ -73,6 +74,13 @@ class Hosted {
 
 	public static function hosted():Bool
 		return !state.isNull();
+
+	// the shared library the dev host loaded for this build (null if not hosted)
+	public static function library():Null<String> {
+		if (state.isNull()) return null;
+		var p = get(LIBRARY);
+		return p.isNull() ? null : (cast p : CString).toString();
+	}
 
 	// this process's id
 	public static function pid():Int

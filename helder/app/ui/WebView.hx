@@ -13,6 +13,10 @@ import helder.engine.dom.HTMLCanvasElement;
 import helder.engine.dom.KeyboardEvent;
 import helder.engine.dom.MouseEvent;
 import helder.engine.dom.WheelEvent;
+#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+import helder.web.async.http.Client;
+import helder.web.async.http.WebSocket;
+#end
 
 using StringTools;
 
@@ -21,6 +25,9 @@ typedef WebViewOptions = {
 	@:optional var jsEnabled:Bool;
 	@:optional var hangMs:Int;
 	@:optional var reportsDir:String;
+	@:optional var width:Float;
+	@:optional var height:Float;
+	@:optional var scale:Float;
 }
 
 @:typescript
@@ -86,6 +93,8 @@ class WebView {
 	var viewScale = 1.0;
 
 	var proc:Null<Process> = null;
+	var devtoolsProc:Null<Process> = null;
+	var devtoolsProfileDir:String = "";
 	var writeQueue:Array<String> = [];
 	var writing = false;
 	var watchdogTask:Null<Task<Void>> = null;
@@ -124,14 +133,23 @@ class WebView {
 	var onWheel:Null<Event->Void> = null;
 	var onKeyDown:Null<Event->Void> = null;
 	var onKeyUp:Null<Event->Void> = null;
+	#if hxmc.dev
+	var disposeHook:Null<Void->Void> = null;
+	#end
 
 	@:typescript public function new(?options:WebViewOptions) {
 		id = nextId++;
 		jsEnabled = options?.jsEnabled != false;
 		hangMs = options?.hangMs ?? 8000;
 		reportsDir = options?.reportsDir ?? defaultReportsDir();
+		if (options?.width != null && options.width >= 64) viewW = Math.floor(options.width);
+		if (options?.height != null && options.height >= 64) viewH = Math.floor(options.height);
+		if (options?.scale != null && options.scale > 0) viewScale = options.scale;
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		frameDir = makeFrameDir(id);
+		#if hxmc.dev
+		disposeHook = helder.core.dev.Hot.onDispose(() -> destroy());
+		#end
 		spawnChild();
 		#end
 	}
@@ -274,6 +292,14 @@ class WebView {
 	}
 
 	@:typescript public function openDevtools():Bool {
+		if (devtoolsPort <= 0) return false;
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		var chrome = findChromiumBinary();
+		if (chrome != null) {
+			launchChromeDevtools(chrome, devtoolsAppUrl());
+			return true;
+		}
+		#end
 		var u = devtoolsInspectorUrl();
 		if (u == "") return false;
 		helder.app.os.Script.openUrl(u);
@@ -308,10 +334,18 @@ class WebView {
 	@:typescript public function destroy():Void {
 		if (destroying) return;
 		destroying = true;
+		#if hxmc.dev
+		if (disposeHook != null) {
+			var h = disposeHook;
+			disposeHook = null;
+			h();
+		}
+		#end
 		detachListeners();
 		canvas = null;
 		stopWatchdog();
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		closeDevtools();
 		var p = proc;
 		proc = null;
 		if (p != null) {
@@ -321,6 +355,13 @@ class WebView {
 		}
 		cleanupFrameDir(frameDir);
 		#end
+	}
+
+	function devtoolsAppUrl():String {
+		if (devtoolsPort <= 0) return "";
+		var host = '127.0.0.1:$devtoolsPort';
+		var tid = devtoolsTarget != "" ? devtoolsTarget : "1";
+		return 'devtools://devtools/bundled/devtools_app.html?ws=$host/devtools/page/$tid';
 	}
 
 	function devtoolsInspectorUrl():String {
@@ -480,7 +521,20 @@ class WebView {
 		];
 		if (dark) args.push("--dark=1");
 
-		var p = new Process(Sys.programPath(), args);
+		#if hxmc.dev_host
+		var hostedLib = helder.core.dev.Hosted.library();
+		if (hostedLib != null && hostedLib != "") args.unshift(hostedLib);
+		#end
+
+		// Strip dev-server env vars so content children never connect to helder dev's CDP reload socket
+		var env = Process.environment();
+		env.remove("HXMC_DEV");
+		env.remove("HXMC_DEV_PROTOCOL");
+		env.remove("HXMC_DEV_SNAPSHOT");
+		env.remove("HXMC_DEV_NEXT");
+		env.remove("HXMC_DEV_EXIT_WITH_SERVER");
+
+		var p = new Process(Sys.programPath(), args, {env: env});
 		proc = p;
 
 		// Read structured JSON lines from child stdout
@@ -494,6 +548,7 @@ class WebView {
 		});
 
 		// Collect stderr lines for crash/hang diagnostics
+		var stderrDone = false;
 		Async.launch(_ -> {
 			var reader = new Reader(p.stderr);
 			var line:Null<String>;
@@ -502,11 +557,15 @@ class WebView {
 				recentStderr.push(line);
 				if (recentStderr.length > 80) recentStderr.shift();
 			}
+			stderrDone = true;
 		});
 
 		// Wait for child exit (detect crashes)
 		Async.launch(_ -> {
 			var code = try p.wait() catch (_:Dynamic) -1;
+			// Wait briefly for stderr pipe to drain so diagnostics are never lost on fast exits
+			var waitUntil = haxe.Timer.stamp() + 0.25;
+			while (!stderrDone && haxe.Timer.stamp() < waitUntil) Async.delay(0.01);
 			try p.close() catch (_:Dynamic) {}
 			if (gen != childGen || destroying || restarting) return;
 			proc = null;
@@ -582,17 +641,22 @@ class WebView {
 				devtoolsTarget = msg.targetId ?? "";
 				notifyUpdate();
 			case "frame":
-				var slot:Int = msg.slot ?? 0;
 				var w:Int = msg.w ?? 0;
 				var h:Int = msg.h ?? 0;
 				var cursor:String = msg.cursor ?? "default";
-				var path = '$frameDir/slot$slot.rgba';
+				var path = msg.seq != null ? '$frameDir/frame-${msg.seq}.rgba' : '$frameDir/slot${msg.slot ?? 0}.rgba';
 				if (w > 0 && h > 0 && sys.FileSystem.exists(path)) {
 					try {
 						var bytes = sys.io.File.getBytes(path);
+						if (msg.seq != null) try sys.FileSystem.deleteFile(path) catch (_:Dynamic) {}
 						if (bytes.length == w * h * 4) {
-							var bmp = new Bitmap(w, h, bytes);
-							lastBitmap = bmp;
+							var bmp = lastBitmap;
+							if (bmp != null && bmp.width == w && bmp.height == h) {
+								bmp.pixels.blit(0, bytes, 0, bytes.length);
+							} else {
+								bmp = new Bitmap(w, h, bytes);
+								lastBitmap = bmp;
+							}
 							if (canvas != null) canvas.presentBitmap(bmp);
 						}
 					} catch (_:Dynamic) {}
@@ -707,6 +771,156 @@ class WebView {
 		}
 		try sys.io.File.saveContent(path, lines.join("\n")) catch (_:Dynamic) {}
 		return path;
+	}
+
+	function closeDevtools() {
+		var dp = devtoolsProc;
+		devtoolsProc = null;
+		var dir = devtoolsProfileDir;
+		devtoolsProfileDir = "";
+		if (dp != null) {
+			try dp.kill() catch (_:Dynamic) {}
+			try dp.close() catch (_:Dynamic) {}
+		}
+		if (dir != "") deleteTree(dir);
+	}
+
+	function launchChromeDevtools(chromeBin:String, devtoolsUrl:String) {
+		closeDevtools();
+		var tmp = Sys.getEnv("TMPDIR") ?? Sys.getEnv("TEMP") ?? Sys.getEnv("TMP") ?? "/tmp";
+		var profileDir = Path.join([tmp, 'helder-devtools-${Math.round(Date.now().getTime())}-$id']);
+		ensureDir(profileDir);
+		devtoolsProfileDir = profileDir;
+
+		var args = [
+			'--user-data-dir=' + profileDir,
+			'--no-first-run',
+			'--no-default-browser-check',
+			'--disable-session-crashed-bubble',
+			'--window-size=1080,740',
+			'--remote-debugging-port=0',
+			'--app=data:text/html,<title>DevTools</title>'
+		];
+		var p = try new Process(chromeBin, args) catch (_:Dynamic) {
+			deleteTree(profileDir);
+			devtoolsProfileDir = "";
+			var u = devtoolsInspectorUrl();
+			if (u != "") helder.app.os.Script.openUrl(u);
+			return;
+		};
+		devtoolsProc = p;
+		try p.closeStdin() catch (_:Dynamic) {}
+
+		// Drain stdout so the browser process never stalls on a full pipe
+		Async.launch(_ -> {
+			var r = new Reader(p.stdout);
+			while ((try r.readLine() catch (_:Dynamic) null) != null) {}
+		});
+
+		// Read stderr for Chrome's ephemeral remote debugging port, then navigate the app window to devtools://
+		Async.launch(_ -> {
+			var r = new Reader(p.stderr);
+			var re = ~/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//;
+			var navigated = false;
+			var line:Null<String>;
+			while ((line = try r.readLine() catch (_:Dynamic) null) != null) {
+				if (!navigated && re.match(line)) {
+					navigated = true;
+					var cport = Std.parseInt(re.matched(1));
+					if (cport != null && cport > 0) {
+						Async.launch(_ -> navigateChromeDevtools(cport, devtoolsUrl, p));
+					}
+				}
+			}
+		});
+
+		// Clean up the ephemeral profile directory when the DevTools window closes
+		Async.launch(_ -> {
+			try p.wait() catch (_:Dynamic) {}
+			try p.close() catch (_:Dynamic) {}
+			if (devtoolsProc == p) {
+				devtoolsProc = null;
+				devtoolsProfileDir = "";
+			}
+			deleteTree(profileDir);
+		});
+	}
+
+	@:coroutine function navigateChromeDevtools(cport:Int, devtoolsUrl:String, p:Process) {
+		for (_ in 0...25) {
+			if (destroying || devtoolsProc != p) return;
+			try {
+				var reply = Client.request('http://127.0.0.1:$cport/json/list');
+				if (reply.status >= 200 && reply.status < 300) {
+					var list:Array<Dynamic> = Json.parse(reply.text());
+					var wsUrl:Null<String> = null;
+					for (item in list) {
+						if (item != null && item.type == "page" && item.webSocketDebuggerUrl != null) {
+							wsUrl = Std.string(item.webSocketDebuggerUrl);
+							break;
+						}
+					}
+					if (wsUrl != null && wsUrl != "") {
+						var ws = WebSocket.open(wsUrl);
+						ws.send(Json.stringify({id: 1, method: "Page.navigate", params: {url: devtoolsUrl}}));
+						try Async.timeout(2.0, _ -> ws.receive()) catch (_:Dynamic) null;
+						try ws.close() catch (_:Dynamic) {}
+						return;
+					}
+				}
+			} catch (_:Dynamic) {}
+			Async.delay(0.1);
+		}
+	}
+
+	static function findChromiumBinary():Null<String> {
+		var candidates:Array<String> = switch hxmc.Platform.os() {
+			case 1: // macOS
+				[
+					"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+					"/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+					"/Applications/Chromium.app/Contents/MacOS/Chromium",
+					"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+					"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+					"/Applications/Arc.app/Contents/MacOS/Arc"
+				];
+			case 2: // Linux
+				[
+					"/usr/bin/google-chrome",
+					"/usr/bin/google-chrome-stable",
+					"/usr/bin/chromium",
+					"/usr/bin/chromium-browser",
+					"/usr/bin/brave-browser",
+					"/usr/bin/microsoft-edge"
+				];
+			case 3: // Windows
+				[
+					"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+					"C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+					"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+					"C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe"
+				];
+			case _:
+				[];
+		};
+		for (c in candidates) {
+			if (try sys.FileSystem.exists(c) catch (_:Dynamic) false) return c;
+		}
+		return null;
+	}
+
+	static function deleteTree(path:String) {
+		if (path == "" || !(try sys.FileSystem.exists(path) catch (_:Dynamic) false)) return;
+		try {
+			if (sys.FileSystem.isDirectory(path)) {
+				for (entry in sys.FileSystem.readDirectory(path)) {
+					deleteTree(Path.join([path, entry]));
+				}
+				sys.FileSystem.deleteDirectory(path);
+			} else {
+				sys.FileSystem.deleteFile(path);
+			}
+		} catch (_:Dynamic) {}
 	}
 	#end
 

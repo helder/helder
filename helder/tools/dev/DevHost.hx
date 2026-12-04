@@ -31,6 +31,7 @@ class DevHost {
 	static inline var BYTES = HostState.BYTES;
 	static inline var ARGV = HostState.ARGV;
 	static inline var ARGC = HostState.ARGC;
+	static inline var LIBRARY = HostState.LIBRARY;
 
 	static function main() {
 		var args = Sys.args(), path = args[0];
@@ -59,6 +60,7 @@ class DevHost {
 				Sys.exit(1);
 			}
 			Mem.setPtr(slot, 0, state);
+			Mem.setPtr(state, LIBRARY * 8, cstring(path));
 			Mem.setI8(state, NEXT, 0);
 			HostCall.run(run, 0);
 			path = (cast state.add(NEXT) : CString).toString();

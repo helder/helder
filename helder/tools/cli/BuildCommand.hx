@@ -218,6 +218,9 @@ class BuildCommand {
 				try FileSystem.rename(prev, exe) catch (_:Dynamic) {}
 			}
 		}
+		if (r.ok && target.startsWith("macos-") && !exe.endsWith(".dylib") && FileSystem.exists(exe)) {
+			stampMacSdk(exe, e.name);
+		}
 		var shown = exe;
 		if (r.ok && pack != null) shown = try pack() catch (err:Dynamic) {
 			r = {ok: false, messages: Std.string(err)};
@@ -260,6 +263,21 @@ class BuildCommand {
 		var code = p.wait();
 		p.close();
 		return {ok: code == 0, messages: lines.join("\n")};
+	}
+
+	// macOS 26.0 SDK in LC_BUILD_VERSION so macOS 26+ renders native Liquid Glass
+	// window chrome (traffic lights, corner radii) while keeping minos at 11.0.
+	public static inline var MACOS_SDK = 0x1A0000;
+
+	public static function stampMacSdk(exe:String, identifier:String) {
+		try {
+			var bin = sys.io.File.getBytes(exe);
+			var signed = helder.tools.pack.apple.CodeSign.sign(bin, {identifier: identifier, identity: null, sdk: MACOS_SDK});
+			var tmp = exe + ".sdk." + Std.random(1 << 30);
+			sys.io.File.saveBytes(tmp, signed);
+			if (Sys.systemName() != "Windows") Sys.command("chmod", ["+x", tmp]);
+			FileSystem.rename(tmp, exe);
+		} catch (_:Dynamic) {}
 	}
 
 	// a file's size, or a directory's (an .app: its files')

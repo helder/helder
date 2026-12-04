@@ -31,7 +31,7 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 		helder.engine.ui.flow.TableFlow.use();
 		helder.engine.ui.box.DocumentView.useCounters();
 		#end
-		return doc().createElement(tag);
+		return Html.isSvgTag(tag) ? doc().createElementNS(Html.SVG_NS, Html.localName(tag)) : doc().createElement(tag);
 	}
 
 	public static inline function createText(text:String):Node

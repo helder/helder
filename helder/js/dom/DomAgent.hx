@@ -26,6 +26,16 @@ class DomAgent {
 		Agent.handle("DOM.enable", (_, _) -> Agent.ok());
 		Agent.handle("DOM.disable", (_, _) -> Agent.ok());
 		Agent.handle("DOM.getDocument", (p, s) -> {root: json(document(s), p.depth ?? 1)});
+		Agent.handle("DOM.requestChildNodes", (p, s) -> {
+			var n = find(p), depth:Int = p.depth ?? 1;
+			var list = [], c = n.firstChild;
+			while (c != null) {
+				list.push(json(c, depth < 0 ? -1 : depth - 1));
+				c = c.nextSibling;
+			}
+			Agent.event("DOM.setChildNodes", {parentId: id(n), nodes: list}, s.target);
+			return Agent.ok();
+		});
 		Agent.handle("DOM.querySelector", (p, _) -> {
 			var found = CssMatcher.query(Nodes.selectors(p.selector), byId(p.nodeId), scope(byId(p.nodeId)));
 			return {nodeId: found.length > 0 ? id(found[0]) : 0};

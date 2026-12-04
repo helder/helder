@@ -25,6 +25,7 @@ class HtmlTags {
 		var parts = helder.engine.css.CssUserAgentParts.split();
 		var tags = [for (t in parts.keys()) if (t != "" && ~/^[a-z][a-z0-9]*$/.match(t)) t];
 		for (t in HTML) if (tags.indexOf(t) < 0) tags.push(t);
+		for (t in helder.engine.ui.Html.SVG.keys()) if (tags.indexOf(t) < 0) tags.push(t);
 		for (tag in tags) {
 			var body = parts.exists(tag) ? [macro helder.engine.css.CssUserAgentParts.install($v{tag}), macro helder.engine.ui.CompiledStyles.part($v{tag})] : [];
 			if (TABLES.contains(tag)) body.push(macro helder.engine.ui.flow.TableFlow.use());
@@ -40,6 +41,7 @@ class HtmlTags {
 			// (a text field's: its content an edited text, helder.engine.ui.controls')
 			else if (tag == "input" || tag == "textarea") body.push(macro return helder.engine.ui.controls.TextControl.attach(cast doc().createElement($v{tag})));
 			else if (tag == "select") body.push(macro return helder.engine.ui.controls.SelectControl.attach(cast doc().createElement("select")));
+			else if (helder.engine.ui.Html.SVG.exists(tag)) body.push(macro return doc().createElementNS(helder.engine.ui.Html.SVG_NS, $v{tag}));
 			else body.push(macro return doc().createElement($v{tag}));
 			fields.push({
 				name: "element_" + tag,

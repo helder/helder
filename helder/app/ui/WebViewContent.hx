@@ -38,8 +38,9 @@ class WebViewContent {
 	var page:Page;
 	var soft:SoftCanvas;
 	var lastFrame:Null<Bitmap> = null;
-	var slot = 0;
+	var frameSeq = 0;
 	var dirty = true;
+	var hasDocument = false;
 	var running = true;
 
 	var currentUrl = "about:blank";
@@ -124,6 +125,10 @@ class WebViewContent {
 
 	@:coroutine function mainLoop() {
 		#if helder.devtools
+		#if helder.eval
+		helder.js.dom.DomAgent.install();
+		helder.js.eval.Inspector.install();
+		#end
 		var targetId = PageAgent.addPage(page, url -> startLoad(url), () -> {
 			cache.clear();
 			startLoad(currentUrl);
@@ -223,6 +228,8 @@ class WebViewContent {
 	}
 
 	function renderFrame(force:Bool) {
+		// Don't emit blank placeholder frames while the initial navigation is still fetching
+		if (!force && !hasDocument && (stage == "fetch" || stage == "prefetch")) return;
 		page.resize(width, height);
 		page.scale = scale;
 		page.update();
@@ -237,12 +244,16 @@ class WebViewContent {
 		var bmp = soft.frame;
 		lastFrame = bmp;
 		if (frameDir != "" && bmp.width > 0 && bmp.height > 0) {
-			slot = 1 - slot;
-			var path = '$frameDir/slot$slot.rgba';
+			var seq = ++frameSeq;
+			var tmp = '$frameDir/frame-$seq.tmp';
+			var path = '$frameDir/frame-$seq.rgba';
 			try {
-				sys.io.File.saveBytes(path, bmp.pixels);
-				emit({t: "frame", slot: slot, w: bmp.width, h: bmp.height, s: scale, cursor: Std.string(page.cursor)});
-			} catch (_:Dynamic) {}
+				sys.io.File.saveBytes(tmp, bmp.pixels);
+				sys.FileSystem.rename(tmp, path);
+				emit({t: "frame", seq: seq, w: bmp.width, h: bmp.height, s: scale, cursor: Std.string(page.cursor)});
+			} catch (_:Dynamic) {
+				try sys.FileSystem.deleteFile(tmp) catch (_:Dynamic) {}
+			}
 		}
 	}
 
@@ -357,11 +368,12 @@ class WebViewContent {
 		var title = parsed.title;
 		currentTitle = title != null && title != "" ? title : (pageUrl == "about:blank" ? "New Tab" : pageUrl);
 		page.scrollTo(0, 0);
+		hasDocument = true;
 		dirty = true;
 		#if helder.devtools
 		PageAgent.pageNavigated(page, url, currentTitle);
 		#end
-		renderFrame(true);
+		if (!jsEnabled || pageUrl == "about:blank") renderFrame(true);
 		Async.yield();
 		if (gen != loadGen) return;
 

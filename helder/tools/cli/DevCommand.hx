@@ -892,7 +892,8 @@ class DevCommand {
 	// the dev host's executable, built once (by its sources' hash and the compiler's)
 	@:coroutine static function buildHost() {
 		var tool = Compiler.tool();
-		var key = File.getContent(Roots.tools(e.helder) + "/helder/tools/dev/DevHost.hx") + File.getContent(e.helder + "/helder/core/dev/HostState.hx") + (FileSystem.exists(tool) ? Std.string(FileSystem.stat(tool).mtime.getTime()) : tool);
+		var mac = e.target.startsWith("macos-");
+		var key = File.getContent(Roots.tools(e.helder) + "/helder/tools/dev/DevHost.hx") + File.getContent(e.helder + "/helder/core/dev/HostState.hx") + (FileSystem.exists(tool) ? Std.string(FileSystem.stat(tool).mtime.getTime()) : tool) + (mac ? ":sdk26" : "");
 		var dir = cache() + "/dev-host";
 		var win = e.target.startsWith("windows-");
 		var exe = '$dir/host-' + haxe.crypto.Md5.encode(key).substr(0, 16) + (win ? ".exe" : "");
@@ -917,6 +918,7 @@ class DevCommand {
 				hostReady = true;
 				return;
 			}
+			if (mac) BuildCommand.stampMacSdk(tmp, "helder.dev.host");
 			// (another session's, built at the same time: kept)
 			try FileSystem.rename(tmp, exe) catch (_:Dynamic) try FileSystem.deleteFile(tmp) catch (_:Dynamic) {};
 		}

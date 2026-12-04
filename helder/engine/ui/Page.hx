@@ -911,13 +911,24 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		}
 	}
 
+	var auxPressed:Null<Element> = null;
+	var auxButton = 0;
+
 	// true: something under it took the press
 	public function pointerDown(x:Float, y:Float, button:Int, id = 0, type:PointerType = Mouse, pressure = 1.0, at = -1.0, mods = -1):Bool {
 		if (mods >= 0) this.mods = mods;
 		pointerX = x;
 		pointerY = y;
-		// (the primary button: 1, a script's 0; not the middle's or the secondary's)
-		if (button > 1) return false;
+		// (non-primary buttons: dispatch pointerdown/mousedown and track for auxclick, without drag/selection/active)
+		if (button > 1) {
+			var h = this.at(x, y);
+			var el = elementOf(h?.node);
+			auxPressed = el;
+			auxButton = button;
+			fire(el, "down", x, y, button, id, type, pressure);
+			requestFrame();
+			return false;
+		}
 		if (grab(x, y)) return true;
 		// (a finger: what its drag scrolls; a glide stopped)
 		// (a platform's glides stopped by a touch)
@@ -977,6 +988,20 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	}
 
 	public function pointerUp(x:Float, y:Float, button:Int, id = 0, at = -1.0) {
+		if (button > 1) {
+			var el = auxPressed;
+			var matchBtn = auxButton == button;
+			auxPressed = null;
+			auxButton = 0;
+			var over = elementOf(this.at(x, y)?.node);
+			fire(el ?? over, "up", x, y, button, id, Mouse, 0);
+			if (matchBtn) {
+				var both = common(el, over);
+				if (both != null) DomInput.fire(both, DomInput.pointerAt("auxclick", x, y, button, mods, id, Mouse, 0));
+			}
+			requestFrame();
+			return;
+		}
 		if (grabbed != null) {
 			grabbed = null;
 			recomposite = true;

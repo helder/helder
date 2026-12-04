@@ -58,4 +58,18 @@ function tests() {
 		m.ui.keyUp(Key.TAB, 0);
 		equals(seen, ["a focus", "a keydown", "a keyup"]);
 	});
+	test("middle button dispatches down, up, and auxclick without click", () -> {
+		var m = mount("<div id=a></div><div id=b></div>"), seen = [];
+		var a = m.doc.getElementById("a");
+		for (t in ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "auxclick"]) {
+			a.addEventListener(t, (e:DomEvent) -> {
+				var me:helder.engine.dom.MouseEvent = cast e;
+				seen.push('${e.type}:${me.button}');
+			});
+		}
+		m.ui.pointerMove(10, 5);
+		m.ui.pointerDown(10, 5, 2);
+		m.ui.pointerUp(10, 5, 2);
+		equals(seen, ["pointerdown:1", "mousedown:1", "pointerup:1", "mouseup:1", "auxclick:1"]);
+	});
 }

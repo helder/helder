@@ -7,6 +7,7 @@ package helder.core.dev;
 class HostState {
 	public static inline var ARGV = 48;
 	public static inline var ARGC = 49;
+	public static inline var LIBRARY = 50;
 	public static inline var NEXT = 512;
 	public static inline var NEXT_BYTES = 1024;
 	public static inline var BYTES = NEXT + NEXT_BYTES;
