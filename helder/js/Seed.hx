@@ -68,6 +68,10 @@ class Seed {
 		return Std.string(v);
 	}
 
+	public static var bigIntCheck:Null<Dynamic->Bool> = null;
+	public static var bigIntEq:Null<(Dynamic, Dynamic) -> Bool> = null;
+	public static var bigIntTruth:Null<Dynamic->Bool> = null;
+
 	public static function truth(v:Dynamic):Bool {
 		if (v == null || Lib.same(v, undefinedValue)) return false;
 		if (Std.isOfType(v, Bool)) return v;
@@ -79,6 +83,7 @@ class Seed {
 			var s:String = v;
 			return s.length > 0;
 		}
+		if (bigIntCheck != null && bigIntCheck(v)) return bigIntTruth(v);
 		return true;
 	}
 
@@ -90,6 +95,7 @@ class Seed {
 		if (Std.isOfType(v, String)) return "string";
 		if (Std.isOfType(v, Symbols.JsSymbol)) return "symbol";
 		if (Std.isOfType(v, JsFunction)) return "function";
+		if (bigIntCheck != null && bigIntCheck(v)) return "bigint";
 		return "object";
 	}
 
@@ -100,7 +106,9 @@ class Seed {
 			var x:Float = a, y:Float = b;
 			return x == y;
 		}
-		return !Std.isOfType(b, Float) && a == b;
+		if (Std.isOfType(b, Float)) return false;
+		if (a == b) return true;
+		return bigIntEq != null && bigIntEq(a, b);
 	}
 
 	public static function looseEq(a:Dynamic, b:Dynamic):Bool {
@@ -321,6 +329,8 @@ class Seed {
 	public static function libInstallWebUrl():Void Builtins.installWebUrl();
 
 	public static function libInstallIntl():Void Builtins.installIntl();
+
+	public static function libInstallBigInt():Void Builtins.installBigInt();
 
 	public static function libInstallDomLocation():Void Builtins.installDomLocation();
 
@@ -746,6 +756,7 @@ class Seed {
 		libInstallDomForms();
 		libInstallWebUrl();
 		libInstallIntl();
+		libInstallBigInt();
 		libInstallDomLocation();
 		libInstallDomCookie();
 		libInstallDomDataset();

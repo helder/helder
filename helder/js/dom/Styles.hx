@@ -247,6 +247,7 @@ class Styles {
 	// ---- Full CSSOM setup (only reachable from setupInline / dom.style)
 
 	static function setupCssOm() {
+		helder.engine.css.CssCascade.styleOverride = CssOmSheet.overrideForStyle;
 		// 1. Global CSS namespace (CSSOM §2.1 & CSS Conditional 3 §6.1)
 		var cssNs = new JsObject(Builtins.ObjectProto);
 		cssNs.setOwn(Symbols.toStringTag, "CSS", Attr.HIDDEN | Attr.READONLY);
@@ -670,6 +671,7 @@ class Styles {
 		if (docProto != null) {
 			attachStyleSheets(docProto);
 			attachObservableAdopted(docProto, false);
+			attachFonts(docProto);
 		}
 		var srProto = proto("ShadowRoot");
 		if (srProto != null) {
@@ -921,6 +923,53 @@ class Styles {
 
 	static inline var KEY = "\x00style";
 	static inline var SHEETS_KEY = "\x00styleSheets";
+	static inline var FONTS_KEY = "\x00fonts";
+
+	static function attachFonts(docProto:JsObject) {
+		var ffs = iface("FontFaceSet", "EventTarget");
+		attr(ffs, "status", _ -> "loaded");
+		attr(ffs, "size", _ -> int(0));
+		attr(ffs, "ready", t -> {
+			var o:JsObject = Std.isOfType(t, JsObject) ? (cast t : JsObject) : null;
+			var p = o != null ? o.getOwn("\x00ready") : null;
+			if (p != null) return p;
+			var pr = new helder.js.Promises.JsPromise(helder.js.Promises.PromiseProto);
+			helder.js.Promises.resolve(pr, t);
+			if (o != null) o.setOwn("\x00ready", pr, Attr.HIDDEN);
+			return pr;
+		});
+		op(ffs, "check", 1, (_, _) -> true);
+		promiseOp(ffs, "load", 1, (_, _) -> new JsArray(Builtins.ArrayProto));
+		op(ffs, "add", 1, (t, _) -> t);
+		op(ffs, "delete", 1, (_, _) -> false);
+		op(ffs, "clear", 0, (_, _) -> undef());
+		op(ffs, "forEach", 1, (_, _) -> undef());
+		var emptyIter = Builtins.native("values", 0, (_, _, _) -> {
+			var it = new JsObject(Builtins.ObjectProto);
+			it.setOwn("next", Builtins.native("next", 0, (_, _, _) -> {
+				var r = new JsObject(Builtins.ObjectProto);
+				r.setOwn("value", undef(), 0);
+				r.setOwn("done", true, 0);
+				return r;
+			}), 0);
+			it.setOwn(Symbols.iterator, Builtins.native("[Symbol.iterator]", 0, (selfIt, _, _) -> selfIt), Attr.HIDDEN);
+			return it;
+		});
+		ffs.setOwn("entries", emptyIter, 0);
+		ffs.setOwn("keys", emptyIter, 0);
+		ffs.setOwn("values", emptyIter, 0);
+		ffs.setOwn(Symbols.iterator, emptyIter, Attr.HIDDEN);
+		attr(docProto, "fonts", t -> {
+			var d = self(t, Document);
+			var o:JsObject = wrap(d);
+			var existing = o.getOwn(FONTS_KEY);
+			if (existing != null) return existing;
+			var et = new helder.engine.dom.EventTarget();
+			var wrapped = new JsDom(proto("FontFaceSet"), et, true);
+			o.setOwn(FONTS_KEY, wrapped, Attr.HIDDEN);
+			return wrapped;
+		});
+	}
 	static inline var ADOPTED_KEY = "\x00adoptedStyleSheets";
 	static inline var ADOPTED_BACKING_KEY = "\x00adoptedStyleSheetsBacking";
 
@@ -1248,7 +1297,10 @@ private class HeadlessLayout {
 				if (el.localName == "style") {
 					var om = ovMap.get(el);
 					if (om != null) {
-						if (!om.disabled) collectExtraFromText(om.cssText, rules);
+						if (!om.disabled) {
+							om.syncCssText();
+							collectExtraFromText(om.cssText, rules);
+						}
 					} else {
 						collectExtraFromText(el.textContent, rules);
 					}

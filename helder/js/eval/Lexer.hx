@@ -530,7 +530,7 @@ class Lexer {
 				if (n == 0) fail("invalid number literal", p);
 				if (!sepOk) fail("numeric separators are not allowed at the end of numeric literals", p);
 				num = v;
-				return finishNumber(p);
+				return finishNumber(p, true);
 			}
 			if (digit(at(p + 1))) {
 				// (a legacy octal or a decimal with a leading zero)
@@ -544,10 +544,11 @@ class Lexer {
 					var v = 0.0;
 					for (i in p + 1...q) v = v * 8 + at(i) - 48;
 					num = v;
-					return finishNumber(q);
+					return finishNumber(q, false);
 				}
 			} else if (at(p + 1) == 95) fail("numeric separator can not be used after leading 0", p + 1);
 		}
+		var leadingZero = c == 48 && digit(at(p + 1));
 		inline function digits() {
 			var any = false, last = false;
 			while (true) {
@@ -593,12 +594,16 @@ class Lexer {
 			if (underscore) text = StringTools.replace(text, "_", "");
 			num = Seed.numeric(text);
 		}
-		finishNumber(p);
+		finishNumber(p, !hasFracOrExp && !leadingZero);
 	}
 
-	function finishNumber(p:Int) {
+	function finishNumber(p:Int, allowBigInt:Bool) {
 		var c = codePoint(p);
-		if (c == 110) fail("BigInt is not supported", p);
+		if (c == 110) {
+			if (!allowBigInt) fail("invalid BigInt literal", p);
+			p++;
+			c = codePoint(p);
+		}
 		// (a number is not followed by an identifier or a digit)
 		if (identStart(c) || digit(c) || c == 92) fail("invalid number literal", p);
 		pos = p;

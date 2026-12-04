@@ -363,6 +363,12 @@ class Builtins {
 		publish();
 	}
 
+	// BigInt (helder.js.BigInts)
+	public static function installBigInt() if (once("BigInt")) {
+		BigInts.setup();
+		publish();
+	}
+
 	// window.location and document.location (helder.js.dom.Locations)
 	public static function installDomLocation() if (once("dom location")) {
 		installDom();
@@ -478,6 +484,7 @@ class Builtins {
 		installStorage();
 		installWebUrl();
 		installIntl();
+		installBigInt();
 	}
 
 	// an installer's new globals, also as globalThis's properties

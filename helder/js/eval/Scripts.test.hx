@@ -100,5 +100,35 @@ function tests() {
 			var doc = Scripts.load(html, "https://site.example/", _ -> null);
 			equals(doc.getElementById("res").textContent, "true|true|InvalidStateError|ok|hello|world|w2|true|s");
 		});
+		test("iframe.contentDocument.write creates body (jQuery defaultDisplay pattern) while XML documents still throw", () -> {
+			var html = '<!doctype html><html><body>
+				<p id="res"></p>
+				<script>
+					var iframe = document.createElement("iframe");
+					document.body.appendChild(iframe);
+					var idoc = (iframe.contentWindow || iframe.contentDocument).document;
+					idoc.write("<!doctype html><html><body>");
+					idoc.close();
+					var probe = idoc.body.appendChild(idoc.createElement("div"));
+					probe.textContent = "ok";
+					var xmlDoc = document.implementation.createDocument(null, "root");
+					var parsedXml = new DOMParser().parseFromString("<r/>", "application/xml");
+					function errName(fn) {
+						try { fn(); return "none"; } catch (e) { return e.name; }
+					}
+					document.getElementById("res").textContent = [
+						idoc.contentType,
+						probe.tagName,
+						probe.textContent,
+						errName(() => xmlDoc.write("x")),
+						errName(() => xmlDoc.open()),
+						errName(() => xmlDoc.close()),
+						errName(() => parsedXml.writeln("x"))
+					].join("|");
+				</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://site.example/", _ -> null);
+			equals(doc.getElementById("res").textContent, "text/html|DIV|ok|InvalidStateError|InvalidStateError|InvalidStateError|InvalidStateError");
+		});
 	});
 }

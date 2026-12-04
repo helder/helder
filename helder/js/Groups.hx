@@ -36,6 +36,7 @@ class Groups {
 		{name: "string.normalize", installer: "Normalize", names: ["normalize"]},
 		{name: "date", installer: "Date", names: ["Date"]},
 		{name: "intl", installer: "Intl", names: ["Intl"]},
+		{name: "bigint", installer: "BigInt", names: ["BigInt"]},
 		{name: "buffers", installer: "Buffers", names: ["ArrayBuffer", "DataView", "SharedArrayBuffer"]},
 		{name: "typedarrays", installer: "TypedArrays", names: ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array",
 			"Uint32Array", "Float16Array", "Float32Array", "Float64Array"]},

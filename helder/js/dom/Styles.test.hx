@@ -221,5 +221,28 @@ function tests() {
 			");
 			equals(res, "ok");
 		});
+
+		test("Live CssCascade sees CSSOM insertRule on <style> and document.fonts.ready resolves", () -> {
+			initCssOm();
+			var res:String = Eval.script("
+				(function() {
+					var s = document.createElement('style');
+					document.head.appendChild(s);
+					s.sheet.insertRule('#om-live { color: rgb(12, 34, 56); }', 0);
+					var div = document.createElement('div');
+					div.id = 'om-live';
+					document.body.appendChild(div);
+					if (!document.fonts || document.fonts.status !== 'loaded') return 'fonts-status';
+					if (typeof document.fonts.ready.then !== 'function') return 'fonts-ready';
+					if (!document.fonts.check('16px sans-serif')) return 'fonts-check';
+					return 'ok';
+				})()
+			");
+			equals(res, "ok");
+			var div = Dom.document.getElementById("om-live");
+			var styles = helder.engine.css.CssCascade.styles(Dom.document);
+			equals(styles.computed(div).text("color"), "rgb(12, 34, 56)");
+			div.remove();
+		});
 	});
 }

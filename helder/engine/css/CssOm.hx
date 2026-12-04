@@ -1765,6 +1765,7 @@ class CssOmSheet extends StyleSheetData {
 	// Track <style> element DOM children so direct DOM edits re-parse automatically
 	public var modifiedByCssOm:Bool = false;
 	public var mediaModified:Bool = false;
+	var cssTextDirty:Bool = false;
 	var sourceText:Null<String> = null;
 	var lastFirstChild:Null<Node> = null;
 	var lastChildCount:Int = -1;
@@ -1970,11 +1971,21 @@ class CssOmSheet extends StyleSheetData {
 		cssRules.resize(0);
 	}
 
+	public function syncCssText() {
+		if (!cssTextDirty) return;
+		cssTextDirty = false;
+		this.cssText = [for (r in cssRules) r.cssText()].join("\n");
+	}
+
 	public function onMutate() {
 		if (ownerNode != null) snapshotOwnerDom();
 		modifiedByCssOm = true;
-		var serialized = [for (r in cssRules) r.cssText()].join("\n");
-		this.cssText = serialized;
+		if (ownerNode != null && !constructed) {
+			cssTextDirty = true;
+		} else {
+			cssTextDirty = false;
+			this.cssText = [for (r in cssRules) r.cssText()].join("\n");
+		}
 		this.version++;
 		StyleSheetData.globalVersion++;
 		if (ownerDocument != null) ownerDocument.bumpSheets();
@@ -2016,6 +2027,23 @@ class CssOmSheet extends StyleSheetData {
 		return sheet;
 	}
 
+	// Fast per-element CSSOM override lookup used by CssCascade.styleOverride.
+	public static function overrideForStyle(el:Element):Null<StyleSheetData> {
+		var sheet = styleSheets.get(el);
+		if (sheet == null) return null;
+		if (!el.isConnected) {
+			sheet.ownerNode = null;
+			sheet.parentStyleSheet = null;
+			sheet.ownerRule = null;
+			styleSheets.remove(el);
+			return null;
+		}
+		sheet.syncFromOwnerDom();
+		if (!sheet.modifiedByCssOm && !sheet.disabled && !sheet.mediaModified) return null;
+		sheet.syncCssText();
+		return sheet;
+	}
+
 	// Collect connected <style> elements in `doc` (including shadow trees) that have active CSSOM overrides
 	public static function collectOverrides(doc:Document):Array<{el:Element, sheet:CssOmSheet}> {
 		var out:Array<{el:Element, sheet:CssOmSheet}> = [];
@@ -2030,6 +2058,7 @@ class CssOmSheet extends StyleSheetData {
 			}
 			sheet.syncFromOwnerDom();
 			if (sheet.modifiedByCssOm || sheet.disabled || sheet.mediaModified) {
+				sheet.syncCssText();
 				out.push({el: el, sheet: sheet});
 			}
 		}

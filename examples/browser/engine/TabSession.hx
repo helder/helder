@@ -776,14 +776,16 @@ class TabSession {
 
 	@:typescript public static function runContentProcessIfAsked():Bool {
 		var isContent = false;
+		var useNetProxy = true;
 		var frameDir = "";
 		for (a in Sys.args()) {
 			if (a == SiteProcess.CONTENT_FLAG) isContent = true;
+			else if (a == "--no-net-proxy") useNetProxy = false;
 			else if (a.startsWith("--frame-dir=")) frameDir = a.substr("--frame-dir=".length);
 		}
 		if (!isContent) return false;
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
-		ContentProcess.start(frameDir, true);
+		ContentProcess.start(frameDir, useNetProxy);
 		Sys.exit(0);
 		#end
 		return true;

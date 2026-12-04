@@ -274,7 +274,7 @@ class Locations {
 		}
 		var existing = iframeContexts.get(el);
 		if (existing != null && !existing.place.discarded) return existing;
-		var subDoc = new Document();
+		var subDoc = @:privateAccess Document.html();
 		subDoc.url = "about:blank";
 		var subPlace = new Place(subDoc, el);
 		var subLoc = makeLocation(subPlace);

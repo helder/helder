@@ -151,6 +151,7 @@ class ContentProcess {
 	var running = true;
 	var devtoolsPort = 0;
 	var lastPaintAt = 0.0;
+	var lastYieldRenderAt = 0.0;
 	var trimmed = false;
 
 	// Demand-driven render loop wakeup
@@ -952,7 +953,7 @@ class ContentProcess {
 					done(bmp);
 				});
 			}
-			var holder = new Bitmap(1, 1);
+			var holder = new Bitmap(1, 1, Bytes.alloc(0));
 			var imgGen = gen;
 			var t:Task<Void> = null;
 			t = Async.launch(_ -> {
@@ -963,13 +964,20 @@ class ContentProcess {
 					done(null);
 					return;
 				}
-				helder.engine.ui.box.ImageDecodes.start(bytes, bmp -> {
+				var started = helder.engine.ui.box.ImageDecodes.start(bytes, bmp -> {
 					if (imgGen == ps.loadGen) {
+						done(bmp);
+						if (bmp != null) {
+							@:privateAccess {
+								ps.page.laidWidth = Math.NaN;
+								ps.page.stale = true;
+							}
+						}
 						ps.dirty = true;
 						wake();
-						done(bmp);
 					}
 				});
+				if (started == null) done(null);
 			});
 			ps.pendingImages.push(t);
 			return holder;
@@ -1091,14 +1099,14 @@ class ContentProcess {
 				ps.cache.remove(k);
 			}
 		}
-		if (ps.scriptsRun > 0 || hxmc.GcStats.liveBytes() > 64 * 1024 * 1024) {
-			hxmc.NativeGc.collect(true);
-		}
 		if (ps.visible && (ps.dirty || ps.page.needsFrame || ps.page.mutated())) {
 			renderPage(ps, false);
 		}
 		wake();
 		emitState(ps);
+		if (ps.scriptsRun > 0 || hxmc.GcStats.liveBytes() > 64 * 1024 * 1024) {
+			hxmc.NativeGc.collect(true);
+		}
 	}
 
 	// Parallel stylesheet + @import wave fetcher; collects font & script URLs without blocking FCP on images.
@@ -1285,7 +1293,11 @@ class ContentProcess {
 
 	@:coroutine function yieldToUi():Void {
 		drainCommands();
-		renderTick();
+		var now = haxe.Timer.stamp();
+		if (now - lastYieldRenderAt >= 0.1) {
+			lastYieldRenderAt = now;
+			renderTick();
+		}
 		Async.yield();
 	}
 
@@ -1301,7 +1313,7 @@ class ContentProcess {
 		}
 		while (todo.length > 0) {
 			if (gen != ps.loadGen) return;
-			var batch = todo.splice(0, 8);
+			var batch = todo.splice(0, 16);
 			Async.all([for (u in batch) Async.launch(_ -> getAsync(ps, u, kind, nocache))]);
 			if (gen != ps.loadGen) return;
 			if (todo.length > 0) yieldToUi();
@@ -1405,8 +1417,6 @@ class ContentProcess {
 			helder.js.dom.Dom.currentScript = was;
 			ps.activeScript = "";
 			if (src != null) el.dispatchEvent(new helder.engine.dom.Event("load"));
-			ps.dirty = true;
-			wake();
 			yieldToUi();
 		}
 
@@ -1458,8 +1468,6 @@ class ContentProcess {
 				emit(Protocol.evtErr(ps.id, 'module($mUrl): ${formatError(e)}'));
 			}
 			ps.activeScript = "";
-			ps.dirty = true;
-			wake();
 			yieldToUi();
 		}
 		if (gen != ps.loadGen) return;

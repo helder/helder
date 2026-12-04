@@ -45,6 +45,10 @@ typedef CssCascadeOptions = {
 //   styles.computed(el).text("margin-top");        // "16px"
 //   styles.computed(el, "before").get("content");  // terms
 class CssCascade {
+	// Optional hook installed by CSSOM so live <style> mutations (insertRule/deleteRule/disabled/media)
+	// feed directly into CssCascade without coupling helder/engine/css to CssOm.
+	@:noCompletion public static var styleOverride:Null<Element->Null<StyleSheetData>> = null;
+
 	public static function styles(doc:Document, ?options:CssCascadeOptions):CssStyles {
 		@:privateAccess CssComputing.printArea = s -> (cast s : CssStyles).pageStyle(0, null, false, false).area();
 		CssResolver.rereads();
@@ -119,8 +123,21 @@ class CssCascade {
 					switch el.localName {
 						case "style":
 							var type = el.getAttribute("type");
-							if (type == null || type == "" || Css.lower(type) == "text/css")
-								out.push({sheet: CssSheet.parse(el.textContent, Author, sheetOptions), media: m});
+							if (type == null || type == "" || Css.lower(type) == "text/css") {
+								var data = styleOverride != null ? styleOverride(el) : null;
+								if (data != null) {
+									if (!data.disabled) {
+										if (data.parsed == null || data.parsedVersion != data.version) {
+											data.parsed = CssSheet.parse(data.cssText, Author, sheetOptions);
+											data.parsedVersion = data.version;
+										}
+										var om = data.media != "" ? CssMedia.text(data.media) : null;
+										out.push({sheet: (cast data.parsed : CssSheet), media: om});
+									}
+								} else {
+									out.push({sheet: CssSheet.parse(el.textContent, Author, sheetOptions), media: m});
+								}
+							}
 						case "link" if (el.namespaceURI == HTML):
 							var rel = " " + Css.lower(el.getAttribute("rel") ?? "").replace("\t", " ").replace("\n", " ") + " ";
 							var href = el.getAttribute("href");
