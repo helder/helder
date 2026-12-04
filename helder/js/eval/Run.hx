@@ -166,6 +166,7 @@ class Frame {
 
 class Run {
 	public static final UNINIT:Dynamic = new Uninit();
+	public static final EMPTY_REFS = new Vector<Ref>(0);
 	static final ITER_MARK:Dynamic = new CatchMark(0);
 	// (what exec returns where a generator stops before its body)
 	static final INITIAL:Dynamic = new Uninit();
@@ -252,7 +253,7 @@ class Run {
 
 	static function closure(b:Code, f:Frame):JsFunction {
 		var cvs = b.closureVars, n = cvs.length;
-		var refs = new Vector<Ref>(n), argCount = f.c.code.argCount;
+		var refs = n == 0 ? EMPTY_REFS : new Vector<Ref>(n), argCount = f.c.code.argCount;
 		for (i in 0...n) {
 			var cv = cvs[i];
 			refs[i] = cv.isLocal ? cast f.S[f.base + (cv.isArg ? cv.varIdx : argCount + cv.varIdx)] : f.c.refs[cv.varIdx];
@@ -347,11 +348,27 @@ class Run {
 				top = saved;
 				depth = d;
 				current = was;
+				if (d == 0) {
+					f.fn = null;
+					f.c = null;
+					f.self = null;
+					f.newTarget = null;
+					f.args = null;
+					f.caller = null;
+				}
 				throw e;
 			}
 			top = saved;
 			depth = d;
 			current = was;
+			if (d == 0) {
+				f.fn = null;
+				f.c = null;
+				f.self = null;
+				f.newTarget = null;
+				f.args = null;
+				f.caller = null;
+			}
 			return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 		}
 		// (a generator or an async function: a frame of its own, kept between its turns)
@@ -969,6 +986,14 @@ class Run {
 		else sloppyPut(boxAt(f.S, f.N, f.T, al), boxAt(f.S, f.N, f.T, il), nv);
 	}
 
+	static inline function ensureSite(consts:Vector<Dynamic>, ci:Int):Sites.Site {
+		var raw:Dynamic = consts[ci];
+		if (Std.isOfType(raw, Sites.Site)) return cast raw;
+		var site = new Sites.Site(cast raw);
+		consts[ci] = site;
+		return site;
+	}
+
 	static function slowLocField(f:Frame, li:Int, site:Sites.Site, sp:Int):Void {
 		var fv = Sites.get(boxAt(f.S, f.N, f.T, li), site);
 		storeVal(f.S, f.N, f.T, sp, fv);
@@ -1384,7 +1409,7 @@ class Run {
 					f.sp = sp;
 					var n = code[pc++];
 					var fn:Dynamic = boxAt(stack, nums, tags, sp - n - 2), target:Dynamic = boxAt(stack, nums, tags, sp - n - 1);
-					var r = interpreted(fn) && fn == target && (fn : JsFunction).kind == JsFunction.PLAIN ? invoke(fn, u, stack, nums, tags, sp - n, n, target)
+					var r = interpreted(fn) && fn == target && (fn : JsFunction).kind >= JsFunction.PLAIN && (fn : JsFunction).bits & JsObject.PROXY == 0 ? invoke(fn, u, stack, nums, tags, sp - n, n, target)
 						: Lib.construct(fn, slice(stack, nums, tags, sp - n, n), target);
 					if (stack != f.S) {
 						stack = f.S;
@@ -1712,8 +1737,10 @@ class Run {
 					stack[sp++] = dr;
 
 				case Op.get_field:
-					var site:Sites.Site = consts[code[pc++]];
-					if (!tags[sp - 1]) {
+					var ci = code[pc++];
+					var raw:Dynamic = consts[ci];
+					if (!tags[sp - 1] && Std.isOfType(raw, Sites.Site)) {
+						var site:Sites.Site = cast raw;
 						var o:Dynamic = stack[sp - 1];
 						if (Std.isOfType(o, JsObject)) {
 							var obj:JsObject = cast o;
@@ -1731,7 +1758,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					var fv = Sites.get(boxAt(stack, nums, tags, sp - 1), site);
+					var fv = Sites.get(boxAt(stack, nums, tags, sp - 1), ensureSite(consts, ci));
 					if (stack != f.S) {
 						stack = f.S;
 						nums = f.N;
@@ -1756,7 +1783,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					var lv = Sites.get(boxAt(stack, nums, tags, sp - 1), consts[code[pc++]]);
+					var lv = Sites.get(boxAt(stack, nums, tags, sp - 1), ensureSite(consts, code[pc++]));
 					if (stack != f.S) {
 						stack = f.S;
 						nums = f.N;
@@ -1764,8 +1791,10 @@ class Run {
 					}
 					storeVal(stack, nums, tags, sp - 1, lv);
 				case Op.get_field2:
-					var site:Sites.Site = consts[code[pc++]];
-					if (!tags[sp - 1]) {
+					var ci = code[pc++];
+					var raw:Dynamic = consts[ci];
+					if (!tags[sp - 1] && Std.isOfType(raw, Sites.Site)) {
+						var site:Sites.Site = cast raw;
 						var o:Dynamic = stack[sp - 1];
 						if (Std.isOfType(o, JsObject)) {
 							var obj:JsObject = cast o;
@@ -1783,7 +1812,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					var fv = Sites.get(boxAt(stack, nums, tags, sp - 1), site);
+					var fv = Sites.get(boxAt(stack, nums, tags, sp - 1), ensureSite(consts, ci));
 					if (stack != f.S) {
 						stack = f.S;
 						nums = f.N;
@@ -1792,8 +1821,10 @@ class Run {
 					sp = pushVal(stack, nums, tags, sp, fv);
 				case Op.put_field:
 					sp -= 2;
-					var site:Sites.Site = consts[code[pc++]];
-					if (!tags[sp]) {
+					var ci = code[pc++];
+					var raw:Dynamic = consts[ci];
+					if (!tags[sp] && Std.isOfType(raw, Sites.Site)) {
+						var site:Sites.Site = cast raw;
 						var o:Dynamic = stack[sp];
 						if (Std.isOfType(o, JsObject)) {
 							var obj:JsObject = cast o;
@@ -1805,7 +1836,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					Sites.put(boxAt(stack, nums, tags, sp), site, boxAt(stack, nums, tags, sp + 1), !b.strict);
+					Sites.put(boxAt(stack, nums, tags, sp), ensureSite(consts, ci), boxAt(stack, nums, tags, sp + 1), !b.strict);
 					if (stack != f.S) {
 						stack = f.S;
 						nums = f.N;
@@ -3225,9 +3256,11 @@ class Run {
 						tags = f.T;
 					}
 				case Op.get_loc_field:
-					var li = L + code[pc], site:Sites.Site = consts[code[pc + 1]];
+					var li = L + code[pc], ci = code[pc + 1];
 					pc += 2;
-					if (!tags[li]) {
+					var raw:Dynamic = consts[ci];
+					if (!tags[li] && Std.isOfType(raw, Sites.Site)) {
+						var site:Sites.Site = cast raw;
 						var o:Dynamic = stack[li];
 						if (Std.isOfType(o, JsObject)) {
 							var obj:JsObject = cast o;
@@ -3245,7 +3278,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					slowLocField(f, li, site, sp);
+					slowLocField(f, li, ensureSite(consts, ci), sp);
 					if (stack != f.S) {
 						stack = f.S;
 						nums = f.N;
@@ -3270,7 +3303,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					slowLocField(f, li, consts[si], sp);
+					slowLocField(f, li, ensureSite(consts, si), sp);
 					if (stack != f.S) {
 						stack = f.S;
 						nums = f.N;
@@ -3278,9 +3311,11 @@ class Run {
 					}
 					sp++;
 				case Op.get_this_field:
-					var site:Sites.Site = consts[code[pc++]];
+					var ci = code[pc++];
+					var raw:Dynamic = consts[ci];
 					var o:Dynamic = f.self;
-					if (Std.isOfType(o, JsObject)) {
+					if (Std.isOfType(raw, Sites.Site) && Std.isOfType(o, JsObject)) {
+						var site:Sites.Site = cast raw;
 						var obj:JsObject = cast o;
 						if (obj.bits & JsObject.PROXY == 0) {
 							if (obj.shape == site.shape) {
@@ -3295,7 +3330,7 @@ class Run {
 					}
 					f.pc = pc;
 					f.sp = sp;
-					slowThisField(f, o, site, sp);
+					slowThisField(f, o, ensureSite(consts, ci), sp);
 					if (stack != f.S) {
 						stack = f.S;
 						nums = f.N;
@@ -3316,7 +3351,7 @@ class Run {
 
 	// (a call of what is no function: its callee named as its source says it, as V8's message)
 	static function notFunction(b:Code, at:Int, fn:Dynamic):Dynamic {
-		var name = b.callees?.get(at);
+		var name = b.calleeAt(at);
 		return Lib.error("TypeError", (name ?? (Lib.same(fn, Lib.undef()) ? "undefined" : Seed.typeOf(fn) == "object" && fn != null ? "object" : Inspect.inspect(fn))) + " is not a function");
 	}
 

@@ -247,6 +247,8 @@ class FunctionDef {
 	// (a module: its imports, declarations and import.meta its closure variables, Modules gives them)
 	public var module:ModuleDef = null;
 	public var globalVars:Array<GlobalVar> = [];
+	public var globalVarMap:Map<String, GlobalVar> = null;
+	public var moduleClosureMap:Map<String, Int> = null;
 	// (a direct eval in it: every variable it sees captured, Resolve.evalVariables)
 	public var hasEvalCall = false;
 	// (a sloppy function with a direct eval: the object its eval's vars are made on)
@@ -296,10 +298,11 @@ class FunctionDef {
 	public var sourceEnd = 0;
 	// (where its operations came from: pc, offset in the source, pairs, Resolve.labels)
 	public var positions:Array<Int> = [];
-	public var callees:Map<Int, String> = null;
+	// (temporary callee source spans during parse: [start, end, ...], turned into [pc, start, end, ...] in Resolve.labels)
+	public var calleeSpans:Array<Int> = null;
+	public var callees:Array<Int> = null;
 	// (where the last line_num was emitted: a place right after it replaces it)
 	public var lastPosAt = -1;
-	public var result:Code = null;
 	public var url:String = null;
 
 	public function new(parent:FunctionDef, isEval:Bool, isFuncExpr:Bool) {
@@ -337,9 +340,10 @@ class Code {
 	public var isDerivedClassConstructor = false;
 	public var isArrow = false;
 	public var needHomeObject = false;
-	// (locals by slot, for errors: a variable read before it is initialized)
-	public var names:Array<String>;
-	public var source:String = null;
+	// (locals by slot, for errors: a variable read before it is initialized; null when no lexical locals)
+	public var names:Array<String> = null;
+	public var sourceStart = 0;
+	public var sourceEnd = 0;
 	// (the script's or module's: what import() resolves against)
 	public var url:String = null;
 	// (a module's function declarations: their names' constants, made when it is linked)
@@ -347,9 +351,25 @@ class Code {
 	// (its operations' places: pc, offset in text's source, pairs in pc order)
 	public var positions:Array<Int> = null;
 	public var text:Source = null;
-	// (each call's callee as its source says it, by the call's pc: its TypeError's message)
-	public var callees:Map<Int, String> = null;
+	// (each call's callee span in text.src: [pc, start, end, ...] triples in pc order, for TypeError messages)
+	public var callees:Array<Int> = null;
 	public function new() {}
+
+	public function sourceText():Null<String>
+		return text != null && sourceEnd > sourceStart ? text.src.substring(sourceStart, sourceEnd) : null;
+
+	public function calleeAt(pc:Int):Null<String> {
+		var cs = callees;
+		if (cs == null || text == null) return null;
+		var lo = 0, hi = Std.int(cs.length / 3);
+		while (lo < hi) {
+			var mid = (lo + hi) >> 1;
+			var p = cs[mid * 3];
+			if (p == pc) return text.src.substring(cs[mid * 3 + 1], cs[mid * 3 + 2]);
+			if (p < pc) lo = mid + 1 else hi = mid;
+		}
+		return null;
+	}
 
 	// the source offset of the operation before pc (-1: none known)
 	public function offset(pc:Int):Int {

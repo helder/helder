@@ -50,7 +50,7 @@ class Eval {
 	public static function compile(src:String, kind = Parser.SCRIPT, ?url:String):JsFunction {
 		var fd = Parser.program(src, kind);
 		fd.url = url;
-		return Run.make(Resolve.create(fd, src), new haxe.ds.Vector<Ref>(0));
+		return Run.make(Resolve.create(fd, src), Run.EMPTY_REFS);
 	}
 
 	// an indirect eval's value: global code, sloppy unless it says "use strict"

@@ -317,7 +317,8 @@ class Inspector {
 			case "promise": "Promise";
 			case _ if (Std.isOfType(o, JsFunction)):
 				var c:Dynamic = (cast o : JsFunction).code;
-				c != null && (c : Closure).code.source != null ? (c : Closure).code.source : "function " + (cast o : JsFunction).name + "() { [native code] }";
+				var src = c != null ? (c : Closure).code.sourceText() : null;
+				src != null ? src : "function " + (cast o : JsFunction).name + "() { [native code] }";
 			case _: className(o);
 		} catch (_:Dynamic) className(o);
 	}

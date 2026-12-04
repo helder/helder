@@ -324,11 +324,14 @@ class Lexer {
 		str = name;
 		reservedIdent = false;
 		tok = Tok.IDENT;
-		var k = keywords.get(name);
-		if (k != null && reserved(k)) {
-			// (a keyword written with an escape is no keyword, and no identifier either)
-			if (hasEscape) reservedIdent = true;
-			else tok = k;
+		var len = name.length;
+		if (len >= 2 && len <= 10) {
+			var k = keywords.get(name);
+			if (k != null && reserved(k)) {
+				// (a keyword written with an escape is no keyword, and no identifier either)
+				if (hasEscape) reservedIdent = true;
+				else tok = k;
+			}
 		}
 	}
 
@@ -336,7 +339,31 @@ class Lexer {
 	// template part's cooked text (strict: no octal); null where a template
 	// has an escape that is none
 	function string(quote:Int, template:Bool):String {
-		var b = new StringBuf(), p = pos, start = p;
+		var p = pos, start = p;
+		// fast path: plain string/template part with no escapes (or CR in template)
+		while (true) {
+			if (p >= end) {
+				fail(template ? "unexpected end of template" : "unexpected end of string", p);
+			}
+			var c = at(p);
+			if (template) {
+				if (c == 96 || c == 36 && at(p + 1) == 123) {
+					pos = p;
+					return src.substring(start, p);
+				}
+				if (c == 13 || c == 92) break;
+			} else {
+				if (c == quote) {
+					pos = p;
+					return src.substring(start, p);
+				}
+				if (c == 10 || c == 13) fail("unexpected end of string", p);
+				if (c == 92) break;
+			}
+			p++;
+		}
+		var b = new StringBuf();
+		if (p > start) b.addSub(src, start, p - start);
 		while (true) {
 			if (p >= end) {
 				fail(template ? "unexpected end of template" : "unexpected end of string", p);
@@ -541,22 +568,31 @@ class Lexer {
 			return any;
 		}
 		var whole = digits();
+		var hasFracOrExp = false;
 		if (at(p) == 46) {
+			hasFracOrExp = true;
 			p++;
 			if (at(p) == 95) fail("numeric separators are not allowed here", p);
 			var frac = digits();
 			if (!whole && !frac) fail("invalid number literal", p);
 		}
 		if ((at(p) | 32) == 101) {
+			hasFracOrExp = true;
 			var q = p + 1;
 			if (at(q) == 43 || at(q) == 45) q++;
 			if (!digit(at(q))) fail("invalid number literal", q);
 			p = q;
 			digits();
 		}
-		var text = src.substring(start, p);
-		if (underscore) text = StringTools.replace(text, "_", "");
-		num = Seed.numeric(text);
+		if (!hasFracOrExp && !underscore && p - start <= 15) {
+			var v = 0.0;
+			for (i in start...p) v = v * 10 + (at(i) - 48);
+			num = v;
+		} else {
+			var text = src.substring(start, p);
+			if (underscore) text = StringTools.replace(text, "_", "");
+			num = Seed.numeric(text);
+		}
 		finishNumber(p);
 	}
 
@@ -734,7 +770,6 @@ class Lexer {
 	// a line break before it in peekLf
 	var peekLf = false;
 	function peek():Int {
-		var p = getPos();
 		var t = tok, s = str, r = raw, n = num, tp = tokPos, he = hasEscape, ri = reservedIdent, sp = sep, lf = gotLf, pp = pos, lp = lastPos;
 		nextToken();
 		var out = tok;

@@ -129,16 +129,33 @@ class Parser extends Emitter {
 	// variables, in that order (Modules gives their cells)
 	function moduleClosure(f:FunctionDef) {
 		// (early errors: an export name once, a local export declared; QuickJS's add_module_variables)
-		var names = [for (e in f.module.exports) e.name].concat([for (e in f.module.indirect) e.name]);
-		for (i in 0...names.length) if (names.indexOf(names[i]) != i) fail("duplicate exported name '" + names[i] + "'");
+		var seenExports = new Map<String, Bool>();
+		for (e in f.module.exports) {
+			if (seenExports.exists(e.name)) fail("duplicate exported name '" + e.name + "'");
+			seenExports.set(e.name, true);
+		}
+		for (e in f.module.indirect) {
+			if (seenExports.exists(e.name)) fail("duplicate exported name '" + e.name + "'");
+			seenExports.set(e.name, true);
+		}
+		var map = new Map<String, Int>();
+		for (i in f.module.imports) {
+			var idx = f.closureVars.length;
+			f.closureVars.push(new ClosureVar(false, false, idx, i.local, true, true, VarKind.NORMAL));
+			map.set(i.local, idx);
+		}
+		for (g in f.globalVars) {
+			var idx = f.closureVars.length;
+			f.closureVars.push(new ClosureVar(false, false, idx, g.name, g.isConst, g.isLexical, VarKind.NORMAL));
+			if (!map.exists(g.name)) map.set(g.name, idx);
+		}
 		for (e in f.module.exports)
-			if (!Lambda.exists(f.globalVars, g -> g.name == e.local) && !Lambda.exists(f.module.imports, i -> i.local == e.local))
+			if (!map.exists(e.local))
 				fail("exported variable '" + e.local + "' does not exist");
-		for (i in f.module.imports)
-			f.closureVars.push(new ClosureVar(false, false, f.closureVars.length, i.local, true, true, VarKind.NORMAL));
-		for (g in f.globalVars)
-			f.closureVars.push(new ClosureVar(false, false, f.closureVars.length, g.name, g.isConst, g.isLexical, VarKind.NORMAL));
-		f.closureVars.push(new ClosureVar(false, false, f.closureVars.length, IMPORT_META, true, false, VarKind.NORMAL));
+		var metaIdx = f.closureVars.length;
+		f.closureVars.push(new ClosureVar(false, false, metaIdx, IMPORT_META, true, false, VarKind.NORMAL));
+		map.set(IMPORT_META, metaIdx);
+		f.moduleClosureMap = map;
 		f.evalClosureCount = f.closureVars.length;
 	}
 
@@ -199,7 +216,7 @@ class Parser extends Emitter {
 		if (local == "arguments" || local == "eval") fail("invalid import binding");
 		var m = fd.module;
 		for (i in m.imports) if (i.local == local) fail("duplicate import binding");
-		for (g in fd.globalVars) if (g.name == local) fail("invalid redefinition of lexical identifier");
+		if (findGlobalVar(local) != null) fail("invalid redefinition of lexical identifier");
 		m.imports.push({local: local, name: name, request: -1});
 	}
 
@@ -910,7 +927,7 @@ class Parser extends Emitter {
 					} else nextToken();
 				}
 				emitPos(callAt);
-				callee(src.substring(exprAt, parenAt));
+				calleeSpan(exprAt, parenAt);
 				if (spread) switch opcode {
 					case Op.get_field | Op.scope_get_private_field | Op.get_array_el | Op.scope_get_ref:
 						// obj func array -> func obj array

@@ -111,13 +111,24 @@ class Emitter extends Lexer {
 
 	inline function emitInt(v:Int) fd.code.push(v);
 
-	// the callee of the next operation, a call, as its source says it (a TypeError's "x.f is not a function")
-	function callee(text:String) {
-		text = StringTools.trim(text);
-		if (text == "" || text.length > 80) return;
-		fd.consts.push(text);
+	// the callee of the next operation, a call, as its source span (a TypeError's "x.f is not a function")
+	function calleeSpan(start:Int, end:Int) {
+		while (start < end) {
+			var c = at(start);
+			if (c == 32 || c == 9 || c == 10 || c == 13) start++ else break;
+		}
+		while (end > start) {
+			var c = at(end - 1);
+			if (c == 32 || c == 9 || c == 10 || c == 13) end-- else break;
+		}
+		var len = end - start;
+		if (len <= 0 || len > 80) return;
+		if (fd.calleeSpans == null) fd.calleeSpans = [];
+		var idx = fd.calleeSpans.length >> 1;
+		fd.calleeSpans.push(start);
+		fd.calleeSpans.push(end);
 		fd.code.push(Op.line_num);
-		fd.code.push(-fd.consts.length);
+		fd.code.push(-(idx + 1));
 	}
 
 	// where the next operation comes from in the source (not an operation: prevOpcode skips it)
@@ -299,8 +310,13 @@ class Emitter extends Lexer {
 	}
 
 	function findGlobalVar(name:String):GlobalVar {
-		for (g in fd.globalVars) if (g.name == name) return g;
-		return null;
+		return fd.globalVarMap == null ? null : fd.globalVarMap.get(name);
+	}
+
+	function addGlobalVar(g:GlobalVar) {
+		if (fd.globalVarMap == null) fd.globalVarMap = new Map();
+		fd.globalVarMap.set(g.name, g);
+		fd.globalVars.push(g);
 	}
 
 	// (a module's declaration: no import's name, and an export where one is being parsed)
@@ -335,7 +351,7 @@ class Emitter extends Lexer {
 					g.isLexical = true;
 					g.isConst = type == DEF_CONST;
 					g.scopeLevel = fd.scopeLevel;
-					fd.globalVars.push(g);
+					addGlobalVar(g);
 					return GLOBAL;
 				}
 				idx = addScopeVar(name, type == DEF_FUNCTION_DECL ? VarKind.FUNCTION_DECL : type == DEF_NEW_FUNCTION_DECL ? VarKind.NEW_FUNCTION_DECL : VarKind.NORMAL);
@@ -362,7 +378,7 @@ class Emitter extends Lexer {
 						moduleName(name);
 						g = new GlobalVar(name);
 						g.scopeLevel = fd.scopeLevel;
-						fd.globalVars.push(g);
+						addGlobalVar(g);
 					} else if (g.isLexical || fd.module != null && g.funcPoolIdx >= 0) fail("invalid redefinition of lexical identifier");
 					else if (fd.module != null && exportAs != null) moduleName(name);
 					return GLOBAL;

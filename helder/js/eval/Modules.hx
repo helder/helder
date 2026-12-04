@@ -233,6 +233,7 @@ class Modules {
 				var pool:Null<Int> = g.code.functions.get(cvs[i].name);
 				if (pool != null) g.refs[i].v = Run.moduleFunction(fd[pool], g.closure);
 			}
+			g.closure = null;
 			g.status = 1;
 		}
 	}
@@ -298,6 +299,15 @@ class Modules {
 				m.error = e;
 				m.status = 3;
 				throw e;
+			}
+			if (m.promise == null && m.code != null) {
+				// (synchronous module body finished: drop one-shot top-level bytecode & const pool; keep closureVars, text & positions)
+				m.code.code = null;
+				m.code.consts = null;
+				m.code.numConsts = null;
+				m.code.functions = null;
+				m.code.callees = null;
+				m.code.names = null;
 			}
 		} else {
 			var all = Lib.callNamed(Builtins.global("Promise"), "all", [Lib.array(pending)]);

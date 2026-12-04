@@ -57,6 +57,34 @@ class GlobalCache {
 
 class Resolve {
 	static inline var ARG = FunctionDef.ARG_OFFSET;
+	static final EMPTY_CONSTS = new haxe.ds.Vector<Dynamic>(0);
+	static final EMPTY_NUMS = new haxe.ds.Vector<Float>(0);
+	static final EMPTY_CLOSURE_VARS:Array<ClosureVar> = [];
+	static final globalCaches = new Map<String, GlobalCache>();
+
+	static function globalCache(name:String):GlobalCache {
+		var gc = globalCaches.get(name);
+		if (gc == null) {
+			gc = new GlobalCache(name);
+			globalCaches.set(name, gc);
+		}
+		return gc;
+	}
+
+	static function addNum(s:FunctionDef, fv:Float):Int {
+		if (fv == fv) {
+			var negZero = fv == 0 && 1 / fv < 0;
+			var nc = s.numConsts;
+			var lim = nc.length < 32 ? nc.length : 32;
+			for (i in 0...lim) {
+				var v = nc[i];
+				if (v == fv && (fv != 0 || (1 / v < 0) == negZero)) return i;
+			}
+		}
+		var ni = s.numConsts.length;
+		s.numConsts.push(fv);
+		return ni;
+	}
 
 	// each script compiled (devtools: Debugger.scriptParsed)
 	public static var parsed:Null<Source->Void> = null;
@@ -90,7 +118,21 @@ class Resolve {
 		for (child in fd.children) {
 			child.url = fd.url;
 			fd.consts[child.parentCpoolIdx] = build(child, src, text);
+			child.code = null;
+			child.consts = null;
+			child.numConsts = null;
+			child.vars = null;
+			child.args = null;
+			child.atoms = null;
+			child.scopes = null;
+			child.children = null;
+			child.labels = null;
+			child.calleeSpans = null;
+			child.globalVars = null;
+			child.globalVarMap = null;
+			child.moduleClosureMap = null;
 		}
+		fd.children = null;
 
 		// a sloppy function of simple parameters: its arguments object's elements are its parameters (QuickJS's js_build_mapped_arguments)
 		if (!fd.strict && fd.hasSimpleParameterList && fd.hasArgumentsBinding && (fd.argumentsVarIdx >= 0 || namesArguments(fd))) {
@@ -100,24 +142,24 @@ class Resolve {
 		}
 
 		variables(fd);
-		labels(fd);
+		var hasRestOrInit = labels(fd);
 
 		var c = new Code();
 		c.code = haxe.ds.Vector.fromArrayCopy(fd.code);
-		c.consts = haxe.ds.Vector.fromArrayCopy(fd.consts);
-		c.numConsts = haxe.ds.Vector.fromArrayCopy(fd.numConsts);
+		c.consts = fd.consts.length == 0 ? EMPTY_CONSTS : haxe.ds.Vector.fromArrayCopy(fd.consts);
+		c.numConsts = fd.numConsts.length == 0 ? EMPTY_NUMS : haxe.ds.Vector.fromArrayCopy(fd.numConsts);
 		c.argCount = fd.args.length;
 		c.localCount = fd.args.length + fd.vars.length;
 		c.definedArgCount = fd.definedArgCount;
-		c.closureVars = fd.closureVars;
+		c.closureVars = fd.closureVars.length == 0 ? EMPTY_CLOSURE_VARS : fd.closureVars;
 		c.name = fd.funcName;
 		c.funcKind = fd.funcKind;
 		c.maxStack = depth(fd.code, fd.consts);
 		// (an arguments object, a rest parameter, a derived default constructor: the arguments as given)
-		c.needArgs = fd.argumentsVarIdx >= 0 || fd.code.indexOf(Op.rest) >= 0 || fd.code.indexOf(Op.init_ctor) >= 0;
+		c.needArgs = fd.argumentsVarIdx >= 0 || hasRestOrInit;
 		c.strict = fd.strict;
 		c.url = fd.url;
-		c.positions = fd.positions;
+		c.positions = fd.positions.length == 0 ? null : fd.positions;
 		c.callees = fd.callees;
 		c.text = text;
 		if (fd.module != null) c.functions = [for (g in fd.globalVars) if (g.funcPoolIdx >= 0) g.name => g.funcPoolIdx];
@@ -127,9 +169,22 @@ class Resolve {
 		c.isDerivedClassConstructor = fd.isDerivedClassConstructor;
 		c.isArrow = fd.funcType == FuncType.ARROW;
 		c.needHomeObject = fd.hasHomeObject;
-		c.names = [for (a in fd.args) a.name].concat([for (v in fd.vars) v.name]);
-		if (!fd.isEval) c.source = src.substring(fd.sourceStart, fd.sourceEnd);
-		fd.result = c;
+		var hasLex = false;
+		for (v in fd.vars) if (v.isLexical) {
+			hasLex = true;
+			break;
+		}
+		if (hasLex) {
+			var names = new Array<String>();
+			names.resize(fd.args.length + fd.vars.length);
+			for (i in 0...fd.args.length) names[i] = fd.args[i].name;
+			for (i in 0...fd.vars.length) names[fd.args.length + i] = fd.vars[i].name;
+			c.names = names;
+		}
+		if (!fd.isEval) {
+			c.sourceStart = fd.sourceStart;
+			c.sourceEnd = fd.sourceEnd;
+		}
 		return c;
 	}
 
@@ -370,20 +425,29 @@ class Resolve {
 				test(false);
 			}
 		}
-		// a direct eval's code: its caller's variables, innermost first
+		// a direct eval's code or a module's top-level bindings: its caller's/module's variables
 		if (found == null && fd.evalClosureCount > 0) {
-			for (i in 0...fd.evalClosureCount) {
-				var cv = fd.closureVars[i];
-				if (cv.name == name) {
+			if (fd.moduleClosureMap != null) {
+				var mi = fd.moduleClosureMap.get(name);
+				if (mi != null) {
 					found = fd;
-					varIdx = i;
+					varIdx = mi;
 					isClosure = true;
-					break;
 				}
-				if ((cv.name == Emitter.WITH || cv.name == Emitter.VAR_OBJECT) && !pseudo && op != Op.scope_put_var_init) {
-					out.push(Op.get_var_ref);
-					out.push(refOf(s, fd, i, true));
-					test(cv.name == Emitter.WITH);
+			} else {
+				for (i in 0...fd.evalClosureCount) {
+					var cv = fd.closureVars[i];
+					if (cv.name == name) {
+						found = fd;
+						varIdx = i;
+						isClosure = true;
+						break;
+					}
+					if ((cv.name == Emitter.WITH || cv.name == Emitter.VAR_OBJECT) && !pseudo && op != Op.scope_put_var_init) {
+						out.push(Op.get_var_ref);
+						out.push(refOf(s, fd, i, true));
+						test(cv.name == Emitter.WITH);
+					}
 				}
 			}
 		}
@@ -755,8 +819,9 @@ class Resolve {
 
 	// ---- labels, and what a function starts with
 
-	static function labels(s:FunctionDef) {
+	static function labels(s:FunctionDef):Bool {
 		var code = s.code, out:Array<Int> = [];
+		var newConsts:Array<Dynamic> = [];
 		// a function's own variables and arguments that closures capture: in cells from the start
 		for (i in 0...s.args.length) if (s.args[i].isCaptured) {
 			out.push(Op.new_cell);
@@ -780,8 +845,8 @@ class Resolve {
 				if (s.vars[s.thisVarIdx].isCaptured) {
 					// (the cell is there: its value is not)
 					out.push(Op.push_const);
-					s.consts.push(Run.UNINIT);
-					out.push(s.consts.length - 1);
+					newConsts.push(Run.UNINIT);
+					out.push(newConsts.length - 1);
 					out.push(Op.put_cell);
 					out.push(at);
 				} else {
@@ -799,9 +864,32 @@ class Resolve {
 
 		fuse(s);
 		code = s.code;
+		var oldConsts = s.consts;
+		var remap:Array<Int> = [for (_ in 0...oldConsts.length) -1];
+		var gcMap:Map<String, Int> = null;
+		inline function keepConst(oi:Int):Int {
+			var ni = remap[oi];
+			if (ni < 0) {
+				ni = newConsts.length;
+				newConsts.push(oldConsts[oi]);
+				remap[oi] = ni;
+			}
+			return ni;
+		}
+		inline function addGlobalCache(name:String):Int {
+			if (gcMap == null) gcMap = new Map();
+			var ni = gcMap.get(name);
+			if (ni == null) {
+				ni = newConsts.length;
+				newConsts.push(globalCache(name));
+				gcMap.set(name, ni);
+			}
+			return ni;
+		}
 		var addr:Array<Int> = [for (_ in 0...s.labels.length) -1];
 		// (where a jump's operand is, and the label it names)
 		var patches:Array<Int> = [];
+		var hasRestOrInit = false;
 		var pos = 0, n = code.length;
 		while (pos < n) {
 			var op = code[pos], next = pos + 1 + Op.SIZE[op];
@@ -809,30 +897,49 @@ class Resolve {
 				case Op.label:
 					addr[code[pos + 1]] = out.length;
 				case Op.line_num if (code[pos + 1] < 0):
-					// (a call's callee's text, kept apart)
-					if (s.callees == null) s.callees = new Map();
-					s.callees.set(out.length, s.consts[-code[pos + 1] - 1]);
+					// (a call's callee's source span, kept apart as [pc, start, end] triples)
+					var si = (-code[pos + 1] - 1) << 1;
+					if (s.callees == null) s.callees = [];
+					s.callees.push(out.length);
+					s.callees.push(s.calleeSpans[si]);
+					s.callees.push(s.calleeSpans[si + 1]);
 				case Op.line_num:
 					// (the operations' places, kept apart: nothing to run)
-					var p = s.positions, n = p.length;
-					if (n > 0 && p[n - 2] == out.length) p[n - 1] = code[pos + 1];
+					var p = s.positions, pn = p.length;
+					if (pn > 0 && p[pn - 2] == out.length) p[pn - 1] = code[pos + 1];
 					else {
 						p.push(out.length);
 						p.push(code[pos + 1]);
 					}
 				case Op.nop:
+				case Op.rest | Op.init_ctor:
+					hasRestOrInit = true;
+					for (i in pos...next) out.push(code[i]);
 				case Op.push_const:
-					var cv:Dynamic = s.consts[code[pos + 1]];
+					var cv:Dynamic = oldConsts[code[pos + 1]];
 					if (cv != null && Std.isOfType(cv, Float)) {
-						var fv:Float = cv;
-						var ni = s.numConsts.length;
-						s.numConsts.push(fv);
 						out.push(Op.push_num);
-						out.push(ni);
+						out.push(addNum(s, cv));
 					} else {
 						out.push(Op.push_const);
-						out.push(code[pos + 1]);
+						out.push(keepConst(code[pos + 1]));
 					}
+				case Op.fclosure | Op.apply_eval | Op.delete_var | Op.define_field | Op.set_name | Op.private_symbol:
+					out.push(op);
+					out.push(keepConst(code[pos + 1]));
+				case Op.throw_error | Op.define_method | Op.define_class:
+					out.push(op);
+					out.push(keepConst(code[pos + 1]));
+					out.push(code[pos + 2]);
+				case Op.eval:
+					out.push(op);
+					out.push(code[pos + 1]);
+					out.push(keepConst(code[pos + 2]));
+				case Op.global_decl:
+					var gd:GlobalDecl = oldConsts[code[pos + 1]];
+					for (i in 0...gd.pool.length) if (gd.pool[i] >= 0) gd.pool[i] = keepConst(gd.pool[i]);
+					out.push(op);
+					out.push(keepConst(code[pos + 1]));
 				case Op.if_false | Op.if_true | Op.goto_ | Op.catch_ | Op.gosub:
 					out.push(op);
 					patches.push(out.length);
@@ -852,29 +959,28 @@ class Resolve {
 					patches.push(out.length);
 					out.push(code[pos + 5]);
 				case Op.get_field | Op.get_field2 | Op.put_field:
-					// (each its own inline cache: the records compiled code's sites keep; .length an array's or a string's at once)
-					var key:String = s.consts[code[pos + 1]];
-					s.consts.push(new helder.js.Sites.Site(key));
+					// (each its own slot, lazily upgraded to Sites.Site on first hit; .length an array's or a string's at once)
+					var key:String = oldConsts[code[pos + 1]];
+					newConsts.push(key);
 					out.push(op == Op.get_field && key == "length" ? Op.get_length : op);
-					out.push(s.consts.length - 1);
+					out.push(newConsts.length - 1);
 				case Op.get_loc_field:
-					var key:String = s.consts[code[pos + 2]];
-					s.consts.push(new helder.js.Sites.Site(key));
+					var key:String = oldConsts[code[pos + 2]];
+					newConsts.push(key);
 					out.push(key == "length" ? Op.get_loc_length : Op.get_loc_field);
 					out.push(code[pos + 1]);
-					out.push(s.consts.length - 1);
+					out.push(newConsts.length - 1);
 				case Op.get_this_field:
-					var key:String = s.consts[code[pos + 1]];
-					s.consts.push(new helder.js.Sites.Site(key));
+					var key:String = oldConsts[code[pos + 1]];
+					newConsts.push(key);
 					out.push(Op.get_this_field);
-					out.push(s.consts.length - 1);
+					out.push(newConsts.length - 1);
 				case Op.get_var | Op.get_var_undef | Op.put_var | Op.put_var_init:
-					s.consts.push(new GlobalCache(s.consts[code[pos + 1]]));
 					out.push(op);
-					out.push(s.consts.length - 1);
+					out.push(addGlobalCache(oldConsts[code[pos + 1]]));
 				case Op.with_get_var | Op.with_put_var | Op.with_delete_var | Op.with_get_ref:
 					out.push(op);
-					out.push(code[pos + 1]);
+					out.push(keepConst(code[pos + 1]));
 					patches.push(out.length);
 					out.push(code[pos + 2]);
 					out.push(code[pos + 3]);
@@ -887,8 +993,8 @@ class Resolve {
 			var a = addr[out[p]];
 			if (a < 0) throw "eval: a label without a place";
 			if (out[p - 1] == Op.catch_) {
-				s.consts.push(new CatchMark(a));
-				out[p] = s.consts.length - 1;
+				newConsts.push(new CatchMark(a));
+				out[p] = newConsts.length - 1;
 			} else {
 				out[p] = a;
 				if (out[p - 1] == Op.goto_ && a < out.length) {
@@ -900,7 +1006,10 @@ class Resolve {
 				}
 			}
 		}
+		if (s.module != null) for (g in s.globalVars) if (g.funcPoolIdx >= 0) g.funcPoolIdx = keepConst(g.funcPoolIdx);
+		s.consts = newConsts;
 		s.code = out;
+		return hasRestOrInit;
 	}
 
 	// Peephole fusion: strip dead keep-then-drop around assignments, unbox numeric
@@ -915,11 +1024,8 @@ class Resolve {
 			if (op == Op.push_const) {
 				var cv:Dynamic = s.consts[code[pos + 1]];
 				if (cv != null && Std.isOfType(cv, Float)) {
-					var fv:Float = cv;
-					var ni = s.numConsts.length;
-					s.numConsts.push(fv);
 					p1.push(Op.push_num);
-					p1.push(ni);
+					p1.push(addNum(s, cv));
 					pos = next;
 					continue;
 				}
