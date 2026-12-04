@@ -217,6 +217,45 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		return null;
 	}
 
+	// Synchronise this page's incremental DocumentView (styles & layout) on demand for script queries
+	// without firing ResizeObserver callbacks or advancing scroll/frame state.
+	@:noCompletion public function syncView():DocumentView {
+		if (view.styles != null) {
+			view.watch();
+			var m = view.mutations();
+			if (m != seen) {
+				seen = m;
+				Page.accessEpoch++;
+			}
+			var t0 = Timer.stamp();
+			var redo = view.update(), d = view.takeDamage();
+			if (redo != DocumentView.NOTHING) {
+				stats.restyled(Timer.stamp() - t0, redo);
+				if (redo == DocumentView.PAINT && d != null && pending != null) {
+					if (!stale) pending = [];
+					for (v in d)
+						pending.push(v);
+				} else pending = null;
+				stale = true;
+				requestFrame();
+			}
+		}
+		if (width != laidWidth || height != laidHeight || view.styles == null) {
+			var t0 = Timer.stamp();
+			view.upTo(scrollY + 2 * height);
+			view.layout(width, height);
+			if (view.partial) queue();
+			view.watch();
+			stats.laid(Timer.stamp() - t0);
+			laidWidth = width;
+			laidHeight = height;
+			stale = true;
+			pending = null;
+			requestFrame();
+		}
+		return view;
+	}
+
 	// let go: no longer opened by the world's cascade
 	public function dispose()
 		pages.remove(this);

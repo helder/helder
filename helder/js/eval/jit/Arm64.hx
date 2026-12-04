@@ -22,6 +22,7 @@ class Arm64 {
 	public static inline var X23 = 23;
 	public static inline var X24 = 24;
 	public static inline var X25 = 25;
+	public static inline var X26 = 26;
 	public static inline var X29 = 29;
 	public static inline var X30 = 30;
 	public static inline var SP = 31;
@@ -257,6 +258,20 @@ class Arm64 {
 		emit(0xF100001F | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5));
 	}
 
+	// CMP Wn, #imm12 (SUBS WZR, Wn, #imm12)
+	public function cmpWImm(rn:Int, imm12:Int):Void {
+		if (imm12 < 0 || imm12 > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0x7100001F | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5));
+	}
+
+	// ADD Xd, Xn, Xm (64-bit register add)
+	public function addX(rd:Int, rn:Int, rm:Int):Void {
+		emit(0x8B000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
 	// EOR Xd, Xn, Xm (64-bit bitwise XOR)
 	public function eorX(rd:Int, rn:Int, rm:Int):Void {
 		emit(0xCA000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
@@ -391,6 +406,16 @@ class Arm64 {
 			return;
 		}
 		emit(0x39000000 | ((byteOff & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	// LDRB Wt, [Xn, Xm] (register-indexed byte load)
+	public function ldrbIdx(rt:Int, rn:Int, rm:Int):Void {
+		emit(0x38606800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	// STRB Wt, [Xn, Xm] (register-indexed byte store)
+	public function strbIdx(rt:Int, rn:Int, rm:Int):Void {
+		emit(0x38206800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31));
 	}
 
 	// ---- IEEE-754 Double-Precision Floating Point ----

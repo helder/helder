@@ -244,5 +244,75 @@ function tests() {
 			equals(styles.computed(div).text("color"), "rgb(12, 34, 56)");
 			div.remove();
 		});
+
+		test("Page-hosted document reuses live Page DocumentView and CascadeStyles on getComputedStyle and layout queries", () -> {
+			initCssOm();
+			Styles.liveReuseCount = 0;
+			var prevUrl = Dom.document.url;
+			var link = Dom.document.createElement("link");
+			link.setAttribute("rel", "stylesheet");
+			link.setAttribute("href", "ext.css");
+			Dom.document.head.appendChild(link);
+			var page = helder.engine.ui.Page.html(800, 600, Dom.document, {
+				url: "https://example.test/",
+				load: url -> url == "https://example.test/ext.css" ? ".ext-styled { background-color: rgb(1, 2, 3); }" : null
+			});
+			try {
+				page.update();
+				var initialStyles = page.view.styles;
+				equals(initialStyles != null, true);
+				equals(Std.isOfType(initialStyles, helder.engine.ui.box.CascadeStyles), true);
+
+				var res:String = Eval.script("
+					(function() {
+						var div = document.createElement('div');
+						div.id = 'page-reuse';
+						div.className = 'ext-styled';
+						div.style.width = '180px';
+						div.style.height = '40px';
+						div.style.color = 'rgb(10, 20, 30)';
+						document.body.appendChild(div);
+
+						var cs = getComputedStyle(div);
+						if (cs.color !== 'rgb(10, 20, 30)') return 'init-color:' + cs.color;
+						if (cs.backgroundColor !== 'rgb(1, 2, 3)') return 'ext-bg:' + cs.backgroundColor;
+						if (div.offsetWidth !== 180) return 'init-width:' + div.offsetWidth;
+
+						div.style.color = 'rgb(40, 50, 60)';
+						div.style.width = '240px';
+						if (getComputedStyle(div).color !== 'rgb(40, 50, 60)') return 'mut-color:' + getComputedStyle(div).color;
+						if (div.offsetWidth !== 240) return 'mut-width:' + div.offsetWidth;
+
+						// Reading custom property names & layout-backed Range rects also reuses live Page DocumentView/styles
+						div.style.setProperty('--live-var', '42px');
+						if (getComputedStyle(div).getPropertyValue('--live-var') !== '42px') return 'custom-prop:' + getComputedStyle(div).getPropertyValue('--live-var');
+						if (getComputedStyle(div).length === 0) return 'len';
+						var r = document.createRange();
+						r.selectNode(div);
+						if (r.getBoundingClientRect().width !== 240) return 'range-width:' + r.getBoundingClientRect().width;
+						return 'ok';
+					})()
+				");
+				equals(res, "ok");
+
+				// Verify Page's incremental DocumentView and CascadeStyles were reused (not rebuilt from scratch)
+				equals(page.view.styles, initialStyles);
+				equals(Styles.liveReuseCount > 0, true);
+			} catch (e:Dynamic) {
+				var el = Dom.document.getElementById("page-reuse");
+				if (el != null) el.remove();
+				link.remove();
+				page.dispose();
+				Dom.document.host = null;
+				Dom.document.url = prevUrl;
+				throw e;
+			}
+			var el = Dom.document.getElementById("page-reuse");
+			if (el != null) el.remove();
+			link.remove();
+			page.dispose();
+			Dom.document.host = null;
+			Dom.document.url = prevUrl;
+		});
 	});
 }

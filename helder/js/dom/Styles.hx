@@ -88,6 +88,8 @@ class Styles {
 	public static var block:Null<Block> = null;
 	public static var ruleBlock:Null<RuleBlock> = null;
 	public static var customNamesHook:Null<(Element, Null<String>) -> Array<String>> = null;
+	@:noCompletion public static var syncHostHook:Null<Document->Void> = null;
+	@:noCompletion public static var liveReuseCount = 0;
 	public static final extraInlineZoom = new haxe.ds.ObjectMap<Element, String>();
 	static var computedPropNames:Null<Array<String>> = null;
 
@@ -989,7 +991,14 @@ class Styles {
 		var doc = d.el.ownerDocument;
 		if (doc == null) return "";
 		var l = doc.host;
-		if (l != null) return l.computed(d.el, name) ?? "";
+		if (l != null) {
+			if (syncHostHook != null) syncHostHook(doc);
+			if (Frames.headless == null) return l.computed(d.el, name) ?? "";
+			if (c.pseudo == null && !StringTools.startsWith(name, "--")) {
+				var v = l.computed(d.el, name);
+				if (v != null) return v;
+			}
+		}
 		return Frames.headless == null ? "" : Frames.headless.computed(d.el, name, c.pseudo);
 	}
 
@@ -1180,9 +1189,18 @@ private class HeadlessLayout {
 	static var cachedExtraRules:Null<Array<{selectors:Array<helder.engine.css.CssSelector>, decls:Array<{prop:String, val:String}>}>> = null;
 	static var cachedRootW = 800.0;
 	static var cachedRootH = 600.0;
+	static var syncedDoc:Null<Document> = null;
+	static var syncedHost:Null<helder.engine.dom.DocumentHost> = null;
+	static var syncedVer = -1;
+	static var syncedSheetVer = -1;
+	static var syncedGlobalSheetVer = -1;
+	static var syncedShadowVer = -1;
+	static var syncedVW = -1.0;
+	static var syncedVH = -1.0;
 
 	public static function install() {
 		Styles.customNamesHook = customNames;
+		Styles.syncHostHook = syncHost;
 		Frames.headless = {
 			computed: computed,
 			metrics: metrics,
@@ -1473,9 +1491,46 @@ private class HeadlessLayout {
 		}
 	}
 
+	static inline function livePage(doc:Document):Null<helder.engine.ui.Page> {
+		return doc.host != null ? helder.engine.ui.Page.of(doc) : null;
+	}
+
+	static function syncHost(doc:Document) {
+		var ctx = Frames.context();
+		var gv = StyleSheetData.globalVersion;
+		if (syncedDoc == doc && syncedHost == doc.host && syncedVer == doc.version
+			&& syncedSheetVer == doc.sheetVersion && syncedGlobalSheetVer == gv
+			&& syncedShadowVer == doc.shadowVersion && syncedVW == ctx.width && syncedVH == ctx.height) {
+			return;
+		}
+		var page = livePage(doc);
+		if (page != null) page.syncView();
+		syncedDoc = doc;
+		syncedHost = doc.host;
+		syncedVer = doc.version;
+		syncedSheetVer = doc.sheetVersion;
+		syncedGlobalSheetVer = StyleSheetData.globalVersion;
+		syncedShadowVer = doc.shadowVersion;
+		syncedVW = ctx.width;
+		syncedVH = ctx.height;
+	}
+
 	static function ensureStyles(doc:Document):helder.engine.css.CssStyles {
 		checkCache(doc);
 		if (cachedStyles != null) return cachedStyles;
+		var page = livePage(doc);
+		if (page != null) {
+			var v = page.syncView();
+			Styles.liveReuseCount++;
+			cachedVer = doc.version;
+			cachedSheetVer = doc.sheetVersion;
+			cachedGlobalSheetVer = StyleSheetData.globalVersion;
+			cachedShadowVer = doc.shadowVersion;
+			if (Std.isOfType(v.styles, helder.engine.ui.box.CascadeStyles)) {
+				cachedStyles = (cast v.styles : helder.engine.ui.box.CascadeStyles).css;
+				return cachedStyles;
+			}
+		}
 		var ctx = Frames.context();
 		cachedStyles = withStyleOverrides(doc, () -> helder.engine.css.CssCascade.styles(doc, {
 			media: ctx,
@@ -1490,16 +1545,22 @@ private class HeadlessLayout {
 		checkCache(doc);
 		if (cachedView != null) return cachedView;
 		var ctx = Frames.context();
-		var v = withStyleOverrides(doc, () -> {
-			var view = helder.engine.ui.box.DocumentView.html(doc, {
-				media: ctx,
-				viewport: {width: ctx.width, height: ctx.height},
-				url: doc.url
+		var page = livePage(doc);
+		var v:helder.engine.ui.box.DocumentView = if (page != null) {
+			Styles.liveReuseCount++;
+			page.syncView();
+		} else {
+			withStyleOverrides(doc, () -> {
+				var view = helder.engine.ui.box.DocumentView.html(doc, {
+					media: ctx,
+					viewport: {width: ctx.width, height: ctx.height},
+					url: doc.url
+				});
+				view.layout(ctx.width, ctx.height);
+				return view;
 			});
-			view.layout(ctx.width, ctx.height);
-			return view;
-		});
-		// Sync version counters after DocumentView.html (UA controls like <details> may bump doc.version/shadowVersion)
+		};
+		// Sync version counters after DocumentView.html / syncView (UA controls like <details> may bump doc.version/shadowVersion)
 		cachedVer = doc.version;
 		cachedSheetVer = doc.sheetVersion;
 		cachedGlobalSheetVer = StyleSheetData.globalVersion;
@@ -1511,12 +1572,14 @@ private class HeadlessLayout {
 		}
 		cachedBoxes = new haxe.ds.ObjectMap();
 		cachedNodeRects = new haxe.ds.ObjectMap();
-		cachedRootW = ctx.width;
-		cachedRootH = ctx.height;
+		var vw = page != null ? page.width : ctx.width;
+		var vh = page != null ? page.height : ctx.height;
+		cachedRootW = vw;
+		cachedRootH = vh;
 		if (v.root >= 0) {
-			var rootBounds = walkFragments(v.fragments, v.root, 0.0, 0.0, ctx.width, 0.0, 0.0, ctx.width, ctx.height, false, v, doc, "horizontal-tb");
-			cachedRootW = Math.max(ctx.width, rootBounds.maxX);
-			cachedRootH = Math.max(ctx.height, rootBounds.maxY);
+			var rootBounds = walkFragments(v.fragments, v.root, 0.0, 0.0, vw, 0.0, 0.0, vw, vh, false, v, doc, "horizontal-tb");
+			cachedRootW = Math.max(vw, rootBounds.maxX);
+			cachedRootH = Math.max(vh, rootBounds.maxY);
 			// CSSOM View: <table> box metrics reflect the table wrapper box (table grid + <caption> margin boxes)
 			for (el => bm in cachedBoxes) {
 				if (el.localName == "table" && bm.rects.length > 0) {

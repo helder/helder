@@ -265,6 +265,9 @@ class Run {
 		var c:Closure = fn.code;
 		var b = c.code;
 		if (b.code == null) Resolve.ensureCompiled(b);
+		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+		if (b.jitState == 0) helder.js.eval.jit.Jit.tryCompile(b);
+		#end
 		if (c.realm != currentRealm || b.funcKind != FuncKind.NORMAL || b.needArgs) {
 			var args = argc == 0 ? [] : argc == 1 ? [a0] : argc == 2 ? [a0, a1] : [a0, a1, a2];
 			return call(fn, c, self, args, Lib.undef());
@@ -420,6 +423,9 @@ class Run {
 		else self = thisOf(b, self);
 		var n = b.localCount, given = args.length < b.argCount ? args.length : b.argCount;
 		if (b.funcKind == FuncKind.NORMAL) {
+			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+			if (!constructing && b.jitState == 0) helder.js.eval.jit.Jit.tryCompile(b);
+			#end
 			if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 			var base = top, saved = top, d = depth;
 			reserve(base + n + b.maxStack);
@@ -485,7 +491,7 @@ class Run {
 		if (b.code == null) Resolve.ensureCompiled(b);
 		var constructing = !Lib.same(target, u);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		if (!constructing && helder.js.eval.jit.Jit.tryRun(b, fromN, fromT, at, argc)) {
+		if (!constructing && b.jitState >= 0 && b.jitState != 2 && helder.js.eval.jit.Jit.tryRun(b, fromN, fromT, at, argc)) {
 			return helder.js.eval.jit.Jit.outUndef ? u : (helder.js.eval.jit.Jit.outNum : Dynamic);
 		}
 		#end
@@ -1125,6 +1131,28 @@ class Run {
 	}
 
 	static function exec(root:Frame, thrown:Bool, error:Dynamic):Dynamic {
+		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+		if (!thrown && root.pc == 0 && root.c.code.jitState == 2 && !root.c.code.isClassConstructor && !root.c.code.isDerivedClassConstructor) {
+			var prevCurrent = current, prevActive = activeDepth;
+			var caller = prevActive >= 0 ? frames[prevActive] : prevCurrent;
+			if (root.caller != caller) root.caller = caller;
+			current = root;
+			activeDepth = root.depth;
+			var ran = false;
+			try {
+				ran = helder.js.eval.jit.Jit.runGeneral(root);
+			} catch (e:Dynamic) {
+				current = prevCurrent;
+				activeDepth = prevActive;
+				throw e;
+			}
+			current = prevCurrent;
+			activeDepth = prevActive;
+			if (ran) {
+				return helder.js.eval.jit.Jit.outIsNum ? (helder.js.eval.jit.Jit.outNum : Dynamic) : helder.js.eval.jit.Jit.outVal;
+			}
+		}
+		#end
 		var f = root;
 		var prevCurrent = current, prevActive = activeDepth;
 		var caller = prevActive >= 0 ? frames[prevActive] : prevCurrent;
@@ -1369,7 +1397,7 @@ class Run {
 								Resolve.ensureCompiled(cb);
 							}
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState >= 0 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n)) {
+							if (cb.jitState >= 0 && cb.jitState != 2 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n)) {
 								if (helder.js.eval.jit.Jit.outUndef) {
 									tags[argStart - 1] = false;
 									stack[argStart - 1] = u;
@@ -1432,6 +1460,42 @@ class Run {
 							var nf = frame(jfn, cc, stack, nums, tags, cbase, cself, u, cargs);
 							nf.savedTop = saved;
 							if (nf.caller != f) nf.caller = f;
+							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+							if (cb.jitState == 2) {
+								var prevActive = activeDepth;
+								activeDepth = nf.depth;
+								var ran = false;
+								try {
+									ran = helder.js.eval.jit.Jit.runGeneral(nf);
+								} catch (e:Dynamic) {
+									top = saved;
+									depth = nf.depth;
+									activeDepth = prevActive;
+									throw e;
+								}
+								if (ran) {
+									top = saved;
+									depth = nf.depth;
+									activeDepth = prevActive;
+									if (stack != f.S) {
+										stack = f.S;
+										nums = f.N;
+										tags = f.T;
+									}
+									if (helder.js.eval.jit.Jit.outIsNum) {
+										tags[argStart - 1] = true;
+										nums[argStart - 1] = helder.js.eval.jit.Jit.outNum;
+									} else {
+										tags[argStart - 1] = false;
+										var rv = helder.js.eval.jit.Jit.outVal;
+										if (!Lib.same(stack[argStart - 1], rv)) stack[argStart - 1] = rv;
+									}
+									sp = argStart;
+									continue;
+								}
+								activeDepth = prevActive;
+							}
+							#end
 							f = nf;
 							activeDepth = f.depth;
 							c = cc;
@@ -1505,15 +1569,15 @@ class Run {
 								Resolve.ensureCompiled(cb);
 							}
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState >= 0 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n)) {
+							if (cb.jitState >= 0 && cb.jitState != 2 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n)) {
 								if (helder.js.eval.jit.Jit.outUndef) {
-									tags[argStart - 1] = false;
-									stack[argStart - 1] = u;
+									tags[argStart - 2] = false;
+									stack[argStart - 2] = u;
 								} else {
-									tags[argStart - 1] = true;
-									nums[argStart - 1] = helder.js.eval.jit.Jit.outNum;
+									tags[argStart - 2] = true;
+									nums[argStart - 2] = helder.js.eval.jit.Jit.outNum;
 								}
-								sp = argStart;
+								sp = argStart - 1;
 								continue;
 							}
 							#end
@@ -1569,6 +1633,42 @@ class Run {
 							var nf = frame(jfn, cc, stack, nums, tags, cbase, cself, u, cargs);
 							nf.savedTop = saved;
 							if (nf.caller != f) nf.caller = f;
+							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+							if (cb.jitState == 2) {
+								var prevActive = activeDepth;
+								activeDepth = nf.depth;
+								var ran = false;
+								try {
+									ran = helder.js.eval.jit.Jit.runGeneral(nf);
+								} catch (e:Dynamic) {
+									top = saved;
+									depth = nf.depth;
+									activeDepth = prevActive;
+									throw e;
+								}
+								if (ran) {
+									top = saved;
+									depth = nf.depth;
+									activeDepth = prevActive;
+									if (stack != f.S) {
+										stack = f.S;
+										nums = f.N;
+										tags = f.T;
+									}
+									if (helder.js.eval.jit.Jit.outIsNum) {
+										tags[argStart - 2] = true;
+										nums[argStart - 2] = helder.js.eval.jit.Jit.outNum;
+									} else {
+										tags[argStart - 2] = false;
+										var rv = helder.js.eval.jit.Jit.outVal;
+										if (!Lib.same(stack[argStart - 2], rv)) stack[argStart - 2] = rv;
+									}
+									sp = argStart - 1;
+									continue;
+								}
+								activeDepth = prevActive;
+							}
+							#end
 							f = nf;
 							activeDepth = f.depth;
 							c = cc;
@@ -3846,4 +3946,167 @@ class Run {
 
 	// (the operations that come with the rest of the syntax)
 	static function more(f:Frame, op:Int):Dynamic return Lib.error("SyntaxError", "eval: an operation not supported yet (" + op + ")");
+
+	#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+	public static inline function jitEnsureSite(consts:Vector<Dynamic>, ci:Int):Sites.Site
+		return ensureSite(consts, ci);
+
+	public static inline function jitSloppyPut(o:Dynamic, k:Dynamic, v:Dynamic):Void
+		sloppyPut(o, k, v);
+
+	public static inline function jitUninitialized(b:Code, slot:Int):Dynamic
+		return uninitialized(b, slot);
+
+	public static inline function jitUninitializedRef(b:Code, i:Int):Dynamic
+		return uninitializedRef(b, i);
+
+	public static inline function jitGlobalGet(gc:GlobalCache, undef:Bool):Dynamic
+		return globalGet(gc, undef);
+
+	public static inline function jitGlobalPut(gc:GlobalCache, v:Dynamic, strict:Bool):Void
+		globalPut(gc, v, strict, false);
+
+	public static inline function jitCleanArrayProto():Bool
+		return Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto();
+
+	// Minimal JS call bridge for Tier 1B JIT callbacks.
+	// Arguments are already in f.S/f.N/f.T at [at .. at + argc - 1].
+	// Returns result via Jit.outIsNum / Jit.outNum / Jit.outVal to avoid boxing numbers.
+	public static function jitCallFromStack(f:Frame, fn:Dynamic, fnIsNum:Bool, selfVal:Dynamic, at:Int, argc:Int, pc:Int):Void {
+		var u = Lib.undef();
+		var stack = f.S, nums = f.N, tags = f.T;
+		if (!fnIsNum && Std.isOfType(fn, JsFunction)) {
+			var jfn:JsFunction = cast fn;
+			var cc:Closure = jfn.code;
+			if (cc != null && cc.code.funcKind == FuncKind.NORMAL && cc.realm == currentRealm) {
+				if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
+				var cb = cc.code;
+				if (cb.code == null) Resolve.ensureCompiled(cb);
+				if (cb.jitState >= 0 && cb.jitState != 2 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, at, argc)) {
+					if (helder.js.eval.jit.Jit.outUndef) {
+						helder.js.eval.jit.Jit.outIsNum = false;
+						helder.js.eval.jit.Jit.outVal = u;
+					} else {
+						helder.js.eval.jit.Jit.outIsNum = true;
+					}
+					return;
+				}
+				var cn = cb.localCount, given = argc < cb.argCount ? argc : cb.argCount;
+				var saved = top, d = depth;
+				var cbase = saved;
+				var need = cbase + cn + cb.maxStack;
+				var sameStack = stack == values;
+				reserve(need);
+				var cs = values, cnums = numValues, ctags = tagValues;
+				if (sameStack) {
+					stack = cs;
+					nums = cnums;
+					tags = ctags;
+				}
+				var cargs = cb.needArgs ? slice(stack, nums, tags, at, argc) : null;
+				for (i in 0...given) {
+					if (tags[at + i]) {
+						ctags[cbase + i] = true;
+						cnums[cbase + i] = nums[at + i];
+					} else {
+						ctags[cbase + i] = false;
+						var av = stack[at + i];
+						if (!Lib.same(cs[cbase + i], av)) cs[cbase + i] = av;
+					}
+				}
+				for (i in given...cn) {
+					ctags[cbase + i] = false;
+					if (!Lib.same(cs[cbase + i], u)) cs[cbase + i] = u;
+				}
+				top = need;
+				if (need > highTop) highTop = need;
+				var cself = thisOf(cb, selfVal);
+				var nf = frame(jfn, cc, cs, cnums, ctags, cbase, cself, u, cargs);
+				nf.savedTop = saved;
+				if (nf.caller != f) nf.caller = f;
+				var was = current, wasActive = activeDepth;
+				if (cb.jitState == 2) {
+					current = nf;
+					activeDepth = nf.depth;
+					var ran = false;
+					try {
+						ran = helder.js.eval.jit.Jit.runGeneral(nf);
+					} catch (e:Dynamic) {
+						top = saved;
+						depth = d;
+						current = was;
+						activeDepth = wasActive;
+						throw e;
+					}
+					if (ran) {
+						top = saved;
+						depth = d;
+						current = was;
+						activeDepth = wasActive;
+						return;
+					}
+					current = was;
+					activeDepth = wasActive;
+				}
+				var r:Dynamic;
+				try {
+					r = exec(nf, false, null);
+				} catch (e:Dynamic) {
+					top = saved;
+					depth = d;
+					current = was;
+					activeDepth = wasActive;
+					throw e;
+				}
+				top = saved;
+				depth = d;
+				current = was;
+				activeDepth = wasActive;
+				if (Std.isOfType(r, Float)) {
+					helder.js.eval.jit.Jit.outIsNum = true;
+					helder.js.eval.jit.Jit.outNum = (r : Float);
+				} else {
+					helder.js.eval.jit.Jit.outIsNum = false;
+					helder.js.eval.jit.Jit.outVal = r;
+				}
+				return;
+			}
+			if (cc == null && jfn.fixed != null && argc <= 3) {
+				var r:Dynamic = switch argc {
+					case 0: jfn.fixed(selfVal, u, u, u);
+					case 1: jfn.fixed(selfVal, boxAt(stack, nums, tags, at), u, u);
+					case 2: jfn.fixed(selfVal, boxAt(stack, nums, tags, at), boxAt(stack, nums, tags, at + 1), u);
+					case _: jfn.fixed(selfVal, boxAt(stack, nums, tags, at), boxAt(stack, nums, tags, at + 1), boxAt(stack, nums, tags, at + 2));
+				};
+				if (Std.isOfType(r, Float)) {
+					helder.js.eval.jit.Jit.outIsNum = true;
+					helder.js.eval.jit.Jit.outNum = (r : Float);
+				} else {
+					helder.js.eval.jit.Jit.outIsNum = false;
+					helder.js.eval.jit.Jit.outVal = r;
+				}
+				return;
+			}
+			if (cc == null && jfn.native != null) {
+				var r:Dynamic = jfn.native(selfVal, argc == 0 ? [] : slice(stack, nums, tags, at, argc), u);
+				if (Std.isOfType(r, Float)) {
+					helder.js.eval.jit.Jit.outIsNum = true;
+					helder.js.eval.jit.Jit.outNum = (r : Float);
+				} else {
+					helder.js.eval.jit.Jit.outIsNum = false;
+					helder.js.eval.jit.Jit.outVal = r;
+				}
+				return;
+			}
+		}
+		var r:Dynamic = !fnIsNum && interpreted(fn) ? invoke(fn, selfVal, stack, nums, tags, at, argc, u) : !fnIsNum && callable(fn) ? callOut(fn, selfVal, stack, nums, tags, at, argc) : notFunction(f.c.code, pc - 2, fn);
+		if (Std.isOfType(r, Float)) {
+			helder.js.eval.jit.Jit.outIsNum = true;
+			helder.js.eval.jit.Jit.outNum = (r : Float);
+		} else {
+			helder.js.eval.jit.Jit.outIsNum = false;
+			helder.js.eval.jit.Jit.outVal = r;
+		}
+	}
+	#end
 }

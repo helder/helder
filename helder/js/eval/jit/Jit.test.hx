@@ -593,5 +593,320 @@ function tests() {
 			Jit.enabled = prevEnabled;
 			Jit.threshold = prevThreshold;
 		});
+
+		test("Tier 1B differential: objects, arrays, strings, nested/recursive calls, and exceptions match interpreter", () -> {
+			Eval.install();
+			var prevEnabled = Jit.enabled;
+			var prevTier1B = Jit.enableTier1B;
+			var prevThreshold = Jit.threshold;
+
+			function runGeneralSuite(jitOn:Bool):String {
+				Jit.enabled = jitOn;
+				Jit.enableTier1B = jitOn;
+				Jit.threshold = 4;
+				return Std.string(Eval.script("
+					(function() {
+						function propLoop(obj, n) {
+							let acc = 0;
+							for (let i = 0; i < n; i++) {
+								obj.x = obj.x + obj.y;
+								acc += obj.x;
+							}
+							return acc;
+						}
+						function polyRead(o) {
+							return o.a + (o.b || 0);
+						}
+						function arrDouble(arr) {
+							let s = 0;
+							for (let i = 0; i < arr.length; i++) {
+								arr[i] = arr[i] * 2;
+								s += arr[i];
+							}
+							return s;
+						}
+						function strLenSum(arr) {
+							let total = 0;
+							for (let i = 0; i < arr.length; i++) {
+								let s = arr[i];
+								total += s.length;
+							}
+							return total;
+						}
+						function concatTest(prefix, n) {
+							let s = prefix;
+							for (let i = 0; i < n; i++) s = s + ':' + i;
+							return s;
+						}
+						function pureAdd(a, b) {
+							return a + b;
+						}
+						const bObj = {
+							scale: 3,
+							bar: function(v) {
+								return pureAdd(v * this.scale, 1);
+							}
+						};
+						const aObj = {
+							bias: 5,
+							foo: function(v) {
+								return v + this.bias;
+							},
+							run: function(n) {
+								let s = 0;
+								for (let i = 0; i < n; i++) {
+									s += this.foo(bObj.bar(i));
+								}
+								return s;
+							},
+							pureMethod: pureAdd
+						};
+						function fib(n) {
+							if (n <= 1) return n;
+							return fib(n - 1) + fib(n - 2);
+						}
+						function isEvenRec(n) {
+							if (n === 0) return true;
+							return isOddRec(n - 1);
+						}
+						function isOddRec(n) {
+							if (n === 0) return false;
+							return isEvenRec(n - 1);
+						}
+						function throwDeep(depth, mode) {
+							if (depth > 0) return throwDeep(depth - 1, mode) + 1;
+							if (mode === 0) throw new Error('deep-boom');
+							if (mode === 1) {
+								let x = null;
+								return x.prop;
+							}
+							if (mode === 2) {
+								let f = 42;
+								return f(1, 2);
+							}
+							return 99;
+						}
+						function tdzThrow(flag) {
+							if (flag) return x;
+							let x = 7;
+							return x;
+						}
+
+						// Warm up past Tier 1B threshold
+						for (let k = 0; k < 8; k++) {
+							propLoop({ x: 1, y: 2 }, 5);
+							polyRead({ a: 1, b: 2 });
+							polyRead({ c: 0, a: 3, b: 4 });
+							polyRead({ a: 5 });
+							arrDouble([1, 2, 3, 4]);
+							strLenSum(['hi', 'there']);
+							concatTest('p', 3);
+							aObj.run(5);
+							aObj.pureMethod(k, 2);
+							fib(6);
+							isEvenRec(6);
+							throwDeep(2, 9);
+							tdzThrow(false);
+						}
+
+						let out = [];
+						let o1 = { x: 1, y: 3 };
+						out.push(propLoop(o1, 20) + ':' + o1.x);
+						out.push(polyRead({ a: 10, b: 20 }) + ',' + polyRead({ z: 1, a: 7, b: 8 }) + ',' + polyRead({ a: 4 }));
+						let a1 = [1, 2, 3, 4, 5, 6];
+						out.push(arrDouble(a1) + ':' + a1.join(','));
+						out.push(strLenSum(['alpha', 'beta', '', 'gamma']));
+						out.push(concatTest('v', 5));
+						out.push(aObj.run(30));
+						out.push(aObj.pureMethod(17, 25));
+						out.push(fib(12));
+						out.push(isEvenRec(10) + ',' + isEvenRec(9) + ',' + isOddRec(9));
+
+						// Exception propagation across nested JIT -> callback -> JS -> JIT frames
+						for (let mode = 0; mode < 3; mode++) {
+							try {
+								throwDeep(5, mode);
+								out.push('no-throw-' + mode);
+							} catch (e) {
+								out.push(e.name + ':' + (e.message.indexOf('deep-boom') >= 0 ? 'deep-boom' : 'ok'));
+							}
+						}
+						try {
+							tdzThrow(true);
+							out.push('no-tdz');
+						} catch (e) {
+							out.push(e.name);
+						}
+						// Verify Tier 1B stack is healthy after exceptions
+						out.push(aObj.run(10) + ':' + fib(10));
+						return out.join('|');
+					})()
+				"));
+			}
+
+			try {
+				var interpRes = runGeneralSuite(false);
+				var beforeGen = Jit.generalCompiledCount;
+				var jitRes = runGeneralSuite(true);
+				equals(jitRes, interpRes);
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				if (JitMem.isAvailable()) {
+					equals(Jit.generalCompiledCount > beforeGen, true);
+				}
+				#end
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.enableTier1B = prevTier1B;
+				Jit.threshold = prevThreshold;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.enableTier1B = prevTier1B;
+			Jit.threshold = prevThreshold;
+		});
+
+		test("Tier 1B GC safety: forced NativeGc.collect inside JIT-invoked callback preserves live JS objects", () -> {
+			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+			if (!JitMem.isAvailable()) return;
+			Eval.install();
+			var prevEnabled = Jit.enabled;
+			var prevTier1B = Jit.enableTier1B;
+			var prevThreshold = Jit.threshold;
+			try {
+				var gcCalls = 0;
+				var forceGcFn = Builtins.nativeFunction("__testForceGc", 1, (_, args, _) -> {
+					gcCalls++;
+					var junk = [for (i in 0...32) 'junk-${gcCalls}-${i}'];
+					hxmc.NativeGc.collect(true);
+					return ((args.length > 0 && Std.isOfType(args[0], Float)) ? (args[0] : Float) + 1.0 : 1.0 : Dynamic);
+				});
+				helder.js.eval.Run.currentGlobal().setOwn("__testForceGc", forceGcFn, 0);
+
+				Jit.enabled = true;
+				Jit.enableTier1B = true;
+				Jit.threshold = 4;
+				var beforeGen = Jit.generalCompiledCount;
+				var res = Std.string(Eval.script("
+					(function() {
+						function innerGc(obj, arr, tag, i) {
+							let v = __testForceGc(i);
+							obj.sum = obj.sum + v;
+							arr[i % arr.length] = arr[i % arr.length] + v;
+							return tag + ':' + obj.sum;
+						}
+						function outerGc(obj, arr, n) {
+							let last = '';
+							for (let i = 0; i < n; i++) {
+								last = innerGc(obj, arr, 'iter-' + i, i);
+							}
+							return last + '|' + arr.join(',');
+						}
+						let o = { sum: 0 };
+						let a = [0, 0, 0, 0];
+						// Warm up into Tier 1B then keep running with forced GC on every iteration
+						let r = '';
+						for (let k = 0; k < 10; k++) {
+							r = outerGc(o, a, 5);
+						}
+						return r + '|sum=' + o.sum;
+					})()
+				"));
+				equals(Jit.generalCompiledCount > beforeGen, true);
+				equals(gcCalls, 50);
+				// sum of (i+1) for i=0..4 is 15 per outerGc call * 10 calls = 150
+				equals(res, "iter-4:150|60,20,30,40|sum=150");
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.enableTier1B = prevTier1B;
+				Jit.threshold = prevThreshold;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.enableTier1B = prevTier1B;
+			Jit.threshold = prevThreshold;
+			#end
+		});
+
+		test("Tier 1B object/array/call microbenchmark", () -> {
+			Eval.install();
+			Builtins.installDate();
+			var prevEnabled = Jit.enabled;
+			var prevTier1B = Jit.enableTier1B;
+			var prevThreshold = Jit.threshold;
+			try {
+				var script = "
+					(function() {
+						function objArrBench(obj, arr, iters) {
+							let s = 0;
+							let len = arr.length;
+							for (let k = 0; k < iters; k++) {
+								for (let i = 0; i < len; i++) {
+									let v = arr[i];
+									obj.acc = obj.acc + v;
+									arr[i] = v + 1;
+									s += v;
+								}
+							}
+							return s + obj.acc;
+						}
+						const helper = {
+							bias: 3,
+							step: function(x) {
+								return x * 2 + this.bias;
+							}
+						};
+						function callBench(n) {
+							let s = 0;
+							for (let i = 0; i < n; i++) {
+								s += helper.step(i);
+							}
+							return s;
+						}
+						let warmObj = { acc: 0 };
+						let warmArr = [1, 2, 3, 4];
+						for (let w = 0; w < 20; w++) {
+							objArrBench(warmObj, warmArr, 2);
+							callBench(5);
+						}
+
+						let obj = { acc: 0 };
+						let arr = [];
+						for (let i = 0; i < 100; i++) arr[i] = i;
+
+						const t0 = Date.now();
+						const r0 = objArrBench(obj, arr, 2000);
+						const d0 = Date.now() - t0;
+
+						const t1 = Date.now();
+						const r1 = callBench(100000);
+						const d1 = Date.now() - t1;
+
+						return [r0, d0, r1, d1].join('|');
+					})()
+				";
+				Jit.enabled = false;
+				var rInterp = Std.string(Eval.script(script));
+
+				var beforeGen = Jit.generalCompiledCount;
+				Jit.enabled = true;
+				Jit.enableTier1B = true;
+				Jit.threshold = 16;
+				var rJit = Std.string(Eval.script(script));
+				var newGen = Jit.generalCompiledCount - beforeGen;
+
+				var pI = rInterp.split("|"), pJ = rJit.split("|");
+				equals(pJ[0], pI[0]);
+				equals(pJ[2], pI[2]);
+				Sys.println('  [Tier 1B bench] objArr(200k): interp=${pI[1]}ms, jit=${pJ[1]}ms | callBench(100k): interp=${pI[3]}ms, jit=${pJ[3]}ms (tier1bCompiled=+${newGen}, totalTier1b=${Jit.generalCompiledCount})');
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.enableTier1B = prevTier1B;
+				Jit.threshold = prevThreshold;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.enableTier1B = prevTier1B;
+			Jit.threshold = prevThreshold;
+		});
 	});
 }
