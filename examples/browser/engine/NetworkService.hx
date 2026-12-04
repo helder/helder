@@ -1,7 +1,9 @@
 package engine;
 
+import haxe.Json;
 import haxe.coro.IContinuation;
 import haxe.crypto.Base64;
+import haxe.crypto.Sha256;
 import haxe.exceptions.CancellationException;
 import haxe.io.Bytes;
 import helder.core.async.Async;
@@ -46,12 +48,39 @@ private class CacheEntry {
 	}
 }
 
-// Centralized browser-process network, LRU cache, cookie store, HTML preload
-// scanner, Sec-Fetch-* metadata headers, in-flight request deduplication, and
-// concurrency limiter.
+private typedef FetchOutcome = {
+	res:NetResponse,
+	noStore:Bool,
+	maxAge:Float,
+	etag:String
+}
+
+private typedef DiskCacheMeta = {
+	url:String,
+	status:Int,
+	ct:String,
+	finalUrl:String,
+	etag:String,
+	savedAt:Float,
+	?maxAge:Float
+}
+
+// Centralized browser-process network, LRU + persistent disk cache, cookie store,
+// HTML/CSS preload scanner, Sec-Fetch-* metadata headers, Brotli/gzip/deflate
+// decoding, in-flight request deduplication, and concurrency limiter.
 class NetworkService {
 	static inline var PRELOAD_SCAN_BYTES = 65536;
+	static inline var PRELOAD_SCAN_CSS_BYTES = 262144;
 	static inline var MAX_PRELOAD_IMAGES = 12;
+	static inline var MAX_PRELOAD_FONTS = 16;
+	static inline var MAX_PRELOAD_IMPORTS = 8;
+
+	static inline var MAX_DISK_ENTRY_BYTES = 4 * 1024 * 1024;
+	static inline var MAX_DISK_CACHE_ENTRIES = 500;
+	static inline var DISK_CACHE_PRUNE_TARGET = 400;
+	static inline var DISK_PRUNE_INTERVAL = 32;
+	static inline var DEFAULT_DISK_TTL_SECS = 3600.0;
+	static inline var MAX_DISK_TTL_SECS = 30.0 * 86400.0;
 
 	public final maxCacheBytes:Int;
 	public final maxCacheEntries:Int;
@@ -65,6 +94,12 @@ class NetworkService {
 	var cacheBytes = 0;
 	var cacheCount = 0;
 
+	// Persistent disk cache state
+	final diskCacheDir:String;
+	var diskCacheDirReady = false;
+	var diskCachePrunedOnce = false;
+	var diskWritesSincePrune = 0;
+
 	// Cookie jar: lowercase domain -> entries keyed uniquely by (domain, path, name)
 	final cookies = new Map<String, Array<CookieEntry>>();
 
@@ -75,11 +110,12 @@ class NetworkService {
 	var activeRequests = 0;
 	final semWaiters:Array<IContinuation<Any>> = [];
 
-	public function new(maxCacheBytes:Int = 67108864, maxCacheEntries:Int = 512, maxConcurrent:Int = 8) {
+	public function new(maxCacheBytes:Int = 67108864, maxCacheEntries:Int = 512, maxConcurrent:Int = 12) {
 		this.maxCacheBytes = maxCacheBytes;
 		this.maxCacheEntries = maxCacheEntries;
-		this.maxConcurrent = maxConcurrent > 0 ? maxConcurrent : 8;
+		this.maxConcurrent = maxConcurrent > 0 ? maxConcurrent : 12;
 		this.maxSingleEntryBytes = Std.int(Math.min(16 * 1024 * 1024, maxCacheBytes));
+		this.diskCacheDir = resolveDiskCacheDir();
 	}
 
 	public function clearCache():Void {
@@ -88,6 +124,7 @@ class NetworkService {
 		lruTail = null;
 		cacheBytes = 0;
 		cacheCount = 0;
+		clearDiskCache();
 	}
 
 	public function clearCookies():Void {
@@ -118,10 +155,17 @@ class NetworkService {
 			return fail(url, "empty url");
 		}
 
-		// 1. Cache lookup (bypassed on nocache / reload)
+		// 1. Cache lookup (bypassed on nocache / reload): RAM LRU -> persistent disk cache
 		if (!nocache) {
 			var hit = cacheGet(key);
 			if (hit != null) return hit;
+
+			var diskHit = diskCacheGet(key);
+			if (diskHit != null) {
+				cachePut(key, diskHit);
+				maybePreloadFromResponse(kind, diskHit);
+				return diskHit;
+			}
 
 			// 2. In-flight request coalescing
 			var waiters = inflight.get(key);
@@ -134,20 +178,20 @@ class NetworkService {
 			inflight.set(key, []);
 		}
 
-		var res:NetResponse = null;
+		var outcome:FetchOutcome = null;
 		var acquired = false;
 		try {
 			acquireSlot();
 			acquired = true;
 			var timeoutSecs = kind == "Document" ? 15.0 : 10.0;
-			res = try Async.timeout(timeoutSecs, _ -> doFetch(key, kind, initiatorSite)) catch (e:CancellationException) {
+			outcome = try Async.timeout(timeoutSecs, _ -> doFetch(key, kind, initiatorSite)) catch (e:CancellationException) {
 				if (e is helder.core.async.Async.TimeoutException) {
-					fail(key, "request timeout");
+					failOutcome(key, "request timeout");
 				} else {
 					throw e;
 				}
 			} catch (e:Dynamic) {
-				fail(key, Std.string(e));
+				failOutcome(key, Std.string(e));
 			};
 		} catch (e:CancellationException) {
 			if (acquired) releaseSlot();
@@ -155,28 +199,48 @@ class NetworkService {
 			throw e;
 		} catch (e:Dynamic) {
 			if (acquired) releaseSlot();
-			res = fail(key, Std.string(e));
-			if (!nocache) finishInflight(key, res);
-			return res;
+			var errRes = fail(key, Std.string(e));
+			if (!nocache) finishInflight(key, errRes);
+			return errRes;
 		}
 
 		if (acquired) releaseSlot();
 
+		var res = outcome.res;
 		if (res.ok && res.bytes != null && res.status >= 200 && res.status < 400) {
-			cachePut(key, res);
-			if (kind == "Document" && res.bytes.length > 0 && isHtmlDocument(res.ct, res.finalUrl)) {
-				var scanLen = res.bytes.length > PRELOAD_SCAN_BYTES ? PRELOAD_SCAN_BYTES : res.bytes.length;
-				var htmlStr = try res.bytes.getString(0, scanLen) catch (_:Dynamic) null;
-				if (htmlStr != null && htmlStr.length > 0) {
-					var docUrl = res.finalUrl;
-					Async.launch(_ -> {
-						try preloadScan(docUrl, htmlStr) catch (_:Dynamic) {}
-					});
+			if (!outcome.noStore) {
+				cachePut(key, res);
+				if (res.status == 200 && outcome.maxAge > 0) {
+					diskCachePut(key, res, outcome.etag, outcome.maxAge);
 				}
 			}
+			maybePreloadFromResponse(kind, res);
 		}
 		if (!nocache) finishInflight(key, res);
 		return res;
+	}
+
+	function maybePreloadFromResponse(kind:String, res:NetResponse):Void {
+		if (!res.ok || res.bytes == null || res.bytes.length == 0) return;
+		if (kind == "Document" && isHtmlDocument(res.ct, res.finalUrl)) {
+			var scanLen = res.bytes.length > PRELOAD_SCAN_BYTES ? PRELOAD_SCAN_BYTES : res.bytes.length;
+			var htmlStr = try res.bytes.getString(0, scanLen) catch (_:Dynamic) null;
+			if (htmlStr != null && htmlStr.length > 0) {
+				var docUrl = res.finalUrl;
+				Async.launch(_ -> {
+					try preloadScan(docUrl, htmlStr) catch (_:Dynamic) {}
+				});
+			}
+		} else if (kind == "Stylesheet" || isCssStylesheet(res.ct, res.finalUrl)) {
+			var scanLen = res.bytes.length > PRELOAD_SCAN_CSS_BYTES ? PRELOAD_SCAN_CSS_BYTES : res.bytes.length;
+			var cssStr = try res.bytes.getString(0, scanLen) catch (_:Dynamic) null;
+			if (cssStr != null && cssStr.length > 0) {
+				var cssUrl = res.finalUrl;
+				Async.launch(_ -> {
+					try preloadScanCss(cssUrl, cssStr) catch (_:Dynamic) {}
+				});
+			}
+		}
 	}
 
 	// ---- HTML Preload Scanner ----
@@ -224,7 +288,7 @@ class NetworkService {
 			return true;
 		}
 
-		// 1. <link rel="stylesheet" href="..."> and <link rel="preload" href="...">
+		// 1. <link rel="stylesheet" href="...">, <link rel="modulepreload" href="...">, and <link rel="preload" href="...">
 		var linkRe = ~/<link\b[^>]*>/gi;
 		var pos = 0;
 		while (linkRe.matchSub(cleaned, pos)) {
@@ -237,8 +301,18 @@ class NetworkService {
 			var tokens = ~/\s+/g.split(rel.trim().toLowerCase());
 			if (tokens.indexOf("stylesheet") >= 0) {
 				enqueue(href, "Stylesheet");
+			} else if (tokens.indexOf("modulepreload") >= 0) {
+				enqueue(href, "Script");
 			} else if (tokens.indexOf("preload") >= 0) {
-				enqueue(href, "Other");
+				var asAttr = extractAttr(tag, "as");
+				var preloadKind = switch (asAttr != null ? asAttr.trim().toLowerCase() : "") {
+					case "style": "Stylesheet";
+					case "script": "Script";
+					case "font": "Font";
+					case "image": "Image";
+					case _: "Other";
+				};
+				enqueue(href, preloadKind);
 			}
 		}
 
@@ -274,6 +348,133 @@ class NetworkService {
 				try fetchAsync(subUrl, subKind, false, finalUrl) catch (_:Dynamic) {}
 			});
 		}
+	}
+
+	// ---- CSS Preload Scanner (@import + @font-face) ----
+
+	function preloadScanCss(cssUrl:String, cssStr:String):Void {
+		var cleaned = stripCssComments(cssStr);
+		var cssKey = normalizeCacheKey(cssUrl);
+		var cssIsFile = cssUrl.toLowerCase().startsWith("file://");
+		var seen = new Map<String, Bool>();
+		seen.set(cssKey, true);
+
+		var queue:Array<{url:String, kind:String}> = [];
+
+		function enqueue(rawUrl:Null<String>, subKind:String):Bool {
+			if (rawUrl == null) return false;
+			var u = rawUrl.trim();
+			if (u == "" || u.startsWith("#")) return false;
+			var lower = u.toLowerCase();
+			if (lower.startsWith("data:") || lower.startsWith("blob:") || lower.startsWith("javascript:")
+				|| lower.startsWith("mailto:") || lower.startsWith("about:")) {
+				return false;
+			}
+			var resolved = CssUrl.resolve(cssUrl, u);
+			var subKey = normalizeCacheKey(resolved);
+			if (subKey == "" || seen.exists(subKey)) return false;
+			var rLower = subKey.toLowerCase();
+			var allowedScheme = rLower.startsWith("http://") || rLower.startsWith("https://")
+				|| (cssIsFile && rLower.startsWith("file://"));
+			if (!allowedScheme) return false;
+
+			seen.set(subKey, true);
+			if (cacheMap.exists(subKey) || inflight.exists(subKey)) return true;
+			queue.push({url: resolved, kind: subKind});
+			return true;
+		}
+
+		// 1. @import rules
+		var importRe = ~/@import\s+(?:url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s'"]+))\s*\)|"([^"]+)"|'([^']+)')/gi;
+		var pos = 0;
+		var importCount = 0;
+		while (importCount < MAX_PRELOAD_IMPORTS && importRe.matchSub(cleaned, pos)) {
+			var p = importRe.matchedPos();
+			pos = p.pos + p.len;
+			var raw:Null<String> = null;
+			for (g in 1...6) {
+				var v = importRe.matched(g);
+				if (v != null && v != "") {
+					raw = v;
+					break;
+				}
+			}
+			if (raw != null && enqueue(raw, "Stylesheet")) {
+				importCount++;
+			}
+		}
+
+		// 2. @font-face { ... } url(...) for .woff2 / .woff / .ttf
+		var ffRe = ~/@font-face\s*\{([^}]*)\}/gi;
+		var urlRe = ~/url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s'"]+))\s*\)/gi;
+		pos = 0;
+		var fontCount = 0;
+		while (fontCount < MAX_PRELOAD_FONTS && ffRe.matchSub(cleaned, pos)) {
+			var block = ffRe.matched(1);
+			var p = ffRe.matchedPos();
+			pos = p.pos + p.len;
+			if (block == null || block == "") continue;
+
+			var woff2s:Array<String> = [];
+			var woffs:Array<String> = [];
+			var ttfs:Array<String> = [];
+			var upos = 0;
+			while (urlRe.matchSub(block, upos)) {
+				var up = urlRe.matchedPos();
+				upos = up.pos + up.len;
+				var raw = urlRe.matched(1);
+				if (raw == null || raw == "") raw = urlRe.matched(2);
+				if (raw == null || raw == "") raw = urlRe.matched(3);
+				if (raw == null) continue;
+				var extPath = raw.trim().toLowerCase();
+				var h = extPath.indexOf("#");
+				if (h >= 0) extPath = extPath.substr(0, h);
+				var q = extPath.indexOf("?");
+				if (q >= 0) extPath = extPath.substr(0, q);
+				if (extPath.endsWith(".woff2")) {
+					woff2s.push(raw);
+				} else if (extPath.endsWith(".woff")) {
+					woffs.push(raw);
+				} else if (extPath.endsWith(".ttf")) {
+					ttfs.push(raw);
+				}
+			}
+
+			var chosen = woff2s.length > 0 ? woff2s : (woffs.length > 0 ? woffs : ttfs);
+			for (fontUrl in chosen) {
+				if (fontCount >= MAX_PRELOAD_FONTS) break;
+				if (enqueue(fontUrl, "Font")) {
+					fontCount++;
+				}
+			}
+		}
+
+		for (item in queue) {
+			var subUrl = item.url;
+			var subKind = item.kind;
+			Async.launch(_ -> {
+				try fetchAsync(subUrl, subKind, false, cssUrl) catch (_:Dynamic) {}
+			});
+		}
+	}
+
+	static function stripCssComments(css:String):String {
+		var start = css.indexOf("/*");
+		if (start < 0) return css;
+		var out = new StringBuf();
+		var pos = 0;
+		while (start >= 0) {
+			out.addSub(css, pos, start - pos);
+			var end = css.indexOf("*/", start + 2);
+			if (end < 0) {
+				pos = css.length;
+				break;
+			}
+			pos = end + 2;
+			start = css.indexOf("/*", pos);
+		}
+		if (pos < css.length) out.addSub(css, pos, css.length - pos);
+		return out.toString();
 	}
 
 	static function stripHtmlComments(html:String):String {
@@ -318,6 +519,15 @@ class NetworkService {
 		return u.endsWith(".html") || u.endsWith(".htm");
 	}
 
+	static function isCssStylesheet(ct:String, url:String):Bool {
+		if (ct != null && ct.toLowerCase().indexOf("text/css") >= 0) return true;
+		if (url == null) return false;
+		var u = normalizeCacheKey(url).toLowerCase();
+		var q = u.indexOf("?");
+		if (q >= 0) u = u.substr(0, q);
+		return u.endsWith(".css");
+	}
+
 	function finishInflight(key:String, res:NetResponse):Void {
 		var waiters = inflight.get(key);
 		if (waiters == null) return;
@@ -348,21 +558,26 @@ class NetworkService {
 		}
 	}
 
-	@:coroutine function doFetch(url:String, kind:String, initiatorSite:Null<String>):NetResponse {
+	@:coroutine function doFetch(url:String, kind:String, initiatorSite:Null<String>):FetchOutcome {
 		if (url.startsWith("file://")) {
 			var path = StringTools.urlDecode(url.substr(7));
 			return try {
 				var bytes = sys.io.File.getBytes(path);
 				{
-					ok: true,
-					status: 200,
-					ct: guessContentType(path),
-					finalUrl: url,
-					bytes: bytes,
-					err: ""
+					res: {
+						ok: true,
+						status: 200,
+						ct: guessContentType(path),
+						finalUrl: url,
+						bytes: bytes,
+						err: ""
+					},
+					noStore: false,
+					maxAge: 0.0,
+					etag: ""
 				};
 			} catch (e:Dynamic) {
-				fail(url, Std.string(e));
+				failOutcome(url, Std.string(e));
 			};
 		}
 
@@ -370,6 +585,7 @@ class NetworkService {
 		var curInitiator = initiatorSite;
 		for (_ in 0...8) {
 			var headers = new Map<String, String>();
+			headers.set("Accept-Encoding", "gzip, deflate, br");
 			headers.set("Sec-Fetch-Dest", secFetchDest(kind));
 			headers.set("Sec-Fetch-Mode", secFetchMode(kind));
 			headers.set("Sec-Fetch-Site", secFetchSite(u, curInitiator));
@@ -400,28 +616,118 @@ class NetworkService {
 			var ct = r.header("content-type") ?? "";
 			var finalUrl = (r.url != null && r.url != "") ? r.url : u;
 			var ok = r.status >= 200 && r.status < 400;
+			var cc = parseCacheControl(r.header("cache-control"));
+			var etag = r.header("etag") ?? "";
 			return {
-				ok: ok,
-				status: r.status,
-				ct: ct,
-				finalUrl: finalUrl,
-				bytes: ok ? body : null,
-				err: ok ? "" : 'HTTP ${r.status}'
+				res: {
+					ok: ok,
+					status: r.status,
+					ct: ct,
+					finalUrl: finalUrl,
+					bytes: ok ? body : null,
+					err: ok ? "" : 'HTTP ${r.status}'
+				},
+				noStore: cc.noStore,
+				maxAge: cc.maxAge,
+				etag: etag
 			};
 		}
-		return fail(u, "too many redirects");
+		return failOutcome(u, "too many redirects");
 	}
 
 	static function maybeDecompress(encoding:String, body:Bytes):Bytes {
 		// Guard against double-decompression on platforms (e.g. NSURLSession) that
-		// auto-decompress while preserving the Content-Encoding header.
-		if (encoding.indexOf("gzip") >= 0) {
-			if (body.length >= 2 && body.get(0) == 0x1F && body.get(1) == 0x8B) {
-				return try Compression.decompress(Gzip, body) catch (_:Dynamic) body;
+		// auto-decompress gzip/deflate/br while preserving the Content-Encoding header.
+		var parts = encoding.split(",");
+		var cur = body;
+		var i = parts.length - 1;
+		while (i >= 0) {
+			var enc = parts[i].trim().toLowerCase();
+			i--;
+			if (enc == "" || enc == "identity") continue;
+			if (enc == "gzip" || enc == "x-gzip") {
+				if (cur.length >= 2 && cur.get(0) == 0x1F && cur.get(1) == 0x8B) {
+					cur = try Compression.decompress(Gzip, cur) catch (_:Dynamic) cur;
+				}
+			} else if (enc == "deflate") {
+				if (cur.length >= 2 && (cur.get(0) & 0x0F) == 8 && (((cur.get(0) << 8) | cur.get(1)) % 31) == 0) {
+					cur = try Compression.decompress(Deflate, cur) catch (_:Dynamic) cur;
+				} else if (!looksUncompressed(cur)) {
+					cur = try Compression.decompress(DeflateRaw, cur) catch (_:Dynamic) cur;
+				}
+			} else if (enc == "br") {
+				if (!looksUncompressed(cur)) {
+					cur = try Compression.decompress(Brotli, cur) catch (_:Dynamic) cur;
+				}
 			}
-			return body;
 		}
-		return body;
+		return cur;
+	}
+
+	static function looksUncompressed(body:Bytes):Bool {
+		var len = body.length;
+		if (len == 0) return true;
+		// Check common uncompressed binary magic signatures (images, fonts, UTF-8 BOM)
+		if (len >= 4) {
+			var b0 = body.get(0);
+			var b1 = body.get(1);
+			var b2 = body.get(2);
+			var b3 = body.get(3);
+			if (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) return true; // PNG
+			if (b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) return true; // JPEG
+			if (b0 == 0x47 && b1 == 0x49 && b2 == 0x46 && b3 == 0x38) return true; // GIF8
+			if (b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46) return true; // RIFF (WebP)
+			if (b0 == 0x77 && b1 == 0x4F && b2 == 0x46 && (b3 == 0x32 || b3 == 0x46)) return true; // wOF2 / wOFF
+			if (b0 == 0x00 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) return true; // TTF
+			if (b0 == 0x4F && b1 == 0x54 && b2 == 0x54 && b3 == 0x4F) return true; // OTTO
+		}
+		if (len >= 3 && body.get(0) == 0xEF && body.get(1) == 0xBB && body.get(2) == 0xBF) return true; // UTF-8 BOM
+		// Plain printable ASCII / whitespace text (HTML, CSS, JS, JSON, SVG)
+		if (len >= 2) {
+			var sample = len < 64 ? len : 64;
+			var allText = true;
+			for (i in 0...sample) {
+				var c = body.get(i);
+				if (!((c >= 0x20 && c <= 0x7E) || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x0C)) {
+					allText = false;
+					break;
+				}
+			}
+			if (allText) return true;
+		}
+		return false;
+	}
+
+	static function parseCacheControl(raw:Null<String>):{noStore:Bool, maxAge:Float} {
+		var noStore = false;
+		var noCache = false;
+		var maxAge = DEFAULT_DISK_TTL_SECS;
+		if (raw != null && raw != "") {
+			for (part in raw.split(",")) {
+				var p = part.trim().toLowerCase();
+				if (p == "no-store") {
+					noStore = true;
+				} else if (p == "no-cache") {
+					noCache = true;
+				} else if (p.startsWith("max-age=")) {
+					var valStr = p.substr(8).trim();
+					if (valStr.startsWith("\"") && valStr.endsWith("\"") && valStr.length >= 2) {
+						valStr = valStr.substr(1, valStr.length - 2);
+					}
+					var secs = Std.parseInt(valStr);
+					if (secs != null) {
+						if (secs <= 0) {
+							maxAge = 0.0;
+						} else {
+							maxAge = secs > MAX_DISK_TTL_SECS ? MAX_DISK_TTL_SECS : secs;
+						}
+					}
+				}
+			}
+		}
+		if (noStore) return {noStore: true, maxAge: 0.0};
+		if (noCache) return {noStore: false, maxAge: 0.0};
+		return {noStore: false, maxAge: maxAge};
 	}
 
 	// ---- Fetch Metadata headers (Sec-Fetch-*) ----
@@ -769,6 +1075,153 @@ class NetworkService {
 		cacheCount--;
 	}
 
+	// ---- Persistent Disk Cache ----
+
+	static function resolveDiskCacheDir():String {
+		#if sys
+		var tmp = Sys.getEnv("TMPDIR");
+		if (tmp == null || tmp == "") tmp = Sys.getEnv("TEMP");
+		if (tmp == null || tmp == "") tmp = Sys.getEnv("TMP");
+		if (tmp == null || tmp == "") tmp = "/tmp";
+		while (tmp.length > 1 && (tmp.endsWith("/") || tmp.endsWith("\\"))) {
+			tmp = tmp.substr(0, tmp.length - 1);
+		}
+		return tmp + "/helder-browser-http-cache";
+		#else
+		return "";
+		#end
+	}
+
+	static inline function isHttpUrl(url:String):Bool {
+		var lower = url.toLowerCase();
+		return lower.startsWith("http://") || lower.startsWith("https://");
+	}
+
+	function ensureDiskCacheDir():Bool {
+		#if sys
+		if (diskCacheDir == "") return false;
+		if (diskCacheDirReady) return true;
+		try {
+			if (!sys.FileSystem.exists(diskCacheDir)) {
+				sys.FileSystem.createDirectory(diskCacheDir);
+			}
+			diskCacheDirReady = true;
+			return true;
+		} catch (_:Dynamic) {
+			return false;
+		}
+		#else
+		return false;
+		#end
+	}
+
+	function diskCacheGet(key:String):Null<NetResponse> {
+		#if sys
+		if (diskCacheDir == "" || !isHttpUrl(key)) return null;
+		try {
+			var hash = Sha256.encode(key);
+			var metaPath = '$diskCacheDir/$hash.meta';
+			var bodyPath = '$diskCacheDir/$hash.body';
+			if (!sys.FileSystem.exists(metaPath) || !sys.FileSystem.exists(bodyPath)) return null;
+
+			var meta:DiskCacheMeta = Json.parse(sys.io.File.getContent(metaPath));
+			if (meta == null || meta.url != key || meta.status != 200) return null;
+
+			var savedAt:Float = meta.savedAt;
+			var maxAge:Float = meta.maxAge != null ? meta.maxAge : DEFAULT_DISK_TTL_SECS;
+			if (savedAt <= 0 || maxAge <= 0 || (nowSecs() - savedAt) > maxAge) {
+				try sys.FileSystem.deleteFile(metaPath) catch (_:Dynamic) {}
+				try sys.FileSystem.deleteFile(bodyPath) catch (_:Dynamic) {}
+				return null;
+			}
+
+			var bytes = sys.io.File.getBytes(bodyPath);
+			if (bytes == null) return null;
+			return {
+				ok: true,
+				status: 200,
+				ct: meta.ct != null ? meta.ct : "",
+				finalUrl: (meta.finalUrl != null && meta.finalUrl != "") ? meta.finalUrl : key,
+				bytes: bytes,
+				err: ""
+			};
+		} catch (_:Dynamic) {
+			return null;
+		}
+		#else
+		return null;
+		#end
+	}
+
+	function diskCachePut(key:String, res:NetResponse, etag:String, maxAge:Float):Void {
+		#if sys
+		if (!res.ok || res.status != 200 || res.bytes == null || res.bytes.length > MAX_DISK_ENTRY_BYTES) return;
+		if (maxAge <= 0 || !isHttpUrl(key)) return;
+		if (!ensureDiskCacheDir()) return;
+		try {
+			var hash = Sha256.encode(key);
+			var metaPath = '$diskCacheDir/$hash.meta';
+			var bodyPath = '$diskCacheDir/$hash.body';
+			var meta:DiskCacheMeta = {
+				url: key,
+				status: res.status,
+				ct: res.ct,
+				finalUrl: res.finalUrl,
+				etag: etag,
+				savedAt: nowSecs(),
+				maxAge: maxAge
+			};
+			sys.io.File.saveBytes(bodyPath, res.bytes);
+			sys.io.File.saveContent(metaPath, Json.stringify(meta));
+			diskWritesSincePrune++;
+			if (!diskCachePrunedOnce || diskWritesSincePrune >= DISK_PRUNE_INTERVAL) {
+				diskCachePrunedOnce = true;
+				diskWritesSincePrune = 0;
+				pruneDiskCache();
+			}
+		} catch (_:Dynamic) {}
+		#end
+	}
+
+	function pruneDiskCache():Void {
+		#if sys
+		if (diskCacheDir == "") return;
+		try {
+			if (!sys.FileSystem.exists(diskCacheDir)) return;
+			var files = sys.FileSystem.readDirectory(diskCacheDir);
+			var metas:Array<{base:String, mtime:Float}> = [];
+			for (f in files) {
+				if (!f.endsWith(".meta")) continue;
+				var full = '$diskCacheDir/$f';
+				var mtime = try sys.FileSystem.stat(full).mtime.getTime() catch (_:Dynamic) 0.0;
+				metas.push({base: f.substr(0, f.length - 5), mtime: mtime});
+			}
+			if (metas.length <= MAX_DISK_CACHE_ENTRIES) return;
+			metas.sort((a, b) -> a.mtime < b.mtime ? -1 : (a.mtime > b.mtime ? 1 : 0));
+			var toRemove = metas.length - DISK_CACHE_PRUNE_TARGET;
+			for (i in 0...toRemove) {
+				var base = metas[i].base;
+				try sys.FileSystem.deleteFile('$diskCacheDir/$base.meta') catch (_:Dynamic) {}
+				try sys.FileSystem.deleteFile('$diskCacheDir/$base.body') catch (_:Dynamic) {}
+			}
+		} catch (_:Dynamic) {}
+		#end
+	}
+
+	function clearDiskCache():Void {
+		#if sys
+		if (diskCacheDir == "") return;
+		try {
+			if (!sys.FileSystem.exists(diskCacheDir)) return;
+			for (f in sys.FileSystem.readDirectory(diskCacheDir)) {
+				if (f.endsWith(".meta") || f.endsWith(".body")) {
+					try sys.FileSystem.deleteFile('$diskCacheDir/$f') catch (_:Dynamic) {}
+				}
+			}
+		} catch (_:Dynamic) {}
+		#end
+	}
+
 	// ---- Helpers ----
 
 	static function normalizeCacheKey(url:String):String {
@@ -786,6 +1239,15 @@ class NetworkService {
 			finalUrl: url,
 			bytes: null,
 			err: err
+		};
+	}
+
+	static inline function failOutcome(url:String, err:String):FetchOutcome {
+		return {
+			res: fail(url, err),
+			noStore: true,
+			maxAge: 0.0,
+			etag: ""
 		};
 	}
 
