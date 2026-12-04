@@ -143,6 +143,19 @@ class Messages {
 				seen.set(v, wrapped);
 				return wrapped;
 			}
+			var imgCtor = Builtins.globals.get("ImageData");
+			if (imgCtor != null && getNamed(v, "constructor") == imgCtor) {
+				var w = getNamed(v, "width");
+				var h = getNamed(v, "height");
+				var d = getNamed(v, "data");
+				var u8c = Builtins.globals.get("Uint8ClampedArray");
+				if (u8c != null) {
+					var copiedData = construct(u8c, [d], u8c);
+					var clonedImg = construct(imgCtor, [copiedData, w, h], imgCtor);
+					seen.set(v, clonedImg);
+					return clonedImg;
+				}
+			}
 			throw wrap(new DOMException("The object could not be cloned.", "DataCloneError"));
 		};
 		Globals.prepareTransfer = (item:Dynamic, transferMap:haxe.ds.ObjectMap<Dynamic, Dynamic>, sourcePort:Dynamic, portsOut:Array<Dynamic>) -> {

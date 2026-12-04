@@ -324,6 +324,53 @@ function tests() {
 			}
 			Promises.eventHost = prevHost;
 		});
+
+		test("SharedWorker connects ports, reuses by (url, name), and rejects mismatched options", () -> {
+			var prevHost = Promises.eventHost;
+			var prevUrl = Dom.document != null ? Dom.document.url : null;
+			Promises.eventHost = null;
+			try {
+				Workers.install();
+				Builtins.installFile();
+				Builtins.installWebUrl();
+				@:privateAccess Builtins.publish();
+				if (Dom.document != null) Dom.document.url = "https://example.test/page.html";
+				Eval.script("
+				var __swLog = [];
+				var swCode = 'var count = 0; onconnect = function(e) { var p = e.ports[0]; count++; p.onmessage = function(ev) { p.postMessage(self.name + \":\" + count + \":\" + ev.data); }; p.postMessage(\"ready:\" + count); };';
+				var swUrl = URL.createObjectURL(new Blob([swCode], { type: 'text/javascript' }));
+				var sw1 = new SharedWorker(swUrl, 'alpha');
+				var sw2 = new SharedWorker(swUrl, { name: 'alpha' });
+				var sw3 = new SharedWorker(swUrl, 'beta');
+				sw1.port.onmessage = function(e) {
+					__swLog.push('1:' + e.data);
+					if (e.data === 'ready:1') sw1.port.postMessage('hi');
+				};
+				sw2.port.onmessage = function(e) {
+					__swLog.push('2:' + e.data);
+				};
+				sw3.port.onmessage = function(e) {
+					__swLog.push('3:' + e.data);
+				};
+				sw1.port.start();
+				sw2.port.start();
+				sw3.port.start();
+				// Different type for same (url, name) should fire error event
+				var swBad = new SharedWorker(swUrl, { name: 'alpha', type: 'module' });
+				swBad.onerror = function(e) { __swLog.push('bad:' + e.type); };
+			");
+				Promises.runEventLoop();
+				var got:String = Eval.run("__swLog.slice().sort().join('|')");
+				equals(got, "1:alpha:2:hi|1:ready:1|2:ready:2|3:ready:1|bad:error");
+				for (w in Workers.active()) try w.terminate() catch (_:Dynamic) {}
+			} catch (e:Dynamic) {
+				if (Dom.document != null && prevUrl != null) Dom.document.url = prevUrl;
+				Promises.eventHost = prevHost;
+				throw e;
+			}
+			if (Dom.document != null && prevUrl != null) Dom.document.url = prevUrl;
+			Promises.eventHost = prevHost;
+		});
 	});
 }
 

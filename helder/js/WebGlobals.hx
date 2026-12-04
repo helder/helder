@@ -2,8 +2,10 @@ package helder.js;
 
 import haxe.crypto.Base64;
 import haxe.io.Bytes;
+import helder.core.url.Url;
 import helder.web.crypto.Entropy;
 import helder.web.encoding.EncodingError;
+import helder.web.encoding.LegacyEncoder;
 import helder.web.encoding.TextDecoder as WebTextDecoder;
 import helder.web.encoding.TextEncoder as WebTextEncoder;
 import helder.js.Buffers.JsBuffer;
@@ -30,6 +32,7 @@ class WebGlobals {
 	static final webEncoder = new WebTextEncoder();
 
 	public static function setup():Void {
+		Url.encodeQuery = LegacyEncoder.encodeQuery;
 		var encoder = new JsObject(Builtins.ObjectProto);
 		Builtins.constructor("TextEncoder", 0, encoder, (_, _, nt) -> {
 			if (nt == undef()) return error("TypeError", "TextEncoder requires 'new'");

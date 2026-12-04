@@ -127,6 +127,40 @@ class Encodings {
 		return ns != null ? ns[(enc : Int)] : "utf-8";
 	}
 
+	// WHATWG Encoding Standard §4.2 canonical encoding name with standard casing
+	// (used by document.characterSet and form submission _charset_).
+	public static function canonicalName(enc:Encoding):String {
+		return switch enc {
+			case UTF_8: "UTF-8";
+			case IBM866: "IBM866";
+			case ISO_8859_2: "ISO-8859-2";
+			case ISO_8859_3: "ISO-8859-3";
+			case ISO_8859_4: "ISO-8859-4";
+			case ISO_8859_5: "ISO-8859-5";
+			case ISO_8859_6: "ISO-8859-6";
+			case ISO_8859_7: "ISO-8859-7";
+			case ISO_8859_8: "ISO-8859-8";
+			case ISO_8859_8_I: "ISO-8859-8-I";
+			case ISO_8859_10: "ISO-8859-10";
+			case ISO_8859_13: "ISO-8859-13";
+			case ISO_8859_14: "ISO-8859-14";
+			case ISO_8859_15: "ISO-8859-15";
+			case ISO_8859_16: "ISO-8859-16";
+			case KOI8_R: "KOI8-R";
+			case KOI8_U: "KOI8-U";
+			case GBK: "GBK";
+			case GB18030: "gb18030";
+			case BIG5: "Big5";
+			case EUC_JP: "EUC-JP";
+			case ISO_2022_JP: "ISO-2022-JP";
+			case SHIFT_JIS: "Shift_JIS";
+			case EUC_KR: "EUC-KR";
+			case UTF_16BE: "UTF-16BE";
+			case UTF_16LE: "UTF-16LE";
+			case _: name(enc);
+		};
+	}
+
 	public static inline function isSingleByte(enc:Encoding):Bool
 		return (enc : Int) <= 27;
 
@@ -135,6 +169,10 @@ class Encodings {
 
 	public static inline function isUtf(enc:Encoding):Bool
 		return enc == UTF_8 || enc == UTF_16BE || enc == UTF_16LE;
+
+	// WHATWG Encoding Standard §4.3: get an output encoding.
+	public static inline function outputEncoding(enc:Encoding):Encoding
+		return (enc == REPLACEMENT || enc == UTF_16BE || enc == UTF_16LE) ? UTF_8 : enc;
 
 	static inline function isAsciiWhitespace(c:Int):Bool
 		return c == 0x09 || c == 0x0a || c == 0x0c || c == 0x0d || c == 0x20;

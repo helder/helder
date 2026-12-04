@@ -248,18 +248,18 @@ function tests() {
 	});
 
 	describe("CompressionStream & DecompressionStream (JS/Eval)", () -> {
-		test("constructor validation and full pipeline for gzip, deflate, deflate-raw", () -> {
+		test("constructor validation and full pipeline for gzip, deflate, deflate-raw, brotli", () -> {
 			var res = runJsAsync("
 				const ctorErrs = [];
 				try { new CompressionStream(); } catch (e) { ctorErrs.push(e.name); }
-				try { new CompressionStream('brotli'); } catch (e) { ctorErrs.push(e.name); }
+				try { new CompressionStream('zstd'); } catch (e) { ctorErrs.push(e.name); }
 				try { new CompressionStream('GZIP'); } catch (e) { ctorErrs.push(e.name); }
 				try { new DecompressionStream('invalid'); } catch (e) { ctorErrs.push(e.name); }
 				try { CompressionStream('gzip'); } catch (e) { ctorErrs.push(e.name); }
 
 				const msg = 'Hello W3C Compression Streams! '.repeat(50);
 				const results = [];
-				for (const fmt of ['gzip', 'deflate', 'deflate-raw']) {
+				for (const fmt of ['gzip', 'deflate', 'deflate-raw', 'brotli']) {
 					const cs = new CompressionStream(fmt);
 					const ds = new DecompressionStream(fmt);
 					const out = [];
@@ -286,7 +286,7 @@ function tests() {
 
 				return [ctorErrs.join(','), results.join(','), dec2.join('')].join('|');
 			");
-			equals(res, "TypeError,TypeError,TypeError,TypeError,TypeError|true,true,true|ABCDABCDEF");
+			equals(res, "TypeError,TypeError,TypeError,TypeError,TypeError|true,true,true,true|ABCDABCDEF");
 		});
 
 		test("split-chunk decompression and error rejection on corrupt, truncated, trailing, and bad chunks", () -> {

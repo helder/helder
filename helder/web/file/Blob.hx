@@ -60,7 +60,7 @@ class Blob {
 			}
 		}
 		this.data = out.getBytes();
-		this.type = MimeType.normalizeBlobType(options?.type ?? "");
+		this.type = MimeType.parseBlobType(options?.type ?? "");
 	}
 
 	// Internal / fast factory taking already-assembled bytes (makes a defensive copy).
@@ -72,7 +72,7 @@ class Blob {
 			dst;
 		};
 		b.data = buf;
-		b.type = normalize ? MimeType.normalizeBlobType(type) : type;
+		b.type = normalize ? MimeType.parseBlobType(type) : type;
 		b.script = null;
 		return b;
 	}
@@ -87,7 +87,7 @@ class Blob {
 		var span = relEnd > relStart ? relEnd - relStart : 0;
 		var sliced = Bytes.alloc(span);
 		if (span > 0) sliced.blit(0, data, relStart, span);
-		return fromBytes(sliced, contentType ?? "", false);
+		return fromBytes(sliced, MimeType.normalizeBlobType(contentType ?? ""), false, false);
 	}
 
 	public function text():Task<String> {

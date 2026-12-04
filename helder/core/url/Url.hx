@@ -22,11 +22,14 @@ class Url {
 	public var query:Null<String> = null;
 	public var fragment:Null<String> = null;
 
+	// Optional legacy query encoder hook (installed by WebGlobals to keep helder.core.url independent of helder.web.encoding).
+	public static var encodeQuery:Null<(query:String, encoding:String, isSpecial:Bool) -> Null<String>> = null;
+
 	public function new() {}
 
 	// the URL input names, resolved against base (null: not a URL)
-	public static function parse(input:String, ?base:Url):Null<Url>
-		return new Parser(input, base, null, null).run();
+	public static function parse(input:String, ?base:Url, ?encoding:String):Null<Url>
+		return new Parser(input, base, null, null, encoding).run();
 
 	public function copy():Url {
 		var u = new Url();
@@ -89,8 +92,8 @@ class Url {
 	}
 
 	// a setter's: input parsed into this from a state (a URL attribute's), failure leaving it as it was
-	public function set(input:String, state:State):Bool {
-		var u = new Parser(input, null, this, state).run();
+	public function set(input:String, state:State, ?encoding:String):Bool {
+		var u = new Parser(input, null, this, state, encoding).run();
 		return u != null;
 	}
 
@@ -132,6 +135,7 @@ enum abstract State(Int) {
 private class Parser {
 	final base:Null<Url>;
 	final over:Null<State>;
+	final encoding:Null<String>;
 	var url:Url;
 	var input:Array<Int>;
 	var state:State;
@@ -142,9 +146,10 @@ private class Parser {
 	var passwordToken = false;
 	var p = 0;
 
-	public function new(text:String, base:Null<Url>, url:Null<Url>, over:Null<State>) {
+	public function new(text:String, base:Null<Url>, url:Null<Url>, over:Null<State>, ?encoding:String) {
 		this.base = base;
 		this.over = over;
+		this.encoding = encoding;
 		this.url = url ?? new Url();
 		var cps = Encode.codePoints(text);
 		if (url == null) {
@@ -490,8 +495,17 @@ private class Parser {
 				} else if (ch != -1) url.opaque += Encode.point(ch, Encode.C0);
 			case Query:
 				if (over == null && ch == "#".code || ch == -1) {
-					var set = url.special() ? Encode.SPECIAL_QUERY : Encode.QUERY;
-					url.query += Encode.utf8(take(), set);
+					var raw = take();
+					var encoded:Null<String> = null;
+					if (encoding != null && url.special() && url.scheme != "ws" && url.scheme != "wss" && Url.encodeQuery != null) {
+						encoded = Url.encodeQuery(raw, encoding, true);
+					}
+					if (encoded != null) {
+						url.query += encoded;
+					} else {
+						var set = url.special() ? Encode.SPECIAL_QUERY : Encode.QUERY;
+						url.query += Encode.utf8(raw, set);
+					}
 					if (ch == "#".code) {
 						url.fragment = "";
 						state = Fragment;

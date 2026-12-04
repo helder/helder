@@ -4,11 +4,13 @@ import haxe.Exception;
 import haxe.ds.Vector;
 import haxe.io.Bytes;
 import haxe.io.BytesBuffer;
+import helder.core.compress.Brotli;
 
 enum abstract CompressionFormat(String) to String {
 	var Gzip = "gzip";
 	var Deflate = "deflate";
 	var DeflateRaw = "deflate-raw";
+	var Brotli = "brotli";
 }
 
 class CompressionError extends Exception {
@@ -25,6 +27,7 @@ class Compression {
 			case "gzip": Gzip;
 			case "deflate": Deflate;
 			case "deflate-raw": DeflateRaw;
+			case "brotli": Brotli;
 			case _: throw new CompressionError('Unsupported compression format: "$format"');
 		};
 	}
@@ -97,10 +100,29 @@ class Compression {
 
 	@:allow(helder.web.streams)
 	static final DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+
+	@:allow(helder.web.streams)
+	static final BROTLI_INSERT_BASE = [0, 1, 2, 3, 4, 5, 6, 8, 10, 14, 18, 26, 34, 50, 66, 98, 130, 194, 322, 578, 1090, 2114, 6210, 22594];
+
+	@:allow(helder.web.streams)
+	static final BROTLI_INSERT_EXTRA = [0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 12, 14, 24];
+
+	@:allow(helder.web.streams)
+	static final BROTLI_COPY_BASE = [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 18, 22, 30, 38, 54, 70, 102, 134, 198, 326, 582, 1094, 2118];
+
+	@:allow(helder.web.streams)
+	static final BROTLI_COPY_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 24];
+
+	@:allow(helder.web.streams)
+	static final BROTLI_CL_ORDER = [1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
+	@:allow(helder.web.streams)
+	static final BROTLI_CELL_GRID = [2, 3, 6, 4, 5, 8, 7, 9, 10];
 }
 
-// Streaming DEFLATE / zlib / gzip compressor (RFC 1950/1951/1952).
-// Uses fixed Huffman codes with a 32 KiB sliding window and hash-chain LZ77.
+// Streaming DEFLATE / zlib / gzip / Brotli compressor (RFC 1950/1951/1952/7932).
+// Uses fixed Huffman codes for DEFLATE and dynamic canonical Huffman meta-blocks for Brotli,
+// both backed by a 32 KiB sliding window and hash-chain LZ77.
 class Compressor {
 	static inline var WINDOW = 32768;
 	static inline var WMASK = WINDOW - 1;
@@ -146,7 +168,7 @@ class Compressor {
 			for (i in 0...HASH_SIZE) head[i] = -1;
 			for (i in 0...WINDOW) prev[i] = -1;
 		}
-		if (!blockOpen) {
+		if (format != Brotli && !blockOpen) {
 			writeBits(out, 0, 1); // BFINAL = 0
 			writeBits(out, 1, 2); // BTYPE = 01 (fixed Huffman)
 			blockOpen = true;
@@ -160,7 +182,7 @@ class Compressor {
 			var start = winPos;
 			win.blit(start, data, srcPos, chunk);
 			winPos = start + chunk;
-			encodeRange(out, start, winPos);
+			if (format == Brotli) encodeBrotliRange(out, start, winPos) else encodeRange(out, start, winPos);
 			srcPos += chunk;
 			remaining -= chunk;
 		}
@@ -172,6 +194,19 @@ class Compressor {
 		finished = true;
 		var out = new BytesBuffer();
 		if (!headerWritten) writeHeader(out);
+		if (format == Brotli) {
+			// Final empty Brotli meta-block: ISLAST=1, ISLASTEMPTY=1, then zero-pad to byte boundary.
+			writeBits(out, 3, 2);
+			if (bitCount > 0) {
+				out.addByte(acc & 0xFF);
+				acc = 0;
+				bitCount = 0;
+			}
+			win = null;
+			head = null;
+			prev = null;
+			return out.getBytes();
+		}
 		if (blockOpen) {
 			writeLiteral(out, 256);
 			blockOpen = false;
@@ -202,7 +237,7 @@ class Compressor {
 				out.addByte((a >>> 16) & 0xFF);
 				out.addByte((a >>> 8) & 0xFF);
 				out.addByte(a & 0xFF);
-			case DeflateRaw:
+			case DeflateRaw | Brotli:
 		}
 		win = null;
 		head = null;
@@ -228,6 +263,9 @@ class Compressor {
 				out.addByte(0x78);
 				out.addByte(0x01);
 			case DeflateRaw:
+			case Brotli:
+				// WBITS = 16 (single 0 bit; window = 65520 >= WINDOW).
+				writeBits(out, 0, 1);
 		}
 	}
 
@@ -253,7 +291,7 @@ class Compressor {
 				}
 				adlerA = a;
 				adlerB = b;
-			case DeflateRaw:
+			case DeflateRaw | Brotli:
 		}
 	}
 
@@ -363,6 +401,414 @@ class Compressor {
 		writeCode(out, k, 5);
 		var extra = Compression.DIST_EXTRA[k];
 		if (extra > 0) writeBits(out, d - Compression.DIST_BASE[k], extra);
+	}
+
+	inline function writeBitsWide(out:BytesBuffer, v:Int, n:Int):Void {
+		if (n <= 16) {
+			writeBits(out, v, n);
+		} else {
+			writeBits(out, v & 0xFFFF, 16);
+			writeBits(out, v >>> 16, n - 16);
+		}
+	}
+
+	static function brotliInsertCode(len:Int):Int {
+		var k = 23;
+		while (Compression.BROTLI_INSERT_BASE[k] > len) k--;
+		return k;
+	}
+
+	static function brotliCopyCode(len:Int):Int {
+		var k = 23;
+		while (Compression.BROTLI_COPY_BASE[k] > len) k--;
+		return k;
+	}
+
+	static function brotliBuildLengths(freq:Vector<Int>, alphabet:Int, maxBits:Int):Vector<Int> {
+		var lens = new Vector<Int>(alphabet, 0);
+		var weights:Array<Int> = [];
+		var lefts:Array<Int> = [];
+		var rights:Array<Int> = [];
+		var syms:Array<Int> = [];
+		var pool:Array<Int> = [];
+		for (s in 0...alphabet) {
+			if (freq[s] > 0) {
+				var id = weights.length;
+				weights.push(freq[s]);
+				lefts.push(-1);
+				rights.push(-1);
+				syms.push(s);
+				pool.push(id);
+			}
+		}
+		if (pool.length <= 1) {
+			if (pool.length == 1) lens[syms[pool[0]]] = 1;
+			return lens;
+		}
+		while (pool.length > 1) {
+			var i1 = 0;
+			for (i in 1...pool.length) if (weights[pool[i]] < weights[pool[i1]]) i1 = i;
+			var n1 = pool[i1];
+			pool[i1] = pool[pool.length - 1];
+			pool.pop();
+
+			var i2 = 0;
+			for (i in 1...pool.length) if (weights[pool[i]] < weights[pool[i2]]) i2 = i;
+			var n2 = pool[i2];
+			pool[i2] = pool[pool.length - 1];
+			pool.pop();
+
+			var parent = weights.length;
+			weights.push(weights[n1] + weights[n2]);
+			lefts.push(n1);
+			rights.push(n2);
+			syms.push(-1);
+			pool.push(parent);
+		}
+		var stackNode:Array<Int> = [pool[0]];
+		var stackDepth:Array<Int> = [0];
+		while (stackNode.length > 0) {
+			var node = stackNode.pop();
+			var depth = stackDepth.pop();
+			if (syms[node] >= 0) {
+				lens[syms[node]] = depth > maxBits ? maxBits : (depth < 1 ? 1 : depth);
+			} else {
+				stackNode.push(lefts[node]);
+				stackDepth.push(depth + 1);
+				stackNode.push(rights[node]);
+				stackDepth.push(depth + 1);
+			}
+		}
+		// Enforce exact Kraft equality sum(1 << (maxBits - l)) == (1 << maxBits).
+		var target = 1 << maxBits;
+		var kraft = 0;
+		for (s in 0...alphabet) if (lens[s] > 0) kraft += 1 << (maxBits - lens[s]);
+		while (kraft > target) {
+			var best = -1;
+			var bestLen = -1;
+			var bestFreq = 0x7FFFFFFF;
+			for (s in 0...alphabet) {
+				var l = lens[s];
+				if (l > 0 && l < maxBits) {
+					if (l > bestLen || (l == bestLen && freq[s] < bestFreq)) {
+						best = s;
+						bestLen = l;
+						bestFreq = freq[s];
+					}
+				}
+			}
+			if (best < 0) break;
+			lens[best]++;
+			kraft -= 1 << (maxBits - lens[best]);
+		}
+		while (kraft < target) {
+			var diff = target - kraft;
+			var best = -1;
+			var bestLen = maxBits + 1;
+			var bestFreq = -1;
+			for (s in 0...alphabet) {
+				var l = lens[s];
+				if (l > 1) {
+					var gain = 1 << (maxBits - l);
+					if (gain <= diff && (l < bestLen || (l == bestLen && freq[s] > bestFreq))) {
+						best = s;
+						bestLen = l;
+						bestFreq = freq[s];
+					}
+				}
+			}
+			if (best < 0) break;
+			kraft += 1 << (maxBits - lens[best]);
+			lens[best]--;
+		}
+		return lens;
+	}
+
+	static function brotliCanonicalCodes(lens:Vector<Int>):Vector<Int> {
+		var n = lens.length;
+		var counts = new Vector<Int>(16, 0);
+		for (i in 0...n) if (lens[i] > 0) counts[lens[i]]++;
+		var firsts = new Vector<Int>(16, 0);
+		var c = 0;
+		for (l in 1...16) {
+			c = (c + counts[l - 1]) << 1;
+			firsts[l] = c;
+		}
+		var codes = new Vector<Int>(n, 0);
+		for (s in 0...n) {
+			var l = lens[s];
+			if (l == 0) continue;
+			var code = firsts[l]++;
+			var rev = 0;
+			for (_ in 0...l) {
+				rev = (rev << 1) | (code & 1);
+				code >>>= 1;
+			}
+			codes[s] = rev;
+		}
+		return codes;
+	}
+
+	function writeBrotliClLen(out:BytesBuffer, v:Int):Void {
+		switch v {
+			case 0: writeBits(out, 0, 2);
+			case 1: writeBits(out, 7, 4);
+			case 2: writeBits(out, 3, 3);
+			case 3: writeBits(out, 2, 2);
+			case 4: writeBits(out, 1, 2);
+			case 5: writeBits(out, 15, 4);
+			case _: writeBits(out, 0, 2);
+		}
+	}
+
+	function writeBrotliTree(out:BytesBuffer, freq:Vector<Int>, alphabet:Int):{lens:Vector<Int>, codes:Vector<Int>} {
+		var usedSyms:Array<Int> = [];
+		for (s in 0...alphabet) if (freq[s] > 0) usedSyms.push(s);
+		var width = 0;
+		while ((1 << width) < alphabet) width++;
+		var lens = new Vector<Int>(alphabet, 0);
+
+		if (usedSyms.length == 0) {
+			writeBits(out, 1, 2);
+			writeBits(out, 0, 2);
+			writeBits(out, 0, width);
+			return {lens: lens, codes: new Vector<Int>(alphabet, 0)};
+		}
+		if (usedSyms.length <= 4) {
+			var n = usedSyms.length;
+			writeBits(out, 1, 2);
+			writeBits(out, n - 1, 2);
+			for (s in usedSyms) writeBits(out, s, width);
+			if (n == 1) return {lens: lens, codes: new Vector<Int>(alphabet, 0)};
+			if (n == 2) {
+				lens[usedSyms[0]] = 1;
+				lens[usedSyms[1]] = 1;
+			} else if (n == 3) {
+				lens[usedSyms[0]] = 1;
+				lens[usedSyms[1]] = 2;
+				lens[usedSyms[2]] = 2;
+			} else {
+				writeBits(out, 0, 1); // tree-select = 0 -> [2, 2, 2, 2]
+				for (s in usedSyms) lens[s] = 2;
+			}
+			return {lens: lens, codes: brotliCanonicalCodes(lens)};
+		}
+
+		lens = brotliBuildLengths(freq, alphabet, 15);
+		var lastSym = usedSyms[usedSyms.length - 1];
+		var rleSyms:Array<Int> = [];
+		var rleExtras:Array<Int> = [];
+		var idx = 0;
+		while (idx <= lastSym) {
+			if (lens[idx] == 0) {
+				var run = 0;
+				while (idx + run <= lastSym && lens[idx + run] == 0) run++;
+				while (run >= 3) {
+					var take = run > 10 ? 10 : run;
+					rleSyms.push(17);
+					rleExtras.push(take - 3);
+					idx += take;
+					run -= take;
+					if (run >= 3) {
+						rleSyms.push(0);
+						rleExtras.push(0);
+						idx++;
+						run--;
+					}
+				}
+				while (run > 0) {
+					rleSyms.push(0);
+					rleExtras.push(0);
+					idx++;
+					run--;
+				}
+			} else {
+				rleSyms.push(lens[idx]);
+				rleExtras.push(0);
+				idx++;
+			}
+		}
+
+		var clFreq = new Vector<Int>(18, 0);
+		for (s in rleSyms) clFreq[s]++;
+		var clUsed = 0;
+		var clOnly = 0;
+		for (c in 0...18) if (clFreq[c] > 0) {
+			clUsed++;
+			clOnly = c;
+		}
+		var clLens = new Vector<Int>(18, 0);
+		if (clUsed == 1) {
+			clLens[clOnly] = 1;
+		} else {
+			clLens = brotliBuildLengths(clFreq, 18, 5);
+		}
+
+		writeBits(out, 0, 2); // HSKIP = 0 (complex prefix code)
+		var space = 32;
+		for (i in 0...18) {
+			var v = clLens[Compression.BROTLI_CL_ORDER[i]];
+			writeBrotliClLen(out, v);
+			if (v != 0) {
+				space -= 32 >> v;
+				if (space <= 0) break;
+			}
+		}
+
+		var clBitLens = clUsed == 1 ? new Vector<Int>(18, 0) : clLens;
+		var clCodes = clUsed == 1 ? new Vector<Int>(18, 0) : brotliCanonicalCodes(clLens);
+		for (k in 0...rleSyms.length) {
+			var s = rleSyms[k];
+			if (clBitLens[s] > 0) writeBits(out, clCodes[s], clBitLens[s]);
+			if (s == 17) writeBits(out, rleExtras[k], 3);
+		}
+		return {lens: lens, codes: brotliCanonicalCodes(lens)};
+	}
+
+	function encodeBrotliRange(out:BytesBuffer, start:Int, end:Int):Void {
+		var w = win;
+		var chunkLen = end - start;
+		if (start >= 2 && start < end) insertHash(w, start - 2);
+		if (start >= 1 && start + 1 < end) insertHash(w, start - 1);
+
+		// Collect LZ77 commands as flat 4-tuples: [litStart, litLen, copyLen, copyDist].
+		var cmds:Array<Int> = [];
+		var matchCount = 0;
+		var litStart = start;
+		var i = start;
+		while (i < end) {
+			var bestLen = 0;
+			var bestDist = 0;
+			if (i + 2 < end) {
+				var cand = head[hashAt(w, i)];
+				var chain = 8;
+				var max = end - i < 2048 ? end - i : 2048;
+				while (cand >= 0 && i - cand <= WINDOW && chain-- > 0) {
+					var l = 0;
+					while (l < max && w.get(cand + l) == w.get(i + l)) l++;
+					if (l > bestLen) {
+						bestLen = l;
+						bestDist = i - cand;
+						if (l == max) break;
+					}
+					var p = prev[cand & WMASK];
+					if (p >= cand) break;
+					cand = p;
+				}
+			}
+			if (bestLen >= 3) {
+				cmds.push(litStart);
+				cmds.push(i - litStart);
+				cmds.push(bestLen);
+				cmds.push(bestDist);
+				matchCount++;
+				var matchEnd = i + bestLen;
+				while (i < matchEnd) {
+					if (i + 2 < end) insertHash(w, i);
+					i++;
+				}
+				litStart = i;
+			} else {
+				if (i + 2 < end) insertHash(w, i);
+				i++;
+			}
+		}
+		if (litStart < end) {
+			cmds.push(litStart);
+			cmds.push(end - litStart);
+			cmds.push(0);
+			cmds.push(0);
+		}
+
+		// Meta-block header: ISLAST=0 (1b), MNIBBLES=0 (2b => 4 nibbles), MLEN-1 (16b).
+		writeBits(out, 0, 1);
+		writeBits(out, 0, 2);
+		writeBits(out, chunkLen - 1, 16);
+
+		if (matchCount == 0 || chunkLen < 8) {
+			// Uncompressed meta-block: ISUNCOMPRESSED=1, zero-pad to byte boundary, raw bytes.
+			writeBits(out, 1, 1);
+			if (bitCount > 0) {
+				out.addByte(acc & 0xFF);
+				acc = 0;
+				bitCount = 0;
+			}
+			out.addBytes(w, start, chunkLen);
+			return;
+		}
+
+		// Compressed meta-block: ISUNCOMPRESSED=0, 1 block type per category, NPOSTFIX=0, NDIRECT=0,
+		// literal context mode 0 (LSB6), 1 literal tree, 1 distance tree.
+		writeBits(out, 0, 1);
+		writeBits(out, 0, 3);
+		writeBits(out, 0, 6);
+		writeBits(out, 0, 4);
+
+		var litFreq = new Vector<Int>(256, 0);
+		var cmdFreq = new Vector<Int>(704, 0);
+		var distFreq = new Vector<Int>(64, 0);
+
+		var nCmds = cmds.length >> 2;
+		var cmdSyms = new Vector<Int>(nCmds);
+		var insCodes = new Vector<Int>(nCmds);
+		var copyCodes = new Vector<Int>(nCmds);
+		var distSyms = new Vector<Int>(nCmds);
+		var distNbits = new Vector<Int>(nCmds);
+		var distExtras = new Vector<Int>(nCmds);
+
+		for (c in 0...nCmds) {
+			var ls = cmds[c << 2];
+			var ll = cmds[(c << 2) + 1];
+			var cl = cmds[(c << 2) + 2];
+			var cd = cmds[(c << 2) + 3];
+			for (k in ls...ls + ll) litFreq[w.get(k)]++;
+			var ic = brotliInsertCode(ll);
+			var cc = cl > 0 ? brotliCopyCode(cl) : 0;
+			var cell = Compression.BROTLI_CELL_GRID[(ic >> 3) * 3 + (cc >> 3)];
+			var sym = (cell << 6) | ((ic & 7) << 3) | (cc & 7);
+			insCodes[c] = ic;
+			copyCodes[c] = cc;
+			cmdSyms[c] = sym;
+			cmdFreq[sym]++;
+			if (cl > 0) {
+				var dcode = cd + 3;
+				var nb = 1;
+				while ((1 << (nb + 2)) <= dcode) nb++;
+				var bit = (dcode >> nb) & 1;
+				var dsym = 16 + (((nb - 1) << 1) | bit);
+				distSyms[c] = dsym;
+				distNbits[c] = nb;
+				distExtras[c] = dcode - ((2 + bit) << nb);
+				distFreq[dsym]++;
+			}
+		}
+
+		var litTree = writeBrotliTree(out, litFreq, 256);
+		var cmdTree = writeBrotliTree(out, cmdFreq, 704);
+		var distTree = writeBrotliTree(out, distFreq, 64);
+
+		for (c in 0...nCmds) {
+			var ls = cmds[c << 2];
+			var ll = cmds[(c << 2) + 1];
+			var cl = cmds[(c << 2) + 2];
+			var sym = cmdSyms[c];
+			if (cmdTree.lens[sym] > 0) writeBits(out, cmdTree.codes[sym], cmdTree.lens[sym]);
+			var ic = insCodes[c];
+			var ie = Compression.BROTLI_INSERT_EXTRA[ic];
+			if (ie > 0) writeBitsWide(out, ll - Compression.BROTLI_INSERT_BASE[ic], ie);
+			var cc = copyCodes[c];
+			var ce = Compression.BROTLI_COPY_EXTRA[cc];
+			if (ce > 0) writeBitsWide(out, cl - Compression.BROTLI_COPY_BASE[cc], ce);
+			for (k in ls...ls + ll) {
+				var b = w.get(k);
+				if (litTree.lens[b] > 0) writeBits(out, litTree.codes[b], litTree.lens[b]);
+			}
+			if (cl > 0) {
+				var dsym = distSyms[c];
+				if (distTree.lens[dsym] > 0) writeBits(out, distTree.codes[dsym], distTree.lens[dsym]);
+				if (distNbits[c] > 0) writeBitsWide(out, distExtras[c], distNbits[c]);
+			}
+		}
 	}
 }
 
@@ -515,6 +961,8 @@ class Decompressor {
 	static inline var S_GZIP_TRAILER = 20;
 	static inline var S_DONE = 21;
 	static inline var S_ERROR = 22;
+	static inline var S_BROTLI = 23;
+	static inline var BROTLI_BUDGET = 64 * 1024 * 1024;
 
 	static final CL_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
 
@@ -582,12 +1030,17 @@ class Decompressor {
 	var adlerB:Int = 0;
 	var totalOut:Int = 0;
 
+	// Brotli stream accumulator
+	var brotliAcc:Null<Bytes> = null;
+	var brotliLen:Int = 0;
+
 	public function new(format:CompressionFormat) {
 		this.format = format;
 		this.state = switch format {
 			case Gzip: S_GZIP_HEADER;
 			case Deflate: S_ZLIB_HEADER;
 			case DeflateRaw: S_BLOCK_HEADER;
+			case Brotli: S_BROTLI;
 		};
 	}
 
@@ -610,7 +1063,7 @@ class Decompressor {
 				if (adlerA >= 65521) adlerA -= 65521;
 				adlerB += adlerA;
 				if (adlerB >= 65521) adlerB -= 65521;
-			case DeflateRaw:
+			case DeflateRaw | Brotli:
 		}
 	}
 
@@ -669,6 +1122,7 @@ class Decompressor {
 		if (state == S_ERROR) throw new CompressionError("Decompressor is in an error state");
 		if (length < 0) length = data.length - offset;
 		if (length <= 0) return Bytes.alloc(0);
+		if (format == Brotli) return writeBrotli(data, offset, length);
 
 		var out = new BytesBuffer();
 		var pos = offset;
@@ -1005,9 +1459,182 @@ class Decompressor {
 
 	public function finish():Bytes {
 		if (state == S_ERROR) throw new CompressionError("Decompressor is in an error state");
+		if (format == Brotli) return finishBrotli();
 		if (state != S_DONE) fail("Unexpected end of compressed stream");
 		if (bitCount >= 8) fail("Trailing data after end of compressed stream");
 		return Bytes.alloc(0);
+	}
+
+	function writeBrotli(data:Bytes, offset:Int, length:Int):Bytes {
+		if (state == S_DONE) fail("Trailing data after end of compressed stream");
+		appendBrotli(data, offset, length);
+		if (brotliLen <= 65536) {
+			var slice = brotliAcc.sub(0, brotliLen);
+			try {
+				var decoded = decodeBrotliBytes(slice);
+				state = S_DONE;
+				brotliAcc = null;
+				brotliLen = 0;
+				return decoded;
+			} catch (e:Dynamic) {
+				var msg = Std.string(e);
+				if (msg.indexOf("data after the stream") >= 0) {
+					var prefix = findBrotliPrefixOutput(slice);
+					if (prefix != null && prefix.length > 0) pendingOutput = prefix;
+					brotliAcc = null;
+					brotliLen = 0;
+					fail("Trailing data after end of compressed stream");
+				}
+			}
+		}
+		return Bytes.alloc(0);
+	}
+
+	function finishBrotli():Bytes {
+		if (state == S_DONE) return Bytes.alloc(0);
+		if (brotliAcc == null || brotliLen == 0) fail("Unexpected end of compressed stream");
+		var slice = brotliAcc.sub(0, brotliLen);
+		brotliAcc = null;
+		brotliLen = 0;
+		try {
+			var decoded = decodeBrotliBytes(slice);
+			state = S_DONE;
+			return decoded;
+		} catch (e:Dynamic) {
+			var msg = Std.string(e);
+			if (msg.indexOf("data after the stream") >= 0) {
+				var prefix = findBrotliPrefixOutput(slice);
+				if (prefix != null && prefix.length > 0) pendingOutput = prefix;
+				fail("Trailing data after end of compressed stream");
+			}
+			return fail(msg);
+		}
+	}
+
+	function appendBrotli(data:Bytes, offset:Int, length:Int):Void {
+		var need = brotliLen + length;
+		if (brotliAcc == null) {
+			var cap = need < 256 ? 256 : need;
+			brotliAcc = Bytes.alloc(cap);
+		} else if (need > brotliAcc.length) {
+			var cap = brotliAcc.length * 2;
+			if (cap < need) cap = need;
+			var grown = Bytes.alloc(cap);
+			if (brotliLen > 0) grown.blit(0, brotliAcc, 0, brotliLen);
+			brotliAcc = grown;
+		}
+		brotliAcc.blit(brotliLen, data, offset, length);
+		brotliLen = need;
+	}
+
+	static function findBrotliPrefixOutput(raw:Bytes):Null<Bytes> {
+		var lo = 1;
+		var hi = raw.length - 1;
+		while (lo <= hi) {
+			var mid = (lo + hi) >> 1;
+			try {
+				return decodeBrotliBytes(raw.sub(0, mid));
+			} catch (e:Dynamic) {
+				if (Std.string(e).indexOf("data after the stream") >= 0) hi = mid - 1 else lo = mid + 1;
+			}
+		}
+		return null;
+	}
+
+	static function decodeBrotliBytes(raw:Bytes):Bytes {
+		if (raw.length >= 2 && raw.get(0) == 0x11) {
+			var lgwin = raw.get(1) & 0x3F;
+			if (lgwin >= 10 && lgwin <= 30) return decodeBrotliLargeWindow(raw);
+		}
+		return helder.core.compress.Brotli.all(raw, BROTLI_BUDGET);
+	}
+
+	static function decodeBrotliLargeWindow(raw:Bytes):Bytes {
+		var end = raw.length;
+		var next = 0;
+		var bits = 0;
+		var count = 0;
+		var past = 0;
+		inline function fill(n:Int):Void {
+			while (count < n) {
+				var b = if (next < end) raw.get(next++) else {
+					if (++past > 8) throw "Brotli: the stream is cut";
+					0;
+				};
+				bits |= b << count;
+				count += 8;
+			}
+		}
+		inline function read(n:Int):Int {
+			fill(n);
+			var v = bits & ((1 << n) - 1);
+			bits >>>= n;
+			count -= n;
+			return v;
+		}
+		inline function align():Void {
+			if (read(count & 7) != 0) throw "Brotli: padding is not zero";
+		}
+		// Large-window header: 1, 000, 001 (7b) + 0 (1b) + lgwin (6b) = 14 bits.
+		read(14);
+		var out = new BytesBuffer();
+		var outLen = 0;
+		while (true) {
+			var isLast = read(1) == 1;
+			if (isLast && read(1) == 1) break;
+			var nibbles = read(2);
+			if (nibbles == 3) {
+				if (read(1) != 0) throw "Brotli: a reserved bit is set";
+				var n = read(2);
+				var skip = 0;
+				for (i in 0...n) {
+					var b = read(8);
+					if (i == n - 1 && n > 1 && b == 0) throw "Brotli: a metadata length's last byte is zero";
+					skip |= b << (8 * i);
+				}
+				align();
+				var totalSkip = n > 0 ? skip + 1 : 0;
+				while (totalSkip > 0 && count >= 8) {
+					read(8);
+					totalSkip--;
+				}
+				if (next + totalSkip > end) throw "Brotli: the stream is cut";
+				next += totalSkip;
+				if (isLast) break;
+				continue;
+			}
+			nibbles += 4;
+			var length = 0;
+			for (i in 0...nibbles) {
+				var v = read(4);
+				if (i == nibbles - 1 && nibbles > 4 && v == 0) throw "Brotli: a length's last nibble is zero";
+				length |= v << (4 * i);
+			}
+			length++;
+			if (!isLast && read(1) == 1) {
+				align();
+				if (outLen + length > BROTLI_BUDGET) throw "Brotli: output exceeds budget";
+				var rem = length;
+				while (rem > 0 && count >= 8) {
+					out.addByte(read(8));
+					outLen++;
+					rem--;
+				}
+				if (next + rem > end) throw "Brotli: the stream is cut";
+				if (rem > 0) {
+					out.addBytes(raw, next, rem);
+					next += rem;
+					outLen += rem;
+				}
+				continue;
+			}
+			throw "Brotli: unsupported large-window compressed meta-block";
+		}
+		align();
+		var left = end - next + (count >> 3) - past;
+		if (left < 0) throw "Brotli: the stream is cut";
+		if (left > 0) throw "Brotli: data after the stream";
+		return out.getBytes();
 	}
 
 	function nextGzipHeaderState(after:Int):Int {
@@ -1025,7 +1652,7 @@ class Decompressor {
 		return switch format {
 			case Gzip: S_GZIP_TRAILER;
 			case Deflate: S_ZLIB_TRAILER;
-			case DeflateRaw: S_DONE;
+			case DeflateRaw | Brotli: S_DONE;
 		};
 	}
 }

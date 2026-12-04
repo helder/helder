@@ -25,7 +25,7 @@ import helder.core.url.Url;
 import helder.web.encoding.TextDecoder;
 import helder.web.file.ObjectUrl;
 
-private typedef FetchScriptResult = {
+typedef FetchScriptResult = {
 	var source:Null<String>;
 	var finalUrl:String;
 	var failed:Bool;
@@ -91,7 +91,34 @@ class DedicatedWorkerScope extends WorkerScope {
 		if (owner != null) owner.closeFromWorker();
 }
 
-// A script-driven Web Worker (HTML 10.2.5): exposes `id`, `name` and
+// SharedWorkerGlobalScope (HTML 10.2.3): its name, close and onconnect handler.
+class SharedWorkerScope extends WorkerScope {
+	public final name:String;
+
+	@:noCompletion public function new(owner:ScriptWorker) {
+		super();
+		this.owner = owner;
+		this.name = owner.name;
+	}
+
+	@:noCompletion public function closeNow():Void
+		if (owner != null) owner.closeFromWorker();
+}
+
+// Client-side SharedWorker handle (HTML 10.2.6): exposes `port` and `onerror`.
+class SharedWorkerHandle extends EventTarget {
+	@:noCompletion public final port:Messages.Port;
+	@:noCompletion public var worker:Null<ScriptWorker> = null;
+	@:noCompletion public final parentWorker:Null<ScriptWorker>;
+
+	@:noCompletion public function new(?parentWorker:ScriptWorker) {
+		super();
+		this.port = new Messages.Port();
+		this.parentWorker = parentWorker;
+	}
+}
+
+// A script-driven Web Worker (HTML 10.2.5 & 10.2.6): exposes `id`, `name` and
 // `terminate()` via WebBind, reuses Messages.Channel / MessagePort /
 // MessageEvent and Globals.cloneForMessage for messaging, and executes
 // classic or module scripts inside an isolated Run.Realm.
@@ -105,15 +132,20 @@ class ScriptWorker extends EventTarget {
 	@:noCompletion public var url(default, null):String;
 	@:noCompletion public final type:String;
 	@:noCompletion public final credentials:String;
+	@:noCompletion public final isShared:Bool;
+	@:noCompletion public final extendedLifetime:Bool;
+	@:noCompletion public var loaded(default, null):Bool = false;
 	@:noCompletion public var originStr(default, null):String;
 	@:noCompletion public var isSecure(default, null):Bool;
 	@:noCompletion public var terminated(default, null):Bool = false;
 	@:noCompletion public var closing(default, null):Bool = false;
-	@:noCompletion public final channel:Channel;
-	@:noCompletion public final scope:DedicatedWorkerScope;
+	@:noCompletion public final channel:Null<Channel>;
+	@:noCompletion public final scope:WorkerScope;
 	@:noCompletion public final realm:Realm;
 	@:noCompletion public final parentWorker:Null<ScriptWorker>;
 	@:noCompletion public final children:Array<ScriptWorker> = [];
+	@:noCompletion public final sharedHandles:Array<SharedWorkerHandle> = [];
+	@:noCompletion public final pendingConnects:Array<Messages.Port> = [];
 	@:noCompletion public final moduleRegistry:Map<String, Module> = new Map();
 	@:noCompletion public final timers:Array<Dynamic> = [];
 	@:noCompletion public final intervals:Array<Dynamic> = [];
@@ -130,13 +162,16 @@ class ScriptWorker extends EventTarget {
 	@:noCompletion final failOriginOnStart:Bool;
 
 	@:noCompletion public function new(url:String, type:String, name:String, credentials = "same-origin", ?parentWorker:ScriptWorker,
-			prefetchedBlob = false, ?prefetchedSource:String, prefetchedFailed = false, failOriginOnStart = false) {
+			prefetchedBlob = false, ?prefetchedSource:String, prefetchedFailed = false, failOriginOnStart = false,
+			isShared = false, extendedLifetime = false) {
 		super();
 		this.id = Worker.nextId();
 		this.url = url;
 		this.type = type;
 		this.name = name;
 		this.credentials = credentials;
+		this.isShared = isShared;
+		this.extendedLifetime = extendedLifetime;
 		this.parentWorker = parentWorker;
 		this.prefetchedBlob = prefetchedBlob;
 		this.prefetchedSource = prefetchedSource;
@@ -146,54 +181,56 @@ class ScriptWorker extends EventTarget {
 		this.navigatorData = new WorkerNavigatorData();
 		this.originStr = Workers.computeOrigin(url, parentWorker);
 		this.isSecure = Workers.computeSecureContext(url);
-		this.channel = new Channel();
-		this.scope = new DedicatedWorkerScope(this);
-		var globalObj = Workers.createGlobal(this, scope);
+		this.channel = isShared ? null : new Channel();
+		this.scope = isShared ? new SharedWorkerScope(this) : new DedicatedWorkerScope(this);
+		var globalObj = Workers.createGlobal(this, scope, isShared);
 		scope.script = globalObj;
 		this.realm = new Realm(globalObj);
 
-		if (parentWorker != null) parentWorker.children.push(this);
+		if (parentWorker != null && !isShared) parentWorker.children.push(this);
 
-		var runInWorkerRealm = (fn:Void -> Void) -> {
-			if (terminated || closing) return;
-			Run.withRealm(realm, () -> {
-				try fn() catch (err:Dynamic) reportError(err);
-			});
-		};
-		var runInParentRealm = (fn:Void -> Void) -> {
-			if (parentWorker != null) {
-				if (parentWorker.terminated || parentWorker.closing) return;
-				Run.withRealm(parentWorker.realm, () -> {
-					try fn() catch (err:Dynamic) parentWorker.reportError(err);
+		if (!isShared) {
+			var runInWorkerRealm = (fn:Void -> Void) -> {
+				if (terminated || closing) return;
+				Run.withRealm(realm, () -> {
+					try fn() catch (err:Dynamic) reportError(err);
 				});
-			} else {
-				Run.withRealm(null, fn);
-			}
-		};
-
-		// Parent-facing port delivers messages onto this Worker target in the parent realm.
-		channel.port1.onDeliver = (e:MessageEvent) -> {
-			if (terminated) return;
-			if (parentWorker != null) {
-				Messages.bindPortsOwner(e.ports, (fn:Void -> Void) -> {
+			};
+			var runInParentRealm = (fn:Void -> Void) -> {
+				if (parentWorker != null) {
 					if (parentWorker.terminated || parentWorker.closing) return;
 					Run.withRealm(parentWorker.realm, () -> {
 						try fn() catch (err:Dynamic) parentWorker.reportError(err);
 					});
-				}, () -> parentWorker.terminated || parentWorker.closing);
-			} else {
-				Messages.bindPortsOwner(e.ports, null, null);
-			}
-			runInParentRealm(() -> @:privateAccess dispatch(e));
-		};
-		// Worker-facing port delivers messages inside the worker's isolated realm.
-		channel.port2.onDeliver = (e:MessageEvent) -> {
-			if (terminated || closing) return;
-			Messages.bindPortsOwner(e.ports, runInWorkerRealm, () -> terminated || closing);
-			runInWorkerRealm(() -> @:privateAccess scope.dispatch(e));
-		};
-		// Parent port starts enabled immediately; worker port stays queued until startup completes.
-		Messages.start(channel.port1);
+				} else {
+					Run.withRealm(null, fn);
+				}
+			};
+
+			// Parent-facing port delivers messages onto this Worker target in the parent realm.
+			channel.port1.onDeliver = (e:MessageEvent) -> {
+				if (terminated) return;
+				if (parentWorker != null) {
+					Messages.bindPortsOwner(e.ports, (fn:Void -> Void) -> {
+						if (parentWorker.terminated || parentWorker.closing) return;
+						Run.withRealm(parentWorker.realm, () -> {
+							try fn() catch (err:Dynamic) parentWorker.reportError(err);
+						});
+					}, () -> parentWorker.terminated || parentWorker.closing);
+				} else {
+					Messages.bindPortsOwner(e.ports, null, null);
+				}
+				runInParentRealm(() -> @:privateAccess dispatch(e));
+			};
+			// Worker-facing port delivers messages inside the worker's isolated realm.
+			channel.port2.onDeliver = (e:MessageEvent) -> {
+				if (terminated || closing) return;
+				Messages.bindPortsOwner(e.ports, runInWorkerRealm, () -> terminated || closing);
+				runInWorkerRealm(() -> @:privateAccess scope.dispatch(e));
+			};
+			// Parent port starts enabled immediately; worker port stays queued until startup completes.
+			Messages.start(channel.port1);
+		}
 
 		Workers.registerWorker(this);
 		// Start script execution asynchronously (HTML 10.2.5: constructor returns before running script).
@@ -202,6 +239,56 @@ class ScriptWorker extends EventTarget {
 			start();
 			return undef();
 		})]);
+	}
+
+	@:noCompletion public function connectShared(handle:SharedWorkerHandle):Void {
+		handle.worker = this;
+		var insidePort = new Messages.Port();
+		handle.port.other = insidePort;
+		insidePort.other = handle.port;
+		var runInWorkerRealm = (fn:Void -> Void) -> {
+			if (terminated || closing) return;
+			Run.withRealm(realm, () -> {
+				try fn() catch (err:Dynamic) reportError(err);
+			});
+		};
+		insidePort.runInRealm = runInWorkerRealm;
+		insidePort.isOwnerClosed = () -> terminated || closing;
+		if (handle.parentWorker != null) {
+			var pw = handle.parentWorker;
+			handle.port.runInRealm = (fn:Void -> Void) -> {
+				if (pw.terminated || pw.closing) return;
+				Run.withRealm(pw.realm, () -> {
+					try fn() catch (err:Dynamic) pw.reportError(err);
+				});
+			};
+			handle.port.isOwnerClosed = () -> pw.terminated || pw.closing;
+		}
+		sharedHandles.push(handle);
+		if (loaded) {
+			var setImm = Builtins.globals.get("setImmediate");
+			call(setImm, undef(), [Builtins.native("", 0, (_, _, _) -> {
+				dispatchConnect(insidePort);
+				return undef();
+			})]);
+		} else {
+			pendingConnects.push(insidePort);
+		}
+	}
+
+	@:noCompletion function dispatchConnect(insidePort:Messages.Port):Void {
+		if (terminated || closing) return;
+		Run.withRealm(realm, () -> {
+			try {
+				var wrappedPort = wrap(insidePort);
+				var ev = new MessageEvent("connect", "", null, "", "", wrappedPort, [wrappedPort]);
+				ev.isTrusted = true;
+				ev.script = Events.object(ev, proto("MessageEvent"));
+				@:privateAccess scope.dispatch(ev);
+			} catch (err:Dynamic) {
+				reportError(err);
+			}
+		});
 	}
 
 	public function terminate():Void {
@@ -213,9 +300,18 @@ class ScriptWorker extends EventTarget {
 		children.resize(0);
 		for (c in kids) c.terminate();
 		Workers.unregisterWorker(this);
-		channel.port1.held.resize(0);
-		channel.port2.held.resize(0);
-		Messages.close(channel.port1);
+		if (channel != null) {
+			channel.port1.held.resize(0);
+			channel.port2.held.resize(0);
+			Messages.close(channel.port1);
+		}
+		pendingConnects.resize(0);
+		for (h in sharedHandles) {
+			if (h.port.other != null) h.port.other.held.resize(0);
+			h.port.held.resize(0);
+			Messages.close(h.port);
+		}
+		sharedHandles.resize(0);
 		cancelAll(timers, "clearTimeout");
 		cancelAll(intervals, "clearInterval");
 		cancelAll(immediates, "clearImmediate");
@@ -231,7 +327,11 @@ class ScriptWorker extends EventTarget {
 		children.resize(0);
 		for (c in kids) c.terminate();
 		Workers.unregisterWorker(this);
-		channel.port2.held.resize(0);
+		if (channel != null) channel.port2.held.resize(0);
+		pendingConnects.resize(0);
+		for (h in sharedHandles) {
+			if (h.port.other != null) h.port.other.held.resize(0);
+		}
 		cancelAll(timers, "clearTimeout");
 		cancelAll(intervals, "clearInterval");
 		cancelAll(immediates, "clearImmediate");
@@ -271,6 +371,15 @@ class ScriptWorker extends EventTarget {
 			return;
 		}
 		if (StringTools.startsWith(url, "http://") || StringTools.startsWith(url, "https://")) {
+			if (Workers.fetchHttp != null) {
+				var fetched = Workers.fetchHttp(url, false, null);
+				if (fetched == null || fetched.failed || fetched.source == null) {
+					reportLoadError();
+					return;
+				}
+				executeLoaded(fetched.source, fetched.finalUrl);
+				return;
+			}
 			Async.launch(_ -> Workers.fetchHttpScriptCoro(url, false)).onCompletion((fetched, err) -> {
 				if (terminated) return;
 				if (err != null || fetched == null || fetched.failed || fetched.source == null) {
@@ -289,8 +398,21 @@ class ScriptWorker extends EventTarget {
 		executeLoaded(fetched.source, fetched.finalUrl);
 	}
 
+	@:noCompletion function finishLoaded():Void {
+		loaded = true;
+		if (terminated || closing) return;
+		if (isShared) {
+			var list = pendingConnects.copy();
+			pendingConnects.resize(0);
+			for (p in list) dispatchConnect(p);
+		} else if (channel != null) {
+			Messages.start(channel.port2);
+		}
+	}
+
 	@:noCompletion function executeLoaded(src:String, finalUrl:String):Void {
 		if (terminated) return;
+		Workers.ensureDynamicImportHook();
 		if (finalUrl != url) {
 			url = finalUrl;
 			locationData.setUrl(finalUrl);
@@ -327,6 +449,9 @@ class ScriptWorker extends EventTarget {
 			});
 		} catch (err:Dynamic) {
 			reportError(err);
+			// HTML 10.2.6: a runtime error during initial evaluation of a shared worker
+			// is NOT a parse error — connect events are still dispatched once script runs.
+			if (isShared && !terminated && !closing) finishLoaded();
 			return;
 		}
 		if (parseFailed) {
@@ -336,22 +461,31 @@ class ScriptWorker extends EventTarget {
 		if (terminated) return;
 		if (asyncPromise != null) {
 			var onFulfilled = Builtins.nativeFunction("", 1, (_, _, _) -> {
-				if (!terminated && !closing) Messages.start(channel.port2);
+				finishLoaded();
 				return undef();
 			});
 			var onRejected = Builtins.nativeFunction("", 1, (_, a, _) -> {
-				if (!terminated) reportError(arg(a, 0));
+				if (!terminated) {
+					reportError(arg(a, 0));
+					if (isShared && !terminated && !closing) finishLoaded();
+				}
 				return undef();
 			});
 			callNamed(asyncPromise, "then", [onFulfilled, onRejected]);
 		} else if (!closing) {
-			Messages.start(channel.port2);
+			finishLoaded();
 		}
 	}
 
-	// HTML 10.2.5: script fetch/network/MIME/parse failure fires a simple non-cancelable Event("error") at Worker.
+	// HTML 10.2.5 & 10.2.6: script fetch/network/MIME/parse failure fires a simple non-cancelable Event("error").
 	@:noCompletion public function reportLoadError():Void {
 		if (terminated) return;
+		if (isShared) {
+			var handles = sharedHandles.copy();
+			for (h in handles) Workers.fireSharedHandleError(h);
+			terminate();
+			return;
+		}
 		var dispatchInParent = () -> {
 			var ev = new Event("error", {bubbles: false, cancelable: false});
 			ev.isTrusted = true;
@@ -402,19 +536,20 @@ class ScriptWorker extends EventTarget {
 				} catch (nested:Dynamic) {
 					// Report nested error directly to parent without re-entering scope.onerror.
 					notCanceled = true;
-					propagateErrorToParent(formatErrorMessage(Std.isOfType(nested, DOMException) ? wrap(nested) : nested), nested);
+					if (!isShared)
+						propagateErrorToParent(formatErrorMessage(Std.isOfType(nested, DOMException) ? wrap(nested) : nested), nested);
 				}
 			});
 			reportingError = false;
 		}
-		if (!notCanceled || terminated) return;
+		if (!notCanceled || terminated || isShared) return;
 
 		// 2. Propagate cancelable ErrorEvent (with error = null per HTML 10.2.5) to parent Worker.
 		propagateErrorToParent(msg, jsErr);
 	}
 
 	@:noCompletion function propagateErrorToParent(msg:String, jsErr:Dynamic):Void {
-		if (terminated) return;
+		if (terminated || isShared) return;
 		if (parentWorker != null) {
 			if (parentWorker.terminated || parentWorker.closing) return;
 			Run.withRealm(parentWorker.realm, () -> {
@@ -444,18 +579,24 @@ class ScriptWorker extends EventTarget {
 	}
 }
 
-// Worker, WorkerGlobalScope, DedicatedWorkerGlobalScope, WorkerLocation, and
-// WorkerNavigator as a script sees them (HTML 10.1 & 10.2).
+// Worker, SharedWorker, WorkerGlobalScope, DedicatedWorkerGlobalScope,
+// SharedWorkerGlobalScope, WorkerLocation, and WorkerNavigator (HTML 10.1 & 10.2).
 @:access(helder.js.Builtins)
 @:access(helder.js.Objects)
 @:access(helder.js.dom.ScriptWorker)
+@:access(helder.engine.dom.Event)
+@:access(helder.engine.dom.EventTarget)
 class Workers {
 	// Optional script source resolver for Worker URLs and importScripts (e.g. a host or test loader).
 	public static var fetch:Null<String->Null<String>> = null;
+	// Optional HTTP script resolver that returns full status/redirect/MIME-checked FetchScriptResult.
+	public static var fetchHttp:Null<(url:String, isImportScripts:Bool, corsOrigin:Null<String>) -> Null<FetchScriptResult>> = null;
 
 	static var ready = false;
 	static var ctorDepth = 0;
 	static final liveWorkers:Array<ScriptWorker> = [];
+	static final liveSharedWorkers:Array<ScriptWorker> = [];
+	static var wrappedDynamicImport:Null<(Dynamic, Null<String>) -> Dynamic> = null;
 
 	// Currently active (non-terminated) script workers (each exposes `id`, `name`, `url`).
 	public static function active():Array<ScriptWorker>
@@ -463,10 +604,55 @@ class Workers {
 
 	@:noCompletion public static function registerWorker(w:ScriptWorker):Void {
 		if (liveWorkers.indexOf(w) < 0) liveWorkers.push(w);
+		if (w.isShared && liveSharedWorkers.indexOf(w) < 0) liveSharedWorkers.push(w);
 	}
 
 	@:noCompletion public static function unregisterWorker(w:ScriptWorker):Void {
 		liveWorkers.remove(w);
+		if (w.isShared) liveSharedWorkers.remove(w);
+	}
+
+	@:noCompletion public static function ensureDynamicImportHook():Void {
+		var cur = Run.dynamicImport;
+		if (cur == null || cur == wrappedDynamicImport) return;
+		var prev = cur;
+		var hook = (spec:Dynamic, referrer:Null<String>) -> {
+			var w = currentWorker();
+			if (w == null) return prev(spec, referrer);
+			var ref = (referrer != null && referrer != "") ? referrer : w.url;
+			var loader = (u:String) -> Workers.loadSource(u, ref, w.originStr);
+			return Modules.withRegistry(w.moduleRegistry, loader, () -> prev(spec, ref));
+		};
+		wrappedDynamicImport = hook;
+		Run.dynamicImport = hook;
+	}
+
+	@:noCompletion public static function fireSharedHandleError(h:SharedWorkerHandle):Void {
+		var dispatchEv = () -> {
+			var ev = new Event("error", {bubbles: false, cancelable: false});
+			ev.isTrusted = true;
+			ev.script = Events.object(ev, proto("Event"));
+			@:privateAccess h.dispatch(ev);
+		};
+		if (h.parentWorker != null) {
+			var pw = h.parentWorker;
+			if (!pw.terminated && !pw.closing) {
+				Run.withRealm(pw.realm, () -> {
+					try dispatchEv() catch (err:Dynamic) pw.reportError(err);
+				});
+			}
+		} else {
+			Run.withRealm(null, dispatchEv);
+		}
+	}
+
+	static function findMatchingSharedWorker(origin:String, resolvedUrl:String, name:String):Null<ScriptWorker> {
+		if (origin == "null" || StringTools.startsWith(resolvedUrl, "data:")) return null;
+		for (sw in liveSharedWorkers) {
+			if (!sw.terminated && !sw.closing && sw.originStr == origin && sw.url == resolvedUrl && sw.name == name)
+				return sw;
+		}
+		return null;
 	}
 
 	// Install the worker group and its dependencies (called by Seed.libInstallDomWorker or Haxe hosts).
@@ -629,17 +815,24 @@ class Workers {
 		var dwgs = WebBind.iface("DedicatedWorkerGlobalScope", "WorkerGlobalScope", DedicatedWorkerScope);
 		op(dwgs, "postMessage", 1, (t, a) -> {
 			if (a.length < 1) return error("TypeError", "Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': 1 argument required, but only 0 present.");
-			var sc = scopeOf(t);
+			var sc = dedicatedScopeOf(t);
 			var owner = sc.owner;
-			if (owner != null && !owner.terminated) Messages.post(owner.channel.port2, a[0], arg(a, 1));
+			if (owner != null && !owner.terminated && owner.channel != null) Messages.post(owner.channel.port2, a[0], arg(a, 1));
 			return undef();
 		});
 		op(dwgs, "close", 0, (t, _) -> {
-			scopeOf(t).closeNow();
+			dedicatedScopeOf(t).closeNow();
 			return undef();
 		});
 		Events.handler(dwgs, "onmessage", "message");
 		Events.handler(dwgs, "onmessageerror", "messageerror");
+
+		var swgs = WebBind.iface("SharedWorkerGlobalScope", "WorkerGlobalScope", SharedWorkerScope);
+		op(swgs, "close", 0, (t, _) -> {
+			sharedScopeOf(t).closeNow();
+			return undef();
+		});
+		Events.handler(swgs, "onconnect", "connect");
 
 		var wp = iface("Worker", "EventTarget", 1, (a, nt) -> {
 			if (a.length < 1) return error("TypeError", "Failed to construct 'Worker': 1 argument required, but only 0 present.");
@@ -671,23 +864,7 @@ class Workers {
 					throw new DOMException("Failed to construct 'Worker': Failed to parse URL '" + rawUrl + "'.", "SyntaxError");
 				}
 
-				// HTML 10.2.5: Same-origin & scheme checks happen asynchronously during fetch,
-				// dispatching a plain Event("error") on Worker rather than throwing synchronously.
-				var failOriginOnStart = false;
-				if (!StringTools.startsWith(resolvedUrl, "data:") && !StringTools.startsWith(resolvedUrl, "blob:")) {
-					var targetParsed = Url.parse(resolvedUrl);
-					if (targetParsed != null && targetParsed.scheme != "http" && targetParsed.scheme != "https" && targetParsed.scheme != "file") {
-						failOriginOnStart = true;
-					} else if (baseUrl != null && baseUrl != "") {
-						var baseParsed = Url.parse(baseUrl);
-						if (baseParsed != null && (baseParsed.scheme == "http" || baseParsed.scheme == "https") && targetParsed != null) {
-							var baseOrigin = baseParsed.origin();
-							var targetOrigin = targetParsed.origin();
-							if (baseOrigin != "null" && targetOrigin != baseOrigin)
-								failOriginOnStart = true;
-						}
-					}
-				}
+				var failOriginOnStart = shouldFailOrigin(resolvedUrl, baseUrl);
 
 				// Snapshot blob: URLs synchronously so immediate URL.revokeObjectURL() still works.
 				var prefetchedBlob = false;
@@ -715,17 +892,131 @@ class Workers {
 		op(wp, "postMessage", 1, (t, a) -> {
 			if (a.length < 1) return error("TypeError", "Failed to execute 'postMessage' on 'Worker': 1 argument required, but only 0 present.");
 			var w = self(t, ScriptWorker);
-			Messages.post(w.channel.port1, a[0], arg(a, 1));
+			if (w.channel != null) Messages.post(w.channel.port1, a[0], arg(a, 1));
 			return undef();
 		});
 		Events.handler(wp, "onmessage", "message");
 		Events.handler(wp, "onerror", "error");
 		Events.handler(wp, "onmessageerror", "messageerror");
 
+		// SharedWorker (HTML 10.2.6)
+		var swp = iface("SharedWorker", "EventTarget", 1, (a, nt) -> {
+			if (a.length < 1) return error("TypeError", "Failed to construct 'SharedWorker': 1 argument required, but only 0 present.");
+			if (ctorDepth >= 64) return error("RangeError", "Maximum call stack size exceeded");
+			ctorDepth++;
+			try {
+				var rawUrl = str(a[0]);
+				var opt = arg(a, 1);
+				var type = "classic";
+				var credentials = "same-origin";
+				var name = "";
+				var extendedLifetime = false;
+				if (!absent(opt) && opt != null) {
+					if (isObject(opt)) {
+						var typeVal = member(opt, "type");
+						if (!absent(typeVal)) type = str(typeVal);
+						if (type != "classic" && type != "module") {
+							ctorDepth--;
+							return error("TypeError", "Failed to construct 'SharedWorker': The provided value '" + type + "' is not a valid enum value of type WorkerType.");
+						}
+						var credVal = member(opt, "credentials");
+						if (!absent(credVal)) credentials = str(credVal);
+						if (credentials != "omit" && credentials != "same-origin" && credentials != "include") {
+							ctorDepth--;
+							return error("TypeError", "Failed to construct 'SharedWorker': The provided value '" + credentials + "' is not a valid enum value of type RequestCredentials.");
+						}
+						var nameVal = member(opt, "name");
+						if (!absent(nameVal)) name = str(nameVal);
+						var extVal = member(opt, "extendedLifetime");
+						if (!absent(extVal)) extendedLifetime = bool(extVal);
+					} else {
+						name = str(opt);
+					}
+				}
+
+				var parent = currentWorker();
+				var baseUrl = parent != null ? parent.url : currentBaseUrl();
+				var resolvedUrl = parseWorkerUrl(rawUrl, baseUrl);
+				if (resolvedUrl == null) {
+					ctorDepth--;
+					throw new DOMException("Failed to construct 'SharedWorker': Failed to parse URL '" + rawUrl + "'.", "SyntaxError");
+				}
+
+				var failOriginOnStart = shouldFailOrigin(resolvedUrl, baseUrl);
+				var handle = new SharedWorkerHandle(parent);
+				var jsHandle = handle.script = new JsDom(protoFor(nt, "SharedWorker"), handle);
+
+				if (failOriginOnStart) {
+					var setImm = Builtins.globals.get("setImmediate");
+					call(setImm, undef(), [Builtins.native("", 0, (_, _, _) -> {
+						fireSharedHandleError(handle);
+						return undef();
+					})]);
+				} else {
+					var workerOrigin = computeOrigin(resolvedUrl, parent);
+					var existing = findMatchingSharedWorker(workerOrigin, resolvedUrl, name);
+					if (existing != null) {
+						if (existing.type != type || existing.credentials != credentials || existing.extendedLifetime != extendedLifetime) {
+							var setImm = Builtins.globals.get("setImmediate");
+							call(setImm, undef(), [Builtins.native("", 0, (_, _, _) -> {
+								fireSharedHandleError(handle);
+								return undef();
+							})]);
+						} else {
+							existing.connectShared(handle);
+						}
+					} else {
+						var prefetchedBlob = false;
+						var prefetchedSource:Null<String> = null;
+						var prefetchedFailed = false;
+						if (StringTools.startsWith(resolvedUrl, "blob:")) {
+							prefetchedBlob = true;
+							var blob = ObjectUrl.resolve(resolvedUrl);
+							if (blob != null) {
+								prefetchedSource = decodeScriptBytes(blob.data, null);
+							} else {
+								prefetchedFailed = true;
+							}
+						}
+						var sw = new ScriptWorker(resolvedUrl, type, name, credentials, parent, prefetchedBlob, prefetchedSource, prefetchedFailed, false, true, extendedLifetime);
+						sw.connectShared(handle);
+					}
+				}
+				ctorDepth--;
+				return jsHandle;
+			} catch (e:Dynamic) {
+				ctorDepth--;
+				throw e;
+			}
+		});
+		attr(swp, "port", t -> wrap(self(t, SharedWorkerHandle).port));
+		Events.handler(swp, "onerror", "error");
+
+		ensureDynamicImportHook();
+
 		Dom.register((x:Dynamic) -> if (Std.isOfType(x, ScriptWorker)) {
 			var w:ScriptWorker = cast x;
 			w.script ?? (w.script = new JsDom(wp, w));
+		} else if (Std.isOfType(x, SharedWorkerHandle)) {
+			var h:SharedWorkerHandle = cast x;
+			h.script ?? (h.script = new JsDom(swp, h));
 		} else null);
+	}
+
+	static function shouldFailOrigin(resolvedUrl:String, baseUrl:Null<String>):Bool {
+		if (StringTools.startsWith(resolvedUrl, "data:") || StringTools.startsWith(resolvedUrl, "blob:")) return false;
+		var targetParsed = Url.parse(resolvedUrl);
+		if (targetParsed != null && targetParsed.scheme != "http" && targetParsed.scheme != "https" && targetParsed.scheme != "file")
+			return true;
+		if (baseUrl != null && baseUrl != "") {
+			var baseParsed = Url.parse(baseUrl);
+			if (baseParsed != null && (baseParsed.scheme == "http" || baseParsed.scheme == "https") && targetParsed != null) {
+				var baseOrigin = baseParsed.origin();
+				var targetOrigin = targetParsed.origin();
+				if (baseOrigin != "null" && targetOrigin != baseOrigin) return true;
+			}
+		}
+		return false;
 	}
 
 	static function installWorkerOnError(wgs:JsObject):Void {
@@ -817,12 +1108,28 @@ class Workers {
 		return base ?? docUrl;
 	}
 
-	static function scopeOf(t:Dynamic):DedicatedWorkerScope {
+	static function scopeOf(t:Dynamic):WorkerScope {
+		if (same(t, undef()) || t == null) {
+			var r = Run.currentRealm;
+			if (r != null) return self(r.global, WorkerScope);
+		}
+		return self(t, WorkerScope);
+	}
+
+	static function dedicatedScopeOf(t:Dynamic):DedicatedWorkerScope {
 		if (same(t, undef()) || t == null) {
 			var r = Run.currentRealm;
 			if (r != null) return self(r.global, DedicatedWorkerScope);
 		}
 		return self(t, DedicatedWorkerScope);
+	}
+
+	static function sharedScopeOf(t:Dynamic):SharedWorkerScope {
+		if (same(t, undef()) || t == null) {
+			var r = Run.currentRealm;
+			if (r != null) return self(r.global, SharedWorkerScope);
+		}
+		return self(t, SharedWorkerScope);
 	}
 
 	@:noCompletion public static function computeOrigin(url:String, ?parent:ScriptWorker):String {
@@ -844,12 +1151,14 @@ class Workers {
 		return h == "localhost" || h == "127.0.0.1" || h == "[::1]" || StringTools.endsWith(h, ".localhost");
 	}
 
-	// Build an isolated DedicatedWorkerGlobalScope global object: standard JS and
-	// worker-safe Web APIs without Window/Document DOM interfaces.
-	@:noCompletion public static function createGlobal(w:ScriptWorker, scope:DedicatedWorkerScope):JsDom {
-		var g = new JsDom(proto("DedicatedWorkerGlobalScope"), scope);
+	// Build an isolated DedicatedWorkerGlobalScope / SharedWorkerGlobalScope global object:
+	// standard JS and worker-safe Web APIs without Window/Document DOM interfaces.
+	@:noCompletion public static function createGlobal(w:ScriptWorker, scope:WorkerScope, isShared = false):JsDom {
+		var g = new JsDom(proto(isShared ? "SharedWorkerGlobalScope" : "DedicatedWorkerGlobalScope"), scope);
 		for (k => v in Builtins.globals) {
 			if (isWindowOnly(k)) continue;
+			if (isShared && k == "DedicatedWorkerGlobalScope") continue;
+			if (!isShared && k == "SharedWorkerGlobalScope") continue;
 			g.setOwn(k, v, Attr.HIDDEN);
 		}
 		g.setOwn("undefined", undef(), Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
@@ -937,7 +1246,7 @@ class Workers {
 				"cancelAnimationFrame" | "matchMedia" | "getComputedStyle" | "getSelection" | "innerWidth" | "innerHeight" | "devicePixelRatio" |
 				"setTimeout" | "clearTimeout" | "setInterval" | "clearInterval" | "setImmediate" | "clearImmediate" | "DOMMatrix" | "Path2D" |
 				"ImageData" | "CanvasGradient" | "CanvasPattern" | "TextMetrics" | "CanvasRenderingContext2D" | "clipboard" | "ClipboardItem" |
-				"ClipboardEvent" | "DataTransfer":
+				"ClipboardEvent" | "DataTransfer" | "SharedWorker":
 				true;
 			case _:
 				false;
@@ -994,7 +1303,7 @@ class Workers {
 		return dir == "" ? haxe.io.Path.normalize(spec) : haxe.io.Path.normalize(haxe.io.Path.join([dir, spec]));
 	}
 
-	static function isJavaScriptMimeType(rawContentType:Null<String>):Bool {
+	@:noCompletion public static function isJavaScriptMimeType(rawContentType:Null<String>):Bool {
 		if (rawContentType == null) return false;
 		var semi = rawContentType.indexOf(";");
 		var essence = StringTools.trim(semi >= 0 ? rawContentType.substr(0, semi) : rawContentType).toLowerCase();
@@ -1026,7 +1335,7 @@ class Workers {
 		return null;
 	}
 
-	static function decodeScriptBytes(bytes:Bytes, ?charset:Null<String>):String {
+	@:noCompletion public static function decodeScriptBytes(bytes:Bytes, ?charset:Null<String>):String {
 		if (bytes == null || bytes.length == 0) return "";
 		// HTML 10.2.5 / Fetch "UTF-8 decode": worker scripts are always decoded as UTF-8
 		// (stripping a leading UTF-8 BOM only; UTF-16 BOMs and charset params are ignored).
@@ -1047,19 +1356,25 @@ class Workers {
 			var s = fetch(resolved);
 			if (s != null) return {source: s, finalUrl: resolved, failed: false};
 		}
-		if (Modules.fetch != null) {
+		var isHttp = StringTools.startsWith(resolved, "http://") || StringTools.startsWith(resolved, "https://");
+		if (!isHttp && Modules.fetch != null) {
 			var s = Modules.fetch(resolved);
 			if (s != null) return {source: s, finalUrl: resolved, failed: false};
 		}
 		return null;
 	}
 
-	@:noCompletion public static function fetchScript(url:String, isImportScripts:Bool, ?base:String):FetchScriptResult {
+	@:noCompletion public static function fetchScript(url:String, isImportScripts:Bool, ?base:String, ?corsOrigin:Null<String>):FetchScriptResult {
 		var resolved = resolveUrl(url, base);
 		var inlineRes = tryCustomOrInlineScript(resolved);
 		if (inlineRes != null) return inlineRes;
 		if (StringTools.startsWith(resolved, "http://") || StringTools.startsWith(resolved, "https://")) {
-			return fetchHttpScriptSync(resolved, isImportScripts);
+			if (fetchHttp != null) {
+				var r = fetchHttp(resolved, isImportScripts, corsOrigin);
+				if (r != null) return r;
+				return {source: null, finalUrl: resolved, failed: true};
+			}
+			return fetchHttpScriptSync(resolved, isImportScripts, corsOrigin);
 		}
 		#if sys
 		var path = StringTools.startsWith(resolved, "file://") ? StringTools.urlDecode(resolved.substr(7)) : resolved;
@@ -1070,16 +1385,16 @@ class Workers {
 		return {source: null, finalUrl: resolved, failed: true};
 	}
 
-	static function fetchHttpScriptSync(initialUrl:String, isImportScripts:Bool):FetchScriptResult {
+	static function fetchHttpScriptSync(initialUrl:String, isImportScripts:Bool, ?corsOrigin:Null<String>):FetchScriptResult {
 		#if (hxmc.target != "wasm32-wasi")
-		return try Async.run(_ -> fetchHttpScriptCoro(initialUrl, isImportScripts))
+		return try Async.run(_ -> fetchHttpScriptCoro(initialUrl, isImportScripts, corsOrigin))
 			catch (_:Dynamic) {source: null, finalUrl: initialUrl, failed: true};
 		#else
 		return {source: null, finalUrl: initialUrl, failed: true};
 		#end
 	}
 
-	@:noCompletion @:coroutine public static function fetchHttpScriptCoro(initialUrl:String, isImportScripts:Bool):FetchScriptResult {
+	@:noCompletion @:coroutine public static function fetchHttpScriptCoro(initialUrl:String, isImportScripts:Bool, ?corsOrigin:Null<String>):FetchScriptResult {
 		var parsedInit = Url.parse(initialUrl);
 		if (parsedInit == null) return {source: null, finalUrl: initialUrl, failed: true};
 		var initialOrigin = parsedInit.origin();
@@ -1114,6 +1429,22 @@ class Workers {
 			if (status < 200 || status > 299)
 				return {source: null, finalUrl: curUrl, failed: true};
 
+			if (corsOrigin != null) {
+				var curParsed = Url.parse(curUrl);
+				var targetOrigin = curParsed != null ? curParsed.origin() : "null";
+				if (corsOrigin == "null" || targetOrigin != corsOrigin) {
+					var acao:Null<String> = null;
+					for (pair in reply.headerList) {
+						if (pair[0].toLowerCase() == "access-control-allow-origin") {
+							acao = StringTools.trim(pair[1]);
+							break;
+						}
+					}
+					if (acao == null || (acao != "*" && (corsOrigin == "null" || acao != corsOrigin)))
+						return {source: null, finalUrl: curUrl, failed: true};
+				}
+			}
+
 			var contentType:Null<String> = null;
 			for (pair in reply.headerList) {
 				if (pair[0].toLowerCase() == "content-type") {
@@ -1130,8 +1461,8 @@ class Workers {
 	}
 
 	// Load worker source from a data: URL, blob: URL, custom fetch hook, Modules.fetch, HTTP(S), or local file.
-	public static function loadSource(url:String, ?base:String):Null<String> {
-		var r = fetchScript(url, true, base);
+	public static function loadSource(url:String, ?base:String, ?corsOrigin:Null<String>):Null<String> {
+		var r = fetchScript(url, true, base, corsOrigin);
 		return r.failed ? null : r.source;
 	}
 }
