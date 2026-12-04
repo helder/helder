@@ -357,6 +357,12 @@ class Builtins {
 		publish();
 	}
 
+	// ECMA-402 Internationalization API (helder.js.Intl)
+	public static function installIntl() if (once("Intl")) {
+		Intl.setup();
+		publish();
+	}
+
 	// window.location and document.location (helder.js.dom.Locations)
 	public static function installDomLocation() if (once("dom location")) {
 		installDom();
@@ -471,6 +477,7 @@ class Builtins {
 		installNavigator();
 		installStorage();
 		installWebUrl();
+		installIntl();
 	}
 
 	// an installer's new globals, also as globalThis's properties

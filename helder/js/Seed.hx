@@ -320,6 +320,8 @@ class Seed {
 
 	public static function libInstallWebUrl():Void Builtins.installWebUrl();
 
+	public static function libInstallIntl():Void Builtins.installIntl();
+
 	public static function libInstallDomLocation():Void Builtins.installDomLocation();
 
 	public static function libInstallDomCookie():Void Builtins.installDomCookie();
@@ -743,6 +745,7 @@ class Seed {
 		libInstallDomStyle();
 		libInstallDomForms();
 		libInstallWebUrl();
+		libInstallIntl();
 		libInstallDomLocation();
 		libInstallDomCookie();
 		libInstallDomDataset();
