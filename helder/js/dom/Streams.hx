@@ -3148,6 +3148,11 @@ class Streams {
 					if (out.length > 0) transformEnqueue(ctrl, TypedArrays.ofBytes(out));
 					return resolved(undef());
 				} catch (e:CompressionError) {
+					if (decomp.pendingOutput != null && decomp.pendingOutput.length > 0) {
+						var po = decomp.pendingOutput;
+						decomp.pendingOutput = null;
+						transformEnqueue(ctrl, TypedArrays.ofBytes(po));
+					}
 					return rejected(typeErr(e.message));
 				} catch (e:Dynamic) {
 					return rejected(e);

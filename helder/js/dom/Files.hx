@@ -9,6 +9,7 @@ import helder.js.Builtins;
 import helder.js.Lib.*;
 import helder.js.Promises;
 import helder.js.Strings;
+import helder.js.Symbols;
 import helder.js.TypedArrays;
 import helder.js.Values;
 import helder.js.dom.Bind.*;
@@ -21,7 +22,16 @@ import helder.web.file.FileReader;
 import helder.web.file.ObjectUrl;
 import helder.web.xhr.ProgressEvent;
 
-// W3C File API as a script sees it: Blob, File, FileReader, and
+private class FileListData {
+	public final files:Array<File>;
+	public var script:Null<JsDom> = null;
+
+	public function new(files:Array<File>) {
+		this.files = files;
+	}
+}
+
+// W3C File API as a script sees it: Blob, File, FileList, FileReader, and
 // URL.createObjectURL / URL.revokeObjectURL, installed lazily by the "file"
 // group (helder.js.Groups).
 @:access(helder.js.Builtins)
@@ -30,6 +40,8 @@ import helder.web.xhr.ProgressEvent;
 @:access(helder.engine.dom.Event)
 class Files {
 	static final readerBufferCache = new ObjectMap<FileReader, {bytes:Bytes, jsBuf:Dynamic}>();
+	static final dataTransferFiles = new ObjectMap<Dynamic, Array<File>>();
+	static final inputFiles = new ObjectMap<Dynamic, FileListData>();
 
 	@:world.links("file")
 	public static function setup() {
@@ -252,7 +264,125 @@ class Files {
 			}), 0);
 		}
 
+		// FileList (W3C File API §5)
+		var flp = iface("FileList", null, 0, (_, _) -> error("TypeError", "Illegal constructor"));
+		attr(flp, "length", t -> int(self(t, FileListData).files.length));
+		op(flp, "item", 1, (t, a) -> {
+			var fl = self(t, FileListData);
+			if (a.length < 1) return error("TypeError", "Failed to execute 'item' on 'FileList': 1 argument required, but only 0 present.");
+			var i = Std.int(num(a[0]));
+			return i >= 0 && i < fl.files.length ? wrap(fl.files[i]) : null;
+		});
+		flp.setOwn(Symbols.iterator, Builtins.native("values", 0, (t, _, _) -> {
+			var fl = self(t, FileListData);
+			var arr = array([for (f in fl.files) wrap(f)]);
+			var iterFn = get(arr, Symbols.iterator);
+			return call(iterFn, arr, []);
+		}), Attr.HIDDEN);
+
+		attachDomControls();
 		Builtins.publish();
+	}
+
+	static var attachedDataTransfer = false;
+	static var attachedInputElement = false;
+
+	public static function attachDomControls():Void {
+		// Enhance DataTransfer with items (DataTransferItemList) and files (FileList) if installed.
+		if (!attachedDataTransfer && protos.exists("DataTransfer")) {
+			attachedDataTransfer = true;
+			var dtp = proto("DataTransfer");
+			attr(dtp, "files", t -> {
+				if (!Std.isOfType(t, JsDom)) return error("TypeError", "Illegal invocation");
+				var target = (t : JsDom).target;
+				var fs = dataTransferFiles.get(target);
+				return wrapFileList(new FileListData(fs != null ? fs.copy() : []));
+			});
+			attr(dtp, "items", t -> {
+				if (!Std.isOfType(t, JsDom)) return error("TypeError", "Illegal invocation");
+				var target = (t : JsDom).target;
+				var listObj = new JsObject(Builtins.ObjectProto);
+				Builtins.getter(listObj, "length", _ -> {
+					var fs = dataTransferFiles.get(target);
+					return int(fs != null ? fs.length : 0);
+				});
+				listObj.setOwn("add", Builtins.native("add", 1, (_, a, _) -> {
+					if (a.length < 1) return error("TypeError", "Failed to execute 'add' on 'DataTransferItemList': 1 argument required");
+					var b = extractBlob(a[0]);
+					if (b != null && Std.isOfType(b, File)) {
+						var fs = dataTransferFiles.get(target);
+						if (fs == null) {
+							fs = [];
+							dataTransferFiles.set(target, fs);
+						}
+						fs.push(cast b);
+					}
+					return null;
+				}), 0);
+				listObj.setOwn("clear", Builtins.native("clear", 0, (_, _, _) -> {
+					dataTransferFiles.remove(target);
+					return undef();
+				}), 0);
+				listObj.setOwn("remove", Builtins.native("remove", 1, (_, a, _) -> {
+					var fs = dataTransferFiles.get(target);
+					var idx = a.length > 0 ? Std.int(num(a[0])) : -1;
+					if (fs != null && idx >= 0 && idx < fs.length) fs.splice(idx, 1);
+					return undef();
+				}), 0);
+				return listObj;
+			});
+		}
+
+		// Enhance HTMLInputElement with live FileList (.files) and C:\fakepath\<name> (.value) for type="file".
+		if (!attachedInputElement && protos.exists("HTMLInputElement")) {
+			attachedInputElement = true;
+			var inp = proto("HTMLInputElement");
+			attr(inp, "files", t -> {
+				if (!Std.isOfType(t, JsDom)) return error("TypeError", "Illegal invocation");
+				if (str(getNamed(t, "type")) != "file") return null;
+				var el = (t : JsDom).target;
+				var fl = inputFiles.get(el);
+				if (fl == null) {
+					fl = new FileListData([]);
+					inputFiles.set(el, fl);
+				}
+				return wrapFileList(fl);
+			}, (t, v) -> {
+				if (!Std.isOfType(t, JsDom)) return;
+				if (str(getNamed(t, "type")) != "file") return;
+				if (v == null || absent(v)) return;
+				if (!Std.isOfType(v, JsDom) || !Std.isOfType((v : JsDom).target, FileListData))
+					error("TypeError", "Failed to set the 'files' property on 'HTMLInputElement': Failed to convert value to 'FileList'.");
+				inputFiles.set((t : JsDom).target, cast (v : JsDom).target);
+			});
+			var origVal = inp.getOwn("value");
+			if (Std.isOfType(origVal, Accessor)) {
+				var acc:Accessor = cast origVal;
+				var origGet = acc.getter;
+				var origSet = acc.setter;
+				inp.setOwn("value", new Accessor(Builtins.native("get value", 0, (t, a, _) -> {
+					if (Std.isOfType(t, JsDom) && str(getNamed(t, "type")) == "file") {
+						var fl = inputFiles.get((t : JsDom).target);
+						return (fl != null && fl.files.length > 0) ? "C:\\fakepath\\" + fl.files[0].name : "";
+					}
+					return origGet != null ? call(origGet, t, a) : "";
+				}), origSet), 0);
+			}
+		}
+	}
+
+	public static function getInputFiles(el:Dynamic):Null<Array<File>> {
+		var fl = inputFiles.get(el);
+		return fl != null ? fl.files : null;
+	}
+
+	static function wrapFileList(fl:FileListData):JsDom {
+		if (fl.script != null) return fl.script;
+		var o = new JsDom(proto("FileList"), fl);
+		for (i in 0...fl.files.length) {
+			o.setOwn(Std.string(i), wrap(fl.files[i]), Attr.READONLY);
+		}
+		return fl.script = o;
 	}
 
 	public static function extractBlob(v:Dynamic):Null<Blob> {
@@ -268,9 +398,29 @@ class Files {
 		return b;
 	}
 
+	static function isInstanceProto(v:Dynamic, expected:JsObject):Bool {
+		if (!Std.isOfType(v, JsObject)) return false;
+		var p = (v : JsObject).proto;
+		while (p != null) {
+			if (p == expected) return true;
+			p = p.proto;
+		}
+		return false;
+	}
+
 	static function assembleParts(rawParts:Dynamic, endings:String):Bytes {
 		if (absent(rawParts)) return Bytes.alloc(0);
-		var items = sequence(rawParts);
+		var items = if (!has(rawParts, Symbols.iterator) && Std.isOfType(rawParts, JsDom) && protos.exists("HTMLSelectElement")
+			&& isInstanceProto(rawParts, proto("HTMLSelectElement"))) {
+			var len = Std.int(num(getNamed(rawParts, "length")));
+			var itemFn = getNamed(rawParts, "item");
+			[for (i in 0...len) {
+				var v = get(rawParts, Std.string(i));
+				(absent(v) && isCallable(itemFn)) ? call(itemFn, rawParts, [int(i)]) : v;
+			}];
+		} else {
+			sequence(rawParts);
+		};
 		var out = new BytesBuffer();
 		for (item in items) {
 			var b = extractBlob(item);

@@ -44,6 +44,34 @@ import helder.core.compress.Inflate;
 	static var _gbRangesPtr:Null<Vector<Int>> = null;
 	static var _gbRangesCp:Null<Vector<Int>> = null;
 
+	// Lazily constructed reverse tables (code point -> pointer/byte) built from the same tables.bin.
+	static var singleRevs:Null<Vector<Null<Map<Int, Int>>>> = null;
+	static var _gb18030Rev:Null<Map<Int, Int>> = null;
+	static var _big5Rev:Null<Map<Int, Int>> = null;
+	static var _jis0208Rev:Null<Map<Int, Int>> = null;
+	static var _shiftJisRev:Null<Map<Int, Int>> = null;
+	static var _eucKrRev:Null<Map<Int, Int>> = null;
+
+	// WHATWG Encoding Standard §13.2.2: index ISO-2022-JP katakana (U+FF61..U+FF9F -> fullwidth).
+	public static final ISO_2022_JP_KATAKANA:Array<Int> = [
+		12290, 12300, 12301, 12289, 12539, 12530, 12449, 12451, 12453, 12455,
+		12457, 12515, 12517, 12519, 12483, 12540, 12450, 12452, 12454, 12456,
+		12458, 12459, 12461, 12463, 12465, 12467, 12469, 12471, 12473, 12475,
+		12477, 12479, 12481, 12484, 12486, 12488, 12490, 12491, 12492, 12493,
+		12494, 12495, 12498, 12501, 12504, 12507, 12510, 12511, 12512, 12513,
+		12514, 12516, 12518, 12520, 12521, 12522, 12523, 12524, 12525, 12527,
+		12531, 12443, 12444
+	];
+
+	// GB18030-2022 PUA <-> Unicode alias pairs (WHATWG Encoding Standard §10.2.2).
+	static final GB18030_2022_ALIASES:Array<Array<Int>> = [
+		[0xE78D, 0xFE10], [0xE78E, 0xFE12], [0xE78F, 0xFE11], [0xE790, 0xFE13],
+		[0xE791, 0xFE14], [0xE792, 0xFE15], [0xE793, 0xFE16], [0xE794, 0xFE17],
+		[0xE795, 0xFE18], [0xE796, 0xFE19], [0xE81E, 0x9FB4], [0xE826, 0x9FB5],
+		[0xE82B, 0x9FB6], [0xE82C, 0x9FB7], [0xE832, 0x9FB8], [0xE843, 0x9FB9],
+		[0xE854, 0x9FBA], [0xE864, 0x9FBB]
+	];
+
 	static function data():Bytes {
 		var r = raw;
 		if (r == null) {
@@ -95,10 +123,48 @@ import helder.core.compress.Inflate;
 		return t;
 	}
 
+	public static function singleByteReverse(index:Int):Map<Int, Int> {
+		var cache = singleRevs;
+		if (cache == null) {
+			cache = new Vector<Null<Map<Int, Int>>>(27);
+			singleRevs = cache;
+		}
+		var m = cache[index];
+		if (m == null) {
+			var t = singleByte(index);
+			m = new Map<Int, Int>();
+			for (i in 0...128) {
+				var cp = t[i];
+				if (cp != 0 && !m.exists(cp)) m.set(cp, 0x80 + i);
+			}
+			cache[index] = m;
+		}
+		return m;
+	}
+
 	public static function gb18030():Vector<Int> {
 		var t = _gb18030;
 		if (t == null) _gb18030 = t = unpack(OFF_GB18030, LEN_GB18030);
 		return t;
+	}
+
+	public static function gb18030Reverse():Map<Int, Int> {
+		var m = _gb18030Rev;
+		if (m == null) {
+			var t = gb18030();
+			m = new Map<Int, Int>();
+			for (i in 0...t.length) {
+				var cp = t[i];
+				if (cp != 0 && !m.exists(cp)) m.set(cp, i);
+			}
+			for (pair in GB18030_2022_ALIASES) {
+				var pua = pair[0], uni = pair[1];
+				if (m.exists(uni) && !m.exists(pua)) m.set(pua, m.get(uni));
+				else if (m.exists(pua) && !m.exists(uni)) m.set(uni, m.get(pua));
+			}
+			_gb18030Rev = m;
+		}
+		return m;
 	}
 
 	public static function big5():Vector<Int> {
@@ -107,10 +173,62 @@ import helder.core.compress.Inflate;
 		return t;
 	}
 
+	// WHATWG Encoding Standard §11.1.2: index Big5 pointer.
+	// Excludes pointers < (0xA1 - 0x81) * 157 = 5024; prefers last pointer for 6 duplicate code points.
+	public static function big5Reverse():Map<Int, Int> {
+		var m = _big5Rev;
+		if (m == null) {
+			var t = big5();
+			m = new Map<Int, Int>();
+			for (p in 5024...t.length) {
+				var cp = t[p];
+				if (cp == 0) continue;
+				if (cp == 0x2550 || cp == 0x255E || cp == 0x2561 || cp == 0x256A || cp == 0x5341 || cp == 0x5345) {
+					m.set(cp, p);
+				} else if (!m.exists(cp)) {
+					m.set(cp, p);
+				}
+			}
+			_big5Rev = m;
+		}
+		return m;
+	}
+
 	public static function jis0208():Vector<Int> {
 		var t = _jis0208;
 		if (t == null) _jis0208 = t = unpack(OFF_JIS0208, LEN_JIS0208);
 		return t;
+	}
+
+	public static function jis0208Reverse():Map<Int, Int> {
+		var m = _jis0208Rev;
+		if (m == null) {
+			var t = jis0208();
+			m = new Map<Int, Int>();
+			for (p in 0...t.length) {
+				var cp = t[p];
+				if (cp != 0 && !m.exists(cp)) m.set(cp, p);
+			}
+			_jis0208Rev = m;
+		}
+		return m;
+	}
+
+	// WHATWG Encoding Standard §13.3.2: index Shift_JIS pointer.
+	// Uses index jis0208 excluding pointers in the range 8272..8835 inclusive.
+	public static function shiftJisReverse():Map<Int, Int> {
+		var m = _shiftJisRev;
+		if (m == null) {
+			var t = jis0208();
+			m = new Map<Int, Int>();
+			for (p in 0...t.length) {
+				if (p >= 8272 && p <= 8835) continue;
+				var cp = t[p];
+				if (cp != 0 && !m.exists(cp)) m.set(cp, p);
+			}
+			_shiftJisRev = m;
+		}
+		return m;
 	}
 
 	public static function jis0212():Vector<Int> {
@@ -125,20 +243,37 @@ import helder.core.compress.Inflate;
 		return t;
 	}
 
+	public static function eucKrReverse():Map<Int, Int> {
+		var m = _eucKrRev;
+		if (m == null) {
+			var t = eucKr();
+			m = new Map<Int, Int>();
+			for (p in 0...t.length) {
+				var cp = t[p];
+				if (cp != 0 && !m.exists(cp)) m.set(cp, p);
+			}
+			_eucKrRev = m;
+		}
+		return m;
+	}
+
+	static function ensureGbRanges():Void {
+		if (_gbRangesPtr != null && _gbRangesCp != null) return;
+		var ptrs = unpack(OFF_GB18030_RANGES_PTR, LEN_GB18030_RANGES);
+		for (i in 0...LEN_GB18030_RANGES) ptrs[i] = ptrs[i] - 1;
+		var cps = unpack(OFF_GB18030_RANGES_CP, LEN_GB18030_RANGES);
+		_gbRangesPtr = ptrs;
+		_gbRangesCp = cps;
+	}
+
 	// WHATWG Encoding Standard §5.2: index gb18030 ranges code point.
 	// Returns -1 when pointer is out of range.
 	public static function gb18030RangesCodePoint(pointer:Int):Int {
 		if ((pointer > 39419 && pointer < 189000) || pointer > 1237575) return -1;
 		if (pointer == 7457) return 0xe7c7;
+		ensureGbRanges();
 		var ptrs = _gbRangesPtr;
 		var cps = _gbRangesCp;
-		if (ptrs == null || cps == null) {
-			ptrs = unpack(OFF_GB18030_RANGES_PTR, LEN_GB18030_RANGES);
-			for (i in 0...LEN_GB18030_RANGES) ptrs[i] = ptrs[i] - 1;
-			cps = unpack(OFF_GB18030_RANGES_CP, LEN_GB18030_RANGES);
-			_gbRangesPtr = ptrs;
-			_gbRangesCp = cps;
-		}
 		// Binary search for the last entry with ptrs[idx] <= pointer.
 		var lo = 0, hi = LEN_GB18030_RANGES - 1;
 		while (lo < hi) {
@@ -146,5 +281,20 @@ import helder.core.compress.Inflate;
 			if (ptrs[mid] <= pointer) lo = mid else hi = mid - 1;
 		}
 		return cps[lo] + (pointer - ptrs[lo]);
+	}
+
+	// WHATWG Encoding Standard §5.2: index gb18030 ranges pointer.
+	public static function gb18030RangesPointer(cp:Int):Int {
+		if (cp == 0xe7c7) return 7457;
+		ensureGbRanges();
+		var ptrs = _gbRangesPtr;
+		var cps = _gbRangesCp;
+		// Binary search for the last entry with cps[idx] <= cp.
+		var lo = 0, hi = LEN_GB18030_RANGES - 1;
+		while (lo < hi) {
+			var mid = (lo + hi + 1) >> 1;
+			if (cps[mid] <= cp) lo = mid else hi = mid - 1;
+		}
+		return ptrs[lo] + (cp - cps[lo]);
 	}
 }

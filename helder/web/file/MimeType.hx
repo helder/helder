@@ -186,7 +186,7 @@ class MimeType {
 		}
 	}
 
-	// W3C File API §3.1: normalize Blob/File contentType.
+	// W3C File API §3.1: normalize Blob.slice contentType (ASCII printable lowercase).
 	// If any code unit is < 0x20 or > 0x7E, returns ""; otherwise ASCII lowercase.
 	public static function normalizeBlobType(raw:String):String {
 		if (raw == null || raw.length == 0) return "";
@@ -197,6 +197,13 @@ class MimeType {
 			buf.addChar(c >= 0x41 && c <= 0x5A ? c + 32 : c);
 		}
 		return buf.toString();
+	}
+
+	// WHATWG MIME Sniffing §4.4/§4.5: parse and serialize a Blob/File MIME type string.
+	public static function parseBlobType(raw:String):String {
+		if (raw == null || raw.length == 0) return "";
+		var parsed = parse(raw);
+		return parsed != null ? parsed.serialize() : "";
 	}
 
 	// WHATWG Fetch §2.2 / RFC 9110: HTTP token code points.

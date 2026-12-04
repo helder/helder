@@ -57,6 +57,13 @@ function tests() {
 			equals(MimeType.normalizeBlobType("text/plain\x7f"), "");
 			equals(MimeType.normalizeBlobType("text/plain\u0100"), "");
 		});
+
+		test("parses and serializes Blob/File MIME types via parseBlobType", () -> {
+			equals(MimeType.parseBlobType("  TEXT/HTML ; CHARSET=GBK "), "text/html;charset=GBK");
+			equals(MimeType.parseBlobType("text/html;charset=gbk;charset=utf-8"), "text/html;charset=gbk");
+			equals(MimeType.parseBlobType("not-a-mime-type"), "");
+			equals(MimeType.parseBlobType("text/plain\u0100"), "");
+		});
 	});
 
 	describe("Blob", () -> {

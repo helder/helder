@@ -380,5 +380,41 @@ function tests() {
 			})()');
 			equals(helder.js.Seed.text(res), "shift_jis|あ|😀|fffd|RangeError|TypeError|€");
 		});
+
+		test("LegacyEncoder encodes all WHATWG legacy encodings, HTML fallback, queries, and forms", () -> {
+			// Canonical names (§4.2)
+			equals(Encodings.canonicalName(UTF_8), "UTF-8");
+			equals(Encodings.canonicalName(ISO_2022_JP), "ISO-2022-JP");
+			equals(Encodings.canonicalName(GBK), "GBK");
+			equals(Encodings.canonicalName(GB18030), "gb18030");
+			equals(Encodings.canonicalName(BIG5), "Big5");
+			equals(Encodings.canonicalName(SHIFT_JIS), "Shift_JIS");
+			equals(Encodings.canonicalName(WINDOWS_1252), "windows-1252");
+
+			// Single-byte + HTML error fallback
+			equals(LegacyEncoder.encode("A€😀", "windows-1252").toHex().toLowerCase(), "418026233132383531323b");
+
+			// GBK vs GB18030
+			equals(LegacyEncoder.encode("€", "gbk").toHex().toLowerCase(), "80");
+			equals(LegacyEncoder.encode("€", "gb18030").toHex().toLowerCase(), "a2e3");
+			equals(LegacyEncoder.encode("😀", "gb18030").toHex().toLowerCase(), "9439fc36");
+			equals(LegacyEncoder.encode("😀", "gbk").toString(), "&#128512;");
+
+			// Big5 (including duplicate-pointer preference + Hong Kong exclusions)
+			equals(LegacyEncoder.encode("中", "big5").toHex().toLowerCase(), "a4a4");
+
+			// EUC-JP, Shift_JIS, ISO-2022-JP, EUC-KR
+			equals(LegacyEncoder.encode("あ", "euc-jp").toHex().toLowerCase(), "a4a2");
+			equals(LegacyEncoder.encode("あ", "shift_jis").toHex().toLowerCase(), "82a0");
+			equals(LegacyEncoder.encode("★星★", "iso-2022-jp").toHex().toLowerCase(), "1b2442217a4031217a1b2842");
+			equals(LegacyEncoder.encode("한", "euc-kr").toHex().toLowerCase(), "c7d1");
+
+			// x-user-defined: ASCII direct, non-ASCII HTML fallback
+			equals(LegacyEncoder.encode("A☺", "x-user-defined").toString(), "A&#9786;");
+
+			// Query & form encoding
+			equals(LegacyEncoder.encodeQuery("q=あ", "shift_jis", true), "q=%82%A0");
+			equals(LegacyEncoder.encodeForm("a b+€", "windows-1252"), "a+b%2B%80");
+		});
 	});
 }

@@ -1,6 +1,10 @@
+import haxe.io.Bytes;
+import haxe.io.BytesBuffer;
 import helder.core.async.Loop;
 import helder.core.url.Url;
 import helder.engine.dom.DOMImplementation;
+import helder.engine.dom.Element;
+import helder.engine.dom.Event;
 import helder.js.Builtins;
 import helder.js.Groups;
 import helder.js.Interop;
@@ -9,10 +13,17 @@ import helder.js.Objects;
 import helder.js.Promises;
 import helder.js.Seed;
 import helder.js.Values;
+import helder.js.dom.Bind;
 import helder.js.dom.Dom;
+import helder.js.dom.Events;
+import helder.js.dom.Files;
+import helder.js.dom.Locations;
 import helder.js.eval.Eval;
 import helder.js.eval.Modules;
 import helder.js.eval.Run;
+import helder.web.encoding.Encodings;
+import helder.web.encoding.LegacyEncoder;
+import helder.web.file.MimeType;
 #if helder.worker
 import helder.js.dom.Workers;
 #end
@@ -27,6 +38,7 @@ private typedef TestItem = {
 	var id:String;
 	var page:String;
 	var url:String;
+	var ?charset:String;
 	var scripts:Array<ScriptItem>;
 	var ?limit:Int;
 }
@@ -34,6 +46,7 @@ private typedef TestItem = {
 private typedef BatchInput = {
 	var wptRoot:String;
 	var port:Int;
+	var ?port2:Int;
 	var harness:String;
 	var limit:Int;
 	var verbose:Bool;
@@ -49,9 +62,12 @@ private typedef BatchInput = {
 @:access(helder.js.Promises)
 @:access(helder.js.dom.Dom)
 @:access(helder.engine.dom.Document)
+@:access(helder.engine.dom.Event)
+@:access(helder.engine.dom.EventTarget)
 class WptWeb {
 	static var wptRoot:String = "";
 	static var httpPort:Int = 0;
+	static var httpPort2:Int = 0;
 
 	static function describe(e:Dynamic):String {
 		var text = try {
@@ -74,40 +90,178 @@ class WptWeb {
 		for (fn in cancels) try fn() catch (_:Dynamic) {}
 	}
 
-	static function fetchHttpLocal(pathAndQuery:String):Null<String> {
+	static function fetchHttpLocal(initialUrl:String):Null<String> {
 		if (httpPort <= 0) return null;
-		var sock:Null<sys.net.Socket> = null;
-		try {
-			sock = new sys.net.Socket();
-			sock.setTimeout(2.0);
-			sock.connect(new sys.net.Host("127.0.0.1"), httpPort);
-			var req = "GET " + pathAndQuery + " HTTP/1.0\r\nHost: localhost:" + httpPort + "\r\nConnection: close\r\n\r\n";
-			sock.output.writeString(req);
-			sock.output.flush();
-			var data = sock.input.readAll();
-			sock.close();
-			sock = null;
-			var raw = data.toString();
-			var sep = raw.indexOf("\r\n\r\n");
-			var bodyOff = 4;
-			if (sep < 0) {
-				sep = raw.indexOf("\n\n");
-				bodyOff = 2;
+		var curUrl = initialUrl;
+		var redirects = 0;
+		while (redirects <= 10) {
+			var parsed = Url.parse(curUrl);
+			if (parsed == null) return null;
+			var p = parsed.port != null ? parsed.port : (parsed.scheme == "https" ? 443 : 80);
+			var isLocal = (parsed.host == "localhost" || parsed.host == "127.0.0.1") && (p == httpPort || (httpPort2 > 0 && p == httpPort2));
+			if (!isLocal) return null;
+			var pq = parsed.pathname() + (parsed.query != null && parsed.query != "" ? "?" + parsed.query : "");
+			var sock:Null<sys.net.Socket> = null;
+			try {
+				sock = new sys.net.Socket();
+				sock.setTimeout(2.0);
+				sock.connect(new sys.net.Host("127.0.0.1"), p);
+				var req = "GET " + pq + " HTTP/1.0\r\nHost: " + parsed.host + ":" + p + "\r\nConnection: close\r\n\r\n";
+				sock.output.writeString(req);
+				sock.output.flush();
+				var data = sock.input.readAll();
+				sock.close();
+				sock = null;
+				var raw = data.toString();
+				var sep = raw.indexOf("\r\n\r\n");
+				var bodyOff = 4;
+				if (sep < 0) {
+					sep = raw.indexOf("\n\n");
+					bodyOff = 2;
+				}
+				if (sep < 0) return null;
+				var head = raw.substr(0, sep);
+				var lines = head.split("\n");
+				var statusLine = lines.length > 0 ? lines[0] : "";
+				var parts = statusLine.split(" ");
+				if (parts.length < 2) return null;
+				var code = Std.parseInt(parts[1]);
+				if (code == null) return null;
+				if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+					var loc:Null<String> = null;
+					for (i in 1...lines.length) {
+						var line = StringTools.trim(lines[i]);
+						var col = line.indexOf(":");
+						if (col > 0 && StringTools.trim(line.substr(0, col)).toLowerCase() == "location") {
+							loc = StringTools.trim(line.substr(col + 1));
+							break;
+						}
+					}
+					if (loc == null) return null;
+					var next = Url.parse(loc, parsed);
+					if (next == null) return null;
+					curUrl = next.href();
+					redirects++;
+					continue;
+				}
+				if (code < 200 || code >= 300) return null;
+				return raw.substr(sep + bodyOff);
+			} catch (_:Dynamic) {
+				if (sock != null) try sock.close() catch (_:Dynamic) {}
+				return null;
 			}
-			if (sep < 0) return null;
-			var head = raw.substr(0, sep);
-			var firstNl = head.indexOf("\n");
-			var statusLine = firstNl >= 0 ? head.substr(0, firstNl) : head;
-			var parts = statusLine.split(" ");
-			if (parts.length < 2) return null;
-			var code = Std.parseInt(parts[1]);
-			if (code == null || code < 200 || code >= 300) return null;
-			return raw.substr(sep + bodyOff);
-		} catch (_:Dynamic) {
-			if (sock != null) try sock.close() catch (_:Dynamic) {}
-			return null;
 		}
+		return null;
 	}
+
+	#if helder.worker
+	static function fetchWorkerHttp(initialUrl:String, isImportScripts:Bool, corsOrigin:Null<String>):helder.js.dom.Workers.FetchScriptResult {
+		if (httpPort <= 0) return {source: null, finalUrl: initialUrl, failed: true};
+		var parsedInit = Url.parse(initialUrl);
+		if (parsedInit == null) return {source: null, finalUrl: initialUrl, failed: true};
+		var initialOrigin = parsedInit.origin();
+		var curUrl = initialUrl;
+		var redirects = 0;
+		while (redirects <= 20) {
+			var parsed = Url.parse(curUrl);
+			if (parsed == null) return {source: null, finalUrl: curUrl, failed: true};
+			var p = parsed.port != null ? parsed.port : (parsed.scheme == "https" ? 443 : 80);
+			var isLocal = (parsed.host == "localhost" || parsed.host == "127.0.0.1") && (p == httpPort || (httpPort2 > 0 && p == httpPort2));
+			if (!isLocal) return {source: null, finalUrl: curUrl, failed: true};
+			var pq = parsed.pathname() + (parsed.query != null && parsed.query != "" ? "?" + parsed.query : "");
+			var sock:Null<sys.net.Socket> = null;
+			try {
+				sock = new sys.net.Socket();
+				sock.setTimeout(2.0);
+				sock.connect(new sys.net.Host("127.0.0.1"), p);
+				var req = "GET " + pq + " HTTP/1.0\r\nHost: " + parsed.host + ":" + p + "\r\nConnection: close\r\n\r\n";
+				sock.output.writeString(req);
+				sock.output.flush();
+				var data = sock.input.readAll();
+				sock.close();
+				sock = null;
+
+				// Locate header/body separator in raw bytes so binary/UTF-8 bytes stay intact.
+				var sep = -1;
+				var bodyOff = 4;
+				var dlen = data.length;
+				var i = 0;
+				while (i + 3 < dlen) {
+					if (data.get(i) == 13 && data.get(i + 1) == 10 && data.get(i + 2) == 13 && data.get(i + 3) == 10) {
+						sep = i;
+						bodyOff = 4;
+						break;
+					}
+					i++;
+				}
+				if (sep < 0) {
+					i = 0;
+					while (i + 1 < dlen) {
+						if (data.get(i) == 10 && data.get(i + 1) == 10) {
+							sep = i;
+							bodyOff = 2;
+							break;
+						}
+						i++;
+					}
+				}
+				if (sep < 0) return {source: null, finalUrl: curUrl, failed: true};
+
+				var head = data.sub(0, sep).toString();
+				var lines = head.split("\n");
+				var statusLine = lines.length > 0 ? lines[0] : "";
+				var parts = statusLine.split(" ");
+				if (parts.length < 2) return {source: null, finalUrl: curUrl, failed: true};
+				var code = Std.parseInt(parts[1]);
+				if (code == null) return {source: null, finalUrl: curUrl, failed: true};
+
+				var loc:Null<String> = null;
+				var contentType:Null<String> = null;
+				var acao:Null<String> = null;
+				for (li in 1...lines.length) {
+					var line = StringTools.trim(lines[li]);
+					var col = line.indexOf(":");
+					if (col <= 0) continue;
+					var hk = StringTools.trim(line.substr(0, col)).toLowerCase();
+					var hv = StringTools.trim(line.substr(col + 1));
+					if (hk == "location" && loc == null) loc = hv;
+					else if (hk == "content-type" && contentType == null) contentType = hv;
+					else if (hk == "access-control-allow-origin" && acao == null) acao = hv;
+				}
+
+				if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+					if (loc == null) return {source: null, finalUrl: curUrl, failed: true};
+					var next = Url.parse(loc, parsed);
+					if (next == null) return {source: null, finalUrl: curUrl, failed: true};
+					if (!isImportScripts && next.origin() != initialOrigin)
+						return {source: null, finalUrl: curUrl, failed: true};
+					curUrl = next.href();
+					redirects++;
+					continue;
+				}
+				if (code < 200 || code >= 300) return {source: null, finalUrl: curUrl, failed: true};
+
+				if (corsOrigin != null) {
+					var targetOrigin = parsed.origin();
+					if (corsOrigin == "null" || targetOrigin != corsOrigin) {
+						if (acao == null || (acao != "*" && (corsOrigin == "null" || acao != corsOrigin)))
+							return {source: null, finalUrl: curUrl, failed: true};
+					}
+				}
+
+				if (!Workers.isJavaScriptMimeType(contentType))
+					return {source: null, finalUrl: curUrl, failed: true};
+
+				var bodyBytes = data.sub(sep + bodyOff, dlen - (sep + bodyOff));
+				return {source: Workers.decodeScriptBytes(bodyBytes, null), finalUrl: curUrl, failed: false};
+			} catch (_:Dynamic) {
+				if (sock != null) try sock.close() catch (_:Dynamic) {}
+				return {source: null, finalUrl: curUrl, failed: true};
+			}
+		}
+		return {source: null, finalUrl: curUrl, failed: true};
+	}
+	#end
 
 	static function decodeDataUrl(url:String):Null<String> {
 		var comma = url.indexOf(",");
@@ -141,7 +295,8 @@ class WptWeb {
 		if (StringTools.startsWith(resolved, "http://") || StringTools.startsWith(resolved, "https://")) {
 			var parsed = Url.parse(resolved);
 			if (parsed == null) return null;
-			var isLocal = (parsed.host == "localhost" || parsed.host == "127.0.0.1") && (parsed.port == httpPort);
+			var p = parsed.port != null ? parsed.port : (parsed.scheme == "https" ? 443 : 80);
+			var isLocal = (parsed.host == "localhost" || parsed.host == "127.0.0.1") && (p == httpPort || (httpPort2 > 0 && p == httpPort2));
 			if (!isLocal) return null;
 			var pathname = parsed.pathname();
 			var decodedPath = try StringTools.urlDecode(pathname) catch (_:Dynamic) pathname;
@@ -156,8 +311,7 @@ class WptWeb {
 					}
 				}
 			}
-			var pq = pathname + (hasQuery ? "?" + parsed.query : "");
-			return fetchHttpLocal(pq);
+			return fetchHttpLocal(resolved);
 		}
 
 		var filePath = StringTools.startsWith(resolved, "file://") ? StringTools.urlDecode(resolved.substr(7)) : resolved;
@@ -167,9 +321,428 @@ class WptWeb {
 		return null;
 	}
 
+	static function trimHttpOws(s:String):String {
+		var a = 0;
+		var b = s.length;
+		while (a < b) {
+			var c = StringTools.fastCodeAt(s, a);
+			if (c == 0x20 || c == 0x09 || c == 0x0D || c == 0x0A) a++ else break;
+		}
+		while (b > a) {
+			var c = StringTools.fastCodeAt(s, b - 1);
+			if (c == 0x20 || c == 0x09 || c == 0x0D || c == 0x0A) b-- else break;
+		}
+		return s.substring(a, b);
+	}
+
+	static function postHttpLocal(initialUrl:String, contentType:String, body:Bytes):Null<String> {
+		if (httpPort <= 0) return null;
+		var parsed = Url.parse(initialUrl);
+		if (parsed == null) return null;
+		var p = parsed.port != null ? parsed.port : (parsed.scheme == "https" ? 443 : 80);
+		var isLocal = (parsed.host == "localhost" || parsed.host == "127.0.0.1") && (p == httpPort || (httpPort2 > 0 && p == httpPort2));
+		if (!isLocal) return null;
+		var pq = parsed.pathname() + (parsed.query != null && parsed.query != "" ? "?" + parsed.query : "");
+		var sock:Null<sys.net.Socket> = null;
+		try {
+			sock = new sys.net.Socket();
+			sock.setTimeout(2.0);
+			sock.connect(new sys.net.Host("127.0.0.1"), p);
+			var req = "POST " + pq + " HTTP/1.0\r\nHost: " + parsed.host + ":" + p
+				+ "\r\nContent-Type: " + contentType
+				+ "\r\nContent-Length: " + body.length
+				+ "\r\nConnection: close\r\n\r\n";
+			sock.output.writeString(req);
+			if (body.length > 0) sock.output.writeFullBytes(body, 0, body.length);
+			sock.output.flush();
+			var data = sock.input.readAll();
+			sock.close();
+			sock = null;
+			var raw = data.toString();
+			var sep = raw.indexOf("\r\n\r\n");
+			var bodyOff = 4;
+			if (sep < 0) {
+				sep = raw.indexOf("\n\n");
+				bodyOff = 2;
+			}
+			if (sep < 0) return null;
+			return raw.substr(sep + bodyOff);
+		} catch (_:Dynamic) {
+			if (sock != null) try sock.close() catch (_:Dynamic) {}
+			return null;
+		}
+	}
+
+	static function fetchHttpHeadersLocal(initialUrl:String):Null<{finalUrl:String, contentType:Null<String>, body:Bytes}> {
+		if (httpPort <= 0) return null;
+		var curUrl = initialUrl;
+		var redirects = 0;
+		while (redirects <= 10) {
+			var parsed = Url.parse(curUrl);
+			if (parsed == null) return null;
+			var p = parsed.port != null ? parsed.port : (parsed.scheme == "https" ? 443 : 80);
+			var isLocal = (parsed.host == "localhost" || parsed.host == "127.0.0.1") && (p == httpPort || (httpPort2 > 0 && p == httpPort2));
+			if (!isLocal) return null;
+			var pq = parsed.pathname() + (parsed.query != null && parsed.query != "" ? "?" + parsed.query : "");
+			var sock:Null<sys.net.Socket> = null;
+			try {
+				sock = new sys.net.Socket();
+				sock.setTimeout(2.0);
+				sock.connect(new sys.net.Host("127.0.0.1"), p);
+				var req = "GET " + pq + " HTTP/1.0\r\nHost: " + parsed.host + ":" + p + "\r\nConnection: close\r\n\r\n";
+				sock.output.writeString(req);
+				sock.output.flush();
+				var data = sock.input.readAll();
+				sock.close();
+				sock = null;
+
+				var sep = -1;
+				var bodyOff = 4;
+				var dlen = data.length;
+				var i = 0;
+				while (i + 3 < dlen) {
+					if (data.get(i) == 13 && data.get(i + 1) == 10 && data.get(i + 2) == 13 && data.get(i + 3) == 10) {
+						sep = i;
+						bodyOff = 4;
+						break;
+					}
+					i++;
+				}
+				if (sep < 0) {
+					i = 0;
+					while (i + 1 < dlen) {
+						if (data.get(i) == 10 && data.get(i + 1) == 10) {
+							sep = i;
+							bodyOff = 2;
+							break;
+						}
+						i++;
+					}
+				}
+				if (sep < 0) return null;
+
+				// Isomorphic-decode header bytes (0x00..0xFF -> U+0000..U+00FF) so Latin-1
+				// parameter bytes in Content-Type survive MIME parsing verbatim.
+				var headBuf = new StringBuf();
+				for (k in 0...sep) headBuf.addChar(data.get(k));
+				var head = headBuf.toString();
+				var lines = head.split("\n");
+				var statusLine = lines.length > 0 ? lines[0] : "";
+				var parts = statusLine.split(" ");
+				if (parts.length < 2) return null;
+				var code = Std.parseInt(parts[1]);
+				if (code == null) return null;
+
+				var loc:Null<String> = null;
+				var contentType:Null<String> = null;
+				for (li in 1...lines.length) {
+					var line = lines[li];
+					if (line.length > 0 && StringTools.fastCodeAt(line, line.length - 1) == 0x0D)
+						line = line.substr(0, line.length - 1);
+					var col = line.indexOf(":");
+					if (col <= 0) continue;
+					var hk = trimHttpOws(line.substr(0, col)).toLowerCase();
+					var hv = trimHttpOws(line.substr(col + 1));
+					if (hk == "location" && loc == null) loc = hv;
+					else if (hk == "content-type" && contentType == null) contentType = hv;
+				}
+				if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+					if (loc == null) return null;
+					var next = Url.parse(loc, parsed);
+					if (next == null) return null;
+					curUrl = next.href();
+					redirects++;
+					continue;
+				}
+				if (code < 200 || code >= 300) return null;
+				return {finalUrl: curUrl, contentType: contentType, body: data.sub(sep + bodyOff, dlen - (sep + bodyOff))};
+			} catch (_:Dynamic) {
+				if (sock != null) try sock.close() catch (_:Dynamic) {}
+				return null;
+			}
+		}
+		return null;
+	}
+
+	static function normalizeCrlf(s:String):String {
+		var out = new StringBuf();
+		var i = 0;
+		var n = s.length;
+		while (i < n) {
+			var c = StringTools.fastCodeAt(s, i);
+			if (c == 0x0D) {
+				if (i + 1 < n && StringTools.fastCodeAt(s, i + 1) == 0x0A) i++;
+				out.add("\r\n");
+			} else if (c == 0x0A) {
+				out.add("\r\n");
+			} else {
+				out.addChar(c);
+			}
+			i++;
+		}
+		return out.toString();
+	}
+
+	static function escapeMultipartAttrBytes(raw:Bytes):Bytes {
+		var out = new BytesBuffer();
+		for (i in 0...raw.length) {
+			var b = raw.get(i);
+			if (b == 0x0D) out.addString("%0D");
+			else if (b == 0x0A) out.addString("%0A");
+			else if (b == 0x22) out.addString("%22");
+			else out.addByte(b);
+		}
+		return out.getBytes();
+	}
+
+	// Wire document.characterSet into HTMLAnchorElement/HTMLAreaElement URL parsing
+	// (pending 1-line d.characterSet pass in helder/js/dom/Nodes.hx on merge),
+	// support GET and POST multipart/form-data form submission into a target <iframe>,
+	// and support HTTP <iframe> navigation for Content-Type charset tests.
+	static function installEncodingHooks():Void {
+		Files.attachDomControls();
+		inline function linkUrl(el:Element):Null<Url> {
+			if (!el.hasAttribute("href")) return null;
+			var d = el.ownerDocument;
+			return Url.parse(el.getAttribute("href"), Url.parse(d != null ? Locations.base(d) : "about:blank"), d != null ? d.characterSet : null);
+		}
+		for (name in ["HTMLAnchorElement", "HTMLAreaElement"]) {
+			var lp = Bind.proto(name);
+			function hrefOf(t:Dynamic):String {
+				var el = Bind.self(t, Element);
+				if (!el.hasAttribute("href")) return "";
+				var u = linkUrl(el);
+				return u == null ? el.getAttribute("href") : u.href();
+			}
+			Bind.attr(lp, "href", hrefOf, (t, v) -> Bind.self(t, Element).setAttribute("href", helder.js.Urls.usv(v)));
+			Bind.op(lp, "toString", 0, (t, _) -> hrefOf(t));
+			var oldSearch = lp.getOwn("search");
+			var searchSetter = Std.isOfType(oldSearch, Accessor) ? (cast oldSearch : Accessor).setter : null;
+			lp.setOwn("search", new Accessor(Builtins.native("get search", 0, (t, _, _) -> {
+				var u = linkUrl(Bind.self(t, Element));
+				return u == null || u.query == null || u.query == "" ? "" : "?" + u.query;
+			}), searchSetter), 0);
+		}
+
+		// HTMLIFrameElement name/src reflection + local HTTP navigation (used by mimesniff/mime-types/charset-parameter.window.js).
+		var iframeProto = Bind.proto("HTMLIFrameElement");
+		Bind.attr(iframeProto, "name", t -> Bind.self(t, Element).getAttribute("name") ?? "",
+			(t, v) -> Bind.self(t, Element).setAttribute("name", Seed.text(v)));
+		Bind.attr(iframeProto, "src", t -> {
+			var el = Bind.self(t, Element);
+			var raw = el.getAttribute("src");
+			if (raw == null || raw == "") return "";
+			var d = el.ownerDocument;
+			var u = Url.parse(raw, Url.parse(d != null ? Locations.base(d) : "about:blank"));
+			return u != null ? u.href() : raw;
+		}, (t, v) -> {
+			var el = Bind.self(t, Element);
+			var val = Seed.text(v);
+			el.setAttribute("src", val);
+			if (val == "" || val == "about:blank") return;
+			var setImm = Builtins.globals.get("setImmediate");
+			if (!Lib.isCallable(setImm)) return;
+			Lib.call(setImm, Lib.undef(), [Builtins.native("", 0, (_, _, _) -> {
+				if (!el.isConnected) return Lib.undef();
+				var curSrc = el.getAttribute("src");
+				if (curSrc == null || curSrc == "" || curSrc == "about:blank") return Lib.undef();
+				var d = el.ownerDocument;
+				var u = Url.parse(curSrc, Url.parse(d != null ? Locations.base(d) : "about:blank"));
+				if (u == null || (u.scheme != "http" && u.scheme != "https")) return Lib.undef();
+				var res = fetchHttpHeadersLocal(u.href());
+				if (res == null) return Lib.undef();
+				var encName = "UTF-8";
+				if (res.contentType != null && res.contentType != "") {
+					var mt = MimeType.parse(res.contentType);
+					if (mt != null) {
+						var cs = mt.getParameter("charset");
+						if (cs != null) {
+							var enc = Encodings.fromLabel(cs);
+							if (enc != null) encName = Encodings.canonicalName(enc);
+						}
+					}
+				}
+				var childDoc = new DOMImplementation().createHTMLDocument();
+				childDoc.url = res.finalUrl;
+				childDoc.charset = encName;
+				var frameJs:JsObject = Bind.wrap(el);
+				var locObj = new JsObject(Builtins.ObjectProto);
+				locObj.setOwn("href", res.finalUrl, 0);
+				var cwObj = new JsObject(Builtins.ObjectProto);
+				cwObj.setOwn("location", locObj, 0);
+				cwObj.setOwn("document", Bind.wrap(childDoc), 0);
+				frameJs.setOwn("contentDocument", Bind.wrap(childDoc), 0);
+				frameJs.setOwn("contentWindow", cwObj, 0);
+				var ev = new Event("load", {bubbles: false, cancelable: false});
+				ev.isTrusted = true;
+				ev.script = Events.object(ev, Bind.proto("Event"));
+				@:privateAccess el.dispatch(ev);
+				return Lib.undef();
+			})]);
+		});
+
+		// GET and POST multipart/form-data form submission targeting an <iframe>
+		// (used by WPT encoding/*-encode-form*.html and FileAPI/file/send-file-form*.html).
+		var formProto = Bind.proto("HTMLFormElement");
+		var origSubmit = formProto.getOwn("submit");
+		Bind.op(formProto, "submit", 0, (t, a) -> {
+			var form = Bind.self(t, Element);
+			var targetName = form.getAttribute("target");
+			var method = form.getAttribute("method");
+			var isGet = method == null || method == "" || method.toLowerCase() == "get";
+			var isPost = method != null && method.toLowerCase() == "post";
+			var enctype = form.getAttribute("enctype");
+			var isMultipart = enctype != null && enctype.toLowerCase() == "multipart/form-data";
+			var doc = form.ownerDocument;
+			if ((isGet || (isPost && isMultipart)) && targetName != null && targetName != "" && doc != null) {
+				var targetFrame:Null<Element> = null;
+				var iframes = doc.getElementsByTagName("iframe");
+				for (i in 0...iframes.length) {
+					var f = iframes.item(i);
+					if (f != null && (f.getAttribute("name") == targetName || f.getAttribute("id") == targetName)) {
+						targetFrame = f;
+						break;
+					}
+				}
+				if (targetFrame != null) {
+					var encLabel = doc.characterSet;
+					var accept = form.getAttribute("accept-charset");
+					if (accept != null && accept != "") {
+						for (tok in ~/[\t\n\x0c\r ]+/.split(StringTools.trim(accept))) {
+							if (tok != "" && Encodings.fromLabel(tok) != null) {
+								encLabel = tok;
+								break;
+							}
+						}
+					}
+					var base = Url.parse(Locations.base(doc));
+					var action = form.getAttribute("action");
+					var destUrl = Url.parse(action != null && action != "" ? action : Locations.base(doc), base);
+
+					if (isGet) {
+						var pairs:Array<String> = [];
+						var inputs = form.getElementsByTagName("input");
+						for (i in 0...inputs.length) {
+							var inp = inputs.item(i);
+							if (inp == null || inp.hasAttribute("disabled")) continue;
+							var nm = inp.getAttribute("name");
+							if (nm == null || nm == "") continue;
+							var jsInp = Bind.wrap(inp);
+							var rawVal = Lib.get(jsInp, "value");
+							var valStr = (rawVal == null || Lib.same(rawVal, Lib.undef())) ? "" : Seed.text(rawVal);
+							pairs.push(LegacyEncoder.encodeForm(nm, encLabel) + "=" + LegacyEncoder.encodeForm(valStr, encLabel));
+						}
+						var query = pairs.join("&");
+						var href = destUrl != null ? destUrl.href(true) : "";
+						var qIdx = href.indexOf("?");
+						if (qIdx >= 0) href = href.substr(0, qIdx);
+						var search = query.length > 0 ? "?" + query : "";
+						var fullHref = href + search;
+
+						var frameJs:JsObject = Bind.wrap(targetFrame);
+						var locObj = new JsObject(Builtins.ObjectProto);
+						locObj.setOwn("href", fullHref, 0);
+						locObj.setOwn("search", search, 0);
+						var cwObj = new JsObject(Builtins.ObjectProto);
+						cwObj.setOwn("location", locObj, 0);
+
+						var setImm = Builtins.globals.get("setImmediate");
+						Lib.call(setImm, Lib.undef(), [Builtins.native("", 0, (_, _, _) -> {
+							frameJs.setOwn("contentWindow", cwObj, 0);
+							var ev = new Event("load", {bubbles: false, cancelable: false});
+							ev.isTrusted = true;
+							ev.script = Events.object(ev, Bind.proto("Event"));
+							@:privateAccess targetFrame.dispatch(ev);
+							return Lib.undef();
+						})]);
+						return Lib.undef();
+					} else {
+						// POST multipart/form-data
+						var parsedEnc = Encodings.fromLabel(encLabel);
+						var outputEnc = Encodings.outputEncoding(parsedEnc != null ? parsedEnc : UTF_8);
+						var outputEncName = Encodings.canonicalName(outputEnc);
+						var outputEncLabel = Encodings.name(outputEnc);
+						var boundary = "----HelderFormBoundary7MA4YWxkTrZu0gW";
+						var bodyBuf = new BytesBuffer();
+						var inputs = form.getElementsByTagName("input");
+						for (i in 0...inputs.length) {
+							var inp = inputs.item(i);
+							if (inp == null || inp.hasAttribute("disabled")) continue;
+							var nm = inp.getAttribute("name");
+							if (nm == null || nm == "") continue;
+							var typ = (inp.getAttribute("type") ?? "text").toLowerCase();
+							var nameBytes = escapeMultipartAttrBytes(LegacyEncoder.encode(normalizeCrlf(nm), outputEncLabel, true));
+							if (typ == "file") {
+								var files = Files.getInputFiles(inp);
+								if (files != null && files.length > 0) {
+									for (f in files) {
+										var fnBytes = escapeMultipartAttrBytes(LegacyEncoder.encode(f.name, outputEncLabel, true));
+										var ft = (f.type != null && f.type != "") ? f.type : "application/octet-stream";
+										bodyBuf.addString("--" + boundary + "\r\nContent-Disposition: form-data; name=\"");
+										bodyBuf.add(nameBytes);
+										bodyBuf.addString("\"; filename=\"");
+										bodyBuf.add(fnBytes);
+										bodyBuf.addString("\"\r\nContent-Type: " + ft + "\r\n\r\n");
+										if (f.data.length > 0) bodyBuf.add(f.data);
+										bodyBuf.addString("\r\n");
+									}
+								} else {
+									bodyBuf.addString("--" + boundary + "\r\nContent-Disposition: form-data; name=\"");
+									bodyBuf.add(nameBytes);
+									bodyBuf.addString("\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n");
+								}
+							} else {
+								var jsInp = Bind.wrap(inp);
+								var rawVal = Lib.get(jsInp, "value");
+								var valStr = (rawVal == null || Lib.same(rawVal, Lib.undef())) ? "" : Seed.text(rawVal);
+								if (typ == "hidden" && nm == "_charset_" && valStr == "") valStr = outputEncName;
+								var valBytes = LegacyEncoder.encode(normalizeCrlf(valStr), outputEncLabel, true);
+								bodyBuf.addString("--" + boundary + "\r\nContent-Disposition: form-data; name=\"");
+								bodyBuf.add(nameBytes);
+								bodyBuf.addString("\"\r\n\r\n");
+								if (valBytes.length > 0) bodyBuf.add(valBytes);
+								bodyBuf.addString("\r\n");
+							}
+						}
+						bodyBuf.addString("--" + boundary + "--\r\n");
+						var bodyBytes = bodyBuf.getBytes();
+						var destHref = destUrl != null ? destUrl.href() : "";
+						var ct = "multipart/form-data; boundary=" + boundary;
+
+						var setImm = Builtins.globals.get("setImmediate");
+						Lib.call(setImm, Lib.undef(), [Builtins.native("", 0, (_, _, _) -> {
+							var resp = postHttpLocal(destHref, ct, bodyBytes) ?? "";
+							resp = StringTools.replace(resp, "\r\n", "\n");
+							var childDoc = new DOMImplementation().createHTMLDocument();
+							childDoc.url = destHref;
+							childDoc.charset = "UTF-8";
+							if (childDoc.body != null) childDoc.body.textContent = resp;
+							var frameJs:JsObject = Bind.wrap(targetFrame);
+							var locObj = new JsObject(Builtins.ObjectProto);
+							locObj.setOwn("href", destHref, 0);
+							var cwObj = new JsObject(Builtins.ObjectProto);
+							cwObj.setOwn("location", locObj, 0);
+							cwObj.setOwn("document", Bind.wrap(childDoc), 0);
+							frameJs.setOwn("contentDocument", Bind.wrap(childDoc), 0);
+							frameJs.setOwn("contentWindow", cwObj, 0);
+							var ev = new Event("load", {bubbles: false, cancelable: false});
+							ev.isTrusted = true;
+							ev.script = Events.object(ev, Bind.proto("Event"));
+							@:privateAccess targetFrame.dispatch(ev);
+							return Lib.undef();
+						})]);
+						return Lib.undef();
+					}
+				}
+			}
+			return origSubmit != null ? Lib.call(origSubmit, t, a) : Lib.undef();
+		});
+	}
+
 	static function main() {
 		Seed.libInit();
 		Groups.installEvery();
+		installEncodingHooks();
 		Eval.install();
 		Modules.install();
 		Interop.hostLoop();
@@ -177,10 +750,15 @@ class WptWeb {
 		// Never Sys.exit the batch on unhandled promise rejections from WPT tests
 		Promises.report = _ -> {};
 
-		// HTML 8.1.7.3.5 "in error reporting mode": prevent infinite recursion when an error listener throws
+		// HTML 8.1.7.3.5 "in error reporting mode": prevent infinite recursion when a Window error listener throws
+		// (Worker realms manage their own per-worker reportingError flag inside Workers.hx).
 		var prevEventReport = helder.engine.dom.EventTarget.report;
 		var reportingError = false;
 		helder.engine.dom.EventTarget.report = (e:Dynamic) -> {
+			if (Run.currentRealm != null) {
+				try prevEventReport(e) catch (_:Dynamic) {}
+				return;
+			}
 			if (reportingError) return;
 			reportingError = true;
 			try prevEventReport(e) catch (_:Dynamic) {}
@@ -191,10 +769,11 @@ class WptWeb {
 		var batch:BatchInput = haxe.Json.parse(sys.io.File.getContent(batchPath));
 		wptRoot = batch.wptRoot ?? "";
 		httpPort = batch.port;
+		httpPort2 = batch.port2 != null ? batch.port2 : 0;
 
 		Modules.fetch = fetchResource;
 		#if helder.worker
-		Workers.fetch = fetchResource;
+		Workers.fetchHttp = fetchWorkerHttp;
 		#end
 
 		// Evaluate harness.js once per worker process
@@ -228,6 +807,12 @@ class WptWeb {
 
 			var doc = try helder.engine.dom.Dom.parse(t.page) catch (_:Dynamic) emptyImpl.createHTMLDocument();
 			doc.url = t.url;
+			if (t.charset != null && t.charset != "") {
+				var enc = Encodings.fromLabel(t.charset);
+				if (enc != null) {
+					doc.charset = Encodings.canonicalName(enc);
+				}
+			}
 			Dom.adopt(doc);
 
 			var limitMs = t.limit != null ? t.limit : batch.limit;

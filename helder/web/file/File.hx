@@ -34,7 +34,7 @@ class File extends Blob {
 			dst;
 		};
 		f.data = buf;
-		f.type = MimeType.normalizeBlobType(type);
+		f.type = MimeType.parseBlobType(type);
 		f.name = fileName;
 		f.lastModified = lastModified != null ? coerceLastModified(lastModified) : Math.ffloor(Date.now().getTime());
 		f.webkitRelativePath = "";
