@@ -291,10 +291,14 @@ class Builtins {
 		publish();
 	}
 
+	// hook registered by installFile() so DOM controls installed later get FileList / DataTransfer.items
+	static var onDomControls:Null<Void->Void> = null;
+
 	// the W3C File API: Blob, File, FileReader, URL.createObjectURL / revokeObjectURL
 	public static function installFile() if (once("file")) {
 		installEvents();
 		helder.js.dom.Files.setup();
+		onDomControls = helder.js.dom.Files.attachDomControls;
 		publish();
 	}
 
@@ -398,6 +402,7 @@ class Builtins {
 	public static function installDomForms() if (once("dom forms")) {
 		installDom();
 		helder.js.dom.Forms.setup();
+		if (onDomControls != null) onDomControls();
 		publish();
 	}
 
@@ -412,6 +417,7 @@ class Builtins {
 	public static function installDomClipboard() if (once("dom clipboard")) {
 		installDom();
 		helder.js.dom.Clipboards.setup();
+		if (onDomControls != null) onDomControls();
 		publish();
 	}
 
