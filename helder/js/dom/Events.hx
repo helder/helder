@@ -120,6 +120,28 @@ class DeviceOrientationEvent extends Event {
 		super(type, init);
 }
 
+class AnimationEvent extends Event {
+	public var animationName(default, null):String;
+	public var elapsedTime(default, null):Float;
+	public var pseudoElement(default, null):String;
+
+	public function new(type:String, ?init:EventInit, animationName = "", elapsedTime = 0.0, pseudoElement = "") {
+		super(type, init);
+		this.animationName = animationName;
+		this.elapsedTime = elapsedTime;
+		this.pseudoElement = pseudoElement;
+	}
+}
+
+class GamepadEvent extends Event {
+	public var gamepad(default, null):Dynamic;
+
+	public function new(type:String, ?init:EventInit, ?gamepad:Dynamic) {
+		super(type, init);
+		this.gamepad = gamepad;
+	}
+}
+
 // EventTarget, Event and its kinds, AbortController and AbortSignal,
 // DOMException as a script sees them (DOM 2–3, UI Events, Pointer Events)
 @:access(helder.engine.dom.Event)
@@ -192,8 +214,7 @@ class Events {
 				perf = Builtins.globals.get("performance");
 				if (perf != null) perfNow = getNamed(perf, "now");
 			}
-			var t = isCallable(perfNow) ? num(call0(perfNow, perf)) : haxe.Timer.stamp() * 1000 - origin;
-			return Math.ffloor(t * 200) / 200;
+			return isCallable(perfNow) ? num(call0(perfNow, perf)) : haxe.Timer.stamp() * 1000 - origin;
 		};
 		Bind.register((x:Dynamic) -> {
 			if (Std.isOfType(x, Event)) {
@@ -438,6 +459,29 @@ class Events {
 				composed: memberBool(d, "composed")
 			}), nt, "DeviceOrientationEvent");
 		});
+		var animEv = iface("AnimationEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			return made(new AnimationEvent(str(a[0]), {
+				bubbles: memberBool(d, "bubbles"),
+				cancelable: memberBool(d, "cancelable"),
+				composed: memberBool(d, "composed")
+			}, absent(member(d, "animationName")) ? "" : str(member(d, "animationName")), number(d, "elapsedTime"),
+				absent(member(d, "pseudoElement")) ? "" : str(member(d, "pseudoElement"))), nt, "AnimationEvent");
+		});
+		attr(animEv, "animationName", t -> self(t, AnimationEvent).animationName);
+		attr(animEv, "elapsedTime", t -> self(t, AnimationEvent).elapsedTime);
+		attr(animEv, "pseudoElement", t -> self(t, AnimationEvent).pseudoElement);
+
+		var gpEv = iface("GamepadEvent", "Event", 1, (a, nt) -> {
+			var d = dict(arg(a, 1));
+			var gp = member(d, "gamepad");
+			return made(new GamepadEvent(str(a[0]), {
+				bubbles: memberBool(d, "bubbles"),
+				cancelable: memberBool(d, "cancelable"),
+				composed: memberBool(d, "composed")
+			}, absent(gp) ? null : gp), nt, "GamepadEvent");
+		});
+		attr(gpEv, "gamepad", t -> self(t, GamepadEvent).gamepad);
 
 		// (a form's submit: the button that submitted it)
 		var submit = iface("SubmitEvent", "Event", 1, (a, nt) -> {
@@ -744,10 +788,48 @@ class Events {
 		attr(p, "clientY", t -> m(t).clientY);
 		attr(p, "x", t -> m(t).clientX);
 		attr(p, "y", t -> m(t).clientY);
-		attr(p, "pageX", t -> m(t).clientX);
-		attr(p, "pageY", t -> m(t).clientY);
-		attr(p, "offsetX", t -> m(t).clientX);
-		attr(p, "offsetY", t -> m(t).clientY);
+		attr(p, "pageX", t -> {
+			var e = m(t);
+			if (!e.dispatching) return e.clientX;
+			var sx = getNamed(Dom.global, "scrollX");
+			return e.clientX + (isNumber(sx) ? num(sx) : 0.0);
+		});
+		attr(p, "pageY", t -> {
+			var e = m(t);
+			if (!e.dispatching) return e.clientY;
+			var sy = getNamed(Dom.global, "scrollY");
+			return e.clientY + (isNumber(sy) ? num(sy) : 0.0);
+		});
+		attr(p, "offsetX", t -> {
+			var e = m(t);
+			if (e.dispatching && e.target != null && Std.isOfType(e.target, helder.engine.dom.Element)) {
+				var wt = wrap(e.target);
+				var rect = callNamed(wt, "getBoundingClientRect", []);
+				if (isObject(rect)) {
+					var left = getNamed(rect, "left");
+					var cl = getNamed(wt, "clientLeft");
+					return e.clientX - (isNumber(left) ? num(left) : 0.0) - (isNumber(cl) ? num(cl) : 0.0);
+				}
+			}
+			if (!e.dispatching) return e.clientX;
+			var sx = getNamed(Dom.global, "scrollX");
+			return e.clientX + (isNumber(sx) ? num(sx) : 0.0);
+		});
+		attr(p, "offsetY", t -> {
+			var e = m(t);
+			if (e.dispatching && e.target != null && Std.isOfType(e.target, helder.engine.dom.Element)) {
+				var wt = wrap(e.target);
+				var rect = callNamed(wt, "getBoundingClientRect", []);
+				if (isObject(rect)) {
+					var top = getNamed(rect, "top");
+					var ct = getNamed(wt, "clientTop");
+					return e.clientY - (isNumber(top) ? num(top) : 0.0) - (isNumber(ct) ? num(ct) : 0.0);
+				}
+			}
+			if (!e.dispatching) return e.clientY;
+			var sy = getNamed(Dom.global, "scrollY");
+			return e.clientY + (isNumber(sy) ? num(sy) : 0.0);
+		});
 		attr(p, "movementX", t -> m(t).movementX);
 		attr(p, "movementY", t -> m(t).movementY);
 		attr(p, "ctrlKey", t -> m(t).ctrlKey);
@@ -789,6 +871,8 @@ class Events {
 			else if (Std.isOfType(e, StorageEvent)) "StorageEvent"
 			else if (Std.isOfType(e, DeviceMotionEvent)) "DeviceMotionEvent"
 			else if (Std.isOfType(e, DeviceOrientationEvent)) "DeviceOrientationEvent"
+			else if (Std.isOfType(e, AnimationEvent)) "AnimationEvent"
+			else if (Std.isOfType(e, GamepadEvent)) "GamepadEvent"
 			else if (Std.isOfType(e, PointerEvent)) "PointerEvent"
 			else if (Std.isOfType(e, WheelEvent)) "WheelEvent"
 			else if (Std.isOfType(e, DragEvent)) "DragEvent"
@@ -818,13 +902,39 @@ class Events {
 		"onprogress", "onratechange", "onreset", "onresize", "onscroll", "onscrollend", "onsecuritypolicyviolation", "onseeked", "onseeking", "onselect",
 		"onselectionchange", "onselectstart", "onslotchange", "onstalled", "onsubmit", "onsuspend", "ontimeupdate", "ontoggle", "onvolumechange", "onwaiting",
 		"onwheel", "onanimationcancel", "onanimationend", "onanimationiteration", "onanimationstart", "ontransitioncancel", "ontransitionend",
-		"ontransitionrun", "ontransitionstart"
+		"ontransitionrun", "ontransitionstart", "onwebkitanimationend", "onwebkitanimationiteration", "onwebkitanimationstart", "onwebkittransitionend"
 	];
 
 	public static final POINTER_HANDLERS = [
 		"onpointerdown", "onpointerup", "onpointercancel", "onpointermove", "onpointerover", "onpointerout", "onpointerenter", "onpointerleave",
 		"ongotpointercapture", "onlostpointercapture"
 	];
+
+	static function handlerEventType(name:String, fallback:String):String
+		return switch name {
+			case "onwebkitanimationend": "webkitAnimationEnd";
+			case "onwebkitanimationiteration": "webkitAnimationIteration";
+			case "onwebkitanimationstart": "webkitAnimationStart";
+			case "onwebkittransitionend": "webkitTransitionEnd";
+			case _: fallback;
+		}
+
+	static function parseSimpleLiteral(s:String):{ok:Bool, value:Dynamic} {
+		var t = StringTools.trim(s);
+		if (t.length >= 2 && ((StringTools.startsWith(t, "'") && StringTools.endsWith(t, "'"))
+				|| (StringTools.startsWith(t, '"') && StringTools.endsWith(t, '"')))) {
+			var q = t.charAt(0);
+			var inner = t.substr(1, t.length - 2);
+			if (inner.indexOf(q) < 0 && inner.indexOf("\\") < 0) return {ok: true, value: inner};
+		}
+		if (t == "true") return {ok: true, value: true};
+		if (t == "false") return {ok: true, value: false};
+		if (t == "null") return {ok: true, value: null};
+		if (t == "undefined") return {ok: true, value: undef()};
+		var n = Std.parseFloat(t);
+		if (!Math.isNaN(n) && ~/^-?(?:\d+\.?\d*|\.\d+)$/.match(t)) return {ok: true, value: n};
+		return {ok: false, value: null};
+	}
 
 	// (compile an HTML event handler content attribute via Function when Eval is installed,
 	// with a lightweight fallback for AOT builds without dynamic eval)
@@ -843,7 +953,18 @@ class Events {
 				else if (body == "return false") Builtins.native("", arity, (_, _, _) -> false)
 				else if (body == "return true") Builtins.native("", arity, (_, _, _) -> true)
 				else if (body == "return null") Builtins.native("", arity, (_, _, _) -> null)
-				else Builtins.native("", arity, (_, _, _) -> undef());
+				else {
+					var assign = ~/^([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)\s*=\s*(.+)$/;
+					if (assign.match(body)) {
+						var objName = assign.matched(1), propName = assign.matched(2);
+						var lit = parseSimpleLiteral(assign.matched(3));
+						if (lit.ok) Builtins.native("", arity, (t, _, _) -> {
+							var recv:Dynamic = objName == "this" ? t : (objName == "window" || objName == "self" || objName == "globalThis") ? Dom.global : Builtins.globals.get(objName);
+							if (isObject(recv)) putNamed(recv, propName, lit.value);
+							return undef();
+						}) else Builtins.native("", arity, (_, _, _) -> undef());
+					} else Builtins.native("", arity, (_, _, _) -> undef());
+				}
 			} else null;
 		}
 	}
@@ -889,16 +1010,18 @@ class Events {
 		var isWindowHost = el.namespaceURI == helder.engine.dom.Namespaces.HTML && (el.localName == "body" || el.localName == "frameset");
 		var forwarded = isWindowHost && WINDOW_FORWARDED.contains(name);
 		var targetObj:Dynamic = forwarded ? Dom.global : wrap(el);
+		var eventType = handlerEventType(name, name.substr(2));
 		if (value == null) {
-			setHandler(targetObj, name, name.substr(2), null);
+			setHandler(targetObj, name, eventType, null);
 		} else {
 			var fn = compileAttribute(value, forwarded && name == "onerror");
-			if (fn != null) setHandler(targetObj, name, name.substr(2), fn);
+			if (fn != null) setHandler(targetObj, name, eventType, fn);
 		}
 	}
 
 	// an event handler IDL attribute (onabort): the function listening, or null
 	public static function handler(p:JsObject, name:String, type:String) {
+		var eventType = handlerEventType(name, type);
 		attr(p, name, t -> {
 			var all = Dom.handlers(t);
 			var h = all.get(name);
@@ -910,14 +1033,14 @@ class Events {
 					if (src != null) {
 						var fn = compileAttribute(src, false);
 						if (fn != null) {
-							setHandler(t, name, type, fn);
+							setHandler(t, name, eventType, fn);
 							return fn;
 						}
 					}
 				}
 			}
 			return null;
-		}, (t, v) -> setHandler(t, name, type, v));
+		}, (t, v) -> setHandler(t, name, eventType, v));
 	}
 
 	// (HTMLBodyElement / HTMLFrameSetElement window-forwarding event handler IDL attribute)

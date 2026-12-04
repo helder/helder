@@ -253,6 +253,15 @@ class EventTarget {
 
 	function cancelActivate(event:Event) {}
 
+	static function legacyType(type:String):Null<String>
+		return switch type {
+			case "animationend": "webkitAnimationEnd";
+			case "animationiteration": "webkitAnimationIteration";
+			case "animationstart": "webkitAnimationStart";
+			case "transitionend": "webkitTransitionEnd";
+			case _: null;
+		}
+
 	static function invoke(index:Int, event:Event, capture:Bool) {
 		var p = event.path[index], i = index;
 		while (event.path[i].target == null) i--;
@@ -263,14 +272,31 @@ class EventTarget {
 		event.currentTarget = at;
 		event.inShadowTree = p.inShadow;
 		if (at.listeners == null) return;
-		for (l in at.listeners.copy()) {
-			if (l.removed || l.type != event.type || l.capture != capture) continue;
+		var list = at.listeners.copy();
+		var origType = event.type;
+		var matchType = origType;
+		if (event.isTrusted) {
+			var legacy = legacyType(origType);
+			if (legacy != null) {
+				var hasUnprefixed = false;
+				for (l in list)
+					if (!l.removed && l.type == origType) {
+						hasUnprefixed = true;
+						break;
+					}
+				if (!hasUnprefixed) matchType = legacy;
+			}
+		}
+		if (matchType != origType) event.type = matchType;
+		for (l in list) {
+			if (l.removed || l.type != matchType || l.capture != capture) continue;
 			if (l.once) at.drop(l);
 			event.passive = l.passive;
 			try l.callback(event) catch (e:Dynamic) report(e);
 			event.passive = false;
 			if (event.stoppedNow) break;
 		}
+		if (matchType != origType) event.type = origType;
 	}
 }
 
