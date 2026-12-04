@@ -69,21 +69,21 @@ class MappedArguments extends JsObject {
 		Exotics.read = (o, k, receiver) -> {
 			if (!is(o)) return read(o, k, receiver);
 			var a:MappedArguments = cast o, r = a.ref(k);
-			return r != null ? r.v : Lib.getKey(a.inner, k, receiver == o ? a.inner : receiver);
+			return r != null ? r.box() : Lib.getKey(a.inner, k, receiver == o ? a.inner : receiver);
 		};
 		Exotics.write = (o, k, v, receiver) -> {
 			if (!is(o)) return write(o, k, v, receiver);
 			var a:MappedArguments = cast o, r = a.ref(k);
 			if (receiver != o) return Lib.setResult(a.inner, k, v, receiver);
 			var ok = Lib.setResult(a.inner, k, v, a.inner);
-			if (ok && r != null) r.v = v;
+			if (ok && r != null) r.setBoxed(v);
 			return ok;
 		};
 		Exotics.contains = (o, k) -> is(o) ? Lib.has((cast o : MappedArguments).inner, k) : contains(o, k);
 		Exotics.own = (o, k) -> {
 			if (!is(o)) return own(o, k);
 			var a:MappedArguments = cast o, d:Dynamic = Objects.descriptor(a.inner, k), r = a.ref(k);
-			if (r != null && Lib.isObject(d)) (d : JsObject).setOwn("value", r.v);
+			if (r != null && Lib.isObject(d)) (d : JsObject).setOwn("value", r.box());
 			return d;
 		};
 		Exotics.define = (o, k, d) -> {
@@ -96,14 +96,14 @@ class MappedArguments extends JsObject {
 				// (made read-only without a value: the parameter's value kept)
 				var d2 = new JsObject(Builtins.ObjectProto);
 				for (key in Lib.keys(desc)) d2.setOwn(key, Lib.get(desc, key));
-				d2.setOwn("value", r.v);
+				d2.setOwn("value", r.box());
 				desc = d2;
 			}
 			if (!Objects.defineResult(a.inner, k, desc)) return false;
 			if (r != null) {
 				if (Lib.has(desc, "get") || Lib.has(desc, "set")) a.unmap(k);
 				else {
-					if (Lib.has(desc, "value")) r.v = Lib.get(desc, "value");
+					if (Lib.has(desc, "value")) r.setBoxed(Lib.get(desc, "value"));
 					if (Lib.has(desc, "writable") && !Seed.truth(Lib.get(desc, "writable"))) a.unmap(k);
 				}
 			}

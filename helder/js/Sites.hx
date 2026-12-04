@@ -45,6 +45,11 @@ class Site {
 	public final key:String;
 	public var shape:Shape = Shapes.none;
 	public var slot = 0;
+	public var protoShape:Shape = Shapes.none;
+	public var protoObj:Null<JsObject> = null;
+	public var protoHolder:Null<JsObject> = null;
+	public var protoSlot = 0;
+	public var protoEpoch = -1;
 	public final found:Array<Found> = [];
 
 	public function new(key:String) this.key = key;
@@ -133,6 +138,13 @@ class Sites {
 				Shapes.watch(proto, h);
 				var accessor = h.shape.attrs[j] & Attr.ACCESSOR != 0;
 				record(site, new Found(accessor ? Found.INHERITED_GETTER : Found.PROTO, s, j, proto, h, null));
+				if (!accessor && Std.isOfType(o, JsObject)) {
+					site.protoShape = s;
+					site.protoObj = proto;
+					site.protoHolder = h;
+					site.protoSlot = j;
+					site.protoEpoch = Shapes.epoch;
+				}
 				return accessor ? getter(h.slots[j], o) : h.slots[j];
 			}
 			h = h.proto;

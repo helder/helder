@@ -103,15 +103,16 @@ class Resolve {
 		labels(fd);
 
 		var c = new Code();
-		c.code = fd.code;
-		c.consts = fd.consts;
+		c.code = haxe.ds.Vector.fromArrayCopy(fd.code);
+		c.consts = haxe.ds.Vector.fromArrayCopy(fd.consts);
+		c.numConsts = haxe.ds.Vector.fromArrayCopy(fd.numConsts);
 		c.argCount = fd.args.length;
 		c.localCount = fd.args.length + fd.vars.length;
 		c.definedArgCount = fd.definedArgCount;
 		c.closureVars = fd.closureVars;
 		c.name = fd.funcName;
 		c.funcKind = fd.funcKind;
-		c.maxStack = depth(c.code, c.consts);
+		c.maxStack = depth(fd.code, fd.consts);
 		// (an arguments object, a rest parameter, a derived default constructor: the arguments as given)
 		c.needArgs = fd.argumentsVarIdx >= 0 || fd.code.indexOf(Op.rest) >= 0 || fd.code.indexOf(Op.init_ctor) >= 0;
 		c.strict = fd.strict;
@@ -820,6 +821,18 @@ class Resolve {
 						p.push(code[pos + 1]);
 					}
 				case Op.nop:
+				case Op.push_const:
+					var cv:Dynamic = s.consts[code[pos + 1]];
+					if (cv != null && Std.isOfType(cv, Float)) {
+						var fv:Float = cv;
+						var ni = s.numConsts.length;
+						s.numConsts.push(fv);
+						out.push(Op.push_num);
+						out.push(ni);
+					} else {
+						out.push(Op.push_const);
+						out.push(code[pos + 1]);
+					}
 				case Op.if_false | Op.if_true | Op.goto_ | Op.catch_ | Op.gosub:
 					out.push(op);
 					patches.push(out.length);
@@ -830,11 +843,30 @@ class Resolve {
 					out.push(code[pos + 2]);
 					patches.push(out.length);
 					out.push(code[pos + 3]);
+				case Op.cmp_loc_num_jump | Op.cmp_loc_loc_jump:
+					out.push(op);
+					out.push(code[pos + 1]);
+					out.push(code[pos + 2]);
+					out.push(code[pos + 3]);
+					out.push(code[pos + 4]);
+					patches.push(out.length);
+					out.push(code[pos + 5]);
 				case Op.get_field | Op.get_field2 | Op.put_field:
 					// (each its own inline cache: the records compiled code's sites keep; .length an array's or a string's at once)
 					var key:String = s.consts[code[pos + 1]];
 					s.consts.push(new helder.js.Sites.Site(key));
 					out.push(op == Op.get_field && key == "length" ? Op.get_length : op);
+					out.push(s.consts.length - 1);
+				case Op.get_loc_field:
+					var key:String = s.consts[code[pos + 2]];
+					s.consts.push(new helder.js.Sites.Site(key));
+					out.push(key == "length" ? Op.get_loc_length : Op.get_loc_field);
+					out.push(code[pos + 1]);
+					out.push(s.consts.length - 1);
+				case Op.get_this_field:
+					var key:String = s.consts[code[pos + 1]];
+					s.consts.push(new helder.js.Sites.Site(key));
+					out.push(Op.get_this_field);
 					out.push(s.consts.length - 1);
 				case Op.get_var | Op.get_var_undef | Op.put_var | Op.put_var_init:
 					s.consts.push(new GlobalCache(s.consts[code[pos + 1]]));
@@ -857,30 +889,186 @@ class Resolve {
 			if (out[p - 1] == Op.catch_) {
 				s.consts.push(new CatchMark(a));
 				out[p] = s.consts.length - 1;
-			} else out[p] = a;
+			} else {
+				out[p] = a;
+				if (out[p - 1] == Op.goto_ && a < out.length) {
+					var targetOp = out[a];
+					if (targetOp == Op.return_ || targetOp == Op.return_undef) {
+						out[p - 1] = targetOp;
+						out[p] = Op.nop;
+					}
+				}
+			}
 		}
 		s.code = out;
 	}
 
-	// (a comparison right before a branch, nothing jumping between them: one
-	// operation, no boolean pushed and tested; QuickJS fuses less, this loop
-	// has no registers)
+	// Peephole fusion: strip dead keep-then-drop around assignments, unbox numeric
+	// constants to push_num, fuse compare+branch, and combine common local/field/array idioms.
 	static final COMPARE = [Op.lt, Op.lte, Op.gt, Op.gte, Op.strict_eq, Op.strict_neq];
 
 	static function fuse(s:FunctionDef) {
-		var code = s.code, out:Array<Int> = [], pos = 0, n = code.length;
+		// Pass 1: push_const(Float) -> push_num, strip dup/insert2/insert3 + put + drop, fuse compare + branch
+		var code = s.code, p1:Array<Int> = [], pos = 0, n = code.length;
 		while (pos < n) {
 			var op = code[pos], next = pos + 1 + Op.SIZE[op];
+			if (op == Op.push_const) {
+				var cv:Dynamic = s.consts[code[pos + 1]];
+				if (cv != null && Std.isOfType(cv, Float)) {
+					var fv:Float = cv;
+					var ni = s.numConsts.length;
+					s.numConsts.push(fv);
+					p1.push(Op.push_num);
+					p1.push(ni);
+					pos = next;
+					continue;
+				}
+			} else if (op == Op.dup && pos + 3 < n && code[pos + 3] == Op.drop) {
+				var mop = code[pos + 1];
+				if (mop == Op.put_loc || mop == Op.put_loc_check || mop == Op.put_cell || mop == Op.put_cell_check || mop == Op.put_var_ref || mop == Op.put_var_ref_check || mop == Op.put_var) {
+					p1.push(mop);
+					p1.push(code[pos + 2]);
+					pos += 4;
+					continue;
+				}
+			} else if (op == Op.insert2 && pos + 3 < n && code[pos + 1] == Op.put_field && code[pos + 3] == Op.drop) {
+				p1.push(Op.put_field);
+				p1.push(code[pos + 2]);
+				pos += 4;
+				continue;
+			} else if (op == Op.insert3 && pos + 2 < n && code[pos + 1] == Op.put_array_el && code[pos + 2] == Op.drop) {
+				p1.push(Op.put_array_el);
+				pos += 3;
+				continue;
+			}
 			var kind = COMPARE.indexOf(op);
 			if (kind >= 0 && next < n && (code[next] == Op.if_false || code[next] == Op.if_true)) {
-				out.push(Op.cmp_jump);
-				out.push(kind);
-				out.push(code[next] == Op.if_true ? 1 : 0);
-				out.push(code[next + 1]);
+				p1.push(Op.cmp_jump);
+				p1.push(kind);
+				p1.push(code[next] == Op.if_true ? 1 : 0);
+				p1.push(code[next + 1]);
 				pos = next + 2;
 				continue;
 			}
-			for (i in pos...next) out.push(code[i]);
+			for (i in pos...next) p1.push(code[i]);
+			pos = next;
+		}
+		// Pass 2: fuse local, closure-ref, field, and array superinstructions
+		var out:Array<Int> = [];
+		pos = 0;
+		n = p1.length;
+		while (pos < n) {
+			var op = p1[pos], next = pos + 1 + Op.SIZE[op];
+			if (op == Op.get_loc) {
+				var loc = p1[pos + 1];
+				if (pos + 5 < n && p1[pos + 2] == Op.post_inc && p1[pos + 3] == Op.put_loc && p1[pos + 4] == loc && p1[pos + 5] == Op.drop) {
+					out.push(Op.inc_loc);
+					out.push(loc);
+					pos += 6;
+					continue;
+				}
+				if (pos + 4 < n && p1[pos + 2] == Op.inc && p1[pos + 3] == Op.put_loc && p1[pos + 4] == loc) {
+					out.push(Op.inc_loc);
+					out.push(loc);
+					pos += 5;
+					continue;
+				}
+				if (pos + 5 < n && p1[pos + 2] == Op.post_dec && p1[pos + 3] == Op.put_loc && p1[pos + 4] == loc && p1[pos + 5] == Op.drop) {
+					out.push(Op.dec_loc);
+					out.push(loc);
+					pos += 6;
+					continue;
+				}
+				if (pos + 4 < n && p1[pos + 2] == Op.dec && p1[pos + 3] == Op.put_loc && p1[pos + 4] == loc) {
+					out.push(Op.dec_loc);
+					out.push(loc);
+					pos += 5;
+					continue;
+				}
+				if (pos + 6 < n && p1[pos + 2] == Op.get_loc && p1[pos + 4] == Op.add && p1[pos + 5] == Op.put_loc && p1[pos + 6] == loc) {
+					out.push(Op.add_loc_loc);
+					out.push(loc);
+					out.push(p1[pos + 3]);
+					pos += 7;
+					continue;
+				}
+				if (pos + 6 < n && p1[pos + 2] == Op.get_loc && p1[pos + 4] == Op.push_num && p1[pos + 6] == Op.put_array_el) {
+					out.push(Op.put_array_el_loc_num);
+					out.push(loc);
+					out.push(p1[pos + 3]);
+					out.push(p1[pos + 5]);
+					pos += 7;
+					continue;
+				}
+				if (pos + 4 < n && p1[pos + 2] == Op.get_loc && p1[pos + 4] == Op.get_array_el) {
+					out.push(Op.get_loc_array_el);
+					out.push(loc);
+					out.push(p1[pos + 3]);
+					pos += 5;
+					continue;
+				}
+				if (pos + 7 < n && p1[pos + 2] == Op.get_loc && p1[pos + 4] == Op.cmp_jump) {
+					out.push(Op.cmp_loc_loc_jump);
+					out.push(loc);
+					out.push(p1[pos + 3]);
+					out.push(p1[pos + 5]);
+					out.push(p1[pos + 6]);
+					out.push(p1[pos + 7]);
+					pos += 8;
+					continue;
+				}
+				if (pos + 7 < n && p1[pos + 2] == Op.push_num && p1[pos + 4] == Op.cmp_jump) {
+					out.push(Op.cmp_loc_num_jump);
+					out.push(loc);
+					out.push(p1[pos + 3]);
+					out.push(p1[pos + 5]);
+					out.push(p1[pos + 6]);
+					out.push(p1[pos + 7]);
+					pos += 8;
+					continue;
+				}
+				if (pos + 4 < n && p1[pos + 2] == Op.push_num && p1[pos + 4] == Op.sub) {
+					out.push(Op.get_loc_sub_num);
+					out.push(loc);
+					out.push(p1[pos + 3]);
+					pos += 5;
+					continue;
+				}
+				if (pos + 4 < n && p1[pos + 2] == Op.push_num && p1[pos + 4] == Op.add) {
+					out.push(Op.get_loc_add_num);
+					out.push(loc);
+					out.push(p1[pos + 3]);
+					pos += 5;
+					continue;
+				}
+				if (pos + 3 < n && p1[pos + 2] == Op.get_field) {
+					out.push(Op.get_loc_field);
+					out.push(loc);
+					out.push(p1[pos + 3]);
+					pos += 4;
+					continue;
+				}
+			} else if (op == Op.get_var_ref) {
+				var r = p1[pos + 1];
+				if (pos + 5 < n && p1[pos + 2] == Op.post_inc && p1[pos + 3] == Op.put_var_ref && p1[pos + 4] == r && p1[pos + 5] == Op.drop) {
+					out.push(Op.inc_var_ref);
+					out.push(r);
+					pos += 6;
+					continue;
+				}
+				if (pos + 4 < n && p1[pos + 2] == Op.inc && p1[pos + 3] == Op.put_var_ref && p1[pos + 4] == r) {
+					out.push(Op.inc_var_ref);
+					out.push(r);
+					pos += 5;
+					continue;
+				}
+			} else if (op == Op.push_this && pos + 2 < n && p1[pos + 1] == Op.get_field) {
+				out.push(Op.get_this_field);
+				out.push(p1[pos + 2]);
+				pos += 3;
+				continue;
+			}
+			for (i in pos...next) out.push(p1[i]);
 			pos = next;
 		}
 		s.code = out;
@@ -919,6 +1107,9 @@ class Resolve {
 					reach(next, after);
 				case Op.cmp_jump:
 					reach(code[pc + 3], after);
+					reach(next, after);
+				case Op.cmp_loc_num_jump | Op.cmp_loc_loc_jump:
+					reach(code[pc + 5], after);
 					reach(next, after);
 				case Op.catch_:
 					reach((consts[code[pc + 1]] : CatchMark).pos, after);

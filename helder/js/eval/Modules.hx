@@ -31,6 +31,7 @@
  */
 package helder.js.eval;
 
+import haxe.ds.Vector;
 import helder.js.Values;
 import helder.js.eval.Def;
 import helder.js.eval.Run;
@@ -40,7 +41,7 @@ class Module {
 	public var def:ModuleDef;
 	public var code:Code;
 	public var requested:Array<Module> = [];
-	public var refs:Array<Ref> = null;
+	public var refs:Vector<Ref> = null;
 	public var closure:Closure = null;
 	// (0 new, 1 linked, 2 evaluating, 3 evaluated)
 	public var status = 0;
@@ -155,7 +156,9 @@ class Modules {
 		if (m.refs == null) {
 			// the imports' cells come from their modules; its declarations' are its own
 			var cvs = m.code.closureVars, n = m.def.imports.length;
-			m.refs = [for (i in 0...cvs.length) i < n ? null : new Ref(cvs[i].isLexical ? Run.UNINIT : Lib.undef())];
+			var rv = new Vector<Ref>(cvs.length);
+			for (i in 0...cvs.length) rv[i] = i < n ? null : new Ref(cvs[i].isLexical ? Run.UNINIT : Lib.undef());
+			m.refs = rv;
 			var meta = new JsObject(null);
 			meta.setOwn("url", m.url);
 			m.refs[cvs.length - 1].v = meta;
@@ -248,8 +251,8 @@ class Modules {
 			var cell = r;
 			// (a live binding: read each time; Lib's accessors are not the spec's data properties, a limit)
 			ns.setOwn(name, new Accessor(Builtins.nativeFunction(name, 0, (_, _, _) -> {
-				if (cell.v == Run.UNINIT) Lib.error("ReferenceError", "Cannot access '" + name + "' before initialization");
-				return cell.v;
+				if (!cell.isNum && Lib.same(cell.v, Run.UNINIT)) Lib.error("ReferenceError", "Cannot access '" + name + "' before initialization");
+				return cell.box();
 			}), null), Attr.LOCKED);
 		}
 		ns.setOwn(Symbols.toStringTag, "Module", Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);

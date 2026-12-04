@@ -174,5 +174,59 @@ function tests() {
 			}
 			Dom.document.url = prev;
 		});
+
+		test("document.domain, DOMTokenList.supports, navigator.sendBeacon, and error-handler re-entrancy", () -> {
+			var prev = initLocations("https://sub.example.com/page");
+			Builtins.installNavigator();
+			try {
+				var res:String = Eval.script("
+					(function() {
+						if (document.domain !== 'sub.example.com') return 'domain-get:' + document.domain;
+						document.domain = 'example.com';
+						if (document.domain !== 'example.com') return 'domain-relax:' + document.domain;
+						var secErr = false;
+						try { document.domain = 'other.org'; } catch (e) { secErr = e && e.name === 'SecurityError'; }
+						if (!secErr) return 'domain-sec';
+
+						var link = document.createElement('link');
+						if (!link.relList.supports('stylesheet') || !link.relList.supports('modulepreload') || !link.relList.supports('PRELOAD')) return 'rel-true';
+						if (link.relList.supports('not-a-real-rel')) return 'rel-false';
+						var clsErr = false;
+						try { link.classList.supports('x'); } catch (e) { clsErr = e instanceof TypeError; }
+						if (!clsErr) return 'classList-supports';
+
+						if (typeof navigator.sendBeacon !== 'function') return 'no-sendBeacon';
+						var beaconErr = false;
+						try { navigator.sendBeacon('ftp://example.com/x'); } catch (e) { beaconErr = e instanceof TypeError; }
+						if (!beaconErr) return 'beacon-scheme';
+						return 'ok';
+					})()
+				");
+				equals(res, "ok");
+
+				// Verify Dom.report re-entrancy guard prevents stack overflow if an error listener throws
+				var count = 0;
+				Eval.script("
+					window.__errCount = 0;
+					window.__reentHandler = function() {
+						window.__errCount++;
+						throw new Error('boom-inside-error-listener');
+					};
+					window.addEventListener('error', window.__reentHandler);
+				");
+				Dom.report(helder.js.Builtins.makeError("Error", "initial"));
+				var errCount:Int = Std.int(Eval.script("
+					(function() {
+						window.removeEventListener('error', window.__reentHandler);
+						return window.__errCount;
+					})()
+				"));
+				equals(errCount, 1);
+			} catch (e:Dynamic) {
+				Dom.document.url = prev;
+				throw e;
+			}
+			Dom.document.url = prev;
+		});
 	});
 }

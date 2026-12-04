@@ -126,9 +126,49 @@ class DOMTokenList {
 		return true;
 	}
 
-	// (no token list in the DOM or HTML so far defines its supported tokens for class)
-	public function supports(token:String):Bool
-		throw new DOMException(name + " has no supported tokens", "TypeError");
+	static final LINK_REL = [
+		"alternate", "canonical", "dns-prefetch", "expect", "help", "icon", "license", "manifest", "modulepreload",
+		"next", "pingback", "preconnect", "prefetch", "preload", "prev", "privacy-policy", "search", "stylesheet",
+		"terms-of-service"
+	];
+	static final ANCHOR_REL = [
+		"alternate", "author", "bookmark", "external", "help", "license", "next", "nofollow", "noopener",
+		"noreferrer", "opener", "prev", "privacy-policy", "search", "tag", "terms-of-service"
+	];
+	static final FORM_REL = [
+		"external", "help", "license", "next", "nofollow", "noopener", "noreferrer", "opener", "prev", "search"
+	];
+	static final IFRAME_SANDBOX = [
+		"allow-downloads", "allow-forms", "allow-modals", "allow-orientation-lock", "allow-pointer-lock",
+		"allow-popups", "allow-popups-to-escape-sandbox", "allow-presentation", "allow-same-origin",
+		"allow-scripts", "allow-top-navigation", "allow-top-navigation-by-user-activation",
+		"allow-top-navigation-to-custom-protocols"
+	];
+	static final BLOCKING_TOKENS = ["render"];
+
+	function supportedTokens():Null<Array<String>> {
+		if (element.namespaceURI != Namespaces.HTML) return null;
+		return switch name {
+			case "rel":
+				switch element.localName {
+					case "link": LINK_REL;
+					case "a" | "area": ANCHOR_REL;
+					case "form": FORM_REL;
+					case _: null;
+				}
+			case "sandbox":
+				element.localName == "iframe" ? IFRAME_SANDBOX : null;
+			case "blocking":
+				(element.localName == "link" || element.localName == "script" || element.localName == "style") ? BLOCKING_TOKENS : null;
+			case _: null;
+		}
+	}
+
+	public function supports(token:String):Bool {
+		var supported = supportedTokens();
+		if (supported == null) throw new DOMException(name + " has no supported tokens", "TypeError");
+		return supported.contains(Names.lower(token));
+	}
 
 	function get_value():String
 		return element.attrValue(name);

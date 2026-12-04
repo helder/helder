@@ -29,6 +29,7 @@
  */
 package helder.js.eval;
 
+import haxe.ds.Vector;
 import helder.js.Values;
 import helder.js.eval.Def;
 import helder.js.eval.Resolve.CatchMark;
@@ -37,7 +38,26 @@ import helder.js.eval.Resolve.GlobalCache;
 // A captured variable.
 class Ref {
 	public var v:Dynamic;
-	public function new(v:Dynamic) this.v = v;
+	public var n:Float;
+	public var isNum:Bool;
+	public function new(v:Dynamic, n:Float = 0, isNum:Bool = false) {
+		this.v = v;
+		this.n = n;
+		this.isNum = isNum;
+	}
+
+	public inline function box():Dynamic
+		return isNum ? (n : Dynamic) : v;
+
+	public inline function setBoxed(x:Dynamic):Void {
+		if (Std.isOfType(x, Float)) {
+			isNum = true;
+			n = x;
+		} else {
+			isNum = false;
+			v = x;
+		}
+	}
 }
 
 // A global let, const or class: a script's, in the global scope beside the
@@ -69,10 +89,10 @@ class Realm {
 // object its methods' super starts from, and the realm it was created in (null: main).
 class Closure {
 	public var code:Code;
-	public var refs:Array<Ref>;
+	public var refs:Vector<Ref>;
 	public var home:Dynamic = null;
 	public var realm:Null<Realm> = null;
-	public function new(code:Code, refs:Array<Ref>) {
+	public function new(code:Code, refs:Vector<Ref>) {
 		this.code = code;
 		this.refs = refs;
 		this.realm = Run.currentRealm;
@@ -95,12 +115,14 @@ class ForIn {
 }
 
 // A call's frame: its locals then its operand stack, in the values' stack
-// all calls share (Run.values) from `base`, or a generator's or an async
-// function's own array, which outlives its turns.
+// all calls share (Run.values / Run.numValues / Run.tagValues) from `base`,
+// or a generator's or an async function's own vectors, which outlive its turns.
 class Frame {
 	public var fn:JsFunction;
 	public var c:Closure;
-	public var S:Array<Dynamic>;
+	public var S:Vector<Dynamic>;
+	public var N:Vector<Float>;
+	public var T:Vector<Bool>;
 	public var base:Int;
 	// (where its operand stack starts: a catch is looked for down to it)
 	public var stackBase:Int;
@@ -117,21 +139,27 @@ class Frame {
 	public var stopped = 0;
 	// (a pooled frame's place in Run.frames, -1 a generator's own)
 	public var depth = -1;
+	// (caller's Run.top saved when this frame was pushed in-place)
+	public var savedTop = 0;
 	// (the frame running when this one was entered: an error's frames, Run.trace)
 	public var caller:Null<Frame> = null;
-	public function new(fn:JsFunction, c:Closure, S:Array<Dynamic>, base:Int, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
-		set(fn, c, S, base, self, newTarget, args);
+	public function new(fn:JsFunction, c:Closure, S:Vector<Dynamic>, N:Vector<Float>, T:Vector<Bool>, base:Int, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
+		set(fn, c, S, N, T, base, self, newTarget, args);
 	}
 
-	public inline function set(fn:JsFunction, c:Closure, S:Array<Dynamic>, base:Int, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
+	public inline function set(fn:JsFunction, c:Closure, S:Vector<Dynamic>, N:Vector<Float>, T:Vector<Bool>, base:Int, self:Dynamic, newTarget:Dynamic, args:Array<Dynamic>) {
 		pc = 0;
-		this.fn = fn;
-		this.c = c;
-		this.S = S;
+		if (this.fn != fn) this.fn = fn;
+		if (this.c != c) this.c = c;
+		if (this.S != S) {
+			this.S = S;
+			this.N = N;
+			this.T = T;
+		}
 		this.base = base;
-		this.self = self;
-		this.newTarget = newTarget;
-		this.args = args;
+		if (!Lib.same(this.self, self)) this.self = self;
+		if (!Lib.same(this.newTarget, newTarget)) this.newTarget = newTarget;
+		if (this.args != args) this.args = args;
 		stackBase = sp = base + c.code.localCount;
 	}
 }
@@ -141,8 +169,79 @@ class Run {
 	static final ITER_MARK:Dynamic = new CatchMark(0);
 	// (what exec returns where a generator stops before its body)
 	static final INITIAL:Dynamic = new Uninit();
+	static inline var MAX_DEPTH = 4096;
 
-	public static function make(b:Code, refs:Array<Ref>):JsFunction {
+	static inline function boxAt(stack:Vector<Dynamic>, nums:Vector<Float>, tags:Vector<Bool>, i:Int):Dynamic
+		return tags[i] ? (nums[i] : Dynamic) : stack[i];
+
+	static inline function storeVal(stack:Vector<Dynamic>, nums:Vector<Float>, tags:Vector<Bool>, i:Int, v:Dynamic):Void {
+		var idx = i;
+		if (Std.isOfType(v, Float)) {
+			tags[idx] = true;
+			nums[idx] = v;
+		} else {
+			tags[idx] = false;
+			if (!Lib.same(stack[idx], v)) stack[idx] = v;
+		}
+	}
+
+	static inline function pushVal(stack:Vector<Dynamic>, nums:Vector<Float>, tags:Vector<Bool>, i:Int, v:Dynamic):Int {
+		if (Std.isOfType(v, Float)) {
+			tags[i] = true;
+			nums[i] = v;
+		} else {
+			tags[i] = false;
+			if (!Lib.same(stack[i], v)) stack[i] = v;
+		}
+		return i + 1;
+	}
+
+	static inline function copySlot(stack:Vector<Dynamic>, nums:Vector<Float>, tags:Vector<Bool>, dst:Int, src:Int):Void {
+		if (tags[src]) {
+			tags[dst] = true;
+			nums[dst] = nums[src];
+		} else {
+			tags[dst] = false;
+			stack[dst] = stack[src];
+		}
+	}
+
+	static inline function toNum(stack:Vector<Dynamic>, nums:Vector<Float>, tags:Vector<Bool>, i:Int):Float
+		return tags[i] ? nums[i] : Seed.numeric(stack[i]);
+
+	static inline function toInt32At(stack:Vector<Dynamic>, nums:Vector<Float>, tags:Vector<Bool>, i:Int):Int {
+		if (tags[i]) {
+			var x = nums[i];
+			if (x >= -2147483648.0 && x <= 2147483647.0) return Std.int(x);
+			return Lib.toInt32(x);
+		}
+		return Lib.toInt32(stack[i]);
+	}
+
+	static inline function truthAt(stack:Vector<Dynamic>, nums:Vector<Float>, tags:Vector<Bool>, i:Int, u:Dynamic):Bool {
+		if (tags[i]) {
+			var x = nums[i];
+			return x != 0 && x == x;
+		}
+		var v = stack[i];
+		if (v == null || Lib.same(v, u)) return false;
+		if (Std.isOfType(v, Bool)) return v;
+		return Seed.truth(v);
+	}
+
+	static var cleanArrayEpoch = -1;
+	static function checkCleanArrayProto():Bool {
+		if (Builtins.arrayMethodsChanged) return false;
+		var ap = Builtins.ArrayProto, op = Builtins.ObjectProto;
+		if (ap == null || op == null || ap.proto != op || op.proto != null) return false;
+		for (k in ap.shape.keys) if (k != null && Lib.index(k) >= 0) return false;
+		for (k in op.shape.keys) if (k != null && Lib.index(k) >= 0) return false;
+		Shapes.watch(ap, null);
+		cleanArrayEpoch = Shapes.epoch;
+		return true;
+	}
+
+	public static function make(b:Code, refs:Vector<Ref>):JsFunction {
 		var kind = b.isClassConstructor ? (b.isDerivedClassConstructor ? JsFunction.DERIVED : JsFunction.BASE) : b.isConstructor ? JsFunction.PLAIN : JsFunction.METHOD;
 		var fn = new JsFunction(Builtins.FunctionProto, kind, b.name, b.definedArgCount);
 		var c = new Closure(b, refs);
@@ -152,8 +251,12 @@ class Run {
 	}
 
 	static function closure(b:Code, f:Frame):JsFunction {
-		var refs:Array<Ref> = [], argCount = f.c.code.argCount;
-		for (cv in b.closureVars) refs.push(cv.isLocal ? cast f.S[f.base + (cv.isArg ? cv.varIdx : argCount + cv.varIdx)] : f.c.refs[cv.varIdx]);
+		var cvs = b.closureVars, n = cvs.length;
+		var refs = new Vector<Ref>(n), argCount = f.c.code.argCount;
+		for (i in 0...n) {
+			var cv = cvs[i];
+			refs[i] = cv.isLocal ? cast f.S[f.base + (cv.isArg ? cv.varIdx : argCount + cv.varIdx)] : f.c.refs[cv.varIdx];
+		}
 		var fn = make(b, refs);
 		if (b.funcKind == FuncKind.GENERATOR || b.funcKind == FuncKind.ASYNC_GENERATOR) {
 			// (a generator function's prototype: what its generators inherit from)
@@ -165,26 +268,50 @@ class Run {
 
 	// ---- the values' stack every frame not a generator's is in
 
-	static var values:Array<Dynamic> = [];
+	static var values:Vector<Dynamic> = new Vector<Dynamic>(65536);
+	static var numValues:Vector<Float> = new Vector<Float>(65536);
+	static var tagValues:Vector<Bool> = new Vector<Bool>(65536);
 	// (the first slot no frame holds)
 	static var top = 0;
 
-	static inline function reserve(n:Int) if (values.length < n) values.resize(n + (n >> 1) + 1024);
+	static function growStack(n:Int) {
+		var next = n + (n >> 1) + 4096;
+		var oldS = values, oldN = numValues, oldT = tagValues;
+		var ns = new Vector<Dynamic>(next), nn = new Vector<Float>(next), nt = new Vector<Bool>(next);
+		if (top > 0) {
+			Vector.blit(oldS, 0, ns, 0, top);
+			Vector.blit(oldN, 0, nn, 0, top);
+			Vector.blit(oldT, 0, nt, 0, top);
+		}
+		values = ns;
+		numValues = nn;
+		tagValues = nt;
+		for (i in 0...depth) {
+			var fr = frames[i];
+			if (fr != null && fr.S == oldS) {
+				fr.S = ns;
+				fr.N = nn;
+				fr.T = nt;
+			}
+		}
+	}
+
+	static inline function reserve(n:Int) if (values.length < n) growStack(n);
 
 	// (frames by call depth, reused: no object per call)
-	static var frames:Array<Frame> = [];
+	static var frames:Vector<Frame> = new Vector<Frame>(MAX_DEPTH + 16);
 	static var depth = 0;
 
-	static inline function frame(fn:JsFunction, c:Closure, S:Array<Dynamic>, base:Int, self:Dynamic, target:Dynamic, args:Array<Dynamic>):Frame {
-		var f:Frame;
-		if (depth < frames.length) {
-			f = frames[depth];
-			f.set(fn, c, S, base, self, target, args);
+	static inline function frame(fn:JsFunction, c:Closure, S:Vector<Dynamic>, N:Vector<Float>, T:Vector<Bool>, base:Int, self:Dynamic, target:Dynamic, args:Array<Dynamic>):Frame {
+		var d = depth++;
+		var f = frames[d];
+		if (f != null) {
+			f.set(fn, c, S, N, T, base, self, target, args);
 		} else {
-			f = new Frame(fn, c, S, base, self, target, args);
-			frames.push(f);
+			f = new Frame(fn, c, S, N, T, base, self, target, args);
+			f.depth = d;
+			frames[d] = f;
 		}
-		f.depth = depth++;
 		return f;
 	}
 
@@ -202,13 +329,18 @@ class Run {
 		else self = thisOf(b, self);
 		var n = b.localCount, given = args.length < b.argCount ? args.length : b.argCount;
 		if (b.funcKind == FuncKind.NORMAL) {
+			if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 			var base = top, saved = top, d = depth;
 			reserve(base + n + b.maxStack);
-			var S = values;
-			for (i in 0...given) S[base + i] = args[i];
-			for (i in given...n) S[base + i] = u;
+			var S = values, N = numValues, T = tagValues;
+			for (i in 0...given) storeVal(S, N, T, base + i, args[i]);
+			for (i in given...n) {
+				T[base + i] = false;
+				S[base + i] = u;
+			}
 			top = base + n + b.maxStack;
-			var f = frame(fn, c, S, base, self, target, b.needArgs ? args : null);
+			var f = frame(fn, c, S, N, T, base, self, target, b.needArgs ? args : null);
+			f.savedTop = saved;
 			// (a built-in may catch what this throws: the stack's top and depth put back either way)
 			var r:Dynamic, was = current;
 			try r = exec(f, false, null) catch (e:Dynamic) {
@@ -223,11 +355,14 @@ class Run {
 			return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 		}
 		// (a generator or an async function: a frame of its own, kept between its turns)
-		var S:Array<Dynamic> = [];
-		S.resize(n + b.maxStack);
-		for (i in 0...given) S[i] = args[i];
-		for (i in given...n) S[i] = u;
-		var f = new Frame(fn, c, S, 0, self, target, args);
+		var sz = n + b.maxStack;
+		var S = new Vector<Dynamic>(sz), N = new Vector<Float>(sz), T = new Vector<Bool>(sz);
+		for (i in 0...given) storeVal(S, N, T, i, args[i]);
+		for (i in given...n) {
+			T[i] = false;
+			S[i] = u;
+		}
+		var f = new Frame(fn, c, S, N, T, 0, self, target, args);
 		var step = Builtins.nativeFunction("", 3, (_, a, _) -> resume(f, a[0], a[1], Std.int(Seed.numeric(a[2]))));
 		if (b.funcKind == FuncKind.ASYNC) return Promises.async(step);
 		// (a generator's parameters are evaluated by the call)
@@ -248,9 +383,10 @@ class Run {
 	static inline function interpreted(v:Dynamic):Bool
 		return Std.isOfType(v, JsFunction) && (v : JsFunction).code != null && ((v : JsFunction).code : Closure).code.funcKind == FuncKind.NORMAL;
 
-	static function invoke(fn:JsFunction, self:Dynamic, from:Array<Dynamic>, at:Int, argc:Int, target:Dynamic):Dynamic {
+	static function invoke(fn:JsFunction, self:Dynamic, from:Vector<Dynamic>, fromN:Vector<Float>, fromT:Vector<Bool>, at:Int, argc:Int, target:Dynamic):Dynamic {
 		var c:Closure = fn.code;
-		if (c.realm != currentRealm) return withRealm(c.realm, () -> invoke(fn, self, from, at, argc, target));
+		if (c.realm != currentRealm) return withRealm(c.realm, () -> invoke(fn, self, from, fromN, fromT, at, argc, target));
+		if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 		var b = c.code, u = Lib.undef();
 		var constructing = !Lib.same(target, u);
 		if (constructing && !b.isDerivedClassConstructor)
@@ -258,12 +394,30 @@ class Run {
 		else self = thisOf(b, self);
 		var n = b.localCount, given = argc < b.argCount ? argc : b.argCount;
 		var base = top, saved = top, d = depth;
+		var sameStack = from == values;
 		reserve(base + n + b.maxStack);
-		var S = values;
-		for (i in 0...given) S[base + i] = from[at + i];
-		for (i in given...n) S[base + i] = u;
+		var S = values, N = numValues, T = tagValues;
+		if (sameStack) {
+			from = S;
+			fromN = N;
+			fromT = T;
+		}
+		for (i in 0...given) {
+			if (fromT[at + i]) {
+				T[base + i] = true;
+				N[base + i] = fromN[at + i];
+			} else {
+				T[base + i] = false;
+				S[base + i] = from[at + i];
+			}
+		}
+		for (i in given...n) {
+			T[base + i] = false;
+			S[base + i] = u;
+		}
 		top = base + n + b.maxStack;
-		var f = frame(fn, c, S, base, self, target, b.needArgs ? [for (i in 0...argc) from[at + i]] : null);
+		var f = frame(fn, c, S, N, T, base, self, target, b.needArgs ? [for (i in 0...argc) boxAt(from, fromN, fromT, at + i)] : null);
+		f.savedTop = saved;
 		var r = exec(f, false, null);
 		top = saved;
 		depth = d;
@@ -293,13 +447,17 @@ class Run {
 		}
 		if (f.stopped == 2) {
 			// (a yield*'s: the code after it gives next, return and throw to the inner iterator)
-			f.S[f.sp - 1] = sent;
-			f.S[f.sp++] = (mode == 0 ? 0.0 : mode == 2 ? 1.0 : 2.0);
+			storeVal(f.S, f.N, f.T, f.sp - 1, sent);
+			f.T[f.sp] = true;
+			f.N[f.sp++] = mode == 0 ? 0.0 : mode == 2 ? 1.0 : 2.0;
 			return exec(f, false, null);
 		}
 		if (mode == 1) return exec(f, true, sent);
-		f.S[f.sp - 1] = sent;
-		if (f.stopped == 1) f.S[f.sp++] = mode == 2;
+		storeVal(f.S, f.N, f.T, f.sp - 1, sent);
+		if (f.stopped == 1) {
+			f.T[f.sp] = false;
+			f.S[f.sp++] = mode == 2;
+		}
 		return exec(f, false, null);
 	}
 
@@ -397,8 +555,8 @@ class Run {
 		if (gc.epoch == lexEpoch) {
 			var r = gc.lex;
 			if (r != null) {
-				if (r.v == UNINIT) Lib.error("ReferenceError", "Cannot access '" + gc.name + "' before initialization");
-				return r.v;
+				if (!r.isNum && Lib.same(r.v, UNINIT)) Lib.error("ReferenceError", "Cannot access '" + gc.name + "' before initialization");
+				return r.box();
 			}
 			var g = global(), s = g.shape;
 			if (s == gc.shape && s.version == gc.version) return g.slots[gc.slot];
@@ -441,8 +599,8 @@ class Run {
 	static function getVar(name:String, undef:Bool):Dynamic {
 		var r = lexicals.get(name);
 		if (r != null) {
-			if (r.v == UNINIT) Lib.error("ReferenceError", "Cannot access '" + name + "' before initialization");
-			return r.v;
+			if (!r.isNum && Lib.same(r.v, UNINIT)) Lib.error("ReferenceError", "Cannot access '" + name + "' before initialization");
+			return r.box();
 		}
 		var g = global();
 		if (Lib.has(g, name)) return Lib.getKey(g, name, g);
@@ -455,10 +613,10 @@ class Run {
 		var r = lexicals.get(name);
 		if (r != null) {
 			if (!init) {
-				if (r.v == UNINIT) Lib.error("ReferenceError", "Cannot access '" + name + "' before initialization");
+				if (!r.isNum && Lib.same(r.v, UNINIT)) Lib.error("ReferenceError", "Cannot access '" + name + "' before initialization");
 				if (r.isConst) Lib.error("TypeError", "Assignment to constant variable '" + name + "'");
 			}
-			r.v = v;
+			r.setBoxed(v);
 			return;
 		}
 		var g = global();
@@ -516,7 +674,11 @@ class Run {
 			}
 			var t:Dynamic = target(name), v:Dynamic = kind == 1 ? closure(f.c.code.consts[d.pool[i]], f) : Lib.undef();
 			if (Std.isOfType(t, Ref)) {
-				if (kind == 1) (t : Ref).v = v;
+				if (kind == 1) {
+					var tr:Ref = cast t;
+					tr.isNum = false;
+					tr.v = v;
+				}
 				continue;
 			}
 			var o:JsObject = t, own = o.hasOwn(name);
@@ -546,14 +708,19 @@ class Run {
 
 	// a module's function declaration, its closure the module's cells (Modules)
 	public static function moduleFunction(b:Code, module:Closure):JsFunction
-		return closure(b, new Frame(null, module, [], 0, Lib.undef(), Lib.undef(), []));
-	public static var direct:(String, EvalScope, Array<Ref>) -> Dynamic = null;
+		return closure(b, new Frame(null, module, new Vector(0), new Vector(0), new Vector(0), 0, Lib.undef(), Lib.undef(), []));
+	public static var direct:(String, EvalScope, Vector<Ref>) -> Dynamic = null;
 
 	static function evalCall(f:Frame, fn:Dynamic, args:Array<Dynamic>, scope:EvalScope):Dynamic {
 		if (fn != intrinsicEval || intrinsicEval == null) return Lib.call(fn, Lib.undef(), args);
 		var src = Lib.arg(args, 0);
 		if (!Std.isOfType(src, String)) return src;
-		var refs:Array<Ref> = [for (s in scope.sources) s >= 0 ? f.S[f.base + s] : f.c.refs[-1 - s]];
+		var n = scope.sources.length;
+		var refs = new Vector<Ref>(n);
+		for (i in 0...n) {
+			var s = scope.sources[i];
+			refs[i] = s >= 0 ? f.S[f.base + s] : f.c.refs[-1 - s];
+		}
 		return direct(src, scope, refs);
 	}
 
@@ -627,7 +794,7 @@ class Run {
 
 	// an iterator's next value, or UNINIT where it is over; an iterator that
 	// ended or threw is undefined on the stack from then on: not closed again
-	static function iterNext(stack:Array<Dynamic>, at:Int):Dynamic {
+	static function iterNext(stack:Vector<Dynamic>, at:Int):Dynamic {
 		var it = stack[at];
 		// (over already: no more next calls)
 		if (Lib.same(it, Lib.undef())) return UNINIT;
@@ -696,22 +863,29 @@ class Run {
 	}
 
 	// (a call of a function the loop does not run itself: no list for up to three arguments, Lib's fixed entries)
-	static function callOut(fn:Dynamic, self:Dynamic, S:Array<Dynamic>, at:Int, n:Int):Dynamic return switch n {
+	static function callOut(fn:Dynamic, self:Dynamic, S:Vector<Dynamic>, N:Vector<Float>, T:Vector<Bool>, at:Int, n:Int):Dynamic return switch n {
 		case 0: Lib.call0(fn, self);
-		case 1: Lib.call1(fn, self, S[at]);
-		case 2: Lib.call2(fn, self, S[at], S[at + 1]);
-		case 3: Lib.call3(fn, self, S[at], S[at + 1], S[at + 2]);
-		case _: Lib.call(fn, self, slice(S, at, n));
+		case 1: Lib.call1(fn, self, boxAt(S, N, T, at));
+		case 2: Lib.call2(fn, self, boxAt(S, N, T, at), boxAt(S, N, T, at + 1));
+		case 3: Lib.call3(fn, self, boxAt(S, N, T, at), boxAt(S, N, T, at + 1), boxAt(S, N, T, at + 2));
+		case _: Lib.call(fn, self, slice(S, N, T, at, n));
 	}
 
-	static function slice(stack:Array<Dynamic>, from:Int, n:Int):Array<Dynamic> return [for (i in from...from + n) stack[i]];
+	static function slice(stack:Vector<Dynamic>, nums:Vector<Float>, tags:Vector<Bool>, from:Int, n:Int):Array<Dynamic>
+		return [for (i in from...from + n) boxAt(stack, nums, tags, i)];
 
 	// the frame running (its callers by caller): what an error made now was made in
+	// (when activeDepth >= 0, frames[activeDepth] is the active pooled frame — avoids
+	// object-reference write barriers on every in-place call/return)
 	static var current:Null<Frame> = null;
+	static var activeDepth:Int = -1;
+
+	static inline function activeFrame():Null<Frame>
+		return activeDepth >= 0 ? frames[activeDepth] : current;
 
 	// the frames running, innermost first: each one's code and where it is (its pc), pairs
 	public static function trace(limit:Int):Array<Dynamic> {
-		var out:Array<Dynamic> = [], f = current;
+		var out:Array<Dynamic> = [], f = activeFrame();
 		while (f != null && limit-- > 0) {
 			out.push(f.c.code);
 			out.push(f.pc);
@@ -734,745 +908,2404 @@ class Run {
 		return out;
 	}
 
-	static function exec(f:Frame, thrown:Bool, error:Dynamic):Dynamic {
-		f.caller = current;
+	static function slowCmpNum(f:Frame, li:Int, q:Float, kind:Int):Bool {
+		if (kind >= 4) return kind != 4;
+		var bx = f.S[li], by:Dynamic = q;
+		return if (kind == 0) Lib.relation(bx, by, "<")
+			else if (kind == 1) Lib.relation(bx, by, "<=")
+			else if (kind == 2) Lib.relation(bx, by, ">")
+			else Lib.relation(bx, by, ">=");
+	}
+
+	static function slowCmpLocs(f:Frame, la:Int, lb:Int, kind:Int):Bool {
+		var stack = f.S, nums = f.N, tags = f.T;
+		if (kind >= 4) {
+			if (tags[la] != tags[lb]) return kind != 4;
+			var x:Dynamic = stack[la], y:Dynamic = stack[lb];
+			if (x == null || y == null) return (kind == 4) == (x == null && y == null);
+			return kind == 4 ? Seed.strictEq(x, y) : !Seed.strictEq(x, y);
+		}
+		var bx = boxAt(stack, nums, tags, la), by = boxAt(stack, nums, tags, lb);
+		return if (kind == 0) Lib.relation(bx, by, "<")
+			else if (kind == 1) Lib.relation(bx, by, "<=")
+			else if (kind == 2) Lib.relation(bx, by, ">")
+			else Lib.relation(bx, by, ">=");
+	}
+
+	static function slowIncLoc(f:Frame, i:Int, delta:Float):Void {
+		var x = Seed.numeric(f.S[i]) + delta;
+		f.N[i] = x;
+		f.T[i] = true;
+	}
+
+	static function slowIncRef(r:Ref):Void {
+		r.n = Seed.numeric(r.v) + 1;
+		r.isNum = true;
+	}
+
+	static function slowAddLocLoc(f:Frame, d:Int, s:Int):Void {
+		var ar = Seed.add(boxAt(f.S, f.N, f.T, d), boxAt(f.S, f.N, f.T, s));
+		storeVal(f.S, f.N, f.T, d, ar);
+	}
+
+	static function slowLocSubNum(f:Frame, li:Int, q:Float, sp:Int):Void {
+		var x = Seed.numeric(f.S[li]);
+		f.N[sp] = x - q;
+		f.T[sp] = true;
+	}
+
+	static function slowLocAddNum(f:Frame, li:Int, q:Float, sp:Int):Void {
+		var ar = Seed.add(f.S[li], q);
+		storeVal(f.S, f.N, f.T, sp, ar);
+	}
+
+	static function slowLocArrayEl(f:Frame, al:Int, il:Int, sp:Int):Void {
+		var av = Lib.get(boxAt(f.S, f.N, f.T, al), boxAt(f.S, f.N, f.T, il));
+		storeVal(f.S, f.N, f.T, sp, av);
+	}
+
+	static function slowPutArrayElLocNum(f:Frame, al:Int, il:Int, nv:Float, strict:Bool):Void {
+		if (strict) Lib.put(boxAt(f.S, f.N, f.T, al), boxAt(f.S, f.N, f.T, il), nv);
+		else sloppyPut(boxAt(f.S, f.N, f.T, al), boxAt(f.S, f.N, f.T, il), nv);
+	}
+
+	static function slowLocField(f:Frame, li:Int, site:Sites.Site, sp:Int):Void {
+		var fv = Sites.get(boxAt(f.S, f.N, f.T, li), site);
+		storeVal(f.S, f.N, f.T, sp, fv);
+	}
+
+	static function slowThisField(f:Frame, o:Dynamic, site:Sites.Site, sp:Int):Void {
+		var fv = Sites.get(o, site);
+		storeVal(f.S, f.N, f.T, sp, fv);
+	}
+
+	static function exec(root:Frame, thrown:Bool, error:Dynamic):Dynamic {
+		var f = root;
+		var prevCurrent = current, prevActive = activeDepth;
+		var caller = prevActive >= 0 ? frames[prevActive] : prevCurrent;
+		if (f.caller != caller) f.caller = caller;
 		current = f;
-		var c = f.c, b = c.code, code = b.code, consts = b.consts, stack = f.S, L = f.base, refs = c.refs;
-		var pc = f.pc, sp = f.sp;
-		var u:Dynamic = Lib.undef();
+		activeDepth = f.depth;
 		while (true) {
 			try {
 				if (thrown) {
 					thrown = false;
 					throw error;
 				}
-				while (true) {
-					switch code[pc++] {
-						case Op.push_const:
-							stack[sp++] = consts[code[pc++]];
-						case Op.fclosure:
-							stack[sp++] = closure(consts[code[pc++]], f);
-						case Op.undefined:
-							stack[sp++] = u;
-						case Op.null_:
-							stack[sp++] = null;
-						case Op.push_this:
-							stack[sp++] = f.self;
-						case Op.push_false:
-							stack[sp++] = false;
-						case Op.push_true:
-							stack[sp++] = true;
-						case Op.object:
-							stack[sp++] = new JsObject(Builtins.ObjectProto);
-						case Op.special_object:
-							stack[sp++] = switch code[pc++] {
-								case Special.ARGUMENTS: arguments(f.args, null, f.fn);
-								case Special.MAPPED_ARGUMENTS: arguments(f.args, [for (i in 0...b.argCount) stack[L + i]], f.fn);
-								case Special.VAR_OBJECT: new JsObject(null);
-								case Special.THIS_FUNC: f.fn;
-								case Special.NEW_TARGET: f.newTarget;
-								case _: c.home;
-							}
-						case Op.rest:
-							var first = code[pc++];
-							stack[sp++] = Lib.array(first < f.args.length ? f.args.slice(first) : []);
-						case Op.drop:
-							sp--;
-						case Op.nip:
-							stack[sp - 2] = stack[sp - 1];
-							sp--;
-						case Op.nip1:
-							stack[sp - 3] = stack[sp - 2];
-							stack[sp - 2] = stack[sp - 1];
-							sp--;
-						case Op.dup:
-							stack[sp] = stack[sp - 1];
-							sp++;
-						case Op.dup1:
-							// a b -> a a b
-							stack[sp] = stack[sp - 1];
-							stack[sp - 1] = stack[sp - 2];
-							sp++;
-						case Op.dup2:
-							stack[sp] = stack[sp - 2];
-							stack[sp + 1] = stack[sp - 1];
-							sp += 2;
-						case Op.dup3:
-							stack[sp] = stack[sp - 3];
-							stack[sp + 1] = stack[sp - 2];
-							stack[sp + 2] = stack[sp - 1];
-							sp += 3;
-						case Op.insert2:
-							// obj a -> a obj a
-							stack[sp] = stack[sp - 1];
-							stack[sp - 1] = stack[sp - 2];
-							stack[sp - 2] = stack[sp];
-							sp++;
-						case Op.insert3:
-							// obj prop a -> a obj prop a
-							stack[sp] = stack[sp - 1];
-							stack[sp - 1] = stack[sp - 2];
-							stack[sp - 2] = stack[sp - 3];
-							stack[sp - 3] = stack[sp];
-							sp++;
-						case Op.insert4:
-							stack[sp] = stack[sp - 1];
-							stack[sp - 1] = stack[sp - 2];
-							stack[sp - 2] = stack[sp - 3];
-							stack[sp - 3] = stack[sp - 4];
-							stack[sp - 4] = stack[sp];
-							sp++;
-						case Op.perm3:
-							// obj a b -> a obj b
-							var t = stack[sp - 2];
-							stack[sp - 2] = stack[sp - 3];
-							stack[sp - 3] = t;
-						case Op.perm4:
-							// obj prop a b -> a obj prop b
-							var t = stack[sp - 2];
-							stack[sp - 2] = stack[sp - 3];
-							stack[sp - 3] = stack[sp - 4];
-							stack[sp - 4] = t;
-						case Op.perm5:
-							var t = stack[sp - 2];
-							stack[sp - 2] = stack[sp - 3];
-							stack[sp - 3] = stack[sp - 4];
-							stack[sp - 4] = stack[sp - 5];
-							stack[sp - 5] = t;
-						case Op.swap:
-							var t = stack[sp - 2];
-							stack[sp - 2] = stack[sp - 1];
-							stack[sp - 1] = t;
-						case Op.swap2:
-							var t1 = stack[sp - 4], t2 = stack[sp - 3];
-							stack[sp - 4] = stack[sp - 2];
-							stack[sp - 3] = stack[sp - 1];
-							stack[sp - 2] = t1;
-							stack[sp - 1] = t2;
-						case Op.rot3l:
-							// x a b -> a b x
-							var t = stack[sp - 3];
-							stack[sp - 3] = stack[sp - 2];
-							stack[sp - 2] = stack[sp - 1];
-							stack[sp - 1] = t;
-						case Op.rot3r:
-							// a b x -> x a b
-							var t = stack[sp - 1];
-							stack[sp - 1] = stack[sp - 2];
-							stack[sp - 2] = stack[sp - 3];
-							stack[sp - 3] = t;
-						case Op.rot4l:
-							var t = stack[sp - 4];
-							stack[sp - 4] = stack[sp - 3];
-							stack[sp - 3] = stack[sp - 2];
-							stack[sp - 2] = stack[sp - 1];
-							stack[sp - 1] = t;
-						case Op.rot5l:
-							var t = stack[sp - 5];
-							stack[sp - 5] = stack[sp - 4];
-							stack[sp - 4] = stack[sp - 3];
-							stack[sp - 3] = stack[sp - 2];
-							stack[sp - 2] = stack[sp - 1];
-							stack[sp - 1] = t;
-
-						case Op.call:
-							f.pc = pc;
-							var n = code[pc++];
-							var fn:Dynamic = stack[sp - n - 1];
-							var r = interpreted(fn) ? invoke(fn, u, stack, sp - n, n, u) : callable(fn) ? callOut(fn, u, stack, sp - n, n) : notFunction(b, pc - 2, fn);
-							sp -= n + 1;
-							stack[sp++] = r;
-						case Op.call_method:
-							f.pc = pc;
-							var n = code[pc++];
-							var fn:Dynamic = stack[sp - n - 1];
-							var r = interpreted(fn) ? invoke(fn, stack[sp - n - 2], stack, sp - n, n, u) : callable(fn) ? callOut(fn, stack[sp - n - 2], stack, sp - n, n) : notFunction(b, pc - 2, fn);
-							sp -= n + 2;
-							stack[sp++] = r;
-						case Op.call_constructor:
-							f.pc = pc;
-							var n = code[pc++];
-							var fn:Dynamic = stack[sp - n - 2], target:Dynamic = stack[sp - n - 1];
-							var r = interpreted(fn) && fn == target && (fn : JsFunction).kind == JsFunction.PLAIN ? invoke(fn, u, stack, sp - n, n, target)
-								: Lib.construct(fn, slice(stack, sp - n, n), target);
-							sp -= n + 2;
-							stack[sp++] = r;
-						case Op.array_from:
-							var n = code[pc++];
-							sp -= n;
-							stack[sp] = Lib.array(slice(stack, sp, n));
-							sp++;
-						case Op.apply:
-							f.pc = pc;
-							var magic = code[pc++];
-							sp -= 3;
-							var args = Lib.toList(stack[sp + 2]);
-							var r = magic == 0 ? Lib.call(stack[sp], stack[sp + 1], args) : Lib.construct(stack[sp], args, stack[sp + 1]);
-							stack[sp++] = r;
-						case Op.eval:
-							f.pc = pc;
-							var n = code[pc++];
-							var scope:EvalScope = consts[code[pc++]];
-							var args = slice(stack, sp - n, n);
-							sp -= n + 1;
-							var r = evalCall(f, stack[sp], args, scope);
-							stack[sp++] = r;
-						case Op.apply_eval:
-							f.pc = pc;
-							var scope:EvalScope = consts[code[pc++]];
-							sp -= 2;
-							var r = evalCall(f, stack[sp], Lib.toList(stack[sp + 1]), scope);
-							stack[sp++] = r;
-						case Op.global_decl:
-							instantiate(f, consts[code[pc++]]);
-						case Op.with_get_var | Op.with_put_var | Op.with_delete_var | Op.with_get_ref:
-							// (an object on the stack: the name done on it if it has it, else the object dropped)
-							var op = code[pc - 1], name:String = consts[code[pc]], target = code[pc + 1], isWith = code[pc + 2] != 0;
-							pc += 3;
-							var o:Dynamic = stack[sp - 1];
-							if (!withHas(o, name, isWith)) sp--;
-							else {
-								pc = target;
-								switch op {
-									case Op.with_get_var:
-										stack[sp - 1] = Lib.has(o, name) ? Lib.getKey(o, name, o) : (b.strict ? Lib.error("ReferenceError", name + " is not defined") : u);
-									case Op.with_put_var:
-										if (!Lib.has(o, name) && b.strict) Lib.error("ReferenceError", name + " is not defined");
-										if (!Lib.setResult(o, name, stack[sp - 2], o) && b.strict) Lib.error("TypeError", "Cannot assign to read only property '" + name + "'");
-										sp -= 2;
-									case Op.with_delete_var:
-										stack[sp - 1] = Lib.removeResult(o, name);
-									case _:
-										// (obj -> obj func: the object the call's this)
-										stack[sp++] = Lib.has(o, name) ? Lib.getKey(o, name, o) : u;
-								}
-							}
-						case Op.return_ | Op.return_async:
-							return stack[sp - 1];
-						case Op.return_undef:
-							return u;
-						case Op.check_ctor_return:
-							var v = stack[sp - 1];
-							if (Lib.isObject(v)) stack[sp++] = false;
-							else if (!Lib.same(v, u)) Lib.error("TypeError", "Derived constructors may only return object or undefined");
-							else stack[sp++] = true;
-						case Op.check_ctor:
-							if (Lib.same(f.newTarget, u)) Lib.error("TypeError", "Class constructor " + b.name + " cannot be invoked without 'new'");
-						case Op.init_ctor:
-							var parent = Lib.prototypeOf(f.fn);
-							if (!Lib.isConstructor(parent)) Lib.error("TypeError", "Super constructor " + Seed.text(parent) + " of anonymous class is not a constructor");
-							stack[sp++] = Lib.construct(parent, f.args, f.newTarget);
-						case Op.throw_:
-							throw Frames.throwing(stack[--sp]);
-						case Op.throw_error:
-							throwError(consts[code[pc]], code[pc + 1]);
-						case Op.regexp:
-							sp--;
-							stack[sp - 1] = Seed.libRegExp(stack[sp - 1], stack[sp]);
-						case Op.get_super:
-							var o:Dynamic = stack[sp - 1];
-							stack[sp - 1] = Lib.isObject(o) ? Lib.prototypeOf(o) : null;
-
-						case Op.get_var:
-							// (the cache's hit in line: the global object's slot by its shape and key)
-							var gc:GlobalCache = consts[code[pc++]];
-							var g = globalObject, s = g == null ? null : g.shape, i = gc.slot;
-							stack[sp++] = s == gc.shape && s != null && s.version == gc.version && gc.epoch == lexEpoch ? g.slots[i] : globalGet(gc, false);
-						case Op.get_var_undef:
-							stack[sp++] = globalGet(consts[code[pc++]], true);
-						case Op.put_var:
-							var gc:GlobalCache = consts[code[pc++]];
-							var g = globalObject, s = g == null ? null : g.shape, i = gc.slot;
-							if (s == gc.shape && s != null && s.version == gc.version && gc.epoch == lexEpoch && gc.attr & (Attr.READONLY | Attr.FROZEN) == 0)
-								g.slots[i] = stack[--sp];
-							else globalPut(gc, stack[--sp], b.strict, false);
-						case Op.put_var_init:
-							globalPut(consts[code[pc++]], stack[--sp], b.strict, true);
-						case Op.delete_var:
-							stack[sp++] = deleteVar(consts[code[pc++]]);
-
-						case Op.get_field:
-							stack[sp - 1] = Sites.get(stack[sp - 1], consts[code[pc++]]);
-						case Op.get_length:
-							var o:Dynamic = stack[sp - 1];
-							if (Std.isOfType(o, JsArray)) {
-								pc++;
-								var n:Float = (o : JsArray).length;
-								stack[sp - 1] = n;
-							} else if (Std.isOfType(o, String)) {
-								pc++;
-								var n:Float = (o : String).length;
-								stack[sp - 1] = n;
-							} else stack[sp - 1] = Sites.get(o, consts[code[pc++]]);
-						case Op.get_field2:
-							stack[sp] = Sites.get(stack[sp - 1], consts[code[pc++]]);
-							sp++;
-						case Op.put_field:
-							sp -= 2;
-							Sites.put(stack[sp], consts[code[pc++]], stack[sp + 1], !b.strict);
-						case Op.get_array_el:
-							sp--;
-							stack[sp - 1] = Lib.get(stack[sp - 1], stack[sp]);
-						case Op.get_array_el2:
-							stack[sp - 1] = Lib.get(stack[sp - 2], stack[sp - 1]);
-						case Op.get_array_el3:
-							// obj prop -> obj key value
-							var o = stack[sp - 2];
-							if (o == null || Lib.same(o, u)) Lib.get(o, stack[sp - 1]);
-							var k = propKey(stack[sp - 1]);
-							stack[sp - 1] = k;
-							stack[sp++] = Lib.get(o, k);
-						case Op.put_array_el:
-							sp -= 3;
-							if (b.strict) Lib.put(stack[sp], stack[sp + 1], stack[sp + 2]);
-							else sloppyPut(stack[sp], stack[sp + 1], stack[sp + 2]);
-						case Op.get_super_value:
-							// this proto key -> value
-							sp -= 2;
-							var p:Dynamic = stack[sp];
-							stack[sp - 1] = p == null ? u : Lib.getKey(p, Lib.key(stack[sp + 1]), stack[sp - 1]);
-						case Op.put_super_value:
-							// this proto key value ->
-							sp -= 4;
-							var p:Dynamic = stack[sp + 1], k = Lib.key(stack[sp + 2]);
-							if (!Lib.setResult(p == null ? stack[sp] : p, k, stack[sp + 3], stack[sp])) Lib.error("TypeError", "Cannot assign to read only property '" + k + "'");
-						case Op.define_field:
-							sp--;
-							Lib.defineOwn(stack[sp - 1], consts[code[pc++]], stack[sp]);
-						case Op.set_name:
-							setName(stack[sp - 1], consts[code[pc++]]);
-						case Op.set_name_computed:
-							setName(stack[sp - 1], Symbols.functionName(Lib.key(stack[sp - 2])));
-						case Op.set_proto:
-							sp--;
-							var p:Dynamic = stack[sp];
-							if (p == null || Lib.isObject(p)) Lib.setPrototype(stack[sp - 1], p);
-						case Op.set_home_object:
-							var fn:Dynamic = stack[sp - 1];
-							if (Std.isOfType(fn, JsFunction) && (fn : JsFunction).code != null) ((fn : JsFunction).code : Closure).home = stack[sp - 2];
-						case Op.define_array_el:
-							sp--;
-							Lib.defineOwn(stack[sp - 2], Lib.key(stack[sp - 1]), stack[sp]);
-						case Op.append:
-							sp--;
-							stack[sp - 1] = append(stack[sp - 2], stack[sp - 1], stack[sp]);
-						case Op.copy_data_properties:
-							var mask = code[pc++];
-							copyDataProperties(stack[sp - 1 - (mask & 3)], stack[sp - 1 - (mask >> 2 & 7)], stack[sp - 1 - (mask >> 5 & 7)]);
-						case Op.define_method:
-							sp--;
-							defineMethod(f, stack[sp - 1], consts[code[pc]], stack[sp], code[pc + 1]);
-							pc += 2;
-						case Op.define_method_computed:
-							sp -= 2;
-							defineMethod(f, stack[sp - 1], stack[sp], stack[sp + 1], code[pc++]);
-
-						case Op.get_loc:
-							stack[sp++] = stack[L + code[pc++]];
-						case Op.put_loc:
-							stack[L + code[pc++]] = stack[--sp];
-						case Op.set_loc:
-							stack[L + code[pc++]] = stack[sp - 1];
-						case Op.set_loc_uninitialized:
-							stack[L + code[pc++]] = UNINIT;
-						case Op.get_loc_check:
-							var v = stack[L + code[pc++]];
-							if (v == UNINIT) uninitialized(b, code[pc - 1]);
-							stack[sp++] = v;
-						case Op.put_loc_check:
-							var i = code[pc++];
-							if (stack[L + i] == UNINIT) uninitialized(b, i);
-							stack[L + i] = stack[--sp];
-						case Op.put_loc_check_init:
-							var i = code[pc++];
-							if (stack[L + i] != UNINIT) Lib.error("ReferenceError", "Super constructor may only be called once");
-							stack[L + i] = stack[--sp];
-						case Op.get_cell:
-							stack[sp++] = (stack[L + code[pc++]] : Ref).v;
-						case Op.put_cell:
-							(stack[L + code[pc++]] : Ref).v = stack[--sp];
-						case Op.set_cell:
-							(stack[L + code[pc++]] : Ref).v = stack[sp - 1];
-						case Op.get_cell_check:
-							var v = (stack[L + code[pc++]] : Ref).v;
-							if (v == UNINIT) uninitialized(b, code[pc - 1]);
-							stack[sp++] = v;
-						case Op.put_cell_check:
-							var r:Ref = stack[L + code[pc++]];
-							if (r.v == UNINIT) uninitialized(b, code[pc - 1]);
-							r.v = stack[--sp];
-						case Op.put_cell_check_init:
-							var r:Ref = stack[L + code[pc++]];
-							if (r.v != UNINIT) Lib.error("ReferenceError", "Super constructor may only be called once");
-							r.v = stack[--sp];
-						case Op.new_cell:
-							var i = code[pc++];
-							stack[L + i] = new Ref(stack[L + i]);
-						case Op.close_loc:
-							var i = code[pc++];
-							stack[L + i] = new Ref((stack[L + i] : Ref).v);
-						case Op.get_var_ref:
-							stack[sp++] = refs[code[pc++]].v;
-						case Op.put_var_ref:
-							refs[code[pc++]].v = stack[--sp];
-						case Op.set_var_ref:
-							refs[code[pc++]].v = stack[sp - 1];
-						case Op.get_var_ref_check:
-							var v = refs[code[pc++]].v;
-							if (v == UNINIT) uninitializedRef(b, code[pc - 1]);
-							stack[sp++] = v;
-						case Op.put_var_ref_check:
-							var r = refs[code[pc++]];
-							if (r.v == UNINIT) uninitializedRef(b, code[pc - 1]);
-							r.v = stack[--sp];
-						case Op.put_var_ref_check_init:
-							var r = refs[code[pc++]];
-							if (r.v != UNINIT) Lib.error("ReferenceError", "Super constructor may only be called once");
-							r.v = stack[--sp];
-
-						case Op.cmp_jump:
-							sp -= 2;
-							var x:Dynamic = stack[sp], y:Dynamic = stack[sp + 1], r:Bool;
-							var kind = code[pc];
-							if (Lib.isNumber(x) && Lib.isNumber(y)) {
-								var p:Float = x, q:Float = y;
-								r = switch kind {
-									case 0: p < q;
-									case 1: p <= q;
-									case 2: p > q;
-									case 3: p >= q;
-									case 4: p == q;
-									case _: p != q;
-								}
-							} else r = switch kind {
-								case 0: Lib.relation(x, y, "<");
-								case 1: Lib.relation(x, y, "<=");
-								case 2: Lib.relation(x, y, ">");
-								case 3: Lib.relation(x, y, ">=");
-								case 4: Seed.strictEq(x, y);
-								case _: !Seed.strictEq(x, y);
-							}
-							pc = r == (code[pc + 1] != 0) ? code[pc + 2] : pc + 3;
-						case Op.if_false:
-							if (Seed.truth(stack[--sp])) pc++;
-							else pc = code[pc];
-						case Op.if_true:
-							if (Seed.truth(stack[--sp])) pc = code[pc];
-							else pc++;
-						case Op.goto_:
-							pc = code[pc];
-						case Op.catch_:
-							stack[sp++] = consts[code[pc++]];
-						case Op.gosub:
-							stack[sp++] = pc + 1;
-							pc = code[pc];
-						case Op.ret:
-							pc = stack[--sp];
-						case Op.nip_catch:
-							var v = stack[sp - 1], i = sp - 2;
-							while (i >= 0 && !Std.isOfType(stack[i], CatchMark)) i--;
-							stack[i] = v;
-							sp = i + 1;
-
-						case Op.to_object:
-							stack[sp - 1] = Lib.toObject(stack[sp - 1]);
-						case Op.to_propkey:
-							stack[sp - 1] = propKey(stack[sp - 1]);
-
-						case Op.for_in_start:
-							var o:Dynamic = stack[sp - 1];
-							var keys:JsArray = Lib.forInKeys(o);
-							stack[sp - 1] = new ForIn(o, Lib.toList(keys));
-						case Op.for_in_next:
-							var k = forInNext(stack[sp - 1]);
-							if (k == UNINIT) {
-								stack[sp++] = u;
-								stack[sp++] = true;
-							} else {
-								stack[sp++] = k;
-								stack[sp++] = false;
-							}
-						case Op.for_of_start:
-							var it = Lib.iterator(stack[sp - 1]);
-							stack[sp - 1] = it;
-							stack[sp++] = Lib.getNamed(it, "next");
-							stack[sp++] = ITER_MARK;
-						case Op.for_of_next:
-							var v = iterNext(stack, sp - 3 - code[pc++]);
-							if (v == UNINIT) {
-								stack[sp++] = u;
-								stack[sp++] = true;
-							} else {
-								stack[sp++] = v;
-								stack[sp++] = false;
-							}
-						case Op.for_await_of_start:
-							var it = Promises.asyncIterator(stack[sp - 1]);
-							stack[sp - 1] = it;
-							stack[sp++] = Lib.getNamed(it, "next");
-							stack[sp++] = ITER_MARK;
-						case Op.for_await_of_next:
-							stack[sp] = Lib.call(stack[sp - 2], stack[sp - 3], []);
-							sp++;
-						case Op.iterator_get_value_done:
-							var r:Dynamic = stack[sp - 1];
-							if (!Lib.isObject(r)) Lib.error("TypeError", "Iterator result " + Seed.text(r) + " is not an object");
-							var done = Seed.truth(Lib.getNamed(r, "done"));
-							stack[sp - 1] = done ? u : Lib.getNamed(r, "value");
-							// (an iterator that is over is not closed: undefined in its place, iter next catch value)
-							if (done) stack[sp - 4] = u;
-							stack[sp++] = done;
-						case Op.iterator_next:
-							// iter next _ value -> iter next _ result
-							stack[sp - 1] = Lib.call(stack[sp - 3], stack[sp - 4], [stack[sp - 1]]);
-						case Op.iterator_call:
-							// iter next _ value -> iter next _ result, whether there was no such method
-							var flags = code[pc++];
-							var method:Dynamic = Lib.getNamed(stack[sp - 4], flags & 1 != 0 ? "throw" : "return");
-							if (method == null || Lib.same(method, u)) stack[sp++] = true;
-							else {
-								stack[sp - 1] = Lib.call(method, stack[sp - 4], flags & 2 != 0 ? [] : [stack[sp - 1]]);
-								stack[sp++] = false;
-							}
-						case Op.yield_star:
-							// (the inner result's value: the generator makes its own result of it)
-							var v = Lib.getNamed(stack[sp - 1], "value");
-							f.pc = pc;
-							f.sp = sp;
-							f.stopped = 2;
-							Async.suspend(f.gen, 0, 0, "");
-							return v;
-						case Op.async_yield_star:
-							f.pc = pc;
-							f.sp = sp;
-							f.stopped = 2;
-							Async.suspend(f.gen, 0, 0, "");
-							return stack[sp - 1];
-						case Op.to_string:
-							var v:Dynamic = stack[sp - 1];
-							if (!Std.isOfType(v, String)) stack[sp - 1] = Seed.text(v);
-						case Op.private_symbol:
-							stack[sp++] = privateSymbol(consts[code[pc++]]);
-						case Op.get_private_field:
-							sp--;
-							stack[sp - 1] = Lib.privateGet(stack[sp - 1], stack[sp]);
-						case Op.put_private_field:
-							// obj value key ->
-							sp -= 3;
-							Lib.privateSet(stack[sp], stack[sp + 2], stack[sp + 1]);
-						case Op.define_private_field:
-							// obj key value -> obj
-							sp -= 2;
-							Lib.privateDefine(stack[sp - 1], stack[sp], stack[sp + 1], 0);
-						case Op.private_in:
-							// obj key -> whether it has it (a method or an accessor: its class's brand)
-							sp--;
-							var o:Dynamic = stack[sp - 1], k:Dynamic = stack[sp];
-							if (!Lib.isObject(o)) Lib.error("TypeError", "Cannot use 'in' operator to search for a private member in " + Seed.text(o));
-							stack[sp - 1] = Std.isOfType(k, JsFunction) ? hasBrand(o, k) : Lib.privateHas(o, k);
-						case Op.add_brand:
-							sp -= 2;
-							addBrand(stack[sp], stack[sp + 1]);
-						case Op.check_brand:
-							if (!hasBrand(stack[sp - 2], stack[sp - 1])) Lib.error("TypeError", "Receiver must be an instance of the class that declares the private member");
-						case Op.define_class | Op.define_class_computed:
-							// parent code -> constructor prototype (computed: the name's key under them)
-							var computed = code[pc - 1] == Op.define_class_computed;
-							var name:String = computed ? Symbols.functionName(Lib.key(stack[sp - 3])) : consts[code[pc]];
-							var ctor = defineClass(f, stack[sp - 2], stack[sp - 1], name, code[pc + 1] & 1 != 0);
-							pc += 2;
-							stack[sp - 2] = ctor;
-							stack[sp - 1] = ctor.getOwn("prototype");
-						case Op.iterator_check_object:
-							if (!Lib.isObject(stack[sp - 1])) Lib.error("TypeError", "Iterator result " + Seed.text(stack[sp - 1]) + " is not an object");
-						case Op.iterator_close:
-							sp -= 3;
-							Lib.close(stack[sp], false);
-
-						case Op.neg:
-							var v:Float = Seed.numeric(stack[sp - 1]);
-							stack[sp - 1] = -v;
-						case Op.plus:
-							var v:Float = Seed.numeric(stack[sp - 1]);
-							stack[sp - 1] = v;
-						case Op.dec:
-							var v:Float = Seed.numeric(stack[sp - 1]);
-							stack[sp - 1] = v - 1;
-						case Op.inc:
-							var v:Float = Seed.numeric(stack[sp - 1]);
-							stack[sp - 1] = v + 1;
-						case Op.post_dec:
-							var v:Float = Seed.numeric(stack[sp - 1]);
-							stack[sp - 1] = v;
-							stack[sp++] = v - 1;
-						case Op.post_inc:
-							var v:Float = Seed.numeric(stack[sp - 1]);
-							stack[sp - 1] = v;
-							stack[sp++] = v + 1;
-						case Op.not:
-							var v:Float = ~Lib.toInt32(stack[sp - 1]);
-							stack[sp - 1] = v;
-						case Op.lnot:
-							stack[sp - 1] = !Seed.truth(stack[sp - 1]);
-						case Op.typeof_:
-							stack[sp - 1] = Seed.typeOf(stack[sp - 1]);
-						case Op.delete_:
-							sp--;
-							stack[sp - 1] = deleteProperty(stack[sp - 1], stack[sp], b.strict);
-
-						case Op.add:
-							sp--;
-							var x:Dynamic = stack[sp - 1], y:Dynamic = stack[sp];
-							if (Lib.isNumber(x) && Lib.isNumber(y)) {
-								var r:Float = (x : Float) + (y : Float);
-								stack[sp - 1] = r;
-							} else stack[sp - 1] = Seed.add(x, y);
-						case Op.sub:
-							sp--;
-							var r:Float = Seed.numeric(stack[sp - 1]) - Seed.numeric(stack[sp]);
-							stack[sp - 1] = r;
-						case Op.mul:
-							sp--;
-							var r:Float = Seed.numeric(stack[sp - 1]) * Seed.numeric(stack[sp]);
-							stack[sp - 1] = r;
-						case Op.div:
-							sp--;
-							var r:Float = Seed.numeric(stack[sp - 1]) / Seed.numeric(stack[sp]);
-							stack[sp - 1] = r;
-						case Op.mod:
-							sp--;
-							var x = Seed.numeric(stack[sp - 1]), y = Seed.numeric(stack[sp]);
-							// (two small non-negative integers: an integer remainder, no fmod)
-							if (x > 0 && y > 0 && x < 2147483648.0 && y < 2147483648.0 && x == Math.ffloor(x) && y == Math.ffloor(y)) {
-								var r:Float = Std.int(x) % Std.int(y);
-								stack[sp - 1] = r;
-							} else stack[sp - 1] = Seed.modulo(x, y);
-						case Op.pow:
-							sp--;
-							var x = Seed.numeric(stack[sp - 1]);
-							stack[sp - 1] = Seed.power(x, Seed.numeric(stack[sp]));
-						case Op.shl:
-							sp--;
-							var x = Lib.toInt32(stack[sp - 1]);
-							var r:Float = x << (Lib.toInt32(stack[sp]) & 31);
-							stack[sp - 1] = r;
-						case Op.sar:
-							sp--;
-							var x = Lib.toInt32(stack[sp - 1]);
-							var r:Float = x >> (Lib.toInt32(stack[sp]) & 31);
-							stack[sp - 1] = r;
-						case Op.shr:
-							sp--;
-							var x = Lib.toInt32(stack[sp - 1]);
-							stack[sp - 1] = Seed.libUnsigned(x >>> (Lib.toInt32(stack[sp]) & 31));
-						case Op.lt:
-							sp--;
-							var x:Dynamic = stack[sp - 1], y:Dynamic = stack[sp];
-							stack[sp - 1] = Lib.isNumber(x) && Lib.isNumber(y) ? (x : Float) < (y : Float) : Lib.relation(x, y, "<");
-						case Op.lte:
-							sp--;
-							var x:Dynamic = stack[sp - 1], y:Dynamic = stack[sp];
-							stack[sp - 1] = Lib.isNumber(x) && Lib.isNumber(y) ? (x : Float) <= (y : Float) : Lib.relation(x, y, "<=");
-						case Op.gt:
-							sp--;
-							var x:Dynamic = stack[sp - 1], y:Dynamic = stack[sp];
-							stack[sp - 1] = Lib.isNumber(x) && Lib.isNumber(y) ? (x : Float) > (y : Float) : Lib.relation(x, y, ">");
-						case Op.gte:
-							sp--;
-							var x:Dynamic = stack[sp - 1], y:Dynamic = stack[sp];
-							stack[sp - 1] = Lib.isNumber(x) && Lib.isNumber(y) ? (x : Float) >= (y : Float) : Lib.relation(x, y, ">=");
-						case Op.instanceof_:
-							sp--;
-							stack[sp - 1] = Lib.instanceOf(stack[sp - 1], stack[sp]);
-						case Op.in_:
-							sp--;
-							if (!Lib.isObject(stack[sp])) Lib.error("TypeError", "Cannot use 'in' operator to search for '" + Seed.text(Lib.key(stack[sp - 1])) + "' in " + Seed.text(stack[sp]));
-							stack[sp - 1] = Lib.has(stack[sp], stack[sp - 1]);
-						case Op.eq:
-							sp--;
-							stack[sp - 1] = Seed.looseEq(stack[sp - 1], stack[sp]);
-						case Op.neq:
-							sp--;
-							stack[sp - 1] = !Seed.looseEq(stack[sp - 1], stack[sp]);
-						case Op.strict_eq:
-							sp--;
-							stack[sp - 1] = Seed.strictEq(stack[sp - 1], stack[sp]);
-						case Op.strict_neq:
-							sp--;
-							stack[sp - 1] = !Seed.strictEq(stack[sp - 1], stack[sp]);
-						case Op.and:
-							sp--;
-							var x = Lib.toInt32(stack[sp - 1]);
-							var r:Float = x & Lib.toInt32(stack[sp]);
-							stack[sp - 1] = r;
-						case Op.xor:
-							sp--;
-							var x = Lib.toInt32(stack[sp - 1]);
-							var r:Float = x ^ Lib.toInt32(stack[sp]);
-							stack[sp - 1] = r;
-						case Op.or:
-							sp--;
-							var x = Lib.toInt32(stack[sp - 1]);
-							var r:Float = x | Lib.toInt32(stack[sp]);
-							stack[sp - 1] = r;
-						case Op.is_undefined_or_null:
-							var v:Dynamic = stack[sp - 1];
-							stack[sp - 1] = v == null || Lib.same(v, u);
-						case Op.is_undefined:
-							stack[sp - 1] = Lib.same(stack[sp - 1], u);
-						case Op.is_null:
-							var v:Dynamic = stack[sp - 1];
-							stack[sp - 1] = v == null;
-						case Op.nop:
-
-						case Op.import_:
-							// (import(): Modules' when it is there, a rejection where it is not)
-							var spec = stack[sp - 1];
-							stack[sp - 1] = dynamicImport != null ? dynamicImport(spec, b.url)
-								: Lib.callNamed(Builtins.global("Promise"), "reject", [Builtins.makeError("TypeError", "import() is not supported here")]);
-						case Op.initial_yield:
-							f.pc = pc;
-							f.sp = sp;
-							return INITIAL;
-						case Op.yield_:
-							f.pc = pc;
-							f.sp = sp;
-							f.stopped = 1;
-							Async.suspend(f.gen, 0, 0, "");
-							return stack[sp - 1];
-						case Op.await_:
-							f.pc = pc;
-							f.sp = sp;
-							f.stopped = 0;
-							Async.suspend(f.gen, 0, 1, "");
-							return stack[sp - 1];
-						case var op:
-							return more(f, op);
-					}
-				}
+				var r = execLoop(root, f);
+				current = prevCurrent;
+				activeDepth = prevActive;
+				return r;
 			} catch (e:Dynamic) {
-				// the nearest catch on the stack; a for-of's iterator on the way is closed
+				// the nearest catch on the stack; unwind in-place frames down to root, closing for-of iterators on the way
+				f = activeFrame();
 				var handled = false;
-				current = f;
-				// (the catches of this frame only: below its stack are its locals and its callers')
-				var bottom = f.stackBase;
-				if (f.S == values) top = L + b.localCount + b.maxStack;
-				if (f.depth >= 0) depth = f.depth + 1;
-				while (sp > bottom) {
-					var v:Dynamic = stack[--sp];
-					if (!Std.isOfType(v, CatchMark)) continue;
-					var m:CatchMark = v;
-					if (m.pos == 0) {
-						sp -= 2;
-						Lib.close(stack[sp], true);
-					} else {
-						stack[sp++] = e;
-						pc = m.pos;
-						handled = true;
-						break;
+				while (true) {
+					activeDepth = f.depth;
+					if (f.depth < 0) current = f;
+					var b = f.c.code, stack = f.S, nums = f.N, tags = f.T, sp = f.sp;
+					// (the catches of this frame only: below its stack are its locals and its callers')
+					var bottom = f.stackBase;
+					if (stack == values) top = f.base + b.localCount + b.maxStack;
+					if (f.depth >= 0) depth = f.depth + 1;
+					while (sp > bottom) {
+						sp--;
+						if (tags[sp]) continue;
+						var v:Dynamic = stack[sp];
+						if (!Std.isOfType(v, CatchMark)) continue;
+						var m:CatchMark = v;
+						if (m.pos == 0) {
+							sp -= 2;
+							f.sp = sp;
+							try Lib.close(stack[sp], true) catch (ce:Dynamic) {
+								current = prevCurrent;
+								activeDepth = prevActive;
+								throw ce;
+							}
+						} else {
+							sp = pushVal(stack, nums, tags, sp, e);
+							f.sp = sp;
+							f.pc = m.pos;
+							handled = true;
+							break;
+						}
 					}
+					if (handled) break;
+					if (f == root) {
+						current = prevCurrent;
+						activeDepth = prevActive;
+						throw e;
+					}
+					top = f.savedTop;
+					depth = f.depth;
+					f = f.caller;
 				}
-				if (!handled) throw e;
+			}
+		}
+	}
+
+	static function execLoop(root:Frame, f:Frame):Dynamic {
+		var c = f.c, b = c.code, code = b.code, consts = b.consts, numConsts = b.numConsts;
+		var stack = f.S, nums = f.N, tags = f.T, L = f.base, refs = c.refs;
+		var pc = f.pc, sp = f.sp;
+		var u:Dynamic = Lib.undef();
+		while (true) {
+			switch code[pc++] {
+				case Op.push_num:
+					nums[sp] = numConsts[code[pc++]];
+					tags[sp++] = true;
+				case Op.push_const:
+					stack[sp] = consts[code[pc++]];
+					tags[sp++] = false;
+				case Op.fclosure:
+					stack[sp] = closure(consts[code[pc++]], f);
+					tags[sp++] = false;
+				case Op.undefined:
+					stack[sp] = u;
+					tags[sp++] = false;
+				case Op.null_:
+					stack[sp] = null;
+					tags[sp++] = false;
+				case Op.push_this:
+					sp = pushVal(stack, nums, tags, sp, f.self);
+				case Op.push_false:
+					stack[sp] = false;
+					tags[sp++] = false;
+				case Op.push_true:
+					stack[sp] = true;
+					tags[sp++] = false;
+				case Op.object:
+					stack[sp] = new JsObject(Builtins.ObjectProto);
+					tags[sp++] = false;
+				case Op.special_object:
+					f.pc = pc;
+					f.sp = sp;
+					stack[sp] = switch code[pc++] {
+						case Special.ARGUMENTS: arguments(f.args, null, f.fn);
+						case Special.MAPPED_ARGUMENTS: arguments(f.args, [for (i in 0...b.argCount) stack[L + i]], f.fn);
+						case Special.VAR_OBJECT: new JsObject(null);
+						case Special.THIS_FUNC: f.fn;
+						case Special.NEW_TARGET: f.newTarget;
+						case _: c.home;
+					}
+					tags[sp++] = false;
+				case Op.rest:
+					var first = code[pc++];
+					stack[sp] = Lib.array(first < f.args.length ? f.args.slice(first) : []);
+					tags[sp++] = false;
+				case Op.drop:
+					sp--;
+				case Op.nip:
+					copySlot(stack, nums, tags, sp - 2, sp - 1);
+					sp--;
+				case Op.nip1:
+					copySlot(stack, nums, tags, sp - 3, sp - 2);
+					copySlot(stack, nums, tags, sp - 2, sp - 1);
+					sp--;
+				case Op.dup:
+					copySlot(stack, nums, tags, sp, sp - 1);
+					sp++;
+				case Op.dup1:
+					// a b -> a a b
+					copySlot(stack, nums, tags, sp, sp - 1);
+					copySlot(stack, nums, tags, sp - 1, sp - 2);
+					sp++;
+				case Op.dup2:
+					copySlot(stack, nums, tags, sp, sp - 2);
+					copySlot(stack, nums, tags, sp + 1, sp - 1);
+					sp += 2;
+				case Op.dup3:
+					copySlot(stack, nums, tags, sp, sp - 3);
+					copySlot(stack, nums, tags, sp + 1, sp - 2);
+					copySlot(stack, nums, tags, sp + 2, sp - 1);
+					sp += 3;
+				case Op.insert2:
+					// obj a -> a obj a
+					copySlot(stack, nums, tags, sp, sp - 1);
+					copySlot(stack, nums, tags, sp - 1, sp - 2);
+					copySlot(stack, nums, tags, sp - 2, sp);
+					sp++;
+				case Op.insert3:
+					// obj prop a -> a obj prop a
+					copySlot(stack, nums, tags, sp, sp - 1);
+					copySlot(stack, nums, tags, sp - 1, sp - 2);
+					copySlot(stack, nums, tags, sp - 2, sp - 3);
+					copySlot(stack, nums, tags, sp - 3, sp);
+					sp++;
+				case Op.insert4:
+					copySlot(stack, nums, tags, sp, sp - 1);
+					copySlot(stack, nums, tags, sp - 1, sp - 2);
+					copySlot(stack, nums, tags, sp - 2, sp - 3);
+					copySlot(stack, nums, tags, sp - 3, sp - 4);
+					copySlot(stack, nums, tags, sp - 4, sp);
+					sp++;
+				case Op.perm3:
+					// obj a b -> a obj b
+					var tt = tags[sp - 2], t = tt ? null : stack[sp - 2], tn = tt ? nums[sp - 2] : 0;
+					copySlot(stack, nums, tags, sp - 2, sp - 3);
+					tags[sp - 3] = tt;
+					if (tt) nums[sp - 3] = tn else stack[sp - 3] = t;
+				case Op.perm4:
+					// obj prop a b -> a obj prop b
+					var tt = tags[sp - 2], t = tt ? null : stack[sp - 2], tn = tt ? nums[sp - 2] : 0;
+					copySlot(stack, nums, tags, sp - 2, sp - 3);
+					copySlot(stack, nums, tags, sp - 3, sp - 4);
+					tags[sp - 4] = tt;
+					if (tt) nums[sp - 4] = tn else stack[sp - 4] = t;
+				case Op.perm5:
+					var tt = tags[sp - 2], t = tt ? null : stack[sp - 2], tn = tt ? nums[sp - 2] : 0;
+					copySlot(stack, nums, tags, sp - 2, sp - 3);
+					copySlot(stack, nums, tags, sp - 3, sp - 4);
+					copySlot(stack, nums, tags, sp - 4, sp - 5);
+					tags[sp - 5] = tt;
+					if (tt) nums[sp - 5] = tn else stack[sp - 5] = t;
+				case Op.swap:
+					var tt = tags[sp - 2], t = tt ? null : stack[sp - 2], tn = tt ? nums[sp - 2] : 0;
+					copySlot(stack, nums, tags, sp - 2, sp - 1);
+					tags[sp - 1] = tt;
+					if (tt) nums[sp - 1] = tn else stack[sp - 1] = t;
+				case Op.swap2:
+					var tt1 = tags[sp - 4], t1 = tt1 ? null : stack[sp - 4], tn1 = tt1 ? nums[sp - 4] : 0;
+					var tt2 = tags[sp - 3], t2 = tt2 ? null : stack[sp - 3], tn2 = tt2 ? nums[sp - 3] : 0;
+					copySlot(stack, nums, tags, sp - 4, sp - 2);
+					copySlot(stack, nums, tags, sp - 3, sp - 1);
+					tags[sp - 2] = tt1;
+					if (tt1) nums[sp - 2] = tn1 else stack[sp - 2] = t1;
+					tags[sp - 1] = tt2;
+					if (tt2) nums[sp - 1] = tn2 else stack[sp - 1] = t2;
+				case Op.rot3l:
+					// x a b -> a b x
+					var tt = tags[sp - 3], t = tt ? null : stack[sp - 3], tn = tt ? nums[sp - 3] : 0;
+					copySlot(stack, nums, tags, sp - 3, sp - 2);
+					copySlot(stack, nums, tags, sp - 2, sp - 1);
+					tags[sp - 1] = tt;
+					if (tt) nums[sp - 1] = tn else stack[sp - 1] = t;
+				case Op.rot3r:
+					// a b x -> x a b
+					var tt = tags[sp - 1], t = tt ? null : stack[sp - 1], tn = tt ? nums[sp - 1] : 0;
+					copySlot(stack, nums, tags, sp - 1, sp - 2);
+					copySlot(stack, nums, tags, sp - 2, sp - 3);
+					tags[sp - 3] = tt;
+					if (tt) nums[sp - 3] = tn else stack[sp - 3] = t;
+				case Op.rot4l:
+					var tt = tags[sp - 4], t = tt ? null : stack[sp - 4], tn = tt ? nums[sp - 4] : 0;
+					copySlot(stack, nums, tags, sp - 4, sp - 3);
+					copySlot(stack, nums, tags, sp - 3, sp - 2);
+					copySlot(stack, nums, tags, sp - 2, sp - 1);
+					tags[sp - 1] = tt;
+					if (tt) nums[sp - 1] = tn else stack[sp - 1] = t;
+				case Op.rot5l:
+					var tt = tags[sp - 5], t = tt ? null : stack[sp - 5], tn = tt ? nums[sp - 5] : 0;
+					copySlot(stack, nums, tags, sp - 5, sp - 4);
+					copySlot(stack, nums, tags, sp - 4, sp - 3);
+					copySlot(stack, nums, tags, sp - 3, sp - 2);
+					copySlot(stack, nums, tags, sp - 2, sp - 1);
+					tags[sp - 1] = tt;
+					if (tt) nums[sp - 1] = tn else stack[sp - 1] = t;
+
+				case Op.call:
+					var n = code[pc++];
+					var argStart = sp - n;
+					var fnIsNum = tags[argStart - 1];
+					var fn:Dynamic = fnIsNum ? null : stack[argStart - 1];
+					if (!fnIsNum && Std.isOfType(fn, JsFunction)) {
+						var jfn:JsFunction = cast fn;
+						var cc:Closure = jfn.code;
+						if (cc != null && cc.code.funcKind == FuncKind.NORMAL && cc.realm == currentRealm) {
+							if (depth >= MAX_DEPTH) {
+								f.pc = pc;
+								f.sp = sp;
+								Lib.error("RangeError", "Maximum call stack size exceeded");
+							}
+							var cb = cc.code;
+							f.pc = pc;
+							f.sp = argStart - 1;
+							var cn = cb.localCount, given = n < cb.argCount ? n : cb.argCount;
+							var saved = top;
+							var cbase:Int, cargs:Array<Dynamic>;
+							if (stack == values) {
+								cbase = argStart;
+								var need = cbase + cn + cb.maxStack;
+								if (values.length < need) {
+									growStack(need);
+									stack = values;
+									nums = numValues;
+									tags = tagValues;
+								}
+								cargs = cb.needArgs ? slice(stack, nums, tags, argStart, n) : null;
+								for (i in given...cn) {
+									tags[cbase + i] = false;
+									if (!Lib.same(stack[cbase + i], u)) stack[cbase + i] = u;
+								}
+								top = need;
+							} else {
+								cbase = saved;
+								var need = cbase + cn + cb.maxStack;
+								reserve(need);
+								var cs = values, cnums = numValues, ctags = tagValues;
+								cargs = cb.needArgs ? slice(stack, nums, tags, argStart, n) : null;
+								for (i in 0...given) {
+									if (tags[argStart + i]) {
+										ctags[cbase + i] = true;
+										cnums[cbase + i] = nums[argStart + i];
+									} else {
+										ctags[cbase + i] = false;
+										var av = stack[argStart + i];
+										if (!Lib.same(cs[cbase + i], av)) cs[cbase + i] = av;
+									}
+								}
+								for (i in given...cn) {
+									ctags[cbase + i] = false;
+									if (!Lib.same(cs[cbase + i], u)) cs[cbase + i] = u;
+								}
+								stack = cs;
+								nums = cnums;
+								tags = ctags;
+								top = need;
+							}
+							var cself:Dynamic = cb.strict || cb.isArrow ? u : global();
+							var nf = frame(jfn, cc, stack, nums, tags, cbase, cself, u, cargs);
+							nf.savedTop = saved;
+							if (nf.caller != f) nf.caller = f;
+							f = nf;
+							activeDepth = f.depth;
+							c = cc;
+							b = cb;
+							code = cb.code;
+							consts = cb.consts;
+							numConsts = cb.numConsts;
+							L = cbase;
+							refs = cc.refs;
+							pc = 0;
+							sp = cbase + cn;
+							continue;
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					var r = !fnIsNum && interpreted(fn) ? invoke(fn, u, stack, nums, tags, argStart, n, u) : !fnIsNum && callable(fn) ? callOut(fn, u, stack, nums, tags, argStart, n) : notFunction(b, pc - 2, boxAt(stack, nums, tags, argStart - 1));
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp = pushVal(stack, nums, tags, argStart - 1, r);
+				case Op.call_method:
+					var n = code[pc++];
+					var argStart = sp - n;
+					var fnIsNum = tags[argStart - 1];
+					var fn:Dynamic = fnIsNum ? null : stack[argStart - 1];
+					if (!fnIsNum && Std.isOfType(fn, JsFunction)) {
+						var jfn:JsFunction = cast fn;
+						var cc:Closure = jfn.code;
+						if (cc != null && cc.code.funcKind == FuncKind.NORMAL && cc.realm == currentRealm) {
+							if (depth >= MAX_DEPTH) {
+								f.pc = pc;
+								f.sp = sp;
+								Lib.error("RangeError", "Maximum call stack size exceeded");
+							}
+							var cb = cc.code;
+							f.pc = pc;
+							f.sp = argStart - 2;
+							var rawSelf = boxAt(stack, nums, tags, argStart - 2);
+							var cself = thisOf(cb, rawSelf);
+							var cn = cb.localCount, given = n < cb.argCount ? n : cb.argCount;
+							var saved = top;
+							var cbase:Int, cargs:Array<Dynamic>;
+							if (stack == values) {
+								cbase = argStart;
+								var need = cbase + cn + cb.maxStack;
+								if (values.length < need) {
+									growStack(need);
+									stack = values;
+									nums = numValues;
+									tags = tagValues;
+								}
+								cargs = cb.needArgs ? slice(stack, nums, tags, argStart, n) : null;
+								for (i in given...cn) {
+									tags[cbase + i] = false;
+									if (!Lib.same(stack[cbase + i], u)) stack[cbase + i] = u;
+								}
+								top = need;
+							} else {
+								cbase = saved;
+								var need = cbase + cn + cb.maxStack;
+								reserve(need);
+								var cs = values, cnums = numValues, ctags = tagValues;
+								cargs = cb.needArgs ? slice(stack, nums, tags, argStart, n) : null;
+								for (i in 0...given) {
+									if (tags[argStart + i]) {
+										ctags[cbase + i] = true;
+										cnums[cbase + i] = nums[argStart + i];
+									} else {
+										ctags[cbase + i] = false;
+										var av = stack[argStart + i];
+										if (!Lib.same(cs[cbase + i], av)) cs[cbase + i] = av;
+									}
+								}
+								for (i in given...cn) {
+									ctags[cbase + i] = false;
+									if (!Lib.same(cs[cbase + i], u)) cs[cbase + i] = u;
+								}
+								stack = cs;
+								nums = cnums;
+								tags = ctags;
+								top = need;
+							}
+							var nf = frame(jfn, cc, stack, nums, tags, cbase, cself, u, cargs);
+							nf.savedTop = saved;
+							if (nf.caller != f) nf.caller = f;
+							f = nf;
+							activeDepth = f.depth;
+							c = cc;
+							b = cb;
+							code = cb.code;
+							consts = cb.consts;
+							numConsts = cb.numConsts;
+							L = cbase;
+							refs = cc.refs;
+							pc = 0;
+							sp = cbase + cn;
+							continue;
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					var mself = boxAt(stack, nums, tags, argStart - 2);
+					var r = !fnIsNum && interpreted(fn) ? invoke(fn, mself, stack, nums, tags, argStart, n, u) : !fnIsNum && callable(fn) ? callOut(fn, mself, stack, nums, tags, argStart, n) : notFunction(b, pc - 2, boxAt(stack, nums, tags, argStart - 1));
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp = pushVal(stack, nums, tags, argStart - 2, r);
+				case Op.call_constructor:
+					f.pc = pc;
+					f.sp = sp;
+					var n = code[pc++];
+					var fn:Dynamic = boxAt(stack, nums, tags, sp - n - 2), target:Dynamic = boxAt(stack, nums, tags, sp - n - 1);
+					var r = interpreted(fn) && fn == target && (fn : JsFunction).kind == JsFunction.PLAIN ? invoke(fn, u, stack, nums, tags, sp - n, n, target)
+						: Lib.construct(fn, slice(stack, nums, tags, sp - n, n), target);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp = pushVal(stack, nums, tags, sp - n - 2, r);
+				case Op.array_from:
+					var n = code[pc++];
+					sp -= n;
+					if (n == 0) {
+						var a = new JsArray(Builtins.ArrayProto);
+						a.nums = [];
+						stack[sp] = a;
+						tags[sp++] = false;
+					} else {
+						var allNum = true;
+						for (i in 0...n) if (!tags[sp + i]) {
+							allNum = false;
+							break;
+						}
+						if (allNum) {
+							var a = new JsArray(Builtins.ArrayProto);
+							var an = new Array<Float>();
+							an.resize(n);
+							for (i in 0...n) an[i] = nums[sp + i];
+							a.nums = an;
+							a.length = n;
+							stack[sp] = a;
+							tags[sp++] = false;
+						} else {
+							stack[sp] = Lib.array(slice(stack, nums, tags, sp, n));
+							tags[sp++] = false;
+						}
+					}
+				case Op.apply:
+					f.pc = pc;
+					f.sp = sp;
+					var magic = code[pc++];
+					sp -= 3;
+					var args = Lib.toList(boxAt(stack, nums, tags, sp + 2));
+					var r = magic == 0 ? Lib.call(boxAt(stack, nums, tags, sp), boxAt(stack, nums, tags, sp + 1), args) : Lib.construct(boxAt(stack, nums, tags, sp), args, boxAt(stack, nums, tags, sp + 1));
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp = pushVal(stack, nums, tags, sp, r);
+				case Op.eval:
+					f.pc = pc;
+					f.sp = sp;
+					var n = code[pc++];
+					var scope:EvalScope = consts[code[pc++]];
+					var args = slice(stack, nums, tags, sp - n, n);
+					sp -= n + 1;
+					var r = evalCall(f, boxAt(stack, nums, tags, sp), args, scope);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp = pushVal(stack, nums, tags, sp, r);
+				case Op.apply_eval:
+					f.pc = pc;
+					f.sp = sp;
+					var scope:EvalScope = consts[code[pc++]];
+					sp -= 2;
+					var r = evalCall(f, boxAt(stack, nums, tags, sp), Lib.toList(boxAt(stack, nums, tags, sp + 1)), scope);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp = pushVal(stack, nums, tags, sp, r);
+				case Op.global_decl:
+					f.pc = pc;
+					f.sp = sp;
+					instantiate(f, consts[code[pc++]]);
+				case Op.with_get_var | Op.with_put_var | Op.with_delete_var | Op.with_get_ref:
+					// (an object on the stack: the name done on it if it has it, else the object dropped)
+					f.pc = pc;
+					f.sp = sp;
+					var op = code[pc - 1], name:String = consts[code[pc]], target = code[pc + 1], isWith = code[pc + 2] != 0;
+					pc += 3;
+					var o:Dynamic = boxAt(stack, nums, tags, sp - 1);
+					if (!withHas(o, name, isWith)) sp--;
+					else {
+						pc = target;
+						switch op {
+							case Op.with_get_var:
+								var rv = Lib.has(o, name) ? Lib.getKey(o, name, o) : (b.strict ? Lib.error("ReferenceError", name + " is not defined") : u);
+								if (stack != f.S) {
+									stack = f.S;
+									nums = f.N;
+									tags = f.T;
+								}
+								storeVal(stack, nums, tags, sp - 1, rv);
+							case Op.with_put_var:
+								if (!Lib.has(o, name) && b.strict) Lib.error("ReferenceError", name + " is not defined");
+								if (!Lib.setResult(o, name, boxAt(stack, nums, tags, sp - 2), o) && b.strict) Lib.error("TypeError", "Cannot assign to read only property '" + name + "'");
+								if (stack != f.S) {
+									stack = f.S;
+									nums = f.N;
+									tags = f.T;
+								}
+								sp -= 2;
+							case Op.with_delete_var:
+								var ok = Lib.removeResult(o, name);
+								if (stack != f.S) {
+									stack = f.S;
+									nums = f.N;
+									tags = f.T;
+								}
+								tags[sp - 1] = false;
+								stack[sp - 1] = ok;
+							case _:
+								// (obj -> obj func: the object the call's this)
+								var rv = Lib.has(o, name) ? Lib.getKey(o, name, o) : u;
+								if (stack != f.S) {
+									stack = f.S;
+									nums = f.N;
+									tags = f.T;
+								}
+								sp = pushVal(stack, nums, tags, sp, rv);
+						}
+					}
+				case Op.return_:
+					if (f == root) return boxAt(stack, nums, tags, sp - 1);
+					var rt = tags[sp - 1], rv = rt ? null : stack[sp - 1], rn = rt ? nums[sp - 1] : 0;
+					top = f.savedTop;
+					depth = f.depth;
+					f = f.caller;
+					activeDepth = f.depth;
+					c = f.c;
+					b = c.code;
+					code = b.code;
+					consts = b.consts;
+					numConsts = b.numConsts;
+					stack = f.S;
+					nums = f.N;
+					tags = f.T;
+					L = f.base;
+					refs = c.refs;
+					pc = f.pc;
+					sp = f.sp;
+					tags[sp] = rt;
+					if (rt) nums[sp++] = rn else {
+						if (!Lib.same(stack[sp], rv)) stack[sp] = rv;
+						sp++;
+					}
+				case Op.return_async:
+					return boxAt(stack, nums, tags, sp - 1);
+				case Op.return_undef:
+					if (f == root) return u;
+					top = f.savedTop;
+					depth = f.depth;
+					f = f.caller;
+					activeDepth = f.depth;
+					c = f.c;
+					b = c.code;
+					code = b.code;
+					consts = b.consts;
+					numConsts = b.numConsts;
+					stack = f.S;
+					nums = f.N;
+					tags = f.T;
+					L = f.base;
+					refs = c.refs;
+					pc = f.pc;
+					sp = f.sp;
+					tags[sp] = false;
+					if (!Lib.same(stack[sp], u)) stack[sp] = u;
+					sp++;
+				case Op.check_ctor_return:
+					var isObj = !tags[sp - 1] && Lib.isObject(stack[sp - 1]);
+					if (isObj) {
+						tags[sp] = false;
+						stack[sp++] = false;
+					} else if (tags[sp - 1] || !Lib.same(stack[sp - 1], u)) {
+						f.pc = pc;
+						f.sp = sp;
+						Lib.error("TypeError", "Derived constructors may only return object or undefined");
+					} else {
+						tags[sp] = false;
+						stack[sp++] = true;
+					}
+				case Op.check_ctor:
+					if (Lib.same(f.newTarget, u)) {
+						f.pc = pc;
+						f.sp = sp;
+						Lib.error("TypeError", "Class constructor " + b.name + " cannot be invoked without 'new'");
+					}
+				case Op.init_ctor:
+					f.pc = pc;
+					f.sp = sp;
+					var parent = Lib.prototypeOf(f.fn);
+					if (!Lib.isConstructor(parent)) Lib.error("TypeError", "Super constructor " + Seed.text(parent) + " of anonymous class is not a constructor");
+					var cr = Lib.construct(parent, f.args, f.newTarget);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					tags[sp] = false;
+					stack[sp++] = cr;
+				case Op.throw_:
+					f.pc = pc;
+					f.sp = sp - 1;
+					throw Frames.throwing(boxAt(stack, nums, tags, sp - 1));
+				case Op.throw_error:
+					f.pc = pc;
+					f.sp = sp;
+					throwError(consts[code[pc]], code[pc + 1]);
+				case Op.regexp:
+					f.pc = pc;
+					f.sp = sp;
+					sp--;
+					var re = Seed.libRegExp(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
+					tags[sp - 1] = false;
+					stack[sp - 1] = re;
+				case Op.get_super:
+					var o:Dynamic = boxAt(stack, nums, tags, sp - 1);
+					tags[sp - 1] = false;
+					stack[sp - 1] = Lib.isObject(o) ? Lib.prototypeOf(o) : null;
+
+				case Op.get_var:
+					// (the cache's hit in line: lexical cell or global object's slot by its shape and key)
+					var gc:GlobalCache = consts[code[pc++]];
+					if (gc.epoch == lexEpoch) {
+						var lr = gc.lex;
+						if (lr != null) {
+							if (lr.isNum) {
+								tags[sp] = true;
+								nums[sp++] = lr.n;
+								continue;
+							}
+							if (Lib.same(lr.v, UNINIT)) {
+								f.pc = pc;
+								f.sp = sp;
+								Lib.error("ReferenceError", "Cannot access '" + gc.name + "' before initialization");
+							}
+							tags[sp] = false;
+							stack[sp++] = lr.v;
+							continue;
+						}
+						var g = globalObject, s = g == null ? null : g.shape;
+						if (s == gc.shape && s != null && s.version == gc.version) {
+							sp = pushVal(stack, nums, tags, sp, g.slots[gc.slot]);
+							continue;
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					var gv = globalGet(gc, false);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp = pushVal(stack, nums, tags, sp, gv);
+				case Op.get_var_undef:
+					f.pc = pc;
+					f.sp = sp;
+					var gv = globalGet(consts[code[pc++]], true);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp = pushVal(stack, nums, tags, sp, gv);
+				case Op.put_var:
+					var gc:GlobalCache = consts[code[pc++]];
+					sp--;
+					if (gc.epoch == lexEpoch) {
+						var lr = gc.lex;
+						if (lr != null) {
+							if (!lr.isNum && Lib.same(lr.v, UNINIT)) {
+								f.pc = pc;
+								f.sp = sp;
+								Lib.error("ReferenceError", "Cannot access '" + gc.name + "' before initialization");
+							}
+							if (lr.isConst) {
+								f.pc = pc;
+								f.sp = sp;
+								Lib.error("TypeError", "Assignment to constant variable '" + gc.name + "'");
+							}
+							if (tags[sp]) {
+								lr.isNum = true;
+								lr.n = nums[sp];
+							} else {
+								lr.isNum = false;
+								lr.v = stack[sp];
+							}
+							continue;
+						}
+						var g = globalObject, s = g == null ? null : g.shape;
+						if (s == gc.shape && s != null && s.version == gc.version && gc.attr & (Attr.READONLY | Attr.FROZEN) == 0) {
+							g.slots[gc.slot] = boxAt(stack, nums, tags, sp);
+							continue;
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					globalPut(gc, boxAt(stack, nums, tags, sp), b.strict, false);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+				case Op.put_var_init:
+					f.pc = pc;
+					f.sp = sp - 1;
+					sp--;
+					globalPut(consts[code[pc++]], boxAt(stack, nums, tags, sp), b.strict, true);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+				case Op.delete_var:
+					f.pc = pc;
+					f.sp = sp;
+					var dr = deleteVar(consts[code[pc++]]);
+					tags[sp] = false;
+					stack[sp++] = dr;
+
+				case Op.get_field:
+					var site:Sites.Site = consts[code[pc++]];
+					if (!tags[sp - 1]) {
+						var o:Dynamic = stack[sp - 1];
+						if (Std.isOfType(o, JsObject)) {
+							var obj:JsObject = cast o;
+							if (obj.bits & JsObject.PROXY == 0) {
+								if (obj.shape == site.shape) {
+									storeVal(stack, nums, tags, sp - 1, obj.slots[site.slot]);
+									continue;
+								}
+								if (obj.shape == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
+									storeVal(stack, nums, tags, sp - 1, site.protoHolder.slots[site.protoSlot]);
+									continue;
+								}
+							}
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					var fv = Sites.get(boxAt(stack, nums, tags, sp - 1), site);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					storeVal(stack, nums, tags, sp - 1, fv);
+				case Op.get_length:
+					if (!tags[sp - 1]) {
+						var o:Dynamic = stack[sp - 1];
+						if (Std.isOfType(o, JsArray)) {
+							pc++;
+							tags[sp - 1] = true;
+							nums[sp - 1] = (o : JsArray).length;
+							continue;
+						}
+						if (Std.isOfType(o, String)) {
+							pc++;
+							tags[sp - 1] = true;
+							nums[sp - 1] = (o : String).length;
+							continue;
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					var lv = Sites.get(boxAt(stack, nums, tags, sp - 1), consts[code[pc++]]);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					storeVal(stack, nums, tags, sp - 1, lv);
+				case Op.get_field2:
+					var site:Sites.Site = consts[code[pc++]];
+					if (!tags[sp - 1]) {
+						var o:Dynamic = stack[sp - 1];
+						if (Std.isOfType(o, JsObject)) {
+							var obj:JsObject = cast o;
+							if (obj.bits & JsObject.PROXY == 0) {
+								if (obj.shape == site.shape) {
+									sp = pushVal(stack, nums, tags, sp, obj.slots[site.slot]);
+									continue;
+								}
+								if (obj.shape == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
+									sp = pushVal(stack, nums, tags, sp, site.protoHolder.slots[site.protoSlot]);
+									continue;
+								}
+							}
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					var fv = Sites.get(boxAt(stack, nums, tags, sp - 1), site);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp = pushVal(stack, nums, tags, sp, fv);
+				case Op.put_field:
+					sp -= 2;
+					var site:Sites.Site = consts[code[pc++]];
+					if (!tags[sp]) {
+						var o:Dynamic = stack[sp];
+						if (Std.isOfType(o, JsObject)) {
+							var obj:JsObject = cast o;
+							if (obj.shape == site.shape && obj.bits & JsObject.PROXY == 0) {
+								obj.slots[site.slot] = boxAt(stack, nums, tags, sp + 1);
+								continue;
+							}
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					Sites.put(boxAt(stack, nums, tags, sp), site, boxAt(stack, nums, tags, sp + 1), !b.strict);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+				case Op.get_array_el:
+					sp--;
+					if (tags[sp] && !tags[sp - 1] && Std.isOfType(stack[sp - 1], JsArray)) {
+						var a:JsArray = cast stack[sp - 1];
+						var fi = nums[sp];
+						var idx = Std.int(fi);
+						if (idx >= 0 && fi == idx) {
+							if (a.nums != null && idx < a.nums.length) {
+								tags[sp - 1] = true;
+								nums[sp - 1] = a.nums[idx];
+								continue;
+							}
+							if (a.nums == null && idx < a.items.length) {
+								var el = a.items[idx];
+								if (!Lib.same(el, Lib.hole)) {
+									storeVal(stack, nums, tags, sp - 1, el);
+									continue;
+								}
+							}
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					var av = Lib.get(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					storeVal(stack, nums, tags, sp - 1, av);
+				case Op.get_array_el2:
+					if (tags[sp - 1] && !tags[sp - 2] && Std.isOfType(stack[sp - 2], JsArray)) {
+						var a:JsArray = cast stack[sp - 2];
+						var fi = nums[sp - 1];
+						var idx = Std.int(fi);
+						if (idx >= 0 && fi == idx) {
+							if (a.nums != null && idx < a.nums.length) {
+								tags[sp - 1] = true;
+								nums[sp - 1] = a.nums[idx];
+								continue;
+							}
+							if (a.nums == null && idx < a.items.length) {
+								var el = a.items[idx];
+								if (!Lib.same(el, Lib.hole)) {
+									storeVal(stack, nums, tags, sp - 1, el);
+									continue;
+								}
+							}
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					var av = Lib.get(boxAt(stack, nums, tags, sp - 2), boxAt(stack, nums, tags, sp - 1));
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					storeVal(stack, nums, tags, sp - 1, av);
+				case Op.get_array_el3:
+					// obj prop -> obj key value
+					f.pc = pc;
+					f.sp = sp;
+					var o = boxAt(stack, nums, tags, sp - 2);
+					var rawK = boxAt(stack, nums, tags, sp - 1);
+					if (o == null || Lib.same(o, u)) Lib.get(o, rawK);
+					var k = propKey(rawK);
+					storeVal(stack, nums, tags, sp - 1, k);
+					var av = Lib.get(o, k);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp = pushVal(stack, nums, tags, sp, av);
+				case Op.put_array_el:
+					sp -= 3;
+					if (tags[sp + 1] && !tags[sp] && Std.isOfType(stack[sp], JsArray)) {
+						var a:JsArray = cast stack[sp];
+						var fi = nums[sp + 1];
+						var idx = Std.int(fi);
+						if (idx >= 0 && fi == idx && a.shape == Shapes.array && a.extensible) {
+							if (a.nums != null && tags[sp + 2]) {
+								var nv = nums[sp + 2];
+								if (idx < a.nums.length) {
+									a.nums[idx] = nv;
+									continue;
+								}
+								if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+									a.nums.push(nv);
+									a.length = a.nums.length;
+									continue;
+								}
+							} else if (a.nums == null && idx < a.items.length && !Lib.same(a.items[idx], Lib.hole)) {
+								a.items[idx] = boxAt(stack, nums, tags, sp + 2);
+								continue;
+							}
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					if (b.strict) Lib.put(boxAt(stack, nums, tags, sp), boxAt(stack, nums, tags, sp + 1), boxAt(stack, nums, tags, sp + 2));
+					else sloppyPut(boxAt(stack, nums, tags, sp), boxAt(stack, nums, tags, sp + 1), boxAt(stack, nums, tags, sp + 2));
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+				case Op.get_super_value:
+					// this proto key -> value
+					f.pc = pc;
+					f.sp = sp;
+					sp -= 2;
+					var p:Dynamic = boxAt(stack, nums, tags, sp);
+					var sv = p == null ? u : Lib.getKey(p, Lib.key(boxAt(stack, nums, tags, sp + 1)), boxAt(stack, nums, tags, sp - 1));
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					storeVal(stack, nums, tags, sp - 1, sv);
+				case Op.put_super_value:
+					// this proto key value ->
+					f.pc = pc;
+					f.sp = sp;
+					sp -= 4;
+					var p:Dynamic = boxAt(stack, nums, tags, sp + 1), k = Lib.key(boxAt(stack, nums, tags, sp + 2));
+					var selfVal = boxAt(stack, nums, tags, sp);
+					if (!Lib.setResult(p == null ? selfVal : p, k, boxAt(stack, nums, tags, sp + 3), selfVal)) Lib.error("TypeError", "Cannot assign to read only property '" + k + "'");
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+				case Op.define_field:
+					f.pc = pc;
+					f.sp = sp;
+					sp--;
+					Lib.defineOwn(boxAt(stack, nums, tags, sp - 1), consts[code[pc++]], boxAt(stack, nums, tags, sp));
+				case Op.set_name:
+					setName(boxAt(stack, nums, tags, sp - 1), consts[code[pc++]]);
+				case Op.set_name_computed:
+					f.pc = pc;
+					f.sp = sp;
+					setName(boxAt(stack, nums, tags, sp - 1), Symbols.functionName(Lib.key(boxAt(stack, nums, tags, sp - 2))));
+				case Op.set_proto:
+					f.pc = pc;
+					f.sp = sp;
+					sp--;
+					var p:Dynamic = boxAt(stack, nums, tags, sp);
+					if (p == null || Lib.isObject(p)) Lib.setPrototype(boxAt(stack, nums, tags, sp - 1), p);
+				case Op.set_home_object:
+					if (!tags[sp - 1]) {
+						var fn:Dynamic = stack[sp - 1];
+						if (Std.isOfType(fn, JsFunction) && (fn : JsFunction).code != null) ((fn : JsFunction).code : Closure).home = stack[sp - 2];
+					}
+				case Op.define_array_el:
+					f.pc = pc;
+					f.sp = sp;
+					sp--;
+					Lib.defineOwn(boxAt(stack, nums, tags, sp - 2), Lib.key(boxAt(stack, nums, tags, sp - 1)), boxAt(stack, nums, tags, sp));
+				case Op.append:
+					f.pc = pc;
+					f.sp = sp;
+					sp--;
+					var ai = append(boxAt(stack, nums, tags, sp - 2), boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					tags[sp - 1] = true;
+					nums[sp - 1] = ai;
+				case Op.copy_data_properties:
+					f.pc = pc;
+					f.sp = sp;
+					var mask = code[pc++];
+					copyDataProperties(boxAt(stack, nums, tags, sp - 1 - (mask & 3)), boxAt(stack, nums, tags, sp - 1 - (mask >> 2 & 7)), boxAt(stack, nums, tags, sp - 1 - (mask >> 5 & 7)));
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+				case Op.define_method:
+					f.pc = pc;
+					f.sp = sp;
+					sp--;
+					defineMethod(f, boxAt(stack, nums, tags, sp - 1), consts[code[pc]], boxAt(stack, nums, tags, sp), code[pc + 1]);
+					pc += 2;
+				case Op.define_method_computed:
+					f.pc = pc;
+					f.sp = sp;
+					sp -= 2;
+					defineMethod(f, boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp), boxAt(stack, nums, tags, sp + 1), code[pc++]);
+
+				case Op.get_loc:
+					var i = L + code[pc++];
+					if (tags[i]) {
+						tags[sp] = true;
+						nums[sp++] = nums[i];
+					} else {
+						tags[sp] = false;
+						var v = stack[i];
+						if (!Lib.same(stack[sp], v)) stack[sp] = v;
+						sp++;
+					}
+				case Op.put_loc:
+					var i = L + code[pc++];
+					sp--;
+					if (tags[sp]) {
+						tags[i] = true;
+						nums[i] = nums[sp];
+					} else {
+						tags[i] = false;
+						stack[i] = stack[sp];
+					}
+				case Op.set_loc:
+					var i = L + code[pc++];
+					if (tags[sp - 1]) {
+						tags[i] = true;
+						nums[i] = nums[sp - 1];
+					} else {
+						tags[i] = false;
+						stack[i] = stack[sp - 1];
+					}
+				case Op.set_loc_uninitialized:
+					var i = L + code[pc++];
+					tags[i] = false;
+					stack[i] = UNINIT;
+				case Op.get_loc_check:
+					var idx = code[pc++];
+					var i = L + idx;
+					if (tags[i]) {
+						tags[sp] = true;
+						nums[sp++] = nums[i];
+					} else {
+						var v = stack[i];
+						if (Lib.same(v, UNINIT)) {
+							f.pc = pc;
+							f.sp = sp;
+							uninitialized(b, idx);
+						}
+						tags[sp] = false;
+						stack[sp++] = v;
+					}
+				case Op.put_loc_check:
+					var idx = code[pc++];
+					var i = L + idx;
+					if (!tags[i] && Lib.same(stack[i], UNINIT)) {
+						f.pc = pc;
+						f.sp = sp;
+						uninitialized(b, idx);
+					}
+					sp--;
+					if (tags[sp]) {
+						tags[i] = true;
+						nums[i] = nums[sp];
+					} else {
+						tags[i] = false;
+						stack[i] = stack[sp];
+					}
+				case Op.put_loc_check_init:
+					var idx = code[pc++];
+					var i = L + idx;
+					if (tags[i] || !Lib.same(stack[i], UNINIT)) {
+						f.pc = pc;
+						f.sp = sp;
+						Lib.error("ReferenceError", "Super constructor may only be called once");
+					}
+					sp--;
+					if (tags[sp]) {
+						tags[i] = true;
+						nums[i] = nums[sp];
+					} else {
+						tags[i] = false;
+						stack[i] = stack[sp];
+					}
+				case Op.get_cell:
+					var r:Ref = stack[L + code[pc++]];
+					if (r.isNum) {
+						tags[sp] = true;
+						nums[sp++] = r.n;
+					} else {
+						tags[sp] = false;
+						stack[sp++] = r.v;
+					}
+				case Op.put_cell:
+					sp--;
+					var r:Ref = stack[L + code[pc++]];
+					if (tags[sp]) {
+						r.isNum = true;
+						r.n = nums[sp];
+					} else {
+						r.isNum = false;
+						r.v = stack[sp];
+					}
+				case Op.set_cell:
+					var r:Ref = stack[L + code[pc++]];
+					if (tags[sp - 1]) {
+						r.isNum = true;
+						r.n = nums[sp - 1];
+					} else {
+						r.isNum = false;
+						r.v = stack[sp - 1];
+					}
+				case Op.get_cell_check:
+					var idx = code[pc++];
+					var r:Ref = stack[L + idx];
+					if (r.isNum) {
+						tags[sp] = true;
+						nums[sp++] = r.n;
+					} else {
+						if (Lib.same(r.v, UNINIT)) {
+							f.pc = pc;
+							f.sp = sp;
+							uninitialized(b, idx);
+						}
+						tags[sp] = false;
+						stack[sp++] = r.v;
+					}
+				case Op.put_cell_check:
+					var idx = code[pc++];
+					var r:Ref = stack[L + idx];
+					if (!r.isNum && Lib.same(r.v, UNINIT)) {
+						f.pc = pc;
+						f.sp = sp;
+						uninitialized(b, idx);
+					}
+					sp--;
+					if (tags[sp]) {
+						r.isNum = true;
+						r.n = nums[sp];
+					} else {
+						r.isNum = false;
+						r.v = stack[sp];
+					}
+				case Op.put_cell_check_init:
+					var r:Ref = stack[L + code[pc++]];
+					if (r.isNum || !Lib.same(r.v, UNINIT)) {
+						f.pc = pc;
+						f.sp = sp;
+						Lib.error("ReferenceError", "Super constructor may only be called once");
+					}
+					sp--;
+					if (tags[sp]) {
+						r.isNum = true;
+						r.n = nums[sp];
+					} else {
+						r.isNum = false;
+						r.v = stack[sp];
+					}
+				case Op.new_cell:
+					var i = L + code[pc++];
+					var isN = tags[i];
+					tags[i] = false;
+					stack[i] = new Ref(isN ? null : stack[i], isN ? nums[i] : 0, isN);
+				case Op.close_loc:
+					var i = L + code[pc++];
+					var r:Ref = stack[i];
+					stack[i] = new Ref(r.v, r.n, r.isNum);
+				case Op.get_var_ref:
+					var r = refs[code[pc++]];
+					if (r.isNum) {
+						tags[sp] = true;
+						nums[sp++] = r.n;
+					} else {
+						tags[sp] = false;
+						var v = r.v;
+						if (!Lib.same(stack[sp], v)) stack[sp] = v;
+						sp++;
+					}
+				case Op.put_var_ref:
+					sp--;
+					var r = refs[code[pc++]];
+					if (tags[sp]) {
+						r.isNum = true;
+						r.n = nums[sp];
+					} else {
+						r.isNum = false;
+						r.v = stack[sp];
+					}
+				case Op.set_var_ref:
+					var r = refs[code[pc++]];
+					if (tags[sp - 1]) {
+						r.isNum = true;
+						r.n = nums[sp - 1];
+					} else {
+						r.isNum = false;
+						r.v = stack[sp - 1];
+					}
+				case Op.get_var_ref_check:
+					var idx = code[pc++];
+					var r = refs[idx];
+					if (r.isNum) {
+						tags[sp] = true;
+						nums[sp++] = r.n;
+					} else {
+						if (Lib.same(r.v, UNINIT)) {
+							f.pc = pc;
+							f.sp = sp;
+							uninitializedRef(b, idx);
+						}
+						tags[sp] = false;
+						var v = r.v;
+						if (!Lib.same(stack[sp], v)) stack[sp] = v;
+						sp++;
+					}
+				case Op.put_var_ref_check:
+					var idx = code[pc++];
+					var r = refs[idx];
+					if (!r.isNum && Lib.same(r.v, UNINIT)) {
+						f.pc = pc;
+						f.sp = sp;
+						uninitializedRef(b, idx);
+					}
+					sp--;
+					if (tags[sp]) {
+						r.isNum = true;
+						r.n = nums[sp];
+					} else {
+						r.isNum = false;
+						r.v = stack[sp];
+					}
+				case Op.put_var_ref_check_init:
+					var r = refs[code[pc++]];
+					if (r.isNum || !Lib.same(r.v, UNINIT)) {
+						f.pc = pc;
+						f.sp = sp;
+						Lib.error("ReferenceError", "Super constructor may only be called once");
+					}
+					sp--;
+					if (tags[sp]) {
+						r.isNum = true;
+						r.n = nums[sp];
+					} else {
+						r.isNum = false;
+						r.v = stack[sp];
+					}
+
+				case Op.cmp_jump:
+					sp -= 2;
+					var kind = code[pc], r:Bool;
+					if (tags[sp] && tags[sp + 1]) {
+						var p = nums[sp], q = nums[sp + 1];
+						r = if (kind == 0) p < q
+							else if (kind == 1) p <= q
+							else if (kind == 2) p > q
+							else if (kind == 3) p >= q
+							else if (kind == 4) p == q
+							else p != q;
+					} else {
+						f.pc = pc;
+						f.sp = sp;
+						r = slowCmpLocs(f, sp, sp + 1, kind);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+					}
+					pc = r == (code[pc + 1] != 0) ? code[pc + 2] : pc + 3;
+				case Op.if_false:
+					if (truthAt(stack, nums, tags, --sp, u)) pc++;
+					else pc = code[pc];
+				case Op.if_true:
+					if (truthAt(stack, nums, tags, --sp, u)) pc = code[pc];
+					else pc++;
+				case Op.goto_:
+					pc = code[pc];
+				case Op.catch_:
+					tags[sp] = false;
+					stack[sp++] = consts[code[pc++]];
+				case Op.gosub:
+					tags[sp] = true;
+					nums[sp++] = pc + 1;
+					pc = code[pc];
+				case Op.ret:
+					pc = Std.int(nums[--sp]);
+				case Op.nip_catch:
+					var i = sp - 2;
+					while (i >= 0 && (tags[i] || !Std.isOfType(stack[i], CatchMark))) i--;
+					copySlot(stack, nums, tags, i, sp - 1);
+					sp = i + 1;
+
+				case Op.to_object:
+					f.pc = pc;
+					f.sp = sp;
+					var o = Lib.toObject(boxAt(stack, nums, tags, sp - 1));
+					tags[sp - 1] = false;
+					stack[sp - 1] = o;
+				case Op.to_propkey:
+					if (!tags[sp - 1] && !Std.isOfType(stack[sp - 1], String)) {
+						f.pc = pc;
+						f.sp = sp;
+						var k = Lib.key(stack[sp - 1]);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						tags[sp - 1] = false;
+						stack[sp - 1] = k;
+					}
+
+				case Op.for_in_start:
+					f.pc = pc;
+					f.sp = sp;
+					var o:Dynamic = boxAt(stack, nums, tags, sp - 1);
+					var keys:JsArray = Lib.forInKeys(o);
+					tags[sp - 1] = false;
+					stack[sp - 1] = new ForIn(o, Lib.toList(keys));
+				case Op.for_in_next:
+					f.pc = pc;
+					f.sp = sp;
+					var k = forInNext(stack[sp - 1]);
+					if (Lib.same(k, UNINIT)) {
+						tags[sp] = false;
+						stack[sp++] = u;
+						tags[sp] = false;
+						stack[sp++] = true;
+					} else {
+						sp = pushVal(stack, nums, tags, sp, k);
+						tags[sp] = false;
+						stack[sp++] = false;
+					}
+				case Op.for_of_start:
+					f.pc = pc;
+					f.sp = sp;
+					var it = Lib.iterator(boxAt(stack, nums, tags, sp - 1));
+					var nextFn = Lib.getNamed(it, "next");
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					tags[sp - 1] = false;
+					stack[sp - 1] = it;
+					tags[sp] = false;
+					stack[sp++] = nextFn;
+					tags[sp] = false;
+					stack[sp++] = ITER_MARK;
+				case Op.for_of_next:
+					f.pc = pc;
+					f.sp = sp;
+					var v = iterNext(stack, sp - 3 - code[pc++]);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					if (Lib.same(v, UNINIT)) {
+						tags[sp] = false;
+						stack[sp++] = u;
+						tags[sp] = false;
+						stack[sp++] = true;
+					} else {
+						sp = pushVal(stack, nums, tags, sp, v);
+						tags[sp] = false;
+						stack[sp++] = false;
+					}
+				case Op.for_await_of_start:
+					f.pc = pc;
+					f.sp = sp;
+					var it = Promises.asyncIterator(boxAt(stack, nums, tags, sp - 1));
+					var nextFn = Lib.getNamed(it, "next");
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					tags[sp - 1] = false;
+					stack[sp - 1] = it;
+					tags[sp] = false;
+					stack[sp++] = nextFn;
+					tags[sp] = false;
+					stack[sp++] = ITER_MARK;
+				case Op.for_await_of_next:
+					f.pc = pc;
+					f.sp = sp;
+					var nr = Lib.call(stack[sp - 2], stack[sp - 3], []);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp = pushVal(stack, nums, tags, sp, nr);
+				case Op.iterator_get_value_done:
+					f.pc = pc;
+					f.sp = sp;
+					var r:Dynamic = boxAt(stack, nums, tags, sp - 1);
+					if (!Lib.isObject(r)) Lib.error("TypeError", "Iterator result " + Seed.text(r) + " is not an object");
+					var done = Seed.truth(Lib.getNamed(r, "done"));
+					var val = done ? u : Lib.getNamed(r, "value");
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					storeVal(stack, nums, tags, sp - 1, val);
+					// (an iterator that is over is not closed: undefined in its place, iter next catch value)
+					if (done) {
+						tags[sp - 4] = false;
+						stack[sp - 4] = u;
+					}
+					tags[sp] = false;
+					stack[sp++] = done;
+				case Op.iterator_next:
+					// iter next _ value -> iter next _ result
+					f.pc = pc;
+					f.sp = sp;
+					var nr = Lib.call(stack[sp - 3], stack[sp - 4], [boxAt(stack, nums, tags, sp - 1)]);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					storeVal(stack, nums, tags, sp - 1, nr);
+				case Op.iterator_call:
+					// iter next _ value -> iter next _ result, whether there was no such method
+					f.pc = pc;
+					f.sp = sp;
+					var flags = code[pc++];
+					var method:Dynamic = Lib.getNamed(stack[sp - 4], flags & 1 != 0 ? "throw" : "return");
+					if (method == null || Lib.same(method, u)) {
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						tags[sp] = false;
+						stack[sp++] = true;
+					} else {
+						var nr = Lib.call(method, stack[sp - 4], flags & 2 != 0 ? [] : [boxAt(stack, nums, tags, sp - 1)]);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						storeVal(stack, nums, tags, sp - 1, nr);
+						tags[sp] = false;
+						stack[sp++] = false;
+					}
+				case Op.yield_star:
+					// (the inner result's value: the generator makes its own result of it)
+					f.pc = pc;
+					f.sp = sp;
+					var v = Lib.getNamed(boxAt(stack, nums, tags, sp - 1), "value");
+					f.stopped = 2;
+					Async.suspend(f.gen, 0, 0, "");
+					return v;
+				case Op.async_yield_star:
+					f.pc = pc;
+					f.sp = sp;
+					f.stopped = 2;
+					Async.suspend(f.gen, 0, 0, "");
+					return boxAt(stack, nums, tags, sp - 1);
+				case Op.to_string:
+					if (tags[sp - 1]) {
+						tags[sp - 1] = false;
+						stack[sp - 1] = Seed.numberText(nums[sp - 1]);
+					} else {
+						var v:Dynamic = stack[sp - 1];
+						if (!Std.isOfType(v, String)) {
+							f.pc = pc;
+							f.sp = sp;
+							var sv = Seed.text(v);
+							if (stack != f.S) {
+								stack = f.S;
+								nums = f.N;
+								tags = f.T;
+							}
+							stack[sp - 1] = sv;
+						}
+					}
+				case Op.private_symbol:
+					tags[sp] = false;
+					stack[sp++] = privateSymbol(consts[code[pc++]]);
+				case Op.get_private_field:
+					f.pc = pc;
+					f.sp = sp;
+					sp--;
+					var pv = Lib.privateGet(boxAt(stack, nums, tags, sp - 1), stack[sp]);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					storeVal(stack, nums, tags, sp - 1, pv);
+				case Op.put_private_field:
+					// obj value key ->
+					f.pc = pc;
+					f.sp = sp;
+					sp -= 3;
+					Lib.privateSet(boxAt(stack, nums, tags, sp), stack[sp + 2], boxAt(stack, nums, tags, sp + 1));
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+				case Op.define_private_field:
+					// obj key value -> obj
+					f.pc = pc;
+					f.sp = sp;
+					sp -= 2;
+					Lib.privateDefine(boxAt(stack, nums, tags, sp - 1), stack[sp], boxAt(stack, nums, tags, sp + 1), 0);
+				case Op.private_in:
+					// obj key -> whether it has it (a method or an accessor: its class's brand)
+					f.pc = pc;
+					f.sp = sp;
+					sp--;
+					var o:Dynamic = boxAt(stack, nums, tags, sp - 1), k:Dynamic = stack[sp];
+					if (!Lib.isObject(o)) Lib.error("TypeError", "Cannot use 'in' operator to search for a private member in " + Seed.text(o));
+					tags[sp - 1] = false;
+					stack[sp - 1] = Std.isOfType(k, JsFunction) ? hasBrand(o, k) : Lib.privateHas(o, k);
+				case Op.add_brand:
+					f.pc = pc;
+					f.sp = sp;
+					sp -= 2;
+					addBrand(boxAt(stack, nums, tags, sp), boxAt(stack, nums, tags, sp + 1));
+				case Op.check_brand:
+					if (!hasBrand(boxAt(stack, nums, tags, sp - 2), boxAt(stack, nums, tags, sp - 1))) {
+						f.pc = pc;
+						f.sp = sp;
+						Lib.error("TypeError", "Receiver must be an instance of the class that declares the private member");
+					}
+				case Op.define_class | Op.define_class_computed:
+					// parent code -> constructor prototype (computed: the name's key under them)
+					f.pc = pc;
+					f.sp = sp;
+					var computed = code[pc - 1] == Op.define_class_computed;
+					var name:String = computed ? Symbols.functionName(Lib.key(boxAt(stack, nums, tags, sp - 3))) : consts[code[pc]];
+					var ctor = defineClass(f, boxAt(stack, nums, tags, sp - 2), stack[sp - 1], name, code[pc + 1] & 1 != 0);
+					pc += 2;
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					tags[sp - 2] = false;
+					stack[sp - 2] = ctor;
+					tags[sp - 1] = false;
+					stack[sp - 1] = ctor.getOwn("prototype");
+				case Op.iterator_check_object:
+					var v = boxAt(stack, nums, tags, sp - 1);
+					if (!Lib.isObject(v)) {
+						f.pc = pc;
+						f.sp = sp;
+						Lib.error("TypeError", "Iterator result " + Seed.text(v) + " is not an object");
+					}
+				case Op.iterator_close:
+					f.pc = pc;
+					f.sp = sp - 3;
+					sp -= 3;
+					Lib.close(stack[sp], false);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+
+				case Op.neg:
+					if (tags[sp - 1]) {
+						nums[sp - 1] = -nums[sp - 1];
+					} else {
+						f.pc = pc;
+						f.sp = sp;
+						nums[sp - 1] = -Seed.numeric(stack[sp - 1]);
+						tags[sp - 1] = true;
+					}
+				case Op.plus:
+					if (!tags[sp - 1]) {
+						f.pc = pc;
+						f.sp = sp;
+						nums[sp - 1] = Seed.numeric(stack[sp - 1]);
+						tags[sp - 1] = true;
+					}
+				case Op.dec:
+					if (tags[sp - 1]) {
+						nums[sp - 1] = nums[sp - 1] - 1;
+					} else {
+						f.pc = pc;
+						f.sp = sp;
+						nums[sp - 1] = Seed.numeric(stack[sp - 1]) - 1;
+						tags[sp - 1] = true;
+					}
+				case Op.inc:
+					if (tags[sp - 1]) {
+						nums[sp - 1] = nums[sp - 1] + 1;
+					} else {
+						f.pc = pc;
+						f.sp = sp;
+						nums[sp - 1] = Seed.numeric(stack[sp - 1]) + 1;
+						tags[sp - 1] = true;
+					}
+				case Op.post_dec:
+					var v:Float;
+					if (tags[sp - 1]) {
+						v = nums[sp - 1];
+					} else {
+						f.pc = pc;
+						f.sp = sp;
+						v = Seed.numeric(stack[sp - 1]);
+						tags[sp - 1] = true;
+						nums[sp - 1] = v;
+					}
+					tags[sp] = true;
+					nums[sp++] = v - 1;
+				case Op.post_inc:
+					var v:Float;
+					if (tags[sp - 1]) {
+						v = nums[sp - 1];
+					} else {
+						f.pc = pc;
+						f.sp = sp;
+						v = Seed.numeric(stack[sp - 1]);
+						tags[sp - 1] = true;
+						nums[sp - 1] = v;
+					}
+					tags[sp] = true;
+					nums[sp++] = v + 1;
+				case Op.not:
+					if (tags[sp - 1]) {
+						nums[sp - 1] = ~toInt32At(stack, nums, tags, sp - 1);
+					} else {
+						f.pc = pc;
+						f.sp = sp;
+						nums[sp - 1] = ~Lib.toInt32(stack[sp - 1]);
+						tags[sp - 1] = true;
+					}
+				case Op.lnot:
+					var res = !truthAt(stack, nums, tags, sp - 1, u);
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.typeof_:
+					var tstr = tags[sp - 1] ? "number" : Seed.typeOf(stack[sp - 1]);
+					tags[sp - 1] = false;
+					stack[sp - 1] = tstr;
+				case Op.delete_:
+					f.pc = pc;
+					f.sp = sp;
+					sp--;
+					var ok = deleteProperty(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp), b.strict);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					tags[sp - 1] = false;
+					stack[sp - 1] = ok;
+
+				case Op.add:
+					sp--;
+					if (tags[sp - 1] && tags[sp]) {
+						nums[sp - 1] = nums[sp - 1] + nums[sp];
+					} else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						var ar = Seed.add(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						storeVal(stack, nums, tags, sp - 1, ar);
+					}
+				case Op.sub:
+					sp--;
+					if (tags[sp - 1] && tags[sp]) {
+						nums[sp - 1] = nums[sp - 1] - nums[sp];
+					} else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						var x = toNum(stack, nums, tags, sp - 1), y = toNum(stack, nums, tags, sp);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						nums[sp - 1] = x - y;
+						tags[sp - 1] = true;
+					}
+				case Op.mul:
+					sp--;
+					if (tags[sp - 1] && tags[sp]) {
+						nums[sp - 1] = nums[sp - 1] * nums[sp];
+					} else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						var x = toNum(stack, nums, tags, sp - 1), y = toNum(stack, nums, tags, sp);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						nums[sp - 1] = x * y;
+						tags[sp - 1] = true;
+					}
+				case Op.div:
+					sp--;
+					if (tags[sp - 1] && tags[sp]) {
+						nums[sp - 1] = nums[sp - 1] / nums[sp];
+					} else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						var x = toNum(stack, nums, tags, sp - 1), y = toNum(stack, nums, tags, sp);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						nums[sp - 1] = x / y;
+						tags[sp - 1] = true;
+					}
+				case Op.mod:
+					sp--;
+					var x:Float, y:Float;
+					if (tags[sp - 1] && tags[sp]) {
+						x = nums[sp - 1];
+						y = nums[sp];
+					} else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						x = toNum(stack, nums, tags, sp - 1);
+						y = toNum(stack, nums, tags, sp);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						tags[sp - 1] = true;
+					}
+					// (two small non-negative integers: an integer remainder, no fmod)
+					if (x > 0 && y > 0 && x < 2147483648.0 && y < 2147483648.0 && x == Math.ffloor(x) && y == Math.ffloor(y)) {
+						nums[sp - 1] = Std.int(x) % Std.int(y);
+					} else nums[sp - 1] = Seed.modulo(x, y);
+				case Op.pow:
+					sp--;
+					if (tags[sp - 1] && tags[sp]) {
+						nums[sp - 1] = Seed.power(nums[sp - 1], nums[sp]);
+					} else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						var x = toNum(stack, nums, tags, sp - 1), y = toNum(stack, nums, tags, sp);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						nums[sp - 1] = Seed.power(x, y);
+						tags[sp - 1] = true;
+					}
+				case Op.shl:
+					sp--;
+					if (tags[sp - 1] && tags[sp]) {
+						nums[sp - 1] = toInt32At(stack, nums, tags, sp - 1) << (toInt32At(stack, nums, tags, sp) & 31);
+					} else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						var x = toInt32At(stack, nums, tags, sp - 1), y = toInt32At(stack, nums, tags, sp);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						nums[sp - 1] = x << (y & 31);
+						tags[sp - 1] = true;
+					}
+				case Op.sar:
+					sp--;
+					if (tags[sp - 1] && tags[sp]) {
+						nums[sp - 1] = toInt32At(stack, nums, tags, sp - 1) >> (toInt32At(stack, nums, tags, sp) & 31);
+					} else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						var x = toInt32At(stack, nums, tags, sp - 1), y = toInt32At(stack, nums, tags, sp);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						nums[sp - 1] = x >> (y & 31);
+						tags[sp - 1] = true;
+					}
+				case Op.shr:
+					sp--;
+					if (tags[sp - 1] && tags[sp]) {
+						nums[sp - 1] = Seed.libUnsigned(toInt32At(stack, nums, tags, sp - 1) >>> (toInt32At(stack, nums, tags, sp) & 31));
+					} else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						var x = toInt32At(stack, nums, tags, sp - 1), y = toInt32At(stack, nums, tags, sp);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						nums[sp - 1] = Seed.libUnsigned(x >>> (y & 31));
+						tags[sp - 1] = true;
+					}
+				case Op.lt:
+					sp--;
+					var res:Bool;
+					if (tags[sp - 1] && tags[sp]) res = nums[sp - 1] < nums[sp];
+					else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						res = Lib.relation(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp), "<");
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+					}
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.lte:
+					sp--;
+					var res:Bool;
+					if (tags[sp - 1] && tags[sp]) res = nums[sp - 1] <= nums[sp];
+					else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						res = Lib.relation(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp), "<=");
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+					}
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.gt:
+					sp--;
+					var res:Bool;
+					if (tags[sp - 1] && tags[sp]) res = nums[sp - 1] > nums[sp];
+					else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						res = Lib.relation(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp), ">");
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+					}
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.gte:
+					sp--;
+					var res:Bool;
+					if (tags[sp - 1] && tags[sp]) res = nums[sp - 1] >= nums[sp];
+					else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						res = Lib.relation(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp), ">=");
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+					}
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.instanceof_:
+					f.pc = pc;
+					f.sp = sp;
+					sp--;
+					var res = Lib.instanceOf(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.in_:
+					f.pc = pc;
+					f.sp = sp;
+					sp--;
+					var rObj = boxAt(stack, nums, tags, sp);
+					if (!Lib.isObject(rObj)) Lib.error("TypeError", "Cannot use 'in' operator to search for '" + Seed.text(Lib.key(boxAt(stack, nums, tags, sp - 1))) + "' in " + Seed.text(rObj));
+					var res = Lib.has(rObj, boxAt(stack, nums, tags, sp - 1));
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.eq:
+					sp--;
+					var res:Bool;
+					if (tags[sp - 1] && tags[sp]) res = nums[sp - 1] == nums[sp];
+					else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						res = Seed.looseEq(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+					}
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.neq:
+					sp--;
+					var res:Bool;
+					if (tags[sp - 1] && tags[sp]) res = nums[sp - 1] != nums[sp];
+					else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						res = !Seed.looseEq(boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+					}
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.strict_eq:
+					sp--;
+					var res = tags[sp - 1] && tags[sp] ? nums[sp - 1] == nums[sp] : (tags[sp - 1] != tags[sp] ? false : Seed.strictEq(stack[sp - 1], stack[sp]));
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.strict_neq:
+					sp--;
+					var res = tags[sp - 1] && tags[sp] ? nums[sp - 1] != nums[sp] : (tags[sp - 1] != tags[sp] ? true : !Seed.strictEq(stack[sp - 1], stack[sp]));
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.and:
+					sp--;
+					if (tags[sp - 1] && tags[sp]) {
+						nums[sp - 1] = toInt32At(stack, nums, tags, sp - 1) & toInt32At(stack, nums, tags, sp);
+					} else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						var x = toInt32At(stack, nums, tags, sp - 1), y = toInt32At(stack, nums, tags, sp);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						nums[sp - 1] = x & y;
+						tags[sp - 1] = true;
+					}
+				case Op.xor:
+					sp--;
+					if (tags[sp - 1] && tags[sp]) {
+						nums[sp - 1] = toInt32At(stack, nums, tags, sp - 1) ^ toInt32At(stack, nums, tags, sp);
+					} else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						var x = toInt32At(stack, nums, tags, sp - 1), y = toInt32At(stack, nums, tags, sp);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						nums[sp - 1] = x ^ y;
+						tags[sp - 1] = true;
+					}
+				case Op.or:
+					sp--;
+					if (tags[sp - 1] && tags[sp]) {
+						nums[sp - 1] = toInt32At(stack, nums, tags, sp - 1) | toInt32At(stack, nums, tags, sp);
+					} else {
+						f.pc = pc;
+						f.sp = sp + 1;
+						var x = toInt32At(stack, nums, tags, sp - 1), y = toInt32At(stack, nums, tags, sp);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						nums[sp - 1] = x | y;
+						tags[sp - 1] = true;
+					}
+				case Op.is_undefined_or_null:
+					var res = !tags[sp - 1] && (stack[sp - 1] == null || Lib.same(stack[sp - 1], u));
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.is_undefined:
+					var res = !tags[sp - 1] && Lib.same(stack[sp - 1], u);
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.is_null:
+					var res = !tags[sp - 1] && stack[sp - 1] == null;
+					tags[sp - 1] = false;
+					stack[sp - 1] = res;
+				case Op.nop:
+
+				case Op.import_:
+					// (import(): Modules' when it is there, a rejection where it is not)
+					f.pc = pc;
+					f.sp = sp;
+					var spec = boxAt(stack, nums, tags, sp - 1);
+					var pr = dynamicImport != null ? dynamicImport(spec, b.url)
+						: Lib.callNamed(Builtins.global("Promise"), "reject", [Builtins.makeError("TypeError", "import() is not supported here")]);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					tags[sp - 1] = false;
+					stack[sp - 1] = pr;
+				case Op.initial_yield:
+					f.pc = pc;
+					f.sp = sp;
+					return INITIAL;
+				case Op.yield_:
+					f.pc = pc;
+					f.sp = sp;
+					f.stopped = 1;
+					Async.suspend(f.gen, 0, 0, "");
+					return boxAt(stack, nums, tags, sp - 1);
+				case Op.await_:
+					f.pc = pc;
+					f.sp = sp;
+					f.stopped = 0;
+					Async.suspend(f.gen, 0, 1, "");
+					return boxAt(stack, nums, tags, sp - 1);
+				case Op.inc_loc:
+					var i = L + code[pc++];
+					if (tags[i]) nums[i] = nums[i] + 1;
+					else {
+						f.pc = pc;
+						f.sp = sp;
+						slowIncLoc(f, i, 1);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+					}
+				case Op.dec_loc:
+					var i = L + code[pc++];
+					if (tags[i]) nums[i] = nums[i] - 1;
+					else {
+						f.pc = pc;
+						f.sp = sp;
+						slowIncLoc(f, i, -1);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+					}
+				case Op.inc_var_ref:
+					var r = refs[code[pc++]];
+					if (r.isNum) r.n = r.n + 1;
+					else {
+						f.pc = pc;
+						f.sp = sp;
+						slowIncRef(r);
+					}
+				case Op.add_loc_loc:
+					var d = L + code[pc], s = L + code[pc + 1];
+					pc += 2;
+					if (tags[d] && tags[s]) {
+						nums[d] = nums[d] + nums[s];
+					} else {
+						f.pc = pc;
+						f.sp = sp;
+						slowAddLocLoc(f, d, s);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+					}
+				case Op.cmp_loc_num_jump:
+					var li = L + code[pc], ni = code[pc + 1], kind = code[pc + 2];
+					var r:Bool;
+					if (tags[li]) {
+						var p = nums[li], q = numConsts[ni];
+						r = if (kind == 0) p < q
+							else if (kind == 1) p <= q
+							else if (kind == 2) p > q
+							else if (kind == 3) p >= q
+							else if (kind == 4) p == q
+							else p != q;
+					} else {
+						f.pc = pc;
+						f.sp = sp;
+						r = slowCmpNum(f, li, numConsts[ni], kind);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+					}
+					pc = r == (code[pc + 3] != 0) ? code[pc + 4] : pc + 5;
+				case Op.cmp_loc_loc_jump:
+					var la = L + code[pc], lb = L + code[pc + 1], kind = code[pc + 2];
+					var r:Bool;
+					if (tags[la] && tags[lb]) {
+						var p = nums[la], q = nums[lb];
+						r = if (kind == 0) p < q
+							else if (kind == 1) p <= q
+							else if (kind == 2) p > q
+							else if (kind == 3) p >= q
+							else if (kind == 4) p == q
+							else p != q;
+					} else {
+						f.pc = pc;
+						f.sp = sp;
+						r = slowCmpLocs(f, la, lb, kind);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+					}
+					pc = r == (code[pc + 3] != 0) ? code[pc + 4] : pc + 5;
+				case Op.get_loc_sub_num:
+					var li = L + code[pc], q = numConsts[code[pc + 1]];
+					pc += 2;
+					if (tags[li]) {
+						nums[sp] = nums[li] - q;
+						tags[sp++] = true;
+					} else {
+						f.pc = pc;
+						f.sp = sp;
+						slowLocSubNum(f, li, q, sp);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						sp++;
+					}
+				case Op.get_loc_add_num:
+					var li = L + code[pc], q = numConsts[code[pc + 1]];
+					pc += 2;
+					if (tags[li]) {
+						nums[sp] = nums[li] + q;
+						tags[sp++] = true;
+					} else {
+						f.pc = pc;
+						f.sp = sp;
+						slowLocAddNum(f, li, q, sp);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						sp++;
+					}
+				case Op.get_loc_array_el:
+					var al = L + code[pc], il = L + code[pc + 1];
+					pc += 2;
+					if (tags[il] && !tags[al] && Std.isOfType(stack[al], JsArray)) {
+						var a:JsArray = cast stack[al];
+						var fi = nums[il];
+						var idx = Std.int(fi);
+						if (idx >= 0 && fi == idx) {
+							if (a.nums != null && idx < a.nums.length) {
+								nums[sp] = a.nums[idx];
+								tags[sp++] = true;
+								continue;
+							}
+							if (a.nums == null && idx < a.items.length) {
+								var el = a.items[idx];
+								if (!Lib.same(el, Lib.hole)) {
+									sp = pushVal(stack, nums, tags, sp, el);
+									continue;
+								}
+							}
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					slowLocArrayEl(f, al, il, sp);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp++;
+				case Op.put_array_el_loc_num:
+					var al = L + code[pc], il = L + code[pc + 1], nv = numConsts[code[pc + 2]];
+					pc += 3;
+					if (tags[il] && !tags[al] && Std.isOfType(stack[al], JsArray)) {
+						var a:JsArray = cast stack[al];
+						var fi = nums[il];
+						var idx = Std.int(fi);
+						if (idx >= 0 && fi == idx && a.shape == Shapes.array && a.extensible) {
+							if (a.nums != null) {
+								if (idx < a.nums.length) {
+									a.nums[idx] = nv;
+									continue;
+								}
+								if (idx == a.nums.length && a.lengthWritable && a.proto == Builtins.ArrayProto && (Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto())) {
+									a.nums.push(nv);
+									a.length = a.nums.length;
+									continue;
+								}
+							} else if (idx < a.items.length && !Lib.same(a.items[idx], Lib.hole)) {
+								a.items[idx] = (nv : Dynamic);
+								continue;
+							}
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					slowPutArrayElLocNum(f, al, il, nv, b.strict);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+				case Op.get_loc_field:
+					var li = L + code[pc], site:Sites.Site = consts[code[pc + 1]];
+					pc += 2;
+					if (!tags[li]) {
+						var o:Dynamic = stack[li];
+						if (Std.isOfType(o, JsObject)) {
+							var obj:JsObject = cast o;
+							if (obj.bits & JsObject.PROXY == 0) {
+								if (obj.shape == site.shape) {
+									sp = pushVal(stack, nums, tags, sp, obj.slots[site.slot]);
+									continue;
+								}
+								if (obj.shape == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
+									sp = pushVal(stack, nums, tags, sp, site.protoHolder.slots[site.protoSlot]);
+									continue;
+								}
+							}
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					slowLocField(f, li, site, sp);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp++;
+				case Op.get_loc_length:
+					var li = L + code[pc], si = code[pc + 1];
+					pc += 2;
+					if (!tags[li]) {
+						var o:Dynamic = stack[li];
+						if (Std.isOfType(o, JsArray)) {
+							nums[sp] = (o : JsArray).length;
+							tags[sp++] = true;
+							continue;
+						}
+						if (Std.isOfType(o, String)) {
+							nums[sp] = (o : String).length;
+							tags[sp++] = true;
+							continue;
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					slowLocField(f, li, consts[si], sp);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp++;
+				case Op.get_this_field:
+					var site:Sites.Site = consts[code[pc++]];
+					var o:Dynamic = f.self;
+					if (Std.isOfType(o, JsObject)) {
+						var obj:JsObject = cast o;
+						if (obj.bits & JsObject.PROXY == 0) {
+							if (obj.shape == site.shape) {
+								sp = pushVal(stack, nums, tags, sp, obj.slots[site.slot]);
+								continue;
+							}
+							if (obj.shape == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
+								sp = pushVal(stack, nums, tags, sp, site.protoHolder.slots[site.protoSlot]);
+								continue;
+							}
+						}
+					}
+					f.pc = pc;
+					f.sp = sp;
+					slowThisField(f, o, site, sp);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
+					sp++;
+				case var op:
+					f.pc = pc;
+					f.sp = sp;
+					return more(f, op);
 			}
 		}
 	}

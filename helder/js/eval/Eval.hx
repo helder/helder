@@ -50,7 +50,7 @@ class Eval {
 	public static function compile(src:String, kind = Parser.SCRIPT, ?url:String):JsFunction {
 		var fd = Parser.program(src, kind);
 		fd.url = url;
-		return Run.make(Resolve.create(fd, src), []);
+		return Run.make(Resolve.create(fd, src), new haxe.ds.Vector<Ref>(0));
 	}
 
 	// an indirect eval's value: global code, sloppy unless it says "use strict"
@@ -74,7 +74,7 @@ class Eval {
 	}
 
 	// a direct eval: its caller's variables in `refs`, in `scope`'s order
-	static function direct(src:String, scope:EvalScope, refs:Array<Ref>):Dynamic {
+	static function direct(src:String, scope:EvalScope, refs:haxe.ds.Vector<Ref>):Dynamic {
 		var fd = Parser.program(src, Parser.EVAL, scope);
 		var fn = Run.make(Resolve.create(fd, src), refs);
 		return Run.call(fn, fn.code, Lib.undef(), [], Lib.undef());

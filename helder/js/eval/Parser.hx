@@ -1653,7 +1653,7 @@ class Parser extends Emitter {
 			closeScopes(fd.scopeLevel, blockScope);
 		}
 		expect(59);
-		var labelTest = newLabel(), labelCont = newLabel(), labelBody = newLabel(), labelBreak = newLabel();
+		var labelTest = newLabel(), labelCont = newLabel(), labelBreak = newLabel();
 		pushBreakEntry(labelName, labelBreak, labelCont, 0);
 		emitLabel(labelTest);
 		if (tok != 59) {
@@ -1661,20 +1661,32 @@ class Parser extends Emitter {
 			emitGoto(Op.if_false, labelBreak);
 		}
 		expect(59);
-		emitGoto(Op.goto_, labelBody);
+		var updateCode:Array<Int> = null;
+		if (tok != 41) {
+			var start = fd.code.length;
+			var savedLastOp = fd.lastOpcodePos;
+			var savedLastPos = fd.lastPosAt;
+			fd.lastOpcodePos = -1;
+			fd.lastPosAt = -1;
+			expr();
+			emitOp(Op.drop);
+			updateCode = fd.code.slice(start);
+			fd.code.resize(start);
+			fd.lastOpcodePos = savedLastOp;
+			fd.lastPosAt = savedLastPos;
+		}
+		expect(41);
+		statement();
 		emitLabel(labelCont);
 		// (each iteration's variables its own: copied before the step, also after continue)
 		emitOp(Op.leave_scope);
 		emitInt(forScope);
-		if (tok != 41) {
-			expr();
-			emitOp(Op.drop);
+		if (updateCode != null) {
+			for (w in updateCode) fd.code.push(w);
+			fd.lastOpcodePos = -1;
+			fd.lastPosAt = -1;
 		}
 		emitGoto(Op.goto_, labelTest);
-		expect(41);
-		emitLabel(labelBody);
-		statement();
-		emitGoto(Op.goto_, labelCont);
 		emitLabel(labelBreak);
 		popBreakEntry();
 		popScope();

@@ -361,12 +361,22 @@ class Dom {
 		return wrap(many ? @:privateAccess new helder.engine.dom.HTMLCollection(doc, false, e -> match(e)) : found);
 	}
 
+	static var reporting = false;
+
 	public static function report(e:Dynamic) {
-		helder.js.Inspect.report(e, false);
-		var message = try Seed.text(isObject(e) ? getNamed(e, "message") : e) catch (_:Dynamic) "an exception";
-		var ev = new ScriptError("Uncaught " + message, e);
-		ev.isTrusted = true;
-		if (window == null || window.dispatch(ev)) Sys.stderr().writeString("Uncaught " + (try Seed.text(e) catch (_:Dynamic) message) + "\n");
+		if (reporting) return;
+		reporting = true;
+		try {
+			helder.js.Inspect.report(e, false);
+			var message = try Seed.text(isObject(e) ? getNamed(e, "message") : e) catch (_:Dynamic) "an exception";
+			var ev = new ScriptError("Uncaught " + message, e);
+			ev.isTrusted = true;
+			if (window == null || window.dispatch(ev)) Sys.stderr().writeString("Uncaught " + (try Seed.text(e) catch (_:Dynamic) message) + "\n");
+		} catch (nested:Dynamic) {
+			reporting = false;
+			throw nested;
+		}
+		reporting = false;
 	}
 
 	static final globalHandlers = new Map<String, Handler>();

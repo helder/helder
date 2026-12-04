@@ -112,6 +112,31 @@ class Nodes {
 		attr(d, "implementation", t -> wrap(doc(t).implementation));
 		attr(d, "URL", t -> doc(t).url);
 		attr(d, "documentURI", t -> doc(t).url);
+		var domains = new haxe.ds.ObjectMap<Document, String>();
+		attr(d, "domain", t -> {
+			var dc = doc(t);
+			var custom = domains.get(dc);
+			if (custom != null) return custom;
+			var u = helder.core.url.Url.parse(dc.url);
+			if (u == null || u.host == null) return "";
+			if (u.scheme != "http" && u.scheme != "https" && u.scheme != "ws" && u.scheme != "wss" && u.scheme != "ftp") return "";
+			return u.host;
+		}, (t, v) -> {
+			var dc = doc(t);
+			var cur = domains.get(dc);
+			if (cur == null) {
+				var u = helder.core.url.Url.parse(dc.url);
+				if (u == null || u.host == null || (u.scheme != "http" && u.scheme != "https" && u.scheme != "ws" && u.scheme != "wss" && u.scheme != "ftp"))
+					throw new DOMException("Failed to set the 'domain' property on 'Document': Assignment is forbidden for opaque origins.", "SecurityError");
+				cur = u.host;
+			}
+			var next = helder.engine.dom.Names.lower(str(v));
+			if (next == "") throw new DOMException("Failed to set the 'domain' property on 'Document': '' is not a valid domain.", "SecurityError");
+			if (next == cur || (cur.length > next.length && cur.substr(cur.length - next.length - 1) == "." + next))
+				domains.set(dc, next);
+			else
+				throw new DOMException("Failed to set the 'domain' property on 'Document': '" + next + "' is not a suffix of '" + cur + "'.", "SecurityError");
+		});
 		attr(d, "compatMode", t -> doc(t).compatMode);
 		attr(d, "characterSet", t -> doc(t).characterSet);
 		attr(d, "charset", t -> doc(t).characterSet);

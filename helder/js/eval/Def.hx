@@ -285,6 +285,7 @@ class FunctionDef {
 	public var code:Array<Int> = [];
 	public var lastOpcodePos = -1;
 	public var consts:Array<Dynamic> = [];
+	public var numConsts:Array<Float> = [];
 	public var atoms:Map<String, Int> = new Map();
 	// (a label's place in the code while it is written, -1 before)
 	public var labels:Array<Int> = [];
@@ -316,8 +317,9 @@ class FunctionDef {
 
 // A compiled function: what Run executes.
 class Code {
-	public var code:Array<Int>;
-	public var consts:Array<Dynamic>;
+	public var code:haxe.ds.Vector<Int>;
+	public var consts:haxe.ds.Vector<Dynamic>;
+	public var numConsts:haxe.ds.Vector<Float>;
 	public var argCount = 0;
 	// (arguments, then variables)
 	public var localCount = 0;
