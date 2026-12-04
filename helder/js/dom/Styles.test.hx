@@ -176,6 +176,46 @@ function tests() {
 					if (getComputedStyle(el, '::before(bad)').length !== 0) return 'pseudo-fn-invalid';
 					if (getComputedStyle(el, '::before').length === 0) return 'pseudo-valid';
 					if (getComputedStyle(el, '::highlight(foo)').length === 0) return 'pseudo-highlight';
+					if (getComputedStyle(el, '::picker(div)').length !== 0) return 'picker-div';
+					if (getComputedStyle(el, '::picker(select)').length === 0) return 'picker-select';
+
+					// Whitespace-only custom property value
+					el.style.cssText = '';
+					el.style.setProperty('--ws', ' ');
+					if (el.style.getPropertyValue('--ws') !== ' ') return 'ws-custom:' + JSON.stringify(el.style.getPropertyValue('--ws'));
+
+					// all shorthand excludes internal -helder-* and page-break-* aliases
+					el.style.cssText = 'all: initial;';
+					for (var i = 0; i < el.style.length; i++) {
+						var pn = el.style[i];
+						if (pn.indexOf('-helder-') === 0 || pn.indexOf('page-break-') === 0) return 'all-leak:' + pn;
+					}
+					return 'ok';
+				})()
+			");
+			equals(res, "ok");
+		});
+
+		test("Layout-backed getComputedStyle, scroll-behavior, and CSSFontFeatureValuesRule", () -> {
+			initCssOm();
+			var res:String = Eval.script("
+				(function() {
+					var s = document.createElement('style');
+					s.textContent = '@font-feature-values MyFont { @styleset { nice: 1 2; } } #t { width: 200px; height: 80px; padding: 10px; scroll-behavior: smooth; }';
+					document.head.appendChild(s);
+					var div = document.createElement('div');
+					div.id = 't';
+					document.body.appendChild(div);
+
+					var cs = getComputedStyle(div);
+					if (cs.width !== '200px' || cs.height !== '80px' || cs.paddingTop !== '10px') return 'layout-cs:' + cs.width + ',' + cs.height + ',' + cs.paddingTop;
+					if (cs.scrollBehavior !== 'smooth') return 'scroll-behavior:' + cs.scrollBehavior;
+
+					var ffv = s.sheet.cssRules[0];
+					if (!(ffv instanceof CSSFontFeatureValuesRule) || ffv.fontFamily !== 'MyFont') return 'ffv-rule';
+					if (!(ffv.styleset instanceof CSSFontFeatureValuesMap) || ffv.styleset.get('nice').join(',') !== '1,2') return 'ffv-map';
+					s.remove();
+					div.remove();
 					return 'ok';
 				})()
 			");

@@ -27,8 +27,11 @@ class CssInlineStyle {
 
 	public static function parseList(text:String):Array<Declaration> {
 		if (text == null || text == "") return [];
+		CssResolver.rereads();
 		var out:Array<Declaration> = [];
-		for (d in CssSheet.attribute(text)) put(out, of(d));
+		for (raw in Css.declarations(text)) {
+			for (d in expandRaw(raw, text)) put(out, d);
+		}
 		return out;
 	}
 
@@ -44,6 +47,23 @@ class CssInlineStyle {
 		return getFrom(declarations(el), property);
 
 	public static function getFrom(ds:Array<Declaration>, property:String):String {
+		var rawLower = property.startsWith("--") ? property : Css.lower(property);
+		if (rawLower == "page-break-before" || rawLower == "page-break-after") {
+			var target = rawLower == "page-break-before" ? "break-before" : "break-after";
+			var d = find(ds, target);
+			if (d == null) return "";
+			var v = d.value;
+			if (v == "page") return "always";
+			if (v == "auto" || v == "avoid" || v == "left" || v == "right" || WIDE_KEYWORDS.contains(v)) return v;
+			return "";
+		}
+		if (rawLower == "page-break-inside") {
+			var d = find(ds, "break-inside");
+			if (d == null) return "";
+			var v = d.value;
+			if (v == "auto" || v == "avoid" || WIDE_KEYWORDS.contains(v)) return v;
+			return "";
+		}
 		var name = canonical(property);
 		if (name == null) return "";
 		if (name == "all") {
@@ -109,6 +129,7 @@ class CssInlineStyle {
 
 	// Returns true if ds was modified.
 	public static function setOn(ds:Array<Declaration>, property:String, value:String, priority = "", allowImportant = true):Bool {
+		var rawLower = property.startsWith("--") ? property : Css.lower(property);
 		var name = canonical(property);
 		if (name == null) return false;
 		if (value == "") {
@@ -119,9 +140,14 @@ class CssInlineStyle {
 		if (!allowImportant && p == "important") return false;
 		if (name.startsWith("--")) {
 			// Parse value independently so arbitrary custom property names (e.g. --a;b, --\) work
-			var d = Css.declaration("--x:" + value);
-			if (d == null || d.important) return false;
-			var ser = StringTools.trim(value) == "" ? value : StringTools.trim(Css.serialize(d.value));
+			var ser:String;
+			if (StringTools.trim(value) == "") {
+				ser = value;
+			} else {
+				var d = Css.declaration("--x:" + value);
+				if (d == null || d.important) return false;
+				ser = StringTools.trim(Css.serialize(d.value));
+			}
 			var imp = p == "important";
 			var old = find(ds, name);
 			if (old != null && old.value == ser && old.important == imp && old.pending == null) return false;
@@ -135,23 +161,174 @@ class CssInlineStyle {
 			}
 			return true;
 		}
-		var d = Css.declaration(name + ":" + value);
+		var d = Css.declaration(rawLower + ":" + value);
 		if (d == null || d.important) return false;
-		var set = CssSheet.declared(new helder.core.css.CssDeclaration(d.name, d.value, p == "important", d.text, d.start, d.end));
-		if (set.length == 0) return false;
+		var expanded = expandRaw(new helder.core.css.CssDeclaration(d.name, d.value, p == "important", d.text, d.start, d.end));
+		if (expanded.length == 0) return false;
 		var changed = false;
-		for (c in set) {
-			var n = of(c), old = find(ds, n.name);
-			if (old != null && old.value == n.value && old.important == n.important && old.pending == n.pending && old.text == n.text) continue;
-			if (old != null) {
+		for (n in expanded) {
+			var old = find(ds, n.name);
+			var needsMove = old != null && mustMoveAfterLogicalConflict(ds, old, n.name);
+			if (old != null && !needsMove && old.value == n.value && old.important == n.important && old.pending == n.pending && old.text == n.text) continue;
+			if (old != null && !needsMove) {
 				old.value = n.value;
 				old.important = n.important;
 				old.pending = n.pending;
 				old.text = n.text;
-			} else ds.push(n);
+			} else {
+				if (old != null) ds.remove(old);
+				ds.push(n);
+			}
 			changed = true;
 		}
 		return changed;
+	}
+
+	static function mustMoveAfterLogicalConflict(ds:Array<Declaration>, old:Declaration, name:String):Bool {
+		var grp = logicalGroup(name);
+		if (grp == null) return false;
+		var idx = ds.indexOf(old);
+		if (idx < 0) return false;
+		var logical = isLogicalProp(name);
+		for (k in (idx + 1)...ds.length) {
+			var other = ds[k].name;
+			if (logicalGroup(other) == grp && isLogicalProp(other) != logical) return true;
+		}
+		return false;
+	}
+
+	static function isLogicalProp(prop:String):Bool {
+		return prop.indexOf("-block") >= 0 || prop.indexOf("-inline") >= 0
+			|| prop == "block-size" || prop == "inline-size"
+			|| prop == "min-block-size" || prop == "min-inline-size"
+			|| prop == "max-block-size" || prop == "max-inline-size"
+			|| prop == "inset-block" || prop == "inset-inline"
+			|| prop.startsWith("inset-block-") || prop.startsWith("inset-inline-");
+	}
+
+	static function expandRaw(raw:helder.core.css.CssDeclaration, ?source:String):Array<Declaration> {
+		var name = raw.name;
+		if (name.startsWith("--")) {
+			var ser = Css.serialize(raw.value);
+			if (StringTools.trim(ser) == "") {
+				// Preserve whitespace-only custom property value (" ")
+				var hasWs = ser.length > 0;
+				if (!hasWs && source != null && raw.start >= 0 && raw.start < source.length) {
+					var p = raw.start;
+					while (p < source.length) {
+						var c = StringTools.fastCodeAt(source, p);
+						if (c == '\\'.code) { p += 2; continue; }
+						if (c == ':'.code) { p++; break; }
+						p++;
+					}
+					if (p < source.length) {
+						var c = StringTools.fastCodeAt(source, p);
+						if (c == ' '.code || c == '\t'.code || c == '\n'.code || c == '\r'.code || c == 0x0C) hasWs = true;
+					}
+				}
+				if (hasWs) ser = " ";
+			} else {
+				ser = StringTools.trim(ser);
+			}
+			return [{name: name, value: ser, important: raw.important}];
+		}
+		var lower = Css.lower(name);
+		if (lower == "page-break-before" || lower == "page-break-after") {
+			var target = lower == "page-break-before" ? "break-before" : "break-after";
+			var v = Css.lower(StringTools.trim(Css.serialize(raw.value)));
+			if (v == "always") v = "page";
+			if (v == "auto" || v == "page" || v == "avoid" || v == "left" || v == "right" || WIDE_KEYWORDS.contains(v)) {
+				return [{name: target, value: v, important: raw.important}];
+			}
+			return [];
+		}
+		if (lower == "page-break-inside") {
+			var v = Css.lower(StringTools.trim(Css.serialize(raw.value)));
+			if (v == "auto" || v == "avoid" || WIDE_KEYWORDS.contains(v)) {
+				return [{name: "break-inside", value: v, important: raw.important}];
+			}
+			return [];
+		}
+		if (lower == "scroll-behavior") {
+			var v = Css.lower(StringTools.trim(Css.serialize(raw.value)));
+			if (v == "auto" || v == "smooth" || WIDE_KEYWORDS.contains(v)) {
+				return [{name: "scroll-behavior", value: v, important: raw.important}];
+			}
+			return [];
+		}
+		if (lower == "outline-color") {
+			var v = Css.lower(StringTools.trim(Css.serialize(raw.value)));
+			if (v == "invert") {
+				return [{name: "outline-color", value: "invert", important: raw.important}];
+			}
+		}
+		var declared = CssSheet.declared(raw);
+		if (declared.length == 0) return [];
+		var hasAttrFn = false;
+		var hasVarFn = false;
+		var hasQuotedRevertRule = false;
+		var singleIntStr:Null<String> = null;
+		var solidCount = 0;
+		for (v in raw.value) {
+			switch v {
+				case Token(_.kind => Whitespace):
+				case Function(fn, _, _, _):
+					solidCount += 2;
+					var lfn = Css.lower(fn);
+					if (lfn == "attr") hasAttrFn = true;
+					else if (lfn == "var") hasVarFn = true;
+				case Token(_.kind => Str(s)):
+					solidCount += 2;
+					if (lower == "font-family" && Css.lower(s) == "revert-rule") hasQuotedRevertRule = true;
+				case Token(_.kind => Number(_, true, numText)):
+					solidCount++;
+					if (solidCount == 1) singleIntStr = numText;
+				case _:
+					solidCount += 2;
+			}
+		}
+		if (solidCount != 1) singleIntStr = null;
+		var out:Array<Declaration> = [];
+		for (c in declared) {
+			if (c.property.startsWith("-helder-") || c.property.startsWith("page-break-")) continue;
+			var d = of(c);
+			if (hasAttrFn && d.name == "content" && d.pending == null) {
+				d.value = serializePreservingAttr(raw.value);
+			} else if (hasVarFn) {
+				var rawSer = StringTools.trim(Css.serialize(raw.value));
+				if (d.pending != null) d.text = rawSer else d.value = rawSer;
+			} else if (hasQuotedRevertRule && d.name == "font-family" && d.value == "revert-rule") {
+				d.value = '"revert-rule"';
+			} else if (singleIntStr != null && (d.value.indexOf("e") >= 0 || d.value.indexOf("E") >= 0)) {
+				d.value = canonicalIntegerText(singleIntStr);
+			}
+			out.push(d);
+		}
+		return out;
+	}
+
+	static function canonicalIntegerText(s:String):String {
+		var neg = false;
+		var i = 0;
+		if (s.length > 0 && s.charCodeAt(0) == '-'.code) { neg = true; i = 1; }
+		else if (s.length > 0 && s.charCodeAt(0) == '+'.code) i = 1;
+		while (i < s.length - 1 && s.charCodeAt(i) == '0'.code) i++;
+		var digits = s.substr(i);
+		return (neg && digits != "0" ? "-" : "") + digits;
+	}
+
+	static function serializePreservingAttr(vals:Array<helder.core.css.CssValue>):String {
+		var parts:Array<String> = [];
+		for (v in vals) {
+			switch v {
+				case Token(_.kind => Whitespace):
+				case Function(fn, args, _, _) if (Css.lower(fn) == "attr"):
+					parts.push("attr(" + Css.serialize(args) + ")");
+				case _:
+					parts.push(StringTools.trim(Css.serialize([v])));
+			}
+		}
+		return parts.join(" ");
 	}
 
 	// removeProperty: its value before, the declarations it names (a shorthand's longhands) gone
@@ -281,10 +458,12 @@ class CssInlineStyle {
 		if (prop == "max-width" || prop == "max-height" || prop == "max-inline-size" || prop == "max-block-size") return "max-size";
 		if (prop.startsWith("scroll-margin")) return "scroll-margin";
 		if (prop.startsWith("scroll-padding")) return "scroll-padding";
-		if (prop == "border-width" || (prop.startsWith("border-") && prop.endsWith("-width"))) return "border-width";
-		if (prop == "border-style" || (prop.startsWith("border-") && prop.endsWith("-style"))) return "border-style";
-		if (prop == "border-color" || (prop.startsWith("border-") && prop.endsWith("-color"))) return "border-color";
-		if (prop == "border-radius" || (prop.startsWith("border-") && prop.endsWith("-radius"))) return "border-radius";
+		if (!prop.startsWith("border-image")) {
+			if (prop == "border-width" || (prop.startsWith("border-") && prop.endsWith("-width"))) return "border-width";
+			if (prop == "border-style" || (prop.startsWith("border-") && prop.endsWith("-style"))) return "border-style";
+			if (prop == "border-color" || (prop.startsWith("border-") && prop.endsWith("-color"))) return "border-color";
+			if (prop == "border-radius" || (prop.startsWith("border-") && prop.endsWith("-radius"))) return "border-radius";
+		}
 		if (prop == "overflow" || prop.startsWith("overflow-")) return "overflow";
 		if (prop == "overscroll-behavior" || prop.startsWith("overscroll-behavior-")) return "overscroll-behavior";
 		return null;
@@ -296,6 +475,8 @@ class CssInlineStyle {
 			var b = new StringBuf();
 			helder.core.css.Serializer.ident(b, name);
 			outName = b.toString();
+			if (value == "") return outName + ":" + (important ? " !important" : "") + ";";
+			if (StringTools.trim(value) == "") return outName + ":" + value + (important ? "!important" : "") + ";";
 		}
 		return outName + ": " + value + (important ? " !important" : "") + ";";
 	}
@@ -309,6 +490,10 @@ class CssInlineStyle {
 		if (property.startsWith("--")) return property;
 		var name = Css.lower(property);
 		if (name == "all") return "all";
+		if (name == "scroll-behavior") return "scroll-behavior";
+		if (name == "page-break-before") return "break-before";
+		if (name == "page-break-after") return "break-after";
+		if (name == "page-break-inside") return "break-inside";
 		var p = CssGrammars.property(name);
 		if (p == null) return null;
 		return p.alias ?? name;
@@ -338,14 +523,17 @@ class CssInlineStyle {
 	}
 
 	static function allLonghands():Array<String> {
-		if (allLonghandsCache == null) allLonghandsCache = CssShorthands.longhands("all");
+		if (allLonghandsCache == null) {
+			var raw = CssShorthands.longhands("all");
+			allLonghandsCache = [for (l in raw) if (!l.startsWith("-helder-") && !l.startsWith("page-break-")) l];
+		}
 		return allLonghandsCache;
 	}
 
 	static function shorthands(longhand:String):Array<String> {
 		if (shorthandsOf == null) {
 			var m = new Map<String, Array<String>>();
-			for (p in CssTable.properties) if (p.longhands.length > 0 && p.alias == null) for (l in CssShorthands.longhands(p.name)) {
+			for (p in CssTable.properties) if (p.longhands.length > 0 && p.alias == null && CssShorthands.isShorthand(p.name)) for (l in CssShorthands.longhands(p.name)) {
 				var list = m.get(l);
 				if (list == null) m.set(l, list = []);
 				list.push(p.name);

@@ -68,15 +68,21 @@ class CssOm {
 		var custom = property.startsWith("--");
 		if (!custom) {
 			var lower = Css.lower(property);
-			if (lower != "all" && CssGrammars.property(lower) == null) return false;
+			if (lower.startsWith("-helder-")) return false;
+			if (lower != "all" && lower != "scroll-behavior" && CssGrammars.property(lower) == null) return false;
 		}
 		var d = Css.declaration(property + ":" + value);
 		if (d == null || d.important) return false;
 		if (custom) return true;
 		var lower = Css.lower(d.name);
+		if (lower.startsWith("-helder-")) return false;
 		if (lower == "all") {
 			var v = CssValues.read("all", d.value);
 			return v != null && v.match(Wide(_));
+		}
+		if (lower == "scroll-behavior") {
+			var s = Css.lower(StringTools.trim(Css.serialize(d.value)));
+			return s == "auto" || s == "smooth" || s == "initial" || s == "inherit" || s == "unset" || s == "revert" || s == "revert-layer";
 		}
 		return CssValues.read(lower, d.value) != null;
 	}
@@ -97,6 +103,7 @@ class CssOm {
 			if (d == null) return false;
 			if (d.name.startsWith("--")) return true;
 			var lower = Css.lower(d.name);
+			if (lower.startsWith("-helder-")) return false;
 			if (lower == "all") {
 				var v = CssValues.read("all", d.value);
 				return v != null && v.match(Wide(_));
@@ -401,6 +408,35 @@ class CssOm {
 								r.cssRules.push(cr);
 						}
 						return r;
+					case "font-feature-values":
+						if (body == null) return null;
+						var fam = StringTools.trim(Css.serialize(prelude));
+						if (fam == "") return null;
+						var r = new CssOmFontFeatureValuesRule(fam);
+						r.parentRule = parentRule;
+						r.parentStyleSheet = sheet;
+						for (child in body) {
+							switch child {
+								case At(subName, _, subBody) if (subBody != null):
+									var map = r.mapFor(Css.lower(subName));
+									if (map != null) {
+										for (d in collectDeclarations(subBody)) {
+											if (d.important) continue;
+											var vals:Array<Int> = [];
+											var ok = true;
+											for (v in nonWs(d.value)) {
+												switch v {
+													case Token(_.kind => Number(n, true, _)) if (n >= 0): vals.push(Std.int(n));
+													case _: ok = false; break;
+												}
+											}
+											if (ok && vals.length > 0) map.setValues(d.name, vals);
+										}
+									}
+								case _:
+							}
+						}
+						return r;
 					case _:
 						return null;
 				}
@@ -456,6 +492,16 @@ class CssOm {
 		var mediaText = k < items.length ? StringTools.trim(Css.serialize(items.slice(k))) : "";
 		var r = new CssOmImportRule(href, mediaText, layerName, supportsText);
 		r.parentStyleSheet = sheet;
+		if (supportsText == null || supportsCondition(supportsText)) {
+			var doc = sheet != null ? sheet.ownerDocument : null;
+			var imported = new CssOmSheet(doc, mediaText, false, false, null, r.media);
+			imported.ownerRule = r;
+			imported.parentStyleSheet = sheet;
+			var baseStr = sheet != null ? (sheet.href ?? sheet.baseURL ?? (doc != null ? doc.url : null)) : null;
+			var resolved = baseStr != null ? helder.core.url.Url.parse(href, helder.core.url.Url.parse(baseStr)) : helder.core.url.Url.parse(href);
+			imported.href = resolved != null ? resolved.href() : href;
+			r.styleSheet = imported;
+		}
 		return r;
 	}
 
@@ -1167,6 +1213,7 @@ class CssOmRule {
 	public static inline var NAMESPACE_RULE = 10;
 	public static inline var COUNTER_STYLE_RULE = 11;
 	public static inline var SUPPORTS_RULE = 12;
+	public static inline var FONT_FEATURE_VALUES_RULE = 14;
 
 	public final type:Int;
 	public var parentRule:Null<CssOmRule> = null;
@@ -1344,6 +1391,14 @@ class CssOmImportRule extends CssOmRule {
 		if (m != "") b.add(" " + m);
 		b.add(";");
 		return b.toString();
+	}
+
+	override public function detach() {
+		super.detach();
+		if (styleSheet != null) {
+			styleSheet.parentStyleSheet = null;
+			styleSheet.ownerRule = null;
+		}
 	}
 }
 
@@ -1600,6 +1655,97 @@ class CssOmScopeRule extends CssOmGroupingRule {
 	}
 }
 
+class CssOmFontFeatureValuesMap {
+	public final name:String;
+	public final owner:CssOmFontFeatureValuesRule;
+	public final keysOrder:Array<String> = [];
+	public final entries:Map<String, Array<Int>> = new Map();
+	public var script:Dynamic = null;
+
+	public function new(name:String, owner:CssOmFontFeatureValuesRule) {
+		this.name = name;
+		this.owner = owner;
+	}
+
+	public function size():Int
+		return keysOrder.length;
+
+	public function getValues(k:String):Null<Array<Int>>
+		return entries.get(k);
+
+	public function hasKey(k:String):Bool
+		return entries.exists(k);
+
+	public function setValues(k:String, vals:Array<Int>) {
+		if (!entries.exists(k)) keysOrder.push(k);
+		entries.set(k, vals.copy());
+		owner.onMutate();
+	}
+
+	public function deleteKey(k:String):Bool {
+		if (!entries.exists(k)) return false;
+		entries.remove(k);
+		keysOrder.remove(k);
+		owner.onMutate();
+		return true;
+	}
+
+	public function clearAll() {
+		if (keysOrder.length == 0) return;
+		keysOrder.resize(0);
+		entries.clear();
+		owner.onMutate();
+	}
+
+	public function serializeBlock():String {
+		if (keysOrder.length == 0) return "";
+		var decls = [for (k in keysOrder) '$k: ${entries.get(k).join(" ")};'];
+		return '@$name { ${decls.join(" ")} }';
+	}
+}
+
+class CssOmFontFeatureValuesRule extends CssOmRule {
+	public var fontFamily:String;
+	public final annotation:CssOmFontFeatureValuesMap;
+	public final ornaments:CssOmFontFeatureValuesMap;
+	public final stylistic:CssOmFontFeatureValuesMap;
+	public final swash:CssOmFontFeatureValuesMap;
+	public final styleset:CssOmFontFeatureValuesMap;
+	public final characterVariant:CssOmFontFeatureValuesMap;
+
+	public function new(fontFamily:String) {
+		super(CssOmRule.FONT_FEATURE_VALUES_RULE);
+		this.fontFamily = fontFamily;
+		annotation = new CssOmFontFeatureValuesMap("annotation", this);
+		ornaments = new CssOmFontFeatureValuesMap("ornaments", this);
+		stylistic = new CssOmFontFeatureValuesMap("stylistic", this);
+		swash = new CssOmFontFeatureValuesMap("swash", this);
+		styleset = new CssOmFontFeatureValuesMap("styleset", this);
+		characterVariant = new CssOmFontFeatureValuesMap("character-variant", this);
+	}
+
+	public function mapFor(name:String):Null<CssOmFontFeatureValuesMap>
+		return switch name {
+			case "annotation": annotation;
+			case "ornaments": ornaments;
+			case "stylistic": stylistic;
+			case "swash": swash;
+			case "styleset": styleset;
+			case "character-variant": characterVariant;
+			case _: null;
+		}
+
+	override public function cssText():String {
+		var blocks = [];
+		for (m in [stylistic, styleset, characterVariant, swash, ornaments, annotation]) {
+			var s = m.serializeBlock();
+			if (s != "") blocks.push(s);
+		}
+		var body = blocks.length == 0 ? "" : " " + blocks.join(" ") + " ";
+		return '@font-feature-values $fontFamily {$body}';
+	}
+}
+
 // ---- CSSStyleSheet (extends StyleSheetData for zero-coupling interop with ShadowRoot & CssCascade)
 
 class CssOmSheet extends StyleSheetData {
@@ -1616,22 +1762,61 @@ class CssOmSheet extends StyleSheetData {
 	public var namespaces:CssNamespaces = {prefixes: new Map()};
 	public var disallowModification:Bool = false;
 
-	// Track <style> element textContent snapshot so direct DOM text edits re-parse automatically
+	// Track <style> element DOM children so direct DOM edits re-parse automatically
+	public var modifiedByCssOm:Bool = false;
+	public var mediaModified:Bool = false;
 	var sourceText:Null<String> = null;
-	var modifiedByCssOm:Bool = false;
+	var lastFirstChild:Null<Node> = null;
+	var lastChildCount:Int = -1;
 
-	public function new(?ownerDocument:Document, ?mediaText:String, disabled = false, constructed = true, ?baseURL:String) {
+	public function new(?ownerDocument:Document, ?mediaText:String, disabled = false, constructed = true, ?baseURL:String, ?sharedMedia:CssOmMediaList) {
 		super(ownerDocument, mediaText, disabled);
 		this.constructed = constructed;
 		this.baseURL = baseURL;
 		this.ruleList = new CssOmRuleList(cssRules);
-		this.mediaList = new CssOmMediaList(mediaText, () -> {
-			this.media = mediaList.getMediaText();
-			this.version++;
-			StyleSheetData.globalVersion++;
-			if (this.ownerDocument != null) this.ownerDocument.bumpSheets();
-		});
+		if (sharedMedia != null) {
+			this.mediaList = sharedMedia;
+		} else {
+			this.mediaList = new CssOmMediaList(mediaText, () -> {
+				this.media = mediaList.getMediaText();
+				this.mediaModified = true;
+				this.version++;
+				StyleSheetData.globalVersion++;
+				if (this.ownerDocument != null) this.ownerDocument.bumpSheets();
+				else if (this.ownerNode != null && this.ownerNode.ownerDocument != null) this.ownerNode.ownerDocument.bumpSheets();
+			});
+		}
 		this.media = mediaList.getMediaText();
+	}
+
+	static function countChildren(el:Element):Int {
+		var n = 0;
+		var c = el.firstChild;
+		while (c != null) { n++; c = c.nextSibling; }
+		return n;
+	}
+
+	function snapshotOwnerDom() {
+		if (ownerNode != null) {
+			sourceText = ownerNode.textContent;
+			lastFirstChild = ownerNode.firstChild;
+			lastChildCount = countChildren(ownerNode);
+		}
+	}
+
+	public function syncFromOwnerDom():Bool {
+		if (ownerNode == null) return false;
+		var curText = ownerNode.textContent;
+		var curFirst = ownerNode.firstChild;
+		var curCount = countChildren(ownerNode);
+		if (curText != sourceText || curFirst != lastFirstChild || curCount != lastChildCount) {
+			parseText(curText, true);
+			modifiedByCssOm = false;
+			lastFirstChild = curFirst;
+			lastChildCount = curCount;
+			return true;
+		}
+		return false;
 	}
 
 	public function parseText(text:String, allowImport = true) {
@@ -1679,8 +1864,12 @@ class CssOmSheet extends StyleSheetData {
 				case Declarations(_):
 			}
 		}
-		this.cssText = text;
+		this.cssText = [for (r in cssRules) r.cssText()].join("\n");
 		this.sourceText = text;
+		if (ownerNode != null) {
+			lastFirstChild = ownerNode.firstChild;
+			lastChildCount = countChildren(ownerNode);
+		}
 	}
 
 	public function replaceSyncOm(text:String) {
@@ -1688,7 +1877,7 @@ class CssOmSheet extends StyleSheetData {
 			throw new DOMException("Failed to execute 'replaceSync' on 'CSSStyleSheet': Can't call replaceSync on non-constructed CSSStyleSheets.", "NotAllowedError");
 		parseText(text, false);
 		modifiedByCssOm = true;
-		replace(text);
+		replace(this.cssText);
 	}
 
 	public function insertRule(ruleText:String, index = 0):Int {
@@ -1715,20 +1904,17 @@ class CssOmSheet extends StyleSheetData {
 
 		// CSSOM §6.4.1 rule ordering validation
 		if (parsed.type == CssOmRule.IMPORT_RULE) {
-			// @import cannot be inserted after any rule other than @import or @layer statement
 			for (k in 0...index) {
 				var r = cssRules[k];
 				if (r.type != CssOmRule.IMPORT_RULE && !Std.isOfType(r, CssOmLayerStatementRule))
 					throw new DOMException("Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to insert @import rule after non-@import rule.", "HierarchyRequestError");
 			}
 		} else if (parsed.type == CssOmRule.NAMESPACE_RULE) {
-			// @namespace cannot be inserted if any rule other than @import / @namespace / @layer statement exists anywhere in the sheet
 			for (k in 0...cssRules.length) {
 				var r = cssRules[k];
 				if (r.type != CssOmRule.IMPORT_RULE && r.type != CssOmRule.NAMESPACE_RULE && !Std.isOfType(r, CssOmLayerStatementRule))
 					throw new DOMException("Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to insert @namespace rule when other rules exist.", "InvalidStateError");
 			}
-			// @namespace cannot be inserted before an @import
 			for (k in index...cssRules.length) {
 				if (cssRules[k].type == CssOmRule.IMPORT_RULE)
 					throw new DOMException("Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to insert @namespace rule before @import.", "HierarchyRequestError");
@@ -1737,9 +1923,7 @@ class CssOmSheet extends StyleSheetData {
 			if (nr.prefix == "") namespaces.defaultNamespace = nr.namespaceURI
 			else namespaces.prefixes.set(nr.prefix, nr.namespaceURI);
 		} else if (Std.isOfType(parsed, CssOmLayerStatementRule)) {
-			// @layer statement can appear before @import or after @namespace, but not between @import and @namespace if after @namespace? Allow anywhere except before @import if after @namespace.
 		} else {
-			// Regular rule cannot be inserted before an @import or @namespace
 			for (k in index...cssRules.length) {
 				var r = cssRules[k];
 				if (r.type == CssOmRule.IMPORT_RULE || r.type == CssOmRule.NAMESPACE_RULE)
@@ -1748,7 +1932,6 @@ class CssOmSheet extends StyleSheetData {
 		}
 
 		cssRules.insert(index, parsed);
-		modifiedByCssOm = true;
 		onMutate();
 		return index;
 	}
@@ -1768,7 +1951,6 @@ class CssOmSheet extends StyleSheetData {
 		cssRules.splice(index, 1);
 		target.detach();
 		if (target.type == CssOmRule.NAMESPACE_RULE) rebuildNamespaces();
-		modifiedByCssOm = true;
 		onMutate();
 	}
 
@@ -1789,6 +1971,8 @@ class CssOmSheet extends StyleSheetData {
 	}
 
 	public function onMutate() {
+		if (ownerNode != null) snapshotOwnerDom();
+		modifiedByCssOm = true;
 		var serialized = [for (r in cssRules) r.cssText()].join("\n");
 		this.cssText = serialized;
 		this.version++;
@@ -1805,10 +1989,11 @@ class CssOmSheet extends StyleSheetData {
 
 	public static function forStyleElement(el:Element):Null<CssOmSheet> {
 		if (!el.isConnected) {
-			// Disconnected <style> has sheet == null; discard cached sheet so re-insertion creates a fresh one
 			var old = styleSheets.get(el);
 			if (old != null) {
 				old.ownerNode = null;
+				old.parentStyleSheet = null;
+				old.ownerRule = null;
 				styleSheets.remove(el);
 			}
 			return null;
@@ -1817,19 +2002,38 @@ class CssOmSheet extends StyleSheetData {
 		if (typeAttr != null && typeAttr != "" && Css.lower(StringTools.trim(typeAttr)) != "text/css") return null;
 
 		var sheet = styleSheets.get(el);
-		var currentText = el.textContent;
 		if (sheet == null) {
 			var mediaAttr = el.getAttribute("media") ?? "";
 			var titleAttr = el.getAttribute("title");
 			sheet = new CssOmSheet(el.ownerDocument, mediaAttr, false, false);
 			sheet.ownerNode = el;
 			sheet.title = (titleAttr != null && titleAttr != "") ? titleAttr : null;
-			sheet.parseText(currentText, true);
+			sheet.parseText(el.textContent, true);
 			styleSheets.set(el, sheet);
-		} else if (!sheet.modifiedByCssOm && sheet.sourceText != currentText) {
-			sheet.parseText(currentText, true);
+		} else {
+			sheet.syncFromOwnerDom();
 		}
 		return sheet;
+	}
+
+	// Collect connected <style> elements in `doc` (including shadow trees) that have active CSSOM overrides
+	public static function collectOverrides(doc:Document):Array<{el:Element, sheet:CssOmSheet}> {
+		var out:Array<{el:Element, sheet:CssOmSheet}> = [];
+		for (el => sheet in styleSheets) {
+			if (el.ownerDocument != doc) continue;
+			if (!el.isConnected) {
+				sheet.ownerNode = null;
+				sheet.parentStyleSheet = null;
+				sheet.ownerRule = null;
+				styleSheets.remove(el);
+				continue;
+			}
+			sheet.syncFromOwnerDom();
+			if (sheet.modifiedByCssOm || sheet.disabled || sheet.mediaModified) {
+				out.push({el: el, sheet: sheet});
+			}
+		}
+		return out;
 	}
 
 	// Collect live StyleSheetList entries for a Document (or ShadowRoot) in tree order
@@ -1844,7 +2048,6 @@ class CssOmSheet extends StyleSheetData {
 					if (s != null) out.push(s);
 				}
 			}
-			// Pre-order tree walk
 			if (n.firstChild != null) {
 				n = n.firstChild;
 			} else {
