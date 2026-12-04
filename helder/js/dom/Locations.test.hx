@@ -174,7 +174,6 @@ function tests() {
 			}
 			Dom.document.url = prev;
 		});
-
 		test("document.domain, DOMTokenList.supports, navigator.sendBeacon, and error-handler re-entrancy", () -> {
 			var prev = initLocations("https://sub.example.com/page");
 			Builtins.installNavigator();
