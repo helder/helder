@@ -16,7 +16,19 @@ class Positioned {
 	// left across and down: a flex container's child's, by justify-content and align-self; null: none)
 	public final aligns:Array<Null<Array<Float>>> = [];
 
+	static final pool:Array<Positioned> = [];
+
 	public function new() {}
+
+	public static inline function take():Positioned {
+		var p = pool.pop();
+		return p != null ? p : new Positioned();
+	}
+
+	public function give() {
+		truncate(0);
+		if (pool.length < 64) pool.push(this);
+	}
 
 	public function add(box:Box, fragment:Int, x:Float, y:Float, ?align:Array<Float>) {
 		boxes.push(box);

@@ -15,7 +15,26 @@ class Exclusions {
 	// (a float's top is no higher than an earlier one's, rule 5)
 	var lastTop = Math.NEGATIVE_INFINITY;
 
+	static final pool:Array<Exclusions> = [];
+
 	public function new() {}
+
+	public static inline function take():Exclusions {
+		var e = pool.pop();
+		return e != null ? e : new Exclusions();
+	}
+
+	public function give() {
+		lefts.resize(0);
+		x0s.resize(0);
+		x1s.resize(0);
+		y0s.resize(0);
+		y1s.resize(0);
+		pushed = false;
+		lastTop = Math.NEGATIVE_INFINITY;
+		low = Math.NaN;
+		if (pool.length < 64) pool.push(this);
+	}
 
 	public var empty(get, never):Bool;
 

@@ -24,6 +24,11 @@ class BlockFlow implements FormattingContext {
 	public function new()
 		lines = new BlockLines(this);
 
+	// (resolved inner constraints of the last fresh container() layout, stored alongside cacheFragment)
+	var lastContentW = Math.NaN;
+	var lastPctH = Math.NaN;
+	var reused = false;
+
 	public function layout(box:Box, space:Space):Int {
 		// (the cache: the same containing block, the same fixed width: the same fragment)
 		var key = Math.isNaN(space.fixedWidth) ? space.width : -1 - space.fixedWidth;
@@ -53,7 +58,18 @@ class BlockFlow implements FormattingContext {
 		var lazy = space.lazy;
 		var floats = ex == null ? 0 : ex.count, cuts = lazy != null ? lazy.count : 0;
 		var p0 = space.positioned == null ? 0 : space.positioned.boxes.length, x0 = space.fixed == null ? 0 : space.fixed.boxes.length;
-		var f = box.kind == BlockReplaced || box.kind == InlineReplaced ? replaced(box, space) : container(box, space);
+		reused = false;
+		var canReuse = reusable && !marker && box.flags & Box.SPILLS == 0;
+		var f = box.kind == BlockReplaced || box.kind == InlineReplaced ? replaced(box, space) : container(box, space, canReuse, key);
+		if (reused) {
+			reused = false;
+			if (escapes) {
+				var e = box.escapes;
+				again(e[0], space.positioned);
+				if (e.length > 1) again(e[1], space.fixed);
+			}
+			return f;
+		}
 		if (clear && (ex == null || ex.count == floats)) box.flags |= Box.UNFLOATED else box.flags &= ~Box.UNFLOATED;
 		// (floats of its own reaching below it: what comes after it beside them, which a reuse wouldn't place again)
 		if (ex != null && ex.count > floats && ex.lowest() > space.top + space.fragments.height(f) + 1e-6) {
@@ -75,7 +91,34 @@ class BlockFlow implements FormattingContext {
 			space.fragments.drop(f);
 			return f;
 		}
-		keep(box, key, space, space.fragmentation == null && !marker ? f : -1);
+		var keepF = space.fragmentation == null && !marker ? f : -1;
+		keep(box, key, space, keepF);
+		if (keepF >= 0 && box.kind != BlockReplaced && box.kind != InlineReplaced) {
+			box.cacheContentW = lastContentW;
+			box.cachePctH = lastPctH;
+		}
+		return f;
+	}
+
+	// (a box whose containing block changed, but whose resolved content width, percentage height base,
+	// padding, vertical margins and height constraints are identical to its last cached layout: reuse
+	// cacheFragment in place after width() updated its horizontal margins)
+	@:allow(helder.engine.ui.flow) static function reuseResolved(box:Box, key:Float, space:Space, w:Float, pctH:Float, s:BoxStyle, noRatio:Bool):Int {
+		if (box.parent == null || box.cacheFragment < 0 || !noRatio || space.fragmentation != null || space.looseHeight) return -1;
+		if (box.cacheIgnore != space.ignoreHeight || !same(box.cacheFixedHeight, space.fixedHeight)) return -1;
+		if (w != box.cacheContentW || !same(pctH, box.cachePctH)) return -1;
+		if (box.cacheWidth != key) {
+			if (Lens.relative(s.padding[0]) || Lens.relative(s.padding[1]) || Lens.relative(s.padding[2]) || Lens.relative(s.padding[3])
+				|| Lens.relative(s.margin[0]) || Lens.relative(s.margin[2]))
+				return -1;
+		}
+		if (!same(box.cacheHeight, space.height)) {
+			if (Lens.relative(s.height) || Lens.relative(s.minHeight) || Lens.relative(s.maxHeight)) return -1;
+		}
+		var f = box.cacheFragment;
+		space.fragments.restore(f);
+		box.cacheWidth = key;
+		box.cacheHeight = space.height;
 		return f;
 	}
 
@@ -152,7 +195,7 @@ class BlockFlow implements FormattingContext {
 
 	// ---- block containers
 
-	function container(box:Box, space:Space):Int {
+	function container(box:Box, space:Space, canReuse:Bool, key:Float):Int {
 		var s = box.style.model();
 		var cb = space.width;
 		var pl = res(s.padding[3], cb), pr = res(s.padding[1], cb), pt = res(s.padding[0], cb), pb = res(s.padding[2], cb);
@@ -224,19 +267,29 @@ class BlockFlow implements FormattingContext {
 		// percentage height quirk: the first ancestor with a height, the quirks spec §3.5)
 		else if (space.quirks && Math.isNaN(pctBase) && !space.looseHeight && box.kind == Block && s.part != BoxStyle.CELL && !s.absolute)
 			pctBase = space.height;
+		if (canReuse && ov == null && s.part != BoxStyle.CELL) {
+			var hitF = reuseResolved(box, key, space, w, pctBase, s, Math.isNaN(floor) && Math.isNaN(Ratio.of(box)));
+			if (hitF >= 0) {
+				reused = true;
+				return hitF;
+			}
+		}
 		var frags = space.fragments;
 		var frag = frags.add(Fragments.BOX, box, w + bpx, 0);
 		// (where it is in its formatting context: its border box's left and top, its content box's)
 		var bx = space.left + box.marginLeft, by = space.top;
 		var cx = bx + bl + pl, cy = by + bt + pt;
-		var ex = root || space.exclusions == null ? new Exclusions() : space.exclusions;
+		var ownEx = root || space.exclusions == null;
+		var ex = ownEx ? Exclusions.take() : space.exclusions;
 		// (absolutely positioned descendants wait for their containing block: the nearest positioned box, else the root)
 		// (layout and paint containment: the containing block of absolutely positioned and fixed descendants)
 		var cbox = box.style.containment.containingBlock;
 		var owner = box.parent == null || s.positioned || cbox;
-		var positioned = owner ? new Positioned() : space.positioned ?? new Positioned();
+		var ownPos = owner || space.positioned == null;
+		var positioned = ownPos ? Positioned.take() : space.positioned;
 		var rootFixed = box.parent == null && box.absolute ? space.fixed : null;
-		var fixed = cbox ? positioned : box.parent == null ? rootFixed ?? new Positioned() : space.fixed ?? positioned;
+		var ownFixed = !cbox && box.parent == null && rootFixed == null;
+		var fixed = cbox ? positioned : box.parent == null ? (rootFixed ?? Positioned.take()) : space.fixed ?? positioned;
 		var escaped = space.positioned != null ? space.positioned.boxes.length : 0;
 		var escapedFixed = space.fixed != null ? space.fixed.boxes.length : 0;
 		// (its floats', positioned boxes' and children's spaces' state, Block's)
@@ -667,6 +720,11 @@ class BlockFlow implements FormattingContext {
 		var leaked = (space.positioned != null && space.positioned.boxes.length > escaped) || (space.fixed != null && space.fixed.boxes.length > escapedFixed);
 		box.flags = leaked ? box.flags | Box.ESCAPES : box.flags & ~Box.ESCAPES;
 		st.give();
+		if (ownEx && ex.empty) ex.give();
+		if (ownPos) positioned.give();
+		if (ownFixed) fixed.give();
+		lastContentW = w;
+		lastPctH = pctBase;
 		return frag;
 	}
 
@@ -1389,23 +1447,29 @@ class BlockFlow implements FormattingContext {
 	}
 
 	// Its content's min- and max-content border-box widths, its own width, min and max aside (a flex
-	// item's content size suggestion); not cached.
+	// item's content size suggestion); cached on the box until stale().
 	public function contentSizes(box:Box, space:Space):{min:Float, max:Float} {
+		if (!Math.isNaN(box.contentMin)) return {min: box.contentMin, max: box.contentMax};
 		var s = box.style.model();
 		var bpx = fixed(s.padding[1]) + fixed(s.padding[3]) + s.border[1] + s.border[3];
 		// (size or inline-size containment: contain-intrinsic-width's, its children aside, Contain 2 §3.1, §3.3)
 		var c = box.style.containment;
 		if (c.has(Size) || c.has(InlineSize)) {
 			var w = box.style.intrinsicSize(true) + bpx;
+			box.contentMin = box.contentMax = w;
 			return {min: w, max: w};
 		}
 		if (box.kind == BlockReplaced || box.kind == InlineReplaced) {
 			var w = replacedSize(box, Math.NaN, Math.NaN, 0, 0).w + bpx;
+			box.contentMin = box.contentMax = w;
 			return {min: w, max: w};
 		}
 		if (box.first != null && !box.first.blockLevel) {
 			var r = lines.intrinsic(box, space);
-			return {min: r.min + bpx, max: r.max + bpx};
+			var rMin = r.min + bpx, rMax = r.max + bpx;
+			box.contentMin = rMin;
+			box.contentMax = rMax;
+			return {min: rMin, max: rMax};
 		}
 		var min = 0.0, max = 0.0;
 		// (floats side by side until one clears them or a block comes, which a formatting context's root sits beside)
@@ -1433,7 +1497,10 @@ class BlockFlow implements FormattingContext {
 			}
 			c = c.next;
 		}
-		return {min: min + bpx, max: max + bpx};
+		var rMin = min + bpx, rMax = max + bpx;
+		box.contentMin = rMin;
+		box.contentMax = rMax;
+		return {min: rMin, max: rMax};
 	}
 
 	// ---- lengths
@@ -1503,7 +1570,7 @@ class BlockFlow implements FormattingContext {
 			y += shift.y;
 			parent = parent.parent;
 		}
-		return {x: x, y: y};
+		return x == 0 && y == 0 ? ZERO : {x: x, y: y};
 	}
 
 	static function relativeOffset(box:Box, cbw:Float, cbh:Float):{x:Float, y:Float} {
@@ -1514,7 +1581,7 @@ class BlockFlow implements FormattingContext {
 		var x = 0.0, y = 0.0;
 		if (!Lens.isAuto(left) && !(rtl && !Lens.isAuto(right))) x = res(left, cbw) else if (!Lens.isAuto(right)) x = -res(right, cbw);
 		if (!Lens.isAuto(top)) y = res(top, cbh) else if (!Lens.isAuto(bottom)) y = -res(bottom, cbh);
-		return {x: x, y: y};
+		return x == 0 && y == 0 ? ZERO : {x: x, y: y};
 	}
 
 	static final ZERO = {x: 0.0, y: 0.0};

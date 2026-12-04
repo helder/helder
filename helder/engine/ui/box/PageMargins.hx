@@ -206,7 +206,7 @@ class PageMargins {
 
 	static function afresh(b:Box) {
 		b.uncache();
-		b.minContent = b.maxContent = Math.NaN;
+		b.minContent = b.maxContent = b.contentMin = b.contentMax = Math.NaN;
 		var c = b.first;
 		while (c != null) {
 			afresh(c);

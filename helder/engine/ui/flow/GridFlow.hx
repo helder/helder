@@ -40,19 +40,33 @@ class GridFlow implements FormattingContext {
 	public static function use()
 		Contexts.grids = f -> new GridFlow(f);
 
+	var lastContentW = Math.NaN;
+	var lastPctH = Math.NaN;
+	var reused = false;
+
 	public function layout(box:Box, space:Space):Int {
 		var key = Math.isNaN(space.fixedWidth) ? space.width : -1 - space.fixedWidth;
 		var reusable = box.flags & Box.ESCAPES == 0 && space.fragmentation == null;
 		var cached = reusable ? BlockFlow.hit(box, key, space) : -1;
 		if (cached >= 0) return cached;
-		var f = container(box, space);
-		BlockFlow.keep(box, key, space, reusable ? f : -1);
+		reused = false;
+		var f = container(box, space, reusable, key);
+		if (reused) {
+			reused = false;
+			return f;
+		}
+		var keepF = reusable ? f : -1;
+		BlockFlow.keep(box, key, space, keepF);
+		if (keepF >= 0) {
+			box.cacheContentW = lastContentW;
+			box.cachePctH = lastPctH;
+		}
 		return f;
 	}
 
 	// ---- the container
 
-	function container(box:Box, space:Space):Int {
+	function container(box:Box, space:Space, canReuse:Bool, key:Float):Int {
 		var s = box.style.model(), st = box.style;
 		var cb = space.width;
 		var pl = BlockFlow.res(s.padding[3], cb), pr = BlockFlow.res(s.padding[1], cb), pt = BlockFlow.res(s.padding[0], cb), pb = BlockFlow.res(s.padding[2], cb);
@@ -74,6 +88,13 @@ class GridFlow implements FormattingContext {
 		}
 		var minH = space.ignoreHeight ? Math.NaN : BlockFlow.size(s.minHeight, space.height, s.borderBox, bpy);
 		var maxH = space.ignoreHeight ? Math.NaN : BlockFlow.size(s.maxHeight, space.height, s.borderBox, bpy);
+		if (canReuse) {
+			var hitF = BlockFlow.reuseResolved(box, key, space, w, heightSpec, s, Math.isNaN(Ratio.of(box)));
+			if (hitF >= 0) {
+				reused = true;
+				return hitF;
+			}
+		}
 		var frags = space.fragments;
 		var frag = frags.add(Fragments.BOX, box, w + bpx, 0);
 		var rtl = st.rtl;
@@ -245,25 +266,30 @@ class GridFlow implements FormattingContext {
 		// (absolutely positioned children: at the content box's start, for their containing block; when it is
 		// this grid, the area their lines give (an auto one, or one the grid hasn't, its padding edge), §9.1)
 		var owner = box.parent == null || st.positioned || box.style.containment.containingBlock;
-		var positioned = owner ? new Positioned() : space.positioned ?? new Positioned();
-		var fixed = box.parent == null ? new Positioned() : box.style.containment.containingBlock ? positioned : space.fixed ?? positioned;
-		var fullW = w + pl + pr, fullH = h + pt + pb;
-		// (each line where an area starts at it, its next track's start, and where one ends at it, its track's end: gaps between)
-		var colLines = lines(colPos, cols, rtl ? pr : pl, true), rowLines = lines(rowPos, rows, pt, true);
-		var colEnds = lines(colPos, cols, rtl ? pr : pl, false), rowEnds = lines(rowPos, rows, pt, false);
-		if (resume == null) for (a in g.absolute) {
-			if (owner && a.style.position != "fixed" && box.parent != null) {
-				var c = area(g.colLines, a.style, "grid-column", colLines, colEnds, g.shiftCols, g.colMap, fullW);
-				var r = area(g.rowLines, a.style, "grid-row", rowLines, rowEnds, g.shiftRows, g.rowMap, fullH);
-				var x0 = rtl ? fullW - c.to : c.from;
-				var one = new Positioned();
-				// (its static place aligned in that area by its justify-self and align-self, Align 3 §5.1)
-				var fx = fraction(selfOf(a, true)), fy = fraction(selfOf(a, false));
-				one.add(a, frag, bl + x0, bt + r.from, [bl + x0, bt + r.from, c.to - c.from, r.to - r.from, rtl ? 1 - fx : fx, fy]);
-				flow.place(one, frag, space, bl + x0, bt + r.from, c.to - c.from, r.to - r.from, broken);
-				continue;
+		var ownPos = owner || space.positioned == null;
+		var positioned = ownPos ? Positioned.take() : space.positioned;
+		var ownFixed = box.parent == null && !box.style.containment.containingBlock;
+		var fixed = box.parent == null ? Positioned.take() : box.style.containment.containingBlock ? positioned : space.fixed ?? positioned;
+		if (resume == null && g.absolute.length > 0) {
+			var fullW = w + pl + pr, fullH = h + pt + pb;
+			// (each line where an area starts at it, its next track's start, and where one ends at it, its track's end: gaps between)
+			var colLines = lines(colPos, cols, rtl ? pr : pl, true), rowLines = lines(rowPos, rows, pt, true);
+			var colEnds = lines(colPos, cols, rtl ? pr : pl, false), rowEnds = lines(rowPos, rows, pt, false);
+			for (a in g.absolute) {
+				if (owner && a.style.position != "fixed" && box.parent != null) {
+					var c = area(g.colLines, a.style, "grid-column", colLines, colEnds, g.shiftCols, g.colMap, fullW);
+					var r = area(g.rowLines, a.style, "grid-row", rowLines, rowEnds, g.shiftRows, g.rowMap, fullH);
+					var x0 = rtl ? fullW - c.to : c.from;
+					var one = Positioned.take();
+					// (its static place aligned in that area by its justify-self and align-self, Align 3 §5.1)
+					var fx = fraction(selfOf(a, true)), fy = fraction(selfOf(a, false));
+					one.add(a, frag, bl + x0, bt + r.from, [bl + x0, bt + r.from, c.to - c.from, r.to - r.from, rtl ? 1 - fx : fx, fy]);
+					flow.place(one, frag, space, bl + x0, bt + r.from, c.to - c.from, r.to - r.from, broken);
+					one.give();
+					continue;
+				}
+				(a.style.position == "fixed" ? fixed : positioned).add(a, frag, bl + pl + (rtl ? w : 0), bt + pt);
 			}
-			(a.style.position == "fixed" ? fixed : positioned).add(a, frag, bl + pl + (rtl ? w : 0), bt + pt);
 		}
 		if (box.parent == null) {
 			BlockFlow.repeat(fixed, frag, space, bl + pl, bt + pt, -box.marginLeft, 0);
@@ -272,6 +298,10 @@ class GridFlow implements FormattingContext {
 			flow.place(positioned, frag, space, -box.marginLeft, 0, space.width, space.height);
 		} else if (owner)
 			flow.place(positioned, frag, space, bl, bt, w + pl + pr, h + pt + pb, resume != null || broken);
+		if (ownPos) positioned.give();
+		if (ownFixed) fixed.give();
+		lastContentW = w;
+		lastPctH = heightSpec;
 		return frag;
 	}
 

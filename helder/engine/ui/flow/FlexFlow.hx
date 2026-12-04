@@ -30,20 +30,34 @@ class FlexFlow implements FormattingContext {
 	public function new(flow:BlockFlow)
 		this.flow = flow;
 
+	var lastContentW = Math.NaN;
+	var lastPctH = Math.NaN;
+	var reused = false;
+
 	public function layout(box:Box, space:Space):Int {
 		var key = Math.isNaN(space.fixedWidth) ? space.width : -1 - space.fixedWidth;
 		var reusable = box.flags & Box.ESCAPES == 0 && space.fragmentation == null;
 		var cached = reusable ? BlockFlow.hit(box, key, space) : -1;
 		if (cached >= 0) return cached;
 		var cuts = space.lazy != null ? space.lazy.count : 0;
-		var f = container(box, space);
+		reused = false;
+		var f = container(box, space, reusable, key);
+		if (reused) {
+			reused = false;
+			return f;
+		}
 		// (cut short by a lazy layout: not kept, laid out again as the cut moves on)
 		if (space.lazy != null && space.lazy.count != cuts) {
 			box.uncache();
 			space.fragments.drop(f);
 			return f;
 		}
-		BlockFlow.keep(box, key, space, reusable ? f : -1);
+		var keepF = reusable ? f : -1;
+		BlockFlow.keep(box, key, space, keepF);
+		if (keepF >= 0) {
+			box.cacheContentW = lastContentW;
+			box.cachePctH = lastPctH;
+		}
 		return f;
 	}
 
@@ -56,7 +70,7 @@ class FlexFlow implements FormattingContext {
 
 	// ---- the container
 
-	function container(box:Box, space:Space):Int {
+	function container(box:Box, space:Space, canReuse:Bool, key:Float):Int {
 		var s = box.style.model();
 		var cb = space.width;
 		var pl = BlockFlow.res(s.padding[3], cb), pr = BlockFlow.res(s.padding[1], cb), pt = BlockFlow.res(s.padding[0], cb), pb = BlockFlow.res(s.padding[2], cb);
@@ -86,7 +100,7 @@ class FlexFlow implements FormattingContext {
 				probe.fragmentation = null;
 				probe.ignoreHeight = true;
 				probe.fixedWidth = w + bpx;
-				var content = space.fragments.height(container(box, probe)) - bpy;
+				var content = space.fragments.height(container(box, probe, false, Math.NaN)) - bpy;
 				var cap = Ratio.height(box, nanTo(BlockFlow.size(s.maxWidth, space.width, s.borderBox, bpx), Math.NaN), bpx, bpy);
 				rh = Math.max(rh, Math.isNaN(cap) ? content : Math.min(content, cap));
 			}
@@ -96,6 +110,13 @@ class FlexFlow implements FormattingContext {
 		var minH = measuring ? Math.NaN : BlockFlow.size(s.minHeight, space.height, s.borderBox, bpy);
 		// (a wrapping column's lines still broken at it)
 		var ownMax = BlockFlow.size(s.maxHeight, space.height, s.borderBox, bpy), maxH = measuring ? Math.NaN : ownMax;
+		if (canReuse) {
+			var hitF = BlockFlow.reuseResolved(box, key, space, w, heightSpec, s, Math.isNaN(Ratio.of(box)));
+			if (hitF >= 0) {
+				reused = true;
+				return hitF;
+			}
+		}
 		var frags = space.fragments;
 		var frag = frags.add(Fragments.BOX, box, w + bpx, 0);
 		var dir = box.style.flexDirection;
@@ -115,8 +136,10 @@ class FlexFlow implements FormattingContext {
 		var pctH = space.looseHeight ? Math.NaN : heightSpec;
 		// (absolutely positioned children: for the nearest positioned box; the others are items, in order)
 		var owner = box.parent == null || box.style.positioned || box.style.containment.containingBlock;
-		var positioned = owner ? new Positioned() : space.positioned ?? new Positioned();
-		var fixed = box.parent == null ? new Positioned() : box.style.containment.containingBlock ? positioned : space.fixed ?? positioned;
+		var ownPos = owner || space.positioned == null;
+		var positioned = ownPos ? Positioned.take() : space.positioned;
+		var ownFixed = box.parent == null && !box.style.containment.containingBlock;
+		var fixed = box.parent == null ? Positioned.take() : box.style.containment.containingBlock ? positioned : space.fixed ?? positioned;
 		var items:Array<Item> = [];
 		var c = box.first, index = 0;
 		var abs:Array<Box> = [];
@@ -347,6 +370,10 @@ class FlexFlow implements FormattingContext {
 			flow.place(positioned, frag, space, -box.marginLeft, 0, space.width, space.height);
 		} else if (owner)
 			flow.place(positioned, frag, space, bl, bt, w + pl + pr, h + pt + pb, resume != null || broken);
+		if (ownPos) positioned.give();
+		if (ownFixed) fixed.give();
+		lastContentW = w;
+		lastPctH = heightSpec;
 		return frag;
 	}
 
@@ -775,19 +802,22 @@ class FlexFlow implements FormattingContext {
 	}
 
 	// Its items' min- and max-content contributions, side by side in a row (the largest when wrapping), the
-	// largest in a column; its own width aside, border box; not cached.
+	// largest in a column; its own width aside, border box; cached on the box when height-independent.
 	public function contentSizes(box:Box, space:Space, height = Math.NaN):{min:Float, max:Float} {
+		var dir = box.style.flexDirection;
+		var row = dir != "column" && dir != "column-reverse";
+		var wraps = box.style.flexWrap != "nowrap" && box.style.flexWrap != "";
+		var cacheable = row || !wraps || Math.isNaN(height);
+		if (cacheable && !Math.isNaN(box.contentMin)) return {min: box.contentMin, max: box.contentMax};
 		var s = box.style.model();
 		var bpx = BlockFlow.fixed(s.padding[1]) + BlockFlow.fixed(s.padding[3]) + s.border[1] + s.border[3];
 		// (size or inline-size containment: as if empty, contain-intrinsic-width's, Contain 2 §3.1)
 		var c = box.style.containment;
 		if (c.has(Size) || c.has(InlineSize)) {
 			var w = box.style.intrinsicSize(true) + bpx;
+			if (cacheable) box.contentMin = box.contentMax = w;
 			return {min: w, max: w};
 		}
-		var dir = box.style.flexDirection;
-		var row = dir != "column" && dir != "column-reverse";
-		var wraps = box.style.flexWrap != "nowrap" && box.style.flexWrap != "";
 		var colGap = gap(box.style.columnGap, Math.NaN);
 		// (a single row of a fixed height: an aspect-ratio's stretched item's width that height's through it, §9.8)
 		var bpy = BlockFlow.fixed(s.padding[0]) + BlockFlow.fixed(s.padding[2]) + s.border[0] + s.border[2];
@@ -885,7 +915,12 @@ class FlexFlow implements FormattingContext {
 			c = c.next;
 		}
 		if (!Math.isNaN(columnH)) max = columns + colW;
-		return {min: min + bpx, max: Math.max(min, max) + bpx};
+		var rMin = min + bpx, rMax = Math.max(min, max) + bpx;
+		if (cacheable) {
+			box.contentMin = rMin;
+			box.contentMax = rMax;
+		}
+		return {min: rMin, max: rMax};
 	}
 
 	// (whether a box is a flex column's item: its height that column's to share, its own layout measured first with

@@ -403,10 +403,32 @@ class BlockLines {
 	// width), the boxes behind its items in the order they come)
 	// (line: the ::first-line style the content before split takes (its text box and offset there; null: all of it))
 	function build(block:Box, space:Space, width:Float, pct:Float, measure:Bool, min = false, ?line:BoxStyle, ?split:{box:Null<Box>, offset:Int}):Built {
-		// (kept from a build before: text, inline boxes and breaks alone, none of them a percentage of the width;
-		// on pages none: a cross-reference's text changes between their passes)
+		// (kept from a build before: text, inline boxes, breaks and atomics whose sizes stay, none of them a
+		// percentage of the width; on pages none: a cross-reference's text changes between their passes)
 		var kept:Null<Built> = space.exact || line != null ? null : cast block.inlineCache;
-		if (kept != null) return kept;
+		if (kept != null) {
+			if (kept.atomics.length == 0) return kept;
+			if (!measure) {
+				var frags = space.fragments, c = kept.content, ai = kept.atomicItems;
+				if (ai != null && ai.length == kept.atomics.length) {
+					var ok = true;
+					for (j in 0...kept.atomics.length) {
+						var k = kept.atomics[j];
+						var f = flow.child(k, space.child(width, pct));
+						var w = frags.width(f), h = frags.height(f);
+						var base = k.kind != InlineReplaced && !(k.kind == InlineBlock && k.style.scrollContainer) ? frags.baseline(f) : Math.NaN;
+						var item = ai[j];
+						var cb = c.atomicBaseline(item);
+						if (w != c.atomicWidth(item) || h != c.atomicHeight(item) || !(base == cb || Math.isNaN(base) && Math.isNaN(cb))) {
+							ok = false;
+							break;
+						}
+						kept.laid[j] = f;
+					}
+					if (ok) return kept;
+				}
+			}
+		}
 		var frags = space.fragments;
 		var relative = widthRelative(block, true);
 		var style = BoxInline.of(block, width), startsBlock = true;
@@ -480,6 +502,7 @@ class BlockLines {
 						out.absolutes = put(out.absolutes, k);
 						c.addAbspos(k);
 					case _:
+						if (widthRelative(k, false)) relative = true;
 						if (first && split != null && split.box == k) first = false;
 						var w = 0.0, h = 0.0, base = Math.NaN, f = -1;
 						if (measure) {
@@ -513,12 +536,20 @@ class BlockLines {
 		for (i in 0...c.items) if (c.kind(i) == Text) out.texts[i] = c.source(i);
 		// (what a later layout and the sizes' questions take again: the same at any width; a live
 		// document's changes let it go, DocumentView.stale)
-		// (absolutely positioned boxes too: their static places are worked out from the lines each layout)
-		if (!space.exact && !relative && out.atomics.length == 0 && out.floats.length == 0 && out.leaders.length == 0) {
+		// (absolutely positioned boxes too: their static places are worked out from the lines each layout;
+		// atomics too when not measuring: reused while their laid-out sizes stay the same)
+		if (!space.exact && !relative && line == null && out.floats.length == 0 && out.leaders.length == 0 && (out.atomics.length == 0 || !measure)) {
 			// (a block each keeps one: the empty lists shared, the content cut to size)
-			out.atomics = out.floats = out.leaders = NO_BOXES;
+			out.floats = out.leaders = NO_BOXES;
+			if (out.atomics.length == 0) {
+				out.atomics = NO_BOXES;
+				out.laid = NO_FRAGMENTS;
+			} else {
+				var ai:Array<Int> = [];
+				for (i in 0...c.items) if (c.kind(i) == Atomic) ai.push(i);
+				out.atomicItems = ai;
+			}
 			if (out.absolutes.length == 0) out.absolutes = NO_BOXES;
-			out.laid = NO_FRAGMENTS;
 			if (out.opened.length == 0) out.opened = NO_BOXES;
 			if (out.markers.length == 0) out.markers = NO_BOXES;
 			c.compact();
@@ -965,6 +996,7 @@ private class Built {
 	public final content:InlineContent;
 	public var opened:Array<Box> = @:privateAccess BlockLines.NO_BOXES;
 	public var atomics:Array<Box> = @:privateAccess BlockLines.NO_BOXES;
+	public var atomicItems:Null<Array<Int>> = null;
 	public var laid:Array<Int> = @:privateAccess BlockLines.NO_FRAGMENTS;
 	public var floats:Array<Box> = @:privateAccess BlockLines.NO_BOXES;
 	public var absolutes:Array<Box> = @:privateAccess BlockLines.NO_BOXES;

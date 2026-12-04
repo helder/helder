@@ -138,8 +138,15 @@ class Box {
 	}
 
 	public var cacheFragment(get, set):Int;
+	// (the resolved content width and percentage height base of cacheFragment: reused when a
+	// different containing block resolves to the same inner constraints)
+	public var cacheContentW(get, set):Float;
+	public var cachePctH(get, set):Float;
 	public var minContent(get, set):Float;
 	public var maxContent(get, set):Float;
+	// (its content's intrinsic widths, its own width/min/max aside: BlockFlow.contentSizes, FlexFlow.contentSizes)
+	public var contentMin(get, set):Float;
+	public var contentMax(get, set):Float;
 	// (ESCAPES: what its last layout left for containing blocks outside it, BlockFlow's: absolutely positioned
 	// boxes and their static places, the positioned list's and the fixed one's)
 	public var escapes(get, set):Null<Array<helder.engine.ui.flow.Positioned>>;
@@ -334,6 +341,18 @@ class Box {
 	inline function set_spilled(v:Null<Array<Float>>):Null<Array<Float>>
 		return state == null && v == null ? v : laid().spilled = v;
 
+	inline function get_cacheContentW():Float
+		return state == null ? Math.NaN : state.cacheContentW;
+
+	inline function set_cacheContentW(v:Float):Float
+		return state == null && v != v ? v : laid().cacheContentW = v;
+
+	inline function get_cachePctH():Float
+		return state == null ? Math.NaN : state.cachePctH;
+
+	inline function set_cachePctH(v:Float):Float
+		return state == null && v != v ? v : laid().cachePctH = v;
+
 	inline function get_minContent():Float
 		return state == null ? Math.NaN : state.minContent;
 
@@ -345,6 +364,18 @@ class Box {
 
 	inline function set_maxContent(v:Float):Float
 		return state == null && v != v ? v : laid().maxContent = v;
+
+	inline function get_contentMin():Float
+		return state == null ? Math.NaN : state.contentMin;
+
+	inline function set_contentMin(v:Float):Float
+		return state == null && v != v ? v : laid().contentMin = v;
+
+	inline function get_contentMax():Float
+		return state == null ? Math.NaN : state.contentMax;
+
+	inline function set_contentMax(v:Float):Float
+		return state == null && v != v ? v : laid().contentMax = v;
 
 	inline function get_inlineCache():Null<Any>
 		return state == null ? null : state.inlineCache;
@@ -525,10 +556,14 @@ private class BoxState {
 	public var cacheMore:Null<Array<Float>> = null;
 	public var epoch = 0;
 	public var cacheFragment = -1;
+	public var cacheContentW = Math.NaN;
+	public var cachePctH = Math.NaN;
 	public var escapes:Null<Array<helder.engine.ui.flow.Positioned>> = null;
 	public var spilled:Null<Array<Float>> = null;
 	public var minContent = Math.NaN;
 	public var maxContent = Math.NaN;
+	public var contentMin = Math.NaN;
+	public var contentMax = Math.NaN;
 	public var inlineCache:Null<Any> = null;
 	public var lines:Null<helder.engine.ui.flow.BlockText> = null;
 	public var marginLeft = 0.0;

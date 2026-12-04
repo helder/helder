@@ -760,7 +760,8 @@ class DocumentView {
 			if (held * 2 > fragments.count) whole = held else {
 				fragments.clear();
 				placedRuns.clear();
-				forget(r);
+				Box.forgetFragments();
+				root = -1;
 			}
 		}
 		var fresh = fragments.count == 0;
@@ -815,21 +816,6 @@ class DocumentView {
 			}
 		}
 		return n;
-	}
-
-	// (every box's layout cache let go)
-	static function forget(b:Box) {
-		var stack = [b];
-		while (stack.length > 0) {
-			var x = stack.pop();
-			x.uncache();
-			x.cacheWidth = x.cacheHeight = x.minContent = x.maxContent = Math.NaN;
-			var c = x.first;
-			while (c != null) {
-				stack.push(c);
-				c = c.next;
-			}
-		}
 	}
 
 	// Follows the document's changes from now on (its observer): update()
@@ -1332,7 +1318,7 @@ class DocumentView {
 		while (b != null) {
 			b.uncache();
 			b.inlineCache = null;
-			b.cacheWidth = b.minContent = b.maxContent = Math.NaN;
+			b.cacheWidth = b.minContent = b.maxContent = b.contentMin = b.contentMax = Math.NaN;
 			b = b.parent;
 		}
 	}

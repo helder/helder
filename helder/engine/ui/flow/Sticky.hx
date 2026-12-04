@@ -17,14 +17,17 @@ import helder.engine.ui.box.Fragments;
 class Sticky {
 	public static function apply(f:Fragments, root:Int, width:Float, height:Float, ?kept:haxe.ds.ObjectMap<Box, {data:Array<Float>, port:Null<Box>}>) {
 		if (root < 0) return;
-		var stack = [root];
+		var stack = [root], kids = [];
 		while (stack.length > 0) {
 			var id = stack.pop();
-			if (f.kind(id) == Fragments.BOX && f.box(id).style.position == "sticky") stick(f, id, width, height, kept);
+			var kind = f.kind(id);
+			if (kind == Fragments.TEXT) continue;
+			if (kind == Fragments.BOX && f.box(id).style.position == "sticky") stick(f, id, width, height, kept);
 			var c = f.first(id);
-			var kids = [];
+			if (c < 0) continue;
+			kids.resize(0);
 			while (c >= 0) {
-				kids.push(c);
+				if (f.kind(c) != Fragments.TEXT) kids.push(c);
 				c = f.next(c);
 			}
 			var k = kids.length;
