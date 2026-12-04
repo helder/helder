@@ -253,10 +253,13 @@ class Run {
 
 	static function closure(b:Code, f:Frame):JsFunction {
 		var cvs = b.closureVars, n = cvs.length;
-		var refs = n == 0 ? EMPTY_REFS : new Vector<Ref>(n), argCount = f.c.code.argCount;
-		for (i in 0...n) {
-			var cv = cvs[i];
-			refs[i] = cv.isLocal ? cast f.S[f.base + (cv.isArg ? cv.varIdx : argCount + cv.varIdx)] : f.c.refs[cv.varIdx];
+		var refs = n == 0 ? EMPTY_REFS : new Vector<Ref>(n);
+		if (n > 0) {
+			var argCount = f.c.code.argCount, S = f.S, base = f.base, parentRefs = f.c.refs;
+			for (i in 0...n) {
+				var cv = cvs[i];
+				refs[i] = cv.isLocal ? cast S[base + (cv.isArg ? cv.varIdx : argCount + cv.varIdx)] : parentRefs[cv.varIdx];
+			}
 		}
 		var fn = make(b, refs);
 		if (b.funcKind == FuncKind.GENERATOR || b.funcKind == FuncKind.ASYNC_GENERATOR) {
@@ -272,8 +275,10 @@ class Run {
 	static var values:Vector<Dynamic> = new Vector<Dynamic>(65536);
 	static var numValues:Vector<Float> = new Vector<Float>(65536);
 	static var tagValues:Vector<Bool> = new Vector<Bool>(65536);
-	// (the first slot no frame holds)
+	// (the first slot no frame holds, and high-water marks cleared when returning to depth 0)
 	static var top = 0;
+	static var highTop = 0;
+	static var highDepth = 0;
 
 	static function growStack(n:Int) {
 		var next = n + (n >> 1) + 4096;
@@ -287,6 +292,7 @@ class Run {
 		values = ns;
 		numValues = nn;
 		tagValues = nt;
+		highTop = top;
 		for (i in 0...depth) {
 			var fr = frames[i];
 			if (fr != null && fr.S == oldS) {
@@ -297,6 +303,26 @@ class Run {
 		}
 	}
 
+	static function clearStack() {
+		var S = values;
+		var limit = highTop < S.length ? highTop : S.length;
+		for (i in 0...limit) S[i] = null;
+		highTop = 0;
+		var dlimit = highDepth < frames.length ? highDepth : frames.length;
+		for (i in 0...dlimit) {
+			var fr = frames[i];
+			if (fr != null) {
+				fr.fn = null;
+				fr.c = null;
+				fr.self = null;
+				fr.newTarget = null;
+				fr.args = null;
+				fr.caller = null;
+			}
+		}
+		highDepth = 0;
+	}
+
 	static inline function reserve(n:Int) if (values.length < n) growStack(n);
 
 	// (frames by call depth, reused: no object per call)
@@ -305,6 +331,7 @@ class Run {
 
 	static inline function frame(fn:JsFunction, c:Closure, S:Vector<Dynamic>, N:Vector<Float>, T:Vector<Bool>, base:Int, self:Dynamic, target:Dynamic, args:Array<Dynamic>):Frame {
 		var d = depth++;
+		if (depth > highDepth) highDepth = depth;
 		var f = frames[d];
 		if (f != null) {
 			f.set(fn, c, S, N, T, base, self, target, args);
@@ -340,6 +367,7 @@ class Run {
 				S[base + i] = u;
 			}
 			top = base + n + b.maxStack;
+			if (top > highTop) highTop = top;
 			var f = frame(fn, c, S, N, T, base, self, target, b.needArgs ? args : null);
 			f.savedTop = saved;
 			// (a built-in may catch what this throws: the stack's top and depth put back either way)
@@ -348,27 +376,13 @@ class Run {
 				top = saved;
 				depth = d;
 				current = was;
-				if (d == 0) {
-					f.fn = null;
-					f.c = null;
-					f.self = null;
-					f.newTarget = null;
-					f.args = null;
-					f.caller = null;
-				}
+				if (d == 0) clearStack();
 				throw e;
 			}
 			top = saved;
 			depth = d;
 			current = was;
-			if (d == 0) {
-				f.fn = null;
-				f.c = null;
-				f.self = null;
-				f.newTarget = null;
-				f.args = null;
-				f.caller = null;
-			}
+			if (d == 0) clearStack();
 			return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 		}
 		// (a generator or an async function: a frame of its own, kept between its turns)
@@ -433,12 +447,14 @@ class Run {
 			S[base + i] = u;
 		}
 		top = base + n + b.maxStack;
+		if (top > highTop) highTop = top;
 		var f = frame(fn, c, S, N, T, base, self, target, b.needArgs ? [for (i in 0...argc) boxAt(from, fromN, fromT, at + i)] : null);
 		f.savedTop = saved;
 		var r = exec(f, false, null);
 		top = saved;
 		depth = d;
 		current = f.caller;
+		if (d == 0) clearStack();
 		return constructing && !b.isDerivedClassConstructor && !Lib.isObject(r) ? self : r;
 	}
 
@@ -449,9 +465,11 @@ class Run {
 		try {
 			var r = turn(f, g, sent, mode);
 			current = was;
+			if (depth == 0 && (highTop > 0 || highDepth > 0)) clearStack();
 			return r;
 		} catch (e:Dynamic) {
 			current = was;
+			if (depth == 0 && (highTop > 0 || highDepth > 0)) clearStack();
 			throw e;
 		}
 	}
@@ -1263,6 +1281,7 @@ class Run {
 									if (!Lib.same(stack[cbase + i], u)) stack[cbase + i] = u;
 								}
 								top = need;
+								if (need > highTop) highTop = need;
 							} else {
 								cbase = saved;
 								var need = cbase + cn + cb.maxStack;
@@ -1287,6 +1306,7 @@ class Run {
 								nums = cnums;
 								tags = ctags;
 								top = need;
+								if (need > highTop) highTop = need;
 							}
 							var cself:Dynamic = cb.strict || cb.isArrow ? u : global();
 							var nf = frame(jfn, cc, stack, nums, tags, cbase, cself, u, cargs);
@@ -1303,6 +1323,23 @@ class Run {
 							refs = cc.refs;
 							pc = 0;
 							sp = cbase + cn;
+							continue;
+						}
+						if (cc == null && jfn.fixed != null && n <= 3) {
+							f.pc = pc;
+							f.sp = sp;
+							var r = switch n {
+								case 0: jfn.fixed(u, u, u, u);
+								case 1: jfn.fixed(u, boxAt(stack, nums, tags, argStart), u, u);
+								case 2: jfn.fixed(u, boxAt(stack, nums, tags, argStart), boxAt(stack, nums, tags, argStart + 1), u);
+								case _: jfn.fixed(u, boxAt(stack, nums, tags, argStart), boxAt(stack, nums, tags, argStart + 1), boxAt(stack, nums, tags, argStart + 2));
+							};
+							if (stack != f.S) {
+								stack = f.S;
+								nums = f.N;
+								tags = f.T;
+							}
+							sp = pushVal(stack, nums, tags, argStart - 1, r);
 							continue;
 						}
 					}
@@ -1352,6 +1389,7 @@ class Run {
 									if (!Lib.same(stack[cbase + i], u)) stack[cbase + i] = u;
 								}
 								top = need;
+								if (need > highTop) highTop = need;
 							} else {
 								cbase = saved;
 								var need = cbase + cn + cb.maxStack;
@@ -1376,6 +1414,7 @@ class Run {
 								nums = cnums;
 								tags = ctags;
 								top = need;
+								if (need > highTop) highTop = need;
 							}
 							var nf = frame(jfn, cc, stack, nums, tags, cbase, cself, u, cargs);
 							nf.savedTop = saved;
@@ -1391,6 +1430,24 @@ class Run {
 							refs = cc.refs;
 							pc = 0;
 							sp = cbase + cn;
+							continue;
+						}
+						if (cc == null && jfn.fixed != null && n <= 3) {
+							f.pc = pc;
+							f.sp = sp;
+							var mself = boxAt(stack, nums, tags, argStart - 2);
+							var r = switch n {
+								case 0: jfn.fixed(mself, u, u, u);
+								case 1: jfn.fixed(mself, boxAt(stack, nums, tags, argStart), u, u);
+								case 2: jfn.fixed(mself, boxAt(stack, nums, tags, argStart), boxAt(stack, nums, tags, argStart + 1), u);
+								case _: jfn.fixed(mself, boxAt(stack, nums, tags, argStart), boxAt(stack, nums, tags, argStart + 1), boxAt(stack, nums, tags, argStart + 2));
+							};
+							if (stack != f.S) {
+								stack = f.S;
+								nums = f.N;
+								tags = f.T;
+							}
+							sp = pushVal(stack, nums, tags, argStart - 2, r);
 							continue;
 						}
 					}
@@ -2351,8 +2408,13 @@ class Run {
 					f.sp = sp;
 					var o:Dynamic = boxAt(stack, nums, tags, sp - 1);
 					var keys:JsArray = Lib.forInKeys(o);
+					if (stack != f.S) {
+						stack = f.S;
+						nums = f.N;
+						tags = f.T;
+					}
 					tags[sp - 1] = false;
-					stack[sp - 1] = new ForIn(o, Lib.toList(keys));
+					stack[sp - 1] = new ForIn(o, keys.nums == null ? keys.items : Lib.toList(keys));
 				case Op.for_in_next:
 					f.pc = pc;
 					f.sp = sp;
@@ -2696,6 +2758,8 @@ class Run {
 					sp--;
 					if (tags[sp - 1] && tags[sp]) {
 						nums[sp - 1] = nums[sp - 1] + nums[sp];
+					} else if (!tags[sp - 1] && !tags[sp] && Std.isOfType(stack[sp - 1], String) && Std.isOfType(stack[sp], String)) {
+						stack[sp - 1] = (stack[sp - 1] : String) + (stack[sp] : String);
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
@@ -3104,6 +3168,8 @@ class Run {
 					pc += 2;
 					if (tags[d] && tags[s]) {
 						nums[d] = nums[d] + nums[s];
+					} else if (!tags[d] && !tags[s] && Std.isOfType(stack[d], String) && Std.isOfType(stack[s], String)) {
+						stack[d] = (stack[d] : String) + (stack[s] : String);
 					} else {
 						f.pc = pc;
 						f.sp = sp;
