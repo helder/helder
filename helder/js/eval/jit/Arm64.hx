@@ -9,6 +9,7 @@ class Arm64 {
 	public static inline var X1 = 1;
 	public static inline var X2 = 2;
 	public static inline var X3 = 3;
+	public static inline var X4 = 4;
 	public static inline var X8 = 8;
 	public static inline var X9 = 9;
 	public static inline var X10 = 10;
@@ -20,6 +21,7 @@ class Arm64 {
 	public static inline var X22 = 22;
 	public static inline var X23 = 23;
 	public static inline var X24 = 24;
+	public static inline var X25 = 25;
 	public static inline var X29 = 29;
 	public static inline var X30 = 30;
 	public static inline var SP = 31;
@@ -184,6 +186,11 @@ class Arm64 {
 		emit(0xD65F03C0);
 	}
 
+	// BLR Xn (branch with link to register)
+	public function blr(rn:Int):Void {
+		emit(0xD63F0000 | ((rn & 31) << 5));
+	}
+
 	// ---- Integer moves & ALU ----
 
 	// MOV Xd, Xm  (ORR Xd, XZR, Xm)
@@ -321,6 +328,24 @@ class Arm64 {
 	}
 
 	// ---- Memory loads / stores ----
+
+	// LDR Xt, [Xn, #uimm12 * 8] (64-bit unsigned scaled offset, index in 8-byte slots)
+	public function ldrX(rt:Int, rn:Int, slotIndex:Int):Void {
+		if (slotIndex < 0 || slotIndex > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0xF9400000 | ((slotIndex & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	// STR Xt, [Xn, #uimm12 * 8] (64-bit unsigned scaled offset, index in 8-byte slots)
+	public function strX(rt:Int, rn:Int, slotIndex:Int):Void {
+		if (slotIndex < 0 || slotIndex > 4095) {
+			failed = true;
+			return;
+		}
+		emit(0xF9000000 | ((slotIndex & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31));
+	}
 
 	// LDR Dt, [Xn, #uimm12 * 8] (unsigned scaled offset, index in slots)
 	public function ldrD(dt:Int, rn:Int, slotIndex:Int):Void {

@@ -13,9 +13,20 @@ import hxmc.unsafe.UInt32;
 	static function sys_icache_invalidate(start:Ptr, len:I64):Void;
 }
 
+@:hxmc.c @:hxmc.fast extern class LibM {
+	static function pow(a:Float, b:Float):Float;
+}
+
 @:hxmc.c @:hxmc.fast extern class JitCall {
 	// Signature: int64_t fn(double* locals, double* stack, uint8_t* tags, double* consts)
 	@:hxmc.indirect static function call4(fn:Ptr, locals:Ptr, stack:Ptr, tags:Ptr, consts:Ptr):I64;
+}
+
+@:hxmc.c extern class JitCallSafe {
+	// Non-@:hxmc.fast: hxmc exits and re-enters the GC safe region around the JIT call,
+	// so JIT code can safely invoke GC-allocating @:hxmc.callback helpers via BLR.
+	// Signature: int64_t fn(double* locals, double* stack, uint8_t* tags, double* consts, void** helpers)
+	@:hxmc.indirect static function call5(fn:Ptr, locals:Ptr, stack:Ptr, tags:Ptr, consts:Ptr, helpers:Ptr):I64;
 }
 
 // Safe W^X executable code allocator for macOS ARM64 (Apple Silicon).

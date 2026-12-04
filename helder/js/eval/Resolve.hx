@@ -73,6 +73,7 @@ class Resolve {
 	static final EMPTY_CONSTS = new haxe.ds.Vector<Dynamic>(0);
 	static final EMPTY_NUMS = new haxe.ds.Vector<Float>(0);
 	static final EMPTY_CLOSURE_VARS:Array<ClosureVar> = [];
+	static final EMPTY_STRINGS:Array<String> = [];
 	static final globalCaches = new Map<String, GlobalCache>();
 
 	// Reusable scratch buffers (cleared/trimmed after Resolve.create)
@@ -135,7 +136,7 @@ class Resolve {
 	public static function create(fd:FunctionDef, src:String):Code {
 		activeDepth = 0;
 		var text = new Source(src, fd.url);
-		var c = try build(fd, src, text) catch (e:Dynamic) {
+		var c = try build(fd, src, text, null, fd.module != null) catch (e:Dynamic) {
 			cleanupBuffers();
 			throw e;
 		}
@@ -144,7 +145,121 @@ class Resolve {
 		return c;
 	}
 
-	static function build(fd:FunctionDef, src:String, text:Source):Code {
+	// Lazily parse and resolve a deferred Code stub on its first invocation.
+	public static function ensureCompiled(c:Code):Void {
+		if (c.code != null) return;
+		var inMod = c.lazy != null && c.lazy.inModule;
+		var fd = Parser.parseLazy(c);
+		activeDepth = 0;
+		try build(fd, c.text.src, c.text, c, inMod) catch (e:Dynamic) {
+			cleanupBuffers();
+			throw e;
+		}
+		cleanupBuffers();
+		c.lazy = null;
+	}
+
+	static function resolveLazyIdent(s:FunctionDef, name:String):Void {
+		var pseudo = isPseudo(name);
+		var curDepth = activeDepth;
+		var fd = s, found:FunctionDef = null, isClosure = false, varIdx = -1;
+		while (fd.parent != null) {
+			var scopeLevel = fd.parentScopeLevel;
+			fd = fd.parent;
+			curDepth--;
+			var frs = curDepth >= 0 ? activeScopes[curDepth] : null;
+			var fBodyMap = frs != null ? frs.bodyLexMap : null;
+			var fBodySc = fd.bodyScope;
+			var idx = fd.scopes[scopeLevel].first;
+			while (idx >= 0) {
+				var vd = fd.vars[idx];
+				if (frs != null && !frs.hasWith) {
+					if (vd.scopeLevel == 0) {
+						idx = -1;
+						break;
+					}
+					if (fBodyMap != null && vd.scopeLevel == fBodySc) {
+						var bi = fBodyMap.get(name);
+						if (bi != null) varIdx = bi;
+						idx = -1;
+						break;
+					}
+				}
+				if (vd.name == name) {
+					varIdx = idx;
+					break;
+				}
+				idx = vd.scopeNext;
+			}
+			var argScope = idx == FunctionDef.ARG_SCOPE_END;
+			if (varIdx < 0 && !argScope) varIdx = findVarFast(fd, frs, name);
+			if (varIdx < 0 && pseudo) varIdx = pseudoVar(fd, name);
+			if (varIdx < 0 && name == "arguments" && fd.hasArgumentsBinding) varIdx = argumentsVar(fd);
+			if (varIdx < 0 && fd.isFuncExpr && fd.funcName == name) varIdx = funcVar(fd, name);
+			if (varIdx >= 0) {
+				found = fd;
+				break;
+			}
+		}
+		if (found == null && fd.evalClosureCount > 0) {
+			if (fd.moduleClosureMap != null) {
+				var mi = fd.moduleClosureMap.get(name);
+				if (mi != null) {
+					found = fd;
+					varIdx = mi;
+					isClosure = true;
+				}
+			} else {
+				for (i in 0...fd.evalClosureCount) {
+					if (fd.closureVars[i].name == name) {
+						found = fd;
+						varIdx = i;
+						isClosure = true;
+						break;
+					}
+				}
+			}
+		}
+		if (found != null) refOf(s, found, varIdx, isClosure);
+	}
+
+	static function buildLazy(child:FunctionDef, text:Source, inMod:Bool):Code {
+		var idents = child.lazyIdents;
+		if (idents != null) {
+			for (name in idents) resolveLazyIdent(child, name);
+		}
+		var c = new Code();
+		c.code = null;
+		c.consts = EMPTY_CONSTS;
+		c.numConsts = EMPTY_NUMS;
+		c.argCount = child.args.length;
+		c.localCount = child.args.length;
+		c.definedArgCount = child.definedArgCount;
+		c.closureVars = child.closureVars.length == 0 ? EMPTY_CLOSURE_VARS : child.closureVars;
+		c.name = child.funcName;
+		c.funcKind = child.funcKind;
+		c.strict = child.strict;
+		c.url = child.url;
+		c.text = text;
+		c.hasPrototype = child.hasPrototype;
+		c.isConstructor = child.hasPrototype;
+		c.isClassConstructor = false;
+		c.isDerivedClassConstructor = false;
+		c.isArrow = child.funcType == FuncType.ARROW;
+		c.needHomeObject = child.hasHomeObject;
+		c.sourceStart = child.sourceStart;
+		c.sourceEnd = child.sourceEnd;
+		var argNames = child.args.length == 0 ? EMPTY_STRINGS : [for (a in child.args) a.name];
+		c.lazy = new LazyFunc(
+			child.lazyBodyPos, argNames, child.funcType, child.isFuncExpr,
+			child.hasArgumentsBinding, child.hasThisBinding,
+			child.newTargetAllowed, child.superCallAllowed, child.superAllowed, child.argumentsAllowed,
+			child.hasUseStrict, inMod
+		);
+		return c;
+	}
+
+	static function build(fd:FunctionDef, src:String, text:Source, target:Null<Code> = null, inMod:Bool = false):Code {
 		// the scopes' chains again, with every variable now known
 		for (s in fd.scopes) s.first = -1;
 		if (fd.hasParameterExpressions) fd.scopes[FunctionDef.ARG_SCOPE_INDEX].first = FunctionDef.ARG_SCOPE_END;
@@ -190,7 +305,7 @@ class Resolve {
 		// (the functions inside first: what they capture is then known here)
 		for (child in fd.children) {
 			child.url = fd.url;
-			fd.consts[child.parentCpoolIdx] = build(child, src, text);
+			fd.consts[child.parentCpoolIdx] = child.lazyBodyPos >= 0 ? buildLazy(child, text, inMod) : build(child, src, text, null, inMod);
 			child.code = null;
 			child.consts = null;
 			child.numConsts = null;
@@ -204,6 +319,7 @@ class Resolve {
 			child.globalVars = null;
 			child.globalVarMap = null;
 			child.moduleClosureMap = null;
+			child.lazyIdents = null;
 		}
 		fd.children = null;
 
@@ -217,7 +333,7 @@ class Resolve {
 		variables(fd);
 		var hasRestOrInit = labels(fd);
 
-		var c = new Code();
+		var c = target != null ? target : new Code();
 		c.code = haxe.ds.Vector.fromArrayCopy(bufB);
 		c.consts = constsBuf.length == 0 ? EMPTY_CONSTS : haxe.ds.Vector.fromArrayCopy(constsBuf);
 		c.numConsts = fd.numConsts.length == 0 ? EMPTY_NUMS : haxe.ds.Vector.fromArrayCopy(fd.numConsts);

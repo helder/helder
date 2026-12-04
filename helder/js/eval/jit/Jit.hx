@@ -6,7 +6,9 @@ import helder.js.eval.Op;
 
 #if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 import helder.js.eval.jit.JitMem.JitCall;
+import helder.js.eval.jit.JitMem.LibM;
 import hxmc.I64;
+import hxmc.unsafe.Callback;
 import hxmc.unsafe.Ptr;
 import hxmc.unsafe.UInt8;
 
@@ -53,6 +55,14 @@ class Jit {
 	static var scratchStack:Ptr = Ptr.nil();
 	static var scratchTags:Ptr = Ptr.nil();
 	static var inUse = false;
+
+	// Pure IEEE-754 JS exponentiation helper (zero GC, @:hxmc.noGc-safe for @:hxmc.fast JIT calls).
+	@:hxmc.callback @:hxmc.noGc static function jsPow(a:Float, b:Float):Float {
+		if (b != b) return b; // NaN exponent -> NaN
+		if (b == 0.0) return 1.0; // x ** ±0 === 1 (even for NaN)
+		if ((a == 1.0 || a == -1.0) && ((b - b) != 0.0)) return b - b; // (±1) ** ±Infinity -> NaN
+		return LibM.pow(a, b);
+	}
 
 	static function ensureScratch():Bool {
 		if (!scratchLocals.isNull()) return true;
@@ -119,6 +129,59 @@ class Jit {
 		return false;
 	}
 
+	// Execute a compiled function from boxed Haxe/JS arguments (for Run.call / host callbacks).
+	public static function tryRunArgs(b:Code, args:Array<Dynamic>):Bool {
+		if (!enabled || inUse) return false;
+		var state = b.jitState;
+		if (state < 0) return false;
+		if (state == 0) {
+			b.jitHits++;
+			if (b.jitHits < threshold) return false;
+			var comp = compile(b);
+			if (comp == null) {
+				b.jitState = -1;
+				return false;
+			}
+			b.jitEntry = comp;
+			b.jitState = 1;
+		}
+		var comp:JitCompiled = cast b.jitEntry;
+		if (comp == null || !ensureScratch()) return false;
+
+		var argc = args != null ? args.length : 0;
+		var given = argc < b.argCount ? argc : b.argCount;
+		for (i in 0...given) {
+			if (!Std.isOfType(args[i], Float)) return false;
+		}
+
+		var locF:Ptr<Float> = scratchLocals.raw();
+		var tagsU:Ptr<UInt8> = scratchTags.raw();
+		for (i in 0...given) {
+			locF[i] = (args[i] : Float);
+			tagsU[i] = 1;
+		}
+		for (i in given...comp.localCount) {
+			tagsU[i] = 0;
+		}
+
+		inUse = true;
+		var status:I64 = JitCall.call4(comp.entry, scratchLocals, scratchStack, scratchTags, comp.consts);
+		inUse = false;
+
+		if (status == (0 : I64)) {
+			var stkF:Ptr<Float> = scratchStack.raw();
+			outNum = stkF[0];
+			outUndef = false;
+			return true;
+		}
+		if (status == (1 : I64)) {
+			outUndef = true;
+			return true;
+		}
+		bailoutCount++;
+		return false;
+	}
+
 	public static function canCompile(b:Code):Bool {
 		if (!enabled || !JitMem.isAvailable()) return false;
 		if (b.funcKind != FuncKind.NORMAL || b.needArgs || b.isClassConstructor || b.isDerivedClassConstructor) return false;
@@ -129,13 +192,17 @@ class Jit {
 		var pc = 0;
 		while (pc < code.length) {
 			var op = code[pc++];
-			if (cmpOpKind(op) >= 0) {
-				// Only allow comparison ops when immediately consumed by if_false/if_true
-				// (so a JS Boolean value is never materialized as a Float64 on the stack).
+			if (boolProdKind(op) >= 0) {
+				// Only allow boolean-producing ops when immediately consumed (after optional lnot)
+				// by if_false/if_true, so a JS Boolean is never materialized as a Float64 on the stack.
+				if (pairedBranches == null) pairedBranches = [];
+				while (pc < code.length && code[pc] == Op.lnot) {
+					pairedBranches.push(pc);
+					pc++;
+				}
 				if (pc >= code.length) return false;
 				var nextOp = code[pc];
 				if (nextOp != Op.if_false && nextOp != Op.if_true) return false;
-				if (pairedBranches == null) pairedBranches = [];
 				pairedBranches.push(pc);
 				pc += 1 + Op.SIZE[nextOp];
 				continue;
@@ -144,7 +211,7 @@ class Jit {
 			pc += Op.SIZE[op];
 		}
 		if (pairedBranches != null) {
-			// Verify no branch jumps directly into the middle of a fused cmp + if_false/if_true pair.
+			// Verify no branch jumps directly into the middle of a fused bool + if_false/if_true pair.
 			var p = 0;
 			while (p < code.length) {
 				var op = code[p++];
@@ -161,7 +228,7 @@ class Jit {
 		return true;
 	}
 
-	static inline function cmpOpKind(op:Int):Int {
+	static inline function boolProdKind(op:Int):Int {
 		return switch op {
 			case Op.lt: 0;
 			case Op.lte: 1;
@@ -169,6 +236,10 @@ class Jit {
 			case Op.gte: 3;
 			case Op.eq | Op.strict_eq: 4;
 			case Op.neq | Op.strict_neq: 5;
+			case Op.push_true: 6;
+			case Op.push_false: 7;
+			case Op.lnot: 8;
+			case Op.is_undefined | Op.is_null | Op.is_undefined_or_null: 9;
 			case _: -1;
 		}
 	}
@@ -177,7 +248,8 @@ class Jit {
 		return switch op {
 			case Op.push_num | Op.get_loc | Op.put_loc | Op.set_loc | Op.set_loc_uninitialized | Op.get_loc_check | Op.put_loc_check | Op.put_loc_check_init
 				| Op.inc_loc | Op.dec_loc | Op.add_loc_loc | Op.get_loc_add_num | Op.get_loc_sub_num
-				| Op.drop | Op.dup | Op.swap | Op.add | Op.sub | Op.mul | Op.div | Op.mod | Op.neg | Op.plus | Op.inc | Op.dec | Op.post_inc | Op.post_dec
+				| Op.drop | Op.nip | Op.nip1 | Op.dup | Op.dup1 | Op.dup2 | Op.swap | Op.rot3l | Op.rot3r
+				| Op.add | Op.sub | Op.mul | Op.div | Op.mod | Op.pow | Op.neg | Op.plus | Op.inc | Op.dec | Op.post_inc | Op.post_dec
 				| Op.and | Op.or | Op.xor | Op.not | Op.shl | Op.sar | Op.shr
 				| Op.cmp_jump | Op.cmp_loc_num_jump | Op.cmp_loc_loc_jump | Op.if_false | Op.if_true | Op.goto_
 				| Op.return_ | Op.return_undef | Op.nop | Op.line_num:
@@ -205,13 +277,16 @@ class Jit {
 		var numConsts = b.numConsts;
 		var nConsts = numConsts != null ? numConsts.length : 0;
 
-		// Allocate off-heap constants array: [numConsts..., 2147483648.0]
+		// Allocate off-heap constants array: [numConsts..., 2147483648.0, &jsPow]
 		var limitConstIdx = nConsts;
-		var constBuf = JitMem.allocOffHeap((nConsts + 1) * 8);
+		var powFnConstIdx = nConsts + 1;
+		var constBuf = JitMem.allocOffHeap((nConsts + 2) * 8);
 		if (constBuf.isNull()) return null;
 		var constF:Ptr<Float> = constBuf.raw();
 		for (i in 0...nConsts) constF[i] = numConsts[i];
 		constF[limitConstIdx] = 2147483648.0;
+		var constP:Ptr<Ptr> = constBuf.raw();
+		constP[powFnConstIdx] = Callback.addr(jsPow);
 
 		var a = new Arm64();
 		var localCount = b.localCount;
@@ -558,16 +633,49 @@ class Jit {
 			}
 
 			var op = code[pc++];
-			var ck = cmpOpKind(op);
-			if (ck >= 0) {
-				// Fused comparison + if_false/if_true (never materializes a JS Bool as Float64)
+			var bk = boolProdKind(op);
+			if (bk >= 0) {
+				// Fused boolean producer (+ optional lnot chain) + if_false/if_true
+				// (never materializes a JS Bool as Float64 on the numeric stack)
+				var invert = false;
+				while (code[pc] == Op.lnot) {
+					invert = !invert;
+					pc++;
+				}
 				var brOp = code[pc++];
 				var target = code[pc++];
-				var jt = brOp == Op.if_true;
-				popD(Arm64.D1);
-				popD(Arm64.D0);
-				a.fcmp(Arm64.D0, Arm64.D1);
-				a.bCond(cmpCond(ck, jt), pcLabels.get(target));
+				var jt = (brOp == Op.if_true) != invert;
+				var tgtLbl = pcLabels.get(target);
+				if (bk <= 5) {
+					popD(Arm64.D1);
+					popD(Arm64.D0);
+					a.fcmp(Arm64.D0, Arm64.D1);
+					a.bCond(cmpCond(bk, jt), tgtLbl);
+				} else if (bk == 6) {
+					// push_true
+					if (jt) a.b(tgtLbl);
+				} else if (bk == 7) {
+					// push_false
+					if (!jt) a.b(tgtLbl);
+				} else if (bk == 8) {
+					// lnot
+					popD(Arm64.D0);
+					a.fcmpZero(Arm64.D0);
+					if (jt) {
+						a.bCond(Arm64.COND_EQ, tgtLbl);
+						a.bCond(Arm64.COND_VS, tgtLbl);
+					} else {
+						var skipLbl = a.newLabel();
+						a.bCond(Arm64.COND_EQ, skipLbl);
+						a.bCond(Arm64.COND_VS, skipLbl);
+						a.b(tgtLbl);
+						a.bind(skipLbl);
+					}
+				} else {
+					// is_undefined | is_null | is_undefined_or_null: numeric values are always false
+					a.subXImm(Arm64.X23, Arm64.X23, 1);
+					if (!jt) a.b(tgtLbl);
+				}
 				continue;
 			}
 			switch op {
@@ -701,10 +809,50 @@ class Jit {
 				case Op.drop:
 					a.subXImm(Arm64.X23, Arm64.X23, 1);
 
+				case Op.nip:
+					// [a, b] -> [b]
+					a.subXImm(Arm64.X9, Arm64.X23, 1);
+					a.subXImm(Arm64.X10, Arm64.X23, 2);
+					a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+					a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X10);
+					a.movX(Arm64.X23, Arm64.X9);
+
+				case Op.nip1:
+					// [a, b, c] -> [b, c]
+					a.subXImm(Arm64.X9, Arm64.X23, 1);
+					a.subXImm(Arm64.X10, Arm64.X23, 2);
+					a.subXImm(Arm64.X11, Arm64.X23, 3);
+					a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X10);
+					a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X9);
+					a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X11);
+					a.strDIdx(Arm64.D1, Arm64.X20, Arm64.X10);
+					a.movX(Arm64.X23, Arm64.X9);
+
 				case Op.dup:
 					a.subXImm(Arm64.X9, Arm64.X23, 1);
 					a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
 					pushD(Arm64.D0);
+
+				case Op.dup1:
+					// [a, b] -> [a, a, b]
+					a.subXImm(Arm64.X9, Arm64.X23, 1);
+					a.subXImm(Arm64.X10, Arm64.X23, 2);
+					a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+					a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X10);
+					a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X23);
+					a.strDIdx(Arm64.D1, Arm64.X20, Arm64.X9);
+					a.addXImm(Arm64.X23, Arm64.X23, 1);
+
+				case Op.dup2:
+					// [a, b] -> [a, b, a, b]
+					a.subXImm(Arm64.X9, Arm64.X23, 2);
+					a.subXImm(Arm64.X10, Arm64.X23, 1);
+					a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+					a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X10);
+					a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X23);
+					a.addXImm(Arm64.X9, Arm64.X23, 1);
+					a.strDIdx(Arm64.D1, Arm64.X20, Arm64.X9);
+					a.addXImm(Arm64.X23, Arm64.X23, 2);
 
 				case Op.swap:
 					a.subXImm(Arm64.X9, Arm64.X23, 1);
@@ -713,6 +861,30 @@ class Jit {
 					a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X10);
 					a.strDIdx(Arm64.D1, Arm64.X20, Arm64.X9);
 					a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X10);
+
+				case Op.rot3l:
+					// [x, a, b] -> [a, b, x]
+					a.subXImm(Arm64.X9, Arm64.X23, 3);
+					a.subXImm(Arm64.X10, Arm64.X23, 2);
+					a.subXImm(Arm64.X11, Arm64.X23, 1);
+					a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+					a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X10);
+					a.ldrDIdx(Arm64.D2, Arm64.X20, Arm64.X11);
+					a.strDIdx(Arm64.D1, Arm64.X20, Arm64.X9);
+					a.strDIdx(Arm64.D2, Arm64.X20, Arm64.X10);
+					a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X11);
+
+				case Op.rot3r:
+					// [a, b, x] -> [x, a, b]
+					a.subXImm(Arm64.X9, Arm64.X23, 3);
+					a.subXImm(Arm64.X10, Arm64.X23, 2);
+					a.subXImm(Arm64.X11, Arm64.X23, 1);
+					a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+					a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X10);
+					a.ldrDIdx(Arm64.D2, Arm64.X20, Arm64.X11);
+					a.strDIdx(Arm64.D2, Arm64.X20, Arm64.X9);
+					a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X10);
+					a.strDIdx(Arm64.D1, Arm64.X20, Arm64.X11);
 
 				case Op.add:
 					popD(Arm64.D1);
@@ -767,6 +939,16 @@ class Jit {
 					a.fneg(Arm64.D2, Arm64.D2); // -0.0 when dividend is negative
 					a.bind(modDone);
 					pushD(Arm64.D2);
+
+				case Op.pow:
+					popD(Arm64.D1); // exponent
+					popD(Arm64.D0); // base
+					a.ldrX(Arm64.X9, Arm64.X22, powFnConstIdx);
+					a.blr(Arm64.X9);
+					// Restore caller-saved constant registers D4 (1.0) and D5 (2^31)
+					a.fmovOne(Arm64.D4);
+					a.ldrD(Arm64.D5, Arm64.X22, limitConstIdx);
+					pushD(Arm64.D0);
 
 				case Op.neg:
 					popD(Arm64.D0);
@@ -941,6 +1123,9 @@ class Jit {
 	public static var outUndef:Bool = false;
 
 	public static inline function tryRun(b:Code, fromN:Vector<Float>, fromT:Vector<Bool>, at:Int, argc:Int):Bool
+		return false;
+
+	public static inline function tryRunArgs(b:Code, args:Array<Dynamic>):Bool
 		return false;
 
 	public static inline function canCompile(b:Code):Bool

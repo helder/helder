@@ -1,15 +1,99 @@
 package helder.js.eval.jit;
 
+import haxe.ds.Vector;
+import helder.js.Builtins;
+import helder.js.eval.Def;
 import helder.js.eval.Eval;
+import helder.js.eval.Op;
 import helder.tools.test.Test;
+#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+import helder.js.eval.jit.JitMem.JitCallSafe;
+import hxmc.I64;
+import hxmc.unsafe.Callback;
+import hxmc.unsafe.Ptr;
+#end
+
+#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+@:hxmc.unsafe(gc)
+private class JitGcCallbackFixture {
+	public static var calls = 0;
+	public static var retained:Array<String> = [];
+
+	// Regular GC-allocating @:hxmc.callback (NOT @:hxmc.noGc): allocates Haxe objects
+	// and forces a full GC collection while invoked from ARM64 JIT code via JitCallSafe.
+	@:hxmc.callback public static function allocAndCollect(x:Float):Float {
+		calls++;
+		var tmp = [for (i in 0...32) 'jit-gc-${calls}-${i}'];
+		if ((calls & 7) == 0) retained.push(tmp[0]);
+		hxmc.NativeGc.collect(true);
+		return x + 2.0;
+	}
+
+	public static function runSafeCallbackLoop():{ok:Bool, result:Float} {
+		// Assemble ARM64 JIT function:
+		//   int64_t fn(double* locals, double* stack, uint8_t* tags, double* consts, void** helpers)
+		// Loops 50 times, calling helpers[0](acc) where helpers[0] is a GC-allocating @:hxmc.callback
+		// that calls hxmc.NativeGc.collect(true) on every single call!
+		var a = new Arm64();
+		a.stpPre(Arm64.X29, Arm64.X30, -80);
+		a.stpOff(Arm64.X19, Arm64.X20, 16);
+		a.stpOff(Arm64.X21, Arm64.X22, 32);
+		a.stpOff(Arm64.X23, Arm64.X24, 48);
+		a.stpDOff(Arm64.D8, Arm64.D9, 64);
+
+		a.movX(Arm64.X20, Arm64.X1); // stack
+		a.movX(Arm64.X24, Arm64.X4); // helpers
+		a.movzX(Arm64.X23, 50);      // loop counter = 50
+		a.fmovZero(Arm64.D8);        // acc = 0.0
+
+		var loopLbl = a.newLabel();
+		a.bind(loopLbl);
+		a.fmovD(Arm64.D0, Arm64.D8);
+		a.ldrX(Arm64.X9, Arm64.X24, 0);
+		a.blr(Arm64.X9);
+		a.fmovD(Arm64.D8, Arm64.D0);
+		a.subXImm(Arm64.X23, Arm64.X23, 1);
+		a.cbnzW(Arm64.X23, loopLbl);
+
+		a.strD(Arm64.D8, Arm64.X20, 0);
+		a.movzX(Arm64.X0, 0);
+
+		a.ldpDOff(Arm64.D8, Arm64.D9, 64);
+		a.ldpOff(Arm64.X23, Arm64.X24, 48);
+		a.ldpOff(Arm64.X21, Arm64.X22, 32);
+		a.ldpOff(Arm64.X19, Arm64.X20, 16);
+		a.ldpPost(Arm64.X29, Arm64.X30, 80);
+		a.ret();
+
+		var words = a.finish();
+		if (words == null) return {ok: false, result: 0.0};
+		var entry = JitMem.emitWords(words);
+		if (entry.isNull()) return {ok: false, result: 0.0};
+
+		var stackBuf = JitMem.allocOffHeap(8);
+		var helperBuf = JitMem.allocOffHeap(8);
+		var helperPtrs:Ptr<Ptr> = helperBuf.raw();
+		helperPtrs[0] = Callback.addr(allocAndCollect);
+
+		var status:I64 = JitCallSafe.call5(entry, Ptr.nil(), stackBuf, Ptr.nil(), Ptr.nil(), helperBuf);
+		var stackF:Ptr<Float> = stackBuf.raw();
+		var result = stackF[0];
+
+		JitMem.freeOffHeap(stackBuf);
+		JitMem.freeOffHeap(helperBuf);
+		return {ok: status == (0 : I64), result: result};
+	}
+}
+#end
 
 // Differential & safety tests for the ARM64 Baseline JIT:
 // verifies that JIT-compiled functions produce bit-for-bit identical results to
 // the interpreter across IEEE-754 edge cases, NaN comparisons, bitwise ToInt32,
-// loops, and clean deoptimization on non-numeric arguments or overflows.
+// loops, pow, stack ops, control flow, and clean deoptimization on non-numeric
+// arguments or overflows.
 function tests() {
 	describe("JS Baseline JIT", () -> {
-		test("differential: arithmetic, loops, NaN, -0, Infinity, bitwise, and deopt match interpreter", () -> {
+		test("differential: arithmetic, loops, pow, switch, control flow, NaN, -0, Infinity, bitwise, and deopt match interpreter", () -> {
 			Eval.install();
 			var prevEnabled = Jit.enabled;
 			var prevThreshold = Jit.threshold;
@@ -94,6 +178,89 @@ function tests() {
 							if (a > 0) return a * 2;
 							return b + 1;
 						}
+						function powFn(a, b) {
+							return a ** b;
+						}
+						function gcd(a, b) {
+							while (b !== 0) {
+								let t = b;
+								b = a % b;
+								a = t;
+							}
+							return a;
+						}
+						function countPrimes(limit) {
+							let count = 0;
+							for (let n = 2; n <= limit; n++) {
+								let prime = 1;
+								for (let d = 2; d * d <= n; d++) {
+									if (n % d === 0) {
+										prime = 0;
+										break;
+									}
+								}
+								if (prime) count++;
+							}
+							return count;
+						}
+						function mandelbrot(cr, ci, maxIter) {
+							let zr = 0, zi = 0, iter = 0;
+							while (iter < maxIter) {
+								let zr2 = zr * zr, zi2 = zi * zi;
+								if (zr2 + zi2 > 4) break;
+								zi = 2 * zr * zi + ci;
+								zr = zr2 - zi2 + cr;
+								iter++;
+							}
+							return iter;
+						}
+						function collatz(n) {
+							let steps = 0;
+							while (n > 1) {
+								n = (n % 2 === 0) ? (n / 2) : (3 * n + 1);
+								steps++;
+							}
+							return steps;
+						}
+						function poly(x) {
+							return 3 * (x ** 3) - 2 * (x ** 2) + 5 * x - 7;
+						}
+						function switchNum(k) {
+							switch (k) {
+								case 0: return 10;
+								case 1: return 20;
+								case 2:
+								case 3: return 35;
+								default: return k * 100;
+							}
+						}
+						function whileTrueBreak(n) {
+							let i = 0, s = 0;
+							while (true) {
+								i++;
+								if (i > n) break;
+								if (i % 3 === 0) continue;
+								s += i;
+							}
+							return s;
+						}
+						function lnotAndNullish(x, y) {
+							let r = 0;
+							if (!x) r += 1;
+							if (!!x) r += 2;
+							if (!(x < y)) r += 4;
+							if (x == null) r += 8;
+							if (x != null) r += 16;
+							if (x === undefined) r += 32;
+							if (x === null) r += 64;
+							return r;
+						}
+						function retNot(x) {
+							return !x;
+						}
+						function retTrue(x) {
+							return x > 0 ? true : false;
+						}
 						// Warm up past JIT threshold
 						for (let k = 0; k < 10; k++) {
 							sum(10);
@@ -109,6 +276,17 @@ function tests() {
 							strictCmp(1, 2);
 							isEven(4);
 							optArgs(3, 4);
+							powFn(2, 3);
+							gcd(48, 18);
+							countPrimes(30);
+							mandelbrot(-0.5, 0.25, 20);
+							collatz(7);
+							poly(2);
+							switchNum(k % 5);
+							whileTrueBreak(10);
+							lnotAndNullish(1, 2);
+							retNot(1);
+							retTrue(1);
 						}
 						let out = [];
 						out.push(sum(1000));
@@ -171,6 +349,40 @@ function tests() {
 						out.push(String(undefRet(5)));
 						out.push(String(undefRet(20)));
 						out.push(arith('10', '3'));
+						// Exponentiation (**) including IEEE-754 / JS edge cases
+						out.push(powFn(2, 10));
+						out.push(powFn(3, 0));
+						out.push(powFn(NaN, 0));
+						out.push(powFn(Infinity, 0));
+						out.push(powFn(0, 0));
+						out.push(powFn(-1, Infinity));
+						out.push(powFn(1, -Infinity));
+						out.push(powFn(-2, 3));
+						out.push(powFn(-2, 0.5));
+						out.push(1 / powFn(-0, -1));
+						out.push(powFn(2, -3));
+						out.push(powFn(9, 0.5));
+						// Numeric kernels: GCD, primes, Mandelbrot, Collatz, polynomial
+						out.push(gcd(1071, 462));
+						out.push(gcd(1000000007, 999999937));
+						out.push(countPrimes(200));
+						out.push(mandelbrot(-0.75, 0.1, 100));
+						out.push(mandelbrot(0.5, 0.5, 100));
+						out.push(collatz(27));
+						out.push(poly(3.5));
+						// Control flow: switch, while(true)+break/continue, lnot, nullish
+						out.push(switchNum(0) + ',' + switchNum(1) + ',' + switchNum(2) + ',' + switchNum(3) + ',' + switchNum(9));
+						out.push(whileTrueBreak(20));
+						out.push(lnotAndNullish(0, 5));
+						out.push(lnotAndNullish(-0, 5));
+						out.push(lnotAndNullish(NaN, 5));
+						out.push(lnotAndNullish(10, 5));
+						out.push(lnotAndNullish(3, 5));
+						out.push(lnotAndNullish(null, 5));
+						out.push(lnotAndNullish(undefined, 5));
+						// Boolean-returning functions must never return numbers
+						out.push(typeof retNot(0) + ':' + retNot(0) + ':' + retNot(5));
+						out.push(typeof retTrue(1) + ':' + retTrue(1) + ':' + retTrue(-1));
 						return out.join('|');
 					})()
 				"));
@@ -196,8 +408,90 @@ function tests() {
 			Jit.threshold = prevThreshold;
 		});
 
+		test("stack permutations (nip, nip1, dup1, dup2, rot3l, rot3r) & tryRunArgs", () -> {
+			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+			if (!JitMem.isAvailable()) return;
+			var prevEnabled = Jit.enabled;
+			var prevThreshold = Jit.threshold;
+			try {
+				Jit.enabled = true;
+				Jit.threshold = 1;
+
+				function makeCode(argCount:Int, numConsts:Array<Float>, bc:Array<Int>):Code {
+					var c = new Code();
+					c.argCount = argCount;
+					c.localCount = argCount;
+					c.maxStack = 16;
+					c.numConsts = Vector.fromArrayCopy(numConsts);
+					c.code = Vector.fromArrayCopy(bc);
+					return c;
+				}
+
+				// nip: [a, b] -> [b] => returns b (20)
+				var cNip = makeCode(2, [], [Op.get_loc, 0, Op.get_loc, 1, Op.nip, Op.return_]);
+				equals(Jit.tryRunArgs(cNip, [10.0, 20.0]), true);
+				equals(Jit.outUndef, false);
+				equals(Jit.outNum, 20.0);
+
+				// nip1: [a, b, c] -> [b, c] -> sub => b - c (20 - 7 = 13)
+				var cNip1 = makeCode(3, [], [Op.get_loc, 0, Op.get_loc, 1, Op.get_loc, 2, Op.nip1, Op.sub, Op.return_]);
+				equals(Jit.tryRunArgs(cNip1, [100.0, 20.0, 7.0]), true);
+				equals(Jit.outNum, 13.0);
+
+				// dup1: [a, b] -> [a, a, b] -> sub -> add => a + (a - b) = 10 + (10 - 3) = 17
+				var cDup1 = makeCode(2, [], [Op.get_loc, 0, Op.get_loc, 1, Op.dup1, Op.sub, Op.add, Op.return_]);
+				equals(Jit.tryRunArgs(cDup1, [10.0, 3.0]), true);
+				equals(Jit.outNum, 17.0);
+
+				// dup2: [a, b] -> [a, b, a, b] -> sub -> mul -> add => a + b * (a - b) = 10 + 3 * 7 = 31
+				var cDup2 = makeCode(2, [], [Op.get_loc, 0, Op.get_loc, 1, Op.dup2, Op.sub, Op.mul, Op.add, Op.return_]);
+				equals(Jit.tryRunArgs(cDup2, [10.0, 3.0]), true);
+				equals(Jit.outNum, 31.0);
+
+				// rot3l: [x, a, b] -> [a, b, x] -> sub -> mul => a * (b - x) = 5 * (9 - 2) = 35
+				var cRot3l = makeCode(3, [], [Op.get_loc, 0, Op.get_loc, 1, Op.get_loc, 2, Op.rot3l, Op.sub, Op.mul, Op.return_]);
+				equals(Jit.tryRunArgs(cRot3l, [2.0, 5.0, 9.0]), true);
+				equals(Jit.outNum, 35.0);
+
+				// rot3r: [a, b, x] -> [x, a, b] -> sub -> mul => x * (a - b) = 9 * (2 - 5) = -27
+				var cRot3r = makeCode(3, [], [Op.get_loc, 0, Op.get_loc, 1, Op.get_loc, 2, Op.rot3r, Op.sub, Op.mul, Op.return_]);
+				equals(Jit.tryRunArgs(cRot3r, [2.0, 5.0, 9.0]), true);
+				equals(Jit.outNum, -27.0);
+
+				// tryRunArgs must reject non-numeric args cleanly and bail on missing required arg
+				equals(Jit.tryRunArgs(cNip, ["str", 20.0]), false);
+				equals(Jit.tryRunArgs(cNip, [10.0]), false);
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.threshold = prevThreshold;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.threshold = prevThreshold;
+			#end
+		});
+
+		test("GC-safe @:hxmc.callback via JitCallSafe survives forced NativeGc.collect", () -> {
+			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+			if (!JitMem.isAvailable()) return;
+			JitGcCallbackFixture.calls = 0;
+			JitGcCallbackFixture.retained = [];
+			var anchor = [for (i in 0...64) 'anchor-${i}'];
+
+			var res = JitGcCallbackFixture.runSafeCallbackLoop();
+
+			equals(res.ok, true);
+			equals(res.result, 100.0);
+			equals(JitGcCallbackFixture.calls, 50);
+			equals(JitGcCallbackFixture.retained.length, 6);
+			equals(anchor[0], "anchor-0");
+			equals(anchor[63], "anchor-63");
+			#end
+		});
+
 		test("hot loop speedup vs interpreter", () -> {
 			Eval.install();
+			Builtins.installDate();
 			var prevEnabled = Jit.enabled;
 			var prevThreshold = Jit.threshold;
 			try {
@@ -208,10 +502,72 @@ function tests() {
 							for (let i = 0; i < n; i++) s += i;
 							return s;
 						}
-						for (let k = 0; k < 40; k++) hotSum(10);
+						function countPrimes(limit) {
+							let count = 0;
+							for (let n = 2; n <= limit; n++) {
+								let prime = 1;
+								for (let d = 2; d * d <= n; d++) {
+									if (n % d === 0) { prime = 0; break; }
+								}
+								if (prime) count++;
+							}
+							return count;
+						}
+						function mandelbrotSum(size, maxIter) {
+							let total = 0;
+							for (let py = 0; py < size; py++) {
+								let ci = (py / size) * 2.4 - 1.2;
+								for (let px = 0; px < size; px++) {
+									let cr = (px / size) * 3.0 - 2.0;
+									let zr = 0, zi = 0, iter = 0;
+									while (iter < maxIter) {
+										let zr2 = zr * zr, zi2 = zi * zi;
+										if (zr2 + zi2 > 4) break;
+										zi = 2 * zr * zi + ci;
+										zr = zr2 - zi2 + cr;
+										iter++;
+									}
+									total += iter;
+								}
+							}
+							return total;
+						}
+						function gcdSum(n) {
+							let s = 0;
+							for (let i = 1; i <= n; i++) {
+								let a = i * 7919, b = 104729;
+								while (b !== 0) {
+									let t = b;
+									b = a % b;
+									a = t;
+								}
+								s += a;
+							}
+							return s;
+						}
+						for (let k = 0; k < 20; k++) {
+							hotSum(10);
+							countPrimes(20);
+							mandelbrotSum(4, 10);
+							gcdSum(10);
+						}
 						const t0 = Date.now();
-						const r = hotSum(5000000);
-						return r + '|' + (Date.now() - t0);
+						const r0 = hotSum(5000000);
+						const d0 = Date.now() - t0;
+
+						const t1 = Date.now();
+						const r1 = countPrimes(50000);
+						const d1 = Date.now() - t1;
+
+						const t2 = Date.now();
+						const r2 = mandelbrotSum(160, 100);
+						const d2 = Date.now() - t2;
+
+						const t3 = Date.now();
+						const r3 = gcdSum(100000);
+						const d3 = Date.now() - t3;
+
+						return [r0, d0, r1, d1, r2, d2, r3, d3].join('|');
 					})()
 				";
 				Jit.enabled = false;
@@ -224,7 +580,11 @@ function tests() {
 				var pI = rInterp.split("|"), pJ = rJit.split("|");
 				equals(pJ[0], pI[0]);
 				equals(pJ[0], "12499997500000");
-				Sys.println('  [JIT bench] hotSum(5M): interp=${pI[1]}ms, jit=${pJ[1]}ms (avail=${JitMem.isAvailable()}, compiled=${Jit.compiledCount}, bytes=${JitMem.bytesUsed})');
+				equals(pJ[2], pI[2]);
+				equals(pJ[2], "5133");
+				equals(pJ[4], pI[4]);
+				equals(pJ[6], pI[6]);
+				Sys.println('  [JIT bench] hotSum(5M): interp=${pI[1]}ms, jit=${pJ[1]}ms | primes(50k): interp=${pI[3]}ms, jit=${pJ[3]}ms | mandelbrot(160x160): interp=${pI[5]}ms, jit=${pJ[5]}ms | gcd(100k): interp=${pI[7]}ms, jit=${pJ[7]}ms (avail=${JitMem.isAvailable()}, compiled=${Jit.compiledCount}, bytes=${JitMem.bytesUsed})');
 			} catch (e:Dynamic) {
 				Jit.enabled = prevEnabled;
 				Jit.threshold = prevThreshold;

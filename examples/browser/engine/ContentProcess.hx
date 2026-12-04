@@ -1082,10 +1082,12 @@ class ContentProcess {
 		ps.resources = [for (k => v in ps.cache) if (v != null) k].length;
 		ps.missing = [for (k => v in ps.cache) if (v == null) k].length;
 		// NetworkService already caches resources in the browser process; drop raw
-		// script/HTML/image bytes from the content process after load to cut RAM usage.
+		// HTML/image bytes from the content process after load to cut RAM usage
+		// (keep .js while background dynamic import() tasks may still need cached chunks).
+		var keepJs = ps.pendingImages.length > 0;
 		for (k in [for (k in ps.cache.keys()) k]) {
 			var low = k.toLowerCase();
-			if (low.indexOf(".woff") < 0 && low.indexOf(".ttf") < 0 && low.indexOf(".otf") < 0 && low.indexOf(".css") < 0) {
+			if (low.indexOf(".woff") < 0 && low.indexOf(".ttf") < 0 && low.indexOf(".otf") < 0 && low.indexOf(".css") < 0 && (!keepJs || low.indexOf(".js") < 0)) {
 				ps.cache.remove(k);
 			}
 		}
@@ -1380,6 +1382,85 @@ class ContentProcess {
 			helder.js.eval.Eval.install();
 			helder.js.eval.Modules.install();
 			helder.js.eval.Modules.defaultReferrer = () -> helder.js.dom.Dom.document != null ? helder.js.dom.Dom.document.url : null;
+			// Non-blocking async dynamic import(): fetches uncached modules + their static deps
+			// in parallel on the event loop instead of stalling JS execution on serial textSync().
+			helder.js.eval.Run.dynamicImport = (spec, referrer) -> {
+				var ps = activeJsPage;
+				var p = new helder.js.Promises.JsPromise(helder.js.Promises.PromiseProto);
+				try {
+					var M = helder.js.eval.Modules;
+					var base = (referrer != null && referrer != "" && referrer != "<anonymous>") ? referrer : (M.defaultReferrer != null ? M.defaultReferrer() : null);
+					var url = M.resolve(helder.js.Seed.text(spec), base);
+					if (ps == null || ps.cache.exists(url) || @:privateAccess M.registry.exists(url)) {
+						var m = M.load(url);
+						M.link(m);
+						var ev = M.evaluate(m);
+						var ns = M.namespace(m);
+						if (ev == null) {
+							helder.js.Promises.resolve(p, ns);
+						} else {
+							helder.js.Lib.callNamed(ev, "then", [
+								helder.js.Builtins.nativeFunction("", 1, (_, _, _) -> {
+									helder.js.Promises.resolve(p, ns);
+									return helder.js.Lib.undef();
+								}),
+								helder.js.Builtins.nativeFunction("", 1, (_, a, _) -> {
+									helder.js.Promises.reject(p, a.length > 0 ? a[0] : helder.js.Lib.undef());
+									return helder.js.Lib.undef();
+								})
+							]);
+						}
+						return p;
+					}
+					var impGen = ps.loadGen;
+					var impTask:Task<Void> = null;
+					impTask = Async.launch(_ -> {
+						try {
+							textAsync(ps, url, "Script", false);
+							if (impGen != ps.loadGen) return;
+							var b = ps.cache.get(url);
+							if (b != null) {
+								var specs:Array<String> = [];
+								extractModuleSpecifiers(b.toString(), specs);
+								var deps:Array<String> = [];
+								for (sp in specs) {
+									var dep = try M.resolve(sp, url) catch (_:Dynamic) null;
+									if (dep != null && !ps.cache.exists(dep) && (dep.startsWith("http://") || dep.startsWith("https://"))) deps.push(dep);
+								}
+								if (deps.length > 0) prefetchBatchAsync(ps, deps, "Script", impGen, false);
+							}
+							if (impGen != ps.loadGen) return;
+							var m = M.load(url);
+							M.link(m);
+							var ev = M.evaluate(m);
+							var ns = M.namespace(m);
+							if (ev == null) {
+								helder.js.Promises.resolve(p, ns);
+							} else {
+								helder.js.Lib.callNamed(ev, "then", [
+									helder.js.Builtins.nativeFunction("", 1, (_, _, _) -> {
+										helder.js.Promises.resolve(p, ns);
+										return helder.js.Lib.undef();
+									}),
+									helder.js.Builtins.nativeFunction("", 1, (_, a, _) -> {
+										helder.js.Promises.reject(p, a.length > 0 ? a[0] : helder.js.Lib.undef());
+										return helder.js.Lib.undef();
+									})
+								]);
+							}
+							ps.dirty = true;
+							wake();
+						} catch (e:Dynamic) {
+							helder.js.Promises.reject(p, e);
+						}
+						if (impTask != null) ps.pendingImages.remove(impTask);
+					});
+					ps.pendingImages.push(impTask);
+				} catch (e:Dynamic) {
+					helder.js.Promises.reject(p, e);
+				}
+				return p;
+			};
 			@:privateAccess helder.engine.dom.Document.pending = null;
 			initialGlobals = new Map();
 			var g = helder.js.dom.Dom.global;

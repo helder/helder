@@ -264,6 +264,7 @@ class Run {
 	static function callFixedFromLib(fn:JsFunction, self:Dynamic, argc:Int, a0:Dynamic, a1:Dynamic, a2:Dynamic):Dynamic {
 		var c:Closure = fn.code;
 		var b = c.code;
+		if (b.code == null) Resolve.ensureCompiled(b);
 		if (c.realm != currentRealm || b.funcKind != FuncKind.NORMAL || b.needArgs) {
 			var args = argc == 0 ? [] : argc == 1 ? [a0] : argc == 2 ? [a0, a1] : [a0, a1, a2];
 			return call(fn, c, self, args, Lib.undef());
@@ -412,6 +413,7 @@ class Run {
 	public static function call(fn:JsFunction, c:Closure, self:Dynamic, args:Array<Dynamic>, target:Dynamic):Dynamic {
 		if (c.realm != currentRealm) return withRealm(c.realm, () -> call(fn, c, self, args, target));
 		var b = c.code, u = Lib.undef();
+		if (b.code == null) Resolve.ensureCompiled(b);
 		var constructing = !Lib.same(target, u);
 		if (constructing && !b.isDerivedClassConstructor)
 			self = b.isClassConstructor ? Lib.allocate(target, Lib.protoFrom(target, Builtins.ObjectProto)) : new JsObject(Lib.protoFrom(target, Builtins.ObjectProto));
@@ -480,6 +482,7 @@ class Run {
 		if (c.realm != currentRealm) return withRealm(c.realm, () -> invoke(fn, self, from, fromN, fromT, at, argc, target));
 		if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 		var b = c.code, u = Lib.undef();
+		if (b.code == null) Resolve.ensureCompiled(b);
 		var constructing = !Lib.same(target, u);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 		if (!constructing && helder.js.eval.jit.Jit.tryRun(b, fromN, fromT, at, argc)) {
@@ -1360,6 +1363,11 @@ class Run {
 								Lib.error("RangeError", "Maximum call stack size exceeded");
 							}
 							var cb = cc.code;
+							if (cb.code == null) {
+								f.pc = pc;
+								f.sp = sp;
+								Resolve.ensureCompiled(cb);
+							}
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 							if (cb.jitState >= 0 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n)) {
 								if (helder.js.eval.jit.Jit.outUndef) {
@@ -1491,6 +1499,11 @@ class Run {
 								Lib.error("RangeError", "Maximum call stack size exceeded");
 							}
 							var cb = cc.code;
+							if (cb.code == null) {
+								f.pc = pc;
+								f.sp = sp;
+								Resolve.ensureCompiled(cb);
+							}
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 							if (cb.jitState >= 0 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n)) {
 								if (helder.js.eval.jit.Jit.outUndef) {
@@ -1688,6 +1701,11 @@ class Run {
 								Lib.error("RangeError", "Maximum call stack size exceeded");
 							}
 							var cb = cc.code;
+							if (cb.code == null) {
+								f.pc = pc;
+								f.sp = sp;
+								Resolve.ensureCompiled(cb);
+							}
 							f.pc = pc;
 							f.sp = argStart - 2;
 							var cself:Dynamic = !cb.isDerivedClassConstructor

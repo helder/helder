@@ -64,14 +64,23 @@ class Parser extends Emitter {
 	static inline var CALL_SUPER_CTOR = 2;
 	static inline var CALL_TEMPLATE = 3;
 
-	// (TOK_OF: `of` where the parser asks for it)
+	// (TOK_OF: `of` where the parser asks for it; TOK_AWAIT: `await` for ambiguous `/` bailout)
 	static inline var TOK_OF = -2;
+	static inline var TOK_AWAIT = -3;
 	static inline var TOK_LF = 10;
 
 	public static inline var SCRIPT = 0;
 	public static inline var EVAL = 1;
 	public static inline var STRICT_EVAL = 2;
 	public static inline var MODULE = 3;
+
+	var allowLazy = false;
+	var lazyInModule = false;
+	var classDepth = 0;
+	var skipSeen:Map<String, Int> = null;
+	var skipGen = 0;
+
+	override function inModule():Bool return lazyInModule || super.inModule();
 
 	// global code (a script, an indirect eval) or a direct eval's (`scope`:
 	// its caller's variables there): its last statement's value is its result
@@ -80,9 +89,61 @@ class Parser extends Emitter {
 		return p.parseProgram(kind, scope);
 	}
 
+	// Lazily parse a previously skipped inner function body from its original source.
+	public static function parseLazy(c:Code):FunctionDef {
+		var p = new Parser(c.text.src);
+		return p.parseLazyBody(c);
+	}
+
 	function new(src:String) super(src);
 
+	function parseLazyBody(c:Code):FunctionDef {
+		allowLazy = true;
+		var lz = c.lazy;
+		lazyInModule = lz.inModule;
+		var f = fd = new FunctionDef(null, false, lz.isFuncExpr);
+		f.funcName = c.name;
+		f.funcKind = c.funcKind;
+		f.funcType = lz.funcType;
+		f.strict = c.strict;
+		f.hasUseStrict = lz.hasUseStrict;
+		f.hasPrototype = c.hasPrototype;
+		f.hasHomeObject = c.needHomeObject;
+		f.hasArgumentsBinding = lz.hasArgumentsBinding;
+		f.hasThisBinding = lz.hasThisBinding;
+		f.isDerivedClassConstructor = c.isDerivedClassConstructor;
+		f.newTargetAllowed = lz.newTargetAllowed;
+		f.superCallAllowed = lz.superCallAllowed;
+		f.superAllowed = lz.superAllowed;
+		f.argumentsAllowed = lz.argumentsAllowed;
+		f.url = c.url;
+		f.sourceStart = c.sourceStart;
+		f.sourceEnd = c.sourceEnd;
+		for (an in lz.argNames) addArg(an);
+		f.definedArgCount = lz.argNames.length;
+		var cvs = c.closureVars;
+		f.evalClosureCount = cvs.length;
+		if (cvs.length > 0) {
+			var map:Map<String, Int> = cvs.length >= 16 ? new Map() : null;
+			for (i in 0...cvs.length) {
+				var cv = cvs[i];
+				f.closureVars.push(cv);
+				if (map != null) map.set(cv.name, i);
+			}
+			f.moduleClosureMap = map;
+		}
+		if (f.funcKind == FuncKind.GENERATOR || f.funcKind == FuncKind.ASYNC_GENERATOR) emitOp(Op.initial_yield);
+		f.inFunctionBody = true;
+		pushScope();
+		f.bodyScope = f.scopeLevel;
+		seekPos(lz.bodyPos, lz.bodyPos, false);
+		while (tok != 125) sourceElement();
+		if (isLiveCode()) emitReturn(false);
+		return f;
+	}
+
 	function parseProgram(kind:Int, scope:EvalScope):FunctionDef {
+		allowLazy = (kind == SCRIPT || kind == MODULE);
 		var f = fd = new FunctionDef(null, true, false);
 		f.funcName = kind == MODULE ? "<module>" : "<eval>";
 		f.strict = kind == STRICT_EVAL || kind == MODULE || scope != null && scope.strict;
@@ -485,6 +546,121 @@ class Parser extends Emitter {
 		skipBits = bits;
 		seekPos(tp, lp, lf);
 		return out;
+	}
+
+	// Fast-skip a block-body inner function while collecting free identifier names
+	// for closure capture analysis. Bails out (returns false) on any ambiguous or
+	// special construct (eval, with, super, #private, import, malformed tokens).
+	function skipFunctionBody(f:FunctionDef, outer:FunctionDef):Bool {
+		var bodyPos = tokPos, bodyLp = lastPos, bodyLf = gotLf;
+		var state = skipState;
+		state.resize(0);
+		state.push(123);
+		if (skipSeen == null) skipSeen = new Map();
+		var gen = ++skipGen;
+		for (a in f.args) if (a.name != null) skipSeen.set(a.name, gen);
+		if (f.isFuncExpr && f.funcName != "") skipSeen.set(f.funcName, gen);
+		if (f.hasArgumentsBinding) skipSeen.set("arguments", gen);
+		var idents:Array<String> = null;
+		inline function addIdent(name:String) {
+			if (skipSeen.get(name) != gen) {
+				skipSeen.set(name, gen);
+				if (idents == null) idents = [];
+				idents.push(name);
+			}
+		}
+		var last = 123;
+		try {
+			while (true) {
+				var template = false;
+				var overrideLast = -1;
+				switch tok {
+					case 123:
+						state.push(123);
+					case 40:
+						state.push(last == Tok.IF || last == Tok.WHILE || last == Tok.FOR || last == Tok.WITH ? -40 : 40);
+					case 91:
+						state.push(91);
+					case 41:
+						var c = state.pop();
+						if (c != 40 && c != -40) {
+							seekPos(bodyPos, bodyLp, bodyLf);
+							return false;
+						}
+						if (c == -40) overrideLast = 0;
+					case 93:
+						if (state.pop() != 91) {
+							seekPos(bodyPos, bodyLp, bodyLf);
+							return false;
+						}
+					case 125:
+						var c = state.pop();
+						if (c == 96) {
+							gotLf = false;
+							templatePart();
+							template = true;
+						} else if (c != 123) {
+							seekPos(bodyPos, bodyLp, bodyLf);
+							return false;
+						} else if (state.length == 0) {
+							f.sourceEnd = pos;
+							f.lazyBodyPos = bodyPos;
+							f.lazyIdents = idents;
+							fd = outer;
+							nextToken();
+							fd = f;
+							return true;
+						}
+					case Tok.TEMPLATE:
+						template = true;
+					case Tok.EOF | Tok.WITH:
+						seekPos(bodyPos, bodyLp, bodyLf);
+						return false;
+					case Tok.PRIVATE_NAME:
+						if (classDepth > 0) {
+							seekPos(bodyPos, bodyLp, bodyLf);
+							return false;
+						}
+					case Tok.SUPER:
+						if (!f.hasThisBinding) {
+							seekPos(bodyPos, bodyLp, bodyLf);
+							return false;
+						}
+					case Tok.THIS:
+						if (last != 46 && last != Tok.QUESTION_MARK_DOT && !f.hasThisBinding) addIdent("this");
+					case 46:
+						if (last == Tok.NEW && !f.hasThisBinding) addIdent("new.target");
+						else if (last == Tok.IMPORT) addIdent(IMPORT_META);
+					case Tok.IDENT:
+						if (last != 46 && last != Tok.QUESTION_MARK_DOT) {
+							if (str == "eval") {
+								seekPos(bodyPos, bodyLp, bodyLf);
+								return false;
+							}
+							addIdent(str);
+						}
+					case Tok.DIV_ASSIGN | 47:
+						if (last == 125 || last == TOK_OF || last == TOK_AWAIT) {
+							seekPos(bodyPos, bodyLp, bodyLf);
+							return false;
+						}
+						if (regexpAllowed(last)) regexp();
+					case _:
+				}
+				if (template && sep != 96) state.push(96);
+				if (last == 46 || last == Tok.QUESTION_MARK_DOT) last = Tok.IDENT;
+				else if (overrideLast >= 0) last = overrideLast;
+				else if (tok == Tok.IDENT) {
+					if (isPseudo("of") || isPseudo("yield")) last = TOK_OF;
+					else if (isPseudo("await")) last = TOK_AWAIT;
+					else last = Tok.IDENT;
+				} else last = tok;
+				nextToken();
+			}
+		} catch (_:Dynamic) {
+			seekPos(bodyPos, bodyLp, bodyLf);
+			return false;
+		}
 	}
 
 	// ---- expressions
@@ -2100,13 +2276,19 @@ class Parser extends Emitter {
 			expect(123);
 			directives();
 			checkFunctionNames(f, funcName);
-			while (tok != 125) sourceElement();
-			f.sourceEnd = pos;
-			// (the body's end: the function around it reads what follows)
-			fd = outer;
-			nextToken();
-			fd = f;
-			if (isLiveCode()) emitReturn(false);
+			var skipped = allowLazy && outer != null && outer.inWith == 0
+				&& !f.hasParameterExpressions && f.hasSimpleParameterList
+				&& funcType != FuncType.CLASS_CONSTRUCTOR && funcType != FuncType.DERIVED_CLASS_CONSTRUCTOR && funcType != FuncType.CLASS_STATIC_INIT
+				&& skipFunctionBody(f, outer);
+			if (!skipped) {
+				while (tok != 125) sourceElement();
+				f.sourceEnd = pos;
+				// (the body's end: the function around it reads what follows)
+				fd = outer;
+				nextToken();
+				fd = f;
+				if (isLiveCode()) emitReturn(false);
+			}
 		}
 		fd = outer;
 		// (the token after the function was read in it: an identifier may be another word here)
@@ -2622,6 +2804,7 @@ class Parser extends Emitter {
 		// (a class is strict code)
 		var savedStrict = f.strict;
 		f.strict = true;
+		classDepth++;
 		nextToken();
 		var className:String = null;
 		if (tok == Tok.IDENT) {
@@ -2843,6 +3026,7 @@ class Parser extends Emitter {
 			emitOp(Op.set_class_name);
 			emitInt(f.lastOpcodePos + 1 - defineClassOffset);
 		}
+		classDepth--;
 		f.strict = savedStrict;
 	}
 }

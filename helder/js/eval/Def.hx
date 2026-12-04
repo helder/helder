@@ -304,6 +304,9 @@ class FunctionDef {
 	// (where the last line_num was emitted: a place right after it replaces it)
 	public var lastPosAt = -1;
 	public var url:String = null;
+	// (lazy pre-parse: >= 0 when body was skipped; lazyIdents holds free identifier names seen in body)
+	public var lazyBodyPos = -1;
+	public var lazyIdents:Array<String> = null;
 
 	public function new(parent:FunctionDef, isEval:Bool, isFuncExpr:Bool) {
 		this.parent = parent;
@@ -315,6 +318,37 @@ class FunctionDef {
 			strict = parent.strict;
 			if (parent.inWith > 0) inWith = 1;
 		}
+	}
+}
+
+// Deferred compilation metadata for a lazily skipped inner function body.
+// Freed (Code.lazy = null) as soon as the function is first invoked and compiled.
+class LazyFunc {
+	public var bodyPos:Int;
+	public var argNames:Array<String>;
+	public var funcType:Int;
+	public var isFuncExpr:Bool;
+	public var hasArgumentsBinding:Bool;
+	public var hasThisBinding:Bool;
+	public var newTargetAllowed:Bool;
+	public var superCallAllowed:Bool;
+	public var superAllowed:Bool;
+	public var argumentsAllowed:Bool;
+	public var hasUseStrict:Bool;
+	public var inModule:Bool;
+	public function new(bodyPos:Int, argNames:Array<String>, funcType:Int, isFuncExpr:Bool, hasArgumentsBinding:Bool, hasThisBinding:Bool, newTargetAllowed:Bool, superCallAllowed:Bool, superAllowed:Bool, argumentsAllowed:Bool, hasUseStrict:Bool, inModule:Bool) {
+		this.bodyPos = bodyPos;
+		this.argNames = argNames;
+		this.funcType = funcType;
+		this.isFuncExpr = isFuncExpr;
+		this.hasArgumentsBinding = hasArgumentsBinding;
+		this.hasThisBinding = hasThisBinding;
+		this.newTargetAllowed = newTargetAllowed;
+		this.superCallAllowed = superCallAllowed;
+		this.superAllowed = superAllowed;
+		this.argumentsAllowed = argumentsAllowed;
+		this.hasUseStrict = hasUseStrict;
+		this.inModule = inModule;
 	}
 }
 
@@ -357,6 +391,8 @@ class Code {
 	public var jitState = 0;
 	public var jitHits = 0;
 	public var jitEntry:Dynamic = null;
+	// Deferred compilation metadata; non-null iff code == null
+	public var lazy:Null<LazyFunc> = null;
 	public function new() {}
 
 	public function sourceText():Null<String>
