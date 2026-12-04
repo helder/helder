@@ -1327,13 +1327,14 @@ class CssStyles extends CssComputing {
 	static function viewportText(text:String):Bool {
 		var t = text.toLowerCase();
 		return t.indexOf("vw") >= 0 || t.indexOf("vh") >= 0 || t.indexOf("vi") >= 0 || t.indexOf("vb") >= 0 || t.indexOf("vmin") >= 0
-			|| t.indexOf("vmax") >= 0;
+			|| t.indexOf("vmax") >= 0 || t.indexOf("cq") >= 0;
 	}
 
 	static function viewportUnit(unit:String):Bool {
 		var u = unit.toLowerCase();
 		if (u.length > 2 && (u.charAt(0) == "s" || u.charAt(0) == "l" || u.charAt(0) == "d")) u = u.substr(1);
-		return u == "vw" || u == "vh" || u == "vi" || u == "vb" || u == "vmin" || u == "vmax";
+		return u == "vw" || u == "vh" || u == "vi" || u == "vb" || u == "vmin" || u == "vmax"
+			|| u == "cqw" || u == "cqh" || u == "cqi" || u == "cqb" || u == "cqmin" || u == "cqmax";
 	}
 
 	static function viewportTerms(terms:Array<CssTerm>):Bool {

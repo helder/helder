@@ -391,6 +391,15 @@ class Frames {
 		var el = proto("Element");
 		Events.handler(el, "onscrollend", "scrollend");
 		var animProto = iface("Animation", "EventTarget");
+		op(el, "getAnimations", 0, (t, _) -> {
+			self(t, Element);
+			return new JsArray(Builtins.ArrayProto);
+		});
+		var docProto = proto("Document");
+		if (docProto != null) op(docProto, "getAnimations", 0, (t, _) -> {
+			self(t, Document);
+			return new JsArray(Builtins.ArrayProto);
+		});
 		op(el, "animate", 1, (t, a) -> {
 			self(t, Element);
 			var readyP = makePromise();

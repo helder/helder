@@ -1379,6 +1379,7 @@ class ContentProcess {
 			);
 			helder.js.eval.Eval.install();
 			helder.js.eval.Modules.install();
+			helder.js.eval.Modules.defaultReferrer = () -> helder.js.dom.Dom.document != null ? helder.js.dom.Dom.document.url : null;
 			@:privateAccess helder.engine.dom.Document.pending = null;
 			initialGlobals = new Map();
 			var g = helder.js.dom.Dom.global;

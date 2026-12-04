@@ -520,7 +520,7 @@ class ComputedBoxStyle extends BoxStyle {
 			| (x == "auto" || x == "scroll" || y == "auto" || y == "scroll" ? BoxStyle.SCROLLS : 0) | (x == "hidden" || y == "hidden" ? BoxStyle.HIDDEN_OVERFLOW : 0)
 			| (moved ? BoxStyle.MOVED : 0) | (!anonymous && keyword("content-visibility") == "hidden" ? BoxStyle.CONTENT_HIDDEN : 0);
 		var stacks = positioned && rare.zIndex != null || opacity < 1 || keyword("transform") != "none" && terms("transform").length > 0
-			|| positionWord == "fixed" || containment.stacking;
+			|| positionWord == "fixed" || containment.stacking || keyword("isolation") == "isolate";
 		return t | (stacks ? BoxStyle.STACKS : 0);
 	}
 

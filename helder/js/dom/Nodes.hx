@@ -206,7 +206,7 @@ class Nodes {
 			return all.length > 0 ? wrap(all[0]) : null;
 		});
 		op(d, "elementsFromPoint", 2, (t, a) -> array([for (e in doc(t).host?.elementsAt(helder.js.Seed.numeric(a[0]), helder.js.Seed.numeric(a[1])) ?? []) wrap(e)]));
-		attr(d, "title", t -> doc(t).title);
+		attr(d, "title", t -> doc(t).title, (t, v) -> doc(t).title = str(v));
 		attr(d, "defaultView", t -> doc(t).defaultView == null ? null : Dom.global);
 		attr(d, "readyState", t -> "complete");
 		attr(d, "activeElement", t -> wrap(doc(t).activeElement));
@@ -599,6 +599,30 @@ class Nodes {
 		reflectBool(img, "isMap", "ismap");
 		reflectUint(img, "width", "width");
 		reflectUint(img, "height", "height");
+		attr(img, "naturalWidth", t -> {
+			var v = Std.parseInt(element(t).getAttribute("width") ?? "");
+			return int(v != null && v > 0 ? v : 0);
+		});
+		attr(img, "naturalHeight", t -> {
+			var v = Std.parseInt(element(t).getAttribute("height") ?? "");
+			return int(v != null && v > 0 ? v : 0);
+		});
+		attr(img, "complete", t -> {
+			element(t);
+			return true;
+		});
+		promiseOp(img, "decode", 0, (_, _) -> undef());
+		var origImgCtor = img.getOwn("constructor");
+		@:privateAccess Builtins.constructor("Image", 0, img, (_, a, nt) -> {
+			if (same(nt, undef())) return error("TypeError", "Failed to construct 'Image': Please use the 'new' operator.");
+			var d = Dom.document;
+			if (d == null) return error("TypeError", "No active document");
+			var el = d.createElement("img");
+			if (!absent(arg(a, 0))) el.setAttribute("width", Std.string(ulong(a[0])));
+			if (!absent(arg(a, 1))) el.setAttribute("height", Std.string(ulong(a[1])));
+			return wrap(el);
+		});
+		if (origImgCtor != null) img.setOwn("constructor", origImgCtor, Attr.HIDDEN);
 		var srcEl = proto("HTMLSourceElement");
 		for (k in ["src", "type", "srcset", "sizes", "media"]) reflect(srcEl, k);
 		reflectUint(srcEl, "width", "width");

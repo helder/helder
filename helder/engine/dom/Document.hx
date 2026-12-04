@@ -15,7 +15,7 @@ class Document extends Node {
 	public var documentElement(get, never):Null<Element>;
 	public var head(get, never):Null<Element>;
 	public var body(get, never):Null<Element>;
-	public var title(get, never):String;
+	public var title(get, set):String;
 	public var children(get, never):HTMLCollection;
 	public var firstElementChild(get, never):Null<Element>;
 	public var lastElementChild(get, never):Null<Element>;
@@ -285,6 +285,43 @@ class Document extends Node {
 			} else if (!space && start < 0) start = i;
 		}
 		return words.join(" ");
+	}
+
+	function set_title(value:String):String {
+		var root = documentElement;
+		if (root != null && root.ns == Element.SVG && root.localName == "svg") {
+			var title:Null<Element> = null;
+			var c = root.firstChild;
+			while (c != null) {
+				if (c.nodeType == Node.ELEMENT_NODE && (cast c : Element).ns == Element.SVG && (cast c : Element).localName == "title") {
+					title = cast c;
+					break;
+				}
+				c = c.nextSibling;
+			}
+			if (title == null) {
+				title = createElementNS("http://www.w3.org/2000/svg", "title");
+				root.insertBefore(title, root.firstChild);
+			}
+			title.textContent = value;
+			return value;
+		}
+		if (root != null && root.ns == Element.HTML) {
+			var title:Null<Element> = null;
+			var n = firstChild;
+			while (n != null && title == null) {
+				if (n.nodeType == Node.ELEMENT_NODE && (cast n : Element).isHTML(Tags.TITLE)) title = cast n;
+				n = Node.following(n, this);
+			}
+			if (title == null) {
+				var h = head;
+				if (h == null) return value;
+				title = createElement("title");
+				h.appendChild(title);
+			}
+			title.textContent = value;
+		}
+		return value;
 	}
 
 	function get_children():HTMLCollection

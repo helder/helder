@@ -82,11 +82,14 @@ class Modules {
 		}
 	}
 
+	public static var defaultReferrer:Null<Void->Null<String>> = null;
+
 	public static function install() {
 		Eval.install();
 		Run.dynamicImport = (spec, referrer) -> {
 			try {
-				var m = load(resolve(Seed.text(spec), referrer));
+				var base = (referrer != null && referrer != "" && referrer != "<anonymous>") ? referrer : (defaultReferrer != null ? defaultReferrer() : null);
+				var m = load(resolve(Seed.text(spec), base));
 				link(m);
 				var p = evaluate(m);
 				var ns = namespace(m);
