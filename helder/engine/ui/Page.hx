@@ -232,6 +232,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		if (w == width && h == height) return;
 		width = w;
 		height = h;
+		anchor = null;
 		recomposite = true;
 		// (the tree's places moved)
 		Page.accessEpoch++;
@@ -855,9 +856,9 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		var el = elementOf(h?.node);
 		hover(el, x, y);
 		fire(pressed ?? el, "move", x, y, 0, id, Mouse, pressure);
-		if (anchor != null) {
+		if (anchor != null && !unselectable(el)) {
 			var to = view.position(x + scrollX, y + scrollY);
-			if (to != null && (to.node != anchor.node || to.offset != anchor.offset)) {
+			if (to != null && !unselectable(elementOf(to.node)) && (to.node != anchor.node || to.offset != anchor.offset)) {
 				dragged = true;
 				setSelection(anchor, to);
 			}
@@ -866,8 +867,24 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	}
 
 	// the pointer out of the window
-	public function pointerLeave()
+	public function pointerLeave() {
+		anchor = null;
 		hover(null, pointerX, pointerY);
+	}
+
+	function unselectable(el:Null<Element>):Bool {
+		if (el == null || view.styles == null) return false;
+		var n:Null<Element> = el;
+		while (n != null) {
+			switch view.styles.keyword(n, helder.engine.css.CssProperty.UserSelect) {
+				case "none": return true;
+				case "text" | "all" | "contain": return false;
+				case _:
+			}
+			n = n.parentElement;
+		}
+		return false;
+	}
 
 	// (the element under the pointer and its ancestors hovered, the others not; the cursor its)
 	function hover(el:Null<Element>, x:Float, y:Float) {
@@ -958,7 +975,12 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 				requestFrame();
 				return true;
 			}
-			anchor = h != null && h.offset >= 0 ? {node: h.node, offset: h.offset} : view.position(x + scrollX, y + scrollY);
+			if (unselectable(el)) {
+				anchor = null;
+			} else {
+				var pos = h != null && h.offset >= 0 ? {node: h.node, offset: h.offset} : view.position(x + scrollX, y + scrollY);
+				anchor = pos != null && !unselectable(elementOf(pos.node)) ? pos : null;
+			}
 			dragged = false;
 			if (selection != null) setSelection(null, null);
 			focusOn(focusTarget(el), false);
@@ -1094,6 +1116,8 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		if (mods >= 0) this.mods = mods;
 		var t = target(elementOf(at(x, y)?.node));
 		if (t != null && !DomInput.fire(t, DomInput.wheelAt(x, y, deltaX, deltaY, this.mods))) return;
+		var c = t == null ? null : ReplacedContent.of(t);
+		if (c != null && c.wheel(x + scrollX, y + scrollY, deltaX, deltaY, eased, this.mods, phase, momentum)) return;
 		if (nativeScroll) return;
 		if ((elastic || kinetic) && (phase != 0 || momentum != 0) && !this.mods.has(Control)) {
 			trackpad.scroll(x, y, deltaX, deltaY, phase, momentum, time >= 0 ? time : Page.now());

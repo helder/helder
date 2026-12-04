@@ -116,7 +116,7 @@ class Renderer implements TextureCanvas {
 	final pages:Array<ImagePage> = [];
 	// other processes' textures by their handles (shared images: a preview
 	// host's frames), opened once, the last frame that drew each
-	final opened = new Map<String, {texture:Texture, frame:Int}>();
+	final opened = new Map<String, {texture:Texture, frame:Int, w:Int, h:Int}>();
 	final staleShared:Array<String> = [];
 	// the frames begun (begin)
 	public var frames(default, null) = 0;
@@ -1343,9 +1343,14 @@ class Renderer implements TextureCanvas {
 			img.drawn++;
 		}
 		var o = opened.get(img.shared);
+		if (o != null && o.texture != blank && (o.w != img.width || o.h != img.height)) {
+			device.destroyTexture(o.texture);
+			opened.remove(img.shared);
+			o = null;
+		}
 		if (o == null) {
 			// (not opened: blank, not tried again)
-			o = {texture: device.openShared(img.shared, img.width, img.height) ?? blank, frame: frames};
+			o = {texture: device.openShared(img.shared, img.width, img.height) ?? blank, frame: frames, w: img.width, h: img.height};
 			opened.set(img.shared, o);
 		}
 		o.frame = frames;

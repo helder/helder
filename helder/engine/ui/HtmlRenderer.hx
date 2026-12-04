@@ -56,6 +56,8 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 			case EConst(CString("innerHTML", _)): macro @:pos(at) helder.engine.ui.HtmlRenderer.setInner($el, $value);
 			case EConst(CString("textContent", _)): macro @:pos(at) helder.engine.ui.HtmlRenderer.setTextContent($el, $value);
 			case EConst(CString("style", _)): macro @:pos(at) helder.engine.ui.HtmlRenderer.setStyleNamed($el, "style", $value);
+			case EConst(CString("value", _)): macro @:pos(at) helder.engine.ui.HtmlRenderer.setValue($el, "value", $value);
+			case EConst(CString("checked", _)): macro @:pos(at) helder.engine.ui.HtmlRenderer.setChecked($el, "checked", $value);
 			case EConst(CString(_, _)): macro @:pos(at) helder.engine.ui.HtmlRenderer.setAttribute($el, $name, $value);
 			case _: macro @:pos(at) helder.engine.ui.HtmlRenderer.setNamed($el, $name, $value);
 		}
@@ -68,6 +70,8 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 			case EConst(CString("innerHTML", _)): macro @:pos(at) helder.engine.ui.HtmlRenderer.setInner;
 			case EConst(CString("textContent", _)): macro @:pos(at) helder.engine.ui.HtmlRenderer.setTextContent;
 			case EConst(CString("style", _)): macro @:pos(at) helder.engine.ui.HtmlRenderer.setStyleNamed;
+			case EConst(CString("value", _)): macro @:pos(at) helder.engine.ui.HtmlRenderer.setValue;
+			case EConst(CString("checked", _)): macro @:pos(at) helder.engine.ui.HtmlRenderer.setChecked;
 			case EConst(CString(_, _)): macro @:pos(at) helder.engine.ui.HtmlRenderer.setAttribute;
 			case _: macro @:pos(at) helder.engine.ui.HtmlRenderer.setNamed;
 		}
@@ -79,6 +83,8 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 			{name: "innerHTML", fn: "helder.engine.ui.HtmlRenderer.setInner"},
 			{name: "textContent", fn: "helder.engine.ui.HtmlRenderer.setTextContent"},
 			{name: "style", fn: "helder.engine.ui.HtmlRenderer.setStyleNamed"},
+			{name: "value", fn: "helder.engine.ui.HtmlRenderer.setValue"},
+			{name: "checked", fn: "helder.engine.ui.HtmlRenderer.setChecked"},
 			{name: "*", fn: "helder.engine.ui.HtmlRenderer.setAttribute", any: true}
 		];
 
@@ -97,8 +103,38 @@ class HtmlRenderer #if !macro implements helder.view.Renders<Node> #end {
 			case "textContent": setTextContent(el, value);
 			case "innerHTML": setInner(el, value);
 			case "style": setStyleNamed(el, name, value);
+			case "value": setValue(el, name, value);
+			case "checked": setChecked(el, name, value);
 			case _: setAttribute(el, name, value);
 		}
+
+	@:noCompletion public static function setValue(el:Node, name:String, value:Null<Dynamic>) {
+		if (Std.isOfType(el, helder.engine.dom.HTMLInputElement)) {
+			var input:helder.engine.dom.HTMLInputElement = cast el;
+			var s = value == null ? "" : Std.string(value);
+			if (input.value != s) input.value = s;
+		} else if (Std.isOfType(el, helder.engine.dom.HTMLTextAreaElement)) {
+			var area:helder.engine.dom.HTMLTextAreaElement = cast el;
+			var s = value == null ? "" : Std.string(value);
+			if (area.value != s) area.value = s;
+		} else if (Std.isOfType(el, helder.engine.dom.HTMLSelectElement)) {
+			var sel:helder.engine.dom.HTMLSelectElement = cast el;
+			var s = value == null ? "" : Std.string(value);
+			if (sel.value != s) sel.value = s;
+		} else {
+			setAttribute(el, name, value);
+		}
+	}
+
+	@:noCompletion public static function setChecked(el:Node, name:String, value:Null<Dynamic>) {
+		if (Std.isOfType(el, helder.engine.dom.HTMLInputElement)) {
+			var input:helder.engine.dom.HTMLInputElement = cast el;
+			var b = value == true || (value != null && value != false && value != "");
+			if (input.checked != b) input.checked = b;
+		} else {
+			setAttribute(el, name, value);
+		}
+	}
 
 	// (a style bound by name: one made when the program runs)
 	@:world.opens("a style made when the program runs")

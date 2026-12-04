@@ -42,6 +42,10 @@ abstract class ReplacedContent {
 
 	public function drag(x:Float, y:Float) {}
 
+	// a wheel or trackpad scroll at x, y (the document's): whether it took it
+	public function wheel(x:Float, y:Float, dx:Float, dy:Float, eased:Bool, mods:Int, phase:Int, momentum:Int):Bool
+		return false;
+
 	// its element focused or not
 	public function focus(on:Bool) {}
 

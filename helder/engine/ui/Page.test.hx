@@ -1219,6 +1219,63 @@ function tests() {
 			// (its thumb: none until it moves, then 60 of 360 seen, 20 at least, 30 of 300 down on its track from 2 of 56)
 			equals([thumb, c.thumbs.join(",")], ["", "5.6"]);
 		});
+
+		test("user-select: none prevents drag selection, and pointerLeave/resize clear stale selection anchor", () -> {
+			var page = new Page(300, 120, null, null, @:privateAccess HtmlOpen.cascade);
+			page.document.body.setAttribute("style", "margin:0;font-size:16px;line-height:20px");
+			page.document.body.innerHTML = '<div id="no" style="user-select:none"><span>no select here</span></div><div id="yes">selectable text</div>';
+			page.update();
+
+			// dragging inside user-select: none (even on a child span with auto) does not select
+			page.pointerDown(5, 10, 1);
+			page.pointerMove(100, 10);
+			equals(page.selection == null, true);
+			page.pointerUp(100, 10, 1);
+
+			// dragging inside selectable text selects
+			page.pointerDown(5, 30, 1);
+			page.pointerMove(100, 30);
+			equals(page.selection != null, true);
+			page.pointerUp(100, 30, 1);
+
+			// pointerLeave clears anchor so subsequent move does not start a stale selection
+			page.pointerDown(5, 30, 1);
+			page.pointerLeave();
+			page.pointerMove(100, 30);
+			equals(page.selection == null, true);
+			page.pointerUp(100, 30, 1);
+
+			// resize clears anchor so subsequent move does not start a stale selection
+			page.pointerDown(5, 30, 1);
+			page.resize(320, 120);
+			page.pointerMove(100, 30);
+			equals(page.selection == null, true);
+			page.pointerUp(100, 30, 1);
+		});
+
+		test("wheel forwards to ReplacedContent and stops page scroll when taken", () -> {
+			var page = new Page(200, 100, null, null, @:privateAccess HtmlOpen.cascade);
+			var doc = page.document;
+			doc.body.setAttribute("style", "margin:0");
+			var host = doc.createElement("div");
+			host.setAttribute("style", "width:100px;height:60px");
+			var tall = doc.createElement("div");
+			tall.setAttribute("style", "height:500px");
+			doc.body.append(host, tall);
+			var rc = new WheelStub(true);
+			helder.engine.ui.box.ReplacedContent.set(host, rc);
+			page.update();
+
+			// taken by ReplacedContent: receives document coords & deltas, viewport does not scroll
+			page.wheel(25, 30, 4, 40, true, 2, 1, 0);
+			equals([Std.string(rc.calls), Std.string(rc.lastX), Std.string(rc.lastY), Std.string(rc.lastDx), Std.string(rc.lastDy), Std.string(page.scrollY)],
+				["1", "25", "30", "4", "40", "0"]);
+
+			// not taken by ReplacedContent: falls through to viewport scroll
+			rc.take = false;
+			page.wheel(25, 30, 0, 50);
+			equals([Std.string(rc.calls), Std.string(page.scrollY)], ["2", "50"]);
+		});
 	});
 }
 
@@ -1270,4 +1327,27 @@ private class Reds implements helder.engine.ui.Canvas {
 
 	public function textShadow(p:helder.engine.ui.Paragraph, x:Float, y:Float, width:Float, align:helder.engine.ui.TextAlign, color:helder.core.Color, blur:Float,
 		?colors:Array<helder.core.Color>) {}
+}
+
+private class WheelStub extends helder.engine.ui.box.ReplacedContent {
+	public var take:Bool;
+	public var calls = 0;
+	public var lastX = 0.0;
+	public var lastY = 0.0;
+	public var lastDx = 0.0;
+	public var lastDy = 0.0;
+
+	public function new(take:Bool)
+		this.take = take;
+
+	public function paint(p:helder.engine.canvas.Painter, x:Float, y:Float, w:Float, h:Float) {}
+
+	override public function wheel(x:Float, y:Float, dx:Float, dy:Float, eased:Bool, mods:Int, phase:Int, momentum:Int):Bool {
+		calls++;
+		lastX = x;
+		lastY = y;
+		lastDx = dx;
+		lastDy = dy;
+		return take;
+	}
 }
