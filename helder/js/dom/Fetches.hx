@@ -29,6 +29,7 @@ import helder.web.fetch.Response;
 import helder.web.fetch.Response.ResponseInit;
 import helder.web.file.Blob;
 import helder.web.file.File;
+import helder.web.file.MimeType;
 import helder.web.xhr.FormData;
 
 private typedef HeadersIterState = {
@@ -279,11 +280,30 @@ class Fetches {
 		proto.setOwn("json", Builtins.native("json", 0, (t, _, _) -> run(t, (b, _) -> new Json(Request.decodeUtf8(b)).document())), 0);
 		proto.setOwn("blob", Builtins.native("blob", 0, (t, _, _) -> run(t, (b, h) -> {
 			var mime = BodyCodec.extractMimeType(h);
-			return wrap(Blob.fromBytes(b, mime != null ? mime.serialize() : "", false, false));
+			return wrap(Blob.fromBytes(b, mime != null ? MimeType.asciiLower(mime.serialize()) : "", false, false));
 		})), 0);
 		proto.setOwn("formData", Builtins.native("formData", 0, (t, _, _) -> run(t, (b, h) -> {
 			return wrap(BodyCodec.parseFormData(b, h));
 		})), 0);
+		proto.setOwn("textStream", Builtins.native("textStream", 0, (t, _, _) -> {
+			if (!Std.isOfType(t, JsDom) || !Std.isOfType((t : JsDom).target, cls))
+				return error("TypeError", "Illegal invocation");
+			var target:T = cast (t : JsDom).target;
+			if (isUsed(target))
+				return error("TypeError", "Body has already been consumed");
+			var stream = ensureStream(target);
+			if (Builtins.globals.get("TextDecoderStream") == null) Builtins.installStreams();
+			if (stream == null)
+				return Streams.createBytesStream(Bytes.alloc(0), null);
+			if (Streams.isUnusable(stream))
+				return error("TypeError", "Body has already been used or is locked");
+			var tdsCtor = Builtins.globals.get("TextDecoderStream");
+			var tds = construct(tdsCtor, [], tdsCtor);
+			var pipeThrough = getNamed(stream, "pipeThrough");
+			var result = call(pipeThrough, stream, [tds]);
+			markUsed(target);
+			return result;
+		}), 0);
 	}
 
 	// Upgrades Xhrs's FormData prototype so FormData accepts helder.web.file.Blob / File
@@ -523,6 +543,11 @@ class Fetches {
 				hasAny = true;
 				init.duplex = str(dup);
 			}
+			var prio = member(d, "priority");
+			if (!absent(prio)) {
+				hasAny = true;
+				init.priority = str(prio);
+			}
 			var sig = member(d, "signal");
 			if (!absent(sig)) {
 				hasAny = true;
@@ -568,16 +593,14 @@ class Fetches {
 					return error("TypeError", "Cannot construct a Request with a Request object that has already been used.");
 				result = Request.from(inReq, init);
 				if (!overridesBody && inReq.bodyStream != null) {
-					result.bodyStream = Streams.proxyStream(inReq.bodyStream);
-					inReq.markBodyUsed();
+					transferRequestStream(inReq, result);
 				}
 			} else {
 				result = new Request(usv(input), init);
 			}
 			if (streamBody != null) {
 				if (reqInitSource != null && reqInitSource.bodyStream == streamBody) {
-					result.bodyStream = Streams.proxyStream(streamBody);
-					reqInitSource.markBodyUsed();
+					transferRequestStream(reqInitSource, result);
 				} else {
 					result.bodyStream = streamBody;
 				}
@@ -592,12 +615,22 @@ class Fetches {
 				return error("TypeError", "Cannot construct a Request with a Request object that has already been used.");
 			var result = Request.from(inReq, init);
 			if (inReq.bodyStream != null) {
-				result.bodyStream = Streams.proxyStream(inReq.bodyStream);
-				inReq.markBodyUsed();
+				transferRequestStream(inReq, result);
 			}
 			return result;
 		}
 		return new Request(usv(input), init);
+	}
+
+	static function transferRequestStream(src:Request, dst:Request):Void {
+		if (src.sourceBytes != null) {
+			var copy = Request.copyBytes(src.sourceBytes);
+			Streams.proxyStream(src.bodyStream);
+			dst.setResolvedBody(copy);
+		} else {
+			dst.bodyStream = Streams.proxyStream(src.bodyStream);
+		}
+		src.markBodyUsed();
 	}
 
 	static function makeDependentSignal(sig:Null<Abortable>):Null<Abortable> {
@@ -644,7 +677,7 @@ class Fetches {
 	static function extractBody(v:Dynamic):{bytes:Bytes, contentType:Null<String>} {
 		var blob = Files.extractBlob(v);
 		if (blob != null) {
-			return {bytes: blob.copyBytes(), contentType: blob.type != "" ? blob.type : null};
+			return {bytes: blob.copyBytes(), contentType: blob.type != "" ? MimeType.asciiLower(blob.type) : null};
 		}
 		if (Std.isOfType(v, JsDom) && Std.isOfType((v : JsDom).target, FormData)) {
 			var fd:FormData = cast (v : JsDom).target;
@@ -677,7 +710,7 @@ class Fetches {
 			var rb = Globals.realmBaseUrl();
 			if (rb != null) return rb;
 		}
-		var docUrl = Dom.document != null ? Dom.document.url : null;
+		var docUrl = Dom.document != null ? Dom.document.baseUrl() : null;
 		if (docUrl != null && docUrl != "" && docUrl != "about:blank") return docUrl;
 		var g = Builtins.globals.get("globalThis");
 		if (g != null) {

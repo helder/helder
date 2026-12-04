@@ -125,6 +125,8 @@ class Fetch {
 			var sendHeaders = headers.clone(None);
 			if (!sendHeaders.has("accept")) sendHeaders.appendUnchecked("Accept", "*/*");
 			if (!sendHeaders.has("accept-language")) sendHeaders.appendUnchecked("Accept-Language", "*");
+			if (sendHeaders.has("range") && !sendHeaders.has("accept-encoding"))
+				sendHeaders.setUnchecked("Accept-Encoding", "identity");
 			var userAgent = sendHeaders.get("user-agent");
 			if (userAgent == null) {
 				userAgent = "Mozilla/5.0 (helder)";
@@ -166,6 +168,10 @@ class Fetch {
 			} catch (e:Exception) {
 				throw FetchError.typeError('fetch failed: ${e.message}');
 			}
+
+			// Ignore/reject raw 1xx interim responses (except 101 Switching Protocols) when no final response follows.
+			if (reply.status >= 100 && reply.status < 200 && reply.status != 101)
+				throw FetchError.typeError('Unexpected interim response status: ${reply.status}');
 
 			// Reject responses containing NUL bytes in header values.
 			for (pair in reply.headerList) {
@@ -544,9 +550,9 @@ class Fetch {
 		var seen = new Map<String, Bool>();
 		var potentiallyUnsafe:Array<String> = [];
 		var safelistTotal = 0;
-		for (pair in headers.wirePairs()) {
+		for (pair in headers.rawPairs()) {
 			var lower = MimeType.asciiLower(pair[0]);
-			if (Headers.isNoCorsSafelistedRequestHeader(lower, pair[1])) {
+			if (Headers.isCorsSafelistedRequestHeader(lower, pair[1])) {
 				potentiallyUnsafe.push(lower);
 				safelistTotal += pair[1].length;
 			} else if (!seen.exists(lower)) {
@@ -568,9 +574,9 @@ class Fetch {
 
 	@:noCompletion public static function exceedsCorsSafelistValueLimit(headers:Headers):Bool {
 		var total = 0;
-		for (pair in headers.wirePairs()) {
+		for (pair in headers.rawPairs()) {
 			var lower = MimeType.asciiLower(pair[0]);
-			if (Headers.isNoCorsSafelistedRequestHeader(lower, pair[1])) {
+			if (Headers.isCorsSafelistedRequestHeader(lower, pair[1])) {
 				total += pair[1].length;
 				if (total > 1024) return true;
 			}

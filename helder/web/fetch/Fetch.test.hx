@@ -405,5 +405,36 @@ function tests() {
 			});
 			equals(resOut, "|hello blob|Hello");
 		});
+
+		test("Request duplex/priority and CORS safelist Range + 1024-byte uncombined limit", () -> {
+			var r = new Request("http://example.com/", {priority: "high"});
+			equals(r.duplex, "half");
+			var badPriority = false;
+			try new Request("http://example.com/", {priority: "urgent"}) catch (e:FetchError) badPriority = e.kind == Type;
+			assert(badPriority);
+
+			assert(Headers.isSimpleRangeHeaderValue("bytes=0-10"));
+			assert(Headers.isSimpleRangeHeaderValue("bytes=0-"));
+			assert(!Headers.isSimpleRangeHeaderValue("bytes=10-9"));
+			assert(!Headers.isSimpleRangeHeaderValue("bytes=-10"));
+			assert(!Headers.isSimpleRangeHeaderValue("items=0-10"));
+
+			var rangeH = new Headers([["Range", "bytes=0-10"]]);
+			equals(Fetch.collectCorsUnsafeHeaderNames(rangeH).length, 0);
+
+			var badRangeH = new Headers([["Range", "bytes=10-9"]]);
+			equals(Fetch.collectCorsUnsafeHeaderNames(badRangeH).join(","), "range");
+
+			// 8 x 128-byte Accept entries = 1024 bytes total -> safelisted (no preflight)
+			var chunk = StringTools.lpad("", "a", 128);
+			var ok1024 = new Headers();
+			for (_ in 0...8)
+				ok1024.append("Accept", chunk);
+			equals(Fetch.collectCorsUnsafeHeaderNames(ok1024).length, 0);
+
+			// 1025 bytes -> triggers preflight for "accept"
+			ok1024.append("Accept", "a");
+			equals(Fetch.collectCorsUnsafeHeaderNames(ok1024).join(","), "accept");
+		});
 	});
 }

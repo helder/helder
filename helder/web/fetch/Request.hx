@@ -8,6 +8,7 @@ import helder.web.encoding.TextDecoder;
 import helder.web.fetch.Abortable.FetchError;
 import helder.web.fetch.Headers.HeadersGuard;
 import helder.web.file.Blob;
+import helder.web.file.MimeType;
 import helder.web.file.ObjectUrl;
 import helder.web.xhr.FormData;
 
@@ -30,6 +31,7 @@ typedef RequestInit = {
 	?integrity:String,
 	?keepalive:Bool,
 	?duplex:String,
+	?priority:String,
 	?signal:Null<Abortable>,
 	?clearSignal:Bool,
 	?clearBody:Bool,
@@ -63,6 +65,7 @@ class Request {
 	public var keepalive(default, null):Bool = false;
 	public var isReloadNavigation(default, null):Bool = false;
 	public var isHistoryNavigation(default, null):Bool = false;
+	public var duplex(default, null):String = "half";
 	public var signal(default, null):Null<Abortable>;
 	public var bodyUsed(default, null):Bool = false;
 
@@ -70,6 +73,7 @@ class Request {
 	@:noCompletion var signalFactory:Null<(Null<Abortable>) -> Null<Abortable>>;
 	@:noCompletion public var ca(default, null):Null<String>;
 	@:noCompletion public var blobEntry(default, null):Null<Blob> = null;
+	@:noCompletion public var sourceBytes:Null<Bytes> = null;
 	@:noCompletion var data:Null<Bytes>;
 
 	public function new(input:String, ?init:RequestInit) {
@@ -91,6 +95,7 @@ class Request {
 		var keepalive = init?.keepalive ?? false;
 		if (init?.duplex != null && init.duplex != "half")
 			throw FetchError.typeError('Invalid duplex value: "${init.duplex}"');
+		if (init?.priority != null) validatePriority(init.priority);
 
 		var method = normalizeMethod(init?.method ?? "GET");
 		if (mode == "no-cors" && !isCorsSafelistedMethod(method))
@@ -132,7 +137,9 @@ class Request {
 		this.signalFactory = sigFactory;
 		this.ca = init?.ca;
 		this.blobEntry = parsed.scheme == "blob" ? ObjectUrl.resolve(parsed.href(true)) : null;
+		this.duplex = "half";
 		this.data = data;
+		this.sourceBytes = data;
 		this.bodyStream = null;
 		this.hasBodyFlag = data != null || hasStream;
 	}
@@ -157,6 +164,7 @@ class Request {
 		var keepalive = init?.keepalive ?? (nonEmpty ? false : input.keepalive);
 		if (init?.duplex != null && init.duplex != "half")
 			throw FetchError.typeError('Invalid duplex value: "${init.duplex}"');
+		if (init?.priority != null) validatePriority(init.priority);
 
 		var method = normalizeMethod(init?.method ?? input.method);
 		if (mode == "no-cors" && !isCorsSafelistedMethod(method))
@@ -248,7 +256,9 @@ class Request {
 		r.signalFactory = signalFactory;
 		r.ca = ca;
 		r.blobEntry = blobEntry;
+		r.duplex = "half";
 		r.data = data;
+		r.sourceBytes = data;
 		r.bodyStream = null;
 		r.hasBodyFlag = data != null;
 		r.bodyUsed = false;
@@ -286,7 +296,7 @@ class Request {
 		if (bodyUsed) return Task.rejected(FetchError.typeError("Body has already been consumed"));
 		var b = consumeBytes();
 		var mime = BodyCodec.extractMimeType(headers);
-		return Task.resolved(Blob.fromBytes(b, mime != null ? mime.serialize() : "", false));
+		return Task.resolved(Blob.fromBytes(b, mime != null ? MimeType.asciiLower(mime.serialize()) : "", false));
 	}
 
 	public function formData():Task<FormData> {
@@ -318,6 +328,7 @@ class Request {
 		bodyUsed = true;
 		var out = copyBytes(data);
 		data = null;
+		sourceBytes = null;
 		return out;
 	}
 
@@ -329,12 +340,14 @@ class Request {
 
 	@:noCompletion public function setResolvedBody(b:Bytes):Void {
 		data = b;
+		sourceBytes = b;
 		bodyStream = null;
 		hasBodyFlag = true;
 	}
 
 	@:noCompletion public function markBodyUsed():Void {
 		bodyUsed = true;
+		sourceBytes = null;
 	}
 
 	@:noCompletion public function peekBody():Null<Bytes>
@@ -384,6 +397,13 @@ class Request {
 		}
 	}
 
+	static function validatePriority(priority:String):String {
+		return switch priority {
+			case "high" | "low" | "auto": priority;
+			case _: throw FetchError.typeError('Invalid request priority: "$priority"');
+		}
+	}
+
 	static function validateReferrerPolicy(policy:String):String {
 		return switch policy {
 			case "" | "no-referrer" | "no-referrer-when-downgrade" | "same-origin" | "origin" | "strict-origin" | "origin-when-cross-origin" |
@@ -409,8 +429,8 @@ class Request {
 		if (init.isNonEmpty == true) return true;
 		return init.method != null || init.headers != null || init.headerMap != null || init.headerPairs != null || init.body != null || init.text != null
 			|| init.referrer != null || init.referrerPolicy != null || init.mode != null || init.credentials != null || init.cache != null
-			|| init.redirect != null || init.integrity != null || init.keepalive != null || init.duplex != null || init.signal != null
-			|| init.clearSignal == true || init.clearBody == true || init.hasStreamBody == true;
+			|| init.redirect != null || init.integrity != null || init.keepalive != null || init.duplex != null || init.priority != null
+			|| init.signal != null || init.clearSignal == true || init.clearBody == true || init.hasStreamBody == true;
 	}
 
 	static function buildHeaders(init:Null<RequestInit>, guard:HeadersGuard):Headers {

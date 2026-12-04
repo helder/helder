@@ -22,6 +22,7 @@ import helder.js.Values;
 import helder.js.dom.Bind.*;
 import helder.js.dom.Bind.JsDom;
 import helder.web.fetch.Request;
+import helder.web.file.MimeType;
 import helder.web.xhr.FormData;
 import helder.web.xhr.ProgressEvent;
 import helder.web.xhr.XMLHttpRequest;
@@ -78,7 +79,7 @@ class Xhrs {
 		});
 
 		XMLHttpRequest.resolveBaseUrl = () -> {
-			var docUrl = Dom.document != null ? Dom.document.url : null;
+			var docUrl = Dom.document != null ? Dom.document.baseUrl() : null;
 			if (docUrl != null && docUrl != "" && docUrl != "about:blank") return docUrl;
 			var g = Builtins.globals.get("globalThis");
 			if (g != null) {
@@ -183,7 +184,9 @@ class Xhrs {
 			return undef();
 		});
 		op(xp, "setRequestHeader", 2, (t, a) -> {
-			self(t, XMLHttpRequest).setRequestHeader(str(a[0]), str(a[1]));
+			var name = str(a[0]);
+			var value = normalizeHeaderValue(str(a[1]));
+			self(t, XMLHttpRequest).setRequestHeader(name, value);
 			return undef();
 		});
 		op(xp, "overrideMimeType", 1, (t, a) -> {
@@ -364,7 +367,7 @@ class Xhrs {
 			if (tag == "button") {
 				if (el != submitter) continue;
 				var name = el.getAttribute("name");
-				if (name != null && name != "") fd.append(name, el.getAttribute("value") ?? "");
+				if (name != null && name != "") fd.append(usv(name), usv(el.getAttribute("value") ?? ""));
 				continue;
 			}
 			if (Std.isOfType(el, HTMLInputElement)) {
@@ -372,7 +375,7 @@ class Xhrs {
 				var t = inp.type;
 				if (t == "image") {
 					if (el != submitter) continue;
-					var name = el.getAttribute("name") ?? "";
+					var name = usv(el.getAttribute("name") ?? "");
 					var xName = name == "" ? "x" : name + ".x";
 					var yName = name == "" ? "y" : name + ".y";
 					fd.append(xName, "0");
@@ -385,30 +388,36 @@ class Xhrs {
 				if ((t == "checkbox" || t == "radio") && !inp.checked) continue;
 				var name = el.getAttribute("name");
 				if (name == null || name == "") continue;
+				var uName = usv(name);
 				if (t == "checkbox" || t == "radio") {
 					var val = el.getAttribute("value");
-					fd.append(name, val != null ? val : "on");
+					fd.append(uName, usv(val != null ? val : "on"));
 				} else if (t == "file") {
-					fd.appendBytes(name, Bytes.alloc(0), "", "application/octet-stream");
+					fd.appendBytes(uName, Bytes.alloc(0), "", "application/octet-stream");
 				} else {
-					fd.append(name, inp.value);
+					fd.append(uName, usv(inp.value));
 				}
+				var dirname = el.getAttribute("dirname");
+				if (dirname != null && dirname != "") fd.append(usv(dirname), elementDirectionality(el));
 				continue;
 			}
 			if (Std.isOfType(el, HTMLTextAreaElement)) {
 				var ta:HTMLTextAreaElement = cast el;
 				var name = el.getAttribute("name");
 				if (name == null || name == "") continue;
-				fd.append(name, ta.value);
+				fd.append(usv(name), usv(ta.value));
+				var dirname = el.getAttribute("dirname");
+				if (dirname != null && dirname != "") fd.append(usv(dirname), elementDirectionality(el));
 				continue;
 			}
 			if (Std.isOfType(el, HTMLSelectElement)) {
 				var sel:HTMLSelectElement = cast el;
 				var name = el.getAttribute("name");
 				if (name == null || name == "") continue;
+				var uName = usv(name);
 				for (opt in sel.options) {
 					if (opt.selected && !isOptionDisabled(opt))
-						fd.append(name, opt.value);
+						fd.append(uName, usv(opt.value));
 				}
 			}
 		}
@@ -453,6 +462,37 @@ class Xhrs {
 		var p = opt.parentElement;
 		return p != null && p.ns == Element.HTML && p.localName == "optgroup" && p.hasAttribute("disabled");
 	}
+
+	static function elementDirectionality(el:Element):String {
+		var cur:Null<Element> = el;
+		while (cur != null) {
+			var dir = cur.getAttribute("dir");
+			if (dir != null) {
+				var lower = MimeType.asciiLower(dir);
+				if (lower == "rtl") return "rtl";
+				if (lower == "ltr") return "ltr";
+			}
+			cur = cur.parentElement;
+		}
+		return "ltr";
+	}
+
+	static function normalizeHeaderValue(value:String):String {
+		var len = value.length;
+		for (i in 0...len) {
+			if (StringTools.fastCodeAt(value, i) > 0xFF) return value;
+		}
+		var start = 0;
+		var end = len;
+		while (start < end && isHttpWhitespace(StringTools.fastCodeAt(value, start)))
+			start++;
+		while (end > start && isHttpWhitespace(StringTools.fastCodeAt(value, end - 1)))
+			end--;
+		return start == 0 && end == len ? value : value.substr(start, end - start);
+	}
+
+	static inline function isHttpWhitespace(c:Int):Bool
+		return c == 0x09 || c == 0x0A || c == 0x0D || c == 0x20;
 
 	static function readResponse(x:XMLHttpRequest):Dynamic {
 		var rt = x.responseType;
@@ -551,6 +591,9 @@ class Xhrs {
 		return null;
 	}
 
+	static inline function usv(s:String):String
+		return (Strings.wellFormed(s, false) : String);
+
 	static function encodeUsvBytes(s:String):Bytes
 		return Bytes.ofString((Strings.wellFormed(s, false) : String));
 
@@ -570,7 +613,7 @@ class Xhrs {
 		}
 		var blob = extractBlob(v);
 		if (blob != null)
-			return {bytes: blob.bytes, contentType: blob.type != "" ? blob.type : null, isString: false};
+			return {bytes: blob.bytes, contentType: blob.type != "" ? MimeType.asciiLower(blob.type) : null, isString: false};
 		var b = TypedArrays.bytesOf(v);
 		if (b != null) return {bytes: b, contentType: null, isString: false};
 		if (isObject(v) && getNamed(v, Symbols.toStringTag) == "URLSearchParams")

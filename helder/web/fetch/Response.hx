@@ -6,6 +6,7 @@ import helder.core.async.Task;
 import helder.core.url.Url;
 import helder.web.fetch.Abortable.FetchError;
 import helder.web.file.Blob;
+import helder.web.file.MimeType;
 import helder.web.xhr.FormData;
 
 // Options for constructing a Response.
@@ -152,7 +153,7 @@ class Response {
 		if (abortSignal != null && abortSignal.aborted) return Task.rejected(FetchError.abort(abortSignal.reason));
 		var b = consumeBytes();
 		var mime = BodyCodec.extractMimeType(headers);
-		return Task.resolved(Blob.fromBytes(b, mime != null ? mime.serialize() : "", false));
+		return Task.resolved(Blob.fromBytes(b, mime != null ? MimeType.asciiLower(mime.serialize()) : "", false));
 	}
 
 	public function formData():Task<FormData> {

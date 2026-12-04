@@ -339,6 +339,38 @@ class Headers {
 	@:noCompletion public static inline function isNoCorsSafelistedName(lowerName:String):Bool
 		return lowerName == "accept" || lowerName == "accept-language" || lowerName == "content-language" || lowerName == "content-type";
 
+	// WHATWG Fetch §2.2.4: CORS-safelisted request-header (including simple Range).
+	@:noCompletion public static function isCorsSafelistedRequestHeader(lowerName:String, value:String):Bool {
+		if (lowerName == "range") return isSimpleRangeHeaderValue(value);
+		return isNoCorsSafelistedRequestHeader(lowerName, value);
+	}
+
+	// WHATWG Fetch §2.2.4: simple range header value ("bytes=<digits>-<digits>" with start <= end, or "bytes=<digits>-").
+	@:noCompletion public static function isSimpleRangeHeaderValue(value:String):Bool {
+		if (value == null || value.length > 128 || !StringTools.startsWith(value, "bytes=")) return false;
+		var i = 6;
+		var len = value.length;
+		var startDigits = i;
+		while (i < len) {
+			var c = StringTools.fastCodeAt(value, i);
+			if (c >= '0'.code && c <= '9'.code) i++ else break;
+		}
+		if (i == startDigits || i >= len || StringTools.fastCodeAt(value, i) != '-'.code) return false;
+		var startStr = value.substr(startDigits, i - startDigits);
+		i++; // skip '-'
+		if (i == len) return true;
+		var endDigits = i;
+		while (i < len) {
+			var c = StringTools.fastCodeAt(value, i);
+			if (c >= '0'.code && c <= '9'.code) i++ else return false;
+		}
+		if (i == endDigits) return false;
+		var endStr = value.substr(endDigits, i - endDigits);
+		var startNum = Std.parseFloat(startStr);
+		var endNum = Std.parseFloat(endStr);
+		return !Math.isNaN(startNum) && !Math.isNaN(endNum) && startNum <= endNum;
+	}
+
 	// WHATWG Fetch §2.2.4: CORS-safelisted request-header (subset used by no-CORS).
 	@:noCompletion public static function isNoCorsSafelistedRequestHeader(lowerName:String, value:String):Bool {
 		if (!isNoCorsSafelistedName(lowerName)) return false;
