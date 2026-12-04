@@ -89,7 +89,7 @@ class MutationObserver {
 			throw new DOMException("The options object may only set 'characterDataOldValue' to true when 'characterData' is true or not present.", "TypeError");
 		var list:Array<Registered> = cast(target.registered ?? (target.registered = []));
 		for (r in list)
-			if (r.observer == this) {
+			if (r.observer == this && r.source == null) {
 				for (n in nodes) if (n.registered != null) for (t in (cast n.registered : Array<Registered>).copy()) if (t.source == r) n.registered.remove(t);
 				r.options = o;
 				return;
@@ -114,11 +114,24 @@ class MutationObserver {
 	// delivers every observer's records, then each signalled slot's slotchange (the spec's "notify mutation observers")
 	public static function notify() {
 		queued = false;
-		var all = pending, slots = signals;
+		var all = live.copy(), slots = signals;
 		pending = [];
 		signals = [];
 		for (mo in all) {
-			for (n in mo.nodes) if (n.registered != null) n.registered = (cast n.registered : Array<Registered>).filter(r -> r.source == null || r.observer != mo);
+			var kept:Array<Node> = [];
+			for (n in mo.nodes) {
+				var still = false;
+				if (n.registered != null) {
+					var list = (cast n.registered : Array<Registered>).filter(r -> r.source == null || r.observer != mo);
+					n.registered = list;
+					for (r in list) if (r.observer == mo) {
+						still = true;
+						break;
+					}
+				}
+				if (still && kept.indexOf(n) < 0) kept.push(n);
+			}
+			mo.nodes = kept;
 			var r = mo.takeRecords();
 			if (r.length > 0) mo.callback(r, mo);
 		}
@@ -179,15 +192,21 @@ class MutationObserver {
 
 	// (a node leaving parent: its parent's subtree observers kept on it, transient)
 	static function leaving(parent:Node, node:Node) {
+		var added = false;
 		var at:Null<Node> = parent;
 		while (at != null) {
 			if (at.registered != null) for (r in (cast at.registered : Array<Registered>))
 				if (r.options.subtree == true) {
 					var list = node.registered ?? (node.registered = []);
-					list.push(new Registered(r.observer, r.options, r));
+					list.push(new Registered(r.observer, r.options, r.source ?? r));
 					r.observer.nodes.push(node);
+					added = true;
 				}
 			at = at.parentNode;
+		}
+		if (added && !queued && schedule != null) {
+			queued = true;
+			schedule(notify);
 		}
 	}
 

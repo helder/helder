@@ -499,6 +499,132 @@ function tests() {
 			assert(ms < 1000, '${Math.round(ms)} ms for ${html.length} characters');
 		}, {cases: 100, seconds: 5, limit: 10, memory: 256}));
 	});
+	describe("conformance fixes", () -> {
+		test("ProcessingInstruction XML Name/Char validation and pseudo-attributes", () -> {
+			var doc = new Document();
+			var pi = doc.createProcessingInstruction("xml-stylesheet", 'href="a.css" type="text/css"');
+			equals(pi.getAttribute("href"), "a.css");
+			equals(pi.getAttribute("type"), "text/css");
+			equals(pi.getAttributeNames().join(","), "href,type");
+			pi.setAttribute("title", "Main &amp; Co");
+			equals(pi.getAttribute("title"), "Main &amp; Co");
+			equals(Names.isXmlName("foo-bar_1.2"), true);
+			equals(Names.isXmlName("1bad"), false);
+			equals(Names.isXmlChars("ok\t\n\r"), true);
+			equals(Names.isXmlChars(String.fromCharCode(0x0B)), false);
+			// duplicate pseudo-attributes reject parsing
+			var dup = doc.createProcessingInstruction("t", 'a="1" a="2"');
+			equals(dup.hasAttributes(), false);
+			// invalid numeric character reference rejects parsing
+			var badRef = doc.createProcessingInstruction("t", 'a="&#x0;"');
+			equals(badRef.hasAttributes(), false);
+			// valid character reference decodes
+			var goodRef = doc.createProcessingInstruction("t", 'a="&#65;&#x42;"');
+			equals(goodRef.getAttribute("a"), "AB");
+		});
+		test("CharacterData.substringData handles overflow counts", () -> {
+			var doc = new Document();
+			var t = doc.createTextNode("abcdef");
+			equals(t.substringData(2, 100), "cdef");
+			equals(t.substringData(2, 0), "");
+			equals(t.substringData(6, 0), "");
+		});
+		test("DOMTokenList.replace checks SyntaxError before InvalidCharacterError", () -> {
+			var doc = new Document();
+			var el = doc.createElement("div");
+			el.className = "a b";
+			var err = try {
+				el.classList.replace("a b", "");
+				"none";
+			} catch (e:DOMException) e.name;
+			equals(err, "SyntaxError");
+			equals(el.classList.replace("a", "c"), true);
+			equals(el.className, "c b");
+		});
+		test("Range migrates between documents on node adoption", () -> {
+			var doc1 = new Document();
+			var doc2 = new Document();
+			var div = doc1.createElement("div");
+			div.appendChild(doc1.createTextNode("hello"));
+			var r = doc1.createRange();
+			r.setStart(div.firstChild, 1);
+			r.setEnd(div.firstChild, 4);
+			doc2.adoptNode(div);
+			// modifying the adopted text node updates the live range in doc2
+			(cast div.firstChild : CharacterData).deleteData(0, 2);
+			equals(r.startOffset, 0);
+			equals(r.endOffset, 2);
+		});
+		test("NodeIterator retargets when filter removes candidate", () -> {
+			var doc = Dom.parse("<div><p id=a></p><p id=b></p><p id=c></p></div>");
+			var root = doc.body.firstElementChild;
+			var it = doc.createNodeIterator(root, NodeFilter.SHOW_ELEMENT, n -> {
+				if (n.nodeType == Node.ELEMENT_NODE && (cast n : Element).id == "b") {
+					n.parentNode.removeChild(n);
+					return NodeFilter.FILTER_REJECT;
+				}
+				return NodeFilter.FILTER_ACCEPT;
+			});
+			var seen = [];
+			var cur = it.nextNode();
+			while (cur != null) {
+				seen.push((cast cur : Element).id);
+				cur = it.nextNode();
+			}
+			equals(seen.join(","), ",a,c");
+		});
+		test("MutationObserver transient observers track detached subtrees until notify", () -> {
+			var doc = Dom.parse("<div id=r><p id=a><span id=b></span></p></div>");
+			var r = doc.getElementById("r");
+			var a = doc.getElementById("a");
+			var b = doc.getElementById("b");
+			var got:Array<String> = [];
+			var mo = new MutationObserver((recs, _) -> {
+				for (rec in recs) got.push(rec.type + ":" + (cast rec.target : Element).id);
+			});
+			mo.observe(r, {childList: true, attributes: true, subtree: true});
+			r.removeChild(a);
+			b.setAttribute("x", "1");
+			MutationObserver.notify();
+			equals(got.join(","), "childList:r,attributes:b");
+			// After notify, transient observer is cleaned up
+			got = [];
+			b.setAttribute("x", "2");
+			MutationObserver.notify();
+			equals(got.length, 0);
+		});
+		test("AbortSignal.abort preserves explicit null reason", () -> {
+			var sNull = AbortSignal.abort(null, false);
+			equals(sNull.aborted, true);
+			equals(sNull.reason, null);
+			var sDef = AbortSignal.abort(null, true);
+			equals(sDef.aborted, true);
+			equals(sDef.reason != null, true);
+		});
+		test("Document.getElementsByName, adoptNode ShadowRoot rejection, cloneNode URL", () -> {
+			var doc = Dom.parse('<input name="x"><div name="x"></div><span name="y"></span>');
+			doc.url = "https://example.test/page";
+			var list = doc.getElementsByName("x");
+			equals(list.length, 2);
+			var host = doc.createElement("div");
+			var sr = host.attachShadow({mode: "open"});
+			var err = try {
+				doc.adoptNode(sr);
+				"none";
+			} catch (e:DOMException) e.name;
+			equals(err, "HierarchyRequestError");
+			var cloned:Document = cast doc.cloneNode(false);
+			equals(cloned.url, "https://example.test/page");
+		});
+		test("XPath string(), round(), and substring() edge cases", () -> {
+			var doc = Dom.parse("<div>text</div>");
+			equals(XPath.str(XPath.parse("round(-0.5)").evaluate(doc)), "0");
+			equals(XPath.str(XPath.parse("round(-1.5)").evaluate(doc)), "-1");
+			equals(XPath.str(XPath.parse("substring('abc', 1, 0 div 0)").evaluate(doc)), "");
+			equals(XPath.str(XPath.parse("substring('abc', -1 div 0, 1 div 0)").evaluate(doc)), "");
+			equals(XPath.str(XPath.parse("substring('abc', 0, 3)").evaluate(doc)), "ab");
+		});
+	});
 }
 
 // the tree as text: each node's kind, name and data, its attributes, by depth

@@ -109,6 +109,7 @@ class DOMTokenList {
 	}
 
 	public function replace(token:String, newToken:String):Bool {
+		if (token == "" || newToken == "") throw new DOMException("an empty token", "SyntaxError");
 		validate(token);
 		validate(newToken);
 		var set = tokens();

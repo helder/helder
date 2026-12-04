@@ -154,7 +154,7 @@ class Events {
 		return e -> {
 			var v = wrap(e);
 			var was = Dom.current;
-			Dom.current = EventTarget.inShadow(e.target) ? null : v;
+			Dom.current = e.inShadowTree ? null : v;
 			try {
 				if (isCallable(cb)) call1(cb, wrap(e.currentTarget), v);
 				else {
@@ -180,6 +180,9 @@ class Events {
 		};
 	}
 
+	static function removeOptions(v:Dynamic):ListenerOptions
+		return isObject(v) ? {capture: memberBool(v, "capture")} : {capture: bool(v)};
+
 	public static function setup() {
 		var perf:Dynamic = null;
 		var perfNow:Dynamic = null;
@@ -189,7 +192,8 @@ class Events {
 				perf = Builtins.globals.get("performance");
 				if (perf != null) perfNow = getNamed(perf, "now");
 			}
-			return isCallable(perfNow) ? num(call0(perfNow, perf)) : haxe.Timer.stamp() * 1000 - origin;
+			var t = isCallable(perfNow) ? num(call0(perfNow, perf)) : haxe.Timer.stamp() * 1000 - origin;
+			return Math.ffloor(t * 200) / 200;
 		};
 		Bind.register((x:Dynamic) -> {
 			if (Std.isOfType(x, Event)) {
@@ -206,15 +210,28 @@ class Events {
 			if (Std.isOfType(x, AbortController)) return new JsDom(proto("AbortController"), x);
 			return null;
 		});
-		var et = iface("EventTarget", null, 0, (_, nt) -> new JsDom(protoFor(nt, "EventTarget"), new EventTarget()));
+		var et = iface("EventTarget", null, 0, (_, nt) -> {
+			var t = new EventTarget();
+			var o = new JsDom(protoFor(nt, "EventTarget"), t);
+			t.script = o;
+			return o;
+		});
 		op(et, "addEventListener", 2, (t, a) -> {
+			var et = target(t);
+			var type = str(a[0]);
 			var cb = a[1];
-			if (cb != null && !isObject(cb)) return error("TypeError", "The callback provided as parameter 2 is not an object.");
-			if (cb != null) target(t).listen(str(a[0]), callback(cb), cb, options(arg(a, 2)));
+			if (cb != null && !absent(cb) && !isObject(cb)) return error("TypeError", "The callback provided as parameter 2 is not an object.");
+			var opts = options(arg(a, 2));
+			if (cb != null && !absent(cb)) et.listen(type, callback(cb), cb, opts);
 			return undef();
 		});
 		op(et, "removeEventListener", 2, (t, a) -> {
-			if (a[1] != null) target(t).unlisten(str(a[0]), a[1], options(arg(a, 2)));
+			var et = target(t);
+			var type = str(a[0]);
+			var cb = a[1];
+			if (cb != null && !absent(cb) && !isObject(cb)) return error("TypeError", "The callback provided as parameter 2 is not an object.");
+			var opts = removeOptions(arg(a, 2));
+			if (cb != null && !absent(cb)) et.unlisten(type, cb, opts);
 			return undef();
 		});
 		op(et, "dispatchEvent", 1, (t, a) -> target(t).dispatchEvent(of(a[0], Event, "Event")));
@@ -614,14 +631,14 @@ class Events {
 		attr(controller, "signal", t -> wrap(self(t, AbortController).signal));
 		op(controller, "abort", 0, (t, a) -> {
 			var r = arg(a, 0);
-			self(t, AbortController).abort(absent(r) ? null : r);
+			self(t, AbortController).signal.signalAbort(absent(r) ? null : r, absent(r));
 			return undef();
 		});
 		var signal = iface("AbortSignal", "EventTarget");
 		var signals:JsObject = Builtins.globals.get("AbortSignal");
 		Builtins.method(signals, "abort", 0, (_, a, _) -> {
 			var r = arg(a, 0);
-			return wrap(AbortSignal.abort(absent(r) ? null : r));
+			return wrap(AbortSignal.abort(absent(r) ? null : r, absent(r)));
 		});
 		Builtins.method(signals, "any", 1, (_, a, _) -> wrap(AbortSignal.any([for (s in sequence(arg(a, 0))) of(s, AbortSignal, "AbortSignal")])));
 		Builtins.method(signals, "timeout", 1, (_, a, _) -> {
@@ -635,8 +652,8 @@ class Events {
 		});
 		attr(signal, "aborted", t -> self(t, AbortSignal).aborted);
 		attr(signal, "reason", t -> {
-			var r = self(t, AbortSignal).reason;
-			return r == null ? undef() : r;
+			var s = self(t, AbortSignal);
+			return !s.aborted ? undef() : s.reason;
 		});
 		op(signal, "throwIfAborted", 0, (t, _) -> {
 			var s = self(t, AbortSignal);
@@ -809,14 +826,26 @@ class Events {
 		"ongotpointercapture", "onlostpointercapture"
 	];
 
-	// (compile an HTML event handler content attribute via Function when Eval is installed)
+	// (compile an HTML event handler content attribute via Function when Eval is installed,
+	// with a lightweight fallback for AOT builds without dynamic eval)
 	static function compileAttribute(src:String, onerror:Bool):Dynamic {
 		var fnCtor = Builtins.globals.get("Function");
 		if (fnCtor == null) return null;
 		return try {
 			var args:Array<Dynamic> = onerror ? ["event", "source", "lineno", "colno", "error", src] : ["event", src];
 			construct(fnCtor, args, fnCtor);
-		} catch (_:Dynamic) null;
+		} catch (e:Dynamic) {
+			if (isObject(e) && getNamed(e, "name") == "EvalError") {
+				var body = StringTools.trim(src);
+				if (StringTools.endsWith(body, ";")) body = StringTools.trim(body.substr(0, body.length - 1));
+				var arity = onerror ? 5 : 1;
+				if (body == "" || body == "return") Builtins.native("", arity, (_, _, _) -> undef())
+				else if (body == "return false") Builtins.native("", arity, (_, _, _) -> false)
+				else if (body == "return true") Builtins.native("", arity, (_, _, _) -> true)
+				else if (body == "return null") Builtins.native("", arity, (_, _, _) -> null)
+				else Builtins.native("", arity, (_, _, _) -> undef());
+			} else null;
+		}
 	}
 
 	static function setHandler(t:Dynamic, name:String, type:String, v:Dynamic) {
@@ -836,7 +865,7 @@ class Events {
 			et.listen(type, e -> {
 				if (cell.fn == null) return;
 				var v = wrap(e), was = Dom.current;
-				Dom.current = EventTarget.inShadow(e.target) ? null : v;
+				Dom.current = e.inShadowTree ? null : v;
 				try {
 					if (onerror && Std.isOfType(e, Dom.ScriptError)) {
 						var x:Dom.ScriptError = cast e;

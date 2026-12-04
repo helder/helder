@@ -55,15 +55,39 @@ using StringTools;
 		return true;
 	}
 
-	// XML's Name production (a processing instruction's target)
+	// XML's Name production (a processing instruction's target and pseudo-attribute names)
 	public static function isXmlName(s:String):Bool {
 		if (s.length == 0) return false;
 		var i = 0, first = true;
 		while (i < s.length) {
 			var c = s.fastCodeAt(i++);
-			if (c >= 0xD800 && c <= 0xDBFF && i < s.length) c = 0x10000 + ((c - 0xD800) << 10) + (s.fastCodeAt(i++) - 0xDC00);
+			if (c >= 0xD800 && c <= 0xDBFF) {
+				if (i >= s.length) return false;
+				var lo = s.fastCodeAt(i++);
+				if (lo < 0xDC00 || lo > 0xDFFF) return false;
+				c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+			} else if (c >= 0xDC00 && c <= 0xDFFF) return false;
 			if (!(nameStart(c) || !first && nameChar(c))) return false;
 			first = false;
+		}
+		return true;
+	}
+
+	// XML 1.0's Char production
+	public static inline function isXmlChar(c:Int):Bool
+		return c == 0x09 || c == 0x0A || c == 0x0D || c >= 0x20 && c <= 0xD7FF || c >= 0xE000 && c <= 0xFFFD || c >= 0x10000 && c <= 0x10FFFF;
+
+	public static function isXmlChars(s:String):Bool {
+		var i = 0, n = s.length;
+		while (i < n) {
+			var c = s.fastCodeAt(i++);
+			if (c >= 0xD800 && c <= 0xDBFF) {
+				if (i >= n) return false;
+				var lo = s.fastCodeAt(i++);
+				if (lo < 0xDC00 || lo > 0xDFFF) return false;
+				c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+			} else if (c >= 0xDC00 && c <= 0xDFFF) return false;
+			if (!isXmlChar(c)) return false;
 		}
 		return true;
 	}

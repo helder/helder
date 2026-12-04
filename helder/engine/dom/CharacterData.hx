@@ -71,7 +71,9 @@ class CharacterData extends Node {
 		return Node.firstElement(nextSibling, true);
 
 	public function substringData(offset:Int, count:Int):String {
-		if (offset < 0 || offset > value.length) throw new DOMException("offset out of range", "IndexSizeError");
+		var length = value.length;
+		if (offset < 0 || offset > length) throw new DOMException("offset out of range", "IndexSizeError");
+		if (count < 0 || offset + count > length) count = length - offset;
 		return value.substr(offset, count);
 	}
 

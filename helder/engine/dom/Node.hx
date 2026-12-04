@@ -740,6 +740,16 @@ class Node extends EventTarget {
 	static function adoptInto(node:Node, document:Document) {
 		var old = node.doc;
 		if (document == old) return;
+		if (old.ranges.length > 0) {
+			var i = old.ranges.length;
+			while (--i >= 0) {
+				var r = old.ranges[i];
+				if (node.contains(r.startContainer)) {
+					old.ranges.splice(i, 1);
+					document.ranges.push(r);
+				}
+			}
+		}
 		var n:Null<Node> = node;
 		if (old.selects > 0) document.selects++;
 		while (n != null) {
@@ -793,6 +803,9 @@ class Node extends EventTarget {
 		replaceAll(node, parent);
 	}
 
+	// (custom elements moved while connected: CustomElements' connectedMoveCallback)
+	@:noCompletion public static var onMove:Null<Element->Void> = null;
+
 	// the spec's move (moveBefore): state kept, no removal and insertion
 	static function move(node:Node, parent:Node, child:Null<Node>) {
 		if (parent.shadowIncludingRoot() != node.shadowIncludingRoot()) hierarchy("another tree");
@@ -813,6 +826,8 @@ class Node extends EventTarget {
 		var old = node.parentNode;
 		if (old == null) hierarchy("cannot move a root node");
 		var d = parent.doc;
+		var prevFocused = d.focused;
+		var prevVisible = d.focusVisible;
 		var oldPrev = node.previousSibling, oldNext = node.nextSibling;
 		var newPrev = child == null ? parent.lastChild : child.previousSibling;
 		if (newPrev == node) newPrev = oldPrev;
@@ -830,6 +845,8 @@ class Node extends EventTarget {
 		if (record != null) record("childList", parent, null, null, null, [node], [], newPrev, child);
 		d.version++;
 		if (shadows != null) shadows.inserted(node, parent);
+		if (prevFocused != null && prevFocused.isConnected) d.restoreFocus(prevFocused, prevVisible);
+		if (onMove != null && parent.isConnected) eachShadowIncluding(node, e -> onMove(e));
 		if (d.selects > 0) {
 			d.depth++;
 			eachElement(node, e -> e.movingSteps());
@@ -894,7 +911,7 @@ class Node extends EventTarget {
 	static function byQualifiedName(root:Node, qualifiedName:String):HTMLCollection {
 		if (qualifiedName == "*") return new HTMLCollection(root, false, e -> true);
 		if (root.doc.isHTML) {
-			var lower = qualifiedName.toLowerCase();
+			var lower = Names.lower(qualifiedName);
 			return new HTMLCollection(root, false, e -> e.namespaceURI == Namespaces.HTML ? e.qualifiedName() == lower : e.qualifiedName() == qualifiedName);
 		}
 		return new HTMLCollection(root, false, e -> e.qualifiedName() == qualifiedName);
@@ -914,9 +931,9 @@ class Node extends EventTarget {
 		return new HTMLCollection(root, false, e -> {
 			var quirks = root.doc.mode == Quirks;
 			var have = DOMTokenList.parse(e.getAttribute("class") ?? "");
-			if (quirks) have = [for (c in have) c.toLowerCase()];
+			if (quirks) have = [for (c in have) Names.lower(c)];
 			for (c in classes)
-				if (!have.contains(quirks ? c.toLowerCase() : c)) return false;
+				if (!have.contains(quirks ? Names.lower(c) : c)) return false;
 			return true;
 		});
 	}

@@ -20,10 +20,10 @@ class AbortSignal extends EventTarget implements helder.web.fetch.Abortable {
 	// (what an abort without a reason gives: the bindings' AbortError)
 	@:noCompletion public static var abortError:() -> Dynamic = () -> new DOMException("signal is aborted without reason", "AbortError");
 
-	public static function abort(?reason:Dynamic):AbortSignal {
+	public static function abort(?reason:Dynamic, ?useDefault:Bool):AbortSignal {
 		var s = new AbortSignal();
 		s.done = true;
-		s.reason = reason ?? abortError();
+		s.reason = (useDefault == true || (useDefault == null && reason == null)) ? abortError() : reason;
 		return s;
 	}
 
@@ -52,10 +52,10 @@ class AbortSignal extends EventTarget implements helder.web.fetch.Abortable {
 	public function throwIfAborted()
 		if (done) throw reason;
 
-	@:noCompletion public function signalAbort(?reason:Dynamic) {
+	@:noCompletion public function signalAbort(?reason:Dynamic, ?useDefault:Bool) {
 		if (done) return;
 		done = true;
-		this.reason = reason ?? abortError();
+		this.reason = (useDefault == true || (useDefault == null && reason == null)) ? abortError() : reason;
 		var follow = [for (d in dependents) if (!d.done) d];
 		for (d in follow) {
 			d.done = true;

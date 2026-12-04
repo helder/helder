@@ -69,7 +69,7 @@ class Dom {
 	public static var currentScript:Null<Element> = null;
 	// ([LegacyUnforgeable] own location accessor on every Document instance, set by Locations.setup)
 	public static var docLocation:Null<Accessor> = null;
-	// (one-shot hook invoked once ShadowRoot.prototype is available, set by CustomElements.setup)
+	// (hook invoked when ShadowRoot.prototype is available, set by CustomElements.setup)
 	public static var onShadowProto:Null<JsObject->Void> = null;
 
 	public static function setup() {
@@ -91,6 +91,7 @@ class Dom {
 			e.type = str(a[0]);
 			e.bubbles = memberBool(d, "bubbles");
 			e.cancelable = memberBool(d, "cancelable");
+			e.composed = memberBool(d, "composed");
 			var o = Events.object(e, protoFor(nt, "ErrorEvent"));
 			e.script = o;
 			return o;
@@ -112,6 +113,7 @@ class Dom {
 				case "text/xml" | "application/xml" | "application/xhtml+xml" | "image/svg+xml": helder.engine.dom.Dom.parseXml(text);
 				case _: return error("TypeError", "The provided value '" + type + "' is not a valid enum value of type DOMParserSupportedType.");
 			}
+			d.url = document.url;
 			return wrap(d);
 		});
 
@@ -140,8 +142,11 @@ class Dom {
 
 		var perfObj = Builtins.globals.get("performance");
 		if (Std.isOfType(perfObj, JsObject)) {
+			var po:JsObject = cast perfObj;
 			var perfProto = iface("Performance", "EventTarget");
-			(cast perfObj : JsObject).reproto(perfProto);
+			po.reproto(perfProto);
+			var rawNow = po.getOwn("now");
+			if (isCallable(rawNow)) po.setOwn("now", Builtins.native("now", 0, (t, _, _) -> Math.ffloor(num(call0(rawNow, t)) * 200) / 200));
 		}
 		Indexed.length = count;
 		Indexed.item = item;
@@ -193,6 +198,10 @@ class Dom {
 
 	// the object a script sees for a helder.engine.dom value
 	static function object(x:Dynamic):Dynamic {
+		if (onShadowProto != null) {
+			var sp = proto("ShadowRoot");
+			if (sp != null) onShadowProto(sp);
+		}
 		if (x == null) return null;
 		if (Std.isOfType(x, Node)) {
 			var n:Node = x;
@@ -249,15 +258,8 @@ class Dom {
 		return wrap(@:privateAccess new NodeList(null, items));
 
 	static function nodeProto(n:Node):JsObject {
-		if (n.nodeType == Node.DOCUMENT_FRAGMENT_NODE && @:privateAccess (cast n : helder.engine.dom.DocumentFragment).isShadow) {
-			var sp = proto("ShadowRoot");
-			if (onShadowProto != null && sp != null) {
-				var f = onShadowProto;
-				onShadowProto = null;
-				f(sp);
-			}
-			return sp;
-		}
+		if (n.nodeType == Node.DOCUMENT_FRAGMENT_NODE && @:privateAccess (cast n : helder.engine.dom.DocumentFragment).isShadow)
+			return proto("ShadowRoot");
 		return proto(switch n.nodeType {
 			case Node.ELEMENT_NODE: elementInterface(cast n);
 			case Node.ATTRIBUTE_NODE: "Attr";
@@ -275,8 +277,14 @@ class Dom {
 	static inline function eventProto(e:Event):JsObject
 		return Events.eventProto(e);
 
+	public static function tagInterface(localName:String):Null<String> {
+		var name = TAGS.get(localName);
+		if (name != null) return name;
+		return PLAIN.indexOf(localName) >= 0 ? "HTMLElement" : null;
+	}
+
 	static function elementInterface(e:Element):String {
-		if (e.namespaceURI == Namespaces.SVG) return e.localName == "svg" ? "SVGSVGElement" : "SVGElement";
+		if (e.namespaceURI == Namespaces.SVG) return e.localName == "svg" ? "SVGSVGElement" : e.localName == "a" ? "SVGAElement" : "SVGElement";
 		if (e.namespaceURI == Namespaces.MATHML) return "MathMLElement";
 		if (e.namespaceURI != Namespaces.HTML) return "Element";
 		var name = TAGS.get(e.localName);
@@ -285,7 +293,7 @@ class Dom {
 	}
 
 	public static function createEvent(name:String):Dynamic {
-		var low = name.toLowerCase();
+		var low = helder.engine.dom.Names.lower(name);
 		if (low == "messageevent") {
 			var mc = Builtins.globals.get("MessageEvent");
 			if (mc != null) {
