@@ -62,5 +62,43 @@ function tests() {
 				"s1 https://site.example/a/page https://site.example/docs/ https://site.example/docs/x.js https://site.example/a/y");
 			equals(helder.js.dom.Dom.currentScript, null);
 		});
+		test("document.write, document.writeln, document.open, and document.close", () -> {
+			var html = '<!doctype html><html><body>
+				<div id="before">before</div>
+				<script id="s">
+					document.write("<span id=\\"w1\\">", "hello", "</span>");
+					document.writeln("<span id=\\"w2\\">world</span>");
+					document.write();
+					document.write("");
+				</script>
+				<div id="after">after</div>
+				<p id="res"></p>
+				<script>
+					var opened = document.open();
+					var closed = document.close();
+					var xmlErr = "";
+					try {
+						new Document().write("x");
+					} catch (e) {
+						xmlErr = e.name;
+					}
+					var other = document.implementation.createHTMLDocument("t");
+					other.write("<b id=\\"o1\\">ok</b>");
+					document.getElementById("res").textContent = [
+						opened === document,
+						closed === undefined,
+						xmlErr,
+						other.getElementById("o1").textContent,
+						document.getElementById("w1").textContent,
+						document.getElementById("w2").textContent,
+						document.getElementById("w1").nextSibling.id,
+						document.getElementById("w2").nextSibling.nodeValue === "\\n",
+						document.getElementById("w2").nextSibling.nextSibling.id
+					].join("|");
+				</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://site.example/", _ -> null);
+			equals(doc.getElementById("res").textContent, "true|true|InvalidStateError|ok|hello|world|w2|true|s");
+		});
 	});
 }

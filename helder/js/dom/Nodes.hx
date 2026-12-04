@@ -213,6 +213,33 @@ class Nodes {
 		attr(d, "currentScript", t -> doc(t) == Dom.document ? wrap(Dom.currentScript) : null);
 		// (a document shown in no window, or in one not focused: false)
 		op(d, "hasFocus", 0, (t, _) -> doc(t).defaultView != null || doc(t).host != null);
+		function writeTo(t:Dynamic, a:Array<Dynamic>, newline:Bool):Dynamic {
+			var dc = doc(t);
+			if (!dc.isHTML) throw new DOMException("Only HTML documents support " + (newline ? "writeln" : "write") + "().", "InvalidStateError");
+			var buf = new StringBuf();
+			for (v in a) buf.add(str(v));
+			if (newline) buf.add("\n");
+			var html = buf.toString();
+			if (html == "") return undef();
+			var cur = Dom.currentScript;
+			if (cur != null && cur.ownerDocument == dc && cur.parentNode != null && cur.parentNode.nodeType != Node.DOCUMENT_NODE) {
+				cur.insertAdjacentHTML("beforebegin", html);
+			} else {
+				var target = dc.body ?? dc.documentElement;
+				if (target != null) target.insertAdjacentHTML("beforeend", html);
+			}
+			return undef();
+		}
+		op(d, "write", 0, (t, a) -> writeTo(t, a, false));
+		op(d, "writeln", 0, (t, a) -> writeTo(t, a, true));
+		op(d, "open", 0, (t, _) -> {
+			if (!doc(t).isHTML) throw new DOMException("Only HTML documents support open().", "InvalidStateError");
+			return t;
+		});
+		op(d, "close", 0, (t, _) -> {
+			if (!doc(t).isHTML) throw new DOMException("Only HTML documents support close().", "InvalidStateError");
+			return undef();
+		});
 		parentNode(d);
 
 		var dt = iface("DocumentType", "Node");
