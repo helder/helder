@@ -38,6 +38,10 @@ class Document extends Node {
 	public var host:Null<DocumentHost> = null;
 	// its URL (DOM's document's URL: what shows it sets it, a page's address; else about:blank)
 	public var url = "about:blank";
+	// fallback base URL (copied by cloneNode so shallow clones preserve the computed base URL)
+	public var fallbackBaseUrl:Null<String> = null;
+	// (URL resolver hook wired by helder.js.dom.Nodes when URL parsing is linked)
+	@:noCompletion public static var resolveUrl:Null<(String, String) -> Null<String>> = null;
 	// its focused area: an element, null the viewport (HTML 6.6.3)
 	public var focused(default, null):Null<Element> = null;
 	// the focused element, else the body, else the document element (DocumentOrShadowRoot's activeElement)
@@ -50,6 +54,7 @@ class Document extends Node {
 	// Tracked elements with :focus / :focus-within set (clears cleanly even after DOM removal)
 	var focusHosts:Array<Element> = [];
 	var focusWithin:Array<Element> = [];
+	var focusVisible = false;
 	// (its selection, made when first asked for: Selection)
 	var selection:Null<Selection> = null;
 	// (what shows it sets its own selection into the document's (a pointer's drag): Selection's, once made)
@@ -172,10 +177,19 @@ class Document extends Node {
 		for (e in focusWithin)
 			e.setState(ElementState.FOCUS_WITHIN, false);
 		focusWithin.resize(0);
+		focusVisible = false;
+	}
+
+	// (focus preserved across moveBefore: restore focused and refresh :focus/:focus-within without events)
+	function restoreFocus(el:Element, visible:Bool) {
+		clearFocusStates();
+		focused = el;
+		setFocusStates(el, visible);
 	}
 
 	// (:focus and :focus-visible on el and its shadow-including ancestor hosts; :focus-within on flat-tree ancestors)
 	function setFocusStates(el:Element, visible:Bool) {
+		focusVisible = visible;
 		var bits = ElementState.FOCUS | (visible ? ElementState.FOCUS_VISIBLE : 0);
 		el.setState(bits, true);
 		focusHosts.push(el);
@@ -297,6 +311,32 @@ class Document extends Node {
 	public function getElementsByClassName(classNames:String):HTMLCollection
 		return Node.byClassName(this, classNames);
 
+	public function getElementsByName(elementName:String):NodeList
+		return new NodeList(this, null, e -> e.namespaceURI == Namespaces.HTML && e.getAttribute("name") == elementName);
+
+	// the document base URL (HTML 2.5.3): first HTML <base href> resolved against fallbackBaseUrl ?? url
+	public function baseUrl():String {
+		var fallback = fallbackBaseUrl ?? url;
+		if (resolveUrl != null) {
+			var n = firstChild;
+			while (n != null) {
+				if (n.nodeType == Node.ELEMENT_NODE) {
+					var e:Element = cast n;
+					if (e.isHTML(Tags.BASE)) {
+						var href = e.getAttribute("href");
+						if (href != null) {
+							var resolved = resolveUrl(href, fallback);
+							if (resolved != null) return resolved;
+							break;
+						}
+					}
+				}
+				n = Node.following(n, this);
+			}
+		}
+		return fallback;
+	}
+
 	public function createElement(localName:String):Element {
 		if (!Names.validElementLocalName(localName)) throw new DOMException("invalid name", "InvalidCharacterError");
 		if (isHTML) localName = Names.lower(localName);
@@ -345,6 +385,8 @@ class Document extends Node {
 
 	public function adoptNode(node:Node):Node {
 		if (node.nodeType == Node.DOCUMENT_NODE) throw new DOMException("a document", "NotSupportedError");
+		if (node.nodeType == Node.DOCUMENT_FRAGMENT_NODE && (cast node : DocumentFragment).isShadow)
+			throw new DOMException("a shadow root", "HierarchyRequestError");
 		Node.adopt(node, this);
 		return node;
 	}
@@ -398,6 +440,8 @@ class Document extends Node {
 		d.isHTML = isHTML;
 		d.contentType = contentType;
 		d.mode = mode;
+		d.url = url;
+		d.fallbackBaseUrl = baseUrl();
 		return d;
 	}
 }

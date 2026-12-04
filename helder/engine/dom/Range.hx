@@ -78,7 +78,7 @@ class Range extends AbstractRange {
 
 	function set(start:Bool, node:Node, offset:Int) {
 		if (node.nodeType == Node.DOCUMENT_TYPE_NODE) throw new DOMException("a doctype", "InvalidNodeTypeError");
-		if (offset > length(node)) throw new DOMException("offset past the node's length", "IndexSizeError");
+		if (offset < 0 || offset > length(node)) throw new DOMException("offset past the node's length", "IndexSizeError");
 		if (start) {
 			if (node.root() != root() || compare(node, offset, endContainer, endOffset) > 0) {
 				endContainer = node;

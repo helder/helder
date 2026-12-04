@@ -141,13 +141,19 @@ class XPaths {
 	// (a namespace resolver: a function, an object's lookupNamespaceURI, or a node's)
 	static function resolver(r:Dynamic):Null<String->Null<String>> {
 		if (r == null || absent(r)) return null;
+		if (!isObject(r)) return error("TypeError", "The resolver is not an object.");
 		return prefix -> {
-			var v = isCallable(r) ? call1(r, undef(), prefix) : {
-				var f = getNamed(r, "lookupNamespaceURI");
-				if (!isCallable(f)) error("TypeError", "The resolver has no lookupNamespaceURI.");
-				call1(f, r, prefix);
+			try {
+				var v = isCallable(r) ? call1(r, undef(), prefix) : {
+					var f = getNamed(r, "lookupNamespaceURI");
+					if (!isCallable(f)) error("TypeError", "The resolver has no lookupNamespaceURI.");
+					call1(f, r, prefix);
+				}
+				v == null || absent(v) ? null : str(v);
+			} catch (e:Dynamic) {
+				Dom.report(e);
+				null;
 			}
-			v == null || absent(v) ? null : str(v);
 		};
 	}
 }

@@ -44,6 +44,7 @@ private class Listener {
 	public final related:Null<EventTarget>;
 	public final closedRoot:Bool;
 	public final closedSlot:Bool;
+	public final inShadow:Bool;
 
 	public function new(at, target, related = null, closedSlot = false) {
 		this.at = at;
@@ -52,6 +53,7 @@ private class Listener {
 		this.closedSlot = closedSlot;
 		closedRoot = Std.isOfType(at, Node) && (cast at : Node).nodeType == Node.DOCUMENT_FRAGMENT_NODE
 			&& (cast at : DocumentFragment).isShadow && (cast at : ShadowRoot).mode == "closed";
+		inShadow = EventTarget.inShadow(at);
 	}
 }
 
@@ -224,6 +226,7 @@ class EventTarget {
 		}
 		event.eventPhase = Event.NONE;
 		event.currentTarget = null;
+		event.inShadowTree = false;
 		event.path = [];
 		event.dispatching = false;
 		event.stopped = false;
@@ -258,6 +261,7 @@ class EventTarget {
 		if (event.stopped) return;
 		var at = p.at;
 		event.currentTarget = at;
+		event.inShadowTree = p.inShadow;
 		if (at.listeners == null) return;
 		for (l in at.listeners.copy()) {
 			if (l.removed || l.type != event.type || l.capture != capture) continue;

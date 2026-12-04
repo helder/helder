@@ -36,6 +36,7 @@ class Event {
 	var passive = false;
 	var dispatching = false;
 	var initialized = true;
+	var inShadowTree = false;
 	var path:Array<EventTarget.PathItem> = [];
 
 	// (the clock for Event.timeStamp: hooked to performance.now() by the JS DOM)

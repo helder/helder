@@ -53,6 +53,10 @@ class Nodes {
 		return undef();
 
 	public static function setup() {
+		Document.resolveUrl = (href, base) -> {
+			var u = Url.parse(href, Url.parse(base));
+			return u == null ? null : u.href();
+		};
 		var n = iface("Node", "EventTarget");
 		var names = ["ELEMENT_NODE", "ATTRIBUTE_NODE", "TEXT_NODE", "CDATA_SECTION_NODE", "ENTITY_REFERENCE_NODE", "ENTITY_NODE",
 			"PROCESSING_INSTRUCTION_NODE", "COMMENT_NODE", "DOCUMENT_NODE", "DOCUMENT_TYPE_NODE", "DOCUMENT_FRAGMENT_NODE", "NOTATION_NODE"];
@@ -61,7 +65,7 @@ class Nodes {
 		for (i in 0...positions.length) constant(n, "DOCUMENT_POSITION_" + positions[i], 1 << i);
 		attr(n, "nodeType", t -> int(node(t).nodeType));
 		attr(n, "nodeName", t -> node(t).nodeName);
-		attr(n, "baseURI", t -> node(t).nodeType == Node.DOCUMENT_NODE ? (cast node(t) : Document).url : node(t).ownerDocument?.url ?? "about:blank");
+		attr(n, "baseURI", t -> node(t).nodeType == Node.DOCUMENT_NODE ? (cast node(t) : Document).baseUrl() : node(t).ownerDocument?.baseUrl() ?? "about:blank");
 		attr(n, "isConnected", t -> node(t).isConnected);
 		attr(n, "ownerDocument", t -> wrap(node(t).ownerDocument));
 		op(n, "getRootNode", 0, (t, a) -> wrap(node(t).getRootNode(memberBool(dict(arg(a, 0)), "composed"))));
@@ -79,7 +83,7 @@ class Nodes {
 			node(t).normalize();
 			return undef();
 		});
-		op(n, "cloneNode", 0, (t, a) -> wrap(node(t).cloneNode(bool(arg(a, 0)))));
+		op(n, "cloneNode", 0, (t, a) -> cloning != null ? cloning(node(t), bool(arg(a, 0))) : wrap(node(t).cloneNode(bool(arg(a, 0)))));
 		op(n, "isEqualNode", 1, (t, a) -> node(t).isEqualNode(of(a[0], Node, "Node", true)));
 		op(n, "isSameNode", 1, (t, a) -> node(t).isSameNode(of(a[0], Node, "Node", true)));
 		op(n, "compareDocumentPosition", 1, (t, a) -> int(node(t).compareDocumentPosition(nodeArg(a[0]))));
@@ -118,12 +122,13 @@ class Nodes {
 		op(d, "getElementsByTagName", 1, (t, a) -> wrap(doc(t).getElementsByTagName(str(a[0]))));
 		op(d, "getElementsByTagNameNS", 2, (t, a) -> wrap(doc(t).getElementsByTagNameNS(ns(a[0]), str(a[1]))));
 		op(d, "getElementsByClassName", 1, (t, a) -> wrap(doc(t).getElementsByClassName(str(a[0]))));
+		op(d, "getElementsByName", 1, (t, a) -> wrap(doc(t).getElementsByName(str(a[0]))));
 		op(d, "createElement", 1, (t, a) -> {
 			var name = str(a[0]);
 			var opts = arg(a, 1);
 			// (a defined custom element's name or explicit customElementRegistry: handled by CustomElements)
 			if (creating != null) {
-				var made = creating(doc(t), name, null, opts, false);
+				var made = creating(doc(t), name, null, opts, false, helder.engine.dom.Namespaces.HTML);
 				if (made != null) return made;
 			}
 			return wrap(doc(t).createElement(name));
@@ -132,9 +137,9 @@ class Nodes {
 			var n = ns(a[0]);
 			var qname = str(a[1]);
 			var opts = arg(a, 2);
-			if (creating != null && n == helder.engine.dom.Namespaces.HTML) {
+			if (creating != null) {
 				var parts = helder.engine.dom.Names.extract(n, qname, true);
-				var made = creating(doc(t), parts[2], parts[1], opts, true);
+				var made = creating(doc(t), parts[2], parts[1], opts, true, parts[0]);
 				if (made != null) return made;
 			}
 			return wrap(doc(t).createElementNS(n, qname));
@@ -270,11 +275,51 @@ class Nodes {
 				if (v == null || absent(v)) element(t).removeAttribute(attrName) else element(t).setAttribute(attrName, str(v));
 			});
 		}
+		attr(e, "ariaActiveDescendantElement", t -> {
+			var el = element(t);
+			var o:JsObject = wrap(el);
+			var v = o.getOwn("\x00ariaActiveDescendantElement");
+			return v == null || absent(v) ? null : v;
+		}, (t, v) -> {
+			var el = element(t);
+			var o:JsObject = wrap(el);
+			if (v == null || absent(v)) {
+				o.setOwn("\x00ariaActiveDescendantElement", null, Attr.HIDDEN);
+				el.removeAttribute("aria-activedescendant");
+			} else {
+				var target = of(v, Element, "Element");
+				o.setOwn("\x00ariaActiveDescendantElement", wrap(target), Attr.HIDDEN);
+				el.setAttribute("aria-activedescendant", "");
+			}
+		});
+		for (pair in ARIA_ELEMENT_LISTS) {
+			final prop = pair[0];
+			final attrName = pair[1];
+			final slot = "\x00" + prop;
+			attr(e, prop, t -> {
+				var o:JsObject = wrap(element(t));
+				var v = o.getOwn(slot);
+				return v == null || absent(v) ? null : v;
+			}, (t, v) -> {
+				var el = element(t);
+				var o:JsObject = wrap(el);
+				if (v == null || absent(v)) {
+					o.setOwn(slot, null, Attr.HIDDEN);
+					el.removeAttribute(attrName);
+				} else {
+					var items = [for (x in Bind.sequence(v)) wrap(of(x, Element, "Element"))];
+					var arr = array(items);
+					callNamed(Builtins.globals.get("Object"), "freeze", [arr]);
+					o.setOwn(slot, arr, Attr.HIDDEN);
+					el.setAttribute(attrName, "");
+				}
+			});
+		}
 		parentNode(e);
 		childNode(e);
 		siblings(e);
 
-		var h = iface("HTMLElement", "Element", 0, (a, nt) -> constructing == null ? error("TypeError", "Illegal constructor") : constructing(nt));
+		var h = iface("HTMLElement", "Element", 0, (a, nt) -> constructing == null ? error("TypeError", "Illegal constructor") : constructing(nt, "HTMLElement"));
 		reflect(h, "title");
 		reflect(h, "lang");
 		reflect(h, "dir");
@@ -319,7 +364,10 @@ class Nodes {
 		});
 		for (name in Events.GLOBAL_HANDLERS) Events.handler(h, name, name.substr(2));
 		for (name in Events.POINTER_HANDLERS) Events.handler(h, name, name.substr(2));
-		for (name in Dom.HTML_INTERFACES) iface(name, "HTMLElement");
+		for (name in Dom.HTML_INTERFACES) {
+			final ifaceName = name;
+			iface(ifaceName, "HTMLElement", 0, (a, nt) -> constructing == null ? error("TypeError", "Illegal constructor") : constructing(nt, ifaceName));
+		}
 		for (ifaceName in ["HTMLBodyElement", "HTMLFrameSetElement"]) {
 			var p = proto(ifaceName);
 			for (name in Events.WINDOW_FORWARDED) Events.forwardHandler(p, name, name.substr(2));
@@ -447,8 +495,121 @@ class Nodes {
 				u.set(StringTools.startsWith(s, "#") ? s.substr(1) : s, Fragment);
 			}));
 		}
-		iface("HTMLAudioElement", "HTMLMediaElement");
-		iface("HTMLVideoElement", "HTMLMediaElement");
+		iface("HTMLAudioElement", "HTMLMediaElement", 0, (a, nt) -> constructing == null ? error("TypeError", "Illegal constructor") : constructing(nt, "HTMLAudioElement"));
+		iface("HTMLVideoElement", "HTMLMediaElement", 0, (a, nt) -> constructing == null ? error("TypeError", "Illegal constructor") : constructing(nt, "HTMLVideoElement"));
+		inline function reflectAs(p:JsObject, prop:String, attrName:String)
+			attr(p, prop, t -> element(t).getAttribute(attrName) ?? "", (t, v) -> element(t).setAttribute(attrName, str(v)));
+		inline function reflectBool(p:JsObject, prop:String, attrName:String)
+			attr(p, prop, t -> element(t).hasAttribute(attrName), (t, v) -> if (bool(v)) element(t).setAttribute(attrName, "") else element(t).removeAttribute(attrName));
+		inline function reflectUint(p:JsObject, prop:String, attrName:String, def = 0)
+			attr(p, prop, t -> {
+				var v = Std.parseInt(element(t).getAttribute(attrName) ?? "");
+				return int(v == null || v < 0 ? def : v);
+			}, (t, v) -> element(t).setAttribute(attrName, Std.string(ulong(v))));
+		inline function reflectInt(p:JsObject, prop:String, attrName:String, def = 0)
+			attr(p, prop, t -> {
+				var v = Std.parseInt(element(t).getAttribute(attrName) ?? "");
+				return int(v == null ? def : v);
+			}, (t, v) -> element(t).setAttribute(attrName, Std.string(long(v))));
+		var img = proto("HTMLImageElement");
+		for (k in ["name", "alt", "src", "srcset", "sizes", "decoding", "loading"]) reflect(img, k);
+		reflectAs(img, "useMap", "usemap");
+		reflectAs(img, "referrerPolicy", "referrerpolicy");
+		reflectAs(img, "crossOrigin", "crossorigin");
+		reflectBool(img, "isMap", "ismap");
+		reflectUint(img, "width", "width");
+		reflectUint(img, "height", "height");
+		var srcEl = proto("HTMLSourceElement");
+		for (k in ["src", "type", "srcset", "sizes", "media"]) reflect(srcEl, k);
+		reflectUint(srcEl, "width", "width");
+		reflectUint(srcEl, "height", "height");
+		var areaEl = proto("HTMLAreaElement");
+		for (k in ["alt", "coords", "shape", "target", "download", "ping", "rel"]) reflect(areaEl, k);
+		var anchorEl = proto("HTMLAnchorElement");
+		for (k in ["target", "download", "ping", "rel", "hreflang", "type"]) reflect(anchorEl, k);
+		reflectAs(anchorEl, "referrerPolicy", "referrerpolicy");
+		reflect(proto("HTMLQuoteElement"), "cite");
+		var modEl = proto("HTMLModElement");
+		reflect(modEl, "cite");
+		reflectAs(modEl, "dateTime", "datetime");
+		var cellEl = proto("HTMLTableCellElement");
+		for (k in ["headers", "scope", "abbr"]) reflect(cellEl, k);
+		reflectUint(cellEl, "colSpan", "colspan", 1);
+		reflectUint(cellEl, "rowSpan", "rowspan", 1);
+		reflectUint(proto("HTMLTableColElement"), "span", "span", 1);
+		var detailsEl = proto("HTMLDetailsElement");
+		reflectBool(detailsEl, "open", "open");
+		reflect(detailsEl, "name");
+		var linkEl = proto("HTMLLinkElement");
+		for (k in ["href", "rel", "as", "media", "type", "integrity"]) reflect(linkEl, k);
+		reflectAs(linkEl, "crossOrigin", "crossorigin");
+		reflectAs(linkEl, "referrerPolicy", "referrerpolicy");
+		reflectBool(linkEl, "disabled", "disabled");
+		var metaEl = proto("HTMLMetaElement");
+		for (k in ["name", "content", "media"]) reflect(metaEl, k);
+		reflectAs(metaEl, "httpEquiv", "http-equiv");
+		reflectAs(proto("HTMLTimeElement"), "dateTime", "datetime");
+		reflect(proto("HTMLDataElement"), "value");
+		reflectInt(proto("HTMLLIElement"), "value", "value");
+		var olEl = proto("HTMLOListElement");
+		reflectBool(olEl, "reversed", "reversed");
+		reflectInt(olEl, "start", "start", 1);
+		reflect(olEl, "type");
+		reflect(proto("HTMLMapElement"), "name");
+		var scriptEl = proto("HTMLScriptElement");
+		for (k in ["src", "type", "integrity"]) reflect(scriptEl, k);
+		reflectAs(scriptEl, "crossOrigin", "crossorigin");
+		reflectAs(scriptEl, "referrerPolicy", "referrerpolicy");
+		reflectBool(scriptEl, "async", "async");
+		reflectBool(scriptEl, "defer", "defer");
+		reflectBool(scriptEl, "noModule", "nomodule");
+		var styleEl = proto("HTMLStyleElement");
+		reflect(styleEl, "media");
+		reflectBool(styleEl, "disabled", "disabled");
+		var trackEl = proto("HTMLTrackElement");
+		for (k in ["kind", "src", "srclang", "label"]) reflect(trackEl, k);
+		reflectBool(trackEl, "default", "default");
+		var mediaEl = proto("HTMLMediaElement");
+		for (k in ["src", "preload"]) reflect(mediaEl, k);
+		reflectAs(mediaEl, "crossOrigin", "crossorigin");
+		reflectBool(mediaEl, "autoplay", "autoplay");
+		reflectBool(mediaEl, "loop", "loop");
+		reflectBool(mediaEl, "controls", "controls");
+		reflectBool(mediaEl, "defaultMuted", "muted");
+		var videoEl = proto("HTMLVideoElement");
+		reflectUint(videoEl, "width", "width");
+		reflectUint(videoEl, "height", "height");
+		reflect(videoEl, "poster");
+		reflectBool(videoEl, "playsInline", "playsinline");
+		var iframeEl = proto("HTMLIFrameElement");
+		for (k in ["src", "srcdoc", "name", "allow", "width", "height", "loading"]) reflect(iframeEl, k);
+		reflectAs(iframeEl, "referrerPolicy", "referrerpolicy");
+		reflectBool(iframeEl, "allowFullscreen", "allowfullscreen");
+		var embedEl = proto("HTMLEmbedElement");
+		for (k in ["src", "type", "width", "height"]) reflect(embedEl, k);
+		var objectEl = proto("HTMLObjectElement");
+		for (k in ["data", "type", "name", "width", "height"]) reflect(objectEl, k);
+		inline function tokenListAttr(p:JsObject, prop:String, attrName:String) {
+			var slot = "\x00" + prop;
+			function listOf(t:Dynamic):Dynamic {
+				var el = element(t);
+				var o:JsObject = wrap(el);
+				var existing = o.getOwn(slot);
+				if (existing != null) return existing;
+				var x = wrap(@:privateAccess new DOMTokenList(el, attrName));
+				o.setOwn(slot, x, Attr.HIDDEN);
+				return x;
+			}
+			attr(p, prop, listOf, (t, v) -> {
+				var tl:DOMTokenList = self(listOf(t), DOMTokenList);
+				tl.value = str(v);
+			});
+		}
+		tokenListAttr(proto("HTMLAnchorElement"), "relList", "rel");
+		tokenListAttr(proto("HTMLAreaElement"), "relList", "rel");
+		tokenListAttr(proto("HTMLLinkElement"), "relList", "rel");
+		tokenListAttr(proto("HTMLLinkElement"), "sizes", "sizes");
+		tokenListAttr(proto("HTMLIFrameElement"), "sandbox", "sandbox");
 		focusing(h);
 		var svg = iface("SVGElement", "Element");
 		focusing(svg);
@@ -456,6 +617,8 @@ class Nodes {
 		for (name in Events.POINTER_HANDLERS) Events.handler(svg, name, name.substr(2));
 		iface("SVGGraphicsElement", "SVGElement");
 		iface("SVGSVGElement", "SVGGraphicsElement");
+		var svga = iface("SVGAElement", "SVGGraphicsElement");
+		tokenListAttr(svga, "relList", "rel");
 		var math = iface("MathMLElement", "Element");
 		focusing(math);
 		for (name in Events.GLOBAL_HANDLERS) Events.handler(math, name, name.substr(2));
@@ -569,13 +732,16 @@ class Nodes {
 		nf.setOwn("SHOW_ALL", 4294967295.0, Attr.READONLY | Attr.LOCKED);
 		(nf.getOwn("constructor") : JsObject).setOwn("SHOW_ALL", 4294967295.0, Attr.READONLY | Attr.LOCKED);
 
+		inline function u32(v:Int):Float
+			return v < 0 ? v + 4294967296.0 : (v : Float);
+
 		var ni = iface("NodeIterator", null);
 		inline function iter(t:Dynamic):NodeIterator
 			return self(t, NodeIterator);
 		attr(ni, "root", t -> wrap(iter(t).root));
 		attr(ni, "referenceNode", t -> wrap(iter(t).referenceNode));
 		attr(ni, "pointerBeforeReferenceNode", t -> iter(t).pointerBeforeReferenceNode);
-		attr(ni, "whatToShow", t -> (iter(t).whatToShow >>> 0 : Float));
+		attr(ni, "whatToShow", t -> u32(iter(t).whatToShow));
 		attr(ni, "filter", t -> iter(t).given);
 		op(ni, "nextNode", 0, (t, _) -> wrap(iter(t).nextNode()));
 		op(ni, "previousNode", 0, (t, _) -> wrap(iter(t).previousNode()));
@@ -585,7 +751,7 @@ class Nodes {
 		inline function walker(t:Dynamic):TreeWalker
 			return self(t, TreeWalker);
 		attr(tw, "root", t -> wrap(walker(t).root));
-		attr(tw, "whatToShow", t -> (walker(t).whatToShow >>> 0 : Float));
+		attr(tw, "whatToShow", t -> u32(walker(t).whatToShow));
 		attr(tw, "filter", t -> walker(t).given);
 		attr(tw, "currentNode", t -> wrap(walker(t).currentNode), (t, v) -> walker(t).currentNode = nodeArg(v));
 		for (name in ["parentNode", "firstChild", "lastChild", "previousSibling", "nextSibling", "previousNode", "nextNode"]) op(tw, name, 0, (t, _) -> {
@@ -637,10 +803,21 @@ class Nodes {
 		"ariaValueMin", "ariaValueNow", "ariaValueText"
 	];
 
-	// (custom elements': HTMLElement's constructor for a defined one, createElement/createElementNS/importNode hooks)
-	public static var constructing:Null<Dynamic->Dynamic> = null;
-	public static var creating:Null<(Document, String, Null<String>, Dynamic, Bool) -> Null<Dynamic>> = null;
+	public static final ARIA_ELEMENT_LISTS = [
+		["ariaControlsElements", "aria-controls"],
+		["ariaDescribedByElements", "aria-describedby"],
+		["ariaDetailsElements", "aria-details"],
+		["ariaErrorMessageElements", "aria-errormessage"],
+		["ariaFlowToElements", "aria-flowto"],
+		["ariaLabelledByElements", "aria-labelledby"],
+		["ariaOwnsElements", "aria-owns"]
+	];
+
+	// (custom elements': HTMLElement/built-in constructors for defined ones, createElement/createElementNS/importNode/cloneNode hooks)
+	public static var constructing:Null<(Dynamic, String) -> Dynamic> = null;
+	public static var creating:Null<(Document, String, Null<String>, Dynamic, Bool, Null<String>) -> Null<Dynamic>> = null;
 	public static var importing:Null<(Document, Node, Dynamic) -> Dynamic> = null;
+	public static var cloning:Null<(Node, Bool) -> Dynamic> = null;
 
 	// (a traversal's filter: a function, or an object's acceptNode, its answer an unsigned short)
 	static function filter(f:Dynamic):Null<Node->Int> {

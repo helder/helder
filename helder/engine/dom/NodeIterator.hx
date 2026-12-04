@@ -21,25 +21,40 @@ class NodeIterator extends NodeFilter.Traversal {
 
 	public function detach() {}
 
+	var cand:Null<Node> = null;
+	var candBefore = false;
+
 	function traverse(next:Bool):Null<Node> {
-		var node = referenceNode, before = pointerBeforeReferenceNode;
-		while (true) {
-			if (next) {
-				if (!before) {
-					node = following(node);
-					if (node == null) return null;
-				} else before = false;
-			} else {
-				if (before) {
-					if (node == root) return null;
-					node = preceding(node);
-				} else before = true;
+		cand = referenceNode;
+		candBefore = pointerBeforeReferenceNode;
+		try {
+			while (true) {
+				if (next) {
+					if (!candBefore) {
+						cand = following(cand);
+						if (cand == null) return null;
+					} else candBefore = false;
+				} else {
+					if (candBefore) {
+						if (cand == root) {
+							cand = null;
+							return null;
+						}
+						cand = preceding(cand);
+					} else candBefore = true;
+				}
+				var filtered = cand;
+				if (accept(filtered) == NodeFilter.FILTER_ACCEPT) {
+					referenceNode = cand;
+					pointerBeforeReferenceNode = candBefore;
+					cand = null;
+					return filtered;
+				}
 			}
-			if (accept(node) == NodeFilter.FILTER_ACCEPT) break;
+		} catch (e:Dynamic) {
+			cand = null;
+			throw e;
 		}
-		referenceNode = node;
-		pointerBeforeReferenceNode = before;
-		return node;
 	}
 
 	function following(n:Node):Null<Node> {
@@ -59,13 +74,9 @@ class NodeIterator extends NodeFilter.Traversal {
 		return p;
 	}
 
-	// (the spec's pre-removing steps: toBeRemoved is leaving the tree)
-	function removing(toBeRemoved:Node) {
-		if (!toBeRemoved.contains(referenceNode) || toBeRemoved == root) return;
-		if (toBeRemoved.contains(root)) return;
-		if (pointerBeforeReferenceNode) {
+	function retarget(toBeRemoved:Node, cur:Node, before:Bool):{node:Node, before:Bool} {
+		if (before) {
 			var n:Null<Node> = toBeRemoved;
-			// (the first node following toBeRemoved, not inside it)
 			var after:Null<Node> = null;
 			while (n != null && n != root) {
 				if (n.nextSibling != null) {
@@ -74,17 +85,27 @@ class NodeIterator extends NodeFilter.Traversal {
 				}
 				n = n.parentNode;
 			}
-			if (after != null) {
-				referenceNode = after;
-				return;
-			}
-			pointerBeforeReferenceNode = false;
+			if (after != null) return {node: after, before: true};
+			before = false;
 		}
 		var prev = toBeRemoved.previousSibling;
-		if (prev == null) referenceNode = toBeRemoved.parentNode;
-		else {
-			while (prev.lastChild != null) prev = prev.lastChild;
-			referenceNode = prev;
+		if (prev == null) return {node: toBeRemoved.parentNode, before: before};
+		while (prev.lastChild != null) prev = prev.lastChild;
+		return {node: prev, before: before};
+	}
+
+	// (the spec's pre-removing steps: toBeRemoved is leaving the tree)
+	function removing(toBeRemoved:Node) {
+		if (toBeRemoved == root || toBeRemoved.contains(root)) return;
+		if (toBeRemoved.contains(referenceNode)) {
+			var r = retarget(toBeRemoved, referenceNode, pointerBeforeReferenceNode);
+			referenceNode = r.node;
+			pointerBeforeReferenceNode = r.before;
+		}
+		if (cand != null && toBeRemoved.contains(cand)) {
+			var c = retarget(toBeRemoved, cand, candBefore);
+			cand = c.node;
+			candBefore = c.before;
 		}
 	}
 }

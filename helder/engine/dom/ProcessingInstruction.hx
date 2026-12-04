@@ -43,7 +43,8 @@ class ProcessingInstruction extends CharacterData {
 		return find(attrs(), name) >= 0;
 
 	public function setAttribute(name:String, value:String) {
-		if (!Names.validAttributeLocalName(name)) throw new DOMException("invalid name", "InvalidCharacterError");
+		if (!Names.isXmlName(name)) throw new DOMException("invalid name", "InvalidCharacterError");
+		if (!Names.isXmlChars(value)) throw new DOMException("invalid value", "InvalidCharacterError");
 		var m = attrs(), i = find(m, name);
 		if (i < 0) {
 			m.push(name);
@@ -60,7 +61,7 @@ class ProcessingInstruction extends CharacterData {
 	}
 
 	public function toggleAttribute(name:String, ?force:Bool):Bool {
-		if (!Names.validAttributeLocalName(name)) throw new DOMException("invalid name", "InvalidCharacterError");
+		if (!Names.isXmlName(name)) throw new DOMException("invalid name", "InvalidCharacterError");
 		var m = attrs(), i = find(m, name);
 		if (i < 0) {
 			if (force == null || force) {
@@ -149,22 +150,49 @@ class ProcessingInstruction extends CharacterData {
 						case "quot": buf.add("\"");
 						case "apos": buf.add("'");
 						case _:
-							var code = ref.startsWith("#x") ? Std.parseInt("0x" + ref.substr(2)) : ref.startsWith("#") ? Std.parseInt(ref.substr(1)) : null;
-							if (code == null || code <= 0 || code > 0x10FFFF || ref.length < 2) return [];
+							if (ref.length < 2 || ref.fastCodeAt(0) != "#".code) return [];
+							var code = 0;
+							if (ref.fastCodeAt(1) == "x".code) {
+								if (ref.length < 3) return [];
+								for (j in 2...ref.length) {
+									var d = ref.fastCodeAt(j);
+									var v = d >= "0".code && d <= "9".code ? d - "0".code : d >= "a".code && d <= "f".code ? d - "a".code + 10 : d >= "A".code && d <= "F".code ? d - "A".code + 10 : -1;
+									if (v < 0) return [];
+									code = code * 16 + v;
+									if (code > 0x10FFFF) return [];
+								}
+							} else {
+								for (j in 1...ref.length) {
+									var d = ref.fastCodeAt(j);
+									if (d < "0".code || d > "9".code) return [];
+									code = code * 10 + (d - "0".code);
+									if (code > 0x10FFFF) return [];
+								}
+							}
+							if (!Names.isXmlChar(code)) return [];
 							buf.addChar(code);
 					}
 					i = semi + 1;
 					continue;
 				}
+				if (c >= 0xD800 && c <= 0xDBFF) {
+					if (i + 1 >= n) return [];
+					var lo = data.fastCodeAt(i + 1);
+					if (lo < 0xDC00 || lo > 0xDFFF) return [];
+					var cp = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+					if (!Names.isXmlChar(cp)) return [];
+					buf.addChar(cp);
+					i += 2;
+					continue;
+				}
+				if (c >= 0xDC00 && c <= 0xDFFF || !Names.isXmlChar(c)) return [];
 				buf.addChar(c);
 				i++;
 			}
 			i++;
-			var k = find(out, name);
-			if (k >= 0) out[k + 1] = buf.toString() else {
-				out.push(name);
-				out.push(buf.toString());
-			}
+			if (find(out, name) >= 0) return [];
+			out.push(name);
+			out.push(buf.toString());
 		}
 	}
 

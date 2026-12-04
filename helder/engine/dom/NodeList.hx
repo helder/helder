@@ -10,13 +10,15 @@ class NodeList {
 	public var length(get, never):Int;
 
 	final root:Null<Node>;
+	final filter:Null<Element->Bool>;
 	var items:Array<Node>;
 	var version = -1;
 	var owner:Null<Document> = null;
 
-	function new(root:Null<Node>, ?items:Array<Node>) {
+	function new(root:Null<Node>, ?items:Array<Node>, ?filter:Element->Bool) {
 		this.root = root;
 		this.items = items ?? [];
+		this.filter = filter;
 	}
 
 	function nodes():Array<Node> {
@@ -24,10 +26,19 @@ class NodeList {
 		if (r == null || r.doc == owner && r.doc.version == version) return items;
 		owner = r.doc;
 		version = r.doc.version;
-		var a = [], c = r.firstChild;
-		while (c != null) {
-			a.push(c);
-			c = c.nextSibling;
+		var a = [];
+		if (filter != null) {
+			var n = r.firstChild;
+			while (n != null) {
+				if (n.nodeType == Node.ELEMENT_NODE && filter(cast n)) a.push(n);
+				n = Node.following(n, r);
+			}
+		} else {
+			var c = r.firstChild;
+			while (c != null) {
+				a.push(c);
+				c = c.nextSibling;
+			}
 		}
 		return items = a;
 	}

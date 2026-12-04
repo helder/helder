@@ -47,7 +47,12 @@ class XPath {
 				var set:Array<Node> = if (start != null) switch eval(start, c) {
 					case Nodes(n): n;
 					case _: throw new DOMException("A path's start is not a node-set.", "TypeError");
-				} else if (absolute) [c.node.nodeType == Node.ATTRIBUTE_NODE ? rootOf(c.node) : c.node.getRootNode()] else [c.node];
+				} else if (absolute) {
+					if (c.node.nodeType == Node.ATTRIBUTE_NODE) {
+						var r = rootOf(c.node);
+						r == null ? [] : [r];
+					} else [c.node.getRootNode()];
+				} else [c.node];
 				for (s in steps) set = step(set, s);
 				Nodes(set);
 			case Filter(base, preds):
@@ -63,9 +68,9 @@ class XPath {
 			case Call(name, args): call(name, args, c);
 		}
 
-	static function rootOf(n:Node):Node {
+	static function rootOf(n:Node):Null<Node> {
 		var a:Attr = cast n;
-		return a.ownerElement == null ? n : a.ownerElement.getRootNode();
+		return a.ownerElement == null ? null : a.ownerElement.getRootNode();
 	}
 
 	// (a step from each node: its axis's nodes the test matches, filtered by the predicates in the axis's order)
@@ -197,8 +202,14 @@ class XPath {
 					nodeLocal = (cast n : Element).localName;
 				}
 				if (local == "*") return ns == null ? true : nodeNs == ns;
-				// (HTML: an unprefixed name an HTML element's, ASCII case-insensitive)
-				if (ns == null && principal == Node.ELEMENT_NODE && nodeNs == Namespaces.HTML && n.doc.isHTML) return nodeLocal == Names.lower(local);
+				// (HTML: an unprefixed name an HTML element's or its attribute's, ASCII case-insensitive)
+				if (ns == null && n.doc.isHTML) {
+					if (principal == Node.ELEMENT_NODE && nodeNs == Namespaces.HTML) return nodeLocal == Names.lower(local);
+					if (principal == Node.ATTRIBUTE_NODE && nodeNs == null) {
+						var owner = (cast n : Attr).ownerElement;
+						if (owner != null && owner.namespaceURI == Namespaces.HTML) return nodeLocal == Names.lower(local);
+					}
+				}
 				nodeNs == ns && nodeLocal == local;
 		}
 
@@ -288,12 +299,12 @@ class XPath {
 			case "false": need(0, 0); Bool(false);
 			case "lang":
 				need(1, 1);
-				var want = str(arg(0)).toLowerCase(), n:Null<Node> = c.node, found:Null<String> = null;
+				var want = Names.lower(str(arg(0))), n:Null<Node> = c.node, found:Null<String> = null;
 				while (n != null && found == null) {
 					if (n.nodeType == Node.ELEMENT_NODE) found = (cast n : Element).getAttributeNS(Namespaces.XML, "lang") ?? (cast n : Element).getAttribute("lang");
 					n = parentOf(n);
 				}
-				var l = (found ?? "").toLowerCase();
+				var l = Names.lower(found ?? "");
 				Bool(found != null && (l == want || l.startsWith(want + "-")));
 			case "number": need(0, 1); Num(args.length == 0 ? toNumber(stringValue(c.node)) : num(arg(0)));
 			case "sum": need(1, 1); Num(Lambda.fold(nodes(0), (x, a) -> a + toNumber(stringValue(x)), 0.0));
@@ -530,17 +541,44 @@ private class Parser {
 	}
 
 	static function ncname(s:String, i:Int):Int {
-		if (i >= s.length || !nameStart(s.charCodeAt(i))) return i;
-		var j = i + 1;
-		while (j < s.length && (nameStart(s.charCodeAt(j)) || nameChar(s.charCodeAt(j)))) j++;
+		var len = s.length;
+		if (i >= len) return i;
+		var c = s.charCodeAt(i), step = 1;
+		if (c >= 0xD800 && c <= 0xDBFF && i + 1 < len) {
+			var lo = s.charCodeAt(i + 1);
+			if (lo >= 0xDC00 && lo <= 0xDFFF) {
+				c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+				step = 2;
+			}
+		}
+		if (!nameStart(c)) return i;
+		var j = i + step;
+		while (j < len) {
+			c = s.charCodeAt(j);
+			step = 1;
+			if (c >= 0xD800 && c <= 0xDBFF && j + 1 < len) {
+				var lo = s.charCodeAt(j + 1);
+				if (lo >= 0xDC00 && lo <= 0xDFFF) {
+					c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+					step = 2;
+				}
+			}
+			if (!nameStart(c) && !nameChar(c)) break;
+			j += step;
+		}
 		return j;
 	}
 
 	static function nameStart(c:Int):Bool
-		return c >= "a".code && c <= "z".code || c >= "A".code && c <= "Z".code || c == "_".code || c >= 0xC0;
+		return c >= "a".code && c <= "z".code || c >= "A".code && c <= "Z".code || c == "_".code
+			|| c >= 0xC0 && c <= 0xD6 || c >= 0xD8 && c <= 0xF6 || c >= 0xF8 && c <= 0x2FF
+			|| c >= 0x370 && c <= 0x37D || c >= 0x37F && c <= 0x1FFF || c >= 0x200C && c <= 0x200D
+			|| c >= 0x2070 && c <= 0x218F || c >= 0x2C00 && c <= 0x2FEF || c >= 0x3001 && c <= 0xD7FF
+			|| c >= 0xF900 && c <= 0xFDCF || c >= 0xFDF0 && c <= 0xFFFD || c >= 0x10000 && c <= 0xEFFFF;
 
 	static function nameChar(c:Int):Bool
-		return c >= "0".code && c <= "9".code || c == ".".code || c == "-".code || c == 0xB7;
+		return c >= "0".code && c <= "9".code || c == ".".code || c == "-".code || c == 0xB7
+			|| c >= 0x300 && c <= 0x36F || c >= 0x203F && c <= 0x2040;
 
 	inline function peek(k = 0):Null<String>
 		return at + k < tokens.length ? tokens[at + k] : null;
