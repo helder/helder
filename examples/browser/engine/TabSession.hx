@@ -1,0 +1,591 @@
+package engine;
+
+import engine.SiteProcess.PageCallbacks;
+import helder.core.Bitmap;
+import helder.engine.dom.Element;
+import helder.engine.dom.Event;
+import helder.engine.dom.KeyboardEvent;
+import helder.engine.dom.MouseEvent;
+import helder.engine.ui.box.ReplacedContent;
+
+using StringTools;
+
+typedef TabCrash = {
+	var kind:String;
+	var badge:String;
+	var title:String;
+	var reason:String;
+	var url:String;
+	var stage:String;
+	var script:String;
+	var reportPath:String;
+}
+
+typedef TabSessionOptions = {
+	@:optional var width:Float;
+	@:optional var height:Float;
+	@:optional var scale:Float;
+	@:optional var jsEnabled:Bool;
+	@:optional var dark:Bool;
+	@:optional var hangMs:Int;
+}
+
+typedef TabState = {
+	var url:String;
+	var siteKey:String;
+	var title:String;
+	var loading:Bool;
+	var progress:Float;
+	var stage:String;
+	var jsEnabled:Bool;
+	var canBack:Bool;
+	var canForward:Bool;
+	var devtoolsPort:Int;
+	var devtoolsUrl:String;
+	var loadMs:Int;
+	var resources:Int;
+	var missing:Int;
+	var scripts:Int;
+	var scriptErrors:Int;
+	var elements:Int;
+	var heapMb:Float;
+	var activeScript:String;
+	var pid:Int;
+}
+
+// TypeScript-facing controller for a single browser tab backed by site-isolated
+// GPU SiteProcesses (SitePool) and a zero-copy SurfaceView (ReplacedContent).
+@:typescript
+class TabSession {
+	static var nextTabId = 1;
+
+	@:typescript public var onUpdate:Null<TabState->Void> = null;
+	@:typescript public var onCrash:Null<TabCrash->Void> = null;
+
+	final id:Int;
+	final surface:SurfaceView;
+	final devtools:DevtoolsLauncher;
+
+	var hostEl:Null<Element> = null;
+	var activeProc:Null<SiteProcess> = null;
+	var activePageId:Int = 0;
+	var activeSite:String = "";
+
+	var pendingProc:Null<SiteProcess> = null;
+	var pendingPageId:Int = 0;
+	var pendingSite:String = "";
+
+	var viewW:Float = 1000;
+	var viewH:Float = 700;
+	var viewScale:Float = 1.0;
+	var jsEnabled:Bool = true;
+	var dark:Bool = false;
+	var hangMs:Int = 15000;
+	var visible:Bool = true;
+	var destroying:Bool = false;
+
+	final history:Array<String> = [];
+	var historyAt:Int = -1;
+	var curUrl:String = "about:blank";
+	var curTitle:String = "New Tab";
+	var loading:Bool = false;
+	var progress:Float = 0.0;
+	var stage:String = "idle";
+	var devtoolsPort:Int = 0;
+	var devtoolsTarget:String = "";
+	var loadMs:Int = 0;
+	var resources:Int = 0;
+	var missing:Int = 0;
+	var scripts:Int = 0;
+	var scriptErrors:Int = 0;
+	var elements:Int = 0;
+	var heapMb:Float = 0.0;
+	var activeScript:String = "";
+	var lastCursor:String = "default";
+	var lastCrash:Null<TabCrash> = null;
+
+	var lastFrameSeq:Int = 0;
+	var ackedFrameSeq:Int = 0;
+
+	var onMove:Null<Event->Void> = null;
+	var onDown:Null<Event->Void> = null;
+	var onUp:Null<Event->Void> = null;
+	var onKeyDown:Null<Event->Void> = null;
+	var onKeyUp:Null<Event->Void> = null;
+
+	@:typescript public function new(?options:TabSessionOptions) {
+		id = nextTabId++;
+		surface = new SurfaceView();
+		devtools = new DevtoolsLauncher();
+		if (options != null) {
+			if (options.width != null && options.width >= 64) viewW = options.width;
+			if (options.height != null && options.height >= 64) viewH = options.height;
+			if (options.scale != null && options.scale > 0) viewScale = options.scale;
+			if (options.jsEnabled != null) jsEnabled = options.jsEnabled;
+			if (options.dark != null) dark = options.dark;
+			if (options.hangMs != null && options.hangMs > 0) hangMs = options.hangMs;
+		}
+
+		surface.onPaintFrame = () -> {
+			if (activeProc != null && activePageId > 0 && lastFrameSeq > ackedFrameSeq) {
+				ackedFrameSeq = lastFrameSeq;
+				activeProc.send(Protocol.cmdAck(activePageId, ackedFrameSeq));
+			}
+		};
+
+		surface.onWheelEvent = (x, y, dx, dy, eased, mods, phase, momentum) -> {
+			if (activeProc == null || activePageId <= 0 || destroying) return false;
+			activeProc.send(Protocol.cmdWheel(activePageId, x, y, dx, dy, mods, eased, phase, momentum));
+			return true;
+		};
+	}
+
+	@:typescript public function state():TabState {
+		return {
+			url: curUrl,
+			siteKey: activeSite != "" ? activeSite : SiteKey.ofUrl(curUrl),
+			title: curTitle,
+			loading: loading,
+			progress: progress,
+			stage: stage,
+			jsEnabled: jsEnabled,
+			canBack: historyAt > 0,
+			canForward: historyAt >= 0 && historyAt < history.length - 1,
+			devtoolsPort: devtoolsPort,
+			devtoolsUrl: devtoolsInspectorUrl(),
+			loadMs: loadMs,
+			resources: resources,
+			missing: missing,
+			scripts: scripts,
+			scriptErrors: scriptErrors,
+			elements: elements,
+			heapMb: heapMb,
+			activeScript: activeScript,
+			pid: activeProc != null ? activeProc.pid : 0
+		};
+	}
+
+	@:typescript public function crash():Null<TabCrash>
+		return lastCrash;
+
+	@:typescript public function attach(target:Dynamic):Void {
+		var el:Null<Element> = target == null ? null : Std.downcast(target, Element);
+		if (hostEl == el) {
+			if (hostEl != null) {
+				if (ReplacedContent.of(hostEl) != surface) ReplacedContent.set(hostEl, surface);
+				surface.repaint();
+			}
+			return;
+		}
+		detachListeners();
+		if (hostEl != null && ReplacedContent.of(hostEl) == surface) {
+			ReplacedContent.set(hostEl, null);
+		}
+		hostEl = el;
+		if (hostEl == null) return;
+		ReplacedContent.set(hostEl, surface);
+		attachListeners(hostEl);
+		hostEl.setAttribute("style", 'cursor:$lastCursor');
+		measureHost();
+		surface.repaint();
+	}
+
+	@:typescript public function setVisible(on:Bool):Void {
+		if (visible == on) return;
+		visible = on;
+		if (activeProc != null && activePageId > 0) {
+			activeProc.send(Protocol.cmdVis(activePageId, on));
+		}
+		if (pendingProc != null && pendingPageId > 0) {
+			pendingProc.send(Protocol.cmdVis(pendingPageId, on));
+		}
+	}
+
+	@:typescript public function syncSize(width:Float, height:Float, scale:Float):Void {
+		var w = Math.max(64, Math.floor(width));
+		var h = Math.max(64, Math.floor(height));
+		var s = scale > 0 ? scale : 1.0;
+		if (Math.abs(w - viewW) < 1 && Math.abs(h - viewH) < 1 && Math.abs(s - viewScale) < 0.01) return;
+		viewW = w;
+		viewH = h;
+		viewScale = s;
+		if (activeProc != null && activePageId > 0) {
+			activeProc.send(Protocol.cmdResize(activePageId, w, h, s));
+		}
+		if (pendingProc != null && pendingPageId > 0) {
+			pendingProc.send(Protocol.cmdResize(pendingPageId, w, h, s));
+		}
+	}
+
+	@:typescript public function navigate(raw:String):Void {
+		var url = SiteKey.normalizeAddress(raw);
+		if (url == "") return;
+		lastCrash = null;
+		if (historyAt < 0 || history[historyAt] != url) {
+			history.splice(historyAt + 1, history.length);
+			history.push(url);
+			historyAt = history.length - 1;
+		}
+		startNavigation(url);
+	}
+
+	@:typescript public function reload():Void {
+		lastCrash = null;
+		loading = true;
+		progress = 0.08;
+		stage = "fetch";
+		notifyUpdate();
+		if (activeProc == null || activeProc.dead || activePageId <= 0) {
+			startNavigation(curUrl != "" ? curUrl : "about:blank");
+		} else {
+			activeProc.send(Protocol.cmdReload(activePageId));
+		}
+	}
+
+	@:typescript public function stop():Void {
+		cancelPending();
+		if (activeProc != null && activePageId > 0) {
+			activeProc.send(Protocol.cmdStop(activePageId));
+		}
+		loading = false;
+		progress = 0;
+		stage = "idle";
+		notifyUpdate();
+	}
+
+	@:typescript public function back():Void {
+		if (historyAt <= 0) return;
+		historyAt--;
+		lastCrash = null;
+		startNavigation(history[historyAt]);
+	}
+
+	@:typescript public function forward():Void {
+		if (historyAt < 0 || historyAt >= history.length - 1) return;
+		historyAt++;
+		lastCrash = null;
+		startNavigation(history[historyAt]);
+	}
+
+	@:typescript public function setJsEnabled(on:Bool):Void {
+		jsEnabled = on;
+		if (activeProc != null && activePageId > 0) activeProc.send(Protocol.cmdJs(activePageId, on));
+		if (pendingProc != null && pendingPageId > 0) pendingProc.send(Protocol.cmdJs(pendingPageId, on));
+		notifyUpdate();
+	}
+
+	@:typescript public function setDark(on:Bool):Void {
+		dark = on;
+		if (activeProc != null && activePageId > 0) activeProc.send(Protocol.cmdDark(activePageId, on));
+		if (pendingProc != null && pendingPageId > 0) pendingProc.send(Protocol.cmdDark(pendingPageId, on));
+	}
+
+	@:typescript public function retry():Void {
+		lastCrash = null;
+		startNavigation(curUrl != "" ? curUrl : "about:blank");
+	}
+
+	@:typescript public function retryWithoutJs():Void {
+		jsEnabled = false;
+		lastCrash = null;
+		startNavigation(curUrl != "" ? curUrl : "about:blank");
+	}
+
+	@:typescript public function dismissCrash():Void {
+		lastCrash = null;
+		notifyUpdate();
+	}
+
+	@:typescript public function openDevtools():Void {
+		if (devtoolsPort <= 0) return;
+		devtools.open(devtoolsPort, devtoolsTarget, id);
+	}
+
+	@:typescript public function destroy():Void {
+		if (destroying) return;
+		destroying = true;
+		detachListeners();
+		if (hostEl != null && ReplacedContent.of(hostEl) == surface) {
+			ReplacedContent.set(hostEl, null);
+		}
+		hostEl = null;
+		devtools.close();
+		cancelPending();
+		if (activeProc != null && activePageId > 0) {
+			SitePool.shared.release(activeProc, activePageId);
+		}
+		activeProc = null;
+		activePageId = 0;
+		activeSite = "";
+		surface.clear();
+	}
+
+	// ---- Site-isolated navigation & atomic process swap ----
+
+	function startNavigation(url:String) {
+		curUrl = url;
+		loading = true;
+		progress = 0.08;
+		stage = "fetch";
+		notifyUpdate();
+
+		var targetSite = SiteKey.ofUrl(url);
+
+		// Same-site navigation in a live process: reuse the existing Page directly
+		if (activeProc != null && !activeProc.dead && activePageId > 0 && activeSite == targetSite) {
+			cancelPending();
+			activeProc.send(Protocol.cmdNav(activePageId, url));
+			return;
+		}
+
+		// Cross-site navigation (or first navigation / recovering from crash):
+		// allocate a page in the target SiteProcess and atomically swap on first frame.
+		cancelPending();
+		var proc = SitePool.shared.acquire(targetSite, hangMs);
+		var isFirst = (activeProc == null || activeProc.dead || activePageId <= 0);
+		var pageId = 0;
+
+		var cb:PageCallbacks = {
+			onFrame: (seq, w, h, s, handle, bg, cursor, file) -> {
+				if (destroying) return;
+				if (pendingProc == proc && pendingPageId == pageId) {
+					promotePending();
+				}
+				if (activeProc == proc && activePageId == pageId) {
+					handleFrame(seq, w, h, s, handle, bg, cursor, file);
+				}
+			},
+			onState: msg -> {
+				if (destroying) return;
+				var isTarget = (pendingProc == proc && pendingPageId == pageId) || (pendingProc == null && activeProc == proc && activePageId == pageId);
+				if (!isTarget) return;
+				applyState(msg);
+				// If a pending cross-site load finishes without emitting a frame (e.g. blank), promote now
+				if (pendingProc == proc && pendingPageId == pageId && msg.loading == false) {
+					promotePending();
+				}
+			},
+			onDevtools: (port, targetId) -> {
+				if (destroying) return;
+				if ((pendingProc == proc && pendingPageId == pageId) || (activeProc == proc && activePageId == pageId)) {
+					devtoolsPort = port;
+					devtoolsTarget = targetId;
+					notifyUpdate();
+				}
+			},
+			onLink: linkUrl -> {
+				if (destroying || linkUrl == "") return;
+				if (activeProc == proc && activePageId == pageId) navigate(linkUrl);
+			},
+			onErr: _ -> {},
+			onCrash: crash -> {
+				if (destroying) return;
+				if (pendingProc == proc && pendingPageId == pageId) {
+					pendingProc = null;
+					pendingPageId = 0;
+					pendingSite = "";
+				}
+				if (activeProc == proc && activePageId == pageId) {
+					activeProc = null;
+					activePageId = 0;
+					activeSite = "";
+				}
+				loading = false;
+				progress = 0;
+				stage = crash.kind == "hang" ? "hung" : "crashed";
+				lastCrash = crash;
+				notifyUpdate();
+				if (onCrash != null) onCrash(crash);
+			},
+			getUrl: () -> curUrl
+		};
+
+		pageId = proc.allocPage(cb, viewW, viewH, viewScale, jsEnabled, dark, visible);
+		if (isFirst) {
+			activeProc = proc;
+			activePageId = pageId;
+			activeSite = targetSite;
+			lastFrameSeq = 0;
+			ackedFrameSeq = 0;
+		} else {
+			pendingProc = proc;
+			pendingPageId = pageId;
+			pendingSite = targetSite;
+		}
+		proc.send(Protocol.cmdNav(pageId, url));
+	}
+
+	function promotePending() {
+		if (pendingProc == null || pendingPageId <= 0) return;
+		var oldProc = activeProc;
+		var oldPage = activePageId;
+		activeProc = pendingProc;
+		activePageId = pendingPageId;
+		activeSite = pendingSite;
+		pendingProc = null;
+		pendingPageId = 0;
+		pendingSite = "";
+		lastFrameSeq = 0;
+		ackedFrameSeq = 0;
+		if (oldProc != null && oldPage > 0) {
+			SitePool.shared.release(oldProc, oldPage);
+		}
+		notifyUpdate();
+	}
+
+	function cancelPending() {
+		if (pendingProc != null && pendingPageId > 0) {
+			SitePool.shared.release(pendingProc, pendingPageId);
+		}
+		pendingProc = null;
+		pendingPageId = 0;
+		pendingSite = "";
+	}
+
+	function handleFrame(seq:Int, w:Int, h:Int, s:Float, handle:Null<String>, bg:Int, cursor:String, file:Null<String>) {
+		lastFrameSeq = seq;
+		if (handle != null && handle != "" && w > 0 && h > 0) {
+			surface.presentShared(handle, w, h, s, bg);
+		} else if (file != null && file != "" && w > 0 && h > 0 && sys.FileSystem.exists(file)) {
+			try {
+				var bytes = sys.io.File.getBytes(file);
+				try sys.FileSystem.deleteFile(file) catch (_:Dynamic) {}
+				if (bytes.length == w * h * 4) {
+					surface.presentBitmap(new Bitmap(w, h, bytes), s, bg);
+				}
+			} catch (_:Dynamic) {}
+		}
+		if (cursor != lastCursor) {
+			lastCursor = cursor;
+			if (hostEl != null) hostEl.setAttribute("style", 'cursor:$cursor');
+		}
+	}
+
+	function applyState(msg:Dynamic) {
+		if (msg.url != null && msg.url != "") curUrl = msg.url;
+		if (msg.title != null && msg.title != "") curTitle = msg.title;
+		if (msg.stage != null) stage = msg.stage;
+		if (msg.progress != null) progress = msg.progress;
+		if (msg.loading != null) loading = msg.loading == true;
+		if (msg.js != null) jsEnabled = msg.js == true;
+		if (msg.loadMs != null) loadMs = msg.loadMs;
+		if (msg.res != null) resources = msg.res;
+		if (msg.miss != null) missing = msg.miss;
+		if (msg.scripts != null) scripts = msg.scripts;
+		if (msg.errs != null) scriptErrors = msg.errs;
+		if (msg.els != null) elements = msg.els;
+		if (msg.heapMb != null) heapMb = msg.heapMb;
+		if (msg.script != null) activeScript = msg.script;
+		notifyUpdate();
+	}
+
+	function devtoolsInspectorUrl():String {
+		if (devtoolsPort <= 0) return "";
+		var host = '127.0.0.1:$devtoolsPort';
+		if (devtoolsTarget != "") return 'http://$host/devtools/inspector.html?ws=$host/devtools/page/$devtoolsTarget';
+		return 'http://$host/devtools/inspector.html';
+	}
+
+	function notifyUpdate() {
+		if (onUpdate != null) onUpdate(state());
+	}
+
+	function measureHost() {
+		if (hostEl == null) return;
+		var host = hostEl.ownerDocument?.host;
+		if (host == null) return;
+		var rs = host.rects(hostEl);
+		if (rs.length == 0) return;
+		var r = rs[0];
+		var vp = host.viewport();
+		if (r[2] >= 64 && r[3] >= 64) syncSize(r[2], r[3], vp.scale);
+	}
+
+	function hostOrigin():{x:Float, y:Float} {
+		if (hostEl == null) return {x: 0.0, y: 0.0};
+		var host = hostEl.ownerDocument?.host;
+		if (host == null) return {x: 0.0, y: 0.0};
+		var rs = host.rects(hostEl);
+		if (rs.length == 0) return {x: 0.0, y: 0.0};
+		return {x: rs[0][0], y: rs[0][1]};
+	}
+
+	static function eventMods(shift:Bool, ctrl:Bool, alt:Bool, meta:Bool):Int
+		return (shift ? 1 : 0) | (ctrl ? 2 : 0) | (alt ? 4 : 0) | (meta ? 8 : 0);
+
+	function attachListeners(el:Element) {
+		onMove = e -> {
+			if (activeProc == null || activePageId <= 0) return;
+			var m:MouseEvent = cast e;
+			var o = hostOrigin();
+			activeProc.send(Protocol.cmdPointerMove(activePageId, m.clientX - o.x, m.clientY - o.y));
+		};
+		onDown = e -> {
+			if (activeProc == null || activePageId <= 0) return;
+			var m:MouseEvent = cast e;
+			el.focus();
+			var o = hostOrigin();
+			var btn = m.button == 2 ? 3 : m.button == 1 ? 2 : 1;
+			activeProc.send(Protocol.cmdPointerDown(activePageId, m.clientX - o.x, m.clientY - o.y, btn, eventMods(m.shiftKey, m.ctrlKey, m.altKey, m.metaKey)));
+		};
+		onUp = e -> {
+			if (activeProc == null || activePageId <= 0) return;
+			var m:MouseEvent = cast e;
+			var o = hostOrigin();
+			var btn = m.button == 2 ? 3 : m.button == 1 ? 2 : 1;
+			activeProc.send(Protocol.cmdPointerUp(activePageId, m.clientX - o.x, m.clientY - o.y, btn));
+		};
+		onKeyDown = e -> {
+			if (activeProc == null || activePageId <= 0) return;
+			var k:KeyboardEvent = cast e;
+			if (k.metaKey || k.ctrlKey) return;
+			var mods = eventMods(k.shiftKey, k.ctrlKey, k.altKey, k.metaKey);
+			activeProc.send(Protocol.cmdKeyDown(activePageId, k.key, k.code, mods));
+			if (k.key != null && k.key.length == 1 && !k.altKey) {
+				activeProc.send(Protocol.cmdText(activePageId, k.key));
+			}
+		};
+		onKeyUp = e -> {
+			if (activeProc == null || activePageId <= 0) return;
+			var k:KeyboardEvent = cast e;
+			if (k.metaKey || k.ctrlKey) return;
+			activeProc.send(Protocol.cmdKeyUp(activePageId, k.key, k.code, eventMods(k.shiftKey, k.ctrlKey, k.altKey, k.metaKey)));
+		};
+		el.addEventListener("pointermove", onMove);
+		el.addEventListener("pointerdown", onDown);
+		el.addEventListener("pointerup", onUp);
+		el.addEventListener("keydown", onKeyDown);
+		el.addEventListener("keyup", onKeyUp);
+	}
+
+	function detachListeners() {
+		if (hostEl == null) return;
+		if (onMove != null) hostEl.removeEventListener("pointermove", onMove);
+		if (onDown != null) hostEl.removeEventListener("pointerdown", onDown);
+		if (onUp != null) hostEl.removeEventListener("pointerup", onUp);
+		if (onKeyDown != null) hostEl.removeEventListener("keydown", onKeyDown);
+		if (onKeyUp != null) hostEl.removeEventListener("keyup", onKeyUp);
+		onMove = onDown = onUp = onKeyDown = onKeyUp = null;
+	}
+
+	// ---- Process-level entrypoints ----
+
+	@:typescript public static function shutdownAll():Void {
+		SitePool.shared.shutdownAll();
+	}
+
+	@:typescript public static function runContentProcessIfAsked():Bool {
+		var isContent = false;
+		var frameDir = "";
+		for (a in Sys.args()) {
+			if (a == SiteProcess.CONTENT_FLAG) isContent = true;
+			else if (a.startsWith("--frame-dir=")) frameDir = a.substr("--frame-dir=".length);
+		}
+		if (!isContent) return false;
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		ContentProcess.start(frameDir, true);
+		Sys.exit(0);
+		#end
+		return true;
+	}
+}

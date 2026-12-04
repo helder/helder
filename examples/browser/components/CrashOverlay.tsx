@@ -1,10 +1,10 @@
-import type { WebViewCrash } from "helder/app";
 import { Show } from "helder/view";
 import styles from "../browser.module.css";
+import type { TabCrash } from "../types";
 import { AlertIcon } from "./Icons";
 
 export interface CrashOverlayProps {
-	crash: () => WebViewCrash | null;
+	crash: () => TabCrash | null;
 	onRetry: () => void;
 	onRetryWithoutJs: () => void;
 	onDismiss: () => void;

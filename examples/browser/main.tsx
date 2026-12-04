@@ -1,15 +1,16 @@
-import { UiWindow, WebView, args, type WebViewCrash, type WebViewState } from "helder/app";
+import { UiWindow, args } from "helder/app";
 import { memo, render, signal } from "helder/view";
 import styles from "./browser.module.css";
 import { CrashOverlay } from "./components/CrashOverlay";
 import { Footer } from "./components/Footer";
 import { TabBar } from "./components/TabBar";
 import { Toolbar } from "./components/Toolbar";
-import type { Tab } from "./types";
+import { TabSession, type TabState } from "./engine/TabSession.hx";
+import type { Tab, TabCrash } from "./types";
 
-// Isolated content renderer mode: when spawned as a tab worker, never open a window.
-if (WebView.runContentProcessIfAsked()) {
-	// Child process runs its own loop and exits cleanly when parent closes stdin.
+// Isolated site-process renderer mode: when spawned as a site worker, never open a window.
+if (TabSession.runContentProcessIfAsked()) {
+	// Child process runs its own GPU loop and exits cleanly when parent closes stdin.
 } else {
 	startBrowser();
 }
@@ -70,12 +71,12 @@ function startBrowser() {
 		return tabs()[0] ?? null;
 	});
 
-	const activeState = memo<WebViewState | null>(() => {
+	const activeState = memo<TabState | null>(() => {
 		const t = activeTab();
 		return t ? t.state() : null;
 	});
 
-	const activeCrash = memo<WebViewCrash | null>(() => {
+	const activeCrash = memo<TabCrash | null>(() => {
 		const t = activeTab();
 		return t ? t.crash() : null;
 	});
@@ -126,23 +127,31 @@ function startBrowser() {
 	}
 
 	function activateTab(next: Tab) {
-		if (currentTab && currentTab.id !== next.id) currentTab.view.attach(null);
+		const switched = currentTab != null && currentTab.id !== next.id;
+		if (switched && currentTab) {
+			currentTab.view.setVisible(false);
+			currentTab.view.attach(null);
+		}
 		currentTab = next;
 		activeId(next.id);
+		next.view.setVisible(true);
 		if (canvasEl) {
 			next.view.attach(canvasEl);
 			syncViewport(next);
 		}
 		const st = next.state();
-		if (!urlFocused()) urlDraft(st.url === "about:blank" ? "" : st.url);
+		if (switched || !urlFocused()) {
+			urlFocused(false);
+			urlDraft(st.url === "about:blank" ? "" : st.url);
+		}
 		win.title = st.title || "Helder Browser";
 	}
 
 	function openTab(url?: string, js = initialJs) {
 		const vp = viewportBounds();
-		const view = new WebView({ jsEnabled: js, hangMs, width: vp.width, height: vp.height, scale: vp.scale });
-		const st = signal<WebViewState>(view.state());
-		const cr = signal<WebViewCrash | null>(null);
+		const view = new TabSession({ jsEnabled: js, hangMs, width: vp.width, height: vp.height, scale: vp.scale });
+		const st = signal<TabState>(view.state());
+		const cr = signal<TabCrash | null>(null);
 		const tab: Tab = { id: nextTabId++, view, state: st, crash: cr };
 
 		view.onUpdate = next => {
@@ -200,6 +209,7 @@ function startBrowser() {
 			spinTimer = null;
 		}
 		for (const t of tabs()) t.view.destroy();
+		TabSession.shutdownAll();
 		ui.close();
 	}
 

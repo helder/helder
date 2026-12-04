@@ -1,0 +1,1314 @@
+package engine;
+
+import haxe.CallStack;
+import haxe.Timer;
+import haxe.coro.IContinuation;
+import haxe.coro.schedulers.ISchedulerHandle;
+import haxe.crypto.Base64;
+import haxe.exceptions.CancellationException;
+import haxe.io.Bytes;
+import helder.core.Bitmap;
+import helder.core.Color;
+import helder.core.async.Async;
+import helder.core.async.Loop;
+import helder.core.async.Process;
+import helder.core.async.Reader;
+import helder.core.async.Task;
+import helder.core.math.Vec4;
+import helder.engine.css.CssMedia.CssMediaPrefs;
+import helder.engine.css.CssUrl;
+import helder.engine.dom.Element;
+import helder.engine.ui.Clock;
+import helder.engine.ui.Page;
+import helder.engine.ui.ScreenContext;
+import helder.engine.ui.draw.soft.SoftCanvas;
+import helder.web.async.http.Client;
+import hxmc.Platform;
+import engine.Protocol;
+
+#if !helder.soft
+import helder.engine.ui.draw.Renderer;
+import helder.gfx.ColorTarget.ClearValue;
+import helder.gfx.Device;
+import helder.gfx.PassDesc;
+import helder.gfx.Surface;
+import helder.gfx.Texture;
+#end
+
+using StringTools;
+
+#if !helder.soft
+private typedef SharedTarget = {
+	texture:Texture,
+	handle:String,
+	w:Int,
+	h:Int
+}
+#end
+
+private typedef NetProxyReply = {
+	ok:Bool,
+	status:Int,
+	ct:String,
+	url:String,
+	bytes:Null<Bytes>,
+	err:String
+}
+
+private class PageSlot {
+	public final id:Int;
+	public final page:Page;
+	public var width:Float;
+	public var height:Float;
+	public var scale:Float;
+	public var jsEnabled:Bool;
+	public var dark:Bool;
+	public var visible:Bool;
+
+	public var dirty = true;
+	public var hasDocument = false;
+	public var frameSeq = 0;
+	public var lastSentSeq = 0;
+	public var lastAckSeq = 0;
+	public var lastSentAt = 0.0;
+
+	public var currentUrl = "about:blank";
+	public var currentTitle = "New Tab";
+	public var stage = "idle";
+	public var activeScript = "";
+	public var loading = false;
+	public var progress = 0.0;
+	public var loadMs = 0;
+	public var resources = 0;
+	public var missing = 0;
+	public var scriptsRun = 0;
+	public var scriptErrors = 0;
+
+	public final cache = new Map<String, Null<Bytes>>();
+	public var loadGen = 0;
+	public var loadTask:Null<Task<Void>> = null;
+	public final pendingImages:Array<Task<Void>> = [];
+
+	#if !helder.soft
+	public final targets:Array<Null<SharedTarget>> = [null, null];
+	public var ringIdx = 0;
+	#end
+
+	public var lastSoftFrame:Null<Bitmap> = null;
+
+	public function new(id:Int, page:Page, width:Float, height:Float, scale:Float, jsEnabled:Bool, dark:Bool, visible:Bool) {
+		this.id = id;
+		this.page = page;
+		this.width = width;
+		this.height = height;
+		this.scale = scale;
+		this.jsEnabled = jsEnabled;
+		this.dark = dark;
+		this.visible = visible;
+	}
+}
+
+// Multi-page, GPU-accelerated content process for site-isolated browser tabs.
+// Hosts one headless GPU Device + Renderer shared across all Pages for a site,
+// rendering each page into a 2-slot ring of OS-shared GPU textures (IOSurface /
+// DXGI / dma-buf) with VSync backpressure, input/resize coalescing, parallel
+// resource fetching via browser-process NetworkService, and Software fallback.
+class ContentProcess {
+	#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+	public static function start(frameDir:String, useNetProxy:Bool = true):Void {
+		var runner = new ContentProcess(frameDir, useNetProxy, JsonLineTransport.stdout());
+		runner.run();
+	}
+
+	final frameDir:String;
+	final useNetProxy:Bool;
+	final transport:Transport;
+
+	final pages = new Map<Int, PageSlot>();
+	final pendingCmds:Array<Dynamic> = [];
+
+	// Pending IPC network requests: rid -> awaiting continuation
+	var nextRid = 1;
+	final netWaiters = new Map<Int, IContinuation<NetProxyReply>>();
+
+	#if !helder.soft
+	var device:Null<Device> = null;
+	var renderer:Null<Renderer> = null;
+	final pass:PassDesc = {colors: [{load: Clear, clear: new Vec4(1, 1, 1, 1)}]};
+	#end
+	var soft:Null<SoftCanvas> = null;
+
+	var running = true;
+	var devtoolsPort = 0;
+	var lastPaintAt = 0.0;
+	var trimmed = false;
+
+	// Demand-driven render loop wakeup
+	var wakeCont:Null<IContinuation<Any>> = null;
+	var wakeTimer:Null<ISchedulerHandle> = null;
+	var wakePending = false;
+
+	#if helder.eval
+	var jsBooted = false;
+	var initialGlobals:Null<Map<String, Bool>> = null;
+	var activeJsPage:Null<PageSlot> = null;
+	#end
+
+	function new(frameDir:String, useNetProxy:Bool, transport:Transport) {
+		this.frameDir = frameDir;
+		this.useNetProxy = useNetProxy;
+		this.transport = transport;
+	}
+
+	inline function emit(msg:Dynamic):Void {
+		transport.send(msg);
+	}
+
+	function wake():Void {
+		if (wakeCont != null) {
+			var c = wakeCont;
+			wakeCont = null;
+			if (wakeTimer != null) {
+				wakeTimer.close();
+				wakeTimer = null;
+			}
+			Async.resumeLater(c, null, null);
+		} else {
+			wakePending = true;
+		}
+	}
+
+	@:coroutine function waitWake(seconds:Float):Void {
+		if (wakePending) {
+			wakePending = false;
+			Async.yield();
+			return;
+		}
+		Async.suspendCancellable(cont -> {
+			wakeCont = cont;
+			wakeTimer = Loop.current().at(haxe.Timer.stamp() + seconds, cont);
+			return _ -> {
+				if (wakeTimer != null) {
+					wakeTimer.close();
+					wakeTimer = null;
+				}
+				if (wakeCont == cont) wakeCont = null;
+			};
+		});
+		if (wakeTimer != null) {
+			wakeTimer.close();
+			wakeTimer = null;
+		}
+		wakeCont = null;
+	}
+
+	function run():Void {
+		helder.engine.ui.HtmlOpen.use();
+
+		#if !helder.soft
+		device = try Device.create(Surface.headless(1024, 768), {antialias: true, thread: false}) catch (_:Dynamic) null;
+		if (device != null && device.sharing != null) {
+			renderer = new Renderer(device);
+			renderer.groups = true;
+			renderer.steps = true;
+			renderer.tiles = true;
+		} else {
+			if (device != null) {
+				try device.dispose() catch (_:Dynamic) {}
+				device = null;
+			}
+		}
+		#end
+
+		if (!hasGpu()) {
+			soft = new SoftCanvas();
+			soft.groups = true;
+			soft.steps = true;
+		}
+
+		Async.run(_ -> mainLoop());
+	}
+
+	inline function hasGpu():Bool {
+		#if !helder.soft
+		return device != null && renderer != null;
+		#else
+		return false;
+		#end
+	}
+
+	@:coroutine function mainLoop():Void {
+		#if helder.devtools
+		#if helder.eval
+		helder.js.dom.DomAgent.install();
+		helder.js.eval.Inspector.install();
+		#end
+		devtoolsPort = try helder.web.devtools.DevtoolsServer.listen(0) catch (_:Dynamic) 0;
+		#end
+
+		// Demand-driven, VSync-paced render loop
+		var renderTask = Async.launch(_ -> {
+			while (running) {
+				drainCommands();
+				var active = renderTick();
+				if (!running) break;
+				waitWake(active ? 0.008 : 0.05);
+			}
+		});
+
+		// Heartbeat loop (400 ms) so parent watchdog detects any hang
+		var hbTask = Async.launch(_ -> {
+			while (running) {
+				emit(Protocol.evtHb(aggregateStage(), pageCount()));
+				Async.delay(0.4);
+			}
+		});
+
+		// Stdin command reader: exits cleanly when parent closes stdin
+		var reader = new Reader(Process.input());
+		var line:Null<String>;
+		while (running && (line = try reader.readLine() catch (_:Dynamic) null) != null) {
+			var cmd = Protocol.decode(line);
+			if (cmd == null) continue;
+			var t:String = cmd.t;
+			// Handle latency-critical control messages immediately
+			if (t == "net_res") {
+				handleNetRes(cmd);
+				continue;
+			}
+			if (t == "ack") {
+				var ps = pages.get(cmd.pid);
+				if (ps != null) {
+					var seq:Int = cmd.seq ?? 0;
+					if (seq > ps.lastAckSeq) ps.lastAckSeq = seq;
+					wake();
+				}
+				continue;
+			}
+			if (t == "quit") {
+				running = false;
+				wake();
+				break;
+			}
+			pendingCmds.push(cmd);
+			wake();
+		}
+
+		running = false;
+		wake();
+
+		// Cancel pending network waiters
+		for (rid => cont in netWaiters) {
+			Async.resumeLater(cont, {ok: false, status: 0, ct: "", url: "", bytes: null, err: "shutdown"}, null);
+		}
+		netWaiters.clear();
+
+		// Close all pages & release GPU targets
+		var ids = [for (id in pages.keys()) id];
+		for (id in ids) closePage(id);
+
+		try renderTask.cancel() catch (_:Dynamic) {}
+		try hbTask.cancel() catch (_:Dynamic) {}
+
+		#if helder.devtools
+		try helder.web.devtools.DevtoolsServer.close() catch (_:Dynamic) {}
+		#end
+		#if !helder.soft
+		if (device != null) {
+			try device.dispose() catch (_:Dynamic) {}
+			device = null;
+			renderer = null;
+		}
+		#end
+		transport.close();
+	}
+
+	function pageCount():Int {
+		var n = 0;
+		for (_ in pages.keys()) n++;
+		return n;
+	}
+
+	function aggregateStage():String {
+		for (ps in pages) {
+			if (ps.stage != "idle") return ps.stage;
+		}
+		return "idle";
+	}
+
+	// ---- Input & resize coalescing ----
+
+	function drainCommands():Void {
+		if (pendingCmds.length == 0) return;
+		var raw = pendingCmds.splice(0, pendingCmds.length);
+		var coalesced:Array<Dynamic> = [];
+
+		for (cmd in raw) {
+			var t:String = cmd.t;
+			if (coalesced.length > 0) {
+				var prev = coalesced[coalesced.length - 1];
+				if (prev.t == t && prev.pid == cmd.pid) {
+					if (t == "pmove") {
+						prev.x = cmd.x;
+						prev.y = cmd.y;
+						continue;
+					} else if (t == "resize") {
+						prev.w = cmd.w;
+						prev.h = cmd.h;
+						prev.s = cmd.s;
+						continue;
+					} else if (t == "wheel"
+						&& (prev.m ?? 0) == (cmd.m ?? 0)
+						&& (prev.eased == true) == (cmd.eased == true)
+						&& (prev.phase ?? 0) == (cmd.phase ?? 0)
+						&& (prev.momentum ?? 0) == (cmd.momentum ?? 0)) {
+						prev.x = cmd.x;
+						prev.y = cmd.y;
+						prev.dx = (prev.dx ?? 0.0) + (cmd.dx ?? 0.0);
+						prev.dy = (prev.dy ?? 0.0) + (cmd.dy ?? 0.0);
+						continue;
+					}
+				}
+			}
+			coalesced.push(cmd);
+		}
+
+		for (cmd in coalesced) {
+			executeCommand(cmd);
+		}
+	}
+
+	function executeCommand(cmd:Dynamic):Void {
+		var t:String = cmd.t;
+		switch t {
+			case "create":
+				createPage(cmd);
+			case "close":
+				closePage(cmd.pid ?? 0);
+			case "vis":
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) {
+					var on = cmd.on == true;
+					if (ps.visible != on) {
+						ps.visible = on;
+						if (on) {
+							ps.dirty = true;
+							trimmed = false;
+						} else {
+							maybeTrimGpu();
+						}
+					}
+				}
+			case "nav":
+				var ps = pages.get(cmd.pid ?? 0);
+				var u:String = cmd.url ?? "";
+				if (ps != null && u != "") startLoad(ps, u, false);
+			case "reload":
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) {
+					ps.cache.clear();
+					if (ps.currentUrl != "") startLoad(ps, ps.currentUrl, true);
+				}
+			case "stop":
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) {
+					cancelLoad(ps);
+					setStage(ps, "idle", 0);
+				}
+			case "js":
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) {
+					ps.jsEnabled = cmd.on == true;
+					emitState(ps);
+				}
+			case "dark":
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) {
+					ps.dark = cmd.on == true;
+					ps.page.dark = ps.dark;
+					ps.dirty = true;
+				}
+			case "resize":
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) {
+					var w:Float = cmd.w ?? ps.width;
+					var h:Float = cmd.h ?? ps.height;
+					var s:Float = cmd.s ?? ps.scale;
+					if (w >= 64 && h >= 64) {
+						ps.width = w;
+						ps.height = h;
+						ps.scale = s > 0 ? s : 1.0;
+						ps.page.resize(ps.width, ps.height);
+						ps.page.scale = ps.scale;
+						ps.dirty = true;
+					}
+				}
+			case "pmove":
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) ps.page.pointerMove(cmd.x ?? 0.0, cmd.y ?? 0.0);
+			case "pdown":
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) ps.page.pointerDown(cmd.x ?? 0.0, cmd.y ?? 0.0, cmd.b ?? 1, 0, Mouse, 1.0, -1.0, cmd.m ?? 0);
+			case "pup":
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) ps.page.pointerUp(cmd.x ?? 0.0, cmd.y ?? 0.0, cmd.b ?? 1);
+			case "wheel":
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) {
+					ps.page.wheel(
+						cmd.x ?? 0.0,
+						cmd.y ?? 0.0,
+						cmd.dx ?? 0.0,
+						cmd.dy ?? 0.0,
+						cmd.eased == true,
+						cmd.m ?? -1,
+						cmd.phase ?? 0,
+						cmd.momentum ?? 0
+					);
+				}
+			case "kdown":
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) {
+					var k = @:privateAccess helder.app.ui.PageAgent.keyOf(cmd.key, cmd.code, null);
+					if (k != 0) ps.page.keyDown(k, cmd.m ?? 0);
+				}
+			case "kup":
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) {
+					var k = @:privateAccess helder.app.ui.PageAgent.keyOf(cmd.key, cmd.code, null);
+					if (k != 0) ps.page.keyUp(k, cmd.m ?? 0);
+				}
+			case "text":
+				var ps = pages.get(cmd.pid ?? 0);
+				var txt:String = cmd.text ?? "";
+				if (ps != null && txt != "") ps.page.textInput(txt);
+			case "quit":
+				running = false;
+			case _:
+		}
+	}
+
+	// ---- Page lifecycle ----
+
+	function createPage(cmd:Dynamic):Void {
+		var pid:Int = cmd.pid ?? 0;
+		if (pages.exists(pid)) closePage(pid);
+
+		var w:Float = Math.max(64, cmd.w ?? 1024.0);
+		var h:Float = Math.max(64, cmd.h ?? 768.0);
+		var s:Float = (cmd.s ?? 1.0) > 0 ? cmd.s : 1.0;
+		var js:Bool = cmd.js != false;
+		var dark:Bool = cmd.dark == true;
+		var visible:Bool = cmd.visible != false;
+
+		var page = new Page(w, h);
+		page.scale = s;
+		page.dark = dark;
+		// Native platform scroll physics & overlay scrollbars (matching UiWindow)
+		page.elastic = Platform.os() == 1 && Platform.apple() < 1;
+		#if (!helder.os || helder.os == "macos")
+		if (Platform.os() == 1 && Platform.apple() < 1) page.scrollbarArt = new helder.platform.apple.MacScrollbarArt();
+		#end
+		page.kinetic = Platform.os() == 0 && Platform.target() < 9;
+		page.prefs = platformPrefs();
+
+		var ps = new PageSlot(pid, page, w, h, s, js, dark, visible);
+		page.onLink = (url, _) -> emit(Protocol.evtLink(ps.id, url));
+		pages.set(pid, ps);
+
+		#if helder.devtools
+		var targetId = helder.app.ui.PageAgent.addPage(
+			page,
+			url -> startLoad(ps, url, false),
+			() -> {
+				ps.cache.clear();
+				startLoad(ps, ps.currentUrl, true);
+			},
+			() -> capturePage(ps),
+			() -> closePage(ps.id)
+		);
+		if (devtoolsPort > 0) {
+			emit(Protocol.evtDevtools(ps.id, devtoolsPort, targetId));
+		}
+		#end
+	}
+
+	function closePage(pid:Int):Void {
+		var ps = pages.get(pid);
+		if (ps == null) return;
+		pages.remove(pid);
+		cancelLoad(ps);
+		#if helder.eval
+		if (activeJsPage == ps) {
+			resetJsPageState();
+			activeJsPage = null;
+		}
+		#end
+		#if helder.devtools
+		try helder.app.ui.PageAgent.removePage(ps.page) catch (_:Dynamic) {}
+		#end
+		#if !helder.soft
+		if (device != null) {
+			for (i in 0...ps.targets.length) {
+				var slot = ps.targets[i];
+				if (slot != null) {
+					try device.destroyTexture(slot.texture) catch (_:Dynamic) {}
+					ps.targets[i] = null;
+				}
+			}
+		}
+		#end
+		ps.page.dispose();
+		maybeTrimGpu();
+	}
+
+	// ---- Rendering (GPU shared texture ring + SoftCanvas fallback) ----
+
+	function renderTick():Bool {
+		var now = haxe.Timer.stamp();
+		Clock.tick(now);
+
+		var anyVisible = false;
+		var anyActive = false;
+
+		for (ps in pages) {
+			if (!ps.visible) continue;
+			anyVisible = true;
+			if (renderPage(ps, false, now)) {
+				lastPaintAt = now;
+				trimmed = false;
+				anyActive = true;
+			} else if (ps.dirty || ps.page.needsFrame || ps.page.mutated() || Clock.active || ScreenContext.main.nextTimer() <= now) {
+				anyActive = true;
+			}
+		}
+
+		if (!anyVisible || (!trimmed && lastPaintAt > 0 && now - lastPaintAt > 2.0)) {
+			maybeTrimGpu();
+		}
+		return anyActive;
+	}
+
+	function maybeTrimGpu():Void {
+		#if !helder.soft
+		if (renderer != null && !trimmed) {
+			var anyVis = false;
+			for (ps in pages) {
+				if (ps.visible) {
+					anyVis = true;
+					break;
+				}
+			}
+			if (!anyVis || (lastPaintAt > 0 && haxe.Timer.stamp() - lastPaintAt > 2.0)) {
+				renderer.trim();
+				trimmed = true;
+			}
+		}
+		#end
+	}
+
+	function renderPage(ps:PageSlot, force:Bool, ?now:Float):Bool {
+		if (!force && !ps.visible) return false;
+		// Don't emit blank placeholder frames while initial navigation is still fetching HTML/CSS
+		if (!force && !ps.hasDocument && (ps.stage == "fetch" || ps.stage == "prefetch")) return false;
+
+		var t = now != null ? now : haxe.Timer.stamp();
+
+		// VSync backpressure: allow at most 2 in-flight frames (matching our 2-slot texture ring),
+		// with a 50 ms safety timeout so a dropped ack never deadlocks rendering.
+		if (!force && (ps.lastSentSeq - ps.lastAckSeq) >= 2 && (t - ps.lastSentAt) < 0.05) {
+			return false;
+		}
+
+		ps.page.resize(ps.width, ps.height);
+		ps.page.scale = ps.scale;
+		ps.page.update();
+
+		if (!force && !ps.dirty && !ps.page.needsFrame) return false;
+		ps.dirty = false;
+
+		var pw = Std.int(Math.max(1, Math.round(ps.width * ps.scale)));
+		var ph = Std.int(Math.max(1, Math.round(ps.height * ps.scale)));
+		var bg = ps.dark ? Color.rgb(0x14161A) : Color.rgb(0xFFFFFF);
+
+		#if !helder.soft
+		if (device != null && renderer != null) {
+			var idx = ps.ringIdx;
+			var slot = ps.targets[idx];
+			if (slot == null || slot.w != pw || slot.h != ph) {
+				var oldSlot = slot;
+				var made = device.createShared(pw, ph);
+				if (made != null) {
+					slot = {texture: made.texture, handle: made.handle, w: pw, h: ph};
+					ps.targets[idx] = slot;
+				} else {
+					slot = null;
+					ps.targets[idx] = null;
+				}
+				// Destroy old target AFTER creating the new one so macOS does not recycle
+				// the same IOSurface global ID while the parent may still be compositing it.
+				if (oldSlot != null) {
+					try device.destroyTexture(oldSlot.texture) catch (_:Dynamic) {}
+				}
+			}
+			if (slot != null) {
+				ps.ringIdx = (idx + 1) & 1;
+				var a = bg.a / 255.0;
+				device.frameInto(slot.texture);
+				var enc = device.beginFrame();
+				if (enc != null) {
+					ClearValue.set(pass.colors[0], bg.r / 255.0 * a, bg.g / 255.0 * a, bg.b / 255.0 * a, a);
+					renderer.scale = ps.scale;
+					renderer.tiles = true;
+					renderer.keep = false;
+					renderer.background = bg;
+					renderer.begin(pw, ph);
+					ps.page.paint(renderer);
+					renderer.prepare(enc);
+					enc.beginPass(pass);
+					renderer.end(enc);
+					enc.endPass();
+					if (renderer.again) ps.dirty = true;
+					device.endFrame();
+				}
+				device.frameInto(null);
+
+				var seq = ++ps.frameSeq;
+				ps.lastSentSeq = seq;
+				ps.lastSentAt = t;
+				emit(Protocol.evtFrame(ps.id, seq, pw, ph, ps.scale, slot.handle, (bg : Int), Std.string(ps.page.cursor)));
+				return true;
+			}
+		}
+		#end
+
+		// Software fallback (only if GPU device or texture sharing is unavailable)
+		if (soft == null) {
+			soft = new SoftCanvas();
+			soft.groups = true;
+			soft.steps = true;
+		}
+		soft.scale = ps.scale;
+		soft.begin(pw, ph, bg);
+		ps.page.paint(soft);
+		if (soft.again) ps.dirty = true;
+		var bmp = soft.frame;
+		ps.lastSoftFrame = bmp;
+		if (frameDir != "" && bmp.width > 0 && bmp.height > 0) {
+			var seq = ++ps.frameSeq;
+			var tmp = '$frameDir/frame-${ps.id}-$seq.tmp';
+			var path = '$frameDir/frame-${ps.id}-$seq.rgba';
+			try {
+				sys.io.File.saveBytes(tmp, bmp.pixels);
+				sys.FileSystem.rename(tmp, path);
+				ps.lastSentSeq = seq;
+				ps.lastSentAt = t;
+				emit(Protocol.evtFrame(ps.id, seq, bmp.width, bmp.height, ps.scale, null, (bg : Int), Std.string(ps.page.cursor), path));
+				return true;
+			} catch (_:Dynamic) {
+				try sys.FileSystem.deleteFile(tmp) catch (_:Dynamic) {}
+			}
+		}
+		return false;
+	}
+
+	// On-demand bitmap capture for DevTools Page.captureScreenshot
+	function capturePage(ps:PageSlot):Null<Bitmap> {
+		if (soft == null) {
+			soft = new SoftCanvas();
+			soft.groups = true;
+			soft.steps = true;
+		}
+		ps.page.resize(ps.width, ps.height);
+		ps.page.scale = ps.scale;
+		ps.page.update();
+		var pw = Std.int(Math.max(1, Math.round(ps.width * ps.scale)));
+		var ph = Std.int(Math.max(1, Math.round(ps.height * ps.scale)));
+		var bg = ps.dark ? Color.rgb(0x14161A) : Color.rgb(0xFFFFFF);
+		soft.scale = ps.scale;
+		soft.begin(pw, ph, bg);
+		ps.page.paint(soft);
+		ps.lastSoftFrame = soft.frame;
+		return ps.lastSoftFrame;
+	}
+
+	// ---- Navigation & Fast Initial Load (FCP) ----
+
+	function emitState(ps:PageSlot):Void {
+		var els = try ps.page.document.getElementsByTagName("*").length catch (_:Dynamic) 0;
+		var heapMb = Math.round(hxmc.GcStats.liveBytes() / 1e5) / 10.0;
+		emit(Protocol.evtState(
+			ps.id,
+			ps.currentUrl,
+			ps.currentTitle,
+			ps.stage,
+			ps.progress,
+			ps.loading,
+			ps.jsEnabled,
+			ps.resources,
+			ps.missing,
+			ps.scriptsRun,
+			ps.scriptErrors,
+			els,
+			heapMb,
+			ps.activeScript,
+			ps.loadMs
+		));
+	}
+
+	function setStage(ps:PageSlot, s:String, p:Float):Void {
+		ps.stage = s;
+		ps.progress = p;
+		ps.loading = s != "idle";
+		emitState(ps);
+	}
+
+	function cancelLoad(ps:PageSlot):Void {
+		ps.loadGen++;
+		if (ps.loadTask != null) {
+			var t = ps.loadTask;
+			ps.loadTask = null;
+			try t.cancel() catch (_:Dynamic) {}
+		}
+		while (ps.pendingImages.length > 0) {
+			var t = ps.pendingImages.pop();
+			try t.cancel() catch (_:Dynamic) {}
+		}
+	}
+
+	function startLoad(ps:PageSlot, url:String, nocache:Bool):Void {
+		cancelLoad(ps);
+		#if helder.eval
+		if (activeJsPage == ps) resetJsPageState();
+		#end
+		var gen = ++ps.loadGen;
+		ps.currentUrl = url;
+		ps.loadMs = 0;
+		ps.resources = 0;
+		ps.missing = 0;
+		ps.scriptsRun = 0;
+		ps.scriptErrors = 0;
+		ps.activeScript = "";
+		setStage(ps, "fetch", 0.12);
+		ps.loadTask = Async.launch(_ -> {
+			try {
+				loadAsync(ps, url, gen, nocache);
+			} catch (e:CancellationException) {
+				// Expected on stop or new navigation
+			} catch (e:Dynamic) {
+				emit(Protocol.evtErr(ps.id, 'load($url): ${formatError(e)}'));
+			}
+			if (gen == ps.loadGen) {
+				ps.loadTask = null;
+				setStage(ps, "idle", 1.0);
+			}
+		});
+	}
+
+	@:coroutine function loadAsync(ps:PageSlot, url:String, gen:Int, nocache:Bool):Void {
+		var pageUrl = url.split("#")[0];
+		var fragment = url.indexOf("#") >= 0 ? url.substr(url.indexOf("#") + 1) : null;
+		var t0 = haxe.Timer.stamp();
+
+		var html = pageUrl == "about:blank"
+			? '<!doctype html><title>New Tab</title><body style="margin:0;background:${ps.dark ? "#14161a" : "#ffffff"}"></body>'
+			: (textAsync(ps, pageUrl, "Document", nocache) ?? errorHtml(pageUrl));
+		if (gen != ps.loadGen) return;
+
+		var base = pageUrl;
+		var b = ~/<base\s[^>]*href=["']?([^"' >]+)/i;
+		if (b.match(html)) base = CssUrl.resolve(pageUrl, b.matched(1));
+
+		// Phase 1 (FCP critical path): fetch stylesheets in parallel (and discover @imports/fonts)
+		var scriptUrls:Array<String> = [];
+		var fontUrls:Array<String> = [];
+		if (pageUrl != "about:blank") {
+			setStage(ps, "prefetch", 0.35);
+			prefetchCriticalAsync(ps, html, base, gen, nocache, scriptUrls, fontUrls);
+			if (gen != ps.loadGen) return;
+		}
+
+		// Phase 2: Parse & mount DOM, then trigger IMMEDIATE first paint before scripts/images!
+		setStage(ps, "parse", 0.65);
+		var o:Dynamic = @:privateAccess ps.page.view.options;
+		o.url = base;
+		o.load = (u:String) -> textSync(ps, u, "Stylesheet");
+		o.image = (u:String) -> {
+			var bytes = ps.cache.exists(u) ? ps.cache.get(u) : null;
+			bytes == null ? null : try helder.web.image.Image.decode(bytes).toBitmap() catch (_:Dynamic) null;
+		};
+		o.imageLater = (u:String, done:Null<Bitmap>->Void) -> {
+			if (u.startsWith("data:")) return null;
+			if (ps.cache.exists(u)) {
+				var bytes = ps.cache.get(u);
+				return bytes == null ? null : helder.engine.ui.box.ImageDecodes.start(bytes, bmp -> {
+					ps.dirty = true;
+					wake();
+					done(bmp);
+				});
+			}
+			var holder = new Bitmap(1, 1);
+			var imgGen = gen;
+			var t:Task<Void> = null;
+			t = Async.launch(_ -> {
+				var bytes = try getAsync(ps, u, "Image", false) catch (_:Dynamic) null;
+				if (t != null) ps.pendingImages.remove(t);
+				if (imgGen != ps.loadGen) return;
+				if (bytes == null) {
+					done(null);
+					return;
+				}
+				helder.engine.ui.box.ImageDecodes.start(bytes, bmp -> {
+					if (imgGen == ps.loadGen) {
+						ps.dirty = true;
+						wake();
+						done(bmp);
+					}
+				});
+			});
+			ps.pendingImages.push(t);
+			return holder;
+		};
+		o.font = (u:String) -> getSync(ps, u, "Font");
+
+		var doc = ps.page.document;
+		var parsed = helder.engine.dom.Dom.parse(html);
+		if (gen != ps.loadGen) return;
+		@:privateAccess doc.mode = parsed.mode;
+		@:privateAccess doc.url = url;
+		doc.documentElement.replaceWith(doc.adoptNode(parsed.documentElement));
+		var title = parsed.title;
+		ps.currentTitle = title != null && title != "" ? title : (pageUrl == "about:blank" ? "New Tab" : pageUrl);
+		ps.page.scrollTo(0, 0);
+		ps.hasDocument = true;
+		ps.dirty = true;
+
+		#if helder.devtools
+		helder.app.ui.PageAgent.pageNavigated(ps.page, url, ps.currentTitle);
+		#end
+
+		// Immediate First Contentful Paint as soon as HTML + CSS are mounted!
+		if (ps.visible) renderPage(ps, true);
+		emitState(ps);
+		Async.yield();
+		if (gen != ps.loadGen) return;
+
+		// Phase 3: Prefetch external scripts & fonts in parallel, then execute scripts
+		if (pageUrl != "about:blank") {
+			var secondary:Array<String> = [];
+			for (u in fontUrls) secondary.push(u);
+			if (ps.jsEnabled) {
+				for (u in scriptUrls) secondary.push(u);
+			}
+			if (secondary.length > 0) {
+				prefetchBatchAsync(ps, secondary, "Script", gen, nocache);
+				if (gen != ps.loadGen) return;
+			}
+		}
+
+		#if helder.eval
+		if (ps.jsEnabled && pageUrl != "about:blank") {
+			setStage(ps, "scripts", 0.8);
+			scriptsAsync(ps, base, gen);
+			if (gen != ps.loadGen) return;
+		} else {
+			ps.scriptsRun = 0;
+			ps.scriptErrors = 0;
+			#if helder.devtools
+			helder.app.ui.PageAgent.pageContentLoaded(ps.page);
+			helder.app.ui.PageAgent.pageLoaded(ps.page, ps.currentTitle);
+			#end
+		}
+		#else
+		ps.scriptsRun = 0;
+		ps.scriptErrors = 0;
+		#if helder.devtools
+		helder.app.ui.PageAgent.pageContentLoaded(ps.page);
+		helder.app.ui.PageAgent.pageLoaded(ps.page, ps.currentTitle);
+		#end
+		#end
+
+		if (fragment != null) {
+			var target = ps.page.document.getElementById(fragment);
+			if (target != null) target.scrollIntoView();
+		}
+		var newTitle = ps.page.document.title;
+		if (newTitle != null && newTitle != "") ps.currentTitle = newTitle;
+		ps.loadMs = Math.round((haxe.Timer.stamp() - t0) * 1000);
+		ps.resources = [for (k => v in ps.cache) if (v != null) k].length;
+		ps.missing = [for (k => v in ps.cache) if (v == null) k].length;
+		ps.dirty = true;
+		if (ps.visible) renderPage(ps, true);
+		wake();
+		emitState(ps);
+	}
+
+	// Parallel stylesheet + @import wave fetcher; collects font & script URLs without blocking FCP on images.
+	@:coroutine function prefetchCriticalAsync(ps:PageSlot, html:String, base:String, gen:Int, nocache:Bool, scriptUrls:Array<String>, fontUrls:Array<String>):Void {
+		var seenSheets = new Map<String, Bool>();
+		var wave:Array<String> = [];
+
+		var link = ~/<link\b[^>]*>/gi;
+		link.map(html, m -> {
+			var tag = m.matched(0);
+			var href = ~/\bhref=["']?([^"' >]+)/i;
+			if (~/rel=["']?[^"'>]*stylesheet/i.match(tag) && href.match(tag)) {
+				var u = CssUrl.resolve(base, StringTools.htmlUnescape(href.matched(1)));
+				if (!seenSheets.exists(u) && !u.startsWith("data:")) {
+					seenSheets.set(u, true);
+					wave.push(u);
+				}
+			}
+			return "";
+		});
+
+		if (ps.jsEnabled) {
+			var scriptSrc = ~/<script\b[^>]*\bsrc=["']?([^"' >]+)/gi;
+			scriptSrc.map(html, m -> {
+				var u = CssUrl.resolve(base, StringTools.htmlUnescape(m.matched(1)));
+				if (!u.startsWith("data:")) scriptUrls.push(u);
+				return "";
+			});
+		}
+
+		// Fetch stylesheet waves in parallel (up to 4 nested @import levels, max 64 sheets)
+		var totalSheets = 0;
+		for (_ in 0...4) {
+			if (wave.length == 0 || totalSheets >= 64 || gen != ps.loadGen) break;
+			var batch = wave.length > 16 ? wave.splice(0, 16) : wave.splice(0, wave.length);
+			totalSheets += batch.length;
+			var results = Async.all([for (u in batch) Async.launch(_ -> textAsync(ps, u, "Stylesheet", nocache))]);
+			if (gen != ps.loadGen) return;
+
+			for (i in 0...batch.length) {
+				var u = batch[i];
+				var css = results[i];
+				if (css == null) continue;
+				~/@import\s+(?:url\()?["']?([^"')\s;]+)/gi.map(css, m -> {
+					var sub = CssUrl.resolve(u, m.matched(1));
+					if (!seenSheets.exists(sub) && !sub.startsWith("data:")) {
+						seenSheets.set(sub, true);
+						wave.push(sub);
+					}
+					return "";
+				});
+				~/url\(\s*["']?([^"')]+)["']?\s*\)/gi.map(css, m -> {
+					var raw = m.matched(1);
+					if (!raw.startsWith("data:")) {
+						var resolved = CssUrl.resolve(u, raw);
+						var low = resolved.toLowerCase();
+						if (low.indexOf(".woff") >= 0 || low.indexOf(".ttf") >= 0 || low.indexOf(".otf") >= 0) {
+							fontUrls.push(resolved);
+						}
+					}
+					return "";
+				});
+			}
+		}
+	}
+
+	@:coroutine function prefetchBatchAsync(ps:PageSlot, urls:Array<String>, kind:String, gen:Int, nocache:Bool):Void {
+		var seen = new Map<String, Bool>();
+		var todo:Array<String> = [];
+		for (u in urls) {
+			if (!ps.cache.exists(u) && !seen.exists(u) && !u.startsWith("data:")) {
+				seen.set(u, true);
+				todo.push(u);
+			}
+		}
+		while (todo.length > 0) {
+			if (gen != ps.loadGen) return;
+			var batch = todo.splice(0, 8);
+			Async.all([for (u in batch) Async.launch(_ -> getAsync(ps, u, kind, nocache))]);
+		}
+	}
+
+	// ---- JS execution (#if helder.eval) ----
+
+	#if helder.eval
+	function resetJsPageState():Void {
+		if (!jsBooted) return;
+		@:privateAccess {
+			for (id => cancel in helder.js.Promises.hostTimers) {
+				try cancel() catch (_:Dynamic) {}
+			}
+			helder.js.Promises.hostTimers.clear();
+			helder.js.Promises.timers = [];
+			helder.js.Promises.immediates = [];
+		}
+		helder.js.eval.Run.resetLexicals();
+		helder.js.eval.Modules.reset();
+		@:privateAccess {
+			var reg = helder.js.dom.CustomElements.globalRegistry;
+			if (reg != null) {
+				reg.byName.clear();
+				reg.byCtor.clear();
+				reg.waiting.clear();
+			}
+		}
+		if (initialGlobals != null) {
+			var g = helder.js.dom.Dom.global;
+			if (g != null) {
+				var keys = helder.js.Objects.ownPropertyKeys(g);
+				for (k in keys) {
+					if (!initialGlobals.exists(k)) {
+						try g.removeOwn(k) catch (_:Dynamic) {}
+					}
+				}
+			}
+		}
+	}
+
+	@:coroutine function scriptsAsync(ps:PageSlot, base:String, gen:Int):Void {
+		ps.scriptsRun = 0;
+		ps.scriptErrors = 0;
+		if (!jsBooted) {
+			jsBooted = true;
+			helder.js.Seed.libInit();
+			helder.js.Interop.hostLoop();
+			helder.js.Groups.installEvery();
+			helder.js.eval.Eval.install();
+			helder.js.eval.Modules.install();
+			@:privateAccess helder.engine.dom.Document.pending = null;
+			initialGlobals = new Map();
+			var g = helder.js.dom.Dom.global;
+			if (g != null) {
+				for (k in helder.js.Objects.ownPropertyKeys(g)) initialGlobals.set(k, true);
+			}
+		}
+		helder.js.eval.Modules.fetch = u -> try textSync(ps, u, "Script") catch (_:Dynamic) null;
+		activeJsPage = ps;
+		var doc = ps.page.document;
+		helder.js.dom.Dom.adopt(doc);
+
+		var els = [];
+		@:privateAccess helder.js.eval.Scripts.walk(doc, els);
+		for (el in els) @:privateAccess helder.js.eval.Scripts.handlers(doc, el);
+		var deferred:Array<Element> = [];
+		var modules:Array<Element> = [];
+
+		@:coroutine function runEl(el:Element) {
+			if (gen != ps.loadGen) return;
+			var src = el.getAttribute("src");
+			var url = src == null ? base + "#inline" : @:privateAccess helder.js.eval.Scripts.resolve(src, base);
+			var code = src == null ? el.textContent ?? "" : (try textAsync(ps, url, "Script", false) catch (_:Dynamic) null);
+			if (gen != ps.loadGen) return;
+			if (code == null || code.trim() == "") return;
+			ps.scriptsRun++;
+			ps.activeScript = url;
+			emitState(ps);
+			var was = helder.js.dom.Dom.currentScript;
+			helder.js.dom.Dom.currentScript = el;
+			try helder.js.eval.Eval.script(code, url) catch (e:Dynamic) {
+				ps.scriptErrors++;
+				helder.js.dom.Dom.report(e);
+				emit(Protocol.evtErr(ps.id, 'script($url): ${formatError(e)}'));
+			}
+			helder.js.dom.Dom.currentScript = was;
+			ps.activeScript = "";
+			if (src != null) el.dispatchEvent(new helder.engine.dom.Event("load"));
+			ps.dirty = true;
+			wake();
+			Async.delay(0.001);
+		}
+
+		for (el in els) {
+			if (gen != ps.loadGen) return;
+			if (el.localName != "script") continue;
+			var type = (el.getAttribute("type") ?? "").trim().toLowerCase();
+			if (type == "importmap") {
+				try helder.js.eval.Modules.importMap(el.textContent ?? "", base) catch (e:Dynamic) {
+					ps.scriptErrors++;
+					emit(Protocol.evtErr(ps.id, 'importmap: ${formatError(e)}'));
+				}
+			} else if (type == "module") {
+				modules.push(el);
+			} else if (!@:privateAccess helder.js.eval.Scripts.classic(type) || el.hasAttribute("nomodule")) {
+				continue;
+			} else if (el.getAttribute("src") != null && (el.hasAttribute("defer") || el.hasAttribute("async"))) {
+				deferred.push(el);
+			} else {
+				runEl(el);
+			}
+		}
+		for (el in deferred) {
+			if (gen != ps.loadGen) return;
+			runEl(el);
+		}
+		var n = 0;
+		for (el in modules) {
+			if (gen != ps.loadGen) return;
+			var src = el.getAttribute("src");
+			var mUrl = src != null ? @:privateAccess helder.js.eval.Scripts.resolve(src, base) : base + "#module" + n++;
+			ps.scriptsRun++;
+			ps.activeScript = mUrl;
+			emitState(ps);
+			try {
+				var M = helder.js.eval.Modules;
+				if (src != null && !ps.cache.exists(mUrl)) textAsync(ps, mUrl, "Script", false);
+				if (gen != ps.loadGen) return;
+				var m = src != null ? M.load(mUrl) : M.compile(mUrl, el.textContent ?? "");
+				M.link(m);
+				M.evaluate(m);
+			} catch (e:Dynamic) {
+				ps.scriptErrors++;
+				helder.js.Inspect.report(e, false);
+				emit(Protocol.evtErr(ps.id, 'module($mUrl): ${formatError(e)}'));
+			}
+			ps.activeScript = "";
+			ps.dirty = true;
+			wake();
+			Async.delay(0.001);
+		}
+		if (gen != ps.loadGen) return;
+		ps.activeScript = base + "#DOMContentLoaded";
+		doc.dispatchEvent(new helder.engine.dom.Event("DOMContentLoaded", {bubbles: true}));
+		#if helder.devtools
+		helder.app.ui.PageAgent.pageContentLoaded(ps.page);
+		#end
+		Async.delay(0.001);
+		if (gen != ps.loadGen) return;
+		ps.activeScript = base + "#load";
+		helder.js.dom.Dom.window.dispatchEvent(new helder.engine.dom.Event("load"));
+		ps.activeScript = "";
+		#if helder.devtools
+		helder.app.ui.PageAgent.pageLoaded(ps.page, ps.page.document.title);
+		#end
+	}
+	#end
+
+	// ---- Network fetching (IPC NetworkService proxy with direct Client fallback) ----
+
+	function handleNetRes(cmd:Dynamic):Void {
+		var rid:Int = cmd.rid ?? 0;
+		var cont = netWaiters.get(rid);
+		if (cont == null) return;
+		netWaiters.remove(rid);
+		var b64:Null<String> = cmd.b64;
+		var bytes:Null<Bytes> = (b64 != null && b64 != "") ? (try Base64.decode(b64) catch (_:Dynamic) null) : null;
+		var reply:NetProxyReply = {
+			ok: cmd.ok == true,
+			status: cmd.status ?? 0,
+			ct: cmd.ct ?? "",
+			url: cmd.url ?? "",
+			bytes: bytes,
+			err: cmd.err ?? ""
+		};
+		Async.resumeLater(cont, reply, null);
+	}
+
+	@:coroutine function textAsync(ps:PageSlot, url:String, kind:String, nocache:Bool):Null<String> {
+		var b = getAsync(ps, url, kind, nocache);
+		return b == null ? null : b.toString();
+	}
+
+	@:coroutine function getAsync(ps:PageSlot, url:String, kind:String, nocache:Bool):Null<Bytes> {
+		if (url.startsWith("data:")) return null;
+		if (!nocache && ps.cache.exists(url)) return ps.cache.get(url);
+		var timeoutSecs = kind == "Document" ? 15.0 : 10.0;
+		var b = fetchWithTimeout(ps.id, url, kind, nocache, timeoutSecs);
+		ps.cache.set(url, b);
+		return b;
+	}
+
+	function textSync(ps:PageSlot, url:String, kind:String):Null<String> {
+		var b = getSync(ps, url, kind);
+		return b == null ? null : b.toString();
+	}
+
+	function getSync(ps:PageSlot, url:String, kind:String):Null<Bytes> {
+		if (url.startsWith("data:")) return null;
+		if (ps.cache.exists(url)) return ps.cache.get(url);
+		var b = try Async.run(_ -> fetchWithTimeout(ps.id, url, kind, false, 6.0)) catch (_:Dynamic) null;
+		ps.cache.set(url, b);
+		return b;
+	}
+
+	@:coroutine function fetchWithTimeout(pid:Int, url:String, kind:String, nocache:Bool, secs:Float):Null<Bytes> {
+		return try Async.timeout(secs, _ -> fetchBytes(pid, url, kind, nocache)) catch (e:CancellationException) {
+			if (e is helder.core.async.Async.TimeoutException) null else throw e;
+		} catch (_:Dynamic) {
+			null;
+		}
+	}
+
+	@:coroutine function fetchBytes(pid:Int, url:String, kind:String, nocache:Bool):Null<Bytes> {
+		if (url.startsWith("file://")) {
+			return try sys.io.File.getBytes(StringTools.urlDecode(url.substr(7))) catch (_:Dynamic) null;
+		}
+		if (useNetProxy) {
+			var rid = nextRid++;
+			emit(Protocol.evtNetReq(rid, pid, url, kind, nocache));
+			var reply:NetProxyReply = Async.suspendCancellable(cont -> {
+				netWaiters.set(rid, cont);
+				return _ -> netWaiters.remove(rid);
+			});
+			return reply.ok ? reply.bytes : null;
+		}
+		// Direct fallback when running standalone without a browser NetworkService
+		var u = url;
+		for (_ in 0...6) {
+			var r = Client.request(u, {kind: kind, followRedirects: false});
+			var loc = r.header("location");
+			if (r.status >= 300 && r.status < 400 && loc != null) {
+				u = CssUrl.resolve(u, loc);
+				continue;
+			}
+			return r.status < 400 ? r.body : null;
+		}
+		return null;
+	}
+
+	// ---- Platform media preferences (matching UiWindow.prefs) ----
+
+	static function platformPrefs():CssMediaPrefs {
+		var touch = Platform.os() == 1 && Platform.apple() >= 1 || Platform.target() >= 9;
+		var s = helder.web.Preferences;
+		return {
+			pointer: touch ? "coarse" : "fine",
+			anyPointer: touch ? "coarse" : "fine",
+			hover: touch ? "none" : "hover",
+			anyHover: touch ? "none" : "hover",
+			reducedMotion: s.reducedMotion.peek(),
+			contrast: switch s.contrast.peek() {
+				case More: "more";
+				case Less: "less";
+				case Custom: "custom";
+				case _: "no-preference";
+			},
+			forcedColors: s.forcedColors.peek(),
+			invertedColors: s.invertedColors.peek()
+		};
+	}
+
+	static function errorHtml(pageUrl:String):String {
+		var esc = StringTools.htmlEscape(pageUrl);
+		return '<!doctype html><title>Could not load</title><body style="margin:0;padding:48px 36px;font:15px/1.55 system-ui,-apple-system,sans-serif;color:#1f2937;background:#fafafa">'
+			+ '<h2 style="margin:0 0 8px;font-weight:600">Could not load page</h2>'
+			+ '<p style="margin:0 0 18px;color:#6b7280"><code style="background:#f3f4f6;padding:2px 6px;border-radius:4px">$esc</code></p>'
+			+ '<p><a href="$esc" style="color:#2563eb;text-decoration:none;font-weight:500">Try again</a></p></body>';
+	}
+
+	static function formatError(e:Dynamic):String {
+		if (e == null) return "null";
+		#if helder.eval
+		try {
+			if (helder.js.Lib.isObject(e)) {
+				var name = try helder.js.Seed.text(helder.js.Lib.get(e, "name")) catch (_:Dynamic) "";
+				var msg = try helder.js.Seed.text(helder.js.Lib.get(e, "message")) catch (_:Dynamic) "";
+				var stack = try helder.js.Seed.text(helder.js.Lib.get(e, "stack")) catch (_:Dynamic) "";
+				var head = (name != "" && name != "undefined") ? (msg != "" && msg != "undefined" ? '$name: $msg' : name) : "";
+				if (stack != "" && stack != "undefined") {
+					if (head != "" && !stack.startsWith(head)) return head + "\n" + stack;
+					return stack;
+				}
+				if (head != "") return head;
+				return helder.js.Inspect.inspect(e, 2);
+			}
+		} catch (_:Dynamic) {}
+		#end
+		var st = CallStack.toString(CallStack.exceptionStack());
+		return Std.string(e) + (st != "" ? "\n" + st : "");
+	}
+	#end
+}

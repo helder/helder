@@ -1,0 +1,289 @@
+package engine;
+
+import haxe.Json;
+import haxe.io.Output;
+
+using StringTools;
+
+// Transport seam so JSON-line stdio can be swapped to binary sockets later
+// without touching ContentProcess or SiteProcess.
+interface Transport {
+	public function send(msg:Dynamic):Void;
+	public function close():Void;
+}
+
+class JsonLineTransport implements Transport {
+	final writer:Null<String->Void>;
+	final out:Null<Output>;
+
+	public function new(?out:Output, ?writer:String->Void) {
+		this.out = out;
+		this.writer = writer;
+	}
+
+	public static function stdout():JsonLineTransport {
+		return new JsonLineTransport(Sys.stdout(), null);
+	}
+
+	public function send(msg:Dynamic):Void {
+		var line = Protocol.encode(msg);
+		if (writer != null) {
+			writer(line);
+		} else if (out != null) {
+			out.writeString(line);
+			out.flush();
+		}
+	}
+
+	public function close():Void {
+		if (out != null) {
+			try out.flush() catch (_:Dynamic) {}
+		}
+	}
+}
+
+// ---- Parent -> Child command typedefs ----
+
+typedef CmdCreate = {
+	t:String,
+	pid:Int,
+	w:Float,
+	h:Float,
+	s:Float,
+	js:Bool,
+	dark:Bool,
+	visible:Bool
+}
+
+typedef CmdClose = {t:String, pid:Int}
+typedef CmdVis = {t:String, pid:Int, on:Bool}
+typedef CmdNav = {t:String, pid:Int, url:String}
+typedef CmdReload = {t:String, pid:Int}
+typedef CmdStop = {t:String, pid:Int}
+typedef CmdJs = {t:String, pid:Int, on:Bool}
+typedef CmdDark = {t:String, pid:Int, on:Bool}
+typedef CmdResize = {t:String, pid:Int, w:Float, h:Float, s:Float}
+typedef CmdPointerMove = {t:String, pid:Int, x:Float, y:Float}
+typedef CmdPointerDown = {t:String, pid:Int, x:Float, y:Float, b:Int, m:Int}
+typedef CmdPointerUp = {t:String, pid:Int, x:Float, y:Float, b:Int}
+typedef CmdWheel = {t:String, pid:Int, x:Float, y:Float, dx:Float, dy:Float, m:Int, eased:Bool, phase:Int, momentum:Int}
+typedef CmdKey = {t:String, pid:Int, key:String, code:String, m:Int}
+typedef CmdText = {t:String, pid:Int, text:String}
+typedef CmdAck = {t:String, pid:Int, seq:Int}
+typedef CmdNetRes = {t:String, rid:Int, ok:Bool, status:Int, ct:String, url:String, b64:Null<String>, err:Null<String>}
+typedef CmdQuit = {t:String}
+
+// ---- Child -> Parent event typedefs ----
+
+typedef EvtHb = {t:String, stage:String, pages:Int}
+typedef EvtDevtools = {t:String, pid:Int, port:Int, targetId:String}
+typedef EvtFrame = {t:String, pid:Int, seq:Int, w:Int, h:Int, s:Float, ?handle:Null<String>, ?file:Null<String>, bg:Int, cursor:String}
+typedef EvtState = {
+	t:String,
+	pid:Int,
+	url:String,
+	title:String,
+	stage:String,
+	progress:Float,
+	loading:Bool,
+	js:Bool,
+	res:Int,
+	miss:Int,
+	scripts:Int,
+	errs:Int,
+	els:Int,
+	heapMb:Float,
+	script:String,
+	?loadMs:Int
+}
+typedef EvtLink = {t:String, pid:Int, url:String}
+typedef EvtErr = {t:String, pid:Int, msg:String}
+typedef EvtNetReq = {t:String, rid:Int, pid:Int, url:String, kind:String, nocache:Bool}
+
+// Typed message builders and JSON-line framing helpers for Browser <-> ContentProcess IPC.
+class Protocol {
+	public static inline function encode(msg:Dynamic):String {
+		return Json.stringify(msg) + "\n";
+	}
+
+	public static function decode(line:String):Null<Dynamic> {
+		if (line == null) return null;
+		var s = line.trim();
+		if (s.length == 0 || !s.startsWith("{")) return null;
+		return try Json.parse(s) catch (_:Dynamic) null;
+	}
+
+	// ---- Parent -> Child commands ----
+
+	public static inline function cmdCreate(pid:Int, w:Float, h:Float, s:Float, js:Bool, dark:Bool, visible:Bool):CmdCreate {
+		return {
+			t: "create",
+			pid: pid,
+			w: w,
+			h: h,
+			s: s,
+			js: js,
+			dark: dark,
+			visible: visible
+		};
+	}
+
+	public static inline function cmdClose(pid:Int):CmdClose {
+		return {t: "close", pid: pid};
+	}
+
+	public static inline function cmdVis(pid:Int, on:Bool):CmdVis {
+		return {t: "vis", pid: pid, on: on};
+	}
+
+	public static inline function cmdNav(pid:Int, url:String):CmdNav {
+		return {t: "nav", pid: pid, url: url};
+	}
+
+	public static inline function cmdReload(pid:Int):CmdReload {
+		return {t: "reload", pid: pid};
+	}
+
+	public static inline function cmdStop(pid:Int):CmdStop {
+		return {t: "stop", pid: pid};
+	}
+
+	public static inline function cmdJs(pid:Int, on:Bool):CmdJs {
+		return {t: "js", pid: pid, on: on};
+	}
+
+	public static inline function cmdDark(pid:Int, on:Bool):CmdDark {
+		return {t: "dark", pid: pid, on: on};
+	}
+
+	public static inline function cmdResize(pid:Int, w:Float, h:Float, s:Float):CmdResize {
+		return {t: "resize", pid: pid, w: w, h: h, s: s};
+	}
+
+	public static inline function cmdPointerMove(pid:Int, x:Float, y:Float):CmdPointerMove {
+		return {t: "pmove", pid: pid, x: x, y: y};
+	}
+
+	public static inline function cmdPointerDown(pid:Int, x:Float, y:Float, b:Int, m:Int):CmdPointerDown {
+		return {t: "pdown", pid: pid, x: x, y: y, b: b, m: m};
+	}
+
+	public static inline function cmdPointerUp(pid:Int, x:Float, y:Float, b:Int):CmdPointerUp {
+		return {t: "pup", pid: pid, x: x, y: y, b: b};
+	}
+
+	public static inline function cmdWheel(pid:Int, x:Float, y:Float, dx:Float, dy:Float, m:Int, eased:Bool = false, phase:Int = 0, momentum:Int = 0):CmdWheel {
+		return {
+			t: "wheel",
+			pid: pid,
+			x: x,
+			y: y,
+			dx: dx,
+			dy: dy,
+			m: m,
+			eased: eased,
+			phase: phase,
+			momentum: momentum
+		};
+	}
+
+	public static inline function cmdKeyDown(pid:Int, key:String, code:String, m:Int):CmdKey {
+		return {t: "kdown", pid: pid, key: key, code: code, m: m};
+	}
+
+	public static inline function cmdKeyUp(pid:Int, key:String, code:String, m:Int):CmdKey {
+		return {t: "kup", pid: pid, key: key, code: code, m: m};
+	}
+
+	public static inline function cmdText(pid:Int, text:String):CmdText {
+		return {t: "text", pid: pid, text: text};
+	}
+
+	public static inline function cmdAck(pid:Int, seq:Int):CmdAck {
+		return {t: "ack", pid: pid, seq: seq};
+	}
+
+	public static inline function cmdNetRes(rid:Int, ok:Bool, status:Int, ct:String, url:String, b64:Null<String>, err:Null<String>):CmdNetRes {
+		return {
+			t: "net_res",
+			rid: rid,
+			ok: ok,
+			status: status,
+			ct: ct,
+			url: url,
+			b64: b64,
+			err: err
+		};
+	}
+
+	public static inline function cmdQuit():CmdQuit {
+		return {t: "quit"};
+	}
+
+	// ---- Child -> Parent events ----
+
+	public static inline function evtHb(stage:String, pages:Int):EvtHb {
+		return {t: "hb", stage: stage, pages: pages};
+	}
+
+	public static inline function evtDevtools(pid:Int, port:Int, targetId:String):EvtDevtools {
+		return {t: "devtools", pid: pid, port: port, targetId: targetId};
+	}
+
+	public static function evtFrame(pid:Int, seq:Int, w:Int, h:Int, s:Float, handle:Null<String>, bg:Int, cursor:String, ?file:String):EvtFrame {
+		var msg:EvtFrame = {
+			t: "frame",
+			pid: pid,
+			seq: seq,
+			w: w,
+			h: h,
+			s: s,
+			bg: bg,
+			cursor: cursor
+		};
+		if (handle != null) msg.handle = handle;
+		if (file != null) msg.file = file;
+		return msg;
+	}
+
+	public static inline function evtState(pid:Int, url:String, title:String, stage:String, progress:Float, loading:Bool, js:Bool, res:Int, miss:Int,
+			scripts:Int, errs:Int, els:Int, heapMb:Float, script:String, loadMs:Int = 0):EvtState {
+		return {
+			t: "state",
+			pid: pid,
+			url: url,
+			title: title,
+			stage: stage,
+			progress: progress,
+			loading: loading,
+			js: js,
+			res: res,
+			miss: miss,
+			scripts: scripts,
+			errs: errs,
+			els: els,
+			heapMb: heapMb,
+			script: script,
+			loadMs: loadMs
+		};
+	}
+
+	public static inline function evtLink(pid:Int, url:String):EvtLink {
+		return {t: "link", pid: pid, url: url};
+	}
+
+	public static inline function evtErr(pid:Int, msg:String):EvtErr {
+		return {t: "err", pid: pid, msg: msg};
+	}
+
+	public static inline function evtNetReq(rid:Int, pid:Int, url:String, kind:String, nocache:Bool):EvtNetReq {
+		return {
+			t: "net_req",
+			rid: rid,
+			pid: pid,
+			url: url,
+			kind: kind,
+			nocache: nocache
+		};
+	}
+}

@@ -1,11 +1,10 @@
-import type { WebViewState } from "helder/app";
 import { Show } from "helder/view";
 import styles from "../browser.module.css";
-import { schemeOf } from "../types";
+import { schemeOf, type TabState } from "../types";
 import { BackIcon, FileIcon, ForwardIcon, GlobeIcon, LockIcon, ReloadIcon, SpinnerIcon, StopIcon } from "./Icons";
 
 export interface ToolbarProps {
-	state: () => WebViewState | null;
+	state: () => TabState | null;
 	urlDraft: () => string;
 	spinFrame: () => number;
 	onBack: () => void;

@@ -1,11 +1,13 @@
-import type { WebView, WebViewCrash, WebViewState } from "helder/app";
+import type { TabCrash, TabSession, TabState } from "./engine/TabSession.hx";
 import type { signal } from "helder/view";
+
+export type { TabCrash, TabSession, TabState };
 
 export interface Tab {
 	id: number;
-	view: WebView;
-	state: ReturnType<typeof signal<WebViewState>>;
-	crash: ReturnType<typeof signal<WebViewCrash | null>>;
+	view: TabSession;
+	state: ReturnType<typeof signal<TabState>>;
+	crash: ReturnType<typeof signal<TabCrash | null>>;
 }
 
 export type SchemeKind = "https" | "file" | "other";
@@ -22,7 +24,7 @@ export function shortScript(s: string): string {
 	return tail.length > 42 ? tail.slice(0, 39) + "..." : tail;
 }
 
-export function formatStatus(st: WebViewState | null, cr: WebViewCrash | null): string {
+export function formatStatus(st: TabState | null, cr: TabCrash | null): string {
 	if (cr) return `${cr.badge} · ${cr.url}`;
 	if (!st) return "Ready";
 	if (st.loading) {

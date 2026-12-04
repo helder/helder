@@ -1,12 +1,11 @@
-import type { WebViewCrash, WebViewState } from "helder/app";
 import { Show } from "helder/view";
 import styles from "../browser.module.css";
-import { formatStatus } from "../types";
+import { formatStatus, type TabCrash, type TabState } from "../types";
 import { AlertIcon, DevToolsIcon, ScriptIcon, SpinnerIcon } from "./Icons";
 
 export interface FooterProps {
-	state: () => WebViewState | null;
-	crash: () => WebViewCrash | null;
+	state: () => TabState | null;
+	crash: () => TabCrash | null;
 	spinFrame: () => number;
 	onToggleJs: () => void;
 	onOpenDevtools: () => void;
@@ -24,7 +23,7 @@ const PROGRESS_CLASSES = [
 	styles.p8
 ];
 
-function progressClass(st: WebViewState | null): string {
+function progressClass(st: TabState | null): string {
 	if (!st || !st.loading) return styles.progressFill;
 	const bucket = Math.max(1, Math.min(8, Math.ceil(st.progress * 8)));
 	return `${styles.progressFill} ${PROGRESS_CLASSES[bucket]}`;

@@ -4,7 +4,7 @@ A native, multi-process desktop web browser written in TypeScript/TSX with Helde
 
 ## Features
 
-- **Process separation** — Browser chrome runs in the parent process while each tab's HTML/CSS/JS engine and DevTools endpoint run in an isolated child process (`WebView`), presenting frames onto a `<canvas>` in the viewport.
+- **Site isolation & zero-copy GPU rendering** — Browser chrome runs in the parent process (`main.tsx` + `components/`) while web pages run in site-keyed isolated child processes (`engine/SitePool.hx`, `engine/SiteProcess.hx`, `engine/ContentProcess.hx`). Each site process hosts one headless GPU `Device` + `Renderer` and hands frames back over zero-copy shared GPU surfaces (`IOSurface` / `DXGI` / `dma-buf` via `SurfaceView`), backed by a centralized `NetworkService` (shared HTTP cache + cookie jar).
 - **Shadow DOM chrome** — Encapsulated browser UI rendered directly into an open `ShadowRoot` with CSS scoping and automatic light/dark system appearance.
 - **OS-native inset titlebar** — Native macOS traffic lights integrated into the left side of the tab strip; compact minimize/maximize/close controls on the right on Linux and Windows.
 - **In-window crash & hang isolation** — Watchdog hang detection and crash recovery stay contained to the affected tab with a floating overlay (Reload / Open without JS / Dismiss) and full `.txt` diagnostic reports in `bin/crash-reports/`.
