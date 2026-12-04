@@ -67,6 +67,20 @@ class HTMLCanvasElement extends Element {
 	@:noCompletion public function bitmap():Null<Bitmap>
 		return surface == null ? null : surface.bitmap();
 
+	// present an externally rendered premultiplied RGBA8 bitmap directly onto this canvas
+	@:noCompletion public function presentBitmap(bmp:Bitmap) {
+		var bs = Std.downcast(surface, BitmapSurface);
+		if (bs == null) {
+			bs = new BitmapSurface(bmp);
+			surface = bs;
+			canvas = null;
+		} else {
+			bs.current = bmp;
+		}
+		drawn = false;
+		draw();
+	}
+
 	function draw() {
 		if (drawn) return;
 		drawn = true;
@@ -86,4 +100,16 @@ class HTMLCanvasElement extends Element {
 interface CanvasSurface {
 	function sized(w:Int, h:Int):Void;
 	function bitmap():Bitmap;
+}
+
+private class BitmapSurface implements CanvasSurface {
+	public var current:Bitmap;
+
+	public function new(bmp:Bitmap)
+		current = bmp;
+
+	public function sized(w:Int, h:Int) {}
+
+	public function bitmap():Bitmap
+		return current;
 }

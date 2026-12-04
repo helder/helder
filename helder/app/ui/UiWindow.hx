@@ -60,7 +60,7 @@ typedef WindowProps = {
 @:hxmc.unsafe(gc)
 @:typescript
 class UiWindow {
-	public final window:helder.app.os.Window;
+	@:typescript public final window:helder.app.os.Window;
 	#if !helder.soft
 	public var device(default, null):Device;
 	public var renderer(default, null):helder.engine.ui.draw.Renderer;
@@ -71,14 +71,14 @@ class UiWindow {
 	@:noCompletion public var soft(default, null):Null<helder.engine.ui.draw.soft.SoftCanvas> = null;
 	#end
 	// its pixels a point (the renderer's scale), from its first frame
-	public var scale(default, null) = 1.0;
+	@:typescript public var scale(default, null) = 1.0;
 	public final page:Page;
 	public var background:Color = Color.rgb(0xFFFFFF);
-	public var onClose:Null<Void->Void>;
+	@:typescript public var onClose:Null<Void->Void>;
 	// files dropped on the window: their paths, where (points)
 	public var onDrop:Null<(files:Array<String>, x:Float, y:Float) -> Void>;
 	// after each frame is drawn and presented
-	public var onFrame:Null<Void->Void>;
+	@:typescript public var onFrame:Null<Void->Void>;
 	// when set, the next frame's pixels are read into it before they are
 	// presented (RGBA8, rows top to bottom: tests and screenshots)
 	@:noCompletion public var capture:Null<haxe.io.Bytes>;
@@ -494,7 +494,7 @@ class UiWindow {
 	}
 
 	// a window of content opened, not the loop
-	public static function open(?content:HtmlView, ?options:WindowProps):UiWindow {
+	@:typescript public static function open(?content:HtmlView, ?options:WindowProps):UiWindow {
 		var o:WindowProps = options ?? {};
 		var web = Platform.os() == 3;
 		var w = new UiWindow({
@@ -515,7 +515,7 @@ class UiWindow {
 	}
 
 	// the app loop: every window's frames and events until the last closes
-	public static function loop() {
+	@:typescript public static function loop() {
 		App.run(() -> {
 			var drew = false;
 			for (w in windows.copy())

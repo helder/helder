@@ -227,6 +227,7 @@ class Entry {
 	}
 
 	function finish() {
+		if (FileSystem.exists('$root/helder.hxml')) hxml = '$root/helder.hxml';
 		manifest = Manifest.find(root);
 		if (manifest != null) config = Manifest.load(manifest) else deprecated = Manifest.legacy(config);
 		helder = Lambda.find(classPaths, c -> FileSystem.exists('$c/helder/core/dev/Hot.hx'));

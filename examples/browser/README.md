@@ -1,0 +1,33 @@
+# Helder Browser
+
+A native, multi-process desktop web browser written in TypeScript/TSX with Helder.
+
+## Features
+
+- **Process separation** — Browser chrome runs in the parent process while each tab's HTML/CSS/JS engine and DevTools endpoint run in an isolated child process (`WebView`), presenting frames onto a `<canvas>` in the viewport.
+- **Shadow DOM chrome** — Encapsulated browser UI rendered directly into an open `ShadowRoot` with CSS scoping and automatic light/dark system appearance.
+- **OS-native inset titlebar** — Native macOS traffic lights integrated into the left side of the tab strip; compact minimize/maximize/close controls on the right on Linux and Windows.
+- **In-window crash & hang isolation** — Watchdog hang detection and crash recovery stay contained to the affected tab with a floating overlay (Reload / Open without JS / Dismiss) and full `.txt` diagnostic reports in `bin/crash-reports/`.
+- **Minimal footer** — Top progress hairline, live stage & page metrics, per-tab **JS** toggle, and one-click **DevTools** launcher (serves a built-in CDP inspector and exposes standard Chrome DevTools Protocol WebSockets).
+
+## Run
+
+```bash
+bun run browser
+```
+
+Or pass an initial URL or local HTML file:
+
+```bash
+bun run helder run examples/browser -- https://example.com
+bun run helder run examples/browser -- --no-js https://codeurs.be/nl/projecten
+```
+
+## Shortcuts
+
+- `Cmd/Ctrl + L` — Focus address bar
+- `Cmd/Ctrl + R` — Reload tab
+- `Cmd/Ctrl + T` — New tab
+- `Cmd/Ctrl + W` — Close tab
+- `Cmd/Ctrl + [` / `]` — Back / Forward
+- `Cmd/Ctrl + .` — Stop loading

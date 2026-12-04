@@ -37,6 +37,56 @@ class PageAgent {
 		Agent.removed(t);
 	}
 
+	// a headless Page as a target (WebView's isolated content process)
+	public static function addPage(p:helder.engine.ui.Page, navigate:String->Void, ?reload:Void->Void, ?capture:Void->Null<helder.core.Bitmap>, ?close:Void->Void):String {
+		install();
+		var h = new HeadlessTarget(p, navigate, reload, capture);
+		var t = Agent.target("page", p.document.title ?? "", "about:blank", h);
+		t.document = p.document;
+		t.close = close;
+		pageTargets.set(p, t);
+		loaders.set(t, "loader-" + nextLoader++);
+		return t.id;
+	}
+
+	public static function removePage(p:helder.engine.ui.Page) {
+		var t = pageTargets.get(p);
+		if (t == null) return;
+		pageTargets.remove(p);
+		Agent.removed(t);
+	}
+
+	public static function pageNavigated(p:helder.engine.ui.Page, url:String, ?title:String) {
+		var t = pageTargets.get(p);
+		if (t == null) return;
+		t.url = url;
+		t.title = title != null && title != "" ? title : url;
+		t.document = p.document;
+		loaders.set(t, "loader-" + nextLoader++);
+		Agent.changed(t);
+		Agent.event("Page.frameStartedLoading", {frameId: t.id}, t);
+		lifecycle(t, "init");
+		Agent.event("Page.frameNavigated", {frame: frame(t), type: "Navigation"}, t);
+		lifecycle(t, "commit");
+	}
+
+	public static function pageContentLoaded(p:helder.engine.ui.Page) {
+		var t = pageTargets.get(p);
+		if (t == null) return;
+		Agent.event("Page.domContentEventFired", {timestamp: haxe.Timer.stamp()}, t);
+		lifecycle(t, "DOMContentLoaded");
+	}
+
+	public static function pageLoaded(p:helder.engine.ui.Page, ?title:String) {
+		var t = pageTargets.get(p);
+		if (t == null) return;
+		if (title != null && title != "") t.title = title;
+		Agent.changed(t);
+		Agent.event("Page.loadEventFired", {timestamp: haxe.Timer.stamp()}, t);
+		for (n in ["load", "networkAlmostIdle", "networkIdle", "firstPaint", "firstContentfulPaint", "firstMeaningfulPaint"]) lifecycle(t, n);
+		Agent.event("Page.frameStoppedLoading", {frameId: t.id}, t);
+	}
+
 	// a window's page now shows url (its document new, before its scripts run)
 	public static function navigated(w:UiWindow, url:String) {
 		var t = targets.get(w);
@@ -73,6 +123,7 @@ class PageAgent {
 	public static final hosts = new Map<UiWindow, {navigate:String->Void, ?reload:Void->Void}>();
 
 	static final targets = new Map<UiWindow, Target>();
+	static final pageTargets = new Map<helder.engine.ui.Page, Target>();
 	static final loaders = new Map<Target, String>();
 
 	static function lifecycle(t:Target, name:String)
@@ -84,11 +135,15 @@ class PageAgent {
 			mimeType: "text/html", secureContextType: "Secure", crossOriginIsolatedContextType: "NotIsolated", gatedAPIFeatures: []};
 	}
 
-	static function window(s:Session):UiWindow {
+	static function targetOf(s:Session):{target:Target, page:helder.engine.ui.Page, window:Null<UiWindow>, headless:Null<HeadlessTarget>} {
 		var t = s.target ?? Agent.list()[0];
-		var w:Null<UiWindow> = t == null ? null : Std.downcast(t.host, UiWindow);
-		if (w == null) throw new RpcError(-32000, "No window for this target");
-		return w;
+		if (t != null) {
+			var w:Null<UiWindow> = Std.downcast(t.host, UiWindow);
+			if (w != null) return {target: t, page: w.page, window: w, headless: null};
+			var h:Null<HeadlessTarget> = Std.downcast(t.host, HeadlessTarget);
+			if (h != null) return {target: t, page: h.page, window: null, headless: h};
+		}
+		throw new RpcError(-32000, "No page for this target");
 	}
 
 	static function install() {
@@ -112,49 +167,80 @@ class PageAgent {
 			return {currentIndex: 0, entries: [{id: 0, url: t.url, userTypedURL: t.url, title: t.title, transitionType: "typed"}]};
 		});
 		Agent.handle("Page.navigate", (p, s) -> {
-			var w = window(s), h = hosts.get(w), t = targets.get(w);
-			if (h == null) throw new RpcError(-32000, "Page.navigate: this window loads no pages");
+			var info = targetOf(s), nav:Null<String->Void> = info.window != null ? hosts.get(info.window)?.navigate : info.headless?.navigate;
+			if (nav == null) throw new RpcError(-32000, "Page.navigate: this target loads no pages");
 			var url:String = p.url;
 			// (answered first, then loaded: its events after the answer, as Chrome's)
-			haxe.Timer.delay(() -> h.navigate(url), 0);
-			return {frameId: t.id, loaderId: "loader-" + nextLoader};
+			haxe.Timer.delay(() -> nav(url), 0);
+			return {frameId: info.target.id, loaderId: "loader-" + nextLoader};
 		});
 		Agent.handle("Page.reload", (_, s) -> {
-			var w = window(s), h = hosts.get(w), t = targets.get(w);
-			if (h == null) throw new RpcError(-32000, "Page.reload: this window loads no pages");
-			haxe.Timer.delay(() -> h.reload != null ? h.reload() : h.navigate(t.url), 0);
+			var info = targetOf(s), h = info.window != null ? hosts.get(info.window) : null;
+			var nav:Null<String->Void> = h != null ? h.navigate : info.headless?.navigate;
+			var rel:Null<Void->Void> = h != null ? h.reload : info.headless?.reload;
+			if (nav == null && rel == null) throw new RpcError(-32000, "Page.reload: this target loads no pages");
+			haxe.Timer.delay(() -> rel != null ? rel() : nav(info.target.url), 0);
 			return Agent.ok();
 		});
 		Agent.handle("Page.getLayoutMetrics", (_, s) -> {
-			var p = window(s).page;
+			var p = targetOf(s).page;
 			var view = {pageX: p.scrollX, pageY: p.scrollY, clientWidth: p.width, clientHeight: p.height};
 			var visual = {offsetX: 0, offsetY: 0, pageX: p.scrollX, pageY: p.scrollY, clientWidth: p.width, clientHeight: p.height, scale: 1, zoom: 1};
 			var size = {x: 0, y: 0, width: p.width, height: Math.max(p.height, @:privateAccess p.docHeight)};
 			return {layoutViewport: view, visualViewport: visual, contentSize: size, cssLayoutViewport: view, cssVisualViewport: visual, cssContentSize: size};
 		});
-		Agent.handle("Page.captureScreenshot", (p, s) -> screenshot(window(s), p));
+		Agent.handle("Page.captureScreenshot", (p, s) -> {
+			var info = targetOf(s);
+			return info.window != null ? screenshot(info.window, p) : screenshotHeadless(info.headless, p);
+		});
 		Agent.handle("Input.dispatchMouseEvent", (p, s) -> {
-			mouse(window(s), p);
+			mouse(targetOf(s).page, p);
 			return Agent.ok();
 		});
 		Agent.handle("Input.dispatchKeyEvent", (p, s) -> {
-			key(window(s), p);
+			key(targetOf(s).page, p);
 			return Agent.ok();
 		});
 		Agent.handle("Input.insertText", (p, s) -> {
-			window(s).page.textInput(p.text);
+			targetOf(s).page.textInput(p.text);
 			return Agent.ok();
 		});
-		Agent.handle("Accessibility.getFullAXTree", (p, s) -> {nodes: ax(window(s), null)});
-		Agent.handle("Accessibility.getRootAXNode", (p, s) -> {node: ax(window(s), null)[0]});
+		Agent.handle("Accessibility.getFullAXTree", (p, s) -> {
+			var info = targetOf(s);
+			return {nodes: ax(info.page, info.target, null)};
+		});
+		Agent.handle("Accessibility.getRootAXNode", (p, s) -> {
+			var info = targetOf(s);
+			return {node: ax(info.page, info.target, null)[0]};
+		});
 		Agent.handle("Accessibility.getPartialAXTree", (p, s) -> {
-			var w = window(s), el:Dynamic = p.nodeId != null ? Agent.node(p.nodeId) : p.backendNodeId != null ? Agent.node(p.backendNodeId) : null;
+			var info = targetOf(s), el:Dynamic = p.nodeId != null ? Agent.node(p.nodeId) : p.backendNodeId != null ? Agent.node(p.backendNodeId) : null;
 			if (el == null) throw new RpcError(-32000, "Accessibility.getPartialAXTree: a nodeId or backendNodeId");
-			return {nodes: ax(w, el)};
+			return {nodes: ax(info.page, info.target, el)};
 		});
 	}
 
 	// ---- seeing
+
+	static function screenshotHeadless(h:HeadlessTarget, p:Dynamic):Dynamic {
+		var bmp = h.capture == null ? null : h.capture();
+		if (bmp == null || bmp.width <= 0 || bmp.height <= 0) throw new RpcError(-32000, "Unable to capture screenshot: no frame available");
+		var width = bmp.width, height = bmp.height, pixels = bmp.pixels, clip = p.clip, scale = h.page.scale;
+		var x = 0, y = 0, cw = width, ch = height;
+		if (clip != null) {
+			x = Std.int(Math.max(0, clip.x * scale));
+			y = Std.int(Math.max(0, clip.y * scale));
+			cw = Std.int(Math.min(width - x, clip.width * scale));
+			ch = Std.int(Math.min(height - y, clip.height * scale));
+		}
+		var out = pixels;
+		if (x != 0 || y != 0 || cw != width || ch != height) {
+			out = haxe.io.Bytes.alloc(cw * ch * 4);
+			for (r in 0...ch) out.blit(r * cw * 4, pixels, ((y + r) * width + x) * 4, cw * 4);
+		}
+		var png = helder.web.image.png.PngEncoder.encode(out, cw, ch, true, true);
+		return {data: Base64.encode(png)};
+	}
 
 	// (the next frame's pixels read as it is drawn, then a PNG or JPEG)
 	static function screenshot(w:UiWindow, p:Dynamic):Dynamic {
@@ -194,9 +280,9 @@ class PageAgent {
 		return later;
 	}
 
-	// a window's accessibility tree as AX nodes (from: the subtree of the node for that element)
-	static function ax(w:UiWindow, from:Null<Dynamic>):Array<Dynamic> {
-		var page = w.page, tree = page.accessTree(), access = page.accessible;
+	// a page's accessibility tree as AX nodes (from: the subtree of the node for that element)
+	static function ax(page:helder.engine.ui.Page, t:Null<Target>, from:Null<Dynamic>):Array<Dynamic> {
+		var tree = page.accessTree(), access = page.accessible;
 		var parents = tree.parents(), out:Array<Dynamic> = [];
 		var root = tree.root;
 		if (from != null && access != null) {
@@ -208,15 +294,14 @@ class PageAgent {
 			if (n == null) return;
 			var el = access?.element(id);
 			var o:Dynamic = {nodeId: Std.string(id), ignored: false, role: {type: "role", value: id == tree.root ? "RootWebArea" : role(n.role)},
-				name: {type: "computedString", value: id == tree.root ? (w.document.title ?? "") : n.name}, childIds: [for (c in n.children) Std.string(c)],
+				name: {type: "computedString", value: id == tree.root ? (page.document.title ?? "") : n.name}, childIds: [for (c in n.children) Std.string(c)],
 				properties: properties(n, tree.focus == id)};
 			// (the document's root focusable, as Chrome's: what clients keep of a tree starts there)
 			if (id == tree.root) o.properties.unshift({name: "focusable", value: {type: "booleanOrUndefined", value: true}});
-			var t = targets.get(w);
 			if (t != null) o.frameId = t.id;
 			if (parents.exists(id)) o.parentId = Std.string(parents.get(id));
 			if (el != null) o.backendDOMNodeId = Agent.nodeId(el);
-			else if (id == tree.root) o.backendDOMNodeId = Agent.nodeId(w.document);
+			else if (id == tree.root) o.backendDOMNodeId = Agent.nodeId(page.document);
 			if (n.description != null) o.description = {type: "computedString", value: n.description};
 			if (n.value != null) o.value = {type: "string", value: n.value};
 			out.push(o);
@@ -303,8 +388,8 @@ class PageAgent {
 		return (c & 1 != 0 ? 4 : 0) | (c & 2 != 0 ? 2 : 0) | (c & 4 != 0 ? 8 : 0) | (c & 8 != 0 ? 1 : 0);
 	}
 
-	static function mouse(w:UiWindow, p:Dynamic) {
-		var page = w.page, x:Float = p.x, y:Float = p.y, m = mods(p.modifiers);
+	static function mouse(page:helder.engine.ui.Page, p:Dynamic) {
+		var x:Float = p.x, y:Float = p.y, m = mods(p.modifiers);
 		var button = switch (p.button : Null<String>) {
 			case "right": 3;
 			case "middle": 2;
@@ -326,8 +411,8 @@ class PageAgent {
 		page.update();
 	}
 
-	static function key(w:UiWindow, p:Dynamic) {
-		var page = w.page, m = mods(p.modifiers), text:Null<String> = p.text;
+	static function key(page:helder.engine.ui.Page, p:Dynamic) {
+		var m = mods(p.modifiers), text:Null<String> = p.text;
 		var k = keyOf(p.key, p.code, p.windowsVirtualKeyCode);
 		switch (p.type : String) {
 			case "keyDown" | "rawKeyDown":
@@ -345,7 +430,7 @@ class PageAgent {
 	}
 
 	// (a DOM key name, else its code, else Windows' virtual key code, as helder's key: X11's KeySyms)
-	static function keyOf(key:Null<String>, code:Null<String>, vk:Null<Int>):Int {
+	@:allow(helder.app.ui) static function keyOf(key:Null<String>, code:Null<String>, vk:Null<Int>):Int {
 		var K = helder.engine.ui.Key;
 		switch key {
 			case "Backspace": return K.BACKSPACE;
@@ -376,5 +461,19 @@ class PageAgent {
 		if (vk != null && vk >= 65 && vk <= 90) return vk + 32;
 		if (vk != null && vk >= 48 && vk <= 57) return vk;
 		return 0;
+	}
+}
+
+private class HeadlessTarget {
+	public final page:helder.engine.ui.Page;
+	public final navigate:String->Void;
+	public final reload:Null<Void->Void>;
+	public final capture:Null<Void->Null<helder.core.Bitmap>>;
+
+	public function new(page:helder.engine.ui.Page, navigate:String->Void, ?reload:Void->Void, ?capture:Void->Null<helder.core.Bitmap>) {
+		this.page = page;
+		this.navigate = navigate;
+		this.reload = reload;
+		this.capture = capture;
 	}
 }

@@ -78,7 +78,7 @@ class Window implements helder.core.input.Source {
 
 	// the system's title bar, none (TitleBar: "none", borderless), or the content under it (TitleBar: "inset",
 	// the window's buttons in the app's layout); given when it is made
-	public final titlebar:TitleBar;
+	@:typescript public final titlebar:TitleBar;
 	// (transparent as it was asked for: what the platform's window reads)
 	@:allow(helder.app.os, helder.platform) final clear:Bool;
 
@@ -252,7 +252,7 @@ class Window implements helder.core.input.Source {
 	// (macOS: a drag then performWindowDragWithEvent:, a double click the
 	// zoom; Wayland's and X11's moves), and on Windows for each
 	// WM_NCHITTEST (HTCAPTION, HTMAXBUTTON for its snap layouts)
-	@:noCompletion public var titlebarAt:Null<(x:Int, y:Int) -> TitleHit> = null;
+	@:typescript public var titlebarAt:Null<(x:Int, y:Int) -> TitleHit> = null;
 
 	// each input event as it is read, before the program gets it (helder.app.ui's
 	// compositor: Event.routed set; where the main thread reads input while
@@ -269,7 +269,7 @@ class Window implements helder.core.input.Source {
 	// Window Controls Overlay's titlebar-area-*): macOS's right of its
 	// buttons, elsewhere the top bar but the drawn buttons' width at the
 	// right (TitleBars); null when not inset, or full screen
-	public function titlebarArea():Null<Rect> {
+	@:typescript public function titlebarArea():Null<Rect> {
 		if (titlebar != Inset || closed || fullscreen) return null;
 		var c = systemControls();
 		if (c != null) {
@@ -286,7 +286,7 @@ class Window implements helder.core.input.Source {
 	// pixels (macOS's three, where they are now); null where the app draws
 	// its own (TitleBars' sizes), or not inset. A headless run of a macOS
 	// build has them where macOS puts them
-	public function systemControls():Null<Rect> {
+	@:typescript public function systemControls():Null<Rect> {
 		if (titlebar != Inset || closed) return null;
 		// (nested: only a constant condition drops the other targets' code)
 		if (Platform.os() == 1) {
@@ -304,7 +304,7 @@ class Window implements helder.core.input.Source {
 
 	// the system's buttons' top left moved to x, y (pixels: macOS's, again
 	// after each resize; nothing elsewhere)
-	@:noCompletion public function placeControls(x:Int, y:Int) {
+	@:typescript public function placeControls(x:Int, y:Int) {
 		if (titlebar != Inset || closed) return;
 		if (Platform.os() == 1) {
 			if (Platform.apple() >= 1) {} else
@@ -319,7 +319,7 @@ class Window implements helder.core.input.Source {
 	}
 
 	// minimised to the Dock or the task bar (Wayland: asked of the compositor)
-	public function minimize() {
+	@:typescript public function minimize() {
 		if (closed || HEADLESS) return;
 		if (Platform.apple() >= 1) {} else
 		#if (!helder.os || helder.os == "macos") if (Platform.os() == 1) mac().minimize() else #end
@@ -332,10 +332,10 @@ class Window implements helder.core.input.Source {
 	// whether it is the key window, taking the keyboard (macOS's: false until
 	// it first is; elsewhere always): what draws as the system's does dims
 	// when not (Liquid Glass)
-	public var active(default, null) = true;
+	@:typescript public var active(default, null) = true;
 
 	// maximised (macOS: zoomed), or back
-	public var maximized(get, set):Bool;
+	@:typescript public var maximized(get, set):Bool;
 
 	function get_maximized():Bool
 		return

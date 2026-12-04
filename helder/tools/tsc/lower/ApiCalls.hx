@@ -37,6 +37,7 @@ abstract class ApiCalls extends ClassValues {
 
 	// what an expression of helder's API lowers to (null: none of its)
 	function apiExpr(n:Node):Null<Ex> {
+		if (chainTop(n)) return null;
 		return switch n.kind {
 			case KindJsxElement | KindJsxSelfClosingElement | KindJsxFragment:
 				if (tsx == null) fail(n, "TSX is helder.view's markup: the program imports helder/view (or another module of helder's)");

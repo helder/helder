@@ -25,3 +25,4 @@ export * from './os/TitleBar.hx';
 export * from './os/Trash.hx';
 export * from './os/Window.hx';
 export * from './ui/UiWindow.hx';
+export * from './ui/WebView.hx';

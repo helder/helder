@@ -4,6 +4,7 @@ export * from './async/Fetch.hx';
 export * from './async/Script.hx';
 export * from './async/Task.hx';
 export * from './geom/Edges.hx';
+export * from './geom/Rect.hx';
 export * from './graph/Apply.hx';
 export * from './graph/Compute.hx';
 export * from './graph/Memo.hx';

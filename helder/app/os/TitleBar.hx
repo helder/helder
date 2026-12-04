@@ -11,6 +11,7 @@ import helder.core.input.Cursor;
 // (Window.titlebarAt: a drag region, one of its buttons); the window's
 // edges resize it where the content reaches them (Wayland, X11, Windows'
 // top edge). hit makes the one answer each system's code maps.
+@:typescript
 enum abstract TitleBar(String) to String {
 	var Standard = "standard";
 	var Inset = "inset";

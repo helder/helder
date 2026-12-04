@@ -61,7 +61,8 @@
   },
   "scripts": {
     "test": "haxe -cp tests -cp . --run Run",
-    "helder": "node helder/tools/cli/run.mjs"
+    "helder": "node helder/tools/cli/run.mjs",
+    "browser": "bun run helder run examples/browser"
   },
   "dependencies": {
     "@hxmc/cli": "0.1.0-nightly.20261127.caf165c"
