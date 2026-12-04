@@ -113,5 +113,51 @@ function tests() {
 			");
 			equals(res, "ok");
 		});
+
+		test("structuredClone for DOMPoint/DOMRect/DOMQuad/DOMMatrix and DOMRectList wrapper caching", () -> {
+			Builtins.init();
+			Builtins.installJson();
+			Builtins.installTypedArrays();
+			Builtins.installStructuredClone();
+			Builtins.installDom();
+			Builtins.installDomMessaging();
+			Builtins.installDomFrames();
+			Builtins.installDomStyle();
+			var res:String = Eval.script("
+				(function() {
+					var p = new DOMPoint(1, 2, 3, 4);
+					var pc = structuredClone(p);
+					if (!(pc instanceof DOMPoint) || pc === p || pc.x !== 1 || pc.y !== 2 || pc.z !== 3 || pc.w !== 4) return 'pt';
+					var pr = new DOMPointReadOnly(5, 6, 7, 8);
+					var prc = structuredClone(pr);
+					if (!(prc instanceof DOMPointReadOnly) || prc instanceof DOMPoint || prc.x !== 5) return 'ptro';
+
+					var r = new DOMRect(1, 2, 3, 4);
+					var rc = structuredClone(r);
+					if (!(rc instanceof DOMRect) || rc === r || rc.width !== 3 || rc.height !== 4) return 'rect';
+
+					var q = DOMQuad.fromRect({x: 1, y: 2, width: 3, height: 4});
+					var qc = structuredClone(q);
+					if (!(qc instanceof DOMQuad) || qc === q || qc.p3.x !== 4 || qc.p3.y !== 6) return 'quad';
+
+					var m = new DOMMatrix([2, 0, 0, 3, 10, 20]);
+					var mc = structuredClone(m);
+					if (!(mc instanceof DOMMatrix) || mc === m || !mc.is2D || mc.a !== 2 || mc.e !== 10 || mc.f !== 20) return 'mat2d';
+					var m3 = new DOMMatrix().translate(1, 2, 3);
+					var m3c = structuredClone(m3);
+					if (m3c.is2D || m3c.m41 !== 1 || m3c.m42 !== 2 || m3c.m43 !== 3) return 'mat3d';
+
+					var div = document.createElement('div');
+					div.style.cssText = 'width: 40px; height: 20px;';
+					document.body.appendChild(div);
+					var rl = div.getClientRects();
+					var ok = (rl.length === 1 && rl[0] === rl.item(0) && rl[0] === rl[0]);
+					div.remove();
+					if (!ok) return 'rectlist-cache';
+					return 'ok';
+				})()
+			");
+			equals(res, "ok");
+		});
 	});
 }

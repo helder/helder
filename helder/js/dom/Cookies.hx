@@ -18,6 +18,7 @@ private typedef Cookie = {name:String, value:String, domain:String, hostOnly:Boo
 class Cookies {
 	static final jars = new haxe.ds.ObjectMap<Document, Array<Cookie>>();
 	static var made = 0.0;
+	static inline final MAX_EXPIRY_MS = 34560000000.0; // 400 days in ms (RFC 6265bis §5.5)
 
 	public static function setup() {
 		attr(proto("Document"), "cookie", t -> read(self(t, Document)), (t, v) -> write(self(t, Document), str(v)));
@@ -26,6 +27,23 @@ class Cookies {
 	static function url(doc:Document):Url
 		return Url.parse(doc.url) ?? Url.parse("about:blank");
 
+	static function isCookieAverse(doc:Document, u:Url):Bool {
+		if (u.scheme == "http" || u.scheme == "https") return false;
+		// Allow the active top-level document at about:blank for headless/WPT harnesses;
+		// detached documents (createHTMLDocument/DOMParser) and non-HTTP(S) schemes (data:, file:, blob:) are cookie-averse.
+		return !(doc == Dom.document && u.scheme == "about");
+	}
+
+	static function isSecureOrigin(u:Url):Bool {
+		if (u.scheme == "https") return true;
+		if (u.scheme == "http") {
+			var h = (u.host ?? "").toLowerCase();
+			if (h == "localhost" || h.endsWith(".localhost") || h == "127.0.0.1" || h == "[::1]" || h == "::1") return true;
+			if (h.startsWith("127.") && ~/^127\.[0-9]+\.[0-9]+\.[0-9]+$/.match(h)) return true;
+		}
+		return false;
+	}
+
 	static function jar(doc:Document):Array<Cookie> {
 		var j = jars.get(doc);
 		if (j == null) jars.set(doc, j = []);
@@ -33,24 +51,30 @@ class Cookies {
 	}
 
 	static function read(doc:Document):String {
-		var u = url(doc), host = (u.host ?? "").toLowerCase(), now = Date.now().getTime(), path = u.pathname();
+		var u = url(doc);
+		if (isCookieAverse(doc, u)) return "";
+		var host = (u.host ?? "").toLowerCase(), now = Date.now().getTime(), path = u.pathname();
+		var secOrigin = isSecureOrigin(u);
 		if (!path.startsWith("/")) path = "/";
 		var list = jar(doc).filter(c -> c.expires > now && (c.hostOnly ? c.domain == host : domainMatch(host, c.domain)) && pathMatch(path, c.path)
-			&& (!c.secure || u.scheme == "https"));
+			&& (!c.secure || secOrigin));
 		haxe.ds.ArraySort.sort(list, (a, b) -> a.path.length != b.path.length ? b.path.length - a.path.length : a.made < b.made ? -1 : a.made > b.made ? 1 : 0);
 		return [for (c in list) c.name == "" ? c.value : c.name + "=" + c.value].join("; ");
 	}
 
 	static function write(doc:Document, text:String) {
+		var u = url(doc);
+		if (isCookieAverse(doc, u)) return;
 		if (hasControl(text)) return;
-		var u = url(doc), host = (u.host ?? "").toLowerCase();
+		var host = (u.host ?? "").toLowerCase();
+		var secOrigin = isSecureOrigin(u);
 		var parts = text.split(";");
 		var pair = parts.shift(), eq = pair.indexOf("=");
 		var name = eq < 0 ? "" : trimWsp(pair.substr(0, eq));
 		var value = eq < 0 ? trimWsp(pair) : trimWsp(pair.substr(eq + 1));
 		if (name == "" && value == "") return;
 		if (haxe.io.Bytes.ofString(name).length + haxe.io.Bytes.ofString(value).length > 4096) return;
-		var expires = Math.POSITIVE_INFINITY, maxAge:Null<Float> = null, domain = "", path:Null<String> = null, secure = false, sameSite = "lax";
+		var expires = Math.POSITIVE_INFINITY, maxAge:Null<Float> = null, domain = "", explicitPath:Null<String> = null, secure = false, sameSite = "lax";
 		for (a in parts) {
 			var i = a.indexOf("="), key = trimWsp(i < 0 ? a : a.substr(0, i)).toLowerCase(), v = i < 0 ? "" : trimWsp(a.substr(i + 1));
 			if (haxe.io.Bytes.ofString(v).length > 1024) continue;
@@ -66,11 +90,11 @@ class Cookies {
 						if (d != "") domain = d;
 					}
 				case "path":
-					path = v.startsWith("/") ? v : null;
+					explicitPath = v.startsWith("/") ? v : null;
 				case "secure":
 					secure = true;
 				case "httponly":
-					// (a script's cookie is never HttpOnly: dropped, as a browser drops it)
+					// A script's cookie is never HttpOnly: dropped per RFC 6265bis §5.6
 					return;
 				case "samesite":
 					var lv = v.toLowerCase();
@@ -78,26 +102,37 @@ class Cookies {
 				case _:
 			}
 		}
+		if (domain != "" && hasNonAscii(domain)) return;
+		if (explicitPath != null && hasNonAscii(explicitPath)) return;
 		var now = Date.now().getTime();
-		if (maxAge != null) expires = maxAge <= 0 ? Math.NEGATIVE_INFINITY : now + maxAge * 1000;
+		if (maxAge != null) expires = maxAge <= 0 ? Math.NEGATIVE_INFINITY : now + maxAge * 1000.0;
+		if (expires != Math.POSITIVE_INFINITY && expires > now + MAX_EXPIRY_MS) expires = now + MAX_EXPIRY_MS;
 		if (sameSite == "none" && !secure) return;
-		if (secure && u.scheme != "https") return;
+		if (secure && !secOrigin) return;
 		var hostOnly = domain == "";
 		if (hostOnly) domain = host else if (!domainMatch(host, domain)) return;
-		if (path == null) path = defaultPath(u);
+		var path = explicitPath != null ? explicitPath : defaultPath(u);
 		var lowerName = name.toLowerCase();
 		if (lowerName.startsWith("__http-") || lowerName.startsWith("__host-http-")) return;
 		if (lowerName.startsWith("__secure-") && !secure) return;
-		if (lowerName.startsWith("__host-") && (!secure || !hostOnly || path != "/")) return;
+		if (lowerName.startsWith("__host-") && (!secure || !hostOnly || explicitPath != "/")) return;
 		if (name == "") {
 			var lowerVal = value.toLowerCase();
 			if (lowerVal.startsWith("__secure-") || lowerVal.startsWith("__host-") || lowerVal.startsWith("__http-") || lowerVal.startsWith("__host-http-"))
 				return;
 		}
 		var j = jar(doc), made = Cookies.made++;
-		for (c in j.copy()) if (c.name == name && c.domain == domain && c.path == path) {
-			made = c.made;
-			j.remove(c);
+		for (c in j.copy()) {
+			if (c.expires <= now) {
+				j.remove(c);
+				continue;
+			}
+			if (c.name == name && c.domain == domain && c.path == path) {
+				// RFC 6265bis §5.6 "Leave Secure Cookies Alone": non-secure origins cannot overwrite or delete Secure cookies
+				if (c.secure && !secOrigin) return;
+				made = c.made;
+				j.remove(c);
+			}
 		}
 		if (expires <= now) return;
 		j.push({name: name, value: value, domain: domain, hostOnly: hostOnly, path: path, expires: expires, secure: secure, sameSite: sameSite, made: made});
@@ -127,6 +162,13 @@ class Cookies {
 		return false;
 	}
 
+	static function hasNonAscii(s:String):Bool {
+		for (i in 0...s.length) {
+			if (s.charCodeAt(i) > 0x7F) return true;
+		}
+		return false;
+	}
+
 	static function domainMatch(host:String, domain:String):Bool
 		return host == domain || host.endsWith("." + domain) && !~/^[0-9.]+$/.match(host) && host.indexOf(":") < 0;
 
@@ -147,21 +189,23 @@ class Cookies {
 		var months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 		for (token in ~/[\x09\x20-\x2F\x3B-\x40\x5B-\x60\x7B-\x7E]+/g.split(s)) {
 			if (token == "") continue;
-			var t = ~/^([0-9]{1,2}):([0-9]{1,2}):([0-9]{1,2})/;
+			var t = ~/^([0-9]{1,2}):([0-9]{1,2}):([0-9]{1,2})([^0-9]|$)/;
 			if (time == null && t.match(token)) {
 				time = [Std.parseInt(t.matched(1)), Std.parseInt(t.matched(2)), Std.parseInt(t.matched(3))];
 				continue;
 			}
-			if (day == null && ~/^[0-9]{1,2}([^0-9]|$)/.match(token)) {
-				day = Std.parseInt(token);
+			var d = ~/^([0-9]{1,2})([^0-9]|$)/;
+			if (day == null && d.match(token)) {
+				day = Std.parseInt(d.matched(1));
 				continue;
 			}
 			if (month == null && token.length >= 3 && months.indexOf(token.substr(0, 3).toLowerCase()) >= 0) {
 				month = months.indexOf(token.substr(0, 3).toLowerCase());
 				continue;
 			}
-			if (year == null && ~/^[0-9]{2,4}([^0-9]|$)/.match(token)) {
-				year = Std.parseInt(token);
+			var y = ~/^([0-9]{2,4})([^0-9]|$)/;
+			if (year == null && y.match(token)) {
+				year = Std.parseInt(y.matched(1));
 				if (year >= 70 && year <= 99) year += 1900 else if (year >= 0 && year <= 69) year += 2000;
 				continue;
 			}

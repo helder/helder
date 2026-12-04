@@ -48,9 +48,17 @@ class DomRect {
 // (DOMRectList's)
 class DomRectList {
 	public final rects:Array<DomRect>;
+	final wrappers:Array<Dynamic> = [];
 
 	public function new(rects:Array<DomRect>)
 		this.rects = rects;
+
+	public function getWrapper(i:Int):Dynamic {
+		if (i < 0 || i >= rects.length) return null;
+		var w = wrappers[i];
+		if (w == null) wrappers[i] = w = Geometry.wrapRect(rects[i]);
+		return w;
+	}
 }
 
 // (DOMQuad's: four live writable DOMPoint wrappers)
@@ -83,6 +91,8 @@ class Geometry {
 	static var made = false;
 	static var madeMatrix = false;
 
+	static var cloneRegistered = false;
+
 	public static function setup() {
 		if (made) return;
 		made = true;
@@ -90,6 +100,59 @@ class Geometry {
 		setupRects();
 		setupQuads();
 		setupMatrix();
+		registerCloneHook();
+	}
+
+	static function registerCloneHook() {
+		if (cloneRegistered) return;
+		cloneRegistered = true;
+		var hook = (v:Dynamic, seen:haxe.ds.ObjectMap<Dynamic, Dynamic>, _:Null<haxe.ds.ObjectMap<Dynamic, Dynamic>>) -> cloneGeometry(v, seen);
+		Messages.hostCloneHooks.push(hook);
+		if (helder.js.Globals.cloneHost == null) helder.js.Globals.cloneHost = hook;
+	}
+
+	static function cloneGeometry(v:Dynamic, seen:haxe.ds.ObjectMap<Dynamic, Dynamic>):Dynamic {
+		if (!Std.isOfType(v, JsDom)) return undef();
+		var target = (cast v : JsDom).target;
+		if (Std.isOfType(target, DomPoint)) {
+			var p:DomPoint = cast target;
+			var copy = makePoint(p.x, p.y, p.z, p.w, p.writable);
+			seen.set(v, copy);
+			return copy;
+		}
+		if (Std.isOfType(target, DomRect)) {
+			var r:DomRect = cast target;
+			var copy = makeRect(r.x, r.y, r.width, r.height, r.writable);
+			seen.set(v, copy);
+			return copy;
+		}
+		if (Std.isOfType(target, DomQuad)) {
+			var q:DomQuad = cast target;
+			var copy = wrapQuad(new DomQuad(
+				new DomPoint(q.p1.x, q.p1.y, q.p1.z, q.p1.w, true),
+				new DomPoint(q.p2.x, q.p2.y, q.p2.z, q.p2.w, true),
+				new DomPoint(q.p3.x, q.p3.y, q.p3.z, q.p3.w, true),
+				new DomPoint(q.p4.x, q.p4.y, q.p4.z, q.p4.w, true)
+			), proto("DOMQuad"));
+			seen.set(v, copy);
+			return copy;
+		}
+		if (Std.isOfType(target, DOMMatrix)) {
+			var m:DOMMatrix = cast target;
+			var cloned = m._is2D
+				? new DOMMatrix([m.m11, m.m12, m.m21, m.m22, m.m41, m.m42])
+				: new DOMMatrix([
+					m.m11, m.m12, m.m13, m.m14,
+					m.m21, m.m22, m.m23, m.m24,
+					m.m31, m.m32, m.m33, m.m34,
+					m.m41, m.m42, m.m43, m.m44
+				]);
+			cloned._readonly = m._readonly;
+			var copy = cloned.script = new JsDom(proto(m._readonly ? "DOMMatrixReadOnly" : "DOMMatrix"), cloned);
+			seen.set(v, copy);
+			return copy;
+		}
+		return undef();
 	}
 
 	// Shared between Geometry.setup() (dom.frames) and Canvases.setup() (canvas)
@@ -482,16 +545,16 @@ class Geometry {
 		var rl = iface("DOMRectList", null);
 		attr(rl, "length", t -> int(self(t, DomRectList).rects.length));
 		op(rl, "item", 1, (t, a) -> {
-			var list = self(t, DomRectList).rects;
+			var list = self(t, DomRectList);
 			var i = ulong(a[0]);
-			return i >= 0 && i < list.length ? wrapRect(list[i]) : null;
+			return list.getWrapper(i);
 		});
 		rl.setOwn(Symbols.iterator, Builtins.ArrayProto.getOwn(Symbols.iterator), Attr.HIDDEN);
 		Dom.indexed.push(x -> Std.isOfType(x, DomRectList) ? {
 			length: (cast x : DomRectList).rects.length,
 			item: i -> {
-				var list = (cast x : DomRectList).rects;
-				i >= 0 && i < list.length ? wrapRect(list[i]) : undef();
+				var list:DomRectList = cast x;
+				i >= 0 && i < list.rects.length ? list.getWrapper(i) : undef();
 			}
 		} : null);
 	}

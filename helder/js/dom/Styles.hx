@@ -28,8 +28,14 @@ class Computed extends Declaration {
 
 	public function new(el:Element, ?pseudo:String) {
 		super(el);
-		this.pseudo = pseudo;
-		this.validPseudo = pseudo == null || pseudo == "" || Styles.isValidPseudo(pseudo);
+		// CSSOM §6.8: if pseudoElt is not null, not empty, and does not start with ':', ignore it
+		if (pseudo == null || pseudo == "" || pseudo.charCodeAt(0) != ":".code) {
+			this.pseudo = null;
+			this.validPseudo = true;
+		} else {
+			this.pseudo = pseudo;
+			this.validPseudo = Styles.isValidPseudo(pseudo);
+		}
 	}
 }
 
@@ -81,6 +87,21 @@ class Styles {
 	static var inlineMade = false;
 	public static var block:Null<Block> = null;
 	public static var ruleBlock:Null<RuleBlock> = null;
+	public static var customNamesHook:Null<(Element, Null<String>) -> Array<String>> = null;
+	static var computedPropNames:Null<Array<String>> = null;
+
+	static function computedProps():Array<String> {
+		if (computedPropNames == null) {
+			var list:Array<String> = [];
+			for (i in 0...CssProperties.COUNT) {
+				var n = CssProperties.name(cast i);
+				if (!StringTools.startsWith(n, "-helder-")) list.push(n);
+			}
+			list.sort((a, b) -> a < b ? -1 : a > b ? 1 : 0);
+			computedPropNames = list;
+		}
+		return computedPropNames;
+	}
 
 	public static function setup() {
 		if (made) return;
@@ -124,11 +145,30 @@ class Styles {
 		var names = new Map<String, Bool>();
 		for (p in CssTable.properties) {
 			var name = p.name;
+			if (StringTools.startsWith(name, "-helder-")) continue;
 			if (names.exists(name)) continue;
 			names.set(name, true);
 			property(cs, camel(name), name);
 			if (name.indexOf("-") >= 0) property(cs, name, name);
 			if (StringTools.startsWith(name, "-webkit-")) property(cs, camel(name.substr(1)), name);
+		}
+		for (alias in [
+			"scroll-behavior",
+			"page-break-before", "page-break-after", "page-break-inside",
+			"-webkit-transition", "-webkit-transition-property", "-webkit-transition-duration",
+			"-webkit-transition-timing-function", "-webkit-transition-delay",
+			"-webkit-transform", "-webkit-transform-origin",
+			"-webkit-animation", "-webkit-animation-name", "-webkit-animation-duration",
+			"-webkit-box-sizing", "-webkit-appearance", "-webkit-user-select",
+			"-webkit-backdrop-filter", "-webkit-clip-path", "-webkit-mask",
+			"-webkit-flex", "-webkit-order", "-webkit-align-items", "-webkit-justify-content",
+			"word-wrap"
+		]) {
+			if (names.exists(alias)) continue;
+			names.set(alias, true);
+			property(cs, camel(alias), alias);
+			if (alias.indexOf("-") >= 0) property(cs, alias, alias);
+			if (StringTools.startsWith(alias, "-webkit-")) property(cs, camel(alias.substr(1)), alias);
 		}
 		property(cs, "cssFloat", "float");
 		cs.setOwn(Symbols.iterator, Builtins.ArrayProto.getOwn(Symbols.iterator), Attr.HIDDEN);
@@ -168,6 +208,7 @@ class Styles {
 			});
 		}
 		setupCssOm();
+		HeadlessLayout.install();
 	}
 
 	// ---- Full CSSOM setup (only reachable from setupInline / dom.style)
@@ -222,11 +263,25 @@ class Styles {
 		});
 		attr(ss, "ownerNode", t -> {
 			var s = asOmSheet(t);
-			return s != null && s.ownerNode != null ? wrap(s.ownerNode) : null;
+			if (s == null || s.ownerNode == null) return null;
+			if (!s.ownerNode.isConnected) {
+				s.ownerNode = null;
+				s.parentStyleSheet = null;
+				s.ownerRule = null;
+				return null;
+			}
+			return wrap(s.ownerNode);
 		});
 		attr(ss, "parentStyleSheet", t -> {
 			var s = asOmSheet(t);
-			return s != null && s.parentStyleSheet != null ? wrapSheet(s.parentStyleSheet) : null;
+			if (s == null) return null;
+			if (s.ownerNode != null && !s.ownerNode.isConnected) {
+				s.ownerNode = null;
+				s.parentStyleSheet = null;
+				s.ownerRule = null;
+				return null;
+			}
+			return s.parentStyleSheet != null ? wrapSheet(s.parentStyleSheet) : null;
 		});
 		attr(ss, "title", t -> {
 			var s = asOmSheet(t);
@@ -254,6 +309,9 @@ class Styles {
 					var rawBase = b == null ? "null" : str(b);
 					var docBase = Dom.document != null && Dom.document.url != null ? helder.core.url.Url.parse(Dom.document.url) : null;
 					var parsed = helder.core.url.Url.parse(rawBase, docBase);
+					if (parsed == null && rawBase.indexOf(":") < 0) {
+						parsed = helder.core.url.Url.parse(rawBase, helder.core.url.Url.parse("http://localhost/"));
+					}
 					if (parsed == null)
 						throw new DOMException("Failed to construct 'CSSStyleSheet': Invalid baseURL.", "NotAllowedError");
 					baseURL = parsed.href();
@@ -270,6 +328,9 @@ class Styles {
 		if (protos.exists("CSSStyleSheet")) {
 			// Shadows.setup() ran before Styles.setupInline(): upgrade the existing CSSStyleSheet prototype
 			css = proto("CSSStyleSheet");
+			// Remove Shadows' string-returning 'media' and 'disabled' so StyleSheet.prototype's MediaList/[PutForwards] take effect
+			css.removeOwn("media");
+			css.removeOwn("disabled");
 			css.reproto(ss);
 			var ctor:JsObject = css.getOwn("constructor");
 			if (ctor != null) ctor.reproto(Builtins.globals.get("StyleSheet"));
@@ -278,7 +339,14 @@ class Styles {
 		}
 		attr(css, "ownerRule", t -> {
 			var s = asOmSheet(t);
-			return s != null && s.ownerRule != null ? wrapRule(s.ownerRule) : null;
+			if (s == null) return null;
+			if (s.ownerNode != null && !s.ownerNode.isConnected) {
+				s.ownerNode = null;
+				s.parentStyleSheet = null;
+				s.ownerRule = null;
+				return null;
+			}
+			return s.ownerRule != null ? wrapRule(s.ownerRule) : null;
 		});
 		attr(css, "cssRules", t -> wrapRuleList(ensureOmSheet(t).ruleList));
 		attr(css, "rules", t -> wrapRuleList(ensureOmSheet(t).ruleList));
@@ -304,12 +372,7 @@ class Styles {
 			return undef();
 		});
 		promiseOp(css, "replace", 1, (t, a) -> {
-			var s = ensureOmSheet(t);
-			if (!s.constructed || s.disallowModification)
-				throw new DOMException("Failed to execute 'replace' on 'CSSStyleSheet': Can't call replace on non-constructed CSSStyleSheets.", "NotAllowedError");
-			var txt = str(a[0]);
-			s.parseText(txt, false);
-			s.replace(txt);
+			ensureOmSheet(t).replaceSyncOm(str(a[0]));
 			return t;
 		});
 
@@ -363,7 +426,7 @@ class Styles {
 			if (name.indexOf("-") >= 0) property(ffd, name, name);
 		}
 
-		// 6. CSSRule & subclasses (CSSOM §6.4.4, CSS Conditional 3, CSS Animations 1, CSS Cascade 5)
+		// 6. CSSRule & subclasses (CSSOM §6.4.4, CSS Conditional 3, CSS Animations 1, CSS Cascade 5, CSS Fonts 4)
 		var rule = iface("CSSRule", null);
 		constant(rule, "STYLE_RULE", CssOmRule.STYLE_RULE);
 		constant(rule, "CHARSET_RULE", CssOmRule.CHARSET_RULE);
@@ -376,6 +439,7 @@ class Styles {
 		constant(rule, "NAMESPACE_RULE", CssOmRule.NAMESPACE_RULE);
 		constant(rule, "COUNTER_STYLE_RULE", CssOmRule.COUNTER_STYLE_RULE);
 		constant(rule, "SUPPORTS_RULE", CssOmRule.SUPPORTS_RULE);
+		constant(rule, "FONT_FEATURE_VALUES_RULE", CssOmRule.FONT_FEATURE_VALUES_RULE);
 		attr(rule, "type", t -> int(self(t, CssOmRule).type));
 		attr(rule, "cssText", t -> self(t, CssOmRule).cssText(), (t, _) -> {
 			self(t, CssOmRule);
@@ -396,7 +460,9 @@ class Styles {
 		});
 
 		var cr = iface("CSSConditionRule", "CSSGroupingRule");
-		attr(cr, "conditionText", t -> self(t, CssOmConditionRule).getConditionText());
+		attr(cr, "conditionText", t -> self(t, CssOmConditionRule).getConditionText(), (t, _) -> {
+			self(t, CssOmConditionRule);
+		});
 
 		var mr = iface("CSSMediaRule", "CSSConditionRule");
 		attr(mr, "media", t -> wrapMedia(self(t, CssOmMediaRule).media), (t, v) -> self(t, CssOmMediaRule).media.setMediaText(text(v)));
@@ -472,7 +538,75 @@ class Styles {
 
 		iface("CSSScopeRule", "CSSGroupingRule");
 
-		// 7. Document.prototype.styleSheets, ShadowRoot.prototype.styleSheets, HTMLStyleElement / HTMLLinkElement
+		// 6b. CSSFontFeatureValuesMap & CSSFontFeatureValuesRule (CSS Fonts 4 §6.11)
+		var ffvm = iface("CSSFontFeatureValuesMap", null);
+		attr(ffvm, "size", t -> int(self(t, CssOmFontFeatureValuesMap).size()));
+		op(ffvm, "get", 1, (t, a) -> {
+			var vs = self(t, CssOmFontFeatureValuesMap).getValues(str(a[0]));
+			return vs == null ? undef() : array([for (n in vs) int(n)]);
+		});
+		op(ffvm, "has", 1, (t, a) -> self(t, CssOmFontFeatureValuesMap).hasKey(str(a[0])));
+		op(ffvm, "set", 2, (t, a) -> {
+			var m = self(t, CssOmFontFeatureValuesMap);
+			var key = str(a[0]);
+			var v = a[1];
+			var nums:Array<Int> = [];
+			if (isObject(v)) {
+				for (x in sequence(v)) nums.push(ulong(x));
+			} else {
+				nums.push(ulong(v));
+			}
+			m.setValues(key, nums);
+			return t;
+		});
+		op(ffvm, "delete", 1, (t, a) -> self(t, CssOmFontFeatureValuesMap).deleteKey(str(a[0])));
+		op(ffvm, "clear", 0, (t, _) -> {
+			self(t, CssOmFontFeatureValuesMap).clearAll();
+			return undef();
+		});
+		op(ffvm, "keys", 0, (t, _) -> {
+			var m = self(t, CssOmFontFeatureValuesMap);
+			var arr = array([for (k in m.keysOrder) (k : Dynamic)]);
+			return call0(Builtins.ArrayProto.getOwn(Symbols.iterator), arr);
+		});
+		op(ffvm, "values", 0, (t, _) -> {
+			var m = self(t, CssOmFontFeatureValuesMap);
+			var arr = array([for (k in m.keysOrder) array([for (n in m.entries.get(k)) int(n)])]);
+			return call0(Builtins.ArrayProto.getOwn(Symbols.iterator), arr);
+		});
+		op(ffvm, "entries", 0, (t, _) -> {
+			var m = self(t, CssOmFontFeatureValuesMap);
+			var arr = array([for (k in m.keysOrder) array([(k : Dynamic), array([for (n in m.entries.get(k)) int(n)])])]);
+			return call0(Builtins.ArrayProto.getOwn(Symbols.iterator), arr);
+		});
+		op(ffvm, "forEach", 1, (t, a) -> {
+			var m = self(t, CssOmFontFeatureValuesMap);
+			var cb = a[0];
+			var thisArg = arg(a, 1);
+			for (k in m.keysOrder.copy()) {
+				var vs = m.entries.get(k);
+				if (vs != null) call3(cb, thisArg, array([for (n in vs) int(n)]), k, t);
+			}
+			return undef();
+		});
+		ffvm.setOwn(Symbols.iterator, ffvm.getOwn("entries"), Attr.HIDDEN);
+
+		var ffvr = iface("CSSFontFeatureValuesRule", "CSSRule");
+		attr(ffvr, "fontFamily", t -> self(t, CssOmFontFeatureValuesRule).fontFamily, (t, v) -> {
+			var r = self(t, CssOmFontFeatureValuesRule);
+			r.fontFamily = str(v);
+			r.onMutate();
+		});
+		attr(ffvr, "annotation", t -> wrapFontFeatureMap(self(t, CssOmFontFeatureValuesRule).annotation));
+		attr(ffvr, "ornaments", t -> wrapFontFeatureMap(self(t, CssOmFontFeatureValuesRule).ornaments));
+		attr(ffvr, "stylistic", t -> wrapFontFeatureMap(self(t, CssOmFontFeatureValuesRule).stylistic));
+		attr(ffvr, "swash", t -> wrapFontFeatureMap(self(t, CssOmFontFeatureValuesRule).swash));
+		attr(ffvr, "styleset", t -> wrapFontFeatureMap(self(t, CssOmFontFeatureValuesRule).styleset));
+		attr(ffvr, "characterVariant", t -> wrapFontFeatureMap(self(t, CssOmFontFeatureValuesRule).characterVariant));
+
+		// 7. Document.prototype.styleSheets, ShadowRoot.prototype.styleSheets, live ObservableArray adoptedStyleSheets, HTMLStyleElement / HTMLLinkElement
+		if (helder.js.Exotics.read == null) helder.js.Proxies.setup();
+
 		function attachStyleSheets(targetProto:JsObject) {
 			attr(targetProto, "styleSheets", t -> {
 				var n = self(t, Node);
@@ -486,10 +620,35 @@ class Styles {
 				return wrapped;
 			});
 		}
+		function attachObservableAdopted(targetProto:JsObject, isShadow:Bool) {
+			attr(targetProto, "adoptedStyleSheets", t -> {
+				var n:Node = isShadow ? self(t, helder.engine.dom.ShadowRoot) : self(t, Document);
+				return getObservableAdopted(n, isShadow);
+			}, (t, v) -> {
+				var n:Node = isShadow ? self(t, helder.engine.dom.ShadowRoot) : self(t, Document);
+				var items = [for (x in sequence(v)) (Bind.of(x, StyleSheetData, "CSSStyleSheet") : Dynamic)];
+				if (isShadow) (cast n : helder.engine.dom.ShadowRoot).adoptedStyleSheets = items
+				else (cast n : Document).adoptedStyleSheets = items;
+				syncObservableBacking(n, items);
+			});
+		}
+
 		var docProto = proto("Document");
-		if (docProto != null) attachStyleSheets(docProto);
+		if (docProto != null) {
+			attachStyleSheets(docProto);
+			attachObservableAdopted(docProto, false);
+		}
 		var srProto = proto("ShadowRoot");
-		if (srProto != null) attachStyleSheets(srProto) else Shadows.onShadowRootProto = attachStyleSheets;
+		if (srProto != null) {
+			attachStyleSheets(srProto);
+			attachObservableAdopted(srProto, true);
+		} else {
+			var prevHook = Shadows.onShadowRootProto;
+			Shadows.onShadowRootProto = p -> {
+				if (prevHook != null) prevHook(p);
+				attachStyleSheets(p);
+			};
+		}
 
 		var styleElProto = proto("HTMLStyleElement");
 		if (styleElProto != null) {
@@ -531,6 +690,123 @@ class Styles {
 		}
 	}
 
+	// ---- ObservableArray<CSSStyleSheet> Proxy for adoptedStyleSheets
+
+	static function parseArrayIndex(k:String):Int {
+		if (k.length == 0) return -1;
+		if (k.length > 1 && k.charCodeAt(0) == "0".code) return -1;
+		var n = 0;
+		for (i in 0...k.length) {
+			var c = k.charCodeAt(i);
+			if (c < "0".code || c > "9".code) return -1;
+			n = n * 10 + (c - "0".code);
+			if (n > 0x7FFFFFF) return -1;
+		}
+		return n;
+	}
+
+	static function syncObservableBacking(owner:Node, items:Array<Dynamic>) {
+		var o:JsObject = wrap(owner);
+		var backing:JsArray = o.getOwn(ADOPTED_BACKING_KEY);
+		if (backing == null) return;
+		var arr = [for (s in items) Shadows.wrapSheet(cast s)];
+		backing.items = arr;
+		backing.length = arr.length;
+	}
+
+	static function getObservableAdopted(owner:Node, isShadow:Bool):Dynamic {
+		var o:JsObject = wrap(owner);
+		var existing = o.getOwn(ADOPTED_KEY);
+		if (existing != null) return existing;
+
+		var initialItems:Array<Dynamic> = isShadow
+			? (cast owner : helder.engine.dom.ShadowRoot).adoptedStyleSheets
+			: (cast owner : Document).adoptedStyleSheets;
+		var backing:JsArray = cast array([for (s in initialItems) Shadows.wrapSheet(cast s)]);
+
+		function commitBacking() {
+			var sheets:Array<Dynamic> = [];
+			var els = backing.elements();
+			var len = Std.int(backing.length);
+			for (i in 0...len) {
+				if (i < els.length) {
+					var item = els[i];
+					if (item != null && !same(item, undef()) && item != hole) {
+						sheets.push((Bind.of(item, StyleSheetData, "CSSStyleSheet") : Dynamic));
+					}
+				}
+			}
+			if (isShadow) (cast owner : helder.engine.dom.ShadowRoot).adoptedStyleSheets = sheets
+			else (cast owner : Document).adoptedStyleSheets = sheets;
+			StyleSheetData.globalVersion++;
+		}
+
+		var handler = new JsObject(Builtins.ObjectProto);
+		handler.setOwn("set", Builtins.native("set", 4, (_, a, _) -> {
+			var k = str(a[1]);
+			var v = a[2];
+			if (k == "length") {
+				var newLen = ulong(v);
+				resizeArray(backing, newLen);
+				commitBacking();
+				return true;
+			}
+			var idx = parseArrayIndex(k);
+			if (idx >= 0) {
+				Bind.of(v, StyleSheetData, "CSSStyleSheet");
+				setIndex(backing, idx, v);
+				commitBacking();
+				return true;
+			}
+			backing.setOwn(k, v);
+			return true;
+		}), Attr.HIDDEN);
+
+		handler.setOwn("deleteProperty", Builtins.native("deleteProperty", 2, (_, a, _) -> {
+			var k = str(a[1]);
+			var idx = parseArrayIndex(k);
+			if (idx >= 0) {
+				var len = Std.int(backing.length);
+				if (idx == len - 1) {
+					resizeArray(backing, idx);
+				} else if (idx < len && idx < backing.items.length) {
+					backing.items[idx] = hole;
+				}
+				commitBacking();
+				return true;
+			}
+			backing.removeOwn(k);
+			return true;
+		}), Attr.HIDDEN);
+
+		handler.setOwn("defineProperty", Builtins.native("defineProperty", 3, (_, a, _) -> {
+			var k = str(a[1]);
+			var desc = a[2];
+			var val = isObject(desc) ? getNamed(desc, "value") : undef();
+			if (k == "length") {
+				var newLen = ulong(val);
+				resizeArray(backing, newLen);
+				commitBacking();
+				return true;
+			}
+			var idx = parseArrayIndex(k);
+			if (idx >= 0) {
+				Bind.of(val, StyleSheetData, "CSSStyleSheet");
+				setIndex(backing, idx, val);
+				commitBacking();
+				return true;
+			}
+			backing.setOwn(k, val);
+			return true;
+		}), Attr.HIDDEN);
+
+		helder.js.Exotics.made = true;
+		var proxy = new helder.js.Proxies.JsProxy(new helder.js.Proxies.ProxyParts(backing, handler));
+		o.setOwn(ADOPTED_BACKING_KEY, backing, Attr.HIDDEN);
+		o.setOwn(ADOPTED_KEY, proxy, Attr.HIDDEN);
+		return proxy;
+	}
+
 	// ---- CSSOM wrappers (only called from setupInline)
 
 	static final rawToOmSheet = new haxe.ds.ObjectMap<StyleSheetData, CssOmSheet>();
@@ -566,6 +842,11 @@ class Styles {
 		return rl.script = new JsDom(proto("CSSRuleList"), rl, true);
 	}
 
+	static function wrapFontFeatureMap(m:CssOmFontFeatureValuesMap):Dynamic {
+		if (m.script != null) return m.script;
+		return m.script = new JsDom(proto("CSSFontFeatureValuesMap"), m);
+	}
+
 	static function wrapRuleDecl(b:CssOmDeclarationBlock, protoName = "CSSStyleDeclaration"):Dynamic {
 		if (b.script != null) return b.script;
 		return b.script = new JsDom(proto(protoName), new RuleDecl(b), true);
@@ -588,6 +869,7 @@ class Styles {
 			else if (Std.isOfType(r, CssOmCounterStyleRule)) "CSSCounterStyleRule"
 			else if (Std.isOfType(r, CssOmContainerRule)) "CSSContainerRule"
 			else if (Std.isOfType(r, CssOmScopeRule)) "CSSScopeRule"
+			else if (Std.isOfType(r, CssOmFontFeatureValuesRule)) "CSSFontFeatureValuesRule"
 			else if (Std.isOfType(r, CssOmConditionRule)) "CSSConditionRule"
 			else if (Std.isOfType(r, CssOmGroupingRule)) "CSSGroupingRule"
 			else "CSSRule";
@@ -606,6 +888,8 @@ class Styles {
 
 	static inline var KEY = "\x00style";
 	static inline var SHEETS_KEY = "\x00styleSheets";
+	static inline var ADOPTED_KEY = "\x00adoptedStyleSheets";
+	static inline var ADOPTED_BACKING_KEY = "\x00adoptedStyleSheetsBacking";
 
 	// (a property's attribute: its value read, set as setProperty sets it)
 	static function property(p:JsObject, attribute:String, name:String)
@@ -620,22 +904,36 @@ class Styles {
 		if (Std.isOfType(d, RuleDecl)) return ruleBlock.get((cast d : RuleDecl).block, name);
 		var c:Computed = cast d;
 		if (!c.validPseudo) return "";
-		var l = d.el.ownerDocument == null ? null : d.el.ownerDocument.host;
-		return l == null ? "" : l.computed(d.el, name) ?? "";
+		var doc = d.el.ownerDocument;
+		if (doc == null) return "";
+		var l = doc.host;
+		if (l != null) return l.computed(d.el, name) ?? "";
+		return Frames.headless == null ? "" : Frames.headless.computed(d.el, name, c.pseudo);
 	}
 
 	static function length(d:Declaration):Int {
 		if (Std.isOfType(d, Inline)) return block.length(d.el);
 		if (Std.isOfType(d, RuleDecl)) return ruleBlock.length((cast d : RuleDecl).block);
 		var c:Computed = cast d;
-		return c.validPseudo ? CssProperties.COUNT : 0;
+		if (!c.validPseudo) return 0;
+		var base = computedProps().length;
+		if (customNamesHook != null) base += customNamesHook(d.el, c.pseudo).length;
+		return base;
 	}
 
 	static function item(d:Declaration, i:Int):String {
 		if (Std.isOfType(d, Inline)) return block.item(d.el, i);
 		if (Std.isOfType(d, RuleDecl)) return ruleBlock.item((cast d : RuleDecl).block, i);
 		var c:Computed = cast d;
-		return c.validPseudo && i >= 0 && i < CssProperties.COUNT ? CssProperties.name(cast i) : "";
+		if (!c.validPseudo || i < 0) return "";
+		var base = computedProps();
+		if (i < base.length) return base[i];
+		if (customNamesHook != null) {
+			var customs = customNamesHook(d.el, c.pseudo);
+			var ci = i - base.length;
+			if (ci >= 0 && ci < customs.length) return customs[ci];
+		}
+		return "";
 	}
 
 	// (computed styles are read-only)
@@ -656,25 +954,65 @@ class Styles {
 		return parts[0] + [for (p in parts.slice(1)) p.charAt(0).toUpperCase() + p.substr(1)].join("");
 	}
 
+	// Decode simple CSS backslash escapes in an identifier (parser-free)
+	public static function unescapeCssIdent(s:String):String {
+		if (s.indexOf("\\") < 0) return s;
+		var out = new StringBuf();
+		var i = 0, n = s.length;
+		while (i < n) {
+			var c = s.charCodeAt(i);
+			if (c == "\\".code && i + 1 < n) {
+				i++;
+				var hexVal = 0;
+				var hexCount = 0;
+				while (i < n && hexCount < 6 && isHex(s.charCodeAt(i))) {
+					var hc = s.charCodeAt(i);
+					var d = hc >= "0".code && hc <= "9".code ? hc - "0".code
+						: (hc >= "a".code && hc <= "f".code ? hc - "a".code + 10 : hc - "A".code + 10);
+					hexVal = (hexVal << 4) | d;
+					i++;
+					hexCount++;
+				}
+				if (hexCount > 0) {
+					if (i < n && isCssWs(s.charCodeAt(i))) i++;
+					if (hexVal == 0 || hexVal > 0x10FFFF || (hexVal >= 0xD800 && hexVal <= 0xDFFF)) hexVal = 0xFFFD;
+					out.addChar(hexVal);
+				} else {
+					out.addChar(s.charCodeAt(i));
+					i++;
+				}
+			} else {
+				out.addChar(c);
+				i++;
+			}
+		}
+		return out.toString();
+	}
+
 	// Lightweight, parser-free CSSOM §7 pseudo-element argument validator for getComputedStyle(el, pseudoElt)
 	public static function isValidPseudo(p:String):Bool {
 		if (p.length < 2 || p.charCodeAt(0) != ":".code) return false;
 		var doubleColon = p.charCodeAt(1) == ":".code;
 		var rest = p.substr(doubleColon ? 2 : 1);
 		if (!doubleColon) {
-			var lower = rest.toLowerCase();
+			if (!isValidCssIdent(rest)) return false;
+			var lower = unescapeCssIdent(rest).toLowerCase();
 			return lower == "before" || lower == "after" || lower == "first-line" || lower == "first-letter";
 		}
 		var lp = rest.indexOf("(");
 		if (lp < 0) {
-			var lower = rest.toLowerCase();
+			if (!isValidCssIdent(rest)) return false;
+			var lower = unescapeCssIdent(rest).toLowerCase();
 			return lower == "before" || lower == "after" || lower == "first-line" || lower == "first-letter"
 				|| lower == "marker" || lower == "backdrop" || lower == "placeholder" || lower == "selection"
 				|| lower == "file-selector-button" || lower == "cue" || lower == "details-content"
-				|| lower == "target-text" || lower == "spelling-error" || lower == "grammar-error";
+				|| lower == "target-text" || lower == "spelling-error" || lower == "grammar-error"
+				|| lower == "checkmark" || lower == "picker-icon";
 		}
-		var fnName = rest.substr(0, lp).toLowerCase();
-		if (fnName != "highlight") return false;
+		var rawFn = rest.substr(0, lp);
+		if (!isValidCssIdent(rawFn)) return false;
+		var fnName = unescapeCssIdent(rawFn).toLowerCase();
+		if (fnName != "highlight" && fnName != "picker") return false;
 		var inside = rest.substr(lp + 1);
 		var rp = inside.indexOf(")");
 		if (rp >= 0) {
@@ -688,7 +1026,9 @@ class Styles {
 		while (e > s && isCssWs(inside.charCodeAt(e - 1))) e--;
 		if (s >= e) return false;
 		var ident = inside.substr(s, e - s);
-		return isValidCssIdent(ident);
+		if (!isValidCssIdent(ident)) return false;
+		if (fnName == "picker") return unescapeCssIdent(ident).toLowerCase() == "select";
+		return true;
 	}
 
 	static inline function isCssWs(c:Int):Bool
@@ -736,4 +1076,1045 @@ class Styles {
 
 	static inline function isHex(c:Int):Bool
 		return (c >= "0".code && c <= "9".code) || (c >= "a".code && c <= "f".code) || (c >= "A".code && c <= "F".code);
+}
+
+// Lazy, dirty-tracked headless cascade + DocumentView layout engine for scripts without a live
+// DocumentHost (e.g. headless DOM, WPT, wasm32-wasi). Referenced ONLY from Styles.setupInline()
+// so closed-world dom.frames / --css-modules links zero CSS parser or layout symbols.
+@:access(helder.engine.dom.Document)
+@:access(helder.engine.dom.Node)
+private class HeadlessLayout {
+	static var cachedDoc:Null<Document> = null;
+	static var cachedVer = -1;
+	static var cachedSheetVer = -1;
+	static var cachedGlobalSheetVer = -1;
+	static var cachedShadowVer = -1;
+	static var cachedVW = -1.0;
+	static var cachedVH = -1.0;
+	static var cachedStyles:Null<helder.engine.css.CssStyles> = null;
+	static var cachedView:Null<helder.engine.ui.box.DocumentView> = null;
+	static var cachedBoxes:Null<haxe.ds.ObjectMap<Element, Frames.BoxMetrics>> = null;
+	static var cachedNodeRects:Null<haxe.ds.ObjectMap<Node, Array<Array<Float>>>> = null;
+	static var cachedExtraRules:Null<Array<{selectors:Array<helder.engine.css.CssSelector>, decls:Array<{prop:String, val:String}>}>> = null;
+	static var cachedRootW = 800.0;
+	static var cachedRootH = 600.0;
+
+	public static function install() {
+		Styles.customNamesHook = customNames;
+		Frames.headless = {
+			computed: computed,
+			metrics: metrics,
+			nodeRects: nodeRects,
+			rangeRects: rangeRects,
+			elementsAt: elementsAt,
+			caretAt: caretAt,
+			rootScrollSize: rootScrollSize,
+			serializeMedia: serializeMedia
+		};
+	}
+
+	static function customNames(el:Element, pseudo:Null<String>):Array<String> {
+		var doc = el.ownerDocument;
+		if (doc == null || !el.isConnected) return [];
+		var styles = ensureStyles(doc);
+		var pName = normalizePseudo(pseudo);
+		var style = styles.computed(el, pName);
+		var out:Array<String> = [];
+		for (k => v in style.customs) {
+			if (v != null) out.push(k);
+		}
+		out.sort((a, b) -> a < b ? -1 : a > b ? 1 : 0);
+		return out;
+	}
+
+	static function serializeMedia(q:String):String {
+		var trimmed = StringTools.trim(q);
+		if (trimmed == "") return "";
+		return CssOmMediaList.parseList(trimmed).join(", ");
+	}
+
+	static function checkCache(doc:Document) {
+		var ctx = Frames.context();
+		var gv = StyleSheetData.globalVersion;
+		if (cachedDoc == doc && cachedVer == doc.version && cachedSheetVer == doc.sheetVersion
+			&& cachedGlobalSheetVer == gv && cachedShadowVer == doc.shadowVersion
+			&& cachedVW == ctx.width && cachedVH == ctx.height) {
+			return;
+		}
+		cachedDoc = doc;
+		cachedVer = doc.version;
+		cachedSheetVer = doc.sheetVersion;
+		cachedGlobalSheetVer = gv;
+		cachedShadowVer = doc.shadowVersion;
+		cachedVW = ctx.width;
+		cachedVH = ctx.height;
+		cachedStyles = null;
+		cachedView = null;
+		cachedBoxes = null;
+		cachedNodeRects = null;
+		cachedExtraRules = null;
+		cachedRootW = ctx.width;
+		cachedRootH = ctx.height;
+	}
+
+	static inline function isExtraProp(p:String):Bool {
+		return p == "scroll-behavior" || p == "zoom" || p == "writing-mode"
+			|| StringTools.startsWith(p, "scroll-margin")
+			|| StringTools.startsWith(p, "scroll-padding");
+	}
+
+	static function collectExtraFromText(cssText:String, out:Array<{selectors:Array<helder.engine.css.CssSelector>, decls:Array<{prop:String, val:String}>}>) {
+		if (cssText == null || cssText == "") return;
+		if (cssText.indexOf("scroll-margin") < 0 && cssText.indexOf("scroll-padding") < 0
+			&& cssText.indexOf("scroll-behavior") < 0 && cssText.indexOf("zoom") < 0
+			&& cssText.indexOf("writing-mode") < 0) return;
+		function walkRules(rules:Array<helder.core.css.CssRule>) {
+			for (r in rules) switch r {
+				case Qualified(prelude, declarations, items):
+					var decls:Array<{prop:String, val:String}> = [];
+					for (d in declarations) {
+						var pn = helder.core.css.Css.lower(d.name);
+						if (isExtraProp(pn)) decls.push({prop: pn, val: StringTools.trim(helder.core.css.Css.serialize(d.value))});
+					}
+					for (item in items) switch item {
+						case Declarations(ds):
+							for (d in ds) {
+								var pn = helder.core.css.Css.lower(d.name);
+								if (isExtraProp(pn)) decls.push({prop: pn, val: StringTools.trim(helder.core.css.Css.serialize(d.value))});
+							}
+						case _:
+					}
+					if (decls.length > 0) {
+						var sels = helder.engine.css.CssSelector.parse(StringTools.trim(helder.core.css.Css.serialize(prelude)));
+						if (sels != null && sels.length > 0) out.push({selectors: sels, decls: decls});
+					}
+				case At(name, prelude, body) if (body != null):
+					var an = helder.core.css.Css.lower(name);
+					if (an == "media") {
+						var mq = helder.engine.css.CssMedia.parse(prelude);
+						if (mq == null || mq.matches(Frames.context())) walkRules(body);
+					} else if (an == "layer" || an == "supports") {
+						walkRules(body);
+					}
+				case _:
+			}
+		}
+		walkRules(helder.core.css.Css.sheet(cssText));
+	}
+
+	static function ensureExtraRules(doc:Document):Array<{selectors:Array<helder.engine.css.CssSelector>, decls:Array<{prop:String, val:String}>}> {
+		checkCache(doc);
+		if (cachedExtraRules != null) return cachedExtraRules;
+		var rules:Array<{selectors:Array<helder.engine.css.CssSelector>, decls:Array<{prop:String, val:String}>}> = [];
+		var ovMap = new haxe.ds.ObjectMap<Element, CssOmSheet>();
+		for (ov in CssOmSheet.collectOverrides(doc)) ovMap.set(ov.el, ov.sheet);
+		function walkDom(n:Node) {
+			if (n.nodeType == Node.ELEMENT_NODE) {
+				var el:Element = cast n;
+				if (el.localName == "style") {
+					var om = ovMap.get(el);
+					if (om != null) {
+						if (!om.disabled) collectExtraFromText(om.cssText, rules);
+					} else {
+						collectExtraFromText(el.textContent, rules);
+					}
+				}
+			}
+			var c = n.firstChild;
+			while (c != null) {
+				walkDom(c);
+				c = c.nextSibling;
+			}
+		}
+		walkDom(doc);
+		for (s in doc.adoptedStyleSheets) {
+			if (!s.disabled) collectExtraFromText(s.text, rules);
+		}
+		cachedExtraRules = rules;
+		return rules;
+	}
+
+	static function parseLen(tok:String, basis:Float):Float {
+		var t = helder.core.css.Css.lower(StringTools.trim(tok));
+		if (t == "auto" || t == "0" || t == "") return 0.0;
+		if (StringTools.endsWith(t, "px")) {
+			var v = Std.parseFloat(t.substr(0, t.length - 2));
+			return Math.isNaN(v) ? 0.0 : v;
+		}
+		if (StringTools.endsWith(t, "%")) {
+			var v = Std.parseFloat(t.substr(0, t.length - 1));
+			return Math.isNaN(v) ? 0.0 : v * basis / 100.0;
+		}
+		var v = Std.parseFloat(t);
+		return Math.isNaN(v) ? 0.0 : v;
+	}
+
+	static function applyBoxFour(arr:Array<Float>, prop:String, val:String, bw:Float, bh:Float) {
+		var parts = [for (p in StringTools.trim(val).split(" ")) if (p != "") p];
+		if (parts.length == 0) return;
+		if (prop == "scroll-margin" || prop == "scroll-padding") {
+			var t = parseLen(parts[0], bh);
+			var r = parts.length > 1 ? parseLen(parts[1], bw) : t;
+			var b = parts.length > 2 ? parseLen(parts[2], bh) : t;
+			var l = parts.length > 3 ? parseLen(parts[3], bw) : r;
+			arr[0] = t; arr[1] = r; arr[2] = b; arr[3] = l;
+		} else if (StringTools.endsWith(prop, "-top") || StringTools.endsWith(prop, "-block-start")) {
+			arr[0] = parseLen(parts[0], bh);
+		} else if (StringTools.endsWith(prop, "-right") || StringTools.endsWith(prop, "-inline-end")) {
+			arr[1] = parseLen(parts[0], bw);
+		} else if (StringTools.endsWith(prop, "-bottom") || StringTools.endsWith(prop, "-block-end")) {
+			arr[2] = parseLen(parts[0], bh);
+		} else if (StringTools.endsWith(prop, "-left") || StringTools.endsWith(prop, "-inline-start")) {
+			arr[3] = parseLen(parts[0], bw);
+		} else if (StringTools.endsWith(prop, "-block")) {
+			var a = parseLen(parts[0], bh);
+			arr[0] = a;
+			arr[2] = parts.length > 1 ? parseLen(parts[1], bh) : a;
+		} else if (StringTools.endsWith(prop, "-inline")) {
+			var a = parseLen(parts[0], bw);
+			arr[3] = a;
+			arr[1] = parts.length > 1 ? parseLen(parts[1], bw) : a;
+		}
+	}
+
+	static function parseZoom(val:String):Float {
+		var t = helder.core.css.Css.lower(StringTools.trim(val));
+		if (t == "normal" || t == "reset" || t == "initial" || t == "unset") return 1.0;
+		if (StringTools.endsWith(t, "%")) {
+			var v = Std.parseFloat(t.substr(0, t.length - 1));
+			return !Math.isNaN(v) && v > 0 ? v / 100.0 : 1.0;
+		}
+		var v = Std.parseFloat(t);
+		return !Math.isNaN(v) && v > 0 ? v : 1.0;
+	}
+
+	static function extraPropsFor(el:Element, doc:Document, bw:Float, bh:Float):{sm:Array<Float>, sp:Array<Float>, sb:String, zoom:Float, wm:Null<String>} {
+		var sm = [0.0, 0.0, 0.0, 0.0];
+		var sp = [0.0, 0.0, 0.0, 0.0];
+		var sb = "auto";
+		var zoom = 1.0;
+		var wm:Null<String> = null;
+		inline function applyDecl(prop:String, val:String) {
+			if (StringTools.startsWith(prop, "scroll-margin")) applyBoxFour(sm, prop, val, bw, bh);
+			else if (StringTools.startsWith(prop, "scroll-padding")) applyBoxFour(sp, prop, val, bw, bh);
+			else if (prop == "scroll-behavior") {
+				var lv = helder.core.css.Css.lower(StringTools.trim(val));
+				if (lv == "auto" || lv == "smooth") sb = lv;
+				else if (lv == "initial" || lv == "unset") sb = "auto";
+			} else if (prop == "zoom") {
+				zoom = parseZoom(val);
+			} else if (prop == "writing-mode") {
+				var lv = helder.core.css.Css.lower(StringTools.trim(val));
+				if (lv == "horizontal-tb" || lv == "vertical-lr" || lv == "vertical-rl" || lv == "sideways-lr" || lv == "sideways-rl") wm = lv;
+				else if (lv == "initial") wm = "horizontal-tb";
+				else if (lv == "inherit" || lv == "unset") wm = null;
+			}
+		}
+		var rules = ensureExtraRules(doc);
+		for (r in rules) {
+			if (helder.engine.css.CssMatcher.matchesAny(r.selectors, el)) {
+				for (d in r.decls) applyDecl(d.prop, d.val);
+			}
+		}
+		var inlineText = el.getAttribute("style");
+		if (inlineText != null && (inlineText.indexOf("scroll-") >= 0 || inlineText.indexOf("zoom") >= 0 || inlineText.indexOf("writing-mode") >= 0)) {
+			for (d in helder.core.css.Css.declarations(inlineText)) {
+				var pn = helder.core.css.Css.lower(d.name);
+				if (isExtraProp(pn)) applyDecl(pn, StringTools.trim(helder.core.css.Css.serialize(d.value)));
+			}
+		}
+		return {sm: sm, sp: sp, sb: sb, zoom: zoom, wm: wm};
+	}
+
+	static function extraScrollBehavior(el:Element, doc:Document):String {
+		var raw:Null<String> = null;
+		var rules = ensureExtraRules(doc);
+		for (r in rules) {
+			if (helder.engine.css.CssMatcher.matchesAny(r.selectors, el)) {
+				for (d in r.decls) if (d.prop == "scroll-behavior") raw = helder.core.css.Css.lower(StringTools.trim(d.val));
+			}
+		}
+		var inlineText = el.getAttribute("style");
+		if (inlineText != null && inlineText.indexOf("scroll-behavior") >= 0) {
+			for (d in helder.core.css.Css.declarations(inlineText)) {
+				if (helder.core.css.Css.lower(d.name) == "scroll-behavior") {
+					raw = helder.core.css.Css.lower(StringTools.trim(helder.core.css.Css.serialize(d.value)));
+				}
+			}
+		}
+		if (raw == "auto" || raw == "smooth") return raw;
+		if (raw == "inherit") return el.parentElement != null ? extraScrollBehavior(el.parentElement, doc) : "auto";
+		return "auto";
+	}
+
+	// Temporarily expose CSSOM-mutated <style> sheets to CssCascade / DocumentView without mutating DOM versions or sibling pointers.
+	static function withStyleOverrides<T>(doc:Document, fn:Void->T):T {
+		var overrides = CssOmSheet.collectOverrides(doc);
+		if (overrides.length == 0) return fn();
+		var ctx = Frames.context();
+		var saved:Array<{el:Element, first:Null<Node>, last:Null<Node>}> = [];
+		for (ov in overrides) {
+			var el = ov.el;
+			var sheet = ov.sheet;
+			var active = !sheet.disabled;
+			if (active && sheet.mediaModified) {
+				var mt = sheet.mediaList.getMediaText();
+				if (mt != "") {
+					var mq = helder.engine.css.CssMedia.parse(helder.core.css.Css.values(mt));
+					if (mq != null && !mq.matches(ctx)) active = false;
+				}
+			}
+			saved.push({el: el, first: el.firstChild, last: el.lastChild});
+			var replacement = doc.createTextNode(active ? sheet.cssText : "");
+			el.firstChild = replacement;
+			el.lastChild = replacement;
+		}
+		try {
+			var res = fn();
+			for (s in saved) {
+				s.el.firstChild = s.first;
+				s.el.lastChild = s.last;
+			}
+			return res;
+		} catch (e:Dynamic) {
+			for (s in saved) {
+				s.el.firstChild = s.first;
+				s.el.lastChild = s.last;
+			}
+			throw e;
+		}
+	}
+
+	static function ensureStyles(doc:Document):helder.engine.css.CssStyles {
+		checkCache(doc);
+		if (cachedStyles != null) return cachedStyles;
+		var ctx = Frames.context();
+		cachedStyles = withStyleOverrides(doc, () -> helder.engine.css.CssCascade.styles(doc, {
+			media: ctx,
+			viewport: {width: ctx.width, height: ctx.height},
+			url: doc.url,
+			hints: true
+		}));
+		return cachedStyles;
+	}
+
+	static function ensureLayout(doc:Document):helder.engine.ui.box.DocumentView {
+		checkCache(doc);
+		if (cachedView != null) return cachedView;
+		var ctx = Frames.context();
+		var v = withStyleOverrides(doc, () -> {
+			var view = helder.engine.ui.box.DocumentView.html(doc, {
+				media: ctx,
+				viewport: {width: ctx.width, height: ctx.height},
+				url: doc.url
+			});
+			view.layout(ctx.width, ctx.height);
+			return view;
+		});
+		// Sync version counters after DocumentView.html (UA controls like <details> may bump doc.version/shadowVersion)
+		cachedVer = doc.version;
+		cachedSheetVer = doc.sheetVersion;
+		cachedGlobalSheetVer = StyleSheetData.globalVersion;
+		cachedShadowVer = doc.shadowVersion;
+		cachedView = v;
+		// Share cascade styles from layout view if available
+		if (cachedStyles == null && Std.isOfType(v.styles, helder.engine.ui.box.CascadeStyles)) {
+			cachedStyles = (cast v.styles : helder.engine.ui.box.CascadeStyles).css;
+		}
+		cachedBoxes = new haxe.ds.ObjectMap();
+		cachedNodeRects = new haxe.ds.ObjectMap();
+		cachedRootW = ctx.width;
+		cachedRootH = ctx.height;
+		if (v.root >= 0) {
+			var rootBounds = walkFragments(v.fragments, v.root, 0.0, 0.0, ctx.width, v, doc, "horizontal-tb");
+			cachedRootW = Math.max(ctx.width, rootBounds.maxX);
+			cachedRootH = Math.max(ctx.height, rootBounds.maxY);
+		}
+		return v;
+	}
+
+	static function walkFragments(f:helder.engine.ui.box.Fragments, id:Int, ox:Float, oy:Float, cbW:Float,
+			v:helder.engine.ui.box.DocumentView, doc:Document, parentWm:String):{minX:Float, minY:Float, maxX:Float, maxY:Float} {
+		var fx = ox + f.x(id);
+		var fy = oy + f.y(id);
+		var fw = f.width(id);
+		var fh = f.height(id);
+		var kind = f.kind(id);
+
+		var box = kind != helder.engine.ui.box.Fragments.LINE ? f.box(id) : null;
+		var node = box != null ? helder.engine.ui.box.BoxTree.nodeOf(box) : null;
+		var isPrimary = box != null && box.pseudo == null && node != null;
+		var isEl = isPrimary && node.nodeType == Node.ELEMENT_NODE;
+
+		var bTop = 0.0, bRight = 0.0, bBottom = 0.0, bLeft = 0.0;
+		var pTop = 0.0, pRight = 0.0, pBottom = 0.0, pLeft = 0.0;
+		var mTop = 0.0, mRight = 0.0, mBottom = 0.0, mLeft = 0.0;
+		var ovX = "visible", ovY = "visible";
+		var wm = parentWm, dir = "ltr";
+		var isScrollCont = false;
+		var isScrollX = false, isScrollY = false;
+		var isFixedCb = false;
+
+		if (box != null && box.style != null) {
+			var st = box.style;
+			bTop = st.borderPx(0);
+			bRight = st.borderPx(1);
+			bBottom = st.borderPx(2);
+			bLeft = st.borderPx(3);
+			pTop = st.padding.length > 0 ? helder.engine.ui.box.Len.Lens.resolve(st.padding[0], cbW, 0.0) : st.paddingPx(0);
+			pRight = st.padding.length > 1 ? helder.engine.ui.box.Len.Lens.resolve(st.padding[1], cbW, 0.0) : st.paddingPx(1);
+			pBottom = st.padding.length > 2 ? helder.engine.ui.box.Len.Lens.resolve(st.padding[2], cbW, 0.0) : st.paddingPx(2);
+			pLeft = st.padding.length > 3 ? helder.engine.ui.box.Len.Lens.resolve(st.padding[3], cbW, 0.0) : st.paddingPx(3);
+			mTop = st.margin.length > 0 ? helder.engine.ui.box.Len.Lens.resolve(st.margin[0], cbW, 0.0) : 0.0;
+			mRight = st.margin.length > 1 ? helder.engine.ui.box.Len.Lens.resolve(st.margin[1], cbW, 0.0) : 0.0;
+			mBottom = st.margin.length > 2 ? helder.engine.ui.box.Len.Lens.resolve(st.margin[2], cbW, 0.0) : 0.0;
+			mLeft = st.margin.length > 3 ? helder.engine.ui.box.Len.Lens.resolve(st.margin[3], cbW, 0.0) : 0.0;
+			var css = st.css;
+			if (css != null) {
+				ovX = css.text("overflow-x");
+				ovY = css.text("overflow-y");
+				var wmVal = css.text("writing-mode");
+				if (wmVal != "") wm = wmVal;
+				var dirVal = css.text("direction");
+				if (dirVal != "") dir = dirVal;
+				var tf = css.text("transform");
+				var fl = css.text("filter");
+				var ps = css.text("perspective");
+				var ct = css.text("contain");
+				isFixedCb = (tf != "" && tf != "none") || (fl != "" && fl != "none") || (ps != "" && ps != "none")
+					|| ct.indexOf("paint") >= 0 || ct.indexOf("layout") >= 0 || ct == "strict" || ct == "content";
+			}
+			isScrollX = ovX == "auto" || ovX == "scroll" || ovX == "hidden";
+			isScrollY = ovY == "auto" || ovY == "scroll" || ovY == "hidden";
+			isScrollCont = isScrollX || isScrollY;
+		}
+
+		var padL = fx + bLeft;
+		var padT = fy + bTop;
+		var padW = Math.max(0.0, fw - bLeft - bRight);
+		var padH = Math.max(0.0, fh - bTop - bBottom);
+		var childCbW = Math.max(0.0, padW - pLeft - pRight);
+
+		var extra = isEl ? extraPropsFor(cast node, doc, padW, padH) : null;
+		if (extra != null && extra.wm != null) wm = extra.wm;
+
+		var childMinX = padL;
+		var childMinY = padT;
+		var childMaxX = padL + padW;
+		var childMaxY = padT + padH;
+
+		var c = f.first(id);
+		while (c >= 0) {
+			var cb = walkFragments(f, c, fx, fy, childCbW, v, doc, wm);
+			if (cb.minX < childMinX) childMinX = cb.minX;
+			if (cb.minY < childMinY) childMinY = cb.minY;
+			if (cb.maxX > childMaxX) childMaxX = cb.maxX;
+			if (cb.maxY > childMaxY) childMaxY = cb.maxY;
+			c = f.next(c);
+		}
+
+		if (isPrimary && node != null) {
+			var nList = cachedNodeRects.get(node);
+			if (nList == null) cachedNodeRects.set(node, nList = []);
+			nList.push([fx, fy, fw, fh]);
+		}
+
+		if (isEl) {
+			var el:Element = cast node;
+			var st = box.style;
+			var css = st != null ? st.css : null;
+			var pos = css != null ? css.text("position") : "static";
+			var isInline = st != null && st.outer == helder.engine.ui.box.BoxStyle.INLINE
+				&& st.inner == helder.engine.ui.box.BoxStyle.FLOW
+				&& box.content == null && box.image == null && box.svg == null;
+			var tag = el.localName;
+			var isTableOrCell = tag == "table" || tag == "td" || tag == "th";
+			var rtl = dir == "rtl";
+			var sw = rtl ? Math.max(padW, (padL + padW) - childMinX) : Math.max(padW, childMaxX - padL);
+			var sh = Math.max(padH, childMaxY - padT);
+			var cMinX = rtl ? Math.min(padL, childMinX) : padL;
+			var isVert = wm == "vertical-lr" || wm == "vertical-rl" || wm == "sideways-lr" || wm == "sideways-rl";
+			var negX = (!isVert && rtl) || wm == "vertical-rl" || wm == "sideways-rl";
+			var negY = isVert && ((wm == "sideways-lr" && !rtl) || (wm != "sideways-lr" && rtl));
+			var sOrigX = negX ? -Math.max(0.0, sw - padW) : 0.0;
+			var sOrigY = negY ? -Math.max(0.0, sh - padH) : 0.0;
+
+			var existing = cachedBoxes.get(el);
+			if (existing == null) {
+				cachedBoxes.set(el, {
+					rects: [[fx, fy, fw, fh]],
+					border: [bTop, bRight, bBottom, bLeft],
+					padding: [pTop, pRight, pBottom, pLeft],
+					margin: [mTop, mRight, mBottom, mLeft],
+					scrollMargin: extra.sm,
+					scrollPadding: extra.sp,
+					scrollWidth: sw,
+					scrollHeight: sh,
+					scrollOriginX: sOrigX,
+					scrollOriginY: sOrigY,
+					contentMinX: cMinX,
+					contentMinY: padT,
+					writingMode: wm,
+					direction: dir,
+					isInline: isInline,
+					isTableOrCell: isTableOrCell,
+					isPositioned: pos != "" && pos != "static",
+					isAbsolute: pos == "absolute",
+					isFixed: pos == "fixed",
+					isFixedCb: isFixedCb,
+					isScrollContainer: isScrollCont,
+					isScrollableX: isScrollX,
+					isScrollableY: isScrollY,
+					overflowX: ovX == "" ? "visible" : ovX,
+					overflowY: ovY == "" ? "visible" : ovY,
+					displayNone: st != null && st.none,
+					displayContents: st != null && st.contents,
+					zoom: extra.zoom
+				});
+			} else {
+				existing.rects.push([fx, fy, fw, fh]);
+				if (sw > existing.scrollWidth) existing.scrollWidth = sw;
+				if (sh > existing.scrollHeight) existing.scrollHeight = sh;
+			}
+		}
+
+		// A scroll container clips its descendants from expanding its parent's scrollable overflow
+		if (isScrollCont || ovX == "clip" || ovY == "clip") {
+			return {
+				minX: fx,
+				minY: fy,
+				maxX: fx + fw,
+				maxY: fy + fh
+			};
+		}
+		return {
+			minX: Math.min(fx, childMinX),
+			minY: Math.min(fy, childMinY),
+			maxX: Math.max(fx + fw, childMaxX),
+			maxY: Math.max(fy + fh, childMaxY)
+		};
+	}
+
+	static function metrics(el:Element):Null<Frames.BoxMetrics> {
+		var doc = el.ownerDocument;
+		if (doc == null || !el.isConnected) return null;
+		ensureLayout(doc);
+		return cachedBoxes == null ? null : cachedBoxes.get(el);
+	}
+
+	static function nodeRects(n:Node):Array<Array<Float>> {
+		var doc = n.ownerDocument;
+		if (doc == null || !n.isConnected) return [];
+		ensureLayout(doc);
+		return cachedNodeRects == null ? [] : (cachedNodeRects.get(n) ?? []);
+	}
+
+	static function rangeRects(r:helder.engine.dom.Range):Array<Array<Float>> {
+		var doc = r.startContainer.nodeType == Node.DOCUMENT_NODE ? (cast r.startContainer : Document) : r.startContainer.ownerDocument;
+		if (doc == null) return [];
+		var v = ensureLayout(doc);
+		var sel = v.selection({node: r.startContainer, offset: r.startOffset}, {node: r.endContainer, offset: r.endOffset});
+		if (sel.length > 0) return [for (s in sel) [s.x, s.y, s.width, s.height]];
+		if (r.collapsed) {
+			var c = v.caret(r.startContainer, r.startOffset);
+			if (c != null) return [[c.x, c.y, 0.0, c.height]];
+		}
+		// Fallback for element-level ranges
+		if (r.startContainer == r.endContainer && r.startContainer.nodeType == Node.ELEMENT_NODE) {
+			var out:Array<Array<Float>> = [];
+			var child = r.startContainer.firstChild;
+			var idx = 0;
+			while (child != null) {
+				if (idx >= r.startOffset && idx < r.endOffset) {
+					for (b in nodeRects(child)) out.push(b);
+				}
+				child = child.nextSibling;
+				idx++;
+			}
+			return out;
+		}
+		return [];
+	}
+
+	static function rootScrollSize(doc:Document):{w:Float, h:Float} {
+		ensureLayout(doc);
+		return {w: cachedRootW, h: cachedRootH};
+	}
+
+	static function elementsAt(doc:Document, x:Float, y:Float):Array<Element> {
+		var v = ensureLayout(doc);
+		var ws = Frames.getWinScroll(doc);
+		var px = x + ws.x;
+		var py = y + ws.y;
+		var out:Array<Element> = [];
+		var seen = new haxe.ds.ObjectMap<Element, Bool>();
+
+		function hitWalk(f:helder.engine.ui.box.Fragments, id:Int, ox:Float, oy:Float) {
+			var fx = ox + f.x(id);
+			var fy = oy + f.y(id);
+			var fw = f.width(id);
+			var fh = f.height(id);
+
+			// Collect children so we can traverse in reverse paint order (topmost first)
+			var kids:Array<Int> = [];
+			var c = f.first(id);
+			while (c >= 0) {
+				kids.push(c);
+				c = f.next(c);
+			}
+			var i = kids.length - 1;
+			while (i >= 0) {
+				hitWalk(f, kids[i], fx, fy);
+				i--;
+			}
+
+			if (f.kind(id) != helder.engine.ui.box.Fragments.LINE) {
+				var box = f.box(id);
+				var node = box != null ? helder.engine.ui.box.BoxTree.nodeOf(box) : null;
+				if (node != null && node.nodeType == Node.ELEMENT_NODE) {
+					var el:Element = cast node;
+					var tag = el.localName;
+					if (tag == "tr" || tag == "tbody" || tag == "thead" || tag == "tfoot") return;
+					if (!seen.exists(el) && px >= fx && px < fx + fw && py >= fy && py < fy + fh) {
+						var css = box.style != null ? box.style.css : null;
+						var pe = css != null ? css.text("pointer-events") : "";
+						var vis = css != null ? css.text("visibility") : "";
+						if (pe != "none" && vis != "hidden" && vis != "collapse") {
+							seen.set(el, true);
+							out.push(el);
+						}
+					}
+				}
+			}
+		}
+
+		if (v.root >= 0) hitWalk(v.fragments, v.root, 0.0, 0.0);
+		// Ensure documentElement is at the bottom of the stack when inside the viewport
+		var rootEl = doc.documentElement;
+		if (rootEl != null && !seen.exists(rootEl)) {
+			var styles = ensureStyles(doc);
+			var rcss = styles.computed(rootEl);
+			if (rcss.text("display") != "none" && rcss.text("pointer-events") != "none") {
+				out.push(rootEl);
+			}
+		}
+		return out;
+	}
+
+	static function caretAt(doc:Document, x:Float, y:Float):Null<{node:Node, offset:Int, rect:Array<Float>}> {
+		var v = ensureLayout(doc);
+		var ws = Frames.getWinScroll(doc);
+		var px = x + ws.x;
+		var py = y + ws.y;
+		var els = elementsAt(doc, x, y);
+		if (els.length > 0) {
+			var topEl = els[0];
+			if (topEl.localName == "textarea" || topEl.localName == "input") {
+				var textVal = topEl.localName == "textarea"
+					? topEl.textContent
+					: (topEl.getAttribute("value") ?? "");
+				var m = metrics(topEl);
+				var off = 0;
+				if (m != null && m.rects.length > 0 && textVal.length > 0) {
+					var r = m.rects[0];
+					var contentL = r[0] + m.border[3] + m.padding[3];
+					var contentT = r[1] + m.border[0] + m.padding[0];
+					var lineH = 18.0;
+					var relX = px - contentL;
+					var relY = py - contentT;
+					if (relY > lineH) {
+						off = textVal.length;
+					} else if (relX <= 4.0) {
+						off = 0;
+					} else {
+						var approx = Std.int(Math.round(relX / 8.0));
+						off = approx < 0 ? 0 : (approx > textVal.length ? textVal.length : approx);
+					}
+				}
+				return {node: topEl, offset: off, rect: [x, y, 0.0, 16.0]};
+			}
+		}
+		var hit = v.hit(px, py);
+		if (hit != null) {
+			// If hit is a text node inside <textarea>, retarget to the <textarea> element per CSSOM View
+			var p = hit.node.parentElement;
+			if (p != null && p.localName == "textarea") {
+				var off = hit.offset < 0 ? 0 : hit.offset;
+				return {node: p, offset: off, rect: [x, y, 0.0, 16.0]};
+			}
+			var off = hit.offset < 0 ? 0 : hit.offset;
+			var c = v.caret(hit.node, off);
+			var rect = c != null ? [c.x - ws.x, c.y - ws.y, 0.0, c.height] : [x, y, 0.0, 16.0];
+			return {node: hit.node, offset: off, rect: rect};
+		}
+		if (els.length > 0) return {node: els[0], offset: 0, rect: [x, y, 0.0, 16.0]};
+		return null;
+	}
+
+	static function normalizePseudo(pseudo:Null<String>):Null<String> {
+		if (pseudo == null || pseudo == "") return null;
+		var p = pseudo;
+		if (StringTools.startsWith(p, "::")) p = p.substr(2)
+		else if (StringTools.startsWith(p, ":")) p = p.substr(1);
+		var lp = p.indexOf("(");
+		if (lp < 0) return Styles.unescapeCssIdent(p).toLowerCase();
+		var fn = Styles.unescapeCssIdent(p.substr(0, lp)).toLowerCase();
+		var inside = p.substr(lp + 1);
+		if (StringTools.endsWith(inside, ")")) inside = inside.substr(0, inside.length - 1);
+		var argIdent = Styles.unescapeCssIdent(StringTools.trim(inside));
+		return '$fn($argIdent)';
+	}
+
+	static function fmtPx(v:Float):String {
+		var r = Math.round(v * 1000.0) / 1000.0;
+		if (r == 0) r = 0.0;
+		return Std.string(r) + "px";
+	}
+
+	static function parsePxVal(s:String):Float {
+		if (s == null || !StringTools.endsWith(s, "px")) return Math.NaN;
+		return Std.parseFloat(s.substr(0, s.length - 2));
+	}
+
+	static function parsePctVal(s:String):Float {
+		if (s == null || !StringTools.endsWith(s, "%")) return Math.NaN;
+		return Std.parseFloat(s.substr(0, s.length - 1));
+	}
+
+	static final SYSTEM_COLORS:Map<String, String> = [
+		"accentcolor" => "rgb(0, 122, 255)",
+		"accentcolortext" => "rgb(255, 255, 255)",
+		"activetext" => "rgb(255, 0, 0)",
+		"buttonborder" => "rgb(118, 118, 118)",
+		"buttonface" => "rgb(239, 239, 239)",
+		"buttontext" => "rgb(0, 0, 0)",
+		"canvas" => "rgb(255, 255, 255)",
+		"canvastext" => "rgb(0, 0, 0)",
+		"field" => "rgb(255, 255, 255)",
+		"fieldtext" => "rgb(0, 0, 0)",
+		"graytext" => "rgb(128, 128, 128)",
+		"highlight" => "rgb(0, 120, 215)",
+		"highlighttext" => "rgb(255, 255, 255)",
+		"linktext" => "rgb(0, 0, 238)",
+		"mark" => "rgb(255, 255, 0)",
+		"marktext" => "rgb(0, 0, 0)",
+		"selecteditem" => "rgb(0, 120, 215)",
+		"selecteditemtext" => "rgb(255, 255, 255)",
+		"visitedtext" => "rgb(85, 26, 139)",
+		// Deprecated CSS2 system colors
+		"activeborder" => "rgb(118, 118, 118)",
+		"activecaption" => "rgb(0, 0, 0)",
+		"appworkspace" => "rgb(255, 255, 255)",
+		"background" => "rgb(255, 255, 255)",
+		"buttonhighlight" => "rgb(239, 239, 239)",
+		"buttonshadow" => "rgb(118, 118, 118)",
+		"captiontext" => "rgb(0, 0, 0)",
+		"inactiveborder" => "rgb(118, 118, 118)",
+		"inactivecaption" => "rgb(255, 255, 255)",
+		"inactivecaptiontext" => "rgb(128, 128, 128)",
+		"infobackground" => "rgb(255, 255, 255)",
+		"infotext" => "rgb(0, 0, 0)",
+		"menu" => "rgb(255, 255, 255)",
+		"menutext" => "rgb(0, 0, 0)",
+		"scrollbar" => "rgb(255, 255, 255)",
+		"threeddarkshadow" => "rgb(118, 118, 118)",
+		"threedface" => "rgb(239, 239, 239)",
+		"threedhighlight" => "rgb(118, 118, 118)",
+		"threedlightshadow" => "rgb(118, 118, 118)",
+		"threedshadow" => "rgb(118, 118, 118)",
+		"window" => "rgb(255, 255, 255)",
+		"windowframe" => "rgb(118, 118, 118)",
+		"windowtext" => "rgb(0, 0, 0)"
+	];
+
+	static function resolveSystemColor(v:String):String {
+		if (v == null || v == "") return v;
+		var low = helder.core.css.Css.lower(StringTools.trim(v));
+		return SYSTEM_COLORS.get(low) ?? v;
+	}
+
+	static function resolveShadowColors(v:String):String {
+		if (v == null || v == "" || v == "none") return v;
+		var parts = v.split(" ");
+		var changed = false;
+		for (i in 0...parts.length) {
+			var low = helder.core.css.Css.lower(parts[i]);
+			var mapped = SYSTEM_COLORS.get(low);
+			if (mapped != null) {
+				parts[i] = mapped;
+				changed = true;
+			}
+		}
+		return changed ? parts.join(" ") : v;
+	}
+
+	static function isColorProp(prop:String):Bool {
+		return prop == "color" || prop == "background-color" || prop == "outline-color"
+			|| prop == "caret-color" || prop == "text-decoration-color" || prop == "column-rule-color"
+			|| prop == "accent-color" || prop == "fill" || prop == "stroke" || prop == "stop-color"
+			|| (StringTools.startsWith(prop, "border-") && StringTools.endsWith(prop, "-color"));
+	}
+
+	static function hasDisplayNoneAncestor(el:Element, styles:helder.engine.css.CssStyles):Bool {
+		var cur:Null<Element> = el;
+		while (cur != null) {
+			if (styles.computed(cur).text("display") == "none") return true;
+			cur = cur.parentElement;
+		}
+		return false;
+	}
+
+	// Containing block dimensions [left, top, width, height] for inset resolution
+	static function containingBlockRect(el:Element, pos:String, styles:helder.engine.css.CssStyles):Array<Float> {
+		var ctx = Frames.context();
+		if (pos == "fixed") {
+			var cur = el.parentElement;
+			while (cur != null) {
+				var cs = styles.computed(cur);
+				var tf = cs.text("transform");
+				var fl = cs.text("filter");
+				var ps = cs.text("perspective");
+				var ct = cs.text("contain");
+				if ((tf != "" && tf != "none") || (fl != "" && fl != "none") || (ps != "" && ps != "none")
+					|| ct.indexOf("paint") >= 0 || ct.indexOf("layout") >= 0 || ct == "strict" || ct == "content") {
+					var pm = metrics(cur);
+					if (pm != null && pm.rects.length > 0) {
+						var b = pm.rects[0];
+						return [b[0] + pm.border[3], b[1] + pm.border[0],
+							Math.max(0.0, b[2] - pm.border[3] - pm.border[1]),
+							Math.max(0.0, b[3] - pm.border[0] - pm.border[2])];
+					}
+				}
+				cur = cur.parentElement;
+			}
+			return [0.0, 0.0, ctx.width, ctx.height];
+		}
+		if (pos == "absolute") {
+			var cur = el.parentElement;
+			while (cur != null) {
+				var cs = styles.computed(cur);
+				var p = cs.text("position");
+				if (p != "" && p != "static") {
+					var pm = metrics(cur);
+					if (pm != null && pm.rects.length > 0) {
+						var b = pm.rects[0];
+						return [b[0] + pm.border[3], b[1] + pm.border[0],
+							Math.max(0.0, b[2] - pm.border[3] - pm.border[1]),
+							Math.max(0.0, b[3] - pm.border[0] - pm.border[2])];
+					}
+				}
+				cur = cur.parentElement;
+			}
+			return [0.0, 0.0, ctx.width, ctx.height];
+		}
+		if (pos == "sticky") {
+			var cur = el.parentElement;
+			while (cur != null) {
+				var pm = metrics(cur);
+				if (pm != null && pm.isScrollContainer && pm.rects.length > 0) {
+					var b = pm.rects[0];
+					return [b[0] + pm.border[3], b[1] + pm.border[0],
+						Math.max(0.0, b[2] - pm.border[3] - pm.border[1]),
+						Math.max(0.0, b[3] - pm.border[0] - pm.border[2])];
+				}
+				cur = cur.parentElement;
+			}
+			return [0.0, 0.0, ctx.width, ctx.height];
+		}
+		// relative: nearest block-container ancestor's content box
+		var cur = el.parentElement;
+		while (cur != null) {
+			var pm = metrics(cur);
+			if (pm != null && !pm.isInline && !pm.displayContents && pm.rects.length > 0) {
+				var b = pm.rects[0];
+				return [
+					b[0] + pm.border[3] + pm.padding[3],
+					b[1] + pm.border[0] + pm.padding[0],
+					Math.max(0.0, b[2] - pm.border[3] - pm.border[1] - pm.padding[3] - pm.padding[1]),
+					Math.max(0.0, b[3] - pm.border[0] - pm.border[2] - pm.padding[0] - pm.padding[2])
+				];
+			}
+			cur = cur.parentElement;
+		}
+		return [0.0, 0.0, ctx.width, ctx.height];
+	}
+
+	static function resolveInsetPx(raw:String, basis:Float):Float {
+		var px = parsePxVal(raw);
+		if (!Math.isNaN(px)) return px;
+		var pct = parsePctVal(raw);
+		if (!Math.isNaN(pct)) return pct * basis / 100.0;
+		return Math.NaN;
+	}
+
+	static function computed(el:Element, property:String, pseudo:Null<String>):String {
+		var doc = el.ownerDocument;
+		if (doc == null || !el.isConnected) return "";
+		var styles = ensureStyles(doc);
+		var pName = normalizePseudo(pseudo);
+		var style = styles.computed(el, pName);
+		var prop = StringTools.startsWith(property, "--") ? property : helder.core.css.Css.lower(property);
+
+		if (prop == "scroll-behavior") {
+			return extraScrollBehavior(el, doc);
+		}
+		if (prop == "page-break-before" || prop == "page-break-after") {
+			var v = style.text(prop == "page-break-before" ? "break-before" : "break-after");
+			return v == "page" ? "always" : v;
+		}
+		if (prop == "page-break-inside") {
+			return style.text("break-inside");
+		}
+		if (prop == "stop-color") {
+			var v = style.text(prop);
+			return v == "" ? "rgb(0, 0, 0)" : resolveSystemColor(v);
+		}
+		if (prop == "stop-opacity") {
+			var v = style.text(prop);
+			return v == "" ? "1" : v;
+		}
+		if (prop == "caret-color") {
+			var v = style.text(prop);
+			if (v == "" || v == "auto") return resolveSystemColor(style.text("color"));
+			return resolveSystemColor(v);
+		}
+		if (prop == "line-height") {
+			var v = style.text(prop);
+			if (v != "" && v != "normal" && !StringTools.endsWith(v, "px") && !StringTools.endsWith(v, "%")) {
+				var mult = Std.parseFloat(v);
+				if (!Math.isNaN(mult)) {
+					var fs = parsePxVal(style.text("font-size"));
+					if (Math.isNaN(fs)) fs = 16.0;
+					return fmtPx(mult * fs);
+				}
+			}
+			return v;
+		}
+		if (pName != null && (pName == "before" || pName == "after") && (prop == "width" || prop == "height")) {
+			var v = style.text(prop);
+			var pct = parsePctVal(v);
+			if (!Math.isNaN(pct) && !hasDisplayNoneAncestor(el, styles)) {
+				var host:Null<Element> = el;
+				var hm:Null<Frames.BoxMetrics> = null;
+				while (host != null) {
+					var m = metrics(host);
+					if (m != null && m.rects.length > 0 && !m.displayContents) {
+						hm = m;
+						break;
+					}
+					host = host.parentElement;
+				}
+				if (hm != null) {
+					var b = hm.rects[0];
+					var basis = prop == "width"
+						? Math.max(0.0, b[2] - hm.border[3] - hm.border[1] - hm.padding[3] - hm.padding[1])
+						: Math.max(0.0, b[3] - hm.border[0] - hm.border[2] - hm.padding[0] - hm.padding[2]);
+					return fmtPx(pct * basis / 100.0);
+				}
+			}
+		}
+
+		if (pName == null && !StringTools.startsWith(prop, "--")) {
+			// CSSOM §9 / CSS Sizing 3: resolved value of min-width / min-height: auto
+			if (prop == "min-width" || prop == "min-height") {
+				var v = style.text(prop);
+				if (v == "auto") {
+					if (hasDisplayNoneAncestor(el, styles)) return "0px";
+					var ar = style.text("aspect-ratio");
+					if (ar != "" && ar != "auto") return "auto";
+					var parent = el.parentElement;
+					if (parent != null) {
+						var pd = styles.computed(parent).text("display");
+						if (pd == "flex" || pd == "inline-flex" || pd == "grid" || pd == "inline-grid") return "auto";
+					}
+					return "0px";
+				}
+				return v;
+			}
+			// Layout-backed resolved values (CSSOM §9) when element generates a box
+			switch prop {
+				case "width" | "height":
+					if (!hasDisplayNoneAncestor(el, styles)) {
+						var m = metrics(el);
+						if (m != null && m.rects.length > 0 && !m.isInline) {
+							var b = m.rects[0];
+							var borderBox = style.text("box-sizing") == "border-box";
+							var val = if (prop == "width") {
+								borderBox ? b[2] : Math.max(0.0, b[2] - m.border[3] - m.border[1] - m.padding[3] - m.padding[1]);
+							} else {
+								borderBox ? b[3] : Math.max(0.0, b[3] - m.border[0] - m.border[2] - m.padding[0] - m.padding[2]);
+							};
+							return fmtPx(val);
+						}
+					}
+				case "padding-top" | "padding-right" | "padding-bottom" | "padding-left":
+					if (!hasDisplayNoneAncestor(el, styles)) {
+						var m = metrics(el);
+						if (m != null && m.rects.length > 0) {
+							var side = prop == "padding-top" ? 0 : prop == "padding-right" ? 1 : prop == "padding-bottom" ? 2 : 3;
+							return fmtPx(m.padding[side]);
+						}
+					}
+				case "margin-top" | "margin-right" | "margin-bottom" | "margin-left":
+					if (!hasDisplayNoneAncestor(el, styles)) {
+						var m = metrics(el);
+						if (m != null && m.rects.length > 0) {
+							var side = prop == "margin-top" ? 0 : prop == "margin-right" ? 1 : prop == "margin-bottom" ? 2 : 3;
+							return fmtPx(m.margin[side]);
+						}
+					}
+				case "top" | "right" | "bottom" | "left":
+					if (!hasDisplayNoneAncestor(el, styles)) {
+						var pos = style.text("position");
+						if (pos == "relative") {
+							var cb = containingBlockRect(el, "relative", styles);
+							var rtl = style.text("direction") == "rtl";
+							if (prop == "top" || prop == "bottom") {
+								var tVal = resolveInsetPx(style.text("top"), cb[3]);
+								var bVal = resolveInsetPx(style.text("bottom"), cb[3]);
+								if (Math.isNaN(tVal) && Math.isNaN(bVal)) return "0px";
+								if (Math.isNaN(tVal)) tVal = -bVal;
+								else bVal = -tVal;
+								return fmtPx(prop == "top" ? tVal : bVal);
+							} else {
+								var lVal = resolveInsetPx(style.text("left"), cb[2]);
+								var rVal = resolveInsetPx(style.text("right"), cb[2]);
+								if (Math.isNaN(lVal) && Math.isNaN(rVal)) return "0px";
+								if (Math.isNaN(lVal)) lVal = -rVal;
+								else if (Math.isNaN(rVal)) rVal = -lVal;
+								else if (rtl) lVal = -rVal else rVal = -lVal;
+								return fmtPx(prop == "left" ? lVal : rVal);
+							}
+						} else if (pos == "sticky") {
+							var raw = style.text(prop);
+							var pct = parsePctVal(raw);
+							if (!Math.isNaN(pct)) {
+								var cb = containingBlockRect(el, "sticky", styles);
+								var basis = (prop == "top" || prop == "bottom") ? cb[3] : cb[2];
+								return fmtPx(pct * basis / 100.0);
+							}
+						} else if (pos == "absolute" || pos == "fixed") {
+							var m = metrics(el);
+							if (m != null && m.rects.length > 0) {
+								var b = m.rects[0];
+								var cb = containingBlockRect(el, pos, styles);
+								var val = switch prop {
+									case "left": (b[0] - m.margin[3]) - cb[0];
+									case "top": (b[1] - m.margin[0]) - cb[1];
+									case "right": (cb[0] + cb[2]) - (b[0] + b[2] + m.margin[1]);
+									case _: (cb[1] + cb[3]) - (b[1] + b[3] + m.margin[2]);
+								};
+								return fmtPx(val);
+							}
+						}
+					}
+				case _:
+			}
+		}
+
+		var res = style.text(property);
+		if (isColorProp(prop)) return resolveSystemColor(res);
+		if (prop == "box-shadow" || prop == "text-shadow") return resolveShadowColors(res);
+		return res;
+	}
 }
