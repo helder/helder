@@ -95,6 +95,9 @@ private class PageSlot {
 	#end
 
 	public var lastSoftFrame:Null<Bitmap> = null;
+	public var lastIframeSig:String = "";
+	public final iframeIds = new haxe.ds.ObjectMap<Element, Int>();
+	public var nextIframeId = 1;
 
 	public function new(id:Int, page:Page, width:Float, height:Float, scale:Float, jsEnabled:Bool, dark:Bool, visible:Bool) {
 		this.id = id;
@@ -270,10 +273,12 @@ class ContentProcess {
 		while (running && (line = try reader.readLine() catch (_:Dynamic) null) != null) {
 			var cmd = Protocol.decode(line);
 			if (cmd == null) continue;
+			var binLen:Int = cmd.binLen ?? 0;
+			var binBody:Null<Bytes> = binLen > 0 ? (try reader.readBytes(binLen) catch (_:Dynamic) null) : null;
 			var t:String = cmd.t;
 			// Handle latency-critical control messages immediately
 			if (t == "net_res") {
-				handleNetRes(cmd);
+				handleNetRes(cmd, binBody);
 				continue;
 			}
 			if (t == "ack") {
@@ -677,6 +682,7 @@ class ContentProcess {
 				ps.lastSentSeq = seq;
 				ps.lastSentAt = t;
 				emit(Protocol.evtFrame(ps.id, seq, pw, ph, ps.scale, slot.handle, (bg : Int), Std.string(ps.page.cursor)));
+				syncIframes(ps);
 				return true;
 			}
 		}
@@ -1177,15 +1183,63 @@ class ContentProcess {
 	}
 	#end
 
+	function syncIframes(ps:PageSlot):Void {
+		var list = try ps.page.document.getElementsByTagName("iframe") catch (_:Dynamic) null;
+		if (list == null || list.length == 0) {
+			if (ps.lastIframeSig != "") {
+				ps.lastIframeSig = "";
+				emit(Protocol.evtIframes(ps.id, []));
+			}
+			return;
+		}
+		var host = ps.page.document.host;
+		if (host == null) return;
+		var ownSite = SiteKey.ofUrl(ps.currentUrl);
+		var frames:Array<IframeInfo> = [];
+		var sigBuf = new StringBuf();
+		for (i in 0...list.length) {
+			var el = list.item(i);
+			if (el == null) continue;
+			var rawSrc = el.getAttribute("src");
+			if (rawSrc == null || rawSrc.trim() == "") continue;
+			var abs = CssUrl.resolve(ps.currentUrl, rawSrc.trim());
+			if (!abs.startsWith("http://") && !abs.startsWith("https://")) continue;
+			if (SiteKey.ofUrl(abs) == ownSite) continue;
+			var rs = host.rects(el);
+			if (rs.length == 0) continue;
+			var r = rs[0];
+			if (r[2] < 4 || r[3] < 4) continue;
+			var fid = ps.iframeIds.get(el);
+			if (fid == null) {
+				fid = ps.nextIframeId++;
+				ps.iframeIds.set(el, fid);
+			}
+			var rx = Math.round(r[0]);
+			var ry = Math.round(r[1]);
+			var rw = Math.round(r[2]);
+			var rh = Math.round(r[3]);
+			frames.push({fid: fid, url: abs, x: rx, y: ry, w: rw, h: rh});
+			sigBuf.add('$fid:$abs:$rx,$ry,$rw,$rh;');
+		}
+		var sig = sigBuf.toString();
+		if (sig != ps.lastIframeSig) {
+			ps.lastIframeSig = sig;
+			emit(Protocol.evtIframes(ps.id, frames));
+		}
+	}
+
 	// ---- Network fetching (IPC NetworkService proxy with direct Client fallback) ----
 
-	function handleNetRes(cmd:Dynamic):Void {
+	function handleNetRes(cmd:Dynamic, ?binBody:Null<Bytes>):Void {
 		var rid:Int = cmd.rid ?? 0;
 		var cont = netWaiters.get(rid);
 		if (cont == null) return;
 		netWaiters.remove(rid);
-		var b64:Null<String> = cmd.b64;
-		var bytes:Null<Bytes> = (b64 != null && b64 != "") ? (try Base64.decode(b64) catch (_:Dynamic) null) : null;
+		var bytes:Null<Bytes> = binBody;
+		if (bytes == null) {
+			var b64:Null<String> = cmd.b64;
+			if (b64 != null && b64 != "") bytes = try Base64.decode(b64) catch (_:Dynamic) null;
+		}
 		var reply:NetProxyReply = {
 			ok: cmd.ok == true,
 			status: cmd.status ?? 0,

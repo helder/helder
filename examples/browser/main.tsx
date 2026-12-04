@@ -22,6 +22,7 @@ function startBrowser() {
 	let hangMs = 8000;
 	for (const a of args()) {
 		if (a === "--no-js") initialJs = false;
+		else if (a === "--no-sandbox") TabSession.setSandboxEnabled(false);
 		else if (a === "--devtools") openDevtoolsOnStart = true;
 		else if (a.startsWith("--hang-ms=")) {
 			const n = parseInt(a.slice(10), 10);

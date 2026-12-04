@@ -1,5 +1,6 @@
 package engine;
 
+import engine.Protocol.IframeInfo;
 import engine.TabSession.TabCrash;
 import haxe.Json;
 import haxe.io.Bytes;
@@ -16,6 +17,7 @@ typedef PageCallbacks = {
 	var onState:(msg:Dynamic) -> Void;
 	var onDevtools:(port:Int, targetId:String) -> Void;
 	var onLink:(url:String) -> Void;
+	var onIframes:(frames:Array<IframeInfo>) -> Void;
 	var onErr:(msg:String) -> Void;
 	var onCrash:(crash:TabCrash) -> Void;
 	var getUrl:Void->String;
@@ -33,6 +35,8 @@ class SiteProcess {
 	public final siteKey:String;
 	public final network:NetworkService;
 	public var hangMs:Int = 15000;
+	public var sandboxEnabled:Bool = true;
+	public var sandboxed(default, null):Bool = false;
 	public var dead(default, null):Bool = false;
 	public var pid(get, never):Int;
 	public var pageCount(get, never):Int;
@@ -42,7 +46,7 @@ class SiteProcess {
 	final pages = new Map<Int, PageCallbacks>();
 	final frameDir:String;
 	final reportsDir:String;
-	final writeQueue:Array<String> = [];
+	final writeQueue:Array<Bytes> = [];
 	final recentErrors:Array<String> = [];
 	final recentStderr:Array<String> = [];
 
@@ -55,11 +59,12 @@ class SiteProcess {
 	var lastHeartbeat:Float = 0;
 	var lastStage:String = "idle";
 
-	public function new(siteKey:String, network:NetworkService, hangMs:Int = 15000) {
+	public function new(siteKey:String, network:NetworkService, hangMs:Int = 15000, sandboxEnabled:Bool = true) {
 		this.id = nextProcId++;
 		this.siteKey = siteKey;
 		this.network = network;
 		this.hangMs = hangMs > 0 ? hangMs : 15000;
+		this.sandboxEnabled = sandboxEnabled;
 		this.frameDir = makeFrameDir(this.id);
 		this.reportsDir = defaultReportsDir();
 		this.lastHeartbeat = haxe.Timer.stamp();
@@ -97,21 +102,27 @@ class SiteProcess {
 
 	public function send(msg:Dynamic) {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		sendBytes(Bytes.ofString(Protocol.encode(msg)));
+		#end
+	}
+
+	public function sendBinary(msg:Dynamic, body:Null<Bytes>) {
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		sendBytes(Protocol.encodeBinary(msg, body));
+		#end
+	}
+
+	function sendBytes(bytes:Bytes) {
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		if (proc == null || dead || destroying) return;
-		writeQueue.push(Protocol.encode(msg));
+		writeQueue.push(bytes);
 		if (writing) return;
 		writing = true;
 		var p = proc;
 		Async.launch(_ -> {
 			while (writeQueue.length > 0 && proc == p && !dead && !destroying) {
-				// Batch queued lines into a single write syscall for lower IPC overhead
-				var chunk = writeQueue.length == 1 ? writeQueue.shift() : {
-					var joined = writeQueue.join("");
-					writeQueue.resize(0);
-					joined;
-				};
-				var bytes = Bytes.ofString(chunk);
-				try p.stdin.write(bytes, 0, bytes.length) catch (_:Dynamic) {
+				var chunk = writeQueue.shift();
+				try p.stdin.write(chunk, 0, chunk.length) catch (_:Dynamic) {
 					writeQueue.resize(0);
 					break;
 				}
@@ -166,7 +177,9 @@ class SiteProcess {
 		env.remove("HXMC_DEV_NEXT");
 		env.remove("HXMC_DEV_EXIT_WITH_SERVER");
 
-		var p = new Process(Sys.programPath(), args, {env: env});
+		var wrapped = Sandbox.wrap(Sys.programPath(), args, frameDir, sandboxEnabled);
+		sandboxed = wrapped.sandboxed;
+		var p = new Process(wrapped.cmd, wrapped.args, {env: env});
 		proc = p;
 		lastHeartbeat = haxe.Timer.stamp();
 
@@ -288,6 +301,14 @@ class SiteProcess {
 				var pageId:Int = msg.pid ?? 0;
 				var cb = pages.get(pageId);
 				if (cb != null) cb.onLink(msg.url ?? "");
+			case "iframes":
+				var pageId:Int = msg.pid ?? 0;
+				var cb = pages.get(pageId);
+				if (cb != null && msg.frames != null) cb.onIframes(msg.frames);
+			case "cookie_set":
+				var u:String = msg.url ?? "";
+				var raw:String = msg.raw ?? "";
+				if (u != "" && raw != "") network.setCookieFromScript(u, raw);
 			case "err":
 				var m:String = msg.msg ?? "";
 				if (m != "") {
@@ -310,7 +331,16 @@ class SiteProcess {
 		Async.launch(_ -> {
 			var res = network.fetchAsync(url, kind, nocache);
 			if (!dead && !destroying) {
-				send(NetworkService.toNetRes(rid, res));
+				var header:Dynamic = {
+					t: "net_res",
+					rid: rid,
+					ok: res.ok,
+					status: res.status,
+					ct: res.ct,
+					url: res.finalUrl,
+					err: res.err != "" ? res.err : null
+				};
+				sendBinary(header, res.bytes);
 			}
 		});
 	}

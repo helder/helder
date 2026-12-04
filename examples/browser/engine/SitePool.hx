@@ -8,6 +8,7 @@ class SitePool {
 	public static final shared = new SitePool();
 
 	public final network:NetworkService;
+	public var sandboxEnabled:Bool = true;
 	final bySite = new Map<String, SiteProcess>();
 	final all:Array<SiteProcess> = [];
 	var maxProcesses:Int = 12;
@@ -33,7 +34,7 @@ class SitePool {
 			}
 		}
 
-		var sp = new SiteProcess(siteKey, network, hangMs);
+		var sp = new SiteProcess(siteKey, network, hangMs, sandboxEnabled);
 		sp.onDead = p -> remove(p);
 		bySite.set(siteKey, sp);
 		all.push(sp);

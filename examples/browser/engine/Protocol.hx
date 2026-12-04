@@ -1,6 +1,7 @@
 package engine;
 
 import haxe.Json;
+import haxe.io.Bytes;
 import haxe.io.Output;
 
 using StringTools;
@@ -99,11 +100,27 @@ typedef EvtState = {
 typedef EvtLink = {t:String, pid:Int, url:String}
 typedef EvtErr = {t:String, pid:Int, msg:String}
 typedef EvtNetReq = {t:String, rid:Int, pid:Int, url:String, kind:String, nocache:Bool}
+typedef IframeInfo = {fid:Int, url:String, x:Float, y:Float, w:Float, h:Float}
+typedef EvtIframes = {t:String, pid:Int, frames:Array<IframeInfo>}
+typedef EvtCookieSet = {t:String, pid:Int, url:String, raw:String}
+typedef CmdCookieSync = {t:String, pid:Int, cookie:String}
 
 // Typed message builders and JSON-line framing helpers for Browser <-> ContentProcess IPC.
 class Protocol {
 	public static inline function encode(msg:Dynamic):String {
 		return Json.stringify(msg) + "\n";
+	}
+
+	// Zero-Base64 binary frame: JSON header line (with binLen) immediately followed by raw body bytes.
+	public static function encodeBinary(msg:Dynamic, body:Null<Bytes>):Bytes {
+		var len = body != null ? body.length : 0;
+		if (len > 0) Reflect.setField(msg, "binLen", len);
+		var head = Bytes.ofString(Json.stringify(msg) + "\n");
+		if (len <= 0) return head;
+		var out = Bytes.alloc(head.length + len);
+		out.blit(0, head, 0, head.length);
+		out.blit(head.length, body, 0, len);
+		return out;
 	}
 
 	public static function decode(line:String):Null<Dynamic> {
@@ -285,5 +302,17 @@ class Protocol {
 			kind: kind,
 			nocache: nocache
 		};
+	}
+
+	public static inline function evtIframes(pid:Int, frames:Array<IframeInfo>):EvtIframes {
+		return {t: "iframes", pid: pid, frames: frames};
+	}
+
+	public static inline function evtCookieSet(pid:Int, url:String, raw:String):EvtCookieSet {
+		return {t: "cookie_set", pid: pid, url: url, raw: raw};
+	}
+
+	public static inline function cmdCookieSync(pid:Int, cookie:String):CmdCookieSync {
+		return {t: "cookie_sync", pid: pid, cookie: cookie};
 	}
 }

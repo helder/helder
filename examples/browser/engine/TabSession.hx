@@ -1,5 +1,6 @@
 package engine;
 
+import engine.Protocol.IframeInfo;
 import engine.SiteProcess.PageCallbacks;
 import helder.core.Bitmap;
 import helder.engine.dom.Element;
@@ -75,6 +76,10 @@ class TabSession {
 	var pendingPageId:Int = 0;
 	var pendingSite:String = "";
 
+	// Out-of-Process Iframes (OOPIFs) hosted in their own site-isolated SiteProcesses
+	final iframes = new Map<Int, {proc:SiteProcess, pageId:Int, url:String, w:Float, h:Float, lastSeq:Int, ackedSeq:Int}>();
+	var focusedIframe:Int = 0;
+
 	var viewW:Float = 1000;
 	var viewH:Float = 700;
 	var viewScale:Float = 1.0;
@@ -131,10 +136,25 @@ class TabSession {
 				ackedFrameSeq = lastFrameSeq;
 				activeProc.send(Protocol.cmdAck(activePageId, ackedFrameSeq));
 			}
+			for (f in iframes) {
+				if (f.lastSeq > f.ackedSeq) {
+					f.ackedSeq = f.lastSeq;
+					f.proc.send(Protocol.cmdAck(f.pageId, f.ackedSeq));
+				}
+			}
 		};
 
 		surface.onWheelEvent = (x, y, dx, dy, eased, mods, phase, momentum) -> {
-			if (activeProc == null || activePageId <= 0 || destroying) return false;
+			if (destroying) return false;
+			var hit = surface.hitSubSurface(x, y);
+			if (hit != null) {
+				var f = iframes.get(hit.fid);
+				if (f != null && !f.proc.dead) {
+					f.proc.send(Protocol.cmdWheel(f.pageId, hit.x, hit.y, dx, dy, mods, eased, phase, momentum));
+					return true;
+				}
+			}
+			if (activeProc == null || activePageId <= 0) return false;
 			activeProc.send(Protocol.cmdWheel(activePageId, x, y, dx, dy, mods, eased, phase, momentum));
 			return true;
 		};
@@ -198,6 +218,9 @@ class TabSession {
 		}
 		if (pendingProc != null && pendingPageId > 0) {
 			pendingProc.send(Protocol.cmdVis(pendingPageId, on));
+		}
+		for (f in iframes) {
+			f.proc.send(Protocol.cmdVis(f.pageId, on));
 		}
 	}
 
@@ -310,6 +333,7 @@ class TabSession {
 		}
 		hostEl = null;
 		devtools.close();
+		clearIframes();
 		cancelPending();
 		if (activeProc != null && activePageId > 0) {
 			SitePool.shared.release(activeProc, activePageId);
@@ -377,6 +401,10 @@ class TabSession {
 				if (destroying || linkUrl == "") return;
 				if (activeProc == proc && activePageId == pageId) navigate(linkUrl);
 			},
+			onIframes: frames -> {
+				if (destroying) return;
+				if (activeProc == proc && activePageId == pageId) reconcileIframes(frames);
+			},
 			onErr: _ -> {},
 			onCrash: crash -> {
 				if (destroying) return;
@@ -417,6 +445,7 @@ class TabSession {
 
 	function promotePending() {
 		if (pendingProc == null || pendingPageId <= 0) return;
+		clearIframes();
 		var oldProc = activeProc;
 		var oldPage = activePageId;
 		activeProc = pendingProc;
@@ -440,6 +469,87 @@ class TabSession {
 		pendingProc = null;
 		pendingPageId = 0;
 		pendingSite = "";
+	}
+
+	function clearIframes() {
+		focusedIframe = 0;
+		for (fid in [for (k in iframes.keys()) k]) {
+			var f = iframes.get(fid);
+			iframes.remove(fid);
+			if (f != null) SitePool.shared.release(f.proc, f.pageId);
+		}
+		surface.clearSubSurfaces();
+	}
+
+	function reconcileIframes(frames:Array<IframeInfo>) {
+		var seen = new Map<Int, Bool>();
+		for (info in frames) {
+			if (info == null || info.fid <= 0 || info.url == "") continue;
+			seen.set(info.fid, true);
+			surface.upsertSubSurface(info.fid, info.x, info.y, info.w, info.h);
+			var existing = iframes.get(info.fid);
+			var targetSite = SiteKey.ofUrl(info.url);
+			if (existing != null && !existing.proc.dead && existing.proc.siteKey == targetSite) {
+				if (Math.abs(existing.w - info.w) >= 1 || Math.abs(existing.h - info.h) >= 1) {
+					existing.w = info.w;
+					existing.h = info.h;
+					existing.proc.send(Protocol.cmdResize(existing.pageId, Math.max(64, info.w), Math.max(64, info.h), viewScale));
+				}
+				if (existing.url != info.url) {
+					existing.url = info.url;
+					existing.proc.send(Protocol.cmdNav(existing.pageId, info.url));
+				}
+				continue;
+			}
+			if (existing != null) {
+				SitePool.shared.release(existing.proc, existing.pageId);
+				iframes.remove(info.fid);
+			}
+			var fProc = SitePool.shared.acquire(targetSite, hangMs);
+			var fid = info.fid;
+			var fPageId = 0;
+			var fCb:PageCallbacks = {
+				onFrame: (seq, w, h, s, handle, bg, _, file) -> {
+					if (destroying) return;
+					var entry = iframes.get(fid);
+					if (entry == null || entry.proc != fProc || entry.pageId != fPageId) return;
+					entry.lastSeq = seq;
+					if (handle != null && handle != "" && w > 0 && h > 0) {
+						surface.presentSubShared(fid, handle, w, h, s, bg);
+					} else if (file != null && file != "" && w > 0 && h > 0 && sys.FileSystem.exists(file)) {
+						try {
+							var bytes = sys.io.File.getBytes(file);
+							try sys.FileSystem.deleteFile(file) catch (_:Dynamic) {}
+							if (bytes.length == w * h * 4) surface.presentSubBitmap(fid, new Bitmap(w, h, bytes), s, bg);
+						} catch (_:Dynamic) {}
+					}
+				},
+				onState: _ -> {},
+				onDevtools: (_, _) -> {},
+				onLink: linkUrl -> {
+					if (!destroying && linkUrl != "") navigate(linkUrl);
+				},
+				onIframes: _ -> {},
+				onErr: _ -> {},
+				onCrash: _ -> {
+					iframes.remove(fid);
+					surface.removeSubSurface(fid);
+				},
+				getUrl: () -> info.url
+			};
+			fPageId = fProc.allocPage(fCb, Math.max(64, info.w), Math.max(64, info.h), viewScale, jsEnabled, dark, visible);
+			iframes.set(fid, {proc: fProc, pageId: fPageId, url: info.url, w: info.w, h: info.h, lastSeq: 0, ackedSeq: 0});
+			fProc.send(Protocol.cmdNav(fPageId, info.url));
+		}
+		for (fid in [for (k in iframes.keys()) k]) {
+			if (!seen.exists(fid)) {
+				var old = iframes.get(fid);
+				iframes.remove(fid);
+				if (old != null) SitePool.shared.release(old.proc, old.pageId);
+				surface.removeSubSurface(fid);
+				if (focusedIframe == fid) focusedIframe = 0;
+			}
+		}
 	}
 
 	function handleFrame(seq:Int, w:Int, h:Int, s:Float, handle:Null<String>, bg:Int, cursor:String, file:Null<String>) {
@@ -515,41 +625,80 @@ class TabSession {
 
 	function attachListeners(el:Element) {
 		onMove = e -> {
-			if (activeProc == null || activePageId <= 0) return;
 			var m:MouseEvent = cast e;
 			var o = hostOrigin();
-			activeProc.send(Protocol.cmdPointerMove(activePageId, m.clientX - o.x, m.clientY - o.y));
+			var lx = m.clientX - o.x;
+			var ly = m.clientY - o.y;
+			var hit = surface.hitSubSurface(lx, ly);
+			if (hit != null) {
+				var f = iframes.get(hit.fid);
+				if (f != null && !f.proc.dead) {
+					f.proc.send(Protocol.cmdPointerMove(f.pageId, hit.x, hit.y));
+					return;
+				}
+			}
+			if (activeProc == null || activePageId <= 0) return;
+			activeProc.send(Protocol.cmdPointerMove(activePageId, lx, ly));
 		};
 		onDown = e -> {
-			if (activeProc == null || activePageId <= 0) return;
 			var m:MouseEvent = cast e;
 			el.focus();
 			var o = hostOrigin();
+			var lx = m.clientX - o.x;
+			var ly = m.clientY - o.y;
 			var btn = m.button == 2 ? 3 : m.button == 1 ? 2 : 1;
-			activeProc.send(Protocol.cmdPointerDown(activePageId, m.clientX - o.x, m.clientY - o.y, btn, eventMods(m.shiftKey, m.ctrlKey, m.altKey, m.metaKey)));
+			var mods = eventMods(m.shiftKey, m.ctrlKey, m.altKey, m.metaKey);
+			var hit = surface.hitSubSurface(lx, ly);
+			if (hit != null) {
+				var f = iframes.get(hit.fid);
+				if (f != null && !f.proc.dead) {
+					focusedIframe = hit.fid;
+					f.proc.send(Protocol.cmdPointerDown(f.pageId, hit.x, hit.y, btn, mods));
+					return;
+				}
+			}
+			focusedIframe = 0;
+			if (activeProc == null || activePageId <= 0) return;
+			activeProc.send(Protocol.cmdPointerDown(activePageId, lx, ly, btn, mods));
 		};
 		onUp = e -> {
-			if (activeProc == null || activePageId <= 0) return;
 			var m:MouseEvent = cast e;
 			var o = hostOrigin();
+			var lx = m.clientX - o.x;
+			var ly = m.clientY - o.y;
 			var btn = m.button == 2 ? 3 : m.button == 1 ? 2 : 1;
-			activeProc.send(Protocol.cmdPointerUp(activePageId, m.clientX - o.x, m.clientY - o.y, btn));
+			var hit = surface.hitSubSurface(lx, ly);
+			if (hit != null) {
+				var f = iframes.get(hit.fid);
+				if (f != null && !f.proc.dead) {
+					f.proc.send(Protocol.cmdPointerUp(f.pageId, hit.x, hit.y, btn));
+					return;
+				}
+			}
+			if (activeProc == null || activePageId <= 0) return;
+			activeProc.send(Protocol.cmdPointerUp(activePageId, lx, ly, btn));
 		};
 		onKeyDown = e -> {
-			if (activeProc == null || activePageId <= 0) return;
 			var k:KeyboardEvent = cast e;
 			if (k.metaKey || k.ctrlKey) return;
 			var mods = eventMods(k.shiftKey, k.ctrlKey, k.altKey, k.metaKey);
-			activeProc.send(Protocol.cmdKeyDown(activePageId, k.key, k.code, mods));
+			var f = focusedIframe > 0 ? iframes.get(focusedIframe) : null;
+			var targetProc = (f != null && !f.proc.dead) ? f.proc : activeProc;
+			var targetPage = (f != null && !f.proc.dead) ? f.pageId : activePageId;
+			if (targetProc == null || targetPage <= 0) return;
+			targetProc.send(Protocol.cmdKeyDown(targetPage, k.key, k.code, mods));
 			if (k.key != null && k.key.length == 1 && !k.altKey) {
-				activeProc.send(Protocol.cmdText(activePageId, k.key));
+				targetProc.send(Protocol.cmdText(targetPage, k.key));
 			}
 		};
 		onKeyUp = e -> {
-			if (activeProc == null || activePageId <= 0) return;
 			var k:KeyboardEvent = cast e;
 			if (k.metaKey || k.ctrlKey) return;
-			activeProc.send(Protocol.cmdKeyUp(activePageId, k.key, k.code, eventMods(k.shiftKey, k.ctrlKey, k.altKey, k.metaKey)));
+			var f = focusedIframe > 0 ? iframes.get(focusedIframe) : null;
+			var targetProc = (f != null && !f.proc.dead) ? f.proc : activeProc;
+			var targetPage = (f != null && !f.proc.dead) ? f.pageId : activePageId;
+			if (targetProc == null || targetPage <= 0) return;
+			targetProc.send(Protocol.cmdKeyUp(targetPage, k.key, k.code, eventMods(k.shiftKey, k.ctrlKey, k.altKey, k.metaKey)));
 		};
 		el.addEventListener("pointermove", onMove);
 		el.addEventListener("pointerdown", onDown);
@@ -569,6 +718,10 @@ class TabSession {
 	}
 
 	// ---- Process-level entrypoints ----
+
+	@:typescript public static function setSandboxEnabled(on:Bool):Void {
+		SitePool.shared.sandboxEnabled = on;
+	}
 
 	@:typescript public static function shutdownAll():Void {
 		SitePool.shared.shutdownAll();
