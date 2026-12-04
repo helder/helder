@@ -406,7 +406,7 @@ class Nodes {
 		inline function linkUrl(el:Element):Null<Url> {
 			if (!el.hasAttribute("href")) return null;
 			var d = el.ownerDocument;
-			return Url.parse(el.getAttribute("href"), Url.parse(d != null ? Locations.base(d) : "about:blank"));
+			return Url.parse(el.getAttribute("href"), Url.parse(d != null ? Locations.base(d) : "about:blank"), d != null ? d.characterSet : null);
 		}
 		inline function stripOpaqueSpaces(x:Url) {
 			if (x.opaque == null || x.fragment != null || x.query != null) return;
