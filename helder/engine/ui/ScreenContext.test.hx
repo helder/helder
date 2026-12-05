@@ -91,5 +91,23 @@ function tests() {
 			assert(caught);
 			equals(ScreenContext.current, ScreenContext.main);
 		});
+		test("Clock.tick does not invoke steps added during the same tick", () -> {
+			var a = new ScreenContext("a");
+			var calls = 0;
+			function schedule() {
+				Clock.add(_ -> {
+					calls++;
+					schedule();
+					return false;
+				});
+			}
+			a.run(() -> {
+				schedule();
+				Clock.tick(0.016);
+				equals(calls, 1);
+				Clock.tick(0.032);
+				equals(calls, 2);
+			});
+		});
 	});
 }

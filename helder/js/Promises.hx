@@ -229,10 +229,10 @@ class Promises {
 	}
 
 	// (a timer on the host's loop: its callback, then the microtasks; an
-	// interval set again first)
+	// interval set again first; clamp setInterval to 4ms minimum per HTML §8.6)
 	static function hostTimer(t:Timer):Void {
-		var delay = t.interval >= 0 ? t.interval : t.due - now();
-		hostTimers.set(t.id, eventHost.timer(Math.max(0, delay), () -> {
+		var delay = t.interval >= 0 ? Math.max(0.004, t.interval) : Math.max(0.0, t.due - now());
+		hostTimers.set(t.id, eventHost.timer(delay, () -> {
 			if (!hostTimers.exists(t.id)) return;
 			if (!t.live()) {
 				hostTimers.remove(t.id);

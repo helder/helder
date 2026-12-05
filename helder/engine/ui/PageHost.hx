@@ -22,8 +22,6 @@ class PageHost implements DocumentHost {
 	var made:Null<ObjectMap<Node, Array<Array<Float>>>> = null;
 	var madeEpoch = -1;
 	var madeRoot = -2;
-	var madeScrollX = Math.NaN;
-	var madeScrollY = Math.NaN;
 
 	public function new(page:Page)
 		this.page = page;
@@ -55,16 +53,17 @@ class PageHost implements DocumentHost {
 
 	public function rects(node:Node):Array<Array<Float>> {
 		var view = page.view;
-		// (made again only after a new layout or scroll change)
-		if (made == null || madeEpoch != view.layoutEpoch || madeRoot != view.root || madeScrollX != page.scrollX || madeScrollY != page.scrollY) {
+		// (made again only after a new layout; viewport scroll applied on read)
+		if (made == null || madeEpoch != view.layoutEpoch || madeRoot != view.root) {
 			made = new ObjectMap();
 			madeEpoch = view.layoutEpoch;
 			madeRoot = view.root;
-			madeScrollX = page.scrollX;
-			madeScrollY = page.scrollY;
-			if (view.root >= 0) visit(view.fragments, view.root, -page.scrollX, -page.scrollY);
+			if (view.root >= 0) visit(view.fragments, view.root, 0, 0);
 		}
-		return [for (r in made.get(node) ?? []) r.copy()];
+		var list = made.get(node);
+		if (list == null) return [];
+		var sx = page.scrollX, sy = page.scrollY;
+		return [for (r in list) [r[0] - sx, r[1] - sy, r[2], r[3]]];
 	}
 
 	function visit(f:Fragments, id:Int, x:Float, y:Float) {
@@ -131,5 +130,5 @@ class PageHost implements DocumentHost {
 		(page.clipboard ?? own).read(answer);
 
 	public function viewport()
-		return {width: page.width, height: page.height, scale: page.scale, dark: page.dark, prefs: page.prefs};
+		return {width: page.width, height: page.height, scale: page.scale, dark: page.dark, prefs: page.prefs, scrollX: page.scrollX, scrollY: page.scrollY};
 }

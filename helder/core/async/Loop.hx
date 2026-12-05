@@ -388,8 +388,13 @@ class Loop extends Dispatcher implements IScheduler implements Driven {
 	// (a turn late, two timers 5 ms apart would run back to back, the first's
 	// writes committed after the second ran)
 	function fire(now:Float) {
+		var due:Null<Array<Timer>> = null;
 		while (timers.length > 0 && timers[0].time <= now) {
-			var t = pop();
+			if (due == null) due = [];
+			due.push(pop());
+		}
+		if (due == null) return;
+		for (t in due) {
 			if (t.cont == null) continue;
 			t.fired = true;
 			live--;

@@ -149,9 +149,12 @@ class ContentProcess {
 	#end
 	var soft:Null<SoftCanvas> = null;
 
+	static inline var FRAME_INTERVAL = 1.0 / 60.0;
+
 	var running = true;
 	var devtoolsPort = 0;
 	var lastPaintAt = 0.0;
+	var lastClockAt = 0.0;
 	var lastYieldRenderAt = 0.0;
 	var trimmed = false;
 
@@ -258,13 +261,22 @@ class ContentProcess {
 		devtoolsPort = try helder.web.devtools.DevtoolsServer.listen(0) catch (_:Dynamic) 0;
 		#end
 
-		// Demand-driven, VSync-paced render loop
+		// Demand-driven, 60Hz VSync-paced render loop
 		var renderTask = Async.launch(_ -> {
 			while (running) {
 				drainCommands();
-				var active = renderTick();
+				var now = haxe.Timer.stamp();
+				var due = lastClockAt <= 0 || (now - lastClockAt) >= FRAME_INTERVAL - 0.001;
+				var active = renderTick(due, now);
 				if (!running) break;
-				waitWake(active ? 0.008 : 0.05);
+				if (pendingCmds.length > 0) {
+					Async.yield();
+				} else if (active) {
+					var wait = FRAME_INTERVAL - (haxe.Timer.stamp() - lastClockAt);
+					waitWake(wait > 0.002 ? wait : 0.002);
+				} else {
+					waitWake(0.05);
+				}
 			}
 		});
 
@@ -298,8 +310,9 @@ class ContentProcess {
 				var ps = pages.get(cmd.pid);
 				if (ps != null) {
 					var seq:Int = cmd.seq ?? 0;
+					var wasBlocked = (ps.lastSentSeq - ps.lastAckSeq) >= 2;
 					if (seq > ps.lastAckSeq) ps.lastAckSeq = seq;
-					wake();
+					if (wasBlocked && (haxe.Timer.stamp() - lastClockAt) >= FRAME_INTERVAL - 0.001) wake();
 				}
 				continue;
 			}
@@ -499,7 +512,6 @@ class ContentProcess {
 			case "wheel":
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
-					ps.page.update();
 					ps.page.wheel(
 						cmd.x ?? 0.0,
 						cmd.y ?? 0.0,
@@ -645,9 +657,11 @@ class ContentProcess {
 
 	// ---- Rendering (GPU shared texture ring + SoftCanvas fallback) ----
 
-	function renderTick():Bool {
-		var now = haxe.Timer.stamp();
-		Clock.tick(now);
+	function renderTick(due:Bool, now:Float):Bool {
+		if (due) {
+			lastClockAt = now;
+			Clock.tick(now);
+		}
 
 		var anyVisible = false;
 		var anyActive = false;
@@ -655,7 +669,8 @@ class ContentProcess {
 		for (ps in pages) {
 			if (!ps.visible) continue;
 			anyVisible = true;
-			if (renderPage(ps, false, now)) {
+			var wantRender = due || ps.lastSentSeq == 0;
+			if (wantRender && renderPage(ps, false, now)) {
 				lastPaintAt = now;
 				trimmed = false;
 				anyActive = true;

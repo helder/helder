@@ -70,15 +70,20 @@ class Clock {
 		}
 	}
 
-	// runs the steps at time t (the ones done are dropped): whether any is left
+	// runs the steps at time t (the ones done are dropped; steps added during this tick wait for the next): whether any is left
 	public static function tick(t:Float):Bool {
 		var c = ScreenContext.current, steps = c.steps;
 		c.now = t;
 		c.ticked = true;
 		timers(c, t);
-		var i = 0, ran = steps.length > 0;
-		while (i < steps.length) {
-			if (steps[i](t)) i++ else steps.splice(i, 1);
+		var n = steps.length, i = 0, ran = n > 0;
+		while (i < n) {
+			if (steps[i](t)) {
+				i++;
+			} else {
+				steps.splice(i, 1);
+				n--;
+			}
 		}
 		// (what the steps wrote lands now, helder.core.graph)
 		if (ran) helder.core.graph.Graph.flush();

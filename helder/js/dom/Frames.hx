@@ -130,6 +130,10 @@ class Watcher {
 	public var thresholds:Array<Float> = [0];
 	public var root:Null<Element> = null;
 	public var self:Dynamic = null;
+	public var lastLayout = -1;
+	public var lastScrollX = Math.NaN;
+	public var lastScrollY = Math.NaN;
+	public var dirty = true;
 
 	public function new(callback, resize) {
 		this.callback = callback;
@@ -149,6 +153,7 @@ class Frames {
 	static var callbacks:Array<{id:Int, fn:Dynamic}> = [];
 	static var next = 1;
 	static var scheduled = false;
+	static var layoutVersion = 0;
 	static final watchers:Array<Watcher> = [];
 	static final lists:Array<MediaList> = [];
 
@@ -585,9 +590,13 @@ class Frames {
 				var w = self(t, Watcher), el = of(a[0], Element, "Element");
 				for (o in w.targets) if (o.target == el) return undef();
 				w.targets.push({target: el, last: null, state: -1});
+				w.dirty = true;
 				if (watchers.indexOf(w) < 0) watchers.push(w);
 				var host = Dom.document.host;
-				if (host != null && host.laidOut == null) host.laidOut = () -> for (x in watchers.copy()) observe(x, Clock.now * 1000);
+				if (host != null && host.laidOut == null) host.laidOut = () -> {
+					layoutVersion++;
+					for (x in watchers.copy()) observe(x, Clock.now * 1000);
+				};
 				schedule();
 				return undef();
 			});
@@ -1798,7 +1807,9 @@ class Frames {
 			frame(t);
 			return false;
 		});
-		var delay = Dom.document.host == null ? 0.0 : 16.0;
+		// When a real DocumentHost (Page / UiWindow / ContentProcess) drives Clock.tick at 60Hz,
+		// use a generous fallback delay so setTimeout never competes with VSync or starves I/O.
+		var delay = Dom.document.host == null ? 0.0 : 50.0;
 		call2(Builtins.globals.get("setTimeout"), undef(), Builtins.native("", 0, (_, _, _) -> {
 			if (!ran) Clock.tick(Clock.now + 1 / 60);
 			return undef();
@@ -1827,8 +1838,23 @@ class Frames {
 		changes();
 	}
 
+	static var lastMediaW = Math.NaN;
+	static var lastMediaH = Math.NaN;
+	static var lastMediaRes = Math.NaN;
+	static var lastMediaScheme = "";
+	static var lastMediaLists = -1;
+
 	// (each list whose match flipped: its change event)
-	static function changes()
+	static function changes() {
+		if (lists.length == 0) return;
+		var ctx = context();
+		var w = ctx.width, h = ctx.height, res = ctx.resolution ?? 1.0, scheme = ctx.scheme ?? "";
+		if (w == lastMediaW && h == lastMediaH && res == lastMediaRes && scheme == lastMediaScheme && lists.length == lastMediaLists) return;
+		lastMediaW = w;
+		lastMediaH = h;
+		lastMediaRes = res;
+		lastMediaScheme = scheme;
+		lastMediaLists = lists.length;
 		for (l in lists) {
 			var m = l.matches();
 			if (m == l.last) continue;
@@ -1837,12 +1863,31 @@ class Frames {
 			e.isTrusted = true;
 			l.dispatch(e);
 		}
+	}
 
 	static function observe(w:Watcher, ms:Float) {
+		if (w.targets.length == 0) return;
+		var host = Dom.document.host;
+		var sx = 0.0, sy = 0.0;
+		var view:CssMediaContext;
+		if (host != null) {
+			var v = host.viewport();
+			sx = v.scrollX ?? 0.0;
+			sy = v.scrollY ?? 0.0;
+			if (!w.dirty && w.lastLayout == layoutVersion && (w.resize || (w.lastScrollX == sx && w.lastScrollY == sy))) return;
+			w.lastLayout = layoutVersion;
+			w.lastScrollX = sx;
+			w.lastScrollY = sy;
+			w.dirty = false;
+			view = {type: "screen", width: v.width, height: v.height, resolution: v.scale, color: 8, scheme: v.dark ? "dark" : "light", prefs: v.prefs};
+		} else {
+			view = context();
+		}
 		var entries = [];
-		var view = context();
+		var root:Null<Array<Float>> = w.resize ? null : (w.root == null ? [0.0, 0, view.width, view.height] : bounds(w.root));
 		for (o in w.targets) {
-			var b = bounds(o.target);
+			var rs = rects(o.target);
+			var b = unionRects(rs);
 			if (w.resize) {
 				if (o.last != null && o.last[2] == b[2] && o.last[3] == b[3]) continue;
 				o.last = b;
@@ -1850,10 +1895,9 @@ class Frames {
 				entries.push(object(["target", "contentRect", "borderBoxSize", "contentBoxSize", "devicePixelContentBoxSize"],
 					[wrap(o.target), made(new Rect(0, 0, b[2], b[3], false)), array([size]), array([size]), array([size])]));
 			} else {
-				var root = w.root == null ? [0.0, 0, view.width, view.height] : bounds(w.root);
 				var x0 = Math.max(b[0], root[0]), y0 = Math.max(b[1], root[1]);
 				var x1 = Math.min(b[0] + b[2], root[0] + root[2]), y1 = Math.min(b[1] + b[3], root[1] + root[3]);
-				var meets = x1 >= x0 && y1 >= y0 && o.target.isConnected && rects(o.target).length > 0;
+				var meets = x1 >= x0 && y1 >= y0 && o.target.isConnected && rs.length > 0;
 				var inter = meets ? [x0, y0, x1 - x0, y1 - y0] : [0.0, 0, 0, 0];
 				var area = b[2] * b[3];
 				var ratio = !meets ? 0.0 : area > 0 ? inter[2] * inter[3] / area : 1.0;
