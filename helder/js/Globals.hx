@@ -240,12 +240,16 @@ class Globals {
 		globals.set("NaN", Math.NaN);
 		globals.set("Infinity", Math.POSITIVE_INFINITY);
 		var number:JsObject = globals.get("Number");
-		var parseIntFn = native("parseInt", 2, (_, a, _) -> Numbers.parseInteger(Seed.text(arg(a, 0)), arg(a, 1)));
-		var parseFloatFn = native("parseFloat", 1, (_, a, _) -> Numbers.parseDecimalPrefix(Seed.text(arg(a, 0))));
-		globals.set("parseInt", parseIntFn);
-		globals.set("parseFloat", parseFloatFn);
-		number.setOwn("parseInt", parseIntFn, Attr.HIDDEN);
-		number.setOwn("parseFloat", parseFloatFn, Attr.HIDDEN);
+		Named.only("parseInt", {
+			var parseIntFn = native("parseInt", 2, (_, a, _) -> Numbers.parseInteger(Seed.text(arg(a, 0)), arg(a, 1)));
+			globals.set("parseInt", parseIntFn);
+			number.setOwn("parseInt", parseIntFn, Attr.HIDDEN);
+		});
+		Named.only("parseFloat", {
+			var parseFloatFn = native("parseFloat", 1, (_, a, _) -> Numbers.parseDecimalPrefix(Seed.text(arg(a, 0))));
+			globals.set("parseFloat", parseFloatFn);
+			number.setOwn("parseFloat", parseFloatFn, Attr.HIDDEN);
+		});
 		globals.set("isNaN", native("isNaN", 1, (_, a, _) -> Math.isNaN(Seed.numeric(arg(a, 0)))));
 		globals.set("isFinite", native("isFinite", 1, (_, a, _) -> Math.isFinite(Seed.numeric(arg(a, 0)))));
 		var math = new JsObject(ObjectProto);
@@ -259,11 +263,11 @@ class Globals {
 		constant(math, "LOG10E", 1 / Math.log(10));
 		constant(math, "SQRT2", Math.sqrt(2));
 		constant(math, "SQRT1_2", Math.sqrt(0.5));
-		for (name in ["abs", "floor", "ceil", "trunc", "round", "sqrt", "cbrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "expm1", "log", "log1p", "log2", "log10", "sign", "fround", "f16round", "clz32", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh"])
-			fixed(math, name, 1, (_, a0:Dynamic, _, _) -> Numbers.math(name, Seed.numeric(a0), 0));
-		for (name in ["pow", "atan2", "imul"]) fixed(math, name, 2, (_, a0:Dynamic, a1:Dynamic, _) -> name == "imul" ? toInt32(a0) * toInt32(a1) : Numbers.math(name, Seed.numeric(a0), Seed.numeric(a1)));
-		fixed(math, "random", 0, (_, _, _, _) -> Math.random());
-		for (name in ["min", "max", "hypot"]) method(math, name, 2, (_, a, _) -> {
+		Named.only(["abs", "floor", "ceil", "trunc", "round", "sqrt", "cbrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "expm1", "log", "log1p", "log2", "log10", "sign", "fround", "f16round", "clz32", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh"], for (name in ["abs", "floor", "ceil", "trunc", "round", "sqrt", "cbrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "expm1", "log", "log1p", "log2", "log10", "sign", "fround", "f16round", "clz32", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh"])
+			fixed(math, name, 1, (_, a0:Dynamic, _, _) -> Numbers.math(name, Seed.numeric(a0), 0)));
+		Named.only(["pow", "atan2", "imul"], for (name in ["pow", "atan2", "imul"]) fixed(math, name, 2, (_, a0:Dynamic, a1:Dynamic, _) -> name == "imul" ? toInt32(a0) * toInt32(a1) : Numbers.math(name, Seed.numeric(a0), Seed.numeric(a1))));
+		Named.only("random", fixed(math, "random", 0, (_, _, _, _) -> Math.random()));
+		Named.only(["min", "max", "hypot"], for (name in ["min", "max", "hypot"]) method(math, name, 2, (_, a, _) -> {
 			var values = [for (v in a) Seed.numeric(v)];
 			if (name == "hypot") {
 				var sum = 0.0;
@@ -282,7 +286,7 @@ class Globals {
 				if (name == "min" ? (n < result || n == 0 && result == 0 && 1 / n < 0) : (n > result || n == 0 && result == 0 && 1 / n > 0)) result = n;
 			}
 			return result;
-		});
+		}));
 		// (frozen: compiled code calls Math's functions itself, so replacing
 		// one is a TypeError rather than a change the code would not see)
 		integrity(math, true);
@@ -308,18 +312,18 @@ class Globals {
 			var rounded = Math.round(ms * 1000.0) / 1000.0;
 			return Seed.numberText(rounded) + " ms";
 		}
-		for (name in ["log", "info", "debug", "error", "warn"]) consoleOp(name, (_, a, _) -> {
+		Named.only(["log", "info", "debug", "error", "warn"], for (name in ["log", "info", "debug", "error", "warn"]) consoleOp(name, (_, a, _) -> {
 			if (Inspect.console != null) Inspect.console(name == "warn" ? "warning" : name, a);
 			writeConsole(Inspect.format(a), name == "error" || name == "warn");
 			return undef();
-		});
-		consoleOp("trace", (_, a, _) -> {
+		}));
+		Named.only("trace", consoleOp("trace", (_, a, _) -> {
 			if (Inspect.console != null) Inspect.console("trace", a);
 			var body = a.length > 0 ? "Trace: " + Inspect.format(a) : "Trace";
 			writeConsole(body, true);
 			return undef();
-		});
-		consoleOp("assert", (_, a, _) -> {
+		}));
+		Named.only("assert", consoleOp("assert", (_, a, _) -> {
 			if (a.length > 0 && Seed.truth(a[0])) return undef();
 			var data:Array<Dynamic> = a.length > 1 ? a.slice(1) : [];
 			var message = "Assertion failed";
@@ -333,29 +337,29 @@ class Globals {
 			if (Inspect.console != null) Inspect.console("assert", data);
 			writeConsole(Inspect.format(data), true);
 			return undef();
-		});
-		consoleOp("clear", (_, _, _) -> {
+		}));
+		Named.only("clear", consoleOp("clear", (_, _, _) -> {
 			groupDepth = 0;
 			if (Inspect.console != null) Inspect.console("clear", []);
 			return undef();
-		});
-		consoleOp("dir", (_, a, _) -> {
+		}));
+		Named.only("dir", consoleOp("dir", (_, a, _) -> {
 			if (Inspect.console != null) Inspect.console("dir", a);
 			var item = a.length > 0 ? a[0] : undef();
 			writeConsole(try Inspect.inspect(item, 2, false) catch (_:Dynamic) "[Object]", false);
 			return undef();
-		});
-		consoleOp("dirxml", (_, a, _) -> {
+		}));
+		Named.only("dirxml", consoleOp("dirxml", (_, a, _) -> {
 			if (Inspect.console != null) Inspect.console("dirxml", a);
 			writeConsole(Inspect.format(a), false);
 			return undef();
-		});
-		consoleOp("table", (_, a, _) -> {
+		}));
+		Named.only("table", consoleOp("table", (_, a, _) -> {
 			if (Inspect.console != null) Inspect.console("table", a);
 			writeConsole(Inspect.formatTable(arg(a, 0), arg(a, 1)), false);
 			return undef();
-		});
-		consoleOp("count", (_, a, _) -> {
+		}));
+		Named.only("count", consoleOp("count", (_, a, _) -> {
 			var label = labelOf(a);
 			var n = (counts.exists(label) ? counts.get(label) : 0) + 1;
 			counts.set(label, n);
@@ -363,8 +367,8 @@ class Globals {
 			if (Inspect.console != null) Inspect.console("count", [msg]);
 			writeConsole(msg, false);
 			return undef();
-		});
-		consoleOp("countReset", (_, a, _) -> {
+		}));
+		Named.only("countReset", consoleOp("countReset", (_, a, _) -> {
 			var label = labelOf(a);
 			if (counts.exists(label)) {
 				counts.remove(label);
@@ -374,25 +378,25 @@ class Globals {
 				writeConsole(msg, true);
 			}
 			return undef();
-		});
-		consoleOp("group", (_, a, _) -> {
+		}));
+		Named.only("group", consoleOp("group", (_, a, _) -> {
 			if (Inspect.console != null) Inspect.console("startGroup", a);
 			if (a.length > 0) writeConsole(Inspect.format(a), false);
 			groupDepth++;
 			return undef();
-		});
-		consoleOp("groupCollapsed", (_, a, _) -> {
+		}));
+		Named.only("groupCollapsed", consoleOp("groupCollapsed", (_, a, _) -> {
 			if (Inspect.console != null) Inspect.console("startGroupCollapsed", a);
 			if (a.length > 0) writeConsole(Inspect.format(a), false);
 			groupDepth++;
 			return undef();
-		});
-		consoleOp("groupEnd", (_, _, _) -> {
+		}));
+		Named.only("groupEnd", consoleOp("groupEnd", (_, _, _) -> {
 			if (groupDepth > 0) groupDepth--;
 			if (Inspect.console != null) Inspect.console("endGroup", []);
 			return undef();
-		});
-		consoleOp("time", (_, a, _) -> {
+		}));
+		Named.only("time", consoleOp("time", (_, a, _) -> {
 			var label = labelOf(a);
 			if (timers.exists(label)) {
 				var msg = 'Timer \'$label\' already exists';
@@ -402,8 +406,8 @@ class Globals {
 				timers.set(label, Sys.time() * 1000.0);
 			}
 			return undef();
-		});
-		consoleOp("timeLog", (_, a, _) -> {
+		}));
+		Named.only("timeLog", consoleOp("timeLog", (_, a, _) -> {
 			var label = labelOf(a);
 			if (!timers.exists(label)) {
 				var msg = 'Timer \'$label\' does not exist';
@@ -417,8 +421,8 @@ class Globals {
 				writeConsole(Inspect.format(args), false);
 			}
 			return undef();
-		});
-		consoleOp("timeEnd", (_, a, _) -> {
+		}));
+		Named.only("timeEnd", consoleOp("timeEnd", (_, a, _) -> {
 			var label = labelOf(a);
 			if (!timers.exists(label)) {
 				var msg = 'Timer \'$label\' does not exist';
@@ -432,19 +436,19 @@ class Globals {
 				writeConsole(msg, false);
 			}
 			return undef();
-		});
+		}));
 		// Test262 harness (assert.js, sta.js, compareArray.js)
 		var assert = native("assert", 2, (_, a, _) -> {
 			if (arg(a, 0) != true) error("Test262Error", arg(a, 1) == undef() ? "Expected true but got " + Seed.text(arg(a, 0)) : Seed.text(arg(a, 1)));
 			return undef();});
 		globals.set("assert", assert);
-		fixed(assert, "sameValue", 2, (_, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
+		Named.only("sameValue", fixed(assert, "sameValue", 2, (_, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
 			if (!sameValue(a0, a1)) error("Test262Error", (a2 == undef() ? "" : Seed.text(a2) + " ") + "Expected SameValue(" + Inspect.format([a0]) + ", " + Inspect.format([a1]) + ") to be true");
-			return undef();});
-		fixed(assert, "notSameValue", 2, (_, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
+			return undef();}));
+		Named.only("notSameValue", fixed(assert, "notSameValue", 2, (_, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
 			if (sameValue(a0, a1)) error("Test262Error", (a2 == undef() ? "" : Seed.text(a2) + " ") + "Expected SameValue to be false");
-			return undef();});
-		fixed(assert, "throws", 2, (_, a0:Dynamic, a1:Dynamic, _) -> {
+			return undef();}));
+		Named.only("throws", fixed(assert, "throws", 2, (_, a0:Dynamic, a1:Dynamic, _) -> {
 			var expected = a0;
 			var f = callback(a1);
 			var caught = false;
@@ -454,8 +458,8 @@ class Globals {
 			}
 			if (!caught) error("Test262Error", "Expected a " + Seed.text(get(expected, "name")) + " to be thrown but no exception was thrown at all");
 			return undef();
-		});
-		fixed(assert, "compareArray", 2, (_, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
+		}));
+		Named.only("compareArray", fixed(assert, "compareArray", 2, (_, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
 			var x = a0, y = a1;
 			var same = lengthOf(x) == lengthOf(y);
 			var i:Float = 0;
@@ -465,7 +469,7 @@ class Globals {
 			}
 			if (!same) error("Test262Error", "Actual " + Inspect.format([x]) + " and expected " + Inspect.format([y]) + " should have the same contents. " + (a2 == undef() ? "" : Seed.text(a2)));
 			return undef();
-		});
+		}));
 		globals.set("$EXPECT_ASYNC", native("$EXPECT_ASYNC", 0, (_, _, _) -> {
 			asyncExpected = true;
 			asyncDone = 0;
@@ -477,7 +481,7 @@ class Globals {
 		globals.set("$ERROR", native("$ERROR", 1, (_, a, _) -> error("Test262Error", Seed.text(arg(a, 0)))));
 		globals.set("$DONOTEVALUATE", native("$DONOTEVALUATE", 0, (_, _, _) -> error("Test262Error", "Test262: This statement should not be evaluated.")));
 		var harness = new JsObject(ObjectProto);
-		fixed(harness, "detachArrayBuffer", 1, (_, a0:Dynamic, _, _) -> Buffers.detach(a0));
+		Named.only("detachArrayBuffer", fixed(harness, "detachArrayBuffer", 1, (_, a0:Dynamic, _, _) -> Buffers.detach(a0)));
 		globals.set("$262", harness);
 		var globalObject = new JsObject(ObjectProto);
 		globals.set("globalThis", globalObject);

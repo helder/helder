@@ -26,6 +26,17 @@ class Interop {
 	public static var host:Null<Dynamic->Dynamic> = null;
 	public static var unhost:Null<Dynamic->Dynamic> = null;
 
+	// (untyped values as promises and typed arrays see them, once the program has them:
+	// Builtins.installPromise's, installTypedArrays', a typed crossing's; before, they pass as they are)
+	static var promise:Null<Dynamic->Dynamic> = null;
+	static var typed:Null<Dynamic->Dynamic> = null;
+
+	@:noCompletion public static function usePromises()
+		promise = (v:Dynamic) -> Std.isOfType(v, helder.core.async.Task) ? taskPromise(v) : (Promises.ofAwaitable(v) : Dynamic);
+
+	@:noCompletion public static function useTyped()
+		typed ??= (v:Dynamic) -> Std.isOfType(v, haxe.io.Bytes) ? TypedArrays.ofBytes(v) : (TypedArrays.bytesOf(v) : Dynamic);
+
 	public static function toJs(v:Dynamic):Dynamic {
 		if (v == null) return null;
 		if (Std.isOfType(v, JsObject) || Std.isOfType(v, String) || Std.isOfType(v, Bool)) return v;
@@ -42,13 +53,13 @@ class Interop {
 		if (Std.isOfType(v, Float)) return v;
 		if (Std.isOfType(v, Array)) return Lib.array([for (x in (v : Array<Dynamic>)) toJs(x)]);
 		// (helder's async work, a task, an asset's load: a promise of its answer)
-		if (Std.isOfType(v, helder.core.async.Task)) return taskPromise(v);
+		if (promise != null && Std.isOfType(v, helder.core.async.Task)) return promise(v);
 		// (an exception: what the program threw, or Haxe's as an Error)
 		if (Std.isOfType(v, haxe.ValueException)) return toJs((v : haxe.ValueException).value);
 		if (Std.isOfType(v, haxe.Exception)) return Builtins.makeError("Error", (v : haxe.Exception).message);
-		if (Std.isOfType(v, helder.core.graph.Awaitable)) return Promises.ofAwaitable(v);
+		if (promise != null && Std.isOfType(v, helder.core.graph.Awaitable)) return promise(v);
 		// (helder's bytes: a Uint8Array sharing them)
-		if (Std.isOfType(v, haxe.io.Bytes)) return TypedArrays.ofBytes(v);
+		if (typed != null && Std.isOfType(v, haxe.io.Bytes)) return typed(v);
 		// (helder.engine.dom's objects: their script objects, once the DOM is installed)
 		if (host != null) {
 			var w = host(v);
@@ -82,7 +93,7 @@ class Interop {
 		if (Std.isOfType(v, JsFunction) && (v : JsFunction).haxe != null) return (v : JsFunction).haxe;
 		if (Std.isOfType(v, JsArray)) return [for (x in (v : JsArray).elements()) x == Lib.hole ? null : toHaxe(x)];
 		// (a typed array, a DataView, an ArrayBuffer: its bytes, shared when it views all its buffer's)
-		if (Std.isOfType(v, TypedArrays.JsTypedArray) || Std.isOfType(v, JsBuffer) || Std.isOfType(v, JsDataView)) return TypedArrays.bytesOf(v);
+		if (typed != null && (Std.isOfType(v, TypedArrays.JsTypedArray) || Std.isOfType(v, JsBuffer) || Std.isOfType(v, JsDataView))) return typed(v);
 		if (Std.isOfType(v, JsFunction)) {
 			var f = v;
 			return Reflect.makeVarArgs(args -> toHaxe(call(f, [for (a in args) toJs(a)])));
@@ -108,6 +119,7 @@ class Interop {
 	// a typed array's, a DataView's or an ArrayBuffer's bytes, as Haxe's
 	// Bytes takes them (shared when the view is all its buffer: TypedArrays.bytesOf)
 	public static function bytes(v:Dynamic, where:String):haxe.io.Bytes {
+		useTyped();
 		if (v == null || v == Seed.undefinedValue) return null;
 		var b = TypedArrays.bytesOf(v);
 		if (b == null) Seed.diverge("a typed array, a DataView or an ArrayBuffer", v, where);
@@ -116,6 +128,7 @@ class Interop {
 
 	// Haxe's Bytes as a typed array of kind sharing them
 	public static function bytesToJs(v:Dynamic, kind:String):Dynamic {
+		useTyped();
 		if (v == null) return null;
 		return TypedArrays.ofBytes(v, kind == "Uint8ClampedArray" ? TypedArrays.UINT8C : kind == "Int8Array" ? TypedArrays.INT8 : TypedArrays.UINT8);
 	}

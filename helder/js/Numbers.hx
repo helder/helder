@@ -17,15 +17,15 @@ class Numbers {
 			if (r < 2 || r > 36) return error("RangeError", "toString() radix must be between 2 and 36");
 			return r == 10 ? Seed.numberText(x) : radixText(x, Std.int(r));
 		});
-		method("toLocaleString", 0, (x, _) -> Seed.numberText(x));
-		method("toFixed", 1, (x, digits) -> {
+		Named.only("toLocaleString", method("toLocaleString", 0, (x, _) -> Seed.numberText(x)));
+		Named.only("toFixed", method("toFixed", 1, (x, digits) -> {
 			var f = toIntegerOrInfinity(digits);
 			if (f < 0 || f > 100) return error("RangeError", "toFixed() digits argument must be between 0 and 100");
 			if (Math.isNaN(x)) return "NaN";
 			if (Math.abs(x) >= 1e21 || !Math.isFinite(x)) return Seed.numberText(x);
 			return (x < 0 ? "-" : "") + fixed(Math.abs(x), Std.int(f));
-		});
-		method("toExponential", 1, (x, digits) -> {
+		}));
+		Named.only("toExponential", method("toExponential", 1, (x, digits) -> {
 			var f = toIntegerOrInfinity(digits);
 			if (!Math.isFinite(x)) return Seed.numberText(x);
 			if (f < 0 || f > 100) return error("RangeError", "toExponential() argument must be between 0 and 100");
@@ -34,8 +34,8 @@ class Numbers {
 			var d = digits == undef() ? shortest(x) : rounded(x, Std.int(f) + 1);
 			var m = d.digits.length > 1 ? d.digits.charAt(0) + "." + d.digits.substr(1) : d.digits;
 			return sign + m + "e" + (d.exponent >= 0 ? "+" : "-") + Std.string(Std.int(Math.abs(d.exponent)));
-		});
-		method("toPrecision", 1, (x, precision) -> {
+		}));
+		Named.only("toPrecision", method("toPrecision", 1, (x, precision) -> {
 			if (precision == undef()) return Seed.numberText(x);
 			var p = toIntegerOrInfinity(precision);
 			if (!Math.isFinite(x)) return Seed.numberText(x);
@@ -50,7 +50,7 @@ class Numbers {
 			}
 			if (e >= 0) return sign + (e + 1 >= d.digits.length ? d.digits : d.digits.substr(0, e + 1) + "." + d.digits.substr(e + 1));
 			return sign + "0." + StringTools.lpad("", "0", -e - 1) + d.digits;
-		});
+		}));
 	}
 
 	// Exact decimal expansion of a finite x >= 0: value = digits × 10^power.

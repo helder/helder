@@ -100,7 +100,7 @@ class Collections {
 	}
 
 	static function setupCollections():Void {
-		for (isSet in [false, true]) {
+		Named.only(["Map", "Set"], for (isSet in [false, true]) {
 			var p = isSet ? SetProto : MapProto;
 			var name = isSet ? "Set" : "Map";
 			var c = constructor(name, 0, p, (_, a, nt) -> {
@@ -119,21 +119,21 @@ class Collections {
 				return m;
 			});
 			getter(c, "\x00@@species", t -> t);
-			fixed(p, "get", 1, (t, a0:Dynamic, _, _) -> {
+			Named.only("get", fixed(p, "get", 1, (t, a0:Dynamic, _, _) -> {
 				var m = thisMap(t, isSet, "get");
 				var i = mapIndex(m, a0);
-				return i < 0 ? undef() : m.values[i];});
-			fixed(p, "has", 1, (t, a0:Dynamic, _, _) -> mapIndex(thisMap(t, isSet, "has"), a0) >= 0);
+				return i < 0 ? undef() : m.values[i];}));
+			Named.only("has", fixed(p, "has", 1, (t, a0:Dynamic, _, _) -> mapIndex(thisMap(t, isSet, "has"), a0) >= 0));
 			if (isSet) fixed(p, "add", 1, (t, a0:Dynamic, _, _) -> mapPut(thisMap(t, true, "add"), a0, a0));
-			else fixed(p, "set", 2, (t, a0:Dynamic, a1:Dynamic, _) -> mapPut(thisMap(t, false, "set"), a0, a1));
-			fixed(p, "delete", 1, (t, a0:Dynamic, _, _) -> mapDelete(thisMap(t, isSet, "delete"), a0));
-			fixed(p, "clear", 0, (t, _, _, _) -> {
+			else Named.only("set", fixed(p, "set", 2, (t, a0:Dynamic, a1:Dynamic, _) -> mapPut(thisMap(t, false, "set"), a0, a1)));
+			Named.only("delete", fixed(p, "delete", 1, (t, a0:Dynamic, _, _) -> mapDelete(thisMap(t, isSet, "delete"), a0)));
+			Named.only("clear", fixed(p, "clear", 0, (t, _, _, _) -> {
 				var m = thisMap(t, isSet, "clear");
 				for (i in 0...m.active.length) m.active[i] = false;
 				m.count = 0;
 				MapIndex.clear(m);
-				return undef();});
-			fixed(p, "forEach", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
+				return undef();}));
+			Named.only("forEach", fixed(p, "forEach", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
 				var m = thisMap(t, isSet, "forEach");
 				var f = callback(a0);
 				var i = 0;
@@ -141,40 +141,40 @@ class Collections {
 					if (m.active[i]) call3(f, a1, m.values[i], m.keys[i], m);
 					i++;
 				}
-				return undef();});
+				return undef();}));
 			getter(p, "size", t -> {
 				return thisMap(t, isSet, "size").count;});
 			var iteratorProto = isSet ? SetIteratorProto : MapIteratorProto;
-			fixed(p, "keys", 0, (t, _, _, _) -> new JsIterator(iteratorProto, thisMap(t, isSet, "keys"), isSet ? "values" : "keys"));
-			fixed(p, "entries", 0, (t, _, _, _) -> new JsIterator(iteratorProto, thisMap(t, isSet, "entries"), "entries"));
+			Named.only("keys", fixed(p, "keys", 0, (t, _, _, _) -> new JsIterator(iteratorProto, thisMap(t, isSet, "keys"), isSet ? "values" : "keys")));
+			Named.only("entries", fixed(p, "entries", 0, (t, _, _, _) -> new JsIterator(iteratorProto, thisMap(t, isSet, "entries"), "entries")));
 			var values = native("values", 0, (t, _, _) -> new JsIterator(iteratorProto, thisMap(t, isSet, "values"), "values"));
 			p.setOwn("values", values, Attr.HIDDEN);
 			if (isSet) p.setOwn("keys", values, Attr.HIDDEN);
 			p.setOwn(Symbols.iterator, isSet ? values : p.getOwn("entries"), Attr.HIDDEN);
 			p.setOwn(Symbols.toStringTag, name, Attr.HIDDEN | Attr.READONLY);
 			if (!isSet) fixed(c, "groupBy", 2, (_, a0:Dynamic, a1:Dynamic, _) -> groupBy(a0, a1, true));
-		}
+		});
 		// (weak collections hold their keys strongly)
-		for (name in ["WeakMap", "WeakSet"]) {
+		Named.only(["WeakMap", "WeakSet"], for (name in ["WeakMap", "WeakSet"]) {
 			var isSet = name == "WeakSet";
 			var p = new JsObject(ObjectProto);
 			function key(k:Dynamic):Dynamic {
 				if (!isObject(k) && !Std.isOfType(k, Symbols.JsSymbol)) error("TypeError", "Invalid value used " + (isSet ? "in weak set" : "as weak map key"));
 				return k;
 			}
-			fixed(p, "has", 1, (t, a0:Dynamic, _, _) -> {
+			Named.only("has", fixed(p, "has", 1, (t, a0:Dynamic, _, _) -> {
 				var m = thisMap(t, isSet, "has", true);
-				return isObject(a0) && mapIndex(m, a0) >= 0;});
-			fixed(p, "delete", 1, (t, a0:Dynamic, _, _) -> {
+				return isObject(a0) && mapIndex(m, a0) >= 0;}));
+			Named.only("delete", fixed(p, "delete", 1, (t, a0:Dynamic, _, _) -> {
 				var m = thisMap(t, isSet, "delete", true);
-				return isObject(a0) && mapDelete(m, a0);});
+				return isObject(a0) && mapDelete(m, a0);}));
 			if (isSet) fixed(p, "add", 1, (t, a0:Dynamic, _, _) -> mapPut(thisMap(t, true, "add", true), key(a0), a0));
 			else {
-				fixed(p, "get", 1, (t, a0:Dynamic, _, _) -> {
+				Named.only("get", fixed(p, "get", 1, (t, a0:Dynamic, _, _) -> {
 					var m = thisMap(t, false, "get", true);
 					var i = isObject(a0) ? mapIndex(m, a0) : -1;
-					return i < 0 ? undef() : m.values[i];});
-				fixed(p, "set", 2, (t, a0:Dynamic, a1:Dynamic, _) -> mapPut(thisMap(t, false, "set", true), key(a0), a1));
+					return i < 0 ? undef() : m.values[i];}));
+				Named.only("set", fixed(p, "set", 2, (t, a0:Dynamic, a1:Dynamic, _) -> mapPut(thisMap(t, false, "set", true), key(a0), a1)));
 			}
 			p.setOwn(Symbols.toStringTag, name, Attr.HIDDEN | Attr.READONLY);
 			constructor(name, 0, p, (_, a, nt) -> {
@@ -184,7 +184,7 @@ class Collections {
 				for (v in (arg(a, 0) == undef() || arg(a, 0) == null ? [] : toList(arg(a, 0)))) if (isSet) mapPut(m, key(v), v); else mapPut(m, key(get(v, 0)), get(v, 1));
 				return m;
 			});
-		}
+		});
 	}
 }
 

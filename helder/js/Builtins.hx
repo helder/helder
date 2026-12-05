@@ -228,12 +228,14 @@ class Builtins {
 
 	public static function installBuffers() if (once("buffers")) {
 		Buffers.setup();
+		Interop.useTyped();
 		freeze();
 		publish();
 	}
 
 	public static function installTypedArrays() if (once("typed arrays")) {
 		TypedArrays.install();
+		Interop.useTyped();
 		freeze();
 		publish();
 	}
@@ -252,6 +254,7 @@ class Builtins {
 
 	public static function installPromise() if (once("Promise")) {
 		Promises.setup();
+		Interop.usePromises();
 		freeze();
 		publish();
 	}
@@ -547,9 +550,9 @@ class Builtins {
 		poison.setOwn("length", 0, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 		poison.extensible = false;
 		for (name in ["caller", "arguments"]) p.setOwn(name, new Accessor(poison, poison), Attr.HIDDEN);
-		method(p, "call", 1, (t, a, _) -> call(t, arg(a, 0), a.slice(1)));
-		fixed(p, "apply", 2, (t, a0:Dynamic, a1:Dynamic, _) -> call(t, a0, a1 == null || a1 == undef() ? [] : arrayLikeList(a1)));
-		method(p, "bind", 1, (t, a, _) -> {
+		Named.only("call", method(p, "call", 1, (t, a, _) -> call(t, arg(a, 0), a.slice(1))));
+		Named.only("apply", fixed(p, "apply", 2, (t, a0:Dynamic, a1:Dynamic, _) -> call(t, a0, a1 == null || a1 == undef() ? [] : arrayLikeList(a1))));
+		Named.only("bind", method(p, "bind", 1, (t, a, _) -> {
 			var target:JsFunction = callback(t);
 			var self = arg(a, 0);
 			var bound = a.slice(1);
@@ -557,7 +560,7 @@ class Builtins {
 			f = native("bound " + target.name, Std.int(Math.max(0, (target.rest ? target.arity - 1 : target.arity) - bound.length)), (_, more, nt) -> nt == undef() ? call(target, self, bound.concat(more)) : construct(target, bound.concat(more), nt == f ? target : nt), isConstructor(target));
 			f.setOwn(boundTarget, target, Attr.HIDDEN);
 			return f;
-		});
+		}));
 		fixed(p, "toString", 0, (t, _, _, _) -> {
 			if (!Std.isOfType(t, JsFunction)) error("TypeError", "Function.prototype.toString requires that 'this' be a Function");
 			var f:JsFunction = cast t;
@@ -589,14 +592,14 @@ class Builtins {
 			var o = wrap(v);
 			o.proto = protoFrom(nt, NumberProto);
 			return o;});
-		fixed(c, "isNaN", 1, (_, a0:Dynamic, _, _) -> isNumber(a0) && Math.isNaN(a0));
-		fixed(c, "isFinite", 1, (_, a0:Dynamic, _, _) -> isNumber(a0) && Math.isFinite(a0));
-		fixed(c, "isInteger", 1, (_, a0:Dynamic, _, _) -> {
+		Named.only("isNaN", fixed(c, "isNaN", 1, (_, a0:Dynamic, _, _) -> isNumber(a0) && Math.isNaN(a0)));
+		Named.only("isFinite", fixed(c, "isFinite", 1, (_, a0:Dynamic, _, _) -> isNumber(a0) && Math.isFinite(a0)));
+		Named.only("isInteger", fixed(c, "isInteger", 1, (_, a0:Dynamic, _, _) -> {
 			var v = a0;
-			return isNumber(v) && Math.isFinite(v) && Math.ffloor(v) == v;});
-		fixed(c, "isSafeInteger", 1, (_, a0:Dynamic, _, _) -> {
+			return isNumber(v) && Math.isFinite(v) && Math.ffloor(v) == v;}));
+		Named.only("isSafeInteger", fixed(c, "isSafeInteger", 1, (_, a0:Dynamic, _, _) -> {
 			var v = a0;
-			return isNumber(v) && Math.isFinite(v) && Math.ffloor(v) == v && Math.abs(v) <= 9007199254740991.0;});
+			return isNumber(v) && Math.isFinite(v) && Math.ffloor(v) == v && Math.abs(v) <= 9007199254740991.0;}));
 		constant(c, "NaN", Math.NaN);
 		constant(c, "POSITIVE_INFINITY", Math.POSITIVE_INFINITY);
 		constant(c, "NEGATIVE_INFINITY", Math.NEGATIVE_INFINITY);
@@ -627,12 +630,12 @@ class Builtins {
 			if (nt != undef()) error("TypeError", "Symbol is not a constructor");
 			return Symbols.create(arg(a, 0) == undef() ? undef() : Seed.text(arg(a, 0)));});
 		for (name in ["iterator", "asyncIterator", "hasInstance", "toPrimitive", "toStringTag", "isConcatSpreadable", "match", "matchAll", "replace", "search", "split", "species", "unscopables", "dispose", "asyncDispose"]) constant(c, name, Symbols.wellKnown(name));
-		fixed(c, "for", 1, (_, a0:Dynamic, _, _) -> Symbols.symbolFor(Seed.text(a0)));
-		fixed(c, "keyFor", 1, (_, a0:Dynamic, _, _) -> {
+		Named.only("for", fixed(c, "for", 1, (_, a0:Dynamic, _, _) -> Symbols.symbolFor(Seed.text(a0))));
+		Named.only("keyFor", fixed(c, "keyFor", 1, (_, a0:Dynamic, _, _) -> {
 			var s = a0;
 			if (!Std.isOfType(s, Symbols.JsSymbol)) error("TypeError", Seed.text(s) + " is not a symbol");
 			for (k => v in Symbols.registry) if (v == s) return k;
-			return undef();});
+			return undef();}));
 		fixed(p, "toString", 0, (t, _, _, _) -> Symbols.text(primitive(t, "symbol")));
 		fixed(p, "valueOf", 0, (t, _, _, _) -> primitive(t, "symbol"));
 		getter(p, "description", t -> (primitive(t, "symbol") : Symbols.JsSymbol).description);
@@ -675,14 +678,14 @@ class Builtins {
 			});
 			if (name == "Error") {
 				base = c;
-				fixed(c, "isError", 1, (_, a0:Dynamic, _, _) -> Std.isOfType(a0, JsError));
+				Named.only("isError", fixed(c, "isError", 1, (_, a0:Dynamic, _, _) -> Std.isOfType(a0, JsError)));
 				c.setOwn("stackTraceLimit", (Frames.MAX : Float), 0);
 				// (constructorOpt, the frames above a function left out, is not: the stack is from here)
-				fixed(c, "captureStackTrace", 1, (_, a0:Dynamic, _, _) -> {
+				Named.only("captureStackTrace", fixed(c, "captureStackTrace", 1, (_, a0:Dynamic, _, _) -> {
 					var o = a0;
 					if (!isObject(o)) error("TypeError", "Invalid argument");
 					put(o, "stack", errorText(o) + Frames.text(Frames.capture(), Frames.site, Async.awaits(), stackTraceLimit(), Frames.script()));
-					return undef();});
+					return undef();}));
 				fixed(p, "toString", 0, (t, _, _, _) -> {
 					if (!isObject(t)) error("TypeError", "Error.prototype.toString called on non-object");
 					return errorText(t);});
@@ -717,7 +720,8 @@ class Builtins {
 			var s = get(e, "stack");
 			return Std.isOfType(s, String) ? s : errorText(e);
 		}
-		return Inspect.inspect(e) + (thrown == null ? "" : Frames.text(thrown, Frames.site, null, stackTraceLimit()));
+		// (inspected as console.log has it where the program has a console; else as a string)
+		return Named.either("console", Inspect.inspect(e), Seed.text(e)) + (thrown == null ? "" : Frames.text(thrown, Frames.site, null, stackTraceLimit()));
 	}
 
 	public static function errorText(t:Dynamic):String {
@@ -732,9 +736,9 @@ class Builtins {
 	static function setupIterators():Void {
 		fixed(IteratorProto, Symbols.iterator, 0, (t, _, _, _) -> t);
 		for (p in [ArrayIteratorProto, MapIteratorProto, SetIteratorProto, StringIteratorProto])
-			fixed(p, "next", 0, (t, _, _, _) -> {
+			Named.only("next", fixed(p, "next", 0, (t, _, _, _) -> {
 				if (!Std.isOfType(t, JsIterator)) error("TypeError", "next method called on incompatible receiver " + Seed.text(t));
-				return iteratorNext(t);});
+				return iteratorNext(t);}));
 		ArrayIteratorProto.setOwn(Symbols.toStringTag, "Array Iterator", Attr.HIDDEN | Attr.READONLY);
 		MapIteratorProto.setOwn(Symbols.toStringTag, "Map Iterator", Attr.HIDDEN | Attr.READONLY);
 		SetIteratorProto.setOwn(Symbols.toStringTag, "Set Iterator", Attr.HIDDEN | Attr.READONLY);

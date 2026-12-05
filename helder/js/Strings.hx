@@ -34,11 +34,11 @@ class Strings {
 			o.proto = protoFrom(nt, StringProto);
 			return o;
 		});
-		method(c, "fromCharCode", 1, (_, a, _) -> {
+		Named.only("fromCharCode", method(c, "fromCharCode", 1, (_, a, _) -> {
 			var out = new StringBuf();
 			for (v in a) out.addChar(toInt32(v) & 65535);
-			return out.toString();});
-		method(c, "fromCodePoint", 1, (_, a, _) -> {
+			return out.toString();}));
+		Named.only("fromCodePoint", method(c, "fromCodePoint", 1, (_, a, _) -> {
 			var out = new StringBuf();
 			for (v in a) {
 				var n = Seed.numeric(v);
@@ -50,8 +50,8 @@ class Strings {
 					out.addChar(0xdc00 + (i & 1023));
 				}
 			}
-			return out.toString();});
-		method(c, "raw", 1, (_, a, _) -> {
+			return out.toString();}));
+		Named.only("raw", method(c, "raw", 1, (_, a, _) -> {
 			var strings = get(arg(a, 0), "raw");
 			var n = lengthOf(strings);
 			var out = new StringBuf();
@@ -61,25 +61,25 @@ class Strings {
 				if (i + 1 < n && i + 1 < a.length) out.add(Seed.text(a[Std.int(i + 1)]));
 				i++;
 			}
-			return out.toString();});
+			return out.toString();}));
 		fixed(p, "toString", 0, (t, _, _, _) -> primitive(t, "string"));
 		fixed(p, "valueOf", 0, (t, _, _, _) -> primitive(t, "string"));
 		// (each method its own function, in String.prototype's order)
 		function m(name:String, arity:Int, fn:(String, Array<Dynamic>) -> Dynamic) method(p, name, arity, (t, a, _) -> fn(thisString(t), a));
 		// (one reading at most three arguments by their places: a fixed entry, Builtins.fixed)
 		function m3(name:String, arity:Int, fn:(String, Dynamic, Dynamic, Dynamic) -> Dynamic) fixed(p, name, arity, (t, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> fn(thisString(t), a0, a1, a2));
-		m3("charAt", 1, (s, a0:Dynamic, _, _) -> {
+		Named.only("charAt", m3("charAt", 1, (s, a0:Dynamic, _, _) -> {
 			var i = toIntegerOrInfinity(a0);
-			return i < 0 || i >= s.length ? "" : s.charAt(Std.int(i));});
-		m3("at", 1, (s, a0:Dynamic, _, _) -> {
+			return i < 0 || i >= s.length ? "" : s.charAt(Std.int(i));}));
+		Named.only("at", m3("at", 1, (s, a0:Dynamic, _, _) -> {
 			var i = toIntegerOrInfinity(a0);
 			if (i < 0) i += s.length;
-			return i < 0 || i >= s.length ? undef() : s.charAt(Std.int(i));});
-		m3("charCodeAt", 1, (s, a0:Dynamic, _, _) -> {
+			return i < 0 || i >= s.length ? undef() : s.charAt(Std.int(i));}));
+		Named.only("charCodeAt", m3("charCodeAt", 1, (s, a0:Dynamic, _, _) -> {
 			var i = toIntegerOrInfinity(a0);
-			return i < 0 || i >= s.length ? Math.NaN : StringTools.fastCodeAt(s, Std.int(i));});
+			return i < 0 || i >= s.length ? Math.NaN : StringTools.fastCodeAt(s, Std.int(i));}));
 		// (Dynamic returns throughout: a lambda returning undefined and an Int is typed Int, undefined read as 0)
-		m3("codePointAt", 1, (s, a0:Dynamic, _, _) -> {
+		Named.only("codePointAt", m3("codePointAt", 1, (s, a0:Dynamic, _, _) -> {
 			var i = toIntegerOrInfinity(a0), n = s.length;
 			if (i < 0 || i >= n) return undef();
 			var c = StringTools.fastCodeAt(s, Std.int(i));
@@ -87,48 +87,48 @@ class Strings {
 				var d = StringTools.fastCodeAt(s, Std.int(i + 1));
 				if (d >= 0xdc00 && d <= 0xdfff) return ((c - 0xd800) * 1024 + (d - 0xdc00) + 65536 : Dynamic);
 			}
-			return (c : Dynamic);});
-		m3("slice", 2, (s, a0:Dynamic, a1:Dynamic, _) -> {
+			return (c : Dynamic);}));
+		Named.only("slice", m3("slice", 2, (s, a0:Dynamic, a1:Dynamic, _) -> {
 			var n = s.length, second = a1;
 			var start = relative(a0, n), end = same(second, undef()) ? n : relative(second, n);
-			return s.substring(Std.int(start), Std.int(Math.max(start, end)));});
-		m3("substring", 2, (s, a0:Dynamic, a1:Dynamic, _) -> {
+			return s.substring(Std.int(start), Std.int(Math.max(start, end)));}));
+		Named.only("substring", m3("substring", 2, (s, a0:Dynamic, a1:Dynamic, _) -> {
 			var n = s.length, second = a1;
 			var start = Math.max(0, Math.min(toIntegerOrInfinity(a0), n)), end = same(second, undef()) ? n : Math.max(0, Math.min(toIntegerOrInfinity(second), n));
-			return s.substring(Std.int(Math.min(start, end)), Std.int(Math.max(start, end)));});
-		m3("substr", 2, (s, a0:Dynamic, a1:Dynamic, _) -> {
+			return s.substring(Std.int(Math.min(start, end)), Std.int(Math.max(start, end)));}));
+		Named.only("substr", m3("substr", 2, (s, a0:Dynamic, a1:Dynamic, _) -> {
 			var n = s.length, second = a1;
 			var start = relative(a0, n);
 			var length = same(second, undef()) ? n - start : Math.min(Math.max(toIntegerOrInfinity(second), 0), n - start);
-			return length <= 0 ? "" : s.substr(Std.int(start), Std.int(length));});
-		m("concat", 1, (s, a) -> {
+			return length <= 0 ? "" : s.substr(Std.int(start), Std.int(length));}));
+		Named.only("concat", m("concat", 1, (s, a) -> {
 			var b = new StringBuf();
 			b.add(s);
 			for (v in a) b.add(Seed.text(v));
-			return b.toString();});
-		m3("indexOf", 1, (s, a0:Dynamic, a1:Dynamic, _) -> s.indexOf(Seed.text(a0), from(s, a1)));
-		m3("includes", 1, (s, a0:Dynamic, a1:Dynamic, _) -> s.indexOf(needle(a0, "includes"), from(s, a1)) >= 0);
-		m3("startsWith", 1, (s, a0:Dynamic, a1:Dynamic, _) -> {
+			return b.toString();}));
+		Named.only("indexOf", m3("indexOf", 1, (s, a0:Dynamic, a1:Dynamic, _) -> s.indexOf(Seed.text(a0), from(s, a1))));
+		Named.only("includes", m3("includes", 1, (s, a0:Dynamic, a1:Dynamic, _) -> s.indexOf(needle(a0, "includes"), from(s, a1)) >= 0));
+		Named.only("startsWith", m3("startsWith", 1, (s, a0:Dynamic, a1:Dynamic, _) -> {
 			var needle = needle(a0, "startsWith");
-			return s.substr(from(s, a1), needle.length) == needle;});
-		m3("lastIndexOf", 1, (s, a0:Dynamic, a1:Dynamic, _) -> {
+			return s.substr(from(s, a1), needle.length) == needle;}));
+		Named.only("lastIndexOf", m3("lastIndexOf", 1, (s, a0:Dynamic, a1:Dynamic, _) -> {
 			var n = s.length, num = Seed.numeric(a1);
 			var pos = Math.isNaN(num) ? n : Std.int(Math.max(0, Math.min(toIntegerOrInfinity(num), n)));
-			return s.lastIndexOf(Seed.text(a0), Std.int(pos));});
-		m3("endsWith", 1, (s, a0:Dynamic, a1:Dynamic, _) -> {
+			return s.lastIndexOf(Seed.text(a0), Std.int(pos));}));
+		Named.only("endsWith", m3("endsWith", 1, (s, a0:Dynamic, a1:Dynamic, _) -> {
 			var needle = needle(a0, "endsWith"), second = a1;
 			var end = same(second, undef()) ? s.length : from(s, second);
-			return end >= needle.length && s.substr(end - needle.length, needle.length) == needle;});
-		m3("toLowerCase", 0, (s, _, _, _) -> s.toLowerCase());
-		m3("toUpperCase", 0, (s, _, _, _) -> s.toUpperCase());
-		m3("toLocaleLowerCase", 0, (s, _, _, _) -> s.toLowerCase());
-		m3("toLocaleUpperCase", 0, (s, _, _, _) -> s.toUpperCase());
-		m3("trim", 0, (s, _, _, _) -> trim(s, true, true));
-		m3("trimStart", 0, (s, _, _, _) -> trim(s, true, false));
-		m3("trimEnd", 0, (s, _, _, _) -> trim(s, false, true));
-		m3("trimLeft", 0, (s, _, _, _) -> trim(s, true, false));
-		m3("trimRight", 0, (s, _, _, _) -> trim(s, false, true));
-		m3("repeat", 1, (s, a0:Dynamic, _, _) -> {
+			return end >= needle.length && s.substr(end - needle.length, needle.length) == needle;}));
+		Named.only("toLowerCase", m3("toLowerCase", 0, (s, _, _, _) -> s.toLowerCase()));
+		Named.only("toUpperCase", m3("toUpperCase", 0, (s, _, _, _) -> s.toUpperCase()));
+		Named.only("toLocaleLowerCase", m3("toLocaleLowerCase", 0, (s, _, _, _) -> s.toLowerCase()));
+		Named.only("toLocaleUpperCase", m3("toLocaleUpperCase", 0, (s, _, _, _) -> s.toUpperCase()));
+		Named.only("trim", m3("trim", 0, (s, _, _, _) -> trim(s, true, true)));
+		Named.only("trimStart", m3("trimStart", 0, (s, _, _, _) -> trim(s, true, false)));
+		Named.only("trimEnd", m3("trimEnd", 0, (s, _, _, _) -> trim(s, false, true)));
+		Named.only("trimLeft", m3("trimLeft", 0, (s, _, _, _) -> trim(s, true, false)));
+		Named.only("trimRight", m3("trimRight", 0, (s, _, _, _) -> trim(s, false, true)));
+		Named.only("repeat", m3("repeat", 1, (s, a0:Dynamic, _, _) -> {
 			var first = a0;
 			var count = toIntegerOrInfinity(first);
 			if (count < 0 || !Math.isFinite(count)) error("RangeError", "Invalid count value: " + Seed.text(first));
@@ -141,23 +141,23 @@ class Strings {
 				b.add(s);
 				i++;
 			}
-			return b.toString();});
-		m3("padStart", 1, (s, a0:Dynamic, a1:Dynamic, _) -> pad(s, a0, a1, true));
-		m3("padEnd", 1, (s, a0:Dynamic, a1:Dynamic, _) -> pad(s, a0, a1, false));
-		m3("split", 2, (s, a0:Dynamic, a1:Dynamic, _) -> split(s, a0, a1));
-		m3("replace", 2, (s, a0:Dynamic, a1:Dynamic, _) -> replace(s, a0, a1, false));
-		m3("replaceAll", 2, (s, a0:Dynamic, a1:Dynamic, _) -> replace(s, a0, a1, true));
-		m3("localeCompare", 1, (s, a0:Dynamic, _, _) -> collate(s, Seed.text(a0)));
-		m3("normalize", 0, (s, a0:Dynamic, _, _) -> {
+			return b.toString();}));
+		Named.only("padStart", m3("padStart", 1, (s, a0:Dynamic, a1:Dynamic, _) -> pad(s, a0, a1, true)));
+		Named.only("padEnd", m3("padEnd", 1, (s, a0:Dynamic, a1:Dynamic, _) -> pad(s, a0, a1, false)));
+		Named.only("split", m3("split", 2, (s, a0:Dynamic, a1:Dynamic, _) -> split(s, a0, a1)));
+		Named.only("replace", m3("replace", 2, (s, a0:Dynamic, a1:Dynamic, _) -> replace(s, a0, a1, false)));
+		Named.only("replaceAll", m3("replaceAll", 2, (s, a0:Dynamic, a1:Dynamic, _) -> replace(s, a0, a1, true)));
+		Named.only("localeCompare", m3("localeCompare", 1, (s, a0:Dynamic, _, _) -> collate(s, Seed.text(a0))));
+		Named.only("normalize", m3("normalize", 0, (s, a0:Dynamic, _, _) -> {
 			var first = a0;
 			var form = same(first, undef()) ? "NFC" : Seed.text(first);
 			if (["NFC", "NFD", "NFKC", "NFKD"].indexOf(form) < 0) return error("RangeError", "Invalid normalization form");
-			return normalizeString(s, form);});
-		m3("isWellFormed", 0, (s, _, _, _) -> wellFormed(s, true));
-		m3("toWellFormed", 0, (s, _, _, _) -> wellFormed(s, false));
-		m3("search", 1, (s, a0:Dynamic, _, _) -> matcher(s, a0, "search"));
-		m3("match", 1, (s, a0:Dynamic, _, _) -> matcher(s, a0, "match"));
-		m3("matchAll", 1, (s, a0:Dynamic, _, _) -> matcher(s, a0, "matchAll"));
+			return normalizeString(s, form);}));
+		Named.only("isWellFormed", m3("isWellFormed", 0, (s, _, _, _) -> wellFormed(s, true)));
+		Named.only("toWellFormed", m3("toWellFormed", 0, (s, _, _, _) -> wellFormed(s, false)));
+		Named.only("search", m3("search", 1, (s, a0:Dynamic, _, _) -> matcher(s, a0, "search")));
+		Named.only("match", m3("match", 1, (s, a0:Dynamic, _, _) -> matcher(s, a0, "match")));
+		Named.only("matchAll", m3("matchAll", 1, (s, a0:Dynamic, _, _) -> matcher(s, a0, "matchAll")));
 		// (read-only: compiled code calls it itself on a string, Seed.stringCharCodeAt)
 		p.setOwn("charCodeAt", p.getOwn("charCodeAt"), Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 		fixed(p, Symbols.iterator, 0, (t, _, _, _) -> new JsIterator(StringIteratorProto, thisString(t), "values"));

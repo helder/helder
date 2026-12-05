@@ -272,10 +272,14 @@ console.log('PASS groups (the report, include, exclude)');
 // a TSX counter links by use: a handler taking no event no DOM, helder/web's re-exports no fetch, a literal style compiled (no cascade)
 {
 fs.writeFileSync(`${dir}/counter.tsx`,'import {signal} from "helder/view";\nimport {UiWindow} from "helder/app";\nimport type {Http} from "helder/web";\nconst count = signal(0);\nUiWindow.run(<div style="display: flex; gap: 12px"><span>{count}</span><button onClick={() => count(c => c + 1)}>+1</button></div>, {title: "Counter"} as {title: string, http?: Http});\n');
-const r=run(compiler,[`${dir}/counter.tsx`,'-o',`${dir}/counter`]);ok(r,'counter.tsx compile');
+const symbols=HOST.startsWith('windows')?[]:['-D','hxmc.symbols'];
+const r=run(compiler,[`${dir}/counter.tsx`,...symbols,'-o',`${dir}/counter`]);ok(r,'counter.tsx compile');
 const said=r.stdout+r.stderr;
 assert.match(said,/helder: script groups: none\n/,'no script groups');
 assert.doesNotMatch(said,/helder: linked: [^\n]*the cascade/,'a literal style links no cascade');
+// (the built-ins' members by the names it spells, helder.js.Named; helder/core/math run only where its values cross)
+if(symbols.length){const nm=run('nm',[`${dir}/counter`]);ok(nm,'nm');
+assert.doesNotMatch(nm.stdout,/helder_js_Inspect_inspect|helder_js_(Promises|Regex)_|ts_Vec4_/,'no console, promises, patterns or math linked');}
 console.log('PASS counter.tsx (linked by use)');
 }
 // eval and fetch link only where a program names them (helder.js.Groups)

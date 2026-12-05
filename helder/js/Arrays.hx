@@ -132,9 +132,9 @@ class Arrays {
 		var unscopables = new JsObject(null);
 		for (name in ["at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values"]) unscopables.setOwn(name, true);
 		p.setOwn("\x00@@unscopables", unscopables, Attr.HIDDEN | Attr.READONLY);
-		fixed(c, "isArray", 1, (_, a0:Dynamic, _, _) -> Exotics.isArray(a0));
-		method(c, "of", 0, (_, a, _) -> array(a.copy()));
-		fixed(c, "from", 1, (_, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
+		Named.only("isArray", fixed(c, "isArray", 1, (_, a0:Dynamic, _, _) -> Exotics.isArray(a0)));
+		Named.only("of", method(c, "of", 0, (_, a, _) -> array(a.copy())));
+		Named.only("from", fixed(c, "from", 1, (_, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
 			var source = a0;
 			var f = a1;
 			var mapped = !same(f, undef());
@@ -143,8 +143,8 @@ class Arrays {
 			var values = getKey(source, Symbols.iterator, source) != undef() ? toList(source) : arrayLikeList(toObject(source));
 			if (mapped) for (i in 0...values.length) values[i] = call2(f, a2, values[i], i);
 			return array(values);
-		});
-		method(p, "push", 1, (t, a, _) -> {
+		}));
+		Named.only("push", method(p, "push", 1, (t, a, _) -> {
 			if (Std.isOfType(t, JsArray)) {
 				var arr:JsArray = cast t;
 				if (arr.nums != null && arr.extensible && arr.lengthWritable && Lambda.foreach(a, isNumber)) {
@@ -163,8 +163,8 @@ class Arrays {
 			for (v in a) setAt(o, n++, v);
 			put(o, "length", n);
 			return n;
-		});
-		fixed(p, "pop", 0, (t, _, _, _) -> {
+		}));
+		Named.only("pop", fixed(p, "pop", 0, (t, _, _, _) -> {
 			if (Std.isOfType(t, JsArray) && (t : JsArray).nums != null && (t : JsArray).nums.length > 0 && (t : JsArray).lengthWritable) {
 				var arr:JsArray = cast t;
 				arr.length--;
@@ -179,8 +179,8 @@ class Arrays {
 			var v = get(o, n - 1);
 			deleteAt(o, n - 1);
 			put(o, "length", n - 1);
-			return v;});
-		fixed(p, "shift", 0, (t, _, _, _) -> {
+			return v;}));
+		Named.only("shift", fixed(p, "shift", 0, (t, _, _, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			if (n == 0) {
@@ -208,8 +208,8 @@ class Arrays {
 			deleteAt(o, n - 1);
 			put(o, "length", n - 1);
 			return v;
-		});
-		method(p, "unshift", 1, (t, a, _) -> {
+		}));
+		Named.only("unshift", method(p, "unshift", 1, (t, a, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			var count = a.length;
@@ -220,14 +220,14 @@ class Arrays {
 			}
 			for (j in 0...count) setAt(o, j, a[j]);
 			put(o, "length", n + count);
-			return n + count;});
-		fixed(p, "join", 1, (t, a0:Dynamic, _, _) -> join(toObject(t), same(a0, undef()) ? "," : Seed.text(a0)));
+			return n + count;}));
+		Named.only("join", fixed(p, "join", 1, (t, a0:Dynamic, _, _) -> join(toObject(t), same(a0, undef()) ? "," : Seed.text(a0))));
 		fixed(p, "toString", 0, (t, _, _, _) -> {
 			var o = toObject(t);
 			var j = get(o, "join");
 			return isCallable(j) ? call(j, o, []) : objectToString(o);});
-		fixed(p, "toLocaleString", 0, (t, _, _, _) -> join(toObject(t), ","));
-		fixed(p, "slice", 2, (t, a0:Dynamic, a1:Dynamic, _) -> {
+		Named.only("toLocaleString", fixed(p, "toLocaleString", 0, (t, _, _, _) -> join(toObject(t), ",")));
+		Named.only("slice", fixed(p, "slice", 2, (t, a0:Dynamic, a1:Dynamic, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			var start = relative(a0, n);
@@ -245,14 +245,14 @@ class Arrays {
 				i++;
 			}
 			out.length = k;
-			return out;});
-		fixed(p, "at", 1, (t, a0:Dynamic, _, _) -> {
+			return out;}));
+		Named.only("at", fixed(p, "at", 1, (t, a0:Dynamic, _, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			var i = toIntegerOrInfinity(a0);
 			if (i < 0) i += n;
-			return i < 0 || i >= n ? undef() : get(o, i);});
-		fixed(p, "indexOf", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
+			return i < 0 || i >= n ? undef() : get(o, i);}));
+		Named.only("indexOf", fixed(p, "indexOf", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			var i = same(a1, undef()) ? 0 : toIntegerOrInfinity(a1);
@@ -262,8 +262,8 @@ class Arrays {
 				if (hasAt(o, i) && Seed.strictEq(get(o, i), x)) return i;
 				i++;
 			}
-			return -1;});
-		method(p, "lastIndexOf", 1, (t, a, _) -> {
+			return -1;}));
+		Named.only("lastIndexOf", method(p, "lastIndexOf", 1, (t, a, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			var i = a.length < 2 ? n - 1 : toIntegerOrInfinity(arg(a, 1));
@@ -273,8 +273,8 @@ class Arrays {
 				if (hasAt(o, i) && Seed.strictEq(get(o, i), x)) return i;
 				i--;
 			}
-			return -1;});
-		fixed(p, "includes", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
+			return -1;}));
+		Named.only("includes", fixed(p, "includes", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			var i = same(a1, undef()) ? 0 : toIntegerOrInfinity(a1);
@@ -284,9 +284,9 @@ class Arrays {
 				if (sameValueZero(get(o, i), x)) return true;
 				i++;
 			}
-			return false;});
+			return false;}));
 		// (each its own function: the loop runs per element)
-		fixed(p, "map", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
+		Named.only("map", fixed(p, "map", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
 			var o = toObject(t), n = lengthOf(o), f = callback(a0), self = a1;
 			var custom = species(o, n), plain = custom == null, out = plain ? resultArray(n) : custom;
 			var i:Float = 0;
@@ -297,8 +297,8 @@ class Arrays {
 				}
 				i++;
 			}
-			return out;});
-		fixed(p, "filter", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
+			return out;}));
+		Named.only("filter", fixed(p, "filter", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
 			var o = toObject(t), n = lengthOf(o), f = callback(a0), self = a1;
 			var custom = species(o, 0), plain = custom == null, out = plain ? resultArray(0) : custom;
 			var i:Float = 0, to:Float = 0;
@@ -309,8 +309,8 @@ class Arrays {
 				}
 				i++;
 			}
-			return out;});
-		fixed(p, "forEach", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
+			return out;}));
+		Named.only("forEach", fixed(p, "forEach", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
 			var o = toObject(t), n = lengthOf(o), f = callback(a0), self = a1;
 			var i:Float = 0;
 			while (i < n) {
@@ -320,14 +320,14 @@ class Arrays {
 				}
 				i++;
 			}
-			return undef();});
-		method(p, "some", 1, (t, a, _) -> test(t, a, true));
-		method(p, "every", 1, (t, a, _) -> test(t, a, false));
-		method(p, "find", 1, (t, a, _) -> find(t, a, false, false));
-		method(p, "findIndex", 1, (t, a, _) -> find(t, a, false, true));
-		method(p, "findLast", 1, (t, a, _) -> find(t, a, true, false));
-		method(p, "findLastIndex", 1, (t, a, _) -> find(t, a, true, true));
-		for (name in ["reduce", "reduceRight"]) method(p, name, 1, (t, a, _) -> {
+			return undef();}));
+		Named.only("some", method(p, "some", 1, (t, a, _) -> test(t, a, true)));
+		Named.only("every", method(p, "every", 1, (t, a, _) -> test(t, a, false)));
+		Named.only("find", method(p, "find", 1, (t, a, _) -> find(t, a, false, false)));
+		Named.only("findIndex", method(p, "findIndex", 1, (t, a, _) -> find(t, a, false, true)));
+		Named.only("findLast", method(p, "findLast", 1, (t, a, _) -> find(t, a, true, false)));
+		Named.only("findLastIndex", method(p, "findLastIndex", 1, (t, a, _) -> find(t, a, true, true)));
+		Named.only(["reduce", "reduceRight"], for (name in ["reduce", "reduceRight"]) method(p, name, 1, (t, a, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			var f = callback(arg(a, 0));
@@ -346,8 +346,8 @@ class Arrays {
 			}
 			if (!ready) error("TypeError", "Reduce of empty array with no initial value");
 			return acc;
-		});
-		fixed(p, "reverse", 0, (t, _, _, _) -> {
+		}));
+		Named.only("reverse", fixed(p, "reverse", 0, (t, _, _, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			var left:Float = 0;
@@ -359,19 +359,19 @@ class Arrays {
 				if (l) setAt(o, right, lv); else deleteAt(o, right);
 				left++;
 			}
-			return o;});
-		fixed(p, "toReversed", 0, (t, _, _, _) -> {
+			return o;}));
+		Named.only("toReversed", fixed(p, "toReversed", 0, (t, _, _, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
-			return array([for (i in 0...Std.int(n)) get(o, n - 1 - i)]);});
-		fixed(p, "fill", 1, (t, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
+			return array([for (i in 0...Std.int(n)) get(o, n - 1 - i)]);}));
+		Named.only("fill", fixed(p, "fill", 1, (t, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			var i = relative(a1, n);
 			var end = same(a2, undef()) ? n : relative(a2, n);
 			while (i < end) setAt(o, i++, a0);
-			return o;});
-		method(p, "concat", 1, (t, a, _) -> {
+			return o;}));
+		Named.only("concat", method(p, "concat", 1, (t, a, _) -> {
 			var o = toObject(t);
 			var custom = species(o, 0), plain = custom == null, out = plain ? resultArray(0) : custom;
 			var to:Float = 0;
@@ -394,13 +394,13 @@ class Arrays {
 			}
 			resultLength(out, plain, to);
 			return out;
-		});
-		fixed(p, "keys", 0, (t, _, _, _) -> new JsIterator(ArrayIteratorProto, toObject(t), "keys"));
-		fixed(p, "entries", 0, (t, _, _, _) -> new JsIterator(ArrayIteratorProto, toObject(t), "entries"));
+		}));
+		Named.only("keys", fixed(p, "keys", 0, (t, _, _, _) -> new JsIterator(ArrayIteratorProto, toObject(t), "keys")));
+		Named.only("entries", fixed(p, "entries", 0, (t, _, _, _) -> new JsIterator(ArrayIteratorProto, toObject(t), "entries")));
 		var values = native("values", 0, (t, _, _) -> new JsIterator(ArrayIteratorProto, toObject(t), "values"));
 		p.setOwn("values", values, Attr.HIDDEN);
 		p.setOwn(Symbols.iterator, values, Attr.HIDDEN);
-		for (name in ["splice", "toSpliced"]) method(p, name, 2, (t, a, _) -> {
+		Named.only(["splice", "toSpliced"], for (name in ["splice", "toSpliced"]) method(p, name, 2, (t, a, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			var start = relative(arg(a, 0), n);
@@ -447,8 +447,8 @@ class Arrays {
 			for (j in 0...inserted.length) setAt(o, start + j, inserted[j]);
 			put(o, "length", n + delta);
 			return removed;
-		});
-		for (name in ["sort", "toSorted"]) fixed(p, name, 1, (t, a0:Dynamic, _, _) -> {
+		}));
+		Named.only(["sort", "toSorted"], for (name in ["sort", "toSorted"]) fixed(p, name, 1, (t, a0:Dynamic, _, _) -> {
 			var cmp = a0;
 			if (!same(cmp, undef())) callback(cmp);
 			var o = toObject(t);
@@ -502,8 +502,8 @@ class Arrays {
 			for (_ in 0...undefineds) setAt(o, k++, undef());
 			while (k < n) deleteAt(o, k++);
 			return o;
-		});
-		fixed(p, "copyWithin", 2, (t, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
+		}));
+		Named.only("copyWithin", fixed(p, "copyWithin", 2, (t, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			var target = relative(a0, n), start = relative(a1, n), end = same(a2, undef()) ? n : relative(a2, n);
@@ -520,8 +520,8 @@ class Arrays {
 				target += direction;
 				count--;
 			}
-			return o;});
-		fixed(p, "flat", 0, (t, a0:Dynamic, _, _) -> {
+			return o;}));
+		Named.only("flat", fixed(p, "flat", 0, (t, a0:Dynamic, _, _) -> {
 			var o = toObject(t), n = lengthOf(o);
 			var depth = same(a0, undef()) ? 1 : Math.max(toIntegerOrInfinity(a0), 0);
 			var custom = species(o, 0), plain = custom == null, out = plain ? resultArray(0) : custom;
@@ -530,8 +530,8 @@ class Arrays {
 				if (hasAt(o, i)) to = flatten(out, plain, to, get(o, i), depth);
 				i++;
 			}
-			return out;});
-		fixed(p, "flatMap", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
+			return out;}));
+		Named.only("flatMap", fixed(p, "flatMap", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
 			var o = toObject(t), n = lengthOf(o), f = callback(a0);
 			var custom = species(o, 0), plain = custom == null, out = plain ? resultArray(0) : custom;
 			var i:Float = 0, to:Float = 0;
@@ -539,14 +539,14 @@ class Arrays {
 				if (hasAt(o, i)) to = flatten(out, plain, to, call3(f, a1, get(o, i), i, o), 1);
 				i++;
 			}
-			return out;});
-		fixed(p, "with", 2, (t, a0:Dynamic, a1:Dynamic, _) -> {
+			return out;}));
+		Named.only("with", fixed(p, "with", 2, (t, a0:Dynamic, a1:Dynamic, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			var i = toIntegerOrInfinity(a0);
 			if (i < 0) i += n;
 			if (i < 0 || i >= n) error("RangeError", "Invalid index : " + Seed.text(a0));
-			return array([for (j in 0...Std.int(n)) j == i ? a1 : get(o, j)]);});
+			return array([for (j in 0...Std.int(n)) j == i ? a1 : get(o, j)]);}));
 	}
 
 	static function join(o:Dynamic, sep:String):String {

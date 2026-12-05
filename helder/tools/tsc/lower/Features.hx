@@ -129,6 +129,36 @@ class Features {
 		};
 	}
 
+	// the names a program spells, for the built-ins' members it installs
+	// (helder.js.Named: -D helder.names); null where its names do not
+	// describe it: every group installed (eval, all), a built-in's members
+	// listed or reflected on
+	public static function names(project:Project, installers:Array<String>):Null<Array<String>> {
+		if (installers.contains("Eval") || installers.contains("All")) return null;
+		var seen = new Map<String, Bool>();
+		for (sf in project.files) {
+			if (StringTools.endsWith(sf.path, ".d.ts")) continue;
+			for (i in 1...sf.count) switch sf.kindAt(i) {
+				case KindIdentifier:
+					var t = sf.node(i).text;
+					if (REFLECTED.contains(t)) return null;
+					seen.set(t, true);
+				case KindStringLiteral | KindNoSubstitutionTemplateLiteral:
+					var t = sf.node(i).text;
+					if (word.match(t)) seen.set(t, true);
+				case _:
+			}
+		}
+		var out = [for (n in seen.keys()) n];
+		out.sort(Reflect.compare);
+		return out;
+	}
+
+	// (what lists or reflects on members: all of them installed)
+	static final REFLECTED = ["getOwnPropertyNames", "getOwnPropertyDescriptor", "getOwnPropertyDescriptors", "Reflect", "Proxy"];
+
+	static final word = ~/^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
 	// the places in a program's own files that install the open world (dom.open), once each:
 	// what Linked warns at when its opener is kept
 	public static function openers(project:Project, helder:Array<String>):Array<{at:String, why:String}> {

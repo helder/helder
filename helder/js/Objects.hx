@@ -19,8 +19,8 @@ class Objects {
 	// Object
 	static function setupObject():Void {
 		var o = ObjectProto;
-		fixed(o, "hasOwnProperty", 1, (t, a0:Dynamic, _, _) -> hasOwnKey(toObject(t), key(a0)));
-		fixed(o, "isPrototypeOf", 1, (t, a0:Dynamic, _, _) -> {
+		Named.only("hasOwnProperty", fixed(o, "hasOwnProperty", 1, (t, a0:Dynamic, _, _) -> hasOwnKey(toObject(t), key(a0))));
+		Named.only("isPrototypeOf", fixed(o, "isPrototypeOf", 1, (t, a0:Dynamic, _, _) -> {
 			var v = a0;
 			if (!isObject(v)) return false;
 			var p = prototypeOf(v);
@@ -28,13 +28,13 @@ class Objects {
 				if (p == t) return true;
 				p = prototypeOf(p);
 			}
-			return false;});
-		fixed(o, "propertyIsEnumerable", 1, (t, a0:Dynamic, _, _) -> {
+			return false;}));
+		Named.only("propertyIsEnumerable", fixed(o, "propertyIsEnumerable", 1, (t, a0:Dynamic, _, _) -> {
 			var obj = toObject(t);
 			var k = key(a0);
-			return hasOwnKey(obj, k) && enumerableOwn(obj, k);});
+			return hasOwnKey(obj, k) && enumerableOwn(obj, k);}));
 		fixed(o, "toString", 0, (t, _, _, _) -> objectToString(t));
-		fixed(o, "toLocaleString", 0, (t, _, _, _) -> callMethod(t, "toString", []));
+		Named.only("toLocaleString", fixed(o, "toLocaleString", 0, (t, _, _, _) -> callMethod(t, "toString", [])));
 		fixed(o, "valueOf", 0, (t, _, _, _) -> toObject(t));
 		o.setOwn("__proto__", new Accessor(native("get __proto__", 0, (t, _, _) -> {
 			return prototypeOf(toObject(t));}), native("set __proto__", 1, (t, a, _) -> {
@@ -43,76 +43,76 @@ class Objects {
 		var c = constructor("Object", 1, o, (t, a, nt) -> {
 			var v = arg(a, 0);
 			return v == null || v == undef() ? new JsObject(ObjectProto) : toObject(v);});
-		fixed(c, "keys", 1, (_, a0:Dynamic, _, _) -> array([for (k in keys(toObject(a0))) k]));
-		fixed(c, "values", 1, (_, a0:Dynamic, _, _) -> {
+		Named.only("keys", fixed(c, "keys", 1, (_, a0:Dynamic, _, _) -> array([for (k in keys(toObject(a0))) k])));
+		Named.only("values", fixed(c, "values", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
-			return array([for (k in keys(o)) get(o, k)]);});
-		fixed(c, "entries", 1, (_, a0:Dynamic, _, _) -> {
+			return array([for (k in keys(o)) get(o, k)]);}));
+		Named.only("entries", fixed(c, "entries", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
-			return array([for (k in keys(o)) array([k, get(o, k)])]);});
-		method(c, "assign", 2, (_, a, _) -> {
+			return array([for (k in keys(o)) array([k, get(o, k)])]);}));
+		Named.only("assign", method(c, "assign", 2, (_, a, _) -> {
 			var target = toObject(arg(a, 0));
 			for (source in a.slice(1)) if (source != null && source != undef()) {
 				var s = toObject(source);
 				for (k in ownPropertyKeys(s)) if (enumerableOwn(s, k)) put(target, k, get(s, k));
 			}
-			return target;});
-		fixed(c, "fromEntries", 1, (_, a0:Dynamic, _, _) -> {
+			return target;}));
+		Named.only("fromEntries", fixed(c, "fromEntries", 1, (_, a0:Dynamic, _, _) -> {
 			var o = new JsObject(ObjectProto);
 			for (entry in toList(a0)) defineOwn(o, key(get(entry, 0)), get(entry, 1));
-			return o;});
-		fixed(c, "hasOwn", 2, (_, a0:Dynamic, a1:Dynamic, _) -> hasOwnKey(toObject(a0), key(a1)));
-		fixed(c, "is", 2, (_, a0:Dynamic, a1:Dynamic, _) -> sameValue(a0, a1));
-		fixed(c, "getPrototypeOf", 1, (_, a0:Dynamic, _, _) -> prototypeOf(toObject(a0)));
-		fixed(c, "setPrototypeOf", 2, (_, a0:Dynamic, a1:Dynamic, _) -> {
+			return o;}));
+		Named.only("hasOwn", fixed(c, "hasOwn", 2, (_, a0:Dynamic, a1:Dynamic, _) -> hasOwnKey(toObject(a0), key(a1))));
+		Named.only("is", fixed(c, "is", 2, (_, a0:Dynamic, a1:Dynamic, _) -> sameValue(a0, a1)));
+		Named.only("getPrototypeOf", fixed(c, "getPrototypeOf", 1, (_, a0:Dynamic, _, _) -> prototypeOf(toObject(a0))));
+		Named.only("setPrototypeOf", fixed(c, "setPrototypeOf", 2, (_, a0:Dynamic, a1:Dynamic, _) -> {
 			var o = a0;
 			var p = a1;
 			if (p != null && !isObject(p)) error("TypeError", "Object prototype may only be an Object or null: " + Seed.text(p));
 			setPrototype(o, p);
-			return o;});
-		fixed(c, "create", 2, (_, a0:Dynamic, a1:Dynamic, _) -> {
+			return o;}));
+		Named.only("create", fixed(c, "create", 2, (_, a0:Dynamic, a1:Dynamic, _) -> {
 			var p = a0;
 			if (p != null && !isObject(p)) error("TypeError", "Object prototype may only be an Object or null: " + Seed.text(p));
 			var o = new JsObject(p);
 			if (a1 != undef()) defineProperties(o, a1);
-			return o;});
-		fixed(c, "defineProperty", 3, (_, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
+			return o;}));
+		Named.only("defineProperty", fixed(c, "defineProperty", 3, (_, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
 			var o = a0;
 			if (!isObject(o)) error("TypeError", "Object.defineProperty called on non-object");
 			defineProperty(o, key(a1), a2);
-			return o;});
-		fixed(c, "defineProperties", 2, (_, a0:Dynamic, a1:Dynamic, _) -> {
+			return o;}));
+		Named.only("defineProperties", fixed(c, "defineProperties", 2, (_, a0:Dynamic, a1:Dynamic, _) -> {
 			var o = a0;
 			if (!isObject(o)) error("TypeError", "Object.defineProperties called on non-object");
 			defineProperties(o, a1);
-			return o;});
-		fixed(c, "getOwnPropertyNames", 1, (_, a0:Dynamic, _, _) -> {
+			return o;}));
+		Named.only("getOwnPropertyNames", fixed(c, "getOwnPropertyNames", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
 			var names:Array<Dynamic> = [for (k in ownPropertyKeys(o)) if (!Symbols.isSymbolKey(k)) k];
-			return array(names);});
-		fixed(c, "getOwnPropertySymbols", 1, (_, a0:Dynamic, _, _) -> {
+			return array(names);}));
+		Named.only("getOwnPropertySymbols", fixed(c, "getOwnPropertySymbols", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
 			var symbols:Array<Dynamic> = [for (k in ownPropertyKeys(o)) if (Symbols.isSymbolKey(k) && Symbols.fromKey(k) != null) Symbols.fromKey(k)];
-			return array(symbols);});
-		fixed(c, "getOwnPropertyDescriptor", 2, (_, a0:Dynamic, a1:Dynamic, _) -> descriptor(toObject(a0), key(a1)));
-		fixed(c, "getOwnPropertyDescriptors", 1, (_, a0:Dynamic, _, _) -> {
+			return array(symbols);}));
+		Named.only("getOwnPropertyDescriptor", fixed(c, "getOwnPropertyDescriptor", 2, (_, a0:Dynamic, a1:Dynamic, _) -> descriptor(toObject(a0), key(a1))));
+		Named.only("getOwnPropertyDescriptors", fixed(c, "getOwnPropertyDescriptors", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
 			var r = new JsObject(ObjectProto);
 			for (k in ownPropertyKeys(o)) r.setOwn(k, descriptor(o, k));
-			return r;});
-		fixed(c, "freeze", 1, (_, a0:Dynamic, _, _) -> {
+			return r;}));
+		Named.only("freeze", fixed(c, "freeze", 1, (_, a0:Dynamic, _, _) -> {
 			integrity(a0, true);
-			return a0;});
-		fixed(c, "seal", 1, (_, a0:Dynamic, _, _) -> {
+			return a0;}));
+		Named.only("seal", fixed(c, "seal", 1, (_, a0:Dynamic, _, _) -> {
 			integrity(a0, false);
-			return a0;});
-		fixed(c, "preventExtensions", 1, (_, a0:Dynamic, _, _) -> {
+			return a0;}));
+		Named.only("preventExtensions", fixed(c, "preventExtensions", 1, (_, a0:Dynamic, _, _) -> {
 			if (isObject(a0) && !Exotics.preventExtensions(a0)) error("TypeError", "'preventExtensions' on proxy: trap returned falsish");
-			return a0;});
-		fixed(c, "isFrozen", 1, (_, a0:Dynamic, _, _) -> testIntegrity(a0, true));
-		fixed(c, "isSealed", 1, (_, a0:Dynamic, _, _) -> testIntegrity(a0, false));
-		fixed(c, "isExtensible", 1, (_, a0:Dynamic, _, _) -> isObject(a0) && Exotics.isExtensible(a0));
-		fixed(c, "groupBy", 2, (_, a0:Dynamic, a1:Dynamic, _) -> groupBy(a0, a1, false));
+			return a0;}));
+		Named.only("isFrozen", fixed(c, "isFrozen", 1, (_, a0:Dynamic, _, _) -> testIntegrity(a0, true)));
+		Named.only("isSealed", fixed(c, "isSealed", 1, (_, a0:Dynamic, _, _) -> testIntegrity(a0, false)));
+		Named.only("isExtensible", fixed(c, "isExtensible", 1, (_, a0:Dynamic, _, _) -> isObject(a0) && Exotics.isExtensible(a0)));
+		Named.only("groupBy", fixed(c, "groupBy", 2, (_, a0:Dynamic, a1:Dynamic, _) -> groupBy(a0, a1, false)));
 	}
 
 	// GroupBy consumes one iterator value per callback and caches the next method.
