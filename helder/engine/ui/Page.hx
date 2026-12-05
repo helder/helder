@@ -437,6 +437,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		moved.set(this, Page.now());
 		recomposite = true;
 		scrolledAt = Page.now();
+		document.dispatchEvent(new helder.engine.dom.Event("scroll", {bubbles: true}));
 		requestFrame();
 	}
 
@@ -1164,10 +1165,12 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		}
 		var s = view.order == null ? null : view.scrollerAt(x + scrollX, y + scrollY, deltaX, deltaY);
 		if (s != null) {
+			var sdx = s.box.style.scrollsOn(true) ? deltaX : 0.0;
+			var sdy = s.box.style.scrollsOn(false) ? deltaY : 0.0;
 			var key = helder.engine.ui.box.Box.scrollKey(s.box), g = glideOf(key);
-			if (eased) g.by(s.x, s.y, deltaX, deltaY, s.maxX, s.maxY) else {
+			if (eased) g.by(s.x, s.y, sdx, sdy, s.maxX, s.maxY) else {
 				g.stop();
-				scrolled(key, Math.max(0, Math.min(s.x + deltaX, s.maxX)), Math.max(0, Math.min(s.y + deltaY, s.maxY)));
+				scrolled(key, Math.max(0, Math.min(s.x + sdx, s.maxX)), Math.max(0, Math.min(s.y + sdy, s.maxY)));
 			}
 			return;
 		}
@@ -1334,6 +1337,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		moved.set(this, Page.now());
 		recomposite = true;
 		scrolledAt = Page.now();
+		document.dispatchEvent(new helder.engine.dom.Event("scroll", {bubbles: true}));
 		requestFrame();
 	}
 

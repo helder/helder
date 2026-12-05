@@ -522,7 +522,7 @@ class ContentProcess {
 						cmd.phase ?? 0,
 						cmd.momentum ?? 0
 					);
-					if (ps.page.needsFrame) wake();
+					if (ps.page.needsFrame || Clock.active) wake();
 				}
 			case "kdown":
 				var ps = pages.get(cmd.pid ?? 0);

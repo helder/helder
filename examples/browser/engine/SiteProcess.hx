@@ -46,7 +46,7 @@ class SiteProcess {
 	final pages = new Map<Int, PageCallbacks>();
 	final frameDir:String;
 	final reportsDir:String;
-	final writeQueue:Array<Bytes> = [];
+	final writeQueue:Array<{msg:Null<Dynamic>, bytes:Null<Bytes>}> = [];
 	final recentErrors:Array<String> = [];
 	final recentStderr:Array<String> = [];
 
@@ -102,27 +102,64 @@ class SiteProcess {
 
 	public function send(msg:Dynamic) {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
-		sendBytes(Bytes.ofString(Protocol.encode(msg)));
+		if (proc == null || dead || destroying) return;
+		var t:String = msg.t;
+		if (writeQueue.length > 0 && (t == "pmove" || t == "resize" || t == "wheel")) {
+			var last = writeQueue[writeQueue.length - 1];
+			if (last.msg != null && last.msg.t == t && last.msg.pid == msg.pid) {
+				if (t == "pmove") {
+					last.msg.x = msg.x;
+					last.msg.y = msg.y;
+					return;
+				} else if (t == "resize") {
+					last.msg.w = msg.w;
+					last.msg.h = msg.h;
+					last.msg.s = msg.s;
+					return;
+				} else if (t == "wheel"
+					&& (last.msg.m ?? 0) == (msg.m ?? 0)
+					&& (last.msg.eased == true) == (msg.eased == true)
+					&& (last.msg.phase ?? 0) == (msg.phase ?? 0)
+					&& (last.msg.momentum ?? 0) == (msg.momentum ?? 0)) {
+					last.msg.x = msg.x;
+					last.msg.y = msg.y;
+					last.msg.dx = (last.msg.dx ?? 0.0) + (msg.dx ?? 0.0);
+					last.msg.dy = (last.msg.dy ?? 0.0) + (msg.dy ?? 0.0);
+					return;
+				}
+			}
+		}
+		writeQueue.push({msg: msg, bytes: null});
+		flushWrites();
 		#end
 	}
 
 	public function sendBinary(msg:Dynamic, body:Null<Bytes>) {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
-		sendBytes(Protocol.encodeBinary(msg, body));
+		if (proc == null || dead || destroying) return;
+		writeQueue.push({msg: null, bytes: Protocol.encodeBinary(msg, body)});
+		flushWrites();
 		#end
 	}
 
-	function sendBytes(bytes:Bytes) {
+	function flushWrites() {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
-		if (proc == null || dead || destroying) return;
-		writeQueue.push(bytes);
-		if (writing) return;
+		if (writing || proc == null || dead || destroying) return;
 		writing = true;
 		var p = proc;
 		Async.launch(_ -> {
 			while (writeQueue.length > 0 && proc == p && !dead && !destroying) {
-				var chunk = writeQueue.shift();
-				try p.stdin.write(chunk, 0, chunk.length) catch (_:Dynamic) {
+				// Batch all currently queued messages into a single pipe write to avoid
+				// per-message coroutine yield latency during 120Hz mouse moves and scrolls.
+				var batch = writeQueue.splice(0, writeQueue.length);
+				var buf = new haxe.io.BytesBuffer();
+				for (item in batch) {
+					var b = item.bytes != null ? item.bytes : Bytes.ofString(Protocol.encode(item.msg));
+					buf.addBytes(b, 0, b.length);
+				}
+				var out = buf.getBytes();
+				if (out.length == 0) continue;
+				try p.stdin.write(out, 0, out.length) catch (_:Dynamic) {
 					writeQueue.resize(0);
 					break;
 				}

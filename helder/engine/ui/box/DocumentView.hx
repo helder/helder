@@ -1634,8 +1634,11 @@ class DocumentView {
 				var id = fragmentOf(b);
 				if (id >= 0) {
 					var r = range(id), o = scrolls.get(Box.scrollKey(b)) ?? [0.0, 0.0];
-					var mx = Math.max(0, r[2] - r[0]), my = Math.max(0, r[3] - r[1]);
-					var sx = Math.max(0, Math.min(o[0] + dx, mx)), sy = Math.max(0, Math.min(o[1] + dy, my));
+					var scrollX = b.style.scrollsOn(true), scrollY = b.style.scrollsOn(false);
+					var mx = scrollX ? Math.max(0, r[2] - r[0]) : 0.0;
+					var my = scrollY ? Math.max(0, r[3] - r[1]) : 0.0;
+					var sx = scrollX ? Math.max(0, Math.min(o[0] + dx, mx)) : o[0];
+					var sy = scrollY ? Math.max(0, Math.min(o[1] + dy, my)) : o[1];
 					if (sx != o[0] || sy != o[1]) return {box: b, x: o[0], y: o[1], maxX: mx, maxY: my};
 				}
 			}
