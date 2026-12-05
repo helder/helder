@@ -45,22 +45,36 @@ class Declarations {
 		Libraries.install();
 		Libraries.allow([for (d in decls) if (StringTools.startsWith(d, Libraries.HX + ".")) d.substr(Libraries.HX.length + 1)]);
 		// (helder's modules whose root this build's class path has: scene's ships later)
-		known = [for (k in known) if (exists(k)) k];
-		var api = Modules.of(known.concat([for (d in decls) if (known.indexOf(d) < 0) d]));
-		typedefs = new Map();
-		// (the typedefs of the modules' packages their declarations name:
-		// printed until no new one turns up; the known modules' too, so that
-		// helder's module's are the same whichever are written, each found
-		// there of a known module's package only)
-		var helder = [for (m in api.modules) if (known.indexOf(m.decl) >= 0) m];
-		var found = -1;
-		while (found != Lambda.count(typedefs)) {
-			found = Lambda.count(typedefs);
-			for (m in api.modules) {
-				owners = decls.indexOf(m.decl) >= 0 ? null : helder;
-				module(api, m);
+		// (a program's own modules: the known modules their declarations name,
+		// and those these name in turn, not all of helder's, typed: a type is
+		// named through its own module's declarations only, so the rest name
+		// nothing they print: the browser example's module made in 0.8 s, not 2.4)
+		var lazy = !Lambda.exists(decls, d -> known.contains(d));
+		if (!lazy) known = [for (k in known) if (exists(k)) k];
+		var used = lazy ? [] : known;
+		var api:Api;
+		while (true) {
+			asked = new Map();
+			api = Modules.of(used.concat([for (d in decls) if (used.indexOf(d) < 0) d]));
+			typedefs = new Map();
+			// (the typedefs of the modules' packages their declarations name:
+			// printed until no new one turns up; the known modules' too, so that
+			// helder's module's are the same whichever are written, each found
+			// there of a known module's package only)
+			var helder = [for (m in api.modules) if (used.indexOf(m.decl) >= 0) m];
+			var found = -1;
+			while (found != Lambda.count(typedefs)) {
+				found = Lambda.count(typedefs);
+				for (m in api.modules) {
+					owners = decls.indexOf(m.decl) >= 0 ? null : helder;
+					module(api, m);
+				}
+				owners = null;
 			}
-			owners = null;
+			if (!lazy) break;
+			var more = [for (k in known) if (used.indexOf(k) < 0 && asked.exists(k) && exists(k)) k];
+			if (more.length == 0) break;
+			used = [for (k in known) if (used.indexOf(k) >= 0 || more.indexOf(k) >= 0) k];
 		}
 		var stale = [];
 		for (m in api.modules) {
@@ -159,6 +173,9 @@ class Declarations {
 	// (the modules a typedef found may be of: null, any)
 	static var owners:Null<Array<ApiModule>> = null;
 
+	// (the declaration classes of the modules of the types the declarations name)
+	static var asked:Map<String, Bool> = new Map();
+
 	static function owner(api:Api, b:BaseType):Null<ApiModule> {
 		var best:Null<ApiModule> = null, length = -1;
 		var pack = b.pack.join(".");
@@ -219,6 +236,7 @@ class Declarations {
 		var where = index(api);
 		var imports = new Map<String, Array<String>>();
 		function declared(b:BaseType):Null<String> {
+			asked.set(Libraries.HX + "." + b.module, true);
 			// (helder.core.math's types: helder/core/math's
 			// classes, the TypeScript program's, by value: lower/Haxe.hx's MATH)
 			var math = MATH.get(b.pack.concat([b.name]).join("."));
