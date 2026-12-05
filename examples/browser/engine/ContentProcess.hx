@@ -984,6 +984,7 @@ class ContentProcess {
 								ps.page.stale = true;
 							}
 						}
+						dispatchImageEvent(ps, u, bmp != null ? "load" : "error");
 						ps.dirty = true;
 						wake();
 					}
@@ -1928,6 +1929,22 @@ class ContentProcess {
 		scanModuleKeyword(code, "import", out);
 	}
 	#end
+
+	function dispatchImageEvent(ps:PageSlot, resolvedUrl:String, type:String):Void {
+		if (!ps.jsEnabled || !ps.hasDocument) return;
+		var doc = ps.page.document;
+		var imgs = try doc.getElementsByTagName("img") catch (_:Dynamic) null;
+		if (imgs == null || imgs.length == 0) return;
+		var base = doc.url;
+		for (i in 0...imgs.length) {
+			var el = imgs.item(i);
+			if (el == null) continue;
+			var src = el.getAttribute("src");
+			if (src != null && CssUrl.resolve(base, src) == resolvedUrl) {
+				try el.dispatchEvent(new helder.engine.dom.Event(type)) catch (_:Dynamic) {}
+			}
+		}
+	}
 
 	function syncIframes(ps:PageSlot):Void {
 		var list = try ps.page.document.getElementsByTagName("iframe") catch (_:Dynamic) null;

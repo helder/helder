@@ -679,7 +679,18 @@ class GridFlow implements FormattingContext {
 				mins[k] = c.minContent + edges;
 				maxes[k] = c.maxContent + edges;
 			} else {
-				mins[k] = maxes[k] = space.fragments.height(laidAt(it, space)) + edges;
+				var pctH = !Math.isNaN(pct) && (c.kind == BlockReplaced || c.kind == InlineReplaced) && Lens.isAuto(m.width) ? switch m.height {
+					case Percent(p): pct * p / 100;
+					case _: Math.NaN;
+				} : Math.NaN;
+				if (!Math.isNaN(pctH)) {
+					var hVal = pctH + (m.borderBox ? 0 : pb);
+					var lo = nanTo(BlockFlow.size(m.minHeight, pct, m.borderBox, pb), 0) + pb;
+					var hi = nanTo(BlockFlow.size(m.maxHeight, pct, m.borderBox, pb), Math.POSITIVE_INFINITY) + pb;
+					mins[k] = maxes[k] = clamp(hVal, lo, hi) + edges;
+				} else {
+					mins[k] = maxes[k] = space.fragments.height(laidAt(it, space)) + edges;
+				}
 			}
 			// (its minimum contribution, §6.6: its min-content one with a size of its own; its min size; none for
 			// a scroll container; its automatic minimum, its min-content size when it spans an auto-minimum track,
