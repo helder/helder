@@ -178,11 +178,12 @@ class Frontend implements helder.tools.compiler.Plugin {
 				Sys.println(haxe.Json.stringify(frontend.coverage()));
 				Sys.exit(0);
 			}
-			// (the engine's features it links, as hxmc's reach keeps them: World's line for a Haxe program)
-			final linked = Linked.of(com, p);
-			compiler.io.CompilerIo.writeOut(com.requestScope.io, "helder: linked: " + (linked.length == 0 ? "no features" : linked.join(", ")) + "\n");
+			// (the engine's features it links, as hxmc's reach keeps them, and the warnings at its Haxe
+			// modules' openers: helder.tools.compiler.World, a Haxe program's report)
+			final world = helder.tools.compiler.World.of(com, p);
+			compiler.io.CompilerIo.writeOut(com.requestScope.io, "helder: linked: " + (world.linked.length == 0 ? "no features" : world.linked.join(", ")) + "\n");
 			// (an opener kept: a warning at each of the program's own names that install it, else none)
-			if (Linked.opens(com, p))
+			if (world.opens)
 				for (o in helder.tools.tsc.lower.Features.openers(ready.project, [for (r in Roots.roots(source())) haxe.io.Path.addTrailingSlash(r) + "helder/"]))
 					compiler.io.CompilerIo.writeOut(com.requestScope.io, '${o.at} : Warning : ${o.why} links the whole DOM and cascade\n');
 			phase("reach (the report's)");

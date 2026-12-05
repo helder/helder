@@ -37,17 +37,18 @@ class View {
 		}
 	}
 
-	// (World's report, typed alone: a <table> links table layout and no cascade; innerHTML of a run-time string
-	// warns at its line)
+	// (World's report, built alone by helder's compiler, which makes it from hxmc's reach: a <table> links table
+	// layout and no cascade; innerHTML of a run-time string warns at its line)
 	static function world() {
+		final compiler = StringTools.trim(output(NODE, ["helder/tools/compiler/build.mjs", "--quiet"]));
 		for (f in [
 			{main: "OneTable", says: ["helder: linked: computed values: relative lengths, table layout\n"], not: ["cascade", "WARNING"]},
 			{main: "ModuleMiss", says: ["card.module.css:8: characters 3-8", "custom properties (--gap)"], not: ["box-sizing", "margin-inline", "float"]},
 			{main: "RuntimeInner", says: ["RuntimeInner.hx:8: characters 21-30", "innerHTML of a run-time string links the whole DOM and cascade"], not: []}
 		]) {
 			var out = 'bin/ui/world/${f.main}';
-			var r = build(cps(["src", "tests/world"]).concat(["-main", f.main, "-dce", "full", "--custom-target", 'hxmc=$out', "--no-output"]).concat(os([])),
-				'$out.log');
+			var r = build(MARKUP.concat(cps(["src", "tests/world"])).concat(["-main", f.main, "-dce", "full", "--custom-target", 'hxmc=$out']).concat(os([])),
+				'$out.log', compiler);
 			if (r.code != 0) throw new Failed('${f.main}: did not build:\n${r.log}');
 			for (s in f.says) if (r.log.indexOf(s) < 0) throw new Failed('${f.main}: no "$s" in its report:\n${r.log}');
 			for (s in f.not) if (r.log.indexOf(s) >= 0) throw new Failed('${f.main}: "$s" in its report:\n${r.log}');

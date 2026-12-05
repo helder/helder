@@ -675,7 +675,7 @@ browser's localStorage on the web), `navigator.language` and `languages`
 `helder.web.Navigator`'s; a program can import them typed instead
 (`import {Storage, Navigator} from "helder/web"`). Each build says which it installs and each one's first
 reason, and what of the engine it links as hxmc's reach keeps it
-(`Linked.hx`):
+(`helder/tools/compiler/World.hx`):
 
     helder: script groups: canvas (getContext, src/main.ts:4), dom (document, src/main.ts:1)
     helder: linked: canvas

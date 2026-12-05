@@ -221,7 +221,7 @@ class CssModule {
 			}
 		};
 		c.pack = ["helder", "engine", "css", "modules"];
-		c.meta = [{name: ":keep", pos: pos}, {name: STYLES, params: own, pos: pos}];
+		c.meta = [{name: ":keep", pos: pos}, {name: STYLES, params: own, pos: pos}, {name: helder.engine.ui.World.MARK, pos: pos}];
 		Context.defineType(c);
 		return type;
 	}

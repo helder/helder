@@ -100,6 +100,7 @@ class Compiler {
 			try {
 				if (owner == null) hxmc.Main.generate(com, com.file, (com, prog) -> {
 					Phases.mark("lowering");
+					report(com, prog);
 					if (hxmc.Main.beforeCodegen != null) hxmc.Main.beforeCodegen(com, prog);
 				}) else owner.generate(com);
 				Phases.mark("codegen and link");
@@ -111,6 +112,15 @@ class Compiler {
 			}
 		}
 		return args;
+	}
+
+	// (World's report, of a program that uses the engine's documents (helder.engine.ui.World.watch):
+	// not a dev build's, which keeps every function)
+	static function report(com:context.Common.CommonContext, prog:hxmc.ir.Ir.Program) {
+		if (core.Define.rawDefined(com.defines, "hxmc.dev") || !World.watched(com)) return;
+		final linked = World.of(com, prog).linked;
+		compiler.io.CompilerIo.writeOut(com.requestScope.io, "helder: linked: " + (linked.length == 0 ? "no features" : linked.join(", ")) + "\n");
+		Phases.mark("reach (the report's)");
 	}
 
 	// An error's lines as the compiler's messages, at their positions
