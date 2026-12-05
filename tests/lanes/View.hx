@@ -47,7 +47,7 @@ class View {
 			{main: "RuntimeInner", says: ["RuntimeInner.hx:8: characters 21-30", "innerHTML of a run-time string links the whole DOM and cascade"], not: []}
 		]) {
 			var out = 'bin/ui/world/${f.main}';
-			var r = build(MARKUP.concat(cps(["src", "tests/world"])).concat(["-main", f.main, "-dce", "full", "--custom-target", 'hxmc=$out']).concat(os([])),
+			var r = build(MARKUP.concat(cps(["src", "tests/world"])).concat(["-main", f.main, "-dce", "full", "--custom-target", 'hxmc=$out']).concat(targetArgs(HOST)).concat(os([])),
 				'$out.log', compiler);
 			if (r.code != 0) throw new Failed('${f.main}: did not build:\n${r.log}');
 			for (s in f.says) if (r.log.indexOf(s) < 0) throw new Failed('${f.main}: no "$s" in its report:\n${r.log}');
