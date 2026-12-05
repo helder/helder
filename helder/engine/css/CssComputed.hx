@@ -39,12 +39,20 @@ typedef CssComputeContext = {
 class CssComputed {
 	public static function terms(property:String, terms:Array<CssTerm>, ctx:CssComputeContext):Array<CssTerm> {
 		var fontSize = property == "font-size" ? ctx.parentFontSize ?? 16 : ctx.fontSize ?? 16;
+		var inlineContainer = switch property {
+			case "width" | "min-width" | "max-width" | "inline-size" | "min-inline-size" | "max-inline-size"
+				| "margin-left" | "margin-right" | "margin-inline-start" | "margin-inline-end"
+				| "padding-left" | "padding-right" | "padding-inline-start" | "padding-inline-end"
+				| "left" | "right" | "inset-inline-start" | "inset-inline-end" | "column-gap" | "flex-basis": true;
+			case _: false;
+		};
 		var calc:CssCalcContext = {
 			fontSize: fontSize,
 			rootFontSize: ctx.rootFontSize ?? 16,
 			lineHeight: ctx.lineHeight,
 			rootLineHeight: ctx.rootLineHeight,
 			viewport: ctx.viewport,
+			inlineContainer: inlineContainer,
 			metrics: ctx.metrics,
 			rootMetrics: ctx.rootMetrics
 		};
@@ -179,7 +187,7 @@ class CssComputed {
 		return switch t {
 			case Dimension(v, u):
 				var c = CssCalc.canonical(v, u, calc);
-				c == null ? t : Dimension(c.value, c.unit);
+				c == null ? t : c.unit == "%" ? Percentage(c.value) : Dimension(c.value, c.unit);
 			case Calc(n, type, range):
 				switch dropZeros(CssCalc.simplify(n, calc, percent)) {
 					case Value(v, u):

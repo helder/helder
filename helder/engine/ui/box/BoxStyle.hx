@@ -670,6 +670,12 @@ class BoxStyle {
 	inline function get_scrollContainer():Bool
 		return trait(SCROLLS) || trait(HIDDEN_OVERFLOW);
 
+	// object-fit keyword for replaced elements (fill, contain, cover, none, scale-down)
+	public var objectFit(get, never):String;
+
+	function get_objectFit():String
+		return "fill";
+
 	// a transform (transform, translate, rotate, scale): what it paints moved
 	public var transformed(get, never):Bool;
 

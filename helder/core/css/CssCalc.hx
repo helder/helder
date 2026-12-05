@@ -26,6 +26,8 @@ typedef CssCalcContext = {
 	?lineHeight:Float,
 	?rootLineHeight:Float,
 	?viewport:{width:Float, height:Float},
+	// (cqw/cqi on inline-axis length properties resolve against the containing block's inline size)
+	?inlineContainer:Bool,
 	// (ex, ch, cap and ic: the first available font's; rex, rch, rcap, ric: the root's)
 	?metrics:CssFontMetrics,
 	?rootMetrics:CssFontMetrics
@@ -328,6 +330,7 @@ class CssCalc {
 			case "rch" if (ctx != null && ctx.rootMetrics != null): to(ctx.rootMetrics.ch, "px");
 			case "rcap" if (ctx != null && ctx.rootMetrics != null): to(ctx.rootMetrics.cap, "px");
 			case "ric" if (ctx != null && ctx.rootMetrics != null): to(ctx.rootMetrics.ic, "px");
+			case "cqw" | "cqi" if (ctx != null && ctx.inlineContainer): to(1, "%");
 			case "vw" | "svw" | "lvw" | "dvw" | "vi" | "svi" | "lvi" | "dvi" | "cqw" | "cqi" if (ctx != null && ctx.viewport != null): to(ctx.viewport.width / 100, "px");
 			case "vh" | "svh" | "lvh" | "dvh" | "vb" | "svb" | "lvb" | "dvb" | "cqh" | "cqb" if (ctx != null && ctx.viewport != null): to(ctx.viewport.height / 100, "px");
 			case "vmin" | "svmin" | "lvmin" | "dvmin" | "cqmin" if (ctx != null && ctx.viewport != null): to(Math.min(ctx.viewport.width, ctx.viewport.height) / 100, "px");

@@ -165,6 +165,9 @@ class ComputedBoxStyle extends BoxStyle {
 
 	// ---- the parts, read from it
 
+	override function get_objectFit():String
+		return anonymous ? "fill" : keyword("object-fit");
+
 	override function readDisplay() {
 		if (anonymous) return;
 		var d = displayValue();

@@ -61,6 +61,7 @@
   },
   "scripts": {
     "test": "haxe -cp tests -cp . --run Run",
+    "test:browser": "node tests/browser/run.mjs",
     "helder": "node helder/tools/cli/run.mjs",
     "browser": "bun run helder run examples/browser"
   },

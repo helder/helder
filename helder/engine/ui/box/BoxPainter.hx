@@ -522,7 +522,35 @@ class BoxPainter {
 		}
 		// (not decoded yet: its box empty till it is, ImageDecodes)
 		if (img == null || ImageDecodes.pending(img)) return;
-		p.drawImage(img, 0, 0, img.width, img.height, x0, y0, x1 - x0, y1 - y0, PLAIN, true);
+		var bw = x1 - x0, bh = y1 - y0;
+		var fit = b.style.objectFit;
+		if (fit == "fill" || fit == "" || img.width <= 0 || img.height <= 0) {
+			p.drawImage(img, 0, 0, img.width, img.height, x0, y0, bw, bh, PLAIN, true);
+			return;
+		}
+		var iw:Float = img.width, ih:Float = img.height;
+		var sc = switch fit {
+			case "contain": Math.min(bw / iw, bh / ih);
+			case "cover": Math.max(bw / iw, bh / ih);
+			case "none": 1.0;
+			case "scale-down": Math.min(1.0, Math.min(bw / iw, bh / ih));
+			case _: 0.0;
+		};
+		if (sc <= 0) {
+			p.drawImage(img, 0, 0, img.width, img.height, x0, y0, bw, bh, PLAIN, true);
+			return;
+		}
+		var rw = iw * sc, rh = ih * sc;
+		var rx = x0 + (bw - rw) * 0.5, ry = y0 + (bh - rh) * 0.5;
+		var clips = rw > bw + 0.5 || rh > bh + 0.5;
+		if (clips) {
+			p.save();
+			var clip = new Path();
+			clip.rect(x0, y0, bw, bh);
+			p.clip(clip);
+		}
+		p.drawImage(img, 0, 0, img.width, img.height, rx, ry, rw, rh, PLAIN, true);
+		if (clips) p.restore();
 	}
 
 	static final PLAIN = new Paint();

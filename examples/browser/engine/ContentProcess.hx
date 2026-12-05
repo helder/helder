@@ -155,7 +155,9 @@ class ContentProcess {
 	var devtoolsPort = 0;
 	var lastPaintAt = 0.0;
 	var lastClockAt = 0.0;
+	var lastInputAt = 0.0;
 	var lastYieldRenderAt = 0.0;
+	var gcPending = false;
 	var trimmed = false;
 
 	// Demand-driven render loop wakeup
@@ -475,9 +477,11 @@ class ContentProcess {
 					}
 				}
 			case "pmove":
+				lastInputAt = haxe.Timer.stamp();
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) ps.page.pointerMove(cmd.x ?? 0.0, cmd.y ?? 0.0);
 			case "pdown":
+				lastInputAt = haxe.Timer.stamp();
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
 					var px:Float = cmd.x ?? 0.0;
@@ -510,6 +514,7 @@ class ContentProcess {
 					ps.lastDownMods = 0;
 				}
 			case "wheel":
+				lastInputAt = haxe.Timer.stamp();
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
 					ps.page.wheel(
@@ -681,6 +686,12 @@ class ContentProcess {
 
 		if (!anyVisible || (!trimmed && lastPaintAt > 0 && now - lastPaintAt > 2.0)) {
 			maybeTrimGpu();
+		}
+		// Defer post-load full GC until the tab is genuinely idle (no input or paint for >= 1.5s)
+		// so interaction immediately after initial load never stalls.
+		if (gcPending && !anyActive && now - lastInputAt > 1.5 && (lastPaintAt <= 0 || now - lastPaintAt > 1.5)) {
+			gcPending = false;
+			hxmc.NativeGc.collect(true);
 		}
 		return anyActive;
 	}
@@ -912,11 +923,7 @@ class ContentProcess {
 				ps.loadTask = null;
 				setStage(ps, "idle", 1.0);
 				if (ps.scriptsRun > 0 || hxmc.GcStats.liveBytes() > 64 * 1024 * 1024) {
-					var gcGen = gen;
-					Async.launch(_ -> {
-						Async.yield();
-						if (gcGen == ps.loadGen) hxmc.NativeGc.collect(true);
-					});
+					gcPending = true;
 				}
 			}
 		});

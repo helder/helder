@@ -3,6 +3,8 @@ package engine;
 import engine.Protocol.IframeInfo;
 import engine.SiteProcess.PageCallbacks;
 import helder.core.Bitmap;
+import helder.core.async.Async;
+import helder.core.async.Task;
 import helder.engine.dom.Element;
 import helder.engine.dom.Event;
 import helder.engine.dom.KeyboardEvent;
@@ -115,6 +117,13 @@ class TabSession {
 	var lastFrameSeq:Int = 0;
 	var ackedFrameSeq:Int = 0;
 
+	// Suppress hover (pmove) while wheel/trackpad scrolling is active, then flush once settled.
+	static inline var SCROLL_HOVER_QUIET_S = 0.14;
+	var lastWheelAt:Float = 0.0;
+	var pendingMoveX:Float = Math.NaN;
+	var pendingMoveY:Float = Math.NaN;
+	var scrollSettleTask:Null<Task<Void>> = null;
+
 	var onMove:Null<Event->Void> = null;
 	var onDown:Null<Event->Void> = null;
 	var onUp:Null<Event->Void> = null;
@@ -149,6 +158,8 @@ class TabSession {
 
 		surface.onWheelEvent = (x, y, dx, dy, eased, mods, phase, momentum) -> {
 			if (destroying) return false;
+			lastWheelAt = haxe.Timer.stamp();
+			scheduleScrollHoverFlush();
 			var hit = surface.hitSubSurface(x, y);
 			if (hit != null) {
 				var f = iframes.get(hit.fid);
@@ -365,6 +376,10 @@ class TabSession {
 	@:typescript public function destroy():Void {
 		if (destroying) return;
 		destroying = true;
+		if (scrollSettleTask != null) {
+			try scrollSettleTask.cancel() catch (_:Dynamic) {}
+			scrollSettleTask = null;
+		}
 		detachListeners();
 		if (hostEl != null && ReplacedContent.of(hostEl) == surface) {
 			ReplacedContent.set(hostEl, null);
@@ -666,22 +681,55 @@ class TabSession {
 	static function eventMods(shift:Bool, ctrl:Bool, alt:Bool, meta:Bool):Int
 		return (shift ? 1 : 0) | (ctrl ? 2 : 0) | (alt ? 4 : 0) | (meta ? 8 : 0);
 
+	function sendPointerMoveAt(lx:Float, ly:Float) {
+		var hit = surface.hitSubSurface(lx, ly);
+		if (hit != null) {
+			var f = iframes.get(hit.fid);
+			if (f != null && !f.proc.dead) {
+				f.proc.send(Protocol.cmdPointerMove(f.pageId, hit.x / zoom, hit.y / zoom));
+				return;
+			}
+		}
+		if (activeProc == null || activePageId <= 0) return;
+		activeProc.send(Protocol.cmdPointerMove(activePageId, lx / zoom, ly / zoom));
+	}
+
+	function scheduleScrollHoverFlush() {
+		if (scrollSettleTask != null) return;
+		scrollSettleTask = Async.launch(_ -> {
+			while (!destroying) {
+				var wait = SCROLL_HOVER_QUIET_S - (haxe.Timer.stamp() - lastWheelAt);
+				if (wait > 0.005) {
+					Async.delay(wait);
+					continue;
+				}
+				break;
+			}
+			scrollSettleTask = null;
+			if (!destroying && !Math.isNaN(pendingMoveX) && !Math.isNaN(pendingMoveY)) {
+				var px = pendingMoveX, py = pendingMoveY;
+				pendingMoveX = Math.NaN;
+				pendingMoveY = Math.NaN;
+				sendPointerMoveAt(px, py);
+			}
+		});
+	}
+
 	function attachListeners(el:Element) {
 		onMove = e -> {
 			var m:MouseEvent = cast e;
 			var o = hostOrigin();
 			var lx = m.clientX - o.x;
 			var ly = m.clientY - o.y;
-			var hit = surface.hitSubSurface(lx, ly);
-			if (hit != null) {
-				var f = iframes.get(hit.fid);
-				if (f != null && !f.proc.dead) {
-					f.proc.send(Protocol.cmdPointerMove(f.pageId, hit.x / zoom, hit.y / zoom));
-					return;
-				}
+			if (lastWheelAt > 0 && haxe.Timer.stamp() - lastWheelAt < SCROLL_HOVER_QUIET_S) {
+				pendingMoveX = lx;
+				pendingMoveY = ly;
+				scheduleScrollHoverFlush();
+				return;
 			}
-			if (activeProc == null || activePageId <= 0) return;
-			activeProc.send(Protocol.cmdPointerMove(activePageId, lx / zoom, ly / zoom));
+			pendingMoveX = Math.NaN;
+			pendingMoveY = Math.NaN;
+			sendPointerMoveAt(lx, ly);
 		};
 		onDown = e -> {
 			var m:MouseEvent = cast e;
