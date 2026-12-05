@@ -31,6 +31,17 @@ class Features {
 	public static function of(project:Project, include:Array<String>, exclude:Array<String>):Array<String>
 		return select(project, include, exclude).installers;
 
+	// (the parents of an identifier that is no use of a global)
+	static final uses = [KindJsxAttribute, KindImportSpecifier, KindExportSpecifier];
+
+	// (a handler's value that may read its event: any but a function of no parameters)
+	static function takesEvent(attr:Node):Bool {
+		var v = attr.initializer();
+		if (v != null && v.kind == KindJsxExpression) v = v.expression();
+		while (v != null && v.kind == KindParenthesizedExpression) v = v.expression();
+		return v == null || !(v.kind == KindArrowFunction || v.kind == KindFunctionExpression) || v.parameters().length > 0;
+	}
+
 	// a call or a new of the global Function with source to compile
 	// (Function("return this") alone is how libraries find the global object: Builtins')
 	static function source(n:Node):Bool {
@@ -60,8 +71,9 @@ class Features {
 			function at(i:Int, what:String):String
 				return what + ", " + relative(sf.path) + ":" + sf.line(sf.skipTrivia(sf.node(i).pos));
 			for (i in 1...sf.count) switch sf.kindAt(i) {
-				// (a JSX attribute's name is markup's, set by the renderer: <div className> is no script's className)
-				case KindIdentifier if (sf.node(i).parent.kind != KindJsxAttribute):
+				// (a JSX attribute's name is markup's, set by the renderer: <div className> is no script's className;
+				// an import's or export's name, a module's: export {Request as HttpRequest} uses no global)
+				case KindIdentifier if (!uses.contains(sf.node(i).parent.kind)):
 					var n = sf.node(i);
 					var gs = byName.get(n.text);
 					if (gs != null) for (g in gs) add(g, at(i, n.text));
@@ -75,10 +87,10 @@ class Features {
 				// (a pattern made from a string: new RegExp("\\p{L}", "u"))
 				case KindStringLiteral | KindNoSubstitutionTemplateLiteral | KindTemplateHead | KindTemplateMiddle | KindTemplateTail:
 					if (properties.match(sf.node(i).text)) add(Groups.named("regexp.properties"), at(i, "a property escape"));
-				// (a TSX handler: its event a script's Event)
+				// (a TSX handler: its event a script's Event; a function taking none reads no event)
 				case KindJsxAttribute:
 					var name = sf.node(i).name();
-					if (name != null && StringTools.startsWith(name.text, "on")) add(Groups.named("dom"), at(i, name.text));
+					if (name != null && StringTools.startsWith(name.text, "on") && takesEvent(sf.node(i))) add(Groups.named("dom"), at(i, name.text));
 				case KindAwaitExpression | KindAsyncKeyword | KindAwaitKeyword:
 					add(Groups.named("promise"), at(i, "async"));
 				case KindCallExpression:

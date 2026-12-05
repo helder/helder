@@ -70,6 +70,9 @@ class Frontend implements helder.tools.compiler.Plugin {
 				actx.configMacros.push('helder.engine.css.CssModule.defineTypeScript(${haxe.Json.stringify(css)})');
 				actx.classes.push(new core.Globals.GlobalTypePath(["helder", "js"], "CssModuleKeep"));
 			}
+			// (its literal style attributes: each renderer's, made when typed, helder.tools.tsc.api.Styles)
+			var styles = helder.tools.tsc.lower.Tsx.styles(project);
+			if (styles.length > 0) actx.configMacros.push('helder.tools.tsc.api.Styles.define(${haxe.Json.stringify(styles)})');
 			phase("check (tsgo)");
 			// (the runtime's groups it installs: World's report follows them, not Seed.main's every installer)
 			function given(d:String):Array<String> {
@@ -138,6 +141,11 @@ class Frontend implements helder.tools.compiler.Plugin {
 			phase("lower runtime");
 			// The keep lets hxmc lower the Haxe installers. ES modules call them in evaluation order.
 			if (ready.project.css.active.iterator().hasNext()) for (f in p.inits.copy()) if (f.name == "helder_js_CssModuleKeep__init") {
+				p.inits.remove(f);
+				p.roots.remove(f);
+			}
+			// (the literal styles' keeps: their __init__s named what the lowering may call)
+			for (f in p.inits.copy()) if (StringTools.startsWith(f.name, "helder_js_TsStyles_")) {
 				p.inits.remove(f);
 				p.roots.remove(f);
 			}

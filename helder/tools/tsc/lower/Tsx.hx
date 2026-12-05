@@ -7,6 +7,7 @@ import helder.view.Syntax;
 import helder.tools.tsc.check.Ast;
 import helder.tools.tsc.check.Kind;
 import helder.tools.tsc.check.Kind.*;
+import helder.tools.tsc.check.Project;
 import helder.tools.tsc.ir.Builder;
 import helder.tools.tsc.lower.Api;
 
@@ -167,6 +168,21 @@ class Tsx {
 		case KindPropertyAccessExpression: tagOf(t.expression()) + "." + t.name().text;
 		case KindThisKeyword: "this";
 		case _: f.fail(t, "unsupported element name");
+	}
+
+	// the program's literal style attributes, where they are written (helder.tools.tsc.api.Styles)
+	public static function styles(project:Project):Array<helder.tools.tsc.api.Styles.Literal> {
+		var out = [];
+		for (sf in project.files) {
+			if (StringTools.endsWith(sf.path, ".d.ts")) continue;
+			var file = try sys.FileSystem.fullPath(sf.path) catch (_:Dynamic) sf.path;
+			for (i in 1...sf.count) if (sf.kindAt(i) == KindJsxAttribute) {
+				var a = sf.node(i), init = a.initializer();
+				if (a.name().kind != KindIdentifier || a.name().text != "style" || init == null || init.kind != KindStringLiteral) continue;
+				out.push({text: init.text, file: file, min: sf.offset(sf.skipTrivia(init.pos)), max: sf.offset(init.end)});
+			}
+		}
+		return out;
 	}
 
 	// ---- facts the planner asks
@@ -715,6 +731,13 @@ class Tsx {
 		switch of {
 			case Host:
 				if (name == "setProperty" && r.functions.get("setProperty") == "macro") return setProperty(r, args, raw, ctx, where);
+				// (a literal style: the renderer's own, made where it is written, Renders' styleOf: helder.tools.tsc.api.Styles)
+				if (name == "setStyle" && r.functions.get("styleOf") == "macro") switch raw[1] {
+					case MString(s):
+						var fn = "helder_js_TsStyles_" + ident(r.path) + "_" + helder.tools.tsc.api.Styles.name(s);
+						if (bridge.hasFn(fn)) return hostCall(r, "setStyle", [args[0], bridge.call(bridge.fn(fn), [])], ctx);
+					case _:
+				}
 				// (a style: an object's, read by the renderer's own where it has one, Renders' styleValue)
 				if (name == "setStyle" && r.functions.get("styleValue") == "function")
 					return hostCall(r, "setStyle", [args[0], hostCall(r, "styleValue", [args[1]], ctx)], ctx);

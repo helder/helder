@@ -269,6 +269,15 @@ assert.match(said,/helder: linked: /,'the engine\'s features, from hxmc\'s reach
 const bad=run(compiler,[`${dir}/groups.ts`,'-D','helder.exclude=canvass','-o',`${dir}/groups-bad`]);
 assert.notEqual(bad.status,0,'a group no group is called');assert.match(bad.stdout+bad.stderr,/no group is called canvass/,'its name said');
 console.log('PASS groups (the report, include, exclude)');
+// a TSX counter links by use: a handler taking no event no DOM, helder/web's re-exports no fetch, a literal style compiled (no cascade)
+{
+fs.writeFileSync(`${dir}/counter.tsx`,'import {signal} from "helder/view";\nimport {UiWindow} from "helder/app";\nimport type {Http} from "helder/web";\nconst count = signal(0);\nUiWindow.run(<div style="display: flex; gap: 12px"><span>{count}</span><button onClick={() => count(c => c + 1)}>+1</button></div>, {title: "Counter"} as {title: string, http?: Http});\n');
+const r=run(compiler,[`${dir}/counter.tsx`,'-o',`${dir}/counter`]);ok(r,'counter.tsx compile');
+const said=r.stdout+r.stderr;
+assert.match(said,/helder: script groups: none\n/,'no script groups');
+assert.doesNotMatch(said,/helder: linked: [^\n]*the cascade/,'a literal style links no cascade');
+console.log('PASS counter.tsx (linked by use)');
+}
 // eval and fetch link only where a program names them (helder.js.Groups)
 if(!HOST.startsWith('windows')) {
 const none=run(compiler,[`${dir}/groups.ts`,'-D','hxmc.symbols','-o',`${dir}/groups-symbols`]);ok(none,'groups.ts compile (symbols)');
