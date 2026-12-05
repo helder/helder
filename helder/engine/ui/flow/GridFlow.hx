@@ -180,8 +180,8 @@ class GridFlow implements FormattingContext {
 				iw = clamp(Math.min(roomW, hi), Math.max(minCW, lo), maxCW);
 			}
 			if (ratio && normal) jy = "start";
-			// (its height its own, its width through the ratio, justify-self normal: not stretched)
-			if (Math.isNaN(iw) && ratio && !Math.isNaN(ih) && normalJustify(c)) iw = clamp(Ratio.width(c, ih - cbpy, cbpx, cbpy) + cbpx, minCW, maxCW);
+			// (its height its own, its width through the ratio when not explicitly stretched)
+			if (Math.isNaN(iw) && ratio && !Math.isNaN(ih) && (jx != "stretch" || normalJustify(c))) iw = clamp(Ratio.width(c, ih - cbpy, cbpx, cbpy) + cbpx, minCW, maxCW);
 			if (Math.isNaN(iw)) {
 				if (jx == "stretch") iw = clamp(roomW, minCW, maxCW) else {
 					// (fit-content: its max-content width, no more than the area, no less than its min-content)

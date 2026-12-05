@@ -142,6 +142,9 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 	public function resize(media:CssMediaContext, ?later:Element->Bool):Null<Array<Element>>
 		return css.resize(media, later);
 
+	public function updateSheets(?later:Element->Bool):Null<Array<Element>>
+		return css.updateSheets(later);
+
 	public function retheme(tokens:Null<Map<String, Array<helder.core.css.CssValue>>>):Array<Element>
 		return css.retheme(tokens);
 

@@ -179,6 +179,21 @@ class Frames {
 			callbacks = callbacks.filter(c -> c.id != id);
 			return undef();
 		}));
+		Builtins.globals.set("requestIdleCallback", Builtins.native("requestIdleCallback", 1, (_, a, _) -> {
+			if (!isCallable(arg(a, 0))) return error("TypeError", "Failed to execute 'requestIdleCallback' on 'Window': The callback provided as parameter 1 is not a function.");
+			var cb = a[0];
+			return call2(Builtins.globals.get("setTimeout"), undef(), Builtins.native("", 0, (_, _, _) -> {
+				var deadline = new JsObject(Builtins.ObjectProto);
+				deadline.setOwn("didTimeout", false);
+				deadline.setOwn("timeRemaining", Builtins.native("timeRemaining", 0, (_, _, _) -> (50.0 : Float)));
+				try call(cb, Builtins.globals, [deadline]) catch (e:Dynamic) Dom.report(e);
+				return undef();
+			}), 1.0);
+		}));
+		Builtins.globals.set("cancelIdleCallback", Builtins.native("cancelIdleCallback", 1, (_, a, _) -> {
+			call1(Builtins.globals.get("clearTimeout"), undef(), arg(a, 0));
+			return undef();
+		}));
 		Builtins.globals.set("matchMedia", Builtins.native("matchMedia", 1, (_, a, _) -> {
 			if (a.length < 1) return error("TypeError", "Failed to execute 'matchMedia' on 'Window': 1 argument required, but only 0 present.");
 			var l = new MediaList(str(a[0]));

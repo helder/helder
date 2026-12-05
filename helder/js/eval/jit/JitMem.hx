@@ -20,6 +20,8 @@ import hxmc.unsafe.UInt32;
 @:hxmc.c @:hxmc.fast extern class JitCall {
 	// Signature: int64_t fn(double* locals, double* stack, uint8_t* tags, double* consts)
 	@:hxmc.indirect static function call4(fn:Ptr, locals:Ptr, stack:Ptr, tags:Ptr, consts:Ptr):I64;
+	// Signature: int64_t fn(double* locals, double* stack, uint8_t* tags, double* consts, int64_t depth)
+	@:hxmc.indirect static function call5Fast(fn:Ptr, locals:Ptr, stack:Ptr, tags:Ptr, consts:Ptr, depth:I64):I64;
 }
 
 @:hxmc.c extern class JitCallSafe {

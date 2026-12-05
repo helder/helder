@@ -491,7 +491,7 @@ class Run {
 		if (b.code == null) Resolve.ensureCompiled(b);
 		var constructing = !Lib.same(target, u);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		if (!constructing && b.jitState >= 0 && b.jitState != 2 && helder.js.eval.jit.Jit.tryRun(b, fromN, fromT, at, argc)) {
+		if (!constructing && b.jitState >= 0 && b.jitState != 2 && helder.js.eval.jit.Jit.tryRun(b, fromN, fromT, at, argc, c.refs)) {
 			return helder.js.eval.jit.Jit.outUndef ? u : (helder.js.eval.jit.Jit.outNum : Dynamic);
 		}
 		#end
@@ -1397,7 +1397,7 @@ class Run {
 								Resolve.ensureCompiled(cb);
 							}
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState >= 0 && cb.jitState != 2 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n)) {
+							if (cb.jitState >= 0 && cb.jitState != 2 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n, cc.refs)) {
 								if (helder.js.eval.jit.Jit.outUndef) {
 									tags[argStart - 1] = false;
 									stack[argStart - 1] = u;
@@ -1569,7 +1569,7 @@ class Run {
 								Resolve.ensureCompiled(cb);
 							}
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-							if (cb.jitState >= 0 && cb.jitState != 2 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n)) {
+							if (cb.jitState >= 0 && cb.jitState != 2 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n, cc.refs)) {
 								if (helder.js.eval.jit.Jit.outUndef) {
 									tags[argStart - 2] = false;
 									stack[argStart - 2] = u;
@@ -3982,7 +3982,7 @@ class Run {
 				if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 				var cb = cc.code;
 				if (cb.code == null) Resolve.ensureCompiled(cb);
-				if (cb.jitState >= 0 && cb.jitState != 2 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, at, argc)) {
+				if (cb.jitState >= 0 && cb.jitState != 2 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, at, argc, cc.refs)) {
 					if (helder.js.eval.jit.Jit.outUndef) {
 						helder.js.eval.jit.Jit.outIsNum = false;
 						helder.js.eval.jit.Jit.outVal = u;

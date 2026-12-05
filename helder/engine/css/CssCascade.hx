@@ -56,7 +56,8 @@ class CssCascade {
 		var sheets:Array<{sheet:CssSheet, media:Null<CssMedia>}> = [];
 		sheets.push({sheet: o.userAgent ?? CssUserAgent.sheet(doc.mode == Quirks), media: null});
 		for (s in o.user ?? []) sheets.push({sheet: s, media: null});
-		for (s in documentSheets(doc, o)) sheets.push(s);
+		var docSheets = documentSheets(doc, o);
+		for (s in docSheets) sheets.push(s);
 		for (s in CssModule.sheets()) sheets.push({sheet: s, media: null});
 		for (s in o.author ?? []) sheets.push({sheet: s, media: null});
 		var hints = o.hints == true;
@@ -69,6 +70,9 @@ class CssCascade {
 		var sheetOptions:CssSheetOptions = {url: base, load: o.load, loadBytes: o.loadBytes, encoding: doc.characterSet};
 		var styles = @:privateAccess new CssStyles(doc, sheets, o.media ?? CssMedia.PRINT, CssSheet.attribute, declared, hints ? CssUserAgent.hints() : null,
 			sr -> shadowSheets(sr, o), list -> adoptedSheets(list, sheetOptions));
+		@:privateAccess styles.docSheetStart = 1 + (o.user == null ? 0 : o.user.length);
+		@:privateAccess styles.docSheetCount = docSheets.length;
+		@:privateAccess styles.docSheetLoader = () -> documentSheets(doc, o);
 		@:privateAccess styles.sharing = o.share != false;
 		@:privateAccess styles.viewportSize = o.viewport;
 		@:privateAccess styles.fixedViewport = o.viewport != null;
@@ -135,7 +139,21 @@ class CssCascade {
 										out.push({sheet: (cast data.parsed : CssSheet), media: om});
 									}
 								} else {
-									out.push({sheet: CssSheet.parse(el.textContent, Author, sheetOptions), media: m});
+									var txt = el.textContent;
+									var cacheable = txt.indexOf("@import") < 0 && txt.indexOf("@IMPORT") < 0;
+									var parsed:CssSheet;
+									if (cacheable) {
+										var hit = inlineStyleCache.get(el);
+										if (hit != null && hit.text == txt) {
+											parsed = hit.sheet;
+										} else {
+											parsed = CssSheet.parse(txt, Author, sheetOptions);
+											inlineStyleCache.set(el, {text: txt, sheet: parsed});
+										}
+									} else {
+										parsed = CssSheet.parse(txt, Author, sheetOptions);
+									}
+									out.push({sheet: parsed, media: m});
 								}
 							}
 						case "link" if (el.namespaceURI == HTML):
@@ -176,6 +194,7 @@ class CssCascade {
 		return out;
 	}
 
+	static final inlineStyleCache = new haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>();
 	static inline var HTML = "http://www.w3.org/1999/xhtml";
 	static inline var SVG = "http://www.w3.org/2000/svg";
 

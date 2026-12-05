@@ -518,6 +518,11 @@ class Arm64 {
 		emit(0x14000000);
 	}
 
+	public function bl(label:Int):Void {
+		fixups.push({at: code.length, label: label, kind: 0});
+		emit(0x94000000);
+	}
+
 	public function bCond(cond:Int, label:Int):Void {
 		fixups.push({at: code.length, label: label, kind: 1});
 		emit(0x54000000 | (cond & 15));

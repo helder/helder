@@ -1543,7 +1543,9 @@ class ContentProcess {
 	function ensureJsBooted():Void {
 		if (jsBooted) return;
 		jsBooted = true;
-			helder.js.Seed.libInit();
+		helder.js.Builtins.freezeBuiltins = false;
+		helder.js.Seed.libInit();
+		helder.js.Builtins.unfreeze();
 			helder.js.Interop.hostLoop();
 			helder.js.Groups.installEvery();
 			helder.js.dom.Bind.attr(

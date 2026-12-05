@@ -530,6 +530,73 @@ class CssStyles extends CssComputing {
 		return list;
 	}
 
+	// Incremental document-sheet update metadata (populated by CssCascade.styles).
+	var docSheetStart = -1;
+	var docSheetCount = 0;
+	var docSheetLoader:Null<() -> Array<{sheet:CssSheet, media:Null<CssMedia>}>> = null;
+
+	static function hasComplexAtRule(rules:Array<CssSheetRule>):Bool {
+		for (r in rules) switch r {
+			case Style(_, _):
+			case Media(_, inner): if (hasComplexAtRule(inner)) return true;
+			case _: return true;
+		}
+		return false;
+	}
+
+	// Incrementally append newly inserted document <style>/<link> sheets without
+	// rebuilding the entire rule index or BoxTree. Returns null if full recascade is needed.
+	public function updateSheets(?skip:Element->Bool):Null<Array<Element>> {
+		if (docSheetLoader == null || docSheetStart < 0 || document.adoptedStyleSheets.length > 0) return null;
+		var nextDoc = docSheetLoader();
+		if (nextDoc.length < docSheetCount) return null;
+		for (i in 0...docSheetCount) {
+			var a = sheets[docSheetStart + i];
+			var b = nextDoc[i];
+			if (a.sheet != b.sheet) return null;
+			if ((a.media == null) != (b.media == null)) return null;
+			if (a.media != null && a.media.matches(media) != b.media.matches(media)) return null;
+		}
+		if (nextDoc.length == docSheetCount) return [];
+		var addedSheets = nextDoc.slice(docSheetCount);
+		for (s in addedSheets) {
+			if (hasComplexAtRule(s.sheet.rules)) return null;
+		}
+		var changed = new CssRuleIndex<Bool>();
+		var n = 0;
+		function collect(rules:Array<CssSheetRule>) {
+			for (r in rules) switch r {
+				case Style(selectors, _):
+					for (sel in selectors) if (!never(sel)) {
+						changed.add(sel, true);
+						n++;
+					}
+				case Media(m, inner):
+					if (m.matches(media)) collect(inner);
+				case _:
+			}
+		}
+		for (s in addedSheets) {
+			if (s.media != null) queries.push(s.media);
+			if (s.media == null || s.media.matches(media)) collect(s.sheet.rules);
+		}
+		var out = new ObjectMap<Element, Bool>();
+		if (n > 0) changed.walk(document, (el, found) -> if (found.length > 0) out.set(el, true), null, skip);
+		// If the root element matched a new rule, custom properties / rem / rlh could change everywhere: full recascade.
+		var rootEl = document.documentElement;
+		if (rootEl != null && out.exists(rootEl)) return null;
+		// Commit the appended sheets to the live index.
+		for (s in addedSheets) {
+			sheets.insert(docSheetStart + docSheetCount, s);
+			docSheetCount++;
+			if (s.media == null || s.media.matches(media)) add(s.sheet.rules, s.sheet.origin, null);
+		}
+		if (n > 0 && skip != null) skipped.push(changed);
+		shared.clear();
+		reindexed++;
+		return [for (el in out.keys()) if (cache.exists(el)) el];
+	}
+
 	// Of the elements in el, itself too, those a rule the resizes that
 	// skipped them (their skip) found changing matches: what they left to
 	// style again there, but for what inherits and viewport units (those

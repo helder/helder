@@ -83,7 +83,7 @@ class Exclusions {
 			}
 			var b = band(y, h, low, high);
 			var next = nextBelow(y, h);
-			if (b.right - b.left >= w || next == Math.POSITIVE_INFINITY) {
+			if (b.right - b.left + 1e-4 >= w || next == Math.POSITIVE_INFINITY) {
 				var x = left ? b.left : b.right - w;
 				add(left, x, y, w, h);
 				return {x: x, y: y};

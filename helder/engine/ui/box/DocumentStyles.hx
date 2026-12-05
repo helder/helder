@@ -54,6 +54,8 @@ interface DocumentStyles extends BoxStyles extends helder.engine.ui.access.HtmlL
 	// later, styled when asked); null: everything
 	function resize(media:CssMediaContext, ?later:Element->Bool):Null<Array<Element>>;
 
+	function updateSheets(?later:Element->Bool):Null<Array<Element>>;
+
 	// the theme's tokens set: the elements styled otherwise
 	function retheme(tokens:Null<Map<String, Array<helder.core.css.CssValue>>>):Array<Element>;
 

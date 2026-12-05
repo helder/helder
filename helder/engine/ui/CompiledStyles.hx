@@ -438,6 +438,9 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 		return out;
 	}
 
+	public function updateSheets(?later:Element->Bool):Null<Array<Element>>
+		return null;
+
 	public function resize(next:CssMediaContext, ?later:Element->Bool):Null<Array<Element>> {
 		var same = holds(next);
 		media = next;

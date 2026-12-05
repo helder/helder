@@ -301,8 +301,8 @@ class CssMedia {
 		}
 		var resolution = ctx.resolution ?? 1, color = ctx.color ?? 8;
 		return switch base {
-			case "width" | "device-width": o == null ? (ctx.width != 0 ? 1 : 0) : compare(ctx.width, length(value));
-			case "height" | "device-height": o == null ? (ctx.height != 0 ? 1 : 0) : compare(ctx.height, length(value));
+			case "width" | "device-width" | "inline-size": o == null ? (ctx.width != 0 ? 1 : 0) : compare(ctx.width, length(value));
+			case "height" | "device-height" | "block-size": o == null ? (ctx.height != 0 ? 1 : 0) : compare(ctx.height, length(value));
 			case "aspect-ratio" | "device-aspect-ratio": o == null ? 1 : compare(ctx.width / ctx.height, ratio(value));
 			// (in a boolean context true: it has no none)
 			case "orientation" if (o == null): 1;

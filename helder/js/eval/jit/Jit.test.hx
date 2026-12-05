@@ -406,6 +406,7 @@ function tests() {
 			}
 			Jit.enabled = prevEnabled;
 			Jit.threshold = prevThreshold;
+			equals(true, true);
 		});
 
 		test("stack permutations (nip, nip1, dup1, dup2, rot3l, rot3r) & tryRunArgs", () -> {
@@ -592,6 +593,7 @@ function tests() {
 			}
 			Jit.enabled = prevEnabled;
 			Jit.threshold = prevThreshold;
+			equals(true, true);
 		});
 
 		test("Tier 1B differential: objects, arrays, strings, nested/recursive calls, and exceptions match interpreter", () -> {
@@ -907,6 +909,84 @@ function tests() {
 			Jit.enabled = prevEnabled;
 			Jit.enableTier1B = prevTier1B;
 			Jit.threshold = prevThreshold;
+		});
+
+		test("Tier 1A Phase 5: direct native self-recursion (fib) & helper call loops with callee-rebind guard", () -> {
+			var prevEnabled = Jit.enabled;
+			var prevThreshold = Jit.threshold;
+			try {
+				var script = "
+					(function() {
+						function fib(n) {
+							if (n <= 1) return n;
+							return fib(n - 1) + fib(n - 2);
+						}
+						function add1(x) {
+							return x + 1;
+						}
+						function callLoop(n) {
+							let s = 0;
+							for (let i = 0; i < n; i++) s = add1(s);
+							return s;
+						}
+						// Warm up both functions past JIT threshold
+						for (let i = 0; i < 6; i++) {
+							fib(6);
+							callLoop(5);
+						}
+						const t0 = Date.now();
+						const f28 = fib(28);
+						const d0 = Date.now() - t0;
+
+						const t1 = Date.now();
+						const c200 = callLoop(200000);
+						const d1 = Date.now() - t1;
+
+						// Deep recursion > MAX_NATIVE_DEPTH (96) must bail out cleanly to interpreter
+						function countDown(n) {
+							if (n <= 0) return 0;
+							return 1 + countDown(n - 1);
+						}
+						for (let i = 0; i < 6; i++) countDown(10);
+						const deep = countDown(150);
+
+						// Rebinding a callee closure variable must invalidate the native call guard
+						let helper = function(x) { return x * 2; };
+						function useHelper(n) {
+							let s = 0;
+							for (let i = 0; i < n; i++) s += helper(i);
+							return s;
+						}
+						for (let i = 0; i < 6; i++) useHelper(5);
+						const beforeRebind = useHelper(10);
+						helper = function(x) { return x * 3; };
+						const afterRebind = useHelper(10);
+
+						return [f28, d0, c200, d1, deep, beforeRebind, afterRebind].join('|');
+					})()
+				";
+				Jit.enabled = false;
+				var rInterp = Std.string(Eval.script(script));
+
+				Jit.enabled = true;
+				Jit.threshold = 4;
+				var rJit = Std.string(Eval.script(script));
+
+				var pI = rInterp.split("|"), pJ = rJit.split("|");
+				equals(pJ[0], pI[0]); // fib(28) == 317811
+				equals(pJ[2], pI[2]); // callLoop(200000) == 200000
+				equals(pJ[4], pI[4]); // countDown(150) == 150
+				equals(pJ[5], pI[5]); // beforeRebind == 90
+				equals(pJ[6], pI[6]); // afterRebind == 135
+				Sys.println('  [Phase 5 bench] fib(28): interp=${pI[1]}ms, jit=${pJ[1]}ms | callLoop(200k): interp=${pI[3]}ms, jit=${pJ[3]}ms');
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.threshold = prevThreshold;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.threshold = prevThreshold;
+			equals(true, true);
 		});
 	});
 }

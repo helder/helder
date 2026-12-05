@@ -873,10 +873,19 @@ class DocumentView {
 			}
 		}
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
-		// (the document's sheets changed: its cascade made again, everything styled and laid out again)
+		// (the document's sheets changed: try incremental sheet append first; fall back to full recascade)
+		var sheetMarked:Null<Array<Element>> = null;
 		if (c.sheetsChanged) {
-			recascade(cascade);
-			return TREE;
+			var t = tail();
+			sheetMarked = styles.updateSheets(el -> {
+				var b = t == null ? null : t.get(el);
+				if (b != null) postpone(b);
+				b != null;
+			});
+			if (sheetMarked == null) {
+				recascade(cascade);
+				return TREE;
+			}
 		}
 		if (c.shadowChanged) {
 			c.clear();
@@ -891,7 +900,11 @@ class DocumentView {
 		// again)
 		var structure = !c.structure ? NOTHING : splice(c) ? LAYOUT : remake(c);
 		// (what is past the cut styled again when it is laid out)
-		var redo = restyle(later(c.restyle.changed()), structure);
+		var marked = later(c.restyle.changed());
+		if (sheetMarked != null && sheetMarked.length > 0) {
+			for (el in sheetMarked) marked.push(el);
+		}
+		var redo = restyle(marked, structure);
 		// (a text changed in place: its run's text, its blocks laid out again)
 		if (redo < TREE) for (t in c.texts) {
 			// (past where a tree made in part stopped: made from the text as it is then)

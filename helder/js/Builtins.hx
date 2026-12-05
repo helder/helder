@@ -141,7 +141,36 @@ class Builtins {
 		"Reflect", "ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array",
 		"Float32Array", "Float64Array"];
 
+	// Whether built-in constructors and prototypes are frozen (true for closed-world Helder apps;
+	// web browser content processes disable this so page polyfills like core-js can patch globals).
+	public static var freezeBuiltins = true;
+
+	public static function unfreeze():Void {
+		freezeBuiltins = false;
+		function members(o:JsObject) {
+			var names = o.ownNames();
+			if (names != null) for (k in names.copy()) {
+				var a = o.attr(k);
+				if (a & Attr.FROZEN != 0) o.setOwn(k, o.getOwn(k), a & ~(Attr.FROZEN | Attr.LOCKED));
+			}
+		}
+		for (name in frozen) {
+			var g:Dynamic = globals.get(name);
+			if (!Std.isOfType(g, JsObject)) continue;
+			var o:JsObject = g;
+			members(o);
+			if (!Std.isOfType(o, JsFunction) || !o.hasOwn("prototype")) continue;
+			var p:JsObject = o.getOwn("prototype");
+			while (p != null && p != ObjectProto) {
+				members(p);
+				p = p.proto;
+			}
+		}
+		members(ObjectProto);
+	}
+
 	static function freeze():Void {
+		if (!freezeBuiltins) return;
 		function members(o:JsObject) {
 			var names = o.ownNames();
 			if (names != null) for (k in names.copy()) {
