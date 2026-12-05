@@ -560,7 +560,10 @@ value, which hxmc refuses for struct values (a method on a receiver of its
 own, a struct result into a local of its own, each in a block of its own:
 hxmc lowers the struct result of a method on a receiver shared with
 another's as the other's). An optional one (`?up:Vec3`, a Null<Vec3>) is
-given as its struct's box, or null.
+given as its struct's box, or null. helder/core/math runs first where the
+program has it; where only helder's declarations import it, it runs only
+if a math value crosses (`Frontend.lazy`), else its classes are left out
+(helder/scene's too).
 helder.scene's Node (a handle: an abstract over Int) is helder/scene's
 class Node (helder/scene/index.ts, the program's), an object of the
 handle (`id`), made where helder gives a node and read where it takes one
@@ -680,6 +683,20 @@ reason, and what of the engine it links as hxmc's reach keeps it
     helder: script groups: canvas (getContext, src/main.ts:4), dom (document, src/main.ts:1)
     helder: linked: canvas
 
+Within the built-ins every program has (Object, Array, String, Number,
+Map and Set, Math, console), a member is installed where the program
+spells its name (`helder.js.Named`: `-D helder.names`, Features.names; a
+string literal counts, `o["map"]`), or where the runtime calls it by name
+itself (`toString`, `then`, `next`, `join`...): a program that never
+writes `replace` links no regular expressions, one that never writes
+`console` no inspector (an uncaught value it threw is printed as a
+string). A program that reflects on members (`getOwnPropertyNames`,
+`Reflect`, `Proxy`) or installs every group has them all. An untyped
+value crossing from helder's API is a promise (a task, an awaitable) or a
+typed array (Bytes) once the program has those; until then it passes as
+it is. The TypeScript counter (`tests/cli/ts-counter`) is in the size
+lane beside the Haxe one.
+
 package.json's `"helder": {"include": ["date"], "exclude": ["canvas"]}`
 installs a group the names do not show (a script reaching it by a computed
 name) or keeps one out (a dotted name's parts too); a name a program
@@ -763,6 +780,12 @@ with the CSS cascade when the module runs. `composes` includes the
 composed classes and registers their sheets first. Errors such as an
 unknown composed class are reported in the CSS file. CSS imports require
 the `.module.css` file extension.
+
+A literal style attribute (`<div style="gap: 12px">`) is compiled when
+the program is built, as Haxe's markup has it (`api/Styles.hx`: the
+renderer's `styleOf`, CompiledSheet's for helder.engine.ui): no cascade is
+linked for it. One a closed world can't hold, or a style made when the
+program runs, opens the cascade.
 
 Under `helder dev`, edits to a module or a composed sheet swap the sheet
 in the running program. Changes to the exported names or the classes
