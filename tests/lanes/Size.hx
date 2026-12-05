@@ -38,6 +38,15 @@ class Size {
 		} else if (laneArgs.length > 1) throw new Failed("usage: bun run test size [program]");
 
 		for (p in programs) {
+			// (a TypeScript program: helder's compiler's short form, its entry the main)
+			if (~/\.(m|c)?[jt]sx?$/.match(p.main)) {
+				var compiler = StringTools.trim(output(NODE, ["helder/tools/compiler/build.mjs", "--quiet"]));
+				var args = ['${p.dir}/${p.main}', "-D", "helder.release", "-D", "hxmc.symbols", "-D", "helder.root=" + FileSystem.fullPath(p.dir)];
+				for (d in p.defines ?? []) args = args.concat(["-D", d]);
+				run(compiler, args.concat(["-o", exePath('bin/size/${p.name}', HOST)]).concat(targetArgs(HOST)));
+				run(compiler, args.concat(["-o", 'bin/size/${p.name}.wasm']).concat(targetArgs("wasm32-wasi")));
+				continue;
+			}
 			var cp = p.src == null ? p.dir : '${p.dir}/${p.src}';
 			var args = cps(["src", cp]).concat(["-main", p.main, "-dce", "full", "-D", "helder.release", "-D", "hxmc.symbols",
 				"-D", "helder.root=" + FileSystem.fullPath(p.dir)]);
@@ -48,11 +57,11 @@ class Size {
 		}
 		// (a plain-div counter links by use alone: no table or grid layout, counters or markers, no parser, no cascade, no
 		// value computed when it runs: its sheets' selectors matched by helder.engine.css's matcher, their values computed when built)
-		if (Lambda.exists(programs, p -> p.name == "counter")) {
-			var symbols = output("nm", [exePath("bin/size/counter", HOST)]);
+		for (name in ["counter", "ts-counter"]) if (Lambda.exists(programs, p -> p.name == name)) {
+			var symbols = output("nm", [exePath('bin/size/$name', HOST)]);
 			var linked = [for (s in UNUSED) if (symbols.indexOf(s) >= 0) s];
-			if (linked.length > 0) throw new Failed('bin/size/counter links what it never uses: ${linked.join(", ")}');
-			Sys.println("counter: no table or grid layout, counters, parsers, cascade or value computing linked");
+			if (linked.length > 0) throw new Failed('bin/size/$name links what it never uses: ${linked.join(", ")}');
+			Sys.println('$name: no table or grid layout, counters, parsers, cascade or value computing linked');
 		}
 		run(NODE, ["tests/size/report.mjs", HOST].concat(laneArgs));
 	}
