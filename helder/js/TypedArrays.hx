@@ -44,6 +44,10 @@ class JsTypedArray extends JsObject {
 @:access(helder.js.Builtins)
 @:access(helder.js.Buffers)
 class TypedArrays {
+	// (helder's Bytes as a Uint8Array sharing them, a view's bytes as Haxe's: Interop's untyped values)
+	public static function fromHaxe(v:Dynamic):Dynamic
+		return Std.isOfType(v, haxe.io.Bytes) ? ofBytes(v) : (bytesOf(v) : Dynamic);
+
 	public static inline var INT8 = 0;
 	public static inline var UINT8 = 1;
 	public static inline var UINT8C = 2;

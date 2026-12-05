@@ -26,16 +26,17 @@ class Interop {
 	public static var host:Null<Dynamic->Dynamic> = null;
 	public static var unhost:Null<Dynamic->Dynamic> = null;
 
-	// (untyped values as promises and typed arrays see them, once the program has them:
-	// Builtins.installPromise's, installTypedArrays', a typed crossing's; before, they pass as they are)
+	// (untyped values as promises and typed arrays see them where the program has them
+	// (usePromises, useTyped), or crosses one typed; else they pass as they are)
 	static var promise:Null<Dynamic->Dynamic> = null;
 	static var typed:Null<Dynamic->Dynamic> = null;
 
-	@:noCompletion public static function usePromises()
-		promise = (v:Dynamic) -> Std.isOfType(v, helder.core.async.Task) ? taskPromise(v) : (Promises.ofAwaitable(v) : Dynamic);
+	// (the lowering's, where the program installs promises, typed arrays: helder.tools.tsc.lower.Frontend)
+	public static function usePromises()
+		promise = Promises.fromHaxe;
 
-	@:noCompletion public static function useTyped()
-		typed ??= (v:Dynamic) -> Std.isOfType(v, haxe.io.Bytes) ? TypedArrays.ofBytes(v) : (TypedArrays.bytesOf(v) : Dynamic);
+	public static function useTyped()
+		typed ??= TypedArrays.fromHaxe;
 
 	public static function toJs(v:Dynamic):Dynamic {
 		if (v == null) return null;
@@ -75,16 +76,6 @@ class Interop {
 		return v;
 	}
 
-	// a task of helder.core.async's as a promise: its result, its error as an
-	// Error (a cancellation an AbortError); the promise cancelled, the task
-	static function taskPromise(t:helder.core.async.Task<Dynamic>):Dynamic {
-		var later = new helder.core.graph.Awaitable.Later<Dynamic>();
-		t.onCompletion((r, e) -> if (e == null) later.resolve(r) else if (Std.isOfType(e, haxe.exceptions.CancellationException)) later.reject(Promises.abortError())
-			else later.reject(Builtins.makeError("Error", e.message)));
-		var p:Promises.JsPromise = Promises.ofAwaitable(later);
-		p.canceller = () -> t.cancel();
-		return p;
-	}
 
 	// a JavaScript value as Haxe code takes one untyped: arrays Haxe's,
 	// functions closures (any arity), plain objects structures, undefined null

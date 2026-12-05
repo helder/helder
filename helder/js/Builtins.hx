@@ -228,14 +228,12 @@ class Builtins {
 
 	public static function installBuffers() if (once("buffers")) {
 		Buffers.setup();
-		Interop.useTyped();
 		freeze();
 		publish();
 	}
 
 	public static function installTypedArrays() if (once("typed arrays")) {
 		TypedArrays.install();
-		Interop.useTyped();
 		freeze();
 		publish();
 	}
@@ -254,7 +252,6 @@ class Builtins {
 
 	public static function installPromise() if (once("Promise")) {
 		Promises.setup();
-		Interop.usePromises();
 		freeze();
 		publish();
 	}

@@ -154,6 +154,9 @@ class Frontend extends ApiCalls {
 			tsx.liveTable = definitions.define("helder.literals");
 			// (its timers and promises on helder.core.async's loop: Interop.hostLoop)
 			if (eventLoop) bridge.call(bridge.interop("hostLoop"), []);
+			// (helder's untyped tasks and bytes as promises and typed arrays, where it has those)
+			if (features.contains("Promise") || features.contains("FromAsync") || features.contains("All")) bridge.call(bridge.interop("usePromises"), []);
+			if (features.contains("TypedArrays") || features.contains("Buffers") || features.contains("All")) bridge.call(bridge.interop("useTyped"), []);
 		} else if (eventLoop && dev && src.css.active.iterator().hasNext()) {
 			// CSS reloads run on helder.core.async's loop even in a program with only JS timers.
 			callHaxe("helder_js_Interop_hostLoop");

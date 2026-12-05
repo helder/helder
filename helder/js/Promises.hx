@@ -79,6 +79,19 @@ class Timer {
 // Promises, async functions, the microtask queue, timers and the event loop
 // (Node's order: microtasks after each callback, then due timers, then immediates).
 class Promises {
+	// helder's untyped async value as a promise: a task's (its result, its error an
+	// Error, a cancellation an AbortError; the promise cancelled, the task), an awaitable's
+	public static function fromHaxe(v:Dynamic):Dynamic {
+		if (!Std.isOfType(v, helder.core.async.Task)) return ofAwaitable(v);
+		var t:helder.core.async.Task<Dynamic> = v;
+		var later = new helder.core.graph.Awaitable.Later<Dynamic>();
+		t.onCompletion((r, e) -> if (e == null) later.resolve(r) else if (Std.isOfType(e, haxe.exceptions.CancellationException)) later.reject(abortError())
+			else later.reject(Builtins.makeError("Error", e.message)));
+		var p:JsPromise = ofAwaitable(later);
+		p.canceller = () -> t.cancel();
+		return p;
+	}
+
 	public static var PromiseProto:JsObject;
 	static var PromiseCtor:JsFunction;
 	static var jobs:Array<() -> Void> = [];
