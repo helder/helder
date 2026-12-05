@@ -185,7 +185,7 @@ class CssMatcher {
 	static function simple(s:CssSimple, el:Element, scope:Null<Element>, cache:Null<CssHasCache>, host:Null<Element>):Bool
 		return switch s {
 			case Type(name, ns):
-				namespaced(ns, el.namespaceURI) && (htmlNames(el) ? Css.lower(name) == el.localName : name == el.localName);
+				namespaced(ns, el.namespaceURI) && name.length == el.localName.length && (name == el.localName || (htmlNames(el) && Css.lower(name) == el.localName));
 			case Universal(ns):
 				namespaced(ns, el.namespaceURI);
 			case Id(name):
@@ -248,19 +248,34 @@ class CssMatcher {
 
 	// (whether a whitespace-separated list holds the token; insensitive: ASCII case-insensitively)
 	static function includes(list:String, token:String, insensitive:Bool):Bool {
-		if (insensitive) {
-			list = Css.lower(list);
-			token = Css.lower(token);
+		var n = list.length, m = token.length;
+		if (m == 0 || m > n) return false;
+		if (!insensitive) {
+			var p = list.indexOf(token);
+			while (p >= 0) {
+				if ((p == 0 || space(list.fastCodeAt(p - 1))) && (p + m == n || space(list.fastCodeAt(p + m)))) return true;
+				p = list.indexOf(token, p + 1);
+			}
+			return false;
 		}
-		var n = list.length, m = token.length, k = 0;
-		if (m == 0) return false;
+		var k = 0;
 		while (k < n) {
 			while (k < n && space(list.fastCodeAt(k)))
 				k++;
 			var from = k;
 			while (k < n && !space(list.fastCodeAt(k)))
 				k++;
-			if (k - from == m && list.substr(from, m) == token) return true;
+			if (k - from == m) {
+				var eq = true;
+				for (i in 0...m) {
+					var a = list.fastCodeAt(from + i);
+					var b = token.fastCodeAt(i);
+					if (a >= 65 && a <= 90) a += 32;
+					if (b >= 65 && b <= 90) b += 32;
+					if (a != b) { eq = false; break; }
+				}
+				if (eq) return true;
+			}
 		}
 		return false;
 	}

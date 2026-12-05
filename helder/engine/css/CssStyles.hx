@@ -574,6 +574,7 @@ class CssStyles extends CssComputing {
 		counterStyles.resize(0);
 		fontPaletteValues.resize(0);
 		registered.clear();
+		registeredInitials.clear();
 		keyframes.clear();
 		paged = null;
 		indexRules();

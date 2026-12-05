@@ -495,11 +495,23 @@ class Parser extends Emitter {
 	// (js_parse_skip_parens_token); `skipBits` says what they hold
 	var skipBits = 0;
 	var skipState:Array<Int> = [];
-	function skipParens(noLineTerminator:Bool):Int {
+	var lastSkipPos = -1;
+	var lastSkipNoLf = false;
+	var lastSkipOut = 0;
+	var lastSkipBits = 0;
+	function skipParens(noLineTerminator:Bool, onlyArrow:Bool = false):Int {
+		if (!onlyArrow && tokPos == lastSkipPos && noLineTerminator == lastSkipNoLf) {
+			skipBits = lastSkipBits;
+			return lastSkipOut;
+		}
 		var state = skipState;
 		state.resize(0);
 		state.push(0);
 		var tp = tokPos, lp = lastPos, lf = gotLf, last = 0, out = Tok.EOF, bits = 0;
+		var prevSkip = skipMode, prevSkipIdents = skipIdents;
+		skipMode = true;
+		skipIdents = true;
+		var firstInside = onlyArrow;
 		try {
 			while (true) {
 				var template = false;
@@ -536,6 +548,14 @@ class Parser extends Emitter {
 				last = tok == Tok.IDENT && (isPseudo("of") || isPseudo("yield")) ? TOK_OF : tok;
 				var line = lastPos;
 				nextToken();
+				if (firstInside) {
+					firstInside = false;
+					// Arrow parameter list `(...)` can only start with `)`, IDENT, `...`, `{`, or `[`.
+					if (tok != 41 && tok != Tok.IDENT && tok != Tok.ELLIPSIS && tok != 123 && tok != 91) {
+						out = Tok.EOF;
+						break;
+					}
+				}
 				if (state.length <= 1) {
 					out = isPseudo("of") ? TOK_OF : tok;
 					if (noLineTerminator && gotLf) out = TOK_LF;
@@ -543,7 +563,15 @@ class Parser extends Emitter {
 				}
 			}
 		} catch (e:Dynamic) {}
+		skipMode = prevSkip;
+		skipIdents = prevSkipIdents;
 		skipBits = bits;
+		if (!onlyArrow) {
+			lastSkipPos = tp;
+			lastSkipNoLf = noLineTerminator;
+			lastSkipOut = out;
+			lastSkipBits = bits;
+		}
 		seekPos(tp, lp, lf);
 		return out;
 	}
@@ -570,6 +598,7 @@ class Parser extends Emitter {
 			}
 		}
 		var last = 123;
+		skipMode = true;
 		try {
 			while (true) {
 				var template = false;
@@ -584,12 +613,14 @@ class Parser extends Emitter {
 					case 41:
 						var c = state.pop();
 						if (c != 40 && c != -40) {
+							skipMode = false;
 							seekPos(bodyPos, bodyLp, bodyLf);
 							return false;
 						}
 						if (c == -40) overrideLast = 0;
 					case 93:
 						if (state.pop() != 91) {
+							skipMode = false;
 							seekPos(bodyPos, bodyLp, bodyLf);
 							return false;
 						}
@@ -600,9 +631,11 @@ class Parser extends Emitter {
 							templatePart();
 							template = true;
 						} else if (c != 123) {
+							skipMode = false;
 							seekPos(bodyPos, bodyLp, bodyLf);
 							return false;
 						} else if (state.length == 0) {
+							skipMode = false;
 							f.sourceEnd = pos;
 							f.lazyBodyPos = bodyPos;
 							f.lazyIdents = idents;
@@ -614,15 +647,18 @@ class Parser extends Emitter {
 					case Tok.TEMPLATE:
 						template = true;
 					case Tok.EOF | Tok.WITH:
+						skipMode = false;
 						seekPos(bodyPos, bodyLp, bodyLf);
 						return false;
 					case Tok.PRIVATE_NAME:
 						if (classDepth > 0) {
+							skipMode = false;
 							seekPos(bodyPos, bodyLp, bodyLf);
 							return false;
 						}
 					case Tok.SUPER:
 						if (!f.hasThisBinding) {
+							skipMode = false;
 							seekPos(bodyPos, bodyLp, bodyLf);
 							return false;
 						}
@@ -634,6 +670,7 @@ class Parser extends Emitter {
 					case Tok.IDENT:
 						if (last != 46 && last != Tok.QUESTION_MARK_DOT) {
 							if (str == "eval") {
+								skipMode = false;
 								seekPos(bodyPos, bodyLp, bodyLf);
 								return false;
 							}
@@ -641,6 +678,7 @@ class Parser extends Emitter {
 						}
 					case Tok.DIV_ASSIGN | 47:
 						if (last == 125 || last == TOK_OF || last == TOK_AWAIT) {
+							skipMode = false;
 							seekPos(bodyPos, bodyLp, bodyLf);
 							return false;
 						}
@@ -655,9 +693,13 @@ class Parser extends Emitter {
 					else if (isPseudo("await")) last = TOK_AWAIT;
 					else last = Tok.IDENT;
 				} else last = tok;
+				skipIdents = (last == 46 || last == Tok.QUESTION_MARK_DOT);
 				nextToken();
+				skipIdents = false;
 			}
 		} catch (_:Dynamic) {
+			skipMode = false;
+			skipIdents = false;
 			seekPos(bodyPos, bodyLp, bodyLf);
 			return false;
 		}
@@ -1426,7 +1468,7 @@ class Parser extends Emitter {
 
 	function assignExpr3(flags:Int) {
 		if (tok == Tok.YIELD) return yieldExpr(flags);
-		if (tok == 40 && skipParens(true) == Tok.ARROW) return functionDecl(FuncType.ARROW, FuncKind.NORMAL, null, tokPos);
+		if (tok == 40 && skipParens(true, true) == Tok.ARROW) return functionDecl(FuncType.ARROW, FuncKind.NORMAL, null, tokPos);
 		// (async function ...: a primary expression, postfixExpr's, so a call or member after it is its)
 		if (isPseudo("async") && peekToken(true) != Tok.FUNCTION) {
 			var tp = tokPos, lp = lastPos, lf = gotLf;
@@ -1434,7 +1476,7 @@ class Parser extends Emitter {
 			nextToken();
 			var arrow = false;
 			if (!gotLf) {
-				if (tok == 40) arrow = skipParens(true) == Tok.ARROW;
+				if (tok == 40) arrow = skipParens(true, true) == Tok.ARROW;
 				else if (tok == Tok.IDENT && !gotLf) {
 					if (reservedIdent) reservedIdentifier();
 					arrow = peekToken(true) == Tok.ARROW;

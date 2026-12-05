@@ -53,6 +53,7 @@ class CssComputing {
 	public final fontFeatureValues:Array<CssFontFeatureValues> = [];
 	// the custom properties registered by @property, by name: the last valid rule of a name's
 	public final registered = new Map<String, helder.engine.css.CssSyntax.CssPropertyRule>();
+	@:allow(helder.engine.css) final registeredInitials = new Map<String, Null<Array<CssValue>>>();
 	// the first available font's metrics for a style (ex, ch, cap, ic, line-height: normal):
 	// what an engine with fonts installs; null, they stay as written
 	public var metrics:Null<CssFontQuery->CssFontMetrics> = null;

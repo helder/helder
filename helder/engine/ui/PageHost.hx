@@ -20,8 +20,10 @@ class PageHost implements DocumentHost {
 	public var laidOut:Null<() -> Void> = null;
 	public var mediaChanged:Null<() -> Void> = null;
 	var made:Null<ObjectMap<Node, Array<Array<Float>>>> = null;
-	var madeFor = -1.0;
+	var madeEpoch = -1;
 	var madeRoot = -2;
+	var madeScrollX = Math.NaN;
+	var madeScrollY = Math.NaN;
 
 	public function new(page:Page)
 		this.page = page;
@@ -53,11 +55,13 @@ class PageHost implements DocumentHost {
 
 	public function rects(node:Node):Array<Array<Float>> {
 		var view = page.view;
-		// (made again once a frame, or after a new layout)
-		if (made == null || madeFor != Page.now() || madeRoot != view.root) {
+		// (made again only after a new layout or scroll change)
+		if (made == null || madeEpoch != view.layoutEpoch || madeRoot != view.root || madeScrollX != page.scrollX || madeScrollY != page.scrollY) {
 			made = new ObjectMap();
-			madeFor = Page.now();
+			madeEpoch = view.layoutEpoch;
 			madeRoot = view.root;
+			madeScrollX = page.scrollX;
+			madeScrollY = page.scrollY;
 			if (view.root >= 0) visit(view.fragments, view.root, -page.scrollX, -page.scrollY);
 		}
 		return [for (r in made.get(node) ?? []) r.copy()];

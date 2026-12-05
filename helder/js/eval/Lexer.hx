@@ -464,6 +464,11 @@ class Lexer {
 				return;
 			}
 		}
+		if (skipIdents) {
+			str = "";
+			tok = Tok.IDENT;
+			return;
+		}
 		str = internIdent(start, len);
 		tok = Tok.IDENT;
 	}
@@ -523,6 +528,8 @@ class Lexer {
 	}
 
 	var plainString = false;
+	var skipMode = false;
+	var skipIdents = false;
 
 	// a string's contents from pos to its quote (js_parse_string), or a
 	// template part's cooked text (strict: no octal); null where a template
@@ -530,6 +537,37 @@ class Lexer {
 	function string(quote:Int, template:Bool):String {
 		var p = pos, start = p;
 		plainString = false;
+		if (skipMode) {
+			while (true) {
+				if (p >= end) fail(template ? "unexpected end of template" : "unexpected end of string", p);
+				var c = at(p);
+				if (template) {
+					if (c == 96 || (c == 36 && at(p + 1) == 123)) {
+						pos = p;
+						plainString = true;
+						return "";
+					}
+					if (c == 92) {
+						p += 2;
+						if (p - 1 < end && at(p - 1) == 13 && at(p) == 10) p++;
+						continue;
+					}
+				} else {
+					if (c == quote) {
+						pos = p;
+						plainString = true;
+						return "";
+					}
+					if (c == 10 || c == 13) fail("unexpected end of string", p);
+					if (c == 92) {
+						p += 2;
+						if (p - 1 < end && at(p - 1) == 13 && at(p) == 10) p++;
+						continue;
+					}
+				}
+				p++;
+			}
+		}
 		// fast path: plain string/template part with no escapes (or CR in template)
 		while (true) {
 			if (p >= end) {
@@ -697,7 +735,7 @@ class Lexer {
 			else if (c == 47 && !inClass) break;
 			p++;
 		}
-		str = src.substring(tokPos + 1, p);
+		str = skipMode ? "" : src.substring(tokPos + 1, p);
 		p++;
 		var f = p;
 		while (p < end) {
@@ -793,7 +831,9 @@ class Lexer {
 			p = q;
 			digits();
 		}
-		if (!hasFracOrExp && !underscore && p - start <= 15) {
+		if (skipMode) {
+			num = 0.0;
+		} else if (!hasFracOrExp && !underscore && p - start <= 15) {
 			var v = 0.0;
 			for (i in start...p) v = v * 10 + (at(i) - 48);
 			num = v;

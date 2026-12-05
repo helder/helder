@@ -465,12 +465,34 @@ class CssResolver {
 	// map when it declares none.
 	public function allCustoms():Map<String, Null<Array<CssValue>>> {
 		var inherited = parent?.customs;
+		var hasCand = customCandidates.keys().hasNext();
 		// (registered properties: each one's value, initial where no one declares it, not inherited where it isn't)
 		var registered = styles.registered.keys().hasNext();
-		if (Lambda.count(customCandidates) == 0 && !registered) return inherited ?? EMPTY;
+		if (!hasCand) {
+			if (!registered) return inherited ?? EMPTY;
+			if (inherited != null) {
+				var diff:Null<Map<String, Null<Array<CssValue>>>> = null;
+				for (name => r in styles.registered) {
+					if (!r.inherits || !inherited.exists(name)) {
+						var v = custom(name);
+						if (!inherited.exists(name) || inherited.get(name) != v) {
+							if (diff == null) diff = inherited.copy();
+							diff.set(name, v);
+						}
+					}
+				}
+				return diff ?? inherited;
+			}
+		}
 		var out = inherited == null ? new Map() : inherited.copy();
 		for (name in customCandidates.keys()) out.set(name, custom(name));
-		if (registered) for (name in styles.registered.keys()) if (!customCandidates.exists(name)) out.set(name, custom(name));
+		if (registered) {
+			for (name => r in styles.registered) {
+				if (!customCandidates.exists(name) && (!r.inherits || inherited == null || !inherited.exists(name))) {
+					out.set(name, custom(name));
+				}
+			}
+		}
 		return out;
 	}
 
@@ -505,9 +527,11 @@ class CssResolver {
 
 	// (a registered property's initial value, computed: none for the universal syntax's without one)
 	function initialCustom(name:String):Null<Array<CssValue>> {
+		if (styles.registeredInitials.exists(name)) return styles.registeredInitials.get(name);
 		var r = styles.registered.get(name);
-		if (r == null || r.initial == null) return null;
-		return registeredValue(r, r.initial);
+		var v = (r == null || r.initial == null) ? null : registeredValue(r, r.initial);
+		styles.registeredInitials.set(name, v);
+		return v;
 	}
 
 	// (unset: the parent's, or a registered property that doesn't inherit its initial value)

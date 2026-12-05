@@ -89,6 +89,7 @@ private class PageSlot {
 	public final inflightWaiters = new Map<String, Array<IContinuation<Null<Bytes>>>>();
 	public final fontFallbackOf = new Map<String, String>();
 	public final queuedFonts = new Map<String, Bool>();
+	public var pendingFontRecascade = false;
 	public var loadGen = 0;
 	public var loadTask:Null<Task<Void>> = null;
 	public final pendingImages:Array<Task<Void>> = [];
@@ -694,6 +695,10 @@ class ContentProcess {
 
 		var t = now != null ? now : haxe.Timer.stamp();
 
+		// During active initial script execution (after FCP has already painted), avoid burning CPU/GPU
+		// on redundant intermediate full-page relayouts; allow a 1.5s safety heartbeat for very slow loads.
+		if (!force && ps.stage == "scripts" && ps.lastSentSeq > 0 && (t - ps.lastSentAt) < 1.5) return false;
+
 		// VSync backpressure: allow at most 2 in-flight frames (matching our 2-slot texture ring),
 		// with a 50 ms safety timeout so a dropped ack never deadlocks rendering.
 		if (!force && (ps.lastSentSeq - ps.lastAckSeq) >= 2 && (t - ps.lastSentAt) < 0.05) {
@@ -849,6 +854,7 @@ class ContentProcess {
 		ps.inflight.clear();
 		ps.fontFallbackOf.clear();
 		ps.queuedFonts.clear();
+		ps.pendingFontRecascade = false;
 		if (ps.loadTask != null) {
 			var t = ps.loadTask;
 			ps.loadTask = null;
@@ -890,6 +896,13 @@ class ContentProcess {
 			if (gen == ps.loadGen) {
 				ps.loadTask = null;
 				setStage(ps, "idle", 1.0);
+				if (ps.scriptsRun > 0 || hxmc.GcStats.liveBytes() > 64 * 1024 * 1024) {
+					var gcGen = gen;
+					Async.launch(_ -> {
+						Async.yield();
+						if (gcGen == ps.loadGen) hxmc.NativeGc.collect(true);
+					});
+				}
 			}
 		});
 	}
@@ -899,9 +912,16 @@ class ContentProcess {
 		var fragment = url.indexOf("#") >= 0 ? url.substr(url.indexOf("#") + 1) : null;
 		var t0 = haxe.Timer.stamp();
 
-		var html = pageUrl == "about:blank"
-			? '<!doctype html><title>New Tab</title><body style="margin:0;background:${ps.dark ? "#14161a" : "#ffffff"}"></body>'
-			: (textAsync(ps, pageUrl, "Document", nocache) ?? errorHtml(pageUrl));
+		var html:String;
+		if (pageUrl == "about:blank") {
+			html = '<!doctype html><title>New Tab</title><body style="margin:0;background:${ps.dark ? "#14161a" : "#ffffff"}"></body>';
+		} else {
+			var htmlTask = Async.launch(_ -> textAsync(ps, pageUrl, "Document", nocache));
+			#if helder.eval
+			if (ps.jsEnabled && !jsBooted) ensureJsBooted();
+			#end
+			html = htmlTask.await() ?? errorHtml(pageUrl);
+		}
 		if (gen != ps.loadGen) return;
 
 		var base = pageUrl;
@@ -915,6 +935,7 @@ class ContentProcess {
 		var scriptPrefetchTask:Null<Task<Void>> = null;
 		ps.fontFallbackOf.clear();
 		ps.queuedFonts.clear();
+		ps.pendingFontRecascade = false;
 		if (pageUrl != "about:blank") {
 			setStage(ps, "prefetch", 0.35);
 			scriptPrefetchTask = prefetchCriticalAsync(ps, html, base, gen, nocache, scriptUrls, fontUrls);
@@ -1009,6 +1030,7 @@ class ContentProcess {
 
 		// Immediate First Contentful Paint as soon as HTML + CSS are mounted!
 		if (ps.visible) renderPage(ps, true);
+		if (ps.jsEnabled && pageUrl != "about:blank") setStage(ps, "scripts", 0.8);
 		emitState(ps);
 		Async.yield();
 		if (gen != ps.loadGen) return;
@@ -1030,14 +1052,18 @@ class ContentProcess {
 					prefetchBatchAsync(ps, fontUrls, "Font", fontGen, nocache);
 					if (fontGen == ps.loadGen) {
 						ps.queuedFonts.clear();
-						@:privateAccess {
-							ps.page.view.recascade(ps.page.view.cascade);
-							ps.page.laidWidth = Math.NaN;
-							ps.page.laidHeight = Math.NaN;
-							ps.page.stale = true;
+						if (ps.stage == "scripts") {
+							ps.pendingFontRecascade = true;
+						} else {
+							@:privateAccess {
+								ps.page.view.reloadFonts();
+								ps.page.laidWidth = Math.NaN;
+								ps.page.laidHeight = Math.NaN;
+								ps.page.stale = true;
+							}
+							ps.dirty = true;
+							wake();
 						}
-						ps.dirty = true;
-						wake();
 					}
 				} catch (_:Dynamic) {
 					if (fontGen == ps.loadGen) ps.queuedFonts.clear();
@@ -1049,7 +1075,6 @@ class ContentProcess {
 
 		#if helder.eval
 		if (ps.jsEnabled && pageUrl != "about:blank") {
-			setStage(ps, "scripts", 0.8);
 			scriptsAsync(ps, base, gen);
 			if (gen != ps.loadGen) return;
 		} else {
@@ -1091,14 +1116,22 @@ class ContentProcess {
 				ps.cache.remove(k);
 			}
 		}
+		ps.stage = "idle";
+		if (ps.pendingFontRecascade) {
+			ps.pendingFontRecascade = false;
+			@:privateAccess {
+				ps.page.view.reloadFonts();
+				ps.page.laidWidth = Math.NaN;
+				ps.page.laidHeight = Math.NaN;
+				ps.page.stale = true;
+			}
+			ps.dirty = true;
+		}
 		if (ps.visible && (ps.dirty || ps.page.needsFrame || ps.page.mutated())) {
 			renderPage(ps, false);
 		}
 		wake();
 		emitState(ps);
-		if (ps.scriptsRun > 0 || hxmc.GcStats.liveBytes() > 64 * 1024 * 1024) {
-			hxmc.NativeGc.collect(true);
-		}
 	}
 
 	// Parallel stylesheet + @import wave fetcher; starts script/modulepreload downloads immediately
@@ -1109,87 +1142,241 @@ class ContentProcess {
 		var seenFonts = new Map<String, Bool>();
 		var wave:Array<String> = [];
 
-		var link = ~/<link\b[^>]*>/gi;
-		link.map(html, m -> {
-			var tag = m.matched(0);
-			var href = ~/\bhref=["']?([^"' >]+)/i;
-			if (href.match(tag)) {
-				var u = CssUrl.resolve(base, StringTools.htmlUnescape(href.matched(1)));
-				if (!u.startsWith("data:")) {
-					if (~/rel=["']?[^"'>]*stylesheet/i.match(tag)) {
-						if (!seenSheets.exists(u)) {
-							seenSheets.set(u, true);
-							wave.push(u);
-						}
-					} else if (ps.jsEnabled && ~/rel=["']?[^"'>]*modulepreload/i.match(tag)) {
-						if (!seenScripts.exists(u)) {
-							seenScripts.set(u, true);
-							scriptUrls.push(u);
+		// Linear scan over HTML for <link ...>, <script ... src=...>, and inline <style> blocks
+		// (avoids expensive EReg.map backtracking and full-string StringBuf copies).
+		var hlen = html.length;
+		var pos = 0;
+		while (pos < hlen) {
+			var lt = html.indexOf("<", pos);
+			if (lt < 0 || lt + 5 >= hlen) break;
+			var c1 = html.fastCodeAt(lt + 1);
+			if (c1 >= 65 && c1 <= 90) c1 += 32;
+			if (c1 == "l".code && startsWithAsciiCI(html, lt + 1, "link") && isTagBoundary(html, lt + 5)) {
+				var gt = html.indexOf(">", lt + 5);
+				if (gt < 0) break;
+				var hrefVal = extractAttrCI(html, lt + 5, gt, "href");
+				if (hrefVal != null && hrefVal.length > 0) {
+					var u = CssUrl.resolve(base, StringTools.htmlUnescape(hrefVal));
+					if (!u.startsWith("data:")) {
+						var relVal = extractAttrCI(html, lt + 5, gt, "rel");
+						if (relVal != null) {
+							if (indexOfAsciiCI(relVal, "stylesheet", 0) >= 0) {
+								if (!seenSheets.exists(u)) {
+									seenSheets.set(u, true);
+									wave.push(u);
+								}
+							} else if (ps.jsEnabled && indexOfAsciiCI(relVal, "modulepreload", 0) >= 0) {
+								if (!seenScripts.exists(u)) {
+									seenScripts.set(u, true);
+									scriptUrls.push(u);
+								}
+							}
 						}
 					}
 				}
-			}
-			return "";
-		});
-
-		if (ps.jsEnabled) {
-			var scriptSrc = ~/<script\b[^>]*\bsrc=["']?([^"' >]+)/gi;
-			scriptSrc.map(html, m -> {
-				var u = CssUrl.resolve(base, StringTools.htmlUnescape(m.matched(1)));
-				if (!u.startsWith("data:") && !seenScripts.exists(u)) {
-					seenScripts.set(u, true);
-					scriptUrls.push(u);
+				pos = gt + 1;
+			} else if (ps.jsEnabled && c1 == "s".code && startsWithAsciiCI(html, lt + 1, "script") && isTagBoundary(html, lt + 7)) {
+				var gt = html.indexOf(">", lt + 7);
+				if (gt < 0) break;
+				var srcVal = extractAttrCI(html, lt + 7, gt, "src");
+				if (srcVal != null && srcVal.length > 0) {
+					var u = CssUrl.resolve(base, StringTools.htmlUnescape(srcVal));
+					if (!u.startsWith("data:") && !seenScripts.exists(u)) {
+						seenScripts.set(u, true);
+						scriptUrls.push(u);
+					}
 				}
-				return "";
-			});
+				pos = gt + 1;
+			} else if (c1 == "s".code && startsWithAsciiCI(html, lt + 1, "style") && isTagBoundary(html, lt + 6)) {
+				var gt = html.indexOf(">", lt + 6);
+				if (gt < 0) break;
+				var close = indexOfAsciiCI(html, "</style>", gt + 1);
+				if (close < 0) break;
+				if (close > gt + 1) {
+					var inlineCss = html.substr(gt + 1, close - (gt + 1));
+					extractFontFaceUrls(inlineCss, base, seenFonts, fontUrls, ps.fontFallbackOf);
+				}
+				pos = close + 8;
+			} else {
+				pos = lt + 1;
+			}
 		}
 
 		var scriptPrefetchTask:Null<Task<Void>> = null;
 		if (ps.jsEnabled && scriptUrls.length > 0) {
+			var seedUrls = scriptUrls.copy();
 			scriptPrefetchTask = Async.launch(_ -> {
-				try prefetchBatchAsync(ps, scriptUrls, "Script", gen, nocache) catch (_:Dynamic) {}
+				try {
+					prefetchBatchAsync(ps, seedUrls, "Script", gen, nocache);
+					// Kick off background transitive ES module prefetching right after wave 0
+					// so chunk downloads overlap with HTML parse & FCP without blocking scriptPrefetchTask.await()!
+					#if helder.eval
+					if (gen == ps.loadGen) {
+						var bgTask:Task<Void> = null;
+						bgTask = Async.launch(_ -> {
+							try prefetchModuleUrlsAsync(ps, seedUrls, gen) catch (_:Dynamic) {}
+							if (bgTask != null) ps.pendingImages.remove(bgTask);
+						});
+						ps.pendingImages.push(bgTask);
+					}
+					#end
+				} catch (_:Dynamic) {}
 			});
 			ps.pendingImages.push(scriptPrefetchTask);
 		}
 
-		// Scan inline <style> blocks for @font-face rules so fallback formats are suppressed
-		var styleRe = ~/<style\b[^>]*>([\s\S]*?)<\/style>/gi;
-		var spos = 0;
-		while (styleRe.matchSub(html, spos)) {
-			var sp = styleRe.matchedPos();
-			spos = sp.pos + sp.len;
-			var inlineCss = styleRe.matched(1);
-			if (inlineCss != null && inlineCss != "") {
-				extractFontFaceUrls(inlineCss, base, seenFonts, fontUrls, ps.fontFallbackOf);
-			}
-		}
-
 		// Fetch stylesheet waves in parallel (up to 4 nested @import levels, max 64 sheets)
+		// and pre-parse each sheet as soon as it arrives while slower sheets are still in flight.
 		var totalSheets = 0;
 		for (_ in 0...4) {
 			if (wave.length == 0 || totalSheets >= 64 || gen != ps.loadGen) break;
-			var batch = wave.length > 16 ? wave.splice(0, 16) : wave.splice(0, wave.length);
+			var batch = wave.length > 64 ? wave.splice(0, 64) : wave.splice(0, wave.length);
 			totalSheets += batch.length;
-			var results = Async.all([for (u in batch) Async.launch(_ -> textAsync(ps, u, "Stylesheet", nocache))]);
+			var results = Async.all([for (u in batch) Async.launch(_ -> {
+				var css = textAsync(ps, u, "Stylesheet", nocache);
+				if (css != null && gen == ps.loadGen) {
+					helder.engine.css.CssSheet.prewarmUrl(u, css);
+				}
+				return css;
+			})]);
 			if (gen != ps.loadGen) return scriptPrefetchTask;
 
 			for (i in 0...batch.length) {
 				var u = batch[i];
 				var css = results[i];
 				if (css == null) continue;
-				~/@import\s+(?:url\()?["']?([^"')\s;]+)/gi.map(css, m -> {
-					var sub = CssUrl.resolve(u, m.matched(1));
-					if (!seenSheets.exists(sub) && !sub.startsWith("data:")) {
-						seenSheets.set(sub, true);
-						wave.push(sub);
-					}
-					return "";
-				});
+				scanCssImports(css, u, seenSheets, wave);
 				extractFontFaceUrls(css, u, seenFonts, fontUrls, ps.fontFallbackOf);
 			}
 			if (wave.length > 0) yieldToUi();
 		}
 		return scriptPrefetchTask;
+	}
+
+	static inline function isAsciiSpace(c:Int):Bool {
+		return c == 32 || c == 9 || c == 10 || c == 13 || c == 12;
+	}
+
+	static inline function isIdentChar(c:Int):Bool {
+		return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 36;
+	}
+
+	static inline function isTagBoundary(s:String, idx:Int):Bool {
+		if (idx >= s.length) return true;
+		var c = s.fastCodeAt(idx);
+		return isAsciiSpace(c) || c == ">".code || c == "/".code;
+	}
+
+	static function startsWithAsciiCI(s:String, pos:Int, lowerNeedle:String):Bool {
+		var m = lowerNeedle.length;
+		if (pos + m > s.length) return false;
+		for (i in 0...m) {
+			var c = s.fastCodeAt(pos + i);
+			if (c >= 65 && c <= 90) c += 32;
+			if (c != lowerNeedle.fastCodeAt(i)) return false;
+		}
+		return true;
+	}
+
+	static function indexOfAsciiCI(s:String, lowerNeedle:String, start:Int):Int {
+		var n = s.length, m = lowerNeedle.length;
+		if (m == 0) return start;
+		if (start + m > n) return -1;
+		var firstLower = lowerNeedle.fastCodeAt(0);
+		var firstUpper = (firstLower >= 97 && firstLower <= 122) ? firstLower - 32 : firstLower;
+		var limit = n - m;
+		var i = start;
+		while (i <= limit) {
+			var c = s.fastCodeAt(i);
+			if (c == firstLower || c == firstUpper) {
+				var ok = true;
+				for (j in 1...m) {
+					var d = s.fastCodeAt(i + j);
+					if (d >= 65 && d <= 90) d += 32;
+					if (d != lowerNeedle.fastCodeAt(j)) { ok = false; break; }
+				}
+				if (ok) return i;
+			}
+			i++;
+		}
+		return -1;
+	}
+
+	static function extractAttrCI(html:String, start:Int, end:Int, lowerName:String):Null<String> {
+		var m = lowerName.length;
+		var i = start;
+		while (i + m < end) {
+			while (i < end && isAsciiSpace(html.fastCodeAt(i))) i++;
+			if (i >= end) break;
+			var nameStart = i;
+			while (i < end) {
+				var c = html.fastCodeAt(i);
+				if (isAsciiSpace(c) || c == "=".code || c == "/".code || c == ">".code) break;
+				i++;
+			}
+			var nameLen = i - nameStart;
+			while (i < end && isAsciiSpace(html.fastCodeAt(i))) i++;
+			var hasEq = (i < end && html.fastCodeAt(i) == "=".code);
+			var valStart = -1;
+			var valEnd = -1;
+			if (hasEq) {
+				i++;
+				while (i < end && isAsciiSpace(html.fastCodeAt(i))) i++;
+				if (i < end) {
+					var q = html.fastCodeAt(i);
+					if (q == 34 || q == 39) {
+						i++;
+						valStart = i;
+						while (i < end && html.fastCodeAt(i) != q) i++;
+						valEnd = i;
+						if (i < end) i++;
+					} else {
+						valStart = i;
+						while (i < end && !isAsciiSpace(html.fastCodeAt(i)) && html.fastCodeAt(i) != ">".code) i++;
+						valEnd = i;
+					}
+				}
+			}
+			if (nameLen == m && valStart >= 0 && startsWithAsciiCI(html, nameStart, lowerName)) {
+				return html.substr(valStart, valEnd - valStart);
+			}
+		}
+		return null;
+	}
+
+	static function scanCssImports(css:String, baseUrl:String, seenSheets:Map<String, Bool>, wave:Array<String>):Void {
+		var n = css.length;
+		var pos = 0;
+		while (pos < n) {
+			var idx = indexOfAsciiCI(css, "@import", pos);
+			if (idx < 0) break;
+			var i = idx + 7;
+			if (i >= n || !isAsciiSpace(css.fastCodeAt(i))) { pos = i; continue; }
+			while (i < n && isAsciiSpace(css.fastCodeAt(i))) i++;
+			if (startsWithAsciiCI(css, i, "url(")) {
+				i += 4;
+				while (i < n && isAsciiSpace(css.fastCodeAt(i))) i++;
+			}
+			var q = 0;
+			if (i < n && (css.fastCodeAt(i) == 34 || css.fastCodeAt(i) == 39)) {
+				q = css.fastCodeAt(i);
+				i++;
+			}
+			var start = i;
+			while (i < n) {
+				var c = css.fastCodeAt(i);
+				if (q != 0 ? c == q : (c == ")".code || c == ";".code || isAsciiSpace(c) || c == 34 || c == 39)) break;
+				i++;
+			}
+			if (i > start) {
+				var sub = CssUrl.resolve(baseUrl, css.substr(start, i - start));
+				if (!seenSheets.exists(sub) && !sub.startsWith("data:")) {
+					seenSheets.set(sub, true);
+					wave.push(sub);
+				}
+			}
+			pos = i + 1;
+		}
 	}
 
 	static function stripCssComments(css:String):String {
@@ -1246,7 +1433,7 @@ class ContentProcess {
 		fontUrls:Array<String>,
 		fontFallbackOf:Map<String, String>
 	):Void {
-		if (css.indexOf("@font-face") < 0 && css.toLowerCase().indexOf("@font-face") < 0) return;
+		if (indexOfAsciiCI(css, "@font-face", 0) < 0) return;
 		var cleaned = stripCssComments(css);
 		var ffRe = ~/@font-face\s*\{([^}]*)\}/gi;
 		var urlRe = ~/url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s'"]+))\s*\)/gi;
@@ -1295,11 +1482,6 @@ class ContentProcess {
 
 	@:coroutine function yieldToUi():Void {
 		drainCommands();
-		var now = haxe.Timer.stamp();
-		if (now - lastYieldRenderAt >= 0.1) {
-			lastYieldRenderAt = now;
-			renderTick();
-		}
 		Async.yield();
 	}
 
@@ -1315,7 +1497,7 @@ class ContentProcess {
 		}
 		while (todo.length > 0) {
 			if (gen != ps.loadGen) return;
-			var batch = todo.splice(0, 16);
+			var batch = todo.splice(0, 64);
 			Async.all([for (u in batch) Async.launch(_ -> getAsync(ps, u, kind, nocache))]);
 			if (gen != ps.loadGen) return;
 			if (todo.length > 0) yieldToUi();
@@ -1358,11 +1540,9 @@ class ContentProcess {
 		}
 	}
 
-	@:coroutine function scriptsAsync(ps:PageSlot, base:String, gen:Int):Void {
-		ps.scriptsRun = 0;
-		ps.scriptErrors = 0;
-		if (!jsBooted) {
-			jsBooted = true;
+	function ensureJsBooted():Void {
+		if (jsBooted) return;
+		jsBooted = true;
 			helder.js.Seed.libInit();
 			helder.js.Interop.hostLoop();
 			helder.js.Groups.installEvery();
@@ -1467,7 +1647,12 @@ class ContentProcess {
 			if (g != null) {
 				for (k in helder.js.Objects.ownPropertyKeys(g)) initialGlobals.set(k, true);
 			}
-		}
+	}
+
+	@:coroutine function scriptsAsync(ps:PageSlot, base:String, gen:Int):Void {
+		ps.scriptsRun = 0;
+		ps.scriptErrors = 0;
+		ensureJsBooted();
 		helder.js.eval.Modules.fetch = u -> try textSync(ps, u, "Script") catch (_:Dynamic) null;
 		activeJsPage = ps;
 		var doc = ps.page.document;
@@ -1641,17 +1826,104 @@ class ContentProcess {
 		}
 	}
 
+	#if helder.eval
+	// Background transitive static module prefetcher seeded from <script src>/<link rel="modulepreload"> URLs.
+	@:coroutine function prefetchModuleUrlsAsync(ps:PageSlot, seedUrls:Array<String>, gen:Int):Void {
+		final MAX_MODULES = 160;
+		final MAX_HOPS = 4;
+		var seen = new Map<String, Bool>();
+		var pendingScan:Array<{url:String, code:String}> = [];
+		var nextWave:Array<String> = [];
+		var totalQueued = 0;
+		for (u in seedUrls) {
+			if (seen.exists(u) || totalQueued >= MAX_MODULES) continue;
+			seen.set(u, true);
+			totalQueued++;
+			if (ps.cache.exists(u)) {
+				var b = ps.cache.get(u);
+				if (b != null) pendingScan.push({url: u, code: b.toString()});
+			}
+		}
+		var specs:Array<String> = [];
+		for (_ in 0...MAX_HOPS) {
+			if (gen != ps.loadGen) return;
+			var scanIdx = 0;
+			while (scanIdx < pendingScan.length) {
+				var item = pendingScan[scanIdx++];
+				specs.resize(0);
+				extractModuleSpecifiers(item.code, specs);
+				for (spec in specs) {
+					if (totalQueued >= MAX_MODULES) break;
+					var resolved = try helder.js.eval.Modules.resolve(spec, item.url) catch (_:Dynamic) null;
+					if (resolved == null || resolved == "") continue;
+					if (!resolved.startsWith("http://") && !resolved.startsWith("https://") && !resolved.startsWith("file://")) continue;
+					if (seen.exists(resolved)) continue;
+					seen.set(resolved, true);
+					totalQueued++;
+					if (ps.cache.exists(resolved)) {
+						var b = ps.cache.get(resolved);
+						if (b != null) pendingScan.push({url: resolved, code: b.toString()});
+					} else {
+						nextWave.push(resolved);
+					}
+				}
+			}
+			pendingScan.resize(0);
+			if (nextWave.length == 0) break;
+			var wave = nextWave;
+			nextWave = [];
+			var wi = 0;
+			while (wi < wave.length) {
+				if (gen != ps.loadGen) return;
+				var endIdx = wi + 64;
+				if (endIdx > wave.length) endIdx = wave.length;
+				var batch = wave.slice(wi, endIdx);
+				wi = endIdx;
+				var fetched = Async.all([for (u in batch) Async.launch(_ -> getAsync(ps, u, "Script", false))]);
+				if (gen != ps.loadGen) return;
+				for (k in 0...batch.length) {
+					var b = fetched[k];
+					if (b != null) pendingScan.push({url: batch[k], code: b.toString()});
+				}
+			}
+		}
+	}
+	#end
+
+	static function scanModuleKeyword(code:String, kw:String, out:Array<String>):Void {
+		var n = code.length;
+		var kwLen = kw.length;
+		var pos = 0;
+		while (pos < n) {
+			var idx = code.indexOf(kw, pos);
+			if (idx < 0) break;
+			pos = idx + kwLen;
+			if (idx > 0 && isIdentChar(code.fastCodeAt(idx - 1))) continue;
+			var i = pos;
+			while (i < n && isAsciiSpace(code.fastCodeAt(i))) i++;
+			if (i >= n) break;
+			var q = code.fastCodeAt(i);
+			if (q != 34 && q != 39) continue;
+			i++;
+			var start = i;
+			var ok = false;
+			while (i < n) {
+				var c = code.fastCodeAt(i);
+				if (c == q) { ok = true; break; }
+				if (c == 92 || c == 10 || c == 13) break;
+				i++;
+			}
+			if (ok && i > start) {
+				out.push(code.substr(start, i - start));
+				pos = i + 1;
+			}
+		}
+	}
+
 	static function extractModuleSpecifiers(code:String, out:Array<String>):Void {
-		// Static `import ... from "..."` and `export ... from "..."`
-		~/\bfrom\s*["']([^"'\\\r\n]+)["']/g.map(code, m -> {
-			out.push(m.matched(1));
-			return "";
-		});
-		// Static side-effect `import "..."`
-		~/\bimport\s*["']([^"'\\\r\n]+)["']/g.map(code, m -> {
-			out.push(m.matched(1));
-			return "";
-		});
+		// Static `import ... from "..."`, `export ... from "..."`, and side-effect `import "..."`
+		scanModuleKeyword(code, "from", out);
+		scanModuleKeyword(code, "import", out);
 	}
 	#end
 

@@ -107,7 +107,24 @@ class CssSheet {
 	}
 
 	@:allow(helder.engine.css) @:allow(helder.core.css)
-	static function fromUrl(url:String, origin:CssOrigin, options:CssSheetOptions, depth = 0):Null<CssSheet> {
+	static final parsedUrlCache = new Map<String, {text:String, origin:CssOrigin, sheet:CssSheet}>();
+	static var parsedUrlCacheCount = 0;
+
+	public static function prewarmUrl(url:String, text:String, origin:CssOrigin = Author):Void {
+		if (text == null || text.length == 0 || text.indexOf("@import") >= 0 || text.indexOf("@IMPORT") >= 0) return;
+		var hit = parsedUrlCache.get(url);
+		if (hit != null && hit.origin == origin && hit.text == text) return;
+		CssResolver.rereads();
+		var built = new Builder(origin, {url: url}, 0).sheet(Css.sheet(text));
+		if (parsedUrlCacheCount >= 128) {
+			parsedUrlCache.clear();
+			parsedUrlCacheCount = 0;
+		}
+		parsedUrlCache.set(url, {text: text, origin: origin, sheet: built});
+		parsedUrlCacheCount++;
+	}
+
+	@:allow(helder.engine.css) static function fromUrl(url:String, origin:CssOrigin, options:CssSheetOptions, depth = 0):Null<CssSheet> {
 		var resource = options.loadBytes == null ? null : options.loadBytes(url);
 		var encoding = options.encoding;
 		var text:Null<String>;
@@ -118,8 +135,22 @@ class CssSheet {
 		} else
 			text = options.load == null ? null : options.load(url);
 		if (text == null) return null;
+		var cacheable = (depth == 0 && text.indexOf("@import") < 0 && text.indexOf("@IMPORT") < 0);
+		if (cacheable) {
+			var hit = parsedUrlCache.get(url);
+			if (hit != null && hit.origin == origin && hit.text == text) return hit.sheet;
+		}
 		CssResolver.rereads();
-		return new Builder(origin, {url: url, load: options.load, loadBytes: options.loadBytes, encoding: encoding}, depth).sheet(Css.sheet(text));
+		var built = new Builder(origin, {url: url, load: options.load, loadBytes: options.loadBytes, encoding: encoding}, depth).sheet(Css.sheet(text));
+		if (cacheable) {
+			if (parsedUrlCacheCount >= 128) {
+				parsedUrlCache.clear();
+				parsedUrlCacheCount = 0;
+			}
+			parsedUrlCache.set(url, {text: text, origin: origin, sheet: built});
+			parsedUrlCacheCount++;
+		}
+		return built;
 	}
 
 	// Rules read before (CssScope's, scoped) compiled as parse compiles text's.

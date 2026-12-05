@@ -102,6 +102,7 @@ class DocumentView {
 	public var styles(default, null):Null<DocumentStyles> = null;
 	public var tree(default, null):Null<BoxTree> = null;
 	public var root(default, null) = -1;
+	public var layoutEpoch(default, null) = 0;
 	// (made when first asked for after a layout, by paint or a hit test: a layout alone, a test's or a
 	// position query's, makes none)
 	@:isVar public var order(get, null):Null<PaintOrder> = null;
@@ -263,6 +264,7 @@ class DocumentView {
 			fragments.clear();
 			placedRuns.clear();
 			Box.forgetFragments();
+			layoutEpoch++;
 			root = -1;
 			tailOf = null;
 		}
@@ -752,6 +754,7 @@ class DocumentView {
 		boxTexts = null;
 		placed = null;
 		var r = tree.root;
+		layoutEpoch++;
 		if (r == null) return root = -1;
 		// (the fragments of the layouts before it, kept for the cache, a few times what the last one holds: let go,
 		// everything laid out afresh)
@@ -761,7 +764,8 @@ class DocumentView {
 				fragments.clear();
 				placedRuns.clear();
 				Box.forgetFragments();
-				root = -1;
+				layoutEpoch++;
+			root = -1;
 			}
 		}
 		var fresh = fragments.count == 0;
@@ -1309,6 +1313,32 @@ class DocumentView {
 		var c = b.first;
 		while (c != null) {
 			if (c.pseudo == null && (BoxTree.nodeOf(c) == null || BoxTree.nodeOf(c) == el || BoxTree.nodeOf(c).nodeType != Node.ELEMENT_NODE)) swap(c, el, old, now, swaps, relayout);
+			c = c.next;
+		}
+	}
+
+	// Re-apply @font-face font bytes after async font loads without re-parsing CSS sheets or rebuilding BoxTree.
+	public function reloadFonts():Void {
+		if (styles == null) return;
+		styles.prepare(fonts, options.theme, options.font);
+		fragments.clear();
+		placedRuns.clear();
+		Box.forgetFragments();
+		layoutEpoch++;
+		root = -1;
+		tailOf = null;
+		if (tree != null) staleTree(tree.root);
+		relayout = true;
+	}
+
+	static function staleTree(b:Null<Box>) {
+		if (b == null) return;
+		b.uncache();
+		b.inlineCache = null;
+		b.cacheWidth = b.minContent = b.maxContent = b.contentMin = b.contentMax = Math.NaN;
+		var c = b.first;
+		while (c != null) {
+			staleTree(c);
 			c = c.next;
 		}
 	}
