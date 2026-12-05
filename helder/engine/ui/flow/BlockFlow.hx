@@ -1333,8 +1333,8 @@ class BlockFlow implements FormattingContext {
 		var s = box.style.model();
 		var iw = box.image == null ? 0.0 : box.image.width, ih = box.image == null ? 0.0 : box.image.height;
 		if (box.content != null) {
-			iw = box.content.width;
-			ih = box.content.height;
+			iw = Math.isNaN(box.content.width) ? 0.0 : box.content.width;
+			ih = Math.isNaN(box.content.height) ? 0.0 : box.content.height;
 		} else if (box.svg != null) {
 			var n = natural(box.svg, cbw - bpx);
 			iw = n.w;

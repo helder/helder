@@ -1,11 +1,13 @@
 package helder.engine.ui.flow;
 
+import helder.engine.canvas.Painter;
 import helder.engine.dom.Dom;
 import helder.engine.dom.Element;
 import helder.tools.test.Test;
 import helder.engine.ui.box.DocumentView;
 import helder.engine.ui.box.FontMatch;
 import helder.engine.ui.box.Fragments;
+import helder.engine.ui.box.ReplacedContent;
 
 // Flex layout's steps on small cases (Taffy's fixtures, through the
 // box-conformance lane, are its real test): growing and shrinking,
@@ -43,7 +45,27 @@ function tests() {
 			var v = view('<div id=f style="display:flex;width:200px;align-items:flex-end;height:30px">abc<span id=s style="width:10px;height:10px"></span></div>');
 			equals(rect(v, "s"), [30.0, 20, 10, 10]);
 		});
+		test("ReplacedContent with NaN natural size inside flex column item does not produce NaN layout", () -> {
+			var doc = Dom.parse('<!doctype html><style>body { margin: 0; }</style><body>'
+				+ '<div style="position:fixed;inset:0;display:flex;flex-direction:column;width:100%;height:100%">'
+				+ '<div id=hdr style="height:40px;flex-shrink:0"></div>'
+				+ '<div id=vp style="flex:1 1 auto;min-height:0"><canvas id=cv style="display:block;width:100%;height:100%"></canvas></div>'
+				+ '<div id=ftr style="height:26px;flex-shrink:0"></div>'
+				+ '</div>');
+			ReplacedContent.set(doc.getElementById("cv"), new UnsizedReplaced());
+			var v = DocumentView.html(doc);
+			v.layout(800, 600);
+			equals(rect(v, "hdr"), [0.0, 0, 800, 40]);
+			equals(rect(v, "vp"), [0.0, 40, 800, 534]);
+			equals(rect(v, "cv"), [0.0, 40, 800, 534]);
+			equals(rect(v, "ftr"), [0.0, 574, 800, 26]);
+		});
 	});
+}
+
+private class UnsizedReplaced extends ReplacedContent {
+	public function new() {}
+	public function paint(p:Painter, x:Float, y:Float, w:Float, h:Float):Void {}
 }
 
 private function view(body:String):DocumentView {
