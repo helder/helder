@@ -479,13 +479,24 @@ class Tsx {
 		case MThunk(inner):
 			any(bridge.adapter(arrow(() -> any(script(inner))), f.p.sig([], TRef(RAny)), [], HDynamic, f.where()));
 		case MHandler(inner):
-			any(bridge.adapter(script(inner), f.p.sig([TRef(RAny)], TVoid), [{name: "event", opt: false, t: HDynamic}], HVoid, f.where()));
+			// (a function of no parameters given no event: none made the program's)
+			any(bridge.adapter(script(inner), f.p.sig([TRef(RAny)], TVoid), [{name: "event", opt: false, t: HDynamic}], HVoid, f.where(), takesNone(inner) ? 0 : -1));
 		case MFactory(c, props, content, agnostic, at):
 			bridge.adapter(arrow(() -> {
 				entering(c, nodes[at]);
 				any(factoryCall(c, props, content, agnostic, nodes[at]));
 			}), f.p.sig([], TRef(RAny)), [], HDynamic, f.where());
 		case _: throw "TSHX004: unexpected hole " + e;
+	}
+
+	// (a handler written as a function of no parameters that reads no arguments)
+	static function takesNone(e:TsMarkup):Bool {
+		var n = switch e {
+			case MCode(n, _): n;
+			case _: return false;
+		}
+		while (n.kind == KindParenthesizedExpression) n = n.expression();
+		return n.kind == KindArrowFunction && n.parameters().length == 0;
 	}
 
 	// a value as the program's: its expression's, a literal's View, a thunk's function

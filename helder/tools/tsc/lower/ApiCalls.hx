@@ -103,7 +103,17 @@ abstract class ApiCalls extends ClassValues {
 					case HView(r): tsx.placed.set(inner, r);
 					case _:
 				}
-			expr(a);
+			// (an object literal of plain properties for a structure: made Haxe's from its values, no object between,
+			// a field it leaves out converts nothing: Haxe.toHaxe passes it as it is)
+			var members = i < params.length && inner.kind == KindObjectLiteralExpression ? plainMembers(inner.properties()) : null;
+			switch [members, i < params.length ? HTypes.bare(params[i].t) : null] {
+				case [null, _] | [_, null]: expr(a);
+				case [_, HAnon(fields)]:
+					var given = new Map<String, Ex>();
+					for (m in members) given.set(m.name, b.temp(any(expr(m.value))));
+					bridge.props(fields, given, where());
+				case _: expr(a);
+			}
 		}];
 	}
 

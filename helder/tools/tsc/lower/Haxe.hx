@@ -127,6 +127,8 @@ class Haxe {
 	// Haxe's t, into a slot of IR type to
 	public function toHaxe(e:Ex, t:HType, to:Ty, where:String):Ex {
 		var from = Ir.typeOf(e);
+		// (a structure made Haxe's already: ApiCalls.apiArguments' of an object literal)
+		if (from.match(TRef(RAnon)) && HTypes.bare(t).match(HAnon(_))) return b.coerce(e, to);
 		return switch t {
 			case HInt:
 				from == TF64 ? EConv(F2I, e) : from == TI32 ? e : call(interop("int"), [any(e), EStr(where)]);
@@ -314,7 +316,8 @@ class Haxe {
 	// a JavaScript function as a closure of signature s (args and ret: the
 	// Haxe function type's), null for null or undefined: its arguments made
 	// JavaScript's, its result Haxe's
-	public function adapter(e:Ex, s:SigInfo, args:Array<HArg>, ret:HType, where:String):Ex {
+	// (pass: the arguments given the program's function, its first ones; -1, all)
+	public function adapter(e:Ex, s:SigInfo, args:Array<HArg>, ret:HType, where:String, pass = -1):Ex {
 		var js = b.local("function", TRef(RAny));
 		b.out.push(SSet(js, any(e)));
 		var fi = Builder.func(p, "adapter" + serial++, s.ret);
@@ -338,7 +341,8 @@ class Haxe {
 		var outer = f.b;
 		f.b = new Builder(p, fi);
 		var target = b.temp(ECapture(li, 0, ELocal(fi.args[0])));
-		var list = b.temp(ENewArr(TRef(RAny), Vector.fromArrayCopy([for (i in 0...s.args.length) any(toJs(ELocal(fi.args[i + 1]), i < args.length ? args[i].t : HDynamic))])));
+		var given = pass < 0 ? s.args.length : pass < s.args.length ? pass : s.args.length;
+		var list = b.temp(ENewArr(TRef(RAny), Vector.fromArrayCopy([for (i in 0...given) any(toJs(ELocal(fi.args[i + 1]), i < args.length ? args[i].t : HDynamic))])));
 		var r = b.temp(ECall(interop("call"), Vector.fromArrayCopy([target, list])));
 		if (s.ret == TVoid) b.out.push(SReturn(null));
 		else if (sret != null) {
@@ -408,6 +412,7 @@ class Haxe {
 
 	// (helder/core/math's class of that name, the program's)
 	function mathClass(name:String):Null<helder.tools.tsc.lower.Classes.ClassLayout> {
+		f.wanted.set("helder/core/math/index.ts", true);
 		for (c in f.classes.all)
 			if (c.name == name && StringTools.endsWith(StringTools.replace(c.node.file.path, "\\", "/"), "helder/core/math/index.ts")) return c;
 		return null;
@@ -506,6 +511,7 @@ class Haxe {
 
 	// (helder/scene's class Node, the program's)
 	function nodeClass():Null<helder.tools.tsc.lower.Classes.ClassLayout> {
+		f.wanted.set("helder/scene/index.ts", true);
 		for (c in f.classes.all)
 			if (c.name == "Node" && StringTools.endsWith(StringTools.replace(c.node.file.path, "\\", "/"), "helder/scene/index.ts")) return c;
 		return null;

@@ -66,26 +66,40 @@ class Frontend extends ApiCalls {
 			moduleOf.set(f.path, m);
 		}
 		var order:Array<Module> = [];
-		var visiting:Map<Module, Bool> = [];
-		function visit(m:Module) {
-			if (visiting.exists(m)) return;
-			visiting.set(m, true);
+		function walk(m:Module, seen:Map<Module, Bool>, out:Array<Module>) {
+			if (seen.exists(m)) return;
+			seen.set(m, true);
 			for (s in statementsOf(m.file)) {
 				var spec = moduleSpecifier(s);
 				if (spec != null && !declared(spec) && TsAssets.imported(s) == null) {
 					if (src.css.active.exists(src.resolve(spec)) && Packages.typeOnly(s)) continue;
-					visit(targetModule(spec));
+					walk(targetModule(spec), seen, out);
 				}
 			}
-			order.push(m);
+			out.push(m);
 		}
+		var reached = [];
+		walk(moduleOf.get(src.file.path), [], reached);
+		var visiting:Map<Module, Bool> = [];
 		// (helder/core/math first where it is in the program: helder's API gives and takes its types, Haxe.mathToJs;
-		// then helder/scene: its Node, Haxe.nodeToJs)
-		for (first in ["helder/core/math/index.ts", "helder/scene/index.ts"])
-			for (f in src.files) if (StringTools.endsWith(StringTools.replace(f.path, "\\", "/"), first)) visit(moduleOf.get(f.path));
-		visit(moduleOf.get(src.file.path));
+		// then helder/scene: its Node, Haxe.nodeToJs; one the program imports nothing of, run only where
+		// a value of its crosses from helder's API, lazy)
+		for (first in FIRST)
+			for (f in src.files) if (StringTools.endsWith(StringTools.replace(f.path, "\\", "/"), first)) {
+				var m = moduleOf.get(f.path);
+				if (!reached.contains(m)) lazy.set(m, first);
+				walk(m, visiting, order);
+			}
+		walk(moduleOf.get(src.file.path), visiting, order);
 		return order;
 	}
+
+	static final FIRST = ["helder/core/math/index.ts", "helder/scene/index.ts"];
+
+	// (the modules run first only where helder's API gives or takes their values: by their names in FIRST)
+	final lazy = new Map<Module, String>();
+	// (those it does: Haxe.mathToJs's, nodeToJs's)
+	public final wanted = new Map<String, Bool>();
 
 	// helder.core.jobs.script.Entry.call's body: the program's jobs by their number
 	function jobCalls() {
@@ -181,7 +195,7 @@ class Frontend extends ApiCalls {
 		}
 		// (an uncaught exception is reported on stderr with exit status 1, as node does)
 		var body = b.block(() -> {
-			for (m in modules) {
+			for (m in modules) if (!lazy.exists(m)) {
 				enter(m);
 				var css = src.css.active.get(m.file.path);
 				if (css != null) callHaxe(css.haxeType.split(".").join("_") + "_install");
@@ -199,15 +213,20 @@ class Frontend extends ApiCalls {
 		// (live literals: the sources' tables, helder.view.Live)
 		helder.view.Live.flush();
 		if (jobs.length > 0) jobCalls();
-		// (generic functions' copies for numbers the program called, and those they call)
-		while (pendingCopies.length > 0) {
-			var c = pendingCopies.shift();
-			enter(c.m);
-			var saved = types.numberParams;
-			types.numberParams = c.params;
-			compileFunction(c.n, c.f);
-			types.numberParams = saved;
+		copies();
+		// (the lazy modules a value crossed into: run first, before the others)
+		var late = [for (m in modules) if (lazy.exists(m) && wanted.exists(lazy.get(m))) m];
+		if (late.length > 0) {
+			body = Vector.fromArrayCopy(b.block(() -> for (m in late) {
+				enter(m);
+				for (n in statementsOf(m.file)) statement(n, true);
+			}).toArray().concat(body.toArray()));
+			copies();
 		}
+		// (the others' classes, declared before any code: no code calls them)
+		for (m in modules) if (lazy.exists(m) && !late.contains(m))
+			for (c in classes.all) if (c.node.file == m.file)
+				for (f in [c.init].concat([for (x in c.methods) x]).concat([for (x in c.getters) x]).concat([for (x in c.setters) x])) p.funcs.remove(f);
 		// (every site made: their records' startup)
 		reps.finishSites();
 		var caught = b.local("uncaught", TRef(RAny));
@@ -224,6 +243,18 @@ class Frontend extends ApiCalls {
 		}
 		visit(p.classes[0]);
 		p.classes.sort((a, z) -> a.id - z.id);
+	}
+
+	// (generic functions' copies for numbers the program called, and those they call)
+	function copies() {
+		while (pendingCopies.length > 0) {
+			var c = pendingCopies.shift();
+			enter(c.m);
+			var saved = types.numberParams;
+			types.numberParams = c.params;
+			compileFunction(c.n, c.f);
+			types.numberParams = saved;
+		}
 	}
 
 	// A module's own bindings and the exports among them.
