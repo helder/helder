@@ -53,6 +53,8 @@ class Declarations {
 		if (!lazy) known = [for (k in known) if (exists(k)) k];
 		var used = lazy ? [] : known;
 		var api:Api;
+		// (the declarations' texts and mappings of the last pass: one that found no typedef has them as written)
+		var texts = new Map<String, {text:String, mappings:() -> Array<Array<Int>>}>();
 		while (true) {
 			asked = new Map();
 			api = Modules.of(used.concat([for (d in decls) if (used.indexOf(d) < 0) d]));
@@ -66,8 +68,10 @@ class Declarations {
 			while (found != Lambda.count(typedefs)) {
 				found = Lambda.count(typedefs);
 				for (m in api.modules) {
-					owners = decls.indexOf(m.decl) >= 0 ? null : helder;
-					module(api, m);
+					final written = decls.indexOf(m.decl) >= 0;
+					owners = written ? null : helder;
+					final text = module(api, m);
+					if (written) texts.set(m.decl, {text: text, mappings: mappings});
 				}
 				owners = null;
 			}
@@ -83,7 +87,7 @@ class Declarations {
 			// <its path with _>.d.ts, where builds and the content mapper read it)
 			var hx = StringTools.startsWith(m.decl, Libraries.HX + ".");
 			if (hx && check) continue;
-			var text = module(api, m), spansOf = mappings;
+			var text = texts.get(m.decl).text, spansOf = texts.get(m.decl).mappings();
 			var file = hx ? haxe.io.Path.join([Context.definedValue("helder.declarations.out"), m.decl.split(".").slice(3).join("_") + ".d.ts"]) : haxe.io.Path.join([m.dir, m.file]);
 			var library = hx;
 			if (library) sys.FileSystem.createDirectory(haxe.io.Path.directory(file));
@@ -111,8 +115,8 @@ class Declarations {
 				Context.currentPos());
 	}
 
-	// (the last module's mappings, spans)
-	static var mappings:Array<Array<Int>> = [];
+	// (the last module's mappings, spans: made when it is written)
+	static var mappings:() -> Array<Array<Int>> = () -> [];
 
 	// (each mark as a content mapper's mappings take it: [the text's start, its
 	// length, the .hx's start, its length, 1 (an atom: the name as a whole)],
@@ -120,15 +124,23 @@ class Declarations {
 	// pointing into the file it maps)
 	static function spans(text:String, base:Int, marks:Array<{at:Int, name:String, haxe:String, pos:haxe.macro.Expr.Position}>, file:String):Array<Array<Int>> {
 		var source = try sys.io.File.getBytes(file) catch (_:Dynamic) return [];
-		var full = try haxe.io.Path.normalize(sys.FileSystem.fullPath(file)) catch (_:Dynamic) return [];
+		var full = try absolute(file) catch (_:Dynamic) return [];
 		var out = [];
+		// (the text's UTF-8 length up to an index, from the last one asked when it is past it: marks come in order)
+		var last = 0, bytes = 0;
+		function utf8(index:Int):Int {
+			if (index < last) last = bytes = 0;
+			bytes += haxe.io.Bytes.ofString(text.substring(last, index)).length;
+			last = index;
+			return bytes;
+		}
 		for (k in marks) {
 			var info = Context.getPosInfos(k.pos);
-			var where = try haxe.io.Path.normalize(sys.FileSystem.fullPath(info.file)) catch (_:Dynamic) "";
+			var where = try absolute(info.file) catch (_:Dynamic) "";
 			if (where != full) continue;
 			var name = haxe.io.Bytes.ofString(k.haxe), o = find(source, name, info.min, info.max);
 			if (o < 0) continue;
-			out.push([haxe.io.Bytes.ofString(text.substr(0, base + k.at)).length, haxe.io.Bytes.ofString(k.name).length, o, name.length, 1]);
+			out.push([utf8(base + k.at), haxe.io.Bytes.ofString(k.name).length, o, name.length, 1]);
 		}
 		return out;
 	}
@@ -344,7 +356,8 @@ class Declarations {
 			head.push('import type {' + list.join(", ") + '} from ' + haxe.Json.stringify(k) + ';');
 		}
 		var text = head.join("\n") + "\n\n" + e.toString() + "\nexport {};\n";
-		mappings = StringTools.endsWith(m.name, ".hx") ? spans(text, head.join("\n").length + 2, e.marks, m.name) : [];
+		final base = head.join("\n").length + 2, marks = e.marks;
+		mappings = StringTools.endsWith(m.name, ".hx") ? () -> spans(text, base, marks, m.name) : () -> [];
 		return text;
 	}
 
@@ -366,12 +379,21 @@ class Declarations {
 	// (a module's .hx file as m imports it: relative to m's own file's directory, ./ first)
 	static function relativeTo(m:ApiModule, file:String):String {
 		var from = StringTools.endsWith(m.name, ".hx") ? haxe.io.Path.directory(m.name) : m.dir;
-		var a = haxe.io.Path.normalize(sys.FileSystem.fullPath(from)).split("/"), b = haxe.io.Path.normalize(sys.FileSystem.fullPath(file)).split("/");
+		var a = absolute(from).split("/"), b = absolute(file).split("/");
 		var i = 0;
 		while (i < a.length && i < b.length - 1 && a[i] == b[i]) i++;
 		var up = [for (_ in i...a.length) ".."];
 		var rel = up.concat(b.slice(i)).join("/");
 		return StringTools.startsWith(rel, "../") ? rel : "./" + rel;
+	}
+
+	// (a file's full path, normalized: once per file)
+	static final paths = new Map<String, String>();
+
+	static function absolute(file:String):String {
+		var p = paths.get(file);
+		if (p == null) paths.set(file, p = haxe.io.Path.normalize(sys.FileSystem.fullPath(file)));
+		return p;
 	}
 
 	// (a Haxe module the class path has)

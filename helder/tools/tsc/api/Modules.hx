@@ -262,7 +262,8 @@ class ApiClass {
 	public final type:String;
 	public final ref:Ref<ClassType>;
 	public final module:Null<ApiModule>;
-	public var cls(get, never):ClassType;
+	// (as refresh read it: each ref.get() decodes the class again)
+	public var cls(default, null):ClassType;
 	public var only:Null<Array<String>>;
 	public var statics:Array<ClassField> = [];
 	public var members:Array<ClassField> = [];
@@ -278,13 +279,10 @@ class ApiClass {
 		refresh();
 	}
 
-	function get_cls():ClassType
-		return ref.get();
-
 	// its members: the public ones (those marked @:typescript when some are,
 	// @:noCompletion ones aside, in a module's class), or the statics listed
 	public function refresh() {
-		var c = ref.get();
+		var c = cls = ref.get();
 		function visible(f:ClassField)
 			return f.isPublic && !f.meta.has(":noCompletion");
 		var all = c.statics.get().concat(c.fields.get());
