@@ -154,6 +154,7 @@ class Frames {
 	static var next = 1;
 	static var scheduled = false;
 	static var layoutVersion = 0;
+	static var scrollHookedDoc:Null<Document> = null;
 	static final watchers:Array<Watcher> = [];
 	static final lists:Array<MediaList> = [];
 
@@ -656,6 +657,10 @@ class Frames {
 					layoutVersion++;
 					for (x in watchers.copy()) observe(x, Clock.now * 1000);
 				};
+				if (!w.resize && scrollHookedDoc != Dom.document) {
+					scrollHookedDoc = Dom.document;
+					Dom.document.addEventListener("scroll", _ -> if (watchers.length > 0) schedule());
+				}
 				schedule();
 				return undef();
 			});

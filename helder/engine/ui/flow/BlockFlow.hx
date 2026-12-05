@@ -1460,11 +1460,19 @@ class BlockFlow implements FormattingContext {
 			return {min: w, max: w};
 		}
 		if (box.kind == BlockReplaced || box.kind == InlineReplaced) {
-			var w = replacedSize(box, Math.NaN, Math.NaN, 0, 0).w + bpx;
-			box.contentMin = box.contentMax = w;
+			var bpy = fixed(s.padding[0]) + fixed(s.padding[2]) + s.border[0] + s.border[2];
+			var w = replacedSize(box, Math.NaN, space.height, bpx, bpy).w + bpx;
+			// Only cache on the box when height-independent (not resolved from an ancestor's definite height).
+			var hDep = switch s.height {
+				case Px(_) | Auto: false;
+				case _: true;
+			};
+			if (Math.isNaN(space.height) || !hDep) {
+				box.contentMin = box.contentMax = w;
+			}
 			return {min: w, max: w};
 		}
-		if (box.first != null && !box.first.blockLevel) {
+		if (box.first != null && !hasInFlowBlock(box) && !onlyOutOfFlow(box)) {
 			var r = lines.intrinsic(box, space);
 			var rMin = r.min + bpx, rMax = r.max + bpx;
 			box.contentMin = rMin;

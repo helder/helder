@@ -1688,6 +1688,10 @@ class DocumentView {
 		if (rasters == null) return null;
 		var abs = CssUrl.resolve(options.url, url);
 		if (loaded.exists(abs)) return loaded.get(abs);
+		if (!StringTools.startsWith(abs, "data:") && StringTools.endsWith(abs.split("#")[0].split("?")[0].toLowerCase(), ".svg")) {
+			loaded.set(abs, null);
+			return null;
+		}
 		var b = options.imageLater != null && !StringTools.startsWith(abs, "data:") ? options.imageLater(abs, decoded.bind(abs, _)) : rasters(abs, options);
 		loaded.set(abs, b);
 		return b;
@@ -1729,6 +1733,40 @@ class DocumentView {
 		}
 		spans.fresh = true;
 		if (onChange != null) onChange(true);
+	}
+
+	// (an SVG image fetched asynchronously: drop its null cache entry and attach to any <img> boxes showing it)
+	public function svgLoaded(abs:String) {
+		svgs.remove(abs);
+		var v = svg(abs);
+		if (v == null) return;
+		var any = false;
+		if (tree != null && tree.root != null) {
+			var stack = [tree.root];
+			while (stack.length > 0) {
+				var k = stack.pop();
+				if ((k.kind == BlockReplaced || k.kind == InlineReplaced) && k.image == null && k.svg == null) {
+					var n = BoxTree.nodeOf(k);
+					if (n != null && n.nodeType == Node.ELEMENT_NODE) {
+						var el:Element = cast n;
+						var src = el.getAttribute("src");
+						if (src != null && CssUrl.resolve(options.url, src) == abs) {
+							k.svg = v;
+							stale(k);
+							damaged(k);
+							any = true;
+						}
+					}
+				}
+				var c = k.first;
+				while (c != null) {
+					stack.push(c);
+					c = c.next;
+				}
+			}
+		}
+		spans.fresh = true;
+		if (onChange != null) onChange(!any);
 	}
 
 	// (an SVG image: a data: URL's, or a .svg file read as text)

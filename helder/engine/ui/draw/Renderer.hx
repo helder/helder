@@ -1451,7 +1451,12 @@ class Renderer implements TextureCanvas {
 		c1 *= f;
 		c2 *= f;
 		c3 *= f;
-		if (inside) {
+		if (inside && outside) {
+			clipR0 = Math.max(clipR0, c0);
+			clipR1 = Math.max(clipR1, c1);
+			clipR2 = Math.max(clipR2, c2);
+			clipR3 = Math.max(clipR3, c3);
+		} else if (inside) {
 			clipR0 = c0;
 			clipR1 = c1;
 			clipR2 = c2;

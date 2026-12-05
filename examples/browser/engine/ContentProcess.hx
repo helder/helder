@@ -2098,7 +2098,16 @@ class ContentProcess {
 			ps.inflight.remove(url);
 			if (t != null) ps.pendingImages.remove(t);
 			if (gen == ps.loadGen && b != null) {
-				if (kind == "Font" || kind == "Stylesheet") {
+				var isSvg = url.split("#")[0].split("?")[0].toLowerCase().endsWith(".svg");
+				if (isSvg) {
+					@:privateAccess {
+						ps.page.view.svgLoaded(url);
+						ps.page.laidWidth = Math.NaN;
+						ps.page.laidHeight = Math.NaN;
+						ps.page.stale = true;
+					}
+					dispatchImageEvent(ps, url, "load");
+				} else if (kind == "Font" || kind == "Stylesheet") {
 					@:privateAccess {
 						ps.page.view.recascade(ps.page.view.cascade);
 						ps.page.laidWidth = Math.NaN;

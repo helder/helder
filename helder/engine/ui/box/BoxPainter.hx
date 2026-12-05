@@ -542,15 +542,21 @@ class BoxPainter {
 		}
 		var rw = iw * sc, rh = ih * sc;
 		var rx = x0 + (bw - rw) * 0.5, ry = y0 + (bh - rh) * 0.5;
-		var clips = rw > bw + 0.5 || rh > bh + 0.5;
-		if (clips) {
-			p.save();
-			var clip = new Path();
-			clip.rect(x0, y0, bw, bh);
-			p.clip(clip);
+		var sx = 0.0, sy = 0.0, sw = iw, sh = ih;
+		var dx = rx, dy = ry, dw = rw, dh = rh;
+		if (rw > bw + 0.5) {
+			sx = (x0 - rx) / sc;
+			sw = bw / sc;
+			dx = x0;
+			dw = bw;
 		}
-		p.drawImage(img, 0, 0, img.width, img.height, rx, ry, rw, rh, PLAIN, true);
-		if (clips) p.restore();
+		if (rh > bh + 0.5) {
+			sy = (y0 - ry) / sc;
+			sh = bh / sc;
+			dy = y0;
+			dh = bh;
+		}
+		p.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh, PLAIN, true);
 	}
 
 	static final PLAIN = new Paint();

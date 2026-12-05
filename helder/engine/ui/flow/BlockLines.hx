@@ -233,10 +233,14 @@ class BlockLines {
 	}
 
 	public function intrinsic(block:Box, space:Space):{min:Float, max:Float} {
-		var built = build(block, space, 0, Math.NaN, true, true);
+		var bs = block.style.model();
+		var bpy = BlockFlow.fixed(bs.padding[0]) + BlockFlow.fixed(bs.padding[2]) + bs.border[0] + bs.border[2];
+		var bh = BlockFlow.size(bs.height, space.height, bs.borderBox, bpy);
+		var sp = Math.isNaN(bh) ? space : space.child(space.width, bh);
+		var built = build(block, sp, 0, Math.NaN, true, true);
 		var min = built.content;
 		// (atomics are as wide as their min-content in one, their max-content in the other: else one does)
-		var max = built.atomics.length > 0 ? build(block, space, 0, Math.NaN, true, false).content : min;
+		var max = built.atomics.length > 0 ? build(block, sp, 0, Math.NaN, true, false).content : min;
 		var lo = InlineLayout.minContent(min), hi = InlineLayout.maxContent(max);
 		// (floats: as wide as their own, beside the lines at most)
 		var c = block.first;
