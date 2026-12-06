@@ -7,7 +7,7 @@
 //   Fixture C: Hot DOM bridges microbench via CDP
 //              -> ops/sec for el.style.transform, el.classList, el.getBoundingClientRect, el.textContent
 //
-// Usage: node tests/bench/browser.mjs [--skip-build] [--json]
+// Usage: node tests/bench/browser.mjs [--skip-build] [--json] [--vs-chrome] [--chrome-only]
 
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -23,12 +23,18 @@ const PROBE_BIN = path.join(ROOT, "bin/browser-probe");
 
 const ARGS = new Set(process.argv.slice(2));
 if (ARGS.has("--help") || ARGS.has("-h")) {
-	console.log("Usage: node tests/bench/browser.mjs [--skip-build] [--json]");
+	console.log("Usage: node tests/bench/browser.mjs [--skip-build] [--json] [--vs-chrome] [--chrome-only]");
+	console.log("  --skip-build   Reuse existing bin/browser-probe if present");
+	console.log("  --json         Emit machine-readable JSON");
+	console.log("  --vs-chrome    Run both Helder and local Chrome head-to-head on the same fixtures");
+	console.log("  --chrome-only  Run only local Chrome on the fixtures (skips Helder build/run)");
 	process.exit(0);
 }
 
 const SKIP_BUILD = ARGS.has("--skip-build");
 const JSON_OUT = ARGS.has("--json");
+const VS_CHROME = ARGS.has("--vs-chrome");
+const CHROME_ONLY = ARGS.has("--chrome-only");
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "helder-browser-bench-"));
 let server = null;
@@ -40,6 +46,7 @@ function log(msg) {
 
 function cleanup() {
 	for (const c of children) {
+		try { killProcessTree(c.pid, "SIGTERM"); } catch {}
 		try { c.kill("SIGTERM"); } catch {}
 	}
 	children.clear();
@@ -77,6 +84,86 @@ function readRssMb(pid) {
 	const ps = spawnSync("ps", ["-o", "rss=", "-p", String(pid)], { encoding: "utf8" });
 	const kb = parseInt((ps.stdout || "0").trim(), 10) || 0;
 	return round1(kb / 1024);
+}
+
+function readProcessTreeInfo(rootPid) {
+	if (!rootPid) return { pids: [], rssMb: 0 };
+	const ps = spawnSync("ps", ["-eo", "pid=,ppid=,rss="], { encoding: "utf8" });
+	if (ps.status !== 0 || !ps.stdout) return { pids: [], rssMb: 0 };
+	const childrenByPpid = new Map();
+	const rssByPid = new Map();
+	for (const line of ps.stdout.split("\n")) {
+		const trimmed = line.trim();
+		if (!trimmed) continue;
+		const parts = trimmed.split(/\s+/);
+		if (parts.length < 3) continue;
+		const pid = parseInt(parts[0], 10);
+		const ppid = parseInt(parts[1], 10);
+		const rssKb = parseInt(parts[2], 10) || 0;
+		if (!Number.isFinite(pid) || !Number.isFinite(ppid)) continue;
+		rssByPid.set(pid, rssKb);
+		let list = childrenByPpid.get(ppid);
+		if (!list) {
+			list = [];
+			childrenByPpid.set(ppid, list);
+		}
+		list.push(pid);
+	}
+	if (!rssByPid.has(rootPid)) return { pids: [], rssMb: 0 };
+	const pids = [];
+	const seen = new Set([rootPid]);
+	const queue = [rootPid];
+	let totalKb = 0;
+	while (queue.length > 0) {
+		const p = queue.shift();
+		pids.push(p);
+		totalKb += rssByPid.get(p) || 0;
+		const kids = childrenByPpid.get(p);
+		if (kids) {
+			for (const k of kids) {
+				if (!seen.has(k)) {
+					seen.add(k);
+					queue.push(k);
+				}
+			}
+		}
+	}
+	return { pids, rssMb: round1(totalKb / 1024) };
+}
+
+function killProcessTree(rootPid, signal = "SIGTERM") {
+	if (!rootPid) return;
+	const { pids } = readProcessTreeInfo(rootPid);
+	for (let i = pids.length - 1; i >= 0; i--) {
+		try { process.kill(pids[i], signal); } catch {}
+	}
+}
+
+function findChromeBinary() {
+	if (process.env.CHROME_BIN) {
+		if (fs.existsSync(process.env.CHROME_BIN)) return process.env.CHROME_BIN;
+		throw new Error(`CHROME_BIN is set to "${process.env.CHROME_BIN}" but the file does not exist.`);
+	}
+	const candidates = [
+		"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+		"/Applications/Chromium.app/Contents/MacOS/Chromium",
+		"/usr/bin/google-chrome",
+		"/usr/bin/google-chrome-stable",
+		"/usr/bin/chromium",
+		"/usr/bin/chromium-browser",
+	];
+	for (const p of candidates) {
+		if (fs.existsSync(p)) return p;
+	}
+	for (const name of ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]) {
+		const r = spawnSync("which", [name], { encoding: "utf8" });
+		if (r.status === 0 && r.stdout.trim()) return r.stdout.trim();
+	}
+	throw new Error(
+		"Could not find a local Chrome or Chromium binary. " +
+		"Checked CHROME_BIN, standard macOS/Linux paths, and PATH (google-chrome, chromium). " +
+		"Set CHROME_BIN=/path/to/chrome to specify it explicitly."
+	);
 }
 
 function gitShortSha() {
@@ -821,13 +908,605 @@ async function runFixtureC(baseUrl) {
 	}
 }
 
+// ---- Persistent WebSocket CDP Client (for Chrome) ----
+
+function httpGetJson(url, timeoutMs = 5000) {
+	return new Promise((resolve, reject) => {
+		const req = http.get(url, res => {
+			let data = "";
+			res.setEncoding("utf8");
+			res.on("data", chunk => { data += chunk; });
+			res.on("end", () => {
+				try {
+					resolve(JSON.parse(data));
+				} catch (err) {
+					reject(new Error(`Invalid JSON from ${url}: ${err.message}`));
+				}
+			});
+		});
+		req.setTimeout(timeoutMs, () => {
+			req.destroy(new Error(`HTTP GET timeout for ${url}`));
+		});
+		req.on("error", reject);
+	});
+}
+
+class CdpClient {
+	constructor(wsUrl) {
+		const u = new URL(wsUrl);
+		this.host = u.hostname || "127.0.0.1";
+		this.port = Number(u.port);
+		this.path = u.pathname + u.search;
+		this.sock = null;
+		this.nextId = 1;
+		this.pending = new Map();
+		this.listeners = new Map();
+		this.closed = false;
+	}
+
+	connect(timeoutMs = 10000) {
+		return new Promise((resolve, reject) => {
+			const sock = net.createConnection({ host: this.host, port: this.port });
+			this.sock = sock;
+			const key = crypto.randomBytes(16).toString("base64");
+			let buf = Buffer.alloc(0);
+			let upgraded = false;
+			let fragChunks = [];
+
+			const timer = setTimeout(() => {
+				sock.destroy();
+				reject(new Error(`CDP WebSocket handshake timeout (${timeoutMs}ms)`));
+			}, timeoutMs);
+
+			sock.on("error", err => {
+				clearTimeout(timer);
+				this._failAll(err);
+				if (!upgraded) reject(err);
+			});
+
+			sock.on("close", () => {
+				clearTimeout(timer);
+				this.closed = true;
+				this._failAll(new Error("CDP WebSocket closed"));
+			});
+
+			sock.on("connect", () => {
+				sock.write(
+					`GET ${this.path} HTTP/1.1\r\n` +
+					`Host: ${this.host}:${this.port}\r\n` +
+					`Upgrade: websocket\r\n` +
+					`Connection: Upgrade\r\n` +
+					`Sec-WebSocket-Key: ${key}\r\n` +
+					`Sec-WebSocket-Version: 13\r\n\r\n`
+				);
+			});
+
+			sock.on("data", chunk => {
+				buf = Buffer.concat([buf, chunk]);
+				if (!upgraded) {
+					const idx = buf.indexOf("\r\n\r\n");
+					if (idx < 0) return;
+					const hdr = buf.subarray(0, idx).toString("utf8");
+					if (!hdr.startsWith("HTTP/1.1 101")) {
+						clearTimeout(timer);
+						sock.destroy();
+						reject(new Error(`CDP WebSocket upgrade failed: ${hdr.split("\r\n")[0]}`));
+						return;
+					}
+					upgraded = true;
+					buf = buf.subarray(idx + 4);
+					clearTimeout(timer);
+					resolve();
+				}
+
+				while (buf.length >= 2) {
+					const b0 = buf[0];
+					const b1 = buf[1];
+					const fin = (b0 & 0x80) !== 0;
+					const opcode = b0 & 0x0f;
+					const masked = (b1 & 0x80) !== 0;
+					let len = b1 & 0x7f;
+					let off = 2;
+					if (len === 126) {
+						if (buf.length < 4) return;
+						len = buf.readUInt16BE(2);
+						off = 4;
+					} else if (len === 127) {
+						if (buf.length < 10) return;
+						len = Number(buf.readBigUInt64BE(2));
+						off = 10;
+					}
+					const maskLen = masked ? 4 : 0;
+					if (buf.length < off + maskLen + len) return;
+					let payload = buf.subarray(off + maskLen, off + maskLen + len);
+					if (masked) {
+						const mask = buf.subarray(off, off + 4);
+						const unmasked = Buffer.alloc(len);
+						for (let i = 0; i < len; i++) unmasked[i] = payload[i] ^ mask[i & 3];
+						payload = unmasked;
+					}
+					buf = buf.subarray(off + maskLen + len);
+
+					if (opcode === 0x8) {
+						sock.end();
+						return;
+					}
+					if (opcode === 0x9) {
+						this._writeFrame(0xA, payload);
+						continue;
+					}
+					if (opcode === 0xA) continue;
+					if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) {
+						fragChunks.push(payload);
+						if (fin) {
+							const text = Buffer.concat(fragChunks).toString("utf8");
+							fragChunks = [];
+							this._onMessage(text);
+						}
+					}
+				}
+			});
+		});
+	}
+
+	_writeFrame(opcode, payloadBuf) {
+		if (!this.sock || this.closed) return;
+		const payload = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(payloadBuf, "utf8");
+		const mask = crypto.randomBytes(4);
+		let hdr;
+		if (payload.length < 126) {
+			hdr = Buffer.from([0x80 | opcode, 0x80 | payload.length]);
+		} else if (payload.length < 65536) {
+			hdr = Buffer.alloc(4);
+			hdr[0] = 0x80 | opcode;
+			hdr[1] = 0x80 | 126;
+			hdr.writeUInt16BE(payload.length, 2);
+		} else {
+			hdr = Buffer.alloc(10);
+			hdr[0] = 0x80 | opcode;
+			hdr[1] = 0x80 | 127;
+			hdr.writeBigUInt64BE(BigInt(payload.length), 2);
+		}
+		const masked = Buffer.alloc(payload.length);
+		for (let i = 0; i < payload.length; i++) masked[i] = payload[i] ^ mask[i & 3];
+		this.sock.write(Buffer.concat([hdr, mask, masked]));
+	}
+
+	_onMessage(text) {
+		let msg;
+		try { msg = JSON.parse(text); } catch { return; }
+		if (msg.id !== undefined) {
+			const entry = this.pending.get(msg.id);
+			if (entry) {
+				this.pending.delete(msg.id);
+				clearTimeout(entry.timer);
+				if (msg.error) {
+					entry.reject(new Error(`CDP ${entry.method} error: ${msg.error.message || JSON.stringify(msg.error)}`));
+				} else {
+					entry.resolve(msg.result);
+				}
+			}
+		} else if (msg.method) {
+			const set = this.listeners.get(msg.method);
+			if (set) {
+				for (const fn of [...set]) {
+					try { fn(msg.params || {}); } catch {}
+				}
+			}
+		}
+	}
+
+	_failAll(err) {
+		for (const [, entry] of this.pending) {
+			clearTimeout(entry.timer);
+			entry.reject(err);
+		}
+		this.pending.clear();
+	}
+
+	on(method, fn) {
+		let set = this.listeners.get(method);
+		if (!set) {
+			set = new Set();
+			this.listeners.set(method, set);
+		}
+		set.add(fn);
+		return () => set.delete(fn);
+	}
+
+	waitForEvent(method, timeoutMs = 15000, predicate = null) {
+		return new Promise((resolve, reject) => {
+			let off = null;
+			const timer = setTimeout(() => {
+				if (off) off();
+				reject(new Error(`Timed out waiting for CDP event ${method} (${timeoutMs}ms)`));
+			}, timeoutMs);
+			off = this.on(method, params => {
+				if (predicate && !predicate(params)) return;
+				clearTimeout(timer);
+				if (off) off();
+				resolve(params);
+			});
+		});
+	}
+
+	send(method, params = {}, timeoutMs = 30000) {
+		if (this.closed || !this.sock) {
+			return Promise.reject(new Error(`CDP client is closed (calling ${method})`));
+		}
+		const id = this.nextId++;
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => {
+				this.pending.delete(id);
+				reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms`));
+			}, timeoutMs);
+			this.pending.set(id, { resolve, reject, timer, method });
+			this._writeFrame(0x1, JSON.stringify({ id, method, params }));
+		});
+	}
+
+	async evalJs(expression, timeoutMs = 30000, awaitPromise = false) {
+		const res = await this.send("Runtime.evaluate", {
+			expression,
+			returnByValue: true,
+			awaitPromise
+		}, timeoutMs);
+		if (res?.exceptionDetails) {
+			throw new Error(`Chrome JS exception: ${JSON.stringify(res.exceptionDetails)}`);
+		}
+		return res?.result?.value;
+	}
+
+	close() {
+		this.closed = true;
+		this._failAll(new Error("CDP client closed"));
+		if (this.sock) {
+			try { this.sock.end(); } catch {}
+			try { this.sock.destroy(); } catch {}
+			this.sock = null;
+		}
+	}
+}
+
+// ---- Chrome Process Harness ----
+
+async function spawnChrome(chromeBin, label, width = 1240, height = 736, scale = 2.0) {
+	const profileDir = path.join(TMP, `chrome-profile-${label}`);
+	fs.mkdirSync(profileDir, { recursive: true });
+
+	const proc = spawn(chromeBin, [
+		"--headless=new",
+		"--remote-debugging-port=0",
+		`--user-data-dir=${profileDir}`,
+		"--no-first-run",
+		"--no-default-browser-check",
+		`--window-size=${width},${height}`,
+		"--disable-background-networking",
+		"--disable-component-update",
+		"--disable-sync",
+		"--metrics-recording-only",
+		"--mute-audio",
+		"--no-pings",
+		"about:blank"
+	], { stdio: ["ignore", "pipe", "pipe"] });
+	children.add(proc);
+
+	let stderrBuf = "";
+	let debugPort = 0;
+	let exited = false;
+	proc.on("exit", () => { exited = true; });
+	proc.stderr.on("data", chunk => {
+		const text = chunk.toString("utf8");
+		stderrBuf += text;
+		if (!debugPort) {
+			const m = stderrBuf.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//);
+			if (m) debugPort = parseInt(m[1], 10);
+		}
+	});
+
+	const activePortFile = path.join(profileDir, "DevToolsActivePort");
+	const tStart = performance.now();
+	while (!debugPort && !exited && performance.now() - tStart < 15000) {
+		if (fs.existsSync(activePortFile)) {
+			try {
+				const firstLine = fs.readFileSync(activePortFile, "utf8").split("\n")[0].trim();
+				const p = parseInt(firstLine, 10);
+				if (p > 0) debugPort = p;
+			} catch {}
+		}
+		if (!debugPort) await sleep(20);
+	}
+	if (!debugPort) {
+		killProcessTree(proc.pid, "SIGKILL");
+		throw new Error(`Chrome did not open a DevTools port within 15s.\n${stderrBuf}`);
+	}
+
+	let versionInfo = null;
+	let pageTarget = null;
+	const tTarget = performance.now();
+	while (!pageTarget && performance.now() - tTarget < 10000) {
+		try {
+			if (!versionInfo) versionInfo = await httpGetJson(`http://127.0.0.1:${debugPort}/json/version`, 2000);
+			const targets = await httpGetJson(`http://127.0.0.1:${debugPort}/json/list`, 2000);
+			pageTarget = targets.find(t => t.type === "page" && t.webSocketDebuggerUrl);
+		} catch {}
+		if (!pageTarget) await sleep(25);
+	}
+	if (!pageTarget) {
+		killProcessTree(proc.pid, "SIGKILL");
+		throw new Error(`Chrome did not expose a page target on port ${debugPort}.\n${stderrBuf}`);
+	}
+
+	const cdp = new CdpClient(pageTarget.webSocketDebuggerUrl);
+	await cdp.connect();
+	await cdp.send("Page.enable");
+	await cdp.send("Runtime.enable");
+	await cdp.send("Emulation.setDeviceMetricsOverride", {
+		width,
+		height,
+		deviceScaleFactor: scale,
+		mobile: false
+	});
+
+	const jsErrors = [];
+	cdp.on("Runtime.exceptionThrown", params => {
+		const desc = params?.exceptionDetails?.exception?.description || params?.exceptionDetails?.text || "JS exception";
+		jsErrors.push(desc);
+	});
+
+	let peakRssMb = 0;
+	let lastProcCount = 1;
+	function sampleRssMb() {
+		const info = readProcessTreeInfo(proc.pid);
+		if (info.rssMb > peakRssMb) peakRssMb = info.rssMb;
+		if (info.pids.length > 0) lastProcCount = info.pids.length;
+		return info.rssMb;
+	}
+	const rssSampler = setInterval(sampleRssMb, 50);
+
+	async function navigate(url, timeoutMs = 15000) {
+		jsErrors.length = 0;
+		const loadPromise = cdp.waitForEvent("Page.loadEventFired", timeoutMs);
+		const t0 = performance.now();
+		await cdp.send("Page.navigate", { url }, timeoutMs);
+		await loadPromise;
+		// Wait for first painted frame after load, matching Helder's nav+frame gate
+		await cdp.evalJs(`new Promise(r => requestAnimationFrame(() => r(true)))`, timeoutMs, true);
+		const elapsedMs = round1(performance.now() - t0);
+		const rssMb = sampleRssMb();
+		return { elapsedMs, errors: jsErrors.length, jsErrors: [...jsErrors], rssMb };
+	}
+
+	async function reload(timeoutMs = 15000) {
+		jsErrors.length = 0;
+		const loadPromise = cdp.waitForEvent("Page.loadEventFired", timeoutMs);
+		const t0 = performance.now();
+		await cdp.send("Page.reload", { ignoreCache: false }, timeoutMs);
+		await loadPromise;
+		await cdp.evalJs(`new Promise(r => requestAnimationFrame(() => r(true)))`, timeoutMs, true);
+		const elapsedMs = round1(performance.now() - t0);
+		const rssMb = sampleRssMb();
+		return { elapsedMs, errors: jsErrors.length, jsErrors: [...jsErrors], rssMb };
+	}
+
+	async function close() {
+		clearInterval(rssSampler);
+		sampleRssMb();
+		try { await cdp.send("Browser.close", {}, 1500); } catch {}
+		cdp.close();
+		children.delete(proc);
+		killProcessTree(proc.pid, "SIGTERM");
+		await new Promise(resolve => {
+			if (exited) return resolve();
+			const timer = setTimeout(() => {
+				killProcessTree(proc.pid, "SIGKILL");
+				resolve();
+			}, 1500);
+			proc.once("close", () => { clearTimeout(timer); resolve(); });
+		});
+		try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch {}
+	}
+
+	return {
+		proc,
+		cdp,
+		chromeVersion: versionInfo?.Browser || "Chrome",
+		navigate,
+		reload,
+		evalJs: (expr, timeoutMs = 30000) => cdp.evalJs(expr, timeoutMs, false),
+		evalAsync: (expr, timeoutMs = 30000) => cdp.evalJs(expr, timeoutMs, true),
+		send: (method, params, timeoutMs = 30000) => cdp.send(method, params, timeoutMs),
+		sampleRssMb,
+		close,
+		get peakRssMb() { return peakRssMb; },
+		get processCount() { return lastProcCount; }
+	};
+}
+
+// ---- Chrome Fixture Runners ----
+
+async function runChromeFixtureA(baseUrl, chromeBin) {
+	log("Running Chrome Fixture A (Heavy Page Load: 2,000+ elements, multi-rule CSS, JS hydration)...");
+	const url = `${baseUrl}/heavy`;
+	const ch = await spawnChrome(chromeBin, "heavy", 1240, 736, 2.0);
+	try {
+		const cold = await ch.navigate(url);
+		if (cold.errors > 0) throw new Error(`Chrome Fixture A cold load had ${cold.errors} JS errors: ${cold.jsErrors.join("; ")}`);
+		const rssColdMb = ch.sampleRssMb();
+
+		const infoJson = await ch.evalJs(`JSON.stringify(window.__benchHeavy)`);
+		const info = JSON.parse(infoJson);
+		if (!info?.hydrated) throw new Error("Chrome Fixture A hydration did not complete");
+
+		const warmLoadsMs = [];
+		const rssPerNavMb = [];
+		for (let i = 0; i < 3; i++) {
+			const r = await ch.reload();
+			if (r.errors > 0) throw new Error(`Chrome Fixture A warm load #${i + 1} had ${r.errors} JS errors`);
+			warmLoadsMs.push(r.elapsedMs);
+			rssPerNavMb.push(ch.sampleRssMb());
+		}
+
+		const rssAfter3NavsMb = rssPerNavMb[rssPerNavMb.length - 1];
+		const peakRssMb = ch.peakRssMb;
+
+		return {
+			chromeVersion: ch.chromeVersion,
+			elements: info.elementCount,
+			cards: info.cards,
+			coldLoadMs: cold.elapsedMs,
+			warmLoadMs: round1(median(warmLoadsMs)),
+			warmLoadsMs,
+			rssColdMb,
+			rssAfter3NavsMb,
+			peakRssMb,
+			processCount: ch.processCount
+		};
+	} finally {
+		await ch.close();
+	}
+}
+
+async function runChromeFixtureB(baseUrl, chromeBin) {
+	log("Running Chrome Fixture B (Compositor Animation & Scroll/Hover on 2,000+ elements)...");
+	const url = `${baseUrl}/interaction`;
+	const ch = await spawnChrome(chromeBin, "interaction", 1240, 736, 2.0);
+	try {
+		const load = await ch.navigate(url);
+		if (load.errors > 0) throw new Error(`Chrome Fixture B had ${load.errors} JS errors: ${load.jsErrors.join("; ")}`);
+
+		const elementCount = Number(await ch.evalJs(`window.__bench.elementCount`));
+
+		// B1: Continuous transform + opacity CSS transitions -> measure animation FPS via rAF counter
+		await ch.evalJs(`window.__bench.setAnimating(true)`);
+		await sleep(200);
+		const rafBefore = Number(await ch.evalJs(`window.__bench.rafCount`));
+		const tAnim0 = performance.now();
+		await sleep(1000);
+		const rafAfter = Number(await ch.evalJs(`window.__bench.rafCount`));
+		const animElapsed = (performance.now() - tAnim0) / 1000;
+		const animationFps = round1((rafAfter - rafBefore) / animElapsed);
+
+		await ch.evalJs(`window.__bench.setAnimating(false)`);
+		await sleep(300);
+
+		// B2: Scroll wheel latency (24 wheel events via CDP Input.dispatchMouseEvent + next-frame measurement)
+		const wheelLatencies = [];
+		for (let i = 0; i < 24; i++) {
+			const syBefore = Number(await ch.evalJs(`window.scrollY`));
+			const ts = performance.now();
+			await ch.send("Input.dispatchMouseEvent", {
+				type: "mouseWheel",
+				x: 600,
+				y: 360,
+				deltaX: 0,
+				deltaY: 45
+			});
+			await ch.evalAsync(`new Promise(resolve => {
+				const start = performance.now();
+				function check() {
+					if (window.scrollY !== ${syBefore} || performance.now() - start >= 200) return resolve(window.scrollY);
+					requestAnimationFrame(check);
+				}
+				requestAnimationFrame(check);
+			})`, 5000);
+			wheelLatencies.push(round1(performance.now() - ts));
+			await sleep(16);
+		}
+		await sleep(60);
+
+		wheelLatencies.sort((a, b) => a - b);
+		const scrollWheelP50Ms = percentile(wheelLatencies, 0.5);
+		const scrollWheelP95Ms = percentile(wheelLatencies, 0.95);
+
+		// B3: Hover latency (20 pointer moves sweeping across distinct .hover-card targets)
+		const hoverLatencies = [];
+		for (let i = 0; i < 20; i++) {
+			const col = i % 4;
+			const row = Math.floor(i / 4) % 4;
+			const x = 160 + col * 280;
+			const y = 140 + row * 130;
+			const ts = performance.now();
+			await ch.send("Input.dispatchMouseEvent", {
+				type: "mouseMoved",
+				x,
+				y
+			});
+			await ch.evalAsync(`new Promise(r => requestAnimationFrame(() => r(true)))`, 5000);
+			hoverLatencies.push(round1(performance.now() - ts));
+			await sleep(16);
+		}
+		hoverLatencies.sort((a, b) => a - b);
+		const hoverP50Ms = percentile(hoverLatencies, 0.5);
+		const hoverP95Ms = percentile(hoverLatencies, 0.95);
+
+		const scrollY = Math.round(Number(await ch.evalJs(`window.scrollY`)));
+		const peakRssMb = ch.peakRssMb;
+
+		return {
+			elements: elementCount,
+			animationFps,
+			scrollWheelP50Ms,
+			scrollWheelP95Ms,
+			hoverP50Ms,
+			hoverP95Ms,
+			scrollY,
+			peakRssMb,
+			processCount: ch.processCount
+		};
+	} finally {
+		await ch.close();
+	}
+}
+
+async function runChromeFixtureC(baseUrl, chromeBin) {
+	log("Running Chrome Fixture C (Hot DOM Bridges microbench via CDP)...");
+	const url = `${baseUrl}/dom-bridges`;
+	const ch = await spawnChrome(chromeBin, "dom-bridges", 800, 600, 1.0);
+	try {
+		const load = await ch.navigate(url);
+		if (load.errors > 0) throw new Error(`Chrome Fixture C had ${load.errors} JS errors: ${load.jsErrors.join("; ")}`);
+
+		const raw = await ch.evalJs(`window.__runDomBench()`, 60000);
+		const data = JSON.parse(raw);
+		return {
+			styleTransform: data.styleTransform,
+			classList: data.classList,
+			getBoundingClientRect: data.getBoundingClientRect,
+			textContent: data.textContent
+		};
+	} finally {
+		await ch.close();
+	}
+}
+
 // ---- Terminal Table Formatter ----
 
 function formatNum(n) {
 	return n.toLocaleString("en-US");
 }
 
-function printTable(result) {
+function formatRatio(helderVal, chromeVal, mode) {
+	if (!Number.isFinite(helderVal) || !Number.isFinite(chromeVal) || helderVal <= 0 || chromeVal <= 0) {
+		return "n/a";
+	}
+	if (mode === "lower-time") {
+		const r = chromeVal / helderVal;
+		if (Math.abs(r - 1) < 0.03) return "~1.00x";
+		return r >= 1 ? `${r.toFixed(2)}x faster` : `${(1 / r).toFixed(2)}x slower`;
+	}
+	if (mode === "lower-mem") {
+		const r = chromeVal / helderVal;
+		if (Math.abs(r - 1) < 0.03) return "~1.00x";
+		return r >= 1 ? `${r.toFixed(2)}x less` : `${(1 / r).toFixed(2)}x more`;
+	}
+	// higher is better (fps, ops/s)
+	const r = helderVal / chromeVal;
+	if (Math.abs(r - 1) < 0.03) return "~1.00x";
+	return r >= 1 ? `${r.toFixed(2)}x faster` : `${(1 / r).toFixed(2)}x slower`;
+}
+
+function printTable(result, title = "Helder Browser Benchmark Suite") {
 	const { heavy, interaction, domBridges } = result.fixtures;
 	const rows = [
 		["Fixture A — Heavy Page Load", `${formatNum(heavy.elements)} elements`, ""],
@@ -855,7 +1534,7 @@ function printTable(result) {
 	const sep = `${"-".repeat(w0 + 2)}+${"-".repeat(w1 + 2)}+${"-".repeat(w2 + 2)}`;
 
 	console.log("");
-	console.log(`Helder Browser Benchmark Suite  (commit=${result.commit}, ${result.platform}, node ${result.node})`);
+	console.log(`${title}  (commit=${result.commit}, ${result.platform}, node ${result.node})`);
 	console.log(sep);
 	console.log(` ${"Metric".padEnd(w0)} | ${"Value".padEnd(w1)} | ${"Notes".padEnd(w2)}`);
 	console.log(sep);
@@ -869,32 +1548,158 @@ function printTable(result) {
 	console.log(sep);
 }
 
+function printComparisonTable(result) {
+	const h = result.helder.fixtures;
+	const c = result.chrome.fixtures;
+	const rows = [
+		["Fixture A — Heavy Page Load", `${formatNum(h.heavy.elements)} els`, `${formatNum(c.heavy.elements)} els`, ""],
+		["  Cold load", `${h.heavy.coldLoadMs} ms`, `${c.heavy.coldLoadMs} ms`, formatRatio(h.heavy.coldLoadMs, c.heavy.coldLoadMs, "lower-time")],
+		["  Warm load (median of 3)", `${h.heavy.warmLoadMs} ms`, `${c.heavy.warmLoadMs} ms`, formatRatio(h.heavy.warmLoadMs, c.heavy.warmLoadMs, "lower-time")],
+		["  Peak RSS", `${h.heavy.peakRssMb} MB`, `${c.heavy.peakRssMb} MB`, formatRatio(h.heavy.peakRssMb, c.heavy.peakRssMb, "lower-mem")],
+		["  RSS after 3 navigations", `${h.heavy.rssAfter3NavsMb} MB`, `${c.heavy.rssAfter3NavsMb} MB`, formatRatio(h.heavy.rssAfter3NavsMb, c.heavy.rssAfter3NavsMb, "lower-mem")],
+		["", "", "", ""],
+		["Fixture B — Compositor & Interaction", `${formatNum(h.interaction.elements)} els`, `${formatNum(c.interaction.elements)} els`, ""],
+		["  Animation FPS (transform+opacity)", `${h.interaction.animationFps} fps`, `${c.interaction.animationFps} fps`, formatRatio(h.interaction.animationFps, c.interaction.animationFps, "higher")],
+		["  Scroll wheel latency (p50)", `${h.interaction.scrollWheelP50Ms} ms`, `${c.interaction.scrollWheelP50Ms} ms`, formatRatio(h.interaction.scrollWheelP50Ms, c.interaction.scrollWheelP50Ms, "lower-time")],
+		["  Scroll wheel latency (p95)", `${h.interaction.scrollWheelP95Ms} ms`, `${c.interaction.scrollWheelP95Ms} ms`, formatRatio(h.interaction.scrollWheelP95Ms, c.interaction.scrollWheelP95Ms, "lower-time")],
+		["  Hover latency (p50)", `${h.interaction.hoverP50Ms} ms`, `${c.interaction.hoverP50Ms} ms`, formatRatio(h.interaction.hoverP50Ms, c.interaction.hoverP50Ms, "lower-time")],
+		["  Hover latency (p95)", `${h.interaction.hoverP95Ms} ms`, `${c.interaction.hoverP95Ms} ms`, formatRatio(h.interaction.hoverP95Ms, c.interaction.hoverP95Ms, "lower-time")],
+		["  Peak RSS", `${h.interaction.peakRssMb} MB`, `${c.interaction.peakRssMb} MB`, formatRatio(h.interaction.peakRssMb, c.interaction.peakRssMb, "lower-mem")],
+		["", "", "", ""],
+		["Fixture C — Hot DOM Bridges", "ops/sec", "ops/sec", ""],
+		["  el.style.transform = ...", `${formatNum(h.domBridges.styleTransform.opsPerSec)} ops/s`, `${formatNum(c.domBridges.styleTransform.opsPerSec)} ops/s`, formatRatio(h.domBridges.styleTransform.opsPerSec, c.domBridges.styleTransform.opsPerSec, "higher")],
+		["  el.classList.contains/toggle", `${formatNum(h.domBridges.classList.opsPerSec)} ops/s`, `${formatNum(c.domBridges.classList.opsPerSec)} ops/s`, formatRatio(h.domBridges.classList.opsPerSec, c.domBridges.classList.opsPerSec, "higher")],
+		["  el.getBoundingClientRect()", `${formatNum(h.domBridges.getBoundingClientRect.opsPerSec)} ops/s`, `${formatNum(c.domBridges.getBoundingClientRect.opsPerSec)} ops/s`, formatRatio(h.domBridges.getBoundingClientRect.opsPerSec, c.domBridges.getBoundingClientRect.opsPerSec, "higher")],
+		["  el.textContent = ...", `${formatNum(h.domBridges.textContent.opsPerSec)} ops/s`, `${formatNum(c.domBridges.textContent.opsPerSec)} ops/s`, formatRatio(h.domBridges.textContent.opsPerSec, c.domBridges.textContent.opsPerSec, "higher")],
+	];
+
+	const w0 = Math.max(38, ...rows.map(r => r[0].length));
+	const w1 = Math.max(18, ...rows.map(r => r[1].length));
+	const w2 = Math.max(18, ...rows.map(r => r[2].length));
+	const w3 = Math.max(16, ...rows.map(r => r[3].length));
+	const sep = `${"-".repeat(w0 + 2)}+${"-".repeat(w1 + 2)}+${"-".repeat(w2 + 2)}+${"-".repeat(w3 + 2)}`;
+
+	console.log("");
+	console.log(`Helder vs Chrome Benchmark  (commit=${result.commit}, ${result.platform}, ${result.chrome.version})`);
+	console.log(sep);
+	console.log(` ${"Metric".padEnd(w0)} | ${"Helder".padEnd(w1)} | ${"Chrome".padEnd(w2)} | ${"Helder vs Chrome".padEnd(w3)}`);
+	console.log(sep);
+	for (const [c0, c1, c2, c3] of rows) {
+		if (c0 === "" && c1 === "" && c2 === "" && c3 === "") {
+			console.log(sep);
+			continue;
+		}
+		console.log(` ${c0.padEnd(w0)} | ${c1.padEnd(w1)} | ${c2.padEnd(w2)} | ${c3.padEnd(w3)}`);
+	}
+	console.log(sep);
+	console.log(`RSS note: Helder = content process; Chrome = full process tree (browser + GPU + renderer + utility, ~${c.heavy.processCount} procs).`);
+}
+
 // ---- Main ----
 
 try {
-	ensureProbeBuilt();
+	const chromeBin = (VS_CHROME || CHROME_ONLY) ? findChromeBinary() : null;
+	if (!CHROME_ONLY) ensureProbeBuilt();
 	const baseUrl = await startServer();
 
-	const heavy = await runFixtureA(baseUrl);
-	const interaction = await runFixtureB(baseUrl);
-	const domBridges = await runFixtureC(baseUrl);
+	if (VS_CHROME && !CHROME_ONLY) {
+		const hHeavy = await runFixtureA(baseUrl);
+		const hInteraction = await runFixtureB(baseUrl);
+		const hDomBridges = await runFixtureC(baseUrl);
 
-	const result = {
-		timestamp: new Date().toISOString(),
-		commit: gitShortSha(),
-		platform: `${process.platform}-${process.arch}`,
-		node: process.version,
-		fixtures: {
-			heavy,
-			interaction,
-			domBridges
+		const cHeavy = await runChromeFixtureA(baseUrl, chromeBin);
+		const cInteraction = await runChromeFixtureB(baseUrl, chromeBin);
+		const cDomBridges = await runChromeFixtureC(baseUrl, chromeBin);
+
+		const chromeVersion = cHeavy.chromeVersion || "Chrome";
+		delete cHeavy.chromeVersion;
+
+		const result = {
+			timestamp: new Date().toISOString(),
+			commit: gitShortSha(),
+			platform: `${process.platform}-${process.arch}`,
+			node: process.version,
+			helder: {
+				rssScope: "content-process",
+				fixtures: {
+					heavy: hHeavy,
+					interaction: hInteraction,
+					domBridges: hDomBridges
+				}
+			},
+			chrome: {
+				binary: chromeBin,
+				version: chromeVersion,
+				rssScope: "process-tree (browser + gpu + renderer + utility)",
+				fixtures: {
+					heavy: cHeavy,
+					interaction: cInteraction,
+					domBridges: cDomBridges
+				}
+			}
+		};
+
+		if (JSON_OUT) {
+			console.log(JSON.stringify(result, null, 2));
+		} else {
+			printComparisonTable(result);
 		}
-	};
+	} else if (CHROME_ONLY) {
+		const cHeavy = await runChromeFixtureA(baseUrl, chromeBin);
+		const cInteraction = await runChromeFixtureB(baseUrl, chromeBin);
+		const cDomBridges = await runChromeFixtureC(baseUrl, chromeBin);
 
-	if (JSON_OUT) {
-		console.log(JSON.stringify(result, null, 2));
+		const chromeVersion = cHeavy.chromeVersion || "Chrome";
+		delete cHeavy.chromeVersion;
+
+		const result = {
+			timestamp: new Date().toISOString(),
+			commit: gitShortSha(),
+			platform: `${process.platform}-${process.arch}`,
+			node: process.version,
+			chrome: {
+				binary: chromeBin,
+				version: chromeVersion,
+				rssScope: "process-tree (browser + gpu + renderer + utility)",
+				fixtures: {
+					heavy: cHeavy,
+					interaction: cInteraction,
+					domBridges: cDomBridges
+				}
+			}
+		};
+
+		if (JSON_OUT) {
+			console.log(JSON.stringify(result, null, 2));
+		} else {
+			printTable({
+				...result,
+				fixtures: result.chrome.fixtures
+			}, `Chrome Benchmark Suite (${chromeVersion})`);
+			console.log(`RSS note: Chrome = full process tree (browser + GPU + renderer + utility, ~${cHeavy.processCount} procs).`);
+		}
 	} else {
-		printTable(result);
+		const heavy = await runFixtureA(baseUrl);
+		const interaction = await runFixtureB(baseUrl);
+		const domBridges = await runFixtureC(baseUrl);
+
+		const result = {
+			timestamp: new Date().toISOString(),
+			commit: gitShortSha(),
+			platform: `${process.platform}-${process.arch}`,
+			node: process.version,
+			fixtures: {
+				heavy,
+				interaction,
+				domBridges
+			}
+		};
+
+		if (JSON_OUT) {
+			console.log(JSON.stringify(result, null, 2));
+		} else {
+			printTable(result);
+		}
 	}
 } catch (err) {
 	console.error(`BENCH ERROR: ${err?.stack || err}`);
