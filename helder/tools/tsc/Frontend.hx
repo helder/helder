@@ -34,8 +34,8 @@ class Frontend implements helder.tools.compiler.Plugin {
 
 	public function beforeTyping(com:context.Common.CommonContext, actx:compiler.ParsedArg.ArgContext) {
 		prepared = null;
-		if (core.Define.rawDefined(com.defines, Generator.DEFINE)) Generator.begin(com);
-		var entry = core.Define.rawDefinedValueSafe(com.defines, DEFINE, "");
+		if (Compiler.option(com, Generator.DEFINE) != null) Generator.begin(com);
+		var entry = Compiler.option(com, DEFINE) ?? "";
 		if (entry != "" && com.platform.match(CustomTarget("hxmc"))) prepared = prepare(com, actx, entry);
 	}
 
@@ -60,10 +60,12 @@ class Frontend implements helder.tools.compiler.Plugin {
 			Generator.ensure(source());
 			helder.tools.tsc.check.HaxeModules.source = source();
 			phase("declarations");
-			var root = core.Define.rawDefinedValueSafe(com.defines, "helder.root", "");
+			var root = Compiler.option(com, "helder.root") ?? "";
 			project = Project.check(entry, Path.join([source(), "helder/js/globals.d.ts"]), root == "" ? Sys.getCwd() : root, p -> api = new Api(p));
-			// (the Haxe modules it imports: their class paths the build's)
-			for (cp in project.hx.cps) actx.configMacros.push('haxe.macro.Compiler.addClassPath(${haxe.Json.stringify(cp)})');
+			// (the Haxe modules it imports: their class paths the build's, as
+			// Compiler.addClassPath would; this build's own, not an init macro's:
+			// those are in every module's key in hxmc's module cache)
+			for (cp in project.hx.cps) classPath(com, cp);
 			if (project.hx.modules.length > 0) actx.configMacros.push('helder.tools.tsc.api.Libraries.allow(${haxe.Json.stringify(project.hx.modules)})');
 			var css = [for (m in project.css.active) m.files[0]];
 			if (css.length > 0) {
@@ -76,18 +78,18 @@ class Frontend implements helder.tools.compiler.Plugin {
 			phase("check (tsgo)");
 			// (the runtime's groups it installs: World's report follows them, not Seed.main's every installer)
 			function given(d:String):Array<String> {
-				var v = core.Define.rawDefinedValueSafe(com.defines, d, "");
+				var v = Compiler.option(com, d) ?? "";
 				return v == "" || v == "1" ? [] : [for (g in v.split(",")) if (StringTools.trim(g) != "") StringTools.trim(g)];
 			}
 			var installs = helder.tools.tsc.lower.Features.of(project, given("helder.include"), given("helder.exclude"));
-			actx.configMacros.push('haxe.macro.Compiler.define("helder.installs", ${haxe.Json.stringify(installs.length == 0 ? "-" : installs.join(","))})');
+			core.Define.rawDefineValue(com.defines, "helder.installs", installs.length == 0 ? "-" : installs.join(","));
 			// (the built-ins' members it installs: those it names, helder.js.Named)
 			var names = helder.tools.tsc.lower.Features.names(project, installs);
-			if (names != null) actx.configMacros.push('haxe.macro.Compiler.define("helder.names", ${haxe.Json.stringify(names.join(","))})');
+			if (names != null) core.Define.rawDefineValue(com.defines, "helder.names", names.join(","));
 			// (eval or Function of source: the interpreter in the seed, Seed.libInstallEval)
-			if (installs.indexOf("Eval") >= 0) actx.configMacros.push('haxe.macro.Compiler.define("helder.eval")');
+			if (installs.indexOf("Eval") >= 0) core.Define.rawDefine(com.defines, "helder.eval");
 			// (Web Workers: the worker runtime in the seed, Seed.libInstallDomWorker)
-			if (installs.indexOf("DomWorker") >= 0) actx.configMacros.push('haxe.macro.Compiler.define("helder.worker")');
+			if (installs.indexOf("DomWorker") >= 0) core.Define.rawDefine(com.defines, "helder.worker");
 			// (its assets' files bundled: the executable's resources are the build's before it is typed)
 			helder.tools.tsc.lower.TsAssets.bundle(com, project);
 		} catch (e:Dynamic) {
@@ -101,6 +103,15 @@ class Frontend implements helder.tools.compiler.Plugin {
 			actx.classes.push(new core.Globals.GlobalTypePath(parts.slice(0, parts.length - 1), parts[parts.length - 1]));
 		}
 		return {project: project, api: api, error: error};
+	}
+
+	// a class path added to the build (and to its macros' context, once there is one)
+	static function classPath(com:context.Common.CommonContext, dir:String) {
+		var cp = new core.ClassPath.DirectoryClassPath(core.Path.addTrailingSlash(dir), User);
+		com.classPaths.add(cp);
+		var mcom = com.getMacros();
+		if (mcom != null) mcom.classPaths.add(cp.clone());
+		com.classPaths.clearCache();
 	}
 
 	// hxmc's generation (hxmc.Main.generate) with the TypeScript program

@@ -5,9 +5,6 @@ import haxe.io.Path;
 import haxe.macro.Context;
 import haxe.macro.Expr;
 import haxe.macro.Type;
-import helder.tools.compiler.Roots;
-import sys.FileSystem;
-import sys.io.File;
 
 using StringTools;
 
@@ -61,9 +58,30 @@ class Libraries {
 		});
 	}
 
-	// (a module's text has the marker: what is marked is declared, else what is public)
-	static function markedText(file:Null<String>):Bool
-		return file != null && ~/^[ \t]*@:typescript\b/m.match(try File.getContent(file) catch (_:Dynamic) "");
+	// (a module has the marker, @:typescript or one of its own, on a type or a
+	// member: what is marked is declared, else what is public. Its metadata,
+	// not its text: a file read outside the typing of a module keeps hxmc's
+	// module cache from writing the build)
+	static function hasMarker(types:Array<Type>):Bool {
+		function has(meta:MetaAccess):Bool {
+			for (m in meta.get()) if (m.name == ":typescript" || m.name.startsWith(":typescript.")) return true;
+			return false;
+		}
+		function any(fields:Array<ClassField>):Bool
+			return Lambda.exists(fields, f -> has(f.meta));
+		for (t in types) switch t {
+			case TInst(_.get() => c, _): if (has(c.meta) || any(c.fields.get()) || any(c.statics.get())) return true;
+			case TAbstract(_.get() => a, _):
+				if (has(a.meta)) return true;
+				if (a.impl != null && any(a.impl.get().statics.get())) return true;
+			case TType(_.get() => d, _): if (has(d.meta)) return true;
+			case TEnum(_.get() => e, _):
+				if (has(e.meta)) return true;
+				for (c in e.constructs) if (has(c.meta)) return true;
+			case _:
+		}
+		return false;
+	}
 
 	// A Haxe module's declaration class
 	static function define(module:String):Null<TypeDefinition> {
@@ -77,7 +95,7 @@ class Libraries {
 			case TEnum(e, _): file ??= Context.getPosInfos(e.get().pos).file;
 			case _:
 		}
-		var marked = markedText(file);
+		var marked = hasMarker(types);
 		var classes:Array<Expr> = [], types_:Array<Expr> = [], functions:Array<Expr> = [], jsx:Array<Expr> = [], renderers:Array<Expr> = [];
 		for (t in types)
 			switch t {
