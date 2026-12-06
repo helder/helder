@@ -24,6 +24,7 @@ class Named {
 
 	#if macro
 	static function spelled(names:haxe.macro.Expr):Bool {
+		if (haxe.macro.Context.defined("helder.eval")) return true;
 		var given = haxe.macro.Context.definedValue("helder.names");
 		if (given == null) return true;
 		var spelled = given.split(",");

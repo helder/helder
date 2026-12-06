@@ -627,7 +627,7 @@ class Builtins {
 			if (nt != undef()) error("TypeError", "Symbol is not a constructor");
 			return Symbols.create(arg(a, 0) == undef() ? undef() : Seed.text(arg(a, 0)));});
 		for (name in ["iterator", "asyncIterator", "hasInstance", "toPrimitive", "toStringTag", "isConcatSpreadable", "match", "matchAll", "replace", "search", "split", "species", "unscopables", "dispose", "asyncDispose"]) constant(c, name, Symbols.wellKnown(name));
-		Named.only("for", fixed(c, "for", 1, (_, a0:Dynamic, _, _) -> Symbols.symbolFor(Seed.text(a0))));
+		fixed(c, "for", 1, (_, a0:Dynamic, _, _) -> Symbols.symbolFor(Seed.text(a0)));
 		Named.only("keyFor", fixed(c, "keyFor", 1, (_, a0:Dynamic, _, _) -> {
 			var s = a0;
 			if (!Std.isOfType(s, Symbols.JsSymbol)) error("TypeError", Seed.text(s) + " is not a symbol");

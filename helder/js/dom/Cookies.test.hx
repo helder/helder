@@ -215,5 +215,29 @@ function tests() {
 			}
 			Dom.document.url = prev;
 		});
+
+		test("document.cookie always returns a string supporting .match() and .replace()", () -> {
+			Builtins.installRegExp();
+			var prev = initCookies("https://github.com/");
+			try {
+				var res:String = Eval.script("
+					(function() {
+						if (typeof document.cookie !== 'string') return 'not-string:' + typeof document.cookie;
+						if (document.cookie.match(/foo/) !== null) return 'non-null-match';
+						document.cookie = 'tz=UTC; path=/; secure';
+						var m = document.cookie.match(/(?:^|; )tz=([^;]*)/);
+						if (!m || m[1] !== 'UTC') return 'match-failed:' + document.cookie;
+						var detached = document.implementation.createHTMLDocument('d');
+						if (typeof detached.cookie !== 'string' || detached.cookie.match(/x/) !== null) return 'detached-match-failed';
+						return 'ok';
+					})()
+				");
+				equals(res, "ok");
+			} catch (e:Dynamic) {
+				Dom.document.url = prev;
+				throw e;
+			}
+			Dom.document.url = prev;
+		});
 	});
 }
