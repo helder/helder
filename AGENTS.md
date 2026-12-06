@@ -40,10 +40,18 @@ Helder is **one layered core engine** with thin shells and standalone packages b
 Do these first so the architecture stays simple and sets the speed ceiling before adding heavier platform features.
 
 - [ ] **Compositor-only `transform`, `opacity`, & `scroll`** — assign stable layer IDs so animations/transitions and scrolling update a flat GPU uniform buffer directly without re-entering `DocumentView.restyle()` or rebuilding `PaintOrder` (target: 0 layout/style work during scroll & animations, 120Hz capable).
-- [ ] **JS bytecode + shape disk cache** — persist compiled JS bytecode and shape metadata alongside the HTTP disk cache (keyed by URL + ETag) to skip lexing/parsing/resolving on repeat loads.
-- [ ] **Zero-boxing DOM fast paths & memory ceiling** — direct native getters/setters for hot DOM props (`style`, `classList`, `getBoundingClientRect`, `textContent`), plus document/navigation arena cleanup to bring `github.com` peak RSS from ~400 MB down toward `< 150 MB`.
-- [ ] **Parallel style matching & speculative streaming HTML/CSS** — parallelize selector matching across independent subtrees and start parsing/prefetching subresources as network chunks arrive.
-- [ ] **Retained GPU scene / damage tiles** — retain GPU buffers per stacking context / scroll container and patch dirty tiles/matrices rather than re-walking the full display list every frame.
+- [ ] **Retained GPU scene graph & damage tiles** — retain GPU vertex/instance buffers per stacking context / scroll container and patch only dirty tiles or transform matrices instead of re-walking the full display list every frame.
+- [ ] **Parallelize the three serial bottlenecks**:
+  - **Parallel CSS selector matching** across independent sibling subtrees via a work-stealing thread pool (3–4× faster style on 2,000+ element pages).
+  - **Off-main-thread text shaping, glyph atlas uploads & direct-to-GPU premultiplied RGBA image decoding** (eliminate extra CPU buffer copies).
+  - **Speculative streaming HTML + CSS** — begin parsing, building boxes, and prefetching subresources as network chunks arrive rather than waiting for the full HTML response.
+- [ ] **Data-oriented / arena-allocated DOM & layout + memory ceiling** — move `Box`, `Fragments`, and `CssStyle` hot fields into flat SoA / per-document bump arenas so navigation resets in a single arena free (better L1/L2 locality, zero GC churn; target `github.com` peak RSS from ~400 MB down toward `< 150 MB`).
+- [ ] **Fast-path JS engine for real-page workloads**:
+  - **Zero-boxing DOM bridges** — direct native getters/setters for hot DOM props (`style`, `classList`, `getBoundingClientRect`, `textContent`) without allocating temporary wrapper objects.
+  - **Hidden-class (Shape) transition trees + inline object slots** so React/Next.js fiber objects avoid hash-map allocations.
+  - **OSR (On-Stack Replacement)** into the ARM64 JIT for hot framework loops.
+  - **SIMD / SWAR** for HTML/CSS/JS lexing and UTF-8 decoding.
+- [ ] **Closed-world / AOT specialization** — extend compile-time tree-shaking to AOT-compiled CSS selectors / integer slot IDs (zero string hashing or selector matching in closed-world apps & CSS modules).
 
 **Exit gate:** Repeatable benchmark suite in `tests/bench/` tracking cold load, warm load, scroll/hover p95, and peak RSS vs Chrome.
 
@@ -80,7 +88,7 @@ Tackle only after Phases 1–3 are rock-solid:
 - [ ] **AVIF decoding** + full variable fonts & COLRv1 color/emoji fonts.
 - [ ] **`<video>` / `<audio>`** media pipeline.
 - [ ] **`IndexedDB` & `ServiceWorker`** + full HTTP/2 multiplexing.
-- [ ] **x86_64 JIT backend** + ARM64 Tier 2 (inlining, polymorphic IC specialization).
+- [ ] **x86_64 JIT backend** + ARM64 Tier 2 (inlining, polymorphic IC specialization) + **JS bytecode & shape disk cache** (keyed by URL + ETag alongside the HTTP disk cache).
 - [ ] **WebGL / WebGPU** (or focused GPU scene-graph bridge).
 - [ ] **Remaining CSS polish** — `subgrid`, `position: anchor`, multi-column, `mask-image`/`clip-path` shapes, `backdrop-filter`, `mix-blend-mode`.
 
