@@ -66,8 +66,11 @@ function hashTree(dir, h) {
 	}
 	return h;
 }
-const key = ['helder/core/compiler', 'helder/tools/compiler', 'helder/tools/tsc', 'helder/js', 'helder/gfx/shader', 'helder/core/math', 'helder/app/dev', 'helder/tools/dev', 'helder/core/jobs', 'helder/app/asset', 'helder/core/css', 'helder/engine/css', 'helder/tools/pack'].flatMap((pkg) => roots.map((r) => [pkg, path.join(r, pkg)])).filter(([, d]) => fs.existsSync(d)).reduce((h, [pkg, d]) => hashTree(d, h.update(pkg)), crypto.createHash('sha256')).update(version).update(hxmc).digest('hex').slice(0, 16);
-const exe = out ? path.resolve(out) : path.join(cache, 'compiler', `${key}`, process.platform === 'win32' ? 'helder-compiler.exe' : 'helder-compiler');
+const key = ['helder/core/compiler', 'helder/tools/compiler', 'helder/tools/tsc', 'helder/js', 'helder/gfx/shader', 'helder/core/math', 'helder/app/dev', 'helder/tools/dev', 'helder/core/jobs', 'helder/app/asset', 'helder/core/css', 'helder/engine/css', 'helder/tools/pack'].flatMap((pkg) => roots.map((r) => [pkg, path.join(r, pkg)])).filter(([, d]) => fs.existsSync(d)).reduce((h, [pkg, d]) => hashTree(d, h.update(pkg)), crypto.createHash('sha256')).update(version).update(hxmc);
+// (a checkout of hxmc's sources, HXMC_SRC: its compiler's sources too, edited between builds)
+if (process.env.HXMC_SRC) hashTree(path.join(hxmc, 'hxmc/src/hxmc'), key);
+const tag = key.digest('hex').slice(0, 16);
+const exe = out ? path.resolve(out) : path.join(cache, 'compiler', tag, process.platform === 'win32' ? 'helder-compiler.exe' : 'helder-compiler');
 if (out || !fs.existsSync(exe)) {
 	const t0 = Date.now();
 	fs.mkdirSync(path.dirname(exe), {recursive: true});
