@@ -97,6 +97,10 @@ class Box {
 	// (its last layout placed floats in its formatting context that reach below it: not reused from its cache,
 	// which would leave them out of the blocks after it)
 	public static inline var SPILLS = 65536;
+	// (a layer of its own while its opacity or transform moves (a running transition, Web Animations 1 §5.4.6
+	// as will-change: a stacking context throughout): its paint order's LAYER patched in place each tick,
+	// DocumentView.composite, the order not made again)
+	public static inline var COMPOSITED = 131072;
 
 	public inline function markerPseudo():Bool
 		return pseudo == "marker" || pseudo == "before::marker" || pseudo == "after::marker";

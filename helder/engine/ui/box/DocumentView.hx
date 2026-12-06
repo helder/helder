@@ -1172,6 +1172,13 @@ class DocumentView {
 				// (the style shown: a transition's, else the cascade's)
 				old = motion.shown(el) ?? old;
 				now = motion.restyled(el, old, now);
+				// (a layer of its own while its opacity or transform moves, none once it rests: the order made again)
+				if (lift(el, motion.promoted(el))) {
+					orderFresh = true;
+					spans.fresh = true;
+					damage = null;
+					if (redo < ORDER) redo = ORDER;
+				}
 			}
 			if (now == old) continue;
 			// (what its children inherit, or their blockification, changed: they are styled again too)
@@ -1238,6 +1245,43 @@ class DocumentView {
 		if (swaps.keys().hasNext()) fonts.inlines.restyled();
 		return redo;
 	}
+
+	// (el's boxes composited (Box.COMPOSITED) or not: whether any changed)
+	function lift(el:Element, on:Bool):Bool {
+		var changed = false;
+		for (b in boxesOf(el)) if (b.pseudo == null && (b.flags & Box.COMPOSITED != 0) != on) {
+			b.flags ^= Box.COMPOSITED;
+			changed = true;
+		}
+		return changed;
+	}
+
+	// The compositor's path (a transition's tick): el shown in now, only its
+	// opacity and transforms moved, its boxes composited (Box.COMPOSITED,
+	// DocumentMotion.promoted): their styles swapped and their layers patched
+	// in the paint order in place (PaintOrder.patch), nothing styled, laid
+	// out or ordered again, the next paint copying what it can of the last
+	// (PaintSpans). False where it can't be (no order yet, a box of it not
+	// composited): restyleLater then.
+	public function composite(el:Element, now:BoxStyle):Bool {
+		var o = @:bypassAccessor order;
+		if (o == null || styles == null) return false;
+		var boxes = [for (b in boxesOf(el)) if (b.pseudo == null) b];
+		if (boxes.length == 0) return false;
+		for (b in boxes) if (b.flags & Box.COMPOSITED == 0) return false;
+		var swaps = new ObjectMap<BoxStyle, BoxStyle>();
+		for (b in boxes) swap(b, el, b.style, now, swaps, false);
+		for (b in boxes) o.patch(b);
+		fonts.inlines.restyled();
+		composited++;
+		// (where the layer was and is now: all of it painted again)
+		damage = null;
+		if (onChange != null) onChange(true);
+		return true;
+	}
+
+	// how many compositor updates were made (composite): a check's
+	public var composited(default, null) = 0;
 
 	// (boxes of another kind, or of changed children: the nearest block around them that can be made again from its
 	// styles, or the tree; one past where a tree made in part stopped made as it is then)
@@ -1823,4 +1867,6 @@ class DocumentView {
 interface DocumentMotion {
 	function shown(el:Element):Null<BoxStyle>;
 	function restyled(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle;
+	// whether el keeps a layer of its own (its opacity or transform moving): Box.COMPOSITED
+	function promoted(el:Element):Bool;
 }

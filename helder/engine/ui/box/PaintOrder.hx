@@ -387,6 +387,23 @@ class PaintOrder {
 		}
 	}
 
+	// b's layers given its style now, in place: their opacity and transform (what a compositor moves), nothing
+	// else of the order made again; whether it has any here. A composited box's alone (Box.COMPOSITED): what is
+	// in another's layer is culled as untransformed where it had no matrix
+	public function patch(b:Box):Bool {
+		if (b.flags & Box.COMPOSITED == 0) return false;
+		var s = b.style, any = false;
+		for (st in 1...parents.length) {
+			if (kinds[st] != LAYER) continue;
+			var id = layerFragment[st], r = contextOf(id);
+			if (f.box(id) != b || r < 0) continue;
+			alphas[st] = s.opacity;
+			matrices[st] = s.transformed ? Transforms.matrix(s, ctxX[r], ctxY[r], f.width(id), f.height(id)) : null;
+			any = true;
+		}
+		return any;
+	}
+
 	// (the context being made: its record, whose bounds its steps widen; -1: none)
 	var current = -1;
 
@@ -420,8 +437,9 @@ class PaintOrder {
 		matrices.push(m);
 		rects.push(rect);
 		layerFragment.push(frag);
-		// (a mover's steps moved too: not culled by where they were laid out)
-		transformed.push(transformed[state] || m != null || kind == MOVER);
+		// (a mover's steps moved too: not culled by where they were laid out; a composited layer's, whose matrix
+		// patch changes, as though it always had one)
+		transformed.push(transformed[state] || m != null || kind == MOVER || kind == LAYER && f.box(frag).flags & Box.COMPOSITED != 0);
 		// (the root's and body's overflow are the viewport's, not a scroller's)
 		var sc = kind == CLIP && frag >= 0 && rect != area && f.box(frag).parent != null && f.box(frag).parent.parent != null && f.box(frag).style.scrolls;
 		scroller.push(sc);
@@ -484,7 +502,7 @@ class PaintOrder {
 		if (!atomic) {
 			if (movers && (s.position == "fixed" || s.position == "sticky") && !moving(b)) push(MOVER, 1, null, null, id);
 			var m = s.transformed ? Transforms.matrix(s, x, y, f.width(id), f.height(id)) : null;
-			if (m != null || s.opacity < 1) push(LAYER, s.opacity, m, null, id);
+			if (m != null || s.opacity < 1 || b.flags & Box.COMPOSITED != 0) push(LAYER, s.opacity, m, null, id);
 		}
 		if (area != null && b.flags & Box.SLICED != 0) push(CLIP, 1, null, area, id);
 		if (b.absolute) {
@@ -805,7 +823,7 @@ class PaintOrder {
 	// (a stacking context: its style's, or a flex or grid item's z-index other than auto, positioned or not,
 	// Flexbox §4.3, Grid §9.5)
 	static function stacks(b:Box):Bool {
-		if (b.style.stacking()) return true;
+		if (b.style.stacking() || b.flags & Box.COMPOSITED != 0) return true;
 		if (b.style.zIndex() == null || b.parent == null) return false;
 		var inner = b.parent.style.inner;
 		return inner == BoxStyle.FLEX || inner == BoxStyle.GRID;

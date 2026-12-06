@@ -34,6 +34,12 @@ class Transitions implements DocumentView.DocumentMotion {
 	public function shown(el:Element):Null<BoxStyle>
 		return showing.get(el);
 
+	public function promoted(el:Element):Bool {
+		var r = running.get(el);
+		if (r != null) for (x in r.items) if (composited(x)) return true;
+		return false;
+	}
+
 	public function restyled(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle {
 		var s = inherit(el, ease(el, old, now));
 		if (s != now) showing.set(el, s) else showing.remove(el);
@@ -114,16 +120,38 @@ class Transitions implements DocumentView.DocumentMotion {
 		return new CssBoxStyle(r.base.with(values));
 	}
 
-	// (while any runs: its elements styled again each tick)
+	// (while any runs: its elements styled again each tick, or where only
+	// opacity and transforms run, their layers moved alone: DocumentView.composite)
 	function tick() {
 		if (ticking) return;
 		ticking = true;
 		Clock.add(_ -> {
-			for (el in running.keys()) view.restyleLater(el);
+			for (el in [for (el in running.keys()) el]) if (!moved(el)) view.restyleLater(el);
 			ticking = running.keys().hasNext();
 			return ticking;
 		});
 	}
+
+	// (el's values now shown by the compositor: its transitions all of
+	// opacity and transforms, none ending this tick (the last restyle lets
+	// its layer go), its style already shown)
+	function moved(el:Element):Bool {
+		var r = running.get(el);
+		if (r == null || !showing.exists(el) || passing.exists(el)) return false;
+		var t = Clock.now, ends = true;
+		for (x in r.items) {
+			if (!composited(x)) return false;
+			if (t - x.begin < x.start.delay + x.start.duration) ends = false;
+		}
+		if (ends) return false;
+		var now = sample(el, r);
+		// (shown either way: a restyle where it can't be samples again at this time, the same values, no event twice)
+		showing.set(el, now);
+		return view.composite(el, now);
+	}
+
+	static inline function composited(x:Running):Bool
+		return (cast CssProperties.impact(x.start.property) : Int) == (cast CssProperties.CssImpact.Composite : Int);
 
 	static function same(a:Array<CssTerm>, b:Array<CssTerm>):Bool
 		return Std.string(a) == Std.string(b);

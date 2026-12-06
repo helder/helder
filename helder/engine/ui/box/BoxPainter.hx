@@ -123,7 +123,8 @@ class BoxPainter {
 				// (the spans ending here kept; one starting here copied, else begun)
 				while (open.length > 0 && open[open.length - 1] <= k) close();
 				var r = starts[k];
-				if (r >= 0 && cull) {
+				// (under a transform its bounds are not where it paints: never culled, its span whole)
+				if (r >= 0 && cull && !order.transformed[order.stateOf[k]]) {
 					var st = order.stateOf[k];
 					if (order.contextMisses(r, shifted ? shifts[2 * st] : 0, shifted ? shifts[2 * st + 1] : 0, ax0, ay0, ax1, ay1)) {
 						culled();
