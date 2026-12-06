@@ -76,6 +76,9 @@ class JitMem {
 	// Emits ARM64 32-bit instruction words into W^X executable memory and flushes icache.
 	// Returns null on cap exhaustion, empty input, or OS refusal (caller stays in interpreter).
 	public static function emitWords(words:Array<Int>):Ptr {
+		// (folded: macOS's calls below neither compiled nor linked elsewhere, as a host build that names no target
+		// types this for Linux too, whose glibc mode has no pthread_jit_write_protect_np)
+		if (hxmc.Platform.target() != 3) return Ptr.nil();
 		if (disabled || words == null || words.length == 0) return Ptr.nil();
 		var byteLen = words.length * 4;
 		// 16-byte align each function entry for optimal ARM64 fetch
