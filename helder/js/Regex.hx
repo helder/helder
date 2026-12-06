@@ -547,7 +547,7 @@ class Regex {
 		}
 		else {
 			r.shape = plain;
-			r.slots = [0.0];
+			r.s0 = 0.0;
 		}
 		return r;
 	}
@@ -914,9 +914,9 @@ class Regex {
 	}
 
 	// (lastIndex as a RegExp of lastIndex alone has it, its slot, else read and written as a property)
-	static inline function getLastIndex(r:JsRegExp):Dynamic return r.shape == plain ? r.slots[0] : get(r, "lastIndex");
+	static inline function getLastIndex(r:JsRegExp):Dynamic return r.shape == plain ? r.s0 : get(r, "lastIndex");
 
-	static inline function setLastIndex(r:JsRegExp, v:Int):Void if (r.shape == plain) r.slots[0] = v; else put(r, "lastIndex", v);
+	static inline function setLastIndex(r:JsRegExp, v:Int):Void if (r.shape == plain) r.s0 = v; else put(r, "lastIndex", v);
 
 	// (r a RegExp of RegExp.prototype's, its own properties lastIndex alone:
 	// its methods' reads of exec, flags and themselves find the prototype's
@@ -938,7 +938,8 @@ class Regex {
 		}
 		if (c.groupShape != null) {
 			g.shape = c.groupShape;
-			g.slots = [for (k in 0...r.groupNames.length) if (r.groupNames[k] != null) items[k + 1]];
+			var j = 0;
+			for (k in 0...r.groupNames.length) if (r.groupNames[k] != null) g.pushSlot(j++, items[k + 1]);
 			return g;
 		}
 		for (k in 0...r.groupNames.length) if (r.groupNames[k] != null) g.setOwn(r.groupNames[k], items[k + 1]);
@@ -953,7 +954,9 @@ class Regex {
 		a.length = items.length;
 		if (matched == null) matched = Shapes.array.with("index", 0, Shapes.KEYS, false).with("input", 0, Shapes.KEYS, false).with("groups", 0, Shapes.KEYS, false);
 		a.shape = matched;
-		a.slots = [caps[0], s, groups];
+		a.s0 = caps[0];
+		a.s1 = s;
+		a.s2 = groups;
 		if (r.compiled.bits & INDICES != 0) {
 			var indices:JsArray = cast array([for (g in 0...r.groupCount + 1) caps[2 * g] < 0 ? undef() : array([caps[2 * g], caps[2 * g + 1]])]);
 			var ig:Dynamic = undef();

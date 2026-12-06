@@ -100,12 +100,12 @@ class Lib {
 		if (obj.bits & JsObject.PROXY == 0) {
 			var s = obj.shape;
 			if (s.keys.length > 0 && s.keys[0] == "prototype" && s.attrs[0] & Attr.ACCESSOR == 0) {
-				var p = obj.slots[0];
+				var p = obj.s0;
 				return isObject(p) ? p : fallback;
 			}
 			var i = s.slotOf("prototype");
 			if (i >= 0 && s.attrs[i] & Attr.ACCESSOR == 0) {
-				var p = obj.slots[i];
+				var p = obj.getSlot(i);
 				return isObject(p) ? p : fallback;
 			}
 		}
@@ -168,7 +168,7 @@ class Lib {
 		// (a property of its shape: never an element, an array's length, a function's own until written)
 		var s = obj.shape.slotOf(name);
 		if (s >= 0) {
-			var v = obj.slots[s];
+			var v = obj.getSlot(s);
 			if (obj.shape.attrs[s] & Attr.ACCESSOR == 0) return v;
 			var acc:Accessor = v;
 			return acc.getter == null ? undef() : call(acc.getter, receiver, []);
@@ -349,7 +349,7 @@ class Lib {
 		if (slot >= 0) {
 			var a = obj.shape.attrs[slot];
 			if (a & Attr.ACCESSOR != 0) {
-				var acc:Accessor = obj.slots[slot];
+				var acc:Accessor = obj.getSlot(slot);
 				if (acc.setter == null) return refuse(strict, readOnlyText(name, obj));
 				call(acc.setter, receiver, [v]);
 				return true;
@@ -358,7 +358,7 @@ class Lib {
 			if (!same(receiver, obj)) return setOn(receiver, name, v, strict);
 			if (obj.locked) Seed.diverge("changeable", obj, "a typed class's prototype (" + name + ")");
 			if (obj == Builtins.ArrayProto) Builtins.arrayProtoChanged(name);
-			obj.slots[slot] = v;
+			obj.setSlot(slot, v);
 			return true;
 		}
 		if (obj.layout != null && obj.layout.index.exists(name)) {
@@ -435,8 +435,8 @@ class Lib {
 			var slot = obj.shape.slotOf(name);
 			if (slot >= 0) {
 				var a = obj.shape.attrs[slot];
-				if (a & Attr.ACCESSOR != 0) return obj.slots[slot];
-				return a & Attr.READONLY != 0 ? obj.slots[slot] : null;
+				if (a & Attr.ACCESSOR != 0) return obj.getSlot(slot);
+				return a & Attr.READONLY != 0 ? obj.getSlot(slot) : null;
 			}
 			if (obj.layout != null) {
 				var i = obj.layout.index.get(name);
@@ -882,7 +882,7 @@ class Lib {
 		var i = privateSlot(o, brand);
 		if (i < 0) return error("TypeError", "Cannot read private member " + privateName(brand) + " from an object whose class did not declare it");
 		var obj:JsObject = o;
-		var v = obj.slots[i];
+		var v = obj.getSlot(i);
 		if (obj.shape.attrs[i] & Attr.ACCESSOR != 0) {
 			var acc:Accessor = v;
 			return acc.getter == null ? error("TypeError", "'" + privateName(brand) + "' was defined without a getter") : call(acc.getter, o, []);
@@ -896,13 +896,13 @@ class Lib {
 		var obj:JsObject = o;
 		var a = obj.shape.attrs[i];
 		if (a & Attr.ACCESSOR != 0) {
-			var acc:Accessor = obj.slots[i];
+			var acc:Accessor = obj.getSlot(i);
 			if (acc.setter == null) return error("TypeError", "'" + privateName(brand) + "' was defined without a setter");
 			call(acc.setter, o, [v]);
 			return v;
 		}
 		if (a & Attr.READONLY != 0) return error("TypeError", "Private method is not writable");
-		obj.slots[i] = v;
+		obj.setSlot(i, v);
 		return v;
 	}
 
@@ -911,15 +911,15 @@ class Lib {
 		var i = privateSlot(o, brand);
 		if (kind == 0 || kind == 3) {
 			if (i >= 0 && kind == 0) error("TypeError", "Cannot initialize " + privateName(brand) + " twice on the same object");
-			if (i >= 0) obj.slots[i] = v;
+			if (i >= 0) obj.setSlot(i, v);
 			else obj.add(brand, v, kind == 3 ? Attr.PRIVATE | Attr.READONLY : Attr.PRIVATE, Shapes.KEYS, false);
 			return;
 		}
-		var current = i >= 0 ? obj.slots[i] : null;
+		var current = i >= 0 ? obj.getSlot(i) : null;
 		var acc = Std.isOfType(current, Accessor) ? (current : Accessor) : new Accessor(null, null);
 		if (kind == 1) acc.getter = v; else acc.setter = v;
 		if (i < 0) obj.add(brand, acc, Attr.PRIVATE | Attr.ACCESSOR, Shapes.KEYS, false);
-		else obj.slots[i] = acc;
+		else obj.setSlot(i, acc);
 	}
 
 	public static function privateHas(o:Dynamic, brand:String):Bool {
@@ -1002,7 +1002,8 @@ class Lib {
 		var o = new JsObject(Builtins.ObjectProto);
 		if (stepShape == null) stepShape = Shapes.literal(["value", "done"]);
 		o.shape = stepShape;
-		o.slots = [value, done];
+		o.s0 = value;
+		o.s1 = done;
 		return o;
 	}
 
@@ -1135,16 +1136,16 @@ class Lib {
 		// (an empty object given an ordinary one's plain properties: its shape and their values)
 		if (Std.isOfType(target, JsObject) && Std.isOfType(source, JsObject)) {
 			var t:JsObject = target, s:JsObject = source;
-			if (t.shape == Shapes.object && t.extensible && s.layout == null && s.shape.root == Shapes.object && s.shape.plain && s.slots != null) {
+			if (t.shape == Shapes.object && t.extensible && s.layout == null && s.shape.root == Shapes.object && s.shape.plain && s.shape.size() > 0) {
 				t.shape = s.shape;
-				t.slots = s.slots.copy();
+				t.copySlotsFrom(s);
 				return;
 			}
 			// (an object type's instance of nothing beyond its slots: its names' shape)
 			if (t.shape == Shapes.object && t.extensible && s.layout != null && s.layout.plain && s.shape == s.layout.root && s.layout.ordinary() != null) {
 				var l = s.layout;
 				t.shape = l.ordinary();
-				t.slots = [for (i in 0...l.names.length) l.get(s, i)];
+				for (i in 0...l.names.length) t.pushSlot(i, l.get(s, i));
 				return;
 			}
 		}

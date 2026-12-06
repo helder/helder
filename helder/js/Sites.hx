@@ -43,8 +43,15 @@ class Found {
 // the stub's (Sites: at most FOUND, by the receiver's shape).
 class Site {
 	public final key:String;
+	// (AOT-compiled code in helder.tools.tsc.lower.Reps checks shape == obj.shape
+	// and indexes obj.slots[slot] directly, so shape/slot is only populated for
+	// overflow slots i >= JsObject.INLINE with slot = i - JsObject.INLINE.)
 	public var shape:Shape = Shapes.none;
 	public var slot = 0;
+	// (interpreter / JIT monomorphic own-property cache for all slots, inline
+	// and overflow, accessed via obj.getSlot(ownSlot) / obj.setSlot(ownSlot, v))
+	public var ownShape:Shape = Shapes.none;
+	public var ownSlot = 0;
 	public var protoShape:Shape = Shapes.none;
 	public var protoObj:Null<JsObject> = null;
 	public var protoHolder:Null<JsObject> = null;
@@ -75,15 +82,15 @@ class Sites {
 		if (s == null) return Lib.get(o, site.key);
 		for (f in site.found) if (f.shape == s) {
 			switch f.kind {
-				case Found.OWN: return (o : JsObject).slots[f.slot];
-				case Found.GETTER: return getter((o : JsObject).slots[f.slot], o);
+				case Found.OWN: return (o : JsObject).getSlot(f.slot);
+				case Found.GETTER: return getter((o : JsObject).getSlot(f.slot), o);
 				case Found.FIELD:
 					var obj:JsObject = o;
 					return obj.layout.get(obj, f.slot);
 				case _ if (f.epoch == Shapes.epoch && f.proto == protoOf(o, s)):
 					switch f.kind {
-						case Found.PROTO: return f.holder.slots[f.slot];
-						case Found.INHERITED_GETTER: return getter(f.holder.slots[f.slot], o);
+						case Found.PROTO: return f.holder.getSlot(f.slot);
+						case Found.INHERITED_GETTER: return getter(f.holder.getSlot(f.slot), o);
 						case Found.ABSENT: return Lib.undef();
 						case _:
 					}
@@ -117,11 +124,15 @@ class Sites {
 				var accessor = s.attrs[i] & Attr.ACCESSOR != 0;
 				record(site, new Found(accessor ? Found.GETTER : Found.OWN, s, i, null, null, null));
 				if (!accessor) {
-					site.shape = s;
-					site.slot = i;
-					return obj.slots[i];
+					site.ownShape = s;
+					site.ownSlot = i;
+					if (i >= JsObject.INLINE) {
+						site.shape = s;
+						site.slot = i - JsObject.INLINE;
+					}
+					return obj.getSlot(i);
 				}
-				return getter(obj.slots[i], o);
+				return getter(obj.getSlot(i), o);
 			}
 			if (obj.layout != null && obj.layout.index.exists(key)) {
 				var j = obj.layout.index.get(key);
@@ -145,7 +156,7 @@ class Sites {
 					site.protoSlot = j;
 					site.protoEpoch = Shapes.epoch;
 				}
-				return accessor ? getter(h.slots[j], o) : h.slots[j];
+				return accessor ? getter(h.getSlot(j), o) : h.getSlot(j);
 			}
 			h = h.proto;
 		}
@@ -163,14 +174,13 @@ class Sites {
 		for (f in site.found) if (f.shape == s) {
 			switch f.kind {
 				case Found.SET:
-					obj.slots[f.slot] = v;
+					obj.setSlot(f.slot, v);
 					return v;
 				case Found.FIELD_SET:
 					obj.layout.set(obj, f.slot, v);
 					return v;
 				case Found.ADD if (f.epoch == Shapes.epoch && f.proto == obj.proto && obj.extensible):
-					if (obj.slots == null) obj.slots = [];
-					obj.slots.push(v);
+					obj.pushSlot(f.slot, v);
 					obj.shape = f.next;
 					if (obj.watched) Shapes.epoch++;
 					return v;
@@ -187,9 +197,13 @@ class Sites {
 		if (i >= 0) {
 			if (s.attrs[i] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) != 0) return write(obj, key, v, sloppy);
 			record(site, new Found(Found.SET, s, i, null, null, null));
-			site.shape = s;
-			site.slot = i;
-			obj.slots[i] = v;
+			site.ownShape = s;
+			site.ownSlot = i;
+			if (i >= JsObject.INLINE) {
+				site.shape = s;
+				site.slot = i - JsObject.INLINE;
+			}
+			obj.setSlot(i, v);
 			return v;
 		}
 		if (obj.layout != null) {
@@ -211,7 +225,7 @@ class Sites {
 		var next = s.with(key, 0, Shapes.KEYS, false);
 		if (next == null) return write(obj, key, v, sloppy);
 		Shapes.watch(obj.proto, null);
-		record(site, new Found(Found.ADD, s, i, obj.proto, null, next));
+		record(site, new Found(Found.ADD, s, s.size(), obj.proto, null, next));
 		obj.add(key, v, 0, Shapes.KEYS, false);
 		return v;
 	}

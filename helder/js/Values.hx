@@ -44,10 +44,17 @@ class Form {
 }
 
 class JsObject {
+	public static inline var INLINE = 4;
+
 	public var proto:JsObject;
-	// its own properties beyond a typed class's fields (Shapes), their
-	// values by slot (null before the first)
+	// its own properties beyond a typed class's fields (Shapes): the first
+	// INLINE slots live directly on the object, overflowing to `slots` (null
+	// while shape.size() <= INLINE)
 	public var shape:Shape;
+	public var s0:Dynamic = null;
+	public var s1:Dynamic = null;
+	public var s2:Dynamic = null;
+	public var s3:Dynamic = null;
 	public var slots:Array<Dynamic> = null;
 	// an instance of a typed class (helder.tools.tsc.lower): its declared
 	// fields in slots of its own, before the others (its shapes' root's)
@@ -115,6 +122,67 @@ class JsObject {
 	public inline function hasOwn(k:String):Bool
 		return layout != null && layout.index.exists(k) || shape.slotOf(k) >= 0;
 
+	public inline function getSlot(i:Int):Dynamic {
+		return switch (i) {
+			case 0: s0;
+			case 1: s1;
+			case 2: s2;
+			case 3: s3;
+			default: slots[i - 4];
+		};
+	}
+
+	public inline function setSlot(i:Int, v:Dynamic):Void {
+		switch (i) {
+			case 0: s0 = v;
+			case 1: s1 = v;
+			case 2: s2 = v;
+			case 3: s3 = v;
+			default: slots[i - 4] = v;
+		}
+	}
+
+	public inline function pushSlot(index:Int, v:Dynamic):Void {
+		switch (index) {
+			case 0: s0 = v;
+			case 1: s1 = v;
+			case 2: s2 = v;
+			case 3: s3 = v;
+			default:
+				if (slots == null) slots = [v];
+				else slots.push(v);
+		}
+	}
+
+	public inline function popSlot(index:Int):Void {
+		switch (index) {
+			case 0: s0 = null;
+			case 1: s1 = null;
+			case 2: s2 = null;
+			case 3: s3 = null;
+			default:
+				slots.pop();
+				if (slots.length == 0) slots = null;
+		}
+	}
+
+	public function setSlots(values:Array<Dynamic>):Void {
+		var n = values.length;
+		s0 = n > 0 ? values[0] : null;
+		s1 = n > 1 ? values[1] : null;
+		s2 = n > 2 ? values[2] : null;
+		s3 = n > 3 ? values[3] : null;
+		slots = n > INLINE ? values.slice(INLINE) : null;
+	}
+
+	public inline function copySlotsFrom(src:JsObject):Void {
+		s0 = src.s0;
+		s1 = src.s1;
+		s2 = src.s2;
+		s3 = src.s3;
+		slots = src.slots != null ? src.slots.copy() : null;
+	}
+
 	// an own property's value (an Accessor for an accessor property); hasOwn(k) first
 	public function getOwn(k:String):Dynamic {
 		if (layout != null) {
@@ -122,7 +190,7 @@ class JsObject {
 			if (i != null) return layout.get(this, i);
 		}
 		var i = shape.slotOf(k);
-		return i < 0 ? null : slots[i];
+		return i < 0 ? null : getSlot(i);
 	}
 
 	// an own property's value, or absent: one lookup where hasOwn and getOwn take two
@@ -132,7 +200,7 @@ class JsObject {
 			if (i != null) return layout.get(this, i);
 		}
 		var i = shape.slotOf(k);
-		return i < 0 ? absent : slots[i];
+		return i < 0 ? absent : getSlot(i);
 	}
 
 	// an own property's names, in order
@@ -144,7 +212,7 @@ class JsObject {
 	public function attr(k:String):Int {
 		if (layout != null && layout.index.exists(k)) {
 			var i = shape.slotOf(fieldAttr(k));
-			return i < 0 ? 0 : slots[i];
+			return i < 0 ? 0 : getSlot(i);
 		}
 		var i = shape.slotOf(k);
 		return i < 0 ? 0 : shape.attrs[i] & ~(Attr.ACCESSOR | Attr.PRIVATE);
@@ -166,7 +234,7 @@ class JsObject {
 			if (attribute & Attr.READONLY != 0 || Std.isOfType(v, Accessor)) Seed.diverge("a writable field", v, "property " + k);
 			l.set(this, l.index.get(k), v);
 			var i = shape.slotOf(fieldAttr(k));
-			if (i >= 0) slots[i] = attribute;
+			if (i >= 0) setSlot(i, attribute);
 			else if (attribute != 0) add(fieldAttr(k), attribute, Attr.PRIVATE, Shapes.KEYS, true);
 			return;
 		}
@@ -176,7 +244,7 @@ class JsObject {
 			add(k, v, a, Shapes.KEYS, true);
 			return;
 		}
-		slots[i] = v;
+		setSlot(i, v);
 		if (shape.attrs[i] != a) reattr(i, a);
 	}
 
@@ -192,13 +260,14 @@ class JsObject {
 		}
 		var i = shape.slotOf(k);
 		if (i < 0) add(k, v, Std.isOfType(v, Accessor) ? Attr.ACCESSOR : 0, Shapes.KEYS, true);
-		else slots[i] = v;
+		else setSlot(i, v);
 	}
 
 	// a new own property (limit: the keys its shapes may have; bounded: its
 	// name not in the program's text, Shape.with)
 	public function add(k:String, v:Dynamic, a:Int, limit:Int, bounded:Bool):Void {
 		if (layout != null && shadowsMethod(k)) Seed.diverge("a field", v, "method " + k + " of a typed class's instance");
+		var idx = shape.size();
 		if (shape.dict) shape.add(k, a);
 		else {
 			var next = shape.with(k, a, limit, bounded);
@@ -208,8 +277,7 @@ class JsObject {
 			}
 			else shape = next;
 		}
-		if (slots == null) slots = [v];
-		else slots.push(v);
+		pushSlot(idx, v);
 		changed();
 	}
 
@@ -242,13 +310,13 @@ class JsObject {
 		// (the last one added: its parent's shape again, as V8 does)
 		if (!shape.dict && i == shape.size() - 1 && shape.parent != null) {
 			shape = shape.parent;
-			slots.pop();
+			popSlot(i);
 		}
 		else {
 			if (!shape.dict) shape = shape.dictionary();
 			shape.delete(i);
-			slots[i] = null;
-			shape.compact(slots);
+			setSlot(i, null);
+			shape.compact(this);
 		}
 		changed();
 	}
@@ -267,7 +335,7 @@ class JsObject {
 		for (i in 0...shape.size()) if (shape.keys[i] != null) {
 			keys.push(shape.keys[i]);
 			attrs.push(shape.attrs[i]);
-			values.push(slots[i]);
+			values.push(getSlot(i));
 		}
 		var s = Shapes.replay(Shapes.object, keys, attrs);
 		if (s == null) {
@@ -275,7 +343,7 @@ class JsObject {
 			for (i in 0...keys.length) s.add(keys[i], attrs[i]);
 		}
 		shape = s;
-		slots = values;
+		setSlots(values);
 		bits |= DEOPT;
 		changed();
 	}

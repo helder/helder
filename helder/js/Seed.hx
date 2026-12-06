@@ -619,7 +619,7 @@ class Seed {
 	public static function libLiteral(shape:Shape, values:Array<Dynamic>):Dynamic {
 		var o = new JsObject(Builtins.ObjectProto);
 		o.shape = shape;
-		o.slots = values;
+		o.setSlots(values);
 		return o;
 	}
 

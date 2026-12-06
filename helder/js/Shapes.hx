@@ -39,14 +39,18 @@ class Shape {
 	public var version = 0;
 	// (an index among its keys, so its keys' order is not OwnPropertyKeys': 0 not known yet, 1 no, 2 yes)
 	var indexes = 0;
-	// (its children: the first inline, the others by key and attributes)
+	// (its children: the first inline, up to TRANS_ARRAY in flat arrays before a Map)
 	var nextKey:Null<String> = null;
 	var nextAttr = 0;
 	var next:Null<Shape> = null;
+	var transKeys:Null<Array<String>> = null;
+	var transAttrs:Null<Array<Int>> = null;
+	var transShapes:Null<Array<Shape>> = null;
 	var nexts:Null<Map<String, Shape>> = null;
 	var children = 0;
 
 	static inline var SCAN = 8;
+	static inline var TRANS_ARRAY = 6;
 
 	public function new(parent:Null<Shape>, keys:Array<Null<String>>, attrs:Array<Int>, dict:Bool, plain:Bool, ?layout:Layout) {
 		this.parent = parent;
@@ -83,13 +87,27 @@ class Shape {
 		return -1;
 	}
 
+	static inline function transTag(k:String, attr:Int):String
+		return attr == 0 ? k : k + "\x00" + attr;
+
 	// the shape with one more key, or null where an object goes to a
 	// dictionary (bounded: a key the program's text does not name, whose
 	// shapes are bounded by their number of children)
 	public function with(k:String, attr:Int, limit:Int, bounded:Bool):Null<Shape> {
-		if (nextKey == k && nextAttr == attr && next != null) return next;
-		var tag = attr == 0 ? k : k + "\x00" + attr;
-		if (nexts != null && nexts.exists(tag)) return nexts.get(tag);
+		if (next != null) {
+			if (nextKey == k && nextAttr == attr) return next;
+			if (transKeys != null) {
+				var i = 0, n = transKeys.length;
+				while (i < n) {
+					if (transKeys[i] == k && transAttrs[i] == attr) return transShapes[i];
+					i++;
+				}
+			}
+			else if (nexts != null) {
+				var hit = nexts.get(transTag(k, attr));
+				if (hit != null) return hit;
+			}
+		}
 		if (keys.length >= limit || bounded && children >= (parent == null ? Shapes.ROOT_CHILDREN : Shapes.CHILDREN)) return null;
 		var s = new Shape(this, keys.concat([k]), attrs.concat([attr]), false, plain && attr == 0 && !Symbols.isSymbolKey(k));
 		children++;
@@ -98,9 +116,27 @@ class Shape {
 			nextAttr = attr;
 			next = s;
 		}
+		else if (nexts != null) {
+			nexts.set(transTag(k, attr), s);
+		}
+		else if (transKeys == null) {
+			transKeys = [k];
+			transAttrs = [attr];
+			transShapes = [s];
+		}
+		else if (transKeys.length < TRANS_ARRAY) {
+			transKeys.push(k);
+			transAttrs.push(attr);
+			transShapes.push(s);
+		}
 		else {
-			if (nexts == null) nexts = [];
-			nexts.set(tag, s);
+			var m:Map<String, Shape> = [];
+			for (i in 0...transKeys.length) m.set(transTag(transKeys[i], transAttrs[i]), transShapes[i]);
+			m.set(transTag(k, attr), s);
+			nexts = m;
+			transKeys = null;
+			transAttrs = null;
+			transShapes = null;
 		}
 		return s;
 	}
@@ -131,19 +167,25 @@ class Shape {
 	}
 
 	// (a dictionary's slots, deleted ones dropped, when they are half: the values' order with them)
-	public function compact(values:Array<Dynamic>):Bool {
+	public function compact(obj:JsObject):Bool {
 		if (deleted < 8 || deleted * 2 < keys.length) return false;
 		version++;
 		var j = 0;
-		for (i in 0...keys.length) if (keys[i] != null) {
-			keys[j] = keys[i];
-			attrs[j] = attrs[i];
-			values[j] = values[i];
+		var oldLen = keys.length;
+		for (i in 0...oldLen) if (keys[i] != null) {
+			if (j != i) {
+				keys[j] = keys[i];
+				attrs[j] = attrs[i];
+				obj.setSlot(j, obj.getSlot(i));
+			}
 			j++;
 		}
+		var clearEnd = oldLen < JsObject.INLINE ? oldLen : JsObject.INLINE;
+		for (k in j...clearEnd) obj.setSlot(k, null);
 		keys.resize(j);
 		attrs.resize(j);
-		values.resize(j);
+		if (j <= JsObject.INLINE) obj.slots = null;
+		else obj.slots.resize(j - JsObject.INLINE);
 		deleted = 0;
 		index = null;
 		return true;

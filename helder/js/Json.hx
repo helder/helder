@@ -133,7 +133,7 @@ class Json {
 			return o;
 		}
 		o.shape = shape;
-		o.slots = values;
+		o.setSlots(values);
 		if (shape != guess) {
 			if (recent.length >= RECENT) recent.pop();
 			recent.unshift(shape);
@@ -466,7 +466,7 @@ class JsonWriter {
 		if (allowed != null || o.bits & JsObject.PROXY != 0 || o.form != Form.PLAIN) for (k in (allowed != null ? allowed : keys(o))) first = field(o, k, get(o, k), first, inner);
 		// (a plain object's properties by its shape's slots while it has that shape; its keys in their order, no index among them)
 		else if (layout == null && !shape.dict && shape.plain && !shape.indexed()) {
-			for (j in 0...shape.size()) first = field(o, shape.keys[j], o.shape == shape ? o.slots[j] : get(o, shape.keys[j]), first, inner);
+			for (j in 0...shape.size()) first = field(o, shape.keys[j], o.shape == shape ? o.getSlot(j) : get(o, shape.keys[j]), first, inner);
 		}
 		// (an object type's or typed class's fields by its layout, without own properties of its own)
 		else if (layout != null && shape == layout.root && !layout.indexed()) {

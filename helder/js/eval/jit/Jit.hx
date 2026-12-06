@@ -1723,12 +1723,12 @@ class Jit {
 			var obj:JsObject = cast objVal;
 			if (obj.bits & JsObject.PROXY == 0) {
 				var s = obj.shape;
-				if (s == site.shape) {
-					writeSlot(f, off, dstSlot, obj.slots[site.slot]);
+				if (s == site.ownShape) {
+					writeSlot(f, off, dstSlot, obj.getSlot(site.ownSlot));
 					return;
 				}
 				if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
-					writeSlot(f, off, dstSlot, site.protoHolder.slots[site.protoSlot]);
+					writeSlot(f, off, dstSlot, site.protoHolder.getSlot(site.protoSlot));
 					return;
 				}
 				var fs = site.found;
@@ -1738,11 +1738,11 @@ class Jit {
 					if (fd.shape == s) {
 						var fk = fd.kind;
 						if (fk == Sites.Found.OWN) {
-							writeSlot(f, off, dstSlot, obj.slots[fd.slot]);
+							writeSlot(f, off, dstSlot, obj.getSlot(fd.slot));
 							return;
 						}
 						if (fk == Sites.Found.PROTO && fd.epoch == Shapes.epoch && fd.proto == obj.proto) {
-							writeSlot(f, off, dstSlot, fd.holder.slots[fd.slot]);
+							writeSlot(f, off, dstSlot, fd.holder.getSlot(fd.slot));
 							return;
 						}
 						if (fk == Sites.Found.ABSENT && fd.epoch == Shapes.epoch && fd.proto == obj.proto) {
@@ -1786,7 +1786,7 @@ class Jit {
 					var s = obj.shape;
 					var slot = s.slotOf(cast f.S[f.base + keySlot]);
 					if (slot >= 0 && s.attrs[slot] & Attr.ACCESSOR == 0) {
-						writeSlot(f, off, dstSlot, obj.slots[slot]);
+						writeSlot(f, off, dstSlot, obj.getSlot(slot));
 						return;
 					}
 				}
@@ -1948,8 +1948,8 @@ class Jit {
 					var obj:JsObject = cast o;
 					if (obj.bits & JsObject.PROXY == 0) {
 						var s = obj.shape;
-						if (s == site.shape) {
-							obj.slots[site.slot] = readSlot(f, off, valSlot);
+						if (s == site.ownShape) {
+							obj.setSlot(site.ownSlot, readSlot(f, off, valSlot));
 							return 0;
 						}
 						var fs = site.found;
@@ -1959,12 +1959,10 @@ class Jit {
 							if (fd.shape == s) {
 								var fk = fd.kind;
 								if (fk == Sites.Found.SET) {
-									obj.slots[fd.slot] = readSlot(f, off, valSlot);
+									obj.setSlot(fd.slot, readSlot(f, off, valSlot));
 									return 0;
 								} else if (fk == Sites.Found.ADD && fd.epoch == Shapes.epoch && fd.proto == obj.proto && obj.bits & JsObject.NOT_EXTENSIBLE == 0) {
-									var pv = readSlot(f, off, valSlot);
-									if (obj.slots == null) obj.slots = [pv];
-									else obj.slots.push(pv);
+									obj.pushSlot(fd.slot, readSlot(f, off, valSlot));
 									obj.shape = fd.next;
 									if (obj.bits & JsObject.WATCHED != 0) Shapes.epoch++;
 									return 0;
@@ -2066,7 +2064,7 @@ class Jit {
 						var s = obj.shape;
 						var slot = s.slotOf(cast f.S[f.base + keySlot]);
 						if (slot >= 0 && s.attrs[slot] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) == 0) {
-							obj.slots[slot] = readSlot(f, off, valSlot);
+							obj.setSlot(slot, readSlot(f, off, valSlot));
 							return 0;
 						}
 					}

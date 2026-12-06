@@ -669,7 +669,7 @@ class Run {
 				return r.box();
 			}
 			var g = global(), s = g.shape;
-			if (s == gc.shape && s.version == gc.version) return g.slots[gc.slot];
+			if (s == gc.shape && s.version == gc.version) return g.getSlot(gc.slot);
 		}
 		var v = getVar(gc.name, undef);
 		refill(gc);
@@ -680,7 +680,7 @@ class Run {
 		if (gc.epoch == lexEpoch && gc.lex == null && !init) {
 			var g = global(), s = g.shape;
 			if (s == gc.shape && s.version == gc.version && gc.attr & (Attr.READONLY | Attr.FROZEN) == 0) {
-				g.slots[gc.slot] = v;
+				g.setSlot(gc.slot, v);
 				return;
 			}
 		}
@@ -1096,14 +1096,14 @@ class Run {
 			if (fd.shape == s) {
 				var fk = fd.kind;
 				if (fk == Sites.Found.OWN) {
-					storeVal(stack, nums, tags, dst, obj.slots[fd.slot]);
+					storeVal(stack, nums, tags, dst, obj.getSlot(fd.slot));
 					hit = true;
 				} else if (fk == Sites.Found.ABSENT && fd.epoch == Shapes.epoch && fd.proto == obj.proto) {
 					tags[dst] = false;
 					if (!Lib.same(stack[dst], u)) stack[dst] = u;
 					hit = true;
 				} else if (fk == Sites.Found.PROTO && fd.epoch == Shapes.epoch && fd.proto == obj.proto) {
-					storeVal(stack, nums, tags, dst, fd.holder.slots[fd.slot]);
+					storeVal(stack, nums, tags, dst, fd.holder.getSlot(fd.slot));
 					hit = true;
 				}
 				break;
@@ -2126,7 +2126,7 @@ class Run {
 						}
 						var g = globalObject, s = g == null ? null : g.shape;
 						if (s == gc.shape && s != null && s.version == gc.version) {
-							sp = pushVal(stack, nums, tags, sp, g.slots[gc.slot]);
+							sp = pushVal(stack, nums, tags, sp, g.getSlot(gc.slot));
 							continue;
 						}
 					}
@@ -2176,7 +2176,7 @@ class Run {
 						}
 						var g = globalObject, s = g == null ? null : g.shape;
 						if (s == gc.shape && s != null && s.version == gc.version && gc.attr & (Attr.READONLY | Attr.FROZEN) == 0) {
-							g.slots[gc.slot] = boxAt(stack, nums, tags, sp);
+							g.setSlot(gc.slot, boxAt(stack, nums, tags, sp));
 							continue;
 						}
 					}
@@ -2215,12 +2215,12 @@ class Run {
 							var obj:JsObject = cast o;
 							if (obj.bits & JsObject.PROXY == 0) {
 								var s = obj.shape;
-								if (s == site.shape) {
-									storeVal(stack, nums, tags, sp - 1, obj.slots[site.slot]);
+								if (s == site.ownShape) {
+									storeVal(stack, nums, tags, sp - 1, obj.getSlot(site.ownSlot));
 									continue;
 								}
 								if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
-									storeVal(stack, nums, tags, sp - 1, site.protoHolder.slots[site.protoSlot]);
+									storeVal(stack, nums, tags, sp - 1, site.protoHolder.getSlot(site.protoSlot));
 									continue;
 								}
 								if (icGetFound(site, obj, s, stack, nums, tags, sp - 1, u)) continue;
@@ -2271,12 +2271,12 @@ class Run {
 							var obj:JsObject = cast o;
 							if (obj.bits & JsObject.PROXY == 0) {
 								var s = obj.shape;
-								if (s == site.shape) {
-									sp = pushVal(stack, nums, tags, sp, obj.slots[site.slot]);
+								if (s == site.ownShape) {
+									sp = pushVal(stack, nums, tags, sp, obj.getSlot(site.ownSlot));
 									continue;
 								}
 								if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
-									sp = pushVal(stack, nums, tags, sp, site.protoHolder.slots[site.protoSlot]);
+									sp = pushVal(stack, nums, tags, sp, site.protoHolder.getSlot(site.protoSlot));
 									continue;
 								}
 								if (icGetFound(site, obj, s, stack, nums, tags, sp, u)) {
@@ -2306,8 +2306,8 @@ class Run {
 							var obj:JsObject = cast o;
 							if (obj.bits & JsObject.PROXY == 0) {
 								var s = obj.shape;
-								if (s == site.shape) {
-									obj.slots[site.slot] = boxAt(stack, nums, tags, sp + 1);
+								if (s == site.ownShape) {
+									obj.setSlot(site.ownSlot, boxAt(stack, nums, tags, sp + 1));
 									continue;
 								}
 								var fs = site.found;
@@ -2317,12 +2317,10 @@ class Run {
 									if (fd.shape == s) {
 										var fk = fd.kind;
 										if (fk == Sites.Found.SET) {
-											obj.slots[fd.slot] = boxAt(stack, nums, tags, sp + 1);
+											obj.setSlot(fd.slot, boxAt(stack, nums, tags, sp + 1));
 											hit = true;
 										} else if (fk == Sites.Found.ADD && fd.epoch == Shapes.epoch && fd.proto == obj.proto && obj.bits & JsObject.NOT_EXTENSIBLE == 0) {
-											var pv = boxAt(stack, nums, tags, sp + 1);
-											if (obj.slots == null) obj.slots = [pv];
-											else obj.slots.push(pv);
+											obj.pushSlot(fd.slot, boxAt(stack, nums, tags, sp + 1));
 											obj.shape = fd.next;
 											if (obj.bits & JsObject.WATCHED != 0) Shapes.epoch++;
 											hit = true;
@@ -2369,7 +2367,7 @@ class Run {
 								var s = obj.shape;
 								var slot = s.slotOf(cast stack[sp]);
 								if (slot >= 0 && s.attrs[slot] & Attr.ACCESSOR == 0) {
-									storeVal(stack, nums, tags, sp - 1, obj.slots[slot]);
+									storeVal(stack, nums, tags, sp - 1, obj.getSlot(slot));
 									continue;
 								}
 							}
@@ -2472,7 +2470,7 @@ class Run {
 								var s = obj.shape;
 								var slot = s.slotOf(cast stack[sp + 1]);
 								if (slot >= 0 && s.attrs[slot] & (Attr.READONLY | Attr.ACCESSOR | Attr.FROZEN) == 0) {
-									obj.slots[slot] = boxAt(stack, nums, tags, sp + 2);
+									obj.setSlot(slot, boxAt(stack, nums, tags, sp + 2));
 									continue;
 								}
 							}
@@ -2524,14 +2522,12 @@ class Run {
 							if (slot < 0) {
 								var next = s.with(name, 0, Shapes.KEYS, false);
 								if (next != null) {
-									var dv = boxAt(stack, nums, tags, sp);
-									if (obj.slots == null) obj.slots = [dv];
-									else obj.slots.push(dv);
+									obj.pushSlot(s.keys.length, boxAt(stack, nums, tags, sp));
 									obj.shape = next;
 									continue;
 								}
 							} else if (s.attrs[slot] == 0) {
-								obj.slots[slot] = boxAt(stack, nums, tags, sp);
+								obj.setSlot(slot, boxAt(stack, nums, tags, sp));
 								continue;
 							}
 						}
@@ -3787,7 +3783,7 @@ class Run {
 								var s = obj.shape;
 								var slot = s.slotOf(cast stack[il]);
 								if (slot >= 0 && s.attrs[slot] & Attr.ACCESSOR == 0) {
-									sp = pushVal(stack, nums, tags, sp, obj.slots[slot]);
+									sp = pushVal(stack, nums, tags, sp, obj.getSlot(slot));
 									continue;
 								}
 							}
@@ -3845,12 +3841,12 @@ class Run {
 							var obj:JsObject = cast o;
 							if (obj.bits & JsObject.PROXY == 0) {
 								var s = obj.shape;
-								if (s == site.shape) {
-									sp = pushVal(stack, nums, tags, sp, obj.slots[site.slot]);
+								if (s == site.ownShape) {
+									sp = pushVal(stack, nums, tags, sp, obj.getSlot(site.ownSlot));
 									continue;
 								}
 								if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
-									sp = pushVal(stack, nums, tags, sp, site.protoHolder.slots[site.protoSlot]);
+									sp = pushVal(stack, nums, tags, sp, site.protoHolder.getSlot(site.protoSlot));
 									continue;
 								}
 								if (icGetFound(site, obj, s, stack, nums, tags, sp, u)) {
@@ -3903,12 +3899,12 @@ class Run {
 						var obj:JsObject = cast o;
 						if (obj.bits & JsObject.PROXY == 0) {
 							var s = obj.shape;
-							if (s == site.shape) {
-								sp = pushVal(stack, nums, tags, sp, obj.slots[site.slot]);
+							if (s == site.ownShape) {
+								sp = pushVal(stack, nums, tags, sp, obj.getSlot(site.ownSlot));
 								continue;
 							}
 							if (s == site.protoShape && obj.proto == site.protoObj && site.protoEpoch == Shapes.epoch) {
-								sp = pushVal(stack, nums, tags, sp, site.protoHolder.slots[site.protoSlot]);
+								sp = pushVal(stack, nums, tags, sp, site.protoHolder.getSlot(site.protoSlot));
 								continue;
 							}
 							if (icGetFound(site, obj, s, stack, nums, tags, sp, u)) {
