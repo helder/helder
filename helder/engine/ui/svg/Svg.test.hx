@@ -65,5 +65,34 @@ function tests() {
 				(try {Svg.read('<html/>'); false;} catch (_:Dynamic) true)
 			], [true, true]);
 		});
+		test("evenodd compound path with trailing clipPath (FedEx logo): counters stay hollow, inline matches standalone", () -> {
+			final fedex = '<svg width="99" height="30" viewBox="0 0 99 30" fill="none" xmlns="http://www.w3.org/2000/svg">'
+				+ '<title>FedEx</title><g clip-path="url(#clip0_115_25)"><path fill-rule="evenodd" clip-rule="evenodd" '
+				+ 'd="M50.1968 11.8773V0H56.9905V29.025H50.1955V27.1459H50.1205C48.8795 28.9868 46.8491 30.0777 44.6318 30.0777'
+				+ 'C39.4923 30.0777 35.7464 25.9309 35.1627 21.1227H21.7105C21.7105 23.265 23.4968 25.0718 25.5682 25.0718'
+				+ 'C27.3545 25.0718 28.0323 24.6941 28.9255 23.4164H35.5323C33.8032 27.6641 30.5318 29.9945 25.5682 29.9945'
+				+ 'C19.6664 29.9945 15.0409 25.7455 15.0409 19.6923C15.0409 18.6791 15.1636 17.7191 15.3927 16.8232H7.70864V29.0223H0V0'
+				+ 'H17.1464V6.46909H7.70864V10.5982H16.3568V14.4014C18.0805 11.3414 21.3845 9.46364 25.5682 9.46364'
+				+ 'C30.72 9.46364 34.1945 12.1759 35.5432 16.5995C36.7241 12.585 40.0895 9.54682 44.5568 9.54682'
+				+ 'C46.7373 9.54682 48.6164 10.1482 50.1218 11.8773H50.1968Z'
+				+ 'M25.5695 13.8614C23.7845 13.8614 22.3541 15.0655 21.9259 16.9091H29.2486C28.8914 15.0286 27.5345 13.8614 25.5695 13.8614Z'
+				+ 'M42.0095 19.8327C42.0095 22.2695 43.5668 24.6041 46.0718 24.6041C48.8127 24.6041 49.9977 22.3023 49.9977 19.8327'
+				+ 'C49.9977 17.2282 48.8795 14.7232 46.0718 14.7232C43.3636 14.7232 42.0095 17.2282 42.0095 19.8327Z'
+				+ 'M81.7498 10.5981L73.1003 10.5982H63.8153V6.46909H73.1003V0H56.9916V1.25H71.8503V5.21909H62.5653V11.8482H71.8503'
+				+ 'V15.5732H62.5653V23.7855H71.8503V27.7723H56.9916V29.0223H73.1003L81.4866 29.0222L85.4726 24.5113L89.4953 29.0222'
+				+ 'H98.1803L89.9098 19.7727L98.0685 10.5981H89.7203L85.8107 15.0736L81.7498 10.5981Z'
+				+ 'M73.1003 29.0223V22.5355H63.8153V16.8232H73.1003L73.1003 10.5982L81.2985 19.8109L73.1003 29.0223Z'
+				+ 'M80.9231 27.7722H75.8862L82.9718 19.8109L75.8859 11.8481H81.1962L85.8285 16.9533L90.2881 11.8481H95.2841'
+				+ 'L88.235 19.775L95.3858 27.7722H90.0554L85.4683 22.6284L80.9231 27.7722Z" fill="black"/></g>'
+				+ '<defs><clipPath id="clip0_115_25"><rect width="98.1818" height="30" fill="white"/></clipPath></defs></svg>';
+			final standalone = Svg.read(fedex).render(198, 60);
+			final doc = helder.engine.dom.Dom.parse('<!doctype html><html><body>$fedex</body></html>');
+			final inlineSvg = Svg.of(doc.body.firstElementChild, helder.engine.css.CssCascade.styles(doc)).render(198, 60);
+			equals(inlineSvg.pixels.toHex(), standalone.pixels.toHex());
+			inline function alphaAt(x:Int, y:Int):Int
+				return standalone.pixels.get((y * 198 + x) * 4 + 3);
+			// Solid F stem (x=3,y=15 -> 6,30), hollow d counter (46,20 -> 92,40), hollow E interior (60,15 -> 120,30), hollow x interior (85,20 -> 170,40)
+			equals([alphaAt(6, 30) > 200, alphaAt(92, 40) == 0, alphaAt(120, 30) == 0, alphaAt(170, 40) == 0], [true, true, true, true]);
+		});
 	});
 }

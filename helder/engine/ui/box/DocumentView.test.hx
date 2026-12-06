@@ -267,6 +267,58 @@ function tests() {
 			assert(v.tree == null);
 			assert(@:bypassAccessor v.order == null);
 		});
+		test("video element: poster image sizing, painting, object-fit, and default 300x150 fallback", () -> {
+			// 20x10 solid green poster
+			var px = Bytes.alloc(20 * 10 * 4);
+			for (i in 0...20 * 10) {
+				px.set(i * 4 + 1, 0xFF);
+				px.set(i * 4 + 3, 0xFF);
+			}
+			var poster = new helder.core.Bitmap(20, 10, px);
+			var doc = Dom.parse('<!doctype html><style>body { margin: 0 } video { display: block }</style>'
+				+ '<video id=a poster="https://example.test/p.png"></video>'
+				+ '<video id=b poster="https://example.test/p.png" style="width:40px"></video>'
+				+ '<video id=c poster="https://example.test/p.png" style="width:20px;height:20px;background:#f00"></video>'
+				+ '<video id=d src="https://example.test/v.mp4"></video>');
+			var v = DocumentView.html(doc, {
+				url: "https://example.test/",
+				image: u -> u == "https://example.test/p.png" ? poster : null
+			});
+			v.layout(400, 400);
+			inline function height(id:String):Float {
+				var b = v.boxesOf(doc.getElementById(id))[0];
+				var k = b == null ? -1 : v.fragmentOf(b);
+				return k < 0 ? Math.NaN : v.fragments.height(k);
+			}
+			// Natural poster size (20x10), aspect-ratio scaling (40x20), explicit box (20x20), no-poster default (300x150)
+			equals([width(v, "a"), height("a")], [20.0, 10.0]);
+			equals([width(v, "b"), height("b")], [40.0, 20.0]);
+			equals([width(v, "c"), height("c")], [20.0, 20.0]);
+			equals([width(v, "d"), height("d")], [300.0, 150.0]);
+			var c = new Canvas(60, 60);
+			v.paint(c);
+			// #a painted green at (5,5); #c (y=30..50) has UA object-fit:contain so top strip (5,32) is red background, center (5,40) is green poster
+			equals([at(c, 5, 5), at(c, 5, 32), at(c, 5, 40)], [0x00FF00FF, 0xFF0000FF, 0x00FF00FF]);
+		});
+		test("video element: async SVG poster loaded via svgLoaded", () -> {
+			var svgText:Null<String> = null;
+			var doc = Dom.parse('<!doctype html><style>body { margin: 0 } video { display: block }</style>'
+				+ '<video id=v poster="https://example.test/p.svg"></video>');
+			var v = DocumentView.html(doc, {
+				url: "https://example.test/",
+				load: u -> u == "https://example.test/p.svg" ? svgText : null
+			});
+			v.layout(400, 400);
+			// Initially unloaded -> 300x150 default
+			equals(width(v, "v"), 300.0);
+			svgText = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40" viewBox="0 0 80 40"><rect width="80" height="40" fill="#0000ff"/></svg>';
+			v.svgLoaded("https://example.test/p.svg");
+			v.layout(400, 400);
+			equals(width(v, "v"), 80.0);
+			var c = new Canvas(90, 50);
+			v.paint(c);
+			equals(at(c, 10, 10), 0x0000FFFF);
+		});
 	});
 }
 

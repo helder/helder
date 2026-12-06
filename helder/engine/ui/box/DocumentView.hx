@@ -1892,6 +1892,13 @@ class DocumentView {
 				var k = stack.pop();
 				if (k.image == was) {
 					k.image = b;
+					if (b == null) {
+						var n = BoxTree.nodeOf(k);
+						if (n != null && n.nodeType == Node.ELEMENT_NODE) {
+							var el:Element = cast n;
+							if (el.namespaceURI == "http://www.w3.org/1999/xhtml" && el.localName == "video") k.flags |= Box.EMBEDDED_DOCUMENT;
+						}
+					}
 					// (where it is: what the layer's tiles hold elsewhere kept)
 					damaged(k);
 				}
@@ -1920,9 +1927,10 @@ class DocumentView {
 					var n = BoxTree.nodeOf(k);
 					if (n != null && n.nodeType == Node.ELEMENT_NODE) {
 						var el:Element = cast n;
-						var src = el.getAttribute("src");
+						var src = el.localName == "video" ? el.getAttribute("poster") : el.getAttribute("src");
 						if (src != null && CssUrl.resolve(options.url, src) == abs) {
 							k.svg = v;
+							k.flags &= ~Box.EMBEDDED_DOCUMENT;
 							stale(k);
 							damaged(k);
 							any = true;

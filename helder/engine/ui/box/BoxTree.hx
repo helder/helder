@@ -471,6 +471,8 @@ class BoxTree {
 					var loading = el.localName == "img" && !paged ? el.getAttribute("loading") : null;
 					if (loading != null && loading.toLowerCase() == "lazy") lazy.push({box: b, url: url}) else source(b, url);
 				}
+				if (b.image == null && b.svg == null && el.localName == "video" && el.namespaceURI == XHTML)
+					b.flags |= Box.EMBEDDED_DOCUMENT;
 				if (b.image == null && b.svg == null && el.localName == "object") {
 					contents(el, s, out);
 					return;
@@ -511,7 +513,7 @@ class BoxTree {
 		if (ReplacedContent.of(el) != null) return inlineLevel ? InlineReplaced : BlockReplaced;
 		if (html) switch el.localName {
 			case "br": return Break;
-			case "img" | "iframe" | "canvas": return inlineLevel ? InlineReplaced : BlockReplaced;
+			case "img" | "iframe" | "canvas" | "video": return inlineLevel ? InlineReplaced : BlockReplaced;
 			case "select" if (!el.hasAttribute("multiple") && (Std.parseInt(el.getAttribute("size") ?? "") ?? 1) <= 1):
 				return inlineLevel ? InlineReplaced : BlockReplaced;
 			case "object" if (el.hasAttribute("data") && (load(el.getAttribute("data")) != null || vector(el.getAttribute("data")) != null)):
@@ -1019,9 +1021,10 @@ class BoxTree {
 		return url == null || url == "" || svg == null ? null : svg(url);
 
 	// (a replaced box's image: a raster, else an SVG)
-	// (an element's image's URL: an <img>'s chosen from its sources, else its src, an <object>'s data)
+	// (an element's image's URL: an <img>'s chosen from its sources, else its src, a <video>'s poster, an <object>'s data)
 	function chosen(b:Box, el:Element):Null<String> {
 		if (el.localName == "object") return el.getAttribute("data");
+		if (el.localName == "video") return el.getAttribute("poster");
 		if (el.localName != "img" || pick == null) return el.getAttribute("src");
 		var url = pick(el), p = el.parentElement;
 		if (el.hasAttribute("srcset") || p != null && p.localName == "picture") picked.push({box: b, el: el, url: url});
