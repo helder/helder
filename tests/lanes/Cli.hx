@@ -130,6 +130,8 @@ class Cli {
 		run(h, ["build", "--target", "web", "tests/cli/counter"]);
 		// (its imports the browser's and WASI's only: no other system's library reached, #83)
 		run(NODE, ["tests/cli/imports.mjs", "bin/web/Counter.wasm"]);
+		// (hxmc's module cache: no typed module of another build reused, an edit, a define, a target, dev or release)
+		run(NODE, ["tests/cli/module-cache.mjs", h]);
 		for (f in ["Counter.html", "Counter.wasm", "helder/app/os/browser.mjs", "helder/engine/ui/imports.mjs"])
 			if (!FileSystem.exists('bin/web/$f')) throw new Failed('helder build --target web: no bin/web/$f');
 		// (helder.engine.text's page ships helder's Inter, whatever machine built it)
