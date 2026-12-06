@@ -64,7 +64,7 @@ class TsAssets {
 	// file with a type), as AssetMacro.bundle would
 	public static function bundle(com:context.Common.CommonContext, src:Project) {
 		function defined(name:String):Null<String>
-			return core.Define.rawDefined(com.defines, name) ? core.Define.rawDefinedValueSafe(com.defines, name, "1") : null;
+			return helder.tools.compiler.Compiler.option(com, name);
 		if (defined("hxmc.dev") != null) return;
 		var t = defined("hxmc.target") ?? "", keep = defined("helder.asset.keep");
 		var kept:Null<Array<String>> = keep == null || keep == "" ? null : try haxe.Json.parse(File.getContent(keep)) catch (_:Dynamic) null;

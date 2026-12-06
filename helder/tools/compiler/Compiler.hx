@@ -169,6 +169,12 @@ class Compiler {
 		return new core.Globals.Pos(FileSystem.fullPath(file), at(from), at(to));
 	}
 
+	// a define the tools read, not the typing (an entry, an output's file, a
+	// measure): past Define's read hook, so that hxmc's module cache does not
+	// key every typed module on it (a define the typing reads is its reads')
+	public static function option(com:context.Common.CommonContext, name:String):Null<String>
+		return com.defines.values.get(StringTools.replace(name, "-", "_"));
+
 	// helder's cache: HELDER_CACHE, else the user's (as build.mjs has it)
 	public static function cache():String {
 		var configured = Sys.getEnv("HELDER_CACHE");

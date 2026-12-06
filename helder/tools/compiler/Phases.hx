@@ -17,7 +17,7 @@ class Phases {
 
 	// a build's start (beforeTyping): on when it names a file
 	public static function begin(com:context.Common.CommonContext) {
-		file = core.Define.rawDefined(com.defines, "helder.phases") ? core.Define.rawDefinedValue(com.defines, "helder.phases") : null;
+		file = Compiler.option(com, "helder.phases");
 		marks = [];
 		first = last = haxe.Timer.stamp();
 		if (file == null) return;
