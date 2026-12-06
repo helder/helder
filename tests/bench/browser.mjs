@@ -16,6 +16,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const CLI = path.join(ROOT, "helder/tools/cli/run.mjs");
@@ -490,6 +491,127 @@ function buildDomBridgesHtml() {
 </html>`;
 }
 
+// ---- Fixture D: Cross-Site Multi-Navigation RSS (3 distinct pages with images & scroll containers) ----
+
+const CRC32_TABLE = (() => {
+	const t = new Uint32Array(256);
+	for (let i = 0; i < 256; i++) {
+		let c = i;
+		for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+		t[i] = c >>> 0;
+	}
+	return t;
+})();
+
+function crc32(buf) {
+	let c = 0xffffffff;
+	for (let i = 0; i < buf.length; i++) c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+	return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type, data) {
+	const typeBuf = Buffer.from(type, "ascii");
+	const lenBuf = Buffer.alloc(4);
+	lenBuf.writeUInt32BE(data.length, 0);
+	const crcBuf = Buffer.alloc(4);
+	crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+	return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
+}
+
+function makeTestPng(width, height, rBase, gBase, bBase, seed) {
+	const stride = width * 4 + 1;
+	const raw = Buffer.alloc(stride * height);
+	for (let y = 0; y < height; y++) {
+		const rowOff = y * stride;
+		raw[rowOff] = 0; // filter: None
+		for (let x = 0; x < width; x++) {
+			const off = rowOff + 1 + x * 4;
+			const pat = ((x * 3 + y * 5 + seed * 37) & 63);
+			raw[off] = (rBase + pat) & 255;
+			raw[off + 1] = (gBase + ((x ^ y) & 63)) & 255;
+			raw[off + 2] = (bBase + ((y * 2 + seed * 19) & 63)) & 255;
+			raw[off + 3] = 255;
+		}
+	}
+	const ihdr = Buffer.alloc(13);
+	ihdr.writeUInt32BE(width, 0);
+	ihdr.writeUInt32BE(height, 4);
+	ihdr[8] = 8; // bit depth
+	ihdr[9] = 6; // RGBA
+	ihdr[10] = 0;
+	ihdr[11] = 0;
+	ihdr[12] = 0;
+	const idat = zlib.deflateSync(raw, { level: 1 });
+	return Buffer.concat([
+		Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+		pngChunk("IHDR", ihdr),
+		pngChunk("IDAT", idat),
+		pngChunk("IEND", Buffer.alloc(0))
+	]);
+}
+
+function buildCrossSitePage(siteKey, title, accent, imgPrefix) {
+	const imgs = [];
+	for (let i = 0; i < 4; i++) {
+		imgs.push(
+			`<figure class="media-card">` +
+			`<img src="/img/${imgPrefix}-${i}.png" width="256" height="256" alt="${siteKey} image ${i}">` +
+			`<figcaption>${title} media asset #${i + 1}</figcaption>` +
+			`</figure>`
+		);
+	}
+	const scrollerRows = [];
+	for (let i = 0; i < 45; i++) {
+		scrollerRows.push(
+			`<div class="srow"><span class="snum">${i + 1}</span>` +
+			`<span class="stitle">${title} nested scroll item ${i}</span>` +
+			`<span class="smeta">${siteKey}-${(i * 17) % 99}</span></div>`
+		);
+	}
+	const feedCards = [];
+	for (let i = 0; i < 80; i++) {
+		feedCards.push(
+			`<article class="fcard">` +
+			`<h3>${title} entry #${i + 1}</h3>` +
+			`<p>Cross-navigation memory retention test item ${i} on ${siteKey} with scroll container and decoded images.</p>` +
+			`</article>`
+		);
+	}
+	return `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Helder Bench — ${title}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, sans-serif; background: #f5f7fa; color: #1b1f24; }
+    header { position: sticky; top: 0; background: ${accent}; color: #fff; padding: 14px 24px; font-weight: 700; }
+    .wrap { max-width: 1180px; margin: 18px auto; padding: 0 20px; display: grid; grid-template-columns: 320px 1fr; gap: 18px; }
+    .scroll-box { height: 420px; overflow-y: auto; background: #fff; border: 1px solid #d0d7de; border-radius: 10px; padding: 10px; }
+    .srow { display: flex; justify-content: space-between; padding: 6px 8px; border-bottom: 1px solid #eee; font-size: 12px; }
+    .gallery { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+    .media-card { margin: 0; background: #fff; border: 1px solid #d0d7de; border-radius: 8px; overflow: hidden; }
+    .media-card img { display: block; width: 100%; height: 140px; object-fit: cover; }
+    .media-card figcaption { padding: 8px; font-size: 12px; color: #57606a; }
+    .feed { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .fcard { background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 10px 12px; }
+    .fcard h3 { margin: 0 0 6px; font-size: 14px; }
+    .fcard p { margin: 0; font-size: 12px; color: #57606a; }
+  </style>
+</head>
+<body>
+  <header>${title}</header>
+  <div class="wrap">
+    <aside class="scroll-box">${scrollerRows.join("")}</aside>
+    <main>
+      <section class="gallery">${imgs.join("")}</section>
+      <section class="feed">${feedCards.join("")}</section>
+    </main>
+  </div>
+</body>
+</html>`;
+}
+
 // ---- Local HTTP Server ----
 
 function startServer() {
@@ -497,6 +619,20 @@ function startServer() {
 	const heavyHtml = buildHeavyHtml();
 	const interactionHtml = buildInteractionHtml();
 	const domBridgesHtml = buildDomBridgesHtml();
+	const siteAHtml = buildCrossSitePage("site-a", "Site A — Dashboard", "#0969da", "a");
+	const siteBHtml = buildCrossSitePage("site-b", "Site B — Gallery", "#1a7f37", "b");
+	const siteCHtml = buildCrossSitePage("site-c", "Site C — Feed", "#8250df", "c");
+	const pngs = new Map();
+	const palettes = [
+		["a", 40, 110, 200],
+		["b", 40, 160, 90],
+		["c", 140, 80, 200],
+	];
+	for (const [prefix, r, g, b] of palettes) {
+		for (let i = 0; i < 4; i++) {
+			pngs.set(`/img/${prefix}-${i}.png`, makeTestPng(256, 256, (r + i * 23) & 255, (g + i * 17) & 255, (b + i * 31) & 255, i + 1));
+		}
+	}
 
 	return new Promise(resolve => {
 		server = http.createServer((req, res) => {
@@ -519,6 +655,18 @@ function startServer() {
 			} else if (urlPath === "/dom-bridges") {
 				res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
 				res.end(domBridgesHtml);
+			} else if (urlPath === "/site-a") {
+				res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+				res.end(siteAHtml);
+			} else if (urlPath === "/site-b") {
+				res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+				res.end(siteBHtml);
+			} else if (urlPath === "/site-c") {
+				res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+				res.end(siteCHtml);
+			} else if (pngs.has(urlPath)) {
+				res.writeHead(200, { "Content-Type": "image/png" });
+				res.end(pngs.get(urlPath));
 			} else {
 				res.writeHead(404, { "Content-Type": "text/plain" });
 				res.end("Not found");
@@ -827,11 +975,14 @@ async function runFixtureB(baseUrl) {
 
 		// B2: Scroll wheel latency (24 trackpad wheel events)
 		const wheelLatencies = [];
+		// macOS trackpad gestures emit phase=1 (began, dy=0) before phase=2 scroll deltas
+		p.send({ t: "wheel", pid: 1, x: 600, y: 360, dx: 0, dy: 0, eased: false, m: 0, phase: 1, momentum: 0 });
+		await sleep(16);
 		for (let i = 0; i < 24; i++) {
 			const countBefore = p.frames.length;
 			const syBefore = countBefore > 0 ? p.frames[countBefore - 1].sy : 0;
 			const ts = performance.now();
-			p.send({ t: "wheel", pid: 1, x: 600, y: 360, dx: 0, dy: 45, eased: false, m: 0, phase: i === 0 ? 1 : 2, momentum: 0 });
+			p.send({ t: "wheel", pid: 1, x: 600, y: 360, dx: 0, dy: 45, eased: false, m: 0, phase: 2, momentum: 0 });
 			while (performance.now() - ts < 200) {
 				if (p.frames.length > countBefore && p.frames[p.frames.length - 1].sy !== syBefore) break;
 				await sleep(2);
@@ -845,6 +996,7 @@ async function runFixtureB(baseUrl) {
 		wheelLatencies.sort((a, b) => a - b);
 		const scrollWheelP50Ms = percentile(wheelLatencies, 0.5);
 		const scrollWheelP95Ms = percentile(wheelLatencies, 0.95);
+		const scrollMaxMs = wheelLatencies.length > 0 ? wheelLatencies[wheelLatencies.length - 1] : 0;
 
 		// B3: Hover latency (20 pointer moves sweeping across distinct .hover-card targets)
 		const hoverLatencies = [];
@@ -865,6 +1017,10 @@ async function runFixtureB(baseUrl) {
 		hoverLatencies.sort((a, b) => a - b);
 		const hoverP50Ms = percentile(hoverLatencies, 0.5);
 		const hoverP95Ms = percentile(hoverLatencies, 0.95);
+		const hoverMaxMs = hoverLatencies.length > 0 ? hoverLatencies[hoverLatencies.length - 1] : 0;
+		const jankFrames =
+			wheelLatencies.filter(ms => ms > 32).length +
+			hoverLatencies.filter(ms => ms > 32).length;
 
 		const scrollY = Math.round(Number(await p.evalJs(`window.scrollY`)));
 		const peakRssMb = p.peakRssMb;
@@ -874,8 +1030,11 @@ async function runFixtureB(baseUrl) {
 			animationFps,
 			scrollWheelP50Ms,
 			scrollWheelP95Ms,
+			scrollMaxMs,
 			hoverP50Ms,
 			hoverP95Ms,
+			hoverMaxMs,
+			jankFrames,
 			scrollY,
 			peakRssMb
 		};
@@ -902,6 +1061,44 @@ async function runFixtureC(baseUrl) {
 			classList: data.classList,
 			getBoundingClientRect: data.getBoundingClientRect,
 			textContent: data.textContent
+		};
+	} finally {
+		await p.close();
+	}
+}
+
+// ---- Fixture D Runner (Cross-Site Multi-Nav RSS) ----
+
+async function runFixtureD(baseUrl) {
+	log("Running Fixture D (Cross-Site Multi-Nav RSS: 3 distinct pages with images & scroll containers)...");
+	const urls = [`${baseUrl}/site-a`, `${baseUrl}/site-b`, `${baseUrl}/site-c`];
+	const p = spawnProbe(urls[0], "cross-site");
+	try {
+		p.send({ t: "create", pid: 1, w: 1240, h: 736, s: 2.0, js: true, dark: false, vis: true });
+		const rssPerNavMb = [];
+		for (const u of urls) {
+			const r = await p.navigate(u);
+			if (r.errors > 0) throw new Error(`Fixture D nav ${u} had ${r.errors} JS errors`);
+			// Wait briefly for async image decodes, then scroll both main view and nested container
+			await sleep(120);
+			for (let i = 0; i < 6; i++) {
+				p.send({ t: "wheel", pid: 1, x: 700, y: 360, dx: 0, dy: 60, eased: false, m: 0, phase: i === 0 ? 1 : 2, momentum: 0 });
+				await sleep(16);
+			}
+			p.send({ t: "wheel", pid: 1, x: 700, y: 360, dx: 0, dy: 0, eased: false, m: 0, phase: 3, momentum: 0 });
+			await sleep(40);
+			rssPerNavMb.push(p.sampleRssMb());
+		}
+		// Allow post-navigation idle GC to settle
+		await sleep(600);
+		const settledRssMb = p.sampleRssMb();
+		const peakRssMb = p.peakRssMb;
+		return {
+			navigations: urls.length,
+			rssPerNavMb,
+			settledRssMb,
+			peakRssMb,
+			growthMb: round1(settledRssMb - rssPerNavMb[0])
 		};
 	} finally {
 		await p.close();
@@ -1418,6 +1615,7 @@ async function runChromeFixtureB(baseUrl, chromeBin) {
 		wheelLatencies.sort((a, b) => a - b);
 		const scrollWheelP50Ms = percentile(wheelLatencies, 0.5);
 		const scrollWheelP95Ms = percentile(wheelLatencies, 0.95);
+		const scrollMaxMs = wheelLatencies.length > 0 ? wheelLatencies[wheelLatencies.length - 1] : 0;
 
 		// B3: Hover latency (20 pointer moves sweeping across distinct .hover-card targets)
 		const hoverLatencies = [];
@@ -1439,6 +1637,10 @@ async function runChromeFixtureB(baseUrl, chromeBin) {
 		hoverLatencies.sort((a, b) => a - b);
 		const hoverP50Ms = percentile(hoverLatencies, 0.5);
 		const hoverP95Ms = percentile(hoverLatencies, 0.95);
+		const hoverMaxMs = hoverLatencies.length > 0 ? hoverLatencies[hoverLatencies.length - 1] : 0;
+		const jankFrames =
+			wheelLatencies.filter(ms => ms > 32).length +
+			hoverLatencies.filter(ms => ms > 32).length;
 
 		const scrollY = Math.round(Number(await ch.evalJs(`window.scrollY`)));
 		const peakRssMb = ch.peakRssMb;
@@ -1448,8 +1650,11 @@ async function runChromeFixtureB(baseUrl, chromeBin) {
 			animationFps,
 			scrollWheelP50Ms,
 			scrollWheelP95Ms,
+			scrollMaxMs,
 			hoverP50Ms,
 			hoverP95Ms,
+			hoverMaxMs,
+			jankFrames,
 			scrollY,
 			peakRssMb,
 			processCount: ch.processCount
@@ -1474,6 +1679,39 @@ async function runChromeFixtureC(baseUrl, chromeBin) {
 			classList: data.classList,
 			getBoundingClientRect: data.getBoundingClientRect,
 			textContent: data.textContent
+		};
+	} finally {
+		await ch.close();
+	}
+}
+
+async function runChromeFixtureD(baseUrl, chromeBin) {
+	log("Running Chrome Fixture D (Cross-Site Multi-Nav RSS: 3 distinct pages with images & scroll containers)...");
+	const urls = [`${baseUrl}/site-a`, `${baseUrl}/site-b`, `${baseUrl}/site-c`];
+	const ch = await spawnChrome(chromeBin, "cross-site", 1240, 736, 2.0);
+	try {
+		const rssPerNavMb = [];
+		for (const u of urls) {
+			const r = await ch.navigate(u);
+			if (r.errors > 0) throw new Error(`Chrome Fixture D nav ${u} had ${r.errors} JS errors: ${r.jsErrors.join("; ")}`);
+			await sleep(120);
+			for (let i = 0; i < 6; i++) {
+				await ch.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 700, y: 360, deltaX: 0, deltaY: 60 });
+				await sleep(16);
+			}
+			await sleep(40);
+			rssPerNavMb.push(ch.sampleRssMb());
+		}
+		await sleep(600);
+		const settledRssMb = ch.sampleRssMb();
+		const peakRssMb = ch.peakRssMb;
+		return {
+			navigations: urls.length,
+			rssPerNavMb,
+			settledRssMb,
+			peakRssMb,
+			growthMb: round1(settledRssMb - rssPerNavMb[0]),
+			processCount: ch.processCount
 		};
 	} finally {
 		await ch.close();
@@ -1507,7 +1745,7 @@ function formatRatio(helderVal, chromeVal, mode) {
 }
 
 function printTable(result, title = "Helder Browser Benchmark Suite") {
-	const { heavy, interaction, domBridges } = result.fixtures;
+	const { heavy, interaction, domBridges, crossSiteRss } = result.fixtures;
 	const rows = [
 		["Fixture A — Heavy Page Load", `${formatNum(heavy.elements)} elements`, ""],
 		["  Cold load", `${heavy.coldLoadMs} ms`, "first nav on fresh process"],
@@ -1517,8 +1755,8 @@ function printTable(result, title = "Helder Browser Benchmark Suite") {
 		["", "", ""],
 		["Fixture B — Compositor & Interaction", `${formatNum(interaction.elements)} elements`, ""],
 		["  Animation FPS (transform+opacity)", `${interaction.animationFps} fps`, "continuous CSS transitions"],
-		["  Scroll wheel latency (p50 / p95)", `${interaction.scrollWheelP50Ms} / ${interaction.scrollWheelP95Ms} ms`, `scrollY=${interaction.scrollY}px`],
-		["  Hover latency (p50 / p95)", `${interaction.hoverP50Ms} / ${interaction.hoverP95Ms} ms`, "20 card sweep"],
+		["  Scroll wheel latency (p50 / p95 / max)", `${interaction.scrollWheelP50Ms} / ${interaction.scrollWheelP95Ms} / ${interaction.scrollMaxMs} ms`, `scrollY=${interaction.scrollY}px`],
+		["  Hover latency (p50 / p95 / max)", `${interaction.hoverP50Ms} / ${interaction.hoverP95Ms} / ${interaction.hoverMaxMs} ms`, `jank(>32ms)=${interaction.jankFrames}`],
 		["  Peak RSS", `${interaction.peakRssMb} MB`, ""],
 		["", "", ""],
 		["Fixture C — Hot DOM Bridges", "ops/sec", "ns/op"],
@@ -1527,6 +1765,14 @@ function printTable(result, title = "Helder Browser Benchmark Suite") {
 		["  el.getBoundingClientRect()", `${formatNum(domBridges.getBoundingClientRect.opsPerSec)} ops/s`, `${formatNum(domBridges.getBoundingClientRect.nsPerOp)} ns/op`],
 		["  el.textContent = ...", `${formatNum(domBridges.textContent.opsPerSec)} ops/s`, `${formatNum(domBridges.textContent.nsPerOp)} ns/op`],
 	];
+	if (crossSiteRss) {
+		rows.push(
+			["", "", ""],
+			["Fixture D — Cross-Site Multi-Nav RSS", `${crossSiteRss.navigations} distinct sites`, "images + scroll containers"],
+			["  Peak RSS", `${crossSiteRss.peakRssMb} MB`, `per-nav=[${crossSiteRss.rssPerNavMb.join(", ")}] MB`],
+			["  Settled RSS (post-nav idle)", `${crossSiteRss.settledRssMb} MB`, `growth=${crossSiteRss.growthMb} MB`]
+		);
+	}
 
 	const w0 = Math.max(38, ...rows.map(r => r[0].length));
 	const w1 = Math.max(22, ...rows.map(r => r[1].length));
@@ -1561,9 +1807,10 @@ function printComparisonTable(result) {
 		["Fixture B — Compositor & Interaction", `${formatNum(h.interaction.elements)} els`, `${formatNum(c.interaction.elements)} els`, ""],
 		["  Animation FPS (transform+opacity)", `${h.interaction.animationFps} fps`, `${c.interaction.animationFps} fps`, formatRatio(h.interaction.animationFps, c.interaction.animationFps, "higher")],
 		["  Scroll wheel latency (p50)", `${h.interaction.scrollWheelP50Ms} ms`, `${c.interaction.scrollWheelP50Ms} ms`, formatRatio(h.interaction.scrollWheelP50Ms, c.interaction.scrollWheelP50Ms, "lower-time")],
-		["  Scroll wheel latency (p95)", `${h.interaction.scrollWheelP95Ms} ms`, `${c.interaction.scrollWheelP95Ms} ms`, formatRatio(h.interaction.scrollWheelP95Ms, c.interaction.scrollWheelP95Ms, "lower-time")],
+		["  Scroll wheel latency (p95 / max)", `${h.interaction.scrollWheelP95Ms} / ${h.interaction.scrollMaxMs} ms`, `${c.interaction.scrollWheelP95Ms} / ${c.interaction.scrollMaxMs} ms`, formatRatio(h.interaction.scrollWheelP95Ms, c.interaction.scrollWheelP95Ms, "lower-time")],
 		["  Hover latency (p50)", `${h.interaction.hoverP50Ms} ms`, `${c.interaction.hoverP50Ms} ms`, formatRatio(h.interaction.hoverP50Ms, c.interaction.hoverP50Ms, "lower-time")],
-		["  Hover latency (p95)", `${h.interaction.hoverP95Ms} ms`, `${c.interaction.hoverP95Ms} ms`, formatRatio(h.interaction.hoverP95Ms, c.interaction.hoverP95Ms, "lower-time")],
+		["  Hover latency (p95 / max)", `${h.interaction.hoverP95Ms} / ${h.interaction.hoverMaxMs} ms`, `${c.interaction.hoverP95Ms} / ${c.interaction.hoverMaxMs} ms`, formatRatio(h.interaction.hoverP95Ms, c.interaction.hoverP95Ms, "lower-time")],
+		["  Jank frames (>32ms)", `${h.interaction.jankFrames}`, `${c.interaction.jankFrames}`, ""],
 		["  Peak RSS", `${h.interaction.peakRssMb} MB`, `${c.interaction.peakRssMb} MB`, formatRatio(h.interaction.peakRssMb, c.interaction.peakRssMb, "lower-mem")],
 		["", "", "", ""],
 		["Fixture C — Hot DOM Bridges", "ops/sec", "ops/sec", ""],
@@ -1572,6 +1819,14 @@ function printComparisonTable(result) {
 		["  el.getBoundingClientRect()", `${formatNum(h.domBridges.getBoundingClientRect.opsPerSec)} ops/s`, `${formatNum(c.domBridges.getBoundingClientRect.opsPerSec)} ops/s`, formatRatio(h.domBridges.getBoundingClientRect.opsPerSec, c.domBridges.getBoundingClientRect.opsPerSec, "higher")],
 		["  el.textContent = ...", `${formatNum(h.domBridges.textContent.opsPerSec)} ops/s`, `${formatNum(c.domBridges.textContent.opsPerSec)} ops/s`, formatRatio(h.domBridges.textContent.opsPerSec, c.domBridges.textContent.opsPerSec, "higher")],
 	];
+	if (h.crossSiteRss && c.crossSiteRss) {
+		rows.push(
+			["", "", "", ""],
+			["Fixture D — Cross-Site Multi-Nav RSS", `${h.crossSiteRss.navigations} sites`, `${c.crossSiteRss.navigations} sites`, ""],
+			["  Peak RSS", `${h.crossSiteRss.peakRssMb} MB`, `${c.crossSiteRss.peakRssMb} MB`, formatRatio(h.crossSiteRss.peakRssMb, c.crossSiteRss.peakRssMb, "lower-mem")],
+			["  Settled RSS (post-nav idle)", `${h.crossSiteRss.settledRssMb} MB`, `${c.crossSiteRss.settledRssMb} MB`, formatRatio(h.crossSiteRss.settledRssMb, c.crossSiteRss.settledRssMb, "lower-mem")]
+		);
+	}
 
 	const w0 = Math.max(38, ...rows.map(r => r[0].length));
 	const w1 = Math.max(18, ...rows.map(r => r[1].length));
@@ -1606,10 +1861,12 @@ try {
 		const hHeavy = await runFixtureA(baseUrl);
 		const hInteraction = await runFixtureB(baseUrl);
 		const hDomBridges = await runFixtureC(baseUrl);
+		const hCrossSiteRss = await runFixtureD(baseUrl);
 
 		const cHeavy = await runChromeFixtureA(baseUrl, chromeBin);
 		const cInteraction = await runChromeFixtureB(baseUrl, chromeBin);
 		const cDomBridges = await runChromeFixtureC(baseUrl, chromeBin);
+		const cCrossSiteRss = await runChromeFixtureD(baseUrl, chromeBin);
 
 		const chromeVersion = cHeavy.chromeVersion || "Chrome";
 		delete cHeavy.chromeVersion;
@@ -1624,7 +1881,8 @@ try {
 				fixtures: {
 					heavy: hHeavy,
 					interaction: hInteraction,
-					domBridges: hDomBridges
+					domBridges: hDomBridges,
+					crossSiteRss: hCrossSiteRss
 				}
 			},
 			chrome: {
@@ -1634,7 +1892,8 @@ try {
 				fixtures: {
 					heavy: cHeavy,
 					interaction: cInteraction,
-					domBridges: cDomBridges
+					domBridges: cDomBridges,
+					crossSiteRss: cCrossSiteRss
 				}
 			}
 		};
@@ -1648,6 +1907,7 @@ try {
 		const cHeavy = await runChromeFixtureA(baseUrl, chromeBin);
 		const cInteraction = await runChromeFixtureB(baseUrl, chromeBin);
 		const cDomBridges = await runChromeFixtureC(baseUrl, chromeBin);
+		const cCrossSiteRss = await runChromeFixtureD(baseUrl, chromeBin);
 
 		const chromeVersion = cHeavy.chromeVersion || "Chrome";
 		delete cHeavy.chromeVersion;
@@ -1664,7 +1924,8 @@ try {
 				fixtures: {
 					heavy: cHeavy,
 					interaction: cInteraction,
-					domBridges: cDomBridges
+					domBridges: cDomBridges,
+					crossSiteRss: cCrossSiteRss
 				}
 			}
 		};
@@ -1682,6 +1943,7 @@ try {
 		const heavy = await runFixtureA(baseUrl);
 		const interaction = await runFixtureB(baseUrl);
 		const domBridges = await runFixtureC(baseUrl);
+		const crossSiteRss = await runFixtureD(baseUrl);
 
 		const result = {
 			timestamp: new Date().toISOString(),
@@ -1691,7 +1953,8 @@ try {
 			fixtures: {
 				heavy,
 				interaction,
-				domBridges
+				domBridges,
+				crossSiteRss
 			}
 		};
 

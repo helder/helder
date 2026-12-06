@@ -98,6 +98,7 @@ private class PageSlot {
 	public var loadGen = 0;
 	public var loadTask:Null<Task<Void>> = null;
 	public final pendingImages:Array<Task<Void>> = [];
+	public var pendingModules = 0;
 	public var syncedCookies:String = "";
 	public var lastDownMods:Int = 0;
 	public var auxPressedLink:Null<Element> = null;
@@ -110,6 +111,10 @@ private class PageSlot {
 	public var lastSoftFrame:Null<Bitmap> = null;
 	public var lastIframeSig:String = "";
 	public final iframeIds = new haxe.ds.ObjectMap<Element, Int>();
+	public final cachedIframes:Array<Element> = [];
+	public var iframeDocVer = -1;
+	public var stateElDocVer = -1;
+	public var stateElCount = 0;
 	public var nextIframeId = 1;
 
 	public function has(url:String):Bool {
@@ -185,6 +190,7 @@ class ContentProcess {
 	var lastInputAt = 0.0;
 	var lastYieldRenderAt = 0.0;
 	var gcPending = false;
+	var lastGcAlloc = 0.0;
 	var trimmed = false;
 
 	// Demand-driven render loop wakeup
@@ -702,6 +708,12 @@ class ContentProcess {
 			}
 		}
 		#end
+		ps.iframeIds.clear();
+		ps.cachedIframes.resize(0);
+		ps.iframeDocVer = -1;
+		ps.stateElDocVer = -1;
+		ps.auxPressedLink = null;
+		ps.lastSoftFrame = null;
 		ps.page.dispose();
 		maybeTrimGpu();
 	}
@@ -730,11 +742,15 @@ class ContentProcess {
 		if (!anyVisible || (!trimmed && lastPaintAt > 0 && now - lastPaintAt > 2.0)) {
 			maybeTrimGpu();
 		}
-		// Defer post-load full GC until the tab is genuinely idle (no input or paint for >= 1.5s)
-		// so interaction immediately after initial load never stalls.
-		if (gcPending && !anyActive && now - lastInputAt > 1.5 && (lastPaintAt <= 0 || now - lastPaintAt > 1.5)) {
+		// Defer full GC until the tab is briefly idle (no active frames, input, or paint for >= 0.4s)
+		// so active scrolling/hovering never stalls while post-load & post-nav garbage is reclaimed promptly.
+		if (!gcPending && hxmc.GcStats.bytesAllocated() - lastGcAlloc > 32 * 1024 * 1024) {
+			gcPending = true;
+		}
+		if (gcPending && !anyActive && now - lastInputAt > 0.4 && (lastPaintAt <= 0 || now - lastPaintAt > 0.4)) {
 			gcPending = false;
 			hxmc.NativeGc.collect(true);
+			lastGcAlloc = hxmc.GcStats.bytesAllocated();
 		}
 		return anyActive;
 	}
@@ -885,14 +901,19 @@ class ContentProcess {
 		soft.scale = ps.scale;
 		soft.begin(pw, ph, bg);
 		ps.page.paint(soft);
-		ps.lastSoftFrame = soft.frame;
-		return ps.lastSoftFrame;
+		return soft.frame;
 	}
 
 	// ---- Navigation & Fast Initial Load (FCP) ----
 
 	function emitState(ps:PageSlot):Void {
-		var els = try ps.page.document.getElementsByTagName("*").length catch (_:Dynamic) 0;
+		var doc = ps.page.document;
+		var ver = @:privateAccess doc.version;
+		if (ver != ps.stateElDocVer) {
+			ps.stateElDocVer = ver;
+			ps.stateElCount = try doc.getElementsByTagName("*").length catch (_:Dynamic) 0;
+		}
+		var els = ps.stateElCount;
 		var heapMb = Math.round(hxmc.GcStats.liveBytes() / 1e5) / 10.0;
 		emit(Protocol.evtState(
 			ps.id,
@@ -935,10 +956,23 @@ class ContentProcess {
 			var t = ps.pendingImages.pop();
 			try t.cancel() catch (_:Dynamic) {}
 		}
+		ps.pendingModules = 0;
 		for (_ => waiters in ps.inflightWaiters) {
 			for (w in waiters) Async.resumeLater(w, null, null);
 		}
 		ps.inflightWaiters.clear();
+	}
+
+	function pruneCache(ps:PageSlot):Void {
+		var keepJs = ps.pendingModules > 0;
+		var drop:Array<String> = [];
+		for (k in ps.cache.keys()) {
+			var low = k.toLowerCase();
+			if (low.indexOf(".woff") < 0 && low.indexOf(".ttf") < 0 && low.indexOf(".otf") < 0 && low.indexOf(".css") < 0 && (!keepJs || low.indexOf(".js") < 0)) {
+				drop.push(k);
+			}
+		}
+		for (k in drop) ps.cache.remove(k);
 	}
 
 	function startLoad(ps:PageSlot, url:String, nocache:Bool):Void {
@@ -948,6 +982,12 @@ class ContentProcess {
 		#end
 		var gen = ++ps.loadGen;
 		ps.age();
+		ps.iframeIds.clear();
+		ps.cachedIframes.resize(0);
+		ps.iframeDocVer = -1;
+		ps.stateElDocVer = -1;
+		ps.auxPressedLink = null;
+		ps.lastSoftFrame = null;
 		ps.currentUrl = url;
 		ps.syncedCookies = "";
 		ps.loadMs = 0;
@@ -968,7 +1008,13 @@ class ContentProcess {
 			if (gen == ps.loadGen) {
 				ps.loadTask = null;
 				setStage(ps, "idle", 1.0);
-				if (ps.scriptsRun > 0 || hxmc.GcStats.liveBytes() > 64 * 1024 * 1024) {
+				var live = hxmc.GcStats.liveBytes();
+				if (live > 160 * 1024 * 1024) {
+					// Compact large dead parse/script heaps immediately after load so initial scroll avoids major GC stalls.
+					hxmc.NativeGc.collect(true);
+					lastGcAlloc = hxmc.GcStats.bytesAllocated();
+					gcPending = false;
+				} else if (ps.scriptsRun > 0 || live > 48 * 1024 * 1024) {
 					gcPending = true;
 				}
 			}
@@ -1045,6 +1091,7 @@ class ContentProcess {
 				}
 				var started = helder.engine.ui.box.ImageDecodes.start(bytes, bmp -> {
 					if (imgGen == ps.loadGen) {
+						if (ps.stage == "idle") ps.cache.remove(u);
 						done(bmp);
 						if (bmp != null) {
 							@:privateAccess {
@@ -1057,7 +1104,10 @@ class ContentProcess {
 						wake();
 					}
 				});
-				if (started == null) done(null);
+				if (started == null) {
+					if (imgGen == ps.loadGen && ps.stage == "idle") ps.cache.remove(u);
+					done(null);
+				}
 			});
 			ps.pendingImages.push(t);
 			return holder;
@@ -1074,7 +1124,8 @@ class ContentProcess {
 		};
 
 		var doc = ps.page.document;
-		var parsed = helder.engine.dom.Dom.parse(html);
+		var parsed:Null<helder.engine.dom.Document> = helder.engine.dom.Dom.parse(html);
+		html = "";
 		if (gen != ps.loadGen) return;
 		@:privateAccess doc.mode = parsed.mode;
 		@:privateAccess doc.url = url;
@@ -1090,6 +1141,7 @@ class ContentProcess {
 			ps.page.pending = null;
 		}
 		var title = parsed.title;
+		parsed = null;
 		ps.currentTitle = title != null && title != "" ? title : (pageUrl == "about:blank" ? "New Tab" : pageUrl);
 		ps.page.scrollTo(0, 0);
 		ps.hasDocument = true;
@@ -1179,15 +1231,9 @@ class ContentProcess {
 		ps.missing = [for (k => v in ps.cache) if (v == null) k].length;
 		ps.previous.clear();
 		// NetworkService already caches resources in the browser process; drop raw
-		// HTML/image bytes from the content process after load to cut RAM usage
-		// (keep .js while background dynamic import() tasks may still need cached chunks).
-		var keepJs = ps.pendingImages.length > 0;
-		for (k in [for (k in ps.cache.keys()) k]) {
-			var low = k.toLowerCase();
-			if (low.indexOf(".woff") < 0 && low.indexOf(".ttf") < 0 && low.indexOf(".otf") < 0 && low.indexOf(".css") < 0 && (!keepJs || low.indexOf(".js") < 0)) {
-				ps.cache.remove(k);
-			}
-		}
+		// HTML/image/JS bytes from the content process after load to cut RAM usage
+		// (keep .js only while background dynamic import() / module prefetch tasks are active).
+		pruneCache(ps);
 		ps.stage = "idle";
 		if (ps.pendingFontRecascade) {
 			ps.pendingFontRecascade = false;
@@ -1211,6 +1257,8 @@ class ContentProcess {
 	@:coroutine function prefetchCriticalAsync(ps:PageSlot, html:String, base:String, gen:Int, nocache:Bool, scriptUrls:Array<String>, fontUrls:Array<String>):Null<Task<Void>> {
 		var seenSheets = new Map<String, Bool>();
 		var seenScripts = new Map<String, Bool>();
+		var seenModules = new Map<String, Bool>();
+		var moduleSeedUrls:Array<String> = [];
 		var seenFonts = new Map<String, Bool>();
 		var wave:Array<String> = [];
 
@@ -1242,6 +1290,10 @@ class ContentProcess {
 									seenScripts.set(u, true);
 									scriptUrls.push(u);
 								}
+								if (!seenModules.exists(u)) {
+									seenModules.set(u, true);
+									moduleSeedUrls.push(u);
+								}
 							}
 						}
 					}
@@ -1253,9 +1305,16 @@ class ContentProcess {
 				var srcVal = extractAttrCI(html, lt + 7, gt, "src");
 				if (srcVal != null && srcVal.length > 0) {
 					var u = CssUrl.resolve(base, StringTools.htmlUnescape(srcVal));
-					if (!u.startsWith("data:") && !seenScripts.exists(u)) {
-						seenScripts.set(u, true);
-						scriptUrls.push(u);
+					if (!u.startsWith("data:")) {
+						if (!seenScripts.exists(u)) {
+							seenScripts.set(u, true);
+							scriptUrls.push(u);
+						}
+						var typeVal = extractAttrCI(html, lt + 7, gt, "type");
+						if (typeVal != null && typeVal.trim().toLowerCase() == "module" && !seenModules.exists(u)) {
+							seenModules.set(u, true);
+							moduleSeedUrls.push(u);
+						}
 					}
 				}
 				pos = gt + 1;
@@ -1281,13 +1340,18 @@ class ContentProcess {
 				try {
 					prefetchBatchAsync(ps, seedUrls, "Script", gen, nocache);
 					// Kick off background transitive ES module prefetching right after wave 0
-					// so chunk downloads overlap with HTML parse & FCP without blocking scriptPrefetchTask.await()!
+					// (only for actual ES module / modulepreload URLs, never classic scripts).
 					#if helder.eval
-					if (gen == ps.loadGen) {
+					if (gen == ps.loadGen && moduleSeedUrls.length > 0) {
+						ps.pendingModules++;
 						var bgTask:Task<Void> = null;
 						bgTask = Async.launch(_ -> {
-							try prefetchModuleUrlsAsync(ps, seedUrls, gen) catch (_:Dynamic) {}
+							try prefetchModuleUrlsAsync(ps, moduleSeedUrls, gen) catch (_:Dynamic) {}
 							if (bgTask != null) ps.pendingImages.remove(bgTask);
+							if (gen == ps.loadGen) {
+								if (ps.pendingModules > 0) ps.pendingModules--;
+								if (ps.pendingModules == 0 && ps.stage == "idle") pruneCache(ps);
+							}
 						});
 						ps.pendingImages.push(bgTask);
 					}
@@ -1667,6 +1731,7 @@ class ContentProcess {
 						return p;
 					}
 					var impGen = ps.loadGen;
+					ps.pendingModules++;
 					var impTask:Task<Void> = null;
 					impTask = Async.launch(_ -> {
 						try {
@@ -1708,6 +1773,10 @@ class ContentProcess {
 							helder.js.Promises.reject(p, e);
 						}
 						if (impTask != null) ps.pendingImages.remove(impTask);
+						if (impGen == ps.loadGen) {
+							if (ps.pendingModules > 0) ps.pendingModules--;
+							if (ps.pendingModules == 0 && ps.stage == "idle") pruneCache(ps);
+						}
 					});
 					ps.pendingImages.push(impTask);
 				} catch (e:Dynamic) {
@@ -1835,9 +1904,29 @@ class ContentProcess {
 		final MAX_MODULES = 160;
 		final MAX_HOPS = 5;
 		var seen = new Map<String, Bool>();
-		var pendingScan:Array<{url:String, code:String}> = [];
+		var pendingUrls:Array<String> = [];
 		var nextWave:Array<String> = [];
 		var totalQueued = 0;
+		var specs:Array<String> = [];
+
+		inline function enqueueCode(modUrl:String, code:String):Void {
+			specs.resize(0);
+			extractModuleSpecifiers(code, specs);
+			for (spec in specs) {
+				if (totalQueued >= MAX_MODULES) break;
+				var resolved = try helder.js.eval.Modules.resolve(spec, modUrl) catch (_:Dynamic) null;
+				if (resolved == null || resolved == "") continue;
+				if (!resolved.startsWith("http://") && !resolved.startsWith("https://") && !resolved.startsWith("file://")) continue;
+				if (seen.exists(resolved)) continue;
+				seen.set(resolved, true);
+				totalQueued++;
+				if (ps.has(resolved)) {
+					pendingUrls.push(resolved);
+				} else {
+					nextWave.push(resolved);
+				}
+			}
+		}
 
 		for (el in modules) {
 			if (gen != ps.loadGen) return;
@@ -1848,42 +1937,25 @@ class ContentProcess {
 				seen.set(mUrl, true);
 				totalQueued++;
 				if (ps.has(mUrl)) {
-					var b = ps.cache.get(mUrl);
-					if (b != null) pendingScan.push({url: mUrl, code: b.toString()});
+					pendingUrls.push(mUrl);
 				} else {
 					nextWave.push(mUrl);
 				}
 			} else {
 				var code = el.textContent ?? "";
-				if (code.trim() != "") pendingScan.push({url: base, code: code});
+				if (code.trim() != "") enqueueCode(base, code);
 			}
 		}
 
-		var specs:Array<String> = [];
 		for (_ in 0...MAX_HOPS) {
 			if (gen != ps.loadGen) return;
 			var scanIdx = 0;
-			while (scanIdx < pendingScan.length) {
-				var item = pendingScan[scanIdx++];
-				specs.resize(0);
-				extractModuleSpecifiers(item.code, specs);
-				for (spec in specs) {
-					if (totalQueued >= MAX_MODULES) break;
-					var resolved = try helder.js.eval.Modules.resolve(spec, item.url) catch (_:Dynamic) null;
-					if (resolved == null || resolved == "") continue;
-					if (!resolved.startsWith("http://") && !resolved.startsWith("https://") && !resolved.startsWith("file://")) continue;
-					if (seen.exists(resolved)) continue;
-					seen.set(resolved, true);
-					totalQueued++;
-					if (ps.has(resolved)) {
-						var b = ps.cache.get(resolved);
-						if (b != null) pendingScan.push({url: resolved, code: b.toString()});
-					} else {
-						nextWave.push(resolved);
-					}
-				}
+			while (scanIdx < pendingUrls.length) {
+				var u = pendingUrls[scanIdx++];
+				var b = ps.cache.get(u);
+				if (b != null) enqueueCode(u, b.toString());
 			}
-			pendingScan.resize(0);
+			pendingUrls.resize(0);
 
 			if (nextWave.length == 0) break;
 			var wave = nextWave;
@@ -1894,55 +1966,52 @@ class ContentProcess {
 			if (gen != ps.loadGen) return;
 
 			for (u in wave) {
-				var b = ps.cache.get(u);
-				if (b != null) pendingScan.push({url: u, code: b.toString()});
+				if (ps.cache.get(u) != null) pendingUrls.push(u);
 			}
 		}
 	}
 
 	#if helder.eval
-	// Background transitive static module prefetcher seeded from <script src>/<link rel="modulepreload"> URLs.
+	// Background transitive static module prefetcher seeded from <script type="module" src>/<link rel="modulepreload"> URLs.
 	@:coroutine function prefetchModuleUrlsAsync(ps:PageSlot, seedUrls:Array<String>, gen:Int):Void {
 		final MAX_MODULES = 160;
 		final MAX_HOPS = 4;
 		var seen = new Map<String, Bool>();
-		var pendingScan:Array<{url:String, code:String}> = [];
+		var pendingUrls:Array<String> = [];
 		var nextWave:Array<String> = [];
 		var totalQueued = 0;
 		for (u in seedUrls) {
 			if (seen.exists(u) || totalQueued >= MAX_MODULES) continue;
 			seen.set(u, true);
 			totalQueued++;
-			if (ps.has(u)) {
-				var b = ps.cache.get(u);
-				if (b != null) pendingScan.push({url: u, code: b.toString()});
-			}
+			if (ps.has(u) && ps.cache.get(u) != null) pendingUrls.push(u);
 		}
 		var specs:Array<String> = [];
 		for (_ in 0...MAX_HOPS) {
 			if (gen != ps.loadGen) return;
 			var scanIdx = 0;
-			while (scanIdx < pendingScan.length) {
-				var item = pendingScan[scanIdx++];
+			while (scanIdx < pendingUrls.length) {
+				var u = pendingUrls[scanIdx++];
+				var b = ps.cache.get(u);
+				if (b == null) continue;
 				specs.resize(0);
-				extractModuleSpecifiers(item.code, specs);
+				extractModuleSpecifiers(b.toString(), specs);
 				for (spec in specs) {
 					if (totalQueued >= MAX_MODULES) break;
-					var resolved = try helder.js.eval.Modules.resolve(spec, item.url) catch (_:Dynamic) null;
+					var resolved = try helder.js.eval.Modules.resolve(spec, u) catch (_:Dynamic) null;
 					if (resolved == null || resolved == "") continue;
 					if (!resolved.startsWith("http://") && !resolved.startsWith("https://") && !resolved.startsWith("file://")) continue;
 					if (seen.exists(resolved)) continue;
 					seen.set(resolved, true);
 					totalQueued++;
 					if (ps.has(resolved)) {
-						var b = ps.cache.get(resolved);
-						if (b != null) pendingScan.push({url: resolved, code: b.toString()});
+						if (ps.cache.get(resolved) != null) pendingUrls.push(resolved);
 					} else {
 						nextWave.push(resolved);
 					}
 				}
 			}
-			pendingScan.resize(0);
+			pendingUrls.resize(0);
 			if (nextWave.length == 0) break;
 			var wave = nextWave;
 			nextWave = [];
@@ -1956,8 +2025,7 @@ class ContentProcess {
 				var fetched = Async.all([for (u in batch) Async.launch(_ -> getAsync(ps, u, "Script", false))]);
 				if (gen != ps.loadGen) return;
 				for (k in 0...batch.length) {
-					var b = fetched[k];
-					if (b != null) pendingScan.push({url: batch[k], code: b.toString()});
+					if (fetched[k] != null) pendingUrls.push(batch[k]);
 				}
 			}
 		}
@@ -2018,22 +2086,32 @@ class ContentProcess {
 	}
 
 	function syncIframes(ps:PageSlot):Void {
-		var list = try ps.page.document.getElementsByTagName("iframe") catch (_:Dynamic) null;
-		if (list == null || list.length == 0) {
+		var doc = ps.page.document;
+		var ver = @:privateAccess doc.version;
+		if (ver != ps.iframeDocVer) {
+			ps.iframeDocVer = ver;
+			ps.cachedIframes.resize(0);
+			var list = try doc.getElementsByTagName("iframe") catch (_:Dynamic) null;
+			if (list != null) {
+				for (i in 0...list.length) {
+					var el = list.item(i);
+					if (el != null) ps.cachedIframes.push(el);
+				}
+			}
+		}
+		if (ps.cachedIframes.length == 0) {
 			if (ps.lastIframeSig != "") {
 				ps.lastIframeSig = "";
 				emit(Protocol.evtIframes(ps.id, []));
 			}
 			return;
 		}
-		var host = ps.page.document.host;
+		var host = doc.host;
 		if (host == null) return;
 		var ownSite = SiteKey.ofUrl(ps.currentUrl);
 		var frames:Array<IframeInfo> = [];
 		var sigBuf = new StringBuf();
-		for (i in 0...list.length) {
-			var el = list.item(i);
-			if (el == null) continue;
+		for (el in ps.cachedIframes) {
 			var rawSrc = el.getAttribute("src");
 			if (rawSrc == null || rawSrc.trim() == "") continue;
 			var abs = CssUrl.resolve(ps.currentUrl, rawSrc.trim());

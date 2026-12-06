@@ -41,6 +41,7 @@ class Computed extends Declaration {
 
 class Inline extends Declaration {
 	public var cachedAttr:Null<String> = null;
+	public var cachedAttrNode:Null<helder.engine.dom.Attr> = null;
 	public var cachedDecls:Null<Dynamic> = null;
 	public var hasCached = false;
 }
@@ -256,8 +257,16 @@ class Styles {
 			length: CssInlineStyle.length,
 			item: CssInlineStyle.item
 		};
-		inline function syncInline(d:Inline):Array<helder.engine.css.CssInlineStyle.Declaration> {
+		inline function readStyleAttr(d:Inline):Null<String> {
+			var a = d.cachedAttrNode;
+			if (a != null && a.ownerElement == d.el) return @:privateAccess a.data;
+			d.cachedAttrNode = null;
 			var raw = d.el.getAttribute("style");
+			if (raw != null) d.cachedAttrNode = @:privateAccess d.el.byName("style");
+			return raw;
+		}
+		inline function syncInline(d:Inline):Array<helder.engine.css.CssInlineStyle.Declaration> {
+			var raw = readStyleAttr(d);
 			if (d.hasCached && raw == d.cachedAttr) return cast d.cachedDecls;
 			var ds = (raw == null || raw == "") ? [] : CssInlineStyle.parseList(raw);
 			d.cachedAttr = raw;
@@ -312,7 +321,13 @@ class Styles {
 			d.cachedAttr = ser;
 			d.cachedDecls = ds;
 			d.hasCached = true;
-			d.el.setAttribute("style", ser);
+			var a = d.cachedAttrNode;
+			if (a != null && a.ownerElement == d.el) {
+				@:privateAccess d.el.changeAttr(a, ser);
+			} else {
+				d.el.setAttribute("style", ser);
+				d.cachedAttrNode = @:privateAccess d.el.byName("style");
+			}
 		}
 		inlineBlock = {
 			get: (d, p) -> {
@@ -326,7 +341,7 @@ class Styles {
 				return CssInlineStyle.getFrom(syncInline(d), p);
 			},
 			getHot: (d, p) -> {
-				var raw = d.el.getAttribute("style");
+				var raw = readStyleAttr(d);
 				if (raw == null || raw == "") {
 					d.cachedAttr = raw;
 					d.cachedDecls = null;
@@ -369,7 +384,12 @@ class Styles {
 					return;
 				}
 				var fastVal:Null<String> = null;
-				if (p == "display") {
+				var checkLogical = false;
+				if (p == "transform") {
+					fastVal = fastTransform(v);
+				} else if (p == "opacity") {
+					if (v == "0" || v == "1" || scanCanonNum(v, 0, v.length) == v.length) fastVal = v;
+				} else if (p == "display") {
 					switch v {
 						case "none" | "block" | "inline" | "inline-block" | "flex" | "inline-flex" | "grid" | "inline-grid" | "contents" | "table" | "list-item" | "flow-root":
 							fastVal = v;
@@ -381,16 +401,30 @@ class Styles {
 							fastVal = v;
 						case _:
 					}
-				} else if (p == "opacity") {
-					if (v == "0" || v == "1") fastVal = v;
+				} else if (p == "width" || p == "height") {
+					if (v == "auto" || v == "0px" || (v.length > 0 && StringTools.fastCodeAt(v, 0) != "-".code && scanCanonLenPct(v, 0, v.length, true) == v.length)) {
+						fastVal = v;
+						checkLogical = true;
+					}
+				} else if (p == "top" || p == "left") {
+					if (v == "auto" || v == "0px" || scanCanonLenPct(v, 0, v.length, true) == v.length) {
+						fastVal = v;
+						checkLogical = true;
+					}
 				}
 				if (fastVal != null) {
 					var old:Null<helder.engine.css.CssInlineStyle.Declaration> = null;
+					var oldIdx = -1;
 					for (i in 0...ds.length) {
 						if (ds[i].name == p) {
 							old = ds[i];
+							oldIdx = i;
 							break;
 						}
+					}
+					if (checkLogical && old != null && oldIdx < ds.length - 1 && hasTrailingLogical(ds, oldIdx)) {
+						if (CssInlineStyle.setOn(ds, p, v, "")) writeInline(d, ds);
+						return;
 					}
 					if (old != null) {
 						if (old.value == fastVal && !old.important && old.pending == null) return;
@@ -1225,14 +1259,30 @@ class Styles {
 	// (hot inline style properties: direct native getter/setter without per-access guard closure or full-attribute reparse)
 	static function hotProperty(p:JsObject, attribute:String, name:String) {
 		var g = Builtins.native("get " + attribute, 0, (t, _, _) -> {
-			var d = self(t, Declaration);
-			if (Std.isOfType(d, Inline)) {
-				var ib = inlineBlock;
-				return ib != null ? ib.getHot(cast d, name) : block.get(d.el, name);
+			if (Std.isOfType(t, JsDom)) {
+				var target = (cast t : JsDom).target;
+				if (Std.isOfType(target, Inline)) {
+					var ib = inlineBlock;
+					return ib != null ? ib.getHot(cast target, name) : block.get((cast target : Inline).el, name);
+				}
 			}
+			var d = self(t, Declaration);
 			return get(d, name);
 		});
 		var s = Builtins.native("set " + attribute, 1, (t, a, _) -> {
+			if (Std.isOfType(t, JsDom)) {
+				var target = (cast t : JsDom).target;
+				if (Std.isOfType(target, Inline)) {
+					var ib = inlineBlock;
+					if (ib != null) {
+						var v0:Dynamic = a.length > 0 ? a[0] : null;
+						var sv:String = Std.isOfType(v0, String) ? (cast v0 : String) : (v0 == null ? "" : str(v0));
+						ib.setHot(cast target, name, sv);
+						if (Bind.reactions != null) Bind.reactions();
+						return undef();
+					}
+				}
+			}
 			try {
 				var d = writable(t);
 				var sv = text(arg(a, 0));
@@ -1250,6 +1300,202 @@ class Styles {
 			return undef();
 		});
 		p.setOwn(attribute, new Accessor(g, s), 0);
+	}
+
+	// ---- Zero-allocation canonical CSS value scanners for hot inline style writes ----
+
+	static function hasTrailingLogical(ds:Array<helder.engine.css.CssInlineStyle.Declaration>, fromIdx:Int):Bool {
+		for (k in (fromIdx + 1)...ds.length) {
+			var n = ds[k].name;
+			if (n == "inline-size" || n == "block-size" || n.indexOf("-inline") >= 0 || n.indexOf("-block") >= 0) return true;
+		}
+		return false;
+	}
+
+	static function scanCanonNum(s:String, i:Int, n:Int):Int {
+		if (i >= n) return -1;
+		var neg = false;
+		if (StringTools.fastCodeAt(s, i) == "-".code) {
+			neg = true;
+			i++;
+			if (i >= n) return -1;
+		}
+		var c = StringTools.fastCodeAt(s, i);
+		var sig = 0;
+		var intZero = false;
+		if (c == "0".code) {
+			i++;
+			intZero = true;
+			if (i < n) {
+				var nxt = StringTools.fastCodeAt(s, i);
+				if (nxt >= "0".code && nxt <= "9".code) return -1;
+			}
+		} else if (c >= "1".code && c <= "9".code) {
+			while (i < n) {
+				var d = StringTools.fastCodeAt(s, i);
+				if (d < "0".code || d > "9".code) break;
+				i++;
+				sig++;
+			}
+			if (sig > 6) return -1;
+		} else {
+			return -1;
+		}
+		if (i < n && StringTools.fastCodeAt(s, i) == ".".code) {
+			i++;
+			var fStart = i;
+			var lastNonZero = -1;
+			while (i < n) {
+				var d = StringTools.fastCodeAt(s, i);
+				if (d < "0".code || d > "9".code) break;
+				if (d != "0".code) {
+					lastNonZero = i;
+					sig++;
+				} else if (sig > 0) {
+					sig++;
+				}
+				i++;
+			}
+			if (i == fStart || lastNonZero != i - 1 || sig > 6) return -1;
+		} else if (intZero && neg) {
+			return -1;
+		}
+		return i;
+	}
+
+	static function scanCanonLenPct(s:String, i:Int, n:Int, allowPct:Bool):Int {
+		var j = scanCanonNum(s, i, n);
+		if (j < 0) return -1;
+		if (j + 2 <= n && StringTools.fastCodeAt(s, j) == "p".code && StringTools.fastCodeAt(s, j + 1) == "x".code) return j + 2;
+		if (allowPct && j < n && StringTools.fastCodeAt(s, j) == "%".code) return j + 1;
+		return -1;
+	}
+
+	static function scanCanonAngle(s:String, i:Int, n:Int):Int {
+		var j = scanCanonNum(s, i, n);
+		if (j < 0) return -1;
+		if (j + 3 <= n) {
+			var c0 = StringTools.fastCodeAt(s, j);
+			var c1 = StringTools.fastCodeAt(s, j + 1);
+			var c2 = StringTools.fastCodeAt(s, j + 2);
+			if (c0 == "d".code && c1 == "e".code && c2 == "g".code) return j + 3;
+			if (c0 == "r".code && c1 == "a".code && c2 == "d".code) return j + 3;
+			if (j + 4 <= n && c0 == "t".code && c1 == "u".code && c2 == "r".code && StringTools.fastCodeAt(s, j + 3) == "n".code) return j + 4;
+		}
+		return -1;
+	}
+
+	static inline function scanCommaSpace(s:String, i:Int, n:Int):Int {
+		return (i + 2 <= n && StringTools.fastCodeAt(s, i) == ",".code && StringTools.fastCodeAt(s, i + 1) == " ".code) ? i + 2 : -1;
+	}
+
+	static function matchLiteralAt(s:String, pos:Int, lit:String):Bool {
+		var m = lit.length;
+		if (pos + m > s.length) return false;
+		for (k in 0...m) {
+			if (StringTools.fastCodeAt(s, pos + k) != StringTools.fastCodeAt(lit, k)) return false;
+		}
+		return true;
+	}
+
+	static function fastTransform(v:String):Null<String> {
+		if (v == "none") return v;
+		var i = 0;
+		var n = v.length;
+		if (n < 8) return null;
+		var hadUpper = false;
+		while (true) {
+			var fnStart = i;
+			while (i < n) {
+				var c = StringTools.fastCodeAt(v, i);
+				if (c == "(".code) break;
+				if (!((c >= "a".code && c <= "z".code) || (c >= "A".code && c <= "Z".code) || (c >= "0".code && c <= "9".code))) return null;
+				i++;
+			}
+			if (i >= n || i == fnStart) return null;
+			var fnLen = i - fnStart;
+			i++; // skip '('
+			if (fnLen == 11 && matchLiteralAt(v, fnStart, "translate3d")) {
+				i = scanCanonLenPct(v, i, n, true);
+				if (i < 0) return null;
+				i = scanCommaSpace(v, i, n);
+				if (i < 0) return null;
+				i = scanCanonLenPct(v, i, n, true);
+				if (i < 0) return null;
+				i = scanCommaSpace(v, i, n);
+				if (i < 0) return null;
+				i = scanCanonLenPct(v, i, n, false);
+				if (i < 0) return null;
+			} else if (fnLen == 10 && matchLiteralAt(v, fnStart, "translate")) {
+				var axis = StringTools.fastCodeAt(v, fnStart + 9);
+				if (axis == "x".code || axis == "y".code) {
+					i = scanCanonLenPct(v, i, n, true);
+					if (i < 0) return null;
+				} else if (axis == "X".code || axis == "Y".code) {
+					hadUpper = true;
+					i = scanCanonLenPct(v, i, n, true);
+					if (i < 0) return null;
+				} else if (axis == "z".code || axis == "Z".code) {
+					if (axis == "Z".code) hadUpper = true;
+					i = scanCanonLenPct(v, i, n, false);
+					if (i < 0) return null;
+				} else {
+					return null;
+				}
+			} else if (fnLen == 9 && matchLiteralAt(v, fnStart, "translate")) {
+				i = scanCanonLenPct(v, i, n, true);
+				if (i < 0) return null;
+				if (i < n && StringTools.fastCodeAt(v, i) == ",".code) {
+					i = scanCommaSpace(v, i, n);
+					if (i < 0) return null;
+					i = scanCanonLenPct(v, i, n, true);
+					if (i < 0) return null;
+				}
+			} else if (fnLen == 6 && matchLiteralAt(v, fnStart, "scale")) {
+				var axis = StringTools.fastCodeAt(v, fnStart + 5);
+				if (axis == "x".code || axis == "y".code) {
+					i = scanCanonNum(v, i, n);
+					if (i < 0) return null;
+				} else if (axis == "X".code || axis == "Y".code) {
+					hadUpper = true;
+					i = scanCanonNum(v, i, n);
+					if (i < 0) return null;
+				} else {
+					return null;
+				}
+			} else if (fnLen == 5 && matchLiteralAt(v, fnStart, "scale")) {
+				i = scanCanonNum(v, i, n);
+				if (i < 0) return null;
+				if (i < n && StringTools.fastCodeAt(v, i) == ",".code) {
+					i = scanCommaSpace(v, i, n);
+					if (i < 0) return null;
+					i = scanCanonNum(v, i, n);
+					if (i < 0) return null;
+				}
+			} else if (fnLen == 6 && matchLiteralAt(v, fnStart, "rotate")) {
+				i = scanCanonAngle(v, i, n);
+				if (i < 0) return null;
+			} else if (fnLen == 6 && matchLiteralAt(v, fnStart, "matrix")) {
+				for (argIdx in 0...6) {
+					if (argIdx > 0) {
+						i = scanCommaSpace(v, i, n);
+						if (i < 0) return null;
+					}
+					i = scanCanonNum(v, i, n);
+					if (i < 0) return null;
+				}
+			} else {
+				return null;
+			}
+			if (i >= n || StringTools.fastCodeAt(v, i) != ")".code) return null;
+			i++;
+			if (i == n) return hadUpper ? v.toLowerCase() : v;
+			if (StringTools.fastCodeAt(v, i) == " ".code && i + 1 < n) {
+				i++;
+				continue;
+			}
+			return null;
+		}
 	}
 
 	// (a property's attribute: its value read, set as setProperty sets it)

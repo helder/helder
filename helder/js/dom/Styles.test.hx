@@ -314,5 +314,110 @@ function tests() {
 			Dom.document.host = null;
 			Dom.document.url = prevUrl;
 		});
+
+		test("Hot inline style fast paths match CSSOM serialization and reject invalid values", () -> {
+			initCssOm();
+			var res:String = Eval.script("
+				(function() {
+					var el = document.createElement('div');
+					var ref = document.createElement('div');
+
+					// Valid canonical transforms: must match setProperty/CssInlineStyle 1:1
+					var validTransforms = [
+						'none',
+						'translate(10px)',
+						'translate(10px, -20.5%)',
+						'translateX(12px)',
+						'translateY(-50%)',
+						'translateZ(8px)',
+						'translate3d(10px, 0px, 0px)',
+						'translate3d(50%, -12.5px, 4px)',
+						'scale(1.5)',
+						'scale(2, 0.5)',
+						'scaleX(-1)',
+						'scaleY(0.25)',
+						'rotate(45deg)',
+						'rotate(-1.5rad)',
+						'rotate(0.5turn)',
+						'matrix(1, 0, 0, 1, 10, -20)',
+						'translate3d(10px, 0px, 0px) scale(1.25) rotate(15deg)'
+					];
+					for (var i = 0; i < validTransforms.length; i++) {
+						var v = validTransforms[i];
+						el.style.transform = v;
+						ref.setAttribute('style', 'transform: ' + v);
+						if (el.style.transform !== ref.style.transform) return 'tf-val:' + v + ' => ' + el.style.transform + ' vs ' + ref.style.transform;
+						if (el.getAttribute('style') !== 'transform: ' + ref.style.transform + ';') return 'tf-attr:' + v + ' => ' + el.getAttribute('style');
+						if (el.style.cssText !== 'transform: ' + ref.style.transform + ';') return 'tf-css:' + v + ' => ' + el.style.cssText;
+					}
+
+					// Invalid transforms: must be rejected (leave previous value intact)
+					el.style.transform = 'translateX(10px)';
+					var badTransforms = [
+						'translate3d(10px, 0px, 50%)',
+						'translateZ(50%)',
+						'translateX(10px, 20px)',
+						'scale(1, 2, 3)',
+						'rotate(10px)',
+						'matrix(1, 0, 0, 1, 10)',
+						'bogus(10px)',
+						'translateX(10px) !important',
+						'translateX(10px); color: red'
+					];
+					for (var i = 0; i < badTransforms.length; i++) {
+						el.style.transform = badTransforms[i];
+						if (el.style.transform !== 'translatex(10px)') return 'tf-bad:' + badTransforms[i] + ' => ' + el.style.transform;
+					}
+
+					// Non-canonical valid transforms: must still canonicalize cleanly via fallback
+					el.style.transform = 'rotate(0)';
+					if (el.style.transform !== 'rotate(0deg)') return 'tf-rot0:' + el.style.transform;
+					el.style.transform = 'translateX( 10.0px )';
+					if (el.style.transform !== 'translatex(10px)') return 'tf-canon:' + el.style.transform;
+
+					// Opacity fast path + invalid rejection
+					el.style.cssText = '';
+					var validOpacities = ['0', '1', '0.5', '0.25', '0.125', '2', '-0.5'];
+					for (var i = 0; i < validOpacities.length; i++) {
+						var ov = validOpacities[i];
+						el.style.opacity = ov;
+						if (el.style.opacity !== ov) return 'op-val:' + ov + ' => ' + el.style.opacity;
+						if (el.getAttribute('style') !== 'opacity: ' + ov + ';') return 'op-attr:' + ov;
+					}
+					el.style.opacity = '0.5';
+					el.style.opacity = 'not-a-number';
+					if (el.style.opacity !== '0.5') return 'op-bad:' + el.style.opacity;
+					el.style.opacity = '0.5px';
+					if (el.style.opacity !== '0.5') return 'op-unit:' + el.style.opacity;
+
+					// width/height/top/left fast path + negative rejection on width/height
+					el.style.cssText = '';
+					el.style.width = '120px';
+					el.style.height = '50%';
+					el.style.top = '-12.5px';
+					el.style.left = 'auto';
+					if (el.style.width !== '120px' || el.style.height !== '50%' || el.style.top !== '-12.5px' || el.style.left !== 'auto') return 'box-vals';
+					el.style.width = '-10px';
+					el.style.height = '-5%';
+					if (el.style.width !== '120px' || el.style.height !== '50%') return 'box-neg:' + el.style.width + ',' + el.style.height;
+
+					// External setAttribute / removeAttribute coherence with cachedAttrNode
+					el.setAttribute('style', 'transform: scale(2);');
+					if (el.style.transform !== 'scale(2)') return 'ext-set:' + el.style.transform;
+					el.removeAttribute('style');
+					if (el.style.transform !== '') return 'ext-rem:' + el.style.transform;
+					el.style.transform = 'translateY(8px)';
+					if (el.getAttribute('style') !== 'transform: translatey(8px);') return 'post-rem:' + el.getAttribute('style');
+
+					// Logical property conflict ordering preserved on width update
+					el.style.cssText = 'width: 10px; inline-size: 20px;';
+					el.style.width = '30px';
+					if (el.style.cssText !== 'inline-size: 20px; width: 30px;') return 'logical-order:' + el.style.cssText;
+
+					return 'ok';
+				})()
+			");
+			equals(res, "ok");
+		});
 	});
 }
