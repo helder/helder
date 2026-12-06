@@ -11,7 +11,7 @@
 // compiler, typescript: a WebAssembly.Module, its bytes, a Response or a
 // promise of one; bundle: the sources' bytes (build.mjs's sources.bundle);
 // transport: typescript/wasm's module ({WasmTransport, instantiateWasm}).
-import { Exit, Vfs, Wasi } from './vfs.mjs';
+import { Exit, Vfs, Wasi, unsigned } from './vfs.mjs';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -100,12 +100,12 @@ export class Toolchain {
 		let tsLast = new Uint8Array(0);
 		const mem = () => new Uint8Array(wasi.memory.buffer);
 		const imports = wasi.imports();
-		imports.helder_compiler = {
+		imports.helder_compiler = unsigned({
 			register: (f) => (self.requestFn = f),
 			take: (p) => mem().set(self.pending, p),
 			reply: (p, n) => (self.answer = decoder.decode(mem().slice(p, p + n))),
-		};
-		imports.helder_tsgo = {
+		});
+		imports.helder_tsgo = unsigned({
 			open: () => (self.tsgo ? 0 : 1),
 			request: (mp, mn, pp, pn) => {
 				const method = decoder.decode(mem().slice(mp, mp + mn));
@@ -121,7 +121,7 @@ export class Toolchain {
 				}
 			},
 			take: (p) => mem().set(tsLast, p),
-		};
+		});
 		// (what the compiler links but never calls here: helder.core.async's loop)
 		for (const i of WebAssembly.Module.imports(module))
 			if (i.kind === 'function' && !imports[i.module]?.[i.name]) (imports[i.module] ??= {})[i.name] = () => {

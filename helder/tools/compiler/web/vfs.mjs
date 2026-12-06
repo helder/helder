@@ -237,6 +237,12 @@ const DIRECTORY = 3, REGULAR_FILE = 4;
 // and stderr to out(fd, bytes), the clocks, random bytes, poll_oneoff's
 // clocks (a worker may block: it waits). What a compiler does not reach
 // (sockets, processes) fails with ENOSYS.
+// (a wasm32 import's i32 arguments come signed: a pointer past 2 GB, where
+// the resident compiler's heap reaches, came negative and Uint8Array.set
+// threw. WASI's and helder's imports take no signed i32)
+export const unsigned = (fns) =>
+	Object.fromEntries(Object.entries(fns).map(([k, f]) => [k, (...a) => f(...a.map((x) => (typeof x === 'number' ? x >>> 0 : x)))]));
+
 export class Wasi {
 	constructor(vfs, { args = [], env = {}, out = () => {} } = {}) {
 		this.vfs = vfs;
@@ -316,13 +322,13 @@ export class Wasi {
 	imports() {
 		const w = this;
 		return {
-			wasi_snapshot_preview1: {
+			wasi_snapshot_preview1: unsigned({
 				args_sizes_get: (n, size) => w.sizes(w.args, n, size),
 				args_get: (p, buf) => w.strings(w.args, p, buf),
 				environ_sizes_get: (n, size) => w.sizes(w.env, n, size),
 				environ_get: (p, buf) => w.strings(w.env, p, buf),
 				clock_time_get: (id, _precision, at) => {
-					if (id < 0 || id > 3) return EINVAL;
+					if (id > 3) return EINVAL;
 					w.u64(at, Math.floor(w.now(id)));
 					return ESUCCESS;
 				},
@@ -489,7 +495,7 @@ export class Wasi {
 				sock_recv: () => ENOSYS,
 				sock_send: () => ENOSYS,
 				sock_shutdown: () => ENOSYS,
-			},
+			}),
 		};
 	}
 
