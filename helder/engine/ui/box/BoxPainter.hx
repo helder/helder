@@ -61,6 +61,8 @@ class BoxPainter {
 	// (inline SVG mutation/restyle epoch when watched by a live DocumentView; -1: unwatched, inline SVGs not cached in ClipMask)
 	public var svgEpoch = -1;
 	public var svgEpochs:Null<haxe.ds.ObjectMap<helder.engine.dom.Element, Int>> = null;
+	// (an element's style as styled now, an inline SVG's shapes': what ClipMask tells their drawing by)
+	public var styleOf:Null<helder.engine.dom.Element->Null<BoxStyle>> = null;
 	// (each state's scroller: itself or its nearest ancestor that is one, 0 none)
 	final owners:Array<Int> = [];
 	// (each state's offset from its scrollers, x and y: culling where things are drawn)
@@ -247,6 +249,7 @@ class BoxPainter {
 		p.to = to;
 		p.svgEpoch = svgEpoch;
 		p.svgEpochs = svgEpochs;
+		p.styleOf = styleOf;
 		return p;
 	}
 

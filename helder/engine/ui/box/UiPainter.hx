@@ -125,6 +125,9 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 
 	// (what the last drew the old, what is drawn now new)
 	function turnOver() {
+		var kept = 0;
+		for (m in coverages) if (++m.age <= MASK_TTL) coverages[kept++] = m;
+		coverages.resize(kept);
 		var pg = oldParagraphs;
 		oldParagraphs = paragraphs;
 		paragraphs = pg;
@@ -174,13 +177,36 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 	// the image a box's context was drawn as, from the same; null: to draw
 	public function maskedAs(b:Box, now:MaskedImage):Null<Bitmap> {
 		var k = maskeds.get(b) ?? oldMaskeds.get(b);
-		if (k == null || !k.same(now)) return null;
+		if (k == null) {
+			// (its box made again, with the tree: the old one's)
+			var was:Null<Box> = null;
+			for (o => m in oldMaskeds) if (m.same(now)) {
+				was = o;
+				k = m;
+				break;
+			}
+			if (was != null) oldMaskeds.remove(was);
+		} else if (!k.same(now)) return null;
+		if (k == null) return null;
 		maskeds.set(b, k);
 		return k.image;
 	}
 
 	public function keepMasked(b:Box, now:MaskedImage)
 		maskeds.set(b, now);
+
+	// (the masks' coverages, kept apart from what they cover, which may change each frame: as long as the contexts')
+	final coverages:Array<MaskedImage> = [];
+
+	// a mask's coverage, drawn from the same before or now
+	public function coverageAs(now:MaskedImage, draw:() -> haxe.io.Bytes):haxe.io.Bytes {
+		for (m in coverages) if (m.same(now)) {
+			m.age = 0;
+			return m.coverage;
+		}
+		coverages.push(now);
+		return now.coverage = draw();
+	}
 
 	// whether clip cuts to the shape itself, not its bounds: a rectangle, its corners circular
 	public function clipsTo(s:ClipShape):Bool {

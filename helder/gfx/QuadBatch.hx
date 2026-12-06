@@ -86,6 +86,14 @@ class QuadBatch {
 		bytes = b;
 	}
 
+	// whether b holds the same quads in the same runs (natively: elsewhere never told)
+	public function same(b:QuadBatch):Bool {
+		if (count != b.count || runs.length != b.runs.length) return false;
+		for (i in 0...runs.length)
+			if (runs[i] != b.runs[i]) return false;
+		return equal(bytes, b.bytes, 0, count * quadBytes());
+	}
+
 	// the quads into the vertex buffer (false: none), the index buffer made for them
 	public function upload(device:Device):Bool {
 		if (count == 0) return false;

@@ -173,6 +173,47 @@ function tests() {
 			equals(afterSvgB[0] == first[0], true);
 			equals(afterSvgB[1] != first[1], true);
 		});
+		test("kept as a box tree made again paints the same; its coverage kept as what it covers changes", () -> {
+			var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9"/><use href="#s"/></svg>';
+			var sprite = '<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"><symbol id="s"><path id="d" d="M0 0h5v5z"/></symbol></svg>';
+			var v = DocumentView.html(Dom.parse('<!doctype html><style>body { margin: 0 } #a { height: 80px; mask: linear-gradient(black, #000a) } .t rect { fill: red } .u u { color: red }</style>'
+				+ '<body id=body><div id=a><p id=p>some <u><b id=b>text</b></u> $svg</p></div><div id=c></div>$sprite</body>'));
+			v.layout(100, 120);
+			v.watch();
+			var list = new DisplayList(), p = new UiPainter(list, 100, 120), el = id -> v.document.getElementById(id);
+			function paint():helder.core.Bitmap {
+				list.begin();
+				p.begin(list, 100, 120, 1, 0, 0, 100, 120);
+				v.paint(p, [0, 0, 100, 120]);
+				p.end();
+				return @:privateAccess p.oldMaskeds.get(v.boxesOf(el("a"))[0]).image;
+			}
+			// (the tree made again, and one thing more: whether the same image is drawn)
+			function kept(change:() -> Void):Bool {
+				var was = paint(), box = v.boxesOf(el("a"))[0];
+				change();
+				v.update();
+				@:privateAccess v.redone(DocumentView.TREE);
+				assert(v.boxesOf(el("a"))[0] != box, "its box made again");
+				return paint() == was;
+			}
+			equals(kept(() -> {}), true);
+			equals(kept(() -> el("c").innerHTML = "<p>more</p>"), true);
+			var cover = @:privateAccess p.coverages[0].coverage;
+			equals(kept(() -> el("b").textContent = "word"), false);
+			equals(kept(() -> el("b").setAttribute("style", "color: blue")), false);
+			equals(kept(() -> el("b").parentElement.setAttribute("style", "text-decoration-color: green")), false);
+			equals(kept(() -> el("p").setAttribute("style", "padding-left: 3px")), false);
+			equals(kept(() -> el("d").setAttribute("d", "M0 0h9v5z")), false);
+			equals(kept(() -> el("d").setAttribute("style", "fill: green")), false);
+			equals(kept(() -> {}), true);
+			equals(kept(() -> {
+				el("body").setAttribute("class", "t");
+				el("c").setAttribute("style", "display: none");
+			}), false);
+			equals(@:privateAccess [p.coverages.length == 1, p.coverages[0].coverage == cover], [true, true]);
+			equals(kept(() -> el("a").setAttribute("style", "mask: linear-gradient(#000a, black)")), false);
+		});
 		test("rounded clip-path wholly inside overflow border-radius stays on GPU clip", () -> {
 			both("overflow: hidden; border-radius: 6px; clip-path: inset(6px 4px round 6px)", [[2, 2], [20, 2], [2, 20], [20, 20], [38, 20]], "...b.");
 			var v = view("overflow: hidden; border-radius: 6px; clip-path: inset(6px 4px round 6px)", "");

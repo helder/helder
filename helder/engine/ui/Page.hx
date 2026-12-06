@@ -749,6 +749,8 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	// (a composited layer met in its parent's: its opacity and transform now pushed as BoxPainter would have)
 	function lifted(l:Layer, lift:{state:Int, group:Null<Array<Float>>}, c:Canvas, w:helder.engine.ui.draw.Walk) {
 		var o = liftedOf, a = o.alphas[lift.state], m = o.matrices[lift.state], g = lift.group;
+		// (faded out: nothing of it drawn; the compositor's frame still has its scrollers)
+		if (a <= 0 && composing == null) return;
 		var grouped = a < 1, turned = m != null && !m.isIdentity();
 		if (grouped) {
 			// (its group no larger than its content where it is now: the view's is the whole window, a render target

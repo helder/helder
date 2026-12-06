@@ -39,7 +39,9 @@ import helder.engine.ui.draw.UiShader;
 // its quads are drawn into a render target of their bounds' size in a pass
 // of their own before the frame's, inner groups first, and that drawn in
 // their place as an image at its opacity, as CSS's opacity is: a faded box's
-// children not seen through each other nor its background through them.
+// children not seen through each other nor its background through them; one
+// with nothing in it no pass, one quad drawn in place, and one whose quads are
+// the last frame's (wherever it is now, at any opacity) its texture kept (closeGroup).
 // Transforms are each quad's, so they need no pass; a <Scene>'s passes come
 // before the frame's (beforePass: recorded into the display list a node
 // found the renderer through, so that a list kept still runs them). A
@@ -99,11 +101,21 @@ class Renderer implements TextureCanvas {
 	// whether pushGroup draws a group into a texture of its own: the caller
 	// records prepare's passes before the frame's (else its opacity is each quad's)
 	public var groups = false;
-	// (the groups open, closed this frame (inner first), and kept for the
-	// next frames; what pushOpacity and pushGroup pushed: 1 a group, 0 not)
+	// (the groups open, those to draw into before the frame (inner first,
+	// layers' tiles too), the textures of this frame's and the last's, drawn
+	// again as they are where a group's quads are the same, and those free to
+	// draw into; what pushOpacity and pushGroup pushed: 1 a group, 0 not)
 	final openGroups:Array<Group> = [];
 	final closedGroups:Array<Group> = [];
-	final groupPool:Array<Group> = [];
+	final retained:Array<Group> = [];
+	final spareGroups:Array<Group> = [];
+	// (the groups' textures drawn into so far)
+	public var grouped(default, null) = 0;
+	// (when each texture a group may draw from last changed, by its id: changes counts them)
+	final changed = new haxe.ds.IntMap<Int>();
+	var changes = 0;
+	// (a group's texture not drawn into for so many frames: freed)
+	static inline var SPARE_GROUP = 16;
 	final pushed:Array<Int> = [];
 	var groupPipeline:Null<Pipeline> = null;
 	var clearPipeline:Null<Pipeline> = null;
@@ -278,6 +290,7 @@ class Renderer implements TextureCanvas {
 		runTextures.push(null);
 		openGroups.resize(0);
 		closedGroups.resize(0);
+		recycle();
 		pushed.resize(0);
 		ox = oy = 0;
 		tx = ty = 0;
@@ -505,23 +518,7 @@ class Renderer implements TextureCanvas {
 			}
 			var at = dst.add(key), out = dst.bytes;
 			out.blit(at, src, o, STRIDE);
-			for (c in 0...3) {
-				var p = at + c * 16, X = out.getFloat(p + 8) - lx0, Y = out.getFloat(p + 12) - ly0;
-				out.setFloat(p, X / tw * 2 - 1);
-				out.setFloat(p + 4, 1 - Y / th * 2);
-				out.setFloat(p + 8, X);
-				out.setFloat(p + 12, Y);
-			}
-			for (j in 0...2) {
-				out.setFloat(at + 160 + j * 8, out.getFloat(at + 160 + j * 8) - lx0);
-				out.setFloat(at + 164 + j * 8, out.getFloat(at + 164 + j * 8) - ly0);
-				out.setFloat(at + 208 + j * 8, out.getFloat(at + 208 + j * 8) - lx0);
-				out.setFloat(at + 212 + j * 8, out.getFloat(at + 212 + j * 8) - ly0);
-			}
-			if (out.getFloat(at + 192) != -1e9) {
-				out.setFloat(at + 192, out.getFloat(at + 192) - lx0);
-				out.setFloat(at + 196, out.getFloat(at + 196) - ly0);
-			}
+			move(out, at, lx0, ly0, tw, th);
 		}
 		// (over the frame's background; in a group, over nothing)
 		var bg = batch == quads || batch == kept.batch ? background : Color.TRANSPARENT;
@@ -533,6 +530,10 @@ class Renderer implements TextureCanvas {
 			groupPipeline = device.createPipeline(d);
 		}
 		uploadAtlas();
+		// (the groups it shows first)
+		for (c in closedGroups)
+			before.push(enc -> render(enc, c, c.pass));
+		closedGroups.resize(0);
 		before.push(enc -> render(enc, g, g.pass));
 	}
 
@@ -716,16 +717,13 @@ class Renderer implements TextureCanvas {
 		return true;
 	}
 
-	// (a tile drawn or composed this frame, and the images and opacity
-	// groups it was drawn from: not freed while it is shown)
+	// (a tile drawn or composed this frame, and the images it was drawn from: not freed while it is shown)
 	function used(k:LayerTile) {
 		k.frame = frames;
 		for (id in k.images) {
 			var e = textures.get(id);
 			if (e != null) e.frame = frames;
 		}
-		for (g in k.groups)
-			g.frame = frames;
 	}
 
 	// (the tiles i0...i1, j0...j1 drawn where their layer is now, under the
@@ -773,7 +771,6 @@ class Renderer implements TextureCanvas {
 		k.content = l.content;
 		k.stamp = l.stamp;
 		k.images.resize(0);
-		k.groups.resize(0);
 		into = k;
 		k.whole = l.covers(x0 / s - t.rx, y0 / s - t.ry, (x0 + TILE) / s - t.rx, (y0 + TILE) / s - t.ry);
 		var sBatch = batch, sTextures = runTextures, sRun = run, sOx = ox, sOy = oy, sW = targetW, sH = targetH;
@@ -840,6 +837,7 @@ class Renderer implements TextureCanvas {
 		aligned = sAligned;
 		grid = sGrid;
 		closedGroups.push(g);
+		touch(g.texture);
 		rastered++;
 		return k;
 	}
@@ -928,6 +926,7 @@ class Renderer implements TextureCanvas {
 			FrameCounts.uploaded += g.batch.uploaded;
 		}
 		enc.endPass();
+		g.ready = true;
 	}
 
 	// --- the compositor's frame ---
@@ -1262,9 +1261,7 @@ class Renderer implements TextureCanvas {
 			if (t != blank) device.destroyTexture(t);
 			opened.remove(h);
 		}
-		// (a group's texture not drawn into for `age` frames: freed, made again if it is)
-		for (g in groupPool)
-			if (g.texture != null && frames - g.frame > age) g.free(device);
+		freeSpares(age);
 		stalePaths.resize(0);
 		for (p => e in paths)
 			if (frames - e.frame > age) stalePaths.push(p);
@@ -1283,8 +1280,10 @@ class Renderer implements TextureCanvas {
 	// (an image's texture or its place in a page given up)
 	function release(e:ImageEntry) {
 		if (e.external) return;
-		if (e.page < 0) device.destroyTexture(e.texture);
-		else pages[e.page].live--;
+		if (e.page < 0) {
+			changed.remove(e.texture.id());
+			device.destroyTexture(e.texture);
+		} else pages[e.page].live--;
 	}
 
 	// the image's texture, uploaded (premultiplied) when new or changed: an
@@ -1311,9 +1310,11 @@ class Renderer implements TextureCanvas {
 				e.texture = p.texture;
 				img.premultiplied(pre -> device.writeTexture(p.texture, pre, e.x, e.y, e.width, e.height));
 				img.uploaded();
-			} else
+			} else {
 				// (its pixels dropped after, where they can come back: Image.uploaded)
 				e.texture = helder.gfx.ImageTexture.create(device, img, {premultiply: true});
+				touch(e.texture);
+			}
 			textures.set(img.id, e);
 		} else {
 			var t = e.texture;
@@ -1322,6 +1323,7 @@ class Renderer implements TextureCanvas {
 			else if (e.page >= 0) img.premultiplied(pre -> device.writeTexture(t, pre, e.x, e.y, e.width, e.height));
 			else img.premultiplied(pre -> device.writeTexture(t, pre));
 			e.version = img.version;
+			touch(t);
 		}
 		return e;
 	}
@@ -1372,6 +1374,7 @@ class Renderer implements TextureCanvas {
 			var p = pages[k];
 			if (p.live == 0 && p.used) {
 				p.reset();
+				touch(p.texture);
 				if (p.allocate(e)) {
 					e.page = k;
 					return true;
@@ -1380,6 +1383,7 @@ class Renderer implements TextureCanvas {
 		}
 		if (pages.length >= PAGES) return false;
 		var p = new ImagePage(device.createTexture({width: PAGE, height: PAGE, format: RGBA8}));
+		touch(p.texture);
 		pages.push(p);
 		if (!p.allocate(e)) return false;
 		e.page = pages.length - 1;
@@ -1572,18 +1576,11 @@ class Renderer implements TextureCanvas {
 			pushOpacity(a);
 			return;
 		}
-		// (the tiles drawn this frame are closed groups too, not the pool's; the
-		// compositor's frame's its own, kept while it draws from them)
-		var pool = groupPool, k = openGroups.length + closedGroups.length;
-		while (k >= pool.length)
-			pool.push(new Group());
-		var g = pool[k];
-		g.open(device, gw, gh);
+		var g = spareGroups.pop() ?? new Group();
+		g.clear(Std.int(gw), Std.int(gh));
 		g.x = gx0;
 		g.y = gy0;
 		g.alpha = alpha * a;
-		g.frame = frames;
-		if (into != null) into.groups.push(g);
 		// (the state it is drawn in, given back at popOpacity)
 		g.outer = batch;
 		g.outerTextures = runTextures;
@@ -1600,9 +1597,9 @@ class Renderer implements TextureCanvas {
 		run = 0;
 		ox = gx0;
 		oy = gy0;
-		// (clip space: the whole texture's, the part drawn its top left)
-		targetW = g.textureWidth;
-		targetH = g.textureHeight;
+		// (its clip space its texture's: closeGroup's)
+		targetW = gw;
+		targetH = gh;
 		alpha = 1;
 	}
 
@@ -1619,7 +1616,8 @@ class Renderer implements TextureCanvas {
 		targetH = g.outerH;
 		g.outer = null;
 		g.outerTextures = null;
-		closedGroups.push(g);
+		g = closeGroup(g);
+		if (g == null) return;
 		// (its texture where it was, at its opacity: an image in the target's pixels, untransformed)
 		gpu.set(g.id, g.texture);
 		var sa = ma, sb = mb, sc = mc, sd = md, se = me, sf = mf, sk = mk, sflat = flat, salign = aligned, a = alpha;
@@ -1639,6 +1637,194 @@ class Renderer implements TextureCanvas {
 		flat = sflat;
 		aligned = salign;
 		alpha = a;
+	}
+
+	// (a group's quads done: the group whose texture shows them, to draw where
+	// g.x, g.y are at g.alpha; null: nothing more to draw. None of it seen:
+	// dropped; one quad: drawn in place at the group's opacity, as nothing
+	// is seen through another there; else its quads moved to their own
+	// bounds' origin, so that they are the same bytes wherever the group is,
+	// and the texture this frame or the last drew from them where nothing
+	// they read changed since; a texture drawn into is not drawn into again
+	// while it is retained)
+	function closeGroup(g:Group):Null<Group> {
+		var b = g.batch, n = b.count;
+		if (n == 0 || g.alpha < 0.5 / 255) return drop(g);
+		if (n == 1) {
+			inPlace(g);
+			return drop(g);
+		}
+		var x0 = Math.POSITIVE_INFINITY, y0 = x0, x1 = Math.NEGATIVE_INFINITY, y1 = x1, d = b.bytes;
+		for (i in 0...n) {
+			var o = i * STRIDE;
+			var ax = d.getFloat(o + 8), ay = d.getFloat(o + 12), bx = d.getFloat(o + 24), by = d.getFloat(o + 28), cx = d.getFloat(o + 40),
+				cy = d.getFloat(o + 44);
+			var dx = bx + cx - ax, dy = by + cy - ay;
+			var qx0 = Math.max(Math.min(Math.min(ax, bx), Math.min(cx, dx)), d.getFloat(o + 160) - 1);
+			var qy0 = Math.max(Math.min(Math.min(ay, by), Math.min(cy, dy)), d.getFloat(o + 164) - 1);
+			var qx1 = Math.min(Math.max(Math.max(ax, bx), Math.max(cx, dx)), d.getFloat(o + 168) + 1);
+			var qy1 = Math.min(Math.max(Math.max(ay, by), Math.max(cy, dy)), d.getFloat(o + 172) + 1);
+			if (qx1 <= qx0 || qy1 <= qy0) continue;
+			x0 = Math.min(x0, qx0);
+			y0 = Math.min(y0, qy0);
+			x1 = Math.max(x1, qx1);
+			y1 = Math.max(y1, qy1);
+		}
+		if (x1 <= x0 || y1 <= y0) return drop(g);
+		x0 = Math.max(0, Math.ffloor(x0));
+		y0 = Math.max(0, Math.ffloor(y0));
+		var w = Std.int(Math.min(g.width, Math.fceil(x1)) - x0), h = Std.int(Math.min(g.height, Math.fceil(y1)) - y0);
+		if (w <= 0 || h <= 0) return drop(g);
+		var most = device.maxTextureSize, tw = Group.room(w, most), th = Group.room(h, most);
+		for (i in 0...n) {
+			move(d, i * STRIDE, x0, y0, tw, th);
+			within(d, i * STRIDE, w, h);
+		}
+		g.x += x0;
+		g.y += y0;
+		g.width = w;
+		g.height = h;
+		g.generation = atlas.generation;
+		if (!g.live) for (r in retained)
+			if (same(r, g)) {
+				r.frame = frames;
+				r.x = g.x;
+				r.y = g.y;
+				r.alpha = g.alpha;
+				drop(g);
+				return r;
+			}
+		// (a spare texture of its size, its own kept for another group's; else a new one)
+		if (g.texture == null || g.textureWidth != tw || g.textureHeight != th) {
+			var from:Null<Group> = null;
+			for (k in spareGroups)
+				if (k.texture != null ? k.textureWidth == tw && k.textureHeight == th : from == null) from = k;
+			if (from == null) spareGroups.unshift(from = new Group());
+			g.swap(from);
+			if (g.texture == null) g.target(device, tw, th);
+		}
+		g.frame = frames;
+		g.ready = false;
+		if (g.live) outerLive();
+		touch(g.texture);
+		g.change = changes;
+		retained.push(g);
+		closedGroups.push(g);
+		grouped++;
+		return g;
+	}
+
+	function drop(g:Group):Null<Group> {
+		if (g.texture == null) g.frame = frames;
+		spareGroups.push(g);
+		return null;
+	}
+
+	// (whether r's texture shows g's quads)
+	function same(r:Group, g:Group):Bool {
+		if (r.live || r.width != g.width || r.height != g.height || r.generation != g.generation || r.textures.length != g.textures.length) return false;
+		for (i in 0...r.textures.length) {
+			var t = r.textures[i];
+			if (t != g.textures[i] || t != null && (changed.get(t.id()) ?? 0) > r.change) return false;
+		}
+		return r.batch.same(g.batch);
+	}
+
+	// (a group's one quad, at its opacity, within its bounds, in what it was opened in)
+	function inPlace(g:Group) {
+		var src = g.batch.bytes, mode = src.getFloat(144), a = g.alpha;
+		if (mode == 2) bind(g.textures[g.batch.runs[0]]);
+		if (g.live) outerLive();
+		var o = batch.add(run), b = batch.bytes, x0 = g.x - ox, y0 = g.y - oy, x1 = x0 + g.width, y1 = y0 + g.height;
+		b.blit(o, src, 0, STRIDE);
+		move(b, o, -x0, -y0, targetW, targetH);
+		// (a glyph's blend where its border is: as it is)
+		var last = mode == 1 ? 4 : 8;
+		for (i in 0...last)
+			b.setFloat(o + 80 + i * 4, b.getFloat(o + 80 + i * 4) * a);
+		if (cutting && batch == kept.batch) {
+			x0 = Math.max(x0, cutX0 - ox);
+			y0 = Math.max(y0, cutY0 - oy);
+			x1 = Math.min(x1, cutX1 - ox);
+			y1 = Math.min(y1, cutY1 - oy);
+		}
+		b.setFloat(o + 208, Math.max(b.getFloat(o + 208), x0));
+		b.setFloat(o + 212, Math.max(b.getFloat(o + 212), y0));
+		b.setFloat(o + 216, Math.min(b.getFloat(o + 216), x1));
+		b.setFloat(o + 220, Math.min(b.getFloat(o + 220), y1));
+	}
+
+	// (the instance at o moved by -dx, -dy, whole pixels, into a target of w x h)
+	static function move(b:Bytes, o:Int, dx:Float, dy:Float, w:Float, h:Float) {
+		for (c in 0...3) {
+			var p = o + c * 16, x = b.getFloat(p + 8) - dx, y = b.getFloat(p + 12) - dy;
+			b.setFloat(p, x / w * 2 - 1);
+			b.setFloat(p + 4, 1 - y / h * 2);
+			b.setFloat(p + 8, x);
+			b.setFloat(p + 12, y);
+		}
+		inline function shift(at:Int, d:Float) {
+			var v = b.getFloat(at);
+			if (Math.abs(v) < 1e8) b.setFloat(at, v - d);
+		}
+		// (its clip, its centre, its region)
+		for (k in 0...4) {
+			var at = o + (k < 2 ? 160 : 192) + k * 8;
+			shift(at, dx);
+			shift(at + 4, dy);
+		}
+		if (b.getFloat(o + 192) > -1e8) {
+			b.setFloat(o + 192, b.getFloat(o + 192) - dx);
+			b.setFloat(o + 196, b.getFloat(o + 196) - dy);
+		}
+	}
+
+	// (the instance at o's clip and region cut to a target of w x h, its
+	// pixels the same: where they lie past it, as a group scrolls under its
+	// window's clip, the same bytes; a rounded clip's only where its corners are past it)
+	static function within(b:Bytes, o:Int, w:Float, h:Float) {
+		inline function cut(at:Int) {
+			b.setFloat(at, Math.max(b.getFloat(at), 0));
+			b.setFloat(at + 4, Math.max(b.getFloat(at + 4), 0));
+			b.setFloat(at + 8, Math.min(b.getFloat(at + 8), w));
+			b.setFloat(at + 12, Math.min(b.getFloat(at + 12), h));
+		}
+		cut(o + 208);
+		var r = Math.max(Math.max(b.getFloat(o + 176), b.getFloat(o + 180)), Math.max(b.getFloat(o + 184), b.getFloat(o + 188)));
+		if (r > 0) {
+			var x0 = b.getFloat(o + 160), y0 = b.getFloat(o + 164), x1 = b.getFloat(o + 168), y1 = b.getFloat(o + 172);
+			if (x0 > 0 || y0 > 0 || x1 < w || y1 < h || (x0 + r > 0 || x1 - r < w) && (y0 + r > 0 || y1 - r < h)) return;
+			for (i in 0...4)
+				b.setFloat(o + 176 + i * 4, 0);
+		}
+		cut(o + 160);
+	}
+
+	inline function touch(t:Texture)
+		changed.set(t.id(), ++changes);
+
+	// (the group drawn into shows what changes without being told, a scene's or a video's texture: drawn anew each frame)
+	inline function outerLive()
+		if (openGroups.length > 0) openGroups[openGroups.length - 1].live = true;
+
+	// (the textures the last frame did not show, or never drew: free to draw into)
+	function recycle() {
+		var n = 0;
+		for (g in retained)
+			if (g.ready && g.frame >= frames - 1) retained[n++] = g else spareGroups.push(g);
+		retained.resize(n);
+		freeSpares(SPARE_GROUP);
+	}
+
+	function freeSpares(age:Int) {
+		var n = 0;
+		for (g in spareGroups)
+			if (frames - g.frame <= age) spareGroups[n++] = g else {
+				if (g.texture != null) changed.remove(g.texture.id());
+				g.free(device);
+				g.batch.dispose(device);
+			}
+		spareGroups.resize(n);
 	}
 
 	// (the next quad's corners: each corner's, else radius; sides: each side's, else width; in device pixels)
@@ -2081,6 +2267,8 @@ class Renderer implements TextureCanvas {
 		}
 		if (mode == 2) {
 			var e = image < 0 ? null : textures.get(image);
+			// (neither an image of its own nor a group's or a tile's)
+			if (e == null ? image > -0x40000000 : e.external) outerLive();
 			if (e == null || e.page < 0) {
 				bind(e == null ? gpu.get(image) : e.texture);
 				w0 = w1 = -1e9;
@@ -2217,6 +2405,12 @@ private class Group {
 	public var height = 0;
 	public var alpha = 1.0;
 	public var frame = 0;
+	// (an opacity group's: drawn into its texture, Renderer.changes and the
+	// atlas's generation then; whether it shows what changes untold)
+	public var ready = false;
+	public var change = 0;
+	public var generation = 0;
+	public var live = false;
 	public var outer:Null<QuadBatch> = null;
 	public var outerTextures:Null<Array<Null<Texture>>> = null;
 	public var outerRun = 0;
@@ -2233,13 +2427,43 @@ private class Group {
 		height = h;
 		if (texture == null || textureWidth < w || textureHeight < h || exact && (textureWidth != w || textureHeight != h)) {
 			free(device);
-			textureWidth = Std.int(Math.min(device.maxTextureSize, exact ? w : Math.ceil(w / 64) * 64));
-			textureHeight = Std.int(Math.min(device.maxTextureSize, exact ? h : Math.ceil(h / 64) * 64));
-			texture = device.createTexture({width: textureWidth, height: textureHeight, format: RGBA8, renderTarget: true});
+			var most = device.maxTextureSize;
+			target(device, exact ? w : Std.int(Math.min(most, Math.ceil(w / 64) * 64)), exact ? h : Std.int(Math.min(most, Math.ceil(h / 64) * 64)));
 		}
+		clear(w, h);
+	}
+
+	// (begun for a part of w x h, no texture yet)
+	public function clear(w:Int, h:Int) {
+		width = w;
+		height = h;
+		live = false;
 		batch.clear();
 		textures.resize(0);
 		textures.push(null);
+	}
+
+	public function target(device:Device, w:Int, h:Int) {
+		texture = device.createTexture({width: textureWidth = w, height: textureHeight = h, format: RGBA8, renderTarget: true});
+	}
+
+	// (an opacity group's texture's side for n pixels: in a few sizes, so that
+	// one growing or scrolling into view takes another's; not far past it, all of it cleared)
+	public static function room(n:Int, most:Int):Int {
+		var step = n <= 512 ? 64 : n <= 1024 ? 128 : 256;
+		return Std.int(Math.min(most, Math.ceil(n / step) * step));
+	}
+
+	public function swap(g:Group) {
+		var t = texture, w = textureWidth, h = textureHeight, f = frame;
+		frame = g.frame;
+		g.frame = f;
+		texture = g.texture;
+		textureWidth = g.textureWidth;
+		textureHeight = g.textureHeight;
+		g.texture = t;
+		g.textureWidth = w;
+		g.textureHeight = h;
 	}
 
 	public function free(device:Device) {
@@ -2301,9 +2525,8 @@ private class LayerTile {
 	public var stamp = -1;
 	public var whole = false;
 	public var frame = 0;
-	// (the images, by id, and the opacity groups it was drawn from)
+	// (the images, by id, it was drawn from)
 	public final images:Array<Int> = [];
-	public final groups:Array<Group> = [];
 
 	public function new(i, j) {
 		this.i = i;

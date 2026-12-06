@@ -981,7 +981,7 @@ class DocumentView {
 		}
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
 		if (c.sheetsChanged || c.shadowChanged) svgEpoch++;
-		for (el in c.svgDirty) svgEpochs.set(el, (svgEpochs.get(el) ?? 0) + 1);
+		for (el in c.svgDirty) touched(el);
 		// (the document's sheets changed: try incremental sheet append first; fall back to full recascade)
 		var sheetMarked:Null<Array<Element>> = null;
 		if (c.sheetsChanged) {
@@ -1327,7 +1327,7 @@ class DocumentView {
 			if (level == NOTHING) continue;
 			if (el.namespaceURI == DocumentChanges.SVG) {
 				var r = DocumentChanges.svgRoot(el);
-				if (r != null) svgEpochs.set(r, (svgEpochs.get(r) ?? 0) + 1);
+				if (r != null) touched(r);
 			}
 			if (level == TREE) {
 				remade.push(el);
@@ -1360,6 +1360,9 @@ class DocumentView {
 		if (swaps.keys().hasNext()) fonts.inlines.restyled();
 		return redo;
 	}
+
+	inline function touched(svg:Element)
+		svgEpochs.set(svg, (svgEpochs.get(svg) ?? 0) + 1);
 
 	// (el's boxes composited (Box.COMPOSITED) or not: whether any changed)
 	function lift(el:Element, on:Bool):Bool {
@@ -1614,6 +1617,7 @@ class DocumentView {
 		var bp = new BoxPainter(fragments, order, images(), svg);
 		bp.svgEpoch = changes != null ? svgEpoch : -1;
 		bp.svgEpochs = changes != null ? svgEpochs : null;
+		bp.styleOf = styles == null ? null : styles.cached;
 		if (area != null) {
 			if (scope == 0) placedRuns.next();
 			bp.placedRuns = placedRuns;

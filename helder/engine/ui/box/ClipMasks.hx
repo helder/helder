@@ -3,6 +3,7 @@ package helder.engine.ui.box;
 import helder.core.Bitmap;
 import helder.engine.canvas.Painter;
 import helder.engine.canvas.Path;
+import helder.engine.canvas.ShapedRun;
 import helder.engine.ui.box.BoxStyle.BackgroundParts;
 
 // What paint and hit testing ask of clip-path and masks (ClipMask's, where
@@ -32,9 +33,12 @@ class MaskParts {
 	}
 }
 
-// A context drawn apart, and what it was drawn from
+// A context drawn apart, or a mask's coverage, and what it was drawn from:
+// numbers, and what it read, styles and glyphs by what they hold (a box
+// tree made again makes them again), the rest itself
 class MaskedImage {
 	public var image:Null<Bitmap> = null;
+	public var coverage:Null<haxe.io.Bytes> = null;
 	@:allow(helder.engine.ui.box.UiPainter) var age = 0;
 
 	final numbers:Array<Float>;
@@ -48,7 +52,18 @@ class MaskedImage {
 	public function same(o:MaskedImage):Bool {
 		if (numbers.length != o.numbers.length || refs.length != o.refs.length) return false;
 		for (k in 0...numbers.length) if (numbers[k] != o.numbers[k]) return false;
-		for (k in 0...refs.length) if (refs[k] != o.refs[k]) return false;
+		for (k in 0...refs.length) if (refs[k] != o.refs[k] && !alike(refs[k], o.refs[k])) return false;
+		return true;
+	}
+
+	static function alike(a:Null<{}>, b:Null<{}>):Bool {
+		if (a == null || b == null) return false;
+		var s = Std.downcast(a, BoxStyle), t = Std.downcast(b, BoxStyle);
+		if (s != null) return t != null && s.paintsAs(t);
+		var r = Std.downcast(a, ShapedRun), q = Std.downcast(b, ShapedRun);
+		if (r == null || q == null || r.face != q.face || r.size != q.size || r.scaleX != q.scaleX || r.skew != q.skew || r.bold != q.bold
+			|| r.palette != q.palette || r.text != q.text || r.count != q.count) return false;
+		for (i in 0...r.count) if (r.id(i) != q.id(i) || r.x(i) != q.x(i) || r.y(i) != q.y(i) || r.start(i) != q.start(i) || r.end(i) != q.end(i)) return false;
 		return true;
 	}
 }

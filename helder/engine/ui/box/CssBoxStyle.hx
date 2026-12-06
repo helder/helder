@@ -30,6 +30,12 @@ class CssBoxStyle extends ComputedBoxStyle {
 	override public function under(el:helder.engine.dom.Element):BoxStyle
 		return computed == null ? this : new CssBoxStyle(computed.under(el));
 
+	override public function paintsAs(o:BoxStyle):Bool {
+		if (this == o) return true;
+		var c = o.css;
+		return c != null && anonymous == o.anonymous && (c == computed || computed.impact(c) == helder.engine.css.CssProperties.CssImpact.None);
+	}
+
 	// (a style's: the cascade's, as it was made of one)
 	public static inline function of(s:BoxStyle):CssBoxStyle
 		return cast s;

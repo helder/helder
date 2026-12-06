@@ -19,7 +19,9 @@ import helder.engine.ui.Style;
 // not freed while only the compositor draws it. A node drawn into a
 // texture of its own, resized at random in frames whose walk runs again (a
 // node entering under motion): the compositor never shows an undrawn
-// texture of it
+// texture of it. Opacity groups' textures kept from frame to frame: moved or
+// faded, nothing drawn again; what they hold changed, drawn again; always
+// the pixels a renderer that kept nothing draws
 function tests() {
 	describe("Renderer", () -> {
 		// (natively: a headless device; a browser's needs WebGPU or WebGL2)
@@ -49,6 +51,125 @@ function tests() {
 			equals(device.textureBytes, both);
 			device.dispose();
 		});
+		test("opacity groups: moved or faded not drawn again, changed drawn again", () -> {
+			var f = new Frames(), img = new Image(8, 8, solid(255));
+			function at(x:Float, y:Float, a:Float, color:Int)
+				return f.draw(r -> {
+					r.pushClip(0, 0, 64, 48, 0);
+					r.pushGroup(a, x, y, 24, 24);
+					r.rect(x, y, 16, 16, 3, color, 1, 0xFF000000);
+					r.image(img, x + 8, y + 8, 12, 12, 0, 0, 1, 1, 0);
+					r.popOpacity();
+					r.popClip();
+				});
+			equals([at(4, 4, 0.5, 0xFFFF0000), at(9, 14, 0.5, 0xFFFF0000), at(9, 14, 0.25, 0xFFFF0000)], [1, 0, 0]);
+			equals([at(9, 14, 0.25, 0xFF0000FF), at(9, 14, 0.25, 0xFF0000FF)], [1, 0]);
+			// (its pixels written again into the texture the group read)
+			img.replace(new Image(8, 8, solid(40)));
+			equals([at(9, 14, 0.25, 0xFF0000FF), at(20, 14, 0.25, 0xFF0000FF)], [1, 0]);
+			// (cut by its clip: another picture)
+			equals(at(20, 40, 0.25, 0xFF0000FF), 1);
+			f.dispose();
+		});
+		test("opacity groups: none for nothing, nor for one quad, drawn in place within its bounds", () -> {
+			var f = new Frames();
+			equals(f.draw(r -> {
+				r.pushGroup(0.5, 0, 0, 64, 64);
+				r.rect(100, 0, 10, 10, 0, 0xFF000000, 0, 0);
+				r.popOpacity();
+				r.pushGroup(0, 0, 0, 64, 64);
+				r.rect(0, 0, 10, 10, 0, 0xFF000000, 0, 0);
+				r.rect(0, 0, 10, 10, 0, 0xFF000000, 0, 0);
+				r.popOpacity();
+				r.pushGroup(0.5, 20, 20, 10, 10);
+				r.rect(20, 20, 30, 10, 0, 0xFF000000, 0, 0);
+				r.popOpacity();
+			}), 0);
+			equals([for (x in [5, 19, 25, 29, 30, 45]) Math.round(f.red(x, 25) / 10)], [26, 26, 13, 13, 26, 26]);
+			equals(f.red(5, 5), 255);
+			f.dispose();
+		});
+		test("opacity groups kept draw what a renderer that kept nothing does", () -> {
+			var numbers = (c:Choices, n:Int) -> [for (_ in 0...n) c.draw(int(0, 40))];
+			property((c:Choices) -> {seed: [for (_ in 0...3) numbers(c, 8)], steps: [for (_ in 0...6) numbers(c, 4)]}, v -> {
+				var f = new Frames(), img = new Image(8, 8, solid(90)), seed = [for (s in v.seed) s.copy()];
+				for (k in v.steps) {
+					// (one of them changed, or where it is; the image at times)
+					seed[k[0] % 3][k[1] % 8] = k[2];
+					if (k[3] > 30) img.replace(new Image(8, 8, solid(k[3] * 6)));
+					f.draw(r -> picture(r, seed, img));
+				}
+				f.dispose();
+			}, {cases: 40});
+		});
 		#end
 	});
 }
+
+#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+private function solid(v:Int) {
+	var b = haxe.io.Bytes.alloc(8 * 8 * 4);
+	b.fill(0, b.length, v);
+	return b;
+}
+
+// (groups in groups, under a clip, a rounded one and a turn, each from its numbers: where, how faded, what it holds)
+private function picture(r:Renderer, seed:Array<Array<Int>>, img:Image) {
+	r.rect(0, 0, 64, 64, 0, 0xFFDDEEFF, 0, 0);
+	for (s in seed) {
+		var x = s[0] + 0.25 * (s[7] % 4), y = s[1] + 0.0, turned = s[6] > 30;
+		if (turned) r.pushTransform(0.9, 0.3, -0.3, 0.9, 8, -4);
+		r.pushClip(4, 4, 52, 50, s[5] % 3 * 8);
+		r.pushGroup(s[2] / 40, x - 6, y - 6, 40, 40);
+		if (s[3] > 4) r.rect(x, y, 20, 14, s[3] % 6, 0xFF2060C0, s[3] % 3, 0x80FF0000);
+		if (s[3] > 12) r.shadow(x + 2, y + 2, 10, 10, 2, 0xA0000000, 4);
+		r.pushGroup(s[4] / 40, x, y, 30, 30);
+		if (s[4] > 8) r.image(img, x + 6, y + 6, 12, 12, 0, 0, 1, 1, 2);
+		if (s[4] > 20) r.rect(x + 10, y + 9, 12, 12, 4, 0xC020A040, 0, 0);
+		r.popOpacity();
+		r.popOpacity();
+		r.popClip();
+		if (turned) r.popTransform();
+	}
+}
+
+// Frames of 64 x 64 drawn by one renderer, each checked against one that kept nothing
+private class Frames {
+	final device = Device.create(Surface.headless(64, 64));
+	final kept:Renderer;
+	final pixels = haxe.io.Bytes.alloc(64 * 64 * 4);
+
+	public function new() {
+		kept = new Renderer(device);
+		kept.groups = true;
+	}
+
+	// (how many groups' textures it drew into)
+	public function draw(paint:Renderer->Void):Int {
+		var fresh = new Renderer(device), expected = haxe.io.Bytes.alloc(pixels.length), before = kept.grouped;
+		fresh.groups = true;
+		frame(fresh, paint, expected);
+		frame(kept, paint, pixels);
+		assert(pixels.compare(expected) == 0, "the same pixels");
+		return kept.grouped - before;
+	}
+
+	public function red(x:Int, y:Int):Int
+		return pixels.get((y * 64 + x) * 4);
+
+	function frame(r:Renderer, paint:Renderer->Void, out:haxe.io.Bytes) {
+		var enc = device.beginFrame();
+		r.begin(64, 64);
+		paint(r);
+		r.prepare(enc);
+		enc.beginPass(({colors: [{load: Clear, clear: new Vec4(1, 1, 1, 1)}]} : PassDesc));
+		r.end(enc);
+		enc.endPass();
+		device.readPixels(out);
+		device.endFrame();
+	}
+
+	public function dispose()
+		device.dispose();
+}
+#end

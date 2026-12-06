@@ -8,6 +8,7 @@ import helder.engine.canvas.Painter;
 import helder.engine.canvas.Path;
 import helder.engine.css.CssClipMask;
 import helder.engine.css.CssTerm;
+import helder.engine.dom.Element;
 import helder.engine.ui.box.BoxStyle.BackgroundParts;
 import helder.engine.ui.box.ClipMasks;
 import helder.engine.ui.box.Len.Lens;
@@ -158,7 +159,11 @@ class ClipMask implements ClipMasks {
 			bp.part(st, from, to).paint(c);
 			c.restoreToCount(0);
 			image = c.snapshot();
-			if (masks != null) cover(image, coverage(bp, s, r, masks, x0, y0, w, h, k));
+			if (masks != null) {
+				var by = () -> coverage(bp, s, r, masks, x0, y0, w, h, k), refs:Array<Null<{}>> = [s];
+				urls(bp, masks.parts.images, refs);
+				cover(image, ui == null ? by() : ui.coverageAs(new MaskedImage([x0, y0, w, h, k, r[0], r[1], r[2], r[3]], refs), by));
+			}
 			if (drawn != null) {
 				drawn.image = image;
 				ui.keepMasked(root, drawn);
@@ -238,39 +243,104 @@ class ClipMask implements ClipMasks {
 			case _: t;
 		}
 
+	// (the images a list of them shows)
+	static function urls(bp:BoxPainter, list:Array<Array<CssTerm>>, refs:Array<Null<{}>>) @:privateAccess
+		for (i in list) switch i {
+			case [Url(u, _)]:
+				var b = bp.image(u);
+				refs.push(b != null ? b : bp.svg == null ? null : bp.svg(u));
+				// (its pixels come later: ImageDecodes)
+				refs.push(b != null && ImageDecodes.pending(b) ? PENDING : null);
+			case _:
+		}
+
+	// (an inline SVG by what it is drawn from, its tree as its epoch has it (DocumentView.svgEpochs) and its shapes'
+	// styles, and those of what it shows from elsewhere in the document, a sprite's symbol, another's gradient: not by
+	// what was read of them, read again with each box tree; but one with text, in fonts loaded since, or an image)
+	static function inlineSvg(bp:BoxPainter, b:Box, svg:Element, numbers:Array<Float>, refs:Array<Null<{}>>) {
+		var styleOf = bp.styleOf, own = styleOf == null, met:Array<Element> = [];
+		function walk(e:Element) {
+			if (own) return;
+			switch e.localName {
+				case "text" | "foreignObject" | "image": own = true;
+				case _: refs.push(styleOf(e));
+			}
+			for (name in REFERS) {
+				var v = e.getAttribute(name);
+				if (v == null) continue;
+				var at = v.indexOf("url("), link = StringTools.endsWith(name, "href");
+				if (at < 0 && !link) continue;
+				// (the element it names; none known: not told)
+				var from = v.indexOf("#", at < 0 ? 0 : at), to = at < 0 ? v.length : v.indexOf(")", at);
+				var id = StringTools.replace(StringTools.replace(v.substring(from + 1, to), '"', ""), "'", "");
+				var other = from < 0 || link && from > 0 ? null : e.ownerDocument.getElementById(id);
+				if (other == null) own = true else if (!svg.contains(other) && met.indexOf(other) < 0) {
+					met.push(other);
+					refs.push(other);
+					var root = DocumentChanges.svgRoot(other);
+					numbers.push(root == null || bp.svgEpochs == null ? 0 : bp.svgEpochs.get(root) ?? 0);
+					walk(other);
+				}
+			}
+			var c = e.firstElementChild;
+			while (c != null) {
+				walk(c);
+				c = c.nextElementSibling;
+			}
+		}
+		walk(svg);
+		refs.push(own ? b.svg : svg);
+		numbers.push(own ? bp.svgEpoch : b.svg == null ? -2 : -1);
+	}
+
+	static final REFERS = ["fill", "stroke", "clip-path", "mask", "filter", "style", "href", "xlink:href"];
+	static final PENDING = {};
+	// (a box that paints by more than its style, its size and its glyphs: an empty or collapsed cell, a marker outside)
+	static inline var OWN = Box.EMPTY | Box.COLLAPSED | Box.OUTSIDE;
+
 	// (what a context paints, to tell a repaint of the same; null: something that changes in place, a canvas's
 	// pixels, an unwatched inline SVG's styles)
 	static function signature(bp:BoxPainter, st:Int, from:Int, to:Int, numbers:Array<Float>):Null<MaskedImage> @:privateAccess {
 		var f = bp.f, order = bp.order, refs:Array<Null<{}>> = [];
-		function urls(list:Array<Array<CssTerm>>)
-			for (i in list) switch i {
-				case [Url(u, _)]:
-					var b = bp.image(u);
-					refs.push(b != null ? b : bp.svg == null ? null : bp.svg(u));
-				case _:
-			}
 		var root = f.box(order.layerFragment[st]), up:Null<Box> = root, masks = root.style.masks();
 		// (its ancestors' decorations are drawn on its text)
 		while (up != null) {
 			refs.push(up.style);
 			up = up.parent;
 		}
-		if (masks != null) urls(masks.parts.images);
-		var last = -1;
+		if (masks != null) urls(bp, masks.parts.images, refs);
+		var last = -1, around:Null<Box> = null;
 		for (k in from...to) {
 			var id = order.fragments[k], b = f.box(id), state = order.stateOf[k], step = order.steps[k];
 			for (v in [step, f.kind(id), order.xs[k], order.ys[k], f.width(id), f.height(id), state - st]) numbers.push(v);
-			refs.push(b);
+			// (not the box itself, which a tree made again makes again, but where it paints by what it alone knows: a
+			// table's grid, a ::first-line's)
+			var text = step == PaintOrder.TEXT;
+			refs.push(b.flags & OWN != 0 || b.style.part != 0 || b.style.inner == BoxStyle.TABLE || b.cellBorders != null || b == order.canvas
+				|| b.markerPseudo() || text && bp.lineOwner(id) != null ? b : null);
 			refs.push(b.style);
-			if (step == PaintOrder.TEXT) refs.push(f.glyphs(id));
-			if (b.style.background != null) urls(b.style.background.images);
+			numbers.push(f.start(id));
+			numbers.push(f.end(id));
+			if (text) {
+				refs.push(f.glyphs(id));
+				numbers.push(f.baseline(id));
+				numbers.push(bp.lineBaselineOf(id, order.ys[k]));
+				// (what decorates it)
+				if (b.parent != around) {
+					around = b.parent;
+					for (d in BoxPainter.decorating(b)) {
+						refs.push(d.style);
+						numbers.push(d.kind == Inline ? 1 : 0);
+					}
+				}
+			}
+			if (b.style.background != null) urls(bp, b.style.background.images, refs);
 			if (step == PaintOrder.REPLACED) {
 				var n = BoxTree.nodeOf(b);
 				if (b.content != null || n == null) return null;
 				if (b.flags & Box.INLINE_SVG != 0) {
 					if (bp.svgEpoch < 0) return null;
-					refs.push(b.svg);
-					numbers.push(bp.svgEpoch);
+					inlineSvg(bp, b, cast n, numbers, refs);
 					var se = bp.svgEpochs == null ? 0 : (bp.svgEpochs.get(cast n) ?? 0);
 					numbers.push(se);
 					numbers.push(b.style.text.colour);

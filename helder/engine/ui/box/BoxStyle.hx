@@ -41,6 +41,11 @@ class BoxStyle {
 	public function under(el:helder.engine.dom.Element):BoxStyle
 		return this;
 
+	// whether it paints as o does: made again by a restyle or a tree made again, its values the same
+	// (the cascade's alone compares them, CssBoxStyle)
+	public function paintsAs(o:BoxStyle):Bool
+		return this == o;
+
 	// (how far it paints past its box, BoxPainter.reach's: kept once known; NaN until then)
 	@:allow(helder.engine.ui.box) var reach = Math.NaN;
 
