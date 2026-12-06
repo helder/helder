@@ -281,6 +281,16 @@ class ContentProcess {
 			soft.steps = true;
 		}
 
+		#if helder.headless
+		// ContentProcess runs its own event loop without Headless.hx's virtual frame clock;
+		// keep Time.now synced to elapsed wall-clock seconds so Loop timers (rAF, setTimeout, heartbeat) fire.
+		var headlessStart = haxe.Timer.stamp();
+		helder.core.async.Time.now = 0.0;
+		Loop.current().check(() -> {
+			helder.core.async.Time.now = haxe.Timer.stamp() - headlessStart;
+			return !running;
+		});
+		#end
 		Async.run(_ -> mainLoop());
 	}
 
@@ -1709,7 +1719,7 @@ class ContentProcess {
 					var M = helder.js.eval.Modules;
 					var base = (referrer != null && referrer != "" && referrer != "<anonymous>") ? referrer : (M.defaultReferrer != null ? M.defaultReferrer() : null);
 					var url = M.resolve(helder.js.Seed.text(spec), base);
-					if (ps == null || ps.has(url) || @:privateAccess M.registry.exists(url)) {
+					if (ps == null || @:privateAccess M.registry.exists(url)) {
 						var m = M.load(url);
 						M.link(m);
 						var ev = M.evaluate(m);
@@ -1735,19 +1745,9 @@ class ContentProcess {
 					var impTask:Task<Void> = null;
 					impTask = Async.launch(_ -> {
 						try {
-							textAsync(ps, url, "Script", false);
+							if (!ps.has(url)) textAsync(ps, url, "Script", false);
 							if (impGen != ps.loadGen) return;
-							var b = ps.cache.get(url);
-							if (b != null) {
-								var specs:Array<String> = [];
-								extractModuleSpecifiers(b.toString(), specs);
-								var deps:Array<String> = [];
-								for (sp in specs) {
-									var dep = try M.resolve(sp, url) catch (_:Dynamic) null;
-									if (dep != null && !ps.has(dep) && (dep.startsWith("http://") || dep.startsWith("https://"))) deps.push(dep);
-								}
-								if (deps.length > 0) prefetchBatchAsync(ps, deps, "Script", impGen, false);
-							}
+							prefetchModuleUrlsAsync(ps, [url], impGen);
 							if (impGen != ps.loadGen) return;
 							var m = M.load(url);
 							M.link(m);
@@ -1919,6 +1919,7 @@ class ContentProcess {
 				if (!resolved.startsWith("http://") && !resolved.startsWith("https://") && !resolved.startsWith("file://")) continue;
 				if (seen.exists(resolved)) continue;
 				seen.set(resolved, true);
+				if (@:privateAccess helder.js.eval.Modules.registry.exists(resolved)) continue;
 				totalQueued++;
 				if (ps.has(resolved)) {
 					pendingUrls.push(resolved);
@@ -2003,6 +2004,7 @@ class ContentProcess {
 					if (!resolved.startsWith("http://") && !resolved.startsWith("https://") && !resolved.startsWith("file://")) continue;
 					if (seen.exists(resolved)) continue;
 					seen.set(resolved, true);
+					if (@:privateAccess helder.js.eval.Modules.registry.exists(resolved)) continue;
 					totalQueued++;
 					if (ps.has(resolved)) {
 						if (ps.cache.get(resolved) != null) pendingUrls.push(resolved);

@@ -674,7 +674,21 @@ class Headless {
 			Sys.exit(0);
 			return false;
 		}
+		paceExternalIo();
 		return true;
+	}
+
+	// When external async I/O or child processes are active (e.g. HTTP requests or
+	// multi-process browser tabs), pace virtual frames to wall-clock time so `--at N`
+	// gives real-time network fetches and hydration N real seconds instead of finishing
+	// 60*N virtual frames before network responses arrive. Pure offline apps stay unpaced.
+	function paceExternalIo() {
+		var main = helder.core.async.Driven.MainLoop.main;
+		if (main == null || !Std.isOfType(main, helder.core.async.Loop)) return;
+		var loop:helder.core.async.Loop = cast main;
+		if (loop.io.pending() <= 0 && loop.held <= 0) return;
+		var wait = frame / fps - (haxe.Timer.stamp() - serveStart);
+		if (wait > 0) Sys.sleep(Math.min(wait, 1 / fps));
 	}
 
 	// the run's end (its last frame, or the program closed its windows): what is left written, what was never reached said

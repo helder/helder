@@ -2,6 +2,7 @@ package helder.js.dom;
 
 import helder.engine.dom.AbortController;
 import helder.engine.dom.AbortSignal;
+import helder.engine.dom.AnimationEvent;
 import helder.engine.dom.CompositionEvent;
 import helder.engine.dom.CustomEvent;
 import helder.engine.dom.DOMException;
@@ -118,19 +119,6 @@ class DeviceMotionEvent extends Event {
 class DeviceOrientationEvent extends Event {
 	public function new(type:String, ?init:EventInit)
 		super(type, init);
-}
-
-class AnimationEvent extends Event {
-	public var animationName(default, null):String;
-	public var elapsedTime(default, null):Float;
-	public var pseudoElement(default, null):String;
-
-	public function new(type:String, ?init:EventInit, animationName = "", elapsedTime = 0.0, pseudoElement = "") {
-		super(type, init);
-		this.animationName = animationName;
-		this.elapsedTime = elapsedTime;
-		this.pseudoElement = pseudoElement;
-	}
 }
 
 class GamepadEvent extends Event {
@@ -464,9 +452,11 @@ class Events {
 			return made(new AnimationEvent(str(a[0]), {
 				bubbles: memberBool(d, "bubbles"),
 				cancelable: memberBool(d, "cancelable"),
-				composed: memberBool(d, "composed")
-			}, absent(member(d, "animationName")) ? "" : str(member(d, "animationName")), number(d, "elapsedTime"),
-				absent(member(d, "pseudoElement")) ? "" : str(member(d, "pseudoElement"))), nt, "AnimationEvent");
+				composed: memberBool(d, "composed"),
+				animationName: absent(member(d, "animationName")) ? "" : str(member(d, "animationName")),
+				elapsedTime: number(d, "elapsedTime"),
+				pseudoElement: absent(member(d, "pseudoElement")) ? "" : str(member(d, "pseudoElement"))
+			}), nt, "AnimationEvent");
 		});
 		attr(animEv, "animationName", t -> self(t, AnimationEvent).animationName);
 		attr(animEv, "elapsedTime", t -> self(t, AnimationEvent).elapsedTime);
