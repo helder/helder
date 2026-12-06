@@ -26,6 +26,24 @@ class WebpDecoder {
 		return ImageLimits.guard("WebpDecoder", () -> still(new ByteReader(webp), mem ?? ImageMemory.gc));
 	}
 
+	// whether a WebP file is a lossy VP8 still with no ALPH chunk (every decoded pixel has alpha 255)
+	public static function isOpaque(webp:Bytes):Bool {
+		var r = new ByteReader(webp);
+		if (!isWebp(r)) return false;
+		var p = 12, end = r.length, hasAlpha = false;
+		while (p + 8 <= end) {
+			var tag = r.string(p, 4), size = r.le32(p + 4), at = p + 8;
+			if (size < 0 || size > end - at) return false;
+			switch tag {
+				case "VP8 ": return !hasAlpha;
+				case "ALPH" | "VP8L" | "ANMF": return false;
+				case _:
+			}
+			p = at + size + (size & 1);
+		}
+		return false;
+	}
+
 	// (each chunk within the file, every size from it checked against
 	// ImageLimits before its allocation)
 	static function still(webp:ByteReader, mem:ImageMemory):{width:Int, height:Int, rgba:Bytes} {

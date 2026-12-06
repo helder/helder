@@ -409,12 +409,13 @@ class PaintOrder {
 	public inline function lifted(st:Int):Bool
 		return kinds[st] == LAYER && f.box(layerFragment[st]).flags & Box.COMPOSITED != 0;
 
-	// the bounds (x0, y0, x1, y1 into out) of what a composited layer's state paints, before its transform; false:
+	// the bounds (x0, y0, x1, y1 into out) of what a layer state paints, before its transform; false:
 	// unknown, something in it moved on its own (a transform, a scroll, a mover, another composited layer)
 	public function liftedBounds(st:Int, out:Array<Float>):Bool {
 		var r = contextOf(layerFragment[st]);
 		if (r < 0) return false;
-		for (s in st + 1...parents.length) {
+		var end = ctxState1[r];
+		for (s in st + 1...end) {
 			if (matrices[s] == null && !scroller[s] && kinds[s] != MOVER && !lifted(s)) continue;
 			var up = parents[s];
 			while (up > st) up = parents[up];

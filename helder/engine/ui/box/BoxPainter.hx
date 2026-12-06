@@ -328,6 +328,7 @@ class BoxPainter {
 
 	// (the painter's state made the step's: layers and clips left and entered)
 	final path:Array<Int> = [];
+	final layerBox:Array<Float> = [0, 0, 0, 0];
 
 	function enter(p:Painter, st:Int) {
 		var path = path;
@@ -353,7 +354,28 @@ class BoxPainter {
 					p.save();
 				case PaintOrder.LAYER:
 					var m = order.matrices[s];
-					if (order.alphas[s] < 1) p.saveLayer(order.alphas[s]) else p.save();
+					if (order.alphas[s] < 1) {
+						if (Std.isOfType(p, UiPainter) && order.liftedBounds(s, layerBox)) {
+							var x0 = layerBox[0], y0 = layerBox[1], x1 = layerBox[2], y1 = layerBox[3];
+							if (m != null) {
+								var bx0 = Math.POSITIVE_INFINITY, by0 = bx0, bx1 = Math.NEGATIVE_INFINITY, by1 = bx1;
+								for (c in 0...4) {
+									var cx = c & 1 == 0 ? x0 : x1, cy = c < 2 ? y0 : y1;
+									var px = m.a * cx + m.c * cy + m.e, py = m.b * cx + m.d * cy + m.f;
+									if (px < bx0) bx0 = px;
+									if (py < by0) by0 = py;
+									if (px > bx1) bx1 = px;
+									if (py > by1) by1 = py;
+								}
+								x0 = bx0;
+								y0 = by0;
+								x1 = bx1;
+								y1 = by1;
+							}
+							(cast p : UiPainter).saveLayerBounds(order.alphas[s], x0, y0, x1, y1);
+						} else
+							p.saveLayer(order.alphas[s]);
+					} else p.save();
 					if (m != null) p.transform(m.a, m.b, m.c, m.d, m.e, m.f);
 				case PaintOrder.MOVER:
 					// (a fixed or sticky box moved by its scroller's offset; held, the host draws its layer moved)

@@ -28,6 +28,14 @@ class PngDecoder {
 		return out;
 	}
 
+	// whether a PNG file's header has no alpha channel and no tRNS chunk (every decoded pixel has alpha 255)
+	public static function isOpaque(png:Bytes):Bool {
+		var info = Bytes.alloc(PngCore.INFO);
+		if (PngCore.info(ReadOnlySpan.ofBytes(png), Span.ofBytes(info)) != 0) return false;
+		var t = info.getInt32(PngCore.TYPE);
+		return (t == 0 || t == 2 || t == 3) && info.getInt32(PngCore.TRNS_LEN) == 0;
+	}
+
 	// (a gAMA chunk without sRGB or iCCP: the samples' light, sample ^ (1 / gamma), on an sRGB display, as
 	// Chromium shows it; a gamma of sRGB's about 1 / 2.2 left alone)
 	static function gamma(png:Bytes, out:Bytes) {

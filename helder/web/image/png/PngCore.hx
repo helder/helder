@@ -54,7 +54,7 @@ class PngCore {
 	static inline var PLTE_AT = 24;
 	static inline var PLTE_LEN = 28;
 	static inline var TRNS_AT = 32;
-	static inline var TRNS_LEN = 36;
+	public static inline var TRNS_LEN = 36;
 	public static inline var DETAIL = 40;
 	public static inline var INFO = 44;
 

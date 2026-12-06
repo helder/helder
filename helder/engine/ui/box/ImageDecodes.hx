@@ -38,7 +38,7 @@ class ImageDecodes {
 		return b.pixels.length == 0 && b.width > 0 && b.height > 0;
 
 	static function decode(bytes:Bytes):Null<Bitmap>
-		return try helder.web.image.Image.decode(bytes).toBitmap() catch (_:Dynamic) null;
+		return try helder.web.image.Image.decodeBitmap(bytes) catch (_:Dynamic) null;
 
 	#if (target.threaded && hxmc.target != "wasm32-wasi")
 	static var queue:Null<sys.thread.Deque<{bytes:Bytes, done:Null<Bitmap>->Void, loop:helder.core.async.Loop}>> = null;

@@ -55,6 +55,10 @@ class Image {
 	// draws into it again to know the GPU is done with what it showed before)
 	@:noCompletion public var drawn = 0;
 	var data:Null<Bytes>;
+	// (data is already premultiplied RGBA8, e.g. from Image.ofBitmap: uploaded directly, unpremultiplied lazily if pixels is read)
+	var dataPremultiplied = false;
+	// (every pixel's alpha is 255, e.g. JPEG, RGB/grey PNG without tRNS, lossy WebP without ALPH: premultiplied as-is)
+	var opaque = false;
 	#if (target.name == "hxmc")
 	// (pixels off the heap, premultiplied or not: a job's)
 	var held:Null<hxmc.Buffer> = null;
@@ -77,12 +81,94 @@ class Image {
 	static var nextId = 1;
 
 	// its pixels premultiplied, as a canvas keeps them
-	public inline function toBitmap():helder.core.Bitmap
+	public function toBitmap():helder.core.Bitmap {
+		if (data != null && (dataPremultiplied || opaque)) {
+			var out = Bytes.alloc(data.length);
+			out.blit(0, data, 0, data.length);
+			return new helder.core.Bitmap(width, height, out);
+		}
 		return helder.core.Bitmap.fromStraight(width, height, pixels);
+	}
 
-	// a canvas's pixels, straight again
-	public static inline function ofBitmap(b:helder.core.Bitmap):Image
-		return new Image(b.width, b.height, b.straight());
+	// a canvas's premultiplied pixels wrapped for GPU upload without copying or unpremultiplying
+	// (reading .pixels lazily unpremultiplies into a fresh straight-alpha copy)
+	public static function ofBitmap(b:helder.core.Bitmap):Image {
+		var img = new Image(b.width, b.height, b.pixels);
+		img.dataPremultiplied = true;
+		return img;
+	}
+
+	// a PNG, JPEG, GIF or WebP file decoded directly to a premultiplied Bitmap:
+	// opaque formats skip premultiplication completely; translucent formats premultiply in-place with zero extra buffer copy
+	public static function decodeBitmap(bytes:Bytes):helder.core.Bitmap {
+		var type = typeOf(bytes);
+		#if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64" || hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
+		if (!isPng(bytes) && SystemDecoder.available()) {
+			var bmp:Null<helder.core.Bitmap> = null;
+			system(bytes, (w, h, pre) -> {
+				ImageLimits.check("Image", w, h, 4);
+				var px = Bytes.alloc(w * h * 4);
+				px.blit(0, pre, 0, w * h * 4);
+				bmp = new helder.core.Bitmap(w, h, px);
+			});
+			return bmp;
+		}
+		#end
+		var w = 0, h = 0, rgba:Bytes, isOpaque = false;
+		#if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
+		var d = PngDecoder.decode(bytes);
+		w = d.width;
+		h = d.height;
+		rgba = d.rgba;
+		isOpaque = PngDecoder.isOpaque(bytes);
+		#else
+		switch type {
+			case "jpeg":
+				var d = JpegDecoder.decode(bytes);
+				w = d.width;
+				h = d.height;
+				rgba = d.rgba;
+				isOpaque = true;
+			case "gif":
+				var d = GifDecoder.decode(bytes);
+				w = d.width;
+				h = d.height;
+				rgba = d.rgba;
+			case "webp":
+				var d = WebpDecoder.decode(bytes);
+				w = d.width;
+				h = d.height;
+				rgba = d.rgba;
+				isOpaque = WebpDecoder.isOpaque(bytes);
+			case _:
+				var d = PngDecoder.decode(bytes);
+				w = d.width;
+				h = d.height;
+				rgba = d.rgba;
+				isOpaque = PngDecoder.isOpaque(bytes);
+		}
+		#end
+		if (!isOpaque) premultiplyInPlace(rgba);
+		return new helder.core.Bitmap(w, h, rgba);
+	}
+
+	// premultiply straight RGBA8 pixels in-place (exact round(c * a / 255))
+	public static function premultiplyInPlace(rgba:Bytes) {
+		var n = rgba.length >> 2;
+		for (k in 0...n) {
+			var o = k << 2;
+			var a = rgba.get(o + 3);
+			if (a == 255) continue;
+			if (a == 0) {
+				rgba.setInt32(o, 0);
+			} else {
+				var r = rgba.get(o) * a, g = rgba.get(o + 1) * a, b = rgba.get(o + 2) * a;
+				rgba.set(o, (r + 128 + ((r + 128) >> 8)) >> 8);
+				rgba.set(o + 1, (g + 128 + ((g + 128) >> 8)) >> 8);
+				rgba.set(o + 2, (b + 128 + ((b + 128) >> 8)) >> 8);
+			}
+		}
+	}
 
 	public function new(width:Int, height:Int, ?pixels:Bytes) {
 		if (width <= 0 || height <= 0) throw "Image: an empty size";
@@ -154,7 +240,14 @@ class Image {
 		return data != null #if (target.name == "hxmc") || held != null #end;
 
 	function get_pixels():Bytes {
-		if (data != null) return data;
+		if (data != null) {
+			if (!dataPremultiplied) return data;
+			var px = Bytes.alloc(data.length);
+			px.blit(0, data, 0, data.length);
+			unpremultiply(px);
+			dataPremultiplied = false;
+			return data = px;
+		}
 		#if (target.name == "hxmc")
 		if (held != null) {
 			// (a copy on the heap, straight: what is read may be written, and outlives the upload)
@@ -182,6 +275,8 @@ class Image {
 		if (redecode == null) throw "Image: no decoder linked for its file";
 		var d = redecode(file);
 		if (d.width != width || d.height != height) throw "Image: its file is not of its size";
+		opaque = d.opaque;
+		dataPremultiplied = d.dataPremultiplied;
 		return data = d.data;
 	}
 
@@ -270,17 +365,42 @@ class Image {
 			return img;
 		}
 		#end
+		var w = 0, h = 0, rgba:Bytes, isOpaque = false;
 		#if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
 		var d = PngDecoder.decode(bytes);
+		w = d.width;
+		h = d.height;
+		rgba = d.rgba;
+		isOpaque = PngDecoder.isOpaque(bytes);
 		#else
-		var d = switch type {
-			case "jpeg": JpegDecoder.decode(bytes);
-			case "gif": GifDecoder.decode(bytes);
-			case "webp": WebpDecoder.decode(bytes);
-			case _: PngDecoder.decode(bytes);
+		switch type {
+			case "jpeg":
+				var d = JpegDecoder.decode(bytes);
+				w = d.width;
+				h = d.height;
+				rgba = d.rgba;
+				isOpaque = true;
+			case "gif":
+				var d = GifDecoder.decode(bytes);
+				w = d.width;
+				h = d.height;
+				rgba = d.rgba;
+			case "webp":
+				var d = WebpDecoder.decode(bytes);
+				w = d.width;
+				h = d.height;
+				rgba = d.rgba;
+				isOpaque = WebpDecoder.isOpaque(bytes);
+			case _:
+				var d = PngDecoder.decode(bytes);
+				w = d.width;
+				h = d.height;
+				rgba = d.rgba;
+				isOpaque = PngDecoder.isOpaque(bytes);
 		}
 		#end
-		var img = new Image(d.width, d.height, d.rgba);
+		var img = new Image(w, h, rgba);
+		img.opaque = isOpaque;
 		img.source = {bytes: bytes, type: type};
 		return img;
 	}
@@ -304,6 +424,8 @@ class Image {
 		width = other.width;
 		height = other.height;
 		data = other.data;
+		dataPremultiplied = other.dataPremultiplied;
+		opaque = other.opaque;
 		#if (target.name == "hxmc")
 		free();
 		if (other.held != null) {
@@ -327,8 +449,9 @@ class Image {
 	// it, is never given back)
 	@:hxmc.unsafe(gc) public function premultiplied(use:Bytes->Void) {
 		#if (target.name == "hxmc")
-		if (held != null && heldPremultiplied) return use(@:privateAccess held.io.view());
+		if (held != null && (heldPremultiplied || opaque)) return use(@:privateAccess held.io.view());
 		#end
+		if (data != null && (dataPremultiplied || opaque)) return use(data);
 		#if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64" || hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
 		if (data == null && held == null && source != null && source.type != "png" && SystemDecoder.available()) {
 			var me = this;
@@ -340,18 +463,28 @@ class Image {
 			});
 		}
 		#end
-		var px = #if (target.name == "hxmc") held != null ? @:privateAccess held.io.view() : #end pixels, n = width * height;
+		var px = #if (target.name == "hxmc") held != null ? @:privateAccess held.io.view() : #end pixels;
+		if (opaque) return use(px);
+		var n = width * height;
 		#if (target.name == "hxmc")
 		var buf = hxmc.unsafe.IoBuffer.alloc(n * 4), pre = buf.view();
 		#else
 		var pre = Bytes.alloc(n * 4);
 		#end
 		for (k in 0...n) {
-			var a = px.get(4 * k + 3);
-			pre.set(4 * k, Std.int((px.get(4 * k) * a + 127) / 255));
-			pre.set(4 * k + 1, Std.int((px.get(4 * k + 1) * a + 127) / 255));
-			pre.set(4 * k + 2, Std.int((px.get(4 * k + 2) * a + 127) / 255));
-			pre.set(4 * k + 3, a);
+			var o = k << 2;
+			var a = px.get(o + 3);
+			if (a == 255) {
+				pre.setInt32(o, px.getInt32(o));
+			} else if (a == 0) {
+				pre.setInt32(o, 0);
+			} else {
+				var r = px.get(o) * a, g = px.get(o + 1) * a, b = px.get(o + 2) * a;
+				pre.set(o, (r + 128 + ((r + 128) >> 8)) >> 8);
+				pre.set(o + 1, (g + 128 + ((g + 128) >> 8)) >> 8);
+				pre.set(o + 2, (b + 128 + ((b + 128) >> 8)) >> 8);
+				pre.set(o + 3, a);
+			}
 		}
 		#if (target.name == "hxmc")
 		try use(pre) catch (e:haxe.Exception) {
@@ -386,16 +519,25 @@ class Image {
 	// straight alpha again: a premultiplied pixel's colour divided by its alpha
 	static function unpremultiply(px:Bytes) {
 		for (k in 0...px.length >> 2) {
-			var a = px.get(4 * k + 3);
-			if (a == 0 || a == 255) continue;
-			for (c in 0...3)
-				px.set(4 * k + c, Std.int(Math.min(255, (px.get(4 * k + c) * 255 + (a >> 1)) / a)));
+			var o = k << 2;
+			var a = px.get(o + 3);
+			if (a == 255) continue;
+			if (a == 0) {
+				px.setInt32(o, 0);
+				continue;
+			}
+			var half = a >> 1;
+			for (c in 0...3) {
+				var v = Std.int((px.get(o + c) * 255 + half) / a);
+				px.set(o + c, v > 255 ? 255 : v);
+			}
 		}
 	}
 
 	// the pixels changed: renderers upload them again
 	public function changed() {
-		if (data == null) get_pixels();
+		if (data == null || dataPremultiplied) get_pixels();
+		opaque = false;
 		version++;
 		browser = 0;
 		shared = null;

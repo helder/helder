@@ -60,6 +60,7 @@ class ImageJobs {
 		file.blitFromBytes(0, bytes, 0, bytes.length);
 		var p = try pixels(file) catch (j:JobError) throw PngCore.error(j.code, Bytes.alloc(PngCore.INFO));
 		var image = #if (hxmc.target == "wasm32-wasi") new Image(p.width, p.height, keep(p.rgba)) #else Image.ofHeld(p.width, p.height, p.rgba, false) #end;
+		@:privateAccess image.opaque = helder.web.image.png.PngDecoder.isOpaque(bytes);
 		@:privateAccess image.source = {bytes: bytes, type: "png"};
 		return image;
 	}

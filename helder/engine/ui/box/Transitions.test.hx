@@ -137,6 +137,34 @@ function tests() {
 			p.paint(spy);
 			equals(spy.sizes, [52.0, 22.0]);
 		}));
+		test("a non-composited opacity layer's group is its own size, not the window's", () -> on(() -> {
+			var p = page('#a { margin: 8px 0 0 10px; width: 30px; height: 14px; opacity: 0.5 }');
+			var spy = new Groups();
+			p.paint(spy);
+			equals(spy.sizes, [34.0, 18.0]);
+			// with a transform too: still sized tightly to the transformed box, not the full window
+			var pt = page('#a { margin: 8px 0 0 10px; width: 30px; height: 14px; opacity: 0.5; transform: translateX(20px) }');
+			var spyt = new Groups();
+			pt.paint(spyt);
+			equals(spyt.sizes, [34.0, 18.0]);
+			// pixel parity between tight group bounds and full-window group bounds for overlapping children
+			var po = page('#a { margin: 8px 0 0 10px; width: 30px; height: 14px; opacity: 0.5; background: #c00 } #b { width: 16px; height: 10px; background: #00c }');
+			var b = po.document.createElement("div");
+			b.id = "b";
+			po.document.getElementById("a").appendChild(b);
+			var tight = new Groups();
+			po.paint(tight);
+			equals(tight.sizes, [34.0, 18.0]);
+			var full = new FullGroups(100, 50);
+			po.paint(full);
+			var s1 = new helder.engine.ui.draw.soft.SoftCanvas();
+			s1.begin(100, 50, helder.core.Color.WHITE);
+			tight.replay(s1);
+			var s2 = new helder.engine.ui.draw.soft.SoftCanvas();
+			s2.begin(100, 50, helder.core.Color.WHITE);
+			full.replay(s2);
+			equals(s1.frame.pixels.toHex(), s2.frame.pixels.toHex());
+		}));
 		test("a page's composited layers paint as their values at rest do", () -> on(() -> {
 			var cases = [
 				['opacity', 'opacity: 0.5', 'opacity: 0.75'],
@@ -277,4 +305,19 @@ private class Groups extends helder.engine.ui.draw.DisplayList {
 		sizes.push(h);
 		super.pushGroup(alpha, x, y, w, h);
 	}
+}
+
+// (rewrites every pushGroup to full-window bounds as a pixel-parity reference)
+private class FullGroups extends helder.engine.ui.draw.DisplayList {
+	final fw:Float;
+	final fh:Float;
+
+	public function new(w:Float, h:Float) {
+		super();
+		fw = w;
+		fh = h;
+	}
+
+	override public function pushGroup(alpha:Float, x:Float, y:Float, w:Float, h:Float)
+		super.pushGroup(alpha, 0, 0, fw, fh);
 }

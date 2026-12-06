@@ -159,6 +159,25 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		pushed.push(GROUP);
 	}
 
+	// a layer whose content's bounds (x0, y0, x1, y1 in the current space) are known: its group sized tightly to
+	// them (with 2 px padding for AA/subpixel rounding, clamped to the view when untransformed) instead of the full window
+	public function saveLayerBounds(alpha:Float, x0:Float, y0:Float, x1:Float, y1:Float) {
+		save();
+		if (alpha >= 1) return;
+		x0 -= 2;
+		y0 -= 2;
+		x1 += 2;
+		y1 += 2;
+		if (m.isIdentity()) {
+			x0 = Math.max(x0, view[0]);
+			y0 = Math.max(y0, view[1]);
+			x1 = Math.min(x1, view[2]);
+			y1 = Math.min(y1, view[3]);
+		}
+		canvas.pushGroup(alpha, x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
+		pushed.push(GROUP);
+	}
+
 	public function restore() {
 		if (marks.length == 0) return;
 		var to = marks.pop();
