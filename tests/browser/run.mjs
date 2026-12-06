@@ -2,6 +2,8 @@
 // Offline automated quality gate for examples/browser:
 //   1. Full-chrome headless smoke & input test (viewport/footer rects, new tab, omnibox typing, JS toggle)
 //   2. Content-process interaction, scroll, rAF pacing, timer-starvation, WAAPI, cqw, & RSS stress test
+//   3. Phase 2 Golden-Site Regression Gate (5 representative offline layouts in a single content-process session:
+//      Marketing, Interactive SPA, Dense Docs, Media & Card Grid, Form-Heavy App + cross-site RSS ceiling)
 //
 // Usage: node tests/browser/run.mjs [--skip-build]
 
@@ -12,6 +14,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { createFixtureRoutes, decodePngRgba, rgbClose, sampleCssPixel } from "./fixtures.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const CLI = path.join(ROOT, "helder/tools/cli/run.mjs");
@@ -19,6 +22,7 @@ const SKIP_BUILD = process.argv.includes("--skip-build");
 const PROBE_BIN = path.join(ROOT, "bin/browser-probe");
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "helder-browser-gate-"));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function fail(msg) {
 	console.error(`FAIL: ${msg}`);
@@ -46,126 +50,27 @@ function cleanup() {
 process.on("SIGINT", () => { cleanup(); process.exit(130); });
 process.on("SIGTERM", () => { cleanup(); process.exit(143); });
 
+function readRssMb(pid) {
+	const ps = spawnSync("ps", ["-o", "rss=", "-p", String(pid)], { encoding: "utf8" });
+	return Math.round((parseInt((ps.stdout || "0").trim(), 10) || 0) / 1024);
+}
+
 // ---- Local deterministic HTTP fixture server ----
 
-const HOME_HTML = `<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Gate Home</title>
-  <style>
-    body { margin: 0; font-family: system-ui, sans-serif; background: #fff; color: #111; }
-    main { padding: 32px; }
-  </style>
-</head>
-<body>
-  <main><h1>Gate Home</h1><p>Deterministic local fixture.</p></main>
-</body>
-</html>`;
-
-const SECOND_HTML = `<!doctype html>
-<html>
-<head><meta charset="utf-8"><title>Second Page</title></head>
-<body><h1>Second Page</h1></body>
-</html>`;
-
-const STRESS_HTML = `<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Stress Fixture</title>
-  <style>
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, sans-serif; background: #f8f9fa; color: #111; }
-    /* Wrapper with overflow-x: auto; overflow-y: hidden must NOT swallow vertical mouse wheel */
-    .x-wrap { overflow-x: auto; overflow-y: hidden; width: 100%; }
-    .hero { padding: 48px 32px; background: #fff; border-bottom: 1px solid #ddd; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 24px; max-width: 960px; margin: 0 auto; }
-    .card {
-      background: #fff; border: 1px solid #d0d7de; border-radius: 12px; padding: 16px;
-      overflow: hidden; transition: background-color 120ms ease, border-color 120ms ease;
-    }
-    .card:hover { background: #eef4ff; border-color: #0969da; }
-    .card-visual {
-      inline-size: calc(100cqw - 32px);
-      aspect-ratio: 2 / 1;
-      background: #dbeafe;
-      border-radius: 8px;
-      margin-bottom: 12px;
-    }
-    .spacer { height: 220px; border-bottom: 1px solid #eee; padding: 16px 24px; }
-  </style>
-</head>
-<body>
-  <div class="x-wrap">
-    <section class="hero">
-      <div id="waapi-hero" style="opacity:0"><h1>Hero Revealed</h1></div>
-      <div id="raf-pulse" style="width:16px;height:4px;background:#0969da"></div>
-    </section>
-    <section class="grid">
-      <div class="card" id="card-0"><div class="card-visual" id="cqw-box"></div><h3>Card 1</h3></div>
-      <div class="card" id="card-1"><div class="card-visual"></div><h3>Card 2</h3></div>
-    </section>
-    <div id="items"></div>
-  </div>
-  <script>
-    window.__gate = { rafCount: 0, rafMaxTs: 0, scrollEvents: 0, intervalTicks: 0, ioCalls: 0 };
-    const items = document.getElementById("items");
-    for (let i = 0; i < 40; i++) {
-      const d = document.createElement("div");
-      d.className = "spacer";
-      d.textContent = "Section " + i;
-      items.appendChild(d);
-    }
-
-    // Continuous rAF loop (catches Clock.tick infinite loop & tests rAF pacing + timeOrigin)
-    const pulse = document.getElementById("raf-pulse");
-    function tick(ts) {
-      window.__gate.rafCount++;
-      if (ts > window.__gate.rafMaxTs) window.__gate.rafMaxTs = ts;
-      pulse.style.transform = "translateX(" + (window.__gate.rafCount % 20) + "px)";
-      requestAnimationFrame(tick);
-    }
-    requestAnimationFrame(tick);
-
-    // Zero-delay setInterval (catches Loop.fire timer starvation)
-    setInterval(() => { window.__gate.intervalTicks++; }, 0);
-
-    // Many matchMedia lists + IntersectionObserver + ResizeObserver targets
-    for (let i = 0; i < 20; i++) {
-      window.matchMedia("(min-width: " + (400 + i * 20) + "px)").addEventListener("change", () => {});
-    }
-    const io = new IntersectionObserver(entries => { window.__gate.ioCalls += entries.length; });
-    const ro = new ResizeObserver(() => {});
-    for (const el of items.children) {
-      io.observe(el);
-      ro.observe(el);
-    }
-
-    // Track scroll events
-    window.addEventListener("scroll", () => { window.__gate.scrollEvents++; });
-
-    // WAAPI forwards reveal
-    document.getElementById("waapi-hero").animate(
-      [{ opacity: 0 }, { opacity: 1 }],
-      { duration: 30, fill: "forwards" }
-    );
-  </script>
-</body>
-</html>`;
-
 function startServer() {
+	const { htmlRoutes, pngRoutes } = createFixtureRoutes();
 	return new Promise(resolve => {
 		server = http.createServer((req, res) => {
-			if (req.url === "/second") {
+			const urlPath = (req.url || "/").split("?")[0];
+			if (htmlRoutes.has(urlPath)) {
 				res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-				res.end(SECOND_HTML);
-			} else if (req.url === "/stress") {
-				res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-				res.end(STRESS_HTML);
+				res.end(htmlRoutes.get(urlPath));
+			} else if (pngRoutes.has(urlPath)) {
+				res.writeHead(200, { "Content-Type": "image/png" });
+				res.end(pngRoutes.get(urlPath));
 			} else {
-				res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-				res.end(HOME_HTML);
+				res.writeHead(404, { "Content-Type": "text/plain" });
+				res.end("Not found");
 			}
 		});
 		server.listen(0, "127.0.0.1", () => {
@@ -175,10 +80,241 @@ function startServer() {
 	});
 }
 
+// ---- Minimal WebSocket client for built-in DevTools CDP ----
+
+function cdpCall(port, targetId, method, params = {}, timeoutMs = 8000) {
+	return new Promise((resolve, reject) => {
+		const sock = net.createConnection({ host: "127.0.0.1", port });
+		const key = crypto.randomBytes(16).toString("base64");
+		let buf = Buffer.alloc(0);
+		let upgraded = false;
+		let fragChunks = [];
+
+		sock.setTimeout(timeoutMs, () => {
+			sock.destroy();
+			reject(new Error(`CDP timeout (${method})`));
+		});
+		sock.on("error", reject);
+
+		sock.on("connect", () => {
+			sock.write(
+				`GET /devtools/page/${targetId} HTTP/1.1\r\n` +
+				`Host: 127.0.0.1:${port}\r\n` +
+				`Upgrade: websocket\r\n` +
+				`Connection: Upgrade\r\n` +
+				`Sec-WebSocket-Key: ${key}\r\n` +
+				`Sec-WebSocket-Version: 13\r\n\r\n`
+			);
+		});
+
+		function sendFrame(obj) {
+			const payload = Buffer.from(JSON.stringify(obj), "utf8");
+			const mask = crypto.randomBytes(4);
+			let hdr;
+			if (payload.length < 126) {
+				hdr = Buffer.from([0x81, 0x80 | payload.length]);
+			} else if (payload.length < 65536) {
+				hdr = Buffer.alloc(4);
+				hdr[0] = 0x81; hdr[1] = 0x80 | 126;
+				hdr.writeUInt16BE(payload.length, 2);
+			} else {
+				hdr = Buffer.alloc(10);
+				hdr[0] = 0x81; hdr[1] = 0x80 | 127;
+				hdr.writeBigUInt64BE(BigInt(payload.length), 2);
+			}
+			const masked = Buffer.alloc(payload.length);
+			for (let i = 0; i < payload.length; i++) masked[i] = payload[i] ^ mask[i & 3];
+			sock.write(Buffer.concat([hdr, mask, masked]));
+		}
+
+		sock.on("data", chunk => {
+			buf = Buffer.concat([buf, chunk]);
+			if (!upgraded) {
+				const idx = buf.indexOf("\r\n\r\n");
+				if (idx < 0) return;
+				upgraded = true;
+				buf = buf.subarray(idx + 4);
+				sendFrame({ id: 1, method, params });
+			}
+			while (buf.length >= 2) {
+				const fin = (buf[0] & 0x80) !== 0;
+				const opcode = buf[0] & 0x0f;
+				let len = buf[1] & 0x7f;
+				let off = 2;
+				if (len === 126) {
+					if (buf.length < 4) return;
+					len = buf.readUInt16BE(2);
+					off = 4;
+				} else if (len === 127) {
+					if (buf.length < 10) return;
+					len = Number(buf.readBigUInt64BE(2));
+					off = 10;
+				}
+				if (buf.length < off + len) return;
+				const payload = buf.subarray(off, off + len);
+				buf = buf.subarray(off + len);
+				if (opcode === 0x8) {
+					sock.end();
+					return;
+				}
+				if (opcode === 0x9 || opcode === 0xa) continue;
+				fragChunks.push(payload);
+				if (!fin) continue;
+				const text = Buffer.concat(fragChunks).toString("utf8");
+				fragChunks = [];
+				let msg;
+				try { msg = JSON.parse(text); } catch { continue; }
+				if (msg.id === 1) {
+					sock.end();
+					if (msg.error) {
+						reject(new Error(`CDP error (${method}): ${JSON.stringify(msg.error)}`));
+					} else {
+						resolve(msg.result);
+					}
+					return;
+				}
+			}
+		});
+	});
+}
+
+async function cdpEval(port, targetId, expression) {
+	const res = await cdpCall(port, targetId, "Runtime.evaluate", { expression, returnByValue: true });
+	if (res?.exceptionDetails) {
+		throw new Error(`CDP eval exception: ${JSON.stringify(res.exceptionDetails)}`);
+	}
+	return res?.result?.value;
+}
+
+async function cdpScreenshot(port, targetId) {
+	const res = await cdpCall(port, targetId, "Page.captureScreenshot", {}, 10000);
+	assert(res && typeof res.data === "string" && res.data.length > 0, "Page.captureScreenshot returned empty data");
+	return decodePngRgba(Buffer.from(res.data, "base64"));
+}
+
+// ---- Reusable Content Process Harness (bin/browser-probe) ----
+
+function ensureProbeBuilt() {
+	if (!SKIP_BUILD || !fs.existsSync(PROBE_BIN)) {
+		console.log("    Building bin/browser-probe...");
+		const b = spawnSync("node", [CLI, "build", "examples/browser", "-o", PROBE_BIN], {
+			cwd: ROOT, encoding: "utf8", timeout: 120000
+		});
+		if (b.status !== 0) fail(`Build failed:\n${b.stdout}\n${b.stderr}`);
+	}
+}
+
+function spawnContentProbe(initialUrl, label) {
+	const frameDir = path.join(TMP, `frames-${label}`);
+	fs.mkdirSync(frameDir, { recursive: true });
+
+	const proc = spawn(PROBE_BIN, [
+		"--helder-web-content", "--no-net-proxy",
+		`--frame-dir=${frameDir}`,
+		`--site=${initialUrl}`
+	], { stdio: ["pipe", "pipe", "pipe"] });
+	children.push(proc);
+
+	let stdoutBuf = "";
+	const frames = [];
+	let loadDoneCount = 0;
+	let loadErrors = 0;
+	let devtoolsPort = 0;
+	let devtoolsTarget = "";
+
+	function send(obj) {
+		proc.stdin.write(JSON.stringify(obj) + "\n");
+	}
+
+	proc.stdout.on("data", chunk => {
+		stdoutBuf += chunk.toString("utf8");
+		let nl;
+		while ((nl = stdoutBuf.indexOf("\n")) >= 0) {
+			const line = stdoutBuf.slice(0, nl);
+			stdoutBuf = stdoutBuf.slice(nl + 1);
+			if (!line) continue;
+			let msg;
+			try { msg = JSON.parse(line); } catch { continue; }
+			if (msg.t === "devtools") {
+				devtoolsPort = msg.port;
+				devtoolsTarget = msg.targetId;
+			} else if (msg.t === "frame") {
+				frames.push({ at: performance.now(), seq: msg.seq, sy: msg.sy ?? 0, dh: msg.dh ?? 0 });
+				send({ t: "ack", pid: 1, seq: msg.seq });
+			} else if (msg.t === "state" && msg.loading === false) {
+				loadDoneCount++;
+				loadErrors = msg.errs ?? 0;
+			}
+		}
+	});
+
+	async function navigate(url, timeoutMs = 8000) {
+		const prevDone = loadDoneCount;
+		const prevFrames = frames.length;
+		const t0 = performance.now();
+		send({ t: "nav", pid: 1, url });
+		while ((loadDoneCount <= prevDone || frames.length <= prevFrames) && performance.now() - t0 < timeoutMs) {
+			await sleep(10);
+		}
+		const loadMs = Math.round(performance.now() - t0);
+		assert(loadDoneCount > prevDone, `Navigation to ${url} did not finish within ${timeoutMs}ms`);
+		return { loadMs, errors: loadErrors };
+	}
+
+	async function waitDevtools(timeoutMs = 5000) {
+		const t0 = performance.now();
+		while ((devtoolsPort === 0 || devtoolsTarget === "") && performance.now() - t0 < timeoutMs) {
+			await sleep(10);
+		}
+		assert(devtoolsPort > 0 && devtoolsTarget !== "", "DevTools endpoint not reported");
+	}
+
+	async function evalJson(expr) {
+		await waitDevtools();
+		const raw = await cdpEval(devtoolsPort, devtoolsTarget, `JSON.stringify(${expr})`);
+		return JSON.parse(raw);
+	}
+
+	async function screenshot() {
+		await waitDevtools();
+		return cdpScreenshot(devtoolsPort, devtoolsTarget);
+	}
+
+	async function wheelBurst(steps = 10, dy = 45) {
+		// Send trackpad gesture-begin (phase=1, dy=0), then measure phase=2 scroll frames, then phase=3 end
+		send({ t: "wheel", pid: 1, x: 600, y: 360, dx: 0, dy: 0, eased: false, m: 0, phase: 1, momentum: 0 });
+		await sleep(8);
+		const latencies = [];
+		for (let i = 0; i < steps; i++) {
+			const countBefore = frames.length;
+			const ts = performance.now();
+			send({ t: "wheel", pid: 1, x: 600, y: 360, dx: 0, dy, eased: false, m: 0, phase: 2, momentum: 0 });
+			while (frames.length === countBefore && performance.now() - ts < 150) await sleep(4);
+			latencies.push(performance.now() - ts);
+			await sleep(16);
+		}
+		send({ t: "wheel", pid: 1, x: 600, y: 360, dx: 0, dy: 0, eased: false, m: 0, phase: 3, momentum: 0 });
+		latencies.sort((a, b) => a - b);
+		return Math.round(latencies[Math.floor(latencies.length * 0.95)]);
+	}
+
+	return {
+		proc,
+		frames,
+		send,
+		navigate,
+		evalJson,
+		screenshot,
+		wheelBurst,
+		rssMb: () => readRssMb(proc.pid),
+		close: () => { try { proc.kill("SIGTERM"); } catch {} }
+	};
+}
+
 // ---- Test 1: Full-chrome headless smoke & input test ----
 
 async function runChromeSmoke(baseUrl) {
-	console.log("1/2 Running full-chrome headless smoke & input test...");
+	console.log("1/3 Running full-chrome headless smoke & input test...");
 	const scriptPath = path.join(TMP, "chrome-script.json");
 	const treePath = path.join(TMP, "chrome-tree.json");
 	const snapPath = path.join(TMP, "chrome-snap.png");
@@ -245,193 +381,45 @@ async function runChromeSmoke(baseUrl) {
 	console.log(`    PASS chrome smoke (viewport=${vp.rect.join(",")}, tabs=[Gate Home, Second Page], footer=${jsBtn.label} @ y=${jsBtn.rect[1]})`);
 }
 
-// ---- Minimal WebSocket client for built-in DevTools CDP ----
-
-function cdpEval(port, targetId, expression) {
-	return new Promise((resolve, reject) => {
-		const sock = net.createConnection({ host: "127.0.0.1", port });
-		const key = crypto.randomBytes(16).toString("base64");
-		let buf = Buffer.alloc(0);
-		let upgraded = false;
-
-		sock.setTimeout(5000, () => {
-			sock.destroy();
-			reject(new Error("CDP timeout"));
-		});
-		sock.on("error", reject);
-
-		sock.on("connect", () => {
-			sock.write(
-				`GET /devtools/page/${targetId} HTTP/1.1\r\n` +
-				`Host: 127.0.0.1:${port}\r\n` +
-				`Upgrade: websocket\r\n` +
-				`Connection: Upgrade\r\n` +
-				`Sec-WebSocket-Key: ${key}\r\n` +
-				`Sec-WebSocket-Version: 13\r\n\r\n`
-			);
-		});
-
-		function sendFrame(obj) {
-			const payload = Buffer.from(JSON.stringify(obj), "utf8");
-			const mask = crypto.randomBytes(4);
-			let hdr;
-			if (payload.length < 126) {
-				hdr = Buffer.from([0x81, 0x80 | payload.length]);
-			} else if (payload.length < 65536) {
-				hdr = Buffer.alloc(4);
-				hdr[0] = 0x81; hdr[1] = 0x80 | 126;
-				hdr.writeUInt16BE(payload.length, 2);
-			} else {
-				hdr = Buffer.alloc(10);
-				hdr[0] = 0x81; hdr[1] = 0x80 | 127;
-				hdr.writeBigUInt64BE(BigInt(payload.length), 2);
-			}
-			const masked = Buffer.alloc(payload.length);
-			for (let i = 0; i < payload.length; i++) masked[i] = payload[i] ^ mask[i & 3];
-			sock.write(Buffer.concat([hdr, mask, masked]));
-		}
-
-		sock.on("data", chunk => {
-			buf = Buffer.concat([buf, chunk]);
-			if (!upgraded) {
-				const idx = buf.indexOf("\r\n\r\n");
-				if (idx < 0) return;
-				upgraded = true;
-				buf = buf.subarray(idx + 4);
-				sendFrame({ id: 1, method: "Runtime.evaluate", params: { expression, returnByValue: true } });
-			}
-			while (buf.length >= 2) {
-				let len = buf[1] & 0x7f;
-				let off = 2;
-				if (len === 126) {
-					if (buf.length < 4) return;
-					len = buf.readUInt16BE(2);
-					off = 4;
-				} else if (len === 127) {
-					if (buf.length < 10) return;
-					len = Number(buf.readBigUInt64BE(2));
-					off = 10;
-				}
-				if (buf.length < off + len) return;
-				const text = buf.subarray(off, off + len).toString("utf8");
-				buf = buf.subarray(off + len);
-				const msg = JSON.parse(text);
-				if (msg.id === 1) {
-					sock.end();
-					resolve(msg.result?.result?.value);
-					return;
-				}
-			}
-		});
-	});
-}
-
 // ---- Test 2: Scroll, hover, rAF pacing, WAAPI, cqw, & RSS stress gate ----
 
 async function runStressGate(baseUrl) {
-	if (!SKIP_BUILD || !fs.existsSync(PROBE_BIN)) {
-		console.log("2/2 Building browser-probe for interaction & pacing stress gate...");
-		const b = spawnSync("node", [CLI, "build", "examples/browser", "-o", PROBE_BIN], {
-			cwd: ROOT, encoding: "utf8", timeout: 120000
-		});
-		if (b.status !== 0) fail(`Build failed:\n${b.stdout}\n${b.stderr}`);
-	} else {
-		console.log("2/2 Running interaction & pacing stress gate (reusing bin/browser-probe)...");
-	}
-
-	const frameDir = path.join(TMP, "frames");
-	fs.mkdirSync(frameDir, { recursive: true });
+	console.log("2/3 Running interaction & pacing stress gate...");
 	const stressUrl = `${baseUrl}/stress`;
+	const probe = spawnContentProbe(stressUrl, "stress");
 
-	const proc = spawn(PROBE_BIN, [
-		"--helder-web-content", "--no-net-proxy",
-		`--frame-dir=${frameDir}`,
-		`--site=${stressUrl}`
-	], { stdio: ["pipe", "pipe", "pipe"] });
-	children.push(proc);
-
-	let stdoutBuf = "";
-	const frames = [];
-	let loaded = false;
-	let loadErrors = 0;
-	let devtoolsPort = 0;
-	let devtoolsTarget = "";
-
-	function send(obj) {
-		proc.stdin.write(JSON.stringify(obj) + "\n");
-	}
-
-	proc.stdout.on("data", chunk => {
-		stdoutBuf += chunk.toString("utf8");
-		let nl;
-		while ((nl = stdoutBuf.indexOf("\n")) >= 0) {
-			const line = stdoutBuf.slice(0, nl);
-			stdoutBuf = stdoutBuf.slice(nl + 1);
-			if (!line) continue;
-			let msg;
-			try { msg = JSON.parse(line); } catch { continue; }
-			if (msg.t === "devtools") {
-				devtoolsPort = msg.port;
-				devtoolsTarget = msg.targetId;
-			} else if (msg.t === "frame") {
-				frames.push({ at: performance.now(), seq: msg.seq, sy: msg.sy ?? 0, dh: msg.dh ?? 0 });
-				send({ t: "ack", pid: 1, seq: msg.seq });
-			} else if (msg.t === "state" && msg.loading === false) {
-				loaded = true;
-				loadErrors = msg.errs ?? 0;
-			}
-		}
-	});
-
-	const t0 = performance.now();
-	send({ t: "create", pid: 1, w: 1240, h: 736, s: 2.0, js: true, dark: false, vis: true });
-	send({ t: "nav", pid: 1, url: stressUrl });
-
-	const sleep = ms => new Promise(r => setTimeout(r, ms));
-	while (!loaded && performance.now() - t0 < 8000) await sleep(20);
-	const loadMs = Math.round(performance.now() - t0);
-	assert(loaded, "Stress fixture did not finish loading within 8s");
-	assert(loadErrors === 0, `Stress fixture had ${loadErrors} JS errors`);
+	probe.send({ t: "create", pid: 1, w: 1240, h: 736, s: 2.0, js: true, dark: false, vis: true });
+	const nav = await probe.navigate(stressUrl, 8000);
+	assert(nav.errors === 0, `Stress fixture had ${nav.errors} JS errors`);
 
 	// 2a. Measure 1s steady-state rAF frame pacing (must not freeze AND must not flood >75 FPS)
 	await sleep(200);
-	const fBefore = frames.length;
+	const fBefore = probe.frames.length;
 	await sleep(1000);
-	const steadyFps = frames.length - fBefore;
+	const steadyFps = probe.frames.length - fBefore;
 	assert(steadyFps >= 20 && steadyFps <= 75, `Bad rAF frame pacing: ${steadyFps} frames/s (expected 20..75)`);
 
 	// 2b. Mouse wheel (phase=0, eased=true) over overflow-x:auto; overflow-y:hidden wrapper
-	const syBeforeMouse = frames.length > 0 ? frames[frames.length - 1].sy : 0;
+	const syBeforeMouse = probe.frames.length > 0 ? probe.frames[probe.frames.length - 1].sy : 0;
 	for (let i = 0; i < 4; i++) {
-		send({ t: "wheel", pid: 1, x: 500, y: 300, dx: 0, dy: 120, eased: true, m: 0, phase: 0, momentum: 0 });
+		probe.send({ t: "wheel", pid: 1, x: 500, y: 300, dx: 0, dy: 120, eased: true, m: 0, phase: 0, momentum: 0 });
 		await sleep(40);
 	}
 	await sleep(350);
-	const syAfterMouse = frames.length > 0 ? frames[frames.length - 1].sy : 0;
+	const syAfterMouse = probe.frames.length > 0 ? probe.frames[probe.frames.length - 1].sy : 0;
 	assert(syAfterMouse > syBeforeMouse + 150, `Mouse wheel (phase=0, eased=true) did not scroll! sy ${syBeforeMouse} -> ${syAfterMouse}`);
 
 	// 2c. Trackpad wheel burst + latency check
-	const wheelLatencies = [];
-	for (let i = 0; i < 12; i++) {
-		const countBefore = frames.length;
-		const ts = performance.now();
-		send({ t: "wheel", pid: 1, x: 500, y: 300, dx: 0, dy: 40, eased: false, m: 0, phase: i === 0 ? 1 : 2, momentum: 0 });
-		while (frames.length === countBefore && performance.now() - ts < 150) await sleep(4);
-		wheelLatencies.push(performance.now() - ts);
-		await sleep(16);
-	}
-	send({ t: "wheel", pid: 1, x: 500, y: 300, dx: 0, dy: 0, eased: false, m: 0, phase: 3, momentum: 0 });
-	wheelLatencies.sort((a, b) => a - b);
-	const p95Wheel = Math.round(wheelLatencies[Math.floor(wheelLatencies.length * 0.95)]);
+	const p95Wheel = await probe.wheelBurst(12, 40);
 	assert(p95Wheel < 90, `Trackpad wheel p95 frame latency too high: ${p95Wheel}ms`);
 
 	// 2d. Hover sweep responsiveness
 	const hoverLatencies = [];
 	for (let i = 0; i < 10; i++) {
-		const countBefore = frames.length;
+		const countBefore = probe.frames.length;
 		const ts = performance.now();
-		send({ t: "pmove", pid: 1, x: 250 + i * 60, y: 200 });
-		while (frames.length === countBefore && performance.now() - ts < 150) await sleep(4);
+		probe.send({ t: "pmove", pid: 1, x: 250 + i * 60, y: 200 });
+		while (probe.frames.length === countBefore && performance.now() - ts < 150) await sleep(4);
 		hoverLatencies.push(performance.now() - ts);
 		await sleep(16);
 	}
@@ -440,8 +428,7 @@ async function runStressGate(baseUrl) {
 	assert(p95Hover < 90, `Hover p95 frame latency too high: ${p95Hover}ms`);
 
 	// 2e. Verify live DOM state via DevTools CDP (scrollY, scroll events, rAF timeOrigin, WAAPI, cqw)
-	assert(devtoolsPort > 0 && devtoolsTarget !== "", "DevTools endpoint not reported");
-	const domJson = await cdpEval(devtoolsPort, devtoolsTarget, `JSON.stringify({
+	const dom = await probe.evalJson(`({
 		scrollY: window.scrollY,
 		scrollEvents: window.__gate.scrollEvents,
 		rafCount: window.__gate.rafCount,
@@ -450,7 +437,6 @@ async function runStressGate(baseUrl) {
 		cqwWidth: Math.round(document.getElementById("cqw-box").getBoundingClientRect().width),
 		cardWidth: Math.round(document.getElementById("card-0").getBoundingClientRect().width)
 	})`);
-	const dom = JSON.parse(domJson);
 	assert(dom.scrollY > 400, `window.scrollY not synced with Page.scrollY: ${dom.scrollY}`);
 	assert(dom.scrollEvents > 0, `No DOM scroll events dispatched (${dom.scrollEvents})`);
 	assert(dom.rafCount >= 15, `rAF stalled: only ${dom.rafCount} ticks`);
@@ -458,24 +444,361 @@ async function runStressGate(baseUrl) {
 	assert(dom.heroOpacity === "1", `WAAPI fill:forwards hero still invisible: opacity=${dom.heroOpacity}`);
 	assert(dom.cqwWidth > 200 && dom.cqwWidth <= dom.cardWidth, `cqw box (${dom.cqwWidth}px) overflowed card (${dom.cardWidth}px)`);
 
-	// 2f. Memory ceiling check (macOS/Linux ps RSS)
-	const ps = spawnSync("ps", ["-o", "rss=", "-p", String(proc.pid)], { encoding: "utf8" });
-	const rssMb = Math.round((parseInt((ps.stdout || "0").trim(), 10) || 0) / 1024);
+	// 2f. Memory ceiling check
+	const rssMb = probe.rssMb();
 	assert(rssMb < 450, `Content process RSS exceeded 450 MB ceiling: ${rssMb} MB`);
 
-	proc.kill("SIGTERM");
+	probe.close();
 	console.log(
-		`    PASS stress gate (load=${loadMs}ms, rAF=${steadyFps}fps, wheelP95=${p95Wheel}ms, ` +
+		`    PASS stress gate (load=${nav.loadMs}ms, rAF=${steadyFps}fps, wheelP95=${p95Wheel}ms, ` +
 		`hoverP95=${p95Hover}ms, scrollY=${Math.round(dom.scrollY)}, scrollEv=${dom.scrollEvents}, ` +
 		`cqw=${dom.cqwWidth}/${dom.cardWidth}px, heroOp=${dom.heroOpacity}, RSS=${rssMb}MB)`
 	);
 }
 
+// ---- Test 3: Phase 2 Golden-Site Regression Gate (5 offline layouts, 1 shared session) ----
+
+async function runGoldenSiteGate(baseUrl) {
+	console.log("3/3 Running Phase 2 golden-site regression gate (5 layouts + cross-site RSS)...");
+	const firstUrl = `${baseUrl}/golden/marketing`;
+	const probe = spawnContentProbe(firstUrl, "golden");
+	probe.send({ t: "create", pid: 1, w: 1240, h: 736, s: 2.0, js: true, dark: false, vis: true });
+
+	const rssTrail = [];
+	let peakRssMb = 0;
+	function recordRss(tag) {
+		const mb = probe.rssMb();
+		if (mb > peakRssMb) peakRssMb = mb;
+		rssTrail.push(`${tag}=${mb}MB`);
+		return mb;
+	}
+
+	try {
+		// ---- Site 1: Marketing / Landing Page ----
+		{
+			const nav = await probe.navigate(`${baseUrl}/golden/marketing`);
+			assert(nav.errors === 0, `[Site 1 Marketing] JS errors: ${nav.errors}`);
+			// Wait for 45ms @keyframes animationend before sampling computed style / pixels
+			const animDeadline = performance.now() + 1500;
+			let animEnded = false;
+			while (performance.now() < animDeadline) {
+				const st = await probe.evalJson(`({ ended: !!(window.__heroAnim && window.__heroAnim.ended) })`);
+				if (st.ended) { animEnded = true; break; }
+				await sleep(30);
+			}
+			assert(animEnded, `[Site 1 Marketing] @keyframes heroFadeIn did not fire animationend within 1.5s`);
+			await sleep(40);
+
+			const m1 = await probe.evalJson(`(() => {
+				const r = id => {
+					const b = document.getElementById(id).getBoundingClientRect();
+					return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), right: Math.round(b.right), bottom: Math.round(b.bottom) };
+				};
+				return {
+					heroOpacity: getComputedStyle(document.getElementById("hero-box")).opacity,
+					heroAnim: window.__heroAnim,
+					hero: r("hero-box"),
+					hdr: r("sticky-hdr"),
+					cta: r("clipped-cta"),
+					cqShell: r("cq-shell"),
+					cqBadge: r("cq-badge"),
+					t0: r("tier-0"), t1: r("tier-1"), t2: r("tier-2"),
+					svg0: r("svg-icon-0"), svg1: r("svg-icon-1"), svg2: r("svg-icon-2"),
+					footer: r("site-footer")
+				};
+			})()`);
+
+			assert(m1.heroOpacity === "1", `[Site 1 Marketing] @keyframes hero opacity expected "1", got "${m1.heroOpacity}"`);
+			assert(m1.heroAnim && m1.heroAnim.ended === true && m1.heroAnim.name === "heroFadeIn",
+				`[Site 1 Marketing] @keyframes animationend did not fire: ${JSON.stringify(m1.heroAnim)}`);
+			assert(Math.abs(m1.t0.y - m1.t1.y) <= 2 && Math.abs(m1.t1.y - m1.t2.y) <= 2,
+				`[Site 1 Marketing] @container 3-col grid did not align horizontally: y=[${m1.t0.y},${m1.t1.y},${m1.t2.y}]`);
+			assert(m1.t1.x > m1.t0.right && m1.t2.x > m1.t1.right,
+				`[Site 1 Marketing] @container columns overlapped: t0=${m1.t0.x}..${m1.t0.right}, t1=${m1.t1.x}..${m1.t1.right}, t2=${m1.t2.x}`);
+			assert(m1.cqBadge.w >= 180 && m1.cqBadge.w <= 240,
+				`[Site 1 Marketing] 20cqw badge width out of range: ${m1.cqBadge.w}px (shell=${m1.cqShell.w}px)`);
+			assert(m1.cta.w >= 400 && m1.cta.h >= 60, `[Site 1 Marketing] clip-path CTA collapsed: ${m1.cta.w}x${m1.cta.h}`);
+			for (const [idx, s] of [m1.svg0, m1.svg1, m1.svg2].entries()) {
+				assert(s.w === 24 && s.h === 24, `[Site 1 Marketing] inline SVG #${idx} expected 24x24, got ${s.w}x${s.h}`);
+			}
+			assert(m1.footer.y > m1.t0.bottom + 400, `[Site 1 Marketing] footer misplaced at y=${m1.footer.y}`);
+
+			assert(m1.hdr.y === 0 && m1.hdr.h === 56, `[Site 1 Marketing] sticky header initial rect expected y=0 h=56, got y=${m1.hdr.y} h=${m1.hdr.h}`);
+			// Pixel check: hero painted opaque #e0f2fe = rgb(224, 242, 254) before scroll
+			const shotPre = await probe.screenshot();
+			const heroPx = sampleCssPixel(shotPre, m1.hero.x + 12, m1.hero.y + 12, 2.0);
+			assert(rgbClose(heroPx, [224, 242, 254], 16), `[Site 1 Marketing] hero pixel mismatch (fade-in not opaque): got rgba(${heroPx.join(",")})`);
+
+			// Scroll and assert sticky header remains visually pinned at y=0..56
+			const wheelP95 = await probe.wheelBurst(10, 48);
+			assert(wheelP95 < 90, `[Site 1 Marketing] scroll p95 too high: ${wheelP95}ms`);
+			const scrollY = await probe.evalJson(`Math.round(window.scrollY)`);
+			assert(scrollY > 250, `[Site 1 Marketing] expected scrollY > 250, got ${scrollY}`);
+
+			// Pixel check after 480px scroll: sticky header painted #102a43 = rgb(16, 42, 67) at y=0..56, content below is not
+			const shot = await probe.screenshot();
+			const hdrTopPx = sampleCssPixel(shot, 620, 6, 2.0);
+			const hdrMidPx = sampleCssPixel(shot, 620, 28, 2.0);
+			const belowHdrPx = sampleCssPixel(shot, 620, 70, 2.0);
+			assert(rgbClose(hdrTopPx, [16, 42, 67], 16) && rgbClose(hdrMidPx, [16, 42, 67], 16),
+				`[Site 1 Marketing] sticky header not pinned at y=0 after scroll=${scrollY}: top=${hdrTopPx.join(",")}, mid=${hdrMidPx.join(",")}`);
+			assert(!rgbClose(belowHdrPx, [16, 42, 67], 16),
+				`[Site 1 Marketing] unexpected header color below sticky bar at y=70: ${belowHdrPx.join(",")}`);
+
+			const rss = recordRss("marketing");
+			console.log(`    PASS site 1/5 marketing (load=${nav.loadMs}ms, heroOp=${m1.heroOpacity}, cols=3, cqw=${m1.cqBadge.w}px, scrollY=${scrollY}, stickyPinned=ok, wheelP95=${wheelP95}ms, RSS=${rss}MB)`);
+		}
+
+		// ---- Site 2: Interactive SPA ----
+		{
+			const nav = await probe.navigate(`${baseUrl}/golden/spa`);
+			assert(nav.errors === 0, `[Site 2 SPA] JS errors: ${nav.errors}`);
+
+			const s2 = await probe.evalJson(`(() => {
+				const activeBg = getComputedStyle(document.getElementById("row-0")).backgroundColor;
+				const inactiveBg = getComputedStyle(document.getElementById("row-1")).backgroundColor;
+				const alertBorder = getComputedStyle(document.getElementById("alert-panel")).borderTopColor;
+				const r0 = document.getElementById("row-0").getBoundingClientRect();
+				const burstCount = window.__spaMutateBurst();
+				const moverTx = getComputedStyle(document.getElementById("mover")).transform;
+				const row0Highlighted = document.getElementById("row-0").classList.contains("highlighted");
+				return {
+					hydrated: window.__spa.hydrated,
+					inserted: burstCount,
+					mutations: window.__spa.mutations,
+					activeBg, inactiveBg, alertBorder,
+					row0X: Math.round(r0.left + 12), row0Y: Math.round(r0.top + 10),
+					moverTx, row0Highlighted
+				};
+			})()`);
+
+			assert(s2.hydrated === true, `[Site 2 SPA] hydration failed`);
+			assert(s2.inserted === 140, `[Site 2 SPA] expected 140 items after burst, got ${s2.inserted}`);
+			assert(s2.mutations === 30, `[Site 2 SPA] expected 30 DOM mutations, got ${s2.mutations}`);
+			assert(s2.activeBg !== s2.inactiveBg, `[Site 2 SPA] :has(.status.active) rule did not style row-0 differently (${s2.activeBg} vs ${s2.inactiveBg})`);
+			assert(s2.row0Highlighted === true, `[Site 2 SPA] classList.toggle('highlighted') failed`);
+			assert(s2.moverTx && s2.moverTx !== "none", `[Site 2 SPA] el.style.transform not applied (${s2.moverTx})`);
+
+			// Pixel check: active :has() row background painted #dafbe1 = rgb(218, 251, 225)
+			const shot = await probe.screenshot();
+			const rowPx = sampleCssPixel(shot, s2.row0X + 200, s2.row0Y, 2.0);
+			assert(rgbClose(rowPx, [218, 251, 225], 20), `[Site 2 SPA] :has() active row pixel mismatch: got rgba(${rowPx.join(",")})`);
+
+			// Scroll p95 check (guards against :has() full-document restyle regressions)
+			const wheelP95 = await probe.wheelBurst(12, 48);
+			assert(wheelP95 < 90, `[Site 2 SPA] scroll p95 regression under :has(): ${wheelP95}ms`);
+			const sy = await probe.evalJson(`Math.round(window.scrollY)`);
+			assert(sy > 250, `[Site 2 SPA] expected scrollY > 250, got ${sy}`);
+
+			const rss = recordRss("spa");
+			console.log(`    PASS site 2/5 spa (load=${nav.loadMs}ms, items=${s2.inserted}, hasBg=${s2.activeBg}, wheelP95=${wheelP95}ms, scrollY=${sy}, RSS=${rss}MB)`);
+		}
+
+		// ---- Site 3: Docs / Wikipedia-style Dense Page ----
+		{
+			const nav = await probe.navigate(`${baseUrl}/golden/docs`);
+			assert(nav.errors === 0, `[Site 3 Docs] JS errors: ${nav.errors}`);
+
+			const d3 = await probe.evalJson(`(() => {
+				const r = el => {
+					const b = el.getBoundingClientRect();
+					return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), right: Math.round(b.right), bottom: Math.round(b.bottom) };
+				};
+				const rows = [];
+				for (let i = 0; i < 4; i++) {
+					const tr = document.getElementById("trow-" + i);
+					rows.push(Array.from(tr.children).map(td => r(td)));
+				}
+				return {
+					elCount: document.querySelectorAll("*").length,
+					toc: r(document.getElementById("doc-toc")),
+					content: r(document.getElementById("doc-content")),
+					code0: r(document.getElementById("code-0")),
+					rows
+				};
+			})()`);
+
+			assert(d3.elCount >= 300, `[Site 3 Docs] expected >= 300 elements, got ${d3.elCount}`);
+			assert(d3.toc.w >= 220 && d3.content.w >= 600, `[Site 3 Docs] sidebar/content collapsed: toc=${d3.toc.w}, content=${d3.content.w}`);
+			assert(d3.toc.right <= d3.content.x + 1, `[Site 3 Docs] sidebar overlapped content: toc.right=${d3.toc.right}, content.x=${d3.content.x}`);
+			assert(d3.code0.w >= 400 && d3.code0.h >= 30, `[Site 3 Docs] code block collapsed: ${d3.code0.w}x${d3.code0.h}`);
+
+			// Table cell alignment: columns align vertically, cells in each row align horizontally, rows stack monotonically
+			for (let rIdx = 0; rIdx < d3.rows.length; rIdx++) {
+				const row = d3.rows[rIdx];
+				assert(row.length === 4, `[Site 3 Docs] table row ${rIdx} expected 4 cells`);
+				for (let c = 1; c < row.length; c++) {
+					assert(Math.abs(row[c].y - row[0].y) <= 1, `[Site 3 Docs] table row ${rIdx} cell ${c} misaligned y=${row[c].y} vs ${row[0].y}`);
+					assert(row[c].x >= row[c - 1].right - 1, `[Site 3 Docs] table row ${rIdx} cells ${c - 1}/${c} overlapped`);
+				}
+				if (rIdx > 0) {
+					const prev = d3.rows[rIdx - 1];
+					assert(row[0].y >= prev[0].bottom - 1, `[Site 3 Docs] table row ${rIdx} overlapped row ${rIdx - 1}`);
+					for (let c = 0; c < 4; c++) {
+						assert(Math.abs(row[c].x - prev[c].x) <= 1 && Math.abs(row[c].w - prev[c].w) <= 1,
+							`[Site 3 Docs] table col ${c} drift between rows ${rIdx - 1} and ${rIdx}`);
+					}
+				}
+			}
+
+			// Fast scroll & sticky TOC pixel verification
+			const wheelP95 = await probe.wheelBurst(12, 52);
+			assert(wheelP95 < 90, `[Site 3 Docs] scroll p95 too high: ${wheelP95}ms`);
+			const scrollY = await probe.evalJson(`Math.round(window.scrollY)`);
+			assert(scrollY > 300, `[Site 3 Docs] expected scrollY > 300, got ${scrollY}`);
+
+			// Pixel check after scroll: sticky TOC card remains painted at top:16px with #f6f8fa = rgb(246, 248, 250)
+			const shot = await probe.screenshot();
+			const tocPx = sampleCssPixel(shot, d3.toc.x + 8, 24, 2.0);
+			assert(rgbClose(tocPx, [246, 248, 250], 10), `[Site 3 Docs] sticky TOC background pixel mismatch after scroll=${scrollY}: got rgba(${tocPx.join(",")})`);
+
+			const rss = recordRss("docs");
+			assert(rss < 450, `[Site 3 Docs] RSS exceeded 450 MB: ${rss} MB`);
+			console.log(`    PASS site 3/5 docs (load=${nav.loadMs}ms, els=${d3.elCount}, table=aligned, scrollY=${scrollY}, stickyToc=ok, wheelP95=${wheelP95}ms, RSS=${rss}MB)`);
+		}
+
+		// ---- Site 4: Media & Card Grid ----
+		{
+			const nav = await probe.navigate(`${baseUrl}/golden/media`);
+			assert(nav.errors === 0, `[Site 4 Media] JS errors: ${nav.errors}`);
+			await sleep(120); // allow local poster/card PNGs to finish decoding & painting
+
+			const m4 = await probe.evalJson(`(() => {
+				const r = id => {
+					const b = document.getElementById(id).getBoundingClientRect();
+					return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), right: Math.round(b.right), bottom: Math.round(b.bottom) };
+				};
+				return {
+					vFallback: r("video-fallback"),
+					vSized: r("video-sized"),
+					maskBanner: r("mask-banner"),
+					c0: r("mcard-0"), c1: r("mcard-1"), c2: r("mcard-2"), c3: r("mcard-3")
+				};
+			})()`);
+
+			// <video> replaced-element sizing: 300x150 default fallback & 320x180 aspect-ratio: 16/9 with poster
+			assert(Math.abs(m4.vFallback.w - 300) <= 2 && Math.abs(m4.vFallback.h - 150) <= 2,
+				`[Site 4 Media] <video> default fallback expected 300x150, got ${m4.vFallback.w}x${m4.vFallback.h}`);
+			assert(Math.abs(m4.vSized.w - 320) <= 2 && Math.abs(m4.vSized.h - 180) <= 2,
+				`[Site 4 Media] <video poster> aspect-ratio 16/9 expected 320x180, got ${m4.vSized.w}x${m4.vSized.h}`);
+			assert(m4.maskBanner.w >= 800 && m4.maskBanner.h >= 70, `[Site 4 Media] mask-image banner collapsed: ${m4.maskBanner.w}x${m4.maskBanner.h}`);
+
+			// 3-column CSS Grid card layout
+			assert(Math.abs(m4.c0.y - m4.c1.y) <= 2 && Math.abs(m4.c1.y - m4.c2.y) <= 2,
+				`[Site 4 Media] media grid row 0 misaligned: y=[${m4.c0.y},${m4.c1.y},${m4.c2.y}]`);
+			assert(m4.c1.x > m4.c0.right && m4.c2.x > m4.c1.right, `[Site 4 Media] media grid columns overlapped`);
+			assert(m4.c3.y > m4.c0.bottom, `[Site 4 Media] media grid row 1 did not wrap below row 0`);
+
+			// Pixel check: <video poster> center matches solid poster RGB(220, 72, 40)
+			const shot = await probe.screenshot();
+			const posterPx = sampleCssPixel(shot, m4.vSized.x + m4.vSized.w / 2, m4.vSized.y + m4.vSized.h / 2, 2.0);
+			assert(rgbClose(posterPx, [220, 72, 40], 18),
+				`[Site 4 Media] <video poster> pixel mismatch: expected ~(220,72,40), got rgba(${posterPx.join(",")})`);
+
+			// Scroll through masked cards and assert flat RSS (guards against mask/bitmap scroll leaks)
+			const rssBeforeScroll = probe.rssMb();
+			const wheelP95 = await probe.wheelBurst(14, 56);
+			assert(wheelP95 < 90, `[Site 4 Media] scroll p95 too high: ${wheelP95}ms`);
+			await sleep(100);
+			const rssAfterScroll = recordRss("media");
+			const scrollRssDelta = rssAfterScroll - rssBeforeScroll;
+			assert(scrollRssDelta <= 60, `[Site 4 Media] RSS spiked during masked scroll: +${scrollRssDelta}MB (${rssBeforeScroll} -> ${rssAfterScroll}MB)`);
+
+			console.log(
+				`    PASS site 4/5 media (load=${nav.loadMs}ms, videoFallback=${m4.vFallback.w}x${m4.vFallback.h}, ` +
+				`video16x9=${m4.vSized.w}x${m4.vSized.h}, wheelP95=${wheelP95}ms, scrollRssDelta=${scrollRssDelta >= 0 ? "+" : ""}${scrollRssDelta}MB, RSS=${rssAfterScroll}MB)`
+			);
+		}
+
+		// ---- Site 5: Form-Heavy App ----
+		{
+			const nav = await probe.navigate(`${baseUrl}/golden/forms`);
+			assert(nav.errors === 0, `[Site 5 Forms] JS errors: ${nav.errors}`);
+
+			const f5 = await probe.evalJson(`(() => {
+				const r = id => {
+					const b = document.getElementById(id).getBoundingClientRect();
+					return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) };
+				};
+				const rects = {
+					name: r("f-name"),
+					email: r("f-email"),
+					role: r("f-role"),
+					notes: r("f-notes"),
+					agree: r("f-agree"),
+					news: r("f-news"),
+					planFree: r("f-plan-free"),
+					planPro: r("f-plan-pro"),
+					submit: r("f-submit")
+				};
+				// Interactive JS updates + form submission
+				document.getElementById("f-name").value = "Grace Hopper";
+				document.getElementById("f-email").value = "grace@example.org";
+				document.getElementById("f-role").value = "designer";
+				document.getElementById("f-notes").value = "Updated via gate";
+				document.getElementById("f-agree").checked = false;
+				document.getElementById("f-news").checked = true;
+				document.getElementById("f-plan-pro").checked = true;
+				document.getElementById("app-form").dispatchEvent(new Event("submit", { cancelable: true }));
+				return {
+					rects,
+					submits: window.__formSubmits,
+					result: JSON.parse(document.getElementById("form-result").textContent)
+				};
+			})()`);
+
+			for (const k of ["name", "email", "role", "notes"]) {
+				assert(f5.rects[k].w >= 200 && f5.rects[k].h >= 24,
+					`[Site 5 Forms] control #f-${k} collapsed: ${f5.rects[k].w}x${f5.rects[k].h}`);
+			}
+			for (const k of ["agree", "news", "planFree", "planPro"]) {
+				assert(f5.rects[k].w >= 12 && f5.rects[k].h >= 12,
+					`[Site 5 Forms] checkbox/radio ${k} collapsed: ${f5.rects[k].w}x${f5.rects[k].h}`);
+			}
+			assert(f5.rects.submit.w >= 80 && f5.rects.submit.h >= 28,
+				`[Site 5 Forms] submit button collapsed: ${f5.rects.submit.w}x${f5.rects.submit.h}`);
+			assert(f5.submits === 1, `[Site 5 Forms] submit handler did not run (submits=${f5.submits})`);
+			assert(f5.result.name === "Grace Hopper" && f5.result.email === "grace@example.org",
+				`[Site 5 Forms] text/email values mismatch: ${JSON.stringify(f5.result)}`);
+			assert(f5.result.role === "designer" && f5.result.notes === "Updated via gate",
+				`[Site 5 Forms] select/textarea values mismatch: ${JSON.stringify(f5.result)}`);
+			assert(f5.result.agree === false && f5.result.news === true && f5.result.plan === "pro",
+				`[Site 5 Forms] checkbox/radio values mismatch: ${JSON.stringify(f5.result)}`);
+
+			// Pixel check: submit button accent background #0969da = rgb(9, 105, 218)
+			const shot = await probe.screenshot();
+			const btnPx = sampleCssPixel(shot, f5.rects.submit.x + 8, f5.rects.submit.y + 8, 2.0);
+			assert(rgbClose(btnPx, [9, 105, 218], 18),
+				`[Site 5 Forms] submit button pixel mismatch: expected ~(9,105,218), got rgba(${btnPx.join(",")})`);
+
+			const rss = recordRss("forms");
+			console.log(`    PASS site 5/5 forms (load=${nav.loadMs}ms, controls=9/9 ok, submits=${f5.submits}, RSS=${rss}MB)`);
+		}
+
+		// ---- Cross-site RSS ceiling & repeat-navigation stability check ----
+		const formsRssMb = probe.rssMb();
+		const revisit = await probe.navigate(`${baseUrl}/golden/marketing`);
+		assert(revisit.errors === 0, `[Cross-site revisit] JS errors: ${revisit.errors}`);
+		const settledRssMb = recordRss("revisit");
+		const revisitDeltaMb = settledRssMb - formsRssMb;
+		assert(peakRssMb < 450, `Cross-site peak RSS exceeded 450 MB: ${peakRssMb} MB (${rssTrail.join(", ")})`);
+		assert(settledRssMb < 360, `Cross-site settled RSS exceeded 360 MB: ${settledRssMb} MB (${rssTrail.join(", ")})`);
+		assert(revisitDeltaMb <= 30, `Cross-site revisit RSS leaked +${revisitDeltaMb} MB (${formsRssMb} -> ${settledRssMb} MB)`);
+		console.log(`    PASS cross-site RSS ceiling (peak=${peakRssMb}MB, settled=${settledRssMb}MB, revisitDelta=${revisitDeltaMb >= 0 ? "+" : ""}${revisitDeltaMb}MB, trail=[${rssTrail.join(", ")}])`);
+	} finally {
+		probe.close();
+	}
+}
+
+const tStart = performance.now();
 try {
 	const baseUrl = await startServer();
 	await runChromeSmoke(baseUrl);
+	ensureProbeBuilt();
 	await runStressGate(baseUrl);
-	console.log("ALL BROWSER QUALITY GATES PASSED");
+	await runGoldenSiteGate(baseUrl);
+	const totalSec = ((performance.now() - tStart) / 1000).toFixed(1);
+	console.log(`ALL BROWSER QUALITY GATES PASSED (${totalSec}s)`);
 } finally {
 	cleanup();
 }
