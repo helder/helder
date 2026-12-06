@@ -87,7 +87,18 @@ if (out || !fs.existsSync(exe)) {
 		process.stderr.write(b.stdout + b.stderr);
 		process.exit(1);
 	}
-	fs.renameSync(fs.existsSync(tmp) ? tmp : `${tmp}.exe`, exe);
+	const built = fs.existsSync(tmp) ? tmp : `${tmp}.exe`;
+	// (another build of the same sources may have put its compiler there as this one ran, and be running it: kept,
+	// not renamed over, else its /proc/self/exe reads "(deleted)" and resolving it throws)
+	if (out) fs.renameSync(built, exe);
+	else {
+		try {
+			fs.linkSync(built, exe);
+		} catch (e) {
+			if (e.code !== 'EEXIST') fs.renameSync(built, exe);
+		}
+		fs.rmSync(built, {force: true});
+	}
 	// (a Mir host's symbols, for people: nothing reads them)
 	fs.rmSync(`${tmp}.syms`, {force: true});
 	log(`built ${exe} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
