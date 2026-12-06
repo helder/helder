@@ -85,9 +85,15 @@ class Resolve {
 	static var patchesBuf:Array<Int> = [];
 	static var atBuf:Array<Int> = [];
 	static var workBuf:Array<Int> = [];
+	static var posBuf:Array<Int> = [];
+	static var calleeBuf:Array<Int> = [];
 	static var gcMap:Map<String, Int> = new Map();
 	static var activeScopes:Array<ResolveScope> = [];
 	static var activeDepth = 0;
+
+	public static function resetCaches() {
+		globalCaches.clear();
+	}
 
 	static function cleanupBuffers() {
 		for (i in 0...activeDepth) activeScopes[i] = null;
@@ -103,6 +109,8 @@ class Resolve {
 		if (patchesBuf.length > 2048) patchesBuf = [] else patchesBuf.resize(0);
 		if (atBuf.length > 8192) atBuf = [] else atBuf.resize(0);
 		if (workBuf.length > 2048) workBuf = [] else workBuf.resize(0);
+		if (posBuf.length > 4096) posBuf = [] else posBuf.resize(0);
+		if (calleeBuf.length > 2048) calleeBuf = [] else calleeBuf.resize(0);
 		gcMap.clear();
 	}
 
@@ -348,8 +356,8 @@ class Resolve {
 		c.needArgs = fd.argumentsVarIdx >= 0 || hasRestOrInit;
 		c.strict = fd.strict;
 		c.url = fd.url;
-		c.positions = fd.positions.length == 0 ? null : fd.positions;
-		c.callees = fd.callees;
+		c.positions = posBuf.length == 0 ? null : haxe.ds.Vector.fromArrayCopy(posBuf);
+		c.callees = calleeBuf.length == 0 ? null : haxe.ds.Vector.fromArrayCopy(calleeBuf);
 		c.text = text;
 		if (fd.module != null) c.functions = [for (g in fd.globalVars) if (g.funcPoolIdx >= 0) g.name => g.funcPoolIdx];
 		c.hasPrototype = fd.hasPrototype;
@@ -1146,6 +1154,8 @@ class Resolve {
 		// (where a jump's operand is, and the label it names)
 		var patches = patchesBuf;
 		patches.resize(0);
+		posBuf.resize(0);
+		calleeBuf.resize(0);
 		var hasRestOrInit = false;
 		var pos = 0, n = code.length;
 		while (pos < n) {
@@ -1156,13 +1166,12 @@ class Resolve {
 				case Op.line_num if (code[pos + 1] < 0):
 					// (a call's callee's source span, kept apart as [pc, start, end] triples)
 					var si = (-code[pos + 1] - 1) << 1;
-					if (s.callees == null) s.callees = [];
-					s.callees.push(out.length);
-					s.callees.push(s.calleeSpans[si]);
-					s.callees.push(s.calleeSpans[si + 1]);
+					calleeBuf.push(out.length);
+					calleeBuf.push(s.calleeSpans[si]);
+					calleeBuf.push(s.calleeSpans[si + 1]);
 				case Op.line_num:
 					// (the operations' places, kept apart: nothing to run)
-					var p = s.positions, pn = p.length;
+					var p = posBuf, pn = p.length;
 					if (pn > 0 && p[pn - 2] == out.length) p[pn - 1] = code[pos + 1];
 					else {
 						p.push(out.length);

@@ -236,6 +236,8 @@ class DocumentView {
 		}) : null;
 		var resizedView = width != viewWidth || height != viewHeight;
 		if (styles == null || resized && restyled == null) {
+			// (release the previous styles/tree/fragments before building the new cascade so peak live heap doesn't double)
+			if (styles != null || tree != null) releaseLayout();
 			styles = cascade(document, media, options);
 			styles.prepare(fonts, options.theme, options.font);
 			// (what an img's sizes reads: the viewport's)
@@ -357,27 +359,10 @@ class DocumentView {
 	// (laid out again at the next update: a replaced content resized)
 	var relayout = false;
 
-	// Styled from now on by another cascade (a closed world opened: the
-	// cascade's styles for compiled ones): everything styled and laid out
-	// again at the next layout.
-	public function recascade(c:DocumentCascade) {
-		cascade = c;
+	// (release the current layout's tree, styles, fragments, paint orders and caches so GC can reclaim them before rebuilding)
+	function releaseLayout() {
 		styles = null;
-		if (changes != null) {
-			changes.detach();
-			changes = null;
-		}
-	}
-
-	// A new document in place of the last (a navigation): what the last one's styles, layout, scroll offsets,
-	// sticky boxes and transitions held let go at once, not kept by keys of its elements; its decoded images kept
-	// only for the next layout to take where the new one shows them.
-	public function navigated() {
-		recascade(cascade);
-		spare = [for (k => b in loaded) if (b != null && !ImageDecodes.pending(b)) k => b];
-		spareSvgs = [for (k => v in svgs) if (v != null) k => v];
-		loaded.clear();
-		svgs.clear();
+		tree = null;
 		fragments.release();
 		placedRuns.clear();
 		Box.forgetFragments();
@@ -396,10 +381,36 @@ class DocumentView {
 		boxTexts = null;
 		unstyled.resize(0);
 		waiting.resize(0);
-		scrolls.clear();
 		sticks.clear();
 		movers.clear();
 		moversOf = null;
+		damage = [];
+	}
+
+	// Styled from now on by another cascade (a closed world opened: the
+	// cascade's styles for compiled ones): everything styled and laid out
+	// again at the next layout.
+	public function recascade(c:DocumentCascade) {
+		cascade = c;
+		releaseLayout();
+		if (changes != null) {
+			changes.detach();
+			changes = null;
+		}
+	}
+
+	// A new document in place of the last (a navigation): what the last one's styles, layout, scroll offsets,
+	// sticky boxes and transitions held let go at once, not kept by keys of its elements; its decoded images kept
+	// only for the next layout to take where the new one shows them.
+	public function navigated() {
+		recascade(cascade);
+		spare = [for (k => b in loaded) if (b != null && !ImageDecodes.pending(b)) k => b];
+		spareSvgs = [for (k => v in svgs) if (v != null) k => v];
+		loaded.clear();
+		svgs.clear();
+		fonts.inlines.forget();
+		window = [Math.NEGATIVE_INFINITY, Math.POSITIVE_INFINITY];
+		scrolls.clear();
 		moverKeys.clear();
 		motion = null;
 	}
@@ -409,6 +420,18 @@ class DocumentView {
 		// (the controls of what is in it, before its boxes are made: the parser's, the DOM's own calls')
 		if (controls != null) quietly(document);
 		if (unstyled.length > 0) resume();
+		// (drop old tree/order/caches before constructing the new BoxTree)
+		tree = null;
+		order = null;
+		orderDue = false;
+		spareOrder = null;
+		owners = null;
+		placed = null;
+		tailOf = null;
+		boxTexts = null;
+		movers.clear();
+		moversOf = null;
+		sticks.clear();
 		tree = BoxTree.of(document, styles, {
 			contexts: options.contexts,
 			counters: options.counters,
@@ -1170,7 +1193,9 @@ class DocumentView {
 			case ORDER:
 				orderDue = false;
 				orderFresh = false;
-				order = new PaintOrder(fragments, root, null, 0, null, null, null, moverOf != null);
+				var made = spareOrder != null && root >= 0 ? spareOrder.again(root, null, null) : new PaintOrder(fragments, root, null, 0, null, null, null, moverOf != null);
+				spareOrder = order;
+				order = made;
 			case _:
 		}
 	}
@@ -1471,7 +1496,16 @@ class DocumentView {
 		Box.forgetFragments();
 		layoutEpoch++;
 		root = -1;
+		order = null;
+		orderDue = false;
+		spareOrder = null;
+		spans.fresh = true;
+		placed = null;
+		boxTexts = null;
 		tailOf = null;
+		movers.clear();
+		moversOf = null;
+		sticks.clear();
 		if (tree != null) staleTree(tree.root);
 		relayout = true;
 	}

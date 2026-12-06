@@ -543,7 +543,7 @@ private class Reader extends CssPacked {
 
 	public function spec():CssSpecified
 		return switch uint() {
-			case 0: Wide(str());
+			case 0: @:privateAccess CssSheet.wide(str());
 			case 1: Unresolved(str());
 			case 2: Terms(list(term));
 			case _: Computed(list(term));

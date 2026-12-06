@@ -108,20 +108,38 @@ class CssSheet {
 	}
 
 	@:allow(helder.engine.css) @:allow(helder.core.css)
-	static final parsedUrlCache = new Map<String, {text:String, origin:CssOrigin, sheet:CssSheet}>();
+	static final parsedUrlCache = new Map<String, {len:Int, h1:Int, h2:Int, origin:CssOrigin, sheet:CssSheet}>();
 	static var parsedUrlCacheCount = 0;
+
+	// (two independent 32-bit hashes + length: identifies a sheet's text without retaining the raw CSS string)
+	static inline function hash1(s:String):Int {
+		var h = 0x811c9dc5;
+		for (i in 0...s.length) {
+			h ^= StringTools.fastCodeAt(s, i);
+			h = (h * 16777619) | 0;
+		}
+		return h;
+	}
+
+	static inline function hash2(s:String):Int {
+		var h = 5381;
+		for (i in 0...s.length) h = (((h << 5) + h) ^ StringTools.fastCodeAt(s, i)) | 0;
+		return h;
+	}
 
 	public static function prewarmUrl(url:String, text:String, origin:CssOrigin = Author):Void {
 		if (text == null || text.length == 0 || text.indexOf("@import") >= 0 || text.indexOf("@IMPORT") >= 0) return;
+		var len = text.length, h1 = hash1(text), h2 = hash2(text);
 		var hit = parsedUrlCache.get(url);
-		if (hit != null && hit.origin == origin && hit.text == text) return;
+		if (hit != null && hit.origin == origin && hit.len == len && hit.h1 == h1 && hit.h2 == h2) return;
 		CssResolver.rereads();
 		var built = new Builder(origin, {url: url}, 0).sheet(Css.sheet(text));
-		if (parsedUrlCacheCount >= 128) {
+		if (parsedUrlCacheCount >= 64) {
 			parsedUrlCache.clear();
 			parsedUrlCacheCount = 0;
+			SheetIntern.clearShared();
 		}
-		parsedUrlCache.set(url, {text: text, origin: origin, sheet: built});
+		parsedUrlCache.set(url, {len: len, h1: h1, h2: h2, origin: origin, sheet: built});
 		parsedUrlCacheCount++;
 	}
 
@@ -137,18 +155,23 @@ class CssSheet {
 			text = options.load == null ? null : options.load(url);
 		if (text == null) return null;
 		var cacheable = (depth == 0 && text.indexOf("@import") < 0 && text.indexOf("@IMPORT") < 0);
+		var len = 0, h1 = 0, h2 = 0;
 		if (cacheable) {
+			len = text.length;
+			h1 = hash1(text);
+			h2 = hash2(text);
 			var hit = parsedUrlCache.get(url);
-			if (hit != null && hit.origin == origin && hit.text == text) return hit.sheet;
+			if (hit != null && hit.origin == origin && hit.len == len && hit.h1 == h1 && hit.h2 == h2) return hit.sheet;
 		}
 		CssResolver.rereads();
 		var built = new Builder(origin, {url: url, load: options.load, loadBytes: options.loadBytes, encoding: encoding}, depth).sheet(Css.sheet(text));
 		if (cacheable) {
-			if (parsedUrlCacheCount >= 128) {
+			if (parsedUrlCacheCount >= 64) {
 				parsedUrlCache.clear();
 				parsedUrlCacheCount = 0;
+				SheetIntern.clearShared();
 			}
-			parsedUrlCache.set(url, {text: text, origin: origin, sheet: built});
+			parsedUrlCache.set(url, {len: len, h1: h1, h2: h2, origin: origin, sheet: built});
 			parsedUrlCacheCount++;
 		}
 		return built;
@@ -160,43 +183,109 @@ class CssSheet {
 		return new Builder(origin, options ?? {}, 0).sheet(rules);
 	}
 
+	static final EMPTY_DECLS:Array<CssDeclared> = [];
+	static final WIDE_CACHE = new Map<String, CssSpecified>();
+
+	static inline function wide(k:String):CssSpecified {
+		var w = WIDE_CACHE.get(k);
+		if (w == null) {
+			w = CssSpecified.Wide(k);
+			WIDE_CACHE.set(k, w);
+		}
+		return w;
+	}
+
 	// A style attribute's declarations (author, compiled).
 	public static function attribute(text:String):Array<CssDeclared>
 		return compile(Css.declarations(text));
 
 	public static function compile(declarations:Array<CssDeclaration>):Array<CssDeclared> {
 		CssResolver.rereads();
+		if (declarations.length == 0) return EMPTY_DECLS;
 		var out = [];
-		for (d in declarations) for (c in declared(d)) out.push(c);
-		return out;
+		for (d in declarations) declaredInto(d, out, null);
+		return out.length == 0 ? EMPTY_DECLS : out;
+	}
+
+	@:allow(helder.engine.css) static function compileWith(declarations:Array<CssDeclaration>, intern:Null<SheetIntern>):Array<CssDeclared> {
+		CssResolver.rereads();
+		if (declarations.length == 0) return EMPTY_DECLS;
+		var out = [];
+		for (d in declarations) declaredInto(d, out, intern);
+		return out.length == 0 ? EMPTY_DECLS : out;
 	}
 
 	// A declaration as the longhands it sets, none when invalid.
 	public static function declared(d:CssDeclaration):Array<CssDeclared> {
-		if (d.name.startsWith("--")) return [{property: d.name, id: -1, value: Unresolved(d.text ?? Css.serialize(d.value)), important: d.important, values: d.value}];
+		var out = [];
+		declaredInto(d, out, null);
+		return out;
+	}
+
+	static function declaredInto(d:CssDeclaration, out:Array<CssDeclared>, intern:Null<SheetIntern>):Void {
+		if (d.name.startsWith("--")) {
+			var text = d.text ?? Css.serialize(d.value);
+			if (intern != null) {
+				out.push(intern.customDecl(d.name, text, d.important, d.value));
+			} else {
+				out.push({property: d.name, id: -1, value: Unresolved(text), important: d.important, values: d.value});
+			}
+			return;
+		}
 		var name = Css.lower(d.name);
 		var p = CssGrammars.property(name);
-		if (p == null) return [];
+		if (p == null) return;
 		if (CssStyles.usesAttr(d.value)) CssValues.typed ??= (syntax, text) -> {
 			var v = Css.values(text), s = StringTools.trim(Css.serialize(syntax));
 			// (*: the universal syntax, any tokens)
 			v.length > 0 && (s == "*" || CssMatch.match(CssGrammars.of(s), v, []) != null) ? v : null;
 		}
 		var value = CssValues.read(name, d.value);
-		if (value == null) return [];
+		if (value == null) return;
 		// (a legacy name is its property; page-break-* sets break-*, Break 3 §3.4)
 		if (p.alias != null) name = p.alias;
-		if (name.startsWith("page-break-")) return pageBreak(name, value, d.important);
-		if (!CssShorthands.isShorthand(name)) return [{property: name, id: id(name), value: value, important: d.important, values: value.match(Unresolved(_)) ? d.value : null}];
+		if (name.startsWith("page-break-")) {
+			for (c in pageBreak(name, value, d.important)) out.push(c);
+			return;
+		}
+		if (!CssShorthands.isShorthand(name)) {
+			var pid = id(name);
+			if (intern != null) {
+				out.push(intern.longhandDecl(name, pid, value, d.important, d.value));
+			} else {
+				var v = switch value {
+					case Wide(k): wide(k);
+					case _: value;
+				};
+				out.push({property: name, id: pid, value: v, important: d.important, values: v.match(Unresolved(_)) ? d.value : null});
+			}
+			return;
+		}
 		var longhands = CssShorthands.longhands(name);
-		return switch value {
-			case Wide(_): [for (l in longhands) {property: l, id: id(l), value: value, important: d.important}];
-			case Unresolved(_): [for (l in longhands) {property: l, id: id(l), value: value, important: d.important, values: d.value, shorthand: name}];
+		switch value {
+			case Wide(k):
+				var w = wide(k);
+				for (l in longhands) {
+					var pid = id(l);
+					out.push(intern != null ? intern.wideDecl(l, pid, w, d.important) : {property: l, id: pid, value: w, important: d.important});
+				}
+			case Unresolved(t):
+				if (intern != null) {
+					var vals = intern.values(t, d.value);
+					var spec = intern.unresolved(t);
+					for (l in longhands) out.push(intern.shorthandUnresolvedDecl(l, id(l), spec, t, d.important, vals, name));
+				} else {
+					for (l in longhands) out.push({property: l, id: id(l), value: value, important: d.important, values: d.value, shorthand: name});
+				}
 			case Terms(terms):
 				var parts = CssShorthands.expand(name, terms);
-				parts == null ? [] : [for (l in longhands) if (parts.exists(l)) {property: l, id: id(l), value: Terms(parts[l]), important: d.important}];
+				if (parts != null) for (l in longhands) if (parts.exists(l)) {
+					var pid = id(l);
+					var ts = parts[l];
+					out.push(intern != null ? intern.termsDecl(l, pid, ts, d.important) : {property: l, id: pid, value: Terms(ts), important: d.important});
+				}
 			// (a compiled sheet's, not a parsed one's)
-			case Computed(_): [];
+			case Computed(_):
 		}
 	}
 
@@ -216,12 +305,141 @@ class CssSheet {
 	}
 }
 
+private class SheetIntern {
+	// (bounded cross-sheet caches for parsed component values & simple specified values;
+	// cleared alongside parsedUrlCache so memory stays bounded across navigations)
+	static final sharedValMap = new Map<String, Array<CssValue>>();
+	static var sharedValCount = 0;
+	static final sharedUnresMap = new Map<String, CssSpecified>();
+	static var sharedUnresCount = 0;
+	static final sharedTermSpecMap = new Map<String, CssSpecified>();
+	static var sharedTermSpecCount = 0;
+	static inline var MAX_SHARED = 8192;
+
+	public static function clearShared() {
+		sharedValMap.clear();
+		sharedValCount = 0;
+		sharedUnresMap.clear();
+		sharedUnresCount = 0;
+		sharedTermSpecMap.clear();
+		sharedTermSpecCount = 0;
+	}
+
+	// (per-sheet declaration intern table: freed as soon as Builder.sheet() returns)
+	final declMap = new Map<String, CssDeclared>();
+
+	public function new() {}
+
+	public function values(text:String, raw:Array<CssValue>):Array<CssValue> {
+		var hit = sharedValMap.get(text);
+		if (hit != null) return hit;
+		if (sharedValCount < MAX_SHARED) {
+			sharedValMap.set(text, raw);
+			sharedValCount++;
+		}
+		return raw;
+	}
+
+	public function unresolved(text:String):CssSpecified {
+		var hit = sharedUnresMap.get(text);
+		if (hit != null) return hit;
+		var s = CssSpecified.Unresolved(text);
+		if (sharedUnresCount < MAX_SHARED) {
+			sharedUnresMap.set(text, s);
+			sharedUnresCount++;
+		}
+		return s;
+	}
+
+	public function customDecl(prop:String, text:String, important:Bool, raw:Array<CssValue>):CssDeclared {
+		var k = prop + (important ? "!" : ":") + text;
+		var hit = declMap.get(k);
+		if (hit != null) return hit;
+		var d:CssDeclared = {property: prop, id: -1, value: unresolved(text), important: important, values: values(text, raw)};
+		declMap.set(k, d);
+		return d;
+	}
+
+	public function wideDecl(prop:String, pid:Int, w:CssSpecified, important:Bool):CssDeclared {
+		var wk = switch w {
+			case Wide(s): s;
+			case _: "";
+		};
+		var k = prop + (important ? "!W" : ":W") + wk;
+		var hit = declMap.get(k);
+		if (hit != null) return hit;
+		var d:CssDeclared = {property: prop, id: pid, value: w, important: important};
+		declMap.set(k, d);
+		return d;
+	}
+
+	public function shorthandUnresolvedDecl(prop:String, pid:Int, spec:CssSpecified, text:String, important:Bool, vals:Array<CssValue>, shorthand:String):CssDeclared {
+		var k = prop + (important ? "!" : ":") + shorthand + "=" + text;
+		var hit = declMap.get(k);
+		if (hit != null) return hit;
+		var d:CssDeclared = {property: prop, id: pid, value: spec, important: important, values: vals, shorthand: shorthand};
+		declMap.set(k, d);
+		return d;
+	}
+
+	static function singleTermKey(ts:Array<CssTerm>):Null<String> {
+		if (ts.length != 1) return null;
+		return switch ts[0] {
+			case Keyword(s): "K:" + s;
+			case Ident(s): "I:" + s;
+			case Number(v, i): (i ? "NI:" : "NF:") + v;
+			case Percentage(v): "P:" + v;
+			case Dimension(v, u): "D:" + v + u;
+			case _: null;
+		};
+	}
+
+	public function termsDecl(prop:String, pid:Int, ts:Array<CssTerm>, important:Bool):CssDeclared {
+		var tk = singleTermKey(ts);
+		if (tk == null) return {property: prop, id: pid, value: Terms(ts), important: important};
+		var dk = prop + (important ? "!" : ":") + tk;
+		var hit = declMap.get(dk);
+		if (hit != null) return hit;
+		var spec = sharedTermSpecMap.get(tk);
+		if (spec == null) {
+			spec = CssSpecified.Terms(ts);
+			if (sharedTermSpecCount < MAX_SHARED) {
+				sharedTermSpecMap.set(tk, spec);
+				sharedTermSpecCount++;
+			}
+		}
+		var d:CssDeclared = {property: prop, id: pid, value: spec, important: important};
+		declMap.set(dk, d);
+		return d;
+	}
+
+	public function longhandDecl(prop:String, pid:Int, value:CssSpecified, important:Bool, raw:Array<CssValue>):CssDeclared {
+		return switch value {
+			case Wide(k):
+				wideDecl(prop, pid, @:privateAccess CssSheet.wide(k), important);
+			case Unresolved(t):
+				var dk = prop + (important ? "!U" : ":U") + t;
+				var hit = declMap.get(dk);
+				if (hit != null) return hit;
+				var d:CssDeclared = {property: prop, id: pid, value: unresolved(t), important: important, values: values(t, raw)};
+				declMap.set(dk, d);
+				d;
+			case Terms(ts):
+				termsDecl(prop, pid, ts, important);
+			case Computed(_):
+				{property: prop, id: pid, value: value, important: important};
+		};
+	}
+}
+
 @:hxmc.memo
 private class Builder {
 	final origin:CssOrigin;
 	final options:CssSheetOptions;
 	final depth:Int;
+	final intern = new SheetIntern();
 	var namespaces:CssNamespaces = {prefixes: new Map()};
+	var hasNamespaces = false;
 	var anonymous = 0;
 	var imports = true;
 
@@ -237,7 +455,7 @@ private class Builder {
 	// (attr()'s prefix|name, an @namespace prefix's: one name, {uri}name, as attr() reads it, Values 5 §7.7; an
 	// unknown prefix's names no attribute)
 	function prefixed(d:CssDeclaration):CssDeclaration {
-		if (!namespaces.prefixes.keys().hasNext() || !CssStyles.usesAttr(d.value)) return d;
+		if (!hasNamespaces || !CssStyles.usesAttr(d.value)) return d;
 		function names(vs:Array<CssValue>):Array<CssValue>
 			return [
 				for (v in vs) switch v {
@@ -275,7 +493,8 @@ private class Builder {
 							case Declarations(ds): all = all.concat(ds);
 							case _:
 						}
-						out.push(Style(selectors, CssSheet.compile([for (d in all) prefixed(d)])));
+						var decls = hasNamespaces ? [for (d in all) prefixed(d)] : all;
+						out.push(Style(selectors, CssSheet.compileWith(decls, intern)));
 					}
 				case At(name, prelude, body):
 					var n = Css.lower(name);
@@ -309,7 +528,9 @@ private class Builder {
 				var uri = items.length > 0 ? url(items[items.length - 1]) : null;
 				if (uri != null) {
 					if (items.length == 2) switch items[0] {
-						case Token(_.kind => Ident(p)): namespaces.prefixes.set(p, uri);
+						case Token(_.kind => Ident(p)):
+							namespaces.prefixes.set(p, uri);
+							hasNamespaces = true;
 						case _:
 					} else if (items.length == 1) namespaces.defaultNamespace = uri;
 				}
@@ -324,7 +545,7 @@ private class Builder {
 					case [Token(_.kind => Str(s))]: s;
 					case _: null;
 				}
-				name == null ? [] : [Keyframes({name: name, frames: keyframes(body)})];
+				name == null ? [] : [Keyframes({name: name, frames: keyframes(body, intern)})];
 			case "property" if (body != null):
 				var items = [for (v in prelude) if (!v.match(Token(_.kind => Whitespace))) v];
 				switch items {
@@ -384,7 +605,7 @@ private class Builder {
 	}
 
 	// (each keyframe block whose selectors are all from, to or percentages from 0 to 100)
-	static function keyframes(body:Array<CssRule>):Array<CssKeyframe> {
+	static function keyframes(body:Array<CssRule>, intern:SheetIntern):Array<CssKeyframe> {
 		var out = [];
 		for (r in body) switch r {
 			case Qualified(prelude, ds, _):
@@ -407,7 +628,7 @@ private class Builder {
 				for (d in ds) if (!d.important) {
 					var n = Css.lower(d.name);
 					if (StringTools.startsWith(n, "animation") && n != "animation-timing-function") continue;
-					for (c in CssSheet.declared(d)) declared.push(c);
+					@:privateAccess CssSheet.declaredInto(d, declared, intern);
 				}
 				out.push({offsets: offsets, declarations: declared});
 			case _:

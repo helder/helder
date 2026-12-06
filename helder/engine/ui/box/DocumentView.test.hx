@@ -248,6 +248,25 @@ function tests() {
 			// (inline-size containment: the container's width is not its content's, 0 here; the query false)
 			equals(width(v, "p"), 300);
 		});
+		test("recascade and navigated release tree, styles, and paint order before next layout", () -> {
+			var doc = Dom.parse('<!doctype html><style>body { margin: 0 } #b { width: 50px; height: 20px }</style><div id=b></div>');
+			var v = DocumentView.html(doc, {fonts: ahem()});
+			v.layout(200, 100);
+			assert(v.styles != null);
+			assert(v.tree != null);
+			assert(v.order != null);
+			equals(width(v, "b"), 50);
+			v.recascade(DocumentView.htmlCascade);
+			assert(v.styles == null);
+			assert(v.tree == null);
+			assert(@:bypassAccessor v.order == null);
+			v.layout(200, 100);
+			equals(width(v, "b"), 50);
+			v.navigated();
+			assert(v.styles == null);
+			assert(v.tree == null);
+			assert(@:bypassAccessor v.order == null);
+		});
 	});
 }
 

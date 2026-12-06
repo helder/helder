@@ -31,6 +31,27 @@ function tests() {
 			for (id in ["h", "p", "a", "li", "t", "td"]) for (p in ["display", "font-size", "font-weight", "margin-top", "color", "text-decoration-line", "border-spacing"])
 				equals(read.computed(doc.getElementById(id)).text(p), parsed.computed(doc.getElementById(id)).text(p));
 		});
+		test("prewarmUrl caches by hash without retaining raw text and invalidates on content change", () -> {
+			var url = "https://mem-test.invalid/a.css";
+			var css1 = ":root { --c: #ff0000 } .a { color: var(--c); display: block } .b { color: var(--c); display: block }";
+			var css2 = ":root { --c: #00ff00 } .a { color: var(--c); display: flex }";
+			CssSheet.prewarmUrl(url, css1);
+			var s1 = @:privateAccess CssSheet.fromUrl(url, Author, {load: _ -> css1});
+			var s1Again = @:privateAccess CssSheet.fromUrl(url, Author, {load: _ -> css1});
+			assert(s1 != null && s1 == s1Again);
+			// (duplicate declarations in the same sheet share interned values & CssDeclared objects)
+			switch [s1.rules[1], s1.rules[2]] {
+				case [Style(_, d1), Style(_, d2)]:
+					assert(d1[0] == d2[0]);
+					assert(d1[1] == d2[1]);
+				case _:
+					assert(false);
+			}
+			// (different content at the same URL must not return the stale cached sheet)
+			var s2 = @:privateAccess CssSheet.fromUrl(url, Author, {load: _ -> css2});
+			assert(s2 != null && s2 != s1);
+			equals(s2.rules.length, 2);
+		});
 	});
 }
 

@@ -296,11 +296,8 @@ class FunctionDef {
 	// (the source, for Function.prototype.toString)
 	public var sourceStart = 0;
 	public var sourceEnd = 0;
-	// (where its operations came from: pc, offset in the source, pairs, Resolve.labels)
-	public var positions:Array<Int> = [];
 	// (temporary callee source spans during parse: [start, end, ...], turned into [pc, start, end, ...] in Resolve.labels)
 	public var calleeSpans:Array<Int> = null;
-	public var callees:Array<Int> = null;
 	// (where the last line_num was emitted: a place right after it replaces it)
 	public var lastPosAt = -1;
 	public var url:String = null;
@@ -383,10 +380,10 @@ class Code {
 	// (a module's function declarations: their names' constants, made when it is linked)
 	public var functions:Map<String, Int> = null;
 	// (its operations' places: pc, offset in text's source, pairs in pc order)
-	public var positions:Array<Int> = null;
+	public var positions:haxe.ds.Vector<Int> = null;
 	public var text:Source = null;
 	// (each call's callee span in text.src: [pc, start, end, ...] triples in pc order, for TypeError messages)
-	public var callees:Array<Int> = null;
+	public var callees:haxe.ds.Vector<Int> = null;
 	// Baseline JIT state: 0 = uncompiled, 1 = compiled, -1 = ineligible/failed
 	public var jitState = 0;
 	public var jitHits = 0;

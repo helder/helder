@@ -63,6 +63,7 @@ class Modules {
 	public static function reset() {
 		registry = new Map();
 		mapState.clear();
+		Resolve.resetCaches();
 	}
 
 	// Evaluate module operations with a worker's own registry and loader.
@@ -282,6 +283,25 @@ class Modules {
 
 	// ---- evaluation
 
+	static final EMPTY_MODULE_DEF = new ModuleDef();
+
+	static function dropEvaluatedCode(m:Module) {
+		if (m.code == null) return;
+		if (m.def.exports.length == 0) {
+			m.code = null;
+			if (m.def.indirect.length == 0 && m.def.stars.length == 0) m.def = EMPTY_MODULE_DEF;
+		} else {
+			m.code.code = null;
+			m.code.consts = null;
+			m.code.numConsts = null;
+			m.code.functions = null;
+			m.code.callees = null;
+			m.code.names = null;
+			m.code.positions = null;
+			m.code.text = null;
+		}
+	}
+
 	// a module's body after its dependencies' (depth first, each once): null
 	// where all of it ran now, else the promise of its end (top-level await)
 	public static function evaluate(m:Module):Dynamic {
@@ -311,24 +331,14 @@ class Modules {
 				m.status = 3;
 				throw e;
 			}
-			if (m.promise == null && m.code != null) {
-				// (synchronous module body finished: drop one-shot top-level bytecode & metadata; keep closureVars only if local exports exist)
-				if (m.def.exports.length == 0) {
-					m.code = null;
-				} else {
-					m.code.code = null;
-					m.code.consts = null;
-					m.code.numConsts = null;
-					m.code.functions = null;
-					m.code.callees = null;
-					m.code.names = null;
-					m.code.positions = null;
-					m.code.text = null;
-				}
-			}
+			if (m.promise == null) dropEvaluatedCode(m);
 		} else {
 			var all = Lib.callNamed(Builtins.global("Promise"), "all", [Lib.array(pending)]);
-			m.promise = Lib.callNamed(all, "then", [Builtins.nativeFunction("", 1, (_, _, _) -> body())]);
+			m.promise = Lib.callNamed(all, "then", [Builtins.nativeFunction("", 1, (_, _, _) -> {
+				var r = body();
+				if (r == null) dropEvaluatedCode(m);
+				return r;
+			})]);
 		}
 		m.status = 3;
 		return m.promise;

@@ -151,6 +151,14 @@ class Inspector {
 			contexts.remove(c);
 			Agent.event("Runtime.executionContextDestroyed", {executionContextId: c.id, executionContextUniqueId: c.unique}, t);
 		}
+		if (old.length > 0) {
+			// (replacing an existing document on navigation: release previous page's retained sources, remote objects, and console buffer)
+			sources.resize(0);
+			objects.clear();
+			groups.clear();
+			kept.resize(0);
+			functions.clear();
+		}
 		world(t, "", true);
 		for (x in onNew) {
 			if (x.world != null) world(t, x.world, false);
@@ -451,7 +459,10 @@ class Inspector {
 
 	// ---- scripts
 
+	static inline var MAX_SOURCES = 256;
+
 	static function parsed(x:Source) {
+		if (sources.length >= MAX_SOURCES) sources.shift();
 		sources.push(x);
 		if (Agent.enabled("Debugger")) Agent.event("Debugger.scriptParsed", scriptParsed(x));
 	}
