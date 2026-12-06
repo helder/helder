@@ -62,15 +62,17 @@ class CssComputed {
 		};
 		var out = [for (t in terms) term(t, calc)];
 		return switch property {
-			case "background-position" | "object-position": CssText.unlayers([for (l in CssText.layers(out)) position(l)]);
+			case "background-position" | "mask-position" | "object-position": CssText.unlayers([for (l in CssText.layers(out)) position(l)]);
 			// (a logical keyword stays one alone; in a list of layers, browsers make it a percentage)
-			case "background-position-x":
+			case "background-position-x" | "mask-position-x":
 				var ls = CssText.layers(out);
 				CssText.unlayers([for (l in ls) axis(l, "left", "right", "x-start", "x-end", ls.length == 1)]);
-			case "background-position-y":
+			case "background-position-y" | "mask-position-y":
 				var ls = CssText.layers(out);
 				CssText.unlayers([for (l in ls) axis(l, "top", "bottom", "y-start", "y-end", ls.length == 1)]);
-			case "background-image" | "list-style-image" | "border-image-source" | "content": [for (t in out) resolution(gradient(t))];
+			case "background-image" | "mask-image" | "list-style-image" | "border-image-source" | "content": [for (t in out) resolution(gradient(t))];
+			case "clip-path": CssClipMask.computed(out);
+			case "mask-composite": CssClipMask.operators(out);
 			// (horizontal text's shape: circle; filled is the default fill)
 			case "text-emphasis-style":
 				switch out {

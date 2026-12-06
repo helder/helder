@@ -85,6 +85,12 @@ class HitTest {
 							y = ny;
 						}
 					}
+					// (outside its clip-path: not there, Masking 1 §5; a mask changes nothing)
+					var r = order.rects[st];
+					if (r != null && x == x) {
+						var c = BoxPainter.clipMask.shape(f.box(order.layerFragment[st]).style, r);
+						if (c != null && !c.path.contains(x, y, c.evenOdd)) x = y = Math.NaN;
+					}
 				case PaintOrder.MOVER:
 					if (moved != null) {
 						var o = moved(st);

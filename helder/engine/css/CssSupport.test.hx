@@ -16,7 +16,8 @@ function tests() {
 
 		test("statuses", () -> {
 			equals(CssSupport.status("property", "margin").status, Supported);
-			equals(CssSupport.status("property", "clip-path").status, Planned);
+			equals(CssSupport.status("property", "clip-path").status, Supported);
+			equals(CssSupport.status("property", "mask-border").status, Planned);
 			equals(CssSupport.status("property", "speak").status, Out);
 			equals(CssSupport.status("property", "-webkit-text-size-adjust").status, Compat);
 			equals(CssSupport.status("property", "colr").status, Unknown);
@@ -31,10 +32,10 @@ function tests() {
 
 		test("the program's own CSS: an error at each use", () -> {
 			equals(check(".a { margin: 1px; -webkit-appearance: none }"), []);
-			var said = check(".a:hover { clip-path: circle(); colr: red }\n@scope (.k) { p { opacity: 0 } }\n.b::slotted(p) { color: light-dark(red, blue) }");
+			var said = check(".a:hover { mask-border: path(); colr: red }\n@scope (.k) { p { opacity: 0 } }\n.b::slotted(p) { color: light-dark(red, blue) }");
 			equals(said.length, 6);
-			equals(said[0].substr(0, 33), "1:12 error clip-path: planned, no");
-			equals(said[1].substr(0, 24), "1:23 error circle(): pla");
+			equals(said[0].substr(0, 33), "1:12 error mask-border: planned, ");
+			equals(said[1].substr(0, 24), "1:25 error path(): plann");
 			equals(said[2], "1:33 error colr: no such property");
 			equals(said[3].substr(0, 22), "2:1 error @scope: plan");
 			equals(said[4].substr(0, 26), "3:3 error ::slotted(): pla");
@@ -42,9 +43,9 @@ function tests() {
 		});
 
 		test("a package's CSS: a warning per feature, with its count", () -> {
-			var said = check("/*! lib */ .a { clip-path: none } .b { clip-path: none } .c { clip-path: none }", true);
+			var said = check("/*! lib */ .a { mask-type: alpha } .b { mask-type: alpha } .c { mask-type: alpha }", true);
 			equals(said.length, 1);
-			equals(StringTools.startsWith(said[0], "1:17 warning clip-path: planned"), true);
+			equals(StringTools.startsWith(said[0], "1:17 warning mask-type: planned"), true);
 			equals(StringTools.endsWith(said[0], "(3 uses)"), true);
 			equals(CssSupport.thirdParty("x/node_modules/lib/a.css", ""), true);
 			equals(CssSupport.thirdParty("app.css", "/*! tailwindcss v4 */"), true);

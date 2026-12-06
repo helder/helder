@@ -174,14 +174,15 @@ class CssCanonical {
 						out.push(Number(property == "counter-increment" ? 1 : 0, true));
 				}
 				out;
-			case "background-size": CssText.unlayers([for (l in CssText.layers(terms)) switch l {
+			case "background-size" | "mask-size": CssText.unlayers([for (l in CssText.layers(terms)) switch l {
 					case [Keyword("auto"), Keyword("auto")]: [l[0]];
 					case [Keyword("cover" | "contain" | "auto")]: l;
 					case [_]: l.concat([Keyword("auto")]);
 					case _: l;
 				}]);
-			case "background-repeat": CssText.unlayers([for (l in CssText.layers(terms)) repeat(l)]);
-			case "background-position" | "object-position": CssText.unlayers([for (l in CssText.layers(terms)) position(l)]);
+			case "background-repeat" | "mask-repeat": CssText.unlayers([for (l in CssText.layers(terms)) repeat(l)]);
+			case "clip-path": CssClipMask.canonical(terms);
+			case "background-position" | "mask-position" | "object-position": CssText.unlayers([for (l in CssText.layers(terms)) position(l)]);
 			case "transform-origin" if (terms.length == 1): position(terms);
 			case "transform":
 				// (rotate(0) and skew(0): their 0 an angle)

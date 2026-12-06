@@ -6,7 +6,7 @@ WPT results: each property's value tests (parsing, computed values, shorthands) 
 Compat (vendor prefixes, WebKit's compat properties): ignored quietly, as browsers ignore what they don't know.
 In CSS a program compiles, planned and out are build errors; in a package's or a generator's CSS, warnings
 
-Properties: 343 supported, 372 planned, 42 out, 71 compat;
+Properties: 366 supported, 362 planned, 42 out, 63 compat;
 every supported one held by the closed world (helder.engine.ui's CompiledStyles), as the cascade has it.
 
 ## Properties
@@ -633,26 +633,39 @@ Reftests in css/css-gcpm: 0/20 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
+| `-webkit-clip-path` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `-webkit-mask` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `-webkit-mask-clip` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `-webkit-mask-composite` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `-webkit-mask-image` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `-webkit-mask-origin` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `-webkit-mask-position` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `-webkit-mask-position-x` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `-webkit-mask-position-y` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `-webkit-mask-repeat` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `-webkit-mask-size` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
 | `clip` | supported | 12/12 | 46/46 |  |
-| `clip-path` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `clip-rule` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border-mode` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border-outset` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border-repeat` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border-slice` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border-source` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-border-width` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-clip` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-composite` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-image` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-mode` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-origin` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-position` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-repeat` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-size` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
-| `mask-type` | planned |  |  | clip-path and masks: not drawn yet (clip is) |
+| `clip-path` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `clip-rule` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
+| `mask` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `mask-border` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
+| `mask-border-mode` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
+| `mask-border-outset` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
+| `mask-border-repeat` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
+| `mask-border-slice` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
+| `mask-border-source` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
+| `mask-border-width` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
+| `mask-clip` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `mask-composite` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `mask-image` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `mask-mode` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `mask-origin` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `mask-position` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `mask-position-x` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `mask-position-y` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `mask-repeat` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `mask-size` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `mask-type` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
 
 ### css-multicol-2
 
@@ -1505,7 +1518,7 @@ Reftests in css/css-page: 178/203 pass.
 | `calc-mix()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `calc-size()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `change()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
-| `circle()` | planned |  | shapes, clip-path and motion paths: not yet |
+| `circle()` | supported |  |  |
 | `clamp()` | supported |  |  |
 | `click()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `color()` | supported |  |  |
@@ -1529,7 +1542,7 @@ Reftests in css/css-page: 178/203 pass.
 | `drop-shadow()` | supported |  |  |
 | `dynamic-range-limit-mix()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
 | `element()` | supported |  |  |
-| `ellipse()` | planned |  | shapes, clip-path and motion paths: not yet |
+| `ellipse()` | supported |  |  |
 | `env()` | supported |  |  |
 | `exp()` | supported |  |  |
 | `fade()` | planned |  | text-overflow's fade(): not yet |
@@ -1552,7 +1565,7 @@ Reftests in css/css-page: 178/203 pass.
 | `image-set()` | supported |  |  |
 | `inherit()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `input()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
-| `inset()` | planned |  | shapes, clip-path and motion paths: not yet |
+| `inset()` | supported |  |  |
 | `integrity()` | planned |  | url() modifiers and url-pattern(): not yet |
 | `interpolate()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `invert()` | supported |  |  |
@@ -1579,20 +1592,20 @@ Reftests in css/css-page: 178/203 pass.
 | `paint()` | out |  | paint(): paint worklets need a script engine helder doesn't have |
 | `palette-mix()` | supported | 1/1 |  |
 | `param()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
-| `path()` | planned |  | shapes, clip-path and motion paths: not yet |
+| `path()` | planned |  | path() and shape(), motion paths: not yet |
 | `perspective()` | planned |  | 3D transforms: not yet |
 | `pointer()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `pointerdown()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `pointerenter()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `pointerleave()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `pointerup()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
-| `polygon()` | planned |  | shapes, clip-path and motion paths: not yet |
+| `polygon()` | supported |  |  |
 | `pow()` | supported |  |  |
 | `progress()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `radial-gradient()` | supported |  |  |
 | `random()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `random-item()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
-| `ray()` | planned |  | shapes, clip-path and motion paths: not yet |
+| `ray()` | planned |  | path() and shape(), motion paths: not yet |
 | `rect()` | supported |  |  |
 | `referrer-policy()` | planned |  | url() modifiers and url-pattern(): not yet |
 | `rem()` | supported |  |  |
@@ -1617,7 +1630,7 @@ Reftests in css/css-page: 178/203 pass.
 | `scaleZ()` | planned |  | 3D transforms: not yet |
 | `scroll()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `sepia()` | supported |  |  |
-| `shape()` | planned |  | shapes, clip-path and motion paths: not yet |
+| `shape()` | planned |  | path() and shape(), motion paths: not yet |
 | `sibling-count()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `sibling-index()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `sign()` | supported |  |  |
@@ -1632,7 +1645,7 @@ Reftests in css/css-page: 178/203 pass.
 | `steps()` | supported |  |  |
 | `string()` | supported |  |  |
 | `stripes()` | planned |  | Images 4 and 5 (image(), cross-fade(), stripes()): not yet |
-| `superellipse()` | planned |  | shapes, clip-path and motion paths: not yet |
+| `superellipse()` | planned |  | path() and shape(), motion paths: not yet |
 | `supports()` | planned |  | Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet |
 | `symbols()` | supported |  |  |
 | `tan()` | supported |  |  |
@@ -1652,7 +1665,7 @@ Reftests in css/css-page: 178/203 pass.
 | `var()` | supported |  |  |
 | `view()` | planned |  | scroll- and pointer-driven animations and their triggers: after animations |
 | `wcag2()` | planned |  | Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet |
-| `xywh()` | planned |  | shapes, clip-path and motion paths: not yet |
+| `xywh()` | supported |  |  |
 
 ## Media features
 

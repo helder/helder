@@ -95,8 +95,9 @@ class BoxPainter {
 		// moved by its scrolls (a list's rows out of view))
 		var runs = cull && list == null && held == null ? order.chunks() : null;
 		var k = 0, run = -1;
-		if (held != null) {
-			owned();
+		if (held != null) owned();
+		var alone = held != null && scope != 0 && order.kinds[scope] == PaintOrder.LAYER && order.rects[scope] != null;
+		if (scope != 0) {
 			// (its scroller's clip and those around it entered where it is held)
 			var s = scope;
 			while (s != 0) {
@@ -105,7 +106,15 @@ class BoxPainter {
 			}
 			stack.reverse();
 		}
-		while (k < order.count) {
+		cut = clipMask != null && cuts(p);
+		// (a composited layer's own clip-path: its layer's space is here)
+		if (alone) {
+			p.save();
+			clipTo(p, scope);
+		}
+		if (to >= 0) k = from;
+		var count = to >= 0 ? to : order.count;
+		while (k < count) {
 			if (held != null) {
 				var c = inner(order.stateOf[k]);
 				if (c != scope) {
@@ -147,6 +156,18 @@ class BoxPainter {
 					open.push(1);
 					open.push(order.contextEnd(r));
 				}
+			}
+			// (a context masked, or clipped to a shape p has no clip for: drawn apart, whole; clipped to nothing: none)
+			if (cut && roots[order.stateOf[k]] != 0) {
+				var s = roots[order.stateOf[k]], first = k;
+				while (first > 0 && roots[order.stateOf[first - 1]] == s) first--;
+				while (k < count && roots[order.stateOf[k]] == s) k++;
+				if (list != null) culled();
+				if (s > 0) {
+					enter(p, s);
+					clipMask.draw(this, p, s, first, k);
+				}
+				continue;
 			}
 			if (runs != null && k % PaintOrder.CHUNK == 0) {
 				var r = Std.int(k / PaintOrder.CHUNK) * 4;
@@ -197,6 +218,106 @@ class BoxPainter {
 		if (spans != null) spans.fresh = false;
 		enter(p, scope);
 		if (scope != 0) stack.resize(0);
+		if (alone) p.restore();
+	}
+
+	// clip-path and masks, where a program can show one (ClipMask.use: what links them); null: none drawn
+	public static var clipMask:Null<ClipMasks> = null;
+
+	// (each state's context drawn apart: its layer's state; minus it: clipped to nothing; 0: none)
+	final roots:Array<Int> = [];
+	var cut = false;
+	// (the steps it paints, a part of its order's: all below 0)
+	var from = 0;
+	var to = -1;
+
+	// (a painter of a layer's steps alone, in its space, its scrollers and movers painted in place)
+	@:allow(helder.engine.ui.box.ClipMask) function part(st:Int, from:Int, to:Int):BoxPainter {
+		var p = new BoxPainter(f, order, image, svg);
+		p.snap = snap;
+		p.shapes = shapes;
+		p.propagate = false;
+		p.scrolls = scrolls;
+		p.moved = moved;
+		p.scope = st;
+		p.from = from;
+		p.to = to;
+		return p;
+	}
+
+	function shapeOf(st:Int):Null<ClipMasks.ClipShape> {
+		var r = order.rects[st];
+		return r == null ? null : clipMask.shape(f.box(order.layerFragment[st]).style, r);
+	}
+
+	// (one drawn apart is clipped there)
+	function clipTo(p:Painter, st:Int) {
+		if (cut && roots[st] == st) return;
+		var c = shapeOf(st);
+		if (c != null) p.clip(c.path, c.evenOdd);
+	}
+
+	// (whether a window's clips cut to a layer's shape: a rectangle or one rounded, not turned; with a rounded clip
+	// in it or around it, which a window keeps one of, where one is clear of the other's corners)
+	function clipped(ui:UiPainter, st:Int, c:ClipMasks.ClipShape):Bool {
+		if (!ui.clipsTo(c)) return false;
+		var b = c.bounds, s = st, moved = false;
+		inline function turned(s:Int):Bool
+			return order.matrices[s] != null && (Math.abs(order.matrices[s].b) > 1e-6 || Math.abs(order.matrices[s].c) > 1e-6);
+		while (s != 0) {
+			if (turned(s)) return false;
+			if (order.matrices[s] != null) moved = true;
+			s = order.parents[s];
+			var r = order.rects[s];
+			if (order.kinds[s] != PaintOrder.CLIP || r.length <= 4) continue;
+			var e = 0.0;
+			for (k in 4...r.length) e = Math.max(e, r[k]);
+			if (moved || order.scrolled[st] || b[0] < r[0] + e || b[1] < r[1] + e || b[2] > r[0] + r[2] - e || b[3] > r[1] + r[3] - e) return false;
+		}
+		var plain = UiPainter.square(c.path);
+		for (t in st + 1...order.parents.length) {
+			var r = order.rects[t];
+			if (order.kinds[t] != PaintOrder.CLIP || r.length <= 4) continue;
+			var up = order.parents[t], moved = false;
+			while (up > st) {
+				if (order.matrices[up] != null || order.scroller[up]) moved = true;
+				up = order.parents[up];
+			}
+			if (up == st && (moved || !plain || r[0] < b[0] || r[1] < b[1] || r[0] + r[2] > b[2] || r[1] + r[3] > b[3])) return false;
+		}
+		return true;
+	}
+
+	// (the contexts to draw apart, into roots; false: none. One that holds what a window's host draws itself, a
+	// scroller's, mover's or composited layer, a program's content, can't be: clipped to its shape's bounds, its
+	// mask left out)
+	function cuts(p:Painter):Bool {
+		var n = order.parents.length, any = false;
+		for (s in 1...n) if (order.kinds[s] == PaintOrder.LAYER && order.rects[s] != null) any = true;
+		if (!any) return false;
+		roots.resize(n);
+		for (s in 0...n) roots[s] = 0;
+		var ui = Std.downcast(p, UiPainter), hosted = [for (_ in 0...n) false];
+		function host(s:Int)
+			while (s != 0 && !hosted[s]) {
+				hosted[s] = true;
+				s = order.parents[s];
+			}
+		if (held != null) for (s in 1...n) if (order.scroller[s] || order.kinds[s] == PaintOrder.MOVER || order.lifted(s)) host(order.parents[s]);
+		if (ui != null) for (k in 0...order.count) if (order.steps[k] == PaintOrder.REPLACED && f.box(order.fragments[k]).content != null) host(order.stateOf[k]);
+		any = false;
+		for (s in 1...n) {
+			roots[s] = roots[order.parents[s]];
+			// (around what it paints, a part's own or a layer's: applied there)
+			if (stack.contains(s) && !(held != null && s == scope)) roots[s] = 0;
+			else if (roots[s] == 0 && order.kinds[s] == PaintOrder.LAYER && order.rects[s] != null && !(held != null && s != scope && order.lifted(s))) {
+				var c = shapeOf(s);
+				if (c != null && (c.bounds[2] <= c.bounds[0] || c.bounds[3] <= c.bounds[1])) roots[s] = -s;
+				else if (!hosted[s] && (clipMask.masked(f.box(order.layerFragment[s]).style) || c != null && ui != null && !clipped(ui, s, c))) roots[s] = s;
+			}
+			if (roots[s] != 0) any = true;
+		}
+		return any;
 	}
 
 	// (each state's scroller)
@@ -377,6 +498,7 @@ class BoxPainter {
 							p.saveLayer(order.alphas[s]);
 					} else p.save();
 					if (m != null) p.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+					if (order.rects[s] != null) clipTo(p, s);
 				case PaintOrder.MOVER:
 					// (a fixed or sticky box moved by its scroller's offset; held, the host draws its layer moved)
 					p.save();
@@ -718,8 +840,11 @@ class BoxPainter {
 	// else their outlines)
 	static var colours:Null<(Painter, helder.engine.canvas.Glyphs, ShapedRun, Paint) -> Void> = null;
 
-	public static function useColours()
+	// (and what else a document may show: clip-path and masks)
+	public static function useColours() {
 		colours = helder.engine.canvas.ColorGlyphs.run;
+		ClipMask.use();
+	}
 
 	// (the decorating boxes around a text: its ancestors up to the first that
 	// stops propagation, an atomic inline, a float or absolutely positioned box)

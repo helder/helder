@@ -17,6 +17,7 @@ import helder.core.Color;
 import helder.web.image.Image;
 import helder.core.geom.Edges;
 import helder.engine.ui.Corners;
+import helder.engine.ui.box.ClipMasks;
 import helder.engine.ui.draw.RunParagraph;
 
 // helder.engine.canvas's Painter on a helder.engine.ui Canvas (what Ui.paint records, the
@@ -132,6 +133,10 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		oldPlaced = placed;
 		placed = pp;
 		placed.clear();
+		var mk = oldMaskeds;
+		oldMaskeds = maskeds;
+		maskeds = mk;
+		maskeds.clear();
 		var was = images;
 		images = drawn;
 		drawn = was;
@@ -140,6 +145,33 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		rastered = redrawn;
 		redrawn = r;
 		redrawn.clear();
+	}
+
+	// (contexts drawn apart for their masks, by their box, kept while drawn in each frame: ClipMask's)
+	var maskeds = new ObjectMap<Box, MaskedImage>();
+	var oldMaskeds = new ObjectMap<Box, MaskedImage>();
+
+	// the image a box's context was drawn as, from the same; null: to draw
+	public function maskedAs(b:Box, now:MaskedImage):Null<Bitmap> {
+		var k = maskeds.get(b) ?? oldMaskeds.get(b);
+		if (k == null || !k.same(now)) return null;
+		maskeds.set(b, k);
+		return k.image;
+	}
+
+	public function keepMasked(b:Box, now:MaskedImage)
+		maskeds.set(b, now);
+
+	// whether clip cuts to the shape itself, not its bounds: a rectangle, its corners circular
+	public function clipsTo(s:ClipShape):Bool {
+		var r = s.circular ? shape(s.path, 0) : null;
+		return r != null && r.next < 0;
+	}
+
+	// whether it is a rectangle, its corners square
+	public static function square(path:Path):Bool {
+		var r = shape(path, 0);
+		return r != null && r.next < 0 && r.radius == 0;
 	}
 
 	inline function get_matrix():Matrix
@@ -570,7 +602,7 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 	}
 
 	// (what a path's points cover: x0, y0, x1, y1)
-	static function bounds(p:Path):Array<Float> {
+	@:allow(helder.engine.ui.box.ClipMask) static function bounds(p:Path):Array<Float> {
 		var x0 = Math.POSITIVE_INFINITY, y0 = Math.POSITIVE_INFINITY, x1 = Math.NEGATIVE_INFINITY, y1 = Math.NEGATIVE_INFINITY;
 		var pts = p.points;
 		var i = 0;

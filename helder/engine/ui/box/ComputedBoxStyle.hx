@@ -524,7 +524,26 @@ class ComputedBoxStyle extends BoxStyle {
 			| (moved ? BoxStyle.MOVED : 0) | (!anonymous && keyword("content-visibility") == "hidden" ? BoxStyle.CONTENT_HIDDEN : 0);
 		var stacks = positioned && rare.zIndex != null || opacity < 1 || keyword("transform") != "none" && terms("transform").length > 0
 			|| positionWord == "fixed" || containment.stacking || keyword("isolation") == "isolate";
-		return t | (stacks ? BoxStyle.STACKS : 0);
+		// (Masking 1 §5, §7.1: a stacking context)
+		var shaped = !anonymous && (keyword("clip-path") != "none" || !imageless(terms("mask-image")));
+		return t | (stacks || shaped ? BoxStyle.STACKS : 0) | (shaped ? BoxStyle.SHAPED : 0);
+	}
+
+	// (a list of images, none of them one)
+	static function imageless(t:Array<CssTerm>):Bool {
+		for (x in t) if (!x.match(Keyword("none") | Delim(","))) return false;
+		return true;
+	}
+
+	override public function clipPath():Array<CssTerm>
+		return terms("clip-path");
+
+	override public function masks():Null<helder.engine.ui.box.ClipMasks.MaskParts> {
+		if (!shaped || imageless(terms("mask-image"))) return null;
+		inline function list(p:String)
+			return BackgroundParts.split(terms(p));
+		return new helder.engine.ui.box.ClipMasks.MaskParts(new BackgroundParts(list("mask-image"), list("mask-clip"), list("mask-origin"), list("mask-size"),
+			list("mask-repeat"), list("mask-position-x"), list("mask-position-y"), [[Keyword("scroll")]]), list("mask-composite"), list("mask-mode"));
 	}
 
 	override function readOpacity():Float

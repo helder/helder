@@ -34,7 +34,8 @@ class PaintOrder {
 	public final ys:Array<Float> = [];
 	public final stateOf:Array<Int> = [];
 
-	// (states: a tree; a layer's opacity and transform, a clip's rectangle, in the parent's space)
+	// (states: a tree; a layer's opacity and transform, a clip's rectangle, in the parent's space; a layer's border
+	// box where a clip-path or a mask cuts it, ClipMask)
 	public final parents:Array<Int> = [0];
 	public final kinds:Array<Int> = [ROOT];
 	public final alphas:Array<Float> = [1];
@@ -524,7 +525,9 @@ class PaintOrder {
 		if (!atomic) {
 			if (movers && (s.position == "fixed" || s.position == "sticky") && !moving(b)) push(MOVER, 1, null, null, id);
 			var m = s.transformed ? Transforms.matrix(s, x, y, f.width(id), f.height(id)) : null;
-			if (m != null || s.opacity < 1 || b.flags & Box.COMPOSITED != 0) push(LAYER, s.opacity, m, null, id);
+			var shaped = s.shaped && BoxPainter.clipMask != null;
+			if (m != null || s.opacity < 1 || shaped || b.flags & Box.COMPOSITED != 0)
+				push(LAYER, s.opacity, m, shaped ? [x, y, f.width(id), f.height(id)] : null, id);
 		}
 		if (area != null && b.flags & Box.SLICED != 0) push(CLIP, 1, null, area, id);
 		if (b.absolute) {

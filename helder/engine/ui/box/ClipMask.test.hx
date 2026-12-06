@@ -1,0 +1,170 @@
+package helder.engine.ui.box;
+
+import helder.engine.canvas.Canvas;
+import helder.engine.dom.Dom;
+import helder.engine.dom.Element;
+import helder.engine.ui.HtmlOpen;
+import helder.engine.ui.Page;
+import helder.engine.ui.draw.DisplayList;
+import helder.engine.ui.draw.soft.SoftCanvas;
+import helder.tools.test.Test;
+
+// clip-path and masks painted on a CPU canvas and on a window's painter
+// (a soft canvas's frame), and what a point hits through them. Boxes of
+// 40px, blue (b), on white (.): a string a point asked.
+function tests() {
+	describe("ClipMask", () -> {
+		test("basic shapes", () -> {
+			both("clip-path: inset(10px)", [[5, 20], [15, 20], [35, 20]], ".b.");
+			both("clip-path: inset(0 round 20px)", [[2, 2], [20, 2], [20, 20]], ".bb");
+			both("clip-path: inset(0 round 20px / 8px)", [[2, 1], [20, 1], [1, 20]], ".bb");
+			both("clip-path: circle(10px at 10px 10px)", [[10, 10], [18, 18], [25, 10]], "b..");
+			both("clip-path: circle()", [[20, 20], [3, 3], [20, 2]], "b.b");
+			both("clip-path: ellipse(50% 25%)", [[20, 20], [3, 20], [20, 5]], "bb.");
+			both("clip-path: polygon(0 0, 100% 0, 0 100%)", [[5, 5], [35, 35], [30, 5]], "b.b");
+			both("clip-path: polygon(evenodd, 0 0, 40px 0, 40px 40px, 0 40px, 0 0, 10px 10px, 30px 10px, 30px 30px, 10px 30px, 10px 10px)", [[5, 20], [20, 20]], "b.");
+			both("clip-path: xywh(10px 0 10px 100%)", [[5, 5], [15, 35], [25, 5]], ".b.");
+			both("clip-path: rect(0 20px auto 10px)", [[5, 5], [15, 35], [25, 5]], ".b.");
+			both("clip-path: inset(50%)", [[20, 20], [1, 1]], "..");
+		});
+		test("reference boxes, a transform, opacity around them", () -> {
+			both("box-sizing: border-box; border: 10px solid blue; clip-path: padding-box", [[5, 20], [15, 20]], ".b");
+			both("box-sizing: border-box; padding: 10px; clip-path: circle(100%) content-box", [[2, 2], [20, 20]], ".b");
+			both("clip-path: inset(0 20px 0 0); transform: translate(5px, 0)", [[2, 20], [20, 20], [30, 20]], ".b.");
+			both("clip-path: polygon(0 0, 20px 0, 20px 40px, 0 40px); transform: translate(5px, 0)", [[2, 20], [20, 20], [30, 20]], ".b.");
+		});
+		test("turned, and beside rounded clips: a window's clips keep neither", () -> {
+			both("clip-path: inset(0 0 20px 0); transform: rotate(45deg)", [[20, 5], [30, 11], [20, 36], [36, 20], [10, 12]], "bb.b.");
+			both("background: none; overflow: hidden; border-radius: 20px", [[2, 2], [10, 20], [30, 20]], ".b.",
+				'<i style="display:block;width:40px;height:40px;background:blue;clip-path:inset(0 20px 0 0)"></i>');
+		});
+		test("what it holds is clipped too, inside its own overflow clip", () -> {
+			both("background: none; clip-path: polygon(0 0, 100% 0, 0 100%)", [[5, 5], [35, 35]], "b.", '<i style="display:block;width:50px;height:50px;background:blue"></i>');
+			both("background: none; overflow: hidden; border-radius: 20px; clip-path: inset(0 20px 0 0)", [[2, 2], [10, 20], [30, 20]], ".b.",
+				'<i style="display:block;width:50px;height:50px;background:blue;position:relative"></i>');
+		});
+		test("gradient masks, placed, sized and clipped", () -> {
+			both("mask-image: linear-gradient(to right, black 50%, transparent 50%)", [[10, 20], [30, 20]], "b.");
+			both("mask: linear-gradient(black, black) 10px 10px / 10px 10px no-repeat", [[5, 15], [15, 15], [25, 15]], ".b.");
+			both("mask: linear-gradient(black, black) 0 0 / 10px 10px space", [[5, 5]], "b");
+			both("mask: radial-gradient(circle at 20px 20px, black 10px, transparent 11px)", [[20, 20], [5, 5]], "b.");
+			both("box-sizing: border-box; padding: 10px; mask: linear-gradient(black, black) content-box", [[5, 5], [20, 20]], ".b");
+			both("-webkit-mask-image: linear-gradient(transparent, transparent)", [[20, 20]], ".");
+			both("mask: linear-gradient(white, white) luminance", [[20, 20]], "b");
+			both("mask: linear-gradient(black, black) luminance", [[20, 20]], ".");
+			// (half of blue over white)
+			var c = cpu("mask-image: linear-gradient(rgb(0 0 0 / 50%), rgb(0 0 0 / 50%))");
+			equals(Math.abs(c.bitmap.pixels.get((20 * 50 + 20) * 4) - 128) <= 1, true);
+		});
+		test("layers composited", () -> {
+			var ring = "linear-gradient(black, black) 10px 10px / 20px 20px no-repeat";
+			both('mask: $ring exclude, linear-gradient(black, black)', [[5, 5], [20, 20]], "b.");
+			both('mask: linear-gradient(black, black) subtract, $ring', [[5, 5], [20, 20]], "b.");
+			both('mask: linear-gradient(black, black) intersect, $ring', [[5, 5], [20, 20]], ".b");
+			both('mask: $ring, linear-gradient(to right, black 5px, transparent 5px)', [[2, 5], [8, 5], [20, 20]], "b.b");
+		});
+		test("an SVG's alpha; an image that isn't there hides, what isn't drawn doesn't mask", () -> {
+			var svg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='20' height='40'/%3E%3C/svg%3E";
+			both('mask: url(&quot;$svg&quot;)', [[10, 20], [30, 20]], "b.");
+			both("mask: url(missing.png)", [[20, 20]], ".");
+			both("mask: url(#m)", [[20, 20]], "b");
+			both("mask: conic-gradient(black, transparent)", [[20, 20]], "b");
+		});
+		test("a point outside a clip-path misses, a mask changes nothing", () -> {
+			equals(hits("clip-path: circle(10px)", 20, 20), "a");
+			equals(hits("clip-path: circle(10px)", 2, 2), "body");
+			equals(hits("clip-path: inset(50%)", 20, 20), "body");
+			equals(hits("clip-path: inset(0 20px 0 0); transform: translate(5px, 0)", 22, 20), "a");
+			equals(hits("mask: linear-gradient(transparent, transparent)", 20, 20), "a");
+		});
+		test("drawn apart over its box alone, kept while the same", () -> {
+			var v = view("mask: linear-gradient(black, black)", "");
+			var list = new DisplayList(), p = new UiPainter(list, 1000, 1000);
+			function paint():Float {
+				list.begin();
+				p.begin(list, 1000, 1000, 2, 0, 0, 1000, 1000);
+				v.paint(p, [0, 0, 1000, 1000]);
+				p.end();
+				var image = @:privateAccess p.oldMaskeds.iterator().next().image;
+				equals([image.width, image.height], [80, 80]);
+				return image.pixels.get(2);
+			}
+			paint();
+			var first = @:privateAccess p.oldMaskeds.iterator().next().image;
+			paint();
+			equals(@:privateAccess p.oldMaskeds.iterator().next().image == first, true);
+			v.document.getElementById("a").setAttribute("style", "background: red; mask: linear-gradient(black, black)");
+			v.update();
+			equals(paint(), 0);
+		});
+		test("in a window's layers: a fixed box's, an animation's, a scroller's content still shown", () -> {
+			equals(page("position: fixed; top: 0; clip-path: polygon(0 0, 100% 0, 0 100%)", [[5, 5], [35, 35]]), "b.");
+			equals(page("animation: f 100s linear; mask: linear-gradient(to right, black 50%, transparent 50%)", [[5, 5], [35, 5]]), "b.");
+			equals(page("animation: f 100s linear; clip-path: inset(0 20px 0 0)", [[5, 5], [35, 5]]), "b.");
+			equals(page("overflow: auto; clip-path: inset(0 20px 0 0)", [[5, 5], [35, 5]], '<p style="margin:0;height:200px;background:#00f">'), "b.");
+			// (a known limit: its content is the window's own layer, drawn unmasked)
+			equals(page("overflow: auto; mask: linear-gradient(black, black)", [[5, 5]], '<p style="margin:0;height:200px;background:#00f">'), "b");
+		});
+		test("set and taken away live", () -> {
+			var v = view("", ""), a = v.document.getElementById("a");
+			equals(look(soft(v), [[2, 2]]), "b");
+			a.setAttribute("style", "clip-path: circle(10px)");
+			v.update();
+			equals(look(soft(v), [[2, 2], [20, 20]]), ".b");
+			a.setAttribute("style", "clip-path: circle(100px)");
+			v.update();
+			equals(look(soft(v), [[2, 2]]), "b");
+			a.setAttribute("style", "");
+			v.update();
+			equals(look(soft(v), [[2, 2]]), "b");
+		});
+	});
+}
+
+private function view(style:String, inside:String):DocumentView {
+	var v = DocumentView.html(Dom.parse('<!doctype html><style>body { margin: 0 } #a { width: 40px; height: 40px; background: blue }</style>'
+		+ '<body id=body><div id=a style="$style">$inside</div>'));
+	v.layout(50, 50);
+	v.watch();
+	return v;
+}
+
+private function cpu(style:String, inside = ""):Canvas {
+	var c = new Canvas(50, 50);
+	view(style, inside).paint(c);
+	return c;
+}
+
+private function look(at:(Int, Int) -> Int, points:Array<Array<Int>>):String
+	return [for (p in points) at(p[0], p[1]) > 127 ? "." : "b"].join("");
+
+private function both(style:String, points:Array<Array<Int>>, want:String, inside = "") {
+	var c = cpu(style, inside);
+	equals('$style: ' + look((x, y) -> c.bitmap.pixels.get((y * 50 + x) * 4), points), '$style: $want');
+	equals('$style, soft: ' + look(soft(view(style, inside)), points), '$style, soft: $want');
+}
+
+private function hits(style:String, x:Float, y:Float):String
+	return (cast view(style, "").hit(x, y).node : Element).id;
+
+// (the view on a window's painter, its frame drawn on the CPU: a pixel's red)
+private function soft(v:DocumentView):(Int, Int) -> Int {
+	var list = new DisplayList(), p = new UiPainter(list, 50, 50), soft = new SoftCanvas();
+	p.begin(list, 50, 50, 1, 0, 0, 50, 50);
+	v.paint(p, [0, 0, 50, 50]);
+	p.end();
+	soft.begin(50, 50, helder.core.Color.WHITE);
+	list.replay(soft);
+	return (x, y) -> soft.frame.pixels.get((y * 50 + x) * 4);
+}
+
+private function page(style:String, points:Array<Array<Int>>, inside = ""):String {
+	var p = new Page(50, 50, null, null, @:privateAccess HtmlOpen.cascade), list = new DisplayList(), soft = new SoftCanvas();
+	HtmlOpen.use();
+	p.document.body.innerHTML = '<style>@keyframes f { from { opacity: 1 } to { opacity: 0.9 } } body { margin: 0 } #a { width: 40px; height: 40px; background: blue }</style><div id=a style="$style">$inside</div>';
+	p.update();
+	p.paint(list);
+	soft.begin(50, 50, helder.core.Color.WHITE);
+	list.replay(soft);
+	return look((x, y) -> soft.frame.pixels.get((y * 50 + x) * 4), points);
+}

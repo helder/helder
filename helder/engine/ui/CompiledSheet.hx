@@ -21,7 +21,7 @@ import helder.engine.css.CssTerm;
 @:hxmc.memo
 class CompiledSheet {
 	// (kinds: "lengths", relative lengths alone; "values", anything else computed when it runs; "media"; the layouts
-	// and layers its values link: "grid", "table", "markers", "movers", "scrollers")
+	// and layers its values link: "grid", "table", "markers", "movers", "scrollers", "masks")
 	public static function compile(sheet:CssSheet):{data:String, why:Null<String>, kinds:Array<String>} {
 		var kinds:Array<String> = [], why:Null<String> = null;
 		function kind(k:String)
@@ -34,6 +34,10 @@ class CompiledSheet {
 				case ["display", Keyword("list-item")]: kind("markers");
 				case ["position", Keyword("fixed" | "sticky")]: kind("movers");
 				case ["overflow" | "overflow-x" | "overflow-y" | "overflow-block" | "overflow-inline", Keyword("auto" | "scroll")]: kind("scrollers");
+				case ["clip-path" | "mask-image", Func(_, _) | Url(_, _)] | ["clip-path", Keyword("border-box" | "padding-box" | "content-box" | "margin-box")]:
+					kind("masks");
+					// (computed to inset()s of calc()s)
+					if (x.match(Func("rect" | "xywh", _))) kind("calc");
 				case ["transition-duration", Dimension(v, _)] if (v > 0): why ??= "transitions (transition-duration)";
 				case _:
 			}

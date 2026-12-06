@@ -140,7 +140,8 @@ class CssShorthands {
 					if (n == layers.length - 1) set("background-color", color == null ? [Color(CssColors.keyword("transparent"))] : plain(color));
 				}
 				for (k in keys) set(k, CssText.unlayers(lists[k]));
-			case "background-position":
+			case "mask": return CssClipMask.expand(terms, axes);
+			case "background-position" | "mask-position":
 				var xs = [], ys = [];
 				for (l in CssText.layers(plain(terms))) {
 					var xy = axes(l);
@@ -148,8 +149,8 @@ class CssShorthands {
 					xs.push(xy.x);
 					ys.push(xy.y);
 				}
-				set("background-position-x", CssText.unlayers(xs));
-				set("background-position-y", CssText.unlayers(ys));
+				set(shorthand + "-x", CssText.unlayers(xs));
+				set(shorthand + "-y", CssText.unlayers(ys));
 			case "flex":
 				var f = plain(terms);
 				if (f.length == 1 && f[0].match(Keyword("none"))) {
@@ -527,7 +528,8 @@ class CssShorthands {
 				parts.push(isInitial("line-height") ? v("font-size") : '${v("font-size")} / ${v("line-height")}');
 				parts.push(v("font-family"));
 				parts.join(" ");
-			case "background-position": layered(["background-position-x", "background-position-y"], texts, l -> '${l[0]} ${l[1]}');
+			case "background-position" | "mask-position": layered([shorthand + "-x", shorthand + "-y"], texts, l -> '${l[0]} ${l[1]}');
+			case "mask": layered(CssClipMask.longhands(), texts, CssClipMask.layer);
 			case "background":
 				var names = ["background-image", "background-position-x", "background-position-y", "background-size", "background-repeat", "background-attachment",
 					"background-origin", "background-clip"];

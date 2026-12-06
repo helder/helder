@@ -26,6 +26,7 @@ class CompiledValues {
 			case "table": macro helder.engine.ui.flow.TableFlow.use();
 			case "markers": macro helder.engine.ui.ListCounters.use();
 			case "movers": macro helder.engine.ui.Page.useMovers();
+			case "masks": macro helder.engine.ui.box.ClipMask.use();
 			case "scrollers": macro helder.engine.ui.Page.useSplit();
 			case _: macro helder.engine.ui.CompiledValues.useValues();
 		}];

@@ -189,7 +189,11 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 	// (how far it paints past its box changed: an outline, a shadow; the paint order's bounds made again)
 	static final REACH:Array<CssProperty> = [OutlineStyle, OutlineWidth, OutlineOffset, BoxShadow];
 
+	static final SHAPED:Array<CssProperty> = [ClipPath, MaskImage];
+
 	static function reaches(a:CssStyle, b:CssStyle):Bool {
+		// (a clip-path or a mask where there was none, or none now: its layer in the order)
+		if (a.masking != b.masking) for (p in SHAPED) if (a.keyword(p) == "none" != (b.keyword(p) == "none")) return true;
 		for (p in REACH) if (a.terms(p) != b.terms(p) && CssIntern.key(a.terms(p)) != CssIntern.key(b.terms(p))) return true;
 		return false;
 	}

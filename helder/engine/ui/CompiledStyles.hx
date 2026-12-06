@@ -504,7 +504,8 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 			var i:Int = cast CssProperties.impact(p);
 			if (i < most) most = i;
 			if (STRUCTURAL.contains(p)) tree = true;
-			if (REACH.contains(p)) reach = true;
+			// (a clip-path or a mask where there was none, or none now: its layer in the order)
+			if (REACH.contains(p) || (p == ClipPath || p == MaskImage) && (x[0].match(Keyword("none")) || y[0].match(Keyword("none")))) reach = true;
 		}
 		// (under the same parent only what either sets differs: a state's, a class's change)
 		if (@:privateAccess a.parent == @:privateAccess b.parent) {

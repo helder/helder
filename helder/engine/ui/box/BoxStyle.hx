@@ -588,6 +588,8 @@ class BoxStyle {
 	static inline var CONTENT_HIDDEN = 2048;
 	// (its lines cut with an ellipsis without clipping: a fast text's, whose lines alone are in it)
 	static inline var CUTS = 4096;
+	// (a clip-path or a mask)
+	static inline var SHAPED = 8192;
 
 	inline function trait(bit:Int):Bool {
 		if (traits < 0) traits = readTraits();
@@ -718,6 +720,19 @@ class BoxStyle {
 
 	inline function get_visible():Bool
 		return trait(VISIBLE);
+
+	// a clip-path or a mask: what it paints cut to it (ClipMask)
+	public var shaped(get, never):Bool;
+
+	inline function get_shaped():Bool
+		return trait(SHAPED);
+
+	// clip-path's shape and box (empty: none), mask's layers (null: none)
+	public function clipPath():Array<CssTerm>
+		return [];
+
+	public function masks():Null<helder.engine.ui.box.ClipMasks.MaskParts>
+		return null;
 
 	// a stacking context of its own (CSS 2.1 §9.9.1, Color 4's opacity, Transforms 1)
 	public inline function stacking():Bool

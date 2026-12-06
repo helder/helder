@@ -4,14 +4,14 @@
   "sha256": "18b474d16c2686f3aa45fa535ab418f4079bf97e82a80c9d3ed1f83de7512c58",
   "license": "MIT",
   "counts": {
-    "properties": 343,
-    "types": 315,
+    "properties": 366,
+    "types": 332,
     "primitives": 22,
     "descriptors": 72,
-    "out": 485
+    "out": 467
   },
   "out": {
-    "compat: vendor prefixes and WebKit's compat properties, and text-size-adjust (no font inflation to undo): ignored quietly, as browsers ignore what they don't know": 71,
+    "compat: vendor prefixes and WebKit's compat properties, and text-size-adjust (no font inflation to undo): ignored quietly, as browsers ignore what they don't know": 63,
     "planned: anchor positioning: not yet": 8,
     "planned: Animations 2's composition, timelines and delay ranges: not yet": 4,
     "planned: scroll- and pointer-driven animations: after animations": 30,
@@ -23,7 +23,7 @@
     "out: round displays: no target helder builds for has one": 1,
     "out: line grids: no browser ships them": 3,
     "planned: carets, resize handles and interest: not yet": 10,
-    "planned: clip-path and masks: not drawn yet (clip is)": 19,
+    "planned: mask borders and SVG's clip-rule and mask-type: not yet": 9,
     "planned: color-scheme and forced colors: not read yet": 4,
     "planned: SVG painting in CSS: inline SVG reads its attributes, not these": 8,
     "planned: SVG filter primitives' properties: not yet (filter is)": 4,

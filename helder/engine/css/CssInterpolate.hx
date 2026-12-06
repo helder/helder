@@ -48,6 +48,7 @@ class CssInterpolate {
 			case "rotate": rotate(a, b, t);
 			case "box-shadow" | "text-shadow": shadows(a, b, t, name == "box-shadow");
 			case "filter" | "backdrop-filter": filters(a, b, t);
+			case "clip-path": CssClipMask.interpolate(a, b, t);
 			case "aspect-ratio": ratio(a, b, t);
 			case "font-style": terms(oblique(a), oblique(b), t);
 			// (Fonts 4 §9.3: a palette-mix() of the two, the end's share p; each end its own)
