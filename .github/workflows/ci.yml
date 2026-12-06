@@ -236,7 +236,7 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
         with: {node-version: 24}
-      - name: libEGL (linked by helder-compiler: the TypeScript counter)
+      - name: libEGL (linked by helder-compiler, for the TypeScript counter)
         if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends libegl1
       - name: Release binary size budgets
