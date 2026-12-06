@@ -60,6 +60,10 @@ typedef RendererInfo = {
 // helder.view names no renderer: node types name theirs (@:rendered(R) on a
 // class: it and its subclasses are R's nodes), views pinned to one are
 // ViewOf<R>.
+// (hxmc's module cache: its statics are no state a cached module would
+// make again; what a cached module reached is on its class, :helder.reached
+// and :helder.late, found after typing; ViewRuntime's fields are ViewTemplate's)
+@:hxmc.memo
 class HostMacro {
 	static final REQUIRED = [
 		"createElement", "createText", "createMarker", "setText", "holdsText", "setProperty", "setStyle", "listen", "insert", "remove", "parentOf",
@@ -69,8 +73,6 @@ class HostMacro {
 	// (the renderers checked, by class path; those reached, in order)
 	static var infos = new Map<String, RendererInfo>();
 	static var reached:Array<String> = [];
-	// (ViewRuntime's fields: kept across a compilation server's builds, ViewRuntime's module may be cached)
-	@:persistent static var template:Null<Array<Field>> = null;
 
 	// a renderer's class checked against the contract (path: its class path)
 	public static function info(path:String):RendererInfo {
@@ -296,20 +298,20 @@ class HostMacro {
 		try {
 			Context.getType('helder.view.${i.runtime}');
 		} catch (_:Dynamic) {
-			if (template == null)
+			if (ViewTemplate.fields == null)
 				// (its build macro run: its fields asked for)
 				switch Context.getType("helder.view.ViewRuntime") {
 					case TInst(c, _): c.get().statics.get();
 					case _:
 				}
-			if (template == null) Context.fatalError("helder.view: the runtime's fields are not known (a cached build: build again)", Context.currentPos());
+			if (ViewTemplate.fields == null) Context.fatalError("helder.view: the runtime's fields are not known (a cached build: build again)", Context.currentPos());
 			Context.defineType({
 				pack: ["helder", "view"],
 				name: i.runtime,
 				pos: Context.currentPos(),
 				meta: [{name: ":noCompletion", pos: Context.currentPos()}],
 				kind: TDClass(),
-				fields: [for (f in template) subst(f, i)]
+				fields: [for (f in ViewTemplate.fields) subst(f, i)]
 			});
 		}
 		return ["helder", "view", i.runtime];
@@ -317,7 +319,7 @@ class HostMacro {
 
 	// ViewRuntime's build macro: its fields kept as the template, none of its own
 	public static function build():Array<Field> {
-		template = Context.getBuildFields();
+		ViewTemplate.fields = Context.getBuildFields();
 		return [];
 	}
 
