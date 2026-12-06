@@ -25,16 +25,16 @@ Helder is **one layered core engine** with thin shells and standalone packages b
 
 ---
 
-## 2. Current Baseline (`dom` @ `416557f3c`, 2026-12-06)
+## 2. Current Baseline (`dom` @ `5fe5b6c6d`, 2026-12-06)
 
-- **CSS & Layout** (`helder/engine/css/support.json`): 402/828 properties (`331` supported, `71` compat), 89/165 functions, 35/55 at-rules, 64/160 selectors. Full Block, Inline/Bidi, Flex, Grid, Table, Float, Sticky/Fixed, Positioned, and Paged/PDF layout; inline & `<img src="*.svg">` vector rendering; `object-fit` with rounded clip preservation; `cqw`/`cqi` inline percentage fallback; compositor-only in-place `PaintOrder` patching for `opacity`/`transform` transitions.
-- **JavaScript** (`helder/js/`): lazy pre-parse, ESM + dynamic `import()` + Import Maps, `BigInt`, ECMA-402 `Intl`, `Proxy`/`Reflect`, `TypedArrays`, RegExp Unicode properties, ARM64 Baseline JIT (Tier 1B + regalloc).
+- **CSS & Layout** (`helder/engine/css/support.json`): 402/828 properties (`331` supported, `71` compat), 89/165 functions, 35/55 at-rules, 64/160 selectors. Full Block, Inline/Bidi, Flex, Grid, Table, Float, Sticky/Fixed, Positioned, and Paged/PDF layout; inline & `<img src="*.svg">` vector rendering; `object-fit` with rounded clip preservation; `cqw`/`cqi` inline percentage fallback; work-stealing parallel CSS selector matching + 64-bit Bloom fast-reject mask; retained compositor display-list layers for `opacity`/`transform` transitions (`0.02ms` CPU paint per tick, 0 re-recordings).
+- **JavaScript** (`helder/js/`): lazy pre-parse, ESM + dynamic `import()` + Import Maps, `BigInt`, ECMA-402 `Intl`, `Proxy`/`Reflect`, `TypedArrays`, RegExp Unicode properties, 3-tier Shape transition trees + 4 inline `JsObject` slots, ARM64 Baseline JIT (Tier 1B + regalloc).
 - **DOM & Web APIs** (`helder/js/dom/`): Selection (~98.8% WPT), CSSOM-View (~87.5% WPT), Shadow DOM & Slots, Forms, Events, Fetch/XHR/Streams, Canvas 2D, Custom Elements, Mutation/Resize/IntersectionObserver (scroll-wired), Web Crypto, Workers, Storage, `document.write`, CDP DevTools; zero-boxing fast paths for `el.style`, `el.classList`, `node.textContent`, and `getBoundingClientRect()`.
-- **Browser Quality Gate** (`node tests/browser/run.mjs`): PASS (`load=213ms`, `rAF=58fps`, `wheelP95=20ms`, `hoverP95=26ms`, `RSS=109MB` on stress fixture). `codeurs.be` matches Chrome pixel-for-pixel on header, carousel, 21/21 SVG logos, and footer.
+- **Browser Quality Gate** (`node tests/browser/run.mjs`): PASS (`load=133ms`, `rAF=58fps`, `wheelP95=20ms`, `hoverP95=27ms`, `RSS=109MB` on stress fixture). `codeurs.be` matches Chrome pixel-for-pixel on header, carousel, 21/21 SVG logos, and footer.
 - **Phase 1 Benchmark Suite** (`npm run bench:browser` / `tests/bench/browser.mjs`, darwin-arm64):
-  - Heavy load (2,354 els): cold `515ms`, warm median `49.5ms`, peak RSS `149.1MB` (`122.9MB` after 3 navs).
-  - Compositor & interaction (2,283 els): animation `44 fps`, scroll `19.7 / 30.4 ms` (p50/p95), hover `21.3 / 23.9 ms` (p50/p95), RSS `132.5MB`.
-  - Hot DOM bridges: `el.style.transform` `189.9k ops/s` (+53% vs 124.3k), `classList` `1.55M ops/s`, `getBoundingClientRect` `4.59M ops/s`, `textContent` `4.22M ops/s` (+33% vs 3.17M).
+  - Heavy load (2,354 els): cold `541ms`, warm median `38.0ms` (-36% vs 59.3ms), peak RSS `156.3MB` (`134.5MB` after 3 navs).
+  - Compositor & interaction (2,283 els): animation `52 fps` (vs 45.9 fps; `0.02ms` CPU paint), scroll `19.9 / 32.4 ms` (p50/p95), hover `18.0 / 24.9 ms` (p50/p95), RSS `127.6MB`.
+  - Hot DOM bridges: `el.style.transform` `254.5k ops/s` (+105% vs 124.3k), `classList` `2.07M ops/s` (+41%), `getBoundingClientRect` `6.16M ops/s` (+36%), `textContent` `5.79M ops/s` (+83%).
 
 ---
 
@@ -43,16 +43,16 @@ Helder is **one layered core engine** with thin shells and standalone packages b
 ### Phase 1 — "Fastest Engine" Core Wins *(Now)*
 Do these first so the architecture stays simple and sets the speed ceiling before adding heavier platform features.
 
-- [ ] **Compositor-only `transform`, `opacity`, & `scroll`** — *(in progress: `416557f3c` eliminated cascade, `DocumentView.restyle()`, layout, and `PaintOrder` rebuilds on `opacity`/`transform` transition ticks via `Box.COMPOSITED` + `PaintOrder.patch()`; remaining: promote composited elements to their own display-list layer so ticks update a flat GPU uniform buffer directly without re-recording the page display list, plus plain non-transition `opacity`/`transform` hover fast path and 120Hz pacing).*
+- [ ] **Compositor-only `transform`, `opacity`, & `scroll`** — *(in progress: `416557f3c` + `5fe5b6c6d` eliminated cascade, restyle, layout, `PaintOrder` rebuilds, and display-list re-recordings on `opacity`/`transform` transition ticks — `Page.paint` dropped from `1.2–1.6ms` to `0.02ms`; remaining: tighten `ContentProcess.hx` frame pacing/backpressure for true 60/120Hz delivery, GPU tile caching for composited layers, and plain non-transition `opacity`/`transform` hover fast path).*
 - [ ] **Retained GPU scene graph & damage tiles** — retain GPU vertex/instance buffers per stacking context / scroll container and patch only dirty tiles or transform matrices instead of re-walking the full display list every frame.
 - [ ] **Parallelize the three serial bottlenecks**:
-  - **Parallel CSS selector matching** across independent sibling subtrees via a work-stealing thread pool (3–4× faster style on 2,000+ element pages).
-  - **Off-main-thread text shaping, glyph atlas uploads & direct-to-GPU premultiplied RGBA image decoding** (eliminate extra CPU buffer copies).
-  - **Speculative streaming HTML + CSS** — begin parsing, building boxes, and prefetching subresources as network chunks arrive rather than waiting for the full HTML response.
+  - [x] **Parallel CSS selector matching** — *(landed `d22b747fb`: work-stealing `Pool` parallel selector matching + per-thread `Tls` `CssReads` + 64-bit single-cache-line ancestor Bloom fast-reject mask; single-threaded WASM fallback & Shadow DOM safe).*
+  - [ ] **Off-main-thread text shaping, glyph atlas uploads & direct-to-GPU premultiplied RGBA image decoding** (eliminate extra CPU buffer copies).
+  - [ ] **Speculative streaming HTML + CSS** — begin parsing, building boxes, and prefetching subresources as network chunks arrive rather than waiting for the full HTML response.
 - [ ] **Data-oriented / arena-allocated DOM & layout + memory ceiling** — move `Box`, `Fragments`, and `CssStyle` hot fields into flat SoA / per-document bump arenas so navigation resets in a single arena free (better L1/L2 locality, zero GC churn; target `github.com` peak RSS from ~400 MB down toward `< 150 MB`).
 - [ ] **Fast-path JS engine for real-page workloads**:
   - [x] **Zero-boxing DOM bridges** — *(landed `f51e8c678`: cached `el.style`/`el.classList` wrappers, parsed inline-style cache + hot property accessors, zero-alloc `classList.contains`/in-place mutate, single-text-child `textContent`, zero-intermediate-array `getBoundingClientRect`).*
-  - [ ] **Hidden-class (Shape) transition trees + inline object slots** so React/Next.js fiber objects avoid hash-map allocations.
+  - [x] **Hidden-class (Shape) transition trees + inline object slots** — *(landed `a5061df27`: `JsObject` 4 inline slots `s0..s3` with overflow array, 3-tier `Shape.with()` transition tree, `Site` inline/overflow IC fast paths in interpreter & ARM64 JIT).*
   - [ ] **OSR (On-Stack Replacement)** into the ARM64 JIT for hot framework loops.
   - [ ] **SIMD / SWAR** for HTML/CSS/JS lexing and UTF-8 decoding.
 - [ ] **Closed-world / AOT specialization** — extend compile-time tree-shaking to AOT-compiled CSS selectors / integer slot IDs (zero string hashing or selector matching in closed-world apps & CSS modules).
