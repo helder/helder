@@ -38,6 +38,10 @@ class Arrays {
 			}
 			else if (i < a.items.length && !same(a.items[Std.int(i)], hole)) return true;
 		}
+		if (Std.isOfType(o, JsObject)) {
+			var obj:JsObject = cast o;
+			if (obj.form == Form.INDEXED && i >= 0 && i == Std.int(i) && i < Indexed.length(obj)) return true;
+		}
 		return has(o, Seed.numberText(i));
 	}
 
@@ -258,6 +262,18 @@ class Arrays {
 			var i = same(a1, undef()) ? 0 : toIntegerOrInfinity(a1);
 			if (i < 0) i = Math.max(i + n, 0);
 			var x = a0;
+			if (Std.isOfType(o, JsObject)) {
+				var obj:JsObject = cast o;
+				if (obj.form == Form.INDEXED && i == Std.int(i)) {
+					var ii = Std.int(i);
+					var lim = n < Indexed.length(obj) ? Std.int(n) : Indexed.length(obj);
+					while (ii < lim) {
+						if (Seed.strictEq(Indexed.item(obj, ii), x)) return (ii : Float);
+						ii++;
+					}
+					i = ii;
+				}
+			}
 			while (i < n) {
 				if (hasAt(o, i) && Seed.strictEq(get(o, i), x)) return i;
 				i++;

@@ -125,14 +125,22 @@ class WebGlobals {
 		Builtins.globals.set("crypto", crypto);
 
 		// hxmc exposes its monotonic clock in seconds on native and WASI.
+		// Coarsen to 0.1 ms (W3C HR-TIME §4.4) and clamp monotonic so start + (end - start)
+		// never drops across a .xx5 toFixed(2) boundary.
 		var performance = new JsObject(Builtins.ObjectProto), origin = hxmc.GcStats.now();
+		var lastPerfNow = 0.0;
+		inline function perfNow():Float {
+			var ms = Math.ffloor((hxmc.GcStats.now() - origin) * 10000.0) / 10.0;
+			if (ms < lastPerfNow) ms = lastPerfNow else lastPerfNow = ms;
+			return ms;
+		}
 		performance.setOwn(Symbols.toStringTag, "Performance", Attr.HIDDEN | Attr.READONLY);
 		Builtins.fixed(performance, "now", 0, (t, _, _, _) -> {
 			if (t != performance) return error("TypeError", "Incompatible Performance receiver");
-			return (hxmc.GcStats.now() - origin) * 1000.0;
+			return perfNow();
 		});
 		// (User Timing: mark, measure and the timeline's entries)
-		Timing.setup(performance, () -> (hxmc.GcStats.now() - origin) * 1000.0);
+		Timing.setup(performance, () -> perfNow());
 		Builtins.globals.set("performance", performance);
 
 		for (name in ["atob", "btoa"]) Builtins.globals.set(name, Builtins.native(name, 1, (_, a, _) -> {

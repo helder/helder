@@ -172,27 +172,36 @@ class Dom {
 
 	static function count(o:JsObject):Int {
 		var x = (cast o : JsDom).target;
-		for (f in indexed) {
-			final r = f(x);
-			if (r != null) return r.length;
-		}
 		if (Std.isOfType(x, NodeList)) return (cast x : NodeList).length;
 		if (Std.isOfType(x, HTMLCollection)) return (cast x : HTMLCollection).length;
 		if (Std.isOfType(x, NamedNodeMap)) return (cast x : NamedNodeMap).length;
 		if (Std.isOfType(x, DOMTokenList)) return (cast x : DOMTokenList).length;
+		for (f in indexed) {
+			final r = f(x);
+			if (r != null) return r.length;
+		}
 		return 0;
 	}
 
 	static function item(o:JsObject, i:Int):Dynamic {
 		var x = (cast o : JsDom).target;
+		if (Std.isOfType(x, NodeList)) {
+			var n = (cast x : NodeList).item(i);
+			return n == null ? undef() : (n.script != null ? n.script : wrap(n));
+		}
+		if (Std.isOfType(x, HTMLCollection)) {
+			var n = (cast x : HTMLCollection).item(i);
+			return n == null ? undef() : (n.script != null ? n.script : wrap(n));
+		}
+		if (Std.isOfType(x, NamedNodeMap)) {
+			var n = (cast x : NamedNodeMap).item(i);
+			return n == null ? undef() : (n.script != null ? n.script : wrap(n));
+		}
+		if (Std.isOfType(x, DOMTokenList)) return (cast x : DOMTokenList).item(i);
 		for (f in indexed) {
 			final r = f(x);
 			if (r != null) return r.item(i);
 		}
-		if (Std.isOfType(x, NodeList)) return wrap((cast x : NodeList).item(i));
-		if (Std.isOfType(x, HTMLCollection)) return wrap((cast x : HTMLCollection).item(i));
-		if (Std.isOfType(x, NamedNodeMap)) return wrap((cast x : NamedNodeMap).item(i));
-		if (Std.isOfType(x, DOMTokenList)) return (cast x : DOMTokenList).item(i);
 		return undef();
 	}
 

@@ -508,6 +508,8 @@ class BoxTree {
 		if (html) switch el.localName {
 			case "br": return Break;
 			case "img" | "iframe" | "canvas": return inlineLevel ? InlineReplaced : BlockReplaced;
+			case "select" if (!el.hasAttribute("multiple") && (Std.parseInt(el.getAttribute("size") ?? "") ?? 1) <= 1):
+				return inlineLevel ? InlineReplaced : BlockReplaced;
 			case "object" if (el.hasAttribute("data") && (load(el.getAttribute("data")) != null || vector(el.getAttribute("data")) != null)):
 				return inlineLevel ? InlineReplaced : BlockReplaced;
 			case _:
