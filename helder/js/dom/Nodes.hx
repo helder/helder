@@ -35,8 +35,45 @@ import helder.js.dom.Bind.JsDom;
 @:access(helder.engine.dom.Node)
 @:access(helder.engine.dom.Document)
 @:access(helder.engine.dom.Element)
+@:access(helder.engine.dom.CharacterData)
+@:access(helder.engine.dom.DOMTokenList)
 @:access(helder.js.Builtins)
 class Nodes {
+	static inline var CLASS_LIST_KEY = "\x00classList";
+	static var tokenListProto:Null<JsObject> = null;
+
+	static inline function isAsciiWs(c:Int):Bool
+		return c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D;
+
+	static function containsRawToken(raw:String, token:String):Bool {
+		var tlen = token.length;
+		var rlen = raw.length;
+		if (tlen == 0 || rlen < tlen) return false;
+		for (i in 0...tlen)
+			if (isAsciiWs(StringTools.fastCodeAt(token, i))) return false;
+		var pos = raw.indexOf(token);
+		while (pos >= 0) {
+			var beforeOk = pos == 0 || isAsciiWs(StringTools.fastCodeAt(raw, pos - 1));
+			var end = pos + tlen;
+			var afterOk = end == rlen || isAsciiWs(StringTools.fastCodeAt(raw, end));
+			if (beforeOk && afterOk) return true;
+			pos = raw.indexOf(token, pos + 1);
+		}
+		return false;
+	}
+
+	static inline function joinTokens(set:Array<String>):String {
+		var n = set.length;
+		if (n == 0) return "";
+		if (n == 1) return set[0];
+		return set.join(" ");
+	}
+
+	static inline function validateToken(token:String) {
+		if (token == "") throw new DOMException("an empty token", "SyntaxError");
+		for (i in 0...token.length)
+			if (isAsciiWs(StringTools.fastCodeAt(token, i))) throw new DOMException("a token with white space", "InvalidCharacterError");
+	}
 	static inline function node(t:Dynamic):Node
 		return self(t, Node);
 
@@ -78,7 +115,67 @@ class Nodes {
 		attr(n, "previousSibling", t -> wrap(node(t).previousSibling));
 		attr(n, "nextSibling", t -> wrap(node(t).nextSibling));
 		attr(n, "nodeValue", t -> node(t).nodeValue, (t, v) -> node(t).nodeValue = v == null || absent(v) ? "" : str(v));
-		attr(n, "textContent", t -> node(t).textContent, (t, v) -> node(t).textContent = v == null || absent(v) ? "" : str(v));
+		n.setOwn("textContent", new Accessor(
+			Builtins.native("get textContent", 0, (t, _, _) -> {
+				if (!Std.isOfType(t, JsDom)) return error("TypeError", "Illegal invocation");
+				var raw = (cast t : JsDom).target;
+				if (!Std.isOfType(raw, Node)) return error("TypeError", "Illegal invocation");
+				var nd:Node = cast raw;
+				return switch nd.nodeType {
+					case Node.ELEMENT_NODE | Node.DOCUMENT_FRAGMENT_NODE:
+						var first = nd.firstChild;
+						if (first == null) ""
+						else if (first.nextSibling == null && (first.nodeType == Node.TEXT_NODE || first.nodeType == Node.CDATA_SECTION_NODE))
+							(cast first : CharacterData).value
+						else
+							nd.textContent;
+					case Node.TEXT_NODE | Node.CDATA_SECTION_NODE | Node.COMMENT_NODE | Node.PROCESSING_INSTRUCTION_NODE:
+						(cast nd : CharacterData).value;
+					case Node.ATTRIBUTE_NODE:
+						(cast nd : DomAttr).value;
+					case _:
+						null;
+				};
+			}),
+			Builtins.native("set textContent", 1, (t, a, _) -> {
+				try {
+					var nd = node(t);
+					var v = arg(a, 0);
+					var s = v == null || absent(v) ? "" : str(v);
+					switch nd.nodeType {
+						case Node.ELEMENT_NODE | Node.DOCUMENT_FRAGMENT_NODE:
+							var first = nd.firstChild;
+							if (s == "") {
+								if (first != null) nd.textContent = "";
+							} else if (first != null && first.nextSibling == null && first.nodeType == Node.TEXT_NODE && first.script == null
+								&& Node.record == null && Node.leaving == null && Node.shadows == null
+								&& nd.doc.ranges.length == 0 && nd.doc.iterators.length == 0 && nd.doc.selects == 0
+								&& (nd.nodeType != Node.ELEMENT_NODE || {
+									var ln = (cast nd : Element).localName;
+									ln != "textarea" && ln != "script" && ln != "style" && ln != "option";
+								})) {
+								var cd:CharacterData = cast first;
+								cd.v = s;
+								cd.lazyFrom = -1;
+								nd.doc.version++;
+								if (nd.doc.observer != null) nd.doc.observer.dataChanged(cd);
+							} else {
+								nd.textContent = s;
+							}
+						case Node.TEXT_NODE | Node.CDATA_SECTION_NODE | Node.COMMENT_NODE | Node.PROCESSING_INSTRUCTION_NODE:
+							(cast nd : CharacterData).data = s;
+						case Node.ATTRIBUTE_NODE:
+							(cast nd : DomAttr).value = s;
+						case _:
+					}
+				} catch (e:DOMException) {
+					if (Bind.reactions != null) Bind.reactions();
+					return throw Bind.toError(e);
+				}
+				if (Bind.reactions != null) Bind.reactions();
+				return undef();
+			})
+		), 0);
 		op(n, "normalize", 0, (t, _) -> {
 			node(t).normalize();
 			return undef();
@@ -292,7 +389,36 @@ class Nodes {
 		attr(e, "tagName", t -> element(t).tagName);
 		attr(e, "id", t -> element(t).id, (t, v) -> element(t).id = str(v));
 		attr(e, "className", t -> element(t).className, (t, v) -> element(t).className = str(v));
-		attr(e, "classList", t -> wrap(element(t).classList), (t, v) -> element(t).classList.value = str(v));
+		e.setOwn("classList", new Accessor(
+			Builtins.native("get classList", 0, (t, _, _) -> {
+				if (Std.isOfType(t, JsDom)) {
+					var o:JsDom = cast t;
+					if (Std.isOfType(o.target, Element)) {
+						var cached = o.getOwn(CLASS_LIST_KEY);
+						if (cached != null) return cached;
+						var list = (cast o.target : Element).classList;
+						var w:Dynamic = list.script;
+						if (w == null) {
+							w = new JsDom(tokenListProto ?? proto("DOMTokenList"), list, true);
+							list.script = w;
+						}
+						o.setOwn(CLASS_LIST_KEY, w, Attr.HIDDEN);
+						return w;
+					}
+				}
+				return error("TypeError", "Illegal invocation");
+			}),
+			Builtins.native("set classList", 1, (t, a, _) -> {
+				try {
+					element(t).classList.value = str(arg(a, 0));
+				} catch (e:DOMException) {
+					if (Bind.reactions != null) Bind.reactions();
+					return throw Bind.toError(e);
+				}
+				if (Bind.reactions != null) Bind.reactions();
+				return undef();
+			})
+		), 0);
 		attr(e, "slot", t -> element(t).slot, (t, v) -> element(t).slot = str(v));
 		op(e, "hasAttributes", 0, (t, _) -> element(t).hasAttributes());
 		attr(e, "attributes", t -> wrap(element(t).attributes));
@@ -807,20 +933,151 @@ class Nodes {
 		nm.setOwn(Symbols.iterator, getNamed(Builtins.ArrayProto, "values"), Attr.HIDDEN);
 
 		var tl = iface("DOMTokenList", null);
+		tokenListProto = tl;
 		inline function tokens(t:Dynamic):DOMTokenList
 			return self(t, DOMTokenList);
 		attr(tl, "length", t -> int(tokens(t).length));
 		op(tl, "item", 1, (t, a) -> tokens(t).item(ulong(a[0])));
-		op(tl, "contains", 1, (t, a) -> tokens(t).contains(str(a[0])));
-		op(tl, "add", 0, (t, a) -> {
-			tokens(t).add(...[for (x in a) str(x)]);
+		tl.setOwn("contains", Builtins.native("contains", 1, (t, a, _) -> {
+			if (a.length < 1) return error("TypeError", "Failed to execute 'contains' on 'DOMTokenList': 1 argument required, but only 0 present.");
+			var list = tokens(t);
+			var tok = str(a[0]);
+			var raw = list.element.valueByNamespace(null, list.name);
+			if (raw == null || raw == "") return false;
+			if (list.read != null && raw == list.read) {
+				var set = list.set;
+				for (i in 0...set.length)
+					if (set[i] == tok) return true;
+				return false;
+			}
+			return containsRawToken(raw, tok);
+		}), 0);
+		tl.setOwn("add", Builtins.native("add", 0, (t, a, _) -> {
+			try {
+				var list = tokens(t);
+				var n = a.length;
+				if (n == 0) {
+					var set = list.tokens();
+					if (list.element.valueByNamespace(null, list.name) != null || set.length > 0) {
+						var joined = joinTokens(set);
+						list.read = joined;
+						list.element.setAttrValue(list.name, joined);
+					}
+				} else if (n == 1) {
+					var tok = str(a[0]);
+					validateToken(tok);
+					var set = list.tokens();
+					if (set.indexOf(tok) < 0) set.push(tok);
+					var joined = joinTokens(set);
+					list.read = joined;
+					list.element.setAttrValue(list.name, joined);
+				} else {
+					var parsed = new Array<String>();
+					for (i in 0...n) {
+						var tok = str(a[i]);
+						validateToken(tok);
+						parsed.push(tok);
+					}
+					var set = list.tokens();
+					for (tok in parsed)
+						if (set.indexOf(tok) < 0) set.push(tok);
+					var joined = joinTokens(set);
+					list.read = joined;
+					list.element.setAttrValue(list.name, joined);
+				}
+			} catch (e:DOMException) {
+				if (Bind.reactions != null) Bind.reactions();
+				return throw Bind.toError(e);
+			}
+			if (Bind.reactions != null) Bind.reactions();
 			return undef();
-		});
-		op(tl, "remove", 0, (t, a) -> {
-			tokens(t).remove(...[for (x in a) str(x)]);
+		}), 0);
+		tl.setOwn("remove", Builtins.native("remove", 0, (t, a, _) -> {
+			try {
+				var list = tokens(t);
+				var n = a.length;
+				if (n == 0) {
+					var set = list.tokens();
+					if (list.element.valueByNamespace(null, list.name) != null || set.length > 0) {
+						var joined = joinTokens(set);
+						list.read = joined;
+						list.element.setAttrValue(list.name, joined);
+					}
+				} else if (n == 1) {
+					var tok = str(a[0]);
+					validateToken(tok);
+					var set = list.tokens();
+					var idx = set.indexOf(tok);
+					if (idx >= 0) set.splice(idx, 1);
+					if (list.element.valueByNamespace(null, list.name) != null || set.length > 0) {
+						var joined = joinTokens(set);
+						list.read = joined;
+						list.element.setAttrValue(list.name, joined);
+					}
+				} else {
+					var parsed = new Array<String>();
+					for (i in 0...n) {
+						var tok = str(a[i]);
+						validateToken(tok);
+						parsed.push(tok);
+					}
+					var set = list.tokens();
+					for (tok in parsed) {
+						var idx = set.indexOf(tok);
+						if (idx >= 0) set.splice(idx, 1);
+					}
+					if (list.element.valueByNamespace(null, list.name) != null || set.length > 0) {
+						var joined = joinTokens(set);
+						list.read = joined;
+						list.element.setAttrValue(list.name, joined);
+					}
+				}
+			} catch (e:DOMException) {
+				if (Bind.reactions != null) Bind.reactions();
+				return throw Bind.toError(e);
+			}
+			if (Bind.reactions != null) Bind.reactions();
 			return undef();
-		});
-		op(tl, "toggle", 1, (t, a) -> tokens(t).toggle(str(a[0]), absent(arg(a, 1)) ? null : bool(a[1])));
+		}), 0);
+		tl.setOwn("toggle", Builtins.native("toggle", 1, (t, a, _) -> {
+			if (a.length < 1) return error("TypeError", "Failed to execute 'toggle' on 'DOMTokenList': 1 argument required, but only 0 present.");
+			var res = false;
+			try {
+				var list = tokens(t);
+				var tok = str(a[0]);
+				validateToken(tok);
+				var hasForce = !absent(arg(a, 1));
+				var forceVal = hasForce ? bool(a[1]) : false;
+				var set = list.tokens();
+				var idx = set.indexOf(tok);
+				if (idx >= 0) {
+					if (!hasForce || !forceVal) {
+						set.splice(idx, 1);
+						var joined = joinTokens(set);
+						list.read = joined;
+						list.element.setAttrValue(list.name, joined);
+						res = false;
+					} else {
+						res = true;
+					}
+				} else {
+					if (!hasForce || forceVal) {
+						set.push(tok);
+						var joined = joinTokens(set);
+						list.read = joined;
+						list.element.setAttrValue(list.name, joined);
+						res = true;
+					} else {
+						res = false;
+					}
+				}
+			} catch (e:DOMException) {
+				if (Bind.reactions != null) Bind.reactions();
+				return throw Bind.toError(e);
+			}
+			if (Bind.reactions != null) Bind.reactions();
+			return res;
+		}), 0);
 		op(tl, "replace", 2, (t, a) -> tokens(t).replace(str(a[0]), str(a[1])));
 		op(tl, "supports", 1, (t, a) -> tokens(t).supports(str(a[0])));
 		attr(tl, "value", t -> tokens(t).value, (t, v) -> tokens(t).value = str(v));

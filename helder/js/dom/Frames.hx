@@ -171,6 +171,8 @@ class Frames {
 	static final pendingScrollEnds:Array<{target:EventTarget, bubbles:Bool}> = [];
 	static var screenObj:Null<Dynamic> = null;
 	static var orientationObj:Null<Dynamic> = null;
+	static var domRectProto:Null<JsObject> = null;
+	static var domRectReadOnlyProto:Null<JsObject> = null;
 
 	public static function setup() {
 		Builtins.globals.set("requestAnimationFrame", Builtins.native("requestAnimationFrame", 1, (_, a, _) -> {
@@ -338,6 +340,8 @@ class Frames {
 		});
 
 		Geometry.setup();
+		domRectProto = proto("DOMRect");
+		domRectReadOnlyProto = proto("DOMRectReadOnly");
 
 		// Document CSSOM-View extensions (CSSOM View §5)
 		var docProto = proto("Document");
@@ -519,10 +523,7 @@ class Frames {
 			schedule();
 			return animObj;
 		});
-		op(el, "getBoundingClientRect", 0, (t, _) -> {
-			var b = bounds(self(t, Element));
-			return made(new Rect(b[0], b[1], b[2], b[3], true));
-		});
+		el.setOwn("getBoundingClientRect", Builtins.native("getBoundingClientRect", 0, (t, _, _) -> elementBoundingRect(self(t, Element))), 0);
 		op(el, "getClientRects", 0, (t, _) -> Geometry.makeRectList([for (b in rects(self(t, Element))) new Rect(b[0], b[1], b[2], b[3], true)]));
 		op(el, "scrollIntoView", 0, (t, a) -> scrollPromiseOp(() -> {
 			var v = arg(a, 0), e = self(t, Element);
@@ -605,10 +606,7 @@ class Frames {
 				var rs = rangeRectsOf(self(t, Range));
 				return Geometry.makeRectList([for (b in rs) new Rect(b[0], b[1], b[2], b[3], true)]);
 			});
-			op(rangeProto, "getBoundingClientRect", 0, (t, _) -> {
-				var b = unionRects(rangeRectsOf(self(t, Range)));
-				return made(new Rect(b[0], b[1], b[2], b[3], true));
-			});
+			rangeProto.setOwn("getBoundingClientRect", Builtins.native("getBoundingClientRect", 0, (t, _, _) -> rangeBoundingRect(self(t, Range))), 0);
 		}
 
 		// GeometryUtils mixin on Element, Text, Document (CSSOM View §10)
@@ -1756,8 +1754,11 @@ class Frames {
 
 	// ---- Rects & Bounds
 
+	static inline function makeDomRect(x:Float, y:Float, w:Float, h:Float):Dynamic
+		return new JsDom(domRectProto ?? proto("DOMRect"), new Rect(x, y, w, h, true));
+
 	static function made(r:Rect):Dynamic
-		return new JsDom(proto(r.writable ? "DOMRect" : "DOMRectReadOnly"), r);
+		return new JsDom(r.writable ? (domRectProto ?? proto("DOMRect")) : (domRectReadOnlyProto ?? proto("DOMRectReadOnly")), r);
 
 	static function watcher(a:Array<Dynamic>, nt:Dynamic, name:String, resize:Bool):Dynamic {
 		if (!isCallable(a[0])) return error("TypeError", "Failed to construct '" + name + "': parameter 1 is not of type 'Function'.");
@@ -1847,10 +1848,101 @@ class Frames {
 		return [for (b in raw) [b[0] - ws.x, b[1] - ws.y, b[2], b[3]]];
 	}
 
+	static function elementBoundingRect(e:Element):Dynamic {
+		var doc = e.ownerDocument;
+		if (doc == null || doc != Dom.document) return makeDomRect(0.0, 0.0, 0.0, 0.0);
+		var l = doc.host;
+		if (l != null) {
+			var raw = l.rects(e);
+			var len = raw.length;
+			if (len == 0) return makeDomRect(0.0, 0.0, 0.0, 0.0);
+			var r0 = raw[0];
+			if (len == 1) return makeDomRect(r0[0], r0[1], r0[2], r0[3]);
+			var minX = r0[0], minY = r0[1], maxX = r0[0] + r0[2], maxY = r0[1] + r0[3];
+			for (i in 1...len) {
+				var r = raw[i];
+				var rx = r[0], ry = r[1], rx1 = rx + r[2], ry1 = ry + r[3];
+				if (rx < minX) minX = rx;
+				if (ry < minY) minY = ry;
+				if (rx1 > maxX) maxX = rx1;
+				if (ry1 > maxY) maxY = ry1;
+			}
+			return makeDomRect(minX, minY, maxX - minX, maxY - minY);
+		}
+		if (headless == null) return makeDomRect(0.0, 0.0, 0.0, 0.0);
+		var m = headless.metrics(e);
+		if (m == null || m.rects.length == 0) return makeDomRect(0.0, 0.0, 0.0, 0.0);
+		var ox = 0.0, oy = 0.0;
+		var fixedToViewport = false;
+		var curEl:Null<Element> = e;
+		var curM:Null<BoxMetrics> = m;
+		while (curEl != null) {
+			if (curM != null && curM.isFixed) {
+				var cb = containingBlockElement(curEl, curM);
+				if (cb == null) {
+					fixedToViewport = true;
+					break;
+				}
+				curEl = cb;
+			} else {
+				curEl = containingBlockElement(curEl, curM);
+				if (curEl == null) break;
+			}
+			if (isViewportScroller(curEl, doc)) break;
+			var ps = elScroll.get(curEl);
+			if (ps != null) {
+				ox += ps.x;
+				oy += ps.y;
+			}
+			curM = metricsOf(curEl);
+		}
+		if (!fixedToViewport) {
+			var ws = getWinScroll(doc);
+			ox += ws.x;
+			oy += ws.y;
+		}
+		var raw = m.rects;
+		var len = raw.length;
+		var r0 = raw[0];
+		if (len == 1) return makeDomRect(r0[0] - ox, r0[1] - oy, r0[2], r0[3]);
+		var minX = r0[0], minY = r0[1], maxX = r0[0] + r0[2], maxY = r0[1] + r0[3];
+		for (i in 1...len) {
+			var r = raw[i];
+			var rx = r[0], ry = r[1], rx1 = rx + r[2], ry1 = ry + r[3];
+			if (rx < minX) minX = rx;
+			if (ry < minY) minY = ry;
+			if (rx1 > maxX) maxX = rx1;
+			if (ry1 > maxY) maxY = ry1;
+		}
+		return makeDomRect(minX - ox, minY - oy, maxX - minX, maxY - minY);
+	}
+
+	static function rangeBoundingRect(r:Range):Dynamic {
+		var doc = r.startContainer.nodeType == Node.DOCUMENT_NODE ? (cast r.startContainer : Document) : r.startContainer.ownerDocument;
+		if (doc == null || doc != Dom.document || headless == null) return makeDomRect(0.0, 0.0, 0.0, 0.0);
+		var raw = headless.rangeRects(r);
+		var len = raw.length;
+		if (len == 0) return makeDomRect(0.0, 0.0, 0.0, 0.0);
+		var ws = getWinScroll(doc);
+		var r0 = raw[0];
+		if (len == 1) return makeDomRect(r0[0] - ws.x, r0[1] - ws.y, r0[2], r0[3]);
+		var minX = r0[0], minY = r0[1], maxX = r0[0] + r0[2], maxY = r0[1] + r0[3];
+		for (i in 1...len) {
+			var b = raw[i];
+			var bx = b[0], by = b[1], bx1 = bx + b[2], by1 = by + b[3];
+			if (bx < minX) minX = bx;
+			if (by < minY) minY = by;
+			if (bx1 > maxX) maxX = bx1;
+			if (by1 > maxY) maxY = by1;
+		}
+		return makeDomRect(minX - ws.x, minY - ws.y, maxX - minX, maxY - minY);
+	}
+
 	static function unionRects(all:Array<Array<Float>>):Array<Float> {
 		if (all.length == 0) return [0.0, 0.0, 0.0, 0.0];
 		var b = all[0].copy();
-		for (r in all) {
+		for (i in 1...all.length) {
+			var r = all[i];
 			var x1 = Math.max(b[0] + b[2], r[0] + r[2]), y1 = Math.max(b[1] + b[3], r[1] + r[3]);
 			b[0] = Math.min(b[0], r[0]);
 			b[1] = Math.min(b[1], r[1]);

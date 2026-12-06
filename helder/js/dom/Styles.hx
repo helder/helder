@@ -39,7 +39,11 @@ class Computed extends Declaration {
 	}
 }
 
-class Inline extends Declaration {}
+class Inline extends Declaration {
+	public var cachedAttr:Null<String> = null;
+	public var cachedDecls:Null<Dynamic> = null;
+	public var hasCached = false;
+}
 
 class RuleDecl extends Declaration {
 	public final block:Dynamic;
@@ -60,6 +64,20 @@ typedef Block = {
 	setText:(Element, String) -> Void,
 	length:Element->Int,
 	item:(Element, Int) -> String
+}
+
+// (the inline block's cached per-element fast path, dom.style's: set by setupInline so Styles.setup() links no CSS parser)
+typedef InlineBlock = {
+	get:(Inline, String) -> String,
+	getHot:(Inline, String) -> String,
+	priority:(Inline, String) -> String,
+	set:(Inline, String, String, String) -> Void,
+	setHot:(Inline, String, String) -> Void,
+	remove:(Inline, String) -> String,
+	text:Inline->String,
+	setText:(Inline, String) -> Void,
+	length:Inline->Int,
+	item:(Inline, Int) -> String
 }
 
 // (a CSSOM rule declaration block's members, dom.style's: kept behind a hook so Styles.setup() links no CSS parser)
@@ -85,7 +103,9 @@ typedef RuleBlock = {
 class Styles {
 	static var made = false;
 	static var inlineMade = false;
+	static var declProto:Null<JsObject> = null;
 	public static var block:Null<Block> = null;
+	public static var inlineBlock:Null<InlineBlock> = null;
 	public static var ruleBlock:Null<RuleBlock> = null;
 	public static var customNamesHook:Null<(Element, Null<String>) -> Array<String>> = null;
 	@:noCompletion public static var syncHostHook:Null<Document->Void> = null;
@@ -110,34 +130,39 @@ class Styles {
 		if (made) return;
 		made = true;
 		var cs = iface("CSSStyleDeclaration", null);
+		declProto = cs;
 		op(cs, "getPropertyValue", 1, (t, a) -> get(self(t, Declaration), str(a[0])));
 		op(cs, "getPropertyPriority", 1, (t, a) -> {
 			var d = self(t, Declaration);
-			return if (Std.isOfType(d, Inline)) block.priority(d.el, str(a[0]))
+			return if (Std.isOfType(d, Inline)) (inlineBlock != null ? inlineBlock.priority(cast d, str(a[0])) : block.priority(d.el, str(a[0])))
 				else if (Std.isOfType(d, RuleDecl)) ruleBlock.priority((cast d : RuleDecl).block, str(a[0]))
 				else "";
 		});
 		op(cs, "setProperty", 2, (t, a) -> {
 			var d = writable(t);
 			var prop = str(a[0]), val = text(a[1]), prio = absent(arg(a, 2)) ? "" : text(a[2]);
-			if (Std.isOfType(d, Inline)) block.set(d.el, prop, val, prio)
-			else ruleBlock.set((cast d : RuleDecl).block, prop, val, prio);
+			if (Std.isOfType(d, Inline)) {
+				if (inlineBlock != null) inlineBlock.set(cast d, prop, val, prio)
+				else block.set(d.el, prop, val, prio);
+			} else ruleBlock.set((cast d : RuleDecl).block, prop, val, prio);
 			return undef();
 		});
 		op(cs, "removeProperty", 1, (t, a) -> {
 			var d = writable(t);
-			return if (Std.isOfType(d, Inline)) block.remove(d.el, str(a[0]))
+			return if (Std.isOfType(d, Inline)) (inlineBlock != null ? inlineBlock.remove(cast d, str(a[0])) : block.remove(d.el, str(a[0])))
 				else ruleBlock.remove((cast d : RuleDecl).block, str(a[0]));
 		});
 		attr(cs, "cssText", t -> {
 			var d = self(t, Declaration);
-			return if (Std.isOfType(d, Inline)) block.text(d.el)
+			return if (Std.isOfType(d, Inline)) (inlineBlock != null ? inlineBlock.text(cast d) : block.text(d.el))
 				else if (Std.isOfType(d, RuleDecl)) ruleBlock.text((cast d : RuleDecl).block)
 				else "";
 		}, (t, v) -> {
 			var d = writable(t);
-			if (Std.isOfType(d, Inline)) block.setText(d.el, text(v))
-			else ruleBlock.setText((cast d : RuleDecl).block, text(v));
+			if (Std.isOfType(d, Inline)) {
+				if (inlineBlock != null) inlineBlock.setText(cast d, text(v))
+				else block.setText(d.el, text(v));
+			} else ruleBlock.setText((cast d : RuleDecl).block, text(v));
 		});
 		attr(cs, "length", t -> int(length(self(t, Declaration))));
 		op(cs, "item", 1, (t, a) -> item(self(t, Declaration), ulong(a[0])));
@@ -151,8 +176,14 @@ class Styles {
 			if (StringTools.startsWith(name, "-helder-")) continue;
 			if (names.exists(name)) continue;
 			names.set(name, true);
-			property(cs, camel(name), name);
-			if (name.indexOf("-") >= 0) property(cs, name, name);
+			var isHot = isHotStyleProp(name);
+			if (isHot) {
+				hotProperty(cs, camel(name), name);
+				if (name.indexOf("-") >= 0) hotProperty(cs, name, name);
+			} else {
+				property(cs, camel(name), name);
+				if (name.indexOf("-") >= 0) property(cs, name, name);
+			}
 			if (StringTools.startsWith(name, "-webkit-")) property(cs, camel(name.substr(1)), name);
 		}
 		for (alias in [
@@ -225,6 +256,181 @@ class Styles {
 			length: CssInlineStyle.length,
 			item: CssInlineStyle.item
 		};
+		inline function syncInline(d:Inline):Array<helder.engine.css.CssInlineStyle.Declaration> {
+			var raw = d.el.getAttribute("style");
+			if (d.hasCached && raw == d.cachedAttr) return cast d.cachedDecls;
+			var ds = (raw == null || raw == "") ? [] : CssInlineStyle.parseList(raw);
+			d.cachedAttr = raw;
+			d.cachedDecls = ds;
+			d.hasCached = true;
+			return ds;
+		}
+		inline function isStandaloneLonghand(name:String):Bool {
+			return switch name {
+				case "transform" | "opacity" | "display" | "visibility" | "width" | "height" | "color": true;
+				case _: false;
+			};
+		}
+		function serializeInline(ds:Array<helder.engine.css.CssInlineStyle.Declaration>):String {
+			var n = ds.length;
+			if (n == 0) return "";
+			if (n == 1) {
+				var d0 = ds[0];
+				if (d0.pending == null && !StringTools.startsWith(d0.name, "--"))
+					return d0.name + ": " + d0.value + (d0.important ? " !important;" : ";");
+			} else if (n <= 8) {
+				var allSimple = true;
+				for (i in 0...n) {
+					var d = ds[i];
+					if (d.pending != null || !isStandaloneLonghand(d.name)) {
+						allSimple = false;
+						break;
+					}
+				}
+				if (allSimple) {
+					if (n == 2) {
+						var d0 = ds[0], d1 = ds[1];
+						return d0.name + ": " + d0.value + (d0.important ? " !important; " : "; ")
+							+ d1.name + ": " + d1.value + (d1.important ? " !important;" : ";");
+					}
+					var b = new StringBuf();
+					for (i in 0...n) {
+						if (i > 0) b.add(" ");
+						var d = ds[i];
+						b.add(d.name);
+						b.add(": ");
+						b.add(d.value);
+						b.add(d.important ? " !important;" : ";");
+					}
+					return b.toString();
+				}
+			}
+			return CssInlineStyle.serialize(ds);
+		}
+		inline function writeInline(d:Inline, ds:Array<helder.engine.css.CssInlineStyle.Declaration>) {
+			var ser = serializeInline(ds);
+			d.cachedAttr = ser;
+			d.cachedDecls = ds;
+			d.hasCached = true;
+			d.el.setAttribute("style", ser);
+		}
+		inlineBlock = {
+			get: (d, p) -> {
+				var lp = helder.core.css.Css.lower(p);
+				if (lp == "zoom") {
+					var z = extraInlineZoom.get(d.el);
+					if (z != null) return z;
+				}
+				var raw = d.el.getAttribute("style");
+				if (raw == null || raw == "") return "";
+				return CssInlineStyle.getFrom(syncInline(d), p);
+			},
+			getHot: (d, p) -> {
+				var raw = d.el.getAttribute("style");
+				if (raw == null || raw == "") {
+					d.cachedAttr = raw;
+					d.cachedDecls = null;
+					d.hasCached = false;
+					return "";
+				}
+				var ds = syncInline(d);
+				for (i in 0...ds.length) {
+					var decl = ds[i];
+					if (decl.name == p) return decl.value;
+				}
+				return "";
+			},
+			priority: (d, p) -> {
+				var raw = d.el.getAttribute("style");
+				if (raw == null || raw == "") return "";
+				return CssInlineStyle.priorityFrom(syncInline(d), p);
+			},
+			set: (d, p, v, pr) -> {
+				var lp = helder.core.css.Css.lower(p);
+				if (lp == "zoom") {
+					var t = StringTools.trim(v);
+					if (t == "") extraInlineZoom.remove(d.el) else extraInlineZoom.set(d.el, t);
+					if (d.el.ownerDocument != null) @:privateAccess d.el.ownerDocument.version++;
+					return;
+				}
+				var ds = syncInline(d);
+				if (CssInlineStyle.setOn(ds, p, v, pr)) writeInline(d, ds);
+			},
+			setHot: (d, p, v) -> {
+				var ds = syncInline(d);
+				if (v == "") {
+					for (i in 0...ds.length) {
+						if (ds[i].name == p) {
+							ds.splice(i, 1);
+							writeInline(d, ds);
+							return;
+						}
+					}
+					return;
+				}
+				var fastVal:Null<String> = null;
+				if (p == "display") {
+					switch v {
+						case "none" | "block" | "inline" | "inline-block" | "flex" | "inline-flex" | "grid" | "inline-grid" | "contents" | "table" | "list-item" | "flow-root":
+							fastVal = v;
+						case _:
+					}
+				} else if (p == "visibility") {
+					switch v {
+						case "visible" | "hidden" | "collapse":
+							fastVal = v;
+						case _:
+					}
+				} else if (p == "opacity") {
+					if (v == "0" || v == "1") fastVal = v;
+				}
+				if (fastVal != null) {
+					var old:Null<helder.engine.css.CssInlineStyle.Declaration> = null;
+					for (i in 0...ds.length) {
+						if (ds[i].name == p) {
+							old = ds[i];
+							break;
+						}
+					}
+					if (old != null) {
+						if (old.value == fastVal && !old.important && old.pending == null) return;
+						old.value = fastVal;
+						old.important = false;
+						old.pending = null;
+						old.text = null;
+					} else {
+						ds.push({name: p, value: fastVal, important: false});
+					}
+					writeInline(d, ds);
+					return;
+				}
+				if (CssInlineStyle.setOn(ds, p, v, "")) writeInline(d, ds);
+			},
+			remove: (d, p) -> {
+				var lp = helder.core.css.Css.lower(p);
+				if (lp == "zoom") {
+					var old = extraInlineZoom.get(d.el) ?? "";
+					extraInlineZoom.remove(d.el);
+					if (d.el.ownerDocument != null) @:privateAccess d.el.ownerDocument.version++;
+					return old;
+				}
+				var ds = syncInline(d);
+				var res = CssInlineStyle.removeOn(ds, p);
+				if (res.changed) writeInline(d, ds);
+				return res.old;
+			},
+			text: d -> serializeInline(syncInline(d)),
+			setText: (d, t) -> {
+				extraInlineZoom.remove(d.el);
+				var ds = (t == null || t == "") ? [] : CssInlineStyle.parseList(t);
+				writeInline(d, ds);
+			},
+			length: d -> syncInline(d).length,
+			item: (d, i) -> {
+				var ds = syncInline(d);
+				return i >= 0 && i < ds.length ? ds[i].name : "";
+			}
+		};
 		ruleBlock = {
 			get: (b, p) -> (cast b : CssOmDeclarationBlock).getPropertyValue(p),
 			priority: (b, p) -> (cast b : CssOmDeclarationBlock).getPropertyPriority(p),
@@ -236,11 +442,45 @@ class Styles {
 			item: (b, i) -> (cast b : CssOmDeclarationBlock).item(i),
 			parentRule: b -> wrapRule((cast b : CssOmDeclarationBlock).parentRule)
 		};
+		var styleGet = Builtins.native("get style", 0, (t, _, _) -> {
+			if (Std.isOfType(t, JsDom)) {
+				var o:JsDom = cast t;
+				if (Std.isOfType(o.target, Element)) {
+					var s = o.getOwn(KEY);
+					if (s != null) return s;
+					var d = new JsDom(declProto ?? proto("CSSStyleDeclaration"), new Inline(cast o.target), true);
+					o.setOwn(KEY, d, Attr.HIDDEN);
+					return d;
+				}
+			}
+			return error("TypeError", "Illegal invocation");
+		});
+		var styleSet = Builtins.native("set style", 1, (t, a, _) -> {
+			try {
+				var el = self(t, Element);
+				var s = text(arg(a, 0));
+				var o:JsDom = cast t;
+				var cached = o.getOwn(KEY);
+				if (cached != null && Std.isOfType(cached, JsDom)) {
+					var decl = (cast cached : JsDom).target;
+					if (Std.isOfType(decl, Inline)) {
+						inlineBlock.setText(cast decl, s);
+						if (Bind.reactions != null) Bind.reactions();
+						return undef();
+					}
+				}
+				block.setText(el, s);
+			} catch (e:DOMException) {
+				if (Bind.reactions != null) Bind.reactions();
+				return throw Bind.toError(e);
+			}
+			if (Bind.reactions != null) Bind.reactions();
+			return undef();
+		});
+		var styleAcc = new Accessor(styleGet, styleSet);
 		for (name in ["HTMLElement", "SVGElement", "MathMLElement"]) {
 			var p = proto(name);
-			if (p != null) attr(p, "style", t -> of(self(t, Element)), (t, v) -> {
-				block.setText(self(t, Element), text(v));
-			});
+			if (p != null) p.setOwn("style", styleAcc, 0);
 		}
 		setupCssOm();
 		HeadlessLayout.install();
@@ -918,7 +1158,7 @@ class Styles {
 		var o:JsObject = wrap(el);
 		var s = o.getOwn(KEY);
 		if (s != null) return s;
-		var d = new JsDom(proto("CSSStyleDeclaration"), new Inline(el), true);
+		var d = new JsDom(declProto ?? proto("CSSStyleDeclaration"), new Inline(el), true);
 		o.setOwn(KEY, d, Attr.HIDDEN);
 		return d;
 	}
@@ -975,16 +1215,55 @@ class Styles {
 	static inline var ADOPTED_KEY = "\x00adoptedStyleSheets";
 	static inline var ADOPTED_BACKING_KEY = "\x00adoptedStyleSheetsBacking";
 
+	static inline function isHotStyleProp(name:String):Bool {
+		return switch name {
+			case "transform" | "opacity" | "display" | "visibility" | "width" | "height" | "top" | "left" | "color" | "background-color": true;
+			case _: false;
+		};
+	}
+
+	// (hot inline style properties: direct native getter/setter without per-access guard closure or full-attribute reparse)
+	static function hotProperty(p:JsObject, attribute:String, name:String) {
+		var g = Builtins.native("get " + attribute, 0, (t, _, _) -> {
+			var d = self(t, Declaration);
+			if (Std.isOfType(d, Inline)) {
+				var ib = inlineBlock;
+				return ib != null ? ib.getHot(cast d, name) : block.get(d.el, name);
+			}
+			return get(d, name);
+		});
+		var s = Builtins.native("set " + attribute, 1, (t, a, _) -> {
+			try {
+				var d = writable(t);
+				var sv = text(arg(a, 0));
+				if (Std.isOfType(d, Inline)) {
+					var ib = inlineBlock;
+					if (ib != null) ib.setHot(cast d, name, sv) else block.set(d.el, name, sv, "");
+				} else {
+					ruleBlock.set((cast d : RuleDecl).block, name, sv, "");
+				}
+			} catch (e:DOMException) {
+				if (Bind.reactions != null) Bind.reactions();
+				return throw Bind.toError(e);
+			}
+			if (Bind.reactions != null) Bind.reactions();
+			return undef();
+		});
+		p.setOwn(attribute, new Accessor(g, s), 0);
+	}
+
 	// (a property's attribute: its value read, set as setProperty sets it)
 	static function property(p:JsObject, attribute:String, name:String)
 		attr(p, attribute, t -> get(self(t, Declaration), name), (t, v) -> {
 			var d = writable(t);
-			if (Std.isOfType(d, Inline)) block.set(d.el, name, text(v), "")
-			else ruleBlock.set((cast d : RuleDecl).block, name, text(v), "");
+			if (Std.isOfType(d, Inline)) {
+				if (inlineBlock != null) inlineBlock.set(cast d, name, text(v), "")
+				else block.set(d.el, name, text(v), "");
+			} else ruleBlock.set((cast d : RuleDecl).block, name, text(v), "");
 		});
 
 	static function get(d:Declaration, name:String):String {
-		if (Std.isOfType(d, Inline)) return block.get(d.el, name);
+		if (Std.isOfType(d, Inline)) return inlineBlock != null ? inlineBlock.get(cast d, name) : block.get(d.el, name);
 		if (Std.isOfType(d, RuleDecl)) return ruleBlock.get((cast d : RuleDecl).block, name);
 		var c:Computed = cast d;
 		if (!c.validPseudo) return "";
@@ -1003,7 +1282,7 @@ class Styles {
 	}
 
 	static function length(d:Declaration):Int {
-		if (Std.isOfType(d, Inline)) return block.length(d.el);
+		if (Std.isOfType(d, Inline)) return inlineBlock != null ? inlineBlock.length(cast d) : block.length(d.el);
 		if (Std.isOfType(d, RuleDecl)) return ruleBlock.length((cast d : RuleDecl).block);
 		var c:Computed = cast d;
 		if (!c.validPseudo) return 0;
@@ -1013,7 +1292,7 @@ class Styles {
 	}
 
 	static function item(d:Declaration, i:Int):String {
-		if (Std.isOfType(d, Inline)) return block.item(d.el, i);
+		if (Std.isOfType(d, Inline)) return inlineBlock != null ? inlineBlock.item(cast d, i) : block.item(d.el, i);
 		if (Std.isOfType(d, RuleDecl)) return ruleBlock.item((cast d : RuleDecl).block, i);
 		var c:Computed = cast d;
 		if (!c.validPseudo || i < 0) return "";

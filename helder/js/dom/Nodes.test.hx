@@ -1,0 +1,252 @@
+package helder.js.dom;
+
+import helder.js.Builtins;
+import helder.js.eval.Eval;
+import helder.tools.test.Test;
+
+function initDom() {
+	Builtins.init();
+	Builtins.installPromise();
+	Builtins.installDom();
+	Builtins.installDomFrames();
+	Builtins.installDomStyle();
+}
+
+function tests() {
+	describe("Zero-boxing DOM bridges (JS/DOM)", () -> {
+		test("el.style wrapper identity, hot inline style fast paths, and external attribute invalidation", () -> {
+			initDom();
+			var res:String = Eval.script("
+				(function() {
+					var el = document.createElement('div');
+					var s1 = el.style;
+					var s2 = el.style;
+					if (s1 !== s2) return 'style-identity';
+
+					// SVGElement and MathMLElement identity too
+					var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+					if (svg.style !== svg.style) return 'svg-style-identity';
+					var math = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'math');
+					if (math.style !== math.style) return 'math-style-identity';
+
+					// Empty reads
+					if (el.style.transform !== '' || el.style.opacity !== '' || el.style.display !== '') return 'empty-read';
+
+					// Hot property writes and reads (standalone fast serialization)
+					el.style.transform = 'translateX(10px)';
+					el.style.opacity = '0.5';
+					el.style.display = 'flex';
+					el.style.visibility = 'hidden';
+					el.style.width = '120px';
+					el.style.height = '80px';
+					el.style.color = 'red';
+					if (el.style.transform !== 'translatex(10px)') return 'transform:' + el.style.transform;
+					if (el.style.opacity !== '0.5') return 'opacity:' + el.style.opacity;
+					if (el.style.display !== 'flex') return 'display:' + el.style.display;
+					if (el.style.visibility !== 'hidden') return 'visibility:' + el.style.visibility;
+					if (el.style.width !== '120px') return 'width:' + el.style.width;
+					if (el.style.height !== '80px') return 'height:' + el.style.height;
+					if (el.style.color !== 'red') return 'color:' + el.style.color;
+
+					// Update existing hot properties in place (including 0/1 opacity and display keywords)
+					el.style.opacity = '1';
+					el.style.display = 'none';
+					el.style.visibility = 'visible';
+					el.style.top = '12px';
+					el.style.left = '24px';
+					el.style.backgroundColor = 'blue';
+					if (el.style.opacity !== '1' || el.style.display !== 'none' || el.style.visibility !== 'visible') return 'update-keywords';
+					if (el.style.top !== '12px' || el.style.left !== '24px' || el.style.backgroundColor !== 'blue') return 'update-pos-bg';
+					if (el.style['background-color'] !== 'blue') return 'kebab-bg';
+
+					// Empty string removes the property
+					el.style.transform = '';
+					if (el.style.transform !== '') return 'remove-transform';
+					// Removing already-absent property is a no-op
+					var attrBefore = el.getAttribute('style');
+					el.style.transform = '';
+					if (el.getAttribute('style') !== attrBefore) return 'noop-remove';
+
+					// External setAttribute / removeAttribute / style= invalidates cache
+					el.setAttribute('style', 'opacity: 0; display: grid;');
+					if (el.style.opacity !== '0' || el.style.display !== 'grid' || el.style.color !== '') return 'ext-setattr';
+					el.style = 'width: 50px; height: 60px;';
+					if (el.style.width !== '50px' || el.style.height !== '60px' || el.style.opacity !== '') return 'style-setter';
+					el.removeAttribute('style');
+					if (el.style.width !== '' || el.style.length !== 0) return 'ext-removeattr';
+
+					// Computed style remains read-only and throws before value coercion
+					document.body.appendChild(el);
+					var cs = getComputedStyle(el);
+					var coerced = false;
+					var threw = false;
+					try {
+						cs.opacity = { toString: function() { coerced = true; return '1'; } };
+					} catch (e) {
+						threw = e.name === 'NoModificationAllowedError';
+					}
+					el.remove();
+					if (!threw || coerced) return 'computed-ro:' + threw + ':' + coerced;
+
+					return 'ok';
+				})()
+			");
+			equals(res, "ok");
+		});
+
+		test("el.classList wrapper identity and contains/add/remove/toggle fast paths", () -> {
+			initDom();
+			var res:String = Eval.script("
+				(function() {
+					var el = document.createElement('div');
+					var cl1 = el.classList;
+					var cl2 = el.classList;
+					if (cl1 !== cl2) return 'classList-identity';
+
+					// Direct raw contains scan before any mutation
+					el.className = 'alpha  beta-gamma\\tdelta\\nepsilon';
+					if (!el.classList.contains('alpha')) return 'raw-alpha';
+					if (!el.classList.contains('beta-gamma')) return 'raw-beta-gamma';
+					if (!el.classList.contains('delta')) return 'raw-delta';
+					if (!el.classList.contains('epsilon')) return 'raw-epsilon';
+					if (el.classList.contains('beta') || el.classList.contains('gamma') || el.classList.contains('')) return 'raw-false';
+					if (el.classList.contains('alpha beta')) return 'raw-ws';
+
+					// Single & multi add, dedupe, and normalization
+					el.classList.add('zeta');
+					if (!el.classList.contains('zeta') || el.className !== 'alpha beta-gamma delta epsilon zeta') return 'add-1:' + el.className;
+					el.classList.add('alpha', 'eta', 'eta');
+					if (el.classList.length !== 6 || el.className !== 'alpha beta-gamma delta epsilon zeta eta') return 'add-multi:' + el.className;
+
+					// Single & multi remove
+					el.classList.remove('delta');
+					if (el.classList.contains('delta') || el.classList.length !== 5) return 'remove-1';
+					el.classList.remove('alpha', 'missing', 'eta');
+					if (el.className !== 'beta-gamma epsilon zeta') return 'remove-multi:' + el.className;
+
+					// toggle without force and with force true/false
+					if (el.classList.toggle('epsilon') !== false || el.classList.contains('epsilon')) return 'toggle-off';
+					if (el.classList.toggle('epsilon') !== true || !el.classList.contains('epsilon')) return 'toggle-on';
+					if (el.classList.toggle('epsilon', true) !== true || !el.classList.contains('epsilon')) return 'toggle-force-true-existing';
+					if (el.classList.toggle('theta', false) !== false || el.classList.contains('theta')) return 'toggle-force-false-missing';
+					if (el.classList.toggle('theta', true) !== true || !el.classList.contains('theta')) return 'toggle-force-true-add';
+					if (el.classList.toggle('theta', false) !== false || el.classList.contains('theta')) return 'toggle-force-false-remove';
+
+					// External setAttribute invalidates cache
+					el.setAttribute('class', 'only-one');
+					if (el.classList.length !== 1 || !el.classList.contains('only-one') || el.classList.contains('zeta')) return 'ext-class';
+
+					// Validation errors (SyntaxError for empty, InvalidCharacterError for whitespace)
+					var synErr = false, invErr = false;
+					try { el.classList.add(''); } catch (e) { synErr = e.name === 'SyntaxError'; }
+					try { el.classList.remove('a b'); } catch (e) { invErr = e.name === 'InvalidCharacterError'; }
+					if (!synErr || !invErr) return 'validation:' + synErr + ':' + invErr;
+
+					return 'ok';
+				})()
+			");
+			equals(res, "ok");
+		});
+
+		test("node.textContent single-text-child fast path and DOM spec edge cases", () -> {
+			initDom();
+			var res:String = Eval.script("
+				(function() {
+					var el = document.createElement('span');
+					if (el.textContent !== '') return 'empty-get';
+
+					// Setting empty on empty element is a no-op
+					el.textContent = '';
+					if (el.firstChild !== null || el.textContent !== '') return 'empty-set';
+
+					// Single unreferenced text child fast path
+					el.textContent = 'hello';
+					if (el.textContent !== 'hello') return 'set-1';
+					el.textContent = 'world';
+					if (el.textContent !== 'world') return 'set-2';
+					el.textContent = '42';
+					if (el.textContent !== '42') return 'set-3';
+
+					// Once script holds a reference to el.firstChild, setting textContent MUST replace it per DOM spec
+					var oldText = el.firstChild;
+					if (oldText.data !== '42') return 'old-data';
+					el.textContent = 'replaced';
+					if (el.firstChild === oldText || oldText.parentNode !== null) return 'must-replace-observed';
+					if (el.textContent !== 'replaced') return 'replaced-get';
+
+					// Setting null/undefined clears children
+					el.textContent = null;
+					if (el.firstChild !== null || el.textContent !== '') return 'null-clear';
+
+					// Multi-child descendant concatenation
+					el.appendChild(document.createTextNode('a'));
+					var b = document.createElement('b');
+					b.textContent = 'b';
+					el.appendChild(b);
+					el.appendChild(document.createComment('ignored'));
+					el.appendChild(document.createTextNode('c'));
+					if (el.textContent !== 'abc') return 'multi:' + el.textContent;
+
+					// CharacterData, DocumentFragment, Document
+					var tn = document.createTextNode('txt');
+					if (tn.textContent !== 'txt') return 'tn-get';
+					tn.textContent = 'txt2';
+					if (tn.data !== 'txt2') return 'tn-set';
+					var frag = document.createDocumentFragment();
+					frag.textContent = 'frag-val';
+					if (frag.textContent !== 'frag-val') return 'frag-get';
+					if (document.textContent !== null) return 'doc-null';
+
+					// MutationObserver still sees childList (not characterData) on textContent assignment
+					var obsEl = document.createElement('div');
+					obsEl.textContent = 'before';
+					var mo = new MutationObserver(function() {});
+					mo.observe(obsEl, { childList: true, characterData: true, subtree: true });
+					obsEl.textContent = 'after';
+					var records = mo.takeRecords();
+					mo.disconnect();
+					if (obsEl.textContent !== 'after') return 'mo-after';
+					if (records.length !== 1 || records[0].type !== 'childList' || records[0].addedNodes.length !== 1 || records[0].removedNodes.length !== 1) return 'mo-record';
+
+					return 'ok';
+				})()
+			");
+			equals(res, "ok");
+		});
+
+		test("el.getBoundingClientRect returns fresh DOMRect with exact layout semantics", () -> {
+			initDom();
+			var res:String = Eval.script("
+				(function() {
+					var detached = document.createElement('div');
+					var dr = detached.getBoundingClientRect();
+					if (!(dr instanceof DOMRect) || !(dr instanceof DOMRectReadOnly)) return 'detached-proto';
+					if (dr.x !== 0 || dr.y !== 0 || dr.width !== 0 || dr.height !== 0) return 'detached-zero';
+
+					var style = document.createElement('style');
+					style.textContent = 'body { margin: 0; } #rect-box { position: absolute; left: 30px; top: 45px; width: 150px; height: 70px; }';
+					document.head.appendChild(style);
+					var box = document.createElement('div');
+					box.id = 'rect-box';
+					document.body.appendChild(box);
+
+					var r1 = box.getBoundingClientRect();
+					var r2 = box.getBoundingClientRect();
+					if (r1 === r2) return 'must-be-fresh';
+					if (r1.x !== 30 || r1.y !== 45 || r1.width !== 150 || r1.height !== 70) return 'coords:' + r1.x + ',' + r1.y + ',' + r1.width + ',' + r1.height;
+					if (r1.top !== 45 || r1.left !== 30 || r1.right !== 180 || r1.bottom !== 115) return 'edges';
+
+					// Mutating returned DOMRect does not affect subsequent calls
+					r1.x = 999;
+					var r3 = box.getBoundingClientRect();
+					if (r3.x !== 30) return 'mutated-leak';
+
+					box.remove();
+					style.remove();
+					return 'ok';
+				})()
+			");
+			equals(res, "ok");
+		});
+	});
+}
