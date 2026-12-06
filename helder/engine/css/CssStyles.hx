@@ -548,6 +548,12 @@ class CssStyles extends CssComputing {
 	// rebuilding the entire rule index or BoxTree. Returns null if full recascade is needed.
 	public function updateSheets(?skip:Element->Bool):Null<Array<Element>> {
 		if (docSheetLoader == null || docSheetStart < 0 || document.adoptedStyleSheets.length > 0) return null;
+		// (only the document's sheets are appended here: a shadow root's changed leaves its scope's rules stale)
+		if (shadowScopes != null && shadowLoader != null) for (sc in shadowScopes) {
+			var now = shadowLoader(sc.root);
+			if (now.length != sc.sheets.length) return null;
+			for (i in 0...now.length) if (now[i].sheet != sc.sheets[i].sheet || now[i].media != sc.sheets[i].media) return null;
+		}
 		var nextDoc = docSheetLoader();
 		if (nextDoc.length < docSheetCount) return null;
 		for (i in 0...docSheetCount) {
@@ -1071,6 +1077,7 @@ class CssStyles extends CssComputing {
 		var existing = shadowScopes.get(sr);
 		if (existing != null) return existing;
 		var ua = getUaScope();
+		var srSheets = shadowLoader == null ? [] : shadowLoader(sr);
 		var scope:ScopeRules = {
 			root: sr,
 			depth: Slots.treeDepth(sr),
@@ -1088,11 +1095,11 @@ class CssStyles extends CssComputing {
 			partGenerators: new Map(),
 			layers: new Map(),
 			sharer: new CssSharing<CssStyle>(),
-			bloom: new CssBloom()
+			bloom: new CssBloom(),
+			sheets: srSheets
 		};
 		for (s in ua.watched) scope.sharer.watch(s);
 		shadowScopes.set(sr, scope);
-		var srSheets = shadowLoader == null ? [] : shadowLoader(sr);
 		if (srSheets.length == 0) return scope;
 		var addedSelectors = false;
 		function declLayers(rules:Array<CssSheetRule>, origin:CssOrigin)
@@ -1490,7 +1497,8 @@ private typedef ScopeRules = {
 	partGenerators:Map<String, Array<Rule>>,
 	layers:Map<String, Int>,
 	sharer:CssSharing<CssStyle>,
-	bloom:CssBloom
+	bloom:CssBloom,
+	sheets:Array<{sheet:CssSheet, media:Null<CssMedia>}>
 }
 
 private typedef Shared = {
