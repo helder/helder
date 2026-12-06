@@ -43,7 +43,9 @@ class TlsSocket implements Source implements Sink {
 	final conf:Dynamic;
 	final ssl:Dynamic;
 	final ctx:Ptr;
+	// (a buffer each way: one task may read while another's write waits)
 	final chunk = Bytes.alloc(CAP);
+	final sent = Bytes.alloc(CAP);
 	var eof = false;
 	var closed = false;
 
@@ -154,9 +156,9 @@ class TlsSocket implements Source implements Sink {
 	@:coroutine function flush() {
 		var n = Mem.getI32(ctx, OUT_LEN);
 		if (n == 0) return;
-		BytesPtr.copyIn(chunk, 0, Mem.getPtr(ctx, OUT), n);
+		BytesPtr.copyIn(sent, 0, Mem.getPtr(ctx, OUT), n);
 		Mem.setI32(ctx, OUT_LEN, 0);
-		socket.write(chunk, 0, n);
+		socket.write(sent, 0, n);
 	}
 
 	// the socket's bytes into mbedtls's input: whether any came (false: the end)

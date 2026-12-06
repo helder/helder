@@ -304,16 +304,16 @@ class Nodes {
 		});
 		op(d, "elementsFromPoint", 2, (t, a) -> array([for (e in doc(t).host?.elementsAt(helder.js.Seed.numeric(a[0]), helder.js.Seed.numeric(a[1])) ?? []) wrap(e)]));
 		attr(d, "title", t -> doc(t).title, (t, v) -> doc(t).title = str(v));
-		attr(d, "defaultView", t -> doc(t).defaultView == null ? null : Dom.global);
+		attr(d, "defaultView", t -> wrap(doc(t).defaultView));
 		attr(d, "readyState", t -> "complete");
 		attr(d, "activeElement", t -> wrap(doc(t).activeElement));
-		attr(d, "currentScript", t -> doc(t) == Dom.document ? wrap(Dom.currentScript) : null);
+		attr(d, "currentScript", t -> doc(t) == Dom.currentScript?.ownerDocument ? wrap(Dom.currentScript) : null);
 		// (a document shown in no window, or in one not focused: false)
 		op(d, "hasFocus", 0, (t, _) -> doc(t).defaultView != null || doc(t).host != null);
 		function isHtmlDocument(t:Dynamic, dc:Document):Bool {
 			if (dc.isHTML || dc.contentType == "text/html") return true;
 			// Browsing-context documents (e.g. iframe.contentDocument created via `new Document()`
-			// in Locations.ensureIframeContext) carry an own `location` accessor distinct from
+			// by Iframes) carry an own `location` accessor distinct from
 			// `Dom.docLocation`; promote them to HTML documents so `write()`/`open()`/`close()` work.
 			if (Std.isOfType(t, JsObject)) {
 				var loc = (cast t : JsObject).getOwn("location");
@@ -337,6 +337,7 @@ class Nodes {
 			if (cur != null && cur.ownerDocument == dc && cur.parentNode != null && cur.parentNode.nodeType != Node.DOCUMENT_NODE) {
 				cur.insertAdjacentHTML("beforebegin", html);
 			} else {
+				if (writing != null) writing(dc);
 				var target = dc.body ?? dc.documentElement;
 				if (target != null) {
 					target.insertAdjacentHTML("beforeend", html);
@@ -359,10 +360,12 @@ class Nodes {
 		op(d, "writeln", 0, (t, a) -> writeTo(t, a, true));
 		op(d, "open", 0, (t, _) -> {
 			if (!isHtmlDocument(t, doc(t))) throw new DOMException("Only HTML documents support open().", "InvalidStateError");
+			if (writing != null) writing(doc(t));
 			return t;
 		});
 		op(d, "close", 0, (t, _) -> {
 			if (!isHtmlDocument(t, doc(t))) throw new DOMException("Only HTML documents support close().", "InvalidStateError");
+			if (written != null) written(doc(t));
 			return undef();
 		});
 		parentNode(d);
@@ -374,7 +377,7 @@ class Nodes {
 		childNode(dt);
 
 		var f = iface("DocumentFragment", "Node", 0, (_, nt) -> {
-			var frag = Dom.document.createDocumentFragment();
+			var frag = Dom.here().createDocumentFragment();
 			var o = new JsDom(protoFor(nt, "DocumentFragment"), frag);
 			frag.script = o;
 			return o;
@@ -741,7 +744,7 @@ class Nodes {
 		var origImgCtor = img.getOwn("constructor");
 		@:privateAccess Builtins.constructor("Image", 0, img, (_, a, nt) -> {
 			if (same(nt, undef())) return error("TypeError", "Failed to construct 'Image': Please use the 'new' operator.");
-			var d = Dom.document;
+			var d = Dom.here();
 			if (d == null) return error("TypeError", "No active document");
 			var el = d.createElement("img");
 			if (!absent(arg(a, 0))) el.setAttribute("width", Std.string(ulong(a[0])));
@@ -880,7 +883,7 @@ class Nodes {
 		siblings(cd);
 
 		var text = iface("Text", "CharacterData", 0, (a, nt) -> {
-			var x = Dom.document.createTextNode(absent(arg(a, 0)) ? "" : str(a[0]));
+			var x = Dom.here().createTextNode(absent(arg(a, 0)) ? "" : str(a[0]));
 			var o = new JsDom(protoFor(nt, "Text"), x);
 			x.script = o;
 			return o;
@@ -891,7 +894,7 @@ class Nodes {
 		var pip = iface("ProcessingInstruction", "CharacterData");
 		attr(pip, "target", t -> self(t, ProcessingInstruction).target);
 		iface("Comment", "CharacterData", 0, (a, nt) -> {
-			var x = Dom.document.createComment(absent(arg(a, 0)) ? "" : str(a[0]));
+			var x = Dom.here().createComment(absent(arg(a, 0)) ? "" : str(a[0]));
 			var o = new JsDom(protoFor(nt, "Comment"), x);
 			x.script = o;
 			return o;
@@ -1174,6 +1177,9 @@ class Nodes {
 		["ariaOwnsElements", "aria-owns"]
 	];
 
+	// (a document opened to be written to, and closed: a frame's, Iframes)
+	public static var writing:Null<Document->Void> = null;
+	public static var written:Null<Document->Void> = null;
 	// (custom elements': HTMLElement/built-in constructors for defined ones, createElement/createElementNS/importNode/cloneNode hooks)
 	public static var constructing:Null<(Dynamic, String) -> Dynamic> = null;
 	public static var creating:Null<(Document, String, Null<String>, Dynamic, Bool, Null<String>) -> Null<Dynamic>> = null;

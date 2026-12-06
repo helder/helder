@@ -8,7 +8,7 @@ function initLocations(url:String = "https://example.com:8443/a/b?q=1#top"):Stri
 	Builtins.init();
 	Builtins.installReflect();
 	Builtins.installDom();
-	Builtins.installDomLocation();
+	Builtins.installDomIframe();
 	var prev = Dom.document.url;
 	Dom.document.url = url;
 	return prev;

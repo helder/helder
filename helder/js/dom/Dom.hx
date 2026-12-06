@@ -65,6 +65,36 @@ class Dom {
 	// (optional override for unqualified EventTarget calls when running inside a Worker realm)
 	public static var defaultTarget:Null<Void->Null<EventTarget>> = null;
 
+	// (told of a window or a worker's scope whose program ends, a page's left or a frame's removed: its connections closed)
+	public static final unloads:Array<EventTarget->Void> = [];
+	// (told of a document shown in place of another: Iframes)
+	public static var adopted:Null<Document->Void> = null;
+	// (runs a function as a window's own code: FrameScripts, where scripts run in frames)
+	public static var enter:Null<(EventTarget, () -> Void) -> Void> = null;
+
+	// what runs now: a frame's window or a worker's scope, else the program's window
+	public static function scope():Null<EventTarget>
+		return (defaultTarget == null ? null : defaultTarget()) ?? window;
+
+	// the window whose script runs now
+	public static function view():Window {
+		var s = scope();
+		return Std.isOfType(s, Window) ? cast s : window;
+	}
+
+	// its document
+	public static function here():Document {
+		var s = scope();
+		return Std.isOfType(s, FrameWindow) ? (cast s : FrameWindow).document : document;
+	}
+
+	// f as code of scope's: what it throws reported there
+	public static function within(scope:Null<EventTarget>, f:() -> Void):Void
+		if (enter == null || scope == null) f() else enter(scope, f);
+
+	public static function unload(scope:Null<EventTarget>):Void
+		for (f in unloads) f(scope);
+
 	// (the classic script running: document.currentScript, its runner's (helder.js.eval.Scripts))
 	public static var currentScript:Null<Element> = null;
 	// ([LegacyUnforgeable] own location accessor on every Document instance, set by Locations.setup)
@@ -154,6 +184,7 @@ class Dom {
 
 	// a document of the program's as the window's (a page whose scripts run, helder.js.eval.Scripts)
 	public static function adopt(doc:Document) {
+		unload(window);
 		document = doc;
 		Document.pending = doc;
 		window = new Window(doc);
@@ -161,6 +192,7 @@ class Dom {
 		var d = wrap(doc);
 		Builtins.globals.set("document", d);
 		global.setOwn("document", d, Attr.HIDDEN);
+		if (adopted != null) adopted(doc);
 		#if (hxmc.dev || helder.devtools)
 		DomAgent.install();
 		helder.js.eval.Inspector.newDocument(doc);
@@ -223,7 +255,7 @@ class Dom {
 			var e:Event = x;
 			return e.script ?? (e.script = Events.object(e, eventProto(e)));
 		}
-		if (Std.isOfType(x, Window)) return global;
+		if (Std.isOfType(x, Window)) return (x : Window).script ?? Bind.wrapRegistered(x) ?? global;
 		if (Std.isOfType(x, EventTarget)) {
 			var t:EventTarget = x;
 			if (t.script != null) return t.script;
@@ -350,7 +382,7 @@ class Dom {
 	// the window's named properties (HTML 7.2.2.3): the document's elements of that id, or of that name an embed's, a form's,
 	// an img's or an object's; one an element, several a collection (no child navigables' names here)
 	static function named(name:String):Dynamic {
-		var doc = document;
+		var doc = here();
 		if (doc == null || name == "") return null;
 		inline function match(e:Element):Bool
 			return e.id == name || e.namespaceURI == helder.engine.dom.Namespaces.HTML && ["embed", "form", "img", "object"].contains(e.localName)
@@ -380,6 +412,7 @@ class Dom {
 			var message = try Seed.text(isObject(e) ? getNamed(e, "message") : e) catch (_:Dynamic) "an exception";
 			var ev = new ScriptError("Uncaught " + message, e);
 			ev.isTrusted = true;
+			var window = view();
 			if (window == null || window.dispatch(ev)) Sys.stderr().writeString("Uncaught " + (try Seed.text(e) catch (_:Dynamic) message) + "\n");
 		} catch (nested:Dynamic) {
 			reporting = false;

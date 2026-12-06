@@ -300,6 +300,7 @@ class ScriptWorker extends EventTarget {
 		children.resize(0);
 		for (c in kids) c.terminate();
 		Workers.unregisterWorker(this);
+		Dom.unload(scope);
 		if (channel != null) {
 			channel.port1.held.resize(0);
 			channel.port2.held.resize(0);
@@ -327,6 +328,7 @@ class ScriptWorker extends EventTarget {
 		children.resize(0);
 		for (c in kids) c.terminate();
 		Workers.unregisterWorker(this);
+		Dom.unload(scope);
 		if (channel != null) channel.port2.held.resize(0);
 		pendingConnects.resize(0);
 		for (h in sharedHandles) {
@@ -674,6 +676,11 @@ class Workers {
 			var r = Run.currentRealm;
 			if (r != null && Std.isOfType(r.global, JsDom)) return Std.downcast((cast r.global : JsDom).target, EventTarget);
 			return null;
+		};
+		var enter = Dom.enter;
+		Dom.enter = (scope, f) -> {
+			var owner = Std.isOfType(scope, WorkerScope) ? (cast scope : WorkerScope).owner : null;
+			if (owner != null) Run.withRealm(owner.realm, f) else if (enter != null) enter(scope, f) else f();
 		};
 		var prevReport = EventTarget.report;
 		EventTarget.report = (e:Dynamic) -> {

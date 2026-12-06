@@ -307,7 +307,7 @@ class Events {
 		});
 		attr(ui, "view", t -> {
 			var v = self(t, UIEvent).view;
-			return v == null ? null : Dom.global;
+			return wrap(v);
 		});
 		attr(ui, "detail", t -> int(self(t, UIEvent).detail));
 		attr(ui, "pseudoTarget", t -> {
@@ -717,7 +717,7 @@ class Events {
 	static function view(v:Dynamic):Null<Window> {
 		if (v == null || absent(v)) return null;
 		if (v == Dom.global) return Dom.window;
-		return error("TypeError", "parameter is not of type 'Window'.");
+		return of(v, Window, "Window");
 	}
 
 	static function related(v:Dynamic):Null<EventTarget>
@@ -972,7 +972,7 @@ class Events {
 			var cell = h;
 			// (window.onerror and an ErrorEvent: called with its message, source, line, column and error,
 			// true cancelling it, HTML's special case; else with the event, false cancelling it)
-			var onerror = name == "onerror" && et == Dom.window;
+			var onerror = name == "onerror" && Std.isOfType(et, Window);
 			et.listen(type, e -> {
 				if (cell.fn == null) return;
 				var v = wrap(e), was = Dom.current;
@@ -999,7 +999,7 @@ class Events {
 		if (!StringTools.startsWith(name, "on")) return;
 		var isWindowHost = el.namespaceURI == helder.engine.dom.Namespaces.HTML && (el.localName == "body" || el.localName == "frameset");
 		var forwarded = isWindowHost && WINDOW_FORWARDED.contains(name);
-		var targetObj:Dynamic = forwarded ? Dom.global : wrap(el);
+		var targetObj:Dynamic = forwarded ? windowOf(el) : wrap(el);
 		var eventType = handlerEventType(name, name.substr(2));
 		if (value == null) {
 			setHandler(targetObj, name, eventType, null);
@@ -1033,15 +1033,19 @@ class Events {
 		}, (t, v) -> setHandler(t, name, eventType, v));
 	}
 
+	// (the window a body's handlers are: its frame's, else the program's)
+	static function windowOf(el:helder.engine.dom.Element):Dynamic {
+		var w = el.ownerDocument?.defaultView;
+		return Std.isOfType(w, FrameWindow) ? wrap(w) : Dom.global;
+	}
+
 	// (HTMLBodyElement / HTMLFrameSetElement window-forwarding event handler IDL attribute)
 	public static function forwardHandler(p:JsObject, name:String, type:String) {
 		attr(p, name, t -> {
-			self(t, helder.engine.dom.Element);
-			var h = Dom.handlers(Dom.global).get(name);
+			var h = Dom.handlers(windowOf(self(t, helder.engine.dom.Element))).get(name);
 			return h == null ? null : h.fn;
 		}, (t, v) -> {
-			self(t, helder.engine.dom.Element);
-			setHandler(Dom.global, name, type, v);
+			setHandler(windowOf(self(t, helder.engine.dom.Element)), name, type, v);
 		});
 	}
 }

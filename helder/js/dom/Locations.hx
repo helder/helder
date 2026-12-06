@@ -13,6 +13,8 @@ class Place {
 	public var iframe:Null<helder.engine.dom.Element>;
 	public var discarded:Bool = false;
 	public var origins:Null<Dynamic> = null;
+	// (a frame's: where its document navigates to)
+	public var go:Null<String->Void> = null;
 
 	public function new(?doc:Document, ?iframe:helder.engine.dom.Element) {
 		this.doc = doc;
@@ -68,7 +70,6 @@ class Locations {
 	static var locMembers:Array<{k:String, v:Dynamic, flags:Int}> = [];
 	static var origins:Null<Dynamic> = null;
 	static var hist:Null<Dynamic> = null;
-	static final iframeContexts = new haxe.ds.ObjectMap<helder.engine.dom.Element, {win:JsObject, doc:Document, place:Place, loc:Dynamic}>();
 
 	public static function setup() {
 		Builtins.installProxy();
@@ -176,6 +177,10 @@ class Locations {
 		op(l, "reload", 0, (t, _) -> {
 			var pl = placeOf(t);
 			if (!pl.hasContext()) return undef();
+			if (pl.go != null) {
+				pl.go(pl.url().href());
+				return undef();
+			}
 			var host = pl.activeDoc().host;
 			if (host != null) host.navigate(pl.url().href());
 			return undef();
@@ -204,21 +209,6 @@ class Locations {
 			})));
 		var docObj:JsObject = wrap(Dom.document);
 		docObj.setOwn("location", Dom.docLocation, Attr.LOCKED);
-
-		// Lightweight browsing-context support on HTMLIFrameElement (contentWindow / contentDocument)
-		var iframeProto = proto("HTMLIFrameElement");
-		if (iframeProto != null) {
-			attr(iframeProto, "contentWindow", t -> {
-				var el = self(t, helder.engine.dom.Element);
-				var ctx = ensureIframeContext(el);
-				return ctx == null ? null : ctx.win;
-			});
-			attr(iframeProto, "contentDocument", t -> {
-				var el = self(t, helder.engine.dom.Element);
-				var ctx = ensureIframeContext(el);
-				return ctx == null ? null : wrap(ctx.doc);
-			});
-		}
 
 		// (History interface, HTML 7.2.5)
 		var h = iface("History", null);
@@ -266,44 +256,13 @@ class Locations {
 		});
 	}
 
-	static function ensureIframeContext(el:helder.engine.dom.Element):Null<{win:JsObject, doc:Document, place:Place, loc:Dynamic}> {
-		if (!el.isConnected) {
-			var existing = iframeContexts.get(el);
-			if (existing != null) existing.place.discarded = true;
-			return null;
-		}
-		var existing = iframeContexts.get(el);
-		if (existing != null && !existing.place.discarded) return existing;
-		var subDoc = @:privateAccess Document.html();
-		subDoc.url = "about:blank";
-		var subPlace = new Place(subDoc, el);
-		var subLoc = makeLocation(subPlace);
-		var subWin = new JsObject(proto("Window") ?? Builtins.ObjectProto);
-		subWin.setOwn("location", new Accessor(
-			Builtins.native("get location", 0, (_, _, _) -> subLoc),
-			Builtins.native("set location", 1, (_, a, _) -> guard(() -> {
-				var s = str(arg(a, 0));
-				if (subPlace.hasContext()) goPlace(subPlace, s);
-				return undef();
-			}))
-		), Attr.LOCKED);
-		var subDocObj:JsObject = wrap(subDoc);
-		subDocObj.setOwn("location", new Accessor(
-			Builtins.native("get location", 0, (_, _, _) -> subPlace.hasContext() ? subLoc : null),
-			Builtins.native("set location", 1, (_, a, _) -> guard(() -> {
-				var s = str(arg(a, 0));
-				if (subPlace.hasContext()) goPlace(subPlace, s);
-				return undef();
-			}))
-		), Attr.LOCKED);
-		subWin.setOwn("document", subDocObj, Attr.LOCKED);
-		subWin.setOwn("window", subWin, Attr.LOCKED);
-		subWin.setOwn("self", subWin, Attr.LOCKED);
-		subWin.setOwn("parent", Dom.global, Attr.LOCKED);
-		subWin.setOwn("top", Dom.global, Attr.LOCKED);
-		var entry = {win: subWin, doc: subDoc, place: subPlace, loc: subLoc};
-		iframeContexts.set(el, entry);
-		return entry;
+	// a frame's Location, for its window and its documents
+	public static function ofFrame(pl:Place):Accessor {
+		var loc = makeLocation(pl);
+		return new Accessor(Builtins.native("get location", 0, (_, _, _) -> loc), Builtins.native("set location", 1, (_, a, _) -> guard(() -> {
+			goPlace(pl, str(arg(a, 0)));
+			return undef();
+		})));
 	}
 
 	static function updateHistoryUrl(u:Dynamic) {
@@ -320,19 +279,19 @@ class Locations {
 	// (the window's one Location: its members its own, [LegacyUnforgeable], not configurable; its valueOf
 	// Object's, its toPrimitive undefined; [[PreventExtensions]] false per HTML 7.2.4.3)
 	public static function base(d:Document):String {
-		var u = Url.parse(d.url);
+		var own = d.fallbackBaseUrl ?? d.url, u = Url.parse(own);
 		var n:Null<helder.engine.dom.Node> = d.firstChild;
 		while (n != null && u != null) {
 			if (n.nodeType == helder.engine.dom.Node.ELEMENT_NODE) {
 				var e:helder.engine.dom.Element = cast n;
 				if (e.localName == "base" && e.namespaceURI == helder.engine.dom.Namespaces.HTML && e.hasAttribute("href")) {
 					var r = Url.parse(e.getAttribute("href"), u);
-					return r == null ? d.url : r.href();
+					return r == null ? own : r.href();
 				}
 			}
 			n = @:privateAccess helder.engine.dom.Node.following(n, d);
 		}
-		return d.url;
+		return own;
 	}
 
 	static function makeLocation(pl:Place):Dynamic {
@@ -391,7 +350,7 @@ class Locations {
 			doc.url = x.href();
 			return;
 		}
-		if (doc.host != null) doc.host.navigate(x.href());
+		if (pl.go != null) pl.go(x.href());
 	}
 
 	// (a URL differing in its fragment alone: the document's URL, hashchange; else what shows it navigates)

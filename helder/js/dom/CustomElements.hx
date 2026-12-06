@@ -127,7 +127,8 @@ class CustomElements implements CustomHooks {
 	function new() {}
 
 	public static function setup() {
-		Element.custom = new CustomElements();
+		var hooks = Element.custom;
+		if (Std.isOfType(hooks, Iframes.FrameHooks)) (cast hooks : Iframes.FrameHooks).next = new CustomElements() else Element.custom = new CustomElements();
 		Node.onMove = moved;
 		Bind.reactions = run;
 		Nodes.constructing = construct;

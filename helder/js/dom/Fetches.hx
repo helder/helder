@@ -705,7 +705,7 @@ class Fetches {
 	static function usv(v:Dynamic):String
 		return (Strings.wellFormed(str(v), false) : String);
 
-	static function currentBaseUrl():Null<String> {
+	public static function currentBaseUrl():Null<String> {
 		if (Globals.realmBaseUrl != null) {
 			var rb = Globals.realmBaseUrl();
 			if (rb != null) return rb;

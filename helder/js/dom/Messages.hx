@@ -4,6 +4,7 @@ import helder.core.url.Url;
 import helder.engine.dom.DOMException;
 import helder.engine.dom.Event;
 import helder.engine.dom.EventTarget;
+import helder.engine.dom.Window;
 import helder.js.Builtins;
 import helder.js.Globals;
 import helder.js.Lib.*;
@@ -107,6 +108,83 @@ class Messages {
 	public static final hostTransferHooks:Array<(Dynamic, haxe.ds.ObjectMap<Dynamic, Dynamic>, Dynamic, Array<Dynamic>) -> Null<() -> Void>> = [];
 
 	static final activeBroadcasts:Array<BroadcastChannelTarget> = [];
+
+	// MessageEvent alone, where no document is (a WebSocket's, an EventSource's)
+	public static function setupEvent() {
+		if (protos.exists("MessageEvent")) return;
+		var me = iface("MessageEvent", "Event", 1, (a, nt) -> {
+			if (a.length < 1) return error("TypeError", "Failed to construct 'MessageEvent': 1 argument required, but only 0 present.");
+			var d = dict(arg(a, 1));
+			var data = member(d, "data");
+			var rawOrigin = member(d, "origin");
+			var rawLastId = member(d, "lastEventId");
+			var rawSource = member(d, "source");
+			var rawPorts = member(d, "ports");
+			var source:Dynamic = null;
+			if (!absent(rawSource) && rawSource != null) {
+				if (!isValidMessageSource(rawSource))
+					return error("TypeError", "Failed to construct 'MessageEvent': Failed to read the 'source' property from 'MessageEventInit': The provided value is not of type '(MessagePort or ServiceWorker or WindowProxy)'.");
+				source = rawSource;
+			}
+			var ports:Array<Dynamic> = [];
+			if (!absent(rawPorts)) {
+				for (p in sequence(rawPorts)) {
+					if (!Std.isOfType(p, JsDom) || !Std.isOfType((cast p : JsDom).target, Port))
+						return error("TypeError", "Failed to construct 'MessageEvent': Failed to read the 'ports' property from 'MessageEventInit': element is not of type 'MessagePort'.");
+					ports.push(p);
+				}
+			}
+			var e = new MessageEvent(str(a[0]), absent(data) ? null : data, {
+				bubbles: memberBool(d, "bubbles"),
+				cancelable: memberBool(d, "cancelable"),
+				composed: memberBool(d, "composed"),
+			}, absent(rawOrigin) ? "" : usv(rawOrigin), absent(rawLastId) ? "" : str(rawLastId), source, ports);
+			var o = Events.object(e, protoFor(nt, "MessageEvent"));
+			e.script = o;
+			return o;
+		});
+		attr(me, "data", t -> self(t, MessageEvent).data);
+		attr(me, "origin", t -> self(t, MessageEvent).origin);
+		attr(me, "lastEventId", t -> self(t, MessageEvent).lastEventId);
+		attr(me, "source", t -> self(t, MessageEvent).source);
+		attr(me, "ports", t -> self(t, MessageEvent).getJsPorts());
+		op(me, "initMessageEvent", 1, (t, a) -> {
+			if (a.length < 1) return error("TypeError", "Failed to execute 'initMessageEvent' on 'MessageEvent': 1 argument required, but only 0 present.");
+			var e = self(t, MessageEvent);
+			if (e.dispatching) return undef();
+			e.initEvent(str(a[0]), bool(arg(a, 1)), bool(arg(a, 2)));
+			var dataArg = arg(a, 3);
+			e.data = absent(dataArg) ? null : dataArg;
+			var origArg = arg(a, 4);
+			e.origin = absent(origArg) ? "" : usv(origArg);
+			var idArg = arg(a, 5);
+			e.lastEventId = absent(idArg) ? "" : str(idArg);
+			var srcArg = arg(a, 6);
+			e.source = absent(srcArg) ? null : srcArg;
+			var portsArg = arg(a, 7);
+			if (!absent(portsArg)) {
+				var list:Array<Dynamic> = [];
+				for (p in sequence(portsArg)) {
+					if (!Std.isOfType(p, JsDom) || !Std.isOfType((cast p : JsDom).target, Port))
+						return error("TypeError", "Failed to execute 'initMessageEvent' on 'MessageEvent': element is not of type 'MessagePort'.");
+					list.push(p);
+				}
+				e.ports = list;
+			} else {
+				e.ports = [];
+			}
+			e.jsPorts = null;
+			return undef();
+		});
+	}
+
+	// a trusted message event, as its interface shows it
+	public static function event(type:String, data:Dynamic, origin = "", lastId = "", ?source:Dynamic, ?ports:Array<Dynamic>):MessageEvent {
+		var e = new MessageEvent(type, data, null, origin, lastId, source, ports);
+		e.isTrusted = true;
+		e.script = Events.object(e, proto("MessageEvent"));
+		return e;
+	}
 
 	public static function setup() {
 		// Install DOM structuredClone & transferable hooks on Globals.
@@ -229,70 +307,7 @@ class Messages {
 		attr(mc, "port1", t -> wrap(self(t, Channel).port1));
 		attr(mc, "port2", t -> wrap(self(t, Channel).port2));
 
-		var me = iface("MessageEvent", "Event", 1, (a, nt) -> {
-			if (a.length < 1) return error("TypeError", "Failed to construct 'MessageEvent': 1 argument required, but only 0 present.");
-			var d = dict(arg(a, 1));
-			var data = member(d, "data");
-			var rawOrigin = member(d, "origin");
-			var rawLastId = member(d, "lastEventId");
-			var rawSource = member(d, "source");
-			var rawPorts = member(d, "ports");
-			var source:Dynamic = null;
-			if (!absent(rawSource) && rawSource != null) {
-				if (!isValidMessageSource(rawSource))
-					return error("TypeError", "Failed to construct 'MessageEvent': Failed to read the 'source' property from 'MessageEventInit': The provided value is not of type '(MessagePort or ServiceWorker or WindowProxy)'.");
-				source = rawSource;
-			}
-			var ports:Array<Dynamic> = [];
-			if (!absent(rawPorts)) {
-				for (p in sequence(rawPorts)) {
-					if (!Std.isOfType(p, JsDom) || !Std.isOfType((cast p : JsDom).target, Port))
-						return error("TypeError", "Failed to construct 'MessageEvent': Failed to read the 'ports' property from 'MessageEventInit': element is not of type 'MessagePort'.");
-					ports.push(p);
-				}
-			}
-			var e = new MessageEvent(str(a[0]), absent(data) ? null : data, {
-				bubbles: memberBool(d, "bubbles"),
-				cancelable: memberBool(d, "cancelable"),
-				composed: memberBool(d, "composed"),
-			}, absent(rawOrigin) ? "" : usv(rawOrigin), absent(rawLastId) ? "" : str(rawLastId), source, ports);
-			var o = Events.object(e, protoFor(nt, "MessageEvent"));
-			e.script = o;
-			return o;
-		});
-		attr(me, "data", t -> self(t, MessageEvent).data);
-		attr(me, "origin", t -> self(t, MessageEvent).origin);
-		attr(me, "lastEventId", t -> self(t, MessageEvent).lastEventId);
-		attr(me, "source", t -> self(t, MessageEvent).source);
-		attr(me, "ports", t -> self(t, MessageEvent).getJsPorts());
-		op(me, "initMessageEvent", 1, (t, a) -> {
-			if (a.length < 1) return error("TypeError", "Failed to execute 'initMessageEvent' on 'MessageEvent': 1 argument required, but only 0 present.");
-			var e = self(t, MessageEvent);
-			if (e.dispatching) return undef();
-			e.initEvent(str(a[0]), bool(arg(a, 1)), bool(arg(a, 2)));
-			var dataArg = arg(a, 3);
-			e.data = absent(dataArg) ? null : dataArg;
-			var origArg = arg(a, 4);
-			e.origin = absent(origArg) ? "" : usv(origArg);
-			var idArg = arg(a, 5);
-			e.lastEventId = absent(idArg) ? "" : str(idArg);
-			var srcArg = arg(a, 6);
-			e.source = absent(srcArg) ? null : srcArg;
-			var portsArg = arg(a, 7);
-			if (!absent(portsArg)) {
-				var list:Array<Dynamic> = [];
-				for (p in sequence(portsArg)) {
-					if (!Std.isOfType(p, JsDom) || !Std.isOfType((cast p : JsDom).target, Port))
-						return error("TypeError", "Failed to execute 'initMessageEvent' on 'MessageEvent': element is not of type 'MessagePort'.");
-					list.push(p);
-				}
-				e.ports = list;
-			} else {
-				e.ports = [];
-			}
-			e.jsPorts = null;
-			return undef();
-		});
+		setupEvent();
 
 		// BroadcastChannel (HTML 9.5)
 		var bc = iface("BroadcastChannel", "EventTarget", 1, (a, nt) -> {
@@ -379,25 +394,26 @@ class Messages {
 						transfer = sequence(rawTr);
 					}
 				}
-				var parsedTargetOrigin:Null<String> = null;
+				var target = absent(t) || t == null ? Dom.view() : t == Dom.global ? Dom.window : self(t, Window);
+				var source = Dom.view(), from = originOf(source);
+				var wanted:Null<String> = null;
 				if (targetOrigin != "*" && targetOrigin != "/") {
 					var parsed = Url.parse(targetOrigin);
 					if (parsed == null)
 						throw wrap(new DOMException("Failed to execute 'postMessage' on 'Window': Invalid target origin '" + targetOrigin + "' in a call to 'postMessage'.",
 							"SyntaxError"));
-					parsedTargetOrigin = parsed.origin();
+					wanted = parsed.origin();
 				}
 				var cloned = Globals.cloneForMessage(message, transfer, null);
-				var curOrig = mainOrigin();
-				if (parsedTargetOrigin != null && (curOrig == "null" || parsedTargetOrigin != curOrig)) return undef();
-				var targetWin = Dom.window;
-				var winObj:Dynamic = Dom.global;
-				var setImm = Builtins.globals.get("setImmediate");
-				call(setImm, undef(), [Builtins.native("", 0, (_, _, _) -> {
-					var e = new MessageEvent("message", cloned.value, null, curOrig, "", winObj, cloned.ports);
-					e.isTrusted = true;
-					e.script = Events.object(e, proto("MessageEvent"));
-					if (targetWin != null) @:privateAccess targetWin.dispatch(e);
+				// (no script of another origin runs here to hear it: Iframes)
+				var frame = Std.isOfType(target, FrameWindow) ? (cast target : FrameWindow) : null;
+				if (frame != null && frame.foreign) return undef();
+				if (wanted != null && (wanted == "null" || wanted != originOf(target))) return undef();
+				var sender = wrap(source);
+				call(Builtins.globals.get("setImmediate"), undef(), [Builtins.native("", 0, (_, _, _) -> {
+					if (target == null || frame != null && (frame.closed || frame.foreign)) return undef();
+					var e = event("message", cloned.value, from, "", sender, cloned.ports);
+					Dom.within(target, () -> @:privateAccess target.dispatch(e));
 					return undef();
 				})]);
 				return undef();
@@ -421,11 +437,21 @@ class Messages {
 		if (v == Dom.global) return true;
 		if (!Std.isOfType(v, JsDom)) return false;
 		var target = (cast v : JsDom).target;
-		return Std.isOfType(target, Port) || Std.isOfType(target, helder.engine.dom.Window);
+		return Std.isOfType(target, Port) || Std.isOfType(target, Window);
 	}
 
 	static function usv(v:Dynamic):String
 		return (Strings.wellFormed(str(v), false) : String);
+
+	// a window's origin: a frame's its parent's, unless it is another's
+	public static function originOf(w:Null<Window>):String {
+		while (Std.isOfType(w, FrameWindow)) {
+			var f:FrameWindow = cast w;
+			if (f.foreign) return f.origin;
+			w = f.parent;
+		}
+		return mainOrigin();
+	}
 
 	public static function originOfUrl(rawUrl:Null<String>):String {
 		if (rawUrl == null || rawUrl == "" || rawUrl == "about:blank") return "null";

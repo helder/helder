@@ -75,7 +75,7 @@ function tests() {
 				<p id="res"></p>
 				<script>
 					var opened = document.open();
-					var closed = document.close();
+					var ended = document.close();
 					var xmlErr = "";
 					try {
 						new Document().write("x");
@@ -86,7 +86,7 @@ function tests() {
 					other.write("<b id=\\"o1\\">ok</b>");
 					document.getElementById("res").textContent = [
 						opened === document,
-						closed === undefined,
+						ended === undefined,
 						xmlErr,
 						other.getElementById("o1").textContent,
 						document.getElementById("w1").textContent,

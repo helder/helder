@@ -27,6 +27,8 @@ class Groups {
 			if (!seed.contains(name)) haxe.macro.Context.error('Groups: ${g.name}\'s installer Seed.$name is missing', haxe.macro.Context.currentPos());
 			calls.push(macro helder.js.Seed.$name());
 		}
+		// (an iframe's scripts: the interpreter is there)
+		calls.push(macro helder.js.dom.FrameScripts.install());
 		return macro $b{calls};
 	}
 
@@ -68,6 +70,10 @@ class Groups {
 		{name: "fetch", installer: "Fetch", names: ["fetch", "Headers", "Request", "Response"]},
 		// (the XMLHttpRequest Standard: XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, ProgressEvent, FormData)
 		{name: "xhr", installer: "Xhr", names: ["XMLHttpRequest", "XMLHttpRequestEventTarget", "XMLHttpRequestUpload", "ProgressEvent", "FormData"]},
+		// (the WebSockets Standard: RFC 6455's client, helder.web.net)
+		{name: "websocket", installer: "WebSocket", names: ["WebSocket", "CloseEvent"]},
+		// (server-sent events: HTML 9.2)
+		{name: "eventsource", installer: "EventSource", names: ["EventSource"]},
 		// (the WHATWG Streams, Compression Streams, and Encoding Streams Standards)
 		{name: "streams", installer: "Streams", names: ["ReadableStream", "ReadableStreamDefaultReader", "ReadableStreamBYOBReader",
 			"ReadableStreamDefaultController", "ReadableByteStreamController", "ReadableStreamBYOBRequest", "WritableStream",
@@ -100,6 +106,8 @@ class Groups {
 			"name", "textLength", "valueAsNumber"]},
 		// (the window's Location: its document's URL, a navigation through what shows it)
 		{name: "dom.location", installer: "DomLocation", names: ["location", "Location", "baseURI"]},
+		// (iframes' windows and documents, a window's parent, top and frames; within the DOM)
+		{name: "dom.iframe", installer: "DomIframe", names: ["contentWindow", "contentDocument", "frameElement"]},
 		// (custom elements: customElements, the registry)
 		{name: "dom.custom", installer: "DomCustom", names: ["customElements", "CustomElementRegistry"]},
 		// (XPath 1.0: document.evaluate, XPathEvaluator, within the DOM)
@@ -136,7 +144,8 @@ class Groups {
 
 	// (the groups within another: installed by their names only where that one is)
 	public static final within:Map<String, String> = ["dom.style" => "dom", "dom.forms" => "dom", "dom.cookie" => "dom", "dom.selection" => "dom",
-		"dom.dataset" => "dom", "dom.xpath" => "dom", "dom.shadow" => "dom"];
+		"dom.dataset" => "dom", "dom.xpath" => "dom", "dom.shadow" => "dom",
+		"dom.iframe" => "dom"];
 
 	// a group by its name (null: none is called that)
 	public static function named(name:String):Null<Group> {

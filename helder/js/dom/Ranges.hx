@@ -40,7 +40,7 @@ class Ranges {
 		});
 
 		var r = iface("Range", "AbstractRange", 0, (_, nt) -> {
-			var x = new Range(Dom.document);
+			var x = new Range(Dom.here());
 			var o = new JsDom(protoFor(nt, "Range"), x);
 			x.script = o;
 			return o;

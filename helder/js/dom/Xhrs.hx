@@ -79,7 +79,7 @@ class Xhrs {
 		});
 
 		XMLHttpRequest.resolveBaseUrl = () -> {
-			var docUrl = Dom.document != null ? Dom.document.baseUrl() : null;
+			var docUrl = Dom.document != null ? Dom.here().baseUrl() : null;
 			if (docUrl != null && docUrl != "" && docUrl != "about:blank") return docUrl;
 			var g = Builtins.globals.get("globalThis");
 			if (g != null) {

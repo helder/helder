@@ -291,6 +291,12 @@ class Seed {
 
 	public static function libInstallXhr():Void Builtins.installXhr();
 
+	public static function libInstallWebSocket():Void Builtins.installWebSocket();
+
+	public static function libInstallEventSource():Void Builtins.installEventSource();
+
+	public static function libInstallDomIframe():Void Builtins.installDomIframe();
+
 	public static function libInstallStreams():Void Builtins.installStreams();
 
 	public static function libInstallAll():Void Builtins.installAll();
@@ -737,6 +743,8 @@ class Seed {
 		libInstallFetch();
 		libInstallFile();
 		libInstallXhr();
+		libInstallWebSocket();
+		libInstallEventSource();
 		libInstallStreams();
 		libInstallAll();
 		#if helder.eval
@@ -758,6 +766,7 @@ class Seed {
 		libInstallIntl();
 		libInstallBigInt();
 		libInstallDomLocation();
+		libInstallDomIframe();
 		libInstallDomCookie();
 		libInstallDomDataset();
 		libInstallDomShadow();

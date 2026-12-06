@@ -339,6 +339,23 @@ class Builtins {
 		publish();
 	}
 
+	// RFC 6455's client as a script's WebSocket, CloseEvent (helder.web.net)
+	public static function installWebSocket() if (once("websocket")) {
+		installFile();
+		installTypedArrays();
+		Interop.hostLoop();
+		helder.js.dom.WebSockets.setup();
+		publish();
+	}
+
+	// server-sent events: EventSource (helder.web.net)
+	public static function installEventSource() if (once("eventsource")) {
+		installEvents();
+		Interop.hostLoop();
+		helder.js.dom.EventSources.setup();
+		publish();
+	}
+
 	// the WHATWG Streams, Compression Streams, and Encoding Streams Standards
 	public static function installStreams() if (once("streams")) {
 		installPromise();
@@ -402,6 +419,14 @@ class Builtins {
 	public static function installDomLocation() if (once("dom location")) {
 		installDom();
 		helder.js.dom.Locations.setup();
+		publish();
+	}
+
+	// iframes' windows and documents, window.parent, top and frames (helder.js.dom.Iframes)
+	public static function installDomIframe() if (once("dom iframe")) {
+		installDomLocation();
+		installDomMessaging();
+		helder.js.dom.Iframes.setup();
 		publish();
 	}
 

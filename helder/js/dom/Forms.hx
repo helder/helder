@@ -370,8 +370,8 @@ class Forms {
 		// (Option(text, value, defaultSelected, selected): HTMLOptionElement's legacy factory)
 		var make = Builtins.constructor("Option", 0, option, (_, a, nt) -> {
 			if (same(nt, undef())) return error("TypeError", "Failed to construct 'Option': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
-			var o:HTMLOptionElement = cast Dom.document.createElement("option");
-			if (!absent(arg(a, 0)) && str(a[0]) != "") o.append(Dom.document.createTextNode(str(a[0])));
+			var o:HTMLOptionElement = cast Dom.here().createElement("option");
+			if (!absent(arg(a, 0)) && str(a[0]) != "") o.append(Dom.here().createTextNode(str(a[0])));
 			if (!absent(arg(a, 1))) o.setAttribute("value", str(a[1]));
 			if (bool(arg(a, 2))) o.setAttribute("selected", "");
 			o.selectedness = bool(arg(a, 3));
