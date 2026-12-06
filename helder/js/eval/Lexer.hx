@@ -28,6 +28,184 @@
 package helder.js.eval;
 
 import helder.js.Lib;
+#if (target.name == "hxmc")
+import hxmc.rt.StrView;
+import hxmc.simd.U16x8;
+import hxmc.simd.U8x16;
+#end
+
+// SIMD / fast-path string and comment scanners for the JS lexer: scans 16 bytes
+// (or 8 UTF-16 code units) per iteration on hxmc, with a scalar fallback elsewhere.
+@:noCompletion class LexScan {
+	public static inline function stopString(s:String, from:Int, to:Int, quote:Int):Int {
+		var i = from;
+		var end = #if (target.name != "hxmc") to #else from + 16 < to ? from + 16 : to #end;
+		while (i < end) {
+			var c = StringTools.fastCodeAt(s, i);
+			if (c == quote || c == 92 || c == 10 || c == 13) break;
+			i++;
+		}
+		return #if (target.name != "hxmc") i #else i < end || i == to ? i : find4(s, i, to, quote, 92, 10, 13) #end;
+	}
+
+	public static inline function stopTemplate(s:String, from:Int, to:Int):Int {
+		var i = from;
+		var end = #if (target.name != "hxmc") to #else from + 16 < to ? from + 16 : to #end;
+		while (i < end) {
+			var c = StringTools.fastCodeAt(s, i);
+			if (c == 96 || c == 36 || c == 92 || c == 13) break;
+			i++;
+		}
+		return #if (target.name != "hxmc") i #else i < end || i == to ? i : find4(s, i, to, 96, 36, 92, 13) #end;
+	}
+
+	public static inline function stopLineComment(s:String, from:Int, to:Int):Int {
+		var i = from;
+		var end = #if (target.name != "hxmc") to #else from + 16 < to ? from + 16 : to #end;
+		while (i < end) {
+			var c = StringTools.fastCodeAt(s, i);
+			if (c == 10 || c == 13 || c == 0x2028 || c == 0x2029) break;
+			i++;
+		}
+		return #if (target.name != "hxmc") i #else i < end || i == to ? i : findLine(s, i, to) #end;
+	}
+
+	public static inline function stopBlockComment(s:String, from:Int, to:Int):Int {
+		var i = from;
+		var end = #if (target.name != "hxmc") to #else from + 16 < to ? from + 16 : to #end;
+		while (i < end) {
+			var c = StringTools.fastCodeAt(s, i);
+			if (c == 42 || c == 10 || c == 13 || c == 0x2028 || c == 0x2029) break;
+			i++;
+		}
+		return #if (target.name != "hxmc") i #else i < end || i == to ? i : findBlock(s, i, to) #end;
+	}
+
+	#if (target.name == "hxmc")
+	@:hxmc.kernel static function find4(s:String, from:Int, to:Int, a:Int, b:Int, d:Int, e:Int):Int {
+		var i = from;
+		if (StrView.isOne(s)) {
+			var u = StrView.units1(s);
+			var va = U8x16.splat(a), vb = U8x16.splat(b), vd = U8x16.splat(d), ve = U8x16.splat(e);
+			while (i + 16 <= to) {
+				var v = U8x16.loadSpan(u, i);
+				var m = (v.eq(va) | v.eq(vb) | v.eq(vd) | v.eq(ve)).bitmask();
+				if (m != 0) return i + ctz16(m);
+				i += 16;
+			}
+			while (i < to) {
+				var c:Int = u[i];
+				if (c == a || c == b || c == d || c == e) return i;
+				i++;
+			}
+			return to;
+		}
+		var w = StrView.units2(s);
+		var bytes = w.reinterpret();
+		var va = U16x8.splat(a), vb = U16x8.splat(b), vd = U16x8.splat(d), ve = U16x8.splat(e);
+		while (i + 8 <= to) {
+			var v = U16x8.loadSpan(bytes, 2 * i);
+			var m = (v.eq(va) | v.eq(vb) | v.eq(vd) | v.eq(ve)).asI8x16().bitmask();
+			if (m != 0) return i + (ctz16(m) >> 1);
+			i += 8;
+		}
+		while (i < to) {
+			var c:Int = w[i];
+			if (c == a || c == b || c == d || c == e) return i;
+			i++;
+		}
+		return to;
+	}
+
+	@:hxmc.kernel static function findLine(s:String, from:Int, to:Int):Int {
+		var i = from;
+		if (StrView.isOne(s)) {
+			var u = StrView.units1(s);
+			var vlf = U8x16.splat(10), vcr = U8x16.splat(13);
+			while (i + 16 <= to) {
+				var v = U8x16.loadSpan(u, i);
+				var m = (v.eq(vlf) | v.eq(vcr)).bitmask();
+				if (m != 0) return i + ctz16(m);
+				i += 16;
+			}
+			while (i < to) {
+				var c:Int = u[i];
+				if (c == 10 || c == 13) return i;
+				i++;
+			}
+			return to;
+		}
+		var w = StrView.units2(s);
+		var bytes = w.reinterpret();
+		var vlf = U16x8.splat(10), vcr = U16x8.splat(13), vls = U16x8.splat(0x2028), vps = U16x8.splat(0x2029);
+		while (i + 8 <= to) {
+			var v = U16x8.loadSpan(bytes, 2 * i);
+			var m = (v.eq(vlf) | v.eq(vcr) | v.eq(vls) | v.eq(vps)).asI8x16().bitmask();
+			if (m != 0) return i + (ctz16(m) >> 1);
+			i += 8;
+		}
+		while (i < to) {
+			var c:Int = w[i];
+			if (c == 10 || c == 13 || c == 0x2028 || c == 0x2029) return i;
+			i++;
+		}
+		return to;
+	}
+
+	@:hxmc.kernel static function findBlock(s:String, from:Int, to:Int):Int {
+		var i = from;
+		if (StrView.isOne(s)) {
+			var u = StrView.units1(s);
+			var vst = U8x16.splat(42), vlf = U8x16.splat(10), vcr = U8x16.splat(13);
+			while (i + 16 <= to) {
+				var v = U8x16.loadSpan(u, i);
+				var m = (v.eq(vst) | v.eq(vlf) | v.eq(vcr)).bitmask();
+				if (m != 0) return i + ctz16(m);
+				i += 16;
+			}
+			while (i < to) {
+				var c:Int = u[i];
+				if (c == 42 || c == 10 || c == 13) return i;
+				i++;
+			}
+			return to;
+		}
+		var w = StrView.units2(s);
+		var bytes = w.reinterpret();
+		var vst = U16x8.splat(42), vlf = U16x8.splat(10), vcr = U16x8.splat(13), vls = U16x8.splat(0x2028), vps = U16x8.splat(0x2029);
+		while (i + 8 <= to) {
+			var v = U16x8.loadSpan(bytes, 2 * i);
+			var m = (v.eq(vst) | v.eq(vlf) | v.eq(vcr) | v.eq(vls) | v.eq(vps)).asI8x16().bitmask();
+			if (m != 0) return i + (ctz16(m) >> 1);
+			i += 8;
+		}
+		while (i < to) {
+			var c:Int = w[i];
+			if (c == 42 || c == 10 || c == 13 || c == 0x2028 || c == 0x2029) return i;
+			i++;
+		}
+		return to;
+	}
+
+	static inline function ctz16(m:Int):Int {
+		var k = 0;
+		if ((m & 0xFF) == 0) {
+			m >>>= 8;
+			k += 8;
+		}
+		if ((m & 0x0F) == 0) {
+			m >>>= 4;
+			k += 4;
+		}
+		if ((m & 0x03) == 0) {
+			m >>>= 2;
+			k += 2;
+		}
+		if ((m & 0x01) == 0) k += 1;
+		return k;
+	}
+	#end
+}
 
 // A token's kind: a punctuator of one character is its code, the others
 // are below.
@@ -149,8 +327,13 @@ class LexPos {
 }
 
 class Lexer {
+	static inline var C_IDENT_PART = 1;
+	static inline var C_WS = 2;
+	static inline var C_WS_OR_LF = 4;
+
 	static var keywords:Map<String, Int> = null;
 	static var ascii1:haxe.ds.Vector<String> = null;
+	static var charClass:haxe.ds.Vector<Int> = null;
 	static inline var INTERN_MASK = 4095;
 	static var internHash:haxe.ds.Vector<Int> = null;
 	static var internStr:haxe.ds.Vector<String> = null;
@@ -181,7 +364,15 @@ class Lexer {
 			keywords = new Map();
 			for (i in 0...Tok.KEYWORDS.length) keywords.set(Tok.KEYWORDS[i], Tok.FIRST_KEYWORD + i);
 			ascii1 = new haxe.ds.Vector(128);
-			for (i in 0...128) ascii1[i] = String.fromCharCode(i);
+			charClass = new haxe.ds.Vector(128);
+			for (i in 0...128) {
+				ascii1[i] = String.fromCharCode(i);
+				var f = 0;
+				if ((i >= 97 && i <= 122) || (i >= 65 && i <= 90) || (i >= 48 && i <= 57) || i == 95 || i == 36) f |= C_IDENT_PART;
+				if (i == 32 || i == 9 || i == 11 || i == 12) f |= C_WS | C_WS_OR_LF;
+				if (i == 10 || i == 13) f |= C_WS_OR_LF;
+				charClass[i] = f;
+			}
 			internHash = new haxe.ds.Vector(INTERN_MASK + 1);
 			internStr = new haxe.ds.Vector(INTERN_MASK + 1);
 		}
@@ -435,17 +626,22 @@ class Lexer {
 	function asciiIdentToken(first:Int) {
 		var start = pos;
 		var p = start + 1;
+		var cc = charClass;
 		while (p < end) {
 			var c = StringTools.fastCodeAt(src, p);
-			if (c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 95 || c == 36) {
-				p++;
-				continue;
+			if (c < 128) {
+				if ((cc[c] & C_IDENT_PART) != 0) {
+					p++;
+					continue;
+				}
+				if (c == 92) {
+					identToken(ident(first, false));
+					return;
+				}
+				break;
 			}
-			if (c >= 0x80 || c == 92) {
-				identToken(ident(first, false));
-				return;
-			}
-			break;
+			identToken(ident(first, false));
+			return;
 		}
 		pos = p;
 		hasEscape = false;
@@ -478,16 +674,24 @@ class Lexer {
 	function ident(first:Int, isPrivate:Bool):String {
 		var b:StringBuf = null, start = pos, c = first;
 		hasEscape = false;
-		var p = pos;
+		var p = pos, cc = charClass;
 		// (ASCII without escapes: a slice of the source)
-		while (true) {
-			c = at(p);
-			if (c >= 0x80 || c == 92) break;
-			if (!(c >= 97 && c <= 122 || c >= 65 && c <= 90 || c == 36 || c == 95 || digit(c))) {
+		while (p < end) {
+			c = StringTools.fastCodeAt(src, p);
+			if (c < 128) {
+				if ((cc[c] & C_IDENT_PART) != 0) {
+					p++;
+					continue;
+				}
+				if (c == 92) break;
 				pos = p;
 				return internIdent(start, p - start);
 			}
-			p++;
+			break;
+		}
+		if (p >= end) {
+			pos = p;
+			return internIdent(start, p - start);
 		}
 		b = new StringBuf();
 		b.add(src.substring(start, p));
@@ -539,10 +743,11 @@ class Lexer {
 		var p = pos, start = p;
 		plainString = false;
 		if (skipMode) {
-			while (true) {
-				if (p >= end) fail(template ? "unexpected end of template" : "unexpected end of string", p);
-				var c = at(p);
-				if (template) {
+			if (template) {
+				while (true) {
+					p = LexScan.stopTemplate(src, p, end);
+					if (p >= end) fail("unexpected end of template", p);
+					var c = StringTools.fastCodeAt(src, p);
 					if (c == 96 || (c == 36 && at(p + 1) == 123)) {
 						pos = p;
 						plainString = true;
@@ -553,30 +758,31 @@ class Lexer {
 						if (p - 1 < end && at(p - 1) == 13 && at(p) == 10) p++;
 						continue;
 					}
-				} else {
+					p++;
+				}
+			} else {
+				while (true) {
+					p = LexScan.stopString(src, p, end, quote);
+					if (p >= end) fail("unexpected end of string", p);
+					var c = StringTools.fastCodeAt(src, p);
 					if (c == quote) {
 						pos = p;
 						plainString = true;
 						return "";
 					}
 					if (c == 10 || c == 13) fail("unexpected end of string", p);
-					if (c == 92) {
-						p += 2;
-						if (p - 1 < end && at(p - 1) == 13 && at(p) == 10) p++;
-						continue;
-					}
+					p += 2;
+					if (p - 1 < end && at(p - 1) == 13 && at(p) == 10) p++;
 				}
-				p++;
 			}
 		}
 		// fast path: plain string/template part with no escapes (or CR in template)
-		while (true) {
-			if (p >= end) {
-				fail(template ? "unexpected end of template" : "unexpected end of string", p);
-			}
-			var c = at(p);
-			if (template) {
-				if (c == 96 || c == 36 && at(p + 1) == 123) {
+		if (template) {
+			while (true) {
+				p = LexScan.stopTemplate(src, p, end);
+				if (p >= end) fail("unexpected end of template", p);
+				var c = StringTools.fastCodeAt(src, p);
+				if (c == 96 || (c == 36 && at(p + 1) == 123)) {
 					pos = p;
 					plainString = true;
 					var len = p - start;
@@ -588,33 +794,38 @@ class Lexer {
 					return src.substring(start, p);
 				}
 				if (c == 13 || c == 92) break;
-			} else {
-				if (c == quote) {
-					pos = p;
-					plainString = true;
-					var len = p - start;
-					if (len == 0) return "";
-					if (len == 1) {
-						var fc = StringTools.fastCodeAt(src, start);
-						return fc < 128 ? ascii1[fc] : src.substring(start, p);
-					}
-					if (len <= 24) return internIdent(start, len);
-					return src.substring(start, p);
-				}
-				if (c == 10 || c == 13) fail("unexpected end of string", p);
-				if (c == 92) break;
+				p++;
 			}
-			p++;
+		} else {
+			p = LexScan.stopString(src, p, end, quote);
+			if (p >= end) fail("unexpected end of string", p);
+			var c = StringTools.fastCodeAt(src, p);
+			if (c == quote) {
+				pos = p;
+				plainString = true;
+				var len = p - start;
+				if (len == 0) return "";
+				if (len == 1) {
+					var fc = StringTools.fastCodeAt(src, start);
+					return fc < 128 ? ascii1[fc] : src.substring(start, p);
+				}
+				if (len <= 24) return internIdent(start, len);
+				return src.substring(start, p);
+			}
+			if (c == 10 || c == 13) fail("unexpected end of string", p);
 		}
 		var b = new StringBuf();
 		if (p > start) b.addSub(src, start, p - start);
 		while (true) {
+			var runStart = p;
+			p = template ? LexScan.stopTemplate(src, p, end) : LexScan.stopString(src, p, end, quote);
+			if (p > runStart) b.addSub(src, runStart, p - runStart);
 			if (p >= end) {
 				fail(template ? "unexpected end of template" : "unexpected end of string", p);
 			}
-			var c = at(p);
+			var c = StringTools.fastCodeAt(src, p);
 			if (template) {
-				if (c == 96 || c == 36 && at(p + 1) == 123) break;
+				if (c == 96 || (c == 36 && at(p + 1) == 123)) break;
 				if (c == 13) {
 					// (CR and CRLF are LF in a template)
 					if (at(p + 1) == 10) p++;
@@ -889,29 +1100,52 @@ class Lexer {
 				case 13 | 10:
 					gotLf = true;
 					p++;
+					var cc = charClass;
+					while (p < end) {
+						var d = StringTools.fastCodeAt(src, p);
+						if (d < 128 && (cc[d] & C_WS_OR_LF) != 0) p++ else break;
+					}
 					continue;
 				case 12 | 11 | 32 | 9:
 					p++;
+					var cc = charClass;
+					while (p < end) {
+						var d = StringTools.fastCodeAt(src, p);
+						if (d < 128 && (cc[d] & C_WS) != 0) p++ else break;
+					}
 					continue;
 				case 47:
 					var d = at(p + 1);
 					if (d == 42) {
 						p += 2;
-						while (true) {
-							if (p >= end) fail("unexpected end of comment", p);
-							c = at(p);
-							if (c == 42 && at(p + 1) == 47) {
-								p += 2;
-								break;
+						if (gotLf) {
+							var e = src.indexOf("*/", p);
+							if (e < 0 || e + 2 > end) fail("unexpected end of comment", end);
+							p = e + 2;
+						} else {
+							while (true) {
+								p = LexScan.stopBlockComment(src, p, end);
+								if (p >= end) fail("unexpected end of comment", p);
+								c = StringTools.fastCodeAt(src, p);
+								if (c == 42) {
+									if (at(p + 1) == 47) {
+										p += 2;
+										break;
+									}
+									p++;
+								} else {
+									gotLf = true;
+									var e = src.indexOf("*/", p + 1);
+									if (e < 0 || e + 2 > end) fail("unexpected end of comment", end);
+									p = e + 2;
+									break;
+								}
 							}
-							if (lineTerminator(c)) gotLf = true;
-							p++;
 						}
 						continue;
 					}
 					if (d == 47) {
-						p += 2;
-						while (p < end && !lineTerminator(at(p))) p++;
+						p = LexScan.stopLineComment(src, p + 2, end);
 						continue;
 					}
 					if (d == 61) return punct(Tok.DIV_ASSIGN, p + 2);

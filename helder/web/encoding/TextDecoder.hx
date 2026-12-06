@@ -3,6 +3,9 @@ package helder.web.encoding;
 import haxe.ds.Vector;
 import haxe.io.Bytes;
 import helder.web.encoding.Encodings;
+#if (target.name == "hxmc")
+import hxmc.simd.U8x16;
+#end
 
 typedef TextDecoderOptions = {
 	var ?fatal:Bool;
@@ -123,13 +126,41 @@ class TextDecoder {
 		}
 		doNotFlush = stream;
 
-		var buf = new StringBuf();
+		var pos = offset;
+		var end = input != null && length > 0 ? offset + length : offset;
+
+		// Whole-buffer pure-ASCII fast path for UTF-8 (avoids StringBuf entirely)
+		if (enc == UTF_8 && utf8BytesNeeded == 0 && input != null && pos < end) {
+			if (!bomSeen && !ignoreBOM) {
+				if (pos + 3 <= end && input.get(pos) == 0xEF && input.get(pos + 1) == 0xBB && input.get(pos + 2) == 0xBF) {
+					pos += 3;
+					bomSeen = true;
+				} else if (input.get(pos) < 0x80) {
+					bomSeen = true;
+				}
+			}
+			if (bomSeen || ignoreBOM) {
+				var asciiEnd = scanAscii(input, pos, end);
+				if (asciiEnd == end) {
+					return pos == end ? "" : input.getString(pos, end - pos);
+				}
+				var buf = new StringBuf();
+				if (asciiEnd > pos) {
+					buf.add(input.getString(pos, asciiEnd - pos));
+					pos = asciiEnd;
+				}
+				return decodeSlow(input, pos, end, stream, buf);
+			}
+		}
+
+		return decodeSlow(input, pos, end, stream, new StringBuf());
+	}
+
+	function decodeSlow(input:Null<Bytes>, pos:Int, end:Int, stream:Bool, buf:StringBuf):String {
 		out = buf;
 		localBomSeen = bomSeen;
 		pbLen = 0;
 
-		var pos = offset;
-		var end = input != null && length > 0 ? offset + length : offset;
 		var eofSent = false;
 
 		var singleTable:Null<Vector<Int>> = Encodings.isSingleByte(enc) ? Tables.singleByte(Encodings.singleByteTableIndex(enc)) : null;
@@ -140,18 +171,12 @@ class TextDecoder {
 				if (pbLen > 0) {
 					item = pb[--pbLen];
 				} else if (input != null && pos < end) {
-					// Fast path for ASCII runs in UTF-8 when decoder is at ground state
-					if (enc == UTF_8 && utf8BytesNeeded == 0 && (localBomSeen || ignoreBOM)) {
-						var b = input.get(pos);
-						if (b < 0x80) {
-							buf.addChar(b);
-							pos++;
-							while (pos < end) {
-								var c = input.get(pos);
-								if (c >= 0x80) break;
-								buf.addChar(c);
-								pos++;
-							}
+					// SIMD / SWAR fast path for ASCII runs in UTF-8, single-byte, and x-user-defined encodings
+					if ((enc == UTF_8 && utf8BytesNeeded == 0 && (localBomSeen || ignoreBOM)) || singleTable != null || enc == X_USER_DEFINED) {
+						var asciiEnd = scanAscii(input, pos, end);
+						if (asciiEnd > pos) {
+							buf.add(input.getString(pos, asciiEnd - pos));
+							pos = asciiEnd;
 							continue;
 						}
 					}
@@ -207,6 +232,46 @@ class TextDecoder {
 		bomSeen = localBomSeen;
 		out = null;
 		return buf.toString();
+	}
+
+	static inline function ctz16(m:Int):Int {
+		var k = 0;
+		if ((m & 0xFF) == 0) {
+			m >>>= 8;
+			k += 8;
+		}
+		if ((m & 0x0F) == 0) {
+			m >>>= 4;
+			k += 4;
+		}
+		if ((m & 0x03) == 0) {
+			m >>>= 2;
+			k += 2;
+		}
+		if ((m & 0x01) == 0) k += 1;
+		return k;
+	}
+
+	// Scan forward from `pos` up to `end` while bytes are pure ASCII (< 0x80),
+	// using 16-byte SIMD on hxmc and 4-byte SWAR otherwise.
+	static function scanAscii(b:Bytes, pos:Int, end:Int):Int {
+		var p = pos;
+		#if (target.name == "hxmc")
+		while (p + 16 <= end) {
+			var m = U8x16.load(b, p).bitmask();
+			if (m != 0) return p + ctz16(m);
+			p += 16;
+		}
+		#end
+		while (p + 4 <= end) {
+			if ((b.getInt32(p) & 0x80808080) != 0) break;
+			p += 4;
+		}
+		while (p < end) {
+			if (b.get(p) >= 0x80) return p;
+			p++;
+		}
+		return p;
 	}
 
 	inline function pushBack(b:Int):Void {

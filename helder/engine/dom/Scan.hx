@@ -60,13 +60,22 @@ import hxmc.simd.U8x16;
 		return to;
 	}
 
-	// the lowest set bit's index
+	// the lowest set bit's index in a non-zero 16-bit mask
 	static inline function low(m:Int):Int {
 		var k = 0;
-		while (m & 1 == 0) {
-			m >>>= 1;
-			k++;
+		if ((m & 0xFF) == 0) {
+			m >>>= 8;
+			k += 8;
 		}
+		if ((m & 0x0F) == 0) {
+			m >>>= 4;
+			k += 4;
+		}
+		if ((m & 0x03) == 0) {
+			m >>>= 2;
+			k += 2;
+		}
+		if ((m & 0x01) == 0) k += 1;
 		return k;
 	}
 	#end

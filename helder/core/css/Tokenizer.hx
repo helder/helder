@@ -13,6 +13,23 @@ using StringTools;
 class Tokenizer {
 	static inline var EOF = -1;
 
+	static inline var F_WS = 1;
+	static inline var F_IDENT = 2;
+	static inline var F_URL_SAFE = 4;
+
+	static final CHAR_CLASS:haxe.ds.Vector<Int> = {
+		var v = new haxe.ds.Vector<Int>(128);
+		for (c in 0...128) {
+			var f = 0;
+			if (c == 32 || c == 9 || c == 10 || c == 12 || c == 13) f |= F_WS;
+			if ((c >= "a".code && c <= "z".code) || (c >= "A".code && c <= "Z".code) || (c >= "0".code && c <= "9".code) || c == "-".code || c == "_".code)
+				f |= F_IDENT;
+			if (c >= 0x21 && c < 0x7F && c != ")".code && c != '"'.code && c != "'".code && c != "(".code && c != "\\".code) f |= F_URL_SAFE;
+			v[c] = f;
+		}
+		v;
+	};
+
 	static final DELIMS = [for (c in 0...128) String.fromCharCode(c)];
 
 	final s:String;
@@ -108,7 +125,7 @@ class Tokenizer {
 		return new CssToken(kind, start, i);
 
 	public function next():Null<CssToken> {
-		while (at(i) == "/".code && at(i + 1) == "*".code) {
+		while (i + 1 < n && s.fastCodeAt(i) == "/".code && s.fastCodeAt(i + 1) == "*".code) {
 			var e = s.indexOf("*/", i + 2);
 			i = e < 0 || e + 2 > n ? n : e + 2;
 		}
@@ -116,9 +133,12 @@ class Tokenizer {
 		if (c == EOF) return null;
 		switch c {
 			case 10 | 9 | 32:
-				i = after(i);
-				while (isWs(at(i)))
-					i = after(i);
+				var cc = CHAR_CLASS;
+				i++;
+				while (i < n) {
+					var d = s.fastCodeAt(i);
+					if (d < 128 && (cc[d] & F_WS) != 0) i++ else break;
+				}
 				return token(Whitespace, start);
 			case '"'.code | "'".code:
 				i++;
@@ -190,10 +210,10 @@ class Tokenizer {
 
 	// (§4.3.12, at i)
 	function ident():String {
-		var from = i;
+		var from = i, cc = CHAR_CLASS;
 		while (i < n) {
 			var c = s.fastCodeAt(i);
-			if ((c >= "a".code && c <= "z".code) || (c >= "A".code && c <= "Z".code) || c == "-".code || c == "_".code || isDigit(c)) i++ else break;
+			if (c < 128 && (cc[c] & F_IDENT) != 0) i++ else break;
 		}
 		var c = at(i);
 		if (c == EOF || (c != "\\".code && !isIdent(c))) return s.substring(from, i);
@@ -253,6 +273,7 @@ class Tokenizer {
 			return b.toString();
 		}
 		while (true) {
+			i = CssScan.stopString(s, i, n, quote);
 			if (i >= n) return token(Str(value()), start);
 			var c = s.fastCodeAt(i);
 			if (c == quote) {
@@ -274,7 +295,7 @@ class Tokenizer {
 				b.addChar(0xFFFD);
 				i++;
 				from = i;
-			} else i = c < 0xD800 ? i + 1 : after(i);
+			} else i = after(i);
 		}
 	}
 
@@ -288,7 +309,12 @@ class Tokenizer {
 			b.addSub(s, from, end - from);
 			return b.toString();
 		}
+		var cc = CHAR_CLASS;
 		while (true) {
+			while (i < n) {
+				var d = s.fastCodeAt(i);
+				if (d < 128 && (cc[d] & F_URL_SAFE) != 0) i++ else break;
+			}
 			if (i >= n) return token(Url(value(i)), start);
 			var c = s.fastCodeAt(i);
 			if (c == ")".code) {
@@ -345,28 +371,45 @@ class Tokenizer {
 	// (§4.3.3, §4.3.13)
 	function numeric(start:Int):CssToken {
 		var integer = true;
-		if (at(i) == "+".code || at(i) == "-".code) i++;
-		while (isDigit(at(i)))
-			i++;
-		if (at(i) == ".".code && isDigit(at(i + 1))) {
+		var signed = false;
+		if (i < n) {
+			var sc = s.fastCodeAt(i);
+			if (sc == "+".code || sc == "-".code) {
+				signed = true;
+				i++;
+			}
+		}
+		var intVal = 0;
+		var digitStart = i;
+		while (i < n) {
+			var d = s.fastCodeAt(i);
+			if (d >= "0".code && d <= "9".code) {
+				intVal = intVal * 10 + (d - "0".code);
+				i++;
+			} else break;
+		}
+		if (i + 1 < n && s.fastCodeAt(i) == ".".code && isDigit(s.fastCodeAt(i + 1))) {
 			i += 2;
-			while (isDigit(at(i)))
+			while (i < n && isDigit(s.fastCodeAt(i)))
 				i++;
 			integer = false;
 		}
-		var c = at(i);
-		if (c == "e".code || c == "E".code) {
-			var d = at(i + 1);
-			if (isDigit(d) || ((d == "+".code || d == "-".code) && isDigit(at(i + 2)))) {
-				i += isDigit(d) ? 1 : 2;
-				while (isDigit(at(i)))
-					i++;
-				integer = false;
+		if (i < n) {
+			var c = s.fastCodeAt(i);
+			if (c == "e".code || c == "E".code) {
+				var d = i + 1 < n ? s.fastCodeAt(i + 1) : -1;
+				if (isDigit(d) || ((d == "+".code || d == "-".code) && i + 2 < n && isDigit(s.fastCodeAt(i + 2)))) {
+					i += isDigit(d) ? 1 : 2;
+					while (i < n && isDigit(s.fastCodeAt(i)))
+						i++;
+					integer = false;
+				}
 			}
 		}
-		var text = s.substring(start, i), value = Std.parseFloat(text);
+		var text = s.substring(start, i);
+		var value:Float = (integer && !signed && i - digitStart <= 9) ? intVal : Std.parseFloat(text);
 		if (startsIdent(i)) return token(Dimension(value, integer, text, ident()), start);
-		if (at(i) == "%".code) {
+		if (i < n && s.fastCodeAt(i) == "%".code) {
 			i++;
 			return token(Percentage(value, integer, text), start);
 		}

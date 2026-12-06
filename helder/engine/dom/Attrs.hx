@@ -55,6 +55,12 @@ using StringTools;
 	public static function decode(s:String, from:Int, to:Int, attribute = true):String {
 		var b = new StringBuf(), i = from;
 		while (i < to) {
+			var stop = Scan.stop(s, i, to, "&".code, "&".code);
+			if (stop > i) {
+				b.addSub(s, i, stop - i);
+				i = stop;
+				if (i >= to) break;
+			}
 			var c = s.fastCodeAt(i);
 			if (c == "\r".code) {
 				b.addChar("\n".code);

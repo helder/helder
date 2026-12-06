@@ -76,6 +76,22 @@ function tests() {
 			equals(g.attributes.item(0).prefix, "xlink");
 			equals(doc.body.lastElementChild.getAttribute("definitionURL"), "x");
 		});
+		test("SIMD/LUT tokenizer boundary cases across lanes", () -> {
+			var tail = "yyyyyyyyyyyyyyyyyy";
+			for (lane in 0...18) {
+				var pad = StringTools.lpad("", "x", lane);
+				// Text run + entity + CRLF + 2-byte UTF-16 string
+				var doc = Dom.parse('<div   data-long-attr="$pad&amp;$tail"   data-uq=${pad}z$tail  >$pad\r\n$tail</div><p>あ$pad&lt;$tail</p>');
+				var div = doc.body.firstElementChild;
+				equals(div.getAttribute("data-long-attr"), pad + "&" + tail);
+				equals(div.getAttribute("data-uq"), pad + "z" + tail);
+				equals(div.textContent, pad + "\n" + tail);
+				equals(doc.body.lastElementChild.textContent, "あ" + pad + "<" + tail);
+			}
+			// Attrs.decode with NUL -> U+FFFD and CRLF -> LF across SIMD boundaries
+			var doc = Dom.parse('<span title="0123456789abcdef\x000123456789abcdef\r\n&amp;end"></span>');
+			equals(doc.body.firstElementChild.getAttribute("title"), "0123456789abcdef\u{FFFD}0123456789abcdef\n&end");
+		});
 		test("template contents", () -> {
 			var doc = Dom.parse("<template id=t><td>a</td></template>");
 			var t:HTMLTemplateElement = cast doc.getElementById("t");

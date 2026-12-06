@@ -1,6 +1,9 @@
 package helder.core.css;
 
 import haxe.io.Bytes;
+#if (target.name == "hxmc")
+import hxmc.simd.U8x16;
+#end
 
 using StringTools;
 
@@ -88,12 +91,60 @@ class Encoding {
 		return out.toString();
 	}
 
+	static inline function ctz16(m:Int):Int {
+		var k = 0;
+		if ((m & 0xFF) == 0) {
+			m >>>= 8;
+			k += 8;
+		}
+		if ((m & 0x0F) == 0) {
+			m >>>= 4;
+			k += 4;
+		}
+		if ((m & 0x03) == 0) {
+			m >>>= 2;
+			k += 2;
+		}
+		if ((m & 0x01) == 0) k += 1;
+		return k;
+	}
+
+	static function scanAscii(b:Bytes, pos:Int, end:Int):Int {
+		var p = pos;
+		#if (target.name == "hxmc")
+		while (p + 16 <= end) {
+			var m = U8x16.load(b, p).bitmask();
+			if (m != 0) return p + ctz16(m);
+			p += 16;
+		}
+		#end
+		while (p + 4 <= end) {
+			if ((b.getInt32(p) & 0x80808080) != 0) break;
+			p += 4;
+		}
+		while (p < end) {
+			if (b.get(p) >= 0x80) return p;
+			p++;
+		}
+		return p;
+	}
+
 	static function utf8(bytes:Bytes, from:Int):String {
-		var b = new StringBuf(), need = 0, seen = 0, cp = 0, lower = 0x80, upper = 0xBF, k = from, n = bytes.length;
+		var n = bytes.length;
+		var firstNonAscii = scanAscii(bytes, from, n);
+		if (firstNonAscii == n) return from == n ? "" : bytes.getString(from, n - from);
+		var b = new StringBuf(), need = 0, seen = 0, cp = 0, lower = 0x80, upper = 0xBF, k = firstNonAscii;
+		if (firstNonAscii > from) b.add(bytes.getString(from, firstNonAscii - from));
 		while (k < n) {
-			var c = bytes.get(k++);
 			if (need == 0) {
-				if (c < 0x80) b.addChar(c) else if (c >= 0xC2 && c <= 0xDF) {
+				var asciiEnd = scanAscii(bytes, k, n);
+				if (asciiEnd > k) {
+					b.add(bytes.getString(k, asciiEnd - k));
+					k = asciiEnd;
+					if (k >= n) break;
+				}
+				var c = bytes.get(k++);
+				if (c >= 0xC2 && c <= 0xDF) {
 					need = 1;
 					cp = c & 0x1F;
 				} else if (c >= 0xE0 && c <= 0xEF) {
@@ -109,6 +160,7 @@ class Encoding {
 				} else b.addChar(0xFFFD);
 				continue;
 			}
+			var c = bytes.get(k++);
 			if (c < lower || c > upper) {
 				need = seen = cp = 0;
 				lower = 0x80;
@@ -151,10 +203,21 @@ class Encoding {
 
 	// (table: bytes 0x80 to 0xFF; null: x-user-defined's U+F780 up)
 	static function single(bytes:Bytes, table:Null<String>):String {
+		var n = bytes.length;
+		var firstNonAscii = scanAscii(bytes, 0, n);
+		if (firstNonAscii == n) return n == 0 ? "" : bytes.getString(0, n);
 		var b = new StringBuf();
-		for (k in 0...bytes.length) {
-			var c = bytes.get(k);
-			b.addChar(c < 0x80 ? c : table == null ? 0xF780 + c - 0x80 : table.fastCodeAt(c - 0x80));
+		if (firstNonAscii > 0) b.add(bytes.getString(0, firstNonAscii));
+		var k = firstNonAscii;
+		while (k < n) {
+			var asciiEnd = scanAscii(bytes, k, n);
+			if (asciiEnd > k) {
+				b.add(bytes.getString(k, asciiEnd - k));
+				k = asciiEnd;
+				if (k >= n) break;
+			}
+			var c = bytes.get(k++);
+			b.addChar(table == null ? 0xF780 + c - 0x80 : table.fastCodeAt(c - 0x80));
 		}
 		return b.toString();
 	}

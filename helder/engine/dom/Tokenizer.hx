@@ -570,11 +570,10 @@ using StringTools;
 					}
 				case TAG_NAME:
 					if (!reconsume) {
-						var i = pos, start = pos;
+						var i = pos, start = pos, cc = CHAR_CLASS;
 						while (i < len) {
 							var c = s.fastCodeAt(i);
-							if (isWs(c) || c == "/".code || c == ">".code || c == 0 || c == "\r".code || isUpper(c) || c < 0x20 || c >= 0x7F) break;
-							i++;
+							if (c < 128 && (cc[c] & CC_TAG_NAME_FAST) != 0) i++ else break;
 						}
 						if (i > start) {
 							tagName.sub(start, i);
@@ -759,6 +758,13 @@ using StringTools;
 						state = SCRIPT_DESC;
 					}
 				case BEFORE_ATTR_NAME:
+					if (!reconsume) {
+						var cc = CHAR_CLASS;
+						while (pos < len) {
+							var d = s.fastCodeAt(pos);
+							if (d < 128 && (cc[d] & CC_TAG_WS) != 0) pos++ else break;
+						}
+					}
 					var c = next();
 					if (isWs(c)) {} else if (c == "/".code || c == ">".code || c == EOF) {
 						again();
@@ -775,12 +781,10 @@ using StringTools;
 					}
 				case ATTR_NAME:
 					if (!reconsume) {
-						var i = pos, start = pos;
+						var i = pos, start = pos, cc = CHAR_CLASS;
 						while (i < len) {
 							var c = s.fastCodeAt(i);
-							if (isWs(c) || c == "/".code || c == ">".code || c == "=".code || c == 0 || c == "\r".code || isUpper(c) || c == "\"".code
-								|| c == "'".code || c == "<".code || c < 0x20 || c >= 0x7F) break;
-							i++;
+							if (c < 128 && (cc[c] & CC_ATTR_NAME_FAST) != 0) i++ else break;
 						}
 						if (i > start) {
 							if (!lazy) attrName.sub(start, i);
@@ -880,6 +884,17 @@ using StringTools;
 						return;
 					} else attrValue.char(c);
 				case ATTR_VALUE_UQ:
+					if (!reconsume) {
+						var i = pos, start = pos, cc = CHAR_CLASS;
+						while (i < len) {
+							var d = s.fastCodeAt(i);
+							if (d < 128 && (cc[d] & CC_ATTR_UQ_FAST) != 0) i++ else break;
+						}
+						if (i > start) {
+							if (!lazy) attrValue.sub(start, i);
+							pos = i;
+						}
+					}
 					var c = next();
 					if (isWs(c)) {
 						valueEnd = at;
@@ -1515,23 +1530,26 @@ using StringTools;
 			c = p < len ? s.fastCodeAt(p) : -1;
 		}
 		if (!isLower(c)) return false;
+		var cc = CHAR_CLASS;
 		var nameStart = p;
 		while (p < len) {
 			c = s.fastCodeAt(p);
-			if (isLower(c) || isDigit(c) || c == "-".code) p++ else break;
+			if (c < 128 && (cc[c] & CC_FAST_TAG_NAME) != 0) p++ else break;
 		}
 		if (p >= len) return false;
 		var tagEnd = p;
 		c = s.fastCodeAt(p);
-		if (!(isTagWs(c) || c == "/".code || c == ">".code)) return false;
+		if (!(c < 128 && ((cc[c] & CC_TAG_WS) != 0 || c == "/".code || c == ">".code))) return false;
 		var t = end ? endTag : startTag;
 		tag = t;
 		t.count = 0;
 		t.src = s;
 		t.names = t.values = null;
 		while (true) {
-			while (p < len && isTagWs(s.fastCodeAt(p)))
-				p++;
+			while (p < len) {
+				var d = s.fastCodeAt(p);
+				if (d < 128 && (cc[d] & CC_TAG_WS) != 0) p++ else break;
+			}
 			if (p >= len) return false;
 			c = s.fastCodeAt(p);
 			if (c == ">".code) {
@@ -1551,18 +1569,29 @@ using StringTools;
 			var an = p;
 			while (p < len) {
 				c = s.fastCodeAt(p);
-				if (isTagWs(c) || c == "/".code || c == ">".code || c == "=".code) break;
-				if (isUpper(c) || c == 0 || c == "\"".code || c == "'".code || c == "<".code) return false;
+				if (c < 128) {
+					var f = cc[c];
+					if ((f & CC_ATTR_NAME_FAST) != 0) {
+						p++;
+						continue;
+					}
+					if ((f & CC_TAG_WS) != 0 || c == "/".code || c == ">".code || c == "=".code) break;
+					if (isUpper(c) || c == 0 || c == "\"".code || c == "'".code || c == "<".code) return false;
+				}
 				p++;
 			}
 			if (p >= len || p == an) return false;
 			var ae = p, vs = 0, ve = 0, dirty = false;
-			while (p < len && isTagWs(s.fastCodeAt(p)))
-				p++;
+			while (p < len) {
+				var d = s.fastCodeAt(p);
+				if (d < 128 && (cc[d] & CC_TAG_WS) != 0) p++ else break;
+			}
 			if (p < len && s.fastCodeAt(p) == "=".code) {
 				p++;
-				while (p < len && isTagWs(s.fastCodeAt(p)))
-					p++;
+				while (p < len) {
+					var d = s.fastCodeAt(p);
+					if (d < 128 && (cc[d] & CC_TAG_WS) != 0) p++ else break;
+				}
 				if (p >= len) return false;
 				c = s.fastCodeAt(p);
 				if (c == "\"".code || c == "'".code) {
@@ -1580,16 +1609,23 @@ using StringTools;
 					// (a quote straight after: the states' error, theirs to read)
 					if (p < len) {
 						var d = s.fastCodeAt(p);
-						if (!(isTagWs(d) || d == "/".code || d == ">".code)) return false;
+						if (!(d < 128 && ((cc[d] & CC_TAG_WS) != 0 || d == "/".code || d == ">".code))) return false;
 					}
 				} else if (c == ">".code) return false;
 				else {
 					vs = p;
 					while (p < len) {
 						c = s.fastCodeAt(p);
-						if (isTagWs(c) || c == ">".code) break;
-						if (c == "\"".code || c == "'".code || c == "<".code || c == "=".code || c == "`".code) return false;
-						if (c == "&".code || c == 0) dirty = true;
+						if (c < 128) {
+							var f = cc[c];
+							if ((f & CC_ATTR_UQ_FAST) != 0) {
+								p++;
+								continue;
+							}
+							if ((f & CC_TAG_WS) != 0 || c == ">".code) break;
+							if (c == "\"".code || c == "'".code || c == "<".code || c == "=".code || c == "`".code) return false;
+							if (c == "&".code || c == 0) dirty = true;
+						}
 						p++;
 					}
 					if (p >= len) return false;
@@ -1702,6 +1738,32 @@ using StringTools;
 		if (code >= 0x80 && code <= 0x9F && C1[code - 0x80] != 0) return C1[code - 0x80];
 		return code;
 	}
+
+	static inline var CC_TAG_WS = 1;
+	static inline var CC_TAG_NAME_FAST = 2;
+	static inline var CC_FAST_TAG_NAME = 4;
+	static inline var CC_ATTR_NAME_FAST = 8;
+	static inline var CC_ATTR_UQ_FAST = 16;
+
+	static final CHAR_CLASS:haxe.ds.Vector<Int> = {
+		var v = new haxe.ds.Vector<Int>(128);
+		for (c in 0...128) {
+			var f = 0;
+			if (c == 0x20 || c == 0x0A || c == 0x09 || c == 0x0C || c == 0x0D) f |= CC_TAG_WS;
+			if (c >= 0x21 && c < 0x7F) {
+				if (c != "/".code && c != ">".code && !(c >= "A".code && c <= "Z".code)) {
+					f |= CC_TAG_NAME_FAST;
+					if (c != "=".code && c != "\"".code && c != "'".code && c != "<".code) f |= CC_ATTR_NAME_FAST;
+				}
+				if (c != ">".code && c != "\"".code && c != "'".code && c != "<".code && c != "=".code && c != "`".code && c != "&".code) {
+					f |= CC_ATTR_UQ_FAST;
+				}
+			}
+			if ((c >= "a".code && c <= "z".code) || (c >= "0".code && c <= "9".code) || c == "-".code) f |= CC_FAST_TAG_NAME;
+			v[c] = f;
+		}
+		v;
+	};
 
 	static final ASCII = [for (c in 0...0x80) String.fromCharCode(c)];
 

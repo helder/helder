@@ -45,6 +45,45 @@ function tests() {
 			equals(kinds("U+0-7F"), [Ident("U"), Number(0, true, "+0"), Dimension(-7, true, "-7", "F")]);
 			equals([for (t in Css.tokens("U+0-7F, u+4??", true)) t.kind], [UnicodeRange(0, 0x7F), Comma, Whitespace, UnicodeRange(0x400, 0x4FF)]);
 		});
+		test("SIMD/SWAR string, ident, whitespace, url, and UTF-8 boundary cases", () -> {
+			// Delimiters at every lane 0..19 inside CSS strings (both 1-byte and 2-byte)
+			for (lane in 0...20) {
+				var pad = StringTools.lpad("", "x", lane);
+				var tail = "yyyyyyyyyyyyyyyyyy";
+				equals(kinds('"$pad$tail"'), [Str(pad + tail)]);
+				equals(kinds('"$pad\\41 $tail"'), [Str(pad + "A" + tail)]);
+				equals(kinds('"$pad\x00$tail"'), [Str(pad + "\u{FFFD}" + tail)]);
+				equals(kinds('"$pad\n$tail"')[0], BadString);
+				equals(kinds('"$pad\r$tail"')[0], BadString);
+				// 2-byte string (U+3042 forces UTF-16 units2 path) + surrogate pair + lone surrogate
+				equals(kinds('"あ$pad$tail"'), [Str("あ" + pad + tail)]);
+				equals(kinds('"あ$pad\u{1F600}$tail"'), [Str("あ" + pad + "\u{1F600}" + tail)]);
+				var lone = '"あ$pad' + String.fromCharCode(0xD800) + '$tail"';
+				if (lone.length == 3 + lane + 1 + tail.length) equals(kinds(lone), [Str("あ" + pad + "\u{FFFD}" + tail)]);
+			}
+			// Whitespace runs (spaces, tabs, CR, CRLF, FF) + unquoted URL + numbers
+			equals(kinds("  \t\r\n\x0C  foo-bar_123  url(https://example.com/a/b/c.png)  42px -0 1234567890"), [
+				Whitespace,
+				Ident("foo-bar_123"),
+				Whitespace,
+				Url("https://example.com/a/b/c.png"),
+				Whitespace,
+				Dimension(42, true, "42", "px"),
+				Whitespace,
+				Number(-0.0, true, "-0"),
+				Whitespace,
+				Number(1234567890, true, "1234567890")
+			]);
+			// CSS Encoding.decode UTF-8 SWAR/SIMD boundaries
+			for (lane in 0...18) {
+				var b = Bytes.alloc(36);
+				for (i in 0...36) b.set(i, 97);
+				b.set(lane, 0xC3);
+				b.set(lane + 1, 0xA9);
+				var d = helder.core.css.Encoding.decode(b);
+				equals(d.text, StringTools.lpad("", "a", lane) + "é" + StringTools.lpad("", "a", 34 - lane));
+			}
+		});
 	});
 	describe("rules", () -> {
 		test("a style rule's declarations and nested rules, in order", () -> switch Css.sheet("a { color: red; &:hover { color: blue } b: c !important }") {

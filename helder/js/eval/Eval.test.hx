@@ -90,5 +90,27 @@ function tests() {
 			equals(Seed.consoleText(Eval.script(src, "https://a.test/s.js")), "Error: x\n    at f (https://a.test/s.js:2:9)\n    at https://a.test/s.js:4:37\n    at g (https://a.test/s.js:4:27)\n    at https://a.test/s.js:5:7");
 			equals(value("try { null.x } catch (e) { e.stack.split('\\n').length > 1 }"), "true");
 		});
+		test("SIMD/SWAR lexer boundary cases for strings, templates, comments, and skipParens", () -> {
+			var tail = "yyyyyyyyyyyyyyyyyy";
+			for (lane in 0...18) {
+				var pad = StringTools.lpad("", "x", lane);
+				// Plain string & escaped string crossing 16-byte SIMD boundaries (1-byte & 2-byte)
+				equals(value('"$pad$tail".length'), Std.string(lane + tail.length));
+				equals(value('"$pad\\n$tail".indexOf("\\n")'), Std.string(lane));
+				equals(value('"あ$pad\\t$tail".indexOf("\\t")'), Std.string(lane + 1));
+				// Template literal with ${}, CRLF normalization, and escapes at every lane
+				equals(value('`$pad$${1}$tail`'), pad + "1" + tail);
+				equals(value('`$pad\r\n$tail`.indexOf("\\n")'), Std.string(lane));
+				// Line comments with \n, \r, \u2028
+				equals(value('1 // $pad$tail\n + 2'), "3");
+				equals(value('1 // あ$pad$tail\u{2028} + 4'), "5");
+				// Block comments: single-line (no ASI) vs multi-line (triggers ASI via gotLf!)
+				equals(value('(function(){ return /* $pad * $tail */ 7 })()'), "7");
+				equals(value('(function(){ return /* $pad\n$tail */ 7 })()'), "undefined");
+				equals(value('(function(){ return /* あ$pad\u{2028}$tail */ 7 })()'), "undefined");
+			}
+			// skipParens lookahead over long strings, templates, and comments
+			equals(value('((a = "0123456789abcdef0123456789abcdef\\"x", b = `0123456789abcdef$${1}0123456789abcdef`) => /* 0123456789abcdef0123456789 */ a.length + b.length)()'), "67");
+		});
 	});
 }

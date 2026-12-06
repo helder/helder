@@ -416,5 +416,65 @@ function tests() {
 			equals(LegacyEncoder.encodeQuery("q=あ", "shift_jis", true), "q=%82%A0");
 			equals(LegacyEncoder.encodeForm("a b+€", "windows-1252"), "a+b%2B%80");
 		});
+
+		test("SIMD/SWAR UTF-8 and single-byte ASCII fast paths handle all lane alignments and boundaries", () -> {
+			var dec = new TextDecoder("utf-8");
+			// Pure ASCII lengths 0..40 (covering 1..16, 17..32, 33..40) + embedded NUL at every lane 0..16
+			for (len in 0...41) {
+				var b = Bytes.alloc(len);
+				for (i in 0...len) b.set(i, 65 + (i % 26));
+				var s = dec.decode(b);
+				equals(s.length, len);
+				if (len > 0) equals(StringTools.fastCodeAt(s, len - 1), 65 + ((len - 1) % 26));
+			}
+			// Embedded NUL preserved at every lane 0..16
+			for (lane in 0...17) {
+				var b = Bytes.alloc(32);
+				for (i in 0...32) b.set(i, 97);
+				b.set(lane, 0);
+				var s = dec.decode(b);
+				equals(s.length, 32);
+				equals(StringTools.fastCodeAt(s, lane), 0);
+			}
+			// Non-ASCII UTF-8 (2-byte, 3-byte, 4-byte, invalid 0xFF) at every lane 0..17, with unaligned offsets 0..7
+			var samples = [
+				{bytes: [0xC3, 0xA9], expected: "é"},
+				{bytes: [0xE3, 0x81, 0x82], expected: "あ"},
+				{bytes: [0xF0, 0x9F, 0x98, 0x80], expected: "😀"},
+				{bytes: [0xFF], expected: "\u{FFFD}"}
+			];
+			for (off in 0...8) {
+				for (lane in 0...18) {
+					for (sample in samples) {
+						var tail = 19;
+						var total = off + lane + sample.bytes.length + tail;
+						var b = Bytes.alloc(total);
+						for (i in 0...total) b.set(i, 97); // 'a'
+						for (k in 0...sample.bytes.length) b.set(off + lane + k, sample.bytes[k]);
+						var got = dec.decodeRange(b, off, lane + sample.bytes.length + tail, false);
+						var exp = StringTools.lpad("", "a", lane) + sample.expected + StringTools.lpad("", "a", tail);
+						equals(got, exp);
+					}
+				}
+			}
+			// BOM + pure ASCII of lengths 0..35
+			for (len in 0...36) {
+				var b = Bytes.alloc(3 + len);
+				b.set(0, 0xEF);
+				b.set(1, 0xBB);
+				b.set(2, 0xBF);
+				for (i in 0...len) b.set(3 + i, 48 + (i % 10));
+				equals(dec.decode(b).length, len);
+			}
+			// Single-byte windows-1252 with 0x80 (€) at every lane 0..17
+			var w1252 = new TextDecoder("windows-1252");
+			for (lane in 0...18) {
+				var b = Bytes.alloc(36);
+				for (i in 0...36) b.set(i, 98); // 'b'
+				b.set(lane, 0x80);
+				var got = w1252.decode(b);
+				equals(got, StringTools.lpad("", "b", lane) + "€" + StringTools.lpad("", "b", 35 - lane));
+			}
+		});
 	});
 }
