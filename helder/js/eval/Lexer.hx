@@ -465,7 +465,8 @@ class Lexer {
 			}
 		}
 		if (skipIdents) {
-			str = "";
+			// (but `of`, no keyword: skipParens tells a for-of head by it)
+			str = len == 2 && first == 111 && StringTools.fastCodeAt(src, start + 1) == 102 ? "of" : "";
 			tok = Tok.IDENT;
 			return;
 		}
