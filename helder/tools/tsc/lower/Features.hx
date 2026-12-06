@@ -70,6 +70,11 @@ class Features {
 		for (sf in project.files) {
 			function at(i:Int, what:String):String
 				return what + ", " + relative(sf.path) + ":" + sf.line(sf.skipTrivia(sf.node(i).pos));
+			// (a typed array it has without naming one: helder's Bytes from a definition, as Interop.useTyped makes them)
+			if (project.types != null && !why.exists("typedarrays")) for (i => t in sf.types) if (project.types.isTypedArray(t)) {
+				add(Groups.named("typedarrays"), at(i, "a typed array"));
+				break;
+			}
 			for (i in 1...sf.count) switch sf.kindAt(i) {
 				// (a JSX attribute's name is markup's, set by the renderer: <div className> is no script's className;
 				// an import's or export's name, a module's: export {Request as HttpRequest} uses no global)

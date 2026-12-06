@@ -57,6 +57,8 @@ class Types {
 	var matches:Null<Array<String>> = null;
 	// (Map's and Set's interfaces: Expressions' direct calls)
 	var collections:Null<Map<String, String>> = null;
+	// (the typed arrays' interfaces: a value of one from helder's definitions needs them installed, lower.Features)
+	var typedArrays:Null<Map<String, Bool>> = null;
 	// type parameters taken as number: a generic function's copy for numbers
 	// (lower.Expressions.specialization), while it is declared and lowered
 	public var numberParams:Null<Map<Int, Bool>> = null;
@@ -90,7 +92,7 @@ class Types {
 	public function load(sf:SourceFile) {
 		if (matches == null) {
 			// (64: SymbolFlags.Interface)
-			final names = ["RegExpMatchArray", "RegExpExecArray", "Map", "Set"];
+			final names = ["RegExpMatchArray", "RegExpExecArray", "Map", "Set"].concat(TYPED_ARRAYS);
 			final found = [for (r in tsgo.batch([for (n in names) {method: "resolveName", params: {snapshot: at.snapshot, project: at.project, name: n, meaning: 64}}])) {
 				final id:Dynamic = r == null ? null : r.reference != null ? r.reference.id : r.id;
 				id == null ? null : Std.string(id);
@@ -98,6 +100,7 @@ class Types {
 			matches = [for (i in 0...2) if (found[i] != null) found[i]];
 			collections = [];
 			for (i in 2...4) if (found[i] != null) collections.set(found[i], names[i]);
+			typedArrays = [for (i in 4...names.length) if (found[i] != null) found[i] => true];
 		}
 		var ids = [for (i in 1...sf.count) if (typed.contains(sf.kindAt(i))) i];
 		if (ids.length > 0) {
@@ -272,6 +275,16 @@ class Types {
 	// "Map" or "Set" where every value of the type is one (by its interface), else null
 	public function collection(t:Null<TsType>):Null<String>
 		return t == null || t.symbol == null || collections == null ? null : collections.get(t.symbol);
+
+	static final TYPED_ARRAYS = ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array",
+		"Float16Array", "Float32Array", "Float64Array"];
+
+	// whether the type's values are a typed array's (a union's: any member's)
+	public function isTypedArray(t:Null<TsType>):Bool {
+		if (t == null || typedArrays == null) return false;
+		if (t.symbol != null && typedArrays.exists(t.symbol)) return true;
+		return t.members != null && Lambda.exists(t.members, isTypedArray);
+	}
 
 	public function isMatch(t:Null<TsType>):Bool
 		return t != null && t.symbol != null && matches != null && matches.contains(t.symbol);
