@@ -105,6 +105,24 @@ function tests() {
 			// (a known limit: its content is the window's own layer, drawn unmasked)
 			equals(page("overflow: auto; mask: linear-gradient(black, black)", [[5, 5]], '<p style="margin:0;height:200px;background:#00f">'), "b");
 		});
+		test("drawn once while a window scrolls, not at all at opacity 0", () -> {
+			var tall = "mask: linear-gradient(black, black); height: 3000px", list = new DisplayList(), p = new UiPainter(list, 50, 4000);
+			function drawn(v:DocumentView, y:Int):Null<helder.core.Bitmap> {
+				list.begin();
+				p.begin(list, 50, 4000, 1, 0, 0, 50, 4000);
+				v.paint(p, [0, y, 50, y + 50]);
+				p.end();
+				for (m in @:privateAccess p.oldMaskeds) return m.image;
+				return null;
+			}
+			for (wide in ["", "; width: 4000px"]) {
+				var v = view(tall + wide, ""), first = drawn(v, 10);
+				equals(first != null, true);
+				equals(drawn(v, 30) == first, true);
+			}
+			equals(drawn(view(tall + "; opacity: 0", ""), 10), null);
+			equals(drawn(view(tall, ""), 3500), null);
+		});
 		test("set and taken away live", () -> {
 			var v = view("", ""), a = v.document.getElementById("a");
 			equals(look(soft(v), [[2, 2]]), "b");

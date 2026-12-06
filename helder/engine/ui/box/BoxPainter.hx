@@ -163,7 +163,7 @@ class BoxPainter {
 				while (first > 0 && roots[order.stateOf[first - 1]] == s) first--;
 				while (k < count && roots[order.stateOf[k]] == s) k++;
 				if (list != null) culled();
-				if (s > 0) {
+				if (s > 0 && !unseen(s)) {
 					enter(p, s);
 					clipMask.draw(this, p, s, first, k);
 				}
@@ -248,6 +248,16 @@ class BoxPainter {
 	function shapeOf(st:Int):Null<ClipMasks.ClipShape> {
 		var r = order.rects[st];
 		return r == null ? null : clipMask.shape(f.box(order.layerFragment[st]).style, r);
+	}
+
+	// (a layer at opacity 0, or in one: nothing of it to draw apart; not a composited one's, whose opacity moves
+	// with nothing recorded again)
+	function unseen(st:Int):Bool {
+		while (st != 0) {
+			if (order.kinds[st] == PaintOrder.LAYER && order.alphas[st] <= 0 && !order.lifted(st)) return true;
+			st = order.parents[st];
+		}
+		return false;
 	}
 
 	// (one drawn apart is clipped there)

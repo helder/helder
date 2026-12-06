@@ -84,6 +84,27 @@ function tests() {
 			v.update();
 			equals(cancels, 1);
 		}));
+		test("an inline svg's shape: its values and events, nothing styled or drawn again", () -> on(() -> {
+			var v = live('@keyframes in { from { opacity: 0 } to { opacity: 1 } } #r { animation: in 1s linear 2 }', '<svg><rect id=r /></svg>');
+			var r = el(v, "r"), o = v.order, events = [], changed = 0;
+			for (type in ["animationstart", "animationiteration", "animationend"]) r.addEventListener(type, e -> events.push(e.type));
+			v.restyleLater(r);
+			v.update();
+			v.onChange = _ -> changed++;
+			o = v.order;
+			for (t in [0.25, 0.5, 1.5]) {
+				at(t);
+				equals(v.update(), DocumentView.NOTHING);
+				near(v.motion.shown(r).opacity, t % 1);
+			}
+			at(2.5);
+			at(2.6);
+			equals(v.update(), DocumentView.NOTHING);
+			equals(v.motion.shown(r), null);
+			equals(v.order == o, true);
+			equals(changed, 0);
+			equals(events, ["animationstart", "animationiteration", "animationend"]);
+		}));
 		test("no @keyframes of the name: nothing runs", () -> on(() -> {
 			var v = live('#a { animation: missing 1s; opacity: 0.5 }');
 			near(opacity(v, el(v, "a")), 0.5);
@@ -115,9 +136,9 @@ private function on(f:Void->Void) {
 	DocumentView.motions = was;
 }
 
-private function live(css:String):DocumentView {
+private function live(css:String, inside = ''):DocumentView {
 	BoxPainter.useColours();
-	var v = DocumentView.html(Dom.parse('<!doctype html><style>body { margin: 0 } div { width: 50px; height: 20px } $css</style><div id=a></div><div id=b></div>'));
+	var v = DocumentView.html(Dom.parse('<!doctype html><style>body { margin: 0 } div { width: 50px; height: 20px } $css</style><div id=a></div><div id=b></div>$inside'));
 	v.layout(100, 50);
 	v.watch();
 	v.order;

@@ -22,6 +22,8 @@ using Lambda;
 // kept while what it paints is the same. Linked by what can show one (use).
 class ClipMask implements ClipMasks {
 	static inline var MOST = 8e6;
+	static inline var WHOLE = 2e6;
+	static inline var STEP = 512;
 
 	@:world.links("clip-path and masks")
 	public static function use()
@@ -130,13 +132,18 @@ class ClipMask implements ClipMasks {
 			if (clip != null) b = meet(b, clip.bounds);
 		}
 		var m = p.matrix;
-		// (cut to what is seen, where that is known)
+		var ui = Std.downcast(p, UiPainter), k = Borders.pixels(p) * Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
+		// (cut to what is seen, where that is known; a window's, whose area moves as it scrolls, whole where that
+		// is no more than WHOLE pixels, else to steps of STEP: the same image while it scrolls)
 		if (m.a == 1 && m.b == 0 && m.c == 0 && m.d == 1) {
 			var a = bp.area ?? [0.0, 0.0, p.width * 1.0, p.height * 1.0];
-			b = meet(b, [a[0] - m.e, a[1] - m.f, a[2] - m.e, a[3] - m.f]);
+			a = [a[0] - m.e, a[1] - m.f, a[2] - m.e, a[3] - m.f];
+			var seen = meet(b, a);
+			if (seen[2] <= seen[0] || seen[3] <= seen[1]) return;
+			if (ui == null) b = seen else if ((b[2] - b[0]) * (b[3] - b[1]) * k * k > WHOLE)
+				b = meet(b, [for (i in 0...4) (i < 2 ? Math.floor(a[i] / STEP) : Math.ceil(a[i] / STEP)) * STEP]);
 		}
 		if (b[2] <= b[0] || b[3] <= b[1]) return;
-		var ui = Std.downcast(p, UiPainter), k = Borders.pixels(p) * Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
 		// (a painter without pixels, a PDF's: finer than its units)
 		if (ui == null && !Std.isOfType(p, Canvas)) k = Math.max(k, 3);
 		k = Math.min(k, Math.sqrt(MOST / ((b[2] - b[0]) * (b[3] - b[1]))));

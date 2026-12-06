@@ -175,9 +175,16 @@ class Animations implements DocumentView.DocumentMotion {
 	// another phase or iteration this tick (a restyle fires their events, lets its layer go at the end), its style
 	// already shown)
 	function moved(el:Element, a:Animated):Bool {
-		var shown = showing.get(el);
-		if (shown == null || !promoted(el)) return false;
-		var t = Clock.now;
+		if (!promoted(el)) return false;
+		var t = Clock.now, shown = showing.get(el);
+		// (no box of its own, an inline <svg>'s shapes, drawn as the cascade styled them: nothing to draw again,
+		// its values kept for what asks)
+		if (view.boxesOf(el).length == 0) {
+			var base = new CssBoxStyle(a.base), now = sample(el, a, base, t);
+			if (now != base) showing.set(el, now) else showing.remove(el);
+			return true;
+		}
+		if (shown == null) return false;
 		for (x in a.items) if (x.frames != null) {
 			var local = local(x, t);
 			if (CssAnimation.phase(x.timing, local) != x.phase || CssAnimation.iteration(x.timing, local) != x.iteration) return false;
