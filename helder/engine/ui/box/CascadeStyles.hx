@@ -39,7 +39,7 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 			return null;
 		var c = css.computed(el, which);
 		if ((which == "before" || which == "after") && c.generated() == null) return null;
-		return new CssBoxStyle(c);
+		return box(c);
 	}
 
 	public function word(s:BoxStyle, name:String):String
@@ -70,8 +70,9 @@ class CascadeBoxStyles implements DocumentStyles.BoxStyles {
 			for (p in [CounterIncrement, CounterSet]) for (n in names(c.terms(p))) if (reads(n)) outside = true;
 			// (generated content that reads a counter)
 			for (which in ["before", "after"])
-				if (!outside && css.hasPseudo(e, which)) {
+				if (!outside && css.generates(e, which)) {
 					var pseudo = css.computed(e, which);
+					if (pseudo.generated() == null) continue;
 					if (pseudo.box.display.listItem && reads("list-item")) outside = true;
 					for (t in pseudo.terms(Content)) switch t {
 						case Func("counter" | "counters", args):
@@ -113,7 +114,7 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 		return css.computed(el).keyword(property);
 
 	public function generated(el:Element, which:String):String {
-		if (!css.hasPseudo(el, which)) return "";
+		if (which == "before" || which == "after" ? !css.generates(el, which) : !css.hasPseudo(el, which)) return "";
 		var c = css.computed(el, which);
 		var vis = c.generated();
 		if (vis == null) return "";

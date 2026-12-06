@@ -470,7 +470,9 @@ class CssResolver {
 	// ---- custom properties
 
 	// Every custom property this element declares, computed; the parent's
-	// map when it declares none.
+	// map when it declares none. Uses a layered parent-chain IMap so
+	// elements and ::before/::after pseudo-elements that declare a few
+	// custom properties don't clone thousands of inherited :root entries.
 	public function allCustoms():Map<String, Null<Array<CssValue>>> {
 		var inherited = parent?.customs;
 		var hasCand = customCandidates.keys().hasNext();
@@ -479,32 +481,58 @@ class CssResolver {
 		if (!hasCand) {
 			if (!registered) return inherited ?? EMPTY;
 			if (inherited != null) {
-				var diff:Null<Map<String, Null<Array<CssValue>>>> = null;
+				var diffKeys:Null<Array<String>> = null;
+				var diffVals:Null<Array<Null<Array<CssValue>>>> = null;
 				for (name => r in styles.registered) {
 					if (!r.inherits || !inherited.exists(name)) {
 						var v = custom(name);
 						if (!inherited.exists(name) || inherited.get(name) != v) {
-							if (diff == null) diff = inherited.copy();
-							diff.set(name, v);
+							if (diffKeys == null) {
+								diffKeys = [];
+								diffVals = [];
+							}
+							diffKeys.push(name);
+							diffVals.push(v);
 						}
 					}
 				}
-				return diff ?? inherited;
+				return diffKeys == null ? inherited : makeCustomMap(inherited, diffKeys, diffVals);
 			}
 		}
-		var out = inherited == null ? new Map() : inherited.copy();
-		for (name in customCandidates.keys()) out.set(name, custom(name));
+		var ownKeys:Array<String> = [];
+		var ownVals:Array<Null<Array<CssValue>>> = [];
+		for (name in customCandidates.keys()) {
+			var v = custom(name);
+			if (inherited != null && inherited.exists(name) && inherited.get(name) == v) continue;
+			ownKeys.push(name);
+			ownVals.push(v);
+		}
 		if (registered) {
 			for (name => r in styles.registered) {
 				if (!customCandidates.exists(name) && (!r.inherits || inherited == null || !inherited.exists(name))) {
-					out.set(name, custom(name));
+					var v = custom(name);
+					if (inherited != null && inherited.exists(name) && inherited.get(name) == v) continue;
+					ownKeys.push(name);
+					ownVals.push(v);
 				}
 			}
 		}
-		return out;
+		if (ownKeys.length == 0) return inherited ?? EMPTY;
+		return makeCustomMap(inherited, ownKeys, ownVals);
 	}
 
-	static final EMPTY = new Map<String, Null<Array<CssValue>>>();
+	static function makeCustomMap(inherited:Null<Map<String, Null<Array<CssValue>>>>, keys:Array<String>,
+			vals:Array<Null<Array<CssValue>>>):Map<String, Null<Array<CssValue>>> {
+		#if (!macro && target.name == "hxmc")
+		return LayeredCustomMap.layer(inherited, keys, vals);
+		#else
+		var out = inherited == null ? new Map<String, Null<Array<CssValue>>>() : inherited.copy();
+		for (i in 0...keys.length) out.set(keys[i], vals[i]);
+		return out;
+		#end
+	}
+
+	static final EMPTY:Map<String, Null<Array<CssValue>>> = new haxe.ds.StringMap<Null<Array<CssValue>>>();
 
 	// A custom property's computed value: its tokens, var() substituted;
 	// null for the guaranteed-invalid value (unset, a cycle's, a missing name's).
@@ -656,3 +684,182 @@ class CssResolver {
 	static function env(name:String):Null<Array<CssValue>>
 		return StringTools.startsWith(name, "safe-area-") ? [Token(new CssToken(Dimension(0, true, "0", "px"), 0, 3))] : null;
 }
+
+#if (!macro && target.name == "hxmc")
+// Persistent/layered custom-property map extending StringMap<Null<Array<CssValue>>>.
+// Each style that declares custom properties stores only its own delta in `super`
+// (StringMap uses a compact 1..8-slot array without a hash index for small deltas),
+// avoiding O(N) full-map clones per element / ::before / ::after pseudo-element.
+private class LayeredCustomMap extends haxe.ds.StringMap<Null<Array<CssValue>>> {
+	static inline var MAX_DEPTH = 24;
+
+	var parentLayer:Null<LayeredCustomMap>;
+	var fallbackParent:Null<haxe.Constraints.IMap<String, Null<Array<CssValue>>>>;
+	var depth:Int;
+
+	public function new(parentLayer:Null<LayeredCustomMap>, fallbackParent:Null<haxe.Constraints.IMap<String, Null<Array<CssValue>>>>, depth:Int) {
+		super();
+		this.parentLayer = parentLayer;
+		this.fallbackParent = fallbackParent;
+		this.depth = depth;
+	}
+
+	public static function layer(inherited:Null<Map<String, Null<Array<CssValue>>>>, keys:Array<String>,
+			vals:Array<Null<Array<CssValue>>>):Map<String, Null<Array<CssValue>>> {
+		var pLayer:Null<LayeredCustomMap> = null;
+		var pFallback:Null<haxe.Constraints.IMap<String, Null<Array<CssValue>>>> = null;
+		var d = 0;
+		if (inherited != null) {
+			var raw:haxe.Constraints.IMap<String, Null<Array<CssValue>>> = inherited;
+			if (Std.isOfType(raw, LayeredCustomMap)) {
+				var lm:LayeredCustomMap = cast raw;
+				pLayer = lm;
+				d = lm.depth + 1;
+			} else if (raw.keys().hasNext()) {
+				pFallback = raw;
+				d = 1;
+			}
+		}
+		if (d >= MAX_DEPTH) {
+			var flat = new LayeredCustomMap(null, null, 0);
+			if (pLayer != null) {
+				for (k => v in pLayer.keyValueIterator()) flat.setOwn(k, v);
+			} else if (pFallback != null) {
+				for (k => v in pFallback.keyValueIterator()) flat.setOwn(k, v);
+			}
+			for (i in 0...keys.length) flat.setOwn(keys[i], vals[i]);
+			return flat;
+		}
+		var m = new LayeredCustomMap(pLayer, pFallback, d);
+		for (i in 0...keys.length) m.setOwn(keys[i], vals[i]);
+		return m;
+	}
+
+	function setOwn(k:String, v:Null<Array<CssValue>>):Void
+		super.set(k, v);
+
+	function ownExists(k:String):Bool
+		return super.exists(k);
+
+	function ownGet(k:String):Null<Array<CssValue>>
+		return super.get(k);
+
+	override public function get(k:String):Null<Array<CssValue>> {
+		var cur:Null<LayeredCustomMap> = this;
+		while (cur != null) {
+			if (cur.ownExists(k)) return cur.ownGet(k);
+			if (cur.parentLayer != null) {
+				cur = cur.parentLayer;
+			} else {
+				return cur.fallbackParent != null ? cur.fallbackParent.get(k) : null;
+			}
+		}
+		return null;
+	}
+
+	override public function exists(k:String):Bool {
+		var cur:Null<LayeredCustomMap> = this;
+		while (cur != null) {
+			if (cur.ownExists(k)) return true;
+			if (cur.parentLayer != null) {
+				cur = cur.parentLayer;
+			} else {
+				return cur.fallbackParent != null && cur.fallbackParent.exists(k);
+			}
+		}
+		return false;
+	}
+
+	function flattenToSelf():Void {
+		if (parentLayer == null && fallbackParent == null) return;
+		var e = collectEntries();
+		super.clear();
+		for (i in 0...e.keys.length) super.set(e.keys[i], e.vals[i]);
+		parentLayer = null;
+		fallbackParent = null;
+		depth = 0;
+	}
+
+	override public function remove(k:String):Bool {
+		if (!exists(k)) return false;
+		flattenToSelf();
+		return super.remove(k);
+	}
+
+	override public function clear():Void {
+		parentLayer = null;
+		fallbackParent = null;
+		depth = 0;
+		super.clear();
+	}
+
+	override public function copy():haxe.ds.StringMap<Null<Array<CssValue>>> {
+		if (parentLayer == null && fallbackParent == null) {
+			var out = new LayeredCustomMap(null, null, 0);
+			for (k => v in super.keyValueIterator()) out.setOwn(k, v);
+			return out;
+		}
+		var out = new LayeredCustomMap(null, null, 0);
+		for (k => v in keyValueIterator()) out.setOwn(k, v);
+		return out;
+	}
+
+	function collectEntries():{keys:Array<String>, vals:Array<Null<Array<CssValue>>>} {
+		var keys:Array<String> = [];
+		var vals:Array<Null<Array<CssValue>>> = [];
+		var seen = new haxe.ds.StringMap<Bool>();
+		var cur:Null<LayeredCustomMap> = this;
+		while (cur != null) {
+			for (k in cur.ownKeys()) {
+				if (!seen.exists(k)) {
+					seen.set(k, true);
+					keys.push(k);
+					vals.push(cur.ownGet(k));
+				}
+			}
+			if (cur.parentLayer != null) {
+				cur = cur.parentLayer;
+			} else {
+				if (cur.fallbackParent != null) {
+					for (k => v in cur.fallbackParent.keyValueIterator()) {
+						if (!seen.exists(k)) {
+							seen.set(k, true);
+							keys.push(k);
+							vals.push(v);
+						}
+					}
+				}
+				break;
+			}
+		}
+		return {keys: keys, vals: vals};
+	}
+
+	function ownKeys():Iterator<String>
+		return super.keys();
+
+	override public function keys():Iterator<String> {
+		if (parentLayer == null && fallbackParent == null) return super.keys();
+		return collectEntries().keys.iterator();
+	}
+
+	override public function iterator():Iterator<Null<Array<CssValue>>> {
+		if (parentLayer == null && fallbackParent == null) return super.iterator();
+		return collectEntries().vals.iterator();
+	}
+
+	#if (target.name == "hxmc")
+	override public function size():Int {
+		if (parentLayer == null && fallbackParent == null) return super.size();
+		return collectEntries().keys.length;
+	}
+	#end
+
+	override public function toString():String {
+		if (parentLayer == null && fallbackParent == null) return super.toString();
+		var flat = new haxe.ds.StringMap<Null<Array<CssValue>>>();
+		for (k => v in keyValueIterator()) flat.set(k, v);
+		return flat.toString();
+	}
+}
+#end

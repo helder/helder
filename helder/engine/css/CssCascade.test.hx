@@ -449,6 +449,53 @@ function tests() {
 			equals(s.computed(li).text("content"), "normal");
 			equals(s.computed(li).text("display"), "list-item");
 		});
+		test("layered custom properties: inheritance, shadowing, initial null, @property, and pseudo-element deltas", () -> {
+			var cssText = ':root { --a: 10px; --b: 20px; --c: red; } '
+				+ '@property --noninh { syntax: "<length>"; inherits: false; initial-value: 4px; } '
+				+ '#p { --b: 30px; --noninh: 12px; } '
+				+ '#c { --a: initial; --d: 5px; } '
+				+ '#c::before { content: ""; --duration: 150ms; width: var(--b); height: var(--d); margin-left: var(--noninh); padding-top: var(--a, 7px); } '
+				+ '#c::after { color: var(--c); }';
+			var s = styles('<div id=p><span id=c>x</span></div>', cssText);
+			var p = s.document.getElementById("p");
+			var c = s.document.getElementById("c");
+			var ps = s.computed(p);
+			var cs = s.computed(c);
+			var before = s.computed(c, "before");
+			var after = s.computed(c, "after");
+			equals(ps.text("--a"), "10px");
+			equals(ps.text("--b"), "30px");
+			equals(ps.text("--noninh"), "12px");
+			// --a: initial shadows parent --a with guaranteed-invalid (null)
+			equals(cs.customs.exists("--a"), true);
+			equals(cs.customs.get("--a") == null, true);
+			equals(cs.text("--a"), "");
+			equals(cs.text("--b"), "30px");
+			equals(cs.text("--noninh"), "4px");
+			// ::before inherits --b, --d, --c, gets initial --noninh (4px), sees shadowed --a (fallback 7px), adds --duration
+			equals(before.text("--duration"), "150ms");
+			equals(before.text("width"), "30px");
+			equals(before.text("height"), "5px");
+			equals(before.text("margin-left"), "4px");
+			equals(before.text("padding-top"), "7px");
+			// ::after has no content declared, still computes color from inherited --c on demand
+			equals(after.text("content"), "none");
+			equals(after.text("color"), "rgb(255, 0, 0)");
+			// keys() and keyValueIterator() yield each unique key once
+			var seen = new Map<String, Int>();
+			for (k => _ in before.customs) seen.set(k, (seen.get(k) ?? 0) + 1);
+			for (k => count in seen) equals(count, 1, 'duplicate key $k');
+			equals(seen.exists("--a"), true);
+			equals(seen.exists("--b"), true);
+			equals(seen.exists("--c"), true);
+			equals(seen.exists("--d"), true);
+			equals(seen.exists("--duration"), true);
+			equals(seen.exists("--noninh"), true);
+			// passesDown detects custom property differences accurately; ::after with no custom props shares parent's customs map
+			equals(ps.passesDown(cs), true);
+			equals(cs.passesDown(before), true);
+			equals(cs.customs == after.customs, true);
+		});
 		test("the user agent's sheet and hints", () -> {
 			var s = styles('<h1 id=h>a</h1><table><tr><td id=t bgcolor=red width=50>x</td></tr></table><p hidden id=p>a</p>', "");
 			equals(text(s, "h", "font-size"), "32px");
