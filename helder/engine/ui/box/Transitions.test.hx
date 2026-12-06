@@ -6,6 +6,8 @@ import helder.engine.dom.Dom;
 import helder.engine.dom.Element;
 import helder.engine.dom.TransitionEvent;
 import helder.engine.ui.Clock;
+import helder.engine.ui.HtmlOpen;
+import helder.engine.ui.Page;
 import helder.engine.ui.ScreenContext;
 import helder.tools.test.Test;
 
@@ -93,6 +95,56 @@ function tests() {
 			var still = live('<style>$css #a { opacity: 0.75; transform: translateX(25px) }</style><div id=a></div>');
 			equals(pixels(v), pixels(still));
 		}));
+		test("a page draws a composited layer moved, nothing recorded again", () -> on(() -> {
+			var p = page('#a { transition: opacity 1s linear, transform 1s linear } #a.f { opacity: 0.5; transform: translateX(50px) }');
+			var a = p.document.getElementById("a");
+			a.className = "f";
+			shown(p);
+			var o = p.view.order, recorded = p.recorded, laid = p.view.layoutEpoch;
+			for (t in [0.25, 0.5, 0.75]) {
+				at(t);
+				shown(p);
+			}
+			equals(p.view.composited, 3);
+			equals(p.recorded, recorded);
+			equals(p.view.layoutEpoch, laid);
+			equals(p.view.order == o, true);
+			// (its end: the layer let go, recorded again)
+			at(1.1);
+			shown(p);
+			equals(p.recorded > recorded, true);
+		}));
+		test("a page's composited layer moved past its reach is recorded again", () -> on(() -> {
+			var p = page('#a { transition: transform 1s linear } #a.f { transform: translateX(400px) }');
+			p.document.getElementById("a").className = "f";
+			shown(p);
+			var recorded = p.recorded;
+			at(0.05);
+			shown(p);
+			equals(p.recorded, recorded);
+			at(0.5);
+			var moving = shown(p);
+			equals(p.recorded, recorded + 1);
+			equals(moving, shown(page('#a { transform: translateX(200px) }')));
+		}));
+		test("a page's composited layers paint as their values at rest do", () -> on(() -> {
+			var cases = [
+				['opacity', 'opacity: 0.5', 'opacity: 0.75'],
+				['transform', 'transform: translateX(50px)', 'transform: translateX(25px)'],
+				['opacity, transform', 'opacity: 0.5; transform: translateX(50px) rotate(90deg)', 'opacity: 0.75; transform: translateX(25px) rotate(45deg)']
+			];
+			for (c in cases) {
+				var p = page('#a { transition-property: ${c[0]}; transition-duration: 1s; transition-timing-function: linear } #a.f { ${c[1]} }');
+				p.document.getElementById("a").className = "f";
+				shown(p);
+				var recorded = p.recorded;
+				at(0.5);
+				var moving = shown(p);
+				equals(p.recorded, recorded);
+				equals(moving, shown(page('#a { ${c[2]} }')));
+				at(0);
+			}
+		}));
 		test("a colour's transition restyles each tick", () -> on(() -> {
 			var v = live('<style>#a { background: #000; transition: background-color 1s linear } #a.f { background: #fff }</style><div id=a></div>');
 			var a = el(v, "a");
@@ -150,6 +202,25 @@ private function live(body:String):DocumentView {
 	v.watch();
 	v.order;
 	return v;
+}
+
+// (a page of a blue box over a red one, a composited layer's pixels seen against what is under it)
+private function page(css:String):Page {
+	var p = new Page(100, 50, null, null, @:privateAccess HtmlOpen.cascade);
+	p.document.body.innerHTML = '<style>body { margin: 0 } div { width: 50px; height: 20px; background: #00f } #b { position: absolute; top: 10px; left: 30px; background: #f00 } $css</style><div id=b></div><div id=a><div style="width: 20px; height: 10px; background: #0f0"></div></div>';
+	shown(p);
+	return p;
+}
+
+// (a page's frame: updated, painted and drawn on the CPU, its pixels)
+private function shown(p:Page):String {
+	p.update();
+	var list = new helder.engine.ui.draw.DisplayList();
+	p.paint(list);
+	var soft = new helder.engine.ui.draw.soft.SoftCanvas();
+	soft.begin(100, 50, helder.core.Color.WHITE);
+	list.replay(soft);
+	return soft.frame.pixels.toHex();
 }
 
 private function el(v:DocumentView, id:String):Element

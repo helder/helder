@@ -1274,11 +1274,17 @@ class DocumentView {
 		for (b in boxes) o.patch(b);
 		fonts.inlines.restyled();
 		composited++;
-		// (where the layer was and is now: all of it painted again)
+		// (its layers held by the host: drawn moved, nothing recorded again; else where the layer was and is now:
+		// all of it painted again)
+		if (onComposite != null && onComposite(o, boxes)) return true;
 		damage = null;
 		if (onChange != null) onChange(true);
 		return true;
 	}
+
+	// the host told of a compositor update (composite): the order patched and the boxes whose layers moved; true:
+	// it draws them moved itself (Page's held layers), else they are painted again (onChange)
+	public var onComposite:Null<(PaintOrder, Array<Box>) -> Bool> = null;
 
 	// how many compositor updates were made (composite): a check's
 	public var composited(default, null) = 0;

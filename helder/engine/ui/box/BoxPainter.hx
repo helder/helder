@@ -204,7 +204,7 @@ class BoxPainter {
 		var n = order.parents.length;
 		owners.resize(n);
 		owners[0] = 0;
-		for (s in 1...n) owners[s] = order.scroller[s] || order.kinds[s] == PaintOrder.MOVER ? s : owners[order.parents[s]];
+		for (s in 1...n) owners[s] = order.scroller[s] || order.kinds[s] == PaintOrder.MOVER || order.lifted(s) ? s : owners[order.parents[s]];
 	}
 
 	// (the scroller held in scope that a state is in: scope, its content's
@@ -348,6 +348,9 @@ class BoxPainter {
 			var s = path[k];
 			stack.push(s);
 			switch order.kinds[s] {
+				case PaintOrder.LAYER if (held != null && order.lifted(s)):
+					// (a composited layer held: the host draws its layer at its opacity and transform now)
+					p.save();
 				case PaintOrder.LAYER:
 					var m = order.matrices[s];
 					if (order.alphas[s] < 1) p.saveLayer(order.alphas[s]) else p.save();

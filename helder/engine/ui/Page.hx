@@ -160,6 +160,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			stale = true;
 			requestFrame();
 		};
+		view.onComposite = composited;
 		walk.all();
 		walk.host = this;
 		trackpad = new helder.engine.ui.scroll.Trackpad(this);
@@ -587,6 +588,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	// not change copied from the last recording (PaintSpans)
 	function record(canvas:Canvas) {
 		stale = false;
+		recorded++;
 		// (the canvases drawn on shown now, their pixels as drawn by now: told again at their next drawing)
 		for (c in canvases) {
 			c.drawn = false;
@@ -604,9 +606,11 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		// on the HTML Standard, its room then kept by both orders for good)
 		view.paints(area[1], area[3]);
 		var order = view.order, any = false;
-		for (s in 1...order.parents.length) if (order.scroller[s] || order.kinds[s] == helder.engine.ui.box.PaintOrder.MOVER) any = true;
+		for (s in 1...order.parents.length) if (order.scroller[s] || order.kinds[s] == helder.engine.ui.box.PaintOrder.MOVER || order.lifted(s)) any = true;
 		keys.clear();
 		sizes.clear();
+		lifts.clear();
+		liftedOf = order;
 		// (its tiles outside what changed kept)
 		var d = changed(area), units = top.list.places == null ? 0 : top.list.layers;
 		if (!any) {
@@ -623,8 +627,14 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		held = new Map();
 		moverLayers.clear();
 		// (a held state's layer key: a scroller's its element's, a fixed or sticky box's its own)
-		inline function keyOf(c:Int):{}
+		function keyOf(c:Int):{} {
+			if (order.lifted(c)) {
+				// (its box's own: not its element's, whose scroller's layer it may hold too)
+				var b = view.fragments.box(order.layerFragment[c]);
+				return b.source != null ? b : {};
+			}
 			return order.kinds[c] == helder.engine.ui.box.PaintOrder.MOVER ? view.moverKey(c) : view.scrollKey(c);
+		}
 		function paint(l:Layer, scope:Int) {
 			into(l, canvas, w, h);
 			var inner:Array<Int> = [];
@@ -641,6 +651,13 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 				held.set(key, k);
 				@:privateAccess k.parent = l;
 				l.list.layer(k, false);
+				if (order.lifted(c)) {
+					// (its group's bounds as the painter would have pushed them here: the view's, under a transform all)
+					var v = painter.view;
+					lifts.set(k, {state: c, group: painter.matrix.isIdentity() ? [v[0], v[1], v[2] - v[0], v[3] - v[1]] : null});
+					k.reach = liftedReach(order, c) ?? [-1e9, -1e9, 1e9, 1e9];
+					return;
+				}
 				if (order.kinds[c] == helder.engine.ui.box.PaintOrder.MOVER) {
 					if (mv != null) moverLayers.set(k, mv);
 					k.reach = travel(order.layerFragment[c], mv);
@@ -652,8 +669,8 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 				// (a scroller's content inside its view)
 				k.reach = q == null ? [-1e9, -1e9, 1e9, 1e9] : [q[0], q[1], q[0] + q[2], q[1] + q[3]];
 			});
-			if (scope == 0) done(l, area[0], area[1], area[2], area[3], 0xFFFFFFFF) else if (order.kinds[scope] == helder.engine.ui.box.PaintOrder.MOVER)
-				done(l, -1e6, -1e6, 1e6, 1e6, 0) else {
+			if (scope == 0) done(l, area[0], area[1], area[2], area[3], 0xFFFFFFFF) else if (order.kinds[scope] == helder.engine.ui.box.PaintOrder.MOVER
+				|| order.lifted(scope)) done(l, -1e6, -1e6, 1e6, 1e6, 0) else {
 				var q = sizes.get(l), b = view.fragments.box(order.layerFragment[scope]).style;
 				// (its tiles over its own background where that is opaque and alone)
 				var under = b.backgroundColor >>> 24 == 255 && b.background == null ? b.backgroundColor : 0;
@@ -720,6 +737,71 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	// (what changed since the document's layer was recorded, where only paint did: DocumentView.damage; null: all)
 	var pending:Null<Array<Float>> = null;
 
+	// (a composited box's layer (PaintOrder.lifted), by its layer: its state in the order recorded, liftedOf, and
+	// the bounds of the group its opacity pushes (null: all); drawn at its opacity and transform now, which
+	// DocumentView.composite patches in place each tick of a transition: a frame of nothing recorded again)
+	final lifts = new Map<Layer, {state:Int, group:Null<Array<Float>>}>();
+	var liftedOf:Null<helder.engine.ui.box.PaintOrder> = null;
+	// how many times the document was recorded into its layers: a check's
+	public var recorded(default, null) = 0;
+
+	// (a composited layer met in its parent's: its opacity and transform now pushed as BoxPainter would have)
+	function lifted(l:Layer, lift:{state:Int, group:Null<Array<Float>>}, c:Canvas, w:helder.engine.ui.draw.Walk) {
+		var o = liftedOf, a = o.alphas[lift.state], m = o.matrices[lift.state], g = lift.group;
+		var grouped = a < 1, turned = m != null && !m.isIdentity();
+		if (grouped) if (g != null) c.pushGroup(a, g[0], g[1], g[2], g[3]) else c.pushGroup(a, -1e6, -1e6, 2e6, 2e6);
+		if (turned) c.pushTransform(m.a, m.b, m.c, m.d, m.e, m.f);
+		l.list.replay(c, w);
+		if (turned) c.popTransform();
+		if (grouped) c.popOpacity();
+	}
+
+	// (where a composited layer's content can be in its parent's list: where it is now, and room to move, so that
+	// a tick moving it within (composited) splits its parent's list as before; null: anywhere)
+	static function liftedReach(o:helder.engine.ui.box.PaintOrder, st:Int):Null<Array<Float>> {
+		var b = [0.0, 0.0, 0.0, 0.0];
+		if (!o.liftedBounds(st, b)) return null;
+		var q = corners(o.matrices[st], b), pad = 64 + Math.max(q[2] - q[0], q[3] - q[1]) / 2;
+		return [q[0] - pad, q[1] - pad, q[2] + pad, q[3] + pad];
+	}
+
+	// (b's corners through m: their bounds)
+	static function corners(m:Null<helder.engine.canvas.Matrix>, b:Array<Float>):Array<Float> {
+		if (m == null) return b.copy();
+		var x0 = Math.POSITIVE_INFINITY, y0 = x0, x1 = Math.NEGATIVE_INFINITY, y1 = x1;
+		for (k in 0...4) {
+			var x = k & 1 == 0 ? b[0] : b[2], y = k < 2 ? b[1] : b[3];
+			var px = m.a * x + m.c * y + m.e, py = m.b * x + m.d * y + m.f;
+			x0 = Math.min(x0, px);
+			y0 = Math.min(y0, py);
+			x1 = Math.max(x1, px);
+			y1 = Math.max(y1, py);
+		}
+		return [x0, y0, x1, y1];
+	}
+
+	// (a compositor update, DocumentView.composite: where every layer of the boxes is held as recorded, and moved
+	// no further than its reach, a frame drawing them moved, nothing recorded again; else recorded)
+	function composited(o:helder.engine.ui.box.PaintOrder, boxes:Array<helder.engine.ui.box.Box>):Bool {
+		if (stale || o != liftedOf) return false;
+		var b = [0.0, 0.0, 0.0, 0.0];
+		for (st in 1...o.parents.length) {
+			if (!o.lifted(st) || boxes.indexOf(view.fragments.box(o.layerFragment[st])) < 0) continue;
+			var l:Null<Layer> = null;
+			for (k => v in lifts) if (v.state == st) l = k;
+			if (l == null) return false;
+			var r = l.reach;
+			if (r[0] > -1e9 || r[1] > -1e9 || r[2] < 1e9 || r[3] < 1e9) {
+				if (!o.liftedBounds(st, b)) return false;
+				var q = corners(o.matrices[st], b);
+				if (q[0] < r[0] || q[1] < r[1] || q[2] > r[2] || q[3] > r[3]) return false;
+			}
+		}
+		recomposite = true;
+		requestFrame();
+		return true;
+	}
+
 	// (a fixed or sticky box's layer, by its layer: drawn moved by it (moverLayer))
 	final moverLayers = new Map<Layer, helder.engine.ui.box.Mover>();
 	static var drawMover:Null<(Page, Layer, helder.engine.ui.box.Mover, Canvas, helder.engine.ui.draw.Walk) -> Void> = null;
@@ -756,6 +838,8 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 
 	// (a scroller's layer met in its parent's: drawn at its offset now)
 	@:noCompletion public function layer(l:Layer, c:Canvas, w:helder.engine.ui.draw.Walk) {
+		var lift = lifts.get(l);
+		if (lift != null) return lifted(l, lift, c, w);
 		var mv = moverLayers.get(l);
 		if (mv != null && drawMover != null) return drawMover(this, l, mv, c, w);
 		var o = view.scrolls.get(keys.get(l));

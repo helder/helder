@@ -404,6 +404,27 @@ class PaintOrder {
 		return any;
 	}
 
+	// whether a state is a composited box's layer (Box.COMPOSITED): held in a layer of its own by a window's
+	// paint (BoxPainter.held), drawn at its opacity and transform as they are then
+	public inline function lifted(st:Int):Bool
+		return kinds[st] == LAYER && f.box(layerFragment[st]).flags & Box.COMPOSITED != 0;
+
+	// the bounds (x0, y0, x1, y1 into out) of what a composited layer's state paints, before its transform; false:
+	// unknown, something in it moved on its own (a transform, a scroll, a mover, another composited layer)
+	public function liftedBounds(st:Int, out:Array<Float>):Bool {
+		var r = contextOf(layerFragment[st]);
+		if (r < 0) return false;
+		for (s in st + 1...parents.length) {
+			if (matrices[s] == null && !scroller[s] && kinds[s] != MOVER && !lifted(s)) continue;
+			var up = parents[s];
+			while (up > st) up = parents[up];
+			if (up == st) return false;
+		}
+		var k = 4 * r;
+		for (i in 0...4) out[i] = ctxBounds[k + i];
+		return out[0] <= out[2] && out[1] <= out[3];
+	}
+
 	// (the context being made: its record, whose bounds its steps widen; -1: none)
 	var current = -1;
 
