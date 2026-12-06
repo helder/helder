@@ -22,16 +22,25 @@ import helder.engine.text.Outline;
 class PdfFonts {
 	final writer:PdfWriter;
 	final fonts:Array<EmbeddedFont> = [];
+	var lastFace:Null<FontFile> = null;
+	var lastFont:Null<EmbeddedFont> = null;
 
 	public function new(writer:PdfWriter)
 		this.writer = writer;
 
 	// the face's font (the same face and variation: the same font)
 	public function get(face:FontFile):EmbeddedFont {
+		if (lastFace == face && lastFont != null) return lastFont;
 		for (f in fonts)
-			if (f.face == face || same(f.face, face)) return f;
+			if (f.face == face || same(f.face, face)) {
+				lastFace = face;
+				lastFont = f;
+				return f;
+			}
 		var f = new EmbeddedFont(face, writer.reserve(), fonts.length);
 		fonts.push(f);
+		lastFace = face;
+		lastFont = f;
 		return f;
 	}
 

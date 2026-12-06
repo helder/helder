@@ -25,6 +25,9 @@ using StringTools;
 // bottom); empty-cells; rows of visibility: collapse take no room.
 class TableFlow implements FormattingContext {
 	final flow:BlockFlow;
+	// (paginated tables: grid, collapsed borders, column geometry and measured row heights reused across pages)
+	final pagedTables = new ObjectMap<Box, PagedTable>();
+	var passId = 0;
 
 	// (table layout linked: where a program makes a table, its element's factory)
 	@:world.links("table layout")
@@ -51,7 +54,7 @@ class TableFlow implements FormattingContext {
 			return wrapper.cacheFragment;
 		}
 		var abs = space.positioned?.boxes.length ?? 0, fixed = space.fixed?.boxes.length ?? 0;
-		var f = place(wrapper, space);
+		var f = paged ? placePaged(wrapper, space) : place(wrapper, space);
 		// (what it left the blocks around it, a cell's self-link: kept, given again where it is reused, as a block's)
 		var escaped = (space.positioned?.boxes.length ?? 0) > abs || (space.fixed?.boxes.length ?? 0) > fixed;
 		wrapper.escapes = !escaped ? null : space.fixed == null || space.fixed == space.positioned ? [BlockFlow.part(space.positioned, abs)] : [
@@ -184,7 +187,7 @@ class TableFlow implements FormattingContext {
 					var cs = attr(cell, "colspan", 1, 1, 1000);
 					var rs = attr(cell, "rowspan", 1, 0, 65534);
 					if (rs == 0 || rs > rows.length - k) rs = rows.length - k;
-					g.cells.push({box: cell, row: ri, col: col, rows: rs, cols: cs, fragment: -1, height: 0, contentHeight: 0, baseline: Math.NaN, bottomEdge: 0});
+					g.cells.push({box: cell, row: ri, col: col, rows: rs, cols: cs, fragment: -1, fragPass: 0, borders: null, height: 0, contentHeight: 0, baseline: Math.NaN, bottomEdge: 0});
 					for (dr in 0...rs) for (dc in 0...cs) g.take(ri + dr, col + dc);
 					col += cs;
 					cell = cell.next;
@@ -552,6 +555,500 @@ class TableFlow implements FormattingContext {
 		if (out.length == 0 || used >= w) return out;
 		if (used == 0) return [for (_ in out) w / out.length];
 		return [for (v in out) v * w / used];
+	}
+
+	// ---- paginated table layout (grid, collapsed borders, column geometry and row measurements reused across pages)
+
+	static inline function sameFloat(a:Float, b:Float):Bool
+		return a == b || (Math.isNaN(a) && Math.isNaN(b));
+
+	function buildPaged(wrapper:Box, t:Box, space:Space, cb:Float):PagedTable {
+		var ts = t.style.model();
+		var g = grid(t, space);
+		var collapse = g.collapse;
+		var edges = collapse ? collapsedEdges(g) : [
+			ts.border[0] + BlockFlow.res(ts.padding[0], cb),
+			ts.border[1] + BlockFlow.res(ts.padding[1], cb),
+			ts.border[2] + BlockFlow.res(ts.padding[2], cb),
+			ts.border[3] + BlockFlow.res(ts.padding[3], cb)
+		];
+		var cols = g.columns;
+		var outerH = edges[1] + edges[3] + g.spacingH * Math.max(2, cols + 1);
+		var minW = outerH, maxW = outerH + maxContent(g.cols);
+		for (c in g.cols)
+			minW += c.min;
+		var ml = BlockFlow.auto(ts.margin[3], cb), mr = BlockFlow.auto(ts.margin[1], cb);
+		var spec = Lens.resolve(ts.width, cb, Math.NaN);
+		if (!ts.borderBox && !Math.isNaN(spec)) spec += edges[1] + edges[3];
+		var fixed = t.style.rare.tableLayout == "fixed" && !Math.isNaN(spec);
+		if (fixed) minW = outerH;
+		var minCaption = captionMin(wrapper, t, space);
+		minW = Math.max(minW, minCaption);
+		var w:Float;
+		if (!Math.isNaN(space.fixedWidth)) w = Math.max(space.fixedWidth, minCaption) else if (!Math.isNaN(spec)) w = Math.max(spec, minW) else {
+			var available = cb - (Math.isNaN(ml) ? 0 : ml) - (Math.isNaN(mr) ? 0 : mr);
+			w = Math.max(minW, Math.min(maxW, available));
+		}
+		var maxSpec = Lens.resolve(ts.maxWidth, cb, Math.NaN), minSpec = Lens.resolve(ts.minWidth, cb, Math.NaN);
+		if (!Math.isNaN(maxSpec) && w > maxSpec) w = Math.max(maxSpec, minW);
+		if (!Math.isNaN(minSpec) && w < minSpec) w = minSpec;
+		var marginWidth = w;
+		var inner = w - outerH;
+		var widths = fixed ? fixedLayout(g, inner) : distribute(g.cols, inner);
+		var sum = Lambda.fold(widths, (x, a) -> x + a, 0.0);
+		if (sum > inner) w += sum - inner;
+		var colX = [], x = edges[3] + g.spacingH;
+		for (c in 0...cols) {
+			colX.push(x);
+			x += widths[c] + g.spacingH;
+		}
+		colX.push(x);
+		var layoutX = colX;
+		var collapsed = [for (c in 0...cols) {
+			var col = g.colBoxes[c], group = g.colGroups[c];
+			(col != null && col.style.rare.visibility == "collapse") || (group != null && group.style.rare.visibility == "collapse");
+		}];
+		var firstVisible = collapsed.indexOf(false);
+		var hiddenBefore = [0];
+		if (collapsed.indexOf(true) >= 0) {
+			colX = [];
+			x = edges[3];
+			for (c in 0...cols) {
+				hiddenBefore.push(hiddenBefore[c] + (collapsed[c] ? 1 : 0));
+				if (collapsed[c]) {
+					w -= widths[c] + g.spacingH;
+					widths[c] = 0;
+				} else x += g.spacingH;
+				colX.push(x);
+				x += widths[c];
+			}
+			colX.push(x + g.spacingH);
+			if (firstVisible < 0) w = edges[1] + edges[3];
+			marginWidth = w;
+		}
+		var gridLeft = colX[firstVisible < 0 ? 0 : firstVisible];
+		var gridWidth = firstVisible < 0 ? 0.0 : colX[cols] - g.spacingH - gridLeft;
+		var rows = g.rows.length;
+		var rowCells:Array<Array<Cell>> = [for (_ in 0...rows) []];
+		var spannedAcross = [for (_ in 0...rows) false];
+		var inRowSpan = [for (_ in 0...rows) false];
+		var spanReach = [for (r in 0...rows) r + 1];
+		for (cell in g.cells) {
+			rowCells[cell.row].push(cell);
+			if (collapse) cell.borders = cellBorders(g, cell);
+			if (cell.rows > 1) {
+				var end = cell.row + cell.rows;
+				if (end > spanReach[cell.row]) spanReach[cell.row] = end;
+				for (r in cell.row...end) {
+					inRowSpan[r] = true;
+					if (r > cell.row) spannedAcross[r] = true;
+				}
+			}
+		}
+		var spanStart = [for (r in 0...rows) r];
+		var spanEnd = [for (r in 0...rows) r + 1];
+		var r = 0;
+		while (r < rows) {
+			var end = spanReach[r], k = r + 1;
+			while (k < end) {
+				if (spanReach[k] > end) end = spanReach[k];
+				k++;
+			}
+			for (j in r...end) {
+				spanStart[j] = r;
+				spanEnd[j] = end;
+			}
+			r = end;
+		}
+		var rowH = [for (r in 0...rows) Math.max(0, Lens.resolve(g.rows[r].style.model().height, Math.NaN, 0))];
+		var baselines = [for (_ in 0...rows) Math.NEGATIVE_INFINITY];
+		var fallback = [for (_ in 0...rows) Math.POSITIVE_INFINITY];
+		var measured = [for (_ in 0...rows) false];
+		var rowCollapsed = [for (r in 0...rows) g.rows[r].style.rare.visibility == "collapse"
+			|| g.rowGroups[r]?.style.rare.visibility == "collapse"];
+		var specH = Lens.resolve(ts.height, space.height, Math.NaN);
+		if (!ts.borderBox && !Math.isNaN(specH)) specH += edges[0] + edges[2];
+		var maxH = Lens.resolve(ts.maxHeight, space.height, Math.NaN);
+		if (!ts.borderBox && !Math.isNaN(maxH)) maxH += edges[0] + edges[2];
+		if (!Math.isNaN(maxH) && !Math.isNaN(specH) && specH > maxH) specH = maxH;
+		var minH = Lens.resolve(ts.minHeight, space.height, Math.NaN);
+		if (!ts.borderBox && !Math.isNaN(minH)) minH += edges[0] + edges[2];
+		if (!Math.isNaN(minH) && (Math.isNaN(specH) || minH > specH)) specH = minH;
+		var hasGroupH = false;
+		var start = 0;
+		while (start < rows) {
+			var group = g.rowGroups[start], end = start + 1;
+			while (end < rows && g.rowGroups[end] == group) end++;
+			if (group != null && Lens.resolve(group.style.model().height, Math.NaN, 0) > 0) hasGroupH = true;
+			start = end;
+		}
+		var hEnd = 0, fStart = rows;
+		while (hEnd < rows && g.header != null && g.rowGroups[hEnd] == g.header) hEnd++;
+		while (fStart > hEnd && g.footer != null && g.rowGroups[fStart - 1] == g.footer) fStart--;
+		return new PagedTable(t, space.fragments, cb, space.fixedWidth, space.height, space.exact, g, edges, w, marginWidth, ml, mr, widths, colX, layoutX,
+			collapsed, firstVisible, hiddenBefore, gridLeft, gridWidth, rowCells, spannedAcross, inRowSpan, spanStart, spanEnd, rowH, baselines, fallback,
+			measured, rowCollapsed, specH, !Math.isNaN(specH) || hasGroupH, hEnd, fStart);
+	}
+
+	function placePaged(wrapper:Box, space:Space):Int {
+		var curPass = ++passId;
+		var frags = space.fragments;
+		var t = tableOf(wrapper);
+		var ts = (t ?? wrapper).style.model();
+		var cb = space.width;
+		var mt = BlockFlow.res(ts.margin[0], cb), mb = BlockFlow.res(ts.margin[2], cb);
+		wrapper.topPositive = mt > 0 ? mt : 0;
+		wrapper.topNegative = mt < 0 ? mt : 0;
+		wrapper.bottomPositive = mb > 0 ? mb : 0;
+		wrapper.bottomNegative = mb < 0 ? mb : 0;
+		wrapper.through = false;
+		if (t == null) {
+			wrapper.marginLeft = wrapper.marginRight = 0;
+			return frags.add(Fragments.BOX, wrapper, 0, 0);
+		}
+		var plan = pagedTables.get(wrapper);
+		if (plan == null || plan.table != t || plan.fragments != frags || plan.cb != cb || !sameFloat(plan.fixedWidth, space.fixedWidth)
+			|| !sameFloat(plan.spaceHeight, space.height) || plan.exact != space.exact || t.table == null || plan.lastTable != t.table) {
+			plan = buildPaged(wrapper, t, space, cb);
+			pagedTables.set(wrapper, plan);
+		}
+		var g = plan.g, collapse = g.collapse, edges = plan.edges, cols = g.columns, rows = g.rows.length;
+		var w = plan.w, widths = plan.widths, colX = plan.colX, layoutX = plan.layoutX;
+		var collapsed = plan.collapsed, hiddenBefore = plan.hiddenBefore, gridLeft = plan.gridLeft, gridWidth = plan.gridWidth;
+		var rowCollapsed = plan.rowCollapsed, baselines = plan.baselines, fallback = plan.fallback;
+		t.cellBorders = collapse ? edges : null;
+		BlockFlow.alignRootFloat(wrapper, cb, w);
+		if (wrapper.blockLevel && !wrapper.floating) BlockFlow.solve(wrapper, plan.marginWidth, plan.ml, plan.mr, cb, 0,
+			wrapper.parent != null && wrapper.parent.style.rtl) else {
+			wrapper.marginLeft = Math.isNaN(plan.ml) ? 0 : plan.ml;
+			wrapper.marginRight = Math.isNaN(plan.mr) ? 0 : plan.mr;
+		}
+		var pending = new Positioned();
+		var parts = space.child(cb, space.height);
+		parts.positioned = parts.fixed = pending;
+		inline function layoutCell(cell:Cell) {
+			var cw = layoutX[cell.col + cell.cols] - layoutX[cell.col] - g.spacingH;
+			var cs = parts.child(cw, Math.NaN);
+			cs.fixedWidth = cw;
+			if (collapse) cs.borders = cell.borders;
+			cell.box.cellBorders = cs.borders;
+			cell.box.uncache();
+			var f = flow.child(cell.box, cs);
+			cell.fragment = f;
+			cell.fragPass = curPass;
+			cell.contentHeight = Math.isNaN(cs.cellContentHeight) ? frags.height(f) : cs.cellContentHeight;
+			cell.height = Math.max(frags.height(f), cell.contentHeight);
+			cell.bottomEdge = bottomEdge(cell.box, cs);
+			if (valign(cell.box) == "baseline") cell.baseline = cellBaseline(frags, f, cell.bottomEdge);
+		}
+		function ensureRow(r:Int) {
+			if (plan.measured[r]) return;
+			var a = plan.spanStart[r], b = plan.spanEnd[r];
+			for (rr in a...b) {
+				for (cell in plan.rowCells[rr]) {
+					layoutCell(cell);
+					if (!Math.isNaN(cell.baseline)) baselines[rr] = Math.max(baselines[rr], cell.baseline);
+					fallback[rr] = Math.min(fallback[rr], cell.bottomEdge);
+				}
+				for (cell in plan.rowCells[rr]) {
+					var need = cell.rows == 1 ? cell.height : 0.0;
+					if (!Math.isNaN(cell.baseline))
+						need = cell.rows == 1 ? Math.max(need, cell.contentHeight + baselines[rr] - cell.baseline) : baselines[rr];
+					plan.rowH[rr] = Math.max(plan.rowH[rr], need);
+				}
+			}
+			for (rr in a...b) for (cell in plan.rowCells[rr]) {
+				if (cell.rows == 1) continue;
+				var have = g.spacingV * (cell.rows - 1);
+				for (k in cell.row...cell.row + cell.rows) have += plan.rowH[k];
+				var need = cell.height;
+				if (!Math.isNaN(cell.baseline)) need = Math.max(need, cell.contentHeight + baselines[cell.row] - cell.baseline);
+				if (need > have) plan.rowH[cell.row + cell.rows - 1] += need - have;
+			}
+			for (rr in a...b) {
+				if (!plan.hasDefiniteHeight && rowCollapsed[rr]) plan.rowH[rr] = 0;
+				plan.measured[rr] = true;
+			}
+		}
+		var beforeRows = rows == 0 ? 0.0 : g.spacingV;
+		if (plan.hasDefiniteHeight && !plan.allMeasured) {
+			for (r in 0...rows) ensureRow(r);
+			sizeRowGroups(g, plan.rowH);
+			var edgesV = edges[0] + edges[2] + beforeRows + g.spacingV * rows;
+			var gridH0 = edgesV;
+			for (h in plan.rowH) gridH0 += h;
+			if (!Math.isNaN(plan.specH) && plan.specH > gridH0) {
+				var extra = plan.specH - gridH0, total = gridH0 - edgesV;
+				for (r in 0...rows) plan.rowH[r] += total > 0 ? extra * plan.rowH[r] / total : extra / rows;
+			}
+			for (r in 0...rows) if (rowCollapsed[r]) plan.rowH[r] = 0;
+			plan.allMeasured = true;
+		}
+		var fr = space.fragmentation;
+		var clone = t.style.rare.boxDecorationBreak == "clone";
+		var hEnd = plan.hEnd, fStart = plan.fStart;
+		for (r in 0...hEnd) ensureRow(r);
+		for (r in fStart...rows) ensureRow(r);
+		inline function rowsH(a:Int, b:Int):Float {
+			var h = 0.0;
+			for (r in a...b) if (!rowCollapsed[r]) h += plan.rowH[r] + g.spacingV;
+			return h;
+		}
+		var head = hEnd, foot = fStart;
+		if (rowsH(0, hEnd) > fr.size / 4) hEnd = 0;
+		if (rowsH(fStart, rows) > fr.size / 4) fStart = rows;
+		var r0 = hEnd, resumed = false, broken = false;
+		if (fr.resume(wrapper) != null) {
+			resumed = true;
+			for (r in hEnd...fStart) {
+				var at = fr.resume(g.rowGroups[r] ?? t);
+				if (at != null && at.child == g.rows[r]) r0 = r;
+			}
+		}
+		var y = space.pageTop;
+		if (!resumed) for (k in wrapper.children()) if (k != t && k.style.rare.captionSide != "bottom") {
+			var probe = space.child(w, Math.NaN);
+			probe.positioned = probe.fixed = new Positioned();
+			var f = flow.child(k, probe);
+			y += k.topPositive + k.topNegative + frags.height(f) + k.bottomPositive + k.bottomNegative;
+		} else if (k == t) break;
+		var tableTop = y;
+		if (!resumed) y += edges[0] + beforeRows else if (clone) y += edges[0];
+		y += rowsH(0, hEnd);
+		var footerH = edges[2] + space.reserve + rowsH(fStart, rows);
+		var end = fStart, prev = y;
+		var split:Null<Map<Int, Bool>> = null;
+		var localH:Null<Map<Int, Float>> = null;
+		inline function getRowH(r:Int):Float
+			return localH != null && localH.exists(r) ? localH.get(r) : plan.rowH[r];
+		inline function setLocalH(r:Int, h:Float) {
+			if (localH == null) localH = new Map();
+			localH.set(r, h);
+		}
+		inline function setSplit(r:Int, v:Bool) {
+			if (split == null) split = new Map();
+			split.set(r, v);
+		}
+		inline function isSplit(r:Int):Bool
+			return split != null && split.get(r) == true;
+		for (r in r0...fStart) {
+			if (rowCollapsed[r]) continue;
+			ensureRow(r);
+			if (r > r0 && !(hEnd == 0 && r == head) && !(fStart == rows && r == foot) && !plan.spannedAcross[r]
+				&& (fr.between(g.rowGroups[r] ?? t, g.rows[r - 1], g.rows[r], prev + footerH) || fr.stopped)) {
+				end = r;
+				broken = true;
+				break;
+			}
+			var row = g.rows[r], at = fr.resume(row);
+			var inside = r == r0 && at != null && at.parallel != null;
+			var rh = getRowH(r);
+			if ((inside || y + rh + footerH > fr.size + 0.01) && !plan.inRowSpan[r]) {
+				var whole = rh;
+				var s = splitRowCells(g, plan.rowCells[r], r, parts, fr, y, clone ? footerH : footerH - edges[2], layoutX, curPass);
+				var going = s.tokens.iterator().hasNext() && s.progress;
+				if (going && (hEnd > 0 || fStart < rows) && overflowOnly(s.tokens)) going = false;
+				if (inside) setSplit(r, true);
+				var nh = inside ? s.height : Math.max(rh, s.height);
+				if (nh != rh) setLocalH(r, nh);
+				if (going && (fr.split(row, s.tokens, Math.min(y + s.height + footerH, fr.size), whole > fr.size) || fr.stopped)) {
+					setSplit(r, true);
+					setLocalH(r, Math.max(s.height, fr.size - footerH - y));
+					end = r + 1;
+					broken = true;
+					fr.placed(y + getRowH(r) + footerH);
+					break;
+				}
+				if (going) fr.floated(fr.size + y + s.height);
+			}
+			prev = y + getRowH(r);
+			fr.placed(prev + footerH);
+			y = prev + g.spacingV;
+		}
+		var shown = [for (r in 0...rows) r < hEnd || r >= fStart || (r >= r0 && r < end)];
+		var rowY = [], ry = !resumed ? edges[0] + beforeRows : clone ? edges[0] : 0;
+		var trailingSpacing = 0.0;
+		for (r in 0...rows) {
+			rowY.push(ry);
+			if (shown[r] && !rowCollapsed[r]) {
+				trailingSpacing = g.spacingV;
+				ry += getRowH(r) + trailingSpacing;
+			}
+		}
+		rowY.push(ry);
+		var gridH = !broken ? ry + edges[2] : clone ? ry - trailingSpacing + edges[2] : Math.max(ry - trailingSpacing, fr.size - tableTop);
+		var tf = frags.add(Fragments.BOX, t, w, gridH);
+		if ((resumed || broken) && !clone) frags.setRange(tf, resumed ? Box.NO_START : 0, broken ? Box.NO_END : 0);
+		var tg = g.borders != null ? g.borders.share() : new TableGrid(cols, rows);
+		for (c in 0...cols) {
+			tg.x.push(colX[c]);
+			tg.widths.push(widths[c]);
+		}
+		for (r in 0...rows) {
+			tg.y.push(rowY[r]);
+			tg.heights.push(getRowH(r));
+		}
+		tg.shown = shown;
+		tg.previous = t.table;
+		t.table = tg;
+		plan.lastTable = tg;
+		tg.fragment = tf;
+		tg.spacing = g.spacingH + g.spacingV;
+		var mark = collapse ? Box.COLLAPSED : 0;
+		t.flags = (t.flags & ~Box.COLLAPSED) | mark;
+		var top = rows > 0 ? rowY[0] : edges[0], bottom = rows > 0 ? rowY[rows] - trailingSpacing : edges[0];
+		var c = 0;
+		while (c < cols) {
+			var group = g.colGroups[c];
+			var cend = c + 1;
+			while (cend < cols && g.colGroups[cend] == group) cend++;
+			if (group != null) {
+				var first = c;
+				while (first < cend && collapsed[first]) first++;
+				var hidden = first == cend;
+				var width = hidden ? 0.0 : colX[cend - 1] + widths[cend - 1] - colX[first];
+				var gf = frags.add(Fragments.BOX, group, width, hidden ? 0 : bottom - top);
+				frags.adopt(tf, gf, colX[hidden ? c : first], hidden ? 0 : top);
+				group.flags |= mark;
+			}
+			c = cend;
+		}
+		for (c in 0...cols) {
+			var col = g.colBoxes[c];
+			if (col == null) continue;
+			var cf = frags.add(Fragments.BOX, col, widths[c], collapsed[c] ? 0 : bottom - top);
+			frags.adopt(tf, cf, colX[c], collapsed[c] ? 0 : top);
+			col.flags |= mark;
+		}
+		var groupFrag = -1, groupBox:Null<Box> = null, groupTop = 0.0;
+		var rowFrags = [for (_ in 0...rows) -1];
+		for (r in 0...rows) {
+			var group = g.rowGroups[r];
+			if (group != groupBox) {
+				groupBox = group;
+				groupFrag = -1;
+				if (group != null) {
+					var gend = r, any = false;
+					while (gend < rows && g.rowGroups[gend] == group) {
+						if (shown[gend]) any = true;
+						gend++;
+					}
+					groupTop = rowY[r];
+					if (any) {
+						groupFrag = frags.add(Fragments.BOX, group, gridWidth, Math.max(0, rowY[gend] - g.spacingV - rowY[r]));
+						frags.adopt(tf, groupFrag, gridLeft, rowY[r]);
+					}
+					group.flags |= mark;
+				}
+			}
+			if (!shown[r]) continue;
+			var row = g.rows[r];
+			row.flags |= mark;
+			var rf = frags.add(Fragments.BOX, row, gridWidth, getRowH(r));
+			if (groupFrag >= 0) frags.adopt(groupFrag, rf, 0, rowY[r] - groupTop) else frags.adopt(tf, rf, gridLeft, rowY[r]);
+			rowFrags[r] = rf;
+		}
+		for (r in 0...rows) {
+			if (!shown[r]) continue;
+			var hiddenRow = rowCollapsed[r];
+			var rowSplit = isSplit(r);
+			for (cell in plan.rowCells[r]) {
+				if (cell.fragPass != curPass) layoutCell(cell);
+				var f = cell.fragment;
+				var h = hiddenRow ? 0.0 : rowY[cell.row + cell.rows] - g.spacingV - rowY[cell.row];
+				var cend = cell.col + cell.cols - 1;
+				var layoutWidth = layoutX[cend + 1] - g.spacingH - layoutX[cell.col];
+				var clip = hiddenBefore.length > 1 && hiddenBefore[cend + 1] > hiddenBefore[cell.col];
+				var lead = cell.col, cut = 0.0;
+				while (clip && !t.style.rtl && lead < cend && collapsed[lead]) {
+					cut += layoutX[lead + 1] - layoutX[lead] - g.spacingH;
+					lead++;
+				}
+				var width = clip ? colX[cend] + widths[cend] - colX[lead] : layoutWidth;
+				var dx = !clip ? 0.0 : t.style.rtl ? width - layoutWidth : -cut;
+				var shift = rowSplit ? 0.0 : switch valign(cell.box) {
+					case "top": 0.0;
+					case "bottom": h - cell.contentHeight;
+					case "middle": (h - cell.contentHeight) / 2;
+					case _: Math.isNaN(cell.baseline) ? 0.0 : baselines[cell.row] - cell.baseline;
+				}
+				if (shift != 0 || dx != 0) {
+					var k = frags.first(f);
+					while (k >= 0) {
+						frags.moveTo(k, frags.x(k) + dx, frags.y(k) + shift);
+						k = frags.next(k);
+					}
+				}
+				frags.resize(f, width, h);
+				if (clip || hiddenRow) frags.clipToBox(f);
+				cell.box.flags = (cell.box.flags & ~(Box.COLLAPSED | Box.EMPTY)) | mark | (empty(cell.box) ? Box.EMPTY : 0);
+				frags.adopt(rowFrags[cell.row], f, colX[lead] - gridLeft, 0);
+			}
+		}
+		var wf = frags.add(Fragments.BOX, wrapper, w, 0);
+		var wy = 0.0, baseline = Math.NaN;
+		var k = wrapper.first;
+		while (k != null) {
+			if (k == t) {
+				frags.adopt(wf, tf, 0, wy);
+				for (r in 0...rows) if (shown[r] && !rowCollapsed[r]) {
+					var b = baselines[r] == Math.NEGATIVE_INFINITY ? Math.max(0, getRowH(r) - fallback[r]) : baselines[r];
+					baseline = wy + rowY[r] + b;
+					break;
+				}
+				wy += gridH;
+			} else if (resumed && k.style.rare.captionSide != "bottom" || broken && k.style.rare.captionSide == "bottom") {
+			} else {
+				var f = flow.child(k, parts.child(w, Math.NaN));
+				var top = k.topPositive + k.topNegative;
+				frags.adopt(wf, f, k.marginLeft, wy + top);
+				wy += top + frags.height(f) + k.bottomPositive + k.bottomNegative;
+			}
+			k = k.next;
+		}
+		frags.resize(wf, w, wy);
+		if (!Math.isNaN(baseline)) frags.setBaseline(wf, baseline);
+		if (pending.boxes.length > 0) placePositioned(wrapper, wf, space, pending, resumed, broken);
+		return wf;
+	}
+
+	function splitRowCells(g:Grid, cells:Array<Cell>, r:Int, space:Space, fr:Fragmentation, top:Float, reserve:Float, colX:Array<Float>,
+			curPass:Int):{height:Float, tokens:ObjectMap<Box, BreakToken>, progress:Bool} {
+		var frags = space.fragments, tokens = new ObjectMap<Box, BreakToken>(), height = 0.0, progress = false;
+		for (cell in cells) {
+			var cw = colX[cell.col + cell.cols] - colX[cell.col] - g.spacingH;
+			var sub = fr.parallel(g.rows[r], cell.box);
+			var f:Int;
+			if (sub == null) {
+				f = frags.add(Fragments.BOX, cell.box, cw, 0);
+				frags.setRange(f, Box.NO_START, 0);
+			} else {
+				function lay():Int {
+					var cs = space.child(cw, Math.NaN);
+					cs.fixedWidth = cw;
+					if (g.collapse) cs.borders = cell.borders ?? cellBorders(g, cell);
+					cell.box.cellBorders = cs.borders;
+					cs.fragmentation = sub;
+					cs.pageTop = top;
+					cs.reserve = reserve;
+					cell.box.uncache();
+					return flow.child(cell.box, cs);
+				}
+				f = lay();
+				if (sub.decide()) f = lay();
+				var t = sub.token();
+				var was = fr.resume(g.rows[r]), before = was != null && was.parallel != null ? was.parallel.get(cell.box) : null;
+				var had = before == null ? 0.0 : before.resumes.get(cell.box).consumed;
+				if (t == null || t.resumes.get(cell.box).consumed > had + 0.01) progress = true;
+				if (t != null) tokens.set(cell.box, t);
+				for (d in sub.deferred) fr.defer(d);
+			}
+			cell.fragment = f;
+			cell.fragPass = curPass;
+			cell.height = frags.height(f);
+			height = Math.max(height, cell.height);
+		}
+		return {height: height, tokens: tokens, progress: progress};
 	}
 
 	// ---- layout
@@ -1112,8 +1609,13 @@ class TableFlow implements FormattingContext {
 	static function empty(b:Box):Bool {
 		var c = b.first;
 		while (c != null) {
-			if (c.kind != Text || !~/^[ \t\n\r\x0C]*$/.match(c.text)) return false;
-			if (c.text.length > 0 && c.style.text.collapse != Collapse && c.style.text.collapse != Discard) return false;
+			if (c.kind != Text) return false;
+			var s = c.text;
+			for (i in 0...s.length) {
+				var ch = s.fastCodeAt(i);
+				if (ch != 32 && ch != 9 && ch != 10 && ch != 13 && ch != 12) return false;
+			}
+			if (s.length > 0 && c.style.text.collapse != Collapse && c.style.text.collapse != Discard) return false;
 			c = c.next;
 		}
 		return true;
@@ -1122,7 +1624,87 @@ class TableFlow implements FormattingContext {
 
 // a column for distribute: its min-content and max-content widths, a percentage (0: none), whether a width is set
 typedef TableColumn = {min:Float, max:Float, pct:Float, fixed:Bool};
-private typedef Cell = {box:Box, row:Int, col:Int, rows:Int, cols:Int, fragment:Int, height:Float, contentHeight:Float, baseline:Float, bottomEdge:Float};
+private typedef Cell = {box:Box, row:Int, col:Int, rows:Int, cols:Int, fragment:Int, fragPass:Int, borders:Null<Array<Float>>, height:Float, contentHeight:Float, baseline:Float, bottomEdge:Float};
+
+private class PagedTable {
+	public final table:Box;
+	public final fragments:Fragments;
+	public final cb:Float;
+	public final fixedWidth:Float;
+	public final spaceHeight:Float;
+	public final exact:Bool;
+	public final g:Grid;
+	public final edges:Array<Float>;
+	public final w:Float;
+	public final marginWidth:Float;
+	public final ml:Float;
+	public final mr:Float;
+	public final widths:Array<Float>;
+	public final colX:Array<Float>;
+	public final layoutX:Array<Float>;
+	public final collapsed:Array<Bool>;
+	public final firstVisible:Int;
+	public final hiddenBefore:Array<Int>;
+	public final gridLeft:Float;
+	public final gridWidth:Float;
+	public final rowCells:Array<Array<Cell>>;
+	public final spannedAcross:Array<Bool>;
+	public final inRowSpan:Array<Bool>;
+	public final spanStart:Array<Int>;
+	public final spanEnd:Array<Int>;
+	public final rowH:Array<Float>;
+	public final baselines:Array<Float>;
+	public final fallback:Array<Float>;
+	public final measured:Array<Bool>;
+	public final rowCollapsed:Array<Bool>;
+	public final specH:Float;
+	public final hasDefiniteHeight:Bool;
+	public final hEnd:Int;
+	public final fStart:Int;
+	public var allMeasured = false;
+	public var lastTable:Null<TableGrid> = null;
+
+	public function new(table:Box, fragments:Fragments, cb:Float, fixedWidth:Float, spaceHeight:Float, exact:Bool, g:Grid, edges:Array<Float>, w:Float,
+			marginWidth:Float, ml:Float, mr:Float, widths:Array<Float>, colX:Array<Float>, layoutX:Array<Float>, collapsed:Array<Bool>, firstVisible:Int,
+			hiddenBefore:Array<Int>, gridLeft:Float, gridWidth:Float, rowCells:Array<Array<Cell>>, spannedAcross:Array<Bool>, inRowSpan:Array<Bool>,
+			spanStart:Array<Int>, spanEnd:Array<Int>, rowH:Array<Float>, baselines:Array<Float>, fallback:Array<Float>, measured:Array<Bool>,
+			rowCollapsed:Array<Bool>, specH:Float, hasDefiniteHeight:Bool, hEnd:Int, fStart:Int) {
+		this.table = table;
+		this.fragments = fragments;
+		this.cb = cb;
+		this.fixedWidth = fixedWidth;
+		this.spaceHeight = spaceHeight;
+		this.exact = exact;
+		this.g = g;
+		this.edges = edges;
+		this.w = w;
+		this.marginWidth = marginWidth;
+		this.ml = ml;
+		this.mr = mr;
+		this.widths = widths;
+		this.colX = colX;
+		this.layoutX = layoutX;
+		this.collapsed = collapsed;
+		this.firstVisible = firstVisible;
+		this.hiddenBefore = hiddenBefore;
+		this.gridLeft = gridLeft;
+		this.gridWidth = gridWidth;
+		this.rowCells = rowCells;
+		this.spannedAcross = spannedAcross;
+		this.inRowSpan = inRowSpan;
+		this.spanStart = spanStart;
+		this.spanEnd = spanEnd;
+		this.rowH = rowH;
+		this.baselines = baselines;
+		this.fallback = fallback;
+		this.measured = measured;
+		this.rowCollapsed = rowCollapsed;
+		this.specH = specH;
+		this.hasDefiniteHeight = hasDefiniteHeight;
+		this.hEnd = hEnd;
+		this.fStart = fStart;
+	}
+}
 
 private class Grid {
 	public final rows:Array<Box> = [];

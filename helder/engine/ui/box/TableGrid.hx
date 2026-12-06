@@ -36,22 +36,45 @@ class TableGrid {
 	public var spacing = 0.0;
 	// (the horizontal lines' segments: (rows + 1) * columns, line r above row r; the vertical
 	// ones': rows * (columns + 1), line c left of column c)
-	public final hWidth:Array<Float> = [];
-	public final hStyle:Array<String> = [];
-	public final hColor:Array<Int> = [];
-	public final vWidth:Array<Float> = [];
-	public final vStyle:Array<String> = [];
-	public final vColor:Array<Int> = [];
+	public var hWidth(default, null):Array<Float>;
+	public var hStyle(default, null):Array<String>;
+	public var hColor(default, null):Array<Int>;
+	public var vWidth(default, null):Array<Float>;
+	public var vStyle(default, null):Array<String>;
+	public var vColor(default, null):Array<Int>;
 	// (the cell a segment's border came from, and its side: cell * 4 + 0 left, 1 top, 2 right, 3 bottom; a row's,
 	// a column's or the table's that and OTHER, the cell at the edge; -1 none)
-	public final hFrom:Array<Int> = [];
-	public final vFrom:Array<Int> = [];
+	public var hFrom(default, null):Array<Int>;
+	public var vFrom(default, null):Array<Int>;
 
 	public static inline var OTHER = 1 << 28;
 
 	public function new(columns:Int, rows:Int) {
 		this.columns = columns;
 		this.rows = rows;
+		hWidth = [];
+		hStyle = [];
+		hColor = [];
+		vWidth = [];
+		vStyle = [];
+		vColor = [];
+		hFrom = [];
+		vFrom = [];
+	}
+
+	// a page fragment's own grid sharing this table's immutable collapsed border segments
+	public function share():TableGrid {
+		var g = new TableGrid(columns, rows);
+		g.collapse = collapse;
+		g.hWidth = hWidth;
+		g.hStyle = hStyle;
+		g.hColor = hColor;
+		g.hFrom = hFrom;
+		g.vWidth = vWidth;
+		g.vStyle = vStyle;
+		g.vColor = vColor;
+		g.vFrom = vFrom;
+		return g;
 	}
 
 	public function collapsing() {

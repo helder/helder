@@ -360,6 +360,7 @@ class PagedView {
 	static function afresh(b:Null<Box>) {
 		if (b == null) return;
 		b.uncache();
+		b.table = null;
 		b.minContent = b.maxContent = b.contentMin = b.contentMax = Math.NaN;
 		var c = b.first;
 		while (c != null) {

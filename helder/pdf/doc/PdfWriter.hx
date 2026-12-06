@@ -399,31 +399,92 @@ class PdfWriter {
 		}
 	}
 
+	static final BYTE_STR:Array<String> = [for (i in 0...256) num(i / 255)];
+	static final HEX_CODES:Array<Int> = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70];
+
+	static inline function addHex4(out:StringBuf, v:Int) {
+		out.addChar(HEX_CODES[(v >> 12) & 15]);
+		out.addChar(HEX_CODES[(v >> 8) & 15]);
+		out.addChar(HEX_CODES[(v >> 4) & 15]);
+		out.addChar(HEX_CODES[v & 15]);
+	}
+
+	// (a number written straight into a StringBuf: at most four decimals, never an exponent)
+	static function addNum(out:StringBuf, v:Float) {
+		var n = Math.fround(v * 10000);
+		if (n == 0 || !Math.isFinite(n)) {
+			out.addChar("0".code);
+			return;
+		}
+		if (n < 0) {
+			out.addChar("-".code);
+			n = -n;
+		}
+		var whole = Math.ffloor(n / 10000), frac = Std.int(n - whole * 10000);
+		if (whole < 2147483647) out.add(Std.int(whole)) else out.add(whole);
+		if (frac > 0) {
+			out.addChar(".".code);
+			var d0 = Std.int(frac / 1000), r0 = frac - d0 * 1000;
+			var d1 = Std.int(r0 / 100), r1 = r0 - d1 * 100;
+			var d2 = Std.int(r1 / 10), d3 = r1 - d2 * 10;
+			out.addChar(48 + d0);
+			if (r0 > 0) {
+				out.addChar(48 + d1);
+				if (r1 > 0) {
+					out.addChar(48 + d2);
+					if (d3 > 0) out.addChar(48 + d3);
+				}
+			}
+		}
+	}
+
 	// (a number as PDF writes one: at most four decimals, never an exponent)
 	static function num(v:Float):String {
-		var n = Math.fround(v * 10000);
-		if (n == 0 || !Math.isFinite(n)) return "0";
-		var neg = n < 0;
-		if (neg) n = -n;
-		var whole = Math.ffloor(n / 10000), frac = Std.int(n - whole * 10000);
-		var s = whole < 2147483647 ? Std.string(Std.int(whole)) : Std.string(whole);
-		if (frac > 0) {
-			var f = StringTools.lpad(Std.string(frac), "0", 4);
-			while (StringTools.endsWith(f, "0"))
-				f = f.substr(0, f.length - 1);
-			s += "." + f;
-		}
-		return neg ? "-" + s : s;
+		var b = new StringBuf();
+		addNum(b, v);
+		return b.toString();
+	}
+
+	static inline function addRgb(out:StringBuf, c:Int) {
+		out.add(BYTE_STR[(c >> 16) & 255]);
+		out.addChar(" ".code);
+		out.add(BYTE_STR[(c >> 8) & 255]);
+		out.addChar(" ".code);
+		out.add(BYTE_STR[c & 255]);
 	}
 
 	static function rgb(c:Int):String
-		return '${num(((c >> 16) & 255) / 255)} ${num(((c >> 8) & 255) / 255)} ${num((c & 255) / 255)}';
+		return BYTE_STR[(c >> 16) & 255] + " " + BYTE_STR[(c >> 8) & 255] + " " + BYTE_STR[c & 255];
 
 	// a path through m into canvas units
 	static function path(p:Path, m:Matrix, out:StringBuf) {
-		var pts = p.points, pi = 0;
-		inline function pt(k:Int)
-			out.add(num(m.mapX(pts[k], pts[k + 1])) + " " + num(m.mapY(pts[k], pts[k + 1])) + " ");
+		var pts = p.points;
+		// (axis-aligned rectangle: one re operator instead of four lines and a close)
+		if (p.verbCount == 5 && m.b == 0 && m.c == 0 && p.verbs[0] == Path.MOVE && p.verbs[1] == Path.LINE && p.verbs[2] == Path.LINE
+			&& p.verbs[3] == Path.LINE && p.verbs[4] == Path.CLOSE) {
+			var x0 = pts[0], y0 = pts[1], x1 = pts[2], y1 = pts[3], x2 = pts[4], y2 = pts[5], x3 = pts[6], y3 = pts[7];
+			if ((y0 == y1 && x1 == x2 && y2 == y3 && x3 == x0) || (x0 == x1 && y1 == y2 && x2 == x3 && y3 == y0)) {
+				var ax = m.a * x0 + m.e, ay = m.d * y0 + m.f;
+				var bx = m.a * x2 + m.e, by = m.d * y2 + m.f;
+				var rx = ax < bx ? ax : bx, ry = ay < by ? ay : by;
+				addNum(out, rx);
+				out.addChar(" ".code);
+				addNum(out, ry);
+				out.addChar(" ".code);
+				addNum(out, Math.abs(bx - ax));
+				out.addChar(" ".code);
+				addNum(out, Math.abs(by - ay));
+				out.add(" re\n");
+				return;
+			}
+		}
+		var pi = 0;
+		inline function pt(k:Int) {
+			addNum(out, m.mapX(pts[k], pts[k + 1]));
+			out.addChar(" ".code);
+			addNum(out, m.mapY(pts[k], pts[k + 1]));
+			out.addChar(" ".code);
+		}
 		var lx = 0.0, ly = 0.0;
 		for (i in 0...p.verbCount)
 			switch p.verbs[i] {
@@ -443,7 +504,14 @@ class PdfWriter {
 					// (as a cubic: its control points two thirds of the way to the quadratic's)
 					var cx = pts[pi], cy = pts[pi + 1], x = pts[pi + 2], y = pts[pi + 3];
 					var c1x = lx + 2 / 3 * (cx - lx), c1y = ly + 2 / 3 * (cy - ly), c2x = x + 2 / 3 * (cx - x), c2y = y + 2 / 3 * (cy - y);
-					out.add('${num(m.mapX(c1x, c1y))} ${num(m.mapY(c1x, c1y))} ${num(m.mapX(c2x, c2y))} ${num(m.mapY(c2x, c2y))} ');
+					addNum(out, m.mapX(c1x, c1y));
+					out.addChar(" ".code);
+					addNum(out, m.mapY(c1x, c1y));
+					out.addChar(" ".code);
+					addNum(out, m.mapX(c2x, c2y));
+					out.addChar(" ".code);
+					addNum(out, m.mapY(c2x, c2y));
+					out.addChar(" ".code);
 					pt(pi + 2);
 					out.add("c\n");
 					lx = x;
@@ -475,20 +543,44 @@ class PdfWriter {
 		var alpha = p.alpha * (s == null ? ((p.color >>> 24) & 255) / 255 : 1);
 		var smask = s != null ? gradientMask(r, cast s, m) : -1;
 		var gs = resources.state(alpha, alpha, p.blend, smask);
-		out.add('/$gs gs\n');
-		if (s == null) out.add('${rgb(p.color)} ${stroke ? "RG" : "rg"}\n') else {
+		out.add("/");
+		out.add(gs);
+		out.add(" gs\n");
+		if (s == null) {
+			addRgb(out, p.color);
+			out.add(stroke ? " RG\n" : " rg\n");
+		} else {
 			var pat = shadingPattern(r, cast s, m);
 			out.add('/Pattern ${stroke ? "CS" : "cs"} /P$pat ${stroke ? "SCN" : "scn"}\n');
 		}
 	}
 
 	static function pen(st:Stroke, out:StringBuf) {
-		out.add('${num(st.width)} w ${st.cap.kind} J ${st.join.kind} j ${num(st.miterLimit)} M\n');
+		addNum(out, st.width);
+		out.add(" w ");
+		out.add(st.cap.kind);
+		out.add(" J ");
+		out.add(st.join.kind);
+		out.add(" j ");
+		addNum(out, st.miterLimit);
+		out.add(" M\n");
 		if (st.dash != null && st.dash.valid()) out.add('[${[for (d in st.dash.intervals) num(d)].join(" ")}] ${num(st.dash.offset)} d\n');
 	}
 
-	static function cm(m:Matrix):String
-		return '${num(m.a)} ${num(m.b)} ${num(m.c)} ${num(m.d)} ${num(m.e)} ${num(m.f)} cm\n';
+	static inline function addCm(out:StringBuf, m:Matrix) {
+		addNum(out, m.a);
+		out.addChar(" ".code);
+		addNum(out, m.b);
+		out.addChar(" ".code);
+		addNum(out, m.c);
+		out.addChar(" ".code);
+		addNum(out, m.d);
+		out.addChar(" ".code);
+		addNum(out, m.e);
+		out.addChar(" ".code);
+		addNum(out, m.f);
+		out.add(" cm\n");
+	}
 
 	function paintOp(r:Recorder, o:Op, out:StringBuf) {
 		var stroke = o.kind == StrokePath;
@@ -500,7 +592,7 @@ class PdfWriter {
 		setPaint(r, o.paint, o.matrix, stroke, out);
 		if (stroke) {
 			// (a stroke in its own units: the transform made the PDF's, the pen with it)
-			out.add(cm(o.matrix));
+			addCm(out, o.matrix);
 			pen(o.stroke, out);
 			path(o.path, Matrix.IDENTITY, out);
 			out.add("S\nQ\n");
@@ -517,7 +609,40 @@ class PdfWriter {
 	// a piece of one glyph whose characters ToUnicode can say is shown as it is, the others are each an
 	// ActualText span of their characters in order (the next op after them returned)
 	function text(r:Recorder, from:Int, to:Int, out:StringBuf):Int {
-		var s = r.ops[from].run.text;
+		var firstOp = r.ops[from], s = firstOp.run.text;
+		// (fast path: a lone op of monotonic 1:1 non-ignorable glyphs that all map cleanly into ToUnicode)
+		if (from + 1 >= to || r.ops[from + 1].kind != Text || r.ops[from + 1].run.text != s) {
+			var run = firstOp.run, cnt = run.count;
+			if (cnt > 0) {
+				var simple = true, prevEnd = -1;
+				for (k in 0...cnt) {
+					var st = run.start(k), en = run.end(k);
+					if (st < prevEnd || en <= st) {
+						simple = false;
+						break;
+					}
+					if (prevEnd >= 0 && st > prevEnd) {
+						simple = false;
+						break;
+					}
+					prevEnd = en;
+				}
+				if (simple && prevEnd == s.length) {
+					var f = fonts.get(run.face);
+					var allMapped = true;
+					for (k in 0...cnt) {
+						if (!f.map(run.id(k), s.substring(run.start(k), run.end(k)))) {
+							allMapped = false;
+							break;
+						}
+					}
+					if (allMapped) {
+						textPart(r, firstOp, 0, cnt, out);
+						return from + 1;
+					}
+				}
+			}
+		}
 		var j = from;
 		var hulls:Array<Array<Int>> = [];
 		while (j < to && r.ops[j].kind == Text && r.ops[j].run.text == s) {
@@ -633,7 +758,8 @@ class PdfWriter {
 		if (resources.fonts.indexOf(f) < 0) resources.fonts.push(f);
 		var stroke = o.stroke != null, visible = plainPaint(o.paint);
 		var size = run.size, sx = size * run.scaleX;
-		var colour = [for (k in a...b) colourGlyph(face, run.id(k), size)];
+		var hasColor = face.bitmapsOnly || face.hasColor;
+		var colour:Null<Array<Bool>> = hasColor ? [for (k in a...b) colourGlyph(face, run.id(k), size)] : null;
 		if (!visible) {
 			// (a paint text cannot have: the outlines, drawn as a path is)
 			var part = new ShapedRun(face, size);
@@ -648,39 +774,73 @@ class PdfWriter {
 			p.paint = o.paint;
 			p.stroke = o.stroke;
 			paintOp(r, p, out);
-		} else
+		} else if (colour != null)
 			for (k in a...b)
 				if (colour[k - a]) colourGlyphDrawn(r, o, k, out);
-		out.add("q\n" + cm(o.matrix));
+		out.add("q\n");
+		addCm(out, o.matrix);
 		if (visible) {
 			setPaint(r, o.paint, o.matrix, stroke, out);
 			if (stroke) pen(o.stroke, out);
 		}
-		out.add('BT\n/${f.name} 1 Tf\n');
-		var mode = -1, open = false, px = 0.0, py = 0.0;
+		out.add("BT\n/");
+		out.add(f.name);
+		out.add(" 1 Tf\n");
+		var mode = -1, open = false, hexOpen = false, px = 0.0, py = 0.0;
+		var invSx = 1000 / sx, advScale = sx / 1000, invEm = 1000 / face.unitsPerEm;
 		for (k in a...b) {
-			var want = !visible || colour[k - a] ? 3 : stroke ? 1 : 0;
+			var want = !visible || (colour != null && colour[k - a]) ? 3 : stroke ? 1 : 0;
 			if (want != mode) {
+				if (hexOpen) {
+					out.addChar(">".code);
+					hexOpen = false;
+				}
 				if (open) out.add("] TJ\n");
 				open = false;
-				out.add('$want Tr\n');
+				out.add(want);
+				out.add(" Tr\n");
 				mode = want;
 			}
 			var x = run.x(k), y = run.y(k), g = run.id(k);
 			if (open && Math.abs(y - py) < 1e-4) {
 				// (the pen moved from the advance's end to where the layout put the glyph)
-				var adj = (px - x) * 1000 / sx;
-				if (Math.abs(adj) >= 0.01) out.add(num(adj) + " ");
+				var adj = (px - x) * invSx;
+				if (Math.abs(adj) >= 0.01) {
+					if (hexOpen) {
+						out.addChar(">".code);
+						hexOpen = false;
+					}
+					addNum(out, adj);
+					out.addChar(" ".code);
+				}
 			} else {
+				if (hexOpen) {
+					out.addChar(">".code);
+					hexOpen = false;
+				}
 				if (open) out.add("] TJ\n");
-				out.add('${num(sx)} 0 ${num(run.skew * sx)} ${num(-size)} ${num(x)} ${num(y)} Tm\n[');
+				addNum(out, sx);
+				out.add(" 0 ");
+				addNum(out, run.skew * sx);
+				out.addChar(" ".code);
+				addNum(out, -size);
+				out.addChar(" ".code);
+				addNum(out, x);
+				out.addChar(" ".code);
+				addNum(out, y);
+				out.add(" Tm\n[");
 				open = true;
 			}
-			out.add("<" + StringTools.hex(f.code(g), 4) + ">");
+			if (!hexOpen) {
+				out.addChar("<".code);
+				hexOpen = true;
+			}
+			addHex4(out, f.code(g));
 			// (the width a reader advances by: W's, whole thousandths)
-			px = x + Math.round(f.width(g)) * sx / 1000;
+			px = x + Math.round(face.advance(g) * invEm) * advScale;
 			py = y;
 		}
+		if (hexOpen) out.addChar(">".code);
 		if (open) out.add("] TJ\n");
 		out.add("ET\nQ\n");
 	}
@@ -898,11 +1058,23 @@ private class Resources {
 	public final patterns:Array<Int> = [];
 	public final images:Array<Int> = [];
 	public final forms:Array<Int> = [];
+	final stateMap = new Map<String, String>();
+	var opaqueState:Null<String> = null;
 
 	public function new() {}
 
 	// an ExtGState of these opacities and blend mode: its name
 	public function state(fill:Float, stroke:Float, blend:Null<Blender>, smask = -1):String {
+		if (fill >= 1 && stroke >= 1 && blend == null && smask < 0) {
+			if (opaqueState == null) {
+				var s = "<< /Type /ExtGState /ca 1 /CA 1 /BM /Normal >>";
+				var name = "GS" + states.length;
+				states.push(s);
+				stateMap.set(s, name);
+				opaqueState = name;
+			}
+			return opaqueState;
+		}
 		var bm = blend == null ? "Normal" : switch blend.code {
 			case 0: "Multiply";
 			case 1: "Screen";
@@ -922,12 +1094,13 @@ private class Resources {
 			case _: "Normal";
 		}
 		var s = '<< /Type /ExtGState /ca ${fill > 1 ? 1 : fill} /CA ${stroke > 1 ? 1 : stroke} /BM /$bm${smask >= 0 ? ' /SMask $smask 0 R' : ""} >>';
-		var i = states.indexOf(s);
-		if (i < 0) {
+		var name = stateMap.get(s);
+		if (name == null) {
+			name = "GS" + states.length;
 			states.push(s);
-			i = states.length - 1;
+			stateMap.set(s, name);
 		}
-		return "GS" + i;
+		return name;
 	}
 
 	public function dict():String {
