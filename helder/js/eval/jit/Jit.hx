@@ -14,7 +14,6 @@ import helder.js.eval.Run;
 #if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
 import helder.js.eval.jit.JitMem.JitCall;
 import helder.js.eval.jit.JitMem.JitCallSafe;
-import helder.js.eval.jit.JitMem.LibM;
 import hxmc.I64;
 import hxmc.unsafe.Callback;
 import hxmc.unsafe.Ptr;
@@ -150,7 +149,8 @@ class Jit {
 		if (b != b) return b; // NaN exponent -> NaN
 		if (b == 0.0) return 1.0; // x ** ±0 === 1 (even for NaN)
 		if ((a == 1.0 || a == -1.0) && ((b - b) != 0.0)) return b - b; // (±1) ** ±Infinity -> NaN
-		return LibM.pow(a, b);
+		// (hxmc's own pow: libm is no library of Linux's glibc mode)
+		return Math.pow(a, b);
 	}
 
 	static function ensureScratch():Bool {

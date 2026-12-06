@@ -13,10 +13,6 @@ import hxmc.unsafe.UInt32;
 	static function sys_icache_invalidate(start:Ptr, len:I64):Void;
 }
 
-@:hxmc.c @:hxmc.fast extern class LibM {
-	static function pow(a:Float, b:Float):Float;
-}
-
 @:hxmc.c @:hxmc.fast extern class JitCall {
 	// Signature: int64_t fn(double* locals, double* stack, uint8_t* tags, double* consts)
 	@:hxmc.indirect static function call4(fn:Ptr, locals:Ptr, stack:Ptr, tags:Ptr, consts:Ptr):I64;
