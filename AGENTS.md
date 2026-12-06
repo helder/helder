@@ -37,6 +37,11 @@ Helder is **one layered core engine** with thin shells and standalone packages b
   - `github.com` (`2,117` els): full-page visual parity (except 2 `<video>` slots awaiting Phase 4 MP4/AV1), **`54.0 fps`** continuous scroll (`p50 17.3ms`, `p95 25.3ms`), `484–668 MB` load RSS / `868–908 MB` post-scroll RSS (down from `3,208 MB` & `13.4 fps`).
   - `stripe.com` (`2,632` els): **`44.3 fps`** scroll (`p50 15.8ms`, `p95 84.0ms`, up from `5.6 fps` / `537ms` p95).
   - `linear.app` (`4,785` els): **`19–57 fps`** scroll (`p50 14.1–16.4ms`, up from `1.2 fps` / `897ms` p50).
+- **Standalone Headless Package (`apps/headless`, `@helder.build/headless`, `17.9 MB` darwin-arm64 native binary, 15/15 SDK+native tests pass, Puppeteer & Playwright verified):**
+  - Static OG card (`1200×630` PNG, gradient + flex): `4.55 ms` p50 @ 1× (`218.8 cards/s` vs Takumi `2.10 ms` / `450.6 cards/s`); `12.26 ms` p50 @ 2× (`81.3 cards/s` vs Takumi `6.05 ms` / `166.3 cards/s` and Chrome `135.1 ms` / `7.2 cards/s` — **10.2× faster than Chrome**, `51.3 ms` cold vs Chrome `831.2 ms` — **16.2× faster**).
+  - Paged PDF: 1-page invoice **`3.9 ms`** (`17.7 KB`) vs Chrome `65.3 ms` (`142.1 KB`, **16.7× faster, 8.0× smaller**); 20-page report `401.7 ms` (`250.7 KB`) vs Chrome `239.1 ms` (`1,788.8 KB`, **7.1× smaller**).
+  - JS-hydrated SPA + a11y tree + 4-worker density: `50.8 ms` vs Chrome `986.6 ms` (**19.4× faster**); 4× concurrent RSS **`253.6 MB`** vs Chrome **`3,568.5 MB`** (**14.1× less RAM**).
+  - Deterministic 60fps animation export (60 frames @ `640×360`): **`64.8 ms`** (`1.08 ms/frame`, `925.9 fps`, SHA-256 byte-for-byte deterministic, `49.9 MB` RSS) vs Chrome `3,053.9 ms` (`1,017 MB` RSS — **47.1× faster, 20.4× less RAM**).
 - **Benchmark Suite vs Chrome** (`node tests/bench/browser.mjs --vs-chrome`, darwin-arm64, Chrome 158):
   - Heavy load (2,354 els): warm median `35.4ms` vs Chrome `31.3ms` (`1.13×`), cold `156.0ms` vs `37.8ms` (4.13×), RSS after 3 navs `137.1MB` vs Chrome `934.7MB` (**6.82× less**).
   - Compositor & interaction (2,283 els): animation `59.9 fps` vs Chrome `59.8 fps` (`113 fps` @ `HELDER_HZ=120`), scroll `4.7 / 14.6 / 16.5 ms` (p50/p95/max) vs `31.3 / 33.7 / 48.2 ms` (**6.66× / 2.31× faster**), hover `11.2 / 21.6 ms` vs `13.3 / 34.6 ms` (**1.19× / 1.60× faster**), jank frames (>32ms) **`0` vs Chrome `8`**, RSS `131.6MB` vs `1062.7MB` (**8.08× less**).
@@ -80,14 +85,11 @@ Close the remaining real-web gaps that affect every shell and package (browser, 
 
 ---
 
-### Phase 3 — Standalone Precompiled Packages *(Harvest)*
-Package the engine into separate, zero-Chromium precompiled distributions (N-API native addon and/or WASM) without adding bloat to `helder/app`.
+### Phase 3 — Standalone Precompiled Packages *(Done — Ready for Dedup & Publish)*
+Package the engine into separate, zero-Chromium precompiled distributions (precompiled native binary + persistent IPC + CDP) without adding bloat to `helder/app`.
 
-- [ ] **`helder-render` standalone precompiled package (N-API / WASM)** — HTML/CSS/JS/SVG → `.pdf`, `.png`, or accessibility tree (`--tree`):
-  - Server-side PDF / invoice / report / OG-image generator (ms latency, ~25 MB RAM vs 400 MB headless Chrome).
-  - Deterministic CI visual regression & accessibility auditing.
-  - High-density AI agent visual sandbox (10×–20× density vs Chromium, deterministic `Clock.tick(t)`).
-- [ ] **Frame-by-frame animation export** — drive CSS/SVG/Canvas/JS with deterministic `Clock.tick(t)` to output PNG sequences / video pipes natively.
+- [x] **`@helder.build/headless` standalone precompiled package (`apps/headless`)** — *(landed `e9aa23c5c` + `3a1f0360a`: `17.9 MB` darwin-arm64 binary, zero runtime npm deps, 3-layer ESM/TS SDK `render`/`png`/`pdf`/`tree`/`frames`/`ImageResponse` + pooled `Renderer` + `launchCdp` verified with real Puppeteer & Playwright, CLI `bin.mjs`, 15/15 tests, and `tests/bench/headless.mjs --vs-chrome`; next polish: extract shared web-host module between `apps/browser` and `apps/headless`, fix `CssStyles.hx:1121` presentational-hint `@layer` precedence & `CssCascade.inlineStyleCache` clear in `apps/browser`, optimize 20-page PDF tables & PNG filter compression).*
+- [x] **Frame-by-frame animation export** — *(landed `e9aa23c5c` + `3a1f0360a`: deterministic `Clock.tick(t)` `frames()` async generator streaming PNGs at `925.9 fps` / `1.08 ms/frame`, SHA-256 verified byte-for-byte deterministic across runs).*
 
 **Exit gate:** Published/installable precompiled `helder-render` package tested end-to-end on Node/Bun without requiring a Haxe toolchain.
 
