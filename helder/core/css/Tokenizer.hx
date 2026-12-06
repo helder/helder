@@ -9,6 +9,7 @@ using StringTools;
 // (§3.3) done as each code point is read (CR, FF and CR LF are one LF,
 // NUL and a lone surrogate U+FFFD, a surrogate pair one code point), so
 // offsets are the text's own and plain values are substrings of it.
+@:hxmc.memo
 class Tokenizer {
 	static inline var EOF = -1;
 

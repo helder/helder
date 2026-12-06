@@ -10,6 +10,7 @@ package helder.js;
 // "exclude"} take their names. What no group's names reach a program has
 // always (Object, Array, Math...). A program whose names come when it runs
 // (an interpreter's: helder.js.eval) installs every one (installEvery).
+@:hxmc.memo
 class Groups {
 	// every group's installer called (Seed.libInstall<installer>), but eval's own: made from the
 	// table when compiled, so a group added is installed too; one with no installer an error here

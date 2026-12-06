@@ -18,6 +18,7 @@ import helder.engine.css.CssSheet.CssSheetRule;
 // window's styles are compiled (helder.engine.ui's CompiledStyles) links no
 // sheet. sheet is the parts installed, in html.css's order; its version
 // tells a cascade to index it again (CssStyles).
+@:hxmc.memo
 class CssUserAgentParts {
 	public static final sheet = @:privateAccess new CssSheet(UserAgent, null, []);
 	public static var version(default, null) = 0;

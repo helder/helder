@@ -12,6 +12,7 @@ import helder.gfx.shader.Ir;
 // out_*, u_*, make_*, tex_*, smp_*, sb_*, img_*; and wg_*, sg_*, a compute
 // stage's workgroup memory and subgroups', locals' too), with _2, _3, ... when taken. The order is what keeps the
 // emitted text the same from either language.
+@:hxmc.memo
 class Names {
 	final globals = new Map<String, Bool>();
 

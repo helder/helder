@@ -9,6 +9,7 @@ using StringTools;
 // The value definition syntax read and printed (CSS Values 4 §2), and the
 // generated data looked up: a property's definition, a named type's in its
 // context (webref's `for`: clip's rect() is not a shape's).
+@:hxmc.memo
 class CssGrammars {
 	static var props:Null<Map<String, CssDefinition>>;
 	static var types:Null<Map<String, Array<CssTypeDefinition>>>;

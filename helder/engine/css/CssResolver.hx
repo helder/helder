@@ -31,6 +31,7 @@ typedef CssCandidate = {d:CssDeclared, rank:Int, context:Int, attached:Bool, lay
 // properties inherit (the parent style's) or take their initial value.
 // CssStyles makes one when no style made before fits, and keeps what it
 // works out in the element's groups.
+@:hxmc.memo
 class CssResolver {
 	// A declaration as a candidate in its element's cascade: its origin and
 	// importance's rank (important: author, user, UA), encapsulation context

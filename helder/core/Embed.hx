@@ -14,6 +14,7 @@ import sys.io.File;
 // under the project (-D helder.root). Only haxe.crypto.Base64.decode is
 // generated, so a program that embeds a font links nothing of
 // helder.app.asset (tests/web/links.mjs).
+@:hxmc.memo
 class Embed {
 	public static macro function bytes(path:ExprOf<String>):Expr {
 		final p = switch path.expr {

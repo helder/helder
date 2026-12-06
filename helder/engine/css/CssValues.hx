@@ -13,6 +13,7 @@ using Lambda;
 
 // A property's value read against its grammar, written in CSSOM's
 // canonical form, and computed as far as needs no layout.
+@:hxmc.memo
 class CssValues {
 	public static final DEFAULT:CssComputeContext = {
 		fontSize: 16,

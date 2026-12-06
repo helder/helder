@@ -24,6 +24,7 @@ enum CssCounterDescriptor {
 // value is invalid, which leaves the descriptor out. A <symbol> is a
 // string or an identifier (an image's is left empty: a marker's text
 // can't be one); an <integer> may be a math function.
+@:hxmc.memo
 class CssCounterDescriptors {
 	public static function parse(name:String, values:Array<CssValue>):Null<CssCounterDescriptor> {
 		var v = [for (x in values) if (!x.match(Token(_.kind => Whitespace))) x];

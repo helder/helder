@@ -13,6 +13,7 @@ import haxe.macro.Expr;
 //
 // The shader definition's adapter (Lower) knows them by name, so the names
 // here are part of its interface.
+@:hxmc.memo
 class ShaderMathBuild {
 	static final XYZW = ["x", "y", "z", "w"];
 	static final MATH = ["Vec2", "Vec3", "Vec4", "Mat4"];

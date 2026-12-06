@@ -13,6 +13,7 @@ import haxe.macro.Expr;
 //
 // The shader definition's adapter (helder.gfx.shader's Lower) knows them by
 // name, so the names here are part of its interface.
+@:hxmc.memo
 class VecBuild {
 	static final XYZW = ["x", "y", "z", "w"];
 

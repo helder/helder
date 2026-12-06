@@ -12,6 +12,7 @@ import helder.gfx.shader.Ir;
 // barrier, its subgroup's 4 values read and combined, a barrier again (the
 // scratch free for the next). Uniformity keeps every invocation of the
 // workgroup at those barriers.
+@:hxmc.memo
 class Subgroups {
 	public static final OPS = [
 		"subgroupAdd", "subgroupMin", "subgroupMax", "subgroupBroadcast", "subgroupShuffle", "subgroupAll", "subgroupAny"

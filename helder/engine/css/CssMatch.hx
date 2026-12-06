@@ -20,6 +20,7 @@ import helder.core.css.CssToken;
 // numbers and dimensions, strings, identifiers, url(), `<color>`, the
 // math functions wherever a number or dimension may be) are matched here,
 // the rest by their definitions in CssTable.
+@:hxmc.memo
 class CssMatch {
 	static final WIDE = ["initial", "inherit", "unset", "revert", "revert-layer", "revert-rule", "default"];
 	static final excludedCache = new Map<String, Map<String, Bool>>();

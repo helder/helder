@@ -15,6 +15,7 @@ using StringTools;
 // what of the value each longhand is. A longhand left out is its initial
 // value; a shorthand's reset-only longhands (font's font-kerning, border's
 // border-image) are set to theirs too.
+@:hxmc.memo
 class CssShorthands {
 	static final SIDES = ["top", "right", "bottom", "left"];
 	static final CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"];

@@ -7,6 +7,7 @@ package helder.engine.css;
 typedef CssDefinition = {name:String, syntax:String, initial:Null<String>, inherited:Null<Bool>, longhands:Array<String>, alias:Null<String>}
 typedef CssTypeDefinition = {name:String, scope:Array<String>, syntax:Null<String>}
 
+@:hxmc.memo
 class CssTable {
 	@:isVar public static var properties(get, null):Array<CssDefinition>;
 	@:isVar public static var types(get, null):Array<CssTypeDefinition>;

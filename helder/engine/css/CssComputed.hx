@@ -36,6 +36,7 @@ typedef CssComputeContext = {
 // knows them, math functions simplified, clamped to their range and
 // rounded when integers, keywords that compute to numbers as those
 // (positions, font-width, line widths, font-size and font-weight's).
+@:hxmc.memo
 class CssComputed {
 	public static function terms(property:String, terms:Array<CssTerm>, ctx:CssComputeContext):Array<CssTerm> {
 		var fontSize = property == "font-size" ? ctx.parentFontSize ?? 16 : ctx.fontSize ?? 16;

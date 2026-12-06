@@ -9,6 +9,7 @@ import haxe.macro.Expr;
 // addresses first, then Quads' Floats (8 bytes each, Haxe's doubles: the
 // same math as on the heap), then a band's own state, which only its
 // copy has (RECORD bytes recorded, SIZE with the state)
+@:hxmc.memo
 class QuadBuild {
 	// Quads' fields into its record r (after its draw found its pixels)
 	public static macro function store():haxe.macro.Expr

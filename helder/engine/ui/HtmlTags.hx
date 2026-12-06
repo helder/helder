@@ -8,6 +8,7 @@ import haxe.macro.Expr;
 // has a part of HTML's user agent sheet installs it (CssUserAgentParts) and
 // what its rules need, then makes the element: markup's literal tags link
 // only their own.
+@:hxmc.memo
 class HtmlTags {
 	static final TABLES = ["table", "caption", "colgroup", "col", "thead", "tbody", "tfoot", "tr", "td", "th"];
 	// (list items' markers: ListCounters' in a closed world; summary's and details' the cascade's counters)

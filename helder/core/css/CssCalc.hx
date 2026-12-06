@@ -33,6 +33,7 @@ typedef CssCalcContext = {
 	?rootMetrics:CssFontMetrics
 }
 
+@:hxmc.memo
 class CssCalc {
 	public static final FUNCTIONS = [
 		"calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",

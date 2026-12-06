@@ -89,6 +89,7 @@ typedef CssSheetOptions = {
 // through the caller's function (once each, in order), @namespace for
 // the selectors; @page, @font-face and @counter-style kept as data.
 // Invalid rules and declarations are dropped, as the spec says.
+@:hxmc.memo
 class CssSheet {
 	public final origin:CssOrigin;
 	public final url:Null<String>;
@@ -215,6 +216,7 @@ class CssSheet {
 	}
 }
 
+@:hxmc.memo
 private class Builder {
 	final origin:CssOrigin;
 	final options:CssSheetOptions;

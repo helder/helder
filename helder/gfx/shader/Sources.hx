@@ -16,6 +16,7 @@ import haxe.macro.Type;
 // code sees them): Context.withImports, around the definition's typing.
 // Any static or module-level function written in Haxe can be one; none
 // needs a mark.
+@:hxmc.memo
 class Sources {
 	static final cache = new Map<String, TypedExpr>();
 

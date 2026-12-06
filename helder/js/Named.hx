@@ -7,6 +7,7 @@ package helder.js;
 // program's scripts) every one. A member's install written
 // `Named.only("map", fixed(p, "map", ...))` is left out, and what only it
 // calls, where the program spells none of its names.
+@:hxmc.memo
 class Named {
 	// (the protocols' names: what the runtime and the lowering call by name)
 	static final KEPT = ["toString", "valueOf", "toJSON", "toISOString", "toLocaleString", "constructor", "prototype", "length", "name", "message", "stack",

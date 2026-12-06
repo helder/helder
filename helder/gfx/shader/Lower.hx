@@ -30,6 +30,7 @@ using haxe.macro.Tools;
 // Haxe stores in temporaries) put those statements before the statement
 // that uses them: shader code has no side effects but assignments, so that
 // order is safe.
+@:hxmc.memo
 class Lower implements ShaderAdapter {
 	static final SHADER_PACK = "helder.gfx.shader";
 	// (the math types: Vec2, Vec3, Vec4, Mat4)

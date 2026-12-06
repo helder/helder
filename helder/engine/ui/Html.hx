@@ -16,6 +16,7 @@ package helder.engine.ui;
 // The style: a string, as written, or an object of properties
 // ({color: "red", fontSize: 12}: names in camelCase or as CSS has them,
 // numbers in px but for the unitless properties, null leaving one out).
+@:hxmc.memo
 class Html {
 	// elements without content or end tag
 	public static final VOID = [

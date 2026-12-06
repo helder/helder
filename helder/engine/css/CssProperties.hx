@@ -19,6 +19,7 @@ enum abstract CssImpact(Int) {
 // logical one), kind (0 keyword, 1 number, 2 length, 3 colour, 4 display,
 // 5 terms), keywords, impact, and a logical one's physical property
 // (horizontal-tb, ltr and rtl).
+@:hxmc.memo
 class CssProperties {
 	public static inline var COUNT = 263;
 	// (as data, CssPacked's, a string each: hxmc runs a static's initializer

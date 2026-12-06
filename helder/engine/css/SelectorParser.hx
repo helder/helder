@@ -15,6 +15,7 @@ using StringTools;
 // pseudo-element makes its selector invalid. Inside :is(), :where(),
 // :not(), :has() and :nth-child(of) a pseudo-element is invalid, and
 // :has() does not nest.
+@:hxmc.memo
 class SelectorParser {
 	final namespaces:Null<CssNamespaces>;
 	// (in a pseudo-class's arguments: no pseudo-elements there)

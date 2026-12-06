@@ -29,6 +29,7 @@ typedef CssColorMixValue = {space:String, hue:Null<String>, items:Array<{color:C
 // word: a relative colour's channel keyword, as written
 typedef CssColorPart = {v:Float, kind:Int, ?expr:CssCalcNode, ?word:String}
 
+@:hxmc.memo
 class CssColors {
 	public static final SPACES = ["srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50", "xyz-d65"];
 	static final FUNCTIONS = ["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color"];

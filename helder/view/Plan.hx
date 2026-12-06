@@ -13,6 +13,9 @@ import helder.view.Syntax;
 // (static text joined, runs of text and holes through the runtime),
 // components called through factories (() -> Name({props}), their children
 // a literal of their own). Plain Haxe: no macro API.
+// (hxmc's module cache: count only keeps a build's literals' names apart,
+// any value does)
+@:hxmc.memo
 class Plan<E> {
 	// (every literal planned, in order: its id names its holes and locals)
 	public static var count = 0;

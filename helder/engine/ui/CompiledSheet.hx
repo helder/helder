@@ -18,6 +18,7 @@ import helder.engine.css.CssTerm;
 // where a sheet has one); encoded (CssSheetData). What a closed world
 // can't hold (custom properties and var(), @import, @font-face and the
 // other at-rules, :has()) is why the world opens instead.
+@:hxmc.memo
 class CompiledSheet {
 	// (kinds: "lengths", relative lengths alone; "values", anything else computed when it runs; "media"; the layouts
 	// and layers its values link: "grid", "table", "markers", "movers", "scrollers")

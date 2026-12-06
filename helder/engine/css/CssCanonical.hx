@@ -13,6 +13,7 @@ using StringTools;
 // matcher; here, the shortest of equivalent forms where the property's
 // spec (or every browser) says so, and the rules a grammar can't say
 // (a feature tag's four letters, one auto repetition of grid tracks).
+@:hxmc.memo
 class CssCanonical {
 	public static function terms(property:String, terms:Array<CssTerm>):Array<CssTerm>
 		return collapse(property, forms(property, [for (t in terms) images(t)]));

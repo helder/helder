@@ -22,6 +22,7 @@ typedef CssPropertyData = {
 typedef CssType = {name:String, scope:Array<String>, syntax:Null<String>, href:Null<String>}
 typedef CssDescriptor = {rule:String, name:String, syntax:Null<String>, initial:Null<String>}
 
+@:hxmc.memo
 class CssData {
 	public static final properties:Array<CssPropertyData> = [
 		{name: "-helder-backdrop", module: "helder", href: "https://github.com/helder/helder/blob/main/src/engine/helder/css/ua/README.md#properties-of-our-own-and-the-rethinks-a-design-note", syntax: "none | auto | sidebar | popover", initial: "none", inherited: false, appliesTo: "the root element", percentages: "n/a", computed: "specified keyword", animation: "discrete", longhands: [], alias: null},

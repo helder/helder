@@ -44,6 +44,7 @@ using haxe.macro.ExprTools;
 // and the renderer. A function of such a class marked @:neutral is for
 // every renderer (a single-source component: its elements the neutral ones,
 // view, text, button..., each renderer realising them).
+@:hxmc.memo
 class MarkupMacro {
 	// the root (helder.view.Root: RootView), as a literal's renderer: components only, no code to mount
 	public static inline final ROOT = "helder.view.Root";

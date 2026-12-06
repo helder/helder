@@ -36,6 +36,7 @@ enum abstract CssSupportStatus(String) to String {
 //
 //   CssSupport.load(File.getContent("helder/engine/css/support.json"));
 //   CssSupport.status("property", "clip-path");   // {status: Planned, why: "clip-path and masks: ..."}
+@:hxmc.memo
 class CssSupport {
 	static var data:Null<Dynamic> = null;
 

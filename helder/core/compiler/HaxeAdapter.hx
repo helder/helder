@@ -17,6 +17,7 @@ import helder.core.compiler.Kernel;
 // expression, rejecting what is not static at its position; a function's
 // source is its expression, which the handler's lowering types at the
 // call (Context.typeExpr, in the caller's imports).
+@:hxmc.memo
 class HaxeAdapter implements Adapter {
 	// the module-level functions and constants references named, by path
 	public static final refs = new Map<String, {c:ClassType, cf:ClassField, expr:Expr}>();

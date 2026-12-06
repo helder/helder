@@ -9,6 +9,7 @@ import haxe.macro.Expr;
 // literal's elements and of its components' calls and functions, as
 // expressions of helder.view.Sources.span; in any other build none
 // (null), so a release build has no trace of it.
+@:hxmc.memo
 class SourceMap {
 	public static function enabled():Bool
 		return Context.defined("hxmc.dev") || Context.defined("helder.headless");
