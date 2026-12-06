@@ -1,0 +1,4 @@
+{
+	"name": "Helder Headless",
+	"entry": "src/Headless.hx"
+}
