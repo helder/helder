@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Offline automated quality gate for examples/browser:
+// Offline automated quality gate for apps/browser:
 //   1. Full-chrome headless smoke & input test (viewport/footer rects, new tab, omnibox typing, JS toggle)
 //   2. Content-process interaction, scroll, rAF pacing, timer-starvation, WAAPI, cqw, & RSS stress test
 //   3. Phase 2 Golden-Site Regression Gate (5 representative offline layouts in a single content-process session:
@@ -197,7 +197,7 @@ async function cdpScreenshot(port, targetId) {
 function ensureProbeBuilt() {
 	if (!SKIP_BUILD || !fs.existsSync(PROBE_BIN)) {
 		console.log("    Building bin/browser-probe...");
-		const b = spawnSync("node", [CLI, "build", "examples/browser", "-o", PROBE_BIN], {
+		const b = spawnSync("node", [CLI, "build", "apps/browser", "-o", PROBE_BIN], {
 			cwd: ROOT, encoding: "utf8", timeout: 120000
 		});
 		if (b.status !== 0) fail(`Build failed:\n${b.stdout}\n${b.stderr}`);
@@ -328,7 +328,7 @@ async function runChromeSmoke(baseUrl) {
 
 	const res = await new Promise((resolve, reject) => {
 		const p = spawn("node", [
-			CLI, "run", "examples/browser", "--headless",
+			CLI, "run", "apps/browser", "--headless",
 			"--script", scriptPath,
 			"--tree", treePath,
 			"--snap", snapPath,

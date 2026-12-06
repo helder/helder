@@ -892,7 +892,7 @@ function spawnProbe(siteUrl, label) {
 function ensureProbeBuilt() {
 	if (!SKIP_BUILD || !fs.existsSync(PROBE_BIN)) {
 		log("Building bin/browser-probe...");
-		const b = spawnSync("node", [CLI, "build", "examples/browser", "-o", PROBE_BIN], {
+		const b = spawnSync("node", [CLI, "build", "apps/browser", "-o", PROBE_BIN], {
 			cwd: ROOT, encoding: "utf8", timeout: 180000
 		});
 		if (b.status !== 0) {

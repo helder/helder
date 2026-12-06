@@ -64,7 +64,7 @@
     "test:browser": "node tests/browser/run.mjs",
     "bench:browser": "node tests/bench/browser.mjs",
     "helder": "node helder/tools/cli/run.mjs",
-    "browser": "bun run helder run examples/browser"
+    "browser": "bun run helder run apps/browser"
   },
   "dependencies": {
     "@hxmc/cli": "0.1.0-nightly.20261127.caf165c"

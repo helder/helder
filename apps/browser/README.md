@@ -19,8 +19,8 @@ bun run browser
 Or pass an initial URL or local HTML file:
 
 ```bash
-bun run helder run examples/browser -- https://example.com
-bun run helder run examples/browser -- --no-js https://codeurs.be/nl/projecten
+bun run helder run apps/browser -- https://example.com
+bun run helder run apps/browser -- --no-js https://codeurs.be/nl/projecten
 ```
 
 ## Shortcuts

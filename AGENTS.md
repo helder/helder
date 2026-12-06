@@ -11,8 +11,8 @@ Helder is **one layered core engine** with thin shells and standalone packages b
 
 - **Layer 1 — Core Engine (`helder/core`, `helder/engine`, `helder/js`, `helder/gfx`, `helder/pdf`)**: pure capabilities, closed-world tree-shakable, zero browser-chrome assumptions.
 - **Layer 2 — Thin Shells & Standalone Packages**:
-  - `examples/browser` — interactive multi-process browser shell.
-  - Separate precompiled packages (e.g., `helder-render` via N-API / WASM) built on the core engine without bloating `helder/app`.
+  - `apps/browser` — interactive multi-process browser shell.
+  - `apps/headless` (`@helder.build/headless`) — standalone precompiled headless renderer + CDP package built on the core engine without bloating `helder/app`.
 
 ### Invariants & Guard Checks
 - Keep `helder/app` lean and closed-world tree-shaking intact (never pull the open-world HTML/CSS cascade or JS eval into closed-world apps).
