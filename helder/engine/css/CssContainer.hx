@@ -96,5 +96,8 @@ class CssContainer {
 	static function space(v:CssValue):Bool
 		return v.match(Token(_.kind => Whitespace));
 
+	public static inline function isReserved(name:String):Bool
+		return RESERVED.contains(Css.lower(name));
+
 	static final RESERVED = ["not", "and", "or", "none"];
 }

@@ -149,18 +149,19 @@ pass):
 
 
 <!-- values -->
-24487 of 24799 required (98.7%): checkpoint 1's progress; 312 pending, our gaps; 5152 skipped, not checkpoint 1's.
+25463 of 25826 required (98.6%): checkpoint 1's progress; 363 pending, our gaps; 5314 skipped, not checkpoint 1's.
 
 | Pending, by the stage that clears them | Cases |
 | --- | --- |
-| layout | 255 |
-| values | 37 |
-| cascade | 20 |
+| layout | 258 |
+| cascade | 67 |
+| values | 38 |
 
 | Pending because | Cases |
 | --- | --- |
 | layout: grid tracks' sizes | 183 |
-| layout: getComputedStyle's resolved value (the used one) | 39 |
+| cascade: the test's own sizes (font size, container) | 47 |
+| layout: getComputedStyle's resolved value (the used one) | 42 |
 | layout: percentages of the containing block | 27 |
 | cascade: the test sets the element's color from a script (target.style.color), which a static read doesn't see | 18 |
 | values: rgb() with none as color(srgb): WPT wants 8 digits here, 6 everywhere else (followed) | 13 |
@@ -169,18 +170,19 @@ pass):
 | values: Align 3's `[ first | last ]? && baseline` takes `baseline last` | 5 |
 | values: Images 3's grammar still has `<angle> || flip`, which browsers dropped and WPT rejects | 5 |
 | values: WPT's computed gradients in cursor: its expected texts drop a parenthesis, and cursor's grammar has image-set() of URLs, not <image> | 3 |
-| cascade: the test's own sizes (font size, container) | 2 |
+| cascade: shorthands serialize from their longhands | 2 |
 | values: WPT disagrees with itself: translateX() as written in one file, scalex() lowercase in the others (followed) | 1 |
+| values: WPT's linear(): 8-digit percentage precision in one computed case and parse-time canonicalization of linear(calc(0/0), 1) | 1 |
 | values: its initial value: WPT has Text Decoration 4's auto, checkpoint 1's table 3's over right | 1 |
 
 | Skipped because | Cases |
 | --- | --- |
 | outdated fixture: css-parsing-tests leaves lab() and lch() unclamped (WPT and Color 4: L in its range, C at least 0) | 2760 |
-| out of scope: drafts past checkpoint 1 (Values 5's functions, custom functions, -webkit-image-set()) | 618 |
+| out of scope: drafts past checkpoint 1 (Values 5's functions, custom functions, -webkit-image-set()) | 641 |
 | outdated fixture: css-parsing-tests resolves none in hsl() and hwb() (WPT: kept) | 488 |
 | outdated fixture: css-parsing-tests keeps rgb()'s fractions (WPT: rounded) | 468 |
 | out of scope: Color 5 and 6 (light-dark(), contrast-color(), alpha()); checkpoint 1 is Color 4, Color 5's relative colours and color-mix() | 447 |
-| out of scope: container query units (@container is deferred) | 85 |
+| out of scope: clip-path path(), shape(), url() and polygon(round) | 205 |
 | out of scope: url()'s request modifiers and param() (Values 5) | 78 |
 | out of scope: Text 4's white-space-trim | 51 |
 | out of scope: Flexbox 2's balance | 38 |
@@ -191,29 +193,34 @@ pass):
 | out of scope: Grid 3's grid-lanes (masonry) | 12 |
 | out of scope: Images 5's object-fit pairs | 9 |
 | out of scope: writing modes (deferred): the test's page is vertical | 9 |
+| out of scope: Masking 1's mask-border-* (planned) | 8 |
+| out of scope: anchor positioning (container-type: anchored) | 8 |
+| out of scope: Animations 2 (animation-timeline, animation-range) | 3 |
 
 | Module | Required | Pending | Skipped |
 | --- | --- | --- | --- |
 | colors | 4326 | 0 | 3735 |
 | compositing-2 | 43 | 0 | 0 |
 | css-align-3 | 738 | 5 | 18 |
-| css-backgrounds-3 | 1506 | 27 | 245 |
+| css-animations-1 | 290 | 5 | 22 |
+| css-backgrounds-3 | 1506 | 31 | 241 |
 | css-box-3 | 202 | 6 | 6 |
 | css-break-3 | 96 | 0 | 0 |
 | css-cascade-4 | 10 | 0 | 0 |
-| css-color-4 | 10388 | 15 | 454 |
+| css-color-4 | 10396 | 23 | 438 |
+| css-conditional-5 | 147 | 0 | 12 |
 | css-contain-2 | 55 | 0 | 0 |
 | css-content-3 | 235 | 0 | 12 |
 | css-display-3 | 281 | 0 | 12 |
-| css-flexbox-1 | 251 | 0 | 51 |
-| css-fonts-4 | 950 | 6 | 87 |
+| css-flexbox-1 | 253 | 2 | 47 |
+| css-fonts-4 | 955 | 13 | 75 |
 | css-forms-1 | 11 | 0 | 0 |
-| css-grid-1 | 1021 | 183 | 3 |
+| css-grid-1 | 1021 | 184 | 2 |
 | css-images-3 | 123 | 5 | 9 |
-| css-inline-3 | 149 | 3 | 3 |
-| css-lists-3 | 224 | 0 | 9 |
+| css-inline-3 | 149 | 6 | 0 |
+| css-lists-3 | 227 | 6 | 0 |
 | css-logical-1 | 582 | 21 | 6 |
-| css-masking-1 | 12 | 0 | 0 |
+| css-masking-1 | 512 | 0 | 213 |
 | css-overflow-3 | 55 | 0 | 0 |
 | css-overflow-4 | 89 | 0 | 0 |
 | css-page-3 | 21 | 0 | 0 |
@@ -223,7 +230,7 @@ pass):
 | css-sizing-3 | 369 | 13 | 218 |
 | css-sizing-4 | 121 | 0 | 0 |
 | css-tables-3 | 45 | 0 | 0 |
-| css-text-3 | 427 | 0 | 55 |
+| css-text-3 | 427 | 2 | 53 |
 | css-text-4 | 84 | 0 | 0 |
 | css-text-decor-3 | 281 | 1 | 11 |
 | css-text-decor-4 | 35 | 0 | 0 |
@@ -233,7 +240,7 @@ pass):
 | css-ui-3 | 114 | 0 | 0 |
 | css-ui-4 | 125 | 3 | 8 |
 | css-writing-modes-3 | 22 | 0 | 0 |
-| filter-effects-1 | 591 | 0 | 34 |
+| filter-effects-1 | 612 | 13 | 0 |
 <!-- /values -->
 
 ## Differential
@@ -611,7 +618,7 @@ doesn't pass):
   interpolation-manifest.json's `pending` says why.
 
 <!-- interpolation -->
-3559 of 4504 cases pass.
+3987 of 4949 cases pass.
 
 | Pending because | Cases |
 | --- | --- |
@@ -621,6 +628,7 @@ doesn't pass):
 | images: list-style-image is discrete (Lists 3); the test wants it to transition, flipping halfway as Chrome's cross-fade does | 48 |
 | resolved values: getComputedStyle's px are layout's, and this check has none | 37 |
 | math functions: sign(), progress() and random() not resolved in computed values yet | 18 |
+| clip-path: path(), shape() and polygon(round) not yet | 17 |
 | display: expects an animation's flip (none until p > 0); without allow-discrete no transition starts | 6 |
 | colours: one channel off by one, a browser's 8-bit premultiplied rounding | 1 |
 | page: its script sets height: auto before this case, so neutral isn't the page's 10px | 1 |
@@ -633,7 +641,7 @@ At WPT bc5ea7a9006b, made by import-wpt.mjs.
 
 ### Values
 
-41643 calls of the helpers read in 97 directories of css/ (a loop's items and a helper's calls each one); 21890 rows for 305 in-scope properties from 894 files (373 duplicates dropped), 9743 calls on 332 properties out of scope (most: position-area 2541, clip-path 341, shape-outside 271, offset-path 208, will-change 171, mask 159, animation-timing-function 125, animation-range 111), and 316 not read statically:
+41643 calls of the helpers read in 97 directories of css/ (a loop's items and a helper's calls each one); 23079 rows for 327 in-scope properties from 974 files (379 duplicates dropped), 8548 calls on 310 properties out of scope (most: position-area 2541, shape-outside 271, offset-path 208, will-change 171, animation-range 111, text-box 100, position-try-fallbacks 82, text-autospace 78), and 316 not read statically:
 
 | Why not read | Calls |
 | --- | --- |
@@ -646,11 +654,13 @@ At WPT bc5ea7a9006b, made by import-wpt.mjs.
 | --- | --- | --- | --- | --- | --- | --- |
 | compositing-2 | 2 | 18 | 5 | 18 | 0 | 2 |
 | css-align-3 | 15 | 245 | 242 | 240 | 22 | 12 |
+| css-animations-1 | 9 | 118 | 92 | 95 | 4 | 8 |
 | css-backgrounds-3 | 48 | 489 | 729 | 485 | 43 | 32 |
 | css-box-3 | 10 | 97 | 75 | 26 | 8 | 8 |
 | css-break-3 | 6 | 35 | 18 | 37 | 0 | 6 |
 | css-cascade-4 | 1 | 3 | 7 | 0 | 0 | 0 |
 | css-color-4 | 2 | 2028 | 1113 | 7714 | 0 | 2 |
+| css-conditional-5 | 3 | 46 | 72 | 39 | 0 | 2 |
 | css-contain-2 | 2 | 16 | 19 | 18 | 0 | 2 |
 | css-content-3 | 4 | 88 | 113 | 43 | 0 | 3 |
 | css-display-3 | 2 | 117 | 57 | 117 | 0 | 2 |
@@ -662,7 +672,7 @@ At WPT bc5ea7a9006b, made by import-wpt.mjs.
 | css-inline-3 | 5 | 59 | 34 | 58 | 0 | 4 |
 | css-lists-3 | 7 | 93 | 59 | 75 | 1 | 5 |
 | css-logical-1 | 52 | 216 | 192 | 160 | 12 | 29 |
-| css-masking-1 | 1 | 3 | 4 | 4 | 0 | 1 |
+| css-masking-1 | 11 | 293 | 217 | 197 | 8 | 10 |
 | css-overflow-3 | 3 | 15 | 9 | 29 | 0 | 2 |
 | css-overflow-4 | 5 | 42 | 38 | 5 | 0 | 4 |
 | css-page-3 | 1 | 5 | 9 | 6 | 0 | 1 |

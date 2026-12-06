@@ -28,18 +28,37 @@ class CssCanonical {
 					case Func("image-set", args): args.exists(a -> a.match(Func(_, _)) && !a.match(Func("url" | "src", _)));
 					case _: false;
 				});
-			// (Transitions 1 §2.2: a duration not negative; Easing 1 §2.3: steps() at least 1, 2 for jump-none)
-			case "transition" | "transition-timing-function" | "transition-duration":
+			// (Transitions 1 §2.2 / Animations 1 §4.3: a duration not negative; Easing 1 §2.3: steps() at least 1, 2 for jump-none; Easing 2: linear() at least 2 stops)
+			case "transition" | "transition-timing-function" | "transition-duration" | "animation" | "animation-timing-function" | "animation-duration":
 				var ok = true;
 				for (layer in CssText.layers(terms)) {
 					var times = layer.filter(t -> t.match(Dimension(_, "s" | "ms")));
-					if (property != "transition-timing-function" && times.length > 0 && switch times[0] {
+					if (property != "transition-timing-function" && property != "animation-timing-function" && times.length > 0 && switch times[0] {
 						case Dimension(v, _): v < 0;
 						case _: false;
 					}) ok = false;
 					for (t in layer) switch t {
 						case Func("steps", [Number(n, _), Delim(","), Keyword("jump-none")]) if (n < 2): ok = false;
+						case Func("steps", [Calc(Value(v, _), _, _), Delim(","), Keyword("jump-none")]) if (Math.isNaN(v)): ok = false;
 						case Func("steps", [Number(n, _)]) | Func("steps", [Number(n, _), Delim(","), _]) if (n < 1): ok = false;
+						case Func("linear", args) if (CssText.layers(args).length < 2): ok = false;
+						case Str("") if (property == "animation"): ok = false;
+						case _:
+					}
+				}
+				ok;
+			case "animation-name": !terms.exists(t -> t.match(Str("")));
+			case "container-name":
+				terms.foreach(t -> switch t {
+					case Ident(w): !CssContainer.isReserved(w);
+					case _: true;
+				});
+			case "container":
+				var ok = true;
+				for (t in terms) {
+					if (t.match(Delim("/"))) break;
+					switch t {
+						case Ident(w) if (CssContainer.isReserved(w)): ok = false;
 						case _:
 					}
 				}
@@ -224,11 +243,17 @@ class CssCanonical {
 					case _: t;
 				}];
 			// (Easing 1 §2.3: step-start and step-end as steps(); end, the default, left out)
-			case "transition-timing-function":
+			case "transition-timing-function" | "animation-timing-function":
 				[for (t in terms) switch t {
 					case Keyword("step-start"): Func("steps", [Number(1, true), Delim(","), Keyword("start")]);
 					case Keyword("step-end"): Func("steps", [Number(1, true)]);
 					case Func("steps", [n, Delim(","), Keyword("end" | "jump-end")]): Func("steps", [n]);
+					case _: t;
+				}];
+			// (Animations 1 §4.2: a string keyframes-name serializes as a custom-ident unless it collides with none, default or a CSS-wide keyword)
+			case "animation-name":
+				[for (t in terms) switch t {
+					case Str(s) if (!["none", "default", "initial", "inherit", "unset", "revert", "revert-layer"].contains(Css.lower(s))): Ident(s);
 					case _: t;
 				}];
 			case "opacity":

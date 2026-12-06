@@ -225,7 +225,12 @@ class CssValuesCheck {
 		}
 		var wrong = [for (l => e in expected) if (text(l) != e) '$l: ${haxe.Json.stringify(text(l))}'];
 		wrong.sort(Reflect.compare);
-		add(key, module, wrong.length == 0, wrong.length == 0 ? "" : 'values: a shorthand\'s longhands differ; ${wrong.join(", ")}', scope(name, value));
+		var skip = scope(name, value);
+		if (skip == null && wrong.length > 0 && Lambda.foreach([for (l => e in expected) if (text(l) != e) l], l -> CssGrammars.property(l) == null)) {
+			if (name == "animation") skip = "out of scope: Animations 2 (animation-timeline, animation-range)";
+			else if (name == "mask") skip = "out of scope: Masking 1's mask-border-* (planned)";
+		}
+		add(key, module, wrong.length == 0, wrong.length == 0 ? "" : 'values: a shorthand\'s longhands differ; ${wrong.join(", ")}', skip);
 	}
 
 	static function inherits(name:String, module:String, r:Array<Dynamic>) {
@@ -269,7 +274,7 @@ class CssValuesCheck {
 		var v = value.toLowerCase();
 		if (~/light-dark\(|contrast-color\(|device-cmyk\(|\balpha\(|color-layers\(|color\(--/.match(v))
 			return "out of scope: Color 5 and 6 (light-dark(), contrast-color(), alpha()); checkpoint 1 is Color 4, Color 5's relative colours and color-mix()";
-		if (~/\b(sibling-index|sibling-count|random|random-item|progress|if|calc-size|anchor|anchor-size|inherit|paint|ident)\(|--[a-z][\w-]*\(|-webkit-image-set\(/.match(v)
+		if (~/\b(sibling-index|sibling-count|range-index|random|random-item|progress|if|calc-size|anchor|anchor-size|inherit|paint|ident)\(|--[a-z][\w-]*\(|-webkit-image-set\(/.match(v)
 			|| prop != "content" && ~/\battr\(/.match(v))
 			return "out of scope: drafts past checkpoint 1 (Values 5's functions, custom functions, -webkit-image-set())";
 		if (~/url\([^)]*\b(param|cross-origin|crossorigin|integrity|referrer-policy|referrerpolicy)\(/.match(v))
@@ -282,7 +287,8 @@ class CssValuesCheck {
 		if (prop == "font-synthesis" && v.indexOf("oblique-only") >= 0) return "out of scope: Fonts 5's oblique-only";
 		if (v.indexOf("border-area") >= 0) return "out of scope: Backgrounds 4's border-area";
 		if (prop == "object-fit" && v.trim().indexOf(" ") > 0) return "out of scope: Images 5's object-fit pairs";
-		if (~/\d(cqw|cqh|cqi|cqb|cqmin|cqmax)\b/.match(v)) return "out of scope: container query units (@container is deferred)";
+		if (prop == "clip-path" && ~/\b(shape|path|url)\(|polygon\([^)]*\bround\b/.match(v)) return "out of scope: clip-path path(), shape(), url() and polygon(round)";
+		if (prop == "container-type" && ~/\banchored\b/.match(v)) return "out of scope: anchor positioning (container-type: anchored)";
 		if (DRAFT.exists(prop) && DRAFT[prop].match(v)) return 'out of scope: a draft\'s value past checkpoint 1\'s modules';
 		return null;
 	}
@@ -350,6 +356,7 @@ class CssValuesCheck {
 		"color" => "rgb() with none as color(srgb): WPT wants 8 digits here, 6 everywhere else (followed)",
 		"text-emphasis-position" => "its initial value: WPT has Text Decoration 4's auto, checkpoint 1's table 3's over right",
 		"cursor" => "WPT's computed gradients in cursor: its expected texts drop a parenthesis, and cursor's grammar has image-set() of URLs, not <image>",
+		"animation-timing-function" => "WPT's linear(): 8-digit percentage precision in one computed case and parse-time canonicalization of linear(calc(0/0), 1)",
 		"inset-block" => "WPT's inset-block and inset-inline files want the value as written (0, auto auto), unlike its other logical shorthands' and inset's (followed: the shortest)",
 		"inset-inline" => "WPT's inset-block and inset-inline files want the value as written (0, auto auto), unlike its other logical shorthands' and inset's (followed: the shortest)",
 		"inset-block-start" => "WPT's logical inset files want 0 as written and calc() unresolved, unlike its top, right, bottom and left files (followed: Values 4's computed value)",

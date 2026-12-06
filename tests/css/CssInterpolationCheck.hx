@@ -224,6 +224,7 @@ class CssInterpolationCheck {
 		{re: ~/^interpolation (width|left|transform-origin) /, why: "resolved values: getComputedStyle's px are layout's, and this check has none"},
 		{re: ~/^interpolation list-style-image /, why: "images: list-style-image is discrete (Lists 3); the test wants it to transition, flipping halfway as Chrome's cross-fade does"},
 		{re: ~/^interpolation clip /, why: "clip: rect() without commas, CSS 2's form the expected values use, not parsed"},
+		{re: ~/\b(shape|path)\(|polygon\(round\b/, why: "clip-path: path(), shape() and polygon(round) not yet"},
 		{re: ~/^interpolation display from \[none\] to \[flex\]/, why: "display: expects an animation's flip (none until p > 0); without allow-discrete no transition starts"},
 		{re: ~/^discrete height from neutral to \[100px\]/, why: "page: its script sets height: auto before this case, so neutral isn't the page's 10px"},
 		{re: ~/^interpolation background-color from \[currentcolor\]/, why: "colours: one channel off by one, a browser's 8-bit premultiplied rounding"}

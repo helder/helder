@@ -98,7 +98,7 @@ const chosen = [...module.keys()].sort().map(name => {
   return {
     name, module: module.get(name), href: scope.overrides[name]?.href ?? p.href,
     syntax: syntax(p), initial: scope.overrides[name]?.initial ?? p.initial ?? null,
-    inherited: /^yes\b/.test(p.inherited ?? '') ? true : /^no\b/.test(p.inherited ?? '') ? false : null,
+    inherited: /^yes\b/.test(scope.overrides[name]?.inherited ?? p.inherited ?? '') ? true : /^no\b/.test(scope.overrides[name]?.inherited ?? p.inherited ?? '') ? false : null,
     appliesTo: p.appliesTo ?? null, percentages: p.percentages ?? null,
     computed: p.computedValue ?? null, animation: scope.overrides[name]?.animation ?? p.animationType ?? null,
     longhands: scope.overrides[name]?.longhands ?? p.longhands ?? [], alias: p.legacyAliasOf ?? null

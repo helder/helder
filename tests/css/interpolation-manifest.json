@@ -1,6 +1,25 @@
 {
 	"schema": 2,
 	"pending": {
+		"clip-path: path(), shape() and polygon(round) not yet": [
+			"discrete clip-path from [initial] to [shape(from 8px 5px, line to 7px 7%)]",
+			"discrete clip-path from [none] to [shape(from 10px 10px, close)]",
+			"discrete clip-path from [path(\"M10 10 M10 10\")] to [shape(from 10px 10px, close)]",
+			"discrete clip-path from [path(\"M10 10 h 5\")] to [shape(from 10px 10px, hline to 5px)]",
+			"discrete clip-path from [shape(from 10px 10px, move to 10% 10%)] to [path(\"M10 10 z\")]",
+			"discrete clip-path from [shape(from 10px 10px, move to 10% 10%)] to [shape(from 10px 10px, close)]",
+			"discrete clip-path from [shape(from top left, curve to 100% 50% with 20px 30px / 40px 50px from end)] to [shape(from top left, curve to 100% 50% with 20px 30px / 40px 150px from origin)]",
+			"discrete clip-path from [shape(from top left, curve to 100% 50% with 20px 30px from end / 40px 50px)] to [shape(from top left, curve to 100% 50% with 20px 30px / 40px 150px from origin)]",
+			"discrete clip-path from [shape(from top left, curve to 100% 50% with 20px 30px from start / 40px 50px)] to [shape(from top left, curve to 100% 50% with 20px 30px / 40px 150px from origin)]",
+			"discrete clip-path from [shape(from top left, smooth by 100% 50% with 20px 50px from origin)] to [shape(from top left, smooth by 100% 50% with 20px 150px)]",
+			"discrete clip-path from [shape(from top left, smooth to 100% 50% with 20px 50px from start)] to [shape(from top left, smooth to 100% 50% with 20px 150px)]",
+			"discrete clip-path from [shape(nonzero from 10px 10px, move to 10% 10%)] to [path(evenodd, \"M0 0 M20 20\")]",
+			"discrete clip-path from [unset] to [shape(from 10px 10px, close)]",
+			"interpolation clip-path from [polygon(0px 0px, 100px 0px, 100px 100px)] to [polygon(round 20px, 0px 0px, 100px 0px, 100px 100px)] at 0",
+			"interpolation clip-path from [polygon(0px 0px, 100px 0px, 100px 100px)] to [polygon(round 20px, 0px 0px, 100px 0px, 100px 100px)] at 0.5",
+			"interpolation clip-path from [polygon(0px 0px, 100px 0px, 100px 100px)] to [polygon(round 20px, 0px 0px, 100px 0px, 100px 100px)] at 1",
+			"interpolation clip-path from [polygon(round 0px, 0px 0px, 100px 0px, 100px 100px)] to [polygon(round 20px, 0px 0px, 100px 0px, 100px 100px)] at 0"
+		],
 		"colours: one channel off by one, a browser's 8-bit premultiplied rounding": [
 			"interpolation background-color from [currentcolor] to [rgba(0, 255, 0, 0.75)] at 0.75"
 		],

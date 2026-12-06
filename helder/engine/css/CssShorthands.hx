@@ -606,6 +606,9 @@ class CssShorthands {
 				if (e != "ellipsis") out.push(e);
 				if (legacy) out.push(c);
 				out.join(" ");
+			case "container":
+				var n = v("container-name"), t = v("container-type");
+				t == "normal" ? n : '$n / $t';
 			case "all": "";
 			case _:
 				var names = CssGrammars.property(shorthand).longhands;

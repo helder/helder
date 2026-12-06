@@ -13,6 +13,7 @@ function tests() {
 			equals(written("inset(10% round 4px 4px / 8px)"), "inset(10% round 4px / 8px)");
 			equals(written("circle(closest-side at left)"), "circle(at left center)");
 			equals(written("circle(farthest-side)"), "circle(farthest-side)");
+			equals(written("ellipse(1px)"), "ellipse(1px)");
 			equals(written("ellipse(10px 20% at 1px 2px)"), "ellipse(10px 20% at 1px 2px)");
 			equals(written("polygon(nonzero, 0 0, 100% 0, 50% 100%)"), "polygon(0px 0px, 100% 0px, 50% 100%)");
 			equals(written("polygon(evenodd, 0 0, 1px 1px)"), "polygon(evenodd, 0px 0px, 1px 1px)");
@@ -23,7 +24,7 @@ function tests() {
 			equals(written("padding-box"), "padding-box");
 		});
 		test("not shapes, or not drawn", () -> {
-			for (v in ["circle(1px 2px)", "circle(-1px)", "ellipse(1px)", "polygon()", "xywh(0 0 -1px 1px)", "inset()", "url(#a)", "path('M0 0')", "inset(1px) none"])
+			for (v in ["circle(1px 2px)", "circle(-1px)", "ellipse(1px 2px 3px)", "polygon()", "xywh(0 0 -1px 1px)", "inset()", "url(#a)", "path('M0 0')", "inset(1px) none"])
 				equals(CssValues.parse("clip-path", v), null);
 		});
 		test("computed: rect() and xywh() as inset(), lengths in px", () -> {

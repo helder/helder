@@ -82,15 +82,15 @@ every supported one held by the closed world (helder.engine.ui's CompiledStyles)
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `animation` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
-| `animation-delay` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
-| `animation-direction` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
-| `animation-duration` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
-| `animation-fill-mode` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
-| `animation-iteration-count` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
-| `animation-name` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
-| `animation-play-state` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
-| `animation-timing-function` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
+| `animation` | supported | 33/37 |  |  |
+| `animation-delay` | supported | 14/25 |  |  |
+| `animation-direction` | supported | 11/11 |  |  |
+| `animation-duration` | supported | 17/25 |  |  |
+| `animation-fill-mode` | supported | 11/11 |  |  |
+| `animation-iteration-count` | supported | 12/13 |  |  |
+| `animation-name` | supported | 64/64 |  |  |
+| `animation-play-state` | supported | 9/9 |  |  |
+| `animation-timing-function` | supported | 119/122 |  |  |
 
 ### css-animations-2
 
@@ -281,7 +281,7 @@ Reftests in css/css-break: 53/62 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `color` | supported | 10101/10530 | 16/16 |  |
+| `color` | supported | 10109/10530 | 16/16 |  |
 | `opacity` | supported | 280/320 |  |  |
 
 ### css-color-adjust-1
@@ -303,9 +303,9 @@ Reftests in css/css-break: 53/62 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `container` | supported |  |  | container queries: helder.engine.css's CssContainer tests and helder.engine.ui's container query tests (css-conditional isn't imported yet) |
-| `container-name` | supported |  |  | container queries: helder.engine.css's CssContainer tests and helder.engine.ui's container query tests (css-conditional isn't imported yet) |
-| `container-type` | supported |  |  | container queries: helder.engine.css's CssContainer tests and helder.engine.ui's container query tests (css-conditional isn't imported yet) |
+| `container` | supported | 62/64 |  |  |
+| `container-name` | supported | 40/42 |  |  |
+| `container-type` | supported | 45/53 |  |  |
 
 ### css-contain-2
 
@@ -351,7 +351,7 @@ Reftests in css/css-contain: 267/270 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `flex` | supported | 132/137 |  |  |
+| `flex` | supported | 134/137 |  |  |
 | `flex-basis` | supported | 45/53 |  |  |
 | `flex-direction` | supported | 11/11 |  |  |
 | `flex-flow` | supported | 13/31 |  |  |
@@ -380,9 +380,9 @@ Reftests in css/css-fonts: 300/346 pass.
 | `font-optical-sizing` | supported | 7/7 |  |  |
 | `font-palette` | supported | 147/148 |  |  |
 | `font-size` | supported | 25/29 | 90/90 |  |
-| `font-size-adjust` | supported | 89/97 |  |  |
-| `font-stretch` | supported | 33/35 |  |  |
-| `font-style` | supported | 38/40 | 26/26 |  |
+| `font-size-adjust` | supported | 90/97 |  |  |
+| `font-stretch` | supported | 34/35 |  |  |
+| `font-style` | supported | 39/40 | 26/26 |  |
 | `font-synthesis` | supported | 37/57 |  |  |
 | `font-synthesis-position` | supported | 4/4 |  |  |
 | `font-synthesis-small-caps` | supported | 4/4 |  |  |
@@ -397,8 +397,8 @@ Reftests in css/css-fonts: 300/346 pass.
 | `font-variant-numeric` | supported | 40/40 |  |  |
 | `font-variant-position` | supported | 10/10 |  |  |
 | `font-variation-settings` | supported | 41/43 |  |  |
-| `font-weight` | supported | 98/100 | 27/27 |  |
-| `font-width` | supported | 33/35 |  |  |
+| `font-weight` | supported | 99/100 | 27/27 |  |
+| `font-width` | supported | 34/35 |  |  |
 
 ### css-forms-1
 
@@ -563,9 +563,9 @@ Reftests in css/css-gcpm: 0/20 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `counter-increment` | supported | 31/34 | 68/68 |  |
-| `counter-reset` | supported | 39/42 | 68/68 |  |
-| `counter-set` | supported | 30/33 | 1/1 |  |
+| `counter-increment` | supported | 32/34 | 68/68 |  |
+| `counter-reset` | supported | 40/42 | 68/68 |  |
+| `counter-set` | supported | 31/33 | 1/1 |  |
 | `list-style` | supported | 34/34 | 34/34 |  |
 | `list-style-image` | supported | 18/18 | 20/20 |  |
 | `list-style-position` | supported | 7/7 | 19/19 |  |
@@ -633,21 +633,21 @@ Reftests in css/css-gcpm: 0/20 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `-webkit-clip-path` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `-webkit-mask` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `-webkit-mask-clip` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `-webkit-mask-composite` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `-webkit-mask-image` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `-webkit-mask-origin` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `-webkit-mask-position` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `-webkit-mask-position-x` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `-webkit-mask-position-y` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `-webkit-mask-repeat` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `-webkit-mask-size` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `-webkit-clip-path` | supported |  |  | mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these) |
+| `-webkit-mask` | supported |  |  | mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these) |
+| `-webkit-mask-clip` | supported |  |  | mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these) |
+| `-webkit-mask-composite` | supported |  |  | mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these) |
+| `-webkit-mask-image` | supported |  |  | mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these) |
+| `-webkit-mask-origin` | supported |  |  | mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these) |
+| `-webkit-mask-position` | supported |  |  | mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these) |
+| `-webkit-mask-position-x` | supported |  |  | mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these) |
+| `-webkit-mask-position-y` | supported |  |  | mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these) |
+| `-webkit-mask-repeat` | supported |  |  | mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these) |
+| `-webkit-mask-size` | supported |  |  | mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these) |
 | `clip` | supported | 12/12 | 46/46 |  |
-| `clip-path` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `clip-path` | supported | 133/338 |  |  |
 | `clip-rule` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
-| `mask` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `mask` | supported | 151/159 |  |  |
 | `mask-border` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
 | `mask-border-mode` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
 | `mask-border-outset` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
@@ -655,16 +655,16 @@ Reftests in css/css-gcpm: 0/20 pass.
 | `mask-border-slice` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
 | `mask-border-source` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
 | `mask-border-width` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
-| `mask-clip` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `mask-composite` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `mask-image` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `mask-mode` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `mask-origin` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `mask-position` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `mask-position-x` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `mask-position-y` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `mask-repeat` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
-| `mask-size` | supported |  |  | clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet) |
+| `mask-clip` | supported | 1/1 |  |  |
+| `mask-composite` | supported | 24/24 |  |  |
+| `mask-image` | supported | 49/49 |  |  |
+| `mask-mode` | supported | 18/18 |  |  |
+| `mask-origin` | supported | 1/1 |  |  |
+| `mask-position` | supported | 42/42 |  |  |
+| `mask-position-x` | supported |  |  | mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these) |
+| `mask-position-y` | supported |  |  | mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these) |
+| `mask-repeat` | supported | 52/52 |  |  |
+| `mask-size` | supported | 28/28 |  |  |
 | `mask-type` | planned |  |  | mask borders and SVG's clip-rule and mask-type: not yet |
 
 ### css-multicol-2
@@ -1146,7 +1146,7 @@ Reftests in css/css-page: 178/203 pass.
 |---|---|---|---|---|
 | `backdrop-filter` | supported | 260/260 |  |  |
 | `color-interpolation-filters` | planned |  |  | SVG filter primitives' properties: not yet (filter is) |
-| `filter` | supported | 331/365 |  |  |
+| `filter` | supported | 352/365 |  |  |
 | `flood-color` | planned |  |  | SVG filter primitives' properties: not yet (filter is) |
 | `flood-opacity` | planned |  |  | SVG filter primitives' properties: not yet (filter is) |
 | `lighting-color` | planned |  |  | SVG filter primitives' properties: not yet (filter is) |

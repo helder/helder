@@ -96,9 +96,15 @@ private final UNDRAWABLE = [
 
 // (properties whose prose rules out some of what their grammars match, and what)
 private final PROSE = [
-	"transition-timing-function" => "steps()'s count at least 1, 2 for jump-none (Easing 1 §2.3)",
+	"transition-timing-function" => "steps()'s count at least 1, 2 for jump-none; linear() at least 2 stops (Easing 1 §2.3, Easing 2)",
 	"transition" => "steps()'s count; a duration not negative (Transitions 1 §2.2)",
 	"transition-duration" => "not negative (Transitions 1 §2.2)",
+	"animation-timing-function" => "steps()'s count at least 1, 2 for jump-none; linear() at least 2 stops (Easing 1 §2.3, Easing 2)",
+	"animation" => "steps()'s count; linear() stops; non-empty name; duration not negative (Animations 1)",
+	"animation-duration" => "not negative (Animations 1 §4.3)",
+	"animation-name" => "empty string not a valid keyframes-name (Animations 1 §4.2)",
+	"container-name" => "none, and, not, or reserved (Conditional 5 §2.2)",
+	"container" => "none, and, not, or reserved in container-name (Conditional 5 §2.2)",
 	"filter" => "no negative amounts, nor a negative blur (Filter Effects 1 §5.1)",
 	"backdrop-filter" => "no negative amounts, nor a negative blur (Filter Effects 1 §5.1)",
 	"cursor" => "image-set() of URLs only (CSS UI 4 §5.1)"

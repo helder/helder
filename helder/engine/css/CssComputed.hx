@@ -132,13 +132,17 @@ class CssComputed {
 			case "font-feature-settings" | "font-variation-settings": features(out);
 			case "font-palette": [for (t in out) CssCanonical.paletteMix(t)];
 			case "filter" | "backdrop-filter": [for (t in out) filter(t)];
-			// (a number of steps at least 1, 2 for jump-none, Easing 1 §2.3)
-			case "transition-timing-function":
+			// (a number of steps at least 1, 2 for jump-none, Easing 1 §2.3; linear() stops canonicalized, Easing 2 §2.1.1)
+			case "transition-timing-function" | "animation-timing-function":
 				[for (t in out) switch t {
 					case Func("steps", [Number(n, i), Delim(","), Keyword(p)]): Func("steps", [Number(Math.max(p == "jump-none" ? 2 : 1, n), i), Delim(","), Keyword(p)]);
 					case Func("steps", [Number(n, i)]): Func("steps", [Number(Math.max(1, n), i)]);
+					case Func("linear", args): linearEasing(args);
 					case _: t;
 				}];
+			// (Animations 2: auto duration computes to 0s with the default time-driven timeline)
+			case "animation-duration":
+				[for (t in out) t.match(Keyword("auto")) ? Dimension(0, "s") : t];
 			case "grid-row-start" | "grid-row-end" | "grid-column-start" | "grid-column-end":
 				// (span 1 with a name is span and the name)
 				switch out {
@@ -151,6 +155,48 @@ class CssComputed {
 			case "text-justify": [for (t in out) t.match(Keyword("distribute")) ? Keyword("inter-character") : t];
 			case _: out;
 		}
+	}
+
+	// (Easing 2 §2.1.1: canonicalize linear() stops, expanding double percentages and filling missing ones)
+	static function linearEasing(args:Array<CssTerm>):CssTerm {
+		var stops:Array<{v:Float, p:Null<Float>}> = [];
+		for (layer in CssText.layers(args)) {
+			var v:Null<Float> = null, ps:Array<Float> = [];
+			for (t in layer) switch t {
+				case Number(n, _): v = n;
+				case Percentage(p): ps.push(p);
+				case _: return Func("linear", args);
+			}
+			if (v == null) return Func("linear", args);
+			if (ps.length == 0) stops.push({v: v, p: null})
+			else for (p in ps) stops.push({v: v, p: p});
+		}
+		if (stops.length < 2) return Func("linear", args);
+		if (stops[0].p == null) stops[0].p = 0;
+		if (stops[stops.length - 1].p == null) stops[stops.length - 1].p = 100;
+		var largest = Math.NEGATIVE_INFINITY;
+		for (s in stops) if (s.p != null) {
+			if (s.p < largest) s.p = largest;
+			else largest = s.p;
+		}
+		var i = 0;
+		while (i < stops.length) {
+			if (stops[i].p == null) {
+				var start = i - 1;
+				var end = i;
+				while (end < stops.length && stops[end].p == null) end++;
+				var a = stops[start].p, b = stops[end].p, span = end - start;
+				for (k in i...end) stops[k].p = a + (b - a) * (k - start) / span;
+				i = end;
+			} else i++;
+		}
+		var out:Array<CssTerm> = [];
+		for (k in 0...stops.length) {
+			if (k > 0) out.push(Delim(","));
+			out.push(Number(stops[k].v, false));
+			out.push(Percentage(stops[k].p));
+		}
+		return Func("linear", out);
 	}
 
 	// (Filter Effects 1 §5.1: an amount as a number, 1 when left out, at

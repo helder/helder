@@ -128,8 +128,24 @@ class CssClipMask {
 	// ---- interpolation (Shapes 1 §4.3)
 
 	// two computed clip-paths between; null: not shapes alike, discrete
-	public static function interpolate(a:Array<CssTerm>, b:Array<CssTerm>, t:Float):Null<Array<CssTerm>>
-		return CssInterpolate.terms([for (x in a) full(x)], [for (x in b) full(x)], t);
+	public static function interpolate(a:Array<CssTerm>, b:Array<CssTerm>, t:Float):Null<Array<CssTerm>> {
+		if (a.length != b.length) return null;
+		var fa = [], fb = [];
+		for (k in 0...a.length) switch [a[k], b[k]] {
+			case [Func(f = "circle" | "ellipse", aa), Func(g, bb)] if (f == g):
+				var sa = before(aa, "at"), sb = before(bb, "at");
+				// (Shapes 1 §4.3: circle() and ellipse() only interpolate with explicit length-percentage radii)
+				if (sa.length == 0 || sb.length == 0 || sa.exists(r -> r.match(Keyword(_))) || sb.exists(r -> r.match(Keyword(_)))) return null;
+				var ata = after(aa, "at"), atb = after(bb, "at");
+				var withAt = ata.length > 0 || atb.length > 0;
+				fa.push(Func(f, withAt ? sa.concat([Keyword("at")]).concat(ata.length > 0 ? ata : [Percentage(50), Percentage(50)]) : sa));
+				fb.push(Func(g, withAt ? sb.concat([Keyword("at")]).concat(atb.length > 0 ? atb : [Percentage(50), Percentage(50)]) : sb));
+			case [x, y]:
+				fa.push(full(x));
+				fb.push(full(y));
+		}
+		return CssInterpolate.terms(fa, fb, t);
+	}
 
 	// (a shape with every argument said)
 	static function full(t:CssTerm):CssTerm

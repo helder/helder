@@ -68,6 +68,7 @@
     "animation-delay": {
       "syntax": "<time>#",
       "initial": "0s",
+      "inherited": "no",
       "longhands": [],
       "animation": "not animatable",
       "why": "Animations 1's longhand: Animations 2's delay-start and delay-end ranges are for scroll-driven animations",
@@ -115,7 +116,7 @@
   "types": {
     "basic-shape": {"syntax": "<basic-shape-rect> | <circle()> | <ellipse()> | <polygon()>", "why": "path() and shape() aren't drawn yet", "href": "https://drafts.csswg.org/css-shapes-1/#typedef-basic-shape"},
     "circle()": {"syntax": "circle( [ closest-side | farthest-side | <length-percentage [0,∞]> ]? [ at <position> ]? )", "why": "Shapes 1's one radius: webref's <radial-size> takes two", "href": "https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-circle"},
-    "ellipse()": {"syntax": "ellipse( [ [ closest-side | farthest-side | <length-percentage [0,∞]> ]{2} ]? [ at <position> ]? )", "why": "Shapes 1's two radii, each a side or a length", "href": "https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-ellipse"},
+    "ellipse()": {"syntax": "ellipse( [ [ closest-side | farthest-side | <length-percentage [0,∞]> ]{1,2} ]? [ at <position> ]? )", "why": "Shapes 1's one or two radii, each a side or a length", "href": "https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-ellipse"},
     "polygon()": {"syntax": "polygon( <'fill-rule'>? , [<length-percentage> <length-percentage>]# )", "why": "its rounded corners: no browser has them", "href": "https://drafts.csswg.org/css-shapes-1/#funcdef-basic-shape-polygon"},
     "mask-layer": {"syntax": "<mask-reference> || <position> [ / <bg-size> ]? || <repeat-style> || <coord-box> || [ <coord-box> | no-clip ] || <compositing-operator> || <masking-mode>", "why": "mask-origin's and mask-clip's own boxes", "href": "https://drafts.csswg.org/css-masking-1/#typedef-mask-layer"},
     "single-animation": {"syntax": "[ auto | <time [0s,∞]> ] || <easing-function> || <time> || <single-animation-iteration-count> || <single-animation-direction> || <single-animation-fill-mode> || <single-animation-play-state> || [ none | <keyframes-name> ]", "why": "Animations 1's: a delay, no timeline", "href": "https://drafts.csswg.org/css-animations-1/#typedef-single-animation"},
@@ -171,9 +172,7 @@
     "size-keyword": "Sizing 4's calc-size(): the sizing keywords of where it is used"
   },
   "testedElsewhere": {
-    "clip-path and masks: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (css-masking isn't imported yet)": ["clip-path", "mask", "mask-clip", "mask-composite", "mask-image", "mask-mode", "mask-origin", "mask-position", "mask-position-x", "mask-position-y", "mask-repeat", "mask-size", "-webkit-mask", "-webkit-mask-clip", "-webkit-mask-composite", "-webkit-mask-image", "-webkit-mask-origin", "-webkit-mask-position", "-webkit-mask-position-x", "-webkit-mask-position-y", "-webkit-mask-repeat", "-webkit-mask-size", "-webkit-clip-path"],
-    "animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet)": ["animation", "animation-delay", "animation-direction", "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name", "animation-play-state", "animation-timing-function"],
-    "container queries: helder.engine.css's CssContainer tests and helder.engine.ui's container query tests (css-conditional isn't imported yet)": ["container", "container-name", "container-type"],
+    "mask-position axes and -webkit-* aliases: helder.engine.css's CssClipMask tests and helder.engine.ui's ClipMask tests (no WPT value cases name these)": ["mask-position-x", "mask-position-y", "-webkit-mask", "-webkit-mask-clip", "-webkit-mask-composite", "-webkit-mask-image", "-webkit-mask-origin", "-webkit-mask-position", "-webkit-mask-position-x", "-webkit-mask-position-y", "-webkit-mask-repeat", "-webkit-mask-size", "-webkit-clip-path"],
     "SVG painting: helder's svg lane and inline SVG's goldens (WPT's svg tests aren't imported)": ["fill", "fill-opacity", "fill-rule", "stop-color", "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width"],
     "legacy aliases of break-before and break-after: their reftests are break-*'s (css-break)": ["page-break-after", "page-break-before"],
     "GCPM: the css lane's gcpm part (WPT's are pending on the paged host)": ["string-set", "bookmark-label"],
