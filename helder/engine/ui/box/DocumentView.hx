@@ -292,6 +292,10 @@ class DocumentView {
 	public var motion:Null<DocumentMotion> = null;
 	public static var motions:Null<DocumentView->DocumentMotion> = null;
 
+	// (the view's motion, made when first asked)
+	function moving():DocumentMotion
+		return motion ??= motions(this);
+
 	// el styled again at the next update (what moves on the clock asks)
 	public function restyleLater(el:Element) {
 		if (changes == null) return;
@@ -413,6 +417,7 @@ class DocumentView {
 			svg: svg,
 			shown: shown,
 			sized: sized,
+			styled: motions == null ? null : (el, s) -> moving().styled(el, s),
 			pick: picker == null ? null : el -> picker(el, viewWidth, viewHeight, options.resolution ?? 1),
 			// (a long document laid out to a bottom: its boxes made, and styled, as its layout comes to them)
 			budget: bottom < Math.POSITIVE_INFINITY && !styles.crossReferences() ? BoxTree.FIRST : -1
@@ -785,7 +790,39 @@ class DocumentView {
 		while (partial && laidTo() < bottom && (deadline <= 0 || haxe.Timer.stamp() < deadline)
 			&& (stoppedAt(Box.UNSTYLED) && catchUp() || stoppedAt(Box.UNBUILT) && more()))
 			f = once();
+		// (what read a query container laid out at another size than it was styled at: styled again, laid out
+		// again; twice at most, a container whose size its own descendants' styles keep changing left for the next
+		// update)
+		var passes = 0;
+		while (passes++ < CONTAINER_PASSES && contained()) f = once();
 		return f;
+	}
+
+	static inline var CONTAINER_PASSES = 2;
+
+	// (the elements a resized container styled, styled again: whether their boxes are laid out again)
+	function contained():Bool {
+		if (styles == null || !styles.measure(containerSize)) return false;
+		var els = styles.requery();
+		if (els.length == 0) return false;
+		var redo = restyle(later(els), NOTHING);
+		if (redo == TREE) build();
+		return redo >= LAYOUT;
+	}
+
+	// (a query container's content box as laid out: its first fragment less its borders and padding; null where it
+	// has none, or isn't made yet)
+	function containerSize(el:Element):Null<Array<Float>> {
+		if (tree == null || tree.ahead(el)) return null;
+		for (b in boxesOf(el)) if (b.pseudo == null) {
+			var f = fragmentOf(b);
+			if (f < 0) return null;
+			return [
+				Math.max(0, fragments.width(f) - b.style.edgesAcross(true)),
+				Math.max(0, fragments.height(f) - b.style.edgesAcross(false))
+			];
+		}
+		return null;
 	}
 
 	function stoppedAt(flag:Int):Bool {
@@ -1210,7 +1247,7 @@ class DocumentView {
 			// (an element never styled is under display: none, or new: an insertion's tree)
 			if (old == null) continue;
 			var now = styles.style(el);
-			if (motion == null && motions != null) motion = motions(this);
+			if (motions != null) moving();
 			if (motion != null) {
 				// (the style shown: a transition's, else the cascade's)
 				old = motion.shown(el) ?? old;
@@ -1405,8 +1442,10 @@ class DocumentView {
 	// ancestors' let go)
 	function swap(b:Box, el:Element, old:BoxStyle, now:BoxStyle, swaps:ObjectMap<BoxStyle, BoxStyle>, relayout:Bool) {
 		if (styles.same(b.style, old)) {
+			// (one swap a style shared by many boxes, but where it went to another for another element: a
+			// container query's, read at another container's size)
 			var s = swaps.get(b.style);
-			if (s == null) swaps.set(b.style, s = styles.restyled(b.style, now));
+			if (s == null || s.css != now.css) swaps.set(b.style, s = styles.restyled(b.style, now));
 			b.restyle(s);
 			// (the lines it is in keep its old inline style: built again)
 			var p:Null<Box> = b;
@@ -1922,9 +1961,11 @@ class DocumentView {
 }
 
 // What eases an element's style from the one it had to the one it is given
-// (CSS transitions): the style to show now
+// (CSS transitions, CSS animations): the style to show now
 interface DocumentMotion {
 	function shown(el:Element):Null<BoxStyle>;
+	// el's first style, as its boxes are made (an animation it starts with: its values from the first frame)
+	function styled(el:Element, now:BoxStyle):BoxStyle;
 	function restyled(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle;
 	// whether el keeps a layer of its own (its opacity or transform moving): Box.COMPOSITED
 	function promoted(el:Element):Bool;

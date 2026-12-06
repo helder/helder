@@ -20,7 +20,8 @@ function tests() {
 			equals(CssSupport.status("property", "speak").status, Out);
 			equals(CssSupport.status("property", "-webkit-text-size-adjust").status, Compat);
 			equals(CssSupport.status("property", "colr").status, Unknown);
-			equals(CssSupport.status("atRule", "@keyframes").status, Planned);
+			equals(CssSupport.status("atRule", "@keyframes").status, Supported);
+			equals(CssSupport.status("atRule", "@scope").status, Planned);
 			equals(CssSupport.status("selector", ":hover").status, Supported);
 			equals(CssSupport.status("selector", "::slotted()").status, Planned);
 			equals(CssSupport.status("function", "oklch()").status, Supported);
@@ -30,12 +31,12 @@ function tests() {
 
 		test("the program's own CSS: an error at each use", () -> {
 			equals(check(".a { margin: 1px; -webkit-appearance: none }"), []);
-			var said = check(".a:hover { clip-path: circle(); colr: red }\n@keyframes k { from { opacity: 0 } }\n.b::slotted(p) { color: light-dark(red, blue) }");
+			var said = check(".a:hover { clip-path: circle(); colr: red }\n@scope (.k) { p { opacity: 0 } }\n.b::slotted(p) { color: light-dark(red, blue) }");
 			equals(said.length, 6);
 			equals(said[0].substr(0, 33), "1:12 error clip-path: planned, no");
 			equals(said[1].substr(0, 24), "1:23 error circle(): pla");
 			equals(said[2], "1:33 error colr: no such property");
-			equals(said[3].substr(0, 26), "2:1 error @keyframes: plan");
+			equals(said[3].substr(0, 22), "2:1 error @scope: plan");
 			equals(said[4].substr(0, 26), "3:3 error ::slotted(): pla");
 			equals(said[5].substr(0, 28), "3:25 error light-dark(): pla");
 		});

@@ -154,6 +154,15 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 	public function settle()
 		css.settle();
 
+	public function measure(size:Element->Null<Array<Float>>):Bool {
+		if (!css.containers()) return false;
+		css.sizeOf = size;
+		return true;
+	}
+
+	public function requery():Array<Element>
+		return css.requery();
+
 	public function cached(el:Element):Null<BoxStyle> {
 		var c = css.cached(el);
 		return c == null ? null : box(c);

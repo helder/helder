@@ -90,6 +90,13 @@ interface DocumentStyles extends BoxStyles extends helder.engine.ui.access.HtmlL
 	// (a count that changes as the rules in effect do, a resize's queries flipping some: a tracker made at another
 	// stale)
 	function rules():Int;
+
+	// container queries and units (Conditional 5): whether any reads a container, its laid-out content box
+	// by size from now on
+	function measure(size:Element->Null<Array<Float>>):Bool;
+
+	// the elements styled by a container that has another size since: to style again
+	function requery():Array<Element>;
 }
 
 // The elements a document's changes style again (DocumentChanges'): the

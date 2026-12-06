@@ -50,9 +50,25 @@ class CssMedia {
 	public static final PRINT:CssMediaContext = {type: "print", width: 793.7, height: 1122.5, resolution: 1, color: 8};
 
 	final queries:Array<CssMediaQuery>;
+	// an @container rule's container: the queries read its content box (within), not the viewport (matches
+	// keeps the viewport's answer for what has no layout: a closed world's compiled styles)
+	public var container(default, null):Null<CssContainer> = null;
 
-	function new(queries:Array<CssMediaQuery>)
+	function new(queries:Array<CssMediaQuery>, ?container:CssContainer) {
 		this.queries = queries;
+		this.container = container;
+	}
+
+	// An @container rule's prelude: its name and axes, its query.
+	public static function contained(prelude:Array<CssValue>):CssMedia {
+		var m = parse(CssContainer.query(prelude));
+		m.container = CssContainer.parse(prelude);
+		return m;
+	}
+
+	// The queries against a container's content box (a length in em against 16px, as in @media).
+	public function within(width:Float, height:Float):Bool
+		return matches({type: "screen", width: width, height: height});
 
 	// An empty list matches everything.
 	public static function parse(values:Array<CssValue>):CssMedia {

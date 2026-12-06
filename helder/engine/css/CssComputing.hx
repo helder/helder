@@ -241,6 +241,11 @@ class CssComputing {
 	function new(media:CssMediaContext)
 		this.media = media;
 
+	// (what container units resolve against: the nearest query containers' sizes; null, the viewport's)
+	@:allow(helder.engine.css) @:allow(helder.core.css)
+	function containerBox(el:Null<Element>, pseudo:Null<String>):Null<{width:Float, height:Float}>
+		return null;
+
 	// (the root element's style: rem's and rlh's; null, none known)
 	function rootStyle():Null<CssStyle>
 		return null;

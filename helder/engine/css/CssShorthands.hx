@@ -20,6 +20,8 @@ class CssShorthands {
 	static final SIDES = ["top", "right", "bottom", "left"];
 	static final CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"];
 	static final TRANSITION = ["transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"];
+	static final ANIMATION = ["animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
+		"animation-direction", "animation-fill-mode", "animation-play-state"];
 
 	// (a logical border shorthand's sides: the longhands' prefixes)
 	static function borders(shorthand:String):Array<String>
@@ -347,6 +349,33 @@ class CssShorthands {
 					for (k in 0...TRANSITION.length) layers[k].push(parts[k]);
 				}
 				for (k in 0...TRANSITION.length) set(TRANSITION[k], CssText.unlayers(layers[k]));
+			// (Animations 1 §4.10: the first time its duration, the second its delay)
+			case "animation":
+				var layers = [for (_ in ANIMATION) []];
+				for (layer in CssText.layers(terms)) {
+					var parts:Array<Null<Array<CssTerm>>> = [for (_ in ANIMATION) null];
+					function each(items:Array<CssTerm>)
+						for (x in items) switch x {
+							case Part("<single-animation>", inner): each(inner);
+							case Part("<easing-function>", e): parts[2] = plain(e);
+							case Part("<single-animation-iteration-count>", c): parts[4] = plain(c);
+							case Part("<single-animation-direction>", d): parts[5] = plain(d);
+							case Part("<single-animation-fill-mode>", f): parts[6] = plain(f);
+							case Part("<single-animation-play-state>", p): parts[7] = plain(p);
+							case Part("<keyframes-name>", n): parts[0] = plain(n);
+							case Part(_, inner): each(inner);
+							case Keyword("none"): parts[0] = [x];
+							case Keyword("auto"): parts[1] = [x];
+							case Dimension(_, _) | Calc(_, _, _): parts[parts[1] == null ? 1 : 3] = [x];
+							case Keyword(_) | Ident(_) | Str(_) if (parts[0] == null): parts[0] = [x];
+							case _:
+						}
+					each(layer);
+					var initial = [[Keyword("none")], [Keyword("auto")], [Keyword("ease")], [Dimension(0, "s")], [Number(1, true)], [Keyword("normal")], [Keyword("none")],
+						[Keyword("running")]];
+					for (k in 0...ANIMATION.length) layers[k].push(parts[k] ?? initial[k]);
+				}
+				for (k in 0...ANIMATION.length) set(ANIMATION[k], CssText.unlayers(layers[k]));
 			// (Overflow 4 §4.1: none, or the lines and ellipsis, continue collapse, -webkit-legacy's)
 			case "line-clamp":
 				var lines:Array<CssTerm> = [], ellipsis = null, legacy = false, none = false;
@@ -551,6 +580,20 @@ class CssShorthands {
 					if (l[3] != "0s") out.push(l[3]);
 					if (l[4] != "normal") out.push(l[4]);
 					out.length == 0 ? "all" : out.join(" ");
+				});
+			// (each animation: what isn't initial, the duration where a delay follows, the name last)
+			case "animation":
+				layered(ANIMATION, texts, l -> {
+					var out = [];
+					if (l[1] != "auto" && l[1] != "0s" || l[3] != "0s") out.push(l[1]);
+					if (l[2] != "ease") out.push(l[2]);
+					if (l[3] != "0s") out.push(l[3]);
+					if (l[4] != "1") out.push(l[4]);
+					if (l[5] != "normal") out.push(l[5]);
+					if (l[6] != "none") out.push(l[6]);
+					if (l[7] != "running") out.push(l[7]);
+					if (l[0] != "none" || out.length == 0) out.push(l[0]);
+					out.join(" ");
 				});
 			case "line-clamp":
 				var c = v("continue"), lines = v("max-lines"), e = v("block-ellipsis");

@@ -1194,3 +1194,40 @@ Tests (`CssInterpolate.test.hx`, `CssEasing.test.hx`,
 starts and its values over time. The css lane's CssInterpolationCheck
 runs WPT's `test_interpolation`, `test_no_interpolation` and
 `test_not_animatable` cases as CSS Transitions does.
+
+`CssAnimation.of(style)` gives the animations a style names (Animations
+1 §4): each `animation-name` but none with the `animation-*` values at its
+index, the lists repeated (`animation-duration`'s auto is 0s). At a local
+time, `phase`, `iteration` and `progress` place it (Web Animations 1
+§4.8: its delay, iterations, direction; `animation-fill-mode` holding it
+before and after, null where nothing does), and `apply` writes its
+keyframes' values there: each property between the keyframes that set it,
+eased by the first one's `animation-timing-function` (else the
+animation's), a missing 0% or 100% the underlying style's.
+`CssStyles.keyframed(el, name, base)` computes the last `@keyframes` rule
+of a name over the element's own style (em, var(), inherit read from it).
+There is no clock: helder.engine.ui.box's Animations drives them.
+
+```haxe
+for (a in CssAnimation.of(style)) {
+  var p = CssAnimation.progress(a, 0.5);  // half a second in; null: no effect
+  if (p != null) CssAnimation.apply(styles.keyframed(el, a.name, style), style, p, a.easing, values);
+}
+```
+
+`@container` (Conditional 5) is a `CssMedia` whose `container` (a
+`CssContainer`: the name it asks for, the axes its query reads) says
+whose content box its queries read (`within`); the cascade keeps its
+rules aside and, for each element, takes those whose conditions hold at
+the nearest flat-tree ancestor of that name whose `container-type` gives
+those axes, at its laid-out size (`CssStyles.sizeOf`, the view's). Not
+laid out yet, a condition is false; `requery()` gives the elements that
+read a container whose size changed since, to style again. `cqw`, `cqh`,
+`cqi`, `cqb`, `cqmin` and `cqmax` read the nearest container of each
+axis, the viewport where there is none. A document with no `@container`
+rule and no container unit pays nothing of it (`containers()`).
+`container-type` applies size (or inline-size) and style containment.
+
+Tests (`CssAnimation.test.hx`, `CssContainer.test.hx`): the shorthands,
+timing over time, keyframes computed and interpolated; conditions against
+sizes, the readers of a resized container, units per axis.

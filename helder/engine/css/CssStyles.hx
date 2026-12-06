@@ -151,6 +151,16 @@ class CssStyles extends CssComputing {
 	final ruleSelectors:Array<CssSelector> = [];
 	final queries:Array<CssMedia> = [];
 	var viewportUnits = false;
+	// (container queries, Conditional 5: the @container conditions around the rules being added; whether a rule
+	// is inside one, or has a container unit: else none of it is asked)
+	var containing:Null<Array<CssMedia>> = null;
+	var containerRules = false;
+	var containerUnits = false;
+	// (each query container read: its size then, the elements styled by it)
+	final measured = new ObjectMap<Element, {size:Null<Array<Float>>, by:ObjectMap<Element, Bool>}>();
+	// A query container's content box as laid out (width, height); null where it isn't (the view's, after a
+	// layout): what @container rules and container units read.
+	public var sizeOf:Null<Element->Null<Array<Float>>> = null;
 	static final NO_SELECTORS:Array<CssSelector> = [];
 	static final NO_RESULTS:Array<Bool> = [];
 	var sharing = true;
@@ -208,6 +218,7 @@ class CssStyles extends CssComputing {
 
 	function clearCaches() {
 		cache.clear();
+		measured.clear();
 		for (m in pseudoCache) m.clear();
 		shared.clear();
 		sharer.clear();
@@ -526,7 +537,7 @@ class CssStyles extends CssComputing {
 						changed.add(sel, true);
 						n++;
 					}
-				case Media(m, inner): within(inner, flips || m.matches(other) != m.matches(media));
+				case Media(m, inner): within(inner, flips || m.container == null && m.matches(other) != m.matches(media));
 				case Layer(_, inner) if (inner != null): within(inner, flips);
 				case Import(sheet, m, _, _): within(sheet.rules, flips || m.matches(other) != m.matches(media));
 				case _:
@@ -546,7 +557,7 @@ class CssStyles extends CssComputing {
 				function checkShadow(rules:Array<CssSheetRule>, flips:Bool)
 					for (r in rules) switch r {
 						case Style(_, _) if (flips): sn++;
-						case Media(m, inner): checkShadow(inner, flips || m.matches(other) != m.matches(media));
+						case Media(m, inner): checkShadow(inner, flips || m.container == null && m.matches(other) != m.matches(media));
 						case Layer(_, inner) if (inner != null): checkShadow(inner, flips);
 						case Import(sheet, m, _, _): checkShadow(sheet.rules, flips || m.matches(other) != m.matches(media));
 						case _:
@@ -637,7 +648,7 @@ class CssStyles extends CssComputing {
 						n++;
 					}
 				case Media(m, inner):
-					if (m.matches(media)) collect(inner);
+					if (m.container != null || m.matches(media)) collect(inner);
 				case _:
 			}
 		}
@@ -700,6 +711,8 @@ class CssStyles extends CssComputing {
 		ruleSelectors.resize(0);
 		queries.resize(0);
 		viewportUnits = false;
+		containerUnits = false;
+		containerRules = false;
 		attrUses = false;
 		targets = false;
 		sharer.unwatch();
@@ -776,6 +789,7 @@ class CssStyles extends CssComputing {
 
 	function style(el:Element, pseudo:Null<String>, parent:Null<CssStyle>, isRoot:Bool, foreign = false):CssStyle {
 		var attribute = pseudo == null && declarations != null ? el.getAttribute("style") : null;
+		if (!containerUnits && attribute != null && attribute.toLowerCase().indexOf("cq") >= 0) containerUnits = true;
 		var hinted = pseudo == null && hints != null ? hints(el) : null;
 		var lists = pseudo == null ? CssHints.lists(el) : null;
 		if (lists != null) hinted = hinted == null ? lists : hinted.concat(lists);
@@ -793,7 +807,9 @@ class CssStyles extends CssComputing {
 		var slot:Null<Element> = pre != null ? null : (hasShadows ? firstAssignedSlot(el) : null);
 		var partAttr:Null<String> = elShadow != null ? el.getAttribute("part") : null;
 		var activeSharer = elScope == null ? sharer : elScope.sharer;
-		var canShare = pre == null && sharing && pseudo == null && !isRoot && !foreign
+		// (under a query container: its rules and units read that container, no style shared with another's)
+		var inside = (containerRules || containerUnits) && insideContainer(el, pseudo != null);
+		var canShare = pre == null && sharing && pseudo == null && !isRoot && !foreign && !inside
 			&& (!hasShadows || (ownShadow == null && slot == null && (partAttr == null || partAttr == "")));
 		// (a sibling's or cousin's style, before matching)
 		var sig = canShare ? activeSharer.signature(el) : null;
@@ -875,6 +891,11 @@ class CssStyles extends CssComputing {
 			}
 			depth--;
 		}
+		if (inside && containerRules) found = queried(el, pseudo != null, found);
+		if (inside) {
+			misses++;
+			return resolve(el, pseudo, parent, isRoot, item, [for (m in found) m.value], attribute, hinted, elContext);
+		}
 		// (the same parent style and cascade: the same style)
 		var h = parent == null ? 1 : parent.id;
 		h = h * 31 + (pseudo == null ? 0 : pseudo.length);
@@ -941,6 +962,150 @@ class CssStyles extends CssComputing {
 		return false;
 	}
 
+	// ---- animations
+
+	// An animation's keyframes as el computes them (Animations 1 §3): the
+	// last @keyframes rule of the name, each keyframe's declarations computed
+	// over el's own style (base: what they inherit, em, var()), by property;
+	// at an offset written twice, the later's values. Null where no rule has
+	// the name.
+	public function keyframed(el:Element, name:String, base:CssStyle):Null<CssAnimation.CssAnimationFrames> {
+		current();
+		var k = keyframes.get(name);
+		if (k == null) return null;
+		var rtl = base.keyword(Direction) == "rtl";
+		var stops = [], n = 0;
+		for (f in k.frames) for (o in f.offsets) stops.push({offset: o, order: n++, declarations: f.declarations});
+		stops.sort((a, b) -> a.offset < b.offset ? -1 : a.offset > b.offset ? 1 : a.order - b.order);
+		var out = new CssAnimation.CssAnimationFrames();
+		for (stop in stops) {
+			var j = 0;
+			var s = cascaded([for (d in stop.declarations) candidate(d, Author, false, UNLAYERED, 0, j++)], base, null, false, false, el);
+			var easing:Null<CssEasing> = null, ids:Array<Int> = [];
+			for (d in stop.declarations) {
+				if (d.id < 0) continue;
+				var p = CssProperties.physical(cast d.id, rtl);
+				if (p == AnimationTimingFunction) {
+					var layers = CssText.layers(s.terms(p));
+					if (layers.length > 0) easing = CssEasing.of(layers[0]);
+				} else if (CssProperties.animation(p) != 2 && !ids.contains(p)) ids.push(p);
+			}
+			for (p in ids) {
+				var list = out.get(p);
+				if (list == null) out.set(p, list = []);
+				var frame:CssAnimation.CssAnimationFrame = {offset: stop.offset, value: CssTransition.resolved(s, cast p), easing: easing};
+				if (list.length > 0 && list[list.length - 1].offset == stop.offset) list[list.length - 1] = frame else list.push(frame);
+			}
+		}
+		return out;
+	}
+
+	// ---- container queries
+
+	// Whether container queries or container units are in play: the view measures the containers they read
+	// after a layout (requery).
+	public function containers():Bool
+		return containerRules || containerUnits;
+
+	// The elements styled by a container whose size changed since they read it (sizeOf's now): to style again,
+	// with the new size. None where nothing reads a container.
+	public function requery():Array<Element> {
+		if (!containerRules && !containerUnits || sizeOf == null) return [];
+		var out = [], gone = [];
+		for (c => m in measured) {
+			var now = sizeOf(c);
+			if (now == null ? m.size == null : m.size != null && now[0] == m.size[0] && now[1] == m.size[1]) continue;
+			gone.push(c);
+			for (el in m.by.keys()) out.push(el);
+		}
+		for (c in gone) measured.remove(c);
+		return out;
+	}
+
+	inline function parentOf(n:Node):Null<Node>
+		return Node.shadows == null ? n.parentNode : Slots.flatParent(n);
+
+	// (an ancestor that may be a query container: a container-type or a container-name; a pseudo-element's own
+	// element too)
+	function insideContainer(el:Element, pseudo:Bool):Bool {
+		var n:Null<Node> = pseudo ? el : parentOf(el);
+		while (n != null && n.nodeType == Node.ELEMENT_NODE) {
+			var s = computed(cast n), t = s.terms(ContainerType), names = s.terms(ContainerName);
+			if (!(t.length == 1 && t[0].match(Keyword("normal"))) || !(names.length == 1 && names[0].match(Keyword("none")))) return true;
+			n = parentOf(n);
+		}
+		return false;
+	}
+
+	// (the rules whose @container conditions hold for el: each against its query container's size)
+	function queried(el:Element, pseudo:Bool, found:Array<CssIndexed<Rule>>):Array<CssIndexed<Rule>> {
+		var any = false;
+		for (m in found) if (m.value.container != null) any = true;
+		if (!any) return found;
+		return [for (m in found) if (m.value.container == null || inside(el, pseudo, m.value.container)) m];
+	}
+
+	function inside(el:Element, pseudo:Bool, conditions:Array<CssMedia>):Bool {
+		for (m in conditions) {
+			var c = containerFor(el, pseudo, m.container);
+			if (c == null) return false;
+			var size = sized(c, el);
+			if (size == null || !m.within(size[0], size[1])) return false;
+		}
+		return true;
+	}
+
+	// (the nearest flat-tree ancestor the condition's container is: its name, the axes its query reads)
+	function containerFor(el:Element, pseudo:Bool, c:CssContainer):Null<Element> {
+		var n:Null<Node> = pseudo ? el : parentOf(el);
+		while (n != null && n.nodeType == Node.ELEMENT_NODE) {
+			var s = computed(cast n);
+			if (c.accepts(s.terms(ContainerType), s.terms(ContainerName))) return cast n;
+			n = parentOf(n);
+		}
+		return null;
+	}
+
+	// (a container's size, read by el: el styled again when it changes)
+	function sized(container:Element, by:Element):Null<Array<Float>> {
+		var m = measured.get(container);
+		if (m == null) measured.set(container, m = {size: sizeOf == null ? null : sizeOf(container), by: new ObjectMap()});
+		m.by.set(by, true);
+		return m.size;
+	}
+
+	// What container units resolve against (Conditional 5 §7): the nearest container of each axis, the viewport's
+	// where there is none; null where none is or one isn't laid out yet (the viewport's then, and styled again
+	// once it is).
+	override function containerBox(el:Null<Element>, pseudo:Null<String>):Null<{width:Float, height:Float}> {
+		if (!containerUnits || el == null) return null;
+		var n:Null<Node> = pseudo != null ? el : parentOf(el);
+		var w:Null<Float> = null, h:Null<Float> = null, unsized = false;
+		while (n != null && n.nodeType == Node.ELEMENT_NODE && (w == null || h == null)) {
+			var axes = CssContainer.gives(computed(cast n).terms(ContainerType)) & ~((w == null ? 0 : CssContainer.INLINE) | (h == null ? 0 : CssContainer.BLOCK));
+			if (axes != 0) {
+				var size = sized(cast n, el);
+				if (size == null) unsized = true else {
+					if (axes & CssContainer.INLINE != 0) w = size[0];
+					if (axes & CssContainer.BLOCK != 0) h = size[1];
+				}
+			}
+			n = parentOf(n);
+		}
+		if (unsized || w == null && h == null) return null;
+		var v = viewport();
+		return {width: w ?? v.width, height: h ?? v.height};
+	}
+
+	// (a declaration with cqw, cqh, cqi, cqb, cqmin or cqmax)
+	static function containerRelative(d:CssDeclared):Bool {
+		if (d.values != null && Css.serialize(d.values).toLowerCase().indexOf("cq") >= 0) return true;
+		return switch d.value {
+			case Terms(t): Std.string(t).indexOf("cq") >= 0;
+			case _: false;
+		}
+	}
+
 	function resolve(el:Element, pseudo:Null<String>, parent:Null<CssStyle>, isRoot:Bool, item:Bool, matched:Array<Rule>, attribute:Null<String>,
 			hinted:Null<Array<CssDeclared>>, elContext:Int):CssStyle {
 		var out:Array<CssCandidate> = [];
@@ -978,7 +1143,7 @@ class CssStyles extends CssComputing {
 			case Layer(name, inner):
 				if (name != null && !layers.exists(key(origin, name))) layers.set(key(origin, name), Lambda.count(layers));
 				if (inner != null) declareLayers(inner, origin);
-			case Media(m, inner) if (m.matches(media)): declareLayers(inner, origin);
+			case Media(m, inner) if (m.container != null || m.matches(media)): declareLayers(inner, origin);
 			case Import(sheet, m, layer, _) if (m.matches(media)):
 				if (layer != null && !layers.exists(key(origin, layer))) layers.set(key(origin, layer), Lambda.count(layers));
 				declareLayers(sheet.rules, origin);
@@ -990,6 +1155,7 @@ class CssStyles extends CssComputing {
 			case Style(selectors, declarations):
 				var o = order++, viewport = false, content = false;
 				for (d in declarations) if (viewportRelative(d)) viewport = true;
+				if (viewport && !containerUnits) for (d in declarations) if (containerRelative(d)) containerUnits = true;
 				// (content, or all: what generates a ::before or ::after)
 				for (d in declarations) if (d.property == "content" || d.property == "all") content = true;
 				for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
@@ -1006,7 +1172,8 @@ class CssStyles extends CssComputing {
 						zero: zero,
 						index: ruleCount++,
 						viewport: viewport,
-						context: 0
+						context: 0,
+						container: containing
 					};
 					ruleSelectors.push(s);
 					switch s.pseudo {
@@ -1046,6 +1213,12 @@ class CssStyles extends CssComputing {
 							}
 					}
 				}
+			case Media(m, inner) if (m.container != null):
+				var was = containing;
+				containerRules = true;
+				containing = was == null ? [m] : was.concat([m]);
+				add(inner, origin, layer, zero);
+				containing = was;
 			case Media(m, inner):
 				queries.push(m);
 				if (m.matches(media)) add(inner, origin, layer, zero) else skip(inner);
@@ -1082,7 +1255,7 @@ class CssStyles extends CssComputing {
 				case Layer(name, inner):
 					if (name != null && !ua.layers.exists(key(origin, name))) ua.layers.set(key(origin, name), Lambda.count(ua.layers));
 					if (inner != null) declLayers(inner, origin);
-				case Media(m, inner) if (m.matches(media)): declLayers(inner, origin);
+				case Media(m, inner) if (m.container != null || m.matches(media)): declLayers(inner, origin);
 				case Import(sheet, m, layer, _) if (m.matches(media)):
 					if (layer != null && !ua.layers.exists(key(origin, layer))) ua.layers.set(key(origin, layer), Lambda.count(ua.layers));
 					declLayers(sheet.rules, origin);
@@ -1108,7 +1281,8 @@ class CssStyles extends CssComputing {
 							zero: zero,
 							index: ruleCount++,
 							viewport: viewport,
-							context: ctx
+							context: ctx,
+							container: null
 						};
 						switch s.pseudo {
 							case _ if (never(s)):
@@ -1180,7 +1354,7 @@ class CssStyles extends CssComputing {
 				case Layer(name, inner):
 					if (name != null && !scope.layers.exists(key(origin, name))) scope.layers.set(key(origin, name), Lambda.count(scope.layers));
 					if (inner != null) declLayers(inner, origin);
-				case Media(m, inner) if (m.matches(media)): declLayers(inner, origin);
+				case Media(m, inner) if (m.container != null || m.matches(media)): declLayers(inner, origin);
 				case Import(sheet, m, layer, _) if (m.matches(media)):
 					if (layer != null && !scope.layers.exists(key(origin, layer))) scope.layers.set(key(origin, layer), Lambda.count(scope.layers));
 					declLayers(sheet.rules, origin);
@@ -1191,6 +1365,7 @@ class CssStyles extends CssComputing {
 				case Style(selectors, declarations):
 					var o = order++, viewport = false, content = false;
 					for (d in declarations) if (viewportRelative(d)) viewport = true;
+					if (viewport && !containerUnits) for (d in declarations) if (containerRelative(d)) containerUnits = true;
 					for (d in declarations) if (d.property == "content" || d.property == "all") content = true;
 					for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
 					for (d in declarations) if (!targets && targeting(d)) targets = true;
@@ -1206,7 +1381,8 @@ class CssStyles extends CssComputing {
 							zero: false,
 							index: ruleCount++,
 							viewport: viewport,
-							context: scope.depth
+							context: scope.depth,
+							container: containing
 						};
 						ruleSelectors.push(s);
 						addedSelectors = true;
@@ -1280,6 +1456,12 @@ class CssStyles extends CssComputing {
 								}
 						}
 					}
+				case Media(m, inner) if (m.container != null):
+					var was = containing;
+					containerRules = true;
+					containing = was == null ? [m] : was.concat([m]);
+					addScope(inner, origin, layer);
+					containing = was;
 				case Media(m, inner):
 					queries.push(m);
 					if (m.matches(media)) addScope(inner, origin, layer) else skip(inner);
@@ -1543,7 +1725,7 @@ class CssStyles extends CssComputing {
 }
 
 private typedef Rule = {selector:CssSelector, declarations:Array<CssDeclared>, origin:CssOrigin, layer:Int, order:Int, zero:Bool, index:Int, viewport:Bool,
-	context:Int}
+	context:Int, container:Null<Array<CssMedia>>}
 
 private typedef UaScope = {
 	index:CssRuleIndex<Rule>,

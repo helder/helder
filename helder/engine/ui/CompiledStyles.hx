@@ -460,6 +460,12 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 
 	public function settle() {}
 
+	public function measure(size:Element->Null<Array<Float>>):Bool
+		return false;
+
+	public function requery():Array<Element>
+		return [];
+
 	public function cached(el:Element):Null<BoxStyle>
 		return made.get(el);
 

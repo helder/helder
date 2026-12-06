@@ -531,7 +531,7 @@ class ComputedBoxStyle extends BoxStyle {
 		return number("opacity", 1);
 
 	override function readContainment():Int
-		return anonymous ? 0 : @:privateAccess CssContain.of(terms("contain"), keyword("content-visibility"), displayValue(), false);
+		return anonymous ? 0 : @:privateAccess CssContain.of(terms("contain"), keyword("content-visibility"), displayValue(), false, terms("container-type"));
 
 	override function readAlign():{kind:String, shift:Float} {
 		switch terms("baseline-shift") {

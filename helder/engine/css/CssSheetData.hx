@@ -366,8 +366,15 @@ private class Writer extends CssPackedWriter {
 		}
 	}
 
-	function media(m:CssMedia)
+	function media(m:CssMedia) {
 		list(@:privateAccess m.queries, query);
+		var c = m.container;
+		bool(c != null);
+		if (c != null) {
+			nstr(c.name);
+			uint(c.axes);
+		}
+	}
 
 	function query(q:CssMediaQuery) {
 		uint(q.getIndex());
@@ -738,8 +745,12 @@ private class Reader extends CssPacked {
 				CssPseudoElement.Part(names, pseudos, bool() ? pseudoElement() : null);
 		}
 
-	function media():CssMedia
-		return @:privateAccess new CssMedia(list(query));
+	function media():CssMedia {
+		var queries = list(query);
+		if (!bool()) return @:privateAccess new CssMedia(queries);
+		var name = nstr();
+		return @:privateAccess new CssMedia(queries, new CssContainer(name, uint()));
+	}
 
 	function query():CssMediaQuery
 		return switch uint() {

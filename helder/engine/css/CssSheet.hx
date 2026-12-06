@@ -292,9 +292,7 @@ private class Builder {
 	function at(name:String, prelude:Array<CssValue>, body:Null<Array<CssRule>>, layer:Null<String>, top:Bool):Null<Array<CssSheetRule>> {
 		return switch name {
 			case "media" if (body != null): [Media(CssMedia.parse(prelude), block(body, layer, false))];
-			case "container" if (body != null):
-				var cond = stripContainerName(prelude);
-				[Media(CssMedia.parse(cond), block(body, layer, false))];
+			case "container" if (body != null): [Media(CssMedia.contained(prelude), block(body, layer, false))];
 			case "supports" if (body != null): CssSupports.test(prelude) ? block(body, layer, false) : [];
 			case "layer":
 				var names = layerNames(prelude);
@@ -540,19 +538,6 @@ private class Builder {
 			case _:
 		}
 		return {selectors: selectors, declarations: declared, descriptors: descriptors, margins: margins, origin: origin, order: 0};
-	}
-
-	// Strip an optional leading container-name ident from an @container prelude
-	// (e.g. `sidebar (width < 40rem)` -> `(width < 40rem)`), preserving `not (...)`.
-	static function stripContainerName(prelude:Array<CssValue>):Array<CssValue> {
-		var i = 0;
-		while (i < prelude.length && prelude[i].match(Token(_.kind => Whitespace))) i++;
-		if (i < prelude.length) switch prelude[i] {
-			case Token(_.kind => Ident(w)) if (Css.lower(w) != "not"):
-				return prelude.slice(i + 1);
-			case _:
-		}
-		return prelude;
 	}
 
 	static final KNOWN = [

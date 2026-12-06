@@ -34,6 +34,9 @@ class Transitions implements DocumentView.DocumentMotion {
 	public function shown(el:Element):Null<BoxStyle>
 		return showing.get(el);
 
+	public function styled(el:Element, now:BoxStyle):BoxStyle
+		return now;
+
 	public function promoted(el:Element):Bool {
 		var r = running.get(el);
 		if (r != null) for (x in r.items) if (composited(x)) return true;

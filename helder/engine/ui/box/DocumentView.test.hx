@@ -208,6 +208,58 @@ function tests() {
 			equals(v.hit(5, 55).node.nodeName, "DIV");
 		});
 	});
+	// (Conditional 5: styled at the container's laid-out size, laid out again)
+	describe("DocumentView container queries", () -> {
+		test("a rule matches as its container is laid out", () -> {
+			var v = DocumentView.html(Dom.parse(CARDS), {fonts: ahem()});
+			v.layout(300, 200);
+			equals(width(v, "pa"), 10);
+			equals(width(v, "pb"), 40);
+			equals(width(v, "qa"), 0.1 * 225);
+			equals(width(v, "qb"), 0.1 * 150);
+		});
+		test("a resize styles what read the containers again", () -> {
+			var v = DocumentView.html(Dom.parse(CARDS), {fonts: ahem()});
+			v.layout(400, 200);
+			v.layout(800, 200);
+			equals(width(v, "pb"), 10);
+			equals(width(v, "qa"), 0.1 * 600);
+			equals(width(v, "qb"), 0.1 * 400);
+			v.layout(300, 200);
+			equals(width(v, "pa"), 10);
+			equals(width(v, "pb"), 40);
+			equals(width(v, "qb"), 0.1 * 150);
+		});
+		test("a container's width set by a change", () -> {
+			var doc = Dom.parse(CARDS);
+			var v = DocumentView.html(doc, {fonts: ahem()});
+			v.layout(400, 200);
+			v.watch();
+			equals(width(v, "pb"), 10);
+			doc.getElementById("b").setAttribute("style", "width: 150px");
+			v.update();
+			equals(width(v, "pb"), 40);
+			equals(width(v, "qb"), 15);
+		});
+		test("a query reading its own container's content cannot loop", () -> {
+			var v = DocumentView.html(Dom.parse('<!doctype html><style>body { margin: 0 } .c { container-type: inline-size; width: fit-content }
+				p { width: 300px; margin: 0 } @container (width > 200px) { p { width: 100px } }</style><div class=c><p id=p></p></div>'), {fonts: ahem()});
+			v.layout(400, 200);
+			// (inline-size containment: the container's width is not its content's, 0 here; the query false)
+			equals(width(v, "p"), 300);
+		});
+	});
+}
+
+private final CARDS = '<!doctype html><style>body { margin: 0 } .c { container: card / inline-size; padding: 0 } #a { width: 75% } #b { width: 50% }
+	p { margin: 0; height: 1px; width: 40px } @container card (width >= 200px) { p { width: 10px } } q { display: block; width: 10cqi; height: 1px }</style>
+	<div class=c id=a><p id=pa></p><q id=qa></q></div><div class=c id=b><p id=pb></p><q id=qb></q></div>';
+
+// (an element's border box's width)
+private function width(v:DocumentView, id:String):Float {
+	var b = v.boxesOf(v.document.getElementById(id))[0];
+	var k = b == null ? -1 : v.fragmentOf(b);
+	return k < 0 ? Math.NaN : v.fragments.width(k);
 }
 
 // (an element's box's left edge on the canvas, its margin's end)

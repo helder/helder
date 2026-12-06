@@ -16,8 +16,8 @@ class HtmlOpen {
 	public static function use() {
 		// (every tag's activation behaviour: a checkbox's, a label's, a summary's, a form's buttons')
 		helder.engine.dom.HtmlActivation.use();
-		// (the cascade's styles ease as their transitions say)
-		helder.engine.ui.box.DocumentView.motions = v -> new helder.engine.ui.box.Transitions(v);
+		// (the cascade's styles move as their transitions and animations say)
+		helder.engine.ui.box.DocumentView.motions = v -> new helder.engine.ui.box.Motions(v);
 		// (opened by a module alone before: its documents' sheets read from now on)
 		if (Page.opener == null || modular) {
 			modular = false;
@@ -30,7 +30,7 @@ class HtmlOpen {
 	// (a CSS module's rules only the cascade holds, and why: CssModule's)
 	@:world.opens("a CSS module only the cascade holds")
 	public static function module(why:String) {
-		helder.engine.ui.box.DocumentView.motions = v -> new helder.engine.ui.box.Transitions(v);
+		helder.engine.ui.box.DocumentView.motions = v -> new helder.engine.ui.box.Motions(v);
 		if (Page.opener != null) return;
 		modular = true;
 		Page.openWorld(modules);

@@ -4,16 +4,16 @@
   "sha256": "18b474d16c2686f3aa45fa535ab418f4079bf97e82a80c9d3ed1f83de7512c58",
   "license": "MIT",
   "counts": {
-    "properties": 331,
-    "types": 309,
+    "properties": 343,
+    "types": 315,
     "primitives": 22,
     "descriptors": 72,
-    "out": 497
+    "out": 485
   },
   "out": {
     "compat: vendor prefixes and WebKit's compat properties, and text-size-adjust (no font inflation to undo): ignored quietly, as browsers ignore what they don't know": 71,
     "planned: anchor positioning: not yet": 8,
-    "planned: animations: @keyframes and animation-* not run yet (transitions are)": 13,
+    "planned: Animations 2's composition, timelines and delay ranges: not yet": 4,
     "planned: scroll- and pointer-driven animations: after animations": 30,
     "planned: 3D transforms: not yet": 4,
     "planned: blend modes beyond mix-blend-mode: not yet": 1,
@@ -29,7 +29,6 @@
     "planned: SVG filter primitives' properties: not yet (filter is)": 4,
     "planned: multi-column layout: not yet": 11,
     "planned: gap decorations: not yet": 38,
-    "planned: @container and container queries: not yet": 3,
     "planned: GCPM 4: not yet": 1,
     "out: speech: aural, not drawn": 19,
     "planned: SVG geometry in CSS: inline SVG reads its attributes, not these": 10,

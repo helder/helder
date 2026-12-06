@@ -6,7 +6,7 @@ WPT results: each property's value tests (parsing, computed values, shorthands) 
 Compat (vendor prefixes, WebKit's compat properties): ignored quietly, as browsers ignore what they don't know.
 In CSS a program compiles, planned and out are build errors; in a package's or a generator's CSS, warnings
 
-Properties: 331 supported, 384 planned, 42 out, 71 compat;
+Properties: 343 supported, 372 planned, 42 out, 71 compat;
 every supported one held by the closed world (helder.engine.ui's CompiledStyles), as the cascade has it.
 
 ## Properties
@@ -82,24 +82,24 @@ every supported one held by the closed world (helder.engine.ui's CompiledStyles)
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `animation` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-direction` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-fill-mode` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-iteration-count` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-name` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-play-state` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-timing-function` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
+| `animation-delay` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
+| `animation-direction` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
+| `animation-duration` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
+| `animation-fill-mode` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
+| `animation-iteration-count` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
+| `animation-name` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
+| `animation-play-state` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
+| `animation-timing-function` | supported |  |  | animations: helder.engine.css's CssAnimation tests and helder.engine.ui's Animations tests (css-animations isn't imported yet) |
 
 ### css-animations-2
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `animation-composition` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-delay` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-delay-end` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-delay-start` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-duration` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
-| `animation-timeline` | planned |  |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `animation-composition` | planned |  |  | Animations 2's composition, timelines and delay ranges: not yet |
+| `animation-delay-end` | planned |  |  | Animations 2's composition, timelines and delay ranges: not yet |
+| `animation-delay-start` | planned |  |  | Animations 2's composition, timelines and delay ranges: not yet |
+| `animation-timeline` | planned |  |  | Animations 2's composition, timelines and delay ranges: not yet |
 
 ### css-backgrounds-3
 
@@ -303,9 +303,9 @@ Reftests in css/css-break: 53/62 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `container` | planned |  |  | @container and container queries: not yet |
-| `container-name` | planned |  |  | @container and container queries: not yet |
-| `container-type` | planned |  |  | @container and container queries: not yet |
+| `container` | supported |  |  | container queries: helder.engine.css's CssContainer tests and helder.engine.ui's container query tests (css-conditional isn't imported yet) |
+| `container-name` | supported |  |  | container queries: helder.engine.css's CssContainer tests and helder.engine.ui's container query tests (css-conditional isn't imported yet) |
+| `container-type` | supported |  |  | container queries: helder.engine.css's CssContainer tests and helder.engine.ui's container query tests (css-conditional isn't imported yet) |
 
 ### css-contain-2
 
@@ -1276,7 +1276,7 @@ Reftests in css/css-page: 178/203 pass.
 | `@character-variant` | supported |  |  |
 | `@charset` | supported |  |  |
 | `@color-profile` | planned |  | @color-profile: not yet |
-| `@container` | planned |  | @container and container queries: not yet |
+| `@container` | supported |  |  |
 | `@contents` | planned |  | mixins and functions: not yet |
 | `@counter-style` | supported |  |  |
 | `@custom-media` | planned |  | @custom-media: not yet |
@@ -1288,7 +1288,7 @@ Reftests in css/css-page: 178/203 pass.
 | `@function` | planned |  | mixins and functions: not yet |
 | `@historical-forms` | supported |  |  |
 | `@import` | supported |  |  |
-| `@keyframes` | planned |  | animations: @keyframes and animation-* not run yet (transitions are) |
+| `@keyframes` | supported |  |  |
 | `@layer` | supported |  |  |
 | `@left-bottom` | supported |  |  |
 | `@left-middle` | supported |  |  |

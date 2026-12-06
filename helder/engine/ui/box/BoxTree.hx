@@ -32,6 +32,8 @@ typedef BoxTreeOptions = {
 	// a replaced content's box drawn again, laid out again (DocumentView's)
 	?shown:Box->Void,
 	?sized:Box->Void,
+	// an element's style as its box is made, from the cascade's (an animation's values: DocumentMotion.styled)
+	?styled:(Element, BoxStyle) -> BoxStyle,
 	// a long document's boxes made a part at a time: about this many first, then more as its layout comes to
 	// them (resume); none: all at once
 	?budget:Int
@@ -54,6 +56,7 @@ class BoxTree {
 
 	final shown:Null<Box->Void>;
 	final sized:Null<Box->Void>;
+	final styled:Null<(Element, BoxStyle) -> BoxStyle>;
 	final styles:DocumentStyles.BoxStyles;
 	final contexts:Contexts;
 	final image:Null<String->Null<Bitmap>>;
@@ -117,6 +120,7 @@ class BoxTree {
 		paged = options.paged ?? false;
 		shown = options.shown;
 		sized = options.sized;
+		styled = options.styled;
 		counters = styles.counting(options.counters);
 		budget = paged ? -1 : options.budget ?? -1;
 		chain = budget >= 0;
@@ -354,7 +358,7 @@ class BoxTree {
 	}
 
 	inline function style(el:Element):BoxStyle
-		return styles.style(el);
+		return styled == null ? styles.style(el) : styled(el, styles.style(el));
 
 	function note(what:String)
 		if (!pending.contains(what)) pending.push(what);

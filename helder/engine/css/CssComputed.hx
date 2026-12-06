@@ -28,7 +28,9 @@ typedef CssComputeContext = {
 	// (the same colour as a value: what a relative colour of currentcolor resolves against)
 	?currentColor:helder.core.css.CssColors.CssColorValue,
 	?metrics:CssFontMetrics,
-	?rootMetrics:CssFontMetrics
+	?rootMetrics:CssFontMetrics,
+	// (cqw, cqh...: the nearest query containers' content box, Conditional 5 §7)
+	?container:{width:Float, height:Float}
 }
 
 // A specified value's terms as computed values (CSS Cascade 4 §4.4):
@@ -55,7 +57,8 @@ class CssComputed {
 			viewport: ctx.viewport,
 			inlineContainer: inlineContainer,
 			metrics: ctx.metrics,
-			rootMetrics: ctx.rootMetrics
+			rootMetrics: ctx.rootMetrics,
+			container: ctx.container
 		};
 		var out = [for (t in terms) term(t, calc)];
 		return switch property {

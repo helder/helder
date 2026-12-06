@@ -952,9 +952,10 @@ back on the document; the "restore what was dropped" step starts here:
 - gestures: a small helder API over Pointer Events (tap, pan, pinch,
   long press), `touch-action`; OrbitControls and TransformGizmo over
   `<Scene>` on it;
-- motion: Web Animations and `@keyframes` (CSS transitions are in, both
-  worlds: helder.engine.ui.box.Transitions; a closed world's module with a transition
-  opens the world); ResizeObserver's
+- motion: Web Animations (CSS transitions and `@keyframes` animations are
+  in: helder.engine.ui.box.Transitions and Animations, together Motions,
+  the open world's; a closed world's module with a transition opens the
+  world; animations of pseudo-elements not yet); ResizeObserver's
   `contentRect` is the border box, not the content box (PageHost has
   only border boxes);
 - actions and keymaps: a small helder API over keyboard events (no web

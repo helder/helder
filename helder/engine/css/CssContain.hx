@@ -38,8 +38,14 @@ enum abstract CssContain(Int) from Int to Int {
 		return has(Layout) || has(Paint);
 
 	@:allow(helder.engine.css) @:allow(helder.core.css)
-	static function of(contain:Array<CssTerm>, visibility:Null<String>, display:CssDisplay, replaced:Bool):CssContain {
+	static function of(contain:Array<CssTerm>, visibility:Null<String>, display:CssDisplay, replaced:Bool, ?container:Array<CssTerm>):CssContain {
 		var c = 0;
+		// (a query container: size containment on the axes it gives, and style containment, Conditional 5 §6.1)
+		if (container != null) for (t in container) switch t {
+			case Keyword("size"): c |= Size | Style;
+			case Keyword("inline-size"): c |= InlineSize | Style;
+			case _:
+		}
 		for (t in contain) switch t {
 			case Keyword("strict"): c |= Size | Layout | Style | Paint;
 			case Keyword("content"): c |= Layout | Style | Paint;

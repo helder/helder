@@ -74,6 +74,9 @@ class CssResolver {
 	final pseudo:Null<String>;
 	// (the element whose style it is: attr()'s, CssStyles sets it)
 	@:allow(helder.engine.css.CssComputing) var element:Null<helder.engine.dom.Element> = null;
+	// (container units' sizes, looked up once: CssComputing.containerBox)
+	var box:Null<{width:Float, height:Float}> = null;
+	var boxed = false;
 	// (attr()'s substitution, Values 5 §7.7, from its arguments and the element, null where nothing substitutes:
 	// CssValues installs it where it reads an attr(), so that otherwise none of it is linked)
 	@:allow(helder.engine.css) @:allow(helder.core.css) static var attrs:Null<(args:Array<CssValue>, el:Null<helder.engine.dom.Element>, fallback:Array<CssValue>->Null<Array<CssValue>>) -> Null<Array<CssValue>>> = null;
@@ -456,7 +459,11 @@ class CssResolver {
 			color: null,
 			// (the font properties' ex and ch the parent's font's, as their em)
 			metrics: own && !StringTools.startsWith(name, "font-") ? fontMetrics() : parent?.fontMetrics(),
-			rootMetrics: !top ? styles.rootMetrics() : own && !StringTools.startsWith(name, "font-") ? fontMetrics() : null
+			rootMetrics: !top ? styles.rootMetrics() : own && !StringTools.startsWith(name, "font-") ? fontMetrics() : null,
+			container: boxed ? box : {
+				boxed = true;
+				box = @:privateAccess styles.containerBox(element, pseudo);
+			}
 		};
 	}
 

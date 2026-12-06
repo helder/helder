@@ -1,0 +1,212 @@
+package helder.engine.ui.box;
+
+import haxe.ds.ObjectMap;
+import helder.engine.css.CssAnimation;
+import helder.engine.css.CssStyle;
+import helder.engine.css.CssTerm;
+import helder.engine.dom.AnimationEvent;
+import helder.engine.dom.Element;
+import helder.engine.ui.Clock;
+
+private typedef Running = {
+	timing:CssAnimationTiming,
+	// (the clock's time at its local time 0; paused: the local time it stopped at, else -1)
+	begin:Float,
+	paused:Float,
+	frames:Null<CssAnimationFrames>,
+	// (the phase and iteration it was last seen in: -1 not yet)
+	phase:Int,
+	iteration:Int
+}
+
+private typedef Animated = {base:CssStyle, items:Array<Running>};
+
+// CSS animations (CSS Animations 1) on helder's motion clock: the
+// animations an element's style names (CssAnimation) run from when it is
+// first styled with them, by name (one named again keeps its time, its
+// timing taken anew; play-state pauses its time), their keyframes computed
+// over its style (CssStyles.keyframed) and its style each tick that style
+// with their values (later names over earlier ones); fill-mode holding them
+// before and after. Where they move only opacity and transforms, the
+// compositor moves its layer alone (DocumentView.composite), nothing
+// styled, laid out or ordered again. animationstart, animationiteration,
+// animationend and animationcancel are fired at the next tick.
+@:access(helder.engine.dom.EventTarget)
+@:access(helder.engine.dom.Event)
+class Animations implements DocumentView.DocumentMotion {
+	final view:DocumentView;
+	final running = new ObjectMap<Element, Animated>();
+	final showing = new ObjectMap<Element, BoxStyle>();
+	final events:Array<{el:Element, event:AnimationEvent}> = [];
+	var ticking = false;
+
+	public function new(view:DocumentView)
+		this.view = view;
+
+	public function shown(el:Element):Null<BoxStyle>
+		return showing.get(el);
+
+	public function styled(el:Element, now:BoxStyle):BoxStyle
+		return animate(el, now);
+
+	public function restyled(el:Element, old:BoxStyle, now:BoxStyle):BoxStyle
+		return animate(el, now);
+
+	public function promoted(el:Element):Bool {
+		var a = running.get(el);
+		if (a == null) return false;
+		var any = false;
+		for (x in a.items) if (moving(x)) {
+			if (!CssAnimation.composited(x.frames)) return false;
+			any = true;
+		}
+		return any;
+	}
+
+	function animate(el:Element, now:BoxStyle):BoxStyle {
+		var css = now.css;
+		if (css == null || now.anonymous) return now;
+		var a = running.get(el);
+		// (none named, none running: what nearly every element is, nothing more asked)
+		if (a == null) {
+			var names = css.terms(AnimationName);
+			if (names.length == 1 && names[0].match(Keyword("none"))) return now;
+		}
+		var t = Clock.now;
+		if (a == null || a.base != css) a = named(el, a, css, t);
+		if (a == null) {
+			showing.remove(el);
+			return now;
+		}
+		var s = sample(el, a, now, t);
+		if (s != now) showing.set(el, s) else showing.remove(el);
+		if (Lambda.exists(a.items, moving)) tick();
+		return s;
+	}
+
+	// (the animations css names, those running already by their name: their time kept, their timing and keyframes
+	// taken anew; those no longer named cancelled)
+	function named(el:Element, a:Null<Animated>, css:CssStyle, t:Float):Null<Animated> {
+		var was = a == null ? [] : a.items.copy(), items = [];
+		var cascade = Std.downcast(view.styles, CascadeStyles);
+		for (timing in CssAnimation.of(css)) {
+			var k = 0;
+			while (k < was.length && was[k].timing.name != timing.name) k++;
+			var x:Running = k < was.length ? was.splice(k, 1)[0] : {timing: timing, begin: t, paused: -1, frames: null, phase: -1, iteration: 0};
+			if (timing.paused && x.paused < 0) x.paused = t - x.begin;
+			else if (!timing.paused && x.paused >= 0) {
+				x.begin = t - x.paused;
+				x.paused = -1;
+			}
+			x.timing = timing;
+			x.frames = cascade == null ? null : cascade.css.keyframed(el, timing.name, css);
+			items.push(x);
+		}
+		for (x in was) if (x.phase == CssAnimation.ACTIVE || x.phase == CssAnimation.BEFORE) fire(el, "animationcancel", x, t);
+		if (items.length == 0) {
+			running.remove(el);
+			return null;
+		}
+		var made = {base: css, items: items};
+		running.set(el, made);
+		return made;
+	}
+
+	// (its style at time t: the base with every animation's values, events for the phases and iterations entered)
+	function sample(el:Element, a:Animated, now:BoxStyle, t:Float):BoxStyle {
+		var values = new Map<Int, Array<CssTerm>>();
+		for (x in a.items) {
+			if (x.frames == null) continue;
+			var local = local(x, t);
+			seen(el, x, local, t);
+			var p = CssAnimation.progress(x.timing, local);
+			if (p != null) CssAnimation.apply(x.frames, a.base, p, x.timing.easing, values);
+		}
+		if (!values.keys().hasNext()) return now.css == a.base ? now : new CssBoxStyle(a.base);
+		return new CssBoxStyle(a.base.with(values));
+	}
+
+	static inline function local(x:Running, t:Float):Float
+		return x.paused >= 0 ? x.paused : t - x.begin;
+
+	// (one whose values change with time: keyframes, not paused, not settled after its end)
+	static function moving(x:Running):Bool
+		return x.frames != null && x.paused < 0 && x.phase != CssAnimation.AFTER;
+
+	// (the events for the phase and iteration it is in now, against those it was last seen in)
+	function seen(el:Element, x:Running, local:Float, t:Float) {
+		var phase = CssAnimation.phase(x.timing, local), it = CssAnimation.iteration(x.timing, local);
+		var was = x.phase;
+		if (phase == was && it == x.iteration) return;
+		if (phase != CssAnimation.BEFORE && (was == -1 || was == CssAnimation.BEFORE)) fire(el, "animationstart", x, t);
+		if (phase == CssAnimation.ACTIVE && was == CssAnimation.ACTIVE && it != x.iteration) fire(el, "animationiteration", x, t, it);
+		if (phase == CssAnimation.AFTER && was != CssAnimation.AFTER) fire(el, "animationend", x, t);
+		x.phase = phase;
+		x.iteration = it;
+	}
+
+	// (while any moves: its elements styled again each tick, or where only opacity and transforms move, their
+	// layers moved alone: DocumentView.composite)
+	function tick() {
+		if (ticking) return;
+		ticking = true;
+		Clock.add(_ -> {
+			dispatch();
+			var any = false;
+			for (el in [for (el in running.keys()) el]) {
+				var a = running.get(el);
+				if (!el.isConnected) {
+					for (x in a.items) if (moving(x)) fire(el, "animationcancel", x, Clock.now);
+					running.remove(el);
+					showing.remove(el);
+					continue;
+				}
+				if (!Lambda.exists(a.items, moving)) continue;
+				any = true;
+				if (!moved(el, a)) view.restyleLater(el);
+			}
+			ticking = any;
+			if (!any && events.length > 0) dispatch();
+			return ticking;
+		});
+	}
+
+	// (el's values now shown by the compositor: its moving animations all of opacity and transforms, none entering
+	// another phase or iteration this tick (a restyle fires their events, lets its layer go at the end), its style
+	// already shown)
+	function moved(el:Element, a:Animated):Bool {
+		var shown = showing.get(el);
+		if (shown == null || !promoted(el)) return false;
+		var t = Clock.now;
+		for (x in a.items) if (x.frames != null) {
+			var local = local(x, t);
+			if (CssAnimation.phase(x.timing, local) != x.phase || CssAnimation.iteration(x.timing, local) != x.iteration) return false;
+		}
+		var now = sample(el, a, shown, t);
+		showing.set(el, now);
+		return view.composite(el, now);
+	}
+
+	function fire(el:Element, type:String, x:Running, t:Float, ?iteration:Int) {
+		var d = x.timing.duration, active = CssAnimation.active(x.timing);
+		var elapsed = switch type {
+			case "animationstart": Math.min(Math.max(-x.timing.delay, 0), active);
+			case "animationiteration": (iteration ?? 0) * d;
+			case "animationend": active;
+			case _: Math.max(0, Math.min(local(x, t) - x.timing.delay, active));
+		}
+		var e = new AnimationEvent(type, {bubbles: true, cancelable: false, animationName: x.timing.name, elapsedTime: elapsed});
+		e.isTrusted = true;
+		events.push({el: el, event: e});
+		tick();
+	}
+
+	// (the events queued since the last tick, fired: a listener's changes made good at the next update, not in the
+	// middle of styling or of making boxes)
+	function dispatch() {
+		if (events.length == 0) return;
+		var due = events.copy();
+		events.resize(0);
+		for (e in due) e.el.dispatch(e.event);
+	}
+}
