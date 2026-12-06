@@ -33,7 +33,9 @@ typedef CssCascadeOptions = {
 	// HTML's presentational hints (bgcolor, align, width...), as WeasyPrint's -p
 	?hints:Bool,
 	// false: no style-sharing cache, every element matched (the cache's checks)
-	?share:Bool
+	?share:Bool,
+	// false: disable parallel selector pre-matching on large trees (default: true)
+	?parallel:Bool
 }
 
 // A document's computed style: its sheets (the user agent's, the user's,
@@ -74,6 +76,7 @@ class CssCascade {
 		@:privateAccess styles.docSheetCount = docSheets.length;
 		@:privateAccess styles.docSheetLoader = () -> documentSheets(doc, o);
 		@:privateAccess styles.sharing = o.share != false;
+		@:privateAccess styles.parallel = o.parallel != false;
 		@:privateAccess styles.viewportSize = o.viewport;
 		@:privateAccess styles.fixedViewport = o.viewport != null;
 		return styles;

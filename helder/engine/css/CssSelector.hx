@@ -18,6 +18,9 @@ class CssSelector {
 	public final pseudo:Null<CssPseudoElement>;
 	public final specificity:CssSpecificity;
 	public final hashes:Array<Int>;
+	// 64-bit (2x32-bit) fast-reject ancestor Bloom filter mask derived from `hashes`
+	public final maskLo:Int;
+	public final maskHi:Int;
 	// whether its match reads only the element's own tag, id, classes,
 	// attributes (without a namespace) and state, and its ancestors': no
 	// sibling's or child's (combinators + and ~, :nth-*, :first-child...,
@@ -41,6 +44,15 @@ class CssSelector {
 		this.pseudo = pseudo;
 		this.specificity = specificity;
 		this.hashes = hashes;
+		var lo = 0, hi = 0;
+		for (h in hashes) {
+			var b1 = h & 63;
+			if (b1 < 32) lo |= 1 << b1 else hi |= 1 << (b1 - 32);
+			var b2 = (h >>> 6) & 63;
+			if (b2 < 32) lo |= 1 << b2 else hi |= 1 << (b2 - 32);
+		}
+		this.maskLo = lo;
+		this.maskHi = hi;
 		this.local = local;
 		this.bucket = bucket;
 	}

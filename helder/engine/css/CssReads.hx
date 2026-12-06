@@ -13,49 +13,52 @@ using StringTools;
 // test, each of the rule indexes' candidates and the Bloom filter read them,
 // and a parsed element's attribute is a copy of its source at each read.
 class CssReads {
-	static inline var N = 8;
-	static final els = new Vector<Null<Element>>(N);
-	static final versions = new Vector<Int>(N);
-	static final ids = new Vector<Null<String>>(N);
-	static final classes = new Vector<Null<String>>(N);
-	static final lowers = new Vector<Null<String>>(N);
-	static final tokenLists = new Vector<Null<Array<String>>>(N);
-	static var next = 0;
+	static final main = new CssReadsCache();
+	#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+	static var parallel = false;
+	static final tls = new sys.thread.Tls<CssReadsCache>();
 
-	static function slot(el:Element):Int {
-		var d = el.ownerDocument, v = d == null ? -1 : @:privateAccess d.version;
-		for (k in 0...N)
-			if (els[k] == el && versions[k] == v) return k;
-		var k = next;
-		next = (next + 1) % N;
-		els[k] = el;
-		versions[k] = v;
-		ids[k] = el.getAttributeNS(null, "id");
-		classes[k] = el.getAttributeNS(null, "class");
-		lowers[k] = null;
-		tokenLists[k] = null;
-		return k;
+	@:allow(helder.engine.css) static inline function enterParallel()
+		parallel = true;
+
+	@:allow(helder.engine.css) static inline function leaveParallel()
+		parallel = false;
+	#end
+
+	static inline function cache():CssReadsCache {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (parallel) {
+			var c = tls.value;
+			if (c == null) tls.value = c = new CssReadsCache();
+			return c;
+		}
+		#end
+		return main;
 	}
 
-	public static function id(el:Element):Null<String>
-		return ids[slot(el)];
+	public static function id(el:Element):Null<String> {
+		var c = cache();
+		return c.ids[c.slot(el)];
+	}
 
-	public static function className(el:Element):Null<String>
-		return classes[slot(el)];
+	public static function className(el:Element):Null<String> {
+		var c = cache();
+		return c.classes[c.slot(el)];
+	}
 
 	// (its class lowercased: quirks mode's matching)
 	public static function classLower(el:Element):Null<String> {
-		var k = slot(el), c = classes[k];
-		return c == null ? null : lowers[k] ??= Css.lower(c);
+		var c = cache(), k = c.slot(el), cls = c.classes[k];
+		return cls == null ? null : c.lowers[k] ??= Css.lower(cls);
 	}
 
 	// its classes, each once, lowercased (the rule index's buckets)
 	public static function tokens(el:Element):Array<String> {
-		var k = slot(el);
-		var t = tokenLists[k];
+		var c = cache(), k = c.slot(el);
+		var t = c.tokenLists[k];
 		if (t != null) return t;
 		t = [];
-		var cls = classes[k];
+		var cls = c.classes[k];
 		if (cls != null) {
 			var n = cls.length, i = 0;
 			while (i < n) {
@@ -69,9 +72,37 @@ class CssReads {
 				if (!t.contains(key)) t.push(key);
 			}
 		}
-		return tokenLists[k] = t;
+		return c.tokenLists[k] = t;
 	}
 
 	static inline function space(c:Int):Bool
 		return c == " ".code || c == "\t".code || c == "\n".code || c == "\r".code || c == 0x0C;
+}
+
+private class CssReadsCache {
+	static inline var N = 8;
+	public final els = new Vector<Null<Element>>(N);
+	public final versions = new Vector<Int>(N);
+	public final ids = new Vector<Null<String>>(N);
+	public final classes = new Vector<Null<String>>(N);
+	public final lowers = new Vector<Null<String>>(N);
+	public final tokenLists = new Vector<Null<Array<String>>>(N);
+	public var next = 0;
+
+	public function new() {}
+
+	public function slot(el:Element):Int {
+		var d = el.ownerDocument, v = d == null ? -1 : @:privateAccess d.version;
+		for (k in 0...N)
+			if (els[k] == el && versions[k] == v) return k;
+		var k = next;
+		next = (next + 1) % N;
+		els[k] = el;
+		versions[k] = v;
+		ids[k] = el.getAttributeNS(null, "id");
+		classes[k] = el.getAttributeNS(null, "class");
+		lowers[k] = null;
+		tokenLists[k] = null;
+		return k;
+	}
 }

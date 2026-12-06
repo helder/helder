@@ -31,6 +31,8 @@ class CssRuleIndex<T> {
 	final scratch:Array<CssIndexed<T>> = [];
 	// (whether any entry is in a class's bucket)
 	var classed = false;
+	// (whether any selector reads a namespaced attribute via Element.attributes, which lazily creates NamedNodeMap)
+	public var hasNamespacedAttr(default, null) = false;
 
 	// what matching did since made or reset: entries visited, rejected by the Bloom filter, matched
 	public var visited(default, null) = 0;
@@ -51,6 +53,7 @@ class CssRuleIndex<T> {
 
 	// order: the cascade's order of appearance (the order added)
 	public function add(selector:CssSelector, value:T) {
+		if (!hasNamespacedAttr && selectorHasNamespacedAttr(selector)) hasNamespacedAttr = true;
 		var e = new CssIndexed(selector, value, count++);
 		switch selector.bucket {
 			case ById(k): push(ids, k, e);
@@ -125,6 +128,43 @@ class CssRuleIndex<T> {
 			}
 			out[j] = e;
 		}
+	}
+
+	// Thread-safe read-only selector matching using caller-owned scratch, bloom, and :has() cache.
+	// Does not mutate any state on this CssRuleIndex.
+	public function matchReadOnly(el:Element, out:Array<CssIndexed<T>>, scratchBuf:Array<CssIndexed<T>>, ?bloom:CssBloom, ?scope:Element,
+			?cache:CssMatcher.CssHasCache, ?host:Element) {
+		scratchBuf.resize(0);
+		candidates(el, scratchBuf);
+		var from = out.length;
+		for (e in scratchBuf) {
+			if (bloom != null && !bloom.mightMatch(e.selector)) continue;
+			if (CssMatcher.matches(e.selector, el, scope, cache, host)) out.push(e);
+		}
+		for (i in from + 1...out.length) {
+			var e = out[i], j = i;
+			while (j > from && out[j - 1].order > e.order) {
+				out[j] = out[j - 1];
+				j--;
+			}
+			out[j] = e;
+		}
+	}
+
+	static function selectorHasNamespacedAttr(s:CssSelector):Bool {
+		for (c in s.compounds)
+			for (x in c)
+				switch x {
+					case Attribute(_, ns, _, _, _) if (ns != NoNamespace): return true;
+					case Pseudo(Is(l) | Where(l) | Not(l) | Has(l)):
+						for (i in l)
+							if (selectorHasNamespacedAttr(i)) return true;
+					case Pseudo(NthChild(_, l) | NthLastChild(_, l)) if (l != null):
+						for (i in l)
+							if (selectorHasNamespacedAttr(i)) return true;
+					default:
+				}
+		return false;
 	}
 
 	// every element under root (itself not, unless an element) in tree

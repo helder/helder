@@ -18,6 +18,11 @@ class CssBloom {
 	static inline var MASK = SIZE - 1;
 
 	final counts = Bytes.alloc(SIZE);
+	// 64-bit (2x32-bit) fast-reject bitmask + 64 single-byte counters (1 cache line)
+	// checked in O(1) via two bitwise ops before touching the 4KB `counts` table.
+	final fastCounts = Bytes.alloc(64);
+	var maskLo = 0;
+	var maskHi = 0;
 	// (the hashes pushed, and how many each element pushed: popped as pushed)
 	final hashes:Array<Int> = [];
 	final pushed:Array<Int> = [];
@@ -134,7 +139,12 @@ class CssBloom {
 		return counts.get(h & MASK) != 0 && counts.get((h >>> BITS) & MASK) != 0;
 
 	// false: s cannot match an element whose ancestors these are
-	public function mightMatch(s:CssSelector):Bool {
+	public inline function mightMatch(s:CssSelector):Bool {
+		if ((s.maskLo & ~maskLo) != 0 || (s.maskHi & ~maskHi) != 0) return false;
+		return s.hashes.length == 0 || mightMatchFull(s);
+	}
+
+	function mightMatchFull(s:CssSelector):Bool {
 		for (h in s.hashes)
 			if (!mightHave(h)) return false;
 		return true;
@@ -143,16 +153,33 @@ class CssBloom {
 	inline function add(h:Int) {
 		bump(h & MASK, 1);
 		bump((h >>> BITS) & MASK, 1);
+		bumpFast(h & 63, 1);
+		bumpFast((h >>> 6) & 63, 1);
 	}
 
 	inline function remove(h:Int) {
 		bump(h & MASK, -1);
 		bump((h >>> BITS) & MASK, -1);
+		bumpFast(h & 63, -1);
+		bumpFast((h >>> 6) & 63, -1);
 	}
 
 	inline function bump(i:Int, d:Int) {
 		var c = counts.get(i);
 		if (c != 255) counts.set(i, c + d);
+	}
+
+	inline function bumpFast(b:Int, d:Int) {
+		var c = fastCounts.get(b);
+		if (c != 255) {
+			var n = c + d;
+			fastCounts.set(b, n);
+			if (c == 0 && n == 1) {
+				if (b < 32) maskLo |= 1 << b else maskHi |= 1 << (b - 32);
+			} else if (c == 1 && n == 0) {
+				if (b < 32) maskLo &= ~(1 << b) else maskHi &= ~(1 << (b - 32));
+			}
+		}
 	}
 
 	static inline function space(c:Int):Bool

@@ -154,6 +154,12 @@ class CssStyles extends CssComputing {
 	static final NO_SELECTORS:Array<CssSelector> = [];
 	static final NO_RESULTS:Array<Bool> = [];
 	var sharing = true;
+	var parallel = true;
+	var prematched:Null<ObjectMap<Element, Array<CssIndexed<Rule>>>> = null;
+	var prematchedVersion = -1;
+	var prematchedDone = false;
+	// number of elements pre-matched in parallel on the last pass (0 if none)
+	public var parallelMatched(default, null) = 0;
 	// (a rule substitutes attr(): styles shared only by elements of the same attributes)
 	var attrUses = false;
 	// whether a rule makes a cross-reference (target-counter(), target-counters()): what CssCounters keeps each
@@ -208,6 +214,9 @@ class CssStyles extends CssComputing {
 		bloom.reset();
 		sharer.hasCache.clear();
 		root = null;
+		prematched = null;
+		prematchedVersion = -1;
+		prematchedDone = false;
 		if (shadowScopes != null) for (sc in shadowScopes) {
 			sc.sharer.clear();
 			sc.bloom.reset();
@@ -351,6 +360,52 @@ class CssStyles extends CssComputing {
 
 	final pseudoFound:Array<CssIndexed<Rule>> = [];
 
+	// Pre-match all light-DOM elements under `root` (default: documentElement) in parallel.
+	// Returns the number of elements matched (0 if skipped).
+	public function matchAll(?rootNode:Node):Int {
+		current();
+		var start:Null<Node> = rootNode ?? document.documentElement;
+		if (start == null || index.hasNamespacedAttr) {
+			prematchedDone = true;
+			return 0;
+		}
+		var elements:Array<Element> = [];
+		var hasShadows = Node.shadows != null;
+		var skipHead = rootNode == null;
+		var n:Null<Node> = start.nodeType == Node.ELEMENT_NODE ? start : start.firstChild;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE) {
+				var el:Element = cast n;
+				if (skipHead && el.localName == "head" && el.namespaceURI == "http://www.w3.org/1999/xhtml") {
+					// Skip <head> metadata elements; if queried, they fall back to lazy serial matching.
+					while (n != null && n != start && n.nextSibling == null) n = n.parentNode;
+					n = (n == null || n == start) ? null : n.nextSibling;
+					continue;
+				}
+				if (!hasShadows || (Slots.rootShadow(el) == null && Slots.shadowOf(el) == null && firstAssignedSlot(el) == null)) {
+					elements.push(el);
+				}
+				if (el.firstChild != null) {
+					n = el.firstChild;
+					continue;
+				}
+			}
+			while (n != null && n != start && n.nextSibling == null) n = n.parentNode;
+			n = (n == null || n == start) ? null : n.nextSibling;
+		}
+		prematchedDone = true;
+		if (rootNode == null && (elements.length < CssParallel.THRESHOLD || CssParallel.workerCount() <= 1)) {
+			return 0;
+		}
+		var results = CssParallel.matchBatch(index, elements, parallel);
+		var map = new ObjectMap<Element, Array<CssIndexed<Rule>>>();
+		for (i in 0...elements.length) map.set(elements[i], results[i]);
+		prematched = map;
+		prematchedVersion = @:privateAccess document.version;
+		parallelMatched = elements.length;
+		return elements.length;
+	}
+
 	// The element's style, or one of its pseudo-elements' ("before", "after", "marker").
 	override public function computed(el:Element, ?pseudo:String):CssStyle {
 		current();
@@ -373,6 +428,7 @@ class CssStyles extends CssComputing {
 		}
 		var s = cache.get(el);
 		if (s != null) return s;
+		if (!prematchedDone && parallel) matchAll();
 		var p = Node.shadows == null ? el.parentNode : Slots.flatParent(el);
 		var parent = p != null && p.nodeType == Node.ELEMENT_NODE ? computed(cast p) : null;
 		s = style(el, null, parent, document.documentElement == el);
@@ -414,6 +470,8 @@ class CssStyles extends CssComputing {
 			cache.remove(el);
 			for (m in pseudoCache) m.remove(el);
 		}
+		prematched = null;
+		prematchedVersion = -1;
 		sharer.clear();
 		bloom.reset();
 		sharer.hasCache.clear();
@@ -429,6 +487,7 @@ class CssStyles extends CssComputing {
 	// was then), what it is styled again with.
 	public function drop(el:Element) {
 		cache.remove(el);
+		if (prematched != null) prematched.remove(el);
 		for (m in pseudoCache) m.remove(el);
 	}
 
@@ -599,6 +658,8 @@ class CssStyles extends CssComputing {
 		}
 		if (n > 0 && skip != null) skipped.push(changed);
 		shared.clear();
+		prematched = null;
+		prematchedVersion = -1;
 		reindexed++;
 		return [for (el in out.keys()) if (cache.exists(el)) el];
 	}
@@ -650,6 +711,9 @@ class CssStyles extends CssComputing {
 		registeredInitials.clear();
 		keyframes.clear();
 		paged = null;
+		prematched = null;
+		prematchedVersion = -1;
+		prematchedDone = false;
 		indexRules();
 	}
 
@@ -719,14 +783,17 @@ class CssStyles extends CssComputing {
 		// (a document whose rules substitute attr(): no style shared by elements whose attributes differ)
 		if ((attrUses || attribute != null && attribute.indexOf("attr(") >= 0) && el.hasAttributes()) hintKey += "\x01" + [for (n in el.getAttributeNames()) n + "=" + el.getAttribute(n)].join("\x00");
 		var hasShadows = Node.shadows != null;
-		var elShadow:Null<ShadowRoot> = hasShadows ? Slots.rootShadow(el) : null;
+		if (prematched != null && prematchedVersion != @:privateAccess document.version) prematched = null;
+		var pre = (pseudo == null && prematched != null) ? prematched.get(el) : null;
+		if (pre != null && !foreign) prematched.remove(el);
+		var elShadow:Null<ShadowRoot> = pre != null ? null : (hasShadows ? Slots.rootShadow(el) : null);
 		var elScope:Null<ScopeRules> = elShadow == null ? null : getShadowScope(elShadow);
 		var elContext = elScope == null ? 0 : elScope.depth;
-		var ownShadow:Null<ShadowRoot> = hasShadows ? Slots.shadowOf(el) : null;
-		var slot:Null<Element> = hasShadows ? firstAssignedSlot(el) : null;
+		var ownShadow:Null<ShadowRoot> = pre != null ? null : (hasShadows ? Slots.shadowOf(el) : null);
+		var slot:Null<Element> = pre != null ? null : (hasShadows ? firstAssignedSlot(el) : null);
 		var partAttr:Null<String> = elShadow != null ? el.getAttribute("part") : null;
 		var activeSharer = elScope == null ? sharer : elScope.sharer;
-		var canShare = sharing && pseudo == null && !isRoot && !foreign
+		var canShare = pre == null && sharing && pseudo == null && !isRoot && !foreign
 			&& (!hasShadows || (ownShadow == null && slot == null && (partAttr == null || partAttr == "")));
 		// (a sibling's or cousin's style, before matching)
 		var sig = canShare ? activeSharer.signature(el) : null;
@@ -740,68 +807,74 @@ class CssStyles extends CssComputing {
 		}
 		// (before matching: it works out its ancestors' styles, which would use the matches' array)
 		var item = item(pseudo == null ? (hasShadows ? Slots.flatParent(el) : el.parentNode) : el);
-		// (the rules matched in an array reused, but where a style is worked out within another's)
-		var found = depth++ == 0 ? foundScratch : [];
-		found.resize(0);
+		var found:Array<CssIndexed<Rule>>;
 		var reval = NO_SELECTORS;
 		var results = NO_RESULTS;
 		var local = true;
-		if (!hasShadows) {
-			var idx = pseudo == null ? index : pseudos.get(pseudo);
-			if (idx != null) {
-				bloom.moveTo(el);
-				idx.matching(el, found, bloom, null, sharer.hasCache);
-			}
-			var tried = idx == null ? 0 : idx.revalidate.length;
-			local = tried <= CssSharing.REVALIDATE;
-			if (sig != null && local && tried > 0) {
-				reval = idx.revalidate.copy();
-				results = idx.revalidated.copy();
-			}
+		if (pre != null) {
+			found = pre;
+			local = false;
 		} else {
-			if (elScope == null) {
+			// (the rules matched in an array reused, but where a style is worked out within another's)
+			found = depth++ == 0 ? foundScratch : [];
+			found.resize(0);
+			if (!hasShadows) {
 				var idx = pseudo == null ? index : pseudos.get(pseudo);
 				if (idx != null) {
 					bloom.moveTo(el);
 					idx.matching(el, found, bloom, null, sharer.hasCache);
-					var tried = idx.revalidate.length;
-					local = tried <= CssSharing.REVALIDATE;
-					if (sig != null && local && tried > 0) {
-						reval = idx.revalidate.copy();
-						results = idx.revalidated.copy();
-					}
 				}
-			} else {
-				var ua = getUaScope();
-				var uaIdx = pseudo == null ? ua.index : ua.pseudos.get(pseudo);
-				var scIdx = pseudo == null ? elScope.index : elScope.pseudos.get(pseudo);
-				elScope.bloom.moveTo(el);
-				if (uaIdx != null) uaIdx.matching(el, found, elScope.bloom, null, elScope.sharer.hasCache);
-				if (scIdx != null) scIdx.matching(el, found, elScope.bloom, null, elScope.sharer.hasCache, Slots.hostOf(elShadow));
-				var tried = (uaIdx == null ? 0 : uaIdx.revalidate.length) + (scIdx == null ? 0 : scIdx.revalidate.length);
+				var tried = idx == null ? 0 : idx.revalidate.length;
 				local = tried <= CssSharing.REVALIDATE;
 				if (sig != null && local && tried > 0) {
-					reval = [];
-					results = [];
-					if (uaIdx != null) {
-						for (s in uaIdx.revalidate) reval.push(s);
-						for (r in uaIdx.revalidated) results.push(r);
+					reval = idx.revalidate.copy();
+					results = idx.revalidated.copy();
+				}
+			} else {
+				if (elScope == null) {
+					var idx = pseudo == null ? index : pseudos.get(pseudo);
+					if (idx != null) {
+						bloom.moveTo(el);
+						idx.matching(el, found, bloom, null, sharer.hasCache);
+						var tried = idx.revalidate.length;
+						local = tried <= CssSharing.REVALIDATE;
+						if (sig != null && local && tried > 0) {
+							reval = idx.revalidate.copy();
+							results = idx.revalidated.copy();
+						}
 					}
-					if (scIdx != null) {
-						for (s in scIdx.revalidate) reval.push(s);
-						for (r in scIdx.revalidated) results.push(r);
+				} else {
+					var ua = getUaScope();
+					var uaIdx = pseudo == null ? ua.index : ua.pseudos.get(pseudo);
+					var scIdx = pseudo == null ? elScope.index : elScope.pseudos.get(pseudo);
+					elScope.bloom.moveTo(el);
+					if (uaIdx != null) uaIdx.matching(el, found, elScope.bloom, null, elScope.sharer.hasCache);
+					if (scIdx != null) scIdx.matching(el, found, elScope.bloom, null, elScope.sharer.hasCache, Slots.hostOf(elShadow));
+					var tried = (uaIdx == null ? 0 : uaIdx.revalidate.length) + (scIdx == null ? 0 : scIdx.revalidate.length);
+					local = tried <= CssSharing.REVALIDATE;
+					if (sig != null && local && tried > 0) {
+						reval = [];
+						results = [];
+						if (uaIdx != null) {
+							for (s in uaIdx.revalidate) reval.push(s);
+							for (r in uaIdx.revalidated) results.push(r);
+						}
+						if (scIdx != null) {
+							for (s in scIdx.revalidate) reval.push(s);
+							for (r in scIdx.revalidated) results.push(r);
+						}
 					}
 				}
+				if (ownShadow != null) {
+					var hostScope = getShadowScope(ownShadow);
+					var hIdx = pseudo == null ? hostScope.hostRules : hostScope.hostPseudos.get(pseudo);
+					if (hIdx != null) hIdx.matching(el, found, null, null, hostScope.sharer.hasCache, el);
+				}
+				if (slot != null && (!Slots.isSlot(el) || elShadow == null)) matchSlotted(el, slot, pseudo, false, found);
+				if (elShadow != null && partAttr != null && partAttr != "") matchParts(el, elShadow, partAttr, pseudo, false, found);
 			}
-			if (ownShadow != null) {
-				var hostScope = getShadowScope(ownShadow);
-				var hIdx = pseudo == null ? hostScope.hostRules : hostScope.hostPseudos.get(pseudo);
-				if (hIdx != null) hIdx.matching(el, found, null, null, hostScope.sharer.hasCache, el);
-			}
-			if (slot != null && (!Slots.isSlot(el) || elShadow == null)) matchSlotted(el, slot, pseudo, false, found);
-			if (elShadow != null && partAttr != null && partAttr != "") matchParts(el, elShadow, partAttr, pseudo, false, found);
+			depth--;
 		}
-		depth--;
 		// (the same parent style and cascade: the same style)
 		var h = parent == null ? 1 : parent.id;
 		h = h * 31 + (pseudo == null ? 0 : pseudo.length);
