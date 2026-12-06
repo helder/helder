@@ -1,6 +1,27 @@
 package helder.web.host;
 
+import haxe.io.Bytes;
+import helder.core.async.*;
 import helder.tools.test.Test;
+import helder.web.streams.Compression;
+
+using StringTools;
+
+private function scanStream(chunks:Array<String>, url:String, js:Bool):Array<String> {
+	var out = [];
+	var sp = new StreamPreload(url, js, (u, kind, mod) -> out.push('$kind${mod ? ":m" : ""}=$u'));
+	for (c in chunks) sp.push(c);
+	return out;
+}
+
+#if (hxmc.target != "wasm32-wasi")
+@:coroutine private function writeChunk(s:Socket, data:String):Void {
+	var b = Bytes.ofString(data);
+	s.writeString('${StringTools.hex(b.length)}\r\n');
+	s.write(b, 0, b.length);
+	s.writeString("\r\n");
+}
+#end
 
 // What a page's source names, found without parsing it
 function tests() {
@@ -44,4 +65,227 @@ function tests() {
 		equals(Remote.path("file:///a%20b/c.html?x#y"), "/a b/c.html");
 		equals(Remote.path("file:///C:/c.html"), "C:/c.html");
 	});
+
+	describe("StreamPreload", () -> {
+		test("tags, preloads, scripts, images and dedup across arbitrary chunk splits", () -> {
+			var doc = '<!doctype html><head>'
+				+ '<LINK rel="Stylesheet" href=a.css?x=1&amp;y=2>'
+				+ '<link rel="alternate stylesheet" href="alt.css">'
+				+ '<link rel="stylesheet" href="a.css?x=1&y=2">'
+				+ '<link rel="preload" as="font" href="/f.woff2">'
+				+ '<link rel="preload" as="style" href="p.css">'
+				+ '<link rel="preload" as="image" href="pre.png">'
+				+ '<link rel="modulepreload" href="m.js">'
+				+ '<script src="/s.js"></script>'
+				+ '<script type="module" src="m2.js"></script>'
+				+ '<script type="application/json" src="data.json"></script>'
+				+ '</head><body>'
+				+ '<img alt="1 > 0" src="hero.png">'
+				+ '<img src="lazy.png" loading="lazy">'
+				+ '<img src="fallback.png" srcset="hi.png 2x">'
+				+ '<img src="data:image/png;base64,AA==">'
+				+ '</body>';
+			var expected = [
+				"Stylesheet=https://a.test/dir/a.css?x=1&y=2",
+				"Font=https://a.test/f.woff2",
+				"Stylesheet=https://a.test/dir/p.css",
+				"Image=https://a.test/dir/pre.png",
+				"Script:m=https://a.test/dir/m.js",
+				"Script=https://a.test/s.js",
+				"Script:m=https://a.test/dir/m2.js",
+				"Image=https://a.test/dir/hero.png"
+			].join("|");
+			equals(scanStream([doc], base, true).join("|"), expected);
+			// 1-character chunks: every tag, quote, attribute, and boundary split
+			var singles = [for (i in 0...doc.length) doc.charAt(i)];
+			equals(scanStream(singles, base, true).join("|"), expected);
+			// 7-character chunks
+			var sevens = [];
+			var i = 0;
+			while (i < doc.length) {
+				sevens.push(doc.substr(i, 7));
+				i += 7;
+			}
+			equals(scanStream(sevens, base, true).join("|"), expected);
+		});
+
+		test("respects first <base href> even when split across chunks", () -> {
+			var chunks = [
+				'<head><ba',
+				'se href="/cdn/',
+				'v2/"><base href="/ignored/"><lin',
+				'k rel="stylesheet" href="app.css"><img src="pic.png">'
+			];
+			equals(scanStream(chunks, base, true).join("|"), "Stylesheet=https://a.test/cdn/v2/app.css|Image=https://a.test/cdn/v2/pic.png");
+		});
+
+		test("skips comments, script, style, and textarea bodies across chunk splits", () -> {
+			var doc = '<!-- <link rel=stylesheet href=c1.css> -->'
+				+ '<script>var h = "<link rel=stylesheet href=s1.css><img src=s2.png>";</script>'
+				+ '<style>/* <link rel=stylesheet href=st1.css> */ body { background: url(x); }</style>'
+				+ '<textarea><img src=ta1.png></textarea>'
+				+ '<link rel=stylesheet href=real.css>';
+			var expected = "Stylesheet=https://a.test/dir/real.css";
+			equals(scanStream([doc], base, true).join("|"), expected);
+			var singles = [for (i in 0...doc.length) doc.charAt(i)];
+			equals(scanStream(singles, base, true).join("|"), expected);
+		});
+
+		test("no scripts when js=false and blocks file:// from http(s)", () -> {
+			var doc = '<script src="s.js"></script><link rel="preload" as="script" href="p.js"><link rel="stylesheet" href="file:///etc/passwd"><link rel="stylesheet" href="ok.css">';
+			equals(scanStream([doc], base, false).join("|"), "Stylesheet=https://a.test/dir/ok.css");
+		});
+	});
+
+	#if (hxmc.target != "wasm32-wasi")
+	describe("Streaming HTTP prefetch", () -> {
+		test("chunk 1 stylesheet starts fetching before delayed chunk 2 arrives, with zero duplicate fetches", async(() -> {
+			var cssRequestedBeforeChunk2 = false;
+			var chunk2Sent = false;
+			var cssHits = 0;
+			var imgHits = 0;
+
+			var result = Async.scope(task -> {
+				var server = Server.listen("127.0.0.1", 0);
+				var origin = 'http://127.0.0.1:${server.port}';
+				var serving = true;
+				var acceptTask = task.async(_ -> {
+					while (serving) {
+						var s = try server.accept() catch (_:Dynamic) break;
+						task.async(_ -> {
+							try {
+								var r = new Reader(s);
+								var reqLine = r.readLine();
+								var line;
+								while ((line = r.readLine()) != null && line != "") {}
+								if (reqLine == null) {
+									s.close();
+									return;
+								}
+								var parts = reqLine.split(" ");
+								var path = parts.length > 1 ? parts[1] : "/";
+								if (path == "/page") {
+									s.writeString("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+									writeChunk(s, '<!doctype html><head><link rel="stylesheet" href="/style.css"><img src="/hero.png"></head>');
+									Async.delay(0.18);
+									chunk2Sent = true;
+									writeChunk(s, "<body><h1>Streamed</h1></body>");
+									s.writeString("0\r\n\r\n");
+								} else if (path == "/style.css") {
+									cssHits++;
+									if (!chunk2Sent) cssRequestedBeforeChunk2 = true;
+									Async.delay(0.12);
+									var body = "body{color:red}";
+									s.writeString('HTTP/1.1 200 OK\r\nContent-Type: text/css\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body');
+								} else if (path == "/hero.png") {
+									imgHits++;
+									var body = "PNGDATA";
+									s.writeString('HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body');
+								} else {
+									s.writeString("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+								}
+							} catch (_:Dynamic) {}
+							try s.close() catch (_:Dynamic) {}
+						});
+					}
+				});
+
+				var resources = new Resources((u, kind, _) -> Remote.load(u, kind)?.bytes);
+				var pageUrl = '$origin/page';
+				var t0 = haxe.Timer.stamp();
+				var sp = new StreamPreload(pageUrl, true, (u, kind, _) -> {
+					if (!resources.has(u) && !resources.loading(u)) {
+						Async.launch(_ -> resources.get(u, kind, false));
+					}
+				});
+				var loaded = Remote.stream(pageUrl, "Document", true, (chunk, finalUrl) -> {
+					sp.setBase(finalUrl);
+					sp.push(chunk);
+				});
+				// Post-parse phase awaits/reuses the speculatively fetched resources
+				var css = resources.text('$origin/style.css', "Stylesheet", false);
+				var img = resources.text('$origin/hero.png', "Image", false);
+				var elapsedMs = Math.round((haxe.Timer.stamp() - t0) * 1000);
+
+				serving = false;
+				server.close();
+				try acceptTask.cancel() catch (_:Dynamic) {}
+				{
+					html: loaded != null ? Remote.decode(loaded.bytes, loaded.charset) : "",
+					css: css,
+					img: img,
+					elapsedMs: elapsedMs
+				};
+			});
+
+			equals(cssRequestedBeforeChunk2, true);
+			equals(cssHits, 1);
+			equals(imgHits, 1);
+			equals(result.css, "body{color:red}");
+			equals(result.img, "PNGDATA");
+			equals(result.html.indexOf("<h1>Streamed</h1>") >= 0, true);
+			// Sequential would be >= 180 + 120 = 300ms; overlapped streaming finishes in ~180-250ms
+			equals(result.elapsedMs < 280, true);
+		})).timeout(10);
+
+		test("gzip chunked stream and redirect resolution via Remote.stream", async(() -> {
+			var result = Async.scope(task -> {
+				var server = Server.listen("127.0.0.1", 0);
+				var origin = 'http://127.0.0.1:${server.port}';
+				var serving = true;
+				var acceptTask = task.async(_ -> {
+					while (serving) {
+						var s = try server.accept() catch (_:Dynamic) break;
+						task.async(_ -> {
+							try {
+								var r = new Reader(s);
+								var reqLine = r.readLine();
+								var line;
+								while ((line = r.readLine()) != null && line != "") {}
+								var path = reqLine != null && reqLine.split(" ").length > 1 ? reqLine.split(" ")[1] : "/";
+								if (path == "/old") {
+									s.writeString("HTTP/1.1 302 Found\r\nLocation: /new/index.html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+								} else if (path == "/new/index.html") {
+									var html = '<!doctype html><link rel="stylesheet" href="app.css"><p>café</p>';
+									var gz = Compression.compress(Gzip, Bytes.ofString(html));
+									s.writeString("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Encoding: gzip\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+									var mid = Std.int(gz.length / 2);
+									var c1 = gz.sub(0, mid);
+									var c2 = gz.sub(mid, gz.length - mid);
+									s.writeString('${StringTools.hex(c1.length)}\r\n');
+									s.write(c1, 0, c1.length);
+									s.writeString("\r\n");
+									s.writeString('${StringTools.hex(c2.length)}\r\n');
+									s.write(c2, 0, c2.length);
+									s.writeString("\r\n0\r\n\r\n");
+								}
+							} catch (_:Dynamic) {}
+							try s.close() catch (_:Dynamic) {}
+						});
+					}
+				});
+
+				var discovered = [];
+				var sp = new StreamPreload('$origin/old', true, (u, kind, _) -> discovered.push('$kind=$u'));
+				var loaded = Remote.stream('$origin/old', "Document", true, (chunk, finalUrl) -> {
+					sp.setBase(finalUrl);
+					sp.push(chunk);
+				});
+
+				serving = false;
+				server.close();
+				try acceptTask.cancel() catch (_:Dynamic) {}
+				{
+					url: loaded?.url ?? "",
+					html: loaded != null ? Remote.decode(loaded.bytes, loaded.charset) : "",
+					discovered: discovered.join("|")
+				};
+			});
+
+			equals(result.url.endsWith("/new/index.html"), true);
+			equals(result.html.indexOf("café") >= 0, true);
+			equals(result.discovered.endsWith("/new/app.css"), true);
+		})).timeout(10);
+	});
+	#end
 }

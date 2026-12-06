@@ -45,8 +45,14 @@ class Resources {
 	public function loading(url:String):Bool
 		return waiting.exists(url);
 
+	public function put(url:String, b:Null<Bytes>) {
+		previous.remove(url);
+		cache.set(url, b);
+	}
+
 	@:coroutine public function get(url:String, kind:String, fresh = false):Null<Bytes> {
 		if (inlined(url)) return null;
+		var owned = false;
 		if (!fresh) {
 			if (has(url)) return cache.get(url);
 			var others = waiting.get(url);
@@ -55,16 +61,20 @@ class Resources {
 				return _ -> others.remove(cont);
 			});
 			waiting.set(url, []);
+			owned = true;
+		} else if (!waiting.exists(url)) {
+			waiting.set(url, []);
+			owned = true;
 		}
 		var b:Null<Bytes> = null;
 		try {
 			b = within(url, kind, fresh, kind == "Document" ? 15.0 : 10.0);
 		} catch (e:CancellationException) {
-			if (!fresh) finish(url, null);
+			if (owned) finish(url, null);
 			throw e;
 		}
 		cache.set(url, b);
-		if (!fresh) finish(url, b);
+		if (owned) finish(url, b);
 		return b;
 	}
 

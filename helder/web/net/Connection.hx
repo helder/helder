@@ -55,22 +55,26 @@ class Connection {
 		write(Bytes.ofString(out.toString()));
 	}
 
-	// a response's status and headers (names in lower case, repeated ones joined)
+	// a response's status and headers (names in lower case, repeated ones joined; skips 1xx except 101)
 	@:coroutine public function head():{status:Int, headers:Map<String, String>} {
-		var line = reader.readLine();
-		var status = ~/^HTTP\/1\.[01] ([0-9]{3})( |$)/;
-		if (line == null || !status.match(line)) throw new Exception("bad status line");
-		var headers = new Map<String, String>();
+		var statusRe = ~/^HTTP\/1\.[01] ([0-9]{3})( |$)/;
 		while (true) {
-			var h = reader.readLine();
-			if (h == null) throw new Exception("end of headers missing");
-			if (h == "") break;
-			var i = h.indexOf(":");
-			if (i <= 0) continue;
-			var name = h.substr(0, i).toLowerCase(), value = StringTools.trim(h.substr(i + 1));
-			headers.set(name, headers.exists(name) ? headers.get(name) + ", " + value : value);
+			var line = reader.readLine();
+			if (line == null || !statusRe.match(line)) throw new Exception("bad status line");
+			var code = Std.parseInt(statusRe.matched(1));
+			var headers = new Map<String, String>();
+			while (true) {
+				var h = reader.readLine();
+				if (h == null) throw new Exception("end of headers missing");
+				if (h == "") break;
+				var i = h.indexOf(":");
+				if (i <= 0) continue;
+				var name = h.substr(0, i).toLowerCase(), value = StringTools.trim(h.substr(i + 1));
+				headers.set(name, headers.exists(name) ? headers.get(name) + ", " + value : value);
+			}
+			if (code >= 100 && code < 200 && code != 101) continue;
+			return {status: code, headers: headers};
 		}
-		return {status: Std.parseInt(status.matched(1)), headers: headers};
 	}
 
 	@:coroutine public function write(b:Bytes):Void

@@ -22,8 +22,9 @@ class HttpStream {
 		this.connection = connection;
 		this.status = status;
 		this.headers = headers;
-		chunked = (headers.get("transfer-encoding") ?? "").toLowerCase().indexOf("chunked") >= 0;
-		left = chunked ? 0 : headers.exists("content-length") ? Std.parseInt(headers.get("content-length")) ?? 0 : -1;
+		var noBody = status == 204 || status == 205 || status == 304;
+		chunked = !noBody && (headers.get("transfer-encoding") ?? "").toLowerCase().indexOf("chunked") >= 0;
+		left = noBody ? 0 : chunked ? 0 : headers.exists("content-length") ? Std.parseInt(headers.get("content-length")) ?? 0 : -1;
 	}
 
 	@:coroutine public static function get(url:Url, headers:Array<Array<String>>, ?ca:String):HttpStream {

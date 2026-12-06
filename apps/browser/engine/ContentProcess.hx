@@ -28,6 +28,7 @@ import helder.web.host.Preload;
 import helder.web.host.Realm;
 import helder.web.host.Remote;
 import helder.web.host.Resources;
+import helder.web.host.StreamPreload;
 import hxmc.Platform;
 import engine.Protocol;
 
@@ -1009,8 +1010,47 @@ class ContentProcess {
 		var t0 = haxe.Timer.stamp();
 
 		var html:String;
+		var docBase = pageUrl;
+		var speculative = new Map<String, Bool>();
 		if (pageUrl == "about:blank") {
 			html = '<!doctype html><title>New Tab</title><body style="margin:0;background:${ps.dark ? "#14161a" : "#ffffff"}"></body>';
+		} else if (!useNetProxy && (pageUrl.startsWith("http://") || pageUrl.startsWith("https://")) && (nocache || !ps.resources.has(pageUrl))) {
+			var preloadStream = new StreamPreload(pageUrl, ps.jsEnabled, (resUrl, kind, _) -> {
+				if (gen != ps.loadGen) return;
+				if (Resources.inlined(resUrl) || speculative.exists(resUrl)) return;
+				if (!nocache && (ps.resources.has(resUrl) || ps.resources.loading(resUrl))) return;
+				speculative.set(resUrl, true);
+				var t:Task<Void> = null;
+				t = Async.launch(_ -> {
+					try {
+						var b = ps.resources.get(resUrl, kind, nocache);
+						if (b != null && kind == "Stylesheet" && gen == ps.loadGen) {
+							helder.engine.css.CssSheet.prewarmUrl(resUrl, b.toString());
+						}
+					} catch (_:Dynamic) {}
+					if (t != null) ps.pendingImages.remove(t);
+				});
+				ps.pendingImages.push(t);
+			});
+			var htmlTask = Async.launch(_ -> {
+				var r = try Async.timeout(15.0, _ -> Remote.stream(pageUrl, "Document", true, (chunk, finalUrl) -> {
+					if (gen != ps.loadGen) return;
+					preloadStream.setBase(finalUrl);
+					preloadStream.push(chunk);
+				})) catch (e:CancellationException) {
+					if (e is helder.core.async.Async.TimeoutException) null else throw e;
+				} catch (_:Dynamic) null;
+				if (r != null) {
+					ps.resources.put(pageUrl, r.bytes);
+					docBase = r.url.split("#")[0];
+					return Remote.decode(r.bytes, r.charset);
+				}
+				return null;
+			});
+			#if helder.eval
+			if (ps.jsEnabled) ensureJsBooted();
+			#end
+			html = htmlTask.await() ?? errorHtml(pageUrl);
 		} else {
 			var htmlTask = Async.launch(_ -> ps.resources.text(pageUrl, "Document", nocache));
 			#if helder.eval
@@ -1020,7 +1060,7 @@ class ContentProcess {
 		}
 		if (gen != ps.loadGen) return;
 
-		var base = Preload.base(html, pageUrl);
+		var base = Preload.base(html, docBase);
 
 		// Phase 1 (FCP critical path): fetch stylesheets in parallel while immediately
 		// starting script + modulepreload downloads so they overlap with CSS, parse, and FCP.
@@ -1031,7 +1071,7 @@ class ContentProcess {
 		var preload = new Preload(ps.fontFallbackOf);
 		if (pageUrl != "about:blank") {
 			setStage(ps, "prefetch", 0.35);
-			scriptPrefetchTask = prefetchCriticalAsync(ps, html, base, gen, nocache, preload);
+			scriptPrefetchTask = prefetchCriticalAsync(ps, html, base, gen, nocache, preload, speculative);
 			if (gen != ps.loadGen) return;
 			for (u in preload.fonts) {
 				if (!ps.resources.has(u)) ps.queuedFonts.set(u, true);
@@ -1206,14 +1246,14 @@ class ContentProcess {
 
 	// Parallel stylesheet + @import wave fetcher; starts script/modulepreload downloads immediately
 	// in parallel with CSS waves so they overlap with stylesheets, DOM parsing, and FCP.
-	@:coroutine function prefetchCriticalAsync(ps:PageSlot, html:String, base:String, gen:Int, nocache:Bool, preload:Preload):Null<Task<Void>> {
+	@:coroutine function prefetchCriticalAsync(ps:PageSlot, html:String, base:String, gen:Int, nocache:Bool, preload:Preload, ?speculative:Map<String, Bool>):Null<Task<Void>> {
 		preload.html(html, base, ps.jsEnabled);
 
 		var scriptPrefetchTask:Null<Task<Void>> = null;
 		if (preload.scripts.length > 0) {
 			scriptPrefetchTask = Async.launch(_ -> {
 				try {
-					prefetchBatchAsync(ps, preload.scripts, "Script", gen, nocache);
+					prefetchBatchAsync(ps, preload.scripts, "Script", gen, nocache, speculative);
 					// Kick off background transitive ES module prefetching right after wave 0
 					// (only for actual ES module / modulepreload URLs, never classic scripts).
 					#if helder.eval
@@ -1249,7 +1289,8 @@ class ContentProcess {
 			}
 			totalSheets += batch.length;
 			var results = Async.all([for (u in batch) Async.launch(_ -> {
-				var css = ps.resources.text(u, "Stylesheet", nocache);
+				var fresh = nocache && (speculative == null || !speculative.exists(u));
+				var css = ps.resources.text(u, "Stylesheet", fresh);
 				if (css != null && gen == ps.loadGen) {
 					helder.engine.css.CssSheet.prewarmUrl(u, css);
 				}
@@ -1267,11 +1308,12 @@ class ContentProcess {
 		Async.yield();
 	}
 
-	@:coroutine function prefetchBatchAsync(ps:PageSlot, urls:Array<String>, kind:String, gen:Int, nocache:Bool):Void {
+	@:coroutine function prefetchBatchAsync(ps:PageSlot, urls:Array<String>, kind:String, gen:Int, nocache:Bool, ?speculative:Map<String, Bool>):Void {
 		var seen = new Map<String, Bool>();
 		var todo:Array<String> = [];
 		for (u in urls) {
-			if ((nocache || !ps.resources.has(u)) && !seen.exists(u) && !Resources.inlined(u)) {
+			var fresh = nocache && (speculative == null || !speculative.exists(u));
+			if ((fresh || !ps.resources.has(u)) && !seen.exists(u) && !Resources.inlined(u)) {
 				seen.set(u, true);
 				todo.push(u);
 			}
@@ -1279,7 +1321,7 @@ class ContentProcess {
 		while (todo.length > 0) {
 			if (gen != ps.loadGen) return;
 			var batch = todo.splice(0, 64);
-			Async.all([for (u in batch) Async.launch(_ -> ps.resources.get(u, kind, nocache))]);
+			Async.all([for (u in batch) Async.launch(_ -> ps.resources.get(u, kind, nocache && (speculative == null || !speculative.exists(u))))]);
 			if (gen != ps.loadGen) return;
 			if (todo.length > 0) yieldToUi();
 		}
