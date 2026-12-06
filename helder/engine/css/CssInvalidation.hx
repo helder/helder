@@ -5,6 +5,7 @@ import helder.core.css.Css;
 import helder.engine.css.CssSelector;
 import helder.engine.dom.Element;
 import helder.engine.dom.ElementState;
+import helder.engine.dom.Node;
 
 using StringTools;
 
@@ -26,7 +27,8 @@ using StringTools;
 // its own compound's and the one around it (`.element:not(:hover) > dt`).
 //
 // Conservative, and what it costs: anything inside :has() invalidates the
-// document; a child inserted or removed restyles its parent's subtree when
+// document, but a child inserted or removed, or a text changed, only where
+// one of :has()'s arguments could match otherwise for it; a child inserted or removed restyles its parent's subtree when
 // a selector counts siblings (:nth-*, :first-child..., + and ~) or reads
 // :empty; an attribute change always restyles its element (presentational
 // hints, the style attribute); pseudo-classes read from ancestors' attributes
@@ -45,10 +47,14 @@ class CssInvalidation {
 	// (each ElementState bit's, by the bit's index)
 	final states:Array<Feature> = [for (_ in 0...16) new Feature()];
 
-	// what a child inserted or removed restyles of its parent's: SUBTREE (siblings counted), SELF (:empty)
-	public var structure(default, null) = 0;
-	// what a text's change restyles of its parent (:empty, a textarea's validity)
-	public var text(default, null) = 0;
+	// (what an element inserted or removed restyles of its parent's: SUBTREE, siblings counted)
+	var structure = 0;
+	// (what any child's or text's change does of its parent: :empty, a textarea's validity)
+	final contents = new Feature();
+	// (:has()'s arguments; counted: reading siblings, so what a child beside their subject does too)
+	final relatives:Array<{subject:CssCompound, counted:Bool}> = [];
+
+	static inline var SCANNED = 256;
 
 	public function new() {}
 
@@ -79,6 +85,61 @@ class CssInvalidation {
 		for (k in 0...states.length)
 			if (changed & (1 << k) != 0) f |= flags(states[k], el, null, null);
 		return f;
+	}
+
+	// a text changed in el
+	public function forText(el:Element):Int
+		return flags(contents, el, null, null);
+
+	// a child inserted into or removed from parent
+	public function forChild(parent:Node, child:Node):Int {
+		var f = parent.nodeType == Node.ELEMENT_NODE ? forText(cast parent) : 0;
+		if (child.nodeType != Node.ELEMENT_NODE) return f;
+		return f | structure | (f & DOCUMENT == 0 && related(parent, child) ? DOCUMENT : 0);
+	}
+
+	// (whether an argument of :has() may match otherwise for the child: its subject in the child, or where siblings
+	// are read anywhere under the parent; many elements: assumed)
+	function related(parent:Node, child:Node):Bool {
+		if (relatives.length == 0) return false;
+		return under(child, false) || Lambda.exists(relatives, r -> r.counted) && under(parent, true);
+	}
+
+	function under(root:Node, counted:Bool):Bool {
+		var n:Null<Node> = root, left = SCANNED;
+		while (n != null) {
+			if (n.nodeType == Node.ELEMENT_NODE) {
+				if (left-- == 0) return true;
+				for (r in relatives) if ((r.counted || !counted) && may(r.subject, cast n)) return true;
+			}
+			if (n.firstChild != null) n = n.firstChild else {
+				while (n != root && n.nextSibling == null) n = n.parentNode;
+				n = n == root ? null : n.nextSibling;
+			}
+		}
+		return false;
+	}
+
+	// (whether a compound could match el, wherever el is)
+	static function may(c:CssCompound, el:Element):Bool {
+		for (x in c) switch x {
+			case Pseudo(Is(l) | Where(l)): if (!Lambda.exists(l, s -> may(s.compounds[s.compounds.length - 1], el))) return false;
+			case Pseudo(State(_, _)) | Id(_) | Class(_) | Type(_, _) | Universal(_) | Attribute(_, _, _, _, _):
+				if (!@:privateAccess CssMatcher.simple(x, el, null, null, null)) return false;
+			case _:
+		}
+		return true;
+	}
+
+	// (whether a selector reads siblings, or what is not known to read none)
+	static function counts(s:CssSelector):Bool {
+		for (c in s.combinators.concat(s.relative == null ? [] : [s.relative])) if (c == NextSibling || c == SubsequentSibling) return true;
+		return Lambda.exists(s.compounds, c -> Lambda.exists(c, x -> switch x {
+			case Pseudo(Is(l) | Where(l) | Not(l)): Lambda.exists(l, counts);
+			case Pseudo(State(_, _) | Link | AnyLink | PlaceholderShown | Lang(_) | Dir(_)): false;
+			case Pseudo(_): true;
+			case _: false;
+		}));
 	}
 
 	static function flags(feature:Null<Feature>, el:Element, oldClass:Null<String>, oldId:Null<String>):Int {
@@ -154,10 +215,10 @@ class CssInvalidation {
 					complex(s, f, true, g);
 			case Has(l):
 				// (conservative: anything inside :has() restyles the document)
-				for (s in l)
-					complex(s, DOCUMENT, true);
-				structure |= DOCUMENT;
-				text |= DOCUMENT;
+				for (s in l) {
+					complex(s, DOCUMENT, true, Guard.NONE);
+					relatives.push({subject: s.compounds[s.compounds.length - 1], counted: counts(s)});
+				}
 			case NthChild(_, of) | NthLastChild(_, of):
 				structure |= SUBTREE;
 				if (of != null) for (s in of)
@@ -165,8 +226,7 @@ class CssInvalidation {
 			case NthOfType(_) | NthLastOfType(_) | FirstChild | LastChild | OnlyChild | FirstOfType | LastOfType | OnlyOfType:
 				structure |= SUBTREE;
 			case Empty:
-				structure |= SELF | f;
-				text |= SELF | f;
+				contents.add(SELF | f, g);
 			case State(bits, _):
 				state(bits, f, g);
 			case Checked:
@@ -186,11 +246,10 @@ class CssInvalidation {
 				state(ElementState.CHECKED | ElementState.CHECKED_DIRTY, f, null);
 				attrs(["required", "value", "checked", "type", "disabled"], f, null);
 				attrs(["selected"], DOCUMENT, null);
-				structure |= SELF | f;
-				text |= SELF | f;
+				contents.add(SELF | f, null);
 			case PlaceholderShown:
 				attrs(["placeholder", "value", "type"], f, g);
-				text |= SELF | f;
+				contents.add(SELF | f, g);
 			case Link | AnyLink:
 				attrs(["href"], f, g);
 			// (read from ancestors' attributes: their subtrees, no guard)
@@ -254,6 +313,8 @@ private class Guard {
 	public final classes:Array<String>;
 	public final key:String;
 	public var f = 0;
+
+	public static final NONE = new Guard(null, [], []);
 
 	function new(tag:Null<String>, ids:Array<String>, classes:Array<String>) {
 		this.tag = tag;

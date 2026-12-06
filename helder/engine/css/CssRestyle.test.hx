@@ -61,6 +61,35 @@ function tests() {
 			t.doc.getElementById("a").className = "x";
 			equals(t.r.marked().length, t.doc.getElementsByTagName("*").length);
 		});
+		test("a child changed: the document only where a :has() could match otherwise", () -> {
+			function all(sheet:String, f:Document->Void):Bool {
+				var t = tracked("<div id=u><p id=a class=e></p><p id=b class=x></p></div>", sheet);
+				f(t.doc);
+				return t.r.isMarked(t.doc.documentElement);
+			}
+			function add(tag:String, ?cls:String)
+				return (d:Document) -> {
+					var e = d.createElement(tag);
+					if (cls != null) e.className = cls;
+					d.getElementById("u").appendChild(e);
+				}
+			equals(all("div:has(.y)", add("i")), false);
+			equals(all("div:has(.y)", add("i", "y")), true);
+			equals(all("div:has(> .x)", d -> d.getElementById("b").remove()), true);
+			equals(all("div:has(.y + .y)", add("i")), false);
+			equals(all("p:has(+ .x)", add("i")), true);
+			equals(all("div:has(.x:last-child)", add("i")), true);
+			equals(all("div:has(.x)", d -> d.getElementById("a").appendChild(d.createTextNode("t"))), false);
+			equals(all("div:has(.x:empty)", d -> d.getElementById("a").appendChild(d.createTextNode("t"))), false);
+			equals(all("div:has(.e:empty)", d -> d.getElementById("a").appendChild(d.createTextNode("t"))), true);
+		});
+		test("a fragment inserted: its children alone", () -> {
+			var t = tracked("<ul id=u></ul><p id=a></p>", "li:last-child"), f = t.doc.createDocumentFragment(), li = t.doc.createElement("li");
+			li.id = "n";
+			f.appendChild(li);
+			t.doc.getElementById("u").appendChild(f);
+			equals(ids(t.r), ["u", "n"]);
+		});
 		test("an inserted subtree is marked; siblings only when a selector counts them", () -> {
 			var t = tracked("<ul id=u><li id=a></li></ul>", "li .x");
 			var li = t.doc.createElement("li");
@@ -193,8 +222,9 @@ private final SIMPLE = TAGS.concat([
 
 private final EXTRA = [".a", ".b", ".c", "#x", ":hover", ":focus-within", ":checked", "[title]", ":first-child", ":not(.b)"];
 
-// (rare: anything inside :has() restyles the whole document, which would pass every case)
-private final HAS = [":has(.a)", ":has(> .b)", ":has(+ .c)"];
+// (rare: a class or state inside :has() changed restyles the whole document, which would pass every case)
+private final HAS = [":has(.a)", ":has(> .b)", ":has(+ .c)", ":has(~ p .a)", ":has(.a + .b)", ":has(.b:last-child)", ":has(.a:empty)", ":has(p:empty + .b)",
+	":has(.a:not(:first-child) > .c)", ":has(:is(.a, p + .b))", ":has(:not(.a):nth-child(2))", ":has(input:invalid)", ":has(:hover)"];
 
 private final COMBINATOR = [" ", " > ", " + ", " ~ "];
 

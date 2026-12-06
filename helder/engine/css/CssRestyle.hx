@@ -139,11 +139,11 @@ class CssRestyle implements DomObserver {
 
 	public function inserted(parent:Node, node:Node) {
 		if (node.nodeType == Node.ELEMENT_NODE) subtrees.set(cast node, true);
-		structure(parent);
+		structure(parent, node);
 	}
 
 	public function removed(parent:Node, node:Node, previous:Null<Node>, next:Null<Node>)
-		structure(parent);
+		structure(parent, node);
 
 	public function attributeChanged(el:Element, namespace:Null<String>, localName:String, old:Null<String>, value:Null<String>) {
 		// (any attribute: its own style at least, for presentational hints and the style attribute)
@@ -159,15 +159,17 @@ class CssRestyle implements DomObserver {
 
 	public function dataChanged(node:CharacterData) {
 		var p = node.parentNode;
-		if (p != null && p.nodeType == Node.ELEMENT_NODE) apply(cast p, sets.text);
+		if (p != null && p.nodeType == Node.ELEMENT_NODE) apply(cast p, sets.forText(cast p));
 	}
 
 	public function stateChanged(el:Element, old:Int, value:Int)
 		apply(el, sets.forState(old ^ value, el));
 
-	// (a child list changed: the parent's :empty, its children's sibling counts)
-	function structure(parent:Node) {
-		var f = sets.structure;
+	// (a child list changed: the parent's :empty, its children's sibling counts, what asks :has() of it; not a
+	// detached tree's, a fragment's children taken out as it is inserted)
+	function structure(parent:Node, child:Node) {
+		if (all || !parent.isConnected) return;
+		var f = sets.forChild(parent, child);
 		if (f == 0) return;
 		if (parent.nodeType == Node.ELEMENT_NODE) apply(cast parent, f) else if (f & (CssInvalidation.SUBTREE | CssInvalidation.DOCUMENT) != 0) all = true;
 	}
