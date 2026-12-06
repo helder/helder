@@ -1,0 +1,133 @@
+package helder.web.host;
+
+import haxe.coro.Coroutine;
+import haxe.coro.IContinuation;
+import haxe.exceptions.CancellationException;
+import haxe.io.Bytes;
+import helder.core.async.Async;
+
+using StringTools;
+
+// null: not there; fresh: past any cache
+typedef Fetch = Coroutine<(url:String, kind:String, fresh:Bool) -> Null<Bytes>>;
+
+// What one live page loads, each URL fetched once however many ask for it
+class Resources {
+	final fetch:Fetch;
+	// (null: asked for and not there)
+	final cache = new Map<String, Null<Bytes>>();
+	// (the last navigation's: moved back into cache as the next one asks for them, the rest let go once it has
+	// loaded; a renavigation's warm load fetches nothing again, another site's bytes aren't kept)
+	final previous = new Map<String, Null<Bytes>>();
+	final waiting = new Map<String, Array<IContinuation<Null<Bytes>>>>();
+
+	public function new(fetch:Fetch)
+		this.fetch = fetch;
+
+	// (inline and blob URLs are the engine's)
+	public static function inlined(url:String):Bool {
+		var low = url.substr(0, 5).toLowerCase();
+		return low == "data:" || low == "blob:";
+	}
+
+	// asked for before, there or not
+	public function has(url:String):Bool {
+		if (cache.exists(url)) return true;
+		if (!previous.exists(url)) return false;
+		cache.set(url, previous.get(url));
+		previous.remove(url);
+		return true;
+	}
+
+	public function peek(url:String):Null<Bytes>
+		return has(url) ? cache.get(url) : null;
+
+	public function loading(url:String):Bool
+		return waiting.exists(url);
+
+	@:coroutine public function get(url:String, kind:String, fresh = false):Null<Bytes> {
+		if (inlined(url)) return null;
+		if (!fresh) {
+			if (has(url)) return cache.get(url);
+			var others = waiting.get(url);
+			if (others != null) return Async.suspendCancellable(cont -> {
+				others.push(cont);
+				return _ -> others.remove(cont);
+			});
+			waiting.set(url, []);
+		}
+		var b:Null<Bytes> = null;
+		try {
+			b = within(url, kind, fresh, kind == "Document" ? 15.0 : 10.0);
+		} catch (e:CancellationException) {
+			if (!fresh) finish(url, null);
+			throw e;
+		}
+		cache.set(url, b);
+		if (!fresh) finish(url, b);
+		return b;
+	}
+
+	@:coroutine public function text(url:String, kind:String, fresh = false):Null<String> {
+		var b = get(url, kind, fresh);
+		return b == null ? null : b.toString();
+	}
+
+	// waited for here, shortly: what a script can't go on without
+	public function sync(url:String, kind:String):Null<String> {
+		if (inlined(url)) return null;
+		if (!has(url)) cache.set(url, try Async.run(_ -> within(url, kind, false, 2.0)) catch (_:Dynamic) null);
+		return cache.get(url)?.toString();
+	}
+
+	@:coroutine function within(url:String, kind:String, fresh:Bool, seconds:Float):Null<Bytes>
+		return try Async.timeout(seconds, _ -> fetch(url, kind, fresh)) catch (e:CancellationException) {
+			if (e is helder.core.async.Async.TimeoutException) null else throw e;
+		} catch (_:Dynamic) {
+			null;
+		}
+
+	function finish(url:String, b:Null<Bytes>) {
+		var all = waiting.get(url);
+		if (all == null) return;
+		waiting.remove(url);
+		for (w in all) Async.resumeLater(w, b, null);
+	}
+
+	// a load given up: those waiting told there is nothing
+	public function cancel()
+		for (url in [for (u in waiting.keys()) u]) finish(url, null);
+
+	// a navigation begins
+	public function age() {
+		for (k => v in cache) previous.set(k, v);
+		cache.clear();
+	}
+
+	// it has loaded
+	public function settle()
+		previous.clear();
+
+	public function count():{there:Int, missing:Int} {
+		var there = 0, missing = 0;
+		for (b in cache) if (b == null) missing++ else there++;
+		return {there: there, missing: missing};
+	}
+
+	public function drop(url:String)
+		cache.remove(url);
+
+	public function clear() {
+		cache.clear();
+		previous.clear();
+	}
+
+	// only fonts and sheets kept, which a later cascade asks for again (and scripts, while modules load)
+	public function prune(scripts:Bool) {
+		var kept = scripts ? [".woff", ".ttf", ".otf", ".css", ".js"] : [".woff", ".ttf", ".otf", ".css"];
+		for (url in [for (u in cache.keys()) u]) {
+			var low = url.toLowerCase();
+			if (!Lambda.exists(kept, k -> low.indexOf(k) >= 0)) cache.remove(url);
+		}
+	}
+}

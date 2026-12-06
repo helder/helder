@@ -5,6 +5,8 @@ import helder.engine.css.CssUrl;
 import helder.engine.text.FontFaces.FontFaceDescriptors;
 import helder.engine.text.FontFile;
 import helder.engine.ui.box.FontMatch;
+import helder.web.host.FontUrl;
+import helder.web.host.Scan;
 
 using StringTools;
 
@@ -68,14 +70,11 @@ class Fonts extends FontMatch {
 
 	// (woff2, else the first of a format there is a reader for)
 	static function best(src:String):Null<String> {
-		var url = ~/url\(\s*["']?([^"')]+?)["']?\s*\)/, rest = src, first:Null<String> = null;
-		while (url.match(rest)) {
-			var u = url.matched(1);
-			rest = url.matchedRight();
+		var first:Null<String> = null;
+		for (u in Scan.cssUrls(src)) {
 			if (u.startsWith("data:")) return null;
-			var path = u.split("#")[0].split("?")[0].toLowerCase();
-			if (path.endsWith(".eot") || path.endsWith(".svg")) continue;
-			if (path.endsWith(".woff2")) return u;
+			if (FontUrl.skipped(u)) continue;
+			if (FontUrl.rank(u) == 4) return u;
 			if (first == null) first = u;
 		}
 		return first;

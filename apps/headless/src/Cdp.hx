@@ -7,6 +7,7 @@ import helder.core.async.Loop;
 import helder.core.dev.Agent;
 import helder.engine.ui.Clock;
 import helder.web.devtools.DevtoolsServer;
+import helder.web.host.Realm;
 
 // One live page served to DevTools clients (Puppeteer, Playwright, raw CDP).
 // What a client asks that loads or draws is done between the loop's turns.
@@ -33,8 +34,7 @@ class Cdp {
 
 	public function run(port:Int, url:Null<String>)
 		tab.context.run(() -> {
-			helder.js.dom.DomAgent.install();
-			helder.js.eval.Inspector.install();
+			Realm.inspect();
 			tab.open({html: "", width: width, height: height});
 			tab.page.onLink = (url, _) -> navigate(url);
 			var id = target();
@@ -88,7 +88,7 @@ class Cdp {
 			PageAgent.pageContentLoaded(tab.page);
 		try tab.open({url: url, html: html, js: js}, current, committed, parsed) catch (e:Dynamic) {
 			if (!current()) return;
-			var text = StringTools.htmlEscape(Script.message(e));
+			var text = StringTools.htmlEscape(Realm.message(e));
 			tab.open({html: '<!doctype html><title>Could not load</title><p>$text</p>', url: url, js: js}, current, committed, parsed);
 		}
 		if (current()) PageAgent.pageLoaded(tab.page, tab.page.document.title);
@@ -97,7 +97,7 @@ class Cdp {
 	// f's result, made between turns
 	function later(f:Void->Dynamic):Later {
 		var l = Agent.later();
-		jobs.push(() -> try l.resolve(f()) catch (e:Dynamic) l.fail(Script.message(e)));
+		jobs.push(() -> try l.resolve(f()) catch (e:Dynamic) l.fail(Realm.message(e)));
 		return l;
 	}
 

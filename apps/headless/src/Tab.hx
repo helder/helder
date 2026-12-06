@@ -11,6 +11,8 @@ import helder.engine.ui.Page;
 import helder.engine.ui.ScreenContext;
 import helder.engine.ui.box.CascadeStyles;
 import helder.engine.ui.box.DocumentView.DocumentViewOptions;
+import helder.web.host.Mount;
+import helder.web.host.Remote;
 
 using StringTools;
 
@@ -79,7 +81,7 @@ class Tab {
 		if (html == null) {
 			if (s.url == null) throw "html or url is needed";
 			if (url == "about:blank") html = "" else {
-				if (!Net.remote(url)) throw 'Not an http, https or file URL: $url';
+				if (!Remote.is(url)) throw 'Not an http, https or file URL: $url';
 				var r = shared.net.document(url), hash = url.indexOf("#");
 				url = r.url.indexOf("#") < 0 && hash >= 0 ? r.url + url.substr(hash) : r.url;
 				html = Net.decode(r.bytes, r.charset);
@@ -146,15 +148,10 @@ class Tab {
 			return;
 		}
 		// (a live page's clients hold on to it: its document's content swapped, its listeners let go)
-		var d = p.document;
 		p.options.url = base;
-		@:privateAccess d.mode = doc.mode;
-		d.url = url;
-		@:privateAccess d.listeners = null;
-		p.view.navigated();
-		d.documentElement.replaceWith(d.adoptNode(doc.documentElement));
-		relayout();
-		p.scrollTo(0, 0);
+		@:privateAccess p.document.listeners = null;
+		Mount.swap(p, doc, url);
+		p.requestFrame();
 	}
 
 	// ---- resources
@@ -164,7 +161,7 @@ class Tab {
 		function add(to:Array<String>, href:Null<String>) {
 			if (href == null || href.trim() == "") return;
 			var u = CssUrl.resolve(base, href.trim());
-			if (Net.remote(u) && allowed(u, url)) to.push(u);
+			if (Remote.is(u) && allowed(u, url)) to.push(u);
 		}
 		for (el in elements(doc, "link")) {
 			var rel = (el.getAttribute("rel") ?? "").toLowerCase();
@@ -182,21 +179,21 @@ class Tab {
 	}
 
 	function load(u:String):Null<String> {
-		if (!Net.remote(u) || !allowed(u, url)) return null;
+		if (!Remote.is(u) || !allowed(u, url)) return null;
 		// (an SVG image's; a sheet the cascade can't do without)
 		if (u.split("#")[0].split("?")[0].toLowerCase().endsWith(".svg") && !shared.net.has(u)) return miss(u, "Image");
 		return shared.net.text(u, "Stylesheet");
 	}
 
 	function image(u:String):Null<Bitmap> {
-		if (!Net.remote(u) || !allowed(u, url)) return null;
+		if (!Remote.is(u) || !allowed(u, url)) return null;
 		if (!shared.net.has(u)) return miss(u, "Image");
 		var b = shared.net.peek(u);
 		return b == null ? null : shared.image(u, b);
 	}
 
 	function font(u:String):Null<Bytes> {
-		if (!Net.remote(u) || !allowed(u, url)) return null;
+		if (!Remote.is(u) || !allowed(u, url)) return null;
 		if (!shared.net.has(u)) fontsDue = true;
 		return shared.net.peek(u);
 	}
@@ -236,14 +233,12 @@ class Tab {
 	}
 
 	function due(rules:Array<helder.engine.css.CssSheet.CssFontFace>):Array<String>
-		return [for (u in Fonts.wanted(rules, () -> page.document.documentElement.textContent + ASCII)) if (Net.remote(u) && allowed(u, url) && !shared.net.has(u)) u];
+		return [for (u in Fonts.wanted(rules, () -> page.document.documentElement.textContent + ASCII)) if (Remote.is(u) && allowed(u, url) && !shared.net.has(u)) u];
 
 	static inline var ASCII = " 0123456789•…“”";
 
 	function relayout() {
-		page.laidWidth = page.laidHeight = Math.NaN;
-		page.stale = true;
-		page.pending = null;
+		Mount.relayout(page);
 		page.requestFrame();
 	}
 

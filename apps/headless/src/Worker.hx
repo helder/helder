@@ -1,5 +1,7 @@
 import haxe.Json;
 import haxe.io.Bytes;
+import helder.web.host.Realm;
+import helder.web.host.Tree;
 
 typedef Request = Tab.Source & {
 	?id:Dynamic,
@@ -40,7 +42,7 @@ class Worker {
 				}
 				answer(r);
 			} catch (e:Dynamic) {
-				io.write(Json.stringify({id: id, ok: false, bytes: 0, error: Script.message(e)}));
+				io.write(Json.stringify({id: id, ok: false, bytes: 0, error: Realm.message(e)}));
 			}
 			var now = hxmc.GcStats.bytesAllocated();
 			if (now - collected > GARBAGE) {
@@ -73,7 +75,8 @@ class Worker {
 			case "tree":
 				render(r, tab -> {
 					tab.layout();
-					done({data: Tree.of(tab)});
+					var page = tab.page, nodes = Tree.of(page, tab.base);
+					done({data: {title: page.document.title ?? "", url: tab.url, viewport: [page.width, page.height], scrollHeight: tab.height, nodes: nodes}});
 				});
 			case "frames":
 				render(r, tab -> {

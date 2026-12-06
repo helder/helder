@@ -1,14 +1,11 @@
 import haxe.io.Bytes;
 import helder.core.async.Async;
-import helder.engine.css.CssUrl;
-import helder.web.async.http.Client;
 import helder.web.encoding.TextDecoder;
+import helder.web.host.Remote;
 
 using StringTools;
 
 private typedef Entry = {bytes:Null<Bytes>, charset:Null<String>, at:Float, stamp:String};
-
-typedef Loaded = {bytes:Bytes, charset:Null<String>, url:String};
 
 // What pages load, kept between renders: the same Bytes while a resource is
 // the same, so that what is decoded from it (images, fonts) is kept by it.
@@ -49,7 +46,7 @@ class Net {
 	// each url fetched, at once
 	public function all(urls:Array<String>, kind:String) {
 		var todo = [], seen = new Map<String, Bool>();
-		for (u in urls) if (!seen.exists(u) && remote(u) && !has(u)) {
+		for (u in urls) if (!seen.exists(u) && Remote.is(u) && !has(u)) {
 			seen.set(u, true);
 			todo.push(u);
 		}
@@ -59,9 +56,6 @@ class Net {
 			return;
 		});
 	}
-
-	public static function remote(url:String):Bool
-		return url.startsWith("http://") || url.startsWith("https://") || url.startsWith("file://");
 
 	public static function decode(b:Bytes, charset:Null<String>):String {
 		if (charset == null || charset == "utf-8") return new TextDecoder().decode(b);
@@ -96,41 +90,15 @@ class Net {
 		size += r?.bytes.length ?? 0;
 	}
 
-	@:coroutine function load(url:String, kind:String):Null<Loaded> {
-		if (url.startsWith("file://")) return {bytes: sys.io.File.getBytes(path(url)), charset: null, url: url};
-		return Async.timeout(TIMEOUT, _ -> request(url, kind));
-	}
-
-	@:coroutine static function request(url:String, kind:String):Null<Loaded> {
-		var at = url;
-		for (_ in 0...10) {
-			var r = Client.request(at, {kind: kind, followRedirects: false});
-			var to = r.header("location");
-			if (r.status >= 300 && r.status < 400 && to != null) {
-				at = CssUrl.resolve(at, to);
-				// (a server never sends a page to this machine's files)
-				if (at.startsWith("file:")) return null;
-				continue;
-			}
-			// (an error's own page is a document too)
-			if (r.status >= 400 && (kind != "Document" || r.body.length == 0)) return null;
-			var c = ~/charset\s*=\s*"?([^\s;"]+)/i;
-			return {bytes: r.body, charset: c.match(r.header("content-type") ?? "") ? c.matched(1).toLowerCase() : null, url: at};
-		}
-		return null;
-	}
-
-	static function path(url:String):String {
-		var p = url.substr(7).split("#")[0].split("?")[0].urlDecode();
-		// (file:///C:/...)
-		return ~/^\/[a-z]:/i.match(p) ? p.substr(1) : p;
-	}
+	// (an error's own page is a document too)
+	@:coroutine function load(url:String, kind:String):Null<Loaded>
+		return Async.timeout(TIMEOUT, _ -> Remote.load(url, kind, kind == "Document"));
 
 	// (a file's time and size: another once it is written again)
 	static function stamp(url:String):String {
 		if (!url.startsWith("file://")) return "";
 		return try {
-			var s = sys.FileSystem.stat(path(url));
+			var s = sys.FileSystem.stat(Remote.path(url));
 			s.mtime.getTime() + ":" + s.size;
 		} catch (_:Dynamic) "";
 	}

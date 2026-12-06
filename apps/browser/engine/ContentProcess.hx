@@ -1,6 +1,5 @@
 package engine;
 
-import haxe.CallStack;
 import haxe.Timer;
 import haxe.coro.IContinuation;
 import haxe.coro.schedulers.ISchedulerHandle;
@@ -22,7 +21,13 @@ import helder.engine.ui.Clock;
 import helder.engine.ui.Page;
 import helder.engine.ui.ScreenContext;
 import helder.engine.ui.draw.soft.SoftCanvas;
-import helder.web.async.http.Client;
+import helder.web.host.FontUrl;
+import helder.web.host.ModuleGraph;
+import helder.web.host.Mount;
+import helder.web.host.Preload;
+import helder.web.host.Realm;
+import helder.web.host.Remote;
+import helder.web.host.Resources;
 import hxmc.Platform;
 import engine.Protocol;
 
@@ -81,17 +86,13 @@ private class PageSlot {
 	public var loading = false;
 	public var progress = 0.0;
 	public var loadMs = 0;
-	public var resources = 0;
+	public var found = 0;
 	public var missing = 0;
 	public var scriptsRun = 0;
 	public var scriptErrors = 0;
 
-	public final cache = new Map<String, Null<Bytes>>();
-	// (the last navigation's resources: moved back into cache as the next one asks for them, the rest let go once
-	// it has loaded; a renavigation's warm load fetches nothing again, another site's bytes aren't kept)
-	public final previous = new Map<String, Null<Bytes>>();
+	public final resources:Resources;
 	public final inflight = new Map<String, Bool>();
-	public final inflightWaiters = new Map<String, Array<IContinuation<Null<Bytes>>>>();
 	public final fontFallbackOf = new Map<String, String>();
 	public final queuedFonts = new Map<String, Bool>();
 	public var pendingFontRecascade = false;
@@ -117,23 +118,10 @@ private class PageSlot {
 	public var stateElCount = 0;
 	public var nextIframeId = 1;
 
-	public function has(url:String):Bool {
-		if (cache.exists(url)) return true;
-		if (!previous.exists(url)) return false;
-		cache.set(url, previous.get(url));
-		previous.remove(url);
-		return true;
-	}
-
-	// (a navigation begins: what is cached now, the last one's, kept only where it asks for it again)
-	public function age() {
-		for (k => v in cache) previous.set(k, v);
-		cache.clear();
-	}
-
-	public function new(id:Int, page:Page, width:Float, height:Float, scale:Float, jsEnabled:Bool, dark:Bool, visible:Bool) {
+	public function new(id:Int, page:Page, width:Float, height:Float, scale:Float, jsEnabled:Bool, dark:Bool, visible:Bool, resources:Resources) {
 		this.id = id;
 		this.page = page;
+		this.resources = resources;
 		this.width = width;
 		this.height = height;
 		this.scale = scale;
@@ -199,8 +187,6 @@ class ContentProcess {
 	var wakePending = false;
 
 	#if helder.eval
-	var jsBooted = false;
-	var initialGlobals:Null<Map<String, Bool>> = null;
 	var activeJsPage:Null<PageSlot> = null;
 	#end
 
@@ -305,8 +291,7 @@ class ContentProcess {
 	@:coroutine function mainLoop():Void {
 		#if helder.devtools
 		#if helder.eval
-		helder.js.dom.DomAgent.install();
-		helder.js.eval.Inspector.install();
+		Realm.inspect();
 		#end
 		devtoolsPort = try helder.web.devtools.DevtoolsServer.listen(0) catch (_:Dynamic) 0;
 		#end
@@ -493,8 +478,7 @@ class ContentProcess {
 			case "reload":
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
-					ps.cache.clear();
-					ps.previous.clear();
+					ps.resources.clear();
 					if (ps.currentUrl != "") startLoad(ps, ps.currentUrl, true);
 				}
 			case "stop":
@@ -668,7 +652,7 @@ class ContentProcess {
 		page.kinetic = Platform.os() == 0 && Platform.target() < 9;
 		page.prefs = platformPrefs();
 
-		var ps = new PageSlot(pid, page, w, h, s, js, dark, visible);
+		var ps = new PageSlot(pid, page, w, h, s, js, dark, visible, new Resources((url, kind, fresh) -> fetchBytes(pid, url, kind, fresh)));
 		page.onLink = (url, a) -> {
 			var newTab = a != null && ((ps.lastDownMods & 10) != 0 || a.getAttribute("target") == "_blank");
 			emit(Protocol.evtLink(ps.id, url, newTab));
@@ -680,8 +664,7 @@ class ContentProcess {
 			page,
 			url -> startLoad(ps, url, false),
 			() -> {
-				ps.cache.clear();
-				ps.previous.clear();
+				ps.resources.clear();
 				startLoad(ps, ps.currentUrl, true);
 			},
 			() -> capturePage(ps),
@@ -700,7 +683,7 @@ class ContentProcess {
 		cancelLoad(ps);
 		#if helder.eval
 		if (activeJsPage == ps) {
-			resetJsPageState();
+			Realm.reset(false);
 			activeJsPage = null;
 		}
 		#end
@@ -933,7 +916,7 @@ class ContentProcess {
 			ps.progress,
 			ps.loading,
 			ps.jsEnabled,
-			ps.resources,
+			ps.found,
 			ps.missing,
 			ps.scriptsRun,
 			ps.scriptErrors,
@@ -967,31 +950,20 @@ class ContentProcess {
 			try t.cancel() catch (_:Dynamic) {}
 		}
 		ps.pendingModules = 0;
-		for (_ => waiters in ps.inflightWaiters) {
-			for (w in waiters) Async.resumeLater(w, null, null);
-		}
-		ps.inflightWaiters.clear();
+		ps.resources.cancel();
 	}
 
 	function pruneCache(ps:PageSlot):Void {
-		var keepJs = ps.pendingModules > 0;
-		var drop:Array<String> = [];
-		for (k in ps.cache.keys()) {
-			var low = k.toLowerCase();
-			if (low.indexOf(".woff") < 0 && low.indexOf(".ttf") < 0 && low.indexOf(".otf") < 0 && low.indexOf(".css") < 0 && (!keepJs || low.indexOf(".js") < 0)) {
-				drop.push(k);
-			}
-		}
-		for (k in drop) ps.cache.remove(k);
+		ps.resources.prune(ps.pendingModules > 0);
 	}
 
 	function startLoad(ps:PageSlot, url:String, nocache:Bool):Void {
 		cancelLoad(ps);
 		#if helder.eval
-		if (activeJsPage == ps) resetJsPageState();
+		if (activeJsPage == ps) Realm.reset(false);
 		#end
 		var gen = ++ps.loadGen;
-		ps.age();
+		ps.resources.age();
 		ps.iframeIds.clear();
 		ps.cachedIframes.resize(0);
 		ps.iframeDocVer = -1;
@@ -1001,7 +973,7 @@ class ContentProcess {
 		ps.currentUrl = url;
 		ps.syncedCookies = "";
 		ps.loadMs = 0;
-		ps.resources = 0;
+		ps.found = 0;
 		ps.missing = 0;
 		ps.scriptsRun = 0;
 		ps.scriptErrors = 0;
@@ -1013,7 +985,7 @@ class ContentProcess {
 			} catch (e:CancellationException) {
 				// Expected on stop or new navigation
 			} catch (e:Dynamic) {
-				emit(Protocol.evtErr(ps.id, 'load($url): ${formatError(e)}'));
+				emit(Protocol.evtErr(ps.id, 'load($url): ${Realm.describe(e)}'));
 			}
 			if (gen == ps.loadGen) {
 				ps.loadTask = null;
@@ -1040,32 +1012,29 @@ class ContentProcess {
 		if (pageUrl == "about:blank") {
 			html = '<!doctype html><title>New Tab</title><body style="margin:0;background:${ps.dark ? "#14161a" : "#ffffff"}"></body>';
 		} else {
-			var htmlTask = Async.launch(_ -> textAsync(ps, pageUrl, "Document", nocache));
+			var htmlTask = Async.launch(_ -> ps.resources.text(pageUrl, "Document", nocache));
 			#if helder.eval
-			if (ps.jsEnabled && !jsBooted) ensureJsBooted();
+			if (ps.jsEnabled) ensureJsBooted();
 			#end
 			html = htmlTask.await() ?? errorHtml(pageUrl);
 		}
 		if (gen != ps.loadGen) return;
 
-		var base = pageUrl;
-		var b = ~/<base\s[^>]*href=["']?([^"' >]+)/i;
-		if (b.match(html)) base = CssUrl.resolve(pageUrl, b.matched(1));
+		var base = Preload.base(html, pageUrl);
 
 		// Phase 1 (FCP critical path): fetch stylesheets in parallel while immediately
 		// starting script + modulepreload downloads so they overlap with CSS, parse, and FCP.
-		var scriptUrls:Array<String> = [];
-		var fontUrls:Array<String> = [];
 		var scriptPrefetchTask:Null<Task<Void>> = null;
 		ps.fontFallbackOf.clear();
 		ps.queuedFonts.clear();
 		ps.pendingFontRecascade = false;
+		var preload = new Preload(ps.fontFallbackOf);
 		if (pageUrl != "about:blank") {
 			setStage(ps, "prefetch", 0.35);
-			scriptPrefetchTask = prefetchCriticalAsync(ps, html, base, gen, nocache, scriptUrls, fontUrls);
+			scriptPrefetchTask = prefetchCriticalAsync(ps, html, base, gen, nocache, preload);
 			if (gen != ps.loadGen) return;
-			for (u in fontUrls) {
-				if (!ps.has(u)) ps.queuedFonts.set(u, true);
+			for (u in preload.fonts) {
+				if (!ps.resources.has(u)) ps.queuedFonts.set(u, true);
 			}
 		}
 
@@ -1075,13 +1044,13 @@ class ContentProcess {
 		o.url = base;
 		o.load = (u:String) -> textCachedOrAsync(ps, u, "Stylesheet", gen);
 		o.image = (u:String) -> {
-			var bytes = ps.has(u) ? ps.cache.get(u) : null;
+			var bytes = ps.resources.peek(u);
 			bytes == null ? null : try helder.web.image.Image.decode(bytes).toBitmap() catch (_:Dynamic) null;
 		};
 		o.imageLater = (u:String, done:Null<Bitmap>->Void) -> {
 			if (u.startsWith("data:")) return null;
-			if (ps.has(u)) {
-				var bytes = ps.cache.get(u);
+			if (ps.resources.has(u)) {
+				var bytes = ps.resources.peek(u);
 				return bytes == null ? null : helder.engine.ui.box.ImageDecodes.start(bytes, bmp -> {
 					ps.dirty = true;
 					wake();
@@ -1092,7 +1061,7 @@ class ContentProcess {
 			var imgGen = gen;
 			var t:Task<Void> = null;
 			t = Async.launch(_ -> {
-				var bytes = try getAsync(ps, u, "Image", false) catch (_:Dynamic) null;
+				var bytes = try ps.resources.get(u, "Image") catch (_:Dynamic) null;
 				if (t != null) ps.pendingImages.remove(t);
 				if (imgGen != ps.loadGen) return;
 				if (bytes == null) {
@@ -1101,21 +1070,16 @@ class ContentProcess {
 				}
 				var started = helder.engine.ui.box.ImageDecodes.start(bytes, bmp -> {
 					if (imgGen == ps.loadGen) {
-						if (ps.stage == "idle") ps.cache.remove(u);
+						if (ps.stage == "idle") ps.resources.drop(u);
 						done(bmp);
-						if (bmp != null) {
-							@:privateAccess {
-								ps.page.laidWidth = Math.NaN;
-								ps.page.stale = true;
-							}
-						}
+						if (bmp != null) Mount.relayout(ps.page);
 						dispatchImageEvent(ps, u, bmp != null ? "load" : "error");
 						ps.dirty = true;
 						wake();
 					}
 				});
 				if (started == null) {
-					if (imgGen == ps.loadGen && ps.stage == "idle") ps.cache.remove(u);
+					if (imgGen == ps.loadGen && ps.stage == "idle") ps.resources.drop(u);
 					done(null);
 				}
 			});
@@ -1123,37 +1087,24 @@ class ContentProcess {
 			return holder;
 		};
 		o.font = (u:String) -> {
-			if (isSkippedFontUrl(u)) return null;
-			if (ps.has(u)) return ps.cache.get(u);
+			if (FontUrl.skipped(u)) return null;
+			if (ps.resources.has(u)) return ps.resources.peek(u);
 			var preferred = ps.fontFallbackOf.get(u);
-			if (preferred != null && !(ps.has(preferred) && ps.cache.get(preferred) == null)) {
+			if (preferred != null && !(ps.resources.has(preferred) && ps.resources.peek(preferred) == null)) {
 				return null;
 			}
 			if (ps.queuedFonts.exists(u)) return null;
 			return getCachedOrAsync(ps, u, "Font", gen);
 		};
 
-		var doc = ps.page.document;
 		var parsed:Null<helder.engine.dom.Document> = helder.engine.dom.Dom.parse(html);
 		html = "";
 		if (gen != ps.loadGen) return;
-		@:privateAccess doc.mode = parsed.mode;
-		@:privateAccess doc.url = url;
+		Mount.swap(ps.page, parsed, url);
 		seedCookies(ps);
-		// (the last document's layout, styles, images and scroll offsets let go before the new one is in: its
-		// replacement not followed as a change of the old)
-		@:privateAccess ps.page.view.navigated();
-		doc.documentElement.replaceWith(doc.adoptNode(parsed.documentElement));
-		@:privateAccess {
-			ps.page.laidWidth = Math.NaN;
-			ps.page.laidHeight = Math.NaN;
-			ps.page.stale = true;
-			ps.page.pending = null;
-		}
 		var title = parsed.title;
 		parsed = null;
 		ps.currentTitle = title != null && title != "" ? title : (pageUrl == "about:blank" ? "New Tab" : pageUrl);
-		ps.page.scrollTo(0, 0);
 		ps.hasDocument = true;
 		ps.dirty = true;
 
@@ -1177,23 +1128,18 @@ class ContentProcess {
 			ps.pendingImages.remove(scriptPrefetchTask);
 			if (gen != ps.loadGen) return;
 		}
-		if (pageUrl != "about:blank" && fontUrls.length > 0) {
+		if (pageUrl != "about:blank" && preload.fonts.length > 0) {
 			var fontGen = gen;
 			var ft:Task<Void> = null;
 			ft = Async.launch(_ -> {
 				try {
-					prefetchBatchAsync(ps, fontUrls, "Font", fontGen, nocache);
+					prefetchBatchAsync(ps, preload.fonts, "Font", fontGen, nocache);
 					if (fontGen == ps.loadGen) {
 						ps.queuedFonts.clear();
 						if (ps.stage == "scripts") {
 							ps.pendingFontRecascade = true;
 						} else {
-							@:privateAccess {
-								ps.page.view.reloadFonts();
-								ps.page.laidWidth = Math.NaN;
-								ps.page.laidHeight = Math.NaN;
-								ps.page.stale = true;
-							}
+							Mount.fonts(ps.page);
 							ps.dirty = true;
 							wake();
 						}
@@ -1237,9 +1183,10 @@ class ContentProcess {
 		var newTitle = ps.page.document.title;
 		if (newTitle != null && newTitle != "") ps.currentTitle = newTitle;
 		ps.loadMs = Math.round((haxe.Timer.stamp() - t0) * 1000);
-		ps.resources = [for (k => v in ps.cache) if (v != null) k].length;
-		ps.missing = [for (k => v in ps.cache) if (v == null) k].length;
-		ps.previous.clear();
+		var count = ps.resources.count();
+		ps.found = count.there;
+		ps.missing = count.missing;
+		ps.resources.settle();
 		// NetworkService already caches resources in the browser process; drop raw
 		// HTML/image/JS bytes from the content process after load to cut RAM usage
 		// (keep .js only while background dynamic import() / module prefetch tasks are active).
@@ -1247,12 +1194,7 @@ class ContentProcess {
 		ps.stage = "idle";
 		if (ps.pendingFontRecascade) {
 			ps.pendingFontRecascade = false;
-			@:privateAccess {
-				ps.page.view.reloadFonts();
-				ps.page.laidWidth = Math.NaN;
-				ps.page.laidHeight = Math.NaN;
-				ps.page.stale = true;
-			}
+			Mount.fonts(ps.page);
 			ps.dirty = true;
 		}
 		if (ps.visible && (ps.dirty || ps.page.needsFrame || ps.page.mutated())) {
@@ -1264,99 +1206,22 @@ class ContentProcess {
 
 	// Parallel stylesheet + @import wave fetcher; starts script/modulepreload downloads immediately
 	// in parallel with CSS waves so they overlap with stylesheets, DOM parsing, and FCP.
-	@:coroutine function prefetchCriticalAsync(ps:PageSlot, html:String, base:String, gen:Int, nocache:Bool, scriptUrls:Array<String>, fontUrls:Array<String>):Null<Task<Void>> {
-		var seenSheets = new Map<String, Bool>();
-		var seenScripts = new Map<String, Bool>();
-		var seenModules = new Map<String, Bool>();
-		var moduleSeedUrls:Array<String> = [];
-		var seenFonts = new Map<String, Bool>();
-		var wave:Array<String> = [];
-
-		// Linear scan over HTML for <link ...>, <script ... src=...>, and inline <style> blocks
-		// (avoids expensive EReg.map backtracking and full-string StringBuf copies).
-		var hlen = html.length;
-		var pos = 0;
-		while (pos < hlen) {
-			var lt = html.indexOf("<", pos);
-			if (lt < 0 || lt + 5 >= hlen) break;
-			var c1 = html.fastCodeAt(lt + 1);
-			if (c1 >= 65 && c1 <= 90) c1 += 32;
-			if (c1 == "l".code && startsWithAsciiCI(html, lt + 1, "link") && isTagBoundary(html, lt + 5)) {
-				var gt = html.indexOf(">", lt + 5);
-				if (gt < 0) break;
-				var hrefVal = extractAttrCI(html, lt + 5, gt, "href");
-				if (hrefVal != null && hrefVal.length > 0) {
-					var u = CssUrl.resolve(base, StringTools.htmlUnescape(hrefVal));
-					if (!u.startsWith("data:")) {
-						var relVal = extractAttrCI(html, lt + 5, gt, "rel");
-						if (relVal != null) {
-							if (indexOfAsciiCI(relVal, "stylesheet", 0) >= 0) {
-								if (!seenSheets.exists(u)) {
-									seenSheets.set(u, true);
-									wave.push(u);
-								}
-							} else if (ps.jsEnabled && indexOfAsciiCI(relVal, "modulepreload", 0) >= 0) {
-								if (!seenScripts.exists(u)) {
-									seenScripts.set(u, true);
-									scriptUrls.push(u);
-								}
-								if (!seenModules.exists(u)) {
-									seenModules.set(u, true);
-									moduleSeedUrls.push(u);
-								}
-							}
-						}
-					}
-				}
-				pos = gt + 1;
-			} else if (ps.jsEnabled && c1 == "s".code && startsWithAsciiCI(html, lt + 1, "script") && isTagBoundary(html, lt + 7)) {
-				var gt = html.indexOf(">", lt + 7);
-				if (gt < 0) break;
-				var srcVal = extractAttrCI(html, lt + 7, gt, "src");
-				if (srcVal != null && srcVal.length > 0) {
-					var u = CssUrl.resolve(base, StringTools.htmlUnescape(srcVal));
-					if (!u.startsWith("data:")) {
-						if (!seenScripts.exists(u)) {
-							seenScripts.set(u, true);
-							scriptUrls.push(u);
-						}
-						var typeVal = extractAttrCI(html, lt + 7, gt, "type");
-						if (typeVal != null && typeVal.trim().toLowerCase() == "module" && !seenModules.exists(u)) {
-							seenModules.set(u, true);
-							moduleSeedUrls.push(u);
-						}
-					}
-				}
-				pos = gt + 1;
-			} else if (c1 == "s".code && startsWithAsciiCI(html, lt + 1, "style") && isTagBoundary(html, lt + 6)) {
-				var gt = html.indexOf(">", lt + 6);
-				if (gt < 0) break;
-				var close = indexOfAsciiCI(html, "</style>", gt + 1);
-				if (close < 0) break;
-				if (close > gt + 1) {
-					var inlineCss = html.substr(gt + 1, close - (gt + 1));
-					extractFontFaceUrls(inlineCss, base, seenFonts, fontUrls, ps.fontFallbackOf);
-				}
-				pos = close + 8;
-			} else {
-				pos = lt + 1;
-			}
-		}
+	@:coroutine function prefetchCriticalAsync(ps:PageSlot, html:String, base:String, gen:Int, nocache:Bool, preload:Preload):Null<Task<Void>> {
+		preload.html(html, base, ps.jsEnabled);
 
 		var scriptPrefetchTask:Null<Task<Void>> = null;
-		if (ps.jsEnabled && scriptUrls.length > 0) {
-			var seedUrls = scriptUrls.copy();
+		if (preload.scripts.length > 0) {
 			scriptPrefetchTask = Async.launch(_ -> {
 				try {
-					prefetchBatchAsync(ps, seedUrls, "Script", gen, nocache);
+					prefetchBatchAsync(ps, preload.scripts, "Script", gen, nocache);
 					// Kick off background transitive ES module prefetching right after wave 0
 					// (only for actual ES module / modulepreload URLs, never classic scripts).
 					#if helder.eval
-					if (gen == ps.loadGen && moduleSeedUrls.length > 0) {
+					if (gen == ps.loadGen && preload.modules.length > 0) {
 						ps.pendingModules++;
 						var bgTask:Task<Void> = null;
 						bgTask = Async.launch(_ -> {
-							try prefetchModuleUrlsAsync(ps, moduleSeedUrls, gen) catch (_:Dynamic) {}
+							try prefetchModulesAsync(ps, new ModuleGraph(preload.modules), gen) catch (_:Dynamic) {}
 							if (bgTask != null) ps.pendingImages.remove(bgTask);
 							if (gen == ps.loadGen) {
 								if (ps.pendingModules > 0) ps.pendingModules--;
@@ -1375,11 +1240,16 @@ class ContentProcess {
 		// and pre-parse each sheet as soon as it arrives while slower sheets are still in flight.
 		var totalSheets = 0;
 		for (_ in 0...4) {
-			if (wave.length == 0 || totalSheets >= 64 || gen != ps.loadGen) break;
-			var batch = wave.length > 64 ? wave.splice(0, 64) : wave.splice(0, wave.length);
+			if (totalSheets >= 64 || gen != ps.loadGen) break;
+			var batch = preload.sheets(64);
+			if (batch.length == 0) break;
+			if (totalSheets > 0) {
+				yieldToUi();
+				if (gen != ps.loadGen) break;
+			}
 			totalSheets += batch.length;
 			var results = Async.all([for (u in batch) Async.launch(_ -> {
-				var css = textAsync(ps, u, "Stylesheet", nocache);
+				var css = ps.resources.text(u, "Stylesheet", nocache);
 				if (css != null && gen == ps.loadGen) {
 					helder.engine.css.CssSheet.prewarmUrl(u, css);
 				}
@@ -1387,243 +1257,9 @@ class ContentProcess {
 			})]);
 			if (gen != ps.loadGen) return scriptPrefetchTask;
 
-			for (i in 0...batch.length) {
-				var u = batch[i];
-				var css = results[i];
-				if (css == null) continue;
-				scanCssImports(css, u, seenSheets, wave);
-				extractFontFaceUrls(css, u, seenFonts, fontUrls, ps.fontFallbackOf);
-			}
-			if (wave.length > 0) yieldToUi();
+			for (i => u in batch) if (results[i] != null) preload.css(results[i], u);
 		}
 		return scriptPrefetchTask;
-	}
-
-	static inline function isAsciiSpace(c:Int):Bool {
-		return c == 32 || c == 9 || c == 10 || c == 13 || c == 12;
-	}
-
-	static inline function isIdentChar(c:Int):Bool {
-		return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 36;
-	}
-
-	static inline function isTagBoundary(s:String, idx:Int):Bool {
-		if (idx >= s.length) return true;
-		var c = s.fastCodeAt(idx);
-		return isAsciiSpace(c) || c == ">".code || c == "/".code;
-	}
-
-	static function startsWithAsciiCI(s:String, pos:Int, lowerNeedle:String):Bool {
-		var m = lowerNeedle.length;
-		if (pos + m > s.length) return false;
-		for (i in 0...m) {
-			var c = s.fastCodeAt(pos + i);
-			if (c >= 65 && c <= 90) c += 32;
-			if (c != lowerNeedle.fastCodeAt(i)) return false;
-		}
-		return true;
-	}
-
-	static function indexOfAsciiCI(s:String, lowerNeedle:String, start:Int):Int {
-		var n = s.length, m = lowerNeedle.length;
-		if (m == 0) return start;
-		if (start + m > n) return -1;
-		var firstLower = lowerNeedle.fastCodeAt(0);
-		var firstUpper = (firstLower >= 97 && firstLower <= 122) ? firstLower - 32 : firstLower;
-		var limit = n - m;
-		var i = start;
-		while (i <= limit) {
-			var c = s.fastCodeAt(i);
-			if (c == firstLower || c == firstUpper) {
-				var ok = true;
-				for (j in 1...m) {
-					var d = s.fastCodeAt(i + j);
-					if (d >= 65 && d <= 90) d += 32;
-					if (d != lowerNeedle.fastCodeAt(j)) { ok = false; break; }
-				}
-				if (ok) return i;
-			}
-			i++;
-		}
-		return -1;
-	}
-
-	static function extractAttrCI(html:String, start:Int, end:Int, lowerName:String):Null<String> {
-		var m = lowerName.length;
-		var i = start;
-		while (i + m < end) {
-			while (i < end && isAsciiSpace(html.fastCodeAt(i))) i++;
-			if (i >= end) break;
-			var nameStart = i;
-			while (i < end) {
-				var c = html.fastCodeAt(i);
-				if (isAsciiSpace(c) || c == "=".code || c == "/".code || c == ">".code) break;
-				i++;
-			}
-			var nameLen = i - nameStart;
-			while (i < end && isAsciiSpace(html.fastCodeAt(i))) i++;
-			var hasEq = (i < end && html.fastCodeAt(i) == "=".code);
-			var valStart = -1;
-			var valEnd = -1;
-			if (hasEq) {
-				i++;
-				while (i < end && isAsciiSpace(html.fastCodeAt(i))) i++;
-				if (i < end) {
-					var q = html.fastCodeAt(i);
-					if (q == 34 || q == 39) {
-						i++;
-						valStart = i;
-						while (i < end && html.fastCodeAt(i) != q) i++;
-						valEnd = i;
-						if (i < end) i++;
-					} else {
-						valStart = i;
-						while (i < end && !isAsciiSpace(html.fastCodeAt(i)) && html.fastCodeAt(i) != ">".code) i++;
-						valEnd = i;
-					}
-				}
-			}
-			if (nameLen == m && valStart >= 0 && startsWithAsciiCI(html, nameStart, lowerName)) {
-				return html.substr(valStart, valEnd - valStart);
-			}
-		}
-		return null;
-	}
-
-	static function scanCssImports(css:String, baseUrl:String, seenSheets:Map<String, Bool>, wave:Array<String>):Void {
-		var n = css.length;
-		var pos = 0;
-		while (pos < n) {
-			var idx = indexOfAsciiCI(css, "@import", pos);
-			if (idx < 0) break;
-			var i = idx + 7;
-			if (i >= n || !isAsciiSpace(css.fastCodeAt(i))) { pos = i; continue; }
-			while (i < n && isAsciiSpace(css.fastCodeAt(i))) i++;
-			if (startsWithAsciiCI(css, i, "url(")) {
-				i += 4;
-				while (i < n && isAsciiSpace(css.fastCodeAt(i))) i++;
-			}
-			var q = 0;
-			if (i < n && (css.fastCodeAt(i) == 34 || css.fastCodeAt(i) == 39)) {
-				q = css.fastCodeAt(i);
-				i++;
-			}
-			var start = i;
-			while (i < n) {
-				var c = css.fastCodeAt(i);
-				if (q != 0 ? c == q : (c == ")".code || c == ";".code || isAsciiSpace(c) || c == 34 || c == 39)) break;
-				i++;
-			}
-			if (i > start) {
-				var sub = CssUrl.resolve(baseUrl, css.substr(start, i - start));
-				if (!seenSheets.exists(sub) && !sub.startsWith("data:")) {
-					seenSheets.set(sub, true);
-					wave.push(sub);
-				}
-			}
-			pos = i + 1;
-		}
-	}
-
-	static function stripCssComments(css:String):String {
-		var start = css.indexOf("/*");
-		if (start < 0) return css;
-		var out = new StringBuf();
-		var pos = 0;
-		while (start >= 0) {
-			out.addSub(css, pos, start - pos);
-			var end = css.indexOf("*/", start + 2);
-			if (end < 0) {
-				pos = css.length;
-				break;
-			}
-			pos = end + 2;
-			start = css.indexOf("/*", pos);
-		}
-		if (pos < css.length) out.addSub(css, pos, css.length - pos);
-		return out.toString();
-	}
-
-	static function isSkippedFontUrl(url:String):Bool {
-		var low = url.trim().toLowerCase();
-		if (low.indexOf("#iefix") >= 0) return true;
-		var h = low.indexOf("#");
-		if (h >= 0) low = low.substr(0, h);
-		var q = low.indexOf("?");
-		if (q >= 0) low = low.substr(0, q);
-		return low.endsWith(".eot") || low.endsWith(".svg") || low.endsWith(".svgz");
-	}
-
-	static function fontFormatPriority(rawUrl:String):Int {
-		var low = rawUrl.trim().toLowerCase();
-		if (low == "" || low.startsWith("data:") || low.startsWith("blob:")) return 0;
-		if (low.indexOf("#iefix") >= 0) return 0;
-		var h = low.indexOf("#");
-		if (h >= 0) low = low.substr(0, h);
-		var q = low.indexOf("?");
-		if (q >= 0) low = low.substr(0, q);
-		if (low.endsWith(".eot") || low.endsWith(".svg") || low.endsWith(".svgz")) return 0;
-		if (low.endsWith(".woff2")) return 4;
-		if (low.endsWith(".woff")) return 3;
-		if (low.endsWith(".ttf")) return 2;
-		if (low.endsWith(".otf")) return 1;
-		return 0;
-	}
-
-	// Parse @font-face blocks and pick ONLY the single best font URL per block
-	// (.woff2 > .woff > .ttf > .otf, skipping .eot / #iefix / .svg), deduplicated.
-	static function extractFontFaceUrls(
-		css:String,
-		baseUrl:String,
-		seenFonts:Map<String, Bool>,
-		fontUrls:Array<String>,
-		fontFallbackOf:Map<String, String>
-	):Void {
-		if (indexOfAsciiCI(css, "@font-face", 0) < 0) return;
-		var cleaned = stripCssComments(css);
-		var ffRe = ~/@font-face\s*\{([^}]*)\}/gi;
-		var urlRe = ~/url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s'"]+))\s*\)/gi;
-		var pos = 0;
-		while (ffRe.matchSub(cleaned, pos)) {
-			var block = ffRe.matched(1);
-			var p = ffRe.matchedPos();
-			pos = p.pos + p.len;
-			if (block == null || block == "") continue;
-
-			var bestUrl:Null<String> = null;
-			var bestPrio = 0;
-			var blockUrls:Array<String> = [];
-			var upos = 0;
-			while (urlRe.matchSub(block, upos)) {
-				var up = urlRe.matchedPos();
-				upos = up.pos + up.len;
-				var raw = urlRe.matched(1);
-				if (raw == null || raw == "") raw = urlRe.matched(2);
-				if (raw == null || raw == "") raw = urlRe.matched(3);
-				if (raw == null) continue;
-				var prio = fontFormatPriority(raw);
-				if (prio == 0) continue;
-				var resolved = CssUrl.resolve(baseUrl, raw.trim());
-				blockUrls.push(resolved);
-				if (prio > bestPrio) {
-					bestPrio = prio;
-					bestUrl = resolved;
-				}
-			}
-
-			if (bestUrl != null) {
-				fontFallbackOf.remove(bestUrl);
-				if (!seenFonts.exists(bestUrl)) {
-					seenFonts.set(bestUrl, true);
-					fontUrls.push(bestUrl);
-				}
-				for (other in blockUrls) {
-					if (other != bestUrl && !seenFonts.exists(other) && !fontFallbackOf.exists(other)) {
-						fontFallbackOf.set(other, bestUrl);
-					}
-				}
-			}
-		}
 	}
 
 	@:coroutine function yieldToUi():Void {
@@ -1635,8 +1271,7 @@ class ContentProcess {
 		var seen = new Map<String, Bool>();
 		var todo:Array<String> = [];
 		for (u in urls) {
-			var low = u.toLowerCase();
-			if ((nocache || !ps.has(u)) && !seen.exists(u) && !low.startsWith("data:") && !low.startsWith("blob:")) {
+			if ((nocache || !ps.resources.has(u)) && !seen.exists(u) && !Resources.inlined(u)) {
 				seen.set(u, true);
 				todo.push(u);
 			}
@@ -1644,7 +1279,7 @@ class ContentProcess {
 		while (todo.length > 0) {
 			if (gen != ps.loadGen) return;
 			var batch = todo.splice(0, 64);
-			Async.all([for (u in batch) Async.launch(_ -> getAsync(ps, u, kind, nocache))]);
+			Async.all([for (u in batch) Async.launch(_ -> ps.resources.get(u, kind, nocache))]);
 			if (gen != ps.loadGen) return;
 			if (todo.length > 0) yieldToUi();
 		}
@@ -1653,157 +1288,52 @@ class ContentProcess {
 	// ---- JS execution (#if helder.eval) ----
 
 	#if helder.eval
-	function resetJsPageState():Void {
-		if (!jsBooted) return;
-		@:privateAccess {
-			for (id => cancel in helder.js.Promises.hostTimers) {
-				try cancel() catch (_:Dynamic) {}
-			}
-			helder.js.Promises.hostTimers.clear();
-			helder.js.Promises.timers = [];
-			helder.js.Promises.immediates = [];
-		}
-		helder.js.eval.Run.resetLexicals();
-		helder.js.eval.Modules.reset();
-		@:privateAccess {
-			var reg = helder.js.dom.CustomElements.globalRegistry;
-			if (reg != null) {
-				reg.byName.clear();
-				reg.byCtor.clear();
-				reg.waiting.clear();
-			}
-		}
-		if (initialGlobals != null) {
-			var g = helder.js.dom.Dom.global;
-			if (g != null) {
-				var keys = helder.js.Objects.ownPropertyKeys(g);
-				for (k in keys) {
-					if (!initialGlobals.exists(k)) {
-						try g.removeOwn(k) catch (_:Dynamic) {}
-					}
-				}
-			}
-		}
+	function ensureJsBooted():Void {
+		Realm.boot(0, () -> {
+			Realm.cookies((doc, cookie) -> {
+				if (activeJsPage != null && activeJsPage.page.document == doc) emit(Protocol.evtCookieSet(activeJsPage.id, activeJsPage.currentUrl, cookie));
+			});
+			Realm.imports(importLater);
+		});
 	}
 
-	function ensureJsBooted():Void {
-		if (jsBooted) return;
-		jsBooted = true;
-		helder.js.Builtins.freezeBuiltins = false;
-		helder.js.Seed.libInit();
-		helder.js.Builtins.unfreeze();
-			helder.js.Interop.hostLoop();
-			helder.js.Groups.installEvery();
-			helder.js.dom.Bind.attr(
-				helder.js.dom.Bind.proto("Document"),
-				"cookie",
-				t -> @:privateAccess helder.js.dom.Cookies.read(helder.js.dom.Bind.self(t, helder.engine.dom.Document)),
-				(t, v) -> {
-					var doc = helder.js.dom.Bind.self(t, helder.engine.dom.Document);
-					var raw = helder.js.dom.Bind.str(v);
-					@:privateAccess helder.js.dom.Cookies.write(doc, raw);
-					if (activeJsPage != null && activeJsPage.page.document == doc) {
-						emit(Protocol.evtCookieSet(activeJsPage.id, activeJsPage.currentUrl, raw));
-					}
-				}
-			);
-			helder.js.eval.Eval.install();
-			helder.js.eval.Modules.install();
-			helder.js.eval.Modules.defaultReferrer = () -> helder.js.dom.Dom.document != null ? helder.js.dom.Dom.document.url : null;
-			// Non-blocking async dynamic import(): fetches uncached modules + their static deps
-			// in parallel on the event loop instead of stalling JS execution on serial textSync().
-			helder.js.eval.Run.dynamicImport = (spec, referrer) -> {
-				var ps = activeJsPage;
-				var p = new helder.js.Promises.JsPromise(helder.js.Promises.PromiseProto);
-				try {
-					var M = helder.js.eval.Modules;
-					var base = (referrer != null && referrer != "" && referrer != "<anonymous>") ? referrer : (M.defaultReferrer != null ? M.defaultReferrer() : null);
-					var url = M.resolve(helder.js.Seed.text(spec), base);
-					if (ps == null || @:privateAccess M.registry.exists(url)) {
-						var m = M.load(url);
-						M.link(m);
-						var ev = M.evaluate(m);
-						var ns = M.namespace(m);
-						if (ev == null) {
-							helder.js.Promises.resolve(p, ns);
-						} else {
-							helder.js.Lib.callNamed(ev, "then", [
-								helder.js.Builtins.nativeFunction("", 1, (_, _, _) -> {
-									helder.js.Promises.resolve(p, ns);
-									return helder.js.Lib.undef();
-								}),
-								helder.js.Builtins.nativeFunction("", 1, (_, a, _) -> {
-									helder.js.Promises.reject(p, a.length > 0 ? a[0] : helder.js.Lib.undef());
-									return helder.js.Lib.undef();
-								})
-							]);
-						}
-						return p;
-					}
-					var impGen = ps.loadGen;
-					ps.pendingModules++;
-					var impTask:Task<Void> = null;
-					impTask = Async.launch(_ -> {
-						try {
-							if (!ps.has(url)) textAsync(ps, url, "Script", false);
-							if (impGen != ps.loadGen) return;
-							prefetchModuleUrlsAsync(ps, [url], impGen);
-							if (impGen != ps.loadGen) return;
-							var m = M.load(url);
-							M.link(m);
-							var ev = M.evaluate(m);
-							var ns = M.namespace(m);
-							if (ev == null) {
-								helder.js.Promises.resolve(p, ns);
-							} else {
-								helder.js.Lib.callNamed(ev, "then", [
-									helder.js.Builtins.nativeFunction("", 1, (_, _, _) -> {
-										helder.js.Promises.resolve(p, ns);
-										return helder.js.Lib.undef();
-									}),
-									helder.js.Builtins.nativeFunction("", 1, (_, a, _) -> {
-										helder.js.Promises.reject(p, a.length > 0 ? a[0] : helder.js.Lib.undef());
-										return helder.js.Lib.undef();
-									})
-								]);
-							}
-							ps.dirty = true;
-							wake();
-						} catch (e:Dynamic) {
-							helder.js.Promises.reject(p, e);
-						}
-						if (impTask != null) ps.pendingImages.remove(impTask);
-						if (impGen == ps.loadGen) {
-							if (ps.pendingModules > 0) ps.pendingModules--;
-							if (ps.pendingModules == 0 && ps.stage == "idle") pruneCache(ps);
-						}
-					});
-					ps.pendingImages.push(impTask);
-				} catch (e:Dynamic) {
-					helder.js.Promises.reject(p, e);
-				}
-				return p;
-			};
-			@:privateAccess helder.engine.dom.Document.pending = null;
-			initialGlobals = new Map();
-			var g = helder.js.dom.Dom.global;
-			if (g != null) {
-				for (k in helder.js.Objects.ownPropertyKeys(g)) initialGlobals.set(k, true);
+	// A dynamic import()'s module and its static deps fetched in parallel on the event loop
+	function importLater(url:String, run:Void->Void, fail:Dynamic->Void):Bool {
+		var ps = activeJsPage;
+		if (ps == null) return false;
+		var gen = ps.loadGen;
+		ps.pendingModules++;
+		var task:Task<Void> = null;
+		task = Async.launch(_ -> {
+			try {
+				prefetchModulesAsync(ps, new ModuleGraph([url]), gen);
+				if (gen != ps.loadGen) return;
+				run();
+				ps.dirty = true;
+				wake();
+			} catch (e:Dynamic) {
+				fail(e);
 			}
+			if (task != null) ps.pendingImages.remove(task);
+			if (gen == ps.loadGen) {
+				if (ps.pendingModules > 0) ps.pendingModules--;
+				if (ps.pendingModules == 0 && ps.stage == "idle") pruneCache(ps);
+			}
+		});
+		ps.pendingImages.push(task);
+		return true;
 	}
 
 	@:coroutine function scriptsAsync(ps:PageSlot, base:String, gen:Int):Void {
 		ps.scriptsRun = 0;
 		ps.scriptErrors = 0;
 		ensureJsBooted();
-		helder.js.eval.Modules.fetch = u -> try textSync(ps, u, "Script") catch (_:Dynamic) null;
+		helder.js.eval.Modules.fetch = u -> ps.resources.sync(u, "Script");
 		activeJsPage = ps;
 		var doc = ps.page.document;
 		helder.js.dom.Dom.adopt(doc);
 
-		var els = [];
-		@:privateAccess helder.js.eval.Scripts.walk(doc, els);
-		for (el in els) @:privateAccess helder.js.eval.Scripts.handlers(doc, el);
+		var els = Realm.elements(doc);
 		var deferred:Array<Element> = [];
 		var modules:Array<Element> = [];
 
@@ -1811,7 +1341,7 @@ class ContentProcess {
 			if (gen != ps.loadGen) return;
 			var src = el.getAttribute("src");
 			var url = src == null ? base + "#inline" : @:privateAccess helder.js.eval.Scripts.resolve(src, base);
-			var code = src == null ? el.textContent ?? "" : (try textAsync(ps, url, "Script", false) catch (_:Dynamic) null);
+			var code = src == null ? el.textContent ?? "" : (try ps.resources.text(url, "Script") catch (_:Dynamic) null);
 			if (gen != ps.loadGen) return;
 			if (code == null || code.trim() == "") return;
 			ps.scriptsRun++;
@@ -1822,7 +1352,7 @@ class ContentProcess {
 			try helder.js.eval.Eval.script(code, url) catch (e:Dynamic) {
 				ps.scriptErrors++;
 				helder.js.dom.Dom.report(e);
-				emit(Protocol.evtErr(ps.id, 'script($url): ${formatError(e)}'));
+				emit(Protocol.evtErr(ps.id, 'script($url): ${Realm.describe(e)}'));
 			}
 			helder.js.dom.Dom.currentScript = was;
 			ps.activeScript = "";
@@ -1833,20 +1363,16 @@ class ContentProcess {
 		for (el in els) {
 			if (gen != ps.loadGen) return;
 			if (el.localName != "script") continue;
-			var type = (el.getAttribute("type") ?? "").trim().toLowerCase();
-			if (type == "importmap") {
-				try helder.js.eval.Modules.importMap(el.textContent ?? "", base) catch (e:Dynamic) {
-					ps.scriptErrors++;
-					emit(Protocol.evtErr(ps.id, 'importmap: ${formatError(e)}'));
-				}
-			} else if (type == "module") {
-				modules.push(el);
-			} else if (!@:privateAccess helder.js.eval.Scripts.classic(type) || el.hasAttribute("nomodule")) {
-				continue;
-			} else if (el.getAttribute("src") != null && (el.hasAttribute("defer") || el.hasAttribute("async"))) {
-				deferred.push(el);
-			} else {
-				runEl(el);
+			switch Realm.kind(el) {
+				case null:
+				case ImportMap:
+					try helder.js.eval.Modules.importMap(el.textContent ?? "", base) catch (e:Dynamic) {
+						ps.scriptErrors++;
+						emit(Protocol.evtErr(ps.id, 'importmap: ${Realm.describe(e)}'));
+					}
+				case Module: modules.push(el);
+				case Deferred: deferred.push(el);
+				case Classic: runEl(el);
 			}
 		}
 		for (el in deferred) {
@@ -1854,28 +1380,25 @@ class ContentProcess {
 			runEl(el);
 		}
 		if (modules.length > 0) {
-			prefetchModuleGraphAsync(ps, modules, base, gen);
+			var graph = new ModuleGraph();
+			graph.scripts(modules, base);
+			prefetchModulesAsync(ps, graph, gen);
 			if (gen != ps.loadGen) return;
 		}
-		var n = 0;
-		for (el in modules) {
+		for (i => el in modules) {
 			if (gen != ps.loadGen) return;
-			var src = el.getAttribute("src");
-			var mUrl = src != null ? @:privateAccess helder.js.eval.Scripts.resolve(src, base) : base + "#module" + n++;
+			var mUrl = Realm.moduleUrl(el, base, i);
 			ps.scriptsRun++;
 			ps.activeScript = mUrl;
 			emitState(ps);
 			try {
-				var M = helder.js.eval.Modules;
-				if (src != null && !ps.has(mUrl)) textAsync(ps, mUrl, "Script", false);
+				if (el.hasAttribute("src")) ps.resources.get(mUrl, "Script");
 				if (gen != ps.loadGen) return;
-				var m = src != null ? M.load(mUrl) : M.compile(mUrl, el.textContent ?? "");
-				M.link(m);
-				M.evaluate(m);
+				Realm.module(el, mUrl);
 			} catch (e:Dynamic) {
 				ps.scriptErrors++;
 				helder.js.Inspect.report(e, false);
-				emit(Protocol.evtErr(ps.id, 'module($mUrl): ${formatError(e)}'));
+				emit(Protocol.evtErr(ps.id, 'module($mUrl): ${Realm.describe(e)}'));
 			}
 			ps.activeScript = "";
 			yieldToUi();
@@ -1897,177 +1420,24 @@ class ContentProcess {
 		#end
 	}
 
-	// Parallel static ES module graph prefetcher: discovers import/export specifiers
-	// wave by wave (up to 5 hops, max 160 modules) so Modules.load() hits ps.cache
-	// instead of stalling on serial synchronous network round-trips.
-	@:coroutine function prefetchModuleGraphAsync(ps:PageSlot, modules:Array<Element>, base:String, gen:Int):Void {
-		final MAX_MODULES = 160;
-		final MAX_HOPS = 5;
-		var seen = new Map<String, Bool>();
-		var pendingUrls:Array<String> = [];
-		var nextWave:Array<String> = [];
-		var totalQueued = 0;
-		var specs:Array<String> = [];
-
-		inline function enqueueCode(modUrl:String, code:String):Void {
-			specs.resize(0);
-			extractModuleSpecifiers(code, specs);
-			for (spec in specs) {
-				if (totalQueued >= MAX_MODULES) break;
-				var resolved = try helder.js.eval.Modules.resolve(spec, modUrl) catch (_:Dynamic) null;
-				if (resolved == null || resolved == "") continue;
-				if (!resolved.startsWith("http://") && !resolved.startsWith("https://") && !resolved.startsWith("file://")) continue;
-				if (seen.exists(resolved)) continue;
-				seen.set(resolved, true);
-				if (@:privateAccess helder.js.eval.Modules.registry.exists(resolved)) continue;
-				totalQueued++;
-				if (ps.has(resolved)) {
-					pendingUrls.push(resolved);
-				} else {
-					nextWave.push(resolved);
-				}
+	// A module graph fetched wave by wave, so that Modules.load() finds each
+	// module there and doesn't wait on the network for one at a time
+	@:coroutine function prefetchModulesAsync(ps:PageSlot, graph:ModuleGraph, gen:Int):Void {
+		var hops = 5;
+		while (gen == ps.loadGen) {
+			var wave = graph.next();
+			if (wave.length == 0) return;
+			if (Lambda.exists(wave, u -> !ps.resources.has(u))) {
+				if (hops-- == 0) return;
+				prefetchBatchAsync(ps, wave, "Script", gen, false);
+				Async.yield();
+				if (gen != ps.loadGen) return;
 			}
-		}
-
-		for (el in modules) {
-			if (gen != ps.loadGen) return;
-			var src = el.getAttribute("src");
-			if (src != null) {
-				var mUrl = try @:privateAccess helder.js.eval.Scripts.resolve(src, base) catch (_:Dynamic) CssUrl.resolve(base, src);
-				if (mUrl.startsWith("data:") || seen.exists(mUrl) || totalQueued >= MAX_MODULES) continue;
-				seen.set(mUrl, true);
-				totalQueued++;
-				if (ps.has(mUrl)) {
-					pendingUrls.push(mUrl);
-				} else {
-					nextWave.push(mUrl);
-				}
-			} else {
-				var code = el.textContent ?? "";
-				if (code.trim() != "") enqueueCode(base, code);
-			}
-		}
-
-		for (_ in 0...MAX_HOPS) {
-			if (gen != ps.loadGen) return;
-			var scanIdx = 0;
-			while (scanIdx < pendingUrls.length) {
-				var u = pendingUrls[scanIdx++];
-				var b = ps.cache.get(u);
-				if (b != null) enqueueCode(u, b.toString());
-			}
-			pendingUrls.resize(0);
-
-			if (nextWave.length == 0) break;
-			var wave = nextWave;
-			nextWave = [];
-			prefetchBatchAsync(ps, wave, "Script", gen, false);
-			if (gen != ps.loadGen) return;
-			yieldToUi();
-			if (gen != ps.loadGen) return;
-
 			for (u in wave) {
-				if (ps.cache.get(u) != null) pendingUrls.push(u);
+				var b = ps.resources.peek(u);
+				if (b != null) graph.scan(b.toString(), u);
 			}
 		}
-	}
-
-	#if helder.eval
-	// Background transitive static module prefetcher seeded from <script type="module" src>/<link rel="modulepreload"> URLs.
-	@:coroutine function prefetchModuleUrlsAsync(ps:PageSlot, seedUrls:Array<String>, gen:Int):Void {
-		final MAX_MODULES = 160;
-		final MAX_HOPS = 4;
-		var seen = new Map<String, Bool>();
-		var pendingUrls:Array<String> = [];
-		var nextWave:Array<String> = [];
-		var totalQueued = 0;
-		for (u in seedUrls) {
-			if (seen.exists(u) || totalQueued >= MAX_MODULES) continue;
-			seen.set(u, true);
-			totalQueued++;
-			if (ps.has(u) && ps.cache.get(u) != null) pendingUrls.push(u);
-		}
-		var specs:Array<String> = [];
-		for (_ in 0...MAX_HOPS) {
-			if (gen != ps.loadGen) return;
-			var scanIdx = 0;
-			while (scanIdx < pendingUrls.length) {
-				var u = pendingUrls[scanIdx++];
-				var b = ps.cache.get(u);
-				if (b == null) continue;
-				specs.resize(0);
-				extractModuleSpecifiers(b.toString(), specs);
-				for (spec in specs) {
-					if (totalQueued >= MAX_MODULES) break;
-					var resolved = try helder.js.eval.Modules.resolve(spec, u) catch (_:Dynamic) null;
-					if (resolved == null || resolved == "") continue;
-					if (!resolved.startsWith("http://") && !resolved.startsWith("https://") && !resolved.startsWith("file://")) continue;
-					if (seen.exists(resolved)) continue;
-					seen.set(resolved, true);
-					if (@:privateAccess helder.js.eval.Modules.registry.exists(resolved)) continue;
-					totalQueued++;
-					if (ps.has(resolved)) {
-						if (ps.cache.get(resolved) != null) pendingUrls.push(resolved);
-					} else {
-						nextWave.push(resolved);
-					}
-				}
-			}
-			pendingUrls.resize(0);
-			if (nextWave.length == 0) break;
-			var wave = nextWave;
-			nextWave = [];
-			var wi = 0;
-			while (wi < wave.length) {
-				if (gen != ps.loadGen) return;
-				var endIdx = wi + 64;
-				if (endIdx > wave.length) endIdx = wave.length;
-				var batch = wave.slice(wi, endIdx);
-				wi = endIdx;
-				var fetched = Async.all([for (u in batch) Async.launch(_ -> getAsync(ps, u, "Script", false))]);
-				if (gen != ps.loadGen) return;
-				for (k in 0...batch.length) {
-					if (fetched[k] != null) pendingUrls.push(batch[k]);
-				}
-			}
-		}
-	}
-	#end
-
-	static function scanModuleKeyword(code:String, kw:String, out:Array<String>):Void {
-		var n = code.length;
-		var kwLen = kw.length;
-		var pos = 0;
-		while (pos < n) {
-			var idx = code.indexOf(kw, pos);
-			if (idx < 0) break;
-			pos = idx + kwLen;
-			if (idx > 0 && isIdentChar(code.fastCodeAt(idx - 1))) continue;
-			var i = pos;
-			while (i < n && isAsciiSpace(code.fastCodeAt(i))) i++;
-			if (i >= n) break;
-			var q = code.fastCodeAt(i);
-			if (q != 34 && q != 39) continue;
-			i++;
-			var start = i;
-			var ok = false;
-			while (i < n) {
-				var c = code.fastCodeAt(i);
-				if (c == q) { ok = true; break; }
-				if (c == 92 || c == 10 || c == 13) break;
-				i++;
-			}
-			if (ok && i > start) {
-				out.push(code.substr(start, i - start));
-				pos = i + 1;
-			}
-		}
-	}
-
-	static function extractModuleSpecifiers(code:String, out:Array<String>):Void {
-		// Static `import ... from "..."`, `export ... from "..."`, and side-effect `import "..."`
-		scanModuleKeyword(code, "from", out);
-		scanModuleKeyword(code, "import", out);
 	}
 	#end
 
@@ -2165,49 +1535,6 @@ class ContentProcess {
 		Async.resumeLater(cont, reply, null);
 	}
 
-	@:coroutine function textAsync(ps:PageSlot, url:String, kind:String, nocache:Bool):Null<String> {
-		var b = getAsync(ps, url, kind, nocache);
-		return b == null ? null : b.toString();
-	}
-
-	@:coroutine function getAsync(ps:PageSlot, url:String, kind:String, nocache:Bool):Null<Bytes> {
-		var low = url.toLowerCase();
-		if (low.startsWith("data:") || low.startsWith("blob:")) return null;
-		if (!nocache) {
-			if (ps.has(url)) return ps.cache.get(url);
-			var waiters = ps.inflightWaiters.get(url);
-			if (waiters != null) {
-				return Async.suspendCancellable(cont -> {
-					waiters.push(cont);
-					return _ -> waiters.remove(cont);
-				});
-			}
-			ps.inflightWaiters.set(url, []);
-		}
-		var timeoutSecs = kind == "Document" ? 15.0 : 10.0;
-		var b:Null<Bytes> = null;
-		try {
-			b = fetchWithTimeout(ps.id, url, kind, nocache, timeoutSecs);
-		} catch (e:CancellationException) {
-			if (!nocache) finishInflight(ps, url, null);
-			throw e;
-		} catch (_:Dynamic) {
-			b = null;
-		}
-		ps.cache.set(url, b);
-		if (!nocache) finishInflight(ps, url, b);
-		return b;
-	}
-
-	function finishInflight(ps:PageSlot, url:String, b:Null<Bytes>):Void {
-		var waiters = ps.inflightWaiters.get(url);
-		if (waiters == null) return;
-		ps.inflightWaiters.remove(url);
-		for (w in waiters) {
-			Async.resumeLater(w, b, null);
-		}
-	}
-
 	// Non-blocking cache lookup used by layout/paint callbacks (o.load / o.font):
 	// never nests Async.run() during renderPage(), avoiding multi-second stalls.
 	function textCachedOrAsync(ps:PageSlot, url:String, kind:String, gen:Int):Null<String> {
@@ -2216,33 +1543,24 @@ class ContentProcess {
 	}
 
 	function getCachedOrAsync(ps:PageSlot, url:String, kind:String, gen:Int):Null<Bytes> {
-		var low = url.toLowerCase();
-		if (low.startsWith("data:") || low.startsWith("blob:")) return null;
-		if (ps.has(url)) return ps.cache.get(url);
-		if (ps.inflight.exists(url) || ps.inflightWaiters.exists(url)) return null;
+		if (Resources.inlined(url)) return null;
+		if (ps.resources.has(url)) return ps.resources.peek(url);
+		if (ps.inflight.exists(url) || ps.resources.loading(url)) return null;
 		ps.inflight.set(url, true);
 		var t:Task<Void> = null;
 		t = Async.launch(_ -> {
-			var b = try getAsync(ps, url, kind, false) catch (_:Dynamic) null;
+			var b = try ps.resources.get(url, kind) catch (_:Dynamic) null;
 			ps.inflight.remove(url);
 			if (t != null) ps.pendingImages.remove(t);
 			if (gen == ps.loadGen && b != null) {
 				var isSvg = url.split("#")[0].split("?")[0].toLowerCase().endsWith(".svg");
 				if (isSvg) {
-					@:privateAccess {
-						ps.page.view.svgLoaded(url);
-						ps.page.laidWidth = Math.NaN;
-						ps.page.laidHeight = Math.NaN;
-						ps.page.stale = true;
-					}
+					@:privateAccess ps.page.view.svgLoaded(url);
+					Mount.relayout(ps.page);
 					dispatchImageEvent(ps, url, "load");
 				} else if (kind == "Font" || kind == "Stylesheet") {
-					@:privateAccess {
-						ps.page.view.recascade(ps.page.view.cascade);
-						ps.page.laidWidth = Math.NaN;
-						ps.page.laidHeight = Math.NaN;
-						ps.page.stale = true;
-					}
+					@:privateAccess ps.page.view.recascade(ps.page.view.cascade);
+					Mount.relayout(ps.page);
 				}
 				ps.dirty = true;
 				wake();
@@ -2250,20 +1568,6 @@ class ContentProcess {
 		});
 		ps.pendingImages.push(t);
 		return null;
-	}
-
-	function textSync(ps:PageSlot, url:String, kind:String):Null<String> {
-		var b = getSync(ps, url, kind);
-		return b == null ? null : b.toString();
-	}
-
-	function getSync(ps:PageSlot, url:String, kind:String):Null<Bytes> {
-		var low = url.toLowerCase();
-		if (low.startsWith("data:") || low.startsWith("blob:")) return null;
-		if (ps.has(url)) return ps.cache.get(url);
-		var b = try Async.run(_ -> fetchWithTimeout(ps.id, url, kind, false, 2.0)) catch (_:Dynamic) null;
-		ps.cache.set(url, b);
-		return b;
 	}
 
 	function handleCookieSync(cmd:Dynamic):Void {
@@ -2277,24 +1581,7 @@ class ContentProcess {
 
 	function seedCookies(ps:PageSlot):Void {
 		#if helder.eval
-		var raw = ps.syncedCookies;
-		if (raw == null || raw == "") return;
-		var doc = ps.page.document;
-		var isHttps = ps.currentUrl.toLowerCase().startsWith("https://");
-		@:privateAccess {
-			var j = helder.js.dom.Cookies.jar(doc);
-			j.resize(0);
-			for (pair in raw.split(";")) {
-				var p = pair.trim();
-				if (p == "") continue;
-				var low = p.toLowerCase();
-				if (isHttps && (low.startsWith("__host-") || low.startsWith("__secure-"))) {
-					helder.js.dom.Cookies.write(doc, p + "; Path=/; Secure");
-				} else {
-					helder.js.dom.Cookies.write(doc, p);
-				}
-			}
-		}
+		if (ps.syncedCookies != "") Realm.seedCookies(ps.page.document, ps.currentUrl, ps.syncedCookies);
 		#end
 	}
 
@@ -2322,19 +1609,8 @@ class ContentProcess {
 		return null;
 	}
 
-	@:coroutine function fetchWithTimeout(pid:Int, url:String, kind:String, nocache:Bool, secs:Float):Null<Bytes> {
-		return try Async.timeout(secs, _ -> fetchBytes(pid, url, kind, nocache)) catch (e:CancellationException) {
-			if (e is helder.core.async.Async.TimeoutException) null else throw e;
-		} catch (_:Dynamic) {
-			null;
-		}
-	}
-
 	@:coroutine function fetchBytes(pid:Int, url:String, kind:String, nocache:Bool):Null<Bytes> {
-		if (url.startsWith("file://")) {
-			return try sys.io.File.getBytes(StringTools.urlDecode(url.substr(7))) catch (_:Dynamic) null;
-		}
-		if (useNetProxy) {
+		if (useNetProxy && !url.startsWith("file://")) {
 			var rid = nextRid++;
 			emit(Protocol.evtNetReq(rid, pid, url, kind, nocache));
 			var reply:NetProxyReply = Async.suspendCancellable(cont -> {
@@ -2343,18 +1619,8 @@ class ContentProcess {
 			});
 			return reply.ok ? reply.bytes : null;
 		}
-		// Direct fallback when running standalone without a browser NetworkService
-		var u = url;
-		for (_ in 0...6) {
-			var r = Client.request(u, {kind: kind, followRedirects: false});
-			var loc = r.header("location");
-			if (r.status >= 300 && r.status < 400 && loc != null) {
-				u = CssUrl.resolve(u, loc);
-				continue;
-			}
-			return r.status < 400 ? r.body : null;
-		}
-		return null;
+		// Files, and standalone without a browser NetworkService
+		return Remote.load(url, kind)?.bytes;
 	}
 
 	// ---- Platform media preferences (matching UiWindow.prefs) ----
@@ -2385,28 +1651,6 @@ class ContentProcess {
 			+ '<h2 style="margin:0 0 8px;font-weight:600">Could not load page</h2>'
 			+ '<p style="margin:0 0 18px;color:#6b7280"><code style="background:#f3f4f6;padding:2px 6px;border-radius:4px">$esc</code></p>'
 			+ '<p><a href="$esc" style="color:#2563eb;text-decoration:none;font-weight:500">Try again</a></p></body>';
-	}
-
-	static function formatError(e:Dynamic):String {
-		if (e == null) return "null";
-		#if helder.eval
-		try {
-			if (helder.js.Lib.isObject(e)) {
-				var name = try helder.js.Seed.text(helder.js.Lib.get(e, "name")) catch (_:Dynamic) "";
-				var msg = try helder.js.Seed.text(helder.js.Lib.get(e, "message")) catch (_:Dynamic) "";
-				var stack = try helder.js.Seed.text(helder.js.Lib.get(e, "stack")) catch (_:Dynamic) "";
-				var head = (name != "" && name != "undefined") ? (msg != "" && msg != "undefined" ? '$name: $msg' : name) : "";
-				if (stack != "" && stack != "undefined") {
-					if (head != "" && !stack.startsWith(head)) return head + "\n" + stack;
-					return stack;
-				}
-				if (head != "") return head;
-				return helder.js.Inspect.inspect(e, 2);
-			}
-		} catch (_:Dynamic) {}
-		#end
-		var st = CallStack.toString(CallStack.exceptionStack());
-		return Std.string(e) + (st != "" ? "\n" + st : "");
 	}
 	#end
 }
