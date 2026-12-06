@@ -391,6 +391,10 @@ class Code {
 	public var jitState = 0;
 	public var jitHits = 0;
 	public var jitEntry:Dynamic = null;
+	// OSR (On-Stack Replacement) state: 0 = active, -1 = ineligible
+	public var osrState = 0;
+	public var osrHits = 0;
+	public var osrEntries:Dynamic = null;
 	// Deferred compilation metadata; non-null iff code == null
 	public var lazy:Null<LazyFunc> = null;
 	public function new() {}

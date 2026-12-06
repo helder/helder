@@ -10,6 +10,7 @@ class Arm64 {
 	public static inline var X2 = 2;
 	public static inline var X3 = 3;
 	public static inline var X4 = 4;
+	public static inline var X5 = 5;
 	public static inline var X8 = 8;
 	public static inline var X9 = 9;
 	public static inline var X10 = 10;

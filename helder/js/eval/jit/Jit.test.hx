@@ -988,5 +988,333 @@ function tests() {
 			Jit.threshold = prevThreshold;
 			equals(true, true);
 		});
+
+		test("OSR Tier 1A: single-invocation numeric loops, nested loops, break/continue, clean deopt, try/catch, and bailout rollback", () -> {
+			Eval.install();
+			var prevEnabled = Jit.enabled;
+			var prevTier1B = Jit.enableTier1B;
+			var prevThreshold = Jit.threshold;
+			var prevOsrThreshold = Jit.osrThreshold;
+
+			function runOsr1A(jitOn:Bool):String {
+				Jit.enabled = jitOn;
+				Jit.enableTier1B = false;
+				// High function-entry threshold so ONLY OSR can compile/enter these single-call functions
+				Jit.threshold = 10000;
+				Jit.osrThreshold = 32;
+				return Std.string(Eval.script("
+					(function() {
+						let out = [];
+						// 1. Single-invocation tight numeric accumulation (never called twice)
+						function singleSum(n) {
+							let s = 0;
+							for (let i = 0; i < n; i++) s += i;
+							return s;
+						}
+						out.push(singleSum(5000));
+
+						// 2. Single-invocation nested loop
+						function singleNested(a, b) {
+							let s = 0;
+							for (let i = 0; i < a; i++) {
+								for (let j = 0; j < b; j++) {
+									s += i * 3 + j;
+								}
+							}
+							return s;
+						}
+						out.push(singleNested(60, 50));
+
+						// 3. Single-invocation break / continue
+						function singleBreakCont(n) {
+							let i = 0, s = 0;
+							while (true) {
+								i++;
+								if (i > n) break;
+								if (i % 3 === 0) continue;
+								s += i;
+							}
+							return s;
+						}
+						out.push(singleBreakCont(1000));
+
+						// 4. Object setup before loop + pure numeric loop + object read after loop (clean deopt)
+						function setupAndDeopt(n) {
+							let cfg = { mult: 3, bias: 7 };
+							let s = 0;
+							for (let i = 0; i < n; i++) s += i;
+							return s * cfg.mult + cfg.bias;
+						}
+						out.push(setupAndDeopt(2000));
+
+						// 5. try/catch around OSR loop with exception thrown mid-loop (CatchMark + clean deopt)
+						function tryCatchOsr(n) {
+							let s = 0;
+							try {
+								for (let i = 0; i < n; i++) {
+									if (i === 500) throw new Error('osr-boom');
+									s += i;
+								}
+							} catch (e) {
+								return s + ':' + e.message;
+							}
+							return 'no-throw';
+						}
+						out.push(tryCatchOsr(2000));
+
+						// 6. Speculative bailout mid-loop (ToInt32 overflow > 2^31) -> atomic rollback to interpreter
+						function bailoutMidLoop(n) {
+							let s = 0;
+							let x = 2147483500;
+							for (let i = 0; i < n; i++) {
+								x += 1;
+								s += (x | 0);
+							}
+							return s;
+						}
+						out.push(bailoutMidLoop(300));
+
+						// 7. In-place callee frame (f != root) returning via OSR
+						function outerCaller() {
+							function innerCallee(n) {
+								let s = 0;
+								for (let i = 0; i < n; i++) s += i * 2;
+								return s;
+							}
+							return innerCallee(1000) + 42;
+						}
+						out.push(outerCaller());
+
+						return out.join('|');
+					})()
+				"));
+			}
+
+			try {
+				var interpRes = runOsr1A(false);
+				var beforeComp = Jit.osrCompiledCount;
+				var beforeEntries = Jit.osrEntryCount;
+				var jitRes = runOsr1A(true);
+				equals(jitRes, interpRes);
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				if (JitMem.isAvailable()) {
+					equals(Jit.osrCompiledCount > beforeComp, true);
+					equals(Jit.osrEntryCount > beforeEntries, true);
+				}
+				#end
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.enableTier1B = prevTier1B;
+				Jit.threshold = prevThreshold;
+				Jit.osrThreshold = prevOsrThreshold;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.enableTier1B = prevTier1B;
+			Jit.threshold = prevThreshold;
+			Jit.osrThreshold = prevOsrThreshold;
+		});
+
+		test("OSR Tier 1B: single-invocation object/array/closure loops, top-level script, exceptions, and GC pressure", () -> {
+			Eval.install();
+			var prevEnabled = Jit.enabled;
+			var prevTier1B = Jit.enableTier1B;
+			var prevThreshold = Jit.threshold;
+			var prevOsrThreshold = Jit.osrThreshold;
+
+			function runOsr1B(jitOn:Bool):String {
+				Jit.enabled = jitOn;
+				Jit.enableTier1B = true;
+				Jit.threshold = 10000;
+				Jit.osrThreshold = 32;
+				var res1 = Std.string(Eval.script("
+					(function() {
+						let out = [];
+						// 1. Single-invocation object/array access & mutation loop
+						function objArrSingle() {
+							let obj = { acc: 0 };
+							let arr = [1, 2, 3, 4];
+							for (let i = 0; i < 400; i++) {
+								let idx = i & 3;
+								obj.acc = obj.acc + arr[idx];
+								arr[idx] = arr[idx] + 1;
+							}
+							return obj.acc + ':' + arr.join(',');
+						}
+						out.push(objArrSingle());
+
+						// 2. Single-invocation closure variable mutation loop
+						let captured = 0;
+						(function() {
+							for (let i = 0; i < 400; i++) {
+								captured += i;
+							}
+						})();
+						out.push(captured);
+
+						// 3. Exception thrown inside Tier 1B OSR loop caught by enclosing try/catch
+						function throwInLoop() {
+							let obj = { sum: 0 };
+							let s = 0;
+							try {
+								for (let i = 0; i < 500; i++) {
+									obj.sum = obj.sum + i;
+									s += i;
+									if (i === 200) throw 'tier1b-err-' + s;
+								}
+							} catch (e) {
+								return e + ':' + s + ':' + obj.sum;
+							}
+							return 'missed';
+						}
+						out.push(throwInLoop());
+
+						// 4. Runtime TypeError thrown inside Tier 1B OSR loop caught by enclosing try/catch
+						function typeErrInLoop() {
+							let arr = [10, 20, 30];
+							let s = 0;
+							try {
+								for (let i = 0; i < 300; i++) {
+									let o = i === 150 ? null : arr;
+									s += o.length;
+								}
+							} catch (e) {
+								return e.name + ':' + s;
+							}
+							return 'missed';
+						}
+						out.push(typeErrInLoop());
+
+						return out.join('|');
+					})()
+				"));
+				// 5. Top-level script loop (global lexical vars, no wrapping function!)
+				var topVar = jitOn ? "__osrTopSumJit" : "__osrTopSumInterp";
+				var topIdx = jitOn ? "__osrIJit" : "__osrIInterp";
+				var res2 = Std.string(Eval.script('
+					let $topVar = 0;
+					for (let $topIdx = 0; $topIdx < 400; $topIdx++) {
+						$topVar += $topIdx;
+					}
+					$topVar;
+				'));
+				return res1 + '|' + res2;
+			}
+
+			try {
+				var interpRes = runOsr1B(false);
+				var beforeEntries = Jit.osrEntryCount;
+				var jitRes = runOsr1B(true);
+				equals(jitRes, interpRes);
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				if (JitMem.isAvailable()) {
+					equals(Jit.osrEntryCount > beforeEntries, true);
+
+					// 6. GC pressure inside single-invocation Tier 1B OSR loop
+					var gcCalls = 0;
+					var forceGcFn = Builtins.nativeFunction("__testOsrGc", 1, (_, args, _) -> {
+						gcCalls++;
+						var junk = [for (i in 0...32) 'osr-gc-${gcCalls}-${i}'];
+						hxmc.NativeGc.collect(true);
+						return ((args.length > 0 && Std.isOfType(args[0], Float)) ? (args[0] : Float) + 1.0 : 1.0 : Dynamic);
+					});
+					helder.js.eval.Run.currentGlobal().setOwn("__testOsrGc", forceGcFn, 0);
+
+					var beforeGcEntries = Jit.osrEntryCount;
+					var gcRes = Std.string(Eval.script("
+						(function() {
+							let o = { sum: 0 };
+							let a = [0, 0, 0, 0];
+							let last = '';
+							for (let i = 0; i < 120; i++) {
+								let tmp = { k: i };
+								let v = __testOsrGc(tmp.k);
+								o.sum = o.sum + v;
+								a[i & 3] = a[i & 3] + v;
+								last = 'i=' + i + ':' + o.sum;
+							}
+							return last + '|' + a.join(',');
+						})()
+					"));
+					equals(Jit.osrEntryCount > beforeGcEntries, true);
+					equals(gcCalls, 120);
+					// sum(1..120) = 7260
+					equals(gcRes, "i=119:7260|1770,1800,1830,1860");
+				}
+				#end
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.enableTier1B = prevTier1B;
+				Jit.threshold = prevThreshold;
+				Jit.osrThreshold = prevOsrThreshold;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.enableTier1B = prevTier1B;
+			Jit.threshold = prevThreshold;
+			Jit.osrThreshold = prevOsrThreshold;
+		});
+
+		test("OSR speedup on single-invocation 200k-iteration loop", () -> {
+			Eval.install();
+			Builtins.installDate();
+			var prevEnabled = Jit.enabled;
+			var prevTier1B = Jit.enableTier1B;
+			var prevThreshold = Jit.threshold;
+			var prevOsrThreshold = Jit.osrThreshold;
+			try {
+				var script = "
+					(function() {
+						function singleHot200k(n) {
+							let s = 0;
+							for (let i = 0; i < n; i++) s += (i * 3 + 1) % 97;
+							return s;
+						}
+						function singleHot2M(n) {
+							let s = 0;
+							for (let i = 0; i < n; i++) s += i;
+							return s;
+						}
+						const t0 = Date.now();
+						const r0 = singleHot200k(200000);
+						const d0 = Date.now() - t0;
+
+						const t1 = Date.now();
+						const r1 = singleHot2M(2000000);
+						const d1 = Date.now() - t1;
+						return [r0, d0, r1, d1].join('|');
+					})()
+				";
+				Jit.enabled = false;
+				var rInterp = Std.string(Eval.script(script));
+
+				var beforeEntries = Jit.osrEntryCount;
+				Jit.enabled = true;
+				Jit.enableTier1B = false;
+				Jit.threshold = 10000;
+				Jit.osrThreshold = 64;
+				var rOsr = Std.string(Eval.script(script));
+
+				var pI = rInterp.split("|"), pO = rOsr.split("|");
+				equals(pO[0], pI[0]);
+				equals(pO[2], pI[2]);
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				if (JitMem.isAvailable()) {
+					equals(Jit.osrEntryCount >= beforeEntries + 2, true);
+				}
+				#end
+				Sys.println('  [OSR bench] singleHot200k: interp=${pI[1]}ms, osr=${pO[1]}ms | singleHot2M: interp=${pI[3]}ms, osr=${pO[3]}ms (osrCompiled=${Jit.osrCompiledCount}, osrEntries=${Jit.osrEntryCount})');
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.enableTier1B = prevTier1B;
+				Jit.threshold = prevThreshold;
+				Jit.osrThreshold = prevOsrThreshold;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.enableTier1B = prevTier1B;
+			Jit.threshold = prevThreshold;
+			Jit.osrThreshold = prevOsrThreshold;
+		});
 	});
 }

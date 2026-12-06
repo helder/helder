@@ -18,6 +18,8 @@ import hxmc.unsafe.UInt32;
 	@:hxmc.indirect static function call4(fn:Ptr, locals:Ptr, stack:Ptr, tags:Ptr, consts:Ptr):I64;
 	// Signature: int64_t fn(double* locals, double* stack, uint8_t* tags, double* consts, int64_t depth)
 	@:hxmc.indirect static function call5Fast(fn:Ptr, locals:Ptr, stack:Ptr, tags:Ptr, consts:Ptr, depth:I64):I64;
+	// Signature: int64_t fn(double* locals, double* stack, uint8_t* tags, double* consts, int64_t depth, int64_t initSp)
+	@:hxmc.indirect static function call6Fast(fn:Ptr, locals:Ptr, stack:Ptr, tags:Ptr, consts:Ptr, depth:I64, initSp:I64):I64;
 }
 
 @:hxmc.c extern class JitCallSafe {
@@ -25,6 +27,8 @@ import hxmc.unsafe.UInt32;
 	// so JIT code can safely invoke GC-allocating @:hxmc.callback helpers via BLR.
 	// Signature: int64_t fn(double* locals, double* stack, uint8_t* tags, double* consts, void** helpers)
 	@:hxmc.indirect static function call5(fn:Ptr, locals:Ptr, stack:Ptr, tags:Ptr, consts:Ptr, helpers:Ptr):I64;
+	// Signature: int64_t fn(double* locals, double* stack, uint8_t* tags, double* consts, void** helpers, int64_t initSp)
+	@:hxmc.indirect static function call6(fn:Ptr, locals:Ptr, stack:Ptr, tags:Ptr, consts:Ptr, helpers:Ptr, initSp:I64):I64;
 }
 
 // Safe W^X executable code allocator for macOS ARM64 (Apple Silicon).

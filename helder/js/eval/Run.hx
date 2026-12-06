@@ -2856,15 +2856,92 @@ class Run {
 							tags = f.T;
 						}
 					}
-					pc = r == (code[pc + 1] != 0) ? code[pc + 2] : pc + 3;
+					if (r == (code[pc + 1] != 0)) {
+						var t = code[pc + 2];
+						#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+						if (t <= pc && b.osrState >= 0 && ++b.osrHits >= helder.js.eval.jit.Jit.osrThreshold) {
+							f.pc = t;
+							f.sp = sp;
+							var osrRes = helder.js.eval.jit.Jit.tryOsr(f, t, sp);
+							if (osrRes == 1) {
+								if (f == root) return helder.js.eval.jit.Jit.outIsNum ? (helder.js.eval.jit.Jit.outNum : Dynamic) : helder.js.eval.jit.Jit.outVal;
+								f = finishOsrReturn(f, b, u);
+								c = f.c; b = c.code; code = b.code; consts = b.consts; numConsts = b.numConsts;
+								stack = f.S; nums = f.N; tags = f.T; L = f.base; refs = c.refs; pc = f.pc; sp = f.sp;
+								continue;
+							} else if (osrRes == 2) {
+								stack = f.S; nums = f.N; tags = f.T; pc = f.pc; sp = f.sp;
+								continue;
+							}
+						}
+						#end
+						pc = t;
+					} else pc += 3;
 				case Op.if_false:
 					if (truthAt(stack, nums, tags, --sp, u)) pc++;
-					else pc = code[pc];
+					else {
+						var t = code[pc];
+						#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+						if (t <= pc && b.osrState >= 0 && ++b.osrHits >= helder.js.eval.jit.Jit.osrThreshold) {
+							f.pc = t;
+							f.sp = sp;
+							var osrRes = helder.js.eval.jit.Jit.tryOsr(f, t, sp);
+							if (osrRes == 1) {
+								if (f == root) return helder.js.eval.jit.Jit.outIsNum ? (helder.js.eval.jit.Jit.outNum : Dynamic) : helder.js.eval.jit.Jit.outVal;
+								f = finishOsrReturn(f, b, u);
+								c = f.c; b = c.code; code = b.code; consts = b.consts; numConsts = b.numConsts;
+								stack = f.S; nums = f.N; tags = f.T; L = f.base; refs = c.refs; pc = f.pc; sp = f.sp;
+								continue;
+							} else if (osrRes == 2) {
+								stack = f.S; nums = f.N; tags = f.T; pc = f.pc; sp = f.sp;
+								continue;
+							}
+						}
+						#end
+						pc = t;
+					}
 				case Op.if_true:
-					if (truthAt(stack, nums, tags, --sp, u)) pc = code[pc];
-					else pc++;
+					if (truthAt(stack, nums, tags, --sp, u)) {
+						var t = code[pc];
+						#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+						if (t <= pc && b.osrState >= 0 && ++b.osrHits >= helder.js.eval.jit.Jit.osrThreshold) {
+							f.pc = t;
+							f.sp = sp;
+							var osrRes = helder.js.eval.jit.Jit.tryOsr(f, t, sp);
+							if (osrRes == 1) {
+								if (f == root) return helder.js.eval.jit.Jit.outIsNum ? (helder.js.eval.jit.Jit.outNum : Dynamic) : helder.js.eval.jit.Jit.outVal;
+								f = finishOsrReturn(f, b, u);
+								c = f.c; b = c.code; code = b.code; consts = b.consts; numConsts = b.numConsts;
+								stack = f.S; nums = f.N; tags = f.T; L = f.base; refs = c.refs; pc = f.pc; sp = f.sp;
+								continue;
+							} else if (osrRes == 2) {
+								stack = f.S; nums = f.N; tags = f.T; pc = f.pc; sp = f.sp;
+								continue;
+							}
+						}
+						#end
+						pc = t;
+					} else pc++;
 				case Op.goto_:
-					pc = code[pc];
+					var t = code[pc];
+					#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+					if (t <= pc && b.osrState >= 0 && ++b.osrHits >= helder.js.eval.jit.Jit.osrThreshold) {
+						f.pc = t;
+						f.sp = sp;
+						var osrRes = helder.js.eval.jit.Jit.tryOsr(f, t, sp);
+						if (osrRes == 1) {
+							if (f == root) return helder.js.eval.jit.Jit.outIsNum ? (helder.js.eval.jit.Jit.outNum : Dynamic) : helder.js.eval.jit.Jit.outVal;
+							f = finishOsrReturn(f, b, u);
+							c = f.c; b = c.code; code = b.code; consts = b.consts; numConsts = b.numConsts;
+							stack = f.S; nums = f.N; tags = f.T; L = f.base; refs = c.refs; pc = f.pc; sp = f.sp;
+							continue;
+						} else if (osrRes == 2) {
+							stack = f.S; nums = f.N; tags = f.T; pc = f.pc; sp = f.sp;
+							continue;
+						}
+					}
+					#end
+					pc = t;
 				case Op.catch_:
 					tags[sp] = false;
 					stack[sp++] = consts[code[pc++]];
@@ -3698,7 +3775,27 @@ class Run {
 							tags = f.T;
 						}
 					}
-					pc = r == (code[pc + 3] != 0) ? code[pc + 4] : pc + 5;
+					if (r == (code[pc + 3] != 0)) {
+						var t = code[pc + 4];
+						#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+						if (t <= pc && b.osrState >= 0 && ++b.osrHits >= helder.js.eval.jit.Jit.osrThreshold) {
+							f.pc = t;
+							f.sp = sp;
+							var osrRes = helder.js.eval.jit.Jit.tryOsr(f, t, sp);
+							if (osrRes == 1) {
+								if (f == root) return helder.js.eval.jit.Jit.outIsNum ? (helder.js.eval.jit.Jit.outNum : Dynamic) : helder.js.eval.jit.Jit.outVal;
+								f = finishOsrReturn(f, b, u);
+								c = f.c; b = c.code; code = b.code; consts = b.consts; numConsts = b.numConsts;
+								stack = f.S; nums = f.N; tags = f.T; L = f.base; refs = c.refs; pc = f.pc; sp = f.sp;
+								continue;
+							} else if (osrRes == 2) {
+								stack = f.S; nums = f.N; tags = f.T; pc = f.pc; sp = f.sp;
+								continue;
+							}
+						}
+						#end
+						pc = t;
+					} else pc += 5;
 				case Op.cmp_loc_loc_jump:
 					var la = L + code[pc], lb = L + code[pc + 1], kind = code[pc + 2];
 					var r:Bool;
@@ -3720,7 +3817,27 @@ class Run {
 							tags = f.T;
 						}
 					}
-					pc = r == (code[pc + 3] != 0) ? code[pc + 4] : pc + 5;
+					if (r == (code[pc + 3] != 0)) {
+						var t = code[pc + 4];
+						#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+						if (t <= pc && b.osrState >= 0 && ++b.osrHits >= helder.js.eval.jit.Jit.osrThreshold) {
+							f.pc = t;
+							f.sp = sp;
+							var osrRes = helder.js.eval.jit.Jit.tryOsr(f, t, sp);
+							if (osrRes == 1) {
+								if (f == root) return helder.js.eval.jit.Jit.outIsNum ? (helder.js.eval.jit.Jit.outNum : Dynamic) : helder.js.eval.jit.Jit.outVal;
+								f = finishOsrReturn(f, b, u);
+								c = f.c; b = c.code; code = b.code; consts = b.consts; numConsts = b.numConsts;
+								stack = f.S; nums = f.N; tags = f.T; L = f.base; refs = c.refs; pc = f.pc; sp = f.sp;
+								continue;
+							} else if (osrRes == 2) {
+								stack = f.S; nums = f.N; tags = f.T; pc = f.pc; sp = f.sp;
+								continue;
+							}
+						}
+						#end
+						pc = t;
+					} else pc += 5;
 				case Op.get_loc_sub_num:
 					var li = L + code[pc], q = numConsts[code[pc + 1]];
 					pc += 2;
@@ -3964,6 +4081,25 @@ class Run {
 
 	public static inline function jitCleanArrayProto():Bool
 		return Shapes.epoch == cleanArrayEpoch || checkCleanArrayProto();
+
+	static function finishOsrReturn(f:Frame, b:Code, u:Dynamic):Frame {
+		var rt = helder.js.eval.jit.Jit.outIsNum;
+		var rn = rt ? helder.js.eval.jit.Jit.outNum : 0.0;
+		var rv:Dynamic = rt ? null : helder.js.eval.jit.Jit.outVal;
+		if (!Lib.same(f.newTarget, u) && !b.isDerivedClassConstructor && (rt || !Lib.isObject(rv))) {
+			rt = false;
+			rv = f.self;
+		}
+		top = f.savedTop;
+		depth = f.depth;
+		var caller = f.caller;
+		activeDepth = caller.depth;
+		var cstack = caller.S, cnums = caller.N, ctags = caller.T, csp = caller.sp;
+		ctags[csp] = rt;
+		if (rt) cnums[csp] = rn else if (!Lib.same(cstack[csp], rv)) cstack[csp] = rv;
+		caller.sp = csp + 1;
+		return caller;
+	}
 
 	// Minimal JS call bridge for Tier 1B JIT callbacks.
 	// Arguments are already in f.S/f.N/f.T at [at .. at + argc - 1].
