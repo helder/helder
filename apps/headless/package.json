@@ -1,0 +1,36 @@
+{
+  "name": "@helder.build/headless",
+  "version": "0.1.0",
+  "description": "Standalone precompiled headless HTML/CSS/JS/SVG renderer and CDP server powered by Helder",
+  "license": "MIT",
+  "homepage": "https://helder.build",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    }
+  },
+  "bin": {
+    "helder-headless": "./bin.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "index.d.ts",
+    "bin.mjs",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node test.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "optionalDependencies": {
+    "@helder.build/headless-darwin-arm64": "0.1.0",
+    "@helder.build/headless-darwin-x64": "0.1.0",
+    "@helder.build/headless-linux-x64": "0.1.0",
+    "@helder.build/headless-linux-arm64": "0.1.0",
+    "@helder.build/headless-win32-x64": "0.1.0"
+  }
+}
