@@ -333,7 +333,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # (dom-api's 2,523 files ran 41 min by 2026-12-06: at 45 the job was cut off
+    # with no log and no report)
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
