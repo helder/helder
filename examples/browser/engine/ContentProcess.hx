@@ -70,6 +70,8 @@ private class PageSlot {
 	public var frameSeq = 0;
 	public var lastSentSeq = 0;
 	public var lastAckSeq = 0;
+	// (a frame held back by backpressure: drawn as soon as an ack frees a slot, not at the next deadline)
+	public var blocked = false;
 	public var lastSentAt = 0.0;
 
 	public var currentUrl = "about:blank";
@@ -149,12 +151,20 @@ class ContentProcess {
 	#end
 	var soft:Null<SoftCanvas> = null;
 
-	static inline var FRAME_INTERVAL = 1.0 / 60.0;
+	// (frames on a grid of deadlines at the display's rate, HELDER_HZ: 60 by default, 120 on ProMotion; each
+	// deadline the last one plus a frame, not the wakeup plus a frame, which drifts late by the timer's slack)
+	final interval = 1.0 / rate();
+	// (woken this early for a deadline still counts as on it)
+	static inline var SLACK = 0.001;
+	// (haxe.Timer.stamp may be negative: none yet is minus infinity, not 0)
+	var nextFrameAt = Math.NEGATIVE_INFINITY;
+	var lastFrameAt = Math.NEGATIVE_INFINITY;
+	// (input since the last frame: drawn at once when the last frame is this old, not at the next deadline)
+	var inputPending = false;
 
 	var running = true;
 	var devtoolsPort = 0;
 	var lastPaintAt = 0.0;
-	var lastClockAt = 0.0;
 	var lastInputAt = 0.0;
 	var lastYieldRenderAt = 0.0;
 	var gcPending = false;
@@ -175,6 +185,11 @@ class ContentProcess {
 		this.frameDir = frameDir;
 		this.useNetProxy = useNetProxy;
 		this.transport = transport;
+	}
+
+	static function rate():Float {
+		var hz = Std.parseFloat(Sys.getEnv("HELDER_HZ") ?? "");
+		return hz >= 24 && hz <= 240 ? hz : 60;
 	}
 
 	inline function emit(msg:Dynamic):Void {
@@ -268,14 +283,21 @@ class ContentProcess {
 			while (running) {
 				drainCommands();
 				var now = haxe.Timer.stamp();
-				var due = lastClockAt <= 0 || (now - lastClockAt) >= FRAME_INTERVAL - 0.001;
+				var onGrid = now >= nextFrameAt - SLACK;
+				var due = onGrid || inputPending && now - lastFrameAt >= interval / 8;
+				if (due) inputPending = false;
 				var active = renderTick(due, now);
+				if (due && active) {
+					// (on the grid: the next deadline a frame on; input drawn early, or a frame late by more than a
+					// frame (a long one, the first after idle): the grid from now)
+					nextFrameAt = onGrid ? nextFrameAt + interval : now + interval;
+					if (nextFrameAt <= now) nextFrameAt = now + interval;
+				}
 				if (!running) break;
 				if (pendingCmds.length > 0) {
 					Async.yield();
 				} else if (active) {
-					var wait = FRAME_INTERVAL - (haxe.Timer.stamp() - lastClockAt);
-					waitWake(wait > 0.002 ? wait : 0.002);
+					waitWake(Math.max(0, nextFrameAt - haxe.Timer.stamp()));
 				} else {
 					waitWake(0.05);
 				}
@@ -312,9 +334,8 @@ class ContentProcess {
 				var ps = pages.get(cmd.pid);
 				if (ps != null) {
 					var seq:Int = cmd.seq ?? 0;
-					var wasBlocked = (ps.lastSentSeq - ps.lastAckSeq) >= 2;
 					if (seq > ps.lastAckSeq) ps.lastAckSeq = seq;
-					if (wasBlocked && (haxe.Timer.stamp() - lastClockAt) >= FRAME_INTERVAL - 0.001) wake();
+					if (ps.blocked) wake();
 				}
 				continue;
 			}
@@ -477,10 +498,12 @@ class ContentProcess {
 					}
 				}
 			case "pmove":
+				inputPending = true;
 				lastInputAt = haxe.Timer.stamp();
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) ps.page.pointerMove(cmd.x ?? 0.0, cmd.y ?? 0.0);
 			case "pdown":
+				inputPending = true;
 				lastInputAt = haxe.Timer.stamp();
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
@@ -493,6 +516,7 @@ class ContentProcess {
 					ps.page.pointerDown(px, py, btn, 0, Mouse, 1.0, -1.0, mods);
 				}
 			case "pup":
+				inputPending = true;
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
 					var px:Float = cmd.x ?? 0.0;
@@ -514,6 +538,7 @@ class ContentProcess {
 					ps.lastDownMods = 0;
 				}
 			case "wheel":
+				inputPending = true;
 				lastInputAt = haxe.Timer.stamp();
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
@@ -530,6 +555,7 @@ class ContentProcess {
 					if (ps.page.needsFrame || Clock.active) wake();
 				}
 			case "kdown":
+				inputPending = true;
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
 					var mods:Int = cmd.m ?? 0;
@@ -572,6 +598,7 @@ class ContentProcess {
 					if (k != 0) ps.page.keyUp(k, cmd.m ?? 0);
 				}
 			case "text":
+				inputPending = true;
 				var ps = pages.get(cmd.pid ?? 0);
 				var txt:String = cmd.text ?? "";
 				if (ps != null && txt != "") ps.page.textInput(txt);
@@ -663,10 +690,7 @@ class ContentProcess {
 	// ---- Rendering (GPU shared texture ring + SoftCanvas fallback) ----
 
 	function renderTick(due:Bool, now:Float):Bool {
-		if (due) {
-			lastClockAt = now;
-			Clock.tick(now);
-		}
+		if (due) Clock.tick(now);
 
 		var anyVisible = false;
 		var anyActive = false;
@@ -674,9 +698,9 @@ class ContentProcess {
 		for (ps in pages) {
 			if (!ps.visible) continue;
 			anyVisible = true;
-			var wantRender = due || ps.lastSentSeq == 0;
+			var wantRender = due || ps.lastSentSeq == 0 || ps.blocked;
 			if (wantRender && renderPage(ps, false, now)) {
-				lastPaintAt = now;
+				lastPaintAt = lastFrameAt = now;
 				trimmed = false;
 				anyActive = true;
 			} else if (ps.dirty || ps.page.needsFrame || ps.page.mutated() || Clock.active || ScreenContext.main.nextTimer() <= now) {
@@ -728,8 +752,10 @@ class ContentProcess {
 		// VSync backpressure: allow at most 2 in-flight frames (matching our 2-slot texture ring),
 		// with a 50 ms safety timeout so a dropped ack never deadlocks rendering.
 		if (!force && (ps.lastSentSeq - ps.lastAckSeq) >= 2 && (t - ps.lastSentAt) < 0.05) {
+			ps.blocked = true;
 			return false;
 		}
+		ps.blocked = false;
 
 		ps.page.resize(ps.width, ps.height);
 		ps.page.scale = ps.scale;

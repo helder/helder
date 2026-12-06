@@ -742,6 +742,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	// DocumentView.composite patches in place each tick of a transition: a frame of nothing recorded again)
 	final lifts = new Map<Layer, {state:Int, group:Null<Array<Float>>}>();
 	var liftedOf:Null<helder.engine.ui.box.PaintOrder> = null;
+	final liftBounds = [0.0, 0.0, 0.0, 0.0];
 	// how many times the document was recorded into its layers: a check's
 	public var recorded(default, null) = 0;
 
@@ -749,7 +750,25 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	function lifted(l:Layer, lift:{state:Int, group:Null<Array<Float>>}, c:Canvas, w:helder.engine.ui.draw.Walk) {
 		var o = liftedOf, a = o.alphas[lift.state], m = o.matrices[lift.state], g = lift.group;
 		var grouped = a < 1, turned = m != null && !m.isIdentity();
-		if (grouped) if (g != null) c.pushGroup(a, g[0], g[1], g[2], g[3]) else c.pushGroup(a, -1e6, -1e6, 2e6, 2e6);
+		if (grouped) {
+			// (its group no larger than its content where it is now: the view's is the whole window, a render target
+			// of the window's size cleared and drawn each tick for each such layer)
+			var x0 = -1e6, y0 = -1e6, x1 = 1e6, y1 = 1e6, b = liftBounds;
+			if (g != null) {
+				x0 = g[0];
+				y0 = g[1];
+				x1 = g[0] + g[2];
+				y1 = g[1] + g[3];
+			}
+			if (o.liftedBounds(lift.state, b)) {
+				var q = corners(m, b);
+				x0 = Math.max(x0, q[0] - 2);
+				y0 = Math.max(y0, q[1] - 2);
+				x1 = Math.min(x1, q[2] + 2);
+				y1 = Math.min(y1, q[3] + 2);
+			}
+			c.pushGroup(a, x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
+		}
 		if (turned) c.pushTransform(m.a, m.b, m.c, m.d, m.e, m.f);
 		l.list.replay(c, w);
 		if (turned) c.popTransform();

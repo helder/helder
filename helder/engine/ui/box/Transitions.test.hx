@@ -127,6 +127,16 @@ function tests() {
 			equals(p.recorded, recorded + 1);
 			equals(moving, shown(page('#a { transform: translateX(200px) }')));
 		}));
+		test("a page's composited layer's group is its own size, not the window's", () -> on(() -> {
+			var p = page('#a { transition: opacity 1s linear } #a.f { opacity: 0.5 }');
+			p.document.getElementById("a").className = "f";
+			shown(p);
+			at(0.5);
+			p.update();
+			var spy = new Groups();
+			p.paint(spy);
+			equals(spy.sizes, [52.0, 22.0]);
+		}));
 		test("a page's composited layers paint as their values at rest do", () -> on(() -> {
 			var cases = [
 				['opacity', 'opacity: 0.5', 'opacity: 0.75'],
@@ -256,4 +266,15 @@ private function ahem():FontMatch {
 	var f = new FontMatch();
 	f.register(sys.io.File.getBytes("tests/flow/fixtures/Ahem.ttf"), "Ahem");
 	return f;
+}
+
+// (the sizes of the groups pushed onto it)
+private class Groups extends helder.engine.ui.draw.DisplayList {
+	public final sizes:Array<Float> = [];
+
+	override public function pushGroup(alpha:Float, x:Float, y:Float, w:Float, h:Float) {
+		sizes.push(w);
+		sizes.push(h);
+		super.pushGroup(alpha, x, y, w, h);
+	}
 }
