@@ -1115,10 +1115,10 @@ class CssStyles extends CssComputing {
 			var k = 0;
 			for (d in rule.declarations) out.push(candidate(d, rule.origin, false, rule.layer, spec, rule.order * 4096 + k++, ctx));
 		}
-		// (presentational hints: author, specificity zero, before the author's rules)
+		// (presentational hints: author, specificity zero, before the author's rules and layers)
 		if (hinted != null) {
 			var k = 0;
-			for (d in hinted) out.push(candidate(d, Author, false, UNLAYERED, 0, -1000000 + k++, elContext));
+			for (d in hinted) out.push(candidate(d, Author, false, HINT_LAYER, 0, -1000000 + k++, elContext));
 		}
 		if (attribute != null) {
 			var k = 0;
@@ -1161,7 +1161,7 @@ class CssStyles extends CssComputing {
 				for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
 				for (d in declarations) if (!targets && targeting(d)) targets = true;
 				if (viewport) viewportUnits = true;
-				var l = layer == null ? UNLAYERED : layers.get(key(origin, layer));
+				var l = zero ? HINT_LAYER : layer == null ? UNLAYERED : layers.get(key(origin, layer));
 				for (s in selectors) {
 					var rule:Rule = {
 						selector: s,
@@ -1270,7 +1270,7 @@ class CssStyles extends CssComputing {
 					for (d in declarations) if (!attrUses && d.values != null && usesAttr(d.values)) attrUses = true;
 					for (d in declarations) if (!targets && targeting(d)) targets = true;
 					if (viewport) viewportUnits = true;
-					var l = layer == null ? UNLAYERED : ua.layers.get(key(origin, layer));
+					var l = zero ? HINT_LAYER : layer == null ? UNLAYERED : ua.layers.get(key(origin, layer));
 					for (s in selectors) {
 						var rule:Rule = {
 							selector: s,
@@ -1643,6 +1643,7 @@ class CssStyles extends CssComputing {
 		}
 
 	static inline var UNLAYERED = 1 << 20;
+	static inline var HINT_LAYER = -1;
 
 	// (a declaration with vw, vh, vi, vb, vmin or vmax, of any viewport: s, l, d)
 	static function viewportRelative(d:CssDeclared):Bool {

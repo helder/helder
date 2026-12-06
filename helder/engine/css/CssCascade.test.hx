@@ -513,6 +513,41 @@ function tests() {
 			// (a hint written as CSS, an attribute selector's, under an author's rule of specificity zero)
 			var star = styles('<table><tr><td id=t valign=bottom>x</td></tr></table>', "* { vertical-align: top }", {hints: true});
 			equals(text(star, "t", "vertical-align"), "top");
+			// (Cascade 5 §6.1 / §6.4.4: presentational hints sit at the start of the author origin, below all author @layers)
+			var layeredBody = styles('<p>a</p>', "@layer base { body { margin: 0 } }", {hints: true});
+			equals(layeredBody.computed(layeredBody.document.body).text("margin"), "0px");
+			var layeredAttrs = styles('<body marginwidth=12 marginheight=14><p>a</p></body>', "@layer base { body { margin: 0 } }", {hints: true});
+			equals(layeredAttrs.computed(layeredAttrs.document.body).text("margin"), "0px");
+			var layeredTable = styles('<table><tr><td id=t bgcolor=red width=50 valign=bottom>x</td></tr></table><form id=f></form>',
+				"@layer base { td { width: 10px; vertical-align: top } form { margin-block-end: 0 } }", {hints: true});
+			equals(text(layeredTable, "t", "width"), "10px");
+			equals(text(layeredTable, "t", "vertical-align"), "top");
+			equals(text(layeredTable, "f", "margin-bottom"), "0px");
+			// (presentational hints still beat UA defaults when no author rule sets the property)
+			equals(text(layeredTable, "t", "background-color"), "rgb(255, 0, 0)");
+			// (revert-layer in the lowest author layer falls back to presentational hints; revert skips to UA)
+			var revertLayer = styles('<p>a</p>', "@layer base { body { margin-top: revert-layer; margin-bottom: revert } }", {hints: true});
+			equals(revertLayer.computed(revertLayer.document.body).text("margin-top"), "8px");
+			equals(revertLayer.computed(revertLayer.document.body).text("margin-bottom"), "0px");
+		});
+		test("inline <style> cache does not retain elements across documents", () -> {
+			CssCascade.clearInlineStyleCache();
+			var countStatic = () -> {
+				var n = 0;
+				for (_ in @:privateAccess CssCascade.inlineStyleCache) n++;
+				return n;
+			};
+			for (i in 0...70) {
+				var doc = Dom.parse('<!doctype html><style>#a { margin-top: ${i}px }</style><div id=a>x</div>');
+				var s = CssCascade.styles(doc);
+				equals(text(s, "a", "margin-top"), '${i}px');
+			}
+			// (zero <style> Element references retained in global static inlineStyleCache)
+			equals(countStatic(), 0);
+			// (bounded text-hash cache stays within its cap and clearInlineStyleCache resets it)
+			equals(@:privateAccess CssCascade.parsedInlineCacheCount <= 64, true);
+			CssCascade.clearInlineStyleCache();
+			equals(@:privateAccess CssCascade.parsedInlineCacheCount, 0);
 		});
 		test("at-rules' data", () -> {
 			var s = styles('<p>a</p>', "@page :first { margin: 1in; size: A5; @top-center { content: 'x' } } @font-face { font-family: X; src: url(x.woff) } @counter-style thumbs { system: cyclic; symbols: '👍' }");

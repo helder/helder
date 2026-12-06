@@ -58,7 +58,8 @@ class CssCascade {
 		var sheets:Array<{sheet:CssSheet, media:Null<CssMedia>}> = [];
 		sheets.push({sheet: o.userAgent ?? CssUserAgent.sheet(doc.mode == Quirks), media: null});
 		for (s in o.user ?? []) sheets.push({sheet: s, media: null});
-		var docSheets = documentSheets(doc, o);
+		var styleCache = new haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>();
+		var docSheets = documentSheets(doc, o, styleCache);
 		for (s in docSheets) sheets.push(s);
 		for (s in CssModule.sheets()) sheets.push({sheet: s, media: null});
 		for (s in o.author ?? []) sheets.push({sheet: s, media: null});
@@ -71,10 +72,10 @@ class CssCascade {
 		var base = baseUrl(doc, o.url);
 		var sheetOptions:CssSheetOptions = {url: base, load: o.load, loadBytes: o.loadBytes, encoding: doc.characterSet};
 		var styles = @:privateAccess new CssStyles(doc, sheets, o.media ?? CssMedia.PRINT, CssSheet.attribute, declared, hints ? CssUserAgent.hints() : null,
-			sr -> shadowSheets(sr, o), list -> adoptedSheets(list, sheetOptions));
+			sr -> shadowSheets(sr, o, styleCache), list -> adoptedSheets(list, sheetOptions));
 		@:privateAccess styles.docSheetStart = 1 + (o.user == null ? 0 : o.user.length);
 		@:privateAccess styles.docSheetCount = docSheets.length;
-		@:privateAccess styles.docSheetLoader = () -> documentSheets(doc, o);
+		@:privateAccess styles.docSheetLoader = () -> documentSheets(doc, o, styleCache);
 		@:privateAccess styles.sharing = o.share != false;
 		@:privateAccess styles.parallel = o.parallel != false;
 		@:privateAccess styles.viewportSize = o.viewport;
@@ -96,30 +97,32 @@ class CssCascade {
 	}
 
 	// The document's own sheets, in tree order, each with its media attribute's query.
-	public static function documentSheets(doc:Document, ?options:CssCascadeOptions):Array<{sheet:CssSheet, media:Null<CssMedia>}> {
+	public static function documentSheets(doc:Document, ?options:CssCascadeOptions,
+			?cache:haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>):Array<{sheet:CssSheet, media:Null<CssMedia>}> {
 		var o = options ?? {};
 		var out = [];
 		var base = baseUrl(doc, o.url);
 		var sheetOptions:CssSheetOptions = {url: base, load: o.load, loadBytes: o.loadBytes, encoding: doc.characterSet};
-		collectTreeSheets(doc.documentElement, doc, doc, base, o, sheetOptions, out);
+		collectTreeSheets(doc.documentElement, doc, doc, base, o, sheetOptions, out, cache);
 		return out;
 	}
 
 	// A shadow root's own sheets (<style>, <link rel=stylesheet>, and adoptedStyleSheets), in tree order.
-	public static function shadowSheets(root:ShadowRoot, ?options:CssCascadeOptions):Array<{sheet:CssSheet, media:Null<CssMedia>}> {
+	public static function shadowSheets(root:ShadowRoot, ?options:CssCascadeOptions,
+			?cache:haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>):Array<{sheet:CssSheet, media:Null<CssMedia>}> {
 		var o = options ?? {};
 		var out = [];
 		var doc = root.ownerDocument;
 		if (doc == null) return out;
 		var base = baseUrl(doc, o.url);
 		var sheetOptions:CssSheetOptions = {url: base, load: o.load, loadBytes: o.loadBytes, encoding: doc.characterSet};
-		collectTreeSheets(root.firstChild, root, doc, base, o, sheetOptions, out);
+		collectTreeSheets(root.firstChild, root, doc, base, o, sheetOptions, out, cache);
 		for (s in adoptedSheets(root.adoptedStyleSheets, sheetOptions)) out.push(s);
 		return out;
 	}
 
 	static function collectTreeSheets(start:Null<Node>, root:Node, doc:Document, base:Null<String>, o:CssCascadeOptions, sheetOptions:CssSheetOptions,
-			out:Array<{sheet:CssSheet, media:Null<CssMedia>}>) {
+			out:Array<{sheet:CssSheet, media:Null<CssMedia>}>, ?cache:haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>) {
 		var n = start;
 		while (n != null) {
 			if (n.nodeType == Node.ELEMENT_NODE) {
@@ -146,12 +149,25 @@ class CssCascade {
 									var cacheable = txt.indexOf("@import") < 0 && txt.indexOf("@IMPORT") < 0;
 									var parsed:CssSheet;
 									if (cacheable) {
-										var hit = inlineStyleCache.get(el);
+										var hit = cache != null ? cache.get(el) : null;
+										if (hit == null) hit = inlineStyleCache.get(el);
 										if (hit != null && hit.text == txt) {
 											parsed = hit.sheet;
 										} else {
-											parsed = CssSheet.parse(txt, Author, sheetOptions);
-											inlineStyleCache.set(el, {text: txt, sheet: parsed});
+											var k = inlineKey(base, txt);
+											var cached = parsedInlineCache.get(k);
+											if (cached != null) {
+												parsed = cached;
+											} else {
+												parsed = CssSheet.parse(txt, Author, sheetOptions);
+												if (parsedInlineCacheCount >= INLINE_CACHE_MAX) {
+													parsedInlineCache.clear();
+													parsedInlineCacheCount = 0;
+												}
+												parsedInlineCache.set(k, parsed);
+												parsedInlineCacheCount++;
+											}
+											if (cache != null) cache.set(el, {text: txt, sheet: parsed});
 										}
 									} else {
 										parsed = CssSheet.parse(txt, Author, sheetOptions);
@@ -198,6 +214,33 @@ class CssCascade {
 	}
 
 	static final inlineStyleCache = new haxe.ds.ObjectMap<Element, {text:String, sheet:CssSheet}>();
+	static inline var INLINE_CACHE_MAX = 64;
+	static final parsedInlineCache = new Map<String, CssSheet>();
+	static var parsedInlineCacheCount = 0;
+
+	static inline function hash1(s:String):Int {
+		var h = 0x811c9dc5;
+		for (i in 0...s.length) {
+			h ^= StringTools.fastCodeAt(s, i);
+			h = (h * 16777619) | 0;
+		}
+		return h;
+	}
+
+	static inline function hash2(s:String):Int {
+		var h = 5381;
+		for (i in 0...s.length) h = (((h << 5) + h) ^ StringTools.fastCodeAt(s, i)) | 0;
+		return h;
+	}
+
+	static inline function inlineKey(base:Null<String>, txt:String):String
+		return (base ?? "") + "\x00" + txt.length + ":" + hash1(txt) + ":" + hash2(txt);
+
+	public static function clearInlineStyleCache():Void {
+		inlineStyleCache.clear();
+		parsedInlineCache.clear();
+		parsedInlineCacheCount = 0;
+	}
 	static inline var HTML = "http://www.w3.org/1999/xhtml";
 	static inline var SVG = "http://www.w3.org/2000/svg";
 
