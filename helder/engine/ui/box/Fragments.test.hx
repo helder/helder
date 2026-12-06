@@ -14,6 +14,13 @@ function tests() {
 			}
 			return out;
 		}
+		test("released: emptied, its columns let go, filled again from nothing", () -> {
+			var f = new Fragments(), b = new Box(Block, null);
+			for (k in 0...100) f.add(Fragments.BOX, b, k, 1);
+			f.release();
+			var id = f.add(Fragments.BOX, b, 7, 3);
+			equals([f.count, id, Std.int(f.width(id)), Std.int(f.height(id)), @:privateAccess f.capacity], [1, 0, 7, 3, 64]);
+		});
 		test("a child taken by a later layout: the earlier one stale, given back whole", () -> {
 			var f = new Fragments();
 			var a = f.add(Fragments.BOX, null, 10, 10), b = f.add(Fragments.BOX, null, 10, 10);

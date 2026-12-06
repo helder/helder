@@ -87,6 +87,9 @@ private class PageSlot {
 	public var scriptErrors = 0;
 
 	public final cache = new Map<String, Null<Bytes>>();
+	// (the last navigation's resources: moved back into cache as the next one asks for them, the rest let go once
+	// it has loaded; a renavigation's warm load fetches nothing again, another site's bytes aren't kept)
+	public final previous = new Map<String, Null<Bytes>>();
 	public final inflight = new Map<String, Bool>();
 	public final inflightWaiters = new Map<String, Array<IContinuation<Null<Bytes>>>>();
 	public final fontFallbackOf = new Map<String, String>();
@@ -108,6 +111,20 @@ private class PageSlot {
 	public var lastIframeSig:String = "";
 	public final iframeIds = new haxe.ds.ObjectMap<Element, Int>();
 	public var nextIframeId = 1;
+
+	public function has(url:String):Bool {
+		if (cache.exists(url)) return true;
+		if (!previous.exists(url)) return false;
+		cache.set(url, previous.get(url));
+		previous.remove(url);
+		return true;
+	}
+
+	// (a navigation begins: what is cached now, the last one's, kept only where it asks for it again)
+	public function age() {
+		for (k => v in cache) previous.set(k, v);
+		cache.clear();
+	}
 
 	public function new(id:Int, page:Page, width:Float, height:Float, scale:Float, jsEnabled:Bool, dark:Bool, visible:Bool) {
 		this.id = id;
@@ -461,6 +478,7 @@ class ContentProcess {
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
 					ps.cache.clear();
+					ps.previous.clear();
 					if (ps.currentUrl != "") startLoad(ps, ps.currentUrl, true);
 				}
 			case "stop":
@@ -647,6 +665,7 @@ class ContentProcess {
 			url -> startLoad(ps, url, false),
 			() -> {
 				ps.cache.clear();
+				ps.previous.clear();
 				startLoad(ps, ps.currentUrl, true);
 			},
 			() -> capturePage(ps),
@@ -928,6 +947,7 @@ class ContentProcess {
 		if (activeJsPage == ps) resetJsPageState();
 		#end
 		var gen = ++ps.loadGen;
+		ps.age();
 		ps.currentUrl = url;
 		ps.syncedCookies = "";
 		ps.loadMs = 0;
@@ -989,7 +1009,7 @@ class ContentProcess {
 			scriptPrefetchTask = prefetchCriticalAsync(ps, html, base, gen, nocache, scriptUrls, fontUrls);
 			if (gen != ps.loadGen) return;
 			for (u in fontUrls) {
-				if (!ps.cache.exists(u)) ps.queuedFonts.set(u, true);
+				if (!ps.has(u)) ps.queuedFonts.set(u, true);
 			}
 		}
 
@@ -999,12 +1019,12 @@ class ContentProcess {
 		o.url = base;
 		o.load = (u:String) -> textCachedOrAsync(ps, u, "Stylesheet", gen);
 		o.image = (u:String) -> {
-			var bytes = ps.cache.exists(u) ? ps.cache.get(u) : null;
+			var bytes = ps.has(u) ? ps.cache.get(u) : null;
 			bytes == null ? null : try helder.web.image.Image.decode(bytes).toBitmap() catch (_:Dynamic) null;
 		};
 		o.imageLater = (u:String, done:Null<Bitmap>->Void) -> {
 			if (u.startsWith("data:")) return null;
-			if (ps.cache.exists(u)) {
+			if (ps.has(u)) {
 				var bytes = ps.cache.get(u);
 				return bytes == null ? null : helder.engine.ui.box.ImageDecodes.start(bytes, bmp -> {
 					ps.dirty = true;
@@ -1044,9 +1064,9 @@ class ContentProcess {
 		};
 		o.font = (u:String) -> {
 			if (isSkippedFontUrl(u)) return null;
-			if (ps.cache.exists(u)) return ps.cache.get(u);
+			if (ps.has(u)) return ps.cache.get(u);
 			var preferred = ps.fontFallbackOf.get(u);
-			if (preferred != null && !(ps.cache.exists(preferred) && ps.cache.get(preferred) == null)) {
+			if (preferred != null && !(ps.has(preferred) && ps.cache.get(preferred) == null)) {
 				return null;
 			}
 			if (ps.queuedFonts.exists(u)) return null;
@@ -1059,9 +1079,11 @@ class ContentProcess {
 		@:privateAccess doc.mode = parsed.mode;
 		@:privateAccess doc.url = url;
 		seedCookies(ps);
+		// (the last document's layout, styles, images and scroll offsets let go before the new one is in: its
+		// replacement not followed as a change of the old)
+		@:privateAccess ps.page.view.navigated();
 		doc.documentElement.replaceWith(doc.adoptNode(parsed.documentElement));
 		@:privateAccess {
-			ps.page.view.recascade(ps.page.view.cascade);
 			ps.page.laidWidth = Math.NaN;
 			ps.page.laidHeight = Math.NaN;
 			ps.page.stale = true;
@@ -1155,6 +1177,7 @@ class ContentProcess {
 		ps.loadMs = Math.round((haxe.Timer.stamp() - t0) * 1000);
 		ps.resources = [for (k => v in ps.cache) if (v != null) k].length;
 		ps.missing = [for (k => v in ps.cache) if (v == null) k].length;
+		ps.previous.clear();
 		// NetworkService already caches resources in the browser process; drop raw
 		// HTML/image bytes from the content process after load to cut RAM usage
 		// (keep .js while background dynamic import() tasks may still need cached chunks).
@@ -1539,7 +1562,7 @@ class ContentProcess {
 		var todo:Array<String> = [];
 		for (u in urls) {
 			var low = u.toLowerCase();
-			if ((nocache || !ps.cache.exists(u)) && !seen.exists(u) && !low.startsWith("data:") && !low.startsWith("blob:")) {
+			if ((nocache || !ps.has(u)) && !seen.exists(u) && !low.startsWith("data:") && !low.startsWith("blob:")) {
 				seen.set(u, true);
 				todo.push(u);
 			}
@@ -1622,7 +1645,7 @@ class ContentProcess {
 					var M = helder.js.eval.Modules;
 					var base = (referrer != null && referrer != "" && referrer != "<anonymous>") ? referrer : (M.defaultReferrer != null ? M.defaultReferrer() : null);
 					var url = M.resolve(helder.js.Seed.text(spec), base);
-					if (ps == null || ps.cache.exists(url) || @:privateAccess M.registry.exists(url)) {
+					if (ps == null || ps.has(url) || @:privateAccess M.registry.exists(url)) {
 						var m = M.load(url);
 						M.link(m);
 						var ev = M.evaluate(m);
@@ -1656,7 +1679,7 @@ class ContentProcess {
 								var deps:Array<String> = [];
 								for (sp in specs) {
 									var dep = try M.resolve(sp, url) catch (_:Dynamic) null;
-									if (dep != null && !ps.cache.exists(dep) && (dep.startsWith("http://") || dep.startsWith("https://"))) deps.push(dep);
+									if (dep != null && !ps.has(dep) && (dep.startsWith("http://") || dep.startsWith("https://"))) deps.push(dep);
 								}
 								if (deps.length > 0) prefetchBatchAsync(ps, deps, "Script", impGen, false);
 							}
@@ -1775,7 +1798,7 @@ class ContentProcess {
 			emitState(ps);
 			try {
 				var M = helder.js.eval.Modules;
-				if (src != null && !ps.cache.exists(mUrl)) textAsync(ps, mUrl, "Script", false);
+				if (src != null && !ps.has(mUrl)) textAsync(ps, mUrl, "Script", false);
 				if (gen != ps.loadGen) return;
 				var m = src != null ? M.load(mUrl) : M.compile(mUrl, el.textContent ?? "");
 				M.link(m);
@@ -1824,7 +1847,7 @@ class ContentProcess {
 				if (mUrl.startsWith("data:") || seen.exists(mUrl) || totalQueued >= MAX_MODULES) continue;
 				seen.set(mUrl, true);
 				totalQueued++;
-				if (ps.cache.exists(mUrl)) {
+				if (ps.has(mUrl)) {
 					var b = ps.cache.get(mUrl);
 					if (b != null) pendingScan.push({url: mUrl, code: b.toString()});
 				} else {
@@ -1852,7 +1875,7 @@ class ContentProcess {
 					if (seen.exists(resolved)) continue;
 					seen.set(resolved, true);
 					totalQueued++;
-					if (ps.cache.exists(resolved)) {
+					if (ps.has(resolved)) {
 						var b = ps.cache.get(resolved);
 						if (b != null) pendingScan.push({url: resolved, code: b.toString()});
 					} else {
@@ -1890,7 +1913,7 @@ class ContentProcess {
 			if (seen.exists(u) || totalQueued >= MAX_MODULES) continue;
 			seen.set(u, true);
 			totalQueued++;
-			if (ps.cache.exists(u)) {
+			if (ps.has(u)) {
 				var b = ps.cache.get(u);
 				if (b != null) pendingScan.push({url: u, code: b.toString()});
 			}
@@ -1911,7 +1934,7 @@ class ContentProcess {
 					if (seen.exists(resolved)) continue;
 					seen.set(resolved, true);
 					totalQueued++;
-					if (ps.cache.exists(resolved)) {
+					if (ps.has(resolved)) {
 						var b = ps.cache.get(resolved);
 						if (b != null) pendingScan.push({url: resolved, code: b.toString()});
 					} else {
@@ -2071,7 +2094,7 @@ class ContentProcess {
 		var low = url.toLowerCase();
 		if (low.startsWith("data:") || low.startsWith("blob:")) return null;
 		if (!nocache) {
-			if (ps.cache.exists(url)) return ps.cache.get(url);
+			if (ps.has(url)) return ps.cache.get(url);
 			var waiters = ps.inflightWaiters.get(url);
 			if (waiters != null) {
 				return Async.suspendCancellable(cont -> {
@@ -2115,7 +2138,7 @@ class ContentProcess {
 	function getCachedOrAsync(ps:PageSlot, url:String, kind:String, gen:Int):Null<Bytes> {
 		var low = url.toLowerCase();
 		if (low.startsWith("data:") || low.startsWith("blob:")) return null;
-		if (ps.cache.exists(url)) return ps.cache.get(url);
+		if (ps.has(url)) return ps.cache.get(url);
 		if (ps.inflight.exists(url) || ps.inflightWaiters.exists(url)) return null;
 		ps.inflight.set(url, true);
 		var t:Task<Void> = null;
@@ -2157,7 +2180,7 @@ class ContentProcess {
 	function getSync(ps:PageSlot, url:String, kind:String):Null<Bytes> {
 		var low = url.toLowerCase();
 		if (low.startsWith("data:") || low.startsWith("blob:")) return null;
-		if (ps.cache.exists(url)) return ps.cache.get(url);
+		if (ps.has(url)) return ps.cache.get(url);
 		var b = try Async.run(_ -> fetchWithTimeout(ps.id, url, kind, false, 2.0)) catch (_:Dynamic) null;
 		ps.cache.set(url, b);
 		return b;

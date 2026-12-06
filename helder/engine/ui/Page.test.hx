@@ -239,6 +239,48 @@ function tests() {
 			page.update();
 			equals([first.join(","), loaded[loaded.length - 1]], ["https://x.test/i?w=1200", "https://x.test/i?w=640"]);
 		});
+		test("a navigation lets the last document go: images it shares kept, the rest, its scroll offsets and fragments released", () -> {
+			var loaded = [];
+			var page = new Page(400, 300, null, {
+				url: "https://x.test/",
+				image: u -> {
+					loaded.push(u);
+					return new helder.core.Bitmap(40, 20);
+				}
+			}, @:privateAccess HtmlOpen.cascade);
+			page.document.body.innerHTML = '<style>body { margin: 0 } img { display: block } #s { height: 50px; overflow: auto }</style><img src="/a"><img src="/b"><div id=s><div style="height: 500px"></div></div>'
+				+ [for (k in 0...200) '<p>row $k</p>'].join("");
+			page.update();
+			var view = @:privateAccess page.view, old = page.document.getElementById("s");
+			view.scrolls.set(old, [0.0, 30.0]);
+			var a = @:privateAccess view.loaded.get("https://x.test/a"), most = view.fragments.count;
+			var doc = page.document, next = helder.engine.dom.Dom.parse('<!doctype html><style>body { margin: 0 } img { display: block }</style><img id=a src="/a"><img src="/c">');
+			view.navigated();
+			doc.documentElement.replaceWith(doc.adoptNode(next.documentElement));
+			@:privateAccess {
+				page.laidWidth = Math.NaN;
+				page.stale = true;
+			}
+			page.update();
+			var box = @:privateAccess view.boxesOf(doc.getElementById("a"))[0];
+			var keys = [for (k in @:privateAccess view.loaded.keys()) k];
+			keys.sort(Reflect.compare);
+			equals([
+				loaded.join(","),
+				keys.join(","),
+				Std.string(box.image == a),
+				Std.string(view.scrolls.exists(old)),
+				Std.string(view.fragments.count < most),
+				Std.string(@:privateAccess view.spare == null)
+			], [
+				"https://x.test/a,https://x.test/b,https://x.test/c",
+				"https://x.test/a,https://x.test/c",
+				"true",
+				"false",
+				"true",
+				"true"
+			]);
+		});
 		test("lazy images loaded as a scroll nears them, laid out at their size then", () -> {
 			var loaded = [];
 			var page = new Page(400, 300, null, {

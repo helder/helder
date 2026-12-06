@@ -69,6 +69,32 @@ class Fragments {
 		positionedClips = null;
 	}
 
+	// Cleared, its columns let go too: a long document's room not kept for the next, a navigation's
+	public function release() {
+		clear();
+		capacity = 0;
+		kinds = new Column();
+		boxes = new Column();
+		parents = new Column();
+		firsts = new Column();
+		lasts = new Column();
+		nexts = new Column();
+		xs = new Column();
+		ys = new Column();
+		ws = new Column();
+		hs = new Column();
+		baselines = new Column();
+		starts = new Column();
+		ends = new Column();
+		datas = new Column();
+		inkTops = new Column();
+		inkBottoms = new Column();
+		lazyItem.resize(0);
+		lazyStart.resize(0);
+		lazyEnd.resize(0);
+		palettes = null;
+	}
+
 	public function clipToBox(id:Int) {
 		if (boxClips == null) boxClips = new haxe.ds.IntMap();
 		boxClips.set(id, true);

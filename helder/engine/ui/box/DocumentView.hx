@@ -133,6 +133,10 @@ class DocumentView {
 	var cascade:DocumentCascade;
 	final loaded = new Map<String, Null<Bitmap>>();
 	final svgs = new Map<String, Null<helder.engine.ui.svg.Svg>>();
+	// (the last document's images, decoded, and SVG images: taken by the next where it shows them, the rest let go
+	// once it is laid out whole)
+	var spare:Null<Map<String, Bitmap>> = null;
+	var spareSvgs:Null<Map<String, helder.engine.ui.svg.Svg>> = null;
 	var viewWidth = 0.0;
 	var viewHeight = 0.0;
 	// (the document's changes followed, watch; each node's boxes, made as asked
@@ -274,6 +278,10 @@ class DocumentView {
 			relayout = false;
 			f = lay();
 		}
+		if (!partial) {
+			spare = null;
+			spareSvgs = null;
+		}
 		return f;
 	}
 
@@ -355,6 +363,41 @@ class DocumentView {
 			changes.detach();
 			changes = null;
 		}
+	}
+
+	// A new document in place of the last (a navigation): what the last one's styles, layout, scroll offsets,
+	// sticky boxes and transitions held let go at once, not kept by keys of its elements; its decoded images kept
+	// only for the next layout to take where the new one shows them.
+	public function navigated() {
+		recascade(cascade);
+		spare = [for (k => b in loaded) if (b != null && !ImageDecodes.pending(b)) k => b];
+		spareSvgs = [for (k => v in svgs) if (v != null) k => v];
+		loaded.clear();
+		svgs.clear();
+		fragments.release();
+		placedRuns.clear();
+		Box.forgetFragments();
+		layoutEpoch++;
+		root = -1;
+		whole = 0;
+		order = null;
+		orderDue = false;
+		spareOrder = null;
+		spans.fresh = true;
+		owners = null;
+		placed = null;
+		tailOf = null;
+		lazy = null;
+		reaching = null;
+		boxTexts = null;
+		unstyled.resize(0);
+		waiting.resize(0);
+		scrolls.clear();
+		sticks.clear();
+		movers.clear();
+		moversOf = null;
+		moverKeys.clear();
+		motion = null;
 	}
 
 	// (the box tree made from the styles, nothing of the last one's layout kept)
@@ -1738,6 +1781,11 @@ class DocumentView {
 		if (rasters == null) return null;
 		var abs = CssUrl.resolve(options.url, url);
 		if (loaded.exists(abs)) return loaded.get(abs);
+		var kept = spare?.get(abs);
+		if (kept != null) {
+			loaded.set(abs, kept);
+			return kept;
+		}
 		if (!StringTools.startsWith(abs, "data:") && StringTools.endsWith(abs.split("#")[0].split("?")[0].toLowerCase(), ".svg")) {
 			loaded.set(abs, null);
 			return null;
@@ -1824,6 +1872,11 @@ class DocumentView {
 		if (pictures == null) return null;
 		var abs = CssUrl.resolve(options.url, url);
 		if (svgs.exists(abs)) return svgs.get(abs);
+		var kept = spareSvgs?.get(abs);
+		if (kept != null) {
+			svgs.set(abs, kept);
+			return kept;
+		}
 		var v = pictures(abs, options);
 		svgs.set(abs, v);
 		return v;
