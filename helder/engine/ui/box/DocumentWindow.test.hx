@@ -127,6 +127,21 @@ function tests() {
 			p.end();
 			equals(c.calls, ["rect 1 2 30 40 r0", "rect 0 0 20 10 r4", "ring 0 0 20 20 1,2,3,2", "image", "border 0.5 0.5 9 9 r4.5 w1", "rect 0 0 2 2 r0", "rect 4 0 2 2 r0"]);
 		});
+		test("UiPainter reuses gradient rasters across scroll positions and >16 repeating gradients", () -> {
+			var divs = new StringBuf();
+			for (i in 0...24) divs.add('<div style="width:120px;height:60px;background:radial-gradient(circle, rgb($i, 100, 200), transparent) 0 0 / 40px 40px"></div>');
+			var v = live('<style>body { margin: 0 }</style><body>${divs.toString()}</body>');
+			var rec = new Recording(), p = new UiPainter(rec, 300, 200);
+			p.begin(rec, 300, 200, 1, 0, 0, 300, 2000);
+			v.paint(p, [0, 0, 300, 2000]);
+			p.end();
+			equals(p.rasters, 24);
+			// Second paint at a shifted viewport (scrolling): all 24 repeating radial gradients hit cache (0 new rasters)
+			p.begin(rec, 300, 200, 1, 0, 10, 300, 1990);
+			v.paint(p, [0, 10, 300, 1990]);
+			p.end();
+			equals(p.rasters, 0);
+		});
 	});
 }
 

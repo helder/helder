@@ -28,8 +28,30 @@ class DocumentChanges implements DomObserver {
 	// a <style>'s or a stylesheet <link>'s change (one added or taken, its text, its media, href, rel, type): the
 	// document's sheets read again, everything styled again (DocumentView.update)
 	public var sheets(default, null) = false;
+	// connected outermost <svg> roots whose subtree changed (DocumentView's per-SVG epochs for ClipMask caching)
+	public final svgDirty:Array<Element> = [];
 	// the changes seen, of any kind (what the accessibility tree reads: aria-* too)
 	public var count(default, null) = 0;
+
+	public static inline var SVG = "http://www.w3.org/2000/svg";
+
+	// outermost connected SVG ancestor element of n (null if n is not inside an inline SVG)
+	public static function svgRoot(n:Node):Null<Element> {
+		var cur:Null<Node> = n, root:Null<Element> = null;
+		while (cur != null && cur.nodeType == Node.ELEMENT_NODE) {
+			var el:Element = cast cur;
+			if (el.namespaceURI != SVG) break;
+			root = el;
+			cur = el.parentNode;
+		}
+		return root;
+	}
+
+	inline function markSvg(n:Null<Node>) {
+		if (n == null) return;
+		var r = svgRoot(n);
+		if (r != null && svgDirty.indexOf(r) < 0) svgDirty.push(r);
+	}
 
 	final document:Document;
 	var lastSheetVersion = 0;
@@ -63,6 +85,7 @@ class DocumentChanges implements DomObserver {
 		restyle.clear();
 		structure = false;
 		sheets = false;
+		svgDirty.resize(0);
 		lastSheetVersion = document.sheetVersion + ShadowRoot.StyleSheetData.globalVersion;
 		lastShadowVersion = document.shadowVersion;
 		added = [];
@@ -71,9 +94,11 @@ class DocumentChanges implements DomObserver {
 	}
 
 	public function inserted(parent:Node, node:Node) {
+		if (!parent.isConnected) return;
 		count++;
 		if (DocumentView.controls != null) @:privateAccess DocumentView.quietly(node);
 		if (!sheets && (sheet(parent) || holds(node))) sheets = true;
+		markSvg(parent);
 		restyle.inserted(parent, node);
 		if (node.nodeType == Node.COMMENT_NODE) return;
 		structure = true;
@@ -81,8 +106,10 @@ class DocumentChanges implements DomObserver {
 	}
 
 	public function removed(parent:Node, node:Node, previous:Null<Node>, next:Null<Node>) {
+		if (!parent.isConnected) return;
 		count++;
 		if (!sheets && (sheet(parent) || holds(node))) sheets = true;
+		markSvg(parent);
 		restyle.removed(parent, node, previous, next);
 		if (node.nodeType == Node.COMMENT_NODE) return;
 		structure = true;
@@ -90,9 +117,11 @@ class DocumentChanges implements DomObserver {
 	}
 
 	public function attributeChanged(el:Element, namespace:Null<String>, localName:String, old:Null<String>, value:Null<String>) {
+		if (!el.isConnected) return;
 		count++;
 		restyle.attributeChanged(el, namespace, localName, old, value);
 		if (sheet(el) && SHEET_ATTRIBUTES.exists(localName)) sheets = true;
+		if (el.namespaceURI == SVG) markSvg(el);
 		// (what the cascade alone reads: styled again; the rest (src, colspan, start...) the boxes' too)
 		if (namespace != null || !STYLED.exists(localName) && !StringTools.startsWith(localName, "data-")
 			&& !StringTools.startsWith(localName, "aria-")) {
@@ -130,8 +159,10 @@ class DocumentChanges implements DomObserver {
 		"lang" => true, "dir" => true, "hidden" => true, "part" => true, "exportparts" => true];
 
 	public function dataChanged(node:CharacterData) {
+		if (!node.isConnected) return;
 		count++;
 		if (node.parentNode != null && sheet(node.parentNode)) sheets = true;
+		markSvg(node.parentNode);
 		restyle.dataChanged(node);
 		if (node.nodeType == Node.TEXT_NODE || node.nodeType == Node.CDATA_SECTION_NODE) {
 			if (texts.indexOf(node) < 0) texts.push(node);
@@ -139,8 +170,10 @@ class DocumentChanges implements DomObserver {
 	}
 
 	public function stateChanged(el:Element, old:Int, value:Int) {
+		if (!el.isConnected) return;
 		// (a hover's or a press's: nothing the accessibility tree reads)
 		if ((old ^ value) & ~(helder.engine.dom.ElementState.HOVER | helder.engine.dom.ElementState.ACTIVE) != 0) count++;
+		if (el.namespaceURI == SVG) markSvg(el);
 		restyle.stateChanged(el, old, value);
 	}
 }

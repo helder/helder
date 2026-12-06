@@ -232,6 +232,23 @@ function tests() {
 			fresh.layout(120, 200);
 			equals(geometry(v), geometry(fresh));
 		});
+		test("detached subtree mutations do not mark document dirty or disable splice", () -> {
+			var v = live('<div id=host><div id=a style="height:20px"></div></div>');
+			var svg = v.document.createElementNS("http://www.w3.org/2000/svg", "svg");
+			svg.setAttribute("viewBox", "0 0 16 16");
+			var path = v.document.createElementNS("http://www.w3.org/2000/svg", "path");
+			path.setAttribute("d", "M0 0 L10 10");
+			svg.appendChild(path);
+			// None of these detached mutations should dirty the watched view
+			equals(v.update(), DocumentView.NOTHING);
+			// Setting non-styled attributes on a detached element must not null out `added` before a connected splice
+			var btn = v.document.createElement("button");
+			btn.setAttribute("type", "button");
+			var box = v.document.createElement("div");
+			box.setAttribute("style", "height:30px");
+			el(v, "host").appendChild(box);
+			equals(v.update(), DocumentView.LAYOUT);
+		});
 	});
 }
 

@@ -133,10 +133,28 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		oldPlaced = placed;
 		placed = pp;
 		placed.clear();
-		var mk = oldMaskeds;
-		oldMaskeds = maskeds;
-		maskeds = mk;
-		maskeds.clear();
+		if (framed) {
+			// (a retained scroller/composited layer may skip repainting for a few frames while another layer paints:
+			// keep its cached ClipMasks alive across those frames instead of evicting after 1 frame)
+			for (b => m in maskeds) {
+				m.age = 0;
+				oldMaskeds.set(b, m);
+			}
+			maskeds.clear();
+			var drop:Null<Array<Box>> = null;
+			for (b => m in oldMaskeds) {
+				if (++m.age > MASK_TTL) {
+					if (drop == null) drop = [];
+					drop.push(b);
+				}
+			}
+			if (drop != null) for (b in drop) oldMaskeds.remove(b);
+		} else {
+			var mk = oldMaskeds;
+			oldMaskeds = maskeds;
+			maskeds = mk;
+			maskeds.clear();
+		}
 		var was = images;
 		images = drawn;
 		drawn = was;
@@ -146,6 +164,8 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		redrawn = r;
 		redrawn.clear();
 	}
+
+	static inline var MASK_TTL = 8;
 
 	// (contexts drawn apart for their masks, by their box, kept while drawn in each frame: ClipMask's)
 	var maskeds = new ObjectMap<Box, MaskedImage>();
@@ -172,6 +192,14 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 	public static function square(path:Path):Bool {
 		var r = shape(path, 0);
 		return r != null && r.next < 0 && r.radius == 0;
+	}
+
+	// its four circular corner radii [tl, tr, br, bl] where shape() recognizes it; null otherwise
+	public static function radiiOf(path:Path):Null<Array<Float>> {
+		var r = shape(path, 0);
+		if (r == null || r.next >= 0) return null;
+		var c = r.corners;
+		return c == null ? [r.radius, r.radius, r.radius, r.radius] : [c.topLeft, c.topRight, c.bottomRight, c.bottomLeft];
 	}
 
 	inline function get_matrix():Matrix
@@ -501,20 +529,26 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		return p.alpha >= 1 ? c : (Math.round(c.a * p.alpha) << 24) | ((c : Int) & 0xFFFFFF);
 	}
 
-	// (drawn on the CPU over x0, y0, x1, y1 in the window's pixels, cut to
-	// what is seen where nothing is transformed, then drawn as an image)
+	static inline var RASTER_WHOLE = 2e6;
+	static inline var RASTER_STEP = 512;
+
+	// (drawn on the CPU over x0, y0, x1, y1 in the window's pixels, kept whole up to RASTER_WHOLE pixels else cut
+	// to RASTER_STEP steps around what is seen so scrolling reuses the same raster, then drawn as an image)
 	function raster(x0:Float, y0:Float, x1:Float, y1:Float, draw:helder.engine.canvas.Canvas->Void, key:String) {
+		var k = pixels;
 		if (m.isIdentity()) {
-			x0 = Math.max(x0, view[0]);
-			y0 = Math.max(y0, view[1]);
-			x1 = Math.min(x1, view[2]);
-			y1 = Math.min(y1, view[3]);
+			if (x1 <= view[0] || y1 <= view[1] || x0 >= view[2] || y0 >= view[3]) return;
+			if ((x1 - x0) * (y1 - y0) * k * k > RASTER_WHOLE) {
+				x0 = Math.max(x0, Math.floor(view[0] / RASTER_STEP) * RASTER_STEP);
+				y0 = Math.max(y0, Math.floor(view[1] / RASTER_STEP) * RASTER_STEP);
+				x1 = Math.min(x1, Math.ceil(view[2] / RASTER_STEP) * RASTER_STEP);
+				y1 = Math.min(y1, Math.ceil(view[3] / RASTER_STEP) * RASTER_STEP);
+			}
 		}
-		var k = pixels, px0 = Math.floor(x0 * k), py0 = Math.floor(y0 * k);
+		var px0 = Math.floor(x0 * k), py0 = Math.floor(y0 * k);
 		var w = Std.int(Math.ceil(x1 * k) - px0), h = Std.int(Math.ceil(y1 * k) - py0);
 		if (w <= 0 || h <= 0 || w * h > 4096 * 4096) return;
-		var m = this.m;
-		key += ' $k $px0 $py0 $w $h ${m.a} ${m.b} ${m.c} ${m.d} ${m.e} ${m.f}';
+		key += ' $k $px0 $py0 $w $h';
 		var img = redrawn.get(key) ?? rastered.get(key);
 		if (img == null) {
 			var c = new helder.engine.canvas.Canvas(w, h);

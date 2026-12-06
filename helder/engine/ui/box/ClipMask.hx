@@ -176,7 +176,23 @@ class ClipMask implements ClipMasks {
 		var px = b.pixels;
 		for (i in 0...b.width * b.height) {
 			var a = by.get(i);
-			if (a < 255) for (o in i * 4...i * 4 + 4) px.set(o, Std.int((px.get(o) * a + 127) / 255));
+			if (a == 255) continue;
+			var o = i << 2;
+			if (a == 0) {
+				px.set(o, 0);
+				px.set(o + 1, 0);
+				px.set(o + 2, 0);
+				px.set(o + 3, 0);
+			} else {
+				inline function scale(v:Int):Int {
+					var t = v * a + 128;
+					return (t + (t >> 8)) >> 8;
+				}
+				px.set(o, scale(px.get(o)));
+				px.set(o + 1, scale(px.get(o + 1)));
+				px.set(o + 2, scale(px.get(o + 2)));
+				px.set(o + 3, scale(px.get(o + 3)));
+			}
 		}
 	}
 
@@ -223,10 +239,9 @@ class ClipMask implements ClipMasks {
 		}
 
 	// (what a context paints, to tell a repaint of the same; null: something that changes in place, a canvas's
-	// pixels, an inline SVG's styles)
+	// pixels, an unwatched inline SVG's styles)
 	static function signature(bp:BoxPainter, st:Int, from:Int, to:Int, numbers:Array<Float>):Null<MaskedImage> @:privateAccess {
 		var f = bp.f, order = bp.order, refs:Array<Null<{}>> = [];
-		numbers.push(f.epoch);
 		function urls(list:Array<Array<CssTerm>>)
 			for (i in list) switch i {
 				case [Url(u, _)]:
@@ -243,16 +258,29 @@ class ClipMask implements ClipMasks {
 		if (masks != null) urls(masks.parts.images);
 		var last = -1;
 		for (k in from...to) {
-			var id = order.fragments[k], b = f.box(id), state = order.stateOf[k];
-			for (v in [order.steps[k], id, order.xs[k], order.ys[k], f.width(id), f.height(id), f.run(id), state]) numbers.push(v);
+			var id = order.fragments[k], b = f.box(id), state = order.stateOf[k], step = order.steps[k];
+			for (v in [step, f.kind(id), order.xs[k], order.ys[k], f.width(id), f.height(id), state - st]) numbers.push(v);
+			refs.push(b);
 			refs.push(b.style);
+			if (step == PaintOrder.TEXT) refs.push(f.glyphs(id));
 			if (b.style.background != null) urls(b.style.background.images);
-			if (order.steps[k] == PaintOrder.REPLACED) {
+			if (step == PaintOrder.REPLACED) {
 				var n = BoxTree.nodeOf(b);
-				if (b.content != null || b.flags & Box.INLINE_SVG != 0 || n == null || n.nodeName.toLowerCase() != "img") return null;
-				refs.push(b.image);
-				refs.push(b.svg);
-				numbers.push(b.image != null && ImageDecodes.pending(b.image) ? 1 : 0);
+				if (b.content != null || n == null) return null;
+				if (b.flags & Box.INLINE_SVG != 0) {
+					if (bp.svgEpoch < 0) return null;
+					refs.push(b.svg);
+					numbers.push(bp.svgEpoch);
+					var se = bp.svgEpochs == null ? 0 : (bp.svgEpochs.get(cast n) ?? 0);
+					numbers.push(se);
+					numbers.push(b.style.text.colour);
+				} else {
+					var tag = n.nodeName.toLowerCase();
+					if (tag != "img" && tag != "video" && tag != "object") return null;
+					refs.push(b.image);
+					refs.push(b.svg);
+					numbers.push(b.image != null && ImageDecodes.pending(b.image) ? 1 : 0);
+				}
 			}
 			if (state == last) continue;
 			last = state;

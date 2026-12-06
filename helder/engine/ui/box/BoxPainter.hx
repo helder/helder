@@ -58,6 +58,9 @@ class BoxPainter {
 	// in place of being painted; null: everything here
 	public var held:Null<Int->Void> = null;
 	public var scope = 0;
+	// (inline SVG mutation/restyle epoch when watched by a live DocumentView; -1: unwatched, inline SVGs not cached in ClipMask)
+	public var svgEpoch = -1;
+	public var svgEpochs:Null<haxe.ds.ObjectMap<helder.engine.dom.Element, Int>> = null;
 	// (each state's scroller: itself or its nearest ancestor that is one, 0 none)
 	final owners:Array<Int> = [];
 	// (each state's offset from its scrollers, x and y: culling where things are drawn)
@@ -242,6 +245,8 @@ class BoxPainter {
 		p.scope = st;
 		p.from = from;
 		p.to = to;
+		p.svgEpoch = svgEpoch;
+		p.svgEpochs = svgEpochs;
 		return p;
 	}
 
@@ -267,10 +272,26 @@ class BoxPainter {
 		if (c != null) p.clip(c.path, c.evenOdd);
 	}
 
+	// (whether a rounded rectangle b with circular corner radii cr lies wholly inside rounded clip r:
+	// its box inside r's, and at each corner either inset past r's corner arc on one axis or rounded at least as much)
+	static function insideRounded(r:Array<Float>, b:Array<Float>, cr:Array<Float>):Bool {
+		var rx1 = r[0] + r[2], ry1 = r[1] + r[3];
+		if (b[0] < r[0] || b[1] < r[1] || b[2] > rx1 || b[3] > ry1) return false;
+		var dl = b[0] - r[0], dt = b[1] - r[1], dr = rx1 - b[2], db = ry1 - b[3];
+		inline function ok(dx:Float, dy:Float, rx:Float, ry:Float, br:Float):Bool
+			return dx >= rx || dy >= ry || (br >= rx && br >= ry);
+		return ok(dl, dt, r[4], r[5], cr[0])
+			&& ok(dr, dt, r[6], r[7], cr[1])
+			&& ok(dr, db, r[8], r[9], cr[2])
+			&& ok(dl, db, r[10], r[11], cr[3]);
+	}
+
 	// (whether a window's clips cut to a layer's shape: a rectangle or one rounded, not turned; with a rounded clip
 	// in it or around it, which a window keeps one of, where one is clear of the other's corners)
 	function clipped(ui:UiPainter, st:Int, c:ClipMasks.ClipShape):Bool {
 		if (!ui.clipsTo(c)) return false;
+		var cr = UiPainter.radiiOf(c.path);
+		if (cr == null) return false;
 		var b = c.bounds, s = st, moved = false;
 		inline function turned(s:Int):Bool
 			return order.matrices[s] != null && (Math.abs(order.matrices[s].b) > 1e-6 || Math.abs(order.matrices[s].c) > 1e-6);
@@ -280,11 +301,9 @@ class BoxPainter {
 			s = order.parents[s];
 			var r = order.rects[s];
 			if (order.kinds[s] != PaintOrder.CLIP || r.length <= 4) continue;
-			var e = 0.0;
-			for (k in 4...r.length) e = Math.max(e, r[k]);
-			if (moved || order.scrolled[st] || b[0] < r[0] + e || b[1] < r[1] + e || b[2] > r[0] + r[2] - e || b[3] > r[1] + r[3] - e) return false;
+			if (moved || order.scrolled[st] || !insideRounded(r, b, cr)) return false;
 		}
-		var plain = UiPainter.square(c.path);
+		var plain = cr[0] == 0 && cr[1] == 0 && cr[2] == 0 && cr[3] == 0;
 		for (t in st + 1...order.parents.length) {
 			var r = order.rects[t];
 			if (order.kinds[t] != PaintOrder.CLIP || r.length <= 4) continue;
@@ -293,7 +312,11 @@ class BoxPainter {
 				if (order.matrices[up] != null || order.scroller[up]) moved = true;
 				up = order.parents[up];
 			}
-			if (up == st && (moved || !plain || r[0] < b[0] || r[1] < b[1] || r[0] + r[2] > b[2] || r[1] + r[3] > b[3])) return false;
+			if (up != st) continue;
+			if (moved) return false;
+			// (either r is wholly inside square b, or b is wholly inside r: Renderer.pushClip keeps the tighter one)
+			if (insideRounded(r, b, cr)) continue;
+			if (!plain || r[0] < b[0] || r[1] < b[1] || r[0] + r[2] > b[2] || r[1] + r[3] > b[3]) return false;
 		}
 		return true;
 	}

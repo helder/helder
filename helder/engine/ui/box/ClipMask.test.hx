@@ -136,6 +136,84 @@ function tests() {
 			v.update();
 			equals(look(soft(v), [[2, 2]]), "b");
 		});
+		test("inline SVG masks cached per-SVG and invariant to unrelated state or layout shifts", () -> {
+			var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="blue"/></svg>';
+			var v = DocumentView.html(Dom.parse('<!doctype html><style>body { margin: 0 } .m { width: 40px; height: 40px; mask: linear-gradient(black, black) }</style>'
+				+ '<body><div id=s style="height:10px"></div><div id=a class=m>$svg</div><div id=b class=m>$svg</div></body>'));
+			v.layout(100, 120);
+			v.watch();
+			var list = new DisplayList(), p = new UiPainter(list, 100, 120);
+			function paint():Array<Null<helder.core.Bitmap>> {
+				list.begin();
+				p.begin(list, 100, 120, 1, 0, 0, 100, 120);
+				v.paint(p, [0, 0, 100, 120]);
+				p.end();
+				var ba = v.boxesOf(v.document.getElementById("a"))[0];
+				var bb = v.boxesOf(v.document.getElementById("b"))[0];
+				var ma = @:privateAccess p.oldMaskeds.get(ba), mb = @:privateAccess p.oldMaskeds.get(bb);
+				return [ma == null ? null : ma.image, mb == null ? null : mb.image];
+			}
+			var first = paint();
+			equals(first[0] != null && first[1] != null, true);
+			// Second paint reuses both cached masked images
+			var second = paint();
+			equals(second[0] == first[0], true);
+			equals(second[1] == first[1], true);
+			// Unrelated opacity change on #s shifts PaintOrder state indices; neither mask should miss
+			v.document.getElementById("s").setAttribute("style", "height:10px;opacity:0.5");
+			v.update();
+			var afterOrder = paint();
+			equals(afterOrder[0] == first[0], true);
+			equals(afterOrder[1] == first[1], true);
+			// Mutating #b's inline SVG style invalidates #b alone, not #a
+			var rectB = v.document.getElementById("b").firstElementChild.firstElementChild;
+			rectB.setAttribute("style", "fill: red");
+			v.update();
+			var afterSvgB = paint();
+			equals(afterSvgB[0] == first[0], true);
+			equals(afterSvgB[1] != first[1], true);
+		});
+		test("rounded clip-path wholly inside overflow border-radius stays on GPU clip", () -> {
+			both("overflow: hidden; border-radius: 6px; clip-path: inset(6px 4px round 6px)", [[2, 2], [20, 2], [2, 20], [20, 20], [38, 20]], "...b.");
+			var v = view("overflow: hidden; border-radius: 6px; clip-path: inset(6px 4px round 6px)", "");
+			var list = new DisplayList(), p = new UiPainter(list, 50, 50);
+			list.begin();
+			p.begin(list, 50, 50, 1, 0, 0, 50, 50);
+			v.paint(p, [0, 0, 50, 50]);
+			p.end();
+			var count = 0;
+			for (_ in @:privateAccess p.oldMaskeds) count++;
+			equals(count, 0);
+		});
+		test("framed painter retains cached ClipMasks across skipped frames and evicts after TTL", () -> {
+			var v = view("mask: linear-gradient(black, black)", "");
+			var list = new DisplayList(), p = new UiPainter(list, 50, 50);
+			p.frame();
+			list.begin();
+			p.begin(list, 50, 50, 1, 0, 0, 50, 50);
+			v.paint(p, [0, 0, 50, 50]);
+			p.end();
+			p.frame();
+			var first:Null<helder.core.Bitmap> = null;
+			for (m in @:privateAccess p.oldMaskeds) first = m.image;
+			equals(first != null, true);
+			// Skip painting for 2 frames (simulating an unrepainted retained layer): still cached
+			p.frame();
+			p.frame();
+			list.begin();
+			p.begin(list, 50, 50, 1, 0, 0, 50, 50);
+			v.paint(p, [0, 0, 50, 50]);
+			p.end();
+			p.frame();
+			var reused:Null<helder.core.Bitmap> = null;
+			for (m in @:privateAccess p.oldMaskeds) reused = m.image;
+			equals(reused == first, true);
+			// After MASK_TTL frames without painting, the entry is evicted
+			for (_ in 0...10) p.frame();
+			var remaining = 0;
+			for (_ in @:privateAccess p.oldMaskeds) remaining++;
+			equals(remaining, 0);
+		});
 	});
 }
 

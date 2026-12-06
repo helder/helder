@@ -103,6 +103,8 @@ class DocumentView {
 	public var tree(default, null):Null<BoxTree> = null;
 	public var root(default, null) = -1;
 	public var layoutEpoch(default, null) = 0;
+	var svgEpoch = 0;
+	final svgEpochs = new ObjectMap<Element, Int>();
 	// (made when first asked for after a layout, by paint or a hit test: a layout alone, a test's or a
 	// position query's, makes none)
 	@:isVar public var order(get, null):Null<PaintOrder> = null;
@@ -392,6 +394,8 @@ class DocumentView {
 	// again at the next layout.
 	public function recascade(c:DocumentCascade) {
 		cascade = c;
+		svgEpoch++;
+		svgEpochs.clear();
 		releaseLayout();
 		if (changes != null) {
 			changes.detach();
@@ -976,6 +980,8 @@ class DocumentView {
 			}
 		}
 		if (c == null || styles == null || tree == null || !c.dirty()) return NOTHING;
+		if (c.sheetsChanged || c.shadowChanged) svgEpoch++;
+		for (el in c.svgDirty) svgEpochs.set(el, (svgEpochs.get(el) ?? 0) + 1);
 		// (the document's sheets changed: try incremental sheet append first; fall back to full recascade)
 		var sheetMarked:Null<Array<Element>> = null;
 		if (c.sheetsChanged) {
@@ -1319,6 +1325,10 @@ class DocumentView {
 			var level = pairs.get(now);
 			if (level == null) pairs.set(now, level = styles.level(old, now));
 			if (level == NOTHING) continue;
+			if (el.namespaceURI == DocumentChanges.SVG) {
+				var r = DocumentChanges.svgRoot(el);
+				if (r != null) svgEpochs.set(r, (svgEpochs.get(r) ?? 0) + 1);
+			}
 			if (level == TREE) {
 				remade.push(el);
 				continue;
@@ -1602,6 +1612,8 @@ class DocumentView {
 		if (order == null) return;
 		if (scope == 0) fragments.painting();
 		var bp = new BoxPainter(fragments, order, images(), svg);
+		bp.svgEpoch = changes != null ? svgEpoch : -1;
+		bp.svgEpochs = changes != null ? svgEpochs : null;
 		if (area != null) {
 			if (scope == 0) placedRuns.next();
 			bp.placedRuns = placedRuns;

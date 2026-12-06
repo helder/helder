@@ -446,15 +446,30 @@ class Gradients {
 		var g = shader(t, 0, 0, tw, th), l = Std.downcast(g, helder.engine.canvas.Gradient.LinearGradient);
 		// (an angle's ends through cos and sin: along an axis within a rounding's error)
 		if (l != null && Math.abs(l.y0 - l.y1) < 1e-6) th = 1 else if (l != null && Math.abs(l.x0 - l.x1) < 1e-6) tw = 1;
-		for (k in tiles) if (k.term == t && k.w == tw && k.h == th) return k.bitmap;
+		var i = tiles.length;
+		while (i-- > 0) {
+			var k = tiles[i];
+			if (k.term == t && k.w == tw && k.h == th) {
+				if (i != tiles.length - 1) {
+					tiles.splice(i, 1);
+					tiles.push(k);
+				}
+				return k.bitmap;
+			}
+		}
 		var b = g == null ? null : drawTile(g, tw, th);
 		if (b == null) return null;
-		if (tiles.length >= 16) tiles.shift();
+		tilePixels += tw * th;
+		while (tiles.length >= 128 || (tiles.length > 0 && tilePixels > 16 * 1024 * 1024)) {
+			var old = tiles.shift();
+			tilePixels -= old.w * old.h;
+		}
 		tiles.push({term: t, w: tw, h: th, bitmap: b});
 		return b;
 	}
 
 	static final tiles:Array<{term:CssTerm, w:Int, h:Int, bitmap:Bitmap}> = [];
+	static var tilePixels = 0;
 
 	static function drawTile(g:Gradient, tw:Int, th:Int):Null<Bitmap> {
 		var c = new Canvas(tw, th);

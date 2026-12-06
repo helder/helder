@@ -35,6 +35,7 @@ class MaskParts {
 // A context drawn apart, and what it was drawn from
 class MaskedImage {
 	public var image:Null<Bitmap> = null;
+	@:allow(helder.engine.ui.box.UiPainter) var age = 0;
 
 	final numbers:Array<Float>;
 	final refs:Array<Null<{}>>;
