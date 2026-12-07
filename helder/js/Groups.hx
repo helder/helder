@@ -134,6 +134,9 @@ class Groups {
 		{name: "messaging", installer: "DomMessaging", names: ["MessageChannel", "MessagePort", "MessageEvent"]},
 		// (Web Workers: dedicated worker script execution over Messages and isolated realms; Seed.libInstallDomWorker where helder.worker is defined)
 		{name: "worker", installer: "DomWorker", names: ["Worker", "WorkerGlobalScope", "DedicatedWorkerGlobalScope"]},
+		// (Service Workers & Cache API: caches, CacheStorage, Cache, navigator.serviceWorker, FetchEvent, ExtendableEvent)
+		{name: "serviceworker", installer: "ServiceWorker", names: ["caches", "CacheStorage", "Cache", "serviceWorker", "ServiceWorker",
+			"ServiceWorkerRegistration", "ServiceWorkerContainer", "FetchEvent", "ExtendableEvent"]},
 		// (Canvas 2D & WebGPU: a <canvas>'s context and what it draws with, helder.engine.dom.canvas's & helder.gfx's)
 		{name: "canvas", installer: "DomCanvas", names: ["getContext", "toDataURL", "CanvasRenderingContext2D", "Path2D", "ImageData", "DOMMatrix",
 			"CanvasGradient", "CanvasPattern", "TextMetrics", "gpu", "GPUBufferUsage", "GPUTextureUsage", "GPUShaderStage", "GPUMapMode", "GPUColorWrite"]},

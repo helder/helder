@@ -48,6 +48,8 @@ private typedef HeadersIterState = {
 class Fetches {
 	static var HeadersIteratorProto:Null<JsObject> = null;
 	static final headerIters = new ObjectMap<JsObject, HeadersIterState>();
+	// Optional ServiceWorker fetch interceptor (wired by ServiceWorkers.setup() only when installed).
+	public static var intercept:Null<Request->Null<Dynamic>> = null;
 
 	@:world.links("fetch")
 	public static function setup() {
@@ -166,6 +168,13 @@ class Fetches {
 				var bytesP = Streams.readAllBytes(req.bodyStream, req.signal);
 				Promises.observe(bytesP, rawBytes -> {
 					req.setResolvedBody(cast rawBytes);
+					if (intercept != null) {
+						var swRes = intercept(req);
+						if (swRes != null) {
+							Promises.observe(Promises.resolved(swRes), v -> Promises.resolve(out, v), e -> Promises.reject(out, e));
+							return;
+						}
+					}
 					var task = Fetch.fetchRequest(req);
 					out.canceller = () -> task.cancel();
 					task.onCompletion((res, err) -> {
@@ -173,6 +182,10 @@ class Fetches {
 					});
 				}, err -> Promises.reject(out, err));
 				return out;
+			}
+			if (intercept != null) {
+				var swRes = intercept(req);
+				if (swRes != null) return swRes;
 			}
 			return taskToPromise(Fetch.fetchRequest(req), res -> wrap(res));
 		}));

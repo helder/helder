@@ -289,6 +289,8 @@ class Seed {
 
 	public static function libInstallFetch():Void Builtins.installFetch();
 
+	public static function libInstallServiceWorker():Void Builtins.installServiceWorker();
+
 	public static function libInstallFile():Void Builtins.installFile();
 
 	public static function libInstallXhr():Void Builtins.installXhr();
@@ -744,6 +746,7 @@ class Seed {
 		libInstallStorage();
 		libInstallIndexedDb();
 		libInstallFetch();
+		libInstallServiceWorker();
 		libInstallFile();
 		libInstallXhr();
 		libInstallWebSocket();

@@ -329,6 +329,16 @@ class Builtins {
 		publish();
 	}
 
+	// Service Workers & Cache API: caches, CacheStorage, Cache, navigator.serviceWorker, ServiceWorker*, FetchEvent, ExtendableEvent
+	public static function installServiceWorker() if (once("serviceworker")) {
+		installNavigator();
+		installFetch();
+		installEvents();
+		helder.js.dom.CacheStorage.setup();
+		helder.js.dom.ServiceWorkers.setup();
+		publish();
+	}
+
 	// hook registered by installFile() so DOM controls installed later get FileList / DataTransfer.items
 	static var onDomControls:Null<Void->Void> = null;
 

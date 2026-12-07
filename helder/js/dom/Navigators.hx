@@ -6,7 +6,7 @@ import helder.js.dom.Bind.JsDom;
 
 // navigator as a script sees it: language and languages the user's
 // (helder.web.Navigator, a screen's own while it is current), userAgent,
-// platform and onLine; Clipboards adds clipboard
+// platform and onLine; Clipboards adds clipboard, ServiceWorkers adds serviceWorker
 @:access(helder.js.Builtins)
 class Navigators {
 	public static function setup() {

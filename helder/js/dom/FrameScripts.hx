@@ -49,6 +49,29 @@ class FrameScripts {
 		};
 		Iframes.made = timers;
 		Iframes.run = run;
+		ServiceWorkers.realmHost = {
+			createRealm: g -> new Realm(g),
+			withRealm: (r, fn) -> Run.withRealm(cast r, fn),
+			currentGlobal: () -> Run.currentRealm?.global,
+			evalScript: (r, src, url, isModule, fetchSrc) -> {
+				var realm:Realm = cast r;
+				var out:Null<Dynamic> = null;
+				Run.withRealm(realm, () -> {
+					if (isModule) {
+						var reg = new Map<String, Module>();
+						Modules.withRegistry(reg, fetchSrc, () -> {
+							var m = Modules.compile(url, src);
+							Modules.link(m);
+							out = Modules.evaluate(m);
+						});
+					} else {
+						var fn = Eval.compile(src, helder.js.eval.Parser.SCRIPT, url);
+						Run.call(fn, fn.code, realm.global, [], undef());
+					}
+				});
+				return out;
+			}
+		};
 	}
 
 	static function scopeOf(w:FrameWindow):Scope {
