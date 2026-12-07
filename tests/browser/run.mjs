@@ -226,14 +226,25 @@ function spawnContentProbe(initialUrl, label) {
 	children.push(proc);
 
 	let stdoutBuf = "";
+	let stderrBuf = "";
 	const frames = [];
 	let loadDoneCount = 0;
 	let loadErrors = 0;
 	let devtoolsPort = 0;
 	let devtoolsTarget = "";
 
+	proc.stderr.on("data", chunk => { stderrBuf += chunk.toString("utf8"); });
+	proc.stdin.on("error", () => {});
+	proc.on("exit", (code, sig) => {
+		if (code !== 0 && code !== null && !proc.__expectedExit) {
+			console.error(`    [probe ${label}] exited unexpectedly code=${code} sig=${sig}${stderrBuf ? "\n" + stderrBuf.trim() : ""}`);
+		}
+	});
+
 	function send(obj) {
-		proc.stdin.write(JSON.stringify(obj) + "\n");
+		if (proc.stdin.writable && !proc.killed && proc.exitCode === null) {
+			proc.stdin.write(JSON.stringify(obj) + "\n");
+		}
 	}
 
 	proc.stdout.on("data", chunk => {
@@ -317,7 +328,7 @@ function spawnContentProbe(initialUrl, label) {
 		screenshot,
 		wheelBurst,
 		rssMb: () => readRssMb(proc.pid),
-		close: () => { try { proc.kill("SIGTERM"); } catch {} }
+		close: () => { proc.__expectedExit = true; try { proc.kill("SIGTERM"); } catch {} }
 	};
 }
 

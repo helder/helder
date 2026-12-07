@@ -26,13 +26,15 @@ import helder.core.async.Errors;
 class Http {
 	static var session = Ptr.nil();
 
-	// (the context: the last step's end, its number, its error)
+	// (the context: the last step's end, its number, its error, handle-closing flag)
 	static inline var EVENT = 0;
 	static inline var INFO = 4;
 	static inline var ERROR = 8;
+	static inline var CLOSING = 12;
 	static inline var SIZE = 16;
 
 	// (WINHTTP_CALLBACK_STATUS_*)
+	static inline var CLOSED = 0x00000800;
 	static inline var SENT = 0x00400000;
 	static inline var HEADERS = 0x00020000;
 	static inline var DATA = 0x00040000;
@@ -52,17 +54,18 @@ class Http {
 		var method = options?.method ?? "GET";
 		var follow = options?.followRedirects != false;
 		var conn = Arena.scopedValue(a -> WinHttpApi.WinHttpConnect(open(url), a.wstring(u.host), u.port, 0));
-		if (conn.isNull()) throw new Exception('$url: WinHTTP did not connect');
+		if (conn.isNull()) throw new Exception('$url: WinHTTP did not connect (${Win32.GetLastError()})');
 		// (WINHTTP_FLAG_SECURE)
 		var req = Arena.scopedValue(a -> WinHttpApi.WinHttpOpenRequest(conn, a.wstring(method), a.wstring(u.path), Ptr.nil(), Ptr.nil(), Ptr.nil(), u.secure ? 0x00800000 : 0));
 		if (req.isNull()) {
+			var err = Win32.GetLastError();
 			WinHttpApi.WinHttpCloseHandle(conn);
-			throw new Exception('$url: WinHTTP did not open the request');
+			throw new Exception('$url: WinHTTP did not open the request ($err)');
 		}
 		var ctx = LibC.malloc(SIZE);
 		LibC.memset(ctx, 0, SIZE);
-		// (the completions only: no handle's closing after the context is gone)
-		WinHttpApi.WinHttpSetStatusCallback(req, Callback.addr(callback), SENT | HEADERS | DATA | READ | FAILED, 0);
+		// (include CLOSED so ctx/buffers are only freed once WinHTTP finishes all callbacks)
+		WinHttpApi.WinHttpSetStatusCallback(req, Callback.addr(callback), SENT | HEADERS | DATA | READ | FAILED | CLOSED, 0);
 		if (!follow) {
 			// (WINHTTP_OPTION_DISABLE_FEATURE = 63, WINHTTP_DISABLE_REDIRECTS = 2)
 			var opt = LibC.malloc(4);
@@ -90,22 +93,44 @@ class Http {
 		var data = body.length > 0 ? LibC.malloc(body.length) : Ptr.nil();
 		if (body.length > 0) LibC.memcpy(data, BytesPtr.of(body, 0, body.length), body.length);
 		var readBuf = Ptr.nil();
+		var asyncStarted = false;
 		var status = 0, statusText = "", map = new Map<String, String>(), list:Array<Array<String>> = [], finalUrl = url;
 		inline function close() {
-			WinHttpApi.WinHttpSetStatusCallback(req, Ptr.nil(), 0, 0);
-			WinHttpApi.WinHttpCloseHandle(req);
-			WinHttpApi.WinHttpCloseHandle(conn);
-			if (!readBuf.isNull()) {
-				LibC.free(readBuf);
-				readBuf = Ptr.nil();
+			var rb = readBuf;
+			readBuf = Ptr.nil();
+			if (!asyncStarted) {
+				WinHttpApi.WinHttpSetStatusCallback(req, Ptr.nil(), 0, 0);
+				WinHttpApi.WinHttpCloseHandle(req);
+				WinHttpApi.WinHttpCloseHandle(conn);
+				if (!rb.isNull()) LibC.free(rb);
+				if (!data.isNull()) LibC.free(data);
+				LibC.free(ctx);
+			} else {
+				WinHttpApi.WinHttpCloseHandle(req);
+				WinHttpApi.WinHttpCloseHandle(conn);
+				if (Atomic.load32(ctx.add(CLOSING)) != 0) {
+					if (!rb.isNull()) LibC.free(rb);
+					if (!data.isNull()) LibC.free(data);
+					LibC.free(ctx);
+				} else {
+					var loop = Loop.current();
+					loop.hold();
+					loop.check(() -> {
+						if (Atomic.load32(ctx.add(CLOSING)) == 0) return false;
+						if (!rb.isNull()) LibC.free(rb);
+						if (!data.isNull()) LibC.free(data);
+						LibC.free(ctx);
+						loop.release();
+						return true;
+					});
+				}
 			}
-			if (!data.isNull()) LibC.free(data);
-			LibC.free(ctx);
 		}
 		try {
 			var h = headers.toString();
 			var sent = Arena.scopedValue(a -> WinHttpApi.WinHttpSendRequest(req, h == "" ? Ptr.nil() : a.wstring(h), -1, data, body.length, body.length, ctx));
 			if (!sent) throw new Exception('$url: WinHTTP did not send (${Win32.GetLastError()})');
+			asyncStarted = true;
 			await(ctx, SENT, url);
 			if (!WinHttpApi.WinHttpReceiveResponse(req, Ptr.nil())) throw new Exception('$url: WinHTTP did not receive (${Win32.GetLastError()})');
 			await(ctx, HEADERS, url);
@@ -194,7 +219,7 @@ class Http {
 		var loop = Loop.current();
 		loop.hold();
 		loop.submitted = haxe.Timer.stamp();
-		var e = Async.suspendCancellable(cont -> {
+		var e = try Async.suspendCancellable(cont -> {
 			var done = false;
 			loop.check(() -> {
 				if (done) return true;
@@ -206,7 +231,10 @@ class Http {
 				return true;
 			});
 			return _ -> done = true;
-		});
+		}) catch (err:Exception) {
+			loop.release();
+			throw Errors.kept(err);
+		}
 		loop.release();
 		if (e == FAILED) throw new Exception('$url: WinHTTP failed (${Mem.getI32(ctx, ERROR)})');
 		if (e != event) throw new Exception('$url: WinHTTP said $e, not $event');
@@ -263,6 +291,10 @@ class Http {
 	// (the system's threads, no GC: the step's end noted, the event last)
 	@:hxmc.callback @:hxmc.noGc static function callback(handle:Ptr, ctx:Ptr, status:Int, info:Ptr, infoLength:Int):Void {
 		if (ctx.isNull()) return;
+		if (status == CLOSED) {
+			Atomic.store32(ctx.add(CLOSING), 1);
+			return;
+		}
 		if (status == DATA) Mem.setI32(ctx, INFO, Mem.getI32(info, 0));
 		else if (status == READ) Mem.setI32(ctx, INFO, infoLength);
 		// (WINHTTP_ASYNC_RESULT: its dwError after the DWORD_PTR)
@@ -427,7 +459,7 @@ class WinWebSocket {
 	@:coroutine function wait(at:Int):Int {
 		var loop = Loop.current();
 		loop.hold();
-		var e = Async.suspendCancellable(cont -> {
+		var e = try Async.suspendCancellable(cont -> {
 			var done = false;
 			loop.check(() -> {
 				if (done) return true;
@@ -439,7 +471,10 @@ class WinWebSocket {
 				return true;
 			});
 			return _ -> done = true;
-		});
+		}) catch (err:Exception) {
+			loop.release();
+			throw Errors.kept(err);
+		}
 		loop.release();
 		return e;
 	}
