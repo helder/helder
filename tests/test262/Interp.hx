@@ -30,7 +30,6 @@ class Interp {
 	static function module(i:Int, source:String, path:String, harness:String, negative:Null<{phase:String, type:String}>, async:Bool) {
 		helder.js.eval.Run.resetLexicals();
 		Modules.reset();
-		Modules.fetch = url -> sys.FileSystem.exists(url) ? sys.io.File.getContent(url) : null;
 		done = 0;
 		doneError = null;
 		var phase = "parse", error:Dynamic = null, threw = false, rejected:Dynamic = null;
@@ -75,6 +74,7 @@ class Interp {
 		Seed.libInstallAll();
 		Eval.install();
 		Modules.install();
+		Modules.fetch = url -> sys.FileSystem.exists(url) ? sys.io.File.getContent(url) : null;
 		// (test262 tests intentionally create unhandled rejected promises; never Sys.exit the batch)
 		Promises.report = _ -> {};
 		var batch:{harness:haxe.DynamicAccess<String>, tests:Array<{source:String, includes:Array<String>, negative:Null<{phase:String, type:String}>, async:Bool, flags:Array<String>, path:String}>} = haxe.Json.parse(sys.io.File.getContent(Sys.args()[0]));
@@ -106,6 +106,7 @@ class Interp {
 				realm.restore();
 				continue;
 			}
+			Modules.reset();
 			// (each test a script of its own: a global scope without the last one's lexical names)
 			helder.js.eval.Run.resetLexicals();
 			// (onlyStrict: the test strict; raw: as it is, no harness; else sloppy)

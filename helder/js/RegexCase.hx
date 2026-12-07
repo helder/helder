@@ -13,25 +13,20 @@ class RegexCase {
 	static final classes:Array<Null<Map<Int, Array<Int>>>> = [null, null];
 	static final letters:Array<Array<Int>> = [[], []];
 
-	static function text(c:Int):String {
-		if (c < 0x10000) return String.fromCharCode(c);
-		return String.fromCharCode(0xd800 + ((c - 0x10000) >> 10)) + String.fromCharCode(0xdc00 + (c & 1023));
-	}
-
-	// (a mapping to one character, else the character itself)
-	static function one(s:String, c:Int):Int {
-		if (s.length == 1) return StringTools.fastCodeAt(s, 0);
-		if (s.length != 2 || c < 0x10000) return c;
-		return ((StringTools.fastCodeAt(s, 0) - 0xd800) << 10) + (StringTools.fastCodeAt(s, 1) - 0xdc00) + 0x10000;
+	// (a BMP character's mapping as hxmc's strings have it, one to one)
+	static function other(c:Int, down:Bool):Int {
+		var s = String.fromCharCode(c), to = down ? s.toLowerCase() : s.toUpperCase();
+		return to.length == 1 ? StringTools.fastCodeAt(to, 0) : c;
 	}
 
 	public static function canonical(c:Int, unicode:Bool):Int {
 		if (c < 128) return c >= 97 && c <= 122 ? c - 32 : c;
 		if (!unicode) {
 			if (c > 0xffff) return c;
-			var u = one(text(c).toUpperCase(), c);
+			var u = other(c, false);
 			return u < 128 ? c : u;
 		}
+		if (c > 0xffff) return Cases.one(c, true);
 		// (CaseFolding.txt's simple foldings the case mappings do not give)
 		switch c {
 			case 0x130 | 0x131: return c;
@@ -40,7 +35,7 @@ class RegexCase {
 			case 0xfb05: return 0xfb06;
 			case _:
 		}
-		var u = one(text(c).toUpperCase(), c), l = one(text(u).toLowerCase(), u);
+		var l = other(other(c, false), true);
 		return l < 128 ? canonical(l, true) : l;
 	}
 

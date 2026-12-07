@@ -54,6 +54,14 @@ class Reaction {
 	}
 }
 
+class JsFromSync extends JsObject {
+	public final steps:Steps;
+	public function new(proto:JsObject, steps:Steps) {
+		super(proto);
+		this.steps = steps;
+	}
+}
+
 class JsAsyncGenerator extends JsGenerator {
 	public var requests:Array<{mode:Int, value:Dynamic, promise:JsPromise}> = [];
 	public var busy = false;
@@ -307,7 +315,7 @@ class Promises {
 	}
 
 	public static function resolved(v:Dynamic):JsPromise {
-		if (Std.isOfType(v, JsPromise) && (v : JsPromise).proto == PromiseProto) return v;
+		if (Std.isOfType(v, JsPromise) && same(getNamed(v, "constructor"), PromiseCtor)) return v;
 		var p = create(PromiseProto);
 		resolve(p, v);
 		return p;
@@ -533,17 +541,20 @@ class Promises {
 	// Async generators: requests (next/throw/return) queue up; each runs the
 	// body through its awaits until a yield or the end settles its promise.
 	public static var AsyncGeneratorProto:JsObject;
+	static var FromSyncProto:JsObject;
 	static function setupAsyncGenerators():Void {
 		var asyncIteratorProto = new JsObject(Builtins.ObjectProto);
 		asyncIteratorProto.setOwn(Symbols.asyncIterator, Builtins.nativeFunction("[Symbol.asyncIterator]", 0, (t, _, _) -> t), Attr.HIDDEN);
 		AsyncGeneratorProto = new JsObject(asyncIteratorProto);
+		FromSyncProto = new JsObject(asyncIteratorProto);
+		for (name in ["next", "return", "throw"]) FromSyncProto.setOwn(name, Builtins.nativeFunction(name, 1, (t, a, _) -> fromSync(t, name, a)), Attr.HIDDEN);
 		AsyncGeneratorProto.setOwn(Symbols.toStringTag, "AsyncGenerator", Attr.HIDDEN | Attr.READONLY);
 		for (name in ["next", "throw", "return"]) {
 			var mode = name == "next" ? 0 : name == "throw" ? 1 : 2;
 			AsyncGeneratorProto.setOwn(name, Builtins.nativeFunction(name, 1, (t, a, _) -> {
 				var p = create(PromiseProto);
 				if (!Std.isOfType(t, JsAsyncGenerator)) {
-					reject(p, Builtins.makeError("TypeError", name + " method called on incompatible receiver " + Seed.text(t)));
+					reject(p, Builtins.makeError("TypeError", name + " method called on incompatible receiver " + describe(t)));
 					return p;
 				}
 				var g:JsAsyncGenerator = t;
@@ -576,33 +587,70 @@ class Promises {
 			}
 			var v = get(r, "value");
 			if (!Seed.truth(get(r, "done")) && g.awaiting) {
-				then(resolved(v), host(x -> run(x, 0)), host(e -> run(e, 1)), null);
+				var value:JsPromise;
+				try value = resolved(v) catch (e:Dynamic) {
+					run(e, 1);
+					return;
+				}
+				then(value, host(x -> run(x, 0)), host(e -> run(e, 1)), null);
 				return;
 			}
 			finish(p -> resolve(p, r));
 		}
-		// (return() on a finished generator awaits its value)
-		if (g.finished && request.mode == 2) {
-			then(resolved(request.value), host(x -> finish(p -> resolve(p, iterResult(x, true)))), host(e -> finish(p -> reject(p, e))), null);
+		// (return() on a generator that is over, or never started, awaits its value)
+		if ((g.finished || !g.started) && request.mode == 2) {
+			g.finished = true;
+			var value:JsPromise;
+			try value = resolved(request.value) catch (e:Dynamic) {
+				finish(p -> reject(p, e));
+				return;
+			}
+			then(value, host(x -> finish(p -> resolve(p, iterResult(x, true)))), host(e -> finish(p -> reject(p, e))), null);
 			return;
 		}
 		run(request.value, request.mode);
 	}
 
-	// for await: an async iterator, or a sync one whose values are awaited.
+	// for await and an async generator's yield*: an async iterator, or a sync one whose values are awaited.
 	public static function asyncIterator(o:Dynamic):Dynamic {
-		var method = o == null || o == undef() ? undef() : getKey(o, Symbols.asyncIterator, o);
-		if (method != undef() && method != null) return call(method, o, []);
-		var it = iterator(o);
-		var wrapper = new JsObject(Builtins.ObjectProto);
-		wrapper.setOwn("next", Builtins.nativeFunction("next", 1, (_, _, _) -> {
-			var r = next(it);
-			var p = create(PromiseProto);
-			var done = Seed.truth(get(r, "done"));
-			then(resolved(get(r, "value")), host(v -> resolve(p, iterResult(v, done))), host(e -> reject(p, e)), null);
-			return p;
-		}), Attr.HIDDEN);
-		return wrapper;
+		var method = o == null || o == undef() ? undef() : methodOf(o, Symbols.asyncIterator);
+		if (method == undef()) return new JsFromSync(FromSyncProto, Steps.of(o));
+		var it = call(method, o, []);
+		return isObject(it) ? it : error("TypeError", "Result of the Symbol.asyncIterator method is not an object");
+	}
+
+	// %AsyncFromSyncIteratorPrototype%'s methods
+	static function fromSync(t:JsFromSync, name:String, a:Array<Dynamic>):JsPromise {
+		var p = create(PromiseProto), steps = t.steps, it = steps.target;
+		try {
+			var r:Dynamic;
+			if (name == "next") r = a.length == 0 ? steps.result() : steps.result(a[0]);
+			else {
+				var method = methodOf(it, name);
+				if (method == undef()) {
+					if (name == "return") {
+						resolve(p, iterResult(arg(a, 0), true));
+						return p;
+					}
+					close(it, false);
+					return error("TypeError", "The iterator does not provide a 'throw' method");
+				}
+				r = call(method, it, a);
+			}
+			if (!isObject(r)) error("TypeError", "Iterator result " + describe(r) + " is not an object");
+			var done = Seed.truth(getNamed(r, "done")), value = getNamed(r, "value");
+			// (a value that rejects ends the iteration: the sync iterator is told)
+			var closes = !done && name != "return", awaited:JsPromise;
+			try awaited = resolved(value) catch (e:Dynamic) {
+				if (closes) close(it, true);
+				throw e;
+			}
+			then(awaited, host(v -> resolve(p, iterResult(v, done))), host(e -> {
+				if (closes) close(it, true);
+				reject(p, e);
+			}), null);
+		} catch (e:Dynamic) reject(p, e);
+		return p;
 	}
 
 	// An async function call: runs its body to the first await synchronously.
@@ -636,7 +684,12 @@ class Promises {
 				resolve(p, v);
 				return;
 			}
-			var q = resolved(v), t = ++turn;
+			var q:JsPromise;
+			try q = resolved(v) catch (e:Dynamic) {
+				run(e, 1);
+				return;
+			}
+			var t = ++turn;
 			awaited = q;
 			q.awaiter = g;
 			then(q, host(x -> if (t == turn) run(x, 0)), host(e -> if (t == turn) run(e, 1)), null);

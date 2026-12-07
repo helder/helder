@@ -38,7 +38,7 @@ class Async {
 		for (name in ["next", "throw", "return"]) {
 			var mode = name == "next" ? 0 : name == "throw" ? 1 : 2;
 			GeneratorProto.setOwn(name, Builtins.nativeFunction(name, 1, (t, a, _) -> {
-				if (!Std.isOfType(t, JsGenerator)) error("TypeError", name + " method called on incompatible receiver " + Seed.text(t));
+				if (!Std.isOfType(t, JsGenerator)) error("TypeError", name + " method called on incompatible receiver " + describe(t));
 				return resume(t, arg(a, 0), mode);
 			}), Attr.HIDDEN);
 		}

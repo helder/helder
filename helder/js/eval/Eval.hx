@@ -34,14 +34,7 @@ class Eval {
 		Frames.scripts = Run.trace;
 		Frames.scriptText = Run.traceText;
 		var f:JsFunction = Builtins.globals.get("Function");
-		f.native = (_, a, _) -> {
-			var n = a.length;
-			var params = [for (i in 0...n - 1) Seed.text(a[i])].join(",");
-			var body = n > 0 ? Seed.text(a[n - 1]) : "";
-			// (the body alone first: it may not close the function and go on)
-			compile("(function anonymous(\n) {\n" + body + "\n})", Parser.EVAL);
-			return run("(function anonymous(" + params + "\n) {\n" + body + "\n})");
-		};
+		f.native = (_, a, nt) -> Functions.create(FuncKind.NORMAL, a, nt);
 	}
 
 	static inline function global():JsObject return Run.currentGlobal();

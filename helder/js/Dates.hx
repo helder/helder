@@ -86,7 +86,7 @@ class Dates {
 
 	static function makeDate(d:Float, t:Float):Float return !Math.isFinite(d) || !Math.isFinite(t) ? Math.NaN : d * msPerDay + t;
 
-	static function timeClip(t:Float):Float return !Math.isFinite(t) || Math.abs(t) > 8.64e15 ? Math.NaN : trunc(t) + 0;
+	static function timeClip(t:Float):Float return !Math.isFinite(t) || Math.abs(t) > 8.64e15 ? Math.NaN : Math.abs(t) < 1 ? 0 : trunc(t);
 
 	// (local time minus UTC, in ms, at UTC instant t: the screen's zone, else the system's)
 	static function offsetAt(t:Float):Float
@@ -371,6 +371,12 @@ class Dates {
 		method(p, "getYear", 0, (t, _, _) -> {
 			var v = thisTime(t);
 			return Math.isNaN(v) ? Math.NaN : yearFromTime(localTime(v)) - 1900;});
+		method(p, "setYear", 1, (t, a, _) -> {
+			var v = thisTime(t), y = Seed.numeric(arg(a, 0));
+			var base = Math.isNaN(v) ? 0.0 : localTime(v), whole = Math.isNaN(y) ? y : toIntegerOrInfinity(y);
+			if (whole >= 0 && whole <= 99) whole += 1900;
+			return (t : JsDate).time = Math.isNaN(y) ? y : timeClip(utc(makeDate(makeDay(whole, monthFromTime(base), dateFromTime(base)), timeWithinDay(base))));
+		});
 		method(p, "setTime", 1, (t, a, _) -> {
 			thisTime(t);
 			var v = timeClip(Seed.numeric(arg(a, 0)));
@@ -431,5 +437,6 @@ class Dates {
 			}
 			return error("TypeError", "Cannot convert object to primitive value");
 		});
+		p.setOwn(Symbols.toPrimitive, p.getOwn(Symbols.toPrimitive), Attr.HIDDEN | Attr.READONLY);
 	}
 }

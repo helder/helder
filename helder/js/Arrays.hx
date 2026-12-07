@@ -137,16 +137,31 @@ class Arrays {
 		for (name in ["at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values"]) unscopables.setOwn(name, true);
 		p.setOwn(Symbols.unscopables, unscopables, Attr.HIDDEN | Attr.READONLY);
 		Named.only("isArray", fixed(c, "isArray", 1, (_, a0:Dynamic, _, _) -> Exotics.isArray(a0)));
-		Named.only("of", method(c, "of", 0, (_, a, _) -> array(a.copy())));
-		Named.only("from", fixed(c, "from", 1, (_, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
-			var source = a0;
-			var f = a1;
-			var mapped = !same(f, undef());
+		Named.only("of", method(c, "of", 0, (t, a, _) -> {
+			if (t == ArrayCtor || !isConstructor(t)) return array(a.copy());
+			var out:JsObject = construct(t, [(a.length : Float)], t);
+			for (i in 0...a.length) Objects.createDataProperty(out, Std.string(i), a[i]);
+			putNamed(out, "length", (a.length : Float));
+			return out;}));
+		Named.only("from", fixed(c, "from", 1, (t, source:Dynamic, f:Dynamic, self:Dynamic) -> {
+			var mapped = !same(f, undef()), plain = t == ArrayCtor || !isConstructor(t);
 			if (mapped) callback(f);
 			if (source == null || same(source, undef())) error("TypeError", Seed.text(source) + " is not iterable");
-			var values = getKey(source, Symbols.iterator, source) != undef() ? toList(source) : arrayLikeList(toObject(source));
-			if (mapped) for (i in 0...values.length) values[i] = call2(f, a2, values[i], i);
-			return array(values);
+			var method = methodOf(source, Symbols.iterator), out:JsObject = null, n:Float = 0;
+			function store(v:Dynamic):Void {
+				writeResult(out, plain, n, mapped ? call2(f, self, v, n) : v);
+				n++;
+			}
+			if (!same(method, undef())) {
+				out = plain ? resultArray(0) : construct(t, [], t);
+				Steps.of(source, method).each(store);
+			} else {
+				var o = toObject(source), count = lengthOf(o);
+				out = plain ? resultArray(0) : construct(t, [count], t);
+				while (n < count) store(get(o, n));
+			}
+			resultLength(out, plain, n);
+			return out;
 		}));
 		Named.only("push", method(p, "push", 1, (t, a, _) -> {
 			if (Std.isOfType(t, JsArray)) {
@@ -164,6 +179,7 @@ class Arrays {
 			}
 			var o = toObject(t);
 			var n = lengthOf(o);
+			if (n + a.length > 9007199254740991.0) error("TypeError", "Pushing " + a.length + " elements on an array-like of length " + n + " is disallowed");
 			for (v in a) setAt(o, n++, v);
 			put(o, "length", n);
 			return n;
@@ -217,7 +233,8 @@ class Arrays {
 			var o = toObject(t);
 			var n = lengthOf(o);
 			var count = a.length;
-			var i = n;
+			if (count > 0 && n + count > 9007199254740991.0) error("TypeError", "Invalid array length");
+			var i = count == 0 ? 0 : n;
 			while (i > 0) {
 				i--;
 				if (hasAt(o, i)) setAt(o, i + count, get(o, i)); else deleteAt(o, i + count);
@@ -225,12 +242,12 @@ class Arrays {
 			for (j in 0...count) setAt(o, j, a[j]);
 			put(o, "length", n + count);
 			return n + count;}));
-		Named.only("join", fixed(p, "join", 1, (t, a0:Dynamic, _, _) -> join(toObject(t), same(a0, undef()) ? "," : Seed.text(a0))));
+		Named.only("join", fixed(p, "join", 1, (t, a0:Dynamic, _, _) -> join(toObject(t), a0)));
 		fixed(p, "toString", 0, (t, _, _, _) -> {
 			var o = toObject(t);
 			var j = get(o, "join");
 			return isCallable(j) ? call(j, o, []) : objectToString(o);});
-		Named.only("toLocaleString", fixed(p, "toLocaleString", 0, (t, _, _, _) -> join(toObject(t), ",")));
+		Named.only("toLocaleString", fixed(p, "toLocaleString", 0, (t, _, _, _) -> join(toObject(t), undef(), true)));
 		Named.only("slice", fixed(p, "slice", 2, (t, a0:Dynamic, a1:Dynamic, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
@@ -259,7 +276,7 @@ class Arrays {
 		Named.only("indexOf", fixed(p, "indexOf", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
-			var i = same(a1, undef()) ? 0 : toIntegerOrInfinity(a1);
+			var i = n == 0 || same(a1, undef()) ? 0 : toIntegerOrInfinity(a1);
 			if (i < 0) i = Math.max(i + n, 0);
 			var x = a0;
 			if (Std.isOfType(o, JsObject)) {
@@ -282,7 +299,7 @@ class Arrays {
 		Named.only("lastIndexOf", method(p, "lastIndexOf", 1, (t, a, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
-			var i = a.length < 2 ? n - 1 : toIntegerOrInfinity(arg(a, 1));
+			var i = n == 0 || a.length < 2 ? n - 1 : toIntegerOrInfinity(arg(a, 1));
 			if (i < 0) i += n; else i = Math.min(i, n - 1);
 			var x = arg(a, 0);
 			while (i >= 0) {
@@ -293,7 +310,7 @@ class Arrays {
 		Named.only("includes", fixed(p, "includes", 1, (t, a0:Dynamic, a1:Dynamic, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
-			var i = same(a1, undef()) ? 0 : toIntegerOrInfinity(a1);
+			var i = n == 0 || same(a1, undef()) ? 0 : toIntegerOrInfinity(a1);
 			if (i < 0) i = Math.max(i + n, 0);
 			var x = a0;
 			while (i < n) {
@@ -369,17 +386,17 @@ class Arrays {
 			var left:Float = 0;
 			while (left < Math.ffloor(n / 2)) {
 				var right = n - left - 1;
-				var l = hasAt(o, left), r = hasAt(o, right);
-				var lv = get(o, left), rv = get(o, right);
-				if (r) setAt(o, left, rv); else deleteAt(o, left);
-				if (l) setAt(o, right, lv); else deleteAt(o, right);
+				// (each looked for, then read, in turn)
+				var l = hasAt(o, left), lv = l ? get(o, left) : null, r = hasAt(o, right), rv = r ? get(o, right) : null;
+				if (r) setAt(o, left, rv); else if (l) deleteAt(o, left);
+				if (l) setAt(o, right, lv); else if (r) deleteAt(o, right);
 				left++;
 			}
 			return o;}));
 		Named.only("toReversed", fixed(p, "toReversed", 0, (t, _, _, _) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
-			return array([for (i in 0...Std.int(n)) get(o, n - 1 - i)]);}));
+			return array([for (i in 0...copied(n)) get(o, n - 1 - i)]);}));
 		Named.only("fill", fixed(p, "fill", 1, (t, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
 			var o = toObject(t);
 			var n = lengthOf(o);
@@ -395,6 +412,7 @@ class Arrays {
 				var spreadable = getKey(item, Symbols.isConcatSpreadable, item);
 				if (same(spreadable, undef()) ? Exotics.isArray(item) : Seed.truth(spreadable)) {
 					var n = lengthOf(item);
+					item = toObject(item);
 					if (to + n > 9007199254740991.0) error("TypeError", "Array result is too large");
 					var i:Float = 0;
 					while (i < n) {
@@ -422,7 +440,9 @@ class Arrays {
 			var start = relative(arg(a, 0), n);
 			var count = a.length == 0 ? 0 : a.length == 1 ? n - start : Math.min(Math.max(toIntegerOrInfinity(arg(a, 1)), 0), n - start);
 			var inserted = a.slice(2);
+			if (n + inserted.length - count > 9007199254740991.0) error("TypeError", "Invalid array length");
 			if (name == "toSpliced") {
+				copied(n + inserted.length - count);
 				var out = [];
 				var i:Float = 0;
 				while (i < start) out.push(get(o, i++));
@@ -469,6 +489,7 @@ class Arrays {
 			if (!same(cmp, undef())) callback(cmp);
 			var o = toObject(t);
 			var n = lengthOf(o);
+			if (name == "toSorted") copied(n);
 			var present:Array<Dynamic> = [];
 			var undefineds = 0;
 			// (an array without own properties or holes: its elements read and, sorted, written as they are)
@@ -562,11 +583,14 @@ class Arrays {
 			var i = toIntegerOrInfinity(a0);
 			if (i < 0) i += n;
 			if (i < 0 || i >= n) error("RangeError", "Invalid index : " + Seed.text(a0));
-			return array([for (j in 0...Std.int(n)) j == i ? a1 : get(o, j)]);}));
+			return array([for (j in 0...copied(n)) j == i ? a1 : get(o, j)]);}));
 	}
 
-	static function join(o:Dynamic, sep:String):String {
-		var n = lengthOf(o);
+	// (a copy's length: an array's)
+	static function copied(n:Float):Int return n > 4294967295.0 ? error("RangeError", "Invalid array length") : Std.int(n);
+
+	static function join(o:Dynamic, separator:Dynamic, locale = false):String {
+		var n = lengthOf(o), sep = same(separator, undef()) ? "," : Seed.text(separator);
 		var b = new StringBuf();
 		var i:Float = 0;
 		if (cycle.indexOf(o) >= 0) return "";
@@ -581,7 +605,7 @@ class Arrays {
 				var v:Dynamic = a == null ? hole : a.nums != null ? (k < a.nums.length ? a.nums[k] : hole) : k < a.items.length ? a.items[k] : hole;
 				if (same(v, hole)) v = get(o, i);
 				i++;
-				if (v != null && !same(v, undef())) b.add(Seed.text(v));
+				if (v != null && !same(v, undef())) b.add(Seed.text(locale ? callMethod(v, "toLocaleString", []) : v));
 			}
 		}
 		catch (e:haxe.Exception) {

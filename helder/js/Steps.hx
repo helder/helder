@@ -31,7 +31,7 @@ class Steps {
 	}
 
 	// the result as next gave it, for who passes it on
-	public function result():Dynamic return next == null ? Builtins.iteratorNext(target) : call(next, target, []);
+	public function result(?sent:Dynamic):Dynamic return next == null ? Builtins.iteratorNext(target) : call(next, target, sent == null ? [] : [sent]);
 
 	// the next value, or Lib.finished
 	public function value():Dynamic {

@@ -99,6 +99,28 @@ class Collections {
 		return true;
 	}
 
+	// getOrInsert and getOrInsertComputed
+	static function upsert(p:JsObject, weak:Bool):Void {
+		Named.only("getOrInsert", fixed(p, "getOrInsert", 2, (t, k:Dynamic, v:Dynamic, _) -> {
+			var m = thisMap(t, false, "getOrInsert", weak);
+			if (weak && !Weaks.holdable(k)) error("TypeError", "Invalid value used as weak map key");
+			var i = mapIndex(m, k);
+			if (i >= 0) return m.values[i];
+			mapPut(m, k, v);
+			return v;}));
+		Named.only("getOrInsertComputed", fixed(p, "getOrInsertComputed", 2, (t, k:Dynamic, f:Dynamic, _) -> {
+			var m = thisMap(t, false, "getOrInsertComputed", weak);
+			if (weak && !Weaks.holdable(k)) error("TypeError", "Invalid value used as weak map key");
+			callback(f);
+			if (isNumber(k) && Seed.numeric(k) == 0) k = 0.0;
+			var i = mapIndex(m, k);
+			if (i >= 0) return m.values[i];
+			// (put after the call: its own insertion of the key is replaced)
+			var v = call1(f, undef(), k);
+			mapPut(m, k, v);
+			return v;}));
+	}
+
 	// a new collection's values, each given to its adder
 	static function fill(m:JsMap, adder:Dynamic, source:Dynamic):Void {
 		callback(adder);
@@ -132,6 +154,7 @@ class Collections {
 				var m = thisMap(t, isSet, "get");
 				var i = mapIndex(m, a0);
 				return i < 0 ? undef() : m.values[i];}));
+			if (!isSet) upsert(p, false);
 			Named.only("has", fixed(p, "has", 1, (t, a0:Dynamic, _, _) -> mapIndex(thisMap(t, isSet, "has"), a0) >= 0));
 			if (isSet) fixed(p, "add", 1, (t, a0:Dynamic, _, _) -> mapPut(thisMap(t, true, "add"), a0, a0));
 			else Named.only("set", fixed(p, "set", 2, (t, a0:Dynamic, a1:Dynamic, _) -> mapPut(thisMap(t, false, "set"), a0, a1)));
@@ -179,6 +202,7 @@ class Collections {
 				return mapDelete(m, a0);}));
 			if (isSet) fixed(p, "add", 1, (t, a0:Dynamic, _, _) -> mapPut(thisMap(t, true, "add", true), key(a0), a0));
 			else {
+				upsert(p, true);
 				Named.only("get", fixed(p, "get", 1, (t, a0:Dynamic, _, _) -> {
 					var m = thisMap(t, false, "get", true);
 					var i = mapIndex(m, a0);

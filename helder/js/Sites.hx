@@ -116,7 +116,7 @@ class Sites {
 	// (own properties of its own kind: an array's length, a function's name,
 	// length and prototype, a string's length; elements are never a site's)
 	static function exotic(o:Dynamic, key:String):Bool
-		return Std.isOfType(o, JsArray) ? key == "length" : Std.isOfType(o, JsFunction) ? key == "name" || key == "length" || key == "prototype" : Std.isOfType(o, String) && key == "length";
+		return Std.isOfType(o, JsArray) ? key == "length" : Std.isOfType(o, JsFunction) ? key == "name" || key == "length" || key == "prototype" || key == "caller" || key == "arguments" : Std.isOfType(o, String) && key == "length";
 
 	static function fill(o:Dynamic, s:Shape, site:Site):Dynamic {
 		var key = site.key;

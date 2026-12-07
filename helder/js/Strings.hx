@@ -112,17 +112,17 @@ class Strings {
 			var needle = needle(a0, "startsWith");
 			return s.substr(from(s, a1), needle.length) == needle;}));
 		Named.only("lastIndexOf", m3("lastIndexOf", 1, (s, a0:Dynamic, a1:Dynamic, _) -> {
-			var n = s.length, num = Seed.numeric(a1);
+			var n = s.length, needle = Seed.text(a0), num = Seed.numeric(a1);
 			var pos = Math.isNaN(num) ? n : Std.int(Math.max(0, Math.min(toIntegerOrInfinity(num), n)));
-			return s.lastIndexOf(Seed.text(a0), Std.int(pos));}));
+			return s.lastIndexOf(needle, Std.int(pos));}));
 		Named.only("endsWith", m3("endsWith", 1, (s, a0:Dynamic, a1:Dynamic, _) -> {
 			var needle = needle(a0, "endsWith"), second = a1;
 			var end = same(second, undef()) ? s.length : from(s, second);
 			return end >= needle.length && s.substr(end - needle.length, needle.length) == needle;}));
-		Named.only("toLowerCase", m3("toLowerCase", 0, (s, _, _, _) -> s.toLowerCase()));
-		Named.only("toUpperCase", m3("toUpperCase", 0, (s, _, _, _) -> s.toUpperCase()));
-		Named.only("toLocaleLowerCase", m3("toLocaleLowerCase", 0, (s, _, _, _) -> s.toLowerCase()));
-		Named.only("toLocaleUpperCase", m3("toLocaleUpperCase", 0, (s, _, _, _) -> s.toUpperCase()));
+		Named.only("toLowerCase", m3("toLowerCase", 0, (s, _, _, _) -> Cases.lower(s)));
+		Named.only("toUpperCase", m3("toUpperCase", 0, (s, _, _, _) -> Cases.upper(s)));
+		Named.only("toLocaleLowerCase", m3("toLocaleLowerCase", 0, (s, _, _, _) -> Cases.lower(s)));
+		Named.only("toLocaleUpperCase", m3("toLocaleUpperCase", 0, (s, _, _, _) -> Cases.upper(s)));
 		Named.only("trim", m3("trim", 0, (s, _, _, _) -> trim(s, true, true)));
 		Named.only(["trimStart", "trimLeft"], m3("trimStart", 0, (s, _, _, _) -> trim(s, true, false)));
 		Named.only(["trimEnd", "trimRight"], m3("trimEnd", 0, (s, _, _, _) -> trim(s, false, true)));
@@ -160,7 +160,7 @@ class Strings {
 		Named.only("match", pattern("match", Symbols.match, 1, byRegExp(Symbols.match, "")));
 		Named.only("matchAll", pattern("matchAll", Symbols.matchAll, 1, byRegExp(Symbols.matchAll, "g")));
 		// (read-only: compiled code calls it itself on a string, Seed.stringCharCodeAt)
-		p.setOwn("charCodeAt", p.getOwn("charCodeAt"), Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
+		if (freezeBuiltins) p.setOwn("charCodeAt", p.getOwn("charCodeAt"), Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 		fixed(p, Symbols.iterator, 0, (t, _, _, _) -> new JsIterator(StringIteratorProto, thisString(t), "values"));
 	}
 

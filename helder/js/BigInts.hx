@@ -45,7 +45,7 @@ class BigInts {
 		Seed.bigIntNumber = v -> toFloat(v);
 		var c = Builtins.constructor("BigInt", 1, Proto, (_, a, nt) -> {
 			if (nt != undef()) error("TypeError", "BigInt is not a constructor");
-			var v = toPrimitive(arg(a, 0), "number");
+			var v:Dynamic = toPrimitive(arg(a, 0), "number");
 			return isNumber(v) ? ofNumber(v) : toBigInt(v);
 		});
 		Builtins.fixed(c, "asIntN", 2, (_, a0:Dynamic, a1:Dynamic, _) -> {
@@ -111,28 +111,20 @@ class BigInts {
 		return b.neg ? -v : v;
 	}
 
-	// the nearest number, halves to even
-	public static function toFloat(b:JsBigInt):Float {
-		var size = bits(b.mag), drop = size - 64;
-		if (size > 1024) return b.neg ? Math.NEGATIVE_INFINITY : Math.POSITIVE_INFINITY;
-		var m = b.mag;
-		if (drop > 0) {
-			// (64 bits, the last one set where any dropped one is: rounded once, below)
-			m = shiftDown(b.mag, drop);
-			if (lowBits(b.mag, drop)) m[0] |= 1;
-		} else drop = 0;
-		// (the top 53 bits exact, then what is below them)
-		var cut = bits(m) - 53, v = 0.0;
+	// the nearest number to b, or to b * 2^-scale, halves to even
+	public static function toFloat(b:JsBigInt, scale = 0):Float {
+		var m = b.mag, cut = bits(m) - 53, v:Float;
 		if (cut > 0) {
-			var top = shiftDown(m, cut), half = bitAt(m, cut - 1), rest = lowBits(m, cut - 1);
+			var top = shiftDown(m, cut);
 			v = plain(top);
-			if (half && (rest || top[0] & 1 != 0)) v++;
-			drop += cut;
+			if (bitAt(m, cut - 1) && (top[0] & 1 != 0 || lowBits(m, cut - 1))) v++;
+			scale -= cut;
 		} else v = plain(m);
-		while (drop > 0) {
-			var step = drop > 512 ? 512 : drop;
-			v *= Math.pow(2, step);
-			drop -= step;
+		// (2^-1074 and 2^1024 are no factors of their own)
+		while (scale != 0 && v != 0 && Math.isFinite(v)) {
+			var by = scale > 512 ? 512 : scale < -512 ? -512 : scale;
+			v *= Math.pow(2, -by);
+			scale -= by;
 		}
 		return b.neg ? -v : v;
 	}

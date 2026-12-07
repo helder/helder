@@ -45,6 +45,7 @@ const bless = process.env.BLESS === '1'
 const FEATURES = new Set(['Temporal', 'Intl', 'SharedArrayBuffer', 'Atomics', 'Atomics.waitAsync', 'Atomics.pause', 'ShadowRealm', 'cross-realm',
   'explicit-resource-management', 'import-defer', 'source-phase-imports', 'decorators', 'tail-call-optimization', 'IsHTMLDDA', 'host-gc-required',
   'iterator-sequencing', 'joint-iteration', 'immutable-arraybuffer', 'canonical-tz', 'await-dictionary',
+  'Iterator.prototype.join', 'iterator-includes', 'iterator-chunking',
   // (what the interpreter runs and compiled code leaves out)
   ...(interp ? [] : ['BigInt', 'WeakRef', 'FinalizationRegistry', 'resizable-arraybuffer', 'regexp-modifiers', 'Proxy', 'Reflect.setPrototypeOf',
     '__proto__', 'dynamic-import', 'array-grouping', 'Math.sumPrecise', 'upsert', 'uint8array-base64', 'json-parse-with-source', 'Array.fromAsync'])])

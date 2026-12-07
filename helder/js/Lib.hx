@@ -94,6 +94,8 @@ class Lib {
 	public static var runCode:(JsFunction, Dynamic, Array<Dynamic>, Dynamic) -> Dynamic = null;
 	public static var runCodeFixed:(JsFunction, Dynamic, Int, Dynamic, Dynamic, Dynamic) -> Dynamic = null;
 
+	public static var sloppy:JsFunction->Bool = _ -> false;
+
 	public static function protoFrom(newTarget:Dynamic, fallback:JsObject):JsObject {
 		if (!isObject(newTarget)) return fallback;
 		var obj:JsObject = cast newTarget;
@@ -208,6 +210,7 @@ class Lib {
 		return switch (name) {
 			case "name": f.name;
 			case "length": f.rest ? f.arity - 1 : f.arity;
+			case "caller" | "arguments" if (f.code != null && f.kind == JsFunction.PLAIN && sloppy(f)): null;
 			case "prototype" if (f.kind == JsFunction.PLAIN && (f.native == null || f.code != null)):
 				var p = new JsObject(Builtins.ObjectProto);
 				p.setOwn("constructor", f, Attr.HIDDEN);
@@ -315,7 +318,9 @@ class Lib {
 			if (name == "length") {
 				if (!a.lengthWritable) return refuse(strict, readOnlyText(name, obj));
 				if (!same(receiver, obj)) return setOn(receiver, name, v, strict);
-				return resizeArray(a, arrayLength(v)) || refuse(strict, "Cannot truncate array with a non-configurable element");
+				var length = arrayLength(v);
+				if (!a.lengthWritable) return refuse(strict, readOnlyText(name, obj));
+				return resizeArray(a, length) || refuse(strict, "Cannot truncate array with a non-configurable element");
 			}
 			var i = index(name);
 			if (i >= 0 && !obj.hasOwn(name)) {
@@ -849,7 +854,8 @@ class Lib {
 	public static function setPrototypeResult(o:JsObject, proto:Dynamic):Bool {
 		if (o.bits & JsObject.PROXY != 0) return Exotics.setProto(o, proto);
 		if (proto == o.proto) return true;
-		if (!o.extensible) return false;
+		// (Object.prototype's is null for good)
+		if (!o.extensible || o == Builtins.ObjectProto) return false;
 		var p:JsObject = proto;
 		while (p != null && p.bits & JsObject.PROXY == 0) {
 			if (p == o) return false;
@@ -864,7 +870,7 @@ class Lib {
 
 	// (an own property enumerable: a proxy's by its descriptor)
 	public static function enumerableOwn(o:JsObject, k:String):Bool {
-		if (o.bits & JsObject.PROXY == 0) return !(o.form == Form.ARRAY && k == "length") && o.attr(k) & Attr.HIDDEN == 0;
+		if (o.bits & JsObject.PROXY == 0) return !(o.form == Form.ARRAY && k == "length") && !(o.form == Form.FUNCTION && !o.hasOwn(k)) && o.attr(k) & Attr.HIDDEN == 0;
 		var d = Exotics.own(o, k);
 		return !same(d, undef()) && Seed.truth(get(d, "enumerable"));
 	}
@@ -951,11 +957,15 @@ class Lib {
 		var custom = getKey(c, Symbols.hasInstance, c);
 		if (!same(custom, undef()) && custom != null) return Seed.truth(call(custom, c, [v]));
 		if (!Std.isOfType(c, JsFunction)) return error("TypeError", "Right-hand side of 'instanceof' is not callable");
-		var f:JsFunction = c;
+		return ordinaryInstance(v, c);
+	}
+
+	// OrdinaryHasInstance
+	public static function ordinaryInstance(v:Dynamic, f:JsFunction):Bool {
 		if (f.native != null && f.hasOwn(Builtins.boundTarget)) return instanceOf(v, f.getOwn(Builtins.boundTarget));
 		if (!isObject(v)) return false;
-		var p = get(c, "prototype");
-		if (!isObject(p)) return error("TypeError", "Function has non-object prototype '" + Seed.text(p) + "' in instanceof check");
+		var p = get(f, "prototype");
+		if (!isObject(p)) return error("TypeError", "Function has non-object prototype '" + describe(p) + "' in instanceof check");
 		var o:JsObject = prototypeOf(v);
 		while (o != null) {
 			if (o == p) return true;

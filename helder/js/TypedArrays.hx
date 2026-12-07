@@ -389,6 +389,7 @@ class TypedArrays {
 			ctors[k] = c;
 			if (global != null) global.setOwn(NAMES[k], c, Attr.HIDDEN);
 		}
+		Base64Arrays.setup(ctors[UINT8], protos[UINT8]);
 	}
 
 	static function methods() {

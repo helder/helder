@@ -309,9 +309,14 @@ class Run {
 		if (Lib.runCode == null) {
 			Lib.runCode = callFromLib;
 			Lib.runCodeFixed = callFixedFromLib;
+			Lib.sloppy = f -> {
+				var c:Closure = f.code;
+				return !c.code.strict;
+			};
+			Builtins.sourceOf = f -> f.code == null ? null : (f.code : Closure).code.sourceText();
 		}
 		var kind = b.isClassConstructor ? (b.isDerivedClassConstructor ? JsFunction.DERIVED : JsFunction.BASE) : b.isConstructor ? JsFunction.PLAIN : JsFunction.METHOD;
-		var fn = new JsFunction(Builtins.FunctionProto, kind, b.name, b.definedArgCount);
+		var fn = new JsFunction(b.funcKind == FuncKind.NORMAL ? Builtins.FunctionProto : Functions.proto(b.funcKind), kind, b.name, b.definedArgCount);
 		fn.code = new Closure(b, refs);
 		return fn;
 	}
@@ -573,18 +578,13 @@ class Run {
 
 	// a function's arguments object: a strict one's (callee a thrower), or
 	// a sloppy one's mapping its parameters' cells (callee the function)
-	static var thrower:JsFunction = null;
 	static function arguments(args:Array<Dynamic>, cells:Null<Array<Dynamic>>, fn:JsFunction):Dynamic {
 		var o = new JsArguments(Builtins.ObjectProto);
 		for (i in 0...args.length) o.setOwn(Std.string(i), args[i]);
 		o.setOwn("length", (args.length : Float), Attr.HIDDEN);
 		o.setOwn(Symbols.iterator, Lib.getNamed(Builtins.ArrayProto, "values"), Attr.HIDDEN);
 		if (cells == null) {
-			if (thrower == null) {
-				thrower = Builtins.nativeFunction("", 0, (_, _, _) -> Lib.error("TypeError", "'callee' may not be accessed in strict mode"));
-				thrower.extensible = false;
-			}
-			o.setOwn("callee", new Accessor(thrower, thrower), Attr.HIDDEN | Attr.LOCKED);
+			o.setOwn("callee", new Accessor(Builtins.thrower, Builtins.thrower), Attr.HIDDEN | Attr.LOCKED);
 			return o;
 		}
 		o.setOwn("callee", fn, Attr.HIDDEN);
@@ -1056,7 +1056,7 @@ class Run {
 	}
 
 	public static function slowIncRef(r:Ref):Void {
-		var v = Operators.unary(Op.inc, r.v);
+		var v:Dynamic = Operators.unary(Op.inc, r.v);
 		r.isNum = Std.isOfType(v, Float);
 		if (r.isNum) r.n = v;
 		else r.v = v;

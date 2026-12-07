@@ -501,7 +501,7 @@ class Numbers {
 			case "atan": Math.atan(a);
 			case "atan2": Math.atan2(a, b);
 			case "exp": Math.exp(a);
-			case "expm1": Math.abs(a) < 1e-5 ? a + a * a / 2 + a * a * a / 6 : Math.exp(a) - 1;
+			case "expm1": a == 0 ? a : Math.abs(a) < 1e-5 ? a + a * a / 2 + a * a * a / 6 : Math.exp(a) - 1;
 			case "log": Math.log(a);
 			case "log1p": Math.abs(a) < 1e-4 ? a - a * a / 2 + a * a * a / 3 : Math.log(1 + a);
 			case "log2":

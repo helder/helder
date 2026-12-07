@@ -22,10 +22,13 @@ class Objects {
 	// Object
 	static function setupObject():Void {
 		var o = ObjectProto;
-		Named.only("hasOwnProperty", fixed(o, "hasOwnProperty", 1, (t, a0:Dynamic, _, _) -> hasOwnKey(toObject(t), key(a0))));
+		Named.only("hasOwnProperty", fixed(o, "hasOwnProperty", 1, (t, a0:Dynamic, _, _) -> {
+			var k = key(a0);
+			return hasOwnKey(toObject(t), k);}));
 		Named.only("isPrototypeOf", fixed(o, "isPrototypeOf", 1, (t, a0:Dynamic, _, _) -> {
 			var v = a0;
 			if (!isObject(v)) return false;
+			t = toObject(t);
 			var p = prototypeOf(v);
 			while (p != null) {
 				if (p == t) return true;
@@ -33,26 +36,43 @@ class Objects {
 			}
 			return false;}));
 		Named.only("propertyIsEnumerable", fixed(o, "propertyIsEnumerable", 1, (t, a0:Dynamic, _, _) -> {
-			var obj = toObject(t);
-			var k = key(a0);
+			var k = key(a0), obj = toObject(t);
 			return hasOwnKey(obj, k) && enumerableOwn(obj, k);}));
 		fixed(o, "toString", 0, (t, _, _, _) -> objectToString(t));
 		Named.only("toLocaleString", fixed(o, "toLocaleString", 0, (t, _, _, _) -> callMethod(t, "toString", [])));
 		fixed(o, "valueOf", 0, (t, _, _, _) -> toObject(t));
 		o.setOwn("__proto__", new Accessor(native("get __proto__", 0, (t, _, _) -> {
 			return prototypeOf(toObject(t));}), native("set __proto__", 1, (t, a, _) -> {
-				setPrototype(t, arg(a, 0));
-				return undef();})), Attr.HIDDEN);
-		var c = constructor("Object", 1, o, (t, a, nt) -> {
+					if (t == null || same(t, undef())) error("TypeError", "Object.prototype.__proto__ called on null or undefined");
+					setPrototype(t, arg(a, 0));
+					return undef();})), Attr.HIDDEN);
+		// (Annex B's)
+		Named.only(["__defineGetter__", "__defineSetter__"], for (name in ["get", "set"]) fixed(o, name == "get" ? "__defineGetter__" : "__defineSetter__", 2, (t, a0:Dynamic, a1:Dynamic, _) -> {
+			var obj = toObject(t);
+			if (!isCallable(a1)) error("TypeError", describe(a1) + " is not a function");
+			defineProperty(obj, key(a0), object([name, "enumerable", "configurable"], [a1, true, true]));
+			return undef();}));
+		Named.only(["__lookupGetter__", "__lookupSetter__"], for (name in ["get", "set"]) fixed(o, name == "get" ? "__lookupGetter__" : "__lookupSetter__", 1, (t, a0:Dynamic, _, _) -> {
+			var obj = toObject(t), k = key(a0);
+			while (obj != null) {
+				var d = descriptor(obj, k);
+				if (!same(d, undef())) return get(d, name);
+				obj = prototypeOf(obj);
+			}
+			return undef();}));
+		var c:JsFunction = null;
+		c = constructor("Object", 1, o, (t, a, nt) -> {
+			// (a subclass's super(): its own instance, whatever it is given)
+			if (nt != undef() && nt != c) return new JsObject(protoFrom(nt, ObjectProto));
 			var v = arg(a, 0);
 			return v == null || v == undef() ? new JsObject(ObjectProto) : toObject(v);});
 		Named.only("keys", fixed(c, "keys", 1, (_, a0:Dynamic, _, _) -> array([for (k in keys(toObject(a0))) k])));
 		Named.only("values", fixed(c, "values", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
-			return array([for (k in keys(o)) get(o, k)]);}));
+			return array([for (k in ownKeys(o, false)) if (liveOwn(o, k)) get(o, k)]);}));
 		Named.only("entries", fixed(c, "entries", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
-			return array([for (k in keys(o)) array([k, get(o, k)])]);}));
+			return array([for (k in ownKeys(o, false)) if (liveOwn(o, k)) array([k, get(o, k)])]);}));
 		Named.only("assign", method(c, "assign", 2, (_, a, _) -> {
 			var target = toObject(arg(a, 0));
 			for (source in a.slice(1)) if (source != null && source != undef()) {
@@ -106,7 +126,10 @@ class Objects {
 		Named.only("getOwnPropertyDescriptors", fixed(c, "getOwnPropertyDescriptors", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
 			var r = new JsObject(ObjectProto);
-			for (k in ownPropertyKeys(o)) r.setOwn(k, descriptor(o, k));
+			for (k in ownPropertyKeys(o)) {
+				var d = descriptor(o, k);
+				if (!same(d, undef())) r.setOwn(k, d);
+			}
 			return r;}));
 		Named.only("freeze", fixed(c, "freeze", 1, (_, a0:Dynamic, _, _) -> {
 			integrity(a0, true);
@@ -122,6 +145,9 @@ class Objects {
 		Named.only("isExtensible", fixed(c, "isExtensible", 1, (_, a0:Dynamic, _, _) -> isObject(a0) && Exotics.isExtensible(a0)));
 		Named.only("groupBy", fixed(c, "groupBy", 2, (_, a0:Dynamic, a1:Dynamic, _) -> groupBy(a0, a1, false)));
 	}
+
+	// (an own enumerable property now: reading another may have changed it)
+	static function liveOwn(o:JsObject, k:String):Bool return Exotics.is(o) ? enumerableOwn(o, k) : hasOwnKey(o, k) && enumerableOwn(o, k);
 
 	static function groupBy(items:Dynamic, fn:Dynamic, isMap:Bool):Dynamic {
 		if (items == null || items == undef()) return error("TypeError", "Grouping requires an iterable");
@@ -147,15 +173,16 @@ class Objects {
 	public static function objectToString(t:Dynamic):String {
 		if (t == undef()) return "[object Undefined]";
 		if (t == null) return "[object Null]";
-		var o = toObject(t);
-		var tag = getKey(o, Symbols.toStringTag, o);
-		if (Std.isOfType(tag, String)) return "[object " + tag + "]";
-		if (o.hasOwn(Objects.PRIMITIVE)) {
-			var p = o.getOwn(Objects.PRIMITIVE);
-			return "[object " + (Std.isOfType(p, String) ? "String" : Std.isOfType(p, Bool) ? "Boolean" : "Number") + "]";
+		var o = toObject(t), builtin = Exotics.isArray(o) ? "Array" : isCallable(o) ? "Function" : "Object";
+		if (builtin == "Object" && !Exotics.is(o) || o.tag() == "Arguments") {
+			var p:Dynamic = o.hasOwn(PRIMITIVE) ? o.getOwn(PRIMITIVE) : null;
+			builtin = Std.isOfType(p, String) ? "String" : Std.isOfType(p, Bool) ? "Boolean" : isNumber(p) ? "Number" : switch o.tag() {
+				case "Error" | "Date" | "RegExp" | "Arguments": o.tag();
+				case _: "Object";
+			}
 		}
-		var t = o.tag();
-		return "[object " + (t == "Map" || t == "Set" ? "Object" : t) + "]";
+		var tag = getKey(o, Symbols.toStringTag, o);
+		return "[object " + (Std.isOfType(tag, String) ? tag : builtin) + "]";
 	}
 
 	// All own keys (strings in order, then symbols), hidden ones included.
@@ -364,6 +391,7 @@ class Objects {
 			for (i in 0...items.length) if (!same(items[i], hole)) a.setOwn(Std.string(i), items[i]);
 			if (freeze) a.lockLength();
 		}
+		materialize(o);
 		if (o.ownNames() != null) for (k in o.ownNames().copy()) {
 			var attribute = o.attr(k) | Attr.LOCKED;
 			if (freeze && !Std.isOfType(o.getOwn(k), Accessor)) attribute |= Attr.READONLY;
@@ -371,6 +399,10 @@ class Objects {
 		}
 		o.extensible = false;
 	}
+
+	// (a function's name and length as properties of its own, to have attributes)
+	static function materialize(o:JsObject):Void
+		if (o.form == Form.FUNCTION) for (k in ["length", "name", "prototype"]) if (!o.hasOwn(k) && hasOwnKey(o, k) && !o.hasOwn(k)) o.setOwn(k, getNamed(o, k), Attr.HIDDEN | Attr.READONLY);
 
 	static function testIntegrity(v:Dynamic, frozen:Bool):Bool {
 		if (!isObject(v)) return true;
@@ -390,6 +422,7 @@ class Objects {
 			var a:JsArray = cast o;
 			if ((a.nums != null ? a.nums.length > 0 : Lambda.exists(a.items, v -> !same(v, hole))) || frozen && a.lengthWritable) return false;
 		}
+		materialize(o);
 		if (o.ownNames() != null) for (k in o.ownNames().copy()) {
 			var attribute = o.attr(k);
 			if (attribute & Attr.LOCKED == 0) return false;
@@ -413,7 +446,7 @@ class Objects {
 	// (this value of a String/Number/Boolean method: the primitive, or a wrapper's)
 	public static function primitive(t:Dynamic, type:String):Dynamic {
 		if (isObject(t) && (t : JsObject).hasOwn(Objects.PRIMITIVE)) t = (t : JsObject).getOwn(Objects.PRIMITIVE);
-		if (Seed.typeOf(t) != type) error("TypeError", type.charAt(0).toUpperCase() + type.substr(1) + ".prototype method called on incompatible receiver " + Seed.text(t));
+		if (Seed.typeOf(t) != type) error("TypeError", type.charAt(0).toUpperCase() + type.substr(1) + ".prototype method called on incompatible receiver " + describe(t));
 		return t;
 	}
 }
