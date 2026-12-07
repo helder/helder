@@ -38,6 +38,7 @@ export interface SettingsProps {
 	onForgetSite: (host: string) => void;
 	onCheckUpdates: () => void;
 	onDownloadUpdate: () => void;
+	onRestartToUpdate: () => void;
 }
 
 export function Settings(props: SettingsProps) {
@@ -54,6 +55,8 @@ export function Settings(props: SettingsProps) {
 			const ver = s.latestSha ? `${s.latestVersion} (${s.latestSha})` : s.latestVersion;
 			return `${base} · Update available: ${ver}`;
 		}
+		if (s.status === "downloading") return `${base} · Downloading update…`;
+		if (s.status === "ready") return `${base} · Update ready`;
 		if (s.status === "error") return `${base} · ${s.error || "Update check failed"}`;
 		return base;
 	};
@@ -188,7 +191,11 @@ export function Settings(props: SettingsProps) {
 							</div>
 							<div class={styles.rowActions}>
 								<button
-									class={props.updateState().status === "checking" ? `${styles.btn} ${styles.btnDisabled}` : styles.btn}
+									class={
+										props.updateState().status === "checking" || props.updateState().status === "downloading"
+											? `${styles.btn} ${styles.btnDisabled}`
+											: styles.btn
+									}
 									onClick={props.onCheckUpdates}
 								>
 									Check for updates
@@ -196,6 +203,11 @@ export function Settings(props: SettingsProps) {
 								<Show when={props.updateState().status === "available"}>
 									<button class={`${styles.btn} ${styles.btnPrimary}`} onClick={props.onDownloadUpdate}>
 										Download update
+									</button>
+								</Show>
+								<Show when={props.updateState().status === "ready"}>
+									<button class={`${styles.btn} ${styles.btnPrimary}`} onClick={props.onRestartToUpdate}>
+										Restart to update
 									</button>
 								</Show>
 							</div>

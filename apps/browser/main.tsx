@@ -10,6 +10,7 @@ import { Settings } from "./components/Settings";
 import { SitePopover } from "./components/SitePopover";
 import { TabBar } from "./components/TabBar";
 import { Toolbar } from "./components/Toolbar";
+import { AppMenu } from "./engine/AppMenu.hx";
 import { BrowserStore } from "./engine/BrowserStore.hx";
 import { DownloadManager, type DownloadItem } from "./engine/DownloadManager.hx";
 import { FaviconStore } from "./engine/FaviconStore.hx";
@@ -164,7 +165,6 @@ function startBrowser() {
 	const findQuery = signal("");
 	const downloadToast = signal<DownloadItem | null>(null);
 	const updateState = signal<UpdateState>(UpdateChecker.state());
-	const updateDismissed = signal(false);
 	const maximized = signal(win.maximized);
 	const spinFrame = signal(0);
 	const tabWidth = signal(168);
@@ -237,12 +237,6 @@ function startBrowser() {
 			: `Saved ${item.filename} to Downloads`;
 	});
 
-	const updatePillText = memo<string>(() => {
-		const s = updateState();
-		const ver = s.latestSha ? `${s.latestVersion} (${s.latestSha})` : s.latestVersion;
-		return `Update available · ${ver}`;
-	});
-
 	function saveSessionTabs() {
 		if (restoringSession) return;
 		const urls: string[] = [];
@@ -284,18 +278,26 @@ function startBrowser() {
 
 	UpdateChecker.subscribe(s => {
 		updateState(s);
-		if (s.status === "available") updateDismissed(false);
+		syncSpinner();
+	});
+	AppMenu.installUpdateMenu(() => {
+		UpdateChecker.checkNow();
 	});
 	UpdateChecker.checkOnBoot();
 
-	function downloadUpdate() {
+	function handleUpdateClick() {
 		const s = updateState();
-		if (s.downloadUrl) {
-			DownloadManager.start(s.downloadUrl);
-			updateDismissed(true);
-		} else if (s.notesUrl) {
-			openTab(s.notesUrl, initialJs);
-			updateDismissed(true);
+		if (s.status === "available") {
+			if (s.downloadUrl) {
+				UpdateChecker.downloadUpdate();
+			} else if (s.notesUrl) {
+				openTab(s.notesUrl, initialJs);
+			}
+		} else if (s.status === "ready") {
+			saveSessionTabs();
+			if (UpdateChecker.applyAndRestart()) {
+				shutdownAll();
+			}
 		}
 	}
 
@@ -356,6 +358,7 @@ function startBrowser() {
 	});
 
 	function anyTabLoading(): boolean {
+		if (updateState().status === "downloading") return true;
 		for (const t of tabs()) if (t.state().loading) return true;
 		return false;
 	}
@@ -970,6 +973,7 @@ function startBrowser() {
 						maximized={maximized}
 						spinFrame={spinFrame}
 						faviconRev={faviconRev}
+						updateStatus={() => updateState().status}
 						onSelect={activateTab}
 						onClose={closeTab}
 						onNewTab={() => {
@@ -986,6 +990,7 @@ function startBrowser() {
 							setViewMode(next);
 							if (next === "bookmarks" && urlInputEl) urlInputEl.focus();
 						}}
+						onUpdateClick={handleUpdateClick}
 						onMinimize={() => win.minimize()}
 						onToggleMaximize={() => {
 							win.maximized = !win.maximized;
@@ -1133,7 +1138,8 @@ function startBrowser() {
 								trustedRev(trustedRev() + 1);
 							}}
 							onCheckUpdates={() => UpdateChecker.checkNow()}
-							onDownloadUpdate={downloadUpdate}
+							onDownloadUpdate={handleUpdateClick}
+							onRestartToUpdate={handleUpdateClick}
 						/>
 					</div>
 
@@ -1152,22 +1158,6 @@ function startBrowser() {
 								class={styles.pillClose}
 								aria-label="Dismiss download notification"
 								onClick={dismissDownloadToast}
-							>
-								<CloseIcon size={12} />
-							</button>
-						</div>
-					</Show>
-
-					<Show when={updateState().status === "available" && !updateDismissed()}>
-						<div id="update-pill" class={styles.updatePill}>
-							<span class={styles.updatePillText}>{updatePillText()}</span>
-							<button class={styles.updatePillBtn} onClick={downloadUpdate}>
-								Download
-							</button>
-							<button
-								class={styles.pillClose}
-								aria-label="Dismiss update notification"
-								onClick={() => updateDismissed(true)}
 							>
 								<CloseIcon size={12} />
 							</button>

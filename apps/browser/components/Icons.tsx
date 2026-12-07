@@ -214,3 +214,23 @@ export function MaximizeIcon(props: { maximized: boolean }) {
 		</svg>
 	);
 }
+
+export function UpdateAvailableIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 16);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.25" />
+			<path d="M8 5v5.5M5.5 8.25L8 10.75l2.5-2.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+		</svg>
+	);
+}
+
+export function UpdateRestartIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 16);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M12.5 8a4.5 4.5 0 1 1-1.32-3.18L13 6.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+			<path d="M13 3v3.5H9.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+		</svg>
+	);
+}

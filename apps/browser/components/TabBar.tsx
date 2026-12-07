@@ -10,7 +10,9 @@ import {
 	MinimizeIcon,
 	PlusIcon,
 	SlidersIcon,
-	SpinnerIcon
+	SpinnerIcon,
+	UpdateAvailableIcon,
+	UpdateRestartIcon
 } from "./Icons";
 
 export interface TabBarProps {
@@ -22,11 +24,13 @@ export interface TabBarProps {
 	maximized: () => boolean;
 	spinFrame: () => number;
 	faviconRev: () => number;
+	updateStatus: () => string;
 	onSelect: (tab: Tab) => void;
 	onClose: (id: number) => void;
 	onNewTab: () => void;
 	onStripLeave: () => void;
 	onToggleView: (target: "bookmarks" | "settings") => void;
+	onUpdateClick: () => void;
 	onMinimize: () => void;
 	onToggleMaximize: () => void;
 	onCloseWindow: () => void;
@@ -127,6 +131,53 @@ export function TabBar(props: TabBarProps) {
 			</div>
 
 			<div class={styles.side}>
+				<Show
+					when={
+						props.updateStatus() === "available" ||
+						props.updateStatus() === "downloading" ||
+						props.updateStatus() === "ready"
+					}
+				>
+					<button
+						id="update-btn"
+						class={
+							props.updateStatus() === "ready"
+								? `${styles.ib} ${styles.ibUpdateReady}`
+								: props.updateStatus() === "available"
+									? `${styles.ib} ${styles.ibUpdateAvail}`
+									: styles.ib
+						}
+						title={
+							props.updateStatus() === "ready"
+								? "Update downloaded — click to restart"
+								: props.updateStatus() === "downloading"
+									? "Downloading update…"
+									: "Update available — click to download"
+						}
+						aria-label={
+							props.updateStatus() === "ready"
+								? "Update downloaded — click to restart"
+								: props.updateStatus() === "downloading"
+									? "Downloading update…"
+									: "Update available — click to download"
+						}
+						onClick={props.onUpdateClick}
+					>
+						<Show
+							when={props.updateStatus() === "downloading"}
+							fallback={
+								<Show
+									when={props.updateStatus() === "ready"}
+									fallback={<UpdateAvailableIcon size={16} />}
+								>
+									<UpdateRestartIcon size={16} />
+								</Show>
+							}
+						>
+							<SpinnerIcon frame={props.spinFrame} size={14} />
+						</Show>
+					</button>
+				</Show>
 				<button
 					id="bookmarks-btn"
 					class={props.view() === "bookmarks" ? `${styles.ib} ${styles.ibOn}` : styles.ib}
