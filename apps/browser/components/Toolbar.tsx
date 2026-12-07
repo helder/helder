@@ -40,7 +40,7 @@ export function Toolbar(props: ToolbarProps) {
 
 	return (
 		<div class={styles.row2}>
-			<div class={styles.field}>
+			<div class={props.urlFocused() ? `${styles.field} ${styles.fieldFocused}` : styles.field}>
 				<div class={styles.inNav}>
 					<button
 						class={isPage() && props.state()?.canBack ? styles.fb : `${styles.fb} ${styles.fbDisabled}`}
@@ -60,7 +60,14 @@ export function Toolbar(props: ToolbarProps) {
 						<ForwardIcon size={15} />
 					</button>
 
-					<Show when={isPage()}>
+					<Show
+						when={isPage()}
+						fallback={
+							<span class={styles.glyph}>
+								<SearchIcon size={14} />
+							</span>
+						}
+					>
 						<button
 							class={styles.fb}
 							title={loading() ? "Stop" : "Reload"}
@@ -73,12 +80,6 @@ export function Toolbar(props: ToolbarProps) {
 						</button>
 					</Show>
 				</div>
-
-				<Show when={!isPage()}>
-					<span class={styles.glyph}>
-						<SearchIcon size={14} />
-					</span>
-				</Show>
 
 				<div class={styles.urlWrap}>
 					<input

@@ -262,10 +262,11 @@ function startBrowser() {
 		if (r.width >= 64 && r.height >= 64) tab.view.syncSize(r.width, r.height, ui.scale);
 	}
 
-	function syncSurfaceVisibility() {
+	function syncSurfaceVisibility(forcedView?: BrowserView) {
 		const cur = activeTab();
 		if (!cur) return;
-		const pageVisible = shownView() === "page";
+		const effective = forcedView ?? shownView();
+		const pageVisible = effective === "page" && !isBlankUrl(cur.state().url);
 		cur.view.setVisible(pageVisible);
 		if (pageVisible && canvasEl) {
 			cur.view.attach(canvasEl);
@@ -273,13 +274,17 @@ function startBrowser() {
 		}
 	}
 
-	function syncUrlBar() {
+	function syncUrlBar(forcedView?: BrowserView) {
 		if (urlFocused()) return;
-		if (shownView() === "page") {
+		const effective = forcedView ?? shownView();
+		if (effective === "page") {
 			const st = activeState();
-			urlDraft(st && !isBlankUrl(st.url) ? st.url : "");
+			const next = st && !isBlankUrl(st.url) ? st.url : "";
+			urlDraft(next);
+			if (urlInputEl) urlInputEl.value = next;
 		} else {
 			urlDraft("");
+			if (urlInputEl) urlInputEl.value = "";
 		}
 	}
 
@@ -293,8 +298,8 @@ function startBrowser() {
 		}
 		view(next);
 		popoverOpen(false);
-		syncSurfaceVisibility();
-		syncUrlBar();
+		syncSurfaceVisibility(next);
+		syncUrlBar(next);
 	}
 
 	function activateTab(next: Tab) {
