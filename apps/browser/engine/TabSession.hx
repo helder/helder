@@ -58,6 +58,8 @@ typedef TabState = {
 	var activeScript:String;
 	var pid:Int;
 	var zoom:Float;
+	var findActive:Int;
+	var findTotal:Int;
 }
 
 // TypeScript-facing controller for a single browser tab backed by site-isolated
@@ -119,6 +121,9 @@ class TabSession {
 	var activeScript:String = "";
 	var lastCursor:String = "default";
 	var lastCrash:Null<TabCrash> = null;
+	var findActive:Int = 0;
+	var findTotal:Int = 0;
+	var prevUrlBeforeNav:String = "about:blank";
 
 	var lastFrameSeq:Int = 0;
 	var ackedFrameSeq:Int = 0;
@@ -231,7 +236,9 @@ class TabSession {
 			heapMb: heapMb,
 			activeScript: activeScript,
 			pid: activeProc != null ? activeProc.pid : 0,
-			zoom: zoom
+			zoom: zoom,
+			findActive: findActive,
+			findTotal: findTotal
 		};
 	}
 
@@ -369,6 +376,8 @@ class TabSession {
 
 	@:typescript public function reload():Void {
 		lastCrash = null;
+		findActive = 0;
+		findTotal = 0;
 		loading = true;
 		progress = 0.08;
 		stage = "fetch";
@@ -431,6 +440,31 @@ class TabSession {
 
 	@:typescript public function dismissCrash():Void {
 		lastCrash = null;
+		notifyUpdate();
+	}
+
+	@:typescript public function findInPage(query:String, forward:Bool = true):Void {
+		if (destroying) return;
+		if (query == null || query == "") {
+			clearFind();
+			return;
+		}
+		if (activeProc == null || activeProc.dead || activePageId <= 0) {
+			findActive = 0;
+			findTotal = 0;
+			notifyUpdate();
+			return;
+		}
+		activeProc.send(Protocol.cmdFind(activePageId, query, forward ? 1 : -1, false));
+	}
+
+	@:typescript public function clearFind():Void {
+		if (destroying) return;
+		findActive = 0;
+		findTotal = 0;
+		if (activeProc != null && !activeProc.dead && activePageId > 0) {
+			activeProc.send(Protocol.cmdFind(activePageId, "", 0, true));
+		}
 		notifyUpdate();
 	}
 
@@ -535,7 +569,10 @@ class TabSession {
 	// ---- Site-isolated navigation & atomic process swap ----
 
 	function startNavigation(url:String) {
+		prevUrlBeforeNav = curUrl;
 		curUrl = url;
+		findActive = 0;
+		findTotal = 0;
 		updateRetainedTopSite(SiteStore.topSiteOf(url));
 		loading = true;
 		progress = 0.08;
@@ -597,6 +634,30 @@ class TabSession {
 				if (destroying || linkUrl == "") return;
 				if (activeProc == proc && activePageId == pageId) {
 					if (newTab && onNewTab != null) onNewTab(linkUrl) else navigate(linkUrl);
+				}
+			},
+			onFind: (active, total) -> {
+				if (destroying) return;
+				if (activeProc == proc && activePageId == pageId) {
+					findActive = active;
+					findTotal = total;
+					notifyUpdate();
+				}
+			},
+			onDownload: (dlUrl, filename, _) -> {
+				if (destroying || dlUrl == "") return;
+				var isPending = (pendingProc == proc && pendingPageId == pageId);
+				var isActive = (activeProc == proc && activePageId == pageId);
+				if (!isPending && !isActive) return;
+				DownloadManager.start(dlUrl, filename != "" ? filename : null);
+				if (isPending) {
+					cancelPending();
+					curUrl = prevUrlBeforeNav;
+					updateRetainedTopSite(SiteStore.topSiteOf(curUrl));
+					loading = false;
+					progress = 0;
+					stage = "idle";
+					notifyUpdate();
 				}
 			},
 			onIframes: frames -> {
@@ -731,6 +792,12 @@ class TabSession {
 				onLink: (linkUrl, newTab) -> {
 					if (!destroying && linkUrl != "") {
 						if (newTab && onNewTab != null) onNewTab(linkUrl) else navigate(linkUrl);
+					}
+				},
+				onFind: (_, _) -> {},
+				onDownload: (dlUrl, filename, _) -> {
+					if (!destroying && dlUrl != "") {
+						DownloadManager.start(dlUrl, filename != "" ? filename : null);
 					}
 				},
 				onIframes: _ -> {},

@@ -7,6 +7,7 @@ export interface CrashOverlayProps {
 	crash: () => TabCrash | null;
 	onRetry: () => void;
 	onRetryWithoutJs: () => void;
+	onReportIssue: () => void;
 	onDismiss: () => void;
 }
 
@@ -55,6 +56,9 @@ export function CrashOverlay(props: CrashOverlayProps) {
 						</button>
 						<button class={styles.sheetBtn} onClick={props.onRetryWithoutJs}>
 							Reload Without JavaScript
+						</button>
+						<button class={styles.sheetBtn} onClick={props.onReportIssue}>
+							Report issue
 						</button>
 						<button class={`${styles.sheetBtn} ${styles.sheetBtnSubtle}`} onClick={props.onDismiss}>
 							Dismiss

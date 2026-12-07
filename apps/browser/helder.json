@@ -1,4 +1,6 @@
 {
 	"name": "Helder Browser",
+	"id": "build.helder.browser",
+	"version": "0.1.0-alpha",
 	"entry": "main.tsx"
 }

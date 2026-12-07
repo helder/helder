@@ -71,7 +71,8 @@ typedef CmdWheel = {t:String, pid:Int, x:Float, y:Float, dx:Float, dy:Float, m:I
 typedef CmdKey = {t:String, pid:Int, key:String, code:String, m:Int}
 typedef CmdText = {t:String, pid:Int, text:String}
 typedef CmdAck = {t:String, pid:Int, seq:Int}
-typedef CmdNetRes = {t:String, rid:Int, ok:Bool, status:Int, ct:String, url:String, b64:Null<String>, err:Null<String>}
+typedef CmdFind = {t:String, pid:Int, q:String, dir:Int, clear:Bool}
+typedef CmdNetRes = {t:String, rid:Int, ok:Bool, status:Int, ct:String, url:String, b64:Null<String>, err:Null<String>, ?cd:Null<String>}
 typedef CmdQuit = {t:String}
 
 // ---- Child -> Parent event typedefs ----
@@ -100,6 +101,8 @@ typedef EvtState = {
 	?icon:String
 }
 typedef EvtLink = {t:String, pid:Int, url:String, ?newTab:Bool}
+typedef EvtFind = {t:String, pid:Int, active:Int, total:Int}
+typedef EvtDownload = {t:String, pid:Int, url:String, filename:String, mime:String}
 typedef EvtErr = {t:String, pid:Int, msg:String}
 typedef EvtNetReq = {t:String, rid:Int, pid:Int, url:String, kind:String, nocache:Bool}
 typedef IframeInfo = {fid:Int, url:String, x:Float, y:Float, w:Float, h:Float}
@@ -227,7 +230,11 @@ class Protocol {
 		return {t: "ack", pid: pid, seq: seq};
 	}
 
-	public static inline function cmdNetRes(rid:Int, ok:Bool, status:Int, ct:String, url:String, b64:Null<String>, err:Null<String>):CmdNetRes {
+	public static inline function cmdFind(pid:Int, q:String, dir:Int = 1, clear:Bool = false):CmdFind {
+		return {t: "find", pid: pid, q: q, dir: dir, clear: clear};
+	}
+
+	public static inline function cmdNetRes(rid:Int, ok:Bool, status:Int, ct:String, url:String, b64:Null<String>, err:Null<String>, ?cd:Null<String>):CmdNetRes {
 		return {
 			t: "net_res",
 			rid: rid,
@@ -236,7 +243,8 @@ class Protocol {
 			ct: ct,
 			url: url,
 			b64: b64,
-			err: err
+			err: err,
+			cd: cd
 		};
 	}
 
@@ -301,6 +309,14 @@ class Protocol {
 
 	public static inline function evtLink(pid:Int, url:String, newTab:Bool = false):EvtLink {
 		return {t: "link", pid: pid, url: url, newTab: newTab};
+	}
+
+	public static inline function evtFind(pid:Int, active:Int, total:Int):EvtFind {
+		return {t: "find", pid: pid, active: active, total: total};
+	}
+
+	public static inline function evtDownload(pid:Int, url:String, filename:String, mime:String):EvtDownload {
+		return {t: "download", pid: pid, url: url, filename: filename, mime: mime};
 	}
 
 	public static inline function evtErr(pid:Int, msg:String):EvtErr {

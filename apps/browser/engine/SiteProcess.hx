@@ -18,6 +18,8 @@ typedef PageCallbacks = {
 	var onState:(msg:Dynamic) -> Void;
 	var onDevtools:(port:Int, targetId:String) -> Void;
 	var onLink:(url:String, newTab:Bool) -> Void;
+	var onFind:(active:Int, total:Int) -> Void;
+	var onDownload:(url:String, filename:String, mime:String) -> Void;
 	var onIframes:(frames:Array<IframeInfo>) -> Void;
 	var onErr:(msg:String) -> Void;
 	var onCrash:(crash:TabCrash) -> Void;
@@ -367,6 +369,14 @@ class SiteProcess {
 				var pageId:Int = msg.pid ?? 0;
 				var cb = pages.get(pageId);
 				if (cb != null) cb.onLink(msg.url ?? "", msg.newTab == true);
+			case "find":
+				var pageId:Int = msg.pid ?? 0;
+				var cb = pages.get(pageId);
+				if (cb != null) cb.onFind(msg.active ?? 0, msg.total ?? 0);
+			case "download":
+				var pageId:Int = msg.pid ?? 0;
+				var cb = pages.get(pageId);
+				if (cb != null) cb.onDownload(msg.url ?? "", msg.filename ?? "", msg.mime ?? "");
 			case "iframes":
 				var pageId:Int = msg.pid ?? 0;
 				var cb = pages.get(pageId);
@@ -417,7 +427,8 @@ class SiteProcess {
 					status: res.status,
 					ct: res.ct,
 					url: res.finalUrl,
-					err: res.err != "" ? res.err : null
+					err: res.err != "" ? res.err : null,
+					cd: res.cd != null && res.cd != "" ? res.cd : null
 				};
 				sendBinary(header, res.bytes);
 			}

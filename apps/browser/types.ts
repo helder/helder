@@ -1,4 +1,5 @@
 import type { TabCrash, TabSession, TabState } from "./engine/TabSession.hx";
+import { BuildInfo } from "./engine/BuildInfo.hx";
 import type { signal } from "helder/view";
 
 export type { TabCrash, TabSession, TabState };
@@ -109,4 +110,28 @@ export function isLikelyAddress(input: string): boolean {
 	if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?(\/|$)/.test(v)) return true;
 	if (/^\S+\.\S+$/.test(v) && !v.includes(" ")) return true;
 	return false;
+}
+
+export interface IssueInfo {
+	url: string;
+	stage?: string;
+	reason?: string;
+	script?: string;
+}
+
+export function buildIssueUrl(kind: "site" | "crash", info: IssueInfo): string {
+	const host = hostOf(info.url) || info.url || "page";
+	const title = kind === "crash" ? `Crash on ${host}` : `Broken site: ${host}`;
+	const lines: string[] = [
+		`URL: ${info.url || "(none)"}`,
+		`Build: ${BuildInfo.version()} (${BuildInfo.sha()})`,
+		`Platform: ${BuildInfo.platform()}`
+	];
+	if (kind === "crash") {
+		if (info.stage) lines.push(`Stage: ${info.stage}`);
+		if (info.reason) lines.push(`Reason: ${info.reason}`);
+		if (info.script) lines.push(`Script: ${info.script}`);
+	}
+	lines.push("", "What happened:", "");
+	return `https://github.com/helder/helder/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(lines.join("\n"))}`;
 }

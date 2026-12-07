@@ -71,6 +71,7 @@ private typedef NetProxyReply = {
 	ok:Bool,
 	status:Int,
 	ct:String,
+	cd:String,
 	url:String,
 	bytes:Null<Bytes>,
 	err:String
@@ -124,6 +125,8 @@ private class PageSlot {
 	public var lastDownMods:Int = 0;
 	public var auxPressedLink:Null<Element> = null;
 	public var lastCursor:String = "default";
+	public var findQuery:String = "";
+	public var findIndex:Int = -1;
 
 	#if !helder.soft
 	public final targets:Array<Null<SharedTarget>> = [null, null];
@@ -458,7 +461,7 @@ class ContentProcess {
 
 		// Cancel pending network waiters
 		for (rid => cont in netWaiters) {
-			Async.resumeLater(cont, {ok: false, status: 0, ct: "", url: "", bytes: null, err: "shutdown"}, null);
+			Async.resumeLater(cont, {ok: false, status: 0, ct: "", cd: "", url: "", bytes: null, err: "shutdown"}, null);
 		}
 		netWaiters.clear();
 
@@ -728,6 +731,11 @@ class ContentProcess {
 					bindPageStorage(ps, false, false);
 					ps.page.textInput(txt);
 				}
+			case "find":
+				var ps = pages.get(cmd.pid ?? 0);
+				if (ps != null) {
+					handleFind(ps, cmd.q ?? "", cmd.dir ?? 1, cmd.clear == true);
+				}
 			case "cookie_sync":
 				handleCookieSync(cmd);
 			case "site_trust_state":
@@ -800,6 +808,11 @@ class ContentProcess {
 
 		var ps = new PageSlot(pid, page, w, h, s, js, dark, visible, new Resources((url, kind, fresh) -> fetchBytes(pid, url, kind, fresh)));
 		page.onLink = (url, a) -> {
+			if (a != null && a.hasAttribute("download")) {
+				var dlName = a.getAttribute("download") ?? "";
+				emit(Protocol.evtDownload(ps.id, url, dlName, ""));
+				return;
+			}
 			var newTab = a != null && ((ps.lastDownMods & 10) != 0 || a.getAttribute("target") == "_blank");
 			emit(Protocol.evtLink(ps.id, url, newTab));
 		};
@@ -853,6 +866,8 @@ class ContentProcess {
 		FrameView.disposeOwner(ps.page.document);
 		ps.stateElDocVer = -1;
 		ps.auxPressedLink = null;
+		ps.findQuery = "";
+		ps.findIndex = -1;
 		ps.lastSoftFrame = null;
 		FrameView.disposeOwner(ps.page.document);
 		MediaController.disposeDocument(ps.page.document);
@@ -1178,7 +1193,10 @@ class ContentProcess {
 		FrameView.disposeOwner(ps.page.document);
 		ps.stateElDocVer = -1;
 		ps.auxPressedLink = null;
+		ps.findQuery = "";
+		ps.findIndex = -1;
 		ps.lastSoftFrame = null;
+		var prevUrl = ps.currentUrl;
 		ps.currentUrl = url;
 		ps.syncedCookies = "";
 		ps.loadMs = 0;
@@ -1190,7 +1208,7 @@ class ContentProcess {
 		setStage(ps, "fetch", 0.12);
 		ps.loadTask = Async.launch(_ -> {
 			try {
-				loadAsync(ps, url, gen, nocache);
+				loadAsync(ps, url, gen, nocache, prevUrl);
 			} catch (e:CancellationException) {
 				// Expected on stop or new navigation
 			} catch (e:Dynamic) {
@@ -1212,7 +1230,7 @@ class ContentProcess {
 		});
 	}
 
-	@:coroutine function loadAsync(ps:PageSlot, url:String, gen:Int, nocache:Bool):Void {
+	@:coroutine function loadAsync(ps:PageSlot, url:String, gen:Int, nocache:Bool, prevUrl:String):Void {
 		var pageUrl = url.split("#")[0];
 		var isViewSource = pageUrl.toLowerCase().startsWith("view-source:");
 		var fetchUrl = isViewSource ? pageUrl.substr(12) : pageUrl;
@@ -1265,6 +1283,36 @@ class ContentProcess {
 			if (ps.jsEnabled) ensureJsBooted();
 			#end
 			html = htmlTask.await() ?? errorHtml(pageUrl);
+		} else if (useNetProxy && !pageUrl.startsWith("file://")) {
+			var docReply:Null<NetProxyReply> = null;
+			var htmlTask = Async.launch(_ -> {
+				var r = try Async.timeout(20.0, _ -> fetchProxy(ps.id, pageUrl, "Document", nocache)) catch (e:CancellationException) {
+					if (e is helder.core.async.Async.TimeoutException) null else throw e;
+				} catch (_:Dynamic) null;
+				docReply = r;
+				if (r != null && r.ok) {
+					if (isDownloadResponse(r.cd, r.ct)) return null;
+					if (r.bytes != null) {
+						ps.resources.put(pageUrl, r.bytes);
+						if (r.url != null && r.url != "") docBase = r.url.split("#")[0];
+						return Resources.decodeText(r.bytes, "Document");
+					}
+				}
+				return null;
+			});
+			#if helder.eval
+			if (ps.jsEnabled) ensureJsBooted();
+			#end
+			var fetchedHtml = htmlTask.await();
+			if (gen != ps.loadGen) return;
+			if (docReply != null && docReply.ok && isDownloadResponse(docReply.cd, docReply.ct)) {
+				var dlUrl = (docReply.url != null && docReply.url != "") ? docReply.url : pageUrl;
+				var dlName = parseContentDispositionFilename(docReply.cd);
+				ps.currentUrl = prevUrl;
+				emit(Protocol.evtDownload(ps.id, dlUrl, dlName, docReply.ct));
+				return;
+			}
+			html = fetchedHtml ?? errorHtml(pageUrl);
 		} else {
 			var htmlTask = Async.launch(_ -> ps.resources.text(pageUrl, "Document", nocache));
 			#if helder.eval
@@ -1355,6 +1403,8 @@ class ContentProcess {
 		html = "";
 		if (gen != ps.loadGen) return;
 		Mount.swap(ps.page, parsed, url);
+		ps.findQuery = "";
+		ps.findIndex = -1;
 		seedCookies(ps);
 		var title = parsed.title;
 		var iconUrl = extractIconUrl(parsed, url);
@@ -1788,6 +1838,7 @@ class ContentProcess {
 			ok: cmd.ok == true,
 			status: cmd.status ?? 0,
 			ct: cmd.ct ?? "",
+			cd: cmd.cd ?? "",
 			url: cmd.url ?? "",
 			bytes: bytes,
 			err: cmd.err ?? ""
@@ -2063,14 +2114,166 @@ class ContentProcess {
 		ps.pendingImages.push(task);
 	}
 
+	// ---- Find in page ----
+
+	function handleFind(ps:PageSlot, query:String, dir:Int, clear:Bool):Void {
+		var doc = ps.page.document;
+		if (clear || query == "" || doc == null) {
+			ps.findQuery = "";
+			ps.findIndex = -1;
+			if (doc != null) {
+				try doc.getSelection().removeAllRanges() catch (_:Dynamic) {}
+			}
+			ps.dirty = true;
+			wake();
+			emit(Protocol.evtFind(ps.id, 0, 0));
+			return;
+		}
+
+		var root:Null<helder.engine.dom.Node> = doc.body != null ? doc.body : doc.documentElement;
+		var matches:Array<{node:helder.engine.dom.Node, start:Int, end:Int, parent:Null<Element>}> = [];
+		if (root != null) {
+			collectFindMatches(doc, root, query.toLowerCase(), matches);
+		}
+
+		var total = matches.length;
+		if (total == 0) {
+			ps.findQuery = query;
+			ps.findIndex = -1;
+			try doc.getSelection().removeAllRanges() catch (_:Dynamic) {}
+			ps.dirty = true;
+			wake();
+			emit(Protocol.evtFind(ps.id, 0, 0));
+			return;
+		}
+
+		var idx = 0;
+		if (query == ps.findQuery && ps.findIndex >= 0) {
+			if (dir != 0) {
+				idx = ((ps.findIndex + dir) % total + total) % total;
+			} else {
+				idx = ps.findIndex % total;
+			}
+		} else {
+			idx = dir < 0 ? total - 1 : 0;
+		}
+		ps.findQuery = query;
+		ps.findIndex = idx;
+
+		var m = matches[idx];
+		try {
+			doc.getSelection().setBaseAndExtent(m.node, m.start, m.node, m.end);
+		} catch (_:Dynamic) {}
+		if (m.parent != null) {
+			try m.parent.scrollIntoView({block: "center", "inline": "nearest"}) catch (_:Dynamic) {}
+		}
+		ps.dirty = true;
+		wake();
+		emit(Protocol.evtFind(ps.id, idx + 1, total));
+	}
+
+	static function collectFindMatches(doc:Document, node:helder.engine.dom.Node, needle:String,
+			out:Array<{node:helder.engine.dom.Node, start:Int, end:Int, parent:Null<Element>}>):Void {
+		var nt = node.nodeType;
+		if (nt == helder.engine.dom.Node.ELEMENT_NODE) {
+			var el:Element = cast node;
+			var tag = el.localName;
+			if (tag == "script" || tag == "style" || tag == "noscript" || tag == "template" || tag == "head" || tag == "title") {
+				return;
+			}
+			if (el.hasAttribute("hidden")) return;
+			if (doc.host != null && !doc.host.rendered(el)) return;
+		} else if (nt == helder.engine.dom.Node.TEXT_NODE) {
+			var t:helder.engine.dom.Text = cast node;
+			var data = t.data;
+			if (data != null && data.length >= needle.length) {
+				var hay = data.toLowerCase();
+				var pos = hay.indexOf(needle, 0);
+				while (pos >= 0) {
+					var end = pos + needle.length;
+					if (end <= data.length) {
+						out.push({node: node, start: pos, end: end, parent: node.parentElement});
+					}
+					pos = hay.indexOf(needle, pos + needle.length);
+				}
+			}
+			return;
+		}
+		var child = node.firstChild;
+		while (child != null) {
+			collectFindMatches(doc, child, needle, out);
+			child = child.nextSibling;
+		}
+	}
+
+	// ---- Download response detection ----
+
+	static function isDownloadResponse(cd:String, ct:String):Bool {
+		if (isAttachmentDisposition(cd)) return true;
+		return isDownloadMime(ct);
+	}
+
+	static function isAttachmentDisposition(cd:String):Bool {
+		if (cd == null || cd == "") return false;
+		return cd.toLowerCase().indexOf("attachment") >= 0;
+	}
+
+	static function isDownloadMime(ct:String):Bool {
+		if (ct == null || ct == "") return false;
+		var semi = ct.indexOf(";");
+		var mime = (semi >= 0 ? ct.substr(0, semi) : ct).trim().toLowerCase();
+		return switch mime {
+			case "application/octet-stream"
+				| "application/zip"
+				| "application/x-gzip"
+				| "application/gzip"
+				| "application/x-tar"
+				| "application/x-apple-diskimage"
+				| "application/x-msdownload"
+				| "application/vnd.microsoft.portable-executable"
+				| "application/x-7z-compressed"
+				| "application/x-rar-compressed":
+				true;
+			case _:
+				false;
+		};
+	}
+
+	static function parseContentDispositionFilename(cd:String):String {
+		if (cd == null || cd == "") return "";
+		var starRe = ~/filename\*\s*=\s*(?:[^']*)'[^']*'(?:"([^"]+)"|([^;\s]+))/i;
+		if (starRe.match(cd)) {
+			var raw = starRe.matched(1);
+			if (raw == null || raw == "") raw = starRe.matched(2);
+			if (raw != null && raw != "") {
+				return try StringTools.urlDecode(raw.trim()) catch (_:Dynamic) raw.trim();
+			}
+		}
+		var quotedRe = ~/filename\s*=\s*"([^"]+)"/i;
+		if (quotedRe.match(cd)) {
+			var q = quotedRe.matched(1);
+			if (q != null && q.trim() != "") return q.trim();
+		}
+		var plainRe = ~/filename\s*=\s*([^;\s"]+)/i;
+		if (plainRe.match(cd)) {
+			var p = plainRe.matched(1);
+			if (p != null && p.trim() != "") return p.trim();
+		}
+		return "";
+	}
+
+	@:coroutine function fetchProxy(pid:Int, url:String, kind:String, nocache:Bool):NetProxyReply {
+		var rid = nextRid++;
+		emit(Protocol.evtNetReq(rid, pid, url, kind, nocache));
+		return Async.suspendCancellable(cont -> {
+			netWaiters.set(rid, cont);
+			return _ -> netWaiters.remove(rid);
+		});
+	}
+
 	@:coroutine function fetchBytes(pid:Int, url:String, kind:String, nocache:Bool):Null<Bytes> {
 		if (useNetProxy && !url.startsWith("file://")) {
-			var rid = nextRid++;
-			emit(Protocol.evtNetReq(rid, pid, url, kind, nocache));
-			var reply:NetProxyReply = Async.suspendCancellable(cont -> {
-				netWaiters.set(rid, cont);
-				return _ -> netWaiters.remove(rid);
-			});
+			var reply = fetchProxy(pid, url, kind, nocache);
 			return reply.ok ? reply.bytes : null;
 		}
 		// Files, and standalone without a browser NetworkService

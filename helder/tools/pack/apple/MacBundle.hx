@@ -69,6 +69,7 @@ class MacBundle {
 		identity:Null<Identity>,
 		infoPlist:Bytes,
 		resources:Bytes,
+		?entitlements:Map<String, PValue>,
 		?runtime:Int,
 		?timestamp:Bytes->Bytes,
 		?time:Date
@@ -80,6 +81,7 @@ class MacBundle {
 					identity: o.identity,
 					infoPlist: o.infoPlist,
 					resources: o.resources,
+					entitlements: o.entitlements,
 					runtime: o.runtime,
 					timestamp: o.timestamp,
 					time: o.time

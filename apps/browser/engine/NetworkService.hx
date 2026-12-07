@@ -21,7 +21,8 @@ typedef NetResponse = {
 	ct:String,
 	finalUrl:String,
 	bytes:Null<Bytes>,
-	err:String
+	err:String,
+	?cd:String
 }
 
 private typedef CookieEntry = {
@@ -65,7 +66,8 @@ private typedef DiskCacheMeta = {
 	finalUrl:String,
 	etag:String,
 	savedAt:Float,
-	?maxAge:Float
+	?maxAge:Float,
+	?cd:String
 }
 
 // Centralized browser-process network, LRU + persistent disk cache, cookie store,
@@ -182,7 +184,7 @@ class NetworkService {
 	// Converts a NetResponse into a Protocol `net_res` IPC command payload.
 	public static function toNetRes(rid:Int, res:NetResponse):CmdNetRes {
 		var b64:Null<String> = res.bytes != null ? Base64.encode(res.bytes) : null;
-		return Protocol.cmdNetRes(rid, res.ok, res.status, res.ct, res.finalUrl, b64, res.err != "" ? res.err : null);
+		return Protocol.cmdNetRes(rid, res.ok, res.status, res.ct, res.finalUrl, b64, res.err != "" ? res.err : null, res.cd);
 	}
 
 	// Fetches a URL through the centralized cache, cookie store, deduplicator, and semaphore.
@@ -678,6 +680,7 @@ class NetworkService {
 			}
 
 			var ct = r.header("content-type") ?? "";
+			var cd = r.header("content-disposition") ?? "";
 			var finalUrl = (r.url != null && r.url != "") ? r.url : u;
 			var ok = r.status >= 200 && r.status < 400;
 			var cc = parseCacheControl(r.header("cache-control"));
@@ -689,7 +692,8 @@ class NetworkService {
 					ct: ct,
 					finalUrl: finalUrl,
 					bytes: ok ? body : null,
-					err: ok ? "" : 'HTTP ${r.status}'
+					err: ok ? "" : 'HTTP ${r.status}',
+					cd: cd
 				},
 				noStore: cc.noStore,
 				maxAge: cc.maxAge,
@@ -1360,7 +1364,8 @@ class NetworkService {
 				ct: meta.ct != null ? meta.ct : "",
 				finalUrl: (meta.finalUrl != null && meta.finalUrl != "") ? meta.finalUrl : key,
 				bytes: bytes,
-				err: ""
+				err: "",
+				cd: meta.cd != null ? meta.cd : ""
 			};
 		} catch (_:Dynamic) {
 			return null;
@@ -1386,7 +1391,8 @@ class NetworkService {
 				finalUrl: res.finalUrl,
 				etag: etag,
 				savedAt: nowSecs(),
-				maxAge: maxAge
+				maxAge: maxAge,
+				cd: res.cd != null ? res.cd : ""
 			};
 			sys.io.File.saveBytes(bodyPath, res.bytes);
 			sys.io.File.saveContent(metaPath, Json.stringify(meta));

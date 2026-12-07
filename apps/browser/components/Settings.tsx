@@ -1,5 +1,7 @@
 import { For, Show } from "helder/view";
 import styles from "../browser.module.css";
+import { BuildInfo } from "../engine/BuildInfo.hx";
+import type { UpdateState } from "../engine/UpdateChecker.hx";
 import {
 	formatBytes,
 	SEARCH_ENGINES,
@@ -23,6 +25,7 @@ export interface SettingsProps {
 	clearOnClose: () => boolean;
 	trustedSites: () => Array<{ host: string; bytes: number }>;
 	faviconRev: () => number;
+	updateState: () => UpdateState;
 	onSection: (s: SettingsSection) => void;
 	onStartup: (s: StartupPref) => void;
 	onCycleEngine: () => void;
@@ -33,11 +36,27 @@ export interface SettingsProps {
 	onOpenDevtools: () => void;
 	onToggleClearOnClose: () => void;
 	onForgetSite: (host: string) => void;
+	onCheckUpdates: () => void;
+	onDownloadUpdate: () => void;
 }
 
 export function Settings(props: SettingsProps) {
 	const mod = props.hasMacControls ? "⌘" : "Ctrl";
 	const engineName = () => SEARCH_ENGINES[props.engineIndex() % SEARCH_ENGINES.length]?.name ?? "DuckDuckGo";
+	const updateSummary = () => {
+		const s = props.updateState();
+		const base = `${BuildInfo.version()} (${BuildInfo.sha()}) · ${BuildInfo.platform()}`;
+		if (s.status === "checking") return `${base} · Checking…`;
+		if (s.status === "up-to-date" || s.status === "up_to_date" || s.status === "current") {
+			return `${base} · Up to date`;
+		}
+		if (s.status === "available") {
+			const ver = s.latestSha ? `${s.latestVersion} (${s.latestSha})` : s.latestVersion;
+			return `${base} · Update available: ${ver}`;
+		}
+		if (s.status === "error") return `${base} · ${s.error || "Update check failed"}`;
+		return base;
+	};
 
 	return (
 		<div id="settings-view" class={styles.settings}>
@@ -160,6 +179,26 @@ export function Settings(props: SettingsProps) {
 							>
 								Open DevTools
 							</button>
+						</div>
+
+						<div class={styles.row}>
+							<div class={styles.rowText}>
+								<div class={styles.rowLabel}>Helder Browser</div>
+								<div class={styles.rowSub}>{updateSummary()}</div>
+							</div>
+							<div class={styles.rowActions}>
+								<button
+									class={props.updateState().status === "checking" ? `${styles.btn} ${styles.btnDisabled}` : styles.btn}
+									onClick={props.onCheckUpdates}
+								>
+									Check for updates
+								</button>
+								<Show when={props.updateState().status === "available"}>
+									<button class={`${styles.btn} ${styles.btnPrimary}`} onClick={props.onDownloadUpdate}>
+										Download update
+									</button>
+								</Show>
+							</div>
 						</div>
 					</div>
 				</Show>
@@ -327,6 +366,13 @@ export function Settings(props: SettingsProps) {
 							<div class={styles.keys}>
 								<span class={styles.kbd}>{mod}</span>
 								<span class={styles.kbd}>R</span>
+							</div>
+						</div>
+						<div class={`${styles.row} ${styles.rowSlim}`}>
+							<div class={styles.rowText}>Find in page</div>
+							<div class={styles.keys}>
+								<span class={styles.kbd}>{mod}</span>
+								<span class={styles.kbd}>F</span>
 							</div>
 						</div>
 						<div class={`${styles.row} ${styles.rowSlim}`}>

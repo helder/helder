@@ -1,0 +1,288 @@
+name: Release Browser
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. alpha or browser-0.1.0-alpha)'
+        required: false
+        default: 'alpha'
+        type: string
+      version:
+        description: 'Display version string (e.g. 0.1.0-alpha)'
+        required: false
+        default: '0.1.0-alpha'
+        type: string
+      prerelease:
+        description: 'Mark GitHub Release as prerelease'
+        required: false
+        default: true
+        type: boolean
+  push:
+    tags:
+      - 'browser-*'
+      - 'v*-alpha*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-browser
+  cancel-in-progress: false
+
+# All desktop targets (macOS universal arm64+x86_64, Windows x64, Linux x64)
+# cross-compile, bundle, and sign purely in Haxe on standard ubuntu-24.04
+# runners via `helder build apps/browser --target <t> --package` (no Xcode,
+# no Mac runner, no Windows runner needed).
+#
+# Note: Apple notarization (`xcrun notarytool` via `helder publish --notarize`)
+# historically requires macOS, or can be added on Linux via Apple's Notary API v2.
+jobs:
+  meta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.info.outputs.sha }}
+      full_sha: ${{ steps.info.outputs.full_sha }}
+      tag: ${{ steps.info.outputs.tag }}
+      version: ${{ steps.info.outputs.version }}
+      prerelease: ${{ steps.info.outputs.prerelease }}
+      published_at: ${{ steps.info.outputs.published_at }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: info
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse --short=7 HEAD)"
+          full_sha="$(git rev-parse HEAD)"
+          published_at="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            tag="${{ inputs.tag }}"
+            version="${{ inputs.version }}"
+            prerelease="${{ inputs.prerelease }}"
+          else
+            tag="${GITHUB_REF_NAME:-alpha}"
+            case "$tag" in
+              browser-*) version="${tag#browser-}" ;;
+              v*) version="${tag#v}" ;;
+              *) version="0.1.0-alpha" ;;
+            esac
+            if [ -z "$version" ] || [ "$version" = "alpha" ]; then
+              version="0.1.0-alpha"
+            fi
+            case "$tag" in
+              *alpha*|*beta*|*rc*) prerelease="true" ;;
+              *) prerelease="false" ;;
+            esac
+          fi
+
+          {
+            echo "sha=$sha"
+            echo "full_sha=$full_sha"
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+            echo "published_at=$published_at"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Release metadata: tag=$tag version=$version sha=$sha prerelease=$prerelease published_at=$published_at"
+
+  build:
+    needs: meta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: macos
+            target: macos
+            rt_packages: darwin-arm64 darwin-x64
+            asset: Helder-Browser-macos-universal.zip
+          - id: windows
+            target: windows-x86_64
+            rt_packages: win32-x64
+            asset: Helder-Browser-win32-x64.zip
+          - id: linux
+            target: linux-x86_64
+            rt_packages: ''
+            asset: Helder-Browser-linux-x64.tar.gz
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: System packages
+        run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends libegl1 libgles2
+      - name: Fetch cross-compilation runtime objects
+        if: matrix.rt_packages != ''
+        run: |
+          set -euo pipefail
+          v=$(node -p "require('./node_modules/@hxmc/cli/package.json').version")
+          dirs=()
+          for p in ${{ matrix.rt_packages }}; do
+            dir="$RUNNER_TEMP/rt/$p"
+            mkdir -p "$dir"
+            tgz=$(npm pack "@hxmc/$p@$v" --silent --pack-destination "$dir" | tail -n 1)
+            tar xzf "$dir/$tgz" -C "$dir" --strip-components=1
+            rm -f "$dir/$tgz"
+            dirs+=("$dir")
+          done
+          IFS=:
+          echo "HXMC_RT_DIR=${dirs[*]}" >> "$GITHUB_ENV"
+      - name: Inject build metadata & package (${{ matrix.target }})
+        env:
+          BUILD_SHA: ${{ needs.meta.outputs.sha }}
+          BUILD_VERSION: ${{ needs.meta.outputs.version }}
+          # Optional pure-Haxe macOS Developer ID signing (Hardened Runtime + allow-jit + Apple RFC 3161 timestamp)
+          HELDER_MACOS_IDENTITY: ${{ secrets.HELDER_MACOS_IDENTITY }}
+          HELDER_MACOS_CERTIFICATE: ${{ secrets.HELDER_MACOS_CERTIFICATE }}
+          HELDER_MACOS_KEY: ${{ secrets.HELDER_MACOS_KEY }}
+          # Optional pure-Haxe Windows Authenticode signing (+ DigiCert RFC 3161 timestamp)
+          HELDER_WINDOWS_IDENTITY: ${{ secrets.HELDER_WINDOWS_IDENTITY }}
+          HELDER_WINDOWS_CERTIFICATE: ${{ secrets.HELDER_WINDOWS_CERTIFICATE }}
+          HELDER_WINDOWS_KEY: ${{ secrets.HELDER_WINDOWS_KEY }}
+        run: |
+          set -euo pipefail
+          printf '\n-D helder.build.sha=%s\n-D helder.build.version=%s\n' "$BUILD_SHA" "$BUILD_VERSION" >> apps/browser/helder.hxml
+          node -e '
+            const fs = require("node:fs");
+            const p = "apps/browser/helder.json";
+            const j = JSON.parse(fs.readFileSync(p, "utf8"));
+            j.version = process.env.BUILD_VERSION;
+            fs.writeFileSync(p, JSON.stringify(j, null, "\t") + "\n");
+          '
+
+          mkdir -p bin/dist-release
+          node helder/tools/cli/run.mjs build apps/browser --target ${{ matrix.target }} --package -o bin/dist-release
+          ls -lh bin/dist-release
+
+          ext="${{ matrix.target == 'linux-x86_64' && 'tar.gz' || 'zip' }}"
+          pkg="$(find bin/dist-release -maxdepth 1 -type f -name "*.${ext}" | head -n 1)"
+          if [ -z "$pkg" ]; then
+            echo "::error::Expected packaged .${ext} in bin/dist-release"
+            exit 1
+          fi
+          mv "$pkg" "bin/dist-release/${{ matrix.asset }}"
+          ls -lh "bin/dist-release/${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: browser-${{ matrix.id }}
+          path: bin/dist-release/${{ matrix.asset }}
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    needs: [meta, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt and latest.json
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          SHA: ${{ needs.meta.outputs.sha }}
+          FULL_SHA: ${{ needs.meta.outputs.full_sha }}
+          PUBLISHED_AT: ${{ needs.meta.outputs.published_at }}
+        run: |
+          set -euo pipefail
+          ls -lh dist
+
+          (
+            cd dist
+            sha256sum \
+              Helder-Browser-macos-universal.zip \
+              Helder-Browser-win32-x64.zip \
+              Helder-Browser-linux-x64.tar.gz > SHA256SUMS.txt
+          )
+          cat dist/SHA256SUMS.txt
+
+          node -e '
+            const fs = require("node:fs");
+            const crypto = require("node:crypto");
+            const path = require("node:path");
+
+            const repo = process.env.REPO;
+            const tag = process.env.TAG;
+            const base = `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}`;
+
+            function meta(filename) {
+              const buf = fs.readFileSync(path.join("dist", filename));
+              return {
+                url: `${base}/${filename}`,
+                sha256: crypto.createHash("sha256").update(buf).digest("hex"),
+                size: buf.length,
+              };
+            }
+
+            const macos = meta("Helder-Browser-macos-universal.zip");
+            const manifest = {
+              version: process.env.VERSION,
+              sha: process.env.SHA,
+              fullSha: process.env.FULL_SHA,
+              tag,
+              publishedAt: process.env.PUBLISHED_AT,
+              notesUrl: `https://github.com/${repo}/releases/tag/${encodeURIComponent(tag)}`,
+              assets: {
+                "darwin-arm64": macos,
+                "darwin-x64": macos,
+                "win32-x64": meta("Helder-Browser-win32-x64.zip"),
+                "linux-x64": meta("Helder-Browser-linux-x64.tar.gz"),
+              },
+            };
+
+            fs.writeFileSync("dist/latest.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+          cat dist/latest.json
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          SHA: ${{ needs.meta.outputs.sha }}
+          FULL_SHA: ${{ needs.meta.outputs.full_sha }}
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          TITLE="Helder Browser ${VERSION} (${SHA})"
+          NOTES="$(cat <<EOF
+          Helder Browser \`${VERSION}\` (commit \`${SHA}\`).
+
+          ### Downloads
+          - **macOS (Universal arm64 + x86_64)**: \`Helder-Browser-macos-universal.zip\`
+          - **Windows (x64)**: \`Helder-Browser-win32-x64.zip\`
+          - **Linux (x64)**: \`Helder-Browser-linux-x64.tar.gz\`
+
+          Verify downloads against \`SHA256SUMS.txt\`. Auto-update metadata is published in \`latest.json\`.
+          EOF
+          )"
+
+          ASSETS=(
+            dist/Helder-Browser-macos-universal.zip
+            dist/Helder-Browser-win32-x64.zip
+            dist/Helder-Browser-linux-x64.tar.gz
+            dist/SHA256SUMS.txt
+            dist/latest.json
+          )
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Updating existing release: $TAG"
+            if [ "$PRERELEASE" = "true" ]; then
+              gh release edit "$TAG" --repo "$REPO" --target "$FULL_SHA" --title "$TITLE" --notes "$NOTES" --prerelease
+            else
+              gh release edit "$TAG" --repo "$REPO" --target "$FULL_SHA" --title "$TITLE" --notes "$NOTES" --prerelease=false
+            fi
+            gh release upload "$TAG" --repo "$REPO" --clobber "${ASSETS[@]}"
+          else
+            echo "Creating new release: $TAG"
+            if [ "$PRERELEASE" = "true" ]; then
+              gh release create "$TAG" --repo "$REPO" --target "$FULL_SHA" --title "$TITLE" --notes "$NOTES" --prerelease "${ASSETS[@]}"
+            else
+              gh release create "$TAG" --repo "$REPO" --target "$FULL_SHA" --title "$TITLE" --notes "$NOTES" "${ASSETS[@]}"
+            fi
+          fi

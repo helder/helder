@@ -14,6 +14,7 @@ export interface SitePopoverProps {
 	onToggleTrust: () => void;
 	onToggleBookmark: () => void;
 	onToggleJs: () => void;
+	onReportBrokenSite: () => void;
 	onClearData: () => void;
 }
 
@@ -58,6 +59,10 @@ export function SitePopover(props: SitePopoverProps) {
 					<button class={styles.mi} onClick={props.onToggleBookmark}>
 						<span>{props.bookmarked() ? "Remove bookmark" : "Add bookmark"}</span>
 						<span class={styles.miKey}>{`${mod}D`}</span>
+					</button>
+
+					<button id="pop-report-btn" class={styles.mi} onClick={props.onReportBrokenSite}>
+						<span>Report broken site</span>
 					</button>
 
 					<button

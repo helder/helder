@@ -1,19 +1,25 @@
 import { UiWindow, args } from "helder/app";
-import { memo, render, signal } from "helder/view";
+import { Show, memo, render, signal } from "helder/view";
 import styles from "./browser.module.css";
 import { CommandBar, type CommandItem } from "./components/CommandBar";
 import { CrashOverlay } from "./components/CrashOverlay";
 import { Desk } from "./components/Desk";
+import { FindBar } from "./components/FindBar";
+import { CloseIcon } from "./components/Icons";
 import { Settings } from "./components/Settings";
 import { SitePopover } from "./components/SitePopover";
 import { TabBar } from "./components/TabBar";
 import { Toolbar } from "./components/Toolbar";
 import { BrowserStore } from "./engine/BrowserStore.hx";
+import { DownloadManager, type DownloadItem } from "./engine/DownloadManager.hx";
 import { FaviconStore } from "./engine/FaviconStore.hx";
 import { TabSession, type TabState } from "./engine/TabSession.hx";
+import { UpdateChecker, type UpdateState } from "./engine/UpdateChecker.hx";
 import {
 	DEFAULT_BOOKMARKS,
 	SEARCH_ENGINES,
+	buildIssueUrl,
+	formatBytes,
 	hostOf,
 	isBlankUrl,
 	isLikelyAddress,
@@ -65,6 +71,31 @@ function loadBoolPref(key: string, fallback: boolean): boolean {
 	if (v === "1" || v === "true") return true;
 	if (v === "0" || v === "false") return false;
 	return fallback;
+}
+
+interface SavedSession {
+	urls: string[];
+	active: number;
+}
+
+function loadSessionTabs(): SavedSession | null {
+	const raw = BrowserStore.getItem("session");
+	if (!raw) return null;
+	try {
+		const parsed = JSON.parse(raw) as { urls?: unknown; active?: unknown };
+		if (!parsed || !Array.isArray(parsed.urls)) return null;
+		const urls: string[] = [];
+		for (const u of parsed.urls) {
+			if (typeof u === "string" && !isBlankUrl(u)) urls.push(u);
+		}
+		if (urls.length === 0) return null;
+		const rawActive =
+			typeof parsed.active === "number" && Number.isFinite(parsed.active) ? Math.floor(parsed.active) : 0;
+		const active = Math.max(0, Math.min(urls.length - 1, rawActive));
+		return { urls, active };
+	} catch {
+		return null;
+	}
 }
 
 function startBrowser() {
@@ -129,6 +160,11 @@ function startBrowser() {
 	const commandOpen = signal(false);
 	const commandQuery = signal("");
 	const commandSel = signal(0);
+	const findOpen = signal(false);
+	const findQuery = signal("");
+	const downloadToast = signal<DownloadItem | null>(null);
+	const updateState = signal<UpdateState>(UpdateChecker.state());
+	const updateDismissed = signal(false);
 	const maximized = signal(win.maximized);
 	const spinFrame = signal(0);
 	const tabWidth = signal(168);
@@ -136,7 +172,10 @@ function startBrowser() {
 	const faviconRev = signal(0);
 
 	let holdTabWidth = false;
+	let restoringSession = false;
+	let shuttingDown = false;
 	let lastStripWidth = 0;
+	let downloadHideTimer: ReturnType<typeof setTimeout> | null = null;
 	let canvasEl: HTMLCanvasElement | null = null;
 	let urlInputEl: HTMLInputElement | null = null;
 	let stripEl: HTMLElement | null = null;
@@ -187,6 +226,114 @@ function startBrowser() {
 		if (!h) return false;
 		return bookmarks().some(m => m.host === h);
 	});
+
+	const downloadText = memo<string>(() => {
+		const item = downloadToast();
+		if (!item) return "";
+		if (item.status === "downloading") return `Downloading ${item.filename}…`;
+		if (item.status === "error") return `Download failed: ${item.filename}`;
+		return item.bytes > 0
+			? `Saved ${item.filename} (${formatBytes(item.bytes)}) to Downloads`
+			: `Saved ${item.filename} to Downloads`;
+	});
+
+	const updatePillText = memo<string>(() => {
+		const s = updateState();
+		const ver = s.latestSha ? `${s.latestVersion} (${s.latestSha})` : s.latestVersion;
+		return `Update available · ${ver}`;
+	});
+
+	function saveSessionTabs() {
+		if (restoringSession) return;
+		const urls: string[] = [];
+		let activeIdx = 0;
+		const curId = activeId();
+		for (const t of tabs()) {
+			const u = t.state().url;
+			if (!isBlankUrl(u)) {
+				if (t.id === curId) activeIdx = urls.length;
+				urls.push(u);
+			}
+		}
+		try {
+			BrowserStore.setItem("session", JSON.stringify({ urls, active: activeIdx }));
+		} catch {}
+	}
+
+	function dismissDownloadToast() {
+		if (downloadHideTimer != null) {
+			clearTimeout(downloadHideTimer);
+			downloadHideTimer = null;
+		}
+		downloadToast(null);
+	}
+
+	DownloadManager.subscribe(item => {
+		if (downloadHideTimer != null) {
+			clearTimeout(downloadHideTimer);
+			downloadHideTimer = null;
+		}
+		downloadToast(item);
+		if (item.status === "done") {
+			downloadHideTimer = setTimeout(() => {
+				downloadHideTimer = null;
+				downloadToast(null);
+			}, 6000);
+		}
+	});
+
+	UpdateChecker.subscribe(s => {
+		updateState(s);
+		if (s.status === "available") updateDismissed(false);
+	});
+	UpdateChecker.checkOnBoot();
+
+	function downloadUpdate() {
+		const s = updateState();
+		if (s.downloadUrl) {
+			DownloadManager.start(s.downloadUrl);
+			updateDismissed(true);
+		} else if (s.notesUrl) {
+			openTab(s.notesUrl, initialJs);
+			updateDismissed(true);
+		}
+	}
+
+	function openFindBar() {
+		if (shownView() !== "page") return;
+		popoverOpen(false);
+		findOpen(true);
+		const q = findQuery();
+		if (q !== "") activeTab()?.view.findInPage(q, true);
+		setTimeout(() => {
+			const el = document.querySelector("#find-input") as HTMLInputElement | null;
+			if (el) {
+				el.focus();
+				el.select();
+			}
+		}, 0);
+	}
+
+	function closeFindBar() {
+		if (!findOpen() && findQuery() === "") return;
+		findOpen(false);
+		findQuery("");
+		activeTab()?.view.clearFind();
+	}
+
+	function updateFindQuery(q: string) {
+		findQuery(q);
+		const cur = activeTab();
+		if (!cur) return;
+		if (q === "") cur.view.clearFind();
+		else cur.view.findInPage(q, true);
+	}
+
+	function stepFind(forward: boolean) {
+		const q = findQuery();
+		if (q === "") return;
+		activeTab()?.view.findInPage(q, forward);
+	}
 
 	function applyTheme() {
 		const d = isDark();
@@ -301,6 +448,8 @@ function startBrowser() {
 				const nonBlank = tabs().find(t => !isBlankUrl(t.state().url));
 				if (nonBlank) activateTab(nonBlank);
 			}
+		} else {
+			closeFindBar();
 		}
 		view(next);
 		popoverOpen(false);
@@ -311,6 +460,11 @@ function startBrowser() {
 	function activateTab(next: Tab) {
 		const switched = currentTab != null && currentTab.id !== next.id;
 		if (switched && currentTab) {
+			if (findOpen() || findQuery() !== "") {
+				currentTab.view.clearFind();
+				findOpen(false);
+				findQuery("");
+			}
 			currentTab.view.setVisible(false);
 			currentTab.view.attach(null);
 		}
@@ -326,6 +480,7 @@ function startBrowser() {
 			urlDraft(isBlankUrl(st.url) ? "" : st.url);
 		}
 		win.title = st.title || "Helder Browser";
+		saveSessionTabs();
 	}
 
 	function openTab(url?: string, js = initialJs) {
@@ -345,9 +500,16 @@ function startBrowser() {
 		const tab: Tab = { id: nextTabId++, view: session, state: st, crash: cr };
 
 		session.onUpdate = next => {
+			const prevUrl = st().url;
 			st(next);
 			cr(session.crash());
 			syncSpinner();
+			if (next.url !== prevUrl) {
+				saveSessionTabs();
+				if (currentTab?.id === tab.id && findOpen()) {
+					closeFindBar();
+				}
+			}
 			if (openDevtoolsOnStart && next.devtoolsPort > 0) {
 				openDevtoolsOnStart = false;
 				session.openDevtools();
@@ -377,6 +539,7 @@ function startBrowser() {
 		}
 		syncSurfaceVisibility();
 		syncSpinner();
+		saveSessionTabs();
 		return tab;
 	}
 
@@ -392,6 +555,10 @@ function startBrowser() {
 				clearInterval(spinTimer);
 				spinTimer = null;
 			}
+			if (downloadHideTimer != null) {
+				clearTimeout(downloadHideTimer);
+				downloadHideTimer = null;
+			}
 			TabSession.shutdownAll();
 			ui.close();
 			return;
@@ -403,6 +570,8 @@ function startBrowser() {
 			currentTab = null;
 			const pick = nextList[Math.min(idx, nextList.length - 1)];
 			activateTab(pick);
+		} else {
+			saveSessionTabs();
 		}
 		syncSpinner();
 	}
@@ -431,10 +600,12 @@ function startBrowser() {
 			openTab(targetUrl, initialJs);
 			return;
 		}
+		closeFindBar();
 		view("page");
 		popoverOpen(false);
 		cur.view.navigate(targetUrl);
 		syncSurfaceVisibility();
+		saveSessionTabs();
 	}
 
 	function openBookmark(bm: Bookmark) {
@@ -445,9 +616,11 @@ function startBrowser() {
 		}
 		const cur = activeTab();
 		if (cur && isBlankUrl(cur.state().url)) {
+			closeFindBar();
 			view("page");
 			cur.view.navigate(bm.url);
 			syncSurfaceVisibility();
+			saveSessionTabs();
 			return;
 		}
 		openTab(bm.url, initialJs);
@@ -642,9 +815,16 @@ function startBrowser() {
 	});
 
 	function shutdownAll() {
+		if (shuttingDown) return;
+		shuttingDown = true;
+		saveSessionTabs();
 		if (spinTimer != null) {
 			clearInterval(spinTimer);
 			spinTimer = null;
+		}
+		if (downloadHideTimer != null) {
+			clearTimeout(downloadHideTimer);
+			downloadHideTimer = null;
 		}
 		for (const t of tabs()) t.view.destroy();
 		TabSession.shutdownAll();
@@ -696,6 +876,11 @@ function startBrowser() {
 				popoverOpen(false);
 				return;
 			}
+			if (findOpen()) {
+				e.preventDefault();
+				closeFindBar();
+				return;
+			}
 			if (view() !== "page") {
 				e.preventDefault();
 				setViewMode("page");
@@ -708,7 +893,15 @@ function startBrowser() {
 		if (!mod) return;
 		const key = e.key.toLowerCase();
 		const cur = activeTab();
-		if (key === "k") {
+		if (hasMacControls && key === "q") {
+			e.preventDefault();
+			shutdownAll();
+		} else if (key === "f") {
+			if (shownView() === "page") {
+				e.preventDefault();
+				openFindBar();
+			}
+		} else if (key === "k") {
 			e.preventDefault();
 			if (commandOpen()) closeCommandBar();
 			else openCommandBar();
@@ -841,10 +1034,29 @@ function startBrowser() {
 				<div class={styles.stage}>
 					<div class={shownView() === "page" ? styles.viewport : `${styles.viewport} ${styles.hidden}`}>
 						<canvas id="viewport-canvas" class={styles.viewportCanvas} tabindex="0" />
+						<FindBar
+							open={() => findOpen() && shownView() === "page"}
+							query={findQuery}
+							active={() => activeState()?.findActive ?? 0}
+							total={() => activeState()?.findTotal ?? 0}
+							onQuery={updateFindQuery}
+							onStep={stepFind}
+							onClose={closeFindBar}
+						/>
 						<CrashOverlay
 							crash={activeCrash}
 							onRetry={() => activeTab()?.view.retry()}
 							onRetryWithoutJs={() => activeTab()?.view.retryWithoutJs()}
+							onReportIssue={() => {
+								const c = activeCrash();
+								const issueUrl = buildIssueUrl("crash", {
+									url: c?.url ?? activeState()?.url ?? "",
+									stage: c?.stage,
+									reason: c?.reason,
+									script: c?.script
+								});
+								openTab(issueUrl, initialJs);
+							}}
 							onDismiss={() => activeTab()?.view.dismissCrash()}
 						/>
 					</div>
@@ -879,6 +1091,7 @@ function startBrowser() {
 							clearOnClose={clearOnClose}
 							trustedSites={trustedSites}
 							faviconRev={faviconRev}
+							updateState={updateState}
 							onSection={s => {
 								if (s === "privacy") trustedRev(trustedRev() + 1);
 								settingsSection(s);
@@ -919,8 +1132,47 @@ function startBrowser() {
 								TabSession.forgetTrustedSite(host);
 								trustedRev(trustedRev() + 1);
 							}}
+							onCheckUpdates={() => UpdateChecker.checkNow()}
+							onDownloadUpdate={downloadUpdate}
 						/>
 					</div>
+
+					<Show when={downloadToast() != null}>
+						<div id="download-toast" class={styles.dlToast}>
+							<span
+								class={
+									downloadToast()?.status === "error"
+										? `${styles.dlToastText} ${styles.dlToastError}`
+										: styles.dlToastText
+								}
+							>
+								{downloadText()}
+							</span>
+							<button
+								class={styles.pillClose}
+								aria-label="Dismiss download notification"
+								onClick={dismissDownloadToast}
+							>
+								<CloseIcon size={12} />
+							</button>
+						</div>
+					</Show>
+
+					<Show when={updateState().status === "available" && !updateDismissed()}>
+						<div id="update-pill" class={styles.updatePill}>
+							<span class={styles.updatePillText}>{updatePillText()}</span>
+							<button class={styles.updatePillBtn} onClick={downloadUpdate}>
+								Download
+							</button>
+							<button
+								class={styles.pillClose}
+								aria-label="Dismiss update notification"
+								onClick={() => updateDismissed(true)}
+							>
+								<CloseIcon size={12} />
+							</button>
+						</div>
+					</Show>
 				</div>
 
 				<SitePopover
@@ -941,6 +1193,11 @@ function startBrowser() {
 						const cur = activeTab();
 						if (!cur) return;
 						cur.view.setJsEnabled(!cur.state().jsEnabled);
+					}}
+					onReportBrokenSite={() => {
+						popoverOpen(false);
+						const issueUrl = buildIssueUrl("site", { url: activeState()?.url ?? "" });
+						openTab(issueUrl, initialJs);
 					}}
 					onClearData={() => {
 						activeTab()?.view.clearSiteData();
@@ -977,7 +1234,20 @@ function startBrowser() {
 	dragSpacerEl = document.querySelector("#drag-space") as HTMLElement | null;
 	winMaximizeEl = document.querySelector("#win-maximize") as HTMLElement | null;
 
-	openTab(initialUrl || "about:blank", initialJs);
+	const savedSession = initialUrl === "" && startupPref() === "last" ? loadSessionTabs() : null;
+	if (savedSession && savedSession.urls.length > 0) {
+		restoringSession = true;
+		const opened: Tab[] = [];
+		for (const u of savedSession.urls) {
+			opened.push(openTab(u, initialJs));
+		}
+		const targetTab = opened[savedSession.active] ?? opened[0];
+		if (targetTab) activateTab(targetTab);
+		restoringSession = false;
+		saveSessionTabs();
+	} else {
+		openTab(initialUrl || "about:blank", initialJs);
+	}
 	TabSession.warmSpare();
 
 	UiWindow.loop();

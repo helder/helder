@@ -82,6 +82,21 @@ class Mac {
 		return Plist.xml(PDict(keys));
 	}
 
+	// Hardened Runtime (Developer ID) blocks MAP_JIT unless com.apple.security.cs.allow-jit
+	// is embedded in the signed executable's entitlements (needed by helder.js JIT).
+	static function needsJit(e:Entry):Bool {
+		for (d in e.defines)
+			if (d == "helder.eval" || d.startsWith("helder.eval=")) return true;
+		if (e.hxml != null && FileSystem.exists(e.hxml)) {
+			for (line in File.getContent(e.hxml).split("\n")) {
+				var t = line.trim();
+				if (t.startsWith("#")) continue;
+				if (~/\bhelder\.eval\b/.match(t)) return true;
+			}
+		}
+		return false;
+	}
+
 	// both slices built, joined, the bundle written around them
 	@:coroutine public static function build(e:Entry, out:String, mode:BuildCommand.Mode, ?signing:Desktop.MacSigning):{ok:Bool, ms:Int, messages:String} {
 		if (!out.endsWith(".app")) throw '$out: a macOS app is a .app';
@@ -130,11 +145,13 @@ class Mac {
 		var seal = helder.tools.pack.apple.MacBundle.codeResources(resources, nested);
 		TestCommand.mkdirs('$out/Contents/_CodeSignature');
 		File.saveBytes('$out/Contents/_CodeSignature/CodeResources', seal);
+		var entitlements:Null<Map<String, PValue>> = s != null && needsJit(e) ? ["com.apple.security.cs.allow-jit" => PBool(true)] : null;
 		File.saveBytes(exe, helder.tools.pack.apple.MacBundle.sign(slices, {
 			identifier: o.id,
 			identity: s?.identity,
 			infoPlist: info,
 			resources: seal,
+			entitlements: entitlements,
 			runtime: s == null ? null : 0x0B0000,
 			timestamp: s?.timestamp
 		}));
