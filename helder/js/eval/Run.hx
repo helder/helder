@@ -224,7 +224,7 @@ class Run {
 			var x = nums[i];
 			return x != 0 && x == x;
 		}
-		var v = stack[i];
+		var v:Dynamic = stack[i];
 		if (v == null || Lib.same(v, u)) return false;
 		if (Std.isOfType(v, Bool)) return v;
 		return Seed.truth(v);
@@ -1051,14 +1051,15 @@ class Run {
 	}
 
 	static function slowIncLoc(f:Frame, i:Int, delta:Float):Void {
-		var x = Seed.numeric(f.S[i]) + delta;
-		f.N[i] = x;
-		f.T[i] = true;
+		var r = Operators.unary(delta > 0 ? Op.inc : Op.dec, f.S[i]);
+		storeVal(f.S, f.N, f.T, i, r);
 	}
 
-	static function slowIncRef(r:Ref):Void {
-		r.n = Seed.numeric(r.v) + 1;
-		r.isNum = true;
+	public static function slowIncRef(r:Ref):Void {
+		var v = Operators.unary(Op.inc, r.v);
+		r.isNum = Std.isOfType(v, Float);
+		if (r.isNum) r.n = v;
+		else r.v = v;
 	}
 
 	static function slowAddLocLoc(f:Frame, d:Int, s:Int):Void {
@@ -1067,9 +1068,8 @@ class Run {
 	}
 
 	static function slowLocSubNum(f:Frame, li:Int, q:Float, sp:Int):Void {
-		var x = Seed.numeric(f.S[li]);
-		f.N[sp] = x - q;
-		f.T[sp] = true;
+		var r = Operators.binary(Op.sub, f.S[li], q);
+		storeVal(f.S, f.N, f.T, sp, r);
 	}
 
 	static function slowLocAddNum(f:Frame, li:Int, q:Float, sp:Int):Void {
@@ -3246,15 +3246,25 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp;
-						nums[sp - 1] = -Seed.numeric(stack[sp - 1]);
-						tags[sp - 1] = true;
+						var r = Operators.unary(Op.neg, stack[sp - 1]);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.plus:
 					if (!tags[sp - 1]) {
 						f.pc = pc;
 						f.sp = sp;
-						nums[sp - 1] = Seed.numeric(stack[sp - 1]);
-						tags[sp - 1] = true;
+						var r = Operators.unary(Op.plus, stack[sp - 1]);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.dec:
 					if (tags[sp - 1]) {
@@ -3262,8 +3272,13 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp;
-						nums[sp - 1] = Seed.numeric(stack[sp - 1]) - 1;
-						tags[sp - 1] = true;
+						var r = Operators.unary(Op.dec, stack[sp - 1]);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.inc:
 					if (tags[sp - 1]) {
@@ -3271,43 +3286,61 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp;
-						nums[sp - 1] = Seed.numeric(stack[sp - 1]) + 1;
-						tags[sp - 1] = true;
+						var r = Operators.unary(Op.inc, stack[sp - 1]);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.post_dec:
-					var v:Float;
 					if (tags[sp - 1]) {
-						v = nums[sp - 1];
+						tags[sp] = true;
+						nums[sp] = nums[sp - 1] - 1;
 					} else {
 						f.pc = pc;
 						f.sp = sp;
-						v = Seed.numeric(stack[sp - 1]);
-						tags[sp - 1] = true;
-						nums[sp - 1] = v;
+						var v = Operators.toNumeric(stack[sp - 1]);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						storeVal(stack, nums, tags, sp - 1, v);
+						storeVal(stack, nums, tags, sp, Operators.unary(Op.dec, v));
 					}
-					tags[sp] = true;
-					nums[sp++] = v - 1;
+					sp++;
 				case Op.post_inc:
-					var v:Float;
 					if (tags[sp - 1]) {
-						v = nums[sp - 1];
+						tags[sp] = true;
+						nums[sp] = nums[sp - 1] + 1;
 					} else {
 						f.pc = pc;
 						f.sp = sp;
-						v = Seed.numeric(stack[sp - 1]);
-						tags[sp - 1] = true;
-						nums[sp - 1] = v;
+						var v = Operators.toNumeric(stack[sp - 1]);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						storeVal(stack, nums, tags, sp - 1, v);
+						storeVal(stack, nums, tags, sp, Operators.unary(Op.inc, v));
 					}
-					tags[sp] = true;
-					nums[sp++] = v + 1;
+					sp++;
 				case Op.not:
 					if (tags[sp - 1]) {
 						nums[sp - 1] = ~toInt32At(stack, nums, tags, sp - 1);
 					} else {
 						f.pc = pc;
 						f.sp = sp;
-						nums[sp - 1] = ~Lib.toInt32(stack[sp - 1]);
-						tags[sp - 1] = true;
+						var r = Operators.unary(Op.not, stack[sp - 1]);
+						if (stack != f.S) {
+							stack = f.S;
+							nums = f.N;
+							tags = f.T;
+						}
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.lnot:
 					var res = !truthAt(stack, nums, tags, sp - 1, u);
@@ -3354,14 +3387,13 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
-						var x = toNum(stack, nums, tags, sp - 1), y = toNum(stack, nums, tags, sp);
+						var r = Operators.binary(Op.sub, boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
 						if (stack != f.S) {
 							stack = f.S;
 							nums = f.N;
 							tags = f.T;
 						}
-						nums[sp - 1] = x - y;
-						tags[sp - 1] = true;
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.mul:
 					sp--;
@@ -3370,14 +3402,13 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
-						var x = toNum(stack, nums, tags, sp - 1), y = toNum(stack, nums, tags, sp);
+						var r = Operators.binary(Op.mul, boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
 						if (stack != f.S) {
 							stack = f.S;
 							nums = f.N;
 							tags = f.T;
 						}
-						nums[sp - 1] = x * y;
-						tags[sp - 1] = true;
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.div:
 					sp--;
@@ -3386,37 +3417,33 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
-						var x = toNum(stack, nums, tags, sp - 1), y = toNum(stack, nums, tags, sp);
+						var r = Operators.binary(Op.div, boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
 						if (stack != f.S) {
 							stack = f.S;
 							nums = f.N;
 							tags = f.T;
 						}
-						nums[sp - 1] = x / y;
-						tags[sp - 1] = true;
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.mod:
 					sp--;
-					var x:Float, y:Float;
 					if (tags[sp - 1] && tags[sp]) {
-						x = nums[sp - 1];
-						y = nums[sp];
+						var x = nums[sp - 1], y = nums[sp];
+						// (two small non-negative integers: an integer remainder, no fmod)
+						if (x > 0 && y > 0 && x < 2147483648.0 && y < 2147483648.0 && x == Math.ffloor(x) && y == Math.ffloor(y)) {
+							nums[sp - 1] = Std.int(x) % Std.int(y);
+						} else nums[sp - 1] = Seed.modulo(x, y);
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
-						x = toNum(stack, nums, tags, sp - 1);
-						y = toNum(stack, nums, tags, sp);
+						var r = Operators.binary(Op.mod, boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
 						if (stack != f.S) {
 							stack = f.S;
 							nums = f.N;
 							tags = f.T;
 						}
-						tags[sp - 1] = true;
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
-					// (two small non-negative integers: an integer remainder, no fmod)
-					if (x > 0 && y > 0 && x < 2147483648.0 && y < 2147483648.0 && x == Math.ffloor(x) && y == Math.ffloor(y)) {
-						nums[sp - 1] = Std.int(x) % Std.int(y);
-					} else nums[sp - 1] = Seed.modulo(x, y);
 				case Op.pow:
 					sp--;
 					if (tags[sp - 1] && tags[sp]) {
@@ -3424,14 +3451,13 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
-						var x = toNum(stack, nums, tags, sp - 1), y = toNum(stack, nums, tags, sp);
+						var r = Operators.binary(Op.pow, boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
 						if (stack != f.S) {
 							stack = f.S;
 							nums = f.N;
 							tags = f.T;
 						}
-						nums[sp - 1] = Seed.power(x, y);
-						tags[sp - 1] = true;
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.shl:
 					sp--;
@@ -3440,14 +3466,13 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
-						var x = toInt32At(stack, nums, tags, sp - 1), y = toInt32At(stack, nums, tags, sp);
+						var r = Operators.binary(Op.shl, boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
 						if (stack != f.S) {
 							stack = f.S;
 							nums = f.N;
 							tags = f.T;
 						}
-						nums[sp - 1] = x << (y & 31);
-						tags[sp - 1] = true;
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.sar:
 					sp--;
@@ -3456,14 +3481,13 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
-						var x = toInt32At(stack, nums, tags, sp - 1), y = toInt32At(stack, nums, tags, sp);
+						var r = Operators.binary(Op.sar, boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
 						if (stack != f.S) {
 							stack = f.S;
 							nums = f.N;
 							tags = f.T;
 						}
-						nums[sp - 1] = x >> (y & 31);
-						tags[sp - 1] = true;
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.shr:
 					sp--;
@@ -3472,14 +3496,13 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
-						var x = toInt32At(stack, nums, tags, sp - 1), y = toInt32At(stack, nums, tags, sp);
+						var r = Operators.binary(Op.shr, boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
 						if (stack != f.S) {
 							stack = f.S;
 							nums = f.N;
 							tags = f.T;
 						}
-						nums[sp - 1] = Seed.libUnsigned(x >>> (y & 31));
-						tags[sp - 1] = true;
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.lt:
 					sp--;
@@ -3620,14 +3643,13 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
-						var x = toInt32At(stack, nums, tags, sp - 1), y = toInt32At(stack, nums, tags, sp);
+						var r = Operators.binary(Op.and, boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
 						if (stack != f.S) {
 							stack = f.S;
 							nums = f.N;
 							tags = f.T;
 						}
-						nums[sp - 1] = x & y;
-						tags[sp - 1] = true;
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.xor:
 					sp--;
@@ -3636,14 +3658,13 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
-						var x = toInt32At(stack, nums, tags, sp - 1), y = toInt32At(stack, nums, tags, sp);
+						var r = Operators.binary(Op.xor, boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
 						if (stack != f.S) {
 							stack = f.S;
 							nums = f.N;
 							tags = f.T;
 						}
-						nums[sp - 1] = x ^ y;
-						tags[sp - 1] = true;
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.or:
 					sp--;
@@ -3652,14 +3673,13 @@ class Run {
 					} else {
 						f.pc = pc;
 						f.sp = sp + 1;
-						var x = toInt32At(stack, nums, tags, sp - 1), y = toInt32At(stack, nums, tags, sp);
+						var r = Operators.binary(Op.or, boxAt(stack, nums, tags, sp - 1), boxAt(stack, nums, tags, sp));
 						if (stack != f.S) {
 							stack = f.S;
 							nums = f.N;
 							tags = f.T;
 						}
-						nums[sp - 1] = x | y;
-						tags[sp - 1] = true;
+						storeVal(stack, nums, tags, sp - 1, r);
 					}
 				case Op.is_undefined_or_null:
 					var res = !tags[sp - 1] && (stack[sp - 1] == null || Lib.same(stack[sp - 1], u));

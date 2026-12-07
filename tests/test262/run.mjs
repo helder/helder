@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import {spawnSync} from 'node:child_process'
 import {Server} from '../typescript/fuzz/Server.mjs'
@@ -24,26 +25,34 @@ const REVISION = '4db99ac4dc8924279ae07ed3246385924e878519'
 // tests from their sources, each test's harness and source one eval; its
 // gate is manifest-interp.json (the tests that fail, by directory).
 const interp = process.argv.includes('--interp')
-const SCOPE = ['Array', 'String', 'Object', 'JSON', 'Map', 'Set', 'Promise', 'Math', 'Number'].map(d => `test/built-ins/${d}`)
-  .concat(interp ? ['test/language'] : [])
+const COMPILED = ['Array', 'String', 'Object', 'JSON', 'Map', 'Set', 'Promise', 'Math', 'Number']
+const INTERPRETED = [...COMPILED, 'AggregateError', 'ArrayBuffer', 'ArrayIteratorPrototype', 'AsyncFromSyncIteratorPrototype', 'AsyncFunction',
+  'AsyncGeneratorFunction', 'AsyncGeneratorPrototype', 'AsyncIteratorPrototype', 'BigInt', 'Boolean', 'DataView', 'Date', 'Error',
+  'FinalizationRegistry', 'Function', 'GeneratorFunction', 'GeneratorPrototype', 'Infinity', 'Iterator', 'MapIteratorPrototype', 'NaN',
+  'NativeErrors', 'Proxy', 'Reflect', 'RegExp', 'RegExpStringIteratorPrototype', 'SetIteratorPrototype', 'StringIteratorPrototype', 'Symbol',
+  'ThrowTypeError', 'TypedArray', 'TypedArrayConstructors', 'Uint8Array', 'WeakMap', 'WeakRef', 'WeakSet', 'decodeURI', 'decodeURIComponent',
+  'encodeURI', 'encodeURIComponent', 'eval', 'global', 'isFinite', 'isNaN', 'parseFloat', 'parseInt', 'undefined']
+const SCOPE = (interp ? INTERPRETED : COMPILED).map(d => `test/built-ins/${d}`).concat(interp ? ['test/language', 'test/annexB'] : [])
 const BATCH = interp ? 400 : 120
+// (the interpreter's batches run side by side)
+const JOBS = Number(process.env.JOBS) || Math.max(1, Math.min(4, os.availableParallelism() >> 1))
 const root = path.resolve('bin/test262/checkout'), work = path.resolve('bin/test262/work')
 const here = 'tests/test262', manifestPath = interp ? `${here}/manifest-interp.json` : `${here}/manifest.json`
 const filters = process.argv.slice(2).filter(a => a !== '--interp')
 const bless = process.env.BLESS === '1'
 
 // features and flags outside helder's scope (or a realm's): never run
-const FEATURES = new Set(['Temporal', 'BigInt', 'Intl', 'SharedArrayBuffer', 'Atomics', 'Atomics.waitAsync', 'Atomics.pause',
-  'ShadowRealm', 'WeakRef', 'FinalizationRegistry', 'cross-realm', 'explicit-resource-management', 'resizable-arraybuffer',
-  'import-defer', 'source-phase-imports', 'regexp-modifiers', 'decorators', 'Proxy', 'Reflect.setPrototypeOf', '__proto__',
-  ...(interp ? [] : ['dynamic-import']), 'tail-call-optimization', 'IsHTMLDDA', 'host-gc-required', 'array-grouping', 'Math.sumPrecise',
-  'upsert', 'iterator-sequencing', 'joint-iteration', 'immutable-arraybuffer', 'uint8array-base64', 'canonical-tz',
-  'json-parse-with-source', 'Array.fromAsync', 'await-dictionary'])
+const FEATURES = new Set(['Temporal', 'Intl', 'SharedArrayBuffer', 'Atomics', 'Atomics.waitAsync', 'Atomics.pause', 'ShadowRealm', 'cross-realm',
+  'explicit-resource-management', 'import-defer', 'source-phase-imports', 'decorators', 'tail-call-optimization', 'IsHTMLDDA', 'host-gc-required',
+  'iterator-sequencing', 'joint-iteration', 'immutable-arraybuffer', 'canonical-tz', 'await-dictionary',
+  // (what the interpreter runs and compiled code leaves out)
+  ...(interp ? [] : ['BigInt', 'WeakRef', 'FinalizationRegistry', 'resizable-arraybuffer', 'regexp-modifiers', 'Proxy', 'Reflect.setPrototypeOf',
+    '__proto__', 'dynamic-import', 'array-grouping', 'Math.sumPrecise', 'upsert', 'uint8array-base64', 'json-parse-with-source', 'Array.fromAsync'])])
 const BUILTINS = '(?:Array|Object|String|Number|Boolean|Math|JSON|Function|Map|Set|Promise|Symbol|RegExp|Date|Error|Iterator|Reflect)'
 const BUILTIN_WRITE = new RegExp(`(?:\\bdelete\\s+${BUILTINS}\\b[.\\[]|(?<![\\w.$])${BUILTINS}(?:\\.prototype)?(?:\\.[\\w$]+|\\[[^\\]]+\\])\\s*(?:[-+*/%&|^]|<<|>>>?|\\*\\*|&&|\\|\\||\\?\\?)?=(?!=))`)
 const FLAGS = new Set(['noStrict', 'raw', 'CanBlockIsFalse', 'CanBlockIsTrue'])
-const HARNESS_OUT = new Set(['detachArrayBuffer.js', 'nativeFunctionMatcher.js', 'wellKnownIntrinsicObjects.js',
-  'proxyTrapsHelper.js', 'testIntl.js', 'testAtomics.js', 'temporalHelpers.js', 'resizableArrayBufferUtils.js', 'atomicsHelper.js'])
+const HARNESS_OUT = new Set(['testIntl.js', 'testAtomics.js', 'temporalHelpers.js', 'atomicsHelper.js',
+  ...(interp ? [] : ['detachArrayBuffer.js', 'nativeFunctionMatcher.js', 'wellKnownIntrinsicObjects.js', 'proxyTrapsHelper.js', 'resizableArrayBufferUtils.js'])])
 // (fnGlobalObject.js makes the global by Function("return this"): helder has no Function)
 const SHIMS = {'fnGlobalObject.js': 'function fnGlobalObject() {\n  return globalThis;\n}\n'}
 
@@ -66,19 +75,16 @@ if (interp) {
     groups.set(dir, [...(groups.get(dir) ?? []), t])
   }
   // (small directories together: a process a batch)
-  let pending = [], done = 0
-  const flush = async () => {
-    if (!pending.length) return
-    await batchInterp(pending, runner)
-    done += pending.length
-    console.log(`${done}/${runnable.length} (${pending.filter(t => results.get(t.id)?.status === 'pass').length}/${pending.length} of ${path.dirname(pending[0].id)}..., ${Math.round((Date.now() - t0) / 1000)} s)`)
-    pending = []
-  }
-  for (const [, list] of groups) for (const t of list) {
-    pending.push(t)
-    if (pending.length >= BATCH) await flush()
-  }
-  await flush()
+  const all = [...groups.values()].flat(), batches = []
+  for (let i = 0; i < all.length; i += BATCH) batches.push(all.slice(i, i + BATCH))
+  let done = 0
+  await Promise.all(Array.from({length: JOBS}, async (_, job) => {
+    for (let list; list = batches.shift();) {
+      await batchInterp(list, runner, job)
+      done += list.length
+      console.log(`${done}/${runnable.length} (${list.filter(t => results.get(t.id)?.status === 'pass').length}/${list.length} of ${path.dirname(list[0].id)}..., ${Math.round((Date.now() - t0) / 1000)} s)`)
+    }
+  }))
   console.log(`test262 --interp: ${runnable.length} tests in ${Math.round((Date.now() - t0) / 1000)} s`)
   process.exit(report())
 }
@@ -151,10 +157,10 @@ function buildInterp() {
 }
 
 // a batch through the interpreter: a crash or a hang ends the test that started last, the rest runs again
-async function batchInterp(list, runner) {
+async function batchInterp(list, runner, job) {
   let pending = list
   while (pending.length) {
-    const file = path.join(work, 'interp-batch.json')
+    const file = path.join(work, `interp-batch-${job}.json`)
     const harness = {}
     for (const t of pending) for (const i of ['assert.js', 'sta.js', ...t.includes])
       harness[i] ??= SHIMS[i] ?? fs.readFileSync(path.join(root, 'harness', i), 'utf8')
@@ -384,13 +390,13 @@ function skipped(m, source) {
   if (feature) return `feature ${feature}`
   const harness = m.includes.find(i => HARNESS_OUT.has(i))
   if (harness) return `harness ${harness}`
+  // (the interpreter's runner has one realm and one agent)
+  if (interp) return /\$262\.(createRealm|agent|IsHTMLDDA|AbstractModuleSource|gc)\b/.test(source) ? 'a $262 host hook' : null
   if (/\$262\./.test(source)) return 'a $262 host hook'
   // (a BigInt literal in a test whose features do not say so)
   if (/(?<![\w.])\d+n\b/.test(source)) return 'a BigInt literal'
-  if (!interp && /\beval\s*\(|\bFunction\s*\(|\bnew\s+Function\b/.test(source)) return 'eval or Function (compiled code has neither)'
+  if (/\beval\s*\(|\bFunction\s*\(|\bnew\s+Function\b/.test(source)) return 'eval or Function (compiled code has neither)'
   if (/\bProxy\b|__proto__|setPrototypeOf/.test(source)) return 'Proxy, __proto__ or setPrototypeOf (excluded by helder)'
-  // (compiled code refuses these when built; the interpreter runs them and they fail or pass)
-  if (interp) return null
   // (helder freezes the built-ins' members: an assignment or a delete of one is TSHX001 by design)
   if (BUILTIN_WRITE.test(source)) return "writes a built-in's member (frozen in helder: TSHX001)"
   return null
@@ -466,6 +472,9 @@ function report() {
   const table = lines.join('\n')
   const failures = top.map(([k, c]) => `- ${c.count}× ${k.slice(0, 160)} (${c.example})`).join('\n')
   fs.writeFileSync(interp ? 'bin/test262/report-interp.md' : 'bin/test262/report.md', `# test262 at ${REVISION.slice(0, 8)}\n\n${table}\n\n## Failure clusters\n\n${failures}\n`)
+  // (every test's verdict, to compare two runs)
+  fs.writeFileSync(interp ? 'bin/test262/results-interp.json' : 'bin/test262/results.json',
+    JSON.stringify(Object.fromEntries([...results].filter(([, r]) => r.status !== 'skipped').map(([id, r]) => [id, r.status === 'pass' ? 'pass' : `${r.status}: ${r.why}`])), null, 1))
   console.log(table + '\n\nfailure clusters (bin/test262/report.md):\n' + top.slice(0, 10).map(([k, c]) => `  ${c.count}× ${k.slice(0, 140)} (${c.example})`).join('\n'))
   if (bless && interp) {
     // (the tests that fail, by directory: no reasons, bin/test262/report-interp.md has the clusters)

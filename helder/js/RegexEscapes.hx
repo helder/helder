@@ -7,7 +7,7 @@ import helder.js.Lib.*;
 class RegexEscapes {
 	public static function setup():Void {
 		var ctor:JsObject = Builtins.globals.get("RegExp");
-		Builtins.getter(ctor, "\x00@@species", t -> t);
+		Builtins.getter(ctor, Symbols.species, t -> t);
 		Builtins.method(ctor, "escape", 1, (_, a, _) -> escape(arg(a, 0)));
 	}
 

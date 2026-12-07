@@ -35,7 +35,7 @@ class BytecodeCache {
 	static inline var MAGIC_1 = 0x4C; // 'L'
 	static inline var MAGIC_2 = 0x42; // 'B'
 	static inline var MAGIC_3 = 0x43; // 'C'
-	static inline var FORMAT_VERSION = 1;
+	static inline var FORMAT_VERSION = 2;
 	static inline var HEADER_BYTES = 16;
 
 	// Constant pool entry tags
@@ -322,8 +322,7 @@ class BytecodeCache {
 				} else if (Std.isOfType(v, JsBigInt)) {
 					var bi:JsBigInt = cast v;
 					body.addByte(TAG_BIGINT);
-					body.addInt32(bi.value.low);
-					body.addInt32(bi.value.high);
+					writeSVar(body, intern(bi.toString()));
 				} else if (Std.isOfType(v, JsArray)) {
 					// Tagged template object (from Globals.templateObject — frozen array with own "raw" array)
 					var arr:JsArray = cast v;
@@ -721,10 +720,9 @@ class BytecodeCache {
 						}
 						cs[i] = st;
 					case TAG_BIGINT:
-						var lo = readInt32();
-						var hi = readInt32();
+						var text = getStr(readSVar());
 						if (bad) return null;
-						cs[i] = new JsBigInt(haxe.Int64.make(hi, lo));
+						cs[i] = BigInts.parse(text);
 					case TAG_TEMPLATE_OBJ:
 						var tLen = readUVar();
 						if (bad || tLen < 0 || tLen > 65536) {

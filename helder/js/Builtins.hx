@@ -290,6 +290,11 @@ class Builtins {
 		publish();
 	}
 
+	public static function installWeakRefs() if (once("weak refs")) {
+		Weaks.setup();
+		publish();
+	}
+
 	public static function installWebGlobals() if (once("web globals")) {
 		WebGlobals.setup();
 		publish();
@@ -552,6 +557,7 @@ class Builtins {
 		installStructuredClone();
 		installProxy();
 		installReflect();
+		installWeakRefs();
 		installWebGlobals();
 		installNavigator();
 		installStorage();
@@ -626,9 +632,10 @@ class Builtins {
 	// Number, Boolean, Symbol
 	static function setupNumber():Void {
 		var p = NumberProto;
-		p.setOwn("\x00@primitive", 0.0, Attr.HIDDEN);
+		p.setOwn(Objects.PRIMITIVE, 0.0, Attr.HIDDEN);
 		var c = constructor("Number", 1, p, (_, a, nt) -> {
-			var v:Float = a.length == 0 ? 0 : Seed.numeric(isObject(a[0]) ? toPrimitive(a[0], "number") : a[0]);
+			var given:Dynamic = a.length == 0 ? 0 : toPrimitive(a[0], "number");
+			var v = Seed.isBigInt(given) ? Seed.bigIntNumber(given) : Seed.numeric(given);
 			if (nt == undef()) return (v : Dynamic);
 			var o = wrap(v);
 			o.proto = protoFrom(nt, NumberProto);
@@ -636,10 +643,10 @@ class Builtins {
 		Named.only("isNaN", fixed(c, "isNaN", 1, (_, a0:Dynamic, _, _) -> isNumber(a0) && Math.isNaN(a0)));
 		Named.only("isFinite", fixed(c, "isFinite", 1, (_, a0:Dynamic, _, _) -> isNumber(a0) && Math.isFinite(a0)));
 		Named.only("isInteger", fixed(c, "isInteger", 1, (_, a0:Dynamic, _, _) -> {
-			var v = a0;
+			var v:Dynamic = a0;
 			return isNumber(v) && Math.isFinite(v) && Math.ffloor(v) == v;}));
 		Named.only("isSafeInteger", fixed(c, "isSafeInteger", 1, (_, a0:Dynamic, _, _) -> {
-			var v = a0;
+			var v:Dynamic = a0;
 			return isNumber(v) && Math.isFinite(v) && Math.ffloor(v) == v && Math.abs(v) <= 9007199254740991.0;}));
 		constant(c, "NaN", Math.NaN);
 		constant(c, "POSITIVE_INFINITY", Math.POSITIVE_INFINITY);
@@ -654,7 +661,7 @@ class Builtins {
 
 	static function setupBoolean():Void {
 		var p = BooleanProto;
-		p.setOwn("\x00@primitive", false, Attr.HIDDEN);
+		p.setOwn(Objects.PRIMITIVE, false, Attr.HIDDEN);
 		constructor("Boolean", 1, p, (_, a, nt) -> {
 			var v = Seed.truth(arg(a, 0));
 			if (nt == undef()) return (v : Dynamic);
@@ -750,7 +757,7 @@ class Builtins {
 
 	// (Error.stackTraceLimit, when the stack is written)
 	static function stackTraceLimit():Int {
-		var v = get(errors.get("Error"), "stackTraceLimit");
+		var v:Dynamic = get(errors.get("Error"), "stackTraceLimit");
 		return Std.isOfType(v, Float) && v > 0 ? (v > 1000 ? 1000 : Std.int(v)) : 0;
 	}
 
@@ -774,12 +781,17 @@ class Builtins {
 	}
 
 	// Iterators
+	// (their own next methods: Steps)
+	public static final stepping:Array<Dynamic> = [];
+
 	static function setupIterators():Void {
 		fixed(IteratorProto, Symbols.iterator, 0, (t, _, _, _) -> t);
-		for (p in [ArrayIteratorProto, MapIteratorProto, SetIteratorProto, StringIteratorProto])
+		for (p in [ArrayIteratorProto, MapIteratorProto, SetIteratorProto, StringIteratorProto]) {
 			Named.only("next", fixed(p, "next", 0, (t, _, _, _) -> {
 				if (!Std.isOfType(t, JsIterator)) error("TypeError", "next method called on incompatible receiver " + Seed.text(t));
 				return iteratorNext(t);}));
+			stepping.push(p.getOwn("next"));
+		}
 		ArrayIteratorProto.setOwn(Symbols.toStringTag, "Array Iterator", Attr.HIDDEN | Attr.READONLY);
 		MapIteratorProto.setOwn(Symbols.toStringTag, "Map Iterator", Attr.HIDDEN | Attr.READONLY);
 		SetIteratorProto.setOwn(Symbols.toStringTag, "Set Iterator", Attr.HIDDEN | Attr.READONLY);
@@ -821,7 +833,7 @@ class Builtins {
 			}
 			return s.charAt(i);
 		}
-		if (it.index >= lengthOf(target)) return finished;
+		if (it.index >= (isObject(target) && (target : JsObject).form == Form.TYPED ? TypedArrays.elementCount(target) : lengthOf(target))) return finished;
 		var i = it.index++;
 		return it.kind == "keys" ? i : it.kind == "entries" ? array([i, get(target, i)]) : get(target, i);
 	}

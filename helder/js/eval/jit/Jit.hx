@@ -1835,19 +1835,19 @@ class Jit {
 					var tagP:Ptr<UInt8> = t2ObjTags.raw();
 					var base = absSlot * OBJ_SLOTS;
 					if (n > 0) {
-						var sv = obj.s0;
+						var sv:Dynamic = obj.s0;
 						if (Std.isOfType(sv, Float)) { numP[base] = (sv : Float); tagP[base] = 1; } else tagP[base] = 0;
 					}
 					if (n > 1) {
-						var sv = obj.s1;
+						var sv:Dynamic = obj.s1;
 						if (Std.isOfType(sv, Float)) { numP[base + 1] = (sv : Float); tagP[base + 1] = 1; } else tagP[base + 1] = 0;
 					}
 					if (n > 2) {
-						var sv = obj.s2;
+						var sv:Dynamic = obj.s2;
 						if (Std.isOfType(sv, Float)) { numP[base + 2] = (sv : Float); tagP[base + 2] = 1; } else tagP[base + 2] = 0;
 					}
 					if (n > 3) {
-						var sv = obj.s3;
+						var sv:Dynamic = obj.s3;
 						if (Std.isOfType(sv, Float)) { numP[base + 3] = (sv : Float); tagP[base + 3] = 1; } else tagP[base + 3] = 0;
 					}
 					if (n > 4 && obj.slots != null) {
@@ -1855,7 +1855,7 @@ class Jit {
 						var ov = n - 4;
 						if (ov > sl.length) ov = sl.length;
 						for (k in 0...ov) {
-							var sv = sl[k];
+							var sv:Dynamic = sl[k];
 							if (Std.isOfType(sv, Float)) {
 								numP[base + 4 + k] = (sv : Float);
 								tagP[base + 4 + k] = 1;
@@ -1892,6 +1892,11 @@ class Jit {
 			}
 		}
 	}
+
+	// (a helper that may have run the program's code, a getter's or a
+	// valueOf's: what the frame's slots mirror of their objects is stale)
+	static inline function ranCode(off:Int):Void
+		if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
 
 	static function invalidateObjCache(off:Int, count:Int):Void {
 		var metaP:Ptr<I64> = t2Meta.raw();
@@ -2027,26 +2032,6 @@ class Jit {
 		return f.S[f.base + slot];
 	}
 
-	static inline function toNumSlot(f:Frame, off:Int, slot:Int):Float {
-		var tagP:Ptr<UInt8> = t1bTags.raw();
-		if (tagP[off + slot] == 1) {
-			var numP:Ptr<Float> = t1bNums.raw();
-			return numP[off + slot];
-		}
-		return Seed.numeric(f.S[f.base + slot]);
-	}
-
-	static inline function toInt32Slot(f:Frame, off:Int, slot:Int):Int {
-		var tagP:Ptr<UInt8> = t1bTags.raw();
-		if (tagP[off + slot] == 1) {
-			var numP:Ptr<Float> = t1bNums.raw();
-			var x = numP[off + slot];
-			if (x >= -2147483648.0 && x <= 2147483647.0) return Std.int(x);
-			return Lib.toInt32(x);
-		}
-		return Lib.toInt32(f.S[f.base + slot]);
-	}
-
 	static inline function writeSlot(f:Frame, off:Int, slot:Int, v:Dynamic):Void {
 		var tagP:Ptr<UInt8> = t1bTags.raw();
 		if (Std.isOfType(v, Float)) {
@@ -2136,6 +2121,7 @@ class Jit {
 			}
 		}
 		var fv = Sites.get(objVal, Run.jitEnsureSite(consts, ci));
+		ranCode(off);
 		writeSlot(f, off, dstSlot, fv);
 	}
 
@@ -2174,6 +2160,7 @@ class Jit {
 			}
 		}
 		var av = Lib.get(readSlot(f, off, objSlot), readSlot(f, off, keySlot));
+		ranCode(off);
 		writeSlot(f, off, dstSlot, av);
 	}
 
@@ -2197,6 +2184,7 @@ class Jit {
 			case 6: Seed.looseEq(a, b);
 			case _: !Seed.looseEq(a, b);
 		};
+		ranCode(off);
 		return res ? 1 : 0;
 	}
 
@@ -2343,7 +2331,7 @@ class Jit {
 						var s = obj.shape;
 						if (s == site.ownShape) {
 							obj.setSlot(site.ownSlot, readSlot(f, off, valSlot));
-							if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
+							ranCode(off);
 							return 0;
 						}
 						var fs = site.found;
@@ -2354,13 +2342,13 @@ class Jit {
 								var fk = fd.kind;
 								if (fk == Sites.Found.SET) {
 									obj.setSlot(fd.slot, readSlot(f, off, valSlot));
-									if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
+									ranCode(off);
 									return 0;
 								} else if (fk == Sites.Found.ADD && fd.epoch == Shapes.epoch && fd.proto == obj.proto && obj.bits & JsObject.NOT_EXTENSIBLE == 0) {
 									obj.pushSlot(fd.slot, readSlot(f, off, valSlot));
 									obj.shape = fd.next;
 									if (obj.bits & JsObject.WATCHED != 0) Shapes.epoch++;
-									if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
+									ranCode(off);
 									return 0;
 								}
 								break;
@@ -2370,7 +2358,7 @@ class Jit {
 				}
 			}
 			Sites.put(readSlot(f, off, objSlot), Run.jitEnsureSite(consts, ci), readSlot(f, off, valSlot), !f.c.code.strict);
-			if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
+			ranCode(off);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;
@@ -2471,7 +2459,7 @@ class Jit {
 			var kv = readSlot(f, off, keySlot);
 			var vv = readSlot(f, off, valSlot);
 			if (f.c.code.strict) Lib.put(ov, kv, vv) else Run.jitSloppyPut(ov, kv, vv);
-			if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
+			ranCode(off);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;
@@ -2510,7 +2498,7 @@ class Jit {
 			var ov = readSlot(f, off, al);
 			var kv = readSlot(f, off, il);
 			if (f.c.code.strict) Lib.put(ov, kv, (nv : Dynamic)) else Run.jitSloppyPut(ov, kv, (nv : Dynamic));
-			if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
+			ranCode(off);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;
@@ -2600,7 +2588,7 @@ class Jit {
 				if (jcl != null && jcl.code != null) recordCallFeedback(f.c.code, pc - 2, jcl.code);
 			}
 			Run.jitCallFromStack(f, fn, fnIsNum, Lib.undef(), stkBase, argc, pc);
-			if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
+			ranCode(off);
 			if (outIsNum) writeNumSlot(off, fnSlot, outNum) else writeBoxedSlot(f, off, fnSlot, outVal);
 			return 0;
 		} catch (e:Dynamic) {
@@ -2639,7 +2627,7 @@ class Jit {
 				if (jcl != null && jcl.code != null) recordCallFeedback(f.c.code, pc - 2, jcl.code);
 			}
 			Run.jitCallFromStack(f, fn, fnIsNum, selfVal, stkBase, argc, pc);
-			if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
+			ranCode(off);
 			if (outIsNum) writeNumSlot(off, selfSlot, outNum) else writeBoxedSlot(f, off, selfSlot, outVal);
 			return 0;
 		} catch (e:Dynamic) {
@@ -2665,39 +2653,8 @@ class Jit {
 					} else {
 						writeSlot(f, off, sa, Seed.add(readSlot(f, off, sa), readSlot(f, off, sb)));
 					}
-				case Op.sub:
-					var x = toNumSlot(f, off, sa), y = toNumSlot(f, off, sb);
-					writeNumSlot(off, sa, x - y);
-				case Op.mul:
-					var x = toNumSlot(f, off, sa), y = toNumSlot(f, off, sb);
-					writeNumSlot(off, sa, x * y);
-				case Op.div:
-					var x = toNumSlot(f, off, sa), y = toNumSlot(f, off, sb);
-					writeNumSlot(off, sa, x / y);
-				case Op.mod:
-					var x = toNumSlot(f, off, sa), y = toNumSlot(f, off, sb);
-					writeNumSlot(off, sa, x % y);
-				case Op.pow:
-					var x = toNumSlot(f, off, sa), y = toNumSlot(f, off, sb);
-					writeNumSlot(off, sa, jsPow(x, y));
-				case Op.and:
-					var x = toInt32Slot(f, off, sa), y = toInt32Slot(f, off, sb);
-					writeNumSlot(off, sa, x & y);
-				case Op.or:
-					var x = toInt32Slot(f, off, sa), y = toInt32Slot(f, off, sb);
-					writeNumSlot(off, sa, x | y);
-				case Op.xor:
-					var x = toInt32Slot(f, off, sa), y = toInt32Slot(f, off, sb);
-					writeNumSlot(off, sa, x ^ y);
-				case Op.shl:
-					var x = toInt32Slot(f, off, sa), y = toInt32Slot(f, off, sb);
-					writeNumSlot(off, sa, x << (y & 31));
-				case Op.sar:
-					var x = toInt32Slot(f, off, sa), y = toInt32Slot(f, off, sb);
-					writeNumSlot(off, sa, x >> (y & 31));
-				case Op.shr:
-					var x = toInt32Slot(f, off, sa), y = toInt32Slot(f, off, sb);
-					writeNumSlot(off, sa, Seed.libUnsigned(x >>> (y & 31)));
+				case Op.sub | Op.mul | Op.div | Op.mod | Op.pow | Op.and | Op.or | Op.xor | Op.shl | Op.sar | Op.shr:
+					writeSlot(f, off, sa, Operators.binary(op, readSlot(f, off, sa), readSlot(f, off, sb)));
 				case Op.lt:
 					var r = tagP[off + sa] == 1 && tagP[off + sb] == 1 ? numP[off + sa] < numP[off + sb] : Lib.relation(readSlot(f, off, sa), readSlot(f, off, sb), "<");
 					writeBoxedSlot(f, off, sa, r);
@@ -2741,24 +2698,12 @@ class Jit {
 			var tagP:Ptr<UInt8> = t1bTags.raw();
 			var numP:Ptr<Float> = t1bNums.raw();
 			switch op {
-				case Op.neg:
-					writeNumSlot(off, s, -toNumSlot(f, off, s));
-				case Op.plus:
-					writeNumSlot(off, s, toNumSlot(f, off, s));
-				case Op.inc:
-					writeNumSlot(off, s, toNumSlot(f, off, s) + 1.0);
-				case Op.dec:
-					writeNumSlot(off, s, toNumSlot(f, off, s) - 1.0);
-				case Op.post_inc:
-					var v = toNumSlot(f, off, s);
-					writeNumSlot(off, s, v);
-					writeNumSlot(off, s + 1, v + 1.0);
-				case Op.post_dec:
-					var v = toNumSlot(f, off, s);
-					writeNumSlot(off, s, v);
-					writeNumSlot(off, s + 1, v - 1.0);
-				case Op.not:
-					writeNumSlot(off, s, ~toInt32Slot(f, off, s));
+				case Op.neg | Op.plus | Op.inc | Op.dec | Op.not:
+					writeSlot(f, off, s, Operators.unary(op, readSlot(f, off, s)));
+				case Op.post_inc | Op.post_dec:
+					var v = Operators.toNumeric(readSlot(f, off, s));
+					writeSlot(f, off, s, v);
+					writeSlot(f, off, s + 1, Operators.unary(op == Op.post_inc ? Op.inc : Op.dec, v));
 				case Op.lnot:
 					var truth = if (tagP[off + s] == 1) {
 						var x = numP[off + s];
@@ -2788,7 +2733,7 @@ class Jit {
 
 	@:hxmc.callback static function hTruth(sp:Int):Int {
 		var f = curFrame();
-		var v = f.S[f.stackBase + sp];
+		var v:Dynamic = f.S[f.stackBase + sp];
 		if (v == null || Lib.same(v, Lib.undef())) return 0;
 		if (Std.isOfType(v, Bool)) return (v : Bool) ? 1 : 0;
 		return Seed.truth(v) ? 1 : 0;
@@ -2849,10 +2794,10 @@ class Jit {
 			switch kind {
 				case 0: // inc_loc a
 					f.pc = spOrPc;
-					writeNumSlot(off, a, toNumSlot(f, off, a) + 1.0);
+					writeSlot(f, off, a, Operators.unary(Op.inc, readSlot(f, off, a)));
 				case 1: // dec_loc a
 					f.pc = spOrPc;
-					writeNumSlot(off, a, toNumSlot(f, off, a) - 1.0);
+					writeSlot(f, off, a, Operators.unary(Op.dec, readSlot(f, off, a)));
 				case 2: // add_loc_loc dst=a src=b
 					f.pc = spOrPc;
 					writeSlot(f, off, a, Seed.add(readSlot(f, off, a), readSlot(f, off, b)));
@@ -2861,7 +2806,7 @@ class Jit {
 					writeSlot(f, off, dst, Seed.add(readSlot(f, off, a), (f.c.code.numConsts[b] : Dynamic)));
 				case _: // get_loc_sub_num slot=a ci=b sp=spOrPc
 					var dst = f.c.code.localCount + spOrPc;
-					writeNumSlot(off, dst, toNumSlot(f, off, a) - f.c.code.numConsts[b]);
+					writeSlot(f, off, dst, Operators.binary(Op.sub, readSlot(f, off, a), f.c.code.numConsts[b]));
 			}
 			return 0;
 		} catch (e:Dynamic) {
@@ -3005,10 +2950,7 @@ class Jit {
 					}
 				case Op.inc_var_ref:
 					var r = f.c.refs[arg];
-					if (r.isNum) r.n = r.n + 1.0 else {
-						r.n = Seed.numeric(r.v) + 1.0;
-						r.isNum = true;
-					}
+					if (r.isNum) r.n = r.n + 1.0 else Run.slowIncRef(r);
 				case _:
 			}
 			return 0;
@@ -3030,7 +2972,7 @@ class Jit {
 			var obj = readSlot(f, off, objSlot);
 			var val = readSlot(f, off, valSlot);
 			Lib.defineOwn(obj, name, val);
-			if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
+			ranCode(off);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;

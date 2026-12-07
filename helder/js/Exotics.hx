@@ -30,6 +30,8 @@ class Exotics {
 
 	public static function preventExtensions(o:JsObject):Bool {
 		if (o.bits & JsObject.PROXY != 0) return prevent(o);
+		// (a typed array whose length may change)
+		if (o.form == Form.TYPED && ((cast o : TypedArrays.JsTypedArray).count < 0 || (cast o : TypedArrays.JsTypedArray).buffer.resizable)) return false;
 		o.extensible = false;
 		return true;
 	}

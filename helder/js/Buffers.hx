@@ -112,14 +112,8 @@ class Buffers {
 	static function slice(b:JsBuffer, start:Dynamic, end:Dynamic):JsBuffer {
 		attached(b);
 		var len = b.length(), first = relative(start, len), last = end == undef() ? len : relative(end, len), count = Std.int(Math.max(last - first, 0));
-		var ctor = get(b, "constructor"), species:Dynamic = bufferCtor;
-		if (ctor != undef()) {
-			if (!isObject(ctor)) return error("TypeError", "ArrayBuffer constructor must be an object");
-			var candidate = get(ctor, "\x00@@species");
-			if (candidate != null && candidate != undef()) species = candidate;
-		}
-		if (!isConstructor(species)) return error("TypeError", "ArrayBuffer species must be a constructor");
-		var result = buffer(construct(species, [count], species));
+		var ctor = species(b, bufferCtor);
+		var result = buffer(construct(ctor, [count], ctor));
 		attached(result);
 		if (result == b || result.length() < count) return error("TypeError", "Invalid ArrayBuffer species result");
 		attached(b);
@@ -145,7 +139,7 @@ class Buffers {
 			return allocate(length, maximum, resizable, protoFrom(nt, BufferProto));
 		});
 		Builtins.method(bufferCtor, "isView", 1, (_, a, _) -> Std.isOfType(arg(a, 0), JsDataView) || Std.isOfType(arg(a, 0), TypedArrays.JsTypedArray));
-		Builtins.getter(bufferCtor, "\x00@@species", t -> t);
+		Builtins.getter(bufferCtor, Symbols.species, t -> t);
 		Builtins.getter(BufferProto, "byteLength", t -> buffer(t).length());
 		Builtins.getter(BufferProto, "maxByteLength", t -> {
 			var b = buffer(t);
@@ -199,11 +193,11 @@ class Buffers {
 				var p = v.offset + Std.int(index);
 				var lo = little ? word(v.buffer.data, p, 4, true) : word(v.buffer.data, p + 4, 4, false);
 				var hi = little ? word(v.buffer.data, p + 4, 4, true) : word(v.buffer.data, p, 4, false);
-				return new BigInts.JsBigInt(haxe.Int64.make(hi, lo));
+				return BigInts.ofInt64(haxe.Int64.make(hi, lo), kind == "BigInt64");
 			});
 			Builtins.method(ViewProto, "set" + kind, 2, (t, a, _) -> {
 				Builtins.installBigInt();
-				var v = view(t), index = toIndex(arg(a, 0)), big = BigInts.toBigInt(arg(a, 1), false), little = Seed.truth(arg(a, 2)), length = v.length();
+				var v = view(t), index = toIndex(arg(a, 0)), big = BigInts.toInt64(BigInts.toBigInt(arg(a, 1))), little = Seed.truth(arg(a, 2)), length = v.length();
 				if (index + 8 > length) return error("RangeError", "DataView access is out of bounds");
 				var p = v.offset + Std.int(index);
 				if (little) {

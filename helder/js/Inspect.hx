@@ -349,8 +349,8 @@ class Inspect {
 				base = Builtins.errorText(value);
 				if (keys.length == 0) return base;
 			}
-			else if (value.hasOwn("\x00@primitive") && value != Builtins.StringProto && value != Builtins.NumberProto && value != Builtins.BooleanProto) {
-				var p = value.getOwn("\x00@primitive");
+			else if (value.hasOwn(Objects.PRIMITIVE) && value != Builtins.StringProto && value != Builtins.NumberProto && value != Builtins.BooleanProto) {
+				var p = value.getOwn(Objects.PRIMITIVE);
 				var type = Std.isOfType(p, String) ? "String" : Std.isOfType(p, Bool) ? "Boolean" : Std.isOfType(p, Symbols.JsSymbol) ? "Symbol" : "Number";
 				base = "[" + type + (constructor == null ? " (null prototype)" : constructor != type ? " (" + constructor + ")" : "") + ": " + primitive(p) + "]";
 				if (Std.isOfType(p, String)) keys = [for (k in keys) if (index(k) < 0 && k != "length") k];

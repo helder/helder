@@ -87,7 +87,7 @@ class Lib {
 		if (Std.isOfType(v, Bool)) return Builtins.BooleanProto;
 		if (Std.isOfType(v, JsSymbol)) return Builtins.SymbolProto;
 		if (isNumber(v)) return Builtins.NumberProto;
-		return null;
+		return Seed.isBigInt(v) ? Seed.bigIntProto : null;
 	}
 
 	// (hooks set by helder.js.eval.Run when the interpreter is linked: keeps eval tree-shakeable)
@@ -190,11 +190,8 @@ class Lib {
 					return same(v, hole) ? absent : v;
 				}
 			case Form.TYPED:
-				var i = index(name);
-				if (i >= 0) {
-					var t:TypedArrays.JsTypedArray = cast obj;
-					return TypedArrays.elementGet(t, i);
-				}
+				var i = TypedArrays.elementKey(name);
+				if (i > -2) return TypedArrays.elementGet(cast obj, i);
 			case Form.FUNCTION:
 				return functionOwn(cast obj, name);
 			case Form.INDEXED:
@@ -239,8 +236,8 @@ class Lib {
 			else if (i >= 0 && i < a.items.length && !same(a.items[Std.int(i)], hole)) return true;
 		}
 		else if (obj.form == Form.TYPED) {
-			var i = index(name);
-			if (i >= 0) return i < (cast obj : TypedArrays.JsTypedArray).length();
+			var i = TypedArrays.elementKey(name);
+			if (i > -2) return i >= 0 && i < (cast obj : TypedArrays.JsTypedArray).length();
 		}
 		else if (obj.form == Form.INDEXED) {
 			var i = index(name);
@@ -259,6 +256,7 @@ class Lib {
 		while (obj != null) {
 			if (obj.bits & JsObject.PROXY != 0) return Exotics.contains(obj, name);
 			if (hasOwnKey(obj, name)) return true;
+			if (obj.form == Form.TYPED && TypedArrays.elementKey(name) > -2) return false;
 			obj = obj.proto;
 		}
 		return false;
@@ -335,9 +333,10 @@ class Lib {
 			}
 		}
 		else if (obj.form == Form.TYPED) {
-			var i = index(name);
-			if (i >= 0) {
-				TypedArrays.elementSet(cast obj, i, v);
+			var i = TypedArrays.elementKey(name);
+			if (i > -2) {
+				if (same(receiver, obj)) TypedArrays.elementSet(cast obj, i, v);
+				else if (i >= 0 && i < (cast obj : TypedArrays.JsTypedArray).length()) return setOn(receiver, name, v, strict);
 				return true;
 			}
 		}
@@ -375,9 +374,11 @@ class Lib {
 			return true;
 		}
 		// (a proxy above it before any object that has the property: the proxy's [[Set]])
-		if (Exotics.made) {
+		if (Exotics.made || TypedArrays.elementKey != null) {
 			var p = obj.proto;
-			while (p != null && p.bits & JsObject.PROXY == 0 && !p.hasOwn(name)) p = p.proto;
+			while (p != null && p.bits & JsObject.PROXY == 0 && p.form != Form.TYPED && !p.hasOwn(name)) p = p.proto;
+			// (a typed array above it: a number as text is its element's, never added below it)
+			if (p != null && p.form == Form.TYPED && TypedArrays.elementKey(name) > -2) return setKey(p, name, v, receiver, keyed, strict);
 			if (p != null && p.bits & JsObject.PROXY != 0) return Exotics.write(p, name, v, receiver) || refuse(strict, null, () -> Exotics.fail("set", name));
 		}
 		var found = inherited(obj.proto, name);
@@ -530,9 +531,9 @@ class Lib {
 			if (name == "length") return refuse(strict, "Cannot delete property 'length' of [object Array]");
 		}
 		else if (obj.form == Form.TYPED) {
-			var i = index(name);
+			var i = TypedArrays.elementKey(name);
 			if (i >= 0 && i < (cast obj : TypedArrays.JsTypedArray).length()) return refuse(strict, "Cannot delete property '" + name + "' of " + describe(obj));
-			if (i >= 0) return true;
+			if (i > -2) return true;
 		}
 		if (obj.attr(name) & Attr.LOCKED != 0) return refuse(strict, "Cannot delete property '" + name + "' of " + describe(obj));
 		if (obj.form == Form.FUNCTION && (name == "name" || name == "length")) {
@@ -1091,14 +1092,24 @@ class Lib {
 			while (out.length < a.length) out.push(get(a, out.length));
 			return out;
 		}
-		var it = iterator(o);
-		var values = [];
-		while (true) {
-			var v = iterate(it);
-			if (same(v, finished)) break;
-			values.push(v);
-		}
-		return values;
+		return Steps.of(o).list();
+	}
+
+	// GetMethod: undefined where it is null too, a TypeError where it is no function
+	public static function methodOf(o:Dynamic, k:String):Dynamic {
+		var f = getKey(o, k, o);
+		if (f == null || same(f, undef())) return undef();
+		return isCallable(f) ? f : error("TypeError", describe(f) + " is not a function");
+	}
+
+	// SpeciesConstructor
+	public static function species(o:Dynamic, otherwise:Dynamic):Dynamic {
+		var c = getNamed(o, "constructor");
+		if (same(c, undef())) return otherwise;
+		if (!isObject(c)) return error("TypeError", "The constructor property is not an object");
+		var s = getKey(c, Symbols.species, c);
+		if (s == null || same(s, undef())) return otherwise;
+		return isConstructor(s) ? s : error("TypeError", "The species is not a constructor");
 	}
 
 	// for-in: enumerable string keys of the object and its prototypes, each once.
@@ -1165,6 +1176,10 @@ class Lib {
 		if (Std.isOfType(a, String) && Std.isOfType(b, String)) {
 			var c = compareStrings(a, b);
 			return op == "<" ? c < 0 : op == "<=" ? c <= 0 : op == ">" ? c > 0 : c >= 0;
+		}
+		if (Seed.isBigInt(a) || Seed.isBigInt(b)) {
+			var o = Seed.bigIntOrder(a, b);
+			return o < 2 && (op == "<" ? o < 0 : op == "<=" ? o <= 0 : op == ">" ? o > 0 : o >= 0);
 		}
 		var x = Seed.numeric(a), y = Seed.numeric(b);
 		return op == "<" ? x < y : op == "<=" ? x <= y : op == ">" ? x > y : x >= y;

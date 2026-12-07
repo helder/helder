@@ -54,7 +54,7 @@ class Arrays {
 		if (o.form == Form.ARRAY && o.shape == Shapes.array && o.proto == ArrayProto || !Exotics.isArray(o)) return null;
 		var ctor = getNamed(o, "constructor");
 		if (isObject(ctor)) {
-			ctor = getNamed(ctor, "\x00@@species");
+			ctor = getNamed(ctor, Symbols.species);
 			if (ctor == null) return null;
 		}
 		if (same(ctor, undef()) || ctor == ArrayCtor) return null;
@@ -132,10 +132,10 @@ class Arrays {
 			return r;
 		});
 		ArrayCtor = c;
-		getter(c, "\x00@@species", t -> t);
+		getter(c, Symbols.species, t -> t);
 		var unscopables = new JsObject(null);
 		for (name in ["at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat", "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values"]) unscopables.setOwn(name, true);
-		p.setOwn("\x00@@unscopables", unscopables, Attr.HIDDEN | Attr.READONLY);
+		p.setOwn(Symbols.unscopables, unscopables, Attr.HIDDEN | Attr.READONLY);
 		Named.only("isArray", fixed(c, "isArray", 1, (_, a0:Dynamic, _, _) -> Exotics.isArray(a0)));
 		Named.only("of", method(c, "of", 0, (_, a, _) -> array(a.copy())));
 		Named.only("from", fixed(c, "from", 1, (_, a0:Dynamic, a1:Dynamic, a2:Dynamic) -> {
@@ -392,7 +392,7 @@ class Arrays {
 			var custom = species(o, 0), plain = custom == null, out = plain ? resultArray(0) : custom;
 			var to:Float = 0;
 			for (item in ([o] : Array<Dynamic>).concat(a)) {
-				var spreadable = getKey(item, "\x00@@isConcatSpreadable", item);
+				var spreadable = getKey(item, Symbols.isConcatSpreadable, item);
 				if (same(spreadable, undef()) ? Exotics.isArray(item) : Seed.truth(spreadable)) {
 					var n = lengthOf(item);
 					if (to + n > 9007199254740991.0) error("TypeError", "Array result is too large");

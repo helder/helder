@@ -4,34 +4,24 @@ import helder.js.Values;
 import helder.js.Lib.*;
 import helder.core.async.Errors;
 
-class IteratorRecord {
-	public var target:Dynamic;
-	public var next:Dynamic;
-	public var done = false;
-	public function new(target:Dynamic, next:Dynamic) {
-		this.target = target;
-		this.next = next;
-	}
-}
-
 class JsIteratorWrapper extends JsObject {
-	public var record:IteratorRecord;
-	public function new(proto:JsObject, record:IteratorRecord) {
+	public var record:Steps;
+	public function new(proto:JsObject, record:Steps) {
 		super(proto);
 		this.record = record;
 	}
 }
 
 class JsIteratorHelper extends JsObject {
-	public var outer:IteratorRecord;
-	public var inner:IteratorRecord = null;
+	public var outer:Steps;
+	public var inner:Steps = null;
 	public var kind:String;
 	public var callback:Dynamic;
 	public var counter:Float = 0;
 	public var remaining:Float;
 	public var busy = false;
 	public var completed = false;
-	public function new(proto:JsObject, record:IteratorRecord, kind:String, callback:Dynamic, remaining:Float) {
+	public function new(proto:JsObject, record:Steps, kind:String, callback:Dynamic, remaining:Float) {
 		super(proto);
 		this.outer = record;
 		this.kind = kind;
@@ -50,66 +40,32 @@ class Iterators {
 		if (!isObject(value)) error("TypeError", "Iterator receiver must be an object");
 	}
 
-	static function direct(target:Dynamic):IteratorRecord {
-		require(target);
-		return new IteratorRecord(target, get(target, "next"));
-	}
-
-	static function flatten(value:Dynamic, strings:Bool):IteratorRecord {
+	static function flatten(value:Dynamic, strings:Bool):Steps {
 		if (!isObject(value) && !(strings && Std.isOfType(value, String))) return error("TypeError", "Expected an iterable or iterator object");
 		var method = get(value, Symbols.iterator), iterator = value;
 		if (method != null && method != undef()) iterator = call(method, value, []);
-		return direct(iterator);
+		return Steps.direct(iterator);
 	}
 
 	static function result(value:Dynamic, done:Bool):Dynamic return iterResult(value, done);
 
-	static function step(record:IteratorRecord):Dynamic {
-		if (record.done) return finished;
-		try {
-			var next = call(record.next, record.target, []);
-			require(next);
-			if (Seed.truth(get(next, "done"))) {
-				record.done = true;
-				return finished;
-			}
-			return get(next, "value");
-		} catch (e:haxe.Exception) {
-			record.done = true;
-			throw Errors.kept(e);
-		}
-	}
-
-	static function close(record:IteratorRecord):Void {
-		if (record.done) return;
-		record.done = true;
-		var method = get(record.target, "return");
-		if (method != null && method != undef()) require(call(method, record.target, []));
-	}
-
-	static function closeThrow(record:IteratorRecord, error:Dynamic):Dynamic {
-		try close(record) catch (_:Dynamic) {}
-		throw error;
-	}
-
-	static function callbackRecord(target:Dynamic, callback:Dynamic):IteratorRecord {
+	static function callbackRecord(target:Dynamic, callback:Dynamic):Steps {
 		require(target);
-		if (!isCallable(callback)) return closeThrow(new IteratorRecord(target, undef()), Builtins.makeError("TypeError", "Iterator callback must be callable"));
-		return direct(target);
+		if (!isCallable(callback)) return new Steps(target, undef()).fail(Builtins.makeError("TypeError", "Iterator callback must be callable"));
+		return Steps.direct(target);
 	}
 
 	static function limited(target:Dynamic, value:Dynamic, kind:String):JsIteratorHelper {
 		require(target);
-		var record = new IteratorRecord(target, undef()), n:Float;
+		var record = new Steps(target, undef()), n:Float;
 		try {
 			n = Seed.numeric(value);
 			if (Math.isNaN(n) || Math.isFinite(n) && n > 9007199254740991.0) error("RangeError", "Iterator limit is outside the supported range");
 			n = toIntegerOrInfinity(n);
 			if (n < 0) error("RangeError", "Iterator limit cannot be negative");
 		}
-		catch (e:Dynamic) return closeThrow(record, e);
-		record.next = get(target, "next");
-		return new JsIteratorHelper(HelperProto, record, kind, undef(), n);
+		catch (e:Dynamic) return record.fail(e);
+		return new JsIteratorHelper(HelperProto, Steps.direct(target), kind, undef(), n);
 	}
 
 	static function helper(value:Dynamic):JsIteratorHelper {
@@ -125,13 +81,13 @@ class Iterators {
 			while (true) {
 				if (h.kind == "take" && h.remaining == 0) {
 					h.completed = true;
-					close(h.outer);
+					h.outer.close();
 					h.busy = false;
 					return result(undef(), true);
 				}
 				if (h.kind == "drop") while (h.remaining > 0) {
 					h.remaining--;
-					if (step(h.outer) == finished) {
+					if (h.outer.value() == finished) {
 						h.completed = true;
 						h.busy = false;
 						return result(undef(), true);
@@ -139,8 +95,8 @@ class Iterators {
 				}
 				if (h.kind == "flatMap" && h.inner != null) {
 					var innerValue:Dynamic;
-					try innerValue = step(h.inner) catch (e:Dynamic) {
-						closeThrow(h.outer, e);
+					try innerValue = h.inner.value() catch (e:Dynamic) {
+						h.outer.fail(e);
 						return null;
 					}
 					if (innerValue != finished) {
@@ -149,7 +105,7 @@ class Iterators {
 					}
 					h.inner = null;
 				}
-				var value = step(h.outer);
+				var value = h.outer.value();
 				if (value == finished) {
 					h.completed = true;
 					h.busy = false;
@@ -159,7 +115,7 @@ class Iterators {
 				if (h.kind == "map" || h.kind == "filter" || h.kind == "flatMap") {
 					var mapped:Dynamic;
 					try mapped = call(h.callback, undef(), [value, h.counter++]) catch (e:Dynamic) {
-						closeThrow(h.outer, e);
+						h.outer.fail(e);
 						return null;
 					}
 					if (h.kind == "map") value = mapped;
@@ -168,7 +124,7 @@ class Iterators {
 					}
 					else {
 						try h.inner = flatten(mapped, false) catch (e:Dynamic) {
-							closeThrow(h.outer, e);
+							h.outer.fail(e);
 						}
 						continue;
 					}
@@ -189,10 +145,10 @@ class Iterators {
 		h.busy = true;
 		h.completed = true;
 		try {
-			if (h.inner != null) try close(h.inner) catch (e:Dynamic) {
-				closeThrow(h.outer, e);
+			if (h.inner != null) try h.inner.close() catch (e:Dynamic) {
+				h.outer.fail(e);
 			}
-			close(h.outer);
+			h.outer.close();
 			h.busy = false;
 			return result(undef(), true);
 		} catch (e:haxe.Exception) {
@@ -202,18 +158,18 @@ class Iterators {
 	}
 
 	static function terminal(target:Dynamic, fn:Dynamic, kind:String):Dynamic {
-		var record = kind == "toArray" ? direct(target) : callbackRecord(target, fn), counter:Float = 0, values:Array<Dynamic> = [];
+		var record = kind == "toArray" ? Steps.direct(target) : callbackRecord(target, fn), counter:Float = 0, values:Array<Dynamic> = [];
 		while (true) {
-			var value = step(record);
+			var value = record.value();
 			if (value == finished) return kind == "toArray" ? array(values) : kind == "some" ? false : kind == "every" ? true : undef();
 			if (kind == "toArray") {
 				values.push(value);
 				continue;
 			}
 			var mapped:Dynamic;
-			try mapped = call(fn, undef(), [value, counter++]) catch (e:Dynamic) return closeThrow(record, e);
+			try mapped = call(fn, undef(), [value, counter++]) catch (e:Dynamic) return record.fail(e);
 			if (kind == "some" && Seed.truth(mapped) || kind == "every" && !Seed.truth(mapped) || kind == "find" && Seed.truth(mapped)) {
-				close(record);
+				record.close();
 				return kind == "find" ? value : kind == "some";
 			}
 		}
@@ -222,14 +178,14 @@ class Iterators {
 	static function reduce(target:Dynamic, args:Array<Dynamic>):Dynamic {
 		var record = callbackRecord(target, arg(args, 0)), fn = arg(args, 0), counter:Float = 0, accumulator:Dynamic;
 		if (args.length > 1) accumulator = args[1]; else {
-			accumulator = step(record);
+			accumulator = record.value();
 			if (accumulator == finished) return error("TypeError", "Reduce of empty iterator without initial value");
 			counter = 1;
 		}
 		while (true) {
-			var value = step(record);
+			var value = record.value();
 			if (value == finished) return accumulator;
-			try accumulator = call(fn, undef(), [accumulator, value, counter++]) catch (e:Dynamic) return closeThrow(record, e);
+			try accumulator = call(fn, undef(), [accumulator, value, counter++]) catch (e:Dynamic) return record.fail(e);
 		}
 	}
 
@@ -263,7 +219,7 @@ class Iterators {
 		Builtins.method(WrapperProto, "next", 0, (t, _, _) -> {
 			if (!Std.isOfType(t, JsIteratorWrapper)) return error("TypeError", "Incompatible Iterator wrapper receiver");
 			var r = (t : JsIteratorWrapper).record;
-			return call(r.next, r.target, []);
+			return r.result();
 		});
 		Builtins.method(WrapperProto, "return", 0, (t, _, _) -> {
 			if (!Std.isOfType(t, JsIteratorWrapper)) return error("TypeError", "Incompatible Iterator wrapper receiver");
@@ -278,7 +234,7 @@ class Iterators {
 		for (kind in ["some", "every", "find", "forEach"]) Builtins.method(proto, kind, 1, (t, a, _) -> terminal(t, arg(a, 0), kind));
 		Builtins.method(proto, "toArray", 0, (t, _, _) -> terminal(t, undef(), "toArray"));
 		Builtins.method(proto, "reduce", 1, (t, a, _) -> reduce(t, a));
-		Builtins.method(proto, "\x00@@dispose", 0, (t, _, _) -> {
+		Builtins.method(proto, Symbols.dispose, 0, (t, _, _) -> {
 			var method = get(t, "return");
 			if (method != null && method != undef()) call(method, t, []);
 			return undef();});

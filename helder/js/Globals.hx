@@ -137,11 +137,11 @@ class Globals {
 			if (!same(hosted, undef())) return hosted;
 		}
 		var o:JsObject = v;
-		if (o.hasOwn("\x00@primitive")) {
-			var prim = o.getOwn("\x00@primitive");
+		if (o.hasOwn(Objects.PRIMITIVE)) {
+			var prim = o.getOwn(Objects.PRIMITIVE);
 			if (Std.isOfType(prim, Symbols.JsSymbol)) dataCloneError("Symbol object could not be cloned.");
 			var boxed = new JsObject(o.proto);
-			boxed.setOwn("\x00@primitive", prim, Attr.HIDDEN);
+			boxed.setOwn(Objects.PRIMITIVE, prim, Attr.HIDDEN);
 			if (Std.isOfType(prim, String)) {
 				var s:String = cast prim;
 				boxed.setOwn("length", s.length, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);

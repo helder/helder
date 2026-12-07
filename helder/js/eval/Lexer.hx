@@ -1057,10 +1057,15 @@ class Lexer {
 		finishNumber(p, !hasFracOrExp && !leadingZero);
 	}
 
+	// (a BigInt literal's text: null for a number's)
+	var big:Null<String> = null;
+
 	function finishNumber(p:Int, allowBigInt:Bool) {
 		var c = codePoint(p);
+		big = null;
 		if (c == 110) {
 			if (!allowBigInt) fail("invalid BigInt literal", p);
+			big = StringTools.replace(src.substring(tokPos, p), "_", "");
 			p++;
 			c = codePoint(p);
 		}

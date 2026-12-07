@@ -345,11 +345,11 @@ class Json {
 			allowed = [];
 			for (v in toList(replacer)) {
 				var item:Dynamic = null;
-				if (Std.isOfType(v, String)) item = v; else if (isNumber(v)) item = Seed.numberText(v); else if (isObject(v) && (v : JsObject).hasOwn("\x00@primitive")) item = Seed.text(v);
+				if (Std.isOfType(v, String)) item = v; else if (isNumber(v)) item = Seed.numberText(v); else if (isObject(v) && (v : JsObject).hasOwn(Objects.PRIMITIVE)) item = Seed.text(v);
 				if (item != null && allowed.indexOf(item) < 0) allowed.push(item);
 			}
 		}
-		if (isObject(spaceArg) && (spaceArg : JsObject).hasOwn("\x00@primitive")) spaceArg = (spaceArg : JsObject).getOwn("\x00@primitive");
+		if (isObject(spaceArg) && (spaceArg : JsObject).hasOwn(Objects.PRIMITIVE)) spaceArg = (spaceArg : JsObject).getOwn(Objects.PRIMITIVE);
 		var gap = "";
 		if (isNumber(spaceArg)) {
 			var n = Std.int(Math.min(10, Math.max(0, toIntegerOrInfinity(spaceArg))));
@@ -390,7 +390,7 @@ class JsonWriter {
 		}
 		if (replacer != null) v = call(replacer, holder, [key != null ? key : Seed.numberText(index), v]);
 		else if (!object) return v;
-		if (isObject(v) && !(v : JsObject).shape.plain && (v : JsObject).hasOwn("\x00@primitive")) v = (v : JsObject).getOwn("\x00@primitive");
+		if (isObject(v) && !(v : JsObject).shape.plain && (v : JsObject).hasOwn(Objects.PRIMITIVE)) v = (v : JsObject).getOwn(Objects.PRIMITIVE);
 		return v;
 	}
 

@@ -99,6 +99,20 @@ class Collections {
 		return true;
 	}
 
+	// a new collection's values, each given to its adder
+	static function fill(m:JsMap, adder:Dynamic, source:Dynamic):Void {
+		callback(adder);
+		Steps.of(source).each(v -> {
+			if (m.isSet) {
+				call1(adder, m, v);
+				return;
+			}
+			if (!isObject(v)) error("TypeError", "Iterator value " + Seed.text(v) + " is not an entry object");
+			var k = get(v, 0);
+			call2(adder, m, k, get(v, 1));
+		});
+	}
+
 	static function setupCollections():Void {
 		Named.only(["Map", "Set"], for (isSet in [false, true]) {
 			var p = isSet ? SetProto : MapProto;
@@ -109,16 +123,11 @@ class Collections {
 				var source = arg(a, 0);
 				if (source != undef() && source != null) {
 					var adder = get(m, isSet ? "add" : "set");
-					for (v in toList(source)) {
-						if (isSet) call(adder, m, [v]); else {
-							if (!isObject(v)) error("TypeError", "Iterator value " + Seed.text(v) + " is not an entry object");
-							call(adder, m, [get(v, 0), get(v, 1)]);
-						}
-					}
+					fill(m, adder, source);
 				}
 				return m;
 			});
-			getter(c, "\x00@@species", t -> t);
+			getter(c, Symbols.species, t -> t);
 			Named.only("get", fixed(p, "get", 1, (t, a0:Dynamic, _, _) -> {
 				var m = thisMap(t, isSet, "get");
 				var i = mapIndex(m, a0);
@@ -159,20 +168,20 @@ class Collections {
 			var isSet = name == "WeakSet";
 			var p = new JsObject(ObjectProto);
 			function key(k:Dynamic):Dynamic {
-				if (!isObject(k) && !Std.isOfType(k, Symbols.JsSymbol)) error("TypeError", "Invalid value used " + (isSet ? "in weak set" : "as weak map key"));
+				if (!Weaks.holdable(k)) error("TypeError", "Invalid value used " + (isSet ? "in weak set" : "as weak map key"));
 				return k;
 			}
 			Named.only("has", fixed(p, "has", 1, (t, a0:Dynamic, _, _) -> {
 				var m = thisMap(t, isSet, "has", true);
-				return isObject(a0) && mapIndex(m, a0) >= 0;}));
+				return mapIndex(m, a0) >= 0;}));
 			Named.only("delete", fixed(p, "delete", 1, (t, a0:Dynamic, _, _) -> {
 				var m = thisMap(t, isSet, "delete", true);
-				return isObject(a0) && mapDelete(m, a0);}));
+				return mapDelete(m, a0);}));
 			if (isSet) fixed(p, "add", 1, (t, a0:Dynamic, _, _) -> mapPut(thisMap(t, true, "add", true), key(a0), a0));
 			else {
 				Named.only("get", fixed(p, "get", 1, (t, a0:Dynamic, _, _) -> {
 					var m = thisMap(t, false, "get", true);
-					var i = isObject(a0) ? mapIndex(m, a0) : -1;
+					var i = mapIndex(m, a0);
 					return i < 0 ? undef() : m.values[i];}));
 				Named.only("set", fixed(p, "set", 2, (t, a0:Dynamic, a1:Dynamic, _) -> mapPut(thisMap(t, false, "set", true), key(a0), a1)));
 			}
@@ -181,7 +190,7 @@ class Collections {
 				if (nt == undef()) error("TypeError", "Constructor " + name + " requires 'new'");
 				var m = new JsMap(protoFrom(nt, p), isSet);
 				m.weak = true;
-				for (v in (arg(a, 0) == undef() || arg(a, 0) == null ? [] : toList(arg(a, 0)))) if (isSet) mapPut(m, key(v), v); else mapPut(m, key(get(v, 0)), get(v, 1));
+				if (arg(a, 0) != undef() && arg(a, 0) != null) fill(m, get(m, isSet ? "add" : "set"), a[0]);
 				return m;
 			});
 		});

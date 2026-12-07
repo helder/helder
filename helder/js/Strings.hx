@@ -26,7 +26,7 @@ class Strings {
 	static function setupString():Void {
 		var p = StringProto;
 		constant(p, "length", 0);
-		p.setOwn("\x00@primitive", "", Attr.HIDDEN);
+		p.setOwn(Objects.PRIMITIVE, "", Attr.HIDDEN);
 		var c = constructor("String", 1, p, (_, a, nt) -> {
 			var v = a.length == 0 ? "" : Std.isOfType(a[0], Symbols.JsSymbol) && same(nt, undef()) ? Symbols.text(a[0]) : Seed.text(isObject(a[0]) ? toPrimitive(a[0], "string") : a[0]);
 			if (same(nt, undef())) return (v : Dynamic);
@@ -217,7 +217,7 @@ class Strings {
 	static function split(s:String, first:Dynamic, second:Dynamic):Dynamic {
 		var n = s.length;
 		if (first != null && !Lib.same(first, undef())) {
-			var splitter = getKey(first, "\x00@@split", first);
+			var splitter = getKey(first, Symbols.split, first);
 			if (!same(splitter, undef()) && splitter != null) return call(splitter, first, [s, second]);
 		}
 		var limit = Lib.same(second, undef()) ? 4294967295.0 : toUint32(second);
@@ -248,7 +248,7 @@ class Strings {
 		if (!all && Regex.pristine(first)) return Regex.replace(first, s, second);
 		if (first != null && !Lib.same(first, undef())) {
 			if (all && Regex.isRegExp(first) && Seed.text(get(first, "flags")).indexOf("g") < 0) error("TypeError", "replaceAll must be called with a global RegExp");
-			var replacer = getKey(first, "\x00@@replace", first);
+			var replacer = getKey(first, Symbols.replace, first);
 			if (!same(replacer, undef()) && replacer != null) return call(replacer, first, [s, second]);
 		}
 		var search = Seed.text(first);
@@ -274,7 +274,7 @@ class Strings {
 	}
 
 	static function matcher(s:String, first:Dynamic, name:String):Dynamic {
-		var symbol = name == "search" ? "\x00@@search" : name == "match" ? "\x00@@match" : "\x00@@matchAll";
+		var symbol = name == "search" ? Symbols.search : name == "match" ? Symbols.match : Symbols.matchAll;
 		if (first != null && !same(first, undef())) {
 			if (name == "matchAll" && Regex.isRegExp(first) && Seed.text(get(first, "flags")).indexOf("g") < 0) error("TypeError", "String.prototype.matchAll called with a non-global RegExp argument");
 			var m = getKey(first, symbol, first);

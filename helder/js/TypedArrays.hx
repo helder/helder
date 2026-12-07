@@ -27,13 +27,16 @@ class JsTypedArray extends JsObject {
 		this.count = count;
 	}
 
-	// its elements now (0 when its buffer is detached or it is out of bounds)
-	public function length():Int {
+	// (its buffer detached, or too short now for its offset or its elements)
+	public function outside():Bool {
 		var data = buffer.data;
-		if (data == null) return 0;
-		var w = TypedArrays.WIDTHS[kind];
-		if (count < 0) return offset > data.length ? 0 : Std.int((data.length - offset) / w);
-		return offset + count * w > data.length ? 0 : count;
+		return data == null || offset + (count < 0 ? 0 : count * TypedArrays.WIDTHS[kind]) > data.length;
+	}
+
+	// its elements now (0 where it is outside its buffer)
+	public function length():Int {
+		if (outside()) return 0;
+		return count < 0 ? Std.int((buffer.data.length - offset) / TypedArrays.WIDTHS[kind]) : count;
 	}
 
 	public inline function bytes():Bytes return buffer.data;
@@ -117,29 +120,47 @@ class TypedArrays {
 		return Std.int(d > 0.5 ? f + 1 : d < 0.5 ? f : (f % 2 == 0 ? f : f + 1));
 	}
 
-	// (what Lib's get and put call for an integer index: set when installed,
-	// as only then there are typed arrays, so a program without them links
-	// none of their code)
+	// (what Lib and Objects call for a typed array's elements: set when
+	// installed, as only then there are typed arrays, so a program without
+	// them links none of their code)
 	public static var elementGet:(JsTypedArray, Float) -> Dynamic = null;
 	public static var elementSet:(JsTypedArray, Float, Dynamic) -> Void = null;
+	// (a key that is a number as text: an element's index, or -1 for one no
+	// element has, "-0" or "1.5"; -2 for any other key, an ordinary property's)
+	public static var elementKey:String->Float = null;
+	// (its length for an iterator over it: a TypeError where it is outside its buffer)
+	public static var elementCount:JsTypedArray->Int = null;
 
-	// element i (in bounds) as a JS value (Float for numeric kinds, JsBigInt for BigInt64/BigUint64)
+	static function keyIndex(k:String):Float {
+		var i = index(k);
+		if (i >= 0) return i;
+		var c = k.length == 0 ? 0 : StringTools.fastCodeAt(k, 0);
+		if (!(c >= "0".code && c <= "9".code || c == "-".code || c == "I".code || c == "N".code)) return -2;
+		return k == "-0" || Seed.numberText(Seed.numeric(k)) == k ? -1 : -2;
+	}
+
+	// element i (in bounds) as a JS value: a number, or a BigInt64Array's or BigUint64Array's BigInt
 	public static function readValue(t:JsTypedArray, i:Int):Dynamic {
 		if (t.kind < BIGINT64) return read(t, i);
 		Builtins.installBigInt();
 		var b = t.buffer.data, p = t.offset + i * 8;
-		return new BigInts.JsBigInt(haxe.Int64.make(b.getInt32(p + 4), b.getInt32(p)));
+		return BigInts.ofInt64(haxe.Int64.make(b.getInt32(p + 4), b.getInt32(p)), t.kind == BIGINT64);
 	}
 
-	// element i (in bounds) set from a JS value
-	public static function writeValue(t:JsTypedArray, i:Int, v:Dynamic):Void {
+	// v as an element of t's kind has it: a number, or a BigInt
+	static function convert(t:JsTypedArray, v:Dynamic):Dynamic {
+		if (t.kind < BIGINT64) return Seed.numeric(v);
+		Builtins.installBigInt();
+		return BigInts.toBigInt(v);
+	}
+
+	// element i (in bounds) set to a converted value
+	static function store(t:JsTypedArray, i:Int, v:Dynamic):Void {
 		if (t.kind < BIGINT64) {
-			write(t, i, Seed.numeric(v));
+			write(t, i, v);
 			return;
 		}
-		Builtins.installBigInt();
-		var n = BigInts.toBigInt(v, false);
-		var b = t.buffer.data, p = t.offset + i * 8;
+		var n = BigInts.toInt64(v), b = t.buffer.data, p = t.offset + i * 8;
 		b.setInt32(p, n.low);
 		b.setInt32(p + 4, n.high);
 	}
@@ -153,18 +174,8 @@ class TypedArrays {
 	// Lib's put of an integer index: the element set when in bounds (the
 	// value converted first, as the specification's order has it)
 	public static function setIndex(t:JsTypedArray, i:Float, v:Dynamic):Void {
-		if (t.kind >= BIGINT64) {
-			Builtins.installBigInt();
-			var n = BigInts.toBigInt(v, false);
-			if (i >= 0 && i < t.length() && i == Math.ffloor(i)) {
-				var b = t.buffer.data, p = t.offset + Std.int(i) * 8;
-				b.setInt32(p, n.low);
-				b.setInt32(p + 4, n.high);
-			}
-			return;
-		}
-		var n = Seed.numeric(v);
-		if (i >= 0 && i < t.length() && i == Math.ffloor(i)) write(t, Std.int(i), n);
+		v = convert(t, v);
+		if (i >= 0 && i < t.length() && i == Math.ffloor(i)) store(t, Std.int(i), v);
 	}
 
 	// ---- making them
@@ -219,16 +230,22 @@ class TypedArrays {
 	// (a typed array its method works on: not detached nor out of bounds)
 	static function valid(v:Dynamic):JsTypedArray {
 		var t = typed(v);
-		if (t.buffer.data == null) return error("TypeError", "Cannot perform %TypedArray%.prototype method on a detached ArrayBuffer");
+		if (t.outside()) return error("TypeError", "Cannot perform %TypedArray%.prototype method on a detached or out-of-bounds ArrayBuffer");
 		return t;
 	}
+
+	static function sameContent(a:JsTypedArray, b:JsTypedArray):Void
+		if (isBigInt(a.kind) != isBigInt(b.kind)) error("TypeError", "Cannot mix BigInt and other types, use explicit conversions");
 
 	// new T(...) for kind: a length, an array-like or iterable, another typed array, a buffer (offset, length)
 	static function create(kind:Int, a:Array<Dynamic>, nt:Dynamic):Dynamic {
 		if (nt == undef()) return error("TypeError", "Constructor " + NAMES[kind] + " requires 'new'");
+		var first:Dynamic = arg(a, 0);
+		if (!isObject(first)) {
+			var length = Buffers.toIndex(first);
+			return allocate(kind, length, protoFrom(nt, protos[kind]));
+		}
 		var proto = protoFrom(nt, protos[kind]);
-		var first = arg(a, 0);
-		if (!isObject(first)) return allocate(kind, Buffers.toIndex(first), proto);
 		if (Std.isOfType(first, JsBuffer)) {
 			var b:JsBuffer = first, w = WIDTHS[kind];
 			var offset = Buffers.toIndex(arg(a, 1));
@@ -237,34 +254,60 @@ class TypedArrays {
 			if (len != undef()) count = Buffers.toIndex(len);
 			Buffers.attached(b);
 			var size = b.length();
-			if (count < 0 && !b.resizable) {
-				if (size % w != 0) return error("RangeError", "byte length of " + NAMES[kind] + " should be a multiple of " + w);
+			if (count < 0) {
+				if (!b.resizable && size % w != 0) return error("RangeError", "byte length of " + NAMES[kind] + " should be a multiple of " + w);
 				if (offset > size) return error("RangeError", "Start offset " + offset + " is outside the bounds of the buffer");
-				count = (size - offset) / w;
-			} else if (count >= 0 && offset + count * w > size) return error("RangeError", "Invalid typed array length: " + count);
+				if (!b.resizable) count = (size - offset) / w;
+			} else if (offset + count * w > size) return error("RangeError", "Invalid typed array length: " + count);
 			return new JsTypedArray(proto, kind, b, Std.int(offset), Std.int(count));
 		}
-		var values:Array<Dynamic> = if (Std.isOfType(first, JsTypedArray)) {
-			var src:JsTypedArray = valid(first);
-			if (isBigInt(src.kind) != isBigInt(kind)) return error("TypeError", "Cannot mix BigInt and other types");
-			[for (i in 0...src.length()) readValue(src, i)];
-		} else if (getKey(first, Symbols.iterator, first) != undef()) toList(first) else Arrays.arrayLikeList(first);
-		var t = allocate(kind, values.length, proto);
-		for (i in 0...values.length) writeValue(t, i, values[i]);
+		if (Std.isOfType(first, JsTypedArray)) {
+			var src:JsTypedArray = valid(first), t = allocate(kind, src.length(), proto);
+			sameContent(src, t);
+			copy(src, 0, t, 0, src.length());
+			return t;
+		}
+		var iterate = methodOf(first, Symbols.iterator);
+		if (iterate != undef()) {
+			var values = Std.isOfType(first, JsArray) && arrayIteration(first) ? toList(first) : Steps.of(first, iterate).list();
+			var t = allocate(kind, values.length, proto);
+			for (i in 0...values.length) setIndex(t, i, values[i]);
+			return t;
+		}
+		var t = allocate(kind, Arrays.lengthOf(first), proto);
+		for (i in 0...t.count) setIndex(t, i, get(first, i));
 		return t;
 	}
 
-	// a new typed array like t (its kind, through its constructor's species)
-	static function like(t:JsTypedArray, length:Int):JsTypedArray {
-		var ctor = get(t, "constructor"), species:Dynamic = ctors[t.kind];
-		if (ctor != undef()) {
-			if (!isObject(ctor)) return error("TypeError", "object.constructor is not an object");
-			var s = get(ctor, "\x00@@species");
-			if (s != null && s != undef()) species = s;
+	// count elements of src from `from` on, to t's from `to` on (one buffer's: as if copied aside first)
+	static function copy(src:JsTypedArray, from:Int, t:JsTypedArray, to:Int, count:Int):Void {
+		if (count <= 0) return;
+		if (src.kind == t.kind) {
+			var w = WIDTHS[t.kind];
+			t.buffer.data.blit(t.offset + to * w, src.buffer.data, src.offset + from * w, count * w);
+			return;
 		}
-		if (species == ctors[t.kind]) return allocate(t.kind, length, protos[t.kind]);
-		var r = valid(construct(species, [(length : Float)], species));
-		if (r.length() < length) return error("TypeError", "the species constructor made a typed array too short");
+		if (src.buffer.data == t.buffer.data) {
+			var w = WIDTHS[src.kind];
+			var aside = new JsBuffer(Buffers.BufferProto, src.buffer.data.sub(src.offset + from * w, count * w), count * w, false);
+			src = new JsTypedArray(src.proto, src.kind, aside, 0, count);
+			from = 0;
+		}
+		if (isBigInt(t.kind)) for (i in 0...count) store(t, to + i, readValue(src, from + i));
+		else for (i in 0...count) write(t, to + i, read(src, from + i));
+	}
+
+	// what a constructor makes of a list of arguments: a typed array, of at least `length` elements where that is all it was given
+	static function made(ctor:Dynamic, a:Array<Dynamic>):JsTypedArray {
+		var r = valid(construct(ctor, a, ctor));
+		if (a.length == 1 && isNumber(a[0]) && r.length() < (a[0] : Float)) return error("TypeError", "the constructor made a typed array too short");
+		return r;
+	}
+
+	// a new typed array like t, through its constructor's species
+	static function like(t:JsTypedArray, a:Array<Dynamic>):JsTypedArray {
+		var r = made(species(t, ctors[t.kind]), a);
+		sameContent(t, r);
 		return r;
 	}
 
@@ -289,24 +332,14 @@ class TypedArrays {
 
 	static function sorted(t:JsTypedArray, cmp:Dynamic):Array<Dynamic> {
 		var values:Array<Dynamic> = [for (i in 0...t.length()) readValue(t, i)];
-		if (isBigInt(t.kind)) {
-			var c:(Dynamic, Dynamic) -> Int = cmp == undef() ? (x, y) -> {
-				var a = (x : BigInts.JsBigInt).value, b = (y : BigInts.JsBigInt).value;
-				if (t.kind == BIGUINT64) haxe.Int64.ucompare(a, b) else haxe.Int64.compare(a, b);
-			} : (x, y) -> {
-				var r = Seed.numeric(call(cmp, undef(), [x, y]));
-				return Math.isNaN(r) ? 0 : r < 0 ? -1 : r > 0 ? 1 : 0;
-			};
-			haxe.ds.ArraySort.sort(values, c);
-			return values;
-		}
-		var c:(Dynamic, Dynamic) -> Int = cmp == undef() ? (x, y) -> numberCompare(x, y) : (x, y) -> {
+		haxe.ds.ArraySort.sort(values, cmp != undef() ? (x, y) -> {
 			var r = Seed.numeric(call(cmp, undef(), [x, y]));
-			return Math.isNaN(r) ? 0 : r < 0 ? -1 : r > 0 ? 1 : 0;
-		};
-		haxe.ds.ArraySort.sort(values, c);
+			return r < 0 ? -1 : r > 0 ? 1 : 0;
+		} : isBigInt(t.kind) ? (x, y) -> BigInts.compare(x, y) : (x, y) -> numberCompare(x, y));
 		return values;
 	}
+
+	static function comparator(f:Dynamic):Dynamic return f == undef() ? f : Builtins.callback(f);
 
 	// ---- the built-ins
 
@@ -315,21 +348,35 @@ class TypedArrays {
 		ready = true;
 		elementGet = getIndex;
 		elementSet = setIndex;
+		elementKey = keyIndex;
+		elementCount = t -> valid(t).length();
 		Builtins.installBuffers();
 		Proto = new JsObject(Builtins.ObjectProto);
 		var abstractCtor = Builtins.native("TypedArray", 0, (_, _, _) -> error("TypeError", "Abstract class TypedArray not directly constructable"), true);
 		abstractCtor.setOwn("prototype", Proto, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 		Proto.setOwn("constructor", abstractCtor, Attr.HIDDEN);
-		Builtins.getter(abstractCtor, "\x00@@species", t -> t);
+		Builtins.getter(abstractCtor, Symbols.species, t -> t);
 		methods();
+		function constructed(t:Dynamic):Dynamic return isConstructor(t) ? t : error("TypeError", describe(t) + " is not a constructor");
 		Builtins.method(abstractCtor, "from", 1, (t, a, _) -> {
 			var source = arg(a, 0), fn = arg(a, 1), self = arg(a, 2);
+			constructed(t);
 			if (fn != undef()) Builtins.callback(fn);
-			var values = getKey(source, Symbols.iterator, source) != undef() ? toList(source) : Arrays.arrayLikeList(toObject(source));
-			if (fn != undef()) values = [for (i in 0...values.length) call(fn, self, [values[i], (i : Float)])];
-			return construct(t, [Lib.array(values)], t);
+			var iterate = methodOf(source, Symbols.iterator);
+			var values = iterate == undef() ? null : Steps.of(source, iterate).list();
+			var from:Dynamic = values == null ? toObject(source) : null;
+			var n = values == null ? Arrays.lengthOf(from) : values.length, r = made(t, [n]);
+			for (i in 0...Std.int(n)) {
+				var v = values == null ? get(from, i) : values[i];
+				put(r, (i : Float), fn == undef() ? v : call(fn, self, [v, (i : Float)]));
+			}
+			return r;
 		});
-		Builtins.method(abstractCtor, "of", 0, (t, a, _) -> construct(t, [Lib.array(a.copy())], t));
+		Builtins.method(abstractCtor, "of", 0, (t, a, _) -> {
+			var r = made(constructed(t), [(a.length : Float)]);
+			for (i in 0...a.length) put(r, (i : Float), a[i]);
+			return r;
+		});
 		var global:JsObject = Builtins.globals.get("globalThis");
 		for (kind in 0...NAMES.length) {
 			var k = kind;
@@ -353,7 +400,7 @@ class TypedArrays {
 		});
 		Builtins.getter(p, "byteOffset", t -> {
 			var x = typed(t);
-			return (x.buffer.data == null || x.length() == 0 && x.count != 0 ? 0 : x.offset : Float);
+			return (x.outside() ? 0 : x.offset : Float);
 		});
 		Builtins.getter(p, "buffer", t -> typed(t).buffer);
 		Builtins.getter(p, Symbols.toStringTag, t -> Std.isOfType(t, JsTypedArray) ? NAMES[(t : JsTypedArray).kind] : undef());
@@ -364,195 +411,162 @@ class TypedArrays {
 			if (i < 0) i += n;
 			return i < 0 || i >= n ? undef() : readValue(t, Std.int(i));
 		});
-		each("set", 1, (t, a) -> {
-			var source = arg(a, 0), offset = toIntegerOrInfinity(arg(a, 1));
+		Builtins.method(p, "set", 1, (self, a, _) -> {
+			var t = typed(self), source = arg(a, 0), offset = toIntegerOrInfinity(arg(a, 1));
 			if (offset < 0) return error("RangeError", "offset is out of bounds");
-			var values:Array<Dynamic> = Std.isOfType(source, JsTypedArray) ? {
+			valid(t);
+			var n = t.length();
+			if (Std.isOfType(source, JsTypedArray)) {
 				var s = valid(source);
-				if (isBigInt(s.kind) != isBigInt(t.kind)) return error("TypeError", "Cannot mix BigInt and other types");
-				[for (i in 0...s.length()) readValue(s, i)];
-			} : Arrays.arrayLikeList(toObject(source));
-			if (offset + values.length > t.length()) return error("RangeError", "offset is out of bounds");
-			for (i in 0...values.length) writeValue(t, Std.int(offset) + i, values[i]);
+				sameContent(s, t);
+				if (offset + s.length() > n) return error("RangeError", "offset is out of bounds");
+				copy(s, 0, t, Std.int(offset), s.length());
+				return undef();
+			}
+			var from = toObject(source), count = Arrays.lengthOf(from);
+			if (offset + count > n) return error("RangeError", "offset is out of bounds");
+			for (i in 0...Std.int(count)) setIndex(t, offset + i, get(from, i));
 			return undef();
 		});
-		each("subarray", 2, (t, a) -> {
-			var n = t.length(), start = relative(arg(a, 0), n, 0), end = relative(arg(a, 1), n, n);
-			var count = Std.int(Math.max(end - start, 0));
-			var ctor = get(t, "constructor"), species:Dynamic = ctors[t.kind];
-			if (ctor != undef() && isObject(ctor)) {
-				var s = get(ctor, "\x00@@species");
-				if (s != null && s != undef()) species = s;
-			}
-			return construct(species, [t.buffer, (t.offset + start * WIDTHS[t.kind] : Float), (count : Float)], species);
+		Builtins.method(p, "subarray", 2, (self, a, _) -> {
+			var t = typed(self), n = t.length(), start = relative(arg(a, 0), n, 0);
+			var tracking = t.count < 0 && arg(a, 1) == undef(), end = relative(arg(a, 1), n, n);
+			var at:Float = t.offset + start * WIDTHS[t.kind];
+			return like(t, tracking ? [t.buffer, at] : [t.buffer, at, Math.max(end - start, 0)]);
 		});
 		each("slice", 2, (t, a) -> {
 			var n = t.length(), start = relative(arg(a, 0), n, 0), end = relative(arg(a, 1), n, n);
-			var count = Std.int(Math.max(end - start, 0));
-			var r = like(t, count);
-			for (i in 0...count) writeValue(r, i, readValue(t, start + i));
+			var count = end - start, r = like(t, [Math.max(count, 0)]);
+			if (count <= 0) return r;
+			// (the species may have shrunk it; one buffer's bytes are copied first to last, over themselves too)
+			count = Std.int(Math.min(end, valid(t).length())) - start;
+			if (r.buffer == t.buffer && r.kind == t.kind) for (i in 0...count) store(r, i, readValue(t, start + i));
+			else copy(t, start, r, 0, count);
 			return r;
 		});
 		each("fill", 1, (t, a) -> {
-			var v:Dynamic = isBigInt(t.kind) ? {
-				Builtins.installBigInt();
-				new BigInts.JsBigInt(BigInts.toBigInt(arg(a, 0), false));
-			} : Seed.numeric(arg(a, 0));
-			var n = t.length(), start = relative(arg(a, 1), n, 0), end = relative(arg(a, 2), n, n);
-			for (i in start...end) writeValue(t, i, v);
+			var n = t.length(), v = convert(t, arg(a, 0)), start = relative(arg(a, 1), n, 0), end = relative(arg(a, 2), n, n);
+			for (i in start...Std.int(Math.min(end, valid(t).length()))) store(t, i, v);
 			return t;
 		});
 		each("copyWithin", 2, (t, a) -> {
-			var n = t.length(), target = relative(arg(a, 0), n, 0), start = relative(arg(a, 1), n, 0), end = relative(arg(a, 2), n, n);
-			var count = Std.int(Math.min(end - start, n - target)), w = WIDTHS[t.kind];
-			if (count > 0) t.buffer.data.blit(t.offset + target * w, t.buffer.data, t.offset + start * w, count * w);
+			var n = t.length(), to = relative(arg(a, 0), n, 0), from = relative(arg(a, 1), n, 0), end = relative(arg(a, 2), n, n);
+			if (end <= from || to >= n) return t;
+			n = valid(t).length();
+			copy(t, from, t, to, Std.int(Math.min(end - from, Math.min(n - from, n - to))));
 			return t;
 		});
 		each("reverse", 0, (t, a) -> {
 			var n = t.length();
-			for (i in 0...Std.int(n / 2)) {
+			for (i in 0...n >> 1) {
 				var x = readValue(t, i);
-				writeValue(t, i, readValue(t, n - 1 - i));
-				writeValue(t, n - 1 - i, x);
+				store(t, i, readValue(t, n - 1 - i));
+				store(t, n - 1 - i, x);
 			}
 			return t;
 		});
 		each("toReversed", 0, (t, a) -> {
 			var n = t.length(), r = allocate(t.kind, n, protos[t.kind]);
-			for (i in 0...n) writeValue(r, i, readValue(t, n - 1 - i));
+			for (i in 0...n) store(r, i, readValue(t, n - 1 - i));
 			return r;
 		});
-		each("sort", 1, (t, a) -> {
-			var cmp = arg(a, 0);
-			if (cmp != undef()) Builtins.callback(cmp);
-			var values = sorted(t, cmp);
-			for (i in 0...Std.int(Math.min(values.length, t.length()))) writeValue(t, i, values[i]);
+		Builtins.method(p, "sort", 1, (self, a, _) -> {
+			var cmp = comparator(arg(a, 0)), t = valid(self), values = sorted(t, cmp);
+			for (i in 0...Std.int(Math.min(values.length, t.length()))) store(t, i, values[i]);
 			return t;
 		});
-		each("toSorted", 1, (t, a) -> {
-			var cmp = arg(a, 0);
-			if (cmp != undef()) Builtins.callback(cmp);
-			var values = sorted(t, cmp), r = allocate(t.kind, values.length, protos[t.kind]);
-			for (i in 0...values.length) writeValue(r, i, values[i]);
+		Builtins.method(p, "toSorted", 1, (self, a, _) -> {
+			var cmp = comparator(arg(a, 0)), t = valid(self), values = sorted(t, cmp), r = allocate(t.kind, values.length, protos[t.kind]);
+			for (i in 0...values.length) store(r, i, values[i]);
 			return r;
 		});
 		each("with", 2, (t, a) -> {
 			var n = t.length(), i = toIntegerOrInfinity(arg(a, 0));
 			if (i < 0) i += n;
-			var v:Dynamic = isBigInt(t.kind) ? {
-				Builtins.installBigInt();
-				new BigInts.JsBigInt(BigInts.toBigInt(arg(a, 1), false));
-			} : Seed.numeric(arg(a, 1));
+			var v = convert(t, arg(a, 1));
 			if (i < 0 || i >= t.length()) return error("RangeError", "Invalid typed array index");
 			var r = allocate(t.kind, n, protos[t.kind]);
-			for (j in 0...n) writeValue(r, j, j == i ? v : readValue(t, j));
+			for (j in 0...n) setIndex(r, j, j == i ? v : getIndex(t, j));
 			return r;
 		});
+		// (an element gone while the separator was made, or by one's toLocaleString: nothing in its place)
+		function joined(t:JsTypedArray, n:Int, separator:String, text:Dynamic->String):String return [
+			for (i in 0...n) {
+				var v = getIndex(t, i);
+				v == undef() ? "" : text(v);
+			}
+		].join(separator);
 		each("join", 1, (t, a) -> {
-			var sep = arg(a, 0) == undef() ? "," : Seed.text(arg(a, 0));
-			return [for (i in 0...t.length()) Seed.text(readValue(t, i))].join(sep);
+			var n = t.length();
+			return joined(t, n, arg(a, 0) == undef() ? "," : Seed.text(arg(a, 0)), Seed.text);
 		});
-		each("toString", 0, (t, a) -> [for (i in 0...t.length()) Seed.text(readValue(t, i))].join(","));
-		each("toLocaleString", 0, (t, a) -> [for (i in 0...t.length()) Seed.text(callMethod(readValue(t, i), "toLocaleString", []))].join(","));
+		// (Array's own toString: it calls join)
+		p.setOwn("toString", Builtins.ArrayProto.getOwn("toString"), Attr.HIDDEN);
+		each("toLocaleString", 0, (t, a) -> joined(t, t.length(), ",", v -> Seed.text(callMethod(v, "toLocaleString", []))));
 		each("indexOf", 1, (t, a) -> {
-			var n = t.length(), v:Dynamic = arg(a, 0), i = relative(arg(a, 1), n, 0);
-			if (isBigInt(t.kind)) {
-				if (!Std.isOfType(v, BigInts.JsBigInt)) return -1.0;
-				var bv = (cast v : BigInts.JsBigInt).value;
-				while (i < n) {
-					if ((cast readValue(t, i) : BigInts.JsBigInt).value == bv) return (i : Float);
-					i++;
-				}
-				return -1.0;
-			}
-			if (!isNumber(v)) return -1.0;
-			while (i < n) {
-				if (read(t, i) == (v : Float)) return (i : Float);
-				i++;
-			}
+			var n = t.length(), i = n == 0 ? 0 : relative(arg(a, 1), n, 0);
+			while (i < t.length() && i < n) if (Seed.strictEq(readValue(t, i++), arg(a, 0))) return (i - 1 : Float);
 			return -1.0;
 		});
 		each("lastIndexOf", 1, (t, a) -> {
-			var n = t.length(), v:Dynamic = arg(a, 0);
-			var i = a.length > 1 ? Std.int(Math.min(toIntegerOrInfinity(arg(a, 1)) < 0 ? n + toIntegerOrInfinity(arg(a, 1)) : toIntegerOrInfinity(arg(a, 1)), n - 1)) : n - 1;
-			if (isBigInt(t.kind)) {
-				if (!Std.isOfType(v, BigInts.JsBigInt)) return -1.0;
-				var bv = (cast v : BigInts.JsBigInt).value;
-				while (i >= 0) {
-					if ((cast readValue(t, i) : BigInts.JsBigInt).value == bv) return (i : Float);
-					i--;
-				}
-				return -1.0;
-			}
-			if (!isNumber(v)) return -1.0;
+			var n = t.length();
+			if (n == 0) return -1.0;
+			var from = a.length > 1 ? toIntegerOrInfinity(a[1]) : n - 1, i = Math.min(from < 0 ? n + from : from, Math.min(n, t.length()) - 1);
 			while (i >= 0) {
-				if (read(t, i) == (v : Float)) return (i : Float);
+				if (Seed.strictEq(readValue(t, Std.int(i)), arg(a, 0))) return i;
 				i--;
 			}
 			return -1.0;
 		});
 		each("includes", 1, (t, a) -> {
-			var n = t.length(), v:Dynamic = arg(a, 0), i = relative(arg(a, 1), n, 0);
-			if (isBigInt(t.kind)) {
-				if (!Std.isOfType(v, BigInts.JsBigInt)) return false;
-				var bv = (cast v : BigInts.JsBigInt).value;
-				while (i < n) {
-					if ((cast readValue(t, i) : BigInts.JsBigInt).value == bv) return true;
-					i++;
-				}
-				return false;
-			}
-			if (!isNumber(v)) return false;
-			while (i < n) {
-				if (sameValueZero(read(t, i), v)) return true;
-				i++;
-			}
+			var n = t.length();
+			for (i in (n == 0 ? 0 : relative(arg(a, 1), n, 0))...n) if (sameValueZero(getIndex(t, i), arg(a, 0))) return true;
 			return false;
 		});
 		function visit(name:String, fn:(JsTypedArray, Dynamic, Dynamic) -> Dynamic)
 			each(name, 1, (t, a) -> fn(t, Builtins.callback(arg(a, 0)), arg(a, 1)));
 		visit("forEach", (t, f, self) -> {
-			for (i in 0...t.length()) call(f, self, [readValue(t, i), (i : Float), t]);
+			for (i in 0...t.length()) call(f, self, [getIndex(t, i), (i : Float), t]);
 			return undef();
 		});
 		visit("map", (t, f, self) -> {
-			var n = t.length(), r = like(t, n);
-			for (i in 0...n) writeValue(r, i, call(f, self, [readValue(t, i), (i : Float), t]));
+			var n = t.length(), r = like(t, [(n : Float)]);
+			for (i in 0...n) put(r, (i : Float), call(f, self, [getIndex(t, i), (i : Float), t]));
 			return r;
 		});
 		visit("filter", (t, f, self) -> {
 			var kept:Array<Dynamic> = [];
 			for (i in 0...t.length()) {
-				var v = readValue(t, i);
+				var v = getIndex(t, i);
 				if (Seed.truth(call(f, self, [v, (i : Float), t]))) kept.push(v);
 			}
-			var r = like(t, kept.length);
-			for (i in 0...kept.length) writeValue(r, i, kept[i]);
+			var r = like(t, [(kept.length : Float)]);
+			for (i in 0...kept.length) setIndex(r, i, kept[i]);
 			return r;
 		});
 		visit("every", (t, f, self) -> {
-			for (i in 0...t.length()) if (!Seed.truth(call(f, self, [readValue(t, i), (i : Float), t]))) return false;
+			for (i in 0...t.length()) if (!Seed.truth(call(f, self, [getIndex(t, i), (i : Float), t]))) return false;
 			return true;
 		});
 		visit("some", (t, f, self) -> {
-			for (i in 0...t.length()) if (Seed.truth(call(f, self, [readValue(t, i), (i : Float), t]))) return true;
+			for (i in 0...t.length()) if (Seed.truth(call(f, self, [getIndex(t, i), (i : Float), t]))) return true;
 			return false;
 		});
 		visit("find", (t, f, self) -> {
 			for (i in 0...t.length()) {
-				var v = readValue(t, i);
+				var v = getIndex(t, i);
 				if (Seed.truth(call(f, self, [v, (i : Float), t]))) return v;
 			}
 			return undef();
 		});
 		visit("findIndex", (t, f, self) -> {
-			for (i in 0...t.length()) if (Seed.truth(call(f, self, [readValue(t, i), (i : Float), t]))) return (i : Float);
+			for (i in 0...t.length()) if (Seed.truth(call(f, self, [getIndex(t, i), (i : Float), t]))) return (i : Float);
 			return -1.0;
 		});
 		visit("findLast", (t, f, self) -> {
 			var i = t.length() - 1;
 			while (i >= 0) {
-				var v = readValue(t, i);
+				var v = getIndex(t, i);
 				if (Seed.truth(call(f, self, [v, (i : Float), t]))) return v;
 				i--;
 			}
@@ -561,7 +575,7 @@ class TypedArrays {
 		visit("findLastIndex", (t, f, self) -> {
 			var i = t.length() - 1;
 			while (i >= 0) {
-				if (Seed.truth(call(f, self, [readValue(t, i), (i : Float), t]))) return (i : Float);
+				if (Seed.truth(call(f, self, [getIndex(t, i), (i : Float), t]))) return (i : Float);
 				i--;
 			}
 			return -1.0;
@@ -572,11 +586,11 @@ class TypedArrays {
 				var acc:Dynamic;
 				if (a.length > 1) acc = a[1] else {
 					if (n == 0) return error("TypeError", "Reduce of empty array with no initial value");
-					acc = readValue(t, i);
+					acc = getIndex(t, i);
 					i += step;
 				}
 				while (i >= 0 && i < n) {
-					acc = call(f, undef(), [acc, readValue(t, i), (i : Float), t]);
+					acc = call(f, undef(), [acc, getIndex(t, i), (i : Float), t]);
 					i += step;
 				}
 				return acc;

@@ -142,11 +142,11 @@ class Promises {
 		PromiseProto.setOwn("constructor", PromiseCtor, Attr.HIDDEN);
 		Builtins.globals.set("Promise", PromiseCtor);
 		function method(target:JsObject, name:String, arity:Int, fn:(Dynamic, Array<Dynamic>, Dynamic) -> Dynamic) target.setOwn(name, Builtins.nativeFunction(name, arity, fn), Attr.HIDDEN);
-		method(PromiseProto, "then", 2, (t, a, _) -> chain(thisPromise(t, "then"), arg(a, 0), arg(a, 1), species(t)));
+		method(PromiseProto, "then", 2, (t, a, _) -> chain(thisPromise(t, "then"), arg(a, 0), arg(a, 1), species(t, PromiseCtor)));
 		method(PromiseProto, "catch", 1, (t, a, _) -> callMethod(t, "then", [undef(), arg(a, 0)]));
 		method(PromiseProto, "finally", 1, (t, a, _) -> {
 			if (!isObject(t)) return error("TypeError", "Promise.finally receiver must be an object");
-			var ctor = species(t), f = arg(a, 0);
+			var ctor = species(t, PromiseCtor), f = arg(a, 0);
 			if (!isCallable(f)) return callMethod(t, "then", [f, f]);
 			var onF = Builtins.nativeFunction("", 1, (_, v, _) -> {
 				var r = call(f, undef(), []);
@@ -174,7 +174,7 @@ class Promises {
 			}
 			return resolveFor(t, value);
 		});
-		PromiseCtor.setOwn("\x00@@species", new Accessor(Builtins.nativeFunction("get [Symbol.species]", 0, (t, _, _) -> t), null), Attr.HIDDEN);
+		PromiseCtor.setOwn(Symbols.species, new Accessor(Builtins.nativeFunction("get [Symbol.species]", 0, (t, _, _) -> t), null), Attr.HIDDEN);
 		for (name in ["all", "allSettled", "any", "race"]) method(PromiseCtor, name, 1, (t, a, _) -> combinator(name, t, arg(a, 0)));
 		method(Builtins.globals.get("globalThis"), "queueMicrotask", 1, (_, a, _) -> {
 			var f = arg(a, 0);
@@ -269,16 +269,6 @@ class Promises {
 		var promise = construct(ctor, [executor], ctor);
 		if (!isCallable(resolveFn) || !isCallable(rejectFn)) return error("TypeError", "Promise resolve/reject must be callable");
 		return {promise: promise, resolve: resolveFn, reject: rejectFn};
-	}
-
-	static function species(o:Dynamic):Dynamic {
-		var ctor = get(o, "constructor");
-		if (same(ctor, undef())) return PromiseCtor;
-		if (!isObject(ctor)) return error("TypeError", "Promise constructor must be an object");
-		var chosen = get(ctor, "\x00@@species");
-		if (chosen == null || same(chosen, undef())) return PromiseCtor;
-		if (!isConstructor(chosen)) return error("TypeError", "Promise species is not a constructor");
-		return chosen;
 	}
 
 	static function resolveFor(ctor:Dynamic, v:Dynamic):Dynamic {

@@ -1045,7 +1045,7 @@ class Regex {
 			r.matcher = null;
 			put(r, "lastIndex", 0);
 			return r;});
-		method("\x00@@match", 1, (t, a, _) -> {
+		method(Symbols.match, 1, (t, a, _) -> {
 			var s = Seed.text(arg(a, 0));
 			if (pristine(t)) return matches(t, s);
 			var flags = Seed.text(get(t, "flags"));
@@ -1061,7 +1061,7 @@ class Regex {
 			}
 			return out.length == 0 ? null : array(out);
 		});
-		method("\x00@@matchAll", 1, (t, a, _) -> {
+		method(Symbols.matchAll, 1, (t, a, _) -> {
 			var s = Seed.text(arg(a, 0));
 			var flags = Seed.text(get(t, "flags"));
 			var r = compile((t : JsRegExp).source, flags);
@@ -1083,7 +1083,7 @@ class Regex {
 			it.setOwn(Symbols.toStringTag, "RegExp String Iterator", Attr.HIDDEN);
 			return it;
 		});
-		method("\x00@@search", 1, (t, a, _) -> {
+		method(Symbols.search, 1, (t, a, _) -> {
 			var s = Seed.text(arg(a, 0));
 			var previous = get(t, "lastIndex");
 			put(t, "lastIndex", 0);
@@ -1091,7 +1091,7 @@ class Regex {
 			put(t, "lastIndex", previous);
 			return m == null ? -1 : get(m, "index");
 		});
-		method("\x00@@split", 2, (t, a, _) -> {
+		method(Symbols.split, 2, (t, a, _) -> {
 			var s = Seed.text(arg(a, 0));
 			var limit = arg(a, 1) == undef() ? 4294967295.0 : toUint32(arg(a, 1));
 			var r:JsRegExp = thisRegExp(t, "split");
@@ -1120,7 +1120,7 @@ class Regex {
 			out.push(s.substr(p));
 			return array(out);
 		});
-		method("\x00@@replace", 2, (t, a, _) -> replace(t, Seed.text(arg(a, 0)), arg(a, 1)));
+		method(Symbols.replace, 2, (t, a, _) -> replace(t, Seed.text(arg(a, 0)), arg(a, 1)));
 	}
 
 	public static function replace(t:Dynamic, s:String, replaceValue:Dynamic):String {

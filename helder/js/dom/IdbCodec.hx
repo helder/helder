@@ -49,6 +49,8 @@ class IdbCodec {
 	static inline var TAG_BOXED_BOOL = 18;
 	static inline var TAG_BOXED_NUM = 19;
 	static inline var TAG_BOXED_STR = 20;
+	// (TAG_BIGINT: 64 bits, as older versions wrote one)
+	static inline var TAG_BIGINT_TEXT = 21;
 
 	public static function encode(v:Dynamic):Bytes {
 		var buf = new BytesBuffer();
@@ -170,9 +172,8 @@ class IdbCodec {
 		}
 		if (Std.isOfType(v, BigInts.JsBigInt)) {
 			var bi:BigInts.JsBigInt = cast v;
-			buf.addByte(TAG_BIGINT);
-			writeInt32(buf, bi.value.low);
-			writeInt32(buf, bi.value.high);
+			buf.addByte(TAG_BIGINT_TEXT);
+			writeString(buf, bi.toString());
 			return;
 		}
 		if (!isObject(v)) {
@@ -263,8 +264,8 @@ class IdbCodec {
 			return;
 		}
 		var o:JsObject = v;
-		if (o.hasOwn("\x00@primitive")) {
-			var prim:Dynamic = o.getOwn("\x00@primitive");
+		if (o.hasOwn(Objects.PRIMITIVE)) {
+			var prim:Dynamic = o.getOwn(Objects.PRIMITIVE);
 			if (Std.isOfType(prim, Symbols.JsSymbol)) dataCloneError("Symbol object could not be cloned.");
 			seen.set(v, nextId.v++);
 			if (Std.isOfType(prim, Bool)) {
@@ -305,8 +306,10 @@ class IdbCodec {
 			case TAG_BIGINT:
 				Builtins.installBigInt();
 				var lo = readInt32(b, pos);
-				var hi = readInt32(b, pos);
-				new BigInts.JsBigInt(Int64.make(hi, lo));
+				BigInts.ofInt64(Int64.make(readInt32(b, pos), lo));
+			case TAG_BIGINT_TEXT:
+				Builtins.installBigInt();
+				BigInts.parse(readString(b, pos));
 			case TAG_DATE:
 				Builtins.installDate();
 				var d = Dates.make(readDouble(b, pos));
@@ -397,18 +400,18 @@ class IdbCodec {
 				refs[refId];
 			case TAG_BOXED_BOOL:
 				var o = new JsObject(Builtins.BooleanProto);
-				o.setOwn("\x00@primitive", b.get(pos.i++) != 0, Attr.HIDDEN);
+				o.setOwn(Objects.PRIMITIVE, b.get(pos.i++) != 0, Attr.HIDDEN);
 				refs.push(o);
 				o;
 			case TAG_BOXED_NUM:
 				var o = new JsObject(Builtins.NumberProto);
-				o.setOwn("\x00@primitive", readDouble(b, pos), Attr.HIDDEN);
+				o.setOwn(Objects.PRIMITIVE, readDouble(b, pos), Attr.HIDDEN);
 				refs.push(o);
 				o;
 			case TAG_BOXED_STR:
 				var s = readString(b, pos);
 				var o = new JsObject(Builtins.StringProto);
-				o.setOwn("\x00@primitive", s, Attr.HIDDEN);
+				o.setOwn(Objects.PRIMITIVE, s, Attr.HIDDEN);
 				o.setOwn("length", (s.length : Float), Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 				refs.push(o);
 				o;

@@ -74,6 +74,11 @@ class Parser extends Emitter {
 	public static inline var STRICT_EVAL = 2;
 	public static inline var MODULE = 3;
 
+	// (from this many characters on, a script's inner function bodies are
+	// skipped until called, their early errors thrown then: a smaller source
+	// is parsed whole, its errors all found before it runs)
+	public static var lazyFrom = 16384;
+
 	var allowLazy = false;
 	var lazyInModule = false;
 	var classDepth = 0;
@@ -143,7 +148,7 @@ class Parser extends Emitter {
 	}
 
 	function parseProgram(kind:Int, scope:EvalScope):FunctionDef {
-		allowLazy = (kind == SCRIPT || kind == MODULE);
+		allowLazy = (kind == SCRIPT || kind == MODULE) && src.length >= lazyFrom;
 		var f = fd = new FunctionDef(null, true, false);
 		f.funcName = kind == MODULE ? "<module>" : "<eval>";
 		f.strict = kind == STRICT_EVAL || kind == MODULE || scope != null && scope.strict;
@@ -791,7 +796,7 @@ class Parser extends Emitter {
 				name = str;
 				nextToken();
 			} else if (tok == Tok.NUMBER) {
-				name = Seed.numberText(num);
+				name = big == null ? Seed.numberText(num) : BigInts.parse(big).toString();
 				nextToken();
 			} else if (tok == 91) {
 				nextToken();
@@ -952,7 +957,11 @@ class Parser extends Emitter {
 		var calleeAt = tokPos, exprAt = tokPos;
 		switch tok {
 			case Tok.NUMBER:
-				pushNumber(num);
+				if (big == null) pushNumber(num);
+				else {
+					emitOp(Op.push_const);
+					emitInt(fd.consts.push(BigInts.parse(big)) - 1);
+				}
 				nextToken();
 			case Tok.TEMPLATE:
 				template(false);

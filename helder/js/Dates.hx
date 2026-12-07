@@ -415,7 +415,7 @@ class Dates {
 			if (Math.isNaN(v)) error("RangeError", "Invalid time value");
 			return iso(v);});
 		method(p, "toJSON", 1, (t, _, _) -> {
-			var tv = toPrimitive(t, "number");
+			var tv:Dynamic = toPrimitive(t, "number");
 			if (Lib.isNumber(tv) && !Math.isFinite(tv)) return null;
 			return callMethod(t, "toISOString", []);});
 		method(p, Symbols.toPrimitive, 1, (t, a, _) -> {
