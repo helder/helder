@@ -699,7 +699,6 @@ enum abstract ControlPlatform(Int) to Int {
 				+ ':host(:disabled) { opacity: 0.45; }\n'
 				+ ':host(:focus-visible), :host(:focus) { outline: 2px solid ${p.focusRing}; outline-offset: 1px; }\n'
 				+ '.ua-root { display: inline-flex; align-items: center; justify-content: center; }\n'
-				+ appearanceReset
 				+ '.ua-label { display: inline-block; }\n';
 
 			case Color:
@@ -714,7 +713,6 @@ enum abstract ControlPlatform(Int) to Int {
 				':host { display: inline-flex; align-items: center; width: auto; padding: 0; border: none; background-color: transparent; color: ${p.text}; font-family: ${m.fontFamily}; font-size: ${m.fontSize}px; vertical-align: middle; box-sizing: border-box; }\n'
 				+ ':host(:disabled) { opacity: 0.45; }\n'
 				+ '.ua-root { display: inline-flex; align-items: center; gap: 6px; }\n'
-				+ appearanceReset
 				+ '.ua-file-btn { display: inline-flex; align-items: center; padding: ${m.buttonPadV}px ${m.buttonPadH}px; border: 1px solid ${p.border}; border-radius: ${m.buttonRadius}px; background-color: ${p.surfaceAlt}; color: ${p.text}; cursor: default; user-select: none; white-space: nowrap; }\n'
 				+ ':host(:focus-visible) .ua-file-btn, :host(:focus) .ua-file-btn { outline: 2px solid ${p.focusRing}; outline-offset: 1px; }\n'
 				+ '.ua-file-name { display: inline-block; color: ${p.muted}; white-space: nowrap; }\n';

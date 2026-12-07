@@ -7,6 +7,8 @@ package helder.engine.dom;
 // activation: submit, cancelable; no navigation, a page has none).
 @:allow(helder.engine.dom)
 class Forms {
+	// Opt-in host hook invoked when a form submission's submit event is not cancelled (browser navigation).
+	public static var onSubmit:Null<(Element, Null<Element>) -> Void> = null;
 	static final submitting:Array<Element> = [];
 
 	// the listed elements' local names: what a form owns
@@ -132,6 +134,7 @@ class Forms {
 			throw err;
 		}
 		submitting.remove(form);
+		if (ok && onSubmit != null) onSubmit(form, submitter);
 		return ok;
 	}
 }

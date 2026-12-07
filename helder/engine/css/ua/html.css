@@ -339,6 +339,9 @@ legend[align=right i] {
 /* Embedded content */
 @namespace "http://www.w3.org/1999/xhtml";
 
+input, select, button, textarea, progress, meter { appearance: auto; }
+input[type=hidden i], input[type=image i] { appearance: none; }
+
 iframe { border: 2px inset; }
 video { object-fit: contain; }
 

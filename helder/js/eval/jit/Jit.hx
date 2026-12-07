@@ -3211,10 +3211,11 @@ class Jit {
 
 		if (JitMem.isX64()) {
 			var bytes = JitX64.emitTier1B(b, entryPc, visited, deoptPcs);
-			if (bytes == null) {
-				JitMem.freeOffHeap(constBuf);
-				return null;
-			}
+			if (bytes == null) return null;
+			var constBuf = JitMem.allocOffHeap((nConsts > 0 ? nConsts : 1) * 8);
+			if (constBuf.isNull()) return null;
+			var constF:Ptr<Float> = constBuf.raw();
+			for (i in 0...nConsts) constF[i] = numConsts[i];
 			var entry = JitMem.emitBytes(bytes);
 			if (entry.isNull()) {
 				JitMem.freeOffHeap(constBuf);

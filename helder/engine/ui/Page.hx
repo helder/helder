@@ -1014,8 +1014,13 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		return el ?? document.body ?? document.documentElement;
 
 	// (what is under a point of the window: a text position, or an element)
-	function at(x:Float, y:Float):Null<{node:DomNode, offset:Int}>
+	function at(x:Float, y:Float):Null<{node:DomNode, offset:Int}> {
+		if (view.order == null) {
+			syncView();
+			if (view.root >= 0) view.paints(scrollY, scrollY + height);
+		}
 		return view.order == null ? null : view.hit(x + scrollX, y + scrollY);
+	}
 
 	// (a pointer event and its mouse one: false when either's default was prevented)
 	function fire(el:Null<Element>, kind:String, x:Float, y:Float, button:Int, id:Int, type:PointerType, pressure:Float):Bool {

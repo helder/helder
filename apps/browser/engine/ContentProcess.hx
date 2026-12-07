@@ -18,6 +18,10 @@ import helder.engine.css.CssMedia.CssMediaPrefs;
 import helder.engine.css.CssUrl;
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
+import helder.engine.dom.Forms;
+import helder.engine.dom.HTMLInputElement;
+import helder.engine.dom.HTMLSelectElement;
+import helder.engine.dom.HTMLTextAreaElement;
 import helder.engine.media.MediaController;
 import helder.engine.media.ui.Video;
 import helder.engine.ui.Clock;
@@ -306,6 +310,7 @@ class ContentProcess {
 		};
 		DocumentView.mediaDispose = doc -> MediaController.disposeDocument(doc);
 		DocumentView.iframeAttach = el -> FrameView.ensure(el, optionsForIframe, () -> wake());
+		Forms.onSubmit = handleFormSubmit;
 		#if helder.eval
 		Iframes.onDocument = (el, doc) -> FrameView.notifyDocument(el, doc, optionsForIframe, () -> wake());
 		Iframes.onDisconnected = el -> FrameView.detach(el);
@@ -1856,6 +1861,129 @@ class ContentProcess {
 		}
 		return null;
 	}
+
+	function handleFormSubmit(form:Element, submitter:Null<Element>):Void {
+		var ownerDoc = form.ownerDocument;
+		if (ownerDoc == null) return;
+		var frameView = FrameView.ofDocument(ownerDoc);
+		var topDoc = frameView != null ? frameView.element.ownerDocument : ownerDoc;
+		var ps:Null<PageSlot> = null;
+		for (slot in pages) {
+			if (slot.page.document == topDoc) {
+				ps = slot;
+				break;
+			}
+		}
+		if (ps == null) return;
+
+		var rawAction = (submitter != null ? submitter.getAttribute("formaction") : null) ?? form.getAttribute("action") ?? "";
+		var baseUrl = ownerDoc.baseUrl();
+		if (baseUrl == "" || baseUrl.startsWith("about:")) baseUrl = ps.currentUrl;
+		var actionUrl = rawAction.trim() == "" ? baseUrl : CssUrl.resolve(baseUrl, rawAction.trim());
+		if (!actionUrl.startsWith("http://") && !actionUrl.startsWith("https://")) return;
+
+		var rawMethod = ((submitter != null ? submitter.getAttribute("formmethod") : null) ?? form.getAttribute("method") ?? "get").trim().toLowerCase();
+		var isPost = rawMethod == "post";
+		var rawTarget = ((submitter != null ? submitter.getAttribute("formtarget") : null) ?? form.getAttribute("target") ?? "").trim().toLowerCase();
+		var inFrame = frameView != null && rawTarget != "_top" && rawTarget != "_parent" && rawTarget != "_blank";
+
+		var encoded = encodeFormData(form, submitter);
+		if (!isPost) {
+			var hashIdx = actionUrl.indexOf("#");
+			var hash = hashIdx >= 0 ? actionUrl.substr(hashIdx) : "";
+			var withoutHash = hashIdx >= 0 ? actionUrl.substring(0, hashIdx) : actionUrl;
+			var qIdx = withoutHash.indexOf("?");
+			var base = qIdx >= 0 ? withoutHash.substring(0, qIdx) : withoutHash;
+			var getUrl = (encoded != "" ? base + "?" + encoded : base) + hash;
+			if (!inFrame) {
+				if (rawTarget == "_blank") {
+					emit(Protocol.evtLink(ps.id, getUrl, true));
+				} else {
+					emit(Protocol.evtLink(ps.id, getUrl, false));
+				}
+				return;
+			}
+			var targetFrame = frameView;
+			Async.launch(_ -> {
+				var loaded = try Remote.load(getUrl, "Document", true) catch (_:Dynamic) null;
+				if (loaded != null && targetFrame.element.isConnected) {
+					var html = Remote.decode(loaded.bytes, loaded.charset);
+					targetFrame.loadHtml(loaded.url, html);
+					ps.dirty = true;
+					wake();
+				}
+			});
+			return;
+		}
+
+		// POST submission (application/x-www-form-urlencoded)
+		var targetFrame = inFrame ? frameView : null;
+		Async.launch(_ -> {
+			var reply = try helder.web.async.http.Client.request(actionUrl, {
+				method: "POST",
+				body: Bytes.ofString(encoded),
+				headers: ["content-type" => "application/x-www-form-urlencoded"],
+				kind: "Document",
+				followRedirects: true
+			}) catch (_:Dynamic) null;
+			if (reply == null) return;
+			var html = Remote.decode(reply.body, null);
+			if (targetFrame != null) {
+				if (targetFrame.element.isConnected) {
+					targetFrame.loadHtml(actionUrl, html);
+					ps.dirty = true;
+					wake();
+				}
+			} else {
+				var parsed = helder.engine.dom.Dom.parse(html);
+				parsed.url = actionUrl;
+				ps.currentUrl = actionUrl;
+				Mount.swap(ps.page, parsed, actionUrl);
+				ps.dirty = true;
+				emitState(ps);
+				wake();
+			}
+		});
+	}
+
+	static function encodeFormData(form:Element, submitter:Null<Element>):String {
+		var parts:Array<String> = [];
+		var list = Forms.elements(form);
+		for (i in 0...list.length) {
+			var el = list.item(i);
+			if (el == null || el.hasAttribute("disabled")) continue;
+			var name = el.getAttribute("name");
+			if (name == null || name == "") continue;
+			if (Std.isOfType(el, HTMLInputElement)) {
+				var inp:HTMLInputElement = cast el;
+				switch inp.type {
+					case "submit" | "button" | "reset" | "image":
+						if (el != submitter) continue;
+						parts.push(encodeFormPart(name) + "=" + encodeFormPart(inp.value));
+					case "checkbox" | "radio":
+						if (!inp.checked) continue;
+						parts.push(encodeFormPart(name) + "=" + encodeFormPart(inp.value));
+					case "file":
+						continue;
+					case _:
+						parts.push(encodeFormPart(name) + "=" + encodeFormPart(inp.value));
+				}
+			} else if (Std.isOfType(el, HTMLTextAreaElement)) {
+				var ta:HTMLTextAreaElement = cast el;
+				parts.push(encodeFormPart(name) + "=" + encodeFormPart(ta.value));
+			} else if (Std.isOfType(el, HTMLSelectElement)) {
+				var sel:HTMLSelectElement = cast el;
+				parts.push(encodeFormPart(name) + "=" + encodeFormPart(sel.value));
+			} else if (el.localName == "button") {
+				if (el != submitter) continue;
+				parts.push(encodeFormPart(name) + "=" + encodeFormPart(el.getAttribute("value") ?? ""));
+			}
+		}
+		return parts.join("&");
+	}
+
+	static function encodeFormPart(s:String):String
+		return StringTools.urlEncode(s).replace("%20", "+");
 
 	function fetchMediaAsync(doc:Null<Document>, url:String, done:Null<Bytes>->Void):Void {
 		var ps:Null<PageSlot> = null;

@@ -58,6 +58,10 @@ class FrameView extends ReplacedContent {
 
 	public function setDocument(d:Document):Void {
 		if (d == doc) {
+			// document.open() / document.write() / document.close() mutates the same Document in-place:
+			// rebuild cascade, UA shadow controls, and layout boxes immediately.
+			@:privateAccess child.view.recascade(child.view.cascade);
+			Mount.relayout(child);
 			repaint();
 			if (onWake != null) onWake();
 			return;
@@ -68,6 +72,25 @@ class FrameView extends ReplacedContent {
 		child = buildPage(d);
 		repaint();
 		if (onWake != null) onWake();
+	}
+
+	public function loadHtml(url:String, html:String):Void {
+		#if helder.eval
+		if (helder.js.dom.Iframes.documentOf(element) != null) {
+			helder.js.dom.Iframes.loadHtml(element, url, html);
+			return;
+		}
+		#end
+		var parsed = Dom.parse(html);
+		parsed.url = url;
+		setDocument(parsed);
+	}
+
+	public static function ofDocument(d:Document):Null<FrameView> {
+		for (fv in active) {
+			if (fv.doc == d) return fv;
+		}
+		return null;
 	}
 
 	public function dispose():Void {
@@ -219,10 +242,23 @@ class FrameView extends ReplacedContent {
 			if (rs.length > 0) {
 				var vx = x - parent.scrollX;
 				var vy = y - parent.scrollY;
-				return {x: vx - rs[0][0], y: vy - rs[0][1]};
+				var ox = rs[0][0], oy = rs[0][1];
+				var boxes = parent.view.boxesOf(element);
+				if (boxes.length > 0) {
+					var m = boxes[0].style.model();
+					var pl = helder.engine.ui.box.Len.Lens.resolve(m.padding[3], rs[0][2], 0);
+					var pt = helder.engine.ui.box.Len.Lens.resolve(m.padding[0], rs[0][2], 0);
+					ox += m.border[3] + pl;
+					oy += m.border[0] + pt;
+				}
+				return {x: vx - ox, y: vy - oy};
 			}
 		}
 		return {x: x - at[0], y: y - at[1]};
+	}
+
+	override public function focus(on:Bool) {
+		if (!on) child.document.moveFocus(null, false, true);
 	}
 
 	override public function press(x:Float, y:Float, extend:Bool):Bool {

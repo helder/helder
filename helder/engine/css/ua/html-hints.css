@@ -175,3 +175,7 @@ embed[align=bottom i], iframe[align=bottom i], img[align=bottom i],
 input[type=image i][align=bottom i], object[align=bottom i] {
   vertical-align: bottom;
 }
+
+iframe[frameborder="0"] {
+  border: 0;
+}

@@ -46,6 +46,11 @@ class Iframes {
 		return w == null || w.foreign ? null : w.document;
 	}
 
+	public static function loadHtml(el:Element, url:String, html:String):Void {
+		var w = windows.get(el);
+		if (w != null && !w.closed) show(w, url, html);
+	}
+
 	static inline var DEPTH = 16;
 
 	static final windows = new ObjectMap<Element, FrameWindow>();
