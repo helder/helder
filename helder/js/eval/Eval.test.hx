@@ -13,6 +13,10 @@ private function value(src:String):String {
 
 function tests() {
 	describe("Eval", () -> {
+		test("a with of more constants than operations have numbers", () -> {
+			var body = [for (i in 0...75) "q" + i + " = 1;"].join("");
+			equals(value("var m = {a: 1}; with (m) { for (var p in m) {" + body + "} } q74"), "1");
+		});
 		test("sources and their values", () -> {
 			var cases = [
 				["1+2", "3"],
@@ -36,6 +40,17 @@ function tests() {
 				["/a(b+)c/.exec('xabbc')[1]", "bb"],
 				["var o = {get x() { return 3 }, set x(v) { this.y = v }}; o.x = 4; o.x + o.y", "7"],
 				["{ let x = 1; { let x = 2 } x }", "1"],
+				// (a block's function is the function's variable too, unless a let has its name: Annex B.3.3)
+				["(function() { if (true) { function f() { return 1 } } return f() })()", "1"],
+				["(function() { { function f() { return 1 } } let f = 2; return f })()", "2"],
+				["try { throw 5 } catch (caught5) { eval('var caught5') } typeof caught5", "undefined"],
+				["<!-- a comment\n1\n--> another", "1"],
+				["(function f( a ) { /* b */ }).toString()", "function f( a ) { /* b */ }"],
+				["Number.isInteger('5')", "false"],
+				["'stra\u00dfe'.toUpperCase()", "STRASSE"],
+				["Math.sumPrecise([1e20, 0.1, -1e20])", "0.1"],
+				["Object.getPrototypeOf(function* () {}).constructor('a', 'yield a')(4).next().value", "4"],
+				["Array.from({length: 2, 0: 1, 1: 2}, x => x * 2).join()", "2,4"],
 				["x; let x = 1", "threw ReferenceError: Cannot access 'x' before initialization"],
 				["const c = 1; c = 2", "threw TypeError: Assignment to constant variable 'c'"],
 				["typeof nope + typeof undefined", "undefinedundefined"],

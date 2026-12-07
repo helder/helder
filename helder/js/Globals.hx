@@ -137,11 +137,11 @@ class Globals {
 			if (!same(hosted, undef())) return hosted;
 		}
 		var o:JsObject = v;
-		if (o.hasOwn("\x00@primitive")) {
-			var prim = o.getOwn("\x00@primitive");
+		if (o.hasOwn(Objects.PRIMITIVE)) {
+			var prim = o.getOwn(Objects.PRIMITIVE);
 			if (Std.isOfType(prim, Symbols.JsSymbol)) dataCloneError("Symbol object could not be cloned.");
 			var boxed = new JsObject(o.proto);
-			boxed.setOwn("\x00@primitive", prim, Attr.HIDDEN);
+			boxed.setOwn(Objects.PRIMITIVE, prim, Attr.HIDDEN);
 			if (Std.isOfType(prim, String)) {
 				var s:String = cast prim;
 				boxed.setOwn("length", s.length, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
@@ -290,6 +290,24 @@ class Globals {
 		return out.toString();
 	}
 
+	// (exact: each number a whole one of 2^-1074s, the least a double has, their sum rounded once)
+	static function sumPrecise(items:Dynamic):Float {
+		if (items == null || same(items, undef())) return error("TypeError", Seed.text(items) + " is not iterable");
+		var sum = BigInts.ofNumber(0), beyond = 0.0, zero = -0.0;
+		Steps.of(items).each(v -> {
+			if (!isNumber(v)) error("TypeError", "Math.sumPrecise: " + describe(v) + " is not a number");
+			var x:Float = v, size = Math.abs(x);
+			if (!Math.isFinite(x)) beyond += x;
+			else if (x == 0) zero += x;
+			else {
+				zero = 0.0;
+				var by = size >= 9007199254740992.0 ? 0 : size < 1e-15 ? 1074 : 102;
+				sum = BigInts.add(sum, BigInts.shift(BigInts.ofNumber(x * Math.pow(2, by == 1074 ? 537 : by) * (by == 1074 ? Math.pow(2, 537) : 1)), BigInts.ofNumber(1074 - by), true));
+			}
+		});
+		return beyond != 0 ? beyond : sum.mag.length == 0 ? zero : BigInts.toFloat(sum, 1074);
+	}
+
 	// Globals: functions, Math, console, Reflect, globalThis and the Test262 harness.
 	static function setupGlobals():Void {
 		globals.set("undefined", undef());
@@ -322,6 +340,7 @@ class Globals {
 		Named.only(["abs", "floor", "ceil", "trunc", "round", "sqrt", "cbrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "expm1", "log", "log1p", "log2", "log10", "sign", "fround", "f16round", "clz32", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh"], for (name in ["abs", "floor", "ceil", "trunc", "round", "sqrt", "cbrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "expm1", "log", "log1p", "log2", "log10", "sign", "fround", "f16round", "clz32", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh"])
 			fixed(math, name, 1, (_, a0:Dynamic, _, _) -> Numbers.math(name, Seed.numeric(a0), 0)));
 		Named.only(["pow", "atan2", "imul"], for (name in ["pow", "atan2", "imul"]) fixed(math, name, 2, (_, a0:Dynamic, a1:Dynamic, _) -> name == "imul" ? toInt32(a0) * toInt32(a1) : Numbers.math(name, Seed.numeric(a0), Seed.numeric(a1))));
+		Named.only("sumPrecise", fixed(math, "sumPrecise", 1, (_, a0:Dynamic, _, _) -> sumPrecise(a0)));
 		Named.only("random", fixed(math, "random", 0, (_, _, _, _) -> Math.random()));
 		Named.only(["min", "max", "hypot"], for (name in ["min", "max", "hypot"]) method(math, name, 2, (_, a, _) -> {
 			var values = [for (v in a) Seed.numeric(v)];
@@ -345,7 +364,7 @@ class Globals {
 		}));
 		// (frozen: compiled code calls Math's functions itself, so replacing
 		// one is a TypeError rather than a change the code would not see)
-		integrity(math, true);
+		if (freezeBuiltins) math.extensible = false;
 		var console = new JsObject(ObjectProto);
 		console.setOwn(Symbols.toStringTag, "console", Attr.HIDDEN | Attr.READONLY);
 		globals.set("console", console);

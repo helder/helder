@@ -68,9 +68,20 @@ class Seed {
 		return Std.string(v);
 	}
 
+	// (BigInts' part in the conversions and the operators, set when it is
+	// installed: a program without BigInts links none of them. The two-valued
+	// ones are called where either is a BigInt)
+	public static var bigIntProto:JsObject = null;
 	public static var bigIntCheck:Null<Dynamic->Bool> = null;
 	public static var bigIntEq:Null<(Dynamic, Dynamic) -> Bool> = null;
+	public static var bigIntLoose:(Dynamic, Dynamic) -> Bool = null;
+	public static var bigIntAdd:(Dynamic, Dynamic) -> Dynamic = null;
+	// (-1, 0, 1, or 2 where they have no order)
+	public static var bigIntOrder:(Dynamic, Dynamic) -> Int = null;
 	public static var bigIntTruth:Null<Dynamic->Bool> = null;
+	public static var bigIntNumber:Dynamic->Float = null;
+
+	public static inline function isBigInt(v:Dynamic):Bool return bigIntCheck != null && bigIntCheck(v);
 
 	public static function truth(v:Dynamic):Bool {
 		if (v == null || Lib.same(v, undefinedValue)) return false;
@@ -83,7 +94,7 @@ class Seed {
 			var s:String = v;
 			return s.length > 0;
 		}
-		if (bigIntCheck != null && bigIntCheck(v)) return bigIntTruth(v);
+		if (isBigInt(v)) return bigIntTruth(v);
 		return true;
 	}
 
@@ -95,7 +106,7 @@ class Seed {
 		if (Std.isOfType(v, String)) return "string";
 		if (Std.isOfType(v, Symbols.JsSymbol)) return "symbol";
 		if (Std.isOfType(v, JsFunction)) return "function";
-		if (bigIntCheck != null && bigIntCheck(v)) return "bigint";
+		if (isBigInt(v)) return "bigint";
 		return "object";
 	}
 
@@ -121,6 +132,7 @@ class Seed {
 		if (Lib.isObject(a)) return looseEq(Lib.toPrimitive(a, "default"), b);
 		if (Lib.isObject(b)) return looseEq(a, Lib.toPrimitive(b, "default"));
 		if (ta == "symbol" || tb == "symbol") return false;
+		if (ta == "bigint" || tb == "bigint") return bigIntLoose(a, b);
 		return numeric(a) == numeric(b);
 	}
 
@@ -132,6 +144,7 @@ class Seed {
 		if (Std.isOfType(v, String)) return numberFromString(v);
 		if (Std.isOfType(v, Symbols.JsSymbol)) return Lib.error("TypeError", "Cannot convert a Symbol value to a number");
 		if (Lib.isObject(v)) return numeric(Lib.toPrimitive(v, "number"));
+		if (isBigInt(v)) return Lib.error("TypeError", "Cannot convert a BigInt value to a number");
 		return v;
 	}
 
@@ -207,6 +220,11 @@ class Seed {
 		if (Lib.isObject(a)) a = Lib.toPrimitive(a, "default");
 		if (Lib.isObject(b)) b = Lib.toPrimitive(b, "default");
 		if (Std.isOfType(a, String) || Std.isOfType(b, String)) return text(a) + text(b);
+		if (isBigInt(a) || isBigInt(b)) {
+			// (a symbol refused as it is everywhere, before the mix)
+			if (Std.isOfType(a, Symbols.JsSymbol) || Std.isOfType(b, Symbols.JsSymbol)) return numeric(Std.isOfType(a, Symbols.JsSymbol) ? a : b);
+			return bigIntAdd(a, b);
+		}
 		return numeric(a) + numeric(b);
 	}
 
@@ -278,6 +296,8 @@ class Seed {
 	public static function libInstallProxy():Void Builtins.installProxy();
 
 	public static function libInstallReflect():Void Builtins.installReflect();
+
+	public static function libInstallWeakRefs():Void Builtins.installWeakRefs();
 
 	public static function libInstallWebGlobals():Void Builtins.installWebGlobals();
 
@@ -741,6 +761,7 @@ class Seed {
 		libInstallStructuredClone();
 		libInstallProxy();
 		libInstallReflect();
+		libInstallWeakRefs();
 		libInstallWebGlobals();
 		libInstallNavigator();
 		libInstallStorage();

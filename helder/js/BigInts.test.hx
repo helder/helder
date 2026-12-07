@@ -98,6 +98,19 @@ function tests() {
 			equals(js("try { eval('1e2n'); 'ok' } catch (e) { e instanceof SyntaxError }"), "true");
 		});
 
+		test("operators, at any size", () -> {
+			equals(js("typeof 1n"), "bigint");
+			equals(js("String(2n ** 100n - 1n)"), "1267650600228229401496703205375");
+			equals(js("String((2n ** 200n + 7n) / (2n ** 90n + 1n)) + ' ' + String((2n ** 200n + 7n) % (2n ** 90n + 1n))"), "1298074214633706907132624081256448 1048583");
+			equals(js("[-7n / 2n, -7n % 2n, -5n >> 1n, 5n << 70n, -1n & 255n, -6n | 1n, 6n ^ -3n, ~5n].join()"), "-3,-1,-3,5902958103587056517120,255,-5,-5,-6");
+			equals(js("let i = 5n; i++; i += 2n; [i--, i, -i].join()"), "8,7,-7");
+			equals(js("[1n < 2, 2n > '1', 1n == '1', 1n === 1, 9007199254740993n > 9007199254740992, 1n < NaN].join()"), "true,true,true,false,true,false");
+			equals(js("Number(2n ** 64n + 1n)"), "18446744073709552000");
+			equals(js("String(BigInt.asUintN(64, -1n)) + (2n ** 127n).toString(36)"), "184467440737095516157ksyyizzkutudzbv8aqztecjk");
+			for (bad in ["1n + 1", "+1n", "1n >>> 0n", "Math.abs(1n)"]) equals(js("try { " + bad + "; 'ok' } catch (e) { e.name }"), "TypeError");
+			equals(js("try { 1n / 0n } catch (e) { e.name }"), "RangeError");
+		});
+
 		test("BigInt64Array, BigUint64Array, and DataView BigInt64 methods", () -> {
 			Seed.libInit();
 			Seed.libInstallTypedArrays();

@@ -24,6 +24,15 @@ class Symbols {
 	public static var hasInstance(get, never):String;
 	public static var toPrimitive(get, never):String;
 	public static var toStringTag(get, never):String;
+	public static var species(get, never):String;
+	public static var isConcatSpreadable(get, never):String;
+	public static var unscopables(get, never):String;
+	public static var match(get, never):String;
+	public static var matchAll(get, never):String;
+	public static var replace(get, never):String;
+	public static var search(get, never):String;
+	public static var split(get, never):String;
+	public static var dispose(get, never):String;
 	static inline function get_iterator() return "\x00@@iterator";
 
 	static inline function get_asyncIterator() return "\x00@@asyncIterator";
@@ -33,6 +42,29 @@ class Symbols {
 	static inline function get_toPrimitive() return "\x00@@toPrimitive";
 
 	static inline function get_toStringTag() return "\x00@@toStringTag";
+
+	static inline function get_species() return "\x00@@species";
+
+	static inline function get_isConcatSpreadable() return "\x00@@isConcatSpreadable";
+
+	static inline function get_unscopables() return "\x00@@unscopables";
+
+	static inline function get_match() return "\x00@@match";
+
+	static inline function get_matchAll() return "\x00@@matchAll";
+
+	static inline function get_replace() return "\x00@@replace";
+
+	static inline function get_search() return "\x00@@search";
+
+	static inline function get_split() return "\x00@@split";
+
+	static inline function get_dispose() return "\x00@@dispose";
+
+	public static function registered(s:JsSymbol):Bool {
+		for (v in registry) if (v == s) return true;
+		return false;
+	}
 
 	public static function isSymbolKey(k:String):Bool return k.length > 1 && k.charCodeAt(0) == 0 && k.charCodeAt(1) == 64;
 

@@ -26,7 +26,7 @@ class Strings {
 	static function setupString():Void {
 		var p = StringProto;
 		constant(p, "length", 0);
-		p.setOwn("\x00@primitive", "", Attr.HIDDEN);
+		p.setOwn(Objects.PRIMITIVE, "", Attr.HIDDEN);
 		var c = constructor("String", 1, p, (_, a, nt) -> {
 			var v = a.length == 0 ? "" : Std.isOfType(a[0], Symbols.JsSymbol) && same(nt, undef()) ? Symbols.text(a[0]) : Seed.text(isObject(a[0]) ? toPrimitive(a[0], "string") : a[0]);
 			if (same(nt, undef())) return (v : Dynamic);
@@ -112,22 +112,23 @@ class Strings {
 			var needle = needle(a0, "startsWith");
 			return s.substr(from(s, a1), needle.length) == needle;}));
 		Named.only("lastIndexOf", m3("lastIndexOf", 1, (s, a0:Dynamic, a1:Dynamic, _) -> {
-			var n = s.length, num = Seed.numeric(a1);
+			var n = s.length, needle = Seed.text(a0), num = Seed.numeric(a1);
 			var pos = Math.isNaN(num) ? n : Std.int(Math.max(0, Math.min(toIntegerOrInfinity(num), n)));
-			return s.lastIndexOf(Seed.text(a0), Std.int(pos));}));
+			return s.lastIndexOf(needle, Std.int(pos));}));
 		Named.only("endsWith", m3("endsWith", 1, (s, a0:Dynamic, a1:Dynamic, _) -> {
 			var needle = needle(a0, "endsWith"), second = a1;
 			var end = same(second, undef()) ? s.length : from(s, second);
 			return end >= needle.length && s.substr(end - needle.length, needle.length) == needle;}));
-		Named.only("toLowerCase", m3("toLowerCase", 0, (s, _, _, _) -> s.toLowerCase()));
-		Named.only("toUpperCase", m3("toUpperCase", 0, (s, _, _, _) -> s.toUpperCase()));
-		Named.only("toLocaleLowerCase", m3("toLocaleLowerCase", 0, (s, _, _, _) -> s.toLowerCase()));
-		Named.only("toLocaleUpperCase", m3("toLocaleUpperCase", 0, (s, _, _, _) -> s.toUpperCase()));
+		Named.only("toLowerCase", m3("toLowerCase", 0, (s, _, _, _) -> Cases.lower(s)));
+		Named.only("toUpperCase", m3("toUpperCase", 0, (s, _, _, _) -> Cases.upper(s)));
+		Named.only("toLocaleLowerCase", m3("toLocaleLowerCase", 0, (s, _, _, _) -> Cases.lower(s)));
+		Named.only("toLocaleUpperCase", m3("toLocaleUpperCase", 0, (s, _, _, _) -> Cases.upper(s)));
 		Named.only("trim", m3("trim", 0, (s, _, _, _) -> trim(s, true, true)));
-		Named.only("trimStart", m3("trimStart", 0, (s, _, _, _) -> trim(s, true, false)));
-		Named.only("trimEnd", m3("trimEnd", 0, (s, _, _, _) -> trim(s, false, true)));
-		Named.only("trimLeft", m3("trimLeft", 0, (s, _, _, _) -> trim(s, true, false)));
-		Named.only("trimRight", m3("trimRight", 0, (s, _, _, _) -> trim(s, false, true)));
+		Named.only(["trimStart", "trimLeft"], m3("trimStart", 0, (s, _, _, _) -> trim(s, true, false)));
+		Named.only(["trimEnd", "trimRight"], m3("trimEnd", 0, (s, _, _, _) -> trim(s, false, true)));
+		Named.only("trimLeft", p.setOwn("trimLeft", p.getOwn("trimStart"), Attr.HIDDEN));
+		Named.only("trimRight", p.setOwn("trimRight", p.getOwn("trimEnd"), Attr.HIDDEN));
+		Named.only(["anchor", "big", "blink", "bold", "fixed", "fontcolor", "fontsize", "italics", "link", "small", "strike", "sub", "sup"], html());
 		Named.only("repeat", m3("repeat", 1, (s, a0:Dynamic, _, _) -> {
 			var first = a0;
 			var count = toIntegerOrInfinity(first);
@@ -144,9 +145,9 @@ class Strings {
 			return b.toString();}));
 		Named.only("padStart", m3("padStart", 1, (s, a0:Dynamic, a1:Dynamic, _) -> pad(s, a0, a1, true)));
 		Named.only("padEnd", m3("padEnd", 1, (s, a0:Dynamic, a1:Dynamic, _) -> pad(s, a0, a1, false)));
-		Named.only("split", m3("split", 2, (s, a0:Dynamic, a1:Dynamic, _) -> split(s, a0, a1)));
-		Named.only("replace", m3("replace", 2, (s, a0:Dynamic, a1:Dynamic, _) -> replace(s, a0, a1, false)));
-		Named.only("replaceAll", m3("replaceAll", 2, (s, a0:Dynamic, a1:Dynamic, _) -> replace(s, a0, a1, true)));
+		Named.only("split", pattern("split", Symbols.split, 2, split));
+		Named.only("replace", pattern("replace", Symbols.replace, 2, (s, a0, a1) -> replace(s, a0, a1, false)));
+		Named.only("replaceAll", pattern("replaceAll", Symbols.replace, 2, (s, a0, a1) -> replace(s, a0, a1, true)));
 		Named.only("localeCompare", m3("localeCompare", 1, (s, a0:Dynamic, _, _) -> collate(s, Seed.text(a0))));
 		Named.only("normalize", m3("normalize", 0, (s, a0:Dynamic, _, _) -> {
 			var first = a0;
@@ -155,19 +156,29 @@ class Strings {
 			return normalizeString(s, form);}));
 		Named.only("isWellFormed", m3("isWellFormed", 0, (s, _, _, _) -> wellFormed(s, true)));
 		Named.only("toWellFormed", m3("toWellFormed", 0, (s, _, _, _) -> wellFormed(s, false)));
-		Named.only("search", m3("search", 1, (s, a0:Dynamic, _, _) -> matcher(s, a0, "search")));
-		Named.only("match", m3("match", 1, (s, a0:Dynamic, _, _) -> matcher(s, a0, "match")));
-		Named.only("matchAll", m3("matchAll", 1, (s, a0:Dynamic, _, _) -> matcher(s, a0, "matchAll")));
+		Named.only("search", pattern("search", Symbols.search, 1, byRegExp(Symbols.search, "")));
+		Named.only("match", pattern("match", Symbols.match, 1, byRegExp(Symbols.match, "")));
+		Named.only("matchAll", pattern("matchAll", Symbols.matchAll, 1, byRegExp(Symbols.matchAll, "g")));
 		// (read-only: compiled code calls it itself on a string, Seed.stringCharCodeAt)
-		p.setOwn("charCodeAt", p.getOwn("charCodeAt"), Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
+		if (freezeBuiltins) p.setOwn("charCodeAt", p.getOwn("charCodeAt"), Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 		fixed(p, Symbols.iterator, 0, (t, _, _, _) -> new JsIterator(StringIteratorProto, thisString(t), "values"));
 	}
+
+	// (Annex B's: the text in a tag, its attribute's value quoted)
+	static function html():Void
+		for (x in [["anchor", "a", "name"], ["big", "big"], ["blink", "blink"], ["bold", "b"], ["fixed", "tt"], ["fontcolor", "font", "color"], ["fontsize", "font", "size"],
+			["italics", "i"], ["link", "a", "href"], ["small", "small"], ["strike", "strike"], ["sub", "sub"], ["sup", "sup"]])
+			fixed(StringProto, x[0], x.length - 2, (t, a0:Dynamic, _, _) -> {
+				var s = thisString(t), open = "<" + x[1];
+				if (x.length > 2) open += " " + x[2] + "=\"" + StringTools.replace(Seed.text(a0), "\"", "&quot;") + "\"";
+				return open + ">" + s + "</" + x[1] + ">";
+			});
 
 	// (a search's start: an integer from 0 to the length)
 	static function from(s:String, v:Dynamic):Int return Std.int(Math.max(0, Math.min(toIntegerOrInfinity(v), s.length)));
 
 	static function needle(v:Dynamic, name:String):String {
-		if (Regex.isRegExp(v)) error("TypeError", "First argument to String.prototype." + name + " must not be a regular expression");
+		if (Regex.regExpLike(v)) error("TypeError", "First argument to String.prototype." + name + " must not be a regular expression");
 		return Seed.text(v);
 	}
 
@@ -216,15 +227,10 @@ class Strings {
 
 	static function split(s:String, first:Dynamic, second:Dynamic):Dynamic {
 		var n = s.length;
-		if (first != null && !Lib.same(first, undef())) {
-			var splitter = getKey(first, "\x00@@split", first);
-			if (!same(splitter, undef()) && splitter != null) return call(splitter, first, [s, second]);
-		}
-		var limit = Lib.same(second, undef()) ? 4294967295.0 : toUint32(second);
+		var limit = Lib.same(second, undef()) ? 4294967295.0 : toUint32(second), delimiter = Seed.text(first);
 		var out:Array<Dynamic> = [];
 		if (limit == 0) return array(out);
 		if (Lib.same(first, undef())) return array([s]);
-		var delimiter = Seed.text(first);
 		if (delimiter == "") {
 			var i = 0;
 			while (i < n && out.length < limit) out.push(s.charAt(i++));
@@ -245,12 +251,6 @@ class Strings {
 
 	static function replace(s:String, first:Dynamic, second:Dynamic, all:Bool):Dynamic {
 		var n = s.length;
-		if (!all && Regex.pristine(first)) return Regex.replace(first, s, second);
-		if (first != null && !Lib.same(first, undef())) {
-			if (all && Regex.isRegExp(first) && Seed.text(get(first, "flags")).indexOf("g") < 0) error("TypeError", "replaceAll must be called with a global RegExp");
-			var replacer = getKey(first, "\x00@@replace", first);
-			if (!same(replacer, undef()) && replacer != null) return call(replacer, first, [s, second]);
-		}
 		var search = Seed.text(first);
 		var functional = isCallable(second);
 		var replacement = functional ? "" : Seed.text(second);
@@ -273,16 +273,28 @@ class Strings {
 		return b.toString();
 	}
 
-	static function matcher(s:String, first:Dynamic, name:String):Dynamic {
-		var symbol = name == "search" ? "\x00@@search" : name == "match" ? "\x00@@match" : "\x00@@matchAll";
-		if (first != null && !same(first, undef())) {
-			if (name == "matchAll" && Regex.isRegExp(first) && Seed.text(get(first, "flags")).indexOf("g") < 0) error("TypeError", "String.prototype.matchAll called with a non-global RegExp argument");
-			var m = getKey(first, symbol, first);
-			if (!same(m, undef()) && m != null) return call(m, first, [s]);
-		}
-		var re = createRegExp(same(first, undef()) ? "" : Seed.text(first), name == "matchAll" ? "g" : "");
-		return call(get(re, symbol), re, [s]);
-	}
+	// (a method that takes a pattern: an object's own way by its symbol, given
+	// the receiver as it is; else otherwise's, the receiver and it as text)
+	static function pattern(name:String, symbol:String, arity:Int, otherwise:(String, Dynamic, Dynamic) -> Dynamic):Void
+		fixed(StringProto, name, arity, (t, a0:Dynamic, a1:Dynamic, _) -> {
+			if (t == null || same(t, undef())) error("TypeError", "String.prototype." + name + " called on null or undefined");
+			if (isObject(a0)) {
+				if ((name == "matchAll" || name == "replaceAll") && Regex.regExpLike(a0)) {
+					var flags = get(a0, "flags");
+					if (flags == null || same(flags, undef()) || Seed.text(flags).indexOf("g") < 0) error("TypeError", "String.prototype." + name + " called with a non-global RegExp argument");
+				}
+				if (name == "replace" && Std.isOfType(t, String) && Regex.pristine(a0) && Regex.replaces()) return Regex.replace(a0, t, a1);
+				var f = methodOf(a0, symbol);
+				if (!same(f, undef())) return arity == 1 ? call1(f, a0, t) : call2(f, a0, t, a1);
+			}
+			return otherwise(thisString(t), a0, a1);
+		});
+
+	static function byRegExp(symbol:String, flags:String):(String, Dynamic, Dynamic) -> Dynamic
+		return (s, first, _) -> {
+			var re = createRegExp(same(first, undef()) ? "" : Seed.text(first), flags);
+			return call1(getKey(re, symbol, re), re, s);
+		};
 
 	// localeCompare: an approximation of ICU's root collation in three levels:
 	// base characters (punctuation, then digits, then letters with Latin

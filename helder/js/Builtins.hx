@@ -147,6 +147,7 @@ class Builtins {
 
 	public static function unfreeze():Void {
 		freezeBuiltins = false;
+		if (globals != null) (globals.get("Math") : JsObject).extensible = true;
 		function members(o:JsObject) {
 			var names = o.ownNames();
 			if (names != null) for (k in names.copy()) {
@@ -175,7 +176,8 @@ class Builtins {
 			var names = o.ownNames();
 			if (names != null) for (k in names.copy()) {
 				var a = o.attr(k);
-				if (a & Attr.FROZEN == 0) o.setOwn(k, o.getOwn(k), a | Attr.FROZEN | Attr.LOCKED);
+				// (one locked already cannot change: unfreeze leaves it)
+				if (a & (Attr.FROZEN | Attr.LOCKED) == 0) o.setOwn(k, o.getOwn(k), a | Attr.FROZEN | Attr.LOCKED);
 			}
 		}
 		for (name in frozen) {
@@ -217,7 +219,7 @@ class Builtins {
 	// (\p{...}'s tables: a program whose patterns name a property)
 	public static function installRegExpProperties() if (once("RegExp properties")) {
 		installRegExp();
-		Regex.properties = UnicodeProperties.lookup;
+		RegexParser.properties = UnicodeProperties.lookup;
 	}
 
 	public static function installDate() if (once("Date")) {
@@ -287,6 +289,11 @@ class Builtins {
 	public static function installReflect() if (once("Reflect")) {
 		Globals.setupReflect();
 		freeze();
+		publish();
+	}
+
+	public static function installWeakRefs() if (once("weak refs")) {
+		Weaks.setup();
 		publish();
 	}
 
@@ -552,6 +559,7 @@ class Builtins {
 		installStructuredClone();
 		installProxy();
 		installReflect();
+		installWeakRefs();
 		installWebGlobals();
 		installNavigator();
 		installStorage();
@@ -584,13 +592,18 @@ class Builtins {
 	public static var named:Null<String->Dynamic> = null;
 
 	// Function
+	public static var thrower:JsFunction;
+	// (a function's source, where it was interpreted: helder.js.eval's)
+	public static var sourceOf:JsFunction->Null<String> = null;
+
 	static function setupFunction():Void {
 		var p = FunctionProto;
-		var poison = native("", 0, (_, _, _) -> error("TypeError", "Restricted function property"));
-		poison.setOwn("name", "", Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
-		poison.setOwn("length", 0, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
-		poison.extensible = false;
-		for (name in ["caller", "arguments"]) p.setOwn(name, new Accessor(poison, poison), Attr.HIDDEN);
+		// (%ThrowTypeError%, one function: a strict arguments' callee too)
+		thrower = native("", 0, (_, _, _) -> error("TypeError", "'caller', 'callee' and 'arguments' may not be accessed on strict functions or their arguments"));
+		thrower.setOwn("length", 0, Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
+		thrower.setOwn("name", "", Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
+		thrower.extensible = false;
+		for (name in ["caller", "arguments"]) p.setOwn(name, new Accessor(thrower, thrower), Attr.HIDDEN);
 		Named.only("call", method(p, "call", 1, (t, a, _) -> call(t, arg(a, 0), a.slice(1))));
 		Named.only("apply", fixed(p, "apply", 2, (t, a0:Dynamic, a1:Dynamic, _) -> call(t, a0, a1 == null || a1 == undef() ? [] : arrayLikeList(a1))));
 		Named.only("bind", method(p, "bind", 1, (t, a, _) -> {
@@ -598,25 +611,25 @@ class Builtins {
 			var self = arg(a, 0);
 			var bound = a.slice(1);
 			var f:JsFunction = null;
-			f = native("bound " + target.name, Std.int(Math.max(0, (target.rest ? target.arity - 1 : target.arity) - bound.length)), (_, more, nt) -> nt == undef() ? call(target, self, bound.concat(more)) : construct(target, bound.concat(more), nt == f ? target : nt), isConstructor(target));
+			var length = 0.0;
+			if (hasOwnKey(target, "length")) {
+				var n = getNamed(target, "length");
+				if (isNumber(n)) length = Math.max(0, toIntegerOrInfinity(n) - bound.length);
+			}
+			var name = getNamed(target, "name");
+			f = native("bound " + (Std.isOfType(name, String) ? name : ""), length < 1e9 ? Std.int(length) : 0, (_, more, nt) -> nt == undef() ? call(target, self, bound.concat(more)) : construct(target, bound.concat(more), nt == f ? target : nt), isConstructor(target));
+			if (length >= 1e9) f.setOwn("length", length, Attr.HIDDEN | Attr.READONLY);
+			f.proto = prototypeOf(target);
 			f.setOwn(boundTarget, target, Attr.HIDDEN);
 			return f;
 		}));
 		fixed(p, "toString", 0, (t, _, _, _) -> {
 			if (!Std.isOfType(t, JsFunction)) error("TypeError", "Function.prototype.toString requires that 'this' be a Function");
 			var f:JsFunction = cast t;
-			return (f.kind >= JsFunction.BASE ? "class " + f.name + " { }" : "function " + f.name + "() { [native code] }");});
+			return (sourceOf == null ? null : sourceOf(f)) ?? (f.kind >= JsFunction.BASE && f.native == null ? "class " + f.name + " { }" : "function " + f.name + "() { [native code] }");});
 		fixed(p, Symbols.hasInstance, 1, (t, a0:Dynamic, _, _) -> {
-			if (!Std.isOfType(t, JsFunction)) return false;
-			var p = get(t, "prototype");
-			var v = a0;
-			if (!isObject(v) || !isObject(p)) return false;
-			var o = prototypeOf(v);
-			while (o != null) {
-				if (o == p) return true;
-				o = prototypeOf(o);
-			}
-			return false;});
+			return Std.isOfType(t, JsFunction) && ordinaryInstance(a0, t);});
+		p.setOwn(Symbols.hasInstance, p.getOwn(Symbols.hasInstance), Attr.HIDDEN | Attr.READONLY | Attr.LOCKED);
 		// (`Function("return this")`, how libraries find the global object, lodash's: a
 		// sloppy function's `this` is globalThis; any other code is no string to compile)
 		var c = constructor("Function", 1, p, (_, a, _) -> a.length == 1 && Std.isOfType(a[0], String) && StringTools.trim(a[0]) == "return this"
@@ -626,9 +639,10 @@ class Builtins {
 	// Number, Boolean, Symbol
 	static function setupNumber():Void {
 		var p = NumberProto;
-		p.setOwn("\x00@primitive", 0.0, Attr.HIDDEN);
+		p.setOwn(Objects.PRIMITIVE, 0.0, Attr.HIDDEN);
 		var c = constructor("Number", 1, p, (_, a, nt) -> {
-			var v:Float = a.length == 0 ? 0 : Seed.numeric(isObject(a[0]) ? toPrimitive(a[0], "number") : a[0]);
+			var given:Dynamic = a.length == 0 ? 0 : toPrimitive(a[0], "number");
+			var v = Seed.isBigInt(given) ? Seed.bigIntNumber(given) : Seed.numeric(given);
 			if (nt == undef()) return (v : Dynamic);
 			var o = wrap(v);
 			o.proto = protoFrom(nt, NumberProto);
@@ -636,10 +650,10 @@ class Builtins {
 		Named.only("isNaN", fixed(c, "isNaN", 1, (_, a0:Dynamic, _, _) -> isNumber(a0) && Math.isNaN(a0)));
 		Named.only("isFinite", fixed(c, "isFinite", 1, (_, a0:Dynamic, _, _) -> isNumber(a0) && Math.isFinite(a0)));
 		Named.only("isInteger", fixed(c, "isInteger", 1, (_, a0:Dynamic, _, _) -> {
-			var v = a0;
+			var v:Dynamic = a0;
 			return isNumber(v) && Math.isFinite(v) && Math.ffloor(v) == v;}));
 		Named.only("isSafeInteger", fixed(c, "isSafeInteger", 1, (_, a0:Dynamic, _, _) -> {
-			var v = a0;
+			var v:Dynamic = a0;
 			return isNumber(v) && Math.isFinite(v) && Math.ffloor(v) == v && Math.abs(v) <= 9007199254740991.0;}));
 		constant(c, "NaN", Math.NaN);
 		constant(c, "POSITIVE_INFINITY", Math.POSITIVE_INFINITY);
@@ -654,7 +668,7 @@ class Builtins {
 
 	static function setupBoolean():Void {
 		var p = BooleanProto;
-		p.setOwn("\x00@primitive", false, Attr.HIDDEN);
+		p.setOwn(Objects.PRIMITIVE, false, Attr.HIDDEN);
 		constructor("Boolean", 1, p, (_, a, nt) -> {
 			var v = Seed.truth(arg(a, 0));
 			if (nt == undef()) return (v : Dynamic);
@@ -682,6 +696,7 @@ class Builtins {
 		getter(p, "description", t -> (primitive(t, "symbol") : Symbols.JsSymbol).description);
 		p.setOwn(Symbols.toStringTag, "Symbol", Attr.HIDDEN | Attr.READONLY);
 		fixed(p, Symbols.toPrimitive, 1, (t, _, _, _) -> primitive(t, "symbol"));
+		p.setOwn(Symbols.toPrimitive, p.getOwn(Symbols.toPrimitive), Attr.HIDDEN | Attr.READONLY);
 	}
 
 	// Errors
@@ -693,10 +708,6 @@ class Builtins {
 
 	static function setupErrors():Void {
 		var base:JsFunction = null;
-		// (each error's own stack, written when first read: Frames)
-		var stack = new Accessor(native("stack", 0, (t, _, _) -> stackText(t)), native("stack", 1, (t, v, _) -> {
-			(t : JsObject).setOwn("stack", arg(v, 0), Attr.HIDDEN);
-			return undef();}));
 		for (name in ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "EvalError", "AggregateError", "Test262Error"]) {
 			var p = name == "Error" ? ErrorProto : new JsObject(ErrorProto);
 			p.setOwn("name", name, Attr.HIDDEN);
@@ -714,11 +725,20 @@ class Builtins {
 				var options = arg(a, aggregate ? 2 : 1);
 				if (isObject(options) && has(options, "cause")) o.setOwn("cause", get(options, "cause"), Attr.HIDDEN);
 				if (aggregate) o.setOwn("errors", array(toList(arg(a, 0))), Attr.HIDDEN);
-				o.setOwn("stack", stack, Attr.HIDDEN);
 				return o;
 			});
 			if (name == "Error") {
 				base = c;
+				// (the stack written when first read: Frames)
+				p.setOwn("stack", new Accessor(native("get stack", 0, (t, _, _) -> isObject(t) ? stackText(t) : error("TypeError", "Error.prototype.stack getter called on non-object")),
+					native("set stack", 1, (t, v, _) -> {
+						if (!isObject(t)) error("TypeError", "Error.prototype.stack setter called on non-object");
+						if (!Std.isOfType(arg(v, 0), String)) error("TypeError", "Error.prototype.stack must be a string");
+						if (t == p) error("TypeError", "Cannot assign to Error.prototype's stack");
+						if (hasOwnKey(t, "stack")) put(t, "stack", v[0]);
+						else Objects.createDataProperty(t, "stack", v[0]);
+						return undef();
+					})), Attr.HIDDEN);
 				Named.only("isError", fixed(c, "isError", 1, (_, a0:Dynamic, _, _) -> Std.isOfType(a0, JsError)));
 				c.setOwn("stackTraceLimit", (Frames.MAX : Float), 0);
 				// (constructorOpt, the frames above a function left out, is not: the stack is from here)
@@ -750,7 +770,7 @@ class Builtins {
 
 	// (Error.stackTraceLimit, when the stack is written)
 	static function stackTraceLimit():Int {
-		var v = get(errors.get("Error"), "stackTraceLimit");
+		var v:Dynamic = get(errors.get("Error"), "stackTraceLimit");
 		return Std.isOfType(v, Float) && v > 0 ? (v > 1000 ? 1000 : Std.int(v)) : 0;
 	}
 
@@ -774,12 +794,17 @@ class Builtins {
 	}
 
 	// Iterators
+	// (their own next methods: Steps)
+	public static final stepping:Array<Dynamic> = [];
+
 	static function setupIterators():Void {
 		fixed(IteratorProto, Symbols.iterator, 0, (t, _, _, _) -> t);
-		for (p in [ArrayIteratorProto, MapIteratorProto, SetIteratorProto, StringIteratorProto])
+		for (p in [ArrayIteratorProto, MapIteratorProto, SetIteratorProto, StringIteratorProto]) {
 			Named.only("next", fixed(p, "next", 0, (t, _, _, _) -> {
-				if (!Std.isOfType(t, JsIterator)) error("TypeError", "next method called on incompatible receiver " + Seed.text(t));
+				if (!Std.isOfType(t, JsIterator)) error("TypeError", "next method called on incompatible receiver " + describe(t));
 				return iteratorNext(t);}));
+			stepping.push(p.getOwn("next"));
+		}
 		ArrayIteratorProto.setOwn(Symbols.toStringTag, "Array Iterator", Attr.HIDDEN | Attr.READONLY);
 		MapIteratorProto.setOwn(Symbols.toStringTag, "Map Iterator", Attr.HIDDEN | Attr.READONLY);
 		SetIteratorProto.setOwn(Symbols.toStringTag, "Set Iterator", Attr.HIDDEN | Attr.READONLY);
@@ -821,7 +846,7 @@ class Builtins {
 			}
 			return s.charAt(i);
 		}
-		if (it.index >= lengthOf(target)) return finished;
+		if (it.index >= (isObject(target) && (target : JsObject).form == Form.TYPED ? TypedArrays.elementCount(target) : lengthOf(target))) return finished;
 		var i = it.index++;
 		return it.kind == "keys" ? i : it.kind == "entries" ? array([i, get(target, i)]) : get(target, i);
 	}

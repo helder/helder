@@ -4,7 +4,6 @@ import helder.js.Values;
 import helder.js.Lib.*;
 
 private typedef SetRecord = {object:Dynamic, size:Float, has:Dynamic, keys:Dynamic};
-private typedef Cursor = {object:Dynamic, next:Dynamic};
 
 // Set algebra uses the set-like protocol, rather than requiring another Set.
 
@@ -43,24 +42,7 @@ class Sets {
 		return {object: o, size: n, has: has, keys: keys};
 	}
 
-	static function cursor(r:SetRecord):Cursor {
-		var it = call(r.keys, r.object, []);
-		if (!isObject(it)) return error("TypeError", "Set-like keys must return an iterator object");
-		return {object: it, next: get(it, "next")};
-	}
-
-	static function step(c:Cursor):Dynamic {
-		var result = call(c.next, c.object, []);
-		if (!isObject(result)) return error("TypeError", "Iterator result must be an object");
-		return Seed.truth(get(result, "done")) ? finished : get(result, "value");
-	}
-
-	static function close(c:Cursor):Void {
-		var fn = get(c.object, "return");
-		if (fn == null || fn == undef()) return;
-		var result = call(fn, c.object, []);
-		if (!isObject(result)) error("TypeError", "Iterator return must return an object");
-	}
+	static function cursor(r:SetRecord):Steps return Steps.direct(call(r.keys, r.object, []));
 
 	static function run(name:String, t:Dynamic, other:Dynamic):Dynamic {
 		var m = Collections.thisMap(t, true, name), r = record(other);
@@ -74,7 +56,7 @@ class Sets {
 			else {
 				var it = cursor(r);
 				while (true) {
-					var v = step(it);
+					var v = it.value();
 					if (v == finished) break;
 					Collections.mapDelete(out, v);
 				}
@@ -97,7 +79,7 @@ class Sets {
 		// Calling keys() can mutate the receiver; copy only after it returns.
 		var out = name == "union" || name == "symmetricDifference" ? copy(m) : new JsMap(Builtins.SetProto, true);
 		while (true) {
-			var value = step(it);
+			var value = it.value();
 			if (value == finished) break;
 			var has = contains(m, value);
 			switch (name) {
@@ -106,12 +88,12 @@ class Sets {
 				case "symmetricDifference": if (has) Collections.mapDelete(out, value); else if (!contains(out, value)) add(out, value);
 				case "isSupersetOf":
 					if (!has) {
-						close(it);
+						it.close();
 						return false;
 					}
 				case "isDisjointFrom":
 					if (has) {
-						close(it);
+						it.close();
 						return false;
 					}
 			}

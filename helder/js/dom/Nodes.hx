@@ -1329,10 +1329,10 @@ class Nodes {
 	}
 
 	static function addUnscopables(p:JsObject, names:Array<String>) {
-		var u:JsObject = p.getOwn("\x00@@unscopables");
+		var u:JsObject = p.getOwn(Symbols.unscopables);
 		if (u == null) {
 			u = new JsObject(null);
-			p.setOwn("\x00@@unscopables", u, Attr.HIDDEN | Attr.READONLY);
+			p.setOwn(Symbols.unscopables, u, Attr.HIDDEN | Attr.READONLY);
 		}
 		for (name in names) u.setOwn(name, true);
 	}

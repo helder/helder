@@ -56,6 +56,7 @@ class Groups {
 		{name: "structuredclone", installer: "StructuredClone", names: ["structuredClone"]},
 		{name: "proxy", installer: "Proxy", names: ["Proxy"]},
 		{name: "reflect", installer: "Reflect", names: ["Reflect"]},
+		{name: "weakrefs", installer: "WeakRefs", names: ["WeakRef", "FinalizationRegistry"]},
 		// (the WHATWG URL and URLPattern Standards: URL, URLSearchParams, URLPattern: helder.core.url)
 		{name: "url", installer: "WebUrl", names: ["URL", "URLSearchParams", "URLPattern"]},
 		{name: "web", installer: "WebGlobals", names: ["TextEncoder", "TextDecoder", "crypto", "performance", "atob", "btoa", "PerformanceEntry",

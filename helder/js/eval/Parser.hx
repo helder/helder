@@ -74,11 +74,18 @@ class Parser extends Emitter {
 	public static inline var STRICT_EVAL = 2;
 	public static inline var MODULE = 3;
 
+	// (from this many characters on, a script's inner function bodies are
+	// skipped until called, their early errors thrown then: a smaller source
+	// is parsed whole, its errors all found before it runs)
+	public static var lazyFrom = 16384;
+
 	var allowLazy = false;
 	var lazyInModule = false;
 	var classDepth = 0;
 	var skipSeen:Map<String, Int> = null;
 	var skipGen = 0;
+
+	override function htmlComments():Bool return fd == null || !inModule();
 
 	override function inModule():Bool return lazyInModule || super.inModule();
 
@@ -143,7 +150,7 @@ class Parser extends Emitter {
 	}
 
 	function parseProgram(kind:Int, scope:EvalScope):FunctionDef {
-		allowLazy = (kind == SCRIPT || kind == MODULE);
+		allowLazy = (kind == SCRIPT || kind == MODULE) && src.length >= lazyFrom;
 		var f = fd = new FunctionDef(null, true, false);
 		f.funcName = kind == MODULE ? "<module>" : "<eval>";
 		f.strict = kind == STRICT_EVAL || kind == MODULE || scope != null && scope.strict;
@@ -791,7 +798,7 @@ class Parser extends Emitter {
 				name = str;
 				nextToken();
 			} else if (tok == Tok.NUMBER) {
-				name = Seed.numberText(num);
+				name = big == null ? Seed.numberText(num) : BigInts.parse(big).toString();
 				nextToken();
 			} else if (tok == 91) {
 				nextToken();
@@ -952,7 +959,11 @@ class Parser extends Emitter {
 		var calleeAt = tokPos, exprAt = tokPos;
 		switch tok {
 			case Tok.NUMBER:
-				pushNumber(num);
+				if (big == null) pushNumber(num);
+				else {
+					emitOp(Op.push_const);
+					emitInt(fd.consts.push(BigInts.parse(big)) - 1);
+				}
 				nextToken();
 			case Tok.TEMPLATE:
 				template(false);
@@ -2008,9 +2019,9 @@ class Parser extends Emitter {
 		}
 		if (tok == Tok.CATCH) {
 			nextToken();
-			// (the catch's variable)
-			pushScope();
+			// (the catch's variable: its scope entered from the throw, its cell made there)
 			emitLabel(labelCatch);
+			pushScope();
 			if (tok == 123) emitOp(Op.drop);
 			else {
 				expect(40);
@@ -2130,7 +2141,7 @@ class Parser extends Emitter {
 	// to its end, as a constant of the function around it, and what that
 	// one does with it: a value on the stack, or a variable's.
 	function functionDecl(funcType:Int, funcKind:Int, funcName:String, start:Int) {
-		var outer = fd, createFuncVar = false, lexicalFuncIdx = -1;
+		var outer = fd, lexicalFuncIdx = -1;
 		if (funcType == FuncType.STATEMENT || funcType == FuncType.VAR || funcType == FuncType.EXPR) {
 			if (funcKind == FuncKind.NORMAL && isPseudo("async") && peekToken(true) != TOK_LF) {
 				nextToken();
@@ -2348,6 +2359,7 @@ class Parser extends Emitter {
 			}
 		} else if (funcType == FuncType.VAR && lexicalFuncIdx != Emitter.GLOBAL) {
 			fd.vars[lexicalFuncIdx].funcPoolIdx = idx;
+			if (!fd.strict && funcKind == FuncKind.NORMAL) hoist(funcName);
 		} else if (funcType == FuncType.VAR) {
 			findGlobalVar(funcName).funcPoolIdx = idx;
 		} else {

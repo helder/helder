@@ -41,72 +41,135 @@ parse tests.
 <!-- counts -->
 | area | pass | judged | rate | set aside (wrapping) | out of scope |
 | --- | --- | --- | --- | --- | --- |
-| built-ins/Array | 2492 | 2596 | 96.0% | 15 | 472 |
-| built-ins/JSON | 105 | 116 | 90.5% | 0 | 50 |
-| built-ins/Map | 119 | 136 | 87.5% | 10 | 58 |
-| built-ins/Math | 279 | 317 | 88.0% | 0 | 10 |
-| built-ins/Number | 310 | 331 | 93.7% | 0 | 9 |
-| built-ins/Object | 2838 | 3091 | 91.8% | 52 | 268 |
+| built-ins/Array | 2533 | 2596 | 97.6% | 15 | 472 |
+| built-ins/JSON | 113 | 116 | 97.4% | 0 | 50 |
+| built-ins/Map | 123 | 136 | 90.4% | 10 | 58 |
+| built-ins/Math | 280 | 317 | 88.3% | 0 | 10 |
+| built-ins/Number | 318 | 331 | 96.1% | 0 | 9 |
+| built-ins/Object | 2903 | 3091 | 93.9% | 52 | 268 |
 | built-ins/Promise | 550 | 580 | 94.8% | 11 | 141 |
-| built-ins/Set | 326 | 349 | 93.4% | 0 | 34 |
-| built-ins/String | 1001 | 1076 | 93.0% | 46 | 101 |
-| all | 8020 | 8592 | 93.3% | | |
+| built-ins/Set | 328 | 349 | 94.0% | 0 | 34 |
+| built-ins/String | 1047 | 1076 | 97.3% | 46 | 101 |
+| all | 8195 | 8592 | 95.4% | | |
 <!-- /counts -->
 
 ## Through the interpreter
 
 `bun run test test262 --interp` (`node tests/test262/run.mjs --interp
-[part of a path...]`) runs the same built-ins and test/language through
-helder.js.eval instead: one program (Interp.hx, built once) is given a
-batch's sources and runs each test's harness and source as one eval, a
-crash or a hang ending the test that started last. Each test is a classic
-script (onlyStrict ones strict, the others and noStrict sloppy, raw ones
-without the harness) or, flagged module, a module whose fixtures are read
-from the checkout; its global names are removed after it. It runs what
-compiled code refuses when built (eval, Function, with, writes to
-built-ins' members, dynamic import) and parse and resolution negatives.
-Still out: what the runtime leaves out as above. The gate is manifest-interp.json: the failing tests by directory
-(BLESS=1 writes it); bin/test262/report-interp.md has the clusters.
+[part of a path...]`) runs the built-ins, test/language and test/annexB
+through helder.js.eval instead: one program (Interp.hx, built once) is
+given a batch's sources and runs each test's harness and source as one
+eval, a crash or a hang ending the test that started last. Batches run
+side by side (JOBS=n, 4 at most by default). Each test is a classic script
+(onlyStrict ones strict, the others and noStrict sloppy, raw ones without
+the harness) or, flagged module, a module whose fixtures are read from the
+checkout. The built-ins are writable, as a page has them, and every object
+the global one reaches is put back after each test.
+
+It runs what compiled code refuses when built (eval, Function, with,
+writes to built-ins' members, dynamic import), what compiled code leaves
+out (BigInt, Proxy, `__proto__`, setPrototypeOf, WeakRef, resizable
+buffers), parse and resolution negatives, and $262's evalScript and
+detachArrayBuffer. What a test runs takes the lazy path (function bodies
+parsed when called), a negative test Parser.lazyFrom's default: a source
+under 16 KB is parsed whole, so its early errors are found before it runs;
+a larger one's inner functions throw theirs when called. Still out: Intl,
+Temporal, SharedArrayBuffer and Atomics, other realms ($262.createRealm),
+explicit resource management, tail calls, and proposals no browser ships.
+
+The gate is manifest-interp.json: the failing tests by directory (BLESS=1
+writes it); bin/test262/report-interp.md has the clusters,
+bin/test262/results-interp.json every verdict. JIT=0 runs the interpreter
+alone, JIT=1 the JIT without its tier 2.
 
 <!-- interp-counts -->
 | area | pass | judged | rate | set aside (wrapping) | out of scope |
 | --- | --- | --- | --- | --- | --- |
-| built-ins/Array | 2721 | 2855 | 95.3% | 0 | 228 |
-| built-ins/JSON | 107 | 118 | 90.7% | 0 | 48 |
-| built-ins/Map | 132 | 154 | 85.7% | 0 | 50 |
-| built-ins/Math | 279 | 317 | 88.0% | 0 | 10 |
-| built-ins/Number | 315 | 337 | 93.5% | 0 | 3 |
-| built-ins/Object | 3003 | 3295 | 91.1% | 0 | 116 |
-| built-ins/Promise | 579 | 637 | 90.9% | 0 | 95 |
-| built-ins/Set | 335 | 359 | 93.3% | 0 | 24 |
-| built-ins/String | 1076 | 1209 | 89.0% | 0 | 14 |
+| annexB/built-ins | 225 | 225 | 100.0% | 0 | 16 |
+| annexB/language | 812 | 819 | 99.1% | 0 | 26 |
+| built-ins/AggregateError | 24 | 24 | 100.0% | 0 | 1 |
+| built-ins/Array | 3056 | 3058 | 99.9% | 0 | 25 |
+| built-ins/ArrayBuffer | 182 | 182 | 100.0% | 0 | 39 |
+| built-ins/ArrayIteratorPrototype | 27 | 27 | 100.0% | 0 | 0 |
+| built-ins/AsyncFromSyncIteratorPrototype | 37 | 38 | 97.4% | 0 | 0 |
+| built-ins/AsyncFunction | 17 | 17 | 100.0% | 0 | 1 |
+| built-ins/AsyncGeneratorFunction | 21 | 21 | 100.0% | 0 | 2 |
+| built-ins/AsyncGeneratorPrototype | 45 | 48 | 93.8% | 0 | 0 |
+| built-ins/AsyncIteratorPrototype | 4 | 4 | 100.0% | 0 | 9 |
+| built-ins/BigInt | 76 | 76 | 100.0% | 0 | 1 |
+| built-ins/Boolean | 50 | 50 | 100.0% | 0 | 1 |
+| built-ins/DataView | 503 | 509 | 98.8% | 0 | 51 |
+| built-ins/Date | 597 | 599 | 99.7% | 0 | 11 |
+| built-ins/Error | 88 | 88 | 100.0% | 0 | 5 |
+| built-ins/FinalizationRegistry | 46 | 46 | 100.0% | 0 | 1 |
+| built-ins/Function | 494 | 496 | 99.6% | 0 | 13 |
+| built-ins/GeneratorFunction | 21 | 21 | 100.0% | 0 | 2 |
+| built-ins/GeneratorPrototype | 61 | 61 | 100.0% | 0 | 0 |
+| built-ins/Infinity | 6 | 6 | 100.0% | 0 | 0 |
+| built-ins/Iterator | 408 | 408 | 100.0% | 0 | 276 |
+| built-ins/JSON | 164 | 164 | 100.0% | 0 | 2 |
+| built-ins/Map | 203 | 203 | 100.0% | 0 | 1 |
+| built-ins/MapIteratorPrototype | 11 | 11 | 100.0% | 0 | 0 |
+| built-ins/Math | 326 | 327 | 99.7% | 0 | 0 |
+| built-ins/NaN | 6 | 6 | 100.0% | 0 | 0 |
+| built-ins/NativeErrors | 88 | 88 | 100.0% | 0 | 6 |
+| built-ins/Number | 339 | 339 | 100.0% | 0 | 1 |
+| built-ins/Object | 3407 | 3409 | 99.9% | 0 | 2 |
+| built-ins/Promise | 642 | 642 | 100.0% | 0 | 90 |
+| built-ins/Proxy | 271 | 274 | 98.9% | 0 | 37 |
+| built-ins/Reflect | 152 | 153 | 99.3% | 0 | 0 |
+| built-ins/RegExp | 1821 | 1867 | 97.5% | 0 | 12 |
+| built-ins/RegExpStringIteratorPrototype | 17 | 17 | 100.0% | 0 | 0 |
+| built-ins/Set | 382 | 382 | 100.0% | 0 | 1 |
+| built-ins/SetIteratorPrototype | 11 | 11 | 100.0% | 0 | 0 |
+| built-ins/String | 1219 | 1220 | 99.9% | 0 | 3 |
+| built-ins/StringIteratorPrototype | 7 | 7 | 100.0% | 0 | 0 |
+| built-ins/Symbol | 77 | 77 | 100.0% | 0 | 21 |
+| built-ins/ThrowTypeError | 13 | 13 | 100.0% | 0 | 1 |
+| built-ins/TypedArray | 1437 | 1438 | 99.9% | 0 | 15 |
+| built-ins/TypedArrayConstructors | 655 | 658 | 99.5% | 0 | 86 |
+| built-ins/Uint8Array | 68 | 68 | 100.0% | 0 | 2 |
+| built-ins/WeakMap | 140 | 140 | 100.0% | 0 | 1 |
+| built-ins/WeakRef | 28 | 28 | 100.0% | 0 | 1 |
+| built-ins/WeakSet | 84 | 84 | 100.0% | 0 | 1 |
+| built-ins/decodeURI | 55 | 55 | 100.0% | 0 | 0 |
+| built-ins/decodeURIComponent | 56 | 56 | 100.0% | 0 | 0 |
+| built-ins/encodeURI | 31 | 31 | 100.0% | 0 | 0 |
+| built-ins/encodeURIComponent | 31 | 31 | 100.0% | 0 | 0 |
+| built-ins/eval | 10 | 10 | 100.0% | 0 | 0 |
+| built-ins/global | 29 | 29 | 100.0% | 0 | 0 |
+| built-ins/isFinite | 15 | 15 | 100.0% | 0 | 0 |
+| built-ins/isNaN | 15 | 15 | 100.0% | 0 | 0 |
+| built-ins/parseFloat | 54 | 54 | 100.0% | 0 | 0 |
+| built-ins/parseInt | 55 | 55 | 100.0% | 0 | 0 |
+| built-ins/undefined | 8 | 8 | 100.0% | 0 | 0 |
 | language/arguments-object | 261 | 263 | 99.2% | 0 | 0 |
 | language/asi | 102 | 102 | 100.0% | 0 | 0 |
 | language/block-scope | 145 | 145 | 100.0% | 0 | 0 |
-| language/comments | 43 | 52 | 82.7% | 0 | 0 |
-| language/computed-property-names | 41 | 45 | 91.1% | 0 | 3 |
-| language/destructuring | 17 | 17 | 100.0% | 0 | 2 |
+| language/comments | 52 | 52 | 100.0% | 0 | 0 |
+| language/computed-property-names | 44 | 48 | 91.7% | 0 | 0 |
+| language/destructuring | 18 | 19 | 94.7% | 0 | 0 |
 | language/directive-prologue | 62 | 62 | 100.0% | 0 | 0 |
-| language/eval-code | 337 | 345 | 97.7% | 0 | 2 |
+| language/eval-code | 338 | 346 | 97.7% | 0 | 1 |
 | language/export | 3 | 3 | 100.0% | 0 | 0 |
-| language/expressions | 10147 | 10504 | 96.6% | 0 | 652 |
+| language/expressions | 10572 | 10725 | 98.6% | 0 | 431 |
 | language/function-code | 217 | 217 | 100.0% | 0 | 0 |
 | language/future-reserved-words | 55 | 55 | 100.0% | 0 | 0 |
-| language/global-code | 29 | 29 | 100.0% | 0 | 13 |
+| language/global-code | 42 | 42 | 100.0% | 0 | 0 |
 | language/identifier-resolution | 13 | 14 | 92.9% | 0 | 0 |
 | language/identifiers | 264 | 268 | 98.5% | 0 | 0 |
 | language/import | 6 | 21 | 28.6% | 0 | 108 |
 | language/keywords | 25 | 25 | 100.0% | 0 | 0 |
 | language/line-terminators | 41 | 41 | 100.0% | 0 | 0 |
-| language/literals | 351 | 394 | 89.1% | 0 | 142 |
-| language/module-code | 577 | 590 | 97.8% | 0 | 9 |
+| language/literals | 534 | 536 | 99.6% | 0 | 0 |
+| language/module-code | 585 | 595 | 98.3% | 0 | 4 |
 | language/punctuators | 11 | 11 | 100.0% | 0 | 0 |
 | language/reserved-words | 27 | 27 | 100.0% | 0 | 0 |
 | language/rest-parameters | 11 | 11 | 100.0% | 0 | 0 |
 | language/source-text | 1 | 1 | 100.0% | 0 | 0 |
 | language/statementList | 80 | 80 | 100.0% | 0 | 0 |
-| language/statements | 9012 | 9143 | 98.6% | 0 | 256 |
-| language/types | 109 | 109 | 100.0% | 0 | 4 |
+| language/statements | 9151 | 9176 | 99.7% | 0 | 223 |
+| language/types | 110 | 111 | 99.1% | 0 | 2 |
 | language/white-space | 65 | 67 | 97.0% | 0 | 0 |
-| all | 30599 | 31922 | 95.9% | | |
+| all | 41562 | 41871 | 99.3% | | |
 <!-- /interp-counts -->

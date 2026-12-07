@@ -16,13 +16,19 @@ import helder.js.Globals.*;
 @:access(helder.js.Collections)
 @:access(helder.js.Globals)
 class Objects {
+	// (a wrapper's own key for the primitive it holds)
+	public static inline var PRIMITIVE = "\x00@primitive";
+
 	// Object
 	static function setupObject():Void {
 		var o = ObjectProto;
-		Named.only("hasOwnProperty", fixed(o, "hasOwnProperty", 1, (t, a0:Dynamic, _, _) -> hasOwnKey(toObject(t), key(a0))));
+		Named.only("hasOwnProperty", fixed(o, "hasOwnProperty", 1, (t, a0:Dynamic, _, _) -> {
+			var k = key(a0);
+			return hasOwnKey(toObject(t), k);}));
 		Named.only("isPrototypeOf", fixed(o, "isPrototypeOf", 1, (t, a0:Dynamic, _, _) -> {
 			var v = a0;
 			if (!isObject(v)) return false;
+			t = toObject(t);
 			var p = prototypeOf(v);
 			while (p != null) {
 				if (p == t) return true;
@@ -30,26 +36,43 @@ class Objects {
 			}
 			return false;}));
 		Named.only("propertyIsEnumerable", fixed(o, "propertyIsEnumerable", 1, (t, a0:Dynamic, _, _) -> {
-			var obj = toObject(t);
-			var k = key(a0);
+			var k = key(a0), obj = toObject(t);
 			return hasOwnKey(obj, k) && enumerableOwn(obj, k);}));
 		fixed(o, "toString", 0, (t, _, _, _) -> objectToString(t));
 		Named.only("toLocaleString", fixed(o, "toLocaleString", 0, (t, _, _, _) -> callMethod(t, "toString", [])));
 		fixed(o, "valueOf", 0, (t, _, _, _) -> toObject(t));
 		o.setOwn("__proto__", new Accessor(native("get __proto__", 0, (t, _, _) -> {
 			return prototypeOf(toObject(t));}), native("set __proto__", 1, (t, a, _) -> {
-				setPrototype(t, arg(a, 0));
-				return undef();})), Attr.HIDDEN);
-		var c = constructor("Object", 1, o, (t, a, nt) -> {
+					if (t == null || same(t, undef())) error("TypeError", "Object.prototype.__proto__ called on null or undefined");
+					setPrototype(t, arg(a, 0));
+					return undef();})), Attr.HIDDEN);
+		// (Annex B's)
+		Named.only(["__defineGetter__", "__defineSetter__"], for (name in ["get", "set"]) fixed(o, name == "get" ? "__defineGetter__" : "__defineSetter__", 2, (t, a0:Dynamic, a1:Dynamic, _) -> {
+			var obj = toObject(t);
+			if (!isCallable(a1)) error("TypeError", describe(a1) + " is not a function");
+			defineProperty(obj, key(a0), object([name, "enumerable", "configurable"], [a1, true, true]));
+			return undef();}));
+		Named.only(["__lookupGetter__", "__lookupSetter__"], for (name in ["get", "set"]) fixed(o, name == "get" ? "__lookupGetter__" : "__lookupSetter__", 1, (t, a0:Dynamic, _, _) -> {
+			var obj = toObject(t), k = key(a0);
+			while (obj != null) {
+				var d = descriptor(obj, k);
+				if (!same(d, undef())) return get(d, name);
+				obj = prototypeOf(obj);
+			}
+			return undef();}));
+		var c:JsFunction = null;
+		c = constructor("Object", 1, o, (t, a, nt) -> {
+			// (a subclass's super(): its own instance, whatever it is given)
+			if (nt != undef() && nt != c) return new JsObject(protoFrom(nt, ObjectProto));
 			var v = arg(a, 0);
 			return v == null || v == undef() ? new JsObject(ObjectProto) : toObject(v);});
 		Named.only("keys", fixed(c, "keys", 1, (_, a0:Dynamic, _, _) -> array([for (k in keys(toObject(a0))) k])));
 		Named.only("values", fixed(c, "values", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
-			return array([for (k in keys(o)) get(o, k)]);}));
+			return array([for (k in ownKeys(o, false)) if (liveOwn(o, k)) get(o, k)]);}));
 		Named.only("entries", fixed(c, "entries", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
-			return array([for (k in keys(o)) array([k, get(o, k)])]);}));
+			return array([for (k in ownKeys(o, false)) if (liveOwn(o, k)) array([k, get(o, k)])]);}));
 		Named.only("assign", method(c, "assign", 2, (_, a, _) -> {
 			var target = toObject(arg(a, 0));
 			for (source in a.slice(1)) if (source != null && source != undef()) {
@@ -59,7 +82,12 @@ class Objects {
 			return target;}));
 		Named.only("fromEntries", fixed(c, "fromEntries", 1, (_, a0:Dynamic, _, _) -> {
 			var o = new JsObject(ObjectProto);
-			for (entry in toList(a0)) defineOwn(o, key(get(entry, 0)), get(entry, 1));
+			if (a0 == null || same(a0, undef())) error("TypeError", Seed.text(a0) + " is not iterable");
+			Steps.of(a0).each(entry -> {
+				if (!isObject(entry)) error("TypeError", "Iterator value " + Seed.text(entry) + " is not an entry object");
+				var k = get(entry, 0), v = get(entry, 1);
+				defineOwn(o, key(k), v);
+			});
 			return o;}));
 		Named.only("hasOwn", fixed(c, "hasOwn", 2, (_, a0:Dynamic, a1:Dynamic, _) -> hasOwnKey(toObject(a0), key(a1))));
 		Named.only("is", fixed(c, "is", 2, (_, a0:Dynamic, a1:Dynamic, _) -> sameValue(a0, a1)));
@@ -98,7 +126,10 @@ class Objects {
 		Named.only("getOwnPropertyDescriptors", fixed(c, "getOwnPropertyDescriptors", 1, (_, a0:Dynamic, _, _) -> {
 			var o = toObject(a0);
 			var r = new JsObject(ObjectProto);
-			for (k in ownPropertyKeys(o)) r.setOwn(k, descriptor(o, k));
+			for (k in ownPropertyKeys(o)) {
+				var d = descriptor(o, k);
+				if (!same(d, undef())) r.setOwn(k, d);
+			}
 			return r;}));
 		Named.only("freeze", fixed(c, "freeze", 1, (_, a0:Dynamic, _, _) -> {
 			integrity(a0, true);
@@ -115,65 +146,43 @@ class Objects {
 		Named.only("groupBy", fixed(c, "groupBy", 2, (_, a0:Dynamic, a1:Dynamic, _) -> groupBy(a0, a1, false)));
 	}
 
-	// GroupBy consumes one iterator value per callback and caches the next method.
-	// Only callback/key failures close the iterator; iterator-step failures do not.
+	// (an own enumerable property now: reading another may have changed it)
+	static function liveOwn(o:JsObject, k:String):Bool return Exotics.is(o) ? enumerableOwn(o, k) : hasOwnKey(o, k) && enumerableOwn(o, k);
+
 	static function groupBy(items:Dynamic, fn:Dynamic, isMap:Bool):Dynamic {
 		if (items == null || items == undef()) return error("TypeError", "Grouping requires an iterable");
-		var f = callback(fn), it = iterator(items), nextFn = get(it, "next");
+		var f = callback(fn), i:Float = 0;
 		var result:JsObject = isMap ? new JsMap(MapProto, false) : new JsObject(null);
-		var i:Float = 0;
-		while (true) {
-			if (i >= 9007199254740991.0) return groupCloseThrow(it, makeError("TypeError", "Too many grouped values"));
-			var step = call(nextFn, it, []);
-			if (!isObject(step)) return error("TypeError", "Iterator result must be an object");
-			if (Seed.truth(get(step, "done"))) return result;
-			var value = get(step, "value"), k:Dynamic;
-			try {
-				k = call(f, undef(), [value, i]);
-				if (!isMap) k = key(k);
-			}
-			catch (e:Dynamic) return groupCloseThrow(it, e);
+		Steps.of(items).each(value -> {
+			var k = call2(f, undef(), value, i++);
 			var list:JsArray;
 			if (isMap) {
 				var map:JsMap = cast result;
-				var j = mapIndex(map, k);
-				if (j < 0) {
-					mapPut(map, k, array([]));
-					j = mapIndex(map, k);
-				}
-				list = map.values[j];
+				if (mapIndex(map, k) < 0) mapPut(map, k, array([]));
+				list = map.values[mapIndex(map, k)];
 			} else {
-				var name:String = k;
+				var name = key(k);
 				if (!result.hasOwn(name)) result.setOwn(name, array([]));
 				list = result.getOwn(name);
 			}
 			setIndex(list, list.length, value);
-			i++;
-		}
-	}
-
-	static function groupCloseThrow(it:Dynamic, reason:Dynamic):Dynamic {
-		// The original throw wins over failures getting or calling return().
-		try {
-			var ret = get(it, "return");
-			if (ret != null && ret != undef()) call(ret, it, []);
-		}
-		catch (_:Dynamic) {}
-		throw reason;
+		});
+		return result;
 	}
 
 	public static function objectToString(t:Dynamic):String {
 		if (t == undef()) return "[object Undefined]";
 		if (t == null) return "[object Null]";
-		var o = toObject(t);
-		var tag = getKey(o, Symbols.toStringTag, o);
-		if (Std.isOfType(tag, String)) return "[object " + tag + "]";
-		if (o.hasOwn("\x00@primitive")) {
-			var p = o.getOwn("\x00@primitive");
-			return "[object " + (Std.isOfType(p, String) ? "String" : Std.isOfType(p, Bool) ? "Boolean" : "Number") + "]";
+		var o = toObject(t), builtin = Exotics.isArray(o) ? "Array" : isCallable(o) ? "Function" : "Object";
+		if (builtin == "Object" && !Exotics.is(o) || o.tag() == "Arguments") {
+			var p:Dynamic = o.hasOwn(PRIMITIVE) ? o.getOwn(PRIMITIVE) : null;
+			builtin = Std.isOfType(p, String) ? "String" : Std.isOfType(p, Bool) ? "Boolean" : isNumber(p) ? "Number" : switch o.tag() {
+				case "Error" | "Date" | "RegExp" | "Arguments": o.tag();
+				case _: "Object";
+			}
 		}
-		var t = o.tag();
-		return "[object " + (t == "Map" || t == "Set" ? "Object" : t) + "]";
+		var tag = getKey(o, Symbols.toStringTag, o);
+		return "[object " + (Std.isOfType(tag, String) ? tag : builtin) + "]";
 	}
 
 	// All own keys (strings in order, then symbols), hidden ones included.
@@ -186,6 +195,8 @@ class Objects {
 			if (a.nums != null) for (i in 0...a.nums.length) numeric.push(Std.string(i));
 			else for (i in 0...a.items.length) if (!same(a.items[i], hole)) numeric.push(Std.string(i));
 		}
+		else if (o.form == Form.TYPED) for (i in 0...(cast o : TypedArrays.JsTypedArray).length()) numeric.push(Std.string(i));
+		else if (o.form == Form.INDEXED) for (i in 0...Indexed.length(o)) numeric.push(Std.string(i));
 		var dense = numeric.length;
 		var other:Array<String> = [];
 		if (o.ownNames() != null) for (n in o.ownNames()) if (Symbols.isSymbolKey(n)) symbols.push(n); else if (index(n) >= 0) numeric.push(n); else other.push(n);
@@ -214,9 +225,9 @@ class Objects {
 		}
 		else {
 			d.setOwn("value", v);
-			d.setOwn("writable", virtual ? (Std.isOfType(o, JsArray) && (k != "length" || (cast o : JsArray).lengthWritable) || k == "prototype") : attribute & (Attr.READONLY | Attr.FROZEN) == 0);
+			d.setOwn("writable", virtual ? (o.form == Form.TYPED || Std.isOfType(o, JsArray) && (k != "length" || (cast o : JsArray).lengthWritable) || k == "prototype") : attribute & (Attr.READONLY | Attr.FROZEN) == 0);
 		}
-		var indexed = virtual && o.form == Form.INDEXED;
+		var indexed = virtual && (o.form == Form.INDEXED || o.form == Form.TYPED);
 		d.setOwn("enumerable", virtual ? (Std.isOfType(o, JsArray) && k != "length" || indexed) : attribute & Attr.HIDDEN == 0);
 		d.setOwn("configurable", virtual ? (Std.isOfType(o, JsFunction) && k != "prototype" || Std.isOfType(o, JsArray) && k != "length" || indexed) : attribute & Attr.LOCKED == 0);
 		return d;
@@ -280,6 +291,17 @@ class Objects {
 			var ok = Exotics.define(o, k, d);
 			if (!ok && strict) Exotics.fail("defineProperty", k);
 			return ok;
+		}
+		if (o.form == Form.TYPED) {
+			var i = TypedArrays.elementKey(k);
+			if (i > -2) {
+				// (an element is there, as it is, or it is not)
+				if (!(i >= 0 && i < (cast o : TypedArrays.JsTypedArray).length()) || d.hasOwn("get") || d.hasOwn("set")
+					|| Lambda.exists(["configurable", "enumerable", "writable"], n -> d.hasOwn(n) && !(d.getOwn(n) : Bool)))
+					return refused(strict, "Cannot redefine property: " + k);
+				if (d.hasOwn("value")) TypedArrays.elementSet(cast o, i, d.getOwn("value"));
+				return true;
+			}
 		}
 		var a:JsArray = o.form == Form.ARRAY ? cast o : null;
 		var i = a == null ? -1 : index(k);
@@ -359,6 +381,8 @@ class Objects {
 			}
 			return;
 		}
+		if (!Exotics.preventExtensions(o) || o.form == Form.TYPED && (cast o : TypedArrays.JsTypedArray).length() > 0)
+			error("TypeError", "Cannot " + (freeze ? "freeze" : "seal") + " array buffer views with elements");
 		if (Std.isOfType(o, JsArray)) {
 			// (elements move to ordinary properties, which carry attributes)
 			var a:JsArray = cast o;
@@ -367,6 +391,7 @@ class Objects {
 			for (i in 0...items.length) if (!same(items[i], hole)) a.setOwn(Std.string(i), items[i]);
 			if (freeze) a.lockLength();
 		}
+		materialize(o);
 		if (o.ownNames() != null) for (k in o.ownNames().copy()) {
 			var attribute = o.attr(k) | Attr.LOCKED;
 			if (freeze && !Std.isOfType(o.getOwn(k), Accessor)) attribute |= Attr.READONLY;
@@ -374,6 +399,10 @@ class Objects {
 		}
 		o.extensible = false;
 	}
+
+	// (a function's name and length as properties of its own, to have attributes)
+	static function materialize(o:JsObject):Void
+		if (o.form == Form.FUNCTION) for (k in ["length", "name", "prototype"]) if (!o.hasOwn(k) && hasOwnKey(o, k) && !o.hasOwn(k)) o.setOwn(k, getNamed(o, k), Attr.HIDDEN | Attr.READONLY);
 
 	static function testIntegrity(v:Dynamic, frozen:Bool):Bool {
 		if (!isObject(v)) return true;
@@ -388,11 +417,12 @@ class Objects {
 			}
 			return true;
 		}
-		if (o.extensible) return false;
+		if (o.extensible || o.form == Form.TYPED && (cast o : TypedArrays.JsTypedArray).length() > 0) return false;
 		if (Std.isOfType(o, JsArray)) {
 			var a:JsArray = cast o;
 			if ((a.nums != null ? a.nums.length > 0 : Lambda.exists(a.items, v -> !same(v, hole))) || frozen && a.lengthWritable) return false;
 		}
+		materialize(o);
 		if (o.ownNames() != null) for (k in o.ownNames().copy()) {
 			var attribute = o.attr(k);
 			if (attribute & Attr.LOCKED == 0) return false;
@@ -403,8 +433,8 @@ class Objects {
 
 	// Primitive wrapper objects (Object("x"), new Number(1)).
 	public static function wrap(v:Dynamic):JsObject {
-		var o = new JsObject(Std.isOfType(v, String) ? StringProto : Std.isOfType(v, Bool) ? BooleanProto : Std.isOfType(v, Symbols.JsSymbol) ? SymbolProto : NumberProto);
-		o.setOwn("\x00@primitive", v, Attr.HIDDEN);
+		var o = new JsObject(Std.isOfType(v, String) ? StringProto : Std.isOfType(v, Bool) ? BooleanProto : Std.isOfType(v, Symbols.JsSymbol) ? SymbolProto : isNumber(v) ? NumberProto : Seed.bigIntProto);
+		o.setOwn(Objects.PRIMITIVE, v, Attr.HIDDEN);
 		if (Std.isOfType(v, String)) {
 			var s:String = v;
 			for (i in 0...s.length) o.setOwn(Std.string(i), s.charAt(i), Attr.READONLY | Attr.LOCKED);
@@ -415,8 +445,8 @@ class Objects {
 
 	// (this value of a String/Number/Boolean method: the primitive, or a wrapper's)
 	public static function primitive(t:Dynamic, type:String):Dynamic {
-		if (isObject(t) && (t : JsObject).hasOwn("\x00@primitive")) t = (t : JsObject).getOwn("\x00@primitive");
-		if (Seed.typeOf(t) != type) error("TypeError", type.charAt(0).toUpperCase() + type.substr(1) + ".prototype method called on incompatible receiver " + Seed.text(t));
+		if (isObject(t) && (t : JsObject).hasOwn(Objects.PRIMITIVE)) t = (t : JsObject).getOwn(Objects.PRIMITIVE);
+		if (Seed.typeOf(t) != type) error("TypeError", type.charAt(0).toUpperCase() + type.substr(1) + ".prototype method called on incompatible receiver " + describe(t));
 		return t;
 	}
 }

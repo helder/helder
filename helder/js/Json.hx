@@ -6,6 +6,8 @@ import helder.js.Sites;
 import helder.js.Symbols.JsSymbol;
 import helder.js.Lib.*;
 
+private typedef Read = {value:Dynamic, source:Null<String>, items:Array<Read>, fields:Map<String, Read>};
+
 // JSON.parse (key order kept, revivers) and JSON.stringify (replacers, indentation, toJSON).
 class Json {
 	// (a site of the runtime's own: toJSON is absent from most objects' shapes)
@@ -19,28 +21,36 @@ class Json {
 		var json = new JsObject(Builtins.ObjectProto);
 		json.setOwn(Symbols.toStringTag, "JSON", Attr.HIDDEN | Attr.READONLY);
 		json.setOwn("parse", Builtins.nativeFunction("parse", 2, (_, a, _) -> {
-			var value = new Json(Seed.text(arg(a, 0))).document();
-			var reviver = arg(a, 1);
-			if (!isCallable(reviver)) return value;
-			var root = object([""], [value]);
-			return revive(root, "", reviver);
+			var json = new Json(Seed.text(arg(a, 0))), reviver = arg(a, 1);
+			if (!isCallable(reviver)) return json.document();
+			json.reads = [];
+			var value = json.document();
+			return revive(object([""], [value]), "", reviver, json.reads[0]);
 		}), Attr.HIDDEN);
 		json.setOwn("stringify", Builtins.nativeFunction("stringify", 3, (_, a, _) -> stringify(arg(a, 0), arg(a, 1), arg(a, 2))), Attr.HIDDEN);
 		RawJson.setup(json);
 		Builtins.globals.set("JSON", json);
 	}
 
-	static function revive(holder:Dynamic, k:String, reviver:Dynamic):Dynamic {
-		var v = get(holder, k);
+	// InternalizeJSONProperty: a primitive still as it was read gives the reviver its source
+	static function revive(holder:Dynamic, k:String, reviver:Dynamic, read:Null<Read>):Dynamic {
+		var v = getKey(holder, k, holder), context = new JsObject(Builtins.ObjectProto);
+		if (read != null && !(isObject(v) ? same(v, read.value) : sameValue(v, read.value))) read = null;
 		if (isObject(v)) {
-			var names:Array<String> = Std.isOfType(v, JsArray) ? [for (i in 0...Std.int((v : JsArray).length)) Std.string(i)] : keys(v);
-			for (name in names) {
-				var r = revive(v, name, reviver);
-				if (r == undef()) remove(v, name); else defineOwn(v, name, r);
+			var list = Exotics.isArray(v), names = list ? [for (i in 0...Std.int(Arrays.lengthOf(v))) Std.string(i)] : keys(v);
+			for (i in 0...names.length) {
+				var r = revive(v, names[i], reviver, read == null ? null : list ? read.items[i] : read.fields.get(names[i]));
+				if (same(r, undef())) removeResult(v, names[i]);
+				else Objects.defineResult(v, names[i], object(["value", "writable", "enumerable", "configurable"], [r, true, true, true]));
 			}
-		}
-		return call(reviver, holder, [k, v]);
+		} else if (read != null) context.setOwn("source", read.source);
+		return call(reviver, holder, [k, v, context]);
 	}
+
+	// (an object's, by key: the last of a key read twice)
+	var fieldsRead:Null<Map<String, Read>> = null;
+	// (what was read, for a reviver: each value with its source; null when there is none)
+	var reads:Null<Array<Read>> = null;
 
 	var s:String;
 	var i = 0;
@@ -68,6 +78,17 @@ class Json {
 	}
 
 	function value():Dynamic {
+		if (reads == null) return bare();
+		var start = i, outer = reads;
+		reads = [];
+		fieldsRead = null;
+		var v = bare(), inner = reads;
+		outer.push({value: v, source: isObject(v) ? null : s.substring(start, i), items: inner, fields: fieldsRead ?? []});
+		reads = outer;
+		return v;
+	}
+
+	function bare():Dynamic {
 		if (i >= s.length) return fail();
 		return switch StringTools.fastCodeAt(s, i) {
 			case "{".code: parseObject();
@@ -127,6 +148,7 @@ class Json {
 			}
 		}
 		var o = new JsObject(Builtins.ObjectProto);
+		if (reads != null) fieldsRead = [for (j in 0...keys.length) keys[j] => reads[j]];
 		var shape = guess != null && known == keys.length && keys.length == guess.size() ? guess : shapeOf(keys);
 		if (shape == null) {
 			for (j in 0...keys.length) defineOwn(o, keys[j], values[j]);
@@ -338,18 +360,26 @@ class Json {
 		b.addChar("\"".code);
 	}
 
+	static function wraps(v:Dynamic, type:Dynamic):Bool
+		return isObject(v) && (v : JsObject).hasOwn(Objects.PRIMITIVE) && Std.isOfType((v : JsObject).getOwn(Objects.PRIMITIVE), type);
+
+	// (a wrapper as SerializeJSONProperty takes it: a number's and a string's converted, by their own methods)
+	public static function unwrap(v:Dynamic):Dynamic
+		return wraps(v, Float) ? (Seed.numeric(v) : Dynamic) : wraps(v, String) ? Seed.text(v) : isObject(v) && (v : JsObject).hasOwn(Objects.PRIMITIVE) && !wraps(v, Symbols.JsSymbol) ? (v : JsObject).getOwn(Objects.PRIMITIVE) : v;
+
 	static function stringify(value:Dynamic, replacer:Dynamic, spaceArg:Dynamic):Dynamic {
 		var replacerFn = isCallable(replacer) ? replacer : null;
 		var allowed:Array<String> = null;
-		if (replacerFn == null && Std.isOfType(replacer, JsArray)) {
+		if (replacerFn == null && Exotics.isArray(replacer)) {
 			allowed = [];
-			for (v in toList(replacer)) {
+			for (i in 0...Std.int(Arrays.lengthOf(replacer))) {
+				var v:Dynamic = get(replacer, i);
 				var item:Dynamic = null;
-				if (Std.isOfType(v, String)) item = v; else if (isNumber(v)) item = Seed.numberText(v); else if (isObject(v) && (v : JsObject).hasOwn("\x00@primitive")) item = Seed.text(v);
+				if (Std.isOfType(v, String)) item = v; else if (isNumber(v)) item = Seed.numberText(v); else if (wraps(v, Float) || wraps(v, String)) item = Seed.text(v);
 				if (item != null && allowed.indexOf(item) < 0) allowed.push(item);
 			}
 		}
-		if (isObject(spaceArg) && (spaceArg : JsObject).hasOwn("\x00@primitive")) spaceArg = (spaceArg : JsObject).getOwn("\x00@primitive");
+		spaceArg = unwrap(spaceArg);
 		var gap = "";
 		if (isNumber(spaceArg)) {
 			var n = Std.int(Math.min(10, Math.max(0, toIntegerOrInfinity(spaceArg))));
@@ -384,19 +414,18 @@ class JsonWriter {
 	// (toJSON an object's alone, as SerializeJSONProperty has it: a string's or a number's is not called)
 	public function prepare(holder:Dynamic, key:Null<String>, index:Float, v:Dynamic):Dynamic {
 		var object = isObject(v);
-		if (object) {
-			var toJSON = Sites.get(v, Json.toJSONSite);
+		if (object || Seed.isBigInt(v)) {
+			var toJSON = object ? Sites.get(v, Json.toJSONSite) : getNamed(v, "toJSON");
 			if (isCallable(toJSON)) v = call(toJSON, v, [key != null ? key : Seed.numberText(index)]);
 		}
 		if (replacer != null) v = call(replacer, holder, [key != null ? key : Seed.numberText(index), v]);
 		else if (!object) return v;
-		if (isObject(v) && !(v : JsObject).shape.plain && (v : JsObject).hasOwn("\x00@primitive")) v = (v : JsObject).getOwn("\x00@primitive");
-		return v;
+		return isObject(v) && !(v : JsObject).shape.plain ? Json.unwrap(v) : v;
 	}
 
 	// (what write writes: not undefined, a function or a symbol)
 	static function writable(v:Dynamic):Bool
-		return Std.isOfType(v, String) || isNumber(v) || v == null || Std.isOfType(v, Bool) || isObject(v) && !isCallable(v);
+		return Std.isOfType(v, String) || isNumber(v) || v == null || Std.isOfType(v, Bool) || isObject(v) && !isCallable(v) || Seed.isBigInt(v);
 
 	// v's text written, else false and nothing written
 	public function write(v:Dynamic, indent:String):Bool {
@@ -408,6 +437,7 @@ class JsonWriter {
 		else if (v == null) b.add("null");
 		else if (Std.isOfType(v, Bool)) b.add(v ? "true" : "false");
 		else if (Std.isOfType(v, RawJson.JsRawJson)) b.add((v : RawJson.JsRawJson).raw);
+		else if (Seed.isBigInt(v)) error("TypeError", "Do not know how to serialize a BigInt");
 		else if (!isObject(v) || isCallable(v)) return false;
 		else {
 			for (o in stack) if (same(o, v)) error("TypeError", "Converting circular structure to JSON");

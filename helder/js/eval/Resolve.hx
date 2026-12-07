@@ -1247,7 +1247,8 @@ class Resolve {
 				case Op.with_get_var | Op.with_put_var | Op.with_delete_var | Op.with_get_ref:
 					out.push(op);
 					out.push(keepConst(code[pos + 1]));
-					patches.push(out.length);
+					// (negative: an address alone, what is before it a constant and no operation)
+					patches.push(-out.length);
 					out.push(code[pos + 2]);
 					out.push(code[pos + 3]);
 				case _:
@@ -1255,10 +1256,11 @@ class Resolve {
 			}
 			pos = next;
 		}
-		for (p in patches) {
-			var a = addr[out[p]];
+		for (patch in patches) {
+			var p = patch < 0 ? -patch : patch, a = addr[out[p]];
 			if (a < 0) throw "eval: a label without a place";
-			if (out[p - 1] == Op.catch_) {
+			if (patch < 0) out[p] = a;
+			else if (out[p - 1] == Op.catch_) {
 				newConsts.push(new CatchMark(a));
 				out[p] = newConsts.length - 1;
 			} else {
