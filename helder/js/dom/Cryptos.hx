@@ -106,6 +106,9 @@ class Cryptos {
 		Builtins.installPromise();
 		Builtins.installBuffers();
 		Builtins.installTypedArrays();
+		// (algorithms and key data cross untyped: an interpreter's program has no lowering that sets this)
+		helder.js.Interop.usePromises();
+		helder.js.Interop.useTyped();
 		var keyProto = WebBind.iface("CryptoKey", null, CryptoKey);
 		// Cache CryptoKey.algorithm and CryptoKey.usages objects per W3C WebCrypto §13
 		var origAlgoAcc:Dynamic = keyProto.getOwn("algorithm");

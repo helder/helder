@@ -4078,6 +4078,14 @@ class Run {
 	public static inline function jitGlobalGet(gc:GlobalCache, undef:Bool):Dynamic
 		return globalGet(gc, undef);
 
+	// (a slot or lexical binding read as it is: no getter runs)
+	public static function jitGlobalCached(gc:GlobalCache):Bool {
+		if (gc.epoch != lexEpoch) return false;
+		if (gc.lex != null) return true;
+		var s = global().shape;
+		return s == gc.shape && s.version == gc.version;
+	}
+
 	public static inline function jitGlobalPut(gc:GlobalCache, v:Dynamic, strict:Bool):Void
 		globalPut(gc, v, strict, false);
 
