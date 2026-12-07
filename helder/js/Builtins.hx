@@ -311,6 +311,13 @@ class Builtins {
 		publish();
 	}
 
+	// the Indexed Database API: indexedDB, IDBFactory, IDBDatabase, IDBTransaction, ... (helder.js.dom.IndexedDb)
+	public static function installIndexedDb() if (once("idb")) {
+		installEvents();
+		helder.js.dom.IndexedDb.setup();
+		publish();
+	}
+
 	// the Fetch Standard: fetch, Headers, Request, Response (helder.web.fetch through WebBind)
 	public static function installFetch() if (once("fetch")) {
 		installPromise();

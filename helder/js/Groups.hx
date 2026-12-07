@@ -66,6 +66,9 @@ class Groups {
 		{name: "navigator", installer: "Navigator", names: ["navigator"]},
 		// (localStorage, kept between runs, and sessionStorage: helder.web.storage.Storage)
 		{name: "storage", installer: "Storage", names: ["localStorage", "sessionStorage", "Storage", "getItem", "setItem", "removeItem"]},
+		// (IndexedDB: indexedDB backed by system libsqlite3 with in-memory fallback)
+		{name: "idb", installer: "IndexedDb", names: ["indexedDB", "IDBFactory", "IDBDatabase", "IDBTransaction", "IDBObjectStore", "IDBIndex",
+			"IDBCursor", "IDBCursorWithValue", "IDBRequest", "IDBOpenDBRequest", "IDBKeyRange", "IDBVersionChangeEvent"]},
 		// (the Fetch Standard: fetch, Headers, Request, Response; helder.web.fetch through WebBind)
 		{name: "fetch", installer: "Fetch", names: ["fetch", "Headers", "Request", "Response"]},
 		// (the XMLHttpRequest Standard: XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, ProgressEvent, FormData)

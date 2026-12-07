@@ -285,6 +285,8 @@ class Seed {
 
 	public static function libInstallStorage():Void Builtins.installStorage();
 
+	public static function libInstallIndexedDb():Void Builtins.installIndexedDb();
+
 	public static function libInstallFetch():Void Builtins.installFetch();
 
 	public static function libInstallFile():Void Builtins.installFile();
@@ -740,6 +742,7 @@ class Seed {
 		libInstallWebGlobals();
 		libInstallNavigator();
 		libInstallStorage();
+		libInstallIndexedDb();
 		libInstallFetch();
 		libInstallFile();
 		libInstallXhr();
