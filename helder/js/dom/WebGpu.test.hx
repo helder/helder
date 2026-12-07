@@ -92,7 +92,7 @@ function tests() {
 			equals(cs.code.glsl.indexOf("#version 310 es") >= 0, true);
 			equals(cs.code.glsl.indexOf("local_size_x = 64") >= 0, true);
 			equals(cs.code.hlsl.indexOf("[numthreads(64, 1, 1)]") >= 0, true);
-			equals(cs.code.hlsl.indexOf("RWStructuredBuffer<float>") >= 0, true);
+			equals(cs.code.hlsl.indexOf("RWByteAddressBuffer output : register(u1)") >= 0, true);
 		});
 
 		test("translates textureSample calls across MSL, GLSL, HLSL", () -> {

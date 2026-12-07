@@ -1,6 +1,6 @@
 package helder.platform.windows;
 
-#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 import helder.app.os.Places;
 import helder.app.os.Places.Place;
 import helder.app.os.Places.Volume;

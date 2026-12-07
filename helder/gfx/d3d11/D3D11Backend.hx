@@ -257,6 +257,7 @@ class D3D11Backend {
 		cfirst = LibC.malloc(4);
 		cnum = LibC.malloc(4);
 		uavs = LibC.malloc(8 * 8);
+		LibC.memset(uavs, 0, 8 * 8);
 		nils = LibC.malloc(8 * 16);
 		LibC.memset(nils, 0, 8 * 16);
 		var level:Ptr<Int32> = scratch.offset(2).raw();
@@ -1063,6 +1064,7 @@ class D3D11Backend {
 	function bindStorage() {
 		if (!storageDirty) return;
 		storageDirty = false;
+		LibC.memset(uavs, 0, 8 * 8);
 		var c = compute, n = 0;
 		for (b in c.bindings)
 			switch b.kind {
@@ -1074,9 +1076,6 @@ class D3D11Backend {
 					if (b.index + 1 > n) n = b.index + 1;
 				case _:
 			}
-		// (the UAVs bound before past this pipeline's: unbound too)
-		for (i in n...uavsBound)
-			uavs[i] = Ptr.nil();
 		if (uavsBound > n) n = uavsBound;
 		if (n > 0) ID3D11DeviceContext.CSSetUnorderedAccessViews(context, 0, n, uavs, Ptr.nil());
 		uavsBound = n;

@@ -241,6 +241,7 @@ class SiteProcess {
 		var wrapped = Sandbox.wrap(Sys.programPath(), args, frameDir, sandboxEnabled, extraWriteDirs);
 		sandboxed = wrapped.sandboxed;
 		var p = new Process(wrapped.cmd, wrapped.args, {env: env});
+		if (sandboxEnabled && !sandboxed && Sandbox.confinePid(p.pid)) sandboxed = true;
 		proc = p;
 		lastHeartbeat = haxe.Timer.stamp();
 

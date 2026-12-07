@@ -186,7 +186,7 @@ final class RenderThread {
 	// frames locked at half the display's rate. 1 ms while something moves
 	// only, for the power it costs)
 	function tick(on:Bool) {
-		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 		if (on == fine) return;
 		fine = on;
 		if (on) Winmm.timeBeginPeriod(1) else Winmm.timeEndPeriod(1);
@@ -210,7 +210,7 @@ final class RenderThread {
 	}
 }
 
-#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 @:hxmc.c @:hxmc.lib("winmm") extern class Winmm {
 	static function timeBeginPeriod(ms:Int):Int;
 	static function timeEndPeriod(ms:Int):Int;

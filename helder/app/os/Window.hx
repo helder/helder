@@ -520,7 +520,7 @@ class Window implements helder.core.input.Source {
 		if (closed || HEADLESS || paths.length == 0 || !Lambda.exists(allowed, op -> op != DragOperation.None)) return false;
 		#if (!helder.headless && (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64"))
 		var started = mac().dragFiles(paths, image, offsetX, offsetY, allowed, done);
-		#elseif (!helder.headless && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64"))
+		#elseif (!helder.headless && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")))
 		var started = win().dragFiles(paths, image, offsetX, offsetY, allowed, done);
 		#elseif (!helder.headless && hxmc.libc == "glibc" && (hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64"))
 		var started = Std.isOfType(native, X11Window) && x11().dragFiles(paths, allowed, done);

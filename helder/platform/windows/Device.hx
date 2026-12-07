@@ -1,7 +1,7 @@
 package helder.platform.windows;
 
 import helder.app.os.DeviceInfo.DeviceDetails;
-#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 import helder.platform.windows.User32;
 import hxmc.unsafe.*;
 #end
@@ -12,7 +12,7 @@ import hxmc.unsafe.*;
 class Device {
 	public static function details():DeviceDetails {
 		var d:DeviceDetails = {model: "", manufacturer: "", os: "Windows", osVersion: "", kind: Desktop};
-		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 		Arena.scoped(a -> {
 			// (RTL_OSVERSIONINFOW: its size, major, minor, build, platform, a service pack's 128 characters)
 			var v:Ptr<Int32> = a.alloc(276, 4);
@@ -38,7 +38,7 @@ class Device {
 	}
 }
 
-#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 // (each as the rest of helder.app.os declares it: GetModuleHandleW fast as
 // User32.hx's Kernel32, GetProcAddress not, as Library.hx; an app with a
 // window links them all)

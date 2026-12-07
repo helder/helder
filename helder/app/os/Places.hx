@@ -26,7 +26,7 @@ class Places {
 		Seal.check("helder.app.os.Places.user()");
 		return #if helder.headless []
 		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64") helder.platform.apple.MacPlaces.user()
-		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64") helder.platform.windows.WinPlaces.user()
+		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")) helder.platform.windows.WinPlaces.user()
 		#elseif (hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64") helder.platform.linux.LinuxPlaces.user()
 		#else [] #end;
 	}
@@ -36,7 +36,7 @@ class Places {
 		Seal.check("helder.app.os.Places.volumes()");
 		return #if helder.headless []
 		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64") helder.platform.apple.MacPlaces.volumes()
-		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64") helder.platform.windows.WinPlaces.volumes()
+		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")) helder.platform.windows.WinPlaces.volumes()
 		#elseif (hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64") helder.platform.linux.LinuxPlaces.volumes()
 		#else [] #end;
 	}

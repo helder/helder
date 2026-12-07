@@ -343,6 +343,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		if (stale && document.host != null && document.host.laidOut != null) document.host.laidOut();
 		// (within the document, but while the viewport is stretched past an edge)
 		if (!mirroredOut && !trackpad.holds(viewport)) scrollTo(scrollX, scrollY);
+		if (hoverChain.length > 0) cursor = cursorOf(hoverChain[0]);
 	}
 
 	// (a long document laid out to a cut: what the viewport shows laid out before the frame is drawn, and a screen
@@ -1085,7 +1086,10 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			chain.push(n);
 			n = n.parentElement;
 		}
-		if (chain.length == hoverChain.length && (chain.length == 0 || chain[0] == hoverChain[0])) return;
+		if (chain.length == hoverChain.length && (chain.length == 0 || chain[0] == hoverChain[0])) {
+			cursor = cursorOf(el);
+			return;
+		}
 		var was = hoverChain.length > 0 ? hoverChain[0] : null;
 		if (was != null) {
 			for (k in ["pointerout", "mouseout"]) DomInput.fire(was, DomInput.pointerAt(k, x, y, 0, mods, 0, Mouse, 0, el));

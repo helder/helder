@@ -434,7 +434,13 @@ class App {
 		#end
 		{
 			#if (!helder.os || helder.os == "macos") if (Platform.os() == 1) MacWindow.poll(onFrame, onEvent) else #end
-			#if (!helder.os || helder.os == "windows") if (Platform.os() == 2) WinWindow.poll(onFrame, onEvent) else #end
+			#if (!helder.os || helder.os == "windows") if (Platform.os() == 2) WinWindow.poll(() -> {
+				loopTurn();
+				if (running && windows.length > 0) {
+					frame.tick(haxe.Timer.stamp(), false);
+					onFrame();
+				}
+			}, onEvent) else #end
 			#if (!helder.os || helder.os == "web") if (Platform.os() == 3) CanvasWindow.poll(onEvent) else #end
 			#if ((!helder.os || helder.os == "linux") && !helder.headless) if (WaylandWindow.chosen) WaylandWindow.poll(onEvent) else X11Window.poll(onEvent); #else {} #end
 			loopTurn();

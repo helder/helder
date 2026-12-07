@@ -2,7 +2,7 @@ package helder.platform.windows;
 
 import helder.app.os.Trash;
 
-#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 import helder.platform.windows.FileOpenDialog.Shell32Com;
 import hxmc.unsafe.*;
 

@@ -97,7 +97,7 @@ export function TabBar(props: TabBarProps) {
 					<button class={styles.winBtn} title="Minimize" onClick={props.onMinimize}>
 						<MinimizeIcon />
 					</button>
-					<button class={styles.winBtn} title={props.maximized() ? "Restore" : "Maximize"} onClick={props.onToggleMaximize}>
+					<button id="win-maximize" class={styles.winBtn} title={props.maximized() ? "Restore" : "Maximize"} onClick={props.onToggleMaximize}>
 						<MaximizeIcon maximized={props.maximized()} />
 					</button>
 					<button class={`${styles.winBtn} ${styles.winBtnClose}`} title="Close" onClick={props.onCloseWindow}>

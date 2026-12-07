@@ -12,7 +12,7 @@ import helder.platform.apple.Http.AppleWebSocket;
 #if (hxmc.target == "wasm32-wasi")
 import helder.platform.web.Http.WebWebSocket;
 #end
-#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64"))
+#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")))
 import helder.platform.windows.Http.WinWebSocket;
 #end
 #if (target.name == "hxmc" && (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64"))
@@ -103,7 +103,7 @@ class WebSocket {
 		return ws;
 		#end
 		// (Windows: WinHTTP's; a ca given: helder's own TLS)
-		#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64"))
+		#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")))
 		if (ca == null) {
 			var ws = new WebSocket(null, () -> {}, null, true);
 			ws.win = WinWebSocket.open(url);
@@ -160,7 +160,7 @@ class WebSocket {
 	var web:Null<WebWebSocket> = null;
 	#end
 
-	#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64"))
+	#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")))
 	var win:Null<WinWebSocket> = null;
 	#end
 
@@ -180,7 +180,7 @@ class WebSocket {
 			return m;
 		}
 		#end
-		#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64"))
+		#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")))
 		if (win != null) {
 			var m = win.receive();
 			if (m == null) closed = true;
@@ -233,7 +233,7 @@ class WebSocket {
 		#if (hxmc.target == "wasm32-wasi")
 		if (web != null) return web.send(text);
 		#end
-		#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64"))
+		#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")))
 		if (win != null) return win.send(text);
 		#end
 		frame(0x1, Bytes.ofString(text));
@@ -248,7 +248,7 @@ class WebSocket {
 		if (web != null) return;
 		#end
 		// (WinHTTP sends its own pings, and no other)
-		#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64"))
+		#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")))
 		if (win != null) return;
 		#end
 		frame(0x9, Bytes.alloc(0));
@@ -271,7 +271,7 @@ class WebSocket {
 			return;
 		}
 		#end
-		#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64"))
+		#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")))
 		if (win != null) {
 			closed = true;
 			win.close(code);

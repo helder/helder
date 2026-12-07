@@ -34,6 +34,9 @@ import hxmc.unsafe.*;
 	static function PostQuitMessage(code:Int):Void;
 	static function GetClientRect(hwnd:Ptr, r:Ptr<RECT>):Int;
 	static function AdjustWindowRectEx(r:Ptr<RECT>, style:Int, menu:Int, exStyle:Int):Int;
+	static function AdjustWindowRectExForDpi(r:Ptr<RECT>, style:Int, menu:Int, exStyle:Int, dpi:Int):Int;
+	static function SetCapture(hwnd:Ptr):Ptr;
+	static function ReleaseCapture():Int;
 	static function ScreenToClient(hwnd:Ptr, p:Ptr<POINT>):Int;
 	static function GetCursorPos(p:Ptr<POINT>):Int;
 	static function IsWindowVisible(hwnd:Ptr):Int;
@@ -148,6 +151,8 @@ class WM {
 	public static inline var MBUTTONUP = 0x0208;
 	public static inline var MOUSEWHEEL = 0x020A;
 	public static inline var MOUSEHWHEEL = 0x020E;
+	public static inline var SIZING = 0x0214;
+	public static inline var CAPTURECHANGED = 0x0215;
 	public static inline var ENTERSIZEMOVE = 0x0231;
 	public static inline var EXITSIZEMOVE = 0x0232;
 	public static inline var DPICHANGED = 0x02E0;

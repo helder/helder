@@ -75,7 +75,9 @@ class WinWindow {
 	public static var command:Null<(hwnd:Ptr, id:Int) -> Bool> = null;
 	static var onFrame:Null<Void->Void>;
 	static inline var SIZING_TIMER = 1;
-	#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+	var buttonsDown = 0;
+	var lastSizingFrame = 0.0;
+	#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 	static inline var FILE_DRAG_TIMER = 2;
 	static inline var START_FILE_DRAG = 0x8001; // WM_APP + 1
 	static var fileDrag:Null<FileDrag>;
@@ -122,11 +124,11 @@ class WinWindow {
 		}
 		#end
 		hwnd = Arena.scopedValue(a -> {
-			// (the outer size of a client area of w x h)
+			// (the outer size of a client area of w x h at the monitor's DPI)
 			var r = a.make(RECT);
 			r.value.right = w;
 			r.value.bottom = h;
-			User32.AdjustWindowRectEx(r, style(), 0, 0);
+			User32.AdjustWindowRectExForDpi(r, style(), 0, 0, Math.round(scale * 96));
 			// (inset: no caption above the client area)
 			if (owner.titlebar == Inset) r.value.top = 0;
 			// (transparent: no redirection surface, its pixels DirectComposition's alone)
@@ -227,7 +229,7 @@ class WinWindow {
 
 	function destroyNow() {
 		open.remove(this);
-		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 		var cancelled = fileDrag != null && fileDrag.hwnd == hwnd && !fileDrag.cancel() ? fileDrag : null;
 		if (cancelled != null) fileDrag = null;
 		#end
@@ -240,12 +242,12 @@ class WinWindow {
 		if (helder.core.dev.Hosted.handingOver && helder.core.dev.Hosted.get(helder.core.dev.Hosted.UI_WINDOW) == hwnd) return;
 		#end
 		User32.DestroyWindow(hwnd);
-		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 		if (cancelled != null) OsThread.back(() -> cancelled.done(DragOperation.None));
 		#end
 	}
 
-	#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+	#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 	function dragFiles(paths:Array<String>, image:Null<helder.web.image.Image>, x:Float, y:Float, allowed:Array<DragOperation>,
 		done:DragOperation->Void):Bool
 		return OsThread.get(() -> {
@@ -260,6 +262,10 @@ class WinWindow {
 			}
 			fileDrag = drag;
 			leftDown = false;
+			if (buttonsDown != 0) {
+				buttonsDown = 0;
+				User32.ReleaseCapture();
+			}
 			return true;
 		});
 
@@ -286,7 +292,7 @@ class WinWindow {
 			var r = a.make(RECT);
 			r.value.right = Math.round(w * scale);
 			r.value.bottom = Math.round(h * scale);
-			User32.AdjustWindowRectEx(r, style(), 0, 0);
+			User32.AdjustWindowRectExForDpi(r, style(), 0, 0, Math.round(scale * 96));
 			// (inset: no caption above the client area)
 			if (owner.titlebar == Inset) r.value.top = 0;
 			{w: r.value.right - r.value.left, h: r.value.bottom - r.value.top};
@@ -486,11 +492,11 @@ class WinWindow {
 			{x: Math.round(p.value.x / scale), y: Math.round(p.value.y / scale)};
 		}));
 
-	// (the frame's offset from the client area: AdjustWindowRectEx's; SWP_NOSIZE 1)
+	// (the frame's offset from the client area: AdjustWindowRectExForDpi's; SWP_NOSIZE 1)
 	function moveTo(x:Int, y:Int)
 		OsThread.run(() -> Arena.scoped(a -> {
 			var r = a.make(RECT);
-			User32.AdjustWindowRectEx(r, style(), 0, 0);
+			User32.AdjustWindowRectExForDpi(r, style(), 0, 0, Math.round(scale * 96));
 			if (owner.titlebar == Inset) r.value.top = 0;
 			User32.SetWindowPos(hwnd, Ptr.nil(), Math.round(x * scale) + r.value.left, Math.round(y * scale) + r.value.top, 0, 0, 0x1 | 0x4 | 0x10);
 		}));
@@ -838,7 +844,7 @@ class WinWindow {
 		e.kind = None;
 		e.window = w.owner;
 		switch message {
-			#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+			#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 			case START_FILE_DRAG:
 				w.runFileDrag();
 				return 0;
@@ -934,11 +940,56 @@ class WinWindow {
 					}
 				}
 			case WM.KEYDOWN | WM.KEYUP | WM.SYSKEYDOWN | WM.SYSKEYUP | WM.MOUSEMOVE | WM.LBUTTONDOWN | WM.LBUTTONUP | WM.RBUTTONDOWN | WM.RBUTTONUP | WM.MBUTTONDOWN | WM.MBUTTONUP:
-				#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+				var btnBit = switch message {
+					case WM.LBUTTONDOWN | WM.LBUTTONUP: 1;
+					case WM.MBUTTONDOWN | WM.MBUTTONUP: 2;
+					case WM.RBUTTONDOWN | WM.RBUTTONUP: 4;
+					case _: 0;
+				}
+				if (btnBit != 0) {
+					if (message == WM.LBUTTONDOWN || message == WM.MBUTTONDOWN || message == WM.RBUTTONDOWN) {
+						if (w.buttonsDown == 0) User32.SetCapture(hwnd);
+						w.buttonsDown |= btnBit;
+					} else {
+						w.buttonsDown &= ~btnBit;
+						if (w.buttonsDown == 0) User32.ReleaseCapture();
+					}
+				}
+				#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 				if (message == WM.LBUTTONDOWN) w.leftDown = true;
 				if (message == WM.LBUTTONUP) w.leftDown = false;
 				#end
 				w.input(e, message, wParam, lParam);
+			case WM.CAPTURECHANGED:
+				if (w.buttonsDown != 0) {
+					var heldButtons = w.buttonsDown;
+					w.buttonsDown = 0;
+					#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
+					w.leftDown = false;
+					#end
+					var cx = 0, cy = 0;
+					Arena.scoped(a -> {
+						var p = a.make(POINT);
+						User32.GetCursorPos(p);
+						User32.ScreenToClient(hwnd, p);
+						cx = p.value.x;
+						cy = p.value.y;
+					});
+					for (idx in 0...3) {
+						if ((heldButtons & (1 << idx)) != 0) {
+							e.kind = MouseUp;
+							e.button = idx + 1;
+							e.mods = mods();
+							e.x = cx;
+							e.y = cy;
+							e.phase = e.momentum = 0;
+							e.eased = false;
+							dispatch(e);
+						}
+					}
+					e.kind = None;
+				}
+				return 0;
 			case WM.MOUSEWHEEL | WM.MOUSEHWHEEL:
 				if (w.input(e, message, wParam, lParam)) {
 					dispatch(e);
@@ -1000,12 +1051,24 @@ class WinWindow {
 				}
 				return 0;
 			case WM.ENTERSIZEMOVE:
+				w.lastSizingFrame = 0.0;
 				User32.SetTimer(hwnd, SIZING_TIMER, 10, Ptr.nil());
 			case WM.EXITSIZEMOVE:
 				User32.KillTimer(hwnd, SIZING_TIMER);
+			case WM.SIZING:
+				if (onFrame != null && App.windows.length > 0) {
+					var now = haxe.Timer.stamp();
+					if (now - w.lastSizingFrame >= 0.012) {
+						w.lastSizingFrame = now;
+						OsThread.back(onFrame);
+					}
+				}
 			case WM.TIMER if (wParam == SIZING_TIMER):
 				// (a frame inside Windows' loop of a drag)
-				if (onFrame != null && App.windows.length > 0) OsThread.back(onFrame);
+				if (onFrame != null && App.windows.length > 0) {
+					w.lastSizingFrame = haxe.Timer.stamp();
+					OsThread.back(onFrame);
+				}
 				return 0;
 			case _:
 		}

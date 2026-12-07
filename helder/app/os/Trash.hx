@@ -8,7 +8,7 @@ class Trash {
 	@:typescript public static function available():Bool
 		return #if (helder.headless) false
 		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64"
-			|| hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64") true
+			|| hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64" || (!hxmc.target && helder.os == "windows")) true
 		#else false #end;
 
 	// Answers the item's new path where the system gives it. Throws on failure.
@@ -17,7 +17,7 @@ class Trash {
 		Seal.check('helder.app.os.Trash.move("$path")');
 		return #if helder.headless throw "Trash: unavailable"
 		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64") helder.platform.apple.MacTrash.move(path)
-		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64") helder.platform.windows.WinTrash.move(path)
+		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")) helder.platform.windows.WinTrash.move(path)
 		#elseif (hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64") helder.platform.linux.LinuxTrash.move(path)
 		#else throw "Trash: unavailable" #end;
 	}

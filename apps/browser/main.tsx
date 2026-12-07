@@ -64,6 +64,7 @@ function startBrowser() {
 	let canvasEl: HTMLCanvasElement | null = null;
 	let urlInputEl: HTMLInputElement | null = null;
 	let dragSpacerEl: HTMLElement | null = null;
+	let winMaximizeEl: HTMLElement | null = null;
 	let currentTab: Tab | null = null;
 
 	const activeTab = memo<Tab | null>(() => {
@@ -220,12 +221,16 @@ function startBrowser() {
 
 	ui.onClose = shutdownAll;
 
-	// Window hit-testing for inset titlebar drag region.
+	// Window hit-testing for inset titlebar drag region and Windows 11 Snap Layouts maximize button.
 	win.titlebarAt = (px, py) => {
 		const s = ui.scale;
 		const x = px / s;
 		const y = py / s;
 		if (y > 38) return "content";
+		if (winMaximizeEl) {
+			const r = winMaximizeEl.getBoundingClientRect();
+			if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return "maximize";
+		}
 		if (dragSpacerEl) {
 			const r = dragSpacerEl.getBoundingClientRect();
 			if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return "drag";
@@ -366,6 +371,7 @@ function startBrowser() {
 	canvasEl = document.querySelector("#viewport-canvas") as HTMLCanvasElement | null;
 	urlInputEl = document.querySelector("#url-input") as HTMLInputElement | null;
 	dragSpacerEl = document.querySelector("#drag-space") as HTMLElement | null;
+	winMaximizeEl = document.querySelector("#win-maximize") as HTMLElement | null;
 
 	openTab(initialUrl, initialJs);
 	TabSession.warmSpare();

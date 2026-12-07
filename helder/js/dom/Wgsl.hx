@@ -1025,21 +1025,26 @@ class Wgsl {
 		}
 
 		// Bindings
-		var uavIdx = 0;
+		var storageIdx = 0;
+		var storageVars = new Map<String, Bool>();
 		for (gv in globals) {
 			if (gv.isConst) {
-				sb.add("static const " + hlslType(gv.type) + " " + gv.name + " = " + (gv.init != null ? hlslExpr(gv.init) : "0") + ";\n");
+				sb.add("static const " + hlslType(gv.type) + " " + gv.name + " = " + (gv.init != null ? hlslExpr(gv.init, storageVars) : "0") + ";\n");
 			} else if (gv.space == "uniform") {
 				var slot = varSlots.get(gv.name);
 				sb.add('cbuffer _cb_${gv.name} : register(b$slot) {\n  ${hlslType(gv.type)} ${gv.name};\n};\n');
 			} else if (gv.space == "storage") {
 				var slot = varSlots.get(gv.name);
-				var et = (gv.type.name == "array" && gv.type.args.length > 0) ? hlslType(gv.type.args[0]) : hlslType(gv.type);
-				if (gv.access == "read_write") {
-					sb.add('RWStructuredBuffer<$et> ${gv.name} : register(u${uavIdx++});\n');
+				var idx = storageIdx++;
+				var elemType = (gv.type.name == "array" && gv.type.args.length > 0) ? gv.type.args[0] : gv.type;
+				var writable = gv.access == "read_write";
+				storageVars.set(gv.name, writable);
+				if (writable) {
+					sb.add('RWByteAddressBuffer ${gv.name} : register(u$idx);\n');
 				} else {
-					sb.add('StructuredBuffer<$et> ${gv.name} : register(t$slot);\n');
+					sb.add('ByteAddressBuffer ${gv.name} : register(t$slot);\n');
 				}
+				emitHlslStorageHelpers(sb, gv.name, elemType, writable, structMap);
 			} else if (gv.type.name == "texture_2d") {
 				var slot = varSlots.get(gv.name);
 				sb.add('Texture2D ${gv.name} : register(t$slot);\n');
@@ -1069,62 +1074,162 @@ class Wgsl {
 			else if (loc != null) sb.add(" : TEXCOORD" + parseIntOr(loc.args[0], 0));
 		}
 		sb.add(")" + retSem + " {\n");
-		for (st in entry.body) emitHlslStmt(sb, st, "  ");
+		for (st in entry.body) emitHlslStmt(sb, st, "  ", storageVars);
 		sb.add("}\n");
 		return sb.toString();
 	}
 
-	static function emitHlslStmt(sb:StringBuf, st:WStmt, indent:String) {
+	static function hlslElemStride(t:WType, structMap:Map<String, WStruct>):Int {
+		return switch t.name {
+			case "f32" | "i32" | "u32" | "bool": 4;
+			case "vec2": 8;
+			case "vec3" | "vec4": 16;
+			case "mat4x4": 64;
+			case _:
+				var st = structMap.get(t.name);
+				if (st == null) 4 else {
+					var off = 0;
+					for (f in st.fields) {
+						var sz = hlslElemStride(f.type, structMap);
+						var align = sz >= 16 ? 16 : sz;
+						off = (off + align - 1) & ~(align - 1);
+						off += sz;
+					}
+					(off + 15) & ~15;
+				}
+		};
+	}
+
+	static function hlslRawLoad(buf:String, t:WType, byteOff:String):String {
+		var comp = (t.args != null && t.args.length > 0) ? t.args[0].name : "f32";
+		var conv = switch comp {
+			case "i32": "asint";
+			case "u32": "";
+			case _: "asfloat";
+		};
+		return switch t.name {
+			case "i32": 'asint($buf.Load($byteOff))';
+			case "u32": '$buf.Load($byteOff)';
+			case "f32": 'asfloat($buf.Load($byteOff))';
+			case "vec2": conv == "" ? '$buf.Load2($byteOff)' : '$conv($buf.Load2($byteOff))';
+			case "vec3": conv == "" ? '$buf.Load3($byteOff)' : '$conv($buf.Load3($byteOff))';
+			case "vec4": conv == "" ? '$buf.Load4($byteOff)' : '$conv($buf.Load4($byteOff))';
+			case _: 'asfloat($buf.Load($byteOff))';
+		};
+	}
+
+	static function hlslRawStore(buf:String, t:WType, byteOff:String, val:String):String {
+		var comp = (t.args != null && t.args.length > 0) ? t.args[0].name : "f32";
+		var conv = comp == "u32" ? val : 'asuint($val)';
+		return switch t.name {
+			case "u32": '$buf.Store($byteOff, $val);';
+			case "i32" | "f32": '$buf.Store($byteOff, asuint($val));';
+			case "vec2": '$buf.Store2($byteOff, $conv);';
+			case "vec3": '$buf.Store3($byteOff, $conv);';
+			case "vec4": '$buf.Store4($byteOff, $conv);';
+			case _: '$buf.Store($byteOff, asuint($val));';
+		};
+	}
+
+	static function emitHlslStorageHelpers(sb:StringBuf, name:String, elemType:WType, writable:Bool, structMap:Map<String, WStruct>) {
+		var et = hlslType(elemType);
+		var stride = hlslElemStride(elemType, structMap);
+		var st = structMap.get(elemType.name);
+		if (st != null) {
+			sb.add('$et _load_$name(uint _i) {\n  uint _at = _i * ${stride}u;\n  $et _r;\n');
+			var off = 0;
+			for (f in st.fields) {
+				var sz = hlslElemStride(f.type, structMap);
+				var align = sz >= 16 ? 16 : sz;
+				off = (off + align - 1) & ~(align - 1);
+				sb.add('  _r.${f.name} = ' + hlslRawLoad(name, f.type, '_at + ${off}u') + ';\n');
+				off += sz;
+			}
+			sb.add('  return _r;\n}\n');
+			if (writable) {
+				sb.add('void _store_$name(uint _i, $et _v) {\n  uint _at = _i * ${stride}u;\n');
+				var off2 = 0;
+				for (f in st.fields) {
+					var sz = hlslElemStride(f.type, structMap);
+					var align = sz >= 16 ? 16 : sz;
+					off2 = (off2 + align - 1) & ~(align - 1);
+					sb.add('  ' + hlslRawStore(name, f.type, '_at + ${off2}u', '_v.' + f.name) + '\n');
+					off2 += sz;
+				}
+				sb.add('}\n');
+			}
+		} else {
+			sb.add('$et _load_$name(uint _i) { return ' + hlslRawLoad(name, elemType, '_i * ${stride}u') + '; }\n');
+			if (writable) {
+				sb.add('void _store_$name(uint _i, $et _v) { ' + hlslRawStore(name, elemType, '_i * ${stride}u', '_v') + ' }\n');
+			}
+		}
+	}
+
+	static function emitHlslStmt(sb:StringBuf, st:WStmt, indent:String, storageVars:Map<String, Bool>) {
 		switch st {
 			case SBlock(stmts):
 				sb.add(indent + "{\n");
-				for (s in stmts) emitHlslStmt(sb, s, indent + "  ");
+				for (s in stmts) emitHlslStmt(sb, s, indent + "  ", storageVars);
 				sb.add(indent + "}\n");
 			case SVar(name, type, init, _):
 				if (type != null && type.name == "array" && type.size > 0) {
 					var et = type.args.length > 0 ? hlslType(type.args[0]) : "float";
-					sb.add(indent + et + " " + name + "[" + type.size + "]" + (init != null ? " = " + hlslExpr(init) : "") + ";\n");
+					sb.add(indent + et + " " + name + "[" + type.size + "]" + (init != null ? " = " + hlslExpr(init, storageVars) : "") + ";\n");
 				} else if (type == null && init != null && isArrayCall(init)) {
 					switch init {
 						case ECall(_, ta, sz, args):
 							var et = ta.length > 0 ? hlslType(ta[0]) : "float";
 							var n = sz > 0 ? sz : args.length;
-							sb.add(indent + et + " " + name + "[" + n + "] = " + hlslExpr(init) + ";\n");
+							sb.add(indent + et + " " + name + "[" + n + "] = " + hlslExpr(init, storageVars) + ";\n");
 						case _:
 					}
 				} else {
 					var t = type != null ? hlslType(type) : inferHlslType(init);
-					sb.add(indent + t + " " + name + (init != null ? " = " + hlslExpr(init) : "") + ";\n");
+					sb.add(indent + t + " " + name + (init != null ? " = " + hlslExpr(init, storageVars) : "") + ";\n");
 				}
-			case SAssign(lhs, op, rhs): sb.add(indent + hlslExpr(lhs) + " " + op + " " + hlslExpr(rhs) + ";\n");
-			case SExpr(e): sb.add(indent + hlslExpr(e) + ";\n");
-			case SReturn(e): sb.add(indent + (e == null ? "return;\n" : "return " + hlslExpr(e) + ";\n"));
+			case SAssign(lhs, op, rhs):
+				switch lhs {
+					case EIndex(EIdent(bname), idx) if (storageVars.exists(bname)):
+						var iStr = hlslExpr(idx, storageVars);
+						var rStr = hlslExpr(rhs, storageVars);
+						if (op == "=") {
+							sb.add(indent + '_store_$bname($iStr, $rStr);\n');
+						} else {
+							var bin = op.substr(0, op.length - 1);
+							sb.add(indent + '_store_$bname($iStr, _load_$bname($iStr) $bin ($rStr));\n');
+						}
+					case _:
+						sb.add(indent + hlslExpr(lhs, storageVars) + " " + op + " " + hlslExpr(rhs, storageVars) + ";\n");
+				}
+			case SExpr(e): sb.add(indent + hlslExpr(e, storageVars) + ";\n");
+			case SReturn(e): sb.add(indent + (e == null ? "return;\n" : "return " + hlslExpr(e, storageVars) + ";\n"));
 			case SIf(cond, tb, eb):
-				sb.add(indent + "if (" + hlslExpr(cond) + ") {\n");
-				emitHlslBody(sb, tb, indent + "  ");
+				sb.add(indent + "if (" + hlslExpr(cond, storageVars) + ") {\n");
+				emitHlslBody(sb, tb, indent + "  ", storageVars);
 				sb.add(indent + "}\n");
 				if (eb != null) {
 					sb.add(indent + "else {\n");
-					emitHlslBody(sb, eb, indent + "  ");
+					emitHlslBody(sb, eb, indent + "  ", storageVars);
 					sb.add(indent + "}\n");
 				}
 			case SFor(init, cond, update, body):
 				sb.add(indent + "for (");
-				if (init != null) emitHlslForPart(sb, init);
+				if (init != null) emitHlslForPart(sb, init, storageVars);
 				sb.add("; ");
-				if (cond != null) sb.add(hlslExpr(cond));
+				if (cond != null) sb.add(hlslExpr(cond, storageVars));
 				sb.add("; ");
-				if (update != null) emitHlslForPart(sb, update);
+				if (update != null) emitHlslForPart(sb, update, storageVars);
 				sb.add(") {\n");
-				emitHlslBody(sb, body, indent + "  ");
+				emitHlslBody(sb, body, indent + "  ", storageVars);
 				sb.add(indent + "}\n");
 			case SWhile(cond, body):
-				sb.add(indent + "while (" + hlslExpr(cond) + ") {\n");
-				emitHlslBody(sb, body, indent + "  ");
+				sb.add(indent + "while (" + hlslExpr(cond, storageVars) + ") {\n");
+				emitHlslBody(sb, body, indent + "  ", storageVars);
 				sb.add(indent + "}\n");
 			case SLoop(body):
 				sb.add(indent + "while (true) {\n");
-				emitHlslBody(sb, body, indent + "  ");
+				emitHlslBody(sb, body, indent + "  ", storageVars);
 				sb.add(indent + "}\n");
 			case SBreak: sb.add(indent + "break;\n");
 			case SContinue: sb.add(indent + "continue;\n");
@@ -1132,20 +1237,20 @@ class Wgsl {
 		}
 	}
 
-	static function emitHlslBody(sb:StringBuf, st:WStmt, indent:String) {
+	static function emitHlslBody(sb:StringBuf, st:WStmt, indent:String, storageVars:Map<String, Bool>) {
 		switch st {
-			case SBlock(stmts): for (s in stmts) emitHlslStmt(sb, s, indent);
-			case _: emitHlslStmt(sb, st, indent);
+			case SBlock(stmts): for (s in stmts) emitHlslStmt(sb, s, indent, storageVars);
+			case _: emitHlslStmt(sb, st, indent, storageVars);
 		}
 	}
 
-	static function emitHlslForPart(sb:StringBuf, st:WStmt) {
+	static function emitHlslForPart(sb:StringBuf, st:WStmt, storageVars:Map<String, Bool>) {
 		switch st {
 			case SVar(name, type, init, _):
 				var t = type != null ? hlslType(type) : inferHlslType(init);
-				sb.add(t + " " + name + (init != null ? " = " + hlslExpr(init) : ""));
-			case SAssign(lhs, op, rhs): sb.add(hlslExpr(lhs) + " " + op + " " + hlslExpr(rhs));
-			case SExpr(e): sb.add(hlslExpr(e));
+				sb.add(t + " " + name + (init != null ? " = " + hlslExpr(init, storageVars) : ""));
+			case SAssign(lhs, op, rhs): sb.add(hlslExpr(lhs, storageVars) + " " + op + " " + hlslExpr(rhs, storageVars));
+			case SExpr(e): sb.add(hlslExpr(e, storageVars));
 			case _:
 		}
 	}
@@ -1161,19 +1266,21 @@ class Wgsl {
 		};
 	}
 
-	static function hlslExpr(e:WExpr):String {
+	static function hlslExpr(e:WExpr, storageVars:Map<String, Bool>):String {
 		return switch e {
 			case EInt(v): cleanNum(v, false);
 			case EFloat(v): cleanNum(v, true);
 			case EBool(v): v ? "true" : "false";
 			case EIdent(name): name;
-			case EParen(inner): "(" + hlslExpr(inner) + ")";
-			case EUnary(op, inner): op + hlslExpr(inner);
-			case EBinary(op, a, b): hlslExpr(a) + " " + op + " " + hlslExpr(b);
-			case EMember(obj, field): hlslExpr(obj) + "." + field;
-			case EIndex(obj, idx): hlslExpr(obj) + "[" + hlslExpr(idx) + "]";
+			case EParen(inner): "(" + hlslExpr(inner, storageVars) + ")";
+			case EUnary(op, inner): op + hlslExpr(inner, storageVars);
+			case EBinary(op, a, b): hlslExpr(a, storageVars) + " " + op + " " + hlslExpr(b, storageVars);
+			case EMember(obj, field): hlslExpr(obj, storageVars) + "." + field;
+			case EIndex(EIdent(bname), idx) if (storageVars.exists(bname)):
+				'_load_$bname(' + hlslExpr(idx, storageVars) + ')';
+			case EIndex(obj, idx): hlslExpr(obj, storageVars) + "[" + hlslExpr(idx, storageVars) + "]";
 			case ECall(callee, typeArgs, _, args):
-				var argStrs = [for (a in args) hlslExpr(a)];
+				var argStrs = [for (a in args) hlslExpr(a, storageVars)];
 				if (callee == "array") {
 					"{" + argStrs.join(", ") + "}";
 				} else if (callee == "textureSample" && args.length >= 3) {

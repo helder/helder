@@ -1,6 +1,6 @@
 package helder.platform.windows;
 
-#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 import hxmc.unsafe.*;
 #end
 
@@ -10,7 +10,7 @@ import hxmc.unsafe.*;
 class Paths {
 	// which: Paths' (0 temp, 9 documents, 13 cache, 14 data); name: the app's
 	public static function path(which:Int, name:String):Null<String> {
-		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 		if (which == 0)
 			return Arena.scopedValue(a -> {
 				var buf = a.alloc(2 * 262 + 2, 2);
@@ -29,7 +29,7 @@ class Paths {
 		#end
 	}
 
-	#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+	#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 	// (KF_FLAG_CREATE by default; the path CoTaskMemFree's)
 	@:allow(helder.platform.windows.WinPlaces) static function known(guid:String, flags = 0x8000):Null<String>
 		return Arena.scopedValue(a -> {
@@ -60,7 +60,7 @@ class Paths {
 	#end
 }
 
-#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 @:hxmc.c @:hxmc.lib("shell32") private extern class Shell {
 	static function SHGetKnownFolderPath(id:Ptr, flags:Int, token:Ptr, path:Ptr<Ptr>):Int;
 }

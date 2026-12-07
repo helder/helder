@@ -52,7 +52,7 @@ class Paths {
 		#elseif (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
 		var d = helder.platform.apple.Paths.dir(which);
 		return d == null || Platform.apple() >= 1 || which == TEMP || which == DOCUMENTS ? d : d + "/" + (app ?? helder.platform.apple.Paths.bundleId() ?? name());
-		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 		return helder.platform.windows.Paths.path(which, app ?? name());
 		#else
 		var home = Sys.getEnv("HOME") ?? "";

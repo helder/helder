@@ -253,6 +253,7 @@ class UiWindow {
 		page.resize(w / scale, h / scale);
 		page.scale = scale;
 		page.update();
+		window.cursor = page.cursor;
 		// (the compositor gliding: the program busy too, a full collection would stop its frames with the program's)
 		#if (!helder.headless && !helder.soft && hxmc.target != "wasm32-wasi")
 		if (compositor != null && compositor.moving()) helder.app.os.App.active();
@@ -370,6 +371,7 @@ class UiWindow {
 		if (Page.accessEpoch != accessSent) sendAccess();
 		textInput();
 		syncScroll();
+		window.cursor = page.cursor;
 		if (onFrame != null) onFrame();
 	}
 	#end

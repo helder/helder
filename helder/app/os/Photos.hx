@@ -40,7 +40,7 @@ class Photos {
 		return helder.platform.apple.ApplePhotos.pick(max);
 		#elseif (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64")
 		return helder.platform.android.AndroidPhotos.pick(max);
-		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64")
+		#elseif (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
 		return dialog();
 		#else
 		return [];
