@@ -3,11 +3,9 @@ package helder.web.host;
 import haxe.exceptions.CancellationException;
 import haxe.io.Bytes;
 import haxe.io.BytesBuffer;
-import helder.core.url.Url as CoreUrl;
 import helder.engine.css.CssUrl;
 import helder.web.async.http.Client;
 import helder.web.encoding.TextDecoder;
-import helder.web.net.HttpStream;
 import helder.web.streams.Compression.Decompressor;
 
 using StringTools;
@@ -33,19 +31,6 @@ class Remote {
 		if (contentType == null || contentType == "") return null;
 		var c = ~/charset\s*=\s*"?([^\s;"]+)/i;
 		return c.match(contentType) ? c.matched(1).toLowerCase() : null;
-	}
-
-	static function hasProxy(url:String):Bool {
-		#if (hxmc.target == "wasm32-wasi")
-		return true;
-		#else
-		var u = CoreUrl.parse(url);
-		if (u == null) return false;
-		var h = u.host.toLowerCase();
-		if (h == "localhost" || h == "127.0.0.1" || h == "[::1]" || h == "::1") return false;
-		var p = u.scheme == "https" ? (Sys.getEnv("HTTPS_PROXY") ?? Sys.getEnv("https_proxy")) : (Sys.getEnv("HTTP_PROXY") ?? Sys.getEnv("http_proxy"));
-		return p != null && p.trim() != "";
-		#end
 	}
 
 	// null: not there (a document's error page is one where errors is set)
@@ -76,9 +61,10 @@ class Remote {
 		return r;
 	}
 
-	// Stream an HTTP(S) HTML document chunk-by-chunk (with redirects, streaming gzip/deflate/brotli
-	// decompression, and stateful charset decoding), falling back cleanly to buffered load() if
-	// a proxy, unsupported Content-Encoding, or transport issue requires it.
+	// Stream an HTTP(S) HTML document chunk-by-chunk via Client.stream() (OS HTTP/2 & HTTP/3
+	// stacks on Apple/Windows/Linux, with pure-Haxe fallback), handling redirects up to 10 hops,
+	// streaming gzip/deflate/brotli decompression (without double-decompressing when the OS
+	// stack already decoded Content-Encoding), and stateful charset decoding.
 	@:coroutine public static function stream(url:String, kind:String, errors = false, ?onChunk:(text:String, url:String) -> Void):Null<Loaded> {
 		if (url.startsWith("file://")) {
 			var bytes = sys.io.File.getBytes(path(url));
@@ -88,55 +74,52 @@ class Remote {
 			}
 			return {bytes: bytes, charset: null, url: url};
 		}
-		if (hasProxy(url)) return loadAndEmit(url, kind, errors, onChunk);
 
 		var at = url;
 		var reqHeaders = [
-			["Connection", "close"],
 			["Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"],
 			["Accept-Encoding", "gzip, deflate, br"]
 		];
 		for (_ in 0...10) {
-			var u = CoreUrl.parse(at);
-			if (u == null) return loadAndEmit(at, kind, errors, onChunk);
-			var s = try HttpStream.get(u, reqHeaders) catch (e:CancellationException) {
-				throw e;
-			} catch (_:Dynamic) {
-				return loadAndEmit(at, kind, errors, onChunk);
-			};
-
-			var to = s.headers.get("location");
-			if (s.status >= 300 && s.status < 400 && to != null) {
-				s.close();
-				at = CssUrl.resolve(at, to);
-				if (at.startsWith("file:")) return null;
-				continue;
-			}
-			if (s.status >= 400 && !errors) {
-				s.close();
-				return null;
-			}
-
-			var enc = (s.headers.get("content-encoding") ?? "").trim().toLowerCase();
-			var decomp:Null<Decompressor> = switch enc {
-				case "", "identity": null;
-				case "gzip", "x-gzip": new Decompressor(Gzip);
-				case "deflate": new Decompressor(Deflate);
-				case "br": new Decompressor(Brotli);
-				case _:
-					s.close();
-					return loadAndEmit(at, kind, errors, onChunk);
-			};
-
-			var charset = parseCharset(s.headers.get("content-type"));
-			var decoder = onChunk != null ? makeDecoder(charset) : null;
+			var status = 0;
+			var location:Null<String> = null;
+			var skipBody = false;
+			var unsupportedEncoding = false;
+			var decomp:Null<Decompressor> = null;
+			var charset:Null<String> = null;
+			var decoder:Null<TextDecoder> = null;
 			var out = new BytesBuffer();
 			var emitted = false;
+
 			try {
-				var chunk:Null<Bytes>;
-				while ((chunk = s.read()) != null) {
+				Client.stream(at, {kind: kind, followRedirects: false, headerList: reqHeaders}, (st, headers, _, _) -> {
+					status = st;
+					location = headers.get("location");
+					if (st >= 300 && st < 400 && location != null) {
+						skipBody = true;
+						return;
+					}
+					if (st >= 400 && !errors) {
+						skipBody = true;
+						return;
+					}
+					var enc = (headers.get("content-encoding") ?? "").trim().toLowerCase();
+					decomp = switch enc {
+						case "", "identity": null;
+						case "gzip", "x-gzip": new Decompressor(Gzip);
+						case "deflate": new Decompressor(Deflate);
+						case "br": new Decompressor(Brotli);
+						case _:
+							unsupportedEncoding = true;
+							skipBody = true;
+							null;
+					};
+					charset = parseCharset(headers.get("content-type"));
+					decoder = onChunk != null ? makeDecoder(charset) : null;
+				}, chunk -> {
+					if (skipBody || chunk.length == 0) return;
 					var plain = decomp != null ? decomp.write(chunk) : chunk;
-					if (plain.length == 0) continue;
+					if (plain.length == 0) return;
 					out.addBytes(plain, 0, plain.length);
 					if (onChunk != null && decoder != null) {
 						var text = decoder.decode(plain, {stream: true});
@@ -145,7 +128,17 @@ class Remote {
 							onChunk(text, at);
 						}
 					}
+				});
+
+				if (status >= 300 && status < 400 && location != null) {
+					at = CssUrl.resolve(at, location);
+					// (a server never sends a page to this machine's files)
+					if (at.startsWith("file:")) return null;
+					continue;
 				}
+				if (unsupportedEncoding) return loadAndEmit(at, kind, errors, onChunk);
+				if (status >= 400 && !errors) return null;
+
 				if (decomp != null) {
 					var tail = decomp.finish();
 					if (tail.length > 0) {
@@ -166,18 +159,15 @@ class Remote {
 						onChunk(flush, at);
 					}
 				}
-				s.close();
 			} catch (e:CancellationException) {
-				s.close();
 				throw e;
 			} catch (_:Dynamic) {
-				s.close();
 				if (!emitted) return loadAndEmit(at, kind, errors, onChunk);
 				return null;
 			}
 
 			var bytes = out.getBytes();
-			if (s.status >= 400 && (!errors || bytes.length == 0)) return null;
+			if (status >= 400 && (!errors || bytes.length == 0)) return null;
 			return {bytes: bytes, charset: charset, url: at};
 		}
 		return null;

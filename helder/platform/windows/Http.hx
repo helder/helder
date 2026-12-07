@@ -5,12 +5,13 @@ import helder.core.async.Lock;
 import helder.core.async.Loop;
 import helder.web.async.http.WebSocket;
 import helder.web.async.http.Client;
-#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64"))
+#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")))
 import haxe.Exception;
 import haxe.io.Bytes;
 import helder.core.async.*;
 import helder.web.async.http.Client.Reply;
 import helder.web.async.http.Client.RequestOptions;
+import helder.web.async.http.Client.StreamReply;
 import hxmc.unsafe.*;
 import helder.core.async.Errors;
 
@@ -39,8 +40,17 @@ class Http {
 	static inline var FAILED = 0x00200000;
 
 	@:coroutine public static function request(url:String, options:Null<RequestOptions>):Reply {
+		var chunks = new haxe.io.BytesBuffer();
+		var r = stream(url, options, null, b -> chunks.add(b));
+		return new Reply(r.status, r.headers, chunks.getBytes(), r.statusText, r.headerList, r.url, r.redirected);
+	}
+
+	@:coroutine public static function stream(url:String, options:Null<RequestOptions>,
+			onHead:Null<(status:Int, headers:Map<String, String>, headerList:Array<Array<String>>, finalUrl:String) -> Void>,
+			onChunk:Null<(chunk:Bytes) -> Void>):StreamReply {
 		var u = Client.Url.parse(url);
 		var method = options?.method ?? "GET";
+		var follow = options?.followRedirects != false;
 		var conn = Arena.scopedValue(a -> WinHttpApi.WinHttpConnect(open(url), a.wstring(u.host), u.port, 0));
 		if (conn.isNull()) throw new Exception('$url: WinHTTP did not connect');
 		// (WINHTTP_FLAG_SECURE)
@@ -53,7 +63,7 @@ class Http {
 		LibC.memset(ctx, 0, SIZE);
 		// (the completions only: no handle's closing after the context is gone)
 		WinHttpApi.WinHttpSetStatusCallback(req, Callback.addr(callback), SENT | HEADERS | DATA | READ | FAILED, 0);
-		if (options?.followRedirects == false) {
+		if (!follow) {
 			// (WINHTTP_OPTION_DISABLE_FEATURE = 63, WINHTTP_DISABLE_REDIRECTS = 2)
 			var opt = LibC.malloc(4);
 			Mem.setI32(opt, 0, 2);
@@ -79,11 +89,16 @@ class Http {
 		// (the body WinHTTP's until the request ends: malloc'ed)
 		var data = body.length > 0 ? LibC.malloc(body.length) : Ptr.nil();
 		if (body.length > 0) LibC.memcpy(data, BytesPtr.of(body, 0, body.length), body.length);
-		var chunks = new haxe.io.BytesBuffer(), status = 0, statusText = "", map = new Map<String, String>(), list:Array<Array<String>> = [];
+		var readBuf = Ptr.nil();
+		var status = 0, statusText = "", map = new Map<String, String>(), list:Array<Array<String>> = [], finalUrl = url;
 		inline function close() {
 			WinHttpApi.WinHttpSetStatusCallback(req, Ptr.nil(), 0, 0);
 			WinHttpApi.WinHttpCloseHandle(req);
 			WinHttpApi.WinHttpCloseHandle(conn);
+			if (!readBuf.isNull()) {
+				LibC.free(readBuf);
+				readBuf = Ptr.nil();
+			}
 			if (!data.isNull()) LibC.free(data);
 			LibC.free(ctx);
 		}
@@ -99,29 +114,41 @@ class Http {
 			statusText = parsed.statusText;
 			map = parsed.map;
 			list = parsed.list;
+			if (follow) finalUrl = urlOf(req, url);
+			if (onHead != null) onHead(status, map, list, finalUrl);
 			while (true) {
 				if (!WinHttpApi.WinHttpQueryDataAvailable(req, Ptr.nil())) throw new Exception('$url: WinHTTP did not read (${Win32.GetLastError()})');
 				await(ctx, DATA, url);
 				var n = Mem.getI32(ctx, INFO);
 				if (n <= 0) break;
-				var buf = LibC.malloc(n);
-				if (!WinHttpApi.WinHttpReadData(req, buf, n, Ptr.nil())) {
-					LibC.free(buf);
-					throw new Exception('$url: WinHTTP did not read (${Win32.GetLastError()})');
-				}
+				readBuf = LibC.malloc(n);
+				if (!WinHttpApi.WinHttpReadData(req, readBuf, n, Ptr.nil())) throw new Exception('$url: WinHTTP did not read (${Win32.GetLastError()})');
 				await(ctx, READ, url);
-				var got = Mem.getI32(ctx, INFO), b = Bytes.alloc(got);
-				if (got > 0) BytesPtr.copyIn(b, 0, buf, got);
-				LibC.free(buf);
-				chunks.add(b);
-				if (got == 0) break;
+				var got = Mem.getI32(ctx, INFO);
+				var b = got > 0 ? Bytes.alloc(got) : null;
+				if (got > 0) BytesPtr.copyIn(b, 0, readBuf, got);
+				LibC.free(readBuf);
+				readBuf = Ptr.nil();
+				if (got <= 0) break;
+				if (onChunk != null && b != null) onChunk(b);
 			}
 		} catch (e:Exception) {
 			close();
 			throw Errors.kept(e);
 		}
 		close();
-		return new Reply(status, map, chunks.getBytes(), statusText, list, url, false);
+		var hash = url.indexOf("#");
+		var baseUrl = hash < 0 ? url : url.substr(0, hash);
+		var redirected = follow && finalUrl != "" && finalUrl != baseUrl;
+		return {
+			status: status,
+			statusText: statusText,
+			headers: map,
+			headerList: list,
+			url: finalUrl,
+			redirected: redirected,
+			decoded: false
+		};
 	}
 
 	static function open(url:String):Ptr {
@@ -130,7 +157,36 @@ class Http {
 		session = Arena.scopedValue(a -> WinHttpApi.WinHttpOpen(a.wstring("helder"), 4, Ptr.nil(), Ptr.nil(), 0x10000000));
 		if (session.isNull()) session = Arena.scopedValue(a -> WinHttpApi.WinHttpOpen(a.wstring("helder"), 0, Ptr.nil(), Ptr.nil(), 0x10000000));
 		if (session.isNull()) throw new Exception('$url: WinHTTP did not open');
+		// (WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL = 133, WINHTTP_PROTOCOL_FLAG_HTTP2 = 1; ignored on older Windows)
+		var h2 = LibC.malloc(4);
+		Mem.setI32(h2, 0, 1);
+		WinHttpApi.WinHttpSetOption(session, 133, h2, 4);
+		LibC.free(h2);
 		return session;
+	}
+
+	// (WINHTTP_OPTION_URL = 23: final URL after redirects)
+	static function urlOf(req:Ptr, fallback:String):String {
+		var len = LibC.malloc(4);
+		Mem.setI32(len, 0, 0);
+		WinHttpApi.WinHttpQueryOption(req, 23, Ptr.nil(), len);
+		var n = Mem.getI32(len, 0);
+		var out = fallback;
+		if (n > 0) {
+			var buf:Ptr<UInt16> = LibC.malloc(n + 2);
+			if (WinHttpApi.WinHttpQueryOption(req, 23, buf, len)) {
+				var chars = Std.int(Mem.getI32(len, 0) / 2);
+				while (chars > 0 && buf[chars - 1] == 0) chars--;
+				if (chars > 0) {
+					var sb = new StringBuf();
+					for (i in 0...chars) sb.addChar(buf[i]);
+					out = sb.toString();
+				}
+			}
+			LibC.free(buf);
+		}
+		LibC.free(len);
+		return out;
 	}
 
 	// (the step's end, polled on the loop's turns: its event taken; a failure thrown)
@@ -421,6 +477,7 @@ class WinWebSocket {
 	static function WinHttpReadData(req:Ptr, buf:Ptr, n:Int, read:Ptr):Bool;
 	static function WinHttpCloseHandle(h:Ptr):Bool;
 	static function WinHttpSetOption(h:Ptr, option:Int, buf:Ptr, len:Int):Bool;
+	static function WinHttpQueryOption(h:Ptr, option:Int, buf:Ptr, len:Ptr):Bool;
 	static function WinHttpWebSocketCompleteUpgrade(req:Ptr, ctx:Ptr):Ptr;
 	static function WinHttpWebSocketSend(ws:Ptr, type:Int, buf:Ptr, len:Int):Int;
 	static function WinHttpWebSocketReceive(ws:Ptr, buf:Ptr, len:Int, read:Ptr, type:Ptr):Int;

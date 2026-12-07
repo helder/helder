@@ -34,47 +34,26 @@ class Client {
 		return helder.platform.web.Http.request(url, options);
 		#end
 		// (Windows: WinHTTP, http and https, the system's proxies and certificates; a ca given: helder's own TLS)
-		#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64"))
+		#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")))
 		if (options?.ca == null) return helder.platform.windows.Http.request(url, options);
 		#end
 		// (Android: HttpURLConnection, the app's network security config; a ca given: helder's own TLS)
 		#if (target.name == "hxmc" && (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64"))
 		if (options?.ca == null) return helder.platform.android.Http.request(url, options);
 		#end
+		// (Linux: libcurl.so.4 when present, HTTP/2 over TLS and system CA/proxies; else helder's own TLS)
+		#if (target.name == "hxmc" && (hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64" || (!hxmc.target && helder.os == "linux")))
+		if (options?.ca == null && helder.platform.linux.Http.available()) return helder.platform.linux.Http.request(url, options);
+		#end
 		// (macOS and iOS: NSURLSession, http and https, the system's TLS, proxies and HTTP/2; a ca given: helder's own TLS)
-		#if (target.name == "hxmc" && (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64"))
+		#if (target.name == "hxmc" && (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64" || (!hxmc.target && helder.os == "macos")))
 		if (options?.ca == null) return helder.platform.apple.Http.request(url, options);
 		#elseif (target.name != "hxmc" || hxmc.target == "wasm32-wasi")
 		if (StringTools.startsWith(url, "https://")) throw new Exception('https needs a native target here: $url');
 		#end
 		var u = Url.parse(url);
 		var method = options?.method ?? "GET";
-		var body = options?.body ?? (options?.text != null ? Bytes.ofString(options.text) : Bytes.alloc(0));
-		var head = new StringBuf();
-		var hostHeader = u.host.indexOf(":") >= 0 ? '[${u.host}]' : u.host;
-		head.add('$method ${u.path} HTTP/1.1\r\nhost: $hostHeader${u.port == (u.secure ? 443 : 80) ? "" : ":" + u.port}\r\nconnection: close\r\n');
-		var hasContentType = false;
-		var hasContentLength = false;
-		if (options?.headerList != null) {
-			for (pair in options.headerList) {
-				var k = pair[0], v = pair[1];
-				var kl = k.toLowerCase();
-				if (kl == "content-type") hasContentType = true;
-				if (kl == "content-length") hasContentLength = true;
-				head.add('$k: $v\r\n');
-			}
-		} else {
-			final given = options?.headers ?? new Map();
-			for (k => v in given) {
-				var kl = k.toLowerCase();
-				if (kl == "content-type") hasContentType = true;
-				if (kl == "content-length") hasContentLength = true;
-				head.add('$k: $v\r\n');
-			}
-		}
-		if (options?.contentType != null && !hasContentType) head.add('content-type: ${options.contentType}\r\n');
-		if (!hasContentLength && (body.length > 0 || (method != "GET" && method != "HEAD"))) head.add('content-length: ${body.length}\r\n');
-		head.add("\r\n");
+		var all = buildWireRequest(u, method, options);
 		var s = Socket.connect(u.host, u.port);
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		// (https: TLS on the connection, mbedtls's)
@@ -92,10 +71,6 @@ class Client {
 		var io:helder.core.async.Stream.Source = s, out:helder.core.async.Stream.Sink = s;
 		#end
 		try {
-			var h = Bytes.ofString(head.toString());
-			var all = Bytes.alloc(h.length + body.length);
-			all.blit(0, h, 0, h.length);
-			all.blit(h.length, body, 0, body.length);
 			out.write(all, 0, all.length);
 			var reply = read(new Reader(io), method == "HEAD", url);
 			close(s #if (target.name == "hxmc" && hxmc.target != "wasm32-wasi"), tls #end);
@@ -104,6 +79,111 @@ class Client {
 			close(s #if (target.name == "hxmc" && hxmc.target != "wasm32-wasi"), tls #end);
 			throw Errors.kept(e);
 		}
+	}
+
+	// Stream an HTTP(S) response chunk-by-chunk using the platform's native HTTP/2 stack
+	// (NSURLSession on Apple, WinHTTP on Windows, libcurl on Linux) when available,
+	// falling back to pure-Haxe HTTP/1.1 streaming over Socket/TlsSocket.
+	@:coroutine public static function stream(url:String, ?options:RequestOptions,
+			?onHead:(status:Int, headers:Map<String, String>, headerList:Array<Array<String>>, finalUrl:String) -> Void,
+			?onChunk:(chunk:Bytes) -> Void):StreamReply {
+		#if (hxmc.target == "wasm32-wasi")
+		return emitReply(helder.platform.web.Http.request(url, options), onHead, onChunk, true);
+		#end
+		#if (target.name == "hxmc" && (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows")))
+		if (options?.ca == null) return helder.platform.windows.Http.stream(url, options, onHead, onChunk);
+		#end
+		#if (target.name == "hxmc" && (hxmc.target == "android-arm64" || hxmc.target == "android-x86_64"))
+		if (options?.ca == null) return emitReply(helder.platform.android.Http.request(url, options), onHead, onChunk, false);
+		#end
+		#if (target.name == "hxmc" && (hxmc.target == "linux-x86_64" || hxmc.target == "linux-arm64" || (!hxmc.target && helder.os == "linux")))
+		if (options?.ca == null && helder.platform.linux.Http.available()) return helder.platform.linux.Http.stream(url, options, onHead, onChunk);
+		#end
+		#if (target.name == "hxmc" && (hxmc.target == "macos-arm64" || hxmc.target == "macos-x86_64" || hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64" || (!hxmc.target && helder.os == "macos")))
+		if (options?.ca == null) return helder.platform.apple.Http.stream(url, options, onHead, onChunk);
+		#elseif (target.name != "hxmc" || hxmc.target == "wasm32-wasi")
+		if (StringTools.startsWith(url, "https://")) throw new Exception('https needs a native target here: $url');
+		#end
+		var u = Url.parse(url);
+		var method = options?.method ?? "GET";
+		var all = buildWireRequest(u, method, options);
+		var s = Socket.connect(u.host, u.port);
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		var tls:Null<TlsSocket> = null;
+		if (u.secure) {
+			try {
+				tls = TlsSocket.client(s, u.host, options?.ca == null ? null : sys.ssl.Certificate.fromString(options.ca));
+			} catch (e:Exception) {
+				s.close();
+				throw Errors.kept(e);
+			}
+		}
+		var io:helder.core.async.Stream.Source = tls ?? s, out:helder.core.async.Stream.Sink = tls ?? s;
+		#else
+		var io:helder.core.async.Stream.Source = s, out:helder.core.async.Stream.Sink = s;
+		#end
+		try {
+			out.write(all, 0, all.length);
+			var reply = readStream(new Reader(io), method == "HEAD", url, onHead, onChunk);
+			close(s #if (target.name == "hxmc" && hxmc.target != "wasm32-wasi"), tls #end);
+			return reply;
+		} catch (e:Exception) {
+			close(s #if (target.name == "hxmc" && hxmc.target != "wasm32-wasi"), tls #end);
+			throw Errors.kept(e);
+		}
+	}
+
+	static function emitReply(r:Reply,
+			onHead:Null<(status:Int, headers:Map<String, String>, headerList:Array<Array<String>>, finalUrl:String) -> Void>,
+			onChunk:Null<(chunk:Bytes) -> Void>, decoded:Bool):StreamReply {
+		if (onHead != null) onHead(r.status, r.headers, r.headerList, r.url);
+		if (onChunk != null && r.body.length > 0) onChunk(r.body);
+		return {
+			status: r.status,
+			statusText: r.statusText,
+			headers: r.headers,
+			headerList: r.headerList,
+			url: r.url,
+			redirected: r.redirected,
+			decoded: decoded
+		};
+	}
+
+	static function buildWireRequest(u:Url, method:String, options:Null<RequestOptions>):Bytes {
+		var body = options?.body ?? (options?.text != null ? Bytes.ofString(options.text) : Bytes.alloc(0));
+		var head = new StringBuf();
+		var hostHeader = u.host.indexOf(":") >= 0 ? '[${u.host}]' : u.host;
+		head.add('$method ${u.path} HTTP/1.1\r\nhost: $hostHeader${u.port == (u.secure ? 443 : 80) ? "" : ":" + u.port}\r\nconnection: close\r\n');
+		var hasContentType = false;
+		var hasContentLength = false;
+		if (options?.headerList != null) {
+			for (pair in options.headerList) {
+				var k = pair[0], v = pair[1];
+				var kl = k.toLowerCase();
+				if (kl == "content-type") hasContentType = true;
+				if (kl == "content-length") hasContentLength = true;
+				if (kl == "connection" || kl == "host") continue;
+				head.add('$k: $v\r\n');
+			}
+		} else {
+			final given = options?.headers ?? new Map();
+			for (k => v in given) {
+				var kl = k.toLowerCase();
+				if (kl == "content-type") hasContentType = true;
+				if (kl == "content-length") hasContentLength = true;
+				if (kl == "connection" || kl == "host") continue;
+				head.add('$k: $v\r\n');
+			}
+		}
+		if (options?.contentType != null && !hasContentType) head.add('content-type: ${options.contentType}\r\n');
+		if (!hasContentLength && (body.length > 0 || (method != "GET" && method != "HEAD"))) head.add('content-length: ${body.length}\r\n');
+		head.add("\r\n");
+		var h = Bytes.ofString(head.toString());
+		if (body.length == 0) return h;
+		var all = Bytes.alloc(h.length + body.length);
+		all.blit(0, h, 0, h.length);
+		all.blit(h.length, body, 0, body.length);
+		return all;
 	}
 
 	@:coroutine static function close(s:Socket #if (target.name == "hxmc" && hxmc.target != "wasm32-wasi"), tls:Null<TlsSocket> #end) {
@@ -116,7 +196,7 @@ class Client {
 		s.close();
 	}
 
-	@:coroutine static function read(r:Reader, head:Bool, url:String):Reply {
+	@:coroutine static function readHead(r:Reader):{status:Int, statusText:String, headers:Map<String, String>, headerList:Array<Array<String>>} {
 		var line = r.readLine();
 		if (line == null) throw new Exception("no response");
 		var sp1 = line.indexOf(" ");
@@ -138,11 +218,73 @@ class Client {
 			headerList.push([k, v]);
 			headers.set(k, headers.exists(k) ? headers.get(k) + ", " + v : v);
 		}
-		if (head || status == 204 || status == 205 || status == 304) return new Reply(status, headers, Bytes.alloc(0), statusText, headerList, url, false);
-		var length = headers.get("content-length");
-		if (length != null) return new Reply(status, headers, r.readBytes(Std.parseInt(length) ?? 0), statusText, headerList, url, false);
-		if ((headers.get("transfer-encoding") ?? "").toLowerCase().indexOf("chunked") >= 0) return new Reply(status, headers, chunked(r), statusText, headerList, url, false);
-		return new Reply(status, headers, r.readAll(), statusText, headerList, url, false);
+		return {status: status, statusText: statusText, headers: headers, headerList: headerList};
+	}
+
+	@:coroutine static function read(r:Reader, head:Bool, url:String):Reply {
+		var h = readHead(r);
+		if (head || h.status == 204 || h.status == 205 || h.status == 304) return new Reply(h.status, h.headers, Bytes.alloc(0), h.statusText, h.headerList, url, false);
+		var length = h.headers.get("content-length");
+		if (length != null) return new Reply(h.status, h.headers, r.readBytes(Std.parseInt(length) ?? 0), h.statusText, h.headerList, url, false);
+		if ((h.headers.get("transfer-encoding") ?? "").toLowerCase().indexOf("chunked") >= 0) return new Reply(h.status, h.headers, chunked(r), h.statusText, h.headerList, url, false);
+		return new Reply(h.status, h.headers, r.readAll(), h.statusText, h.headerList, url, false);
+	}
+
+	@:coroutine static function readStream(r:Reader, head:Bool, url:String,
+			onHead:Null<(status:Int, headers:Map<String, String>, headerList:Array<Array<String>>, finalUrl:String) -> Void>,
+			onChunk:Null<(chunk:Bytes) -> Void>):StreamReply {
+		var h = readHead(r);
+		if (onHead != null) onHead(h.status, h.headers, h.headerList, url);
+		if (!head && h.status != 204 && h.status != 205 && h.status != 304) {
+			var buf = Bytes.alloc(16384);
+			var length = h.headers.get("content-length");
+			if (length != null) {
+				var left = Std.parseInt(length) ?? 0;
+				while (left > 0) {
+					var n = r.read(buf, 0, left < buf.length ? left : buf.length);
+					if (n == 0) throw new haxe.io.Eof();
+					left -= n;
+					if (onChunk != null) onChunk(buf.sub(0, n));
+				}
+			} else if ((h.headers.get("transfer-encoding") ?? "").toLowerCase().indexOf("chunked") >= 0) {
+				while (true) {
+					var size = r.readLine();
+					if (size == null) throw new Exception("chunk missing");
+					var semi = size.indexOf(";");
+					var left = Std.parseInt("0x" + StringTools.trim(semi < 0 ? size : size.substr(0, semi)));
+					if (left == null || left < 0) throw new Exception("bad chunk size");
+					if (left == 0) {
+						while (true) {
+							var t = r.readLine();
+							if (t == null || t == "") break;
+						}
+						break;
+					}
+					while (left > 0) {
+						var n = r.read(buf, 0, left < buf.length ? left : buf.length);
+						if (n == 0) throw new haxe.io.Eof();
+						left -= n;
+						if (onChunk != null) onChunk(buf.sub(0, n));
+					}
+					r.readLine();
+				}
+			} else {
+				while (true) {
+					var n = r.read(buf, 0, buf.length);
+					if (n == 0) break;
+					if (onChunk != null) onChunk(buf.sub(0, n));
+				}
+			}
+		}
+		return {
+			status: h.status,
+			statusText: h.statusText,
+			headers: h.headers,
+			headerList: h.headerList,
+			url: url,
+			redirected: false,
+			decoded: false
+		};
 	}
 
 	@:coroutine static function chunked(r:Reader):Bytes {
@@ -224,6 +366,17 @@ typedef RequestOptions = {
 	// what it is for, as devtools' Network.ResourceType names it (Document,
 	// Stylesheet, Script, Image, Font, Fetch...): else guessed from the reply
 	?kind:String
+}
+
+@:typescript
+typedef StreamReply = {
+	status:Int,
+	statusText:String,
+	headers:Map<String, String>,
+	headerList:Array<Array<String>>,
+	url:String,
+	redirected:Bool,
+	decoded:Bool
 }
 
 @:typescript
