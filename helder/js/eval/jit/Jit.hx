@@ -71,8 +71,10 @@ class JitCompiled {
 	public final constCount:Int;
 	public final tier:Int;
 	public final callees:Null<Array<JitCallee>>;
+	public final extraSlots:Int;
+	public var tier2Tried:Bool = false;
 
-	public function new(entry:Ptr, consts:Ptr, localCount:Int, maxStack:Int, constCount:Int, tier = 1, ?callees:Array<JitCallee>) {
+	public function new(entry:Ptr, consts:Ptr, localCount:Int, maxStack:Int, constCount:Int, tier = 1, ?callees:Array<JitCallee>, extraSlots = 0) {
 		this.entry = entry;
 		this.consts = consts;
 		this.localCount = localCount;
@@ -80,7 +82,16 @@ class JitCompiled {
 		this.constCount = constCount;
 		this.tier = tier;
 		this.callees = callees;
+		this.extraSlots = extraSlots;
 	}
+}
+
+class CallSiteFeedback {
+	public var state:Int = 0; // 0 = empty, 1 = monomorphic, 2 = polymorphic/megamorphic
+	public var callee:Code = null;
+	public var hits:Int = 0;
+
+	public function new() {}
 }
 
 // Safe ARM64 Baseline JIT for hot pure-numeric JS functions and loops.
@@ -97,12 +108,19 @@ class Jit {
 	// Tier 1B (GC-safe general callback JIT) is opt-in until Phase 5 inlines IC/array fast paths
 	// in ARM64 (avoiding per-op @:hxmc.callback safepoint crossings on real websites).
 	public static var enableTier1B = false;
+	// Tier 2 (Polymorphic IC specialization + small hot callee inlining)
+	public static var enableTier2 = true;
 	// Number of calls before attempting tier-up compilation.
 	public static var threshold = 32;
+	// Number of calls before attempting Tier 2 optimizing compilation with collected IC/callee feedback.
+	public static var tier2Threshold = 64;
 	// Number of backward-branch iterations before attempting OSR compilation/entry.
 	public static var osrThreshold = 64;
 	public static var compiledCount(default, null) = 0;
 	public static var generalCompiledCount(default, null) = 0;
+	public static var tier2CompiledCount(default, null) = 0;
+	public static var polyIcSitesCompiled(default, null) = 0;
+	public static var inlinedCallSites(default, null) = 0;
 	public static var bailoutCount(default, null) = 0;
 	public static var osrCompiledCount(default, null) = 0;
 	public static var osrEntryCount(default, null) = 0;
@@ -151,7 +169,18 @@ class Jit {
 	static inline var H_STACK_PERM = 26;
 	static inline var H_VAR_OP = 27;
 	static inline var H_DEFINE_FIELD = 28;
-	static inline var HELPER_COUNT = 29;
+	// Tier 2 off-heap per-frame object/callee cache pointers (loaded into X26..X28 in Tier 2 prologue)
+	static inline var H_T2_META = 29;
+	static inline var H_T2_OBJ_NUMS = 30;
+	static inline var H_T2_OBJ_TAGS = 31;
+	static inline var HELPER_COUNT = 32;
+
+	// Tier 2 constants: up to 8 cached numeric slots per object (s0..s3 inline + slots[0..3] overflow)
+	static inline var OBJ_SLOTS = 8;
+	static inline var MAX_INLINE_BC = 128;
+	static inline var MAX_INLINE_LOCALS = 16;
+	static inline var MAX_INLINE_STACK = 16;
+	static inline var MAX_INLINE_ARGS = 4;
 
 	// Reusable off-heap scratch buffers for single-threaded Tier 1A execution
 	// (allocated once via LibC.malloc; never traced by hxmc GC).
@@ -169,6 +198,36 @@ class Jit {
 	static var t1bFrames:Array<Frame> = [];
 	static var t1bOffs:Array<Int> = [];
 	static var t1bDepth = 0;
+	// Tier 2 off-heap metadata & object numeric-slot mirror (zero raw GC pointers!)
+	static var t2Meta:Ptr = Ptr.nil();     // 2 * int64 per slot: [shapeId, funcId]
+	static var t2ObjNums:Ptr = Ptr.nil();  // OBJ_SLOTS * double per slot
+	static var t2ObjTags:Ptr = Ptr.nil();  // OBJ_SLOTS * uint8 per slot
+	static var t2Active:Array<Bool> = [];
+	static var t2FrameSlots:Array<Int> = [];
+	// Shape -> stable non-zero integer ID (4-entry MRU + ObjectMap fallback)
+	static var nextShapeId = 1;
+	static var shapeIdMap = new haxe.ds.ObjectMap<Shape, Int>();
+	static var shMru0:Shape = null;
+	static var shMru1:Shape = null;
+	static var shMru2:Shape = null;
+	static var shMru3:Shape = null;
+	static var shId0 = 0;
+	static var shId1 = 0;
+	static var shId2 = 0;
+	static var shId3 = 0;
+	// Code -> stable non-zero integer ID (4-entry MRU + ObjectMap fallback)
+	static var nextCodeId = 1;
+	static var codeIdMap = new haxe.ds.ObjectMap<Code, Int>();
+	static var cdMru0:Code = null;
+	static var cdMru1:Code = null;
+	static var cdMru2:Code = null;
+	static var cdMru3:Code = null;
+	static var cdId0 = 0;
+	static var cdId1 = 0;
+	static var cdId2 = 0;
+	static var cdId3 = 0;
+	// Monomorphic call-site feedback per caller Code -> (callPc -> CallSiteFeedback)
+	static var callFeedback = new haxe.ds.ObjectMap<Code, Map<Int, CallSiteFeedback>>();
 	public static var thrownError:Dynamic = null;
 	public static var outVal:Dynamic = null;
 	public static var outIsNum:Bool = false;
@@ -197,30 +256,68 @@ class Jit {
 	public static var outUndef:Bool = false;
 
 	public static function tryCompile(b:Code):Void {
-		if (!enabled || b.jitState != 0) return;
-		b.jitHits++;
-		if (b.jitHits < threshold) return;
-		var comp = compile(b);
-		if (comp != null) {
-			b.jitEntry = comp;
-			b.jitState = 1;
-			return;
-		}
-		if (enableTier1B) {
-			var gen = compileGeneral(b);
-			if (gen != null) {
-				b.jitEntry = gen;
-				b.jitState = 2;
+		if (!enabled) return;
+		var state = b.jitState;
+		if (state == 0) {
+			b.jitHits++;
+			if (b.jitHits < threshold) return;
+			var comp = compile(b);
+			if (comp != null) {
+				b.jitEntry = comp;
+				b.jitState = 1;
 				return;
 			}
+			if (enableTier1B) {
+				var gen = compileGeneral(b);
+				if (gen != null) {
+					b.jitEntry = gen;
+					b.jitState = 2;
+					return;
+				}
+			}
+			if (enableTier2 && canCompileGeneral(b)) {
+				b.jitState = 4; // Warm up in interpreter to collect IC & callee feedback for Tier 2
+				return;
+			}
+			b.jitState = -1;
+		} else if (state == 4) {
+			if (!enableTier2) {
+				b.jitState = -1;
+				return;
+			}
+			b.jitHits++;
+			if (b.jitHits < tier2Threshold) return;
+			var t2 = compileTier2(b);
+			if (t2 != null) {
+				b.jitEntry = t2;
+				b.jitState = 2;
+			} else {
+				b.jitState = -1;
+			}
 		}
-		b.jitState = -1;
 	}
 
 	public static function tryRun(b:Code, fromN:Vector<Float>, fromT:Vector<Bool>, at:Int, argc:Int, ?refs:Vector<Ref>):Bool {
 		if (!enabled || inUse) return false;
 		var state = b.jitState;
 		if (state < 0 || state == 2) return false;
+		if (state == 4) {
+			if (!enableTier2) {
+				b.jitState = -1;
+				return false;
+			}
+			b.jitHits++;
+			if (b.jitHits >= tier2Threshold) {
+				var t2 = compileTier2(b);
+				if (t2 != null) {
+					b.jitEntry = t2;
+					b.jitState = 2;
+				} else {
+					b.jitState = -1;
+				}
+			}
+			return false;
+		}
 		if (state == 0) {
 			b.jitHits++;
 			if (b.jitHits < threshold) return false;
@@ -236,6 +333,9 @@ class Jit {
 				} else {
 					b.jitState = -1;
 				}
+				return false;
+			} else if (enableTier2 && canCompileGeneral(b)) {
+				b.jitState = 4;
 				return false;
 			} else {
 				b.jitState = -1;
@@ -295,6 +395,23 @@ class Jit {
 		if (!enabled || inUse) return false;
 		var state = b.jitState;
 		if (state < 0 || state == 2) return false;
+		if (state == 4) {
+			if (!enableTier2) {
+				b.jitState = -1;
+				return false;
+			}
+			b.jitHits++;
+			if (b.jitHits >= tier2Threshold) {
+				var t2 = compileTier2(b);
+				if (t2 != null) {
+					b.jitEntry = t2;
+					b.jitState = 2;
+				} else {
+					b.jitState = -1;
+				}
+			}
+			return false;
+		}
 		if (state == 0) {
 			b.jitHits++;
 			if (b.jitHits < threshold) return false;
@@ -310,6 +427,9 @@ class Jit {
 				} else {
 					b.jitState = -1;
 				}
+				return false;
+			} else if (enableTier2 && canCompileGeneral(b)) {
+				b.jitState = 4;
 				return false;
 			} else {
 				b.jitState = -1;
@@ -1608,18 +1728,201 @@ class Jit {
 		hp[H_STACK_PERM] = Callback.addr(hStackPerm);
 		hp[H_VAR_OP] = Callback.addr(hVarOp);
 		hp[H_DEFINE_FIELD] = Callback.addr(hDefineField);
+		hp[H_T2_META] = Ptr.nil();
+		hp[H_T2_OBJ_NUMS] = Ptr.nil();
+		hp[H_T2_OBJ_TAGS] = Ptr.nil();
 		return true;
 	}
 
-	// Execute a Tier 1B compiled function on an already-initialized Run.Frame.
+	static function ensureT2():Bool {
+		if (!ensureT1b()) return false;
+		if (!t2Meta.isNull()) return true;
+		t2Meta = JitMem.allocOffHeap(T1B_CAP * 16);
+		t2ObjNums = JitMem.allocOffHeap(T1B_CAP * OBJ_SLOTS * 8);
+		t2ObjTags = JitMem.allocOffHeap(T1B_CAP * OBJ_SLOTS);
+		return !t2Meta.isNull() && !t2ObjNums.isNull() && !t2ObjTags.isNull();
+	}
+
+	static inline function isTier2Active():Bool
+		return t1bDepth > 0 && t2Active[t1bDepth - 1];
+
+	static function shapeIdOf(s:Shape):Int {
+		if (s == shMru0) return shId0;
+		if (s == shMru1) return shId1;
+		if (s == shMru2) return shId2;
+		if (s == shMru3) return shId3;
+		var id = shapeIdMap.get(s);
+		if (id == null) {
+			id = nextShapeId++;
+			shapeIdMap.set(s, id);
+		}
+		shMru3 = shMru2; shId3 = shId2;
+		shMru2 = shMru1; shId2 = shId1;
+		shMru1 = shMru0; shId1 = shId0;
+		shMru0 = s; shId0 = id;
+		return id;
+	}
+
+	static function codeIdOf(c:Code):Int {
+		if (c == cdMru0) return cdId0;
+		if (c == cdMru1) return cdId1;
+		if (c == cdMru2) return cdId2;
+		if (c == cdMru3) return cdId3;
+		var id = codeIdMap.get(c);
+		if (id == null) {
+			id = nextCodeId++;
+			codeIdMap.set(c, id);
+		}
+		cdMru3 = cdMru2; cdId3 = cdId2;
+		cdMru2 = cdMru1; cdId2 = cdId1;
+		cdMru1 = cdMru0; cdId1 = cdId0;
+		cdMru0 = c; cdId0 = id;
+		return id;
+	}
+
+	public static function recordCallFeedback(caller:Code, callPc:Int, callee:Code):Void {
+		if (!enableTier2 || caller == null || callee == null) return;
+		var m = callFeedback.get(caller);
+		if (m == null) {
+			m = new Map<Int, CallSiteFeedback>();
+			callFeedback.set(caller, m);
+		}
+		var fb = m.get(callPc);
+		if (fb == null) {
+			fb = new CallSiteFeedback();
+			fb.state = 1;
+			fb.callee = callee;
+			fb.hits = 1;
+			m.set(callPc, fb);
+			return;
+		}
+		if (fb.state == 1) {
+			if (fb.callee == callee) {
+				fb.hits++;
+			} else {
+				fb.state = 2;
+				fb.callee = null;
+			}
+		}
+	}
+
+	static inline function clearObjSlot(absSlot:Int):Void {
+		var metaP:Ptr<I64> = t2Meta.raw();
+		var mIdx = absSlot << 1;
+		metaP[mIdx] = (0 : I64);
+		metaP[mIdx + 1] = (0 : I64);
+	}
+
+	static function cacheObjSlot(absSlot:Int, v:Dynamic):Void {
+		var metaP:Ptr<I64> = t2Meta.raw();
+		var mIdx = absSlot << 1;
+		if (Std.isOfType(v, JsObject)) {
+			var obj:JsObject = cast v;
+			if (Std.isOfType(v, JsFunction)) {
+				var fn:JsFunction = cast v;
+				var cl:Closure = fn.code;
+				metaP[mIdx + 1] = cl != null && cl.code != null ? (codeIdOf(cl.code) : I64) : (0 : I64);
+			} else {
+				metaP[mIdx + 1] = (0 : I64);
+			}
+			if (obj.bits & JsObject.PROXY == 0) {
+				var s = obj.shape;
+				if (!s.dict) {
+					metaP[mIdx] = (shapeIdOf(s) : I64);
+					var n = s.size();
+					if (n > OBJ_SLOTS) n = OBJ_SLOTS;
+					var numP:Ptr<Float> = t2ObjNums.raw();
+					var tagP:Ptr<UInt8> = t2ObjTags.raw();
+					var base = absSlot * OBJ_SLOTS;
+					if (n > 0) {
+						var sv = obj.s0;
+						if (Std.isOfType(sv, Float)) { numP[base] = (sv : Float); tagP[base] = 1; } else tagP[base] = 0;
+					}
+					if (n > 1) {
+						var sv = obj.s1;
+						if (Std.isOfType(sv, Float)) { numP[base + 1] = (sv : Float); tagP[base + 1] = 1; } else tagP[base + 1] = 0;
+					}
+					if (n > 2) {
+						var sv = obj.s2;
+						if (Std.isOfType(sv, Float)) { numP[base + 2] = (sv : Float); tagP[base + 2] = 1; } else tagP[base + 2] = 0;
+					}
+					if (n > 3) {
+						var sv = obj.s3;
+						if (Std.isOfType(sv, Float)) { numP[base + 3] = (sv : Float); tagP[base + 3] = 1; } else tagP[base + 3] = 0;
+					}
+					if (n > 4 && obj.slots != null) {
+						var sl = obj.slots;
+						var ov = n - 4;
+						if (ov > sl.length) ov = sl.length;
+						for (k in 0...ov) {
+							var sv = sl[k];
+							if (Std.isOfType(sv, Float)) {
+								numP[base + 4 + k] = (sv : Float);
+								tagP[base + 4 + k] = 1;
+							} else {
+								tagP[base + 4 + k] = 0;
+							}
+						}
+					}
+					return;
+				}
+			}
+		} else {
+			metaP[mIdx + 1] = (0 : I64);
+		}
+		metaP[mIdx] = (0 : I64);
+	}
+
+	static function copyObjCache(dstAbs:Int, srcAbs:Int):Void {
+		var metaP:Ptr<I64> = t2Meta.raw();
+		var sIdx = srcAbs << 1;
+		var dIdx = dstAbs << 1;
+		var sid = metaP[sIdx];
+		metaP[dIdx] = sid;
+		metaP[dIdx + 1] = metaP[sIdx + 1];
+		if (sid != (0 : I64)) {
+			var numP:Ptr<Float> = t2ObjNums.raw();
+			var tagP:Ptr<UInt8> = t2ObjTags.raw();
+			var sb = srcAbs * OBJ_SLOTS;
+			var db = dstAbs * OBJ_SLOTS;
+			for (k in 0...OBJ_SLOTS) {
+				var t = tagP[sb + k];
+				tagP[db + k] = t;
+				if (t == 1) numP[db + k] = numP[sb + k];
+			}
+		}
+	}
+
+	static function invalidateObjCache(off:Int, count:Int):Void {
+		var metaP:Ptr<I64> = t2Meta.raw();
+		for (i in 0...count) {
+			metaP[(off + i) << 1] = (0 : I64);
+		}
+	}
+
+	// Execute a Tier 1B or Tier 2 compiled function on an already-initialized Run.Frame.
 	// Returns true when handled (result in outIsNum / outNum / outVal); throws on JS exception.
 	public static function runGeneral(f:Frame):Bool {
 		if (!enabled) return false;
 		var b = f.c.code;
 		var comp:JitCompiled = cast b.jitEntry;
-		if (comp == null || comp.tier != 2 || !ensureT1b()) return false;
+		if (comp == null || (comp.tier != 2 && comp.tier != 3)) return false;
+		if (comp.tier == 2 && enableTier2 && !comp.tier2Tried) {
+			b.jitHits++;
+			if (b.jitHits >= tier2Threshold) {
+				comp.tier2Tried = true;
+				var t2 = compileTier2(b);
+				if (t2 != null) {
+					b.jitEntry = t2;
+					comp = t2;
+				}
+			}
+		}
+		var isT2 = comp.tier == 3;
+		if (isT2 ? !ensureT2() : !ensureT1b()) return false;
 		var localCount = b.localCount;
-		var slots = localCount + b.maxStack;
+		var baseSlots = localCount + b.maxStack;
+		var slots = baseSlots + comp.extraSlots;
 		if (t1bTop + slots > T1B_CAP) return false;
 
 		var off = t1bTop;
@@ -1629,12 +1932,27 @@ class Jit {
 		var N = f.N, T = f.T;
 		var numP:Ptr<Float> = t1bNums.raw();
 		var tagP:Ptr<UInt8> = t1bTags.raw();
-		for (i in 0...localCount) {
-			if (T[base + i]) {
-				numP[off + i] = N[base + i];
-				tagP[off + i] = 1;
-			} else {
-				tagP[off + i] = 0;
+		if (isT2) {
+			for (i in 0...localCount) {
+				if (T[base + i]) {
+					numP[off + i] = N[base + i];
+					tagP[off + i] = 1;
+					clearObjSlot(off + i);
+				} else {
+					tagP[off + i] = 0;
+					cacheObjSlot(off + i, f.S[base + i]);
+				}
+			}
+			// Cache `this` at slot baseSlots (used by get_this_field poly IC)
+			cacheObjSlot(off + baseSlots, f.self);
+		} else {
+			for (i in 0...localCount) {
+				if (T[base + i]) {
+					numP[off + i] = N[base + i];
+					tagP[off + i] = 1;
+				} else {
+					tagP[off + i] = 0;
+				}
 			}
 		}
 
@@ -1642,9 +1960,20 @@ class Jit {
 		if (d < t1bFrames.length) {
 			t1bFrames[d] = f;
 			t1bOffs[d] = off;
+			t2Active[d] = isT2;
+			t2FrameSlots[d] = baseSlots + 1;
 		} else {
 			t1bFrames.push(f);
 			t1bOffs.push(off);
+			t2Active.push(isT2);
+			t2FrameSlots.push(baseSlots + 1);
+		}
+
+		if (isT2) {
+			var hp:Ptr<Ptr> = t1bHelpers.raw();
+			hp[H_T2_META] = t2Meta.add(off * 16);
+			hp[H_T2_OBJ_NUMS] = t2ObjNums.add(off * OBJ_SLOTS * 8);
+			hp[H_T2_OBJ_TAGS] = t2ObjTags.add(off * OBJ_SLOTS);
 		}
 
 		var numsPtr = t1bNums.add(off * 8);
@@ -1653,6 +1982,7 @@ class Jit {
 		var status:I64 = JitCallSafe.call5(comp.entry, numsPtr, stkNumsPtr, tagsPtr, comp.consts, t1bHelpers);
 
 		t1bFrames[d] = null;
+		t2Active[d] = false;
 		t1bDepth = d;
 		t1bTop = off;
 
@@ -1723,11 +2053,13 @@ class Jit {
 			var numP:Ptr<Float> = t1bNums.raw();
 			numP[off + slot] = (v : Float);
 			tagP[off + slot] = 1;
+			if (isTier2Active()) clearObjSlot(off + slot);
 		} else {
 			tagP[off + slot] = 0;
 			var S = f.S;
 			var idx = f.base + slot;
 			if (!Lib.same(S[idx], v)) S[idx] = v;
+			if (isTier2Active()) cacheObjSlot(off + slot, v);
 		}
 	}
 
@@ -1736,6 +2068,7 @@ class Jit {
 		var tagP:Ptr<UInt8> = t1bTags.raw();
 		numP[off + slot] = v;
 		tagP[off + slot] = 1;
+		if (isTier2Active()) clearObjSlot(off + slot);
 	}
 
 	static inline function writeBoxedSlot(f:Frame, off:Int, slot:Int, v:Dynamic):Void {
@@ -1744,6 +2077,7 @@ class Jit {
 		var S = f.S;
 		var idx = f.base + slot;
 		if (!Lib.same(S[idx], v)) S[idx] = v;
+		if (isTier2Active()) cacheObjSlot(off + slot, v);
 	}
 
 	static inline function copyAnySlot(f:Frame, off:Int, dst:Int, src:Int):Void {
@@ -1753,10 +2087,12 @@ class Jit {
 		if (t == 1) {
 			var numP:Ptr<Float> = t1bNums.raw();
 			numP[off + dst] = numP[off + src];
+			if (isTier2Active()) clearObjSlot(off + dst);
 		} else {
 			var S = f.S;
 			var v = S[f.base + src];
 			if (!Lib.same(S[f.base + dst], v)) S[f.base + dst] = v;
+			if (isTier2Active()) copyObjCache(off + dst, off + src);
 		}
 	}
 
@@ -1872,6 +2208,10 @@ class Jit {
 		var base = f.base;
 		var v = S[base + srcSlot];
 		if (!Lib.same(S[base + dstSlot], v)) S[base + dstSlot] = v;
+		if (isTier2Active()) {
+			var off = curOff();
+			copyObjCache(off + dstSlot, off + srcSlot);
+		}
 	}
 
 	@:hxmc.callback static function hSwapSlot(s1:Int, s2:Int):Void {
@@ -1887,6 +2227,10 @@ class Jit {
 		tagP[off + s2] = t1;
 		if (t2 == 1) numP[off + s1] = n2 else if (!Lib.same(S[base + s1], v2)) S[base + s1] = v2;
 		if (t1 == 1) numP[off + s2] = n1 else if (!Lib.same(S[base + s2], v1)) S[base + s2] = v1;
+		if (isTier2Active()) {
+			if (t2 == 0) cacheObjSlot(off + s1, v2) else clearObjSlot(off + s1);
+			if (t1 == 0) cacheObjSlot(off + s2, v1) else clearObjSlot(off + s2);
+		}
 	}
 
 	@:hxmc.callback static function hPushConst(ci:Int, sp:Int):Void {
@@ -1937,6 +2281,7 @@ class Jit {
 			var isNum = tagP[off + objSlot] == 1;
 			var o = isNum ? ((t1bNums.raw() : Ptr<Float>)[off + objSlot] : Dynamic) : f.S[f.base + objSlot];
 			icReadField(f, off, o, isNum, ci, dstSlot);
+			if (isTier2Active() && !isNum) cacheObjSlot(off + objSlot, o);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;
@@ -1954,6 +2299,7 @@ class Jit {
 			var isNum = tagP[off + loc] == 1;
 			var o = isNum ? ((t1bNums.raw() : Ptr<Float>)[off + loc] : Dynamic) : f.S[f.base + loc];
 			icReadField(f, off, o, isNum, ci, dstSlot);
+			if (isTier2Active() && !isNum) cacheObjSlot(off + loc, o);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;
@@ -1969,6 +2315,7 @@ class Jit {
 		try {
 			var o = f.self;
 			icReadField(f, off, o, Std.isOfType(o, Float), ci, dstSlot);
+			if (isTier2Active()) cacheObjSlot(off + f.c.code.localCount + f.c.code.maxStack, o);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;
@@ -1996,6 +2343,7 @@ class Jit {
 						var s = obj.shape;
 						if (s == site.ownShape) {
 							obj.setSlot(site.ownSlot, readSlot(f, off, valSlot));
+							if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
 							return 0;
 						}
 						var fs = site.found;
@@ -2006,11 +2354,13 @@ class Jit {
 								var fk = fd.kind;
 								if (fk == Sites.Found.SET) {
 									obj.setSlot(fd.slot, readSlot(f, off, valSlot));
+									if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
 									return 0;
 								} else if (fk == Sites.Found.ADD && fd.epoch == Shapes.epoch && fd.proto == obj.proto && obj.bits & JsObject.NOT_EXTENSIBLE == 0) {
 									obj.pushSlot(fd.slot, readSlot(f, off, valSlot));
 									obj.shape = fd.next;
 									if (obj.bits & JsObject.WATCHED != 0) Shapes.epoch++;
+									if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
 									return 0;
 								}
 								break;
@@ -2020,6 +2370,7 @@ class Jit {
 				}
 			}
 			Sites.put(readSlot(f, off, objSlot), Run.jitEnsureSite(consts, ci), readSlot(f, off, valSlot), !f.c.code.strict);
+			if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;
@@ -2120,6 +2471,7 @@ class Jit {
 			var kv = readSlot(f, off, keySlot);
 			var vv = readSlot(f, off, valSlot);
 			if (f.c.code.strict) Lib.put(ov, kv, vv) else Run.jitSloppyPut(ov, kv, vv);
+			if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;
@@ -2158,6 +2510,7 @@ class Jit {
 			var ov = readSlot(f, off, al);
 			var kv = readSlot(f, off, il);
 			if (f.c.code.strict) Lib.put(ov, kv, (nv : Dynamic)) else Run.jitSloppyPut(ov, kv, (nv : Dynamic));
+			if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;
@@ -2242,7 +2595,12 @@ class Jit {
 					T[stkBase + i] = false;
 				}
 			}
+			if (!fnIsNum && enableTier2 && Std.isOfType(fn, JsFunction)) {
+				var jcl:Closure = (cast fn : JsFunction).code;
+				if (jcl != null && jcl.code != null) recordCallFeedback(f.c.code, pc - 2, jcl.code);
+			}
 			Run.jitCallFromStack(f, fn, fnIsNum, Lib.undef(), stkBase, argc, pc);
+			if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
 			if (outIsNum) writeNumSlot(off, fnSlot, outNum) else writeBoxedSlot(f, off, fnSlot, outVal);
 			return 0;
 		} catch (e:Dynamic) {
@@ -2276,7 +2634,12 @@ class Jit {
 					T[stkBase + i] = false;
 				}
 			}
+			if (!fnIsNum && enableTier2 && Std.isOfType(fn, JsFunction)) {
+				var jcl:Closure = (cast fn : JsFunction).code;
+				if (jcl != null && jcl.code != null) recordCallFeedback(f.c.code, pc - 2, jcl.code);
+			}
 			Run.jitCallFromStack(f, fn, fnIsNum, selfVal, stkBase, argc, pc);
+			if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
 			if (outIsNum) writeNumSlot(off, selfSlot, outNum) else writeBoxedSlot(f, off, selfSlot, outVal);
 			return 0;
 		} catch (e:Dynamic) {
@@ -2556,7 +2919,13 @@ class Jit {
 				copyAnySlot(f, off, s0, s1);
 				copyAnySlot(f, off, s1, s2);
 				tagP[off + s2] = tt;
-				if (tt == 1) numP[off + s2] = tn else if (!Lib.same(S[base + s2], tv)) S[base + s2] = tv;
+				if (tt == 1) {
+					numP[off + s2] = tn;
+					if (isTier2Active()) clearObjSlot(off + s2);
+				} else {
+					if (!Lib.same(S[base + s2], tv)) S[base + s2] = tv;
+					if (isTier2Active()) cacheObjSlot(off + s2, tv);
+				}
 			case Op.rot3r:
 				// [a, b, x] -> [x, a, b]
 				var s0 = lc + sp - 3, s1 = lc + sp - 2, s2 = lc + sp - 1;
@@ -2564,7 +2933,13 @@ class Jit {
 				copyAnySlot(f, off, s2, s1);
 				copyAnySlot(f, off, s1, s0);
 				tagP[off + s0] = tt;
-				if (tt == 1) numP[off + s0] = tn else if (!Lib.same(S[base + s0], tv)) S[base + s0] = tv;
+				if (tt == 1) {
+					numP[off + s0] = tn;
+					if (isTier2Active()) clearObjSlot(off + s0);
+				} else {
+					if (!Lib.same(S[base + s0], tv)) S[base + s0] = tv;
+					if (isTier2Active()) cacheObjSlot(off + s0, tv);
+				}
 			case _:
 		}
 	}
@@ -2655,6 +3030,7 @@ class Jit {
 			var obj = readSlot(f, off, objSlot);
 			var val = readSlot(f, off, valSlot);
 			Lib.defineOwn(obj, name, val);
+			if (isTier2Active()) invalidateObjCache(off, t2FrameSlots[t1bDepth - 1]);
 			return 0;
 		} catch (e:Dynamic) {
 			thrownError = e;
@@ -2706,10 +3082,77 @@ class Jit {
 
 	public static function compileGeneral(b:Code):Null<JitCompiled> {
 		if (!canCompileGeneral(b)) return null;
-		return compileGeneralImpl(b, -1);
+		return compileGeneralImpl(b, -1, false);
 	}
 
-	static function compileGeneralImpl(b:Code, entryPc:Int):Null<JitCompiled> {
+	public static function compileTier2(b:Code):Null<JitCompiled> {
+		if (!enableTier2 || !canCompileGeneral(b)) return null;
+		if (!ensureT2()) return null;
+		return compileGeneralImpl(b, -1, true);
+	}
+
+	// Extract up to 4 polymorphic OWN-property (shapeId, slot) entries from a Site constant.
+	static function extractPolyEntries(consts:Vector<Dynamic>, ci:Int):Null<Array<{shapeId:Int, slot:Int}>> {
+		if (consts == null || ci < 0 || ci >= consts.length) return null;
+		var raw:Dynamic = consts[ci];
+		if (!Std.isOfType(raw, Sites.Site)) return null;
+		var site:Sites.Site = cast raw;
+		var fs = site.found;
+		if (fs == null || fs.length == 0) return null;
+		var out:Array<{shapeId:Int, slot:Int}> = [];
+		var i = fs.length;
+		// Most-recently-seen shapes first for optimal branch prediction
+		while (i-- > 0 && out.length < 4) {
+			var fd = fs[i];
+			if (fd.kind == Sites.Found.OWN && fd.shape != null && !fd.shape.dict && fd.slot >= 0 && fd.slot < OBJ_SLOTS) {
+				out.push({shapeId: shapeIdOf(fd.shape), slot: fd.slot});
+			}
+		}
+		return out.length > 0 ? out : null;
+	}
+
+	static function isInlineableOp(op:Int, isMethod:Bool):Bool {
+		return switch op {
+			case Op.push_num | Op.undefined | Op.null_ | Op.push_true | Op.push_false
+				| Op.get_loc | Op.put_loc | Op.set_loc | Op.set_loc_uninitialized | Op.get_loc_check | Op.put_loc_check | Op.put_loc_check_init
+				| Op.inc_loc | Op.dec_loc | Op.add_loc_loc | Op.get_loc_add_num | Op.get_loc_sub_num
+				| Op.get_field | Op.get_loc_field
+				| Op.add | Op.sub | Op.mul | Op.div | Op.mod
+				| Op.neg | Op.plus | Op.inc | Op.dec | Op.post_inc | Op.post_dec
+				| Op.and | Op.or | Op.xor | Op.not | Op.shl | Op.sar | Op.shr
+				| Op.lt | Op.lte | Op.gt | Op.gte | Op.eq | Op.neq | Op.strict_eq | Op.strict_neq | Op.lnot
+				| Op.if_false | Op.if_true | Op.goto_ | Op.cmp_jump | Op.cmp_loc_num_jump | Op.cmp_loc_loc_jump
+				| Op.drop | Op.nip | Op.dup | Op.swap
+				| Op.throw_ | Op.return_ | Op.return_undef | Op.nop | Op.line_num:
+				true;
+			case Op.get_this_field:
+				isMethod;
+			case _:
+				false;
+		}
+	}
+
+	// Check whether `callee` is a small, leaf, non-recursive JS function safe to inline into `caller`.
+	static function canInlineCallee(caller:Code, callee:Code, argc:Int, isMethod:Bool):Bool {
+		if (callee == null || callee == caller) return false;
+		if (callee.code == null) Resolve.ensureCompiled(callee);
+		if (callee.code == null || callee.code.length == 0 || callee.code.length > MAX_INLINE_BC) return false;
+		if (callee.funcKind != FuncKind.NORMAL || callee.needArgs) return false;
+		if (callee.isClassConstructor || callee.isDerivedClassConstructor) return false;
+		if (callee.closureVars != null && callee.closureVars.length > 0) return false;
+		if (callee.argCount > MAX_INLINE_ARGS || argc > MAX_INLINE_ARGS) return false;
+		if (callee.localCount > MAX_INLINE_LOCALS || callee.maxStack > MAX_INLINE_STACK) return false;
+		var cc = callee.code;
+		var pc = 0;
+		while (pc < cc.length) {
+			var op = cc[pc++];
+			if (!isInlineableOp(op, isMethod)) return false;
+			pc += Op.SIZE[op];
+		}
+		return true;
+	}
+
+	static function compileGeneralImpl(b:Code, entryPc:Int, isTier2 = false):Null<JitCompiled> {
 		var isOsr = entryPc >= 0;
 		var code = b.code;
 		var numConsts = b.numConsts;
@@ -2763,10 +3206,8 @@ class Jit {
 			if (!hasBackEdge || deoptPcs.exists(entryPc)) return null;
 		}
 
-		var constBuf = JitMem.allocOffHeap((nConsts > 0 ? nConsts : 1) * 8);
-		if (constBuf.isNull()) return null;
-		var constF:Ptr<Float> = constBuf.raw();
-		for (i in 0...nConsts) constF[i] = numConsts[i];
+		var constVals:Array<Float> = [];
+		for (i in 0...nConsts) constVals.push(numConsts[i]);
 
 		if (JitMem.isX64()) {
 			var bytes = JitX64.emitTier1B(b, entryPc, visited, deoptPcs);
@@ -2786,6 +3227,13 @@ class Jit {
 
 		var a = new Arm64();
 		var localCount = b.localCount;
+		var thisCacheSlot = localCount + b.maxStack;
+		var inlBase = thisCacheSlot + 1;
+		var polyCount = 0;
+		var inlinedCount = 0;
+		var maxInlLocals = 0;
+		var maxInlStack = 0;
+		var callerFeedback = isTier2 ? callFeedback.get(b) : null;
 
 		// Pass 1: collect all branch targets
 		var pcLabels = new Map<Int, Int>();
@@ -2817,7 +3265,8 @@ class Jit {
 		var epilogueDeopt = isOsr ? a.newLabel() : -1;
 
 		// ---- Prologue ----
-		// Save X29, X30, X19..X26 (80 bytes, 16-byte aligned). Zero GC pointers in registers!
+		// Save X29, X30, X19..X26 (Tier 1B: 80 bytes) or X29, X30, X19..X28 + scratch (Tier 2: 112 bytes).
+		// Zero GC pointers in registers!
 		// Register map:
 		//   X19 = locals  (double*)
 		//   X20 = stack   (double*)
@@ -2826,11 +3275,24 @@ class Jit {
 		//   X23 = sp      (0-based operand stack index; X5 on OSR entry)
 		//   X24 = helpers (void**)
 		//   X25 = stkTags (uint8_t* = locTags + localCount)
-		a.stpPre(Arm64.X29, Arm64.X30, -80);
-		a.stpOff(Arm64.X19, Arm64.X20, 16);
-		a.stpOff(Arm64.X21, Arm64.X22, 32);
-		a.stpOff(Arm64.X23, Arm64.X24, 48);
-		a.stpOff(Arm64.X25, Arm64.X26, 64);
+		//   (Tier 2 only:)
+		//   X26 = t2Meta    (int64_t[2]* per slot: [shapeId, funcId])
+		//   X27 = t2ObjNums (double[8]* per slot)
+		//   X28 = t2ObjTags (uint8_t[8]* per slot)
+		if (isTier2) {
+			a.stpPre(Arm64.X29, Arm64.X30, -112);
+			a.stpOff(Arm64.X19, Arm64.X20, 16);
+			a.stpOff(Arm64.X21, Arm64.X22, 32);
+			a.stpOff(Arm64.X23, Arm64.X24, 48);
+			a.stpOff(Arm64.X25, Arm64.X26, 64);
+			a.stpOff(Arm64.X27, Arm64.X28, 80);
+		} else {
+			a.stpPre(Arm64.X29, Arm64.X30, -80);
+			a.stpOff(Arm64.X19, Arm64.X20, 16);
+			a.stpOff(Arm64.X21, Arm64.X22, 32);
+			a.stpOff(Arm64.X23, Arm64.X24, 48);
+			a.stpOff(Arm64.X25, Arm64.X26, 64);
+		}
 
 		a.movX(Arm64.X19, Arm64.X0);
 		a.movX(Arm64.X20, Arm64.X1);
@@ -2839,6 +3301,11 @@ class Jit {
 		if (isOsr) a.movX(Arm64.X23, Arm64.X5) else a.movzX(Arm64.X23, 0);
 		a.movX(Arm64.X24, Arm64.X4);
 		a.addXImm(Arm64.X25, Arm64.X21, localCount);
+		if (isTier2) {
+			a.ldrX(Arm64.X26, Arm64.X24, H_T2_META);
+			a.ldrX(Arm64.X27, Arm64.X24, H_T2_OBJ_NUMS);
+			a.ldrX(Arm64.X28, Arm64.X24, H_T2_OBJ_TAGS);
+		}
 		if (isOsr) a.b(pcLabels.get(entryPc));
 
 		inline function callHelper(helperIdx:Int) {
@@ -2853,6 +3320,521 @@ class Jit {
 			a.movzX(Arm64.X9, 1);
 			a.strbIdx(Arm64.X9, Arm64.X25, Arm64.X23);
 			a.addXImm(Arm64.X23, Arm64.X23, 1);
+		}
+
+		// Emit polymorphic shape-check chain for a known constant slot index (e.g. local or thisCacheSlot).
+		// On hit: loads numeric slot into D0 and jumps to `hitOutLbl`. On miss: jumps to `missLbl`.
+		function emitPolyCheckConst(absSlot:Int, entries:Array<{shapeId:Int, slot:Int}>, missLbl:Int, hitOutLbl:Int, checkTag = true) {
+			if (checkTag) {
+				a.ldrb(Arm64.X9, Arm64.X21, absSlot);
+				a.cbnzW(Arm64.X9, missLbl);
+			}
+			a.ldrX(Arm64.X9, Arm64.X26, absSlot << 1);
+			var hitLbls = [for (_ in 0...entries.length) a.newLabel()];
+			for (i in 0...entries.length) {
+				a.movImm32(Arm64.X10, entries[i].shapeId);
+				a.cmpX(Arm64.X9, Arm64.X10);
+				a.bCond(Arm64.COND_EQ, hitLbls[i]);
+			}
+			a.b(missLbl);
+			var baseIdx = absSlot * OBJ_SLOTS;
+			for (i in 0...entries.length) {
+				a.bind(hitLbls[i]);
+				var slotIdx = baseIdx + entries[i].slot;
+				a.ldrb(Arm64.X10, Arm64.X28, slotIdx);
+				a.cbzW(Arm64.X10, missLbl);
+				a.ldrD(Arm64.D0, Arm64.X27, slotIdx);
+				a.b(hitOutLbl);
+			}
+		}
+
+		// Emit polymorphic shape-check chain for a dynamic absolute slot index in X11 (e.g. localCount + sp - 1).
+		// Clobbers X9, X10, X12, X13. On hit: loads numeric slot into D0 and jumps to `hitOutLbl`.
+		function emitPolyCheckDyn(entries:Array<{shapeId:Int, slot:Int}>, missLbl:Int, hitOutLbl:Int) {
+			a.ldrbIdx(Arm64.X9, Arm64.X21, Arm64.X11);
+			a.cbnzW(Arm64.X9, missLbl);
+			a.addXShift(Arm64.X12, Arm64.X26, Arm64.X11, 4);
+			a.ldrX(Arm64.X9, Arm64.X12, 0);
+			var hitLbls = [for (_ in 0...entries.length) a.newLabel()];
+			for (i in 0...entries.length) {
+				a.movImm32(Arm64.X10, entries[i].shapeId);
+				a.cmpX(Arm64.X9, Arm64.X10);
+				a.bCond(Arm64.COND_EQ, hitLbls[i]);
+			}
+			a.b(missLbl);
+			for (i in 0...entries.length) {
+				a.bind(hitLbls[i]);
+				var fSlot = entries[i].slot;
+				a.addXShift(Arm64.X13, Arm64.X28, Arm64.X11, 3);
+				a.ldrb(Arm64.X10, Arm64.X13, fSlot);
+				a.cbzW(Arm64.X10, missLbl);
+				a.addXShift(Arm64.X13, Arm64.X27, Arm64.X11, 6);
+				a.ldrD(Arm64.D0, Arm64.X13, fSlot);
+				a.b(hitOutLbl);
+			}
+		}
+
+		// Emit an inlined small hot callee at Op.call / Op.call_method with callee identity guard.
+		function emitInlinedCallee(callee:Code, argc:Int, isMethod:Bool, slowCallLbl:Int, doneCallLbl:Int) {
+			var cCode = callee.code;
+			var cConsts = callee.numConsts;
+			var cConstBase = constVals.length;
+			if (cConsts != null) for (i in 0...cConsts.length) constVals.push(cConsts[i]);
+			var cLocals = callee.localCount;
+			var inlThisSlot = inlBase + cLocals;
+			var needLocals = cLocals + (isMethod ? 1 : 0);
+			if (needLocals > maxInlLocals) maxInlLocals = needLocals;
+			if (callee.maxStack > maxInlStack) maxInlStack = callee.maxStack;
+
+			var calleeId = codeIdOf(callee);
+
+			// 1. Callee identity guard: check tag == 0 && t2Meta[fnSlot].funcId == calleeId
+			a.subXImm(Arm64.X10, Arm64.X23, argc + 1);
+			a.ldrbIdx(Arm64.X9, Arm64.X25, Arm64.X10);
+			a.cbnzW(Arm64.X9, slowCallLbl);
+			a.addXImm(Arm64.X11, Arm64.X10, localCount);
+			a.addXShift(Arm64.X12, Arm64.X26, Arm64.X11, 4);
+			a.ldrX(Arm64.X9, Arm64.X12, 1);
+			a.movImm32(Arm64.X10, calleeId);
+			a.cmpX(Arm64.X9, Arm64.X10);
+			a.bCond(Arm64.COND_NE, slowCallLbl);
+
+			// 2. Save caller's pre-call sp to [SP, #96] for clean deopt on miss/throw
+			a.strX(Arm64.X23, Arm64.SP, 12);
+
+			// 3. Copy arguments into inlBase..inlBase+cLocals-1 (preserving numeric + objCache)
+			var given = argc < callee.argCount ? argc : callee.argCount;
+			for (i in 0...given) {
+				var dstSlot = inlBase + i;
+				var argFromTop = argc - i;
+				a.subXImm(Arm64.X10, Arm64.X23, argFromTop);
+				a.ldrbIdx(Arm64.X9, Arm64.X25, Arm64.X10);
+				a.strb(Arm64.X9, Arm64.X21, dstSlot);
+				var boxedArgLbl = a.newLabel();
+				var nextArgLbl = a.newLabel();
+				a.cbzW(Arm64.X9, boxedArgLbl);
+				// Numeric arg
+				a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X10);
+				a.strD(Arm64.D0, Arm64.X19, dstSlot);
+				a.strX(Arm64.XZR, Arm64.X26, dstSlot << 1);
+				a.b(nextArgLbl);
+				// Boxed arg: copy shapeId + 8 cached numeric slots if shapeId != 0
+				a.bind(boxedArgLbl);
+				a.addXImm(Arm64.X11, Arm64.X10, localCount);
+				a.addXShift(Arm64.X12, Arm64.X26, Arm64.X11, 4);
+				a.ldrX(Arm64.X9, Arm64.X12, 0);
+				a.strX(Arm64.X9, Arm64.X26, dstSlot << 1);
+				a.cbzX(Arm64.X9, nextArgLbl);
+				// Copy 8 tag bytes (1 x 64-bit load/store)
+				a.addXShift(Arm64.X13, Arm64.X28, Arm64.X11, 3);
+				a.ldrX(Arm64.X14, Arm64.X13, 0);
+				a.strX(Arm64.X14, Arm64.X28, dstSlot);
+				// Copy 8 cached double slots
+				a.addXShift(Arm64.X13, Arm64.X27, Arm64.X11, 6);
+				var dstNumBase = dstSlot * OBJ_SLOTS;
+				for (k in 0...OBJ_SLOTS) {
+					a.ldrD(Arm64.D0, Arm64.X13, k);
+					a.strD(Arm64.D0, Arm64.X27, dstNumBase + k);
+				}
+				a.bind(nextArgLbl);
+			}
+			for (i in given...cLocals) {
+				var dstSlot = inlBase + i;
+				a.strb(Arm64.XZR, Arm64.X21, dstSlot);
+				a.strX(Arm64.XZR, Arm64.X26, dstSlot << 1);
+			}
+			if (isMethod) {
+				// Copy receiver into inlThisSlot
+				a.subXImm(Arm64.X10, Arm64.X23, argc + 2);
+				a.ldrbIdx(Arm64.X9, Arm64.X25, Arm64.X10);
+				a.strb(Arm64.X9, Arm64.X21, inlThisSlot);
+				var rSkipLbl = a.newLabel();
+				a.cbnzW(Arm64.X9, rSkipLbl);
+				a.addXImm(Arm64.X11, Arm64.X10, localCount);
+				a.addXShift(Arm64.X12, Arm64.X26, Arm64.X11, 4);
+				a.ldrX(Arm64.X9, Arm64.X12, 0);
+				a.strX(Arm64.X9, Arm64.X26, inlThisSlot << 1);
+				a.cbzX(Arm64.X9, rSkipLbl);
+				a.addXShift(Arm64.X13, Arm64.X28, Arm64.X11, 3);
+				a.ldrX(Arm64.X14, Arm64.X13, 0);
+				a.strX(Arm64.X14, Arm64.X28, inlThisSlot);
+				a.addXShift(Arm64.X13, Arm64.X27, Arm64.X11, 6);
+				var dstNumBase = inlThisSlot * OBJ_SLOTS;
+				for (k in 0...OBJ_SLOTS) {
+					a.ldrD(Arm64.D0, Arm64.X13, k);
+					a.strD(Arm64.D0, Arm64.X27, dstNumBase + k);
+				}
+				a.bind(rSkipLbl);
+			}
+
+			// 4. Collect callee branch targets
+			var cLabels = new Map<Int, Int>();
+			var cp = 0;
+			while (cp < cCode.length) {
+				var cop = cCode[cp++];
+				switch cop {
+					case Op.goto_ | Op.if_false | Op.if_true:
+						var t = cCode[cp];
+						if (!cLabels.exists(t)) cLabels.set(t, a.newLabel());
+					case Op.cmp_jump:
+						var t = cCode[cp + 2];
+						if (!cLabels.exists(t)) cLabels.set(t, a.newLabel());
+					case Op.cmp_loc_num_jump | Op.cmp_loc_loc_jump:
+						var t = cCode[cp + 4];
+						if (!cLabels.exists(t)) cLabels.set(t, a.newLabel());
+					case _:
+				}
+				cp += Op.SIZE[cop];
+			}
+
+			var inlDeoptLbl = a.newLabel();
+			var inlRetLbl = a.newLabel();
+			var inlRetUndefLbl = a.newLabel();
+
+			// 5. Emit inlined callee body (pure ARM64, deopts cleanly to slowCallLbl on any miss/throw)
+			var cpc = 0;
+			while (cpc < cCode.length) {
+				var cl = cLabels.get(cpc);
+				if (cl != null) a.bind(cl);
+				var cop = cCode[cpc++];
+
+				// Fused comparison + branch inside inlined callee
+				var cCmp = switch cop {
+					case Op.lt: 0;
+					case Op.lte: 1;
+					case Op.gt: 2;
+					case Op.gte: 3;
+					case Op.strict_eq: 4;
+					case Op.strict_neq: 5;
+					case Op.eq: 6;
+					case Op.neq: 7;
+					case _: -1;
+				};
+				if (cCmp >= 0 && cpc < cCode.length && !cLabels.exists(cpc) && (cCode[cpc] == Op.if_false || cCode[cpc] == Op.if_true)) {
+					var brOp = cCode[cpc++];
+					var tgt = cCode[cpc++];
+					var jt = brOp == Op.if_true;
+					a.subXImm(Arm64.X23, Arm64.X23, 2);
+					a.addXImm(Arm64.X10, Arm64.X23, 1);
+					a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X23);
+					a.ldrbIdx(Arm64.X12, Arm64.X25, Arm64.X10);
+					a.andW(Arm64.X11, Arm64.X11, Arm64.X12);
+					a.cbzW(Arm64.X11, inlDeoptLbl);
+					a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X23);
+					a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X10);
+					a.fcmp(Arm64.D0, Arm64.D1);
+					a.bCond(cmpCond(cCmp, jt), cLabels.get(tgt));
+					continue;
+				}
+
+				switch cop {
+					case Op.nop | Op.line_num:
+						cpc += Op.SIZE[cop];
+					case Op.push_num:
+						var ci = cCode[cpc++];
+						a.ldrD(Arm64.D0, Arm64.X22, cConstBase + ci);
+						pushNumD(Arm64.D0);
+					case Op.get_loc | Op.get_loc_check:
+						var slot = inlBase + cCode[cpc++];
+						a.ldrb(Arm64.X9, Arm64.X21, slot);
+						a.cmpWImm(Arm64.X9, 1);
+						a.bCond(Arm64.COND_NE, inlDeoptLbl);
+						a.ldrD(Arm64.D0, Arm64.X19, slot);
+						pushNumD(Arm64.D0);
+					case Op.put_loc | Op.put_loc_check_init | Op.put_loc_check:
+						var slot = inlBase + cCode[cpc++];
+						a.subXImm(Arm64.X23, Arm64.X23, 1);
+						a.ldrbIdx(Arm64.X9, Arm64.X25, Arm64.X23);
+						a.cmpWImm(Arm64.X9, 1);
+						a.bCond(Arm64.COND_NE, inlDeoptLbl);
+						a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X23);
+						a.strD(Arm64.D0, Arm64.X19, slot);
+						a.strb(Arm64.X9, Arm64.X21, slot);
+						a.strX(Arm64.XZR, Arm64.X26, slot << 1);
+					case Op.set_loc:
+						var slot = inlBase + cCode[cpc++];
+						a.subXImm(Arm64.X10, Arm64.X23, 1);
+						a.ldrbIdx(Arm64.X9, Arm64.X25, Arm64.X10);
+						a.cmpWImm(Arm64.X9, 1);
+						a.bCond(Arm64.COND_NE, inlDeoptLbl);
+						a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X10);
+						a.strD(Arm64.D0, Arm64.X19, slot);
+						a.strb(Arm64.X9, Arm64.X21, slot);
+						a.strX(Arm64.XZR, Arm64.X26, slot << 1);
+					case Op.set_loc_uninitialized:
+						var slot = inlBase + cCode[cpc++];
+						a.movzX(Arm64.X9, 2);
+						a.strb(Arm64.X9, Arm64.X21, slot);
+						a.strX(Arm64.XZR, Arm64.X26, slot << 1);
+					case Op.inc_loc | Op.dec_loc:
+						var slot = inlBase + cCode[cpc++];
+						a.ldrb(Arm64.X9, Arm64.X21, slot);
+						a.cmpWImm(Arm64.X9, 1);
+						a.bCond(Arm64.COND_NE, inlDeoptLbl);
+						a.ldrD(Arm64.D0, Arm64.X19, slot);
+						a.fmovOne(Arm64.D1);
+						if (cop == Op.inc_loc) a.fadd(Arm64.D0, Arm64.D0, Arm64.D1) else a.fsub(Arm64.D0, Arm64.D0, Arm64.D1);
+						a.strD(Arm64.D0, Arm64.X19, slot);
+					case Op.add_loc_loc:
+						var dst = inlBase + cCode[cpc++], src = inlBase + cCode[cpc++];
+						a.ldrb(Arm64.X9, Arm64.X21, dst);
+						a.ldrb(Arm64.X10, Arm64.X21, src);
+						a.andW(Arm64.X9, Arm64.X9, Arm64.X10);
+						a.cmpWImm(Arm64.X9, 1);
+						a.bCond(Arm64.COND_NE, inlDeoptLbl);
+						a.ldrD(Arm64.D0, Arm64.X19, dst);
+						a.ldrD(Arm64.D1, Arm64.X19, src);
+						a.fadd(Arm64.D0, Arm64.D0, Arm64.D1);
+						a.strD(Arm64.D0, Arm64.X19, dst);
+					case Op.get_loc_add_num | Op.get_loc_sub_num:
+						var slot = inlBase + cCode[cpc++], ci = cCode[cpc++];
+						a.ldrb(Arm64.X9, Arm64.X21, slot);
+						a.cmpWImm(Arm64.X9, 1);
+						a.bCond(Arm64.COND_NE, inlDeoptLbl);
+						a.ldrD(Arm64.D0, Arm64.X19, slot);
+						a.ldrD(Arm64.D1, Arm64.X22, cConstBase + ci);
+						if (cop == Op.get_loc_add_num) a.fadd(Arm64.D0, Arm64.D0, Arm64.D1) else a.fsub(Arm64.D0, Arm64.D0, Arm64.D1);
+						pushNumD(Arm64.D0);
+					case Op.get_loc_field:
+						var loc = inlBase + cCode[cpc++], ci = cCode[cpc++];
+						var entries = extractPolyEntries(callee.consts, ci);
+						if (entries != null) {
+							var hitOut = a.newLabel();
+							emitPolyCheckConst(loc, entries, inlDeoptLbl, hitOut, true);
+							a.bind(hitOut);
+							pushNumD(Arm64.D0);
+							polyCount++;
+						} else {
+							a.b(inlDeoptLbl);
+						}
+					case Op.get_this_field:
+						var ci = cCode[cpc++];
+						var entries = extractPolyEntries(callee.consts, ci);
+						if (isMethod && entries != null) {
+							var hitOut = a.newLabel();
+							emitPolyCheckConst(inlThisSlot, entries, inlDeoptLbl, hitOut, true);
+							a.bind(hitOut);
+							pushNumD(Arm64.D0);
+							polyCount++;
+						} else {
+							a.b(inlDeoptLbl);
+						}
+					case Op.get_field:
+						var ci = cCode[cpc++];
+						var entries = extractPolyEntries(callee.consts, ci);
+						if (entries != null) {
+							var hitOut = a.newLabel();
+							a.subXImm(Arm64.X10, Arm64.X23, 1);
+							a.addXImm(Arm64.X11, Arm64.X10, localCount);
+							emitPolyCheckDyn(entries, inlDeoptLbl, hitOut);
+							a.bind(hitOut);
+							a.subXImm(Arm64.X10, Arm64.X23, 1);
+							a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X10);
+							a.movzX(Arm64.X9, 1);
+							a.strbIdx(Arm64.X9, Arm64.X25, Arm64.X10);
+							polyCount++;
+						} else {
+							a.b(inlDeoptLbl);
+						}
+					case Op.add | Op.sub | Op.mul | Op.div:
+						a.subXImm(Arm64.X9, Arm64.X23, 2);
+						a.subXImm(Arm64.X10, Arm64.X23, 1);
+						a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X9);
+						a.ldrbIdx(Arm64.X12, Arm64.X25, Arm64.X10);
+						a.andW(Arm64.X11, Arm64.X11, Arm64.X12);
+						a.cbzW(Arm64.X11, inlDeoptLbl);
+						a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+						a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X10);
+						switch cop {
+							case Op.add: a.fadd(Arm64.D0, Arm64.D0, Arm64.D1);
+							case Op.sub: a.fsub(Arm64.D0, Arm64.D0, Arm64.D1);
+							case Op.mul: a.fmul(Arm64.D0, Arm64.D0, Arm64.D1);
+							case _: a.fdiv(Arm64.D0, Arm64.D0, Arm64.D1);
+						}
+						a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+						a.movX(Arm64.X23, Arm64.X10);
+					case Op.neg | Op.inc | Op.dec | Op.plus:
+						a.subXImm(Arm64.X9, Arm64.X23, 1);
+						a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X9);
+						a.cbzW(Arm64.X10, inlDeoptLbl);
+						if (cop != Op.plus) {
+							a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+							if (cop == Op.neg) {
+								a.fneg(Arm64.D0, Arm64.D0);
+							} else {
+								a.fmovOne(Arm64.D1);
+								if (cop == Op.inc) a.fadd(Arm64.D0, Arm64.D0, Arm64.D1) else a.fsub(Arm64.D0, Arm64.D0, Arm64.D1);
+							}
+							a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+						}
+					case Op.post_inc | Op.post_dec:
+						a.subXImm(Arm64.X9, Arm64.X23, 1);
+						a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X9);
+						a.cbzW(Arm64.X10, inlDeoptLbl);
+						a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+						a.fmovOne(Arm64.D1);
+						if (cop == Op.post_inc) a.fadd(Arm64.D0, Arm64.D0, Arm64.D1) else a.fsub(Arm64.D0, Arm64.D0, Arm64.D1);
+						pushNumD(Arm64.D0);
+					case Op.and | Op.or | Op.xor | Op.shl | Op.sar | Op.shr:
+						a.subXImm(Arm64.X9, Arm64.X23, 2);
+						a.subXImm(Arm64.X10, Arm64.X23, 1);
+						a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X9);
+						a.ldrbIdx(Arm64.X12, Arm64.X25, Arm64.X10);
+						a.andW(Arm64.X11, Arm64.X11, Arm64.X12);
+						a.cbzW(Arm64.X11, inlDeoptLbl);
+						a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+						a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X10);
+						a.fcvtzsW(Arm64.X11, Arm64.D0);
+						a.scvtfW(Arm64.D2, Arm64.X11);
+						a.fcmp(Arm64.D0, Arm64.D2);
+						a.bCond(Arm64.COND_NE, inlDeoptLbl);
+						a.fcvtzsW(Arm64.X12, Arm64.D1);
+						a.scvtfW(Arm64.D2, Arm64.X12);
+						a.fcmp(Arm64.D1, Arm64.D2);
+						a.bCond(Arm64.COND_NE, inlDeoptLbl);
+						switch cop {
+							case Op.and: a.andW(Arm64.X11, Arm64.X11, Arm64.X12); a.scvtfW(Arm64.D0, Arm64.X11);
+							case Op.or: a.orrW(Arm64.X11, Arm64.X11, Arm64.X12); a.scvtfW(Arm64.D0, Arm64.X11);
+							case Op.xor: a.eorW(Arm64.X11, Arm64.X11, Arm64.X12); a.scvtfW(Arm64.D0, Arm64.X11);
+							case Op.shl: a.lslvW(Arm64.X11, Arm64.X11, Arm64.X12); a.scvtfW(Arm64.D0, Arm64.X11);
+							case Op.sar: a.asrvW(Arm64.X11, Arm64.X11, Arm64.X12); a.scvtfW(Arm64.D0, Arm64.X11);
+							case _: a.lsrvW(Arm64.X11, Arm64.X11, Arm64.X12); a.ucvtfW(Arm64.D0, Arm64.X11);
+						}
+						a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+						a.movX(Arm64.X23, Arm64.X10);
+					case Op.not:
+						a.subXImm(Arm64.X9, Arm64.X23, 1);
+						a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X9);
+						a.cbzW(Arm64.X10, inlDeoptLbl);
+						a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+						a.fcvtzsW(Arm64.X11, Arm64.D0);
+						a.scvtfW(Arm64.D2, Arm64.X11);
+						a.fcmp(Arm64.D0, Arm64.D2);
+						a.bCond(Arm64.COND_NE, inlDeoptLbl);
+						a.mvnW(Arm64.X11, Arm64.X11);
+						a.scvtfW(Arm64.D0, Arm64.X11);
+						a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+					case Op.goto_:
+						a.b(cLabels.get(cCode[cpc++]));
+					case Op.if_false | Op.if_true:
+						var tgt = cCode[cpc++];
+						a.subXImm(Arm64.X23, Arm64.X23, 1);
+						a.ldrbIdx(Arm64.X9, Arm64.X25, Arm64.X23);
+						a.cbzW(Arm64.X9, inlDeoptLbl);
+						a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X23);
+						a.fcmpZero(Arm64.D0);
+						if (cop == Op.if_false) {
+							a.bCond(Arm64.COND_EQ, cLabels.get(tgt));
+							a.bCond(Arm64.COND_VS, cLabels.get(tgt));
+						} else {
+							var skipBr = a.newLabel();
+							a.bCond(Arm64.COND_EQ, skipBr);
+							a.bCond(Arm64.COND_VS, skipBr);
+							a.b(cLabels.get(tgt));
+							a.bind(skipBr);
+						}
+					case Op.cmp_jump:
+						var kind = cCode[cpc++], jt = cCode[cpc++] != 0, tgt = cCode[cpc++];
+						a.subXImm(Arm64.X23, Arm64.X23, 2);
+						a.addXImm(Arm64.X10, Arm64.X23, 1);
+						a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X23);
+						a.ldrbIdx(Arm64.X12, Arm64.X25, Arm64.X10);
+						a.andW(Arm64.X11, Arm64.X11, Arm64.X12);
+						a.cbzW(Arm64.X11, inlDeoptLbl);
+						a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X23);
+						a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X10);
+						a.fcmp(Arm64.D0, Arm64.D1);
+						a.bCond(cmpCond(kind, jt), cLabels.get(tgt));
+					case Op.cmp_loc_num_jump:
+						var loc = inlBase + cCode[cpc++], ci = cCode[cpc++], kind = cCode[cpc++], jt = cCode[cpc++] != 0, tgt = cCode[cpc++];
+						a.ldrb(Arm64.X9, Arm64.X21, loc);
+						a.cmpWImm(Arm64.X9, 1);
+						a.bCond(Arm64.COND_NE, inlDeoptLbl);
+						a.ldrD(Arm64.D0, Arm64.X19, loc);
+						a.ldrD(Arm64.D1, Arm64.X22, cConstBase + ci);
+						a.fcmp(Arm64.D0, Arm64.D1);
+						a.bCond(cmpCond(kind, jt), cLabels.get(tgt));
+					case Op.cmp_loc_loc_jump:
+						var la = inlBase + cCode[cpc++], lb = inlBase + cCode[cpc++], kind = cCode[cpc++], jt = cCode[cpc++] != 0, tgt = cCode[cpc++];
+						a.ldrb(Arm64.X9, Arm64.X21, la);
+						a.ldrb(Arm64.X10, Arm64.X21, lb);
+						a.andW(Arm64.X9, Arm64.X9, Arm64.X10);
+						a.cmpWImm(Arm64.X9, 1);
+						a.bCond(Arm64.COND_NE, inlDeoptLbl);
+						a.ldrD(Arm64.D0, Arm64.X19, la);
+						a.ldrD(Arm64.D1, Arm64.X19, lb);
+						a.fcmp(Arm64.D0, Arm64.D1);
+						a.bCond(cmpCond(kind, jt), cLabels.get(tgt));
+					case Op.drop:
+						a.subXImm(Arm64.X23, Arm64.X23, 1);
+					case Op.dup:
+						a.subXImm(Arm64.X9, Arm64.X23, 1);
+						a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X9);
+						a.cbzW(Arm64.X10, inlDeoptLbl);
+						a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+						pushNumD(Arm64.D0);
+					case Op.nip:
+						a.subXImm(Arm64.X9, Arm64.X23, 2);
+						a.subXImm(Arm64.X10, Arm64.X23, 1);
+						a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X10);
+						a.cbzW(Arm64.X11, inlDeoptLbl);
+						a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X10);
+						a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+						a.strbIdx(Arm64.X11, Arm64.X25, Arm64.X9);
+						a.movX(Arm64.X23, Arm64.X10);
+					case Op.swap:
+						a.subXImm(Arm64.X9, Arm64.X23, 2);
+						a.subXImm(Arm64.X10, Arm64.X23, 1);
+						a.ldrbIdx(Arm64.X11, Arm64.X25, Arm64.X9);
+						a.ldrbIdx(Arm64.X12, Arm64.X25, Arm64.X10);
+						a.andW(Arm64.X11, Arm64.X11, Arm64.X12);
+						a.cbzW(Arm64.X11, inlDeoptLbl);
+						a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+						a.ldrDIdx(Arm64.D1, Arm64.X20, Arm64.X10);
+						a.strDIdx(Arm64.D1, Arm64.X20, Arm64.X9);
+						a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X10);
+					case Op.return_:
+						a.b(inlRetLbl);
+					case Op.return_undef:
+						a.b(inlRetUndefLbl);
+					case Op.throw_ | Op.mod | Op.undefined | Op.null_ | Op.push_true | Op.push_false
+						| Op.lt | Op.lte | Op.gt | Op.gte | Op.eq | Op.neq | Op.strict_eq | Op.strict_neq | Op.lnot:
+						// Clean deopt to slowCallLbl (preserves exact exception stack trace & JS semantics!)
+						a.b(inlDeoptLbl);
+					case _:
+						a.b(inlDeoptLbl);
+				}
+			}
+
+			// Normal numeric return from inlined callee
+			a.bind(inlRetLbl);
+			a.subXImm(Arm64.X9, Arm64.X23, 1);
+			a.ldrbIdx(Arm64.X10, Arm64.X25, Arm64.X9);
+			a.cbzW(Arm64.X10, inlDeoptLbl);
+			a.ldrDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+			a.ldrX(Arm64.X23, Arm64.SP, 12);
+			var popCount = isMethod ? argc + 1 : argc;
+			if (popCount > 0) a.subXImm(Arm64.X23, Arm64.X23, popCount);
+			a.subXImm(Arm64.X9, Arm64.X23, 1);
+			a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X9);
+			a.movzX(Arm64.X10, 1);
+			a.strbIdx(Arm64.X10, Arm64.X25, Arm64.X9);
+			a.b(doneCallLbl);
+
+			// Undefined return from inlined callee
+			a.bind(inlRetUndefLbl);
+			a.ldrX(Arm64.X23, Arm64.SP, 12);
+			a.subXImm(Arm64.X23, Arm64.X23, popCount + 1);
+			a.movzX(Arm64.X0, 0);
+			a.movX(Arm64.X1, Arm64.X23);
+			callHelper(H_PUSH_SPECIAL);
+			a.addXImm(Arm64.X23, Arm64.X23, 1);
+			a.b(doneCallLbl);
+
+			// Deopt on guard miss, exception, or non-numeric edge case: restore caller sp & run H_CALL!
+			a.bind(inlDeoptLbl);
+			a.ldrX(Arm64.X23, Arm64.SP, 12);
+			a.b(slowCallLbl);
 		}
 
 		// ---- Bytecode emission ----
@@ -3124,39 +4106,126 @@ class Jit {
 
 				case Op.get_field:
 					var ci = code[pc++];
-					a.movImm32(Arm64.X0, ci);
-					a.movX(Arm64.X1, Arm64.X23);
-					a.movImm32(Arm64.X2, pc);
-					callHelper(H_GET_FIELD);
-					checkThrow();
+					var poly = isTier2 ? extractPolyEntries(b.consts, ci) : null;
+					if (poly != null) {
+						polyCount++;
+						var slowLbl = a.newLabel();
+						var hitOut = a.newLabel();
+						var doneLbl = a.newLabel();
+						a.subXImm(Arm64.X10, Arm64.X23, 1);
+						a.addXImm(Arm64.X11, Arm64.X10, localCount);
+						emitPolyCheckDyn(poly, slowLbl, hitOut);
+						a.bind(hitOut);
+						a.subXImm(Arm64.X10, Arm64.X23, 1);
+						a.strDIdx(Arm64.D0, Arm64.X20, Arm64.X10);
+						a.movzX(Arm64.X9, 1);
+						a.strbIdx(Arm64.X9, Arm64.X25, Arm64.X10);
+						a.b(doneLbl);
+						a.bind(slowLbl);
+						a.movImm32(Arm64.X0, ci);
+						a.movX(Arm64.X1, Arm64.X23);
+						a.movImm32(Arm64.X2, pc);
+						callHelper(H_GET_FIELD);
+						checkThrow();
+						a.bind(doneLbl);
+					} else {
+						a.movImm32(Arm64.X0, ci);
+						a.movX(Arm64.X1, Arm64.X23);
+						a.movImm32(Arm64.X2, pc);
+						callHelper(H_GET_FIELD);
+						checkThrow();
+					}
 
 				case Op.get_field2:
 					var ci = code[pc++];
-					a.movImm32(Arm64.X0, ci);
-					a.movX(Arm64.X1, Arm64.X23);
-					a.movImm32(Arm64.X2, pc);
-					callHelper(H_GET_FIELD2);
-					checkThrow();
-					a.addXImm(Arm64.X23, Arm64.X23, 1);
+					var poly = isTier2 ? extractPolyEntries(b.consts, ci) : null;
+					if (poly != null) {
+						polyCount++;
+						var slowLbl = a.newLabel();
+						var hitOut = a.newLabel();
+						var doneLbl = a.newLabel();
+						a.subXImm(Arm64.X10, Arm64.X23, 1);
+						a.addXImm(Arm64.X11, Arm64.X10, localCount);
+						emitPolyCheckDyn(poly, slowLbl, hitOut);
+						a.bind(hitOut);
+						pushNumD(Arm64.D0);
+						a.b(doneLbl);
+						a.bind(slowLbl);
+						a.movImm32(Arm64.X0, ci);
+						a.movX(Arm64.X1, Arm64.X23);
+						a.movImm32(Arm64.X2, pc);
+						callHelper(H_GET_FIELD2);
+						checkThrow();
+						a.addXImm(Arm64.X23, Arm64.X23, 1);
+						a.bind(doneLbl);
+					} else {
+						a.movImm32(Arm64.X0, ci);
+						a.movX(Arm64.X1, Arm64.X23);
+						a.movImm32(Arm64.X2, pc);
+						callHelper(H_GET_FIELD2);
+						checkThrow();
+						a.addXImm(Arm64.X23, Arm64.X23, 1);
+					}
 
 				case Op.get_loc_field:
 					var loc = code[pc++], ci = code[pc++];
-					a.movImm32(Arm64.X0, loc);
-					a.movImm32(Arm64.X1, ci);
-					a.movX(Arm64.X2, Arm64.X23);
-					a.movImm32(Arm64.X3, pc);
-					callHelper(H_GET_LOC_FIELD);
-					checkThrow();
-					a.addXImm(Arm64.X23, Arm64.X23, 1);
+					var poly = isTier2 ? extractPolyEntries(b.consts, ci) : null;
+					if (poly != null) {
+						polyCount++;
+						var slowLbl = a.newLabel();
+						var hitOut = a.newLabel();
+						var doneLbl = a.newLabel();
+						emitPolyCheckConst(loc, poly, slowLbl, hitOut, true);
+						a.bind(hitOut);
+						pushNumD(Arm64.D0);
+						a.b(doneLbl);
+						a.bind(slowLbl);
+						a.movImm32(Arm64.X0, loc);
+						a.movImm32(Arm64.X1, ci);
+						a.movX(Arm64.X2, Arm64.X23);
+						a.movImm32(Arm64.X3, pc);
+						callHelper(H_GET_LOC_FIELD);
+						checkThrow();
+						a.addXImm(Arm64.X23, Arm64.X23, 1);
+						a.bind(doneLbl);
+					} else {
+						a.movImm32(Arm64.X0, loc);
+						a.movImm32(Arm64.X1, ci);
+						a.movX(Arm64.X2, Arm64.X23);
+						a.movImm32(Arm64.X3, pc);
+						callHelper(H_GET_LOC_FIELD);
+						checkThrow();
+						a.addXImm(Arm64.X23, Arm64.X23, 1);
+					}
 
 				case Op.get_this_field:
 					var ci = code[pc++];
-					a.movImm32(Arm64.X0, ci);
-					a.movX(Arm64.X1, Arm64.X23);
-					a.movImm32(Arm64.X2, pc);
-					callHelper(H_GET_THIS_FIELD);
-					checkThrow();
-					a.addXImm(Arm64.X23, Arm64.X23, 1);
+					var poly = isTier2 ? extractPolyEntries(b.consts, ci) : null;
+					if (poly != null) {
+						polyCount++;
+						var slowLbl = a.newLabel();
+						var hitOut = a.newLabel();
+						var doneLbl = a.newLabel();
+						emitPolyCheckConst(thisCacheSlot, poly, slowLbl, hitOut, false);
+						a.bind(hitOut);
+						pushNumD(Arm64.D0);
+						a.b(doneLbl);
+						a.bind(slowLbl);
+						a.movImm32(Arm64.X0, ci);
+						a.movX(Arm64.X1, Arm64.X23);
+						a.movImm32(Arm64.X2, pc);
+						callHelper(H_GET_THIS_FIELD);
+						checkThrow();
+						a.addXImm(Arm64.X23, Arm64.X23, 1);
+						a.bind(doneLbl);
+					} else {
+						a.movImm32(Arm64.X0, ci);
+						a.movX(Arm64.X1, Arm64.X23);
+						a.movImm32(Arm64.X2, pc);
+						callHelper(H_GET_THIS_FIELD);
+						checkThrow();
+						a.addXImm(Arm64.X23, Arm64.X23, 1);
+					}
 
 				case Op.put_field:
 					var ci = code[pc++];
@@ -3228,22 +4297,56 @@ class Jit {
 					a.addXImm(Arm64.X23, Arm64.X23, 1);
 
 				case Op.call:
+					var callPc = pc - 1;
 					var argc = code[pc++];
-					a.movImm32(Arm64.X0, argc);
-					a.movX(Arm64.X1, Arm64.X23);
-					a.movImm32(Arm64.X2, pc);
-					callHelper(H_CALL);
-					checkThrow();
-					if (argc > 0) a.subXImm(Arm64.X23, Arm64.X23, argc);
+					var fb = callerFeedback != null ? callerFeedback.get(callPc) : null;
+					if (isTier2 && fb != null && fb.state == 1 && fb.callee != null && canInlineCallee(b, fb.callee, argc, false)) {
+						inlinedCount++;
+						var slowCallLbl = a.newLabel();
+						var doneCallLbl = a.newLabel();
+						emitInlinedCallee(fb.callee, argc, false, slowCallLbl, doneCallLbl);
+						a.bind(slowCallLbl);
+						a.movImm32(Arm64.X0, argc);
+						a.movX(Arm64.X1, Arm64.X23);
+						a.movImm32(Arm64.X2, pc);
+						callHelper(H_CALL);
+						checkThrow();
+						if (argc > 0) a.subXImm(Arm64.X23, Arm64.X23, argc);
+						a.bind(doneCallLbl);
+					} else {
+						a.movImm32(Arm64.X0, argc);
+						a.movX(Arm64.X1, Arm64.X23);
+						a.movImm32(Arm64.X2, pc);
+						callHelper(H_CALL);
+						checkThrow();
+						if (argc > 0) a.subXImm(Arm64.X23, Arm64.X23, argc);
+					}
 
 				case Op.call_method:
+					var callPc = pc - 1;
 					var argc = code[pc++];
-					a.movImm32(Arm64.X0, argc);
-					a.movX(Arm64.X1, Arm64.X23);
-					a.movImm32(Arm64.X2, pc);
-					callHelper(H_CALL_METHOD);
-					checkThrow();
-					a.subXImm(Arm64.X23, Arm64.X23, argc + 1);
+					var fb = callerFeedback != null ? callerFeedback.get(callPc) : null;
+					if (isTier2 && fb != null && fb.state == 1 && fb.callee != null && canInlineCallee(b, fb.callee, argc, true)) {
+						inlinedCount++;
+						var slowCallLbl = a.newLabel();
+						var doneCallLbl = a.newLabel();
+						emitInlinedCallee(fb.callee, argc, true, slowCallLbl, doneCallLbl);
+						a.bind(slowCallLbl);
+						a.movImm32(Arm64.X0, argc);
+						a.movX(Arm64.X1, Arm64.X23);
+						a.movImm32(Arm64.X2, pc);
+						callHelper(H_CALL_METHOD);
+						checkThrow();
+						a.subXImm(Arm64.X23, Arm64.X23, argc + 1);
+						a.bind(doneCallLbl);
+					} else {
+						a.movImm32(Arm64.X0, argc);
+						a.movX(Arm64.X1, Arm64.X23);
+						a.movImm32(Arm64.X2, pc);
+						callHelper(H_CALL_METHOD);
+						checkThrow();
+						a.subXImm(Arm64.X23, Arm64.X23, argc + 1);
+					}
 
 				case Op.add | Op.sub | Op.mul | Op.div:
 					var slowLbl = a.newLabel();
@@ -3551,26 +4654,48 @@ class Jit {
 		a.movzX(Arm64.X0, 0);
 
 		a.bind(epilogueDone);
-		a.ldpOff(Arm64.X25, Arm64.X26, 64);
-		a.ldpOff(Arm64.X23, Arm64.X24, 48);
-		a.ldpOff(Arm64.X21, Arm64.X22, 32);
-		a.ldpOff(Arm64.X19, Arm64.X20, 16);
-		a.ldpPost(Arm64.X29, Arm64.X30, 80);
+		if (isTier2) {
+			a.ldpOff(Arm64.X27, Arm64.X28, 80);
+			a.ldpOff(Arm64.X25, Arm64.X26, 64);
+			a.ldpOff(Arm64.X23, Arm64.X24, 48);
+			a.ldpOff(Arm64.X21, Arm64.X22, 32);
+			a.ldpOff(Arm64.X19, Arm64.X20, 16);
+			a.ldpPost(Arm64.X29, Arm64.X30, 112);
+		} else {
+			a.ldpOff(Arm64.X25, Arm64.X26, 64);
+			a.ldpOff(Arm64.X23, Arm64.X24, 48);
+			a.ldpOff(Arm64.X21, Arm64.X22, 32);
+			a.ldpOff(Arm64.X19, Arm64.X20, 16);
+			a.ldpPost(Arm64.X29, Arm64.X30, 80);
+		}
 		a.ret();
 
+		// Only promote to Tier 2 when we actually specialized at least 1 polymorphic IC or inlined 1 callee
+		if (isTier2 && polyCount == 0 && inlinedCount == 0 && !enableTier1B) return null;
+
 		var words = a.finish();
-		if (words == null) {
-			JitMem.freeOffHeap(constBuf);
-			return null;
-		}
+		if (words == null) return null;
+		var totalConsts = constVals.length;
+		var constBuf = JitMem.allocOffHeap((totalConsts > 0 ? totalConsts : 1) * 8);
+		if (constBuf.isNull()) return null;
+		var constF:Ptr<Float> = constBuf.raw();
+		for (i in 0...totalConsts) constF[i] = constVals[i];
+
 		var entry = JitMem.emitWords(words);
 		if (entry.isNull()) {
 			JitMem.freeOffHeap(constBuf);
 			return null;
 		}
 		compiledCount++;
+		if (isTier2) {
+			tier2CompiledCount++;
+			polyIcSitesCompiled += polyCount;
+			inlinedCallSites += inlinedCount;
+			var extra = 1 + maxInlLocals + maxInlStack;
+			return new JitCompiled(entry, constBuf, b.localCount, b.maxStack, totalConsts, 3, null, extra);
+		}
 		generalCompiledCount++;
-		return new JitCompiled(entry, constBuf, b.localCount, b.maxStack, nConsts, 2);
+		return new JitCompiled(entry, constBuf, b.localCount, b.maxStack, totalConsts, 2);
 	}
 
 	// =========================================================================
@@ -4651,10 +5776,15 @@ class Jit {
 class Jit {
 	public static var enabled = false;
 	public static var enableTier1B = false;
+	public static var enableTier2 = false;
 	public static var threshold = 32;
+	public static var tier2Threshold = 64;
 	public static var osrThreshold = 64;
 	public static var compiledCount(default, null) = 0;
 	public static var generalCompiledCount(default, null) = 0;
+	public static var tier2CompiledCount(default, null) = 0;
+	public static var polyIcSitesCompiled(default, null) = 0;
+	public static var inlinedCallSites(default, null) = 0;
 	public static var bailoutCount(default, null) = 0;
 	public static var osrCompiledCount(default, null) = 0;
 	public static var osrEntryCount(default, null) = 0;
@@ -4665,6 +5795,8 @@ class Jit {
 	public static var outIsNum:Bool = false;
 
 	public static inline function tryCompile(b:Code):Void {}
+
+	public static inline function recordCallFeedback(caller:Code, callPc:Int, callee:Code):Void {}
 
 	public static inline function tryRun(b:Code, fromN:Vector<Float>, fromT:Vector<Bool>, at:Int, argc:Int, ?refs:Vector<Ref>):Bool
 		return false;

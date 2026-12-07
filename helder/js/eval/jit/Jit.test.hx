@@ -1369,5 +1369,348 @@ function tests() {
 			Jit.threshold = prevThreshold;
 			Jit.osrThreshold = prevOsrThreshold;
 		});
+
+		test("Tier 2 Polymorphic IC: 2, 3, and 4 shapes (inline + overflow slots), miss fallback, aliasing, and GC safety", () -> {
+			Eval.install();
+			var prevEnabled = Jit.enabled;
+			var prevTier1B = Jit.enableTier1B;
+			var prevTier2 = Jit.enableTier2;
+			var prevThreshold = Jit.threshold;
+			var prevTier2Threshold = Jit.tier2Threshold;
+
+			var gcRuns = 0;
+			var forceGc = Builtins.nativeFunction("forceGcPoly", 0, (_, _, _) -> {
+				gcRuns++;
+				#if (target.name == "hxmc")
+				hxmc.NativeGc.collect(true);
+				#end
+				return (gcRuns : Dynamic);
+			});
+			Builtins.globals.set("__t2ForceGc", forceGc);
+			helder.js.eval.Run.currentGlobal().setOwn("__t2ForceGc", forceGc, 0);
+
+			function runPolySuite(jitOn:Bool):String {
+				Jit.enabled = jitOn;
+				Jit.enableTier1B = false;
+				Jit.enableTier2 = jitOn;
+				Jit.threshold = 4;
+				Jit.tier2Threshold = 12;
+				return Std.string(Eval.script("
+					(function() {
+						// 2-shape polymorphic (inline slots s0..s3)
+						function sum2(o) {
+							return o.x + o.y;
+						}
+						// 3-shape polymorphic (mix of inline s0..s3 and overflow slots[0..3])
+						function sum3(o) {
+							return o.x * 2 + o.y;
+						}
+						// 4-shape polymorphic (inline + overflow + 5th shape miss fallback + getter fallback)
+						function sum4(o) {
+							return o.x + o.y + o.z;
+						}
+						// Mutation / aliasing safety check
+						function mutateAlias(a, b) {
+							let v1 = a.x;
+							b.x = v1 + 10;
+							return a.x + b.y;
+						}
+						// Polymorphic loop with forced GC mid-loop
+						function polyWithGc(objs) {
+							let s = 0;
+							for (let i = 0; i < 40; i++) {
+								let o = objs[i & 3];
+								s += o.x + o.y;
+								if (i === 15 || i === 30) __t2ForceGc();
+							}
+							return s;
+						}
+
+						const s1 = { x: 1, y: 2, z: 3 };
+						const s2 = { a: 9, x: 4, y: 5, z: 6 };
+						const s3 = { a: 1, b: 2, c: 3, d: 4, x: 7, y: 8, z: 9 }; // overflow slots 4,5,6!
+						const s4 = { p: 1, q: 2, z: 12, y: 11, x: 10 };          // overflow slot 4 for x!
+						const s5 = { k1: 1, k2: 2, k3: 3, k4: 4, k5: 5, k6: 6, x: 100, y: 200, z: 300 }; // 5th shape + slot >= 6
+						const sGetter = { get x() { return 50; }, y: 60, z: 70 };
+
+						let r2 = 0;
+						for (let i = 0; i < 40; i++) r2 += sum2(i & 1 ? s1 : s2);
+
+						let r3 = 0;
+						const arr3 = [s1, s2, s3];
+						for (let i = 0; i < 45; i++) r3 += sum3(arr3[i % 3]);
+
+						let r4 = 0;
+						const arr4 = [s1, s2, s3, s4];
+						for (let i = 0; i < 60; i++) r4 += sum4(arr4[i & 3]);
+						// 5th shape miss + getter miss + non-numeric slot miss
+						r4 += sum4(s5) + sum4(sGetter);
+
+						let aliasObj = { x: 1, y: 2 };
+						let rAlias = 0;
+						for (let i = 0; i < 30; i++) rAlias += mutateAlias(aliasObj, aliasObj);
+
+						let rGc = 0;
+						for (let i = 0; i < 20; i++) rGc += polyWithGc(arr4);
+
+						return [r2, r3, r4, rAlias, rGc].join('|');
+					})()
+				"));
+			}
+
+			try {
+				var expected = runPolySuite(false);
+				var beforeT2 = Jit.tier2CompiledCount;
+				var beforePoly = Jit.polyIcSitesCompiled;
+				var actual = runPolySuite(true);
+				equals(actual, expected);
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				if (JitMem.isAvailable()) {
+					equals(Jit.tier2CompiledCount > beforeT2, true);
+					equals(Jit.polyIcSitesCompiled > beforePoly, true);
+					equals(gcRuns > 0, true);
+				}
+				#end
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.enableTier1B = prevTier1B;
+				Jit.enableTier2 = prevTier2;
+				Jit.threshold = prevThreshold;
+				Jit.tier2Threshold = prevTier2Threshold;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.enableTier1B = prevTier1B;
+			Jit.enableTier2 = prevTier2;
+			Jit.threshold = prevThreshold;
+			Jit.tier2Threshold = prevTier2Threshold;
+		});
+
+		test("Tier 2 Hot Callee Inlining: monomorphic fast path, callee-swap guard, exceptions, NaN/undef args, and method this", () -> {
+			Eval.install();
+			var prevEnabled = Jit.enabled;
+			var prevTier1B = Jit.enableTier1B;
+			var prevTier2 = Jit.enableTier2;
+			var prevThreshold = Jit.threshold;
+			var prevTier2Threshold = Jit.tier2Threshold;
+
+			function runInlineSuite(jitOn:Bool):String {
+				Jit.enabled = jitOn;
+				Jit.enableTier1B = false;
+				Jit.enableTier2 = jitOn;
+				Jit.threshold = 4;
+				Jit.tier2Threshold = 12;
+				return Std.string(Eval.script("
+					(function() {
+						function addMul(a, b) {
+							return a * 3 + b;
+						}
+						function objScore(o, k) {
+							return o.x * k + o.y;
+						}
+						function mayThrow(x) {
+							if (x < 0) throw new Error('neg:' + x);
+							return x * 2 + 1;
+						}
+						function defArg(a, b) {
+							if (b === undefined) return a + 100;
+							return a + b;
+						}
+
+						// Hot caller calling small arithmetic helper (monomorphic)
+						function callerArith(n) {
+							let s = 0;
+							for (let i = 0; i < n; i++) s += addMul(i, 5);
+							return s;
+						}
+
+						// Hot caller calling object-property helper with polymorphic shapes
+						function callerPolyObj(o, k) {
+							return objScore(o, k) + objScore(o, k + 1);
+						}
+
+						// Callee-swap guard test: rebind fn after Tier 2 compilation!
+						let dynFn = function(x) { return x + 10; };
+						function callerSwap(x) {
+							return dynFn(x) * 2;
+						}
+
+						// Exception inside inlined callee: must unwind cleanly & preserve callee name in stack
+						function callerThrow(x) {
+							return mayThrow(x) + 1;
+						}
+
+						// Missing / undefined default args & NaN
+						function callerDef(a, passB, b) {
+							return passB ? defArg(a, b) : defArg(a);
+						}
+
+						// Method call with `this` binding
+						const proto = {
+							weight(k) { return this.x * k + this.y; }
+						};
+						const m1 = Object.create(proto); m1.x = 3; m1.y = 4;
+						const m2 = Object.create(proto); m2.pad = 0; m2.x = 5; m2.y = 6;
+						function callerMethod(o, k) {
+							return o.weight(k);
+						}
+
+						let rArith = 0;
+						for (let i = 0; i < 30; i++) rArith += callerArith(20);
+
+						const p1 = { x: 2, y: 3 };
+						const p2 = { a: 0, x: 4, y: 5 };
+						const p3 = { a: 0, b: 0, c: 0, d: 0, x: 6, y: 7 };
+						let rPolyObj = 0;
+						const ps = [p1, p2, p3];
+						for (let i = 0; i < 45; i++) rPolyObj += callerPolyObj(ps[i % 3], 2);
+
+						let rSwap = 0;
+						for (let i = 0; i < 30; i++) {
+							if (i === 20) dynFn = function(x) { return x * 100; };
+							rSwap += callerSwap(i);
+						}
+
+						let rThrow = 0;
+						let errMsg = '';
+						for (let i = 0; i < 25; i++) {
+							try {
+								rThrow += callerThrow(i === 22 ? -7 : i);
+							} catch (e) {
+								errMsg = e.message + ':' + (String(e.stack).indexOf('mayThrow') >= 0 ? 'hasFrame' : 'noFrame');
+							}
+						}
+
+						let rDef = 0;
+						for (let i = 0; i < 25; i++) rDef += callerDef(i, i < 20, 2);
+						let nanRes = isNaN(callerArith(NaN));
+
+						let rMethod = 0;
+						for (let i = 0; i < 30; i++) rMethod += callerMethod(i & 1 ? m1 : m2, 3);
+
+						return [rArith, rPolyObj, rSwap, rThrow, errMsg, rDef, nanRes, rMethod].join('|');
+					})()
+				"));
+			}
+
+			try {
+				var expected = runInlineSuite(false);
+				var beforeT2 = Jit.tier2CompiledCount;
+				var beforeInl = Jit.inlinedCallSites;
+				var actual = runInlineSuite(true);
+				equals(actual, expected);
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				if (JitMem.isAvailable()) {
+					equals(Jit.tier2CompiledCount > beforeT2, true);
+					equals(Jit.inlinedCallSites > beforeInl, true);
+				}
+				#end
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.enableTier1B = prevTier1B;
+				Jit.enableTier2 = prevTier2;
+				Jit.threshold = prevThreshold;
+				Jit.tier2Threshold = prevTier2Threshold;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.enableTier1B = prevTier1B;
+			Jit.enableTier2 = prevTier2;
+			Jit.threshold = prevThreshold;
+			Jit.tier2Threshold = prevTier2Threshold;
+		});
+
+		test("Tier 2 microbenchmark: polymorphic IC loop + inlined helper vs interpreter", () -> {
+			Eval.install();
+			var prevEnabled = Jit.enabled;
+			var prevTier1B = Jit.enableTier1B;
+			var prevTier2 = Jit.enableTier2;
+			var prevThreshold = Jit.threshold;
+			var prevTier2Threshold = Jit.tier2Threshold;
+
+			var script = "
+				(function() {
+					function polyDot(a, b) {
+						let s = 0;
+						for (let i = 0; i < 200; i++) {
+							s += a.x * b.x + a.y * b.y + a.z * b.z;
+						}
+						return s;
+					}
+					function scale(v, k) {
+						return v * k + 1;
+					}
+					function inlineLoop(o) {
+						let s = 0;
+						for (let i = 0; i < 200; i++) {
+							s += scale(o.x, 3) + scale(o.y, 2);
+						}
+						return s;
+					}
+					const s0 = { x: 1, y: 2, z: 3 };
+					const s1 = { a: 0, x: 2, y: 3, z: 4 };
+					const s2 = { a: 0, b: 0, c: 0, d: 0, x: 3, y: 4, z: 5 };
+					const s3 = { p: 1, z: 6, y: 5, x: 4 };
+					const shapes = [s0, s1, s2, s3];
+
+					// Warmup
+					for (let i = 0; i < 40; i++) {
+						polyDot(shapes[i & 3], shapes[(i + 1) & 3]);
+						inlineLoop(shapes[i & 3]);
+					}
+
+					const t0 = Date.now();
+					let r0 = 0;
+					for (let i = 0; i < 1000; i++) r0 += polyDot(shapes[i & 3], shapes[(i + 1) & 3]);
+					const d0 = Date.now() - t0;
+
+					const t1 = Date.now();
+					let r1 = 0;
+					for (let i = 0; i < 1000; i++) r1 += inlineLoop(shapes[i & 3]);
+					const d1 = Date.now() - t1;
+
+					return [r0, d0, r1, d1].join('|');
+				})()
+			";
+
+			try {
+				Jit.enabled = false;
+				var rInterp = Std.string(Eval.script(script));
+
+				var beforeT2 = Jit.tier2CompiledCount;
+				var beforePoly = Jit.polyIcSitesCompiled;
+				var beforeInl = Jit.inlinedCallSites;
+				Jit.enabled = true;
+				Jit.enableTier1B = false;
+				Jit.enableTier2 = true;
+				Jit.threshold = 8;
+				Jit.tier2Threshold = 20;
+				var rTier2 = Std.string(Eval.script(script));
+
+				var pI = rInterp.split("|"), p2 = rTier2.split("|");
+				equals(p2[0], pI[0]);
+				equals(p2[2], pI[2]);
+				#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+				if (JitMem.isAvailable()) {
+					equals(Jit.tier2CompiledCount > beforeT2, true);
+					equals(Jit.polyIcSitesCompiled > beforePoly, true);
+					equals(Jit.inlinedCallSites > beforeInl, true);
+				}
+				#end
+				Sys.println('  [Tier 2 bench] polyDot(200k): interp=${pI[1]}ms, tier2=${p2[1]}ms | inlineLoop(200k): interp=${pI[3]}ms, tier2=${p2[3]}ms (t2Compiled=${Jit.tier2CompiledCount}, polySites=${Jit.polyIcSitesCompiled}, inlined=${Jit.inlinedCallSites})');
+			} catch (e:Dynamic) {
+				Jit.enabled = prevEnabled;
+				Jit.enableTier1B = prevTier1B;
+				Jit.enableTier2 = prevTier2;
+				Jit.threshold = prevThreshold;
+				Jit.tier2Threshold = prevTier2Threshold;
+				throw e;
+			}
+			Jit.enabled = prevEnabled;
+			Jit.enableTier1B = prevTier1B;
+			Jit.enableTier2 = prevTier2;
+			Jit.threshold = prevThreshold;
+			Jit.tier2Threshold = prevTier2Threshold;
+		});
 	});
 }

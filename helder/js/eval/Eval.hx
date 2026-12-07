@@ -47,7 +47,20 @@ class Eval {
 	static inline function global():JsObject return Run.currentGlobal();
 
 	// source to a function of no arguments that runs it (a SyntaxError where it does not parse)
-	public static function compile(src:String, kind = Parser.SCRIPT, ?url:String):JsFunction {
+	public static function compile(src:String, kind = Parser.SCRIPT, ?url:String, ?etag:String):JsFunction {
+		if (url != null && BytecodeCache.isEnabled()) {
+			var key = etag != null && etag.length > 0 ? etag : BytecodeCache.hashContent(src);
+			var cached = BytecodeCache.lookup(url, key, src, kind);
+			if (cached != null) {
+				if (Resolve.parsed != null && cached.text != null) Resolve.parsed(cached.text);
+				return Run.make(cached, Run.EMPTY_REFS);
+			}
+			var fd = Parser.program(src, kind);
+			fd.url = url;
+			var code = Resolve.create(fd, src);
+			BytecodeCache.store(url, key, code, kind);
+			return Run.make(code, Run.EMPTY_REFS);
+		}
 		var fd = Parser.program(src, kind);
 		fd.url = url;
 		return Run.make(Resolve.create(fd, src), Run.EMPTY_REFS);
@@ -62,9 +75,9 @@ class Eval {
 	// a classic script: its vars and functions the global object's, its
 	// lexical names the global scope's
 	// (its URL: what its import() calls resolve against)
-	public static function script(src:String, ?url:String):Dynamic {
+	public static function script(src:String, ?url:String, ?etag:String):Dynamic {
 		try {
-			var fn = compile(src, Parser.SCRIPT, url);
+			var fn = compile(src, Parser.SCRIPT, url, etag);
 			return Run.call(fn, fn.code, global(), [], Lib.undef());
 		} catch (e:Dynamic) {
 			// (a script's exception nothing in it caught: devtools told, whoever ran it decides)

@@ -58,6 +58,7 @@ class Site {
 	public var protoSlot = 0;
 	public var protoEpoch = -1;
 	public final found:Array<Found> = [];
+	public var polyEvictions = 0;
 
 	public function new(key:String) this.key = key;
 }
@@ -105,7 +106,10 @@ class Sites {
 	static function record(site:Site, f:Found):Void {
 		var i = site.found.length;
 		while (i-- > 0) if (site.found[i].shape == f.shape) site.found.splice(i, 1);
-		if (site.found.length >= FOUND) site.found.shift();
+		if (site.found.length >= FOUND) {
+			site.found.shift();
+			site.polyEvictions++;
+		}
 		site.found.push(f);
 	}
 

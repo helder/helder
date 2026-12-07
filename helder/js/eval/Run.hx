@@ -266,7 +266,7 @@ class Run {
 		var b = c.code;
 		if (b.code == null) Resolve.ensureCompiled(b);
 		#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-		if (b.jitState == 0) helder.js.eval.jit.Jit.tryCompile(b);
+		if (b.jitState == 0 || b.jitState == 4) helder.js.eval.jit.Jit.tryCompile(b);
 		#end
 		if (c.realm != currentRealm || b.funcKind != FuncKind.NORMAL || b.needArgs) {
 			var args = argc == 0 ? [] : argc == 1 ? [a0] : argc == 2 ? [a0, a1] : [a0, a1, a2];
@@ -424,7 +424,7 @@ class Run {
 		var n = b.localCount, given = args.length < b.argCount ? args.length : b.argCount;
 		if (b.funcKind == FuncKind.NORMAL) {
 			#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
-			if (!constructing && b.jitState == 0) helder.js.eval.jit.Jit.tryCompile(b);
+			if (!constructing && (b.jitState == 0 || b.jitState == 4)) helder.js.eval.jit.Jit.tryCompile(b);
 			#end
 			if (depth >= MAX_DEPTH) Lib.error("RangeError", "Maximum call stack size exceeded");
 			var base = top, saved = top, d = depth;
@@ -1397,6 +1397,7 @@ class Run {
 								Resolve.ensureCompiled(cb);
 							}
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+							if (b.jitState == 4) helder.js.eval.jit.Jit.recordCallFeedback(b, pc - 2, cb);
 							if (cb.jitState >= 0 && cb.jitState != 2 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n, cc.refs)) {
 								if (helder.js.eval.jit.Jit.outUndef) {
 									tags[argStart - 1] = false;
@@ -1569,6 +1570,7 @@ class Run {
 								Resolve.ensureCompiled(cb);
 							}
 							#if (target.name == "hxmc" && (!hxmc.target || hxmc.target == "macos-arm64"))
+							if (b.jitState == 4) helder.js.eval.jit.Jit.recordCallFeedback(b, pc - 2, cb);
 							if (cb.jitState >= 0 && cb.jitState != 2 && helder.js.eval.jit.Jit.tryRun(cb, nums, tags, argStart, n, cc.refs)) {
 								if (helder.js.eval.jit.Jit.outUndef) {
 									tags[argStart - 2] = false;

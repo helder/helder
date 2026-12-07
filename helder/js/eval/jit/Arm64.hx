@@ -16,6 +16,9 @@ class Arm64 {
 	public static inline var X10 = 10;
 	public static inline var X11 = 11;
 	public static inline var X12 = 12;
+	public static inline var X13 = 13;
+	public static inline var X14 = 14;
+	public static inline var X15 = 15;
 	public static inline var X19 = 19;
 	public static inline var X20 = 20;
 	public static inline var X21 = 21;
@@ -24,6 +27,8 @@ class Arm64 {
 	public static inline var X24 = 24;
 	public static inline var X25 = 25;
 	public static inline var X26 = 26;
+	public static inline var X27 = 27;
+	public static inline var X28 = 28;
 	public static inline var X29 = 29;
 	public static inline var X30 = 30;
 	public static inline var SP = 31;
@@ -268,9 +273,28 @@ class Arm64 {
 		emit(0x7100001F | ((imm12 & 0xFFF) << 10) | ((rn & 31) << 5));
 	}
 
+	// CMP Xn, Xm (SUBS XZR, Xn, Xm)
+	public function cmpX(rn:Int, rm:Int):Void {
+		emit(0xEB00001F | ((rm & 31) << 16) | ((rn & 31) << 5));
+	}
+
+	// CMP Wn, Wm (SUBS WZR, Wn, Wm)
+	public function cmpW(rn:Int, rm:Int):Void {
+		emit(0x6B00001F | ((rm & 31) << 16) | ((rn & 31) << 5));
+	}
+
 	// ADD Xd, Xn, Xm (64-bit register add)
 	public function addX(rd:Int, rn:Int, rm:Int):Void {
 		emit(0x8B000000 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31));
+	}
+
+	// ADD Xd, Xn, Xm, LSL #lsl (64-bit shifted register add)
+	public function addXShift(rd:Int, rn:Int, rm:Int, lsl:Int):Void {
+		if (lsl < 0 || lsl > 63) {
+			failed = true;
+			return;
+		}
+		emit(0x8B000000 | ((rm & 31) << 16) | ((lsl & 63) << 10) | ((rn & 31) << 5) | (rd & 31));
 	}
 
 	// EOR Xd, Xn, Xm (64-bit bitwise XOR)
@@ -361,6 +385,16 @@ class Arm64 {
 			return;
 		}
 		emit(0xF9000000 | ((slotIndex & 0xFFF) << 10) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	// LDR Xt, [Xn, Xm, LSL #3]
+	public function ldrXIdx(rt:Int, rn:Int, rm:Int):Void {
+		emit(0xF8607800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31));
+	}
+
+	// STR Xt, [Xn, Xm, LSL #3]
+	public function strXIdx(rt:Int, rn:Int, rm:Int):Void {
+		emit(0xF8207800 | ((rm & 31) << 16) | ((rn & 31) << 5) | (rt & 31));
 	}
 
 	// LDR Dt, [Xn, #uimm12 * 8] (unsigned scaled offset, index in slots)
@@ -539,6 +573,18 @@ class Arm64 {
 	public function cbnzW(rt:Int, label:Int):Void {
 		fixups.push({at: code.length, label: label, kind: 1});
 		emit(0x35000000 | (rt & 31));
+	}
+
+	// CBZ Xt, label
+	public function cbzX(rt:Int, label:Int):Void {
+		fixups.push({at: code.length, label: label, kind: 1});
+		emit(0xB4000000 | (rt & 31));
+	}
+
+	// CBNZ Xt, label
+	public function cbnzX(rt:Int, label:Int):Void {
+		fixups.push({at: code.length, label: label, kind: 1});
+		emit(0xB5000000 | (rt & 31));
 	}
 
 	// TBZ Xt, #bit, label
