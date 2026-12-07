@@ -65,29 +65,29 @@ node tests/wpt-web/run.mjs --checkout
 
 ## Results
 
-Measured against WPT revision `bc5ea7a9006b77c12118534bf7d2953e530d811f` (all 13 suites, `mode=interp`, `jobs=4`, wall-clock **214.2 s**):
+Measured against WPT revision `bc5ea7a9006b77c12118534bf7d2953e530d811f` (all 13 suites, `mode=interp`, `jobs=4`, 2026-12-07):
 
 <!-- results -->
 | suite | helder pass | helder total | helder % | files run | refused | skipped | Kitesurf baseline |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| `encoding` | 11,757 | 779,417 | 1.5% | 114 | 0 | 39 | 1,140,000 (100%) |
-| `url` | 5,288 | 7,575 | 69.8% | 30 | 0 | 5 | 98.8% |
-| `urlpattern` | 688 | 817 | 84.2% | 8 | 0 | 1 | — |
-| `fetch` | 980 | 3,503 | 28.0% | 345 | 0 | 141 | — |
+| `encoding` | 779,187 | 779,429 | 100.0% | 114 | 0 | 39 | 1,140,000 (100%) |
+| `url` | 7,553 | 7,575 | 99.7% | 30 | 0 | 5 | 98.8% |
+| `urlpattern` | 817 | 817 | 100.0% | 8 | 0 | 1 | — |
+| `fetch` | 2,423 | 3,754 | 64.5% | 345 | 0 | 141 | — |
 | `WebCryptoAPI` | 34,326 | 35,089 | 97.8% | 134 | 0 | 3 | — |
-| `workers` | 146 | 530 | 27.5% | 221 | 0 | 56 | — |
-| `xhr` | 903 | 1,223 | 73.8% | 308 | 0 | 27 | — |
-| `import-maps` | 40 | 94 | 42.6% | 49 | 0 | 0 | — |
-| `streams` | 23 | 1,201 | 1.9% | 83 | 0 | 4 | — |
-| `compression` | 2 | 319 | 0.6% | 19 | 0 | 1 | — |
-| `FileAPI` | 8 | 382 | 2.1% | 56 | 0 | 24 | — |
-| `console` | 13 | 28 | 46.4% | 11 | 0 | 1 | — |
-| `mimesniff` | 18 | 1,988 | 0.9% | 6 | 0 | 0 | — |
-| **all** | **54,192** | **832,166** | **6.5%** | **1,384** | **0** | **302** | |
+| `workers` | 436 | 555 | 78.6% | 220 | 0 | 57 | — |
+| `xhr` | 1,115 | 1,258 | 88.6% | 308 | 0 | 27 | — |
+| `import-maps` | 44 | 94 | 46.8% | 49 | 0 | 0 | — |
+| `streams` | 1,227 | 1,286 | 95.4% | 83 | 0 | 4 | — |
+| `compression` | 303 | 319 | 95.0% | 19 | 0 | 1 | — |
+| `FileAPI` | 632 | 658 | 96.0% | 56 | 0 | 24 | — |
+| `console` | 21 | 27 | 77.8% | 11 | 0 | 1 | — |
+| `mimesniff` | 1,934 | 1,988 | 97.3% | 6 | 0 | 0 | — |
+| **all** | **830,018** | **832,849** | **99.7%** | **1383** | **0** | **303** | |
 <!-- /results -->
 
 Notes:
 - **`WebCryptoAPI`**: **34,326 / 35,089 (97.8%)** across all 134 files (up from 23,656 / 35,105 = 67.4%, +10,670 subtests; 0 refused; 73.7 s standalone). Covers classic WebCrypto, Curve25519 (Ed25519/X25519), Curve448 (Ed448/X448), AES-OCB, ChaCha20-Poly1305, SHA-3/cSHAKE/KMAC, `SubtleCrypto.supports()`/`getPublicKey()`, ML-KEM (512/768/1024), and Hybrid-KEM (MLKEM768-P256, MLKEM768-X25519, MLKEM1024-P384).
-- **`encoding`**: **11,757** passing subtests in **5.1 s** (up from 3,613 with 69 refused files). Pure `TextDecoder`/`TextEncoder` JS tests pass 100% (excluding `SharedArrayBuffer` and `TextDecoderStream`/`TextEncoderStream`); the ~767K non-passing subtests are `legacy-mb-*` HTML `<form>`/`<iframe>` navigation submission tests and XHR charset decoding.
+- **`encoding`**: what doesn't pass needs `SharedArrayBuffer` or an iframe decoded by its response's charset.
 - **Peak worker RSS**: ~250 MB across `encoding/` (779K subtests); peaks briefly at 1,770 MB on `WebCryptoAPI/modern-algos/digest/kangarootwelve.https.any.js` (which allocates a 24.1M-byte JS pattern in test setup) and is cleanly recycled by `--max-rss`.
 

@@ -176,9 +176,28 @@ async function runHelder(list, name, again = false) {
     return {refused: firstLine(out.filter(l => /ERROR|error|TS\d|TSHX/.test(l)).join(' ')) || 'the build failed', errors, ranges}
   }
   const r = await execute(exe, [], 30000 + list.length * LIMIT)
+  const read = parse(r.stdout, list)
+  // (a registry has no undefine: a file defining a name another of its batch did runs again, alone)
+  for (const [i, f] of list.entries()) {
+    const clash = [read.harness.get(f.id), ...(read.subtests.get(f.id) ?? []).map(t => t.message)]
+    if (!clash.some(m => /has already been used with this registry/.test(m))) continue
+    const again = parse((await execute(exe, [String(i)], 30000 + LIMIT)).stdout, list)
+    if (!again.ended.includes(f.id) || passed(again.subtests.get(f.id)) < passed(read.subtests.get(f.id))) continue
+    read.subtests.set(f.id, again.subtests.get(f.id) ?? [])
+    if (again.harness.has(f.id)) read.harness.set(f.id, again.harness.get(f.id))
+    else read.harness.delete(f.id)
+  }
   fs.rmSync(exe, {force: true})
+  return {...read, hung: r.hung, stderr: r.stderr}
+}
+
+function passed(subtests) {
+  return (subtests ?? []).filter(t => t.status === 'PASS').length
+}
+
+function parse(stdout, list) {
   const subtests = new Map(), harness = new Map(), ended = []
-  for (const line of r.stdout.split('\n')) {
+  for (const line of stdout.split('\n')) {
     const m = /^([RHE]) (\d+)(?:\t(.*))?$/.exec(line)
     if (!m) continue
     const f = list[Number(m[2])]
@@ -191,7 +210,7 @@ async function runHelder(list, name, again = false) {
       subtests.get(f.id).push({status, name: test, message})
     }
   }
-  return {subtests, harness, ended, hung: r.hung, stderr: r.stderr}
+  return {subtests, harness, ended}
 }
 
 // (the files assigning an unknown binding they never declare: it declared for them; false when none is new)
@@ -216,12 +235,15 @@ function implicit(list, errors) {
 function program(list) {
   // (a file's fetch of a resource beside it: its text, inlined, answered by a fetch of its own)
   const bodies = list.map((f, i) => `function __body${i}() {\n${f.fetched && Object.keys(f.fetched).length ? `const fetch = __fetchFrom(${JSON.stringify(f.fetched)});\n` : ''}${f.implicit ? `var ${[...f.implicit].join(', ')};\n` : ''}${scoped(f.scripts.join('\n;\n'))}\n}`)
-  return `${HARNESS}
+  return `import {args as __args} from 'helder/app'
+${HARNESS}
 ${bodies.join('\n')}
 const __pages = ${JSON.stringify(list.map(f => f.page))}
 const __bodies = [${list.map((_, i) => `__body${i}`).join(', ')}]
 async function __main() {
-  for (let i = 0; i < __bodies.length; i++) await __run(i, __pages[i], __bodies[i], ${LIMIT})
+  // (one file alone: its index given)
+  const only = __args()[0]
+  for (let i = 0; i < __bodies.length; i++) if (only === undefined || only === String(i)) await __run(i, __pages[i], __bodies[i], ${LIMIT})
 }
 __main()
 export {}
