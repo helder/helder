@@ -967,6 +967,8 @@ class DocumentView {
 	// Opt-in media element hooks (wired by browser / open-world media host; null in closed-world apps).
 	public static var mediaAttach:Null<(Element, Box) -> Null<ReplacedContent>> = null;
 	public static var mediaDispose:Null<Document->Void> = null;
+	// Opt-in same-origin <iframe> view hook (wired by browser / headless host; null in closed-world apps).
+	public static var iframeAttach:Null<Element->Null<ReplacedContent>> = null;
 
 	// (controls given to a subtree whose boxes are yet to be made: no box made again for each, the tree whole)
 	@:allow(helder.engine.ui.box.DocumentChanges) static function quietly(n:Node) {

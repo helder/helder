@@ -1791,9 +1791,10 @@ class Frames {
 
 	static function rects(n:Node):Array<Array<Float>> {
 		var doc = n.ownerDocument;
-		if (doc == null || doc != Dom.document) return [];
+		if (doc == null) return [];
 		var l = doc.host;
 		if (l != null) return l.rects(n);
+		if (doc != Dom.document) return [];
 		if (headless == null) return [];
 		var isEl = Std.isOfType(n, Element);
 		var m:Null<BoxMetrics> = isEl ? headless.metrics(cast n) : null;
@@ -1851,7 +1852,7 @@ class Frames {
 
 	static function elementBoundingRect(e:Element):Dynamic {
 		var doc = e.ownerDocument;
-		if (doc == null || doc != Dom.document) return makeDomRect(0.0, 0.0, 0.0, 0.0);
+		if (doc == null) return makeDomRect(0.0, 0.0, 0.0, 0.0);
 		var l = doc.host;
 		if (l != null) {
 			var raw = l.rects(e);
@@ -1870,6 +1871,7 @@ class Frames {
 			}
 			return makeDomRect(minX, minY, maxX - minX, maxY - minY);
 		}
+		if (doc != Dom.document) return makeDomRect(0.0, 0.0, 0.0, 0.0);
 		if (headless == null) return makeDomRect(0.0, 0.0, 0.0, 0.0);
 		var m = headless.metrics(e);
 		if (m == null || m.rects.length == 0) return makeDomRect(0.0, 0.0, 0.0, 0.0);

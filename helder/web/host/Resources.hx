@@ -78,16 +78,27 @@ class Resources {
 		return b;
 	}
 
+	// Decode raw bytes as text: CSS stylesheets follow CSS Syntax 3 §3.2 (BOM + @charset + UTF-8),
+	// while other text resources strip any leading UTF-8 BOM (EF BB BF).
+	public static function decodeText(b:Bytes, kind:String):String {
+		if (kind == "Stylesheet") return helder.core.css.Css.decode(b).text;
+		if (b.length >= 3 && b.get(0) == 0xEF && b.get(1) == 0xBB && b.get(2) == 0xBF) {
+			return b.getString(3, b.length - 3);
+		}
+		return b.toString();
+	}
+
 	@:coroutine public function text(url:String, kind:String, fresh = false):Null<String> {
 		var b = get(url, kind, fresh);
-		return b == null ? null : b.toString();
+		return b == null ? null : decodeText(b, kind);
 	}
 
 	// waited for here, shortly: what a script can't go on without
 	public function sync(url:String, kind:String):Null<String> {
 		if (inlined(url)) return null;
 		if (!has(url)) cache.set(url, try Async.run(_ -> within(url, kind, false, 2.0)) catch (_:Dynamic) null);
-		return cache.get(url)?.toString();
+		var b = cache.get(url);
+		return b == null ? null : decodeText(b, kind);
 	}
 
 	@:coroutine function within(url:String, kind:String, fresh:Bool, seconds:Float):Null<Bytes>

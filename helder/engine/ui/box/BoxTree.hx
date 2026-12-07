@@ -465,6 +465,10 @@ class BoxTree {
 					var attached = DocumentView.mediaAttach(el, b);
 					if (attached != null) c = attached;
 				}
+				if (c == null && el.namespaceURI == XHTML && el.localName == "iframe" && DocumentView.iframeAttach != null) {
+					var attached = DocumentView.iframeAttach(el);
+					if (attached != null) c = attached;
+				}
 				if (c != null) {
 					b.content = c;
 					c.shown = shown == null ? null : () -> shown(b);

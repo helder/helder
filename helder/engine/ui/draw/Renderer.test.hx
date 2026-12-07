@@ -43,10 +43,11 @@ function tests() {
 			var none = device.textureBytes;
 			frame([a, b]);
 			var both = device.textureBytes;
-			assert(both - none >= 2 * 300 * 300 * 4, 'both uploaded: ${both - none} bytes');
+			var one = Std.int((both - none) / 2);
+			assert(one >= 300 * 300 * 4, 'both uploaded: ${both - none} bytes');
 			frame([a]);
 			r.trim();
-			equals(device.textureBytes, both - 300 * 300 * 4);
+			equals(device.textureBytes, both - one);
 			frame([a, b]);
 			equals(device.textureBytes, both);
 			device.dispose();

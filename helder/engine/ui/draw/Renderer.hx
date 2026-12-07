@@ -87,6 +87,8 @@ class Renderer implements TextureCanvas {
 	var atlasH = 0;
 	final blank:Texture;
 	final linear:Sampler;
+	final trilinear:Sampler;
+	final mipTextures = new Map<Int, Bool>();
 	// the shader's texture slots: the atlas's, the image's
 	final atlasSlot:Int;
 	final imageSlot:Int;
@@ -243,6 +245,7 @@ class Renderer implements TextureCanvas {
 		atlasTexture = device.createTexture({width: atlasW = this.atlas.width, height: atlasH = this.atlas.height, format: RGBA8});
 		blank = device.createTexture({width: 1, height: 1, format: RGBA8, data: Bytes.ofHex("ffffffff")});
 		linear = device.createSampler({filter: Linear, wrap: Clamp});
+		trilinear = device.createSampler({filter: Linear, mipFilter: Linear, wrap: Clamp});
 		atlasSlot = UiShader.textures[0].binding;
 		imageSlot = UiShader.textures[1].binding;
 		batch = quads;
@@ -358,7 +361,10 @@ class Renderer implements TextureCanvas {
 		enc.setTexture(atlasSlot, atlasTexture, linear);
 		for (r in 0...b.draws()) {
 			var t = textures[b.runs[r * 3]];
-			if (r == 0 || t != null) enc.setTexture(imageSlot, t == null ? blank : t, linear);
+			if (r == 0 || t != null) {
+				var samp = t != null && mipTextures.exists(t.id()) ? trilinear : linear;
+				enc.setTexture(imageSlot, t == null ? blank : t, samp);
+			}
 			b.draw(enc, r);
 		}
 	}
@@ -1327,22 +1333,25 @@ class Renderer implements TextureCanvas {
 		if (e.external) return;
 		if (e.page < 0) {
 			changed.remove(e.texture.id());
+			mipTextures.remove(e.texture.id());
 			device.destroyTexture(e.texture);
 		} else pages[e.page].live--;
 	}
 
 	// the image's texture, uploaded (premultiplied) when new or changed: an
 	// image of up to PAGED pixels a side with its pixels here into a page,
-	// any other (a browser's, a large one) a texture of its own
-	function texture(img:Image):ImageEntry {
+	// any other (a browser's, a large one, or one drawn downscaled needing
+	// mipmaps) a texture of its own
+	function texture(img:Image, needMips = false):ImageEntry {
 		var k = into;
 		if (k != null && k.images.indexOf(img.id) < 0) k.images.push(img.id);
 		if (img.shared != null) return sharedTexture(img);
+		var wantMips = needMips && img.width > 1 && img.height > 1;
 		var e = textures.get(img.id);
 		if (e != null) e.frame = frames;
-		if (e != null && e.version == img.version) return e;
-		// (another size: Image.replace's)
-		if (e != null && (e.width != img.width || e.height != img.height)) {
+		if (e != null && e.version == img.version && (!wantMips || e.mips)) return e;
+		// (another size: Image.replace's, or upgraded from an unmipmapped page/texture to mipmapped)
+		if (e != null && (e.width != img.width || e.height != img.height || (wantMips && !e.mips))) {
 			release(e);
 			textures.remove(img.id);
 			e = null;
@@ -1350,14 +1359,17 @@ class Renderer implements TextureCanvas {
 		if (e == null) {
 			e = new ImageEntry(img.version, frames, img.width, img.height);
 			var browser = img.browser != 0 && !img.hasPixels && device.decodesImages;
-			if (!browser && img.width <= PAGED && img.height <= PAGED && allocate(e)) {
+			if (!browser && !wantMips && img.width <= PAGED && img.height <= PAGED && allocate(e)) {
 				var p = pages[e.page];
 				e.texture = p.texture;
 				img.premultiplied(pre -> device.writeTexture(p.texture, pre, e.x, e.y, e.width, e.height));
 				img.uploaded();
 			} else {
 				// (its pixels dropped after, where they can come back: Image.uploaded)
-				e.texture = helder.gfx.ImageTexture.create(device, img, {premultiply: true});
+				var useMips = (wantMips || img.width > PAGED || img.height > PAGED) && img.width > 1 && img.height > 1;
+				e.texture = helder.gfx.ImageTexture.create(device, img, {premultiply: true, mips: useMips});
+				e.mips = useMips;
+				if (useMips) mipTextures.set(e.texture.id(), true);
 				touch(e.texture);
 			}
 			textures.set(img.id, e);
@@ -1366,7 +1378,10 @@ class Renderer implements TextureCanvas {
 			// (a browser's image replaced by another, a frame of a worker's: uploaded from its bitmap)
 			if (e.page < 0 && img.browser != 0 && !img.hasPixels && device.decodesImages) device.writeTextureImage(t, img.browser);
 			else if (e.page >= 0) img.premultiplied(pre -> device.writeTexture(t, pre, e.x, e.y, e.width, e.height));
-			else img.premultiplied(pre -> device.writeTexture(t, pre));
+			else {
+				img.premultiplied(pre -> device.writeTexture(t, pre));
+				if (e.mips) device.generateMips(t);
+			}
 			e.version = img.version;
 			touch(t);
 		}
@@ -2406,13 +2421,16 @@ class Renderer implements TextureCanvas {
 		this.corners(corners, radius);
 		fit(x1 - x0, y1 - y0);
 		sides(null, 0);
+		var sw = img.width * Math.abs(u1 - u0), sh = img.height * Math.abs(v1 - v0);
+		var dw = (x1 - x0) * (flat ? 1.0 : mk), dh = (y1 - y0) * (flat ? 1.0 : mk);
+		var needMips = img.width > 1 && img.height > 1 && (sw > dw * 1.35 || sh > dh * 1.35);
 		if (!flat) {
-			texture(img);
+			texture(img, needMips);
 			shape(x0, y0, x1, y1, u0, v0, u1, v1, Color.WHITE, 0, 2, 0, 0, img.id);
 			return;
 		}
 		if (culled(x0 - 1, y0 - 1, x1 + 1, y1 + 1)) return;
-		texture(img);
+		texture(img, needMips);
 		quad(x0, y0, x1, y1, u0, v0, u1, v1, Color.WHITE, 0, 2, 0, 1, img.id);
 	}
 
@@ -3017,6 +3035,7 @@ private class ImageEntry {
 	public final width:Int;
 	public final height:Int;
 	public var page = -1;
+	public var mips = false;
 	// another process's texture (Renderer.opened's): not this entry's to free
 	public var external = false;
 	public var x = 0;

@@ -42,6 +42,19 @@ abstract class ReplacedContent {
 
 	public function drag(x:Float, y:Float) {}
 
+	// release after a press taken by this content: true suppresses the parent document's click
+	public function release(x:Float, y:Float, button:Int):Bool
+		return false;
+
+	// pointer movement over this content (document coords) and leave
+	public function move(x:Float, y:Float) {}
+
+	public function leave() {}
+
+	// cursor over this content (null: the element's CSS cursor)
+	public function cursor():Null<helder.core.input.Cursor>
+		return null;
+
 	// a wheel or trackpad scroll at x, y (the document's): whether it took it
 	public function wheel(x:Float, y:Float, dx:Float, dy:Float, eased:Bool, mods:Int, phase:Int, momentum:Int):Bool
 		return false;

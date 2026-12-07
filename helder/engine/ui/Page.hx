@@ -1054,7 +1054,15 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		}
 		var h = this.at(x, y);
 		var el = elementOf(h?.node);
+		var hc = el == null ? null : ReplacedContent.of(el);
+		if (hoveredContent != null && hoveredContent != hc) hoveredContent.leave();
+		hoveredContent = hc;
+		if (hc != null) hc.move(x + scrollX, y + scrollY);
 		hover(el, x, y);
+		if (hc != null) {
+			var cc = hc.cursor();
+			if (cc != null) cursor = cc;
+		}
 		fire(pressed ?? el, "move", x, y, 0, id, Mouse, pressure);
 		if (anchor != null && !unselectable(el)) {
 			var to = view.position(x + scrollX, y + scrollY);
@@ -1069,6 +1077,10 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	// the pointer out of the window
 	public function pointerLeave() {
 		anchor = null;
+		if (hoveredContent != null) {
+			hoveredContent.leave();
+			hoveredContent = null;
+		}
 		hover(null, pointerX, pointerY);
 	}
 
@@ -1116,6 +1128,11 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 	}
 
 	function cursorOf(el:Null<Element>):Cursor {
+		if (el != null) {
+			var c = ReplacedContent.of(el);
+			var cc = c == null ? null : c.cursor();
+			if (cc != null) return cc;
+		}
 		if (el == null || view.styles == null) return Auto;
 		return switch view.styles.keyword(el, helder.engine.css.CssProperty.Cursor) {
 			case "pointer": Pointer;
@@ -1199,8 +1216,9 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		if (c != null) c.activate();
 	}
 
-	// (the control a press is in, until its release)
+	// (the control a press is in, until its release; and the control the pointer is currently over)
 	var editing:Null<ReplacedContent> = null;
+	var hoveredContent:Null<ReplacedContent> = null;
 
 	// (the focused element's control, a text field's: what keys, typed text and the clipboard edit)
 	function field():Null<ReplacedContent>
@@ -1238,7 +1256,20 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			requestFrame();
 			return;
 		}
+		var ed = editing;
 		editing = null;
+		if (ed != null && ed.release(x + scrollX, y + scrollY, button)) {
+			var el = pressed;
+			pressed = null;
+			var n = el;
+			while (n != null) {
+				n.setState(ElementState.ACTIVE, false);
+				n = n.parentElement;
+			}
+			anchor = null;
+			requestFrame();
+			return;
+		}
 		var el = pressed;
 		pressed = null;
 		var n = el;

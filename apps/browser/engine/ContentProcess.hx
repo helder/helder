@@ -27,6 +27,7 @@ import helder.engine.ui.box.DocumentView;
 import helder.engine.ui.box.ReplacedContent;
 import helder.engine.ui.draw.soft.SoftCanvas;
 import helder.web.host.FontUrl;
+import helder.web.host.FrameView;
 import helder.web.host.ModuleGraph;
 import helder.web.host.Mount;
 import helder.web.host.Preload;
@@ -36,6 +37,7 @@ import helder.web.host.Resources;
 import helder.web.host.StreamPreload;
 import helder.web.storage.Storage;
 #if helder.eval
+import helder.js.dom.Iframes;
 import helder.js.dom.IndexedDb;
 #end
 import hxmc.Platform;
@@ -257,6 +259,41 @@ class ContentProcess {
 		wakeCont = null;
 	}
 
+	var fineTimer = false;
+
+	function setFineTimer(on:Bool):Void {
+		#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
+		if (on == fineTimer) return;
+		fineTimer = on;
+		if (on) ContentWinmm.timeBeginPeriod(1) else ContentWinmm.timeEndPeriod(1);
+		#end
+	}
+
+	function optionsForIframe(el:Element, doc:Document):DocumentViewOptions {
+		var owner = el.ownerDocument;
+		var ps:Null<PageSlot> = null;
+		for (p in pages) {
+			if (p.page.document == owner) {
+				ps = p;
+				break;
+			}
+		}
+		if (ps == null) {
+			return {url: doc.baseUrl(), background: 0};
+		}
+		var po:Dynamic = @:privateAccess ps.page.view.options;
+		return {
+			url: doc.baseUrl(),
+			load: po.load,
+			image: po.image,
+			imageLater: po.imageLater,
+			font: po.font,
+			resolution: ps.scale,
+			scheme: ps.dark ? "dark" : "light",
+			background: 0
+		};
+	}
+
 	function run():Void {
 		helder.engine.ui.HtmlOpen.use();
 		DocumentView.mediaAttach = (el, box) -> {
@@ -268,6 +305,11 @@ class ContentProcess {
 			return v;
 		};
 		DocumentView.mediaDispose = doc -> MediaController.disposeDocument(doc);
+		DocumentView.iframeAttach = el -> FrameView.ensure(el, optionsForIframe, () -> wake());
+		#if helder.eval
+		Iframes.onDocument = (el, doc) -> FrameView.notifyDocument(el, doc, optionsForIframe, () -> wake());
+		Iframes.onDisconnected = el -> FrameView.detach(el);
+		#end
 		MediaController.onWake = () -> wake();
 		MediaController.fetchUrl = (doc, url, done) -> fetchMediaAsync(doc, url, done);
 
@@ -337,6 +379,7 @@ class ContentProcess {
 					if (nextFrameAt <= now) nextFrameAt = now + interval;
 				}
 				if (!running) break;
+				setFineTimer(active);
 				if (pendingCmds.length > 0) {
 					Async.yield();
 				} else if (active) {
@@ -345,6 +388,7 @@ class ContentProcess {
 					waitWake(0.05);
 				}
 			}
+			setFineTimer(false);
 		});
 
 		// Heartbeat loop (400 ms) so parent watchdog detects any hang
@@ -800,9 +844,11 @@ class ContentProcess {
 		ps.iframeIds.clear();
 		ps.cachedIframes.resize(0);
 		ps.iframeDocVer = -1;
+		FrameView.disposeOwner(ps.page.document);
 		ps.stateElDocVer = -1;
 		ps.auxPressedLink = null;
 		ps.lastSoftFrame = null;
+		FrameView.disposeOwner(ps.page.document);
 		MediaController.disposeDocument(ps.page.document);
 		ps.page.dispose();
 		maybeTrimGpu();
@@ -818,6 +864,7 @@ class ContentProcess {
 
 		var anyVisible = false;
 		var anyActive = false;
+		if (FrameView.tickAll()) anyActive = true;
 
 		for (ps in pages) {
 			if (!ps.visible) continue;
@@ -1073,6 +1120,7 @@ class ContentProcess {
 		ps.iframeIds.clear();
 		ps.cachedIframes.resize(0);
 		ps.iframeDocVer = -1;
+		FrameView.disposeOwner(ps.page.document);
 		ps.stateElDocVer = -1;
 		ps.auxPressedLink = null;
 		ps.lastSoftFrame = null;
@@ -1136,7 +1184,7 @@ class ContentProcess {
 					try {
 						var b = ps.resources.get(resUrl, kind, nocache);
 						if (b != null && kind == "Stylesheet" && gen == ps.loadGen) {
-							helder.engine.css.CssSheet.prewarmUrl(resUrl, b.toString());
+							helder.engine.css.CssSheet.prewarmUrl(resUrl, Resources.decodeText(b, kind));
 						}
 					} catch (_:Dynamic) {}
 					if (t != null) ps.pendingImages.remove(t);
@@ -1694,7 +1742,7 @@ class ContentProcess {
 	// never nests Async.run() during renderPage(), avoiding multi-second stalls.
 	function textCachedOrAsync(ps:PageSlot, url:String, kind:String, gen:Int):Null<String> {
 		var b = getCachedOrAsync(ps, url, kind, gen);
-		return b == null ? null : b.toString();
+		return b == null ? null : Resources.decodeText(b, kind);
 	}
 
 	function getCachedOrAsync(ps:PageSlot, url:String, kind:String, gen:Int):Null<Bytes> {
@@ -1716,6 +1764,7 @@ class ContentProcess {
 				} else if (kind == "Font" || kind == "Stylesheet") {
 					@:privateAccess ps.page.view.recascade(ps.page.view.cascade);
 					Mount.relayout(ps.page);
+					FrameView.recascadeOwner(ps.page.document);
 				}
 				ps.dirty = true;
 				wake();
@@ -1911,3 +1960,10 @@ class ContentProcess {
 	}
 	#end
 }
+
+#if (hxmc.target == "windows-x86_64" || hxmc.target == "windows-arm64" || (!hxmc.target && helder.os == "windows"))
+@:hxmc.c @:hxmc.lib("winmm") extern class ContentWinmm {
+	static function timeBeginPeriod(ms:Int):Int;
+	static function timeEndPeriod(ms:Int):Int;
+}
+#end

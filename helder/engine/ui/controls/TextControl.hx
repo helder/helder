@@ -196,7 +196,8 @@ class TextControl extends ReplacedContent {
 		var page = Page.of(element.ownerDocument), boxes = page == null ? [] : page.view.boxesOf(element);
 		var t = boxes.length > 0 ? boxes[0].style.text : null;
 		if (t == null) return new Font("sans-serif", 13.33, 400, false, 1.2);
-		return new Font(t.families.join(","), t.size, t.weight, t.style != Normal, 1.2);
+		var lh = !Math.isNaN(t.height) && t.height > 0 && t.size > 0 ? t.height / t.size : 1.2;
+		return new Font(t.families.join(","), t.size, t.weight, t.style != Normal, lh);
 	}
 
 	function colour():Int {
@@ -214,7 +215,7 @@ class TextControl extends ReplacedContent {
 		var c = up.canvas, f = font(), text = display(), empty = text == "";
 		var placeholder = element.getAttribute("placeholder") ?? "";
 		var t = empty ? placeholder : text, width = edit.multiline ? w : Math.NaN;
-		if (para == null || t != laidText || width != laidWidth || laidFont == null || laidFont.size != f.size || laidFont.family != f.family) {
+		if (para == null || t != laidText || width != laidWidth || laidFont == null || laidFont.size != f.size || laidFont.family != f.family || laidFont.lineHeight != f.lineHeight) {
 			para = engine.layout(t, f, width, null, 0, false, -1, -1, para);
 			laidText = t;
 			laidWidth = width;

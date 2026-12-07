@@ -37,6 +37,14 @@ class Iframes {
 	// (a frame's document shown or written: its scripts, then its load; its global made: FrameScripts)
 	public static var run:Null<(FrameWindow, Bool) -> Void> = null;
 	public static var made:Null<(FrameWindow, JsDom) -> Void> = null;
+	// (same-origin iframe view notifications: FrameView)
+	public static var onDocument:Null<(Element, Document) -> Void> = null;
+	public static var onDisconnected:Null<Element -> Void> = null;
+
+	public static function documentOf(el:Element):Null<Document> {
+		var w = windows.get(el);
+		return w == null || w.foreign ? null : w.document;
+	}
 
 	static inline var DEPTH = 16;
 
@@ -83,6 +91,7 @@ class Iframes {
 		locate(w);
 		process(w);
 		sync(parent);
+		if (onDocument != null && !w.foreign) onDocument(w.element, w.document);
 	}
 
 	public static function disconnected(el:Element) {
@@ -109,6 +118,7 @@ class Iframes {
 		w.pending = false;
 		windows.remove(w.element);
 		members.remove(w);
+		if (onDisconnected != null) onDisconnected(w.element);
 		Dom.unload(w);
 		for (c in [for (c in windows) if (c.parent == w) c]) discard(c);
 	}
@@ -203,6 +213,7 @@ class Iframes {
 		if (StringTools.startsWith(url, "about:")) doc.fallbackBaseUrl = w.element.ownerDocument.baseUrl();
 		w.show(doc);
 		locate(w);
+		if (onDocument != null && !w.foreign) onDocument(w.element, doc);
 		// (the first document's window is the next one's too; later ones get a clean one, the same object to others)
 		if (!w.initial) end(w);
 		if (w.script != null) fill(w, w.script);
@@ -247,6 +258,7 @@ class Iframes {
 		var w = frameOf(doc);
 		if (w == null || !w.writing) return;
 		w.writing = w.initial = false;
+		if (onDocument != null && !w.foreign) onDocument(w.element, doc);
 		var epoch = w.epoch;
 		if (run != null) run(w, w.firing);
 		// (written by its load's listener: no other load, HTML's mute iframe load)
