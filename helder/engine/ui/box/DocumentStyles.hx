@@ -78,6 +78,9 @@ interface DocumentStyles extends BoxStyles extends helder.engine.ui.access.HtmlL
 	// what a change takes: DocumentView's NOTHING, PAINT, ORDER, LAYOUT, TREE
 	function level(old:BoxStyle, now:BoxStyle):Int;
 
+	// whether only compositor properties (opacity/transform) changed between old and now
+	function compositeOnly(old:BoxStyle, now:BoxStyle):Bool;
+
 	// whether a box's style is el's old one (or an anonymous box's of it)
 	function same(box:BoxStyle, old:BoxStyle):Bool;
 

@@ -208,6 +208,11 @@ class CascadeStyles extends CascadeBoxStyles implements DocumentStyles {
 		return reaches(a, b) ? DocumentView.ORDER : DocumentView.PAINT;
 	}
 
+	public function compositeOnly(old:BoxStyle, now:BoxStyle):Bool {
+		var a = old.css, b = now.css;
+		return a != null && b != null && (cast a.impact(b) : Int) == (cast helder.engine.css.CssProperties.CssImpact.Composite : Int);
+	}
+
 	public function same(box:BoxStyle, old:BoxStyle):Bool
 		return box.css == old.css;
 

@@ -149,6 +149,44 @@ function tests() {
 			equals(f.red(4, 4), 255);
 			f.dispose();
 		});
+		test("rounded clip extending past viewport edge preserves on-screen rounded corners", () -> {
+			var f = new Frames();
+			// Tall container with border-top-left-radius & border-bottom-left-radius extending past bottom (y=10..120 in 64x64)
+			f.draw(r -> {
+				r.pushClip(10, 10, 54, 110, 12, new helder.engine.ui.Corners(12, 0, 0, 12));
+				r.rect(10, 10, 54, 110, 0, 0xFF0000FF, 0, 0);
+				r.popClip();
+			});
+			// Top-left corner (10, 10) is clipped outside the 12px arc -> white (255)
+			equals(f.red(10, 10), 255);
+			// Top-right corner (63, 10) has radius 0 -> blue (red=0)
+			equals(f.red(63, 10), 0);
+			// Interior (30, 30) -> blue (red=0)
+			equals(f.red(30, 30), 0);
+
+			// Rounded card partially scrolled off bottom (y=30..90 in 64x64) keeps top rounded corners
+			f.draw(r -> {
+				r.pushClip(8, 30, 48, 60, 12);
+				r.rect(8, 30, 48, 60, 0, 0xFF0000FF, 0, 0);
+				r.popClip();
+			});
+			equals(f.red(8, 30), 255);
+			equals(f.red(55, 30), 255);
+			equals(f.red(32, 48), 0);
+			f.dispose();
+
+			// Same check on SoftCanvas
+			var soft = new helder.engine.ui.draw.soft.SoftCanvas();
+			soft.begin(64, 64, 0xFFFFFFFF);
+			soft.pushClip(10, 10, 54, 110, 12, new helder.engine.ui.Corners(12, 0, 0, 12));
+			soft.rect(10, 10, 54, 110, 0, 0xFF0000FF, 0, 0);
+			soft.popClip();
+			var px = haxe.io.Bytes.alloc(64 * 64 * 4);
+			soft.readPixels(px);
+			equals(px.get((10 * 64 + 10) * 4), 255);
+			equals(px.get((10 * 64 + 63) * 4), 0);
+			equals(px.get((30 * 64 + 30) * 4), 0);
+		});
 		#end
 	});
 }

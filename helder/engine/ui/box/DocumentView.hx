@@ -361,8 +361,12 @@ class DocumentView {
 	// (laid out again at the next update: a replaced content resized)
 	var relayout = false;
 
+	// (elements promoted to their own composited layer by repeated JS-driven transform/opacity mutations)
+	final jsPromoted = new ObjectMap<Element, Bool>();
+
 	// (release the current layout's tree, styles, fragments, paint orders and caches so GC can reclaim them before rebuilding)
 	function releaseLayout() {
+		jsPromoted.clear();
 		styles = null;
 		tree = null;
 		fragments.release();
@@ -1277,6 +1281,7 @@ class DocumentView {
 		styles.forget(marked);
 		var swaps = new ObjectMap<BoxStyle, BoxStyle>(), remade:Array<Element> = [];
 		var levels = new ObjectMap<BoxStyle, ObjectMap<BoxStyle, Int>>();
+		var patched:Array<Box> = [];
 		var k = 0;
 		while (k < marked.length && redo < TREE) {
 			var el = marked[k++], old = olds.get(el);
@@ -1289,7 +1294,7 @@ class DocumentView {
 				old = motion.shown(el) ?? old;
 				now = motion.restyled(el, old, now);
 				// (a layer of its own while its opacity or transform moves, none once it rests: the order made again)
-				if (lift(el, motion.promoted(el))) {
+				if (lift(el, motion.promoted(el) || jsPromoted.exists(el))) {
 					orderFresh = true;
 					spans.fresh = true;
 					damage = null;
@@ -1335,14 +1340,31 @@ class DocumentView {
 				if (r != null) touched(r);
 			}
 			if (level == TREE) {
+				jsPromoted.remove(el);
 				remade.push(el);
 				continue;
+			}
+			if (level == LAYOUT) jsPromoted.remove(el);
+			var boxes = boxesOf(el);
+			// (JS-driven opacity/transform mutation: promote on first change so subsequent scroll/rAF frames
+			// patch the held layer in place with zero PaintOrder rebuild or DisplayList re-record)
+			if (level == ORDER && styles.compositeOnly(old, now) && onComposite != null) {
+				var ready = @:bypassAccessor order != null && boxes.length > 0;
+				for (b in boxes) if (b.pseudo == null && b.flags & Box.COMPOSITED == 0) ready = false;
+				if (ready) {
+					for (b in boxes) if (b.pseudo == null) {
+						swap(b, el, old, now, swaps, false);
+						patched.push(b);
+					}
+					continue;
+				}
+				jsPromoted.set(el, true);
+				lift(el, true);
 			}
 			// (what the paint order's steps hold changed: the next made afresh, nothing of the last one's used; what
 			// a paint recorded of it changed: nothing copied from the last paint)
 			if (level == ORDER) orderFresh = true;
 			if (level == ORDER || level == PAINT) spans.fresh = true;
-			var boxes = boxesOf(el);
 			if (level == PAINT) for (b in boxes) damaged(b) else damage = null;
 			for (b in boxes) if (b.pseudo == null) swap(b, el, old, now, swaps, level == LAYOUT);
 			// (its pseudo-elements' boxes: their styles made again, swapped the same way, or the tree made again)
@@ -1359,6 +1381,21 @@ class DocumentView {
 				if (l == TREE) remade.push(el) else swap(b, el, was, next, swaps, l == LAYOUT);
 			}
 			if (level > redo) redo = level;
+		}
+		if (patched.length > 0) {
+			var o = @:bypassAccessor order;
+			if (redo == NOTHING && remade.length == 0 && o != null) {
+				for (b in patched) o.patch(b);
+				composited++;
+				if (onComposite != null && onComposite(o, patched)) {
+					if (swaps.keys().hasNext()) fonts.inlines.restyled();
+					return NOTHING;
+				}
+			}
+			orderFresh = true;
+			spans.fresh = true;
+			damage = null;
+			if (redo < ORDER) redo = ORDER;
 		}
 		redo = rebuild(remade, redo);
 		// (styles swapped: the font sets' lookups by style made older, or they keep the old styles)

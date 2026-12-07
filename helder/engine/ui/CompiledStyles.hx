@@ -518,6 +518,21 @@ class CompiledStyles #if !macro implements DocumentStyles #end {
 		return reach ? DocumentView.ORDER : DocumentView.PAINT;
 	}
 
+	public function compositeOnly(old:BoxStyle, now:BoxStyle):Bool {
+		if (old == now) return false;
+		var a:CompiledBoxStyle = cast old, b:CompiledBoxStyle = cast now;
+		var most:Int = cast helder.engine.css.CssProperties.CssImpact.None;
+		function compare(p:CssProperty) {
+			var x = a.get(p), y = b.get(p);
+			if (x == y || alike(x, y)) return;
+			var i:Int = cast CssProperties.impact(p);
+			if (i < most) most = i;
+		}
+		for (k in @:privateAccess a.own.keys()) compare(cast k);
+		for (k in @:privateAccess b.own.keys()) if (!@:privateAccess a.own.exists(k)) compare(cast k);
+		return most == (cast helder.engine.css.CssProperties.CssImpact.Composite : Int);
+	}
+
 	// (alike terms; another kind of term, or a colour from another, unlike: styled again)
 	static function alike(a:Array<CssTerm>, b:Array<CssTerm>):Bool {
 		if (a.length != b.length) return false;

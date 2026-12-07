@@ -255,5 +255,38 @@ function tests() {
 			");
 			equals(res, "ok");
 		});
+
+		test("requestAnimationFrame timestamp aligns with performance.now() on real-clock ticks", () -> {
+			initFrames();
+			Builtins.installWebGlobals();
+			var res:String = Eval.script("
+				(function() {
+					window.__t0 = performance.now();
+					window.__s1 = -1;
+					window.__s2 = -1;
+					requestAnimationFrame(function(s) {
+						window.__s1 = s;
+						requestAnimationFrame(function(s2) {
+							window.__s2 = s2;
+						});
+					});
+					return 'scheduled';
+				})()
+			");
+			equals(res, "scheduled");
+			// Simulate real wall-clock ticks (as ContentProcess / UiWindow pass haxe.Timer.stamp() >= 1e7)
+			var now = haxe.Timer.stamp();
+			helder.engine.ui.Clock.tick(now);
+			helder.engine.ui.Clock.tick(now + 1 / 60);
+			var check:String = Eval.script("
+				(function() {
+					if (window.__s1 < 0 || window.__s2 < 0) return 'unfired:' + window.__s1 + ',' + window.__s2;
+					if (window.__s1 < window.__t0) return 'negative-delta:' + window.__s1 + '<' + window.__t0;
+					if (window.__s2 < window.__s1) return 'non-monotonic:' + window.__s2 + '<' + window.__s1;
+					return 'ok';
+				})()
+			");
+			equals(check, "ok");
+		});
 	});
 }

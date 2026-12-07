@@ -609,6 +609,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		for (s in 1...order.parents.length) if (order.scroller[s] || order.kinds[s] == helder.engine.ui.box.PaintOrder.MOVER || order.lifted(s)) any = true;
 		keys.clear();
 		sizes.clear();
+		darkBars.clear();
 		lifts.clear();
 		liftedOf = order;
 		// (its tiles outside what changed kept)
@@ -671,7 +672,8 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			});
 			if (scope == 0) done(l, area[0], area[1], area[2], area[3], 0xFFFFFFFF) else if (order.kinds[scope] == helder.engine.ui.box.PaintOrder.MOVER
 				|| order.lifted(scope)) done(l, -1e6, -1e6, 1e6, 1e6, 0) else {
-				var q = sizes.get(l), b = view.fragments.box(order.layerFragment[scope]).style;
+				var q = sizes.get(l), box = view.fragments.box(order.layerFragment[scope]), b = box.style;
+				darkBars.set(l, boxIsDark(box));
 				// (its tiles over its own background where that is opaque and alone)
 				var under = b.backgroundColor >>> 24 == 255 && b.background == null ? b.backgroundColor : 0;
 				done(l, q[0], q[1], q[0] + Math.max(q[2], q[4]), q[1] + Math.max(q[3], q[5]), under);
@@ -812,7 +814,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 			for (k => v in lifts) if (v.state == st) l = k;
 			if (l == null) return false;
 			var r = l.reach;
-			if (r[0] > -1e9 || r[1] > -1e9 || r[2] < 1e9 || r[3] < 1e9) {
+			if (@:privateAccess l.parent == top && (r[0] > -1e9 || r[1] > -1e9 || r[2] < 1e9 || r[3] < 1e9)) {
 				if (!o.liftedBounds(st, b)) return false;
 				var q = corners(o.matrices[st], b);
 				if (q[0] < r[0] || q[1] < r[1] || q[2] > r[2] || q[3] > r[3]) return false;
@@ -895,6 +897,7 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 		if (a <= 0) return;
 		if (a < 1 || age < SHOWN) fading = true;
 		var art = scrollbarArt, b = Scrollbars.size(art), g = composing;
+		var surfaceDark = l == top ? viewportIsDark() : (darkBars.get(l) ?? viewportIsDark());
 		for (horizontal in [false, true]) {
 			if (!Scrollbars.overflows(horizontal, w, h, ew, eh)) continue;
 			var t = Scrollbars.track(art, horizontal, x, y, w, h, ew, eh), view = horizontal ? w : h, content = horizontal ? ew : eh;
@@ -908,21 +911,64 @@ class Page implements helder.engine.ui.draw.Walk.WalkHost implements helder.engi
 				var thumb = horizontal ? [along, across, len, thick] : [across, along, thick, len];
 				var tagged = strip == null && g != null && g.enter(l, horizontal ? 1 : 2);
 				// (hovered or dragged, the always-shown scroller's slot and knob: macOS's overlay scroller expanded)
-				art.paint(c, !horizontal, !active, dark, scale, strip, thumb, active, a);
+				art.paint(c, !horizontal, !active, surfaceDark, scale, strip, thumb, active, a);
 				if (tagged) g.leave();
 				continue;
 			}
-			var colour:helder.core.Color = active ? BAR_ACTIVE : BAR, tagged = g != null && g.enter(l, horizontal ? 1 : 2);
+			var colour:helder.core.Color = surfaceDark ? (active ? BAR_ACTIVE_DARK : BAR_DARK) : (active ? BAR_ACTIVE : BAR),
+				tagged = g != null && g.enter(l, horizontal ? 1 : 2);
 			colour = (Math.round(colour.a * a) << 24) | ((colour : Int) & 0xFFFFFF);
 			if (horizontal) c.rect(along, t[2], len, b, b / 2, colour, 0, 0) else c.rect(t[2], along, b, len, b / 2, colour, 0, 0);
 			if (tagged) g.leave();
 		}
 	}
 
+	static function colorIsDark(bg:Int, fallback:Bool):Bool {
+		var a = bg >>> 24;
+		if (a == 0) return fallback;
+		var r:Float = (bg >> 16) & 0xFF, g:Float = (bg >> 8) & 0xFF, b:Float = bg & 0xFF;
+		if (a < 255) {
+			var af = a / 255.0, base = fallback ? 0.0 : 255.0;
+			r = r * af + base * (1.0 - af);
+			g = g * af + base * (1.0 - af);
+			b = b * af + base * (1.0 - af);
+		}
+		return 0.299 * r + 0.587 * g + 0.114 * b < 128.0;
+	}
+
+	function viewportIsDark():Bool {
+		var o = @:privateAccess @:bypassAccessor view.order;
+		if (o != null && o.canvas != null) {
+			var bg = o.canvas.style.backgroundColor;
+			if (bg >>> 24 > 0) return colorIsDark(bg, dark);
+		}
+		for (el in [document.body, document.documentElement]) {
+			if (el == null) continue;
+			for (bx in view.boxesOf(el)) {
+				var bg = bx.style.backgroundColor;
+				if (bg >>> 24 > 0) return colorIsDark(bg, dark);
+			}
+		}
+		return dark;
+	}
+
+	function boxIsDark(box:Null<helder.engine.ui.box.Box>):Bool {
+		var cur = box;
+		while (cur != null) {
+			var bg = cur.style.backgroundColor;
+			if (bg >>> 24 > 0) return colorIsDark(bg, viewportIsDark());
+			cur = cur.parent;
+		}
+		return viewportIsDark();
+	}
+
 	// the platform's own scrollbars, drawn where the page places them (UiWindow: macOS's); null: helder's
 	public var scrollbarArt:Null<helder.engine.ui.scroll.ScrollbarArt> = null;
 	static inline var BAR:helder.core.Color = 0x59000000;
 	static inline var BAR_ACTIVE:helder.core.Color = 0x8C000000;
+	static inline var BAR_DARK:helder.core.Color = 0x73FFFFFF;
+	static inline var BAR_ACTIVE_DARK:helder.core.Color = 0xB3FFFFFF;
+	final darkBars = new Map<Layer, Bool>();
 	// (the scroller whose bar the pointer is over, by its key, and the bar's axis: shown, active)
 	var barKey:Null<{}> = null;
 	var barX = false;

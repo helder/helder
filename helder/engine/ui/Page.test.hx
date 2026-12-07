@@ -1318,7 +1318,64 @@ function tests() {
 			page.wheel(25, 30, 0, 50);
 			equals([Std.string(rc.calls), Std.string(page.scrollY)], ["2", "50"]);
 		});
+
+		test("dark-page scrollbar uses light art/fallback even when OS is light mode, and vice versa", () -> {
+			// Dark page (#0d1117) on light-mode OS (page.dark = false)
+			var darkPage = new Page(200, 100, null, null, @:privateAccess HtmlOpen.cascade);
+			darkPage.dark = false;
+			darkPage.document.body.setAttribute("style", "margin:0;background:#0d1117");
+			darkPage.document.body.innerHTML = '<div style="height:600px"></div>';
+			darkPage.update();
+			darkPage.scrollTo(0, 40);
+			var art = new DarkArtStub();
+			darkPage.scrollbarArt = art;
+			var c = new Reds();
+			darkPage.paint(c);
+			equals(art.calls > 0 && art.lastDark, true);
+			// Fallback (no scrollbarArt) paints light thumb (BAR_DARK) on dark background
+			darkPage.scrollbarArt = null;
+			var soft = new helder.engine.ui.draw.soft.SoftCanvas();
+			soft.begin(200, 100, 0xFF0D1117);
+			darkPage.paint(soft);
+			var px = haxe.io.Bytes.alloc(200 * 100 * 4);
+			soft.readPixels(px);
+			var maxLum = 0;
+			for (y in 0...100) for (x in 188...200) {
+				var o = (y * 200 + x) * 4;
+				var r = px.get(o);
+				if (r > maxLum) maxLum = r;
+			}
+			equals(maxLum > 80, true);
+
+			// Light page (#ffffff) on dark-mode OS (page.dark = true)
+			var lightPage = new Page(200, 100, null, null, @:privateAccess HtmlOpen.cascade);
+			lightPage.dark = true;
+			lightPage.document.body.setAttribute("style", "margin:0;background:#ffffff");
+			lightPage.document.body.innerHTML = '<div style="height:600px"></div>';
+			lightPage.update();
+			lightPage.scrollTo(0, 40);
+			var lightArt = new DarkArtStub();
+			lightPage.scrollbarArt = lightArt;
+			lightPage.paint(new Reds());
+			equals(lightArt.calls > 0 && !lightArt.lastDark, true);
+		});
 	});
+}
+
+private class DarkArtStub implements helder.engine.ui.scroll.ScrollbarArt {
+	public var calls = 0;
+	public var lastDark = false;
+
+	public function new() {}
+
+	public function metrics(overlay:Bool):Array<Float>
+		return overlay ? [2, 6, 11, 20] : [2, 11, 15, 20];
+
+	public function paint(c:helder.engine.ui.Canvas, vertical:Bool, overlay:Bool, dark:Bool, scale:Float, track:Null<Array<Float>>,
+			thumb:Array<Float>, active:Bool, alpha:Float) {
+		calls++;
+		lastDark = dark;
+	}
 }
 
 // (where red rectangles are drawn: their tops, translated)

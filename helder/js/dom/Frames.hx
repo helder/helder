@@ -653,7 +653,8 @@ class Frames {
 				var host = Dom.document.host;
 				if (host != null && host.laidOut == null) host.laidOut = () -> {
 					layoutVersion++;
-					for (x in watchers.copy()) observe(x, Clock.now * 1000);
+					var ms = frameTimestamp(Clock.now);
+					for (x in watchers.copy()) observe(x, ms);
 				};
 				if (!w.resize && scrollHookedDoc != Dom.document) {
 					scrollHookedDoc = Dom.document;
@@ -1990,11 +1991,24 @@ class Frames {
 
 	static var timeOrigin = -1.0;
 
+	// Align real-clock rAF/observer timestamps with performance.now()'s monotonic time origin
+	// (HTML §8.1.7.3), while preserving synthetic Clock.tick(t) (< 1e7) for deterministic tests/exports.
+	static function frameTimestamp(t:Float):Float {
+		if (t < 1e7) return t * 1000.0;
+		var perf = Builtins.globals.get("performance");
+		if (perf != null) {
+			var fn = get(perf, "now");
+			if (isCallable(fn)) {
+				var ms = try num(call(fn, perf, [])) catch (_:Dynamic) Math.NaN;
+				if (!Math.isNaN(ms)) return ms;
+			}
+		}
+		if (timeOrigin < 0) timeOrigin = t;
+		return (t - timeOrigin) * 1000.0;
+	}
+
 	static function run(t:Float) {
-		var ms = if (t < 1e7) t * 1000.0 else {
-			if (timeOrigin < 0) timeOrigin = t;
-			(t - timeOrigin) * 1000.0;
-		};
+		var ms = frameTimestamp(t);
 		if (smoothAnims.length > 0) tickSmoothAnims();
 		flushScrollEnds();
 		var now = callbacks;

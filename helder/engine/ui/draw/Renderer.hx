@@ -1452,12 +1452,11 @@ class Renderer implements TextureCanvas {
 			y1 = Math.max(Math.max(ay, by), Math.max(cy, dy)) + mf;
 			k *= mk;
 		}
-		var inside = x0 >= clipX0 && y0 >= clipY0 && x1 <= clipX1 && y1 <= clipY1;
-		var outside = x0 <= clipX0 && y0 <= clipY0 && x1 >= clipX1 && y1 >= clipY1;
-		clipX0 = Math.max(clipX0, x0);
-		clipY0 = Math.max(clipY0, y0);
-		clipX1 = Math.min(clipX1, x1);
-		clipY1 = Math.min(clipY1, y1);
+		var ox0 = clipX0, oy0 = clipY0, ox1 = clipX1, oy1 = clipY1;
+		clipX0 = Math.max(ox0, x0);
+		clipY0 = Math.max(oy0, y0);
+		clipX1 = Math.min(ox1, x1);
+		clipY1 = Math.min(oy1, y1);
 		var c0 = (corners == null ? radius : corners.topLeft) * k, c1 = (corners == null ? radius : corners.topRight) * k;
 		var c2 = (corners == null ? radius : corners.bottomRight) * k, c3 = (corners == null ? radius : corners.bottomLeft) * k;
 		// (scaled down together as CSS's, where a side's two add up to more than it: fit)
@@ -1470,21 +1469,25 @@ class Renderer implements TextureCanvas {
 		c1 *= f;
 		c2 *= f;
 		c3 *= f;
-		if (inside && outside) {
-			clipR0 = Math.max(clipR0, c0);
-			clipR1 = Math.max(clipR1, c1);
-			clipR2 = Math.max(clipR2, c2);
-			clipR3 = Math.max(clipR3, c3);
-		} else if (inside) {
-			clipR0 = c0;
-			clipR1 = c1;
-			clipR2 = c2;
-			clipR3 = c3;
-		} else if (!outside) {
-			clipR0 = Math.min(clipR0, c0);
-			clipR1 = Math.min(clipR1, c1);
-			clipR2 = Math.min(clipR2, c2);
-			clipR3 = Math.min(clipR3, c3);
+		// (per-corner radius intersection: a corner inside the other clip keeps its own radius so
+		// partially off-screen rounded clips preserve their on-screen rounded corners)
+		clipR0 = x0 == ox0 && y0 == oy0 ? Math.max(clipR0, c0) : x0 >= ox0 && y0 >= oy0 ? c0 : x0 <= ox0 && y0 <= oy0 ? clipR0 : 0;
+		clipR1 = x1 == ox1 && y0 == oy0 ? Math.max(clipR1, c1) : x1 <= ox1 && y0 >= oy0 ? c1 : x1 >= ox1 && y0 <= oy0 ? clipR1 : 0;
+		clipR2 = x1 == ox1 && y1 == oy1 ? Math.max(clipR2, c2) : x1 <= ox1 && y1 <= oy1 ? c2 : x1 >= ox1 && y1 >= oy1 ? clipR2 : 0;
+		clipR3 = x0 == ox0 && y1 == oy1 ? Math.max(clipR3, c3) : x0 >= ox0 && y1 <= oy1 ? c3 : x0 <= ox0 && y1 >= oy1 ? clipR3 : 0;
+		var nw = clipX1 - clipX0, nh = clipY1 - clipY0;
+		if (nw > 0 && nh > 0) {
+			var g = 1.0;
+			if (clipR0 + clipR1 > nw && clipR0 + clipR1 > 0) g = Math.min(g, nw / (clipR0 + clipR1));
+			if (clipR3 + clipR2 > nw && clipR3 + clipR2 > 0) g = Math.min(g, nw / (clipR3 + clipR2));
+			if (clipR0 + clipR3 > nh && clipR0 + clipR3 > 0) g = Math.min(g, nh / (clipR0 + clipR3));
+			if (clipR1 + clipR2 > nh && clipR1 + clipR2 > 0) g = Math.min(g, nh / (clipR1 + clipR2));
+			if (g < 1.0) {
+				clipR0 *= g;
+				clipR1 *= g;
+				clipR2 *= g;
+				clipR3 *= g;
+			}
 		}
 	}
 

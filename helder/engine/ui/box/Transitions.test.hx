@@ -208,6 +208,40 @@ function tests() {
 			equals(composited(v, a), false);
 			equals(layer(v, a), -1);
 		}));
+		test("JS-driven transform on position: fixed element uses zero-rerecord compositor fast path", () -> on(() -> {
+			Page.useMovers();
+			var p = new Page(100, 50, null, null, @:privateAccess HtmlOpen.cascade);
+			p.document.body.innerHTML = '<style>body{margin:0;height:600px}#fx{position:fixed;top:10px;right:0;width:40px;height:40px;background:#00f}</style><div id=fx></div>';
+			shown(p);
+			var fx = p.document.getElementById("fx");
+			// First JS style.transform mutation promotes fx to a held composited layer
+			fx.setAttribute("style", "position:fixed;transform:translate3d(0, -10px, 0)");
+			shown(p);
+			equals(composited(p.view, fx), true);
+			var recorded = p.recorded;
+			var compBefore = p.view.composited;
+			// Subsequent scroll-linked transform updates (even far past initial reach) do NOT re-record
+			for (d in [-25, -80, -240, -400]) {
+				fx.setAttribute("style", 'position:fixed;transform:translate3d(0, ${d}px, 0)');
+				shown(p);
+			}
+			equals(p.recorded, recorded);
+			equals(p.view.composited, compBefore + 4);
+		}));
+		test("initial opacity: 0 hero stays hidden until transition eases in", () -> on(() -> {
+			var p = page('#a { opacity: 0; transform: translateY(10px); transition: opacity 0.5s ease-out, transform 0.5s ease-out } #a.vis { opacity: 1; transform: translateY(0) }');
+			var a = p.document.getElementById("a");
+			equals(p.view.boxesOf(a)[0].style.opacity, 0.0);
+			var beforeHex = shown(p);
+			// Adding .vis starts at opacity 0 (no flash to 1) and eases smoothly
+			a.className = "vis";
+			var atStartHex = shown(p);
+			equals(p.view.boxesOf(a)[0].style.opacity, 0.0);
+			equals(atStartHex, beforeHex);
+			at(0.5);
+			var atEndHex = shown(p);
+			equals(atEndHex != beforeHex, true);
+		}));
 	});
 }
 
