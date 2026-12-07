@@ -217,7 +217,7 @@ class Builtins {
 	// (\p{...}'s tables: a program whose patterns name a property)
 	public static function installRegExpProperties() if (once("RegExp properties")) {
 		installRegExp();
-		Regex.properties = UnicodeProperties.lookup;
+		RegexParser.properties = UnicodeProperties.lookup;
 	}
 
 	public static function installDate() if (once("Date")) {

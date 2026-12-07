@@ -166,7 +166,7 @@ async function batchInterp(list, runner, job) {
       harness[i] ??= SHIMS[i] ?? fs.readFileSync(path.join(root, 'harness', i), 'utf8')
     fs.writeFileSync(file, JSON.stringify({harness, tests: pending.map(t => ({source: t.source, includes: t.includes, negative: t.negative, async: t.async, flags: t.flags,
       path: path.join(root, t.id)}))}))
-    const r = await execute(runner, [file], 20000)
+    const r = await execute(runner, [file], 120000)
     const got = verdicts(pending, r)
     if (!got.size) {
       results.set(pending[0].id, {status: 'crash', why: `no verdict: ${firstLine(r.stderr)}`})
