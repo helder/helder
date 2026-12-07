@@ -59,11 +59,16 @@ class Blender {
 						sg = sg + dg * ia;
 						sb = sb + db * ia;
 						sa = sa + da * ia;
-					case _:
+					case 4:
 						sr = dr * sr;
 						sg = dg * sg;
 						sb = db * sb;
 						sa = da;
+					case _:
+						sr = dr * sa;
+						sg = dg * sa;
+						sb = db * sa;
+						sa = da * sa;
 				}
 				sr = sr.clamp(zero, one);
 				sg = sg.clamp(zero, one);
@@ -103,7 +108,8 @@ class Blender {
 					case 1: sr * sa + d * (one - sa);
 					case 2: sr + d;
 					case 3: sr + d * (one - sa);
-					case _: d * sr;
+					case 4: d * sr;
+					case _: d * sa;
 				}
 			}
 			var bits = sr.asI32x4();
@@ -137,11 +143,16 @@ class Blender {
 					sg = sg + dg * ia;
 					sb = sb + db * ia;
 					sa = sa + da * ia;
-				case _:
+				case 4:
 					sr = dr * sr;
 					sg = dg * sg;
 					sb = db * sb;
 					sa = da;
+				case _:
+					sr = dr * sa;
+					sg = dg * sa;
+					sb = db * sa;
+					sa = da * sa;
 			}
 		}
 		if (format == (cast helder.gfx.TextureFormat.RGBA16F : Int)) {
@@ -233,6 +244,7 @@ class Blender {
 			case 1: new helder.core.math.Vec4(r * a + dr * (1 - a), g * a + dg * (1 - a), b * a + db * (1 - a), a + da * (1 - a));
 			case 2: new helder.core.math.Vec4(r + dr, g + dg, b + db, a + da);
 			case 3: new helder.core.math.Vec4(r + dr * (1 - a), g + dg * (1 - a), b + db * (1 - a), a + da * (1 - a));
-			case _: new helder.core.math.Vec4(dr * r, dg * g, db * b, da);
+			case 4: new helder.core.math.Vec4(dr * r, dg * g, db * b, da);
+			case _: new helder.core.math.Vec4(dr * a, dg * a, db * a, da * a);
 		}
 }

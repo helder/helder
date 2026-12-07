@@ -102,6 +102,53 @@ function tests() {
 				f.dispose();
 			}, {cases: 40});
 		});
+		test("GPU destination-in mask groups: alpha masking, retention, rotation, and empty skip", () -> {
+			var f = new Frames();
+			// 32x32 mask: left half alpha=255, middle strip alpha=128, right half alpha=0
+			var mb = haxe.io.Bytes.alloc(32 * 32 * 4);
+			for (y in 0...32) for (x in 0...32) {
+				var a = x < 10 ? 255 : x < 20 ? 128 : 0, o = (y * 32 + x) * 4;
+				mb.set(o, a);
+				mb.set(o + 1, a);
+				mb.set(o + 2, a);
+				mb.set(o + 3, a);
+			}
+			var mask = Image.ofBitmap(new helder.core.Bitmap(32, 32, mb));
+			function paintMask(color:Int, dx:Float):Int
+				return f.draw(r -> {
+					r.pushMask(mask, 8, 8, 32, 32);
+					r.rect(8 + dx, 8, 32, 32, 0, color, 0, 0);
+					r.popMask();
+				});
+			// First draw renders the masked group; second identical draw reuses retained texture
+			equals([paintMask(0xFF0000FF, 0), paintMask(0xFF0000FF, 0)], [1, 0]);
+			// Red channel on white background: left (blue, a=255 -> r=0), mid (blue*0.5 over white -> r~127), right (a=0 -> r=255), outside (r=255)
+			equals(f.red(12, 20), 0);
+			assert(Math.abs(f.red(22, 20) - 127) <= 2, 'mid alpha red=${f.red(22, 20)}');
+			equals(f.red(34, 20), 255);
+			equals(f.red(4, 20), 255);
+			// Animated content inside masked group re-renders GPU group texture cleanly
+			equals(paintMask(0xFF00FF00, 4), 1);
+			equals(f.red(10, 20), 255); // shifted right by 4px -> left 4px is empty
+			equals(f.red(14, 20), 0); // green has red=0, masked at a=255
+			equals(f.red(34, 20), 255); // masked out by a=0
+			// Empty masked group skips GPU pass
+			equals(f.draw(r -> {
+				r.pushMask(mask, 8, 8, 32, 32);
+				r.popMask();
+			}), 0);
+			// Rotated mask zeroes pixels outside the rotated mask rectangle
+			f.draw(r -> {
+				r.pushTransform(0.70710678, 0.70710678, -0.70710678, 0.70710678, 32, 4);
+				r.pushMask(mask, 0, 0, 32, 32);
+				r.rect(-16, -16, 64, 64, 0, 0xFF0000FF, 0, 0);
+				r.popMask();
+				r.popTransform();
+			});
+			// Top-left corner (4, 4) is outside rotated mask -> must be white (255)
+			equals(f.red(4, 4), 255);
+			f.dispose();
+		});
 		#end
 	});
 }

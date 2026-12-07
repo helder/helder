@@ -15,6 +15,8 @@ interface ClipMasks {
 	function masked(s:BoxStyle):Bool;
 	// the steps of a layer's context drawn apart, clipped and masked, then on p as an image
 	function draw(painter:BoxPainter, p:Painter, state:Int, from:Int, to:Int):Void;
+	// push a GPU destination-in mask group onto ui for a masked layer's state
+	function pushMask(painter:BoxPainter, ui:UiPainter, state:Int):Void;
 }
 
 // (circular: its corners' radii alike across and down; bounds: x0, y0, x1, y1)
@@ -39,6 +41,7 @@ class MaskParts {
 class MaskedImage {
 	public var image:Null<Bitmap> = null;
 	public var coverage:Null<haxe.io.Bytes> = null;
+	public var maskImage:Null<helder.web.image.Image> = null;
 	@:allow(helder.engine.ui.box.UiPainter) var age = 0;
 
 	final numbers:Array<Float>;

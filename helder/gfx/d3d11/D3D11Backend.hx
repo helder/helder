@@ -1218,12 +1218,12 @@ class D3D11Backend {
 			LibC.memset(b, 0, 264);
 			var blend:Blend = d.blend == null ? Opaque : d.blend;
 			b.value.BlendEnable = blend == Opaque ? 0 : 1;
-			var multiply = blend == Multiply;
-			b.value.SrcBlend = multiply ? D3D.BLEND_DEST_COLOR : blend == Premultiplied || blend == Additive ? D3D.BLEND_ONE : D3D.BLEND_SRC_ALPHA;
-			b.value.DestBlend = multiply ? D3D.BLEND_ZERO : blend == Additive ? D3D.BLEND_ONE : D3D.BLEND_INV_SRC_ALPHA;
+			var multiply = blend == Multiply, dstIn = blend == DestinationIn;
+			b.value.SrcBlend = dstIn ? D3D.BLEND_ZERO : multiply ? D3D.BLEND_DEST_COLOR : blend == Premultiplied || blend == Additive ? D3D.BLEND_ONE : D3D.BLEND_SRC_ALPHA;
+			b.value.DestBlend = dstIn ? D3D.BLEND_SRC_ALPHA : multiply ? D3D.BLEND_ZERO : blend == Additive ? D3D.BLEND_ONE : D3D.BLEND_INV_SRC_ALPHA;
 			b.value.BlendOp = D3D.BLEND_OP_ADD;
-			b.value.SrcBlendAlpha = multiply ? D3D.BLEND_ZERO : D3D.BLEND_ONE;
-			b.value.DestBlendAlpha = blend == Additive || multiply ? D3D.BLEND_ONE : D3D.BLEND_INV_SRC_ALPHA;
+			b.value.SrcBlendAlpha = dstIn || multiply ? D3D.BLEND_ZERO : D3D.BLEND_ONE;
+			b.value.DestBlendAlpha = dstIn ? D3D.BLEND_SRC_ALPHA : blend == Additive || multiply ? D3D.BLEND_ONE : D3D.BLEND_INV_SRC_ALPHA;
 			b.value.BlendOpAlpha = D3D.BLEND_OP_ADD;
 			b.value.RenderTargetWriteMask = 0xF;
 			ID3D11Device.CreateBlendState(device, b, scratch);

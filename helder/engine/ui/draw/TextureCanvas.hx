@@ -9,6 +9,9 @@ import helder.engine.ui.Corners;
 interface TextureCanvas extends Canvas {
 	// a GPU texture at x, y, w x h (Renderer.gpuTexture)
 	function gpuTexture(t:Texture, id:Int, x:Float, y:Float, w:Float, h:Float, radius:Float = 0.0, ?corners:Corners):Void;
+	// what is drawn until popMask masked by mask's alpha over x, y, w, h (GPU destination-in)
+	function pushMask(mask:helder.web.image.Image, x:Float, y:Float, w:Float, h:Float):Void;
+	function popMask():Void;
 	// a pass recorded before the frame's (Renderer.beforePass's f, an Encoder->Void)
 	function pass(f:Any):Void;
 	// a layer drawn here from its tiles, where it can be (Renderer's); false: replay it

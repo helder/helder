@@ -255,6 +255,90 @@ function tests() {
 			for (_ in @:privateAccess p.oldMaskeds) remaining++;
 			equals(remaining, 0);
 		});
+		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
+		test("GPU destination-in masking matches CPU reference for gradients, luminance, multi-layer, animated subtrees, and scrollers", () -> {
+			var device = helder.gfx.Device.create(helder.gfx.Surface.headless(50, 50));
+			var r = new helder.engine.ui.draw.Renderer(device);
+			r.groups = true;
+			var pixels = haxe.io.Bytes.alloc(50 * 50 * 4);
+			function renderGpu(v:DocumentView, p:UiPainter):Array<Int> {
+				var list = new DisplayList();
+				list.target = r;
+				var enc = device.beginFrame();
+				list.begin();
+				p.begin(list, 50, 50, 1, 0, 0, 50, 50);
+				v.paint(p, [0, 0, 50, 50]);
+				p.end();
+				r.begin(50, 50);
+				list.replay(r);
+				r.prepare(enc);
+				enc.beginPass(({colors: [{load: Clear, clear: new helder.core.math.Vec4(1, 1, 1, 1)}]} : helder.gfx.PassDesc));
+				r.end(enc);
+				enc.endPass();
+				device.readPixels(pixels);
+				device.endFrame();
+				return [for (i in 0...50 * 50) pixels.get(i * 4)];
+			}
+			// 1. Gradient, luminance, multi-layer, and polygon+mask match CPU reference
+			var cases = [
+				"mask-image: linear-gradient(to right, black 50%, transparent 50%)",
+				"mask: radial-gradient(circle at 20px 20px, black 10px, transparent 11px)",
+				"mask: linear-gradient(white, white) luminance",
+				"mask: linear-gradient(black, black) 10px 10px / 20px 20px no-repeat exclude, linear-gradient(black, black)",
+				"clip-path: polygon(0 0, 40px 0, 0 40px); mask-image: linear-gradient(to right, black 50%, transparent 50%)"
+			];
+			for (style in cases) {
+				var c = cpu(style), v = view(style, ""), p = new UiPainter(null, 50, 50);
+				var gpuR = renderGpu(v, p);
+				var maxDiff = 0;
+				for (y in 0...50) for (x in 0...50) {
+					var diff = Std.int(Math.abs(gpuR[y * 50 + x] - c.bitmap.pixels.get((y * 50 + x) * 4)));
+					if (diff > maxDiff) maxDiff = diff;
+				}
+				assert(maxDiff <= 2, 'GPU vs CPU max red diff=$maxDiff for $style');
+				// Must NOT fall back to CPU oldMaskeds cache
+				var cpuCached = 0;
+				for (_ in @:privateAccess p.oldMaskeds) cpuCached++;
+				equals(cpuCached, 0);
+			}
+			// 2. Animated subtree inside masked container reuses cached maskImage with zero CPU subtree rasterization
+			var v = view("background: none; mask-image: linear-gradient(to right, black 50%, transparent 50%)",
+				'<i id=child style="display:block;width:15px;height:40px;background:blue;margin-left:0px"></i>');
+			var p = new UiPainter(null, 50, 50);
+			var frame1 = renderGpu(v, p);
+			equals(frame1[20 * 50 + 5] < 10, true);
+			equals(frame1[20 * 50 + 25] > 245, true);
+			var cachedMask = @:privateAccess p.coverages[0].maskImage;
+			equals(cachedMask != null, true);
+			// Move child into masked-out right half (x=15..30): left part (x=16) visible, right part (x=25) masked out
+			v.document.getElementById("child").setAttribute("style", "display:block;width:15px;height:40px;background:blue;margin-left:15px");
+			v.update();
+			var frame2 = renderGpu(v, p);
+			equals(frame2[20 * 50 + 5] > 245, true);
+			equals(frame2[20 * 50 + 17] < 10, true);
+			equals(frame2[20 * 50 + 25] > 245, true);
+			// Same cached maskImage reused across animated frames!
+			equals(@:privateAccess p.coverages[0].maskImage == cachedMask, true);
+			// 3. Masked scroller in Page (hosted layer inside masked container) is now masked on GPU!
+			var pg = new Page(50, 50, null, null, @:privateAccess HtmlOpen.cascade);
+			HtmlOpen.use();
+			pg.document.body.innerHTML = '<style>body { margin: 0 } #a { width: 40px; height: 40px; overflow: auto; mask-image: linear-gradient(to right, black 50%, transparent 50%) }</style>'
+				+ '<div id=a><p style="margin:0;height:200px;background:#00f"></p></div>';
+			pg.update();
+			var enc = device.beginFrame();
+			r.begin(50, 50);
+			pg.paint(r);
+			r.prepare(enc);
+			enc.beginPass(({colors: [{load: Clear, clear: new helder.core.math.Vec4(1, 1, 1, 1)}]} : helder.gfx.PassDesc));
+			r.end(enc);
+			enc.endPass();
+			device.readPixels(pixels);
+			device.endFrame();
+			equals(pixels.get((20 * 50 + 10) * 4) < 10, true);
+			equals(pixels.get((20 * 50 + 30) * 4) > 245, true);
+			device.dispose();
+		});
+		#end
 	});
 }
 

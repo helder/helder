@@ -258,6 +258,10 @@ class SoftCanvas implements TextureCanvas implements GpuPlaceholder.Gpuless {
 
 	// --- TextureCanvas: no GPU, no layers' tiles, no kept frame or compositor
 
+	public function pushMask(mask:Image, x:Float, y:Float, w:Float, h:Float) {}
+
+	public function popMask() {}
+
 	#if helder.soft
 	// (-D helder.soft: the nodes drawn on a GPU draw on the CPU's, GpuHost)
 	var softGpu:Null<SoftGpu> = null;

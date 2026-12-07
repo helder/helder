@@ -602,12 +602,15 @@ class MetalBackend {
 		var blend:Blend = d.blend == null ? Opaque : d.blend;
 		if (blend != Opaque) {
 			Msg.vBool(color, ObjC.sel("setBlendingEnabled:"), true);
-			var multiply = blend == Multiply;
-			Msg.vInt(color, ObjC.sel("setSourceRGBBlendFactor:"), multiply ? MTL.BlendFactorDestinationColor : blend == Premultiplied || blend == Additive ? MTL.BlendFactorOne : MTL.BlendFactorSourceAlpha);
-			Msg.vInt(color, ObjC.sel("setDestinationRGBBlendFactor:"), multiply ? MTL.BlendFactorZero : blend == Additive ? MTL.BlendFactorOne : MTL.BlendFactorOneMinusSourceAlpha);
+			var multiply = blend == Multiply, dstIn = blend == DestinationIn;
+			Msg.vInt(color, ObjC.sel("setSourceRGBBlendFactor:"),
+				dstIn ? MTL.BlendFactorZero : multiply ? MTL.BlendFactorDestinationColor : blend == Premultiplied || blend == Additive ? MTL.BlendFactorOne : MTL.BlendFactorSourceAlpha);
+			Msg.vInt(color, ObjC.sel("setDestinationRGBBlendFactor:"),
+				dstIn ? MTL.BlendFactorSourceAlpha : multiply ? MTL.BlendFactorZero : blend == Additive ? MTL.BlendFactorOne : MTL.BlendFactorOneMinusSourceAlpha);
 			Msg.vInt(color, ObjC.sel("setRgbBlendOperation:"), MTL.BlendOperationAdd);
-			Msg.vInt(color, ObjC.sel("setSourceAlphaBlendFactor:"), multiply ? MTL.BlendFactorZero : MTL.BlendFactorOne);
-			Msg.vInt(color, ObjC.sel("setDestinationAlphaBlendFactor:"), blend == Additive || multiply ? MTL.BlendFactorOne : MTL.BlendFactorOneMinusSourceAlpha);
+			Msg.vInt(color, ObjC.sel("setSourceAlphaBlendFactor:"), dstIn || multiply ? MTL.BlendFactorZero : MTL.BlendFactorOne);
+			Msg.vInt(color, ObjC.sel("setDestinationAlphaBlendFactor:"),
+				dstIn ? MTL.BlendFactorSourceAlpha : blend == Additive || multiply ? MTL.BlendFactorOne : MTL.BlendFactorOneMinusSourceAlpha);
 			Msg.vInt(color, ObjC.sel("setAlphaBlendOperation:"), MTL.BlendOperationAdd);
 		}
 		Msg.vInt(desc, ObjC.sel("setDepthAttachmentPixelFormat:"), d.depthFormat != null ? pixelFormat(d.depthFormat) : frame && !plane ? MTL.PixelFormatDepth32Float : MTL.PixelFormatInvalid);

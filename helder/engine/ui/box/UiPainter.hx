@@ -80,6 +80,7 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 	static inline var CLIP = 0;
 	static inline var GROUP = 1;
 	static inline var TRANSFORM = 2;
+	static inline var MASK = 3;
 
 	public function new(canvas:helder.engine.ui.Canvas, width:Int, height:Int) {
 		this.canvas = canvas;
@@ -208,6 +209,45 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		return now.coverage = draw();
 	}
 
+	// a mask's coverage as a premultiplied alpha Image for GPU destination-in masking, cached across frames
+	public function maskImageAs(now:MaskedImage, w:Int, h:Int, draw:() -> haxe.io.Bytes):Image {
+		for (m in coverages) if (m.same(now)) {
+			m.age = 0;
+			if (m.maskImage == null) m.maskImage = coverageImage(m.coverage, w, h);
+			return m.maskImage;
+		}
+		var cov = now.coverage = draw();
+		now.maskImage = coverageImage(cov, w, h);
+		coverages.push(now);
+		return now.maskImage;
+	}
+
+	static function coverageImage(cov:haxe.io.Bytes, w:Int, h:Int):Image {
+		var n = w * h, rgba = Bytes.alloc(n * 4);
+		for (i in 0...n) {
+			var a = cov.get(i), o = i << 2;
+			rgba.set(o, a);
+			rgba.set(o + 1, a);
+			rgba.set(o + 2, a);
+			rgba.set(o + 3, a);
+		}
+		return Image.ofBitmap(new Bitmap(w, h, rgba));
+	}
+
+	// whether this painter's target supports GPU destination-in mask groups
+	public function canGpuMask():Bool {
+		var r = helder.engine.ui.draw.Renderer.of(canvas);
+		return r != null && r.groups;
+	}
+
+	// push a GPU destination-in mask group (popped automatically on restore())
+	public function pushMask(mask:Image, x:Float, y:Float, w:Float, h:Float) {
+		var g = Std.downcast(canvas, helder.engine.ui.draw.TextureCanvas);
+		if (g == null) return;
+		g.pushMask(mask, x, y, w, h);
+		pushed.push(MASK);
+	}
+
 	// whether clip cuts to the shape itself, not its bounds: a rectangle, its corners circular
 	public function clipsTo(s:ClipShape):Bool {
 		var r = s.circular ? shape(s.path, 0) : null;
@@ -270,6 +310,7 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		while (pushed.length > to) switch pushed.pop() {
 			case CLIP: canvas.popClip();
 			case GROUP: canvas.popOpacity();
+			case MASK: (cast canvas : helder.engine.ui.draw.TextureCanvas).popMask();
 			case _: canvas.popTransform();
 		}
 		var n = saved.length - 6;

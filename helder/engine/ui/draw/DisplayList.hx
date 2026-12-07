@@ -350,6 +350,17 @@ class DisplayList implements TextureCanvas {
 	public function popOpacity()
 		op(POP_OPACITY);
 
+	public function pushMask(mask:Image, x:Float, y:Float, w:Float, h:Float) {
+		op(PUSH_MASK);
+		var r = res(mask, mask.version);
+		images.push(r);
+		int(r);
+		box(x, y, w, h);
+	}
+
+	public function popMask()
+		op(POP_MASK);
+
 	public function pushTransform(a:Float, b:Float, c:Float, d:Float, e:Float, f:Float) {
 		op(PUSH_TRANSFORM);
 		float(a);
@@ -633,6 +644,13 @@ class DisplayList implements TextureCanvas {
 					if (g != null) g.gpuTexture(cast n[i + 1], n[i + 2], v[f], v[f + 1], v[f + 2], v[f + 3], v[f + 4], get(n[i + 3]));
 					i += 4;
 					f += 5;
+				case PUSH_MASK:
+					if (g != null) g.pushMask(get(n[i + 1]), v[f], v[f + 1], v[f + 2], v[f + 3]);
+					i += 2;
+					f += 4;
+				case POP_MASK:
+					if (g != null) g.popMask();
+					i += 1;
 				case _:
 					throw "Bad display list";
 			}
@@ -862,7 +880,7 @@ class DisplayList implements TextureCanvas {
 					y0 = Math.min(y0, v[f + 1] + ty - g);
 					x1 = Math.max(x1, v[f] + v[f + 2] + tx + g);
 					y1 = Math.max(y1, v[f + 1] + v[f + 3] + ty + g);
-				case PUSH_CLIP | POP_CLIP | PUSH_OPACITY | POP_OPACITY | PUSH_GROUP:
+				case PUSH_CLIP | POP_CLIP | PUSH_OPACITY | POP_OPACITY | PUSH_GROUP | PUSH_MASK | POP_MASK:
 				case _:
 					return false;
 			}
@@ -1013,7 +1031,7 @@ class DisplayList implements TextureCanvas {
 			case TEXT | TEXT_SHADOW: 5;
 			case SHADOW | PATH | GPU_TEXTURE: 4;
 			case INSET_SHADOW | IMAGE | LAYER: 3;
-			case PUSH_CLIP | BARS | FLIGHT | PASS | SLOT: 2;
+			case PUSH_CLIP | BARS | FLIGHT | PASS | SLOT | PUSH_MASK: 2;
 			case _: 1;
 		}
 
@@ -1023,7 +1041,7 @@ class DisplayList implements TextureCanvas {
 			case INSET_SHADOW | IMAGE: 9;
 			case RECT | SHADOW | PUSH_TRANSFORM | CULL_SET: 6;
 			case PUSH_CLIP | PUSH_GROUP | GPU_TEXTURE: 5;
-			case TEXT_SHADOW | CULL_CLIP | SLOT: 4;
+			case TEXT_SHADOW | CULL_CLIP | SLOT | PUSH_MASK: 4;
 			case TEXT: 3;
 			case TRANSLATE | CULL_SHIFT | SHIFT_POINT | BARS: 2;
 			case PUSH_OPACITY: 1;
@@ -1052,7 +1070,7 @@ class DisplayList implements TextureCanvas {
 
 	static function refs(op:Op):Int
 		return switch op {
-			case NODE | LAYER | BARS | FLIGHT | PASS | PUSH_CLIP | SLOT: 1 << 1;
+			case NODE | LAYER | BARS | FLIGHT | PASS | PUSH_CLIP | SLOT | PUSH_MASK: 1 << 1;
 			case RECT: 1 << 3 | 1 << 4;
 			case SHADOW: 1 << 2 | 1 << 3;
 			case INSET_SHADOW: 1 << 2;
@@ -1144,4 +1162,6 @@ private enum abstract Op(Int) from Int to Int {
 	var FLIGHT = 27;
 	var FLIGHTS = 28;
 	var SLOT = 29;
+	var PUSH_MASK = 30;
+	var POP_MASK = 31;
 }

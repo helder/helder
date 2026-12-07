@@ -117,7 +117,9 @@ class Renderer implements TextureCanvas {
 	// (a group's texture not drawn into for so many frames: freed)
 	static inline var SPARE_GROUP = 16;
 	final pushed:Array<Int> = [];
+	final maskPushed:Array<Int> = [];
 	var groupPipeline:Null<Pipeline> = null;
+	var maskPipeline:Null<Pipeline> = null;
 	var clearPipeline:Null<Pipeline> = null;
 	// (where the quads' target pixels start in the target drawn into: a group's origin)
 	var ox = 0.0;
@@ -292,6 +294,7 @@ class Renderer implements TextureCanvas {
 		closedGroups.resize(0);
 		recycle();
 		pushed.resize(0);
+		maskPushed.resize(0);
 		ox = oy = 0;
 		tx = ty = 0;
 		alpha = 1;
@@ -915,15 +918,27 @@ class Renderer implements TextureCanvas {
 		if (regions.length > 0) paste(enc);
 	}
 
-	// (a group's quads drawn into its texture in a pass of their own)
+	// (a group's quads drawn into its texture in a pass of their own; a masked
+	// group applies its mask quad with Blend.DestinationIn in the same pass)
 	function render(enc:Encoder, g:Group, pass:PassDesc) {
 		FrameCounts.quads += g.batch.count;
+		if (g.masked && maskPipeline == null) {
+			var d = UiShader.pipeline({blend: DestinationIn});
+			d.layout = layout();
+			d.colorFormat = RGBA8;
+			maskPipeline = device.createPipeline(d);
+		}
 		pass.colors[0].texture = g.texture;
 		enc.beginPass(pass);
 		if (g.batch.upload(device)) {
 			enc.setPipeline(groupPipeline);
 			draw(enc, g.batch, g.textures);
 			FrameCounts.uploaded += g.batch.uploaded;
+		}
+		if (g.masked && g.maskBatch != null && g.maskBatch.upload(device)) {
+			enc.setPipeline(maskPipeline);
+			draw(enc, g.maskBatch, g.maskTextures);
+			FrameCounts.uploaded += g.maskBatch.uploaded;
 		}
 		enc.endPass();
 		g.ready = true;
@@ -1606,6 +1621,117 @@ class Renderer implements TextureCanvas {
 	public function popOpacity() {
 		alpha = alphas.pop();
 		if (pushed.pop() == 0) return;
+		popGroup();
+	}
+
+	// what is drawn until popMask into a content-sized group texture, then
+	// masked by mask's alpha with Blend.DestinationIn in the same GPU pass
+	public function pushMask(mask:Image, x:Float, y:Float, w:Float, h:Float) {
+		if (!groups) {
+			maskPushed.push(0);
+			return;
+		}
+		var s = scale;
+		var x0 = (x + tx) * s, y0 = (y + ty) * s, x1 = (x + w + tx) * s, y1 = (y + h + ty) * s;
+		var bx0 = x0, by0 = y0, bx1 = x1, by1 = y1;
+		if (!flat) {
+			var k = mk, ra = ma / k, rb = mb / k, rc = mc / k, rd = md / k;
+			var sx0 = x0 * k, sy0 = y0 * k, sx1 = x1 * k, sy1 = y1 * k;
+			var ax = ra * sx0 + rc * sy0, bx = ra * sx1 + rc * sy0, cx = ra * sx0 + rc * sy1, dx = ra * sx1 + rc * sy1;
+			var ay = rb * sx0 + rd * sy0, by = rb * sx1 + rd * sy0, cy = rb * sx0 + rd * sy1, dy = rb * sx1 + rd * sy1;
+			bx0 = Math.min(Math.min(ax, bx), Math.min(cx, dx)) + me;
+			bx1 = Math.max(Math.max(ax, bx), Math.max(cx, dx)) + me;
+			by0 = Math.min(Math.min(ay, by), Math.min(cy, dy)) + mf;
+			by1 = Math.max(Math.max(ay, by), Math.max(cy, dy)) + mf;
+		}
+		var gx0 = Math.floor(Math.max(Math.max(bx0, clipX0), ox)), gy0 = Math.floor(Math.max(Math.max(by0, clipY0), oy));
+		var gx1 = Math.ceil(Math.min(Math.min(bx1, clipX1), ox + targetW)), gy1 = Math.ceil(Math.min(Math.min(by1, clipY1), oy + targetH));
+		var gw = gx1 - gx0, gh = gy1 - gy0;
+		if (gw <= 0 || gh <= 0 || w <= 0 || h <= 0) {
+			pushClip(0, 0, 0, 0, 0);
+			maskPushed.push(2);
+			return;
+		}
+		if (gw > device.maxTextureSize || gh > device.maxTextureSize) {
+			maskPushed.push(0);
+			return;
+		}
+		var g = spareGroups.pop() ?? new Group();
+		g.clear(Std.int(gw), Std.int(gh));
+		g.masked = true;
+		if (g.maskBatch == null) {
+			g.maskBatch = new QuadBatch(STRIDE, 4, true);
+			g.maskTextures = [null];
+		}
+		g.x = gx0;
+		g.y = gy0;
+		g.alpha = alpha;
+		g.outer = batch;
+		g.outerTextures = runTextures;
+		g.outerRun = run;
+		g.outerX = ox;
+		g.outerY = oy;
+		g.outerW = targetW;
+		g.outerH = targetH;
+		openGroups.push(g);
+		alphas.push(alpha);
+		maskPushed.push(1);
+		ox = gx0;
+		oy = gy0;
+		targetW = gw;
+		targetH = gh;
+		alpha = 1;
+		// (emit the single mask quad into g.maskBatch under the current transform, unclipped by outer rounded clips)
+		var sc0 = clipX0, sc1 = clipY0, sc2 = clipX1, sc3 = clipY1, sr0 = clipR0, sr1 = clipR1, sr2 = clipR2, sr3 = clipR3;
+		clipX0 = ox;
+		clipY0 = oy;
+		clipX1 = ox + targetW;
+		clipY1 = oy + targetH;
+		clipR0 = clipR1 = clipR2 = clipR3 = 0;
+		batch = g.maskBatch;
+		runTextures = g.maskTextures;
+		run = 0;
+		texture(mask);
+		qr0 = qr1 = qr2 = qr3 = qw0 = qw1 = qw2 = qw3 = 0;
+		var margin = flat ? 2.0 : Math.max(gw, gh) + 2.0;
+		if (!flat) {
+			var k = mk;
+			if (k >= 1e-6) quad(x0 * k, y0 * k, x1 * k, y1 * k, 0, 0, 1, 1, Color.WHITE, 0, 2, 0, margin, mask.id);
+		} else {
+			if (grid) {
+				var iw = Math.max(1, Math.fround(x1 - x0)), ih = Math.max(1, Math.fround(y1 - y0));
+				x0 = Math.fround(x0);
+				y0 = Math.fround(y0);
+				x1 = x0 + iw;
+				y1 = y0 + ih;
+			}
+			quad(x0, y0, x1, y1, 0, 0, 1, 1, Color.WHITE, 0, 2, 0, margin, mask.id);
+		}
+		clipX0 = sc0;
+		clipY0 = sc1;
+		clipX1 = sc2;
+		clipY1 = sc3;
+		clipR0 = sr0;
+		clipR1 = sr1;
+		clipR2 = sr2;
+		clipR3 = sr3;
+		batch = g.batch;
+		runTextures = g.textures;
+		run = 0;
+	}
+
+	public function popMask() {
+		var kind = maskPushed.pop();
+		if (kind == 0) return;
+		if (kind == 2) {
+			popClip();
+			return;
+		}
+		alpha = alphas.pop();
+		popGroup();
+	}
+
+	function popGroup() {
 		var g = openGroups.pop();
 		batch = g.outer;
 		runTextures = g.outerTextures;
@@ -1650,7 +1776,7 @@ class Renderer implements TextureCanvas {
 	function closeGroup(g:Group):Null<Group> {
 		var b = g.batch, n = b.count;
 		if (n == 0 || g.alpha < 0.5 / 255) return drop(g);
-		if (n == 1) {
+		if (n == 1 && !g.masked) {
 			inPlace(g);
 			return drop(g);
 		}
@@ -1679,6 +1805,10 @@ class Renderer implements TextureCanvas {
 		for (i in 0...n) {
 			move(d, i * STRIDE, x0, y0, tw, th);
 			within(d, i * STRIDE, w, h);
+		}
+		if (g.masked && g.maskBatch != null && g.maskBatch.count > 0) {
+			move(g.maskBatch.bytes, 0, x0, y0, tw, th);
+			within(g.maskBatch.bytes, 0, w, h);
 		}
 		g.x += x0;
 		g.y += y0;
@@ -1722,10 +1852,16 @@ class Renderer implements TextureCanvas {
 
 	// (whether r's texture shows g's quads)
 	function same(r:Group, g:Group):Bool {
-		if (r.live || r.width != g.width || r.height != g.height || r.generation != g.generation || r.textures.length != g.textures.length) return false;
+		if (r.live || r.masked != g.masked || r.width != g.width || r.height != g.height || r.generation != g.generation || r.textures.length != g.textures.length) return false;
 		for (i in 0...r.textures.length) {
 			var t = r.textures[i];
 			if (t != g.textures[i] || t != null && (changed.get(t.id()) ?? 0) > r.change) return false;
+		}
+		if (g.masked) {
+			var mt = r.maskTextures == null ? null : r.maskTextures[0];
+			var gt = g.maskTextures == null ? null : g.maskTextures[0];
+			if (mt != gt || mt != null && (changed.get(mt.id()) ?? 0) > r.change) return false;
+			if (r.maskBatch == null || g.maskBatch == null || !r.maskBatch.same(g.maskBatch)) return false;
 		}
 		return r.batch.same(g.batch);
 	}
@@ -1823,6 +1959,7 @@ class Renderer implements TextureCanvas {
 				if (g.texture != null) changed.remove(g.texture.id());
 				g.free(device);
 				g.batch.dispose(device);
+				if (g.maskBatch != null) g.maskBatch.dispose(device);
 			}
 		spareGroups.resize(n);
 	}
@@ -2411,6 +2548,9 @@ private class Group {
 	public var change = 0;
 	public var generation = 0;
 	public var live = false;
+	public var masked = false;
+	public var maskBatch:Null<QuadBatch> = null;
+	public var maskTextures:Null<Array<Null<Texture>>> = null;
 	public var outer:Null<QuadBatch> = null;
 	public var outerTextures:Null<Array<Null<Texture>>> = null;
 	public var outerRun = 0;
@@ -2438,9 +2578,15 @@ private class Group {
 		width = w;
 		height = h;
 		live = false;
+		masked = false;
 		batch.clear();
 		textures.resize(0);
 		textures.push(null);
+		if (maskBatch != null) maskBatch.clear();
+		if (maskTextures != null) {
+			maskTextures.resize(0);
+			maskTextures.push(null);
+		}
 	}
 
 	public function target(device:Device, w:Int, h:Int) {

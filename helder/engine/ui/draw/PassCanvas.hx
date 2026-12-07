@@ -27,6 +27,12 @@ class PassCanvas implements TextureCanvas {
 		if (id <= PassData.MARK) draw(PassData.MARK - id, x, y, w, h) else if (g != null) g.gpuTexture(t, id, x, y, w, h, radius, corners);
 	}
 
+	public function pushMask(mask:Image, x:Float, y:Float, w:Float, h:Float)
+		if (g != null) g.pushMask(mask, x, y, w, h);
+
+	public function popMask()
+		if (g != null) g.popMask();
+
 	public function translate(dx:Float, dy:Float)
 		c.translate(dx, dy);
 

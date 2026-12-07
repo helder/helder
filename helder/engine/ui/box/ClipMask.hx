@@ -172,6 +172,50 @@ class ClipMask implements ClipMasks {
 		p.drawImage(image, 0, 0, w, h, x0 / k, y0 / k, w / k, h / k, PLAIN, true);
 	}
 
+	// GPU destination-in masking: compute/reuse cached mask coverage texture and push a GPU mask group on ui
+	public function pushMask(bp:BoxPainter, ui:UiPainter, st:Int):Void @:privateAccess {
+		var order = bp.order, r = order.rects[st], s = bp.f.box(order.layerFragment[st]).style;
+		var masks = masked(s) ? s.masks() : null;
+		if (masks == null) return;
+		var clip = shape(s, r);
+		var clipInMask = clip != null && !bp.clipped(ui, st, clip);
+		var b = [r[0], r[1], r[0] + r[2], r[1] + r[3]], ink = [0.0, 0.0, 0.0, 0.0], known = order.liftedBounds(st, ink);
+		if (known && masks.parts.clips.exists(c -> c[0].match(Keyword("no-clip"))))
+			b = [Math.min(b[0], ink[0]), Math.min(b[1], ink[1]), Math.max(b[2], ink[2]), Math.max(b[3], ink[3])];
+		if (clip != null) b = meet(b, clip.bounds);
+		var m = ui.matrix, k = Borders.pixels(ui) * Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
+		if (m.a == 1 && m.b == 0 && m.c == 0 && m.d == 1) {
+			var a = bp.area ?? [0.0, 0.0, ui.width * 1.0, ui.height * 1.0];
+			a = [a[0] - m.e, a[1] - m.f, a[2] - m.e, a[3] - m.f];
+			var seen = meet(b, a);
+			if (seen[2] <= seen[0] || seen[3] <= seen[1]) {
+				ui.canvas.pushClip(0, 0, 0, 0, 0);
+				ui.pushed.push(UiPainter.CLIP);
+				return;
+			}
+			if ((b[2] - b[0]) * (b[3] - b[1]) * k * k > WHOLE)
+				b = meet(b, [for (i in 0...4) (i < 2 ? Math.floor(a[i] / STEP) : Math.ceil(a[i] / STEP)) * STEP]);
+		}
+		if (b[2] <= b[0] || b[3] <= b[1]) {
+			ui.canvas.pushClip(0, 0, 0, 0, 0);
+			ui.pushed.push(UiPainter.CLIP);
+			return;
+		}
+		k = Math.min(k, Math.sqrt(MOST / ((b[2] - b[0]) * (b[3] - b[1]))));
+		if (!(k > 0)) return;
+		var x0 = Math.floor(b[0] * k), y0 = Math.floor(b[1] * k), w = Math.ceil(b[2] * k) - x0, h = Math.ceil(b[3] * k) - y0;
+		if (w <= 0 || h <= 0) {
+			ui.canvas.pushClip(0, 0, 0, 0, 0);
+			ui.pushed.push(UiPainter.CLIP);
+			return;
+		}
+		var by = () -> coverage(bp, s, r, masks, x0, y0, w, h, k, clipInMask ? clip : null);
+		var refs:Array<Null<{}>> = [s];
+		urls(bp, masks.parts.images, refs);
+		var maskImg = ui.maskImageAs(new MaskedImage([x0, y0, w, h, k, r[0], r[1], r[2], r[3], clipInMask ? 1 : 0], refs), w, h, by);
+		ui.pushMask(maskImg, x0 / k, y0 / k, w / k, h / k);
+	}
+
 	static final PLAIN = new Paint();
 
 	static function meet(a:Array<Float>, b:Array<Float>):Array<Float>
@@ -202,17 +246,18 @@ class ClipMask implements ClipMasks {
 	}
 
 	// (the layers' coverage, each composited with those below it, Masking 1 §7.9; each painted as a background is)
-	static function coverage(bp:BoxPainter, s:BoxStyle, r:Array<Float>, masks:MaskParts, x0:Int, y0:Int, w:Int, h:Int, k:Float):haxe.io.Bytes @:privateAccess {
+	static function coverage(bp:BoxPainter, s:BoxStyle, r:Array<Float>, masks:MaskParts, x0:Int, y0:Int, w:Int, h:Int, k:Float, ?clip:ClipShape):haxe.io.Bytes @:privateAccess {
 		var p = masks.parts, out:Null<haxe.io.Bytes> = null, i = p.images.length;
 		inline function at<T>(l:Array<T>, i:Int):T
 			return l[i % l.length];
 		while (i-- > 0) {
-			var style = s.paintInto(null, 0, 0, Math.NaN), clip = box(at(p.clips, i));
-			style.bgParts = new BackgroundParts([p.images[i]], [clip], [box(at(p.origins, i))], [at(p.sizes, i)], [at(p.repeats, i)], [at(p.xs, i)], [at(p.ys, i)],
+			var style = s.paintInto(null, 0, 0, Math.NaN), clipBox = box(at(p.clips, i));
+			style.bgParts = new BackgroundParts([p.images[i]], [clipBox], [box(at(p.origins, i))], [at(p.sizes, i)], [at(p.repeats, i)], [at(p.xs, i)], [at(p.ys, i)],
 				p.attachments);
 			var c = new Canvas(w, h);
 			c.setTransform(k, 0, 0, k, -x0, -y0);
-			Backgrounds.paint(c, style, r[0], r[1], r[2], r[3], bp.image, clip[0].match(Keyword("no-clip")) ? [x0 / k, y0 / k, w / k, h / k] : null, false, false, false,
+			if (clip != null) c.clip(clip.path, clip.evenOdd);
+			Backgrounds.paint(c, style, r[0], r[1], r[2], r[3], bp.image, clipBox[0].match(Keyword("no-clip")) ? [x0 / k, y0 / k, w / k, h / k] : null, false, false, false,
 				false, bp.svg);
 			var one = Mask.ofBitmap(c.snapshot(), at(masks.modes, i)[0].match(Keyword("luminance"))).coverage;
 			if (out != null) {

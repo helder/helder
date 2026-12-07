@@ -117,6 +117,10 @@ class FrameWriter implements TextureCanvas {
 	public function popOpacity()
 		out.op(FrameOp.POP_OPACITY);
 
+	public function pushMask(mask:Image, x:Float, y:Float, w:Float, h:Float) {}
+
+	public function popMask() {}
+
 	public function pushTransform(a:Float, b:Float, c:Float, d:Float, e:Float, f:Float) {
 		out.op(FrameOp.PUSH_TRANSFORM);
 		for (k => v in [a, b, c, d, e, f])

@@ -268,11 +268,14 @@ class BoxPainter {
 		return false;
 	}
 
-	// (one drawn apart is clipped there)
+	// (one drawn apart is clipped there; a GPU-masked layer pushes its mask group here)
 	function clipTo(p:Painter, st:Int) {
 		if (cut && roots[st] == st) return;
-		var c = shapeOf(st);
-		if (c != null) p.clip(c.path, c.evenOdd);
+		var ui = Std.downcast(p, UiPainter);
+		var gpuMask = clipMask != null && ui != null && ui.canGpuMask() && clipMask.masked(f.box(order.layerFragment[st]).style);
+		var c = clipMask == null ? null : shapeOf(st);
+		if (c != null && (!gpuMask || clipped(ui, st, c))) p.clip(c.path, c.evenOdd);
+		if (gpuMask && !unseen(st)) clipMask.pushMask(this, ui, st);
 	}
 
 	// (whether a rounded rectangle b with circular corner radii cr lies wholly inside rounded clip r:
@@ -341,6 +344,7 @@ class BoxPainter {
 			}
 		if (held != null) for (s in 1...n) if (order.scroller[s] || order.kinds[s] == PaintOrder.MOVER || order.lifted(s)) host(order.parents[s]);
 		if (ui != null) for (k in 0...order.count) if (order.steps[k] == PaintOrder.REPLACED && f.box(order.fragments[k]).content != null) host(order.stateOf[k]);
+		var gpuMask = ui != null && ui.canGpuMask();
 		any = false;
 		for (s in 1...n) {
 			roots[s] = roots[order.parents[s]];
@@ -349,7 +353,10 @@ class BoxPainter {
 			else if (roots[s] == 0 && order.kinds[s] == PaintOrder.LAYER && order.rects[s] != null && !(held != null && s != scope && order.lifted(s))) {
 				var c = shapeOf(s);
 				if (c != null && (c.bounds[2] <= c.bounds[0] || c.bounds[3] <= c.bounds[1])) roots[s] = -s;
-				else if (!hosted[s] && (clipMask.masked(f.box(order.layerFragment[s]).style) || c != null && ui != null && !clipped(ui, s, c))) roots[s] = s;
+				else {
+					var isMasked = clipMask.masked(f.box(order.layerFragment[s]).style);
+					if (!(isMasked && gpuMask) && !hosted[s] && (isMasked || c != null && ui != null && !clipped(ui, s, c))) roots[s] = s;
+				}
 			}
 			if (roots[s] != 0) any = true;
 		}

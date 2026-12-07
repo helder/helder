@@ -15,4 +15,6 @@ enum abstract Blend(Int) {
 	var Premultiplied;
 	// dst * src: what is behind tinted (glass's colour); the target's alpha kept
 	var Multiply;
+	// dst * src.a: premultiplied destination-in (masks target by fragment alpha)
+	var DestinationIn;
 }
