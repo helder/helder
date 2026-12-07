@@ -221,6 +221,7 @@ class CssInterpolationCheck {
 			why: "transforms: 3D functions, axes and perspective not yet (2D only)"
 		},
 		{re: ~/^interpolation (width|left|transform-origin) /, why: "resolved values: getComputedStyle's px are layout's, and this check has none"},
+		{re: ~/^\S+ (column-rule\S* .*repeat\(|columns .*\/)/, why: "columns: Gaps 1's lists of rules and Multicol 2's column-height not yet"},
 		{re: ~/^interpolation list-style-image /, why: "images: list-style-image is discrete (Lists 3); the test wants it to transition, flipping halfway as Chrome's cross-fade does"},
 		{re: ~/^interpolation clip /, why: "clip: rect() without commas, CSS 2's form the expected values use, not parsed"},
 		{re: ~/\b(shape|path)\(|polygon\(round\b/, why: "clip-path: path(), shape() and polygon(round) not yet"},

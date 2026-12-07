@@ -69,9 +69,9 @@ every supported one held by the closed world (helder.engine.ui's CompiledStyles)
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `anchor-name` | supported |  |  |  |
+| `anchor-name` | supported | 11/14 |  |  |
 | `anchor-scope` | planned |  |  | anchor positioning: not yet |
-| `position-anchor` | supported |  |  |  |
+| `position-anchor` | supported | 16/17 |  |  |
 | `position-area` | planned |  |  | anchor positioning: not yet |
 | `position-try` | planned |  |  | anchor positioning: not yet |
 | `position-try-fallbacks` | planned |  |  | anchor positioning: not yet |
@@ -667,17 +667,17 @@ Reftests in css/css-gcpm: 0/20 pass.
 
 | Property | Status | Value tests | Reftests | Why |
 |---|---|---|---|---|
-| `column-count` | supported |  |  |  |
+| `column-count` | supported | 14/14 |  |  |
 | `column-fill` | planned |  |  | multi-column layout: not yet |
 | `column-height` | planned |  |  | multi-column layout: not yet |
-| `column-rule` | supported |  |  |  |
-| `column-rule-color` | supported |  |  |  |
-| `column-rule-style` | supported |  |  |  |
-| `column-rule-width` | supported |  |  |  |
-| `column-span` | supported |  |  |  |
-| `column-width` | supported |  |  |  |
+| `column-rule` | supported | 23/58 |  |  |
+| `column-rule-color` | supported | 11/35 |  |  |
+| `column-rule-style` | supported | 21/51 |  |  |
+| `column-rule-width` | supported | 13/38 |  |  |
+| `column-span` | supported | 6/7 |  |  |
+| `column-width` | supported | 12/12 |  |  |
 | `column-wrap` | planned |  |  | multi-column layout: not yet |
-| `columns` | supported |  |  |  |
+| `columns` | supported | 33/68 |  |  |
 
 ### css-overflow-3
 

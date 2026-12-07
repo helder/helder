@@ -456,7 +456,9 @@ class CssShorthands {
 			case "text-emphasis": omitting(["text-emphasis-style", "text-emphasis-color"], "text-emphasis-style");
 			case "text-decoration": omitting(["text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color"], "text-decoration-line");
 			case "outline": omitting(["outline-width", "outline-style", "outline-color"], "outline-style");
-			case "column-rule": omitting(["column-rule-width", "column-rule-style", "column-rule-color"], "column-rule-style");
+			// (computed: its width and colour always, as browsers write it)
+			case "column-rule" if (computed): [for (l in ls) if (l != "column-rule-style" || !isInitial(l)) v(l)].join(" ");
+			case "column-rule": omitting(["column-rule-width", "column-rule-style", "column-rule-color"], "column-rule-width");
 			case "columns": omitting(["column-width", "column-count"], "column-width");
 			case "list-style":
 				var image = v("list-style-image"), type = v("list-style-type");
