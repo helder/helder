@@ -1,12 +1,25 @@
 import { Show } from "helder/view";
 import styles from "../browser.module.css";
-import { schemeOf, type TabState } from "../types";
-import { BackIcon, EphemeralIcon, FileIcon, ForwardIcon, GlobeIcon, LockIcon, ReloadIcon, SavedIcon, SpinnerIcon, StopIcon } from "./Icons";
+import { formatCompactInfo, formatStatus, schemeOf, type TabCrash, type TabState } from "../types";
+import {
+	AlertIcon,
+	BackIcon,
+	DevToolsIcon,
+	EphemeralIcon,
+	FileIcon,
+	ForwardIcon,
+	GlobeIcon,
+	LockIcon,
+	ReloadIcon,
+	SavedIcon,
+	ScriptIcon,
+	StopIcon
+} from "./Icons";
 
 export interface ToolbarProps {
 	state: () => TabState | null;
+	crash: () => TabCrash | null;
 	urlDraft: () => string;
-	spinFrame: () => number;
 	onBack: () => void;
 	onForward: () => void;
 	onReloadOrStop: () => void;
@@ -16,6 +29,8 @@ export interface ToolbarProps {
 	onUrlSubmit: (value: string) => void;
 	onUrlCancel: () => void;
 	onToggleSiteTrust: () => void;
+	onToggleJs: () => void;
+	onOpenDevtools: () => void;
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -23,6 +38,11 @@ export function Toolbar(props: ToolbarProps) {
 	const scheme = () => schemeOf(props.state()?.url ?? "");
 	const topSite = () => props.state()?.topSite ?? "";
 	const siteTrusted = () => props.state()?.siteTrusted === true;
+	const hasCrash = () => props.crash() != null;
+	const hasScriptErrors = () => (props.state()?.scriptErrors ?? 0) > 0;
+	const jsEnabled = () => props.state()?.jsEnabled !== false;
+	const devtoolsPort = () => props.state()?.devtoolsPort ?? 0;
+	const compactInfo = () => formatCompactInfo(props.state(), props.crash());
 
 	return (
 		<div class={styles.toolbar}>
@@ -51,23 +71,16 @@ export function Toolbar(props: ToolbarProps) {
 			</div>
 
 			<div class={styles.omnibox}>
-				<span class={loading() ? `${styles.schemeIcon} ${styles.schemeIconLoading}` : styles.schemeIcon}>
+				<span class={styles.schemeIcon}>
 					<Show
-						when={loading()}
+						when={scheme() === "https"}
 						fallback={
-							<Show
-								when={scheme() === "https"}
-								fallback={
-									<Show when={scheme() === "file"} fallback={<GlobeIcon size={12} />}>
-										<FileIcon />
-									</Show>
-								}
-							>
-								<LockIcon />
+							<Show when={scheme() === "file"} fallback={<GlobeIcon size={12} />}>
+								<FileIcon />
 							</Show>
 						}
 					>
-						<SpinnerIcon frame={props.spinFrame} size={12} />
+						<LockIcon />
 					</Show>
 				</span>
 
@@ -111,6 +124,46 @@ export function Toolbar(props: ToolbarProps) {
 						<span>{siteTrusted() ? "Saved" : "Ephemeral"}</span>
 					</button>
 				</Show>
+			</div>
+
+			<div class={styles.toolbarTools}>
+				<Show when={compactInfo() !== ""}>
+					<span
+						class={
+							hasCrash()
+								? `${styles.infoChip} ${styles.infoChipError}`
+								: hasScriptErrors()
+									? `${styles.infoChip} ${styles.infoChipWarn}`
+									: styles.infoChip
+						}
+						title={formatStatus(props.state(), props.crash())}
+					>
+						<Show when={hasCrash() || hasScriptErrors()}>
+							<AlertIcon size={11} />
+						</Show>
+						<span>{compactInfo()}</span>
+					</span>
+				</Show>
+
+				<button
+					id="js-toggle-btn"
+					class={jsEnabled() ? `${styles.toolBtn} ${styles.toolBtnActive}` : `${styles.toolBtn} ${styles.toolBtnMuted}`}
+					title="Toggle JavaScript execution for this tab"
+					onClick={props.onToggleJs}
+				>
+					<ScriptIcon />
+					<span>{jsEnabled() ? "JS On" : "JS Off"}</span>
+				</button>
+
+				<button
+					id="devtools-btn"
+					class={devtoolsPort() > 0 ? styles.toolBtn : `${styles.toolBtn} ${styles.toolBtnDisabled}`}
+					title={devtoolsPort() > 0 ? `Open Chrome DevTools (127.0.0.1:${devtoolsPort()})` : "Waiting for DevTools endpoint..."}
+					onClick={props.onOpenDevtools}
+				>
+					<DevToolsIcon />
+					<span>DevTools</span>
+				</button>
 			</div>
 		</div>
 	);

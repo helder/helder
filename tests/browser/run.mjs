@@ -345,7 +345,7 @@ async function runChromeSmoke(baseUrl) {
 		{ t: 0.8, type: "tap", x: 300, y: 57 }, // Focus #url-input
 		{ t: 0.9, type: "type", text: `${baseUrl}/second` },
 		{ t: 1.1, type: "key", name: "Enter" },
-		{ t: 1.6, type: "tap", x: 1115, y: 827 } // Toggle JS On -> JS Off
+		{ t: 1.6, type: "tap", x: 1124, y: 58 } // Toggle JS On -> JS Off in toolbar right strip
 	]));
 
 	const res = await new Promise((resolve, reject) => {
@@ -389,10 +389,10 @@ async function runChromeSmoke(baseUrl) {
 	assert(vp.rect[1] >= 70 && vp.rect[1] <= 90, `Unexpected viewport y=${vp.rect[1]}`);
 	assert(vp.rect[3] >= 650, `Viewport collapsed! height=${vp.rect[3]}`);
 
-	// Footer buttons must be at the bottom of the 840px window (not y=0)
+	// Toolbar JS toggle button must be in the toolbar strip (y=38..78)
 	const jsBtn = nodes.find(n => n.role === "button" && (n.label === "JS Off" || n.label === "JS On"));
-	assert(jsBtn != null, "Footer JS toggle button missing");
-	assert(jsBtn.rect[1] >= 800, `Footer displaced to y=${jsBtn.rect[1]}`);
+	assert(jsBtn != null, "Toolbar JS toggle button missing");
+	assert(jsBtn.rect[1] >= 38 && jsBtn.rect[1] <= 78, `Toolbar JS button displaced to y=${jsBtn.rect[1]}`);
 	assert(jsBtn.label === "JS Off", `Expected JS toggle to become 'JS Off', got '${jsBtn.label}'`);
 
 	// Both tabs should be present and second tab should have navigated to Second Page
@@ -400,7 +400,7 @@ async function runChromeSmoke(baseUrl) {
 	assert(texts.includes("Gate Home"), `Missing first tab title 'Gate Home' in ${JSON.stringify(texts)}`);
 	assert(texts.includes("Second Page"), `Missing second tab title 'Second Page' in ${JSON.stringify(texts)}`);
 
-	console.log(`    PASS chrome smoke (viewport=${vp.rect.join(",")}, tabs=[Gate Home, Second Page], footer=${jsBtn.label} @ y=${jsBtn.rect[1]})`);
+	console.log(`    PASS chrome smoke (viewport=${vp.rect.join(",")}, tabs=[Gate Home, Second Page], toolbar=${jsBtn.label} @ y=${jsBtn.rect[1]})`);
 }
 
 // ---- Test 2: Scroll, hover, rAF pacing, WAAPI, cqw, & RSS stress gate ----

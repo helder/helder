@@ -25,16 +25,16 @@ export function SpinnerIcon(props: { frame: () => number; size?: number }) {
 
 export function BackIcon() {
 	return (
-		<svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-			<path d="M10.25 3.25L5.5 8l4.75 4.75" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+		<svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+			<path d="M13 8H3.5M7.75 3.75L3.5 8l4.25 4.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
 		</svg>
 	);
 }
 
 export function ForwardIcon() {
 	return (
-		<svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-			<path d="M5.75 3.25L10.5 8l-4.75 4.75" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+		<svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+			<path d="M3 8h9.5M8.25 3.75L12.5 8l-4.25 4.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
 		</svg>
 	);
 }

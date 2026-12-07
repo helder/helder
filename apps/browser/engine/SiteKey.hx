@@ -134,6 +134,7 @@ class SiteKey {
 		var s = url.trim();
 		if (s == "") return "about:blank";
 		var lower = s.toLowerCase();
+		if (lower.startsWith("view-source:")) return ofUrl(s.substr(12));
 		if (lower == "about:blank") return "about:blank";
 		if (lower.startsWith("about:")) return "opaque:" + lower;
 		if (lower.startsWith("data:")) return "opaque:data";
@@ -175,6 +176,7 @@ class SiteKey {
 		var s = raw.trim();
 		if (s == "") return "about:blank";
 		var lower = s.toLowerCase();
+		if (lower.startsWith("view-source:")) return "view-source:" + normalizeAddress(s.substr(12));
 		if (lower == "about:blank" || lower.startsWith("about:")) return s;
 		if (lower.startsWith("http://") || lower.startsWith("https://") || lower.startsWith("file://") || lower.startsWith("data:")) {
 			return s;

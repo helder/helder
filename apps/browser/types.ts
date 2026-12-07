@@ -24,6 +24,18 @@ export function shortScript(s: string): string {
 	return tail.length > 42 ? tail.slice(0, 39) + "..." : tail;
 }
 
+export function formatCompactInfo(st: TabState | null, cr: TabCrash | null): string {
+	if (cr) return cr.badge;
+	if (!st || st.loading || st.url === "about:blank") return "";
+	const parts: string[] = [];
+	if (st.loadMs > 0) parts.push(`${st.loadMs}ms`);
+	if (st.elements > 0) parts.push(`${st.elements} els`);
+	if (st.heapMb > 0) parts.push(`${Math.round(st.heapMb)} MB`);
+	if (st.scriptErrors > 0) parts.push(`${st.scriptErrors} err`);
+	if (st.zoom && Math.round(st.zoom * 100) !== 100) parts.push(`${Math.round(st.zoom * 100)}%`);
+	return parts.join(" · ");
+}
+
 export function formatStatus(st: TabState | null, cr: TabCrash | null): string {
 	if (cr) return `${cr.badge} · ${cr.url}`;
 	if (!st) return "Ready";

@@ -436,6 +436,27 @@ class TabSession {
 		devtools.open(devtoolsPort, devtoolsTarget, id);
 	}
 
+	function openPageContextMenu():Void {
+		var ui = resolveUiWindow();
+		if (ui == null) return;
+		var win = ui.window;
+		var urlSnap = curUrl;
+		var hasSource = urlSnap != "" && urlSnap != "about:blank";
+		Async.launch(_ -> {
+			Async.yield();
+			if (destroying) return;
+			var items = hasSource ? ["Inspect", "View Page Source"] : ["Inspect"];
+			var pick = ContextMenu.popup(win, items);
+			if (destroying) return;
+			if (pick == 0) {
+				openDevtools();
+			} else if (pick == 1 && hasSource && onNewTab != null) {
+				var target = urlSnap.toLowerCase().startsWith("view-source:") ? urlSnap : "view-source:" + urlSnap;
+				onNewTab(target);
+			}
+		});
+	}
+
 	@:typescript public function trustSite():Bool {
 		var ts = SiteStore.topSiteOf(curUrl);
 		if (ts == "") return false;
@@ -969,7 +990,11 @@ class TabSession {
 			lastMoveX = lx;
 			lastMoveY = ly;
 			var btn = m.button == 2 ? 3 : m.button == 1 ? 2 : 1;
+			var wasRightDown = (pressedButtons & (1 << 3)) != 0;
 			releasePressedButtons(1 << btn, lx, ly);
+			if (btn == 3 && wasRightDown && lastCrash == null && lx >= 0 && ly >= 0 && lx <= viewW && ly <= viewH) {
+				openPageContextMenu();
+			}
 		};
 		onCancel = e -> {
 			if (pressedButtons == 0) return;

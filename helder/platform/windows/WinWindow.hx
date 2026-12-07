@@ -76,7 +76,8 @@ class WinWindow {
 	static var onFrame:Null<Void->Void>;
 	static inline var SIZING_TIMER = 1;
 	var buttonsDown = 0;
-	var inSizeMove = false;
+	var inSizing = false;
+	var sizingTimerOn = false;
 	var lastSizingFrame = 0.0;
 	static var cachedWheelLines = 0;
 
@@ -489,7 +490,19 @@ class WinWindow {
 			// (the app's answer from its own thread: asked while the main thread reads input, OsThread.hold)
 			var at = owner.titlebarAt, x = p.value.x, y = p.value.y;
 			var app = at == null ? Content : OsThread.hold(() -> at(x, y));
-			TitleBars.hit(p.value.x, p.value.y, surface.width, surface.height, frame(true), !maximized() && !fullscreen, app);
+			var edges = !maximized() && !fullscreen;
+			if (owner.titlebar == Inset) {
+				// (Left, right, and bottom resize borders are handled outside the client rect by DefWindowProcW
+				// via WM_NCCALCSIZE; only the top resize edge sits inside the client rect so scrollbars at the
+				// right and bottom edges are never stolen by HTLEFT/HTRIGHT/HTBOTTOM.)
+				var b = frame(true);
+				if (edges && b > 0 && y < b) {
+					var corner = b * 2;
+					if (x < corner) TopLeft else if (x >= surface.width - corner) TopRight else Top;
+				} else app;
+			} else {
+				TitleBars.hit(x, y, surface.width, surface.height, frame(true), edges, app);
+			}
 		});
 
 	function raise()
@@ -853,8 +866,9 @@ class WinWindow {
 
 	// the modifiers held (VK_SHIFT, VK_CONTROL, VK_MENU: Alt, VK_LWIN, VK_RWIN)
 	static function mods():Int
-		return preMods >= 0 ? preMods : (User32.GetKeyState(0x10) < 0 ? Mods.SHIFT : 0) | (User32.GetKeyState(0x11) < 0 ? Mods.CONTROL : 0) | (User32.GetKeyState(0x12) < 0 ? Mods.ALT : 0)
-			| (User32.GetKeyState(0x5B) < 0 || User32.GetKeyState(0x5C) < 0 ? Mods.META : 0);
+		return preMods >= 0 ? preMods : ((User32.GetKeyState(0x10) & 0x8000) != 0 ? Mods.SHIFT : 0) | ((User32.GetKeyState(0x11) & 0x8000) != 0 ? Mods.CONTROL : 0)
+			| ((User32.GetKeyState(0x12) & 0x8000) != 0 ? Mods.ALT : 0)
+			| ((User32.GetKeyState(0x5B) & 0x8000) != 0 || (User32.GetKeyState(0x5C) & 0x8000) != 0 ? Mods.META : 0);
 
 	@:hxmc.callback static function wndProc(hwnd:Ptr, message:Int, wParam:Int64, lParam:Int64):Int64 {
 		var w = find(hwnd);
@@ -958,7 +972,7 @@ class WinWindow {
 						e.y = w.surface.height;
 						dispatch(e);
 						e.kind = None;
-						if (w.inSizeMove && onFrame != null && App.windows.length > 0) {
+						if (w.inSizing && onFrame != null && App.windows.length > 0) {
 							w.lastSizingFrame = haxe.Timer.stamp();
 							OsThread.back(onFrame);
 						}
@@ -1076,15 +1090,28 @@ class WinWindow {
 				}
 				return 0;
 			case WM.ENTERSIZEMOVE:
-				w.inSizeMove = true;
+				w.inSizing = false;
 				w.lastSizingFrame = 0.0;
-				User32.SetTimer(hwnd, SIZING_TIMER, 16, Ptr.nil());
+			case WM.SIZING:
+				// (Only start the live-redraw timer when actually resizing, NOT when dragging
+				// the window by its titlebar — during pure moves DWM moves the window natively
+				// without stalling the Win32 message thread on OsThread.back(onFrame).)
+				if (!w.inSizing) {
+					w.inSizing = true;
+					if (!w.sizingTimerOn) {
+						w.sizingTimerOn = true;
+						User32.SetTimer(hwnd, SIZING_TIMER, 16, Ptr.nil());
+					}
+				}
 			case WM.EXITSIZEMOVE:
-				w.inSizeMove = false;
-				User32.KillTimer(hwnd, SIZING_TIMER);
+				w.inSizing = false;
+				if (w.sizingTimerOn) {
+					w.sizingTimerOn = false;
+					User32.KillTimer(hwnd, SIZING_TIMER);
+				}
 			case WM.TIMER if (wParam == SIZING_TIMER):
-				// (a frame inside Windows' loop of a drag so async content/animations keep painting)
-				if (onFrame != null && App.windows.length > 0) {
+				// (a frame inside Windows' modal resize loop so async content/animations keep painting)
+				if (w.inSizing && onFrame != null && App.windows.length > 0) {
 					var now = haxe.Timer.stamp();
 					if (now - w.lastSizingFrame >= 0.014) {
 						w.lastSizingFrame = now;

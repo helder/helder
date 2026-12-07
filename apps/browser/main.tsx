@@ -2,7 +2,6 @@ import { UiWindow, args } from "helder/app";
 import { memo, render, signal } from "helder/view";
 import styles from "./browser.module.css";
 import { CrashOverlay } from "./components/CrashOverlay";
-import { Footer } from "./components/Footer";
 import { TabBar } from "./components/TabBar";
 import { Toolbar } from "./components/Toolbar";
 import { TabSession, type TabState } from "./engine/TabSession.hx";
@@ -117,7 +116,7 @@ function startBrowser() {
 		}
 		return {
 			width: Math.max(64, Math.floor(win.width / s)),
-			height: Math.max(64, Math.floor(win.height / s) - 104),
+			height: Math.max(64, Math.floor(win.height / s) - 78),
 			scale: s
 		};
 	}
@@ -316,8 +315,8 @@ function startBrowser() {
 
 				<Toolbar
 					state={activeState}
+					crash={activeCrash}
 					urlDraft={urlDraft}
-					spinFrame={spinFrame}
 					onBack={() => activeTab()?.view.back()}
 					onForward={() => activeTab()?.view.forward()}
 					onReloadOrStop={() => {
@@ -339,6 +338,12 @@ function startBrowser() {
 						if (st) urlDraft(st.url === "about:blank" ? "" : st.url);
 					}}
 					onToggleSiteTrust={() => activeTab()?.view.toggleSiteTrust()}
+					onToggleJs={() => {
+						const cur = activeTab();
+						if (!cur) return;
+						cur.view.setJsEnabled(!cur.state().jsEnabled);
+					}}
+					onOpenDevtools={() => activeTab()?.view.openDevtools()}
 				/>
 
 				<div class={styles.viewport}>
@@ -350,18 +355,6 @@ function startBrowser() {
 						onDismiss={() => activeTab()?.view.dismissCrash()}
 					/>
 				</div>
-
-				<Footer
-					state={activeState}
-					crash={activeCrash}
-					spinFrame={spinFrame}
-					onToggleJs={() => {
-						const cur = activeTab();
-						if (!cur) return;
-						cur.view.setJsEnabled(!cur.state().jsEnabled);
-					}}
-					onOpenDevtools={() => activeTab()?.view.openDevtools()}
-				/>
 			</div>
 		);
 	}

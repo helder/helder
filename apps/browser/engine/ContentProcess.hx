@@ -1111,13 +1111,19 @@ class ContentProcess {
 
 	@:coroutine function loadAsync(ps:PageSlot, url:String, gen:Int, nocache:Bool):Void {
 		var pageUrl = url.split("#")[0];
+		var isViewSource = pageUrl.toLowerCase().startsWith("view-source:");
+		var fetchUrl = isViewSource ? pageUrl.substr(12) : pageUrl;
 		var fragment = url.indexOf("#") >= 0 ? url.substr(url.indexOf("#") + 1) : null;
 		var t0 = haxe.Timer.stamp();
 
 		var html:String;
-		var docBase = pageUrl;
+		var docBase = fetchUrl;
 		var speculative = new Map<String, Bool>();
-		if (pageUrl == "about:blank") {
+		if (isViewSource) {
+			var raw = try ps.resources.text(fetchUrl, "Document", nocache) catch (_:Dynamic) null;
+			if (gen != ps.loadGen) return;
+			html = viewSourceHtml(fetchUrl, raw ?? '(Unable to load source for $fetchUrl)', ps.dark);
+		} else if (pageUrl == "about:blank") {
 			html = '<!doctype html><title>New Tab</title><body style="margin:0;background:${ps.dark ? "#14161a" : "#ffffff"}"></body>';
 		} else if (!useNetProxy && (pageUrl.startsWith("http://") || pageUrl.startsWith("https://")) && (nocache || !ps.resources.has(pageUrl))) {
 			var preloadStream = new StreamPreload(pageUrl, ps.jsEnabled, (resUrl, kind, _) -> {
@@ -1174,7 +1180,7 @@ class ContentProcess {
 		ps.queuedFonts.clear();
 		ps.pendingFontRecascade = false;
 		var preload = new Preload(ps.fontFallbackOf);
-		if (pageUrl != "about:blank") {
+		if (!isViewSource && pageUrl != "about:blank") {
 			setStage(ps, "prefetch", 0.35);
 			scriptPrefetchTask = prefetchCriticalAsync(ps, html, base, gen, nocache, preload, speculative);
 			if (gen != ps.loadGen) return;
@@ -1259,7 +1265,7 @@ class ContentProcess {
 
 		// Immediate First Contentful Paint as soon as HTML + CSS are mounted!
 		if (ps.visible) renderPage(ps, true);
-		if (ps.jsEnabled && pageUrl != "about:blank") setStage(ps, "scripts", 0.8);
+		if (ps.jsEnabled && !isViewSource && pageUrl != "about:blank") setStage(ps, "scripts", 0.8);
 		emitState(ps);
 		Async.yield();
 		if (gen != ps.loadGen) return;
@@ -1298,7 +1304,7 @@ class ContentProcess {
 		}
 
 		#if helder.eval
-		if (ps.jsEnabled && pageUrl != "about:blank") {
+		if (ps.jsEnabled && !isViewSource && pageUrl != "about:blank") {
 			scriptsAsync(ps, base, gen);
 			if (gen != ps.loadGen) return;
 		} else {
@@ -1862,6 +1868,38 @@ class ContentProcess {
 			forcedColors: s.forcedColors.peek(),
 			invertedColors: s.invertedColors.peek()
 		};
+	}
+
+	static function viewSourceHtml(targetUrl:String, raw:String, dark:Bool):String {
+		var escUrl = StringTools.htmlEscape(targetUrl);
+		var bg = dark ? "#181a1f" : "#ffffff";
+		var fg = dark ? "#e5e7eb" : "#1f2937";
+		var gutterBg = dark ? "#1e2128" : "#f6f8fa";
+		var gutterFg = dark ? "#6b7280" : "#9ca3af";
+		var border = dark ? "#2d323b" : "#e5e7eb";
+		var lines = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n");
+		var sb = new StringBuf();
+		sb.add('<!doctype html><html><head><meta charset="utf-8"><title>view-source:$escUrl</title><style>');
+		sb.add('html,body{margin:0;padding:0;background:$bg;color:$fg;font:12.5px/1.55 Consolas,"Cascadia Mono","SF Mono",Menlo,monospace}');
+		sb.add('table{border-collapse:collapse;width:100%;table-layout:fixed}');
+		sb.add('td.ln{width:52px;padding:0 10px 0 8px;text-align:right;vertical-align:top;user-select:none;background:$gutterBg;color:$gutterFg;border-right:1px solid $border}');
+		sb.add('td.code{padding:0 14px;white-space:pre-wrap;word-break:break-word}');
+		sb.add('</style></head><body><table><tbody>');
+		var maxLines = lines.length > 8000 ? 8000 : lines.length;
+		for (i in 0...maxLines) {
+			sb.add('<tr><td class="ln">');
+			sb.add(Std.string(i + 1));
+			sb.add('</td><td class="code">');
+			sb.add(StringTools.htmlEscape(lines[i]));
+			sb.add('</td></tr>');
+		}
+		if (lines.length > maxLines) {
+			sb.add('<tr><td class="ln">…</td><td class="code">(');
+			sb.add(Std.string(lines.length - maxLines));
+			sb.add(' more lines truncated)</td></tr>');
+		}
+		sb.add('</tbody></table></body></html>');
+		return sb.toString();
 	}
 
 	static function errorHtml(pageUrl:String):String {

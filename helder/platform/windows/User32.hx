@@ -41,7 +41,7 @@ import hxmc.unsafe.*;
 	static function GetCursorPos(p:Ptr<POINT>):Int;
 	static function IsWindowVisible(hwnd:Ptr):Int;
 	static function SetLayeredWindowAttributes(hwnd:Ptr, key:Int, alpha:Int, flags:Int):Int;
-	static function GetKeyState(key:Int):Int;
+	static function GetKeyState(key:Int):Int16;
 	static function GetAsyncKeyState(key:Int):Int16;
 	static function ClientToScreen(hwnd:Ptr, p:Ptr<POINT>):Int;
 	static function LoadCursorW(instance:Ptr, name:Ptr):Ptr;
@@ -71,6 +71,11 @@ import hxmc.unsafe.*;
 	static function EndPaint(hwnd:Ptr, ps:Ptr):Int;
 	static function ReleaseDC(hwnd:Ptr, dc:Ptr):Int;
 	static function PrintWindow(hwnd:Ptr, dc:Ptr, flags:Int):Int;
+	// native popup menus (TrackPopupMenuEx)
+	static function CreatePopupMenu():Ptr;
+	static function AppendMenuW(menu:Ptr, flags:Int, id:Int64, text:Ptr):Int;
+	static function TrackPopupMenuEx(menu:Ptr, flags:Int, x:Int, y:Int, hwnd:Ptr, params:Ptr):Int;
+	static function DestroyMenu(menu:Ptr):Int;
 }
 
 // files dropped on a window (WM_DROPFILES, once DragAcceptFiles)

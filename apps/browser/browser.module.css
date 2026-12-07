@@ -107,9 +107,9 @@
 	flex: 1 1 auto;
 	min-width: 0;
 	overflow: hidden;
-	text-overflow: ellipsis;
 	white-space: nowrap;
 	line-height: 1;
+	mask-image: linear-gradient(90deg, #000000 80%, rgba(0, 0, 0, 0) 100%);
 }
 
 .tabClose {
@@ -527,98 +527,46 @@
 	color: #1d1d1f;
 }
 
-/* ---------- Status Bar Footer ---------- */
+/* ---------- Toolbar Right-Hand Tools & Info Strip ---------- */
 
-.footer {
-	position: relative;
+.toolbarTools {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	height: 26px;
-	padding: 0 10px;
-	background: #f5f5f7;
-	border-top: 1px solid #d1d1d6;
+	gap: 4px;
 	flex-shrink: 0;
 }
 
-.progressTrack {
-	position: absolute;
-	left: 0;
-	right: 0;
-	top: -1px;
-	height: 2px;
-	overflow: hidden;
-	pointer-events: none;
-}
-
-.progressFill {
-	height: 100%;
-	width: 0%;
-	opacity: 0;
-	background: #007aff;
-	transition: width 160ms ease, opacity 180ms ease;
-}
-
-.p1 { width: 12%; opacity: 1; }
-.p2 { width: 24%; opacity: 1; }
-.p3 { width: 36%; opacity: 1; }
-.p4 { width: 48%; opacity: 1; }
-.p5 { width: 60%; opacity: 1; }
-.p6 { width: 72%; opacity: 1; }
-.p7 { width: 84%; opacity: 1; }
-.p8 { width: 94%; opacity: 1; }
-
-.footerLeft {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-width: 0;
-	flex: 1 1 auto;
-}
-
-.footerIcon {
+.infoChip {
 	display: inline-flex;
 	align-items: center;
-	justify-content: center;
-	width: 12px;
-	height: 12px;
-	flex-shrink: 0;
+	gap: 4px;
+	height: 24px;
+	max-width: 220px;
+	padding: 0 7px;
+	border-radius: 5px;
+	background: rgba(0, 0, 0, 0.035);
 	color: #6e6e73;
+	font-size: 11px;
+	font-weight: 450;
+	white-space: nowrap;
+	overflow: hidden;
 }
 
-.footerIconLoading {
-	color: #007aff;
-}
-
-.footerIconError {
+.infoChipError {
+	background: rgba(217, 56, 41, 0.1);
 	color: #d93829;
 }
 
-.footerIconWarn {
-	color: #c96a00;
+.infoChipWarn {
+	background: rgba(201, 106, 0, 0.1);
+	color: #b55e00;
 }
 
-.statusText {
-	font-size: 11px;
-	color: #6e6e73;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.footerRight {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	flex-shrink: 0;
-}
-
-.footerBtn {
+.toolBtn {
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
-	height: 20px;
+	height: 24px;
 	padding: 0 7px;
 	border-radius: 5px;
 	border: 1px solid transparent;
@@ -630,25 +578,25 @@
 	transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
 }
 
-.footerBtn:hover {
+.toolBtn:hover {
 	background: rgba(0, 0, 0, 0.065);
 	color: #1d1d1f;
 }
 
-.footerBtn:active {
+.toolBtn:active {
 	background: rgba(0, 0, 0, 0.11);
 }
 
-.footerBtnActive {
-	background: rgba(0, 0, 0, 0.06);
+.toolBtnActive {
+	background: rgba(0, 0, 0, 0.055);
 	color: #1d1d1f;
 }
 
-.footerBtnMuted {
+.toolBtnMuted {
 	color: #8e8e93;
 }
 
-.footerBtnDisabled {
+.toolBtnDisabled {
 	opacity: 0.35;
 	pointer-events: none;
 }
