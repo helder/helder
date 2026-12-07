@@ -12,6 +12,14 @@ class Canvases {
 	@:world.links("canvas")
 	public static function setup() {
 		WebBind.members(proto("HTMLCanvasElement"), helder.engine.dom.HTMLCanvasElement);
+		op(proto("HTMLCanvasElement"), "getContext", 1, (t, a) -> {
+			var el = self(t, helder.engine.dom.HTMLCanvasElement);
+			var kind = str(a[0]);
+			if (kind == "webgpu") return WebGpu.getCanvasContext(el);
+			var ctx = el.getContext(kind, a.length > 1 ? a[1] : null);
+			return ctx == null ? null : wrap(ctx);
+		});
+		WebGpu.setup();
 		// (an element's context's canvas: the element)
 		Dom.register(x -> Std.isOfType(x, helder.engine.dom.canvas.Canvas.PixelCanvas) ? wrap((x : helder.engine.dom.canvas.Canvas.PixelCanvas).element) : null);
 		Geometry.setupMatrix();

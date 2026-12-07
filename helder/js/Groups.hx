@@ -131,9 +131,9 @@ class Groups {
 		{name: "messaging", installer: "DomMessaging", names: ["MessageChannel", "MessagePort", "MessageEvent"]},
 		// (Web Workers: dedicated worker script execution over Messages and isolated realms; Seed.libInstallDomWorker where helder.worker is defined)
 		{name: "worker", installer: "DomWorker", names: ["Worker", "WorkerGlobalScope", "DedicatedWorkerGlobalScope"]},
-		// (Canvas 2D: a <canvas>'s context and what it draws with, helder.engine.dom.canvas's through WebBind)
+		// (Canvas 2D & WebGPU: a <canvas>'s context and what it draws with, helder.engine.dom.canvas's & helder.gfx's)
 		{name: "canvas", installer: "DomCanvas", names: ["getContext", "toDataURL", "CanvasRenderingContext2D", "Path2D", "ImageData", "DOMMatrix",
-			"CanvasGradient", "CanvasPattern", "TextMetrics"]},
+			"CanvasGradient", "CanvasPattern", "TextMetrics", "gpu", "GPUBufferUsage", "GPUTextureUsage", "GPUShaderStage", "GPUMapMode", "GPUColorWrite"]},
 		// (W3C File API: Blob, File, FileReader, URL.createObjectURL / revokeObjectURL)
 		{name: "file", installer: "File", names: ["Blob", "File", "FileReader", "createObjectURL", "revokeObjectURL"]},
 		// (eval, Function of source: the interpreter, with every group; Features finds them, Seed.libInstallEval where helder.eval is defined)
