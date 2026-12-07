@@ -16,7 +16,10 @@ class GridLines {
 
 	// (explicit tracks; lines 0 to count)
 	public final count:Int;
-	final names:Array<Array<String>>;
+	public final names:Array<Array<String>>;
+
+	public function sliceNames(from:Int, tracks:Int):Array<Array<String>>
+		return [for (i in 0...tracks + 1) from + i >= 0 && from + i < names.length ? names[from + i].copy() : []];
 
 	public function new(count:Int, names:Array<Array<String>>) {
 		this.count = count;

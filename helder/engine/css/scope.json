@@ -43,6 +43,8 @@
     "filter-effects-1": ["filter", "backdrop-filter"],
     "compositing-2": ["mix-blend-mode", "isolation"],
     "css-transforms-2": ["translate", "rotate", "scale"],
+    "css-multicol-2": ["column-count", "column-width", "columns", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width", "column-span"],
+    "css-anchor-position-1": ["anchor-name", "position-anchor"],
     "css-logical-1": ["margin-block", "margin-block-start", "margin-block-end", "margin-inline", "margin-inline-start", "margin-inline-end", "padding-block", "padding-block-start", "padding-block-end", "padding-inline", "padding-inline-start", "padding-inline-end", "inset-block", "inset-block-start", "inset-block-end", "inset-inline", "inset-inline-start", "inset-inline-end", "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size", "border-block", "border-block-start", "border-block-end", "border-inline", "border-inline-start", "border-inline-end", "border-block-width", "border-block-style", "border-block-color", "border-inline-width", "border-inline-style", "border-inline-color", "border-block-start-width", "border-block-start-style", "border-block-start-color", "border-block-end-width", "border-block-end-style", "border-block-end-color", "border-inline-start-width", "border-inline-start-style", "border-inline-start-color", "border-inline-end-width", "border-inline-end-style", "border-inline-end-color", "border-start-start-radius", "border-start-end-radius", "border-end-start-radius", "border-end-end-radius"],
     "pointerevents-3": ["touch-action"],
     "helder": ["-helder-backdrop", "-helder-material", "-helder-material-spacing", "-helder-material-tint", "-helder-scrollbar"]
@@ -97,6 +99,50 @@
     "clip": {
       "syntax": "<rect()> | rect( <top> <right> <bottom> <left> ) | auto",
       "why": "CSS Masking 1 allows the legacy whitespace-separated form of rect() as well as commas"
+    },
+    "column-width": {
+      "syntax": "auto | <length [0,∞]>",
+      "initial": "auto",
+      "inherited": "no",
+      "animation": "by computed value type",
+      "why": "CSS Multicol 1 column-width syntax"
+    },
+    "columns": {
+      "syntax": "<'column-width'> || <'column-count'>",
+      "longhands": ["column-width", "column-count"],
+      "why": "CSS Multicol 1 columns shorthand without column-height"
+    },
+    "column-rule": {
+      "syntax": "<'column-rule-width'> || <'column-rule-style'> || <'column-rule-color'>",
+      "longhands": ["column-rule-width", "column-rule-style", "column-rule-color"],
+      "why": "CSS Multicol 1 column-rule shorthand without CSS Gaps 1 lists"
+    },
+    "column-rule-width": {
+      "syntax": "<line-width>",
+      "initial": "medium",
+      "inherited": "no",
+      "animation": "by computed value type",
+      "why": "CSS Multicol 1 single column-rule-width"
+    },
+    "column-rule-style": {
+      "syntax": "<line-style>",
+      "initial": "none",
+      "inherited": "no",
+      "animation": "discrete",
+      "why": "CSS Multicol 1 single column-rule-style"
+    },
+    "column-rule-color": {
+      "syntax": "<color>",
+      "initial": "currentcolor",
+      "inherited": "no",
+      "animation": "by computed value type",
+      "why": "CSS Multicol 1 single column-rule-color"
+    },
+    "column-span": {
+      "syntax": "none | all",
+      "initial": "none",
+      "inherited": "no",
+      "why": "CSS Multicol 1 column-span"
     },
     "text-overflow": {
       "syntax": "[ clip | ellipsis | -helder-middle | <string> | fade | <fade()> ]{1,2}",
@@ -186,7 +232,6 @@
     "Backgrounds 4: not yet": ["background-repeat-x", "background-repeat-y", "background-tbd"],
     "margin-trim: not yet": ["margin-trim"],
     "margin-break: not yet": ["margin-break"],
-    "multi-column layout: not yet": ["column-width", "column-rule", "column-rule-color", "column-rule-style", "column-rule-width"],
     "gap decorations: not yet": ["column-rule-break", "column-rule-inset", "column-rule-inset-cap", "column-rule-inset-cap-end", "column-rule-inset-cap-start", "column-rule-inset-end", "column-rule-inset-junction", "column-rule-inset-junction-end", "column-rule-inset-junction-start", "column-rule-inset-start", "column-rule-visibility-items", "row-rule", "row-rule-break", "row-rule-color", "row-rule-inset", "row-rule-inset-cap", "row-rule-inset-cap-end", "row-rule-inset-cap-start", "row-rule-inset-end", "row-rule-inset-junction", "row-rule-inset-junction-end", "row-rule-inset-junction-start", "row-rule-inset-start", "row-rule-style", "row-rule-visibility-items", "row-rule-width", "rule", "rule-break", "rule-color", "rule-inset", "rule-inset-cap", "rule-inset-end", "rule-inset-junction", "rule-inset-start", "rule-overlap", "rule-style", "rule-visibility-items", "rule-width"],
     "reading order: not yet": ["reading-flow", "reading-order"],
     "flex-line-count: not yet": ["flex-line-count"],
@@ -317,12 +362,11 @@
     }
   },
   "functions": {
-    "supported": ["calc()", "inset()", "xywh()", "circle()", "ellipse()", "polygon()", "min()", "max()", "clamp()", "round()", "mod()", "rem()", "sin()", "cos()", "tan()", "asin()", "acos()", "atan()", "atan2()", "pow()", "sqrt()", "hypot()", "log()", "exp()", "abs()", "sign()", "rgb()", "rgba()", "hsl()", "hsla()", "hwb()", "lab()", "lch()", "oklab()", "oklch()", "color()", "linear-gradient()", "radial-gradient()", "conic-gradient()", "repeating-linear-gradient()", "repeating-radial-gradient()", "repeating-conic-gradient()", "image-set()", "url()", "src()", "var()", "env()", "attr()", "type()", "counter()", "counters()", "symbols()", "target-counter()", "target-counters()", "target-text()", "leader()", "string()", "running()", "element()", "content()", "blur()", "brightness()", "contrast()", "drop-shadow()", "grayscale()", "hue-rotate()", "invert()", "opacity()", "saturate()", "sepia()", "matrix()", "rotate()", "scale()", "scaleX()", "scaleY()", "skew()", "skewX()", "skewY()", "translate()", "translateX()", "translateY()", "matrix3d()", "translate3d()", "scale3d()", "rotateZ()", "cubic-bezier()", "steps()", "linear()", "minmax()", "repeat()", "fit-content()", "rect()", "palette-mix()", "color-mix()"],
+    "supported": ["calc()", "inset()", "xywh()", "circle()", "ellipse()", "polygon()", "min()", "max()", "clamp()", "round()", "mod()", "rem()", "sin()", "cos()", "tan()", "asin()", "acos()", "atan()", "atan2()", "pow()", "sqrt()", "hypot()", "log()", "exp()", "abs()", "sign()", "rgb()", "rgba()", "hsl()", "hsla()", "hwb()", "lab()", "lch()", "oklab()", "oklch()", "color()", "linear-gradient()", "radial-gradient()", "conic-gradient()", "repeating-linear-gradient()", "repeating-radial-gradient()", "repeating-conic-gradient()", "image-set()", "url()", "src()", "var()", "env()", "attr()", "type()", "counter()", "counters()", "symbols()", "target-counter()", "target-counters()", "target-text()", "leader()", "string()", "running()", "element()", "content()", "blur()", "brightness()", "contrast()", "drop-shadow()", "grayscale()", "hue-rotate()", "invert()", "opacity()", "saturate()", "sepia()", "matrix()", "rotate()", "scale()", "scaleX()", "scaleY()", "skew()", "skewX()", "skewY()", "translate()", "translateX()", "translateY()", "matrix3d()", "translate3d()", "scale3d()", "rotateZ()", "cubic-bezier()", "steps()", "linear()", "minmax()", "repeat()", "fit-content()", "rect()", "palette-mix()", "color-mix()", "anchor()", "anchor-size()"],
     "planned": {
       "3D transforms: not yet": ["rotateX()", "rotateY()", "rotate3d()", "scaleZ()", "translateZ()", "perspective()"],
       "Color 5 (light-dark(), contrast-color(), alpha() and the rest): not yet": ["light-dark()", "contrast-color()", "alpha()", "device-cmyk()", "hdr-color()", "ictcp()", "jzazbz()", "jzczhz()", "color-layers()", "color-interpolate()", "wcag2()", "dynamic-range-limit-mix()"],
       "Values 5 (if(), random(), sibling-index(), progress(), calc-size() and the rest): not yet": ["if()", "ident()", "inherit()", "first-valid()", "random()", "random-item()", "sibling-count()", "sibling-index()", "progress()", "calc-size()", "calc-mix()", "calc-interpolate()", "interpolate()", "transform-mix()", "transform-interpolate()", "cycle()", "change()", "param()", "media()", "supports()"],
-      "anchor positioning: not yet": ["anchor()", "anchor-size()"],
       "scroll- and pointer-driven animations and their triggers: after animations": ["scroll()", "view()", "click()", "dblclick()", "focusin()", "focusout()", "keypress()", "pointer()", "pointerdown()", "pointerenter()", "pointerleave()", "pointerup()", "input()"],
       "path() and shape(), motion paths: not yet": ["path()", "shape()", "ray()", "superellipse()"],
       "Images 4 and 5 (image(), cross-fade(), stripes()): not yet": ["image()", "cross-fade()", "stripes()"],

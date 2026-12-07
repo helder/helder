@@ -66,6 +66,22 @@ class BoxRare {
 	public var fontPalette(default, null):Array<CssTerm> = [Keyword("normal")];
 	// text-decoration-thickness: from-font
 	public var fromFont(default, null) = false;
+	// anchor positioning: anchor-name, position-anchor, and raw inset/size terms containing anchor()/anchor-size()
+	public var anchorNames(default, null):Null<Array<String>> = null;
+	public var positionAnchor(default, null):Null<String> = null;
+	public var anchorInsets(default, null):Null<Array<Null<Array<CssTerm>>>> = null;
+	public var anchorSizes(default, null):Null<Array<Null<Array<CssTerm>>>> = null;
+	// multi-column layout: column-count (0: auto), column-width (NaN: auto), column-span, column-rule-*
+	public var columnCount(default, null) = 0;
+	public var columnWidth(default, null) = Math.NaN;
+	public var columnSpanAll(default, null) = false;
+	public var columnRuleStyle(default, null) = "none";
+	public var columnRuleWidth(default, null) = 0.0;
+	public var columnRuleColor(default, null) = 0;
+	// compositing & backdrop-filter
+	public var mixBlendMode(default, null) = "normal";
+	public var isolation(default, null) = "auto";
+	public var backdropFilter(default, null):Null<Array<CssTerm>> = null;
 
 	public function new() {}
 

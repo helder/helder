@@ -666,6 +666,13 @@ class BoxStyle {
 	static inline var CUTS = 4096;
 	// (a clip-path or a mask)
 	static inline var SHAPED = 8192;
+	static inline var BLENDS = 16384;
+	static inline var BACKDROP = 32768;
+	static inline var MULTICOL = 65536;
+	static inline var ISOLATED = 131072;
+	static inline var ANCHORED = 262144;
+	static inline var SPAN_ALL = 524288;
+	static inline var USES_ANCHOR = 1048576;
 
 	inline function trait(bit:Int):Bool {
 		if (traits < 0) traits = readTraits();
@@ -759,6 +766,41 @@ class BoxStyle {
 
 	inline function get_transformed():Bool
 		return trait(MOVED);
+
+	public var blends(get, never):Bool;
+
+	inline function get_blends():Bool
+		return trait(BLENDS);
+
+	public var hasBackdrop(get, never):Bool;
+
+	inline function get_hasBackdrop():Bool
+		return trait(BACKDROP);
+
+	public var multicol(get, never):Bool;
+
+	inline function get_multicol():Bool
+		return trait(MULTICOL);
+
+	public var isolated(get, never):Bool;
+
+	inline function get_isolated():Bool
+		return trait(ISOLATED);
+
+	public var hasAnchorName(get, never):Bool;
+
+	inline function get_hasAnchorName():Bool
+		return trait(ANCHORED);
+
+	public var columnSpanAll(get, never):Bool;
+
+	inline function get_columnSpanAll():Bool
+		return trait(SPAN_ALL);
+
+	public var usesAnchor(get, never):Bool;
+
+	inline function get_usesAnchor():Bool
+		return trait(USES_ANCHOR);
 
 	// overflow other than visible on either axis (clips, and roots a formatting context)
 	public var clips(get, never):Bool;

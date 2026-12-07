@@ -107,6 +107,7 @@ class ComputedBoxStyle extends BoxStyle {
 			case "border-bottom-width": "border-bottom-style";
 			case "border-left-width": "border-left-style";
 			case "outline-width": "outline-style";
+			case "column-rule-width": "column-rule-style";
 			case _: return false;
 		}
 		var k = keyword(style);
@@ -522,11 +523,38 @@ class ComputedBoxStyle extends BoxStyle {
 			| (keyword("text-wrap-mode") != "nowrap" ? BoxStyle.WRAPS : 0)
 			| (x == "auto" || x == "scroll" || y == "auto" || y == "scroll" ? BoxStyle.SCROLLS : 0) | (x == "hidden" || y == "hidden" ? BoxStyle.HIDDEN_OVERFLOW : 0)
 			| (moved ? BoxStyle.MOVED : 0) | (!anonymous && keyword("content-visibility") == "hidden" ? BoxStyle.CONTENT_HIDDEN : 0);
+		var blend = !anonymous && keyword("mix-blend-mode") != "normal" && keyword("mix-blend-mode") != "";
+		var iso = !anonymous && keyword("isolation") == "isolate";
+		var bd = !anonymous && keyword("backdrop-filter") != "none" && terms("backdrop-filter").length > 0;
+		var mc = !anonymous && (keyword("column-count") != "auto" || keyword("column-width") != "auto");
+		var anc = !anonymous && keyword("anchor-name") != "none" && terms("anchor-name").length > 0;
+		var spanAll = !anonymous && keyword("column-span") == "all";
+		var usesAnc = !anonymous && hasAnchorFunc();
 		var stacks = positioned && rare.zIndex != null || opacity < 1 || keyword("transform") != "none" && terms("transform").length > 0
-			|| positionWord == "fixed" || containment.stacking || keyword("isolation") == "isolate";
+			|| positionWord == "fixed" || containment.stacking || iso || blend || bd;
 		// (Masking 1 §5, §7.1: a stacking context)
 		var shaped = !anonymous && (keyword("clip-path") != "none" || !imageless(terms("mask-image")));
-		return t | (stacks || shaped ? BoxStyle.STACKS : 0) | (shaped ? BoxStyle.SHAPED : 0);
+		return t | (stacks || shaped ? BoxStyle.STACKS : 0) | (shaped ? BoxStyle.SHAPED : 0)
+			| (blend ? BoxStyle.BLENDS : 0) | (bd ? BoxStyle.BACKDROP : 0)
+			| (mc ? BoxStyle.MULTICOL : 0) | (iso ? BoxStyle.ISOLATED : 0)
+			| (anc ? BoxStyle.ANCHORED : 0) | (spanAll ? BoxStyle.SPAN_ALL : 0)
+			| (usesAnc ? BoxStyle.USES_ANCHOR : 0);
+	}
+
+	function hasAnchorFunc():Bool {
+		for (p in ANCHOR_PROPS) if (containsAnchor(terms(p))) return true;
+		return false;
+	}
+
+	static final ANCHOR_PROPS = ["top", "right", "bottom", "left", "width", "height", "min-width", "min-height", "max-width", "max-height"];
+
+	static function containsAnchor(ts:Array<CssTerm>):Bool {
+		for (t in ts) switch t {
+			case Func("anchor" | "anchor-size", _): return true;
+			case Part(_, inner): if (containsAnchor(inner)) return true;
+			case _:
+		}
+		return false;
 	}
 
 	// (a list of images, none of them one)
@@ -636,6 +664,63 @@ class ComputedBoxStyle extends BoxStyle {
 			case [Keyword("from-font")]: true;
 			case _: false;
 		}
+		// anchor positioning
+		var an = terms("anchor-name");
+		if (an.length > 0 && !an[0].match(Keyword("none"))) {
+			var names:Array<String> = [];
+			for (t in an) switch t {
+				case Ident(n) | Keyword(n) if (n != "none"): names.push(n);
+				case _:
+			}
+			if (names.length > 0) r.anchorNames = names;
+		}
+		r.positionAnchor = switch terms("position-anchor") {
+			case [Ident(n)]: n;
+			case _: null;
+		}
+		var ai:Null<Array<Null<Array<CssTerm>>>> = null;
+		for (k in 0...4) {
+			var ts = terms(SIDES[k]);
+			if (containsAnchor(ts)) {
+				if (ai == null) ai = [null, null, null, null];
+				ai[k] = ts;
+			}
+		}
+		r.anchorInsets = ai;
+		var szProps = ["width", "height", "min-width", "min-height", "max-width", "max-height"];
+		var asz:Null<Array<Null<Array<CssTerm>>>> = null;
+		for (k in 0...6) {
+			var ts = terms(szProps[k]);
+			if (containsAnchor(ts)) {
+				if (asz == null) asz = [null, null, null, null, null, null];
+				asz[k] = ts;
+			}
+		}
+		r.anchorSizes = asz;
+		// multi-column
+		r.columnCount = switch terms("column-count") {
+			case [Number(v, _)] if (v >= 1): Std.int(v);
+			case _: 0;
+		}
+		r.columnWidth = switch terms("column-width") {
+			case [Keyword("auto")]: Math.NaN;
+			case _:
+				var w = px("column-width");
+				w >= 0 ? w : Math.NaN;
+		}
+		r.columnSpanAll = keyword("column-span") == "all";
+		r.columnRuleStyle = keyword("column-rule-style");
+		if (r.columnRuleStyle != "none" && r.columnRuleStyle != "hidden" && r.columnRuleStyle != "") {
+			r.columnRuleWidth = px("column-rule-width");
+			r.columnRuleColor = color("column-rule-color");
+		}
+		// compositing & backdrop-filter
+		var mbm = keyword("mix-blend-mode");
+		r.mixBlendMode = mbm == "" ? "normal" : mbm;
+		var iso = keyword("isolation");
+		r.isolation = iso == "" ? "auto" : iso;
+		var bdf = terms("backdrop-filter");
+		if (bdf.length > 0 && !bdf[0].match(Keyword("none"))) r.backdropFilter = bdf;
 		return r;
 	}
 

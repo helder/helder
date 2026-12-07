@@ -326,7 +326,11 @@ class BlockFlow implements FormattingContext {
 		var own = contain.has(Size) && box.absolute ? space.fragmentation : fr;
 		// (its top as the breaks' bottoms are, past the room kept at the end: what it takes is from there to them)
 		if (own != null) own.enter(box, (own == fr ? reserve : 0) + space.pageTop + bt + pt);
-		if (hasLines) {
+		if (box.style.multicol && fr == null && !done && !contain.has(Size)) {
+			y = MulticolFlow.layout(this, box, frag, space, w, heightSpec, bl + pl, bt + pt, positioned, fixed);
+			empty = y <= 0 && box.first == null;
+			atTop = false;
+		} else if (hasLines) {
 			var ls = st.childSpace(w);
 			ls.outsideMarkerOffset = space.outsideMarkerOffset;
 			ls.fragmentation = fr;
@@ -744,7 +748,7 @@ class BlockFlow implements FormattingContext {
 	static inline function inFlowBlock(b:Box):Bool
 		return b.blockLevel && !b.floating && !b.absolute;
 
-	static function hasInFlowBlock(box:Box):Bool {
+	@:allow(helder.engine.ui.flow) static function hasInFlowBlock(box:Box):Bool {
 		var c = box.first;
 		while (c != null) {
 			if (inFlowBlock(c)) return true;
@@ -754,7 +758,7 @@ class BlockFlow implements FormattingContext {
 	}
 
 	// (a container whose children are all floats or absolutely positioned: laid out as blocks)
-	static function onlyOutOfFlow(box:Box):Bool {
+	@:allow(helder.engine.ui.flow) static function onlyOutOfFlow(box:Box):Bool {
 		var c = box.first;
 		while (c != null) {
 			if (!c.floating && !c.absolute) return false;
@@ -908,7 +912,8 @@ class BlockFlow implements FormattingContext {
 				continue;
 			}
 			var fixedCount = fixed?.boxes.length ?? 0;
-			var f = positionedBox(b, space, sx, sy, w, h, containing.style.rtl, list.aligns[k], fixed);
+			var anchors = b.style.usesAnchor ? Anchors.collect(frags, owner, to.x + x, to.y + y) : null;
+			var f = positionedBox(b, space, sx, sy, w, h, containing.style.rtl, list.aligns[k], fixed, anchors);
 			if (d != null && space.pageTop + y + f.y + extent(frags, f.fragment, true) > fr.size + 0.01) {
 				if (fixed != null) fixed.truncate(fixedCount);
 				fr.defer(d);
@@ -965,7 +970,7 @@ class BlockFlow implements FormattingContext {
 
 	// (its border box's place in its containing block, given its static place there: CSS 2.1's equations)
 	public function positionedBox(b:Box, space:Space, sx:Float, sy:Float, cbw:Float, cbh:Float, rtl:Bool, ?align:Array<Float>,
-			?fixed:Positioned):{fragment:Int, x:Float, y:Float} {
+			?fixed:Positioned, ?anchors:Map<String, Anchors.AnchorRect>):{fragment:Int, x:Float, y:Float} {
 		var s = b.style.model();
 		var pl = res(s.padding[3], cbw), pr = res(s.padding[1], cbw), pt = res(s.padding[0], cbw), pb = res(s.padding[2], cbw);
 		var bpx = pl + pr + s.border[1] + s.border[3], bpy = pt + pb + s.border[0] + s.border[2];
@@ -975,6 +980,24 @@ class BlockFlow implements FormattingContext {
 		var replaced = b.kind == BlockReplaced || b.kind == InlineReplaced;
 		var w = replaced ? replacedSize(b, cbw, cbh, bpx, bpy).w : size(s.width, cbw, s.borderBox, bpx);
 		var minW = size(s.minWidth, cbw, s.borderBox, bpx), maxW = size(s.maxWidth, cbw, s.borderBox, bpx);
+		var anchorH = Math.NaN;
+		if (anchors != null && b.style.usesAnchor) {
+			var r = b.style.rare, defAnc = r.positionAnchor;
+			if (r.anchorInsets != null) {
+				if (r.anchorInsets[0] != null) top = Anchors.resolveInset(r.anchorInsets[0], 0, defAnc, anchors, cbw, cbh, rtl);
+				if (r.anchorInsets[1] != null) right = Anchors.resolveInset(r.anchorInsets[1], 1, defAnc, anchors, cbw, cbh, rtl);
+				if (r.anchorInsets[2] != null) bottom = Anchors.resolveInset(r.anchorInsets[2], 2, defAnc, anchors, cbw, cbh, rtl);
+				if (r.anchorInsets[3] != null) left = Anchors.resolveInset(r.anchorInsets[3], 3, defAnc, anchors, cbw, cbh, rtl);
+			}
+			if (r.anchorSizes != null) {
+				inline function adj(v:Float, bp:Float):Float
+					return Math.isNaN(v) ? Math.NaN : (s.borderBox ? Math.max(0, v - bp) : v);
+				if (r.anchorSizes[0] != null) w = adj(Anchors.resolveSize(r.anchorSizes[0], true, defAnc, anchors, cbw, cbh), bpx);
+				if (r.anchorSizes[1] != null) anchorH = adj(Anchors.resolveSize(r.anchorSizes[1], false, defAnc, anchors, cbw, cbh), bpy);
+				if (r.anchorSizes[2] != null) minW = adj(Anchors.resolveSize(r.anchorSizes[2], true, defAnc, anchors, cbw, cbh), bpx);
+				if (r.anchorSizes[4] != null) maxW = adj(Anchors.resolveSize(r.anchorSizes[4], true, defAnc, anchors, cbw, cbh), bpx);
+			}
+		}
 		var staticRtl = b.parent?.style.rtl ?? b.style.rtl;
 		var ratio = !replaced && !Math.isNaN(Ratio.of(b));
 		// (an aspect-ratio's auto width: its height's through it, the height set or what top and bottom leave,
@@ -1067,8 +1090,10 @@ class BlockFlow implements FormattingContext {
 		cs.left = 0;
 		cs.top = 0;
 		var selfY = jy != "" && !Math.isNaN(top) && !Math.isNaN(bottom) && !Math.isNaN(mt) && !Math.isNaN(mb);
-		var stretch = !replaced && !ratio && jy == "" && Math.isNaN(size(s.height, cbh, s.borderBox, bpy)) && !Math.isNaN(top) && !Math.isNaN(bottom);
-		if (stretch) {
+		var stretch = !replaced && !ratio && jy == "" && Math.isNaN(anchorH) && Math.isNaN(size(s.height, cbh, s.borderBox, bpy)) && !Math.isNaN(top) && !Math.isNaN(bottom);
+		if (!Math.isNaN(anchorH)) {
+			cs.fixedHeight = clampHeight(s, cbh, bpy, Math.max(0, anchorH)) + bpy;
+		} else if (stretch) {
 			var available = cbh - top - bottom - (Math.isNaN(mt) ? 0 : mt) - (Math.isNaN(mb) ? 0 : mb) - bpy;
 			cs.fixedHeight = clampHeight(s, cbh, bpy, Math.max(0, available)) + bpy;
 		}
@@ -1169,8 +1194,89 @@ class BlockFlow implements FormattingContext {
 		if (box.parent == null || box.kind != Block) return true;
 		var inner = box.parent.style.inner;
 		// (layout and paint containment: an independent formatting context, Contain 2 §3.2, §3.4)
-		return scrollContainer(s) && !viewportOverflow(box) || s.inner == BoxStyle.FLOW_ROOT || box.floating || box.absolute || s.containment.has(Layout)
+		return scrollContainer(s) && !viewportOverflow(box) || s.inner == BoxStyle.FLOW_ROOT || s.multicol || box.floating || box.absolute || s.containment.has(Layout)
 			|| s.containment.has(Paint) || box.parent.kind == Container && (inner == BoxStyle.FLEX || inner == BoxStyle.GRID);
+	}
+
+	// Lay out one column slice of a multi-column container `box` (children `[start, stop)` or its inline lines)
+	// into a fresh anonymous column fragment under `space.fragmentation`.
+	@:allow(helder.engine.ui.flow) function layoutMulticolSlice(box:Box, start:Null<Box>, stop:Null<Box>, isLines:Bool, space:Space,
+			colW:Float):{frag:Int, height:Float} {
+		var frags = space.fragments;
+		var fr = space.fragmentation;
+		var resume = fr != null ? fr.resume(box) : null;
+		var colFrag = frags.add(Fragments.BOX, new Box(Block, box.style.anonymousChild()), colW, 0);
+		var ex = Exclusions.take();
+		var positioned = space.positioned ?? Positioned.take();
+		var fixed = space.fixed ?? positioned;
+		var st = Block.take(this, space, frags, colFrag, colW, 0, 0, 0, 0, 0, 0, 0, 0, space.height, 0, ex, fr, positioned, fixed, false);
+		if (fr != null) fr.enter(box, 0);
+		var y = 0.0;
+		if (isLines) {
+			var ls = st.childSpace(colW);
+			ls.fragmentation = fr;
+			ls.pageTop = 0;
+			ls.reserve = 0;
+			st.lines(ls);
+			var r = lines.layout(box, colW, ls, colFrag, 0, 0, space.height);
+			if (r.lines > 0) {
+				y = r.height;
+				if (fr != null) fr.placed(y);
+			}
+		} else {
+			var c = resume != null && resume.child != null ? resume.child : start;
+			var truncate = resume != null && resume.child != null && !resume.forced && fr.resume(c) == null;
+			var pos = 0.0, neg = 0.0, atTop = true;
+			var prev:Null<Box> = null, last:Null<Box> = null;
+			while (c != null && c != stop) {
+				if (fr != null && fr.stopped) break;
+				if (c.floating) {
+					if (fr != null && fr.between(box, last, c, y)) break;
+					last = c;
+					st.float(c, y + (atTop ? 0 : pos + neg));
+					if (fr != null) fr.floated(st.floatBottom);
+					c = c.next;
+					continue;
+				}
+				if (c.absolute) {
+					st.absolute(c, box.style.rtl ? colW : 0, y + (atTop ? 0 : pos + neg));
+					c = c.next;
+					continue;
+				}
+				if (fr != null && fr.between(box, prev, c, prev == null && !atTop && !truncate && fr.resume(c) == null ? y + Math.max(pos, predict(c, colW).pos) + neg : y)) break;
+				prev = last = c;
+				var strut = truncate || fr != null && fr.resume(c) != null ? {pos: 0.0, neg: 0.0, side: null} : predict(c, colW);
+				var py = atTop ? 0.0 : y + Math.max(pos, strut.pos) + Math.min(neg, strut.neg);
+				var cs = st.childSpace(colW);
+				cs.fragmentation = fr;
+				cs.pageTop = py;
+				cs.reserve = 0;
+				var cf = child(c, cs);
+				var ch = frags.height(cf);
+				if (fr != null && fr.stopped) {
+					// If child broke partially and placed content, adopt it; otherwise stop.
+					if (ch > 0) {
+						frags.adopt(colFrag, cf, c.marginLeft, py);
+						y = Math.max(y, py + ch);
+					}
+					break;
+				}
+				frags.adopt(colFrag, cf, c.marginLeft, py);
+				var endY = py + ch;
+				if (endY > y) y = endY;
+				if (fr != null) fr.placed(y);
+				pos = c.bottomPositive;
+				neg = c.bottomNegative;
+				atTop = false;
+				truncate = false;
+				c = c.next;
+			}
+		}
+		if (!ex.empty && ex.lowest() > y) y = ex.lowest();
+		frags.resize(colFrag, colW, y);
+		st.give();
+		ex.give();
+		return {frag: colFrag, height: y};
 	}
 
 	// (the body whose overflow is the viewport's, the root's visible, neither contained, Overflow 3 §3.3: its own

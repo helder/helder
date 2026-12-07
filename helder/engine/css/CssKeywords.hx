@@ -130,6 +130,13 @@ enum abstract CssClear(Int) to Int {
 	var Other = -2;
 }
 
+// column-span
+enum abstract CssColumnSpan(Int) to Int {
+	var None = 0;
+	var All = 1;
+	var Other = -2;
+}
+
 // content-visibility
 enum abstract CssContentVisibility(Int) to Int {
 	var Visible = 0;
@@ -286,7 +293,7 @@ enum abstract CssLineBreak(Int) to Int {
 	var Other = -2;
 }
 
-// border-bottom-style, border-left-style, border-right-style, border-top-style
+// border-bottom-style, border-left-style, border-right-style, border-top-style, column-rule-style
 enum abstract CssLineStyle(Int) to Int {
 	var None = 0;
 	var Hidden = 1;

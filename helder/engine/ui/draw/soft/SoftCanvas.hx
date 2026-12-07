@@ -262,6 +262,139 @@ class SoftCanvas implements TextureCanvas implements GpuPlaceholder.Gpuless {
 
 	public function popMask() {}
 
+	final blendPushed:Array<Int> = [];
+
+	@:hxmc.unsafe(gc) public function pushBlend(mode:Int, a:Float, x:Float, y:Float, w:Float, h:Float) {
+		if (!groups) {
+			blendPushed.push(0);
+			pushOpacity(a);
+			return;
+		}
+		var s = scale;
+		var x0 = (x + tx) * s, y0 = (y + ty) * s, x1 = (x + w + tx) * s, y1 = (y + h + ty) * s;
+		if (!flat) {
+			var k = mk, ra = ma / k, rb = mb / k, rc = mc / k, rd = md / k;
+			x0 *= k;
+			y0 *= k;
+			x1 *= k;
+			y1 *= k;
+			var ax = ra * x0 + rc * y0, bx = ra * x1 + rc * y0, cx = ra * x0 + rc * y1, dx = ra * x1 + rc * y1;
+			var ay = rb * x0 + rd * y0, by = rb * x1 + rd * y0, cy = rb * x0 + rd * y1, dy = rb * x1 + rd * y1;
+			x0 = Math.min(Math.min(ax, bx), Math.min(cx, dx)) + me;
+			x1 = Math.max(Math.max(ax, bx), Math.max(cx, dx)) + me;
+			y0 = Math.min(Math.min(ay, by), Math.min(cy, dy)) + mf;
+			y1 = Math.max(Math.max(ay, by), Math.max(cy, dy)) + mf;
+		}
+		var q = quads, ox = q.ox, oy = q.oy;
+		var gx0 = Math.floor(Math.max(Math.max(x0, clipX0), ox)), gy0 = Math.floor(Math.max(Math.max(y0, clipY0), oy));
+		var gx1 = Math.ceil(Math.min(Math.min(x1, clipX1), ox + q.tw)), gy1 = Math.ceil(Math.min(Math.min(y1, clipY1), oy + q.th));
+		var gw = gx1 - gx0, gh = gy1 - gy0;
+		if (gw <= 0 || gh <= 0) {
+			blendPushed.push(0);
+			pushOpacity(a);
+			return;
+		}
+		if (mode >= 0) paint();
+		var k = open.length;
+		while (k >= pool.length) pool.push(new SoftGroup());
+		var g = pool[k];
+		g.open(q.scratch(gw * gh * 4), gw, gh);
+		g.x = Std.int(gx0);
+		g.y = Std.int(gy0);
+		g.alpha = alpha * a;
+		g.blendMode = mode;
+		g.outer = q.target;
+		g.outerW = q.tw;
+		g.outerH = q.th;
+		g.outerX = ox;
+		g.outerY = oy;
+		g.outerDrawn = [q.drawnX0, q.drawnY0, q.drawnX1, q.drawnY1];
+		q.drawnX0 = q.drawnY0 = 0x3FFFFFFF;
+		q.drawnX1 = q.drawnY1 = -0x3FFFFFFF;
+		open.push(g);
+		alphas.push(alpha);
+		blendPushed.push(1);
+		pushed.push(1);
+		q.target = g.buffer;
+		q.tw = gw;
+		q.th = gh;
+		q.ox = gx0;
+		q.oy = gy0;
+		g.clear = q.fill(g.x, g.y, g.x + gw, g.y + gh, 0);
+		alpha = 1;
+	}
+
+	@:hxmc.unsafe(gc) public function popBlend() {
+		if (blendPushed.pop() == 0) {
+			popOpacity();
+			return;
+		}
+		var top = open[open.length - 1];
+		if (top.blendMode < 0) {
+			popOpacity();
+			return;
+		}
+		paint();
+		alpha = alphas.pop();
+		pushed.pop();
+		var g = open.pop(), q = quads;
+		g.drawn(q.drawnX0 - g.x, q.drawnY0 - g.y, q.drawnX1 - g.x, q.drawnY1 - g.y);
+		var blender = BackdropFilterPass.blenderOf(g.blendMode);
+		if (blender != null && g.dx1 > g.dx0 && g.dy1 > g.dy0) {
+			var sp = new helder.engine.canvas.Blend.Pixel();
+			var dp = new helder.engine.canvas.Blend.Pixel();
+			var ga = g.alpha;
+			var buf = Bytes.alloc(g.width * g.height * 4);
+			hxmc.unsafe.BytesPtr.copyIn(buf, 0, g.buffer, g.width * g.height * 4);
+			var rowBytes = (g.dx1 - g.dx0) * 4;
+			var dstRow = Bytes.alloc(rowBytes);
+			for (ly in g.dy0...g.dy1) {
+				var oy = g.y + ly - g.outerY;
+				if (oy < 0 || oy >= g.outerH) continue;
+				var ox0 = g.x + g.dx0 - g.outerX;
+				var rowPtr = g.outer.add((oy * g.outerW + ox0) * 4);
+				hxmc.unsafe.BytesPtr.copyIn(dstRow, 0, rowPtr, rowBytes);
+				for (lx in g.dx0...g.dx1) {
+					var so = (ly * g.width + lx) * 4;
+					var doff = (lx - g.dx0) * 4;
+					var sa = buf.get(so + 3);
+					if (sa == 0) continue;
+					var k = ga / 255.0;
+					sp.r = buf.get(so) * k;
+					sp.g = buf.get(so + 1) * k;
+					sp.b = buf.get(so + 2) * k;
+					sp.a = sa * k;
+					dp.r = dstRow.get(doff) / 255.0;
+					dp.g = dstRow.get(doff + 1) / 255.0;
+					dp.b = dstRow.get(doff + 2) / 255.0;
+					dp.a = dstRow.get(doff + 3) / 255.0;
+					blender.blend(sp, dp);
+					inline function toByte(v:Float):Int {
+						var b = Std.int(v * 255.0 + 0.5);
+						return b < 0 ? 0 : b > 255 ? 255 : b;
+					}
+					dstRow.set(doff, toByte(dp.r));
+					dstRow.set(doff + 1, toByte(dp.g));
+					dstRow.set(doff + 2, toByte(dp.b));
+					dstRow.set(doff + 3, toByte(dp.a));
+				}
+				hxmc.unsafe.LibC.memcpy(rowPtr, hxmc.unsafe.BytesPtr.of(dstRow, 0, rowBytes), (rowBytes : hxmc.I64));
+			}
+		}
+		q.target = g.outer;
+		q.tw = g.outerW;
+		q.th = g.outerH;
+		q.ox = g.outerX;
+		q.oy = g.outerY;
+		var d = g.outerDrawn;
+		q.drawnX0 = d[0];
+		q.drawnY0 = d[1];
+		q.drawnX1 = d[2];
+		q.drawnY1 = d[3];
+		g.outer = hxmc.unsafe.Ptr.nil();
+		g.blendMode = -1;
+	}
+
 	#if helder.soft
 	// (-D helder.soft: the nodes drawn on a GPU draw on the CPU's, GpuHost)
 	var softGpu:Null<SoftGpu> = null;
@@ -1084,6 +1217,7 @@ private class SoftGroup {
 	public var width = 0;
 	public var height = 0;
 	public var alpha = 1.0;
+	public var blendMode = -1;
 	public var outer = hxmc.unsafe.Ptr.nil();
 	public var outerW = 0;
 	public var outerH = 0;

@@ -82,7 +82,7 @@ class CssComputed {
 					case _: out;
 				}
 			case "font-width" | "font-stretch": [for (t in out) width(t)];
-			case "border-top-width" | "border-right-width" | "border-bottom-width" | "border-left-width" | "border-width" | "outline-width":
+			case "border-top-width" | "border-right-width" | "border-bottom-width" | "border-left-width" | "border-width" | "outline-width" | "column-rule-width":
 				[for (t in out) line(t)];
 			case "opacity":
 				[for (t in out) switch t {

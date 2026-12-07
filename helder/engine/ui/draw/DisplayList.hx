@@ -361,6 +361,16 @@ class DisplayList implements TextureCanvas {
 	public function popMask()
 		op(POP_MASK);
 
+	public function pushBlend(mode:Int, alpha:Float, x:Float, y:Float, w:Float, h:Float) {
+		op(PUSH_BLEND);
+		int(mode);
+		float(alpha);
+		box(x, y, w, h);
+	}
+
+	public function popBlend()
+		op(POP_BLEND);
+
 	public function pushTransform(a:Float, b:Float, c:Float, d:Float, e:Float, f:Float) {
 		op(PUSH_TRANSFORM);
 		float(a);
@@ -651,6 +661,13 @@ class DisplayList implements TextureCanvas {
 				case POP_MASK:
 					if (g != null) g.popMask();
 					i += 1;
+				case PUSH_BLEND:
+					if (g != null) g.pushBlend(n[i + 1], v[f], v[f + 1], v[f + 2], v[f + 3], v[f + 4]);
+					i += 2;
+					f += 5;
+				case POP_BLEND:
+					if (g != null) g.popBlend();
+					i += 1;
 				case _:
 					throw "Bad display list";
 			}
@@ -880,7 +897,7 @@ class DisplayList implements TextureCanvas {
 					y0 = Math.min(y0, v[f + 1] + ty - g);
 					x1 = Math.max(x1, v[f] + v[f + 2] + tx + g);
 					y1 = Math.max(y1, v[f + 1] + v[f + 3] + ty + g);
-				case PUSH_CLIP | POP_CLIP | PUSH_OPACITY | POP_OPACITY | PUSH_GROUP | PUSH_MASK | POP_MASK:
+				case PUSH_CLIP | POP_CLIP | PUSH_OPACITY | POP_OPACITY | PUSH_GROUP | PUSH_MASK | POP_MASK | PUSH_BLEND | POP_BLEND:
 				case _:
 					return false;
 			}
@@ -1031,7 +1048,7 @@ class DisplayList implements TextureCanvas {
 			case TEXT | TEXT_SHADOW: 5;
 			case SHADOW | PATH | GPU_TEXTURE: 4;
 			case INSET_SHADOW | IMAGE | LAYER: 3;
-			case PUSH_CLIP | BARS | FLIGHT | PASS | SLOT | PUSH_MASK: 2;
+			case PUSH_CLIP | BARS | FLIGHT | PASS | SLOT | PUSH_MASK | PUSH_BLEND: 2;
 			case _: 1;
 		}
 
@@ -1040,7 +1057,7 @@ class DisplayList implements TextureCanvas {
 			case NODE: 8;
 			case INSET_SHADOW | IMAGE: 9;
 			case RECT | SHADOW | PUSH_TRANSFORM | CULL_SET: 6;
-			case PUSH_CLIP | PUSH_GROUP | GPU_TEXTURE: 5;
+			case PUSH_CLIP | PUSH_GROUP | GPU_TEXTURE | PUSH_BLEND: 5;
 			case TEXT_SHADOW | CULL_CLIP | SLOT | PUSH_MASK: 4;
 			case TEXT: 3;
 			case TRANSLATE | CULL_SHIFT | SHIFT_POINT | BARS: 2;
@@ -1164,4 +1181,6 @@ private enum abstract Op(Int) from Int to Int {
 	var SLOT = 29;
 	var PUSH_MASK = 30;
 	var POP_MASK = 31;
+	var PUSH_BLEND = 32;
+	var POP_BLEND = 33;
 }

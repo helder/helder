@@ -22,6 +22,68 @@ class GridTemplate {
 
 	public static final NONE = new GridTemplate();
 
+	public static function isSubgrid(st:BoxStyle, columns:Bool):Bool {
+		var terms = columns ? st.rare.gridTemplateColumns : st.rare.gridTemplateRows;
+		return terms.length > 0 && terms[0].match(Keyword("subgrid"));
+	}
+
+	// Subgrid line names (Grid 2 §2.1): parent line names merged with any <line-name-list> after `subgrid`.
+	public static function subgridNames(st:BoxStyle, columns:Bool, trackCount:Int, ?parentNames:Array<Array<String>>):Array<Array<String>> {
+		var out = [for (i in 0...trackCount + 1) parentNames != null && i < parentNames.length ? parentNames[i].copy() : []];
+		var terms = columns ? st.rare.gridTemplateColumns : st.rare.gridTemplateRows;
+		if (terms.length <= 1 || !terms[0].match(Keyword("subgrid"))) return out;
+		var own:Array<Array<String>> = [];
+		function addBrackets(ts:Array<CssTerm>) {
+			for (t in ts) switch t {
+				case Brackets(_, idents):
+					var line:Array<String> = [];
+					for (id in idents) switch id {
+						case Ident(n): line.push(n);
+						case _:
+					}
+					own.push(line);
+				case _:
+			}
+		}
+		var before:Array<Array<String>> = [], after:Array<Array<String>> = [], autoUnit:Null<Array<Array<String>>> = null;
+		for (k in 1...terms.length) switch terms[k] {
+			case Func("repeat", args):
+				var at = 0;
+				while (at < args.length && !args[at].match(Delim(","))) at++;
+				var inner = args.slice(at + 1);
+				var prev = own;
+				own = [];
+				addBrackets(inner);
+				var unit = own;
+				own = prev;
+				switch args[0] {
+					case Number(n, _):
+						var target = autoUnit == null ? before : after;
+						for (_ in 0...Std.int(Math.min(n, trackCount + 1))) for (u in unit) target.push(u);
+					case Keyword("auto-fill"):
+						autoUnit = unit;
+					case _:
+				}
+			case t:
+				var prev = own;
+				own = [];
+				addBrackets([t]);
+				var target = autoUnit == null ? before : after;
+				for (u in own) target.push(u);
+				own = prev;
+		}
+		var merged:Array<Array<String>> = [];
+		for (u in before) merged.push(u);
+		if (autoUnit != null && autoUnit.length > 0) {
+			var rem = (trackCount + 1) - before.length - after.length;
+			var reps = rem > 0 ? Std.int(Math.floor(rem / autoUnit.length)) : 0;
+			for (_ in 0...reps) for (u in autoUnit) merged.push(u);
+		}
+		for (u in after) merged.push(u);
+		for (i in 0...Std.int(Math.min(out.length, merged.length))) for (n in merged[i]) out[i].push(n);
+		return out;
+	}
+
 	// room: the content box's size on the axis or its max (NaN: none), least: its min
 	public static function parse(st:BoxStyle, p:String, room:Float, least:Float, gap:Float):GridTemplate {
 		var r = st.rare;

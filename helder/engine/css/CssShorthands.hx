@@ -456,6 +456,8 @@ class CssShorthands {
 			case "text-emphasis": omitting(["text-emphasis-style", "text-emphasis-color"], "text-emphasis-style");
 			case "text-decoration": omitting(["text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color"], "text-decoration-line");
 			case "outline": omitting(["outline-width", "outline-style", "outline-color"], "outline-style");
+			case "column-rule": omitting(["column-rule-width", "column-rule-style", "column-rule-color"], "column-rule-style");
+			case "columns": omitting(["column-width", "column-count"], "column-width");
 			case "list-style":
 				var image = v("list-style-image"), type = v("list-style-type");
 				// (a type named as a position keeps the position, so the text reads back the same)

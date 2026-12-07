@@ -33,6 +33,12 @@ class PassCanvas implements TextureCanvas {
 	public function popMask()
 		if (g != null) g.popMask();
 
+	public function pushBlend(mode:Int, alpha:Float, x:Float, y:Float, w:Float, h:Float)
+		if (g != null) g.pushBlend(mode, alpha, x, y, w, h);
+
+	public function popBlend()
+		if (g != null) g.popBlend();
+
 	public function translate(dx:Float, dy:Float)
 		c.translate(dx, dy);
 

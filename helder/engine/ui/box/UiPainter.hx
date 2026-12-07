@@ -81,6 +81,7 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 	static inline var GROUP = 1;
 	static inline var TRANSFORM = 2;
 	static inline var MASK = 3;
+	static inline var BLEND = 4;
 
 	public function new(canvas:helder.engine.ui.Canvas, width:Int, height:Int) {
 		this.canvas = canvas;
@@ -304,6 +305,34 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 		pushed.push(GROUP);
 	}
 
+	public function saveBlendLayer(mode:Int, alpha:Float, x0:Float, y0:Float, x1:Float, y1:Float) {
+		save();
+		if (Std.isOfType(canvas, helder.engine.ui.draw.TextureCanvas)) {
+			if (x1 <= x0 || y1 <= y0) {
+				x0 = view[0];
+				y0 = view[1];
+				x1 = view[2];
+				y1 = view[3];
+			} else {
+				x0 -= 2;
+				y0 -= 2;
+				x1 += 2;
+				y1 += 2;
+				if (m.isIdentity()) {
+					x0 = Math.max(x0, view[0]);
+					y0 = Math.max(y0, view[1]);
+					x1 = Math.min(x1, view[2]);
+					y1 = Math.min(y1, view[3]);
+				}
+			}
+			(cast canvas : helder.engine.ui.draw.TextureCanvas).pushBlend(mode, alpha, x0, y0, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
+			pushed.push(BLEND);
+		} else if (alpha < 1) {
+			canvas.pushGroup(alpha, view[0], view[1], view[2] - view[0], view[3] - view[1]);
+			pushed.push(GROUP);
+		}
+	}
+
 	public function restore() {
 		if (marks.length == 0) return;
 		var to = marks.pop();
@@ -311,6 +340,7 @@ class UiPainter implements Painter implements GlyphText implements RunText imple
 			case CLIP: canvas.popClip();
 			case GROUP: canvas.popOpacity();
 			case MASK: (cast canvas : helder.engine.ui.draw.TextureCanvas).popMask();
+			case BLEND: (cast canvas : helder.engine.ui.draw.TextureCanvas).popBlend();
 			case _: canvas.popTransform();
 		}
 		var n = saved.length - 6;

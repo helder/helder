@@ -118,8 +118,11 @@ class Renderer implements TextureCanvas {
 	static inline var SPARE_GROUP = 16;
 	final pushed:Array<Int> = [];
 	final maskPushed:Array<Int> = [];
+	final blendPushed:Array<Int> = [];
 	var groupPipeline:Null<Pipeline> = null;
 	var maskPipeline:Null<Pipeline> = null;
+	var blendPipeline:Null<Pipeline> = null;
+	var blendTri:Null<Buffer> = null;
 	var clearPipeline:Null<Pipeline> = null;
 	// (where the quads' target pixels start in the target drawn into: a group's origin)
 	var ox = 0.0;
@@ -295,6 +298,7 @@ class Renderer implements TextureCanvas {
 		recycle();
 		pushed.resize(0);
 		maskPushed.resize(0);
+		blendPushed.resize(0);
 		ox = oy = 0;
 		tx = ty = 0;
 		alpha = 1;
@@ -1760,6 +1764,236 @@ class Renderer implements TextureCanvas {
 		popGroup();
 	}
 
+	// what is drawn until popBlend into an offscreen group, composited over the
+	// captured backdrop via BlendCompositeShader (mode: -1 isolate, 0..15 CSS mix-blend-mode)
+	public function pushBlend(mode:Int, a:Float, x:Float, y:Float, w:Float, h:Float) {
+		if (!groups) {
+			blendPushed.push(0);
+			pushOpacity(a);
+			return;
+		}
+		var s = scale;
+		var x0 = (x + tx) * s, y0 = (y + ty) * s, x1 = (x + w + tx) * s, y1 = (y + h + ty) * s;
+		if (!flat) {
+			var k = mk, ra = ma / k, rb = mb / k, rc = mc / k, rd = md / k;
+			x0 *= k;
+			y0 *= k;
+			x1 *= k;
+			y1 *= k;
+			var ax = ra * x0 + rc * y0, bx = ra * x1 + rc * y0, cx = ra * x0 + rc * y1, dx = ra * x1 + rc * y1;
+			var ay = rb * x0 + rd * y0, by = rb * x1 + rd * y0, cy = rb * x0 + rd * y1, dy = rb * x1 + rd * y1;
+			x0 = Math.min(Math.min(ax, bx), Math.min(cx, dx)) + me;
+			x1 = Math.max(Math.max(ax, bx), Math.max(cx, dx)) + me;
+			y0 = Math.min(Math.min(ay, by), Math.min(cy, dy)) + mf;
+			y1 = Math.max(Math.max(ay, by), Math.max(cy, dy)) + mf;
+		}
+		var gx0 = Math.floor(Math.max(Math.max(x0, clipX0), ox)), gy0 = Math.floor(Math.max(Math.max(y0, clipY0), oy));
+		var gx1 = Math.ceil(Math.min(Math.min(x1, clipX1), ox + targetW)), gy1 = Math.ceil(Math.min(Math.min(y1, clipY1), oy + targetH));
+		var gw = gx1 - gx0, gh = gy1 - gy0;
+		if (gw <= 0 || gh <= 0 || gw > device.maxTextureSize || gh > device.maxTextureSize) {
+			blendPushed.push(0);
+			pushOpacity(a);
+			return;
+		}
+		var bd:Null<Backdrop> = null;
+		if (mode >= 0) {
+			bd = new Backdrop();
+			capturePixels(bd, gx0, gy0, Std.int(gw), Std.int(gh));
+		}
+		var g = spareGroups.pop() ?? new Group();
+		g.clear(Std.int(gw), Std.int(gh));
+		g.x = gx0;
+		g.y = gy0;
+		g.alpha = alpha * a;
+		g.blendMode = mode;
+		g.blendBackdrop = bd;
+		g.outer = batch;
+		g.outerTextures = runTextures;
+		g.outerRun = run;
+		g.outerX = ox;
+		g.outerY = oy;
+		g.outerW = targetW;
+		g.outerH = targetH;
+		openGroups.push(g);
+		alphas.push(alpha);
+		blendPushed.push(1);
+		batch = g.batch;
+		runTextures = g.textures;
+		run = 0;
+		ox = gx0;
+		oy = gy0;
+		targetW = gw;
+		targetH = gh;
+		alpha = 1;
+	}
+
+	function capturePixels(b:Backdrop, gx0:Float, gy0:Float, gw:Int, gh:Int) {
+		backdrops++;
+		if (keptAt == frames) {
+			wholeNext = true;
+			again = true;
+		}
+		b.scale = scale;
+		b.fx = gx0;
+		b.fy = gy0;
+		var g:Null<Group> = b.held;
+		if (g == null) b.held = g = new Group();
+		g.open(device, gw, gh);
+		b.texture = g.texture;
+		b.px = Std.int(gx0);
+		b.py = Std.int(gy0);
+		b.pw = gw;
+		b.ph = gh;
+		b.tw = g.textureWidth;
+		b.th = g.textureHeight;
+		var src = batch.bytes, dst = g.batch, n = batch.count, lx0 = gx0 - ox, ly0 = gy0 - oy, lx1 = gx0 + gw - ox, ly1 = gy0 + gh - oy;
+		var tw = g.textureWidth, th = g.textureHeight, r = 0, runs = batch.runs, last:Null<Texture> = null, key = -1;
+		for (i in 0...n) {
+			while (r < batch.draws() - 1 && i >= runs[r * 3 + 1] + runs[r * 3 + 2]) r++;
+			var o = i * STRIDE;
+			var ax = src.getFloat(o + 8), ay = src.getFloat(o + 12), bx = src.getFloat(o + 24), by = src.getFloat(o + 28), cx = src.getFloat(o + 40),
+				cy = src.getFloat(o + 44);
+			var dx = bx + cx - ax, dy = by + cy - ay;
+			var qx0 = Math.min(Math.min(ax, bx), Math.min(cx, dx)), qx1 = Math.max(Math.max(ax, bx), Math.max(cx, dx));
+			var qy0 = Math.min(Math.min(ay, by), Math.min(cy, dy)), qy1 = Math.max(Math.max(ay, by), Math.max(cy, dy));
+			if (qx1 <= lx0 || qx0 >= lx1 || qy1 <= ly0 || qy0 >= ly1) continue;
+			var t = runTextures[runs[r * 3]];
+			if (key < 0 || t != last) {
+				if (key >= 0 || g.textures[0] != null) g.textures.push(t) else g.textures[0] = t;
+				key = g.textures.length - 1;
+				last = t;
+			}
+			var at = dst.add(key), out = dst.bytes;
+			out.blit(at, src, o, STRIDE);
+			move(out, at, lx0, ly0, tw, th);
+		}
+		var bg = batch == quads || batch == kept.batch ? background : Color.TRANSPARENT;
+		ClearValue.set(g.pass.colors[0], bg.r / 255, bg.g / 255, bg.b / 255, bg.a / 255);
+		if (groupPipeline == null) {
+			var d = UiShader.pipeline({blend: Premultiplied});
+			d.layout = layout();
+			d.colorFormat = RGBA8;
+			groupPipeline = device.createPipeline(d);
+		}
+		uploadAtlas();
+		for (c in closedGroups) before.push(enc -> render(enc, c, c.pass));
+		closedGroups.resize(0);
+		before.push(enc -> render(enc, g, g.pass));
+	}
+
+	public function popBlend() {
+		if (blendPushed.pop() == 0) {
+			popOpacity();
+			return;
+		}
+		alpha = alphas.pop();
+		var top = openGroups[openGroups.length - 1];
+		if (top.blendMode < 0) {
+			popGroup();
+			return;
+		}
+		var g = openGroups.pop();
+		batch = g.outer;
+		runTextures = g.outerTextures;
+		run = g.outerRun;
+		ox = g.outerX;
+		oy = g.outerY;
+		targetW = g.outerW;
+		targetH = g.outerH;
+		g.outer = null;
+		g.outerTextures = null;
+		var bd = g.blendBackdrop;
+		if (g.batch.count == 0 || g.alpha < 0.5 / 255 || bd == null || bd.texture == null) {
+			drop(g);
+			return;
+		}
+		var gw = g.width, gh = g.height;
+		if (g.texture == null || g.textureWidth < gw || g.textureHeight < gh) {
+			g.free(device);
+			g.target(device, Group.room(gw, device.maxTextureSize), Group.room(gh, device.maxTextureSize));
+		}
+		if (g.blendOut == null || g.blendOutW != gw || g.blendOutH != gh) {
+			if (g.blendOut != null) device.destroyTexture(g.blendOut);
+			g.blendOut = device.createTexture({width: gw, height: gh, format: RGBA8, renderTarget: true});
+			g.blendOutW = gw;
+			g.blendOutH = gh;
+		}
+		var tw = g.textureWidth, th = g.textureHeight;
+		var d = g.batch.bytes;
+		for (i in 0...g.batch.count) move(d, i * STRIDE, 0, 0, tw, th);
+		if (blendPipeline == null) {
+			var vb = device.createBuffer({size: 24, usage: Vertex});
+			var data = Bytes.alloc(24);
+			data.setFloat(0, -1);
+			data.setFloat(4, -1);
+			data.setFloat(8, 3);
+			data.setFloat(12, -1);
+			data.setFloat(16, -1);
+			data.setFloat(20, 3);
+			device.writeBuffer(vb, 0, data);
+			blendTri = vb;
+			var pd = BackdropFilterShader.BlendCompositeShader.pipeline({blend: Opaque});
+			pd.layout = [{stride: 8, attributes: [{location: 0, format: Float2, offset: 0}]}];
+			pd.colorFormat = RGBA8;
+			blendPipeline = device.createPipeline(pd);
+		}
+		if (groupPipeline == null) {
+			var pd = UiShader.pipeline({blend: Premultiplied});
+			pd.layout = layout();
+			pd.colorFormat = RGBA8;
+			groupPipeline = device.createPipeline(pd);
+		}
+		uploadAtlas();
+		for (c in closedGroups) before.push(enc -> render(enc, c, c.pass));
+		closedGroups.resize(0);
+		var ub = Bytes.alloc(48);
+		ub.setFloat(0, 0);
+		ub.setFloat(4, 0);
+		ub.setFloat(8, gw / tw);
+		ub.setFloat(12, gh / th);
+		ub.setFloat(16, 0);
+		ub.setFloat(20, 0);
+		ub.setFloat(24, bd.pw / bd.tw);
+		ub.setFloat(28, bd.ph / bd.th);
+		ub.setFloat(32, g.blendMode);
+		ub.setFloat(36, g.alpha);
+		ub.setFloat(40, 0);
+		ub.setFloat(44, 0);
+		var outTex = g.blendOut, srcTex = g.texture, dstTex = bd.texture, bp = blendPipeline, tri = blendTri, samp = linear;
+		before.push(enc -> {
+			render(enc, g, g.pass);
+			enc.beginPass({colors: [{texture: outTex, load: Clear, clear: new Vec4(0, 0, 0, 0)}]});
+			enc.setPipeline(bp);
+			enc.setVertexBuffer(0, tri);
+			enc.setUniforms(BackdropFilterShader.BlendCompositeShader.params.blend.block.binding, ub);
+			enc.setTexture(BackdropFilterShader.BlendCompositeShader.params.src.binding, srcTex, samp);
+			enc.setTexture(BackdropFilterShader.BlendCompositeShader.params.dst.binding, dstTex, samp);
+			enc.draw(3);
+			enc.endPass();
+		});
+		gpu.set(g.id, outTex);
+		var sa = ma, sb = mb, sc = mc, sd = md, se = me, sf = mf, sk = mk, sflat = flat, salign = aligned, a = alpha;
+		ma = md = mk = 1;
+		mb = mc = me = mf = 0;
+		flat = aligned = true;
+		alpha = 1;
+		qr0 = qr1 = qr2 = qr3 = qw0 = qw1 = qw2 = qw3 = 0;
+		quad(g.x, g.y, g.x + gw, g.y + gh, 0, 0, 1, 1, Color.WHITE, 0, 2, 0, 0, g.id);
+		ma = sa;
+		mb = sb;
+		mc = sc;
+		md = sd;
+		me = se;
+		mf = sf;
+		mk = sk;
+		flat = sflat;
+		aligned = salign;
+		alpha = a;
+		g.frame = frames;
+		g.ready = false;
+		spareGroups.push(g);
+	}
+
 	function popGroup() {
 		var g = openGroups.pop();
 		batch = g.outer;
@@ -1805,7 +2039,7 @@ class Renderer implements TextureCanvas {
 	function closeGroup(g:Group):Null<Group> {
 		var b = g.batch, n = b.count;
 		if (n == 0 || g.alpha < 0.5 / 255) return drop(g);
-		if (n == 1 && !g.masked) {
+		if (n == 1 && !g.masked && g.blendMode < 0) {
 			inPlace(g);
 			return drop(g);
 		}
@@ -2627,6 +2861,11 @@ private class Group {
 	public var generation = 0;
 	public var live = false;
 	public var masked = false;
+	public var blendMode = -1;
+	public var blendBackdrop:Null<Backdrop> = null;
+	public var blendOut:Null<Texture> = null;
+	public var blendOutW = 0;
+	public var blendOutH = 0;
 	public var maskBatch:Null<QuadBatch> = null;
 	public var maskTextures:Null<Array<Null<Texture>>> = null;
 	public var outer:Null<QuadBatch> = null;
@@ -2657,6 +2896,8 @@ private class Group {
 		height = h;
 		live = false;
 		masked = false;
+		blendMode = -1;
+		blendBackdrop = null;
 		batch.clear();
 		textures.resize(0);
 		textures.push(null);

@@ -518,7 +518,39 @@ class BoxPainter {
 					p.save();
 				case PaintOrder.LAYER:
 					var m = order.matrices[s];
-					if (order.alphas[s] < 1) {
+					var lf = order.layerFragment[s];
+					var lb = lf >= 0 ? f.box(lf) : null;
+					var blendMode = lb != null && lb.style.blends ? helder.engine.ui.draw.BackdropFilterPass.blendCodeOf(lb.style.rare.mixBlendMode) : -1;
+					var isolated = lb != null && lb.style.isolated;
+					if (blendMode >= 0 || isolated) {
+						if (Std.isOfType(p, UiPainter)) {
+							var x0 = 0.0, y0 = 0.0, x1 = 0.0, y1 = 0.0;
+							if (order.liftedBounds(s, layerBox)) {
+								x0 = layerBox[0];
+								y0 = layerBox[1];
+								x1 = layerBox[2];
+								y1 = layerBox[3];
+								if (m != null) {
+									var bx0 = Math.POSITIVE_INFINITY, by0 = bx0, bx1 = Math.NEGATIVE_INFINITY, by1 = bx1;
+									for (c in 0...4) {
+										var cx = c & 1 == 0 ? x0 : x1, cy = c < 2 ? y0 : y1;
+										var px = m.a * cx + m.c * cy + m.e, py = m.b * cx + m.d * cy + m.f;
+										if (px < bx0) bx0 = px;
+										if (py < by0) by0 = py;
+										if (px > bx1) bx1 = px;
+										if (py > by1) by1 = py;
+									}
+									x0 = bx0;
+									y0 = by0;
+									x1 = bx1;
+									y1 = by1;
+								}
+							}
+							(cast p : UiPainter).saveBlendLayer(blendMode, order.alphas[s], x0, y0, x1, y1);
+						} else {
+							p.saveLayer(order.alphas[s], blendMode >= 0 ? helder.engine.ui.draw.BackdropFilterPass.blenderOf(blendMode) : null);
+						}
+					} else if (order.alphas[s] < 1) {
 						if (Std.isOfType(p, UiPainter) && order.liftedBounds(s, layerBox)) {
 							var x0 = layerBox[0], y0 = layerBox[1], x1 = layerBox[2], y1 = layerBox[3];
 							if (m != null) {
@@ -594,6 +626,16 @@ class BoxPainter {
 		}
 		// (a block's fragment in a fragmentainer: its start or end in another, box-decoration-break: slice)
 		var noTop = f.start(id) == Box.NO_START, noBottom = f.end(id) == Box.NO_END;
+		if (s.hasBackdrop && s.rare.backdropFilter != null) {
+			var radii = Borders.radii(s, w, h);
+			if (Std.isOfType(p, UiPainter)) {
+				var ui:UiPainter = cast p;
+				var corners = radii != null ? new helder.engine.ui.Corners(radii[0], radii[2], radii[4], radii[6]) : null;
+				helder.engine.ui.draw.BackdropFilterPass.of(b).draw(ui.canvas, s.rare.backdropFilter, x, y, w, h, 0, corners);
+			} else {
+				helder.engine.ui.draw.BackdropFilterPass.paintCpu(p, s.rare.backdropFilter, x, y, w, h, radii);
+			}
+		}
 		if (b != order.canvas || !propagate)
 			Backgrounds.paint(p, s, x, y, w, h, image, area, false, false, noTop, noBottom, svg, b.cellBorders, b.cellBorders == null || part != 0);
 		if (cells != null) p.restore();
@@ -601,6 +643,52 @@ class BoxPainter {
 		// (rows, columns and their groups have no borders of their own but collapsed; collapsed ones are the table's)
 		if (b.flags & Box.COLLAPSED == 0 && (part == 0 || part == BoxStyle.CELL || part == BoxStyle.CAPTION))
 			Borders.paint(p, s, x, y, w, h, false, false, noTop, noBottom);
+		if (s.multicol) paintColumnRules(p, b, s, x, y);
+	}
+
+	static function paintColumnRules(p:Painter, b:Box, s:BoxStyle, x:Float, y:Float) {
+		var rules = helder.engine.ui.flow.MulticolFlow.rulesOf(b);
+		if (rules == null || rules.length == 0) return;
+		var r = s.rare;
+		var rw = r.columnRuleWidth;
+		var col = r.columnRuleColor;
+		if (rw <= 0 || ((col >>> 24) & 255) == 0) return;
+		var style = r.columnRuleStyle;
+		var paint = new Paint();
+		paint.color = col;
+		var i = 0;
+		while (i + 2 < rules.length) {
+			var rx = x + rules[i], ry0 = y + rules[i + 1], ry1 = y + rules[i + 2];
+			var rh = ry1 - ry0;
+			if (rh > 0) {
+				switch style {
+					case "double" if (rw >= 3):
+						var third = rw / 3;
+						var p1 = new Path();
+						p1.rect(rx - rw * 0.5, ry0, third, rh);
+						p.fill(p1, paint);
+						var p2 = new Path();
+						p2.rect(rx + rw * 0.5 - third, ry0, third, rh);
+						p.fill(p2, paint);
+					case "dashed" | "dotted":
+						var dash = style == "dotted" ? rw : rw * 3;
+						var gap = style == "dotted" ? rw : rw * 2;
+						var cy = ry0;
+						var path = new Path();
+						while (cy < ry1) {
+							var seg = Math.min(dash, ry1 - cy);
+							path.rect(rx - rw * 0.5, cy, rw, seg);
+							cy += dash + gap;
+						}
+						p.fill(path, paint);
+					case _:
+						var path = new Path();
+						path.rect(rx - rw * 0.5, ry0, rw, rh);
+						p.fill(path, paint);
+				}
+			}
+			i += 3;
+		}
 	}
 
 	// (the table's cells that start in a row's, column's or group's rectangle (a row's: down; a column's: across,

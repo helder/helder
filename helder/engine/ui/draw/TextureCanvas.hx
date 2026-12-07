@@ -12,6 +12,9 @@ interface TextureCanvas extends Canvas {
 	// what is drawn until popMask masked by mask's alpha over x, y, w, h (GPU destination-in)
 	function pushMask(mask:helder.web.image.Image, x:Float, y:Float, w:Float, h:Float):Void;
 	function popMask():Void;
+	// what is drawn until popBlend composited with CSS mix-blend-mode (mode: -1 isolate, 0..15 blend)
+	function pushBlend(mode:Int, alpha:Float, x:Float, y:Float, w:Float, h:Float):Void;
+	function popBlend():Void;
 	// a pass recorded before the frame's (Renderer.beforePass's f, an Encoder->Void)
 	function pass(f:Any):Void;
 	// a layer drawn here from its tiles, where it can be (Renderer's); false: replay it

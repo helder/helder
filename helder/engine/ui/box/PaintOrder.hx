@@ -526,7 +526,7 @@ class PaintOrder {
 			if (movers && (s.position == "fixed" || s.position == "sticky") && !moving(b)) push(MOVER, 1, null, null, id);
 			var m = s.transformed ? Transforms.matrix(s, x, y, f.width(id), f.height(id)) : null;
 			var shaped = s.shaped && BoxPainter.clipMask != null;
-			if (m != null || s.opacity < 1 || shaped || b.flags & Box.COMPOSITED != 0)
+			if (m != null || s.opacity < 1 || shaped || s.blends || s.isolated || b.flags & Box.COMPOSITED != 0)
 				push(LAYER, s.opacity, m, shaped ? [x, y, f.width(id), f.height(id)] : null, id);
 		}
 		if (area != null && b.flags & Box.SLICED != 0) push(CLIP, 1, null, area, id);

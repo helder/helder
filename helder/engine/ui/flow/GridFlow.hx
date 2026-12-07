@@ -43,10 +43,11 @@ class GridFlow implements FormattingContext {
 	var lastContentW = Math.NaN;
 	var lastPctH = Math.NaN;
 	var reused = false;
+	final subgrids = new haxe.ds.ObjectMap<Box, SubgridSpec>();
 
 	public function layout(box:Box, space:Space):Int {
 		var key = Math.isNaN(space.fixedWidth) ? space.width : -1 - space.fixedWidth;
-		var reusable = box.flags & Box.ESCAPES == 0 && space.fragmentation == null;
+		var reusable = box.flags & Box.ESCAPES == 0 && space.fragmentation == null && !subgrids.exists(box);
 		var cached = reusable ? BlockFlow.hit(box, key, space) : -1;
 		if (cached >= 0) return cached;
 		reused = false;
@@ -98,20 +99,27 @@ class GridFlow implements FormattingContext {
 		var frags = space.fragments;
 		var frag = frags.add(Fragments.BOX, box, w + bpx, 0);
 		var rtl = st.rtl;
-		var g = grid(box, space, w, heightSpec);
+		var sub = subgrids.get(box);
+		var subCols = sub != null && sub.colSizes != null;
+		var subRows = sub != null && sub.rowSizes != null;
+		var g = grid(box, space, w, heightSpec, sub);
 		var items = g.items;
-		var colGap = gap(st.columnGap, w), rowGap = gap(st.rowGap, heightSpec);
+		var colGap = subCols ? (Lens.isAuto(st.columnGap) ? sub.colGap : gap(st.columnGap, w)) : gap(st.columnGap, w);
+		var rowGap = subRows ? (Lens.isAuto(st.rowGap) ? sub.rowGap : gap(st.rowGap, heightSpec)) : gap(st.rowGap, heightSpec);
 		// (the columns at the content box's width; then the rows, the items at their columns' widths)
 		var stretchCols = st.justifyContent == "normal";
 		var align = st.alignContent;
 		var stretchRows = align == "normal" || align == "stretch";
-		var cols = tracks(g.cols, items, true, w, w, colGap, stretchCols, space, null);
+		var cols = subCols ? adjustSubgridTracks(sub.colSizes, bl + pl, br + pr, sub.colGap, colGap) : tracks(g.cols,
+			expandSubgridItems(items, true, colGap, space, null, 0), true, w, w, colGap, stretchCols, space, null);
 		for (it in items) {
 			it.areaW = colGap * (it.colSpan - 1);
 			for (i in it.col...it.col + it.colSpan) it.areaW += cols[i];
 		}
 		shims(items, st, space);
-		var rows = tracks(g.rows, items, false, heightSpec, heightSpec, rowGap, stretchRows, space, cols, false, nanTo(minH, 0), nanTo(maxH, Math.POSITIVE_INFINITY));
+		var rows = subRows ? adjustSubgridTracks(sub.rowSizes, bt + pt, bb + pb, sub.rowGap, rowGap) : tracks(g.rows,
+			expandSubgridItems(items, false, rowGap, space, cols, colGap), false, heightSpec, heightSpec, rowGap, stretchRows, space, cols, false, nanTo(minH, 0),
+			nanTo(maxH, Math.POSITIVE_INFINITY));
 		// (the columns sized again where an aspect-ratio item's width follows from its rows' height, its
 		// contributions that width, once, §12.1 step 4; the rows kept, as Chromium keeps them)
 		var ratioed:Array<Box> = [];
@@ -143,8 +151,8 @@ class GridFlow implements FormattingContext {
 		var h = !Math.isNaN(heightSpec) ? heightSpec : clamp(gridH, nanTo(minH, 0), nanTo(maxH, Math.POSITIVE_INFINITY));
 		// (an auto height its min-height made more: the rows stretched to it; fr rows sized again at it)
 		// (percentage rows too, of the height found, Grid 2 §7.2.1)
-		if (Math.isNaN(heightSpec) && (stretchRows && h > gridH + 1e-6 || Lambda.exists(g.rows, t -> t.max.match(Fr(_)) || t.max.match(Percent(_)) || t.min.match(Percent(_)))))
-			rows = tracks(g.rows, items, false, h, h, rowGap, stretchRows, space, cols);
+		if (!subRows && Math.isNaN(heightSpec) && (stretchRows && h > gridH + 1e-6 || Lambda.exists(g.rows, t -> t.max.match(Fr(_)) || t.max.match(Percent(_)) || t.min.match(Percent(_)))))
+			rows = tracks(g.rows, expandSubgridItems(items, false, rowGap, space, cols, colGap), false, h, h, rowGap, stretchRows, space, cols);
 		// (the tracks' places: justify-content and align-content in the content box)
 		var colPos = positions(cols, colGap, w, st.justifyContent);
 		var rowPos = positions(rows, rowGap, h, align);
@@ -194,7 +202,22 @@ class GridFlow implements FormattingContext {
 			cs.fixedWidth = iw;
 			if (Math.isNaN(ih) && jy == "stretch") ih = clamp(roomH, minCH, maxCH);
 			if (!Math.isNaN(ih)) cs.fixedHeight = ih;
+			var childSubC = c.style.inner == BoxStyle.GRID && GridTemplate.isSubgrid(c.style, true);
+			var childSubR = c.style.inner == BoxStyle.GRID && GridTemplate.isSubgrid(c.style, false);
+			if (childSubC || childSubR) {
+				var sc = childSubC ? sliceTracks(cols, it.col, it.colSpan, rtl ? mr : ml, rtl ? ml : mr) : null;
+				var sr = childSubR ? sliceTracks(rows, it.row, it.rowSpan, mt, mb) : null;
+				subgrids.set(c, {
+					colSizes: sc,
+					rowSizes: sr,
+					colGap: colGap,
+					rowGap: rowGap,
+					colNames: childSubC ? g.colLines.sliceNames(it.col - g.shiftCols, it.colSpan) : null,
+					rowNames: childSubR ? g.rowLines.sliceNames(it.row - g.shiftRows, it.rowSpan) : null
+				});
+			}
 			var f = flow.child(c, cs);
+			if (childSubC || childSubR) subgrids.remove(c);
 			if (Math.isNaN(ih)) ih = frags.height(f);
 			if (autoS || autoE) jx = roomW - iw <= 0 ? "start" : autoS && autoE ? "center" : autoS ? "end" : "start";
 			if (autoT || autoB) jy = roomH - ih <= 0 ? "start" : autoT && autoB ? "center" : autoT ? "end" : "start";
@@ -337,7 +360,7 @@ class GridFlow implements FormattingContext {
 
 	// ---- the grid: tracks and placed items
 
-	function grid(box:Box, space:Space, w:Float, h:Float):Grid {
+	function grid(box:Box, space:Space, w:Float, h:Float, ?sub:SubgridSpec):Grid {
 		var st = box.style, s = st.model();
 		var items:Array<GridItem> = [], absolute:Array<Box> = [];
 		var c = box.first;
@@ -354,23 +377,44 @@ class GridFlow implements FormattingContext {
 		// (an auto repeat's room: the content box's size, else its max; its min the size to reach)
 		var bpx = s.border[1] + s.border[3] + BlockFlow.res(s.padding[1], space.width) + BlockFlow.res(s.padding[3], space.width);
 		var bpy = s.border[0] + s.border[2] + BlockFlow.res(s.padding[0], space.width) + BlockFlow.res(s.padding[2], space.width);
-		var colsTemplate = GridTemplate.parse(st, "grid-template-columns", !Math.isNaN(w) ? w : BlockFlow.size(s.maxWidth, space.width, s.borderBox, bpx),
+		var subCols = sub != null && sub.colSizes != null;
+		var subRows = sub != null && sub.rowSizes != null;
+		var colsTemplate = subCols ? GridTemplate.NONE : GridTemplate.parse(st, "grid-template-columns", !Math.isNaN(w) ? w : BlockFlow.size(s.maxWidth, space.width, s.borderBox, bpx),
 			BlockFlow.size(s.minWidth, space.width, s.borderBox, bpx), gap(st.columnGap, w));
-		var rowsTemplate = GridTemplate.parse(st, "grid-template-rows", !Math.isNaN(h) ? h : BlockFlow.size(s.maxHeight, space.height, s.borderBox, bpy),
+		var rowsTemplate = subRows ? GridTemplate.NONE : GridTemplate.parse(st, "grid-template-rows", !Math.isNaN(h) ? h : BlockFlow.size(s.maxHeight, space.height, s.borderBox, bpy),
 			BlockFlow.size(s.minHeight, space.height, s.borderBox, bpy), gap(st.rowGap, h));
 		var autoCols = GridTemplate.parse(st, "grid-auto-columns", w, Math.NaN, 0).tracks, autoRows = GridTemplate.parse(st, "grid-auto-rows", h, Math.NaN, 0).tracks;
-		var explicitCols = areas == null ? colsTemplate.tracks.length : Std.int(Math.max(colsTemplate.tracks.length, areas.columns));
-		var explicitRows = areas == null ? rowsTemplate.tracks.length : Std.int(Math.max(rowsTemplate.tracks.length, areas.rows));
-		var colLines = new GridLines(explicitCols, names(colsTemplate, areas, explicitCols, true));
-		var rowLines = new GridLines(explicitRows, names(rowsTemplate, areas, explicitRows, false));
+		var explicitCols = subCols ? sub.colSizes.length : (areas == null ? colsTemplate.tracks.length : Std.int(Math.max(colsTemplate.tracks.length, areas.columns)));
+		var explicitRows = subRows ? sub.rowSizes.length : (areas == null ? rowsTemplate.tracks.length : Std.int(Math.max(rowsTemplate.tracks.length, areas.rows)));
+		var colLines = new GridLines(explicitCols, subCols ? GridTemplate.subgridNames(st, true, explicitCols, sub.colNames) : names(colsTemplate, areas, explicitCols, true));
+		var rowLines = new GridLines(explicitRows, subRows ? GridTemplate.subgridNames(st, false, explicitRows, sub.rowNames) : names(rowsTemplate, areas, explicitRows, false));
 		var shift = place(items, st, colLines, rowLines);
+		if (subCols && explicitCols > 0) {
+			shift.cols = 0;
+			for (it in items) {
+				if (it.col < 0) it.col = 0;
+				if (it.col >= explicitCols) it.col = explicitCols - 1;
+				if (it.col + it.colSpan > explicitCols) it.colSpan = explicitCols - it.col;
+				if (it.colSpan < 1) it.colSpan = 1;
+			}
+		}
+		if (subRows && explicitRows > 0) {
+			shift.rows = 0;
+			for (it in items) {
+				if (it.row < 0) it.row = 0;
+				if (it.row >= explicitRows) it.row = explicitRows - 1;
+				if (it.row + it.rowSpan > explicitRows) it.rowSpan = explicitRows - it.row;
+				if (it.rowSpan < 1) it.rowSpan = 1;
+			}
+		}
 		var nCols = explicitCols + shift.cols, nRows = explicitRows + shift.rows;
 		for (it in items) {
-			if (it.col + it.colSpan > nCols) nCols = it.col + it.colSpan;
-			if (it.row + it.rowSpan > nRows) nRows = it.row + it.rowSpan;
+			if (!subCols && it.col + it.colSpan > nCols) nCols = it.col + it.colSpan;
+			if (!subRows && it.row + it.rowSpan > nRows) nRows = it.row + it.rowSpan;
 		}
 		var ct = colsTemplate.tracks, rt = rowsTemplate.tracks;
-		var cols = [for (i in 0...nCols) track(ct, autoCols, i - shift.cols)], rows = [for (i in 0...nRows) track(rt, autoRows, i - shift.rows)];
+		var cols = [for (i in 0...nCols) subCols ? Track.of(Px(sub.colSizes[i])) : track(ct, autoCols, i - shift.cols)];
+		var rows = [for (i in 0...nRows) subRows ? Track.of(Px(sub.rowSizes[i])) : track(rt, autoRows, i - shift.rows)];
 		return {
 			cols: cols,
 			rows: rows,
@@ -380,9 +424,109 @@ class GridFlow implements FormattingContext {
 			rowLines: rowLines,
 			shiftCols: shift.cols,
 			shiftRows: shift.rows,
-			colMap: collapse(colsTemplate, cols, items, shift.cols, true),
-			rowMap: collapse(rowsTemplate, rows, items, shift.rows, false)
+			colMap: subCols ? null : collapse(colsTemplate, cols, items, shift.cols, true),
+			rowMap: subRows ? null : collapse(rowsTemplate, rows, items, shift.rows, false)
 		};
+	}
+
+	static function sliceTracks(parent:Array<Float>, start:Int, span:Int, startMargin:Float, endMargin:Float):Array<Float> {
+		var out = [for (i in 0...span) parent[start + i]];
+		if (out.length == 1) {
+			out[0] = Math.max(0, out[0] - startMargin - endMargin);
+		} else if (out.length > 1) {
+			out[0] = Math.max(0, out[0] - startMargin);
+			out[out.length - 1] = Math.max(0, out[out.length - 1] - endMargin);
+		}
+		return out;
+	}
+
+	static function adjustSubgridTracks(parent:Array<Float>, startEdge:Float, endEdge:Float, parentGap:Float, subGap:Float):Array<Float> {
+		var n = parent.length;
+		var out = parent.copy();
+		if (n == 0) return out;
+		var d = (subGap - parentGap) * 0.5;
+		if (n == 1) {
+			out[0] = Math.max(0, out[0] - startEdge - endEdge);
+		} else {
+			out[0] = Math.max(0, out[0] - startEdge - d);
+			for (i in 1...n - 1) out[i] = Math.max(0, out[i] - 2 * d);
+			out[n - 1] = Math.max(0, out[n - 1] - endEdge - d);
+		}
+		return out;
+	}
+
+	// Collect virtual items from any child subgrids on this axis so their contents and MBP contribute to parent track sizing (Grid 2 §2.6).
+	function expandSubgridItems(items:Array<GridItem>, columns:Bool, parentGap:Float, space:Space, cols:Null<Array<Float>>, colGap:Float):Array<GridItem> {
+		var any = false;
+		for (it in items) if (it.box.style.inner == BoxStyle.GRID && GridTemplate.isSubgrid(it.box.style, columns)) {
+			any = true;
+			break;
+		}
+		if (!any) return items;
+		var out:Array<GridItem> = [];
+		function collect(it:GridItem, startTrack:Int, spanTracks:Int, extraStart:Float, extraEnd:Float, pGap:Float) {
+			var c = it.box;
+			if (c.style.inner != BoxStyle.GRID || !GridTemplate.isSubgrid(c.style, columns)) {
+				out.push(it);
+				return;
+			}
+			var m = c.style.model();
+			var mbpS = columns ? BlockFlow.fixed(m.margin[3]) + m.border[3] + BlockFlow.fixed(m.padding[3]) : BlockFlow.fixed(m.margin[0]) + m.border[0] + BlockFlow.fixed(m.padding[0]);
+			var mbpE = columns ? BlockFlow.fixed(m.margin[1]) + m.border[1] + BlockFlow.fixed(m.padding[1]) : BlockFlow.fixed(m.margin[2]) + m.border[2] + BlockFlow.fixed(m.padding[2]);
+			var totS = extraStart + mbpS, totE = extraEnd + mbpE;
+			var subGap = columns ? (Lens.isAuto(c.style.columnGap) ? pGap : gap(c.style.columnGap, space.width)) : (Lens.isAuto(c.style.rowGap) ? pGap : gap(c.style.rowGap, space.height));
+			var halfDiff = (subGap - pGap) * 0.5;
+			var dummy:Array<Float> = [for (_ in 0...spanTracks) 0.0];
+			var spec:SubgridSpec = {
+				colSizes: columns ? dummy : null,
+				rowSizes: columns ? null : dummy,
+				colGap: columns ? subGap : 0,
+				rowGap: columns ? 0 : subGap,
+				colNames: null,
+				rowNames: null
+			};
+			var sg = grid(c, space, Math.NaN, Math.NaN, spec);
+			if (sg.items.length == 0) {
+				// Empty subgrid still contributes its own MBP
+				out.push(it);
+				return;
+			}
+			for (sit in sg.items) {
+				var cs = columns ? sit.col : sit.row;
+				var csp = columns ? sit.colSpan : sit.rowSpan;
+				var es = (cs == 0 ? totS : halfDiff);
+				var ee = (cs + csp >= spanTracks ? totE : halfDiff);
+				var mapped = new GridItem(sit.box);
+				if (columns) {
+					mapped.col = startTrack + cs;
+					mapped.colSpan = csp;
+					mapped.row = it.row;
+					mapped.rowSpan = it.rowSpan;
+				} else {
+					mapped.row = startTrack + cs;
+					mapped.rowSpan = csp;
+					mapped.col = it.col;
+					mapped.colSpan = it.colSpan;
+					mapped.areaW = it.areaW;
+					if (cols != null && GridTemplate.isSubgrid(c.style, true)) {
+						var aw = colGap * (sit.colSpan - 1);
+						for (k in it.col + sit.col...Std.int(Math.min(cols.length, it.col + sit.col + sit.colSpan))) aw += cols[k];
+						mapped.areaW = Math.max(0, aw - (sit.col == 0 ? (BlockFlow.fixed(m.margin[3]) + m.border[3] + BlockFlow.fixed(m.padding[3])) : 0)
+							- (sit.col + sit.colSpan >= it.colSpan ? (BlockFlow.fixed(m.margin[1]) + m.border[1] + BlockFlow.fixed(m.padding[1])) : 0));
+					}
+				}
+				mapped.extraEdges = Math.max(0, es) + Math.max(0, ee);
+				if (sit.box.style.inner == BoxStyle.GRID && GridTemplate.isSubgrid(sit.box.style, columns)) {
+					collect(mapped, startTrack + cs, csp, Math.max(0, es), Math.max(0, ee), subGap);
+				} else {
+					out.push(mapped);
+				}
+			}
+		}
+		for (it in items) {
+			collect(it, columns ? it.col : it.row, columns ? it.colSpan : it.rowSpan, 0, 0, parentGap);
+		}
+		return out;
 	}
 
 	// (a track from the explicit grid's start: the template's, else grid-auto-*'s in turn, after it and
@@ -671,7 +815,8 @@ class GridFlow implements FormattingContext {
 			if (!sized || settled) continue;
 			order.push(k);
 			var c = it.box, m = c.style.model();
-			var edges = columns ? BlockFlow.fixed(m.margin[1]) + BlockFlow.fixed(m.margin[3]) : BlockFlow.fixed(m.margin[0]) + BlockFlow.fixed(m.margin[2]) + it.shim;
+			var edges = (columns ? BlockFlow.fixed(m.margin[1]) + BlockFlow.fixed(m.margin[3]) : BlockFlow.fixed(m.margin[0]) + BlockFlow.fixed(m.margin[2]) + it.shim)
+				+ it.extraEdges;
 			var pb = columns ? m.border[1] + m.border[3] + BlockFlow.fixed(m.padding[1]) + BlockFlow.fixed(m.padding[3]) : m.border[0] + m.border[2]
 				+ BlockFlow.fixed(m.padding[0]) + BlockFlow.fixed(m.padding[2]);
 			if (columns) {
@@ -1154,9 +1299,19 @@ private class GridItem {
 	public var x = 0.0;
 	public var top = 0.0;
 	public var frag = -1;
+	public var extraEdges = 0.0;
 
 	public function new(box:Box)
 		this.box = box;
+}
+
+private typedef SubgridSpec = {
+	colSizes:Null<Array<Float>>,
+	rowSizes:Null<Array<Float>>,
+	colGap:Float,
+	rowGap:Float,
+	colNames:Null<Array<Array<String>>>,
+	rowNames:Null<Array<Array<String>>>
 }
 
 private typedef Grid = {
