@@ -40,6 +40,7 @@ import helder.web.host.Realm;
 import helder.web.host.Remote;
 import helder.web.host.Resources;
 import helder.web.host.StreamPreload;
+import helder.web.host.WindowScript;
 import helder.web.storage.Storage;
 #if helder.eval
 import helder.js.dom.Iframes;
@@ -1648,6 +1649,7 @@ class ContentProcess {
 				if (activeJsPage != null && activeJsPage.page.document == doc) emit(Protocol.evtCookieSet(activeJsPage.id, activeJsPage.currentUrl, cookie));
 			});
 			Realm.imports(importLater);
+			WindowScript.install(url -> if (activeJsPage != null) emit(Protocol.evtLink(activeJsPage.id, url, true)));
 		});
 	}
 
@@ -1736,6 +1738,7 @@ class ContentProcess {
 		var els = Realm.elements(doc);
 		var deferred:Array<Element> = [];
 		var modules:Array<Element> = [];
+		doc.ready("loading");
 
 		@:coroutine function runEl(el:Element) {
 			if (gen != ps.loadGen) return;
@@ -1743,7 +1746,10 @@ class ContentProcess {
 			var url = src == null ? base + "#inline" : @:privateAccess helder.js.eval.Scripts.resolve(src, base);
 			var code = src == null ? el.textContent ?? "" : (try ps.resources.text(url, "Script") catch (_:Dynamic) null);
 			if (gen != ps.loadGen) return;
-			if (code == null || code.trim() == "") return;
+			if (code == null || code.trim() == "") {
+				if (src != null) el.dispatchEvent(new helder.engine.dom.Event(code == null ? "error" : "load"));
+				return;
+			}
 			ps.scriptsRun++;
 			ps.activeScript = url;
 			emitState(ps);
@@ -1775,18 +1781,24 @@ class ContentProcess {
 				case Classic: runEl(el);
 			}
 		}
-		for (el in deferred) {
-			if (gen != ps.loadGen) return;
-			runEl(el);
-		}
+		if (gen != ps.loadGen) return;
+		doc.ready("interactive");
 		if (modules.length > 0) {
 			var graph = new ModuleGraph();
 			graph.scripts(modules, base);
 			prefetchModulesAsync(ps, graph, gen);
 			if (gen != ps.loadGen) return;
 		}
-		for (i => el in modules) {
+		// (the deferred and the modules, in the document's order)
+		var i = -1;
+		for (el in els) {
 			if (gen != ps.loadGen) return;
+			if (deferred.indexOf(el) >= 0) {
+				runEl(el);
+				continue;
+			}
+			if (modules.indexOf(el) < 0) continue;
+			i++;
 			var mUrl = Realm.moduleUrl(el, base, i);
 			ps.scriptsRun++;
 			ps.activeScript = mUrl;
@@ -1814,6 +1826,7 @@ class ContentProcess {
 		for (t in ps.frames.copy()) try t.await() catch (e:CancellationException) throw e catch (_:Dynamic) {}
 		if (gen != ps.loadGen) return;
 		ps.activeScript = base + "#load";
+		doc.ready("complete");
 		helder.js.dom.Dom.window.dispatchEvent(new helder.engine.dom.Event("load"));
 		ps.activeScript = "";
 		if (ps.scriptsRun > 0) ps.dirty = true;

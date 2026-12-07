@@ -41,10 +41,14 @@ class Encode {
 		return b.toString();
 	}
 
+	// the same, added to b
+	public static inline function into(b:StringBuf, c:Int, set:Int)
+		if (inSet(c, set)) b.add(point(c, set)) else b.addChar(c);
+
 	// a string, each code point encoded by the set (form's: a space a +)
 	public static function utf8(s:String, set:Int):String {
 		var b = new StringBuf();
-		for (c in codePoints(s)) b.add(set == FORM && c == " ".code ? "+" : point(c, set));
+		for (c in codePoints(s)) if (set == FORM && c == " ".code) b.addChar("+".code) else into(b, c, set);
 		return b.toString();
 	}
 

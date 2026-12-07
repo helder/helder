@@ -1394,7 +1394,8 @@ class Workers {
 
 	static function fetchHttpScriptSync(initialUrl:String, isImportScripts:Bool, ?corsOrigin:Null<String>):FetchScriptResult {
 		#if (hxmc.target != "wasm32-wasi")
-		return try Async.run(_ -> fetchHttpScriptCoro(initialUrl, isImportScripts, corsOrigin))
+		// (the loop turned meanwhile: the page's tasks, in the page's realm, not the worker's that asks)
+		return try Run.withRealm(null, () -> Async.run(_ -> fetchHttpScriptCoro(initialUrl, isImportScripts, corsOrigin)))
 			catch (_:Dynamic) {source: null, finalUrl: initialUrl, failed: true};
 		#else
 		return {source: null, finalUrl: initialUrl, failed: true};

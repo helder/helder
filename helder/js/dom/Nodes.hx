@@ -307,7 +307,7 @@ class Nodes {
 		op(d, "elementsFromPoint", 2, (t, a) -> array([for (e in doc(t).host?.elementsAt(helder.js.Seed.numeric(a[0]), helder.js.Seed.numeric(a[1])) ?? []) wrap(e)]));
 		attr(d, "title", t -> doc(t).title, (t, v) -> doc(t).title = str(v));
 		attr(d, "defaultView", t -> wrap(doc(t).defaultView));
-		attr(d, "readyState", t -> "complete");
+		attr(d, "readyState", t -> doc(t).readyState);
 		attr(d, "referrer", t -> {
 			doc(t);
 			return "";

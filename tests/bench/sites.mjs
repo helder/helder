@@ -127,6 +127,7 @@ async function helder(url) {
 			} else if (m.t === "err") errors.push(String(m.msg ?? m.err ?? line).slice(0, 3000));
 			else if (m.t === "state") {
 				errs = m.errs ?? errs;
+				if (process.env.VERBOSE) console.log((performance.now() / 1000).toFixed(1), m.url, m.stage);
 				if (m.loading === false && m.url !== "about:blank") done++;
 			} else if (m.t === "log" && process.env.VERBOSE) console.log(line.slice(0, 3000));
 		}

@@ -57,6 +57,7 @@ class Scripts {
 			handlers(doc, el);
 		}
 		var deferred = [], modules = [];
+		doc.ready("loading");
 		for (el in elements) {
 			if (el.localName != "script" || el.namespaceURI != helder.engine.dom.Namespaces.HTML) continue;
 			var type = StringTools.trim((el.getAttribute("type") ?? "").toLowerCase());
@@ -67,6 +68,7 @@ class Scripts {
 			else if (src != null && (el.hasAttribute("defer") || el.hasAttribute("async"))) deferred.push(el);
 			else run(el, url, fetch);
 		}
+		doc.ready("interactive");
 		for (el in deferred) run(el, url, fetch);
 		var n = 0;
 		for (el in modules) guard(() -> {
@@ -80,6 +82,7 @@ class Scripts {
 			})]);
 		});
 		doc.dispatchEvent(new Event("DOMContentLoaded", {bubbles: true}));
+		doc.ready("complete");
 		helder.js.dom.Dom.window.dispatchEvent(new Event("load"));
 		return doc;
 	}

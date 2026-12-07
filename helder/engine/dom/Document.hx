@@ -93,6 +93,16 @@ class Document extends Node {
 		contentType = "application/xml";
 	}
 
+	// "loading" while its scripts run as it is parsed, "interactive" from then, "complete" once loaded: what loads it says
+	// (made by a script, complete)
+	public var readyState(default, null) = "complete";
+
+	@:noCompletion public function ready(state:String) {
+		if (state == readyState) return;
+		readyState = state;
+		if (state != "loading") dispatchEvent(new Event("readystatechange"));
+	}
+
 	public inline function bumpSheets()
 		sheetVersion++;
 

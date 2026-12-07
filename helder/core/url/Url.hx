@@ -492,7 +492,16 @@ private class Parser {
 				} else if (ch == " ".code) {
 					var next = at(p + 1);
 					url.opaque += next == "?".code || next == "#".code ? "%20" : " ";
-				} else if (ch != -1) url.opaque += Encode.point(ch, Encode.C0);
+				} else if (ch != -1) {
+					// (a data: URL's megabytes: up to what ends it at once)
+					var b = new StringBuf(), c = ch;
+					while (c != -1 && c != "?".code && c != "#".code && c != " ".code) {
+						Encode.into(b, c, Encode.C0);
+						c = at(++p);
+					}
+					p--;
+					url.opaque += b.toString();
+				}
 			case Query:
 				if (over == null && ch == "#".code || ch == -1) {
 					var raw = take();
@@ -512,7 +521,15 @@ private class Parser {
 					}
 				} else if (ch != -1) addCode(ch);
 			case Fragment:
-				if (ch != -1) url.fragment += Encode.point(ch, Encode.FRAGMENT);
+				if (ch != -1) {
+					var b = new StringBuf(), c = ch;
+					while (c != -1) {
+						Encode.into(b, c, Encode.FRAGMENT);
+						c = at(++p);
+					}
+					p--;
+					url.fragment += b.toString();
+				}
 		}
 		return GO;
 	}

@@ -81,6 +81,7 @@ class Script {
 		var elements = Realm.elements(doc), deferred = [], modules = [];
 		function fetch(url:String):Null<String>
 			return Tab.allowed(url, doc.url) ? net.text(url, "Script") : null;
+		doc.ready("loading");
 		for (el in elements) {
 			if (!live()) return;
 			if (el.localName != "script" || el.namespaceURI != helder.engine.dom.Namespaces.HTML) continue;
@@ -92,6 +93,7 @@ class Script {
 				case Classic: classic(el, base, fetch);
 			}
 		}
+		doc.ready("interactive");
 		for (el in deferred) {
 			if (!live()) return;
 			classic(el, base, fetch);
@@ -108,6 +110,7 @@ class Script {
 		parsed();
 		for (el in elements) if (el.localName == "img") image(el, base, net);
 		if (!live()) return;
+		doc.ready("complete");
 		Dom.window.dispatchEvent(new Event("load"));
 		turn();
 	}
