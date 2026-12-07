@@ -116,6 +116,7 @@ private class PageSlot {
 	public var storageScope:Null<Map<String, Storage>> = null;
 	public var lastDownMods:Int = 0;
 	public var auxPressedLink:Null<Element> = null;
+	public var lastCursor:String = "default";
 
 	#if !helder.soft
 	public final targets:Array<Null<SharedTarget>> = [null, null];
@@ -543,6 +544,7 @@ class ContentProcess {
 					ps.dirty = true;
 				}
 			case "resize":
+				inputPending = true;
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
 					var w:Float = cmd.w ?? ps.width;
@@ -564,6 +566,7 @@ class ContentProcess {
 				if (ps != null) {
 					bindPageStorage(ps, false, false);
 					ps.page.pointerMove(cmd.x ?? 0.0, cmd.y ?? 0.0);
+					syncCursor(ps);
 				}
 			case "pdown":
 				inputPending = true;
@@ -578,6 +581,7 @@ class ContentProcess {
 					ps.lastDownMods = mods;
 					ps.auxPressedLink = btn == 2 ? findLinkAt(ps, px, py) : null;
 					ps.page.pointerDown(px, py, btn, 0, Mouse, 1.0, -1.0, mods);
+					syncCursor(ps);
 				}
 			case "pup":
 				inputPending = true;
@@ -588,6 +592,7 @@ class ContentProcess {
 					var py:Float = cmd.y ?? 0.0;
 					var btn:Int = cmd.b ?? 1;
 					ps.page.pointerUp(px, py, btn);
+					syncCursor(ps);
 					if (btn == 2 && ps.auxPressedLink != null) {
 						var upLink = findLinkAt(ps, px, py);
 						if (upLink == ps.auxPressedLink) {
@@ -687,6 +692,29 @@ class ContentProcess {
 				#end
 				running = false;
 			case _:
+		}
+	}
+
+	static function cursorCss(c:helder.core.input.Cursor):String {
+		return switch c {
+			case Pointer: "pointer";
+			case Text: "text";
+			case Crosshair: "crosshair";
+			case Move: "move";
+			case NotAllowed: "not-allowed";
+			case ResizeEW: "ew-resize";
+			case ResizeNS: "ns-resize";
+			case Grab: "grab";
+			case Grabbing: "grabbing";
+			case Default | Auto | _: "default";
+		}
+	}
+
+	function syncCursor(ps:PageSlot):Void {
+		var cur = cursorCss(ps.page.cursor);
+		if (cur != ps.lastCursor) {
+			ps.lastCursor = cur;
+			emit(Protocol.evtCursor(ps.id, cur));
 		}
 	}
 
@@ -907,7 +935,9 @@ class ContentProcess {
 				var seq = ++ps.frameSeq;
 				ps.lastSentSeq = seq;
 				ps.lastSentAt = t;
-				emit(Protocol.evtFrame(ps.id, seq, pw, ph, ps.scale, slot.handle, (bg : Int), Std.string(ps.page.cursor), null, Math.round(ps.page.scrollY), Math.round(@:privateAccess ps.page.docHeight)));
+				var cur = cursorCss(ps.page.cursor);
+				ps.lastCursor = cur;
+				emit(Protocol.evtFrame(ps.id, seq, pw, ph, ps.scale, slot.handle, (bg : Int), cur, null, Math.round(ps.page.scrollY), Math.round(@:privateAccess ps.page.docHeight)));
 				syncIframes(ps);
 				return true;
 			}
@@ -935,7 +965,9 @@ class ContentProcess {
 				sys.FileSystem.rename(tmp, path);
 				ps.lastSentSeq = seq;
 				ps.lastSentAt = t;
-				emit(Protocol.evtFrame(ps.id, seq, bmp.width, bmp.height, ps.scale, null, (bg : Int), Std.string(ps.page.cursor), path));
+				var cur = cursorCss(ps.page.cursor);
+				ps.lastCursor = cur;
+				emit(Protocol.evtFrame(ps.id, seq, bmp.width, bmp.height, ps.scale, null, (bg : Int), cur, path));
 				return true;
 			} catch (_:Dynamic) {
 				try sys.FileSystem.deleteFile(tmp) catch (_:Dynamic) {}

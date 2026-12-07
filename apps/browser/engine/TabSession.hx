@@ -121,6 +121,15 @@ class TabSession {
 	var lastFrameSeq:Int = 0;
 	var ackedFrameSeq:Int = 0;
 
+	// Live resize backpressure: avoid queueing stale resizes while keeping 60Hz live redraw smooth.
+	static inline var RESIZE_INTERVAL_S = 1.0 / 60.0;
+	var sentResizeW:Float = 0.0;
+	var sentResizeH:Float = 0.0;
+	var sentResizeS:Float = 0.0;
+	var lastResizeAt:Float = 0.0;
+	var resizeInFlight:Bool = false;
+	var resizeFlushTask:Null<Task<Void>> = null;
+
 	// Suppress hover (pmove) while wheel/trackpad scrolling is active, then flush once settled.
 	static inline var SCROLL_HOVER_QUIET_S = 0.14;
 	var lastWheelAt:Float = 0.0;
@@ -128,9 +137,19 @@ class TabSession {
 	var pendingMoveY:Float = Math.NaN;
 	var scrollSettleTask:Null<Task<Void>> = null;
 
+	var pointerInside:Bool = false;
+	var pressedButtons:Int = 0; // bitmask of (1 << btn) where btn: 1=left, 2=middle, 3=right
+	var downIframe:Int = 0;
+	var lastMoveX:Float = 0.0;
+	var lastMoveY:Float = 0.0;
+
+	var listenerDoc:Null<helder.engine.dom.Document> = null;
 	var onMove:Null<Event->Void> = null;
 	var onDown:Null<Event->Void> = null;
 	var onUp:Null<Event->Void> = null;
+	var onCancel:Null<Event->Void> = null;
+	var onBlur:Null<Event->Void> = null;
+	var onLeave:Null<Event->Void> = null;
 	var onKeyDown:Null<Event->Void> = null;
 	var onKeyUp:Null<Event->Void> = null;
 
@@ -241,6 +260,10 @@ class TabSession {
 	@:typescript public function setVisible(on:Bool):Void {
 		if (visible == on) return;
 		visible = on;
+		if (!on) {
+			pointerInside = false;
+			if (pressedButtons != 0) releasePressedButtons(pressedButtons, lastMoveX, lastMoveY);
+		}
 		if (activeProc != null && activePageId > 0) {
 			activeProc.send(Protocol.cmdVis(activePageId, on));
 		}
@@ -291,6 +314,33 @@ class TabSession {
 		viewW = w;
 		viewH = h;
 		viewScale = s;
+		maybeFlushResize();
+	}
+
+	function maybeFlushResize():Void {
+		if (destroying) return;
+		if (Math.abs(viewW - sentResizeW) < 1 && Math.abs(viewH - sentResizeH) < 1 && Math.abs(viewScale - sentResizeS) < 0.01) return;
+		var now = haxe.Timer.stamp();
+		if (resizeInFlight && (now - lastResizeAt) < RESIZE_INTERVAL_S) {
+			if (resizeFlushTask == null) {
+				var wait = Math.max(0.004, RESIZE_INTERVAL_S - (now - lastResizeAt));
+				resizeFlushTask = Async.launch(_ -> {
+					Async.delay(wait);
+					resizeFlushTask = null;
+					if (!destroying) maybeFlushResize();
+				});
+			}
+			return;
+		}
+		if (resizeFlushTask != null) {
+			try resizeFlushTask.cancel() catch (_:Dynamic) {}
+			resizeFlushTask = null;
+		}
+		sentResizeW = viewW;
+		sentResizeH = viewH;
+		sentResizeS = viewScale;
+		lastResizeAt = now;
+		resizeInFlight = true;
 		var pw = pageWidth();
 		var ph = pageHeight();
 		var ps = pageScale();
@@ -421,6 +471,10 @@ class TabSession {
 			try scrollSettleTask.cancel() catch (_:Dynamic) {}
 			scrollSettleTask = null;
 		}
+		if (resizeFlushTask != null) {
+			try resizeFlushTask.cancel() catch (_:Dynamic) {}
+			resizeFlushTask = null;
+		}
 		detachListeners();
 		if (hostEl != null && ReplacedContent.of(hostEl) == surface) {
 			ReplacedContent.set(hostEl, null);
@@ -483,6 +537,12 @@ class TabSession {
 				}
 				if (activeProc == proc && activePageId == pageId) {
 					handleFrame(seq, w, h, s, handle, bg, cursor, file);
+				}
+			},
+			onCursor: cursor -> {
+				if (destroying) return;
+				if (activeProc == proc && activePageId == pageId) {
+					applyCursor(cursor);
 				}
 			},
 			onState: msg -> {
@@ -632,6 +692,10 @@ class TabSession {
 						} catch (_:Dynamic) {}
 					}
 				},
+				onCursor: cursor -> {
+					if (destroying) return;
+					if (focusedIframe == fid) applyCursor(cursor);
+				},
 				onState: _ -> {},
 				onDevtools: (_, _) -> {},
 				onLink: (linkUrl, newTab) -> {
@@ -662,8 +726,51 @@ class TabSession {
 		}
 	}
 
+	static function parseCursor(name:Null<String>):helder.core.input.Cursor {
+		if (name == null) return Default;
+		return switch name.toLowerCase() {
+			case "pointer": Pointer;
+			case "text": Text;
+			case "crosshair": Crosshair;
+			case "move": Move;
+			case "not-allowed": NotAllowed;
+			case "ew-resize" | "col-resize": ResizeEW;
+			case "ns-resize" | "row-resize": ResizeNS;
+			case "grab": Grab;
+			case "grabbing": Grabbing;
+			case "default" | "auto" | _: Default;
+		}
+	}
+
+	function resolveUiWindow():Null<helder.app.ui.UiWindow> {
+		if (hostEl == null) return null;
+		var doc = hostEl.ownerDocument;
+		if (doc == null) return null;
+		for (w in @:privateAccess helder.app.ui.UiWindow.windows) {
+			if (w.document == doc) return w;
+		}
+		return null;
+	}
+
+	function applyCursor(raw:String) {
+		var c = parseCursor(raw);
+		var css:String = cast c;
+		if (css != lastCursor) {
+			lastCursor = css;
+			if (hostEl != null) hostEl.setAttribute("style", 'cursor:$css');
+		}
+		if (pointerInside) {
+			var ui = resolveUiWindow();
+			if (ui != null) {
+				@:privateAccess ui.page.cursor = c;
+				ui.window.cursor = c;
+			}
+		}
+	}
+
 	function handleFrame(seq:Int, w:Int, h:Int, s:Float, handle:Null<String>, bg:Int, cursor:String, file:Null<String>) {
 		lastFrameSeq = seq;
+		resizeInFlight = false;
 		var presentScale = viewScale > 0 ? viewScale : (s > 0 ? s : 1.0);
 		if (handle != null && handle != "" && w > 0 && h > 0) {
 			surface.presentShared(handle, w, h, presentScale, bg);
@@ -676,10 +783,8 @@ class TabSession {
 				}
 			} catch (_:Dynamic) {}
 		}
-		if (cursor != lastCursor) {
-			lastCursor = cursor;
-			if (hostEl != null) hostEl.setAttribute("style", 'cursor:$cursor');
-		}
+		applyCursor(cursor);
+		maybeFlushResize();
 	}
 
 	function applyState(msg:Dynamic) {
@@ -771,12 +876,54 @@ class TabSession {
 		});
 	}
 
+	function releasePressedButtons(mask:Int, lx:Float, ly:Float) {
+		var toRelease = pressedButtons & mask;
+		if (toRelease == 0) return;
+		pressedButtons &= ~toRelease;
+		var targetIframe = downIframe;
+		if (pressedButtons == 0) downIframe = 0;
+		for (btn in [1, 2, 3]) {
+			if ((toRelease & (1 << btn)) == 0) continue;
+			if (targetIframe > 0) {
+				var f = iframes.get(targetIframe);
+				if (f != null && !f.proc.dead) {
+					var hit = surface.hitSubSurface(lx, ly);
+					var fx = (hit != null && hit.fid == targetIframe) ? hit.x : lx;
+					var fy = (hit != null && hit.fid == targetIframe) ? hit.y : ly;
+					f.proc.send(Protocol.cmdPointerUp(f.pageId, fx / zoom, fy / zoom, btn));
+					continue;
+				}
+			}
+			if (activeProc != null && activePageId > 0) {
+				activeProc.send(Protocol.cmdPointerUp(activePageId, lx / zoom, ly / zoom, btn));
+			}
+		}
+	}
+
 	function attachListeners(el:Element) {
+		listenerDoc = el.ownerDocument;
 		onMove = e -> {
 			var m:MouseEvent = cast e;
+			pointerInside = true;
+			var ui = resolveUiWindow();
+			if (ui != null) {
+				var c = parseCursor(lastCursor);
+				@:privateAccess ui.page.cursor = c;
+				ui.window.cursor = c;
+			}
 			var o = hostOrigin();
 			var lx = m.clientX - o.x;
 			var ly = m.clientY - o.y;
+			lastMoveX = lx;
+			lastMoveY = ly;
+			if (pressedButtons != 0) {
+				// Reconcile against OS mouse button state: if a button was released outside the window
+				// without delivering pointerup, synthesize cmdPointerUp immediately before moving.
+				var osBtns = helder.app.os.Pointers.get(0).buttons;
+				var heldMask = ((osBtns & 1) != 0 ? (1 << 1) : 0) | ((osBtns & 4) != 0 ? (1 << 2) : 0) | ((osBtns & 2) != 0 ? (1 << 3) : 0);
+				var released = pressedButtons & ~heldMask;
+				if (released != 0) releasePressedButtons(released, lx, ly);
+			}
 			if (lastWheelAt > 0 && haxe.Timer.stamp() - lastWheelAt < SCROLL_HOVER_QUIET_S) {
 				pendingMoveX = lx;
 				pendingMoveY = ly;
@@ -793,37 +940,46 @@ class TabSession {
 			var o = hostOrigin();
 			var lx = m.clientX - o.x;
 			var ly = m.clientY - o.y;
+			lastMoveX = lx;
+			lastMoveY = ly;
 			var btn = m.button == 2 ? 3 : m.button == 1 ? 2 : 1;
 			var mods = eventMods(m.shiftKey, m.ctrlKey, m.altKey, m.metaKey);
+			pressedButtons |= (1 << btn);
 			var hit = surface.hitSubSurface(lx, ly);
 			if (hit != null) {
 				var f = iframes.get(hit.fid);
 				if (f != null && !f.proc.dead) {
 					focusedIframe = hit.fid;
+					downIframe = hit.fid;
 					f.proc.send(Protocol.cmdPointerDown(f.pageId, hit.x / zoom, hit.y / zoom, btn, mods));
 					return;
 				}
 			}
 			focusedIframe = 0;
+			downIframe = 0;
 			if (activeProc == null || activePageId <= 0) return;
 			activeProc.send(Protocol.cmdPointerDown(activePageId, lx / zoom, ly / zoom, btn, mods));
 		};
 		onUp = e -> {
+			if (pressedButtons == 0) return;
 			var m:MouseEvent = cast e;
 			var o = hostOrigin();
 			var lx = m.clientX - o.x;
 			var ly = m.clientY - o.y;
+			lastMoveX = lx;
+			lastMoveY = ly;
 			var btn = m.button == 2 ? 3 : m.button == 1 ? 2 : 1;
-			var hit = surface.hitSubSurface(lx, ly);
-			if (hit != null) {
-				var f = iframes.get(hit.fid);
-				if (f != null && !f.proc.dead) {
-					f.proc.send(Protocol.cmdPointerUp(f.pageId, hit.x / zoom, hit.y / zoom, btn));
-					return;
-				}
-			}
-			if (activeProc == null || activePageId <= 0) return;
-			activeProc.send(Protocol.cmdPointerUp(activePageId, lx / zoom, ly / zoom, btn));
+			releasePressedButtons(1 << btn, lx, ly);
+		};
+		onCancel = e -> {
+			if (pressedButtons == 0) return;
+			releasePressedButtons(pressedButtons, lastMoveX, lastMoveY);
+		};
+		onBlur = _ -> {
+			if (pressedButtons != 0) releasePressedButtons(pressedButtons, lastMoveX, lastMoveY);
+		};
+		onLeave = _ -> {
+			pointerInside = false;
 		};
 		onKeyDown = e -> {
 			var k:KeyboardEvent = cast e;
@@ -849,19 +1005,40 @@ class TabSession {
 		};
 		el.addEventListener("pointermove", onMove);
 		el.addEventListener("pointerdown", onDown);
-		el.addEventListener("pointerup", onUp);
+		el.addEventListener("pointerleave", onLeave);
+		el.addEventListener("blur", onBlur);
 		el.addEventListener("keydown", onKeyDown);
 		el.addEventListener("keyup", onKeyUp);
+		if (listenerDoc != null) {
+			listenerDoc.addEventListener("pointerup", onUp, true);
+			listenerDoc.addEventListener("pointercancel", onCancel, true);
+		} else {
+			el.addEventListener("pointerup", onUp);
+			el.addEventListener("pointercancel", onCancel);
+		}
 	}
 
 	function detachListeners() {
-		if (hostEl == null) return;
-		if (onMove != null) hostEl.removeEventListener("pointermove", onMove);
-		if (onDown != null) hostEl.removeEventListener("pointerdown", onDown);
-		if (onUp != null) hostEl.removeEventListener("pointerup", onUp);
-		if (onKeyDown != null) hostEl.removeEventListener("keydown", onKeyDown);
-		if (onKeyUp != null) hostEl.removeEventListener("keyup", onKeyUp);
-		onMove = onDown = onUp = onKeyDown = onKeyUp = null;
+		pointerInside = false;
+		if (pressedButtons != 0) releasePressedButtons(pressedButtons, lastMoveX, lastMoveY);
+		if (hostEl != null) {
+			if (onMove != null) hostEl.removeEventListener("pointermove", onMove);
+			if (onDown != null) hostEl.removeEventListener("pointerdown", onDown);
+			if (onLeave != null) hostEl.removeEventListener("pointerleave", onLeave);
+			if (onBlur != null) hostEl.removeEventListener("blur", onBlur);
+			if (onKeyDown != null) hostEl.removeEventListener("keydown", onKeyDown);
+			if (onKeyUp != null) hostEl.removeEventListener("keyup", onKeyUp);
+			if (listenerDoc == null) {
+				if (onUp != null) hostEl.removeEventListener("pointerup", onUp);
+				if (onCancel != null) hostEl.removeEventListener("pointercancel", onCancel);
+			}
+		}
+		if (listenerDoc != null) {
+			if (onUp != null) listenerDoc.removeEventListener("pointerup", onUp, true);
+			if (onCancel != null) listenerDoc.removeEventListener("pointercancel", onCancel, true);
+			listenerDoc = null;
+		}
+		onMove = onDown = onUp = onCancel = onBlur = onLeave = onKeyDown = onKeyUp = null;
 	}
 
 	// ---- Process-level entrypoints ----

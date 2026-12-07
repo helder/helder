@@ -68,6 +68,9 @@ class MacWindow {
 	var cursor:Cursor = Default;
 	var dragEvent = Ptr.nil();
 	var over = false; // the pointer over the content, at the last move
+	var buttonsDown = 0; // bitmask of (1 << button) for buttons pressed inside this window
+	var lastMouseX = 0;
+	var lastMouseY = 0;
 	// (an NSRect and a CGSize to pass by value)
 	final rect:Ptr<CGRect>;
 	final size:Ptr<CGSize>;
@@ -235,6 +238,7 @@ class MacWindow {
 			Runtime.class_replaceMethod(made, ObjC.sel("windowDidResize:"), Callback.addr(didResize), Mem.cstr("v@:@"));
 			Runtime.class_replaceMethod(made, ObjC.sel("windowDidBecomeKey:"), Callback.addr(didChangeKey), Mem.cstr("v@:@"));
 			Runtime.class_replaceMethod(made, ObjC.sel("windowDidResignKey:"), Callback.addr(didChangeKey), Mem.cstr("v@:@"));
+			Runtime.class_replaceMethod(made, ObjC.sel("windowDidResignMain:"), Callback.addr(didResignMain), Mem.cstr("v@:@"));
 			Runtime.class_replaceMethod(made, ObjC.sel("windowDidChangeBackingProperties:"), Callback.addr(didChangeScale), Mem.cstr("v@:@"));
 			Runtime.class_replaceMethod(made, ObjC.sel("windowWillStartLiveResize:"), Callback.addr(startResize), Mem.cstr("v@:@"));
 			Runtime.class_replaceMethod(made, ObjC.sel("windowDidEndLiveResize:"), Callback.addr(endResize), Mem.cstr("v@:@"));
@@ -267,6 +271,7 @@ class MacWindow {
 		Runtime.class_addMethod(cls, ObjC.sel("windowDidResize:"), Callback.addr(didResize), Mem.cstr("v@:@"));
 		Runtime.class_addMethod(cls, ObjC.sel("windowDidBecomeKey:"), Callback.addr(didChangeKey), Mem.cstr("v@:@"));
 		Runtime.class_addMethod(cls, ObjC.sel("windowDidResignKey:"), Callback.addr(didChangeKey), Mem.cstr("v@:@"));
+		Runtime.class_addMethod(cls, ObjC.sel("windowDidResignMain:"), Callback.addr(didResignMain), Mem.cstr("v@:@"));
 		Runtime.class_addMethod(cls, ObjC.sel("windowDidChangeBackingProperties:"), Callback.addr(didChangeScale), Mem.cstr("v@:@"));
 		Runtime.class_addMethod(cls, ObjC.sel("windowWillStartLiveResize:"), Callback.addr(startResize), Mem.cstr("v@:@"));
 		Runtime.class_addMethod(cls, ObjC.sel("windowDidEndLiveResize:"), Callback.addr(endResize), Mem.cstr("v@:@"));
@@ -985,13 +990,16 @@ class MacWindow {
 	static function step() {
 		var f = onEvent;
 		if (f != null) deliver(f);
+		var l = helder.core.async.Driven.MainLoop.main;
+		if (l != null && !l.turning) l.turn(0);
 		onFrame();
+		if (l != null && !l.turning) l.turn(0);
 	}
 
 	// waits for an event (left in the queue for poll), or seconds
 	static function wait(seconds:Float) {
 		helder.core.async.OsThread.run(() -> {
-			if (app.isNull() || pumped.length > 0) return;
+			if (app.isNull() || pumped.length > 0 || !timer.isNull()) return;
 			var pool = Runtime.objc_autoreleasePoolPush();
 			var until = Msg.idFloat(ObjC.cls("NSDate"), ObjC.sel("dateWithTimeIntervalSinceNow:"), seconds);
 			Msg.idIntPtrPtrBool(app, ObjC.sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), -1, until, mode, false);
@@ -1228,17 +1236,45 @@ class MacWindow {
 		layoutControls();
 	}
 
+	// Synthesize clean MouseUp events for any held buttons whose release was lost
+	// (e.g. released outside the window or while focus left the window).
+	function releaseButtons(mask:Int, ?x:Int, ?y:Int) {
+		var toRelease = buttonsDown & mask;
+		if (toRelease == 0) return;
+		buttonsDown &= ~toRelease;
+		rememberDragEvent(Ptr.nil());
+		var rx = x != null ? x : lastMouseX;
+		var ry = y != null ? y : lastMouseY;
+		for (btn in [1, 2, 3]) {
+			if ((toRelease & (1 << btn)) == 0) continue;
+			var up = new Event();
+			up.kind = MouseUp;
+			up.window = owner;
+			up.button = btn;
+			up.x = rx;
+			up.y = ry;
+			up.mods = 0;
+			dispatch(up);
+		}
+	}
+
 	@:hxmc.callback static function didChangeKey(self:Ptr, cmd:Ptr, note:Ptr):Void {
 		var w = find(Msg.id(note, ObjC.sel("object")));
 		if (w == null) return;
 		w.keepControls();
 		var key = Msg.b(w.window, ObjC.sel("isKeyWindow"));
+		if (!key && w.buttonsDown != 0) w.releaseButtons(w.buttonsDown);
 		if (key == w.owner.active) return;
 		@:privateAccess w.owner.active = key;
 		var e = event;
 		e.kind = Redraw;
 		e.window = w.owner;
 		dispatch(e);
+	}
+
+	@:hxmc.callback static function didResignMain(self:Ptr, cmd:Ptr, note:Ptr):Void {
+		var w = find(Msg.id(note, ObjC.sel("object")));
+		if (w != null && w.buttonsDown != 0) w.releaseButtons(w.buttonsDown);
 	}
 
 	// (the close button where layoutControls put it, in the window: AppKit moves
@@ -1343,6 +1379,17 @@ class MacWindow {
 			case NS.MouseMoved | NS.LeftMouseDragged | NS.RightMouseDragged | NS.OtherMouseDragged:
 				e.kind = MouseMove;
 				e.button = 0;
+			case NS.MouseEntered:
+				if (buttonsDown != 0 && Msg.i(ObjC.cls("NSEvent"), ObjC.sel("pressedMouseButtons")).toInt() == 0) {
+					var p = Msg.pointPointPtr(view, ObjC.sel("convertPoint:fromView:"), location(ev), Ptr.nil());
+					var b = Msg.rect(view, ObjC.sel("bounds"));
+					var rx = Math.floor(p.x * scale);
+					var ry = Math.floor((b.size.height - p.y) * scale);
+					lastMouseX = rx;
+					lastMouseY = ry;
+					releaseButtons(buttonsDown, rx, ry);
+				}
+				return;
 			case NS.Magnify:
 				// (a trackpad's pinch: a Scroll with Control, as browsers send
 				// it; -180 ln(scale) pixels, as many as a wheel's notches for
@@ -1381,16 +1428,25 @@ class MacWindow {
 			var b = Msg.rect(view, ObjC.sel("bounds"));
 			e.x = Math.floor(p.x * scale);
 			e.y = Math.floor((b.size.height - p.y) * scale);
+			lastMouseX = e.x;
+			lastMouseY = e.y;
 			if (e.kind == MouseMove) hover(type != NS.MouseMoved || p.x >= 0 && p.y >= 0 && p.x < b.size.width && p.y < b.size.height);
 			switch type {
 				case NS.LeftMouseDown | NS.RightMouseDown | NS.OtherMouseDown:
 					rememberDragEvent(Ptr.nil());
 					if (type == NS.LeftMouseDown && dragged(ev, e.x, e.y)) return;
+					if (e.button > 0) buttonsDown |= (1 << e.button);
 					rememberDragEvent(ev);
 				case NS.LeftMouseDragged | NS.RightMouseDragged | NS.OtherMouseDragged:
 					if (!dragEvent.isNull()) rememberDragEvent(ev);
-				case NS.LeftMouseUp | NS.RightMouseUp | NS.OtherMouseUp | NS.MouseMoved:
+				case NS.LeftMouseUp | NS.RightMouseUp | NS.OtherMouseUp:
+					if (e.button > 0) buttonsDown &= ~(1 << e.button);
 					rememberDragEvent(Ptr.nil());
+				case NS.MouseMoved:
+					rememberDragEvent(Ptr.nil());
+					if (buttonsDown != 0 && Msg.i(ObjC.cls("NSEvent"), ObjC.sel("pressedMouseButtons")).toInt() == 0) {
+						releaseButtons(buttonsDown, e.x, e.y);
+					}
 				case _:
 			}
 		}
@@ -1483,6 +1539,7 @@ class NS {
 	public static inline var MouseMoved = 5;
 	public static inline var LeftMouseDragged = 6;
 	public static inline var RightMouseDragged = 7;
+	public static inline var MouseEntered = 8;
 	public static inline var KeyDown = 10;
 	public static inline var KeyUp = 11;
 	public static inline var ScrollWheel = 22;

@@ -79,6 +79,7 @@ typedef CmdQuit = {t:String}
 typedef EvtHb = {t:String, stage:String, pages:Int}
 typedef EvtDevtools = {t:String, pid:Int, port:Int, targetId:String}
 typedef EvtFrame = {t:String, pid:Int, seq:Int, w:Int, h:Int, s:Float, ?handle:Null<String>, ?file:Null<String>, bg:Int, cursor:String, ?sy:Int, ?dh:Int}
+typedef EvtCursor = {t:String, pid:Int, cursor:String}
 typedef EvtState = {
 	t:String,
 	pid:Int,
@@ -268,6 +269,10 @@ class Protocol {
 		if (handle != null) msg.handle = handle;
 		if (file != null) msg.file = file;
 		return msg;
+	}
+
+	public static inline function evtCursor(pid:Int, cursor:String):EvtCursor {
+		return {t: "cursor", pid: pid, cursor: cursor};
 	}
 
 	public static inline function evtState(pid:Int, url:String, title:String, stage:String, progress:Float, loading:Bool, js:Bool, res:Int, miss:Int,
