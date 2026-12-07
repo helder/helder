@@ -305,8 +305,10 @@ class FontFile {
 				lineGap = s16(data, os2 + 72);
 			}
 		}
-		if (tables.exists("fvar") && glyf != 0)
-			vars = new Variations(data, tables.get("fvar"), tables.exists("avar") ? tables.get("avar") : -1, tables.exists("gvar") ? tables.get("gvar") : -1);
+		if (tables.exists("fvar"))
+			vars = new Variations(data, tables.get("fvar"), tables.exists("avar") ? tables.get("avar") : -1,
+				tables.exists("gvar") ? tables.get("gvar") : -1, tables.exists("HVAR") ? tables.get("HVAR") : -1,
+				tables.exists("MVAR") ? tables.get("MVAR") : -1);
 		readNames();
 		chooseCmap(unicode);
 		if (italic == false && subfamily.toLowerCase().indexOf("italic") >= 0 || subfamily.toLowerCase().indexOf("oblique") >= 0) italic = true;
@@ -358,6 +360,20 @@ class FontFile {
 	inline function get_axes()
 		return vars == null ? [] : vars.axes;
 
+	// Canonical string key for this instance's normalized variation coordinates
+	// (empty string for default/non-variable instances).
+	public var variationKey(get, never):String;
+
+	function get_variationKey():String {
+		if (coords == null || coords.length == 0) return "";
+		var buf = new StringBuf();
+		for (i in 0...coords.length) {
+			if (i > 0) buf.addChar(",".code);
+			buf.add(Math.round(coords[i] * 16384));
+		}
+		return buf.toString();
+	}
+
 	// the instance at values by axis tag (["wght" => 700]; the defaults for
 	// the others): a face of its own (its own id), the same data
 	public function instance(values:Map<String, Float>):FontFile {
@@ -365,16 +381,61 @@ class FontFile {
 		f.path = path;
 		f.unicodeRange = unicodeRange;
 		f.alias = alias;
+		f.sizeAdjust = sizeAdjust;
+		f.features = features;
+		f.variationSettings = variationSettings;
+		f.engine = engine;
 		if (vars == null) return f;
+		var merged = new Map<String, Float>();
+		if (variationSettings != null) for (k => v in variationSettings) merged.set(k, v);
+		if (values != null) for (k => v in values) merged.set(k, v);
 		f.vars = vars;
-		f.coords = vars.normalize(values);
+		f.coords = vars.normalize(merged);
 		f.variedAdvances = new IntTable();
-		if (values.exists("wght")) f.weight = Std.int(values.get("wght"));
+		if (merged.exists("wght")) f.weight = Std.int(Math.round(merged.get("wght")));
+		if (merged.exists("wdth")) f.width = widthClassOf(merged.get("wdth"));
+		if (merged.exists("ital")) f.italic = merged.get("ital") >= 0.5;
+		else if (merged.exists("slnt") && merged.get("slnt") != 0) f.italic = true;
+		// Apply MVAR font-wide metric deltas when metrics are not @font-face overridden.
+		if (!f.overridden) {
+			var dAsc = vars.metricDelta("hasc", f.coords);
+			var dDesc = vars.metricDelta("hdsc", f.coords);
+			var dGap = vars.metricDelta("hlgp", f.coords);
+			if (dAsc != 0) f.ascender += Math.round(dAsc);
+			if (dDesc != 0) f.descender += Math.round(dDesc);
+			if (dGap != 0) f.lineGap += Math.round(dGap);
+		}
 		return f;
 	}
 
-	// the horizontal advance of a glyph, in font units (an instance's: with
-	// its phantom points' deltas)
+	// Creates a variable instance from CSS font properties (font-weight,
+	// font-stretch %, font-style italic / oblique <deg>, optical size) merged
+	// under explicit font-variation-settings (CSS Fonts 4 §7.1).
+	public function instanceFor(weight:Float, stretch = 100.0, italic = false, obliqueAngle = 0.0, opsz = 0.0, ?settings:Map<String, Float>):FontFile {
+		if (vars == null) return this;
+		var values = new Map<String, Float>();
+		for (a in vars.axes) switch a.tag {
+			case "wght": values.set("wght", weight);
+			case "wdth": values.set("wdth", stretch);
+			case "ital": values.set("ital", italic ? 1.0 : 0.0);
+			case "slnt":
+				// OpenType slnt is counter-clockwise (negative = forward oblique slant).
+				if (obliqueAngle != 0) values.set("slnt", -obliqueAngle);
+				else if (italic) values.set("slnt", -14.0);
+			case "opsz":
+				if (opsz > 0) values.set("opsz", opsz);
+			case _:
+		}
+		if (settings != null) for (k => v in settings) values.set(k, v);
+		return instance(values);
+	}
+
+	static function widthClassOf(pct:Float):Int {
+		return pct <= 56.25 ? 1 : pct <= 68.75 ? 2 : pct <= 81.25 ? 3 : pct <= 93.75 ? 4 : pct <= 106.25 ? 5 : pct <= 118.75 ? 6 : pct <= 137.5 ? 7 : pct <= 175 ? 8 : 9;
+	}
+
+	// the horizontal advance of a glyph, in font units (an instance's: HVAR
+	// delta when present, else its gvar phantom points' deltas)
 	public function advance(g:Int):Float {
 		var a:Float = u16(data, hmtx + 4 * (g < numHMetrics ? g : numHMetrics - 1));
 		if (coords == null) return a;
@@ -384,8 +445,12 @@ class FontFile {
 			var v = variedAdvances.get(g, Math.NaN);
 			lock.release();
 			if (!Math.isNaN(v)) return v;
-			var d = phantom(g);
-			v = a + d[1] - d[0];
+			if (vars.hasHvar()) {
+				v = a + Math.round(vars.advanceDelta(g, coords));
+			} else {
+				var d = phantom(g);
+				v = a + d[1] - d[0];
+			}
 			lock.acquire();
 			variedAdvances.set(g, v);
 			lock.release();
@@ -394,8 +459,12 @@ class FontFile {
 		#end
 		var v = variedAdvances.get(g, Math.NaN);
 		if (!Math.isNaN(v)) return v;
-		var d = phantom(g);
-		v = a + d[1] - d[0];
+		if (vars.hasHvar()) {
+			v = a + Math.round(vars.advanceDelta(g, coords));
+		} else {
+			var d = phantom(g);
+			v = a + d[1] - d[0];
+		}
 		variedAdvances.set(g, v);
 		return v;
 	}
@@ -1264,7 +1333,7 @@ class FontFile {
 	// a glyph's colour paint (COLR, version 1's or version 0's layers), null: none
 	public function colorPaint(g:Int):Null<ColorPaint> {
 		var c = colr;
-		return c == null ? null : c.paint(g);
+		return c == null ? null : c.paint(g, coords);
 	}
 
 	// a glyph's colour layers (COLR version 0, CPAL's first palette): each a

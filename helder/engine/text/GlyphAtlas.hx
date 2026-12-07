@@ -79,6 +79,8 @@ class GlyphAtlas {
 	// (every glyph kept, the empty ones too: what a repack goes through)
 	var glyphs:Array<AtlasGlyph> = [];
 	var spare:Array<AtlasGlyph> = [];
+	// Cached COLRv0 / COLRv1 premultiplied RGBA8 color glyph bitmaps
+	final colorGlyphs = new Map<String, Null<ColorAtlasGlyph>>();
 	var back = Bytes.alloc(0);
 	var frame = 0;
 	// (what draws a glyph, kept for the next: the pipeline and rasterizer; a
@@ -129,6 +131,39 @@ class GlyphAtlas {
 		}
 		g.used = frame;
 		return g;
+	}
+
+	// Rasterizes and caches a COLRv0 / COLRv1 color glyph as a premultiplied
+	// RGBA8 bitmap, keyed by font id (including variation instance), glyph id,
+	// size, foreground color, and palette. Returns null for non-COLR glyphs.
+	public function getColor(font:FontFile, glyph:Int, size:Float, ?palette:Array<Int>, foreground = 0xFF000000):Null<ColorAtlasGlyph> {
+		if (!drawable(size, 0) || !font.hasColor) return null;
+		var key = colorKey(font, glyph, size, palette, foreground);
+		if (colorGlyphs.exists(key)) {
+			var hit = colorGlyphs.get(key);
+			if (hit != null) hit.used = frame;
+			return hit;
+		}
+		var bmp = ColrRasterizer.rasterize(font, glyph, size, palette, foreground);
+		var cg = bmp == null ? null : new ColorAtlasGlyph(bmp.width, bmp.height, bmp.left, bmp.top, bmp.pixels, frame);
+		colorGlyphs.set(key, cg);
+		return cg;
+	}
+
+	// Clears cached COLR color glyphs not used in the current frame.
+	public function pruneColorGlyphs() {
+		for (k => v in colorGlyphs)
+			if (v == null || v.used < frame) colorGlyphs.remove(k);
+	}
+
+	static function colorKey(font:FontFile, glyph:Int, size:Float, palette:Null<Array<Int>>, foreground:Int):String {
+		var pHash = 0;
+		if (palette != null) {
+			pHash = palette.length;
+			for (c in palette) pHash = (pHash * 31 + c) | 0;
+		}
+		var vk = font.variationKey;
+		return font.id + (vk.length > 0 ? ":" + vk : "") + ":" + glyph + ":" + size + ":" + foreground + ":" + pHash;
 	}
 
 	// Whether the glyph is already cached in the atlas (zero allocation).
@@ -847,5 +882,25 @@ private class GlyphWorker {
 				var c = Std.int(v + 0.5);
 				dst.set(y * stride + x, c > 255 ? 255 : c);
 			}
+	}
+}
+
+// A rasterized COLRv0 / COLRv1 color glyph (premultiplied RGBA8 pixels) cached
+// in GlyphAtlas.
+class ColorAtlasGlyph {
+	public final width:Int;
+	public final height:Int;
+	public final left:Int;
+	public final top:Int;
+	public final pixels:Bytes;
+	public var used:Int;
+
+	public function new(width:Int, height:Int, left:Int, top:Int, pixels:Bytes, used:Int) {
+		this.width = width;
+		this.height = height;
+		this.left = left;
+		this.top = top;
+		this.pixels = pixels;
+		this.used = used;
 	}
 }

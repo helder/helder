@@ -23,8 +23,14 @@ class Variations {
 	var glyphCount = 0;
 	var longOffsets = false;
 	var dataStart = 0;
+	var hvarStore:Null<ItemVariationStore> = null;
+	var hvarAdvMap = 0;
+	var mvar = -1;
+	var mvarRecordSize = 0;
+	var mvarRecordCount = 0;
+	var mvarStore:Null<ItemVariationStore> = null;
 
-	public function new(data:Bytes, fvar:Int, avar:Int, gvar:Int) {
+	public function new(data:Bytes, fvar:Int, avar:Int, gvar:Int, hvar = -1, mvar = -1) {
 		this.data = data;
 		var arrays = u16(data, fvar + 4), count = u16(data, fvar + 8), size = u16(data, fvar + 10);
 		for (i in 0...count) {
@@ -34,26 +40,72 @@ class Variations {
 		axisCount = count;
 		for (i in 0...count)
 			maps.push([]);
-		if (avar >= 0) {
+		if (avar >= 0 && avar + 8 <= data.length && u16(data, avar) == 1) {
 			var n = u16(data, avar + 6), p = avar + 8;
 			for (i in 0...n) {
+				if (p + 2 > data.length) break;
 				var pairs = u16(data, p);
 				p += 2;
 				var m = i < count ? maps[i] : [];
 				for (k in 0...pairs) {
+					if (p + 4 > data.length) break;
 					m.push(f2dot14(p));
 					m.push(f2dot14(p + 2));
 					p += 4;
 				}
 			}
 		}
-		if (gvar >= 0) {
+		if (gvar >= 0 && gvar + 20 <= data.length) {
 			this.gvar = gvar;
 			sharedTuples = gvar + u32(data, gvar + 8);
 			glyphCount = u16(data, gvar + 12);
 			longOffsets = u16(data, gvar + 14) & 1 != 0;
 			dataStart = gvar + u32(data, gvar + 16);
 		}
+		if (hvar >= 0 && hvar + 20 <= data.length && u16(data, hvar) == 1) {
+			var storeOff = u32(data, hvar + 4);
+			var advOff = u32(data, hvar + 8);
+			if (storeOff > 0 && hvar + storeOff < data.length) {
+				hvarStore = new ItemVariationStore(data, hvar + storeOff, data.length);
+				hvarAdvMap = advOff > 0 ? hvar + advOff : 0;
+			}
+		}
+		if (mvar >= 0 && mvar + 12 <= data.length && u16(data, mvar) == 1) {
+			var recSize = u16(data, mvar + 6);
+			var recCount = u16(data, mvar + 8);
+			var storeOff = u16(data, mvar + 10);
+			if (recSize >= 8 && storeOff > 0 && mvar + storeOff < data.length) {
+				this.mvar = mvar;
+				mvarRecordSize = recSize;
+				mvarRecordCount = recCount;
+				mvarStore = new ItemVariationStore(data, mvar + storeOff, data.length);
+			}
+		}
+	}
+
+	public inline function hasHvar():Bool
+		return hvarStore != null;
+
+	// Horizontal advance width delta from HVAR (0 when no HVAR table).
+	public function advanceDelta(g:Int, coords:Array<Float>):Float {
+		if (hvarStore == null) return 0;
+		return hvarStore.mappedDelta(hvarAdvMap, g, coords);
+	}
+
+	// Font-wide metric delta from MVAR for a 4-char tag (e.g. "hasc", "hdsc", "hlgp").
+	public function metricDelta(tag:String, coords:Array<Float>):Float {
+		if (mvarStore == null || mvarRecordCount == 0 || tag.length != 4) return 0;
+		var base = mvar + 12;
+		for (i in 0...mvarRecordCount) {
+			var r = base + i * mvarRecordSize;
+			if (r + 8 > data.length) break;
+			if (data.getString(r, 4) == tag) {
+				var outer = u16(data, r + 4);
+				var inner = u16(data, r + 6);
+				return mvarStore.delta(outer, inner, coords);
+			}
+		}
+		return 0;
 	}
 
 	// user values by axis tag (each axis's default when not given; clamped) as
@@ -258,10 +310,7 @@ class Variations {
 			var c = data.get(p++), run = (c & 0x3F) + 1;
 			for (k in 0...run) {
 				if (i >= count) break;
-				if (c & 0xC0 == 0xC0) {
-					out[i++] = u32(data, p);
-					p += 4;
-				} else if (c & 0x80 != 0) out[i++] = 0 else if (c & 0x40 != 0) {
+				if (c & 0x80 != 0) out[i++] = 0 else if (c & 0x40 != 0) {
 					out[i++] = s16(data, p);
 					p += 2;
 				} else {
@@ -290,4 +339,157 @@ class Variations {
 
 	static inline function u32(b:Bytes, p:Int):Int
 		return (b.get(p) << 24) | (b.get(p + 1) << 16) | (b.get(p + 2) << 8) | b.get(p + 3);
+}
+
+// OpenType ItemVariationStore (format 1) + DeltaSetIndexMap (formats 0 and 1):
+// shared by HVAR, MVAR, and COLR v1 variable paint tables.
+class ItemVariationStore {
+	final data:Bytes;
+	final store:Int;
+	final end:Int;
+	final regionList:Int;
+	final regionAxes:Int;
+	final regionCount:Int;
+	final dataCount:Int;
+
+	public function new(data:Bytes, store:Int, end:Int) {
+		this.data = data;
+		this.store = store;
+		this.end = end > data.length ? data.length : end;
+		if (store < 0 || store + 8 > this.end || u16(store) != 1) {
+			regionList = 0;
+			regionAxes = 0;
+			regionCount = 0;
+			dataCount = 0;
+			return;
+		}
+		var rOff = u32(store + 2);
+		var rl = store + rOff;
+		if (rOff == 0 || rl + 4 > this.end) {
+			regionList = 0;
+			regionAxes = 0;
+			regionCount = 0;
+			dataCount = 0;
+			return;
+		}
+		regionList = rl;
+		regionAxes = u16(rl);
+		regionCount = u16(rl + 2);
+		dataCount = u16(store + 6);
+	}
+
+	// Evaluates the raw (unrounded) variation delta for (outer, inner) at normalized coords.
+	public function delta(outer:Int, inner:Int, coords:Array<Float>):Float {
+		if (regionList == 0 || outer < 0 || outer >= dataCount || inner < 0) return 0;
+		var offPos = store + 8 + outer * 4;
+		if (offPos + 4 > end) return 0;
+		var ivdOff = u32(offPos);
+		if (ivdOff == 0) return 0;
+		var ivd = store + ivdOff;
+		if (ivd + 6 > end) return 0;
+		var itemCount = u16(ivd);
+		if (inner >= itemCount) return 0;
+		var wordDeltaCount = u16(ivd + 2);
+		var longWords = (wordDeltaCount & 0x8000) != 0;
+		var wordCount = wordDeltaCount & 0x7FFF;
+		var regCount = u16(ivd + 4);
+		if (wordCount > regCount) return 0;
+		var regIdxBase = ivd + 6;
+		var deltaBase = regIdxBase + regCount * 2;
+		var rowSize = longWords ? (wordCount * 4 + (regCount - wordCount) * 2) : (wordCount * 2 + (regCount - wordCount));
+		var row = deltaBase + inner * rowSize;
+		if (row + rowSize > end) return 0;
+		var sum = 0.0;
+		var p = row;
+		for (k in 0...regCount) {
+			var d:Float;
+			if (longWords) {
+				if (k < wordCount) {
+					d = s32(p);
+					p += 4;
+				} else {
+					d = s16(p);
+					p += 2;
+				}
+			} else {
+				if (k < wordCount) {
+					d = s16(p);
+					p += 2;
+				} else {
+					var b = data.get(p++);
+					d = b >= 128 ? b - 256 : b;
+				}
+			}
+			if (d == 0) continue;
+			var rIdx = u16(regIdxBase + k * 2);
+			var s = regionScalar(rIdx, coords);
+			if (s != 0) sum += d * s;
+		}
+		return sum;
+	}
+
+	// Evaluates the variation delta for `index` through a DeltaSetIndexMap at
+	// `mapOffset` (if `mapOffset <= 0`, uses direct mapping outer=0, inner=index).
+	public function mappedDelta(mapOffset:Int, index:Int, coords:Array<Float>):Float {
+		if (regionList == 0 || index < 0) return 0;
+		if (mapOffset <= 0) return delta(0, index, coords);
+		if (mapOffset + 4 > end) return 0;
+		var format = data.get(mapOffset);
+		var entryFormat = data.get(mapOffset + 1);
+		var innerBits = (entryFormat & 0x0F) + 1;
+		var entrySize = ((entryFormat >> 4) & 0x03) + 1;
+		var mapCount:Int;
+		var dataPos:Int;
+		if (format == 0) {
+			mapCount = u16(mapOffset + 2);
+			dataPos = mapOffset + 4;
+		} else if (format == 1) {
+			if (mapOffset + 6 > end) return 0;
+			mapCount = u32(mapOffset + 2);
+			dataPos = mapOffset + 6;
+		} else return 0;
+		if (mapCount <= 0) return 0;
+		var idx = index >= mapCount ? mapCount - 1 : index;
+		var p = dataPos + idx * entrySize;
+		if (p + entrySize > end) return 0;
+		var v = 0;
+		for (b in 0...entrySize)
+			v = (v << 8) | data.get(p + b);
+		var outer = v >>> innerBits;
+		var inner = v & ((1 << innerBits) - 1);
+		return delta(outer, inner, coords);
+	}
+
+	function regionScalar(regionIndex:Int, coords:Array<Float>):Float {
+		if (regionIndex < 0 || regionIndex >= regionCount) return 0;
+		var base = regionList + 4 + regionIndex * regionAxes * 6;
+		if (base + regionAxes * 6 > end) return 0;
+		var scalar = 1.0;
+		for (i in 0...regionAxes) {
+			var p = base + i * 6;
+			var start = s16(p) / 16384;
+			var peak = s16(p + 2) / 16384;
+			var stop = s16(p + 4) / 16384;
+			var v = i < coords.length ? coords[i] : 0.0;
+			if (start > peak || peak > stop || (start < 0 && stop > 0 && peak != 0)) continue;
+			if (peak == 0 || v == peak) continue;
+			if (v <= start || v >= stop) return 0;
+			scalar *= v < peak ? (v - start) / (peak - start) : (stop - v) / (stop - peak);
+		}
+		return scalar;
+	}
+
+	inline function u16(p:Int):Int
+		return (data.get(p) << 8) | data.get(p + 1);
+
+	inline function s16(p:Int):Int {
+		var v = u16(p);
+		return v >= 0x8000 ? v - 0x10000 : v;
+	}
+
+	inline function u32(p:Int):Int
+		return (data.get(p) << 24) | (data.get(p + 1) << 16) | (data.get(p + 2) << 8) | data.get(p + 3);
+
+	inline function s32(p:Int):Int
+		return u32(p);
 }

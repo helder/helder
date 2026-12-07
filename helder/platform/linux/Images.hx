@@ -49,7 +49,7 @@ class Images {
 			var ok = switch lib {
 				case "tiff": Tiff.load("libtiff.so.6") == null || Tiff.load("libtiff.so.5") == null;
 				case "heif": Heif.load("libheif.so.1") == null;
-				case "avif": Avif.load("libavif.so.16") == null || Avif.load("libavif.so.15") == null || Avif.load("libavif.so.13") == null;
+				case "avif": Avif.load("libavif.so.16") == null || Avif.load("libavif.so.15") == null || Avif.load("libavif.so.13") == null || Avif.load("libavif.so") == null;
 				case "raw": Raw.load("libraw_r.so.23") == null || Raw.load("libraw.so.23") == null || Raw.load("libraw_r.so.20") == null || Raw.load("libraw.so.20") == null;
 				case _: false;
 			}
@@ -79,6 +79,114 @@ class Images {
 
 	public static function supports(ext:String):Bool
 		return libFor(ext) != null;
+
+	public static function decodeAvif(bytes:Bytes):{width:Int, height:Int, rgba:Bytes} {
+		var lib = libFor("avif");
+		if (lib == "avif") return avifBytes(bytes);
+		if (lib == "heif") return heifBytes(bytes);
+		throw ImageError.unsupported("Images: no libavif or libheif AV1 decoder on this system");
+	}
+
+	static function ispeLimitsBytes(head:Bytes) {
+		var lim = head.length < 65536 ? head.length : 65536;
+		var w = 0, h = 0, i = 4;
+		while (i + 16 <= lim) {
+			if (head.get(i) == "i".code && head.getString(i, 4) == "ispe") {
+				inline function be(p:Int):Int
+					return (head.get(p) << 24) | (head.get(p + 1) << 16) | (head.get(p + 2) << 8) | head.get(p + 3);
+				var bw = be(i + 8), bh = be(i + 12);
+				if ((bw : Float) * bh > (w : Float) * h) {
+					w = bw;
+					h = bh;
+				}
+			}
+			i++;
+		}
+		if (w != 0) ImageLimits.check("Images", w, h, 4);
+	}
+
+	static function avifBytes(bytes:Bytes):{width:Int, height:Int, rgba:Bytes} {
+		ispeLimitsBytes(bytes);
+		var copy = IoBuffer.alloc(bytes.length);
+		copy.view().blit(0, bytes, 0, bytes.length);
+		var dec = Avif.avifDecoderCreate(), img = Avif.avifImageCreateEmpty();
+		var r = Avif.avifDecoderReadMemory(dec, img, copy.ptr, (bytes.length : hxmc.I64));
+		Avif.avifDecoderDestroy(dec);
+		copy.free();
+		if (r != 0) {
+			Avif.avifImageDestroy(img);
+			throw ImageError.corrupt("Images: libavif cannot decode it (" + r + ")");
+		}
+		return avifImageToRgba(img);
+	}
+
+	static function heifBytes(bytes:Bytes):{width:Int, height:Int, rgba:Bytes} {
+		ispeLimitsBytes(bytes);
+		var copy = IoBuffer.alloc(bytes.length);
+		copy.view().blit(0, bytes, 0, bytes.length);
+		var ctx = Heif.heif_context_alloc();
+		var out:Ptr<Ptr> = LibC.malloc(16);
+		out.value = Ptr.nil();
+		function fail(e:ImageError):Dynamic {
+			LibC.free(cast out);
+			Heif.heif_context_free(ctx);
+			copy.free();
+			throw e;
+		}
+		if (Heif.heif_context_read_from_memory_without_copy(ctx, copy.ptr, (bytes.length : hxmc.I64), Ptr.nil()).toInt() != 0)
+			fail(ImageError.corrupt("Images: libheif cannot read it"));
+		if (Heif.heif_context_get_primary_image_handle(ctx, out).toInt() != 0 || out.value.isNull())
+			fail(ImageError.corrupt("Images: no primary image"));
+		var handle = out.value;
+		var result:LinuxImage = null;
+		try {
+			result = heifPixels(handle, out);
+		} catch (e:haxe.Exception) {
+			Heif.heif_image_handle_release(handle);
+			LibC.free(cast out);
+			Heif.heif_context_free(ctx);
+			copy.free();
+			throw Errors.kept(e);
+		}
+		Heif.heif_image_handle_release(handle);
+		LibC.free(cast out);
+		Heif.heif_context_free(ctx);
+		copy.free();
+		return {width: result.width, height: result.height, rgba: result.rgba};
+	}
+
+	static function avifImageToRgba(img:Ptr):{width:Int, height:Int, rgba:Bytes} {
+		// (avifImage: width, height first, in every version)
+		var dims:Ptr<Int32> = cast img, w = dims[0], h = dims[1];
+		try ImageLimits.check("SystemImages", w, h, 4) catch (e:ImageError) {
+			Avif.avifImageDestroy(img);
+			throw Errors.kept(e);
+		}
+		var rgb:Ptr<Int32> = LibC.malloc(256);
+		LibC.memset(cast rgb, 0, 256);
+		Avif.avifRGBImageSetDefaults(cast rgb, img);
+		rgb[2] = 8;
+		rgb[3] = 1; // (AVIF_RGB_FORMAT_RGBA)
+		Avif.avifRGBImageAllocatePixels(cast rgb);
+		var pixels:Ptr<UInt8> = Ptr.nil(), row = 0, k = 16, base:Ptr<UInt8> = cast rgb;
+		while (k + 12 <= 256 && pixels.isNull()) {
+			var p:Ptr<Ptr> = cast base.add(k), next:Ptr<Int32> = cast base.add(k + 8);
+			if (!p.value.isNull() && next.value == w * 4) {
+				pixels = cast p.value;
+				row = w * 4;
+			}
+			k += 8;
+		}
+		var ok = !pixels.isNull() && Avif.avifImageYUVToRGB(img, cast rgb) == 0;
+		var rgba = Bytes.alloc(w * h * 4);
+		if (ok) for (y in 0...h)
+			BytesPtr.copyIn(rgba, y * w * 4, pixels.add(y * row), w * 4);
+		Avif.avifRGBImageFreePixels(cast rgb);
+		LibC.free(cast rgb);
+		Avif.avifImageDestroy(img);
+		if (!ok) throw ImageError.corrupt("SystemImages: libavif's colours");
+		return {width: w, height: h, rgba: rgba};
+	}
 
 	public static function decode(path:String, ext:String, side:Int, thumbnail:Bool):LinuxImage {
 		var lib = libFor(ext), reduced = thumbnail && side > 0 ? side : 0;
@@ -395,6 +503,7 @@ class Heif {
 	static function heif_context_alloc():Ptr;
 	static function heif_context_free(ctx:Ptr):Void;
 	static function heif_context_read_from_file(ctx:Ptr, path:Ptr, options:Ptr):hxmc.I64;
+	static function heif_context_read_from_memory_without_copy(ctx:Ptr, data:Ptr, size:hxmc.I64, options:Ptr):hxmc.I64;
 	static function heif_context_get_primary_image_handle(ctx:Ptr, out:Ptr):hxmc.I64;
 	static function heif_image_handle_get_width(h:Ptr):Int;
 	static function heif_image_handle_get_height(h:Ptr):Int;
@@ -417,6 +526,7 @@ class Avif {
 	static function avifImageCreateEmpty():Ptr;
 	static function avifImageDestroy(i:Ptr):Void;
 	static function avifDecoderReadFile(d:Ptr, img:Ptr, path:Ptr):Int;
+	static function avifDecoderReadMemory(d:Ptr, img:Ptr, data:Ptr, size:hxmc.I64):Int;
 	static function avifRGBImageSetDefaults(rgb:Ptr, img:Ptr):Void;
 	static function avifRGBImageAllocatePixels(rgb:Ptr):Int;
 	static function avifImageYUVToRGB(img:Ptr, rgb:Ptr):Int;

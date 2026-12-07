@@ -114,7 +114,7 @@ class Image {
 			return bmp;
 		}
 		#end
-		var w = 0, h = 0, rgba:Bytes, isOpaque = false;
+		var w = 0, h = 0, rgba:Bytes, isOpaque = false, isPremultiplied = false;
 		#if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
 		var d = PngDecoder.decode(bytes);
 		w = d.width;
@@ -140,6 +140,12 @@ class Image {
 				h = d.height;
 				rgba = d.rgba;
 				isOpaque = WebpDecoder.isOpaque(bytes);
+			case "avif":
+				var d = AvifDecoder.decode(bytes);
+				w = d.width;
+				h = d.height;
+				rgba = d.rgba;
+				isPremultiplied = d.premultiplied;
 			case _:
 				var d = PngDecoder.decode(bytes);
 				w = d.width;
@@ -148,7 +154,7 @@ class Image {
 				isOpaque = PngDecoder.isOpaque(bytes);
 		}
 		#end
-		if (!isOpaque) premultiplyInPlace(rgba);
+		if (!isOpaque && !isPremultiplied) premultiplyInPlace(rgba);
 		return new helder.core.Bitmap(w, h, rgba);
 	}
 
@@ -339,6 +345,7 @@ class Image {
 			var size = JpegDecoder.size(b, o, n);
 			return size == null || !Exif.swaps(Exif.jpegOrientation(b, o, n)) ? size : {width: size.height, height: size.width};
 		}
+		if (AvifDecoder.is(b, o, n)) return AvifDecoder.size(b, o, n);
 		return null;
 	}
 
@@ -365,7 +372,7 @@ class Image {
 			return img;
 		}
 		#end
-		var w = 0, h = 0, rgba:Bytes, isOpaque = false;
+		var w = 0, h = 0, rgba:Bytes, isOpaque = false, isPremultiplied = false;
 		#if (hxmc.target == "ios-arm64" || hxmc.target == "ios-sim-arm64")
 		var d = PngDecoder.decode(bytes);
 		w = d.width;
@@ -391,6 +398,12 @@ class Image {
 				h = d.height;
 				rgba = d.rgba;
 				isOpaque = WebpDecoder.isOpaque(bytes);
+			case "avif":
+				var d = AvifDecoder.decode(bytes);
+				w = d.width;
+				h = d.height;
+				rgba = d.rgba;
+				isPremultiplied = d.premultiplied;
 			case _:
 				var d = PngDecoder.decode(bytes);
 				w = d.width;
@@ -401,6 +414,7 @@ class Image {
 		#end
 		var img = new Image(w, h, rgba);
 		img.opaque = isOpaque;
+		img.dataPremultiplied = isPremultiplied;
 		img.source = {bytes: bytes, type: type};
 		return img;
 	}
@@ -411,11 +425,11 @@ class Image {
 		return r.length >= 8 && r.u8(0) == 0x89 && r.u8(1) == 0x50 && r.u8(2) == 0x4E && r.u8(3) == 0x47;
 	}
 
-	// a file's type by its signature: "jpeg", "gif", "webp", else "png"
+	// a file's type by its signature: "jpeg", "gif", "webp", "avif", else "png"
 	public static function typeOf(bytes:Bytes):String {
 		var r = new ByteReader(bytes);
 		return r.length >= 2 && r.u8(0) == 0xFF && r.u8(1) == 0xD8 ? "jpeg" : r.length >= 4 && r.string(0, 4) == "GIF8" ? "gif" : r.length >= 12
-			&& r.string(0, 4) == "RIFF" && r.string(8, 4) == "WEBP" ? "webp" : "png";
+			&& r.string(0, 4) == "RIFF" && r.string(8, 4) == "WEBP" ? "webp" : AvifDecoder.is(bytes) ? "avif" : "png";
 	}
 
 	// other's pixels and size in this image (its source too): renderers
