@@ -194,6 +194,7 @@ class Events {
 		return isObject(v) ? {capture: memberBool(v, "capture")} : {capture: bool(v)};
 
 	public static function setup() {
+		helder.engine.dom.EventTarget.inlineHandler = inlineHandler;
 		var perf:Dynamic = null;
 		var perfNow:Dynamic = null;
 		var origin = haxe.Timer.stamp() * 1000;
@@ -926,14 +927,19 @@ class Events {
 		return {ok: false, value: null};
 	}
 
-	// (compile an HTML event handler content attribute via Function when Eval is installed,
-	// with a lightweight fallback for AOT builds without dynamic eval)
-	static function compileAttribute(src:String, onerror:Bool):Dynamic {
+	// (compile an HTML event handler content attribute via Function when Eval is installed: the element, its
+	// form and the document before the global scope, HTML 8.1.8.1; with a lightweight fallback for AOT builds
+	// without dynamic eval)
+	static function compileAttribute(el:helder.engine.dom.Element, name:String, src:String, onerror:Bool):Dynamic {
 		var fnCtor = Builtins.globals.get("Function");
 		if (fnCtor == null) return null;
 		return try {
-			var args:Array<Dynamic> = onerror ? ["event", "source", "lineno", "colno", "error", src] : ["event", src];
-			construct(fnCtor, args, fnCtor);
+			var parameters = onerror ? "event, source, lineno, colno, error" : "event";
+			var maker = construct(fnCtor, ["document", "form", "element",
+				'with (document) with (form) with (element) return function $name($parameters) {\n$src\n}'], fnCtor);
+			var form:Null<helder.engine.dom.Node> = el.parentNode;
+			while (form != null && !(Std.isOfType(form, helder.engine.dom.Element) && (cast form : helder.engine.dom.Element).localName == "form")) form = form.parentNode;
+			call(maker, undef(), [wrap(el.ownerDocument), form == null ? new JsObject(null) : wrap(form), wrap(el)]);
 		} catch (e:Dynamic) {
 			if (isObject(e) && getNamed(e, "name") == "EvalError") {
 				var body = StringTools.trim(src);
@@ -959,7 +965,27 @@ class Events {
 		}
 	}
 
-	static function setHandler(t:Dynamic, name:String, type:String, v:Dynamic) {
+	static var inlineType = "";
+	static var inlineName = "";
+
+	// (markup a script parsed or cloned, innerHTML's: its handler listens before what scripts added)
+	static function inlineHandler(el:helder.engine.dom.Element, type:String) {
+		if (type != inlineType) {
+			inlineType = type;
+			inlineName = "on" + type.toLowerCase();
+		}
+		var name = inlineName, src = el.getAttribute(name);
+		if (src == null) return;
+		var o:JsDom = wrap(el);
+		if (o.handlers != null && o.handlers.exists(name) || !has(o.proto, name)) return;
+		if (WINDOW_FORWARDED.contains(name) && (el.localName == "body" || el.localName == "frameset")) return;
+		Dom.within(el.ownerDocument?.defaultView, () -> {
+			var fn = compileAttribute(el, name, src, false);
+			if (fn != null) setHandler(o, name, type, fn, true);
+		});
+	}
+
+	static function setHandler(t:Dynamic, name:String, type:String, v:Dynamic, first = false) {
 		var et = target(t), all = Dom.handlers(t);
 		var h = all.get(name);
 		var fn = isCallable(v) ? v : null;
@@ -991,7 +1017,7 @@ class Events {
 					throw x;
 				}
 				Dom.current = was;
-			}, key);
+			}, key, first ? {first: true} : null);
 		} else h.fn = fn;
 	}
 
@@ -1004,7 +1030,7 @@ class Events {
 		if (value == null) {
 			setHandler(targetObj, name, eventType, null);
 		} else {
-			var fn = compileAttribute(value, forwarded && name == "onerror");
+			var fn = compileAttribute(el, name, value, forwarded && name == "onerror");
 			if (fn != null) setHandler(targetObj, name, eventType, fn);
 		}
 	}
@@ -1019,9 +1045,9 @@ class Events {
 			if (Std.isOfType(t, JsDom)) {
 				var raw = (cast t : JsDom).target;
 				if (Std.isOfType(raw, helder.engine.dom.Element)) {
-					var src = (cast raw : helder.engine.dom.Element).getAttribute(name);
+					var el:helder.engine.dom.Element = cast raw, src = el.getAttribute(name);
 					if (src != null) {
-						var fn = compileAttribute(src, false);
+						var fn = compileAttribute(el, name, src, false);
 						if (fn != null) {
 							setHandler(t, name, eventType, fn);
 							return fn;

@@ -91,7 +91,7 @@ class Groups {
 		{name: "dom.frames", installer: "DomFrames", names: ["requestAnimationFrame", "cancelAnimationFrame", "matchMedia", "ResizeObserver",
 			"IntersectionObserver", "getBoundingClientRect", "getClientRects", "DOMRect", "DOMRectReadOnly", "DOMRectList", "DOMPoint",
 			"DOMPointReadOnly", "DOMQuad", "DOMMatrixReadOnly", "WebKitCSSMatrix", "innerWidth", "innerHeight",
-			"devicePixelRatio", "MediaQueryList", "getComputedStyle"]},
+			"devicePixelRatio", "MediaQueryList", "getComputedStyle", "innerText", "outerText"]},
 		// (a script writing attributes, classes or markup from strings: the open world, the cascade and every tag)
 		{name: "dom.open", installer: "DomOpen", names: ["setAttribute", "setAttributeNS", "toggleAttribute", "className", "classList", "innerHTML",
 			"outerHTML", "createElement", "createElementNS", "DOMParser", "insertAdjacentHTML", "cssText"]},

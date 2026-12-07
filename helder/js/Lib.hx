@@ -870,7 +870,8 @@ class Lib {
 
 	// (an own property enumerable: a proxy's by its descriptor)
 	public static function enumerableOwn(o:JsObject, k:String):Bool {
-		if (o.bits & JsObject.PROXY == 0) return !(o.form == Form.ARRAY && k == "length") && o.attr(k) & Attr.HIDDEN == 0;
+		if (o.bits & JsObject.PROXY == 0) return !(o.form == Form.ARRAY && k == "length") && o.attr(k) & Attr.HIDDEN == 0
+			&& (o.form != Form.INDEXED || index(k) >= 0 || o.hasOwn(k));
 		var d = Exotics.own(o, k);
 		return !same(d, undef()) && Seed.truth(get(d, "enumerable"));
 	}

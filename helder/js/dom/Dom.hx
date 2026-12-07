@@ -147,6 +147,8 @@ class Dom {
 			return wrap(d);
 		});
 
+		// (nothing to stop: a document here is loaded before its scripts run)
+		Builtins.globals.set("stop", Builtins.native("stop", 0, (_, _, _) -> undef()));
 		var serializer = iface("XMLSerializer", null, 0, (_, nt) -> new JsDom(protoFor(nt, "XMLSerializer"), new Serializer()));
 		op(serializer, "serializeToString", 1, (t, a) -> {
 			self(t, Serializer);

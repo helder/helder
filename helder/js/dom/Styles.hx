@@ -1508,6 +1508,10 @@ class Styles {
 			} else ruleBlock.set((cast d : RuleDecl).block, name, text(v), "");
 		});
 
+	// an element's computed value, getComputedStyle's
+	public static function computed(el:Element, name:String):String
+		return get(new Computed(el), name);
+
 	static function get(d:Declaration, name:String):String {
 		if (Std.isOfType(d, Inline)) return inlineBlock != null ? inlineBlock.get(cast d, name) : block.get(d.el, name);
 		if (Std.isOfType(d, RuleDecl)) return ruleBlock.get((cast d : RuleDecl).block, name);
@@ -1978,44 +1982,6 @@ private class HeadlessLayout {
 		return "auto";
 	}
 
-	// Temporarily expose CSSOM-mutated <style> sheets to CssCascade / DocumentView without mutating DOM versions or sibling pointers.
-	static function withStyleOverrides<T>(doc:Document, fn:Void->T):T {
-		var overrides = CssOmSheet.collectOverrides(doc);
-		if (overrides.length == 0) return fn();
-		var ctx = Frames.context();
-		var saved:Array<{el:Element, first:Null<Node>, last:Null<Node>}> = [];
-		for (ov in overrides) {
-			var el = ov.el;
-			var sheet = ov.sheet;
-			var active = !sheet.disabled;
-			if (active && sheet.mediaModified) {
-				var mt = sheet.mediaList.getMediaText();
-				if (mt != "") {
-					var mq = helder.engine.css.CssMedia.parse(helder.core.css.Css.values(mt));
-					if (mq != null && !mq.matches(ctx)) active = false;
-				}
-			}
-			saved.push({el: el, first: el.firstChild, last: el.lastChild});
-			var replacement = doc.createTextNode(active ? sheet.cssText : "");
-			el.firstChild = replacement;
-			el.lastChild = replacement;
-		}
-		try {
-			var res = fn();
-			for (s in saved) {
-				s.el.firstChild = s.first;
-				s.el.lastChild = s.last;
-			}
-			return res;
-		} catch (e:Dynamic) {
-			for (s in saved) {
-				s.el.firstChild = s.first;
-				s.el.lastChild = s.last;
-			}
-			throw e;
-		}
-	}
-
 	static inline function livePage(doc:Document):Null<helder.engine.ui.Page> {
 		return doc.host != null ? helder.engine.ui.Page.of(doc) : null;
 	}
@@ -2057,12 +2023,12 @@ private class HeadlessLayout {
 			}
 		}
 		var ctx = Frames.context();
-		cachedStyles = withStyleOverrides(doc, () -> helder.engine.css.CssCascade.styles(doc, {
+		cachedStyles = helder.engine.css.CssCascade.styles(doc, {
 			media: ctx,
 			viewport: {width: ctx.width, height: ctx.height},
 			url: doc.url,
 			hints: true
-		}));
+		});
 		return cachedStyles;
 	}
 
@@ -2075,15 +2041,13 @@ private class HeadlessLayout {
 			Styles.liveReuseCount++;
 			page.syncView();
 		} else {
-			withStyleOverrides(doc, () -> {
-				var view = helder.engine.ui.box.DocumentView.html(doc, {
-					media: ctx,
-					viewport: {width: ctx.width, height: ctx.height},
-					url: doc.url
-				});
-				view.layout(ctx.width, ctx.height);
-				return view;
+			var view = helder.engine.ui.box.DocumentView.html(doc, {
+				media: ctx,
+				viewport: {width: ctx.width, height: ctx.height},
+				url: doc.url
 			});
+			view.layout(ctx.width, ctx.height);
+			view;
 		};
 		// Sync version counters after DocumentView.html / syncView (UA controls like <details> may bump doc.version/shadowVersion)
 		cachedVer = doc.version;
@@ -2742,8 +2706,12 @@ private class HeadlessLayout {
 		if (!Math.isNaN(px)) return px;
 		var pct = parsePctVal(raw);
 		if (!Math.isNaN(pct)) return pct * basis / 100.0;
-		return Math.NaN;
+		// (a computed mix of both, as it is written)
+		var mix = ~/^calc\((-?[\d.]+)% ([+-]) ([\d.]+)px\)$/;
+		return mix.match(raw) ? Std.parseFloat(mix.matched(1)) * basis / 100 + Std.parseFloat(mix.matched(3)) * (mix.matched(2) == "-" ? -1 : 1) : Math.NaN;
 	}
+
+	static final OPPOSITE = ["top" => "bottom", "bottom" => "top", "left" => "right", "right" => "left"];
 
 	static function computed(el:Element, property:String, pseudo:Null<String>):String {
 		var doc = el.ownerDocument;
@@ -2864,45 +2832,26 @@ private class HeadlessLayout {
 				case "top" | "right" | "bottom" | "left":
 					if (!hasDisplayNoneAncestor(el, styles)) {
 						var pos = style.text("position");
-						if (pos == "relative") {
-							var cb = containingBlockRect(el, "relative", styles);
-							var rtl = style.text("direction") == "rtl";
-							if (prop == "top" || prop == "bottom") {
-								var tVal = resolveInsetPx(style.text("top"), cb[3]);
-								var bVal = resolveInsetPx(style.text("bottom"), cb[3]);
-								if (Math.isNaN(tVal) && Math.isNaN(bVal)) return "0px";
-								if (Math.isNaN(tVal)) tVal = -bVal;
-								else bVal = -tVal;
-								return fmtPx(prop == "top" ? tVal : bVal);
-							} else {
-								var lVal = resolveInsetPx(style.text("left"), cb[2]);
-								var rVal = resolveInsetPx(style.text("right"), cb[2]);
-								if (Math.isNaN(lVal) && Math.isNaN(rVal)) return "0px";
-								if (Math.isNaN(lVal)) lVal = -rVal;
-								else if (Math.isNaN(rVal)) rVal = -lVal;
-								else if (rtl) lVal = -rVal else rVal = -lVal;
-								return fmtPx(prop == "left" ? lVal : rVal);
+						var across = prop == "left" || prop == "right";
+						if (pos == "relative" || pos == "sticky" || pos == "absolute" || pos == "fixed") {
+							// (as given, percentages of the containing block, where it is over-constrained too: CSSOM 9)
+							var cb = containingBlockRect(el, pos, styles), basis = across ? cb[2] : cb[3];
+							var given = resolveInsetPx(style.text(prop), basis);
+							if (!Math.isNaN(given)) return fmtPx(given);
+							if (pos == "relative") {
+								var other = resolveInsetPx(style.text(OPPOSITE[prop]), basis);
+								return fmtPx(Math.isNaN(other) ? 0 : -other);
 							}
-						} else if (pos == "sticky") {
-							var raw = style.text(prop);
-							var pct = parsePctVal(raw);
-							if (!Math.isNaN(pct)) {
-								var cb = containingBlockRect(el, "sticky", styles);
-								var basis = (prop == "top" || prop == "bottom") ? cb[3] : cb[2];
-								return fmtPx(pct * basis / 100.0);
-							}
-						} else if (pos == "absolute" || pos == "fixed") {
-							var m = metrics(el);
+							// (auto: where it went)
+							var m = pos == "sticky" ? null : metrics(el);
 							if (m != null && m.rects.length > 0) {
 								var b = m.rects[0];
-								var cb = containingBlockRect(el, pos, styles);
-								var val = switch prop {
+								return fmtPx(switch prop {
 									case "left": (b[0] - m.margin[3]) - cb[0];
 									case "top": (b[1] - m.margin[0]) - cb[1];
 									case "right": (cb[0] + cb[2]) - (b[0] + b[2] + m.margin[1]);
 									case _: (cb[1] + cb[3]) - (b[1] + b[3] + m.margin[2]);
-								};
-								return fmtPx(val);
+								});
 							}
 						}
 					}

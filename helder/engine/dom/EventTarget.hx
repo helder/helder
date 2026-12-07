@@ -5,6 +5,8 @@ typedef AddEventListenerOptions = {
 	var ?once:Bool;
 	var ?passive:Bool;
 	var ?signal:AbortSignal;
+	// (an event handler attribute markup gave: before the others)
+	@:noCompletion var ?first:Bool;
 }
 
 // addEventListener's options: an object, or capture alone
@@ -110,7 +112,7 @@ class EventTarget {
 			if (l.type == type && l.capture == capture && same(l.key, key)) return;
 		var passive = o.passive != null ? o.passive : defaultPassive(type);
 		var l = new Listener(type, callback, key, capture, o.once == true, passive);
-		list.push(l);
+		if (o.first == true) list.unshift(l) else list.push(l);
 		if (type == "wheel" && !l.passive) wheels++;
 		if (signal != null) signal.algorithms.push(() -> drop(l));
 	}
@@ -160,6 +162,9 @@ class EventTarget {
 	// (what a click on this target does, after its listeners: activation behaviour)
 	function activate(event:Event):Bool
 		return false;
+
+	// (an element's on* attribute markup gave it, made its listener at its first event: helder.js's bindings)
+	@:noCompletion public static var inlineHandler:Null<(Element, String) -> Void> = null;
 
 	// the DOM's dispatch (2.9): the path up through each parent (a slotted node's slot, a shadow root's host),
 	// the target and related target retargeted at each step, a shadow tree's own left out of what its host's see
@@ -271,6 +276,7 @@ class EventTarget {
 		var at = p.at;
 		event.currentTarget = at;
 		event.inShadowTree = p.inShadow;
+		if (inlineHandler != null && !capture && Std.isOfType(at, Element)) inlineHandler(cast at, event.type);
 		if (at.listeners == null) return;
 		var list = at.listeners.copy();
 		var origType = event.type;

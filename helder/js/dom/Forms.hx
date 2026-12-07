@@ -36,10 +36,22 @@ class Options {
 
 // (a form's elements as HTMLFormControlsCollection)
 class Controls {
-	public final list:HTMLCollection;
+	public var list(get, never):HTMLCollection;
 
-	public function new(list)
-		this.list = list;
+	final form:Element;
+	var root:Node;
+	var found:HTMLCollection;
+
+	public function new(form)
+		this.form = form;
+
+	// (controls outside it name it by id: its tree's, the one it is in now)
+	function get_list():HTMLCollection {
+		var r = form.getRootNode();
+		if (r == root) return found;
+		root = r;
+		return found = DomForms.elements(form);
+	}
 }
 
 // (a form's named radio/control group as RadioNodeList: live over the form's controls)
@@ -1105,7 +1117,7 @@ class Forms {
 		var o:JsObject = wrap(form);
 		var c = o.getOwn(CONTROLS);
 		if (c != null) return c;
-		var x = new JsDom(proto("HTMLFormControlsCollection"), new Controls(DomForms.elements(form)), true);
+		var x = new JsDom(proto("HTMLFormControlsCollection"), new Controls(form), true);
 		o.setOwn(CONTROLS, x, Attr.HIDDEN);
 		return x;
 	}
