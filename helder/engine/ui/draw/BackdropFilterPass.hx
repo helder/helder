@@ -101,7 +101,7 @@ class BackdropFilterPass {
 		var mat:Null<Array<Float>> = null;
 		var cpu:Array<Filter> = [];
 
-		inline function mulMatrix(m:Array<Float>) {
+		function mulMatrix(m:Array<Float>) {
 			if (mat == null) {
 				mat = m.copy();
 			} else {

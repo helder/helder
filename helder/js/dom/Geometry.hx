@@ -186,7 +186,7 @@ class Geometry {
 		})), 0);
 
 		inline function mat(t:Dynamic):DOMMatrix return self(t, DOMMatrix);
-		inline function mutMat(t:Dynamic):DOMMatrix {
+		function mutMat(t:Dynamic):DOMMatrix {
 			var m = self(t, DOMMatrix);
 			if (m._readonly) return error("TypeError", "Illegal invocation");
 			return m;
@@ -444,7 +444,7 @@ class Geometry {
 			return makePoint(p.x, p.y, p.z, p.w, false);
 		})), 0);
 		inline function pt(t:Dynamic):DomPoint return self(t, DomPoint);
-		inline function mutPt(t:Dynamic):DomPoint {
+		function mutPt(t:Dynamic):DomPoint {
 			var p = self(t, DomPoint);
 			if (!p.writable) return error("TypeError", "Illegal invocation");
 			return p;
@@ -491,7 +491,7 @@ class Geometry {
 			return makeRect(d.x, d.y, d.width, d.height, false);
 		})), 0);
 		inline function r(t:Dynamic):DomRect return self(t, DomRect);
-		inline function mutR(t:Dynamic):DomRect {
+		function mutR(t:Dynamic):DomRect {
 			var x = self(t, DomRect);
 			if (!x.writable) return error("TypeError", "Illegal invocation");
 			return x;

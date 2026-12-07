@@ -616,18 +616,18 @@ class Nodes {
 			var u = Url.parse(raw, Url.parse(d != null ? d.url : "about:blank"));
 			return u == null ? raw : u.href();
 		}, (t, v) -> element(t).setAttribute("href", helder.js.Urls.usv(v)));
-		inline function linkUrl(el:Element):Null<Url> {
+		function linkUrl(el:Element):Null<Url> {
 			if (!el.hasAttribute("href")) return null;
 			var d = el.ownerDocument;
 			return Url.parse(el.getAttribute("href"), Url.parse(d != null ? Locations.base(d) : "about:blank"), d != null ? d.characterSet : null);
 		}
-		inline function stripOpaqueSpaces(x:Url) {
+		function stripOpaqueSpaces(x:Url) {
 			if (x.opaque == null || x.fragment != null || x.query != null) return;
 			var s = x.opaque;
 			while (StringTools.endsWith(s, " ")) s = s.substr(0, s.length - 1);
 			x.opaque = s;
 		}
-		inline function setLink(el:Element, fn:Url->Void) {
+		function setLink(el:Element, fn:Url->Void) {
 			var u = linkUrl(el);
 			if (u == null) return;
 			fn(u);
@@ -710,16 +710,16 @@ class Nodes {
 		}
 		iface("HTMLAudioElement", "HTMLMediaElement", 0, (a, nt) -> constructing == null ? error("TypeError", "Illegal constructor") : constructing(nt, "HTMLAudioElement"));
 		iface("HTMLVideoElement", "HTMLMediaElement", 0, (a, nt) -> constructing == null ? error("TypeError", "Illegal constructor") : constructing(nt, "HTMLVideoElement"));
-		inline function reflectAs(p:JsObject, prop:String, attrName:String)
+		function reflectAs(p:JsObject, prop:String, attrName:String)
 			attr(p, prop, t -> element(t).getAttribute(attrName) ?? "", (t, v) -> element(t).setAttribute(attrName, str(v)));
-		inline function reflectBool(p:JsObject, prop:String, attrName:String)
+		function reflectBool(p:JsObject, prop:String, attrName:String)
 			attr(p, prop, t -> element(t).hasAttribute(attrName), (t, v) -> if (bool(v)) element(t).setAttribute(attrName, "") else element(t).removeAttribute(attrName));
-		inline function reflectUint(p:JsObject, prop:String, attrName:String, def = 0)
+		function reflectUint(p:JsObject, prop:String, attrName:String, def = 0)
 			attr(p, prop, t -> {
 				var v = Std.parseInt(element(t).getAttribute(attrName) ?? "");
 				return int(v == null || v < 0 ? def : v);
 			}, (t, v) -> element(t).setAttribute(attrName, Std.string(ulong(v))));
-		inline function reflectInt(p:JsObject, prop:String, attrName:String, def = 0)
+		function reflectInt(p:JsObject, prop:String, attrName:String, def = 0)
 			attr(p, prop, t -> {
 				var v = Std.parseInt(element(t).getAttribute(attrName) ?? "");
 				return int(v == null ? def : v);
@@ -834,7 +834,7 @@ class Nodes {
 		for (k in ["src", "type", "width", "height"]) reflect(embedEl, k);
 		var objectEl = proto("HTMLObjectElement");
 		for (k in ["data", "type", "name", "width", "height"]) reflect(objectEl, k);
-		inline function tokenListAttr(p:JsObject, prop:String, attrName:String) {
+		function tokenListAttr(p:JsObject, prop:String, attrName:String) {
 			var slot = "\x00" + prop;
 			function listOf(t:Dynamic):Dynamic {
 				var el = element(t);

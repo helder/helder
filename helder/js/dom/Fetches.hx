@@ -253,7 +253,7 @@ class Fetches {
 
 	static function installBodyMethods<T>(proto:JsObject, cls:Class<T>, ensureStream:T->Dynamic, getSignal:T->Null<Abortable>, isUsed:T->Bool,
 			markUsed:T->Void, getHeaders:T->Headers) {
-		inline function run(t:Dynamic, f:(Bytes, Headers)->Dynamic):Dynamic {
+		function run(t:Dynamic, f:(Bytes, Headers)->Dynamic):Dynamic {
 			if (!Std.isOfType(t, JsDom) || !Std.isOfType((t : JsDom).target, cls))
 				return rejected(Builtins.makeError("TypeError", "Illegal invocation"));
 			var target:T = cast (t : JsDom).target;

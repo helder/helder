@@ -24,6 +24,24 @@ class Embed {
 		return of(find(p));
 	}
 
+	// A table of constants as one string: each element of a literal is
+	// several instructions of its class's initializer, ~25 bytes to one or two
+	public static macro function ints(values:ExprOf<Array<Int>>):ExprOf<Array<Int>> {
+		final s = new StringBuf();
+		switch values.expr {
+			case EArrayDecl(items):
+				for (e in items) switch e.expr {
+					case EConst(CInt(v, _)) if (Std.parseInt(v) < 0xD800): s.addChar(Std.parseInt(v));
+					case _: Context.error("Embed.ints: a constant from 0 to 0xD7FF", e.pos);
+				}
+			case _: Context.error("Embed.ints: an array literal", values.pos);
+		}
+		return macro {
+			final s = $v{s.toString()};
+			[for (i in 0...s.length) StringTools.fastCodeAt(s, i)];
+		}
+	}
+
 	#if macro
 	// the expression of file's bytes (a file embedded twice read once; by
 	// its time and size too, where a compilation server keeps the macros'

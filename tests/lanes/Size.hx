@@ -23,18 +23,19 @@ class Size {
 		"helder_engine_css_CssStyles_", "helder_engine_ui_box_CssBoxStyle", "helder_engine_css_CssComputed_", "helder_engine_css_CssCanonical_"];
 
 	public static final LANES:Array<Lane> = [
-		{name: "size", about: "release binary sizes against their baselines (CI; size <program> builds just that program)", run: check}
+		{name: "size", about: "release binary sizes against their baselines (CI; size <program> builds just that program, size apps the browser and headless)", run: check}
 	];
 
 	static function check() {
 		if (!HOST.startsWith("macos-") && !HOST.startsWith("linux-"))
 			throw new Failed("size needs Mach-O or ELF symbols (Windows PE/COFF is unsupported)");
+		if (laneArgs.length == 1 && laneArgs[0] == "apps") return run(NODE, ["tests/size/apps.mjs", HOST]);
 		var programs:Array<Program> = haxe.Json.parse(File.getContent("tests/size/programs.json"));
 		if (laneArgs.length == 1) {
 			var name = laneArgs[0];
 			var program = Lambda.find(programs, p -> p.name == name);
 			if (program != null) programs = [program];
-			else throw new Failed('unknown size program $name (choose ${[for (p in programs) p.name].join(", ")})');
+			else throw new Failed('unknown size program $name (choose ${[for (p in programs) p.name].join(", ")}, apps)');
 		} else if (laneArgs.length > 1) throw new Failed("usage: bun run test size [program]");
 
 		for (p in programs) {

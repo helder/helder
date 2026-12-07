@@ -187,8 +187,13 @@ class Wgsl {
 		for (s in p.structs) structMap.set(s.name, s);
 
 		var msl = emitMsl(p.structs, structMap, p.globals, p.funcs, targetFn, stage, varSlots);
+		// (a release for macOS draws with Metal alone)
+		#if (helder.release && helder.os == "macos")
+		var glsl = null, hlsl = null;
+		#else
 		var glsl = emitGlsl(p.structs, structMap, p.globals, p.funcs, targetFn, stage, varSlots, wgSize);
 		var hlsl = emitHlsl(p.structs, structMap, p.globals, p.funcs, targetFn, stage, varSlots, wgSize);
+		#end
 
 		var code:ShaderCode = {
 			msl: msl,

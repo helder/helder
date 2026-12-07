@@ -248,6 +248,9 @@ jobs:
             export BLESS=1
           fi
           bun run test size
+      - name: The browser's and headless' release size
+        if: ${{ !cancelled() }}
+        run: bun run test size apps
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:

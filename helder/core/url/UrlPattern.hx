@@ -619,7 +619,7 @@ private class ConstructorParser {
 		inline function tok(idx:Int):Token
 			return idx < tokens.length ? tokens[idx] : tokens[tokens.length - 1];
 
-		inline function isNonSpecialChar(idx:Int, ch:String):Bool {
+		function isNonSpecialChar(idx:Int, ch:String):Bool {
 			var t = tok(idx);
 			if (t.value != ch) return false;
 			return t.kind == Char || t.kind == EscapedChar || t.kind == InvalidChar;
@@ -637,7 +637,7 @@ private class ConstructorParser {
 		inline function isPathnameStart():Bool
 			return isNonSpecialChar(tokenIndex, "/");
 
-		inline function isSearchPrefix():Bool {
+		function isSearchPrefix():Bool {
 			if (isNonSpecialChar(tokenIndex, "?")) return true;
 			if (tok(tokenIndex).value != "?") return false;
 			var prevIdx = tokenIndex - 1;
@@ -1067,12 +1067,12 @@ private class Component {
 		var seenNames = new Map<String, Bool>();
 		var segWildcard = delimiter != "" ? "[^" + escapeRegex(delimiter) + "]+?" : ".+?";
 
-		inline function consume(kind:TokenKind):Null<Token> {
+		function consume(kind:TokenKind):Null<Token> {
 			if (idx < tokens.length && tokens[idx].kind == kind) return tokens[idx++];
 			return null;
 		}
 
-		inline function consumeModifier():Modifier {
+		function consumeModifier():Modifier {
 			var t = consume(OtherModifier);
 			if (t != null) return t.value == "?" ? Optional : OneOrMore;
 			if (consume(Asterisk) != null) return ZeroOrMore;

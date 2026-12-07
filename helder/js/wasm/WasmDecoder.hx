@@ -731,7 +731,7 @@ class WasmDecoder {
 		});
 
 		// Helper for binary ops: pop b (top), pop a (below), push res into a's slot!
-		inline function emitBin(op:Int, ta:Int, tb:Int, tr:Int):Void {
+		function emitBin(op:Int, ta:Int, tb:Int, tr:Int):Void {
 			var sb = curSlot() - 1;
 			popExpect(tb);
 			var sa = curSlot() - 1;
@@ -755,14 +755,14 @@ class WasmDecoder {
 			}
 		}
 
-		inline function emitUn(op:Int, ta:Int, tr:Int):Void {
+		function emitUn(op:Int, ta:Int, tr:Int):Void {
 			var sa = curSlot() - 1;
 			popExpect(ta);
 			var dst = pushVal(tr);
 			if (!topFrame().unreachable) emit(op, dst, sa, 0);
 		}
 
-		inline function emitLoad(op:Int, alignLog2:Int, tr:Int):Void {
+		function emitLoad(op:Int, alignLog2:Int, tr:Int):Void {
 			var midx = readMemArg(alignLog2);
 			var sa = curSlot() - 1;
 			popExpect(memAddrType(memIdxs[midx]));
@@ -770,7 +770,7 @@ class WasmDecoder {
 			if (!topFrame().unreachable) emit(op, dst, sa, midx);
 		}
 
-		inline function emitStore(op:Int, alignLog2:Int, tv:Int):Void {
+		function emitStore(op:Int, alignLog2:Int, tv:Int):Void {
 			var midx = readMemArg(alignLog2);
 			var sv = curSlot() - 1;
 			popExpect(tv);

@@ -91,6 +91,7 @@ test bench <name> ...` the ones named.
 | Lane | Checks |
 | --- | --- |
 | `size` | counter (tests/cli/counter) and HTML-to-PDF (tests/size/HtmlToPdf.hx): release builds, native and wasm32-wasi, against tests/size/baselines |
+| `size apps` | apps/browser and apps/headless as released (no symbols), each under its target's budget in tests/size/apps.mjs |
 
 CI runs this lane on macOS and Linux and uploads the report. Windows
 requires PE/COFF symbol support. Run `bun run test size <program>` locally

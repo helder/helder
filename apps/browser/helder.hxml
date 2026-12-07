@@ -1,6 +1,8 @@
 -D helder.devtools
 -D helder.eval
 -D helder.worker
--D hxmc.symbols
--D hxmc.frame-pointers
+# an uncaught exception's stack, in the crash reports (native symbols: build with HXMC_SYMBOLS=1)
 -D hxmc.stacks
+# size: constant loops not unrolled when typed, callees inlined up to 12 instructions (24 in a loop; hxmc's 16 and 48)
+-D loop-unroll-max-cost=0
+-D hxmc.inline=12,24

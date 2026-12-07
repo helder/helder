@@ -224,16 +224,16 @@ class XPath {
 	// ---- the core function library
 
 	static function call(name:String, args:Array<Expr>, c:Context):Value {
-		inline function arg(i:Int):Value
+		function arg(i:Int):Value
 			return eval(args[i], c);
-		inline function need(min:Int, max:Int)
+		function need(min:Int, max:Int)
 			if (args.length < min || args.length > max) throw new DOMException('$name() takes ${min == max ? '$min' : '$min to $max'} arguments.', "TypeError");
-		inline function nodes(i:Int):Array<Node>
+		function nodes(i:Int):Array<Node>
 			return switch arg(i) {
 				case Nodes(n): n;
 				case _: throw new DOMException('$name()\'s argument is not a node-set.', "TypeError");
 			}
-		inline function strArg(i:Int):String
+		function strArg(i:Int):String
 			return i < args.length ? str(arg(i)) : stringValue(c.node);
 		return switch name {
 			case "last": need(0, 0); Num(c.size);

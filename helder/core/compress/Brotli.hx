@@ -469,7 +469,7 @@ class Brotli {
 		var prefix = BrotliTables.PREFIXES[transform], kind = BrotliTables.KINDS[transform], suffix = BrotliTables.SUFFIXES[transform];
 		room(prefix.length + length + suffix.length);
 		var start = at;
-		for (b in prefix) out.set(at++, b);
+		for (i in 0...prefix.length) out.set(at++, StringTools.fastCodeAt(prefix, i));
 		var n = length;
 		if (kind >= 1 && kind <= 9) n = kind > n ? 0 : n - kind else if (kind >= 12) {
 			var s = kind - 11 > n ? n : kind - 11;
@@ -482,7 +482,7 @@ class Brotli {
 			while (i < n) i += upper(at + i, n - i);
 		}
 		at += n;
-		for (b in suffix) out.set(at++, b);
+		for (i in 0...suffix.length) out.set(at++, StringTools.fastCodeAt(suffix, i));
 		return at - start;
 	}
 
@@ -506,7 +506,7 @@ class Brotli {
 	// (Embed's: Asset.embed would link Asset, whose loads are helder.core.async's,
 	// into every program that reads a font, a page's too: tests/web/links.mjs)
 	static function dictionary():Bytes {
-		if (words == null) words = helder.core.Embed.bytes("helder/core/compress/dictionary.bin");
+		if (words == null) words = Inflate.exact(helder.core.Embed.bytes("helder/core/compress/dictionary.bin"), 122784, false);
 		return words;
 	}
 

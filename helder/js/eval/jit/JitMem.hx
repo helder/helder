@@ -74,13 +74,20 @@ class JitMem {
 	public static var bytesUsed(default, null) = 0;
 	public static var allocCount(default, null) = 0;
 
+	// (constants where the target is named: the other architecture's emitters are not linked)
 	public static inline function isArm64():Bool {
-		return hxmc.Platform.target() == 3;
+		return #if (hxmc.target == "macos-arm64") true #elseif hxmc.target false #else hxmc.Platform.target() == 3 #end;
 	}
 
 	public static inline function isX64():Bool {
+		#if (hxmc.target == "macos-arm64")
+		return false;
+		#elseif hxmc.target
+		return true;
+		#else
 		var t = hxmc.Platform.target();
 		return t == 4 || t == 0 || t == 2 || t == 7;
+		#end
 	}
 
 	public static function isAvailable():Bool {
