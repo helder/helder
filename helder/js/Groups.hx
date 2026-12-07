@@ -143,6 +143,8 @@ class Groups {
 			"CanvasGradient", "CanvasPattern", "TextMetrics", "gpu", "GPUBufferUsage", "GPUTextureUsage", "GPUShaderStage", "GPUMapMode", "GPUColorWrite"]},
 		// (W3C File API: Blob, File, FileReader, URL.createObjectURL / revokeObjectURL)
 		{name: "file", installer: "File", names: ["Blob", "File", "FileReader", "createObjectURL", "revokeObjectURL"]},
+		// (WebAssembly: decoder, validator, flat-slot interpreter, ARM64/x86_64 Baseline JIT, and WebAssembly JS API)
+		{name: "wasm", installer: "WebAssembly", names: ["WebAssembly"]},
 		// (eval, Function of source: the interpreter, with every group; Features finds them, Seed.libInstallEval where helder.eval is defined)
 		{name: "eval", installer: "Eval", names: []},
 		// (every group, for a program the names do not describe: globalThis, a method called by a computed name)

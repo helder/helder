@@ -346,6 +346,16 @@ class Builtins {
 		publish();
 	}
 
+	// WebAssembly: binary decoder, validator, flat-slot interpreter, ARM64/x86_64 Baseline JIT, and WebAssembly JS API
+	public static function installWebAssembly() if (once("wasm")) {
+		installBuffers();
+		installTypedArrays();
+		installBigInt();
+		installPromise();
+		helder.js.wasm.WebAssembly.setup();
+		publish();
+	}
+
 	// hook registered by installFile() so DOM controls installed later get FileList / DataTransfer.items
 	static var onDomControls:Null<Void->Void> = null;
 

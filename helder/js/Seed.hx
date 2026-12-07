@@ -313,6 +313,8 @@ class Seed {
 
 	public static function libInstallFile():Void Builtins.installFile();
 
+	public static function libInstallWebAssembly():Void Builtins.installWebAssembly();
+
 	public static function libInstallXhr():Void Builtins.installXhr();
 
 	public static function libInstallWebSocket():Void Builtins.installWebSocket();
@@ -769,6 +771,7 @@ class Seed {
 		libInstallFetch();
 		libInstallServiceWorker();
 		libInstallFile();
+		libInstallWebAssembly();
 		libInstallXhr();
 		libInstallWebSocket();
 		libInstallEventSource();
