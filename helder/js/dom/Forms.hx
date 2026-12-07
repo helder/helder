@@ -673,7 +673,12 @@ class Forms {
 		if (elProto != null) {
 			if (elProto.getOwn("insertAdjacentHTML") == null)
 				op(elProto, "insertAdjacentHTML", 2, (t, a) -> {
-					element(t).insertAdjacentHTML(str(a[0]), str(a[1]));
+					Nodes.suppressScripts++;
+					try element(t).insertAdjacentHTML(str(a[0]), str(a[1])) catch (err:Dynamic) {
+						Nodes.suppressScripts--;
+						throw err;
+					}
+					Nodes.suppressScripts--;
 					return undef();
 				});
 			if (elProto.getOwn("moveBefore") == null)

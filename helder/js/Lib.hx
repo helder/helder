@@ -23,7 +23,7 @@ class Lib {
 
 	public static function isObject(v:Dynamic):Bool return Std.isOfType(v, JsObject);
 
-	public static function isCallable(v:Dynamic):Bool return Std.isOfType(v, JsFunction) && (v : JsFunction).kind < JsFunction.BASE;
+	public static function isCallable(v:Dynamic):Bool return Std.isOfType(v, JsFunction);
 
 	public static function isConstructor(v:Dynamic):Bool {
 		if (!Std.isOfType(v, JsFunction)) return false;

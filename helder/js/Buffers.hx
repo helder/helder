@@ -191,6 +191,31 @@ class Buffers {
 				return undef();
 			});
 		}
+		for (kind in ["BigInt64", "BigUint64"]) {
+			Builtins.method(ViewProto, "get" + kind, 1, (t, a, _) -> {
+				Builtins.installBigInt();
+				var v = view(t), index = toIndex(arg(a, 0)), little = Seed.truth(arg(a, 1)), length = v.length();
+				if (index + 8 > length) return error("RangeError", "DataView access is out of bounds");
+				var p = v.offset + Std.int(index);
+				var lo = little ? word(v.buffer.data, p, 4, true) : word(v.buffer.data, p + 4, 4, false);
+				var hi = little ? word(v.buffer.data, p + 4, 4, true) : word(v.buffer.data, p, 4, false);
+				return new BigInts.JsBigInt(haxe.Int64.make(hi, lo));
+			});
+			Builtins.method(ViewProto, "set" + kind, 2, (t, a, _) -> {
+				Builtins.installBigInt();
+				var v = view(t), index = toIndex(arg(a, 0)), big = BigInts.toBigInt(arg(a, 1), false), little = Seed.truth(arg(a, 2)), length = v.length();
+				if (index + 8 > length) return error("RangeError", "DataView access is out of bounds");
+				var p = v.offset + Std.int(index);
+				if (little) {
+					putWord(v.buffer.data, p, 4, true, big.low);
+					putWord(v.buffer.data, p + 4, 4, true, big.high);
+				} else {
+					putWord(v.buffer.data, p, 4, false, big.high);
+					putWord(v.buffer.data, p + 4, 4, false, big.low);
+				}
+				return undef();
+			});
+		}
 	}
 
 	public static function width(kind:String):Int return switch (kind) {

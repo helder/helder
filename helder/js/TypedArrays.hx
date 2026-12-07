@@ -58,8 +58,12 @@ class TypedArrays {
 	public static inline var FLOAT16 = 7;
 	public static inline var FLOAT32 = 8;
 	public static inline var FLOAT64 = 9;
-	public static final NAMES = ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array"];
-	public static final WIDTHS = [1, 1, 1, 2, 2, 4, 4, 2, 4, 8];
+	public static inline var BIGINT64 = 10;
+	public static inline var BIGUINT64 = 11;
+	public static final NAMES = ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"];
+	public static final WIDTHS = [1, 1, 1, 2, 2, 4, 4, 2, 4, 8, 8, 8];
+
+	public static inline function isBigInt(kind:Int):Bool return kind >= BIGINT64;
 
 	// %TypedArray%.prototype, and each kind's prototype and constructor
 	public static var Proto:JsObject;
@@ -119,15 +123,46 @@ class TypedArrays {
 	public static var elementGet:(JsTypedArray, Float) -> Dynamic = null;
 	public static var elementSet:(JsTypedArray, Float, Dynamic) -> Void = null;
 
+	// element i (in bounds) as a JS value (Float for numeric kinds, JsBigInt for BigInt64/BigUint64)
+	public static function readValue(t:JsTypedArray, i:Int):Dynamic {
+		if (t.kind < BIGINT64) return read(t, i);
+		Builtins.installBigInt();
+		var b = t.buffer.data, p = t.offset + i * 8;
+		return new BigInts.JsBigInt(haxe.Int64.make(b.getInt32(p + 4), b.getInt32(p)));
+	}
+
+	// element i (in bounds) set from a JS value
+	public static function writeValue(t:JsTypedArray, i:Int, v:Dynamic):Void {
+		if (t.kind < BIGINT64) {
+			write(t, i, Seed.numeric(v));
+			return;
+		}
+		Builtins.installBigInt();
+		var n = BigInts.toBigInt(v, false);
+		var b = t.buffer.data, p = t.offset + i * 8;
+		b.setInt32(p, n.low);
+		b.setInt32(p + 4, n.high);
+	}
+
 	// Lib's get of an integer index: the element, or undefined
 	public static function getIndex(t:JsTypedArray, i:Float):Dynamic {
 		if (i < 0 || i >= t.length() || i != Math.ffloor(i)) return undef();
-		return read(t, Std.int(i));
+		return readValue(t, Std.int(i));
 	}
 
 	// Lib's put of an integer index: the element set when in bounds (the
-	// value made a number first, as the specification's order has it)
+	// value converted first, as the specification's order has it)
 	public static function setIndex(t:JsTypedArray, i:Float, v:Dynamic):Void {
+		if (t.kind >= BIGINT64) {
+			Builtins.installBigInt();
+			var n = BigInts.toBigInt(v, false);
+			if (i >= 0 && i < t.length() && i == Math.ffloor(i)) {
+				var b = t.buffer.data, p = t.offset + Std.int(i) * 8;
+				b.setInt32(p, n.low);
+				b.setInt32(p + 4, n.high);
+			}
+			return;
+		}
 		var n = Seed.numeric(v);
 		if (i >= 0 && i < t.length() && i == Math.ffloor(i)) write(t, Std.int(i), n);
 	}
@@ -211,10 +246,11 @@ class TypedArrays {
 		}
 		var values:Array<Dynamic> = if (Std.isOfType(first, JsTypedArray)) {
 			var src:JsTypedArray = valid(first);
-			[for (i in 0...src.length()) read(src, i)];
+			if (isBigInt(src.kind) != isBigInt(kind)) return error("TypeError", "Cannot mix BigInt and other types");
+			[for (i in 0...src.length()) readValue(src, i)];
 		} else if (getKey(first, Symbols.iterator, first) != undef()) toList(first) else Arrays.arrayLikeList(first);
 		var t = allocate(kind, values.length, proto);
-		for (i in 0...values.length) write(t, i, Seed.numeric(values[i]));
+		for (i in 0...values.length) writeValue(t, i, values[i]);
 		return t;
 	}
 
@@ -251,9 +287,20 @@ class TypedArrays {
 		return 0;
 	}
 
-	static function sorted(t:JsTypedArray, cmp:Dynamic):Array<Float> {
-		var values = [for (i in 0...t.length()) read(t, i)];
-		var c:(Float, Float) -> Int = cmp == undef() ? numberCompare : (x, y) -> {
+	static function sorted(t:JsTypedArray, cmp:Dynamic):Array<Dynamic> {
+		var values:Array<Dynamic> = [for (i in 0...t.length()) readValue(t, i)];
+		if (isBigInt(t.kind)) {
+			var c:(Dynamic, Dynamic) -> Int = cmp == undef() ? (x, y) -> {
+				var a = (x : BigInts.JsBigInt).value, b = (y : BigInts.JsBigInt).value;
+				if (t.kind == BIGUINT64) haxe.Int64.ucompare(a, b) else haxe.Int64.compare(a, b);
+			} : (x, y) -> {
+				var r = Seed.numeric(call(cmp, undef(), [x, y]));
+				return Math.isNaN(r) ? 0 : r < 0 ? -1 : r > 0 ? 1 : 0;
+			};
+			haxe.ds.ArraySort.sort(values, c);
+			return values;
+		}
+		var c:(Dynamic, Dynamic) -> Int = cmp == undef() ? (x, y) -> numberCompare(x, y) : (x, y) -> {
 			var r = Seed.numeric(call(cmp, undef(), [x, y]));
 			return Math.isNaN(r) ? 0 : r < 0 ? -1 : r > 0 ? 1 : 0;
 		};
@@ -295,12 +342,6 @@ class TypedArrays {
 			ctors[k] = c;
 			if (global != null) global.setOwn(NAMES[k], c, Attr.HIDDEN);
 		}
-		// (BigInt's arrays named, as scripts list them beside the others: helder has no BigInt yet, so making one throws)
-		for (name in ["BigInt64Array", "BigUint64Array"]) {
-			var c = Builtins.constructor(name, 3, new JsObject(Proto), (_, _, _) -> error("TypeError", '$name is not supported (no BigInt)'));
-			c.proto = abstractCtor;
-			if (global != null) global.setOwn(name, c, Attr.HIDDEN);
-		}
 	}
 
 	static function methods() {
@@ -321,17 +362,18 @@ class TypedArrays {
 		each("at", 1, (t, a) -> {
 			var n = t.length(), i = toIntegerOrInfinity(arg(a, 0));
 			if (i < 0) i += n;
-			return i < 0 || i >= n ? undef() : read(t, Std.int(i));
+			return i < 0 || i >= n ? undef() : readValue(t, Std.int(i));
 		});
 		each("set", 1, (t, a) -> {
 			var source = arg(a, 0), offset = toIntegerOrInfinity(arg(a, 1));
 			if (offset < 0) return error("RangeError", "offset is out of bounds");
 			var values:Array<Dynamic> = Std.isOfType(source, JsTypedArray) ? {
 				var s = valid(source);
-				[for (i in 0...s.length()) read(s, i)];
+				if (isBigInt(s.kind) != isBigInt(t.kind)) return error("TypeError", "Cannot mix BigInt and other types");
+				[for (i in 0...s.length()) readValue(s, i)];
 			} : Arrays.arrayLikeList(toObject(source));
 			if (offset + values.length > t.length()) return error("RangeError", "offset is out of bounds");
-			for (i in 0...values.length) write(t, Std.int(offset) + i, Seed.numeric(values[i]));
+			for (i in 0...values.length) writeValue(t, Std.int(offset) + i, values[i]);
 			return undef();
 		});
 		each("subarray", 2, (t, a) -> {
@@ -348,12 +390,16 @@ class TypedArrays {
 			var n = t.length(), start = relative(arg(a, 0), n, 0), end = relative(arg(a, 1), n, n);
 			var count = Std.int(Math.max(end - start, 0));
 			var r = like(t, count);
-			for (i in 0...count) write(r, i, read(t, start + i));
+			for (i in 0...count) writeValue(r, i, readValue(t, start + i));
 			return r;
 		});
 		each("fill", 1, (t, a) -> {
-			var v = Seed.numeric(arg(a, 0)), n = t.length(), start = relative(arg(a, 1), n, 0), end = relative(arg(a, 2), n, n);
-			for (i in start...end) write(t, i, v);
+			var v:Dynamic = isBigInt(t.kind) ? {
+				Builtins.installBigInt();
+				new BigInts.JsBigInt(BigInts.toBigInt(arg(a, 0), false));
+			} : Seed.numeric(arg(a, 0));
+			var n = t.length(), start = relative(arg(a, 1), n, 0), end = relative(arg(a, 2), n, n);
+			for (i in start...end) writeValue(t, i, v);
 			return t;
 		});
 		each("copyWithin", 2, (t, a) -> {
@@ -365,48 +411,60 @@ class TypedArrays {
 		each("reverse", 0, (t, a) -> {
 			var n = t.length();
 			for (i in 0...Std.int(n / 2)) {
-				var x = read(t, i);
-				write(t, i, read(t, n - 1 - i));
-				write(t, n - 1 - i, x);
+				var x = readValue(t, i);
+				writeValue(t, i, readValue(t, n - 1 - i));
+				writeValue(t, n - 1 - i, x);
 			}
 			return t;
 		});
 		each("toReversed", 0, (t, a) -> {
 			var n = t.length(), r = allocate(t.kind, n, protos[t.kind]);
-			for (i in 0...n) write(r, i, read(t, n - 1 - i));
+			for (i in 0...n) writeValue(r, i, readValue(t, n - 1 - i));
 			return r;
 		});
 		each("sort", 1, (t, a) -> {
 			var cmp = arg(a, 0);
 			if (cmp != undef()) Builtins.callback(cmp);
 			var values = sorted(t, cmp);
-			for (i in 0...Std.int(Math.min(values.length, t.length()))) write(t, i, values[i]);
+			for (i in 0...Std.int(Math.min(values.length, t.length()))) writeValue(t, i, values[i]);
 			return t;
 		});
 		each("toSorted", 1, (t, a) -> {
 			var cmp = arg(a, 0);
 			if (cmp != undef()) Builtins.callback(cmp);
 			var values = sorted(t, cmp), r = allocate(t.kind, values.length, protos[t.kind]);
-			for (i in 0...values.length) write(r, i, values[i]);
+			for (i in 0...values.length) writeValue(r, i, values[i]);
 			return r;
 		});
 		each("with", 2, (t, a) -> {
 			var n = t.length(), i = toIntegerOrInfinity(arg(a, 0));
 			if (i < 0) i += n;
-			var v = Seed.numeric(arg(a, 1));
+			var v:Dynamic = isBigInt(t.kind) ? {
+				Builtins.installBigInt();
+				new BigInts.JsBigInt(BigInts.toBigInt(arg(a, 1), false));
+			} : Seed.numeric(arg(a, 1));
 			if (i < 0 || i >= t.length()) return error("RangeError", "Invalid typed array index");
 			var r = allocate(t.kind, n, protos[t.kind]);
-			for (j in 0...n) write(r, j, j == i ? v : read(t, j));
+			for (j in 0...n) writeValue(r, j, j == i ? v : readValue(t, j));
 			return r;
 		});
 		each("join", 1, (t, a) -> {
 			var sep = arg(a, 0) == undef() ? "," : Seed.text(arg(a, 0));
-			return [for (i in 0...t.length()) Seed.numberText(read(t, i))].join(sep);
+			return [for (i in 0...t.length()) Seed.text(readValue(t, i))].join(sep);
 		});
-		each("toString", 0, (t, a) -> [for (i in 0...t.length()) Seed.numberText(read(t, i))].join(","));
-		each("toLocaleString", 0, (t, a) -> [for (i in 0...t.length()) Seed.text(callMethod(read(t, i), "toLocaleString", []))].join(","));
+		each("toString", 0, (t, a) -> [for (i in 0...t.length()) Seed.text(readValue(t, i))].join(","));
+		each("toLocaleString", 0, (t, a) -> [for (i in 0...t.length()) Seed.text(callMethod(readValue(t, i), "toLocaleString", []))].join(","));
 		each("indexOf", 1, (t, a) -> {
-			var n = t.length(), v = arg(a, 0), i = relative(arg(a, 1), n, 0);
+			var n = t.length(), v:Dynamic = arg(a, 0), i = relative(arg(a, 1), n, 0);
+			if (isBigInt(t.kind)) {
+				if (!Std.isOfType(v, BigInts.JsBigInt)) return -1.0;
+				var bv = (cast v : BigInts.JsBigInt).value;
+				while (i < n) {
+					if ((cast readValue(t, i) : BigInts.JsBigInt).value == bv) return (i : Float);
+					i++;
+				}
+				return -1.0;
+			}
 			if (!isNumber(v)) return -1.0;
 			while (i < n) {
 				if (read(t, i) == (v : Float)) return (i : Float);
@@ -415,8 +473,17 @@ class TypedArrays {
 			return -1.0;
 		});
 		each("lastIndexOf", 1, (t, a) -> {
-			var n = t.length(), v = arg(a, 0);
+			var n = t.length(), v:Dynamic = arg(a, 0);
 			var i = a.length > 1 ? Std.int(Math.min(toIntegerOrInfinity(arg(a, 1)) < 0 ? n + toIntegerOrInfinity(arg(a, 1)) : toIntegerOrInfinity(arg(a, 1)), n - 1)) : n - 1;
+			if (isBigInt(t.kind)) {
+				if (!Std.isOfType(v, BigInts.JsBigInt)) return -1.0;
+				var bv = (cast v : BigInts.JsBigInt).value;
+				while (i >= 0) {
+					if ((cast readValue(t, i) : BigInts.JsBigInt).value == bv) return (i : Float);
+					i--;
+				}
+				return -1.0;
+			}
 			if (!isNumber(v)) return -1.0;
 			while (i >= 0) {
 				if (read(t, i) == (v : Float)) return (i : Float);
@@ -425,7 +492,16 @@ class TypedArrays {
 			return -1.0;
 		});
 		each("includes", 1, (t, a) -> {
-			var n = t.length(), v = arg(a, 0), i = relative(arg(a, 1), n, 0);
+			var n = t.length(), v:Dynamic = arg(a, 0), i = relative(arg(a, 1), n, 0);
+			if (isBigInt(t.kind)) {
+				if (!Std.isOfType(v, BigInts.JsBigInt)) return false;
+				var bv = (cast v : BigInts.JsBigInt).value;
+				while (i < n) {
+					if ((cast readValue(t, i) : BigInts.JsBigInt).value == bv) return true;
+					i++;
+				}
+				return false;
+			}
 			if (!isNumber(v)) return false;
 			while (i < n) {
 				if (sameValueZero(read(t, i), v)) return true;
@@ -436,47 +512,47 @@ class TypedArrays {
 		function visit(name:String, fn:(JsTypedArray, Dynamic, Dynamic) -> Dynamic)
 			each(name, 1, (t, a) -> fn(t, Builtins.callback(arg(a, 0)), arg(a, 1)));
 		visit("forEach", (t, f, self) -> {
-			for (i in 0...t.length()) call(f, self, [read(t, i), (i : Float), t]);
+			for (i in 0...t.length()) call(f, self, [readValue(t, i), (i : Float), t]);
 			return undef();
 		});
 		visit("map", (t, f, self) -> {
 			var n = t.length(), r = like(t, n);
-			for (i in 0...n) write(r, i, Seed.numeric(call(f, self, [read(t, i), (i : Float), t])));
+			for (i in 0...n) writeValue(r, i, call(f, self, [readValue(t, i), (i : Float), t]));
 			return r;
 		});
 		visit("filter", (t, f, self) -> {
-			var kept:Array<Float> = [];
+			var kept:Array<Dynamic> = [];
 			for (i in 0...t.length()) {
-				var v = read(t, i);
+				var v = readValue(t, i);
 				if (Seed.truth(call(f, self, [v, (i : Float), t]))) kept.push(v);
 			}
 			var r = like(t, kept.length);
-			for (i in 0...kept.length) write(r, i, kept[i]);
+			for (i in 0...kept.length) writeValue(r, i, kept[i]);
 			return r;
 		});
 		visit("every", (t, f, self) -> {
-			for (i in 0...t.length()) if (!Seed.truth(call(f, self, [read(t, i), (i : Float), t]))) return false;
+			for (i in 0...t.length()) if (!Seed.truth(call(f, self, [readValue(t, i), (i : Float), t]))) return false;
 			return true;
 		});
 		visit("some", (t, f, self) -> {
-			for (i in 0...t.length()) if (Seed.truth(call(f, self, [read(t, i), (i : Float), t]))) return true;
+			for (i in 0...t.length()) if (Seed.truth(call(f, self, [readValue(t, i), (i : Float), t]))) return true;
 			return false;
 		});
 		visit("find", (t, f, self) -> {
 			for (i in 0...t.length()) {
-				var v = read(t, i);
+				var v = readValue(t, i);
 				if (Seed.truth(call(f, self, [v, (i : Float), t]))) return v;
 			}
 			return undef();
 		});
 		visit("findIndex", (t, f, self) -> {
-			for (i in 0...t.length()) if (Seed.truth(call(f, self, [read(t, i), (i : Float), t]))) return (i : Float);
+			for (i in 0...t.length()) if (Seed.truth(call(f, self, [readValue(t, i), (i : Float), t]))) return (i : Float);
 			return -1.0;
 		});
 		visit("findLast", (t, f, self) -> {
 			var i = t.length() - 1;
 			while (i >= 0) {
-				var v = read(t, i);
+				var v = readValue(t, i);
 				if (Seed.truth(call(f, self, [v, (i : Float), t]))) return v;
 				i--;
 			}
@@ -485,7 +561,7 @@ class TypedArrays {
 		visit("findLastIndex", (t, f, self) -> {
 			var i = t.length() - 1;
 			while (i >= 0) {
-				if (Seed.truth(call(f, self, [read(t, i), (i : Float), t]))) return (i : Float);
+				if (Seed.truth(call(f, self, [readValue(t, i), (i : Float), t]))) return (i : Float);
 				i--;
 			}
 			return -1.0;
@@ -496,11 +572,11 @@ class TypedArrays {
 				var acc:Dynamic;
 				if (a.length > 1) acc = a[1] else {
 					if (n == 0) return error("TypeError", "Reduce of empty array with no initial value");
-					acc = read(t, i);
+					acc = readValue(t, i);
 					i += step;
 				}
 				while (i >= 0 && i < n) {
-					acc = call(f, undef(), [acc, read(t, i), (i : Float), t]);
+					acc = call(f, undef(), [acc, readValue(t, i), (i : Float), t]);
 					i += step;
 				}
 				return acc;

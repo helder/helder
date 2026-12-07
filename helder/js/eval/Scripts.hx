@@ -1,8 +1,10 @@
 package helder.js.eval;
 
+import helder.engine.dom.CustomHooks;
 import helder.engine.dom.Document;
 import helder.engine.dom.Element;
 import helder.engine.dom.Event;
+import helder.engine.dom.Namespaces;
 import helder.engine.dom.Node;
 import helder.js.Values;
 
@@ -12,7 +14,30 @@ import helder.js.Values;
 // after, then DOMContentLoaded and load; its on* attributes its elements'
 // event handlers, compiled when the page loads. Scripts run after the whole
 // document is parsed, not as the parser reaches them (no document.write).
+@:access(helder.engine.dom.Element)
+@:access(helder.js.eval.Modules)
 class Scripts {
+	// Optional async host prefetcher for dynamically inserted <script src> elements (set by Realm.imports)
+	public static var prefetch:Null<(url:String, run:Void->Void, fail:Dynamic->Void) -> Bool> = null;
+	static var started = new haxe.ds.ObjectMap<Element, Bool>();
+	static var dynamicInstalled = false;
+	static var nextDynId = 0;
+
+	public static function installDynamic():Void {
+		if (dynamicInstalled) return;
+		dynamicInstalled = true;
+		Element.custom = new ScriptHooks(Element.custom);
+	}
+
+	public static function resetDynamic():Void {
+		started = new haxe.ds.ObjectMap<Element, Bool>();
+		nextDynId = 0;
+	}
+
+	public static function markStarted(el:Element):Void {
+		started.set(el, true);
+	}
+
 	// the document parsed from `html` at `url`, its scripts run; `fetch` gives a
 	// script's or module's source by its URL. The event loop is the caller's.
 	public static function load(html:String, url:String, fetch:String->Null<String>):Document {
@@ -21,13 +46,18 @@ class Scripts {
 		Groups.installEvery();
 		Eval.install();
 		Modules.install();
+		installDynamic();
+		resetDynamic();
 		Modules.fetch = fetch;
 		var doc = helder.engine.dom.Dom.parse(html);
 		doc.url = url;
 		helder.js.dom.Dom.adopt(doc);
 		var elements = [];
 		walk(doc, elements);
-		for (el in elements) handlers(doc, el);
+		for (el in elements) {
+			if (el.localName == "script" && el.namespaceURI == Namespaces.HTML) started.set(el, true);
+			handlers(doc, el);
+		}
 		var deferred = [], modules = [];
 		for (el in elements) {
 			if (el.localName != "script" || el.namespaceURI != helder.engine.dom.Namespaces.HTML) continue;
@@ -113,4 +143,159 @@ class Scripts {
 			});
 		}
 	}
+
+	static function docBase():String {
+		var d = helder.js.dom.Dom.document;
+		return d != null && d.url != null && d.url != "" ? d.url : "about:blank";
+	}
+
+	static function decodeDataScript(src:String):Null<String> {
+		var comma = src.indexOf(",");
+		if (comma < 0) return null;
+		var meta = src.substr(5, comma - 5).toLowerCase();
+		var body = src.substr(comma + 1);
+		if (meta.indexOf(";base64") >= 0) {
+			try return haxe.crypto.Base64.decode(StringTools.urlDecode(body)).toString() catch (_:Dynamic) return null;
+		}
+		return try StringTools.urlDecode(body) catch (_:Dynamic) body;
+	}
+
+	static function evalDynamicClassic(el:Element, url:String, ?inlineCode:String):Void {
+		var code = inlineCode != null ? inlineCode : (Modules.fetch != null ? Modules.fetch(url) : null);
+		if (code == null) {
+			el.dispatchEvent(new Event("error"));
+			return;
+		}
+		var was = helder.js.dom.Dom.currentScript;
+		helder.js.dom.Dom.currentScript = el;
+		guard(() -> Eval.script(code, url));
+		helder.js.dom.Dom.currentScript = was;
+		el.dispatchEvent(new Event("load"));
+	}
+
+	static function evalDynamicModule(el:Element, url:String):Void {
+		var m:Dynamic = null;
+		try {
+			m = Modules.load(url);
+		} catch (e:Dynamic) {
+			helder.js.dom.Dom.report(e);
+			el.dispatchEvent(new Event("error"));
+			return;
+		}
+		guard(() -> {
+			Modules.link(m);
+			var p = Modules.evaluate(m);
+			if (p != null) Lib.callNamed(p, "catch", [Builtins.nativeFunction("", 1, (_, a, _) -> {
+				helder.js.dom.Dom.report(Lib.arg(a, 0));
+				return Lib.undef();
+			})]);
+		});
+		el.dispatchEvent(new Event("load"));
+	}
+
+	public static function onScriptConnected(el:Element):Void {
+		if (el.localName != "script" || el.namespaceURI != Namespaces.HTML) return;
+		if (helder.js.dom.Nodes.suppressScripts > 0) {
+			started.set(el, true);
+			return;
+		}
+		if (el.ownerDocument != helder.js.dom.Dom.document) return;
+		if (started.exists(el)) return;
+		var type = StringTools.trim((el.getAttribute("type") ?? "").toLowerCase());
+		var base = docBase();
+		if (type == "importmap") {
+			started.set(el, true);
+			guard(() -> Modules.importMap(el.textContent ?? "", base));
+			return;
+		}
+		if (type == "module") {
+			if (el.hasAttribute("src")) {
+				var src = el.getAttribute("src");
+				if (src == null || src == "") return;
+				started.set(el, true);
+				var url = try resolve(src, base) catch (_:Dynamic) null;
+				if (url == null) {
+					el.dispatchEvent(new Event("error"));
+					return;
+				}
+				if (prefetch != null && !Modules.registry.exists(url)) {
+					if (prefetch(url, () -> evalDynamicModule(el, url), _ -> el.dispatchEvent(new Event("error")))) return;
+				}
+				evalDynamicModule(el, url);
+			} else {
+				var code = el.textContent ?? "";
+				if (code == "") return;
+				started.set(el, true);
+				var mUrl = base + "#dyn-module" + (nextDynId++);
+				guard(() -> {
+					var m = Modules.compile(mUrl, code);
+					Modules.link(m);
+					var p = Modules.evaluate(m);
+					if (p != null) Lib.callNamed(p, "catch", [Builtins.nativeFunction("", 1, (_, a, _) -> {
+						helder.js.dom.Dom.report(Lib.arg(a, 0));
+						return Lib.undef();
+					})]);
+				});
+			}
+			return;
+		}
+		if (!classic(type) || el.hasAttribute("nomodule")) return;
+		if (el.hasAttribute("src")) {
+			var src = el.getAttribute("src");
+			if (src == null || src == "") return;
+			started.set(el, true);
+			if (StringTools.startsWith(src.toLowerCase(), "data:")) {
+				var decoded = decodeDataScript(src);
+				if (decoded == null) el.dispatchEvent(new Event("error"))
+				else evalDynamicClassic(el, src, decoded);
+				return;
+			}
+			var url = try resolve(src, base) catch (_:Dynamic) null;
+			if (url == null) {
+				el.dispatchEvent(new Event("error"));
+				return;
+			}
+			if (prefetch != null) {
+				if (prefetch(url, () -> evalDynamicClassic(el, url), _ -> el.dispatchEvent(new Event("error")))) return;
+			}
+			evalDynamicClassic(el, url);
+		} else {
+			var code = el.textContent ?? "";
+			if (code == "") return;
+			started.set(el, true);
+			var was = helder.js.dom.Dom.currentScript;
+			helder.js.dom.Dom.currentScript = el;
+			guard(() -> Eval.script(code, base + "#inline"));
+			helder.js.dom.Dom.currentScript = was;
+		}
+	}
+}
+
+@:access(helder.engine.dom.Element)
+private class ScriptHooks implements CustomHooks {
+	public var next:Null<CustomHooks>;
+
+	public function new(next:Null<CustomHooks>)
+		this.next = next;
+
+	public function connected(el:Element) {
+		if (next != null) next.connected(el);
+		Scripts.onScriptConnected(el);
+	}
+
+	public function disconnected(el:Element) {
+		if (next != null) next.disconnected(el);
+	}
+
+	public function adopted(el:Element, old:Document, now:Document)
+		if (next != null) next.adopted(el, old, now);
+
+	public function attributeChanged(el:Element, name:String, old:Null<String>, value:Null<String>, namespace:Null<String>) {
+		if (next != null) next.attributeChanged(el, name, old, value, namespace);
+		if (namespace == null && name == "src" && el.isConnected && el.localName == "script" && el.namespaceURI == Namespaces.HTML)
+			Scripts.onScriptConnected(el);
+	}
+
+	public function shadowDisabled(el:Element):Bool
+		return next != null && next.shadowDisabled(el);
 }

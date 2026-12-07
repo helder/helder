@@ -234,6 +234,62 @@ class Globals {
 		return out.toString();
 	}
 
+	// Annex B.2.1.1 escape(string): percent-encode UTF-16 code units outside A-Za-z0-9@*_+-./
+	static function escapeString(s:String):String {
+		var out = new StringBuf();
+		for (i in 0...s.length) {
+			var c = s.charCodeAt(i);
+			if (c < 128 && (c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122
+				|| c == 64 || c == 42 || c == 95 || c == 43 || c == 45 || c == 46 || c == 47)) {
+				out.addChar(c);
+			} else if (c < 256) {
+				out.add("%");
+				out.add(StringTools.hex(c, 2));
+			} else {
+				out.add("%u");
+				out.add(StringTools.hex(c, 4));
+			}
+		}
+		return out.toString();
+	}
+
+	// Annex B.2.1.2 unescape(string): decode %XX and %uXXXX, leaving invalid escapes verbatim
+	static function unescapeString(s:String):String {
+		var out = new StringBuf();
+		var len = s.length;
+		var i = 0;
+		inline function hexDigit(c:Int):Int {
+			return c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1;
+		}
+		while (i < len) {
+			var c = s.charCodeAt(i);
+			if (c == 37) {
+				if (i + 6 <= len && s.charCodeAt(i + 1) == 117) {
+					var h0 = hexDigit(s.charCodeAt(i + 2));
+					var h1 = hexDigit(s.charCodeAt(i + 3));
+					var h2 = hexDigit(s.charCodeAt(i + 4));
+					var h3 = hexDigit(s.charCodeAt(i + 5));
+					if (h0 >= 0 && h1 >= 0 && h2 >= 0 && h3 >= 0) {
+						out.addChar((h0 << 12) | (h1 << 8) | (h2 << 4) | h3);
+						i += 6;
+						continue;
+					}
+				} else if (i + 3 <= len) {
+					var h0 = hexDigit(s.charCodeAt(i + 1));
+					var h1 = hexDigit(s.charCodeAt(i + 2));
+					if (h0 >= 0 && h1 >= 0) {
+						out.addChar((h0 << 4) | h1);
+						i += 3;
+						continue;
+					}
+				}
+			}
+			out.addChar(c);
+			i++;
+		}
+		return out.toString();
+	}
+
 	// Globals: functions, Math, console, Reflect, globalThis and the Test262 harness.
 	static function setupGlobals():Void {
 		globals.set("undefined", undef());

@@ -52,6 +52,7 @@ class Realm {
 		helder.js.Groups.installEvery();
 		Eval.install();
 		Modules.install();
+		Scripts.installDynamic();
 		Modules.defaultReferrer = () -> Dom.document?.url;
 		@:privateAccess Document.pending = null;
 		ready();
@@ -88,6 +89,7 @@ class Realm {
 		Promises.immediates = [];
 		Run.resetLexicals();
 		Modules.reset();
+		Scripts.resetDynamic();
 		var custom = CustomElements.globalRegistry;
 		if (custom != null) {
 			custom.byName.clear();
@@ -107,7 +109,10 @@ class Realm {
 	public static function elements(doc:Document):Array<Element> {
 		var out = [];
 		Scripts.walk(doc, out);
-		for (el in out) Scripts.handlers(doc, el);
+		for (el in out) {
+			if (el.localName == "script") Scripts.markStarted(el);
+			Scripts.handlers(doc, el);
+		}
 		return out;
 	}
 
@@ -136,7 +141,8 @@ class Realm {
 	// import() not waiting on the network: prefetch brings a module and what
 	// it imports, then calls run or fail (or neither, the page gone); false:
 	// nothing to wait for
-	public static function imports(prefetch:(url:String, run:Void->Void, fail:Dynamic->Void) -> Bool)
+	public static function imports(prefetch:(url:String, run:Void->Void, fail:Dynamic->Void) -> Bool) {
+		Scripts.prefetch = prefetch;
 		Run.dynamicImport = (spec, referrer) -> {
 			var p = new JsPromise(Promises.PromiseProto);
 			function fail(e:Dynamic)
@@ -150,6 +156,7 @@ class Realm {
 			} catch (e:Dynamic) fail(e);
 			return p;
 		};
+	}
 
 	static function settle(p:JsPromise, url:String) {
 		var m = Modules.load(url);

@@ -112,5 +112,29 @@ function tests() {
 			// skipParens lookahead over long strings, templates, and comments
 			equals(value('((a = "0123456789abcdef0123456789abcdef\\"x", b = `0123456789abcdef$${1}0123456789abcdef`) => /* 0123456789abcdef0123456789 */ a.length + b.length)()'), "67");
 		});
+		test("Annex B escape() and unescape() (ECMA-262 B.2.1.1 / B.2.1.2 Test262 cases)", () -> {
+			equals(value("escape.length + ':' + escape.name + ':' + unescape.length + ':' + unescape.name"), "1:escape:1:unescape");
+			// 69 safe ASCII chars unchanged
+			equals(value('escape("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@*_+-./")'),
+				"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@*_+-./");
+			// <= 0xFF -> %XX uppercase hex
+			equals(value('escape(" !#$%&()=,;?[]^{}|~\\x00\\xff")'),
+				"%20%21%23%24%25%26%28%29%3D%2C%3B%3F%5B%5D%5E%7B%7D%7C%7E%00%FF");
+			// > 0xFF -> %uXXXX uppercase hex (including surrogate pairs as two UTF-16 code units, lone surrogates allowed)
+			equals(value('escape("\\u0100\\u3042\\uD800\\uDC00\\uD83D")'), "%u0100%u3042%uD800%uDC00%uD83D");
+			equals(value("escape()"), "undefined");
+			equals(value("unescape()"), "undefined");
+			// unescape decodes %XX and %uXXXX (case-insensitive hex, lowercase u only)
+			equals(value('unescape("%20%2f%2F%ff%u0100%u3042%ud800%udc00") === " //\\u00ff\\u0100\\u3042\\uD800\\uDC00"'), "true");
+			// invalid/truncated escapes preserved verbatim (never throws URIError)
+			equals(value('unescape("% %1 %ZZ %U0041 %u123 %u123g %u0041")'), "% %1 %ZZ %U0041 %u123 %u123g A");
+			equals(value('unescape(escape("hello world! \\u00e9 \\u4e2d \\uD83D\\uDE00")) === "hello world! \\u00e9 \\u4e2d \\uD83D\\uDE00"'), "true");
+		});
+		test("ES6 class constructors satisfy IsCallable (bind, JSON.stringify, Object.defineProperty)", () -> {
+			equals(value('class Box { constructor(a, b) { this.v = a + b; } } const B = Box.bind(null, 10); new B(5).v'), "15");
+			equals(value('class C {} const B = C.bind(null); try { B(); "ok" } catch (e) { e instanceof TypeError }'), "true");
+			equals(value('JSON.stringify(class {}) === undefined'), "true");
+			equals(value('const o = {}; Object.defineProperty(o, "k", { get: class {} }); typeof Object.getOwnPropertyDescriptor(o, "k").get'), "function");
+		});
 	});
 }

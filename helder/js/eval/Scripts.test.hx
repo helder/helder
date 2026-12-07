@@ -130,5 +130,86 @@ function tests() {
 			var doc = Scripts.load(html, "https://site.example/", _ -> null);
 			equals(doc.getElementById("res").textContent, "text/html|DIV|ok|InvalidStateError|InvalidStateError|InvalidStateError|InvalidStateError");
 		});
+		test("dynamically inserted <script> elements execute (classic, module, data:, onload/onerror, innerHTML suppression)", () -> {
+			var files = [
+				"https://site.example/ext.js" => "window.log.push('ext:' + (document.currentScript && document.currentScript.id));",
+				"https://site.example/mod.mjs" => "window.log.push('mod');"
+			];
+			var html = '<!doctype html><html><body>
+				<div id="box"></div>
+				<p id="out"></p>
+				<script>
+					window.log = [];
+					// 1. Dynamic inline classic script via .text
+					var s1 = document.createElement("script");
+					s1.text = "window.log.push(\'inline\');";
+					document.head.appendChild(s1);
+					// 2. Dynamic external classic script with onload
+					var s2 = document.createElement("script");
+					s2.id = "s2";
+					s2.onload = () => window.log.push("s2-load");
+					s2.src = "/ext.js";
+					document.head.appendChild(s2);
+					// 3. Dynamic external script missing -> onerror
+					var s3 = document.createElement("script");
+					s3.onerror = () => window.log.push("s3-err");
+					s3.src = "/missing.js";
+					document.head.appendChild(s3);
+					// 4. Dynamic module script
+					var s4 = document.createElement("script");
+					s4.type = "module";
+					s4.onload = () => window.log.push("s4-load");
+					s4.src = "/mod.mjs";
+					document.head.appendChild(s4);
+					// 5. Dynamic data: URL script
+					var s5 = document.createElement("script");
+					s5.src = "data:text/javascript,window.log.push(\'data\')";
+					document.head.appendChild(s5);
+					// 6. innerHTML MUST NOT execute scripts (HTML spec)
+					document.getElementById("box").innerHTML = "<script>window.log.push(\'innerHTML-bad\')</scr" + "ipt>";
+					// 7. HTMLScriptElement.supports()
+					window.log.push("sup:" + HTMLScriptElement.supports("classic") + "," + HTMLScriptElement.supports("module") + "," + HTMLScriptElement.supports("importmap") + "," + HTMLScriptElement.supports("bogus"));
+					document.getElementById("out").textContent = window.log.join("|");
+				</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://site.example/", url -> files.get(url));
+			helder.js.Promises.runEventLoop();
+			equals(doc.getElementById("out").textContent, "inline|ext:s2|s2-load|s3-err|mod|s4-load|data|sup:true,true,true,false");
+		});
+		test("WPT Document collections (scripts, images, links, embeds, plugins, anchors) and attributes (referrer, visibilityState, hidden)", () -> {
+			var html = '<!doctype html><html><body>
+				<img id="i1" src="a.png">
+				<a id="a1" href="/x">x</a>
+				<a id="a2" name="n">n</a>
+				<embed id="e1">
+				<p id="out"></p>
+				<script>
+					var same = (document.scripts === document.scripts)
+						&& (document.images === document.images)
+						&& (document.links === document.links)
+						&& (document.embeds === document.embeds)
+						&& (document.embeds === document.plugins)
+						&& (document.anchors === document.anchors);
+					var counts = [
+						document.scripts.length,
+						document.images.length,
+						document.links.length,
+						document.embeds.length,
+						document.anchors.length,
+						Array.from(document.scripts).length
+					].join(",");
+					var attrs = [
+						typeof document.referrer,
+						document.referrer === "",
+						document.visibilityState,
+						document.hidden,
+						typeof document.lastModified
+					].join(",");
+					document.getElementById("out").textContent = same + "|" + counts + "|" + attrs;
+				</script>
+			</body></html>';
+			var doc = Scripts.load(html, "https://site.example/", _ -> null);
+			equals(doc.getElementById("out").textContent, "true|1,1,1,1,1,1|string,true,visible,false,string");
+		});
 	});
 }

@@ -76,7 +76,14 @@ class Shadows {
 		attr(sr, "clonable", t -> root(t).clonable);
 		attr(sr, "serializable", t -> root(t).serializable);
 		attr(sr, "host", t -> wrap(@:privateAccess root(t).host));
-		attr(sr, "innerHTML", t -> root(t).innerHTML, (t, v) -> root(t).innerHTML = v == null ? "" : str(v));
+		attr(sr, "innerHTML", t -> root(t).innerHTML, (t, v) -> {
+			Nodes.suppressScripts++;
+			try root(t).innerHTML = v == null ? "" : str(v) catch (err:Dynamic) {
+				Nodes.suppressScripts--;
+				throw err;
+			}
+			Nodes.suppressScripts--;
+		});
 		attr(sr, "activeElement", t -> wrap(root(t).activeElement));
 		op(sr, "getHTML", 0, (t, a) -> html(root(t), arg(a, 0)));
 		op(sr, "setHTMLUnsafe", 1, (t, a) -> {

@@ -41,6 +41,8 @@ import helder.js.dom.Bind.JsDom;
 class Nodes {
 	static inline var CLASS_LIST_KEY = "\x00classList";
 	static var tokenListProto:Null<JsObject> = null;
+	// (>0 while innerHTML/outerHTML/insertAdjacentHTML is inserting parsed fragment nodes: HTML spec suppresses <script> execution)
+	public static var suppressScripts = 0;
 
 	static inline function isAsciiWs(c:Int):Bool
 		return c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D;
@@ -306,6 +308,39 @@ class Nodes {
 		attr(d, "title", t -> doc(t).title, (t, v) -> doc(t).title = str(v));
 		attr(d, "defaultView", t -> wrap(doc(t).defaultView));
 		attr(d, "readyState", t -> "complete");
+		attr(d, "referrer", t -> {
+			doc(t);
+			return "";
+		});
+		attr(d, "visibilityState", t -> {
+			doc(t);
+			return "visible";
+		});
+		attr(d, "hidden", t -> {
+			doc(t);
+			return false;
+		});
+		attr(d, "lastModified", t -> {
+			doc(t);
+			return "";
+		});
+		function docCollection(name:String, key:String, pred:Element->Bool) {
+			attr(d, name, t -> {
+				var dc = doc(t);
+				var o:JsObject = wrap(dc);
+				var c = o.getOwn(key);
+				if (c != null) return c;
+				var x = wrap(@:privateAccess new HTMLCollection(dc, false, pred));
+				o.setOwn(key, x, Attr.HIDDEN);
+				return x;
+			});
+		}
+		docCollection("scripts", "\x00docScripts", e -> e.ns == Element.HTML && e.localName == "script");
+		docCollection("images", "\x00docImages", e -> e.ns == Element.HTML && e.localName == "img");
+		docCollection("links", "\x00docLinks", e -> e.ns == Element.HTML && (e.localName == "a" || e.localName == "area") && e.hasAttribute("href"));
+		docCollection("embeds", "\x00docEmbeds", e -> e.ns == Element.HTML && e.localName == "embed");
+		docCollection("plugins", "\x00docEmbeds", e -> e.ns == Element.HTML && e.localName == "embed");
+		docCollection("anchors", "\x00docAnchors", e -> e.ns == Element.HTML && e.localName == "a" && e.hasAttribute("name"));
 		attr(d, "activeElement", t -> wrap(doc(t).activeElement));
 		attr(d, "currentScript", t -> doc(t) == Dom.currentScript?.ownerDocument ? wrap(Dom.currentScript) : null);
 		// (a document shown in no window, or in one not focused: false)
@@ -476,8 +511,22 @@ class Nodes {
 			element(t).insertAdjacentText(str(a[0]), str(a[1]));
 			return undef();
 		});
-		attr(e, "innerHTML", t -> element(t).innerHTML, (t, v) -> element(t).innerHTML = v == null ? "" : str(v));
-		attr(e, "outerHTML", t -> element(t).outerHTML, (t, v) -> element(t).outerHTML = v == null ? "" : str(v));
+		attr(e, "innerHTML", t -> element(t).innerHTML, (t, v) -> {
+			suppressScripts++;
+			try element(t).innerHTML = v == null ? "" : str(v) catch (err:Dynamic) {
+				suppressScripts--;
+				throw err;
+			}
+			suppressScripts--;
+		});
+		attr(e, "outerHTML", t -> element(t).outerHTML, (t, v) -> {
+			suppressScripts++;
+			try element(t).outerHTML = v == null ? "" : str(v) catch (err:Dynamic) {
+				suppressScripts--;
+				throw err;
+			}
+			suppressScripts--;
+		});
 		for (p in ARIA_STRINGS) {
 			final attrName = p == "role" ? "role" : "aria-" + p.substr(4).toLowerCase();
 			attr(e, p, t -> element(t).getAttribute(attrName), (t, v) -> {
@@ -790,12 +839,19 @@ class Nodes {
 		reflect(olEl, "type");
 		reflect(proto("HTMLMapElement"), "name");
 		var scriptEl = proto("HTMLScriptElement");
-		for (k in ["src", "type", "integrity"]) reflect(scriptEl, k);
+		for (k in ["src", "type", "integrity", "charset", "event", "nonce"]) reflect(scriptEl, k);
 		reflectAs(scriptEl, "crossOrigin", "crossorigin");
 		reflectAs(scriptEl, "referrerPolicy", "referrerpolicy");
+		reflectAs(scriptEl, "htmlFor", "for");
 		reflectBool(scriptEl, "async", "async");
 		reflectBool(scriptEl, "defer", "defer");
 		reflectBool(scriptEl, "noModule", "nomodule");
+		attr(scriptEl, "text", t -> element(t).textContent ?? "", (t, v) -> element(t).textContent = v == null ? "" : str(v));
+		var scriptCtor:JsObject = Builtins.globals.get("HTMLScriptElement");
+		if (scriptCtor != null) op(scriptCtor, "supports", 1, (_, a) -> {
+			var t = str(arg(a, 0));
+			return t == "classic" || t == "module" || t == "importmap";
+		});
 		var styleEl = proto("HTMLStyleElement");
 		reflect(styleEl, "media");
 		reflectBool(styleEl, "disabled", "disabled");

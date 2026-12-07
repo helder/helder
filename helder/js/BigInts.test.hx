@@ -97,5 +97,21 @@ function tests() {
 			equals(js("try { eval('1.5n'); 'ok' } catch (e) { e instanceof SyntaxError }"), "true");
 			equals(js("try { eval('1e2n'); 'ok' } catch (e) { e instanceof SyntaxError }"), "true");
 		});
+
+		test("BigInt64Array, BigUint64Array, and DataView BigInt64 methods", () -> {
+			Seed.libInit();
+			Seed.libInstallTypedArrays();
+			Seed.libInstallBigInt();
+			Eval.install();
+			equals(js("BigInt64Array.BYTES_PER_ELEMENT + ':' + BigUint64Array.BYTES_PER_ELEMENT"), "8:8");
+			equals(js("const a = new BigInt64Array([BigInt(1), BigInt(-2), BigInt(3)]); a.length + ':' + a[0] + ':' + a[1] + ':' + a.at(-1)"), "3:1:-2:3");
+			equals(js("const a = new BigInt64Array(3); a.fill(BigInt(7)); a.join(',')"), "7,7,7");
+			equals(js("const a = new BigInt64Array([BigInt(3), BigInt(-1), BigInt(2)]); a.sort(); a.join(',')"), "-1,2,3");
+			equals(js("const a = new BigInt64Array([BigInt(10), BigInt(20), BigInt(30)]); a.indexOf(BigInt(20)) + ':' + a.includes(BigInt(30)) + ':' + a.includes(20)"), "1:true:false");
+			equals(js("const a = new BigInt64Array([BigInt(1), BigInt(2), BigInt(3)]); a.map(x => BigInt(Number(x) * 2)).join(',')"), "2,4,6");
+			equals(js("try { new BigInt64Array(1)[0] = 1; 'ok' } catch (e) { e instanceof TypeError }"), "true");
+			equals(js("try { new BigInt64Array(new Int32Array(2)); 'ok' } catch (e) { e instanceof TypeError }"), "true");
+			equals(js("const ab = new ArrayBuffer(16); const dv = new DataView(ab); dv.setBigInt64(0, BigInt(-42), true); dv.setBigUint64(8, BigInt(123456789), false); dv.getBigInt64(0, true).toString() + ':' + dv.getBigUint64(8, false).toString()"), "-42:123456789");
+		});
 	});
 }

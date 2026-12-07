@@ -272,6 +272,8 @@ class Builtins {
 		globals.set("encodeURI", native("encodeURI", 1, (_, a, _) -> encodeUri(Seed.text(arg(a, 0)), "-_.!~*'();/?:@&=+$,#")));
 		globals.set("decodeURIComponent", native("decodeURIComponent", 1, (_, a, _) -> decodeUri(Seed.text(arg(a, 0)), "")));
 		globals.set("decodeURI", native("decodeURI", 1, (_, a, _) -> decodeUri(Seed.text(arg(a, 0)), ";/?:@&=+$,#")));
+		globals.set("escape", native("escape", 1, (_, a, _) -> escapeString(Seed.text(arg(a, 0)))));
+		globals.set("unescape", native("unescape", 1, (_, a, _) -> unescapeString(Seed.text(arg(a, 0)))));
 		freeze();
 		publish();
 	}
