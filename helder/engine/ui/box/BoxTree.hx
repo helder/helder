@@ -455,6 +455,12 @@ class BoxTree {
 				out.push(make(Break, s, el));
 			case InlineReplaced | BlockReplaced:
 				var b = make(kind, s, el), c = ReplacedContent.of(el);
+				if (el.namespaceURI == XHTML && el.localName == "video" && DocumentView.mediaAttach != null) {
+					var posterUrl = chosen(b, el);
+					if (posterUrl != null) source(b, posterUrl);
+					var attached = DocumentView.mediaAttach(el, b);
+					if (attached != null) c = attached;
+				}
 				if (c != null) {
 					b.content = c;
 					c.shown = shown == null ? null : () -> shown(b);

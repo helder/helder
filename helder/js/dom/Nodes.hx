@@ -814,6 +814,7 @@ class Nodes {
 		reflectUint(videoEl, "height", "height");
 		reflect(videoEl, "poster");
 		reflectBool(videoEl, "playsInline", "playsinline");
+		Media.setup();
 		var iframeEl = proto("HTMLIFrameElement");
 		for (k in ["src", "srcdoc", "name", "allow", "width", "height", "loading"]) reflect(iframeEl, k);
 		reflectAs(iframeEl, "referrerPolicy", "referrerpolicy");

@@ -407,6 +407,7 @@ class DocumentView {
 	// sticky boxes and transitions held let go at once, not kept by keys of its elements; its decoded images kept
 	// only for the next layout to take where the new one shows them.
 	public function navigated() {
+		if (mediaDispose != null) mediaDispose(document);
 		recascade(cascade);
 		spare = [for (k => b in loaded) if (b != null && !ImageDecodes.pending(b)) k => b];
 		spareSvgs = [for (k => v in svgs) if (v != null) k => v];
@@ -948,6 +949,10 @@ class DocumentView {
 	// a browser does, however it was made: the parser, the DOM's own calls (the open world's: HtmlOpen); null, only
 	// HtmlTags' factories give them
 	public static var controls:Null<Node->Void> = null;
+
+	// Opt-in media element hooks (wired by browser / open-world media host; null in closed-world apps).
+	public static var mediaAttach:Null<(Element, Box) -> Null<ReplacedContent>> = null;
+	public static var mediaDispose:Null<Document->Void> = null;
 
 	// (controls given to a subtree whose boxes are yet to be made: no box made again for each, the tree whole)
 	@:allow(helder.engine.ui.box.DocumentChanges) static function quietly(n:Node) {

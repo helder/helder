@@ -16,10 +16,15 @@ import helder.core.async.Task;
 import helder.core.math.Vec4;
 import helder.engine.css.CssMedia.CssMediaPrefs;
 import helder.engine.css.CssUrl;
+import helder.engine.dom.Document;
 import helder.engine.dom.Element;
+import helder.engine.media.MediaController;
+import helder.engine.media.ui.Video;
 import helder.engine.ui.Clock;
 import helder.engine.ui.Page;
 import helder.engine.ui.ScreenContext;
+import helder.engine.ui.box.DocumentView;
+import helder.engine.ui.box.ReplacedContent;
 import helder.engine.ui.draw.soft.SoftCanvas;
 import helder.web.host.FontUrl;
 import helder.web.host.ModuleGraph;
@@ -246,6 +251,17 @@ class ContentProcess {
 
 	function run():Void {
 		helder.engine.ui.HtmlOpen.use();
+		DocumentView.mediaAttach = (el, box) -> {
+			var wasQuiet = ReplacedContent.quiet;
+			ReplacedContent.quiet = true;
+			var v = Video.ensure(el);
+			ReplacedContent.quiet = wasQuiet;
+			v.setBox(box);
+			return v;
+		};
+		DocumentView.mediaDispose = doc -> MediaController.disposeDocument(doc);
+		MediaController.onWake = () -> wake();
+		MediaController.fetchUrl = (doc, url, done) -> fetchMediaAsync(doc, url, done);
 
 		#if !helder.soft
 		device = try Device.create(Surface.headless(1024, 768), {antialias: true, thread: false}) catch (_:Dynamic) null;
@@ -708,6 +724,7 @@ class ContentProcess {
 		ps.stateElDocVer = -1;
 		ps.auxPressedLink = null;
 		ps.lastSoftFrame = null;
+		MediaController.disposeDocument(ps.page.document);
 		ps.page.dispose();
 		maybeTrimGpu();
 	}
@@ -894,7 +911,9 @@ class ContentProcess {
 		var bg = ps.dark ? Color.rgb(0x14161A) : Color.rgb(0xFFFFFF);
 		soft.scale = ps.scale;
 		soft.begin(pw, ph, bg);
+		@:privateAccess ps.page.stale = true;
 		ps.page.paint(soft);
+		@:privateAccess ps.page.stale = true;
 		return soft.frame;
 	}
 
@@ -1237,6 +1256,7 @@ class ContentProcess {
 			Mount.fonts(ps.page);
 			ps.dirty = true;
 		}
+		MediaController.scanDocument(ps.page.document);
 		if (ps.visible && (ps.dirty || ps.page.needsFrame || ps.page.mutated())) {
 			renderPage(ps, false);
 		}
@@ -1649,6 +1669,32 @@ class ContentProcess {
 			el = el.parentElement;
 		}
 		return null;
+	}
+
+	function fetchMediaAsync(doc:Null<Document>, url:String, done:Null<Bytes>->Void):Void {
+		var ps:Null<PageSlot> = null;
+		for (slot in pages) {
+			if (doc != null && slot.page.document == doc) {
+				ps = slot;
+				break;
+			}
+			if (ps == null) ps = slot;
+		}
+		if (ps == null) {
+			done(null);
+			return;
+		}
+		var myGen = ps.loadGen;
+		var task:Task<Void> = null;
+		task = Async.launch(_ -> {
+			var bytes = try ps.resources.get(url, "Media") catch (_:Dynamic) null;
+			if (task != null) ps.pendingImages.remove(task);
+			if (myGen != ps.loadGen) return;
+			ps.resources.drop(url);
+			done(bytes);
+			wake();
+		});
+		ps.pendingImages.push(task);
 	}
 
 	@:coroutine function fetchBytes(pid:Int, url:String, kind:String, nocache:Bool):Null<Bytes> {

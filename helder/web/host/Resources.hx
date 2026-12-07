@@ -68,7 +68,7 @@ class Resources {
 		}
 		var b:Null<Bytes> = null;
 		try {
-			b = within(url, kind, fresh, kind == "Document" ? 15.0 : 10.0);
+			b = within(url, kind, fresh, kind == "Document" || kind == "Media" ? 20.0 : 10.0);
 		} catch (e:CancellationException) {
 			if (owned) finish(url, null);
 			throw e;
