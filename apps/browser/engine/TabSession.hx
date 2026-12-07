@@ -36,6 +36,8 @@ typedef TabSessionOptions = {
 typedef TabState = {
 	var url:String;
 	var siteKey:String;
+	var topSite:String;
+	var siteTrusted:Bool;
 	var title:String;
 	var loading:Bool;
 	var progress:Float;
@@ -75,6 +77,8 @@ class TabSession {
 	var activeProc:Null<SiteProcess> = null;
 	var activePageId:Int = 0;
 	var activeSite:String = "";
+	var retainedTopSite:String = "";
+	var trustListener:Null<String->Bool->Void> = null;
 
 	var pendingProc:Null<SiteProcess> = null;
 	var pendingPageId:Int = 0;
@@ -172,12 +176,21 @@ class TabSession {
 			activeProc.send(Protocol.cmdWheel(activePageId, x / zoom, y / zoom, dx / zoom, dy / zoom, mods, eased, phase, momentum));
 			return true;
 		};
+
+		trustListener = (ts, _) -> {
+			if (destroying) return;
+			if (ts == SiteStore.topSiteOf(curUrl)) notifyUpdate();
+		};
+		SitePool.shared.onTrustListeners.push(trustListener);
 	}
 
 	@:typescript public function state():TabState {
+		var ts = SiteStore.topSiteOf(curUrl);
 		return {
 			url: curUrl,
 			siteKey: activeSite != "" ? activeSite : SiteKey.ofUrl(curUrl),
+			topSite: ts,
+			siteTrusted: ts != "" && SitePool.shared.isTrusted(ts),
 			title: curTitle,
 			loading: loading,
 			progress: progress,
@@ -373,9 +386,37 @@ class TabSession {
 		devtools.open(devtoolsPort, devtoolsTarget, id);
 	}
 
+	@:typescript public function trustSite():Bool {
+		var ts = SiteStore.topSiteOf(curUrl);
+		if (ts == "") return false;
+		return SitePool.shared.trustSite(ts);
+	}
+
+	@:typescript public function forgetSite():Bool {
+		var ts = SiteStore.topSiteOf(curUrl);
+		if (ts == "") return false;
+		return SitePool.shared.forgetSite(ts);
+	}
+
+	@:typescript public function toggleSiteTrust():Bool {
+		var ts = SiteStore.topSiteOf(curUrl);
+		if (ts == "") return false;
+		if (SitePool.shared.isTrusted(ts)) {
+			SitePool.shared.forgetSite(ts);
+			return false;
+		} else {
+			SitePool.shared.trustSite(ts);
+			return true;
+		}
+	}
+
 	@:typescript public function destroy():Void {
 		if (destroying) return;
 		destroying = true;
+		if (trustListener != null) {
+			SitePool.shared.onTrustListeners.remove(trustListener);
+			trustListener = null;
+		}
 		if (scrollSettleTask != null) {
 			try scrollSettleTask.cancel() catch (_:Dynamic) {}
 			scrollSettleTask = null;
@@ -394,24 +435,36 @@ class TabSession {
 		activeProc = null;
 		activePageId = 0;
 		activeSite = "";
+		updateRetainedTopSite("");
 		surface.clear();
+	}
+
+	function updateRetainedTopSite(nextTopSite:String):Void {
+		var ts = nextTopSite != null ? nextTopSite.trim().toLowerCase() : "";
+		if (ts == retainedTopSite) return;
+		var prev = retainedTopSite;
+		retainedTopSite = ts;
+		if (ts != "") SitePool.shared.retainTab(ts);
+		if (prev != "") SitePool.shared.releaseTab(prev);
 	}
 
 	// ---- Site-isolated navigation & atomic process swap ----
 
 	function startNavigation(url:String) {
 		curUrl = url;
+		updateRetainedTopSite(SiteStore.topSiteOf(url));
 		loading = true;
 		progress = 0.08;
 		stage = "fetch";
 		notifyUpdate();
 
 		var targetSite = SiteKey.ofUrl(url);
+		var storageDir = SitePool.shared.originDirFor(url);
 
 		// Same-site navigation in a live process: reuse the existing Page directly
 		if (activeProc != null && !activeProc.dead && activePageId > 0 && activeSite == targetSite) {
 			cancelPending();
-			activeProc.send(Protocol.cmdNav(activePageId, url));
+			activeProc.send(Protocol.cmdNav(activePageId, url, storageDir));
 			return;
 		}
 
@@ -495,7 +548,7 @@ class TabSession {
 			pendingPageId = pageId;
 			pendingSite = targetSite;
 		}
-		proc.send(Protocol.cmdNav(pageId, url));
+		proc.send(Protocol.cmdNav(pageId, url, storageDir));
 	}
 
 	function promotePending() {
@@ -630,7 +683,10 @@ class TabSession {
 	}
 
 	function applyState(msg:Dynamic) {
-		if (msg.url != null && msg.url != "") curUrl = msg.url;
+		if (msg.url != null && msg.url != "") {
+			curUrl = msg.url;
+			updateRetainedTopSite(SiteStore.topSiteOf(curUrl));
+		}
 		if (msg.title != null && msg.title != "") curTitle = msg.title;
 		if (msg.stage != null) stage = msg.stage;
 		if (msg.progress != null) progress = msg.progress;

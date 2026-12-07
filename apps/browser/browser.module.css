@@ -300,6 +300,48 @@
 	color: #98989d;
 }
 
+.trustPill {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 20px;
+	padding: 0 7px;
+	border-radius: 5px;
+	border: 1px solid transparent;
+	background: rgba(0, 0, 0, 0.045);
+	color: #6e6e73;
+	font-family: inherit;
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1;
+	flex-shrink: 0;
+	transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.trustPill:hover {
+	background: rgba(0, 0, 0, 0.085);
+	color: #1d1d1f;
+}
+
+.trustPill:active {
+	background: rgba(0, 0, 0, 0.13);
+}
+
+.trustPillSaved {
+	background: rgba(0, 122, 255, 0.11);
+	border-color: rgba(0, 122, 255, 0.22);
+	color: #0066d6;
+}
+
+.trustPillSaved:hover {
+	background: rgba(0, 122, 255, 0.17);
+	color: #0056b8;
+}
+
+.trustPillSaved:active {
+	background: rgba(0, 122, 255, 0.23);
+}
+
 /* ---------- Viewport & Native Alert Sheet ---------- */
 
 .viewport {

@@ -34,6 +34,7 @@ import helder.web.host.Realm;
 import helder.web.host.Remote;
 import helder.web.host.Resources;
 import helder.web.host.StreamPreload;
+import helder.web.storage.Storage;
 import hxmc.Platform;
 import engine.Protocol;
 
@@ -107,6 +108,9 @@ private class PageSlot {
 	public final pendingImages:Array<Task<Void>> = [];
 	public var pendingModules = 0;
 	public var syncedCookies:String = "";
+	public var storageDir:String = "";
+	public var storageDirBound:String = "";
+	public var storageScope:Null<Map<String, Storage>> = null;
 	public var lastDownMods:Int = 0;
 	public var auxPressedLink:Null<Element> = null;
 
@@ -365,6 +369,18 @@ class ContentProcess {
 				handleCookieSync(cmd);
 				continue;
 			}
+			if (t == "site_trust_state") {
+				handleSiteTrustCmd(cmd, cmd.clear == true);
+				continue;
+			}
+			if (t == "trust_site") {
+				handleSiteTrustCmd(cmd, false);
+				continue;
+			}
+			if (t == "forget_site") {
+				handleSiteTrustCmd(cmd, true);
+				continue;
+			}
 			if (t == "ack") {
 				var ps = pages.get(cmd.pid);
 				if (ps != null) {
@@ -491,7 +507,13 @@ class ContentProcess {
 			case "nav":
 				var ps = pages.get(cmd.pid ?? 0);
 				var u:String = cmd.url ?? "";
-				if (ps != null && u != "") startLoad(ps, u, false);
+				if (ps != null && u != "") {
+					if (cmd.storageDir != null) {
+						ps.storageDir = cmd.storageDir;
+						bindPageStorage(ps, false, false);
+					}
+					startLoad(ps, u, false);
+				}
 			case "reload":
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
@@ -536,12 +558,16 @@ class ContentProcess {
 				inputPending = true;
 				lastInputAt = haxe.Timer.stamp();
 				var ps = pages.get(cmd.pid ?? 0);
-				if (ps != null) ps.page.pointerMove(cmd.x ?? 0.0, cmd.y ?? 0.0);
+				if (ps != null) {
+					bindPageStorage(ps, false, false);
+					ps.page.pointerMove(cmd.x ?? 0.0, cmd.y ?? 0.0);
+				}
 			case "pdown":
 				inputPending = true;
 				lastInputAt = haxe.Timer.stamp();
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
+					bindPageStorage(ps, false, false);
 					var px:Float = cmd.x ?? 0.0;
 					var py:Float = cmd.y ?? 0.0;
 					var btn:Int = cmd.b ?? 1;
@@ -554,6 +580,7 @@ class ContentProcess {
 				inputPending = true;
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
+					bindPageStorage(ps, false, false);
 					var px:Float = cmd.x ?? 0.0;
 					var py:Float = cmd.y ?? 0.0;
 					var btn:Int = cmd.b ?? 1;
@@ -577,6 +604,7 @@ class ContentProcess {
 				lastInputAt = haxe.Timer.stamp();
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
+					bindPageStorage(ps, false, false);
 					ps.page.wheel(
 						cmd.x ?? 0.0,
 						cmd.y ?? 0.0,
@@ -593,6 +621,7 @@ class ContentProcess {
 				inputPending = true;
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
+					bindPageStorage(ps, false, false);
 					var mods:Int = cmd.m ?? 0;
 					var k = @:privateAccess helder.app.ui.PageAgent.keyOf(cmd.key, cmd.code, null);
 					if (k != 0) ps.page.keyDown(k, mods);
@@ -629,6 +658,7 @@ class ContentProcess {
 			case "kup":
 				var ps = pages.get(cmd.pid ?? 0);
 				if (ps != null) {
+					bindPageStorage(ps, false, false);
 					var k = @:privateAccess helder.app.ui.PageAgent.keyOf(cmd.key, cmd.code, null);
 					if (k != 0) ps.page.keyUp(k, cmd.m ?? 0);
 				}
@@ -636,9 +666,18 @@ class ContentProcess {
 				inputPending = true;
 				var ps = pages.get(cmd.pid ?? 0);
 				var txt:String = cmd.text ?? "";
-				if (ps != null && txt != "") ps.page.textInput(txt);
+				if (ps != null && txt != "") {
+					bindPageStorage(ps, false, false);
+					ps.page.textInput(txt);
+				}
 			case "cookie_sync":
 				handleCookieSync(cmd);
+			case "site_trust_state":
+				handleSiteTrustCmd(cmd, cmd.clear == true);
+			case "trust_site":
+				handleSiteTrustCmd(cmd, false);
+			case "forget_site":
+				handleSiteTrustCmd(cmd, true);
 			case "quit":
 				running = false;
 			case _:
@@ -732,6 +771,9 @@ class ContentProcess {
 	// ---- Rendering (GPU shared texture ring + SoftCanvas fallback) ----
 
 	function renderTick(due:Bool, now:Float):Bool {
+		#if helder.eval
+		if (activeJsPage != null) bindPageStorage(activeJsPage, false, false);
+		#end
 		if (due) Clock.tick(now);
 
 		var anyVisible = false;
@@ -1392,6 +1434,7 @@ class ContentProcess {
 		ensureJsBooted();
 		helder.js.eval.Modules.fetch = u -> ps.resources.sync(u, "Script");
 		activeJsPage = ps;
+		bindPageStorage(ps, false, false);
 		var doc = ps.page.document;
 		helder.js.dom.Dom.adopt(doc);
 
@@ -1632,12 +1675,50 @@ class ContentProcess {
 		return null;
 	}
 
+	function handleSiteTrustCmd(cmd:Dynamic, forceClear:Bool):Void {
+		var ps = pages.get(cmd.pid ?? 0);
+		if (ps == null) return;
+		ps.storageDir = cmd.storageDir ?? "";
+		bindPageStorage(ps, true, forceClear);
+	}
+
+	function bindPageStorage(ps:PageSlot, forceReload:Bool, clearMemory:Bool):Void {
+		var prevStore:Null<Storage> = null;
+		if (!clearMemory && ps.storageScope != null) {
+			prevStore = ps.storageScope.get("localStorage");
+		}
+		if (ps.storageScope == null || clearMemory) {
+			ps.storageScope = new Map<String, Storage>();
+			ps.storageDirBound = "";
+		}
+		if (ps.storageDir != "") {
+			if (forceReload || ps.storageDirBound != ps.storageDir || !ps.storageScope.exists("localStorage")) {
+				SiteStore.ensureDirRecursive(ps.storageDir);
+				var nextStore = Storage.open("localStorage", ps.storageDir);
+				if (!clearMemory && prevStore != null && prevStore.path == "") {
+					for (k in prevStore.keys()) {
+						var v = prevStore.getItem(k);
+						if (v != null && nextStore.getItem(k) == null) nextStore.setItem(k, v);
+					}
+				}
+				ps.storageScope.set("localStorage", nextStore);
+				ps.storageDirBound = ps.storageDir;
+			}
+		} else if (ps.storageDirBound != "") {
+			ps.storageScope.remove("localStorage");
+			ps.storageDirBound = "";
+		}
+		Storage.scope = ps.storageScope;
+	}
+
 	function handleCookieSync(cmd:Dynamic):Void {
 		var ps = pages.get(cmd.pid ?? 0);
 		if (ps == null) return;
 		ps.syncedCookies = cmd.cookie ?? "";
 		if (ps.hasDocument && ps.currentUrl != "about:blank") {
-			seedCookies(ps);
+			#if helder.eval
+			Realm.seedCookies(ps.page.document, ps.currentUrl, ps.syncedCookies);
+			#end
 		}
 	}
 

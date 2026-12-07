@@ -14,7 +14,7 @@ typedef SandboxLaunch = {
 class Sandbox {
 	static inline var MAC_SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
-	public static function wrap(program:String, args:Array<String>, frameDir:String, enabled:Bool):SandboxLaunch {
+	public static function wrap(program:String, args:Array<String>, frameDir:String, enabled:Bool, ?extraWriteDirs:Array<String>):SandboxLaunch {
 		var passArgs = args != null ? args : [];
 		if (!enabled) {
 			return {cmd: program, args: passArgs, sandboxed: false};
@@ -22,7 +22,7 @@ class Sandbox {
 
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		if (hxmc.Platform.os() == 1 && isAvailable()) {
-			var profile = buildMacProfile(frameDir);
+			var profile = buildMacProfile(frameDir, extraWriteDirs);
 			return {
 				cmd: MAC_SANDBOX_EXEC,
 				args: ["-p", profile, program].concat(passArgs),
@@ -46,17 +46,25 @@ class Sandbox {
 	// Builds a macOS Seatbelt profile that blocks outbound network sockets (except
 	// loopback for local CDP DevTools & Mach/XPC) and blocks filesystem writes
 	// outside the temp/frame/Metal shader cache directories.
-	public static function buildMacProfile(frameDir:String):String {
+	public static function buildMacProfile(frameDir:String, ?extraWriteDirs:Array<String>):String {
 		var writeRules = new Array<String>();
-		var dir = frameDir != null ? frameDir.trim() : "";
-		if (dir != "" && dir != "/") {
+		var seen = new Map<String, Bool>();
+		function addWriteDir(raw:Null<String>) {
+			var dir = raw != null ? raw.trim() : "";
+			if (dir == "" || dir == "/" || seen.exists(dir)) return;
+			seen.set(dir, true);
 			writeRules.push('  (subpath "${escapeSeatbeltString(dir)}")');
 			#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 			var real = try sys.FileSystem.fullPath(dir) catch (_:Dynamic) null;
-			if (real != null && real != "" && real != "/" && real != dir) {
+			if (real != null && real != "" && real != "/" && !seen.exists(real)) {
+				seen.set(real, true);
 				writeRules.push('  (subpath "${escapeSeatbeltString(real)}")');
 			}
 			#end
+		}
+		addWriteDir(frameDir);
+		if (extraWriteDirs != null) {
+			for (d in extraWriteDirs) addWriteDir(d);
 		}
 		writeRules.push('  (subpath "/private/tmp")');
 		writeRules.push('  (subpath "/tmp")');

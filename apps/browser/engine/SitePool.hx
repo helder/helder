@@ -9,16 +9,67 @@ import helder.core.async.Async;
 class SitePool {
 	public static final shared = new SitePool();
 
+	public final siteStore:SiteStore;
 	public final network:NetworkService;
 	public var sandboxEnabled:Bool = true;
+	public final onTrustListeners:Array<String->Bool->Void> = [];
 	final bySite = new Map<String, SiteProcess>();
 	final all:Array<SiteProcess> = [];
 	var spare:Null<SiteProcess> = null;
 	var maxProcesses:Int = 12;
 
-	public function new(maxProcesses:Int = 12) {
-		this.network = new NetworkService(67108864, 512, 12);
+	public function new(maxProcesses:Int = 12, ?siteStore:SiteStore) {
+		this.siteStore = siteStore != null ? siteStore : SiteStore.shared;
+		this.network = new NetworkService(67108864, 512, 12, this.siteStore);
 		this.maxProcesses = maxProcesses > 1 ? maxProcesses : 12;
+	}
+
+	public function isTrusted(topSite:String):Bool {
+		return siteStore.isTrusted(topSite);
+	}
+
+	public function trustSite(topSite:String):Bool {
+		var ts = topSite != null ? StringTools.trim(topSite).toLowerCase() : "";
+		if (ts == "") return false;
+		network.promoteSiteCookies(ts);
+		var ok = siteStore.trustSite(ts);
+		if (ok) {
+			for (p in all) {
+				if (!p.dead) p.notifySiteTrust(ts, true, false);
+			}
+			for (cb in onTrustListeners.copy()) cb(ts, true);
+		}
+		return ok;
+	}
+
+	public function forgetSite(topSite:String):Bool {
+		var ts = topSite != null ? StringTools.trim(topSite).toLowerCase() : "";
+		if (ts == "") return false;
+		network.purgeSiteCookies(ts);
+		var ok = siteStore.forgetSite(ts);
+		if (ok) {
+			for (p in all) {
+				if (!p.dead) p.notifySiteTrust(ts, false, true);
+			}
+			for (cb in onTrustListeners.copy()) cb(ts, false);
+		}
+		return ok;
+	}
+
+	public function retainTab(topSite:String):Void {
+		siteStore.retainTab(topSite);
+	}
+
+	public function releaseTab(topSite:String):Bool {
+		var purged = siteStore.releaseTab(topSite);
+		if (purged) network.purgeSiteCookies(topSite);
+		return purged;
+	}
+
+	public function originDirFor(url:String):String {
+		var ts = SiteStore.topSiteOf(url);
+		var origin = SiteStore.originOf(url);
+		return (ts != "" && origin != "") ? siteStore.originDir(ts, origin) : "";
 	}
 
 	// Pre-spawn 1 spare SiteProcess in the background so its headless GPU device
@@ -98,6 +149,7 @@ class SitePool {
 		}
 		all.resize(0);
 		bySite.clear();
+		siteStore.cleanup();
 	}
 
 	function remove(sp:SiteProcess) {

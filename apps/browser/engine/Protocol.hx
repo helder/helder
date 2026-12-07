@@ -58,7 +58,7 @@ typedef CmdCreate = {
 
 typedef CmdClose = {t:String, pid:Int}
 typedef CmdVis = {t:String, pid:Int, on:Bool}
-typedef CmdNav = {t:String, pid:Int, url:String}
+typedef CmdNav = {t:String, pid:Int, url:String, ?storageDir:String}
 typedef CmdReload = {t:String, pid:Int}
 typedef CmdStop = {t:String, pid:Int}
 typedef CmdJs = {t:String, pid:Int, on:Bool}
@@ -104,6 +104,9 @@ typedef IframeInfo = {fid:Int, url:String, x:Float, y:Float, w:Float, h:Float}
 typedef EvtIframes = {t:String, pid:Int, frames:Array<IframeInfo>}
 typedef EvtCookieSet = {t:String, pid:Int, url:String, raw:String}
 typedef CmdCookieSync = {t:String, pid:Int, cookie:String}
+typedef CmdSiteTrustState = {t:String, pid:Int, topSite:String, trusted:Bool, storageDir:String, clear:Bool}
+typedef CmdTrustSite = {t:String, pid:Int, topSite:String, storageDir:String}
+typedef CmdForgetSite = {t:String, pid:Int, topSite:String, storageDir:String}
 
 // Typed message builders and JSON-line framing helpers for Browser <-> ContentProcess IPC.
 class Protocol {
@@ -153,8 +156,10 @@ class Protocol {
 		return {t: "vis", pid: pid, on: on};
 	}
 
-	public static inline function cmdNav(pid:Int, url:String):CmdNav {
-		return {t: "nav", pid: pid, url: url};
+	public static function cmdNav(pid:Int, url:String, ?storageDir:String):CmdNav {
+		var msg:CmdNav = {t: "nav", pid: pid, url: url};
+		if (storageDir != null && storageDir != "") msg.storageDir = storageDir;
+		return msg;
 	}
 
 	public static inline function cmdReload(pid:Int):CmdReload {
@@ -316,5 +321,34 @@ class Protocol {
 
 	public static inline function cmdCookieSync(pid:Int, cookie:String):CmdCookieSync {
 		return {t: "cookie_sync", pid: pid, cookie: cookie};
+	}
+
+	public static inline function cmdSiteTrustState(pid:Int, topSite:String, trusted:Bool, storageDir:String, clear:Bool = false):CmdSiteTrustState {
+		return {
+			t: "site_trust_state",
+			pid: pid,
+			topSite: topSite,
+			trusted: trusted,
+			storageDir: storageDir,
+			clear: clear
+		};
+	}
+
+	public static inline function cmdTrustSite(pid:Int, topSite:String, storageDir:String):CmdTrustSite {
+		return {
+			t: "trust_site",
+			pid: pid,
+			topSite: topSite,
+			storageDir: storageDir
+		};
+	}
+
+	public static inline function cmdForgetSite(pid:Int, topSite:String, storageDir:String):CmdForgetSite {
+		return {
+			t: "forget_site",
+			pid: pid,
+			topSite: topSite,
+			storageDir: storageDir
+		};
 	}
 }

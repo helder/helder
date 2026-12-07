@@ -100,6 +100,25 @@ class SiteProcess {
 		if (!dead && !destroying) send(Protocol.cmdClose(pageId));
 	}
 
+	public function notifySiteTrust(topSite:String, trusted:Bool, clear:Bool):Void {
+		if (dead || destroying || topSite == null || topSite == "") return;
+		for (pageId => cb in pages) {
+			var u = cb.getUrl();
+			var pageTs = SiteStore.topSiteOf(u);
+			if (pageTs != topSite) continue;
+			var origin = SiteStore.originOf(u);
+			var sdir = origin != "" ? network.siteStore.originDir(topSite, origin) : "";
+			if (clear) {
+				send(Protocol.cmdCookieSync(pageId, ""));
+				send(Protocol.cmdForgetSite(pageId, topSite, sdir));
+			} else if (trusted) {
+				send(Protocol.cmdTrustSite(pageId, topSite, sdir));
+			} else {
+				send(Protocol.cmdSiteTrustState(pageId, topSite, trusted, sdir, false));
+			}
+		}
+	}
+
 	public function send(msg:Dynamic) {
 		#if (target.name == "hxmc" && hxmc.target != "wasm32-wasi")
 		if (proc == null || dead || destroying) return;
@@ -214,7 +233,11 @@ class SiteProcess {
 		env.remove("HXMC_DEV_NEXT");
 		env.remove("HXMC_DEV_EXIT_WITH_SERVER");
 
-		var wrapped = Sandbox.wrap(Sys.programPath(), args, frameDir, sandboxEnabled);
+		var extraWriteDirs = [
+			network.siteStore.persistentSitesDir(),
+			network.siteStore.ephemeralSitesDir()
+		];
+		var wrapped = Sandbox.wrap(Sys.programPath(), args, frameDir, sandboxEnabled, extraWriteDirs);
 		sandboxed = wrapped.sandboxed;
 		var p = new Process(wrapped.cmd, wrapped.args, {env: env});
 		proc = p;
@@ -345,7 +368,10 @@ class SiteProcess {
 			case "cookie_set":
 				var u:String = msg.url ?? "";
 				var raw:String = msg.raw ?? "";
-				if (u != "" && raw != "") network.setCookieFromScript(u, raw);
+				var pageId:Int = msg.pid ?? 0;
+				var cb = pages.get(pageId);
+				var pageTs = cb != null ? SiteStore.topSiteOf(cb.getUrl()) : null;
+				if (u != "" && raw != "") network.setCookieFromScript(u, raw, pageTs);
 			case "err":
 				var m:String = msg.msg ?? "";
 				if (m != "") {
@@ -367,10 +393,16 @@ class SiteProcess {
 		var nocache:Bool = msg.nocache == true;
 		if (rid <= 0 || url == "") return;
 		Async.launch(_ -> {
-			var res = network.fetchAsync(url, kind, nocache);
+			var cb = pid > 0 ? pages.get(pid) : null;
+			var initiator = cb != null ? cb.getUrl() : null;
+			var res = network.fetchAsync(url, kind, nocache, initiator);
 			if (!dead && !destroying) {
 				if (res.ok && kind == "Document" && pid > 0) {
-					send(Protocol.cmdCookieSync(pid, network.cookieHeaderFor(res.finalUrl, false)));
+					var ts = SiteStore.topSiteOf(res.finalUrl);
+					var origin = SiteStore.originOf(res.finalUrl);
+					var sdir = (ts != "" && origin != "") ? network.siteStore.originDir(ts, origin) : "";
+					send(Protocol.cmdSiteTrustState(pid, ts, network.siteStore.isTrusted(ts), sdir, false));
+					send(Protocol.cmdCookieSync(pid, network.cookieHeaderFor(res.finalUrl, false, ts)));
 				}
 				var header:Dynamic = {
 					t: "net_res",

@@ -195,6 +195,7 @@ function startBrowser() {
 				clearInterval(spinTimer);
 				spinTimer = null;
 			}
+			TabSession.shutdownAll();
 			ui.close();
 			return;
 		}
@@ -332,6 +333,7 @@ function startBrowser() {
 						const st = activeState();
 						if (st) urlDraft(st.url === "about:blank" ? "" : st.url);
 					}}
+					onToggleSiteTrust={() => activeTab()?.view.toggleSiteTrust()}
 				/>
 
 				<div class={styles.viewport}>

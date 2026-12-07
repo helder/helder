@@ -1,7 +1,7 @@
 import { Show } from "helder/view";
 import styles from "../browser.module.css";
 import { schemeOf, type TabState } from "../types";
-import { BackIcon, FileIcon, ForwardIcon, GlobeIcon, LockIcon, ReloadIcon, SpinnerIcon, StopIcon } from "./Icons";
+import { BackIcon, EphemeralIcon, FileIcon, ForwardIcon, GlobeIcon, LockIcon, ReloadIcon, SavedIcon, SpinnerIcon, StopIcon } from "./Icons";
 
 export interface ToolbarProps {
 	state: () => TabState | null;
@@ -15,11 +15,14 @@ export interface ToolbarProps {
 	onUrlInput: (value: string) => void;
 	onUrlSubmit: (value: string) => void;
 	onUrlCancel: () => void;
+	onToggleSiteTrust: () => void;
 }
 
 export function Toolbar(props: ToolbarProps) {
 	const loading = () => props.state()?.loading === true;
 	const scheme = () => schemeOf(props.state()?.url ?? "");
+	const topSite = () => props.state()?.topSite ?? "";
+	const siteTrusted = () => props.state()?.siteTrusted === true;
 
 	return (
 		<div class={styles.toolbar}>
@@ -90,6 +93,24 @@ export function Toolbar(props: ToolbarProps) {
 						}
 					}}
 				/>
+
+				<Show when={topSite() !== ""}>
+					<button
+						id="site-trust-btn"
+						class={siteTrusted() ? `${styles.trustPill} ${styles.trustPillSaved}` : styles.trustPill}
+						title={
+							siteTrusted()
+								? `Keeping cookies & storage for ${topSite()} — click to forget & wipe`
+								: "Site data is wiped when closed — click to save"
+						}
+						onClick={props.onToggleSiteTrust}
+					>
+						<Show when={siteTrusted()} fallback={<EphemeralIcon />}>
+							<SavedIcon />
+						</Show>
+						<span>{siteTrusted() ? "Saved" : "Ephemeral"}</span>
+					</button>
+				</Show>
 			</div>
 		</div>
 	);

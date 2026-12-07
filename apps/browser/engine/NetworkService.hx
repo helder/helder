@@ -6,6 +6,7 @@ import haxe.crypto.Base64;
 import haxe.crypto.Sha256;
 import haxe.exceptions.CancellationException;
 import haxe.io.Bytes;
+import haxe.io.Path;
 import helder.core.async.Async;
 import helder.engine.css.CssUrl;
 import helder.web.async.http.Client;
@@ -31,7 +32,8 @@ private typedef CookieEntry = {
 	path:String,
 	secure:Bool,
 	httpOnly:Bool,
-	expiresAt:Float
+	expiresAt:Float,
+	?origin:String
 }
 
 private class CacheEntry {
@@ -68,6 +70,7 @@ private typedef DiskCacheMeta = {
 // Centralized browser-process network, LRU + persistent disk cache, cookie store,
 // HTML/CSS preload scanner, Sec-Fetch-* metadata headers, Brotli/gzip/deflate
 // decoding, in-flight request deduplication, and concurrency limiter.
+@:typescript
 class NetworkService {
 	static inline var PRELOAD_SCAN_BYTES = 65536;
 	static inline var PRELOAD_SCAN_CSS_BYTES = 262144;
@@ -100,8 +103,11 @@ class NetworkService {
 	var diskCachePrunedOnce = false;
 	var diskWritesSincePrune = 0;
 
-	// Cookie jar: lowercase domain -> entries keyed uniquely by (domain, path, name)
-	final cookies = new Map<String, Array<CookieEntry>>();
+	// Per-top-level-site storage & partitioned cookie jar:
+	// topSite -> (lowercase domain -> entries keyed uniquely by (domain, path, name))
+	public final siteStore:SiteStore;
+	final cookiesBySite = new Map<String, Map<String, Array<CookieEntry>>>();
+	final loadedSites = new Map<String, Bool>();
 
 	// In-flight deduplication: normalized URL -> awaiting continuations
 	final inflight = new Map<String, Array<IContinuation<NetResponse>>>();
@@ -111,12 +117,13 @@ class NetworkService {
 	final highSemWaiters:Array<IContinuation<Any>> = [];
 	final semWaiters:Array<IContinuation<Any>> = [];
 
-	public function new(maxCacheBytes:Int = 67108864, maxCacheEntries:Int = 512, maxConcurrent:Int = 12) {
+	@:typescript public function new(maxCacheBytes:Int = 67108864, maxCacheEntries:Int = 512, maxConcurrent:Int = 12, ?siteStore:SiteStore) {
 		this.maxCacheBytes = maxCacheBytes;
 		this.maxCacheEntries = maxCacheEntries;
 		this.maxConcurrent = maxConcurrent > 0 ? maxConcurrent : 12;
 		this.maxSingleEntryBytes = Std.int(Math.min(16 * 1024 * 1024, maxCacheBytes));
 		this.diskCacheDir = resolveDiskCacheDir();
+		this.siteStore = siteStore != null ? siteStore : SiteStore.shared;
 	}
 
 	public function clearCache():Void {
@@ -129,7 +136,34 @@ class NetworkService {
 	}
 
 	public function clearCookies():Void {
-		cookies.clear();
+		cookiesBySite.clear();
+		loadedSites.clear();
+	}
+
+	@:typescript public function purgeSiteCookies(topSite:String):Void {
+		var ts = topSite != null ? topSite.trim().toLowerCase() : "";
+		if (ts == "") return;
+		cookiesBySite.remove(ts);
+		loadedSites.remove(ts);
+	}
+
+	// Flushes all in-memory cookies for topSite to its current ephemeral origin dirs
+	// before SiteStore.trustSite() moves the site directory to persistent storage.
+	@:typescript public function promoteSiteCookies(topSite:String):Void {
+		var ts = topSite != null ? topSite.trim().toLowerCase() : "";
+		if (ts == "") return;
+		var siteJar = cookiesBySite.get(ts);
+		if (siteJar == null) return;
+		var origins = new Map<String, Bool>();
+		for (list in siteJar) {
+			for (c in list) {
+				var o = c.origin != null && c.origin != "" ? c.origin : ('https://' + c.domain);
+				origins.set(o, true);
+			}
+		}
+		for (o in origins.keys()) {
+			persistOriginCookies(ts, o);
+		}
 	}
 
 	public function stats():{entries:Int, bytes:Int, inflight:Int, active:Int} {
@@ -613,7 +647,12 @@ class NetworkService {
 			headers.set("Sec-Fetch-Mode", secFetchMode(kind));
 			headers.set("Sec-Fetch-Site", secFetchSite(u, curInitiator));
 
-			var cookieHdr = cookieHeaderFor(u, true);
+			var reqTopSite = (kind != "Document" && curInitiator != null && curInitiator != "")
+				? SiteStore.topSiteOf(curInitiator)
+				: SiteStore.topSiteOf(u);
+			if (reqTopSite == "") reqTopSite = SiteStore.topSiteOf(u);
+
+			var cookieHdr = cookieHeaderFor(u, true, reqTopSite);
 			if (cookieHdr != "") headers.set("Cookie", cookieHdr);
 
 			var r = Client.request(u, {
@@ -622,7 +661,7 @@ class NetworkService {
 				followRedirects: false
 			});
 
-			storeCookies(u, r.headerList);
+			storeResponseCookies(u, r.headerList, reqTopSite);
 
 			var loc = r.header("location");
 			if (r.status >= 300 && r.status < 400 && loc != null && loc != "") {
@@ -844,23 +883,35 @@ class NetworkService {
 
 	// ---- Cookie store & JS document.cookie sync API ----
 
-	public function cookieHeaderFor(url:String, includeHttpOnly:Bool = true):String {
+	@:typescript public function cookieHeaderFor(url:String, includeHttpOnly:Bool = true, ?topSite:String):String {
 		var host = SiteKey.hostOf(url);
 		if (host == null || host == "") return "";
+		var ts = resolveTopSite(url, topSite);
+		if (ts == "") return "";
+
+		ensureSiteCookiesLoaded(ts);
+		var siteJar = cookiesBySite.get(ts);
+		if (siteJar == null) return "";
 
 		var isSecure = url.trim().toLowerCase().startsWith("https://");
 		var reqPath = pathOf(url);
 		var now = nowSecs();
 		var matched:Array<CookieEntry> = [];
+		var dirtyOrigins:Null<Map<String, Bool>> = null;
 
 		var cur:Null<String> = host;
 		while (cur != null && cur != "") {
-			var list = cookies.get(cur);
+			var list = siteJar.get(cur);
 			if (list != null && list.length > 0) {
 				var i = 0;
 				while (i < list.length) {
 					var c = list[i];
 					if (c.expiresAt > 0 && now >= c.expiresAt) {
+						var co = c.origin != null && c.origin != "" ? c.origin : "";
+						if (co != "") {
+							if (dirtyOrigins == null) dirtyOrigins = new Map<String, Bool>();
+							dirtyOrigins.set(co, true);
+						}
 						list.splice(i, 1);
 						continue;
 					}
@@ -870,10 +921,14 @@ class NetworkService {
 					}
 					i++;
 				}
-				if (list.length == 0) cookies.remove(cur);
+				if (list.length == 0) siteJar.remove(cur);
 			}
 			var dot = cur.indexOf(".");
 			cur = dot >= 0 ? cur.substr(dot + 1) : null;
+		}
+
+		if (dirtyOrigins != null) {
+			for (o in dirtyOrigins.keys()) persistOriginCookies(ts, o);
 		}
 
 		if (matched.length == 0) return "";
@@ -887,23 +942,30 @@ class NetworkService {
 		return pairs.join("; ");
 	}
 
-	public function setCookieFromScript(url:String, raw:String):Void {
-		storeCookie(url, raw, true);
+	@:typescript public function setCookieFromScript(url:String, raw:String, ?topSite:String):Void {
+		storeCookie(url, raw, true, topSite);
 	}
 
-	function storeCookies(requestUrl:String, headerList:Array<Array<String>>):Void {
+	@:typescript public function storeResponseCookies(requestUrl:String, headerList:Array<Array<String>>, ?topSite:String):Void {
 		if (headerList == null) return;
 		for (pair in headerList) {
 			if (pair.length < 2) continue;
 			if (pair[0].toLowerCase() != "set-cookie") continue;
-			storeCookie(requestUrl, pair[1], false);
+			storeCookie(requestUrl, pair[1], false, topSite);
 		}
 	}
 
-	function storeCookie(requestUrl:String, raw:String, fromScript:Bool):Void {
+	function storeCookie(requestUrl:String, raw:String, fromScript:Bool, ?topSite:String):Void {
 		if (raw == null || raw == "") return;
 		var requestHost = SiteKey.hostOf(requestUrl);
 		if (requestHost == null || requestHost == "") return;
+		var ts = resolveTopSite(requestUrl, topSite);
+		if (ts == "") return;
+		var reqOrigin = SiteStore.originOf(requestUrl);
+		if (reqOrigin == "") reqOrigin = 'https://$requestHost';
+
+		ensureSiteCookiesLoaded(ts);
+		var siteJar = cookiesBySite.get(ts);
 
 		var parts = raw.split(";");
 		if (parts.length == 0) return;
@@ -962,13 +1024,15 @@ class NetworkService {
 			}
 		}
 
-		var list = cookies.get(targetDomain);
+		var list = siteJar != null ? siteJar.get(targetDomain) : null;
 		var existingIdx = -1;
+		var oldOrigin = "";
 		if (list != null) {
 			for (i in 0...list.length) {
 				var c = list[i];
 				if (c.name == name && c.path == cookiePath) {
 					existingIdx = i;
+					oldOrigin = c.origin != null ? c.origin : "";
 					break;
 				}
 			}
@@ -982,7 +1046,9 @@ class NetworkService {
 		if (remove) {
 			if (list != null && existingIdx >= 0) {
 				list.splice(existingIdx, 1);
-				if (list.length == 0) cookies.remove(targetDomain);
+				if (list.length == 0 && siteJar != null) siteJar.remove(targetDomain);
+				if (oldOrigin != "" && oldOrigin != reqOrigin) persistOriginCookies(ts, oldOrigin);
+				persistOriginCookies(ts, reqOrigin);
 			}
 			return;
 		}
@@ -995,18 +1061,124 @@ class NetworkService {
 			path: cookiePath,
 			secure: secure,
 			httpOnly: httpOnly,
-			expiresAt: expiresAt
+			expiresAt: expiresAt,
+			origin: reqOrigin
 		};
 
+		if (siteJar == null) {
+			siteJar = new Map<String, Array<CookieEntry>>();
+			cookiesBySite.set(ts, siteJar);
+		}
 		if (list == null) {
 			list = [];
-			cookies.set(targetDomain, list);
+			siteJar.set(targetDomain, list);
 		}
 		if (existingIdx >= 0) {
 			list[existingIdx] = entry;
 		} else {
 			list.push(entry);
 		}
+		if (oldOrigin != "" && oldOrigin != reqOrigin) persistOriginCookies(ts, oldOrigin);
+		persistOriginCookies(ts, reqOrigin);
+	}
+
+	static inline function resolveTopSite(url:String, ?topSite:String):String {
+		if (topSite != null && topSite.trim() != "") return topSite.trim().toLowerCase();
+		return SiteStore.topSiteOf(url);
+	}
+
+	function ensureSiteCookiesLoaded(topSite:String):Void {
+		if (topSite == "" || loadedSites.exists(topSite)) return;
+		loadedSites.set(topSite, true);
+		#if sys
+		var sdir = siteStore.siteDir(topSite);
+		if (sdir == "" || !(try sys.FileSystem.exists(sdir) catch (_:Dynamic) false)) return;
+		var subdirs = try sys.FileSystem.readDirectory(sdir) catch (_:Dynamic) return;
+		var now = nowSecs();
+		var siteJar = cookiesBySite.get(topSite);
+		for (sub in subdirs) {
+			var cpath = Path.join([sdir, sub, "cookies.json"]);
+			if (!(try sys.FileSystem.exists(cpath) catch (_:Dynamic) false)) continue;
+			var rawText = try sys.io.File.getContent(cpath) catch (_:Dynamic) null;
+			if (rawText == null || rawText.trim() == "") continue;
+			try {
+				var parsed:Dynamic = Json.parse(rawText);
+				var originLabel:String = "";
+				var arr:Null<Array<Dynamic>> = null;
+				if (Std.isOfType(parsed, Array)) {
+					arr = cast parsed;
+				} else if (parsed != null && Std.isOfType(parsed.cookies, Array)) {
+					if (Std.isOfType(parsed.origin, String)) originLabel = parsed.origin;
+					arr = cast parsed.cookies;
+				}
+				if (arr == null) continue;
+				for (item in arr) {
+					if (item == null || !Std.isOfType(item.name, String) || !Std.isOfType(item.domain, String)) continue;
+					var exp:Float = item.expiresAt != null ? (item.expiresAt : Float) : 0.0;
+					if (exp > 0 && now >= exp) continue;
+					var dom:String = (item.domain : String).toLowerCase();
+					var entry:CookieEntry = {
+						name: item.name,
+						value: item.value != null ? Std.string(item.value) : "",
+						domain: dom,
+						hostOnly: item.hostOnly == true,
+						path: (item.path != null && Std.isOfType(item.path, String)) ? item.path : "/",
+						secure: item.secure == true,
+						httpOnly: item.httpOnly == true,
+						expiresAt: exp,
+						origin: (item.origin != null && Std.isOfType(item.origin, String)) ? item.origin : (originLabel != "" ? originLabel : 'https://$dom')
+					};
+					if (siteJar == null) {
+						siteJar = new Map<String, Array<CookieEntry>>();
+						cookiesBySite.set(topSite, siteJar);
+					}
+					var list = siteJar.get(dom);
+					if (list == null) {
+						list = [];
+						siteJar.set(dom, list);
+					}
+					var replaced = false;
+					for (i in 0...list.length) {
+						if (list[i].name == entry.name && list[i].path == entry.path) {
+							list[i] = entry;
+							replaced = true;
+							break;
+						}
+					}
+					if (!replaced) list.push(entry);
+				}
+			} catch (_:Dynamic) {}
+		}
+		#end
+	}
+
+	function persistOriginCookies(topSite:String, origin:String):Void {
+		#if sys
+		if (topSite == "" || origin == "") return;
+		var siteJar = cookiesBySite.get(topSite);
+		var now = nowSecs();
+		var out:Array<CookieEntry> = [];
+		if (siteJar != null) {
+			for (list in siteJar) {
+				for (c in list) {
+					if (c.expiresAt > 0 && now >= c.expiresAt) continue;
+					var co = c.origin != null && c.origin != "" ? c.origin : ('https://' + c.domain);
+					if (co == origin) out.push(c);
+				}
+			}
+		}
+		if (out.length == 0) {
+			var p = Path.join([siteStore.originDirPath(topSite, origin), "cookies.json"]);
+			if (p != "" && (try sys.FileSystem.exists(p) catch (_:Dynamic) false)) {
+				try sys.FileSystem.deleteFile(p) catch (_:Dynamic) {}
+			}
+			return;
+		}
+		var odir = siteStore.originDir(topSite, origin);
+		if (odir == "") return;
+		var path = Path.join([odir, "cookies.json"]);
+		SiteStore.atomicWriteString(path, Json.stringify({origin: origin, cookies: out}));
+		#end
 	}
 
 	static function pathOf(url:String):String {

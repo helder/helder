@@ -126,6 +126,24 @@ export function ScriptIcon() {
 	);
 }
 
+export function EphemeralIcon() {
+	return (
+		<svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+			<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.45" stroke-dasharray="2.4 1.8" />
+			<path d="M8 5.25v3l2 1.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+		</svg>
+	);
+}
+
+export function SavedIcon() {
+	return (
+		<svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+			<circle cx="8" cy="8" r="6" fill="currentColor" />
+			<path d="M5.25 8.15L7.1 10l3.7-3.85" stroke="#ffffff" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+		</svg>
+	);
+}
+
 export function MinimizeIcon() {
 	return (
 		<svg width="11" height="11" viewBox="0 0 12 12" fill="none">
