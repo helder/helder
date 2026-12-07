@@ -16,86 +16,152 @@ export function SpinnerIcon(props: { frame: () => number; size?: number }) {
 	return (
 		<span class={`${styles.spinWrap} ${SPIN_CLASSES[props.frame() & 7]}`}>
 			<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
-				<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-opacity="0.22" stroke-width="1.75" />
-				<path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+				<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-opacity="0.22" stroke-width="1.5" />
+				<path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
 			</svg>
 		</span>
 	);
 }
 
-export function BackIcon() {
+export function BackIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 15);
 	return (
-		<svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-			<path d="M13 8H3.5M7.75 3.75L3.5 8l4.25 4.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M13 8H3.5M7.5 4L3.5 8l4 4" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
 		</svg>
 	);
 }
 
-export function ForwardIcon() {
+export function ForwardIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 15);
 	return (
-		<svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-			<path d="M3 8h9.5M8.25 3.75L12.5 8l-4.25 4.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M3 8h9.5M8.5 4L12.5 8l-4 4" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
 		</svg>
 	);
 }
 
-export function ReloadIcon() {
+export function ReloadIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 15);
 	return (
-		<svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-			<path d="M13 8a5 5 0 1 1-1.35-3.42M13 3.25v2.6h-2.6" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" />
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M12.08 9.9A4.5 4.5 0 1 1 11.18 4.82L13 6.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+			<path d="M13 3v3.5H9.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
 		</svg>
 	);
 }
 
-export function StopIcon() {
+export function StopIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 15);
 	return (
-		<svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-			<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M5 5l6 6M11 5l-6 6" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
 		</svg>
 	);
 }
 
 export function CloseIcon(props: { size?: number }) {
-	const sz = String(props.size ?? 10);
-	return (
-		<svg width={sz} height={sz} viewBox="0 0 12 12" fill="none">
-			<path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
-		</svg>
-	);
-}
-
-export function PlusIcon() {
-	return (
-		<svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-			<path d="M6 2.25v7.5M2.25 6h7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-		</svg>
-	);
-}
-
-export function LockIcon() {
-	return (
-		<svg width="12" height="12" viewBox="0 0 16 16" fill="none">
-			<rect x="3.5" y="7.25" width="9" height="6.25" rx="1.6" stroke="currentColor" stroke-width="1.4" />
-			<path d="M5.5 7.25V5.25a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-		</svg>
-	);
-}
-
-export function GlobeIcon(props: { size?: number }) {
-	const sz = String(props.size ?? 13);
+	const sz = String(props.size ?? 14);
 	return (
 		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
-			<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.35" />
-			<path d="M2.8 8h10.4M8 2.5c1.6 1.5 2.4 3.4 2.4 5.5S9.6 12 8 13.5M8 2.5C6.4 4 5.6 5.9 5.6 8S6.4 12 8 13.5" stroke="currentColor" stroke-width="1.25" />
+			<path d="M5 5l6 6M11 5l-6 6" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
 		</svg>
 	);
 }
 
-export function FileIcon() {
+export function PlusIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 16);
 	return (
-		<svg width="12" height="12" viewBox="0 0 16 16" fill="none">
-			<path d="M4.25 2.5h5l3 3v8a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
-			<path d="M9 2.5v3.25h3.25" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+		</svg>
+	);
+}
+
+export function MinusIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 12);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M3.5 8h9" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+		</svg>
+	);
+}
+
+export function BookmarkIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 16);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M4.5 2.5h7v11L8 10.75 4.5 13.5z" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+		</svg>
+	);
+}
+
+export function SlidersIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 16);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M2 5h5.25M10.75 5H14M2 11h2.25M7.75 11H14" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+			<circle cx="9" cy="5" r="1.75" stroke="currentColor" stroke-width="1.25" />
+			<circle cx="6" cy="11" r="1.75" stroke="currentColor" stroke-width="1.25" />
+		</svg>
+	);
+}
+
+export function BoxIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 14);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M2.5 3.5h11v3h-11z" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+			<path d="M3.5 6.5v6h9v-6M6.5 9.25h3" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+		</svg>
+	);
+}
+
+export function KeptBoxIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 14);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M2.5 3.5h11v3h-11z" fill="currentColor" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+			<path d="M3.5 6.5v6h9v-6M6.5 9.25h3" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+		</svg>
+	);
+}
+
+export function SearchIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 14);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<circle cx="7" cy="7" r="4.25" stroke="currentColor" stroke-width="1.25" />
+			<path d="M10.25 10.25L13.5 13.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+		</svg>
+	);
+}
+
+export function EraseIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 15);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M5.75 3.5h7.75v9H5.75L2 8z" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+			<path d="M8 6.25l3.5 3.5M11.5 6.25L8 9.75" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
+		</svg>
+	);
+}
+
+export function HalfIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 15);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.25" />
+			<path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" />
+		</svg>
+	);
+}
+
+export function UpDownIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 12);
+	return (
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M5.5 6.5L8 4l2.5 2.5M5.5 9.5L8 12l2.5-2.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
 		</svg>
 	);
 }
@@ -104,71 +170,47 @@ export function AlertIcon(props: { size?: number }) {
 	const sz = String(props.size ?? 13);
 	return (
 		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
-			<path d="M8 2.25L14 13a.75.75 0 0 1-.66 1.1H2.66A.75.75 0 0 1 2 13L8 2.25z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-			<path d="M8 6.25v3.25M8 11.5v.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+			<path d="M8 2.25L14 13a.75.75 0 0 1-.66 1.1H2.66A.75.75 0 0 1 2 13L8 2.25z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+			<path d="M8 6.25v3.25M8 11.5v.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
 		</svg>
 	);
 }
 
-export function DevToolsIcon() {
+export function DevToolsIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 15);
 	return (
-		<svg width="12" height="12" viewBox="0 0 16 16" fill="none">
-			<path d="M5.5 4.25L2 8l3.5 3.75M10.5 4.25L14 8l-3.5 3.75M9 3L7 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M5.5 4.25L2 8l3.5 3.75M10.5 4.25L14 8l-3.5 3.75M9 3L7 13" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" stroke-linejoin="miter" />
 		</svg>
 	);
 }
 
-export function ScriptIcon() {
+export function ScriptIcon(props: { size?: number }) {
+	const sz = String(props.size ?? 15);
 	return (
-		<svg width="11" height="11" viewBox="0 0 16 16" fill="none">
-			<path d="M9.25 2.25L4 9h4l-1.25 4.75L12 7H8l1.25-4.75z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-		</svg>
-	);
-}
-
-export function EphemeralIcon() {
-	return (
-		<svg width="11" height="11" viewBox="0 0 16 16" fill="none">
-			<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.45" stroke-dasharray="2.4 1.8" />
-			<path d="M8 5.25v3l2 1.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-		</svg>
-	);
-}
-
-export function SavedIcon() {
-	return (
-		<svg width="11" height="11" viewBox="0 0 16 16" fill="none">
-			<circle cx="8" cy="8" r="6" fill="currentColor" />
-			<path d="M5.25 8.15L7.1 10l3.7-3.85" stroke="#ffffff" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+		<svg width={sz} height={sz} viewBox="0 0 16 16" fill="none">
+			<path d="M9.25 2.25L4 9h4l-1.25 4.75L12 7H8l1.25-4.75z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="miter" />
 		</svg>
 	);
 }
 
 export function MinimizeIcon() {
 	return (
-		<svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-			<path d="M0 5.5h10" stroke="currentColor" stroke-width="1" />
+		<svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+			<path d="M2.5 6h7" stroke="currentColor" stroke-width="1.25" stroke-linecap="butt" />
 		</svg>
 	);
 }
 
 export function MaximizeIcon(props: { maximized: boolean }) {
 	return props.maximized ? (
-		<svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-			<rect x="0.5" y="2.5" width="7" height="7" rx="0.8" stroke="currentColor" stroke-width="1" />
-			<path d="M2.5 2.5V1.3a.8.8 0 0 1 .8-.8H8.7a.8.8 0 0 1 .8.8V6.7a.8.8 0 0 1-.8.8H7.5" stroke="currentColor" stroke-width="1" />
+		<svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+			<rect x="2.25" y="3.75" width="6" height="6" rx="1" stroke="currentColor" stroke-width="1.2" />
+			<path d="M4.25 3.75V2.75a.75.75 0 0 1 .75-.75h4.25a.75.75 0 0 1 .75.75V7a.75.75 0 0 1-.75.75H8.25" stroke="currentColor" stroke-width="1.2" />
 		</svg>
 	) : (
-		<svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-			<rect x="0.5" y="0.5" width="9" height="9" rx="1" stroke="currentColor" stroke-width="1" />
-		</svg>
-	);
-}
-
-export function WinCloseIcon() {
-	return (
-		<svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-			<path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor" stroke-width="1" />
+		<svg width="11" height="11" viewBox="0 0 12 12" fill="none">
+			<rect x="2.25" y="2.25" width="7.5" height="7.5" rx="1" stroke="currentColor" stroke-width="1.25" />
 		</svg>
 	);
 }

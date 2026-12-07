@@ -1,11 +1,29 @@
 import { UiWindow, args } from "helder/app";
 import { memo, render, signal } from "helder/view";
 import styles from "./browser.module.css";
+import { CommandBar, type CommandItem } from "./components/CommandBar";
 import { CrashOverlay } from "./components/CrashOverlay";
+import { Desk } from "./components/Desk";
+import { Settings } from "./components/Settings";
+import { SitePopover } from "./components/SitePopover";
 import { TabBar } from "./components/TabBar";
 import { Toolbar } from "./components/Toolbar";
+import { BrowserStore } from "./engine/BrowserStore.hx";
 import { TabSession, type TabState } from "./engine/TabSession.hx";
-import type { Tab, TabCrash } from "./types";
+import {
+	DEFAULT_BOOKMARKS,
+	SEARCH_ENGINES,
+	hostOf,
+	isBlankUrl,
+	isLikelyAddress,
+	type Bookmark,
+	type BrowserView,
+	type SettingsSection,
+	type StartupPref,
+	type Tab,
+	type TabCrash,
+	type ThemePref
+} from "./types";
 
 // Isolated site-process renderer mode: when spawned as a site worker, never open a window.
 if (TabSession.runContentProcessIfAsked()) {
@@ -14,8 +32,60 @@ if (TabSession.runContentProcessIfAsked()) {
 	startBrowser();
 }
 
+const PROGRESS_CLASSES = [
+	styles.p1,
+	styles.p2,
+	styles.p3,
+	styles.p4,
+	styles.p5,
+	styles.p6,
+	styles.p7,
+	styles.p8
+];
+
+function loadBookmarks(): Bookmark[] {
+	const raw = BrowserStore.getItem("bookmarks");
+	if (raw) {
+		try {
+			const parsed = JSON.parse(raw);
+			if (Array.isArray(parsed)) return parsed as Bookmark[];
+		} catch {}
+	}
+	return DEFAULT_BOOKMARKS.slice();
+}
+
+function saveBookmarks(list: Bookmark[]) {
+	try {
+		BrowserStore.setItem("bookmarks", JSON.stringify(list));
+	} catch {}
+}
+
+function loadTheme(): ThemePref {
+	const v = BrowserStore.getItem("theme");
+	if (v === "light" || v === "dark" || v === "system") return v;
+	return "system";
+}
+
+function loadStartup(): StartupPref {
+	return BrowserStore.getItem("startup") === "last" ? "last" : "bookmarks";
+}
+
+function loadIntPref(key: string, fallback: number): number {
+	const v = BrowserStore.getItem(key);
+	if (!v) return fallback;
+	const n = parseInt(v, 10);
+	return Number.isFinite(n) ? n : fallback;
+}
+
+function loadBoolPref(key: string, fallback: boolean): boolean {
+	const v = BrowserStore.getItem(key);
+	if (v === "1" || v === "true") return true;
+	if (v === "0" || v === "false") return false;
+	return fallback;
+}
+
 function startBrowser() {
-	let initialUrl = "https://example.com";
+	let initialUrl = "";
 	let initialJs = true;
 	let openDevtoolsOnStart = false;
 	let hangMs = 8000;
@@ -26,7 +96,9 @@ function startBrowser() {
 		else if (a.startsWith("--hang-ms=")) {
 			const n = parseInt(a.slice(10), 10);
 			if (n >= 500) hangMs = n;
-		} else if (!a.startsWith("--") && initialUrl === "https://example.com") initialUrl = a;
+		} else if (!a.startsWith("--") && initialUrl === "") {
+			initialUrl = a;
+		}
 	}
 
 	const ui = UiWindow.open(null, {
@@ -38,7 +110,7 @@ function startBrowser() {
 	const win = ui.window;
 	const hasMacControls = win.systemControls() != null;
 
-	// Position macOS native traffic lights cleanly inside the 38px tab strip.
+	// Position macOS native traffic lights cleanly inside the 36px Row 1 tab strip.
 	let placedScale = 0;
 	let placedWidth = 0;
 	function placeNativeControls() {
@@ -51,20 +123,44 @@ function startBrowser() {
 	}
 	placeNativeControls();
 
-	// Reactive browser state
+	// Persisted & reactive browser preferences
+	const bookmarks = signal<Bookmark[]>(loadBookmarks());
+	const themePref = signal<ThemePref>(loadTheme());
+	const systemDark = signal<boolean>(TabSession.systemDark());
+	const startupPref = signal<StartupPref>(loadStartup());
+	const engineIndex = signal<number>(Math.max(0, loadIntPref("engine", 0)) % SEARCH_ENGINES.length);
+	const zoomPercent = signal<number>(Math.max(50, Math.min(200, loadIntPref("zoom", 100))));
+	const showFullAddress = signal<boolean>(loadBoolPref("fullAddress", true));
+	const clearOnClose = signal<boolean>(loadBoolPref("clearOnClose", true));
+	TabSession.setClearOnClose(clearOnClose());
+
+	// Reactive browser chrome state
 	let nextTabId = 1;
 	const tabs = signal<Tab[]>([]);
 	const activeId = signal(0);
+	const view = signal<BrowserView>("page");
+	const settingsSection = signal<SettingsSection>("privacy");
 	const urlDraft = signal("");
 	const urlFocused = signal(false);
+	const popoverOpen = signal(false);
+	const commandOpen = signal(false);
+	const commandQuery = signal("");
+	const commandSel = signal(0);
 	const maximized = signal(win.maximized);
 	const spinFrame = signal(0);
+	const tabWidth = signal(168);
+	const trustedRev = signal(0);
 
+	let holdTabWidth = false;
+	let lastStripWidth = 0;
 	let canvasEl: HTMLCanvasElement | null = null;
 	let urlInputEl: HTMLInputElement | null = null;
+	let stripEl: HTMLElement | null = null;
 	let dragSpacerEl: HTMLElement | null = null;
 	let winMaximizeEl: HTMLElement | null = null;
 	let currentTab: Tab | null = null;
+
+	const isDark = memo<boolean>(() => (themePref() === "system" ? systemDark() : themePref() === "dark"));
 
 	const activeTab = memo<Tab | null>(() => {
 		const id = activeId();
@@ -80,6 +176,48 @@ function startBrowser() {
 	const activeCrash = memo<TabCrash | null>(() => {
 		const t = activeTab();
 		return t ? t.crash() : null;
+	});
+
+	const shownView = memo<BrowserView>(() => {
+		if (view() === "settings") return "settings";
+		const st = activeState();
+		if (view() === "bookmarks" || !st || isBlankUrl(st.url)) return "bookmarks";
+		return "page";
+	});
+
+	const trustedSites = memo<Array<{ host: string; bytes: number }>>(() => {
+		trustedRev();
+		const list = TabSession.listTrustedSites();
+		return list.map(host => ({ host, bytes: TabSession.siteDataSizeBytes(host) }));
+	});
+
+	const activeSiteBytes = memo<number>(() => {
+		trustedRev();
+		const ts = activeState()?.topSite ?? "";
+		return ts ? TabSession.siteDataSizeBytes(ts) : 0;
+	});
+
+	const activeBookmarked = memo<boolean>(() => {
+		const url = activeState()?.url ?? "";
+		const h = hostOf(url);
+		if (!h) return false;
+		return bookmarks().some(m => m.host === h);
+	});
+
+	function applyTheme() {
+		const d = isDark();
+		TabSession.setWindowDark(d);
+		for (const t of tabs()) t.view.setDark(d);
+	}
+	applyTheme();
+
+	TabSession.onSystemDarkChange(d => {
+		systemDark(d);
+		applyTheme();
+	});
+
+	TabSession.onTrustChange(() => {
+		trustedRev(trustedRev() + 1);
 	});
 
 	function anyTabLoading(): boolean {
@@ -108,23 +246,73 @@ function startBrowser() {
 		}
 	}
 
+	function fitTabWidth() {
+		if (holdTabWidth) return;
+		const n = Math.max(1, tabs().length);
+		const s = ui.scale > 0 ? ui.scale : 1;
+		let stripW = Math.max(240, Math.floor(win.width / s) - (hasMacControls ? 164 : 186));
+		if (stripEl) {
+			const r = stripEl.getBoundingClientRect();
+			if (r.width > 120) stripW = r.width;
+		}
+		lastStripWidth = stripW;
+		const room = Math.max(112, stripW - 56);
+		const w = Math.max(112, Math.min(168, Math.floor((room - (n - 1) * 6) / n)));
+		if (w !== tabWidth()) tabWidth(w);
+	}
+
 	function viewportBounds(): { width: number; height: number; scale: number } {
 		const s = ui.scale > 0 ? ui.scale : 1;
-		if (canvasEl) {
+		if (canvasEl && shownView() === "page") {
 			const r = canvasEl.getBoundingClientRect();
 			if (r.width >= 64 && r.height >= 64) return { width: r.width, height: r.height, scale: s };
 		}
 		return {
 			width: Math.max(64, Math.floor(win.width / s)),
-			height: Math.max(64, Math.floor(win.height / s) - 78),
+			height: Math.max(64, Math.floor(win.height / s) - 74),
 			scale: s
 		};
 	}
 
 	function syncViewport(tab: Tab | null) {
-		if (!tab || !canvasEl) return;
+		if (!tab || !canvasEl || shownView() !== "page") return;
 		const r = canvasEl.getBoundingClientRect();
 		if (r.width >= 64 && r.height >= 64) tab.view.syncSize(r.width, r.height, ui.scale);
+	}
+
+	function syncSurfaceVisibility() {
+		const cur = activeTab();
+		if (!cur) return;
+		const pageVisible = shownView() === "page";
+		cur.view.setVisible(pageVisible);
+		if (pageVisible && canvasEl) {
+			cur.view.attach(canvasEl);
+			syncViewport(cur);
+		}
+	}
+
+	function syncUrlBar() {
+		if (urlFocused()) return;
+		if (shownView() === "page") {
+			const st = activeState();
+			urlDraft(st && !isBlankUrl(st.url) ? st.url : "");
+		} else {
+			urlDraft("");
+		}
+	}
+
+	function setViewMode(next: BrowserView) {
+		if (next === "page") {
+			const st = activeState();
+			if (!st || isBlankUrl(st.url)) {
+				const nonBlank = tabs().find(t => !isBlankUrl(t.state().url));
+				if (nonBlank) activateTab(nonBlank);
+			}
+		}
+		view(next);
+		popoverOpen(false);
+		syncSurfaceVisibility();
+		syncUrlBar();
 	}
 
 	function activateTab(next: Tab) {
@@ -135,50 +323,66 @@ function startBrowser() {
 		}
 		currentTab = next;
 		activeId(next.id);
-		next.view.setVisible(true);
-		if (canvasEl) {
-			next.view.attach(canvasEl);
-			syncViewport(next);
-		}
+		view("page");
+		popoverOpen(false);
 		const st = next.state();
+		zoomPercent(Math.round((st.zoom || 1) * 100));
+		syncSurfaceVisibility();
 		if (switched || !urlFocused()) {
 			urlFocused(false);
-			urlDraft(st.url === "about:blank" ? "" : st.url);
+			urlDraft(isBlankUrl(st.url) ? "" : st.url);
 		}
 		win.title = st.title || "Helder Browser";
 	}
 
 	function openTab(url?: string, js = initialJs) {
 		const vp = viewportBounds();
-		const view = new TabSession({ jsEnabled: js, hangMs, width: vp.width, height: vp.height, scale: vp.scale });
-		const st = signal<TabState>(view.state());
+		const session = new TabSession({
+			jsEnabled: js,
+			dark: isDark(),
+			hangMs,
+			width: vp.width,
+			height: vp.height,
+			scale: vp.scale
+		});
+		const defaultZoom = zoomPercent() / 100;
+		if (Math.abs(defaultZoom - 1) > 0.001) session.setZoom(defaultZoom);
+		const st = signal<TabState>(session.state());
 		const cr = signal<TabCrash | null>(null);
-		const tab: Tab = { id: nextTabId++, view, state: st, crash: cr };
+		const tab: Tab = { id: nextTabId++, view: session, state: st, crash: cr };
 
-		view.onUpdate = next => {
+		session.onUpdate = next => {
 			st(next);
-			cr(view.crash());
+			cr(session.crash());
 			syncSpinner();
 			if (openDevtoolsOnStart && next.devtoolsPort > 0) {
 				openDevtoolsOnStart = false;
-				view.openDevtools();
+				session.openDevtools();
 			}
 			if (currentTab?.id === tab.id) {
-				if (!urlFocused()) urlDraft(next.url === "about:blank" ? "" : next.url);
+				if (!urlFocused() && shownView() === "page") {
+					urlDraft(isBlankUrl(next.url) ? "" : next.url);
+				}
 				win.title = next.title || "Helder Browser";
+				syncSurfaceVisibility();
 			}
 		};
-		view.onCrash = info => {
+		session.onCrash = info => {
 			cr(info);
 			syncSpinner();
 		};
-		view.onNewTab = linkUrl => {
+		session.onNewTab = linkUrl => {
 			openTab(linkUrl, initialJs);
 		};
 
+		holdTabWidth = false;
 		tabs([...tabs(), tab]);
 		activateTab(tab);
-		if (url) view.navigate(url);
+		fitTabWidth();
+		if (url && !isBlankUrl(url)) {
+			session.navigate(url);
+		}
+		syncSurfaceVisibility();
 		syncSpinner();
 		return tab;
 	}
@@ -199,6 +403,8 @@ function startBrowser() {
 			ui.close();
 			return;
 		}
+		// Keep tab widths held while closing so the next close button lands under the pointer.
+		holdTabWidth = true;
 		tabs(nextList);
 		if (currentTab?.id === id) {
 			currentTab = null;
@@ -207,6 +413,240 @@ function startBrowser() {
 		}
 		syncSpinner();
 	}
+
+	function navigateActive(raw: string) {
+		const v = raw.trim();
+		if (!v) return;
+		let targetUrl = v;
+		if (!isLikelyAddress(v)) {
+			// When filtering bookmarks on the Desk, Enter opens the top matching bookmark if any.
+			if (shownView() === "bookmarks") {
+				const lower = v.toLowerCase();
+				const hit = bookmarks().find(
+					m => m.title.toLowerCase().includes(lower) || m.host.toLowerCase().includes(lower)
+				);
+				if (hit) {
+					openBookmark(hit);
+					return;
+				}
+			}
+			const engine = SEARCH_ENGINES[engineIndex() % SEARCH_ENGINES.length] ?? SEARCH_ENGINES[0];
+			targetUrl = engine.template + encodeURIComponent(v);
+		}
+		const cur = activeTab();
+		if (!cur) {
+			openTab(targetUrl, initialJs);
+			return;
+		}
+		view("page");
+		popoverOpen(false);
+		cur.view.navigate(targetUrl);
+		syncSurfaceVisibility();
+	}
+
+	function openBookmark(bm: Bookmark) {
+		const existing = tabs().find(t => hostOf(t.state().url) === bm.host && !isBlankUrl(t.state().url));
+		if (existing) {
+			activateTab(existing);
+			return;
+		}
+		const cur = activeTab();
+		if (cur && isBlankUrl(cur.state().url)) {
+			view("page");
+			cur.view.navigate(bm.url);
+			syncSurfaceVisibility();
+			return;
+		}
+		openTab(bm.url, initialJs);
+	}
+
+	function toggleBookmarkForActive() {
+		const st = activeState();
+		if (!st || isBlankUrl(st.url)) return;
+		const h = hostOf(st.url);
+		if (!h) return;
+		const list = bookmarks();
+		const exists = list.some(m => m.host === h);
+		const next = exists
+			? list.filter(m => m.host !== h)
+			: [...list, { group: "Work", url: st.url, host: h, title: st.title || h }];
+		bookmarks(next);
+		saveBookmarks(next);
+	}
+
+	function applyZoomDelta(delta: number) {
+		const nextPct = Math.max(50, Math.min(200, zoomPercent() + delta));
+		zoomPercent(nextPct);
+		BrowserStore.setItem("zoom", String(nextPct));
+		const cur = activeTab();
+		if (cur) cur.view.setZoom(Math.round(nextPct) / 100);
+	}
+
+	function openCommandBar() {
+		popoverOpen(false);
+		commandQuery("");
+		commandSel(0);
+		commandOpen(true);
+		setTimeout(() => {
+			const el = document.querySelector("#command-input") as HTMLInputElement | null;
+			if (el) el.focus();
+		}, 0);
+	}
+
+	function closeCommandBar() {
+		commandOpen(false);
+		commandQuery("");
+	}
+
+	const commandItems = memo<CommandItem[]>(() => {
+		if (!commandOpen()) return [];
+		const q = commandQuery().trim().toLowerCase();
+		const has = (s: string) => !q || s.toLowerCase().includes(q);
+		const mod = hasMacControls ? "⌘" : "Ctrl+";
+		const out: CommandItem[] = [];
+		const pushItem = (item: Omit<CommandItem, "index" | "showGroup">) => {
+			const prev = out.length > 0 ? out[out.length - 1] : null;
+			out.push({
+				...item,
+				index: out.length,
+				showGroup: !prev || prev.group !== item.group
+			});
+		};
+
+		// Open tabs
+		const openTabs = tabs()
+			.filter(t => {
+				const st = t.state();
+				if (isBlankUrl(st.url)) return false;
+				const h = hostOf(st.url);
+				return has(st.title || h) || has(h);
+			})
+			.slice(0, q ? 6 : 3);
+		for (const t of openTabs) {
+			const st = t.state();
+			const h = hostOf(st.url);
+			pushItem({
+				id: `tab-${t.id}`,
+				group: "Tabs",
+				icon: "fav",
+				host: h,
+				name: st.title || h || "Tab",
+				meta: h,
+				run: () => activateTab(t)
+			});
+		}
+
+		// Actions
+		const cur = activeTab();
+		const st = activeState();
+		const onPage = shownView() === "page" && st != null && !isBlankUrl(st.url);
+		const actions: Array<Omit<CommandItem, "index" | "showGroup"> | null> = [
+			{
+				id: "act-new-tab",
+				group: "Actions",
+				icon: "plus",
+				name: "New tab",
+				meta: `${mod}T`,
+				run: () => {
+					openTab("about:blank");
+					if (urlInputEl) urlInputEl.focus();
+				}
+			},
+			onPage && st && st.topSite
+				? {
+						id: "act-trust",
+						group: "Actions",
+						icon: st.siteTrusted ? "box" : "kept",
+						name: st.siteTrusted ? `Stop keeping data for ${st.topSite}` : `Keep site data for ${st.topSite}`,
+						run: () => {
+							cur?.view.toggleSiteTrust();
+							trustedRev(trustedRev() + 1);
+						}
+					}
+				: null,
+			onPage && st && st.topSite
+				? {
+						id: "act-clear",
+						group: "Actions",
+						icon: "erase",
+						name: `Clear data for ${st.topSite}`,
+						run: () => {
+							cur?.view.clearSiteData();
+							trustedRev(trustedRev() + 1);
+						}
+					}
+				: null,
+			{
+				id: "act-bookmarks",
+				group: "Actions",
+				icon: "bookmark",
+				name: "Bookmarks",
+				meta: `${mod}B`,
+				run: () => setViewMode("bookmarks")
+			},
+			{
+				id: "act-settings",
+				group: "Actions",
+				icon: "sliders",
+				name: "Settings",
+				meta: `${mod},`,
+				run: () => setViewMode("settings")
+			},
+			{
+				id: "act-theme",
+				group: "Actions",
+				icon: "half",
+				name: isDark() ? "Use light appearance" : "Use dark appearance",
+				run: () => {
+					const next: ThemePref = isDark() ? "light" : "dark";
+					themePref(next);
+					BrowserStore.setItem("theme", next);
+					applyTheme();
+				}
+			},
+			cur
+				? {
+						id: "act-js",
+						group: "Actions",
+						icon: "script",
+						name: cur.state().jsEnabled ? "Disable JavaScript for this tab" : "Enable JavaScript for this tab",
+						run: () => cur.view.setJsEnabled(!cur.state().jsEnabled)
+					}
+				: null,
+			cur && (cur.state().devtoolsPort ?? 0) > 0
+				? {
+						id: "act-devtools",
+						group: "Actions",
+						icon: "devtools",
+						name: "Open Developer Tools",
+						run: () => cur.view.openDevtools()
+					}
+				: null
+		];
+		for (const a of actions) {
+			if (a && has(a.name)) pushItem(a);
+		}
+
+		// Bookmarks (when searching)
+		if (q) {
+			const matchingMarks = bookmarks()
+				.filter(m => has(m.title) || has(m.host))
+				.slice(0, 5);
+			for (const m of matchingMarks) {
+				pushItem({
+					id: `bm-${m.host}`,
+					group: "Bookmarks",
+					icon: "fav",
+					host: m.host,
+					name: m.title,
+					meta: m.host,
+					run: () => openBookmark(m)
+				});
+			}
+		}
+
+		return out;
+	});
 
 	function shutdownAll() {
 		if (spinTimer != null) {
@@ -225,7 +665,7 @@ function startBrowser() {
 		const s = ui.scale;
 		const x = px / s;
 		const y = py / s;
-		if (y > 38) return "content";
+		if (y > 36) return "content";
 		if (winMaximizeEl) {
 			const r = winMaximizeEl.getBoundingClientRect();
 			if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return "maximize";
@@ -237,20 +677,49 @@ function startBrowser() {
 		return "content";
 	};
 
-	// Keep macOS traffic lights and active WebView viewport synced with window resizes.
+	// Keep macOS traffic lights, tab widths, and active WebView viewport synced with window resizes.
 	ui.onFrame = () => {
 		placeNativeControls();
 		if (win.maximized !== maximized()) maximized(win.maximized);
+		if (stripEl) {
+			const r = stripEl.getBoundingClientRect();
+			if (r.width > 120 && Math.abs(r.width - lastStripWidth) > 2 && !holdTabWidth) {
+				fitTabWidth();
+			}
+		}
 		syncViewport(activeTab());
 	};
 
 	// Browser keyboard shortcuts (Cmd on macOS, Ctrl on Linux/Windows)
 	document.addEventListener("keydown", e => {
+		if (e.key === "Escape") {
+			if (commandOpen()) {
+				e.preventDefault();
+				closeCommandBar();
+				return;
+			}
+			if (popoverOpen()) {
+				e.preventDefault();
+				popoverOpen(false);
+				return;
+			}
+			if (view() !== "page") {
+				e.preventDefault();
+				setViewMode("page");
+				return;
+			}
+			return;
+		}
+
 		const mod = hasMacControls ? e.metaKey : e.ctrlKey;
 		if (!mod) return;
 		const key = e.key.toLowerCase();
 		const cur = activeTab();
-		if (key === "l") {
+		if (key === "k") {
+			e.preventDefault();
+			if (commandOpen()) closeCommandBar();
+			else openCommandBar();
+		} else if (key === "l") {
 			e.preventDefault();
 			if (urlInputEl) {
 				urlInputEl.focus();
@@ -266,6 +735,16 @@ function startBrowser() {
 		} else if (key === "w" && cur) {
 			e.preventDefault();
 			closeTab(cur.id);
+		} else if (key === "b") {
+			e.preventDefault();
+			setViewMode(view() === "bookmarks" ? "page" : "bookmarks");
+			if (view() === "bookmarks" && urlInputEl) urlInputEl.focus();
+		} else if (key === "d") {
+			e.preventDefault();
+			toggleBookmarkForActive();
+		} else if (key === ",") {
+			e.preventDefault();
+			setViewMode(view() === "settings" ? "page" : "settings");
 		} else if (key === "[" && cur) {
 			e.preventDefault();
 			cur.view.back();
@@ -277,12 +756,14 @@ function startBrowser() {
 			cur.view.stop();
 		} else if ((key === "=" || key === "+" || e.code === "Equal") && cur) {
 			e.preventDefault();
-			cur.view.setZoom(Math.round((cur.view.getZoom() + 0.1) * 100) / 100);
+			applyZoomDelta(10);
 		} else if ((key === "-" || key === "_" || e.code === "Minus") && cur) {
 			e.preventDefault();
-			cur.view.setZoom(Math.round((cur.view.getZoom() - 0.1) * 100) / 100);
+			applyZoomDelta(-10);
 		} else if ((key === "0" || e.code === "Digit0") && cur) {
 			e.preventDefault();
+			zoomPercent(100);
+			BrowserStore.setItem("zoom", "100");
 			cur.view.setZoom(1.0);
 		} else if (key === "i" && (hasMacControls ? e.altKey : e.shiftKey) && cur) {
 			e.preventDefault();
@@ -290,71 +771,213 @@ function startBrowser() {
 		}
 	});
 
+	function progressClass(): string {
+		const st = activeState();
+		if (!st || !st.loading) return styles.progressFill;
+		const idx = Math.max(0, Math.min(7, Math.floor((st.progress || 0.1) * 8)));
+		return `${styles.progressFill} ${PROGRESS_CLASSES[idx]}`;
+	}
+
 	function BrowserChrome() {
 		return (
-			<div class={styles.shell}>
-				<TabBar
-					hasMacControls={hasMacControls}
-					tabs={tabs}
-					activeId={activeId}
-					maximized={maximized}
-					spinFrame={spinFrame}
-					onSelect={activateTab}
-					onClose={closeTab}
-					onNewTab={() => {
-						openTab("about:blank");
-						if (urlInputEl) urlInputEl.focus();
-					}}
-					onMinimize={() => win.minimize()}
-					onToggleMaximize={() => {
-						win.maximized = !win.maximized;
-						maximized(win.maximized);
-					}}
-					onCloseWindow={shutdownAll}
-				/>
+			<div class={isDark() ? `${styles.shell} ${styles.shellDark}` : styles.shell}>
+				<div class={styles.chrome}>
+					<TabBar
+						hasMacControls={hasMacControls}
+						tabs={tabs}
+						activeId={activeId}
+						view={shownView}
+						tabWidth={tabWidth}
+						maximized={maximized}
+						spinFrame={spinFrame}
+						onSelect={activateTab}
+						onClose={closeTab}
+						onNewTab={() => {
+							openTab("about:blank");
+							if (urlInputEl) urlInputEl.focus();
+						}}
+						onStripLeave={() => {
+							if (!holdTabWidth) return;
+							holdTabWidth = false;
+							fitTabWidth();
+						}}
+						onToggleView={target => {
+							const next: BrowserView = view() === target ? "page" : target;
+							setViewMode(next);
+							if (next === "bookmarks" && urlInputEl) urlInputEl.focus();
+						}}
+						onMinimize={() => win.minimize()}
+						onToggleMaximize={() => {
+							win.maximized = !win.maximized;
+							maximized(win.maximized);
+						}}
+						onCloseWindow={shutdownAll}
+					/>
 
-				<Toolbar
-					state={activeState}
-					crash={activeCrash}
-					urlDraft={urlDraft}
-					onBack={() => activeTab()?.view.back()}
-					onForward={() => activeTab()?.view.forward()}
-					onReloadOrStop={() => {
-						const cur = activeTab();
-						if (!cur) return;
-						if (cur.state().loading) cur.view.stop();
-						else cur.view.reload();
+					<Toolbar
+						state={activeState}
+						shownView={shownView}
+						urlDraft={urlDraft}
+						urlFocused={urlFocused}
+						showFullAddress={showFullAddress}
+						popoverOpen={popoverOpen}
+						onBack={() => activeTab()?.view.back()}
+						onForward={() => activeTab()?.view.forward()}
+						onReloadOrStop={() => {
+							const cur = activeTab();
+							if (!cur) return;
+							if (cur.state().loading) cur.view.stop();
+							else cur.view.reload();
+						}}
+						onUrlFocus={() => {
+							popoverOpen(false);
+							urlFocused(true);
+							if (shownView() === "page" && urlInputEl) urlInputEl.select();
+						}}
+						onUrlBlur={() => {
+							urlFocused(false);
+							if (shownView() === "page") syncUrlBar();
+						}}
+						onUrlInput={value => urlDraft(value)}
+						onUrlSubmit={navigateActive}
+						onUrlCancel={() => {
+							urlFocused(false);
+							syncUrlBar();
+						}}
+						onTogglePopover={() => {
+							trustedRev(trustedRev() + 1);
+							popoverOpen(!popoverOpen());
+						}}
+					/>
+				</div>
+
+				<div class={styles.stage}>
+					<div class={shownView() === "page" ? styles.viewport : `${styles.viewport} ${styles.hidden}`}>
+						<div class={styles.progressTrack}>
+							<div class={progressClass()} />
+						</div>
+						<canvas id="viewport-canvas" class={styles.viewportCanvas} tabindex="0" />
+						<CrashOverlay
+							crash={activeCrash}
+							onRetry={() => activeTab()?.view.retry()}
+							onRetryWithoutJs={() => activeTab()?.view.retryWithoutJs()}
+							onDismiss={() => activeTab()?.view.dismissCrash()}
+						/>
+					</div>
+
+					<div class={shownView() === "bookmarks" ? styles.stage : styles.hidden}>
+						<Desk
+							bookmarks={bookmarks}
+							filter={() => (shownView() === "bookmarks" ? urlDraft() : "")}
+							trustedCount={() => trustedSites().length}
+							hasMacControls={hasMacControls}
+							onOpenBookmark={openBookmark}
+							onOpenCommandBar={openCommandBar}
+							onOpenPrivacy={() => {
+								settingsSection("privacy");
+								setViewMode("settings");
+							}}
+						/>
+					</div>
+
+					<div class={shownView() === "settings" ? styles.stage : styles.hidden}>
+						<Settings
+							hasMacControls={hasMacControls}
+							section={settingsSection}
+							startup={startupPref}
+							engineIndex={engineIndex}
+							theme={themePref}
+							zoomPercent={zoomPercent}
+							showFullAddress={showFullAddress}
+							jsEnabled={() => activeState()?.jsEnabled ?? initialJs}
+							canOpenDevtools={() => (activeState()?.devtoolsPort ?? 0) > 0}
+							clearOnClose={clearOnClose}
+							trustedSites={trustedSites}
+							onSection={s => {
+								if (s === "privacy") trustedRev(trustedRev() + 1);
+								settingsSection(s);
+							}}
+							onStartup={s => {
+								startupPref(s);
+								BrowserStore.setItem("startup", s);
+							}}
+							onCycleEngine={() => {
+								const next = (engineIndex() + 1) % SEARCH_ENGINES.length;
+								engineIndex(next);
+								BrowserStore.setItem("engine", String(next));
+							}}
+							onTheme={t => {
+								themePref(t);
+								BrowserStore.setItem("theme", t);
+								applyTheme();
+							}}
+							onZoomDelta={applyZoomDelta}
+							onToggleFullAddress={() => {
+								const next = !showFullAddress();
+								showFullAddress(next);
+								BrowserStore.setItem("fullAddress", next ? "1" : "0");
+							}}
+							onToggleJs={() => {
+								const cur = activeTab();
+								if (!cur) return;
+								cur.view.setJsEnabled(!cur.state().jsEnabled);
+							}}
+							onOpenDevtools={() => activeTab()?.view.openDevtools()}
+							onToggleClearOnClose={() => {
+								const next = !clearOnClose();
+								clearOnClose(next);
+								TabSession.setClearOnClose(next);
+								BrowserStore.setItem("clearOnClose", next ? "1" : "0");
+							}}
+							onForgetSite={host => {
+								TabSession.forgetTrustedSite(host);
+								trustedRev(trustedRev() + 1);
+							}}
+						/>
+					</div>
+				</div>
+
+				<SitePopover
+					open={() => popoverOpen() && shownView() === "page"}
+					hasMacControls={hasMacControls}
+					topSite={() => activeState()?.topSite ?? ""}
+					siteTrusted={() => activeState()?.siteTrusted === true}
+					siteBytes={activeSiteBytes}
+					bookmarked={activeBookmarked}
+					jsEnabled={() => activeState()?.jsEnabled ?? initialJs}
+					onClose={() => popoverOpen(false)}
+					onToggleTrust={() => {
+						activeTab()?.view.toggleSiteTrust();
+						trustedRev(trustedRev() + 1);
 					}}
-					onUrlFocus={() => urlFocused(true)}
-					onUrlBlur={() => {
-						urlFocused(false);
-						const st = activeState();
-						if (st) urlDraft(st.url === "about:blank" ? "" : st.url);
-					}}
-					onUrlInput={value => urlDraft(value)}
-					onUrlSubmit={target => activeTab()?.view.navigate(target)}
-					onUrlCancel={() => {
-						const st = activeState();
-						if (st) urlDraft(st.url === "about:blank" ? "" : st.url);
-					}}
-					onToggleSiteTrust={() => activeTab()?.view.toggleSiteTrust()}
+					onToggleBookmark={toggleBookmarkForActive}
 					onToggleJs={() => {
 						const cur = activeTab();
 						if (!cur) return;
 						cur.view.setJsEnabled(!cur.state().jsEnabled);
 					}}
-					onOpenDevtools={() => activeTab()?.view.openDevtools()}
+					onClearData={() => {
+						activeTab()?.view.clearSiteData();
+						trustedRev(trustedRev() + 1);
+					}}
 				/>
 
-				<div class={styles.viewport}>
-					<canvas id="viewport-canvas" class={styles.viewportCanvas} tabindex="0" />
-					<CrashOverlay
-						crash={activeCrash}
-						onRetry={() => activeTab()?.view.retry()}
-						onRetryWithoutJs={() => activeTab()?.view.retryWithoutJs()}
-						onDismiss={() => activeTab()?.view.dismissCrash()}
-					/>
-				</div>
+				<CommandBar
+					open={commandOpen}
+					query={commandQuery}
+					items={commandItems}
+					selectedIndex={commandSel}
+					onQuery={q => {
+						commandQuery(q);
+						commandSel(0);
+					}}
+					onSelectIndex={i => commandSel(i)}
+					onRun={item => {
+						closeCommandBar();
+						item.run();
+					}}
+					onClose={closeCommandBar}
+				/>
 			</div>
 		);
 	}
@@ -363,10 +986,11 @@ function startBrowser() {
 
 	canvasEl = document.querySelector("#viewport-canvas") as HTMLCanvasElement | null;
 	urlInputEl = document.querySelector("#url-input") as HTMLInputElement | null;
+	stripEl = document.querySelector("#tab-strip") as HTMLElement | null;
 	dragSpacerEl = document.querySelector("#drag-space") as HTMLElement | null;
 	winMaximizeEl = document.querySelector("#win-maximize") as HTMLElement | null;
 
-	openTab(initialUrl, initialJs);
+	openTab(initialUrl || "about:blank", initialJs);
 	TabSession.warmSpare();
 
 	UiWindow.loop();

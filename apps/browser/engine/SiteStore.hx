@@ -46,6 +46,7 @@ class SiteStore {
 
 	@:typescript public final persistentRoot:String;
 	@:typescript public final ephemeralRoot:String;
+	@:typescript public var clearOnClose:Bool = true;
 
 	final trusted = new Map<String, Bool>();
 	final tabCounts = new Map<String, Int>();
@@ -249,6 +250,48 @@ class SiteStore {
 		return true;
 	}
 
+	@:typescript public function clearSiteData(topSite:String):Bool {
+		var ts = normalizeTopSite(topSite);
+		if (ts == "") return false;
+		#if sys
+		deleteDirRecursive(persistentSiteDir(ts));
+		deleteDirRecursive(ephemeralSiteDir(ts));
+		if (isTrusted(ts)) ensureDirRecursive(persistentSiteDir(ts));
+		#end
+		return true;
+	}
+
+	@:typescript public function siteDataSizeBytes(topSite:String):Int {
+		var ts = normalizeTopSite(topSite);
+		if (ts == "") return 0;
+		#if sys
+		var dir = siteDir(ts);
+		if (dir == "" || !safeExists(dir)) return 0;
+		return dirSizeRecursive(dir);
+		#else
+		return 0;
+		#end
+	}
+
+	#if sys
+	static function dirSizeRecursive(dir:String):Int {
+		var total = 0;
+		var entries = try sys.FileSystem.readDirectory(dir) catch (_:Dynamic) null;
+		if (entries == null) return 0;
+		for (name in entries) {
+			var p = Path.join([dir, name]);
+			var isDir = try sys.FileSystem.isDirectory(p) catch (_:Dynamic) false;
+			if (isDir) {
+				total += dirSizeRecursive(p);
+			} else {
+				var st = try sys.FileSystem.stat(p) catch (_:Dynamic) null;
+				if (st != null && st.size > 0) total += st.size;
+			}
+		}
+		return total;
+	}
+	#end
+
 	@:typescript public function retainTab(topSite:String):Void {
 		var ts = normalizeTopSite(topSite);
 		if (ts == "") return;
@@ -265,7 +308,7 @@ class SiteStore {
 		var cur = tabCounts.get(ts) ?? 0;
 		if (cur <= 1) {
 			tabCounts.remove(ts);
-			if (!isTrusted(ts)) {
+			if (clearOnClose && !isTrusted(ts)) {
 				#if sys
 				deleteDirRecursive(ephemeralSiteDir(ts));
 				#end

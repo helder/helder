@@ -28,6 +28,37 @@ class SitePool {
 		return siteStore.isTrusted(topSite);
 	}
 
+	public function listTrusted():Array<String> {
+		return siteStore.listTrusted();
+	}
+
+	public function siteDataSizeBytes(topSite:String):Int {
+		return siteStore.siteDataSizeBytes(topSite);
+	}
+
+	public function setClearOnClose(on:Bool):Void {
+		siteStore.clearOnClose = on;
+	}
+
+	public function getClearOnClose():Bool {
+		return siteStore.clearOnClose;
+	}
+
+	public function clearSiteData(topSite:String):Bool {
+		var ts = topSite != null ? StringTools.trim(topSite).toLowerCase() : "";
+		if (ts == "") return false;
+		var trusted = siteStore.isTrusted(ts);
+		network.purgeSiteCookies(ts);
+		var ok = siteStore.clearSiteData(ts);
+		if (ok) {
+			for (p in all) {
+				if (!p.dead) p.notifySiteTrust(ts, trusted, true);
+			}
+			for (cb in onTrustListeners.copy()) cb(ts, trusted);
+		}
+		return ok;
+	}
+
 	public function trustSite(topSite:String):Bool {
 		var ts = topSite != null ? StringTools.trim(topSite).toLowerCase() : "";
 		if (ts == "") return false;

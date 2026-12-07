@@ -469,6 +469,12 @@ class TabSession {
 		return SitePool.shared.forgetSite(ts);
 	}
 
+	@:typescript public function clearSiteData():Bool {
+		var ts = SiteStore.topSiteOf(curUrl);
+		if (ts == "") return false;
+		return SitePool.shared.clearSiteData(ts);
+	}
+
 	@:typescript public function toggleSiteTrust():Bool {
 		var ts = SiteStore.topSiteOf(curUrl);
 		if (ts == "") return false;
@@ -1070,6 +1076,50 @@ class TabSession {
 
 	@:typescript public static function setSandboxEnabled(on:Bool):Void {
 		SitePool.shared.sandboxEnabled = on;
+	}
+
+	@:typescript public static function listTrustedSites():Array<String> {
+		return SitePool.shared.listTrusted();
+	}
+
+	@:typescript public static function forgetTrustedSite(topSite:String):Bool {
+		return SitePool.shared.forgetSite(topSite);
+	}
+
+	@:typescript public static function clearSiteDataFor(topSite:String):Bool {
+		return SitePool.shared.clearSiteData(topSite);
+	}
+
+	@:typescript public static function siteDataSizeBytes(topSite:String):Int {
+		return SitePool.shared.siteDataSizeBytes(topSite);
+	}
+
+	@:typescript public static function setClearOnClose(on:Bool):Void {
+		SitePool.shared.setClearOnClose(on);
+	}
+
+	@:typescript public static function getClearOnClose():Bool {
+		return SitePool.shared.getClearOnClose();
+	}
+
+	@:typescript public static function onTrustChange(cb:String->Bool->Void):Void {
+		SitePool.shared.onTrustListeners.push(cb);
+	}
+
+	@:typescript public static function systemDark():Bool {
+		return helder.web.Preferences.dark.peek();
+	}
+
+	@:typescript public static function onSystemDarkChange(cb:Bool->Void):Void {
+		helder.web.Preferences.changed.push(() -> cb(helder.web.Preferences.dark.peek()));
+	}
+
+	@:typescript public static function setWindowDark(on:Bool):Void {
+		#if (target.name == "hxmc")
+		@:privateAccess for (w in helder.app.ui.UiWindow.windows) {
+			w.window.dark = w.page.dark = on;
+		}
+		#end
 	}
 
 	@:typescript public static function warmSpare():Void {

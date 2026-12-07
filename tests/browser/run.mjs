@@ -339,13 +339,14 @@ async function runChromeSmoke(baseUrl) {
 	const scriptPath = path.join(TMP, "chrome-script.json");
 	const treePath = path.join(TMP, "chrome-tree.json");
 	const snapPath = path.join(TMP, "chrome-snap.png");
-	const newTabX = process.platform === "darwin" ? 220 : 144;
+	const newTabX = process.platform === "darwin" ? 264 : 196;
 	fs.writeFileSync(scriptPath, JSON.stringify([
-		{ t: 0.6, type: "tap", x: newTabX, y: 18 }, // New tab (+)
-		{ t: 0.8, type: "tap", x: 300, y: 57 }, // Focus #url-input
+		{ t: 0.6, type: "tap", x: newTabX, y: 19 }, // New tab (+)
+		{ t: 0.8, type: "tap", x: 300, y: 51 }, // Focus #url-input
 		{ t: 0.9, type: "type", text: `${baseUrl}/second` },
 		{ t: 1.1, type: "key", name: "Enter" },
-		{ t: 1.6, type: "tap", x: 1124, y: 58 } // Toggle JS On -> JS Off in toolbar right strip
+		{ t: 1.5, type: "tap", x: 1214, y: 51 }, // Open Site Data popover
+		{ t: 1.7, type: "tap", x: 1100, y: 174 } // Toggle JavaScript On -> JavaScript Off
 	]));
 
 	const res = await new Promise((resolve, reject) => {
@@ -354,7 +355,7 @@ async function runChromeSmoke(baseUrl) {
 			"--script", scriptPath,
 			"--tree", treePath,
 			"--snap", snapPath,
-			"--at", "2.0",
+			"--at", "2.1",
 			"--", `${baseUrl}/home`
 		], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
 		children.push(p);
@@ -383,24 +384,23 @@ async function runChromeSmoke(baseUrl) {
 	const tree = JSON.parse(fs.readFileSync(treePath, "utf8"));
 	const nodes = tree.nodes || [];
 
-	// Viewport canvas must have finite, non-zero bounds (guards against NaN layout collapse)
-	const vp = nodes.find(n => n.role === "group" && n.rect[2] >= 1000);
+	// Viewport canvas must have finite, non-zero edge-to-edge bounds (y=74, height=766)
+	const vp = nodes.find(n => n.role === "group" && n.rect[2] >= 1000 && n.rect[3] >= 650);
 	assert(vp != null, "Viewport canvas node missing from accessibility tree");
-	assert(vp.rect[1] >= 70 && vp.rect[1] <= 90, `Unexpected viewport y=${vp.rect[1]}`);
-	assert(vp.rect[3] >= 650, `Viewport collapsed! height=${vp.rect[3]}`);
+	assert(vp.rect[1] >= 70 && vp.rect[1] <= 80, `Unexpected viewport y=${vp.rect[1]}`);
+	assert(vp.rect[3] >= 750, `Viewport not edge-to-edge! height=${vp.rect[3]}`);
 
-	// Toolbar JS toggle button must be in the toolbar strip (y=38..78)
-	const jsBtn = nodes.find(n => n.role === "button" && (n.label === "JS Off" || n.label === "JS On"));
-	assert(jsBtn != null, "Toolbar JS toggle button missing");
-	assert(jsBtn.rect[1] >= 38 && jsBtn.rect[1] <= 78, `Toolbar JS button displaced to y=${jsBtn.rect[1]}`);
-	assert(jsBtn.label === "JS Off", `Expected JS toggle to become 'JS Off', got '${jsBtn.label}'`);
+	// Site Data popover JS toggle must have flipped to JavaScript Off
+	const jsBtn = nodes.find(n => (n.role === "switch" || n.role === "button") && (n.label === "JavaScript Off" || n.label === "JavaScript On"));
+	assert(jsBtn != null, "Site popover JS toggle button missing");
+	assert(jsBtn.label === "JavaScript Off", `Expected JS toggle to become 'JavaScript Off', got '${jsBtn.label}'`);
 
 	// Both tabs should be present and second tab should have navigated to Second Page
 	const texts = nodes.filter(n => n.role === "text").map(n => n.text);
 	assert(texts.includes("Gate Home"), `Missing first tab title 'Gate Home' in ${JSON.stringify(texts)}`);
 	assert(texts.includes("Second Page"), `Missing second tab title 'Second Page' in ${JSON.stringify(texts)}`);
 
-	console.log(`    PASS chrome smoke (viewport=${vp.rect.join(",")}, tabs=[Gate Home, Second Page], toolbar=${jsBtn.label} @ y=${jsBtn.rect[1]})`);
+	console.log(`    PASS chrome smoke (viewport=${vp.rect.join(",")}, tabs=[Gate Home, Second Page], popover=${jsBtn.label})`);
 }
 
 // ---- Test 2: Scroll, hover, rAF pacing, WAAPI, cqw, & RSS stress gate ----

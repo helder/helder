@@ -1,17 +1,30 @@
 import { For, Show } from "helder/view";
 import styles from "../browser.module.css";
-import type { Tab } from "../types";
-import { AlertIcon, CloseIcon, GlobeIcon, MaximizeIcon, MinimizeIcon, PlusIcon, SpinnerIcon, WinCloseIcon } from "./Icons";
+import { favColor, favLetter, hostOf, isBlankUrl, type BrowserView, type Tab } from "../types";
+import {
+	AlertIcon,
+	BookmarkIcon,
+	CloseIcon,
+	MaximizeIcon,
+	MinimizeIcon,
+	PlusIcon,
+	SlidersIcon,
+	SpinnerIcon
+} from "./Icons";
 
 export interface TabBarProps {
 	hasMacControls: boolean;
 	tabs: () => Tab[];
 	activeId: () => number;
+	view: () => BrowserView;
+	tabWidth: () => number;
 	maximized: () => boolean;
 	spinFrame: () => number;
 	onSelect: (tab: Tab) => void;
 	onClose: (id: number) => void;
 	onNewTab: () => void;
+	onStripLeave: () => void;
+	onToggleView: (target: "bookmarks" | "settings") => void;
 	onMinimize: () => void;
 	onToggleMaximize: () => void;
 	onCloseWindow: () => void;
@@ -19,89 +32,136 @@ export interface TabBarProps {
 
 export function TabBar(props: TabBarProps) {
 	return (
-		<div class={styles.strip}>
+		<div class={props.hasMacControls ? styles.row1 : `${styles.row1} ${styles.row1NoMac}`}>
 			<Show when={props.hasMacControls}>
-				<div class={styles.macSpacer} />
+				<div class={styles.macLights} />
 			</Show>
 
-			<div class={styles.tabs}>
-				<For each={props.tabs}>
-					{tab => {
-						const isActive = () => props.activeId() === tab().id;
-						const isLoading = () => tab().state().loading;
-						const isCrashed = () => tab().crash() != null;
+			<div id="tab-strip" class={styles.strip} onMouseLeave={props.onStripLeave}>
+				<div id="tabs-list" class={styles.tabs} role="tablist">
+					<For each={props.tabs}>
+						{tab => {
+							const isActive = () => props.activeId() === tab().id;
+							const isLoading = () => tab().state().loading;
+							const isCrashed = () => tab().crash() != null;
+							const url = () => tab().state().url;
+							const blank = () => isBlankUrl(url());
+							const host = () => hostOf(url());
+							const title = () => {
+								const t = tab().state().title;
+								if (t && t !== "about:blank") return t;
+								return blank() ? "New tab" : host() || "New tab";
+							};
+							const tabClass = () => {
+								if (!isActive()) return styles.tab;
+								if (props.view() === "page") return `${styles.tab} ${styles.tabOn}`;
+								return `${styles.tab} ${styles.tabParked}`;
+							};
 
-						return (
-							<div
-								class={isActive() ? `${styles.tab} ${styles.tabActive}` : styles.tab}
-								title={tab().state().url}
-								onClick={() => props.onSelect(tab())}
-								onMouseDown={e => {
-									if (e.button === 1) e.preventDefault();
-								}}
-								onAuxClick={e => {
-									if (e.button === 1) {
-										e.preventDefault();
-										e.stopPropagation();
-										props.onClose(tab().id);
-									}
-								}}
-							>
-								<span
-									class={
-										isCrashed()
-											? `${styles.tabIcon} ${styles.tabIconError}`
-											: isLoading()
-												? `${styles.tabIcon} ${styles.tabIconLoading}`
-												: styles.tabIcon
-									}
+							return (
+								<div
+									class={tabClass()}
+									style={`width:${props.tabWidth()}px`}
+									role="tab"
+									title={title()}
+									onClick={() => props.onSelect(tab())}
+									onMouseDown={e => {
+										if (e.button === 1) e.preventDefault();
+									}}
+									onAuxClick={e => {
+										if (e.button === 1) {
+											e.preventDefault();
+											e.stopPropagation();
+											props.onClose(tab().id);
+										}
+									}}
 								>
 									<Show
 										when={isLoading()}
 										fallback={
-											<Show when={isCrashed()} fallback={<GlobeIcon size={13} />}>
-												<AlertIcon size={13} />
+											<Show
+												when={isCrashed()}
+												fallback={
+													<Show when={!blank()}>
+														<span class={styles.fav} style={`background:${favColor(host())}`}>
+															{favLetter(host(), title())}
+														</span>
+													</Show>
+												}
+											>
+												<span class={`${styles.tabIcon} ${styles.tabIconError}`}>
+													<AlertIcon size={13} />
+												</span>
 											</Show>
 										}
 									>
-										<SpinnerIcon frame={props.spinFrame} size={13} />
+										<span class={`${styles.tabIcon} ${styles.tabIconLoading}`}>
+											<SpinnerIcon frame={props.spinFrame} size={13} />
+										</span>
 									</Show>
-								</span>
 
-								<span class={styles.tabTitle}>{tab().state().title || "New Tab"}</span>
+									<span class={styles.tabTitle}>{title()}</span>
 
-								<button
-									class={styles.tabClose}
-									title="Close tab"
-									onClick={e => {
-										e.stopPropagation();
-										props.onClose(tab().id);
-									}}
-								>
-									<CloseIcon size={10} />
-								</button>
-							</div>
-						);
-					}}
-				</For>
+									<button
+										class={styles.tabClose}
+										title="Close tab"
+										aria-label="Close tab"
+										onClick={e => {
+											e.stopPropagation();
+											props.onClose(tab().id);
+										}}
+									>
+										<CloseIcon size={14} />
+									</button>
+								</div>
+							);
+						}}
+					</For>
+				</div>
 
-				<button class={styles.newTab} title="New tab" onClick={props.onNewTab}>
-					<PlusIcon />
+				<button id="new-tab-btn" class={styles.ib} title="New tab" aria-label="New tab" onClick={props.onNewTab}>
+					<PlusIcon size={16} />
 				</button>
+
+				<div class={styles.dragSpace} id="drag-space" />
 			</div>
 
-			<div class={styles.dragSpace} id="drag-space" />
+			<div class={styles.side}>
+				<button
+					id="bookmarks-btn"
+					class={props.view() === "bookmarks" ? `${styles.ib} ${styles.ibOn}` : styles.ib}
+					title="Bookmarks"
+					aria-label="Bookmarks"
+					onClick={() => props.onToggleView("bookmarks")}
+				>
+					<BookmarkIcon size={16} />
+				</button>
+				<button
+					id="settings-btn"
+					class={props.view() === "settings" ? `${styles.ib} ${styles.ibOn}` : styles.ib}
+					title="Settings"
+					aria-label="Settings"
+					onClick={() => props.onToggleView("settings")}
+				>
+					<SlidersIcon size={16} />
+				</button>
+			</div>
 
 			<Show when={!props.hasMacControls}>
 				<div class={styles.winControls}>
 					<button class={styles.winBtn} title="Minimize" onClick={props.onMinimize}>
 						<MinimizeIcon />
 					</button>
-					<button id="win-maximize" class={styles.winBtn} title={props.maximized() ? "Restore" : "Maximize"} onClick={props.onToggleMaximize}>
+					<button
+						id="win-maximize"
+						class={styles.winBtn}
+						title={props.maximized() ? "Restore" : "Maximize"}
+						onClick={props.onToggleMaximize}
+					>
 						<MaximizeIcon maximized={props.maximized()} />
 					</button>
 					<button class={`${styles.winBtn} ${styles.winBtnClose}`} title="Close" onClick={props.onCloseWindow}>
-						<WinCloseIcon />
+						<CloseIcon size={12} />
 					</button>
 				</div>
 			</Show>
