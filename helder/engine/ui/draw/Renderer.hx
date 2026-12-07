@@ -359,26 +359,52 @@ class Renderer implements TextureCanvas {
 		}
 	}
 
-	// (the glyph atlas's texels changed since the last upload: uploaded)
+	// (the glyph atlas's texels changed since the last upload: uploaded in one batched pass)
 	function uploadAtlas() {
+		// Commit any off-main-thread staged glyph bitmaps before uploading to the GPU.
+		atlas.drainStaged();
 		// (the atlas grown between frames: a texture of its size)
 		if (atlasW != atlas.width || atlasH != atlas.height) {
 			device.destroyTexture(atlasTexture);
 			atlasTexture = device.createTexture({width: atlasW = atlas.width, height: atlasH = atlas.height, format: RGBA8});
 		}
 		if (atlas.dirtyX1 > atlas.dirtyX0) {
-			var x = atlas.dirtyX0, y = atlas.dirtyY0, w = atlas.dirtyX1 - x, h = atlas.dirtyY1 - y;
-			// (coverage in the red channel)
-			if (region.length < w * h * 4) region = Bytes.alloc(w * h * 4);
-			for (r in 0...h) {
-				var src = (y + r) * atlas.width + x, dst = r * w * 4;
-				for (c in 0...w)
-					region.set(dst + c * 4, atlas.pixels.get(src + c));
+			var bx = atlas.dirtyX0, by = atlas.dirtyY0, bw = atlas.dirtyX1 - bx, bh = atlas.dirtyY1 - by;
+			var bboxArea = bw * bh;
+			var rects = atlas.dirtyRects;
+			var useRects = false;
+			if (rects.length >= 8) {
+				var rectArea = 0, i = 0;
+				while (i < rects.length) {
+					rectArea += (rects[i + 2] - rects[i]) * (rects[i + 3] - rects[i + 1]);
+					i += 4;
+				}
+				useRects = rectArea * 2 < bboxArea;
 			}
-			device.writeTexture(atlasTexture, region, x, y, w, h);
-			FrameCounts.glyphTexels += w * h;
+			if (useRects) {
+				var i = 0;
+				while (i < rects.length) {
+					uploadAtlasRect(rects[i], rects[i + 1], rects[i + 2] - rects[i], rects[i + 3] - rects[i + 1]);
+					i += 4;
+				}
+			} else {
+				uploadAtlasRect(bx, by, bw, bh);
+			}
 			atlas.clean();
 		}
+	}
+
+	function uploadAtlasRect(x:Int, y:Int, w:Int, h:Int) {
+		if (w <= 0 || h <= 0) return;
+		// (coverage in the red channel)
+		if (region.length < w * h * 4) region = Bytes.alloc(w * h * 4);
+		for (r in 0...h) {
+			var src = (y + r) * atlas.width + x, dst = r * w * 4;
+			for (c in 0...w)
+				region.set(dst + c * 4, atlas.pixels.get(src + c));
+		}
+		device.writeTexture(atlasTexture, region, x, y, w, h);
+		FrameCounts.glyphTexels += w * h;
 	}
 
 	// (the image texture bound for a quad: the run's, else a new run's)
@@ -2183,6 +2209,9 @@ class Renderer implements TextureCanvas {
 	public function textShadow(p:Paragraph, x:Float, y:Float, width:Float, align:TextAlign, color:Color, blur:Float, ?colors:Array<Color>)
 		glyphs(p, x, y, width, align, color, colors, blur);
 
+	// Reusable scratch buffer for pre-rasterizing missing glyphs in parallel.
+	final glyphBatch:Array<helder.engine.text.GlyphAtlas.GlyphRequest> = [];
+
 	// (blur < 0: the text itself)
 	function glyphs(p:Paragraph, x:Float, y:Float, width:Float, align:TextAlign, color:Color, colors:Null<Array<Color>>, blur:Float) {
 		var p = cast(p, RunParagraph);
@@ -2196,6 +2225,10 @@ class Renderer implements TextureCanvas {
 			size *= mk;
 		}
 		var sigma = blur > 0 ? Math.round(blur * s / 2 * 4) / 4 : 0.0, reach = 3 * sigma;
+		// Pre-rasterize missing glyphs for large paragraphs across worker threads before emitting quads.
+		if (p.ids.length >= GlyphAtlas.PARALLEL_THRESHOLD && helder.engine.text.TextShaper.workerCount() > 1) {
+			preRasterizeParagraph(p, ox, oy, width, align, color, colors, blur, s, size, sigma, reach);
+		}
 		for (l in p.lines) {
 			var lx = switch align {
 				case Center: (width - l.width) / 2;
@@ -2215,6 +2248,48 @@ class Renderer implements TextureCanvas {
 				one(p.faces[i], p.ids[i], size, gx, gy, color, p.obliques[i], sigma, blur);
 			}
 		}
+	}
+
+	function preRasterizeParagraph(p:RunParagraph, ox:Float, oy:Float, width:Float, align:TextAlign, color:Color, colors:Null<Array<Color>>, blur:Float,
+			s:Float, baseSize:Float, baseSigma:Float, reach:Float) {
+		glyphBatch.resize(0);
+		var ex = flat ? 0.0 : me - Std.int(me);
+		for (l in p.lines) {
+			var lx = switch align {
+				case Center: (width - l.width) / 2;
+				case Right: width - l.width;
+				case _: 0.0;
+			}
+			var by = Math.round((oy + l.top + l.baseline) * s + (flat ? 0 : mf - Std.int(mf)));
+			var lineX = (ox + lx) * s;
+			if (grid) lineX = Math.fround(lineX);
+			if (flat && !uncull && (by - baseSize * 1.5 - reach > clipY1 || by + baseSize + reach < clipY0)) continue;
+			if (!flat && !uncull && away(lineX - baseSize, by - baseSize * 1.5 - reach, lineX + l.width * s + baseSize, by + baseSize + reach)) continue;
+			for (i in l.start...l.end) {
+				var f = p.faces[i];
+				if (f.hasColor && blur < 0) continue;
+				var run = p.spans[i];
+				var gx = lineX + p.xs[i] * s;
+				var gSize = run < 0 ? baseSize : p.sizes[i] * s;
+				var gSigma = baseSigma;
+				var at = gSize;
+				if (steps && !steady && mk != 1) {
+					at = Math.pow(2, Math.round(Math.log(gSize) / Math.log(2) * 4) / 4);
+					gSigma = gSigma * at / gSize;
+				}
+				if (at > LARGE) continue;
+				var k = gSize / at, sub = k == 1 ? GlyphAtlas.phase(gx + ex, gSize) : 0;
+				var gColor = run >= 0 && colors != null && run < colors.length ? colors[run] : color;
+				var rgb = gColor & 0xFFFFFF;
+				if (!atlas.has(f, p.ids[i], at, sub, p.obliques[i], gSigma, rgb)) {
+					glyphBatch.push(new helder.engine.text.GlyphAtlas.GlyphRequest(f, p.ids[i], at, sub, p.obliques[i], gSigma, rgb));
+				}
+			}
+		}
+		if (glyphBatch.length >= GlyphAtlas.PARALLEL_THRESHOLD) {
+			atlas.prepareBatch(glyphBatch);
+		}
+		glyphBatch.resize(0);
 	}
 
 	// (a glyph: a colour font's layers or bitmap, else its outline from the atlas)

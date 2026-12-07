@@ -21,6 +21,41 @@ class FontFile {
 	static var nextId = 1;
 	// bumped by replace (ui's EngineText: its texts laid out again)
 	public static var generation(default, null) = 0;
+
+	#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+	static final parallelLock = new sys.thread.Mutex();
+	static var parallelDepth = 0;
+	static final outlineTls = new sys.thread.Tls<OutlineScratch>();
+	final lock = new sys.thread.Mutex();
+
+	@:allow(helder.engine.text, helder.engine.ui)
+	static function enterParallel() {
+		parallelLock.acquire();
+		parallelDepth++;
+		parallelLock.release();
+	}
+
+	@:allow(helder.engine.text, helder.engine.ui)
+	static function leaveParallel() {
+		parallelLock.acquire();
+		if (parallelDepth > 0) parallelDepth--;
+		parallelLock.release();
+	}
+
+	@:allow(helder.engine.text, helder.engine.ui)
+	static inline function isParallel():Bool
+		return parallelDepth > 0;
+	#else
+	@:allow(helder.engine.text, helder.engine.ui)
+	static inline function enterParallel() {}
+
+	@:allow(helder.engine.text, helder.engine.ui)
+	static inline function leaveParallel() {}
+
+	@:allow(helder.engine.text, helder.engine.ui)
+	static inline function isParallel():Bool
+		return false;
+	#end
 	// where the face's table directory starts (a collection's face)
 	var base:Int;
 	var index:Int;
@@ -174,11 +209,7 @@ class FontFile {
 		markCache = other.markCache;
 		hasColor = other.hasColor;
 		colrRead = null;
-		ends = other.ends;
-		flags = other.flags;
-		xs = other.xs;
-		ys = other.ys;
-		glyphAt = other.glyphAt;
+		colrChecked = false;
 		id = nextId++;
 		// (the page's FontFace too, in a browser: WebFonts)
 		#if (target.name == "hxmc") WebFonts.face(this); #end
@@ -302,6 +333,7 @@ class FontFile {
 	}
 
 	public function glyph(cp:Int):Int {
+		if (isParallel()) return lookup(cp);
 		var p = cp >> 8;
 		if (p < 0 || p > 0x10FF) return 0;
 		while (glyphPages.length <= p)
@@ -346,6 +378,20 @@ class FontFile {
 	public function advance(g:Int):Float {
 		var a:Float = u16(data, hmtx + 4 * (g < numHMetrics ? g : numHMetrics - 1));
 		if (coords == null) return a;
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (isParallel()) {
+			lock.acquire();
+			var v = variedAdvances.get(g, Math.NaN);
+			lock.release();
+			if (!Math.isNaN(v)) return v;
+			var d = phantom(g);
+			v = a + d[1] - d[0];
+			lock.acquire();
+			variedAdvances.set(g, v);
+			lock.release();
+			return v;
+		}
+		#end
 		var v = variedAdvances.get(g, Math.NaN);
 		if (!Math.isNaN(v)) return v;
 		var d = phantom(g);
@@ -385,6 +431,18 @@ class FontFile {
 	// the kerning between two glyphs, in font units: GPOS's kern feature
 	// (pair adjustments: the first glyph's advance), else the kern table
 	public function kerning(left:Int, right:Int):Int {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (isParallel()) {
+			lock.acquire();
+			var r = kerningUnlocked(left, right);
+			lock.release();
+			return r;
+		}
+		#end
+		return kerningUnlocked(left, right);
+	}
+
+	function kerningUnlocked(left:Int, right:Int):Int {
 		if (pairPos == null) readGpos();
 		var key = (left << 16) | right;
 		if (pairPos.length > 0) {
@@ -465,32 +523,60 @@ class FontFile {
 
 	function featureLookups(table:String, script:String, feature:String):Array<Int> {
 		var key = table + "/" + script + "/" + feature;
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		var par = isParallel();
+		if (par) {
+			lock.acquire();
+			var cached = gsubCache.get(key);
+			lock.release();
+			if (cached != null) return cached;
+		} else {
+			var cached = gsubCache.get(key);
+			if (cached != null) return cached;
+		}
+		#else
 		var cached = gsubCache.get(key);
 		if (cached != null) return cached;
+		#end
 		var out:Array<Int> = [];
-		gsubCache.set(key, out);
-		if (!tables.exists(table)) return out;
-		var g = tables.get(table);
-		var scripts = g + u16(data, g + 4), features = g + u16(data, g + 6);
-		var langSys = -1;
-		for (want in [script, "DFLT"]) {
-			for (i in 0...u16(data, scripts)) {
-				var r = scripts + 2 + 6 * i;
-				if (data.getString(r, 4) != want) continue;
-				var st = scripts + u16(data, r + 4);
-				if (u16(data, st) != 0) langSys = st + u16(data, st);
+		if (tables.exists(table)) {
+			var g = tables.get(table);
+			var scripts = g + u16(data, g + 4), features = g + u16(data, g + 6);
+			var langSys = -1;
+			for (want in [script, "DFLT"]) {
+				for (i in 0...u16(data, scripts)) {
+					var r = scripts + 2 + 6 * i;
+					if (data.getString(r, 4) != want) continue;
+					var st = scripts + u16(data, r + 4);
+					if (u16(data, st) != 0) langSys = st + u16(data, st);
+				}
+				if (langSys >= 0) break;
 			}
-			if (langSys >= 0) break;
+			if (langSys >= 0) {
+				for (k in 0...u16(data, langSys + 4)) {
+					var fi = u16(data, langSys + 6 + 2 * k), r = features + 2 + 6 * fi;
+					if (data.getString(r, 4) != feature) continue;
+					var ft = features + u16(data, r + 4);
+					for (j in 0...u16(data, ft + 2))
+						out.push(u16(data, ft + 4 + 2 * j));
+				}
+				out.sort(Reflect.compare);
+			}
 		}
-		if (langSys < 0) return out;
-		for (k in 0...u16(data, langSys + 4)) {
-			var fi = u16(data, langSys + 6 + 2 * k), r = features + 2 + 6 * fi;
-			if (data.getString(r, 4) != feature) continue;
-			var ft = features + u16(data, r + 4);
-			for (j in 0...u16(data, ft + 2))
-				out.push(u16(data, ft + 4 + 2 * j));
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (par) {
+			lock.acquire();
+			var existing = gsubCache.get(key);
+			if (existing != null) {
+				lock.release();
+				return existing;
+			}
+			gsubCache.set(key, out);
+			lock.release();
+			return out;
 		}
-		out.sort(Reflect.compare);
+		#end
+		gsubCache.set(key, out);
 		return out;
 	}
 
@@ -503,6 +589,24 @@ class FontFile {
 	// a lookup's subtables in a table (GSUB, GPOS: its extension type)
 	function subtables(table:String, lookup:Int, extension:Int):{type:Int, flag:Int, subtables:Array<Int>} {
 		var cache = extension == 9 ? gposSubtables : gsubSubtableCache;
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (isParallel()) {
+			lock.acquire();
+			var c = cache.get(lookup, null);
+			lock.release();
+			if (c != null) return c;
+			var r = readSubtables(table, lookup, extension);
+			lock.acquire();
+			var existing = cache.get(lookup, null);
+			if (existing != null) {
+				lock.release();
+				return existing;
+			}
+			cache.set(lookup, r);
+			lock.release();
+			return r;
+		}
+		#end
 		var c = cache.get(lookup, null);
 		if (c != null) return c;
 		var r = readSubtables(table, lookup, extension);
@@ -573,6 +677,18 @@ class FontFile {
 
 	// GDEF's class of a glyph: 1 base, 2 ligature, 3 mark, 4 component (0: unclassed, or no GDEF)
 	public function glyphClass(g:Int):Int {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (isParallel()) {
+			lock.acquire();
+			var r = glyphClassUnlocked(g);
+			lock.release();
+			return r;
+		}
+		#end
+		return glyphClassUnlocked(g);
+	}
+
+	function glyphClassUnlocked(g:Int):Int {
 		if (gdefClasses == -2) {
 			gdefClasses = -1;
 			if (tables.exists("GDEF")) {
@@ -602,8 +718,22 @@ class FontFile {
 	// off, tnum or ss01 on); single, alternate, ligature and (chained)
 	// context substitutions; kept by script and features
 	public function gsubLookupsFor(script:String, features:Null<Array<FontFeature>>, key:String, spaced:Bool):Array<{lookup:Int, value:Int}> {
-		var k = script + "|" + key + (spaced ? "|s" : ""), l = gsubCacheFor.get(k);
+		var k = script + "|" + key + (spaced ? "|s" : "");
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		var par = isParallel();
+		if (par) {
+			lock.acquire();
+			var l = gsubCacheFor.get(k);
+			lock.release();
+			if (l != null) return l;
+		} else {
+			var l = gsubCacheFor.get(k);
+			if (l != null) return l;
+		}
+		#else
+		var l = gsubCacheFor.get(k);
 		if (l != null) return l;
+		#end
 		var tags:Array<FontFeature> = [for (tag in ["liga", "clig", "calt"]) {tag: tag, value: spaced ? 0 : 1}];
 		if (features != null)
 			for (f in features) {
@@ -611,21 +741,34 @@ class FontFile {
 					if (t.tag == f.tag) tags.remove(t);
 				tags.push(f);
 			}
-		l = [];
+		var out:Array<{lookup:Int, value:Int}> = [];
 		for (f in tags) {
 			if (f.value == 0) continue;
 			for (i in gsubLookups(script, f.tag)) {
 				var t = gsubSubtables(i).type;
 				if (t != 1 && t != 3 && t != 4 && t != 5 && t != 6) continue;
 				var seen = false;
-				for (e in l)
+				for (e in out)
 					if (e.lookup == i) seen = true;
-				if (!seen) l.push({lookup: i, value: f.value});
+				if (!seen) out.push({lookup: i, value: f.value});
 			}
 		}
-		l.sort((a, b) -> a.lookup - b.lookup);
-		gsubCacheFor.set(k, l);
-		return l;
+		out.sort((a, b) -> a.lookup - b.lookup);
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (par) {
+			lock.acquire();
+			var existing = gsubCacheFor.get(k);
+			if (existing != null) {
+				lock.release();
+				return existing;
+			}
+			gsubCacheFor.set(k, out);
+			lock.release();
+			return out;
+		}
+		#end
+		gsubCacheFor.set(k, out);
+		return out;
 	}
 
 	var gsubCacheFor = new Map<String, Array<{lookup:Int, value:Int}>>();
@@ -637,9 +780,22 @@ class FontFile {
 	// the glyphs a GSUB lookup may begin at (its subtables' first
 	// coverages), a byte by glyph id (1: may); kept by lookup
 	public function lookupStarts(lookup:Int):haxe.io.Bytes {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		var par = isParallel();
+		if (par) {
+			lock.acquire();
+			var b = startsCache.get(lookup, null);
+			lock.release();
+			if (b != null) return b;
+		} else {
+			var b = startsCache.get(lookup, null);
+			if (b != null) return b;
+		}
+		#else
 		var b = startsCache.get(lookup, null);
 		if (b != null) return b;
-		b = haxe.io.Bytes.alloc(numGlyphs + 1);
+		#end
+		var out = haxe.io.Bytes.alloc(numGlyphs + 1);
 		var t = gsubSubtables(lookup);
 		for (st in t.subtables) {
 			var format = u16(data, st);
@@ -650,17 +806,30 @@ class FontFile {
 			if (u16(data, c) == 1)
 				for (k in 0...n) {
 					var g = u16(data, c + 4 + 2 * k);
-					if (g < b.length) b.set(g, 1);
+					if (g < out.length) out.set(g, 1);
 				}
 			else
 				for (k in 0...n) {
 					var r = c + 4 + 6 * k, end = u16(data, r + 2);
 					for (g in u16(data, r)...end + 1)
-						if (g < b.length) b.set(g, 1);
+						if (g < out.length) out.set(g, 1);
 				}
 		}
-		startsCache.set(lookup, b);
-		return b;
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (par) {
+			lock.acquire();
+			var existing = startsCache.get(lookup, null);
+			if (existing != null) {
+				lock.release();
+				return existing;
+			}
+			startsCache.set(lookup, out);
+			lock.release();
+			return out;
+		}
+		#end
+		startsCache.set(lookup, out);
+		return out;
 	}
 
 	var startsCache = new IntTable<haxe.io.Bytes>();
@@ -782,10 +951,36 @@ class FontFile {
 
 	// the lookups of the features mark and mkmk for a script, in the lookup list's order
 	public function markLookups(script:String):Array<Int> {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		var par = isParallel();
+		if (par) {
+			lock.acquire();
+			var cached = markCache.get(script);
+			lock.release();
+			if (cached != null) return cached;
+		} else {
+			var cached = markCache.get(script);
+			if (cached != null) return cached;
+		}
+		#else
 		var cached = markCache.get(script);
 		if (cached != null) return cached;
+		#end
 		var out = gposLookups(script, "mark").concat(gposLookups(script, "mkmk"));
 		out.sort(Reflect.compare);
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (par) {
+			lock.acquire();
+			var existing = markCache.get(script);
+			if (existing != null) {
+				lock.release();
+				return existing;
+			}
+			markCache.set(script, out);
+			lock.release();
+			return out;
+		}
+		#end
 		markCache.set(script, out);
 		return out;
 	}
@@ -1036,15 +1231,33 @@ class FontFile {
 	}
 
 	var colrRead:Null<Colr> = null;
+	var colrChecked = false;
 
 	// COLR and CPAL read (null: a font without them, or one they don't read in)
 	public var colr(get, never):Null<Colr>;
 
 	function get_colr():Null<Colr> {
-		if (colrRead != null || !tables.exists("COLR")) return colrRead;
-		var cpal = tables.exists("CPAL") ? tables.get("CPAL") : -1;
-		colrRead = try new Colr(data, tables.get("COLR"), lengths.get("COLR"), cpal, cpal < 0 ? 0 : lengths.get("CPAL")) catch (_:String) null;
-		if (colrRead == null) tables.remove("COLR");
+		if (colrChecked) return colrRead;
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (isParallel()) {
+			lock.acquire();
+			if (!colrChecked) {
+				if (tables.exists("COLR")) {
+					var cpal = tables.exists("CPAL") ? tables.get("CPAL") : -1;
+					colrRead = try new Colr(data, tables.get("COLR"), lengths.get("COLR"), cpal, cpal < 0 ? 0 : lengths.get("CPAL")) catch (_:String) null;
+				}
+				colrChecked = true;
+			}
+			var r = colrRead;
+			lock.release();
+			return r;
+		}
+		#end
+		if (tables.exists("COLR")) {
+			var cpal = tables.exists("CPAL") ? tables.get("CPAL") : -1;
+			colrRead = try new Colr(data, tables.get("COLR"), lengths.get("COLR"), cpal, cpal < 0 ? 0 : lengths.get("CPAL")) catch (_:String) null;
+		}
+		colrChecked = true;
 		return colrRead;
 	}
 
@@ -1133,22 +1346,36 @@ class FontFile {
 	// segments (a line, a quadratic curve through a control point, or CFF's
 	// cubic curves through two)
 	public function outline(g:Int, out:Outline, ?transform:Array<Float>) {
-		depth = 0;
-		parts = 0;
-		points = 0;
-		if (transform == null) outlineAt(g, out, 1, 0, 0, 1, 0, 0) else
-			outlineAt(g, out, transform[0], transform[1], transform[2], transform[3], transform[4], transform[5]);
+		var s = outlineScratch();
+		s.depth = 0;
+		s.parts = 0;
+		s.points = 0;
+		if (transform == null) outlineAt(s, g, out, 1, 0, 0, 1, 0, 0) else
+			outlineAt(s, g, out, transform[0], transform[1], transform[2], transform[3], transform[4], transform[5]);
+	}
+
+	final mainScratch = new OutlineScratch();
+
+	inline function outlineScratch():OutlineScratch {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (isParallel()) {
+			var s = outlineTls.value;
+			if (s == null) outlineTls.value = s = new OutlineScratch();
+			return s;
+		}
+		#end
+		return mainScratch;
 	}
 
 	// (transformed: x' = a x + c y + e, y' = b x + d y + f)
-	function outlineAt(g:Int, out:Outline, a:Float, b:Float, c:Float, d:Float, e:Float, f:Float) {
+	function outlineAt(s:OutlineScratch, g:Int, out:Outline, a:Float, b:Float, c:Float, d:Float, e:Float, f:Float) {
 		if (g < 0 || g >= numGlyphs || bitmapsOnly) return;
 		if (cff != null) {
 			// (the transform applied to its points: the CFF interpreter's are font units)
 			if (a == 1 && b == 0 && c == 0 && d == 1 && e == 0 && f == 0) cff.outline(g, out) else {
-				if (moved == null) moved = new Transformed();
-				moved.set(out, a, b, c, d, e, f);
-				cff.outline(g, moved);
+				if (s.moved == null) s.moved = new Transformed();
+				s.moved.set(out, a, b, c, d, e, f);
+				cff.outline(g, s.moved);
 			}
 			return;
 		}
@@ -1156,34 +1383,25 @@ class FontFile {
 		if (end <= start) return; // (an empty glyph: a space)
 		var p = glyf + start;
 		var contours = s16(data, p);
-		glyphAt = g;
-		if (contours >= 0) simple(p, contours, out, a, b, c, d, e, f) else composite(p, out, a, b, c, d, e, f);
+		s.glyphAt = g;
+		if (contours >= 0) simple(s, p, contours, out, a, b, c, d, e, f) else composite(s, p, out, a, b, c, d, e, f);
 	}
 
-	var moved:Null<Transformed> = null;
-
-	// (a glyph's points as read: contours' ends, flags, x and y, kept for the
-	// next glyph, grown when one needs more)
-	var ends = new Vector<Int>(16);
-	var flags = new Vector<Int>(128);
-	var xs = new Vector<Float>(128);
-	var ys = new Vector<Float>(128);
-
-	function simple(p:Int, contours:Int, out:Outline, ta:Float, tb:Float, tc:Float, td:Float, te:Float, tf:Float) {
-		if (ends.length < contours) ends = new Vector(contours * 2);
-		var ends = ends;
+	function simple(s:OutlineScratch, p:Int, contours:Int, out:Outline, ta:Float, tb:Float, tc:Float, td:Float, te:Float, tf:Float) {
+		if (s.ends.length < contours) s.ends = new Vector(contours * 2);
+		var ends = s.ends;
 		for (i in 0...contours)
 			ends[i] = u16(data, p + 10 + 2 * i);
 		var n = contours == 0 ? 0 : ends[contours - 1] + 1;
-		if ((points += n) > MAX_POINTS) return;
+		if ((s.points += n) > MAX_POINTS) return;
 		var q = p + 10 + 2 * contours;
 		q += 2 + u16(data, q); // (the instructions)
-		if (flags.length < n) {
-			flags = new Vector(n * 2);
-			xs = new Vector(n * 2);
-			ys = new Vector(n * 2);
+		if (s.flags.length < n) {
+			s.flags = new Vector(n * 2);
+			s.xs = new Vector(n * 2);
+			s.ys = new Vector(n * 2);
 		}
-		var flags = flags, xs = xs, ys = ys;
+		var flags = s.flags, xs = s.xs, ys = s.ys;
 		var i = 0;
 		while (i < n) {
 			var f = data.get(q++);
@@ -1221,7 +1439,7 @@ class FontFile {
 		// (an instance: the points moved by their deltas, the origin by the first phantom point's)
 		if (coords != null) {
 			var dx = zeros(n + 4), dy = zeros(n + 4);
-			vars.deltas(glyphAt, coords, n + 4, xs, ys, [for (i in 0...contours) ends[i]], dx, dy);
+			vars.deltas(s.glyphAt, coords, n + 4, xs, ys, [for (i in 0...contours) ends[i]], dx, dy);
 			for (i in 0...n) {
 				xs[i] += dx[i] - dx[n];
 				ys[i] += dy[i];
@@ -1236,13 +1454,13 @@ class FontFile {
 		// (a damaged glyph's ends that go back: each contour after drew the
 		// points again, hundreds of contours millions of segments; each
 		// point drawn once)
-		var s = 0;
+		var start = 0;
 		for (c in 0...contours) {
 			var e = ends[c];
-			if (e < s - 1 || e >= n) break;
-			var count = e - s + 1;
-			if (count >= 2) contour(xs, ys, flags, s, count, out);
-			s = e + 1;
+			if (e < start - 1 || e >= n) break;
+			var count = e - start + 1;
+			if (count >= 2) contour(xs, ys, flags, start, count, out);
+			start = e + 1;
 		}
 	}
 
@@ -1293,10 +1511,7 @@ class FontFile {
 		out.close();
 	}
 
-	// (the glyph being read: its deltas)
-	var glyphAt = 0;
-
-	function composite(p:Int, out:Outline, ta:Float, tb:Float, tc:Float, td:Float, te:Float, tf:Float) {
+	function composite(s:OutlineScratch, p:Int, out:Outline, ta:Float, tb:Float, tc:Float, td:Float, te:Float, tf:Float) {
 		var q = p + 10;
 		// (an instance: the components' offsets moved by their deltas)
 		var dxs:Null<haxe.ds.Vector<Float>> = null, dys:Null<haxe.ds.Vector<Float>> = null, n = 0;
@@ -1310,7 +1525,7 @@ class FontFile {
 			}
 			dxs = zeros(n + 4);
 			dys = zeros(n + 4);
-			vars.deltas(glyphAt, coords, n + 4, null, null, null, dxs, dys);
+			vars.deltas(s.glyphAt, coords, n + 4, null, null, null, dxs, dys);
 		}
 		var k = 0;
 		while (true) {
@@ -1347,10 +1562,10 @@ class FontFile {
 			}
 			k++;
 			// (ARGS_ARE_XY_VALUES assumed: point matching is rare)
-			if (depth >= MAX_DEPTH || ++parts > MAX_PARTS) return;
-			depth++;
-			outlineAt(g, out, ta * a + tc * b, tb * a + td * b, ta * c + tc * d, tb * c + td * d, ta * dx + tc * dy + te, tb * dx + td * dy + tf);
-			depth--;
+			if (s.depth >= MAX_DEPTH || ++s.parts > MAX_PARTS) return;
+			s.depth++;
+			outlineAt(s, g, out, ta * a + tc * b, tb * a + td * b, ta * c + tc * d, tb * c + td * d, ta * dx + tc * dy + te, tb * dx + td * dy + tf);
+			s.depth--;
 			if (flags & 0x20 == 0) break;
 		}
 	}
@@ -1363,10 +1578,6 @@ class FontFile {
 	static inline var MAX_DEPTH = 6;
 	static inline var MAX_PARTS = 256;
 	static inline var MAX_POINTS = 20000;
-
-	var depth = 0;
-	var parts = 0;
-	var points = 0;
 
 	inline function f2dot14(p:Int):Float
 		return s16(data, p) / 16384;
@@ -1614,4 +1825,19 @@ private class Transformed implements Outline {
 
 	public function close()
 		out.close();
+}
+
+// Per-thread scratch buffers for lock-free parallel FontFile.outline() reads.
+private class OutlineScratch {
+	public var moved:Null<Transformed> = null;
+	public var ends = new Vector<Int>(16);
+	public var flags = new Vector<Int>(128);
+	public var xs = new Vector<Float>(128);
+	public var ys = new Vector<Float>(128);
+	public var glyphAt = 0;
+	public var depth = 0;
+	public var parts = 0;
+	public var points = 0;
+
+	public function new() {}
 }

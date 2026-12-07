@@ -1223,6 +1223,19 @@ class InlineContent {
 	// each piece's advance: words and spaces shaped, boxes' edges, atomics' margin boxes
 	function shape() {
 		shapedIn = shaper.generation;
+		if (pieces >= InlineShaper.PARALLEL_PIECE_THRESHOLD && helder.engine.text.TextShaper.workerCount() > 1) {
+			var batch:Array<InlineShaper.InlineShapeRequest> = [];
+			for (p in 0...pieces) {
+				var k = pb.get(2 * p + 0);
+				if (k != WORD && k != SPACE) continue;
+				var i = pc[P * p + P_ITEM];
+				var f = it[I * i + I_FONT];
+				var rtl = k != WORD ? 0 : (it[I * i + I_LEVEL] & 1 == 1 ? InlineShaper.RTL : 0) | (it[I * i + I_FLAGS] & OVERRIDE != 0 ? InlineShaper.OVERRIDE : 0);
+				batch.push(new InlineShaper.InlineShapeRequest(fonts.set(f), f, text, pc[P * p + P_START], pc[P * p + P_END], rtl, letterSpacing(i), wordSpacing(i)));
+			}
+			shaper.preShapeBatch(batch);
+			shapedIn = shaper.generation;
+		}
 		for (p in 0...pieces) {
 			var i = pc[P * p + P_ITEM];
 			switch pb.get(2 * p + 0) {

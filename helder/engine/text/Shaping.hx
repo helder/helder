@@ -85,6 +85,47 @@ class Shaping {
 		return platform;
 	}
 
+	#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+	static final backendLock = new sys.thread.Mutex();
+	#end
+
+	// Thread-safe wrappers for platform backends (which own shared mutable scratch buffers).
+	public static function shapeWith(be:TextBackend, font:FontFile, text:String, start:Int, end:Int, rtl:Bool, out:ShapedGlyphs):Bool {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (FontFile.isParallel()) {
+			backendLock.acquire();
+			var ok = be.shape(font, text, start, end, rtl, out);
+			backendLock.release();
+			return ok;
+		}
+		#end
+		return be.shape(font, text, start, end, rtl, out);
+	}
+
+	public static function rasterizeWith(be:TextBackend, font:FontFile, glyph:Int, size:Float, dx:Float, out:GlyphBitmap):Bool {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (FontFile.isParallel()) {
+			backendLock.acquire();
+			var ok = be.rasterize(font, glyph, size, dx, out);
+			backendLock.release();
+			return ok;
+		}
+		#end
+		return be.rasterize(font, glyph, size, dx, out);
+	}
+
+	public static function fallbackWith(be:TextBackend, cp:Int, ?lang:String):Null<{path:String, index:Int}> {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (FontFile.isParallel()) {
+			backendLock.acquire();
+			var r = be.fallback(cp, lang);
+			backendLock.release();
+			return r;
+		}
+		#end
+		return be.fallback(cp, lang);
+	}
+
 	// whether a character's script needs the platform's shaper (reordering,
 	// conjuncts, split vowels: what helder's engine does not do)
 	public static function complex(c:Int):Bool

@@ -4,6 +4,7 @@ import haxe.ds.Vector;
 import helder.engine.text.FontFile;
 import helder.engine.text.FontSet;
 import helder.engine.text.TextLayout;
+import helder.engine.text.TextShaper;
 
 // The shaped-word cache: a word (a run of text between break opportunities
 // in one font, direction and spacing) shaped once and kept by its font's
@@ -23,6 +24,11 @@ class InlineShaper {
 	// (a word in a left-to-right override, unicode-bidi: bidi-override: its letters in their order, right to left
 	// ones too)
 	public static inline var OVERRIDE = 2;
+	// Minimum pieces in a paragraph to pre-scan for parallel word shaping.
+	public static inline var PARALLEL_PIECE_THRESHOLD = 64;
+	// Minimum unique cache-miss words to engage worker threads.
+	public static inline var PARALLEL_MISS_THRESHOLD = 16;
+	static inline var WORD_CHUNK = 16;
 
 	public var generation(default, null) = 0;
 	public var entries(default, null) = 0;
@@ -328,6 +334,266 @@ class InlineShaper {
 		gDy = floats(gDy, n);
 	}
 
+	// Pre-shape any cache-miss words in `requests`, using worker threads when
+	// there are at least `threshold` unique misses. Commits results on the
+	// caller thread in deterministic first-seen order so entry IDs and glyphs
+	// are bit-identical to serial shape() calls.
+	public function preShapeBatch(requests:Array<InlineShapeRequest>, parallel = true, threshold = PARALLEL_MISS_THRESHOLD) {
+		if (requests.length == 0) return;
+		if (fontGeneration != FontFile.generation) clear();
+
+		// Deduplicate unique cache misses while preserving first-seen order.
+		var misses:Array<InlineShapeRequest> = [];
+		var missHashes:Array<Int> = [];
+		var missWords:Array<String> = [];
+		var seen = new Map<Int, Array<Int>>();
+		var mask = slots.length - 1;
+		for (r in requests) {
+			var h = hash(r.id, r.flags, r.letter, r.word, r.text, r.start, r.end);
+			var s = h & mask;
+			var hit = false;
+			while (true) {
+				var e = slots[s] - 1;
+				if (e < 0) break;
+				if (eHash[e] == h && eFont[e] == r.id && eFlags[e] == r.flags && eLetter[e] == r.letter && eWord[e] == r.word
+					&& same(eText[e], r.text, r.start, r.end)) {
+					hit = true;
+					break;
+				}
+				s = (s + 1) & mask;
+			}
+			if (hit) continue;
+			var bucket = seen.get(h);
+			var dup = false;
+			if (bucket != null) {
+				for (idx in bucket) {
+					var prev = misses[idx];
+					if (prev.id == r.id && prev.flags == r.flags && prev.letter == r.letter && prev.word == r.word
+						&& same(missWords[idx], r.text, r.start, r.end)) {
+						dup = true;
+						break;
+					}
+				}
+			}
+			if (dup) continue;
+			var idx = misses.length;
+			misses.push(r);
+			missHashes.push(h);
+			missWords.push(r.text.substring(r.start, r.end));
+			if (bucket == null) seen.set(h, [idx]) else bucket.push(idx);
+		}
+
+		var m = misses.length;
+		if (m == 0) return;
+
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (parallel && m >= threshold) {
+			var workers = TextShaper.workerCount();
+			if (workers > 1) {
+				var chunks = Std.int((m + WORD_CHUNK - 1) / WORD_CHUNK);
+				var helpers = workers - 1;
+				if (helpers > chunks - 1) helpers = chunks - 1;
+				if (helpers > 0) {
+					var results = new Vector<ShapedWord>(m);
+					shapeWordsParallel(misses, missWords, results, chunks, helpers);
+					for (i in 0...m)
+						commitShapedWord(misses[i], missWords[i], missHashes[i], results[i]);
+					return;
+				}
+			}
+		}
+		#end
+		for (i in 0...m) {
+			var r = misses[i];
+			shape(r.fonts, r.id, r.text, r.start, r.end, r.flags, r.letter, r.word);
+		}
+	}
+
+	// Shape every request in `requests` and return its entry ID.
+	public function shapeBatch(requests:Array<InlineShapeRequest>, parallel = true, threshold = PARALLEL_MISS_THRESHOLD):Vector<Int> {
+		preShapeBatch(requests, parallel, threshold);
+		var out = new Vector<Int>(requests.length);
+		for (i in 0...requests.length) {
+			var r = requests[i];
+			out[i] = shape(r.fonts, r.id, r.text, r.start, r.end, r.flags, r.letter, r.word);
+		}
+		return out;
+	}
+
+	static function shapeWordInto(workerLayout:Null<TextLayout>, r:InlineShapeRequest, word:String):{layout:TextLayout, shaped:ShapedWord} {
+		var flags = r.flags;
+		var base = flags & RTL != 0 ? 1 : 0;
+		var shaped = word, from:Null<Array<Int>> = null;
+		var rtlLetters = flags & OVERRIDE != 0 && helder.engine.text.Bidi.hasRtl([for (k in 0...word.length) StringTools.fastCodeAt(word, k)]);
+		if (flags & OVERRIDE != 0 && (flags & RTL == 0) == rtlLetters) {
+			var units = [], map = [], k = word.length;
+			while (k > 0) {
+				var len = k >= 2 && StringTools.fastCodeAt(word, k - 1) >= 0xDC00 && StringTools.fastCodeAt(word, k - 1) < 0xE000 ? 2 : 1;
+				for (j in k - len...k) {
+					units.push(String.fromCharCode(StringTools.fastCodeAt(word, j)));
+					map.push(k - len);
+				}
+				k -= len;
+			}
+			shaped = units.join("");
+			from = map;
+			base = rtlLetters ? 1 : 0;
+		}
+		if (workerLayout == null) workerLayout = new TextLayout(shaped, r.fonts, 1, Math.NaN, null, 0, r.letter, r.word, base)
+		else workerLayout.reset(shaped, r.fonts, 1, Math.NaN, null, 0, r.letter, r.word, base);
+		var n = workerLayout.glyphCount;
+		var w = new ShapedWord(n);
+		var width = 0.0;
+		for (i in 0...n) {
+			w.faces[i] = workerLayout.glyphFont(i);
+			w.ids[i] = workerLayout.glyphHidden(i) ? -1 : workerLayout.glyphId(i);
+			var adv = workerLayout.glyphAdvance(i);
+			w.advances[i] = adv;
+			w.dx[i] = workerLayout.glyphOffsetX(i);
+			w.dy[i] = workerLayout.glyphOffsetY(i);
+			w.clusters[i] = from == null ? workerLayout.glyphCluster(i) : from[workerLayout.glyphCluster(i)];
+			width += adv;
+		}
+		w.width = width;
+		return {layout: workerLayout, shaped: w};
+	}
+
+	function commitShapedWord(r:InlineShapeRequest, word:String, h:Int, sw:ShapedWord) {
+		if (glyphs > MAX_GLYPHS) clear();
+		var mask = slots.length - 1, s = h & mask;
+		while (true) {
+			var e = slots[s] - 1;
+			if (e < 0) break;
+			if (eHash[e] == h && eFont[e] == r.id && eFlags[e] == r.flags && eLetter[e] == r.letter && eWord[e] == r.word && eText[e] == word) return;
+			s = (s + 1) & mask;
+		}
+		var e = entries++;
+		if (e == eFont.length) growEntries();
+		var n = sw.count;
+		if (glyphs + n > gId.length) growGlyphs(glyphs + n);
+		var at = glyphs;
+		for (i in 0...n) {
+			var g = at + i, f = sw.faces[i];
+			var k = faces.indexOf(f);
+			if (k < 0) {
+				k = faces.length;
+				faces.push(f);
+			}
+			gFace[g] = k;
+			gId[g] = sw.ids[i];
+			gAdvance[g] = sw.advances[i];
+			gDx[g] = sw.dx[i];
+			gDy[g] = sw.dy[i];
+			gCluster[g] = sw.clusters[i];
+		}
+		if (r.flags & RTL != 0) {
+			var g = at;
+			while (g < at + n) {
+				var end = g + 1;
+				while (end < at + n && gCluster[end] >= gCluster[end - 1])
+					end++;
+				if (end - g > 1 && gCluster[end - 1] > gCluster[g]) reverseClusters(g, end);
+				g = end;
+			}
+		}
+		var plain = r.flags & RTL == 0;
+		for (g in at...at + n)
+			if (faces[gFace[g]] != r.fonts.first || g > at && gCluster[g] < gCluster[g - 1]) plain = false;
+		ePlain[e] = plain ? 1 : 0;
+		glyphs += n;
+		eFont[e] = r.id;
+		eFlags[e] = r.flags;
+		eLetter[e] = r.letter;
+		eWord[e] = r.word;
+		eHash[e] = h;
+		eText[e] = word;
+		eStart[e] = at;
+		eCount[e] = n;
+		eWidth[e] = sw.width;
+		slots[s] = e + 1;
+		if (entries * 2 > slots.length) rehash();
+	}
+
+	#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+	static final parallelLock = new sys.thread.Mutex();
+	static var inParallel = false;
+
+	static function shapeWordsParallel(misses:Array<InlineShapeRequest>, missWords:Array<String>, results:Vector<ShapedWord>, chunks:Int, helpers:Int) {
+		parallelLock.acquire();
+		if (inParallel) {
+			parallelLock.release();
+			var wl:Null<TextLayout> = null;
+			for (i in 0...misses.length) {
+				var res = shapeWordInto(wl, misses[i], missWords[i]);
+				wl = res.layout;
+				results[i] = res.shaped;
+			}
+			return;
+		}
+		inParallel = true;
+		parallelLock.release();
+
+		FontFile.enterParallel();
+		var nextChunk = 0;
+		var chunkLock = new sys.thread.Mutex();
+		var done = new sys.thread.Lock();
+		var failure:Null<haxe.Exception> = null;
+		var m = misses.length;
+
+		inline function claim():Int {
+			chunkLock.acquire();
+			var c = nextChunk++;
+			chunkLock.release();
+			return c;
+		}
+
+		function workerLoop() {
+			var wl:Null<TextLayout> = null;
+			while (true) {
+				var c = claim();
+				if (c >= chunks) break;
+				var from = c * WORD_CHUNK;
+				var to = from + WORD_CHUNK;
+				if (to > m) to = m;
+				for (i in from...to) {
+					var res = shapeWordInto(wl, misses[i], missWords[i]);
+					wl = res.layout;
+					results[i] = res.shaped;
+				}
+			}
+		}
+
+		var dispatched = 0;
+		for (_ in 0...helpers) {
+			var ok = helder.core.jobs.Pool.dispatch(() -> {
+				try workerLoop() catch (e:haxe.Exception) {
+					chunkLock.acquire();
+					if (failure == null) failure = e;
+					chunkLock.release();
+				}
+				done.release();
+			});
+			if (ok) dispatched++;
+		}
+
+		try workerLoop() catch (e:haxe.Exception) {
+			chunkLock.acquire();
+			if (failure == null) failure = e;
+			chunkLock.release();
+		}
+
+		for (_ in 0...dispatched)
+			done.wait();
+
+		FontFile.leaveParallel();
+		parallelLock.acquire();
+		inParallel = false;
+		parallelLock.release();
+
+		if (failure != null) throw failure;
+	}
+	#end
+
 	static function ints(v:Vector<Int>, n:Int):Vector<Int> {
 		var w = new Vector<Int>(n);
 		Vector.blit(v, 0, w, 0, v.length);
@@ -338,5 +604,49 @@ class InlineShaper {
 		var w = new Vector<Float>(n);
 		Vector.blit(v, 0, w, 0, v.length);
 		return w;
+	}
+}
+
+// A word-shaping request for InlineShaper.preShapeBatch() / shapeBatch().
+class InlineShapeRequest {
+	public final fonts:FontSet;
+	public final id:Int;
+	public final text:String;
+	public final start:Int;
+	public final end:Int;
+	public final flags:Int;
+	public final letter:Float;
+	public final word:Float;
+
+	public function new(fonts:FontSet, id:Int, text:String, start:Int, end:Int, flags:Int, letter:Float, word:Float) {
+		this.fonts = fonts;
+		this.id = id;
+		this.text = text;
+		this.start = start;
+		this.end = end;
+		this.flags = flags;
+		this.letter = letter;
+		this.word = word;
+	}
+}
+
+private class ShapedWord {
+	public final count:Int;
+	public final faces:Vector<FontFile>;
+	public final ids:Vector<Int>;
+	public final advances:Vector<Float>;
+	public final dx:Vector<Float>;
+	public final dy:Vector<Float>;
+	public final clusters:Vector<Int>;
+	public var width = 0.0;
+
+	public function new(count:Int) {
+		this.count = count;
+		faces = new Vector(count);
+		ids = new Vector(count);
+		advances = new Vector(count);
+		dx = new Vector(count);
+		dy = new Vector(count);
+		clusters = new Vector(count);
 	}
 }

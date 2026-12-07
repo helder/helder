@@ -43,6 +43,13 @@ class GlyphAtlas {
 	public var dirtyY0(default, null) = 0;
 	public var dirtyX1(default, null) = 0;
 	public var dirtyY1(default, null) = 0;
+	// Tight coalesced dirty rectangles [x0, y0, x1, y1, ...] since last clean(),
+	// allowing batched GPU uploads to skip large empty gaps between shelves.
+	public final dirtyRects:Array<Int> = [];
+	static inline var MAX_DIRTY_RECTS = 32;
+	// Minimum unique missing glyphs to engage parallel off-main-thread rasterization.
+	public static inline var PARALLEL_THRESHOLD = 16;
+	static inline var RASTER_CHUNK = 8;
 
 	// font smoothing for helder's own engine's glyphs (null: the app's, Shaping.smoothing)
 	public var smoothing:Null<FontSmoothing> = null;
@@ -124,6 +131,236 @@ class GlyphAtlas {
 		return g;
 	}
 
+	// Whether the glyph is already cached in the atlas (zero allocation).
+	public function has(font:FontFile, glyph:Int, size:Float, sub:Int, oblique = false, blur = 0.0, ink = 0):Bool {
+		if (!drawable(size, blur)) return true;
+		var d = dilation(font, size, oblique, ink);
+		var f = findFace(font, size, oblique, blur, d);
+		return f != null && f.glyphs.get(glyph * SUBPIXELS + sub, null) != null;
+	}
+
+	function findFace(font:FontFile, size:Float, oblique:Bool, blur:Float, d:Float):Null<Face> {
+		for (i in 0...recent.length) {
+			var f = recent[i];
+			if (f.font == font && f.size == size && f.oblique == oblique && f.blur == blur && f.d == d) return f;
+		}
+		var key = font.id + ":" + size + (oblique ? ":o" : "") + (blur > 0 ? ":b" + blur : "") + ":d" + d;
+		return faces.get(key);
+	}
+
+	// Pre-rasterize all unique missing glyphs in `requests` (in parallel across
+	// worker threads when there are at least `threshold` misses), then pack and
+	// commit their bitmaps into the atlas in deterministic first-seen order.
+	// Returns the number of newly committed glyphs.
+	public function prepareBatch(requests:Array<GlyphRequest>, parallel = true, threshold = PARALLEL_THRESHOLD):Int {
+		if (requests.length == 0) return 0;
+		var missing:Array<GlyphRequest> = [];
+		var missingD:Array<Float> = [];
+		var seen = new Map<String, Bool>();
+		for (r in requests) {
+			if (!drawable(r.size, r.blur)) continue;
+			var d = dilation(r.font, r.size, r.oblique, r.ink);
+			var f = findFace(r.font, r.size, r.oblique, r.blur, d);
+			var key = r.glyph * SUBPIXELS + r.sub;
+			if (f != null && f.glyphs.get(key, null) != null) continue;
+			var dedup = r.font.id + ":" + r.size + (r.oblique ? ":o" : "") + (r.blur > 0 ? ":b" + r.blur : "") + ":d" + d + ":" + key;
+			if (seen.exists(dedup)) continue;
+			seen.set(dedup, true);
+			missing.push(r);
+			missingD.push(d);
+		}
+		var m = missing.length;
+		if (m == 0) return 0;
+
+		var staged = new haxe.ds.Vector<StagedGlyph>(m);
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		var ranParallel = false;
+		if (parallel && m >= threshold) {
+			var workers = TextShaper.workerCount();
+			if (workers > 1) {
+				var chunks = Std.int((m + RASTER_CHUNK - 1) / RASTER_CHUNK);
+				var helpers = workers - 1;
+				if (helpers > chunks - 1) helpers = chunks - 1;
+				if (helpers > 0) {
+					rasterizeParallel(missing, missingD, staged, chunks, helpers);
+					ranParallel = true;
+				}
+			}
+		}
+		if (!ranParallel) {
+			var w = new GlyphWorker();
+			for (i in 0...m)
+				staged[i] = w.rasterize(missing[i], missingD[i]);
+		}
+		#else
+		var w = new GlyphWorker();
+		for (i in 0...m)
+			staged[i] = w.rasterize(missing[i], missingD[i]);
+		#end
+
+		var committed = 0;
+		for (i in 0...m) {
+			if (commitStaged(staged[i])) committed++;
+		}
+		return committed;
+	}
+
+	// Thread-safe staging queue for off-main-thread rasterized glyph bitmaps.
+	final stagedQueue:Array<StagedGlyph> = [];
+	#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+	final stageLock = new sys.thread.Mutex();
+	#end
+
+	// Enqueue a rasterized glyph bitmap from any thread; committed on the
+	// render thread in a single pass by drainStaged().
+	public function enqueueStaged(s:StagedGlyph) {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		stageLock.acquire();
+		stagedQueue.push(s);
+		stageLock.release();
+		#else
+		stagedQueue.push(s);
+		#end
+	}
+
+	// Rasterize a single request on the calling (or worker) thread without touching
+	// atlas state, returning a StagedGlyph ready for enqueueStaged() / commitStaged().
+	public function rasterizeStaged(r:GlyphRequest):StagedGlyph {
+		var d = dilation(r.font, r.size, r.oblique, r.ink);
+		return new GlyphWorker().rasterize(r, d);
+	}
+
+	// Drain all off-main-thread staged glyph bitmaps into the atlas on the
+	// render thread in a single pass before GPU texture upload.
+	public function drainStaged():Int {
+		var pending:Array<StagedGlyph>;
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		stageLock.acquire();
+		if (stagedQueue.length == 0) {
+			stageLock.release();
+			return 0;
+		}
+		pending = stagedQueue.copy();
+		stagedQueue.resize(0);
+		stageLock.release();
+		#else
+		if (stagedQueue.length == 0) return 0;
+		pending = stagedQueue.copy();
+		stagedQueue.resize(0);
+		#end
+		var committed = 0;
+		for (s in pending)
+			if (commitStaged(s)) committed++;
+		return committed;
+	}
+
+	// Pack and register one staged glyph bitmap into the atlas (render thread only).
+	function commitStaged(s:StagedGlyph):Bool {
+		var f = face(s.font, s.size, s.oblique, s.blur, s.d);
+		var key = s.glyph * SUBPIXELS + s.sub;
+		var existing = f.glyphs.get(key, null);
+		if (existing != null) {
+			existing.used = frame;
+			return false;
+		}
+		var g:AtlasGlyph;
+		if (s.pixels == null || s.width <= 0 || s.height <= 0) {
+			g = new AtlasGlyph(0, 0, 0, 0, 0, 0);
+		} else {
+			var spot = place(s.width, s.height);
+			if (spot < 0) {
+				full = true;
+				return false;
+			}
+			var sx = spot & 0xFFFF, sy = spot >>> 16;
+			for (y in 0...s.height)
+				pixels.blit((sy + y) * width + sx, s.pixels, y * s.width, s.width);
+			touch(sx, sy, s.width, s.height);
+			g = new AtlasGlyph(sx, sy, s.width, s.height, s.left, s.top);
+			g.blend = s.blend;
+		}
+		g.face = f;
+		g.key = key;
+		g.used = frame;
+		f.glyphs.set(key, g);
+		glyphs.push(g);
+		return true;
+	}
+
+	#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+	static final parallelLock = new sys.thread.Mutex();
+	static var inParallel = false;
+
+	static function rasterizeParallel(missing:Array<GlyphRequest>, missingD:Array<Float>, staged:haxe.ds.Vector<StagedGlyph>, chunks:Int, helpers:Int) {
+		parallelLock.acquire();
+		if (inParallel) {
+			parallelLock.release();
+			var w = new GlyphWorker();
+			for (i in 0...missing.length)
+				staged[i] = w.rasterize(missing[i], missingD[i]);
+			return;
+		}
+		inParallel = true;
+		parallelLock.release();
+
+		FontFile.enterParallel();
+		var nextChunk = 0;
+		var chunkLock = new sys.thread.Mutex();
+		var done = new sys.thread.Lock();
+		var failure:Null<haxe.Exception> = null;
+		var m = missing.length;
+
+		inline function claim():Int {
+			chunkLock.acquire();
+			var c = nextChunk++;
+			chunkLock.release();
+			return c;
+		}
+
+		function workerLoop() {
+			var w = new GlyphWorker();
+			while (true) {
+				var c = claim();
+				if (c >= chunks) break;
+				var from = c * RASTER_CHUNK;
+				var to = from + RASTER_CHUNK;
+				if (to > m) to = m;
+				for (i in from...to)
+					staged[i] = w.rasterize(missing[i], missingD[i]);
+			}
+		}
+
+		var dispatched = 0;
+		for (_ in 0...helpers) {
+			var ok = helder.core.jobs.Pool.dispatch(() -> {
+				try workerLoop() catch (e:haxe.Exception) {
+					chunkLock.acquire();
+					if (failure == null) failure = e;
+					chunkLock.release();
+				}
+				done.release();
+			});
+			if (ok) dispatched++;
+		}
+
+		try workerLoop() catch (e:haxe.Exception) {
+			chunkLock.acquire();
+			if (failure == null) failure = e;
+			chunkLock.release();
+		}
+
+		for (_ in 0...dispatched)
+			done.wait();
+
+		FontFile.leaveParallel();
+		parallelLock.acquire();
+		inParallel = false;
+		parallelLock.release();
+
+		if (failure != null) throw failure;
+	}
+	#end
+
 	// the glyph drawn alone, not into the atlas (one too large for it), as
 	// get draws it: its coverage (width x height, kept for the next: copy
 	// it) and its top left from its origin; null: nothing to draw
@@ -195,6 +432,11 @@ class GlyphAtlas {
 		dirtyX0 = dirtyY0 = 0;
 		dirtyX1 = w;
 		dirtyY1 = h;
+		dirtyRects.resize(0);
+		dirtyRects.push(0);
+		dirtyRects.push(0);
+		dirtyRects.push(w);
+		dirtyRects.push(h);
 	}
 
 	// (font smoothing's radius for a glyph of helder's engine: 0 with it
@@ -248,7 +490,7 @@ class GlyphAtlas {
 	function draw(font:FontFile, glyph:Int, size:Float, dx:Float, oblique:Bool, d:Float):Bool {
 		// (the platform's raster, where the face's engine is the platform's: FreeType, DirectWrite, Core Text)
 		var be = oblique || font.bitmapsOnly ? null : Shaping.backendFor(font);
-		if (be != null && be.rasterize(font, glyph, size, dx, native)) {
+		if (be != null && Shaping.rasterizeWith(be, font, glyph, size, dx, native)) {
 			var b = native;
 			drawn = 2;
 			bw = b.width;
@@ -345,22 +587,49 @@ class GlyphAtlas {
 	}
 
 	function touch(x:Int, y:Int, w:Int, h:Int) {
+		var x1 = x + w, y1 = y + h;
 		if (dirtyX1 <= dirtyX0) {
 			dirtyX0 = x;
 			dirtyY0 = y;
-			dirtyX1 = x + w;
-			dirtyY1 = y + h;
+			dirtyX1 = x1;
+			dirtyY1 = y1;
 		} else {
 			if (x < dirtyX0) dirtyX0 = x;
 			if (y < dirtyY0) dirtyY0 = y;
-			if (x + w > dirtyX1) dirtyX1 = x + w;
-			if (y + h > dirtyY1) dirtyY1 = y + h;
+			if (x1 > dirtyX1) dirtyX1 = x1;
+			if (y1 > dirtyY1) dirtyY1 = y1;
+		}
+		// Coalesce with the last rect if it lies on the same shelf band (within 2px vertically
+		// and horizontally adjacent/overlapping), else append up to MAX_DIRTY_RECTS.
+		var n = dirtyRects.length;
+		if (n >= 4) {
+			var lx0 = dirtyRects[n - 4], ly0 = dirtyRects[n - 3], lx1 = dirtyRects[n - 2], ly1 = dirtyRects[n - 1];
+			if (y >= ly0 - 2 && y <= ly1 + 2 && x <= lx1 + 8 && x1 >= lx0 - 8) {
+				if (x < lx0) dirtyRects[n - 4] = x;
+				if (y < ly0) dirtyRects[n - 3] = y;
+				if (x1 > lx1) dirtyRects[n - 2] = x1;
+				if (y1 > ly1) dirtyRects[n - 1] = y1;
+				return;
+			}
+		}
+		if (n < MAX_DIRTY_RECTS * 4) {
+			dirtyRects.push(x);
+			dirtyRects.push(y);
+			dirtyRects.push(x1);
+			dirtyRects.push(y1);
+		} else {
+			dirtyRects.resize(0);
+			dirtyRects.push(dirtyX0);
+			dirtyRects.push(dirtyY0);
+			dirtyRects.push(dirtyX1);
+			dirtyRects.push(dirtyY1);
 		}
 	}
 
 	// the dirty region was uploaded
 	public function clean() {
 		dirtyX0 = dirtyY0 = dirtyX1 = dirtyY1 = 0;
+		dirtyRects.resize(0);
 	}
 
 	// everything dropped (between frames)
@@ -376,6 +645,11 @@ class GlyphAtlas {
 		dirtyY0 = 0;
 		dirtyX1 = width;
 		dirtyY1 = height;
+		dirtyRects.resize(0);
+		dirtyRects.push(0);
+		dirtyRects.push(0);
+		dirtyRects.push(width);
+		dirtyRects.push(height);
 	}
 }
 
@@ -433,5 +707,145 @@ private class Face {
 		this.oblique = oblique;
 		this.blur = blur;
 		this.d = d;
+	}
+}
+
+// A glyph rasterization request for GlyphAtlas.prepareBatch() / rasterizeStaged().
+class GlyphRequest {
+	public final font:FontFile;
+	public final glyph:Int;
+	public final size:Float;
+	public final sub:Int;
+	public final oblique:Bool;
+	public final blur:Float;
+	public final ink:Int;
+
+	public function new(font:FontFile, glyph:Int, size:Float, sub:Int, oblique = false, blur = 0.0, ink = 0) {
+		this.font = font;
+		this.glyph = glyph;
+		this.size = size;
+		this.sub = sub;
+		this.oblique = oblique;
+		this.blur = blur;
+		this.ink = ink;
+	}
+}
+
+// An off-main-thread rasterized glyph bitmap waiting to be packed into the atlas.
+class StagedGlyph {
+	public final font:FontFile;
+	public final glyph:Int;
+	public final size:Float;
+	public final sub:Int;
+	public final oblique:Bool;
+	public final blur:Float;
+	public final d:Float;
+	public final width:Int;
+	public final height:Int;
+	public final left:Int;
+	public final top:Int;
+	public final pixels:Null<Bytes>;
+	public final blend:Null<Shaping.GlyphBlend>;
+
+	public function new(font:FontFile, glyph:Int, size:Float, sub:Int, oblique:Bool, blur:Float, d:Float, width:Int, height:Int, left:Int, top:Int,
+			pixels:Null<Bytes>, blend:Null<Shaping.GlyphBlend>) {
+		this.font = font;
+		this.glyph = glyph;
+		this.size = size;
+		this.sub = sub;
+		this.oblique = oblique;
+		this.blur = blur;
+		this.d = d;
+		this.width = width;
+		this.height = height;
+		this.left = left;
+		this.top = top;
+		this.pixels = pixels;
+		this.blend = blend;
+	}
+}
+
+// Per-worker rasterization state (zero shared mutable state across threads).
+private class GlyphWorker {
+	static inline var SKEW = 0.25;
+	final raster = new Rasterizer(0, 0);
+	final pipeline = new GlyphPipeline();
+	final native = new Shaping.GlyphBitmap();
+	var sharp = Bytes.alloc(0);
+	var across = new haxe.ds.Vector<Float>(0);
+	var weights = new haxe.ds.Vector<Float>(0);
+
+	public function new() {}
+
+	public function rasterize(r:GlyphRequest, d:Float):StagedGlyph {
+		var drawn = 0, bw = 0, bh = 0, bleft = 0, btop = 0;
+		var dx = r.sub / GlyphAtlas.SUBPIXELS;
+		var be = r.oblique || r.font.bitmapsOnly ? null : Shaping.backendFor(r.font);
+		if (be != null && Shaping.rasterizeWith(be, r.font, r.glyph, r.size, dx, native)) {
+			drawn = 2;
+			bw = native.width;
+			bh = native.height;
+			bleft = native.left;
+			btop = native.top;
+			if (bw <= 0 || bh <= 0) return new StagedGlyph(r.font, r.glyph, r.size, r.sub, r.oblique, r.blur, d, 0, 0, 0, 0, null, null);
+		} else {
+			if (!pipeline.draw(r.font, r.glyph, r.size, dx, d > 0 ? d : 0, r.oblique ? SKEW : 0, raster))
+				return new StagedGlyph(r.font, r.glyph, r.size, r.sub, r.oblique, r.blur, d, 0, 0, 0, 0, null, null);
+			drawn = 1;
+			bw = raster.width;
+			bh = raster.height;
+			bleft = pipeline.left;
+			btop = pipeline.top;
+		}
+		var pad = r.blur > 0 ? Math.ceil(3 * r.blur) : 0;
+		var w = bw + 2 * pad, h = bh + 2 * pad;
+		var out = Bytes.alloc(w * h);
+		if (pad == 0) {
+			if (drawn == 1) raster.writeTo(out, 0, w)
+			else out.blit(0, native.pixels, 0, w * h);
+		} else {
+			var src = native.pixels;
+			if (drawn == 1) {
+				if (sharp.length < bw * bh) sharp = Bytes.alloc(bw * bh * 2);
+				raster.writeTo(sharp, 0, bw);
+				src = sharp;
+			}
+			blurInto(src, bw, bh, pad, r.blur, out, w);
+		}
+		var blend = drawn == 2 && pad == 0 ? Shaping.backendFor(r.font)?.blend() : null;
+		return new StagedGlyph(r.font, r.glyph, r.size, r.sub, r.oblique, r.blur, d, w, h, bleft - pad, btop - pad, out, blend);
+	}
+
+	function blurInto(src:Bytes, w:Int, h:Int, pad:Int, sigma:Float, dst:Bytes, stride:Int) {
+		var taps = 2 * pad + 1, sum = 0.0;
+		if (weights.length < taps) weights = new haxe.ds.Vector(taps * 2);
+		for (i in 0...taps) {
+			var d = i - pad;
+			weights[i] = Math.exp(-d * d / (2 * sigma * sigma));
+			sum += weights[i];
+		}
+		for (i in 0...taps)
+			weights[i] /= sum;
+		var bw = w + 2 * pad, bh = h + 2 * pad;
+		if (across.length < bw * h) across = new haxe.ds.Vector(bw * h * 2);
+		for (y in 0...h)
+			for (x in 0...bw) {
+				var v = 0.0;
+				for (i in 0...taps) {
+					var sx = x - pad + i - pad;
+					if (sx >= 0 && sx < w) v += weights[i] * src.get(y * w + sx);
+				}
+				across[y * bw + x] = v;
+			}
+		for (y in 0...bh)
+			for (x in 0...bw) {
+				var v = 0.0;
+				for (i in 0...taps) {
+					var sy = y - pad + i - pad;
+					if (sy >= 0 && sy < h) v += weights[i] * across[sy * bw + x];
+				}
+				var c = Std.int(v + 0.5);
+				dst.set(y * stride + x, c > 255 ? 255 : c);
+			}
 	}
 }

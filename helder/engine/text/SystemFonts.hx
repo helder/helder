@@ -17,6 +17,9 @@ class SystemFonts {
 	// (a file's bytes, once for all its faces: a collection's faces share them, Apple Color Emoji's 183 MB among them)
 	final files = new Map<String, haxe.io.Bytes>();
 	var scanned = false;
+	#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+	final fallbackLock = new sys.thread.Mutex();
+	#end
 
 	public static final GENERIC = [
 		"sans-serif" => [
@@ -140,6 +143,18 @@ class SystemFonts {
 
 	// the first of MORE's faces that has a character (null: none)
 	public function fallbackFor(cp:Int):Null<FontFile> {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (FontFile.isParallel()) {
+			fallbackLock.acquire();
+			var r = fallbackForUnlocked(cp);
+			fallbackLock.release();
+			return r;
+		}
+		#end
+		return fallbackForUnlocked(cp);
+	}
+
+	function fallbackForUnlocked(cp:Int):Null<FontFile> {
 		if (moreFound.exists(cp)) return moreFound.get(cp);
 		if (moreFaces == null) {
 			scan();
@@ -169,7 +184,7 @@ class SystemFonts {
 		if (scannedNone()) return null;
 		var b = Shaping.backend();
 		if (b == null) return null;
-		var m = b.fallback(cp);
+		var m = Shaping.fallbackWith(b, cp);
 		return m == null ? null : fileFace(m.path, m.index, cp);
 	}
 
@@ -265,6 +280,18 @@ class SystemFonts {
 
 	// the first of EMOJI's faces that has a character (null: none)
 	public function emojiFor(cp:Int):Null<FontFile> {
+		#if (!macro && target.threaded && hxmc.target != "wasm32-wasi")
+		if (FontFile.isParallel()) {
+			fallbackLock.acquire();
+			var r = emojiForUnlocked(cp);
+			fallbackLock.release();
+			return r;
+		}
+		#end
+		return emojiForUnlocked(cp);
+	}
+
+	function emojiForUnlocked(cp:Int):Null<FontFile> {
 		if (emojiFound.exists(cp)) return emojiFound.get(cp);
 		if (emojiFaces == null) {
 			scan();

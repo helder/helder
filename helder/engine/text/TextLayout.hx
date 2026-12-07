@@ -735,7 +735,7 @@ class TextLayout {
 			var start = lCluster[i], end = lCluster[j - 1] + lLength[j - 1];
 			if (shapedOut == null) shapedOut = new Shaping.ShapedGlyphs();
 			var out = shapedOut;
-			if (!be.shape(f, text, start, end, false, out) || out.count == 0) {
+			if (!Shaping.shapeWith(be, f, text, start, end, false, out) || out.count == 0) {
 				i = j;
 				continue;
 			}
