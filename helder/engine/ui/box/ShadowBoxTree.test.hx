@@ -92,7 +92,7 @@ function tests() {
 
 			// dynamic slot reassignment updates box tree (slot b gets s, fallback disappears)
 			s.setAttribute("slot", "b");
-			equals(v.update(), DocumentView.TREE);
+			assert(v.update() >= DocumentView.LAYOUT);
 			equals(allText(v.tree.root), "PA");
 
 			// adoptedStyleSheets: the host and what it holds styled again

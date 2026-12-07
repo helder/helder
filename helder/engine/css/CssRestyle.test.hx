@@ -16,8 +16,8 @@ using StringTools;
 // matching everything again), and few more in the plain cases
 function tests() {
 	describe("marks", () -> {
-		test("a hover on a row: the row's subtree, not its siblings'", () -> {
-			var t = tracked("<div id=r1 class=row><span id=c1></span></div><div id=r2 class=row><span id=c2></span></div>", ".row:hover .cell, .row:hover");
+		test("a hover on a row: what its rules' subjects ask in its subtree, not its siblings'", () -> {
+			var t = tracked("<div id=r1 class=row><span id=c1 class=cell></span><b id=b1></b></div><div id=r2 class=row><span id=c2 class=cell></span></div>", ".row:hover .cell, .row:hover");
 			t.doc.getElementById("r1").setState(ElementState.HOVER, true);
 			equals(ids(t.r), ["r1", "c1"]);
 		});
@@ -41,7 +41,7 @@ function tests() {
 			t.doc.body.setState(ElementState.FOCUS_WITHIN, true);
 			equals(t.r.dirty(), false);
 			t.doc.getElementById("a").setState(ElementState.FOCUS_WITHIN, true);
-			equals(ids(t.r), ["a", "x"]);
+			equals(ids(t.r), ["x"]);
 		});
 		test("a guard inside :not(): the compound around it (the HTML Standard's .element:not(:hover))", () -> {
 			var t = tracked("<dl id=a class=element><dt id=t><a id=l href=x></a></dt></dl>", ".element:not(:hover) > dt > :link, .b:is(:hover.c, #d:focus)");
@@ -56,16 +56,19 @@ function tests() {
 			t.doc.getElementById("a").className = "";
 			equals(ids(t.r), ["a", "b"]);
 		});
-		test("inside :has(): the document, conservatively", () -> {
-			var t = tracked("<p id=a></p><p id=b></p>", "div:has(.x)");
+		test("inside :has(): the elements around it that its compound may be", () -> {
+			var t = tracked("<div id=u><section id=s><p id=a></p><i id=i class=y></i></section><i id=j></i></div><div id=v></div>", "div:has(.x) .y");
 			t.doc.getElementById("a").className = "x";
-			equals(t.r.marked().length, t.doc.getElementsByTagName("*").length);
+			equals(ids(t.r), ["a", "i"]);
+			var h = tracked("<div id=u><p id=a></p></div><div id=v></div>", "div:has(:hover)");
+			h.doc.getElementById("a").setState(ElementState.HOVER, true);
+			equals(ids(h.r), ["u"]);
 		});
-		test("a child changed: the document only where a :has() could match otherwise", () -> {
+		test("a child changed: only where a :has() could match otherwise", () -> {
 			function all(sheet:String, f:Document->Void):Bool {
 				var t = tracked("<div id=u><p id=a class=e></p><p id=b class=x></p></div>", sheet);
 				f(t.doc);
-				return t.r.isMarked(t.doc.documentElement);
+				return t.r.isMarked(t.doc.getElementById(sheet.charAt(0) == "p" ? "b" : "u"));
 			}
 			function add(tag:String, ?cls:String)
 				return (d:Document) -> {
@@ -88,7 +91,7 @@ function tests() {
 			li.id = "n";
 			f.appendChild(li);
 			t.doc.getElementById("u").appendChild(f);
-			equals(ids(t.r), ["u", "n"]);
+			equals(ids(t.r), ["n"]);
 		});
 		test("an inserted subtree is marked; siblings only when a selector counts them", () -> {
 			var t = tracked("<ul id=u><li id=a></li></ul>", "li .x");
@@ -100,7 +103,7 @@ function tests() {
 			var li2 = s.doc.createElement("li");
 			li2.id = "n";
 			s.doc.getElementById("u").appendChild(li2);
-			equals(ids(s.r), ["u", "a", "n"]);
+			equals(ids(s.r), ["a", "n"]);
 		});
 		test("detached, nothing is told", () -> {
 			var t = tracked("<p id=a></p>", ".x");
@@ -146,7 +149,7 @@ function tests() {
 			var was = before.get(el), now = matched(list, el);
 			if (was != now) assert(r.isMarked(el), '<${el.localName} id=${el.id} class=${el.className}> matched [$was], now [$now], not marked; after ${c.changes}');
 		}
-	}, {cases: 1000}));
+	}, {cases: 3000}));
 }
 
 private function tracked(html:String, sheet:String):{doc:Document, r:CssRestyle} {
@@ -222,7 +225,6 @@ private final SIMPLE = TAGS.concat([
 
 private final EXTRA = [".a", ".b", ".c", "#x", ":hover", ":focus-within", ":checked", "[title]", ":first-child", ":not(.b)"];
 
-// (rare: a class or state inside :has() changed restyles the whole document, which would pass every case)
 private final HAS = [":has(.a)", ":has(> .b)", ":has(+ .c)", ":has(~ p .a)", ":has(.a + .b)", ":has(.b:last-child)", ":has(.a:empty)", ":has(p:empty + .b)",
 	":has(.a:not(:first-child) > .c)", ":has(:is(.a, p + .b))", ":has(:not(.a):nth-child(2))", ":has(input:invalid)", ":has(:hover)"];
 
@@ -230,7 +232,7 @@ private final COMBINATOR = [" ", " > ", " + ", " ~ "];
 
 private final SELECTOR:Gen<String> = c -> {
 	var one = () -> switch c.draw(int(0, 40)) {
-		case 0: c.draw(pick(HAS));
+		case k if (k < 5): c.draw(pick(HAS));
 		case k if (k < 20): c.draw(pick(CLASSES.map(x -> "." + x)));
 		default: c.draw(pick(SIMPLE));
 	};

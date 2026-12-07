@@ -86,6 +86,7 @@ class DocumentChanges implements DomObserver {
 		hosts.resize(0);
 		added = [];
 		taken = [];
+		remade.resize(0);
 		texts.resize(0);
 	}
 
@@ -121,11 +122,25 @@ class DocumentChanges implements DomObserver {
 		// (what the cascade alone reads: styled again; the rest (src, colspan, start...) the boxes' too)
 		if (namespace != null || !STYLED.exists(localName) && !StringTools.startsWith(localName, "data-")
 			&& !StringTools.startsWith(localName, "aria-")) {
-			structure = true;
-			// (not a splice: the tree made again)
-			added = null;
+			if (el.namespaceURI == HTML && namespace == null) {
+				if (BOXES.exists(localName)) remake(localName == "value" && el.localName == "li" && el.parentElement != null ? el.parentElement : el);
+			} else remake(svgRoot(el) ?? el);
 		}
 	}
+
+	// the elements whose boxes an attribute changed: made again (DocumentView.rebuild)
+	public final remade:Array<Element> = [];
+
+	function remake(el:Element) {
+		structure = true;
+		if (remade.indexOf(el) < 0) remade.push(el);
+	}
+
+	static inline var HTML = "http://www.w3.org/1999/xhtml";
+	// (the HTML attributes an element's boxes are made from, its controls' too; any other is the cascade's alone)
+	static final BOXES = [for (k in ["src", "srcset", "sizes", "width", "height", "colspan", "rowspan", "span", "start", "value", "reversed", "type", "open", "size",
+		"rows", "cols", "wrap", "placeholder", "multiple", "label", "selected", "checked", "disabled", "readonly", "min", "max", "step", "low", "high", "optimum",
+		"poster", "alt", "data", "srcdoc", "controls", "media", "loading", "slot", "name", "contenteditable", "popover", "accept", "maxlength"]) k => true];
 
 	static final SHEET_ATTRIBUTES = ["media" => true, "href" => true, "rel" => true, "type" => true, "disabled" => true];
 

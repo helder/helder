@@ -1048,7 +1048,12 @@ class DocumentView {
 		if (c.hosts.length > 0) styles.shadowed();
 		// (children inserted and removed: their boxes put in and taken out where they can be, else the tree made
 		// again)
-		var structure = !c.structure ? NOTHING : splice(c) ? LAYOUT : remake(c);
+		var structure = !c.structure ? NOTHING : c.added != null && c.taken != null && c.added.length + c.taken.length == 0 ? NOTHING : splice(c) ? LAYOUT : remake(c);
+		// (an attribute boxes are made from: the element's made again, but one of no box: a <script>'s src)
+		if (structure < TREE && c.remade.length > 0) {
+			var els = [for (el in c.remade) if (el.isConnected && !(boxesOf(el).length == 0 && displayNone(el))) el];
+			structure = long() && els.length > 0 ? TREE : rebuild(els, structure);
+		}
 		if (c.hosts.length > 0) structure = rebuild(hosts(c), structure);
 		// (what is past the cut styled again when it is laid out)
 		var marked = later(c.restyle.changed());

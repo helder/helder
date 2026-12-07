@@ -26,11 +26,19 @@ using StringTools;
 // selector inside :is(), :where() or :not(), which reads the same element:
 // its own compound's and the one around it (`.element:not(:hover) > dt`).
 //
-// Conservative, and what it costs: anything inside :has() invalidates the
-// document, but a child inserted or removed, or a text changed, only where
-// one of :has()'s arguments could match otherwise for it; a child inserted or removed restyles its parent's subtree when
-// a selector counts siblings (:nth-*, :first-child..., + and ~) or reads
-// :empty; an attribute change always restyles its element (presentational
+// What it invalidates past E is kept to what the selectors' subjects ask
+// (CssReach, Blink's descendant sets): `.menu:hover .arrow` restyles the
+// .arrow elements of E's subtree, not all of it; found's, after each call.
+//
+// What changes inside :has() is looked for from E up (ups, CssUp): the
+// ancestors (their earlier siblings too, after + and ~) the compound with
+// the :has() may be, each then as a change of its own; a child inserted or
+// removed, or a text changed, only where one of :has()'s arguments could
+// match otherwise for it.
+//
+// Conservative, and what it costs: a child inserted or removed restyles its parent's children
+// a selector that counts siblings (:nth-*, :first-child..., + and ~) may match
+// (near), and what is in them where the selector goes on (deep); an attribute change always restyles its element (presentational
 // hints, the style attribute); pseudo-classes read from ancestors' attributes
 // (:lang, :dir, :disabled in a fieldset, contenteditable) restyle the subtree.
 class CssInvalidation {
@@ -40,6 +48,9 @@ class CssInvalidation {
 	public static inline var LATER = 8;
 	public static inline var SIBLINGS = 16;
 	public static inline var DOCUMENT = 32;
+	public static inline var UP = 64;
+	// (a shadow host's: itself and its shadow tree; nothing on another element)
+	public static inline var HOST = 128;
 
 	final classes = new Map<String, Feature>();
 	final ids = new Map<String, Feature>();
@@ -47,12 +58,22 @@ class CssInvalidation {
 	// (each ElementState bit's, by the bit's index)
 	final states:Array<Feature> = [for (_ in 0...16) new Feature()];
 
-	// (what an element inserted or removed restyles of its parent's: SUBTREE, siblings counted)
-	var structure = 0;
+	// what an element inserted or removed restyles of its parent's, siblings counted: its children, its subtree
+	public final near = new CssReach();
+	public final deep = new CssReach();
+	// what the flags asked for since cleared reach past the element itself
+	public final found = new CssReach();
+	// (the selector being added: what its subject asks, null: any element)
+	var subject:Null<Array<CssSimple>> = null;
+
 	// (what any child's or text's change does of its parent: :empty, a textarea's validity)
 	final contents = new Feature();
 	// (:has()'s arguments; counted: reading siblings, so what a child beside their subject does too)
-	final relatives:Array<{subject:CssCompound, counted:Bool}> = [];
+	final relatives:Array<{subject:CssCompound, counted:Bool, up:CssUp}> = [];
+	// what the flags asked for since cleared change above the element (UP): a :has()'s compounds
+	public final ups:Array<CssUp> = [];
+	// (the :has() whose argument is being added)
+	var up:Null<CssUp> = null;
 
 	static inline var SCANNED = 256;
 
@@ -65,59 +86,73 @@ class CssInvalidation {
 		return i;
 	}
 
-	public function add(s:CssSelector)
+	public function add(s:CssSelector) {
+		subject = s.pseudo != null && s.pseudo.match(Slotted(_, _) | Part(_, _, _)) ? null : CssReach.subject(s.compounds[s.compounds.length - 1]);
 		complex(s, SELF);
+	}
+
+	// (siblings counted in a compound whose flags are f: the subject's own, else one around it)
+	function structural(f:Int)
+		if (f & UP == 0) (f == SELF ? near : deep).add(subject);
 
 	// a change of these on el: the flags of what to restyle (old: its
 	// class and id before a change of them, for the guards: what el had
 	// counts as what it has)
 	public function forClass(name:String, el:Element, ?oldClass:String):Int
-		return flags(classes.get(Css.lower(name)), el, oldClass, null);
+		return flagged(classes.get(Css.lower(name)), el, oldClass, null);
 
 	public function forId(id:String, el:Element, ?oldId:String):Int
-		return flags(ids.get(Css.lower(id)), el, null, oldId);
+		return flagged(ids.get(Css.lower(id)), el, null, oldId);
 
 	public function forAttribute(localName:String, el:Element):Int
-		return flags(attributes.get(Css.lower(localName)), el, null, null);
+		return flagged(attributes.get(Css.lower(localName)), el, null, null);
 
 	public function forState(changed:Int, el:Element):Int {
 		var f = 0;
 		for (k in 0...states.length)
-			if (changed & (1 << k) != 0) f |= flags(states[k], el, null, null);
+			if (changed & (1 << k) != 0) f |= flagged(states[k], el, null, null);
 		return f;
 	}
 
 	// a text changed in el
 	public function forText(el:Element):Int
-		return flags(contents, el, null, null);
+		return flagged(contents, el, null, null);
 
 	// a child inserted into or removed from parent
 	public function forChild(parent:Node, child:Node):Int {
 		var f = parent.nodeType == Node.ELEMENT_NODE ? forText(cast parent) : 0;
 		if (child.nodeType != Node.ELEMENT_NODE) return f;
-		return f | structure | (f & DOCUMENT == 0 && related(parent, child) ? DOCUMENT : 0);
+		return f & DOCUMENT == 0 ? f | related(parent, child) : f;
 	}
 
 	// (whether an argument of :has() may match otherwise for the child: its subject in the child, or where siblings
 	// are read anywhere under the parent; many elements: assumed)
-	function related(parent:Node, child:Node):Bool {
-		if (relatives.length == 0) return false;
-		return under(child, false) || Lambda.exists(relatives, r -> r.counted) && under(parent, true);
+	function related(parent:Node, child:Node):Int {
+		if (relatives.length == 0) return 0;
+		var seen = [for (_ in relatives) false];
+		under(child, false, seen);
+		if (Lambda.exists(relatives, r -> r.counted)) under(parent, true, seen);
+		var f = 0;
+		for (i => r in relatives) if (seen[i]) {
+			f = UP;
+			if (ups.indexOf(r.up) < 0) ups.push(r.up);
+		}
+		return f;
 	}
 
-	function under(root:Node, counted:Bool):Bool {
+	function under(root:Node, counted:Bool, seen:Array<Bool>) {
 		var n:Null<Node> = root, left = SCANNED;
 		while (n != null) {
 			if (n.nodeType == Node.ELEMENT_NODE) {
-				if (left-- == 0) return true;
-				for (r in relatives) if ((r.counted || !counted) && may(r.subject, cast n)) return true;
+				left--;
+				for (i => r in relatives) if (!seen[i] && (r.counted || !counted) && (left < 0 || may(r.subject, cast n))) seen[i] = true;
+				if (left < 0) return;
 			}
 			if (n.firstChild != null) n = n.firstChild else {
 				while (n != root && n.nextSibling == null) n = n.parentNode;
 				n = n == root ? null : n.nextSibling;
 			}
 		}
-		return false;
 	}
 
 	// (whether a compound could match el, wherever el is)
@@ -142,13 +177,21 @@ class CssInvalidation {
 		}));
 	}
 
-	static function flags(feature:Null<Feature>, el:Element, oldClass:Null<String>, oldId:Null<String>):Int {
+	function flagged(feature:Null<Feature>, el:Element, oldClass:Null<String>, oldId:Null<String>):Int {
 		if (feature == null) return 0;
 		var f = feature.any;
+		if (f & PAST != 0) found.join(feature.reach);
+		for (u in feature.ups) if (ups.indexOf(u) < 0) ups.push(u);
 		for (g in feature.guarded)
-			if (f & g.f != g.f && g.allows(el, oldClass, oldId)) f |= g.f;
+			if ((f & g.f != g.f || g.f & PAST != 0 && !found.all || g.ups.length > 0) && g.allows(el, oldClass, oldId)) {
+				f |= g.f;
+				if (g.f & PAST != 0) found.join(g.reach);
+				for (u in g.ups) if (ups.indexOf(u) < 0) ups.push(u);
+			}
 		return f;
 	}
+
+	static inline var PAST = SUBTREE | NEXT | LATER | SIBLINGS | HOST;
 
 	// (a selector inside a compound whose flags are outer: SELF for a
 	// top-level one; nested: inside :is(), :not(), :has()..., whose
@@ -158,7 +201,7 @@ class CssInvalidation {
 		var last = s.compounds.length - 1;
 		for (k in 0...s.compounds.length) {
 			if (k < last) switch s.combinators[k] {
-				case NextSibling | SubsequentSibling: structure |= SUBTREE;
+				case NextSibling | SubsequentSibling: structural(k + 1 == last ? outer : SUBTREE);
 				default:
 			}
 			var own = k == last ? SELF : switch s.combinators[k] {
@@ -193,6 +236,8 @@ class CssInvalidation {
 	// siblings, their subtrees, and their later siblings if outer moves on)
 	static function combine(inner:Int, outer:Int):Int {
 		if (outer & DOCUMENT != 0 || inner & DOCUMENT != 0) return DOCUMENT;
+		if (outer & HOST != 0) return HOST;
+		if ((inner | outer) & UP != 0) return UP;
 		if (inner == SELF) return outer;
 		if (inner & (NEXT | LATER | SIBLINGS) != 0) return outer & (NEXT | LATER | SIBLINGS) != 0 ? LATER | SIBLINGS : inner;
 		return SUBTREE;
@@ -214,19 +259,20 @@ class CssInvalidation {
 				for (s in l)
 					complex(s, f, true, g);
 			case Has(l):
-				// (conservative: anything inside :has() restyles the document)
 				for (s in l) {
-					complex(s, DOCUMENT, true, Guard.NONE);
-					relatives.push({subject: s.compounds[s.compounds.length - 1], counted: counts(s)});
+					up = new CssUp(f, g, subject, s.relative == NextSibling || s.relative == SubsequentSibling);
+					complex(s, UP, true, Guard.NONE);
+					relatives.push({subject: s.compounds[s.compounds.length - 1], counted: counts(s), up: up});
+					up = null;
 				}
 			case NthChild(_, of) | NthLastChild(_, of):
-				structure |= SUBTREE;
+				structural(f);
 				if (of != null) for (s in of)
-					complex(s, s.compounds.length == 1 ? combine(SIBLINGS, f) | SIBLINGS : DOCUMENT, true);
+					complex(s, f & UP != 0 ? UP : s.compounds.length == 1 ? combine(SIBLINGS, f) | SIBLINGS : DOCUMENT, true);
 			case NthOfType(_) | NthLastOfType(_) | FirstChild | LastChild | OnlyChild | FirstOfType | LastOfType | OnlyOfType:
-				structure |= SUBTREE;
+				structural(f);
 			case Empty:
-				contents.add(SELF | f, g);
+				contents.add(SELF | f, g, subject, up);
 			case State(bits, _):
 				state(bits, f, g);
 			case Checked:
@@ -246,10 +292,10 @@ class CssInvalidation {
 				state(ElementState.CHECKED | ElementState.CHECKED_DIRTY, f, null);
 				attrs(["required", "value", "checked", "type", "disabled"], f, null);
 				attrs(["selected"], DOCUMENT, null);
-				contents.add(SELF | f, null);
+				contents.add(SELF | f, null, subject, up);
 			case PlaceholderShown:
 				attrs(["placeholder", "value", "type"], f, g);
-				contents.add(SELF | f, g);
+				contents.add(SELF | f, g, subject, up);
 			case Link | AnyLink:
 				attrs(["href"], f, g);
 			// (read from ancestors' attributes: their subtrees, no guard)
@@ -262,7 +308,7 @@ class CssInvalidation {
 			case ReadOnly | ReadWrite:
 				attrs(["readonly", "disabled", "type", "contenteditable"], f | SUBTREE, null);
 			case Host(sel):
-				if (sel != null) complex(sel, f | SUBTREE, true);
+				if (sel != null) complex(sel, HOST, true);
 			case HostContext(sel):
 				complex(sel, f | SUBTREE, true);
 			case Heading(_):
@@ -272,16 +318,16 @@ class CssInvalidation {
 
 	function state(bits:Int, f:Int, g:Null<Guard>)
 		for (k in 0...states.length)
-			if (bits & (1 << k) != 0) states[k].add(f, g);
+			if (bits & (1 << k) != 0) states[k].add(f, g, subject, up);
 
 	function attrs(names:Array<String>, f:Int, g:Null<Guard>)
 		for (n in names)
 			put(attributes, n, f, g);
 
-	static function put(m:Map<String, Feature>, name:String, f:Int, g:Null<Guard>) {
+	function put(m:Map<String, Feature>, name:String, f:Int, g:Null<Guard>) {
 		var k = Css.lower(name), feature = m.get(k);
 		if (feature == null) m.set(k, feature = new Feature());
-		feature.add(f, g);
+		feature.add(f, g, subject, up);
 	}
 }
 
@@ -293,19 +339,51 @@ private class Feature {
 
 	public function new() {}
 
-	public function add(f:Int, g:Null<Guard>) {
+	public final reach = new CssReach();
+
+	public final ups:Array<CssUp> = [];
+
+	public function add(f:Int, g:Null<Guard>, subject:Null<Array<CssSimple>>, up:Null<CssUp>) {
 		if (g == null || g.empty()) {
 			any |= f;
+			if (f != CssInvalidation.SELF && f != CssInvalidation.UP) reach.add(subject);
+			if (f & CssInvalidation.UP != 0 && up != null) ups.push(up);
 			return;
 		}
-		for (x in guarded)
-			if (x.key == g.key) {
-				x.f |= f;
-				return;
-			}
-		g.f = f;
-		guarded.push(g);
+		var x = byKey.get(g.key);
+		if (x == null) {
+			byKey.set(g.key, x = g);
+			guarded.push(g);
+		}
+		x.f |= f;
+		if (f != CssInvalidation.SELF && f != CssInvalidation.UP) x.reach.add(subject);
+		if (f & CssInvalidation.UP != 0 && up != null) x.ups.push(up);
 	}
+
+	final byKey = new Map<String, Guard>();
+}
+
+// A compound a :has() is in: what a change of what the :has() matches does
+// for an element it may be (its flags, its guard), and what its selector's
+// subject asks.
+class CssUp {
+	public final f:Int;
+	public final reach = new CssReach();
+	// (+ or ~ first: an earlier sibling's, of the changed element or of one around it)
+	public final siblings:Bool;
+
+	final guard:Null<Guard>;
+
+	@:allow(helder.engine.css.CssInvalidation)
+	function new(f:Int, guard:Null<Guard>, subject:Null<Array<CssSimple>>, siblings:Bool) {
+		this.f = f;
+		this.guard = guard;
+		this.siblings = siblings;
+		reach.add(subject);
+	}
+
+	public function allows(el:Element):Bool
+		return guard == null || guard.allows(el, null, null);
 }
 
 // (what else a compound requires of an element: its tag, ids and classes, lowercased)
@@ -315,6 +393,8 @@ private class Guard {
 	public final classes:Array<String>;
 	public final key:String;
 	public var f = 0;
+	public final reach = new CssReach();
+	public final ups:Array<CssUp> = [];
 
 	public static final NONE = new Guard(null, [], []);
 

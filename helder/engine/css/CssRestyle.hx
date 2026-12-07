@@ -1,5 +1,6 @@
 package helder.engine.css;
 
+import helder.engine.css.CssInvalidation.CssUp;
 import helder.engine.dom.CharacterData;
 import helder.engine.dom.Document;
 import helder.engine.dom.DocumentFragment;
@@ -23,6 +24,9 @@ class CssRestyle implements DomObserver {
 	final sets:CssInvalidation;
 	final self = new Map<Element, Bool>();
 	final subtrees = new Map<Element, Bool>();
+	// (an element's subtree, its children: those of them a reach has)
+	final parts = new Map<Element, CssReach>();
+	final children = new Map<Element, Bool>();
 	var all = false;
 
 	public function new(document:Document, sets:CssInvalidation) {
@@ -46,9 +50,14 @@ class CssRestyle implements DomObserver {
 	// whether el may need its style made again
 	public function isMarked(el:Element):Bool {
 		if (all || self.exists(el)) return true;
-		var n:Null<Node> = el;
+		var n:Null<Node> = el, p = el.parentElement;
+		if (p != null && children.exists(p) && sets.near.has(el)) return true;
 		while (n != null) {
-			if (n.nodeType == Node.ELEMENT_NODE && subtrees.exists(cast n)) return true;
+			if (n.nodeType == Node.ELEMENT_NODE) {
+				if (subtrees.exists(cast n)) return true;
+				var r = parts.get(cast n);
+				if (r != null && r.has(el)) return true;
+			}
 			n = Node.shadows == null ? n.parentElement : @:privateAccess n.shadowIncludingParent();
 		}
 		return false;
@@ -94,6 +103,17 @@ class CssRestyle implements DomObserver {
 			out.push(el);
 		}
 		for (root in subtrees.keys()) collectSubtree(root, seen, out);
+		for (root => reach in parts) if (!subtrees.exists(root)) collectSubtree(root, seen, out, reach);
+		for (root in children.keys()) {
+			var c = root.firstElementChild;
+			while (c != null) {
+				if (!seen.exists(c) && sets.near.has(c)) {
+					seen.set(c, true);
+					out.push(c);
+				}
+				c = c.nextElementSibling;
+			}
+		}
 		return out;
 	}
 
@@ -101,18 +121,18 @@ class CssRestyle implements DomObserver {
 	public static function collect(el:Element, out:Array<Element>)
 		collectSubtree(el, new haxe.ds.ObjectMap(), out);
 
-	static function collectSubtree(root:Node, seen:haxe.ds.ObjectMap<Element, Bool>, out:Array<Element>) {
+	static function collectSubtree(root:Node, seen:haxe.ds.ObjectMap<Element, Bool>, out:Array<Element>, ?reach:CssReach) {
 		var n:Null<Node> = root;
 		while (n != null) {
 			if (n.nodeType == Node.ELEMENT_NODE) {
 				var el:Element = cast n;
-				if (!seen.exists(el)) {
+				if ((reach == null || reach.has(el)) && !seen.exists(el)) {
 					seen.set(el, true);
 					out.push(el);
 				}
 				if (Node.shadows != null) {
 					var sr = Slots.shadowOf(el);
-					if (sr != null && sr.firstChild != null) collectSubtree(sr, seen, out);
+					if (sr != null && sr.firstChild != null) collectSubtree(sr, seen, out, reach);
 				}
 			}
 			n = n == root && n.firstChild == null ? null : within(n, root);
@@ -131,11 +151,13 @@ class CssRestyle implements DomObserver {
 
 	// whether anything is marked
 	public function dirty():Bool
-		return all || self.keys().hasNext() || subtrees.keys().hasNext();
+		return all || self.keys().hasNext() || subtrees.keys().hasNext() || parts.keys().hasNext() || children.keys().hasNext();
 
 	public function clear() {
 		self.clear();
 		subtrees.clear();
+		parts.clear();
+		children.clear();
 		all = false;
 	}
 
@@ -178,8 +200,16 @@ class CssRestyle implements DomObserver {
 	function structure(parent:Node, child:Node) {
 		if (all || !parent.isConnected) return;
 		var f = sets.forChild(parent, child);
+		if (child.nodeType == Node.ELEMENT_NODE && f & CssInvalidation.DOCUMENT == 0) {
+			if (parent.nodeType == Node.ELEMENT_NODE) {
+				if (!sets.near.empty) children.set(cast parent, true);
+				if (!sets.deep.empty) part(cast parent, sets.deep);
+			} else if (!sets.near.empty || !sets.deep.empty) f |= CssInvalidation.DOCUMENT;
+		}
 		if (f == 0) return;
 		if (parent.nodeType == Node.ELEMENT_NODE) apply(cast parent, f) else if (f & (CssInvalidation.SUBTREE | CssInvalidation.DOCUMENT) != 0) all = true;
+		sets.found.clear();
+		sets.ups.resize(0);
 	}
 
 	// (the classes in one of old and new, not both: their flags)
@@ -208,28 +238,78 @@ class CssRestyle implements DomObserver {
 		return out;
 	}
 
+	// (what in el's subtree, itself with it, reach has)
+	function part(el:Element, reach:CssReach) {
+		if (reach.all) {
+			subtrees.set(el, true);
+			return;
+		}
+		var r = parts.get(el);
+		if (r == null) parts.set(el, reach.copy()) else r.join(reach);
+	}
+
 	function apply(el:Element, f:Int) {
-		if (f == 0 || all) return;
+		if (f != 0 && !all) {
+			spread(el, f, sets.found);
+			if (f & CssInvalidation.UP != 0 && !all) for (u in sets.ups.copy()) above(el, u);
+		}
+		sets.found.clear();
+		sets.ups.resize(0);
+	}
+
+	// (what a :has() read in or of el changed: each element its compound may be, el's parent and up (a child inserted
+	// into el: el too), or their earlier siblings; out of a shadow tree too)
+	function above(el:Element, u:CssUp) {
+		var n:Null<Node> = el;
+		while (n != null && !all) {
+			if (n.nodeType == Node.ELEMENT_NODE) {
+				var e:Element = cast n;
+				if (u.allows(e)) spread(e, u.f, u.reach);
+				if (u.siblings) {
+					var s = e.previousElementSibling;
+					while (s != null) {
+						if (u.allows(s)) spread(s, u.f, u.reach);
+						s = s.previousElementSibling;
+					}
+					// (a child inserted into el: el's children)
+					if (e == el) {
+						s = el.firstElementChild;
+						while (s != null) {
+							if (u.allows(s)) spread(s, u.f, u.reach);
+							s = s.nextElementSibling;
+						}
+					}
+				}
+			}
+			n = Node.shadows == null ? n.parentNode : @:privateAccess n.shadowIncludingParent();
+		}
+	}
+
+	function spread(el:Element, f:Int, reach:CssReach) {
 		if (f & CssInvalidation.DOCUMENT != 0) {
 			all = true;
 			return;
 		}
+		if (f & CssInvalidation.HOST != 0 && Node.shadows != null && Slots.shadowOf(el) != null) {
+			self.set(el, true);
+			part(el, reach);
+		}
 		if (f & CssInvalidation.SELF != 0) self.set(el, true);
-		if (f & CssInvalidation.SUBTREE != 0) subtrees.set(el, true);
+		if (f & CssInvalidation.SUBTREE != 0) if (reach.empty) subtrees.set(el, true) else part(el, reach);
 		if (f & CssInvalidation.SIBLINGS != 0) {
 			var p = el.parentElement;
-			if (p != null) subtrees.set(p, true) else all = true;
+			if (p != null) part(p, reach) else all = true;
 			return;
 		}
 		if (f & CssInvalidation.LATER != 0) {
 			var s = el.nextElementSibling;
 			while (s != null) {
-				subtrees.set(s, true);
+				part(s, reach);
 				s = s.nextElementSibling;
 			}
 		} else if (f & CssInvalidation.NEXT != 0) {
 			var s = el.nextElementSibling;
-			if (s != null) subtrees.set(s, true);
+			if (s != null) part(s, reach);
 		}
 	}
 
