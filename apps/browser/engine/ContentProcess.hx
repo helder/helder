@@ -1282,7 +1282,7 @@ class ContentProcess {
 			#if helder.eval
 			if (ps.jsEnabled) ensureJsBooted();
 			#end
-			html = htmlTask.await() ?? errorHtml(pageUrl);
+			html = htmlTask.await() ?? errorHtml(pageUrl, ps.dark);
 		} else if (useNetProxy && !pageUrl.startsWith("file://")) {
 			var docReply:Null<NetProxyReply> = null;
 			var htmlTask = Async.launch(_ -> {
@@ -1312,13 +1312,13 @@ class ContentProcess {
 				emit(Protocol.evtDownload(ps.id, dlUrl, dlName, docReply.ct));
 				return;
 			}
-			html = fetchedHtml ?? errorHtml(pageUrl);
+			html = fetchedHtml ?? errorHtml(pageUrl, ps.dark);
 		} else {
 			var htmlTask = Async.launch(_ -> ps.resources.text(pageUrl, "Document", nocache));
 			#if helder.eval
 			if (ps.jsEnabled) ensureJsBooted();
 			#end
-			html = htmlTask.await() ?? errorHtml(pageUrl);
+			html = htmlTask.await() ?? errorHtml(pageUrl, ps.dark);
 		}
 		if (gen != ps.loadGen) return;
 
@@ -2334,12 +2334,21 @@ class ContentProcess {
 		return sb.toString();
 	}
 
-	static function errorHtml(pageUrl:String):String {
+	static function errorHtml(pageUrl:String, dark:Bool = false):String {
 		var esc = StringTools.htmlEscape(pageUrl);
-		return '<!doctype html><title>Could not load</title><body style="margin:0;padding:48px 36px;font:15px/1.55 system-ui,-apple-system,sans-serif;color:#1f2937;background:#fafafa">'
-			+ '<h2 style="margin:0 0 8px;font-weight:600">Could not load page</h2>'
-			+ '<p style="margin:0 0 18px;color:#6b7280"><code style="background:#f3f4f6;padding:2px 6px;border-radius:4px">$esc</code></p>'
-			+ '<p><a href="$esc" style="color:#2563eb;text-decoration:none;font-weight:500">Try again</a></p></body>';
+		var bg = dark ? "#1e1f22" : "#ededef";
+		var fg = dark ? "#f3f4f6" : "#18191d";
+		var muted = dark ? "#9ca3af" : "#6b7280";
+		var chipBg = dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)";
+		var btnBg = dark ? "rgba(255,255,255,0.10)" : "#ffffff";
+		var btnBd = dark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.10)";
+		return '<!doctype html><title>Could not load</title>'
+			+ '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:14px/1.55 system-ui,-apple-system,sans-serif;color:$fg;background:$bg">'
+			+ '<div style="text-align:center;max-width:420px;padding:24px 28px;margin-bottom:48px">'
+			+ '<h2 style="margin:0 0 8px;font-size:18px;font-weight:600;letter-spacing:-0.01em">Could not load page</h2>'
+			+ '<p style="margin:0 0 20px;color:$muted;word-break:break-all"><code style="background:$chipBg;padding:3px 8px;border-radius:6px;font-size:12.5px">$esc</code></p>'
+			+ '<a href="$esc" style="display:inline-block;padding:7px 16px;border-radius:8px;background:$btnBg;border:1px solid $btnBd;color:$fg;text-decoration:none;font-size:13px;font-weight:500">Try again</a>'
+			+ '</div></body>';
 	}
 	#end
 }
