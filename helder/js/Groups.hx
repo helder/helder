@@ -85,7 +85,7 @@ class Groups {
 		// (also a TSX handler, onClick: its event a script's Event)
 		{name: "dom", installer: "Dom", names: ["document", "window", "self", "EventTarget", "Event", "CustomEvent", "UIEvent", "MouseEvent",
 			"PointerEvent", "KeyboardEvent", "FocusEvent", "WheelEvent", "InputEvent", "ErrorEvent", "Node", "Element", "HTMLElement", "Document",
-			"DocumentFragment", "Text", "Comment", "DOMException", "DOMParser", "AbortController", "AbortSignal", "NodeList", "HTMLCollection",
+			"DocumentFragment", "Text", "Comment", "DOMException", "DOMParser", "XMLSerializer", "AbortController", "AbortSignal", "NodeList", "HTMLCollection",
 			"addEventListener", "removeEventListener", "dispatchEvent", "MutationObserver", "MutationRecord", "NodeFilter", "NodeIterator", "TreeWalker",
 			"Range", "StaticRange"]},
 		{name: "dom.frames", installer: "DomFrames", names: ["requestAnimationFrame", "cancelAnimationFrame", "matchMedia", "ResizeObserver",

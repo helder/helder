@@ -33,7 +33,6 @@ enum abstract ScriptKind(Int) {
 // Linked by what names it alone: it has every built-in and the compiler.
 @:access(helder.js.Promises)
 @:access(helder.js.dom.Cookies)
-@:access(helder.js.dom.CustomElements)
 @:access(helder.js.eval.Modules)
 @:access(helder.js.eval.Scripts)
 class Realm {
@@ -90,12 +89,7 @@ class Realm {
 		Run.resetLexicals();
 		Modules.reset();
 		Scripts.resetDynamic();
-		var custom = CustomElements.globalRegistry;
-		if (custom != null) {
-			custom.byName.clear();
-			custom.byCtor.clear();
-			custom.waiting.clear();
-		}
+		CustomElements.reset();
 		for (s in saved) {
 			var o = s.object;
 			for (k in (o.ownNames() ?? []).copy()) if (!s.names.exists(k)) try o.removeOwn(k) catch (_:Dynamic) {}

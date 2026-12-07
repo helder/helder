@@ -29,7 +29,7 @@ const SPARSE = [
   '/WebCryptoAPI/', '/workers/', '/xhr/', '/import-maps/',
   '/streams/', '/compression/', '/FileAPI/', '/console/', '/mimesniff/',
 ]
-const SUITES = [
+let SUITES = [
   'encoding', 'url', 'urlpattern', 'fetch', 'WebCryptoAPI',
   'workers', 'xhr', 'import-maps',
   'streams', 'compression', 'FileAPI', 'console', 'mimesniff',
@@ -82,6 +82,7 @@ let wantCheckout = false
 let compiled = false
 let rebuild = false
 let verbose = false
+let root = null
 let BATCH = null
 let LIMIT = 4000
 let JOBS = Math.min(4, Math.max(1, os.cpus().length))
@@ -92,6 +93,7 @@ for (const a of args) {
   else if (a === '--compiled') compiled = true
   else if (a === '--rebuild') rebuild = true
   else if (a === '--verbose') verbose = true
+  else if (a.startsWith('--root=')) root = a.slice(7)
   else if (a.startsWith('--batch=')) BATCH = Math.max(1, Number(a.slice(8)) || 20)
   else if (a.startsWith('--limit=')) LIMIT = Math.max(200, Number(a.slice(8)) || 4000)
   else if (a.startsWith('--jobs=')) JOBS = Math.max(1, Number(a.slice(7)) || 1)
@@ -100,14 +102,16 @@ for (const a of args) {
 }
 if (BATCH === null) BATCH = compiled ? 20 : 32
 
-const wpt = path.resolve('bin/wpt-web')
+// (another checkout's suites through the interpreter, as the browser runs them: --root=bin/wpt dom shadow-dom)
+if (root) SUITES = filters.filter(f => fs.existsSync(path.join(root, f)) && fs.statSync(path.join(root, f)).isDirectory())
+const wpt = path.resolve(root ?? 'bin/wpt-web')
 const work = path.resolve(`bin/wpt-web-work/work-${process.pid}`)
 const reportDir = path.resolve('bin/wpt-web-report')
 const here = 'tests/wpt-web'
 const HARNESS = fs.readFileSync(`${here}/harness.js`, 'utf8')
 const SHIMMED = /\/(resources\/(testharness|testharnessreport|testdriver|testdriver-vendor|testdriver-actions)|common\/(subset-tests|subset-tests-by-key))\.js$/
 
-ensureCheckout(wantCheckout)
+if (!root) ensureCheckout(wantCheckout)
 if (wantCheckout && filters.length === 0) process.exit(0)
 
 const httpServer = await startHttpServer(wpt)

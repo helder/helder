@@ -532,6 +532,13 @@ class JsFunction extends JsObject {
 class Indexed {
 	public static var length:JsObject->Int = null;
 	public static var item:(JsObject, Int) -> Dynamic = null;
+	// (a platform object's named properties: document.forms.login; null where none is)
+	public static dynamic function named(o:JsObject, name:String):Dynamic return null;
+	public static dynamic function names(o:JsObject):Array<String> return [];
+	// (those before its prototype's, a form's controls: WebIDL's LegacyOverrideBuiltIns)
+	public static dynamic function overrides(o:JsObject):Bool return false;
+	// (an index written, select.options[0] = option: false where it has no setter)
+	public static dynamic function put(o:JsObject, i:Int, v:Dynamic):Bool return false;
 }
 
 class JsError extends JsObject {

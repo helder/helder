@@ -120,9 +120,11 @@ class Element extends Node {
 
 	public function fireSelect() {
 		selectQueued = false;
-		var ev = new Event("select", {bubbles: true, cancelable: false});
-		ev.isTrusted = true;
-		dispatch(ev);
+		for (type in ["selectionchange", "select"]) {
+			var ev = new Event(type, {bubbles: true, cancelable: false});
+			ev.isTrusted = true;
+			dispatch(ev);
+		}
 	}
 
 	// HTMLOrSVGElement's focus(): the focusing steps, delegating into a delegatesFocus shadow tree when present
@@ -330,6 +332,8 @@ class Element extends Node {
 	// (HTML's activation behaviours beyond a popover button's: a checkbox's, a label's, a summary's,
 	// a form's buttons'; linked by use, HtmlActivation.use)
 	@:noCompletion public static var behaviours:Null<Behaviours> = null;
+	// (the element an attribute stands for, where a script may have set it: popoverTargetElement)
+	@:noCompletion public static var associated:Null<(Element, String) -> Null<Element>> = null;
 	// (custom elements' reactions: a registry's, where a script has one)
 	@:noCompletion public static var custom:Null<CustomHooks> = null;
 
@@ -344,7 +348,7 @@ class Element extends Node {
 
 	override function activate(event:Event):Bool {
 		if (behaviours != null && behaviours.activate(this, event)) return true;
-		var target = doc.getElementById(getAttribute("popovertarget"));
+		var target = associated != null ? associated(this, "popovertarget") : doc.getElementById(getAttribute("popovertarget"));
 		if (target == null || TopLayer.popoverState(target) == null) return false;
 		switch Names.lower(getAttribute("popovertargetaction") ?? "toggle") {
 			case "show": if (!TopLayer.popoverOpen(target)) TopLayer.showPopover(target, this);

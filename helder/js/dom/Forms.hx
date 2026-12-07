@@ -254,23 +254,7 @@ class Forms {
 		}
 		attr(input, "list", t -> {
 			var el = element(t);
-			var id = el.getAttribute("list");
-			if (id == null || id == "") return null;
-			var root = el.getRootNode();
-			var e:Null<Element> = if (root == el.doc) el.doc.getElementById(id)
-			else if (root.nodeType == Node.DOCUMENT_FRAGMENT_NODE) (cast root : helder.engine.dom.DocumentFragment).getElementById(id)
-			else {
-				var found:Null<Element> = null;
-				var n:Null<Node> = root;
-				while (n != null) {
-					if (n.nodeType == Node.ELEMENT_NODE && (cast n : Element).id == id) {
-						found = cast n;
-						break;
-					}
-					n = Node.following(n, root);
-				}
-				found;
-			};
+			var e = ElementReflection.byId(el, el.getAttribute("list") ?? "");
 			return e != null && e.ns == Element.HTML && e.localName == "datalist" ? wrap(e) : null;
 		});
 		texts(input);
@@ -380,6 +364,12 @@ class Forms {
 		Builtins.globals.set("Option", make);
 		option.setOwn("constructor", Builtins.globals.get("HTMLOptionElement"), Attr.HIDDEN);
 
+		// ---- PopoverInvokerElement (a button's and an input's) ----
+		for (name in ["HTMLButtonElement", "HTMLInputElement"]) {
+			ElementReflection.single(proto(name), "popoverTargetElement", "popovertarget");
+			enumerated(proto(name), "popoverTargetAction", "popovertargetaction", ["toggle", "show", "hide"], "toggle");
+		}
+
 		// ---- HTMLButtonElement ----
 		var button = proto("HTMLButtonElement");
 		attr(button, "type", t -> {
@@ -417,7 +407,7 @@ class Forms {
 		attr(form, "elements", t -> controls(frm(t)));
 		attr(form, "length", t -> int(self(controls(frm(t)), Controls).list.length));
 		op(form, "submit", 0, (t, _) -> {
-			frm(t);
+			DomForms.navigate(frm(t), null);
 			return undef();
 		});
 		op(form, "requestSubmit", 0, (t, a) -> {
@@ -439,15 +429,8 @@ class Forms {
 		var cc = iface("HTMLFormControlsCollection", "HTMLCollection");
 		attr(cc, "length", t -> int(self(t, Controls).list.length));
 		op(cc, "item", 1, (t, a) -> wrap(self(t, Controls).list.item(u32(a[0]))));
-		op(cc, "namedItem", 1, (t, a) -> {
-			var name = str(a[0]);
-			if (name == "") return null;
-			var list = self(t, Controls).list;
-			var matches = [for (e in list.elements()) if (e.id == name || e.getAttribute("name") == name) e];
-			if (matches.length == 0) return null;
-			if (matches.length == 1) return wrap(matches[0]);
-			return new JsDom(proto("RadioNodeList"), new RadioNodes(list, name), true);
-		});
+		op(cc, "namedItem", 1, (t, a) -> namedControl(self(t, Controls).list, str(a[0])));
+		for (p in [form, select]) p.setOwn(Symbols.iterator, getNamed(Builtins.ArrayProto, "values"), Attr.HIDDEN);
 
 		// ---- HTMLLabelElement ----
 		var label = proto("HTMLLabelElement");
@@ -630,9 +613,59 @@ class Forms {
 				var items = (cast x : RadioNodes).items();
 				return {length: items.length, item: i -> i >= 0 && i < items.length ? wrap(items[i]) : undef()};
 			}
-			var list:Null<HTMLCollection> = Std.isOfType(x, Options) ? (cast x : Options).list : Std.isOfType(x, Controls) ? (cast x : Controls).list : null;
+			var list = listOf(x);
 			list == null ? null : {length: list.length, item: i -> wrap(list.item(i))};
 		});
+		Dom.namedBy.push((x, name) -> {
+			var list = listOf(x);
+			if (list == null || Std.isOfType(x, HTMLSelectElement)) return null;
+			if (Std.isOfType(x, Options)) return wrap(list.namedItem(name));
+			var control = namedControl(list, name);
+			return control != null || !Std.isOfType(x, Element) ? control : wrap(images(cast x).namedItem(name));
+		});
+		Dom.namesOf.push(x -> {
+			var list = listOf(x);
+			return list == null || Std.isOfType(x, HTMLSelectElement) ? null : Dom.collectionNames(list);
+		});
+		Indexed.put = (o, i, v) -> {
+			var x = (cast o : JsDom).target;
+			var s:Null<HTMLSelectElement> = Std.isOfType(x, Options) ? (cast x : Options).select : Std.isOfType(x, HTMLSelectElement) ? x : null;
+			if (s != null) setOption(s, i, v);
+			return s != null;
+		}
+	}
+
+	// (what an object's indexed properties list: its own collection, a form's elements, a select's options)
+	static function listOf(x:Dynamic):Null<HTMLCollection> {
+		if (Std.isOfType(x, Options)) return (cast x : Options).list;
+		if (Std.isOfType(x, Controls)) return (cast x : Controls).list;
+		if (Std.isOfType(x, HTMLSelectElement)) return (cast (options(x) : JsDom).target : Options).list;
+		return Std.isOfType(x, Element) ? (cast (controls(x) : JsDom).target : Controls).list : null;
+	}
+
+	// (a control by id or name; several, a live RadioNodeList)
+	static function namedControl(list:HTMLCollection, name:String):Dynamic {
+		if (name == "") return null;
+		var matches = [for (e in list.elements()) if (e.id == name || e.getAttribute("name") == name) e];
+		if (matches.length < 2) return wrap(matches[0]);
+		return new JsDom(proto("RadioNodeList"), new RadioNodes(list, name), true);
+	}
+
+	static function images(form:Element):HTMLCollection
+		return new HTMLCollection(form, false, e -> e.ns == Element.HTML && e.localName == "img");
+
+	// (options[i] = option: the one there replaced, past the end appended after empty ones; null removes it)
+	static function setOption(s:HTMLSelectElement, i:Int, v:Dynamic) {
+		var list = s.listOptions();
+		if (v == null || absent(v)) {
+			if (i < list.length) Node.removeSelf(list[i]);
+			return;
+		}
+		var o = of(v, HTMLOptionElement, "HTMLOptionElement");
+		if (i < list.length) list[i].parentNode.replaceChild(o, list[i]) else {
+			setLength(s, i);
+			s.append(o);
+		}
 	}
 
 	static function setupGlobals() {

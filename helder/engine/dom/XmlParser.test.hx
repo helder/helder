@@ -20,6 +20,20 @@ function tests() {
 				["a", "x", "b", "none", "error"]);
 			equals(broken == box.lastElementChild, true);
 		});
+		test("written back as XML, prefixes declared where the tree needs them", () -> {
+			inline function back(xml:String):String
+				return XmlSerializer.serialize(Dom.parseXml(xml));
+			for (xml in [
+				'<a xmlns="urn:a" xmlns:b="urn:b"><b:c b:d="1" e="&lt;&quot;&#xA;"/><f xmlns=""/></a>', '<!DOCTYPE a><a>x &amp; y<!--c--><?p q?><![CDATA[<b>]]></a>',
+				'<a xml:lang="en"><b xmlns:x="urn:x"><x:c/></b></a>'
+			]) equals(back(xml), xml);
+			var doc = Dom.parseXml("<a/>"), a = doc.documentElement;
+			a.setAttributeNS("urn:b", "b:c", "1");
+			a.setAttributeNS("urn:d", "e", "2");
+			a.appendChild(doc.createElementNS("urn:f", "f"));
+			equals(XmlSerializer.serialize(a), '<a xmlns:b="urn:b" b:c="1" xmlns:ns1="urn:d" ns1:e="2"><f xmlns="urn:f"/></a>');
+			equals(XmlSerializer.serialize(Dom.parse("<p>a<br>b<i></i>").body.firstChild), '<p xmlns="http://www.w3.org/1999/xhtml">a<br />b<i></i></p>');
+		});
 		test("namespaces", () -> {
 			var doc = Dom.parseXml('<a xmlns="urn:a" xmlns:b="urn:b"><b:c b:d="1" e="2"/><f xmlns=""/></a>');
 			var a = doc.documentElement;

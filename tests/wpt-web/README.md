@@ -35,6 +35,9 @@ node tests/wpt-web/run.mjs --jobs=4 --max-rss=1536 --rebuild
 # Fall back to legacy AOT batch compilation mode
 node tests/wpt-web/run.mjs xhr --compiled --batch=20 --limit=3000
 
+# Run another checkout's suites (the DOM's, which dom-api compiles) through the interpreter, inline handlers and eval included
+node tests/wpt-web/run.mjs --root=bin/wpt dom shadow-dom
+
 # Sync/refresh sparse WPT checkout only (bin/wpt-web)
 node tests/wpt-web/run.mjs --checkout
 ```

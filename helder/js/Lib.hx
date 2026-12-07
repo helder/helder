@@ -200,6 +200,7 @@ class Lib {
 			case Form.INDEXED:
 				var i = index(name);
 				if (i >= 0) return i < Indexed.length(obj) ? Indexed.item(obj, Std.int(i)) : absent;
+				return Indexed.named(obj, name) ?? absent;
 			case _:
 		}
 		return absent;
@@ -244,7 +245,8 @@ class Lib {
 		}
 		else if (obj.form == Form.INDEXED) {
 			var i = index(name);
-			if (i >= 0 && i < Indexed.length(obj)) return true;
+			if (i >= 0) return i < Indexed.length(obj);
+			return obj.hasOwn(name) || Indexed.named(obj, name) != null;
 		}
 		if (obj.hasOwn(name)) return true;
 		if (obj.form == Form.FUNCTION) return functionOwn(cast obj, name) != absent;
@@ -343,7 +345,8 @@ class Lib {
 		}
 		else if (obj.form == Form.INDEXED) {
 			var i = index(name);
-			if (i >= 0 && i < Indexed.length(obj)) return refuse(strict, "Index property setter is not supported");
+			if (i >= 0) return Indexed.put(obj, Std.int(i), v) || refuse(strict, "Index property setter is not supported");
+			if (!obj.hasOwn(name) && Indexed.named(obj, name) != null) return refuse(strict, readOnlyText(name, obj));
 		}
 		var slot = obj.shape.slotOf(name);
 		if (slot >= 0) {
@@ -534,6 +537,7 @@ class Lib {
 			if (i >= 0 && i < (cast obj : TypedArrays.JsTypedArray).length()) return refuse(strict, "Cannot delete property '" + name + "' of " + describe(obj));
 			if (i >= 0) return true;
 		}
+		else if (obj.form == Form.INDEXED && !obj.hasOwn(name) && hasOwnKey(obj, name)) return refuse(strict, "Cannot delete property '" + name + "' of " + describe(obj));
 		if (obj.attr(name) & Attr.LOCKED != 0) return refuse(strict, "Cannot delete property '" + name + "' of " + describe(obj));
 		if (obj.form == Form.FUNCTION && (name == "name" || name == "length")) {
 			var f:JsFunction = cast obj;
@@ -564,7 +568,10 @@ class Lib {
 			else for (i in 0...a.items.length) if (!same(a.items[i], hole)) out.push(Std.string(i));
 		}
 		else if (obj.form == Form.TYPED) for (i in 0...(cast obj : TypedArrays.JsTypedArray).length()) out.push(Std.string(i));
-		else if (obj.form == Form.INDEXED) for (i in 0...Indexed.length(obj)) out.push(Std.string(i));
+		else if (obj.form == Form.INDEXED) {
+			for (i in 0...Indexed.length(obj)) out.push(Std.string(i));
+			if (!enumerableOnly) out = out.concat(Indexed.names(obj));
+		}
 		var own = obj.ownNames();
 		if (own == null) return out;
 		var numeric:Array<String> = [];

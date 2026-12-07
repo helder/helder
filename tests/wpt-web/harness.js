@@ -274,6 +274,7 @@ function add_completion_callback(fn) {
 function add_result_callback(fn) { __resultCallbacks.push(fn) }
 function add_start_callback(fn) { __startCallbacks.push(fn) }
 function timeout() {}
+function on_event(target, type, fn) { target.addEventListener(type, fn, false) }
 function step_timeout(fn, ms, ...args) { return setTimeout(fn, ms, ...args) }
 
 function __title() {

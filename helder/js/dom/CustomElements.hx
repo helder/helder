@@ -118,13 +118,15 @@ class CustomElements implements CustomHooks {
 	static var globalRegistry:Registry;
 	static var registry:Dynamic;
 
-	static final ARIA_ELEMENT_LISTS = [
-		"ariaControlsElements", "ariaDescribedByElements", "ariaDetailsElements",
-		"ariaErrorMessageElements", "ariaFlowToElements", "ariaLabelledByElements",
-		"ariaOwnsElements"
-	];
-
 	function new() {}
+
+	// (a document let go: its definitions too)
+	public static function reset() {
+		if (globalRegistry == null) return;
+		globalRegistry.byName.clear();
+		globalRegistry.byCtor.clear();
+		globalRegistry.waiting.clear();
+	}
 
 	public static function setup() {
 		var hooks = Element.custom;
@@ -308,7 +310,8 @@ class CustomElements implements CustomHooks {
 		attr(ei, "ariaActiveDescendantElement", t -> wrap(intern(t).ariaActiveDescendant), (t, v) -> {
 			intern(t).ariaActiveDescendant = v == null || absent(v) ? null : of(v, Element, "Element");
 		});
-		for (p in ARIA_ELEMENT_LISTS) {
+		for (pair in Nodes.ARIA_ELEMENT_LISTS) {
+			final p = pair[0];
 			attr(ei, p, t -> {
 				var v = intern(t).ariaElementLists.get(p);
 				return v == null ? null : v;
@@ -317,10 +320,7 @@ class CustomElements implements CustomHooks {
 					intern(t).ariaElementLists.set(p, null);
 					return;
 				}
-				var items = [for (x in Bind.sequence(v)) wrap(of(x, Element, "Element"))];
-				var arr = array(items);
-				callNamed(Builtins.globals.get("Object"), "freeze", [arr]);
-				intern(t).ariaElementLists.set(p, arr);
+				intern(t).ariaElementLists.set(p, ElementReflection.frozen([for (x in Bind.sequence(v)) wrap(of(x, Element, "Element"))]));
 			});
 		}
 		inline function requireFormAssociated(i:Internals, opName:String) {

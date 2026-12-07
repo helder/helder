@@ -533,46 +533,9 @@ class Nodes {
 				if (v == null || absent(v)) element(t).removeAttribute(attrName) else element(t).setAttribute(attrName, str(v));
 			});
 		}
-		attr(e, "ariaActiveDescendantElement", t -> {
-			var el = element(t);
-			var o:JsObject = wrap(el);
-			var v = o.getOwn("\x00ariaActiveDescendantElement");
-			return v == null || absent(v) ? null : v;
-		}, (t, v) -> {
-			var el = element(t);
-			var o:JsObject = wrap(el);
-			if (v == null || absent(v)) {
-				o.setOwn("\x00ariaActiveDescendantElement", null, Attr.HIDDEN);
-				el.removeAttribute("aria-activedescendant");
-			} else {
-				var target = of(v, Element, "Element");
-				o.setOwn("\x00ariaActiveDescendantElement", wrap(target), Attr.HIDDEN);
-				el.setAttribute("aria-activedescendant", "");
-			}
-		});
-		for (pair in ARIA_ELEMENT_LISTS) {
-			final prop = pair[0];
-			final attrName = pair[1];
-			final slot = "\x00" + prop;
-			attr(e, prop, t -> {
-				var o:JsObject = wrap(element(t));
-				var v = o.getOwn(slot);
-				return v == null || absent(v) ? null : v;
-			}, (t, v) -> {
-				var el = element(t);
-				var o:JsObject = wrap(el);
-				if (v == null || absent(v)) {
-					o.setOwn(slot, null, Attr.HIDDEN);
-					el.removeAttribute(attrName);
-				} else {
-					var items = [for (x in Bind.sequence(v)) wrap(of(x, Element, "Element"))];
-					var arr = array(items);
-					callNamed(Builtins.globals.get("Object"), "freeze", [arr]);
-					o.setOwn(slot, arr, Attr.HIDDEN);
-					el.setAttribute(attrName, "");
-				}
-			});
-		}
+		ElementReflection.setup();
+		ElementReflection.single(e, "ariaActiveDescendantElement", "aria-activedescendant");
+		for (pair in ARIA_ELEMENT_LISTS) ElementReflection.list(e, pair[0], pair[1]);
 		parentNode(e);
 		childNode(e);
 		siblings(e);

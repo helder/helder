@@ -63,6 +63,7 @@ class Ranges {
 		op(r, "cloneContents", 0, (t, _) -> wrap(range(t).cloneContents()));
 		op(r, "insertNode", 1, (t, a) -> run(() -> range(t).insertNode(nodeArg(a[0]))));
 		op(r, "surroundContents", 1, (t, a) -> run(() -> range(t).surroundContents(nodeArg(a[0]))));
+		op(r, "createContextualFragment", 1, (t, a) -> wrap(range(t).createContextualFragment(str(a[0]))));
 		op(r, "cloneRange", 0, (t, _) -> {
 			var c = range(t).cloneRange();
 			return c.script = new JsDom(proto("Range"), c);
